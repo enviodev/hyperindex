@@ -60,9 +60,10 @@ const deliver = (id, status, contentType, body, headers, statusText) => {
   inFlight.delete(id);
   const [resolve, reject, signal, onAbort, maxResponseBodySize, fallback, rpcBody, rpcUrl, viaFetch] = request;
   if (status === 2) return resolve(body.length > 1 ? body : body[0]);
-  // A call's result that didn't decode, as text (`body`): viem's request
-  // reads it as its reply, and throws as it does.
-  if (status === 3) return resolve(typeof body === "string" ? fallback({ response: resultReply(body) }) : fallback());
+  // A call's reply that only viem reads (a result that didn't decode, an
+  // error in a batch), as JSON text (`body`): viem's request reads it as its
+  // reply.
+  if (status === 3) return resolve(typeof body === "string" ? fallback(sharedReply(body)) : fallback());
   if (status === 4) return resolve(JSON.parse(body));
   if (status === 6) return resolve(new IndexedReply(body, headers));
   // What viem's http transport throws for a JSON-RPC error reply; for an
@@ -108,25 +109,28 @@ const responseOf = (status, contentType, body, headers, statusText, maxResponseB
 // `deliver` pass: they share one answer, so viem's calls made with it batch
 // together again, as viem's own would have, and get it once.
 let answersOfPass;
-const sharedAnswer = (status, contentType, body, headers, statusText, maxResponseBodySize) => {
+const passAnswer = (key, response) => {
   if (answersOfPass === undefined) {
     answersOfPass = new Map();
     queueMicrotask(() => (answersOfPass = undefined));
   }
-  const key = `${status} ${headers} ${body}`;
   let answer = answersOfPass.get(key);
   if (answer === undefined) {
-    answer = { response: responseOf(status, contentType, body, headers, statusText, maxResponseBodySize) };
+    answer = { response: response() };
     answersOfPass.set(key, answer);
   }
   return answer;
 };
+const sharedAnswer = (status, contentType, body, headers, statusText, maxResponseBodySize) =>
+  passAnswer(`${status} ${headers} ${body}`, () => responseOf(status, contentType, body, headers, statusText, maxResponseBodySize));
+const sharedReply = (reply) => passAnswer(`reply ${reply}`, () => replyResponse(reply));
 
-// A reply to a request, or to each of a batch, with `result`.
-const resultReply = (result) => (url, init) => {
+// A 200 response with `reply` (`result` and `error` as JSON text) to the
+// request, or to each request of a batch.
+const replyResponse = (reply) => (url, init) => {
   const request = JSON.parse(init.body);
-  const reply = ({ id }) => ({ jsonrpc: "2.0", id, result });
-  const body = JSON.stringify(Array.isArray(request) ? request.map(reply) : reply(request));
+  const withId = ({ id }) => `{"jsonrpc":"2.0","id":${JSON.stringify(id)},${reply.slice(1)}`;
+  const body = Array.isArray(request) ? `[${request.map(withId).join(",")}]` : withId(request);
   return Promise.resolve(new NativeResponse(200, "", new SuccessHeaders("application/json"), body));
 };
 
@@ -396,8 +400,8 @@ export const Indexing = { none: 0, values: 1, valuesAndTopicAddresses: 2 };
 // resolves to an `IndexedReply`, to the parsed result where the addon could
 // not index it, or, on any failure, to `fallback(signal)`'s, which makes the
 // action through viem with `signal` on its requests (for a JSON-RPC error,
-// one that replays it). `onReply` turns a reply into the action's result,
-// and any error it throws is also viem's to make again. `indexing` is one of
+// one that replays it). `onReply` turns a reply into the action's result;
+// where it throws, viem's action reads the same reply. `indexing` is one of
 // `Indexing`'s indexed kinds.
 export const sendIndexed = (calls, method, params, onReply, fallback, indexing = Indexing.values) => {
   let json;
@@ -421,7 +425,9 @@ export const sendIndexed = (calls, method, params, onReply, fallback, indexing =
       return onReply(reply);
     } catch (error) {
       if (error instanceof NotFound) throw error.error;
-      return fallback(viemOnly);
+      // viem's request reads the same reply, and throws as viem would.
+      const result = reply instanceof IndexedReply ? reply.parse() : reply;
+      return viaViem(sharedReply(`{"result":${JSON.stringify(result)}}`));
     }
   });
 };

@@ -14,6 +14,8 @@ type Reply = { status?: number; contentType?: string; headers?: Record<string, s
 type Handler = (request: any, headers: http.IncomingHttpHeaders) => Reply;
 
 let handler: Handler = () => ({ body: {} });
+// The order a batch's replies go back in.
+let replyOrder = <T>(replies: T[]) => replies;
 // The server's own parse, which the tests that count the client's don't count.
 const parseJson = JSON.parse;
 const seen: { body: any; headers: http.IncomingHttpHeaders }[] = [];
@@ -34,7 +36,7 @@ beforeAll(async () => {
       res.statusCode = first.status ?? 200;
       res.setHeader("content-type", first.contentType ?? "application/json");
       for (const [name, value] of Object.entries(first.headers ?? {})) res.setHeader(name, value);
-      const payload = Array.isArray(body) && first.status === undefined ? replies.map((r: any) => r.body) : first.body;
+      const payload = Array.isArray(body) && first.status === undefined ? replyOrder(replies.map((r: any) => r.body)) : first.body;
       const reply = typeof payload === "string" ? payload : JSON.stringify(payload);
       // Compressed as a provider would, when the client accepts it.
       const accepted = String(req.headers["accept-encoding"] ?? "");
@@ -296,6 +298,39 @@ test("batch replies go to their requests as viem's do: by id, echoed as a string
   for (const id of [(r: any) => String(r.id), () => null, (r: any) => (r.method === "eth_call" ? null : r.id)]) {
     handler = replyingWith(id);
     await same(reads, { transport: { batch: true } });
+  }
+});
+
+test("batch replies in any order, with any ids, go to their requests as viem's do", async () => {
+  // A seeded shuffle, the same for both clients.
+  const shuffled = (seed: number) => <T>(items: T[]) => {
+    const out = [...items];
+    let state = seed;
+    for (let i = out.length - 1; i > 0; i--) {
+      state = (state * 1103515245 + 12345) % 2 ** 31;
+      const j = state % (i + 1);
+      [out[i], out[j]] = [out[j], out[i]];
+    }
+    return out;
+  };
+  const reads = (c: any) =>
+    Promise.allSettled([
+      c.getBalance({ address: addresses[1] }),
+      c.readContract({ address: token, abi, functionName: "balanceOf", args: [addresses[2]] }),
+      c.getTransactionCount({ address: addresses[3] }),
+      c.getBlockNumber({ cacheTime: 0 }),
+      c.readContract({ address: token, abi, functionName: "name" }),
+    ]).then((results) => results.map((result) => (result.status === "fulfilled" ? result.value : `${result.reason.name}: ${result.reason.message.replaceAll(/"id":\d+/g, '"id":N')}`)));
+  const ids = [(r: any) => r.id, (r: any) => String(r.id), () => null, (r: any) => r.id + 1000];
+  try {
+    for (let seed = 1; seed <= 24; seed++) {
+      replyOrder = shuffled(seed);
+      const id = ids[seed % ids.length];
+      handler = (r) => ({ body: { ...(answering(r) as any).body, id: seed % 3 === 0 && r.method === "eth_call" ? null : id(r) } });
+      await same(reads, { transport: { batch: true } });
+    }
+  } finally {
+    replyOrder = (replies) => replies;
   }
 });
 

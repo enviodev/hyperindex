@@ -113,6 +113,8 @@ struct CallDone {
     /// `data` is a call's whole `result`, not its part of an aggregate3
     /// call's.
     whole_result: bool,
+    /// `data` is `Answer::Reply`'s JSON object.
+    reply: bool,
     /// Where `data`'s values are, for a request made with an `indexing`.
     index: Option<Vec<i32>>,
 }
@@ -376,6 +378,7 @@ unsafe extern "C" fn deliver_all(
                                 json_string(env, json),
                             ),
                         },
+                        (Some(reply), Some(_)) if call.reply => (3.0, napi::utf8(env, &reply)),
                         (Some(data), Some(plan)) => {
                             let value = crate::decode_with_plan(env, plan, &data, &mut rpc.hex);
                             let mut kind = 0i32;
@@ -385,9 +388,10 @@ unsafe extern "C" fn deliver_all(
                             // to read as its reply.
                             match (kind, call.whole_result) {
                                 (0, true) => {
-                                    let mut hex = Vec::new();
-                                    crate::hex::encode_into(&mut hex, &data);
-                                    (3.0, napi::latin1(env, &hex))
+                                    let mut reply = br#"{"result":""#.to_vec();
+                                    crate::hex::encode_into(&mut reply, &data);
+                                    reply.extend_from_slice(br#""}"#);
+                                    (3.0, napi::latin1(env, &reply))
                                 }
                                 (0, false) => (3.0, napi::undefined(env)),
                                 _ => (2.0, value),
@@ -908,6 +912,7 @@ pub(crate) unsafe extern "C" fn rpc_flush(env: napi_env, info: napi_callback_inf
                     data: None,
                     rpc_error: false,
                     whole_result: false,
+                    reply: false,
                     index: None,
                 })
             }));
@@ -1043,6 +1048,7 @@ async fn send_chunk(endpoint: Arc<Endpoint>, shared: Arc<Shared>, chunk: Vec<Wir
                         data: Some(body),
                         rpc_error: false,
                         whole_result: false,
+                        reply: false,
                         index: Some(index),
                     })
                 }));
@@ -1061,6 +1067,21 @@ async fn send_chunk(endpoint: Arc<Endpoint>, shared: Arc<Shared>, chunk: Vec<Wir
             }
             (WireKind::Aggregate, _) => (vec![None; wire.members.len()], false),
             (_, Some(Answer::Result(data))) => (vec![Some(data)], false),
+            // Each call of the wire gets the reply, to read as viem would.
+            (_, Some(Answer::Reply(text))) => {
+                finished.extend(wire.members.iter().map(|&(id, plan)| {
+                    Finished::Call(CallDone {
+                        id,
+                        plan,
+                        data: Some(text.clone()),
+                        rpc_error: false,
+                        whole_result: false,
+                        reply: true,
+                        index: None,
+                    })
+                }));
+                continue;
+            }
             (_, _) => (vec![None], false),
         };
         finished.extend(
@@ -1084,6 +1105,7 @@ async fn send_chunk(endpoint: Arc<Endpoint>, shared: Arc<Shared>, chunk: Vec<Wir
                         data,
                         rpc_error,
                         whole_result: wire.kind == WireKind::Call,
+                        reply: false,
                         index,
                     })
                 }),
@@ -1108,6 +1130,25 @@ enum Answer {
     Error(Vec<u8>),
     /// A whole reply, with its result's `json_index::index_reply`.
     Indexed(Vec<u8>, Vec<i32>),
+    /// A call's reply that only viem reads, as a JSON object of its
+    /// `result` and `error`.
+    Reply(Vec<u8>),
+}
+
+/// `reply`'s `result` and `error`, those it has, as a JSON object.
+fn reply_text(reply: &Reply<'_>) -> Vec<u8> {
+    let mut text = b"{".to_vec();
+    for (name, value) in [("result", reply.result), ("error", reply.error)] {
+        if let Some(value) = value {
+            if text.len() > 1 {
+                text.push(b',');
+            }
+            text.extend_from_slice(format!(r#""{name}":"#).as_bytes());
+            text.extend_from_slice(value.get().as_bytes());
+        }
+    }
+    text.push(b'}');
+    text
 }
 
 /// What a request got that only viem knows how to read: an HTTP status
@@ -1275,13 +1316,24 @@ async fn send_calls(
                 (_, None) => None,
             };
         }
-        let raw = reply.result?.get();
-        let digits = raw.strip_prefix("\"0x")?.strip_suffix('"')?;
-        if digits.is_empty() || digits.len() % 2 != 0 {
-            return None;
-        }
-        let mut out = Vec::with_capacity(digits.len() / 2);
-        crate::hex::decode_digits_into(digits.as_bytes(), &mut out).then_some(Answer::Result(out))
+        let bytes = (|| {
+            let digits = reply
+                .result?
+                .get()
+                .strip_prefix("\"0x")?
+                .strip_suffix('"')?;
+            if digits.is_empty() || digits.len() % 2 != 0 {
+                return None;
+            }
+            let mut out = Vec::with_capacity(digits.len() / 2);
+            crate::hex::decode_digits_into(digits.as_bytes(), &mut out).then_some(out)
+        })();
+        // Anything else (an error, no result, a result that isn't data) is
+        // viem's to read: the reply goes back whole.
+        Some(match bytes {
+            Some(bytes) => Answer::Result(bytes),
+            None => Answer::Reply(reply_text(reply)),
+        })
     };
     if batched {
         let Ok(replies) = serde_json::from_slice::<Vec<Reply<'_>>>(bytes) else {
