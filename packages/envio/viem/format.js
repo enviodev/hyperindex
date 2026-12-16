@@ -15,8 +15,9 @@
 
 import * as viem from "./vendor/js/index.js";
 // viem's OP Stack formatters (op-stack/formatters.ts), which 62 of viem's
-// chains share, and Celo's (celo/formatters.ts).
-import { celo, opStack } from "./vendor/js/internal/chain-formatters.js";
+// chains share, Celo's (celo/formatters.ts) and ZKsync's (zksync/formatters.ts),
+// which 20 share.
+import { celo, opStack, zksync } from "./vendor/js/internal/chain-formatters.js";
 
 // viem's tables (utils/formatters/transaction.ts, transactionReceipt.ts).
 const transactionType = { "0x0": "legacy", "0x1": "eip2930", "0x2": "eip1559", "0x3": "eip4844", "0x4": "eip7702" };
@@ -51,6 +52,18 @@ export const viemFormat = {
   // are this formatter's, in the same order.
   opTransaction: (raw) => opStack.transaction.format(raw, "getTransaction"),
   opReceipt: (raw) => opStack.transactionReceipt.format(raw, "getTransactionReceipt"),
+  zkBlock: (raw) => zksync.block.format(raw, "getBlock"),
+  // A block's transactions too: the block formatter's changes to each are
+  // this formatter's.
+  zkTransaction: (raw) => zksync.transaction.format(raw, "getTransaction"),
+  zkReceipt: (raw) => zksync.transactionReceipt.format(raw, "getTransactionReceipt"),
+  // ZKsync's receipt formatter's, for each of its logs.
+  zkLog: (log) => ({
+    ...viem.formatLog(log),
+    l1BatchNumber: log.l1BatchNumber ? viem.hexToBigInt(log.l1BatchNumber) : null,
+    transactionLogIndex: viem.hexToNumber(log.transactionLogIndex),
+    logType: log.logType,
+  }),
   celoBlock: (raw) => celo.block.format(raw, "getBlock"),
   celoTransaction: (raw) => celo.transaction.format(raw, "getTransaction"),
   // Celo's block formatter changes each transaction its own way.
@@ -75,8 +88,8 @@ export const viemFormat = {
 };
 
 // The formatter contexts of a chain's `formatters`: viem's own where it has
-// none, OP Stack's or Celo's where it has those; `undefined` for one this
-// module does not mirror.
+// none, OP Stack's, Celo's or ZKsync's where it has those; `undefined` for
+// one this module does not mirror.
 export const formatContextsOf = (formatters) => {
   if (formatters === undefined) return { block: "block", transaction: "transaction", receipt: "receipt" };
   const contextOf = (formatter, plain, name) =>
@@ -86,7 +99,9 @@ export const formatContextsOf = (formatters) => {
         ? `op${plain[0].toUpperCase()}${plain.slice(1)}`
         : formatter === celo[name]
           ? `celo${plain[0].toUpperCase()}${plain.slice(1)}`
-          : undefined;
+          : formatter === zksync[name]
+            ? `zk${plain[0].toUpperCase()}${plain.slice(1)}`
+            : undefined;
   return {
     block: contextOf(formatters.block, "block", "block"),
     transaction: contextOf(formatters.transaction, "transaction", "transaction"),
@@ -111,7 +126,23 @@ const strings = (text, index, count, positions) => {
   return out;
 };
 
-const helpers = { list, strings, viem, viemFormat, transactionType, receiptStatuses, formatAuthorizationList, yParityOfV };
+// ZKsync's receipt formatter's `l2ToL1Logs` (zksync/formatters.ts).
+const zkL2ToL1Logs = (logs) =>
+  logs.map((log) => ({
+    blockNumber: viem.hexToBigInt(log.blockNumber),
+    blockHash: log.blockHash,
+    l1BatchNumber: log.l1BatchNumber ? viem.hexToBigInt(log.l1BatchNumber) : null,
+    transactionIndex: viem.hexToBigInt(log.transactionIndex),
+    shardId: viem.hexToBigInt(log.shardId),
+    isService: log.isService,
+    sender: log.sender,
+    key: log.key,
+    value: log.value,
+    transactionHash: log.transactionHash,
+    logIndex: viem.hexToBigInt(log.logIndex),
+  }));
+
+const helpers = { list, strings, viem, viemFormat, zkL2ToL1Logs, transactionType, receiptStatuses, formatAuthorizationList, yParityOfV };
 const helperNames = Object.keys(helpers);
 const helperValues = Object.values(helpers);
 
@@ -393,6 +424,53 @@ const mirror = {
     return out.set("stateRoot", fields.has("stateRoot") ? valueOf(fields.get("stateRoot")) : "undefined");
   },
 
+  // zksync/formatters.ts: formatBlock's, but for each transaction ZKsync's
+  // own and none when the reply has no list, and its L1 batch.
+  zkBlock: (fields) => {
+    const transactions = fields.get("transactions");
+    const out = blockLiteral(fields, "zkTransaction");
+    if (transactions === undefined || transactions.kind === "n") out.set("transactions", "undefined");
+    else if (transactions.kind === "j")
+      out.set(
+        "transactions",
+        `((t) => Array.isArray(t) ? t.map((t) => typeof t === "string" ? t : viemFormat.zkTransaction(t)) : undefined)(${valueOf(transactions)})`,
+      );
+    const big = (key) => (truthy(fields, key) ? `viem.hexToBigInt(${valueOf(fields.get(key))})` : "null");
+    return out.set("l1BatchNumber", big("l1BatchNumber")).set("l1BatchTimestamp", big("l1BatchTimestamp"));
+  },
+
+  // zksync/formatters.ts: the transaction formatter's, which the block's
+  // transactions get too.
+  zkTransaction: (fields) => {
+    const out = transactionLiteral(fields);
+    const raw = rawType(fields);
+    if (raw === "0x71") out.set("type", `"eip712"`);
+    else if (raw === "0xff") out.set("type", `"priority"`);
+    const big = (key) => (truthy(fields, key) ? `viem.hexToBigInt(${valueOf(fields.get(key))})` : "null");
+    return out.set("l1BatchNumber", big("l1BatchNumber")).set("l1BatchTxIndex", big("l1BatchTxIndex"));
+  },
+
+  // zksync/formatters.ts
+  zkReceipt: (fields) => {
+    const out = receiptLiteral(fields);
+    const logs = fields.get("logs");
+    const l2ToL1Logs = fields.get("l2ToL1Logs");
+    // Anything but lists, the formatter throws on.
+    if (logs === undefined || (logs.kind !== "L" && logs.kind !== "j")) throw new NotMirrored();
+    if (l2ToL1Logs === undefined || l2ToL1Logs.kind !== "j") throw new NotMirrored();
+    const big = (key) => (truthy(fields, key) ? `viem.hexToBigInt(${valueOf(fields.get(key))})` : "null");
+    return out
+      .set("l1BatchNumber", big("l1BatchNumber"))
+      .set("l1BatchTxIndex", big("l1BatchTxIndex"))
+      .set(
+        "logs",
+        logs.kind === "L"
+          ? `list(s, o, "zkLog", o[p + ${logs.at}], o[p + ${logs.at + 1}])`
+          : `${valueOf(logs)}.map((log) => viemFormat.zkLog(log))`,
+      )
+      .set("l2ToL1Logs", `zkL2ToL1Logs(${valueOf(l2ToL1Logs)})`);
+  },
+
   // celo/formatters.ts: formatBlock's, but for each transaction Celo's own
   // and none when the reply has no list.
   celoBlock: (fields) => {
@@ -466,6 +544,16 @@ const mirror = {
       .set("l1GasUsed", or("l1GasUsed", big, "null"))
       .set("l1Fee", or("l1Fee", big, "null"))
       .set("l1FeeScalar", or("l1FeeScalar", (v) => `Number(${v})`, "null"));
+  },
+
+  // zksync/formatters.ts: the receipt formatter's, for each of its logs.
+  zkLog: (fields) => {
+    const valueOr = (key, otherwise) => (fields.has(key) ? valueOf(fields.get(key)) : otherwise);
+    return mirror
+      .log(fields)
+      .set("l1BatchNumber", truthy(fields, "l1BatchNumber") ? `viem.hexToBigInt(${valueOf(fields.get("l1BatchNumber"))})` : "null")
+      .set("transactionLogIndex", `viem.hexToNumber(${valueOr("transactionLogIndex", "undefined")})`)
+      .set("logType", valueOr("logType", "undefined"));
   },
 
   // utils/formatters/log.ts

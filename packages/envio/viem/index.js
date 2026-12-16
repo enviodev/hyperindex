@@ -1264,8 +1264,8 @@ export function encodeEventTopics(parameters) {
 //   format but Celo's and ZKsync's;
 // - `getBlock`, `getTransaction`, `getTransactionReceipt` and `getLogs`
 //   build their result from the reply as the addon indexed it (format.js),
-//   where the chain has no formatter of its own for it, or OP Stack's or
-//   Celo's.
+//   where the chain has no formatter of its own for it, or OP Stack's,
+//   Celo's or ZKsync's.
 export function createPublicClient(parameters) {
   const client = viem.createPublicClient(parameters);
   const calls = client.transport[nativeCalls];

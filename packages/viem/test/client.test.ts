@@ -354,8 +354,8 @@ test("getLogs and getContractEvents return what viem returns", async () => {
     expect(await outcome(() => custom(envio).getContractEvents({ abi: events, strict }))).toEqual(await outcome(() => custom(viem).getContractEvents({ abi: events, strict })));
 });
 
-test.each([mainnet, base, viemChains.celo])("getBlock, getTransaction, getTransactionReceipt and getLogs on $name build what viem's formatters build, for any reply", async (chain) => {
-  const chainName = chain === base ? "base" : chain === mainnet ? "mainnet" : "celo";
+test.each([mainnet, base, viemChains.celo, viemChains.zksync])("getBlock, getTransaction, getTransactionReceipt and getLogs on $name build what viem's formatters build, for any reply", async (chain) => {
+  const chainName = chain === base ? "base" : chain === mainnet ? "mainnet" : chain === viemChains.celo ? "celo" : "zksync";
   // xorshift: the same replies on every run.
   let seed = 0x9e3779b9;
   const random = () => {
@@ -386,7 +386,7 @@ test.each([mainnet, base, viemChains.celo])("getBlock, getTransaction, getTransa
       from: () => hex(20), gas: quantity, gasPrice: quantity, maxFeePerGas: quantity, maxPriorityFeePerGas: quantity,
       maxFeePerBlobGas: () => (random() < 0.6 ? absent : quantity()), hash: () => hex(32), input: () => field(() => hex(Math.floor(random() * 40))),
       nonce: quantity, to: () => field(() => hex(20)), transactionIndex: quantity, value: quantity,
-      type: () => (random() < 0.85 ? pick(["0x0", "0x1", "0x2", "0x3", "0x4", "0x7b", "0x7c", "0x7d", "0x7e", "0x64"]) : pick([...odd, "constructor"])),
+      type: () => (random() < 0.85 ? pick(["0x0", "0x1", "0x2", "0x3", "0x4", "0x71", "0x7b", "0x7c", "0x7d", "0x7e", "0xff", "0x64"]) : pick([...odd, "constructor"])),
       accessList: () => field(() => [{ address: hex(20), storageKeys: [hex(32)] }]), chainId: quantity, v: quantity, r: () => hex(32), s: () => hex(32),
       yParity: () => field(() => pick(["0x0", "0x1"])),
       authorizationList: () => (random() < 0.7 ? absent : field(() => [{ address: hex(20), chainId: "0x1", nonce: "0x5", r: hex(32), s: hex(32), yParity: "0x1" }])),
@@ -399,12 +399,19 @@ test.each([mainnet, base, viemChains.celo])("getBlock, getTransaction, getTransa
       feeCurrency: () => (random() < 0.6 ? absent : field(() => hex(20))),
       gatewayFee: () => (random() < 0.6 ? absent : quantity()),
       gatewayFeeRecipient: () => (random() < 0.6 ? absent : field(() => hex(20))),
+      // ZKsync.
+      l1BatchNumber: () => (random() < 0.5 ? absent : quantity()),
+      l1BatchTxIndex: () => (random() < 0.5 ? absent : quantity()),
     });
   const log = () =>
     object({
       address: () => hex(20), blockHash: () => field(() => hex(32)), blockNumber: quantity, blockTimestamp: () => (random() < 0.5 ? absent : quantity()),
       data: () => field(() => hex(Math.floor(random() * 64))), logIndex: quantity, removed: () => field(() => false),
       topics: () => field(() => [hex(32), hex(32)]), transactionHash: () => field(() => hex(32)), transactionIndex: quantity,
+      // ZKsync receipts' logs.
+      l1BatchNumber: () => (random() < 0.5 ? absent : quantity()),
+      transactionLogIndex: () => (random() < 0.3 ? absent : quantity()),
+      logType: () => (random() < 0.5 ? absent : field(() => "0x")),
     });
   const list = <T,>(make: () => T) => Array.from({ length: Math.floor(random() * 5) }, make);
   const block = () =>
@@ -413,6 +420,7 @@ test.each([mainnet, base, viemChains.celo])("getBlock, getTransaction, getTransa
       gasLimit: quantity, gasUsed: quantity, hash: () => field(() => hex(32)), logsBloom: () => field(() => hex(256)), miner: () => hex(20),
       nonce: () => field(() => hex(8)), number: quantity, parentHash: () => hex(32), size: quantity, slotNumber: () => (random() < 0.7 ? absent : quantity()),
       timestamp: quantity, totalDifficulty: quantity, uncles: () => [], stateRoot: () => field(() => hex(32)),
+      l1BatchNumber: () => (random() < 0.5 ? absent : quantity()), l1BatchTimestamp: () => (random() < 0.5 ? absent : quantity()),
       transactions: () => (random() < 0.85 ? pick([() => list(transaction), () => list(() => hex(32))])() : pick(odd)),
       withdrawals: () => (random() < 0.7 ? absent : [{ address: hex(20), amount: "0x1", index: "0x0", validatorIndex: "0x2" }]),
     });
@@ -431,6 +439,19 @@ test.each([mainnet, base, viemChains.celo])("getBlock, getTransaction, getTransa
       l1GasUsed: () => (random() < 0.5 ? absent : quantity()),
       l1Fee: () => (random() < 0.5 ? absent : quantity()),
       l1FeeScalar: () => (random() < 0.5 ? absent : field(() => pick(["1.5", "0", "684000"]))),
+      // ZKsync.
+      l1BatchNumber: () => (random() < 0.5 ? absent : quantity()),
+      l1BatchTxIndex: () => (random() < 0.5 ? absent : quantity()),
+      l2ToL1Logs: () =>
+        random() < 0.85
+          ? list(() =>
+              object({
+                blockNumber: quantity, blockHash: () => hex(32), l1BatchNumber: quantity, transactionIndex: quantity, shardId: quantity,
+                isService: () => pick([true, false]), sender: () => hex(20), key: () => hex(32), value: () => hex(32), transactionHash: () => hex(32),
+                logIndex: quantity, transactionLogIndex: () => (random() < 0.5 ? absent : quantity()),
+              }),
+            )
+          : pick(odd),
     });
   // Every value and key, in order, undefined ones included.
   const exactly = (o: Outcome) =>
@@ -458,12 +479,15 @@ test.each([mainnet, base, viemChains.celo])("getBlock, getTransaction, getTransa
   expect(mismatches.slice(0, 2)).toEqual([]);
 });
 
-test("getBlock, getTransaction and getTransactionReceipt on OP Stack chains and Celo build their result without JSON.parse, as on Ethereum", async () => {
+test("getBlock, getTransaction and getTransactionReceipt on OP Stack chains, Celo and ZKsync parse no more JSON than on Ethereum", async () => {
   const hash: envio.Hex = `0x${"22".repeat(32)}`;
   const replies: Record<string, unknown> = {
     eth_getBlockByNumber: { hash, number: "0x5", timestamp: "0x6", transactions: [hash], baseFeePerGas: "0x1", stateRoot: hash },
     eth_getTransactionByHash: { hash, type: "0x7e", from: addresses[1], mint: "0x5", sourceHash: hash, isSystemTx: false, nonce: "0x1", value: "0x0" },
-    eth_getTransactionReceipt: { transactionHash: hash, type: "0x7e", status: "0x1", logs: [{ address: addresses[1], logIndex: "0x0" }], l1Fee: "0x5", l1FeeScalar: "1.5", depositNonce: "0x3" },
+    eth_getTransactionReceipt: {
+      transactionHash: hash, type: "0x7e", status: "0x1", logs: [{ address: addresses[1], logIndex: "0x0", transactionLogIndex: "0x0" }],
+      l1Fee: "0x5", l1FeeScalar: "1.5", depositNonce: "0x3", l1BatchNumber: "0x9", l2ToL1Logs: [],
+    },
   };
   handler = (r) => ({ body: { jsonrpc: "2.0", id: r.id, result: replies[r.method] } });
   const parsesPerAction = async (chain: envio.Chain) => {
@@ -486,6 +510,8 @@ test("getBlock, getTransaction and getTransactionReceipt on OP Stack chains and 
     [mainnet.name]: await parsesPerAction(envioChains.mainnet),
     [base.name]: await parsesPerAction(envioChains.base),
     [envioChains.celo.name]: await parsesPerAction(envioChains.celo),
-  }).toEqual({ [mainnet.name]: [0, 0, 0], [base.name]: [0, 0, 0], [envioChains.celo.name]: [0, 0, 0] });
+    [envioChains.zksync.name]: await parsesPerAction(envioChains.zksync),
+    // The receipt's one parse is of `l2ToL1Logs`, a list in no index.
+  }).toEqual({ [mainnet.name]: [0, 0, 1], [base.name]: [0, 0, 1], [envioChains.celo.name]: [0, 0, 1], [envioChains.zksync.name]: [0, 0, 1] });
   seen.length = 0;
 });
