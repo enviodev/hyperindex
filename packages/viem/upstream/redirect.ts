@@ -136,7 +136,8 @@ export const redirectToEnvioViem = (options: {
         if (!call.test(transformed)) {
           throw new Error(`upstream/skips.ts names "${skip.test}" in ${file}, which has no such test: remove or correct the entry.`);
         }
-        transformed = transformed.replace(call, "$1.skip($2$3" + skip.test.replace(/\$/g, "$$$$") + "$3");
+        const leaves = skip.leaves === undefined ? "" : `$1(${JSON.stringify(`${skip.test} (what it leaves for later tests)`)}, () => { ${skip.leaves} });\n`;
+        transformed = transformed.replace(call, (leaves + "$1.skip($2$3" + skip.test + "$3").replace(/\$(?![123])/g, "$$$$"));
       }
       return { code: transformed, map: null };
     },

@@ -26,6 +26,7 @@ import {
   readJson,
   resolveRelative,
   vendoredViemPath,
+  viemContracts,
   viemSource,
 } from "./viemSource.ts";
 
@@ -51,9 +52,16 @@ const redirected = overridden.map((id) => {
 // viem's tests that reach these modules talk to anvil forks of live chains,
 // which viem's globalSetup starts.
 const nodeHelpers = ["test/src/anvil.ts", "test/src/bundler.ts"].map((file) => join(sourceRoot, file));
-// viem's compiled test contracts, which its repository builds with forge
-// (`contracts:build`): not in the source this script fetches.
+// With ENVIO_VIEM_ANVIL=1, the tests that need an anvil node run too, under
+// viem's own global setup, which starts its anvil forks (anvil on PATH, the
+// version viem's CI pins; the mainnet fork from VITE_ANVIL_FORK_URL, viem's
+// default archive node otherwise), and so do the tests of the actions
+// envio/viem's client replaces, each through an envio/viem client
+// (actions.ts). Those that import viem's compiled test contracts run where
+// forge, which comes with anvil, builds them.
+const withAnvil = process.env.ENVIO_VIEM_ANVIL === "1";
 const contractsDir = join(sourceRoot, "contracts");
+const contractsBuilt = withAnvil && viemContracts(sourceRoot);
 
 /**
  * What a test file reaches through its imports of viem's test helpers: the
@@ -90,7 +98,7 @@ for (const sourceFile of new Set(definitions.values())) {
     continue;
   }
   const { nodeHelper, contracts } = reachedOf(testFile);
-  if (contracts) needsContracts.push({ file: relative(sourceRoot, testFile), module: relative(sourceRoot, contracts) });
+  if (contracts && !contractsBuilt) needsContracts.push({ file: relative(sourceRoot, testFile), module: relative(sourceRoot, contracts) });
   else if (nodeHelper) needsNode.push({ file: relative(sourceRoot, testFile), helper: relative(sourceRoot, nodeHelper) });
   else selected.push(relative(sourceRoot, testFile));
 }
@@ -115,13 +123,6 @@ for (const file of [vendoredViemPath, ...readdirSync(chunksDir).map((chunk) => j
   }
 }
 
-// With ENVIO_VIEM_ANVIL=1, the tests that need an anvil node run too, under
-// viem's own global setup, which starts its anvil forks (anvil on PATH, the
-// version viem's CI pins; the mainnet fork from VITE_ANVIL_FORK_URL, viem's
-// default archive node otherwise), and so do the tests of the actions
-// envio/viem's client replaces, each through an envio/viem client
-// (actions.ts).
-const withAnvil = process.env.ENVIO_VIEM_ANVIL === "1";
 
 // The tests of the actions envio/viem's client replaces (actions.ts), run
 // with anvil: all of them fork mainnet.
@@ -129,7 +130,7 @@ const actionTests: string[] = [];
 for (const file of Object.keys(actions)) {
   const testFile = join(sourceRoot, file.replace(/\.ts$/, ".test.ts"));
   const { contracts } = reachedOf(testFile);
-  if (contracts) needsContracts.push({ file: relative(sourceRoot, testFile), module: relative(sourceRoot, contracts) });
+  if (contracts && !contractsBuilt) needsContracts.push({ file: relative(sourceRoot, testFile), module: relative(sourceRoot, contracts) });
   else actionTests.push(relative(sourceRoot, testFile));
 }
 
@@ -196,13 +197,15 @@ if (needsNode.length > 0 && !withAnvil) {
   for (const { file, helper } of needsNode) console.log(`  ${file} (imports ${helper})`);
 }
 if (needsContracts.length > 0) {
-  console.log("Not run, need viem's compiled test contracts:");
+  console.log("Not run, need viem's compiled test contracts (ENVIO_VIEM_ANVIL=1, forge on PATH):");
   for (const { file, module } of needsContracts) console.log(`  ${file} (imports ${module})`);
 }
 if (withoutTests.length > 0) console.log(`Sources without a test file: ${withoutTests.join(", ")}`);
-if (skips.length > 0) {
+const ranFiles = new Set(testModules.map((module) => relative(sourceRoot, module.moduleId)));
+const skipped = skips.filter((skip) => ranFiles.has(skip.file));
+if (skipped.length > 0) {
   console.log("Skipped (upstream/skips.ts):");
-  for (const skip of skips) console.log(`  ${skip.file} > ${skip.test}: ${skip.reason}`);
+  for (const skip of skipped) console.log(`  ${skip.file} > ${skip.test}: ${skip.reason}`);
 }
 console.log(`Tests: ${counts.passed} passed, ${counts.failed} failed, ${counts.skipped} skipped`);
 

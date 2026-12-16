@@ -3,8 +3,8 @@
 // those functions are defined in.
 
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join, relative } from "node:path";
+import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { basename, dirname, join, relative } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 export const packageDir = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -39,6 +39,47 @@ export const viemSource = (version: string): string => {
   git("-C", dir, "-c", "advice.detachedHead=false", "checkout", "--quiet");
   writeFileSync(completeMarker, "");
   return dir;
+};
+
+/**
+ * viem's compiled test contracts, as its `contracts:build` script makes
+ * them: `contracts/` and its submodules checked out into `sourceRoot`, built
+ * with forge (foundry's, as anvil is), and their ABIs and bytecode written
+ * to `contracts/generated.ts`, which viem's tests import. Done once per
+ * checkout; false where forge isn't on PATH.
+ */
+export const viemContracts = (sourceRoot: string): boolean => {
+  const generated = join(sourceRoot, "contracts", "generated.ts");
+  if (existsSync(generated)) return true;
+  try {
+    execFileSync("forge", ["--version"], { stdio: "ignore" });
+  } catch {
+    return false;
+  }
+  const run = (command: string, ...args: string[]) =>
+    execFileSync(command, args, { cwd: sourceRoot, stdio: ["ignore", "ignore", "inherit"] });
+  console.log(`Building viem's test contracts in ${relative(packageDir, sourceRoot)}`);
+  run("git", "sparse-checkout", "add", "/contracts/");
+  // The submodules' URLs are SSH ones, which need a GitHub key.
+  run("git", "-c", "url.https://github.com/.insteadOf=git@github.com:", "submodule", "update", "--init", "--depth", "1", "--recursive", "--quiet");
+  run("forge", "build", "--quiet", "--config-path", "./contracts/foundry.toml");
+  // As viem's scripts/generateTypedArtifacts.ts: one export per contract
+  // name, the first found.
+  const outDir = join(sourceRoot, "contracts", "out");
+  const artifacts = (readdirSync(outDir, { recursive: true }) as string[])
+    .filter((file) => file.endsWith(".json") && !file.startsWith("build-info"))
+    .sort();
+  const names = new Set<string>();
+  let module = "";
+  for (const file of artifacts) {
+    const name = basename(file, ".json");
+    if (names.has(name)) continue;
+    names.add(name);
+    const { abi, bytecode } = readJson(join(outDir, file));
+    module += `export const ${name} = ${JSON.stringify({ abi, bytecode }, null, 2)} as const;\n\n`;
+  }
+  writeFileSync(generated, module);
+  return true;
 };
 
 /** envio/viem's entry. */
