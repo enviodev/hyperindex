@@ -138,8 +138,8 @@ pub struct SafeCheckpoint {
 impl Indexer {
     /// Builds every chain from where it starts and starts fetching and
     /// processing. A chain fetches from the sources config.yaml names, or
-    /// from a test's `scriptedSources`, with `scriptedSourceChainIds` naming
-    /// each one's chain, in their place. Everything the loops ask goes to `dispatch`.
+    /// from a test's `scriptedSources` for it, in their place. Everything the
+    /// loops ask goes to `dispatch`.
     #[napi]
     pub fn start(
         &self,
@@ -148,7 +148,6 @@ impl Indexer {
         registrations: &CompiledRegistrations,
         chains: Vec<StartChain>,
         scripted_sources: Vec<&ScriptedSource>,
-        scripted_source_chain_ids: Vec<i64>,
         logger: &Logger,
         clock: &ClockHandle,
         dispatch: Function<HostRequest, ()>,
@@ -180,8 +179,7 @@ impl Indexer {
         });
         let max_addresses_per_request = u32::try_from(config.max_addr_in_partition)
             .map_err(|_| napi::Error::from_reason("maxAddrInPartition must fit in a u32"))?;
-        let mut scripted_sources_by_chain =
-            scripted_sources_by_chain(&scripted_sources, &scripted_source_chain_ids);
+        let mut scripted_sources_by_chain = scripted_sources_by_chain(&scripted_sources);
         let mut rows = indexing.starting_rows();
         let mut built = Vec::with_capacity(chains.len());
         for chain in chains {

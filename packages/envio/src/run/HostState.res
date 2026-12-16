@@ -191,7 +191,7 @@ let make = (
   // What Rust builds each chain from, and a test's sources for it.
   ~registrations: Core.compiledRegistrations,
   ~startChains: array<Runtime.startChain>=[],
-  ~scriptedSources: array<(ChainId.t, Core.scriptedSource)>=[],
+  ~scriptedSources: array<Core.scriptedSource>=[],
   ~sourceTiming: Runtime.nativeTiming={},
   ~targetBufferSize=config.env.indexingMaxBufferSize,
   ~inMemoryObjectsTarget=config.env.inMemoryObjectsTarget->Int.toFloat,
@@ -314,8 +314,8 @@ let makeFromDbState = (
   ~effectCallRecorder=?,
   // The test indexer's `simulate` items as JSON, by chain id.
   ~simulateByChainId=Dict.make(),
-  // A test's sources, each with its chain's id: the chain fetches from them
-  // instead of config.yaml's.
+  // A test's sources: the chain each serves fetches from them instead of
+  // config.yaml's.
   ~scriptedSources=[],
 ) => {
   let clock =

@@ -427,7 +427,7 @@ let run = async (
       baseConfig
       ->ScriptedSource.sourcesOf
       ->Array.filter(((chainId, _)) => config.chainMap->ChainMap.keys->Array.includes(chainId))
-      ->Array.map(((chainId, source)) => (chainId, source.native(~clock)))
+      ->Array.map(((_, source)) => source.native(~clock))
     }
     let client = await Indexer.make(
       ~scriptedSources=scriptedSources(startupTiming),

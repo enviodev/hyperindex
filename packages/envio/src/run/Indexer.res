@@ -49,7 +49,6 @@ external makeNative: (
   Core.projectConfig,
   options,
   array<Core.scriptedSource>,
-  array<ChainId.t>,
   Logger.native,
   array<string>,
   Clock.native,
@@ -103,9 +102,9 @@ let make = async (
   ~headRetry=?,
   ~sourceTiming: Runtime.timing={},
   ~serve=?,
-  // A test's sources, each with its chain's id: they read the head of a
-  // `latest` chain instead of config.yaml's.
-  ~scriptedSources: array<(ChainId.t, Core.scriptedSource)>=[],
+  // A test's sources: they read the head of the `latest` chain they serve
+  // instead of config.yaml's.
+  ~scriptedSources: array<Core.scriptedSource>=[],
 ) => {
   let clock = sourceTiming.clock->Option.getOr(Clock.real)
 
@@ -121,8 +120,7 @@ let make = async (
       sourceTiming: sourceTiming->Runtime.nativeTimingOf,
       ?serve,
     },
-    scriptedSources->Array.map(((_, source)) => source),
-    scriptedSources->Array.map(((chainId, _)) => chainId),
+    scriptedSources,
     logger.output.native,
     logger.boundFieldsJson,
     clock.native(),

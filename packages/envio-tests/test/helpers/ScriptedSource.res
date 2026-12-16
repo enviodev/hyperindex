@@ -556,6 +556,7 @@ module Native = {
     | OnReorg({})
 
   type info = {
+    chainId: ChainId.t,
     name: string,
     sourceFor: Source.sourceFor,
     pollingInterval: int,
@@ -1203,13 +1204,17 @@ let make = (
         respond: response => {
           let latestFetchedBlockNumber =
             response.latestFetchedBlockNumber->Option.getOr(toBlock->Option.getOr(fromBlock))
-          // Built first, so a reply that can't be built leaves the query pending.
-          native
-          ->Native.buildItemsPage(
-            call,
-            response->toNativeReply(~fromBlock, ~latestFetchedBlockNumber),
+          // Built first, so a reply that can't be built leaves the query
+          // pending. A query that only arrived, outside a run, builds nothing.
+          native->Option.forEach(
+            native =>
+              native
+              ->Native.buildItemsPage(
+                call,
+                response->toNativeReply(~fromBlock, ~latestFetchedBlockNumber),
+              )
+              ->Array.forEach(item => droppedItems->Array.push(item)->ignore),
           )
-          ->Array.forEach(item => droppedItems->Array.push(item)->ignore)
           settle()
           resolve({
             Source.result: Ok(
@@ -1302,7 +1307,7 @@ let make = (
         | exception exn => native()->Native.threw(call, exn->Native.message)
         }
       | GetItems({call, query}) =>
-        switch getItems(~native=native(), ~call, query) {
+        switch getItems(~native=Some(native()), ~call, query) {
         | promise =>
           promise->answerWhenSettled(~call, ({result, requestStats}) =>
             switch result {
@@ -1354,6 +1359,7 @@ let make = (
       }
     let made = Core.getAddon().testing.scriptedSource->Native.make(
       {
+        chainId,
         name: "ScriptedSource",
         sourceFor,
         pollingInterval,
@@ -1512,7 +1518,7 @@ let make = (
       height: () => getHeight()->ignore,
       itemsQuery: (~partitionId) =>
         getItems(
-          ~native=%raw(`{buildItemsPage: () => []}`),
+          ~native=None,
           ~call=0,
           {
             partitionId,

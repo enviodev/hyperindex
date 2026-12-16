@@ -347,8 +347,7 @@ impl Indexer {
     /// `storage` names: connects them, makes them fit the config, and resumes
     /// where each chain starts. What reads the head of a chain whose
     /// `start_block` is `latest`: the sources config.yaml names, or a test's
-    /// `scriptedSources`, with `scriptedSourceChainIds` naming each one's
-    /// chain, in their place. Logs through
+    /// `scriptedSources` for it, in their place. Logs through
     /// `logger`, with `boundFieldsJson` as the JavaScript logger binds them.
     #[napi(ts_return_type = "Promise<Indexer>")]
     pub fn make<'env>(
@@ -357,7 +356,6 @@ impl Indexer {
         config: &config::ProjectConfig,
         options: MakeOptions,
         scripted_sources: Vec<&ScriptedSource>,
-        scripted_source_chain_ids: Vec<i64>,
         logger: &Logger,
         bound_fields_json: Vec<String>,
         clock: &ClockHandle,
@@ -413,15 +411,14 @@ impl Indexer {
             }
             None => (None, 0.),
         };
-        let scripted_sources_by_chain =
-            scripted_sources_by_chain(&scripted_sources, &scripted_source_chain_ids);
+        let scripted_sources_by_chain = scripted_sources_by_chain(&scripted_sources);
         let startup = &config.startup;
         let heads = latest_start_block::SourceHeads {
             // Only the height is read, never an address-filtered range.
             sources_configs_by_chain: startup
                 .chains
                 .iter()
-                .filter(|chain| !scripted_source_chain_ids.contains(&chain.id))
+                .filter(|chain| !scripted_sources_by_chain.contains_key(&chain.id))
                 .filter_map(|chain| config.chain_sources(chain.id, 1))
                 .map(|sources| (sources.chain_id, sources))
                 .collect(),

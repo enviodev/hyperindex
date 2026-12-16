@@ -258,18 +258,13 @@ let eventConfigOf = (parsed: parsed, ~chainId, ~contractName, ~eventName) =>
   )
   ->Option.getOrThrow
 
-// The instruction and log fields an SVM item delivers, one bit each, packed as
-// `svm_field_bits` in `packages/cli/src/chain_buffer/deliver.rs` packs them.
+// The `fields` bits of an SVM item that delivers the instruction and log
+// fields named.
 let svmFieldBits = (~instruction=[], ~log=[]) => {
-  let bitOf = (names, ~offset, name) =>
-    switch names->Array.indexOf(name) {
-    | -1 => 0
-    | position => 1->Int.shiftLeft(offset + position)
-    }
-  let instructionNames = ["programId", "data", "path", "isInner", "accounts", "accountArguments"]
-  let logNames = ["kind", "message"]
+  let bitsOf = (names, table) =>
+    names->Array.map(name => 1->Int.shiftLeft(table->Dict.getUnsafe(name)))
   Array.concat(
-    instruction->Array.map(name => instructionNames->bitOf(~offset=0, name)),
-    log->Array.map(name => logNames->bitOf(~offset=instructionNames->Array.length, name)),
+    instruction->bitsOf(SvmEventItem.instructionFieldBits),
+    log->bitsOf(SvmEventItem.logFieldBits),
   )->Array.reduce(0, Int.bitwiseOr)
 }

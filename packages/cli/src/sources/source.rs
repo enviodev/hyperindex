@@ -107,7 +107,6 @@ enum HeightSubscriptionTarget {
 }
 
 /// What the fetch loop asks a source for.
-#[derive(Clone)]
 pub(crate) struct ItemsQuery {
     pub from_block: u32,
     /// Inclusive. Absent asks for everything the backend has from

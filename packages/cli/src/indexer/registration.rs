@@ -1681,7 +1681,7 @@ impl CompiledRegistrations {
             };
             match &entry.filter {
                 EventFilter::Scripted { .. } => {
-                    unreachable!("a mock registration has no event to look up")
+                    unreachable!("a scripted registration has no event to look up")
                 }
                 EventFilter::Evm(filters) => evm.push(OnEventRegistrationInput {
                     index: i64::from(index),
@@ -1889,10 +1889,7 @@ impl CompiledRegistrations {
             transactions,
         })
     }
-}
 
-#[napi]
-impl CompiledRegistrations {
     /// The chain's registrations by name, for a scripted source.
     pub(crate) fn registration_names(&self, chain_id: i64) -> RegistrationNames {
         let empty = CompiledChain::default();
@@ -1922,7 +1919,10 @@ impl CompiledRegistrations {
                 .collect(),
         }
     }
+}
 
+#[napi]
+impl CompiledRegistrations {
     /// Where `entry`'s event sits in `Config.chain`, which lists the chain's
     /// contracts as `host_chain` does and each contract's events as the
     /// config's contract does.

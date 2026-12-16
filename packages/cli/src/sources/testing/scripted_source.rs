@@ -19,10 +19,10 @@ use napi_derive::napi;
 use tokio::sync::oneshot;
 
 use crate::address_store::{AddressSet, AddressStore};
+use crate::chain_buffer::Shared;
 use crate::chain_buffer::decoded::DecodedEvent;
 use crate::chain_buffer::page::{ObservedBlock, Page, PageData};
 use crate::chain_buffer::simulate_evm::push_simulated_transaction;
-use crate::chain_buffer::{Ecosystem, Shared};
 use crate::clock::{Clock, ClockHandle};
 use crate::indexer::registration::RegistrationNames;
 use crate::js_thread::{Delivery, JsCallback, JsThread, run_woken};
@@ -138,6 +138,8 @@ pub enum ScriptedCall {
 
 #[napi(object)]
 pub struct ScriptedSourceInfo {
+    /// The chain it serves, in place of the sources config.yaml names.
+    pub chain_id: i64,
     pub name: String,
     pub source_for: SourceFor,
     pub polling_interval: u32,
@@ -223,6 +225,11 @@ impl Inner {
         call
     }
 
+    /// The open stream's sink, the lock released before the sink runs.
+    fn sink(&self) -> Option<Arc<dyn StreamSink>> {
+        self.stream.lock().clone()
+    }
+
     fn take(&self, call: u32) -> Option<Pending> {
         self.pending.lock().remove(&call)
     }
@@ -230,21 +237,21 @@ impl Inner {
     fn chain(&self) -> napi::Result<&ScriptedChain> {
         self.chain.get().ok_or_else(|| {
             napi::Error::from_reason(
-                "The scripted source was asked for items before its chain was built.",
+                "The scripted source was answered before a run built its chain.",
             )
         })
     }
 
-    /// The query as the test reads it.
+    /// The query as the test reads it. The source is bound before its run
+    /// asks it anything, so every index names a registration.
     fn describe(&self, query: &ItemsQuery, address_set: &AddressSet) -> ScriptedQuery {
         let names = self.chain.get().map(|chain| &chain.names);
-        let named =
-            |indexes: &[u32], name: &dyn Fn(&RegistrationNames, usize) -> Option<String>| {
-                indexes
-                    .iter()
-                    .filter_map(|index| names.and_then(|names| name(names, *index as usize)))
-                    .collect()
-            };
+        let named = |indexes: &[u32], list: Option<&Vec<String>>| -> Vec<String> {
+            indexes
+                .iter()
+                .filter_map(|index| list?.get(*index as usize).cloned())
+                .collect()
+        };
         ScriptedQuery {
             partition_id: query.partition_id.clone(),
             from_block: query.from_block,
@@ -265,12 +272,13 @@ impl Inner {
                     })
                 })
                 .collect(),
-            block_handlers: named(&query.on_block_registration_indexes, &|names, index| {
-                names.blocks.get(index).cloned()
-            }),
+            block_handlers: named(
+                &query.on_block_registration_indexes,
+                names.map(|names| &names.blocks),
+            ),
             transaction_handlers: named(
                 &query.on_transaction_registration_indexes,
-                &|names, index| names.transactions.get(index).cloned(),
+                names.map(|names| &names.transactions),
             ),
             client_filtered_contracts: query.client_filtered_contracts.clone(),
         }
@@ -397,7 +405,7 @@ fn build_items_page(
                     anyhow::bail!(
                         "An item names no event, so it goes to the chain's scripted event, but \
                          chain {} has none: it has no contract to deliver it through.",
-                        query_chain_label(chain)
+                        names.chain_id
                     );
                 }
                 scripted
@@ -425,7 +433,7 @@ fn build_items_page(
                     anyhow::bail!(
                         "An item names event \"{name}\", but chain {} has no handler registered \
                          for it. Registered: {}",
-                        query_chain_label(chain),
+                        names.chain_id,
                         listed.join(", ")
                     );
                 }
@@ -492,10 +500,6 @@ fn build_items_page(
     Ok(page)
 }
 
-fn query_chain_label(chain: &ScriptedChain) -> String {
-    chain.names.chain_id.to_string()
-}
-
 /// A scripted source, as the fetch loop holds it.
 #[napi(namespace = "testing")]
 #[derive(Clone)]
@@ -503,20 +507,14 @@ pub struct ScriptedSource {
     inner: Arc<Inner>,
 }
 
-fn sink(inner: &Inner) -> Option<Arc<dyn StreamSink>> {
-    inner.stream.lock().clone()
-}
-
-/// The scripted sources by chain, from the sources and their chain ids side
-/// by side.
+/// The scripted sources by the chain each serves.
 pub(crate) fn scripted_sources_by_chain(
     sources: &[&ScriptedSource],
-    chain_ids: &[i64],
 ) -> HashMap<i64, Vec<ScriptedSource>> {
     let mut by_chain: HashMap<i64, Vec<ScriptedSource>> = HashMap::new();
-    for (source, chain_id) in sources.iter().zip(chain_ids) {
+    for source in sources {
         by_chain
-            .entry(*chain_id)
+            .entry(source.inner.info.chain_id)
             .or_default()
             .push((*source).clone());
     }
@@ -652,11 +650,7 @@ impl ScriptedSource {
                 block_timestamp: block.block_timestamp.map(i64::from),
             })
             .collect();
-        let ecosystem = self
-            .inner
-            .chain
-            .get()
-            .map_or(Ecosystem::Evm, |chain| chain.shared.ecosystem);
+        let ecosystem = self.inner.chain()?.shared.ecosystem;
         let page = PageData::of_observed_blocks(ecosystem, &observed)?;
         if let Some(Pending::BlockHashes(answer)) = self.inner.take(call) {
             let _ = answer.send(Ok(BlockHashesAnswer::Hashes {
@@ -717,7 +711,7 @@ impl ScriptedSource {
 
     #[napi]
     pub fn push_height(&self, env: Env, height: u32) -> napi::Result<()> {
-        if let Some(sink) = sink(&self.inner) {
+        if let Some(sink) = self.inner.sink() {
             sink.on_height(u64::from(height));
         }
         run_woken(env)
@@ -725,7 +719,7 @@ impl ScriptedSource {
 
     #[napi]
     pub fn push_live(&self) {
-        if let Some(sink) = sink(&self.inner) {
+        if let Some(sink) = self.inner.sink() {
             sink.on_status(StreamStatus::Live);
         }
     }
@@ -738,7 +732,7 @@ impl ScriptedSource {
                 "No height stream down reason is labelled {label}. This is a bug in envio: report it at https://github.com/enviodev/hyperindex/issues."
             ))
         })?;
-        if let Some(sink) = sink(&self.inner) {
+        if let Some(sink) = self.inner.sink() {
             sink.on_status(StreamStatus::Down { reason, detail });
         }
         Ok(())

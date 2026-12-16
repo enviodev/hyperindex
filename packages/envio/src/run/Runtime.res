@@ -207,20 +207,19 @@ external startNative: (
   Core.compiledRegistrations,
   array<startChain>,
   array<Core.scriptedSource>,
-  array<ChainId.t>,
   Logger.native,
   Clock.native,
   request => unit,
 ) => unit = "start"
 
-// Builds every chain and starts fetching and processing. A chain with
-// `scriptedSources`, a test's, fetches from them instead of config.yaml's.
+// Builds every chain and starts fetching and processing. A chain a test's
+// `scriptedSources` serve fetches from them instead of config.yaml's.
 let start = (
   indexer: t,
   ~config,
   ~registrations: Core.compiledRegistrations,
   ~chains,
-  ~scriptedSources: array<(ChainId.t, Core.scriptedSource)>,
+  ~scriptedSources: array<Core.scriptedSource>,
   ~logger: Logger.t,
   ~clock: Clock.t,
   ~dispatch,
@@ -229,8 +228,7 @@ let start = (
     config,
     registrations,
     chains,
-    scriptedSources->Array.map(((_, source)) => source),
-    scriptedSources->Array.map(((chainId, _)) => chainId),
+    scriptedSources,
     logger.output.native,
     clock.native(),
     dispatch,
