@@ -1305,9 +1305,11 @@ export function encodeEventTopics(parameters) {
 //   where the chain has no formatter of its own for it, or OP Stack's,
 //   Celo's or ZKsync's.
 export function createPublicClient(parameters) {
-  const client = viem.createPublicClient(parameters);
+  // viem's createPublicClient, its actions bound once, by withActions.
+  const { key = "public", name = "Public Client" } = parameters;
+  const client = viem.createClient({ ...parameters, key, name, type: "publicClient" });
   const calls = client.transport[nativeCalls];
-  const getLogs = getLogsOf(client, calls, client.getLogs);
+  const getLogs = getLogsOf(client, calls, (parameters) => viemActions.getLogs(client, parameters));
   const actions = {
     getLogs,
     getContractEvents: (parameters) => getContractEvents(getLogs, parameters),
@@ -1329,17 +1331,17 @@ export function createPublicClient(parameters) {
     addsNothingToACall(formatters?.transactionRequest) &&
     !(typeof client.batch?.multicall === "object" && client.batch.multicall.deployless)
   ) {
-    const viemReadContract = client.readContract;
+    const viemReadContract = (parameters) => viemActions.readContract(client, parameters);
     actions.readContract = (parameters) => readContractNatively(client, calls, viemReadContract, parameters);
   }
   return withActions(client, actions);
 }
 
-// `client` with `actions` in place of viem's. viem's other actions reach
-// these through the client they were bound to (watchContractEvent calls
-// getFilterChanges, multicall readContract, waitForTransactionReceipt
-// getTransactionReceipt...), which is `client`, without them: they are
-// bound again here, to the client with `actions`.
+// `client`, viem's bare createClient, with viem's public actions and
+// `actions` in their place. viem's actions reach one another through the
+// client they are bound to (watchContractEvent calls getFilterChanges,
+// multicall readContract, waitForTransactionReceipt getTransactionReceipt...),
+// so they are bound to the client that has `actions`.
 const withActions = (client, actions) =>
   client
     .extend(() => actions)
