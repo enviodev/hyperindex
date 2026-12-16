@@ -5,6 +5,7 @@
  * 1. Compiles ReScript sources (in-source, inside packages/envio)
  * 2. Vendors the pinned viem into packages/envio/viem/vendor (vendor-viem.ts)
  * 3. Copies publish-worthy files into a dist directory
+ * 4. Bundles envio's npm dependencies into it (vendor-dependencies.ts)
  * 3. Writes a publish-ready package.json into dist
  *
  * Usage:
@@ -17,6 +18,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { execSync } from "node:child_process";
 import { parseArgs } from "node:util";
+import { vendorDependencies } from "./vendor-dependencies.ts";
 import { vendorViem } from "./vendor-viem.ts";
 
 // ── Types ────────────────────────────────────────────────────────────
@@ -70,6 +72,8 @@ export function buildPackageJson(
   delete pkg.private;
   delete pkg.scripts;
   delete pkg.devDependencies;
+  // Bundled into the artifact by vendor-dependencies.ts.
+  delete pkg.dependencies;
 
   pkg.bin = "./bin.mjs";
 
@@ -194,6 +198,9 @@ export async function build(opts: BuildOptions): Promise<void> {
   // 2. Copy publish files to dist
   copyPublishFiles(envioDir, outDir);
   console.log(`Copied publish files to ${outDir}`);
+
+  const vendored = await vendorDependencies(outDir, envioDir);
+  console.log(`Bundled ${vendored.join(", ")} into ${path.join(outDir, "src", "vendor")}`);
 
   // 3. Write publish-ready package.json into dist
   const devPkg = JSON.parse(

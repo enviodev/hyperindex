@@ -8,7 +8,9 @@
 
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { builtinModules } from "node:module";
 import { ENVIO_DIR, isRescriptSource, readPublishFiles } from "./build-artifact.ts";
+import { bareSpecifiers, packageNameOf } from "./vendoring.ts";
 
 // License files that must ship inside the licenses/ directory.
 const REQUIRED_LICENSES = [
@@ -25,6 +27,12 @@ const REQUIRED_COMPILED = [
   "src/Main.res.mjs",
   "src/Bin.res.mjs",
 ];
+
+// Imports a bundled module may make of what the artifact does not ship, as
+// the npm package it bundles does: ws (in envio/viem) loads its optional
+// native speedups in a try/catch, and envio/viem/tempo needs mppx, an optional
+// peer dependency of viem, for its payment actions.
+const OPTIONAL_IMPORTS = new Set(["bufferutil", "utf-8-validate", "mppx"]);
 
 // envio/viem's vendored viem (vendor-viem.ts): its code, types and licenses.
 const REQUIRED_VENDORED_VIEM = [
@@ -80,6 +88,14 @@ export function verifyArtifact(dir: string, envioDir: string = ENVIO_DIR): strin
   }
 
   for (const file of fs.readdirSync(dir, { recursive: true, encoding: "utf-8" })) {
+    if (/\.m?js$/.test(file)) {
+      for (const specifier of bareSpecifiers(fs.readFileSync(path.join(dir, file), "utf-8"))) {
+        const name = packageNameOf(specifier);
+        if (!builtinModules.includes(name) && !OPTIONAL_IMPORTS.has(name)) {
+          errors.push(`${file} imports ${specifier}, which the artifact neither ships nor depends on`);
+        }
+      }
+    }
     if (isRescriptSource(file)) {
       errors.push(`ReScript source in artifact, only its compiled .res.mjs should ship: ${file}`);
     }
@@ -98,15 +114,9 @@ export function verifyArtifact(dir: string, envioDir: string = ENVIO_DIR): strin
       if (pkg.private) errors.push("package.json still has private: true");
       if (pkg.bin !== "./bin.mjs") errors.push(`package.json bin is "${pkg.bin}", expected "./bin.mjs"`);
       if (!pkg.optionalDependencies) errors.push("package.json missing optionalDependencies");
-      if (!pkg.dependencies) errors.push("package.json missing dependencies");
+      if (pkg.dependencies) errors.push("package.json has dependencies: the artifact bundles them (vendor-dependencies.ts)");
       if (pkg.devDependencies) errors.push("package.json still has devDependencies");
-      const deps = pkg.dependencies as Record<string, unknown> | undefined;
-      if (deps && "rescript" in deps) {
-        errors.push("package.json dependencies must not include 'rescript' (compiler is build-time only)");
-      }
-      if (deps && "viem" in deps) {
-        errors.push("package.json dependencies must not include 'viem': envio/viem ships it vendored");
-      }
+
     }
   }
 

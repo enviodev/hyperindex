@@ -34,6 +34,8 @@ const envioDirWithExtraFile = (): string => {
       fs.symlinkSync(path.join(ENVIO_DIR, file), path.join(envioDir, file));
     }
   }
+  // The dependencies the build bundles are found from envioDir.
+  fs.symlinkSync(path.join(ENVIO_DIR, "node_modules"), path.join(envioDir, "node_modules"));
   pkg.files = [...pkg.files, "extra.txt"];
   fs.writeFileSync(path.join(envioDir, "package.json"), JSON.stringify(pkg));
   fs.writeFileSync(path.join(envioDir, "extra.txt"), "extra");
@@ -80,20 +82,78 @@ test("verification fails when a package.json `files` entry is missing from the a
   assert.deepEqual(verifyArtifact(outDir, envioDir), ["Missing: extra.txt"]);
 });
 
-// A project outside the repository, where no viem is installed, gets viem and
-// its types from envio alone.
-test("envio/viem from the artifact runs and type-checks without viem installed", async () => {
-  const outDir = await buildArtifact(ENVIO_DIR);
-  const project = makeTempDir("envio-viem-consumer-");
+// A project outside the repository with the artifact as its only package,
+// strict and with library checking on. Returns its type errors and what its
+// index.ts prints.
+const runConsumer = (artifactDir: string, source: string): { typeErrors: string; output: unknown } => {
+  const project = makeTempDir("envio-consumer-");
   fs.mkdirSync(path.join(project, "node_modules"));
-  fs.symlinkSync(outDir, path.join(project, "node_modules", "envio"));
+  fs.symlinkSync(artifactDir, path.join(project, "node_modules", "envio"));
   fs.writeFileSync(path.join(project, "package.json"), JSON.stringify({ type: "module" }));
   fs.writeFileSync(
     path.join(project, "tsconfig.json"),
     JSON.stringify({ compilerOptions: { strict: true, module: "nodenext", noEmit: true, types: [] }, files: ["index.ts"] }),
   );
-  fs.writeFileSync(
-    path.join(project, "index.ts"),
+  fs.writeFileSync(path.join(project, "index.ts"), source);
+  const tsc = path.join(import.meta.dirname, "..", "node_modules", ".bin", "tsc");
+  let typeErrors = "";
+  try {
+    execFileSync(tsc, ["-p", project], { encoding: "utf-8" });
+  } catch (error) {
+    typeErrors = (error as { stdout: string }).stdout;
+  }
+  // Node strips the types.
+  const output = JSON.parse(execFileSync(process.execPath, ["index.ts"], { cwd: project, encoding: "utf-8" }));
+  return { typeErrors, output };
+};
+
+test("envio from the artifact runs and type-checks with no other package installed", async () => {
+  const outDir = await buildArtifact(ENVIO_DIR);
+  const consumer = runConsumer(
+    outDir,
+    `import { S } from "envio";
+
+const transferSchema = S.schema({ from: S.string, value: S.bigint });
+const transfer: { from: string; value: bigint } = S.parseOrThrow({ from: "0xa", value: "10" }, transferSchema);
+// @ts-expect-error value is a bigint
+const notABigint: { from: string; value: string } = S.parseOrThrow({ from: "0xa", value: "10" }, transferSchema);
+const parseError = (() => {
+  try {
+    S.parseOrThrow({ from: 1, value: "10" }, transferSchema);
+  } catch (error) {
+    return (error as Error).message;
+  }
+})();
+const rescriptSchemaFound = await import("rescript-schema" as string).then(() => true, () => false);
+console.log(JSON.stringify({ transfer: { ...transfer, value: String(transfer.value) }, parseError, rescriptSchemaFound }));
+`,
+  );
+
+  assert.deepEqual(
+    { consumer, dependencies: JSON.parse(fs.readFileSync(path.join(outDir, "package.json"), "utf-8")).dependencies },
+    {
+      consumer: {
+        typeErrors: "",
+        output: {
+          transfer: { from: "0xa", value: "10" },
+          parseError: 'Failed parsing at ["from"]. Reason: Expected string, received 1',
+          rescriptSchemaFound: false,
+        },
+      },
+      dependencies: undefined,
+    },
+  );
+});
+
+// A project outside the repository, where no viem is installed, gets viem and
+// its types from envio alone.
+test("envio/viem from the artifact runs and type-checks without viem installed", async () => {
+  const outDir = await buildArtifact(ENVIO_DIR);
+  // envio/viem/native.js finds the addon through ENVIO_VIEM_ADDON, which
+  // loading it from the checkout sets.
+  await import(path.join(ENVIO_DIR, "viem", "native.js"));
+  const { typeErrors, output } = runConsumer(
+    outDir,
     `import { createPublicClient, http, keccak256, type Address, type Hex } from "envio/viem";
 import { privateKeyToAccount } from "envio/viem/accounts";
 import { mainnet } from "envio/viem/chains";
@@ -110,20 +170,8 @@ console.log(JSON.stringify({ chainId, clientChainId, hash, address, viemFound })
 `,
   );
 
-  const tsc = path.join(import.meta.dirname, "..", "node_modules", ".bin", "tsc");
-  let typeErrors = "";
-  try {
-    execFileSync(tsc, ["-p", project], { encoding: "utf-8" });
-  } catch (error) {
-    typeErrors = (error as { stdout: string }).stdout;
-  }
-  // Node strips the types; envio/viem/native.js finds the addon through
-  // ENVIO_VIEM_ADDON, which loading it from the checkout sets.
-  await import(path.join(ENVIO_DIR, "viem", "native.js"));
-  const output = execFileSync(process.execPath, ["index.ts"], { cwd: project, encoding: "utf-8" });
-
   assert.deepEqual(
-    { typeErrors, run: JSON.parse(output) },
+    { typeErrors, run: output },
     {
       typeErrors: "",
       run: {
