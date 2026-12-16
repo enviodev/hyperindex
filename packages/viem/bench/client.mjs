@@ -70,6 +70,7 @@ for (const [name, lib] of [["viem", viem], ["envio", envio]]) {
   await run(`${name}: readContract, multicall3`, 3, 4096, balance(multicall));
   const contracts = addresses.slice(0, 100).map((a) => ({ address: addresses[0], abi: erc20, functionName: "balanceOf", args: [a] }));
   await run(`${name}: multicall, 100 contracts`, 3, 16, () => plain.multicall({ contracts }));
+  await run(`${name}: getBalance`, 3, 256, (i) => plain.getBalance({ address: addresses[i % 4096] }));
   await run(`${name}: getTransaction`, 3, 256, (i) => plain.getTransaction({ hash: hashes[i % 4096] }));
   await run(`${name}: getTransactionReceipt (4 logs)`, 3, 256, (i) => plain.getTransactionReceipt({ hash: hashes[i % 4096] }));
   await run(`${name}: getBlock, 150 tx hashes`, 3, 64, (i) => plain.getBlock({ blockNumber: BigInt(i + 1) }));

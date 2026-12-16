@@ -614,16 +614,68 @@ test("viem's actions built on these reads take their native paths: multicall, wa
     data: viem.encodeAbiParameters([{ type: "uint256" }], [5n]), transactionHash: `0x${"22".repeat(32)}`, transactionIndex: "0x0",
   };
   handler = (r) => ({ body: { jsonrpc: "2.0", id: r.id, result: r.method === "eth_getFilterChanges" ? [rpcLog] : "0x1" } });
-  const watched = (lib: typeof viem | typeof envio, chain: viem.Chain) =>
-    new Promise((resolve) => {
+  const uninstalls = () => seen.filter(({ body }) => body.method === "eth_uninstallFilter").length;
+  // The logs of one poll; unwatching uninstalls the filter after, which is
+  // waited for so that its request lands here.
+  const watched = async (lib: typeof viem | typeof envio, chain: viem.Chain) => {
+    const before = uninstalls();
+    const logs = await new Promise((resolve) => {
       const c = (lib as typeof viem).createPublicClient({ chain, transport: (lib as typeof viem).http(url) });
       const unwatch = c.watchContractEvent({ abi: events, address: token, poll: true, pollingInterval: 10, onLogs: (logs) => (unwatch(), resolve(logs)) });
     });
+    while (uninstalls() === before) await new Promise((resolve) => setTimeout(resolve, 5));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    return logs;
+  };
   expect(await watched(envio as any, envioChains.mainnet as any)).toEqual(await watched(viem, mainnet));
   const watch = await parsesOf(() => watched(envio as any, envioChains.mainnet as any));
   expect(watch.methods).toContain("eth_getFilterChanges");
   expect(watch.parses).toBe(watch.methods.filter((method) => method !== "eth_getFilterChanges").length);
   seen.length = 0;
+});
+
+test("getBalance, getCode, getStorageAt and getTransactionCount return what viem returns, sent from Rust", async () => {
+  const results: Record<string, unknown> = {
+    eth_getBalance: "0xde0b6b3a7640000",
+    eth_getCode: "0x6080",
+    eth_getStorageAt: `0x${"00".repeat(31)}2a`,
+    eth_getTransactionCount: "0x1b",
+  };
+  const answer = (result: (method: string) => unknown): Handler => (r) => ({ body: { jsonrpc: "2.0", id: r.id, result: result(r.method) } });
+  const reads = (c: any, block: Record<string, unknown>) => [
+    () => c.getBalance({ address: addresses[1], ...block }),
+    () => c.getCode({ address: addresses[1], ...block }),
+    () => c.getStorageAt({ address: addresses[1], slot: "0x0", ...block }),
+    () => c.getTransactionCount({ address: addresses[1], ...block }),
+  ];
+  const blocks = [{}, { blockNumber: 16n }, { blockTag: "safe" }, { blockTag: null }, { blockNumber: 16n, blockTag: "earliest" }, { blockHash: `0x${"11".repeat(32)}` }, { requireCanonical: true }, { blockNumber: -1n }];
+  for (const [handler_, odd] of [
+    [answer((m) => results[m]), false],
+    [answer((m) => (m === "eth_getCode" ? "0x" : "0x0")), false],
+    [answer(() => null), true],
+    [answer(() => "0xzz"), true],
+  ] as const) {
+    handler = handler_;
+    // A reply viem's conversion throws on is sent again by viem: compare outcomes only.
+    for (const block of blocks) for (let i = 0; i < 4; i++) await same((c) => reads(c, block)[i](), odd ? { sameRequests: false } : {});
+  }
+  handler = (r) => ({ body: { jsonrpc: "2.0", id: r.id, error: { code: -32000, message: "header not found" } } });
+  for (let i = 0; i < 4; i++) await same((c) => reads(c, {})[i](), {});
+  handler = answering;
+  await same((c) => c.getBalance({ address: addresses[1] }), { client: { batch: { multicall: true } } });
+  handler = answer((m) => results[m]);
+  await same((c) => c.getBalance({ address: addresses[1] }), { client: { experimental_blockTag: "pending" } });
+  // Node's fetch sends `connection: keep-alive`; the addon's client sends none.
+  const sentBy = async (lib: typeof viem | typeof envio, chain: viem.Chain) => {
+    const client = (lib as typeof viem).createPublicClient({ chain, transport: (lib as typeof viem).http(url) });
+    seen.length = 0;
+    for (const read of reads(client, {})) await read();
+    return seen.splice(0).map(({ headers }) => headers.connection);
+  };
+  expect({ viem: await sentBy(viem, mainnet), envio: await sentBy(envio as any, envioChains.mainnet as any) }).toEqual({
+    viem: Array(4).fill("keep-alive"),
+    envio: Array(4).fill(undefined),
+  });
 });
 
 test("getLogs builds its logs, topics included, without JSON.parse", async () => {

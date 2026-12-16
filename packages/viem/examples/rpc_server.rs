@@ -192,7 +192,7 @@ fn answer(call: &Call<'_>, turn: usize, replies: &Replies, out: &mut String) {
         "eth_getTransactionReceipt" => out.push_str(&replies.receipt),
         "eth_getLogs" | "eth_getFilterLogs" | "eth_getFilterChanges" => out.push_str(&replies.logs),
         "eth_newFilter" => out.push_str("\"0x1\""),
-        "eth_chainId" => out.push_str("\"0x1\""),
+        "eth_chainId" | "eth_getBalance" => out.push_str("\"0x1\""),
         "eth_blockNumber" => out.push_str("\"0x1312d00\""),
         _ => out.push_str("null"),
     }

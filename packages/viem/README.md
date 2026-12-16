@@ -125,6 +125,9 @@ current-thread tokio runtime, on a thread of its own.
   viem's action. Chain formatters are recognized by identity, so the chain must
   come from `envio/viem/chains` (or `envio/viem/op-stack`...), not from an
   installed `viem/chains`.
+- **`getBalance`, `getCode`, `getStorageAt`, `getTransactionCount`**, at a
+  block number or tag, skip viem's request layer: 7.6µs -> 4.6µs of JS per
+  `getBalance`.
 - **`getLogs`, `getContractEvents`, `getFilterChanges` and `getFilterLogs`**
   decode through envio/viem's `parseEventLogs`, on any transport.
 - **viem's actions built on these.** viem binds its actions to the client
@@ -160,8 +163,9 @@ Where the wire differs from viem's:
   sent once more, by viem: one extra request, and a timeout waits twice.
 - With both `batch.multicall` and a JSON-RPC `batch`, the same calls can be
   grouped into fewer HTTP requests.
-- The native paths of `readContract`, `getBlock`, `getTransaction` and
-  `getTransactionReceipt` don't dedupe identical concurrent calls.
+- The native paths of `readContract`, `getBlock`, `getTransaction`,
+  `getTransactionReceipt`, `getCode` and `getTransactionCount` don't dedupe
+  identical concurrent calls.
 - Over HTTPS, reqwest negotiates HTTP/2 and multiplexes every call in flight
   over one connection, where Node's fetch opens one HTTP/1.1 connection per
   concurrent request.
@@ -177,6 +181,7 @@ the server's CPU is shared with the client, and runs vary by ±20%:
 | `readContract`, JSON-RPC batch | 73,276/s | 213,025/s (2.9x) | 221,276/s | 13.4µs / 3.2µs |
 | `readContract`, multicall3 | 25,210/s | 218,295/s (8.7x) | 206,465/s | 39.7µs / 3.5µs |
 | `multicall` action, 100 contracts | 502/s | 3,206/s (6.4x) | | 2.0ms / 0.31ms |
+| `getBalance` | 5,268/s | 30,615/s (5.8x) | | 190µs / 4.6µs |
 | `getTransaction` | 5,141/s | 42,964/s (8.4x) | 40,797/s | 195µs / 8.1µs |
 | `getTransactionReceipt`, 4 logs | 5,379/s | 35,608/s (6.6x) | 37,694/s | 186µs / 11.1µs |
 | `getBlock`, 150 transaction hashes | 5,063/s | 25,868/s (5.1x) | 29,516/s | 198µs / 16.7µs |

@@ -1303,6 +1303,7 @@ export function createPublicClient(parameters) {
   if (calls === undefined) return withActions(client, actions);
   const formatters = client.chain?.formatters;
   const contexts = formatContextsOf(formatters);
+  for (const [name, method, convert] of blockReads) actions[name] = blockReadOf(client, calls, name, method, convert);
   if (contexts.block) actions.getBlock = (parameters) => getBlockNatively(client, calls, contexts.block, parameters);
   if (contexts.transaction)
     actions.getTransaction = (parameters) => getTransactionNatively(client, calls, contexts.transaction, parameters);
@@ -1467,6 +1468,35 @@ const getBlockNatively = async (client, calls, context, parameters) => {
     if (method === undefined) return fallback();
     throw error;
   }
+};
+
+// viem's getBalance, getCode, getStorageAt and getTransactionCount
+// (actions/public/*.ts): one request for an account's state at a block
+// number or tag, its result converted as viem converts it. A block hash,
+// and getBalance through multicall3 on a batching client, are viem's.
+const blockReads = [
+  ["getBalance", "eth_getBalance", (balance) => BigInt(balance)],
+  ["getCode", "eth_getCode", (hex) => (hex === "0x" ? undefined : hex)],
+  ["getStorageAt", "eth_getStorageAt", (data) => data],
+  ["getTransactionCount", "eth_getTransactionCount", (count) => viem.hexToNumber(count)],
+];
+
+const blockReadOf = (client, calls, name, method, convert) => async (parameters) => {
+  const fallback = (signal = viemOnly) => viemActions[name](viemOnlyClient(client, signal), parameters);
+  if (typeof parameters !== "object" || parameters === null) return fallback();
+  const { address, blockHash, blockNumber, requireCanonical, slot } = parameters;
+  if (blockHash !== undefined || requireCanonical !== undefined) return fallback();
+  if (name === "getBalance" && client.batch?.multicall && client.chain?.contracts?.multicall3) return fallback();
+  let { blockTag } = parameters;
+  if (blockTag === undefined) blockTag = name === "getBalance" ? (client.experimental_blockTag ?? "latest") : "latest";
+  let block;
+  try {
+    block = typeof blockNumber === "bigint" ? viem.numberToHex(blockNumber) : (blockTag ?? "latest");
+  } catch {
+    return fallback();
+  }
+  const params = name === "getStorageAt" ? [address, slot, block] : [address, block];
+  return sendIndexed(calls, method, params, (reply) => convert(reply instanceof IndexedReply ? reply.parse() : reply), fallback);
 };
 
 // viem's getTransaction (actions/public/getTransaction.ts).
