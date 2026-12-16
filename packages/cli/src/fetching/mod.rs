@@ -2,7 +2,7 @@
 //! (`fetch_state`, `optimized_partitions`), which source each request goes to
 //! (`source_manager`), what a response changes (`chain`), and the cross-chain
 //! budget each tick hands out (`fetcher`). May import every layer below it;
-//! none of them may import fetching, and fetching may not import processing,
+//! none of them may import fetching, and fetching may not import the engine,
 //! which drives it. Must not read the environment.
 
 pub(crate) mod chain;

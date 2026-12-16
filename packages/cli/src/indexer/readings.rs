@@ -17,10 +17,10 @@ use super::metrics::{
 };
 use super::runtime::ChainProgress;
 use crate::clock::Clock;
+use crate::engine::Engine;
+use crate::engine::chain::Chain;
+use crate::engine::host::{HostAnswer, HostRequest};
 use crate::js_number::u64_to_js;
-use crate::processing::chain::Chain;
-use crate::processing::host::{HostAnswer, HostRequest};
-use crate::processing::indexer::Indexer as Running;
 
 /// Milliseconds since the epoch, as a scrape dates itself.
 pub(crate) fn wall_clock_ms() -> f64 {
@@ -47,7 +47,7 @@ enum Phase {
 
 /// This process's run, from its start.
 pub(crate) struct Indexing {
-    pub running: Arc<Running>,
+    pub engine: Arc<Engine>,
     pub start_time: f64,
     /// `clock.now_ms()` at the start: elapsed time is read on the run's clock,
     /// which a test may drive.
@@ -96,7 +96,7 @@ impl Readings {
                     Phase::Starting | Phase::Supervising(_) => None,
                 };
                 if let Some(indexing) = indexing {
-                    return indexing.running.host.stopped().await;
+                    return indexing.engine.host.stopped().await;
                 }
                 if phases.changed().await.is_err() {
                     return std::future::pending().await;
@@ -158,7 +158,7 @@ impl Readings {
     pub(crate) fn displayed_chains(&self) -> Vec<ChainMetrics> {
         match self.phase() {
             Phase::Starting => vec![],
-            Phase::Indexing(indexing) => chain_metrics(&indexing.running),
+            Phase::Indexing(indexing) => chain_metrics(&indexing.engine),
             Phase::Supervising(supervising) => {
                 let reported: HashMap<i64, ChainMetrics> = supervising
                     .reports()
@@ -183,7 +183,7 @@ impl Readings {
             Phase::Indexing(indexing) => Some(ConsoleRun {
                 start_time: indexing.start_time,
                 rollback_enabled: indexing.rollback_enabled,
-                chains: chain_metrics(&indexing.running),
+                chains: chain_metrics(&indexing.engine),
             }),
             Phase::Supervising(supervising) => supervising.merged().map(|snapshot| ConsoleRun {
                 start_time: supervising.start_time,
@@ -255,7 +255,7 @@ impl Indexing {
     /// None once the run has stopped.
     async fn ask_host(&self, runtime: bool) -> Option<HostReport> {
         let answer = self
-            .running
+            .engine
             .host
             .ask(|request| HostRequest::ReportMetrics { request, runtime })
             .await;
@@ -273,23 +273,23 @@ impl Indexing {
     }
 
     fn snapshot(&self, host: HostCounters) -> Snapshot {
-        let running = &self.running;
-        let (rollback_seconds, rollback_count, rollback_events_count) = running.rollback_metrics();
+        let engine = &self.engine;
+        let (rollback_seconds, rollback_count, rollback_events_count) = engine.rollback_metrics();
         Snapshot {
             start_time: self.start_time,
             metric_time: wall_clock_ms(),
             elapsed_seconds: (self.clock.now_ms() - self.start_clock_ms) / 1000.,
             target_buffer_size: self.target_buffer_size,
-            is_in_reorg_threshold: running.is_in_reorg_threshold(),
-            has_arrived_at_head: running.has_arrived_at_head(),
+            is_in_reorg_threshold: engine.is_in_reorg_threshold(),
+            has_arrived_at_head: engine.has_arrived_at_head(),
             rollback_enabled: self.rollback_enabled,
             max_batch_size: self.max_batch_size,
-            processing_stalled_on_fetch_seconds: running.stalled_on_fetch_seconds(),
+            processing_stalled_on_fetch_seconds: engine.stalled_on_fetch_seconds(),
             rollback_seconds,
             rollback_count,
             rollback_events_count,
-            chains: chain_metrics(running),
-            source_requests: running
+            chains: chain_metrics(engine),
+            source_requests: engine
                 .chains
                 .iter()
                 .flat_map(|chain| {
@@ -310,7 +310,7 @@ impl Indexing {
                         })
                 })
                 .collect(),
-            source_heights: running
+            source_heights: engine
                 .chains
                 .iter()
                 .flat_map(|chain| {
@@ -327,7 +327,7 @@ impl Indexing {
                         })
                 })
                 .collect(),
-            source_height_streams: running
+            source_height_streams: engine
                 .chains
                 .iter()
                 .flat_map(|chain| {
@@ -405,8 +405,8 @@ impl Supervising {
     }
 }
 
-fn chain_metrics(running: &Running) -> Vec<ChainMetrics> {
-    running.chains.iter().map(chain_metrics_of).collect()
+fn chain_metrics(engine: &Engine) -> Vec<ChainMetrics> {
+    engine.chains.iter().map(chain_metrics_of).collect()
 }
 
 fn chain_metrics_of(chain: &Chain) -> ChainMetrics {

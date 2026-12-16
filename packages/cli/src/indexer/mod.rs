@@ -32,10 +32,10 @@ use serde_json::json;
 use crate::address_store::shown_address_string;
 use crate::clock::ClockHandle;
 use crate::config_parsing::indexer_env::IndexerEnv;
+use crate::engine::Engine;
 use crate::fetching::fetch_state::SeedRows;
 use crate::fetching::source_manager_js::{SourceTiming, timing};
 use crate::logger::{BoundLogger, Level, Logger};
-use crate::processing::indexer::Indexer as Running;
 use crate::sources::testing::scripted_source::{ScriptedSource, scripted_sources_by_chain};
 use crate::storage::effect_cache::CacheEvent;
 use crate::storage::types::{Addresses, Frontier, ReorgCheckpoint, ResumedChain, Sequence};
@@ -262,7 +262,7 @@ struct IndexingChains {
     effect_caches: Vec<StoredEffectCache>,
     /// Emptied by the start once every chain is built.
     starting_rows: Mutex<StartingRows>,
-    running: OnceLock<Arc<Running>>,
+    engine: OnceLock<Arc<Engine>>,
 }
 
 /// Each chain's stored rows, by chain id.
@@ -588,7 +588,7 @@ impl Indexer {
         let indexing = self.indexing()?;
         let config = &indexing.chains.config.startup;
         let should_checksum = !config.lowercase_addresses;
-        if indexing.running.get().is_some() {
+        if indexing.engine.get().is_some() {
             return Ok(self
                 .address_store(chain_id)?
                 .contract_addresses(contract_name, should_checksum));
@@ -623,7 +623,7 @@ impl IndexerChains {
             chains,
             effect_caches,
             starting_rows: Mutex::new(starting_rows),
-            running: OnceLock::new(),
+            engine: OnceLock::new(),
         }))
     }
 }

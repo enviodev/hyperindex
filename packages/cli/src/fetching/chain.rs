@@ -1,6 +1,6 @@
 //! One chain's fetching: its fetch state, its sources, the budget its
 //! in-flight queries hold, and what a response changes. The chain's
-//! processing half (`processing/chain.rs`) tells this one the few facts
+//! engine half (`engine/chain.rs`) tells this one the few facts
 //! fetching reads from it (`ProcessingFacts`).
 
 use parking_lot::{Mutex, MutexGuard};
@@ -39,7 +39,7 @@ pub(crate) struct TickView {
     pub pending_budget: f64,
 }
 
-/// What processing tells fetching. Set by `processing::chain` wherever the
+/// What processing tells fetching. Set by `engine::chain` wherever the
 /// chain's processing state changes them.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct ProcessingFacts {

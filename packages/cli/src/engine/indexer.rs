@@ -39,7 +39,7 @@ const UNEXPECTED_ERROR_MESSAGE: &str = "Indexer has failed with an unexpected er
 
 /// A panic in a step fails the indexer, which JavaScript reports and exits on,
 /// instead of unwinding into the JavaScript thread that polls it.
-fn failing_on_panic(me: Weak<Indexer>, step: Task) -> Task {
+fn failing_on_panic(me: Weak<Engine>, step: Task) -> Task {
     Box::pin(async move {
         if let Err(panic) = AssertUnwindSafe(step).catch_unwind().await {
             let message = panic
@@ -153,7 +153,7 @@ struct Run {
     rollback_events_count: f64,
 }
 
-pub(crate) struct Indexer {
+pub(crate) struct Engine {
     /// By chain id, ascending.
     pub(crate) chains: Vec<Chain>,
     pub(crate) fetcher: Arc<Fetcher>,
@@ -185,7 +185,7 @@ impl From<anyhow::Error> for StepError {
 
 type Step<T = ()> = std::result::Result<T, StepError>;
 
-pub(crate) struct IndexerParts {
+pub(crate) struct EngineParts {
     pub(crate) chains: Vec<Chain>,
     pub(crate) config: RunConfig,
     pub(crate) hold_realtime: bool,
@@ -196,9 +196,9 @@ pub(crate) struct IndexerParts {
     pub(crate) host: Host,
 }
 
-impl Indexer {
-    pub(crate) fn new(parts: IndexerParts) -> Arc<Indexer> {
-        let IndexerParts {
+impl Engine {
+    pub(crate) fn new(parts: EngineParts) -> Arc<Engine> {
+        let EngineParts {
             mut chains,
             config,
             hold_realtime,
@@ -218,7 +218,7 @@ impl Indexer {
                 chain.fetch.source_manager.start_in_realtime();
             }
         }
-        let indexer = Arc::new_cyclic(|me: &Weak<Indexer>| {
+        let indexer = Arc::new_cyclic(|me: &Weak<Engine>| {
             let (spawning, spawn_clock, spawner) = (js_thread.clone(), clock.clone(), me.clone());
             let (delivering, busy_clock, notified) = (js_thread.clone(), clock.clone(), me.clone());
             let fetcher = Fetcher::new(
@@ -245,7 +245,7 @@ impl Indexer {
                     );
                 }),
             );
-            Indexer {
+            Engine {
                 chains,
                 fetcher,
                 host,

@@ -1,6 +1,6 @@
 //! The running indexer: `start` builds each chain's address store, buffer,
 //! sources and fetch state, and the loops over them. From then on JavaScript
-//! only answers what they ask (`processing::host`) and reads what they report.
+//! only answers what they ask (`engine::host`) and reads what they report.
 
 use std::sync::Arc;
 
@@ -16,6 +16,10 @@ use crate::address_store::{AddressStore, AddressStoreContract};
 use crate::chain_buffer::ChainBuffer;
 use crate::chain_buffer::page::ObservedBlock;
 use crate::clock::{Clock, ClockHandle};
+use crate::engine::chain::{Chain, ChainStart, is_progress_in_reorg_threshold, log_notice};
+use crate::engine::checkpoints::{SafeCheckpointTracking, WrittenOnChain};
+use crate::engine::host::{ChainHistory, Host, HostAnswer, HostRequest, RuntimeActivity};
+use crate::engine::{Engine, EngineParts, RunConfig};
 use crate::fetching::chain::ChainFetch;
 use crate::fetching::chain_parts::{ChainFetchParams, ContractStartBlock, make_chain_parts};
 use crate::fetching::fetch_state::EventRegistration;
@@ -25,10 +29,6 @@ use crate::indexer::registration::{ChainInputs, CompiledRegistrations, Registrat
 use crate::js_number::{chain_id_from_js, checkpoint_id_from_js, u64_to_js};
 use crate::js_thread::{JsCallback, JsThread, run_woken};
 use crate::logger::Logger;
-use crate::processing::chain::{Chain, ChainStart, is_progress_in_reorg_threshold, log_notice};
-use crate::processing::checkpoints::{SafeCheckpointTracking, WrittenOnChain};
-use crate::processing::host::{ChainHistory, Host, HostAnswer, HostRequest, RuntimeActivity};
-use crate::processing::indexer::{Indexer as Running, IndexerParts, RunConfig};
 use crate::sources::data_source::DataSource;
 use crate::sources::simulate::{
     self, DeclaredContract, DeclaredEvent, SimulateChain, SimulateSource,
@@ -153,7 +153,7 @@ impl Indexer {
         dispatch: Function<HostRequest, ()>,
     ) -> napi::Result<()> {
         let indexing = self.indexing()?;
-        if indexing.running.get().is_some() {
+        if indexing.engine.get().is_some() {
             return Err(napi::Error::from_reason("The indexer has already started."));
         }
         let ConfigChains {
@@ -224,7 +224,7 @@ impl Indexer {
         *rows = StartingRows::default();
         drop(rows);
         let run_clock = clock.clone();
-        let running = Running::new(IndexerParts {
+        let engine = Engine::new(EngineParts {
             chains: built,
             config: RunConfig {
                 batch_size: config.batch_size,
@@ -239,11 +239,11 @@ impl Indexer {
             js_thread,
             host,
         });
-        if indexing.running.set(running.clone()).is_err() {
+        if indexing.engine.set(engine.clone()).is_err() {
             return Err(napi::Error::from_reason("The indexer has already started."));
         }
         self.readings.start_indexing(Indexing {
-            running: running.clone(),
+            engine: engine.clone(),
             start_time: wall_clock_ms(),
             start_clock_ms: run_clock.now_ms(),
             clock: run_clock,
@@ -251,14 +251,14 @@ impl Indexer {
             max_batch_size: config.batch_size,
             target_buffer_size: config.target_buffer_size,
         });
-        running.start();
+        engine.start();
         run_woken(env)
     }
 
     /// The address store of a chain the indexer runs, shared with its fetch
     /// loop and sources.
     pub(crate) fn address_store(&self, chain_id: i64) -> napi::Result<AddressStore> {
-        self.running()?
+        self.engine()?
             .chains
             .iter()
             .find(|chain| u64_to_js(chain.id) == chain_id)
@@ -272,7 +272,7 @@ impl Indexer {
     /// goes to its own error exit instead, which stops the runtime.
     #[napi]
     pub fn answer(&self, request: u32, answer: HostAnswer, env: Env) -> napi::Result<()> {
-        self.running()?.host.answer(request, answer);
+        self.engine()?.host.answer(request, answer);
         run_woken(env)
     }
 
@@ -280,15 +280,15 @@ impl Indexer {
     /// nothing before the start.
     #[napi]
     pub fn stop(&self) {
-        if let Some(running) = self.running_if_started() {
-            running.stop();
+        if let Some(engine) = self.engine_if_started() {
+            engine.stop();
         }
     }
 
     /// The supervisor's go-ahead: every chain of the run reached the head.
     #[napi]
     pub fn release_realtime(&self, env: Env) -> napi::Result<()> {
-        self.running()?.release_realtime();
+        self.engine()?.release_realtime();
         run_woken(env)
     }
 
@@ -296,8 +296,8 @@ impl Indexer {
     /// block when it was stored.
     #[napi]
     pub fn is_realtime(&self) -> bool {
-        match self.running_if_started() {
-            Some(running) => running.fetcher.is_realtime(),
+        match self.engine_if_started() {
+            Some(engine) => engine.fetcher.is_realtime(),
             None => self.config_chains().is_ok_and(|chains| {
                 !chains.progress.is_empty()
                     && chains.progress.iter().all(|chain| chain.ready_at.is_some())
@@ -307,13 +307,13 @@ impl Indexer {
 
     #[napi]
     pub fn is_resolving_reorg(&self) -> napi::Result<bool> {
-        Ok(self.running()?.fetcher.is_resolving_reorg())
+        Ok(self.engine()?.fetcher.is_resolving_reorg())
     }
 
     /// What the loops are doing now, for a caller waiting on them to settle.
     #[napi]
     pub fn activity(&self) -> napi::Result<RuntimeActivity> {
-        Ok(self.running()?.activity())
+        Ok(self.engine()?.activity())
     }
 
     /// Tracks the checkpoints a write committed, each on its own chain, so a
@@ -321,7 +321,7 @@ impl Indexer {
     #[napi]
     pub fn record_written_checkpoints(&self, written: WrittenCheckpoints) -> napi::Result<()> {
         // Chains are sorted by id, so a checkpoint finds its chain by search.
-        let chains = &self.running()?.chains;
+        let chains = &self.engine()?.chains;
         let mut written_by_chain = vec![WrittenOnChain::default(); chains.len()];
         for ((id, &chain_id), &block_number) in written
             .ids
@@ -348,7 +348,7 @@ impl Indexer {
     /// Whether each chain's writes keep history now.
     #[napi]
     pub fn should_save_history(&self) -> Vec<ChainHistory> {
-        self.running_chains()
+        self.engine_chains()
             .iter()
             .map(|chain| ChainHistory {
                 chain_id: u64_to_js(chain.id),
@@ -359,7 +359,7 @@ impl Indexer {
 
     #[napi]
     pub fn safe_checkpoints(&self) -> Vec<SafeCheckpoint> {
-        self.running_chains()
+        self.engine_chains()
             .iter()
             .map(|chain| {
                 let known_height = chain.known_height();
@@ -389,30 +389,30 @@ impl Indexer {
     /// Whether every chain has reached its head or end block.
     #[napi]
     pub fn has_arrived_at_head(&self) -> napi::Result<bool> {
-        Ok(self.running()?.has_arrived_at_head())
+        Ok(self.engine()?.has_arrived_at_head())
     }
 }
 
 impl Indexer {
-    fn running(&self) -> napi::Result<&Arc<Running>> {
+    fn engine(&self) -> napi::Result<&Arc<Engine>> {
         self.indexing()?
-            .running
+            .engine
             .get()
             .ok_or_else(|| napi::Error::from_reason("The indexer has not started yet."))
     }
 
     /// None before the indexer starts, and for one that runs no chain.
-    fn running_if_started(&self) -> Option<&Arc<Running>> {
+    fn engine_if_started(&self) -> Option<&Arc<Engine>> {
         match &self.chains {
-            IndexerChains::Indexing(indexing) => indexing.running.get(),
+            IndexerChains::Indexing(indexing) => indexing.engine.get(),
             IndexerChains::None | IndexerChains::Supervising(_) => None,
         }
     }
 
     /// None before the indexer starts.
-    fn running_chains(&self) -> &[Chain] {
-        self.running_if_started()
-            .map_or(&[], |running| running.chains.as_slice())
+    fn engine_chains(&self) -> &[Chain] {
+        self.engine_if_started()
+            .map_or(&[], |engine| engine.chains.as_slice())
     }
 }
 
