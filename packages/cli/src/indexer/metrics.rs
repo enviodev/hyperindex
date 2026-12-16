@@ -153,6 +153,8 @@ pub struct EffectMetrics {
     pub active_calls_count: f64,
     pub queue_count: f64,
     pub queue_wait_seconds: f64,
+    /// `queue_count` is a delivery's backlog, reported at 0 as well.
+    pub is_delivery: bool,
     pub invalidations_count: f64,
     /// None for an effect that doesn't persist its cache.
     pub cache_count: Option<f64>,
@@ -430,6 +432,7 @@ pub(crate) fn merge(snapshots: &[Snapshot], run: &RunReading) -> Snapshot {
                     a.active_calls_count += b.active_calls_count;
                     a.queue_count += b.queue_count;
                     a.queue_wait_seconds += b.queue_wait_seconds;
+                    a.is_delivery |= b.is_delivery;
                     a.invalidations_count += b.invalidations_count;
                     a.retry_count += b.retry_count;
                     a.timeout_count += b.timeout_count;
@@ -1229,7 +1232,8 @@ fn render_snapshot(b: &mut Builder, metrics: &Snapshot) {
         "The number of effect calls waiting to run: for a delivery, every saved one with no attempt on its way, whether it waits for a rate-limit slot, a retry or its turn in storage.",
         "gauge",
         &effects,
-        |s| (s.queue_count > 0. || s.queue_wait_seconds > 0.).then_some(s.queue_count),
+        |s| (s.is_delivery || s.queue_count > 0. || s.queue_wait_seconds > 0.)
+            .then_some(s.queue_count),
     );
     b.series_opt(
         "envio_effect_queue_wait_seconds",

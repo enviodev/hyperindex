@@ -21,6 +21,8 @@ type effectRateLimitState = {
 type effectStats = {
   effectName: string,
   scope: Internal.chainScope,
+  // A delivery's queue is its backlog, reported at 0 as well.
+  isDelivery: bool,
   // Wall-clock time with at least one call in flight.
   mutable callSeconds: float,
   // Cumulative per-call time; exceeds callSeconds under parallel execution.
@@ -189,6 +191,7 @@ let statsToMetrics = (stats: effectStats): HostCounters.effectMetrics => {
   activeCallsCount: stats.activeCallsCount,
   queueCount: stats.queueCount,
   queueWaitSeconds: stats.queueWaitSeconds,
+  isDelivery: stats.isDelivery,
   invalidationsCount: stats.invalidationsCount,
   cacheCount: stats.hasCache ? Some(stats.cacheCount) : None,
   cacheCountAtStart: stats.cacheCountAtStart,
@@ -213,6 +216,7 @@ let toMetrics = (self: t): array<HostCounters.effectMetrics> => {
       activeCallsCount: 0,
       queueCount: 0,
       queueWaitSeconds: 0.,
+      isDelivery: false,
       invalidationsCount: 0.,
       cacheCount: Some(count),
       cacheCountAtStart: count,
@@ -237,6 +241,10 @@ let getTable = (self: t, ~effect: Internal.effect, ~scope: Internal.chainScope) 
     let stats: effectStats = {
       effectName: effect.name,
       scope,
+      isDelivery: switch effect.mode {
+      | DurableDeliveryAfterCommit(_) => true
+      | ReadWithSpeculativeInput(_) | DeprecatedReadWithSpeculativeInput => false
+      },
       callSeconds: 0.,
       callSecondsTotal: 0.,
       callCount: 0.,

@@ -689,6 +689,26 @@ describe("A delivery", () => {
 
   // https://github.com/enviodev/hyperindex/issues/1979
   scenario->Scenario.it(
+    "reads 0 in envio_effect_queue once nothing waits, and before anything does",
+    ~sources=[{chain: 1}],
+    async (~t, ~indexer, ~source) => {
+      start(~failures=[("notifySwap:p5", times(1))])
+      await deliver(source(1), ~blocks=[5])
+      await indexer.getBatchWritePromise()
+      await indexer.advanceTime(0)
+      let waiting = await indexer->effectQueue("notifySwap")
+      await indexer.advanceTime(1000)
+      t.expect((
+        waiting,
+        await indexer->effectQueue("notifySwap"),
+        await indexer->effectQueue("notifyOther"),
+        readState().sent,
+      )).toEqual((["1"], ["0"], ["0"], ["notifySwap:p5 amount 5 on chain 1"]))
+    },
+  )
+
+  // https://github.com/enviodev/hyperindex/issues/1979
+  scenario->Scenario.it(
     "still pending at a restart counts in envio_effect_queue however many there are",
     ~sources=[{chain: 1}],
     async (~t, ~indexer, ~source) => {

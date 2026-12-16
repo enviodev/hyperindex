@@ -598,6 +598,15 @@ let start = (state: HostState.t) => {
           loop.boundaries->Map.set(stored.chainId, rows)
         })
       )
+      // Every delivery effect reports its queue from the start, on every
+      // chain, at 0 until something waits.
+      loop.deliveryEffects->Map.forEach(effect =>
+        state
+        ->HostState.chainIds
+        ->Array.forEach(chainId =>
+          state->HostState.effectState->EffectState.getTable(~effect, ~scope=Chain(chainId))->ignore
+        )
+      )
       loop.state = Running
       state->pump
     }
