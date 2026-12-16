@@ -9,6 +9,8 @@ pub(crate) mod chain;
 pub(crate) mod chain_parts;
 pub(crate) mod fetch_state;
 pub(crate) mod fetcher;
+#[cfg(test)]
+mod invariant_tests;
 pub(crate) mod optimized_partitions;
 pub(crate) mod source_manager;
 pub(crate) mod source_manager_js;

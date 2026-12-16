@@ -1,6 +1,12 @@
 //! Invariants the block handler schedule and the buffer walk are relied on
 //! for, checked against brute-force reference models: exhaustively where the
 //! domain is small, otherwise with proptest.
+#![expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    clippy::cast_sign_loss,
+    reason = "test models draw small bounded integers, so the casts are exact"
+)]
 
 use hypersync_client::simple_types::Transaction;
 use proptest::prelude::*;
@@ -37,7 +43,7 @@ fn reference_runs_on(input: &BlockHandlerInput, chain_start: i64, block: u64) ->
         && input
             .end_block
             .is_none_or(|end| i128::from(block) <= i128::from(end))
-        && (block - start) % input.interval as u64 == 0
+        && (block - start).is_multiple_of(input.interval as u64)
 }
 
 const START: [Option<i64>; 4] = [None, Some(0), Some(3), Some(5)];
@@ -159,7 +165,7 @@ proptest! {
         let indexes: Vec<i64> = handlers.iter().map(|h| h.index).collect();
         let schedule = Schedule::new(&handlers, 0).unwrap();
         // Hold a pseudo-random half of the blocks.
-        let held = |block: u64| (block.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ held_seed) % 2 == 0;
+        let held = |block: u64| (block.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ held_seed).is_multiple_of(2);
         let runs_any = |b: u64| handlers.iter().any(|h| reference_runs_on(h, 0, b));
         let lacking = |b: u64| runs_any(b) && !held(b);
         let query = schedule
@@ -343,7 +349,9 @@ fn key_of(item: &Item) -> Key {
             registration,
             ..
         } => (*block_number, 2, 0, *registration),
-        _ => unreachable!("the walk buffer holds no raw rows"),
+        Item::EvmLog { .. } | Item::Fuel { .. } | Item::Svm { .. } => {
+            unreachable!("the walk buffer holds no raw rows")
+        }
     }
 }
 

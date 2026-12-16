@@ -1,6 +1,12 @@
 //! Executable proofs (and counterexamples) of the invariants the address store
 //! and `registration_start_block` rely on without a type to enforce them. Ids
 //! name the invariants in the audit report.
+#![expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    clippy::cast_sign_loss,
+    reason = "test models draw small bounded integers, so the casts are exact"
+)]
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -132,7 +138,7 @@ impl Model {
             .filter(|((_, contract), _)| *contract == c)
             .map(|(&(a, _), reg)| (effective(reg.block, c), a))
             .collect();
-        rows.sort();
+        rows.sort_unstable();
         rows.into_iter().map(|(_, a)| evm_address(a)).collect()
     }
 }
@@ -273,7 +279,7 @@ fn apply(store: &AddressStore, model: &mut Model, op: &StoreOp) {
                     .filter(|((a, cc), _)| *cc == c && added_here.contains(&(*a, *cc)))
                     .map(|(&(a, _), reg)| (effective(reg.block, c), a))
                     .collect();
-                rows.sort();
+                rows.sort_unstable();
                 let expected: Vec<String> = rows.into_iter().map(|(_, a)| evm_address(a)).collect();
                 assert_eq!(set.addresses(), expected, "I7: cursor set of {c}");
             }

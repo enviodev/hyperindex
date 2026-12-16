@@ -418,8 +418,7 @@ proptest! {
         rows in proptest::collection::vec(row_strategy(), 0..12),
         base in proptest::collection::vec(row_strategy(), 0..12),
     ) {
-        let schema = model_schema(false, true);
-        let mut table = Table::new(schema.clone());
+        let mut table = Table::new(model_schema(false, true));
         table.merge(build_chunk(&table, &base));
         table.merge(build_chunk(&table, &rows));
         let once: Vec<Described> = table.rows_in_block_range(0, LAST_BLOCK).map(describe).collect();

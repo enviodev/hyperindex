@@ -1,5 +1,10 @@
 //! Invariants batches and checkpoint tracking are relied on for, checked
 //! against reference models with proptest.
+#![expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    reason = "test models draw small bounded integers, so the casts are exact"
+)]
 
 use std::collections::{BTreeMap, BTreeSet};
 
