@@ -110,6 +110,9 @@ struct CallDone {
     data: Option<Vec<u8>>,
     /// `data` is a request's JSON-RPC `error`, not its `result`.
     rpc_error: bool,
+    /// `data` is a call's whole `result`, not its part of an aggregate3
+    /// call's.
+    whole_result: bool,
     /// Where `data`'s values are, for a request made with an `indexing`.
     index: Option<Vec<i32>>,
 }
@@ -378,7 +381,17 @@ unsafe extern "C" fn deliver_all(
                             let mut kind = 0i32;
                             napi::napi_typeof(env, value, &mut kind);
                             // 0 is napi_undefined: the bytes didn't decode.
-                            (if kind == 0 { 3.0 } else { 2.0 }, value)
+                            // A call's whole result goes with it, for viem
+                            // to read as its reply.
+                            match (kind, call.whole_result) {
+                                (0, true) => {
+                                    let mut hex = Vec::new();
+                                    crate::hex::encode_into(&mut hex, &data);
+                                    (3.0, napi::latin1(env, &hex))
+                                }
+                                (0, false) => (3.0, napi::undefined(env)),
+                                _ => (2.0, value),
+                            }
                         }
                         (None, _) => (3.0, napi::undefined(env)),
                     };
@@ -894,6 +907,7 @@ pub(crate) unsafe extern "C" fn rpc_flush(env: napi_env, info: napi_callback_inf
                     plan,
                     data: None,
                     rpc_error: false,
+                    whole_result: false,
                     index: None,
                 })
             }));
@@ -1028,6 +1042,7 @@ async fn send_chunk(endpoint: Arc<Endpoint>, shared: Arc<Shared>, chunk: Vec<Wir
                         plan,
                         data: Some(body),
                         rpc_error: false,
+                        whole_result: false,
                         index: Some(index),
                     })
                 }));
@@ -1068,6 +1083,7 @@ async fn send_chunk(endpoint: Arc<Endpoint>, shared: Arc<Shared>, chunk: Vec<Wir
                         plan,
                         data,
                         rpc_error,
+                        whole_result: wire.kind == WireKind::Call,
                         index,
                     })
                 }),

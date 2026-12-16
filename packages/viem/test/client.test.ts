@@ -215,9 +215,10 @@ test("readContract errors as viem's", async () => {
     handler = case_;
     await same((c) => c.readContract({ address: token, abi, functionName: "balanceOf", args: [addresses[2]] }));
   }
-  // A result that doesn't decode is made again through viem: one extra request.
+  // A result that doesn't decode is viem's error, alone or in a JSON-RPC batch.
   handler = (r) => ({ body: { jsonrpc: "2.0", id: r.id, result: "0x1234" } });
-  await same((c) => c.readContract({ address: token, abi, functionName: "balanceOf", args: [addresses[2]] }), { sameRequests: false, extraRequests: 1 });
+  await same((c) => c.readContract({ address: token, abi, functionName: "balanceOf", args: [addresses[2]] }));
+  await same((c) => c.readContract({ address: token, abi, functionName: "balanceOf", args: [addresses[2]] }), { transport: { batch: true } });
   handler = answering;
   await same((c) => c.readContract({ address: token, abi, functionName: "nothing" }));
   await same((c) => c.readContract({ address: "0x12", abi, functionName: "balanceOf", args: [addresses[2]] }));

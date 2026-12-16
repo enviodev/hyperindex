@@ -162,9 +162,10 @@ current-thread tokio runtime, on a thread of its own.
   the response to the first attempt of viem's own request, so viem builds
   the error and decides on retries, `retryCount`, `retryDelay` and a 429's
   `Retry-After` included, with no second request. Calls of one failed
-  batch share it, so viem batches them again as it would have. A read that
-  couldn't connect, a result that doesn't decode, or a value viem's
-  formatter would throw on is made again by viem.
+  batch share it, so viem batches them again as it would have. So does a
+  `readContract` result that doesn't decode. A read that couldn't connect,
+  a call's part of a multicall3 result that doesn't decode, or a value
+  viem's formatter would throw on is made again by viem.
 - **`ENVIO_VIEM_RPC_THREADS`** (default 1) sets how many runtime threads
   send requests, each with its own connections. Two served 20-35% more
   unbatched calls per second on 4 cores; single calls made together can
@@ -174,8 +175,9 @@ current-thread tokio runtime, on a thread of its own.
 Where the wire differs from viem's:
 
 - A read that couldn't connect natively (a certificate rustls refuses,
-  say) is sent once more, by viem; so is one whose result doesn't decode
-  or that viem's formatter would throw on: one extra request.
+  say) is sent once more, by viem; so is a call batched through multicall3
+  whose part of the result doesn't decode, or a read whose result viem's
+  formatter would throw on: one extra request.
 - Native requests take their ids from a counter of their own, which
   viem's requests don't share: an id can repeat across the two.
 - With both `batch.multicall` and a JSON-RPC `batch`, the same calls can be

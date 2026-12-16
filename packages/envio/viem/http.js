@@ -60,7 +60,9 @@ const deliver = (id, status, contentType, body, headers, statusText) => {
   inFlight.delete(id);
   const [resolve, reject, signal, onAbort, maxResponseBodySize, fallback, rpcBody, rpcUrl, viaFetch] = request;
   if (status === 2) return resolve(body.length > 1 ? body : body[0]);
-  if (status === 3) return resolve(fallback());
+  // A call's result that didn't decode, as text (`body`): viem's request
+  // reads it as its reply, and throws as it does.
+  if (status === 3) return resolve(typeof body === "string" ? fallback({ response: resultReply(body) }) : fallback());
   if (status === 4) return resolve(JSON.parse(body));
   if (status === 6) return resolve(new IndexedReply(body, headers));
   // What viem's http transport throws for a JSON-RPC error reply; for an
@@ -118,6 +120,14 @@ const sharedAnswer = (status, contentType, body, headers, statusText, maxRespons
     answersOfPass.set(key, answer);
   }
   return answer;
+};
+
+// A reply to a request, or to each of a batch, with `result`.
+const resultReply = (result) => (url, init) => {
+  const request = JSON.parse(init.body);
+  const reply = ({ id }) => ({ jsonrpc: "2.0", id, result });
+  const body = JSON.stringify(Array.isArray(request) ? request.map(reply) : reply(request));
+  return Promise.resolve(new NativeResponse(200, "", new SuccessHeaders("application/json"), body));
 };
 
 const pairsOf = (flat) => {
