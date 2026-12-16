@@ -459,6 +459,22 @@ test("readContracts batched through multicall3 return what viem returns", async 
   await same((c) => c.readContract({ address: token, abi, functionName: "nothing" }), { client: { batch: { multicall: true } } });
   await same(failing, { client: { batch: { multicall: true } }, sameCalls: true });
   await same(failing, { client: { batch: { multicall: { deployless: true } } }, sameCalls: true });
+  // viem's call action batches with them too.
+  const balanceOfData = viem.encodeFunctionData({ abi, functionName: "balanceOf", args: [addresses[6]] });
+  const nothingData = viem.encodeFunctionData({ abi, functionName: "nothing" });
+  const withCalls = (c: any) =>
+    Promise.allSettled([
+      c.call({ to: token, data: balanceOfData }),
+      c.readContract({ address: token, abi, functionName: "balanceOf", args: [addresses[7]] }),
+      c.call({ to: token, data: nothingData }),
+      c.call({ to: token, data: balanceOfData, blockNumber: 1_000_000n }),
+      c.call({ to: token, data: balanceOfData, blockNumber: 20_000_000n }),
+      c.call({ to: token, data: balanceOfData, gas: 100_000n }),
+      c.call({ to: token, data: balanceOfData, blockTag: "safe" }),
+      c.getBalance({ address: addresses[8] }),
+    ]).then((results) => results.map((result) => (result.status === "fulfilled" ? result.value : `${result.reason.name}: ${result.reason.message}`)));
+  await same(withCalls, { client: { batch: { multicall: true } }, sameCalls: true });
+  await same(withCalls, { client: { batch: { multicall: true } }, transport: { batch: true }, sameCalls: true });
   // An aggregate3 result that doesn't decode is each call's reply.
   handler = (r) => ({ body: { jsonrpc: "2.0", id: r.id, result: "0x1234" } });
   await same(failing, { client: { batch: { multicall: true } }, sameCalls: true });

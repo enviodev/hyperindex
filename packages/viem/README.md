@@ -110,7 +110,8 @@ current-thread tokio runtime, on a thread of its own.
   is viem's, except Celo's and ZKsync's, which add nothing to a call this
   path takes (recognized by identity, as below). On a client with
   `batch.multicall`, `getBalance` is multicall3's `getEthBalance` through
-  this path, batched with the other calls, as viem's is.
+  this path, batched with the other calls, as viem's is; so is a `call` of
+  only `to` and `data` at a block, whose result viem's `call` then reads.
 - **Scoped clients.** `client.scope()` gives a client whose requests carry
   the scope's abort signal. Its reads go through viem's request path, which
   the transport still sends from Rust, and decode logs as above.

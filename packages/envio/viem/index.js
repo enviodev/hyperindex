@@ -1435,6 +1435,7 @@ const publicActionsOf = (client, calls) => {
     if (callsNatively) {
       const viemReadContract = (parameters) => viemActions.readContract(client, parameters);
       actions.readContract = (parameters) => readContractNatively(client, calls, viemReadContract, parameters);
+      if (client.batch?.multicall) actions.call = (parameters) => callNatively(client, calls, parameters);
     }
   }
   const withOverrides = { ...client, ...actions };
@@ -1802,6 +1803,34 @@ const getContractEvents = async (getLogs, { abi, address, args, blockHash, event
   }
   const { event, events } = selected;
   return getLogs({ address, args, blockHash, event, events, fromBlock, toBlock, strict });
+};
+
+// A plan id the addon has no plan for: the call's result, or its part of an
+// aggregate3 result, comes back for viem to read.
+const UNDECODED = 0xffffffff;
+
+// viem's call (actions/public/call.ts) of just `to` and `data` at a block,
+// on a client that batches through multicall3: queued with the native calls,
+// so it shares their aggregate3 call as viem's would; viem's call then reads
+// its result, or its part, and makes its result or error.
+const callNatively = (client, calls, parameters) => {
+  const viemCall = (requestOptions) =>
+    viemActions.call(client, requestOptions === undefined ? parameters : { ...parameters, requestOptions });
+  if (typeof parameters !== "object" || parameters === null) return viemCall();
+  const { to, data, blockNumber, blockTag, ...rest } = parameters;
+  for (const key in rest) if (rest[key] !== undefined) return viemCall();
+  if (typeof data !== "string" || typeof to !== "string" || !isAddress(to) || data.startsWith("0x82ad56cb")) return viemCall();
+  let block;
+  try {
+    block = blockNumber !== undefined ? viem.numberToHex(blockNumber) : (blockTag ?? client.experimental_blockTag ?? "latest");
+  } catch {
+    return viemCall();
+  }
+  let multicall;
+  try {
+    multicall = viem.getChainContractAddress({ blockNumber, chain: client.chain, contract: "multicall3" });
+  } catch {}
+  return sendCall(calls, to, data, block, UNDECODED, viemCall, multicall, client.batch.multicall);
 };
 
 const readContractNatively = (client, calls, viemReadContract, parameters) => {
