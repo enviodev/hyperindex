@@ -67,7 +67,7 @@ fn min_opt(a: Option<i64>, b: Option<i64>) -> Option<i64> {
     }
 }
 
-/// `Utils.Array.mergeSortedUnique`.
+/// Merges two ascending, duplicate-free lists into one that is both.
 fn merge_sorted_unique(a: &[i64], b: &[i64]) -> Vec<i64> {
     let mut merged = Vec::with_capacity(a.len() + b.len());
     let (mut i, mut j) = (0, 0);

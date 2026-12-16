@@ -60,15 +60,7 @@ module Error = {
   external make: string => exn = "Error"
 }
 
-module Option = {
-  let catchToNone: (unit => 'a) => option<'a> = unsafeFunc => {
-    try {
-      unsafeFunc()->Some
-    } catch {
-    | _ => None
-    }
-  }
-}
+module Option = {}
 
 module Dict = {
   include Dict
@@ -78,15 +70,6 @@ module Dict = {
    */
   @get_index
   external dangerouslyGetNonOption: (dict<'a>, string) => option<'a> = ""
-
-  let incrementBy = (dict, key, count) =>
-    dict->Dict.set(
-      key,
-      switch dict->dangerouslyGetNonOption(key) {
-      | Some(current) => current + count
-      | None => count
-      },
-    )
 
   let getOrInsertEmptyDict = (dict, key) => {
     switch dict->dangerouslyGetNonOption(key) {
@@ -190,15 +173,7 @@ module Dict = {
   external setByInt: (dict<'a>, int, 'a) => unit = ""
 }
 
-module Math = {
-  let minOptInt = (a: option<int>, b: option<int>) =>
-    switch (a, b) {
-    | (Some(a), Some(b)) => Some(a < b ? a : b)
-    | (Some(a), None) => Some(a)
-    | (None, Some(b)) => Some(b)
-    | (None, None) => None
-    }
-}
+module Math = {}
 
 // This is a microoptimization to avoid int32 safeguards
 module UnsafeIntOperators = {
@@ -214,47 +189,10 @@ type asyncIterator<'a>
 module Array = {
   include Array
 
-  /** Render names for an error message: `"a", "b"`. */
-  let quotedJoin = (names: array<string>) =>
-    names->Array.map(name => `"${name}"`)->Array.joinUnsafe(", ")
-
   @send
   external forEachAsync: (array<'a>, 'a => promise<unit>) => unit = "forEach"
 
   @val external jsArrayCreate: int => array<'a> = "Array"
-
-  /* Given a comaprator and two sorted lists, combine them into a single sorted list */
-  let mergeSorted = (f: ('a, 'a) => bool, xs: array<'a>, ys: array<'a>) => {
-    if Array.length(xs) == 0 {
-      ys
-    } else if Array.length(ys) == 0 {
-      xs
-    } else {
-      let n = Array.length(xs) + Array.length(ys)
-      let result = jsArrayCreate(n)
-
-      let rec loop = (i, j, k) => {
-        if i < Array.length(xs) && j < Array.length(ys) {
-          if f(xs->Array.getUnsafe(i), ys->Array.getUnsafe(j)) {
-            result->Array.setUnsafe(k, xs->Array.getUnsafe(i))
-            loop(i + 1, j, k + 1)
-          } else {
-            result->Array.setUnsafe(k, ys->Array.getUnsafe(j))
-            loop(i, j + 1, k + 1)
-          }
-        } else if i < Array.length(xs) {
-          result->Array.setUnsafe(k, xs->Array.getUnsafe(i))
-          loop(i + 1, j, k + 1)
-        } else if j < Array.length(ys) {
-          result->Array.setUnsafe(k, ys->Array.getUnsafe(j))
-          loop(i, j + 1, k + 1)
-        }
-      }
-
-      loop(0, 0, 0)
-      result
-    }
-  }
 
   let clearInPlace: array<'a> => unit = %raw(`(arr) => {
     arr.length = 0
@@ -278,75 +216,13 @@ Helper to check if a value exists in an array
     | _ => true
     }
 
-  // Both ascending and unique; so is the result.
-  let mergeSortedUnique = (a: array<int>, b: array<int>) => {
-    let merged = []
-    let i = ref(0)
-    let j = ref(0)
-    while i.contents < a->Array.length || j.contents < b->Array.length {
-      let next = switch (a->Array.get(i.contents), b->Array.get(j.contents)) {
-      | (Some(x), Some(y)) if x < y =>
-        i := i.contents + 1
-        x
-      | (Some(x), Some(y)) if x > y =>
-        j := j.contents + 1
-        y
-      | (Some(x), Some(_)) =>
-        i := i.contents + 1
-        j := j.contents + 1
-        x
-      | (Some(x), None) =>
-        i := i.contents + 1
-        x
-      | (None, Some(y)) =>
-        j := j.contents + 1
-        y
-      | (None, None) => JsError.throwWithMessage("unreachable")
-      }
-      merged->Array.push(next)
-    }
-    merged
-  }
+  let firstUnsafe = (arr: array<'a>): 'a => arr->Array.getUnsafe(0)
 
   let awaitEach = async (arr: array<'a>, fn: 'a => promise<unit>) => {
     for i in 0 to arr->Array.length - 1 {
       let item = arr->Array.getUnsafe(i)
       await item->fn
     }
-  }
-
-  /**
-  Creates a new array removing the item at the given index
-
-  Index > array length or < 0 results in a copy of the array
-  */
-  let removeAtIndex = (array, index) => {
-    if index < 0 {
-      array->Array.copy
-    } else {
-      array->Array.slice(~start=0, ~end=index)->Array.concat(array->Array.slice(~start=index + 1))
-    }
-  }
-
-  let last = (arr: array<'a>): option<'a> => arr->Array.get(arr->Array.length - 1)
-
-  let lastUnsafe = (arr: array<'a>): 'a => arr->Array.getUnsafe(arr->Array.length - 1)
-  let firstUnsafe = (arr: array<'a>): 'a => arr->Array.getUnsafe(0)
-
-  /**
-  Interleaves an array with a separator
-
-  interleave([1, 2, 3], 0) -> [1, 0, 2, 0, 3]
-  */
-  let interleave = (arr: array<'a>, separator: 'a) => {
-    let interleaved = []
-    arr->Array.forEachWithIndex((v, i) => {
-      interleaved->Array.push(v)
-      if i < arr->Array.length - 1 {
-        interleaved->Array.push(separator)
-      }
-    })
-    interleaved
   }
 
   @send
@@ -531,8 +407,6 @@ module Set = {
   @send
   external add: (t<'value>, 'value) => t<'value> = "add"
 
-  let addMany = (set, values) => values->Array.forEach(value => set->add(value)->ignore)
-
   @ocaml.doc("Removes all elements from the `Set` object.") @send
   external clear: t<'value> => unit = "clear"
 
@@ -555,10 +429,6 @@ module Set = {
 
   @send
   external union: (t<'value>, t<'value>) => t<'value> = "union"
-
-  let immutableAdd: (t<'a>, 'a) => t<'a> = %raw(`(set, value) => {
-    return new Set([...set, value])
-  }`)
 
   /*
    * Iteration methods

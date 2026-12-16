@@ -40,8 +40,6 @@ module Table = {
 
   let make = (): t => Dict.make()
 
-  let clear = (table: t) => table->Utils.Dict.clearInPlace
-
   let insert = (table: t, row: row) => {
     let key = row->keyOf->dictKey
     switch table->Utils.Dict.dangerouslyGetNonOption(key) {
