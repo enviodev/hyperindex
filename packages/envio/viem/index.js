@@ -1281,8 +1281,13 @@ export function createPublicClient(parameters) {
   const client = viem.createPublicClient(parameters);
   const calls = client.transport[nativeCalls];
   const getLogs = getLogsOf(client, calls, client.getLogs);
-  const actions = { getLogs, getContractEvents: (parameters) => getContractEvents(getLogs, parameters) };
-  if (calls === undefined) return client.extend(() => actions);
+  const actions = {
+    getLogs,
+    getContractEvents: (parameters) => getContractEvents(getLogs, parameters),
+    getFilterChanges: filterLogsOf(client, calls, "eth_getFilterChanges"),
+    getFilterLogs: filterLogsOf(client, calls, "eth_getFilterLogs"),
+  };
+  if (calls === undefined) return withActions(client, actions);
   const formatters = client.chain?.formatters;
   const contexts = formatContextsOf(formatters);
   if (contexts.block) actions.getBlock = (parameters) => getBlockNatively(client, calls, contexts.block, parameters);
@@ -1299,8 +1304,22 @@ export function createPublicClient(parameters) {
     const viemReadContract = client.readContract;
     actions.readContract = (parameters) => readContractNatively(client, calls, viemReadContract, parameters);
   }
-  return client.extend(() => actions);
+  return withActions(client, actions);
 }
+
+// `client` with `actions` in place of viem's. viem's other actions reach
+// these through the client they were bound to (watchContractEvent calls
+// getFilterChanges, multicall readContract, waitForTransactionReceipt
+// getTransactionReceipt...), which is `client`, without them: they are
+// bound again here, to the client with `actions`.
+const withActions = (client, actions) =>
+  client
+    .extend(() => actions)
+    .extend((withOverrides) => {
+      const rebound = viem.publicActions(withOverrides);
+      for (const name in actions) delete rebound[name];
+      return rebound;
+    });
 
 // Whether a chain's transactionRequest formatter leaves the request of a
 // readContract this path takes (no fee, nonce or chain-specific fields) as
@@ -1436,6 +1455,35 @@ const getLogsOf =
     return parseEventLogs({ abi: events, args, logs: formattedLogs, strict });
   };
 
+// viem's getFilterChanges and getFilterLogs (actions/public/getFilterChanges.ts,
+// getFilterLogs.ts): over `http` from envio/viem, the logs are built from the
+// indexed reply, when the filter sends its requests through this client; an
+// event filter's logs are decoded by parseEventLogs above.
+const filterLogsOf = (client, calls, method) => async ({ filter }) => {
+  const strict = method === "eth_getFilterChanges" ? "strict" in filter && filter.strict : (filter.strict ?? false);
+  const params = [filter.id];
+  const onLogs = (logs, formattedLogs) => {
+    if (method === "eth_getFilterChanges" && typeof logs[0] === "string") return logs;
+    formattedLogs ??= logs.map((log) => viem.formatLog(log));
+    const hasAbi = method === "eth_getFilterChanges" ? "abi" in filter && filter.abi : filter.abi;
+    if (!hasAbi) return formattedLogs;
+    return parseEventLogs({ abi: filter.abi, eventName: filter.eventName, logs: formattedLogs, strict });
+  };
+  if (calls === undefined || filter.request !== client.request)
+    return onLogs(await filter.request({ method, params }));
+  return sendIndexed(
+    calls,
+    method,
+    params,
+    (reply) => {
+      if (!(reply instanceof IndexedReply)) return onLogs(reply);
+      const formattedLogs = formatList(reply, "log");
+      return formattedLogs !== undefined ? onLogs(formattedLogs, formattedLogs) : onLogs(reply.parse());
+    },
+    async (signal) => onLogs(await client.request({ method, params }, { signal })),
+  );
+};
+
 // viem's (actions/public/internal/encodeEventFilterTopics.ts).
 const encodeEventFilterTopics = ({ args, event, events: events_ }) => {
   const events = events_ ?? (event ? [event] : undefined);
@@ -1481,7 +1529,9 @@ const readContractNatively = (client, calls, viemReadContract, parameters) => {
   const fallback = () => viemReadContract(parameters);
   if (typeof parameters !== "object" || parameters === null) return fallback();
   const { abi, address, args, functionName, blockNumber, blockTag, ...rest } = parameters;
-  for (const _ in rest) return fallback();
+  // viem's call destructures its parameters, so an undefined one is absent:
+  // multicall passes each of its own.
+  for (const key in rest) if (rest[key] !== undefined) return fallback();
   if (!Array.isArray(abi) || typeof functionName !== "string" || typeof address !== "string" || !isAddress(address))
     return fallback();
   const compiled = compiledAbiOf(abi);

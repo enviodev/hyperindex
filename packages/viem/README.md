@@ -109,7 +109,8 @@ current-thread tokio runtime, on a thread of its own.
   `account`, deployless multicall or a chain `transactionRequest` formatter
   is viem's, except Celo's and ZKsync's, which add nothing to a call this
   path takes (recognized by identity, as below).
-- **`getBlock`, `getTransaction`, `getTransactionReceipt`, `getLogs`.** Rust
+- **`getBlock`, `getTransaction`, `getTransactionReceipt`, `getLogs`,
+  `getFilterChanges`, `getFilterLogs`.** Rust
   indexes the reply (`src/json_index.rs`): where each value sits, in the
   same pass that reads the JSON-RPC envelope, with each object's shape (its
   keys and the kind of each value) numbered once. JS builds viem's objects
@@ -124,8 +125,15 @@ current-thread tokio runtime, on a thread of its own.
   viem's action. Chain formatters are recognized by identity, so the chain must
   come from `envio/viem/chains` (or `envio/viem/op-stack`...), not from an
   installed `viem/chains`.
-- **`getLogs` and `getContractEvents`** decode through envio/viem's
-  `parseEventLogs`, on any transport.
+- **`getLogs`, `getContractEvents`, `getFilterChanges` and `getFilterLogs`**
+  decode through envio/viem's `parseEventLogs`, on any transport.
+- **viem's actions built on these.** viem binds its actions to the client
+  before envio/viem replaces the reads above, so they are bound again to
+  the client with them: `multicall` sends its `aggregate3` through the
+  native `readContract`, `watchContractEvent` and `watchEvent` poll through
+  the native `getFilterChanges`, `waitForTransactionReceipt` and
+  `watchBlocks` read through the native `getTransactionReceipt` and
+  `getBlock`.
 - **Delivery.** Finished requests wait in a queue; the first one spawns a
   task that yields once on the runtime before waking JS, so replies read in
   the same poll arrive in one wake (3.3 per wake with 50 unbatched calls in
@@ -166,11 +174,13 @@ the server's CPU is shared with the client, and runs vary by ±20%:
 | `readContract`, unbatched | 5,393/s | 41,337/s (7.7x) | 55,136/s (10x) | 185µs / 4.4µs |
 | `readContract`, JSON-RPC batch | 73,276/s | 213,025/s (2.9x) | 221,276/s | 13.4µs / 3.2µs |
 | `readContract`, multicall3 | 25,210/s | 218,295/s (8.7x) | 206,465/s | 39.7µs / 3.5µs |
+| `multicall` action, 100 contracts | 498/s | 1,770/s (3.6x) | | 2.0ms / 0.56ms |
 | `getTransaction` | 5,141/s | 42,964/s (8.4x) | 40,797/s | 195µs / 8.1µs |
 | `getTransactionReceipt`, 4 logs | 5,379/s | 35,608/s (6.6x) | 37,694/s | 186µs / 11.1µs |
 | `getBlock`, 150 transaction hashes | 5,063/s | 25,868/s (5.1x) | 29,516/s | 198µs / 16.7µs |
 | `getBlock`, 150 transactions | 935/s | 4,389/s (4.7x) | 4,987/s | 1070µs / 208µs |
 | `getContractEvents`, 1000 logs | 146/s | 487/s (3.3x) | 525/s | 6.8ms / 2.0ms |
+| `getFilterChanges`, 1000 logs | 110/s | 514/s (4.7x) | 548/s | 9.1ms / 1.9ms |
 
 The most calls per second: `batch: true` on the transport or
 `batch: { multicall: true }` on the client, which put ~5µs of CPU on each

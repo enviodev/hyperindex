@@ -68,10 +68,14 @@ for (const [name, lib] of [["viem", viem], ["envio", envio]]) {
   await run(`${name}: readContract`, 3, 256, balance(plain));
   await run(`${name}: readContract, JSON-RPC batch`, 3, 1024, balance(batched));
   await run(`${name}: readContract, multicall3`, 3, 4096, balance(multicall));
+  const contracts = addresses.slice(0, 100).map((a) => ({ address: addresses[0], abi: erc20, functionName: "balanceOf", args: [a] }));
+  await run(`${name}: multicall, 100 contracts`, 3, 16, () => plain.multicall({ contracts }));
   await run(`${name}: getTransaction`, 3, 256, (i) => plain.getTransaction({ hash: hashes[i % 4096] }));
   await run(`${name}: getTransactionReceipt (4 logs)`, 3, 256, (i) => plain.getTransactionReceipt({ hash: hashes[i % 4096] }));
   await run(`${name}: getBlock, 150 tx hashes`, 3, 64, (i) => plain.getBlock({ blockNumber: BigInt(i + 1) }));
   await run(`${name}: getBlock, 150 transactions`, 3, 16, (i) => plain.getBlock({ blockNumber: BigInt(i + 1), includeTransactions: true }));
   await run(`${name}: getContractEvents, 1000 logs`, 3, 8, (i) => plain.getContractEvents({ abi: transferAbi, fromBlock: BigInt(i + 1), toBlock: BigInt(i + 1) }));
+  const filter = only && !`${name}: getFilterChanges, 1000 logs`.includes(only) ? undefined : await plain.createContractEventFilter({ abi: transferAbi });
+  await run(`${name}: getFilterChanges, 1000 logs`, 3, 8, () => plain.getFilterChanges({ filter }));
 }
 server.kill();

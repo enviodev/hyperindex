@@ -516,6 +516,89 @@ test("getBlock, getTransaction and getTransactionReceipt on OP Stack chains, Cel
   seen.length = 0;
 });
 
+test("getFilterChanges and getFilterLogs return what viem returns, event filters' logs built without JSON.parse", async () => {
+  const events = viem.parseAbi(["event Transfer(address indexed from, address indexed to, uint256 value)"]);
+  const log = (i: number, value: bigint) => ({
+    address: token.toLowerCase(), blockHash: `0x${"11".repeat(32)}`, blockNumber: "0x10", logIndex: `0x${i.toString(16)}`, removed: false,
+    topics: viem.encodeEventTopics({ abi: events, eventName: "Transfer", args: { from: addresses[1], to: addresses[i + 2] } }),
+    data: viem.encodeAbiParameters([{ type: "uint256" }], [value]), transactionHash: `0x${"22".repeat(32)}`, transactionIndex: "0x0",
+  });
+  // Filter 0x1 has logs (one of them too short to decode strictly), 0x2 is a block filter, 0x3 is unknown to the node.
+  const rpcLogs = [log(0, 5n), log(1, 7n), { ...log(2, 1n), data: "0x" }];
+  const results: Record<string, unknown> = { "0x1": rpcLogs, "0x2": [`0x${"33".repeat(32)}`, `0x${"44".repeat(32)}`] };
+  handler = (r) => {
+    if (r.method === "eth_newFilter") return { body: { jsonrpc: "2.0", id: r.id, result: "0x1" } };
+    if (r.method === "eth_newBlockFilter") return { body: { jsonrpc: "2.0", id: r.id, result: "0x2" } };
+    const id = r.params?.[0];
+    if (results[id] === undefined) return { body: { jsonrpc: "2.0", id: r.id, error: { code: -32000, message: "filter not found" } } };
+    return { body: { jsonrpc: "2.0", id: r.id, result: r.method === "eth_getFilterLogs" && id === "0x2" ? [] : results[id] } };
+  };
+  const unknown = (filter: any) => ({ ...filter, id: "0x3" });
+  for (const read of ["getFilterChanges", "getFilterLogs"] as const) {
+    for (const strict of [undefined, true, false]) {
+      await same(async (c) => c[read]({ filter: await c.createContractEventFilter({ abi: events, address: token, strict }) }));
+      await same(async (c) => c[read]({ filter: await c.createEventFilter({ event: events[0], strict }) }));
+    }
+    await same(async (c) => c[read]({ filter: await c.createEventFilter() }));
+    await same(async (c) => c[read]({ filter: unknown(await c.createEventFilter({ event: events[0] })) }));
+  }
+  await same(async (c) => c.getFilterChanges({ filter: await c.createBlockFilter() }));
+  const client = envio.createPublicClient({ chain: envioChains.mainnet, transport: envio.http(url) });
+  const filter = await client.createContractEventFilter({ abi: events });
+  await client.getFilterLogs({ filter });
+  let parses = 0;
+  JSON.parse = (...args: Parameters<typeof JSON.parse>) => (parses++, parseJson(...args));
+  try {
+    await client.getFilterChanges({ filter });
+    await client.getFilterLogs({ filter });
+  } finally {
+    JSON.parse = parseJson;
+  }
+  expect(parses).toBe(0);
+  seen.length = 0;
+});
+
+test("viem's actions built on these reads take their native paths: multicall, watchContractEvent", async () => {
+  handler = answering;
+  const contracts = [addresses[1], addresses[2]].map((a) => ({ address: token, abi, functionName: "balanceOf", args: [a] }) as const);
+  await same((c) => c.multicall({ contracts }));
+  await same((c) => c.multicall({ contracts, allowFailure: false }));
+  await same((c) => c.readContract({ ...contracts[0], account: undefined, stateOverride: undefined, blockOverrides: undefined }));
+  // Each request viem's code sends is parsed once; the native ones not at all.
+  const parsesOf = async (run: () => Promise<unknown>) => {
+    seen.length = 0;
+    let parses = 0;
+    JSON.parse = (...args: Parameters<typeof JSON.parse>) => (parses++, parseJson(...args));
+    try {
+      await run();
+    } finally {
+      JSON.parse = parseJson;
+    }
+    const methods = seen.splice(0).flatMap(({ body }) => (Array.isArray(body) ? body : [body]).map((request: any) => request.method));
+    return { parses, methods };
+  };
+  const client = envio.createPublicClient({ chain: envioChains.mainnet, transport: envio.http(url) });
+  expect(await parsesOf(() => client.multicall({ contracts }))).toEqual({ parses: 0, methods: ["eth_call"] });
+
+  const events = viem.parseAbi(["event Transfer(address indexed from, address indexed to, uint256 value)"]);
+  const rpcLog = {
+    address: token.toLowerCase(), blockHash: `0x${"11".repeat(32)}`, blockNumber: "0x10", logIndex: "0x0", removed: false,
+    topics: viem.encodeEventTopics({ abi: events, eventName: "Transfer", args: { from: addresses[1], to: addresses[2] } }),
+    data: viem.encodeAbiParameters([{ type: "uint256" }], [5n]), transactionHash: `0x${"22".repeat(32)}`, transactionIndex: "0x0",
+  };
+  handler = (r) => ({ body: { jsonrpc: "2.0", id: r.id, result: r.method === "eth_getFilterChanges" ? [rpcLog] : "0x1" } });
+  const watched = (lib: typeof viem | typeof envio, chain: viem.Chain) =>
+    new Promise((resolve) => {
+      const c = (lib as typeof viem).createPublicClient({ chain, transport: (lib as typeof viem).http(url) });
+      const unwatch = c.watchContractEvent({ abi: events, address: token, poll: true, pollingInterval: 10, onLogs: (logs) => (unwatch(), resolve(logs)) });
+    });
+  expect(await watched(envio as any, envioChains.mainnet as any)).toEqual(await watched(viem, mainnet));
+  const watch = await parsesOf(() => watched(envio as any, envioChains.mainnet as any));
+  expect(watch.methods).toContain("eth_getFilterChanges");
+  expect(watch.parses).toBe(watch.methods.filter((method) => method !== "eth_getFilterChanges").length);
+  seen.length = 0;
+});
+
 test("getLogs builds its logs, topics included, without JSON.parse", async () => {
   const log = (logIndex: string) => ({
     address: addresses[1], blockHash: `0x${"11".repeat(32)}`, blockNumber: "0x5", data: "0x", logIndex, removed: false,
