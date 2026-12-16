@@ -916,6 +916,23 @@ impl AddressSet {
             .map_or(0, |(_, count)| i64::from(*count))
     }
 
+    /// Whether no live address of `contract_name` is outside this set, so a
+    /// query from it alone sees every pair of the contract's addresses.
+    pub(crate) fn holds_every_address_of(&self, contract_name: &str) -> bool {
+        let store = self.store.read();
+        let Some(contract_idx) = store.contract_idx(contract_name) else {
+            return true;
+        };
+        let held = self
+            .ids
+            .iter()
+            .filter(|&&id| {
+                store.entries.contract_idx(id) == contract_idx && !store.entries.is_dead(id)
+            })
+            .count();
+        held == store.live_count_by_contract[contract_idx as usize] as usize
+    }
+
     pub(crate) fn contract_names(&self) -> Vec<String> {
         // Counted before reading the store: counting reads it too, and a second
         // read on this thread waits behind any writer queued in between.

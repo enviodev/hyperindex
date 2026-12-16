@@ -65,6 +65,27 @@ indexer.onEvent(
     context.Seen.set({ id: \`ToA-\${event.block.number}-\${event.params.to}\` });
   },
 );
+
+// Between two of A's addresses, which may sit in different partitions.
+indexer.onEvent(
+  {
+    contract: "A",
+    event: "Transfer",
+    wildcard: true,
+    where: ({ chain }) => ({ params: { from: chain.A.addresses, to: chain.A.addresses } }),
+  },
+  async ({ event, context }) => {
+    context.Seen.set({ id: \`Between-\${event.block.number}-\${event.params.to}\` });
+  },
+);
+
+// Emitted by one of A's addresses, naming another, maybe of another partition.
+indexer.onEvent(
+  { contract: "A", event: "Transfer", where: ({ chain }) => ({ params: { to: chain.A.addresses } }) },
+  async ({ event, context }) => {
+    context.Seen.set({ id: \`Named-\${event.block.number}-\${event.params.to}\` });
+  },
+);
 `
 
 let test = `
@@ -108,6 +129,15 @@ describe("simulate routing", () => {
             transfer(60, stranger, a0),
             transfer(61, stranger, a1),
             transfer(62, stranger, stranger),
+            // From a config address to the one registered at block 50.
+            {
+              contract: "A",
+              event: "Transfer",
+              block: { number: 70 },
+              srcAddress: stranger,
+              params: { from: a0, to: a2, value: 1n },
+            },
+            transfer(71, a0, a2),
           ],
         },
       },
@@ -127,9 +157,15 @@ describe("simulate routing", () => {
         \`A-10-\${a0}\`,
         \`A-11-\${a1}\`,
         \`A-50-\${a2}\`,
+        \`A-71-\${a0}\`,
+        \`Between-70-\${a2}\`,
         \`Late-50-\${a2}\`,
+        \`Late-71-\${a0}\`,
+        \`Named-71-\${a2}\`,
         \`ToA-60-\${a0}\`,
         \`ToA-61-\${a1}\`,
+        \`ToA-70-\${a2}\`,
+        \`ToA-71-\${a2}\`,
       ],
     });
   });
