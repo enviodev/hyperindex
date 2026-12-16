@@ -93,12 +93,23 @@ let run = async (
       ~yamlSources=true,
       ~onExit=() => exited := true,
       async (~indexer, ~source as _) => {
-        let deadline = Date.now() +. timeoutMs
-        while !exited.contents && Date.now() < deadline {
-          if advance {
-            await indexer.advanceTime(1000)
+        if advance {
+          for _ in 1 to (timeoutMs /. 50.)->Float.toInt {
+            if !exited.contents {
+              await indexer.advanceTime(1000)
+            }
           }
-          await Utils.delay(50)
+        } else {
+          // A chain that stalls never exits: the timeout is then the expected outcome.
+          try {
+            await Scenario.waitUntil(
+              () => exited.contents,
+              ~message="the indexer to reach its end block",
+              ~timeoutMs,
+            )
+          } catch {
+          | _ => ()
+          }
         }
         let rows: array<seen> = await indexer.query("Seen")
         result :=

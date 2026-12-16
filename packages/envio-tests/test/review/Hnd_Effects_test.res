@@ -105,6 +105,7 @@ describe("Effects called from a handler", () => {
         () => "finished",
         () => "rejected"
       ),
+      // Real time: bounds an effect call that would otherwise wait forever.
       new Promise((resolve) => setTimeout(() => resolve("still waiting after 3s"), 3000)),
     ]);
     t.expect(outcome).not.toBe("still waiting after 3s");
