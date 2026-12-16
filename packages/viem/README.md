@@ -189,8 +189,8 @@ the server's CPU is shared with the client, and runs vary by ±20%:
 | `getTransactionReceipt`, 4 logs | 5,379/s | 35,608/s (6.6x) | 37,694/s | 186µs / 11.1µs |
 | `getBlock`, 150 transaction hashes | 5,063/s | 25,868/s (5.1x) | 29,516/s | 198µs / 16.7µs |
 | `getBlock`, 150 transactions | 935/s | 4,389/s (4.7x) | 4,987/s | 1070µs / 208µs |
-| `getContractEvents`, 1000 logs | 146/s | 487/s (3.3x) | 525/s | 6.8ms / 2.0ms |
-| `getFilterChanges`, 1000 logs | 110/s | 514/s (4.7x) | 548/s | 9.1ms / 1.9ms |
+| `getContractEvents`, 1000 logs | 111/s | 455/s (4.1x) | | 9.0ms / 2.2ms |
+| `getFilterChanges`, 1000 logs | 114/s | 450/s (3.9x) | | 8.8ms / 2.2ms |
 
 The most calls per second: `batch: true` on the transport or
 `batch: { multicall: true }` on the client, which put ~5µs of CPU on each
