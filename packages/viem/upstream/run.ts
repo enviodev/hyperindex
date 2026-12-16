@@ -15,7 +15,9 @@ import { redirectToEnvioViem } from "./redirect.ts";
 import { skips } from "./skips.ts";
 import {
   definingFiles,
-  envioViemPath,
+  definitionOf,
+  entries,
+  entryOf,
   importSpecifiers,
   overriddenNames,
   packageDir,
@@ -34,11 +36,16 @@ const sourceRoot = viemSource(version);
 const overridden = await overriddenNames();
 const definitions = definingFiles(sourceRoot, overridden);
 
-const unmapped = overridden.filter((name) => !definitions.has(name));
+const unmapped = overridden.filter((id) => !definitions.has(id));
 if (unmapped.length > 0) {
-  console.error(`No definition in viem@${version}'s src/index.ts exports for: ${unmapped.join(", ")}`);
+  console.error(`No definition in viem@${version}'s source index exports for: ${unmapped.join(", ")}`);
   process.exit(1);
 }
+const redirected = overridden.map((id) => {
+  const { entry, name } = entryOf(id);
+  const definition = definitionOf(join(sourceRoot, entry.sourceIndex), name)!;
+  return { envio: entry.envio, name, file: definition.file, local: definition.local };
+});
 
 // viem's tests that reach these modules talk to anvil forks of live chains,
 // which viem's globalSetup starts.
@@ -117,14 +124,14 @@ const vitest = await startVitest(
     reporters: ["default", { onTestRunEnd: (modules) => void (testModules = modules) }],
     projects: [
       {
-        plugins: [redirectToEnvioViem({ sourceRoot, overridden, envioViemPath, npmViemEntry, vendoredErrorClasses, skips })],
+        plugins: [redirectToEnvioViem({ sourceRoot, overridden: redirected, npmViemEntry, vendoredErrorClasses, skips })],
         test: {
           name: `viem@${version}`,
           root: sourceRoot,
           include: selected,
           setupFiles: [join(upstreamDir, "setup.ts")],
           // Loaded by Node as published, not transformed by vite.
-          server: { deps: { external: [envioViemPath] } },
+          server: { deps: { external: entries.map((entry) => entry.envio) } },
         },
       },
       {

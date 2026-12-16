@@ -103,6 +103,9 @@ const vendorTypeEntries = (viemDir: string, subpaths: string[], typesDir: string
   }
 };
 
+/** The viem subpaths envio/viem implements itself, over the vendored one. */
+const ownSubpaths: Record<string, string> = { "./accounts": "./viem/accounts.js" };
+
 /**
  * envio's exports map names each viem subpath as `./viem/<subpath>`: a
  * pattern would also catch envio/viem's own files. Throws when the map and
@@ -114,7 +117,10 @@ export const checkSubpathExports = (envioDir: string, subpaths: string[]): void 
     .filter((subpath) => subpath !== ".")
     .map((subpath) => {
       const file = subpathFile(subpath);
-      return [`./viem/${file}`, { types: `./viem/vendor/types/entries/${file}.d.ts`, default: `./viem/vendor/js/${file}.js` }];
+      return [
+        `./viem/${file}`,
+        { types: `./viem/vendor/types/entries/${file}.d.ts`, default: ownSubpaths[subpath] ?? `./viem/vendor/js/${file}.js` },
+      ];
     });
   const actual = Object.entries(exports ?? {}).filter(([key]) => key.startsWith("./viem/"));
   if (JSON.stringify(actual) !== JSON.stringify(expected)) {

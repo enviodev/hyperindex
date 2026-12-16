@@ -8,6 +8,8 @@
 // and 13us after the others), and a fresh process gives viem its best run.
 import * as viem from "viem";
 import * as envio from "envio/viem";
+import * as viemAccounts from "viem/accounts";
+import * as envioAccounts from "envio/viem/accounts";
 import { execFileSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { parseArgs } from "node:util";
@@ -27,6 +29,10 @@ const sampleMs = Number(values.time);
 const sampleCount = Number(values.samples);
 
 type Impl = Record<string, (...args: any[]) => any>;
+
+/** The viem module and the envio/viem module a case's function is exported from. */
+const modulesOf = (c: Case): { viem: Impl; envio: Impl } =>
+  c.module === "accounts" ? { viem: viemAccounts as Impl, envio: envioAccounts as Impl } : { viem: viem as Impl, envio: envio as Impl };
 
 // The median ns per call over `sampleCount` samples of about `sampleMs` each.
 const measure = async (impl: Impl, c: Case): Promise<number> => {
@@ -66,7 +72,7 @@ const stringify = (v: unknown) =>
 if (values.case !== undefined) {
   const c = cases.find((x) => x.name === values.case);
   if (!c) throw new Error(`No case named ${values.case}`);
-  console.log(JSON.stringify(await measure((values.impl === "viem" ? viem : envio) as Impl, c)));
+  console.log(JSON.stringify(await measure(modulesOf(c)[values.impl === "viem" ? "viem" : "envio"], c)));
   process.exit(0);
 }
 
@@ -85,10 +91,13 @@ for (const c of cases) {
   if (values.filter && !c.name.includes(values.filter)) continue;
   // A benchmark of a wrong answer is worthless: check a few inputs first.
   for (const args of c.inputs.slice(0, 8)) {
-    const [a, b] = await Promise.all([viem[c.fn as keyof typeof viem], envio[c.fn as keyof typeof envio]].map(async (f: any) => stringify(await f(...args))));
+    const modules = modulesOf(c);
+    // An account's methods are functions of its own: compare what is not.
+    const comparable = (v: any) => (typeof v === "object" && v !== null && "signMessage" in v ? { ...v, ...Object.fromEntries(Object.keys(v).filter((k) => typeof v[k] === "function").map((k) => [k, "function"])) } : v);
+    const [a, b] = await Promise.all([modules.viem[c.fn], modules.envio[c.fn]].map(async (f: any) => stringify(comparable(await f(...args)))));
     if (a !== b) throw new Error(`${c.name}: envio/viem returned ${b}, viem ${a}`);
   }
-  if ((envio as Impl)[c.fn] === (viem as Impl)[c.fn]) {
+  if (modulesOf(c).envio[c.fn] === modulesOf(c).viem[c.fn]) {
     console.warn(`${c.name}: ${c.fn} is viem's own function in envio/viem`);
   }
   const viemNs = measureIsolated(c, "viem");

@@ -542,6 +542,63 @@ unsafe fn recovered(
     unsafe { napi::latin1(env, out) }
 }
 
+/// 32 bytes from exactly 64 hex digits of either case, no `0x`.
+fn digits32(text: &[u8], bytes: &mut Vec<u8>) -> Option<[u8; 32]> {
+    bytes.clear();
+    if text.len() != 64 || !hex::decode_digits_into(text, bytes) {
+        return None;
+    }
+    <[u8; 32]>::try_from(bytes.as_slice()).ok()
+}
+
+/// viem's `sign` of a hash with a private key, each 64 hex digits without
+/// `0x`: `r` and `s` as 128 lowercase hex digits, then the recovery bit as
+/// `0` or `1`. `undefined` where noble's `sign` must decide (and maybe throw).
+unsafe extern "C" fn sign(env: napi_env, info: napi_callback_info) -> napi_value {
+    let [hash, private_key] = unsafe { napi::args::<2>(env, info) };
+    SCRATCH.with_borrow_mut(|s| unsafe {
+        if !napi::read_utf8(env, hash, &mut s.text) {
+            return napi::undefined(env);
+        }
+        let Some(hash) = digits32(&s.text, &mut s.bytes) else {
+            return napi::undefined(env);
+        };
+        if !napi::read_utf8(env, private_key, &mut s.text) {
+            return napi::undefined(env);
+        }
+        let Some((r_s, bit)) =
+            digits32(&s.text, &mut s.bytes).and_then(|key| signature::sign(&hash, &key))
+        else {
+            return napi::undefined(env);
+        };
+        s.out.clear();
+        hex::encode_into(&mut s.out, &r_s);
+        s.out.push(b'0' + bit);
+        napi::latin1(env, &s.out[2..])
+    })
+}
+
+/// The `0x`-prefixed uncompressed public key of a private key of 64 hex
+/// digits without `0x`, then its checksummed address: 174 characters.
+/// `undefined` where noble's `getPublicKey` must decide (and maybe throw).
+unsafe extern "C" fn public_key(env: napi_env, info: napi_callback_info) -> napi_value {
+    let [private_key] = unsafe { napi::args::<1>(env, info) };
+    SCRATCH.with_borrow_mut(|s| unsafe {
+        if !napi::read_utf8(env, private_key, &mut s.text) {
+            return napi::undefined(env);
+        }
+        let Some(key) = digits32(&s.text, &mut s.bytes).and_then(|key| signature::public_key(&key))
+        else {
+            return napi::undefined(env);
+        };
+        s.out.clear();
+        hex::encode_into(&mut s.out, &key);
+        s.out
+            .extend_from_slice(&hash::checksum_bytes(&signature::address_of(&key)));
+        napi::latin1(env, &s.out)
+    })
+}
+
 /// `recoverPublicKey` for a 32-byte hash and a 65-byte signature (hex or
 /// bytes) whose last byte is 0, 1, 27 or 28.
 unsafe extern "C" fn recover(env: napi_env, info: napi_callback_info) -> napi_value {
@@ -633,6 +690,8 @@ unsafe extern "C" fn napi_register_module_v1(env: napi_env, exports: napi_value)
         ("abiPlanKeys", abi_plan_keys),
         ("abiPlanBuilders", abi_plan_builders),
         ("init", init),
+        ("sign", sign),
+        ("publicKey", public_key),
         ("recover", recover),
         ("recoverParts", recover_parts),
         ("rpcInit", rpc::rpc_init),

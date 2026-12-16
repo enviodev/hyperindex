@@ -174,9 +174,11 @@ const clientChainId: 1 = client.chain.id;
 const hash: Hex = keccak256("0x");
 // @ts-expect-error keccak256 returns a hex string
 const notAHash: number = keccak256("0x");
-const address: Address = privateKeyToAccount("0x${"11".repeat(32)}").address;
+const account = privateKeyToAccount("0x${"11".repeat(32)}");
+const address: Address = account.address;
+const signature: Hex = await account.signMessage({ message: "hello" });
 const viemFound = await import("viem" as string).then(() => true, () => false);
-console.log(JSON.stringify({ chainId, clientChainId, hash, address, viemFound }));
+console.log(JSON.stringify({ chainId, clientChainId, hash, address, signature, viemFound }));
 `,
   );
 
@@ -189,6 +191,8 @@ console.log(JSON.stringify({ chainId, clientChainId, hash, address, viemFound })
         clientChainId: 1,
         hash: "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
         address: "0x19E7E376E7C213B7E7e7e46cc70A5dD086DAff2A",
+        signature:
+          "0x9208d5f86a1f5d9c1908dbb42969925675ceb388616fc5b186c248e4967a03e02e9d28a1adcb8cce60ebcef9756dee20522a2987afea3055f4edd8380d425f891b",
         viemFound: false,
       },
     },

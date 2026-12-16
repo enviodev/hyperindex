@@ -7,6 +7,8 @@ import { many, randomHex, nextU32 } from "./inputs.ts";
 export type Case = {
   name: string;
   fn: string;
+  /** The viem subpath `fn` is exported from, when not viem's root: `accounts` is `viem/accounts` against `envio/viem/accounts`. */
+  module?: "accounts";
   async?: boolean;
   inputs: unknown[][];
 };
@@ -58,6 +60,8 @@ const uintArrayData = uintArrays.map((v) => viem.encodeAbiParameters(uintArrayPa
 const transferCalldata = addresses.map((a, i) => viem.encodeFunctionData({ abi: erc20, functionName: "transfer", args: [a, bigints[i]] }));
 
 const account = privateKeyToAccount(randomHex(32));
+// Random words are valid secp256k1 keys but for about 1 in 2^128.
+const privateKeys = many(() => randomHex(32), 1024);
 const messageHashes = many((i) => viem.hashMessage(`message ${i}`), 256);
 const signatures = await Promise.all(messageHashes.map((hash) => account.sign({ hash })));
 const messageSignatures = await Promise.all(many((i) => account.signMessage({ message: `message ${i}` }), 256));
@@ -113,4 +117,17 @@ export const cases: Case[] = [
   { name: "toHex bigint", fn: "toHex", inputs: bigints.map((b) => [b]) },
   { name: "hexToString", fn: "hexToString", inputs: many((i) => [viem.stringToHex(`hello world ${i}`)]) },
   { name: "toRlp", fn: "toRlp", inputs: addresses.map((a, i) => [[a, words[i], "0x01"]]) },
+  { name: "sign", fn: "sign", module: "accounts", async: true, inputs: privateKeys.map((privateKey, i) => [{ hash: words[i], privateKey }]) },
+  { name: "signMessage", fn: "signMessage", module: "accounts", async: true, inputs: privateKeys.map((privateKey, i) => [{ message: `message ${i}`, privateKey }]) },
+  {
+    name: "signTransaction eip1559",
+    fn: "signTransaction",
+    module: "accounts",
+    async: true,
+    inputs: privateKeys.map((privateKey, i) => [
+      { privateKey, transaction: { chainId: 1, nonce: i, to: addresses[i], value: bigints[i] >> 192n, gas: 21000n, maxFeePerGas: 30n * 10n ** 9n, maxPriorityFeePerGas: 10n ** 9n } },
+    ]),
+  },
+  { name: "privateKeyToAccount", fn: "privateKeyToAccount", module: "accounts", inputs: privateKeys.map((privateKey) => [privateKey]) },
+  { name: "privateKeyToAddress", fn: "privateKeyToAddress", module: "accounts", inputs: privateKeys.map((privateKey) => [privateKey]) },
 ];

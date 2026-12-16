@@ -47,11 +47,46 @@ export const envioViemPath = fileURLToPath(import.meta.resolve("envio/viem"));
 /** The viem bundle vendored into envio/viem, whose exports envio/viem re-exports. */
 export const vendoredViemPath = join(dirname(envioViemPath), "vendor", "js", "index.js");
 
-/** Every export of `envio/viem` that is not the vendored viem's own: the functions it overrides. */
+/**
+ * An envio/viem entry that overrides viem functions: its module, the
+ * vendored module it re-exports, and the index of viem's source for the same
+ * subpath.
+ */
+export type Entry = { subpath: string; envio: string; vendored: string; sourceIndex: string };
+
+export const entries: Entry[] = [
+  { subpath: "", envio: envioViemPath, vendored: vendoredViemPath, sourceIndex: "src/index.ts" },
+  {
+    subpath: "accounts",
+    envio: fileURLToPath(import.meta.resolve("envio/viem/accounts")),
+    vendored: join(dirname(envioViemPath), "vendor", "js", "accounts.js"),
+    sourceIndex: "src/accounts/index.ts",
+  },
+];
+
+/** The entry and the name a function's id stands for: `name`, or `<subpath>/<name>` outside the main entry. */
+export const entryOf = (id: string): { entry: Entry; name: string } => {
+  const slash = id.lastIndexOf("/");
+  const subpath = slash < 0 ? "" : id.slice(0, slash);
+  const entry = entries.find((e) => e.subpath === subpath);
+  if (entry === undefined) throw new Error(`No envio/viem entry for ${id}`);
+  return { entry, name: id.slice(slash + 1) };
+};
+
+/**
+ * The ids of the functions envio/viem overrides: each export of an entry
+ * that is not the vendored viem's own.
+ */
 export const overriddenNames = async (): Promise<string[]> => {
-  const envioViem = await import(pathToFileURL(envioViemPath).href);
-  const viem = await import(pathToFileURL(vendoredViemPath).href);
-  return Object.keys(envioViem).filter((name) => envioViem[name] !== viem[name]).sort();
+  const ids: string[] = [];
+  for (const entry of entries) {
+    const envioViem = await import(pathToFileURL(entry.envio).href);
+    const viem = await import(pathToFileURL(entry.vendored).href);
+    for (const name of Object.keys(envioViem)) {
+      if (envioViem[name] !== viem[name]) ids.push(entry.subpath === "" ? name : `${entry.subpath}/${name}`);
+    }
+  }
+  return ids.sort();
 };
 
 // --- static reading of viem's TypeScript source ----------------------------
@@ -102,23 +137,28 @@ export const resolveRelative = (importer: string, specifier: string): string | u
 };
 
 /**
- * The file that defines each name, found by following viem's public
- * `src/index.ts` re-exports to the module with the definition.
+ * Where `name`, exported by `file`, is defined: the module and its local
+ * name there, found by following re-exports.
  */
-export const definingFiles = (sourceRoot: string, names: string[]): Map<string, string> => {
+export const definitionOf = (file: string, name: string, depth = 0): { file: string; local: string } | undefined => {
+  if (depth > 10) return undefined;
+  const exported = valueExports(readFileSync(file, "utf8")).find((entry) => entry.name === name);
+  if (!exported) return undefined;
+  if (exported.from === undefined) return { file, local: exported.local };
+  const target = resolveRelative(file, exported.from);
+  return target && definitionOf(target, exported.local, depth + 1);
+};
+
+/**
+ * The file that defines each function, by id (see `entryOf`), found by
+ * following the re-exports of viem's source index for its entry.
+ */
+export const definingFiles = (sourceRoot: string, ids: string[]): Map<string, string> => {
   const files = new Map<string, string>();
-  const find = (name: string, file: string, depth: number): string | undefined => {
-    if (depth > 10) return undefined;
-    const exported = valueExports(readFileSync(file, "utf8")).find((entry) => entry.name === name);
-    if (!exported) return undefined;
-    if (exported.from === undefined) return file;
-    const target = resolveRelative(file, exported.from);
-    return target && find(exported.local, target, depth + 1);
-  };
-  const index = join(sourceRoot, "src", "index.ts");
-  for (const name of names) {
-    const file = find(name, index, 0);
-    if (file) files.set(name, file);
+  for (const id of ids) {
+    const { entry, name } = entryOf(id);
+    const definition = definitionOf(join(sourceRoot, entry.sourceIndex), name);
+    if (definition) files.set(id, definition.file);
   }
   return files;
 };

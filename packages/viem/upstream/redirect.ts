@@ -1,12 +1,13 @@
 // A vite plugin that runs viem's tests against envio/viem: a test file that
 // imports a viem source module exporting an overridden function gets that
-// module with the overridden names taken from envio/viem instead.
+// module with the overridden functions taken from their envio/viem entry
+// instead.
 
 import { readFileSync } from "node:fs";
 import { join, sep } from "node:path";
 import type { Plugin } from "vitest/config";
 import type { Skip } from "./skips.ts";
-import { valueExports } from "./viemSource.ts";
+import { definitionOf, valueExports } from "./viemSource.ts";
 
 const virtualPrefix = "\0envio-viem-upstream:";
 
@@ -25,16 +26,18 @@ const aliasTarget = (sourceRoot: string, specifier: string): string | undefined 
 
 export const redirectToEnvioViem = (options: {
   sourceRoot: string;
-  overridden: string[];
-  envioViemPath: string;
+  /**
+   * Each overridden function: the envio/viem module and name it is exported
+   * as, and where viem's source defines it.
+   */
+  overridden: { envio: string; name: string; file: string; local: string }[];
   /** viem's own `viem` package, whose dependencies the source imports. */
   npmViemEntry: string;
   /** Where each error class of the vendored viem can be imported from, by class name. */
   vendoredErrorClasses: Map<string, { file: string; exportName: string }>;
   skips: Skip[];
 }): Plugin => {
-  const { sourceRoot, envioViemPath, npmViemEntry, vendoredErrorClasses } = options;
-  const overridden = new Set(options.overridden);
+  const { sourceRoot, overridden, npmViemEntry, vendoredErrorClasses } = options;
   const insideSource = (id: string) => id.startsWith(sourceRoot + sep);
 
   // envio/viem's fallbacks throw the error classes of the viem vendored into
@@ -55,16 +58,21 @@ export const redirectToEnvioViem = (options: {
     return names;
   };
 
-  const overriddenExportsCache = new Map<string, string[]>();
+  // The exports of `file` that are overridden functions, each with the
+  // envio/viem module and name to take it from.
+  const overriddenExportsCache = new Map<string, { name: string; envio: string; envioName: string }[]>();
   const overriddenExports = (file: string) => {
-    let names = overriddenExportsCache.get(file);
-    if (names === undefined) {
-      names = valueExports(readFileSync(file, "utf8"))
-        .map((entry) => entry.name)
-        .filter((name) => overridden.has(name));
-      overriddenExportsCache.set(file, names);
+    let found = overriddenExportsCache.get(file);
+    if (found === undefined) {
+      found = [];
+      for (const { name } of valueExports(readFileSync(file, "utf8"))) {
+        const definition = definitionOf(file, name);
+        const function_ = definition && overridden.find((o) => o.file === definition.file && o.local === definition.local);
+        if (function_) found.push({ name, envio: function_.envio, envioName: function_.name });
+      }
+      overriddenExportsCache.set(file, found);
     }
-    return names;
+    return found;
   };
 
   return {
@@ -91,8 +99,8 @@ export const redirectToEnvioViem = (options: {
       const file = id.slice(virtualPrefix.length);
       // An explicit export takes precedence over the same name from `export *`.
       const lines = [`export * from ${JSON.stringify(file)};`];
-      const names = overriddenExports(file);
-      if (names.length > 0) lines.push(`export { ${names.join(", ")} } from ${JSON.stringify(envioViemPath)};`);
+      for (const { name, envio, envioName } of overriddenExports(file))
+        lines.push(`export { ${envioName === name ? name : `${envioName} as ${name}`} } from ${JSON.stringify(envio)};`);
       const classes = errorClasses(file);
       for (const name of classes) {
         const { file: from, exportName } = vendoredErrorClasses.get(name)!;

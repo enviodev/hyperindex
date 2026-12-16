@@ -213,6 +213,24 @@ viem's formatting), lazy objects (a Proxy or getters: 2-3x slower to
 create, and spread or `JSON.stringify` no longer match viem's), and a
 multi-thread runtime (86µs CPU per request against 44µs).
 
+## Accounts: `envio/viem/accounts`
+
+`../envio/viem/accounts.js` is viem/accounts with its private key accounts
+signing on libsecp256k1, the library behind Bitcoin Core: `sign`,
+`signMessage`, `signTypedData`, `signAuthorization`, `signTransaction`,
+`privateKeyToAccount`, `privateKeyToAddress`, `hdKeyToAccount` and
+`mnemonicToAccount`, and the accounts they make. viem signs with noble's
+pure-JS secp256k1; both take the nonce from RFC 6979 and return the low-`s`
+signature, so each signature is the one viem makes, byte for byte. About
+20µs a signature against viem's 240µs, and 15µs for `privateKeyToAccount`
+against 180µs.
+
+A key or hash libsecp256k1 doesn't take (zero or past the curve order, not
+32 bytes, not hex) goes to viem's own function, which throws what it
+throws. After `setSignEntropy`, which mixes entropy into each nonce,
+every signature is viem's. `mnemonicToAccount` derives the key with viem's
+own (its seed function is not exported), then builds the account.
+
 ## Commands
 
 From `packages/viem`. The tests build the addon (`cargo build --release`)
@@ -230,9 +248,12 @@ node --expose-gc bench/clientMemory.mjs run envio readContract 4000
 
 ## Overriding another function
 
-1. Add the override to `../envio/viem/index.js`, keeping viem's name and
-   arity (`test/parity.test.ts` checks both). Return viem's result for any
-   input the native path doesn't handle.
+1. Add the override to `../envio/viem/index.js` (`accounts.js` for
+   viem/accounts), keeping viem's name and arity (`test/parity.test.ts` and
+   `test/accounts.test.ts` check both). Return viem's result for any input
+   the native path doesn't handle. A new subpath also goes in `entries`
+   (`upstream/viemSource.ts`), `ownSubpaths`
+   (`../build-envio/src/vendor-viem.ts`) and `envio`'s exports map.
 2. Add a differential property test in `test/` that compares it with viem on
    generated valid and invalid inputs.
 3. Add a bench case in `bench/cases.ts`.

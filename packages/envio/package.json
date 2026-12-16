@@ -70,7 +70,7 @@
     },
     "./viem/accounts": {
       "types": "./viem/vendor/types/entries/accounts.d.ts",
-      "default": "./viem/vendor/js/accounts.js"
+      "default": "./viem/accounts.js"
     },
     "./viem/actions": {
       "types": "./viem/vendor/types/entries/actions.d.ts",
