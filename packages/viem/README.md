@@ -109,6 +109,9 @@ current-thread tokio runtime, on a thread of its own.
   `account`, deployless multicall or a chain `transactionRequest` formatter
   is viem's, except Celo's and ZKsync's, which add nothing to a call this
   path takes (recognized by identity, as below).
+- **Scoped clients.** `client.scope()` gives a client whose requests carry
+  the scope's abort signal. Its reads go through viem's request path, which
+  the transport still sends from Rust, and decode logs as above.
 - **`getBlock`, `getTransaction`, `getTransactionReceipt`, `getLogs`,
   `getFilterChanges`, `getFilterLogs`.** Rust
   indexes the reply (`src/json_index.rs`): where each value sits, in the

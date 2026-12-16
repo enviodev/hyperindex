@@ -584,6 +584,9 @@ test("viem's actions built on these reads take their native paths: multicall, wa
   await same((c) => c.multicall({ contracts: [] }));
   await same((c) => c.multicall({ contracts }), { client: { chain: undefined } });
   await same((c) => c.multicall({ contracts }), { client: { batch: { multicall: { batchSize: 64 } } } });
+  // Clients whose readContract is viem's: with an account, or a chain whose request formatter adds to a call.
+  await same((c) => c.multicall({ contracts }), { client: { account: addresses[2] } });
+  await same((c) => c.multicall({ contracts }), { chain: "optimism" });
   // The node fails each aggregate3 call: each result is that error, or it
   // is thrown. As for readContract, each of the 3 chunks' native attempt is
   // one extra request.
@@ -708,4 +711,21 @@ test("getLogs builds its logs, topics included, without JSON.parse", async () =>
   }
   expect(parses).toBe(0);
   seen.length = 0;
+});
+
+test("a scoped client reads as viem's scoped client does: its requests carry the scope's signal", async () => {
+  handler = answering;
+  const aborted = AbortSignal.abort(new Error("request cancelled"));
+  const reads = (c: any) => [
+    () => c.getBlock(),
+    () => c.getLogs(),
+    () => c.getContractEvents({ abi: viem.parseAbi(["event Transfer(address indexed from, address indexed to, uint256 value)"]) }),
+    () => c.getBalance({ address: addresses[1] }),
+    () => c.readContract({ address: token, abi, functionName: "balanceOf", args: [addresses[1]] }),
+    () => c.multicall({ contracts: [{ address: token, abi, functionName: "balanceOf", args: [addresses[1]] }] }),
+  ];
+  for (let i = 0; i < reads(undefined).length; i++) {
+    await same((c) => reads(c.scope({ signal: aborted }))[i]());
+    await same((c) => reads(c.scope())[i]());
+  }
 });

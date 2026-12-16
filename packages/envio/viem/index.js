@@ -1305,10 +1305,22 @@ export function encodeEventTopics(parameters) {
 //   where the chain has no formatter of its own for it, or OP Stack's,
 //   Celo's or ZKsync's.
 export function createPublicClient(parameters) {
-  // viem's createPublicClient, its actions bound once, by withActions.
   const { key = "public", name = "Public Client" } = parameters;
   const client = viem.createClient({ ...parameters, key, name, type: "publicClient" });
-  const calls = client.transport[nativeCalls];
+  // viem's `scope()` runs each extend again on a client whose requests carry
+  // the scope's signal; the addon's would not, so a scope's reads are viem's.
+  return client.extend((base) => publicActionsOf(base, base === client ? client.transport[nativeCalls] : undefined));
+}
+
+// viem's public actions bound to `client`, with these in their place:
+// `getLogs`, `getContractEvents`, `getFilterChanges` and `getFilterLogs`,
+// decoded by envio/viem, and, where `calls` sends the client's requests from
+// Rust, the native reads. viem binds its actions to the client it extends,
+// which has no actions, so each reaches the others through the module
+// functions; here they are bound to that client with these (watchContractEvent
+// calls getFilterChanges, multicall readContract, waitForTransactionReceipt
+// getTransactionReceipt...), so they reach these.
+const publicActionsOf = (client, calls) => {
   const getLogs = getLogsOf(client, calls, (parameters) => viemActions.getLogs(client, parameters));
   const actions = {
     getLogs,
@@ -1316,41 +1328,30 @@ export function createPublicClient(parameters) {
     getFilterChanges: filterLogsOf(client, calls, "eth_getFilterChanges"),
     getFilterLogs: filterLogsOf(client, calls, "eth_getFilterLogs"),
   };
-  if (calls === undefined) return withActions(client, actions);
-  const formatters = client.chain?.formatters;
-  const contexts = formatContextsOf(formatters);
-  for (const [name, method, convert] of blockReads) actions[name] = blockReadOf(client, calls, name, method, convert);
-  if (contexts.block) actions.getBlock = (parameters) => getBlockNatively(client, calls, contexts.block, parameters);
-  if (contexts.transaction)
-    actions.getTransaction = (parameters) => getTransactionNatively(client, calls, contexts.transaction, parameters);
-  if (contexts.receipt)
-    actions.getTransactionReceipt = (parameters) =>
-      getTransactionReceiptNatively(client, calls, contexts.receipt, parameters);
-  if (
-    client.account === undefined &&
-    addsNothingToACall(formatters?.transactionRequest) &&
-    !(typeof client.batch?.multicall === "object" && client.batch.multicall.deployless)
-  ) {
-    const viemReadContract = (parameters) => viemActions.readContract(client, parameters);
-    actions.readContract = (parameters) => readContractNatively(client, calls, viemReadContract, parameters);
+  if (calls !== undefined) {
+    const formatters = client.chain?.formatters;
+    const contexts = formatContextsOf(formatters);
+    for (const [name, method, convert] of blockReads) actions[name] = blockReadOf(client, calls, name, method, convert);
+    if (contexts.block) actions.getBlock = (parameters) => getBlockNatively(client, calls, contexts.block, parameters);
+    if (contexts.transaction)
+      actions.getTransaction = (parameters) => getTransactionNatively(client, calls, contexts.transaction, parameters);
+    if (contexts.receipt)
+      actions.getTransactionReceipt = (parameters) =>
+        getTransactionReceiptNatively(client, calls, contexts.receipt, parameters);
+    if (
+      client.account === undefined &&
+      addsNothingToACall(formatters?.transactionRequest) &&
+      !(typeof client.batch?.multicall === "object" && client.batch.multicall.deployless)
+    ) {
+      const viemReadContract = (parameters) => viemActions.readContract(client, parameters);
+      actions.readContract = (parameters) => readContractNatively(client, calls, viemReadContract, parameters);
+    }
   }
-  return withActions(client, actions);
-}
-
-// `client`, viem's bare createClient, with viem's public actions and
-// `actions` in their place. viem's actions reach one another through the
-// client they are bound to (watchContractEvent calls getFilterChanges,
-// multicall readContract, waitForTransactionReceipt getTransactionReceipt...),
-// so they are bound to the client that has `actions`.
-const withActions = (client, actions) =>
-  client
-    .extend(() => actions)
-    .extend((withOverrides) => {
-      const rebound = viem.publicActions(withOverrides);
-      for (const name in actions) delete rebound[name];
-      rebound.multicall = multicallOf(withOverrides, rebound.multicall);
-      return rebound;
-    });
+  const withOverrides = { ...client, ...actions };
+  const rebound = viem.publicActions(withOverrides);
+  rebound.multicall = multicallOf(withOverrides, rebound.multicall);
+  return Object.assign(rebound, actions);
+};
 
 // viem's multicall (actions/public/multicall.ts), each contract's call
 // encoded and its result decoded by envio/viem's encodeFunctionData and
@@ -1387,9 +1388,11 @@ const multicallOf = (client, viemMulticall) => async (parameters) => {
       chunkedCalls[currentChunk].push({ allowFailure: true, callData: "0x", target: address });
     }
   }
+  // viem's getAction: the client's readContract, else viem's on the client.
+  const readContract = client.readContract ?? ((parameters) => viemActions.readContract(client, parameters));
   const aggregate3Results = await Promise.allSettled(
     chunkedCalls.map((calls) =>
-      client.readContract({
+      readContract({
         address: multicallAddress,
         abi: viem.multicall3Abi,
         account,
