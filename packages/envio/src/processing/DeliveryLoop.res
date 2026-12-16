@@ -477,7 +477,9 @@ and read = async (state: HostState.t, lane: lane) => {
     lane.hasMore = true
   | Some(stored) =>
     stored->Array.forEach(stored => lane.rows->Set.add(lane->rowOf(stored)))
-    lane->changeUnread(~by=-(stored->Array.length))
+    // Rows past the ones `unread` counts come from a commit the run is not
+    // told of yet, whose notification leaves them out.
+    lane->changeUnread(~by=-Pervasives.min(stored->Array.length, lane.unread))
     switch stored->Array.at(-1) {
     | Some(last) => lane.cursor = Some((last.checkpointId, last.index))
     | None => ()
@@ -750,9 +752,9 @@ let onWriteCommitted = (
           rows->Array.push(row)->ignore
           loop.boundaries->Map.set(saved.chainId, rows)
         } else if isRead {
-          // A read from storage saw the commit before the run was told of it,
-          // took the row and counted it out of `unread`: it is in the lane.
-          lane->changeUnread(~by=1)
+          // A read from storage saw the commit before the run was told of it
+          // and took the row: it is in the lane, and `unread` never counted it.
+          ()
         } else if lane->keepsCommit {
           lane.rows->Set.add(row)
           lane.cursor = Some((saved.checkpointId, saved.index))

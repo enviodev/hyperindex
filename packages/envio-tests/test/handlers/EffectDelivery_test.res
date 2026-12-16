@@ -662,6 +662,7 @@ describe("A delivery", () => {
   // A read from storage can see a commit before the run is told of it.
   let commitLanded = ref(None)
   let readEnded = ref(None)
+  let beforeNotified = ref(async () => ())
   scenario->Scenario.it(
     "is attempted once when a read from storage sees its commit before the run is told of it",
     ~sources=[{chain: 1}],
@@ -709,6 +710,7 @@ describe("A delivery", () => {
           land()
           await ended
           await afterPendingCallbacks()
+          await beforeNotified.contents()
         | _ => ()
         }
       },
@@ -727,13 +729,17 @@ describe("A delivery", () => {
       readEnded :=
         Some((Promise.make((resolve, _) => endRead := resolve), () => endRead.contents()))
       let resumed = await indexer.restart()
+      let queueBeforeNotified = ref([])
+      beforeNotified :=
+        (async () => queueBeforeNotified := (await resumed->effectQueue("notifySwap")))
       await deliver(source(1), ~blocks=[106], ~latest=200)
       await resumed.getBatchWritePromise()
       await resumed.advanceTime(0)
       t.expect((
         readState().attempts->Array.toSorted(String.compare),
+        queueBeforeNotified.contents,
         await resumed->effectQueue("notifySwap"),
-      )).toEqual((["notifySwap:p106", "notifySwap:p5"], ["0"]))
+      )).toEqual((["notifySwap:p106", "notifySwap:p5"], ["0"], ["0"]))
     },
   )
 
