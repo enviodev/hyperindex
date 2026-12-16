@@ -5,6 +5,8 @@
 //! sources.
 
 pub(crate) mod decode;
+#[cfg(test)]
+mod decode_deliver_invariant_tests;
 pub(crate) mod decoded;
 pub(crate) mod deliver;
 pub(crate) mod matching;

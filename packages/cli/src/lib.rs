@@ -12,6 +12,8 @@ mod allocation_counter;
 mod arrow_columns;
 mod chain_buffer;
 mod cli_args;
+#[cfg(test)]
+mod cli_invariant_tests;
 mod clock;
 mod ecosystems;
 mod entity_filter;
@@ -71,6 +73,8 @@ mod test_servers;
 #[cfg(test)]
 mod test_tls;
 mod text_position;
+#[cfg(test)]
+mod toplevel_invariant_tests;
 mod ts_loader;
 mod tui;
 mod type_schema;
