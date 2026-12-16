@@ -147,7 +147,11 @@ struct Shared {
     /// Set while a wake-up is queued, so finished requests between two
     /// event-loop turns cost one wake-up.
     woken: AtomicBool,
-    tsfn: usize,
+    /// The environment's threadsafe function, for the lanes to wake JS
+    /// through; 0 once Node has finalized it. Node frees it when the
+    /// environment ends (a worker exits) even while requests are in flight,
+    /// so a lane calls it only while holding this lock and finding it set.
+    tsfn: Mutex<usize>,
     /// The shapes of indexed results, sent to JS as they are first seen.
     shapes: Mutex<crate::json_index::Shapes>,
 }
@@ -155,6 +159,9 @@ struct Shared {
 /// One per Node-API environment (the main thread and each worker).
 pub(crate) struct Rpc {
     shared: Arc<Shared>,
+    /// The threadsafe function, for the JS thread, where it lives as long as
+    /// the environment does.
+    tsfn: napi_threadsafe_function,
     /// How many of `shared.shapes` JS has.
     shapes_sent: usize,
     next_id: u32,
@@ -247,14 +254,11 @@ impl Shared {
             let shared = Arc::clone(self);
             tokio::spawn(async move {
                 tokio::task::yield_now().await;
-                // `napi_closing` once the environment is gone: nothing to deliver.
-                unsafe {
-                    napi_call_threadsafe_function(
-                        shared.tsfn as napi_threadsafe_function,
-                        ptr::null_mut(),
-                        0,
-                    )
-                };
+                let tsfn = shared.tsfn.lock().expect("unpoisoned");
+                // Finalized: the environment is gone, with no one to deliver to.
+                if *tsfn != 0 {
+                    unsafe { napi_call_threadsafe_function(*tsfn as napi_threadsafe_function, ptr::null_mut(), 0) };
+                }
             });
         }
     }
@@ -276,7 +280,7 @@ unsafe extern "C" fn deliver_all(
     let finished = std::mem::take(&mut *rpc.shared.done.lock().expect("unpoisoned"));
     rpc.pending -= u32::try_from(finished.len()).unwrap_or(u32::MAX);
     if rpc.pending == 0 {
-        unsafe { napi_unref_threadsafe_function(env, rpc.shared.tsfn as napi_threadsafe_function) };
+        unsafe { napi_unref_threadsafe_function(env, rpc.tsfn) };
     }
     // New shapes first (status 7), for the results that use them.
     {
@@ -395,12 +399,25 @@ unsafe extern "C" fn deliver_all(
     }
 }
 
+/// Node finalized the threadsafe function (its environment ended): the lanes
+/// must not call it again. Releases the `Shared` handed to Node with it.
+unsafe extern "C" fn tsfn_finalized(_env: napi_env, shared: *mut c_void, _hint: *mut c_void) {
+    let shared = unsafe { Arc::from_raw(shared.cast_const().cast::<Shared>()) };
+    *shared.tsfn.lock().expect("unpoisoned") = 0;
+}
+
 /// `rpcInit(deliver)`.
 pub(crate) unsafe extern "C" fn rpc_init(env: napi_env, info: napi_callback_info) -> napi_value {
     let [deliver] = unsafe { napi::args::<1>(env, info) };
     unsafe {
         let state = crate::instance(env);
         if state.rpc.is_none() {
+            let shared = Arc::new(Shared {
+                done: Mutex::new(Vec::new()),
+                woken: AtomicBool::new(false),
+                tsfn: Mutex::new(0),
+                shapes: Mutex::default(),
+            });
             let mut tsfn = ptr::null_mut();
             let name = napi::latin1(env, b"envio/viem rpc");
             napi_create_threadsafe_function(
@@ -410,20 +427,17 @@ pub(crate) unsafe extern "C" fn rpc_init(env: napi_env, info: napi_callback_info
                 name,
                 0,
                 1,
-                ptr::null_mut(),
-                ptr::null_mut(),
+                Arc::into_raw(Arc::clone(&shared)).cast_mut().cast(),
+                tsfn_finalized as *mut c_void,
                 ptr::null_mut(),
                 Some(deliver_all),
                 &mut tsfn,
             );
+            *shared.tsfn.lock().expect("unpoisoned") = tsfn as usize;
             napi_unref_threadsafe_function(env, tsfn);
             state.rpc = Some(Rpc {
-                shared: Arc::new(Shared {
-                    done: Mutex::new(Vec::new()),
-                    woken: AtomicBool::new(false),
-                    tsfn: tsfn as usize,
-                    shapes: Mutex::default(),
-                }),
+                shared,
+                tsfn,
                 shapes_sent: 0,
                 next_id: 0,
                 pending: 0,
@@ -475,7 +489,7 @@ pub(crate) unsafe extern "C" fn rpc_send(env: napi_env, info: napi_callback_info
         let id = rpc.next_id;
         rpc.next_id = rpc.next_id.wrapping_add(1);
         if rpc.pending == 0 {
-            napi_ref_threadsafe_function(env, rpc.shared.tsfn as napi_threadsafe_function);
+            napi_ref_threadsafe_function(env, rpc.tsfn);
         }
         rpc.pending += 1;
         let shared = Arc::clone(&rpc.shared);
@@ -670,7 +684,7 @@ pub(crate) unsafe extern "C" fn rpc_call(env: napi_env, info: napi_callback_info
         let id = rpc.next_id;
         rpc.next_id = rpc.next_id.wrapping_add(1);
         if rpc.pending == 0 {
-            napi_ref_threadsafe_function(env, rpc.shared.tsfn as napi_threadsafe_function);
+            napi_ref_threadsafe_function(env, rpc.tsfn);
         }
         rpc.pending += 1;
         rpc.queued.push(Queued {
@@ -1146,7 +1160,7 @@ pub(crate) unsafe extern "C" fn rpc_request(env: napi_env, info: napi_callback_i
         let id = rpc.next_id;
         rpc.next_id = rpc.next_id.wrapping_add(1);
         if rpc.pending == 0 {
-            napi_ref_threadsafe_function(env, rpc.shared.tsfn as napi_threadsafe_function);
+            napi_ref_threadsafe_function(env, rpc.tsfn);
         }
         rpc.pending += 1;
         rpc.queued.push(Queued {
