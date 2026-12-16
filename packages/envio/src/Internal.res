@@ -825,11 +825,7 @@ type effectMode =
   // Saved with the block that called it and sent once that block commits, at
   // least once. `giveUpAfterMs` counts from the first attempt; None retries
   // until it succeeds.
-  | DurableDeliveryAfterCommit({
-      timeoutMs: int,
-      backoff: effectBackoff,
-      giveUpAfterMs: option<float>,
-    })
+  | DurableDeliveryAfterCommit({timeoutMs: int, backoff: effectBackoff, giveUpAfterMs: option<int>})
 // What `envio_effects` stores an effect's mode as.
 type storedEffectMode =
   | @as("readWithSpeculativeInput") StoredReadWithSpeculativeInput

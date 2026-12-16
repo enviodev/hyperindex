@@ -138,7 +138,7 @@ let runWithTimeout = (
                   Error(
                     makeTimeoutError(
                       `Effect "${effect.name}" did not finish within its timeout of ${EffectOptions.formatDuration(
-                          timeoutMs->Int.toFloat,
+                          timeoutMs,
                         )}.`,
                     ),
                   ),

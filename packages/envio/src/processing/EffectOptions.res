@@ -12,8 +12,6 @@ let backoffExample = "backoff: { initial: { milliseconds: 250 }, factor: 2, max:
 let policyExample = `retry: { ${backoffExample}, giveUpAfter: "${readGiveUpAfter}" }`
 
 let longestDurationMs = 86400000.
-// A delivery can wait out a long outage of what it is sent to.
-let longestGiveUpAfterMs = 365. *. longestDurationMs
 
 // The units are Temporal's, so a Temporal.Duration works too: its units are
 // getters, not own keys, so each unit is read as a property.
@@ -50,13 +48,7 @@ let field = (raw: dict<unknown>, key) =>
   | _ => None
   }
 
-let durationMsFloatOrThrow = (
-  ~name,
-  ~path,
-  ~longestMs=longestDurationMs,
-  ~longest="1 day",
-  value: unknown,
-) => {
+let durationMsOrThrow = (~name, ~path, value: unknown) => {
   let failNoUnit = received =>
     fail(
       ~name,
@@ -96,17 +88,11 @@ let durationMsFloatOrThrow = (
   switch ms {
   | None => failNoUnit(value->toText)
   | Some(ms) if ms <= 0. => fail(~name, `"${path}" adds up to 0 ms. It must be longer than that.`)
-  | Some(ms) if ms > longestMs =>
-    fail(
-      ~name,
-      `"${path}" adds up to ${ms->Float.toString} ms. The longest supported is ${longest}.`,
-    )
-  | Some(ms) => ms
+  | Some(ms) if ms > longestDurationMs =>
+    fail(~name, `"${path}" adds up to ${ms->Float.toString} ms. The longest supported is 1 day.`)
+  | Some(ms) => ms->Float.toInt
   }
 }
-
-let durationMsOrThrow = (~name, ~path, value) =>
-  durationMsFloatOrThrow(~name, ~path, value)->Float.toInt
 
 let crossChainHint = "false gives each chain its own cache and rate limit and makes context.chain.id available."
 
@@ -213,15 +199,7 @@ let parseDeliveryOrThrow = (~name, raw: dict<unknown>): Internal.effectMode => {
   let giveUpAfterMs = switch giveUpAfter {
   | Some(never) if never === deliveryNever->(Utils.magic: string => unknown) => None
   | Some(duration) if duration->isObject =>
-    Some(
-      durationMsFloatOrThrow(
-        ~name,
-        ~path="retry.giveUpAfter",
-        ~longestMs=longestGiveUpAfterMs,
-        ~longest="365 days",
-        duration,
-      ),
-    )
+    Some(durationMsOrThrow(~name, ~path="retry.giveUpAfter", duration))
   | _ => failGiveUpAfter()
   }
   DurableDeliveryAfterCommit({
@@ -281,8 +259,8 @@ let parseOrThrow = (~name, raw: dict<unknown>): Internal.effectMode =>
 
 // "30 seconds", "1 minute 30 seconds", "50 milliseconds": how a duration reads
 // in a message.
-let formatDuration = (ms: float) => {
-  let remaining = ref(ms)
+let formatDuration = (ms: int) => {
+  let remaining = ref(ms->Int.toFloat)
   let parts = []
   units->Array.forEach(((unit, unitMs)) => {
     let count = Math.floor(remaining.contents /. unitMs)

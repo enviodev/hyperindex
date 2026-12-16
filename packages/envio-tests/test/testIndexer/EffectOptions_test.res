@@ -91,7 +91,7 @@ describe("createEffect", () => {
       legacy: message(() => createEffect({ name: "legacy", input: S.string, output: S.string, rateLimit: false }, fn)),
       delivery: message(() => createEffect(delivery, send)),
       deliveryGivesUp: message(() =>
-        createEffect({ ...delivery, name: "notifySwapBounded", retry: { ...delivery.retry, giveUpAfter: { days: 365 } } }, send)
+        createEffect({ ...delivery, name: "notifySwapBounded", retry: { ...delivery.retry, giveUpAfter: { days: 1 } } }, send)
       ),
       nameOf32: message(() => createEffect({ ...read, name: "getTokenMetadataFromRegistryOrNo" }, fn)),
     }).toEqual({
@@ -182,8 +182,8 @@ describe("createEffect", () => {
         // @ts-expect-error A delivery spells never differently.
         createEffect({ ...delivery, retry: { ...delivery.retry, giveUpAfter: "neverSoUnhandledErrorsBlockIndexing" } }, send)
       ),
-      deliveryGiveUpOverAYear: message(() =>
-        createEffect({ ...delivery, retry: { ...delivery.retry, giveUpAfter: { days: 366 } } }, send)
+      deliveryGiveUpOverADay: message(() =>
+        createEffect({ ...delivery, retry: { ...delivery.retry, giveUpAfter: { days: 1, seconds: 1 } } }, send)
       ),
       longName: message(() => createEffect({ ...read, name: "getTokenMetadataFromRegistryWithFallback" }, fn)),
       protoName: message(() => createEffect({ ...read, name: "__proto__" }, fn)),
@@ -236,8 +236,8 @@ describe("createEffect", () => {
         'Effect "notifySwap": the option "ordering" is required with mode "durableDeliveryAfterCommit". Deliveries are sent in parallel and can arrive in any order. Write ordering: "unordered"',
       deliveryGiveUpRead:
         'Effect "notifySwap": "retry.giveUpAfter" must be "never" or a duration with mode "durableDeliveryAfterCommit". "never" retries a delivery until it succeeds. A duration, for example { hours: 1 }, drops the delivery once that long has passed since its first attempt.',
-      deliveryGiveUpOverAYear:
-        'Effect "notifySwap": "retry.giveUpAfter" adds up to 31622400000 ms. The longest supported is 365 days.',
+      deliveryGiveUpOverADay:
+        'Effect "notifySwap": "retry.giveUpAfter" adds up to 86401000 ms. The longest supported is 1 day.',
       longName:
         'Invalid effect name "getTokenMetadataFromRegistryWithFallback": it is 40 characters long. An effect name can have at most 32 characters, so that its table name fits in the database. Shorten the name. A renamed effect starts with an empty cache.',
       protoName:

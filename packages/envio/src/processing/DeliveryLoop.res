@@ -369,7 +369,7 @@ and attempt = async (
         ->ignore
       } else {
         switch giveUpAfterMs {
-        | Some(giveUpAfterMs) if failingForMs >= giveUpAfterMs =>
+        | Some(giveUpAfterMs) if failingForMs >= giveUpAfterMs->Int.toFloat =>
           state->removeRow(row)
           loop.outcomes.givenUp
           ->Array.push(outcomeWith(~error=Some(error)))
