@@ -192,3 +192,103 @@ mod block_hash_pagination {
         );
     }
 }
+
+/// P1/P2 for every backend, not a sample.
+///
+/// Termination, by a ranking argument on `(to - cursor, overlap.is_some())`:
+/// each call either returns, or moves `cursor` strictly up while staying
+/// below `to` (when `next > cursor`), or drops the overlap anchor with
+/// `cursor` unchanged (the `continue`). After a drop the next request starts
+/// at `cursor`, so `request_from < cursor` is false and that call cannot
+/// drop again: it advances or returns. So there are at most
+/// `2 * (to - from) + 1` calls, whatever the pages say. The test below
+/// walks every sequence of honest answers (`next` anywhere from the request
+/// start to past the range, `last_returned` none or any block it covered) for
+/// every range of up to 3 blocks, checks that bound on each, and that an
+/// `Ok` leaves no block of the range unrequested.
+mod block_hash_pagination_exhaustive {
+    use std::cell::{Cell, RefCell};
+
+    use crate::chain_buffer::Ecosystem;
+    use crate::chain_buffer::page::{Page, PageData};
+    use crate::sources::block_hash_pagination::{HashPage, paginate_block_hashes};
+
+    /// Runs with the answers in `prefix`; past it, answers with a page that
+    /// ends the query and reports that more answers were needed.
+    fn run(from: u32, last: u32, prefix: &[(u64, Option<u64>)]) -> (bool, Vec<(u64, u64)>, bool) {
+        let aggregate = Page::from_data(PageData::new(Ecosystem::Evm));
+        let calls = RefCell::new(Vec::new());
+        let exhausted = Cell::new(false);
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let result = runtime
+            .block_on(paginate_block_hashes(
+                &[from, last],
+                &aggregate,
+                |request_from, to_exclusive| {
+                    let index = calls.borrow().len();
+                    let (next, last_returned) = match prefix.get(index) {
+                        Some(&(step, returned)) => (
+                            request_from + step,
+                            returned.map(|offset| request_from + offset),
+                        ),
+                        None => {
+                            exhausted.set(true);
+                            (to_exclusive, None)
+                        }
+                    };
+                    calls.borrow_mut().push((request_from, next));
+                    async move {
+                        Ok(HashPage {
+                            next,
+                            last_returned,
+                            page: PageData::new(Ecosystem::Evm),
+                        })
+                    }
+                },
+            ))
+            .0;
+        (result.is_ok(), calls.into_inner(), exhausted.get())
+    }
+
+    #[test]
+    fn every_honest_backend_terminates_within_the_bound_and_covers_the_range() {
+        let mut violations = Vec::new();
+        let mut paths = 0_u64;
+        for from in 0..=2_u32 {
+            for last in from..=from + 2 {
+                let span = u64::from(last - from) + 1;
+                let bound = usize::try_from(2 * span + 1).unwrap();
+                let choices = (0..=span + 1)
+                    .flat_map(|step| {
+                        std::iter::once((step, None))
+                            .chain((0..step).map(move |offset| (step, Some(offset))))
+                    })
+                    .collect::<Vec<_>>();
+                let mut stack = vec![Vec::new()];
+                while let Some(prefix) = stack.pop() {
+                    let (ok, calls, exhausted) = run(from, last, &prefix);
+                    if exhausted && prefix.len() < bound {
+                        for choice in &choices {
+                            let mut longer = prefix.clone();
+                            longer.push(*choice);
+                            stack.push(longer);
+                        }
+                        continue;
+                    }
+                    paths += 1;
+                    let covered = (u64::from(from)..=u64::from(last)).all(|block| {
+                        calls
+                            .iter()
+                            .any(|&(start, next)| start <= block && block < next)
+                    });
+                    if exhausted || calls.len() > bound || (ok && !covered) {
+                        violations.push((from, last, prefix));
+                    }
+                }
+            }
+        }
+        assert_eq!((violations, paths > 0), (Vec::new(), true));
+    }
+}

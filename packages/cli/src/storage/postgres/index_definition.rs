@@ -225,6 +225,10 @@ pub(crate) fn drop_query(pg_schema: &str, index_name: &str) -> String {
 }
 
 #[cfg(test)]
+#[path = "index_definition_name_proof_tests.rs"]
+mod name_proof_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
