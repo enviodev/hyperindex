@@ -142,6 +142,10 @@ pub(crate) async fn run() -> Result<()> {
 }
 
 #[cfg(test)]
+#[path = "print_missing_networks_final_invariant_tests.rs"]
+mod final_invariant_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
