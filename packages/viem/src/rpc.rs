@@ -173,6 +173,10 @@ struct Shared {
     shapes: Mutex<crate::json_index::Shapes>,
 }
 
+/// The next JSON-RPC request id: as viem's, one count across requests, so
+/// no two requests share an id.
+static NEXT_REQUEST_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 /// One per Node-API environment (the main thread and each worker).
 pub(crate) struct Rpc {
     shared: Arc<Shared>,
@@ -1132,17 +1136,19 @@ async fn send_calls(
     if batched {
         body.push('[');
     }
+    let first_id = NEXT_REQUEST_ID.fetch_add(wires.len() as u64, Ordering::Relaxed);
     for (i, wire) in wires.iter().enumerate() {
         if i > 0 {
             body.push(',');
         }
+        let id = first_id + i as u64;
         match &wire.params {
             Some(params) => body.push_str(&format!(
-                r#"{{"jsonrpc":"2.0","id":{i},"method":"{}","params":[{params}]}}"#,
+                r#"{{"jsonrpc":"2.0","id":{id},"method":"{}","params":[{params}]}}"#,
                 wire.method
             )),
             None => body.push_str(&format!(
-                r#"{{"jsonrpc":"2.0","id":{i},"method":"{}"}}"#,
+                r#"{{"jsonrpc":"2.0","id":{id},"method":"{}"}}"#,
                 wire.method
             )),
         }
@@ -1265,16 +1271,36 @@ async fn send_calls(
         let Ok(replies) = serde_json::from_slice::<Vec<Reply<'_>>>(bytes) else {
             return Err(response);
         };
-        let mut out = failed();
+        // As viem: a reply goes to the request of its id, which a server can
+        // echo as a string; replies with no requested id fill the requests
+        // left without one, in order.
+        let mut replied: Vec<Option<&Reply<'_>>> = vec![None; wires.len()];
+        let mut unattributed = Vec::new();
         for reply in &replies {
-            let Some(index) = reply.id.as_ref().and_then(serde_json::Value::as_u64) else {
-                continue;
-            };
-            if let Some(i) = usize::try_from(index).ok().filter(|&i| i < wires.len()) {
-                out[i] = data_of(reply, wires[i].kind);
+            let id = reply.id.as_ref().and_then(|id| match id {
+                serde_json::Value::Number(number) => number.as_u64(),
+                serde_json::Value::String(text) => text.parse().ok(),
+                _ => None,
+            });
+            match id
+                .and_then(|id| id.checked_sub(first_id))
+                .and_then(|i| usize::try_from(i).ok())
+                .filter(|&i| i < wires.len())
+            {
+                Some(i) => replied[i] = Some(reply),
+                None => unattributed.push(reply),
             }
         }
-        Ok(out)
+        let mut unattributed = unattributed.into_iter();
+        Ok(replied
+            .into_iter()
+            .zip(wires)
+            .map(|(reply, wire)| {
+                reply
+                    .or_else(|| unattributed.next())
+                    .and_then(|reply| data_of(reply, wire.kind))
+            })
+            .collect())
     } else {
         let answer = serde_json::from_slice::<Reply<'_>>(bytes)
             .ok()

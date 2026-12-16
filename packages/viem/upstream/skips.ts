@@ -45,6 +45,6 @@ export const skips: Skip[] = [
     file: "src/clients/transports/http.test.ts",
     test: "behavior: dedupe",
     // test/client.test.ts compares deduplicated requests with viem's.
-    reason: "expects request ids from viem's own counter, which the test resets; envio/viem's native requests are numbered per HTTP request",
+    reason: "expects request ids from viem's own counter, which the test resets; envio/viem's native requests count on a counter of their own",
   },
 ];

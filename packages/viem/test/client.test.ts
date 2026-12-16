@@ -284,6 +284,34 @@ test("requests deduplicate as viem's", async () => {
   );
 });
 
+test("batch replies go to their requests as viem's do: by id, echoed as a string too, else in order", async () => {
+  const reads = (c: any) =>
+    Promise.all([
+      c.getBalance({ address: addresses[1] }),
+      c.readContract({ address: token, abi, functionName: "balanceOf", args: [addresses[2]] }),
+      c.getTransactionCount({ address: addresses[3] }),
+    ]);
+  const replyingWith = (id: (request: any) => unknown): Handler => (r) => ({ body: { ...(answering(r) as any).body, id: id(r) } });
+  for (const id of [(r: any) => String(r.id), () => null, (r: any) => (r.method === "eth_call" ? null : r.id)]) {
+    handler = replyingWith(id);
+    await same(reads, { transport: { batch: true } });
+  }
+});
+
+test("no two requests share an id, as with viem", async () => {
+  handler = answering;
+  const idsOf = async (lib: any) => {
+    seen.length = 0;
+    const c = lib.createPublicClient({ chain: mainnet, transport: lib.http(url, { batch: true }) });
+    for (let i = 0; i < 3; i++)
+      await Promise.all([c.getBlockNumber({ cacheTime: 0 }), c.getBalance({ address: addresses[1] }), c.readContract({ address: token, abi, functionName: "name" })]);
+    await c.getBalance({ address: addresses[2] });
+    const ids = seen.splice(0).flatMap(({ body }) => (Array.isArray(body) ? body : [body]).map((request: any) => request.id));
+    return { count: ids.length, distinct: new Set(ids).size };
+  };
+  expect(await idsOf(envio)).toEqual(await idsOf(viem));
+});
+
 test("credentials in the URL and fetchOptions headers reach the server as viem sends them", async () => {
   handler = answering;
   const withCredentials = url.replace("http://", "http://user:p%40ss@");

@@ -176,8 +176,8 @@ Where the wire differs from viem's:
 - A read that couldn't connect natively (a certificate rustls refuses,
   say) is sent once more, by viem; so is one whose result doesn't decode
   or that viem's formatter would throw on: one extra request.
-- Native requests are numbered from 0 in each HTTP request; viem numbers
-  its requests from one counter.
+- Native requests take their ids from a counter of their own, which
+  viem's requests don't share: an id can repeat across the two.
 - With both `batch.multicall` and a JSON-RPC `batch`, the same calls can be
   grouped into fewer HTTP requests.
 - The native paths of `readContract`, `getBlock`, `getTransaction`,
