@@ -12,7 +12,7 @@ export * from "./vendor/js/index.js";
 export { http } from "./http.js";
 import * as viemActions from "./vendor/js/actions.js";
 import { NotFound, nativeCalls, sendCall, sendIndexed, viemOnly } from "./http.js";
-import { IndexedReply, formatList, formatObject } from "./format.js";
+import { IndexedReply, formatContextsOf, formatList, formatObject, viemFormat } from "./format.js";
 
 const addressRegex = /^0x[a-fA-F0-9]{40}$/;
 
@@ -1263,7 +1263,7 @@ export function encodeEventTopics(parameters) {
 //   format;
 // - `getBlock`, `getTransaction`, `getTransactionReceipt` and `getLogs`
 //   build their result from the reply as the addon indexed it (format.js),
-//   where the chain has no formatter of its own for it.
+//   where the chain has no formatter of its own for it or OP Stack's.
 export function createPublicClient(parameters) {
   const client = viem.createPublicClient(parameters);
   const calls = client.transport[nativeCalls];
@@ -1271,11 +1271,13 @@ export function createPublicClient(parameters) {
   const actions = { getLogs, getContractEvents: (parameters) => getContractEvents(getLogs, parameters) };
   if (calls === undefined) return client.extend(() => actions);
   const formatters = client.chain?.formatters;
-  if (!formatters?.block) actions.getBlock = (parameters) => getBlockNatively(client, calls, parameters);
-  if (!formatters?.transaction)
-    actions.getTransaction = (parameters) => getTransactionNatively(client, calls, parameters);
-  if (!formatters?.transactionReceipt)
-    actions.getTransactionReceipt = (parameters) => getTransactionReceiptNatively(client, calls, parameters);
+  const contexts = formatContextsOf(formatters);
+  if (contexts.block) actions.getBlock = (parameters) => getBlockNatively(client, calls, contexts.block, parameters);
+  if (contexts.transaction)
+    actions.getTransaction = (parameters) => getTransactionNatively(client, calls, contexts.transaction, parameters);
+  if (contexts.receipt)
+    actions.getTransactionReceipt = (parameters) =>
+      getTransactionReceiptNatively(client, calls, contexts.receipt, parameters);
   if (
     client.account === undefined &&
     !formatters?.transactionRequest &&
@@ -1294,12 +1296,6 @@ const viemOnlyClient = (client, signal) => ({
   request: (args, options) => client.request(args, { ...options, signal }),
 });
 
-const viemFormat = {
-  block: viem.formatBlock,
-  transaction: viem.formatTransaction,
-  receipt: viem.formatTransactionReceipt,
-};
-
 // The action's result from its reply, as viem's action makes it from the
 // parsed reply: `notFound()` is thrown for a missing one.
 const formatReply = (reply, context, notFound) => {
@@ -1313,7 +1309,7 @@ const formatReply = (reply, context, notFound) => {
 };
 
 // viem's getBlock (actions/public/getBlock.ts).
-const getBlockNatively = async (client, calls, parameters) => {
+const getBlockNatively = async (client, calls, context, parameters) => {
   const fallback = (signal = viemOnly) => viemActions.getBlock(viemOnlyClient(client, signal), parameters);
   let method, params;
   try {
@@ -1331,7 +1327,7 @@ const getBlockNatively = async (client, calls, parameters) => {
       params = [blockNumber !== undefined ? viem.numberToHex(blockNumber) : blockTag, includeTransactions];
     }
     const notFound = () => new viem.BlockNotFoundError({ blockHash, blockNumber });
-    return await sendIndexed(calls, method, params, (reply) => formatReply(reply, "block", notFound), fallback);
+    return await sendIndexed(calls, method, params, (reply) => formatReply(reply, context, notFound), fallback);
   } catch (error) {
     if (method === undefined) return fallback();
     throw error;
@@ -1339,7 +1335,7 @@ const getBlockNatively = async (client, calls, parameters) => {
 };
 
 // viem's getTransaction (actions/public/getTransaction.ts).
-const getTransactionNatively = async (client, calls, parameters) => {
+const getTransactionNatively = async (client, calls, context, parameters) => {
   const fallback = (signal = viemOnly) => viemActions.getTransaction(viemOnlyClient(client, signal), parameters);
   let method, params;
   try {
@@ -1360,7 +1356,7 @@ const getTransactionNatively = async (client, calls, parameters) => {
       params = [sender, viem.numberToHex(nonce)];
     } else return fallback();
     const notFound = () => new viem.TransactionNotFoundError({ blockHash, blockNumber, blockTag, hash, index });
-    return await sendIndexed(calls, method, params, (reply) => formatReply(reply, "transaction", notFound), fallback);
+    return await sendIndexed(calls, method, params, (reply) => formatReply(reply, context, notFound), fallback);
   } catch (error) {
     if (method === undefined) return fallback();
     throw error;
@@ -1368,7 +1364,7 @@ const getTransactionNatively = async (client, calls, parameters) => {
 };
 
 // viem's getTransactionReceipt (actions/public/getTransactionReceipt.ts).
-const getTransactionReceiptNatively = async (client, calls, parameters) => {
+const getTransactionReceiptNatively = async (client, calls, context, parameters) => {
   const fallback = (signal = viemOnly) => viemActions.getTransactionReceipt(viemOnlyClient(client, signal), parameters);
   if (typeof parameters !== "object" || parameters === null) return fallback();
   const { hash } = parameters;
@@ -1377,7 +1373,7 @@ const getTransactionReceiptNatively = async (client, calls, parameters) => {
     calls,
     "eth_getTransactionReceipt",
     [hash],
-    (reply) => formatReply(reply, "receipt", notFound),
+    (reply) => formatReply(reply, context, notFound),
     fallback,
   );
 };

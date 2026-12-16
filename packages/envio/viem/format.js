@@ -14,6 +14,9 @@
 // is the caller's to make again through viem, which throws its own error.
 
 import * as viem from "./vendor/js/index.js";
+// viem's OP Stack formatters (op-stack/formatters.ts), which 62 of viem's
+// chains share.
+import { formatters as opStack } from "./vendor/js/internal/op-stack-formatters.js";
 
 // viem's tables (utils/formatters/transaction.ts, transactionReceipt.ts).
 const transactionType = { "0x0": "legacy", "0x1": "eip2930", "0x2": "eip1559", "0x3": "eip4844", "0x4": "eip7702" };
@@ -38,11 +41,30 @@ const yParityOfV = (v) => {
   return undefined;
 };
 
-const viemFormat = {
+export const viemFormat = {
   block: (raw) => viem.formatBlock(raw),
   transaction: (raw) => viem.formatTransaction(raw),
   receipt: (raw) => viem.formatTransactionReceipt(raw),
   log: (raw) => viem.formatLog(raw),
+  opBlock: (raw) => opStack.block.format(raw, "getBlock"),
+  // A block's transactions too: the block formatter's own changes to each
+  // are this formatter's, in the same order.
+  opTransaction: (raw) => opStack.transaction.format(raw, "getTransaction"),
+  opReceipt: (raw) => opStack.transactionReceipt.format(raw, "getTransactionReceipt"),
+};
+
+// The formatter contexts of a chain's `formatters`: viem's own where it has
+// none, OP Stack's where it has those; `undefined` for one this module does
+// not mirror.
+export const formatContextsOf = (formatters) => {
+  if (formatters === undefined) return { block: "block", transaction: "transaction", receipt: "receipt" };
+  const contextOf = (formatter, plain, opContext) =>
+    !formatter ? plain : formatter === opStack[plain === "receipt" ? "transactionReceipt" : plain] ? opContext : undefined;
+  return {
+    block: contextOf(formatters.block, "block", "opBlock"),
+    transaction: contextOf(formatters.transaction, "transaction", "opTransaction"),
+    receipt: contextOf(formatters.transactionReceipt, "receipt", "opReceipt"),
+  };
 };
 
 // The nodes of an indexed list, each built in `context`.
@@ -62,7 +84,7 @@ const strings = (text, index, count, positions) => {
   return out;
 };
 
-const helpers = { list, strings, viem, transactionType, receiptStatuses, formatAuthorizationList, yParityOfV };
+const helpers = { list, strings, viem, viemFormat, transactionType, receiptStatuses, formatAuthorizationList, yParityOfV };
 const helperNames = Object.keys(helpers);
 const helperValues = Object.values(helpers);
 
@@ -72,7 +94,7 @@ export const shapes = [];
 
 // Builders by context, then by shape number: one generated function per
 // shape seen.
-const builders = { block: [], transaction: [], receipt: [], log: [] };
+const builders = { block: [], transaction: [], receipt: [], log: [], opBlock: [], opTransaction: [], opReceipt: [] };
 
 const builderOf = (context, shapeId) =>
   builders[context][shapeId] ?? (builders[context][shapeId] = generate(context, shapes[shapeId]));
@@ -83,7 +105,7 @@ class NotMirrored extends Error {}
 const generate = (context, shape) => {
   let body;
   try {
-    body = mirror[context](fieldsOf(shape));
+    body = mirror[context](fieldsOf(shape)).toString();
   } catch (error) {
     if (!(error instanceof NotMirrored)) throw error;
     return viemBuilder(context);
@@ -180,135 +202,192 @@ class Literal {
   }
 }
 
+// formatBlock's object (utils/formatters/block.ts), its transactions each
+// built in `transactionContext`.
+const blockLiteral = (fields, transactionContext) => {
+  const value = (key) => valueOf(fields.get(key));
+  const or = (key, then, otherwise) => (truthy(fields, key) ? then(value(key)) : otherwise);
+  const big = (v) => `BigInt(${v})`;
+  const same = (v) => v;
+  const transactions = fields.get("transactions");
+  let transactionsExpression;
+  if (transactions === undefined || transactions.kind === "n") transactionsExpression = "[]";
+  else if (transactions.kind === "L")
+    transactionsExpression = `list(s, o, "${transactionContext}", o[p + ${transactions.at}], o[p + ${transactions.at + 1}])`;
+  else if (transactions.kind === "H")
+    transactionsExpression = `strings(s, o, o[p + ${transactions.at}], o[p + ${transactions.at + 1}])`;
+  else if (transactions.kind === "j")
+    transactionsExpression = `${value("transactions")}.map((t) => typeof t === "string" ? t : viem.formatTransaction(t))`;
+  else throw new NotMirrored();
+  const out = new Literal().spread(fields, [], "transactions");
+  out
+    .set("baseFeePerGas", or("baseFeePerGas", big, "null"))
+    .set("blobGasUsed", or("blobGasUsed", big, "undefined"))
+    .set("difficulty", or("difficulty", big, "undefined"))
+    .set("excessBlobGas", or("excessBlobGas", big, "undefined"))
+    .set("gasLimit", or("gasLimit", big, "undefined"))
+    .set("gasUsed", or("gasUsed", big, "undefined"))
+    .set("hash", or("hash", same, "null"))
+    .set("logsBloom", or("logsBloom", same, "null"))
+    .set("nonce", or("nonce", same, "null"))
+    .set("number", or("number", big, "null"))
+    .set("size", or("size", big, "undefined"));
+  if (truthy(fields, "slotNumber")) out.set("slotNumber", big(value("slotNumber")));
+  return out
+    .set("timestamp", or("timestamp", big, "undefined"))
+    .set("transactions", transactionsExpression)
+    .set("totalDifficulty", or("totalDifficulty", big, "null"));
+};
+
+// formatTransaction's object (utils/formatters/transaction.ts).
+const transactionLiteral = (fields) => {
+  const value = (key) => valueOf(fields.get(key));
+  const or = (key, then, otherwise) => (truthy(fields, key) ? then(value(key)) : otherwise);
+  const big = (v) => `BigInt(${v})`;
+  const same = (v) => v;
+  const typeField = fields.get("type");
+  let type;
+  if (truthy(fields, "type")) {
+    if (typeField.kind !== "s" || typeField.value === "") throw new NotMirrored();
+    // A name on Object.prototype ("constructor") is no type viem knows,
+    // but it looks one up.
+    if (!Object.hasOwn(transactionType, typeField.value) && typeField.value in transactionType) throw new NotMirrored();
+    type = transactionType[typeField.value];
+  }
+  const dropped =
+    type === "legacy"
+      ? ["accessList", "maxFeePerBlobGas", "maxFeePerGas", "maxPriorityFeePerGas", "yParity"]
+      : type === "eip2930"
+        ? ["maxFeePerBlobGas", "maxFeePerGas", "maxPriorityFeePerGas"]
+        : type === "eip1559"
+          ? ["maxFeePerBlobGas"]
+          : [];
+  const out = new Literal().spread(fields, dropped);
+  out.set("blockHash", or("blockHash", same, "null")).set("blockNumber", or("blockNumber", big, "null"));
+  // `transaction.blockTimestamp != null`
+  const blockTimestamp = fields.get("blockTimestamp");
+  if (blockTimestamp !== undefined && blockTimestamp.kind !== "n") out.set("blockTimestamp", big(value("blockTimestamp")));
+  out
+    .set("chainId", or("chainId", (v) => `viem.hexToNumber(${v})`, "undefined"))
+    .set("gas", or("gas", big, "undefined"))
+    .set("gasPrice", or("gasPrice", big, "undefined"));
+  // viem parses all three for every type, since parsing can throw.
+  for (const key of ["maxFeePerBlobGas", "maxFeePerGas", "maxPriorityFeePerGas"])
+    if (truthy(fields, key)) out.check(big(value(key)));
+  if (type === "eip1559")
+    out
+      .set("maxFeePerGas", or("maxFeePerGas", big, "undefined"))
+      .set("maxPriorityFeePerGas", or("maxPriorityFeePerGas", big, "undefined"));
+  else if (type !== "legacy" && type !== "eip2930")
+    out
+      .set("maxFeePerBlobGas", or("maxFeePerBlobGas", big, "undefined"))
+      .set("maxFeePerGas", or("maxFeePerGas", big, "undefined"))
+      .set("maxPriorityFeePerGas", or("maxPriorityFeePerGas", big, "undefined"));
+  out
+    .set("nonce", or("nonce", (v) => `viem.hexToNumber(${v})`, "undefined"))
+    .set("to", or("to", same, "null"))
+    .set("transactionIndex", or("transactionIndex", (v) => `Number(${v})`, "null"))
+    .set("type", type === undefined ? "undefined" : JSON.stringify(type))
+    .set("typeHex", or("type", same, "undefined"))
+    .set("value", or("value", big, "undefined"))
+    .set("v", or("v", big, "undefined"));
+  if (truthy(fields, "authorizationList"))
+    out.set("authorizationList", `formatAuthorizationList(${value("authorizationList")})`);
+  if (type !== "legacy")
+    out.set(
+      "yParity",
+      truthy(fields, "yParity")
+        ? `Number(${value("yParity")})`
+        : truthy(fields, "v")
+          ? `yParityOfV(BigInt(${value("v")}))`
+          : "undefined",
+    );
+  return out;
+};
+
+// formatTransactionReceipt's object (utils/formatters/transactionReceipt.ts).
+const receiptLiteral = (fields) => {
+  const value = (key) => valueOf(fields.get(key));
+  const or = (key, then, otherwise) => (truthy(fields, key) ? then(value(key)) : otherwise);
+  const big = (v) => `BigInt(${v})`;
+  const same = (v) => v;
+  const logs = fields.get("logs");
+  let logsExpression = "null";
+  if (logs?.kind === "L") logsExpression = `list(s, o, "log", o[p + ${logs.at}], o[p + ${logs.at + 1}])`;
+  else if (truthy(fields, "logs")) logsExpression = `${value("logs")}.map((log) => viem.formatLog(log))`;
+  const out = new Literal().spread(fields, [], "logs");
+  out
+    .set("blockNumber", or("blockNumber", big, "null"))
+    .set("contractAddress", or("contractAddress", same, "null"))
+    .set("cumulativeGasUsed", or("cumulativeGasUsed", big, "null"))
+    .set("effectiveGasPrice", or("effectiveGasPrice", big, "null"))
+    .set("gasUsed", or("gasUsed", big, "null"))
+    .set("logs", logsExpression)
+    .set("to", or("to", same, "null"))
+    .set("transactionIndex", or("transactionIndex", (v) => `viem.hexToNumber(${v})`, "null"))
+    .set("status", or("status", (v) => `receiptStatuses[${v}]`, "null"))
+    .set("type", or("type", (v) => `(transactionType[${v}] || ${v})`, "null"));
+  if (truthy(fields, "blobGasPrice")) out.set("blobGasPrice", big(value("blobGasPrice")));
+  if (truthy(fields, "blobGasUsed")) out.set("blobGasUsed", big(value("blobGasUsed")));
+  return out;
+};
+
 const mirror = {
   // utils/formatters/block.ts
-  block: (fields) => {
-    const value = (key) => valueOf(fields.get(key));
-    const or = (key, then, otherwise) => (truthy(fields, key) ? then(value(key)) : otherwise);
-    const big = (v) => `BigInt(${v})`;
-    const same = (v) => v;
+  block: (fields) => blockLiteral(fields, "transaction"),
+
+  // op-stack/formatters.ts: formatBlock's, but for each transaction OP
+  // Stack's own and none when the reply has no list, and `stateRoot` set.
+  opBlock: (fields) => {
     const transactions = fields.get("transactions");
-    let transactionsExpression;
-    if (transactions === undefined || transactions.kind === "n") transactionsExpression = "[]";
-    else if (transactions.kind === "L")
-      transactionsExpression = `list(s, o, "transaction", o[p + ${transactions.at}], o[p + ${transactions.at + 1}])`;
-    else if (transactions.kind === "H")
-      transactionsExpression = `strings(s, o, o[p + ${transactions.at}], o[p + ${transactions.at + 1}])`;
+    const out = blockLiteral(fields, "opTransaction");
+    if (transactions === undefined || transactions.kind === "n") out.set("transactions", "undefined");
     else if (transactions.kind === "j")
-      transactionsExpression = `${value("transactions")}.map((t) => typeof t === "string" ? t : viem.formatTransaction(t))`;
-    else throw new NotMirrored();
-    const out = new Literal().spread(fields, [], "transactions");
-    out
-      .set("baseFeePerGas", or("baseFeePerGas", big, "null"))
-      .set("blobGasUsed", or("blobGasUsed", big, "undefined"))
-      .set("difficulty", or("difficulty", big, "undefined"))
-      .set("excessBlobGas", or("excessBlobGas", big, "undefined"))
-      .set("gasLimit", or("gasLimit", big, "undefined"))
-      .set("gasUsed", or("gasUsed", big, "undefined"))
-      .set("hash", or("hash", same, "null"))
-      .set("logsBloom", or("logsBloom", same, "null"))
-      .set("nonce", or("nonce", same, "null"))
-      .set("number", or("number", big, "null"))
-      .set("size", or("size", big, "undefined"));
-    if (truthy(fields, "slotNumber")) out.set("slotNumber", big(value("slotNumber")));
-    return out
-      .set("timestamp", or("timestamp", big, "undefined"))
-      .set("transactions", transactionsExpression)
-      .set("totalDifficulty", or("totalDifficulty", big, "null"))
-      .toString();
+      out.set(
+        "transactions",
+        `((t) => Array.isArray(t) ? t.map((t) => typeof t === "string" ? t : viemFormat.opTransaction(t)) : undefined)(${valueOf(transactions)})`,
+      );
+    return out.set("stateRoot", fields.has("stateRoot") ? valueOf(fields.get("stateRoot")) : "undefined");
   },
 
   // utils/formatters/transaction.ts
-  transaction: (fields) => {
-    const value = (key) => valueOf(fields.get(key));
-    const or = (key, then, otherwise) => (truthy(fields, key) ? then(value(key)) : otherwise);
-    const big = (v) => `BigInt(${v})`;
-    const same = (v) => v;
-    const typeField = fields.get("type");
-    let type;
-    if (truthy(fields, "type")) {
-      if (typeField.kind !== "s" || typeField.value === "") throw new NotMirrored();
-      // A name on Object.prototype ("constructor") is no type viem knows,
-      // but it looks one up.
-      if (!Object.hasOwn(transactionType, typeField.value) && typeField.value in transactionType) throw new NotMirrored();
-      type = transactionType[typeField.value];
-    }
-    const dropped =
-      type === "legacy"
-        ? ["accessList", "maxFeePerBlobGas", "maxFeePerGas", "maxPriorityFeePerGas", "yParity"]
-        : type === "eip2930"
-          ? ["maxFeePerBlobGas", "maxFeePerGas", "maxPriorityFeePerGas"]
-          : type === "eip1559"
-            ? ["maxFeePerBlobGas"]
-            : [];
-    const out = new Literal().spread(fields, dropped);
-    out.set("blockHash", or("blockHash", same, "null")).set("blockNumber", or("blockNumber", big, "null"));
-    // `transaction.blockTimestamp != null`
-    const blockTimestamp = fields.get("blockTimestamp");
-    if (blockTimestamp !== undefined && blockTimestamp.kind !== "n") out.set("blockTimestamp", big(value("blockTimestamp")));
-    out
-      .set("chainId", or("chainId", (v) => `viem.hexToNumber(${v})`, "undefined"))
-      .set("gas", or("gas", big, "undefined"))
-      .set("gasPrice", or("gasPrice", big, "undefined"));
-    // viem parses all three for every type, since parsing can throw.
-    for (const key of ["maxFeePerBlobGas", "maxFeePerGas", "maxPriorityFeePerGas"])
-      if (truthy(fields, key)) out.check(big(value(key)));
-    if (type === "eip1559")
+  transaction: (fields) => transactionLiteral(fields),
+
+  // op-stack/formatters.ts: deposits and post-exec transactions.
+  opTransaction: (fields) => {
+    const out = transactionLiteral(fields);
+    const type = fields.get("type");
+    const raw = type?.kind === "s" ? type.value : undefined;
+    const valueOr = (key, otherwise) => (fields.has(key) ? valueOf(fields.get(key)) : otherwise);
+    if (raw === "0x7e")
       out
-        .set("maxFeePerGas", or("maxFeePerGas", big, "undefined"))
-        .set("maxPriorityFeePerGas", or("maxPriorityFeePerGas", big, "undefined"));
-    else if (type !== "legacy" && type !== "eip2930")
-      out
-        .set("maxFeePerBlobGas", or("maxFeePerBlobGas", big, "undefined"))
-        .set("maxFeePerGas", or("maxFeePerGas", big, "undefined"))
-        .set("maxPriorityFeePerGas", or("maxPriorityFeePerGas", big, "undefined"));
-    out
-      .set("nonce", or("nonce", (v) => `viem.hexToNumber(${v})`, "undefined"))
-      .set("to", or("to", same, "null"))
-      .set("transactionIndex", or("transactionIndex", (v) => `Number(${v})`, "null"))
-      .set("type", type === undefined ? "undefined" : JSON.stringify(type))
-      .set("typeHex", or("type", same, "undefined"))
-      .set("value", or("value", big, "undefined"))
-      .set("v", or("v", big, "undefined"));
-    if (truthy(fields, "authorizationList"))
-      out.set("authorizationList", `formatAuthorizationList(${value("authorizationList")})`);
-    if (type !== "legacy")
-      out.set(
-        "yParity",
-        truthy(fields, "yParity")
-          ? `Number(${value("yParity")})`
-          : truthy(fields, "v")
-            ? `yParityOfV(BigInt(${value("v")}))`
-            : "undefined",
-      );
-    return out.toString();
+        .set("isSystemTx", valueOr("isSystemTx", "undefined"))
+        .set("mint", truthy(fields, "mint") ? `viem.hexToBigInt(${valueOf(fields.get("mint"))})` : "undefined")
+        .set("sourceHash", valueOr("sourceHash", "undefined"))
+        .set("type", `"deposit"`);
+    else if (raw === "0x7d") out.set("type", `"postExec"`);
+    return out;
   },
 
   // utils/formatters/transactionReceipt.ts
-  receipt: (fields) => {
+  receipt: (fields) => receiptLiteral(fields),
+
+  // op-stack/formatters.ts
+  opReceipt: (fields) => {
+    const out = receiptLiteral(fields);
     const value = (key) => valueOf(fields.get(key));
     const or = (key, then, otherwise) => (truthy(fields, key) ? then(value(key)) : otherwise);
-    const big = (v) => `BigInt(${v})`;
-    const same = (v) => v;
-    const logs = fields.get("logs");
-    let logsExpression = "null";
-    if (logs?.kind === "L") logsExpression = `list(s, o, "log", o[p + ${logs.at}], o[p + ${logs.at + 1}])`;
-    else if (truthy(fields, "logs")) logsExpression = `${value("logs")}.map((log) => viem.formatLog(log))`;
-    const out = new Literal().spread(fields, [], "logs");
-    out
-      .set("blockNumber", or("blockNumber", big, "null"))
-      .set("contractAddress", or("contractAddress", same, "null"))
-      .set("cumulativeGasUsed", or("cumulativeGasUsed", big, "null"))
-      .set("effectiveGasPrice", or("effectiveGasPrice", big, "null"))
-      .set("gasUsed", or("gasUsed", big, "null"))
-      .set("logs", logsExpression)
-      .set("to", or("to", same, "null"))
-      .set("transactionIndex", or("transactionIndex", (v) => `viem.hexToNumber(${v})`, "null"))
-      .set("status", or("status", (v) => `receiptStatuses[${v}]`, "null"))
-      .set("type", or("type", (v) => `(transactionType[${v}] || ${v})`, "null"));
-    if (truthy(fields, "blobGasPrice")) out.set("blobGasPrice", big(value("blobGasPrice")));
-    if (truthy(fields, "blobGasUsed")) out.set("blobGasUsed", big(value("blobGasUsed")));
-    return out.toString();
+    const big = (v) => `viem.hexToBigInt(${v})`;
+    if (truthy(fields, "depositNonce")) out.set("depositNonce", big(value("depositNonce")));
+    if (truthy(fields, "depositReceiptVersion"))
+      out.set("depositReceiptVersion", `viem.hexToNumber(${value("depositReceiptVersion")})`);
+    const opGasRefund = fields.get("opGasRefund");
+    if (opGasRefund !== undefined) out.set("opGasRefund", opGasRefund.kind === "n" ? "null" : big(value("opGasRefund")));
+    return out
+      .set("l1GasPrice", or("l1GasPrice", big, "null"))
+      .set("l1GasUsed", or("l1GasUsed", big, "null"))
+      .set("l1Fee", or("l1Fee", big, "null"))
+      .set("l1FeeScalar", or("l1FeeScalar", (v) => `Number(${v})`, "null"));
   },
 
   // utils/formatters/log.ts
@@ -325,8 +404,7 @@ const mirror = {
       .set("blockTimestamp", or("blockTimestamp", big, blockTimestamp?.kind === "n" ? "null" : "undefined"))
       .set("logIndex", or("logIndex", (v) => `Number(${v})`, "null"))
       .set("transactionHash", or("transactionHash", same, "null"))
-      .set("transactionIndex", or("transactionIndex", (v) => `Number(${v})`, "null"))
-      .toString();
+      .set("transactionIndex", or("transactionIndex", (v) => `Number(${v})`, "null"));
   },
 };
 

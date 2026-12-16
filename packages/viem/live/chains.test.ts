@@ -3,7 +3,8 @@
 // formatters. Pinned blocks, so a difference is ours, not the chain's.
 import * as viem from "viem";
 import * as envio from "envio/viem";
-import { arbitrum, base, celo, mainnet, optimism } from "viem/chains";
+import * as envioChains from "envio/viem/chains";
+import * as viemChains from "viem/chains";
 import { expect, test } from "vitest";
 
 const token = process.env.ENVIO_API_TOKEN;
@@ -12,17 +13,19 @@ if (!token) throw new Error("Set ENVIO_API_TOKEN (a HyperRPC token) to run the l
 // No ZKsync: HyperRPC's receipts lack its L1 batch fields, which viem's own
 // zksync formatter reads.
 const cases = [
-  { chain: mainnet, host: "eth", blockNumber: 24_000_000n },
-  { chain: base, host: "base", blockNumber: 40_000_000n },
-  { chain: optimism, host: "optimism", blockNumber: 145_000_000n },
-  { chain: arbitrum, host: "arbitrum", blockNumber: 410_000_000n },
-  { chain: celo, host: "celo", blockNumber: 50_000_000n },
+  { chain: "mainnet", host: "eth", blockNumber: 24_000_000n },
+  { chain: "base", host: "base", blockNumber: 40_000_000n },
+  { chain: "optimism", host: "optimism", blockNumber: 145_000_000n },
+  { chain: "arbitrum", host: "arbitrum", blockNumber: 410_000_000n },
+  { chain: "celo", host: "celo", blockNumber: 50_000_000n },
 ] as const;
 
 // Every value as the caller sees it: key order, undefined fields and bigints.
 const exactly = (value: unknown) =>
   JSON.stringify(value, (_, x) => (x === undefined ? "<undefined>" : typeof x === "bigint" ? `${x}n` : x));
 
+// Each library with its own chain object, as its users import it: envio/viem
+// recognizes OP Stack's formatters by identity.
 const read = async (library: typeof viem, chain: viem.Chain, url: string, blockNumber: bigint) => {
   const client = library.createPublicClient({ chain, transport: library.http(url, { retryCount: 5 }) });
   const block = await client.getBlock({ blockNumber, includeTransactions: true });
@@ -37,9 +40,9 @@ const read = async (library: typeof viem, chain: viem.Chain, url: string, blockN
 };
 
 for (const { chain, host, blockNumber } of cases) {
-  test(`${chain.name} block ${blockNumber} reads the same through envio/viem`, async () => {
+  test(`${chain} block ${blockNumber} reads the same through envio/viem`, async () => {
     const url = `https://${host}.rpc.hypersync.xyz/${token}`;
-    const expected = await read(viem, chain, url, blockNumber);
-    expect(await read(envio as unknown as typeof viem, chain, url, blockNumber)).toBe(expected);
+    const expected = await read(viem, viemChains[chain], url, blockNumber);
+    expect(await read(envio as unknown as typeof viem, envioChains[chain] as viem.Chain, url, blockNumber)).toBe(expected);
   });
 }

@@ -5,13 +5,16 @@ import http from "node:http";
 import zlib from "node:zlib";
 import * as viem from "viem";
 import * as envio from "envio/viem";
-import { mainnet } from "viem/chains";
+import * as envioChains from "envio/viem/chains";
+import { base, mainnet } from "viem/chains";
 import { afterAll, beforeAll, expect, test } from "vitest";
 
 type Reply = { status?: number; contentType?: string; headers?: Record<string, string>; body: unknown } | "hang";
 type Handler = (request: any, headers: http.IncomingHttpHeaders) => Reply;
 
 let handler: Handler = () => ({ body: {} });
+// The server's own parse, which the tests that count the client's don't count.
+const parseJson = JSON.parse;
 const seen: { body: any; headers: http.IncomingHttpHeaders }[] = [];
 let server: http.Server;
 let url = "";
@@ -21,7 +24,7 @@ beforeAll(async () => {
     let text = "";
     req.on("data", (chunk) => (text += chunk));
     req.on("end", () => {
-      const body = JSON.parse(text);
+      const body = parseJson(text);
       seen.push({ body, headers: req.headers });
       // A batch is answered element by element; a non-200 reply answers it whole.
       const replies = (Array.isArray(body) ? body : [body]).map((request) => handler(request, req.headers));
@@ -322,7 +325,7 @@ test("getLogs and getContractEvents return what viem returns", async () => {
     expect(await outcome(() => custom(envio).getContractEvents({ abi: events, strict }))).toEqual(await outcome(() => custom(viem).getContractEvents({ abi: events, strict })));
 });
 
-test("getBlock, getTransaction, getTransactionReceipt and getLogs build what viem's formatters build, for any reply", async () => {
+test.each([mainnet, base])("getBlock, getTransaction, getTransactionReceipt and getLogs on $name build what viem's formatters build, for any reply", async (chain) => {
   // xorshift: the same replies on every run.
   let seed = 0x9e3779b9;
   const random = () => {
@@ -353,12 +356,15 @@ test("getBlock, getTransaction, getTransactionReceipt and getLogs build what vie
       from: () => hex(20), gas: quantity, gasPrice: quantity, maxFeePerGas: quantity, maxPriorityFeePerGas: quantity,
       maxFeePerBlobGas: () => (random() < 0.6 ? absent : quantity()), hash: () => hex(32), input: () => field(() => hex(Math.floor(random() * 40))),
       nonce: quantity, to: () => field(() => hex(20)), transactionIndex: quantity, value: quantity,
-      type: () => (random() < 0.85 ? pick(["0x0", "0x1", "0x2", "0x3", "0x4", "0x7e", "0x64"]) : pick([...odd, "constructor"])),
+      type: () => (random() < 0.85 ? pick(["0x0", "0x1", "0x2", "0x3", "0x4", "0x7d", "0x7e", "0x64"]) : pick([...odd, "constructor"])),
       accessList: () => field(() => [{ address: hex(20), storageKeys: [hex(32)] }]), chainId: quantity, v: quantity, r: () => hex(32), s: () => hex(32),
       yParity: () => field(() => pick(["0x0", "0x1"])),
       authorizationList: () => (random() < 0.7 ? absent : field(() => [{ address: hex(20), chainId: "0x1", nonce: "0x5", r: hex(32), s: hex(32), yParity: "0x1" }])),
       blobVersionedHashes: () => (random() < 0.7 ? absent : [hex(32)]),
       sourceHash: () => (random() < 0.8 ? absent : hex(32)),
+      // OP Stack deposits.
+      mint: () => (random() < 0.7 ? absent : quantity()),
+      isSystemTx: () => (random() < 0.7 ? absent : field(() => pick([true, false]))),
     });
   const log = () =>
     object({
@@ -372,7 +378,7 @@ test("getBlock, getTransaction, getTransactionReceipt and getLogs build what vie
       baseFeePerGas: quantity, blobGasUsed: quantity, difficulty: quantity, excessBlobGas: quantity, extraData: () => field(() => "0x"),
       gasLimit: quantity, gasUsed: quantity, hash: () => field(() => hex(32)), logsBloom: () => field(() => hex(256)), miner: () => hex(20),
       nonce: () => field(() => hex(8)), number: quantity, parentHash: () => hex(32), size: quantity, slotNumber: () => (random() < 0.7 ? absent : quantity()),
-      timestamp: quantity, totalDifficulty: quantity, uncles: () => [],
+      timestamp: quantity, totalDifficulty: quantity, uncles: () => [], stateRoot: () => field(() => hex(32)),
       transactions: () => (random() < 0.85 ? pick([() => list(transaction), () => list(() => hex(32))])() : pick(odd)),
       withdrawals: () => (random() < 0.7 ? absent : [{ address: hex(20), amount: "0x1", index: "0x0", validatorIndex: "0x2" }]),
     });
@@ -383,6 +389,14 @@ test("getBlock, getTransaction, getTransactionReceipt and getLogs build what vie
       status: () => field(() => pick(["0x0", "0x1", "0x2"])), to: () => field(() => hex(20)), transactionHash: () => hex(32), transactionIndex: quantity,
       type: () => field(() => pick(["0x0", "0x2", "0x7e", "constructor"])), blobGasPrice: () => (random() < 0.7 ? absent : quantity()),
       blobGasUsed: () => (random() < 0.7 ? absent : quantity()),
+      // OP Stack receipts.
+      depositNonce: () => (random() < 0.7 ? absent : quantity()),
+      depositReceiptVersion: () => (random() < 0.7 ? absent : quantity()),
+      opGasRefund: () => (random() < 0.7 ? absent : quantity()),
+      l1GasPrice: () => (random() < 0.5 ? absent : quantity()),
+      l1GasUsed: () => (random() < 0.5 ? absent : quantity()),
+      l1Fee: () => (random() < 0.5 ? absent : quantity()),
+      l1FeeScalar: () => (random() < 0.5 ? absent : field(() => pick(["1.5", "0", "684000"]))),
     });
   // Every value and key, in order, undefined ones included.
   const exactly = (o: Outcome) =>
@@ -399,11 +413,41 @@ test("getBlock, getTransaction, getTransactionReceipt and getLogs build what vie
   for (const [name, make, run] of cases)
     for (let i = 0; i < 150; i++) {
       reply = make();
-      const make_ = (lib: any) => lib.createPublicClient({ chain: mainnet, transport: lib.http(url, { retryCount: 0 }) });
+      // Each library with its own chain object, as its users import it.
+      const make_ = (lib: any) =>
+        lib.createPublicClient({ chain: lib === envio ? envioChains[chain === base ? "base" : "mainnet"] : chain, transport: lib.http(url, { retryCount: 0 }) });
       const expected = exactly(await outcome(() => run(make_(viem))));
       const actual = exactly(await outcome(() => run(make_(envio))));
       if (actual !== expected) mismatches.push({ name, reply, expected, actual });
     }
   seen.length = 0;
   expect(mismatches.slice(0, 2)).toEqual([]);
+});
+
+test("getBlock, getTransaction and getTransactionReceipt on an OP Stack chain build their result without JSON.parse, as on Ethereum", async () => {
+  const hash = `0x${"22".repeat(32)}`;
+  const replies: Record<string, unknown> = {
+    eth_getBlockByNumber: { hash, number: "0x5", timestamp: "0x6", transactions: [hash], baseFeePerGas: "0x1", stateRoot: hash },
+    eth_getTransactionByHash: { hash, type: "0x7e", from: addresses[1], mint: "0x5", sourceHash: hash, isSystemTx: false, nonce: "0x1", value: "0x0" },
+    eth_getTransactionReceipt: { transactionHash: hash, type: "0x7e", status: "0x1", logs: [{ address: addresses[1], logIndex: "0x0" }], l1Fee: "0x5", l1FeeScalar: "1.5", depositNonce: "0x3" },
+  };
+  handler = (r) => ({ body: { jsonrpc: "2.0", id: r.id, result: replies[r.method] } });
+  const parsesPerAction = async (chain: viem.Chain) => {
+    const client = envio.createPublicClient({ chain, transport: envio.http(url) });
+    const counts = [];
+    for (const run of [() => client.getBlock({ blockNumber: 5n }), () => client.getTransaction({ hash }), () => client.getTransactionReceipt({ hash })]) {
+      await run();
+      let parses = 0;
+      JSON.parse = (...args: Parameters<typeof JSON.parse>) => (parses++, parseJson(...args));
+      try {
+        await run();
+      } finally {
+        JSON.parse = parseJson;
+      }
+      counts.push(parses);
+    }
+    return counts;
+  };
+  expect({ [mainnet.name]: await parsesPerAction(envioChains.mainnet), [base.name]: await parsesPerAction(envioChains.base) }).toEqual({ [mainnet.name]: [0, 0, 0], [base.name]: [0, 0, 0] });
+  seen.length = 0;
 });

@@ -157,6 +157,7 @@
     "src/errors/transport.ts": "c2072d9f62b783324494083d605aaa512498df15eb931d08b404320e290e9ee3",
     "src/errors/typedData.ts": "884c1bc8b4033b461c5952669d91a9f909892d6c52209e177acba92aad1d2709",
     "src/errors/utils.ts": "b8e6838b29e06863b23f8469782cafb85d4c12d651b7a69af703aecbbe51a692",
+    "src/op-stack/formatters.ts": "632bcc37a5ad608cd41cb40a1474bcc7e640f72c44b2b4292c125375f78f49c9",
     "src/utils/abi/decodeAbiParameters.ts": "fb74c4a188a28df5d6ee15f8f63a7a7c8ce01252ff30f2b9926a4bea0749d01a",
     "src/utils/abi/decodeErrorResult.ts": "e6a8482ed2cb820ca8c69e98a01f660e6e758e1c70cc4f729e4e66a230f40a0a",
     "src/utils/abi/decodeEventLog.ts": "3abdb88e56e5ef7aafc210e49d296aaafda779c409a544a7ef85df6337ba5a3b",

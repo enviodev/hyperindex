@@ -49,10 +49,16 @@ export const subpathFile = (subpath: string): string => (subpath === "." ? "inde
 const vendorJs = async (viemDir: string, subpaths: string[], jsDir: string): Promise<void> => {
   await bundle({
     fromDir: viemDir,
-    entryPoints: subpaths.map((subpath) => ({
-      in: subpath === "." ? "viem" : `viem/${subpath.slice(2)}`,
-      out: subpathFile(subpath),
-    })),
+    entryPoints: [
+      ...subpaths.map((subpath) => ({
+        in: subpath === "." ? "viem" : `viem/${subpath.slice(2)}`,
+        out: subpathFile(subpath),
+      })),
+      // For envio/viem's format.js, which recognizes a chain's OP Stack
+      // formatters by identity: the same functions the chains above share,
+      // without loading the op-stack subpath's chains.
+      { in: path.join(viemDir, "_esm/op-stack/formatters.js"), out: "internal/op-stack-formatters" },
+    ],
     outdir: jsDir,
     // ws loads its optional native speedups in a try/catch.
     external: ["bufferutil", "utf-8-validate"],

@@ -3,10 +3,11 @@
 // client is the bottleneck. Each case keeps a fixed number of calls in flight
 // and reports calls/s, main-thread µs per call (event loop utilization) and
 // all-thread µs per call (process.cpuUsage).
-//   node --expose-gc bench/client.mjs [viem|envio|both] [case filter] [--server-threads N]
+//   node --expose-gc bench/client.mjs [viem|envio|both] [case filter] [--server-threads N] [--chain <viem chain name>]
 import * as viem from "viem";
 import * as envio from "envio/viem";
-import { mainnet } from "viem/chains";
+import * as envioChains from "envio/viem/chains";
+import * as viemChains from "viem/chains";
 import { execSync, spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { join } from "node:path";
@@ -15,6 +16,8 @@ const root = fileURLToPath(new URL("../../..", import.meta.url));
 const args = process.argv.slice(2);
 const threadsAt = args.indexOf("--server-threads");
 const serverThreads = threadsAt >= 0 ? args.splice(threadsAt, 2)[1] : "1";
+const chainAt = args.indexOf("--chain");
+const chainName = chainAt >= 0 ? args.splice(chainAt, 2)[1] : "mainnet";
 const [which = "both", only] = args;
 execSync("cargo build --release --example rpc_server -p envio-viem", { cwd: root, stdio: ["ignore", "ignore", "inherit"] });
 const server = spawn(join(root, "target/release/examples/rpc_server"), [serverThreads], { stdio: ["ignore", "pipe", "inherit"] });
@@ -56,9 +59,11 @@ const run = async (label, seconds, inFlight, call) => {
 
 for (const [name, lib] of [["viem", viem], ["envio", envio]]) {
   if (which !== "both" && which !== name) continue;
-  const plain = lib.createPublicClient({ chain: mainnet, transport: lib.http(url) });
-  const batched = lib.createPublicClient({ chain: mainnet, transport: lib.http(url, { batch: true }) });
-  const multicall = lib.createPublicClient({ chain: mainnet, batch: { multicall: true }, transport: lib.http(url) });
+  // Each library with its own chain object, as its users import it.
+  const chain = (lib === envio ? envioChains : viemChains)[chainName];
+  const plain = lib.createPublicClient({ chain, transport: lib.http(url) });
+  const batched = lib.createPublicClient({ chain, transport: lib.http(url, { batch: true }) });
+  const multicall = lib.createPublicClient({ chain, batch: { multicall: true }, transport: lib.http(url) });
   const balance = (client) => (i) => client.readContract({ address: addresses[0], abi: erc20, functionName: "balanceOf", args: [addresses[i % 4096]] });
   await run(`${name}: readContract`, 3, 256, balance(plain));
   await run(`${name}: readContract, JSON-RPC batch`, 3, 1024, balance(batched));

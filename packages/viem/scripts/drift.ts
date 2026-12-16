@@ -38,6 +38,14 @@ type Sources = {
   dependencies: Record<string, string[]>;
 };
 
+/**
+ * viem sources an override ports beyond its own function's imports, relative
+ * to viem's root: format.js builds what OP Stack chains' formatters build.
+ */
+const alsoPorted: Record<string, string[]> = {
+  createPublicClient: ["src/op-stack/formatters.ts"],
+};
+
 const sourcesOf = (version: string, names: string[]): Sources => {
   const root = viemSource(version);
   const files = definingFiles(root, names);
@@ -47,7 +55,7 @@ const sourcesOf = (version: string, names: string[]): Sources => {
     const file = files.get(name);
     if (file === undefined) continue;
     definitions[name] = relative(root, file);
-    dependencies[name] = localImportClosure(root, [file]);
+    dependencies[name] = localImportClosure(root, [file, ...(alsoPorted[name] ?? []).map((path) => join(root, path))]);
   }
   return { version, root, definitions, dependencies };
 };
