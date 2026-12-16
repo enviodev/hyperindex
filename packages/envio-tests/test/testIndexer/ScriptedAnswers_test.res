@@ -719,6 +719,70 @@ describe("ScriptedSource items naming no event", () => {
   )
 })
 
+// A block handler every 2 blocks, from the chain's start block, that selects
+// a field, so its blocks come from the source.
+let everyOtherBlockScenario = Scenario.make(
+  ~configYaml=`
+name: scripted-answers-every-other-block
+chains:
+  - id: 1
+    rpc:
+      url: https://rpc.example.test
+      for: sync
+    start_block: 1
+`,
+  ~schema=`
+type Ran {
+  id: ID!
+}
+`,
+  ~handlers=`
+import { indexer } from "envio";
+
+indexer.onBlock(
+  {
+    name: "everyOther",
+    where: () => ({ block: { number: { _every: 2 } } }),
+    fields: { block: ["timestamp"] },
+  },
+  async ({ block, context }) => {
+    context.Ran.set({ id: String(block.number) });
+  },
+);
+`,
+)
+
+type ran = {id: string}
+
+describe("ScriptedSource blocks", () => {
+  everyOtherBlockScenario->Scenario.it(
+    "reach a block handler only on the blocks its interval runs on, counted from the chain's start",
+    ~sources,
+    async (~t, ~indexer, ~source) => {
+      let mock = source(1)
+      mock.resolveGetHeightOrThrow(6)
+      await mock.expectItemsQueries([
+        {
+          fromBlock: 1,
+          reply: Respond({
+            items: [],
+            blocks: [1, 2, 3, 4, 5, 6]->Array.map(
+              blockNumber => {ScriptedSource.blockNumber: blockNumber},
+            ),
+            latestFetchedBlockNumber: 6,
+          }),
+        },
+      ])
+      await indexer.getBatchWritePromise()
+      t.expect(
+        (await (indexer.query("Ran"): promise<array<ran>>))
+        ->Array.map(ran => ran.id)
+        ->Array.toSorted(String.compare),
+      ).toEqual(["1", "3", "5"])
+    },
+  )
+})
+
 describe("ScriptedSource.expectNewHeightCalls", () => {
   scenario->Scenario.it("waits for the chain's first height call", ~sources, async (
     ~t,
