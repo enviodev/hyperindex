@@ -47,7 +47,7 @@ let seedFromEnv = () =>
   }
 
 let make = () => {
-  native: Core.getAddon().virtualClock->Native.make(seedFromEnv()),
+  native: Core.getAddon().testing.virtualClock->Native.make(seedFromEnv()),
   callbacks: Map.make(),
   turns: Map.make(),
   nextTurn: 0,

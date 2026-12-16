@@ -2,9 +2,7 @@
 // from the moment a source returns them until the chain removes them. It keeps
 // no processing state; the chain says which range a build reads and when
 // processed rows go.
-type t = BufferPage.buffer
-
-module Page = BufferPage
+type t
 
 // The columns of one arena, as `Reading` builds its views from them.
 type arenaShape = {
@@ -14,7 +12,8 @@ type arenaShape = {
   rows: int,
 }
 
-type paramsShape = {registrationIndex: int, shape: arenaShape}
+// An EVM log's params, grouped by `paramsGroup`.
+type paramsShape = {group: int, shape: arenaShape}
 
 // A build's transactions or blocks: an arena with a row each and a column per
 // selected field, the nested fields beside it.

@@ -164,17 +164,17 @@ let start = (~hang=[], ~failures=[]) => setState(~hang, ~failures=Dict.fromArray
 
 external toUnknown: 'a => unknown = "%identity"
 
-let set = (~block, ~id, ~value): MockSource.itemMock => {
+let set = (~block, ~id, ~value): ScriptedSource.itemMock => {
   event: "Registry.Set",
   blockNumber: block,
   logIndex: 0,
   params: dict{"id": id->toUnknown, "value": value->toUnknown},
 }
 
-let methods: array<MockSource.method> = [#getHeightOrThrow, #getItemsOrThrow, #getBlockHashes]
+let methods: array<ScriptedSource.method> = [#getHeightOrThrow, #getItemsOrThrow, #getBlockHashes]
 
 // Block 50 below the reorg threshold, blocks 200 and 210 inside it.
-let indexToHead = async (~indexer: IndexerRunner.t, ~source: MockSource.t) => {
+let indexToHead = async (~indexer: IndexerRunner.t, ~source: ScriptedSource.t) => {
   source.resolveGetHeightOrThrow(300)
   await source.expectItemsQueries([
     {

@@ -81,7 +81,7 @@ describe("A supervised worker released at the head", () => {
     ~sources=[{chain: 1}, {chain: 137}],
     ~holdRealtime=true,
     async (~t, ~indexer, ~source) => {
-      let catchUpToSafeBlock = async (~source: MockSource.t) => {
+      let catchUpToSafeBlock = async (~source: ScriptedSource.t) => {
         source.resolveGetHeightOrThrow(300)
         await source.expectItemsQueries([
           {fromBlock: 1, reply: Respond({items: [], latestFetchedBlockNumber: 100})},

@@ -70,18 +70,13 @@ type _Unnamed = Accounts["_"];
 `,
 )
 
-let chainId = "7565164"
-
-let registrations = () =>
-  parsed.registrations().byChainId
-  ->Utils.Dict.dangerouslyGetNonOption(chainId)
-  ->Option.getOrThrow
-  ->((r: HandlerRegister.chainRegistrations) => r.onEventRegistrations)
+let chainId = 7565164
 
 let namedAccountsOf = accounts => {
-  let reg = registrations()->Array.getUnsafe(0)
   let eventConfig =
-    reg.eventConfig->(Utils.magic: Internal.eventConfig => Internal.svmInstructionEventConfig)
+    parsed
+    ->InternalTestIndexer.eventConfigOf(~chainId, ~contractName="Swapper", ~eventName="swap")
+    ->(Utils.magic: Internal.eventConfig => Internal.svmInstructionEventConfig)
   let instruction = SvmEventItem.toSvmInstruction(
     {
       slot: 10,
@@ -92,12 +87,12 @@ let namedAccountsOf = accounts => {
       data: Uint8Array.fromArray([0x09]),
       isInner: false,
       args: %raw(`{}`),
+      fields: InternalTestIndexer.svmFieldBits(~instruction=["accounts"]),
       logs: Nullable.undefined,
     },
     ~programName="Swapper",
     ~instructionName="swap",
     ~eventConfig,
-    ~fieldSelection=reg.fieldSelection,
   )
   instruction.accounts
   ->Option.getOrThrow

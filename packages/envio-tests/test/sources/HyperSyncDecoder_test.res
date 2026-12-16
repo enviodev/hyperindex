@@ -26,9 +26,7 @@ describe("EVM decoded params in raw events", () => {
     }->(Utils.magic: {..} => Internal.eventPayload)
 
     let eventItem = Internal.Event({
-      onEventRegistration: (EventRegistration.evmOnEventRegistration(
-        ~contractName="ERC20",
-      ) :> Internal.onEventRegistration),
+      eventConfig: TestEventConfig.evm(~contractName="ERC20"),
       chainId: 137->ChainId.fromInt,
       blockNumber,
       logIndex,

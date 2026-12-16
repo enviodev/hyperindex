@@ -67,7 +67,7 @@ let perChain = Envio.createEffect(
 
 let inputs = ["plain", "tab\there", "line\nbreak", `back\\slash`, `"quoted"`]
 
-let callEffects: MockSource.itemMock = {
+let callEffects: ScriptedSource.itemMock = {
   blockNumber: 1,
   logIndex: 0,
   handler: async args => {

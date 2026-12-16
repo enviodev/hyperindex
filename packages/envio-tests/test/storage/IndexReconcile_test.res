@@ -95,13 +95,13 @@ let describeIndex = (index: PgCatalog.index) => (
   index.isPartial,
 )
 
-let fetchToHead: MockSource.expectedItemsQuery = {
+let fetchToHead: ScriptedSource.expectedItemsQuery = {
   partitionId: "0",
   fromBlock: 1,
   reply: Respond({items: [], latestFetchedBlockNumber: 100}),
 }
 
-let restartToReady = async (indexer: IndexerRunner.t, ~source: MockSource.t) => {
+let restartToReady = async (indexer: IndexerRunner.t, ~source: ScriptedSource.t) => {
   source.setAutoHeight(100)
   let restarted = await indexer.restart()
   await source.expectItemsQueries([fetchToHead])

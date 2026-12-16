@@ -17,54 +17,6 @@ type payload = {
 external fromPayload: payload => Internal.eventPayload = "%identity"
 external toPayload: Internal.eventPayload => payload = "%identity"
 
-// Ordered transaction field names, the field codes shared with the Rust store
-// (`EvmTxField`). Derived from the typed field list so the two can't drift;
-// `Internal.allEvmTransactionFields` is pinned to the Rust ordinal order by a test.
-let transactionFields =
-  Internal.allEvmTransactionFields->(
-    Utils.magic: array<Internal.evmTransactionField> => array<string>
-  )
-
-// One event's selected transaction fields → store selection bitmask. Computed
-// per event at config build and cached on the event config.
-let eventTransactionFieldMask = FieldMask.makeMaskFn(transactionFields)
-
-// Ordered block field names. The index of each is the field code shared with the
-// Rust store (`EvmBlockField`), so keep this order in sync.
-let blockFields = [
-  "number",
-  "timestamp",
-  "hash",
-  "parentHash",
-  "nonce",
-  "sha3Uncles",
-  "logsBloom",
-  "transactionsRoot",
-  "stateRoot",
-  "receiptsRoot",
-  "miner",
-  "difficulty",
-  "totalDifficulty",
-  "extraData",
-  "size",
-  "gasLimit",
-  "gasUsed",
-  "uncles",
-  "baseFeePerGas",
-  "blobGasUsed",
-  "excessBlobGas",
-  "parentBeaconBlockRoot",
-  "withdrawalsRoot",
-  "l1BlockNumber",
-  "sendCount",
-  "sendRoot",
-  "mixHash",
-]
-
-// One event's selected block fields → store selection bitmask. Computed per
-// event at config build and cached on the event config.
-let eventBlockFieldMask = FieldMask.makeMaskFn(blockFields)
-
 let cleanUpRawEventFieldsInPlace: JSON.t => unit = %raw(`fields => {
     delete fields.hash
     delete fields.number
@@ -74,11 +26,7 @@ let cleanUpRawEventFieldsInPlace: JSON.t => unit = %raw(`fields => {
 let make = (): Ecosystem.t => {
   name: Evm,
   blockNumberName: "number",
-  blockTimestampName: "timestamp",
-  onBlockFields: Some({fields: blockFields, keyField: "number", mask: eventBlockFieldMask}),
   onBlockMethodName: "onBlock",
-  contractNoun: "contract",
-  eventNoun: "event",
   // EVM filter shape: `{block: {number: {_gte?, _lte?, _every?}}}`.
   // The inner range chunk is returned as raw `S.unknown` and parsed a
   // second time in `HandlerRegister.res` by the shared `blockRangeSchema`.
@@ -107,9 +55,7 @@ let make = (): Ecosystem.t => {
   toRawEvent: eventItem => {
     let payload = eventItem.payload->toPayload
     let eventConfig =
-      eventItem.onEventRegistration.eventConfig->(
-        Utils.magic: Internal.eventConfig => Internal.evmEventConfig
-      )
+      eventItem.eventConfig->(Utils.magic: Internal.eventConfig => Internal.evmEventConfig)
     // Store-backed payloads get `block` written at batch prep and inline
     // sources carry it from the start, with hash/timestamp always selected,
     // so both are present by the time a raw event is built.

@@ -309,7 +309,7 @@ expectType<TypeEqual<Enum<"GravatarSize">, "SMALL" | "MEDIUM" | "LARGE">>(true);
   it("rejects the fields option, which Fuel selects in config instead", t => {
     let config = InternalTestIndexer.fromUserApi(~files, ~configYaml).config
     let message = try {
-      HandlerRegister.resetOnEventRegistrations()
+      HandlerRegister.resetRegistration()
       HandlerRegister.startRegistration(~logger=Logger.makeInMemory(), ~config)
       HandlerRegister.setHandler(
         ~contractName="Greeter",

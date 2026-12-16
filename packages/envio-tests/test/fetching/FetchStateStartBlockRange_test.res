@@ -41,22 +41,22 @@ let wildcard = (~event, ~startBlock=?) =>
 
 type queryShape = {
   fromBlock: int,
-  toBlock: MockSource.toBlock,
+  toBlock: ScriptedSource.toBlock,
   events: array<string>,
 }
 
-let pendingShapes = (source: MockSource.t) =>
+let pendingShapes = (source: ScriptedSource.t) =>
   source.pendingItemsQueries->Array.map(query => {
     fromBlock: query.fromBlock,
     toBlock: query.toBlock,
-    events: (query->MockSource.selection).onEventRegistrations->Array.map(registration =>
-      registration.eventConfig.name
+    events: (query->ScriptedSource.selection).events->Array.map(registration =>
+      registration.eventName
     ),
   })
 
 let firstQueries = async (
   ~indexer: IndexerRunner.t,
-  ~source: (int, ~index: int=?) => MockSource.t,
+  ~source: (int, ~index: int=?) => ScriptedSource.t,
   ~head,
 ) => {
   let sync = source(1337)

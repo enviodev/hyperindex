@@ -21,6 +21,7 @@ import type { file, violation } from "./rules/shared.ts";
 import { blankComments } from "./rules/shared.ts";
 import { findRealClockInSources } from "./rules/sourceClock.ts";
 import { findLoggingInTests } from "./rules/testLogging.ts";
+import { findTestingExportsInRuntime } from "./rules/testingExports.ts";
 import { findHandWrittenPolls, findRealTimeOnVirtualTime } from "./rules/virtualTime.ts";
 
 // A fixture holds one line for every pattern a rule matches and one for every
@@ -949,6 +950,38 @@ test("a runtime module listening for the process ending", () => {
         [2, "Listens for the process ending", fix],
         [3, "Listens for the process ending", fix],
         [4, "Listens for the process ending", fix],
+      ),
+      good: [],
+    },
+  );
+});
+
+test("the runtime reaching the addon's testing exports", () => {
+  const path = "packages/envio/src/run/Runtime.res";
+  const fix =
+    "Call it from `packages/envio/src/testing/` or from a test. The `testing` namespace is for tests only; what an indexer run needs belongs in the main addon.";
+  const bad = [
+    fileOf(
+      path,
+      "let clock = Core.getAddon().testing.virtualClock",
+      "Core.Testing.addScriptedEvent(registrations, ~chainId, event)",
+      "let config = Config.Testing.fromUserApi(yaml)",
+    ),
+  ];
+  const good = [
+    fileOf(path, "// Core.Testing in a comment", "let addon = Core.getAddon()", "let testingMode = true"),
+    fileOf("packages/envio/src/Core.res", "getAddon().testing.indexerTypes(config)"),
+    fileOf("packages/envio/src/Config.res", "Core.Testing.projectConfigFromUserApi(yaml, options)"),
+    fileOf("packages/envio/src/testing/TestIndexer.res", "Config.Testing.fromUserApi(yaml)"),
+    fileOf("packages/envio-tests/test/helpers/VirtualClock.res", "Core.getAddon().testing.virtualClock"),
+  ];
+  deepEqual(
+    { bad: findTestingExportsInRuntime(bad), good: findTestingExportsInRuntime(good) },
+    {
+      bad: violationsIn(path)(
+        [1, "Reaches the addon's testing exports", fix],
+        [2, "Reaches the addon's testing exports", fix],
+        [3, "Reaches the addon's testing exports", fix],
       ),
       good: [],
     },

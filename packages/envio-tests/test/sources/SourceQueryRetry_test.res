@@ -32,7 +32,7 @@ let withBackoff = Source.Backoff({
   backoffMillis: 0,
 })
 
-let behindHead = MockSource.Fail(Source.BehindHead({blockNumber: 1}))
+let behindHead = ScriptedSource.Fail(Source.BehindHead({blockNumber: 1}))
 
 // The query retry lines carry the backoff they waited, which is the schedule
 // an operator reads in the logs.
@@ -141,10 +141,10 @@ describe("Items query retries on a single source", () => {
         Some(
           JSON.parseOrThrow(`{
             "level": "trace",
-            "msg": "MockSource hasn't reached block 1 on all of its servers yet. This is normal near the latest block and resolves by itself - retrying shortly.",
+            "msg": "ScriptedSource hasn't reached block 1 on all of its servers yet. This is normal near the latest block and resolves by itself - retrying shortly.",
             "logType": "Block Range Query",
             "partitionId": "0",
-            "source": "MockSource",
+            "source": "ScriptedSource",
             "fromBlock": 1,
             "addresses": 1,
             "retry": 0,
@@ -154,10 +154,10 @@ describe("Items query retries on a single source", () => {
         Some(
           JSON.parseOrThrow(`{
             "level": "warn",
-            "msg": "MockSource is still catching up to block 1. This is a delay on the provider's side; indexing will continue automatically, using another data source if one is configured.",
+            "msg": "ScriptedSource is still catching up to block 1. This is a delay on the provider's side; indexing will continue automatically, using another data source if one is configured.",
             "logType": "Block Range Query",
             "partitionId": "0",
-            "source": "MockSource",
+            "source": "ScriptedSource",
             "fromBlock": 1,
             "addresses": 1,
             "retry": 12,

@@ -48,7 +48,7 @@ let registering = (
   ~logIndex=0,
   ~srcAddress=?,
   addresses: array<string>,
-): MockSource.itemMock => {
+): ScriptedSource.itemMock => {
   event: "Gravatar.TestEvent",
   ?srcAddress,
   blockNumber,
@@ -59,19 +59,19 @@ let registering = (
 type queryShape = {
   partitionId: string,
   fromBlock: int,
-  toBlock: MockSource.toBlock,
+  toBlock: ScriptedSource.toBlock,
   addresses: array<string>,
 }
 
-let pendingShapes = (source: MockSource.t) =>
+let pendingShapes = (source: ScriptedSource.t) =>
   source.pendingItemsQueries->Array.map(query => {
     partitionId: query.partitionId,
     fromBlock: query.fromBlock,
     toBlock: query.toBlock,
-    addresses: query->MockSource.addresses->Array.map(Address.toString),
+    addresses: query->ScriptedSource.addresses->Array.map(Address.toString),
   })
 
-let upTo = latestFetchedBlockNumber => MockSource.Respond({items: [], latestFetchedBlockNumber})
+let upTo = latestFetchedBlockNumber => ScriptedSource.Respond({items: [], latestFetchedBlockNumber})
 
 describe("FetchState partition merging over the indexer loop", () => {
   scenario->Scenario.it(

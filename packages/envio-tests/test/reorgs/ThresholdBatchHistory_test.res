@@ -40,7 +40,7 @@ type handlerContext = {@as("SimpleEntity") simpleEntity: simpleEntityOps}
 let contextOf = (args: Internal.handlerArgs) =>
   args.context->(Utils.magic: Internal.handlerContext => handlerContext)
 
-let setEntity = (~block, ~value, ~onHandled=() => ()): MockSource.itemMock => {
+let setEntity = (~block, ~value, ~onHandled=() => ()): ScriptedSource.itemMock => {
   blockNumber: block,
   logIndex: 0,
   handler: async args => {

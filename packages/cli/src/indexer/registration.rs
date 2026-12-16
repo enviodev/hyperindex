@@ -11,12 +11,12 @@ use std::fmt::Debug;
 use std::sync::Arc;
 
 use napi_derive::napi;
-use serde::Serialize;
 use serde_json::{Map, Value};
 use strum::VariantArray;
 
 use super::config::{HostChain, HostContract, HostEvent, IndexerConfig, ParamJson, ProjectConfig};
 use crate::chain_buffer::Ecosystem;
+use crate::chain_buffer::deliver::svm_field_bits;
 use crate::chain_buffer::matching::transactions::OnTransactionRegistrationInput;
 use crate::chain_buffer::schedule::BlockHandlerInput;
 use crate::chain_buffer::selection::fuel::{FuelEventKind, FuelOnEventRegistrationInput};
@@ -26,7 +26,9 @@ use crate::chain_buffer::selection::svm::{
 use crate::chain_buffer::selection::svm_fields;
 use crate::chain_buffer::tables::fuel::FuelBlockField;
 use crate::chain_buffer::tables::svm::{SvmBlockField, SvmTxField};
-use crate::chain_buffer::{ChainHandlers, RegistrationsInput};
+use crate::chain_buffer::{
+    ChainHandlers, Dispatch, EventDispatch, EventPosition, RegistrationsInput,
+};
 use crate::ecosystems::evm::fields::{BlockField, EvmBlockField, EvmTxField, TransactionField};
 use crate::ecosystems::evm::registration::{OnEventRegistrationInput, ParamMeta};
 use crate::ecosystems::evm::topic_encoding::encode_indexed_topic_value;
@@ -160,9 +162,12 @@ enum EventFilter {
         account_filters: Vec<Vec<SvmAccountFilterInput>>,
         is_inner: Option<bool>,
     },
-    /// envio-tests' MockSource delivers its items through a registration of
-    /// an EVM event config.yaml doesn't declare. It selects no logs.
-    Mock,
+    /// envio-tests' ScriptedSource delivers the items that name no event
+    /// through a registration of an EVM event config.yaml doesn't declare. It
+    /// selects no logs. `position` is where ScriptedSource put the event in
+    /// JavaScript's `Config.chain`, whose chain the registry's config may not
+    /// have.
+    Scripted { position: EventPosition },
 }
 
 impl EventFilter {
@@ -172,7 +177,9 @@ impl EventFilter {
                 .iter()
                 .flatten()
                 .any(|constraint| *constraint == TopicConstraint::ContractAddresses),
-            EventFilter::Fuel { .. } | EventFilter::Svm { .. } | EventFilter::Mock => false,
+            EventFilter::Fuel { .. } | EventFilter::Svm { .. } | EventFilter::Scripted { .. } => {
+                false
+            }
         }
     }
 
@@ -181,7 +188,7 @@ impl EventFilter {
         match self {
             EventFilter::Evm(filters) => filters.is_empty(),
             EventFilter::Fuel { skipped } => *skipped,
-            EventFilter::Svm { .. } | EventFilter::Mock => false,
+            EventFilter::Svm { .. } | EventFilter::Scripted { .. } => false,
         }
     }
 
@@ -227,7 +234,7 @@ impl EventRegistrationEntry {
     fn start_block_matters_equal(&self, other: &EventRegistrationEntry) -> bool {
         match self.filter {
             EventFilter::Svm { .. } => true,
-            EventFilter::Evm(_) | EventFilter::Fuel { .. } | EventFilter::Mock => {
+            EventFilter::Evm(_) | EventFilter::Fuel { .. } | EventFilter::Scripted { .. } => {
                 self.start_block == other.start_block
             }
         }
@@ -1560,96 +1567,29 @@ pub struct CompiledRegistrations {
     skipped_events_message: Option<String>,
 }
 
-/// One event registration as JavaScript reads it.
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct EventView {
-    index: usize,
-    contract_name: String,
-    event_name: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    handler_slot: Option<u32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    contract_register_slot: Option<u32>,
-    is_wildcard: bool,
-    filter_by_addresses: bool,
-    depends_on_addresses: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    start_block: Option<i64>,
-    /// Absent when it reads what config.yaml selects for its event.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    fields: Option<FieldsView>,
-    /// EVM, as `Internal.topicFilter` holds them.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    topic_filters: Option<Vec<Value>>,
+/// The event a scripted source's items that name no event are delivered as.
+const SCRIPTED_EVENT_NAME: &str = "ScriptedEvent";
+
+/// A chain's event registration, as a scripted source routes items to it.
+#[derive(Clone)]
+pub(crate) struct EventName {
+    pub(crate) contract_name: String,
+    pub(crate) event_name: String,
+    pub(crate) depends_on_addresses: bool,
+    /// One of the chain's scripted events, which `registers` contracts or
+    /// not.
+    pub(crate) is_scripted: bool,
+    pub(crate) registers: bool,
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct FieldsView {
-    block_fields: Vec<String>,
-    transaction_fields: Vec<String>,
-    instruction_fields: Vec<String>,
-    account_activity_fields: Vec<String>,
-    log_fields: Vec<String>,
-    block_mask: f64,
-    transaction_mask: f64,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct BlockView<'a> {
-    index: usize,
-    name: &'a str,
-    slot: u32,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    start_block: Option<i64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    end_block: Option<i64>,
-    interval: i64,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    block_field_mask: Option<f64>,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct TransactionFilterView<'a> {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    from: Option<&'a Vec<String>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    to: Option<&'a Vec<String>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    status: Option<i64>,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct TransactionView<'a> {
-    index: usize,
-    name: &'a str,
-    slot: u32,
-    filter: TransactionFilterView<'a>,
-    transaction_field_mask: f64,
-    block_field_mask: f64,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct ChainView<'a> {
-    events: Vec<EventView>,
-    blocks: Vec<BlockView<'a>>,
-    transactions: Vec<TransactionView<'a>>,
-}
-
-/// A position as ReScript holds `Internal.topicConstraint`.
-fn topic_view(constraint: &TopicConstraint, contract_name: &str) -> Value {
-    match constraint {
-        TopicConstraint::Any => Value::String("Any".to_string()),
-        TopicConstraint::Values(values) => serde_json::json!({ "TAG": "Values", "_0": values }),
-        TopicConstraint::ContractAddresses => {
-            serde_json::json!({ "TAG": "ContractAddresses", "contractName": contract_name })
-        }
-    }
+/// A chain's registrations by index, named as a scripted source's test reads
+/// them.
+#[derive(Clone)]
+pub(crate) struct RegistrationNames {
+    pub(crate) chain_id: i64,
+    pub(crate) events: Vec<EventName>,
+    pub(crate) blocks: Vec<String>,
+    pub(crate) transactions: Vec<String>,
 }
 
 /// The variant of `variants` that a camelCase field name stands for.
@@ -1702,12 +1642,19 @@ impl CompiledRegistrations {
         let mut programs: Vec<SvmProgramInput> = Vec::new();
         let mut transaction_masks = Vec::new();
         let mut event_block_masks = Vec::new();
+        let mut event_dispatch = Vec::with_capacity(chain.events.len());
         for (index, entry) in (0u32..).zip(&chain.events) {
             let fields = self.fields_of(entry);
             let (block_mask, transaction_mask) = self.masks_of(&fields);
             transaction_masks.push(transaction_mask);
             event_block_masks.push(block_mask);
-            if entry.filter == EventFilter::Mock {
+            event_dispatch.push(EventDispatch {
+                handler_slot: entry.handler_slot,
+                contract_register_slot: entry.contract_register_slot,
+                event: self.event_position(host_chain, entry)?,
+                svm_fields: svm_field_bits(&fields.instruction, &fields.log),
+            });
+            if matches!(entry.filter, EventFilter::Scripted { .. }) {
                 evm.push(OnEventRegistrationInput {
                     index: i64::from(index),
                     sighash: Some(format!("0x{}", "0".repeat(64))),
@@ -1733,7 +1680,9 @@ impl CompiledRegistrations {
                 )));
             };
             match &entry.filter {
-                EventFilter::Mock => unreachable!("a mock registration has no event to look up"),
+                EventFilter::Scripted { .. } => {
+                    unreachable!("a scripted registration has no event to look up")
+                }
                 EventFilter::Evm(filters) => evm.push(OnEventRegistrationInput {
                     index: i64::from(index),
                     sighash: event.sighash.clone(),
@@ -1906,6 +1855,11 @@ impl CompiledRegistrations {
                     block_field_mask: entry.block_field_mask,
                 })
                 .collect(),
+            dispatch: Dispatch {
+                events: event_dispatch,
+                block_slots: chain.blocks.iter().map(|entry| entry.slot).collect(),
+                transaction_slots: chain.transactions.iter().map(|entry| entry.slot).collect(),
+            },
         };
         let events = (0u32..)
             .zip(&chain.events)
@@ -1935,96 +1889,83 @@ impl CompiledRegistrations {
             transactions,
         })
     }
-}
 
-#[napi]
-impl CompiledRegistrations {
-    /// The chain's registrations, as JavaScript dispatches them.
-    #[napi]
-    pub fn chain(&self, chain_id: i64) -> napi::Result<Value> {
+    /// The chain's registrations by name, for a scripted source.
+    pub(crate) fn registration_names(&self, chain_id: i64) -> RegistrationNames {
         let empty = CompiledChain::default();
         let chain = self.by_chain.get(&chain_id).unwrap_or(&empty);
-        let view = ChainView {
+        RegistrationNames {
+            chain_id,
             events: chain
                 .events
                 .iter()
-                .enumerate()
-                .map(|(index, entry)| EventView {
-                    index,
+                .map(|entry| EventName {
                     contract_name: entry.contract_name.clone(),
                     event_name: entry.event_name.clone(),
-                    handler_slot: entry.handler_slot,
-                    contract_register_slot: entry.contract_register_slot,
-                    is_wildcard: entry.is_wildcard,
-                    filter_by_addresses: entry.filter.filter_by_addresses(),
                     depends_on_addresses: entry.depends_on_addresses(),
-                    start_block: entry.start_block,
-                    fields: entry.inline_fields.as_ref().map(|fields| {
-                        let (block_mask, transaction_mask) = self.masks_of(fields);
-                        FieldsView {
-                            block_fields: fields.block.clone(),
-                            transaction_fields: fields.transaction.clone(),
-                            instruction_fields: fields.instruction.clone(),
-                            account_activity_fields: fields.account_activity.clone(),
-                            log_fields: fields.log.clone(),
-                            block_mask,
-                            transaction_mask,
-                        }
-                    }),
-                    topic_filters: match &entry.filter {
-                        EventFilter::Evm(filters) => Some(
-                            filters
-                                .iter()
-                                .map(|filter| {
-                                    let mut view = Map::new();
-                                    for (position, constraint) in filter.iter().enumerate() {
-                                        view.insert(
-                                            format!("topic{position}"),
-                                            topic_view(constraint, &entry.contract_name),
-                                        );
-                                    }
-                                    Value::Object(view)
-                                })
-                                .collect(),
-                        ),
-                        EventFilter::Mock => Some(vec![]),
-                        EventFilter::Fuel { .. } | EventFilter::Svm { .. } => None,
-                    },
+                    is_scripted: matches!(entry.filter, EventFilter::Scripted { .. }),
+                    registers: entry.contract_register_slot.is_some(),
                 })
                 .collect(),
             blocks: chain
                 .blocks
                 .iter()
-                .enumerate()
-                .map(|(index, entry)| BlockView {
-                    index,
-                    name: &entry.name,
-                    slot: entry.slot,
-                    start_block: entry.start_block,
-                    end_block: entry.end_block,
-                    interval: entry.interval,
-                    block_field_mask: entry.block_field_mask,
-                })
+                .map(|entry| entry.name.clone())
                 .collect(),
             transactions: chain
                 .transactions
                 .iter()
-                .enumerate()
-                .map(|(index, entry)| TransactionView {
-                    index,
-                    name: &entry.name,
-                    slot: entry.slot,
-                    filter: TransactionFilterView {
-                        from: entry.from.as_ref(),
-                        to: entry.to.as_ref(),
-                        status: entry.status,
-                    },
-                    transaction_field_mask: entry.transaction_field_mask,
-                    block_field_mask: entry.block_field_mask,
-                })
+                .map(|entry| entry.name.clone())
                 .collect(),
+        }
+    }
+}
+
+#[napi]
+impl CompiledRegistrations {
+    /// Where `entry`'s event sits in `Config.chain`, which lists the chain's
+    /// contracts as `host_chain` does and each contract's events as the
+    /// config's contract does.
+    fn event_position(
+        &self,
+        host_chain: Option<&HostChain>,
+        entry: &EventRegistrationEntry,
+    ) -> napi::Result<EventPosition> {
+        if let EventFilter::Scripted { position } = entry.filter {
+            return Ok(position);
+        }
+        let missing = || {
+            reason(format!(
+                "No event \"{}\" on contract \"{}\" of this chain in config.yaml",
+                entry.event_name, entry.contract_name
+            ))
         };
-        serde_json::to_value(view).map_err(|error| reason(format!("{error}")))
+        let contract = host_chain
+            .and_then(|chain| {
+                chain
+                    .contracts
+                    .iter()
+                    .position(|contract| contract.name == entry.contract_name)
+            })
+            .ok_or_else(missing)?;
+        let event = self
+            .config
+            .host
+            .contracts
+            .iter()
+            .find(|contract| contract.name == entry.contract_name)
+            .and_then(|contract| {
+                contract
+                    .events
+                    .iter()
+                    .position(|event| event.name == entry.event_name)
+            })
+            .ok_or_else(missing)?;
+        let to_u32 = |position: usize| u32::try_from(position).map_err(|_| missing());
+        Ok(EventPosition {
+            contract: to_u32(contract)?,
+            event: to_u32(event)?,
+        })
     }
 
     /// Names the events no call registered, once for the whole indexer.
@@ -2034,32 +1975,47 @@ impl CompiledRegistrations {
     }
 }
 
-/// Adds the registration envio-tests' MockSource delivers its items through,
-/// on `contract_name`, and returns its index. MockSource runs its own
-/// callbacks, so it has no slot of its own.
+/// The registration envio-tests' ScriptedSource delivers the items that name
+/// no event through.
+#[napi(object)]
+pub(crate) struct ScriptedEvent {
+    pub contract_name: String,
+    /// Where ScriptedSource put the event in `Config.chain`.
+    pub contract_index: u32,
+    pub event_index: u32,
+    pub is_wildcard: bool,
+    /// The callbacks ScriptedSource keeps.
+    pub handler_slot: u32,
+    pub contract_register_slot: Option<u32>,
+}
+
+/// Adds `event` to the chain's registrations and returns its index.
 #[napi(namespace = "testing")]
-pub(crate) fn add_mock_event(
+pub(crate) fn add_scripted_event(
     registrations: &mut CompiledRegistrations,
     chain_id: i64,
-    contract_name: String,
-    is_wildcard: bool,
-    registers: bool,
+    event: ScriptedEvent,
 ) -> napi::Result<u32> {
     if registrations.ecosystem() != Ecosystem::Evm {
-        return Err(reason("MockSource registrations are EVM only".to_string()));
+        return Err(reason("Scripted events are EVM only".to_string()));
     }
     let chain = registrations
         .by_chain
         .get_mut(&chain_id)
         .ok_or_else(|| reason(format!("No registrations for chain {chain_id}")))?;
     chain.events.push(EventRegistrationEntry {
-        contract_name,
-        event_name: "MockEvent".to_string(),
-        handler_slot: Some(u32::MAX),
-        contract_register_slot: registers.then_some(u32::MAX),
-        is_wildcard,
+        contract_name: event.contract_name,
+        event_name: SCRIPTED_EVENT_NAME.to_string(),
+        handler_slot: Some(event.handler_slot),
+        contract_register_slot: event.contract_register_slot,
+        is_wildcard: event.is_wildcard,
         start_block: None,
-        filter: EventFilter::Mock,
+        filter: EventFilter::Scripted {
+            position: EventPosition {
+                contract: event.contract_index,
+                event: event.event_index,
+            },
+        },
         inline_fields: Some(FieldSelection::default()),
     });
     u32::try_from(chain.events.len() - 1)
@@ -2135,8 +2091,11 @@ chains:
         }
     }
 
-    fn events_of(compiled: &CompiledRegistrations, chain_id: i64) -> Value {
-        compiled.chain(chain_id).unwrap()["events"].clone()
+    fn events_of(compiled: &CompiledRegistrations, chain_id: i64) -> &[EventRegistrationEntry] {
+        compiled
+            .by_chain
+            .get(&chain_id)
+            .map_or(&[], |chain| chain.events.as_slice())
     }
 
     #[test]
@@ -2145,22 +2104,20 @@ chains:
         registry.on_event(on_event(true, None)).unwrap();
         registry.on_event(on_event(false, None)).unwrap();
         let compiled = registry.compile(vec![1]);
-        let slots: Vec<(Value, Value, Value)> = events_of(&compiled, 1)
-            .as_array()
-            .unwrap()
+        let slots: Vec<(&str, Option<u32>, Option<u32>)> = events_of(&compiled, 1)
             .iter()
             .map(|event| {
                 (
-                    event["eventName"].clone(),
-                    event["handlerSlot"].clone(),
-                    event["contractRegisterSlot"].clone(),
+                    event.event_name.as_str(),
+                    event.handler_slot,
+                    event.contract_register_slot,
                 )
             })
             .collect();
         assert_eq!(
             (slots, compiled.skipped_events_message()),
             (
-                vec![(json!("Transfer"), json!(1), json!(0))],
+                vec![("Transfer", Some(1), Some(0))],
                 Some(
                     "Events without a handler, skipped for indexing: Token (Approval)".to_string()
                 )
@@ -2183,8 +2140,8 @@ chains:
         let compiled = registry.compile(vec![1, 137]);
         assert_eq!(
             (
-                events_of(&compiled, 1).as_array().unwrap().len(),
-                events_of(&compiled, 137).as_array().unwrap().len()
+                events_of(&compiled, 1).len(),
+                events_of(&compiled, 137).len()
             ),
             (0, 1)
         );
@@ -2205,22 +2162,28 @@ chains:
             ))
             .unwrap();
         let compiled = registry.compile(vec![1]);
-        let event = &events_of(&compiled, 1)[0];
+        let entry = &compiled.by_chain[&1].events[0];
         assert_eq!(
             (
-                event["topicFilters"].clone(),
-                event["startBlock"].clone(),
-                event["filterByAddresses"].clone()
+                entry.filter.clone(),
+                entry.start_block,
+                entry.filter.filter_by_addresses()
             ),
             (
-                json!([{
-                    "topic0": {"TAG": "Values", "_0": ["0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef"]},
-                    "topic1": {"TAG": "Values", "_0": ["0x0000000000000000000000000000000000000000000000000000000000000001"]},
-                    "topic2": {"TAG": "ContractAddresses", "contractName": "Token"},
-                    "topic3": "Any",
-                }]),
-                json!(10),
-                json!(true)
+                EventFilter::Evm(vec![[
+                    TopicConstraint::Values(vec![
+                        "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef"
+                            .to_string()
+                    ]),
+                    TopicConstraint::Values(vec![
+                        "0x0000000000000000000000000000000000000000000000000000000000000001"
+                            .to_string()
+                    ]),
+                    TopicConstraint::ContractAddresses,
+                    TopicConstraint::Any,
+                ]]),
+                Some(10),
+                true
             )
         );
     }
@@ -2442,6 +2405,593 @@ programs:
                 "675kPX9MHTjS2zt1qfr1NYHuzeLXfQM9H24wFSUt1Mp8",
                 [["swap", "0x09", "[]", [0, 2]], ["other", "0x0f", null, [1]]]
             ])]
+        );
+    }
+
+    const HANDLER_REGISTER: &str = r#"
+name: handler-register
+contracts:
+  - name: ERC20
+    events:
+      - event: Transfer(address indexed from, address indexed to, uint256 value)
+  - name: ERC721
+    events:
+      - event: Transfer(address indexed from, address indexed to, uint256 value)
+chains:
+  - id: 1
+    start_block: 0
+    contracts:
+      - name: ERC20
+        address: "0x1111111111111111111111111111111111111111"
+      - name: ERC721
+        address: "0x2222222222222222222222222222222222222222"
+  - id: 137
+    start_block: 0
+    contracts:
+      - name: ERC20
+        address: "0x1111111111111111111111111111111111111111"
+"#;
+
+    /// An `onEvent` (or `contractRegister`) on `contract`'s `event`.
+    fn call(
+        contract_name: &str,
+        event_name: &str,
+        is_contract_register: bool,
+        is_wildcard: bool,
+        fields: Option<Value>,
+    ) -> OnEventCall {
+        OnEventCall {
+            contract_name: contract_name.to_string(),
+            event_name: event_name.to_string(),
+            is_contract_register,
+            is_wildcard,
+            fields,
+            where_by_chain: None,
+            call_site: CallSite::default(),
+        }
+    }
+
+    /// Each registration of a chain as `(contract, handler slot,
+    /// contractRegister slot, wildcard)`.
+    fn slots_of(
+        compiled: &CompiledRegistrations,
+        chain_id: i64,
+    ) -> Vec<(&str, Option<u32>, Option<u32>, bool)> {
+        events_of(compiled, chain_id)
+            .iter()
+            .map(|event| {
+                (
+                    event.contract_name.as_str(),
+                    event.handler_slot,
+                    event.contract_register_slot,
+                    event.is_wildcard,
+                )
+            })
+            .collect()
+    }
+
+    fn registered(
+        yaml: &str,
+        calls: Vec<OnEventCall>,
+        chain_ids: Vec<i64>,
+    ) -> CompiledRegistrations {
+        let mut registry = registry(yaml);
+        for call in calls {
+            registry.on_event(call).unwrap();
+        }
+        registry.compile(chain_ids)
+    }
+
+    #[test]
+    fn two_handlers_on_one_event_stay_two_registrations_in_call_order() {
+        let compiled = registered(
+            HANDLER_REGISTER,
+            vec![
+                call("ERC20", "Transfer", false, false, None),
+                call("ERC20", "Transfer", false, false, None),
+            ],
+            vec![1],
+        );
+        assert_eq!(
+            slots_of(&compiled, 1),
+            [
+                ("ERC20", Some(0), None, false),
+                ("ERC20", Some(1), None, false)
+            ]
+        );
+    }
+
+    #[test]
+    fn a_contract_register_after_its_handler_merges_into_it() {
+        let compiled = registered(
+            HANDLER_REGISTER,
+            vec![
+                call("ERC20", "Transfer", false, false, None),
+                call("ERC20", "Transfer", true, false, None),
+            ],
+            vec![1],
+        );
+        assert_eq!(slots_of(&compiled, 1), [("ERC20", Some(0), Some(1), false)]);
+    }
+
+    #[test]
+    fn a_wildcard_handler_and_a_contract_register_stay_apart() {
+        let compiled = registered(
+            HANDLER_REGISTER,
+            vec![
+                call("ERC20", "Transfer", false, true, None),
+                call("ERC20", "Transfer", true, false, None),
+            ],
+            vec![1],
+        );
+        assert_eq!(
+            slots_of(&compiled, 1),
+            [
+                ("ERC20", Some(0), None, true),
+                ("ERC20", None, Some(1), false)
+            ]
+        );
+    }
+
+    #[test]
+    fn wildcard_handlers_of_two_contracts_sharing_a_signature_are_both_kept() {
+        let compiled = registered(
+            HANDLER_REGISTER,
+            vec![
+                call("ERC20", "Transfer", false, true, None),
+                call("ERC721", "Transfer", false, true, None),
+            ],
+            vec![1],
+        );
+        assert_eq!(
+            slots_of(&compiled, 1),
+            [
+                ("ERC20", Some(0), None, true),
+                ("ERC721", Some(1), None, true)
+            ]
+        );
+    }
+
+    #[test]
+    fn one_registry_compiles_its_registration_for_each_chain_alone() {
+        let mut registry = registry(HANDLER_REGISTER);
+        registry
+            .on_event(call("ERC20", "Transfer", false, false, None))
+            .unwrap();
+        let chain_1 = registry.compile(vec![1]);
+        let chain_137 = registry.compile(vec![137]);
+        assert_eq!(
+            (slots_of(&chain_1, 1), slots_of(&chain_137, 137)),
+            (
+                vec![("ERC20", Some(0), None, false)],
+                vec![("ERC20", Some(0), None, false)]
+            )
+        );
+    }
+
+    /// Each registration's block and transaction fields, sorted: its inline
+    /// ones, or else what config.yaml selects for its event.
+    fn evm_selections(
+        compiled: &CompiledRegistrations,
+        chain_id: i64,
+    ) -> Vec<(Vec<String>, Vec<String>)> {
+        let sorted = |mut names: Vec<String>| {
+            names.sort();
+            names
+        };
+        events_of(compiled, chain_id)
+            .iter()
+            .map(|entry| {
+                let fields = compiled.fields_of(entry);
+                (sorted(fields.block), sorted(fields.transaction))
+            })
+            .collect()
+    }
+
+    fn names(names: &[&str]) -> Vec<String> {
+        names.iter().map(|name| name.to_string()).collect()
+    }
+
+    const TOKEN_ON_CHAIN_1: &str = r#"
+contracts:
+  - name: Token
+    events:
+      - event: Transfer(address indexed from, address indexed to, uint256 value)
+      - event: Approval(address indexed owner, address indexed spender, uint256 value)
+chains:
+  - id: 1
+    start_block: 0
+    contracts:
+      - name: Token
+        address: "0x1111111111111111111111111111111111111111"
+"#;
+
+    #[test]
+    fn an_inline_selection_replaces_the_config_one_and_a_merge_unions_both() {
+        let yaml = format!(
+            "name: inline-field-selection\nfield_selection:\n  block_fields:\n    - miner\n  transaction_fields:\n    - hash\n{TOKEN_ON_CHAIN_1}"
+        );
+        let compiled = registered(
+            &yaml,
+            vec![
+                call(
+                    "Token",
+                    "Transfer",
+                    false,
+                    false,
+                    Some(json!({"block": ["parentHash"], "transaction": ["to"]})),
+                ),
+                call("Token", "Transfer", false, false, None),
+                call(
+                    "Token",
+                    "Approval",
+                    false,
+                    false,
+                    Some(json!({"block": ["stateRoot"]})),
+                ),
+                call(
+                    "Token",
+                    "Approval",
+                    true,
+                    false,
+                    Some(json!({"transaction": ["gasUsed"]})),
+                ),
+            ],
+            vec![1],
+        );
+        assert_eq!(
+            evm_selections(&compiled, 1),
+            [
+                (names(&["number", "parentHash"]), names(&["to"])),
+                (
+                    names(&["hash", "miner", "number", "timestamp"]),
+                    names(&["hash"])
+                ),
+                (names(&["number", "stateRoot"]), names(&["gasUsed"])),
+            ]
+        );
+    }
+
+    // `toRawEvent` reads block.hash/block.timestamp off the payload for the
+    // `raw_events` row's own columns.
+    #[test]
+    fn an_inline_selection_keeps_block_hash_and_timestamp_when_raw_events_are_stored() {
+        // Without a handler, Approval would be kept for its raw events.
+        let yaml = format!(
+            "name: inline-field-selection-raw\nraw_events: true\n{}",
+            TOKEN_ON_CHAIN_1.replace(
+                "      - event: Approval(address indexed owner, address indexed spender, uint256 value)\n",
+                ""
+            )
+        );
+        let compiled = registered(
+            &yaml,
+            vec![call(
+                "Token",
+                "Transfer",
+                false,
+                false,
+                Some(json!({"block": ["parentHash"]})),
+            )],
+            vec![1],
+        );
+        assert_eq!(
+            evm_selections(&compiled, 1),
+            [(
+                names(&["hash", "number", "parentHash", "timestamp"]),
+                vec![]
+            )]
+        );
+    }
+
+    // The RPC source reads every transaction field the store holds.
+    #[test]
+    fn an_inline_selection_takes_array_shaped_transaction_fields_on_a_chain_with_an_rpc() {
+        let yaml = TOKEN_ON_CHAIN_1.replace(
+            "    start_block: 0\n",
+            "    start_block: 0\n    rpc:\n      url: \"https://rpc.example.test\"\n      for: fallback\n",
+        );
+        let compiled = registered(
+            &format!("name: inline-field-selection-rpc\n{yaml}"),
+            vec![call(
+                "Token",
+                "Transfer",
+                false,
+                false,
+                Some(json!({"transaction": ["accessList", "authorizationList"]})),
+            )],
+            vec![1],
+        );
+        assert_eq!(
+            evm_selections(&compiled, 1),
+            [(
+                names(&["number"]),
+                names(&["accessList", "authorizationList"])
+            )]
+        );
+    }
+
+    const TOKEN_ON_TWO_CHAINS: &str = r#"
+name: inline-field-selection-multichain
+contracts:
+  - name: Token
+    events:
+      - event: Transfer(address indexed from, address indexed to, uint256 value)
+chains:
+  - id: 1
+    start_block: 0
+    contracts:
+      - name: Token
+        address: "0x1111111111111111111111111111111111111111"
+  - id: 137
+    start_block: 0
+    contracts:
+      - name: Token
+        address: "0x2222222222222222222222222222222222222222"
+"#;
+
+    fn only_on_chain_1() -> Vec<ChainWhere> {
+        vec![chain_where(1, json!(true)), chain_where(137, json!(false))]
+    }
+
+    // A `where` can opt a registration out of a chain the others still cover.
+    #[test]
+    fn every_chain_gets_the_selections_of_the_registrations_it_kept() {
+        let compiled = registered(
+            TOKEN_ON_TWO_CHAINS,
+            vec![
+                OnEventCall {
+                    where_by_chain: Some(only_on_chain_1()),
+                    ..call(
+                        "Token",
+                        "Transfer",
+                        false,
+                        false,
+                        Some(json!({"transaction": ["to"]})),
+                    )
+                },
+                call(
+                    "Token",
+                    "Transfer",
+                    false,
+                    false,
+                    Some(json!({"block": ["miner"]})),
+                ),
+            ],
+            vec![1, 137],
+        );
+        assert_eq!(
+            (evm_selections(&compiled, 1), evm_selections(&compiled, 137)),
+            (
+                vec![
+                    (names(&["number"]), names(&["to"])),
+                    (names(&["miner", "number"]), vec![]),
+                ],
+                vec![(names(&["miner", "number"]), vec![])]
+            )
+        );
+    }
+
+    // Every chain's registration shares one inline selection, so a merge has
+    // to build a new one rather than widen the shared one in place.
+    #[test]
+    fn a_merge_on_one_chain_leaves_the_same_registration_on_another_as_it_was() {
+        let compiled = registered(
+            TOKEN_ON_TWO_CHAINS,
+            vec![
+                call(
+                    "Token",
+                    "Transfer",
+                    false,
+                    false,
+                    Some(json!({"block": ["parentHash"]})),
+                ),
+                OnEventCall {
+                    where_by_chain: Some(only_on_chain_1()),
+                    ..call(
+                        "Token",
+                        "Transfer",
+                        true,
+                        false,
+                        Some(json!({"transaction": ["gasUsed"]})),
+                    )
+                },
+            ],
+            vec![1, 137],
+        );
+        assert_eq!(
+            (evm_selections(&compiled, 1), evm_selections(&compiled, 137)),
+            (
+                vec![(names(&["number", "parentHash"]), names(&["gasUsed"]))],
+                vec![(names(&["number", "parentHash"]), vec![])]
+            )
+        );
+    }
+
+    #[test]
+    fn a_registration_whose_where_opts_out_of_the_chain_keeps_no_selection() {
+        let compiled = registered(
+            TOKEN_ON_TWO_CHAINS,
+            vec![OnEventCall {
+                where_by_chain: Some(vec![
+                    chain_where(1, json!(false)),
+                    chain_where(137, json!(false)),
+                ]),
+                ..call(
+                    "Token",
+                    "Transfer",
+                    false,
+                    false,
+                    Some(json!({"transaction": ["accessList"]})),
+                )
+            }],
+            vec![1],
+        );
+        assert_eq!(evm_selections(&compiled, 1), []);
+    }
+
+    #[test]
+    fn an_instruction_registration_keeps_its_nested_selection_of_every_table() {
+        let compiled = registered(
+            SVM,
+            vec![call(
+                "Swapper",
+                "swap",
+                false,
+                false,
+                Some(json!({
+                    "instruction": ["args", "accounts", "accountArguments", "programId", "data", "path", "isInner"],
+                    "transaction": ["signature", "accountKeys"],
+                    "accountActivity": [
+                        "transactionAccountIndex",
+                        "lamports.pre",
+                        "lamports.post",
+                        "token.mint",
+                        "token.owner",
+                        "token.decimals",
+                        "token.preAmount",
+                        "token.postAmount",
+                    ],
+                    "block": ["hash", "time"],
+                    "log": ["kind", "message"],
+                })),
+            )],
+            vec![SOLANA],
+        );
+        let sorted = |mut names: Vec<String>| {
+            names.sort();
+            names
+        };
+        let selections: Vec<[Vec<String>; 5]> = events_of(&compiled, SOLANA)
+            .iter()
+            .map(|entry| {
+                let fields = compiled.fields_of(entry);
+                [
+                    sorted(fields.instruction),
+                    sorted(fields.transaction),
+                    sorted(fields.account_activity),
+                    sorted(fields.block),
+                    sorted(fields.log),
+                ]
+            })
+            .collect();
+        assert_eq!(
+            selections,
+            [[
+                names(&[
+                    "accountArguments",
+                    "accounts",
+                    "args",
+                    "data",
+                    "isInner",
+                    "path",
+                    "programId",
+                ]),
+                names(&["accountActivities", "accountKeys", "signature"]),
+                names(&[
+                    "lamports.post",
+                    "lamports.pre",
+                    "token.decimals",
+                    "token.mint",
+                    "token.owner",
+                    "token.postAmount",
+                    "token.preAmount",
+                    "transactionAccountIndex",
+                ]),
+                names(&["hash", "slot", "time"]),
+                names(&["kind", "message"]),
+            ]]
+        );
+    }
+
+    // SPL Memo dispatches on nothing; Serum v3 on a 5-byte prefix; an Anchor
+    // upgrade keeps the discriminator while changing the args. None of them is
+    // a config error.
+    #[test]
+    fn every_instruction_registers_whatever_its_prefix() {
+        let yaml = r#"
+name: svm-instruction-shapes
+ecosystem: svm
+chains:
+  - id: solana
+    start_slot: 0
+programs:
+  - name: Memo
+    program_id: MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr
+    instructions:
+      - name: memo
+        discriminator: "0x"
+        accounts: []
+        args:
+          - { name: text, type: string }
+  - name: Serum
+    program_id: 9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin
+    instructions:
+      - name: newOrderV3
+        discriminator: "0x000a000000"
+        accounts:
+          - market
+        args:
+          - { name: side, type: u32 }
+          - { name: ratio, type: f64 }
+  - name: Swapper
+    program_id: 675kPX9MHTjS2zt1qfr1NYHuzeLXfQM9H24wFSUt1Mp8
+    instructions:
+      - name: swapV1
+        discriminator: "0x09"
+        accounts:
+          - source
+        args:
+          - { name: amountIn, type: u64 }
+      - name: swapV2
+        discriminator: "0x09"
+        accounts:
+          - source
+        args:
+          - { name: amountIn, type: u64 }
+          - { name: minAmountOut, type: u64 }
+      - name: any
+        discriminator: "0x"
+      - name: anyAgain
+        discriminator: "0x"
+"#;
+        let compiled = registered(
+            yaml,
+            [
+                ("Memo", "memo"),
+                ("Serum", "newOrderV3"),
+                ("Swapper", "swapV1"),
+                ("Swapper", "swapV2"),
+                ("Swapper", "any"),
+                ("Swapper", "anyAgain"),
+            ]
+            .into_iter()
+            .map(|(program, instruction)| call(program, instruction, false, false, None))
+            .collect(),
+            vec![SOLANA],
+        );
+        let ChainInputs { handlers, .. } = compiled.chain_handlers(SOLANA).unwrap();
+        let RegistrationsInput::Svm { programs } = handlers.registrations else {
+            panic!("an SVM chain has SVM registrations");
+        };
+        let shapes: Vec<Value> = programs
+            .iter()
+            .flat_map(|program| {
+                program.instructions.iter().map(|instruction| {
+                    json!([program.name, instruction.name, instruction.discriminator])
+                })
+            })
+            .collect();
+        assert_eq!(
+            shapes,
+            [
+                json!(["Memo", "memo", null]),
+                json!(["Serum", "newOrderV3", "0x000a000000"]),
+                json!(["Swapper", "swapV1", "0x09"]),
+                json!(["Swapper", "swapV2", "0x09"]),
+                json!(["Swapper", "any", null]),
+                json!(["Swapper", "anyAgain", null]),
+            ]
         );
     }
 }

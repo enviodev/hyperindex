@@ -166,7 +166,7 @@ let fromUserApi = (
     }
     let site = callSite()
     claimProcess(~site)
-    HandlerRegister.resetOnEventRegistrations()
+    HandlerRegister.resetRegistration()
     HandlerRegister.startRegistration(~logger=Logger.makeInMemory(), ~config)
     mkdirSync(tmpDir, {"recursive": true})
     let handlersFile = writeModule(~kind="handlers", ~site, ~source=handlers)
@@ -248,3 +248,23 @@ let parseError = (~schema=?, ~env=?, ~files=?, ~configYaml) =>
   } catch {
   | JsExn(e) => e->JsExn.message->Option.getOr("an error with a message")
   }
+
+// The config of a chain's event, by its contract and event name.
+let eventConfigOf = (parsed: parsed, ~chainId, ~contractName, ~eventName) =>
+  (parsed.config.chainMap->ChainMap.get(chainId->ChainId.fromInt)).contracts
+  ->Array.find(contract => contract.name === contractName)
+  ->Option.flatMap(contract =>
+    contract.events->Array.find(eventConfig => eventConfig.name === eventName)
+  )
+  ->Option.getOrThrow
+
+// The `fields` bits of an SVM item that delivers the instruction and log
+// fields named.
+let svmFieldBits = (~instruction=[], ~log=[]) => {
+  let bitsOf = (names, table) =>
+    names->Array.map(name => 1->Int.shiftLeft(table->Dict.getUnsafe(name)))
+  Array.concat(
+    instruction->bitsOf(SvmEventItem.instructionFieldBits),
+    log->bitsOf(SvmEventItem.logFieldBits),
+  )->Array.reduce(0, Int.bitwiseOr)
+}

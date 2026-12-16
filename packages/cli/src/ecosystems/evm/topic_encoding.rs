@@ -1,19 +1,10 @@
 use alloy_dyn_abi::{DynSolType, DynSolValue};
 use alloy_primitives::keccak256;
 use anyhow::{Context, Result, bail};
-use napi_derive::napi;
 use serde_json::Value;
 
 /// Encodes a user-facing handler filter value into the topic representation
 /// used by Solidity for an indexed event parameter.
-// Reached only through the addon's C ABI, which the test target does not build.
-#[cfg_attr(test, allow(dead_code))]
-#[napi]
-pub(crate) fn encode_indexed_topic(abi_type: String, value: Value) -> napi::Result<String> {
-    encode_indexed_topic_value(&abi_type, value)
-        .map_err(|error| napi::Error::from_reason(format!("{error:#}")))
-}
-
 pub(crate) fn encode_indexed_topic_value(abi_type: &str, value: Value) -> Result<String> {
     let ty = DynSolType::parse(abi_type)
         .with_context(|| format!("Failed to parse indexed event ABI type `{abi_type}`"))?;

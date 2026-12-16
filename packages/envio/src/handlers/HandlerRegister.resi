@@ -1,12 +1,8 @@
-type chainRegistrations = {
-  onEventRegistrations: array<Internal.onEventRegistration>,
-  onBlockRegistrations: array<Internal.onBlockRegistration>,
-  onTransactionRegistrations: array<Internal.onTransactionRegistration>,
-  onRollbackHandlers: array<Internal.onRollbackHandler>,
-}
 type registrations = {
   compiled: Core.compiledRegistrations,
-  byChainId: dict<chainRegistrations>,
+  callbacks: array<unknown>,
+  handlerNames: array<string>,
+  onRollbackHandlers: array<Internal.onRollbackHandler>,
 }
 
 let startRegistration: (~config: Config.t, ~logger: Logger.t) => unit
@@ -14,14 +10,15 @@ let startRegistration: (~config: Config.t, ~logger: Logger.t) => unit
 type registration
 let makeRegistration: (~config: Config.t, ~logger: Logger.t) => registration
 let useRegistration: (registration, unit => promise<'a>) => promise<'a>
-let resetOnEventRegistrations: unit => unit
+let resetRegistration: unit => unit
 // Every effect a registration's handler files created.
 let effectsOf: registration => array<Internal.effect>
 // The effects of the registration `startRegistration` installed.
 let activeEffects: unit => array<Internal.effect>
 let whileLoading: (unit => promise<unit>) => promise<unit>
 let finishRegistration: (~config: Config.t) => registrations
-let chainOf: (registrations, ~chainId: ChainId.t) => chainRegistrations
+let callbackAt: (registrations, int) => 'callback
+let handlerNameAt: (registrations, int) => string
 let throwIfFinishedRegistration: (~methodName: string) => unit
 
 let setHandler: (

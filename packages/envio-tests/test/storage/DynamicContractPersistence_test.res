@@ -30,7 +30,7 @@ type Gravatar {
 `,
   // A dynamically registered address only spawns a partition when some
   // registration depends on its contract, so both contracts are indexed here
-  // rather than relying on the mock source's synthetic registration.
+  // rather than relying on the scripted source's synthetic registration.
   ~handlers=`
 import { indexer } from "envio";
 
@@ -61,14 +61,14 @@ let lateDcAddress = "0x2222222222222222222222222222222222222222"->Address.unsafe
 
 let row = (address, contractName, registrationBlock) => (address, contractName, registrationBlock)
 
-let registeringItem = (~blockNumber, ~event, address: Address.t): MockSource.itemMock => {
+let registeringItem = (~blockNumber, ~event, address: Address.t): ScriptedSource.itemMock => {
   event,
   blockNumber,
   logIndex: 0,
   params: dict{"contractAddress": address->(Utils.magic: Address.t => unknown)},
 }
 
-let firstQuery = (items): MockSource.expectedItemsQuery => {
+let firstQuery = (items): ScriptedSource.expectedItemsQuery => {
   partitionId: "0",
   fromBlock: 1,
   reply: Respond({items, latestFetchedBlockNumber: 200}),
@@ -218,7 +218,7 @@ describe("Dynamic contract persistence", () => {
       },
     }
     let handled = ref(0)
-    let handledAt = (blockNumber): MockSource.itemMock => {
+    let handledAt = (blockNumber): ScriptedSource.itemMock => {
       blockNumber,
       logIndex: 1,
       handler: async _ => handled := handled.contents + 1,

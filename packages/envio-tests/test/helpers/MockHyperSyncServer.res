@@ -37,7 +37,10 @@ type page = {
 // A fixed `~port` is for a url that has to be known before the server starts,
 // such as one written into a config.yaml parsed while vitest collects.
 let make = (~height=?, ~port=?) =>
-  Core.getAddon().mockHyperSyncServer->classNew(height->Null.fromOption, port->Null.fromOption)
+  Core.getAddon().testing.mockHyperSyncServer->classNew(
+    height->Null.fromOption,
+    port->Null.fromOption,
+  )
 
 /// Queue the page answering the next query. Queries past the last queued page
 /// are answered with an empty page covering the range they asked for.

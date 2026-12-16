@@ -33,7 +33,7 @@ type Seen {
   id: ID!
 }
 `,
-  // Gravatar's events come from the mock source's own registration.
+  // Gravatar's events come from the scripted source's own registration.
   ~handlers=`
 import { indexer } from "envio";
 
@@ -48,7 +48,7 @@ let address = n => `0x${n->Int.toString->String.padStart(40, "0")}`->Address.uns
 type registerOps = {add: Address.t => unit}
 type registerContext = {chain: {"Gravatar": registerOps}}
 
-let registerAt = (blockNumber, addresses): MockSource.itemMock => {
+let registerAt = (blockNumber, addresses): ScriptedSource.itemMock => {
   blockNumber,
   logIndex: 0,
   contractRegister: async args => {
@@ -82,7 +82,7 @@ let catchUp = (~partitionId, fromBlock, toBlock) => {
 }
 
 let hashes = (blockNumbers, ~validUpTo) =>
-  blockNumbers->Array.map((blockNumber): BufferPage.observedBlock => {
+  blockNumbers->Array.map((blockNumber): ScriptedSource.blockData => {
     blockNumber,
     blockHash: blockNumber <= validUpTo
       ? `0x${blockNumber->Int.toString}`
@@ -95,7 +95,7 @@ let hashes = (blockNumbers, ~validUpTo) =>
 // the reorg window at 500, where partition 2 fetches to 650 and registers
 // address 3 at 620: catch-up partition 3 fetches it from 620, open-ended while
 // partition 2's query from 651, out before the registration, is.
-let registerInReorgWindow = async (sourceMock: MockSource.t) => {
+let registerInReorgWindow = async (sourceMock: ScriptedSource.t) => {
   sourceMock.resolveGetHeightOrThrow(2000)
   await sourceMock.expectItemsQueries([
     {
@@ -126,7 +126,7 @@ let registerInReorgWindow = async (sourceMock: MockSource.t) => {
 }
 
 // Partition 2's next response finds block 650 re-orged.
-let reorgAbove650 = MockSource.Respond({
+let reorgAbove650 = ScriptedSource.Respond({
   items: [],
   latestFetchedBlockNumber: 700,
   prevRangeLastBlock: {blockNumber: 650, blockHash: "0x650a"},

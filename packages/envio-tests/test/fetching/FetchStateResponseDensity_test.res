@@ -36,13 +36,13 @@ let sources: array<Scenario.sourceMock> = [{chain: 1}]
 type issuedQuery = {
   partitionId: string,
   fromBlock: int,
-  toBlock: MockSource.toBlock,
+  toBlock: ScriptedSource.toBlock,
 }
 
 // The queries issued since the last call, in arrival order.
-let takeNewQueries = (mock: MockSource.t, ~seen: array<MockSource.pendingItemsQuery>) => {
+let takeNewQueries = (mock: ScriptedSource.t, ~seen: array<ScriptedSource.pendingItemsQuery>) => {
   mock
-  ->MockSource.takeNewPendingItemsQueries(~seen)
+  ->ScriptedSource.takeNewPendingItemsQueries(~seen)
   ->Array.map((query): issuedQuery => {
     partitionId: query.partitionId,
     fromBlock: query.fromBlock,
@@ -61,7 +61,7 @@ let chunk = (~fromBlock, ~toBlock) => {
 
 // Replies to partition "0"'s query at `fromBlock` with `count(query)` items, all
 // at the block the response reaches.
-let respond = (mock: MockSource.t, ~fromBlock, ~count, ~latestFetchedBlockNumber) =>
+let respond = (mock: ScriptedSource.t, ~fromBlock, ~count, ~latestFetchedBlockNumber) =>
   mock.expectItemsQueries([
     {
       partitionId: "0",
@@ -69,7 +69,7 @@ let respond = (mock: MockSource.t, ~fromBlock, ~count, ~latestFetchedBlockNumber
       reply: RespondWith(
         query => {
           items: Array.fromInitializer(~length=count(query), logIndex => {
-            MockSource.blockNumber: latestFetchedBlockNumber,
+            ScriptedSource.blockNumber: latestFetchedBlockNumber,
             logIndex,
           }),
           latestFetchedBlockNumber,
@@ -78,7 +78,7 @@ let respond = (mock: MockSource.t, ~fromBlock, ~count, ~latestFetchedBlockNumber
     },
   ])
 
-let startHoldingPartitionOne = async (mock: MockSource.t) => {
+let startHoldingPartitionOne = async (mock: ScriptedSource.t) => {
   mock.resolveGetHeightOrThrow(100_000)
   await mock.expectItemsQueries([
     {partitionId: "0", fromBlock: 1, reply: LeavePending},
@@ -88,7 +88,7 @@ let startHoldingPartitionOne = async (mock: MockSource.t) => {
 
 // Two 10-block probe responses set up 18-block chunks; with 10000 fresh items
 // the blended density decides how many of them go out.
-let chunksAfterTwoResponses = async (mock: MockSource.t, ~firstCount, ~secondCount) => {
+let chunksAfterTwoResponses = async (mock: ScriptedSource.t, ~firstCount, ~secondCount) => {
   await mock->startHoldingPartitionOne
   await mock->respond(~fromBlock=1, ~count=firstCount, ~latestFetchedBlockNumber=10)
   await mock->respond(~fromBlock=11, ~count=_ => secondCount, ~latestFetchedBlockNumber=20)

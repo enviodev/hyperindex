@@ -447,7 +447,7 @@ impl Walker<'_> {
                 .is_some()
         };
         for handler in self.shared.schedule.handlers_on(block_number) {
-            // A mock source's block item stands in for the scheduled one,
+            // A scripted source's block item stands in for the scheduled one,
             // carrying the block the test gave it.
             if block_decoded
                 .iter()
@@ -813,6 +813,7 @@ mod tests {
                     registration(0, Some(SENDER)),
                     registration(1, None),
                 ],
+                dispatch: Default::default(),
             },
             &store,
         )

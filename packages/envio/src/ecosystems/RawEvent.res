@@ -64,7 +64,7 @@ let make = (
   ~cleanUpRawEventFieldsInPlace: JSON.t => unit,
 ): Internal.rawEvent => {
   let {chainId, blockNumber, logIndex} = eventItem
-  let eventConfig = eventItem.onEventRegistration.eventConfig
+  let eventConfig = eventItem.eventConfig
   let eventId = EventUtils.packEventIndex(~logIndex, ~blockNumber)
   let blockFields =
     block

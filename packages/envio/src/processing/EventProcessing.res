@@ -4,19 +4,19 @@ exception ProcessingError({message: string, exn: exn, logger: Logger.t})
 let hasHandler = (item: Internal.item) =>
   switch item {
   | Block(_) | Transaction(_) => true
-  | Event(_) => (item->Internal.castUnsafeEventItem).onEventRegistration.handler !== None
+  | Event(_) => (item->Internal.castUnsafeEventItem).handler !== None
   }
 
 let invokeHandler = (runtime: HandlerRuntime.t, item: Internal.item) => {
   let context = runtime.handlerContext
   let ecosystem = runtime->HandlerRuntime.ecosystem
   switch item {
-  | Block({onBlockRegistration: {handler}, blockNumber, ?block}) =>
+  | Block({handler, blockNumber, ?block}) =>
     handler(Ecosystem.makeOnBlockArgs(~blockNumber, ~block, ~ecosystem, ~context))
-  | Transaction({onTransactionRegistration: {handler}, ?transaction}) =>
+  | Transaction({handler, ?transaction}) =>
     handler({transaction: transaction->Option.getUnsafe, context})
   | Event(_) =>
-    let handler = (item->Internal.castUnsafeEventItem).onEventRegistration.handler->Option.getUnsafe
+    let handler = (item->Internal.castUnsafeEventItem).handler->Option.getUnsafe
     handler({event: item->Ecosystem.getItemEvent(~ecosystem), context})
   }
 }
@@ -35,7 +35,7 @@ let eventStat = (runtime: HandlerRuntime.t, item: Internal.item) =>
   | Event(_) =>
     Some(
       runtime.params.hostState->HostState.handlerStatFor(
-        (item->Internal.castUnsafeEventItem).onEventRegistration.eventConfig,
+        (item->Internal.castUnsafeEventItem).eventConfig,
       ),
     )
   | Block(_) | Transaction(_) => None
@@ -45,7 +45,7 @@ let handlerErrorMessage = (item: Internal.item) =>
   `Unexpected error in the ${switch item {
     | Block(_) => "block"
     | Event(_) => "event"
-    | Transaction({onTransactionRegistration: {name}}) => `"${name}" transaction`
+    | Transaction({name}) => `"${name}" transaction`
     }} handler. Please handle the error to keep the indexer running smoothly.`
 
 let runHandlerOrThrow = async (item: Internal.item, ~runtime: HandlerRuntime.t) =>

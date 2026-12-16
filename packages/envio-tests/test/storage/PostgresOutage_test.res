@@ -66,7 +66,7 @@ let contextOf = (args: Internal.handlerArgs) =>
 // response staged land first and take the database away from what follows.
 // Without `~load` it counts from zero, so nothing but the write needs the
 // database.
-let replyWithOneTally = async (source: MockSource.t, ~handled, ~load=true) =>
+let replyWithOneTally = async (source: ScriptedSource.t, ~handled, ~load=true) =>
   await source.expectItemsQueries([
     {
       fromBlock: 1,
@@ -126,7 +126,7 @@ let holdCommitUntilRewriteBlocks = async (
   ~releaseHandler,
   ~deliver,
 ) => {
-  let commitArrives = MockSource.Gate.make()
+  let commitArrives = ScriptedSource.Gate.make()
   outage.cutNextCommit(~deliver, ~holdUntil=commitArrives.wait())
   releaseHandler()
   await indexer.advanceTime(0)

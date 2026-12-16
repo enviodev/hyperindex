@@ -56,14 +56,14 @@ indexer.onEvent({ contract: "Gravatar", event: "TestEvent" }, async ({ event, co
 type simpleEntity = {id: string, value: string}
 type entityWithTimestamp = {id: string, timestamp: Date.t}
 
-let setValue = (~block, value): MockSource.itemMock => {
+let setValue = (~block, value): ScriptedSource.itemMock => {
   event: "Gravatar.TestEvent",
   blockNumber: block,
   logIndex: 0,
   params: dict{"value": value->(Utils.magic: string => unknown)},
 }
 
-let methods: array<MockSource.method> = [#getHeightOrThrow, #getItemsOrThrow, #getBlockHashes]
+let methods: array<ScriptedSource.method> = [#getHeightOrThrow, #getItemsOrThrow, #getBlockHashes]
 
 let indexerErrorResolve = ref(None)
 let indexerErrorPromise = Promise.make((resolve, _reject) => {

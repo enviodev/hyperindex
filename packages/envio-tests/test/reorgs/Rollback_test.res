@@ -75,7 +75,7 @@ let batchSize1Scenario = makeScenario(
   ~extra="\nfull_batch_size: 1",
 )
 
-let methods: array<MockSource.method> = [#getHeightOrThrow, #getItemsOrThrow, #getBlockHashes]
+let methods: array<ScriptedSource.method> = [#getHeightOrThrow, #getItemsOrThrow, #getBlockHashes]
 
 // Every case here pins `reorgThresholdReadyTolerance` to 0. The config default
 // is 100, which pulls a chain into the reorg threshold 100 blocks early and so
@@ -105,7 +105,7 @@ type mockEvent = {block: mockEventBlock, logIndex: int}
 let asContext = (context: Internal.handlerContext) =>
   context->(Utils.magic: Internal.handlerContext => handlerContext)
 
-let setEntity = (~id, ~value): MockSource.mockSourceHandler =>
+let setEntity = (~id, ~value): ScriptedSource.scriptedHandler =>
   async args => (args.context->asContext).simpleEntity.set({id, value})
 
 let asRegisterContext = (context: Internal.contractRegisterContext) =>
@@ -129,7 +129,7 @@ let simpleEntityHistory = (indexer: IndexerRunner.t): promise<array<HistoryRow.t
 describe("E2E rollback tests", () => {
   let testSingleChainRollback = async (
     ~t,
-    ~sourceMock: MockSource.t,
+    ~sourceMock: ScriptedSource.t,
     ~indexer: IndexerRunner.t,
     ~firstHistoryCheckpointId=1n,
     // How far the id after the rollback sits above the first history one. The
@@ -237,14 +237,14 @@ describe("E2E rollback tests", () => {
       [
         {
           id: firstHistoryCheckpointId,
-          blockHash: Js.Null.Value(MockSource.evmBlockHash("0x0101")),
+          blockHash: Js.Null.Value(ScriptedSource.evmBlockHash("0x0101")),
           blockNumber: 101,
           chainId,
           eventsProcessed: 2,
         },
         {
           id: firstHistoryCheckpointId->BigInt.add(1n),
-          blockHash: Js.Null.Value(MockSource.evmBlockHash("0x0102")),
+          blockHash: Js.Null.Value(ScriptedSource.evmBlockHash("0x0102")),
           blockNumber: 102,
           chainId,
           eventsProcessed: 1,
@@ -387,7 +387,7 @@ describe("E2E rollback tests", () => {
       [
         {
           id: firstHistoryCheckpointId->BigInt.add(afterRollback),
-          blockHash: Js.Null.Value(MockSource.evmBlockHash("0x0101")),
+          blockHash: Js.Null.Value(ScriptedSource.evmBlockHash("0x0101")),
           blockNumber: 101,
           chainId,
           eventsProcessed: 1,
@@ -1045,7 +1045,7 @@ describe("E2E rollback tests", () => {
           eventsProcessed: 0,
           chainId: 1337->ChainId.fromInt,
           blockNumber: 102,
-          blockHash: Js.Null.Value(MockSource.evmBlockHash("0x0102")),
+          blockHash: Js.Null.Value(ScriptedSource.evmBlockHash("0x0102")),
         },
       ])
     },
@@ -1112,7 +1112,7 @@ describe("E2E rollback tests", () => {
           eventsProcessed: 0,
           chainId: 1337->ChainId.fromInt,
           blockNumber: 102,
-          blockHash: Js.Null.Value(MockSource.evmBlockHash("0x102a")),
+          blockHash: Js.Null.Value(ScriptedSource.evmBlockHash("0x102a")),
         },
       ])
     },
@@ -1520,35 +1520,35 @@ describe("E2E rollback tests", () => {
             eventsProcessed: 1,
             chainId: 100->ChainId.fromInt,
             blockNumber: 103,
-            blockHash: Js.Null.Value(MockSource.evmBlockHash("0x0103")),
+            blockHash: Js.Null.Value(ScriptedSource.evmBlockHash("0x0103")),
           },
           {
             id: 2n,
             eventsProcessed: 2,
             chainId: 1337->ChainId.fromInt,
             blockNumber: 103,
-            blockHash: Js.Null.Value(MockSource.evmBlockHash("0x0103")),
+            blockHash: Js.Null.Value(ScriptedSource.evmBlockHash("0x0103")),
           },
           {
             id: 3n,
             eventsProcessed: 1,
             chainId: 1337->ChainId.fromInt,
             blockNumber: 106,
-            blockHash: Js.Null.Value(MockSource.evmBlockHash("0x0106")),
+            blockHash: Js.Null.Value(ScriptedSource.evmBlockHash("0x0106")),
           },
           {
             id: 4n,
             eventsProcessed: 1,
             chainId: 100->ChainId.fromInt,
             blockNumber: 106,
-            blockHash: Js.Null.Value(MockSource.evmBlockHash("0x0106")),
+            blockHash: Js.Null.Value(ScriptedSource.evmBlockHash("0x0106")),
           },
           {
             id: 5n,
             eventsProcessed: 1,
             chainId: 1337->ChainId.fromInt,
             blockNumber: 107,
-            blockHash: Js.Null.Value(MockSource.evmBlockHash("0x0107")),
+            blockHash: Js.Null.Value(ScriptedSource.evmBlockHash("0x0107")),
           },
           // Block 108 is skipped, since we don't have
           // ether events processed or block hash for it
@@ -1557,7 +1557,7 @@ describe("E2E rollback tests", () => {
             eventsProcessed: 0,
             chainId: 1337->ChainId.fromInt,
             blockNumber: 109,
-            blockHash: Js.Null.Value(MockSource.evmBlockHash("0x0109")),
+            blockHash: Js.Null.Value(ScriptedSource.evmBlockHash("0x0109")),
           },
         ],
         [
@@ -1833,14 +1833,14 @@ describe("E2E rollback tests", () => {
             eventsProcessed: 1,
             chainId: 100->ChainId.fromInt,
             blockNumber: 103,
-            blockHash: Js.Null.Value(MockSource.evmBlockHash("0x0103")),
+            blockHash: Js.Null.Value(ScriptedSource.evmBlockHash("0x0103")),
           },
           {
             id: 2n,
             eventsProcessed: 2,
             chainId: 1337->ChainId.fromInt,
             blockNumber: 103,
-            blockHash: Js.Null.Value(MockSource.evmBlockHash("0x0103")),
+            blockHash: Js.Null.Value(ScriptedSource.evmBlockHash("0x0103")),
           },
           // Reorg checkpoint id was checkpoint id 3
           // for chain 1337. After rollback it was removed
@@ -1850,14 +1850,14 @@ describe("E2E rollback tests", () => {
             eventsProcessed: 2,
             chainId: 100->ChainId.fromInt,
             blockNumber: 106,
-            blockHash: Js.Null.Value(MockSource.evmBlockHash("0x0106")),
+            blockHash: Js.Null.Value(ScriptedSource.evmBlockHash("0x0106")),
           },
           {
             id: 10n,
             eventsProcessed: 0,
             chainId: 100->ChainId.fromInt,
             blockNumber: 111,
-            blockHash: Js.Null.Value(MockSource.evmBlockHash("0x0111")),
+            blockHash: Js.Null.Value(ScriptedSource.evmBlockHash("0x0111")),
           },
         ],
         [
@@ -2044,35 +2044,35 @@ describe("E2E rollback tests", () => {
             eventsProcessed: 1,
             chainId: 100->ChainId.fromInt,
             blockNumber: 103,
-            blockHash: Js.Null.Value(MockSource.evmBlockHash("0x0103")),
+            blockHash: Js.Null.Value(ScriptedSource.evmBlockHash("0x0103")),
           },
           {
             id: 2n,
             eventsProcessed: 2,
             chainId: 1337->ChainId.fromInt,
             blockNumber: 103,
-            blockHash: Js.Null.Value(MockSource.evmBlockHash("0x0103")),
+            blockHash: Js.Null.Value(ScriptedSource.evmBlockHash("0x0103")),
           },
           {
             id: 3n,
             eventsProcessed: 1,
             chainId: 1337->ChainId.fromInt,
             blockNumber: 106,
-            blockHash: Js.Null.Value(MockSource.evmBlockHash("0x0106")),
+            blockHash: Js.Null.Value(ScriptedSource.evmBlockHash("0x0106")),
           },
           {
             id: 4n,
             eventsProcessed: 2,
             chainId: 100->ChainId.fromInt,
             blockNumber: 106,
-            blockHash: Js.Null.Value(MockSource.evmBlockHash("0x0106")),
+            blockHash: Js.Null.Value(ScriptedSource.evmBlockHash("0x0106")),
           },
           {
             id: 5n,
             eventsProcessed: 1,
             chainId: 1337->ChainId.fromInt,
             blockNumber: 107,
-            blockHash: Js.Null.Value(MockSource.evmBlockHash("0x0107")),
+            blockHash: Js.Null.Value(ScriptedSource.evmBlockHash("0x0107")),
           },
           // Block 108 is skipped, since we don't have
           // ether events processed or block hash for it
@@ -2081,7 +2081,7 @@ describe("E2E rollback tests", () => {
             eventsProcessed: 0,
             chainId: 1337->ChainId.fromInt,
             blockNumber: 109,
-            blockHash: Js.Null.Value(MockSource.evmBlockHash("0x0109")),
+            blockHash: Js.Null.Value(ScriptedSource.evmBlockHash("0x0109")),
           },
         ],
         [
@@ -2250,14 +2250,14 @@ describe("E2E rollback tests", () => {
             eventsProcessed: 1,
             chainId: 100->ChainId.fromInt,
             blockNumber: 103,
-            blockHash: Js.Null.Value(MockSource.evmBlockHash("0x0103")),
+            blockHash: Js.Null.Value(ScriptedSource.evmBlockHash("0x0103")),
           },
           {
             id: 2n,
             eventsProcessed: 2,
             chainId: 1337->ChainId.fromInt,
             blockNumber: 103,
-            blockHash: Js.Null.Value(MockSource.evmBlockHash("0x0103")),
+            blockHash: Js.Null.Value(ScriptedSource.evmBlockHash("0x0103")),
           },
           // Reorg checkpoint id was checkpoint id 3
           // for chain 1337. After rollback it was removed
@@ -2267,14 +2267,14 @@ describe("E2E rollback tests", () => {
             eventsProcessed: 2,
             chainId: 100->ChainId.fromInt,
             blockNumber: 106,
-            blockHash: Js.Null.Value(MockSource.evmBlockHash("0x0106")),
+            blockHash: Js.Null.Value(ScriptedSource.evmBlockHash("0x0106")),
           },
           {
             id: 10n,
             eventsProcessed: 0,
             chainId: 100->ChainId.fromInt,
             blockNumber: 111,
-            blockHash: Js.Null.Value(MockSource.evmBlockHash("0x0111")),
+            blockHash: Js.Null.Value(ScriptedSource.evmBlockHash("0x0111")),
           },
         ],
         [
@@ -2989,7 +2989,7 @@ describe("E2E rollback tests", () => {
     },
   )
 
-  // 1. Setup mock source and indexer
+  // 1. Setup scripted source and indexer
 
   scenario->Scenario.it(
     "Should NOT have duplicate queries after rollback with chunked partitions",
@@ -3103,7 +3103,7 @@ describe("E2E rollback tests", () => {
     },
   )
 
-  // Setup mock source and indexer
+  // Setup scripted source and indexer
 
   scenario->Scenario.it(
     "Should efficiently refetch only blocks after rollback target with chunked partitions",
@@ -3318,7 +3318,7 @@ describe("E2E rollback tests", () => {
       sourceMock2.drainPendingItemsQueries()
 
       // The reorg chain's fetch state rolls back even with no events processed.
-      let refetch: MockSource.expectedItemsQuery = {
+      let refetch: ScriptedSource.expectedItemsQuery = {
         partitionId: "0",
         fromBlock: 101,
         toBlock: Unbounded,

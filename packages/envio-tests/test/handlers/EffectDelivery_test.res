@@ -252,7 +252,7 @@ let noteCommits = (storage: Persistence.storage) => {
 }
 
 let transfers = blocks =>
-  blocks->Array.map((blockNumber): MockSource.itemMock => {
+  blocks->Array.map((blockNumber): ScriptedSource.itemMock => {
     event: "Token.Transfer",
     blockNumber,
     logIndex: 0,
@@ -264,7 +264,7 @@ let effectQueue = async (indexer: IndexerRunner.t, effect) =>
     labels->Dict.get("effect") === Some(effect) ? Some(value) : None
   )
 
-let deliver = async (source: MockSource.t, ~blocks, ~latest=100) => {
+let deliver = async (source: ScriptedSource.t, ~blocks, ~latest=100) => {
   source.resolveGetHeightOrThrow(latest)
   await source.expectItemsQueries([
     {reply: Respond({items: transfers(blocks), latestFetchedBlockNumber: latest})},
@@ -592,7 +592,7 @@ describe("A delivery", () => {
             items: Array.fromInitializer(
               ~length=5001,
               logIndex => {
-                MockSource.event: "Token.Transfer",
+                ScriptedSource.event: "Token.Transfer",
                 blockNumber: 5,
                 logIndex,
               },
@@ -631,7 +631,7 @@ describe("A delivery", () => {
             items: Array.fromInitializer(
               ~length=5001,
               logIndex => {
-                MockSource.event: "Token.Transfer",
+                ScriptedSource.event: "Token.Transfer",
                 blockNumber: 5,
                 logIndex,
               },
@@ -668,7 +668,7 @@ describe("A delivery", () => {
             items: Array.fromInitializer(
               ~length=5001,
               logIndex => {
-                MockSource.event: "Token.Transfer",
+                ScriptedSource.event: "Token.Transfer",
                 blockNumber: 5,
                 logIndex,
               },
@@ -701,7 +701,7 @@ describe("A delivery", () => {
             items: Array.fromInitializer(
               ~length=5001,
               logIndex => {
-                MockSource.event: "Token.Transfer",
+                ScriptedSource.event: "Token.Transfer",
                 blockNumber: 5,
                 logIndex,
               },

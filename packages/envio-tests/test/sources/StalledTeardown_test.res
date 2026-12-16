@@ -25,7 +25,7 @@ type Counter {
 `,
 )
 
-let gate = MockSource.Gate.make()
+let gate = ScriptedSource.Gate.make()
 
 // A body that fails while it holds a write stalled never gets to release it.
 // Teardown has to report that failure rather than wait on the write forever and

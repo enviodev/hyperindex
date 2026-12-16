@@ -53,7 +53,7 @@ type Seen {
   id: ID!
 }
 `,
-    // Gravatar's events come from the mock source's own registration.
+    // Gravatar's events come from the scripted source's own registration.
     ~handlers=`
 import { indexer } from "envio";
 
@@ -77,7 +77,7 @@ type registerContext = {
   chain: {"Gravatar": registerOps, "NftFactory": registerOps, "SimpleNft": registerOps},
 }
 
-let register = (~contract="Gravatar", addresses): MockSource.mockSourceContractRegister =>
+let register = (~contract="Gravatar", addresses): ScriptedSource.scriptedContractRegister =>
   async args => {
     let chain = (
       args.context->(Utils.magic: Internal.contractRegisterContext => registerContext)
@@ -90,26 +90,26 @@ let register = (~contract="Gravatar", addresses): MockSource.mockSourceContractR
     addresses->Array.forEach(address => ops.add(address))
   }
 
-let registerAt = (~contract=?, blockNumber, addresses): MockSource.itemMock => {
+let registerAt = (~contract=?, blockNumber, addresses): ScriptedSource.itemMock => {
   blockNumber,
   logIndex: 0,
   contractRegister: register(~contract?, addresses),
 }
 
-let eventAt = (handled, blockNumber): MockSource.itemMock => {
+let eventAt = (handled, blockNumber): ScriptedSource.itemMock => {
   blockNumber,
   logIndex: 1,
   handler: async _ => handled->Array.push(blockNumber)->ignore,
 }
 
-let upTo = (~items=[], block) => MockSource.Respond({items, latestFetchedBlockNumber: block})
+let upTo = (~items=[], block) => ScriptedSource.Respond({items, latestFetchedBlockNumber: block})
 
 // Partition 0 registers two dynamic Gravatar addresses at block 3, so with a
 // threshold of 1 Gravatar's three addresses switch it to client-side
 // filtering: partition 2 fetches it address-free from the registration block,
 // 3. Partition 0 had covered blocks 1 to 5 already, and its query from block 6,
 // out before the registration, still carries Gravatar's config address.
-let collapseGravatar = async (sourceMock: MockSource.t) => {
+let collapseGravatar = async (sourceMock: ScriptedSource.t) => {
   sourceMock.resolveGetHeightOrThrow(1000)
   await sourceMock.expectItemsQueries([
     {
@@ -216,14 +216,12 @@ describe("FetchState client-side address filtering", () => {
       t.expect(
         sourceMock.pendingItemsQueries->Array.map(
           query => {
-            let selection = query->MockSource.selection
+            let selection = query->ScriptedSource.selection
             (
               query.partitionId,
               query.fromBlock,
-              selection.onBlockRegistrations->Array.map(registration => registration.name),
-              selection.onEventRegistrations->Array.map(
-                registration => registration.eventConfig.contractName,
-              ),
+              selection.blockHandlers,
+              selection.events->Array.map(registration => registration.contractName),
               selection.clientFilteredContracts,
             )
           },
@@ -288,11 +286,11 @@ describe("FetchState client-side address filtering", () => {
         sourceMock.pendingItemsQueries->Array.map(
           query => (
             query.partitionId,
-            query->MockSource.addresses->Array.map(Address.toString),
-            (query->MockSource.selection).onEventRegistrations->Array.map(
-              registration => registration.eventConfig.contractName,
+            query->ScriptedSource.addresses->Array.map(Address.toString),
+            (query->ScriptedSource.selection).events->Array.map(
+              registration => registration.contractName,
             ),
-            (query->MockSource.selection).clientFilteredContracts,
+            (query->ScriptedSource.selection).clientFilteredContracts,
           ),
         ),
         ~message="Gravatar's addresses leave the shared partition, and the address-free one fetches Gravatar",
@@ -443,7 +441,7 @@ describe("FetchState client-side address filtering", () => {
       let dense = from =>
         Array.fromInitializer(
           ~length=10,
-          (i): MockSource.itemMock => {blockNumber: from + i, logIndex: 0},
+          (i): ScriptedSource.itemMock => {blockNumber: from + i, logIndex: 0},
         )
       await sourceMock.expectItemsQueries([
         {partitionId: "2", fromBlock: 3, reply: upTo(~items=dense(10), 50)},

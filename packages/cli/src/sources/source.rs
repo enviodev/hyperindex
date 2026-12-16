@@ -106,8 +106,8 @@ enum HeightSubscriptionTarget {
     },
 }
 
-#[napi(object)]
-pub struct ItemsQuery {
+/// What the fetch loop asks a source for.
+pub(crate) struct ItemsQuery {
     pub from_block: u32,
     /// Inclusive. Absent asks for everything the backend has from
     /// `from_block` on.
@@ -766,6 +766,7 @@ mod tests {
                 transaction_masks: vec![],
                 event_block_masks: vec![],
                 transaction_registrations: vec![],
+                dispatch: Default::default(),
             },
             &crate::address_store::test_support::evm_store(&[]),
         )

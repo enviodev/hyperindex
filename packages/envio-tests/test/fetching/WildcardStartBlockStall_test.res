@@ -61,7 +61,7 @@ describe("Wildcard contract with a far-ahead start block", () => {
       let processed = []
       let record = id =>
         (async _ => processed->Array.push(id)->ignore)->(
-          Utils.magic: (Internal.handlerArgs => promise<unit>) => MockSource.mockSourceHandler
+          Utils.magic: (Internal.handlerArgs => promise<unit>) => ScriptedSource.scriptedHandler
         )
 
       await Scenario.resolveInitialHeight(~source=sourceMock, ~head=100_000)

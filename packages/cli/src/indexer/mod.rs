@@ -33,9 +33,10 @@ use crate::address_store::shown_address_string;
 use crate::clock::ClockHandle;
 use crate::config_parsing::indexer_env::IndexerEnv;
 use crate::fetching::fetch_state::SeedRows;
-use crate::fetching::source_manager_js::{ChainSource, SourceTiming, sources_by_chain, timing};
+use crate::fetching::source_manager_js::{SourceTiming, timing};
 use crate::logger::{BoundLogger, Level, Logger};
 use crate::processing::indexer::Indexer as Running;
+use crate::sources::testing::scripted_source::{ScriptedSource, scripted_sources_by_chain};
 use crate::storage::effect_cache::CacheEvent;
 use crate::storage::types::{
     Addresses, Frontier, ReorgCheckpoint, ResumedChain, ResumedEffects, Sequence,
@@ -351,9 +352,8 @@ impl Indexer {
     /// The indexer of the chains `config` declares, kept in the stores
     /// `storage` names: connects them, makes them fit the config, and resumes
     /// where each chain starts. What reads the head of a chain whose
-    /// `start_block` is `latest`: the sources config.yaml names, or for a
-    /// chain `hostSourcedChainIds` names, the sources JavaScript made, with
-    /// `latestStartBlockSourceChainIds` naming each one's chain. Logs through
+    /// `start_block` is `latest`: the sources config.yaml names, or a test's
+    /// `scriptedSources` for it, in their place. Logs through
     /// `logger`, with `boundFieldsJson` as the JavaScript logger binds them.
     #[napi(ts_return_type = "Promise<Indexer>")]
     pub fn make<'env>(
@@ -361,9 +361,7 @@ impl Indexer {
         storage: StorageOptions,
         config: &config::ProjectConfig,
         options: MakeOptions,
-        host_sourced_chain_ids: Vec<i64>,
-        latest_start_block_sources: Vec<&ChainSource>,
-        latest_start_block_source_chain_ids: Vec<i64>,
+        scripted_sources: Vec<&ScriptedSource>,
         logger: &Logger,
         bound_fields_json: Vec<String>,
         clock: &ClockHandle,
@@ -419,21 +417,24 @@ impl Indexer {
             }
             None => (None, 0.),
         };
-        let host_sources_by_chain = sources_by_chain(
-            &latest_start_block_sources,
-            latest_start_block_source_chain_ids,
-        );
+        let scripted_sources_by_chain = scripted_sources_by_chain(&scripted_sources);
         let startup = &config.startup;
         let heads = latest_start_block::SourceHeads {
             // Only the height is read, never an address-filtered range.
             sources_configs_by_chain: startup
                 .chains
                 .iter()
-                .filter(|chain| !host_sourced_chain_ids.contains(&chain.id))
+                .filter(|chain| !scripted_sources_by_chain.contains_key(&chain.id))
                 .filter_map(|chain| config.chain_sources(chain.id, 1))
                 .map(|sources| (sources.chain_id, sources))
                 .collect(),
-            host_sources_by_chain,
+            scripted_sources_by_chain: scripted_sources_by_chain
+                .into_iter()
+                .map(|(chain_id, sources)| {
+                    let sources = sources.iter().map(ScriptedSource::data_source).collect();
+                    (chain_id, sources)
+                })
+                .collect(),
             ecosystem: startup.ecosystem,
             should_checksum: !startup.lowercase_addresses,
             retry: options.head_retry.unwrap_or(match purpose {

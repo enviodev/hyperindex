@@ -44,14 +44,14 @@ indexer.onBlock({ name: "everyBlock" }, async () => {});
 
 let methods = [#getHeightOrThrow, #getItemsOrThrow, #getBlockHashes]
 
-let upTo = (~knownHeight=?, toBlock) => MockSource.Respond({
+let upTo = (~knownHeight=?, toBlock) => ScriptedSource.Respond({
   items: [],
   latestFetchedBlockNumber: toBlock,
   ?knownHeight,
 })
 
 // Leaves the chain fetched to 300, the head it knows.
-let fetchToHead = async (~indexer: IndexerRunner.t, ~source: MockSource.t, ~knownHeight=?) => {
+let fetchToHead = async (~indexer: IndexerRunner.t, ~source: ScriptedSource.t, ~knownHeight=?) => {
   await Scenario.enterReorgThreshold(~indexer, ~source)
   source.resolveGetHeightOrThrow(300)
   await source.expectItemsQueries([{fromBlock: 101, reply: upTo(300, ~knownHeight?)}])

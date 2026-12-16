@@ -1,25 +1,7 @@
 open Vitest
 
-// Items built in JS, as a mock source makes them, enter the buffer as plain
-// data and reach their handler as built.
-
-let chainId = 1->ChainId.fromInt
-
-let registration = {
-  "index": 0,
-  "fieldSelection": {"transactionMask": 0., "blockMask": 0.},
-}->(Utils.magic: {..} => Internal.onEventRegistration)
-
-let eventWithPayload = (payload: dict<unknown>): Internal.item => Internal.Event({
-  chainId,
-  blockNumber: 1,
-  logIndex: 0,
-  transactionIndex: 0,
-  onEventRegistration: registration,
-  payload: payload->(Utils.magic: dict<unknown> => Internal.eventPayload),
-})
-
-let pageOf = items => BufferPage.fromItems(items, ~blocks=[], ~ecosystem=Evm)
+// Items a scripted source replies with enter the buffer as plain data and
+// reach their handler as built.
 
 let scenario = Scenario.make(
   ~configYaml=`
@@ -53,9 +35,9 @@ type received = {
 // Runs `items` through the indexer, giving back each event its handler
 // received.
 let handle = async (
-  items: array<MockSource.itemMock>,
+  items: array<ScriptedSource.itemMock>,
   ~indexer: IndexerRunner.t,
-  ~source: MockSource.t,
+  ~source: ScriptedSource.t,
 ) => {
   let events = []
   source.resolveGetHeightOrThrow(300)
@@ -100,7 +82,7 @@ describe("A mocked item", () => {
           "text": "0xabc"->(Utils.magic: string => unknown),
         }
       let events = await [
-        {MockSource.blockNumber: 5, logIndex: 0, params: params()},
+        {ScriptedSource.blockNumber: 5, logIndex: 0, params: params()},
         {blockNumber: 5, logIndex: 1},
       ]->handle(~indexer, ~source=source(1))
 
@@ -133,7 +115,7 @@ describe("A mocked item", () => {
     async (~t, ~indexer, ~source) => {
       let events = await [
         {
-          MockSource.blockNumber: 5,
+          ScriptedSource.blockNumber: 5,
           logIndex: 0,
           transactionFields: dict{"hash": "0xtxhash"->(Utils.magic: string => unknown)},
         },
@@ -150,26 +132,64 @@ describe("A mocked item", () => {
   )
 })
 
-describe("BufferPage.fromItems", () => {
-  it("refuses an object that isn't plain data instead of storing its keys alone", t => {
-    let withDate = dict{"at": Date.fromTime(0.)->(Utils.magic: Date.t => unknown)}
+describe("A scripted item's payload", () => {
+  scenario->Scenario.it(
+    "refuses an object that isn't plain data instead of storing its keys alone",
+    ~sources=[{chain: 1}],
+    async (~t, ~indexer as _, ~source) => {
+      let source = source(1)
+      source.resolveGetHeightOrThrow(300)
+      let reply = ScriptedSource.Respond({
+        items: [
+          {
+            blockNumber: 5,
+            logIndex: 0,
+            params: dict{"at": Date.fromTime(0.)->(Utils.magic: Date.t => unknown)},
+          },
+        ],
+        latestFetchedBlockNumber: 100,
+      })
+      let message = try {
+        await source.expectItemsQueries([{fromBlock: 1, reply}])
+        "the reply to be refused, but it was answered"
+      } catch {
+      | JsExn(e) => e->JsExn.message->Option.getOr("an error with a message")
+      }
+      t.expect(message).toBe(
+        "a class instance (an object whose prototype isn't Object.prototype, such as a Date or Map) can't be stored as a JS value tape on ScriptedItem.payload on ScriptedItemsReply.items",
+      )
+    },
+  )
 
-    t->toThrowErrorEqual(
-      () => pageOf([eventWithPayload(withDate)]),
-      "a class instance (an object whose prototype isn't Object.prototype, such as a Date or Map) can't be stored as a JS value tape on DecodedEventInput.item",
-    )
-  })
-
-  it("refuses a bigint wider than 256 bits instead of storing it truncated", t => {
-    let tooWide = dict{
-      "value": 115792089237316195423570985008687907853269984665640564039457584007913129639936n->(
-        Utils.magic: bigint => unknown
-      ),
-    }
-
-    t->toThrowErrorEqual(
-      () => pageOf([eventWithPayload(tooWide)]),
-      "a bigint wider than 256 bits can't be stored as a JS value tape on DecodedEventInput.item",
-    )
-  })
+  scenario->Scenario.it(
+    "refuses a bigint wider than 256 bits instead of storing it truncated",
+    ~sources=[{chain: 1}],
+    async (~t, ~indexer as _, ~source) => {
+      let source = source(1)
+      source.resolveGetHeightOrThrow(300)
+      let reply = ScriptedSource.Respond({
+        items: [
+          {
+            blockNumber: 5,
+            logIndex: 0,
+            params: dict{
+              "value": 115792089237316195423570985008687907853269984665640564039457584007913129639936n->(
+                Utils.magic: bigint => unknown
+              ),
+            },
+          },
+        ],
+        latestFetchedBlockNumber: 100,
+      })
+      let message = try {
+        await source.expectItemsQueries([{fromBlock: 1, reply}])
+        "the reply to be refused, but it was answered"
+      } catch {
+      | JsExn(e) => e->JsExn.message->Option.getOr("an error with a message")
+      }
+      t.expect(message).toBe(
+        "a bigint wider than 256 bits can't be stored as a JS value tape on ScriptedItem.payload on ScriptedItemsReply.items",
+      )
+    },
+  )
 })
