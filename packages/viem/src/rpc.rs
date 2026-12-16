@@ -257,7 +257,13 @@ impl Shared {
                 let tsfn = shared.tsfn.lock().expect("unpoisoned");
                 // Finalized: the environment is gone, with no one to deliver to.
                 if *tsfn != 0 {
-                    unsafe { napi_call_threadsafe_function(*tsfn as napi_threadsafe_function, ptr::null_mut(), 0) };
+                    unsafe {
+                        napi_call_threadsafe_function(
+                            *tsfn as napi_threadsafe_function,
+                            ptr::null_mut(),
+                            0,
+                        )
+                    };
                 }
             });
         }
