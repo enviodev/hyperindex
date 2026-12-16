@@ -354,7 +354,8 @@ test("getLogs and getContractEvents return what viem returns", async () => {
     expect(await outcome(() => custom(envio).getContractEvents({ abi: events, strict }))).toEqual(await outcome(() => custom(viem).getContractEvents({ abi: events, strict })));
 });
 
-test.each([mainnet, base])("getBlock, getTransaction, getTransactionReceipt and getLogs on $name build what viem's formatters build, for any reply", async (chain) => {
+test.each([mainnet, base, viemChains.celo])("getBlock, getTransaction, getTransactionReceipt and getLogs on $name build what viem's formatters build, for any reply", async (chain) => {
+  const chainName = chain === base ? "base" : chain === mainnet ? "mainnet" : "celo";
   // xorshift: the same replies on every run.
   let seed = 0x9e3779b9;
   const random = () => {
@@ -385,7 +386,7 @@ test.each([mainnet, base])("getBlock, getTransaction, getTransactionReceipt and 
       from: () => hex(20), gas: quantity, gasPrice: quantity, maxFeePerGas: quantity, maxPriorityFeePerGas: quantity,
       maxFeePerBlobGas: () => (random() < 0.6 ? absent : quantity()), hash: () => hex(32), input: () => field(() => hex(Math.floor(random() * 40))),
       nonce: quantity, to: () => field(() => hex(20)), transactionIndex: quantity, value: quantity,
-      type: () => (random() < 0.85 ? pick(["0x0", "0x1", "0x2", "0x3", "0x4", "0x7d", "0x7e", "0x64"]) : pick([...odd, "constructor"])),
+      type: () => (random() < 0.85 ? pick(["0x0", "0x1", "0x2", "0x3", "0x4", "0x7b", "0x7c", "0x7d", "0x7e", "0x64"]) : pick([...odd, "constructor"])),
       accessList: () => field(() => [{ address: hex(20), storageKeys: [hex(32)] }]), chainId: quantity, v: quantity, r: () => hex(32), s: () => hex(32),
       yParity: () => field(() => pick(["0x0", "0x1"])),
       authorizationList: () => (random() < 0.7 ? absent : field(() => [{ address: hex(20), chainId: "0x1", nonce: "0x5", r: hex(32), s: hex(32), yParity: "0x1" }])),
@@ -394,6 +395,10 @@ test.each([mainnet, base])("getBlock, getTransaction, getTransactionReceipt and 
       // OP Stack deposits.
       mint: () => (random() < 0.7 ? absent : quantity()),
       isSystemTx: () => (random() < 0.7 ? absent : field(() => pick([true, false]))),
+      // Celo.
+      feeCurrency: () => (random() < 0.6 ? absent : field(() => hex(20))),
+      gatewayFee: () => (random() < 0.6 ? absent : quantity()),
+      gatewayFeeRecipient: () => (random() < 0.6 ? absent : field(() => hex(20))),
     });
   const log = () =>
     object({
@@ -444,7 +449,7 @@ test.each([mainnet, base])("getBlock, getTransaction, getTransactionReceipt and 
       reply = make();
       // Each library with its own chain object, as its users import it.
       const make_ = (lib: any) =>
-        lib.createPublicClient({ chain: lib === envio ? envioChains[chain === base ? "base" : "mainnet"] : chain, transport: lib.http(url, { retryCount: 0 }) });
+        lib.createPublicClient({ chain: lib === envio ? envioChains[chainName] : chain, transport: lib.http(url, { retryCount: 0 }) });
       const expected = exactly(await outcome(() => run(make_(viem))));
       const actual = exactly(await outcome(() => run(make_(envio))));
       if (actual !== expected) mismatches.push({ name, reply, expected, actual });
@@ -453,7 +458,7 @@ test.each([mainnet, base])("getBlock, getTransaction, getTransactionReceipt and 
   expect(mismatches.slice(0, 2)).toEqual([]);
 });
 
-test("getBlock, getTransaction and getTransactionReceipt on an OP Stack chain build their result without JSON.parse, as on Ethereum", async () => {
+test("getBlock, getTransaction and getTransactionReceipt on OP Stack chains and Celo build their result without JSON.parse, as on Ethereum", async () => {
   const hash: envio.Hex = `0x${"22".repeat(32)}`;
   const replies: Record<string, unknown> = {
     eth_getBlockByNumber: { hash, number: "0x5", timestamp: "0x6", transactions: [hash], baseFeePerGas: "0x1", stateRoot: hash },
@@ -477,6 +482,10 @@ test("getBlock, getTransaction and getTransactionReceipt on an OP Stack chain bu
     }
     return counts;
   };
-  expect({ [mainnet.name]: await parsesPerAction(envioChains.mainnet), [base.name]: await parsesPerAction(envioChains.base) }).toEqual({ [mainnet.name]: [0, 0, 0], [base.name]: [0, 0, 0] });
+  expect({
+    [mainnet.name]: await parsesPerAction(envioChains.mainnet),
+    [base.name]: await parsesPerAction(envioChains.base),
+    [envioChains.celo.name]: await parsesPerAction(envioChains.celo),
+  }).toEqual({ [mainnet.name]: [0, 0, 0], [base.name]: [0, 0, 0], [envioChains.celo.name]: [0, 0, 0] });
   seen.length = 0;
 });

@@ -40,7 +40,7 @@ type Sources = {
 
 /**
  * viem sources an override ports beyond its own function's imports, relative
- * to viem's root: format.js builds what OP Stack chains' formatters build,
+ * to viem's root: format.js builds what OP Stack's and Celo's formatters build,
  * and readContract relies on Celo's and ZKsync's request formatters adding
  * nothing to a plain call.
  */

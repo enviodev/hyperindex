@@ -15,8 +15,8 @@
 
 import * as viem from "./vendor/js/index.js";
 // viem's OP Stack formatters (op-stack/formatters.ts), which 62 of viem's
-// chains share.
-import { opStack } from "./vendor/js/internal/chain-formatters.js";
+// chains share, and Celo's (celo/formatters.ts).
+import { celo, opStack } from "./vendor/js/internal/chain-formatters.js";
 
 // viem's tables (utils/formatters/transaction.ts, transactionReceipt.ts).
 const transactionType = { "0x0": "legacy", "0x1": "eip2930", "0x2": "eip1559", "0x3": "eip4844", "0x4": "eip7702" };
@@ -51,19 +51,46 @@ export const viemFormat = {
   // are this formatter's, in the same order.
   opTransaction: (raw) => opStack.transaction.format(raw, "getTransaction"),
   opReceipt: (raw) => opStack.transactionReceipt.format(raw, "getTransactionReceipt"),
+  celoBlock: (raw) => celo.block.format(raw, "getBlock"),
+  celoTransaction: (raw) => celo.transaction.format(raw, "getTransaction"),
+  // Celo's block formatter changes each transaction its own way.
+  celoBlockTransaction: (raw) => {
+    const transaction = viem.formatTransaction(raw);
+    if (raw.type === "0x7e")
+      return {
+        ...transaction,
+        isSystemTx: raw.isSystemTx,
+        mint: raw.mint ? viem.hexToBigInt(raw.mint) : undefined,
+        sourceHash: raw.sourceHash,
+        type: "deposit",
+      };
+    return {
+      ...transaction,
+      ...(raw.type === "0x7b" ? { type: "cip64" } : {}),
+      ...(raw.type === "0x7c" ? { type: "cip42" } : {}),
+      ...(raw.gatewayFee ? { gatewayFee: viem.hexToBigInt(raw.gatewayFee), gatewayFeeRecipient: raw.gatewayFeeRecipient } : {}),
+      feeCurrency: raw.feeCurrency,
+    };
+  },
 };
 
 // The formatter contexts of a chain's `formatters`: viem's own where it has
-// none, OP Stack's where it has those; `undefined` for one this module does
-// not mirror.
+// none, OP Stack's or Celo's where it has those; `undefined` for one this
+// module does not mirror.
 export const formatContextsOf = (formatters) => {
   if (formatters === undefined) return { block: "block", transaction: "transaction", receipt: "receipt" };
-  const contextOf = (formatter, plain, opContext) =>
-    !formatter ? plain : formatter === opStack[plain === "receipt" ? "transactionReceipt" : plain] ? opContext : undefined;
+  const contextOf = (formatter, plain, name) =>
+    !formatter
+      ? plain
+      : formatter === opStack[name]
+        ? `op${plain[0].toUpperCase()}${plain.slice(1)}`
+        : formatter === celo[name]
+          ? `celo${plain[0].toUpperCase()}${plain.slice(1)}`
+          : undefined;
   return {
-    block: contextOf(formatters.block, "block", "opBlock"),
-    transaction: contextOf(formatters.transaction, "transaction", "opTransaction"),
-    receipt: contextOf(formatters.transactionReceipt, "receipt", "opReceipt"),
+    block: contextOf(formatters.block, "block", "block"),
+    transaction: contextOf(formatters.transaction, "transaction", "transaction"),
+    receipt: contextOf(formatters.transactionReceipt, "receipt", "transactionReceipt"),
   };
 };
 
@@ -94,7 +121,7 @@ export const shapes = [];
 
 // Builders by context, then by shape number: one generated function per
 // shape seen.
-const builders = { block: [], transaction: [], receipt: [], log: [], opBlock: [], opTransaction: [], opReceipt: [] };
+const builders = Object.fromEntries(Object.keys(viemFormat).map((context) => [context, []]));
 
 const builderOf = (context, shapeId) =>
   builders[context][shapeId] ?? (builders[context][shapeId] = generate(context, shapes[shapeId]));
@@ -305,6 +332,22 @@ const transactionLiteral = (fields) => {
   return out;
 };
 
+// The reply's `type` as sent, where it is one transactionLiteral read.
+const rawType = (fields) => {
+  const type = fields.get("type");
+  return type?.kind === "s" ? type.value : undefined;
+};
+
+// An OP Stack deposit's fields, as OP Stack's and Celo's formatters set them.
+const deposit = (out, fields) => {
+  const valueOr = (key, otherwise) => (fields.has(key) ? valueOf(fields.get(key)) : otherwise);
+  return out
+    .set("isSystemTx", valueOr("isSystemTx", "undefined"))
+    .set("mint", truthy(fields, "mint") ? `viem.hexToBigInt(${valueOf(fields.get("mint"))})` : "undefined")
+    .set("sourceHash", valueOr("sourceHash", "undefined"))
+    .set("type", `"deposit"`);
+};
+
 // formatTransactionReceipt's object (utils/formatters/transactionReceipt.ts).
 const receiptLiteral = (fields) => {
   const value = (key) => valueOf(fields.get(key));
@@ -350,23 +393,58 @@ const mirror = {
     return out.set("stateRoot", fields.has("stateRoot") ? valueOf(fields.get("stateRoot")) : "undefined");
   },
 
+  // celo/formatters.ts: formatBlock's, but for each transaction Celo's own
+  // and none when the reply has no list.
+  celoBlock: (fields) => {
+    const transactions = fields.get("transactions");
+    const out = blockLiteral(fields, "celoBlockTransaction");
+    if (transactions === undefined || transactions.kind === "n") out.set("transactions", "undefined");
+    else if (transactions.kind === "j")
+      out.set(
+        "transactions",
+        `((t) => Array.isArray(t) ? t.map((t) => typeof t === "string" ? t : viemFormat.celoBlockTransaction(t)) : undefined)(${valueOf(transactions)})`,
+      );
+    return out;
+  },
+
   // utils/formatters/transaction.ts
   transaction: (fields) => transactionLiteral(fields),
 
   // op-stack/formatters.ts: deposits and post-exec transactions.
   opTransaction: (fields) => {
     const out = transactionLiteral(fields);
-    const type = fields.get("type");
-    const raw = type?.kind === "s" ? type.value : undefined;
-    const valueOr = (key, otherwise) => (fields.has(key) ? valueOf(fields.get(key)) : otherwise);
-    if (raw === "0x7e")
-      out
-        .set("isSystemTx", valueOr("isSystemTx", "undefined"))
-        .set("mint", truthy(fields, "mint") ? `viem.hexToBigInt(${valueOf(fields.get("mint"))})` : "undefined")
-        .set("sourceHash", valueOr("sourceHash", "undefined"))
-        .set("type", `"deposit"`);
-    else if (raw === "0x7d") out.set("type", `"postExec"`);
+    const raw = rawType(fields);
+    if (raw === "0x7e") return deposit(out, fields);
+    if (raw === "0x7d") out.set("type", `"postExec"`);
     return out;
+  },
+
+  // celo/formatters.ts: the transaction formatter's.
+  celoTransaction: (fields) => {
+    const out = transactionLiteral(fields);
+    const raw = rawType(fields);
+    const valueOr = (key, otherwise) => (fields.has(key) ? valueOf(fields.get(key)) : otherwise);
+    if (raw === "0x7e") return deposit(out, fields);
+    out.set("feeCurrency", valueOr("feeCurrency", "undefined"));
+    if (raw === "0x7b") return out.set("type", `"cip64"`);
+    if (raw === "0x7c") out.set("type", `"cip42"`);
+    return out
+      .set("gatewayFee", truthy(fields, "gatewayFee") ? `viem.hexToBigInt(${valueOf(fields.get("gatewayFee"))})` : "null")
+      .set("gatewayFeeRecipient", valueOr("gatewayFeeRecipient", "undefined"));
+  },
+
+  // celo/formatters.ts: the block formatter's, for each of its transactions.
+  celoBlockTransaction: (fields) => {
+    const out = transactionLiteral(fields);
+    const raw = rawType(fields);
+    if (raw === "0x7e") return deposit(out, fields);
+    if (raw === "0x7b") out.set("type", `"cip64"`);
+    if (raw === "0x7c") out.set("type", `"cip42"`);
+    if (truthy(fields, "gatewayFee"))
+      out
+        .set("gatewayFee", `viem.hexToBigInt(${valueOf(fields.get("gatewayFee"))})`)
+        .set("gatewayFeeRecipient", fields.has("gatewayFeeRecipient") ? valueOf(fields.get("gatewayFeeRecipient")) : "undefined");
+    return out.set("feeCurrency", fields.has("feeCurrency") ? valueOf(fields.get("feeCurrency")) : "undefined");
   },
 
   // utils/formatters/transactionReceipt.ts

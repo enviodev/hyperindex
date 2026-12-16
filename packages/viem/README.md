@@ -117,13 +117,13 @@ current-thread tokio runtime, on a thread of its own.
   copying them, with one generated function per shape
   (`../envio/viem/format.js`). Each mirrors viem's `formatBlock`,
   `formatTransaction`, `formatTransactionReceipt` or `formatLog`, or the OP
-  Stack formatters that 62 of viem's chains (Base, OP Mainnet...) share:
-  the same keys in the same order, each value from the same expression. A
-  shape it doesn't mirror is built by viem's formatter; a chain with other
-  formatters for the type (Celo, ZKsync, Tempo) uses viem's action. The OP
-  Stack formatters are recognized by identity, so the chain must come from
-  `envio/viem/chains` (or `envio/viem/op-stack`), not from an installed
-  `viem/chains`.
+  Stack formatters that 62 of viem's chains (Base, OP Mainnet...) share, or
+  Celo's: the same keys in the same order, each value from the same
+  expression. A shape it doesn't mirror is built by viem's formatter; a
+  chain with other formatters for the type (ZKsync, Tempo) uses viem's
+  action. Chain formatters are recognized by identity, so the chain must
+  come from `envio/viem/chains` (or `envio/viem/op-stack`...), not from an
+  installed `viem/chains`.
 - **`getLogs` and `getContractEvents`** decode through envio/viem's
   `parseEventLogs`, on any transport.
 - **Delivery.** Finished requests wait in a queue; the first one spawns a
