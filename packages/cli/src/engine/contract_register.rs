@@ -6,10 +6,12 @@ use std::sync::Arc;
 use anyhow::Result;
 use serde_json::json;
 
-use super::chain::{Chain, log_notice};
+use super::chain::log_notice;
 use super::host::{HostAnswer, HostRequest};
+use super::state::ChainState;
 use super::{Engine, Step};
 use crate::address_store::AddressRegistration;
+use crate::fetching::chain::Chain;
 use crate::js_number::u64_to_js;
 use crate::logger::Level;
 
@@ -21,34 +23,35 @@ impl Engine {
     /// At most one run in flight per chain; a run drains the backlog and
     /// kicks fetching and processing after each pass.
     pub(super) fn schedule_contract_register(self: &Arc<Self>, chain_id: u64) {
-        let indexer = self.clone();
-        self.launch(async move { indexer.drain_contract_register(chain_id).await });
+        let engine = self.clone();
+        self.launch(async move { engine.drain_contract_register(chain_id).await });
     }
 
-    pub(super) async fn drain_contract_register(self: Arc<Self>, chain_id: u64) {
-        let Some(chain) = self.chain(chain_id) else {
+    async fn drain_contract_register(self: Arc<Self>, chain_id: u64) {
+        let Some(chain_index) = self.chain_index(chain_id) else {
             return;
         };
         loop {
-            let epoch = self.run().epoch;
-            let has_backlog = !chain
+            let reorg_epoch = {
+                let state = self.state();
+                let fetch_state = &state.chains[chain_index].fetch;
+                if state.stopped
+                    || state.reorg.is_resolving()
+                    || fetch_state.contract_register_backlog.is_empty()
+                    || fetch_state.is_registering_contracts()
+                {
+                    return;
+                }
+                state.reorg_epoch
+            };
+            let ran = self.run_contract_register(chain_index, reorg_epoch).await;
+            self.state().chains[chain_index]
                 .fetch
-                .fetch_state()
-                .contract_register_backlog
-                .is_empty();
-            if self.fetcher.is_stopped()
-                || self.fetcher.is_resolving_reorg()
-                || !has_backlog
-                || chain.fetch.is_registering_contracts()
-            {
-                return;
-            }
-            let ran = self.run_contract_register(chain, epoch).await;
-            chain.fetch.end_contract_register_run();
+                .end_contract_register_run();
             match ran {
                 Ok(()) => {
                     self.stage_chain_meta();
-                    self.fetcher.schedule_fetch();
+                    self.schedule_fetch();
                     self.schedule_processing();
                 }
                 Err(error) => {
@@ -61,10 +64,12 @@ impl Engine {
 
     /// One run over the front of the chain's backlog. Its result is dropped
     /// when a rollback started meanwhile.
-    pub(super) async fn run_contract_register(&self, chain: &Chain, epoch: u64) -> Step {
-        let block_numbers = chain.fetch.begin_contract_register_run();
-        let built = chain
+    async fn run_contract_register(&self, chain_index: usize, reorg_epoch: u64) -> Step {
+        let chain = &self.chains[chain_index];
+        let block_numbers = self.state().chains[chain_index]
             .fetch
+            .begin_contract_register_run();
+        let built = chain
             .chain_buffer
             .build_contract_registers(&block_numbers, CONTRACT_REGISTER_TARGET_ITEMS)
             .await?;
@@ -74,15 +79,17 @@ impl Engine {
             .host
             .ask(|request| HostRequest::RunContractRegister {
                 request,
-                chain_id: u64_to_js(chain.id),
+                chain_id: u64_to_js(chain.config.chain_id),
                 items: built.hand_over(),
             })
             .await?
         else {
             return Err(anyhow::anyhow!("Expected the run's registrations").into());
         };
-        let stale = self.is_stale(epoch);
-        chain.logger().log(
+        let mut state = self.state();
+        let stale = state.is_reorg_stale(reorg_epoch);
+        let chain_state = &mut state.chains[chain_index];
+        chain.logger.log(
             Level::TRACE,
             "Finished contractRegister run",
             &json!({
@@ -91,7 +98,7 @@ impl Engine {
                 "items": items,
                 "registrations": registrations.len(),
                 "stale": stale,
-                "backlog": chain.fetch.fetch_state().contract_register_backlog.len(),
+                "backlog": chain_state.fetch.contract_register_backlog.len(),
             }),
         );
         if !stale {
@@ -102,7 +109,7 @@ impl Engine {
                     .collect(),
                 None => Vec::new(),
             };
-            register_contracts(chain, registrations, &built_block_numbers)?;
+            register_contracts(chain, chain_state, registrations, &built_block_numbers)?;
         }
         Ok(())
     }
@@ -113,49 +120,41 @@ impl Engine {
 /// covered out of the backlog.
 fn register_contracts(
     chain: &Chain,
+    chain_state: &mut ChainState,
     registrations: Vec<AddressRegistration>,
     built_block_numbers: &[i64],
 ) -> Result<()> {
     let count = registrations.len();
-    let covered = chain.fetch.covered_by_run(built_block_numbers);
+    let fetch_state = &mut chain_state.fetch;
+    let covered = fetch_state.covered_by_run(built_block_numbers);
     let mut notices = Vec::new();
-    {
-        let mut fetch_state = chain.fetch.fetch_state();
-        if !registrations.is_empty() {
-            // A run comes out of no response, so a query claims no further
-            // than the chain has fetched or knows of.
-            let claim_ceiling = fetch_state
-                .known_height
-                .max(fetch_state.highest_fetched_block());
-            fetch_state
-                .register_dynamic_contracts(
-                    &chain.fetch.address_store,
-                    &mut |notice| notices.push(notice),
-                    claim_ceiling,
-                    registrations,
-                )
-                .map_err(anyhow::Error::msg)?;
-        }
-        fetch_state.pop_contract_register_backlog(&covered);
+    if !registrations.is_empty() {
+        // A run comes out of no response, so a query claims no further than
+        // the chain has fetched or knows of.
+        let claim_ceiling = fetch_state
+            .known_height
+            .max(fetch_state.highest_fetched_block());
+        fetch_state
+            .register_dynamic_contracts(
+                &chain.address_store,
+                &mut |notice| notices.push(notice),
+                claim_ceiling,
+                registrations,
+            )
+            .map_err(anyhow::Error::msg)?;
     }
+    fetch_state.pop_contract_register_backlog(&covered);
     for notice in notices {
-        log_notice(chain.logger(), notice);
+        log_notice(&chain.logger, notice);
     }
-    let (partitions, backlog) = {
-        let fetch_state = chain.fetch.fetch_state();
-        (
-            fetch_state.partitions_count(),
-            fetch_state.contract_register_backlog.len(),
-        )
-    };
-    chain.logger().log(
+    chain.logger.log(
         Level::TRACE,
         "Registered contracts",
         &json!({
             "registrations": count,
-            "partitions": partitions,
-            "backlog": backlog,
-            "addresses": chain.fetch.address_store.size(),
+            "partitions": fetch_state.partitions_count(),
+            "backlog": fetch_state.contract_register_backlog.len(),
+            "addresses": chain.address_store.size(),
         }),
     );
     Ok(())

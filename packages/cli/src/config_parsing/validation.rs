@@ -174,7 +174,7 @@ pub(crate) fn validate_no_contract_start_block_with_latest<T>(
 }
 
 /// Refuses a configured block that storage's 32-bit block columns can't hold.
-/// Heights a source reports are checked at runtime, in `ChainFetch`.
+/// Heights a source reports are checked at runtime, in `fetching::chain::Chain::stored_height`.
 fn validate_blocks_fit_storage(
     chain: &str,
     blocks: [(&str, Option<u64>); 2],

@@ -18,8 +18,9 @@ use super::metrics::{
 use super::runtime::ChainProgress;
 use crate::clock::Clock;
 use crate::engine::Engine;
-use crate::engine::chain::Chain;
 use crate::engine::host::{HostAnswer, HostRequest};
+use crate::engine::state::{ChainState, IndexerState};
+use crate::fetching::chain::Chain;
 use crate::js_number::u64_to_js;
 
 /// Milliseconds since the epoch, as a scrape dates itself.
@@ -274,28 +275,30 @@ impl Indexing {
 
     fn snapshot(&self, host: HostCounters) -> Snapshot {
         let engine = &self.engine;
-        let (rollback_seconds, rollback_count, rollback_events_count) = engine.rollback_metrics();
+        let state = engine.state();
         Snapshot {
             start_time: self.start_time,
             metric_time: wall_clock_ms(),
             elapsed_seconds: (self.clock.now_ms() - self.start_clock_ms) / 1000.,
             target_buffer_size: self.target_buffer_size,
-            is_in_reorg_threshold: engine.is_in_reorg_threshold(),
-            has_arrived_at_head: engine.has_arrived_at_head(),
+            is_in_reorg_threshold: state.is_in_reorg_threshold(),
+            has_arrived_at_head: state.has_arrived_at_head(&engine.chains),
             rollback_enabled: self.rollback_enabled,
             max_batch_size: self.max_batch_size,
-            processing_stalled_on_fetch_seconds: engine.stalled_on_fetch_seconds(),
-            rollback_seconds,
-            rollback_count,
-            rollback_events_count,
-            chains: chain_metrics(engine),
+            processing_stalled_on_fetch_seconds: state
+                .counters
+                .stalled_on_fetch
+                .seconds(self.clock.now_ms()),
+            rollback_seconds: state.counters.rollback_seconds,
+            rollback_count: state.counters.rollback_count,
+            rollback_events_count: state.counters.rollback_events_count,
+            chains: chain_metrics_under(engine, &state),
             source_requests: engine
                 .chains
                 .iter()
                 .flat_map(|chain| {
-                    let chain_id = u64_to_js(chain.id);
+                    let chain_id = u64_to_js(chain.config.chain_id);
                     chain
-                        .fetch
                         .source_manager
                         .request_stat_samples()
                         .into_iter()
@@ -314,9 +317,8 @@ impl Indexing {
                 .chains
                 .iter()
                 .flat_map(|chain| {
-                    let chain_id = u64_to_js(chain.id);
+                    let chain_id = u64_to_js(chain.config.chain_id);
                     chain
-                        .fetch
                         .source_manager
                         .source_height_samples()
                         .into_iter()
@@ -331,9 +333,8 @@ impl Indexing {
                 .chains
                 .iter()
                 .flat_map(|chain| {
-                    let chain_id = u64_to_js(chain.id);
+                    let chain_id = u64_to_js(chain.config.chain_id);
                     chain
-                        .fetch
                         .source_manager
                         .height_stream_samples()
                         .into_iter()
@@ -406,64 +407,55 @@ impl Supervising {
 }
 
 fn chain_metrics(engine: &Engine) -> Vec<ChainMetrics> {
-    engine.chains.iter().map(chain_metrics_of).collect()
+    chain_metrics_under(engine, &engine.state())
 }
 
-fn chain_metrics_of(chain: &Chain) -> ChainMetrics {
-    let counters = chain.fetch.counters();
-    let (
-        first_event_block_number,
-        buffer_block_number,
-        start_block,
-        end_block,
-        source_block_number,
-        partitions_count,
-    ) = {
-        let fetch_state = chain.fetch.fetch_state();
-        (
-            fetch_state.first_event_block,
-            fetch_state.buffer_block_number(),
-            fetch_state.start_block,
-            fetch_state.end_block,
-            fetch_state.known_height,
-            u32::try_from(fetch_state.partitions_count()).unwrap_or(u32::MAX),
-        )
-    };
-    let source_manager = &chain.fetch.source_manager;
-    let address_store = &chain.fetch.address_store;
-    let chain_buffer = &chain.fetch.chain_buffer;
-    let state = chain.state();
+fn chain_metrics_under(engine: &Engine, state: &IndexerState) -> Vec<ChainMetrics> {
+    engine
+        .chains
+        .iter()
+        .zip(&state.chains)
+        .map(|(chain, chain_state)| chain_metrics_of(chain, chain_state))
+        .collect()
+}
+
+fn chain_metrics_of(chain: &Chain, state: &ChainState) -> ChainMetrics {
+    let counters = &state.counters;
+    let fetch_state = &state.fetch;
+    let source_manager = &chain.source_manager;
+    let address_store = &chain.address_store;
+    let chain_buffer = &chain.chain_buffer;
     ChainMetrics {
-        chain_id: u64_to_js(chain.id),
+        chain_id: u64_to_js(chain.config.chain_id),
         powered_by_hyper_sync: source_manager.active_source().powered_by_hyper_sync(),
-        first_event_block_number,
+        first_event_block_number: fetch_state.first_event_block,
         ready_at: state.ready_at,
         num_events_processed: state.num_events_processed,
-        start_block,
-        end_block,
-        source_block_number,
+        start_block: fetch_state.start_block,
+        end_block: fetch_state.end_block,
+        source_block_number: fetch_state.known_height,
         progress_block_number: state.committed_progress_block_number,
         progress_block_time: state.committed_progress_block_time,
-        progress_latency_ms: state.progress_latency_ms,
-        buffer_block_number,
+        progress_latency_ms: counters.progress_latency_ms,
+        buffer_block_number: fetch_state.buffer_block_number(),
         num_addresses: address_store.size(),
         addresses_by_contract: address_store.contract_counts(),
         concurrency: source_manager.in_flight_count(),
-        partitions_count,
+        partitions_count: u32::try_from(fetch_state.partitions_count()).unwrap_or(u32::MAX),
         buffer_size: chain_buffer.row_count(),
         buffer_bytes: chain_buffer.heap_bytes(),
         address_store_bytes: address_store.heap_bytes(),
         idle_seconds: source_manager.idle_seconds(),
         waiting_for_new_block_seconds: source_manager.waiting_for_new_block_seconds(),
         querying_seconds: source_manager.querying_seconds(),
-        block_range_fetch_seconds: counters.block_range_fetch_seconds,
-        parse_seconds: state.parse_seconds,
-        block_range_fetch_count: counters.block_range_fetch_count,
-        block_range_fetched_events: counters.block_range_fetched_events,
-        block_range_fetched_blocks: counters.block_range_fetched_blocks,
-        reorg_count: state.reorg_count,
-        reorg_detected_block: state.reorg_detected_block,
-        rollback_target_block: state.rollback_target_block,
+        block_range_fetch_seconds: counters.fetch.block_range_fetch_seconds,
+        parse_seconds: counters.parse_seconds,
+        block_range_fetch_count: counters.fetch.block_range_fetch_count,
+        block_range_fetched_events: counters.fetch.block_range_fetched_events,
+        block_range_fetched_blocks: counters.fetch.block_range_fetched_blocks,
+        reorg_count: counters.reorg_count,
+        reorg_detected_block: counters.reorg_detected_block,
+        rollback_target_block: counters.rollback_target_block,
         rate_limit_time_ms: source_manager.rate_limit_time_ms(),
         rate_limit_reset_in_ms: source_manager.rate_limit_reset_in_ms(),
     }
