@@ -110,13 +110,20 @@ export const formatContextsOf = (formatters) => {
   };
 };
 
-// The nodes of an indexed list, each built in `context`. Its builders share
-// `made`, the last string made for each field (`textAt`) and for each
-// topic (`strings`).
+// What a list's builders share: the last string made for each field
+// (`textAt`), the last `BigInt` (`bigAt`), and the last string made for
+// each topic (`strings`).
+const memo = () => {
+  const made = [];
+  made.bigs = [];
+  made.topics = [];
+  return made;
+};
+
+// The nodes of an indexed list, each built in `context`.
 const list = (bytes, index, numbers, context, count, positions) => {
   const out = new Array(count);
-  const made = [];
-  made.topics = [];
+  const made = memo();
   for (let i = 0; i < count; i++) {
     const node = index[positions + i];
     out[i] = builderOf(context, index[node])(bytes, index, node, numbers, made);
@@ -137,10 +144,16 @@ const textAt = (s, o, k, m, at) => {
 
 // The value of the string field whose pair starts at `k`, as `BigInt`,
 // `Number` and viem's `hexToNumber` give it: the addon's number when the
-// string is a short quantity (`NaN` is not equal to itself otherwise).
-const bigAt = (s, o, f, k) => {
+// string is a short quantity (`NaN` is not equal to itself otherwise). A
+// `BigInt` is the node before's, as `textAt`'s strings are.
+const bigAt = (s, o, f, k, m, at) => {
+  const start = o[k];
+  const bigs = m.bigs;
+  if (bigs[at] === start) return bigs[at + 1];
   const number = f[k >> 1];
-  return number === number ? BigInt(number) : BigInt(s.latin1Slice(o[k], o[k + 1]));
+  const value = number === number ? BigInt(number) : BigInt(s.latin1Slice(start, o[k + 1]));
+  bigs[at] = start;
+  return (bigs[at + 1] = value);
 };
 const numberAt = (s, o, f, k) => {
   const number = f[k >> 1];
@@ -153,7 +166,7 @@ const hexNumberAt = (s, o, f, k) => {
 
 // The expressions for `BigInt`, `Number` and viem's `hexToNumber` of
 // `field`, whose value is the expression `v`.
-const big = (v, field) => (field?.kind === "s" ? `bigAt(s, o, f, p + ${field.at})` : `BigInt(${v})`);
+const big = (v, field) => (field?.kind === "s" ? `bigAt(s, o, f, p + ${field.at}, m, ${field.at})` : `BigInt(${v})`);
 const number = (v, field) => (field?.kind === "s" ? `numberAt(s, o, f, p + ${field.at})` : `Number(${v})`);
 const hexNumber = (v, field) =>
   field?.kind === "s" ? `hexNumberAt(s, o, f, p + ${field.at})` : `viem.hexToNumber(${v})`;
@@ -192,7 +205,7 @@ const zkL2ToL1Logs = (logs) =>
     logIndex: viem.hexToBigInt(log.logIndex),
   }));
 
-const helpers = { list, strings, textAt, bigAt, numberAt, hexNumberAt, viem, viemFormat, zkL2ToL1Logs, transactionType, receiptStatuses, formatAuthorizationList, yParityOfV };
+const helpers = { list, memo, strings, textAt, bigAt, numberAt, hexNumberAt, viem, viemFormat, zkL2ToL1Logs, transactionType, receiptStatuses, formatAuthorizationList, yParityOfV };
 const helperNames = Object.keys(helpers);
 const helperValues = Object.values(helpers);
 
@@ -218,7 +231,7 @@ const generate = (context, shape) => {
     if (!(error instanceof NotMirrored)) throw error;
     return viemBuilder(context);
   }
-  return new Function(...helperNames, `return (s, o, p, f, m = []) => (${body});`)(...helperValues);
+  return new Function(...helperNames, `return (s, o, p, f, m = memo()) => (${body});`)(...helperValues);
 };
 
 const viemBuilder = (context) => {

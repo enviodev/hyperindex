@@ -4,51 +4,51 @@ Node v22.23.5, Intel(R) Xeon(R) Processor @ 2.30GHz. Median ns per call over 5 s
 
 | case | viem (ns) | envio/viem (ns) | speedup |
 | --- | ---: | ---: | ---: |
-| keccak256 32-byte hex | 10501 | 374 | 28.1x |
-| keccak256 32-byte hex to bytes | 10159 | 383 | 26.6x |
-| keccak256 Uint8Array | 10577 | 347 | 30.5x |
-| sha256 32-byte hex | 2972 | 145 | 20.5x |
-| ripemd160 32-byte hex | 3037 | 321 | 9.5x |
-| getAddress lowercase | 14580 | 353 | 41.3x |
-| getAddress lowercase (hot 1024) | 485 | 345 | 1.4x |
-| checksumAddress | 14380 | 432 | 33.3x |
-| isAddress checksummed | 18609 | 473 | 39.3x |
-| isAddress lowercase | 224 | 90 | 2.5x |
-| getContractAddress CREATE | 42951 | 756 | 56.8x |
-| getContractAddress CREATE2 | 45723 | 758 | 60.4x |
-| labelhash | 10924 | 345 | 31.7x |
-| namehash | 59285 | 1286 | 46.1x |
-| hashMessage string | 12228 | 388 | 31.5x |
-| toEventSelector signature | 15750 | 501 | 31.5x |
-| toFunctionSelector signature | 15753 | 510 | 30.9x |
-| decodeEventLog Transfer | 18603 | 871 | 21.4x |
-| parseEventLogs 100 Transfer logs | 1747994 | 90714 | 19.3x |
-| decodeEventLog UniswapV3 Swap | 7319 | 1021 | 7.2x |
-| decodeAbiParameters mixed | 8734 | 1488 | 5.9x |
-| decodeAbiParameters uint256[32] | 14578 | 2046 | 7.1x |
-| encodeAbiParameters mixed | 3261 | 1394 | 2.3x |
-| encodeAbiParameters uint256[32] | 3910 | 2649 | 1.5x |
-| decodeFunctionData transfer | 17981 | 623 | 28.8x |
-| encodeFunctionData transfer | 1956 | 285 | 6.9x |
-| decodeFunctionResult balanceOf | 2056 | 197 | 10.5x |
-| encodeEventTopics Transfer | 1592 | 180 | 8.8x |
-| encodePacked address,uint256 | 520 | 515 | 1.0x |
-| hashTypedData Mail | 200781 | 4391 | 45.7x |
-| recoverAddress | 1234813 | 33737 | 36.6x |
-| recoverMessageAddress | 1305127 | 34067 | 38.3x |
-| verifyMessage | 1275897 | 34286 | 37.2x |
-| formatUnits 18 | 151 | 141 | 1.1x |
-| formatEther | 143 | 140 | 1.0x |
-| parseUnits 18 | 233 | 226 | 1.0x |
-| hexToBigInt | 111 | 117 | 0.9x |
-| hexToNumber | 75 | 73 | 1.0x |
-| toHex bigint | 87 | 88 | 1.0x |
-| hexToString | 170 | 189 | 0.9x |
-| toRlp | 819 | 834 | 1.0x |
-| sign | 223058 | 20831 | 10.7x |
-| signMessage | 265581 | 21003 | 12.6x |
-| signTransaction eip1559 | 277002 | 45526 | 6.1x |
-| privateKeyToAccount | 251347 | 15468 | 16.2x |
-| privateKeyToAddress | 198380 | 14871 | 13.3x |
+| keccak256 32-byte hex | 10579 | 375 | 28.2x |
+| keccak256 32-byte hex to bytes | 10163 | 379 | 26.8x |
+| keccak256 Uint8Array | 10242 | 362 | 28.3x |
+| sha256 32-byte hex | 3206 | 146 | 22.0x |
+| ripemd160 32-byte hex | 3433 | 301 | 11.4x |
+| getAddress lowercase | 14874 | 358 | 41.6x |
+| getAddress lowercase (hot 1024) | 500 | 354 | 1.4x |
+| checksumAddress | 15161 | 367 | 41.3x |
+| isAddress checksummed | 19070 | 466 | 41.0x |
+| isAddress lowercase | 229 | 84 | 2.7x |
+| getContractAddress CREATE | 42541 | 750 | 56.7x |
+| getContractAddress CREATE2 | 46976 | 744 | 63.1x |
+| labelhash | 10735 | 356 | 30.2x |
+| namehash | 60468 | 1226 | 49.3x |
+| hashMessage string | 11842 | 379 | 31.3x |
+| toEventSelector signature | 15793 | 503 | 31.4x |
+| toFunctionSelector signature | 14777 | 524 | 28.2x |
+| decodeEventLog Transfer | 18327 | 965 | 19.0x |
+| parseEventLogs 100 Transfer logs | 1850979 | 90524 | 20.4x |
+| decodeEventLog UniswapV3 Swap | 9145 | 1203 | 7.6x |
+| decodeAbiParameters mixed | 7802 | 1534 | 5.1x |
+| decodeAbiParameters uint256[32] | 12628 | 2306 | 5.5x |
+| encodeAbiParameters mixed | 3863 | 1428 | 2.7x |
+| encodeAbiParameters uint256[32] | 3790 | 2707 | 1.4x |
+| decodeFunctionData transfer | 18580 | 625 | 29.7x |
+| encodeFunctionData transfer | 1618 | 280 | 5.8x |
+| decodeFunctionResult balanceOf | 1346 | 194 | 6.9x |
+| encodeEventTopics Transfer | 1583 | 173 | 9.1x |
+| encodePacked address,uint256 | 492 | 502 | 1.0x |
+| hashTypedData Mail | 200043 | 5107 | 39.2x |
+| recoverAddress | 1256788 | 33305 | 37.7x |
+| recoverMessageAddress | 1297557 | 34492 | 37.6x |
+| verifyMessage | 1323198 | 34530 | 38.3x |
+| formatUnits 18 | 144 | 148 | 1.0x |
+| formatEther | 144 | 149 | 1.0x |
+| parseUnits 18 | 231 | 237 | 1.0x |
+| hexToBigInt | 117 | 119 | 1.0x |
+| hexToNumber | 80 | 77 | 1.0x |
+| toHex bigint | 89 | 83 | 1.1x |
+| hexToString | 181 | 191 | 0.9x |
+| toRlp | 791 | 805 | 1.0x |
+| sign | 228154 | 20170 | 11.3x |
+| signMessage | 243179 | 21042 | 11.6x |
+| signTransaction eip1559 | 250395 | 27953 | 9.0x |
+| privateKeyToAccount | 191748 | 15237 | 12.6x |
+| privateKeyToAddress | 177567 | 14634 | 12.1x |
 
-Geometric mean: **9.3x** over 46 cases.
+Geometric mean: **9.2x** over 46 cases.

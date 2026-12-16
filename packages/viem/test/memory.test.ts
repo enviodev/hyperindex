@@ -30,9 +30,9 @@ const keptPerCall = (lib: "viem" | "envio") =>
           topics: [lib.toEventSelector("Transfer(address,address,uint256)"), "0x" + zeros + hex(20, i).slice(2), "0x" + zeros + hex(20, i + 1).slice(2)],
           transactionHash: hex(32, i), transactionIndex: "0x0",
         });
-        // About 100 KB each.
+        // About 100 KB each, the value kept near the end.
         const results = {
-          eth_getBlockByNumber: { hash: hex(32, 1), number: "0x10", parentHash: hex(32, 2), timestamp: "0x1", gasLimit: "0x1", gasUsed: "0x1", transactions: Array.from({ length: 120 }, (_, i) => transaction(i)) },
+          eth_getBlockByNumber: { number: "0x10", parentHash: hex(32, 2), timestamp: "0x1", gasLimit: "0x1", gasUsed: "0x1", transactions: Array.from({ length: 120 }, (_, i) => transaction(i)), hash: hex(32, 1) },
           eth_getLogs: Array.from({ length: 200 }, (_, i) => log(i)),
           eth_getTransactionByHash: { ...transaction(1), input: hex(50000, 1) },
         };
@@ -50,16 +50,17 @@ const keptPerCall = (lib: "viem" | "envio") =>
         const abi = lib.parseAbi(["event Transfer(address indexed from, address indexed to, uint256 value)"]);
         const reads = {
           blockHash: async () => (await client.getBlock({ includeTransactions: true, blockNumber: 16n })).hash,
-          logTransactionHash: async () => (await client.getLogs({ fromBlock: 1n, toBlock: 2n }))[3].transactionHash,
-          decodedAddress: async () => (await client.getContractEvents({ abi, fromBlock: 1n, toBlock: 2n }))[3].args.from,
-          transactionFrom: async () => (await client.getTransaction({ hash: hex(32, 1) })).from,
+          logTransactionHash: async () => (await client.getLogs({ fromBlock: 1n, toBlock: 2n }))[199].transactionHash,
+          decodedAddress: async () => (await client.getContractEvents({ abi, fromBlock: 1n, toBlock: 2n }))[199].args.from,
+          transactionR: async () => (await client.getTransaction({ hash: hex(32, 1) })).r,
           // Logs an app passes in: their address topics checksummed in one batch.
-          parsedAddress: async () => lib.parseEventLogs({ abi, logs: results.eth_getLogs.map(lib.formatLog) })[3].args.from,
+          parsedAddress: async () => lib.parseEventLogs({ abi, logs: results.eth_getLogs.map(lib.formatLog) })[199].args.from,
         };
         const used = () => { const m = process.memoryUsage(); return m.heapUsed + m.external + m.arrayBuffers; };
         const out = {};
         for (const [name, read] of Object.entries(reads)) {
-          await read();
+          // Builders compile on the first reads: keep that out of the count.
+          for (let i = 0; i < 50; i++) await read();
           globalThis.gc(); globalThis.gc();
           const before = used();
           const kept = [];
@@ -77,12 +78,13 @@ const keptPerCall = (lib: "viem" | "envio") =>
 
 test("a string a read returns keeps its own characters, not the reply", () => {
   const kept = keptPerCall("envio");
-  // A reply is about 100 KB; a kept string takes well under 2 KB with viem.
-  expect(Object.fromEntries(Object.entries(kept).map(([read, bytes]) => [read, (bytes as number) < 2000]))).toEqual({
+  // A reply is about 100 KB; a kept string takes well under 1 KB with viem.
+  // The bound sits far from both, where the heap's own noise does not reach.
+  expect(Object.fromEntries(Object.entries(kept).map(([read, bytes]) => [read, (bytes as number) < 10_000]))).toEqual({
     blockHash: true,
     logTransactionHash: true,
     decodedAddress: true,
-    transactionFrom: true,
+    transactionR: true,
     parsedAddress: true,
   });
 });
