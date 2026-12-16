@@ -35,18 +35,29 @@ impl ProjectEnv {
 /// The variables the project's `.env` sets: none when it has none, and none,
 /// with a warning, when it can't be read.
 fn read(project_root: &Path) -> EnvMap {
+    read_parsed(project_root).vars
+}
+
+fn read_parsed(project_root: &Path) -> dotenv::Parsed {
     match dotenv::from_path(project_root.join(".env")) {
-        Ok(env_map) => env_map,
+        Ok(parsed) => parsed,
         Err(error) => {
             if error.source.kind() != std::io::ErrorKind::NotFound {
                 eprintln!("Warning: The project's .env was not loaded: {error}");
             }
-            EnvMap::new()
+            dotenv::Parsed::default()
         }
     }
 }
 
-/// Each variable the project's `.env` sets, by name.
+/// Each variable the project's `.env` sets, by name, as the process starts:
+/// the one read that warns about each line read differently from how it
+/// looks.
 pub(crate) fn dotenv_vars(project_root: &Path) -> EnvMap {
-    read(project_root)
+    let parsed = read_parsed(project_root);
+    let path = project_root.join(".env");
+    for problem in &parsed.problems {
+        eprintln!("Warning: {} {problem}", path.display());
+    }
+    parsed.vars
 }

@@ -27,6 +27,13 @@ pub(crate) fn environment() -> napi::Result<serde_json::Value> {
 /// or the working directory.
 #[napi_derive::napi]
 pub(crate) fn load_project_dotenv(env: Env, args: Vec<String>) -> napi::Result<()> {
+    // A split run's worker inherits what its supervisor loaded.
+    if crate::config_parsing::process_env::ProcessEnv::read()
+        .internal_worker
+        .is_some()
+    {
+        return Ok(());
+    }
     let directory = CommandLineArgs::command()
         .try_get_matches_from(std::iter::once("envio".to_string()).chain(args))
         .ok()

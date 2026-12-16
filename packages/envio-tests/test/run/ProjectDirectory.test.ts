@@ -79,10 +79,13 @@ describe("envio start -d", () => {
   });
 });
 
-// The value of `process.env.SEEN_BY_HANDLERS` that the handlers of a run
-// started with `envio start -d <project>` from another directory read as
-// they load, with the project's .env setting it.
-const projectEnvSeenByHandlers = async (): Promise<string> => {
+// What the handlers of a run started with `envio start -d <project>` from
+// another directory read of `process.env.SEEN_BY_HANDLERS` as they load, with
+// the project's .env setting it, and the warnings about that .env.
+const projectEnvSeenByHandlers = async (): Promise<{
+  seen: string;
+  warnings: string[];
+}> => {
   const project = mkdtempSync(path.join(tmpdir(), "envio-dotenv-project-"));
   cpSync(path.join(TESTS_DIR, "test/fixtures/handler_type_error"), project, {
     recursive: true,
@@ -100,7 +103,7 @@ await new Promise(() => {});
   writeFileSync(path.join(project, "package.json"), '{"type":"module"}');
   writeFileSync(
     path.join(project, ".env"),
-    "SEEN_BY_HANDLERS=from the project's .env\n",
+    "SEEN_BY_HANDLERS=from the project's .env\nENVIO_RPC_URL https://rpc.example\n",
   );
   const run = spawn(
     process.execPath,
@@ -113,15 +116,23 @@ await new Promise(() => {});
         ENVIO_HASURA: "false",
         ENVIO_TUI: "false",
       },
-      stdio: "ignore",
+      stdio: ["ignore", "ignore", "pipe"],
     },
   );
+  let stderr = "";
+  run.stderr.on("data", (chunk) => (stderr += chunk));
   try {
     await vi.waitFor(() => assert.ok(existsSync(seen)), {
       timeout: 60_000,
       interval: 200,
     });
-    return readFileSync(seen, "utf8");
+    return {
+      seen: readFileSync(seen, "utf8"),
+      warnings: stderr
+        .split("\n")
+        .filter((line) => line.startsWith("Warning:"))
+        .map((line) => line.replace(project, "<project>")),
+    };
   } finally {
     run.kill("SIGKILL");
   }
@@ -129,8 +140,13 @@ await new Promise(() => {});
 
 describe("envio start -d", () => {
   // https://github.com/enviodev/hyperindex/pull/1988
-  it("gives the handlers the project's .env", async () => {
-    assert.equal(await projectEnvSeenByHandlers(), "from the project's .env");
+  it("gives the handlers the project's .env, and names a line it skips", async () => {
+    assert.deepEqual(await projectEnvSeenByHandlers(), {
+      seen: "from the project's .env",
+      warnings: [
+        "Warning: <project>/.env line 2 was skipped: it isn't NAME=value. Write it as NAME=value, or start it with # to make it a comment.",
+      ],
+    });
   });
 });
 

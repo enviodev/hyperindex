@@ -12,6 +12,10 @@
 //!   are a newline and a carriage return; nothing else is escaped.
 //! - A line that doesn't fit is skipped, not an error. A later line wins over
 //!   an earlier one with the same name.
+//!
+//! The values are `dotenv`'s, to the character. What it does without a word,
+//! skip a line or cut a value short, is a `Problem` here, for the reader to
+//! warn about.
 
 use std::{
     collections::BTreeMap,
@@ -25,13 +29,53 @@ use regex::Regex;
 /// `dotenv`'s `LINE`, in the regex crate's syntax: `\w` is ASCII there.
 static LINE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r#"(?m)^\s*(?:export\s+)?([A-Za-z0-9_.-]+)(?:\s*=\s*?|:\s+?)(\s*'(?:\\'|[^'])*'|\s*"(?:\\"|[^"])*"|\s*`(?:\\`|[^`])*`|[^#\r\n]+)?\s*(?:#.*)?$"#,
+        r#"(?m)^\s*(?:export\s+)?([A-Za-z0-9_.-]+)(\s*=\s*?|:\s+?)(\s*'(?:\\'|[^'])*'|\s*"(?:\\"|[^"])*"|\s*`(?:\\`|[^`])*`|[^#\r\n]+)?\s*(?:#.*)?$"#,
     )
     .expect("the .env line pattern is valid")
 });
 
 /// The variables a `.env` file sets, by name.
 pub(crate) type EnvMap = BTreeMap<String, String>;
+
+/// A `.env` file's variables, and what in it likely isn't what its author
+/// meant.
+#[derive(Debug, Default, PartialEq)]
+pub(crate) struct Parsed {
+    pub(crate) vars: EnvMap,
+    pub(crate) problems: Vec<Problem>,
+}
+
+/// A line `dotenv` reads differently from how it looks. It names the line and
+/// the variable, never the value: a `.env` holds secrets.
+#[derive(Debug, PartialEq)]
+pub(crate) enum Problem {
+    /// Not `NAME=value`, so nothing is set from it.
+    Skipped { line: usize },
+    /// An unquoted value with a `#` right after it, which starts a comment
+    /// there: `KEY=abc#def` sets `abc`.
+    CutAtHash { line: usize, name: String },
+    /// A quote that never closes, which then stays part of the value.
+    UnclosedQuote { line: usize, name: String },
+}
+
+impl fmt::Display for Problem {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        match self {
+            Self::Skipped { line } => write!(
+                f,
+                "line {line} was skipped: it isn't NAME=value. Write it as NAME=value, or start it with # to make it a comment."
+            ),
+            Self::CutAtHash { line, name } => write!(
+                f,
+                "line {line}: the value of {name} ends at the #, which starts a comment. Put the value in quotes to keep the rest of it."
+            ),
+            Self::UnclosedQuote { line, name } => write!(
+                f,
+                "line {line}: the value of {name} opens a quote it never closes, so the quote is part of the value. Close the quote."
+            ),
+        }
+    }
+}
 
 /// A `.env` file that couldn't be read. Its content never fails: a line that
 /// doesn't parse is skipped.
@@ -54,7 +98,7 @@ impl fmt::Display for Error {
 
 /// The variables the `.env` file at `path` sets. Only the file is read: the
 /// process environment is neither consulted nor changed.
-pub(crate) fn from_path(path: impl AsRef<Path>) -> Result<EnvMap, Error> {
+pub(crate) fn from_path(path: impl AsRef<Path>) -> Result<Parsed, Error> {
     let path = path.as_ref();
     std::fs::read_to_string(path)
         .map(|text| parse(&text))
@@ -64,16 +108,67 @@ pub(crate) fn from_path(path: impl AsRef<Path>) -> Result<EnvMap, Error> {
         })
 }
 
-/// `dotenv.parse`.
-pub(crate) fn parse(text: &str) -> EnvMap {
+/// `dotenv.parse`, with what it passes over in silence.
+pub(crate) fn parse(text: &str) -> Parsed {
     let text = text.replace("\r\n", "\n").replace('\r', "\n");
-    LINE.captures_iter(&text)
-        .map(|line| {
-            let name = line[1].to_string();
-            let value = line.get(2).map_or("", |value| value.as_str()).trim();
-            (name, unquote(value))
-        })
-        .collect()
+    let line_of = |offset: usize| text[..offset].matches('\n').count() + 1;
+    let mut parsed = Parsed::default();
+    let mut read = Vec::new();
+    for line in LINE.captures_iter(&text) {
+        let whole = line.get(0).expect("a match has a whole");
+        read.push(whole.range());
+        let name = line[1].to_string();
+        let separator = line.get(2).expect("a line has a separator");
+        let raw = line.get(3);
+        let value = raw.map_or("", |raw| raw.as_str()).trim();
+        let value_end = raw.map_or_else(|| separator.end(), |raw| raw.end());
+        let quote = value
+            .chars()
+            .next()
+            .filter(|c| matches!(c, '\'' | '"' | '`'));
+        match quote {
+            Some(quote) if value.len() < 2 || !value.ends_with(quote) => {
+                parsed.problems.push(Problem::UnclosedQuote {
+                    line: line_of(value_end),
+                    name: name.clone(),
+                });
+            }
+            None if text[value_end..].starts_with('#')
+                && !text[..value_end].ends_with(char::is_whitespace) =>
+            {
+                parsed.problems.push(Problem::CutAtHash {
+                    line: line_of(value_end),
+                    name: name.clone(),
+                });
+            }
+            _ => {}
+        }
+        parsed.vars.insert(name, unquote(value));
+    }
+    let mut offset = 0;
+    for (index, content) in text.split('\n').enumerate() {
+        let end = offset + content.len();
+        let trimmed = content.trim();
+        let is_read = read
+            .iter()
+            .any(|range| range.start <= end && range.end > offset);
+        if !trimmed.is_empty() && !trimmed.starts_with('#') && !is_read {
+            parsed.problems.push(Problem::Skipped { line: index + 1 });
+        }
+        offset = end + 1;
+    }
+    parsed.problems.sort_by_key(Problem::line);
+    parsed
+}
+
+impl Problem {
+    fn line(&self) -> usize {
+        match self {
+            Self::Skipped { line }
+            | Self::CutAtHash { line, .. }
+            | Self::UnclosedQuote { line, .. } => *line,
+        }
+    }
 }
 
 /// A value without the quotes around it; inside `"`, with `\n` and `\r`
@@ -104,6 +199,7 @@ mod tests {
 
     fn parsed(text: &str) -> Vec<(&'static str, String)> {
         parse(text)
+            .vars
             .into_iter()
             .map(|(name, value)| (&*name.leak(), value))
             .collect()
@@ -160,6 +256,41 @@ TABS=	tabbed
                 ("UNCLOSED", "\"open".to_string()),
                 ("URL", "https://example.com/path?x=1".to_string()),
                 ("YAML", "colon".to_string()),
+            ]
+        );
+    }
+
+    /// The lines `dotenv` reads differently from how they look, by line and
+    /// name: the values are the ones above, untouched.
+    #[test]
+    fn names_the_lines_dotenv_passes_over() {
+        let text = "\
+# a comment
+FINE=value # a comment after a space
+URL=https://example.com/#anchor
+EMPTY_BEFORE_HASH=#secret
+QUOTED=\"a#b\"
+ENVIO_RPC_URL https://rpc.example
+UNCLOSED='open
+
+AFTER=ok
+";
+        assert_eq!(
+            parse(text).problems,
+            vec![
+                Problem::CutAtHash {
+                    line: 3,
+                    name: "URL".to_string()
+                },
+                Problem::CutAtHash {
+                    line: 4,
+                    name: "EMPTY_BEFORE_HASH".to_string()
+                },
+                Problem::Skipped { line: 6 },
+                Problem::UnclosedQuote {
+                    line: 7,
+                    name: "UNCLOSED".to_string()
+                },
             ]
         );
     }
