@@ -2,7 +2,7 @@ use anyhow::{Context, Result, bail};
 
 use super::ch_type::ChType;
 use super::ddl::{self, Column, EntitySpec};
-use crate::config_parsing::system_config::ChainIdMode;
+use crate::config_parsing::indexer_config::ChainIdMode;
 use crate::storage::rows::{ColumnRead, ReadKind};
 use crate::storage::schema::{Entity, Field, FieldType};
 use crate::storage::types::CHANGE_COLUMN;
@@ -286,7 +286,7 @@ mod tests {
     /// The entity's table as ClickHouse keeps it, read from the config a user
     /// writes the way the runtime reads it.
     fn from_config(yaml: &str, graphql: &str, entity: &str) -> Table {
-        let config = crate::config_parsing::system_config::SystemConfig::parse_yaml(
+        let config = crate::config_parsing::indexer_config::IndexerConfig::parse_yaml(
             yaml,
             Some(graphql),
             &std::collections::HashMap::new(),

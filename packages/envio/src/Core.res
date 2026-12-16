@@ -24,8 +24,8 @@ type mockSourceCtor
 type virtualClockCtor
 // The project's config as Rust decoded it: `Config` reads it, and it makes the
 // indexer.
-type projectConfig
-type projectConfigCtor
+type runConfig
+type runConfigCtor
 // The handler registration calls, recorded as data (`cli/src/indexer/registration.rs`).
 type registry
 type registryCtor
@@ -71,11 +71,11 @@ type testHasura = {
 type testingAddon = {
   // What tests read of the settings the environment gives a run.
   environment: unit => JSON.t,
-  projectConfigFromUserApi: (string, fromUserApiOptions) => projectConfig,
-  projectConfigWithCommand: (projectConfig, commandFields) => projectConfig,
-  projectConfigWithClickHouse: (projectConfig, option<testClickHouse>) => projectConfig,
-  projectConfigWithHasura: (projectConfig, testHasura) => projectConfig,
-  indexerTypes: projectConfig => string,
+  runConfigFromUserApi: (string, fromUserApiOptions) => runConfig,
+  runConfigWithCommand: (runConfig, commandFields) => runConfig,
+  runConfigWithClickHouse: (runConfig, option<testClickHouse>) => runConfig,
+  runConfigWithHasura: (runConfig, testHasura) => runConfig,
+  indexerTypes: runConfig => string,
   addMockEvent: (compiledRegistrations, ChainId.t, string, bool, bool) => int,
 }
 
@@ -86,8 +86,8 @@ type addon = {
   // Calls the function once as the process ends: on exit, or on a signal
   // nothing else listens for, which the process then ends with.
   finishOnProcessEnd: (unit => unit) => unit,
-  @as("ProjectConfig")
-  projectConfig: projectConfigCtor,
+  @as("RunConfig")
+  runConfig: runConfigCtor,
   @as("Registry")
   registry: registryCtor,
   // Settles with null once a command that finishes in Rust is done, and with
@@ -343,7 +343,7 @@ let getAddon = () =>
   }
 
 @send
-external loadProjectConfigRaw: projectConfigCtor => projectConfig = "load"
+external loadRunConfigRaw: runConfigCtor => runConfig = "load"
 
 // One chain's `where` of an `onEvent`, `onInstruction` or `contractRegister`
 // call, as JavaScript ran it.
@@ -451,7 +451,7 @@ type compiledChain = {
   transactions: array<compiledTransaction>,
 }
 
-@send external makeRegistryRaw: (registryCtor, projectConfig) => registry = "of"
+@send external makeRegistryRaw: (registryCtor, runConfig) => registry = "of"
 let makeRegistry = config => getAddon().registry->makeRegistryRaw(config)
 // The slot a call's callback is kept by, or nothing for a call a test's copy of
 // its file already made.
@@ -466,7 +466,7 @@ external compileRegistrations: (registry, array<ChainId.t>) => compiledRegistrat
 @get
 external skippedEventsMessage: compiledRegistrations => Null.t<string> = "skippedEventsMessage"
 
-let loadProjectConfig = () => getAddon().projectConfig->loadProjectConfigRaw
+let loadRunConfig = () => getAddon().runConfig->loadRunConfigRaw
 
 // What only tests call.
 module Testing = {
@@ -474,24 +474,24 @@ module Testing = {
   // the options' `env` feeds the YAML's interpolation, and runtime settings
   // still come from the process environment. A supplied schema is
   // authoritative; omitted or blank schema text means an empty schema.
-  let projectConfigFromUserApi = (yaml, options) =>
-    getAddon().testing.projectConfigFromUserApi(yaml, options)
+  let runConfigFromUserApi = (yaml, options) =>
+    getAddon().testing.runConfigFromUserApi(yaml, options)
 
   // The same config, loaded again under `command`, as a worker started with
   // those flags loads it.
-  let projectConfigWithCommand = (config, command) =>
-    getAddon().testing.projectConfigWithCommand(config, command)
+  let runConfigWithCommand = (config, command) =>
+    getAddon().testing.runConfigWithCommand(config, command)
 
   type clickHouse = testClickHouse
   type hasura = testHasura
 
   // The same config reaching the ClickHouse a test made, or none.
-  let projectConfigWithClickHouse = (config, clickHouse) =>
-    getAddon().testing.projectConfigWithClickHouse(config, clickHouse)
+  let runConfigWithClickHouse = (config, clickHouse) =>
+    getAddon().testing.runConfigWithClickHouse(config, clickHouse)
 
   // The same config reaching the Hasura a test made.
-  let projectConfigWithHasura = (config, hasura) =>
-    getAddon().testing.projectConfigWithHasura(config, hasura)
+  let runConfigWithHasura = (config, hasura) =>
+    getAddon().testing.runConfigWithHasura(config, hasura)
 
   // What tests read of the settings the environment gives a run.
   let environment = () => getAddon().testing.environment()

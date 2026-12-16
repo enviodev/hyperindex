@@ -17,7 +17,7 @@ pub(crate) mod evm {
                 BaseConfig, ChainContract, GlobalContract, StartBlock,
                 evm::{Chain, ContractConfig, EventConfig, HumanConfig, RpcSelection},
             },
-            system_config::EvmAbi,
+            indexer_config::EvmAbi,
         },
         utils::unique_map,
     };

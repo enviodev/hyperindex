@@ -30,7 +30,7 @@ use tokio::net::TcpListener;
 
 use super::metrics::{self, ChainMetrics};
 use super::readings::{ConsoleRun, Readings};
-use crate::config_parsing::system_config::VERSION;
+use crate::config_parsing::indexer_config::VERSION;
 
 /// The console the hosted app serves, whose origin is always allowed.
 const PROD_ENVIO_APP_URL: &str = "https://envio.dev";

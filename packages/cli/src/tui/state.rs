@@ -1,7 +1,7 @@
 use std::collections::{HashMap, VecDeque};
 
-use crate::config_parsing::system_config::VERSION;
-use crate::indexer::config::IndexerConfig;
+use crate::config_parsing::indexer_config::VERSION;
+use crate::indexer::config::RunConfig;
 use crate::indexer::metrics::ChainMetrics;
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -26,8 +26,8 @@ pub(super) struct TuiInfo {
 
 impl TuiInfo {
     /// What the display shows of `config`, run from `project_dir`.
-    pub(super) fn of(config: &IndexerConfig, project_dir: String) -> TuiInfo {
-        let env = &config.env;
+    pub(super) fn of(config: &RunConfig, project_dir: String) -> TuiInfo {
+        let env = &config.settings;
         let (hyper_sync_chains, rpc_chains): (Vec<_>, Vec<_>) = config
             .startup
             .chains

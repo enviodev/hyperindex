@@ -12,15 +12,15 @@ use tokio::net::UnixStream;
 use tokio::net::unix::OwnedWriteHalf;
 
 use super::Indexer;
-use super::config::{CommandFields, ProjectConfig};
+use super::config::{CommandFields, RunConfigHandle};
 use super::host::{Host, StartIndexerOptions};
 use super::readings::Readings;
 use super::run::{ExitCode, FAILURE, SUCCESS, make_indexer};
 use super::startup::Purpose;
 use super::supervisor::{Message, WORKER_CHANNEL_FD, WorkerSettings, into_tokio};
 use crate::clock::ClockHandle;
-use crate::config_parsing::indexer_env::IndexerEnv;
-use crate::config_parsing::system_config::SystemConfig;
+use crate::config_parsing::indexer_config::IndexerConfig;
+use crate::config_parsing::run_settings::RunSettings;
 use crate::js_thread::run_woken;
 use crate::logger::Level;
 use crate::process_end::{EndingSignal, handle_signals};
@@ -156,18 +156,19 @@ async fn start(settings: &WorkerSettings, host: &Host) -> napi::Result<Option<In
     let project_paths = ParsedProjectPaths::new(".", &settings.config_path).map_err(|error| {
         napi::Error::from_reason(format!("Failed parsing project paths: {error}"))
     })?;
-    let system = SystemConfig::parse_from_project_files(&project_paths).map_err(to_napi)?;
-    let project_config = ProjectConfig::for_run(
-        Arc::new(system),
+    let indexer_config =
+        IndexerConfig::parse_from_project_files(&project_paths).map_err(to_napi)?;
+    let run_config = RunConfigHandle::for_run(
+        Arc::new(indexer_config),
         CommandFields {
             isolated_chains: Some(settings.chain_ids.clone()),
             is_dev: Some(settings.is_dev),
             project_flags: None,
         },
-        settings.settings_of(IndexerEnv::from_process().map_err(napi::Error::from_reason)?),
+        settings.settings_of(RunSettings::from_process().map_err(napi::Error::from_reason)?),
     )?;
-    let config = project_config.inner.clone();
-    if !host.load(project_config).await? {
+    let config = run_config.inner.clone();
+    if !host.load(run_config).await? {
         return Ok(None);
     }
     // The supervisor owns the one server and the one display the run has,

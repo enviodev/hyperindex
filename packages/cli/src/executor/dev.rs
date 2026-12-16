@@ -1,6 +1,6 @@
 use crate::{
     commands,
-    config_parsing::system_config::SystemConfig,
+    config_parsing::indexer_config::IndexerConfig,
     docker_env,
     executor::StartRun,
     project_paths::ParsedProjectPaths,
@@ -14,7 +14,7 @@ pub(super) async fn run_dev(
     project_flags: &str,
 ) -> Result<StartRun> {
     let config =
-        SystemConfig::parse_from_project_files(&project_paths).context("Failed parsing config")?;
+        IndexerConfig::parse_from_project_files(&project_paths).context("Failed parsing config")?;
 
     // Always regenerate before launching: the run compares the config with
     // the database itself (`indexer/resume_plan.rs`), so there's no separate

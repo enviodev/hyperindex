@@ -67,7 +67,7 @@ fn failing_on_panic(me: Weak<Indexer>, step: Task) -> Task {
     })
 }
 
-pub(crate) struct RunConfig {
+pub(crate) struct ProcessingSettings {
     pub(crate) batch_size: u32,
     pub(crate) should_rollback_on_reorg: bool,
     /// Development mode and the TUI keep the process up once caught up.
@@ -158,7 +158,7 @@ pub(crate) struct Indexer {
     pub(crate) chains: Vec<Chain>,
     pub(crate) fetcher: Arc<Fetcher>,
     pub(crate) host: Host,
-    config: RunConfig,
+    config: ProcessingSettings,
     run: Mutex<Run>,
     logger: BoundLogger,
     clock: Arc<dyn Clock>,
@@ -187,7 +187,7 @@ type Step<T = ()> = std::result::Result<T, StepError>;
 
 pub(crate) struct IndexerParts {
     pub(crate) chains: Vec<Chain>,
-    pub(crate) config: RunConfig,
+    pub(crate) config: ProcessingSettings,
     pub(crate) hold_realtime: bool,
     pub(crate) target_buffer_size: f64,
     pub(crate) logger: BoundLogger,

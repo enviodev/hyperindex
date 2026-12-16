@@ -28,7 +28,7 @@ use crate::logger::Logger;
 use crate::processing::chain::{Chain, ChainStart, is_progress_in_reorg_threshold, log_notice};
 use crate::processing::checkpoints::{SafeCheckpointTracking, WrittenOnChain};
 use crate::processing::host::{ChainHistory, Host, HostAnswer, HostRequest, RuntimeActivity};
-use crate::processing::indexer::{Indexer as Running, IndexerParts, RunConfig};
+use crate::processing::indexer::{Indexer as Running, IndexerParts, ProcessingSettings};
 use crate::sources::data_source::DataSource;
 use crate::sources::simulate::{
     self, DeclaredContract, DeclaredEvent, SimulateChain, SimulateSource,
@@ -228,7 +228,7 @@ impl Indexer {
         let run_clock = clock.clone();
         let running = Running::new(IndexerParts {
             chains: built,
-            config: RunConfig {
+            config: ProcessingSettings {
                 batch_size: config.batch_size,
                 should_rollback_on_reorg: config.should_rollback_on_reorg,
                 keep_process_alive,

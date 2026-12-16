@@ -50,7 +50,7 @@ type options = {
 @send
 external makeNative: (
   Core.indexerCtor,
-  Core.projectConfig,
+  Core.runConfig,
   options,
   array<ChainId.t>,
   array<Runtime.chainSource>,
@@ -63,7 +63,7 @@ external makeNative: (
 @send
 external inMemoryNative: (
   Core.indexerCtor,
-  Core.projectConfig,
+  Core.runConfig,
   array<Runtime.chainProgress>,
   StorageClient.addresses,
 ) => t = "inMemory"

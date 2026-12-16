@@ -8,7 +8,7 @@ use indexmap::IndexMap;
 use napi_derive::napi;
 use serde::{Deserialize, Serialize};
 
-use crate::config_parsing::system_config::VERSION;
+use crate::config_parsing::indexer_config::VERSION;
 
 pub(crate) const CONTENT_TYPE: &str = "text/plain; version=0.0.4; charset=utf-8";
 

@@ -35,7 +35,7 @@ use serde_json::json;
 
 use crate::address_store::shown_address_string;
 use crate::clock::ClockHandle;
-use crate::config_parsing::indexer_env::IndexerEnv;
+use crate::config_parsing::run_settings::RunSettings;
 use crate::fetching::fetch_state::SeedRows;
 use crate::fetching::source_manager_js::{ChainSource, SourceTiming, sources_by_chain, timing};
 use crate::logger::{BoundLogger, Level, Logger};
@@ -122,12 +122,12 @@ struct UnboundServer {
 }
 
 impl UnboundServer {
-    /// Serves on the port `indexer_env` names, or `serve.port`. Made on the
+    /// Serves on the port `run_settings` names, or `serve.port`. Made on the
     /// JavaScript thread, which holding the process open needs.
     fn new(
         env: Env,
         serve: ServeOptions,
-        indexer_env: &IndexerEnv,
+        run_settings: &RunSettings,
         is_development_mode: bool,
         readings: Arc<Readings>,
         dump_effect_cache: http::DumpEffectCache,
@@ -139,7 +139,7 @@ impl UnboundServer {
                     "Expected a port between 0 and 65535, received {port}"
                 ))
             })?,
-            None => indexer_env.server_port,
+            None => run_settings.server_port,
         };
         let keep_process_alive = if serve.keep_process_alive {
             Some(
@@ -157,7 +157,7 @@ impl UnboundServer {
             routes: Arc::new(http::Routes {
                 readings,
                 is_development_mode,
-                envio_app_url: indexer_env.envio_app_url.clone(),
+                envio_app_url: run_settings.envio_app_url.clone(),
                 dump_effect_cache,
                 dumping: Mutex::new(None),
             }),
@@ -207,7 +207,7 @@ impl UnboundServer {
 /// sources config.yaml names, or for a chain `host_sourced_chain_ids` names,
 /// the sources JavaScript made.
 fn source_heads(
-    config: &config::IndexerConfig,
+    config: &config::RunConfig,
     host_sourced_chain_ids: &[i64],
     host_sources_by_chain: HashMap<i64, Vec<Arc<dyn crate::sources::data_source::DataSource>>>,
     retry: HeadRetry,
@@ -270,13 +270,13 @@ async fn start_storage(
 /// with `reset`): makes the storage the environment names fit `config`, as an
 /// indexer's start would, and closes it.
 pub(crate) async fn migrate(
-    config: &config::IndexerConfig,
+    config: &config::RunConfig,
     reset: bool,
     cache_dir: PathBuf,
     logger: &BoundLogger,
 ) -> std::result::Result<(), String> {
     let options = StorageOptions::of(
-        &config.env,
+        &config.settings,
         Some(&config.startup),
         StorageOverrides::default(),
     )?;
@@ -313,11 +313,11 @@ pub(crate) async fn migrate(
 /// `envio local db-migrate down`: drops everything the indexer keeps in the
 /// storage the environment names for `config`.
 pub(crate) async fn drop_schema(
-    config: &config::IndexerConfig,
+    config: &config::RunConfig,
     logger: &BoundLogger,
 ) -> std::result::Result<(), String> {
     let options = StorageOptions::of(
-        &config.env,
+        &config.settings,
         Some(&config.startup),
         StorageOverrides::default(),
     )?;
@@ -389,7 +389,7 @@ enum IndexerChains {
 
 /// The config's chains, from where each starts.
 struct ConfigChains {
-    config: Arc<config::IndexerConfig>,
+    config: Arc<config::RunConfig>,
     progress: Vec<ChainProgress>,
 }
 
@@ -492,7 +492,7 @@ impl Indexer {
     #[napi(ts_return_type = "Promise<Indexer>")]
     pub fn make<'env>(
         env: &'env Env,
-        config: &config::ProjectConfig,
+        config: &config::RunConfigHandle,
         options: MakeOptions,
         host_sourced_chain_ids: Vec<i64>,
         latest_start_block_sources: Vec<&ChainSource>,
@@ -525,7 +525,7 @@ impl Indexer {
     /// it keeps no entities, in Postgres alone.
     #[napi(factory)]
     pub fn open(
-        config: Option<&config::ProjectConfig>,
+        config: Option<&config::RunConfigHandle>,
         overrides: Option<StorageOverrides>,
         logger: &Logger,
         bound_fields_json: Vec<String>,
@@ -533,14 +533,18 @@ impl Indexer {
         let overrides = overrides.unwrap_or_default();
         let (options, schema) = match config {
             Some(config) => (
-                StorageOptions::of(&config.inner.env, Some(&config.inner.startup), overrides),
+                StorageOptions::of(
+                    &config.inner.settings,
+                    Some(&config.inner.startup),
+                    overrides,
+                ),
                 config.inner.schema.clone(),
             ),
             None => (
-                IndexerEnv::from_process()
+                RunSettings::from_process()
                     .and_then(|env| StorageOptions::of(&env, None, overrides)),
                 Arc::new(crate::storage::schema::Schema::empty(
-                    crate::config_parsing::system_config::ChainIdMode::Int32,
+                    crate::config_parsing::indexer_config::ChainIdMode::Int32,
                 )),
             ),
         };
@@ -559,7 +563,7 @@ impl Indexer {
     /// chains start where the run's block range puts them, from `addresses`.
     #[napi(factory)]
     pub fn in_memory(
-        config: &config::ProjectConfig,
+        config: &config::RunConfigHandle,
         chains: Vec<ChainProgress>,
         addresses: AddressesInput,
     ) -> napi::Result<Indexer> {
@@ -689,7 +693,7 @@ impl Indexer {
     /// started with `start_supervising` once it is made.
     pub(crate) fn prepare(
         env: Env,
-        config: Arc<config::IndexerConfig>,
+        config: Arc<config::RunConfig>,
         mut options: MakeOptions,
         host_sourced_chain_ids: &[i64],
         host_sources_by_chain: HashMap<i64, Vec<Arc<dyn crate::sources::data_source::DataSource>>>,
@@ -697,7 +701,7 @@ impl Indexer {
         clock: &ClockHandle,
     ) -> napi::Result<impl std::future::Future<Output = napi::Result<Indexer>> + Send + use<>> {
         let storage = StorageOptions::of(
-            &config.env,
+            &config.settings,
             Some(&config.startup),
             options.storage.take().unwrap_or_default(),
         )
@@ -722,11 +726,11 @@ impl Indexer {
         let display = options
             .serve
             .as_ref()
-            .filter(|serve| serve.draws_progress && config.env.tui)
+            .filter(|serve| serve.draws_progress && config.settings.tui)
             .map(|_| logger.clone());
         let (server, target_buffer_size) = match options.serve {
             Some(serve) => {
-                let indexer_env = &config.env;
+                let run_settings = &config.settings;
                 let dump_effect_cache = match dump_storage {
                     Some(dump_storage) => dump_on_own_connection(
                         dump_storage,
@@ -743,7 +747,7 @@ impl Indexer {
                 let server = UnboundServer::new(
                     env,
                     serve,
-                    indexer_env,
+                    run_settings,
                     options.is_development_mode,
                     readings.clone(),
                     dump_effect_cache,
@@ -751,7 +755,7 @@ impl Indexer {
                 )?;
                 (
                     Some(server),
-                    f64::from(indexer_env.indexing_max_buffer_size),
+                    f64::from(run_settings.indexing_max_buffer_size),
                 )
             }
             None => (None, 0.),
@@ -827,7 +831,7 @@ impl Indexer {
 
     /// The indexer a start leaves: what it resumed stays here for `start`.
     fn started(
-        config: Arc<config::IndexerConfig>,
+        config: Arc<config::RunConfig>,
         storage: StorageHandle,
         started: Started,
         readings: Arc<Readings>,

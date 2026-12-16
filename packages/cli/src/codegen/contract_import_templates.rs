@@ -241,7 +241,7 @@ use crate::{
     config_parsing::{
         entity_parsing::{Field, FieldType},
         event_parsing::abi_to_type_ident,
-        system_config::{self, Ecosystem, EventKind, SystemConfig},
+        indexer_config::{self, Ecosystem, EventKind, IndexerConfig},
     },
     template_dirs::TemplateDirs,
     type_schema::TypeIdent,
@@ -265,7 +265,7 @@ pub(crate) struct Contract {
 }
 
 impl Contract {
-    fn from_config_contract(contract: &system_config::Contract, is_fuel: bool) -> Result<Self> {
+    fn from_config_contract(contract: &indexer_config::Contract, is_fuel: bool) -> Result<Self> {
         let mut imported_events = Vec::new();
 
         for event in &contract.events {
@@ -522,8 +522,8 @@ impl Event {
     }
 
     fn from_config_event(
-        event: &system_config::Event,
-        contract: &system_config::Contract,
+        event: &indexer_config::Event,
+        contract: &indexer_config::Contract,
         is_fuel: bool,
     ) -> Option<Self> {
         let empty_params = vec![];
@@ -633,7 +633,7 @@ impl From<Param> for Field {
 }
 
 impl AutoSchemaHandlerTemplate {
-    pub(crate) fn try_from(config: SystemConfig, envio_api_token: Option<String>) -> Result<Self> {
+    pub(crate) fn try_from(config: IndexerConfig, envio_api_token: Option<String>) -> Result<Self> {
         let imported_contracts = config
             .get_contracts()
             .iter()
@@ -852,14 +852,14 @@ mod test {
 
     fn get_test_template_helper(configs_file_name: &str) -> AutoSchemaHandlerTemplate {
         use crate::{
-            config_parsing::system_config::SystemConfig, project_paths::ParsedProjectPaths,
+            config_parsing::indexer_config::IndexerConfig, project_paths::ParsedProjectPaths,
         };
 
         let project_root = format!("{}/test", env!("CARGO_MANIFEST_DIR"));
         let config = format!("configs/{}", configs_file_name);
         let project_paths = ParsedProjectPaths::new(&project_root, &config).expect("Parsed paths");
 
-        let config = SystemConfig::parse_from_project_files(&project_paths)
+        let config = IndexerConfig::parse_from_project_files(&project_paths)
             .expect("Deserialized yml config should be parseable");
 
         AutoSchemaHandlerTemplate::try_from(config, None)

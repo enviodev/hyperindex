@@ -4,7 +4,7 @@ use crate::{
     commands,
     config_parsing::{
         human_config,
-        system_config::{SystemConfig, VERSION},
+        indexer_config::{IndexerConfig, VERSION},
     },
     constants::project_paths::DEFAULT_CONFIG_PATH,
     docker_env,
@@ -38,7 +38,7 @@ pub(crate) enum HostWork {
 
 /// `envio local db-migrate up`, `setup` or `down`.
 pub(crate) struct Migration {
-    pub(crate) config: crate::indexer::config::IndexerConfig,
+    pub(crate) config: crate::indexer::config::RunConfig,
     pub(crate) action: MigrationAction,
 }
 
@@ -52,7 +52,7 @@ pub(crate) enum MigrationAction {
 }
 
 pub(crate) struct StartRun {
-    pub(crate) config: SystemConfig,
+    pub(crate) config: IndexerConfig,
     /// Wipes the schema before the indexer's first init call; the runtime
     /// makes the storage fit the config either way (see `indexer::startup`).
     pub(crate) reset: bool,
@@ -170,7 +170,7 @@ async fn execute_command(
         }
 
         CommandType::Start(start_args) => {
-            let config = SystemConfig::parse_from_project_files(&parsed_project_paths)
+            let config = IndexerConfig::parse_from_project_files(&parsed_project_paths)
                 .context("Failed parsing config")?;
 
             // Before codegen, so a mistyped `--chain` fails in the moment rather
@@ -245,7 +245,7 @@ async fn execute_command(
 /// hold, and both are cheaper to reject here than to discover at runtime: every
 /// id has to name a configured chain, and no entity may be shared across chains,
 /// since separate processes each advance their own checkpoint sequence.
-fn validate_chain_selection(config: &SystemConfig, chains: &[u64], restart: bool) -> Result<()> {
+fn validate_chain_selection(config: &IndexerConfig, chains: &[u64], restart: bool) -> Result<()> {
     if chains.is_empty() {
         return Ok(());
     }
@@ -312,7 +312,7 @@ fn validate_chain_selection(config: &SystemConfig, chains: &[u64], restart: bool
 #[cfg(test)]
 mod chain_selection_tests {
     use super::validate_chain_selection;
-    use crate::config_parsing::system_config::SystemConfig;
+    use crate::config_parsing::indexer_config::IndexerConfig;
     use std::collections::HashMap;
 
     const PER_CHAIN_SCHEMA: &str = r#"
@@ -322,7 +322,7 @@ type Counter {
 }
 "#;
 
-    fn config(disable_default_cross_chain: bool) -> SystemConfig {
+    fn config(disable_default_cross_chain: bool) -> IndexerConfig {
         let yaml = format!(
             r#"
 name: chain-selection
@@ -351,7 +351,7 @@ chains:
         );
         // The same schema either way: without the flag every entity is
         // cross-chain by default, which is the case `--chain` has to reject.
-        SystemConfig::parse_yaml(
+        IndexerConfig::parse_yaml(
             &yaml,
             Some(PER_CHAIN_SCHEMA),
             &HashMap::new(),

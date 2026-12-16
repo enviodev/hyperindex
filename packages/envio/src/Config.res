@@ -119,7 +119,7 @@ type t = {
   // reach, so its checkpoints have to be comparable across chains.
   checkpointSequence: CheckpointSequence.t,
   // The config as Rust decoded it, which makes the indexer.
-  native: Core.projectConfig,
+  native: Core.runConfig,
   // The whole-indexer fetch buffer pool, independent of chain count. A
   // buffered item takes about 360 bytes of process memory.
   indexingMaxBufferSize: int,
@@ -257,7 +257,7 @@ type hostConfig = {
   logger: loggerSettings,
 }
 
-@send external hostOf: Core.projectConfig => hostConfig = "host"
+@send external hostOf: Core.runConfig => hostConfig = "host"
 
 let getFieldTypeAndSchema = (
   prop: propertyJson,
@@ -498,7 +498,7 @@ let buildContractEvents = (
   })
 
 // The config Rust decoded, as JavaScript reads it.
-let fromNative = (native: Core.projectConfig) => {
+let fromNative = (native: Core.runConfig) => {
   let host = native->hostOf
   let ecosystemName = host.ecosystem
   let ecosystem = switch ecosystemName {
@@ -618,7 +618,7 @@ let normalizeUserAddress = (config: t, address: Address.t): Address.t =>
 
 // The config the CLI loaded for this process's run: what `load` returns from
 // here on.
-let setLoaded = (native: Core.projectConfig): unit => cached := Some(native->fromNative)
+let setLoaded = (native: Core.runConfig): unit => cached := Some(native->fromNative)
 
 // Parsed once per process, from the working directory's project when no run
 // set it.
@@ -626,7 +626,7 @@ let load = () =>
   switch cached.contents {
   | Some(c) => c
   | None => {
-      let c = Core.loadProjectConfig()->fromNative
+      let c = Core.loadRunConfig()->fromNative
       cached := Some(c)
       c
     }
@@ -638,14 +638,14 @@ module Testing = {
   // options give, never the filesystem. `env` feeds the YAML's interpolation;
   // runtime settings still come from the process environment.
   let fromUserApi = (~schema=?, ~env=?, ~files=?, ~command=?, yaml) =>
-    Core.Testing.projectConfigFromUserApi(yaml, {?schema, ?env, ?files, ?command})->fromNative
+    Core.Testing.runConfigFromUserApi(yaml, {?schema, ?env, ?files, ?command})->fromNative
 
   // The same config driving only `chainIds`: Rust loads it again under
   // `envio start --chain`'s command, and the chains already built stay, so
   // what a test set on them stays too.
   let isolate = (config: t, ~chainIds: array<ChainId.t>) => {
     chainIds->Array.forEach(chainId => config->getChain(~chainId)->ignore)
-    let native = config.native->Core.Testing.projectConfigWithCommand({
+    let native = config.native->Core.Testing.runConfigWithCommand({
       isolatedChains: chainIds,
       isDev: config.isDev,
     })
@@ -664,13 +664,13 @@ module Testing = {
   // already built stay, so what a test set on them stays too.
   let withClickHouse = (config: t, clickHouse: option<Core.Testing.clickHouse>) => {
     ...config,
-    native: config.native->Core.Testing.projectConfigWithClickHouse(clickHouse),
+    native: config.native->Core.Testing.runConfigWithClickHouse(clickHouse),
   }
 
   // The same config reaching the Hasura a test made.
   let withHasura = (config: t, hasura: Core.Testing.hasura) => {
     ...config,
-    native: config.native->Core.Testing.projectConfigWithHasura(hasura),
+    native: config.native->Core.Testing.runConfigWithHasura(hasura),
   }
 
   // Makes `load` return `config`: what a test indexer runs.

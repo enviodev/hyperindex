@@ -10,7 +10,7 @@ external checkDeclarations: string => array<string> = "checkDeclarations"
 // Type errors in a config's generated types and in envio's own declarations,
 // as reported to a project that turns `skipLibCheck` off.
 let declarationErrors = (~schema=?, ~files=?, configYaml) => {
-  Core.Testing.projectConfigFromUserApi(configYaml, {?schema, ?files})
+  Core.Testing.runConfigFromUserApi(configYaml, {?schema, ?files})
   ->Core.Testing.indexerTypes
   ->checkDeclarations
 }
@@ -92,7 +92,7 @@ let claimProcess = (~site) => {
 }
 
 let completionsAt = (~schema=?, ~env=?, ~files=?, ~handlers, ~configYaml): array<string> => {
-  Core.Testing.projectConfigFromUserApi(configYaml, {?schema, ?env, ?files})
+  Core.Testing.runConfigFromUserApi(configYaml, {?schema, ?env, ?files})
   ->Core.Testing.indexerTypes
   ->completionsAtUnsafe(handlers)
 }
@@ -118,7 +118,7 @@ let fromUserApi = (
   ~configYaml,
 ): parsed => {
   let withIndexerTypes = handlers->Option.isSome || test->Option.isSome
-  let native = Core.Testing.projectConfigFromUserApi(configYaml, {?schema, ?env, ?files})
+  let native = Core.Testing.runConfigFromUserApi(configYaml, {?schema, ?env, ?files})
 
   let typeErrors = if withIndexerTypes {
     let typesDts = native->Core.Testing.indexerTypes

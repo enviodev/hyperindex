@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::fetching::fetch_state::MAX_CHAIN_CONCURRENCY;
 
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct IndexerEnv {
+pub(crate) struct RunSettings {
     pub indexing_max_buffer_size: u32,
     pub max_partition_size: u32,
     /// Per-contract registered-address count past which a contract switches to
@@ -21,17 +21,17 @@ pub(crate) struct IndexerEnv {
     pub tui: bool,
     pub envio_app_url: String,
     pub envio_api_token: Option<String>,
-    pub hyper_sync: HyperSyncEnv,
-    pub rpc_sync: RpcSyncEnv,
-    pub logger: LoggerEnv,
-    pub db: DbEnv,
-    pub click_house: ClickHouseEnv,
-    pub hasura: HasuraEnv,
-    pub throttle: ThrottleEnv,
+    pub hyper_sync: HyperSyncSettings,
+    pub rpc_sync: RpcSyncSettings,
+    pub logger: LoggerSettings,
+    pub db: DbSettings,
+    pub click_house: ClickHouseSettings,
+    pub hasura: HasuraSettings,
+    pub throttle: ThrottleSettings,
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct HyperSyncEnv {
+pub(crate) struct HyperSyncSettings {
     pub client_timeout_millis: u32,
     pub serialization_format: &'static str,
     pub enable_query_caching: bool,
@@ -39,7 +39,7 @@ pub(crate) struct HyperSyncEnv {
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
-pub(crate) struct RpcSyncEnv {
+pub(crate) struct RpcSyncSettings {
     pub initial_block_interval: Option<u32>,
     pub backoff_multiplicative: Option<f64>,
     pub acceleration_additive: Option<u32>,
@@ -49,7 +49,7 @@ pub(crate) struct RpcSyncEnv {
 /// Also what a test indexer makes its own logger from.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct LoggerEnv {
+pub(crate) struct LoggerSettings {
     pub strategy: String,
     pub file: String,
     /// Unset means the entry point's own default: info for a run, silent for a
@@ -60,7 +60,7 @@ pub(crate) struct LoggerEnv {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct DbEnv {
+pub(crate) struct DbSettings {
     pub host: String,
     pub port: u16,
     pub user: String,
@@ -79,7 +79,7 @@ pub(crate) struct DbEnv {
 /// over the environment.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
-pub(crate) struct ClickHouseEnv {
+pub(crate) struct ClickHouseSettings {
     pub host: Option<String>,
     pub database: Option<String>,
     pub username: Option<String>,
@@ -91,7 +91,7 @@ pub(crate) struct ClickHouseEnv {
 
 /// Also what the storage is handed to track a new schema in Hasura with.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct HasuraEnv {
+pub(crate) struct HasuraSettings {
     pub enabled: bool,
     pub response_limit: Option<u32>,
     pub graphql_endpoint: String,
@@ -101,7 +101,7 @@ pub(crate) struct HasuraEnv {
     pub aggregate_entities: Vec<String>,
 }
 
-impl HasuraEnv {
+impl HasuraSettings {
     /// Hasura at `graphql_endpoint`, the metadata API's URL.
     pub(crate) fn at(graphql_endpoint: String) -> (String, String) {
         let url = graphql_endpoint
@@ -114,7 +114,7 @@ impl HasuraEnv {
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct ThrottleEnv {
+pub(crate) struct ThrottleSettings {
     pub chain_metadata_interval_millis: u32,
     pub prune_stale_data_interval_millis: u32,
 }
@@ -308,7 +308,7 @@ pub(crate) fn server_port(lookup: &dyn Fn(&str) -> Option<String>) -> Result<u16
     env.finish(port)
 }
 
-impl IndexerEnv {
+impl RunSettings {
     /// Every variable the indexer runtime uses, read off the process and
     /// validated once.
     pub(crate) fn from_process() -> Result<Self, String> {
@@ -338,7 +338,7 @@ impl IndexerEnv {
 
         let tui = shows_progress_display(env.bool("ENVIO_TUI"), lookup, &terminal);
 
-        let hyper_sync = HyperSyncEnv {
+        let hyper_sync = HyperSyncSettings {
             client_timeout_millis: env
                 .u32("ENVIO_HYPERSYNC_CLIENT_TIMEOUT_MILLIS")
                 .unwrap_or(120_000),
@@ -359,14 +359,14 @@ impl IndexerEnv {
             },
         };
 
-        let rpc_sync = RpcSyncEnv {
+        let rpc_sync = RpcSyncSettings {
             initial_block_interval: env.u32("ENVIO_RPC_INITIAL_BLOCK_INTERVAL"),
             backoff_multiplicative: env.f64("ENVIO_RPC_BACKOFF_MULTIPLICATIVE"),
             acceleration_additive: env.u32("ENVIO_RPC_ACCELERATION_ADDITIVE"),
             interval_ceiling: env.u32("ENVIO_RPC_INTERVAL_CEILING"),
         };
 
-        let logger = LoggerEnv {
+        let logger = LoggerSettings {
             // Checked by the Rust logger, which knows what each value means.
             strategy: env
                 .raw("LOG_STRATEGY")
@@ -392,7 +392,7 @@ impl IndexerEnv {
                     .copied()
                     .ok_or_else(|| format!("true, false or one of {}", SSL_MODES.join(", "))),
             });
-            DbEnv {
+            DbSettings {
                 host: env.dev_default("ENVIO_PG_HOST", host, "localhost".to_string()),
                 port: env.dev_default("ENVIO_PG_PORT", port, 5433),
                 user: env.dev_default("ENVIO_PG_USER", user, "postgres".to_string()),
@@ -410,7 +410,7 @@ impl IndexerEnv {
             }
         };
 
-        let click_house = ClickHouseEnv {
+        let click_house = ClickHouseSettings {
             host: env.raw("ENVIO_CLICKHOUSE_HOST"),
             database: env.raw("ENVIO_CLICKHOUSE_DATABASE"),
             username: env.raw("ENVIO_CLICKHOUSE_USERNAME"),
@@ -440,8 +440,8 @@ impl IndexerEnv {
             );
             let role = env.raw("HASURA_GRAPHQL_ROLE");
             let secret = env.raw("HASURA_GRAPHQL_ADMIN_SECRET");
-            let (graphql_endpoint, url) = HasuraEnv::at(graphql_endpoint);
-            HasuraEnv {
+            let (graphql_endpoint, url) = HasuraSettings::at(graphql_endpoint);
+            HasuraSettings {
                 enabled,
                 response_limit,
                 url,
@@ -461,7 +461,7 @@ impl IndexerEnv {
         let throttle = {
             let chain_metadata = env.u32("ENVIO_THROTTLE_CHAIN_METADATA_INTERVAL_MILLIS");
             let prune_stale_data = env.u32("ENVIO_THROTTLE_PRUNE_STALE_DATA_INTERVAL_MILLIS");
-            ThrottleEnv {
+            ThrottleSettings {
                 chain_metadata_interval_millis: env.dev_default(
                     "ENVIO_THROTTLE_CHAIN_METADATA_INTERVAL_MILLIS",
                     chain_metadata,
@@ -475,7 +475,7 @@ impl IndexerEnv {
             }
         };
 
-        let value = IndexerEnv {
+        let value = RunSettings {
             indexing_max_buffer_size: env.u32("ENVIO_INDEXING_MAX_BUFFER_SIZE").unwrap_or(300_000),
             max_partition_size,
             client_filter_address_threshold: env
@@ -510,12 +510,12 @@ mod tests {
 
     use super::*;
 
-    fn read(vars: &[(&str, &str)]) -> Result<IndexerEnv, String> {
+    fn read(vars: &[(&str, &str)]) -> Result<RunSettings, String> {
         let vars: HashMap<String, String> = vars
             .iter()
             .map(|(name, value)| (name.to_string(), value.to_string()))
             .collect();
-        IndexerEnv::read(
+        RunSettings::read(
             &|name| vars.get(name).cloned(),
             Terminal {
                 stdout_is_tty: true,
@@ -527,7 +527,7 @@ mod tests {
     fn an_empty_environment_reads_as_the_dev_defaults() {
         assert_eq!(
             read(&[]).unwrap(),
-            IndexerEnv {
+            RunSettings {
                 indexing_max_buffer_size: 300_000,
                 max_partition_size: 5_000,
                 client_filter_address_threshold: 100_000,
@@ -536,20 +536,20 @@ mod tests {
                 tui: true,
                 envio_app_url: "https://envio.dev".to_string(),
                 envio_api_token: None,
-                hyper_sync: HyperSyncEnv {
+                hyper_sync: HyperSyncSettings {
                     client_timeout_millis: 120_000,
                     serialization_format: "CapnProto",
                     enable_query_caching: true,
                     log_filter: "info".to_string(),
                 },
-                rpc_sync: RpcSyncEnv::default(),
-                logger: LoggerEnv {
+                rpc_sync: RpcSyncSettings::default(),
+                logger: LoggerSettings {
                     strategy: "console-pretty".to_string(),
                     file: "logs/envio.log".to_string(),
                     level: None,
                     file_level: "trace",
                 },
-                db: DbEnv {
+                db: DbSettings {
                     host: "localhost".to_string(),
                     port: 5433,
                     user: "postgres".to_string(),
@@ -559,8 +559,8 @@ mod tests {
                     ssl_mode: "false",
                     max_connections: 2,
                 },
-                click_house: ClickHouseEnv::default(),
-                hasura: HasuraEnv {
+                click_house: ClickHouseSettings::default(),
+                hasura: HasuraSettings {
                     enabled: true,
                     response_limit: None,
                     graphql_endpoint: "http://localhost:8080/v1/metadata".to_string(),
@@ -569,7 +569,7 @@ mod tests {
                     secret: "testing".to_string(),
                     aggregate_entities: vec![],
                 },
-                throttle: ThrottleEnv {
+                throttle: ThrottleSettings {
                     chain_metadata_interval_millis: 500,
                     prune_stale_data_interval_millis: 30_000,
                 },
@@ -690,7 +690,7 @@ mod tests {
                 .iter()
                 .map(|(name, value)| (name.to_string(), value.to_string()))
                 .collect();
-            IndexerEnv::read(&|name| vars.get(name).cloned(), Terminal { stdout_is_tty })
+            RunSettings::read(&|name| vars.get(name).cloned(), Terminal { stdout_is_tty })
                 .unwrap()
                 .tui
         };

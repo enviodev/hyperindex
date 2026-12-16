@@ -7,7 +7,7 @@ use clap::{CommandFactory, FromArgMatches};
 /// Postgres port and the HyperSync token.
 #[napi_derive::napi(namespace = "testing")]
 pub(crate) fn environment() -> napi::Result<serde_json::Value> {
-    let env = crate::config_parsing::indexer_env::IndexerEnv::from_process()
+    let env = crate::config_parsing::run_settings::RunSettings::from_process()
         .map_err(napi::Error::from_reason)?;
     let mut read = serde_json::json!({
         "logger": env.logger,
@@ -73,7 +73,7 @@ pub(crate) fn run_cli<'env>(
         full_args.extend(args);
 
         let matches = match CommandLineArgs::command()
-            .version(crate::config_parsing::system_config::VERSION)
+            .version(crate::config_parsing::indexer_config::VERSION)
             .try_get_matches_from(&full_args)
         {
             Ok(m) => m,

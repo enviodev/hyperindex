@@ -148,7 +148,7 @@ type writeTiming = {store: store, seconds: float}
 @send
 external openNative: (
   Core.indexerCtor,
-  Null.t<Core.projectConfig>,
+  Null.t<Core.runConfig>,
   overrides,
   Logger.native,
   array<string>,

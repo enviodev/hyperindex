@@ -1,6 +1,6 @@
 //! The one module that reads the process environment, visible only to
 //! `config_parsing`: everything the environment sets reaches the rest of the
-//! crate as config, an `IndexerEnv`, a `ProcessEnv` or a `ProjectEnv`.
+//! crate as config, an `RunSettings`, a `ProcessEnv` or a `ProjectEnv`.
 #![expect(
     clippy::disallowed_methods,
     reason = "the one module the environment is read in"

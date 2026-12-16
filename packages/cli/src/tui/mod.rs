@@ -7,7 +7,7 @@ mod state;
 #[cfg(test)]
 mod testing;
 
-use crate::indexer::config::IndexerConfig;
+use crate::indexer::config::RunConfig;
 use crate::indexer::readings::Readings;
 use crate::logger::{BoundLogger, Level};
 use messages::{Asker, Question};
@@ -301,11 +301,7 @@ struct Tui {
 impl Tui {
     /// Draws the run `readings` reads, from its start, with what `config` says
     /// of the project. Logs what it can't load through `logger`.
-    fn start(
-        config: &IndexerConfig,
-        readings: Arc<Readings>,
-        logger: BoundLogger,
-    ) -> io::Result<Self> {
+    fn start(config: &RunConfig, readings: Arc<Readings>, logger: BoundLogger) -> io::Result<Self> {
         let project_dir = std::env::current_dir()
             .map(|dir| dir.to_string_lossy().into_owned())
             .unwrap_or_default();
@@ -380,7 +376,7 @@ impl Tui {
 /// through `logger`, and the run goes on without it.
 pub(crate) fn draw_until_exit(
     env: Env,
-    config: &IndexerConfig,
+    config: &RunConfig,
     readings: Arc<Readings>,
     logger: &BoundLogger,
 ) {

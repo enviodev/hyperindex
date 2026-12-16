@@ -14,8 +14,8 @@ use serde_json::json;
 
 use super::Indexer;
 use super::config::StartupConfig;
-use crate::config_parsing::indexer_env::{ClickHouseEnv, HasuraEnv, IndexerEnv};
-use crate::config_parsing::system_config::VERSION;
+use crate::config_parsing::indexer_config::VERSION;
+use crate::config_parsing::run_settings::{ClickHouseSettings, HasuraSettings, RunSettings};
 use crate::entity_filter::Condition;
 use crate::js_number::{checkpoint_id_from_js, count_to_js, exact_integer};
 use crate::logger::{BoundLogger, Level};
@@ -54,7 +54,7 @@ pub(crate) struct PostgresOptions {
     pub application_name: String,
     pub pg_schema: String,
     /// Tracks a schema the storage creates in Hasura, when it is enabled.
-    pub hasura: Option<HasuraEnv>,
+    pub hasura: Option<HasuraSettings>,
     /// An `envio start --chain` process: builds and looks for a per-chain
     /// entity's indexes on its own chains' partitions only.
     pub isolated: bool,
@@ -93,7 +93,7 @@ impl StorageOptions {
     /// and ClickHouse when the config keeps entities there. Without a config
     /// (`startup`), Postgres alone.
     pub(crate) fn of(
-        env: &IndexerEnv,
+        env: &RunSettings,
         startup: Option<&StartupConfig>,
         overrides: StorageOverrides,
     ) -> Result<Self, String> {
@@ -129,7 +129,7 @@ impl StorageOptions {
 /// Every connection setting has to be there: an unset one would otherwise
 /// reach the server as an empty value and fail there, for a reason naming
 /// neither.
-fn clickhouse_options(env: &ClickHouseEnv) -> Result<ClickHouseOptions, String> {
+fn clickhouse_options(env: &ClickHouseSettings) -> Result<ClickHouseOptions, String> {
     let mut missing = vec![];
     let mut required = |value: &Option<String>, name: &'static str| {
         value.clone().unwrap_or_else(|| {
@@ -1224,7 +1224,7 @@ chains:
         );
         assert_eq!(
             StorageOptions::of(
-                &config.env,
+                &config.settings,
                 Some(&config.startup),
                 StorageOverrides::default()
             ),

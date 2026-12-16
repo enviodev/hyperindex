@@ -10,13 +10,13 @@ use std::sync::Arc;
 use napi::bindgen_prelude::{Function, JsObjectValue, Object, Unknown};
 
 use super::Indexer;
-use super::config::{CommandFields, IndexerConfig, ProjectConfig};
+use super::config::{CommandFields, RunConfig, RunConfigHandle};
 use super::host::{Host, PlannedWorker, StartIndexerOptions};
 use super::startup::Purpose;
 use super::supervisor::{self, ForkSettings, Group, Outcome, WorkerFailed, worker_name};
 use super::{MakeOptions, ServeOptions};
 use crate::clock::ClockHandle;
-use crate::config_parsing::indexer_env::{ClickHouseEnv, IndexerEnv};
+use crate::config_parsing::run_settings::{ClickHouseSettings, RunSettings};
 use crate::executor::{Migration, MigrationAction, StartRun};
 use crate::logger::Level;
 use crate::process_end::{EndingSignal, handle_signals};
@@ -32,14 +32,14 @@ pub(crate) const FAILURE: ExitCode = 1;
 /// Starts the run `run` describes and settles once it has ended.
 pub(crate) async fn start(run: StartRun, host: Host) -> napi::Result<ExitCode> {
     let StartRun {
-        config: system,
+        config: indexer_config,
         reset,
         is_dev,
         click_house,
         chains,
         project_flags,
     } = run;
-    let project_root = system.parsed_project_paths.project_root.clone();
+    let project_root = indexer_config.parsed_project_paths.project_root.clone();
     // Handler files, the effect cache and the generated code are all found
     // from the project root. Node caches its working directory and only its
     // own `process.chdir` clears that cache, so the change goes through it.
@@ -58,7 +58,7 @@ pub(crate) async fn start(run: StartRun, host: Host) -> napi::Result<ExitCode> {
         ))
     })?;
     // A split run's workers find the config the operator named from it.
-    let config_path = system
+    let config_path = indexer_config
         .parsed_project_paths
         .config_relative_to_root()
         .to_string_lossy()
@@ -73,9 +73,9 @@ pub(crate) async fn start(run: StartRun, host: Host) -> napi::Result<ExitCode> {
         is_dev: Some(is_dev),
         project_flags: Some(project_flags),
     };
-    let mut env = IndexerEnv::from_process().map_err(napi::Error::from_reason)?;
+    let mut env = RunSettings::from_process().map_err(napi::Error::from_reason)?;
     if let Some(click_house) = click_house {
-        env.click_house = ClickHouseEnv {
+        env.click_house = ClickHouseSettings {
             host: Some(click_house.host),
             username: Some(click_house.username),
             password: Some(click_house.password),
@@ -83,9 +83,9 @@ pub(crate) async fn start(run: StartRun, host: Host) -> napi::Result<ExitCode> {
             ..env.click_house
         };
     }
-    let project_config = ProjectConfig::for_run(Arc::new(system), command, env)?;
-    let config = project_config.inner.clone();
-    if !host.load(project_config).await? {
+    let run_config = RunConfigHandle::for_run(Arc::new(indexer_config), command, env)?;
+    let config = run_config.inner.clone();
+    if !host.load(run_config).await? {
         return Ok(FAILURE);
     }
     match supervisor::plan_for_run(&config) {
@@ -123,7 +123,7 @@ pub(crate) async fn migrate(migration: Migration, host: &Host) -> napi::Result<(
 /// Makes the indexer of `config` the way a run serves it, on the stores the
 /// environment names.
 pub(crate) async fn make_indexer(
-    config: Arc<IndexerConfig>,
+    config: Arc<RunConfig>,
     purpose: Purpose,
     reset: bool,
     serve: Option<ServeOptions>,
@@ -158,7 +158,7 @@ pub(crate) async fn make_indexer(
 
 /// Runs every chain in this process. The handlers are type-checked while
 /// the storage is made ready, and a check that fails ends the run there.
-async fn index(config: Arc<IndexerConfig>, reset: bool, host: &Host) -> napi::Result<ExitCode> {
+async fn index(config: Arc<RunConfig>, reset: bool, host: &Host) -> napi::Result<ExitCode> {
     let Some(indexer) = make_checked(config, Purpose::Index, reset, host).await? else {
         return Ok(FAILURE);
     };
@@ -176,7 +176,7 @@ async fn index(config: Arc<IndexerConfig>, reset: bool, host: &Host) -> napi::Re
 /// The run's serving indexer, made while the host type-checks the handlers.
 /// None once the check failed, which it has logged: the run ends there.
 async fn make_checked(
-    config: Arc<IndexerConfig>,
+    config: Arc<RunConfig>,
     purpose: Purpose,
     reset: bool,
     host: &Host,
@@ -211,7 +211,7 @@ struct Split {
 /// chain, forks a worker per plan entry, and serves the run's metrics, console
 /// and display from what they report. Settles once every worker has exited.
 async fn supervise(
-    config: Arc<IndexerConfig>,
+    config: Arc<RunConfig>,
     workers: &[PlannedWorker],
     split: Split,
     host: &Host,
@@ -245,7 +245,7 @@ async fn supervise(
         &json!({
             "chains": config.startup.chains.len(),
             "processes": workers.len(),
-            "maxConnections": config.env.db.max_connections,
+            "maxConnections": config.settings.db.max_connections,
         }),
     );
 
@@ -266,7 +266,7 @@ async fn supervise(
 
     // Decided before the first fork: it is what makes a worker's output the
     // supervisor's to print.
-    let draws_progress = config.env.tui;
+    let draws_progress = config.settings.tui;
     let group = Group::fork(
         workers,
         &host.entry().await?,
@@ -277,7 +277,7 @@ async fn supervise(
             hold_realtime: !indexer.is_realtime(),
             is_dev: config.host.is_dev,
             config_path: split.config_path,
-            indexer_env: config.env.clone(),
+            run_settings: config.settings.clone(),
             pipe_output: draws_progress,
         },
         &supervisor::print_output(),

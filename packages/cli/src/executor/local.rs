@@ -1,9 +1,9 @@
 use crate::{
     cli_args::clap_definitions::{DbMigrateSubcommands, LocalCommandTypes, LocalDockerSubcommands},
-    config_parsing::{indexer_env::IndexerEnv, system_config::SystemConfig},
+    config_parsing::{indexer_config::IndexerConfig, run_settings::RunSettings},
     docker_env,
     executor::{HostWork, Migration, MigrationAction},
-    indexer::config::{CommandFields, IndexerConfig},
+    indexer::config::{CommandFields, RunConfig},
     project_paths::ParsedProjectPaths,
 };
 use anyhow::{Context, Result};
@@ -15,15 +15,15 @@ pub(super) async fn run_local(
     project_flags: &str,
 ) -> Result<Option<HostWork>> {
     let config =
-        SystemConfig::parse_from_project_files(project_paths).context("Failed parsing config")?;
+        IndexerConfig::parse_from_project_files(project_paths).context("Failed parsing config")?;
 
     match local_commands {
         LocalCommandTypes::Docker(subcommand) => match subcommand {
             LocalDockerSubcommands::Up => {
-                // local docker up intentionally doesn't propagate indexer_env
+                // local docker up intentionally doesn't propagate run_settings
                 // since it doesn't spawn the indexer; callers are expected
                 // to run `envio start`/`envio dev` afterwards, which will
-                // compute the indexer_env fresh.
+                // compute the run_settings fresh.
                 docker_env::up(docker_env::UpOptions {
                     project_root: &config.parsed_project_paths.project_root,
                     clickhouse: config.storage.clickhouse.is_some(),
@@ -37,8 +37,8 @@ pub(super) async fn run_local(
             }
         },
         LocalCommandTypes::DbMigrate(subcommand) => {
-            let env = IndexerEnv::from_process().map_err(anyhow::Error::msg)?;
-            let config = IndexerConfig::new(
+            let env = RunSettings::from_process().map_err(anyhow::Error::msg)?;
+            let config = RunConfig::new(
                 &config,
                 &CommandFields {
                     project_flags: Some(project_flags.to_string()),

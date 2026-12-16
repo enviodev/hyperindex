@@ -9,7 +9,7 @@ use napi_derive::napi;
 use tokio::sync::oneshot;
 
 use super::Indexer;
-use super::config::ProjectConfig;
+use super::config::RunConfigHandle;
 use super::supervisor::Entry;
 use crate::logger::Logger;
 
@@ -40,7 +40,7 @@ pub(crate) struct PlannedWorker {
 pub(crate) struct Host {
     /// The process's logger, which JavaScript logs through too.
     pub(crate) logger: Logger,
-    load: HostFunction<ProjectConfig, bool>,
+    load: HostFunction<RunConfigHandle, bool>,
     type_check: HostFunction<(), Promise<bool>>,
     start_indexer: HostFunction<FnArgs<(Indexer, StartIndexerOptions)>, Promise<bool>>,
     js_thread: ThreadsafeFunction<JsThreadJob, (), (), Status, false, true>,
@@ -78,7 +78,7 @@ impl Host {
 
     /// Makes `config` the process's: JavaScript reads it from here on. False
     /// when JavaScript can't run the project, which it has logged.
-    pub(crate) async fn load(&self, config: ProjectConfig) -> napi::Result<bool> {
+    pub(crate) async fn load(&self, config: RunConfigHandle) -> napi::Result<bool> {
         self.load
             .call_async(config)
             .await

@@ -22,11 +22,11 @@ use tokio::net::UnixStream;
 use tokio::net::unix::OwnedWriteHalf;
 use tokio::sync::{mpsc, oneshot};
 
-use super::config::IndexerConfig;
+use super::config::RunConfig;
 use super::host::PlannedWorker;
 use crate::clock::ClockHandle;
-use crate::config_parsing::indexer_env::{ClickHouseEnv, DbEnv, IndexerEnv};
 use crate::config_parsing::process_env::forked_environment;
+use crate::config_parsing::run_settings::{ClickHouseSettings, DbSettings, RunSettings};
 use crate::logger::{BoundLogger, Level};
 use crate::storage::types::Sequence;
 
@@ -93,12 +93,12 @@ pub(crate) fn plan(chain_ids: &[i64], max_connections: u32) -> Option<Vec<Planne
 /// which only holds while no entity has rows another chain can reach. A run
 /// that is already one chain's process doesn't split again: whoever started
 /// it owns the layout.
-pub(crate) fn plan_for_run(config: &IndexerConfig) -> Option<Vec<PlannedWorker>> {
+pub(crate) fn plan_for_run(config: &RunConfig) -> Option<Vec<PlannedWorker>> {
     if config.startup.isolated || config.schema.sequence != Sequence::PerChain {
         return None;
     }
     let chain_ids: Vec<i64> = config.startup.chains.iter().map(|chain| chain.id).collect();
-    plan(&chain_ids, config.env.db.max_connections)
+    plan(&chain_ids, config.settings.db.max_connections)
 }
 
 /// What a supervisor tells the process it forks, in `ENVIO_INTERNAL_WORKER`:
@@ -127,7 +127,7 @@ pub(crate) struct WorkerSettings {
     pub(crate) indexing_max_buffer_size: u32,
     pub(crate) in_memory_objects_target: u32,
     /// The supervisor's: `envio dev` sets its own over the environment.
-    pub(crate) click_house: ClickHouseEnv,
+    pub(crate) click_house: ClickHouseSettings,
 }
 
 impl WorkerSettings {
@@ -140,11 +140,11 @@ impl WorkerSettings {
 
     /// The settings this worker runs with: its own environment's, with its
     /// slices of the run's budgets and the supervisor's ClickHouse.
-    pub(crate) fn settings_of(&self, env: IndexerEnv) -> IndexerEnv {
-        IndexerEnv {
+    pub(crate) fn settings_of(&self, env: RunSettings) -> RunSettings {
+        RunSettings {
             indexing_max_buffer_size: self.indexing_max_buffer_size,
             in_memory_objects_target: self.in_memory_objects_target,
-            db: DbEnv {
+            db: DbSettings {
                 max_connections: self.max_connections,
                 ..env.db
             },
@@ -199,7 +199,7 @@ pub(crate) struct ForkSettings {
     pub(crate) config_path: String,
     /// The run's settings: each worker gets a share of its budgets, a log
     /// file next to its own, and its ClickHouse.
-    pub(crate) indexer_env: Arc<IndexerEnv>,
+    pub(crate) run_settings: Arc<RunSettings>,
     /// A run that draws a display reads its workers' output instead of
     /// letting them write to the terminal behind the frame's back.
     pub(crate) pipe_output: bool,
@@ -421,14 +421,14 @@ impl Group {
                 config_path: settings.config_path.clone(),
                 max_connections: worker.max_connections,
                 indexing_max_buffer_size: memory_share(
-                    settings.indexer_env.indexing_max_buffer_size,
+                    settings.run_settings.indexing_max_buffer_size,
                     workers.len(),
                 ),
                 in_memory_objects_target: memory_share(
-                    settings.indexer_env.in_memory_objects_target,
+                    settings.run_settings.in_memory_objects_target,
                     workers.len(),
                 ),
-                click_house: settings.indexer_env.click_house.clone(),
+                click_house: settings.run_settings.click_house.clone(),
             };
             let mut overrides = HashMap::new();
             overrides.insert(
@@ -437,7 +437,7 @@ impl Group {
             );
             overrides.insert(
                 "LOG_FILE".to_string(),
-                worker_log_file_path(index, &settings.indexer_env.logger.file),
+                worker_log_file_path(index, &settings.run_settings.logger.file),
             );
             if force_color {
                 overrides.insert("FORCE_COLOR".to_string(), "1".to_string());
@@ -929,7 +929,7 @@ mod tests {
                 hold_realtime: fixture.hold_realtime,
                 is_dev: false,
                 config_path: "config.yaml".to_string(),
-                indexer_env: Arc::new(crate::indexer::config::tests::test_env()),
+                run_settings: Arc::new(crate::indexer::config::tests::test_env()),
                 pipe_output: fixture.pipe_output,
             },
             &on_output,
@@ -967,7 +967,7 @@ mod tests {
                 hold_realtime: true,
                 is_dev: true,
                 config_path: "config.head.yaml".to_string(),
-                indexer_env: Arc::new(env.clone()),
+                run_settings: Arc::new(env.clone()),
                 pipe_output: false,
             },
             &print_output(),
@@ -1350,9 +1350,9 @@ chains:
                 ..CommandFields::default()
             },
         );
-        let mut env = (*config.env).clone();
+        let mut env = (*config.settings).clone();
         env.db.max_connections = max_connections;
-        config.env = std::sync::Arc::new(env);
+        config.settings = std::sync::Arc::new(env);
         plan_for_run(&config)
             .map(|workers| workers.into_iter().map(|worker| worker.chain_ids).collect())
     }

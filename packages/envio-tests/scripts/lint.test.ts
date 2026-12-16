@@ -873,7 +873,7 @@ test("logging in a test", () => {
 test("the runtime reading the environment", () => {
   const path = "packages/envio/src/processing/Batch.res";
   const fix =
-    "Read it in packages/cli/src/config_parsing/indexer_env.rs, add it to HostConfig in packages/cli/src/indexer/config.rs, and read it from the config.";
+    "Read it in packages/cli/src/config_parsing/run_settings.rs, add it to HostConfig in packages/cli/src/indexer/config.rs, and read it from the config.";
   const host = "packages/envio/src/run/CliHost.res";
   const core = "packages/envio/src/Core.res";
   const bad = [

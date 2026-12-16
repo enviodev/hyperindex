@@ -594,7 +594,7 @@ impl Logger {
     /// starts.
     #[napi(factory)]
     pub fn from_environment() -> napi::Result<Logger> {
-        let env = crate::config_parsing::indexer_env::IndexerEnv::from_process()
+        let env = crate::config_parsing::run_settings::RunSettings::from_process()
             .map_err(napi::Error::from_reason)?;
         let logger = env.logger;
         Logger::make(LoggerConfig {

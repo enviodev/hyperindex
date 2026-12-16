@@ -8,7 +8,7 @@ use std::ffi::OsString;
 use std::io::IsTerminal;
 
 use super::env;
-use super::indexer_env::{Terminal, parse_bool, shows_progress_display};
+use super::run_settings::{Terminal, parse_bool, shows_progress_display};
 
 /// How the terminal shows colour, as the environment says.
 #[derive(Clone, Debug, Default)]

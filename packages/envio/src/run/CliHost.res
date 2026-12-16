@@ -10,7 +10,7 @@ type startIndexerOptions = {holdRealtime: bool}
 type t = {
   // The process's logger: Rust logs through the same one.
   logger: Logger.native,
-  load: Core.projectConfig => bool,
+  load: Core.runConfig => bool,
   typeCheck: unit => promise<bool>,
   startIndexer: (Indexer.t, startIndexerOptions) => promise<bool>,
 }
