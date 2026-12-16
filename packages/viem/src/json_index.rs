@@ -33,8 +33,8 @@
 //!   other. The addresses are appended to the text, after the JSON, hashed
 //!   here, off the JS thread.
 //!
-//! A `type` string also carries its value (`type:s0x2`): which fields a
-//! transaction has depends on it.
+//! A `type` string of at most six letters and digits also carries its
+//! value (`type:s0x2`): which fields a transaction has depends on it.
 //!
 //! Shapes are numbered once per `Shapes`, so each crosses to JS once.
 //!
@@ -515,7 +515,14 @@ impl Indexer<'_> {
                 shape.extend_from_slice(key);
                 shape.push(b':');
                 shape.push(kind);
-                if kind == b's' && key == b"type" && end - i <= 8 {
+                // Letters and digits only: `,` and `:` would end the field.
+                if kind == b's'
+                    && key == b"type"
+                    && end - i <= 8
+                    && self.json[i + 1..end - 1]
+                        .iter()
+                        .all(u8::is_ascii_alphanumeric)
+                {
                     shape.extend_from_slice(&self.json[i + 1..end - 1]);
                 }
                 i = self.skip_whitespace(end);
