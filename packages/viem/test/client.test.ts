@@ -425,14 +425,14 @@ test.each([mainnet, base])("getBlock, getTransaction, getTransactionReceipt and 
 });
 
 test("getBlock, getTransaction and getTransactionReceipt on an OP Stack chain build their result without JSON.parse, as on Ethereum", async () => {
-  const hash = `0x${"22".repeat(32)}`;
+  const hash: envio.Hex = `0x${"22".repeat(32)}`;
   const replies: Record<string, unknown> = {
     eth_getBlockByNumber: { hash, number: "0x5", timestamp: "0x6", transactions: [hash], baseFeePerGas: "0x1", stateRoot: hash },
     eth_getTransactionByHash: { hash, type: "0x7e", from: addresses[1], mint: "0x5", sourceHash: hash, isSystemTx: false, nonce: "0x1", value: "0x0" },
     eth_getTransactionReceipt: { transactionHash: hash, type: "0x7e", status: "0x1", logs: [{ address: addresses[1], logIndex: "0x0" }], l1Fee: "0x5", l1FeeScalar: "1.5", depositNonce: "0x3" },
   };
   handler = (r) => ({ body: { jsonrpc: "2.0", id: r.id, result: replies[r.method] } });
-  const parsesPerAction = async (chain: viem.Chain) => {
+  const parsesPerAction = async (chain: envio.Chain) => {
     const client = envio.createPublicClient({ chain, transport: envio.http(url) });
     const counts = [];
     for (const run of [() => client.getBlock({ blockNumber: 5n }), () => client.getTransaction({ hash }), () => client.getTransactionReceipt({ hash })]) {
