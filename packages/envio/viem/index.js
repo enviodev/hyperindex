@@ -371,17 +371,16 @@ const eventPlan = (item) => {
       indexed.push({ param: x, argIndex: i, kind, planId: kind === "decode" ? planOf([x]) : -1 });
     } else nonIndexed.push(x);
   });
-  // The first two address topics are checksummed in one call, which hashes
-  // both at once.
+  // Address topics are checksummed together: the addon hashes up to eight
+  // at once.
   const addressTopics = indexed.flatMap((index, i) => (index.kind === "address" ? [i] : []));
-  const addressPair = addressTopics.length >= 2 ? addressTopics.slice(0, 2) : null;
   const nonIndexedPlan = nonIndexed.length > 0 ? planOf(nonIndexed) : -1;
   // The args object, keyed as viem assigns them: indexed inputs first.
   const keys = [...indexed.map((index) => index.param.name), ...nonIndexed.map((x) => x.name)];
   const buildArgs = isUnnamed
     ? null
     : new Function("t", "d", `return { ${keys.map((k, i) => `${JSON.stringify(k)}: ${i < indexed.length ? `t[${i}]` : `d[${i - indexed.length}]`}`).join(", ")} };`);
-  return { name: item.name, inputs, isUnnamed, indexed, nonIndexed, nonIndexedPlan, buildArgs, addressPair };
+  return { name: item.name, inputs, isUnnamed, indexed, nonIndexed, nonIndexedPlan, buildArgs, addressTopics };
 };
 
 const decodeTopic = (index, topic) => {
@@ -412,36 +411,35 @@ export function decodeEventLog(parameters) {
 // The event a strict decodeEventLog returns for a log whose first topic
 // selects `row` of `compiled`'s events, or `undefined` where viem's must
 // decide (and maybe throw).
-// `addresses`, when given, maps the address topics already decoded in this
-// call to their address: one call's logs often share addresses, and
-// checksumming one hashes it.
+// `addresses`, when given, maps the address topics of this call's logs to
+// their address (see parseEventLogs).
 const decodeEventOfRow = (compiled, row, data, topics, addresses) => {
   const plan = compiled.eventPlans[row];
   if (plan === null) return undefined;
-  const { indexed, addressPair } = plan;
+  const { indexed, addressTopics } = plan;
   const indexedValues = new Array(indexed.length);
-  let pair;
-  if (addressPair !== null) {
-    const [first, second] = addressPair;
-    const firstTopic = topics[first + 1];
-    const secondTopic = topics[second + 1];
-    const firstAddress = addresses?.get(firstTopic);
-    const secondAddress = addresses?.get(secondTopic);
-    if (firstAddress !== undefined && secondAddress !== undefined) pair = [first, firstAddress, second, secondAddress];
-    else {
-      const both = firstTopic && secondTopic ? native.topicAddressPair(firstTopic, secondTopic) : undefined;
-      if (both !== undefined) {
-        pair = [first, both.slice(0, 42), second, both.slice(42)];
-        addresses?.set(firstTopic, pair[1]).set(secondTopic, pair[3]);
-      }
+  // This log's addresses, one string of 42 characters each, where no call
+  // checksummed them.
+  let checksummed;
+  if (addresses === undefined && addressTopics.length > 1) {
+    const list = [];
+    for (const i of addressTopics) {
+      const topic = topics[i + 1];
+      if (!topic) return undefined;
+      list.push(topic);
     }
+    checksummed = native.topicAddresses(list);
+    if (checksummed === undefined) return undefined;
   }
+  let address = 0;
   for (let i = 0; i < indexed.length; i++) {
     const topic = topics[i + 1];
-    const value =
-      pair !== undefined && i === pair[0] ? pair[1]
-      : pair !== undefined && i === pair[2] ? pair[3]
-      : topic ? decodeTopic(indexed[i], topic) : undefined;
+    if (!topic) return undefined;
+    const index = indexed[i];
+    let value;
+    if (index.kind !== "address") value = decodeTopic(index, topic);
+    else if (checksummed !== undefined) value = checksummed.slice(42 * address, 42 * ++address);
+    else value = addresses?.get(topic) ?? native.topicAddress(topic);
     if (value === undefined) return undefined;
     indexedValues[i] = value;
   }
@@ -486,13 +484,42 @@ export function parseEventLogs(parameters) {
   if (!plainEventsOf(abi, compiled)) return viem.parseEventLogs(parameters);
   for (const log of logs) if (log?.eventName !== undefined) return viem.parseEventLogs(parameters);
   const eventName = !parameters.eventName ? undefined : Array.isArray(parameters.eventName) ? parameters.eventName : [parameters.eventName];
+  // Each log's event, and the address topics of all logs, checksummed in one
+  // call: one call's logs often share addresses, and the addon hashes eight
+  // at once.
+  const formattedLogs = new Array(logs.length);
+  const rows = new Int32Array(logs.length);
   const addresses = new Map();
-  const result = [];
-  for (const log of logs) {
+  const pending = [];
+  for (let i = 0; i < logs.length; i++) {
+    const log = logs[i];
     const formattedLog = typeof log.blockNumber === "string" ? viem.formatLog(log) : log;
-    const { topics, data } = formattedLog;
+    formattedLogs[i] = formattedLog;
+    const { topics } = formattedLog;
     const row = rowOfTopic(compiled.events, topics[0]);
+    rows[i] = row;
     if (row < 0) continue;
+    const plan = compiled.eventPlans[row];
+    if (plan === null || (eventName && !eventName.includes(plan.name))) continue;
+    for (const index of plan.addressTopics) {
+      const topic = topics[index + 1];
+      if (typeof topic === "string" && !addresses.has(topic)) {
+        addresses.set(topic, undefined);
+        pending.push(topic);
+      }
+    }
+  }
+  if (pending.length > 0) {
+    const checksummed = native.topicAddresses(pending);
+    // An invalid topic among them: each is checksummed, or not, on its own.
+    if (checksummed !== undefined) for (let i = 0; i < pending.length; i++) addresses.set(pending[i], checksummed.slice(42 * i, 42 * i + 42));
+  }
+  const result = [];
+  for (let i = 0; i < logs.length; i++) {
+    const row = rows[i];
+    if (row < 0) continue;
+    const formattedLog = formattedLogs[i];
+    const { topics, data } = formattedLog;
     const item = compiled.events.values[row];
     if (eventName && !eventName.includes(item.name)) continue;
     const { inputs } = item;

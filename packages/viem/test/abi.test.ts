@@ -125,7 +125,13 @@ test("parseEventLogs matches viem", () => {
   const plain = erc20.filter((x) => !("anonymous" in x));
   const events = plain.filter((x) => x.type === "event") as any[];
   const word = fc.uint8Array({ minLength: 32, maxLength: 32 }).map((b) => viem.bytesToHex(b));
-  const address = fc.constantFrom("0x1111111111111111111111111111111111111111", "0x2222222222222222222222222222222222222222");
+  // Calls checksum their logs' addresses eight at a time: some repeat, some don't.
+  const address = fc.oneof(
+    fc.constantFrom("0x1111111111111111111111111111111111111111", "0x2222222222222222222222222222222222222222"),
+    fc.uint8Array({ minLength: 20, maxLength: 20 }).map((b) => viem.bytesToHex(b)),
+  );
+  // A topic no address decodes from, uppercase digits, or none.
+  const oddWord = fc.constantFrom(`0x${"zz".repeat(32)}`, "0x1234", `0x${"AB".repeat(32)}`, `0X${"ab".repeat(32)}`, "", `0x${"ab".repeat(33)}`);
   const real = fc.tuple(address, address, fc.bigInt({ min: 0n, max: 2n ** 256n - 1n })).map(([from, to, value]) => ({
     topics: viem.encodeEventTopics({ abi: plain, eventName: "Transfer", args: { from, to } }) as string[],
     data: viem.encodeAbiParameters([{ type: "uint256" }], [value]) as string,
@@ -134,7 +140,7 @@ test("parseEventLogs matches viem", () => {
     topics: viem.encodeEventTopics({ abi: plain, eventName: "Named", args: { label, id: `0x${"00".repeat(32)}`, small: 1 } }) as string[],
     data: viem.encodeAbiParameters([{ type: "tuple", components: [{ type: "uint8" }, { type: "string" }] }, { type: "uint256[]" }], [[1, "x"], [value]]) as string,
   }));
-  const random = fc.tuple(fc.constantFrom(...events), fc.array(word, { maxLength: 4 }), encoded).map(([event, words, { data }]) => ({
+  const random = fc.tuple(fc.constantFrom(...events), fc.array(fc.oneof({ weight: 4, arbitrary: word }, { weight: 1, arbitrary: oddWord }), { maxLength: 4 }), encoded).map(([event, words, { data }]) => ({
     topics: [viem.toEventSelector(formatAbiItem(event)), ...words],
     data,
   }));
@@ -160,7 +166,7 @@ test("parseEventLogs matches viem", () => {
   );
   const eventName = fc.constantFrom(undefined, "Transfer", ["Named", "Approval"], "Anon");
   fc.assert(
-    fc.property(fc.array(log, { maxLength: 8 }), fc.constantFrom(plain, erc20), args, eventName, fc.constantFrom(undefined, true, false), (logs, abi, args, eventName, strict) =>
+    fc.property(fc.array(log, { maxLength: 24 }), fc.constantFrom(plain, erc20), args, eventName, fc.constantFrom(undefined, true, false), (logs, abi, args, eventName, strict) =>
       same("parseEventLogs", { abi, logs, args, eventName, strict }),
     ),
     runs,

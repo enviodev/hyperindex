@@ -179,27 +179,38 @@ unsafe extern "C" fn address_word(env: napi_env, info: napi_callback_info) -> na
     })
 }
 
-/// `topicAddress` of two topics, hashed together, as one 84-character
-/// string (JS slices it), or `undefined` unless both are address topics.
-unsafe extern "C" fn topic_address_pair(env: napi_env, info: napi_callback_info) -> napi_value {
-    let [first, second] = unsafe { napi::args::<2>(env, info) };
+/// `topicAddress` of each topic of an array, hashed eight at a time, as one
+/// string of 42 characters each (JS slices it), or `undefined` unless every
+/// one is an address topic.
+unsafe extern "C" fn topic_addresses(env: napi_env, info: napi_callback_info) -> napi_value {
+    let [topics] = unsafe { napi::args::<1>(env, info) };
     SCRATCH.with_borrow_mut(|s| unsafe {
-        let mut addresses = [[0u8; 20]; 2];
-        for (address, topic) in addresses.iter_mut().zip([first, second]) {
+        let mut count = 0u32;
+        if napi::napi_get_array_length(env, topics, &mut count) != 0 {
+            return napi::undefined(env);
+        }
+        let mut lowers = vec![[0u8; 40]; count as usize];
+        for (i, lower) in (0..count).zip(lowers.iter_mut()) {
+            let mut topic = std::ptr::null_mut();
+            napi::napi_get_element(env, topics, i, &mut topic);
             if !napi::read_utf8(env, topic, &mut s.text) {
                 return napi::undefined(env);
             }
-            s.bytes.clear();
-            let decoded = hex::digits(&s.text)
-                .filter(|digits| digits.len() == 64)
-                .is_some_and(|digits| hex::decode_digits_into(digits, &mut s.bytes));
-            match s.bytes.get(12..32) {
-                Some(tail) if decoded => address.copy_from_slice(tail),
+            // `0x` and 64 hex digits, the address in the last 40.
+            match hex::digits(&s.text) {
+                Some(digits)
+                    if digits.len() == 64
+                        && digits.iter().all(|&d| hex::DIGIT[usize::from(d)] != 0xff) =>
+                {
+                    for (l, d) in lower.iter_mut().zip(&digits[24..]) {
+                        *l = d.to_ascii_lowercase();
+                    }
+                }
                 _ => return napi::undefined(env),
             }
         }
-        let mut out = [[0u8; 42]; 2];
-        hash::checksums(&addresses, &mut out);
+        let mut out = vec![[0u8; 42]; lowers.len()];
+        hash::checksums(&lowers, &mut out);
         napi::latin1(env, out.as_flattened())
     })
 }
@@ -605,7 +616,7 @@ unsafe extern "C" fn napi_register_module_v1(env: napi_env, exports: napi_value)
         ("ripemd160", ripemd160),
         ("checksumAddress", checksum_address),
         ("topicAddress", topic_address),
-        ("topicAddressPair", topic_address_pair),
+        ("topicAddresses", topic_addresses),
         ("addressKind", address_kind),
         ("addressWord", address_word),
         ("labelhash", labelhash),

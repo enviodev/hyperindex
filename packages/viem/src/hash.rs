@@ -236,20 +236,16 @@ mod tests {
     }
 }
 
-/// `checksum_bytes` of each address, hashed eight at a time.
-pub(crate) fn checksums(addresses: &[[u8; 20]], out: &mut [[u8; 42]]) {
-    for (addresses, out) in addresses.chunks(8).zip(out.chunks_mut(8)) {
-        let mut lowers = [[0u8; 40]; 8];
-        for (lower, address) in lowers.iter_mut().zip(addresses) {
-            *lower = lower_hex(address);
-        }
-        let lowers = &lowers[..addresses.len()];
+/// The checksummed form of each address's 40 lowercase hex digits, hashed
+/// eight at a time.
+pub(crate) fn checksums(lowers: &[[u8; 40]], out: &mut [[u8; 42]]) {
+    for (lowers, out) in lowers.chunks(8).zip(out.chunks_mut(8)) {
         let mut inputs: [&[u8]; 8] = [&[]; 8];
         for (input, lower) in inputs.iter_mut().zip(lowers) {
             *input = lower;
         }
         let mut hashes = [[0u8; 32]; 8];
-        crate::keccak_x::keccak_many(&inputs[..addresses.len()], &mut hashes[..addresses.len()]);
+        crate::keccak_x::keccak_many(&inputs[..lowers.len()], &mut hashes[..lowers.len()]);
         for ((out, lower), hash) in out.iter_mut().zip(lowers).zip(&hashes) {
             apply_checksum_hash(lower, hash, out);
         }
