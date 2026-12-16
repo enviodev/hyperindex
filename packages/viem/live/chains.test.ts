@@ -26,6 +26,11 @@ const exactly = (value: unknown) =>
 
 // Each library with its own chain object, as its users import it: envio/viem
 // recognizes OP Stack's formatters by identity.
+const erc20Events = viem.parseAbi([
+  "event Transfer(address indexed from, address indexed to, uint256 value)",
+  "event Approval(address indexed owner, address indexed spender, uint256 value)",
+]);
+
 const read = async (library: typeof viem, chain: viem.Chain, url: string, blockNumber: bigint) => {
   const client = library.createPublicClient({ chain, transport: library.http(url, { retryCount: 5 }) });
   const block = await client.getBlock({ blockNumber, includeTransactions: true });
@@ -36,6 +41,9 @@ const read = async (library: typeof viem, chain: viem.Chain, url: string, blockN
     transactions: await Promise.all(hashes.map((hash) => client.getTransaction({ hash }))),
     receipts: await Promise.all(hashes.map((hash) => client.getTransactionReceipt({ hash }))),
     logs: await client.getLogs({ fromBlock: blockNumber, toBlock: blockNumber }),
+    // Decoded, strict and not: the block's ERC-20 and ERC-721 transfers and approvals.
+    events: await client.getContractEvents({ abi: erc20Events, fromBlock: blockNumber, toBlock: blockNumber }),
+    strictEvents: await client.getContractEvents({ abi: erc20Events, fromBlock: blockNumber, toBlock: blockNumber, strict: true }),
   });
 };
 
