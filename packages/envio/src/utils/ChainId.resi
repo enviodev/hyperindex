@@ -2,8 +2,6 @@ type t
 
 type mode = | @as("int32") Int32 | @as("int64") Int64
 
-let modeSchema: S.t<mode>
-
 // Escapes for the boundaries that stay `int`: the handler-facing
 // `context.chain.id` / `Envio.effectChain.id`, and int literals in configs and
 // tests. Both are the identity at runtime: an `int` is already a JS number.

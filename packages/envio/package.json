@@ -50,7 +50,6 @@
     "dotenv": "16.4.5"
   },
   "devDependencies": {
-    "rescript": "12.3.1",
-    "vitest": "4.1.12"
+    "rescript": "12.3.1"
   }
 }

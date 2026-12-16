@@ -245,11 +245,6 @@ type blockHolder
 external payloadBlockHolder: eventPayload => blockHolder = "%identity"
 @set external setHolderBlock: (blockHolder, eventBlock) => unit = "block"
 
-// The log's emitting address (EVM/Fuel; the program id carries it for SVM).
-@get external getPayloadSrcAddress: eventPayload => Address.t = "srcAddress"
-
-@get external getPayloadParams: eventPayload => dict<unknown> = "params"
-
 type genericContractRegisterArgs<'event, 'context> = {
   event: 'event,
   context: 'context,

@@ -55,16 +55,3 @@ let max = (frontier: t) =>
 
 let mergeMin = (a: t, b: t): t => Utils.Dict.mergeWith(a, b, Pervasives.min)
 let mergeMax = (a: t, b: t): t => Utils.Dict.mergeWith(a, b, Pervasives.max)
-
-let equals = (a: t, b: t) => {
-  let same = (a: t, b: t) =>
-    a
-    ->Dict.toArray
-    ->Array.every(((key, checkpointId)) =>
-      switch b->Utils.Dict.dangerouslyGetNonOption(key) {
-      | Some(other) => other == checkpointId
-      | None => checkpointId == Internal.initialCheckpointId
-      }
-    )
-  same(a, b) && same(b, a)
-}
