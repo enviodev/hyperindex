@@ -100,7 +100,7 @@ await new Promise(() => {});
   writeFileSync(path.join(project, "package.json"), '{"type":"module"}');
   writeFileSync(
     path.join(project, ".env"),
-    `SEEN_BY_HANDLERS="from the project's .env"\n`,
+    "SEEN_BY_HANDLERS=from the project's .env\n",
   );
   const run = spawn(
     process.execPath,
