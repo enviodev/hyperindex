@@ -25,7 +25,7 @@ let summarizeSelections = (queries: array<MockSource.pendingItemsQuery>) =>
     {
       partitionId: query.partitionId,
       events: selection.onEventRegistrations->Array.map(registration =>
-        `${registration.eventConfig.contractName}.${registration.eventConfig.name}`
+        `${registration.contractName}.${registration.eventName}`
       ),
     }
   })

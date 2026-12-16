@@ -9,12 +9,16 @@ type item = {
 
 let toInternalItem = (
   item: item,
-  ~onEventRegistration: Internal.onEventRegistration,
+  ~eventConfig: Internal.eventConfig,
+  ~handler: option<Internal.handler>,
+  ~contractRegister: option<Internal.contractRegister>,
   ~chainId,
 ): Internal.item => {
-  let {contractName, name: eventName} = onEventRegistration.eventConfig
+  let {contractName, name: eventName} = eventConfig
   Internal.Event({
-    onEventRegistration,
+    eventConfig,
+    ?handler,
+    ?contractRegister,
     chainId,
     blockNumber: item.blockHeight,
     logIndex: item.receiptIndex,

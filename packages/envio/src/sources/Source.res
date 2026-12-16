@@ -36,14 +36,6 @@ type failure =
   // using it.
   | Unusable({message: string, blockNumber?: int})
 
-let failureMessage = (failure: failure) =>
-  switch failure {
-  | RateLimited({resetMs}) => `Rate limited for ${resetMs->Int.toString}ms`
-  | BehindHead({blockNumber}) => `Hasn't reached block ${blockNumber->Int.toString} yet`
-  | NarrowRange({toBlock}) => `Asked for a range ending at block ${toBlock->Int.toString} instead`
-  | Backoff({message}) | WrongSourceForQuery({message}) | Unusable({message}) => message
-  }
-
 // A call's result with the requests it made, which count towards the source's
 // metrics whether or not the call succeeded.
 type outcome<'a> = {result: result<'a, failure>, requestStats: array<requestStat>}
@@ -118,11 +110,11 @@ type heightSubscriptionStatus = Live | Down({reason: heightSubscriptionDownReaso
 // registrations select logs, block registrations select blocks, transaction
 // registrations select transactions. Not all of them empty.
 type selection = {
-  onEventRegistrations: array<Internal.onEventRegistration>,
+  onEventRegistrations: array<Core.compiledEvent>,
   // Only the registrations that select block fields: a block handler reading
   // just the number is generated locally and never reaches a source.
-  onBlockRegistrations: array<Internal.onBlockRegistration>,
-  onTransactionRegistrations: array<Internal.onTransactionRegistration>,
+  onBlockRegistrations: array<Core.compiledBlock>,
+  onTransactionRegistrations: array<Core.compiledTransaction>,
   // Contract names this query fetches address-free even though their
   // registrations depend on addresses. The source passes these to the client so
   // their log selections carry no server-side address filter; the client then

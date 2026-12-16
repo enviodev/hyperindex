@@ -59,11 +59,23 @@ type fromUserApiOptions = {
 }
 
 // What only tests call: `#[napi(namespace = "testing")]` in Rust.
+// The registration envio-tests' MockSource delivers its items through.
+type mockEvent = {
+  contractName: string,
+  // Where MockSource put the event in `Config.chain`.
+  contractIndex: int,
+  eventIndex: int,
+  isWildcard: bool,
+  // The callbacks MockSource keeps.
+  handlerSlot: int,
+  contractRegisterSlot?: int,
+}
+
 type testingAddon = {
   projectConfigFromUserApi: (string, fromUserApiOptions) => projectConfig,
   projectConfigWithCommand: (projectConfig, commandFields) => projectConfig,
   indexerTypes: projectConfig => string,
-  addMockEvent: (compiledRegistrations, ChainId.t, string, bool, bool) => int,
+  addMockEvent: (compiledRegistrations, ChainId.t, mockEvent) => int,
 }
 
 type addon = {
@@ -74,7 +86,6 @@ type addon = {
   // Calls the function once as the process ends: on exit, or on a signal
   // nothing else listens for, which the process then ends with.
   finishOnProcessEnd: (unit => unit) => unit,
-  encodeIndexedTopic: (~abiType: string, ~value: unknown) => EvmTypes.Hex.t,
   @as("ProjectConfig")
   projectConfig: projectConfigCtor,
   @as("Registry")
@@ -120,15 +131,6 @@ type addon = {
     ~lengths: array<int>,
   ) => array<Address.t>,
   canonicalContractNames: array<string> => array<string>,
-  // Ordered transaction-field names exposed for the field-code contract test
-  // (the ReScript `transactionFields` arrays must match the Rust ordinals).
-  evmTransactionFieldNames: unit => array<string>,
-  svmTransactionFieldNames: unit => array<string>,
-  // Ordered block-field names for the same contract test (`blockFields` arrays
-  // must match the Rust ordinals).
-  evmBlockFieldNames: unit => array<string>,
-  svmBlockFieldNames: unit => array<string>,
-  fuelBlockFieldNames: unit => array<string>,
 }
 
 @module("node:module") external createRequire: string => {..} = "createRequire"
@@ -384,15 +386,14 @@ type onTransactionCall = {
   callSite: callSite,
 }
 
-// The fields a registration reads when it names its own.
+// The fields a registration reads: its inline ones, or else what config.yaml
+// selects for its event.
 type compiledFields = {
   blockFields: array<string>,
   transactionFields: array<string>,
   instructionFields: array<string>,
   accountActivityFields: array<string>,
   logFields: array<string>,
-  blockMask: float,
-  transactionMask: float,
 }
 
 type compiledEvent = {
@@ -402,12 +403,12 @@ type compiledEvent = {
   handlerSlot?: int,
   contractRegisterSlot?: int,
   isWildcard: bool,
-  filterByAddresses: bool,
   dependsOnAddresses: bool,
   startBlock?: int,
-  fields?: compiledFields,
-  // EVM only.
-  topicFilters?: array<Internal.topicFilter>,
+  fields: compiledFields,
+  // SVM: the instruction and log fields its items deliver, as
+  // `SvmEventItem.item.fields` holds them.
+  svmFields: int,
 }
 
 type compiledBlock = {
@@ -417,7 +418,6 @@ type compiledBlock = {
   startBlock?: int,
   endBlock?: int,
   interval: int,
-  blockFieldMask?: float,
 }
 
 type compiledTransaction = {
@@ -425,8 +425,6 @@ type compiledTransaction = {
   name: string,
   slot: int,
   filter: Internal.transactionFilter,
-  transactionFieldMask: float,
-  blockFieldMask: float,
 }
 
 type compiledChain = {
@@ -471,8 +469,8 @@ module Testing = {
 
   // Adds the registration envio-tests' MockSource delivers its items through
   // and returns its index.
-  let addMockEvent = (registrations, ~chainId, ~contractName, ~isWildcard, ~registers) =>
-    getAddon().testing.addMockEvent(registrations, chainId, contractName, isWildcard, registers)
+  let addMockEvent = (registrations, ~chainId, mockEvent) =>
+    getAddon().testing.addMockEvent(registrations, chainId, mockEvent)
 }
 
 let runCli = args => {

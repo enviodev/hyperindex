@@ -5,18 +5,16 @@ open Vitest
 
 let chainId = 1->ChainId.fromInt
 
-let registration = {
-  "index": 0,
-  "fieldSelection": {"transactionMask": 0., "blockMask": 0.},
-}->(Utils.magic: {..} => Internal.onEventRegistration)
-
-let eventWithPayload = (payload: dict<unknown>): Internal.item => Internal.Event({
-  chainId,
-  blockNumber: 1,
-  logIndex: 0,
-  transactionIndex: 0,
-  onEventRegistration: registration,
-  payload: payload->(Utils.magic: dict<unknown> => Internal.eventPayload),
+let eventWithPayload = (payload: dict<unknown>) => BufferPage.SourceEvent({
+  registrationIndex: 0,
+  item: Internal.Event({
+    eventConfig: TestEventConfig.evm(),
+    chainId,
+    blockNumber: 1,
+    logIndex: 0,
+    transactionIndex: 0,
+    payload: payload->(Utils.magic: dict<unknown> => Internal.eventPayload),
+  }),
 })
 
 let pageOf = items => BufferPage.fromItems(items, ~blocks=[], ~ecosystem=Evm)

@@ -91,15 +91,19 @@ indexer.onInstruction({ program: "Swapper", instruction: "anyAgain" }, async () 
 
 describe("SVM instruction shapes", () => {
   it("registers every instruction, whatever its prefix", t => {
-    let {HandlerRegister.onEventRegistrations: onEventRegistrations} =
-      parsed.registrations().byChainId->Dict.valuesToArray->Array.getUnsafe(0)
-    let shapes = onEventRegistrations->Array.map(
-      reg => {
-        let eventConfig =
-          reg.eventConfig->(Utils.magic: Internal.eventConfig => Internal.svmInstructionEventConfig)
-        (eventConfig.contractName, eventConfig.name, eventConfig.discriminator)
-      },
-    )
+    let chainId = parsed.config.chainMap->ChainMap.keys->Array.getUnsafe(0)->ChainId.toInt
+    let shapes =
+      parsed
+      ->InternalTestIndexer.compiledEvents(~chainId)
+      ->Array.map(
+        reg => {
+          let eventConfig =
+            parsed
+            ->InternalTestIndexer.eventConfigOf(~chainId, reg)
+            ->(Utils.magic: Internal.eventConfig => Internal.svmInstructionEventConfig)
+          (eventConfig.contractName, eventConfig.name, eventConfig.discriminator)
+        },
+      )
     t.expect(shapes).toEqual([
       ("Memo", "memo", None),
       ("Serum", "newOrderV3", Some("0x000a000000")),

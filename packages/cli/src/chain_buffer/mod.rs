@@ -23,10 +23,8 @@ use anyhow::Result;
 use napi::Env;
 use napi::bindgen_prelude::ArrayBuffer;
 use napi_derive::napi;
-use strum::VariantArray;
 
 use crate::address_store::AddressStore;
-use crate::ecosystems::evm::fields::{EvmBlockField, EvmTxField};
 use crate::ecosystems::evm::registration::OnEventRegistrationInput;
 use crate::ecosystems::simulated_value::PlaceholderAddresses;
 use crate::js_number::{count_to_js, field_mask_from_js, u64_to_js};
@@ -231,6 +229,7 @@ pub(crate) struct Shared {
     transaction_masks: Vec<u64>,
     event_block_masks: Vec<u64>,
     contract_registers: matching::ContractRegisters,
+    dispatch: Dispatch,
     /// The placeholder addresses a `simulate` test wrote, turned back from
     /// their stand-ins in every item built.
     placeholders: OnceLock<PlaceholderAddresses>,
@@ -351,6 +350,37 @@ pub struct ChainBufferConfig {
     pub event_block_masks: Vec<f64>,
     /// EVM only.
     pub transaction_registrations: Vec<OnTransactionRegistrationInput>,
+    pub dispatch: Dispatch,
+}
+
+/// What JavaScript runs each of a chain's items with, by registration index:
+/// the items carry it, so JavaScript keeps no registrations of its own.
+#[derive(Clone, Debug, Default)]
+pub struct Dispatch {
+    pub events: Vec<EventDispatch>,
+    /// By block registration index: the handler's callback slot.
+    pub block_slots: Vec<u32>,
+    /// By transaction registration index: the handler's callback slot.
+    pub transaction_slots: Vec<u32>,
+}
+
+#[derive(Clone, Debug)]
+pub struct EventDispatch {
+    pub handler_slot: Option<u32>,
+    pub contract_register_slot: Option<u32>,
+    pub event: EventPosition,
+    /// SVM: the instruction and log fields the handler reads, as
+    /// `deliver::svm_field_bits` packs them.
+    pub svm_fields: u32,
+}
+
+/// An event as `Config.chain` holds it: its contract's position among the
+/// chain's contracts, and its own among that contract's events, both in the
+/// order config.yaml lists them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EventPosition {
+    pub contract: u32,
+    pub event: u32,
 }
 
 /// What a chain's handlers match and decode, as the registrations compiled them:
@@ -365,6 +395,7 @@ pub(crate) struct ChainHandlers {
     pub event_block_masks: Vec<f64>,
     /// EVM only.
     pub transaction_registrations: Vec<OnTransactionRegistrationInput>,
+    pub dispatch: Dispatch,
 }
 
 impl ChainHandlers {
@@ -382,6 +413,7 @@ impl ChainHandlers {
             transaction_masks: self.transaction_masks,
             event_block_masks: self.event_block_masks,
             transaction_registrations: self.transaction_registrations,
+            dispatch: self.dispatch,
         }
     }
 }
@@ -406,6 +438,7 @@ impl ChainBufferConfig {
             transaction_masks: vec![],
             event_block_masks: vec![],
             transaction_registrations: vec![],
+            dispatch: Dispatch::default(),
         }
     }
 }
@@ -546,7 +579,7 @@ impl ChainBuffer {
             }
             let meta = built.items.iter().map(walk::Item::meta).collect();
             Ok(HeldItems {
-                items: Some(deliver::lay_out(built)?),
+                items: Some(deliver::lay_out(built, &shared.dispatch)?),
                 meta,
             })
         })
@@ -693,6 +726,7 @@ impl ChainBuffer {
                 transaction_masks: field_masks_from_js(&config.transaction_masks)?,
                 event_block_masks: field_masks_from_js(&config.event_block_masks)?,
                 contract_registers,
+                dispatch: config.dispatch,
                 placeholders: OnceLock::new(),
             }),
             tables: Arc::new(Mutex::new(Tables {
@@ -916,53 +950,6 @@ impl ChainBuffer {
     }
 }
 
-#[cfg_attr(
-    test,
-    expect(
-        dead_code,
-        reason = "called only by the exports below, which a test never calls"
-    )
-)]
-fn field_names<F: Copy>(variants: &[F], name: impl Fn(F) -> &'static str) -> Vec<String> {
-    variants
-        .iter()
-        .map(|&field| name(field).to_string())
-        .collect()
-}
-
-// The field orders below are the bit positions of the selection masks, which
-// the ReScript field arrays are tested against. Reached only through the
-// addon's C ABI, which the test target does not build.
-#[napi]
-#[cfg_attr(test, allow(dead_code))]
-pub(crate) fn evm_block_field_names() -> Vec<String> {
-    field_names(EvmBlockField::VARIANTS, EvmBlockField::name)
-}
-
-#[napi]
-#[cfg_attr(test, allow(dead_code))]
-pub(crate) fn evm_transaction_field_names() -> Vec<String> {
-    field_names(EvmTxField::VARIANTS, EvmTxField::name)
-}
-
-#[napi]
-#[cfg_attr(test, allow(dead_code))]
-pub(crate) fn svm_block_field_names() -> Vec<String> {
-    field_names(svm::SvmBlockField::VARIANTS, svm::SvmBlockField::name)
-}
-
-#[napi]
-#[cfg_attr(test, allow(dead_code))]
-pub(crate) fn svm_transaction_field_names() -> Vec<String> {
-    field_names(svm::SvmTxField::VARIANTS, svm::SvmTxField::name)
-}
-
-#[napi]
-#[cfg_attr(test, allow(dead_code))]
-pub(crate) fn fuel_block_field_names() -> Vec<String> {
-    field_names(fuel::FuelBlockField::VARIANTS, fuel::FuelBlockField::name)
-}
-
 #[cfg(test)]
 mod tests {
     use hypersync_client::format::{Address, Hex};
@@ -970,6 +957,7 @@ mod tests {
 
     use super::*;
     use crate::address_store::test_support::{evm_store, fuel_store, svm_store};
+    use crate::ecosystems::evm::fields::{EvmBlockField, EvmTxField};
     use crate::js_value::JsTape;
     use decoded::DecodedEventInput;
     use deliver::Column;
@@ -1006,6 +994,7 @@ mod tests {
                 transaction_masks: vec![],
                 event_block_masks: vec![],
                 transaction_registrations: vec![],
+                dispatch: Default::default(),
             },
             &svm_store(&[]),
         )
@@ -1242,6 +1231,7 @@ mod tests {
                 transaction_masks: vec![],
                 event_block_masks: vec![],
                 transaction_registrations,
+                dispatch: Default::default(),
             },
             &evm_store(&[]),
         )
@@ -1307,6 +1297,7 @@ mod tests {
                 transaction_masks: vec![],
                 event_block_masks: vec![block_mask as f64],
                 transaction_registrations: vec![],
+                dispatch: Default::default(),
             },
             &store,
         )
@@ -1442,6 +1433,7 @@ mod tests {
                 transaction_masks: vec![],
                 event_block_masks: vec![],
                 transaction_registrations: vec![sends],
+                dispatch: Default::default(),
             },
             &evm_store(&[]),
         )
