@@ -221,18 +221,26 @@ static CERTIFICATE_AUTHORITIES: OnceLock<Vec<reqwest::Certificate>> = OnceLock::
 thread_local! {
     /// The connection pool of the lane this thread runs.
     static CLIENT: reqwest::Client = {
-        // Node's fetch, which viem's requests go through, sends exactly this.
+        // What Node's fetch, which viem's requests go through, adds to every
+        // request; a request's own headers take precedence. Some providers
+        // refuse a request with no user-agent.
         let mut headers = reqwest::header::HeaderMap::new();
-        headers.insert(
-            reqwest::header::ACCEPT_ENCODING,
-            reqwest::header::HeaderValue::from_static("gzip, deflate"),
-        );
+        for (name, value) in [
+            (reqwest::header::ACCEPT_ENCODING, "gzip, deflate"),
+            (reqwest::header::ACCEPT_LANGUAGE, "*"),
+            (reqwest::header::USER_AGENT, "node"),
+        ] {
+            headers.insert(name, reqwest::header::HeaderValue::from_static(value));
+        }
+        headers.insert("sec-fetch-mode", reqwest::header::HeaderValue::from_static("cors"));
         let mut builder = reqwest::Client::builder()
             .default_headers(headers)
             // Node's fetch reads no proxy setting on its own; when Node is
             // told to (NODE_USE_ENV_PROXY), envio/viem's `http` leaves the
             // requests to it.
             .no_proxy()
+            // As many redirects as Node's fetch follows.
+            .redirect(reqwest::redirect::Policy::limited(20))
             // The certificate authorities Node's fetch trusts, and no others.
             .tls_built_in_root_certs(false);
         for certificate in CERTIFICATE_AUTHORITIES.get().map(Vec::as_slice).unwrap_or_default() {

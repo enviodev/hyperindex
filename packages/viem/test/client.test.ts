@@ -8,7 +8,7 @@ import * as envio from "envio/viem";
 import { mainnet } from "viem/chains";
 import { afterAll, beforeAll, expect, test } from "vitest";
 
-type Reply = { status?: number; contentType?: string; body: unknown } | "hang";
+type Reply = { status?: number; contentType?: string; headers?: Record<string, string>; body: unknown } | "hang";
 type Handler = (request: any, headers: http.IncomingHttpHeaders) => Reply;
 
 let handler: Handler = () => ({ body: {} });
@@ -29,6 +29,7 @@ beforeAll(async () => {
       const first = replies[0] as Exclude<Reply, "hang">;
       res.statusCode = first.status ?? 200;
       res.setHeader("content-type", first.contentType ?? "application/json");
+      for (const [name, value] of Object.entries(first.headers ?? {})) res.setHeader(name, value);
       const payload = Array.isArray(body) && first.status === undefined ? replies.map((r: any) => r.body) : first.body;
       const reply = typeof payload === "string" ? payload : JSON.stringify(payload);
       // Compressed as a provider would, when the client accepts it.
@@ -103,14 +104,13 @@ const outcome = async (run: () => Promise<unknown>): Promise<Outcome> => {
     return { error: `${e?.constructor?.name}: ${e?.message}` };
   }
 };
-// What the server saw: each request without its id, and the headers viem sets.
+// What the server saw: each request without its id, and its headers but
+// `connection`, which Node's fetch sets to HTTP/1.1's default and HTTP/2
+// does not allow, and `content-length`, which counts the id.
 const requests = () =>
-  seen.splice(0).map(({ body, headers }) => ({
+  seen.splice(0).map(({ body, headers: { connection, "content-length": length, ...headers } }) => ({
     body: (Array.isArray(body) ? body : [body]).map(({ id, ...rest }: any) => rest),
-    authorization: headers.authorization,
-    custom: headers["x-custom"],
-    contentType: headers["content-type"],
-    acceptEncoding: headers["accept-encoding"],
+    headers,
   }));
 
 /** Runs `run` with viem's client and envio/viem's; both must agree. */
@@ -207,6 +207,12 @@ test("credentials in the URL and fetchOptions headers reach the server as viem s
     url: withCredentials,
     transport: { fetchOptions: { headers: { "x-custom": "yes" } } },
   });
+});
+
+test("a redirect loop fails after as many redirects as Node's fetch follows", async () => {
+  handler = () => ({ status: 307, headers: { location: url }, body: "" });
+  // The failed read is retried once through viem, which follows the loop again.
+  await same((c) => c.getBlockNumber({ cacheTime: 0 }), { sameRequests: false, extraRequests: 21 });
 });
 
 test("other actions go through the native fetch and return what viem returns", async () => {
