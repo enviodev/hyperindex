@@ -1,0 +1,37 @@
+{"programType":"contract","specVersion":"1","encodingVersion":"1",
+"concreteTypes":[
+{"type":"()","concreteTypeId":"c_unit"},
+{"type":"u8","concreteTypeId":"c_u8"},
+{"type":"u64","concreteTypeId":"c_u64"},
+{"type":"bool","concreteTypeId":"c_bool"},
+{"type":"b256","concreteTypeId":"c_b256"},
+{"type":"u256","concreteTypeId":"c_u256"},
+{"type":"raw untyped slice","concreteTypeId":"c_slice"},
+{"type":"struct std::bytes::Bytes","concreteTypeId":"c_bytes","metadataTypeId":2},
+{"type":"struct Wrapper<u64>","concreteTypeId":"c_w64","metadataTypeId":0,"typeArguments":["c_u64"]},
+{"type":"struct Wrapper<bool>","concreteTypeId":"c_wbool","metadataTypeId":0,"typeArguments":["c_bool"]},
+{"type":"struct Big","concreteTypeId":"c_big","metadataTypeId":3},
+{"type":"struct lib_a::Transfer","concreteTypeId":"c_dupa","metadataTypeId":4},
+{"type":"struct lib_b::Mint","concreteTypeId":"c_dupb","metadataTypeId":5}
+],
+"metadataTypes":[
+{"type":"struct Wrapper","metadataTypeId":0,"components":[{"name":"value","typeId":1}],"typeParameters":[1]},
+{"type":"generic T","metadataTypeId":1},
+{"type":"struct std::bytes::Bytes","metadataTypeId":2,"components":[{"name":"len","typeId":"c_u64"}]},
+{"type":"struct Big","metadataTypeId":3,"components":[
+ {"name":"a","typeId":"c_u8"},{"name":"flag","typeId":"c_bool"},{"name":"id","typeId":"c_b256"},{"name":"big","typeId":"c_u256"},
+ {"name":"inner","typeId":0,"typeArguments":[{"name":"","typeId":"c_u8"}]},
+ {"name":"data","typeId":"c_bytes"},{"name":"class","typeId":"c_u8"},{"name":"type","typeId":"c_bool"}]},
+{"type":"struct lib_a::Transfer","metadataTypeId":4,"components":[{"name":"x","typeId":"c_u8"}]},
+{"type":"struct lib_b::Mint","metadataTypeId":5,"components":[{"name":"y","typeId":"c_bool"}]}
+],
+"functions":[],
+"loggedTypes":[
+{"logId":"101","concreteTypeId":"c_w64"},
+{"logId":"102","concreteTypeId":"c_wbool"},
+{"logId":"103","concreteTypeId":"c_big"},
+{"logId":"104","concreteTypeId":"c_dupa"},
+{"logId":"105","concreteTypeId":"c_dupb"},
+{"logId":"106","concreteTypeId":"c_slice"},
+{"logId":"107","concreteTypeId":"c_bytes"}
+],"messagesTypes":[],"configurables":[]}

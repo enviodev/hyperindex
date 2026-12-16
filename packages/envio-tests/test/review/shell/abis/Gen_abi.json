@@ -1,0 +1,9 @@
+[
+ {"type":"event","name":"MessageSent","anonymous":false,"inputs":[{"name":"chainId","type":"uint256","indexed":false},{"name":"id","type":"bytes32","indexed":true},{"name":"sender","type":"address","indexed":false}]},
+ {"type":"event","name":"OrderFilled","anonymous":false,"inputs":[{"name":"order","type":"tuple","indexed":true,"components":[{"name":"maker","type":"address"},{"name":"amount","type":"uint256"}]},{"name":"ids","type":"uint256[]","indexed":true},{"name":"amount","type":"uint256","indexed":false}]},
+ {"type":"event","name":"Mixed","anonymous":false,"inputs":[{"name":"","type":"address","indexed":false},{"name":"Owner","type":"address","indexed":false},{"name":"owner","type":"address","indexed":false},{"name":"type","type":"uint8","indexed":false}]},
+ {"type":"event","name":"IncreaseObservationCardinalityNextForTheVeryLongNamedEventHere","anonymous":false,"inputs":[{"name":"a","type":"uint256","indexed":false}]},
+ {"type":"event","name":"Transfer","anonymous":false,"inputs":[{"name":"from","type":"address","indexed":true},{"name":"to","type":"address","indexed":true},{"name":"value","type":"uint256","indexed":false}]},
+ {"type":"event","name":"Transfer","anonymous":false,"inputs":[{"name":"from","type":"address","indexed":true},{"name":"to","type":"address","indexed":true},{"name":"tokenId","type":"uint256","indexed":true}]},
+ {"type":"event","name":"Nested","anonymous":false,"inputs":[{"name":"m","type":"uint256[][]","indexed":false}]}
+]

@@ -1,0 +1,3 @@
+[
+ {"type":"event","name":"FlagsSet","anonymous":false,"inputs":[{"name":"user","type":"address","indexed":true},{"name":"flags","type":"bool[]","indexed":false}]}
+]

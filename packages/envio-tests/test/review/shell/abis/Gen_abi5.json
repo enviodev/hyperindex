@@ -1,0 +1,3 @@
+[
+ {"type":"event","name":"OrderFilled","anonymous":false,"inputs":[{"name":"order","type":"tuple","indexed":false,"components":[{"name":"maker","type":"address"},{"name":"amount","type":"uint256"}]},{"name":"amount","type":"uint256","indexed":false}]}
+]
