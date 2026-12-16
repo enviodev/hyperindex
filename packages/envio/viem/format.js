@@ -642,22 +642,21 @@ const mergerOf = (shape) => {
   return new Function("e", "l", `return { ${[...first, ...rest].join(", ")} };`);
 };
 
-// For a reply whose list holds logs: a function giving the checksummed
-// address the addon appended for topic `k` of log `i`, or `undefined` where
-// it appended none.
+// For a reply whose list holds logs: its text, and `placeOf(i, k)`, where
+// in the text the checksummed address the addon appended for topic `k` of
+// log `i` is (42 characters), or -1 where it appended none.
 export const topicAddressesOf = (reply) => {
   const { text, index } = reply;
   if (index[0] !== 1) return undefined;
   const positions = index[1];
-  return (i, k) => {
+  const placeOf = (i, k) => {
     const node = index[positions + i];
     const at = topicsAtOf(index[node]);
-    if (at < 0) return undefined;
+    if (at < 0) return -1;
     const count = index[node + at];
-    if (k >= count) return undefined;
-    const place = index[index[node + at + 1] + 2 * count + k];
-    return place < 0 ? undefined : text.slice(place, place + 42);
+    return k < count ? index[index[node + at + 1] + 2 * count + k] : -1;
   };
+  return { text, placeOf };
 };
 
 // Where a log shape's indexed `topics` are in its node, by shape number;

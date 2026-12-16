@@ -15,8 +15,6 @@ import { NotFound, nativeCalls, sendCall, sendIndexed, viemOnly } from "./http.j
 import { IndexedReply, eventLogMergerOf, formatContextsOf, formatList, formatObject, topicAddressesOf, viemFormat } from "./format.js";
 import { celo, zksync } from "./vendor/js/internal/chain-formatters.js";
 
-const addressRegex = /^0x[a-fA-F0-9]{40}$/;
-
 // Digests asked for as bytes are written here and copied out with `slice`.
 // Off-heap (an explicit ArrayBuffer), so the native side can hold its address.
 const scratch = new Uint8Array(new ArrayBuffer(64));
@@ -447,8 +445,9 @@ export function decodeEventLog(parameters) {
 // selects `row` of `compiled`'s events, or `undefined` where viem's must
 // decide (and maybe throw).
 // `addresses`, when given, maps the address topics of this call's logs to
-// their address (see parseEventLogs).
-const decodeEventOfRow = (compiled, row, data, topics, addresses) => {
+// their address, and `topicAddresses` has those of log `logIndex` of the
+// reply they came from (see parseLogs).
+const decodeEventOfRow = (compiled, row, data, topics, addresses, topicAddresses, logIndex) => {
   const plan = compiled.eventPlans[row];
   if (plan === null) return undefined;
   const { indexed, addressTopics } = plan;
@@ -474,7 +473,10 @@ const decodeEventOfRow = (compiled, row, data, topics, addresses) => {
     let value;
     if (index.kind !== "address") value = decodeTopic(index, topic);
     else if (checksummed !== undefined) value = checksummed.slice(42 * address, 42 * ++address);
-    else value = addresses?.get(topic) ?? native.topicAddress(topic);
+    else {
+      const place = topicAddresses === undefined ? -1 : topicAddresses.placeOf(logIndex, i + 1);
+      value = place >= 0 ? topicAddresses.text.slice(place, place + 42) : (addresses?.get(topic) ?? native.topicAddress(topic));
+    }
     if (value === undefined) return undefined;
     indexedValues[i] = value;
   }
@@ -520,9 +522,9 @@ export function parseEventLogs(parameters) {
 
 // parseEventLogs, each result made by `merge(event, log)` where given: the
 // logs then come from one reply, built by eventLogMergerOf's builder.
-// `topicAddress(i, k)`, where given, is the address the addon checksummed
-// for topic `k` of log `i` of that reply.
-const parseLogs = (parameters, merge, topicAddress) => {
+// `topicAddresses`, where given, has the addresses the addon checksummed
+// for that reply's address topics (format.js's topicAddressesOf).
+const parseLogs = (parameters, merge, topicAddresses) => {
   const { abi, args, logs, strict = true } = parameters;
   if (typeof strict !== "boolean" || !Array.isArray(abi) || !Array.isArray(logs)) return viem.parseEventLogs(parameters);
   const compiled = compiledAbiOf(abi);
@@ -548,10 +550,10 @@ const parseLogs = (parameters, merge, topicAddress) => {
     if (plan === null || (eventName && !eventName.includes(plan.name))) continue;
     for (const index of plan.addressTopics) {
       const topic = topics[index + 1];
+      if (topicAddresses !== undefined && topicAddresses.placeOf(i, index + 1) >= 0) continue;
       if (typeof topic === "string" && !addresses.has(topic)) {
-        const address = topicAddress?.(i, index + 1);
-        addresses.set(topic, address);
-        if (address === undefined) pending.push(topic);
+        addresses.set(topic, undefined);
+        pending.push(topic);
       }
     }
   }
@@ -574,7 +576,9 @@ const parseLogs = (parameters, merge, topicAddress) => {
     let event;
     if (topics.length - 1 >= indexedInputs && (indexedInputs === inputs.length || (data && data !== "0x"))) {
       try {
-        event = decodeEventOfRow(compiled, row, data, topics, addresses) ?? viem.decodeEventLog({ abi, data, topics, strict: true });
+        event =
+          decodeEventOfRow(compiled, row, data, topics, addresses, topicAddresses, i) ??
+          viem.decodeEventLog({ abi, data, topics, strict: true });
       } catch {}
     }
     if (event === undefined) {
@@ -1657,7 +1661,7 @@ const getLogsOf =
         ];
     const formatLogs = (logs) => logs.map((log) => viem.formatLog(log));
     let merge;
-    let topicAddress;
+    let topicAddresses;
     const formattedLogs =
       calls === undefined
         ? formatLogs(await client.request({ method: "eth_getLogs", params }))
@@ -1670,13 +1674,13 @@ const getLogsOf =
               const logs = formatList(reply, "log");
               if (logs === undefined) return formatLogs(reply.parse());
               merge = eventLogMergerOf(reply);
-              topicAddress = topicAddressesOf(reply);
+              topicAddresses = topicAddressesOf(reply);
               return logs;
             },
             async (signal) => formatLogs(await client.request({ method: "eth_getLogs", params }, { signal })),
           );
     if (!events) return formattedLogs;
-    return parseLogs({ abi: events, args, logs: formattedLogs, strict }, merge, topicAddress);
+    return parseLogs({ abi: events, args, logs: formattedLogs, strict }, merge, topicAddresses);
   };
 
 // viem's getFilterChanges and getFilterLogs (actions/public/getFilterChanges.ts,
@@ -1686,12 +1690,12 @@ const getLogsOf =
 const filterLogsOf = (client, calls, method) => async ({ filter }) => {
   const strict = method === "eth_getFilterChanges" ? "strict" in filter && filter.strict : (filter.strict ?? false);
   const params = [filter.id];
-  const onLogs = (logs, formattedLogs, merge, topicAddress) => {
+  const onLogs = (logs, formattedLogs, merge, topicAddresses) => {
     if (method === "eth_getFilterChanges" && typeof logs[0] === "string") return logs;
     formattedLogs ??= logs.map((log) => viem.formatLog(log));
     const hasAbi = method === "eth_getFilterChanges" ? "abi" in filter && filter.abi : filter.abi;
     if (!hasAbi) return formattedLogs;
-    return parseLogs({ abi: filter.abi, eventName: filter.eventName, logs: formattedLogs, strict }, merge, topicAddress);
+    return parseLogs({ abi: filter.abi, eventName: filter.eventName, logs: formattedLogs, strict }, merge, topicAddresses);
   };
   if (calls === undefined || filter.request !== client.request)
     return onLogs(await filter.request({ method, params }));
