@@ -31,6 +31,8 @@ mod codegen;
 mod commands;
 mod config_parsing;
 mod constants;
+#[cfg(test)]
+mod core_invariant_tests;
 mod docker_env;
 mod executor;
 mod hex;
