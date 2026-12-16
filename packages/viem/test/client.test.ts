@@ -369,6 +369,17 @@ test("getLogs and getContractEvents return what viem returns", async () => {
     }
   }
   handler = (r) => ({ body: { jsonrpc: "2.0", id: r.id, result: r.method === "eth_getLogs" ? rpcLogs : r.method === "eth_blockNumber" ? "0x20" : null } });
+  // An ABI with an anonymous event, and a strict that is no boolean: viem's
+  // parseEventLogs decodes these logs, built as for any other read.
+  const withAnonymous = [
+    ...events,
+    { type: "event", name: "Burn", anonymous: true, inputs: [{ name: "who", type: "address", indexed: true }, { name: "value", type: "uint256", indexed: false }] },
+  ] as const;
+  for (const strict of [true, false, 1 as any]) {
+    await same((c) => c.getContractEvents({ address: token, abi: withAnonymous, strict }).then(exactly));
+    await same((c) => c.getLogs({ events: withAnonymous, strict }).then(exactly));
+    await same((c) => c.getContractEvents({ address: token, abi: events, strict }).then(exactly));
+  }
   await same((c) => c.getLogs({ address: token }));
   await same((c) => c.getLogs({ event: Transfer, fromBlock: 1n, toBlock: 20n, blockRange: 8n }));
   // A client off the native transport decodes logs the same way.

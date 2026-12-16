@@ -12,7 +12,7 @@ export * from "./vendor/js/index.js";
 export { http } from "./http.js";
 import * as viemActions from "./vendor/js/actions.js";
 import { Indexing, NotFound, nativeCalls, sendCall, sendIndexed, viemOnly } from "./http.js";
-import { IndexedReply, eventLogMergerOf, formatContextsOf, formatList, formatObject, topicAddressesOf, viemFormat } from "./format.js";
+import { IndexedReply, eventLogMergerOf, eventLogsOf, fillEventLog, formatContextsOf, formatList, formatObject, topicAddressesOf, viemFormat } from "./format.js";
 import { celo, zksync } from "./vendor/js/internal/chain-formatters.js";
 
 // Digests asked for as bytes are written here and copied out with `slice`.
@@ -515,6 +515,19 @@ const plainEventsOf = (abi, compiled) => {
   return compiled.plainEvents;
 };
 
+// Whether parseLogs decodes logs over `abi` itself, rather than viem's
+// parseEventLogs, for logs without an `eventName` of their own.
+const decodesItself = (abi, strict) => typeof strict === "boolean" && Array.isArray(abi) && plainEventsOf(abi, compiledAbiOf(abi));
+
+// A reply's logs for parseLogs over `abi`, with the `merge` to pass it: each
+// made with its event's keys where parseLogs decodes them itself.
+const replyLogsOf = (reply, abi, strict) => {
+  const slotted = decodesItself(abi, strict) ? eventLogsOf(reply) : undefined;
+  if (slotted !== undefined) return { logs: slotted, merge: fillEventLog };
+  const logs = formatList(reply, "log");
+  return { logs, merge: logs === undefined ? undefined : eventLogMergerOf(reply) };
+};
+
 export function parseEventLogs(parameters) {
   return parseLogs(parameters, undefined, undefined);
 }
@@ -525,9 +538,8 @@ export function parseEventLogs(parameters) {
 // for that reply's address topics (format.js's topicAddressesOf).
 const parseLogs = (parameters, merge, topicAddresses) => {
   const { abi, args, logs, strict = true } = parameters;
-  if (typeof strict !== "boolean" || !Array.isArray(abi) || !Array.isArray(logs)) return viem.parseEventLogs(parameters);
+  if (!decodesItself(abi, strict) || !Array.isArray(logs)) return viem.parseEventLogs(parameters);
   const compiled = compiledAbiOf(abi);
-  if (!plainEventsOf(abi, compiled)) return viem.parseEventLogs(parameters);
   for (const log of logs) if (log?.eventName !== undefined) return viem.parseEventLogs(parameters);
   const eventName = !parameters.eventName ? undefined : Array.isArray(parameters.eventName) ? parameters.eventName : [parameters.eventName];
   // Each log's event, and the address topics of all logs, checksummed in one
@@ -1670,11 +1682,12 @@ const getLogsOf =
             params,
             (reply) => {
               if (!(reply instanceof IndexedReply)) return formatLogs(reply);
-              const logs = formatList(reply, "log");
-              if (logs === undefined) return formatLogs(reply.parse());
-              merge = eventLogMergerOf(reply);
+              if (!events) return formatList(reply, "log") ?? formatLogs(reply.parse());
+              const built = replyLogsOf(reply, events, strict);
+              if (built.logs === undefined) return formatLogs(reply.parse());
+              merge = built.merge;
               topicAddresses = topicAddressesOf(reply);
-              return logs;
+              return built.logs;
             },
             async (signal) => formatLogs(await client.request({ method: "eth_getLogs", params }, { signal })),
             events ? Indexing.valuesAndTopicAddresses : Indexing.values,
@@ -1705,10 +1718,8 @@ const filterLogsOf = (client, calls, method) => async ({ filter }) => {
     params,
     (reply) => {
       if (!(reply instanceof IndexedReply)) return onLogs(reply);
-      const formattedLogs = formatList(reply, "log");
-      return formattedLogs !== undefined
-        ? onLogs(formattedLogs, formattedLogs, eventLogMergerOf(reply), topicAddressesOf(reply))
-        : onLogs(reply.parse());
+      const { logs, merge } = hasAbi ? replyLogsOf(reply, filter.abi, strict) : { logs: formatList(reply, "log"), merge: undefined };
+      return logs !== undefined ? onLogs(logs, logs, merge, topicAddressesOf(reply)) : onLogs(reply.parse());
     },
     async (signal) => onLogs(await client.request({ method, params }, { signal })),
     hasAbi ? Indexing.valuesAndTopicAddresses : Indexing.values,

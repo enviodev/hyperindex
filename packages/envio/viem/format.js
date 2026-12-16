@@ -50,6 +50,9 @@ export const viemFormat = {
   transaction: (raw) => viem.formatTransaction(raw),
   receipt: (raw) => viem.formatTransactionReceipt(raw),
   log: (raw) => viem.formatLog(raw),
+  // A log parseEventLogs fills in (eventLogsOf): `{ ...event, ...log }`'s
+  // keys, the event's set later.
+  eventLog: (raw) => ({ eventName: undefined, args: undefined, ...viem.formatLog(raw) }),
   opBlock: (raw) => opStack.block.format(raw, "getBlock"),
   // A block's transactions too: the block formatter's own changes to each
   // are this formatter's, in the same order.
@@ -626,6 +629,13 @@ const mirror = {
       .set("transactionHash", or("transactionHash", same, "null"))
       .set("transactionIndex", or("transactionIndex", number, "null"));
   },
+  eventLog: (fields) => {
+    const log = mirror.log(fields);
+    const out = new Literal().set("eventName", "undefined").set("args", "undefined");
+    for (const [key, expression] of log.entries) out.set(key, expression);
+    for (const expression of log.checks) out.check(expression);
+    return out;
+  },
 };
 
 // A reply the addon indexed (http.js resolves with it): `bytes`, a Buffer,
@@ -664,6 +674,31 @@ export const eventLogMergerOf = (reply) => {
   for (let i = 1; i < index[2]; i++) if (index[index[positions + i]] !== shapeId) return undefined;
   if (!(shapeId in mergers)) mergers[shapeId] = mergerOf(shapes[shapeId]);
   return mergers[shapeId] ?? undefined;
+};
+
+// For a reply whose list holds logs of one shape without `eventName` or
+// `args` keys: its logs, each with `eventName` and `args` first and
+// `undefined`, for `fillEventLog` to set: the object `{ ...event, ...log }`
+// makes, without a copy. `undefined` otherwise. Only for logs that
+// parseEventLogs decodes itself: viem's would let their `undefined`s
+// overwrite the event's.
+export const eventLogsOf = (reply) => {
+  const { bytes, index, numbers } = reply;
+  if (eventLogMergerOf(reply) === undefined) return undefined;
+  const shapeId = index[index[index[1]]];
+  if (!(shapeId in plainLogShapes)) {
+    const fields = fieldsOf(shapes[shapeId]);
+    plainLogShapes[shapeId] = !fields.has("eventName") && !fields.has("args");
+  }
+  return plainLogShapes[shapeId] ? list(bytes, index, numbers, "eventLog", index[2], index[1]) : undefined;
+};
+const plainLogShapes = [];
+
+// eventLogsOf's log with its event: parseEventLogs's result for it.
+export const fillEventLog = (event, log) => {
+  log.eventName = event.eventName;
+  log.args = event.args;
+  return log;
 };
 
 // Event log mergers by shape number: one generated function per shape seen,
