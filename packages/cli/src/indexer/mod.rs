@@ -1,5 +1,5 @@
-//! The indexer, JavaScript's one handle on Rust: `Indexer.make` connects the
-//! storage, makes it fit the config and resumes where each chain starts, and
+//! The indexer, JavaScript's one handle on Rust: `Indexer::prepare` connects
+//! the storage, makes it fit the config and resumes where each chain starts, and
 //! `start` runs the fetch and processing loops from there. Every storage call
 //! goes through it too (`storage`), and it serves the run's metrics, health and
 //! dev console over HTTP (`http`). JavaScript hosts the rest: handlers and the
@@ -19,6 +19,7 @@ pub(crate) mod runtime;
 mod startup;
 pub(crate) mod storage;
 pub(crate) mod supervisor;
+mod testing;
 pub(crate) mod worker;
 
 use parking_lot::{Mutex, MutexGuard};
@@ -56,7 +57,7 @@ use storage::{
 };
 
 #[napi(object, object_to_js = false)]
-pub struct MakeOptions {
+pub(crate) struct MakeOptions {
     pub purpose: Purpose,
     /// Where a test points the storage instead of where the environment
     /// says.
@@ -75,7 +76,7 @@ pub struct MakeOptions {
 }
 
 #[napi(object)]
-pub struct ServeOptions {
+pub(crate) struct ServeOptions {
     /// Overrides the port the environment names. 0 binds any free port, which
     /// `httpPort` then reads.
     pub port: Option<u32>,
@@ -488,77 +489,6 @@ impl ChainStartingRows {
 
 #[napi]
 impl Indexer {
-    /// The indexer of the chains `config` declares, kept in the stores the
-    /// environment names: connects them, makes them fit the config, and resumes
-    /// where each chain starts. What reads the head of a chain whose
-    /// `start_block` is `latest`: the sources config.yaml names, or a test's
-    /// `scriptedSources` for it, in their place. Logs through
-    /// `logger`, with `boundFieldsJson` as the JavaScript logger binds them.
-    #[napi(ts_return_type = "Promise<Indexer>")]
-    pub fn make<'env>(
-        env: &'env Env,
-        config: &config::RunConfigHandle,
-        options: MakeOptions,
-        scripted_sources: Vec<&ScriptedSource>,
-        logger: &Logger,
-        bound_fields_json: Vec<String>,
-        clock: &ClockHandle,
-    ) -> napi::Result<PromiseRaw<'env, Indexer>> {
-        let started = Indexer::prepare(
-            *env,
-            config.inner.clone(),
-            options,
-            scripted_sources_by_chain(&scripted_sources),
-            logger.bind(bound_fields_json),
-            clock,
-        )?;
-        env.spawn_future_with_callback(started, |env, indexer| {
-            // A supervisor's run starts once it is made.
-            indexer.start_supervising(*env);
-            Ok(indexer)
-        })
-    }
-
-    /// The indexer of `config`'s entities kept in the stores the environment
-    /// names, made only for its storage: it runs no chain. Without `config`
-    /// it keeps no entities, in Postgres alone.
-    #[napi(factory)]
-    pub fn open(
-        config: Option<&config::RunConfigHandle>,
-        overrides: Option<StorageOverrides>,
-        logger: &Logger,
-        bound_fields_json: Vec<String>,
-    ) -> napi::Result<Indexer> {
-        let overrides = overrides.unwrap_or_default();
-        let (options, schema) = match config {
-            Some(config) => (
-                StorageOptions::of(
-                    &config.inner.settings,
-                    Some(&config.inner.startup),
-                    overrides,
-                ),
-                config.inner.schema.clone(),
-            ),
-            None => (
-                RunSettings::from_process()
-                    .and_then(|settings| StorageOptions::of(&settings, None, overrides)),
-                Arc::new(crate::storage::schema::Schema::empty(
-                    crate::config_parsing::indexer_config::ChainIdMode::Int32,
-                )),
-            ),
-        };
-        let options = options.map_err(napi::Error::from_reason)?;
-        let storage = StorageHandle::connect(options, schema, logger.bind(bound_fields_json))?;
-        Ok(Indexer {
-            storage: Some(storage),
-            chains: IndexerChains::None,
-            readings: Readings::new(),
-            server: None,
-            draws_progress: false,
-            display_logger: Mutex::new(None),
-        })
-    }
-
     /// The test indexer's: its entities stay in JavaScript's memory, and its
     /// chains start where the run's block range puts them, from `addresses`.
     #[napi(factory)]
@@ -600,7 +530,7 @@ impl Indexer {
         self.server.as_ref().map(|server| u32::from(server.port))
     }
 
-    /// Keeps a split run's worker's latest `metricsSnapshot`, which the
+    /// Keeps a split run's worker's latest snapshot, which the
     /// supervisor's server and display then read. `workerId` labels the
     /// worker's runtime samples.
     pub(crate) fn add_worker_snapshot(
@@ -692,8 +622,8 @@ impl Indexer {
         self.readings.clone()
     }
 
-    /// What `make` does before it connects, on the JavaScript thread, which
-    /// serving needs. The future it returns connects the storage, makes it
+    /// What making an indexer does before it connects, on the JavaScript
+    /// thread, which serving needs. The future it returns connects the storage, makes it
     /// fit the config and resumes where each chain starts; a supervisor's is
     /// started with `start_supervising` once it is made.
     pub(crate) fn prepare(

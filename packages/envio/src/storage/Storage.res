@@ -6,11 +6,6 @@ let storeName = (store: StorageClient.store) =>
 
 let postgresName = Postgres->storeName
 
-// One client per storage: the config it was created with decides every table
-// and every statement the addon builds. Without one it keeps no entities.
-let makeClient = (~logger: Logger.t, ~config: option<Config.t>=?, ~overrides=?): StorageClient.t =>
-  StorageClient.make(~config=?config->Option.map(config => config.native), ~overrides?, ~logger)
-
 let boundsOfFrontier = (frontier: Frontier.t): StorageClient.bounds => {
   chainIds: frontier->Frontier.chainIds,
   checkpointIds: frontier->Frontier.chainIds->Array.map(chainId => frontier->Frontier.get(chainId)),

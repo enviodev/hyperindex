@@ -10,7 +10,7 @@ let defaultStorage = (~config=config) =>
   | Some((memoizedConfig, storage)) if memoizedConfig === config => storage
   | _ =>
     let storage = Storage.make(
-      ~client=Storage.makeClient(
+      ~client=IndexerForTests.makeClient(
         ~logger=Logger.makeInMemory(),
         ~config,
         ~overrides={pgSchema: TestPgSchema.make()},

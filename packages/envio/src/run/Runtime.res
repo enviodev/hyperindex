@@ -222,8 +222,6 @@ let start = (
 @send external answer: (t, int, answer) => unit = "answer"
 // Stops every loop for good, dropping what waits for an answer.
 @send external stop: t => unit = "stop"
-// The supervisor's go-ahead: every chain of the run reached the head.
-@send external releaseRealtime: t => unit = "releaseRealtime"
 @send external isRealtime: t => bool = "isRealtime"
 // From when a reorg is detected until its rollback target is resolved.
 @send external isResolvingReorg: t => bool = "isResolvingReorg"

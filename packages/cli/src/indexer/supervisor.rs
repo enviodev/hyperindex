@@ -164,7 +164,7 @@ impl WorkerSettings {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 pub(crate) enum WorkerMessage {
-    /// `snapshot` is the indexer's `metricsSnapshot`, which only the
+    /// `snapshot` is the worker's readings with its host's counters, which only the
     /// supervisor's indexer reads. Whether the worker has arrived at the head
     /// rides beside it, since that is what the supervisor decides on.
     #[serde(rename_all = "camelCase")]

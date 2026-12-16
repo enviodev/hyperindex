@@ -1,6 +1,3 @@
-let setHostState = (state: HostState.t) =>
-  EnvioGlobal.value.hostState = Some(state->(Utils.magic: HostState.t => unknown))
-
 // Set by `CliHost` before handler modules load, so the exported indexer value
 // shows where each chain starts (startBlock, endBlock, isRealtime, contract
 // addresses) and, once it runs, where it is.

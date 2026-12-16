@@ -8,14 +8,6 @@
 
 type t = Core.indexer
 
-// Where a test points a storage instead of where the environment says.
-type overrides = {
-  pgSchema?: string,
-  maxConnections?: int,
-  port?: int,
-  postgresAlone?: bool,
-}
-
 type queryResult = {
   handle: int,
   names: array<string>,
@@ -144,27 +136,6 @@ type batch = {
 }
 
 type writeTiming = {store: store, seconds: float}
-
-@send
-external openNative: (
-  Core.indexerCtor,
-  Null.t<Core.runConfig>,
-  overrides,
-  Logger.native,
-  array<string>,
-) => t = "open"
-
-// The indexer of the entities `config` declares, kept in the stores the
-// environment names, made only for its storage. Without a config it keeps no
-// entities, in Postgres alone. The addon logs through `logger` itself, with the
-// fields bound to it.
-let make = (~config=?, ~overrides: overrides={}, ~logger: Logger.t) =>
-  Core.getAddon().indexer->openNative(
-    config->Null.fromOption,
-    overrides,
-    logger.output.native,
-    logger.boundFieldsJson,
-  )
 
 @send external layouts: t => layouts = "layouts"
 

@@ -79,7 +79,7 @@ pub(crate) struct StorageOptions {
 /// What a test points a storage at instead of what the environment names.
 #[napi(object, object_to_js = false)]
 #[derive(Default)]
-pub struct StorageOverrides {
+pub(crate) struct StorageOverrides {
     pub pg_schema: Option<String>,
     pub max_connections: Option<u32>,
     pub port: Option<u32>,

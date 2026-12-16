@@ -269,7 +269,7 @@ pub struct RuntimeSample {
 #[napi(object, object_to_js = false)]
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct HostReport {
+pub(crate) struct HostReport {
     pub counters: HostCounters,
     pub runtime: RuntimeSample,
 }

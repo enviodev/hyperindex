@@ -538,13 +538,6 @@ let hostCounters = (state: t): HostCounters.t => {
   }
 }
 
-// The snapshot a split run's worker hands its supervisor, opaque to both.
-let metricsSnapshot = (state: t) =>
-  state.runtime->Indexer.metricsSnapshot({
-    counters: state->hostCounters,
-    runtime: NodeRuntime.sample(),
-  })
-
 // --- Metric counters. ---
 
 let recordBatchDurations = (state: t, ~loadDuration, ~handlerDuration) => {

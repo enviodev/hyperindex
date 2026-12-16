@@ -139,7 +139,7 @@ let changes = [
 // What JavaScript owes the addon is every value in the encoding the layout
 // declares for it; each store converts from there on its own side.
 // Staging reaches neither store, so the ClickHouse database is never created.
-let client = Storage.makeClient(
+let client = IndexerForTests.makeClient(
   ~logger=Logger.makeInMemory(),
   ~config=config->Config.Testing.withClickHouse(
     Some(TestClickHouse.use(~database=TestClickHouse.make())),

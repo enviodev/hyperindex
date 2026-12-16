@@ -325,8 +325,7 @@ impl Indexer {
     }
 
     /// The supervisor's go-ahead: every chain of the run reached the head.
-    #[napi]
-    pub fn release_realtime(&self, env: Env) -> napi::Result<()> {
+    pub(crate) fn release_realtime(&self, env: Env) -> napi::Result<()> {
         self.running()?.release_realtime();
         run_woken(env)
     }
@@ -418,8 +417,7 @@ impl Indexer {
 
     /// What a split run's worker reports to its supervisor: its snapshot
     /// with JavaScript's counters and runtime, `host`, as an opaque string.
-    #[napi]
-    pub fn metrics_snapshot(&self, host: HostReport) -> napi::Result<String> {
+    pub(crate) fn metrics_snapshot(&self, host: HostReport) -> napi::Result<String> {
         self.readings
             .worker_report(host)
             .map_err(napi::Error::from_reason)

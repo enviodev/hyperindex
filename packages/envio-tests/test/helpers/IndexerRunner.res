@@ -430,7 +430,7 @@ let run = async (
       ->Array.filter(((chainId, _)) => config.chainMap->ChainMap.keys->Array.includes(chainId))
       ->Array.map(((_, source)) => source.native(~clock))
     }
-    let client = await Indexer.make(
+    let client = await IndexerForTests.make(
       ~scriptedSources=scriptedSources(startupTiming),
       ~storage={pgSchema, port: ?postgresPort},
       ~config,
@@ -480,7 +480,7 @@ let run = async (
           Promise.resolve()
           ->Promise.thenResolve(() =>
             stateRef.contents->Option.forEach(state =>
-              state->HostState.runtime->Runtime.releaseRealtime
+              state->HostState.runtime->IndexerForTests.releaseRealtime
             )
           )
           ->ignore,
@@ -930,7 +930,7 @@ let run = async (
             "indexer.delay waits on virtual time, and this run opted out of it.",
           )
         },
-      releaseRealtime: () => state->HostState.runtime->Runtime.releaseRealtime,
+      releaseRealtime: () => state->HostState.runtime->IndexerForTests.releaseRealtime,
       waitUntilReady: async () => {
         let isReady = () => state->HostState.runtime->Runtime.isRealtime
         let attempts = ref(0)
@@ -1023,7 +1023,7 @@ let run = async (
         ->Sql.queryForTests(loadAllQuery(~pgSchema, ~tableName))
         ->(Utils.magic: promise<array<unknown>> => promise<array<{"id": string, "output": JSON.t}>>)
       },
-      snapshot: () => state->HostState.metricsSnapshot,
+      snapshot: () => state->IndexerForTests.metricsSnapshot,
       metric: async name => (await scrapeMetrics())->samplesOf(name),
       metrics: async names => {
         let body = await scrapeMetrics()

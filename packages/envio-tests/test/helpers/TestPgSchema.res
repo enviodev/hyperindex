@@ -7,7 +7,7 @@
 // A storage with Postgres alone, for what a test reads or sets up itself, of
 // the entities `config` declares.
 let client = (~logger=Logger.makeInMemory(), ~pgSchema=?, ~maxConnections=?, ~config=?) =>
-  Storage.makeClient(
+  IndexerForTests.makeClient(
     ~logger,
     ~config?,
     ~overrides={?pgSchema, ?maxConnections, postgresAlone: true},

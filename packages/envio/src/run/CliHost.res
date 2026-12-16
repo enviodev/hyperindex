@@ -100,7 +100,6 @@ let run = async (~logger, ~indexer) => {
         resolve(true)
       },
     )
-    Main.setHostState(state)
     // Draws the run's progress display too, when this process is the one to.
     state->RuntimeHost.start
   })
