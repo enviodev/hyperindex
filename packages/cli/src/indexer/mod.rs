@@ -8,6 +8,8 @@
 pub(crate) mod config;
 mod config_diff;
 mod http;
+#[cfg(test)]
+mod invariant_tests;
 mod latest_start_block;
 pub(crate) mod metrics;
 pub(crate) mod readings;
