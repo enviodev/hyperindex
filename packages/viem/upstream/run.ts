@@ -50,31 +50,37 @@ const redirected = overridden.map((id) => {
 // viem's tests that reach these modules talk to anvil forks of live chains,
 // which viem's globalSetup starts.
 const nodeHelpers = ["test/src/anvil.ts", "test/src/bundler.ts"].map((file) => join(sourceRoot, file));
+// viem's compiled test contracts, which its repository builds with forge
+// (`contracts:build`): not in the source this script fetches.
+const contractsDir = join(sourceRoot, "contracts");
 
-/** The anvil helper a test file reaches through its imports of viem's test helpers, if any. */
-const nodeHelperReached = (testFile: string): string | undefined => {
+/**
+ * What a test file reaches through its imports of viem's test helpers: the
+ * anvil helpers, and the compiled contracts' modules it imports.
+ */
+const reachedOf = (testFile: string): { nodeHelper?: string; contracts?: string } => {
+  const out: { nodeHelper?: string; contracts?: string } = {};
   const seen = new Set<string>();
-  const visit = (file: string): string | undefined => {
-    if (nodeHelpers.includes(file)) return file;
-    if (seen.has(file)) return undefined;
+  const visit = (file: string) => {
+    if (nodeHelpers.includes(file)) out.nodeHelper ??= file;
+    if (seen.has(file)) return;
     seen.add(file);
     for (const specifier of importSpecifiers(readFileSync(file, "utf8"))) {
       const target = specifier.startsWith("~test/")
         ? resolveRelative(join(sourceRoot, "test", "src", "_"), `./${specifier.slice("~test/".length)}`)
         : resolveRelative(file, specifier);
+      if (specifier.startsWith(".") && join(dirname(file), specifier).startsWith(contractsDir)) out.contracts ??= join(dirname(file), specifier);
       // viem's source never imports its test helpers, so only test/ is walked.
-      if (target?.startsWith(join(sourceRoot, "test"))) {
-        const reached = visit(target);
-        if (reached) return reached;
-      }
+      if (target?.startsWith(join(sourceRoot, "test"))) visit(target);
     }
-    return undefined;
   };
-  return visit(testFile);
+  visit(testFile);
+  return out;
 };
 
 const selected: string[] = [];
 const needsNode: { file: string; helper: string }[] = [];
+const needsContracts: { file: string; module: string }[] = [];
 const withoutTests: string[] = [];
 for (const sourceFile of new Set(definitions.values())) {
   const testFile = sourceFile.replace(/\.ts$/, ".test.ts");
@@ -82,8 +88,9 @@ for (const sourceFile of new Set(definitions.values())) {
     withoutTests.push(relative(sourceRoot, sourceFile));
     continue;
   }
-  const helper = nodeHelperReached(testFile);
-  if (helper) needsNode.push({ file: relative(sourceRoot, testFile), helper: relative(sourceRoot, helper) });
+  const { nodeHelper, contracts } = reachedOf(testFile);
+  if (contracts) needsContracts.push({ file: relative(sourceRoot, testFile), module: relative(sourceRoot, contracts) });
+  else if (nodeHelper) needsNode.push({ file: relative(sourceRoot, testFile), helper: relative(sourceRoot, nodeHelper) });
   else selected.push(relative(sourceRoot, testFile));
 }
 
@@ -107,6 +114,12 @@ for (const file of [vendoredViemPath, ...readdirSync(chunksDir).map((chunk) => j
   }
 }
 
+// With ENVIO_VIEM_ANVIL=1, the tests that need an anvil node run too, under
+// viem's own global setup, which starts its anvil forks (anvil on PATH; the
+// mainnet fork from VITE_ANVIL_FORK_URL, viem's default archive node
+// otherwise).
+const withAnvil = process.env.ENVIO_VIEM_ANVIL === "1";
+
 // Kept by the reporter below: the modules of the finished run.
 let testModules: ReadonlyArray<TestModule> = [];
 
@@ -128,8 +141,12 @@ const vitest = await startVitest(
         test: {
           name: `viem@${version}`,
           root: sourceRoot,
-          include: selected,
-          setupFiles: [join(upstreamDir, "setup.ts")],
+          include: withAnvil ? [...selected, ...needsNode.map(({ file }) => file)] : selected,
+          setupFiles: [join(upstreamDir, "setup.ts"), ...(withAnvil ? [join(sourceRoot, "test", "setup.ts")] : [])],
+          globalSetup: withAnvil ? [join(sourceRoot, "test", "setup.global.ts")] : [],
+          // viem's own (test/vitest.config.ts).
+          testTimeout: 60_000,
+          hookTimeout: 60_000,
           // Loaded by Node as published, not transformed by vite.
           server: { deps: { external: entries.map((entry) => entry.envio) } },
         },
@@ -161,9 +178,13 @@ console.log(`\nviem@${version} upstream tests against envio/viem`);
 console.log(`Overridden: ${overridden.join(", ")}`);
 console.log(`Files run (${testModules.length}):`);
 for (const module of testModules) console.log(`  ${relative(packageDir, module.moduleId).replace(/^upstream\/\.cache\/[^/]+\//, "")}`);
-if (needsNode.length > 0) {
-  console.log("Not run, need an anvil node:");
+if (needsNode.length > 0 && !withAnvil) {
+  console.log("Not run, need an anvil node (ENVIO_VIEM_ANVIL=1):");
   for (const { file, helper } of needsNode) console.log(`  ${file} (imports ${helper})`);
+}
+if (needsContracts.length > 0) {
+  console.log("Not run, need viem's compiled test contracts:");
+  for (const { file, module } of needsContracts) console.log(`  ${file} (imports ${module})`);
 }
 if (withoutTests.length > 0) console.log(`Sources without a test file: ${withoutTests.join(", ")}`);
 if (skips.length > 0) {

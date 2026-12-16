@@ -15,8 +15,11 @@
     "envio": "link:../envio"
   },
   "devDependencies": {
+    "@paulmillr/trusted-setups": "0.1.2",
     "@types/node": "24.12.2",
     "fast-check": "4.11.0",
+    "micro-eth-signer": "0.14.0",
+    "prool": "0.2.18",
     "typescript": "6.0.3",
     "viem": "2.58.13",
     "vitest": "4.1.12"
