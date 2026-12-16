@@ -60,8 +60,6 @@ module Error = {
   external make: string => exn = "Error"
 }
 
-module Option = {}
-
 module Dict = {
   include Dict
 
@@ -172,8 +170,6 @@ module Dict = {
   @set_index
   external setByInt: (dict<'a>, int, 'a) => unit = ""
 }
-
-module Math = {}
 
 // This is a microoptimization to avoid int32 safeguards
 module UnsafeIntOperators = {
