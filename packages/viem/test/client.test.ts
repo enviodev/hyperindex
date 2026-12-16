@@ -403,10 +403,11 @@ test.each([mainnet, base, viemChains.celo, viemChains.zksync])("getBlock, getTra
         ? pick(edges)
         : pick(["0x0", "0x1", "0x1b", "0x1c", "0x25", "0x26", hex(1 + Math.floor(random() * 8)).replace(/^0x0+(?=.)/, "0x")]),
     );
+  // Nodes send keys in any order, mostly the same for one reply's logs.
+  let shuffled = true;
   const object = (fields: Record<string, () => unknown>) => {
     const entries = Object.entries(fields).map(([key, make]) => [key, make()] as const);
-    // Nodes send keys in any order.
-    for (let i = entries.length - 1; i > 0; i--) {
+    for (let i = entries.length - 1; shuffled && i > 0; i--) {
       const j = Math.floor(random() * (i + 1));
       [entries[i], entries[j]] = [entries[j], entries[i]];
     }
@@ -435,15 +436,36 @@ test.each([mainnet, base, viemChains.celo, viemChains.zksync])("getBlock, getTra
       l1BatchNumber: () => (random() < 0.5 ? absent : quantity()),
       l1BatchTxIndex: () => (random() < 0.5 ? absent : quantity()),
     });
+  // Logs of one reply often share a value with the log before (its block
+  // hash, transaction hash, address, first topic); the addon points such a
+  // value at the earlier one's text. Some of these are prefixes of others.
+  const recurring = (make: () => string, ...values: string[]) => () => (random() < 0.6 ? pick(values) : make());
   const log = () =>
     object({
-      address: () => hex(20), blockHash: () => field(() => hex(32)), blockNumber: quantity, blockTimestamp: () => (random() < 0.5 ? absent : quantity()),
-      data: () => field(() => hex(Math.floor(random() * 64))), logIndex: quantity, removed: () => field(() => false),
-      topics: () => field(() => [hex(32), hex(32)]), transactionHash: () => field(() => hex(32)), transactionIndex: quantity,
+      address: recurring(() => hex(20), addresses[1], addresses[2].toLowerCase()),
+      blockHash: () => field(recurring(() => hex(32), `0x${"11".repeat(32)}`, `0x${"11".repeat(31)}`)),
+      blockNumber: quantity, blockTimestamp: () => (random() < 0.5 ? absent : quantity()),
+      data: () => field(recurring(() => hex(Math.floor(random() * 64)), "0x", "0x1234", "0x123456")), logIndex: quantity, removed: () => field(() => false),
+      topics: () => field(() => Array.from({ length: Math.floor(random() * 4) }, recurring(() => hex(32), `0x${"22".repeat(32)}`, `0x${"0".repeat(24)}${addresses[3].slice(2)}`, "0x22"))),
+      transactionHash: () => field(recurring(() => hex(32), `0x${"33".repeat(32)}`, `0x${"33".repeat(32)}`.toUpperCase())),
+      transactionIndex: quantity,
       // ZKsync receipts' logs.
       l1BatchNumber: () => (random() < 0.5 ? absent : quantity()),
       transactionLogIndex: () => (random() < 0.3 ? absent : quantity()),
       logType: () => (random() < 0.5 ? absent : field(() => "0x")),
+    });
+  // Logs of one shape, as most replies hold: only their values differ.
+  const plainLog = () =>
+    object({
+      address: recurring(() => hex(20), addresses[1], addresses[2].toLowerCase()),
+      blockHash: recurring(() => hex(32), `0x${"11".repeat(32)}`, `0x${"11".repeat(31)}`, `0x${"12".repeat(32)}`),
+      blockNumber: () => pick(["0x1", "0x2", "0x1fffffffffffff"]),
+      data: recurring(() => hex(1 + Math.floor(random() * 64)), "0x00", "0x1234", "0x123456", "0x1235"),
+      logIndex: () => pick(["0x0", "0x1"]),
+      removed: () => false,
+      topics: () => Array.from({ length: 3 }, recurring(() => hex(32), `0x${"22".repeat(32)}`, `0x${"23".repeat(32)}`, `0x${"0".repeat(24)}${addresses[3].slice(2)}`)),
+      transactionHash: recurring(() => hex(32), `0x${"33".repeat(32)}`, `0x${"33".repeat(32)}`.toUpperCase()),
+      transactionIndex: () => pick(["0x0", "0x1"]),
     });
   const list = <T,>(make: () => T) => Array.from({ length: Math.floor(random() * 5) }, make);
   const block = () =>
@@ -494,7 +516,16 @@ test.each([mainnet, base, viemChains.celo, viemChains.zksync])("getBlock, getTra
     ["block", block, (c) => c.getBlock({ blockNumber: 5n, includeTransactions: true })],
     ["transaction", transaction, (c) => c.getTransaction({ hash: `0x${"22".repeat(32)}` })],
     ["receipt", receipt, (c) => c.getTransactionReceipt({ hash: `0x${"22".repeat(32)}` })],
-    ["logs", () => list(log), (c) => c.getLogs({ fromBlock: 1n, toBlock: 2n })],
+    [
+      "logs",
+      () => {
+        shuffled = random() < 0.3;
+        const logs = Array.from({ length: Math.floor(random() * 9) }, random() < 0.5 ? log : plainLog);
+        shuffled = true;
+        return logs;
+      },
+      (c) => c.getLogs({ fromBlock: 1n, toBlock: 2n }),
+    ],
   ];
   const mismatches: unknown[] = [];
   for (const [name, make, run] of cases)

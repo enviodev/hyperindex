@@ -39,6 +39,12 @@
 //!
 //! Shapes are numbered once per `Shapes`, so each crosses to JS once.
 //!
+//! In a list of objects, an `s` field whose text equals the same field's
+//! in the node before, of the same shape, gets that node's pair, and so
+//! does a log topic equal to the same topic of the log before: JS then
+//! makes one string for the run of them (a block's logs share its hash,
+//! their event's first topic and often a transaction hash).
+//!
 //! After the `i32`s, padded to an even count `n`, come `n / 2` `f64`s, in
 //! the same buffer: for an `s` field whose pair starts at `k`, the value at
 //! `k / 2` is the string's number when it is a quantity of at most 13 hex
@@ -199,6 +205,12 @@ struct Indexer<'a> {
     addresses: AddressTopics,
     /// Scratch for a list's address topics: which, and where each starts.
     found: Vec<(usize, usize)>,
+    /// Scratch for a list item's `s` fields: where each pair is in `fields`.
+    string_fields: Vec<usize>,
+    /// The list item before, within a list: its shape and its fields.
+    previous: (i32, Vec<i32>),
+    /// The topics' pairs of the log before, within a list.
+    previous_topics: Vec<i32>,
 }
 
 impl<'a> Indexer<'a> {
@@ -221,6 +233,9 @@ impl<'a> Indexer<'a> {
             numbers: Vec::with_capacity(json.len() / 32),
             addresses: Vec::new(),
             found: Vec::new(),
+            string_fields: Vec::new(),
+            previous: (-1, Vec::new()),
+            previous_topics: Vec::new(),
         })
     }
 
@@ -300,6 +315,14 @@ fn plain_key(key: &[u8]) -> bool {
 }
 
 impl Indexer<'_> {
+    /// The text between two offsets of the index.
+    fn text(&self, start: i32, end: i32) -> &[u8] {
+        let [Ok(start), Ok(end)] = [start, end].map(usize::try_from) else {
+            return &[];
+        };
+        &self.json[start..end]
+    }
+
     fn skip_whitespace(&self, mut at: usize) -> usize {
         while matches!(self.json.get(at), Some(b' ' | b'\t' | b'\n' | b'\r')) {
             at += 1;
@@ -358,6 +381,8 @@ impl Indexer<'_> {
     /// positions are, and how many.
     fn list(&mut self, at: usize) -> Option<(usize, i32, i32)> {
         let mut nodes = Vec::new();
+        self.previous.0 = -1;
+        self.previous_topics.clear();
         let mut i = self.skip_whitespace(at + 1);
         if self.json.get(i) == Some(&b']') {
             i += 1;
@@ -397,6 +422,9 @@ impl Indexer<'_> {
         };
         let count = (self.offsets.len() - positions) / 2;
         if topics {
+            self.previous_topics.clear();
+            self.previous_topics
+                .extend_from_slice(&self.offsets[positions..]);
             let places = self.offsets.len();
             self.offsets.resize(places + count, -1);
             let found = &self.found;
@@ -424,10 +452,15 @@ impl Indexer<'_> {
                 return None;
             }
             let k = (self.offsets.len() - positions) / 2;
-            if topics && k > 0 && address_topic(&self.json[i + 1..end - 1]) {
+            let text = &self.json[i + 1..end - 1];
+            if topics && k > 0 && address_topic(text) {
                 self.found.push((k, i + 1));
             }
-            self.offsets.extend([entry(i + 1), entry(end - 1)]);
+            let pair = match self.previous_topics.get(2 * k..2 * k + 2) {
+                Some(&[start, stop]) if topics && self.text(start, stop) == text => [start, stop],
+                _ => [entry(i + 1), entry(end - 1)],
+            };
+            self.offsets.extend(pair);
             i = self.skip_whitespace(end);
             match self.json.get(i)? {
                 b',' => i = self.skip_whitespace(i + 1),
@@ -448,6 +481,8 @@ impl Indexer<'_> {
         quantities.clear();
         let mut shape = std::mem::take(&mut self.shape);
         shape.clear();
+        let mut string_fields = std::mem::take(&mut self.string_fields);
+        string_fields.clear();
         let mut i = self.skip_whitespace(at + 1);
         if self.json.get(i) == Some(&b'}') {
             i += 1;
@@ -479,6 +514,7 @@ impl Indexer<'_> {
                             if let Some(number) = quantity(&self.json[i + 1..end - 1]) {
                                 quantities.push((fields.len(), number));
                             }
+                            string_fields.push(fields.len());
                             fields.extend([entry(i + 1), entry(end - 1)]);
                             (end, b's')
                         }
@@ -587,6 +623,21 @@ impl Indexer<'_> {
             id
         };
         self.shape = shape;
+        if !root {
+            // The same shape: the same fields, in the same places.
+            if self.previous.0 == shape_id {
+                for &j in &string_fields {
+                    let [start, stop] = [self.previous.1[j], self.previous.1[j + 1]];
+                    if self.text(start, stop) == self.text(fields[j], fields[j + 1]) {
+                        fields[j] = start;
+                        fields[j + 1] = stop;
+                    }
+                }
+            }
+            self.previous.0 = shape_id;
+            self.previous.1.clone_from(&fields);
+        }
+        self.string_fields = string_fields;
         let first = self.offsets.len() + 3;
         let node = entry(self.offsets.len());
         self.offsets.extend([shape_id, entry(at), entry(i)]);
@@ -788,6 +839,52 @@ mod tests {
                 vec![-1],
                 84,
             )
+        );
+    }
+
+    #[test]
+    fn gives_a_value_equal_to_the_node_befores_that_nodes_pair() {
+        let json = br#"[{"a":"0x1","b":"0x2","topics":["0x5","0x6"]},{"a":"0x1","b":"0x22","topics":["0x5","0x7"]},{"a":"0x1","c":"0x2"}]"#;
+        let (offsets, _) = split(
+            index(
+                &mut json.to_vec(),
+                &mut Shapes::default(),
+                TopicAddresses::Skipped,
+            )
+            .expect("indexed"),
+        );
+        let at = |i: i32| offsets[usize::try_from(i).expect("an offset")];
+        // Each node's string fields' starts, then its topics'.
+        let starts = |log: i32| {
+            let node = at(at(1) + log);
+            let mut starts = vec![at(node + 3), at(node + 5)];
+            if log < 2 {
+                let (count, pairs) = (at(node + 7), at(node + 8));
+                starts.extend((0..count).map(|k| at(pairs + 2 * k)));
+            }
+            starts
+        };
+        // Where the `n`th string `value` starts in the text.
+        let nth = |value: &str, n: usize| {
+            let quoted = format!("\"{value}\"");
+            let found = json
+                .windows(quoted.len())
+                .enumerate()
+                .filter(|(_, w)| *w == quoted.as_bytes())
+                .nth(n)
+                .expect("in the text")
+                .0;
+            i32::try_from(found + 1).expect("small")
+        };
+        assert_eq!(
+            [starts(0), starts(1), starts(2)],
+            [
+                vec![nth("0x1", 0), nth("0x2", 0), nth("0x5", 0), nth("0x6", 0)],
+                // `a` and the first topic: the first node's.
+                vec![nth("0x1", 0), nth("0x22", 0), nth("0x5", 0), nth("0x7", 0)],
+                // Another shape: its own text.
+                vec![nth("0x1", 2), nth("0x2", 1)],
+            ]
         );
     }
 

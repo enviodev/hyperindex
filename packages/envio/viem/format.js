@@ -110,14 +110,29 @@ export const formatContextsOf = (formatters) => {
   };
 };
 
-// The nodes of an indexed list, each built in `context`.
+// The nodes of an indexed list, each built in `context`. Its builders share
+// `made`, the last string made for each field (`textAt`) and for each
+// topic (`strings`).
 const list = (bytes, index, numbers, context, count, positions) => {
   const out = new Array(count);
+  const made = [];
+  made.topics = [];
   for (let i = 0; i < count; i++) {
     const node = index[positions + i];
-    out[i] = builderOf(context, index[node])(bytes, index, node, numbers);
+    out[i] = builderOf(context, index[node])(bytes, index, node, numbers, made);
   }
   return out;
+};
+
+// The string field whose pair starts at `k`, the field at `at` of its node:
+// the string made for the node before when the addon gave this field that
+// node's pair, the same text. `made[at]` is the start of the last string
+// made for the field, `made[at + 1]` the string.
+const textAt = (s, o, k, m, at) => {
+  const start = o[k];
+  if (m[at] === start) return m[at + 1];
+  m[at] = start;
+  return (m[at + 1] = s.latin1Slice(start, o[k + 1]));
 };
 
 // The value of the string field whose pair starts at `k`, as `BigInt`,
@@ -143,10 +158,21 @@ const number = (v, field) => (field?.kind === "s" ? `numberAt(s, o, f, p + ${fie
 const hexNumber = (v, field) =>
   field?.kind === "s" ? `hexNumberAt(s, o, f, p + ${field.at})` : `viem.hexToNumber(${v})`;
 
-// The strings of an indexed list of strings.
-const strings = (bytes, index, count, positions) => {
+// The strings of an indexed list of strings. A log's topics share `made`
+// with the logs before it, as `textAt`'s fields do.
+const strings = (bytes, index, count, positions, made) => {
   const out = new Array(count);
-  for (let i = 0; i < count; i++) out[i] = bytes.latin1Slice(index[positions + 2 * i], index[positions + 2 * i + 1]);
+  for (let i = 0; i < count; i++) {
+    const start = index[positions + 2 * i];
+    if (made !== undefined && made[2 * i] === start) out[i] = made[2 * i + 1];
+    else {
+      out[i] = bytes.latin1Slice(start, index[positions + 2 * i + 1]);
+      if (made !== undefined) {
+        made[2 * i] = start;
+        made[2 * i + 1] = out[i];
+      }
+    }
+  }
   return out;
 };
 
@@ -166,7 +192,7 @@ const zkL2ToL1Logs = (logs) =>
     logIndex: viem.hexToBigInt(log.logIndex),
   }));
 
-const helpers = { list, strings, bigAt, numberAt, hexNumberAt, viem, viemFormat, zkL2ToL1Logs, transactionType, receiptStatuses, formatAuthorizationList, yParityOfV };
+const helpers = { list, strings, textAt, bigAt, numberAt, hexNumberAt, viem, viemFormat, zkL2ToL1Logs, transactionType, receiptStatuses, formatAuthorizationList, yParityOfV };
 const helperNames = Object.keys(helpers);
 const helperValues = Object.values(helpers);
 
@@ -192,7 +218,7 @@ const generate = (context, shape) => {
     if (!(error instanceof NotMirrored)) throw error;
     return viemBuilder(context);
   }
-  return new Function(...helperNames, `return (s, o, p, f) => (${body});`)(...helperValues);
+  return new Function(...helperNames, `return (s, o, p, f, m = []) => (${body});`)(...helperValues);
 };
 
 const viemBuilder = (context) => {
@@ -217,7 +243,7 @@ const valueOf = (field) => {
   switch (field.kind) {
     case "s":
       // A value the shape carries (a short `type`) needs no copy.
-      return field.value === "" ? slice : JSON.stringify(field.value);
+      return field.value === "" ? `textAt(s, o, p + ${field.at}, m, ${field.at})` : JSON.stringify(field.value);
     case "e":
       return `""`;
     case "n":
@@ -231,7 +257,7 @@ const valueOf = (field) => {
     case "j":
       return `JSON.parse(${slice})`;
     case "H":
-      return `strings(s, o, o[p + ${field.at}], o[p + ${field.at + 1}])`;
+      return `strings(s, o, o[p + ${field.at}], o[p + ${field.at + 1}], m.topics)`;
     default:
       // A list indexed where this context doesn't expect one.
       throw new NotMirrored();

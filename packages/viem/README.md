@@ -119,8 +119,13 @@ current-thread tokio runtime, on a thread of its own.
   keys and the kind of each value) numbered once. JS builds viem's objects
   from the reply's bytes, a Node Buffer, copying out each value
   (`latin1Slice`): a value an app keeps holds only its own characters, not
-  the reply, as with viem. Short quantities come as numbers with the index,
-  and log address topics come checksummed, hashed while indexing. One
+  the reply, as with viem. A value equal to the one before it in a list
+  (a block's hash in each of its logs, their event's first topic, often a
+  transaction hash) is copied once, and the logs share that string: on 1,000
+  real Ethereum Transfer logs, 8-13% less main-thread time, and 555 bytes
+  kept per log, against 839 before and viem's 811. Short quantities come as
+  numbers with the index, and log address topics come checksummed, hashed
+  while indexing, for the reads that decode events. One
   generated function builds each shape
   (`../envio/viem/format.js`). Each mirrors viem's `formatBlock`,
   `formatTransaction`, `formatTransactionReceipt` or `formatLog`, or the OP
