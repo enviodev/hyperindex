@@ -3,6 +3,7 @@
 //! reports over the socket the supervisor listens on, and the supervisor is
 //! the one operational surface.
 
+use std::os::fd::{AsRawFd, FromRawFd};
 use std::sync::Arc;
 
 use serde_json::json;
@@ -16,7 +17,7 @@ use super::host::{Host, StartIndexerOptions};
 use super::readings::Readings;
 use super::run::{ExitCode, FAILURE, SUCCESS, make_indexer};
 use super::startup::Purpose;
-use super::supervisor::{Message, WorkerSettings};
+use super::supervisor::{Message, WORKER_CHANNEL_FD, WorkerSettings, into_tokio};
 use crate::clock::ClockHandle;
 use crate::config_parsing::system_config::SystemConfig;
 use crate::js_thread::run_woken;
@@ -28,11 +29,42 @@ use crate::project_paths::ParsedProjectPaths;
 /// supervised display moves at the same rate an unsplit run's does.
 const REPORT_INTERVAL_MILLIS: u64 = 500;
 
-/// The supervisor's socket, when there is one to reach: a copy of
-/// `ENVIO_INTERNAL_WORKER` left in a shell starts nothing, and an indexer a
-/// user starts themselves takes every path it takes otherwise.
-pub(crate) async fn connect(settings: &WorkerSettings) -> Option<UnixStream> {
-    UnixStream::connect(&settings.socket).await.ok()
+/// The worker's end of its supervisor's channel, when this process inherited
+/// one: a copy of `ENVIO_INTERNAL_WORKER` left in a shell starts nothing, and
+/// an indexer a user starts themselves takes every path it takes otherwise.
+/// Marked close-on-exec once taken, so a process a handler starts doesn't
+/// hold the channel open past the worker.
+pub(crate) fn take_channel() -> Option<UnixStream> {
+    // SAFETY: `stat` is plain data `fstat` fills in.
+    let mut stat: libc::stat = unsafe { std::mem::zeroed() };
+    // SAFETY: `fstat` only reads the descriptor number and writes `stat`.
+    if unsafe { libc::fstat(WORKER_CHANNEL_FD, &mut stat) } != 0
+        || stat.st_mode & libc::S_IFMT != libc::S_IFSOCK
+    {
+        return None;
+    }
+    // SAFETY: as above, on plain data `getsockname` fills in.
+    let mut address: libc::sockaddr_storage = unsafe { std::mem::zeroed() };
+    let mut length = libc::socklen_t::try_from(std::mem::size_of_val(&address)).ok()?;
+    // SAFETY: `address` has room for `length` bytes.
+    let named = unsafe {
+        libc::getsockname(
+            WORKER_CHANNEL_FD,
+            std::ptr::from_mut(&mut address).cast(),
+            &mut length,
+        )
+    };
+    if named != 0 || i32::from(address.ss_family) != libc::AF_UNIX {
+        return None;
+    }
+    // SAFETY: the supervisor placed this descriptor for this process alone,
+    // and nothing else in it takes the channel descriptor.
+    let channel = unsafe { std::os::unix::net::UnixStream::from_raw_fd(WORKER_CHANNEL_FD) };
+    // SAFETY: `fcntl` only acts on the descriptor number.
+    if unsafe { libc::fcntl(channel.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC) } != 0 {
+        return None;
+    }
+    into_tokio(channel).ok()
 }
 
 fn to_napi(error: anyhow::Error) -> napi::Error {

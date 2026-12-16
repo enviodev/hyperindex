@@ -56,7 +56,7 @@ pub(crate) fn run_cli<'env>(
         if let Some(settings) = internal_worker
             .as_deref()
             .and_then(crate::indexer::supervisor::WorkerSettings::parse)
-            && let Some(supervisor) = crate::indexer::worker::connect(&settings).await
+            && let Some(supervisor) = crate::indexer::worker::take_channel()
         {
             return crate::indexer::worker::run(settings, supervisor, host)
                 .await

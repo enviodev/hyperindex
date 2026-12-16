@@ -6,19 +6,22 @@ import net from "node:net";
 const settings = JSON.parse(process.env.ENVIO_INTERNAL_WORKER);
 const mode = JSON.parse(process.env.FAKE_WORKER_MODES ?? "{}")[settings.chainIds[0]] ?? "report";
 
-const supervisor = net.connect(settings.socket);
-await new Promise((resolve) => supervisor.once("connect", resolve));
+// The worker's end of the supervisor's socket pair, inherited on fd 3.
+const supervisor = new net.Socket({ fd: 3, readable: true, writable: true });
 
 // A real worker reports on a timer; the fixture reports once, as soon as it is
 // connected, since nothing tells it when its supervisor is listening.
-const { socket: _, ...told } = settings;
 const reported = new Promise((resolve) =>
   supervisor.write(
     JSON.stringify({
       kind: "snapshot",
       // Opaque to the supervisor: what the worker was told, which is the whole
       // of what a worker is told before it starts.
-      snapshot: JSON.stringify({ settings: told, logFile: process.env.LOG_FILE, pid: process.pid }),
+      snapshot: JSON.stringify({
+        settings,
+        logFile: process.env.LOG_FILE,
+        pid: process.pid,
+      }),
       // The one reading the supervisor's barrier asks each worker for.
       hasArrivedAtHead: process.env.FAKE_WORKER_ARRIVED === "1",
     }) + "\n",

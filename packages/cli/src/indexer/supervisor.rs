@@ -3,21 +3,22 @@
 //! their output on, holds them at the head until the whole run is there, and
 //! takes the group down when one of them fails or the run is asked to stop.
 //!
-//! A worker talks to its supervisor over a Unix domain socket whose path rides
-//! in `ENVIO_INTERNAL_WORKER`, one JSON message per line: `snapshot` from the
-//! worker, `release-realtime` from the supervisor.
+//! A worker talks to its supervisor over one end of a Unix socket pair, which
+//! it inherits as descriptor `WORKER_CHANNEL_FD`, one JSON message per line:
+//! `snapshot` from the worker, `release-realtime` from the supervisor. The
+//! pair has no path, so nothing else on the machine can reach it, and each
+//! side sees the other go the moment its process ends.
 
 use std::collections::HashMap;
-use std::os::fd::{AsFd, BorrowedFd};
+use std::os::fd::{AsFd, AsRawFd, BorrowedFd, RawFd};
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWriteExt, BufReader};
-use tokio::net::UnixListener;
+use tokio::net::UnixStream;
 use tokio::net::unix::OwnedWriteHalf;
 use tokio::sync::{mpsc, oneshot};
 
@@ -39,6 +40,10 @@ const MIN_CONNECTIONS_PER_WORKER: u32 = 2;
 /// machine. Past this a raised budget widens the workers' pools rather than
 /// adding workers.
 const MAX_WORKERS: u32 = 4;
+
+/// The descriptor a worker finds its end of the supervisor's socket pair on,
+/// the first one past stdio, as Node's own IPC channel is placed.
+pub(crate) const WORKER_CHANNEL_FD: RawFd = 3;
 
 /// How to spend a connection budget on the chains a run indexes. `None` keeps
 /// the run in one process.
@@ -113,8 +118,6 @@ pub(crate) struct WorkerSettings {
     /// worker that took a dev run for a plain one would exit at its end block
     /// and leave the console it was still serving with a chain missing.
     pub(crate) is_dev: bool,
-    /// Where the supervisor listens for this worker.
-    pub(crate) socket: PathBuf,
     /// The config file, relative to the project root the worker starts in.
     pub(crate) config_path: String,
     /// The worker's slice of the run's connection budget, which the pool it
@@ -243,25 +246,6 @@ fn label(worker: &PlannedWorker) -> String {
     format!("[chain {}]", worker_name(worker))
 }
 
-/// Where the supervisor listens for one worker, unique within the process.
-fn socket_path() -> PathBuf {
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    std::env::temp_dir().join(format!(
-        "envio-{}-{}.sock",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    ))
-}
-
-/// Removes a socket's path once nothing needs to find it.
-struct SocketPath(PathBuf);
-
-impl Drop for SocketPath {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
-    }
-}
-
 /// Which of a worker's streams a line came from. Each keeps the one it was
 /// written to, so a worker's errors stay on stderr for whoever is redirecting
 /// it.
@@ -335,10 +319,6 @@ pub(crate) fn classify_exit(code: Option<i32>, signal: Option<i32>, stopping: bo
 
 /// What a worker's tasks tell the group.
 enum Event {
-    Connected {
-        index: usize,
-        writer: OwnedWriteHalf,
-    },
     Report {
         index: usize,
         snapshot: String,
@@ -363,7 +343,7 @@ struct Running {
     worker: PlannedWorker,
     /// Asks the worker's watcher to send it SIGTERM. Taken once asked.
     terminate: Option<oneshot::Sender<()>>,
-    /// None until the worker connects, and again once it disconnects.
+    /// None once the worker's end has closed.
     connection: Option<OwnedWriteHalf>,
     /// None until it first reports.
     has_arrived_at_head: Option<bool>,
@@ -410,7 +390,6 @@ pub(crate) struct Group {
     /// realtime.
     holding_realtime: bool,
     logger: BoundLogger,
-    _sockets: Vec<SocketPath>,
 }
 
 impl Group {
@@ -424,26 +403,25 @@ impl Group {
     ) -> std::io::Result<Group> {
         let (sender, events) = mpsc::unbounded_channel();
         let mut running = Vec::with_capacity(workers.len());
-        // Every socket first: one that fails to bind starts no worker, rather
-        // than leaving the ones before it running with nobody to stop them.
-        let mut sockets = Vec::with_capacity(workers.len());
-        let mut listeners = Vec::with_capacity(workers.len());
-        for _ in workers {
-            let socket = socket_path();
-            let _ = std::fs::remove_file(&socket);
-            listeners.push(UnixListener::bind(&socket)?);
-            sockets.push(SocketPath(socket));
-        }
+        // Every channel first: one that fails to open starts no worker,
+        // rather than leaving the ones before it running with nobody to stop
+        // them. Both ends are close-on-exec, so a worker inherits only the end
+        // placed on its own channel descriptor.
+        let channels = workers
+            .iter()
+            .map(|_| std::os::unix::net::UnixStream::pair())
+            .collect::<std::io::Result<Vec<_>>>()?;
         // The pretty log format colorizes on this test, and a piped worker
         // would fail it for a run the operator is watching in colour.
         let force_color =
             settings.pipe_output && std::io::IsTerminal::is_terminal(&std::io::stdout());
-        for (index, (worker, listener)) in workers.iter().zip(listeners).enumerate() {
+        for (index, (worker, (supervisor_end, worker_end))) in
+            workers.iter().zip(channels).enumerate()
+        {
             let worker_settings = WorkerSettings {
                 chain_ids: worker.chain_ids.clone(),
                 hold_realtime: settings.hold_realtime,
                 is_dev: settings.is_dev,
-                socket: sockets[index].0.clone(),
                 config_path: settings.config_path.clone(),
                 max_connections: worker.max_connections,
                 indexing_max_buffer_size: memory_share(
@@ -474,18 +452,29 @@ impl Group {
                     inherit(parent)
                 }
             };
+            let channel = worker_end.as_raw_fd();
             let spawned = (|| {
-                tokio::process::Command::new(&entry.program)
+                let mut command = tokio::process::Command::new(&entry.program);
+                command
                     .args(&entry.args)
                     .env_clear()
                     .envs(forked_environment(overrides))
                     .stdin(inherit(std::io::stdin().as_fd())?)
                     .stdout(output(std::io::stdout().as_fd())?)
-                    .stderr(output(std::io::stderr().as_fd())?)
-                    .spawn()
+                    .stderr(output(std::io::stderr().as_fd())?);
+                // SAFETY: runs in the forked child before exec, and calls only
+                // `dup2` and `fcntl`, which are async-signal-safe.
+                unsafe {
+                    command.pre_exec(move || place_channel(channel));
+                }
+                command.spawn()
             })();
+            // The worker holds its end now: the supervisor's copy would keep
+            // the channel open past the worker's exit.
+            drop(worker_end);
+            let (reader, writer) = into_tokio(supervisor_end)?.into_split();
             let (terminate, terminated) = oneshot::channel();
-            tokio::spawn(accept(index, listener, sender.clone()));
+            tokio::spawn(read_reports(index, reader, sender.clone()));
             tokio::spawn(watch(
                 index,
                 spawned,
@@ -496,7 +485,7 @@ impl Group {
             running.push(Running {
                 worker: worker.clone(),
                 terminate: Some(terminate),
-                connection: None,
+                connection: Some(writer),
                 has_arrived_at_head: None,
                 settled: false,
             });
@@ -507,7 +496,6 @@ impl Group {
             stopping: false,
             holding_realtime: settings.hold_realtime,
             logger,
-            _sockets: sockets,
         })
     }
 
@@ -571,11 +559,6 @@ impl Group {
             };
             let Some(event) = event else { break };
             match event {
-                Event::Connected { index, writer } => {
-                    if let Some(running) = self.running.get_mut(index) {
-                        running.connection = Some(writer);
-                    }
-                }
                 Event::Report {
                     index,
                     snapshot,
@@ -646,13 +629,36 @@ fn inherit(parent: BorrowedFd<'_>) -> std::io::Result<Stdio> {
     Ok(Stdio::from(parent.try_clone_to_owned()?))
 }
 
-/// Takes the worker's connection and passes on what it reports.
-async fn accept(index: usize, listener: UnixListener, events: mpsc::UnboundedSender<Event>) {
-    let Ok((stream, _)) = listener.accept().await else {
-        return;
+/// Puts the worker's end of its channel on `WORKER_CHANNEL_FD` in the forked
+/// child, clearing close-on-exec there so it survives the exec.
+fn place_channel(channel: RawFd) -> std::io::Result<()> {
+    // SAFETY: both calls only act on descriptor numbers; `channel` is open in
+    // the child, which inherited every descriptor of the parent at fork.
+    let placed = unsafe {
+        if channel == WORKER_CHANNEL_FD {
+            libc::fcntl(channel, libc::F_SETFD, 0)
+        } else {
+            libc::dup2(channel, WORKER_CHANNEL_FD)
+        }
     };
-    let (reader, writer) = stream.into_split();
-    let _ = events.send(Event::Connected { index, writer });
+    if placed == -1 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+/// A blocking standard socket as one the runtime can await.
+pub(crate) fn into_tokio(stream: std::os::unix::net::UnixStream) -> std::io::Result<UnixStream> {
+    stream.set_nonblocking(true)?;
+    UnixStream::from_std(stream)
+}
+
+/// Passes on what a worker reports until its end of the channel closes.
+async fn read_reports(
+    index: usize,
+    reader: tokio::net::unix::OwnedReadHalf,
+    events: mpsc::UnboundedSender<Event>,
+) {
     let mut lines = BufReader::new(reader).lines();
     while let Ok(Some(line)) = lines.next_line().await {
         match serde_json::from_str::<Message>(&line) {
@@ -814,13 +820,13 @@ mod tests {
         assert_eq!(
             [
                 WorkerSettings::parse("137").map(|_| ()),
-                // An older version's settings, which name no socket.
+                // An older version's settings, which name no config.
                 WorkerSettings::parse(r#"{"chainIds":[1],"holdRealtime":true,"isDev":false}"#)
                     .map(|_| ()),
                 // A supervisor's settings without the hold are a worker that
                 // doesn't wait.
                 WorkerSettings::parse(
-                    r#"{"chainIds":[1],"isDev":false,"socket":"/tmp/s","configPath":"config.yaml","maxConnections":2,"indexingMaxBufferSize":10,"inMemoryObjectsTarget":10}"#
+                    r#"{"chainIds":[1],"isDev":false,"configPath":"config.yaml","maxConnections":2,"indexingMaxBufferSize":10,"inMemoryObjectsTarget":10}"#
                 )
                 .map(|settings| assert!(!settings.hold_realtime)),
             ],
@@ -1012,6 +1018,46 @@ mod tests {
                 worker_log_file_path(1, &env.logger.file).as_str(),
             )
         );
+    }
+
+    /// The sockets in the temporary directory, where a socket file anyone on
+    /// the machine could open would be.
+    fn temporary_sockets() -> Vec<std::path::PathBuf> {
+        use std::os::unix::fs::FileTypeExt;
+        std::fs::read_dir(std::env::temp_dir())
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_socket()))
+            .map(|entry| entry.path())
+            .collect()
+    }
+
+    // Another local user must not be able to take a worker's channel before
+    // the supervisor opens it, or connect to it once it is open.
+    #[tokio::test]
+    async fn talks_to_its_workers_over_a_channel_no_other_process_can_find() {
+        let before = temporary_sockets();
+        let (group, _) = fork(&Fixture::new(&[(&[1], "report"), (&[137], "report")]));
+        let (stop_sender, mut stop) = mpsc::unbounded_channel();
+        let mut reports = 0;
+        let mut while_running = Vec::new();
+        let outcome = within_seconds(
+            10,
+            group.run(
+                |_, _| {
+                    reports += 1;
+                    if reports == 2 {
+                        while_running = temporary_sockets();
+                        let _ = stop_sender.send(());
+                    }
+                },
+                &mut stop,
+            ),
+        )
+        .await;
+        while_running.retain(|socket| !before.contains(socket));
+        assert_eq!((outcome, while_running), (Ok(Outcome::Stopped), vec![]));
     }
 
     /// Runs the fixture's workers to their end, with nothing asking them to

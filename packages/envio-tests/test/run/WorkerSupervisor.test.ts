@@ -1,6 +1,4 @@
 import { spawn } from "child_process";
-import { createServer } from "net";
-import { tmpdir } from "os";
 import path from "path";
 import { strict as assert } from "assert";
 import { describe, it, vi } from "vitest";
@@ -17,60 +15,52 @@ const EXIT_DEADLINE_MILLIS = 20_000;
 
 type Ending = { exitCode: number | null | "still running"; errors: string[] };
 
-// Starts one chain's process the way a supervisor forks it, accepts its
-// connection and closes it straight away: the supervisor is gone while the
-// worker is still loading the handlers.
+// Starts one chain's process the way a supervisor forks it, with its channel
+// on fd 3, and closes the supervisor's end straight away: the supervisor is
+// gone while the worker is still loading the handlers.
 const runWorkerWhoseSupervisorDies = (): Promise<Ending> =>
   new Promise((resolve, reject) => {
-    const socket = path.join(tmpdir(), `envio-worker-test-${process.pid}.sock`);
-    const supervisor = createServer((connection) => {
-      connection.destroy();
-      supervisor.close();
+    const worker = spawn(process.execPath, [ENVIO_BIN, "start"], {
+      cwd: PROJECT_DIR,
+      env: {
+        ...process.env,
+        LOG_STRATEGY: "ecs-console",
+        TUI_OFF: "true",
+        // Nothing listens here: a worker that gets past loading fails on
+        // storage rather than touching a real database.
+        ENVIO_PG_PORT: "1",
+        ENVIO_INTERNAL_WORKER: JSON.stringify({
+          chainIds: [1],
+          holdRealtime: false,
+          isDev: false,
+          configPath: "config.yaml",
+          maxConnections: 2,
+          indexingMaxBufferSize: 1000,
+          inMemoryObjectsTarget: 1000,
+        }),
+      },
+      // A "pipe" past stdio is a Unix socket pair, as a supervisor's channel is.
+      stdio: ["ignore", "pipe", "pipe", "pipe"],
     });
-    supervisor.on("error", reject);
-    supervisor.listen(socket, () => {
-      const worker = spawn(process.execPath, [ENVIO_BIN, "start"], {
-        cwd: PROJECT_DIR,
-        env: {
-          ...process.env,
-          LOG_STRATEGY: "ecs-console",
-          TUI_OFF: "true",
-          // Nothing listens here: a worker that gets past loading fails on
-          // storage rather than touching a real database.
-          ENVIO_PG_PORT: "1",
-          ENVIO_INTERNAL_WORKER: JSON.stringify({
-            chainIds: [1],
-            holdRealtime: false,
-            isDev: false,
-            socket,
-            configPath: "config.yaml",
-            maxConnections: 2,
-            indexingMaxBufferSize: 1000,
-            inMemoryObjectsTarget: 1000,
-          }),
-        },
-        stdio: ["ignore", "pipe", "pipe"],
-      });
-      let output = "";
-      worker.stdout.on("data", (chunk) => (output += chunk));
-      worker.stderr.on("data", (chunk) => (output += chunk));
-      let stillRunning = false;
-      const deadline = setTimeout(() => {
-        stillRunning = true;
-        worker.kill("SIGKILL");
-      }, EXIT_DEADLINE_MILLIS);
-      worker.on("error", reject);
-      worker.on("exit", (exitCode) => {
-        clearTimeout(deadline);
-        supervisor.close();
-        const errors = output
-          .split("\n")
-          .filter((line) => line.startsWith("{"))
-          .map((line) => JSON.parse(line))
-          .filter((entry) => entry["log.level"] === "error")
-          .map((entry) => entry.message);
-        resolve({ exitCode: stillRunning ? "still running" : exitCode, errors });
-      });
+    worker.stdio[3]!.destroy();
+    let output = "";
+    worker.stdout!.on("data", (chunk) => (output += chunk));
+    worker.stderr!.on("data", (chunk) => (output += chunk));
+    let stillRunning = false;
+    const deadline = setTimeout(() => {
+      stillRunning = true;
+      worker.kill("SIGKILL");
+    }, EXIT_DEADLINE_MILLIS);
+    worker.on("error", reject);
+    worker.on("exit", (exitCode) => {
+      clearTimeout(deadline);
+      const errors = output
+        .split("\n")
+        .filter((line) => line.startsWith("{"))
+        .map((line) => JSON.parse(line))
+        .filter((entry) => entry["log.level"] === "error")
+        .map((entry) => entry.message);
+      resolve({ exitCode: stillRunning ? "still running" : exitCode, errors });
     });
   });
 
