@@ -689,7 +689,7 @@ describe("A delivery", () => {
 
   // https://github.com/enviodev/hyperindex/issues/1979
   scenario->Scenario.it(
-    "reads 0 in envio_effect_queue once nothing waits, and before anything does",
+    "reads 0 in envio_effect_queue once nothing waits",
     ~sources=[{chain: 1}],
     async (~t, ~indexer, ~source) => {
       start(~failures=[("notifySwap:p5", times(1))])
@@ -698,12 +698,11 @@ describe("A delivery", () => {
       await indexer.advanceTime(0)
       let waiting = await indexer->effectQueue("notifySwap")
       await indexer.advanceTime(1000)
-      t.expect((
-        waiting,
-        await indexer->effectQueue("notifySwap"),
-        await indexer->effectQueue("notifyOther"),
-        readState().sent,
-      )).toEqual((["1"], ["0"], ["0"], ["notifySwap:p5 amount 5 on chain 1"]))
+      t.expect((waiting, await indexer->effectQueue("notifySwap"), readState().sent)).toEqual((
+        ["1"],
+        ["0"],
+        ["notifySwap:p5 amount 5 on chain 1"],
+      ))
     },
   )
 

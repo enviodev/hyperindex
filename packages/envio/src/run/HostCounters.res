@@ -23,8 +23,6 @@ type effectMetrics = {
   activeCallsCount: int,
   queueCount: int,
   queueWaitSeconds: float,
-  // `queueCount` is a delivery's backlog, reported at 0 as well.
-  isDelivery: bool,
   invalidationsCount: float,
   // None for effects that don't persist their cache.
   cacheCount: option<int>,

@@ -95,23 +95,15 @@ fn escapes_both_the_effect_and_the_scope_label_values() {
 
 // https://github.com/enviodev/hyperindex/issues/1979
 #[test]
-fn renders_a_delivery_effects_empty_queue_as_zero_and_a_reads_not_at_all() {
-    let snapshot = with_effects(vec![
-        EffectMetrics {
-            effect: "notifySwap".to_string(),
-            scope: "1".to_string(),
-            is_delivery: true,
-            ..EffectMetrics::default()
-        },
-        EffectMetrics {
-            effect: "getMetadata".to_string(),
-            scope: "1".to_string(),
-            ..EffectMetrics::default()
-        },
-    ]);
+fn renders_an_effects_empty_queue_as_zero() {
+    let snapshot = with_effects(vec![EffectMetrics {
+        effect: "getPrice".to_string(),
+        scope: "1".to_string(),
+        ..EffectMetrics::default()
+    }]);
     assert_eq!(
         sample_lines(&render(Some(&snapshot)), "envio_effect_queue{"),
-        vec!["envio_effect_queue{effect=\"notifySwap\",scope=\"1\"} 0"]
+        vec!["envio_effect_queue{effect=\"getPrice\",scope=\"1\"} 0"]
     );
 }
 
@@ -323,7 +315,6 @@ fn renders_every_metric_family_from_a_fully_populated_snapshot() {
                 active_calls_count: 1.,
                 queue_count: 4.,
                 queue_wait_seconds: 1.75,
-                is_delivery: false,
                 invalidations_count: 3.,
                 cache_count: Some(128.),
                 cache_count_at_start: 0.,
@@ -388,7 +379,6 @@ fn effect(cache_count: Option<f64>, cache_count_at_start: f64) -> EffectMetrics 
         active_calls_count: 1.,
         queue_count: 2.,
         queue_wait_seconds: 0.25,
-        is_delivery: false,
         invalidations_count: 1.,
         cache_count,
         cache_count_at_start,
