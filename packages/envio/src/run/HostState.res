@@ -551,12 +551,10 @@ let effectIds = (state: t) => state.effectIds
 let deliveries = (state: t) => state.deliveries
 
 let queueDelivery = (state: t, queued: Delivery.queued) =>
-  if state.runsDeliveries {
-    state.deliveries.queued->Array.push(queued)->ignore
-  }
+  state.deliveries.queued->Array.push(queued)->ignore
 
-// The queued deliveries of the blocks a write takes, each with the checkpoint
-// it is saved under and its place among that checkpoint's, in call order.
+// The queued deliveries of the blocks a write takes, as it saves them: each
+// under its checkpoint, at its place among that checkpoint's, in call order.
 // Those of later blocks stay queued for the write that takes them.
 let takeDeliveriesFor = (state: t, ~checkpoints: WriteCheckpoints.t) => {
   let taken = []
@@ -572,7 +570,20 @@ let takeDeliveriesFor = (state: t, ~checkpoints: WriteCheckpoints.t) => {
       let key = `${queued.chainId->ChainId.toString}.${checkpointId->BigInt.toString}`
       let index = countByCheckpoint->Map.get(key)->Option.getOr(0)
       countByCheckpoint->Map.set(key, index + 1)
-      taken->Array.push((queued, checkpointId, index))->ignore
+      taken
+      ->Array.push(
+        (
+          {
+            chainId: queued.chainId,
+            checkpointId,
+            index,
+            effectId: queued.effectId,
+            isRollbackBoundary: queued.isRollbackBoundary,
+            input: queued.inputJson,
+          }: Persistence.delivery
+        ),
+      )
+      ->ignore
     | None => kept->Array.push(queued)->ignore
     }
   )

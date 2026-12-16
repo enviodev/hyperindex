@@ -17,7 +17,7 @@ use super::rows::ResultSet;
 use super::schema::{Entity, Schema};
 use super::types::{
     Bounds, ChainMeta, DeliveryKey, DeliveryOutcomes, EffectMode, Frontier, ProgressDiff,
-    ResumedChain, Sequence, StoredConfig, StoredDelivery, StoredEffect,
+    ResumedChain, Sequence, StoredConfig, StoredDelivery,
 };
 use super::{AddChain, Holding, Initialize, Resume, Resumed, Store};
 use crate::entity_filter::Condition;
@@ -254,7 +254,7 @@ impl Storage {
     pub(crate) async fn register_effects(
         &self,
         effects: &[(String, EffectMode)],
-    ) -> Result<Vec<StoredEffect>> {
+    ) -> Result<Vec<(String, i32)>> {
         self.postgres.register_effects(effects).await
     }
 

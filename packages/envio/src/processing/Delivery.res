@@ -5,7 +5,8 @@
 // A call of an effect with mode "durableDeliveryAfterCommit", waiting for the
 // write that saves it with the block that made it.
 type queued = {
-  effect: Internal.effect,
+  // The id storage registered its effect under.
+  effectId: int,
   chainId: ChainId.t,
   // The handler's block, or for onRollback the rollback's diff.
   block: ChangeBlock.t,
@@ -48,6 +49,7 @@ type rec row = {
 // One effect's deliveries on one chain, read from storage a window at a time.
 and lane = {
   effect: Internal.effect,
+  options: Internal.deliveryOptions,
   effectId: int,
   chainId: ChainId.t,
   // What the window holds and has not finished, in key order.
@@ -106,9 +108,9 @@ type state =
 type t = {
   mutable queued: array<queued>,
   mutable state: state,
-  // The effects with mode "durableDeliveryAfterCommit" this run created, by
-  // the id storage gave them.
-  deliveryEffects: Map.t<int, Internal.effect>,
+  // The effects with mode "durableDeliveryAfterCommit" this run created, with
+  // their options, by the id storage gave them.
+  deliveryEffects: Map.t<int, (Internal.effect, Internal.deliveryOptions)>,
   // By `laneKey`.
   lanes: Map.t<string, lane>,
   // Pending deliveries called from onRollback, by chain, in key order.

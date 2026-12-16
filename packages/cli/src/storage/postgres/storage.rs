@@ -835,7 +835,7 @@ impl Storage {
     pub(crate) async fn register_effects(
         &self,
         effects: &[(String, EffectMode)],
-    ) -> Result<Vec<StoredEffect>> {
+    ) -> Result<Vec<(String, i32)>> {
         // In name order, so two processes registering the same effects lock
         // their rows in the same order.
         let mut effects = effects.to_vec();
@@ -851,21 +851,7 @@ impl Storage {
             )
             .await?;
         rows.iter()
-            .map(|row| {
-                let name: String = cell(row, 0)?;
-                let mode = effects
-                    .iter()
-                    .find(|(registered, _)| *registered == name)
-                    .map(|(_, mode)| *mode)
-                    .ok_or_else(|| {
-                        anyhow!("Storage returned the unregistered effect \"{name}\"")
-                    })?;
-                Ok(StoredEffect {
-                    name,
-                    id: cell(row, 1)?,
-                    mode,
-                })
-            })
+            .map(|row| Ok((cell(row, 0)?, cell(row, 1)?)))
             .collect()
     }
 
@@ -878,11 +864,7 @@ impl Storage {
         after: Option<DeliveryKey>,
         limit: u32,
     ) -> Result<Vec<StoredDelivery>> {
-        // Checkpoint ids start at 1, so (0, -1) is before every key.
-        let after = after.unwrap_or(DeliveryKey {
-            checkpoint_id: 0,
-            index: -1,
-        });
+        let after = after.unwrap_or(DeliveryKey::BEFORE_ALL);
         let (rows, _) = self
             .client
             .query(
@@ -908,11 +890,7 @@ impl Storage {
         after: Option<DeliveryKey>,
         up_to: i64,
     ) -> Result<i64> {
-        // Checkpoint ids start at 1, so (0, -1) is before every key.
-        let after = after.unwrap_or(DeliveryKey {
-            checkpoint_id: 0,
-            index: -1,
-        });
+        let after = after.unwrap_or(DeliveryKey::BEFORE_ALL);
         let (rows, _) = self
             .client
             .query(
@@ -955,9 +933,6 @@ impl Storage {
                 internal::record_given_up_deliveries(schema),
                 outcome_params(&outcomes.given_up, OutcomeKind::GivenUp),
             ));
-        }
-        if updates.is_empty() {
-            return Ok(());
         }
         let transaction = self.client.begin().await?;
         let outcome = async {
@@ -1379,7 +1354,7 @@ impl Storage {
         // Before the batch's own inserts, so the deliveries of the blocks it
         // replays are never taken for those of the blocks it removed.
         let mut cancel_params = params;
-        cancel_params.push(Param::Text(rollback.at.to_string()));
+        cancel_params.push(Param::Text(rollback.cancelled_at.to_string()));
         statements.push(execute(
             transaction,
             "Failed cancelling the deliveries of the rolled back blocks",
@@ -1742,9 +1717,8 @@ fn deliveries(rows: &[Row]) -> Result<Vec<StoredDelivery>> {
         .collect()
 }
 
-/// The outcomes as the arrays `internal::delivery_outcomes` unnests, each
-/// error cut to what a delivery keeps.
-/// The parameters `internal::delivery_outcomes(kind)` numbers, in its order.
+/// The outcomes as the arrays `internal::delivery_outcomes(kind)` unnests, in
+/// its order, each error cut to what a delivery keeps.
 fn outcome_params(outcomes: &[DeliveryOutcome], kind: OutcomeKind) -> Vec<Param> {
     let mut params = vec![
         array_literal(outcomes.iter().map(|o| Some(o.chain_id.to_string()))),

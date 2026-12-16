@@ -17,7 +17,7 @@ pub(crate) struct RollbackWrite {
     /// The checkpoint each chain the rollback moved stamps its diff with.
     pub diff_checkpoints: Vec<DiffCheckpoint>,
     /// Unix milliseconds: when the deliveries it cancels finished.
-    pub at: f64,
+    pub cancelled_at: f64,
 }
 
 pub(crate) struct EffectCacheWrite {
@@ -102,7 +102,7 @@ mod tests {
                         block_number: 15,
                     })
                     .collect(),
-                at: 0.0,
+                cancelled_at: 0.0,
             }),
             checkpoints: Checkpoints {
                 ids: vec![5],

@@ -20,22 +20,16 @@ open Delivery
 // The most rows one lane reads from storage at a time.
 let windowSize = 5000
 
-let isDeliveryEffect = (effect: Internal.effect) =>
-  switch effect.mode {
-  | DurableDeliveryAfterCommit(_) => true
-  | ReadWithSpeculativeInput(_) | DeprecatedReadWithSpeculativeInput => false
-  }
-
 // Registers the run's effects in storage, each with the id its saved
 // deliveries are kept under.
 let registerEffects = async (~storage: Persistence.storage, ~effects: array<Internal.effect>) => {
-  let stored = await storage.registerEffects(
+  let ids = await storage.registerEffects(
     ~effects=effects->Array.map((effect): StorageClient.effectRegistration => {
       name: effect.name,
       mode: effect.mode->Envio.modeName,
     }),
   )
-  effects->Array.mapWithIndex((effect, index) => (effect, (stored->Array.getUnsafe(index)).id))
+  effects->Array.mapWithIndex((effect, index) => (effect, ids->Array.getUnsafe(index)))
 }
 
 let isDrained = (loop: Delivery.t) =>
@@ -98,7 +92,7 @@ let inBackground = (state: HostState.t, work: promise<unit>, ~operation) =>
     state->HostState.errorExit(
       exn->ErrorHandling.make(
         ~logger=state->HostState.logger,
-        ~msg=`The delivery loop failed while it ${operation}`,
+        ~msg=`Sending deliveries failed to ${operation}, so the indexer stopped. Restart it: every delivery not yet sent stays saved, and the next run sends it.`,
       ),
     )
     Promise.resolve()
@@ -262,8 +256,8 @@ and pumpLane = (state: HostState.t, lane: lane) => {
     let inMemTable = state->inMemTableOf(lane)
     let hasSlots = ref(true)
     let take = row =>
-      if state->isSending {
-        if hasSlots.contents && inMemTable->EffectState.takeRateLimitSlots(~wanted=1) === 1 {
+      if hasSlots.contents && state->isSending {
+        if inMemTable->EffectState.takeRateLimitSlots(~wanted=1) === 1 {
           state->start(row, ~inMemTable)
         } else {
           hasSlots := false
@@ -271,27 +265,39 @@ and pumpLane = (state: HostState.t, lane: lane) => {
       }
     loop->startableBoundaries(lane)->Array.forEach(take)
     let gate = loop->gateOf(~chainId=lane.chainId)
-    lane.rows->Set.forEach(row =>
-      if row->isWaiting && gate->Option.mapOr(true, gate => row.checkpointId < gate) {
-        take(row)
+    // In key order: no row past the gate, or past the last slot, starts.
+    let rows = lane.rows->Set.values
+    let isScanning = ref(true)
+    while isScanning.contents && hasSlots.contents {
+      switch rows->Iterator.next {
+      | {value: Some(row)} if gate->Option.mapOr(true, gate => row.checkpointId < gate) =>
+        if row->isWaiting {
+          take(row)
+        }
+      | _ => isScanning := false
       }
-    )
-    if !hasSlots.contents && !lane.waitsForWindow {
-      lane.waitsForWindow = true
-      state->inBackground(
-        inMemTable
-        ->EffectState.nextRateLimitWindow
-        ->Promise.thenResolve(() => {
-          lane.waitsForWindow = false
-          state->pumpLane(lane)
-        }),
-        ~operation="waited for a rate-limit window",
-      )
+    }
+    if !hasSlots.contents {
+      state->waitForWindow(lane, ~inMemTable)
     }
     state->readIfLow(lane)
   }
   state->syncQueue(lane)
 }
+
+and waitForWindow = (state: HostState.t, lane: lane, ~inMemTable) =>
+  if !lane.waitsForWindow {
+    lane.waitsForWindow = true
+    state->inBackground(
+      inMemTable
+      ->EffectState.nextRateLimitWindow
+      ->Promise.thenResolve(() => {
+        lane.waitsForWindow = false
+        state->pumpLane(lane)
+      }),
+      ~operation="wait for a rate-limit window",
+    )
+  }
 
 // Runs whenever a gate can lift: on start, after a commit or a rollback, and
 // when an onRollback delivery or an attempt of a removed block ends.
@@ -304,7 +310,7 @@ and pump = (state: HostState.t) => {
 and start = (state: HostState.t, row: row, ~inMemTable: EffectState.effectCacheInMemTable) => {
   row.state = Attempting({isBlockRemoved: false})
   row.lane.attempting = row.lane.attempting + 1
-  state->inBackground(state->attempt(row, ~inMemTable), ~operation="sent a delivery")
+  state->inBackground(state->attempt(row, ~inMemTable), ~operation="send a delivery")
 }
 
 and attempt = async (
@@ -321,15 +327,7 @@ and attempt = async (
   | input =>
     let clock = state->HostState.clock
     let loop = state->HostState.deliveries
-    let (timeoutMs, backoff, giveUpAfterMs) = switch effect.mode {
-    | DurableDeliveryAfterCommit({timeoutMs, backoff, giveUpAfterMs}) => (
-        timeoutMs,
-        backoff,
-        giveUpAfterMs,
-      )
-    | ReadWithSpeculativeInput(_) | DeprecatedReadWithSpeculativeInput =>
-      JsError.throwWithMessage(`Internal error: effect "${effect.name}" is not a delivery.`)
-    }
+    let {timeoutMs, backoff, giveUpAfterMs} = row.lane.options
     let logger = state->rowLogger(row)
     row.attemptCount = row.attemptCount + 1
     let attemptedAt = clock.wallTime()
@@ -339,17 +337,13 @@ and attempt = async (
       row.firstAttemptedAt = Some(attemptedAt)
       attemptedAt
     }
-    let run: RunScope.deliveryRun = {
-      effectName: effect.name,
-      chainLogger: (state->HostState.getChain(~chainId)).logger,
-    }
     let outcome = await LoadLayer.runWithTimeout(
       ~effect,
       ~timeoutMs=Some(timeoutMs),
       ~stats=inMemTable.stats,
       ~clock,
       () =>
-        RunScope.enterDelivery(run, () =>
+        RunScope.enterDelivery({logger: logger}, () =>
           effect.handler({
             input,
             context: contextOf(logger, ~chainId),
@@ -425,7 +419,7 @@ and attempt = async (
         }
       }
     }
-    state->inBackground(state->recordOutcomes, ~operation="recorded delivery outcomes")
+    state->inBackground(state->recordOutcomes, ~operation="record delivery outcomes")
     state->syncQueue(row.lane)
     if row.isRollbackBoundary || isBlockRemoved {
       state->pump
@@ -439,15 +433,27 @@ and attempt = async (
 }
 
 // A failed row's backoff passed. One a rollback removed meanwhile is gone;
-// one held back by a gate or a pause is started by the pump that lifts it.
+// one held back by a pause is started by the pump that lifts it, and one
+// without a rate-limit slot by the next window's. No onRollback delivery
+// gates it: its attempt started below the gate, and a later one is saved past
+// every row.
 and retry = (state: HostState.t, row: row) =>
   switch row.state {
   | BackingOff =>
     row.state = Waiting
+    let lane = row.lane
     if row.isRollbackBoundary {
       state->pump
-    } else if row.lane.rows->Set.has(row) {
-      state->pumpLane(row.lane)
+    } else if lane.rows->Set.has(row) {
+      if state->isSending {
+        let inMemTable = state->inMemTableOf(lane)
+        if inMemTable->EffectState.takeRateLimitSlots(~wanted=1) === 1 {
+          state->start(row, ~inMemTable)
+        } else {
+          state->waitForWindow(lane, ~inMemTable)
+        }
+      }
+      state->syncQueue(lane)
     }
   | Waiting | Attempting(_) => ()
   }
@@ -512,9 +518,10 @@ let laneFor = (state: HostState.t, ~effectId, ~chainId) => {
   | None =>
     loop.deliveryEffects
     ->Map.get(effectId)
-    ->Option.map(effect => {
+    ->Option.map(((effect, options)) => {
       let lane = {
         effect,
+        options,
         effectId,
         chainId,
         rows: Set.make(),
@@ -539,9 +546,12 @@ let laneFor = (state: HostState.t, ~effectId, ~chainId) => {
 // so the start stops rather than leave them behind unnoticed.
 let removedEffectsError = (state: HostState.t) => {
   let loop = state->HostState.deliveries
-  let {effects, pending} = state->HostState.resumedEffects
+  let {effects, pending, rollbackBoundaries} = state->HostState.resumedEffects
   let countByName = Map.make()
-  pending->Array.forEach(({effectId, count}) =>
+  pending
+  ->Array.map(({effectId, count}) => (effectId, count))
+  ->Array.concat(rollbackBoundaries->Array.map(({effectId}) => (effectId, 1)))
+  ->Array.forEach(((effectId, count)) =>
     if !(loop.deliveryEffects->Map.has(effectId)) {
       let name = switch effects->Array.find(stored => stored.id === effectId) {
       | Some({name}) => name
@@ -575,15 +585,16 @@ let start = (state: HostState.t) => {
     state
     ->HostState.effectIds
     ->Map.forEachWithKey((effectId, effect) =>
-      if effect->isDeliveryEffect {
-        loop.deliveryEffects->Map.set(effectId, effect)
+      switch effect.mode {
+      | DurableDeliveryAfterCommit(options) =>
+        loop.deliveryEffects->Map.set(effectId, (effect, options))
+      | ReadWithSpeculativeInput(_) | DeprecatedReadWithSpeculativeInput => ()
       }
     )
     switch state->removedEffectsError {
     | Some(message) => state->fail(message)
     | None =>
       let {pending, rollbackBoundaries} = state->HostState.resumedEffects
-      // Counts the onRollback deliveries too, which are read apart.
       pending->Array.forEach(({effectId, chainId, count}) =>
         state
         ->laneFor(~effectId, ~chainId)
@@ -596,7 +607,6 @@ let start = (state: HostState.t) => {
         state
         ->laneFor(~effectId=stored.effectId, ~chainId=stored.chainId)
         ->Option.forEach(lane => {
-          lane.unread = lane.unread - 1
           let rows = loop.boundaries->Map.get(stored.chainId)->Option.getOr([])
           rows->Array.push(lane->rowOf(stored))->ignore
           loop.boundaries->Map.set(stored.chainId, rows)
@@ -607,23 +617,6 @@ let start = (state: HostState.t) => {
     }
   }
 }
-
-// Each delivery the write saves, with the id storage gave its effect.
-let toSave = (state: HostState.t, taken: array<(Delivery.queued, Internal.checkpointId, int)>) =>
-  taken->Array.map(((queued, checkpointId, index)): Persistence.delivery => {
-    chainId: queued.chainId,
-    checkpointId,
-    index,
-    effectId: switch state->HostState.effectIdOf(queued.effect) {
-    | Some(effectId) => effectId
-    | None =>
-      JsError.throwWithMessage(
-        `Internal error: the delivery effect "${queued.effect.name}" was queued without an id.`,
-      )
-    },
-    isRollbackBoundary: queued.isRollbackBoundary,
-    input: queued.inputJson,
-  })
 
 // A rollback cancelled the lane's rows past `upTo` in storage, those past the
 // cursor included, which the lane can't count itself. Rows up to `upTo`
@@ -656,7 +649,7 @@ let recountUnread = (state: HostState.t, lane: lane, ~upTo) => {
         }
       }
     )(),
-    ~operation="counted pending deliveries",
+    ~operation="count pending deliveries",
   )
 }
 

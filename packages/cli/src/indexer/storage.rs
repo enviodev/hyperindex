@@ -169,7 +169,8 @@ pub struct DeliveryKeyInput {
 pub struct ResumedEffectsOutput {
     /// Every effect any run registered.
     pub effects: Vec<StoredEffectOutput>,
-    /// Pending deliveries per effect and chain.
+    /// Pending deliveries per effect and chain, but those called from
+    /// onRollback.
     pub pending: Vec<PendingDeliveriesOutput>,
     /// The pending deliveries called from onRollback, in key order.
     pub rollback_boundaries: Vec<DeliveryOutput>,
@@ -406,7 +407,7 @@ pub struct RollbackWriteInput {
     pub removed_addresses: AddressesInput,
     pub diff_checkpoints: Vec<DiffCheckpointInput>,
     /// Unix milliseconds: when the deliveries it cancels finished.
-    pub at: f64,
+    pub cancelled_at: f64,
 }
 
 #[napi(object)]
@@ -957,14 +958,14 @@ impl Indexer {
         })
     }
 
-    /// Registers the effects this run creates and returns the id of each.
-    /// Storage is written only for an effect no run registered, or one whose
-    /// mode changed: the start read the rest.
+    /// Registers the effects this run creates and returns the id of each, in
+    /// their order. Storage is written only for an effect no run registered,
+    /// or one whose mode changed: the start read the rest.
     #[napi]
     pub async fn register_effects(
         &self,
         effects: Vec<EffectRegistration>,
-    ) -> napi::Result<Vec<StoredEffectOutput>> {
+    ) -> napi::Result<Vec<i32>> {
         let known = &self.indexing()?.effects.effects;
         let mut new_or_changed: Vec<(String, EffectMode)> = vec![];
         for effect in &effects {
@@ -990,9 +991,14 @@ impl Indexer {
             .map(|effect| {
                 registered
                     .iter()
-                    .chain(known.iter())
-                    .find(|stored| stored.name == effect.name)
-                    .map(stored_effect_output)
+                    .find(|(name, _)| *name == effect.name)
+                    .map(|(_, id)| *id)
+                    .or_else(|| {
+                        known
+                            .iter()
+                            .find(|stored| stored.name == effect.name)
+                            .map(|stored| stored.id)
+                    })
                     .ok_or_else(|| {
                         napi::Error::from_reason(format!(
                             "Internal error: the effect \"{}\" got no id from storage.",
@@ -1237,7 +1243,7 @@ impl StorageHandle {
                             })
                         })
                         .collect::<napi::Result<_>>()?,
-                    at: rollback.at,
+                    cancelled_at: rollback.cancelled_at,
                 })
             })
             .transpose()?;

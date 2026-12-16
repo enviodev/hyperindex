@@ -223,6 +223,39 @@ let rollbackRow = (~toBlock, status) => (
 )
 
 describe("A reorg", () => {
+  // https://github.com/enviodev/hyperindex/issues/1979
+  // The onRollback deliveries are read apart from the others, so their effect
+  // is checked apart too.
+  let removedEffectErrors = []
+  singleChainScenario->Scenario.it(
+    "whose onRollback delivery is all an effect the code no longer creates left stops the indexer at start",
+    ~sources=[{chain: 1, methods}],
+    ~onError=error => removedEffectErrors->Array.push(error.msg)->ignore,
+    async (~t, ~indexer, ~source) => {
+      start(~failures=[("rollback:101", 1000)])
+      let source = source(1)
+      await indexToHead(~indexer, ~source)
+      await indexer.advanceTime(0)
+      await Scenario.reorgAbove(~indexer, ~source, ~head=300, ~validUpTo=101)
+      await indexer.advanceTime(0)
+      await indexer.stop()
+      // As an earlier version of the code, which named the effect differently,
+      // would have left it.
+      await indexer.queryInternalTables(
+        `UPDATE "${indexer.pgSchema}"."envio_effects" SET "effect_name" = 'oldNotifyRollback' WHERE "effect_name" = 'notifyRollback'`,
+      )
+      start()
+      let _ = await indexer.restart()
+      await Scenario.waitUntil(
+        () => removedEffectErrors->Utils.Array.notEmpty,
+        ~message="the start to fail",
+      )
+      t.expect(removedEffectErrors).toEqual([
+        Some(`1 saved delivery belongs to "oldNotifyRollback", an effect this code no longer creates with mode "durableDeliveryAfterCommit", so it can't be sent. Create "oldNotifyRollback" again so it sends it, and remove the effect only once it has no saved deliveries left. To drop it instead, give "oldNotifyRollback" a function that does nothing.`),
+      ])
+    },
+  )
+
   singleChainScenario->Scenario.it(
     "never sends a delivery of a removed block that was still waiting to be sent",
     ~sources=[{chain: 1, methods}],

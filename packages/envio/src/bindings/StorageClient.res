@@ -144,7 +144,7 @@ type rollbackWrite = {
   removedAddresses: addresses,
   diffCheckpoints: array<diffCheckpoint>,
   // Unix milliseconds: when the deliveries the rollback cancels finished.
-  at: float,
+  cancelledAt: float,
 }
 
 type checkpoints = {
@@ -329,6 +329,8 @@ type storedDelivery = {
 type resumedEffects = {
   // Every effect any run registered.
   effects: array<storedEffect>,
+  // Pending deliveries a lane reads a window at a time: all but those called
+  // from onRollback.
   pending: array<pendingDeliveries>,
   // The pending deliveries called from onRollback, in key order.
   rollbackBoundaries: array<storedDelivery>,
@@ -352,8 +354,7 @@ type deliveryOutcome = {
 // order given. Storage is written only for an effect no run registered, or
 // one whose mode changed.
 @send
-external registerEffects: (t, array<effectRegistration>) => promise<array<storedEffect>> =
-  "registerEffects"
+external registerEffects: (t, array<effectRegistration>) => promise<array<int>> = "registerEffects"
 
 type deliveryKey = {checkpointId: bigint, index: int}
 

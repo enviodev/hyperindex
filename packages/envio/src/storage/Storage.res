@@ -480,7 +480,7 @@ let make = (
             contractIds: rolledBackAddresses->Array.map(key => key.contractId),
           },
           diffCheckpoints: checkpoints->WriteCheckpoints.diff,
-          at: cancelledAt,
+          cancelledAt,
         })
       ),
       progress: batch.progressedChainsById->Utils.Dict.mapValuesToArray(chainAfterBatch =>

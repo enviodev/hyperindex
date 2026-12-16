@@ -266,6 +266,14 @@ pub(crate) struct DeliveryKey {
     pub index: i32,
 }
 
+impl DeliveryKey {
+    /// Before every delivery: checkpoint ids start at 1.
+    pub(crate) const BEFORE_ALL: Self = Self {
+        checkpoint_id: 0,
+        index: -1,
+    };
+}
+
 /// A saved delivery waiting to be sent.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct StoredDelivery {
@@ -287,6 +295,8 @@ pub(crate) struct ResumedEffects {
     /// Every effect the schema ever registered, those this run no longer
     /// creates included.
     pub effects: Vec<StoredEffect>,
+    /// The pending deliveries read a window at a time: all but those called
+    /// from onRollback.
     pub pending: Vec<PendingDeliveries>,
     /// The pending deliveries called from onRollback, in key order.
     pub rollback_boundaries: Vec<StoredDelivery>,

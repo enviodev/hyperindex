@@ -76,27 +76,27 @@ let callDelivery = (
   }
 
   // Saved under its effect's id, which storage gave each effect the handler
-  // files created as the run started.
-  if (
-    params.hostState->HostState.runsDeliveries &&
-      params.hostState->HostState.effectIdOf(effect)->Option.isNone
-  ) {
+  // files created as the run started. A run that sends nothing has no ids.
+  let effectId = params.hostState->HostState.effectIdOf(effect)
+  if params.hostState->HostState.runsDeliveries && effectId->Option.isNone {
     JsError.throwWithMessage(
       `The effect "${effect.name}" was created after the indexer started, so its deliveries can't be saved. Create every effect with mode "${EffectOptions.deliveryMode}" at the top level of a handler file.`,
     )
   }
   if !run.isPreload {
     let inputJson = input->S.reverseConvertToJsonStringOrThrow(effect.input)
-    params.hostState->HostState.queueDelivery({
-      effect,
-      chainId: run->RunScope.handlerChainId,
-      block: run->RunScope.handlerChangeBlock,
-      isRollbackBoundary: switch run.subject {
-      | Rollback(_) => true
-      | Item(_) => false
-      },
-      inputJson,
-    })
+    effectId->Option.forEach(effectId =>
+      params.hostState->HostState.queueDelivery({
+        effectId,
+        chainId: run->RunScope.handlerChainId,
+        block: run->RunScope.handlerChangeBlock,
+        isRollbackBoundary: switch run.subject {
+        | Rollback(_) => true
+        | Item(_) => false
+        },
+        inputJson,
+      })
+    )
   }
   deliveryResult
 }

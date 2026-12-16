@@ -151,8 +151,7 @@ let runOneWrite = async (state: HostState.t) => {
     )
 
     // Saved in the same transaction as the blocks that called them.
-    let takenDeliveries = state->HostState.takeDeliveriesFor(~checkpoints)
-    let deliveries = state->DeliveryLoop.toSave(takenDeliveries)
+    let deliveries = state->HostState.takeDeliveriesFor(~checkpoints)
 
     // Entity changes of later blocks stay queued for the next write.
     let upToBlocks = WrittenBlocks.mergeMax(

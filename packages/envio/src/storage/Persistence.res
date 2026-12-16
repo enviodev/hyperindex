@@ -168,9 +168,7 @@ type storage = {
   ) => promise<unit>,
   // Registers the effects this run creates, as name and mode, and returns the
   // id of each, in the order given. Writes only what no run registered yet.
-  registerEffects: (
-    ~effects: array<StorageClient.effectRegistration>,
-  ) => promise<array<StorageClient.storedEffect>>,
+  registerEffects: (~effects: array<StorageClient.effectRegistration>) => promise<array<int>>,
   // Up to `limit` of an effect's pending deliveries on a chain, in call order,
   // after `after` (checkpoint id, index) when given.
   readPendingDeliveries: (

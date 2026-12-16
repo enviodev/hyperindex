@@ -45,10 +45,7 @@ type effectRun = {
 
 // A saved delivery's function, run by the delivery loop after its block
 // committed. No handler is waiting on it.
-type deliveryRun = {
-  effectName: string,
-  chainLogger: Logger.t,
-}
+type deliveryRun = {logger: Logger.t}
 
 type t =
   | Handler(handlerRun)
@@ -91,9 +88,6 @@ let contractRegisterLogger = (run: contractRegisterRun) =>
 
 let effectLogger = (run: effectRun) =>
   run.caller->handlerLogger->Logger.withFields({"effect": run.effectName})
-
-let deliveryLogger = (run: deliveryRun) =>
-  run.chainLogger->Logger.withFields({"effect": run.effectName})
 
 let resolve = scope =>
   switch scope {
@@ -156,7 +150,7 @@ let loggerFor = (root: Logger.t) =>
   | Some(Handler(run)) => Some(run->handlerLogger)
   | Some(ContractRegister(run)) => Some(run->contractRegisterLogger)
   | Some(Effect(run)) => Some(run->effectLogger)
-  | Some(Delivery(run)) => Some(run->deliveryLogger)
+  | Some(Delivery({logger})) => Some(logger)
   | None => Some(root)
   }
 
