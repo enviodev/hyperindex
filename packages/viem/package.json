@@ -6,6 +6,7 @@
   "scripts": {
     "test": "vitest run",
     "bench": "node ../build-envio/src/vendor-viem.ts && node bench/run.ts",
+    "live": "vitest run --config vitest.live.config.ts",
     "upstream": "node upstream/run.ts",
     "drift": "node scripts/drift.ts",
     "drift:check-lock": "node scripts/drift.ts --check-lock"

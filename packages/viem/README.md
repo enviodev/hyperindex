@@ -19,9 +19,9 @@ licenses. Every Node subpath of viem is `envio/viem/<subpath>`, listed in
 `envio`'s exports map; `viem/window` is left out. The bundle is about 2.8 MB
 of JS and 10.5 MB of declarations, against about 44 MB in 13,000 files for
 viem and its dependencies installed from npm, and `envio/viem` imports in
-about 65 ms, addon included, where `viem` takes about 100 ms.
+about 58 ms, addon included, where `viem` takes about 100 ms.
 
-The build of the `envio` artifact, `pnpm test`, `pnpm upstream` and
+The build of the `envio` artifact, `pnpm test`, `pnpm live`, `pnpm upstream` and
 `pnpm bench` vendor it first; it is rebuilt when the pin or the script
 changes. The speedups per function are in [bench/RESULTS.md](bench/RESULTS.md).
 
@@ -195,6 +195,7 @@ unless `ENVIO_VIEM_ADDON` names a built `viem.node`.
 
 ```bash
 pnpm test                 # differential fuzz and export parity against viem
+pnpm live                 # the client against viem on pinned blocks of five chains, through HyperRPC (needs ENVIO_API_TOKEN)
 pnpm upstream             # viem's own tests against envio/viem
 pnpm drift:check-lock     # the lock matches the pinned viem's sources
 pnpm bench                # writes bench/RESULTS.md (--filter <substring>)

@@ -336,6 +336,13 @@ jobs:
           ENVIO_VIEM_ADDON: ${{ github.workspace }}/.envio-artifacts/envio-linux-x64/viem.node
         run: pnpm test
 
+      - name: The client against viem on real chain data
+        working-directory: packages/viem
+        env:
+          ENVIO_VIEM_ADDON: ${{ github.workspace }}/.envio-artifacts/envio-linux-x64/viem.node
+          ENVIO_API_TOKEN: ${{ secrets.ENVIO_API_TOKEN }}
+        run: pnpm live
+
       - name: viem's own tests against envio/viem
         working-directory: packages/viem
         env:
