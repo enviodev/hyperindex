@@ -103,3 +103,62 @@ fn layer_imports_point_down() {
         violations.join("\n")
     );
 }
+
+/// The locks allowed under `engine/` and `fetching/`, as (file, struct,
+/// field): run state lives in the engine's one `IndexerState`, so a new lock
+/// there is either a data-plane handle's own or state that belongs in it.
+/// `None` allows every lock of the file.
+const ALLOWED_LOCKS: &[(&str, Option<(&str, &str)>)] = &[
+    ("engine/mod.rs", Some(("Engine", "state"))),
+    ("engine/host.rs", Some(("Host", "pending"))),
+    // The sources' own bookkeeping: what each source is asked and answers.
+    ("fetching/source_manager.rs", None),
+];
+
+#[test]
+fn state_lives_in_one_lock() {
+    let source_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let field = regex::Regex::new(r"^\s*(?:pub(?:\([^)]*\))?\s+)?(\w+):\s*([^(]*),$").unwrap();
+    let struct_name = regex::Regex::new(r"^\s*(?:pub(?:\([^)]*\))?\s+)?struct (\w+)").unwrap();
+    let mut unlisted = Vec::new();
+    for directory in ["engine", "fetching"] {
+        for file in rust_files_under(&source_root.join(directory)) {
+            let relative_path = file
+                .strip_prefix(&source_root)
+                .unwrap()
+                .to_string_lossy()
+                .replace('\\', "/");
+            let text = std::fs::read_to_string(&file).unwrap();
+            let mut current_struct = "";
+            for (line_index, line) in text.lines().enumerate() {
+                if let Some(captures) = struct_name.captures(line) {
+                    current_struct = captures.get(1).unwrap().as_str();
+                    continue;
+                }
+                let Some(captures) = field.captures(line) else {
+                    continue;
+                };
+                let (name, field_type) = (&captures[1], &captures[2]);
+                let is_lock = ["Mutex<", "RwLock<", "Atomic"]
+                    .iter()
+                    .any(|lock| field_type.contains(lock));
+                let is_allowed = ALLOWED_LOCKS.iter().any(|(path, allowed)| {
+                    *path == relative_path
+                        && allowed.is_none_or(|allowed| allowed == (current_struct, name))
+                });
+                if is_lock && !is_allowed {
+                    unlisted.push(format!(
+                        "src/{relative_path}:{}: {current_struct}.{name}: {field_type}",
+                        line_index + 1
+                    ));
+                }
+            }
+        }
+    }
+    assert!(
+        unlisted.is_empty(),
+        "locks outside the engine's one state lock (put the state in `IndexerState`, or list \
+         a data-plane handle's own lock in ALLOWED_LOCKS):\n{}",
+        unlisted.join("\n")
+    );
+}
