@@ -28,19 +28,14 @@ const makeTempDir = (prefix: string): string => {
 // artifact has to follow that list, not a copy of it.
 const envioDirWithExtraFile = (): string => {
   const envioDir = makeTempDir("envio-source-");
-  const pkg = JSON.parse(
-    fs.readFileSync(path.join(ENVIO_DIR, "package.json"), "utf-8"),
-  );
+  const pkg = JSON.parse(fs.readFileSync(path.join(ENVIO_DIR, "package.json"), "utf-8"));
   for (const file of pkg.files) {
     if (fs.existsSync(path.join(ENVIO_DIR, file))) {
       fs.symlinkSync(path.join(ENVIO_DIR, file), path.join(envioDir, file));
     }
   }
   // The dependencies the build bundles are found from envioDir.
-  fs.symlinkSync(
-    path.join(ENVIO_DIR, "node_modules"),
-    path.join(envioDir, "node_modules"),
-  );
+  fs.symlinkSync(path.join(ENVIO_DIR, "node_modules"), path.join(envioDir, "node_modules"));
   pkg.files = [...pkg.files, "extra.txt"];
   fs.writeFileSync(path.join(envioDir, "package.json"), JSON.stringify(pkg));
   fs.writeFileSync(path.join(envioDir, "extra.txt"), "extra");
@@ -49,13 +44,7 @@ const envioDirWithExtraFile = (): string => {
 
 const buildArtifact = async (envioDir: string): Promise<string> => {
   const outDir = makeTempDir("envio-artifact-");
-  await build({
-    version: "0.0.1-dev",
-    envioDir,
-    outDir,
-    skipRescript: true,
-    skipVendorViem: true,
-  });
+  await build({ version: "0.0.1-dev", envioDir, outDir, skipRescript: true, skipVendorViem: true });
   return outDir;
 };
 
@@ -64,10 +53,7 @@ test("the artifact ships every package.json `files` entry and verifies", async (
   const outDir = await buildArtifact(envioDir);
 
   assert.deepEqual(
-    {
-      files: fs.readdirSync(outDir).sort(),
-      errors: verifyArtifact(outDir, envioDir),
-    },
+    { files: fs.readdirSync(outDir).sort(), errors: verifyArtifact(outDir, envioDir) },
     {
       files: [
         "README.md",
@@ -84,7 +70,7 @@ test("the artifact ships every package.json `files` entry and verifies", async (
         "viem",
       ],
       errors: [],
-    },
+    }
   );
 });
 
@@ -109,37 +95,17 @@ test("verification fails when one of envio's modules ships unbundled", async () 
 // A project outside the repository with the artifact as its only package,
 // strict and with library checking on. Returns its type errors and what its
 // index.ts prints.
-const runConsumer = (
-  artifactDir: string,
-  source: string,
-): { typeErrors: string; output: unknown } => {
+const runConsumer = (artifactDir: string, source: string): { typeErrors: string; output: unknown } => {
   const project = makeTempDir("envio-consumer-");
   fs.mkdirSync(path.join(project, "node_modules"));
   fs.symlinkSync(artifactDir, path.join(project, "node_modules", "envio"));
-  fs.writeFileSync(
-    path.join(project, "package.json"),
-    JSON.stringify({ type: "module" }),
-  );
+  fs.writeFileSync(path.join(project, "package.json"), JSON.stringify({ type: "module" }));
   fs.writeFileSync(
     path.join(project, "tsconfig.json"),
-    JSON.stringify({
-      compilerOptions: {
-        strict: true,
-        module: "nodenext",
-        noEmit: true,
-        types: [],
-      },
-      files: ["index.ts"],
-    }),
+    JSON.stringify({ compilerOptions: { strict: true, module: "nodenext", noEmit: true, types: [] }, files: ["index.ts"] }),
   );
   fs.writeFileSync(path.join(project, "index.ts"), source);
-  const tsc = path.join(
-    import.meta.dirname,
-    "..",
-    "node_modules",
-    ".bin",
-    "tsc",
-  );
+  const tsc = path.join(import.meta.dirname, "..", "node_modules", ".bin", "tsc");
   let typeErrors = "";
   try {
     execFileSync(tsc, ["-p", project], { encoding: "utf-8" });
@@ -147,12 +113,7 @@ const runConsumer = (
     typeErrors = (error as { stdout: string }).stdout;
   }
   // Node strips the types.
-  const output = JSON.parse(
-    execFileSync(process.execPath, ["index.ts"], {
-      cwd: project,
-      encoding: "utf-8",
-    }),
-  );
+  const output = JSON.parse(execFileSync(process.execPath, ["index.ts"], { cwd: project, encoding: "utf-8" }));
   return { typeErrors, output };
 };
 
@@ -179,19 +140,13 @@ console.log(JSON.stringify({ transfer: { ...transfer, value: String(transfer.val
   );
 
   assert.deepEqual(
-    {
-      consumer,
-      dependencies: JSON.parse(
-        fs.readFileSync(path.join(outDir, "package.json"), "utf-8"),
-      ).dependencies,
-    },
+    { consumer, dependencies: JSON.parse(fs.readFileSync(path.join(outDir, "package.json"), "utf-8")).dependencies },
     {
       consumer: {
         typeErrors: "",
         output: {
           transfer: { from: "0xa", value: "10" },
-          parseError:
-            'Failed parsing at ["from"]. Reason: Expected string, received 1',
+          parseError: 'Failed parsing at ["from"]. Reason: Expected string, received 1',
           rescriptSchemaFound: false,
         },
       },

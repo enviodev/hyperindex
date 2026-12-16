@@ -29,15 +29,9 @@ const KEPT_IN_SRC = new Set([
  * Replaces the artifact's src/ modules and index.js with the bundle built
  * from `envioDir`, whose src/ holds the compiled ReScript.
  */
-export async function bundleEnvio(
-  artifactDir: string,
-  envioDir: string,
-): Promise<void> {
+export async function bundleEnvio(artifactDir: string, envioDir: string): Promise<void> {
   const srcDir = path.join(artifactDir, "src");
-  for (const file of filesUnder(
-    srcDir,
-    (name) => !KEPT_IN_SRC.has(name) && !name.endsWith(".d.ts"),
-  )) {
+  for (const file of filesUnder(srcDir, (name) => !KEPT_IN_SRC.has(name) && !name.endsWith(".d.ts"))) {
     if (fs.statSync(file).isFile()) fs.rmSync(file);
   }
 

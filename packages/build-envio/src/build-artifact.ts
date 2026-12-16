@@ -47,7 +47,7 @@ export type BuildOptions = {
 
 const REPO_ROOT = path.resolve(
   import.meta.dirname ?? path.dirname(new URL(import.meta.url).pathname),
-  "../../../",
+  "../../../"
 );
 
 export const ENVIO_DIR = path.join(REPO_ROOT, "packages/envio");
@@ -65,7 +65,7 @@ const LICENSES_DIR = path.join(REPO_ROOT, "licenses");
 export function buildPackageJson(
   devPkg: Record<string, unknown>,
   version: string,
-  platformPkgVersion: string,
+  platformPkgVersion: string
 ): Record<string, unknown> {
   const pkg: Record<string, unknown> = { ...devPkg };
 
@@ -133,8 +133,7 @@ export function copyLicenses(licensesDir: string, destDir: string): void {
  * Copies a file or directory recursively from src to dest.
  */
 // ReScript sources: the runtime loads only their compiled `.res.mjs`.
-export const isRescriptSource = (file: string): boolean =>
-  /\.resi?$/.test(file);
+export const isRescriptSource = (file: string): boolean => /\.resi?$/.test(file);
 
 function copyRecursive(src: string, dest: string): void {
   const stat = fs.statSync(src);
@@ -155,9 +154,7 @@ function copyRecursive(src: string, dest: string): void {
  * only list of what the artifact ships.
  */
 export function readPublishFiles(envioDir: string): string[] {
-  const pkg = JSON.parse(
-    fs.readFileSync(path.join(envioDir, "package.json"), "utf-8"),
-  );
+  const pkg = JSON.parse(fs.readFileSync(path.join(envioDir, "package.json"), "utf-8"));
   return pkg.files;
 }
 
@@ -206,18 +203,16 @@ export async function build(opts: BuildOptions): Promise<void> {
 
   await bundleEnvio(outDir, envioDir);
   const vendored = vendorDependencies(outDir, envioDir);
-  console.log(
-    `Bundled envio's modules and ${vendored.join(", ")} into ${path.join(outDir, "src")}`,
-  );
+  console.log(`Bundled envio's modules and ${vendored.join(", ")} into ${path.join(outDir, "src")}`);
 
   // 3. Write publish-ready package.json into dist
   const devPkg = JSON.parse(
-    fs.readFileSync(path.join(envioDir, "package.json"), "utf-8"),
+    fs.readFileSync(path.join(envioDir, "package.json"), "utf-8")
   );
   const publishPkg = buildPackageJson(devPkg, opts.version, platformPkgVersion);
   fs.writeFileSync(
     path.join(outDir, "package.json"),
-    JSON.stringify(publishPkg, null, 2) + "\n",
+    JSON.stringify(publishPkg, null, 2) + "\n"
   );
   console.log(`Wrote publish package.json (version=${opts.version})`);
 
