@@ -11,6 +11,8 @@ pub(crate) mod matching;
 pub(crate) mod merge;
 pub(crate) mod page;
 pub(crate) mod schedule;
+#[cfg(test)]
+pub(crate) mod schedule_invariant_tests;
 pub(crate) mod selection;
 pub(crate) mod simulate_evm;
 pub(crate) mod tables;

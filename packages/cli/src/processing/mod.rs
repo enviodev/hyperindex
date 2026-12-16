@@ -8,3 +8,5 @@ pub(crate) mod chain;
 pub(crate) mod checkpoints;
 pub(crate) mod host;
 pub(crate) mod indexer;
+#[cfg(test)]
+mod invariant_tests;
