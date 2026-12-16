@@ -899,6 +899,39 @@ impl Storage {
         deliveries(&rows)
     }
 
+    /// How many of one effect's pending deliveries on a chain storage holds
+    /// in key order after `after`, up to checkpoint `up_to`.
+    pub(crate) async fn count_pending_deliveries(
+        &self,
+        effect_id: i32,
+        chain_id: i64,
+        after: Option<DeliveryKey>,
+        up_to: i64,
+    ) -> Result<i64> {
+        // Checkpoint ids start at 1, so (0, -1) is before every key.
+        let after = after.unwrap_or(DeliveryKey {
+            checkpoint_id: 0,
+            index: -1,
+        });
+        let (rows, _) = self
+            .client
+            .query(
+                &internal::count_pending_deliveries(self.schema()),
+                &[
+                    Param::Text(effect_id.to_string()),
+                    Param::Text(chain_id.to_string()),
+                    Param::Text(after.checkpoint_id.to_string()),
+                    Param::Text(after.index.to_string()),
+                    Param::Text(up_to.to_string()),
+                ],
+            )
+            .await?;
+        let row = rows
+            .first()
+            .ok_or_else(|| anyhow!("Counting the pending deliveries returned no row"))?;
+        cell(row, 0)
+    }
+
     /// Records where deliveries' attempts got to, in one transaction.
     pub(crate) async fn record_delivery_outcomes(&self, outcomes: &DeliveryOutcomes) -> Result<()> {
         let schema = self.schema();

@@ -368,6 +368,17 @@ external readPendingDeliveries: (
   ~limit: int,
 ) => promise<array<storedDelivery>> = "readPendingDeliveries"
 
+// How many of an effect's pending deliveries on a chain storage holds in call
+// order after `after` when given, up to checkpoint `upTo`.
+@send
+external countPendingDeliveries: (
+  t,
+  ~effectId: int,
+  ~chainId: ChainId.t,
+  ~after: Nullable.t<deliveryKey>,
+  ~upTo: bigint,
+) => promise<int> = "countPendingDeliveries"
+
 // In one transaction.
 @send
 external recordDeliveryOutcomes: (

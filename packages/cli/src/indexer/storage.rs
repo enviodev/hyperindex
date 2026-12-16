@@ -190,6 +190,16 @@ pub struct DeliveryOutcomeInput {
     pub error: Option<String>,
 }
 
+fn delivery_key(key: Option<DeliveryKeyInput>) -> napi::Result<Option<DeliveryKey>> {
+    key.map(|key| {
+        Ok(DeliveryKey {
+            checkpoint_id: checkpoint_id_from_js(&key.checkpoint_id)?,
+            index: key.index,
+        })
+    })
+    .transpose()
+}
+
 fn delivery_output(delivery: StoredDelivery) -> DeliveryOutput {
     DeliveryOutput {
         chain_id: delivery.chain_id,
@@ -1003,14 +1013,7 @@ impl Indexer {
         after: Option<DeliveryKeyInput>,
         limit: u32,
     ) -> napi::Result<Vec<DeliveryOutput>> {
-        let after = after
-            .map(|key| {
-                Ok::<_, napi::Error>(DeliveryKey {
-                    checkpoint_id: checkpoint_id_from_js(&key.checkpoint_id)?,
-                    index: key.index,
-                })
-            })
-            .transpose()?;
+        let after = delivery_key(after)?;
         Ok(self
             .storage()?
             .inner
@@ -1020,6 +1023,27 @@ impl Indexer {
             .into_iter()
             .map(delivery_output)
             .collect())
+    }
+
+    /// How many of an effect's pending deliveries on a chain storage holds in
+    /// call order after `after` when given, up to checkpoint `up_to`.
+    #[napi]
+    pub async fn count_pending_deliveries(
+        &self,
+        effect_id: i32,
+        chain_id: i64,
+        after: Option<DeliveryKeyInput>,
+        up_to: BigInt,
+    ) -> napi::Result<u32> {
+        let after = delivery_key(after)?;
+        let up_to = checkpoint_id_from_js(&up_to)?;
+        Ok(count_to_js(
+            self.storage()?
+                .inner
+                .count_pending_deliveries(effect_id, chain_id, after, up_to)
+                .await
+                .map_err(to_napi)?,
+        ))
     }
 
     /// Records where deliveries' attempts got to, in one transaction: sent,

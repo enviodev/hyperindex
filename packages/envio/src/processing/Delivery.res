@@ -65,9 +65,16 @@ and lane = {
   mutable removedAttempting: int,
   // A row waits for the rate limit's next window, which pumps the lane again.
   mutable waitsForWindow: bool,
-  // The rows the last pump left without a rate-limit slot, counted in the
-  // effect's queue metric.
-  mutable rowsWaitingForSlot: int,
+  // Pending rows storage holds past the cursor.
+  mutable unread: int,
+  // How `unread` changed since the recount the latest rollback started.
+  mutable unreadChangeSinceRecount: int,
+  // Rows of the lane, in its window or onRollback deliveries, with an attempt
+  // on its way for a block no rollback removed.
+  mutable attempting: int,
+  // What the lane last added to the effect's queue metric: its pending rows
+  // with no attempt on its way, wherever they wait.
+  mutable countedInQueue: int,
 }
 
 type outcome = {

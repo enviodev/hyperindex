@@ -256,6 +256,18 @@ impl Storage {
             .await
     }
 
+    pub(crate) async fn count_pending_deliveries(
+        &self,
+        effect_id: i32,
+        chain_id: i64,
+        after: Option<DeliveryKey>,
+        up_to: i64,
+    ) -> Result<i64> {
+        self.postgres
+            .count_pending_deliveries(effect_id, chain_id, after, up_to)
+            .await
+    }
+
     pub(crate) async fn record_delivery_outcomes(&self, outcomes: &DeliveryOutcomes) -> Result<()> {
         self.postgres.record_delivery_outcomes(outcomes).await
     }

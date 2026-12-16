@@ -24,8 +24,9 @@ let chainYaml = (~id) =>
         address: "0x0000000000000000000000000000000000000001"
 `
 
-// `notifyRateLimit` is the "rateLimit" option of `notify`.
-let handlersWith = (~notifyRateLimit) =>
+// `notifyRateLimit` is the "rateLimit" option of `notify`. `callsPerEvent`:
+// the handler calls `notify` as many times as the event's value says.
+let handlersWith = (~notifyRateLimit, ~callsPerEvent=false) =>
   `
 import { indexer, createEffect, S } from "envio";
 
@@ -85,7 +86,10 @@ const notifyRollback = createEffect(
 
 indexer.onEvent({ contract: "Registry", event: "Set" }, async ({ event, context }) => {
   context.Pool.set({ id: event.params.id, value: event.params.value });
-  context.effect(notify, { id: event.params.id, block: event.block.number, chain: context.chain.id });
+  const calls = ${callsPerEvent ? "Number(event.params.value)" : "1"};
+  for (let call = 0; call < calls; call++) {
+    context.effect(notify, { id: event.params.id, block: event.block.number, chain: context.chain.id });
+  }
 });
 
 indexer.onRollback(async ({ rollback, context }) => {
@@ -121,6 +125,17 @@ disable_default_cross_chain: true
 contracts:${registryYaml}chains:${chainYaml(~id=1)}`,
   ~schema,
   ~handlers=handlersWith(~notifyRateLimit=`{ calls: 1, per: "second" }`),
+)
+
+// `notify` is called as many times as the event's value says, one a second.
+let manyCallsScenario = Scenario.make(
+  ~configYaml=`
+name: delivery-rollback-many-calls
+rollback_on_reorg: true
+disable_default_cross_chain: true
+contracts:${registryYaml}chains:${chainYaml(~id=1)}`,
+  ~schema,
+  ~handlers=handlersWith(~notifyRateLimit=`{ calls: 1, per: "second" }`, ~callsPerEvent=true),
 )
 
 // No cross-chain entity, so each chain counts its own checkpoints and a reorg
@@ -272,6 +287,51 @@ describe("A reorg", () => {
         ["0"],
         ["notify:a@50", "notify:a@200", "rollback:101"],
       ))
+    },
+  )
+
+  // https://github.com/enviodev/hyperindex/issues/1979
+  manyCallsScenario->Scenario.it(
+    "takes the deliveries of the removed blocks still in storage out of envio_effect_queue",
+    ~sources=[{chain: 1, methods}],
+    async (~t, ~indexer, ~source) => {
+      start()
+      let source = source(1)
+      let notifyQueue = async () =>
+        (await indexer.metric("envio_effect_queue"))->Array.filterMap(
+          ({value, labels}) => labels->Dict.get("effect") === Some("notify") ? Some(value) : None,
+        )
+      source.resolveGetHeightOrThrow(300)
+      await source.expectItemsQueries([
+        {fromBlock: 1, toBlock: Bounded(100), reply: Respond({items: []})},
+      ])
+      // More than the 5000 a lane holds, so the next commit's deliveries wait
+      // in storage.
+      await source.expectItemsQueries([
+        {
+          fromBlock: 101,
+          reply: Respond({
+            items: [set(~block=150, ~id="a", ~value=5002n)],
+            latestFetchedBlockNumber: 160,
+          }),
+        },
+      ])
+      await indexer.getBatchWritePromise()
+      await source.expectItemsQueries([
+        {
+          fromBlock: 161,
+          reply: Respond({
+            items: [set(~block=200, ~id="a", ~value=2n), set(~block=210, ~id="b", ~value=1n)],
+            latestFetchedBlockNumber: 300,
+          }),
+        },
+      ])
+      await indexer.getBatchWritePromise()
+      await indexer.advanceTime(0)
+      let beforeReorg = await notifyQueue()
+      await Scenario.reorgAbove(~indexer, ~source, ~head=300, ~validUpTo=160)
+      await indexer.advanceTime(0)
+      t.expect((beforeReorg, await notifyQueue())).toEqual((["5004"], ["5001"]))
     },
   )
 

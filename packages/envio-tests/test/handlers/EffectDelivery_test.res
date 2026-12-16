@@ -258,6 +258,12 @@ let transfers = blocks =>
     logIndex: 0,
   })
 
+// The effect's `envio_effect_queue` samples.
+let effectQueue = async (indexer: IndexerRunner.t, effect) =>
+  (await indexer.metric("envio_effect_queue"))->Array.filterMap(({value, labels}) =>
+    labels->Dict.get("effect") === Some(effect) ? Some(value) : None
+  )
+
 let deliver = async (source: MockSource.t, ~blocks, ~latest=100) => {
   source.resolveGetHeightOrThrow(latest)
   await source.expectItemsQueries([
@@ -645,6 +651,70 @@ describe("A delivery", () => {
         attemptedAfterFirstCommit,
         readState().attempts->Array.filter(attempt => attempt === "notifySwap:p6"),
       )).toEqual((5001, []))
+    },
+  )
+
+  // https://github.com/enviodev/hyperindex/issues/1979
+  scenario->Scenario.it(
+    "counts in envio_effect_queue while it waits, backing off after a failure or still in storage",
+    ~sources=[{chain: 1}],
+    async (~t, ~indexer, ~source) => {
+      start(~failures=[("notifySwap:p5", always)])
+      let source = source(1)
+      source.resolveGetHeightOrThrow(100)
+      await source.expectItemsQueries([
+        {
+          reply: Respond({
+            items: Array.fromInitializer(
+              ~length=5001,
+              logIndex => {
+                MockSource.event: "Token.Transfer",
+                blockNumber: 5,
+                logIndex,
+              },
+            ),
+            latestFetchedBlockNumber: 5,
+          }),
+        },
+      ])
+      await indexer.getBatchWritePromise()
+      await indexer.advanceTime(0)
+      // Over the window now: the next commit's delivery waits in storage.
+      await deliver(source, ~blocks=[6])
+      await indexer.getBatchWritePromise()
+      await indexer.advanceTime(0)
+      t.expect(await indexer->effectQueue("notifySwap")).toEqual(["5002"])
+    },
+  )
+
+  // https://github.com/enviodev/hyperindex/issues/1979
+  scenario->Scenario.it(
+    "still pending at a restart counts in envio_effect_queue however many there are",
+    ~sources=[{chain: 1}],
+    async (~t, ~indexer, ~source) => {
+      start(~failures=[("notifySwap:p5", always)])
+      let source = source(1)
+      source.resolveGetHeightOrThrow(100)
+      await source.expectItemsQueries([
+        {
+          reply: Respond({
+            items: Array.fromInitializer(
+              ~length=5001,
+              logIndex => {
+                MockSource.event: "Token.Transfer",
+                blockNumber: 5,
+                logIndex,
+              },
+            ),
+            latestFetchedBlockNumber: 100,
+          }),
+        },
+      ])
+      await indexer.getBatchWritePromise()
+      await indexer.advanceTime(0)
+      let resumed = await indexer.restart()
+      await resumed.advanceTime(0)
+      t.expect(await resumed->effectQueue("notifySwap")).toEqual(["5001"])
     },
   )
 

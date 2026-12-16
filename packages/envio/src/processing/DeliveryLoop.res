@@ -224,6 +224,32 @@ let startableBoundaries = (loop: Delivery.t, lane: lane) =>
   | None => []
   }
 
+// Moves the effect's queue metric by what changed in the lane: every pending
+// row counts until its attempt starts, whether it waits for a rate-limit
+// slot, a gate, its retry's backoff or a read from storage.
+let syncQueue = (state: HostState.t, lane: lane) => {
+  let loop = state->HostState.deliveries
+  let boundaries =
+    loop.boundaries
+    ->Map.get(lane.chainId)
+    ->Option.mapOr(0, rows => rows->Array.filter(row => row.lane === lane)->Array.length)
+  let pending = lane.rows->Set.size - lane.removedAttempting + boundaries + lane.unread
+  let count = pending - lane.attempting
+  let change = count - lane.countedInQueue
+  let stats = (state->inMemTableOf(lane)).stats
+  if change > 0 {
+    stats->EffectState.queueEnqueued(~count=change)
+  } else if change < 0 {
+    stats->EffectState.queueDequeued(~count=-change)
+  }
+  lane.countedInQueue = count
+}
+
+let changeUnread = (lane: lane, ~by) => {
+  lane.unread = lane.unread + by
+  lane.unreadChangeSinceRecount = lane.unreadChangeSinceRecount + by
+}
+
 let rec readIfLow = (state: HostState.t, lane: lane) =>
   if lane.hasMore && !lane.isReading && lane.rows->Set.size < windowSize / 2 {
     state->inBackground(state->read(lane), ~operation="read pending deliveries")
@@ -231,21 +257,18 @@ let rec readIfLow = (state: HostState.t, lane: lane) =>
 
 // Starts every row that may start: onRollback deliveries first, then the
 // lane's rows in key order, each once the rate limit gives it a slot. A row
-// left without one waits for the next window, which pumps the lane again, and
-// counts in the effect's queue metric until then.
-and pumpLane = (state: HostState.t, lane: lane) =>
+// left without one waits for the next window, which pumps the lane again.
+and pumpLane = (state: HostState.t, lane: lane) => {
   if state->isSending {
     let loop = state->HostState.deliveries
     let inMemTable = state->inMemTableOf(lane)
     let hasSlots = ref(true)
-    let rowsWaitingForSlot = ref(0)
     let take = row =>
       if state->isSending {
         if hasSlots.contents && inMemTable->EffectState.takeRateLimitSlots(~wanted=1) === 1 {
           state->start(row, ~inMemTable)
         } else {
           hasSlots := false
-          rowsWaitingForSlot := rowsWaitingForSlot.contents + 1
         }
       }
     loop->startableBoundaries(lane)->Array.forEach(take)
@@ -255,13 +278,6 @@ and pumpLane = (state: HostState.t, lane: lane) =>
         take(row)
       }
     )
-    let change = rowsWaitingForSlot.contents - lane.rowsWaitingForSlot
-    if change > 0 {
-      inMemTable.stats->EffectState.queueEnqueued(~count=change)
-    } else if change < 0 {
-      inMemTable.stats->EffectState.queueDequeued(~count=-change)
-    }
-    lane.rowsWaitingForSlot = rowsWaitingForSlot.contents
     if !hasSlots.contents && !lane.waitsForWindow {
       lane.waitsForWindow = true
       state->inBackground(
@@ -276,6 +292,8 @@ and pumpLane = (state: HostState.t, lane: lane) =>
     }
     state->readIfLow(lane)
   }
+  state->syncQueue(lane)
+}
 
 // Runs whenever a gate can lift: on start, after a commit or a rollback, and
 // when an onRollback delivery or an attempt of a removed block ends.
@@ -287,6 +305,7 @@ and pump = (state: HostState.t) => {
 
 and start = (state: HostState.t, row: row, ~inMemTable: EffectState.effectCacheInMemTable) => {
   row.state = Attempting({isBlockRemoved: false})
+  row.lane.attempting = row.lane.attempting + 1
   state->inBackground(state->attempt(row, ~inMemTable), ~operation="sent a delivery")
 }
 
@@ -299,6 +318,7 @@ and attempt = async (
   switch row.inputJson->S.parseJsonStringOrThrow(effect.input) {
   | exception S.Raised(error) =>
     row.state = Waiting
+    row.lane.attempting = row.lane.attempting - 1
     state->failOnInputMismatch(~effect, error)
   | input =>
     let clock = state->HostState.clock
@@ -344,6 +364,8 @@ and attempt = async (
     }
     if isBlockRemoved {
       row.lane.removedAttempting = row.lane.removedAttempting - 1
+    } else {
+      row.lane.attempting = row.lane.attempting - 1
     }
     let outcomeWith = (~error): Delivery.outcome => {
       row,
@@ -406,6 +428,7 @@ and attempt = async (
       }
     }
     state->inBackground(state->recordOutcomes, ~operation="recorded delivery outcomes")
+    state->syncQueue(row.lane)
     if row.isRollbackBoundary || isBlockRemoved {
       state->pump
     } else {
@@ -452,6 +475,7 @@ and read = async (state: HostState.t, lane: lane) => {
   | Some(_) if lane.rollbacks !== rollbacks => lane.hasMore = true
   | Some(stored) =>
     stored->Array.forEach(stored => lane.rows->Set.add(lane->rowOf(stored)))
+    lane->changeUnread(~by=-(stored->Array.length))
     switch stored->Array.at(-1) {
     | Some(last) => lane.cursor = Some((last.checkpointId, last.index))
     | None => ()
@@ -496,7 +520,10 @@ let laneFor = (state: HostState.t, ~effectId, ~chainId) => {
         rollbacks: 0,
         removedAttempting: 0,
         waitsForWindow: false,
-        rowsWaitingForSlot: 0,
+        unread: 0,
+        unreadChangeSinceRecount: 0,
+        attempting: 0,
+        countedInQueue: 0,
       }
       loop.lanes->Map.set(key, lane)
       lane
@@ -552,13 +579,20 @@ let start = (state: HostState.t) => {
     | Some(message) => state->fail(message)
     | None =>
       let {pending, rollbackBoundaries} = state->HostState.resumedEffects
-      pending->Array.forEach(({effectId, chainId}) =>
-        state->laneFor(~effectId, ~chainId)->Option.forEach(lane => lane.hasMore = true)
+      // Counts the onRollback deliveries too, which are read apart.
+      pending->Array.forEach(({effectId, chainId, count}) =>
+        state
+        ->laneFor(~effectId, ~chainId)
+        ->Option.forEach(lane => {
+          lane.hasMore = true
+          lane.unread = count
+        })
       )
       rollbackBoundaries->Array.forEach(stored =>
         state
         ->laneFor(~effectId=stored.effectId, ~chainId=stored.chainId)
         ->Option.forEach(lane => {
+          lane.unread = lane.unread - 1
           let rows = loop.boundaries->Map.get(stored.chainId)->Option.getOr([])
           rows->Array.push(lane->rowOf(stored))->ignore
           loop.boundaries->Map.set(stored.chainId, rows)
@@ -587,6 +621,41 @@ let toSave = (state: HostState.t, taken: array<(Delivery.queued, Internal.checkp
     input: queued.inputJson,
   })
 
+// A rollback cancelled the lane's rows past `upTo` in storage, those past the
+// cursor included, which the lane can't count itself. Rows up to `upTo`
+// change only by reads, and later commits save rows past it, so the count
+// plus what reads and commits changed meanwhile is the lane's unread rows. A
+// later rollback starts a recount of its own.
+let recountUnread = (state: HostState.t, lane: lane, ~upTo) => {
+  let rollbacks = lane.rollbacks
+  let after = lane.cursor
+  lane.unreadChangeSinceRecount = 0
+  let storage = state->HostState.storage
+  state->inBackground(
+    (
+      async () => {
+        let count = await state->ConnectionRetry.retryUntilReachable(
+          ~operation="pending deliveries",
+          () =>
+            storage.countPendingDeliveries(
+              ~effectId=lane.effectId,
+              ~chainId=lane.chainId,
+              ~after,
+              ~upTo,
+            ),
+        )
+        switch count {
+        | Some(count) if lane.rollbacks === rollbacks =>
+          lane.unread = count + lane.unreadChangeSinceRecount
+          state->syncQueue(lane)
+        | _ => ()
+        }
+      }
+    )(),
+    ~operation="counted pending deliveries",
+  )
+}
+
 // Holds back every new attempt and read until the rollback's write commits,
 // so nothing is sent from a block it removes.
 let pause = (state: HostState.t) => (state->HostState.deliveries).isPaused = true
@@ -614,12 +683,16 @@ let onWriteCommitted = (
               // One on its way stays until its attempt ends.
               | Attempting({isBlockRemoved: false}) =>
                 row.state = Attempting({isBlockRemoved: true})
+                lane.attempting = lane.attempting - 1
                 lane.removedAttempting = lane.removedAttempting + 1
               | Attempting({isBlockRemoved: true}) => ()
               | Waiting | BackingOff => lane.rows->Set.delete(row)->ignore
               }
             }
           )
+          if lane.unread > 0 {
+            state->recountUnread(lane, ~upTo=floor)
+          }
         | None => ()
         }
       )
@@ -664,6 +737,7 @@ let onWriteCommitted = (
           lane.cursor = Some((saved.checkpointId, saved.index))
         } else {
           lane.hasMore = true
+          lane->changeUnread(~by=1)
         }
       }
     )

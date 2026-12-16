@@ -676,6 +676,19 @@ let make = (
     | exception exn => exn->throwConnectionLostOr(~otherwise=throw)
     }
 
+  let countPendingDeliveries = async (~effectId, ~chainId, ~after, ~upTo) =>
+    switch await client->StorageClient.countPendingDeliveries(
+      ~effectId,
+      ~chainId,
+      ~after=after
+      ->Option.map(((checkpointId, index)): StorageClient.deliveryKey => {checkpointId, index})
+      ->Nullable.fromOption,
+      ~upTo,
+    ) {
+    | count => count
+    | exception exn => exn->throwConnectionLostOr(~otherwise=throw)
+    }
+
   // The updates land the same however often they are sent.
   let recordDeliveryOutcomes = async (~succeeded, ~failed, ~givenUp) =>
     switch await client->StorageClient.recordDeliveryOutcomes(~succeeded, ~failed, ~givenUp) {
@@ -708,6 +721,7 @@ let make = (
     writeBatch,
     registerEffects,
     readPendingDeliveries,
+    countPendingDeliveries,
     recordDeliveryOutcomes,
     close,
   }

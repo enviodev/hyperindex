@@ -179,6 +179,14 @@ type storage = {
     ~after: option<(Internal.checkpointId, int)>,
     ~limit: int,
   ) => promise<array<StorageClient.storedDelivery>>,
+  // How many of an effect's pending deliveries on a chain storage holds in
+  // call order after `after` when given, up to checkpoint `upTo`.
+  countPendingDeliveries: (
+    ~effectId: int,
+    ~chainId: ChainId.t,
+    ~after: option<(Internal.checkpointId, int)>,
+    ~upTo: Internal.checkpointId,
+  ) => promise<int>,
   // In one transaction.
   recordDeliveryOutcomes: (
     ~succeeded: array<StorageClient.deliveryOutcome>,
