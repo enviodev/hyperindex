@@ -56,7 +56,7 @@ let deployment = (
   ~addressFormat="checksum",
   ~storage="",
   // An `envio dev` run's, so a refusal names the command a developer reruns.
-  ~overrides: Core.testOverrides={dev: true},
+  ~overrides: Core.Testing.overrides={dev: true},
 ) =>
   Scenario.make(
     ~schema,

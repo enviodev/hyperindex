@@ -19,14 +19,6 @@ type HostFunction<Args, Return> = ThreadsafeFunction<Args, Return, Args, Status,
 /// Work for the JavaScript thread, with the `Env` it runs under.
 type JsThreadJob = Box<dyn FnOnce(Env) + Send>;
 
-/// One process of a split run: the chains it drives and its share of the
-/// run's connection budget.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct PlannedWorker {
-    pub(crate) chain_ids: Vec<i64>,
-    pub(crate) max_connections: u32,
-}
-
 /// What the host was handed, with the functions it calls JavaScript back on.
 pub(crate) struct Host {
     /// The process's logger, which JavaScript logs through too.

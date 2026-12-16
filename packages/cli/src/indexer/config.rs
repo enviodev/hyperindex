@@ -244,17 +244,18 @@ pub(crate) fn run_config_with_click_house(
     config: &RunConfigHandle,
     click_house: Option<TestClickHouse>,
 ) -> napi::Result<RunConfigHandle> {
-    config.with_settings(|env| {
-        env.click_house = click_house.map_or_else(ClickHouseSettings::default, |click_house| {
-            ClickHouseSettings {
-                host: Some(click_house.host),
-                username: Some(click_house.username),
-                password: Some(click_house.password),
-                database: Some(click_house.database),
-                replicated: false,
-                database_engine: None,
-            }
-        });
+    config.with_settings(|settings| {
+        settings.click_house =
+            click_house.map_or_else(ClickHouseSettings::default, |click_house| {
+                ClickHouseSettings {
+                    host: Some(click_house.host),
+                    username: Some(click_house.username),
+                    password: Some(click_house.password),
+                    database: Some(click_house.database),
+                    replicated: false,
+                    database_engine: None,
+                }
+            });
     })
 }
 
@@ -275,13 +276,11 @@ pub(crate) fn run_config_with_hasura(
     config: &RunConfigHandle,
     hasura: TestHasura,
 ) -> napi::Result<RunConfigHandle> {
-    config.with_settings(|env| {
-        let (graphql_endpoint, url) = HasuraSettings::at(hasura.graphql_endpoint);
-        env.hasura = HasuraSettings {
+    config.with_settings(|settings| {
+        settings.hasura = HasuraSettings {
             enabled: hasura.enabled,
             response_limit: hasura.response_limit,
-            graphql_endpoint,
-            url,
+            graphql_endpoint: hasura.graphql_endpoint,
             role: hasura.role,
             secret: hasura.secret,
             aggregate_entities: hasura.aggregate_entities,
@@ -422,8 +421,6 @@ pub(crate) struct HostConfig {
     /// Where handler files are auto-loaded from.
     pub(crate) handlers: String,
     pub(crate) ecosystem: &'static str,
-    /// An `envio start --chain` process.
-    pub(crate) isolated: bool,
     pub(crate) should_save_full_history: bool,
     pub(crate) enable_raw_events: bool,
     /// False when `disable_default_cross_chain: true`: the default for
@@ -553,7 +550,7 @@ fn to_i64(value: u64, what: &str) -> Result<i64> {
 impl RunConfig {
     /// The config a command runs: `indexer_config` with the settings the
     /// environment gives, as `adjust` sets what the command decided and
-    /// changes them for this run. The one place a run reads its settings.
+    /// changes them for this run.
     pub(crate) fn for_run(
         indexer_config: &IndexerConfig,
         adjust: impl FnOnce(&mut RunSettings),
@@ -564,7 +561,7 @@ impl RunConfig {
     }
 
     /// Decodes the config a process runs, chains included.
-    pub(crate) fn new(indexer_config: &IndexerConfig, env: Arc<RunSettings>) -> Result<Self> {
+    pub(crate) fn new(indexer_config: &IndexerConfig, settings: Arc<RunSettings>) -> Result<Self> {
         let config = indexer_config.public_config()?;
         let envio_info =
             envio_info_of(serde_json::to_value(&config).context("Failed serializing the config")?);
@@ -687,12 +684,13 @@ impl RunConfig {
                 .collect(),
         );
 
-        let isolated = env.isolated_chains.is_some();
-        if let Some(ids) = &env.isolated_chains {
+        let isolated = settings.isolated_chains.is_some();
+        if let Some(ids) = &settings.isolated_chains {
             isolation_check(&schema, ids, &all_chains)?;
         }
         let is_driven = |id: i64| {
-            env.isolated_chains
+            settings
+                .isolated_chains
                 .as_ref()
                 .is_none_or(|ids| ids.contains(&id))
         };
@@ -709,7 +707,13 @@ impl RunConfig {
             .map(|(chain, config)| {
                 Ok((
                     chain.id,
-                    chain_sources(chain.id, config, ecosystem, &env, env.max_partition_size)?,
+                    chain_sources(
+                        chain.id,
+                        config,
+                        ecosystem,
+                        &settings,
+                        settings.max_partition_size,
+                    )?,
                 ))
             })
             .collect::<Result<_>>()?;
@@ -792,7 +796,6 @@ impl RunConfig {
             description: description.map(str::to_string),
             handlers: handlers.unwrap_or("src/handlers").to_string(),
             ecosystem: ecosystem_name(ecosystem),
-            isolated,
             should_save_full_history: save_full_history,
             enable_raw_events: raw_events,
             default_cross_chain,
@@ -809,9 +812,9 @@ impl RunConfig {
             chains: host_chains,
             enums,
             entities,
-            in_memory_objects_target: env.in_memory_objects_target,
-            throttle: env.throttle.clone(),
-            logger: env.logger.clone(),
+            in_memory_objects_target: settings.in_memory_objects_target,
+            throttle: settings.throttle.clone(),
+            logger: settings.logger.clone(),
         };
 
         Ok(RunConfig {
@@ -819,7 +822,7 @@ impl RunConfig {
                 ecosystem,
                 chains,
                 isolated,
-                run_command: env.command,
+                run_command: settings.command,
                 batch_size: full_batch_size
                     .map_or(5000, |size| size.try_into().unwrap_or(u32::MAX)),
                 should_rollback_on_reorg: rollback_on_reorg,
@@ -827,12 +830,12 @@ impl RunConfig {
                 envio_info,
                 lowercase_addresses,
                 has_clickhouse: storage.clickhouse,
-                project_flags: env.project_flags.clone(),
+                project_flags: settings.project_flags.clone(),
             },
             schema: Arc::new(schema),
             sources,
             host,
-            settings: env,
+            settings,
         })
     }
 
@@ -892,21 +895,21 @@ fn source_for(name: &str) -> Result<SourceFor> {
 }
 
 /// The environment overrides config.yaml for the range knobs.
-fn rpc_sync(rpc: &RpcConfig, env: &RunSettings) -> RpcSyncOptions {
+fn rpc_sync(rpc: &RpcConfig, settings: &RunSettings) -> RpcSyncOptions {
     RpcSyncOptions {
-        initial_block_interval: env
+        initial_block_interval: settings
             .rpc_sync
             .initial_block_interval
             .or(rpc.initial_block_interval),
-        backoff_multiplicative: env
+        backoff_multiplicative: settings
             .rpc_sync
             .backoff_multiplicative
             .or(rpc.backoff_multiplicative),
-        acceleration_additive: env
+        acceleration_additive: settings
             .rpc_sync
             .acceleration_additive
             .or(rpc.acceleration_additive),
-        interval_ceiling: env.rpc_sync.interval_ceiling.or(rpc.interval_ceiling),
+        interval_ceiling: settings.rpc_sync.interval_ceiling.or(rpc.interval_ceiling),
         backoff_millis: rpc.backoff_millis,
         query_timeout_millis: rpc.query_timeout_millis,
         polling_interval: rpc.polling_interval,
@@ -919,19 +922,19 @@ fn chain_sources(
     chain_id: i64,
     chain: &ChainConfig,
     ecosystem: Ecosystem,
-    env: &RunSettings,
+    settings: &RunSettings,
     max_addresses_per_request: u32,
 ) -> Result<ChainSourcesConfig> {
     let hyper_sync = chain.hypersync.as_ref().map(|url| HyperSyncOptions {
         url: url.clone(),
-        api_token: env.envio_api_token.clone(),
-        http_req_timeout_millis: env.hyper_sync.client_timeout_millis,
-        serialization_format: match env.hyper_sync.serialization_format {
+        api_token: settings.envio_api_token.clone(),
+        http_req_timeout_millis: settings.hyper_sync.client_timeout_millis,
+        serialization_format: match settings.hyper_sync.serialization_format {
             "Json" => SerializationFormat::Json,
             _ => SerializationFormat::CapnProto,
         },
-        enable_query_caching: env.hyper_sync.enable_query_caching,
-        log_filter: env.hyper_sync.log_filter.clone(),
+        enable_query_caching: settings.hyper_sync.enable_query_caching,
+        log_filter: settings.hyper_sync.log_filter.clone(),
     });
     let rpcs = chain
         .rpcs
@@ -945,7 +948,7 @@ fn chain_sources(
                     .headers
                     .as_ref()
                     .map(|headers| headers.clone().into_iter().collect()),
-                sync_config: rpc_sync(rpc, env),
+                sync_config: rpc_sync(rpc, settings),
             })
         })
         .collect::<Result<_>>()?;
@@ -986,7 +989,7 @@ pub(crate) mod tests {
     use crate::config_parsing::run_settings::Terminal;
     use serde_json::json;
 
-    pub(crate) fn test_env() -> RunSettings {
+    pub(crate) fn test_settings() -> RunSettings {
         RunSettings::read(
             &|_| None,
             Terminal {
@@ -1004,7 +1007,7 @@ pub(crate) mod tests {
         let indexer_config =
             IndexerConfig::parse_yaml(yaml, Some(schema), &HashMap::new(), &HashMap::new())
                 .unwrap();
-        let mut settings = test_env();
+        let mut settings = test_settings();
         change(&mut settings);
         RunConfig::new(&indexer_config, Arc::new(settings)).unwrap()
     }
@@ -1029,7 +1032,7 @@ pub(crate) mod tests {
             .collect();
         let indexer_config =
             IndexerConfig::parse_yaml(yaml, Some(""), &env, &HashMap::new()).unwrap();
-        let config = RunConfig::new(&indexer_config, Arc::new(test_env())).unwrap();
+        let config = RunConfig::new(&indexer_config, Arc::new(test_settings())).unwrap();
         let mut sources: Vec<_> = config
             .sources
             .into_values()
@@ -1250,7 +1253,7 @@ chains:
             &indexer_config,
             Arc::new(RunSettings {
                 isolated_chains: Some(vec![1]),
-                ..test_env()
+                ..test_settings()
             }),
         )
         .err()

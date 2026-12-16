@@ -7,14 +7,14 @@ use clap::{CommandFactory, FromArgMatches};
 /// Postgres port and the HyperSync token.
 #[napi_derive::napi(namespace = "testing")]
 pub(crate) fn environment() -> napi::Result<serde_json::Value> {
-    let env = crate::config_parsing::run_settings::RunSettings::from_process()
+    let settings = crate::config_parsing::run_settings::RunSettings::from_process()
         .map_err(napi::Error::from_reason)?;
     let mut read = serde_json::json!({
-        "logger": env.logger,
-        "chainMetadataIntervalMillis": env.throttle.chain_metadata_interval_millis,
-        "pgPort": env.db.port,
+        "logger": settings.logger,
+        "chainMetadataIntervalMillis": settings.throttle.chain_metadata_interval_millis,
+        "pgPort": settings.db.port,
     });
-    if let Some(token) = env.envio_api_token {
+    if let Some(token) = settings.envio_api_token {
         read["envioApiToken"] = token.into();
     }
     Ok(read)
@@ -60,11 +60,16 @@ pub(crate) fn run_cli<'env>(
     let internal_worker = crate::config_parsing::process_env::ProcessEnv::read().internal_worker;
     env.spawn_future(async move {
         // A split run's worker: its supervisor started it with no arguments.
-        if let Some(settings) = internal_worker
-            .as_deref()
-            .and_then(crate::indexer::supervisor::WorkerSettings::parse)
+        // A copy of the variable left in a shell comes with no channel, and
+        // starts nothing.
+        if let Some(json) = internal_worker
             && let Some(supervisor) = crate::indexer::worker::take_channel()
         {
+            let settings = crate::indexer::supervisor::WorkerSettings::parse(&json).map_err(|error| {
+                napi::Error::from_reason(format!(
+                    "Invalid ENVIO_INTERNAL_WORKER, which `envio start` sets for the processes of a split run: {error}. Run `envio start` again; to run a command yourself, unset ENVIO_INTERNAL_WORKER."
+                ))
+            })?;
             return crate::indexer::worker::run(settings, supervisor, host)
                 .await
                 .map(Some);

@@ -1,4 +1,6 @@
-import { spawn } from "child_process";
+import { spawn, spawnSync } from "child_process";
+import { cpSync, mkdirSync, mkdtempSync, writeFileSync } from "fs";
+import { tmpdir } from "os";
 import { createServer, type Socket } from "net";
 import path from "path";
 import { strict as assert } from "assert";
@@ -32,7 +34,7 @@ const startFromOutside = (project: string): Promise<Ending> =>
           ENVIO_PG_PORT: String(address.port),
           ENVIO_HASURA: "false",
           LOG_STRATEGY: "ecs-console",
-          TUI_OFF: "true",
+          ENVIO_TUI: "false",
         },
         stdio: ["ignore", "pipe", "pipe"],
       });
@@ -61,5 +63,30 @@ describe("envio start -d", () => {
       exitCode: 1,
       errors: ["The handler type check found errors. Fix them to start the indexer:"],
     });
+  });
+});
+
+describe("envio local db-migrate -d", () => {
+  it("loads the effect cache saved in the project, not in the directory it runs from", () => {
+    const project = mkdtempSync(path.join(tmpdir(), "envio-migrate-project-"));
+    cpSync(path.join(TESTS_DIR, "test/fixtures/handler_type_error"), project, { recursive: true });
+    mkdirSync(path.join(project, ".envio/cache"), { recursive: true });
+    writeFileSync(path.join(project, ".envio/cache/fetchName.tsv"), "id\toutput\n");
+    const run = spawnSync(process.execPath, [ENVIO_BIN, "local", "db-migrate", "setup", "-d", project], {
+      cwd: TESTS_DIR,
+      env: {
+        ...process.env,
+        ENVIO_PG_SCHEMA: "envio_test_project_directory",
+        ENVIO_HASURA: "false",
+        LOG_STRATEGY: "ecs-console",
+      },
+      encoding: "utf8",
+    });
+    const cacheLines = (run.stdout + run.stderr)
+      .split("\n")
+      .filter((line) => line.startsWith("{"))
+      .map((line) => JSON.parse(line).message)
+      .filter((message) => message.includes("cache"));
+    assert.deepEqual({ status: run.status, cacheLines }, { status: 0, cacheLines: ["Successfully uploaded cache."] });
   });
 });

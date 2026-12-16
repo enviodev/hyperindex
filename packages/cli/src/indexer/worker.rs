@@ -17,7 +17,9 @@ use super::host::Host;
 use super::readings::Readings;
 use super::run::{ExitCode, FAILURE, SUCCESS, make_indexer};
 use super::startup::Purpose;
-use super::supervisor::{Message, WORKER_CHANNEL_FD, WorkerSettings, into_tokio};
+use super::supervisor::{
+    SupervisorMessage, WORKER_CHANNEL_FD, WorkerMessage, WorkerSettings, into_tokio, message_line,
+};
 use crate::clock::ClockHandle;
 use crate::config_parsing::indexer_config::IndexerConfig;
 use crate::js_thread::run_woken;
@@ -85,7 +87,7 @@ pub(crate) async fn run(
     host.on_js_thread(|env| handle_signals(env, &[EndingSignal::Interrupt], || ()))
         .await??;
 
-    let (reader, mut writer) = supervisor.into_split();
+    let (reader, writer) = supervisor.into_split();
     let (release_sender, mut releases) = tokio::sync::mpsc::unbounded_channel();
     // The supervisor is the one that stops a worker, and the one whose
     // absence ends it: a supervisor that dies can't tear the group down. So
@@ -93,7 +95,7 @@ pub(crate) async fn run(
     let supervisor_gone = async move {
         let mut lines = BufReader::new(reader).lines();
         while let Ok(Some(line)) = lines.next_line().await {
-            if let Ok(Message::ReleaseRealtime) = serde_json::from_str::<Message>(&line) {
+            if let Ok(SupervisorMessage::ReleaseRealtime) = serde_json::from_str(&line) {
                 let _ = release_sender.send(());
             }
         }
@@ -103,33 +105,29 @@ pub(crate) async fn run(
             return Ok(FAILURE);
         };
         let readings = indexer.readings();
-        let finished = tokio::select! {
-            finished = host.start_indexer(indexer) => finished?,
-            failed = async {
-                while releases.recv().await.is_some() {
-                    let readings = readings.clone();
-                    host.on_js_thread(move |env| {
-                        readings.release_realtime();
-                        run_woken(env)
-                    })
-                    .await??;
-                }
-                // Closed only once the supervisor is gone, which the outer
-                // select acts on.
-                std::future::pending::<napi::Result<std::convert::Infallible>>().await
-            } => match failed? {},
-            never = report(&readings, &mut writer) => match never {},
+        let (stop_reporting, reporting_stopped) = tokio::sync::oneshot::channel();
+        let indexing = async {
+            let finished = tokio::select! {
+                finished = host.start_indexer(indexer) => finished?,
+                failed = async {
+                    while releases.recv().await.is_some() {
+                        let readings = readings.clone();
+                        host.on_js_thread(move |env| {
+                            readings.release_realtime();
+                            run_woken(env)
+                        })
+                        .await??;
+                    }
+                    // Closed only once the supervisor is gone, which the outer
+                    // select acts on.
+                    std::future::pending::<napi::Result<std::convert::Infallible>>().await
+                } => match failed? {},
+            };
+            let _ = stop_reporting.send(finished);
+            napi::Result::Ok(finished)
         };
-        if !finished {
-            return Ok(FAILURE);
-        }
-        // Exits only once the final snapshot is on the socket: the last
-        // periodic one can be up to an interval old, and the supervisor would
-        // go on reporting these chains as it left them.
-        if let Some(line) = report_line(&readings).await {
-            let _ = writer.write_all(line.as_bytes()).await;
-        }
-        Ok(SUCCESS)
+        let (finished, ()) = tokio::join!(indexing, report(&readings, writer, reporting_stopped));
+        Ok(if finished? { SUCCESS } else { FAILURE })
     };
     tokio::select! {
         exit_code = work => exit_code,
@@ -171,28 +169,39 @@ async fn start(settings: &WorkerSettings, host: &Host) -> napi::Result<Option<In
 
 /// Reports this process's chains and its own runtime for as long as it runs,
 /// so the supervisor can merge every worker's into the one snapshot the run
-/// serves.
-async fn report(readings: &Readings, writer: &mut OwnedWriteHalf) -> std::convert::Infallible {
+/// serves. Stops only between whole lines, since a line cut short would merge
+/// with the next into one the supervisor can't read. A run that finished
+/// sends its final snapshot last: the periodic one can be up to an interval
+/// old, and the supervisor would go on reporting these chains as it left them.
+async fn report(
+    readings: &Readings,
+    mut writer: OwnedWriteHalf,
+    mut stopped: tokio::sync::oneshot::Receiver<bool>,
+) {
     let clock = ClockHandle::real().clock();
     loop {
-        clock.sleep("worker report", REPORT_INTERVAL_MILLIS).await;
+        let finished = tokio::select! {
+            () = clock.sleep("worker report", REPORT_INTERVAL_MILLIS) => None,
+            finished = &mut stopped => Some(finished.unwrap_or(false)),
+        };
+        if finished == Some(false) {
+            return;
+        }
+        // A supervisor that can't be written to is gone, which its end of the
+        // socket says too.
         if let Some(line) = report_line(readings).await {
-            // A supervisor that can't be written to is gone, which its end of
-            // the socket says too.
-            if writer.write_all(line.as_bytes()).await.is_err() {
-                std::future::pending::<()>().await;
-            }
+            let _ = writer.write_all(line.as_bytes()).await;
+        }
+        if finished == Some(true) {
+            return;
         }
     }
 }
 
 async fn report_line(readings: &Readings) -> Option<String> {
     let (snapshot, has_arrived_at_head) = readings.supervisor_report().await?;
-    Some(
-        Message::Snapshot {
-            snapshot,
-            has_arrived_at_head,
-        }
-        .line(),
-    )
+    Some(message_line(&WorkerMessage::Snapshot {
+        snapshot,
+        has_arrived_at_head,
+    }))
 }

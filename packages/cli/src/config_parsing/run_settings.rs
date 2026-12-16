@@ -10,10 +10,10 @@ use serde::{Deserialize, Serialize};
 use crate::fetching::fetch_state::MAX_CHAIN_CONCURRENCY;
 
 /// The command that started the run.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub(crate) enum RunCommand {
     /// `envio start`, and what runs without a command: a migration, a test.
-    #[default]
     Start,
     /// `envio dev`.
     Dev,
@@ -142,20 +142,17 @@ pub(crate) struct HasuraSettings {
     pub enabled: bool,
     pub response_limit: Option<u32>,
     pub graphql_endpoint: String,
-    pub url: String,
     pub role: String,
     pub secret: String,
     pub aggregate_entities: Vec<String>,
 }
 
 impl HasuraSettings {
-    /// Hasura at `graphql_endpoint`, the metadata API's URL.
-    pub(crate) fn at(graphql_endpoint: String) -> (String, String) {
-        let url = graphql_endpoint
+    /// Where Hasura is, without the metadata API's path.
+    pub(crate) fn url(&self) -> &str {
+        self.graphql_endpoint
             .strip_suffix("/v1/metadata")
-            .unwrap_or(&graphql_endpoint)
-            .to_string();
-        (graphql_endpoint, url)
+            .unwrap_or(&self.graphql_endpoint)
     }
 }
 
@@ -487,11 +484,9 @@ impl RunSettings {
             );
             let role = env.raw("HASURA_GRAPHQL_ROLE");
             let secret = env.raw("HASURA_GRAPHQL_ADMIN_SECRET");
-            let (graphql_endpoint, url) = HasuraSettings::at(graphql_endpoint);
             HasuraSettings {
                 enabled,
                 response_limit,
-                url,
                 graphql_endpoint,
                 role: env.dev_default("HASURA_GRAPHQL_ROLE", role, "admin".to_string()),
                 secret: env.dev_default(
@@ -621,7 +616,6 @@ mod tests {
                     enabled: true,
                     response_limit: None,
                     graphql_endpoint: "http://localhost:8080/v1/metadata".to_string(),
-                    url: "http://localhost:8080".to_string(),
                     role: "admin".to_string(),
                     secret: "testing".to_string(),
                     aggregate_entities: vec![],

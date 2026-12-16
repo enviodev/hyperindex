@@ -293,7 +293,7 @@ type Child {{
                 &std::collections::HashMap::new(),
             )
             .unwrap();
-            let schema = Schema::from_system_config(&config).unwrap();
+            let schema = Schema::from_indexer_config(&config).unwrap();
             schema_indexes(&schema, None)
                 .iter()
                 .map(IndexDefinition::describe)
@@ -314,7 +314,7 @@ type Child {{
             &std::collections::HashMap::new(),
         )
         .unwrap();
-        let schema = Schema::from_system_config(&config).unwrap();
+        let schema = Schema::from_indexer_config(&config).unwrap();
         schema_indexes(&schema, None)
             .iter()
             .map(IndexDefinition::describe)
@@ -702,7 +702,7 @@ type Safe {{
             &std::collections::HashMap::new(),
         )
         .unwrap();
-        let schema = Schema::from_system_config(&config).unwrap();
+        let schema = Schema::from_indexer_config(&config).unwrap();
         let described = |partitions: Option<&[i64]>| {
             schema_indexes(&schema, partitions)
                 .iter()

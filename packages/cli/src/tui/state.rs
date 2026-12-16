@@ -27,7 +27,7 @@ pub(super) struct TuiInfo {
 impl TuiInfo {
     /// What the display shows of `config`, run from `project_dir`.
     pub(super) fn of(config: &RunConfig, project_dir: String) -> TuiInfo {
-        let env = &config.settings;
+        let settings = &config.settings;
         let (hyper_sync_chains, rpc_chains): (Vec<_>, Vec<_>) = config
             .startup
             .chains
@@ -37,19 +37,19 @@ impl TuiInfo {
             ecosystem: config.host.ecosystem.to_string(),
             version: VERSION.to_string(),
             project_dir,
-            graphql_url: env.hasura.url.clone(),
-            graphql_password: (env.hasura.secret == "testing").then(|| "testing".to_string()),
+            graphql_url: settings.hasura.url().to_string(),
+            graphql_password: (settings.hasura.secret == "testing").then(|| "testing".to_string()),
             dev_console_url: config
                 .settings
                 .command
                 .serves_dev_console()
-                .then(|| format!("{}/console", env.envio_app_url)),
-            clickhouse_url: match (config.startup.has_clickhouse, &env.click_house.host) {
+                .then(|| format!("{}/console", settings.envio_app_url)),
+            clickhouse_url: match (config.startup.has_clickhouse, &settings.click_house.host) {
                 (true, Some(host)) => Some(format!("{host}/play")),
                 _ => None,
             },
-            envio_app_url: env.envio_app_url.clone(),
-            envio_api_token: env.envio_api_token.clone(),
+            envio_app_url: settings.envio_app_url.clone(),
+            envio_api_token: settings.envio_api_token.clone(),
             hyper_sync_networks: hyper_sync_chains.iter().map(|chain| chain.id).collect(),
             rpc_networks: rpc_chains.iter().map(|chain| chain.id).collect(),
         }

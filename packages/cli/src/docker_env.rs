@@ -941,12 +941,10 @@ pub(crate) async fn up(opts: UpOptions<'_>) -> anyhow::Result<UpResult> {
         }
     }
 
-    // Build the env vars we need to pass to the indexer subprocess. When
-    // ClickHouse is selected, the runtime requires all four variables set;
-    // we pass them unconditionally so that both the managed-container case
-    // (runtime sees our container creds) and the external case (runtime
-    // sees the user-provided URL as-is) work without the user having to
-    // duplicate values into .env.
+    // The ClickHouse the run reaches, set on its settings over the
+    // environment's. All four values are passed either way, so the managed
+    // container (our credentials) and an external one (the user's URL as it
+    // is) both work without the user copying values into .env.
     let click_house = opts.clickhouse.then(|| ClickHouseConnection {
         host: env.ch_host_str().to_string(),
         username: env.ch_user.clone(),

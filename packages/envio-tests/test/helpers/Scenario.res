@@ -303,8 +303,6 @@ let run = async (
     )
   })
 
-  // Before the mock sources: they are set on the chains, which a config Rust
-  // makes again doesn't keep.
   let config =
     scenario.config->withInternalOverrides(
       ~maxAddrInPartition,

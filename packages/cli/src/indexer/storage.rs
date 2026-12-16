@@ -93,11 +93,11 @@ impl StorageOptions {
     /// and ClickHouse when the config keeps entities there. Without a config
     /// (`startup`), Postgres alone.
     pub(crate) fn of(
-        env: &RunSettings,
+        settings: &RunSettings,
         startup: Option<&StartupConfig>,
         overrides: StorageOverrides,
     ) -> Result<Self, String> {
-        let db = &env.db;
+        let db = &settings.db;
         let port = match overrides.port {
             Some(port) => u16::try_from(port).map_err(|_| format!("`{port}` is not a port"))?,
             None => db.port,
@@ -112,12 +112,12 @@ impl StorageOptions {
             max_connections: overrides.max_connections.unwrap_or(db.max_connections),
             application_name: format!("hyperindex/{VERSION}"),
             pg_schema: overrides.pg_schema.unwrap_or_else(|| db.schema.clone()),
-            hasura: startup.map(|_| env.hasura.clone()),
+            hasura: startup.map(|_| settings.hasura.clone()),
             isolated: startup.is_some_and(|startup| startup.isolated),
         };
         let clickhouse = startup
             .filter(|startup| startup.has_clickhouse && overrides.postgres_alone != Some(true))
-            .map(|_| clickhouse_options(&env.click_house))
+            .map(|_| clickhouse_options(&settings.click_house))
             .transpose()?;
         Ok(StorageOptions {
             postgres,
@@ -129,7 +129,7 @@ impl StorageOptions {
 /// Every connection setting has to be there: an unset one would otherwise
 /// reach the server as an empty value and fail there, for a reason naming
 /// neither.
-fn clickhouse_options(env: &ClickHouseSettings) -> Result<ClickHouseOptions, String> {
+fn clickhouse_options(settings: &ClickHouseSettings) -> Result<ClickHouseOptions, String> {
     let mut missing = vec![];
     let mut required = |value: &Option<String>, name: &'static str| {
         value.clone().unwrap_or_else(|| {
@@ -137,10 +137,10 @@ fn clickhouse_options(env: &ClickHouseSettings) -> Result<ClickHouseOptions, Str
             String::new()
         })
     };
-    let url = required(&env.host, "ENVIO_CLICKHOUSE_HOST");
-    let username = required(&env.username, "ENVIO_CLICKHOUSE_USERNAME");
-    let password = required(&env.password, "ENVIO_CLICKHOUSE_PASSWORD");
-    let database = required(&env.database, "ENVIO_CLICKHOUSE_DATABASE");
+    let url = required(&settings.host, "ENVIO_CLICKHOUSE_HOST");
+    let username = required(&settings.username, "ENVIO_CLICKHOUSE_USERNAME");
+    let password = required(&settings.password, "ENVIO_CLICKHOUSE_PASSWORD");
+    let database = required(&settings.database, "ENVIO_CLICKHOUSE_DATABASE");
     if !missing.is_empty() {
         return Err(format!(
             "ClickHouse storage is enabled but required env vars are not set: {}. Please set them, disable clickhouse in the `storage` config, or run `envio dev` for a pre-configured local ClickHouse.",
@@ -152,8 +152,8 @@ fn clickhouse_options(env: &ClickHouseSettings) -> Result<ClickHouseOptions, Str
         username,
         password,
         database,
-        replicated: env.replicated,
-        database_engine: env.database_engine.clone(),
+        replicated: settings.replicated,
+        database_engine: settings.database_engine.clone(),
     })
 }
 
@@ -1234,10 +1234,10 @@ chains:
 
     #[test]
     fn a_storage_without_a_config_is_postgres_alone_as_the_environment_names_it() {
-        let env = crate::indexer::config::tests::test_env();
+        let settings = crate::indexer::config::tests::test_settings();
         assert_eq!(
             StorageOptions::of(
-                &env,
+                &settings,
                 None,
                 StorageOverrides {
                     pg_schema: Some("envio_test".to_string()),

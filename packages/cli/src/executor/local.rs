@@ -36,7 +36,7 @@ pub(super) async fn run_local(
             }
         },
         LocalCommandTypes::DbMigrate(subcommand) => {
-            let config = RunConfig::for_run(&config, |settings| {
+            let run_config = RunConfig::for_run(&config, |settings| {
                 settings.project_flags = project_flags.to_string();
             })?;
             let action = match subcommand {
@@ -44,7 +44,13 @@ pub(super) async fn run_local(
                 DbMigrateSubcommands::Setup => MigrationAction::Setup,
                 DbMigrateSubcommands::Down => MigrationAction::Down,
             };
-            Ok(Some(HostWork::Migrate(Migration { config, action })))
+            Ok(Some(HostWork::Migrate(Migration {
+                config: run_config,
+                action,
+                cache_dir: crate::indexer::run::cache_dir_of(
+                    &config.parsed_project_paths.project_root,
+                ),
+            })))
         }
     }
 }

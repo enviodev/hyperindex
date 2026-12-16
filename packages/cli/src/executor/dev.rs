@@ -1,3 +1,4 @@
+use crate::config_parsing::run_settings::RunCommand;
 use crate::{
     commands,
     config_parsing::indexer_config::IndexerConfig,
@@ -44,7 +45,7 @@ pub(super) async fn run_dev(
     Ok(StartRun {
         config,
         reset: restart,
-        is_dev: true,
+        command: RunCommand::Dev,
         click_house: up_result.click_house,
         chains: vec![],
         project_flags: project_flags.to_string(),

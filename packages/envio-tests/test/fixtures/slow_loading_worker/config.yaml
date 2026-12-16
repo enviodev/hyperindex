@@ -1,6 +1,6 @@
 # yaml-language-server: $schema=../../../../envio/evm.schema.json
 name: slow_loading_worker
-description: A chain's process of a split run whose handlers take minutes to load
+description: A split run whose handlers take minutes to load, in each chain's process
 disable_default_cross_chain: true
 contracts:
   - name: ERC20
@@ -10,6 +10,14 @@ chains:
   - id: 1
     rpc:
       url: https://rpc1.example.test
+      for: sync
+    start_block: 1
+    contracts:
+      - name: ERC20
+        address: "0x1f9840a85d5aF5bf1D1762F925BDADdC4201F984"
+  - id: 137
+    rpc:
+      url: https://rpc137.example.test
       for: sync
     start_block: 1
     contracts:

@@ -293,7 +293,7 @@ mod tests {
             &std::collections::HashMap::new(),
         )
         .unwrap();
-        let schema = crate::storage::schema::Schema::from_system_config(&config).unwrap();
+        let schema = crate::storage::schema::Schema::from_indexer_config(&config).unwrap();
         let entity = schema
             .entities
             .iter()

@@ -33,8 +33,6 @@ let logFailure = (~logger, exn) => {
 let load = (~logger, native) =>
   switch {
     Config.setLoaded(native)
-    // The getters read the config until an indexer is made.
-    Main.setGlobalIndexer(None)
     let _: unit => unit = logger->Logger.routeConsole(~loggerFor=RunScope.loggerFor)
     // An unsupported Node fails here, before the database is touched.
     HandlerLoader.registerTsHooks()
@@ -45,10 +43,21 @@ let load = (~logger, native) =>
     false
   }
 
+// The handler files, found once: the type check and the run read the same.
+let autoLoadFiles = ref(None)
+let getAutoLoadFiles = (~config) =>
+  switch autoLoadFiles.contents {
+  | Some(files) => files
+  | None =>
+    let files = HandlerLoader.getAutoLoadFiles(~config)
+    autoLoadFiles := Some(files)
+    files
+  }
+
 let typeCheck = async (~logger) =>
   switch {
     let config = Config.load()
-    let autoLoadFiles = await HandlerLoader.getAutoLoadFiles(~config)
+    let autoLoadFiles = await getAutoLoadFiles(~config)
     await HandlerLoader.typeCheck(~config, ~logger, ~autoLoadFiles)
   } {
   | () => true
@@ -70,7 +79,7 @@ let run = async (~logger, ~indexer) => {
   // Loads user handler files, which register their calls into the global
   // `HandlerRegister` as a side effect; this returns them compiled into
   // per-chain registrations. `config` itself holds only event definitions.
-  let autoLoadFiles = await HandlerLoader.getAutoLoadFiles(~config)
+  let autoLoadFiles = await getAutoLoadFiles(~config)
   let registrations = await HandlerLoader.registerAllHandlers(~config, ~logger, ~autoLoadFiles)
 
   await Promise.make((resolve, _) => {

@@ -5,14 +5,11 @@ let runWith = async (args, ~logger) => {
     logger->Logger.errorWithExn("Unhandled promise rejection", reason)
     NodeJs.process->NodeJs.exitWithCode(Failure)
   })
-  switch await Core.runCli(args, ~host=CliHost.make(~logger)->CliHost.toCore) {
-  | exitCode =>
-    switch exitCode->Null.toOption {
-    // A command that finishes in Rust: nothing keeps the process up after it.
-    | None => ()
-    | Some(0) => NodeJs.process->NodeJs.exitWithCode(Success)
-    | Some(_) => NodeJs.process->NodeJs.exitWithCode(Failure)
-    }
+  switch (await Core.runCli(args, ~host=CliHost.make(~logger)->CliHost.toCore))->Null.toOption {
+  // A command that finishes in Rust: nothing keeps the process up after it.
+  | None => ()
+  | Some(0) => NodeJs.process->NodeJs.exitWithCode(Success)
+  | Some(_) => NodeJs.process->NodeJs.exitWithCode(Failure)
   | exception exn =>
     CliHost.logFailure(~logger, exn)
     NodeJs.process->NodeJs.exitWithCode(Failure)

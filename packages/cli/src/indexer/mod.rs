@@ -96,9 +96,12 @@ pub struct Indexer {
     readings: Arc<Readings>,
     /// None for an indexer that doesn't serve. Stops serving when dropped.
     server: Option<Server>,
+    /// Whether this process draws the run's progress display, which keeps it
+    /// up once every chain is done.
+    draws_progress: bool,
     /// What the progress display logs through, while this process has yet
     /// to draw it: taken when the run starts.
-    display: Mutex<Option<BoundLogger>>,
+    display_logger: Mutex<Option<BoundLogger>>,
 }
 
 /// The HTTP server of a serving indexer.
@@ -540,7 +543,7 @@ impl Indexer {
             ),
             None => (
                 RunSettings::from_process()
-                    .and_then(|env| StorageOptions::of(&env, None, overrides)),
+                    .and_then(|settings| StorageOptions::of(&settings, None, overrides)),
                 Arc::new(crate::storage::schema::Schema::empty(
                     crate::config_parsing::indexer_config::ChainIdMode::Int32,
                 )),
@@ -553,7 +556,8 @@ impl Indexer {
             chains: IndexerChains::None,
             readings: Readings::new(),
             server: None,
-            display: Mutex::new(None),
+            draws_progress: false,
+            display_logger: Mutex::new(None),
         })
     }
 
@@ -579,7 +583,8 @@ impl Indexer {
             ),
             readings: Readings::new(),
             server: None,
-            display: Mutex::new(None),
+            draws_progress: false,
+            display_logger: Mutex::new(None),
         })
     }
 
@@ -600,8 +605,11 @@ impl Indexer {
     /// Keeps a split run's worker's latest `metricsSnapshot`, which the
     /// supervisor's server and display then read. `workerId` labels the
     /// worker's runtime samples.
-    #[napi]
-    pub fn add_worker_snapshot(&self, worker_id: String, snapshot: String) -> napi::Result<()> {
+    pub(crate) fn add_worker_snapshot(
+        &self,
+        worker_id: String,
+        snapshot: String,
+    ) -> napi::Result<()> {
         let report: WorkerReport = serde_json::from_str(&snapshot).map_err(|error| {
             napi::Error::from_reason(format!(
                 "A worker sent an unreadable metrics snapshot: {error}"
@@ -812,13 +820,13 @@ impl Indexer {
 
     /// Whether this process is to draw the run's progress display.
     fn draws_progress(&self) -> bool {
-        self.display.lock().is_some()
+        self.draws_progress
     }
 
     /// Draws the run's progress display until the process ends, when this
     /// process is the one to: once, at the start of the run.
     fn draw_progress(&self, env: Env) {
-        let Some(logger) = self.display.lock().take() else {
+        let Some(logger) = self.display_logger.lock().take() else {
             return;
         };
         if let Ok(chains) = self.config_chains() {
@@ -859,7 +867,8 @@ impl Indexer {
             chains,
             readings,
             server,
-            display: Mutex::new(display),
+            draws_progress: display.is_some(),
+            display_logger: Mutex::new(display),
         })
     }
 
@@ -1013,7 +1022,8 @@ chains:
             ),
             readings: Readings::new(),
             server: None,
-            display: Mutex::new(None),
+            draws_progress: false,
+            display_logger: Mutex::new(None),
         };
         assert_eq!(
             indexer.contract_addresses(1, "Token".to_string()).unwrap(),

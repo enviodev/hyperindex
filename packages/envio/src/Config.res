@@ -96,10 +96,6 @@ type t = {
   ecosystem: Ecosystem.t,
   enableRawEvents: bool,
   lowercaseAddresses: bool,
-  // An `envio start --chain` process: drives a subset of the schema's chains
-  // while sibling processes drive the rest, so it only touches what its own
-  // chains own: their partitions' indexes, their `ready_at`, their resume.
-  isolated: bool,
   userEntitiesByName: dict<Internal.entityConfig>,
   userEntities: array<Internal.entityConfig>,
   allEnums: array<Table.enumConfig<Table.enum>>,
@@ -214,7 +210,6 @@ type hostConfig = {
   description?: string,
   handlers: string,
   ecosystem: Ecosystem.name,
-  isolated: bool,
   shouldSaveFullHistory: bool,
   enableRawEvents: bool,
   defaultCrossChain: bool,
@@ -540,7 +535,6 @@ let fromNative = (native: Core.runConfig) => {
     enableRawEvents: host.enableRawEvents,
     ecosystem,
     lowercaseAddresses: host.lowercaseAddresses,
-    isolated: host.isolated,
     // Keyed by the capitalized entity name to match the handler-context
     // accessor (`context.Pool_snapshots`) the generated types expose, while
     // entityConfig.name stays the original schema name used for the physical
@@ -619,7 +613,6 @@ module Testing = {
       native,
       chainMap: chains->Array.map(chain => (chain.id, chain))->ChainMap.fromArrayUnsafe,
       defaultChain: chains->Array.get(0),
-      isolated: true,
     }
   }
 

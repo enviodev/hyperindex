@@ -79,10 +79,6 @@ type hostReport = {counters: HostCounters.t, runtime: NodeRuntime.sample}
 // What a split run's worker reports to its supervisor, as an opaque string.
 @send external metricsSnapshot: (t, hostReport) => string = "metricsSnapshot"
 
-// Keeps a worker's latest `metricsSnapshot`, which the supervisor's server and
-// display then read. The worker id labels the worker's runtime samples.
-@send external addWorkerSnapshot: (t, string, string) => unit = "addWorkerSnapshot"
-
 @send
 external storedEffectCaches: t => array<StorageClient.storedEffectCache> = "storedEffectCaches"
 

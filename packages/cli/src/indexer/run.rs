@@ -11,12 +11,13 @@ use napi::bindgen_prelude::{Function, JsObjectValue, Object, Unknown};
 
 use super::Indexer;
 use super::config::{RunConfig, RunConfigHandle};
-use super::host::{Host, PlannedWorker};
+use super::host::Host;
 use super::startup::Purpose;
+use super::supervisor::PlannedWorker;
 use super::supervisor::{self, ForkSettings, Group, Outcome, WorkerFailed, worker_name};
 use super::{MakeOptions, ServeOptions};
 use crate::clock::ClockHandle;
-use crate::config_parsing::run_settings::{ClickHouseSettings, RunCommand};
+use crate::config_parsing::run_settings::ClickHouseSettings;
 use crate::executor::{Migration, MigrationAction, StartRun};
 use crate::logger::Level;
 use crate::process_end::{EndingSignal, handle_signals};
@@ -34,7 +35,7 @@ pub(crate) async fn start(run: StartRun, host: Host) -> napi::Result<ExitCode> {
     let StartRun {
         config: indexer_config,
         reset,
-        is_dev,
+        command,
         click_house,
         chains,
         project_flags,
@@ -64,11 +65,7 @@ pub(crate) async fn start(run: StartRun, host: Host) -> napi::Result<ExitCode> {
         .to_string_lossy()
         .into_owned();
     let run_config = RunConfigHandle::for_run(Arc::new(indexer_config), |settings| {
-        settings.command = if is_dev {
-            RunCommand::Dev
-        } else {
-            RunCommand::Start
-        };
+        settings.command = command;
         settings.isolated_chains = (!chains.is_empty()).then(|| {
             chains
                 .iter()
@@ -101,11 +98,16 @@ fn exit_code(succeeded: bool) -> ExitCode {
     if succeeded { SUCCESS } else { FAILURE }
 }
 
-/// Where the indexer keeps its effect cache: under the project root, which
-/// the run works from.
+/// Where a project keeps its effect cache.
+pub(crate) fn cache_dir_of(project_root: &std::path::Path) -> PathBuf {
+    project_root.join(".envio").join("cache")
+}
+
+/// The effect cache of the project a run works from: a run enters its
+/// project root before it starts.
 fn cache_dir() -> napi::Result<PathBuf> {
     std::env::current_dir()
-        .map(|directory| directory.join(".envio").join("cache"))
+        .map(|directory| cache_dir_of(&directory))
         .map_err(|error| {
             napi::Error::from_reason(format!("Failed reading the working directory: {error}"))
         })
@@ -113,11 +115,15 @@ fn cache_dir() -> napi::Result<PathBuf> {
 
 /// Runs `envio local db-migrate` on the process's logger.
 pub(crate) async fn migrate(migration: Migration, host: &Host) -> napi::Result<()> {
-    let Migration { config, action } = migration;
+    let Migration {
+        config,
+        action,
+        cache_dir,
+    } = migration;
     let logger = host.logger.bind(vec![]);
     match action {
-        MigrationAction::Up => super::migrate(&config, false, cache_dir()?, &logger).await,
-        MigrationAction::Setup => super::migrate(&config, true, cache_dir()?, &logger).await,
+        MigrationAction::Up => super::migrate(&config, false, cache_dir, &logger).await,
+        MigrationAction::Setup => super::migrate(&config, true, cache_dir, &logger).await,
         MigrationAction::Down => super::drop_schema(&config, &logger).await,
     }
     .map_err(napi::Error::from_reason)

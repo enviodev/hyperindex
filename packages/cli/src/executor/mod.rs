@@ -21,12 +21,11 @@ mod metrics;
 mod skills;
 mod tools;
 
+use crate::config_parsing::run_settings::RunCommand;
 use anyhow::{Context, Result};
 use clap::{CommandFactory, FromArgMatches};
 use schemars::schema_for;
 
-/// A run of the indexer, which a command leaves for the host to start once
-/// Rust's part of the command is done: `envio start` and `envio dev`.
 /// What a command leaves to the process's Node host once Rust has done its
 /// part: what runs on the host's logger, and for a run, on its handlers.
 pub(crate) enum HostWork {
@@ -40,6 +39,10 @@ pub(crate) enum HostWork {
 pub(crate) struct Migration {
     pub(crate) config: crate::indexer::config::RunConfig,
     pub(crate) action: MigrationAction,
+    /// The project's effect cache, which `setup` reloads into the fresh
+    /// schema. A migration doesn't enter the project directory, so it is
+    /// found from the project root rather than the working directory.
+    pub(crate) cache_dir: std::path::PathBuf,
 }
 
 pub(crate) enum MigrationAction {
@@ -51,13 +54,14 @@ pub(crate) enum MigrationAction {
     Down,
 }
 
+/// A run of the indexer, `envio start` or `envio dev`, which Rust starts
+/// once the command's own part is done.
 pub(crate) struct StartRun {
     pub(crate) config: IndexerConfig,
     /// Wipes the schema before the indexer's first init call; the runtime
     /// makes the storage fit the config either way (see `indexer::startup`).
     pub(crate) reset: bool,
-    /// `envio dev`.
-    pub(crate) is_dev: bool,
+    pub(crate) command: RunCommand,
     /// Where `envio dev` has the run reach ClickHouse, in place of the
     /// environment's.
     pub(crate) click_house: Option<crate::docker_env::ClickHouseConnection>,
@@ -188,7 +192,7 @@ async fn execute_command(
             Ok(Some(HostWork::Run(StartRun {
                 config,
                 reset: start_args.restart,
-                is_dev: false,
+                command: RunCommand::Start,
                 click_house: None,
                 chains: start_args.chains,
                 project_flags: project_flags.to_string(),

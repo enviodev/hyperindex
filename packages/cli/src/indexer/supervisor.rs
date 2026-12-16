@@ -23,7 +23,6 @@ use tokio::net::unix::OwnedWriteHalf;
 use tokio::sync::{mpsc, oneshot};
 
 use super::config::RunConfig;
-use super::host::PlannedWorker;
 use crate::clock::ClockHandle;
 use crate::config_parsing::process_env::forked_environment;
 use crate::config_parsing::run_settings::{ClickHouseSettings, RunCommand, RunSettings};
@@ -45,6 +44,14 @@ const MAX_WORKERS: u32 = 4;
 /// the first one past stdio, as Node's own IPC channel is placed.
 pub(crate) const WORKER_CHANNEL_FD: RawFd = 3;
 
+/// One process of a split run: the chains it drives and its share of the
+/// run's connection budget.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct PlannedWorker {
+    pub(crate) chain_ids: Vec<i64>,
+    pub(crate) max_connections: u32,
+}
+
 /// How to spend a connection budget on the chains a run indexes. `None` keeps
 /// the run in one process.
 ///
@@ -53,7 +60,7 @@ pub(crate) const WORKER_CHANNEL_FD: RawFd = 3;
 /// picks up the last. How much work a chain has is the contracts' to decide,
 /// so config order is the only ranking the run can be given: listing chains
 /// busiest-first in config.yaml is what balances the layout.
-pub(crate) fn plan(chain_ids: &[i64], max_connections: u32) -> Option<Vec<PlannedWorker>> {
+fn plan(chain_ids: &[i64], max_connections: u32) -> Option<Vec<PlannedWorker>> {
     let worker_count = u32::try_from(chain_ids.len())
         .unwrap_or(u32::MAX)
         .min(max_connections / MIN_CONNECTIONS_PER_WORKER)
@@ -111,13 +118,15 @@ pub(crate) struct WorkerSettings {
     /// The chains this worker drives may reach the head while chains in
     /// another process are still backfilling, and an indexer goes realtime as
     /// a whole or not at all. Cleared by the supervisor's `release-realtime`.
-    #[serde(default)]
     pub(crate) hold_realtime: bool,
     /// Which command the run was started by. A worker re-parses the project's
     /// files, which say nothing about that, so it can only be told, and a
     /// worker that took a dev run for a plain one would exit at its end block
     /// and leave the console it was still serving with a chain missing.
-    pub(crate) is_dev: bool,
+    pub(crate) command: RunCommand,
+    /// The flags the run was started with, which a worker's refusal repeats in
+    /// the command it tells the user to run.
+    pub(crate) project_flags: String,
     /// The config file, relative to the project root the worker starts in.
     pub(crate) config_path: String,
     /// The worker's slice of the run's connection budget, which the pool it
@@ -131,22 +140,17 @@ pub(crate) struct WorkerSettings {
 }
 
 impl WorkerSettings {
-    /// What the supervisor set in `ENVIO_INTERNAL_WORKER`. Any other value,
-    /// such as one left in a shell from an older version, makes no worker:
-    /// the process runs the command it was given.
-    pub(crate) fn parse(json: &str) -> Option<WorkerSettings> {
-        serde_json::from_str(json).ok()
+    /// What the supervisor set in `ENVIO_INTERNAL_WORKER`.
+    pub(crate) fn parse(json: &str) -> serde_json::Result<WorkerSettings> {
+        serde_json::from_str(json)
     }
 
     /// Makes `settings`, its own environment's, the ones this worker runs
-    /// with: the run's command, its chains, its slices of the run's budgets
+    /// with: the run's command and flags, its chains, its slices of the run's budgets
     /// and the supervisor's ClickHouse.
     pub(crate) fn apply_to(&self, settings: &mut RunSettings) {
-        settings.command = if self.is_dev {
-            RunCommand::Dev
-        } else {
-            RunCommand::Start
-        };
+        settings.command = self.command;
+        settings.project_flags.clone_from(&self.project_flags);
         settings.isolated_chains = Some(self.chain_ids.clone());
         settings.hold_realtime = self.hold_realtime;
         settings.indexing_max_buffer_size = self.indexing_max_buffer_size;
@@ -156,30 +160,34 @@ impl WorkerSettings {
     }
 }
 
-/// A message between a supervisor and one of its workers, one per line.
+/// What a worker tells its supervisor, one message per line.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
-pub(crate) enum Message {
-    /// From the worker. `snapshot` is the indexer's `metricsSnapshot`, which
-    /// only the supervisor's indexer reads. Whether the worker has arrived at
-    /// the head rides beside it, since that is what the supervisor decides on.
+pub(crate) enum WorkerMessage {
+    /// `snapshot` is the indexer's `metricsSnapshot`, which only the
+    /// supervisor's indexer reads. Whether the worker has arrived at the head
+    /// rides beside it, since that is what the supervisor decides on.
     #[serde(rename_all = "camelCase")]
     Snapshot {
         snapshot: String,
         has_arrived_at_head: bool,
     },
-    /// From the supervisor: every chain in the run has reached the head, so
-    /// the worker may enter the reorg threshold and switch to realtime with
-    /// the rest of them.
+}
+
+/// What a supervisor tells a worker, one message per line.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+pub(crate) enum SupervisorMessage {
+    /// Every chain in the run has reached the head, so the worker may enter
+    /// the reorg threshold and switch to realtime with the rest of them.
     ReleaseRealtime,
 }
 
-impl Message {
-    pub(crate) fn line(&self) -> String {
-        let mut line = serde_json::to_string(self).unwrap_or_default();
-        line.push('\n');
-        line
-    }
+/// A message as the line it travels as.
+pub(crate) fn message_line(message: &impl Serialize) -> String {
+    let mut line = serde_json::to_string(message).unwrap_or_default();
+    line.push('\n');
+    line
 }
 
 /// How a worker process starts: the program and the arguments the supervisor
@@ -208,7 +216,7 @@ pub(crate) struct ForkSettings {
 
 /// Workers append to files of their own: several processes appending to one
 /// file can tear a long write apart.
-pub(crate) fn worker_log_file_path(worker_index: usize, path: &str) -> String {
+fn worker_log_file_path(worker_index: usize, path: &str) -> String {
     let suffix = format!(".worker-{worker_index}");
     // A dot in a directory name isn't an extension, and a path with no dot at
     // all has none either: `./logs/envio` takes the suffix at the end.
@@ -284,7 +292,7 @@ impl WorkerFailed {
 
 /// How one worker's ending reads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Ending {
+enum Ending {
     /// On its own terms, or because the supervisor asked.
     Expected,
     /// Asked to stop by someone other than the supervisor. A process manager
@@ -306,7 +314,7 @@ pub(crate) enum Ending {
 /// the run exits 0: a worker that crashes on its way down is indistinguishable
 /// from one that took the SIGTERM, and a stop that reported a failure would
 /// fail every restart the crash happened to race.
-pub(crate) fn classify_exit(code: Option<i32>, signal: Option<i32>, stopping: bool) -> Ending {
+fn classify_exit(code: Option<i32>, signal: Option<i32>, stopping: bool) -> Ending {
     match (stopping, code, signal) {
         (true, _, _) | (_, Some(0), _) => Ending::Expected,
         (_, _, Some(libc::SIGTERM)) => Ending::Stopping,
@@ -323,8 +331,8 @@ enum Event {
     },
     /// The worker's end of the socket closed: it is gone, or going.
     Disconnected { index: usize },
-    /// The worker has ended, its last lines passed on.
-    Ended { index: usize, ending: WorkerExit },
+    /// The worker has ended, its last lines and reports passed on.
+    Ended { index: usize, exit: WorkerExit },
 }
 
 enum WorkerExit {
@@ -333,6 +341,8 @@ enum WorkerExit {
         signal: Option<i32>,
     },
     FailedToStart(String),
+    /// Its exit couldn't be read, so whether it failed is unknown.
+    Lost(String),
 }
 
 /// One forked worker, as the group sees it.
@@ -344,9 +354,6 @@ struct Running {
     connection: Option<OwnedWriteHalf>,
     /// None until it first reports.
     has_arrived_at_head: Option<bool>,
-    /// A worker counted twice would end the run while its siblings are still
-    /// indexing.
-    settled: bool,
 }
 
 /// What the barrier reads off one worker.
@@ -406,7 +413,10 @@ impl Group {
         // placed on its own channel descriptor.
         let channels = workers
             .iter()
-            .map(|_| std::os::unix::net::UnixStream::pair())
+            .map(|_| {
+                let (supervisor_end, worker_end) = std::os::unix::net::UnixStream::pair()?;
+                Ok((into_tokio(supervisor_end)?, worker_end))
+            })
             .collect::<std::io::Result<Vec<_>>>()?;
         // The pretty log format colorizes on this test, and a piped worker
         // would fail it for a run the operator is watching in colour.
@@ -418,7 +428,8 @@ impl Group {
             let worker_settings = WorkerSettings {
                 chain_ids: worker.chain_ids.clone(),
                 hold_realtime: settings.hold_realtime,
-                is_dev: settings.run_settings.command == RunCommand::Dev,
+                command: settings.run_settings.command,
+                project_flags: settings.run_settings.project_flags.clone(),
                 config_path: settings.config_path.clone(),
                 max_connections: worker.max_connections,
                 indexing_max_buffer_size: memory_share(
@@ -470,13 +481,14 @@ impl Group {
             // The worker holds its end now: the supervisor's copy would keep
             // the channel open past the worker's exit.
             drop(worker_end);
-            let (reader, writer) = into_tokio(supervisor_end)?.into_split();
+            let (reader, writer) = supervisor_end.into_split();
             let (terminate, terminated) = oneshot::channel();
-            tokio::spawn(read_reports(index, reader, sender.clone()));
+            let reports = tokio::spawn(read_reports(index, reader, sender.clone()));
             tokio::spawn(watch(
                 index,
                 spawned,
                 terminated,
+                reports,
                 on_output.clone(),
                 sender.clone(),
             ));
@@ -485,7 +497,6 @@ impl Group {
                 terminate: Some(terminate),
                 connection: Some(writer),
                 has_arrived_at_head: None,
-                settled: false,
             });
         }
         Ok(Group {
@@ -521,7 +532,7 @@ impl Group {
         });
         if self.holding_realtime && !self.stopping && is_run_at_head(workers) {
             self.holding_realtime = false;
-            let line = Message::ReleaseRealtime.line();
+            let line = message_line(&SupervisorMessage::ReleaseRealtime);
             for running in &mut self.running {
                 if let Some(connection) = &mut running.connection {
                     let _ = connection.write_all(line.as_bytes()).await;
@@ -573,15 +584,11 @@ impl Group {
                         running.connection = None;
                     }
                 }
-                Event::Ended { index, ending } => {
-                    let Some(running) = self.running.get_mut(index) else {
+                Event::Ended { index, exit } => {
+                    let Some(running) = self.running.get(index) else {
                         continue;
                     };
-                    if running.settled {
-                        continue;
-                    }
-                    running.settled = true;
-                    let ending = match ending {
+                    let ending = match exit {
                         WorkerExit::Status { code, signal } => {
                             classify_exit(code, signal, self.stopping)
                         }
@@ -589,6 +596,17 @@ impl Group {
                             self.logger.log(
                                 Level::ERROR,
                                 &format!("{} failed to start", label(&running.worker)),
+                                &json!({ "err": error }),
+                            );
+                            Ending::Failed
+                        }
+                        WorkerExit::Lost(error) => {
+                            self.logger.log(
+                                Level::ERROR,
+                                &format!(
+                                    "{} ended in a way the supervisor couldn't read",
+                                    label(&running.worker)
+                                ),
                                 &json!({ "err": error }),
                             );
                             Ending::Failed
@@ -659,28 +677,29 @@ async fn read_reports(
 ) {
     let mut lines = BufReader::new(reader).lines();
     while let Ok(Some(line)) = lines.next_line().await {
-        match serde_json::from_str::<Message>(&line) {
-            Ok(Message::Snapshot {
+        if let Ok(WorkerMessage::Snapshot {
+            snapshot,
+            has_arrived_at_head,
+        }) = serde_json::from_str(&line)
+        {
+            let _ = events.send(Event::Report {
+                index,
                 snapshot,
                 has_arrived_at_head,
-            }) => {
-                let _ = events.send(Event::Report {
-                    index,
-                    snapshot,
-                    has_arrived_at_head,
-                });
-            }
-            Ok(Message::ReleaseRealtime) | Err(_) => {}
+            });
         }
     }
     let _ = events.send(Event::Disconnected { index });
 }
 
-/// Waits for the worker to end, passing its output on meanwhile.
+/// Waits for the worker to end, passing its output on meanwhile. Its end
+/// counts once its reports are read too: a worker's final snapshot arrives
+/// on another task, and the run would otherwise end showing the one before.
 async fn watch(
     index: usize,
     spawned: std::io::Result<tokio::process::Child>,
     mut terminated: oneshot::Receiver<()>,
+    reports: tokio::task::JoinHandle<()>,
     on_output: OnOutput,
     events: mpsc::UnboundedSender<Event>,
 ) {
@@ -689,7 +708,7 @@ async fn watch(
         Err(error) => {
             let _ = events.send(Event::Ended {
                 index,
-                ending: WorkerExit::FailedToStart(error.to_string()),
+                exit: WorkerExit::FailedToStart(error.to_string()),
             });
             return;
         }
@@ -727,19 +746,20 @@ async fn watch(
         for pipe in pipes {
             let _ = pipe.await;
         }
+        let _ = reports.await;
     };
     tokio::select! {
         () = closed => {}
         () = ClockHandle::real().clock().sleep("worker output", 1_000) => {}
     }
-    let ending = match status {
+    let exit = match status {
         Ok(status) => WorkerExit::Status {
             code: status.code(),
             signal: std::os::unix::process::ExitStatusExt::signal(&status),
         },
-        Err(error) => WorkerExit::FailedToStart(error.to_string()),
+        Err(error) => WorkerExit::Lost(error.to_string()),
     };
-    let _ = events.send(Event::Ended { index, ending });
+    let _ = events.send(Event::Ended { index, exit });
 }
 
 /// A pipe hands over whatever has been flushed, so a chunk boundary falls
@@ -813,33 +833,14 @@ mod tests {
         );
     }
 
-    #[test]
-    fn counts_as_a_worker_only_with_settings_a_supervisor_wrote() {
-        assert_eq!(
-            [
-                WorkerSettings::parse("137").map(|_| ()),
-                // An older version's settings, which name no config.
-                WorkerSettings::parse(r#"{"chainIds":[1],"holdRealtime":true,"isDev":false}"#)
-                    .map(|_| ()),
-                // A supervisor's settings without the hold are a worker that
-                // doesn't wait.
-                WorkerSettings::parse(
-                    r#"{"chainIds":[1],"isDev":false,"configPath":"config.yaml","maxConnections":2,"indexingMaxBufferSize":10,"inMemoryObjectsTarget":10,"clickHouse":{}}"#
-                )
-                .map(|settings| assert!(!settings.hold_realtime)),
-            ],
-            [None, None, Some(())]
-        );
-    }
-
     // `envio dev` keeps the run up once every chain has reached its end block,
     // so the console it serves stays whole. A worker that read the run as a
     // plain `envio start` would exit there and take its chains out of it.
     #[test]
     fn runs_a_worker_under_the_command_and_chains_its_supervisor_ran() {
-        let mut settings = crate::indexer::config::tests::test_env();
+        let mut settings = crate::indexer::config::tests::test_settings();
         WorkerSettings::parse(
-            r#"{"chainIds":[1],"holdRealtime":true,"isDev":true,"configPath":"config.yaml","maxConnections":2,"indexingMaxBufferSize":10,"inMemoryObjectsTarget":10,"clickHouse":{}}"#,
+            r#"{"chainIds":[1],"holdRealtime":true,"command":"dev","projectFlags":" -d indexer","configPath":"config.yaml","maxConnections":2,"indexingMaxBufferSize":10,"inMemoryObjectsTarget":10,"clickHouse":{}}"#,
         )
         .unwrap()
         .apply_to(&mut settings);
@@ -847,10 +848,11 @@ mod tests {
             (
                 settings.command,
                 settings.command.keeps_running_when_done(),
+                settings.project_flags.as_str(),
                 settings.isolated_chains,
                 settings.hold_realtime,
             ),
-            (RunCommand::Dev, true, Some(vec![1]), true)
+            (RunCommand::Dev, true, " -d indexer", Some(vec![1]), true)
         );
     }
 
@@ -951,7 +953,7 @@ mod tests {
             &ForkSettings {
                 hold_realtime: fixture.hold_realtime,
                 config_path: "config.yaml".to_string(),
-                run_settings: Arc::new(crate::indexer::config::tests::test_env()),
+                run_settings: Arc::new(crate::indexer::config::tests::test_settings()),
                 pipe_output: fixture.pipe_output,
             },
             &on_output,
@@ -973,7 +975,7 @@ mod tests {
 
     #[tokio::test]
     async fn hands_a_worker_its_chains_its_budget_share_and_its_own_log_file() {
-        let env = crate::indexer::config::tests::test_env();
+        let settings = crate::indexer::config::tests::test_settings();
         let (stop_sender, mut stop) = mpsc::unbounded_channel();
         let workers: Vec<PlannedWorker> = [vec![10], vec![1, 137], vec![20], vec![30]]
             .into_iter()
@@ -990,7 +992,7 @@ mod tests {
                 config_path: "config.head.yaml".to_string(),
                 run_settings: Arc::new(RunSettings {
                     command: RunCommand::Dev,
-                    ..env.clone()
+                    ..settings.clone()
                 }),
                 pipe_output: false,
             },
@@ -1019,17 +1021,18 @@ mod tests {
                 Ok(Outcome::Stopped),
                 // Everything the supervisor decided. The project's files say
                 // nothing about which command started the run, which is why
-                // `isDev` is among them. The run's memory budgets are the whole
+                // `command` is among them. The run's memory budgets are the whole
                 // indexer's, so a worker gets a share rather than the whole of
                 // each.
                 &json!({
                     "chainIds": [1, 137],
                     "holdRealtime": true,
-                    "isDev": true,
+                    "command": "dev",
+                    "projectFlags": "",
                     "configPath": "config.head.yaml",
                     "maxConnections": 3,
-                    "indexingMaxBufferSize": env.indexing_max_buffer_size / 4,
-                    "inMemoryObjectsTarget": env.in_memory_objects_target / 4,
+                    "indexingMaxBufferSize": settings.indexing_max_buffer_size / 4,
+                    "inMemoryObjectsTarget": settings.in_memory_objects_target / 4,
                     "clickHouse": {
                         "host": null,
                         "database": null,
@@ -1039,7 +1042,7 @@ mod tests {
                         "databaseEngine": null,
                     },
                 }),
-                worker_log_file_path(1, &env.logger.file).as_str(),
+                worker_log_file_path(1, &settings.logger.file).as_str(),
             )
         );
     }
@@ -1369,9 +1372,9 @@ chains:
         let mut config = config_of(&config_yaml(chain_ids), schema, |settings| {
             settings.isolated_chains = isolated_chains
         });
-        let mut env = (*config.settings).clone();
-        env.db.max_connections = max_connections;
-        config.settings = std::sync::Arc::new(env);
+        let mut settings = (*config.settings).clone();
+        settings.db.max_connections = max_connections;
+        config.settings = std::sync::Arc::new(settings);
         plan_for_run(&config)
             .map(|workers| workers.into_iter().map(|worker| worker.chain_ids).collect())
     }

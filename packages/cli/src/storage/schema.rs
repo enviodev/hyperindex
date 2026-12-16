@@ -450,7 +450,7 @@ impl Schema {
     }
 
     #[cfg(test)]
-    pub(crate) fn from_system_config(
+    pub(crate) fn from_indexer_config(
         config: &crate::config_parsing::indexer_config::IndexerConfig,
     ) -> Result<Self> {
         Self::from_public_config(&config.public_config()?)
@@ -683,7 +683,7 @@ mod tests {
         let config =
             IndexerConfig::parse_yaml(yaml, Some(graphql), &HashMap::new(), &HashMap::new())
                 .unwrap();
-        Schema::from_system_config(&config).unwrap()
+        Schema::from_indexer_config(&config).unwrap()
     }
 
     const YAML: &str = r#"
