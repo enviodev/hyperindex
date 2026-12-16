@@ -25,10 +25,10 @@ let created = (~blockNumber, registry): ServedEvmChain.log => {
   topics: [createdSighash, registry->ServedEvmChain.addressTopic],
 }
 
-let moved = (~blockNumber, ~logIndex=0, ~from, ~to): ServedEvmChain.log => {
+let moved = (~blockNumber, ~logIndex=0, ~address=emitter, ~from, ~to): ServedEvmChain.log => {
   blockNumber,
   logIndex,
-  address: emitter,
+  address,
   topics: [movedSighash, from->ServedEvmChain.addressTopic, to->ServedEvmChain.addressTopic],
   data: 1n->ServedEvmChain.uintTopic,
 }
@@ -47,6 +47,8 @@ let served = ServedEvmChain.serveDuringSuite(
     moved(~blockNumber=8, ~from=registered, ~to=zero),
     moved(~blockNumber=8, ~logIndex=1, ~from=zero, ~to=skipped),
     moved(~blockNumber=9, ~from=configured, ~to=registered),
+    // Emitted by one of the contract's addresses, naming the other.
+    moved(~blockNumber=10, ~address=configured, ~from=outsider, ~to=registered),
   ],
 )
 
@@ -133,6 +135,22 @@ indexer.onEvent(
 );
 `,
   )
+
+// Not wildcard: the contract's own addresses emit it, and a param names one
+// of them too.
+let emittedNamingAnother = scenario(
+  ~registries=[configured],
+  ~handlers=`
+indexer.onEvent(
+  {
+    contract: "Registry",
+    event: "Moved",
+    where: ({ chain }) => ({ params: { to: chain.Registry.addresses } }),
+  },
+  async ({ event, context }) => context.Routed.set(routed(event, "Moved")),
+);
+`,
+)
 
 let expectedRows =
   [1, 2]
@@ -231,17 +249,26 @@ describe("onEvent where chain.<Contract>.addresses", () => {
     )
   )
 
-  // Fails today: each address set is queried with only its own addresses in
-  // both positions, and `configured` and `registered` sit in different ones
-  // since they start at different blocks, so a move between them is asked of
-  // neither query.
-  Async.it_fails(
-    "matches it server-side when one of the addresses was registered mid-run",
-    async t =>
-      await served->ServedEvmChain.run(
-        between(~registries=[configured]),
-        async indexer =>
-          t.expect(await indexer->ServedEvmChain.readRouted).toEqual(expectedBetweenRows),
-      ),
+  // `configured` and `registered` sit in different partitions since they
+  // start at different blocks, so a move between them is asked of a query
+  // that leaves the other position open.
+  Async.it("matches it server-side when one of the addresses was registered mid-run", async t =>
+    await served->ServedEvmChain.run(
+      between(~registries=[configured]),
+      async indexer =>
+        t.expect(await indexer->ServedEvmChain.readRouted).toEqual(expectedBetweenRows),
+    )
+  )
+
+  // `configured` emits it and the param names `registered`, which sits in
+  // another partition.
+  Async.it("matches a log one address emits naming another registered mid-run", async t =>
+    await served->ServedEvmChain.run(
+      emittedNamingAnother,
+      async indexer =>
+        t.expect(await indexer->ServedEvmChain.readRouted).toEqual(
+          [1, 2]->Array.map(chainId => ServedEvmChain.routed(~chainId, ~blockNumber=10, "Moved")),
+        ),
+    )
   )
 })
