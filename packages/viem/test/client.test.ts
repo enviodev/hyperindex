@@ -558,7 +558,7 @@ test("getFilterChanges and getFilterLogs return what viem returns, event filters
   seen.length = 0;
 });
 
-test("viem's actions built on these reads take their native paths: multicall, watchContractEvent", async () => {
+test("viem's actions built on these reads take their native paths: multicall, watchContractEvent, waitForTransactionReceipt", async () => {
   handler = answering;
   const contracts = [addresses[1], addresses[2]].map((a) => ({ address: token, abi, functionName: "balanceOf", args: [a] }) as const);
   await same((c) => c.multicall({ contracts }));
@@ -631,7 +631,19 @@ test("viem's actions built on these reads take their native paths: multicall, wa
   const watch = await parsesOf(() => watched(envio as any, envioChains.mainnet as any));
   expect(watch.methods).toContain("eth_getFilterChanges");
   expect(watch.parses).toBe(watch.methods.filter((method) => method !== "eth_getFilterChanges").length);
-  seen.length = 0;
+
+  // waitForTransactionReceipt reads the receipt through the native
+  // getTransactionReceipt, which builds it without JSON.parse.
+  const hash = `0x${"22".repeat(32)}` as const;
+  const rpcReceipt = {
+    transactionHash: hash, blockHash: hash, blockNumber: "0x10", status: "0x1", type: "0x2",
+    logs: [{ address: addresses[3], blockHash: hash, blockNumber: "0x10", data: "0x", logIndex: "0x0", removed: false, topics: [hash], transactionHash: hash, transactionIndex: "0x0" }], from: addresses[1], to: addresses[2],
+    gasUsed: "0x5208", cumulativeGasUsed: "0x5208", effectiveGasPrice: "0x1", transactionIndex: "0x0", contractAddress: null, logsBloom: `0x${"00".repeat(256)}`,
+  };
+  handler = (r) => ({ body: { jsonrpc: "2.0", id: r.id, result: r.method === "eth_getTransactionReceipt" ? rpcReceipt : r.method === "eth_blockNumber" ? "0x10" : null } });
+  for (const confirmations of [undefined, 1]) await same((c) => c.waitForTransactionReceipt({ hash, confirmations, pollingInterval: 10 }), { sameRequests: false, sameCalls: true });
+  const waiter = envio.createPublicClient({ chain: envioChains.mainnet, transport: envio.http(url) });
+  expect(await parsesOf(() => waiter.waitForTransactionReceipt({ hash, pollingInterval: 10 }))).toEqual({ parses: 0, methods: ["eth_getTransactionReceipt"] });
 });
 
 test("getBalance, getCode, getStorageAt and getTransactionCount return what viem returns, sent from Rust", async () => {
