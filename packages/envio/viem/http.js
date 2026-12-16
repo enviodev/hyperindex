@@ -127,12 +127,14 @@ const NETWORK_FLAG = /^--(openssl-config|openssl-shared-config|tls-)/;
  * dispatcher, as a caller's own undici `setGlobalDispatcher` does), no
  * certificate checks, or OpenSSL and TLS version settings.
  */
+// Node reads its flags, from the command line and NODE_OPTIONS, once at
+// startup; `_` in a flag's name reads as `-`.
+const networkFlags = [...process.execArgv, ...(process.env.NODE_OPTIONS ?? "").split(/\s+/)].some((flag) =>
+  NETWORK_FLAG.test(flag.replaceAll("_", "-")),
+);
+
 const fetchHasNetworkSettings = () => {
-  const { env } = process;
-  if (env.NODE_TLS_REJECT_UNAUTHORIZED === "0") return true;
-  const flags = [...process.execArgv, ...(env.NODE_OPTIONS ?? "").split(/\s+/)];
-  // Node reads `_` in a flag's name as `-`.
-  if (flags.some((flag) => NETWORK_FLAG.test(flag.replaceAll("_", "-")))) return true;
+  if (networkFlags || process.env.NODE_TLS_REJECT_UNAUTHORIZED === "0") return true;
   // Unset until the first `fetch`, which sets Node's default `Agent`.
   const dispatcher = globalThis[Symbol.for("undici.globalDispatcher.1")];
   return dispatcher !== undefined && dispatcher.constructor?.name !== "Agent";
@@ -209,8 +211,8 @@ const withNativeCalls = (config, makeTransport) => (params) => {
     transport.value = {
       ...transport.value,
       [nativeCalls]: {
-        url: urlWithoutCredentials(transport.value.url),
-        headers: requestHeaders(transport.value.url, fetchOptions),
+        url: transport.value.url,
+        fetchOptions,
         timeout: transport.config.timeout,
         batchSize: batch ? batchSize : 0,
         wait,
@@ -278,8 +280,9 @@ export const viemOnly = new AbortController().signal;
 // viem's request maps it and decides on retries as for its own.
 const replaying = new WeakMap();
 
+// The addon's client for `calls`, made on its first request.
 const endpointOf = (calls) =>
-  native.rpcEndpoint(calls.url, calls.headers, calls.timeout ?? 0, calls.batchSize, calls.maxResponseBodySize === false ? -1 : calls.maxResponseBodySize);
+  native.rpcEndpoint(urlWithoutCredentials(calls.url), requestHeaders(calls.url, calls.fetchOptions), calls.timeout ?? 0, calls.batchSize, calls.maxResponseBodySize === false ? -1 : calls.maxResponseBodySize);
 
 const start = () => {
   if (!started) {
