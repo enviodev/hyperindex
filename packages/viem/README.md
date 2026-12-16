@@ -188,17 +188,19 @@ the server's CPU is shared with the client, and runs vary by ±20%:
 | `readContract`, multicall3 | 25,210/s | 218,295/s (8.7x) | 206,465/s | 39.7µs / 3.5µs |
 | `multicall` action, 100 contracts | 502/s | 3,206/s (6.4x) | | 2.0ms / 0.31ms |
 | `getBalance` | 5,268/s | 30,615/s (5.8x) | | 190µs / 4.6µs |
-| `getTransaction` | 5,141/s | 42,964/s (8.4x) | 40,797/s | 195µs / 8.1µs |
-| `getTransactionReceipt`, 4 logs | 5,379/s | 35,608/s (6.6x) | 37,694/s | 186µs / 11.1µs |
-| `getBlock`, 150 transaction hashes | 5,063/s | 25,868/s (5.1x) | 29,516/s | 198µs / 16.7µs |
-| `getBlock`, 150 transactions | 935/s | 4,389/s (4.7x) | 4,987/s | 1070µs / 208µs |
-| `getContractEvents`, 1000 logs | 111/s | 455/s (4.1x) | | 9.0ms / 2.2ms |
-| `getFilterChanges`, 1000 logs | 114/s | 450/s (3.9x) | | 8.8ms / 2.2ms |
+| `getTransaction` | 5,141/s | 33,150/s (6.4x) | 43,000/s | 195µs / 9.5µs |
+| `getTransactionReceipt`, 4 logs | 5,379/s | 29,477/s (5.5x) | 31,739/s | 186µs / 15.0µs |
+| `getBlock`, 150 transaction hashes | 5,063/s | 22,794/s (4.5x) | 23,921/s | 198µs / 25.5µs |
+| `getBlock`, 150 transactions | 935/s | 3,805/s (4.1x) | 3,920/s | 1070µs / 237µs |
+| `getContractEvents`, 1000 logs | 111/s | 653/s (5.9x) | | 9.0ms / 1.47ms |
+| `getFilterChanges`, 1000 logs | 114/s | 630/s (5.5x) | | 8.8ms / 1.51ms |
 
 The most calls per second: `batch: true` on the transport or
 `batch: { multicall: true }` on the client, which put ~5µs of CPU on each
 call. A full block's remaining JS time is what viem's output is made of:
-~1000 BigInts and 3000 strings.
+~1000 BigInts and 3000 strings, each string a copy of its characters, so
+that a value an app keeps does not keep its reply alive (sharing them saved
+~40µs a block, and kept 136 MB for 1000 kept block hashes).
 
 Memory, 4000 `readContract`s in flight (server answers after 300ms):
 
