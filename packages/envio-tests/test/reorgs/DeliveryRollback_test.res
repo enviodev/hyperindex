@@ -241,6 +241,58 @@ describe("A reorg", () => {
   )
 
   // https://github.com/enviodev/hyperindex/issues/1979
+  singleChainScenario->Scenario.it(
+    "keeps sending a delivery of a block below the reorg threshold",
+    ~sources=[{chain: 1, methods}],
+    async (~t, ~indexer, ~source) => {
+      start(~failures=[("notify:a@50", 1)])
+      let source = source(1)
+      await indexToHead(~indexer, ~source)
+      await indexer.advanceTime(0)
+      await Scenario.reorgAbove(~indexer, ~source, ~head=300, ~validUpTo=101)
+      await indexer.advanceTime(5000)
+      t.expect((readState().sent, await indexer->statuses)).toEqual((
+        ["notify:a@200", "notify:b@210", "rollback:101", "notify:a@50"],
+        [
+          notifyRow(~id="a", ~block=50, "succeeded"),
+          notifyRow(~id="a", ~block=200, "succeeded"),
+          notifyRow(~id="b", ~block=210, "succeeded"),
+          rollbackRow(~toBlock=101, "succeeded"),
+        ],
+      ))
+    },
+  )
+
+  // https://github.com/enviodev/hyperindex/issues/1979
+  singleChainScenario->Scenario.it(
+    "keeps sending a delivery of a block below the reorg threshold when no block inside it had events",
+    ~sources=[{chain: 1, methods}],
+    async (~t, ~indexer, ~source) => {
+      start(~failures=[("notify:a@50", 1)])
+      let source = source(1)
+      source.resolveGetHeightOrThrow(300)
+      await source.expectItemsQueries([
+        {
+          fromBlock: 1,
+          toBlock: Bounded(100),
+          reply: Respond({items: [set(~block=50, ~id="a", ~value=1n)]}),
+        },
+      ])
+      await indexer.getBatchWritePromise()
+      await source.expectItemsQueries([
+        {fromBlock: 101, reply: Respond({items: [], latestFetchedBlockNumber: 300})},
+      ])
+      await indexer.advanceTime(0)
+      await Scenario.reorgAbove(~indexer, ~source, ~head=300, ~validUpTo=101)
+      await indexer.advanceTime(5000)
+      t.expect((readState().sent, await indexer->statuses)).toEqual((
+        ["rollback:101", "notify:a@50"],
+        [notifyRow(~id="a", ~block=50, "succeeded"), rollbackRow(~toBlock=101, "succeeded")],
+      ))
+    },
+  )
+
+  // https://github.com/enviodev/hyperindex/issues/1979
   rateLimitedScenario->Scenario.it(
     "never sends a delivery of a removed block that was waiting for a rate-limit slot",
     ~sources=[{chain: 1, methods}],

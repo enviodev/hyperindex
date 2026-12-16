@@ -82,7 +82,14 @@ let prepareRollback = async (state: HostState.t, ~reorgChainId, ~targetBlockNumb
     ~lastKnownValidBlockNumber=targetBlockNumber,
   ) {
   | Some(checkpointId) => checkpointId
-  | None => 0n
+  // Storage keeps no checkpoint a rollback can revert: every committed batch
+  // stays.
+  | None =>
+    let committed = state->HostState.committedFrontier
+    switch (state->HostState.config).checkpointSequence {
+    | PerChain => committed->Frontier.get(reorgChainId)
+    | SharedAcrossChains => committed->Frontier.max
+    }
   }
   // The diff computed here replaces a pending one rather than merging with it,
   // so its deletes have to cover everything that one would have deleted. The
