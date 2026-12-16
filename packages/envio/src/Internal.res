@@ -136,16 +136,6 @@ let allEvmTransactionFields: array<evmTransactionField> = [
 ]
 let evmTransactionFieldSchema = S.enum(allEvmTransactionFields)
 
-// All SVM block fields. `slot` is always included (the item's key); the rest
-// are selectable via handler `fields.block`.
-type svmBlockField =
-  | @as("slot") Slot
-  | @as("time") Time
-  | @as("hash") Hash
-  | @as("height") Height
-  | @as("parentSlot") ParentSlot
-  | @as("parentHash") ParentHash
-
 type evmBlockInput = {
   number?: int,
   timestamp?: int,
@@ -375,14 +365,6 @@ type svmInstructionEventConfig = {
    Duplicated on every event of the same program: the runtime dedups by
    `programId` when registering. `JSON.Null` when empty. */
   definedTypes: JSON.t,
-}
-
-type indexingAddress = {
-  address: Address.t,
-  contractName: string,
-  // Needed for rollback.
-  // -1 for config addresses that shouldn't be rolled back.
-  registrationBlock: int,
 }
 
 // Duplicate the type from item to keep item properly unboxed. An event item

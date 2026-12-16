@@ -393,18 +393,6 @@ String.replaceAll("the cat and the dog", "the", "this") == "this cat and this do
   external replaceAll: (string, string, string) => string = "replaceAll"
 }
 
-/**
-Useful when an unsafe unwrap is needed on Result type
-and Error holds an exn. This is better than Result.getExn
-because the excepion is not just NOT_FOUND but will rather
-bet the actual underlying exn
-*/
-let unwrapResultExn = res =>
-  switch res {
-  | Ok(v) => v
-  | Error(exn) => exn->throw
-  }
-
 external queueMicrotask: (unit => unit) => unit = "queueMicrotask"
 
 module Bytes = {

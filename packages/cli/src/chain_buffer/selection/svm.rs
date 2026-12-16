@@ -86,7 +86,7 @@ pub struct SvmOnEventRegistrationInput {
     pub account_filters: Vec<Vec<SvmAccountFilterInput>>,
     /// Selected transaction fields, camelCase (`Internal.svmTransactionField`).
     pub transaction_fields: Vec<String>,
-    /// Selected block fields, camelCase (`Internal.svmBlockField`).
+    /// Selected block fields, camelCase (`fields::BLOCK`).
     pub block_fields: Vec<String>,
     /// Dotted account-activity field names from handler `fields.accountActivity`.
     pub account_activity_fields: Vec<String>,
