@@ -475,7 +475,7 @@ const decodeEventOfRow = (compiled, row, data, topics, addresses, topicAddresses
     else if (checksummed !== undefined) value = checksummed.slice(42 * address, 42 * ++address);
     else {
       const place = topicAddresses === undefined ? -1 : topicAddresses.placeOf(logIndex, i + 1);
-      value = place >= 0 ? topicAddresses.text.slice(place, place + 42) : (addresses?.get(topic) ?? native.topicAddress(topic));
+      value = place >= 0 ? topicAddresses.bytes.latin1Slice(place, place + 42) : (addresses?.get(topic) ?? native.topicAddress(topic));
     }
     if (value === undefined) return undefined;
     indexedValues[i] = value;

@@ -5,6 +5,10 @@
 // thread, and `s.slice` shares the reply's characters instead of copying
 // them.
 //
+// The reply comes as a Node Buffer: each value is copied out of it with
+// `latin1Slice` (the reply is ASCII), so a value an app keeps does not keep
+// the whole reply alive, as a slice of one string would.
+//
 // One function is generated per object shape (its keys and the kind of
 // each value) and context. It reproduces viem's formatter for that shape:
 // the same keys in the same order and the same values, since each value is
@@ -108,11 +112,11 @@ export const formatContextsOf = (formatters) => {
 };
 
 // The nodes of an indexed list, each built in `context`.
-const list = (text, index, numbers, context, count, positions) => {
+const list = (bytes, index, numbers, context, count, positions) => {
   const out = new Array(count);
   for (let i = 0; i < count; i++) {
     const node = index[positions + i];
-    out[i] = builderOf(context, index[node])(text, index, node, numbers);
+    out[i] = builderOf(context, index[node])(bytes, index, node, numbers);
   }
   return out;
 };
@@ -122,15 +126,15 @@ const list = (text, index, numbers, context, count, positions) => {
 // string is a short quantity (`NaN` is not equal to itself otherwise).
 const bigAt = (s, o, f, k) => {
   const number = f[k >> 1];
-  return number === number ? BigInt(number) : BigInt(s.slice(o[k], o[k + 1]));
+  return number === number ? BigInt(number) : BigInt(s.latin1Slice(o[k], o[k + 1]));
 };
 const numberAt = (s, o, f, k) => {
   const number = f[k >> 1];
-  return number === number ? number : Number(s.slice(o[k], o[k + 1]));
+  return number === number ? number : Number(s.latin1Slice(o[k], o[k + 1]));
 };
 const hexNumberAt = (s, o, f, k) => {
   const number = f[k >> 1];
-  return number === number ? number : viem.hexToNumber(s.slice(o[k], o[k + 1]));
+  return number === number ? number : viem.hexToNumber(s.latin1Slice(o[k], o[k + 1]));
 };
 
 // The expressions for `BigInt`, `Number` and viem's `hexToNumber` of
@@ -141,9 +145,9 @@ const hexNumber = (v, field) =>
   field?.kind === "s" ? `hexNumberAt(s, o, f, p + ${field.at})` : `viem.hexToNumber(${v})`;
 
 // The strings of an indexed list of strings.
-const strings = (text, index, count, positions) => {
+const strings = (bytes, index, count, positions) => {
   const out = new Array(count);
-  for (let i = 0; i < count; i++) out[i] = text.slice(index[positions + 2 * i], index[positions + 2 * i + 1]);
+  for (let i = 0; i < count; i++) out[i] = bytes.latin1Slice(index[positions + 2 * i], index[positions + 2 * i + 1]);
   return out;
 };
 
@@ -194,7 +198,7 @@ const generate = (context, shape) => {
 
 const viemBuilder = (context) => {
   const format = viemFormat[context];
-  return (text, index, node) => format(JSON.parse(text.slice(index[node + 1], index[node + 2])));
+  return (bytes, index, node) => format(JSON.parse(bytes.latin1Slice(index[node + 1], index[node + 2])));
 };
 
 const fieldsOf = (shape) => {
@@ -210,10 +214,11 @@ const fieldsOf = (shape) => {
 
 // The JS expression for the value `JSON.parse` would give `field`.
 const valueOf = (field) => {
-  const slice = `s.slice(o[p + ${field.at}], o[p + ${field.at + 1}])`;
+  const slice = `s.latin1Slice(o[p + ${field.at}], o[p + ${field.at + 1}])`;
   switch (field.kind) {
     case "s":
-      return slice;
+      // A value the shape carries (a short `type`) needs no copy.
+      return field.value === "" ? slice : JSON.stringify(field.value);
     case "e":
       return `""`;
     case "n":
@@ -585,28 +590,28 @@ const mirror = {
   },
 };
 
-// A reply the addon indexed (http.js resolves with it): `text` holds the
-// result, maybe within the whole JSON-RPC reply, then the addresses of its
-// logs' address topics, which the addon checksummed.
+// A reply the addon indexed (http.js resolves with it): `bytes`, a Buffer,
+// hold the result, maybe within the whole JSON-RPC reply, then the
+// addresses of its logs' address topics, which the addon checksummed.
 export class IndexedReply {
-  constructor(text, index) {
-    this.text = text;
+  constructor(bytes, index) {
+    this.bytes = bytes;
     this.index = index;
     // The quantities' numbers after the offsets, in the same buffer.
     this.numbers = new Float64Array(index.buffer, index.byteOffset + index.length * 2, index.length / 4);
   }
   // The result as `JSON.parse` gives it.
   parse() {
-    return JSON.parse(this.text.slice(this.index[3], this.index[4]));
+    return JSON.parse(this.bytes.latin1Slice(this.index[3], this.index[4]));
   }
 }
 
 // The reply's object, formatted as viem's `context` formatter would, or
 // `undefined` when it is not an object.
 export const formatObject = (reply, context) => {
-  const { text, index, numbers } = reply;
+  const { bytes, index, numbers } = reply;
   if (index[0] !== 0) return undefined;
-  return builderOf(context, index[index[1]])(text, index, index[1], numbers);
+  return builderOf(context, index[index[1]])(bytes, index, index[1], numbers);
 };
 
 // For a reply whose list holds logs of one shape: a function that makes
@@ -642,11 +647,11 @@ const mergerOf = (shape) => {
   return new Function("e", "l", `return { ${[...first, ...rest].join(", ")} };`);
 };
 
-// For a reply whose list holds logs: its text, and `placeOf(i, k)`, where
-// in the text the checksummed address the addon appended for topic `k` of
+// For a reply whose list holds logs: its bytes, and `placeOf(i, k)`, where
+// in them the checksummed address the addon appended for topic `k` of
 // log `i` is (42 characters), or -1 where it appended none.
 export const topicAddressesOf = (reply) => {
-  const { text, index } = reply;
+  const { bytes, index } = reply;
   if (index[0] !== 1) return undefined;
   const positions = index[1];
   const placeOf = (i, k) => {
@@ -656,7 +661,7 @@ export const topicAddressesOf = (reply) => {
     const count = index[node + at];
     return k < count ? index[index[node + at + 1] + 2 * count + k] : -1;
   };
-  return { text, placeOf };
+  return { bytes, placeOf };
 };
 
 // Where a log shape's indexed `topics` are in its node, by shape number;
@@ -674,7 +679,7 @@ const topicsAtOf = (shapeId) => {
 // The reply's list of objects, each formatted as `context`, or `undefined`
 // when it is not a list.
 export const formatList = (reply, context) => {
-  const { text, index, numbers } = reply;
+  const { bytes, index, numbers } = reply;
   if (index[0] !== 1) return undefined;
-  return list(text, index, numbers, context, index[2], index[1]);
+  return list(bytes, index, numbers, context, index[2], index[1]);
 };
