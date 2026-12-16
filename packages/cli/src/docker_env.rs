@@ -1453,6 +1453,10 @@ pub(crate) async fn down() -> anyhow::Result<()> {
 }
 
 #[cfg(test)]
+#[path = "docker_env_argued_invariant_tests.rs"]
+mod argued_invariant_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

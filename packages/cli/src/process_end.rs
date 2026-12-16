@@ -120,6 +120,10 @@ fn end_on(env: Env, signal: EndingSignal) -> napi::Result<()> {
 }
 
 #[cfg(test)]
+#[path = "process_end_argued_invariant_tests.rs"]
+mod argued_invariant_tests;
+
+#[cfg(test)]
 mod tests {
     use std::path::Path;
 

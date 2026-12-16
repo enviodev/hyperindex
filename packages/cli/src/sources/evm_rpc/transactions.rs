@@ -280,3 +280,7 @@ pub(crate) async fn read(
     kept_blocks.dedup();
     Ok(kept_blocks)
 }
+
+#[cfg(test)]
+#[path = "transactions_argued_invariant_tests.rs"]
+mod argued_invariant_tests;

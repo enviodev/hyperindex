@@ -1844,19 +1844,17 @@ describe("Supervisor", () => {
           group.running->Array.every(
             r => r.child->NodeJs.ChildProcess.Child.connected && r.hasArrivedAtHead === Some(true),
           )
-        let sentBefore =
-          (
-            children
-            ->Array.getUnsafe(0)
-            ->(Utils.magic: NodeJs.ChildProcess.Child.t => {"sent": array<unknown>})
-          )["sent"]->Array.length
+        let sentBefore = (
+          children
+          ->Array.getUnsafe(0)
+          ->(Utils.magic: NodeJs.ChildProcess.Child.t => {"sent": array<unknown>})
+        )["sent"]->Array.length
         group->Supervisor.releaseIfAtHead
-        let sentAfter =
-          (
-            children
-            ->Array.getUnsafe(0)
-            ->(Utils.magic: NodeJs.ChildProcess.Child.t => {"sent": array<unknown>})
-          )["sent"]->Array.length
+        let sentAfter = (
+          children
+          ->Array.getUnsafe(0)
+          ->(Utils.magic: NodeJs.ChildProcess.Child.t => {"sent": array<unknown>})
+        )["sent"]->Array.length
         if sentAfter > sentBefore && !ready {
           releasedEarly := true
         }

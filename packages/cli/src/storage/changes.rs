@@ -227,6 +227,10 @@ pub(crate) mod test_support {
 }
 
 #[cfg(test)]
+#[path = "argued_invariant_tests.rs"]
+mod argued_invariant_tests;
+
+#[cfg(test)]
 mod tests {
     use super::test_support::{Change, change_set};
     use super::*;

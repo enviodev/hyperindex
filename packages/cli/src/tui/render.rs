@@ -893,6 +893,10 @@ fn wrap(lines: Vec<Line<'static>>, width: usize) -> Vec<Line<'static>> {
 }
 
 #[cfg(test)]
+#[path = "argued_invariant_tests.rs"]
+mod argued_invariant_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::indexer::metrics::ChainMetrics;

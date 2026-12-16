@@ -76,3 +76,7 @@ impl SvmMatcher {
         found
     }
 }
+
+#[cfg(test)]
+#[path = "argued_invariant_tests.rs"]
+mod argued_invariant_tests;

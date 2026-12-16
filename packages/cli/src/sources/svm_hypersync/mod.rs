@@ -561,6 +561,9 @@ where
 }
 
 #[cfg(test)]
+mod argued_invariant_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::address_store::AddressStore;

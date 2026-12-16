@@ -9,6 +9,8 @@ pub(crate) mod decode;
 mod decode_deliver_invariant_tests;
 pub(crate) mod decoded;
 pub(crate) mod deliver;
+#[cfg(test)]
+mod fuel_svm_invariant_tests;
 pub(crate) mod matching;
 pub(crate) mod merge;
 #[cfg(test)]

@@ -459,6 +459,10 @@ pub(crate) fn quote_ident(ident: &str) -> String {
 }
 
 #[cfg(test)]
+#[path = "argued_invariant_tests.rs"]
+mod argued_invariant_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::storage::postgres::ddl::create_table_query;

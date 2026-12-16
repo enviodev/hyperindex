@@ -993,6 +993,10 @@ fn give_back(mut lent: Lent, buffers: Vec<ArrayBuffer>) -> napi::Result<()> {
 }
 
 #[cfg(test)]
+#[path = "argued_invariant_tests.rs"]
+mod argued_invariant_tests;
+
+#[cfg(test)]
 mod tests {
     use super::svm_field_bits;
 

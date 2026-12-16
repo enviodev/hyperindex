@@ -960,6 +960,10 @@ async fn read_opt(
 }
 
 #[cfg(test)]
+#[path = "enrich_argued_invariant_tests.rs"]
+mod argued_invariant_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::ecosystems::evm::fields::{EvmBlockField, EvmTxField};
