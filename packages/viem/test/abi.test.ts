@@ -100,6 +100,9 @@ test("decodeEventLog matches viem on data made only of integers, and on repeated
     "event Swap(address indexed sender, int256 amount0, int256 amount1, uint160 sqrtPriceX96, uint128 liquidity, int24 tick)",
     "event Small(uint8 a, int8 b, uint48 c, int48 d, uint56 e, int56 f)",
     "event Unnamed(uint256 indexed, int16, uint256)",
+    // Only uint words of more than 48 bits: decoded without the addon.
+    "event Uints(uint256 indexed t, uint256 a, uint64 b, uint256 c)",
+    "event Uint(uint256 indexed t, uint256 a)",
   ]).concat([
     { type: "event", name: "Keys", inputs: [{ type: "uint256", name: "a", indexed: true }, { type: "int8", name: "__proto__" }, { type: "uint256", name: "a" }] },
   ] as any);
@@ -111,11 +114,21 @@ test("decodeEventLog matches viem on data made only of integers, and on repeated
   const log = fc.tuple(fc.constantFrom(...abi), fc.array(word, { minLength: 0, maxLength: 7 }), word).chain(([event, words, topic]) =>
     fc.oneof(
       mutate(`0x${words.join("")}`),
-      fc.constantFrom(`0x${words.join("")}0`, `0x${words.join("")} `, ` 0x${words.join("")}`, `0x${words.join("").replace(/.$/, "g")}`),
-    ).map((data) => ({
-      topics: [viem.toEventSelector(formatAbiItem(event)), `0x${topic}`],
-      data,
-    })),
+      fc.constantFrom(
+        `0x${words.join("")}0`,
+        `0x${words.join("")} `,
+        ` 0x${words.join("")}`,
+        `0x${words.join("").replace(/.$/, "g")}`,
+        // A word ending in whitespace, which BigInt alone would ignore.
+        `0x${words.join("").replace(/^(.{63})./, "$1 ")}`,
+        `0x${words.join("").replace(/^(.{64})./, " ")}`,
+      ),
+    ).chain((data) =>
+      fc.constantFrom(`0x${topic}`, `0x${topic.slice(1)} `, `0x ${topic.slice(1)}`, `0X${topic}`).map((indexed) => ({
+        topics: [viem.toEventSelector(formatAbiItem(event)), indexed],
+        data,
+      })),
+    ),
   );
   fc.assert(fc.property(log, fc.constantFrom(undefined, true, false), (l, strict) => same("decodeEventLog", { abi, ...l, strict })), runs);
 });

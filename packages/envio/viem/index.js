@@ -343,6 +343,38 @@ const nameIndexOf = (compiled, name) => {
 };
 
 const topicRegex = /^0x[0-9a-fA-F]{64}$/;
+
+// The BigInt of each of the `count` 32-byte words of `data` (`0x` and
+// 64 * `count` characters), or `undefined` unless every one is hex digits.
+const uintWordsOf = (data, count) => {
+  if (count === 1) {
+    const word = uintWordOf(data);
+    return word === undefined ? undefined : [word];
+  }
+  if (data.charCodeAt(0) !== 48 || data.charCodeAt(1) !== 120) return undefined;
+  const words = new Array(count);
+  for (let i = 0; i < count; i++) {
+    const word = uintWordOf(`0x${data.slice(2 + 64 * i, 66 + 64 * i)}`);
+    if (word === undefined) return undefined;
+    words[i] = word;
+  }
+  return words;
+};
+
+// The BigInt of `word`, `0x` and 64 characters, or `undefined` unless they
+// are hex digits. BigInt reads `0x` and hex digits, and ignores whitespace
+// only at either end: a word that starts with `0x` and ends in a hex digit
+// has none.
+const uintWordOf = (word) => {
+  if (word.charCodeAt(0) !== 48 || word.charCodeAt(1) !== 120 || !isHexDigit(word.charCodeAt(65))) return undefined;
+  try {
+    return BigInt(word);
+  } catch {
+    return undefined;
+  }
+};
+
+const isHexDigit = (code) => (code >= 48 && code <= 57) || ((code | 32) >= 97 && (code | 32) <= 102);
 const arrayTypeRegex = /^(.*)\[(\d+)?\]$/;
 const bytesRegex = /^bytes([1-9]|1[0-9]|2[0-9]|3[0-2])?$/;
 const integerRegex =
@@ -375,20 +407,23 @@ const eventPlan = (item) => {
   // at once.
   const addressTopics = indexed.flatMap((index, i) => (index.kind === "address" ? [i] : []));
   const nonIndexedPlan = nonIndexed.length > 0 ? planOf(nonIndexed) : -1;
+  // Data of only uint words of more than 48 bits, which viem decodes as the
+  // BigInt of each 32-byte word: decoded here, without a call to the addon.
+  const uintWords = nonIndexed.length > 0 && nonIndexed.every((x) => topicKind(x.type) === "uint") ? nonIndexed.length : 0;
   // The args object, keyed as viem assigns them: indexed inputs first.
   const keys = [...indexed.map((index) => index.param.name), ...nonIndexed.map((x) => x.name)];
   const buildArgs = isUnnamed
     ? null
     : new Function("t", "d", `return { ${keys.map((k, i) => `${JSON.stringify(k)}: ${i < indexed.length ? `t[${i}]` : `d[${i - indexed.length}]`}`).join(", ")} };`);
-  return { name: item.name, inputs, isUnnamed, indexed, nonIndexed, nonIndexedPlan, buildArgs, addressTopics };
+  return { name: item.name, inputs, isUnnamed, indexed, nonIndexed, nonIndexedPlan, uintWords, buildArgs, addressTopics };
 };
 
 const decodeTopic = (index, topic) => {
   const { param, kind, planId } = index;
   if (kind === "hashed") return topic;
   if (kind === "address") return native.topicAddress(topic);
+  if (kind === "uint") return typeof topic === "string" && topic.length === 66 ? uintWordOf(topic) : undefined;
   if (kind !== "decode" && topicRegex.test(topic)) {
-    if (kind === "uint") return BigInt(topic);
     return topic.slice(0, 2 + Number(param.type.slice(5)) * 2).toLowerCase();
   }
   if (kind === "decode") return planId < 0 ? undefined : native.abiDecode(planId, topic, 0)?.[0];
@@ -444,7 +479,9 @@ const decodeEventOfRow = (compiled, row, data, topics, addresses) => {
     indexedValues[i] = value;
   }
   let decoded;
-  if (plan.nonIndexed.length > 0) {
+  const { uintWords } = plan;
+  if (uintWords > 0 && typeof data === "string" && data.length === 2 + 64 * uintWords) decoded = uintWordsOf(data, uintWords);
+  if (decoded === undefined && plan.nonIndexed.length > 0) {
     decoded = data && data !== "0x" && plan.nonIndexedPlan >= 0 ? native.abiDecode(plan.nonIndexedPlan, data, 0) : undefined;
     if (decoded === undefined) return undefined;
   }
