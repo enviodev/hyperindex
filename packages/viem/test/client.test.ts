@@ -382,7 +382,15 @@ test.each([mainnet, base, viemChains.celo, viemChains.zksync])("getBlock, getTra
   // Mostly what nodes send, sometimes what viem's formatters still take.
   const odd = [absent, null, "", 7, true, false, "a\"b\\n"] as const;
   const field = (usual: () => unknown) => (random() < 0.8 ? usual() : pick(odd));
-  const quantity = () => field(() => pick(["0x0", "0x1", "0x1b", "0x1c", "0x25", "0x26", hex(1 + Math.floor(random() * 8)).replace(/^0x0+(?=.)/, "0x")]));
+  // The edges of the quantities the addon sends as numbers too: 13 hex
+  // digits at most, `0x` and `[0-9a-fA-F]` only.
+  const edges = ["0x", "0X1f", "0x00ff", "0xAb", "0xfffffffffffff", "0x1fffffffffffff", "0x20000000000000", "0x0g"];
+  const quantity = () =>
+    field(() =>
+      random() < 0.1
+        ? pick(edges)
+        : pick(["0x0", "0x1", "0x1b", "0x1c", "0x25", "0x26", hex(1 + Math.floor(random() * 8)).replace(/^0x0+(?=.)/, "0x")]),
+    );
   const object = (fields: Record<string, () => unknown>) => {
     const entries = Object.entries(fields).map(([key, make]) => [key, make()] as const);
     // Nodes send keys in any order.

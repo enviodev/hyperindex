@@ -33,6 +33,13 @@
 //! transaction has depends on it.
 //!
 //! Shapes are numbered once per `Shapes`, so each crosses to JS once.
+//!
+//! After the `i32`s, padded to an even count `n`, come `n / 2` `f64`s, in
+//! the same buffer: for an `s` field whose pair starts at `k`, the value at
+//! `k / 2` is the string's number when it is a quantity of at most 13 hex
+//! digits (`0x` then `[0-9a-fA-F]`, so every such number is exact), and
+//! `NaN` otherwise. JS reads those instead of slicing and parsing the
+//! string; `BigInt` and `Number` of the string give the same value.
 
 use std::collections::HashMap;
 
@@ -55,7 +62,7 @@ pub(crate) fn index(json: &[u8], shapes: &mut Shapes) -> Option<Vec<i32>> {
     let mut indexer = Indexer::new(json, shapes)?;
     let start = indexer.skip_whitespace(0);
     let end = indexer.root(start)?;
-    (indexer.skip_whitespace(end) == json.len()).then_some(indexer.offsets)
+    (indexer.skip_whitespace(end) == json.len()).then(|| indexer.finish())
 }
 
 /// The index of a whole JSON-RPC reply's `result`, as `index` gives it, or
@@ -100,7 +107,7 @@ pub(crate) fn index_reply(json: &[u8], shapes: &mut Shapes) -> Option<Vec<i32>> 
             _ => return None,
         }
     }
-    (result && indexer.skip_whitespace(i + 1) == json.len()).then_some(indexer.offsets)
+    (result && indexer.skip_whitespace(i + 1) == json.len()).then(|| indexer.finish())
 }
 
 struct Indexer<'a> {
@@ -114,6 +121,11 @@ struct Indexer<'a> {
     /// The last shape seen, for the root and for list items, with its id:
     /// a list's items mostly share one.
     last: [(Vec<u8>, i32); 2],
+    /// Scratch for a node's quantities: where in `fields`, and the number.
+    quantities: [Vec<(usize, f64)>; 2],
+    /// The number at half each pair's start in `offsets`: a quantity's,
+    /// `NaN` for any other.
+    numbers: Vec<f64>,
 }
 
 impl<'a> Indexer<'a> {
@@ -123,12 +135,37 @@ impl<'a> Indexer<'a> {
         }
         Some(Indexer {
             json,
-            offsets: vec![0; 5],
+            offsets: {
+                let mut offsets = Vec::with_capacity(json.len() / 8);
+                offsets.resize(5, 0);
+                offsets
+            },
             shapes,
             shape: Vec::new(),
             fields: [Vec::new(), Vec::new()],
             last: [(Vec::new(), -1), (Vec::new(), -1)],
+            quantities: [Vec::new(), Vec::new()],
+            numbers: Vec::with_capacity(json.len() / 32),
         })
+    }
+
+    /// The offsets, then the quantities' numbers as the module documents.
+    fn finish(mut self) -> Vec<i32> {
+        if self.offsets.len() % 2 == 1 {
+            self.offsets.push(0);
+        }
+        self.numbers.resize(self.offsets.len() / 2, f64::NAN);
+        // JS reads the numbers through a `Float64Array` on the same buffer:
+        // each is two `i32`s holding its bytes in the platform's order.
+        self.offsets.reserve(self.offsets.len());
+        for number in self.numbers {
+            let [a, b, c, d, e, f, g, h] = number.to_ne_bytes();
+            self.offsets.extend([
+                i32::from_ne_bytes([a, b, c, d]),
+                i32::from_ne_bytes([e, f, g, h]),
+            ]);
+        }
+        self.offsets
     }
 
     /// Indexes the result at `start` as the root: its end.
@@ -154,6 +191,19 @@ impl<'a> Indexer<'a> {
 /// `at` as an index entry: `index` checked the text fits.
 fn entry(at: usize) -> i32 {
     i32::try_from(at).unwrap_or(i32::MAX)
+}
+
+/// The number of `text`, a string's characters, if it is a quantity of at
+/// most 13 hex digits.
+fn quantity(text: &[u8]) -> Option<f64> {
+    if !(3..=15).contains(&text.len()) {
+        return None;
+    }
+    let mut value = 0u64;
+    for &digit in text.strip_prefix(b"0x")? {
+        value = value << 4 | u64::from(char::from(digit).to_digit(16)?);
+    }
+    Some(value as f64)
 }
 
 /// A key JS can write as an object literal's property name, in the order
@@ -294,6 +344,8 @@ impl Indexer<'_> {
         let depth = usize::from(!root);
         let mut fields = std::mem::take(&mut self.fields[depth]);
         fields.clear();
+        let mut quantities = std::mem::take(&mut self.quantities[depth]);
+        quantities.clear();
         let mut shape = std::mem::take(&mut self.shape);
         shape.clear();
         let mut i = self.skip_whitespace(at + 1);
@@ -324,6 +376,9 @@ impl Indexer<'_> {
                             fields.extend([entry(i + 1), entry(i + 1)]);
                             (end, b'e')
                         } else {
+                            if let Some(number) = quantity(&self.json[i + 1..end - 1]) {
+                                quantities.push((fields.len(), number));
+                            }
                             fields.extend([entry(i + 1), entry(end - 1)]);
                             (end, b's')
                         }
@@ -425,10 +480,18 @@ impl Indexer<'_> {
             id
         };
         self.shape = shape;
+        let first = self.offsets.len() + 3;
         let node = entry(self.offsets.len());
         self.offsets.extend([shape_id, entry(at), entry(i)]);
         self.offsets.extend_from_slice(&fields);
+        if !quantities.is_empty() {
+            self.numbers.resize(self.offsets.len() / 2, f64::NAN);
+            for &(at, number) in &quantities {
+                self.numbers[(first + at) / 2] = number;
+            }
+        }
         self.fields[depth] = fields;
+        self.quantities[depth] = quantities;
         Some((i, node))
     }
 }
@@ -437,20 +500,41 @@ impl Indexer<'_> {
 mod tests {
     use super::*;
 
+    /// An index's offsets, and the numbers after them (`None` for `NaN`).
+    fn split(index: Vec<i32>) -> (Vec<i32>, Vec<Option<f64>>) {
+        let (offsets, numbers) = index.split_at(index.len() / 2);
+        let numbers = numbers
+            .chunks(2)
+            .map(|pair| {
+                let [a, b, c, d] = pair[0].to_ne_bytes();
+                let [e, f, g, h] = pair[1].to_ne_bytes();
+                Some(f64::from_ne_bytes([a, b, c, d, e, f, g, h])).filter(|number| !number.is_nan())
+            })
+            .collect();
+        (offsets.to_vec(), numbers)
+    }
+
     #[test]
     fn indexes_a_block_with_transactions() {
         let json = br#"{"number":"0x1","nonce":"","to":null,"uncles":[],"transactions":[{"type":"0x2","v":1,"input":"a\"b"}],"x":true}"#;
         let mut shapes = Shapes::default();
         let index = index(json, &mut shapes).expect("indexed");
+        let mut numbers = vec![None; 15];
+        numbers[4] = Some(2.0); // the transaction's `type`, at 8
+        numbers[9] = Some(1.0); // the block's `number`, at 18
         assert_eq!(
-            (index, shapes.names),
+            (split(index), shapes.names),
             (
-                vec![
-                    0, 15, 0, 0, 111, // the root: an object, its node at 15, and its text
-                    0, 65, 100, 74, 77, 83, 84, 93, 99, // the transaction
-                    5,  // positions of `transactions`' nodes
-                    1, 0, 111, 11, 14, 25, 25, 32, 36, 46, 48, 1, 14, 106, 110, // the block
-                ],
+                (
+                    vec![
+                        0, 15, 0, 0, 111, // the root: an object, its node at 15, and its text
+                        0, 65, 100, 74, 77, 83, 84, 93, 99, // the transaction
+                        5,  // positions of `transactions`' nodes
+                        1, 0, 111, 11, 14, 25, 25, 32, 36, 46, 48, 1, 14, 106,
+                        110, // the block
+                    ],
+                    numbers
+                ),
                 vec![
                     b"type:s0x2,v:r,input:x".to_vec(),
                     b"number:s,nonce:e,to:n,uncles:j,transactions:L,x:t".to_vec()
@@ -466,10 +550,13 @@ mod tests {
         let first = index(json, &mut shapes).expect("indexed");
         let second = index(br#"{"transactions":["0xc"]}"#, &mut shapes).expect("indexed");
         assert_eq!(
-            (first, second, shapes.names),
+            (split(first), split(second), shapes.names),
             (
-                vec![0, 9, 0, 0, 30, 18, 21, 24, 27, 0, 0, 30, 2, 5],
-                vec![0, 7, 0, 0, 24, 18, 21, 0, 0, 24, 1, 5],
+                (
+                    vec![0, 9, 0, 0, 30, 18, 21, 24, 27, 0, 0, 30, 2, 5],
+                    vec![None; 7]
+                ),
+                (vec![0, 7, 0, 0, 24, 18, 21, 0, 0, 24, 1, 5], vec![None; 6]),
                 vec![b"transactions:H".to_vec()]
             )
         );
@@ -485,16 +572,41 @@ mod tests {
             br#"{"jsonrpc":"2.0","id":1,"result":null}"#,
             br#"{"jsonrpc":"2.0","id":1}"#,
         ]
-        .map(|reply| index_reply(reply, &mut shapes));
+        .map(|reply| index_reply(reply, &mut shapes).map(split));
+        let numbers = vec![None, None, None, None, Some(1.0)];
         assert_eq!(
             indexed,
             [
-                Some(vec![0, 5, 0, 33, 44, 0, 33, 44, 39, 42]),
-                Some(vec![0, 5, 0, 46, 57, 0, 46, 57, 52, 55]),
+                Some((vec![0, 5, 0, 33, 44, 0, 33, 44, 39, 42], numbers.clone())),
+                Some((vec![0, 5, 0, 46, 57, 0, 46, 57, 52, 55], numbers)),
                 None,
                 None,
                 None
             ]
+        );
+    }
+
+    #[test]
+    fn reads_quantities_of_at_most_13_hex_digits() {
+        let json = br#"{"a":"0x0","b":"0x1fffffffffffff","c":"0xfffffffffffff","d":"0x","e":"0xg","f":"0XA","g":"0x00aB","h":"1"}"#;
+        let (_, numbers) = split(index(json, &mut Shapes::default()).expect("indexed"));
+        // The node is at 5: its fields' pairs start at 8, 10, ... 22.
+        assert_eq!(
+            numbers,
+            [
+                vec![None; 4],
+                vec![
+                    Some(0.0),
+                    None,
+                    Some(4503599627370495.0),
+                    None,
+                    None,
+                    None,
+                    Some(171.0),
+                    None
+                ],
+            ]
+            .concat()
         );
     }
 

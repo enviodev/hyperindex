@@ -108,14 +108,37 @@ export const formatContextsOf = (formatters) => {
 };
 
 // The nodes of an indexed list, each built in `context`.
-const list = (text, index, context, count, positions) => {
+const list = (text, index, numbers, context, count, positions) => {
   const out = new Array(count);
   for (let i = 0; i < count; i++) {
     const node = index[positions + i];
-    out[i] = builderOf(context, index[node])(text, index, node);
+    out[i] = builderOf(context, index[node])(text, index, node, numbers);
   }
   return out;
 };
+
+// The value of the string field whose pair starts at `k`, as `BigInt`,
+// `Number` and viem's `hexToNumber` give it: the addon's number when the
+// string is a short quantity (`NaN` is not equal to itself otherwise).
+const bigAt = (s, o, f, k) => {
+  const number = f[k >> 1];
+  return number === number ? BigInt(number) : BigInt(s.slice(o[k], o[k + 1]));
+};
+const numberAt = (s, o, f, k) => {
+  const number = f[k >> 1];
+  return number === number ? number : Number(s.slice(o[k], o[k + 1]));
+};
+const hexNumberAt = (s, o, f, k) => {
+  const number = f[k >> 1];
+  return number === number ? number : viem.hexToNumber(s.slice(o[k], o[k + 1]));
+};
+
+// The expressions for `BigInt`, `Number` and viem's `hexToNumber` of
+// `field`, whose value is the expression `v`.
+const big = (v, field) => (field?.kind === "s" ? `bigAt(s, o, f, p + ${field.at})` : `BigInt(${v})`);
+const number = (v, field) => (field?.kind === "s" ? `numberAt(s, o, f, p + ${field.at})` : `Number(${v})`);
+const hexNumber = (v, field) =>
+  field?.kind === "s" ? `hexNumberAt(s, o, f, p + ${field.at})` : `viem.hexToNumber(${v})`;
 
 // The strings of an indexed list of strings.
 const strings = (text, index, count, positions) => {
@@ -140,7 +163,7 @@ const zkL2ToL1Logs = (logs) =>
     logIndex: viem.hexToBigInt(log.logIndex),
   }));
 
-const helpers = { list, strings, viem, viemFormat, zkL2ToL1Logs, transactionType, receiptStatuses, formatAuthorizationList, yParityOfV };
+const helpers = { list, strings, bigAt, numberAt, hexNumberAt, viem, viemFormat, zkL2ToL1Logs, transactionType, receiptStatuses, formatAuthorizationList, yParityOfV };
 const helperNames = Object.keys(helpers);
 const helperValues = Object.values(helpers);
 
@@ -166,7 +189,7 @@ const generate = (context, shape) => {
     if (!(error instanceof NotMirrored)) throw error;
     return viemBuilder(context);
   }
-  return new Function(...helperNames, `return (s, o, p) => (${body});`)(...helperValues);
+  return new Function(...helperNames, `return (s, o, p, f) => (${body});`)(...helperValues);
 };
 
 const viemBuilder = (context) => {
@@ -264,14 +287,13 @@ class Literal {
 // built in `transactionContext`.
 const blockLiteral = (fields, transactionContext) => {
   const value = (key) => valueOf(fields.get(key));
-  const or = (key, then, otherwise) => (truthy(fields, key) ? then(value(key)) : otherwise);
-  const big = (v) => `BigInt(${v})`;
+  const or = (key, then, otherwise) => (truthy(fields, key) ? then(value(key), fields.get(key)) : otherwise);
   const same = (v) => v;
   const transactions = fields.get("transactions");
   let transactionsExpression;
   if (transactions === undefined || transactions.kind === "n") transactionsExpression = "[]";
   else if (transactions.kind === "L")
-    transactionsExpression = `list(s, o, "${transactionContext}", o[p + ${transactions.at}], o[p + ${transactions.at + 1}])`;
+    transactionsExpression = `list(s, o, f, "${transactionContext}", o[p + ${transactions.at}], o[p + ${transactions.at + 1}])`;
   else if (transactions.kind === "H")
     transactionsExpression = `strings(s, o, o[p + ${transactions.at}], o[p + ${transactions.at + 1}])`;
   else if (transactions.kind === "j")
@@ -290,7 +312,7 @@ const blockLiteral = (fields, transactionContext) => {
     .set("nonce", or("nonce", same, "null"))
     .set("number", or("number", big, "null"))
     .set("size", or("size", big, "undefined"));
-  if (truthy(fields, "slotNumber")) out.set("slotNumber", big(value("slotNumber")));
+  if (truthy(fields, "slotNumber")) out.set("slotNumber", big(value("slotNumber"), fields.get("slotNumber")));
   return out
     .set("timestamp", or("timestamp", big, "undefined"))
     .set("transactions", transactionsExpression)
@@ -315,8 +337,7 @@ const chainBlockLiteral = (fields, transactionContext) => {
 // formatTransaction's object (utils/formatters/transaction.ts).
 const transactionLiteral = (fields) => {
   const value = (key) => valueOf(fields.get(key));
-  const or = (key, then, otherwise) => (truthy(fields, key) ? then(value(key)) : otherwise);
-  const big = (v) => `BigInt(${v})`;
+  const or = (key, then, otherwise) => (truthy(fields, key) ? then(value(key), fields.get(key)) : otherwise);
   const same = (v) => v;
   const typeField = fields.get("type");
   let type;
@@ -339,14 +360,14 @@ const transactionLiteral = (fields) => {
   out.set("blockHash", or("blockHash", same, "null")).set("blockNumber", or("blockNumber", big, "null"));
   // `transaction.blockTimestamp != null`
   const blockTimestamp = fields.get("blockTimestamp");
-  if (blockTimestamp !== undefined && blockTimestamp.kind !== "n") out.set("blockTimestamp", big(value("blockTimestamp")));
+  if (blockTimestamp !== undefined && blockTimestamp.kind !== "n") out.set("blockTimestamp", big(value("blockTimestamp"), blockTimestamp));
   out
-    .set("chainId", or("chainId", (v) => `viem.hexToNumber(${v})`, "undefined"))
+    .set("chainId", or("chainId", hexNumber, "undefined"))
     .set("gas", or("gas", big, "undefined"))
     .set("gasPrice", or("gasPrice", big, "undefined"));
   // viem parses all three for every type, since parsing can throw.
   for (const key of ["maxFeePerBlobGas", "maxFeePerGas", "maxPriorityFeePerGas"])
-    if (truthy(fields, key)) out.check(big(value(key)));
+    if (truthy(fields, key)) out.check(big(value(key), fields.get(key)));
   if (type === "eip1559")
     out
       .set("maxFeePerGas", or("maxFeePerGas", big, "undefined"))
@@ -357,9 +378,9 @@ const transactionLiteral = (fields) => {
       .set("maxFeePerGas", or("maxFeePerGas", big, "undefined"))
       .set("maxPriorityFeePerGas", or("maxPriorityFeePerGas", big, "undefined"));
   out
-    .set("nonce", or("nonce", (v) => `viem.hexToNumber(${v})`, "undefined"))
+    .set("nonce", or("nonce", hexNumber, "undefined"))
     .set("to", or("to", same, "null"))
-    .set("transactionIndex", or("transactionIndex", (v) => `Number(${v})`, "null"))
+    .set("transactionIndex", or("transactionIndex", number, "null"))
     .set("type", type === undefined ? "undefined" : JSON.stringify(type))
     .set("typeHex", or("type", same, "undefined"))
     .set("value", or("value", big, "undefined"))
@@ -370,9 +391,9 @@ const transactionLiteral = (fields) => {
     out.set(
       "yParity",
       truthy(fields, "yParity")
-        ? `Number(${value("yParity")})`
+        ? number(value("yParity"), fields.get("yParity"))
         : truthy(fields, "v")
-          ? `yParityOfV(BigInt(${value("v")}))`
+          ? `yParityOfV(${big(value("v"), fields.get("v"))})`
           : "undefined",
     );
   return out;
@@ -397,12 +418,11 @@ const deposit = (out, fields) => {
 // formatTransactionReceipt's object (utils/formatters/transactionReceipt.ts).
 const receiptLiteral = (fields) => {
   const value = (key) => valueOf(fields.get(key));
-  const or = (key, then, otherwise) => (truthy(fields, key) ? then(value(key)) : otherwise);
-  const big = (v) => `BigInt(${v})`;
+  const or = (key, then, otherwise) => (truthy(fields, key) ? then(value(key), fields.get(key)) : otherwise);
   const same = (v) => v;
   const logs = fields.get("logs");
   let logsExpression = "null";
-  if (logs?.kind === "L") logsExpression = `list(s, o, "log", o[p + ${logs.at}], o[p + ${logs.at + 1}])`;
+  if (logs?.kind === "L") logsExpression = `list(s, o, f, "log", o[p + ${logs.at}], o[p + ${logs.at + 1}])`;
   else if (truthy(fields, "logs")) logsExpression = `${value("logs")}.map((log) => viem.formatLog(log))`;
   const out = new Literal().spread(fields, [], "logs");
   out
@@ -413,11 +433,11 @@ const receiptLiteral = (fields) => {
     .set("gasUsed", or("gasUsed", big, "null"))
     .set("logs", logsExpression)
     .set("to", or("to", same, "null"))
-    .set("transactionIndex", or("transactionIndex", (v) => `viem.hexToNumber(${v})`, "null"))
+    .set("transactionIndex", or("transactionIndex", hexNumber, "null"))
     .set("status", or("status", (v) => `receiptStatuses[${v}]`, "null"))
     .set("type", or("type", (v) => `(transactionType[${v}] || ${v})`, "null"));
-  if (truthy(fields, "blobGasPrice")) out.set("blobGasPrice", big(value("blobGasPrice")));
-  if (truthy(fields, "blobGasUsed")) out.set("blobGasUsed", big(value("blobGasUsed")));
+  if (truthy(fields, "blobGasPrice")) out.set("blobGasPrice", big(value("blobGasPrice"), fields.get("blobGasPrice")));
+  if (truthy(fields, "blobGasUsed")) out.set("blobGasUsed", big(value("blobGasUsed"), fields.get("blobGasUsed")));
   return out;
 };
 
@@ -467,7 +487,7 @@ const mirror = {
       .set(
         "logs",
         logs.kind === "L"
-          ? `list(s, o, "zkLog", o[p + ${logs.at}], o[p + ${logs.at + 1}])`
+          ? `list(s, o, f, "zkLog", o[p + ${logs.at}], o[p + ${logs.at + 1}])`
           : `${valueOf(logs)}.map((log) => viemFormat.zkLog(log))`,
       )
       .set("l2ToL1Logs", `zkL2ToL1Logs(${valueOf(l2ToL1Logs)})`);
@@ -524,18 +544,18 @@ const mirror = {
   opReceipt: (fields) => {
     const out = receiptLiteral(fields);
     const value = (key) => valueOf(fields.get(key));
-    const or = (key, then, otherwise) => (truthy(fields, key) ? then(value(key)) : otherwise);
-    const big = (v) => `viem.hexToBigInt(${v})`;
-    if (truthy(fields, "depositNonce")) out.set("depositNonce", big(value("depositNonce")));
+    const or = (key, then, otherwise) => (truthy(fields, key) ? then(value(key), fields.get(key)) : otherwise);
+    // viem.hexToBigInt of a string is its BigInt.
+    if (truthy(fields, "depositNonce")) out.set("depositNonce", big(value("depositNonce"), fields.get("depositNonce")));
     if (truthy(fields, "depositReceiptVersion"))
-      out.set("depositReceiptVersion", `viem.hexToNumber(${value("depositReceiptVersion")})`);
+      out.set("depositReceiptVersion", hexNumber(value("depositReceiptVersion"), fields.get("depositReceiptVersion")));
     const opGasRefund = fields.get("opGasRefund");
-    if (opGasRefund !== undefined) out.set("opGasRefund", opGasRefund.kind === "n" ? "null" : big(value("opGasRefund")));
+    if (opGasRefund !== undefined) out.set("opGasRefund", opGasRefund.kind === "n" ? "null" : big(value("opGasRefund"), opGasRefund));
     return out
       .set("l1GasPrice", or("l1GasPrice", big, "null"))
       .set("l1GasUsed", or("l1GasUsed", big, "null"))
       .set("l1Fee", or("l1Fee", big, "null"))
-      .set("l1FeeScalar", or("l1FeeScalar", (v) => `Number(${v})`, "null"));
+      .set("l1FeeScalar", or("l1FeeScalar", number, "null"));
   },
 
   // zksync/formatters.ts: the receipt formatter's, for each of its logs.
@@ -551,18 +571,17 @@ const mirror = {
   // utils/formatters/log.ts
   log: (fields) => {
     const value = (key) => valueOf(fields.get(key));
-    const or = (key, then, otherwise) => (truthy(fields, key) ? then(value(key)) : otherwise);
-    const big = (v) => `BigInt(${v})`;
-    const same = (v) => v;
+    const or = (key, then, otherwise) => (truthy(fields, key) ? then(value(key), fields.get(key)) : otherwise);
+      const same = (v) => v;
     const blockTimestamp = fields.get("blockTimestamp");
     return new Literal()
       .spread(fields)
       .set("blockHash", or("blockHash", same, "null"))
       .set("blockNumber", or("blockNumber", big, "null"))
       .set("blockTimestamp", or("blockTimestamp", big, blockTimestamp?.kind === "n" ? "null" : "undefined"))
-      .set("logIndex", or("logIndex", (v) => `Number(${v})`, "null"))
+      .set("logIndex", or("logIndex", number, "null"))
       .set("transactionHash", or("transactionHash", same, "null"))
-      .set("transactionIndex", or("transactionIndex", (v) => `Number(${v})`, "null"));
+      .set("transactionIndex", or("transactionIndex", number, "null"));
   },
 };
 
@@ -572,6 +591,8 @@ export class IndexedReply {
   constructor(text, index) {
     this.text = text;
     this.index = index;
+    // The quantities' numbers after the offsets, in the same buffer.
+    this.numbers = new Float64Array(index.buffer, index.byteOffset + index.length * 2, index.length / 4);
   }
   // The result as `JSON.parse` gives it.
   parse() {
@@ -582,9 +603,9 @@ export class IndexedReply {
 // The reply's object, formatted as viem's `context` formatter would, or
 // `undefined` when it is not an object.
 export const formatObject = (reply, context) => {
-  const { text, index } = reply;
+  const { text, index, numbers } = reply;
   if (index[0] !== 0) return undefined;
-  return builderOf(context, index[index[1]])(text, index, index[1]);
+  return builderOf(context, index[index[1]])(text, index, index[1], numbers);
 };
 
 // For a reply whose list holds logs of one shape: a function that makes
@@ -623,7 +644,7 @@ const mergerOf = (shape) => {
 // The reply's list of objects, each formatted as `context`, or `undefined`
 // when it is not a list.
 export const formatList = (reply, context) => {
-  const { text, index } = reply;
+  const { text, index, numbers } = reply;
   if (index[0] !== 1) return undefined;
-  return list(text, index, context, index[2], index[1]);
+  return list(text, index, numbers, context, index[2], index[1]);
 };
