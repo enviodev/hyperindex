@@ -24,6 +24,8 @@ pub(crate) mod service;
 pub(crate) mod types;
 
 #[cfg(test)]
+mod invariant_tests;
+#[cfg(test)]
 mod live_tests;
 
 pub(crate) use batch::{Batch, RollbackWrite};
