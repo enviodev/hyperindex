@@ -1,7 +1,7 @@
 // Steps that take a single-chain scenario to its realtime wait, where height
 // streams open, so the height tests can start from a known state.
 
-let streaming: array<MockSource.method> = [
+let streaming: array<ScriptedSource.method> = [
   #getHeightOrThrow,
   #getItemsOrThrow,
   #createHeightSubscription,
@@ -14,16 +14,16 @@ let retryEvery = (millis): Runtime.retrySchedule => {
   maxMillis: millis,
 }
 
-let upTo = toBlock => MockSource.Respond({items: [], latestFetchedBlockNumber: toBlock})
+let upTo = toBlock => ScriptedSource.Respond({items: [], latestFetchedBlockNumber: toBlock})
 
 // Answers the query a new head starts, which puts the chain back to waiting.
-let answerQuery = async (mock: MockSource.t, ~fromBlock, ~toBlock) =>
+let answerQuery = async (mock: ScriptedSource.t, ~fromBlock, ~toBlock) =>
   await mock.expectItemsQueries([{fromBlock, reply: upTo(toBlock)}])
 
 // Backfills to `head` on `sync`, after which the chain's realtime wait
 // subscribes `mock`. The poll the last backfill wait left in flight is still
 // out, and the realtime wait takes it over rather than asking again.
-let reach = async (~sync: MockSource.t, ~mock=sync, ~head=100) => {
+let reach = async (~sync: ScriptedSource.t, ~mock=sync, ~head=100) => {
   sync.resolveGetHeightOrThrow(head)
   await sync->answerQuery(~fromBlock=1, ~toBlock=head)
   // The backfill's head, then the poll its last wait leaves in flight.
@@ -40,7 +40,7 @@ let reach = async (~sync: MockSource.t, ~mock=sync, ~head=100) => {
 // with no poll in flight, the stream carrying the wait on its own. It returns
 // once that wait has started: one the chain hasn't started yet can't see what a
 // test does to the stream next, which would leave the test to a race.
-let goLive = async (mock: MockSource.t, ~indexer: IndexerRunner.t, ~head=100) => {
+let goLive = async (mock: ScriptedSource.t, ~indexer: IndexerRunner.t, ~head=100) => {
   mock.resolveGetHeightOrThrow(head)
   // Lets the poll loop take that answer before the stream comes up. A loop
   // still holding it sends no catch-up for the connect, and leaves the
@@ -60,7 +60,7 @@ let heightRetryIntervals = (indexer: IndexerRunner.t) =>
     switch line->Dict.get("msg") {
     | Some(String(msg)) =>
       msg
-      ->String.match(/^Height retrieval from MockSource source .*Retrying in (\d+)ms\.$/)
+      ->String.match(/^Height retrieval from ScriptedSource source .*Retrying in (\d+)ms\.$/)
       ->Option.flatMap(match => match->Array.get(1)->Option.flatMap(x => x))
     | _ => None
     }

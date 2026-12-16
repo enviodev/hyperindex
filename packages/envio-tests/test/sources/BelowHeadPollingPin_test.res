@@ -63,10 +63,10 @@ describe("PIN: chains keep indexing after entering the reorg threshold", () => {
       // Chain 100 wins the initial priority tie. Its events seed a density
       // signal, which is required for it to establish the bad alignment line
       // after the threshold despite having no query of its own to run.
-      let densitySeed: array<MockSource.itemMock> = Array.fromInitializer(
+      let densitySeed: array<ScriptedSource.itemMock> = Array.fromInitializer(
         ~length=100,
         i => {
-          MockSource.blockNumber: 1 + i * 3,
+          ScriptedSource.blockNumber: 1 + i * 3,
           logIndex: 0,
         },
       )
@@ -83,7 +83,7 @@ describe("PIN: chains keep indexing after entering the reorg threshold", () => {
         {
           fromBlock: 1,
           reply: Respond({
-            items: [{MockSource.blockNumber: 100, logIndex: 0}],
+            items: [{ScriptedSource.blockNumber: 100, logIndex: 0}],
             latestFetchedBlockNumber: 400,
             knownHeight: 1000,
           }),

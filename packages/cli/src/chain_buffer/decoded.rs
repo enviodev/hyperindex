@@ -1,30 +1,10 @@
-//! Events that arrive already decoded, from the simulate and mock sources:
+//! Events that arrive already decoded, from a test's scripted source:
 //! their key, registration and record, read by the walk in order with every
 //! other row.
 
 use std::collections::BTreeMap;
 
-use napi_derive::napi;
-
 use crate::js_value::JsTape;
-
-/// An item built in JS, its registration replaced by the registration's
-/// index.
-#[napi(object)]
-pub struct DecodedEventInput {
-    /// 0 for an event, 1 for a block handler's item.
-    pub kind: i32,
-    pub block_number: i64,
-    pub log_index: i64,
-    pub order_path: Option<Vec<i64>>,
-    pub registration_index: i64,
-    pub item: JsTape,
-    /// The key of the item's transaction in the buffer, when the item doesn't
-    /// carry the transaction itself.
-    pub transaction_index: Option<i64>,
-    /// Whether the item's block comes from the buffer.
-    pub block_from_store: bool,
-}
 
 #[derive(Clone)]
 pub(crate) struct DecodedEvent {
@@ -41,49 +21,6 @@ pub(crate) struct DecodedEvent {
 type Key = (u64, bool, u64, Vec<i64>, u32);
 
 impl DecodedEvent {
-    pub(crate) fn from_input(input: DecodedEventInput) -> anyhow::Result<Self> {
-        let (Ok(block_number), Ok(log_index), Ok(registration)) = (
-            u64::try_from(input.block_number),
-            u64::try_from(input.log_index),
-            u32::try_from(input.registration_index),
-        ) else {
-            anyhow::bail!(
-                "an item's block number and log index must be non-negative and its registration \
-                 index from 0 to {}, got {}, {} and {}",
-                u32::MAX,
-                input.block_number,
-                input.log_index,
-                input.registration_index
-            );
-        };
-        let transaction_index = input
-            .transaction_index
-            .map(|index| {
-                u32::try_from(index).map_err(|_| {
-                    anyhow::anyhow!(
-                        "an item's transaction index must be from 0 to {}, got {index}",
-                        u32::MAX
-                    )
-                })
-            })
-            .transpose()?;
-        let is_block = match input.kind {
-            0 => false,
-            1 => true,
-            other => anyhow::bail!("unknown item kind {other}"),
-        };
-        Ok(DecodedEvent {
-            block_number,
-            is_block,
-            log_index,
-            order_path: input.order_path.unwrap_or_default(),
-            registration,
-            tape: input.item,
-            transaction_index,
-            block_from_store: input.block_from_store,
-        })
-    }
-
     fn key(&self) -> Key {
         (
             self.block_number,

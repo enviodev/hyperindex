@@ -29,9 +29,9 @@ indexer.onEvent({ contract: "Token", event: "Transfer" }, async () => {});
 `,
 )
 
-let itemsAt = (~fromBlock, ~count): array<MockSource.itemMock> =>
+let itemsAt = (~fromBlock, ~count): array<ScriptedSource.itemMock> =>
   Array.fromInitializer(~length=count, index => {
-    MockSource.blockNumber: fromBlock + index / 5,
+    ScriptedSource.blockNumber: fromBlock + index / 5,
     logIndex: index,
   })
 
@@ -51,7 +51,7 @@ describe("Query sizing from the ready buffer", () => {
       ])
       await indexer.waitUntilIdle()
 
-      let holdProcessing = MockSource.Gate.make()
+      let holdProcessing = ScriptedSource.Gate.make()
       await mock.expectItemsQueries([
         {
           fromBlock: 1001,
@@ -80,7 +80,7 @@ describe("Query sizing from the ready buffer", () => {
       await indexer.advanceTime(0)
       let afterDenseRange =
         mock
-        ->MockSource.takeNewPendingItemsQueries(~seen)
+        ->ScriptedSource.takeNewPendingItemsQueries(~seen)
         ->Array.map(query => (query.fromBlock, query.toBlock))
       holdProcessing.release()
       await indexer.waitUntilIdle()

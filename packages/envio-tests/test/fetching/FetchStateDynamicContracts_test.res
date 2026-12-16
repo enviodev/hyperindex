@@ -12,7 +12,7 @@ let address4 = "0x0000000000000000000000000000000000000004"
 // are in the config without a single one. Each `Register` event registers its
 // `contractAddress` for the contract it names.
 //
-// The mock source hangs its own registration on the chain's first contract, so
+// The scripted source hangs its own registration on the chain's first contract, so
 // that one has to be a contract with handlers anyway.
 let scenario = Scenario.make(
   ~configYaml=`
@@ -77,7 +77,7 @@ let register = (
   ~srcAddress=gravatar,
   contractName,
   contractAddress,
-): MockSource.itemMock => {
+): ScriptedSource.itemMock => {
   event: `${emitter}.Register`,
   blockNumber,
   logIndex,
@@ -98,7 +98,7 @@ let sources: array<Scenario.sourceMock> = [{chain: 1337, autoHeight: 1000}]
 // Answers partition "0"'s first query up to `latestFetchedBlockNumber` with
 // `items`, then reads the queries the registrations leave the chain issuing.
 let registerInFirstResponse = async (
-  sourceMock: MockSource.t,
+  sourceMock: ScriptedSource.t,
   ~indexer: IndexerRunner.t,
   ~latestFetchedBlockNumber=100,
   items,
@@ -122,13 +122,13 @@ let registerInFirstResponse = async (
 
 // Answers every pending query to its end, which carries the chain's progress
 // past every registration so far, so they are all persisted.
-let fetchPendingAndReadRows = async (sourceMock: MockSource.t, indexer: IndexerRunner.t) => {
+let fetchPendingAndReadRows = async (sourceMock: ScriptedSource.t, indexer: IndexerRunner.t) => {
   sourceMock.drainPendingItemsQueries()
   await indexer.waitUntilIdle()
   await dynamicAddressRows(indexer)
 }
 
-let staticPartitionQuery = (~fromBlock=101, ~toBlock=MockSource.Bounded(800), addresses) => {
+let staticPartitionQuery = (~fromBlock=101, ~toBlock=ScriptedSource.Bounded(800), addresses) => {
   partitionId: "0",
   fromBlock,
   toBlock,
@@ -177,7 +177,7 @@ describe("Dynamic contract registration", () => {
         ~fromBlock,
         ~latestFetchedBlockNumber,
         item,
-      ): MockSource.expectedItemsQuery => {
+      ): ScriptedSource.expectedItemsQuery => {
         partitionId: "0",
         fromBlock,
         reply: Respond({items: [item], latestFetchedBlockNumber}),

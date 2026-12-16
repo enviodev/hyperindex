@@ -29,7 +29,7 @@ chains:
 // 1001..1100 and 1901..2500. Returns the gap fills the chain asks for next.
 let gapFillsAfterPartialChunks = async (
   ~indexer: IndexerRunner.t,
-  ~mock: MockSource.t,
+  ~mock: ScriptedSource.t,
   ~laterChunkFirst,
 ) => {
   mock.resolveGetHeightOrThrow(100_000)
@@ -80,7 +80,7 @@ describe("FetchState source range capacity", () => {
     async (~t, ~indexer, ~source) => {
       t.expect(
         await gapFillsAfterPartialChunks(~indexer, ~mock=source(1), ~laterChunkFirst=false),
-      ).toEqual([(1101, MockSource.Bounded(1280)), (1281, Bounded(1460))])
+      ).toEqual([(1101, ScriptedSource.Bounded(1280)), (1281, Bounded(1460))])
     },
   )
 
@@ -91,7 +91,7 @@ describe("FetchState source range capacity", () => {
     async (~t, ~indexer, ~source) => {
       t.expect(
         await gapFillsAfterPartialChunks(~indexer, ~mock=source(1), ~laterChunkFirst=true),
-      ).toEqual([(1101, MockSource.Bounded(1900)), (2501, Bounded(2800))])
+      ).toEqual([(1101, ScriptedSource.Bounded(1900)), (2501, Bounded(2800))])
     },
   )
 })

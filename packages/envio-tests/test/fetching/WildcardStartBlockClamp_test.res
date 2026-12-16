@@ -87,7 +87,7 @@ describe("Wildcard contract with a far-ahead start block on one chain of many", 
             items: Array.fromInitializer(
               ~length=20,
               i => {
-                MockSource.blockNumber: 1 + i * 1000,
+                ScriptedSource.blockNumber: 1 + i * 1000,
                 logIndex: 0,
               },
             ),

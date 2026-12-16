@@ -50,9 +50,7 @@ external makeNative: (
   Core.indexerCtor,
   Core.runConfig,
   options,
-  array<ChainId.t>,
-  array<Runtime.chainSource>,
-  array<ChainId.t>,
+  array<Core.scriptedSource>,
   Logger.native,
   array<string>,
   Clock.native,
@@ -87,30 +85,6 @@ external storedEffectCaches: t => array<StorageClient.storedEffectCache> = "stor
 @send
 external contractAddresses: (t, ChainId.t, string) => array<Address.t> = "contractAddresses"
 
-// The sources JavaScript makes that read the head of a `latest` chain. Rust
-// reads the others from config.yaml's. No registrations exist yet, and none
-// are needed to ask a backend how far it has got.
-let latestStartBlockHostSources = (config: Config.t, ~clock) => {
-  let hostSources = []
-  let hostSourceChainIds = []
-  config.chainMap
-  ->ChainMap.values
-  ->Array.forEach(chainConfig =>
-    switch chainConfig.startBlock {
-    | Block(_) => ()
-    | Latest =>
-      chainConfig
-      ->Runtime.hostSourcesOf
-      ->Runtime.chainSourcesOf(~clock)
-      ->Array.forEach(source => {
-        hostSources->Array.push(source)->ignore
-        hostSourceChainIds->Array.push(chainConfig.id)->ignore
-      })
-    }
-  )
-  (hostSources, hostSourceChainIds)
-}
-
 // The indexer of the config's chains, kept in the stores the environment names.
 let make = async (
   ~storage: option<StorageClient.overrides>=?,
@@ -122,9 +96,11 @@ let make = async (
   ~headRetry=?,
   ~sourceTiming: Runtime.timing={},
   ~serve=?,
+  // A test's sources: they read the head of the `latest` chain they serve
+  // instead of config.yaml's.
+  ~scriptedSources: array<Core.scriptedSource>=[],
 ) => {
   let clock = sourceTiming.clock->Option.getOr(Clock.real)
-  let (hostSources, hostSourceChainIds) = config->latestStartBlockHostSources(~clock)
 
   await Core.getAddon().indexer->makeNative(
     config.native,
@@ -137,9 +113,7 @@ let make = async (
       sourceTiming: sourceTiming->Runtime.nativeTimingOf,
       ?serve,
     },
-    config->Runtime.hostSourcedChainIds,
-    hostSources,
-    hostSourceChainIds,
+    scriptedSources,
     logger.output.native,
     logger.boundFieldsJson,
     clock.native(),

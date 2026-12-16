@@ -54,7 +54,7 @@ let it = (
       await indexer.waitUntilReady()
       await indexer.waitUntilIdle()
 
-      let config = edited.config->Scenario.withMockSources(
+      let config = edited.config->Scenario.withScriptedSources(
         ~sources=edited.config.chainMap
         ->ChainMap.keys
         ->Array.map(chainId => {
@@ -63,7 +63,7 @@ let it = (
             chain,
             deployedChains->Array.includes(chain)
               ? source(chain)
-              : MockSource.make(Scenario.defaultMethods, ~chainId=chain),
+              : ScriptedSource.make(Scenario.defaultMethods, ~chainId=chain),
           )
         }),
       )

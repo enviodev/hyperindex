@@ -52,7 +52,7 @@ indexer.onEvent({ contract: "Gravatar", event: "TestEvent" }, async ({ event, co
 
 type counter = {id: string, status: string, seen: int}
 
-let bump = (~block, ~status): MockSource.itemMock => {
+let bump = (~block, ~status): ScriptedSource.itemMock => {
   event: "Gravatar.TestEvent",
   blockNumber: block,
   logIndex: 0,

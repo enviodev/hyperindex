@@ -37,9 +37,10 @@ use crate::address_store::shown_address_string;
 use crate::clock::ClockHandle;
 use crate::config_parsing::run_settings::RunSettings;
 use crate::fetching::fetch_state::SeedRows;
-use crate::fetching::source_manager_js::{ChainSource, SourceTiming, sources_by_chain, timing};
+use crate::fetching::source_manager_js::{SourceTiming, timing};
 use crate::logger::{BoundLogger, Level, Logger};
 use crate::processing::indexer::Indexer as Running;
+use crate::sources::testing::scripted_source::{ScriptedSource, scripted_sources_by_chain};
 use crate::storage::effect_cache::CacheEvent;
 use crate::storage::types::{Addresses, Frontier, ReorgCheckpoint, ResumedChain, Sequence};
 use crate::storage::{AddChain, Holding, Initialize, Resumed};
@@ -204,12 +205,11 @@ impl UnboundServer {
 }
 
 /// What reads the head of a chain whose `start_block` is `latest`: the
-/// sources config.yaml names, or for a chain `host_sourced_chain_ids` names,
-/// the sources JavaScript made.
+/// sources config.yaml names, or a test's scripted sources for it, in their
+/// place.
 fn source_heads(
     config: &config::RunConfig,
-    host_sourced_chain_ids: &[i64],
-    host_sources_by_chain: HashMap<i64, Vec<Arc<dyn crate::sources::data_source::DataSource>>>,
+    scripted_sources_by_chain: HashMap<i64, Vec<ScriptedSource>>,
     retry: HeadRetry,
     timing: crate::fetching::source_manager::Timing,
     clock: Arc<dyn crate::clock::Clock>,
@@ -221,11 +221,17 @@ fn source_heads(
         sources_configs_by_chain: startup
             .chains
             .iter()
-            .filter(|chain| !host_sourced_chain_ids.contains(&chain.id))
+            .filter(|chain| !scripted_sources_by_chain.contains_key(&chain.id))
             .filter_map(|chain| config.chain_sources(chain.id, 1))
             .map(|sources| (sources.chain_id, sources))
             .collect(),
-        host_sources_by_chain,
+        scripted_sources_by_chain: scripted_sources_by_chain
+            .into_iter()
+            .map(|(chain_id, sources)| {
+                let sources = sources.iter().map(ScriptedSource::data_source).collect();
+                (chain_id, sources)
+            })
+            .collect(),
         ecosystem: startup.ecosystem,
         should_checksum: !startup.lowercase_addresses,
         retry,
@@ -284,7 +290,6 @@ pub(crate) async fn migrate(
         .map_err(|error| error.reason.clone())?;
     let heads = source_heads(
         config,
-        &[],
         HashMap::new(),
         HeadRetry::Once,
         timing(None),
@@ -486,18 +491,15 @@ impl Indexer {
     /// The indexer of the chains `config` declares, kept in the stores the
     /// environment names: connects them, makes them fit the config, and resumes
     /// where each chain starts. What reads the head of a chain whose
-    /// `start_block` is `latest`: the sources config.yaml names, or for a
-    /// chain `hostSourcedChainIds` names, the sources JavaScript made, with
-    /// `latestStartBlockSourceChainIds` naming each one's chain. Logs through
+    /// `start_block` is `latest`: the sources config.yaml names, or a test's
+    /// `scriptedSources` for it, in their place. Logs through
     /// `logger`, with `boundFieldsJson` as the JavaScript logger binds them.
     #[napi(ts_return_type = "Promise<Indexer>")]
     pub fn make<'env>(
         env: &'env Env,
         config: &config::RunConfigHandle,
         options: MakeOptions,
-        host_sourced_chain_ids: Vec<i64>,
-        latest_start_block_sources: Vec<&ChainSource>,
-        latest_start_block_source_chain_ids: Vec<i64>,
+        scripted_sources: Vec<&ScriptedSource>,
         logger: &Logger,
         bound_fields_json: Vec<String>,
         clock: &ClockHandle,
@@ -506,11 +508,7 @@ impl Indexer {
             *env,
             config.inner.clone(),
             options,
-            &host_sourced_chain_ids,
-            sources_by_chain(
-                &latest_start_block_sources,
-                latest_start_block_source_chain_ids,
-            ),
+            scripted_sources_by_chain(&scripted_sources),
             logger.bind(bound_fields_json),
             clock,
         )?;
@@ -702,8 +700,7 @@ impl Indexer {
         env: Env,
         config: Arc<config::RunConfig>,
         mut options: MakeOptions,
-        host_sourced_chain_ids: &[i64],
-        host_sources_by_chain: HashMap<i64, Vec<Arc<dyn crate::sources::data_source::DataSource>>>,
+        scripted_sources_by_chain: HashMap<i64, Vec<ScriptedSource>>,
         logger: BoundLogger,
         clock: &ClockHandle,
     ) -> napi::Result<impl std::future::Future<Output = napi::Result<Indexer>> + Send + use<>> {
@@ -768,8 +765,7 @@ impl Indexer {
         };
         let heads = source_heads(
             &config,
-            host_sourced_chain_ids,
-            host_sources_by_chain,
+            scripted_sources_by_chain,
             options.head_retry.unwrap_or(match purpose {
                 Purpose::Migrate => HeadRetry::Once,
                 Purpose::Index | Purpose::Supervise => HeadRetry::UntilItAnswers,

@@ -9,7 +9,7 @@ use crate::js_number::u64_to_js;
 
 /// The lowest block whose received hash differs from the stored one.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct HashMismatch {
+pub(crate) struct HashMismatch {
     pub block_number: i64,
     pub stored_hash: String,
     pub received_hash: String,

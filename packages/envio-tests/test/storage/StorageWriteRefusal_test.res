@@ -38,7 +38,7 @@ indexer.onEvent({ contract: "Gravatar", event: "TestEvent" }, async ({ event, co
 
 type tally = {id: string, count: int}
 
-let setTally = (~block, ~logIndex=0, ~id: string, ~count: bigint): MockSource.itemMock => {
+let setTally = (~block, ~logIndex=0, ~id: string, ~count: bigint): ScriptedSource.itemMock => {
   event: "Gravatar.TestEvent",
   blockNumber: block,
   logIndex,

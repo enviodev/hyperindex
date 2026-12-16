@@ -1,6 +1,6 @@
 open Vitest
 
-// A mock source delivers its own items through a synthetic registration. A
+// A scripted source delivers its own items through a synthetic registration. A
 // scenario names the contract it joins, so a contract without handlers that
 // sorts first doesn't get its addresses fetched.
 let scenario = Scenario.make(
@@ -39,10 +39,10 @@ indexer.onEvent({ contract: "Token", event: "Transfer" }, async ({ event, contex
 `,
 )
 
-describe("MockSource's own registration", () => {
+describe("ScriptedSource's own registration", () => {
   scenario->Scenario.it(
     "keeps a contract without handlers out of every query",
-    ~sources=[{chain: 1, mockEventContract: "Token"}],
+    ~sources=[{chain: 1, scriptedEventContract: "Token"}],
     async (~t, ~indexer, ~source) => {
       let mock = source(1)
       await Scenario.resolveInitialHeight(~source=mock, ~head=100_000)
@@ -50,7 +50,7 @@ describe("MockSource's own registration", () => {
       await indexer.waitUntilIdle()
       t.expect(
         mock.pendingItemsQueries->Array.map(
-          query => query->MockSource.addresses->Array.map(Address.toString),
+          query => query->ScriptedSource.addresses->Array.map(Address.toString),
         ),
       ).toEqual([["0x0000000000000000000000000000000000000001"]])
     },
@@ -58,7 +58,7 @@ describe("MockSource's own registration", () => {
 
   scenario->Scenario.it(
     "runs an item without an event of its own through the named contract's addresses",
-    ~sources=[{chain: 1, mockEventContract: "Token"}],
+    ~sources=[{chain: 1, scriptedEventContract: "Token"}],
     async (~t, ~indexer, ~source) => {
       let mock = source(1)
       await Scenario.resolveInitialHeight(~source=mock, ~head=100_000)

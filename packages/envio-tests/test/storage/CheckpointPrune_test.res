@@ -42,7 +42,7 @@ let scenario = Scenario.make(~supervised=false, ~schema, ~configYaml, ~handlers)
 
 external toUnknown: bigint => unknown = "%identity"
 
-let setCounter = (~block, ~count: bigint): MockSource.itemMock => {
+let setCounter = (~block, ~count: bigint): ScriptedSource.itemMock => {
   event: "Token.Transfer",
   blockNumber: block,
   logIndex: 0,

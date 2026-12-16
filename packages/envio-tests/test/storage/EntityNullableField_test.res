@@ -43,7 +43,7 @@ type loadedPosition = {
   reason: option<string>,
 }
 
-let setPosition = async (position, ~indexer: IndexerRunner.t, ~source: MockSource.t) => {
+let setPosition = async (position, ~indexer: IndexerRunner.t, ~source: ScriptedSource.t) => {
   source.resolveGetHeightOrThrow(300)
   await source.expectItemsQueries([
     {

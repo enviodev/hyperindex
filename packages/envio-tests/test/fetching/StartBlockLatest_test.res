@@ -10,7 +10,7 @@ open Vitest
 // it then indexes with. `IndexerRunner` fully awaits that before a test body
 // ever runs - so, unlike every other height call in this suite, it can't be
 // answered via `source.setAutoHeight` from inside the test. It's pre-configured
-// via `~autoHeight` on the mock instead (see MockSource.make /
+// via `~autoHeight` on the mock instead (see ScriptedSource.make /
 // Scenario.sourceMock).
 
 let schema = `
@@ -87,7 +87,7 @@ indexer.onBlock({
 `,
 )
 
-let methods: array<MockSource.method> = [#getHeightOrThrow, #getItemsOrThrow, #getBlockHashes]
+let methods: array<ScriptedSource.method> = [#getHeightOrThrow, #getItemsOrThrow, #getBlockHashes]
 
 let persistedStartBlocks = async (indexer: IndexerRunner.t) =>
   (await indexer.queryChains())->Array.map(row => (row.id->ChainId.toInt, row.startBlock))
@@ -183,17 +183,10 @@ describe("start_block: latest", () => {
     "migrates storage that exists without making a source to read the head",
     ~sources=[{chain: 1337, methods, autoHeight: 500}],
     async (~t, ~indexer, ~source as _) => {
-      // Off the mock, the chain reads its head from config.yaml's RPC, which
-      // no one answers. Storage that exists already holds the head.
-      let config = {
-        ...indexer.config,
-        chainMap: indexer.config.chainMap->ChainMap.mapWithKey(
-          (_, chain): Config.chain => {
-            ...chain,
-            sourceConfig: ConfigYamlSources,
-          },
-        ),
-      }
+      // Made without the scripted source, the chain reads its head from
+      // config.yaml's RPC, which no one answers. Storage that exists already
+      // holds the head.
+      let config = indexer.config
       let logger = Logger.makeInMemory()
       let migrated = await Indexer.make(
         ~storage={pgSchema: indexer.pgSchema},
@@ -291,8 +284,8 @@ describe("start_block: latest against sources that struggle", () => {
       ),
     ).toEqual(
       Some(`Chain 1337: couldn't resolve the "latest" start block - no source answered a height request.
-  MockSource: primary is down
-  MockSource: fallback is down too`),
+  ScriptedSource: primary is down
+  ScriptedSource: fallback is down too`),
     )
   })
 

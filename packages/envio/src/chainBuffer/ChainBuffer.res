@@ -2,9 +2,7 @@
 // from the moment a source returns them until the chain removes them. It keeps
 // no processing state; the chain says which range a build reads and when
 // processed rows go.
-type t = BufferPage.buffer
-
-module Page = BufferPage
+type t
 
 // The columns of one arena, as `Reading` builds its views from them.
 type arenaShape = {

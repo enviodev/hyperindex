@@ -154,7 +154,6 @@ pub(crate) async fn make_indexer(
                 env,
                 config,
                 options,
-                &[],
                 HashMap::new(),
                 logger,
                 &ClockHandle::real(),

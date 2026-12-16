@@ -692,11 +692,14 @@ mod tests {
     fn contract_registered_after_the_receipt_block_is_dropped() {
         // Fuel gets the same temporal gate as EVM: a receipt from before the
         // contract's registration block never reaches its handler.
-        let store = AddressStore::new_fuel(vec![crate::address_store::AddressStoreContract {
-            name: "Owned".to_string(),
-            start_block: None,
-            depends_on_addresses: true,
-        }])
+        let store = AddressStore::with_ecosystem(
+            crate::chain_buffer::Ecosystem::Fuel,
+            vec![crate::address_store::AddressStoreContract {
+                name: "Owned".to_string(),
+                start_block: None,
+                depends_on_addresses: true,
+            }],
+        )
         .unwrap();
         store
             .register_batch(vec![crate::address_store::AddressRegistration {

@@ -75,7 +75,7 @@ describe("Dynamic-registration partition split queue aliasing", () => {
       let processed = []
       let record = id =>
         (async _ => processed->Array.push(id)->ignore)->(
-          Utils.magic: (Internal.handlerArgs => promise<unit>) => MockSource.mockSourceHandler
+          Utils.magic: (Internal.handlerArgs => promise<unit>) => ScriptedSource.scriptedHandler
         )
 
       // A query carries the store's canonical spelling of an emitter, which is
@@ -91,8 +91,8 @@ describe("Dynamic-registration partition split queue aliasing", () => {
         (gravatarAddress, 150_000, 0, "gravatar-150000"),
         (nftFactoryAddress, 150_000, 1, "nftFactory-150000"),
       ]
-      let itemsFor = (query: MockSource.pendingItemsQuery, ~toBlock) => {
-        let addresses = query->MockSource.addresses
+      let itemsFor = (query: ScriptedSource.pendingItemsQuery, ~toBlock) => {
+        let addresses = query->ScriptedSource.addresses
         worldEvents->Array.filterMap(
           ((address, blockNumber, logIndex, id)) =>
             if (
@@ -100,7 +100,7 @@ describe("Dynamic-registration partition split queue aliasing", () => {
               query.fromBlock <= blockNumber &&
               blockNumber <= toBlock
             ) {
-              Some(({blockNumber, logIndex, handler: record(id)}: MockSource.itemMock))
+              Some(({blockNumber, logIndex, handler: record(id)}: ScriptedSource.itemMock))
             } else {
               None
             },
@@ -108,14 +108,14 @@ describe("Dynamic-registration partition split queue aliasing", () => {
       }
       // The items depend on the addresses the query carries, so the reply is
       // built from the query it matches.
-      let respondTo = (partitionId, ~fromBlock, ~toBlock): MockSource.expectedItemsQuery => {
+      let respondTo = (partitionId, ~fromBlock, ~toBlock): ScriptedSource.expectedItemsQuery => {
         partitionId,
         fromBlock,
         reply: RespondWith(
           query => {items: query->itemsFor(~toBlock), latestFetchedBlockNumber: toBlock},
         ),
       }
-      let respondInFull = (partitionId, ~fromBlock): MockSource.expectedItemsQuery => {
+      let respondInFull = (partitionId, ~fromBlock): ScriptedSource.expectedItemsQuery => {
         partitionId,
         fromBlock,
         reply: RespondWith(
@@ -153,7 +153,7 @@ describe("Dynamic-registration partition split queue aliasing", () => {
             items: [
               ...Array.fromInitializer(
                 ~length=100,
-                (i): MockSource.itemMock => {blockNumber: 2 + mod(i, 8), logIndex: i / 8},
+                (i): ScriptedSource.itemMock => {blockNumber: 2 + mod(i, 8), logIndex: i / 8},
               ),
               {
                 blockNumber: 10,
@@ -227,7 +227,11 @@ describe("Dynamic-registration partition split queue aliasing", () => {
         sourceMock.pendingItemsQueries
         ->Array.filter(query => query.fromBlock <= 99_801)
         ->Array.map(
-          query => (query.partitionId, query.fromBlock, query->MockSource.addresses->Array.length),
+          query => (
+            query.partitionId,
+            query.fromBlock,
+            query->ScriptedSource.addresses->Array.length,
+          ),
         )
         // Partitions sharing a fromBlock go out in an enqueue order this test
         // doesn't describe, so break the tie on id.

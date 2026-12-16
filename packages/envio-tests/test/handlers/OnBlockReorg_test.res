@@ -57,7 +57,7 @@ let stamps = async (indexer: IndexerRunner.t) =>
 
 // Keyed by hash, so a row an orphaned block wrote can't hide behind the new
 // chain's row for the same number.
-let block = (blockNumber, ~hash, ~timestamp): MockSource.blockMock => {
+let block = (blockNumber, ~hash, ~timestamp): ScriptedSource.blockMock => {
   blockNumber,
   blockFields: dict{
     "hash": hash->(Utils.magic: string => unknown),
@@ -72,8 +72,8 @@ let block = (blockNumber, ~hash, ~timestamp): MockSource.blockMock => {
 // for the block before its range.
 let answerFromChain = async (
   ~indexer: IndexerRunner.t,
-  ~source: MockSource.t,
-  ~blocks: array<MockSource.blockMock>,
+  ~source: ScriptedSource.t,
+  ~blocks: array<ScriptedSource.blockMock>,
   ~head,
   ~reorged=false,
 ) =>
@@ -83,7 +83,7 @@ let answerFromChain = async (
       source.resolveGetBlockHashes(
         requested
         ->Array.flat
-        ->Array.map((blockNumber): BufferPage.observedBlock => {
+        ->Array.map((blockNumber): ScriptedSource.blockData => {
           blockNumber,
           blockHash: blockNumber <= 100
             ? `0x${blockNumber->Int.toString}`
@@ -100,7 +100,7 @@ let answerFromChain = async (
       | Bounded(toBlock) => Pervasives.min(toBlock, head)
       | Unbounded => head
       }
-      (query->MockSource.control).respond({
+      (query->ScriptedSource.control).respond({
         items: [],
         blocks: query.partitionId === "0"
           ? blocks->Array.filter(
@@ -111,7 +111,7 @@ let answerFromChain = async (
         prevRangeLastBlock: ?(
           reorged && query.fromBlock - 1 > 100
             ? Some({
-                MockSource.blockNumber: query.fromBlock - 1,
+                ScriptedSource.blockNumber: query.fromBlock - 1,
                 blockHash: `0x${(query.fromBlock - 1)->Int.toString}a`,
               })
             : None

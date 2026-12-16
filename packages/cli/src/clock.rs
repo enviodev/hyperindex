@@ -579,12 +579,12 @@ pub struct FiredTimer {
 }
 
 /// The test-facing handle on a [`VirtualClock`].
-#[napi(js_name = "VirtualClock")]
+#[napi(js_name = "VirtualClock", namespace = "testing")]
 pub struct VirtualClockHandle {
     clock: VirtualClock,
 }
 
-#[napi]
+#[napi(namespace = "testing")]
 impl VirtualClockHandle {
     #[napi(factory)]
     pub fn new(seed: u32) -> Self {
@@ -659,7 +659,7 @@ impl VirtualClockHandle {
     }
 }
 
-#[napi]
+#[napi(namespace = "testing")]
 impl VirtualClockHandle {
     /// This clock as the runtime takes one.
     #[napi]

@@ -49,7 +49,7 @@ type counterRow = {
 type counterOps = {set: {"id": string, "count": bigint} => unit}
 type handlerContext = {@as("Counter") counter: counterOps}
 
-let bump = (count: bigint): MockSource.itemMock => {
+let bump = (count: bigint): ScriptedSource.itemMock => {
   blockNumber: 5,
   logIndex: 0,
   handler: async args => {
@@ -58,7 +58,7 @@ let bump = (count: bigint): MockSource.itemMock => {
   },
 }
 
-let catchUp = async (~indexer: IndexerRunner.t, ~source: MockSource.t, ~items) => {
+let catchUp = async (~indexer: IndexerRunner.t, ~source: ScriptedSource.t, ~items) => {
   source.resolveGetHeightOrThrow(100)
   await source.expectItemsQueries([{reply: Respond({items, latestFetchedBlockNumber: 100})}])
   await indexer.waitUntilReady()
@@ -71,7 +71,7 @@ let catchUp = async (~indexer: IndexerRunner.t, ~source: MockSource.t, ~items) =
 // body could, for a `latest` start block to resolve against.
 let edited = (
   scenario: Scenario.t,
-  ~deployedSources: array<(int, MockSource.t)>,
+  ~deployedSources: array<(int, ScriptedSource.t)>,
   ~autoHeight=?,
 ) => {
   let sources =
@@ -81,13 +81,13 @@ let edited = (
       let chain = chainId->ChainId.toInt
       switch deployedSources->Array.find(((deployed, _)) => deployed === chain) {
       | Some(deployed) => deployed
-      | None => (chain, MockSource.make(Scenario.defaultMethods, ~chainId=chain, ~autoHeight?))
+      | None => (chain, ScriptedSource.make(Scenario.defaultMethods, ~chainId=chain, ~autoHeight?))
       }
     })
-  (scenario.config->Scenario.withMockSources(~sources), sources)
+  (scenario.config->Scenario.withScriptedSources(~sources), sources)
 }
 
-let sourceOf = (sources: array<(int, MockSource.t)>, chain) =>
+let sourceOf = (sources: array<(int, ScriptedSource.t)>, chain) =>
   sources->Array.find(((mocked, _)) => mocked === chain)->Option.getOrThrow->Pair.second
 
 let chainRows = async (indexer: IndexerRunner.t) =>

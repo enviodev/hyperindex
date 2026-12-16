@@ -40,7 +40,7 @@ indexer.onEvent({ contract: "Gravatar", event: "TestEvent" }, async ({ event, co
 `,
 )
 
-let event = (~blockNumber): MockSource.itemMock => {
+let event = (~blockNumber): ScriptedSource.itemMock => {
   event: "Gravatar.TestEvent",
   blockNumber,
   logIndex: 0,

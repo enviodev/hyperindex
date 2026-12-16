@@ -249,15 +249,22 @@ let parseError = (~schema=?, ~env=?, ~files=?, ~configYaml) =>
   | JsExn(e) => e->JsExn.message->Option.getOr("an error with a message")
   }
 
-// A chain's event registrations, as Rust compiled them from the handlers.
-let compiledEvents = (parsed: parsed, ~chainId) =>
-  (parsed.registrations().compiled->Core.compiledChain(chainId->ChainId.fromInt)).events
-
-// The config of the event a compiled registration is of.
-let eventConfigOf = (parsed: parsed, ~chainId, registration: Core.compiledEvent) =>
+// The config of a chain's event, by its contract and event name.
+let eventConfigOf = (parsed: parsed, ~chainId, ~contractName, ~eventName) =>
   (parsed.config.chainMap->ChainMap.get(chainId->ChainId.fromInt)).contracts
-  ->Array.find(contract => contract.name === registration.contractName)
+  ->Array.find(contract => contract.name === contractName)
   ->Option.flatMap(contract =>
-    contract.events->Array.find(eventConfig => eventConfig.name === registration.eventName)
+    contract.events->Array.find(eventConfig => eventConfig.name === eventName)
   )
   ->Option.getOrThrow
+
+// The `fields` bits of an SVM item that delivers the instruction and log
+// fields named.
+let svmFieldBits = (~instruction=[], ~log=[]) => {
+  let bitsOf = (names, table) =>
+    names->Array.map(name => 1->Int.shiftLeft(table->Dict.getUnsafe(name)))
+  Array.concat(
+    instruction->bitsOf(SvmEventItem.instructionFieldBits),
+    log->bitsOf(SvmEventItem.logFieldBits),
+  )->Array.reduce(0, Int.bitwiseOr)
+}

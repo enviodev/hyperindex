@@ -292,7 +292,7 @@ describe("Changing the chains of a deployment", () => {
   )
 })
 
-let refusalAfterLosing = async (~indexer: IndexerRunner.t, ~source: MockSource.t, lose) => {
+let refusalAfterLosing = async (~indexer: IndexerRunner.t, ~source: ScriptedSource.t, lose) => {
   source.resolveGetHeightOrThrow(100)
   await source.respondUpTo(100)
   await indexer.waitUntilReady()
@@ -390,7 +390,7 @@ describe("What a refused restart tells the operator", () => {
       let config =
         deployment(
           ~chains=[chain(1, ~endBlock=1000, ~maxReorgDepth=10)],
-        ).config->Scenario.withMockSources(~sources=[(1, source)])
+        ).config->Scenario.withScriptedSources(~sources=[(1, source)])
       let logged = indexer.infoAndAboveLogs()->Array.length
 
       let refusal = switch await indexer.restart(~config, ()) {
@@ -440,8 +440,8 @@ ${storageLines}
       await indexer.waitUntilReady()
       await indexer.waitUntilIdle()
       let config =
-        deployment(~chains=[chain(1), chain(137)]).config->Scenario.withMockSources(
-          ~sources=[(1, source), (137, MockSource.make(Scenario.defaultMethods, ~chainId=137))],
+        deployment(~chains=[chain(1), chain(137)]).config->Scenario.withScriptedSources(
+          ~sources=[(1, source), (137, ScriptedSource.make(Scenario.defaultMethods, ~chainId=137))],
         )
 
       let refusal = switch await indexer.restart(~config, ()) {
@@ -479,11 +479,11 @@ ${storageLines}
       await indexer.waitUntilReady()
       await indexer.waitUntilIdle()
       let config =
-        deployment(~chains=[chain(1), chain(10), chain(137)]).config->Scenario.withMockSources(
+        deployment(~chains=[chain(1), chain(10), chain(137)]).config->Scenario.withScriptedSources(
           ~sources=[
             (1, source),
-            (10, MockSource.make(Scenario.defaultMethods, ~chainId=10)),
-            (137, MockSource.make(Scenario.defaultMethods, ~chainId=137)),
+            (10, ScriptedSource.make(Scenario.defaultMethods, ~chainId=10)),
+            (137, ScriptedSource.make(Scenario.defaultMethods, ~chainId=137)),
           ],
         )
 
@@ -530,8 +530,8 @@ ${storageLines}
         deployment(
           ~chains=[chain(1), chain(137)],
           ~schema=schema ++ "\ntype Extra {\n  id: ID!\n}\n",
-        ).config->Scenario.withMockSources(
-          ~sources=[(1, source), (137, MockSource.make(Scenario.defaultMethods, ~chainId=137))],
+        ).config->Scenario.withScriptedSources(
+          ~sources=[(1, source), (137, ScriptedSource.make(Scenario.defaultMethods, ~chainId=137))],
         )
 
       let refusal = switch await indexer.restart(~config, ()) {
@@ -574,8 +574,8 @@ ${storageLines}
         deployment(
           ~chains=[chain(1), chain(137)],
           ~storage=clickHouseBesidePostgres,
-        ).config->Scenario.withMockSources(
-          ~sources=[(1, source), (137, MockSource.make(Scenario.defaultMethods, ~chainId=137))],
+        ).config->Scenario.withScriptedSources(
+          ~sources=[(1, source), (137, ScriptedSource.make(Scenario.defaultMethods, ~chainId=137))],
         )
 
       let refusal = switch await indexer.restart(~config, ()) {
@@ -622,7 +622,7 @@ Pick one:
         deployment(
           ~chains=[chain(1, ~endBlock=1000)],
           ~overrides={dev: true, projectFlags: "-d indexer --config config.head.yaml"},
-        ).config->Scenario.withMockSources(~sources=[(1, source)])
+        ).config->Scenario.withScriptedSources(~sources=[(1, source)])
 
       let refusal = switch await indexer.restart(~config, ()) {
       | _ => None
@@ -671,8 +671,8 @@ describe("Checking a chain's config addresses where it resumes", () => {
       let config =
         deployment(
           ~chains=[chain(1, ~addresses=[address(2)]), chain(137)],
-        ).config->Scenario.withMockSources(
-          ~sources=[(1, source), (137, MockSource.make(Scenario.defaultMethods, ~chainId=137))],
+        ).config->Scenario.withScriptedSources(
+          ~sources=[(1, source), (137, ScriptedSource.make(Scenario.defaultMethods, ~chainId=137))],
         )
 
       let plain = await refusalOf(indexer.restart(~config, ()))
@@ -716,7 +716,7 @@ describe("Checking a chain's config addresses where it resumes", () => {
         deployment(
           ~chains=[chain(1, ~addresses=[address(2)])],
           ~storage=clickHouseBesidePostgres,
-        ).config->Scenario.withMockSources(~sources=[(1, source)])
+        ).config->Scenario.withScriptedSources(~sources=[(1, source)])
 
       let refusal = await refusalOf(indexer.restart(~config, ()))
       let orphans = await TestClickHouse.query(

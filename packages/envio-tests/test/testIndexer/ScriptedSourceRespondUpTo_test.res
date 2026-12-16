@@ -42,7 +42,7 @@ indexer.onEvent({ contract: "Gravatar", event: "TestEvent" }, async ({ event, co
 
 type seen = {id: string}
 
-describe("MockSource.respondUpTo", () => {
+describe("ScriptedSource.respondUpTo", () => {
   scenario->Scenario.it(
     "answers a backfill bounded below the block and delivers the items each range covers",
     ~sources=[{chain: 1}],
@@ -109,7 +109,7 @@ describe("MockSource.respondUpTo", () => {
       let backfill =
         mock.pendingItemsQueries->Array.map(
           query => (
-            query->MockSource.addresses->Array.map(Address.toString),
+            query->ScriptedSource.addresses->Array.map(Address.toString),
             query.fromBlock,
             query.toBlock,
           ),

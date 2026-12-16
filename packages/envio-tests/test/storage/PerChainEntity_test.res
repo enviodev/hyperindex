@@ -95,14 +95,18 @@ let snakeCaseScenario = Scenario.make(
 // The history prune is asserted through raw SQL against the history tables.
 let pruneScenario = Scenario.make(~supervised=false, ~schema, ~configYaml=makeConfigYaml())
 
-let methods: array<MockSource.method> = [#getHeightOrThrow, #getItemsOrThrow]
-let reorgMethods: array<MockSource.method> = [#getHeightOrThrow, #getItemsOrThrow, #getBlockHashes]
+let methods: array<ScriptedSource.method> = [#getHeightOrThrow, #getItemsOrThrow]
+let reorgMethods: array<ScriptedSource.method> = [
+  #getHeightOrThrow,
+  #getItemsOrThrow,
+  #getBlockHashes,
+]
 
 let asContext = (context: Internal.handlerContext) =>
   context->(Utils.magic: Internal.handlerContext => handlerContext)
 
 // One event per chain, both bumping the id "total".
-let bump = (count: bigint): MockSource.itemMock => {
+let bump = (count: bigint): ScriptedSource.itemMock => {
   blockNumber: 5,
   logIndex: 0,
   handler: async args => {
@@ -112,7 +116,7 @@ let bump = (count: bigint): MockSource.itemMock => {
   },
 }
 
-let setEntities = (~block, ~counter: bigint, ~id="total"): MockSource.itemMock => {
+let setEntities = (~block, ~counter: bigint, ~id="total"): ScriptedSource.itemMock => {
   blockNumber: block,
   logIndex: 0,
   handler: async args => {
@@ -547,7 +551,7 @@ describe("Effect scope under the disabled default", () => {
       source1.resolveGetHeightOrThrow(300)
       source137.resolveGetHeightOrThrow(300)
 
-      let callEffect = (~block): MockSource.itemMock => {
+      let callEffect = (~block): ScriptedSource.itemMock => {
         blockNumber: block,
         logIndex: 0,
         handler: async args => {

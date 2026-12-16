@@ -20,18 +20,19 @@ type item = {
 }
 
 // Bit positions in `item.fields`.
+let instructionFieldBits =
+  [
+    ("programId", 0),
+    ("data", 1),
+    ("path", 2),
+    ("isInner", 3),
+    ("accounts", 4),
+    ("accountArguments", 5),
+  ]->Dict.fromArray
+let logFieldBits = [("kind", 6), ("message", 7)]->Dict.fromArray
 %%private(
-  let instructionFieldBits =
-    [
-      ("programId", 0),
-      ("data", 1),
-      ("path", 2),
-      ("isInner", 3),
-      ("accounts", 4),
-      ("accountArguments", 5),
-    ]->Dict.fromArray
-  let logKindBit = 6
-  let logMessageBit = 7
+  let logKindBit = logFieldBits->Dict.getUnsafe("kind")
+  let logMessageBit = logFieldBits->Dict.getUnsafe("message")
   let hasBit = (fields, bit) => fields->Int.shiftRight(bit)->Int.bitwiseAnd(1) === 1
 )
 

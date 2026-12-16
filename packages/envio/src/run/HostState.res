@@ -184,10 +184,10 @@ let make = (
   ~storage: Persistence.storage,
   ~indexer: Runtime.t,
   ~chains: array<chain>,
-  // What Rust builds each chain from, and the sources JavaScript made for it.
+  // What Rust builds each chain from, and a test's sources for it.
   ~registrations: Core.compiledRegistrations,
   ~startChains: array<Runtime.startChain>=[],
-  ~hostSources: array<(ChainId.t, Runtime.chainSource)>=[],
+  ~scriptedSources: array<Core.scriptedSource>=[],
   ~sourceTiming: Runtime.nativeTiming={},
   ~committedFrontier=Frontier.empty(),
   ~writtenBlocks=WrittenBlocks.make(),
@@ -221,8 +221,7 @@ let make = (
       ~sourceTiming,
       ~registrations,
       ~chains=startChains,
-      ~hostSourcedChainIds=config->Runtime.hostSourcedChainIds,
-      ~hostSources,
+      ~scriptedSources,
       ~logger,
       ~clock,
       ~dispatch=request => dispatch.contents(request),
@@ -285,12 +284,14 @@ let makeFromDbState = (
   ~effectCallRecorder=?,
   // The test indexer's `simulate` items as JSON, by chain id.
   ~simulateByChainId=Dict.make(),
+  // A test's sources: the chain each serves fetches from them instead of
+  // config.yaml's.
+  ~scriptedSources=[],
 ) => {
   let clock =
     sourceTiming->Option.flatMap((timing: Runtime.timing) => timing.clock)->Option.getOr(Clock.real)
   let chains = []
   let startChains = []
-  let hostSources = []
   indexer
   ->Indexer.chains
   ->Array.forEach(({id: chainId}) => {
@@ -316,20 +317,6 @@ let makeFromDbState = (
       simulate: ?(simulateByChainId->Dict.get(chainId->ChainId.toString)),
     })
     ->ignore
-    switch chainConfig->Runtime.hostSourcesOf {
-    // The common case: Rust makes the chain's sources, and no JavaScript
-    // source needs the compiled registrations to read its queries.
-    | [] => ()
-    | sources =>
-      sources
-      ->Runtime.chainSourcesOf(
-        ~clock,
-        ~resolveSelection=registrations.compiled
-        ->Core.compiledChain(chainId)
-        ->JsSource.resolveSelectionOf,
-      )
-      ->Array.forEach(source => hostSources->Array.push((chainId, source))->ignore)
-    }
   })
 
   let storedEffectCaches = indexer->Indexer.storedEffectCaches->Storage.effectCacheRecordsOf
@@ -341,7 +328,7 @@ let makeFromDbState = (
     ~registrations=registrations.compiled,
     ~chains,
     ~startChains,
-    ~hostSources,
+    ~scriptedSources,
     ~sourceTiming=?sourceTiming->Option.map(Runtime.nativeTimingOf),
     ~effectRetries?,
     ~effectCallRecorder?,
