@@ -171,6 +171,11 @@ current-thread tokio runtime, on a thread of its own.
   multicall3 whose part failed or doesn't decode gets that part when viem
   makes its multicall again. Only a read that couldn't connect is made
   again by viem.
+- **HTTP requests.** With a JSON-RPC `batch`, calls go out in the HTTP
+  requests viem's would: viem's schedulers run on timers that fire in the
+  order they started, so a multicall batch split off by `batchSize` joins
+  the JSON-RPC batch at once, the rest of it later, and requests made
+  before a multicall batch go out before it.
 - **`ENVIO_VIEM_RPC_THREADS`** (default 1) sets how many runtime threads
   send requests, each with its own connections. Two served 20-35% more
   unbatched calls per second on 4 cores; single calls made together can
@@ -183,13 +188,6 @@ Where the wire differs from viem's:
   say) is sent once more, by viem: one extra request.
 - Native requests take their ids from a counter of their own, which
   viem's requests don't share: an id can repeat across the two.
-- With both `batch.multicall` and a JSON-RPC `batch`, the same calls can be
-  grouped into fewer HTTP requests: where a multicall batch splits by
-  `batchSize`, viem sends the aggregate3 calls split off early in one HTTP
-  request and the last in another (its scheduler's timer, started again
-  after the split, fires after the JSON-RPC batch's), envio/viem all in
-  one. 10 calls at `batchSize: 100`: viem `[[2,2,2,2],[2]]`, envio/viem
-  `[[2,2,2,2,2]]`.
 - Over HTTPS, reqwest negotiates HTTP/2 and multiplexes every call in flight
   over one connection, where Node's fetch opens one HTTP/1.1 connection per
   concurrent request.

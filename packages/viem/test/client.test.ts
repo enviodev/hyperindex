@@ -441,9 +441,12 @@ test("readContracts batched through multicall3 return what viem returns", async 
     ]);
   await same((c) => many(c), { client: { batch: { multicall: true } } });
   // Batches split by calldata size, and JSON-RPC batched on top: viem sends
-  // the batches it splits early in one HTTP request and the last in another,
-  // envio/viem all in one.
-  await same((c) => many(c), { client: { batch: { multicall: { batchSize: 100 } } }, transport: { batch: true }, sameCalls: true });
+  // the batches it splits early in one HTTP request and the last in another.
+  await same((c) => many(c), { client: { batch: { multicall: { batchSize: 100 } } }, transport: { batch: true } });
+  // A request made before a multicall batch goes in an HTTP request of its own.
+  const plainFirst = (c: any) =>
+    Promise.all([c.getTransactionCount({ address: addresses[1] }), c.readContract({ address: token, abi, functionName: "name" }), c.getBlockNumber({ cacheTime: 0 })]);
+  await same(plainFirst, { client: { batch: { multicall: true } }, transport: { batch: true } });
   // Before multicall3 was deployed, each call goes alone.
   await same((c) => many(c, 1_000_000n), { client: { batch: { multicall: true } } });
   // A call that fails in the batch, or whose part doesn't decode, errors as

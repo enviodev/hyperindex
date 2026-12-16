@@ -918,18 +918,29 @@ pub(crate) unsafe extern "C" fn rpc_flush(env: napi_env, info: napi_callback_inf
                 })
             }));
             let batched = endpoint.batch_size > 0;
-            let mut wires = wires.into_iter().peekable();
-            while wires.peek().is_some() {
-                let chunk: Vec<Wire> = wires.by_ref().take(endpoint.batch_size.max(1)).collect();
-                let spread = !batched && chunk.iter().all(|wire| wire.kind != WireKind::Aggregate);
-                let send = send_chunk(Arc::clone(&endpoint), Arc::clone(&shared), chunk, batched);
-                // Single calls are independent requests: spread them over
-                // the lanes. Batches and multicalls stay on this lane, so
-                // they go out in the order the calls came.
-                if spread {
-                    runtime().spawn(send);
-                } else {
-                    tokio::spawn(send);
+            // Unbatched, each wire is a request of its own.
+            let requests = if batched {
+                wires
+            } else {
+                vec![wires.into_iter().flatten().collect()]
+            };
+            for wires in requests {
+                let mut wires = wires.into_iter().peekable();
+                while wires.peek().is_some() {
+                    let chunk: Vec<Wire> =
+                        wires.by_ref().take(endpoint.batch_size.max(1)).collect();
+                    let spread =
+                        !batched && chunk.iter().all(|wire| wire.kind != WireKind::Aggregate);
+                    let send =
+                        send_chunk(Arc::clone(&endpoint), Arc::clone(&shared), chunk, batched);
+                    // Single calls are independent requests: spread them over
+                    // the lanes. Batches and multicalls stay on this lane, so
+                    // they go out in the order the calls came.
+                    if spread {
+                        runtime().spawn(send);
+                    } else {
+                        tokio::spawn(send);
+                    }
                 }
             }
         });
@@ -937,22 +948,77 @@ pub(crate) unsafe extern "C" fn rpc_flush(env: napi_env, info: napi_callback_inf
     }
 }
 
-/// The wire calls for `queued`, multicalls grouped and encoded, and the
-/// calls whose aggregate3 could not be encoded, for viem to make.
-fn plan_wires(queued: &[Queued]) -> (Vec<Wire>, Vec<(u32, Option<u32>)>) {
-    let mut wires = Vec::new();
+/// A call viem makes itself: its id and plan.
+type Fallback = (u32, Option<u32>);
+
+/// The wire calls for `queued`, multicalls grouped and encoded, in the HTTP
+/// requests a batching transport sends them in, and the calls whose
+/// aggregate3 could not be encoded, for viem to make.
+///
+/// As viem's schedulers, which run on timers that fire in the order they
+/// were made: the JSON-RPC batch's timer starts with the first request it
+/// queues; a multicall batch's starts with its first call, and again with
+/// the call that splits it off by size, the split-off aggregate3 call
+/// joining the JSON-RPC batch at once. A JSON-RPC timer sends what it has
+/// queued; a multicall timer queues its aggregate3 call.
+fn plan_wires(queued: &[Queued]) -> (Vec<Vec<Wire>>, Vec<Fallback>) {
+    enum Timer {
+        Requests,
+        // A multicall batch's (group, batch).
+        Multicall(usize, usize),
+    }
+    // Each call as (id, plan, to, data).
+    type Member<'a> = (u32, u32, &'a str, &'a str);
+    struct Group<'a> {
+        key: (&'a str, &'a str),
+        limit: usize,
+        batch: usize,
+        calls: Vec<Member<'a>>,
+        size: usize,
+    }
+    let mut chunks: Vec<Vec<Wire>> = Vec::new();
     let mut fallbacks = Vec::new();
-    // Multicall groups by (contract, block), in the order calls came:
-    // each call as (id, plan, to, data, batch size).
-    type Member<'a> = (u32, u32, &'a str, &'a str, usize);
-    let mut groups: Vec<((&str, &str), Vec<Member<'_>>)> = Vec::new();
+    let mut requests: Vec<Wire> = Vec::new();
+    let mut requests_timer = false;
+    let mut timers: Vec<Timer> = Vec::new();
+    let mut groups: Vec<Group<'_>> = Vec::new();
+    let enqueue = |wire: Wire,
+                   requests: &mut Vec<Wire>,
+                   timers: &mut Vec<Timer>,
+                   requests_timer: &mut bool| {
+        if !*requests_timer {
+            *requests_timer = true;
+            timers.push(Timer::Requests);
+        }
+        requests.push(wire);
+    };
+    let aggregate =
+        |group: &mut Group<'_>, fallbacks: &mut Vec<(u32, Option<u32>)>| -> Option<Wire> {
+            let calls = std::mem::take(&mut group.calls);
+            group.size = 0;
+            group.batch += 1;
+            let pairs: Vec<(&str, &str)> = calls.iter().map(|call| (call.2, call.3)).collect();
+            let (address, block) = group.key;
+            match aggregate3(&pairs) {
+                Some(data) => Some(Wire {
+                    method: "eth_call".to_owned(),
+                    params: Some(format!(r#"{{"to":"{address}","data":"{data}"}},"{block}""#)),
+                    members: calls.iter().map(|call| (call.0, Some(call.1))).collect(),
+                    kind: WireKind::Aggregate,
+                }),
+                None => {
+                    fallbacks.extend(calls.iter().map(|call| (call.0, Some(call.1))));
+                    None
+                }
+            }
+        };
     for call in queued {
-        match &call.work {
+        let wire = match &call.work {
             Work::Request {
                 method,
                 params,
                 indexing,
-            } => wires.push(Wire {
+            } => Wire {
                 method: method.clone(),
                 params: params.clone(),
                 members: vec![(call.id, None)],
@@ -960,62 +1026,83 @@ fn plan_wires(queued: &[Queued]) -> (Vec<Wire>, Vec<(u32, Option<u32>)>) {
                     Some(topic_addresses) => WireKind::IndexedRequest(*topic_addresses),
                     None => WireKind::Request,
                 },
-            }),
+            },
             Work::Call {
                 plan,
                 to,
                 data,
                 block,
                 multicall: None,
-            } => wires.push(Wire {
+            } => Wire {
                 method: "eth_call".to_owned(),
                 params: Some(format!(r#"{{"data":"{data}","to":"{to}"}},"{block}""#)),
                 members: vec![(call.id, Some(*plan))],
                 kind: WireKind::Call,
-            }),
+            },
             Work::Call {
                 plan,
                 to,
                 data,
                 block,
-                multicall: Some((address, size)),
+                multicall: Some((address, batch_size)),
             } => {
                 let key = (address.as_str(), block.as_str());
-                let member = (call.id, *plan, to.as_str(), data.as_str(), *size);
-                match groups.iter_mut().find(|(k, _)| *k == key) {
-                    Some((_, calls)) => calls.push(member),
-                    None => groups.push((key, vec![member])),
+                let g = match groups.iter().position(|group| group.key == key) {
+                    Some(g) => g,
+                    None => {
+                        groups.push(Group {
+                            key,
+                            limit: batch_size * 2,
+                            batch: 0,
+                            calls: Vec::new(),
+                            size: 0,
+                        });
+                        groups.len() - 1
+                    }
+                };
+                let size = data.len() - 2;
+                let group = &mut groups[g];
+                // A call that would take the batch past its size sends the
+                // batch now.
+                if !group.calls.is_empty()
+                    && group.size + size > group.limit
+                    && let Some(wire) = aggregate(group, &mut fallbacks)
+                {
+                    enqueue(wire, &mut requests, &mut timers, &mut requests_timer);
+                }
+                let group = &mut groups[g];
+                if group.calls.is_empty() {
+                    timers.push(Timer::Multicall(g, group.batch));
+                }
+                group
+                    .calls
+                    .push((call.id, *plan, to.as_str(), data.as_str()));
+                group.size += size;
+                continue;
+            }
+        };
+        enqueue(wire, &mut requests, &mut timers, &mut requests_timer);
+    }
+    let mut next = 0;
+    while next < timers.len() {
+        match timers[next] {
+            Timer::Requests => {
+                chunks.push(std::mem::take(&mut requests));
+                requests_timer = false;
+            }
+            Timer::Multicall(g, batch) => {
+                let group = &mut groups[g];
+                if group.batch == batch
+                    && !group.calls.is_empty()
+                    && let Some(wire) = aggregate(group, &mut fallbacks)
+                {
+                    enqueue(wire, &mut requests, &mut timers, &mut requests_timer);
                 }
             }
         }
+        next += 1;
     }
-    for ((address, block), calls) in groups {
-        // As viem's scheduler: a call that would take the batch past its
-        // size starts the next one.
-        let limit = calls[0].4 * 2;
-        let mut start = 0;
-        let mut size = 0;
-        for i in 0..=calls.len() {
-            let next = calls.get(i).map_or(0, |call| call.3.len() - 2);
-            if i == calls.len() || (i > start && size + next > limit) {
-                let chunk = &calls[start..i];
-                let pairs: Vec<(&str, &str)> = chunk.iter().map(|call| (call.2, call.3)).collect();
-                match aggregate3(&pairs) {
-                    Some(data) => wires.push(Wire {
-                        method: "eth_call".to_owned(),
-                        params: Some(format!(r#"{{"to":"{address}","data":"{data}"}},"{block}""#)),
-                        members: chunk.iter().map(|call| (call.0, Some(call.1))).collect(),
-                        kind: WireKind::Aggregate,
-                    }),
-                    None => fallbacks.extend(chunk.iter().map(|call| (call.0, Some(call.1)))),
-                }
-                start = i;
-                size = 0;
-            }
-            size += next;
-        }
-    }
-    (wires, fallbacks)
+    (chunks, fallbacks)
 }
 
 /// Sends `chunk` in one HTTP request and finishes each of its calls.
