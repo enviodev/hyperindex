@@ -371,3 +371,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "tls_final_invariant_tests.rs"]
+mod final_invariant_tests;

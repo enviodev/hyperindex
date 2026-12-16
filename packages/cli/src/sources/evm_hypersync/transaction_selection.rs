@@ -120,3 +120,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "transaction_selection_final_invariant_tests.rs"]
+mod final_invariant_tests;

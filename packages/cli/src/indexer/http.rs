@@ -370,3 +370,7 @@ fn js_number<S: Serializer>(value: &f64, serializer: S) -> Result<S::Ok, S::Erro
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+#[path = "http_final_invariant_tests.rs"]
+mod final_invariant_tests;

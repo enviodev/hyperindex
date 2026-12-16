@@ -20,4 +20,6 @@ pub(crate) mod system_config;
 pub(crate) mod validation;
 
 #[cfg(test)]
+mod final_b_invariant_tests;
+#[cfg(test)]
 mod invariant_tests;

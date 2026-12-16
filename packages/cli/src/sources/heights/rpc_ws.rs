@@ -336,3 +336,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "rpc_ws_final_invariant_tests.rs"]
+mod final_invariant_tests;

@@ -123,6 +123,10 @@ fn parse_mcp_payload(raw: &str) -> Result<Value> {
 }
 
 #[cfg(test)]
+#[path = "tools_final_invariant_tests.rs"]
+mod final_invariant_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::clap_definitions::{FetchDocsArgs, SearchDocsArgs};

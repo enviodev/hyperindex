@@ -369,6 +369,10 @@ fn encode(buf: &mut Vec<u8>, line: &Line) {
 }
 
 #[cfg(test)]
+#[path = "session_final_invariant_tests.rs"]
+mod final_invariant_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::indexer::metrics::ChainMetrics;

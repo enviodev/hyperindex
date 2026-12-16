@@ -236,6 +236,10 @@ mod json_value {
     }
 }
 
+#[cfg(test)]
+#[path = "contract_import_templates_final_invariant_tests.rs"]
+mod final_invariant_tests;
+
 use super::env_template;
 use crate::{
     config_parsing::{

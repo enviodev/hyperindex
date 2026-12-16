@@ -520,3 +520,7 @@ impl Fetcher {
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[path = "fetcher_final_invariant_tests.rs"]
+mod final_invariant_tests;

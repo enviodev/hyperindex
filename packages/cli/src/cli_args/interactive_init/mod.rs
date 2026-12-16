@@ -1,4 +1,7 @@
 mod evm_prompts;
+#[cfg(test)]
+#[path = "interactive_init_final_invariant_tests.rs"]
+mod final_invariant_tests;
 mod fuel_prompts;
 mod inquire_helpers;
 mod shared_prompts;

@@ -24,6 +24,8 @@ pub(crate) mod service;
 pub(crate) mod types;
 
 #[cfg(test)]
+mod final_d_invariant_tests;
+#[cfg(test)]
 mod invariant_tests;
 #[cfg(test)]
 mod invariant_tests_2;

@@ -112,3 +112,7 @@ field_enum_convert!(
         SourceHash,
     ]
 );
+
+#[cfg(test)]
+#[path = "field_selection_final_invariant_tests.rs"]
+mod final_invariant_tests;

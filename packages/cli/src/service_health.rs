@@ -79,3 +79,7 @@ pub(crate) async fn fetch_hasura_healthz_with_retry() -> EndpointHealth {
         refetch_delay += BACKOFF_INCREMENT;
     }
 }
+
+#[cfg(test)]
+#[path = "service_health_final_invariant_tests.rs"]
+mod final_invariant_tests;

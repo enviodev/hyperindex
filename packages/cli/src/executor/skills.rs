@@ -157,6 +157,10 @@ pub(super) fn run_update(project_paths: &ParsedProjectPaths) -> Result<()> {
 }
 
 #[cfg(test)]
+#[path = "skills_final_invariant_tests.rs"]
+mod final_invariant_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use tempdir::TempDir;

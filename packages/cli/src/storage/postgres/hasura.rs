@@ -386,3 +386,7 @@ fn relationships<'a>(entity: &'a Entity, schema: &'a Schema) -> Vec<Relationship
     });
     derived.chain(references).collect()
 }
+
+#[cfg(test)]
+#[path = "hasura_final_invariant_tests.rs"]
+mod final_invariant_tests;

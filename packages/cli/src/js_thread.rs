@@ -325,6 +325,10 @@ impl<Args: JsValuesTupleIntoVec + Send + 'static> JsCallback<Args> {
     }
 }
 
+#[cfg(test)]
+#[path = "js_thread_final_invariant_tests.rs"]
+mod final_invariant_tests;
+
 impl JsTask {
     fn poll(self: &Arc<Self>) {
         self.polling.store(true, Ordering::SeqCst);

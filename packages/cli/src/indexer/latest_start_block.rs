@@ -172,3 +172,7 @@ async fn read_head_once(
          height request.{failures}"
     ))
 }
+
+#[cfg(test)]
+#[path = "latest_start_block_final_invariant_tests.rs"]
+mod final_invariant_tests;

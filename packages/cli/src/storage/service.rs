@@ -517,3 +517,7 @@ fn waited_on(word: tokio::sync::oneshot::Receiver<bool>) -> (Gate, Arc<AtomicU64
     });
     (gate, waited)
 }
+
+#[cfg(test)]
+#[path = "service_final_invariant_tests.rs"]
+mod final_invariant_tests;

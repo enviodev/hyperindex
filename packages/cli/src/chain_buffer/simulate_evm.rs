@@ -97,3 +97,7 @@ pub(crate) fn push_simulated_transaction(
     .map_err(|error| anyhow::anyhow!("transaction {block_number}/{index}: {error}"))?;
     push_transaction(builder, &decoded, mask)
 }
+
+#[cfg(test)]
+#[path = "simulate_evm_final_invariant_tests.rs"]
+mod final_invariant_tests;

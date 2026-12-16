@@ -522,6 +522,10 @@ fn shell_quote(s: &str) -> String {
 }
 
 #[cfg(test)]
+#[path = "init_final_invariant_tests.rs"]
+mod final_invariant_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::cli_args::init_config::PackageManager;

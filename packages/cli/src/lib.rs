@@ -37,6 +37,10 @@ mod constants;
 mod core_invariant_tests;
 mod docker_env;
 mod executor;
+#[cfg(test)]
+mod final_a_invariant_tests;
+#[cfg(test)]
+mod final_c_invariant_tests;
 mod hex;
 mod hypersync_http;
 mod js_number;
