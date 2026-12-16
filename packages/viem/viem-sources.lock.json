@@ -117,6 +117,8 @@
     "src/actions/wallet/sendTransactionSync.ts": "3f90c295fba996d7c38d99b9fce9cb0c8efff302bb4db5d1234fccb164970104",
     "src/actions/wallet/writeContract.ts": "4f50692bf6dd2f81ae02c2c2c571c4f8e523a4568db6605a37ae0a57c4144255",
     "src/actions/wallet/writeContractSync.ts": "f2319bded8f245e5c429093004f45f66c2bdb89c65e0b75288fba999d484e5cf",
+    "src/celo/formatters.ts": "4c5dd200818798afb3b3bb1254af448c00ab91996376df6a5e36475e12934aa1",
+    "src/celo/utils.ts": "b28e45de932e2f5998a479f8a288b90954f0523f51ac6fbb59447b36c481b643",
     "src/clients/createClient.ts": "91d73671429060e079eeadb8fd2eaa75e19e96ff3bf76ea392f7d81a64cbf479",
     "src/clients/createPublicClient.ts": "4be4faf5ddda798dc2152a44f6328f0ba0e3eb3706b9f32e80e34d86822c9163",
     "src/clients/decorators/public.ts": "8f0a25796382010d18c8250fa97fbfd01e91b054d65a31bdb788852abea90411",
@@ -307,6 +309,8 @@
     "src/utils/unit/parseEther.ts": "063792e0976dffbfdfe3915385bcc5bf28ad4f8c0e32601827a1495792e3f36f",
     "src/utils/unit/parseGwei.ts": "4f53d78474ac3d25ec593e1fe83a5f23923472a1e6264536d59c2ea76328e008",
     "src/utils/unit/parseUnits.ts": "da7d42d70ba0357e9841501e659487d2cbb5380fe875fdb8306b24afe0e48542",
-    "src/utils/wait.ts": "41df5b906c9d14e85da96da8fe7f3d12851e831e45688001827da4e10381d9b9"
+    "src/utils/wait.ts": "41df5b906c9d14e85da96da8fe7f3d12851e831e45688001827da4e10381d9b9",
+    "src/zksync/constants/number.ts": "e9568a1f1f53b35fc228dca2423db611af64c82878175df1a3bc30c89cda4800",
+    "src/zksync/formatters.ts": "04c5bcae5b782b22f4ab8eca30ae67d18651e5bb799c9230f986a6c07ec94f79"
   }
 }

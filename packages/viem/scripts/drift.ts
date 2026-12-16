@@ -40,10 +40,12 @@ type Sources = {
 
 /**
  * viem sources an override ports beyond its own function's imports, relative
- * to viem's root: format.js builds what OP Stack chains' formatters build.
+ * to viem's root: format.js builds what OP Stack chains' formatters build,
+ * and readContract relies on Celo's and ZKsync's request formatters adding
+ * nothing to a plain call.
  */
 const alsoPorted: Record<string, string[]> = {
-  createPublicClient: ["src/op-stack/formatters.ts"],
+  createPublicClient: ["src/op-stack/formatters.ts", "src/celo/formatters.ts", "src/zksync/formatters.ts"],
 };
 
 const sourcesOf = (version: string, names: string[]): Sources => {

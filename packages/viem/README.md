@@ -106,8 +106,9 @@ current-thread tokio runtime, on a thread of its own.
   the `eth_call` (grouped into multicall3 `aggregate3` calls as viem groups
   them, with `batch.multicall`), and the reply is hex-decoded and
   ABI-decoded in Rust with the ABI's compiled plan. A client with an
-  `account`, a chain `transactionRequest` formatter or deployless multicall
-  is viem's.
+  `account`, deployless multicall or a chain `transactionRequest` formatter
+  is viem's, except Celo's and ZKsync's, which add nothing to a call this
+  path takes (recognized by identity, as below).
 - **`getBlock`, `getTransaction`, `getTransactionReceipt`, `getLogs`.** Rust
   indexes the reply (`src/json_index.rs`): where each value sits, in the
   same pass that reads the JSON-RPC envelope, with each object's shape (its

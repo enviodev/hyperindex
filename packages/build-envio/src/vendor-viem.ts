@@ -19,6 +19,7 @@
  */
 
 import * as fs from "node:fs";
+import * as os from "node:os";
 import * as path from "node:path";
 import { createHash } from "node:crypto";
 import { parseArgs } from "node:util";
@@ -46,23 +47,40 @@ export const viemSubpaths = (viemDir: string): string[] =>
 
 export const subpathFile = (subpath: string): string => (subpath === "." ? "index" : subpath.slice(2));
 
+/**
+ * viem's chain formatters that envio/viem recognizes by identity (the same
+ * functions the chains share): it builds what OP Stack's build natively, and
+ * Celo's and ZKsync's request formatters add nothing to a plain call. Not a
+ * subpath of viem, so the entry imports their files.
+ */
+const CHAIN_FORMATTERS = { opStack: "op-stack", celo: "celo", zksync: "zksync" };
+
 const vendorJs = async (viemDir: string, subpaths: string[], jsDir: string): Promise<void> => {
-  await bundle({
-    fromDir: viemDir,
-    entryPoints: [
-      ...subpaths.map((subpath) => ({
-        in: subpath === "." ? "viem" : `viem/${subpath.slice(2)}`,
-        out: subpathFile(subpath),
-      })),
-      // For envio/viem's format.js, which recognizes a chain's OP Stack
-      // formatters by identity: the same functions the chains above share,
-      // without loading the op-stack subpath's chains.
-      { in: path.join(viemDir, "_esm/op-stack/formatters.js"), out: "internal/op-stack-formatters" },
-    ],
-    outdir: jsDir,
-    // ws loads its optional native speedups in a try/catch.
-    external: ["bufferutil", "utf-8-validate"],
-  });
+  const entryDir = fs.mkdtempSync(path.join(os.tmpdir(), "envio-viem-entry-"));
+  const chainFormatters = path.join(entryDir, "chain-formatters.js");
+  fs.writeFileSync(
+    chainFormatters,
+    Object.entries(CHAIN_FORMATTERS)
+      .map(([name, dir]) => `export { formatters as ${name} } from ${JSON.stringify(path.join(viemDir, "_esm", dir, "formatters.js"))};\n`)
+      .join(""),
+  );
+  try {
+    await bundle({
+      fromDir: viemDir,
+      entryPoints: [
+        ...subpaths.map((subpath) => ({
+          in: subpath === "." ? "viem" : `viem/${subpath.slice(2)}`,
+          out: subpathFile(subpath),
+        })),
+        { in: chainFormatters, out: "internal/chain-formatters" },
+      ],
+      outdir: jsDir,
+      // ws loads its optional native speedups in a try/catch.
+      external: ["bufferutil", "utf-8-validate"],
+    });
+  } finally {
+    fs.rmSync(entryDir, { recursive: true, force: true });
+  }
   // Node looks up the package scope of every module it loads, directory by
   // directory up to the nearest package.json. One here ends that walk for the
   // hundred or so chunks: `import("envio/viem")` takes about 10 ms less.

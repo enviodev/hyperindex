@@ -16,7 +16,7 @@
 import * as viem from "./vendor/js/index.js";
 // viem's OP Stack formatters (op-stack/formatters.ts), which 62 of viem's
 // chains share.
-import { formatters as opStack } from "./vendor/js/internal/op-stack-formatters.js";
+import { opStack } from "./vendor/js/internal/chain-formatters.js";
 
 // viem's tables (utils/formatters/transaction.ts, transactionReceipt.ts).
 const transactionType = { "0x0": "legacy", "0x1": "eip2930", "0x2": "eip1559", "0x3": "eip4844", "0x4": "eip7702" };

@@ -34,7 +34,7 @@ const OPTIONAL_IMPORTS = new Set(["bufferutil", "utf-8-validate", "mppx"]);
 // envio/viem's vendored viem (vendor-viem.ts): its code, types and licenses.
 const REQUIRED_VENDORED_VIEM = [
   "viem/vendor/js/index.js",
-  "viem/vendor/js/internal/op-stack-formatters.js",
+  "viem/vendor/js/internal/chain-formatters.js",
   "viem/vendor/js/package.json",
   "viem/vendor/types/entries/index.d.ts",
   "viem/vendor/licenses",

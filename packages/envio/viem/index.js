@@ -13,6 +13,7 @@ export { http } from "./http.js";
 import * as viemActions from "./vendor/js/actions.js";
 import { NotFound, nativeCalls, sendCall, sendIndexed, viemOnly } from "./http.js";
 import { IndexedReply, formatContextsOf, formatList, formatObject, viemFormat } from "./format.js";
+import { celo, zksync } from "./vendor/js/internal/chain-formatters.js";
 
 const addressRegex = /^0x[a-fA-F0-9]{40}$/;
 
@@ -1260,7 +1261,7 @@ export function encodeEventTopics(parameters) {
 // - `readContract` sends the call from Rust (see http.js), batched through
 //   multicall3 as viem would batch it, where viem would send it the same
 //   way: no account, overrides, deployless multicall or chain request
-//   format;
+//   format but Celo's and ZKsync's;
 // - `getBlock`, `getTransaction`, `getTransactionReceipt` and `getLogs`
 //   build their result from the reply as the addon indexed it (format.js),
 //   where the chain has no formatter of its own for it or OP Stack's.
@@ -1280,7 +1281,7 @@ export function createPublicClient(parameters) {
       getTransactionReceiptNatively(client, calls, contexts.receipt, parameters);
   if (
     client.account === undefined &&
-    !formatters?.transactionRequest &&
+    addsNothingToACall(formatters?.transactionRequest) &&
     !(typeof client.batch?.multicall === "object" && client.batch.multicall.deployless)
   ) {
     const viemReadContract = client.readContract;
@@ -1288,6 +1289,13 @@ export function createPublicClient(parameters) {
   }
   return client.extend(() => actions);
 }
+
+// Whether a chain's transactionRequest formatter leaves the request of a
+// readContract this path takes (no fee, nonce or chain-specific fields) as
+// viem's own formatter makes it: none, Celo's (a fee currency or CIP-64 fees
+// only) and ZKsync's (EIP-712 fields only).
+const addsNothingToACall = (formatter) =>
+  formatter === undefined || formatter === celo.transactionRequest || formatter === zksync.transactionRequest;
 
 // `client`, its requests made with `signal`: for an action the addon
 // failed (see sendIndexed).

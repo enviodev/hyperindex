@@ -6,6 +6,7 @@ import zlib from "node:zlib";
 import * as viem from "viem";
 import * as envio from "envio/viem";
 import * as envioChains from "envio/viem/chains";
+import * as viemChains from "viem/chains";
 import { base, mainnet } from "viem/chains";
 import { afterAll, beforeAll, expect, test } from "vitest";
 
@@ -79,7 +80,8 @@ const result = (data: string) => {
       return "0x";
   }
 };
-const multicall3 = mainnet.contracts.multicall3.address.toLowerCase();
+// The multicall3 contracts of the chains the tests use: most share one address, ZKsync has its own.
+const multicall3s = new Set([mainnet, viemChains.zksync].map((chain) => chain.contracts.multicall3.address.toLowerCase()));
 // aggregate3 answers each call as `result` does; a call that returns
 // nothing fails, as a revert would.
 const aggregate = (data: string) => {
@@ -95,7 +97,7 @@ const answering: Handler = (request) => ({
     jsonrpc: "2.0",
     id: request.id,
     result:
-      request.method !== "eth_call" ? "0x1" : request.params[0].to?.toLowerCase() === multicall3 ? aggregate(request.params[0].data) : result(request.params[0].data),
+      request.method !== "eth_call" ? "0x1" : multicall3s.has(request.params[0].to?.toLowerCase()) ? aggregate(request.params[0].data) : result(request.params[0].data),
   },
 });
 
@@ -121,6 +123,8 @@ const same = async (
   run: (client: any) => Promise<unknown>,
   options: {
     transport?: Record<string, unknown>;
+    /** A chain of viem's, each library's own object. */
+    chain?: keyof typeof viemChains;
     client?: Record<string, unknown>;
     url?: string;
     sameRequests?: boolean;
@@ -132,7 +136,11 @@ const same = async (
   } = {},
 ) => {
   const make = (lib: any) =>
-    lib.createPublicClient({ chain: mainnet, ...options.client, transport: lib.http(options.url ?? url, { retryCount: 0, ...options.transport }) });
+    lib.createPublicClient({
+      chain: options.chain === undefined ? mainnet : (lib === envio ? envioChains : viemChains)[options.chain],
+      ...options.client,
+      transport: lib.http(options.url ?? url, { retryCount: 0, ...options.transport }),
+    });
   seen.length = 0;
   const expected = await outcome(() => run(make(viem)));
   const viemRequests = requests();
@@ -154,6 +162,27 @@ test("readContract returns what viem returns, for each output shape", async () =
   handler = answering;
   for (const [functionName, args] of [["balanceOf", [addresses[5]]], ["pair", [12345n]], ["name", []], ["info", []]] as const)
     await same((c) => c.readContract({ address: token, abi, functionName, args }));
+});
+
+test("readContract on chains whose request formatters add nothing to a call (Celo, ZKsync) sends and returns what viem does, without JSON.parse", async () => {
+  handler = answering;
+  const read = (c: any) => c.readContract({ address: token, abi, functionName: "balanceOf", args: [addresses[5]] });
+  const parses: Record<string, number> = {};
+  for (const chain of ["celo", "zksync"] as const) {
+    await same(read, { chain });
+    await same((c) => Promise.all(addresses.slice(0, 8).map((a) => c.readContract({ address: token, abi, functionName: "balanceOf", args: [a] }))), { chain, client: { batch: { multicall: true } } });
+    const client = envio.createPublicClient({ chain: envioChains[chain], transport: envio.http(url) });
+    await read(client);
+    parses[chain] = 0;
+    JSON.parse = (...args: Parameters<typeof JSON.parse>) => (parses[chain]++, parseJson(...args));
+    try {
+      await read(client);
+    } finally {
+      JSON.parse = parseJson;
+    }
+  }
+  expect(parses).toEqual({ celo: 0, zksync: 0 });
+  seen.length = 0;
 });
 
 test("readContract sends the block it is given", async () => {
