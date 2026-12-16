@@ -412,7 +412,10 @@ export function decodeEventLog(parameters) {
 // The event a strict decodeEventLog returns for a log whose first topic
 // selects `row` of `compiled`'s events, or `undefined` where viem's must
 // decide (and maybe throw).
-const decodeEventOfRow = (compiled, row, data, topics) => {
+// `addresses`, when given, maps the address topics already decoded in this
+// call to their address: one call's logs often share addresses, and
+// checksumming one hashes it.
+const decodeEventOfRow = (compiled, row, data, topics, addresses) => {
   const plan = compiled.eventPlans[row];
   if (plan === null) return undefined;
   const { indexed, addressPair } = plan;
@@ -420,8 +423,18 @@ const decodeEventOfRow = (compiled, row, data, topics) => {
   let pair;
   if (addressPair !== null) {
     const [first, second] = addressPair;
-    const both = topics[first + 1] && topics[second + 1] ? native.topicAddressPair(topics[first + 1], topics[second + 1]) : undefined;
-    if (both !== undefined) pair = [first, both.slice(0, 42), second, both.slice(42)];
+    const firstTopic = topics[first + 1];
+    const secondTopic = topics[second + 1];
+    const firstAddress = addresses?.get(firstTopic);
+    const secondAddress = addresses?.get(secondTopic);
+    if (firstAddress !== undefined && secondAddress !== undefined) pair = [first, firstAddress, second, secondAddress];
+    else {
+      const both = firstTopic && secondTopic ? native.topicAddressPair(firstTopic, secondTopic) : undefined;
+      if (both !== undefined) {
+        pair = [first, both.slice(0, 42), second, both.slice(42)];
+        addresses?.set(firstTopic, pair[1]).set(secondTopic, pair[3]);
+      }
+    }
   }
   for (let i = 0; i < indexed.length; i++) {
     const topic = topics[i + 1];
@@ -473,6 +486,7 @@ export function parseEventLogs(parameters) {
   if (!plainEventsOf(abi, compiled)) return viem.parseEventLogs(parameters);
   for (const log of logs) if (log?.eventName !== undefined) return viem.parseEventLogs(parameters);
   const eventName = !parameters.eventName ? undefined : Array.isArray(parameters.eventName) ? parameters.eventName : [parameters.eventName];
+  const addresses = new Map();
   const result = [];
   for (const log of logs) {
     const formattedLog = typeof log.blockNumber === "string" ? viem.formatLog(log) : log;
@@ -487,7 +501,7 @@ export function parseEventLogs(parameters) {
     let event;
     if (topics.length - 1 >= indexedInputs && (indexedInputs === inputs.length || (data && data !== "0x"))) {
       try {
-        event = decodeEventOfRow(compiled, row, data, topics) ?? viem.decodeEventLog({ abi, data, topics, strict: true });
+        event = decodeEventOfRow(compiled, row, data, topics, addresses) ?? viem.decodeEventLog({ abi, data, topics, strict: true });
       } catch {}
     }
     if (event === undefined) {
