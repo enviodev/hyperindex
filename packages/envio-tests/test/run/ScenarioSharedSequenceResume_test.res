@@ -43,7 +43,7 @@ let setEntity = (~id) =>
     context.entity.set({id, value: id})
   }
 
-let feed = async (indexer: IndexerRunner.t, ~source: MockSource.t, ~blockNumber, ~id) => {
+let feed = async (indexer: IndexerRunner.t, ~source: ScriptedSource.t, ~blockNumber, ~id) => {
   await source.expectItemsQueries([
     {
       coversBlock: blockNumber,

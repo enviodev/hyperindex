@@ -40,9 +40,9 @@ indexer.onEvent({ contract: "Token", event: "Transfer" }, async ({ event, contex
 `,
 )
 
-let methods: array<MockSource.method> = [#getHeightOrThrow, #getItemsOrThrow, #getBlockHashes]
+let methods: array<ScriptedSource.method> = [#getHeightOrThrow, #getItemsOrThrow, #getBlockHashes]
 
-let failWithBackoff = MockSource.Fail(
+let failWithBackoff = ScriptedSource.Fail(
   Source.Backoff({message: "Failed getting data for the block range.", backoffMillis: 5000}),
 )
 

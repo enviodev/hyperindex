@@ -1018,11 +1018,14 @@ mod tests {
         // SVM gets the same temporal gate as EVM and Fuel: an instruction from
         // before the program's registration slot never reaches its handler.
         let owned = program_named("Owned", PROG_A, vec![ix(Some("0x21"), vec![reg(0, false)])]);
-        let store = AddressStore::new_svm(vec![crate::address_store::AddressStoreContract {
-            name: "Owned".to_string(),
-            start_block: None,
-            depends_on_addresses: true,
-        }])
+        let store = AddressStore::with_ecosystem(
+            crate::chain_buffer::Ecosystem::Svm,
+            vec![crate::address_store::AddressStoreContract {
+                name: "Owned".to_string(),
+                start_block: None,
+                depends_on_addresses: true,
+            }],
+        )
         .unwrap();
         store
             .register_batch(vec![crate::address_store::AddressRegistration {

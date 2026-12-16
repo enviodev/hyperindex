@@ -9,7 +9,7 @@ let contractB = "0xb000000000000000000000000000000000000001"
 let dynamic1 = "0x0000000000000000000000000000000000000001"
 let dynamic2 = "0x0000000000000000000000000000000000000002"
 
-let pendingQueries = async (sourceMock: MockSource.t) => {
+let pendingQueries = async (sourceMock: ScriptedSource.t) => {
   await sourceMock.expectItemsQueries([{reply: LeavePending}])
   sourceMock.pendingItemsQueries->summarize
 }
@@ -31,7 +31,7 @@ let registeringItem = (
   ~logIndex=0,
   ~emitter,
   contractAddress,
-): MockSource.itemMock => {
+): ScriptedSource.itemMock => {
   event: `${emitter}.Register`,
   blockNumber,
   logIndex,
@@ -43,13 +43,13 @@ let registeringItem = (
 // partitions from the stored static and dynamic addresses together.
 let restartWithRegistered = async (
   ~indexer: IndexerRunner.t,
-  ~sourceMock: MockSource.t,
+  ~sourceMock: ScriptedSource.t,
   ~emitter,
   ~otherStartingPartitionIds=[],
   ~partitionIdsToFinish,
   addresses,
 ) => {
-  let finish = (partitionId): MockSource.expectedItemsQuery => {
+  let finish = (partitionId): ScriptedSource.expectedItemsQuery => {
     partitionId,
     reply: Respond({items: [], latestFetchedBlockNumber: 100}),
   }
@@ -65,7 +65,7 @@ let restartWithRegistered = async (
             ),
             latestFetchedBlockNumber: 100,
           }),
-        }: MockSource.expectedItemsQuery
+        }: ScriptedSource.expectedItemsQuery
       ),
     ]->Array.concat(otherStartingPartitionIds->Array.map(finish)),
   )
@@ -75,7 +75,7 @@ let restartWithRegistered = async (
     ->Array.concat(
       ["0"]
       ->Array.concat(otherStartingPartitionIds)
-      ->Array.map((partitionId): MockSource.expectedItemsQuery => {
+      ->Array.map((partitionId): ScriptedSource.expectedItemsQuery => {
         partitionId,
         reply: LeavePending,
       }),
@@ -150,7 +150,7 @@ indexer.onEvent({ contract: "Gravatar", event: "TestEvent" }, async () => {});
     | () => None
     | exception JsExn(error) => error->JsExn.message->Option.map(IndexerRunner.stripLogsLink)
     }
-    // The mock source's own two registrations on Gravatar are the second and third.
+    // The scripted source's own two registrations on Gravatar are the second and third.
     t.expect(error).toEqual(
       Some(
         "Invalid configuration: Nothing to fetch on chain 1337. addresses=0, onEventRegistrations=3, normalRegistrations=3. Make sure that you provided at least one contract address to index, or have events with Wildcard mode enabled, or have onBlock or onTransaction handlers.",
@@ -241,7 +241,7 @@ indexer.contractRegister({ contract: "ContractA", event: "Register" }, async ({ 
       let query = (partitionId, address) => {
         partitionId,
         fromBlock: 101,
-        toBlock: MockSource.Bounded(800),
+        toBlock: ScriptedSource.Bounded(800),
         addresses: [address],
       }
       t.expect(queries).toEqual([

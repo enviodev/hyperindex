@@ -443,7 +443,7 @@ impl ChainBufferConfig {
     }
 }
 
-pub struct MergedPage {
+pub(crate) struct MergedPage {
     /// The block whose received hash differs from the stored one. Unless the
     /// merge only reports, nothing was merged.
     pub mismatch: Option<HashMismatch>,
@@ -741,7 +741,12 @@ impl ChainBuffer {
     /// Compares the page's block hashes at or above `reorg_threshold` with
     /// the stored ones, and merges the page unless one differs; with
     /// `report_only` it merges either way. The page is left empty.
-    pub fn merge_page(&self, page: &Page, reorg_threshold: i64, report_only: bool) -> MergedPage {
+    pub(crate) fn merge_page(
+        &self,
+        page: &Page,
+        reorg_threshold: i64,
+        report_only: bool,
+    ) -> MergedPage {
         let data = page.take();
         let merged = merge::merge_page(
             &self.shared,
@@ -959,7 +964,7 @@ mod tests {
     use crate::address_store::test_support::{evm_store, fuel_store, svm_store};
     use crate::ecosystems::evm::fields::{EvmBlockField, EvmTxField};
     use crate::js_value::JsTape;
-    use decoded::DecodedEventInput;
+    use decoded::DecodedEvent;
     use deliver::Column;
     use page::{ObservedBlock, PageData};
 
@@ -968,19 +973,15 @@ mod tests {
 
     // SVM keeps a hash as its text, so a short mock hash reads back as written.
     fn page_of(blocks: &[(i64, &str)]) -> Page {
-        Page::from_js(
-            "svm".to_string(),
-            blocks
-                .iter()
-                .map(|(block_number, hash)| ObservedBlock {
-                    block_number: *block_number,
-                    block_hash: Some(hash.to_string()),
-                    block_timestamp: None,
-                })
-                .collect(),
-            None,
-        )
-        .unwrap()
+        let blocks: Vec<ObservedBlock> = blocks
+            .iter()
+            .map(|(block_number, hash)| ObservedBlock {
+                block_number: *block_number,
+                block_hash: Some(hash.to_string()),
+                block_timestamp: None,
+            })
+            .collect();
+        Page::from_data(PageData::of_observed_blocks(Ecosystem::Svm, &blocks).unwrap())
     }
 
     fn svm_buffer() -> ChainBuffer {
@@ -1302,29 +1303,25 @@ mod tests {
             &store,
         )
         .unwrap();
-        let events = blocks
-            .iter()
-            .zip(0..)
-            .map(|(block_number, log_index)| {
-                let mut item = JsTape::new();
-                item.obj(0);
-                DecodedEventInput {
-                    kind: 0,
-                    block_number: *block_number,
-                    log_index,
-                    order_path: None,
-                    registration_index: 0,
-                    item,
-                    transaction_index: None,
-                    block_from_store: true,
-                }
-            })
-            .collect();
-        buffer.merge_page(
-            &Page::from_js(ecosystem.to_string(), vec![], Some(events)).unwrap(),
-            0,
-            false,
-        );
+        let events = blocks.iter().zip(0..).map(|(block_number, log_index)| {
+            let mut tape = JsTape::new();
+            tape.obj(0);
+            DecodedEvent {
+                block_number: u64::try_from(*block_number).unwrap(),
+                is_block: false,
+                log_index,
+                order_path: Vec::new(),
+                registration: 0,
+                tape,
+                transaction_index: None,
+                block_from_store: true,
+            }
+        });
+        let mut page = PageData::new(Ecosystem::parse(ecosystem).unwrap());
+        for event in events {
+            page.decoded.insert(event);
+        }
+        buffer.merge_page(&Page::from_data(page), 0, false);
         let built = buffer.build_for_test(0, 100);
         let columns = built
             .blocks

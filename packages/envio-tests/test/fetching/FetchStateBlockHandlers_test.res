@@ -175,7 +175,7 @@ describe("FetchState block handlers", () => {
             items: Array.fromInitializer(
               ~length=200,
               i => {
-                MockSource.event: "Token.Transfer",
+                ScriptedSource.event: "Token.Transfer",
                 blockNumber: 101 + i,
                 logIndex: 0,
               },

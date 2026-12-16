@@ -52,7 +52,7 @@ indexer.onEvent({ contract: "Token", event: "Transfer" }, async ({ event, contex
 
 type seen = {id: string, chainId: int, isRealtime: bool}
 
-let recordChain = (~block, ~label): MockSource.itemMock => {
+let recordChain = (~block, ~label): ScriptedSource.itemMock => {
   event: "Token.Transfer",
   blockNumber: block,
   logIndex: 0,

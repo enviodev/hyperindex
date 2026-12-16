@@ -309,7 +309,9 @@ describe("Hasura tracking", () => {
     ~timeout=20_000,
     async (~t, ~indexer, ~source) => {
       let config =
-        scenarioTrackedBy(downHasura).config->Scenario.withMockSources(~sources=[(1, source(1))])
+        scenarioTrackedBy(downHasura).config->Scenario.withScriptedSources(
+          ~sources=[(1, source(1))],
+        )
       // The tables, and the row naming the instance each initialize writes.
       let database = async () => {
         let database = ref(([], []))
@@ -358,7 +360,9 @@ describe("Hasura tracking", () => {
     ~sources=[{chain: 1}],
     async (~t, ~indexer, ~source) => {
       let config =
-        scenarioTrackedBy(keptHasura).config->Scenario.withMockSources(~sources=[(1, source(1))])
+        scenarioTrackedBy(keptHasura).config->Scenario.withScriptedSources(
+          ~sources=[(1, source(1))],
+        )
       // Without its chains table the schema reads as someone else's, and an
       // empty ClickHouse leaves the refusal to Postgres.
       await indexer.usePostgresSql(
@@ -397,7 +401,9 @@ To resolve this:
     ~timeout=20_000,
     async (~t, ~indexer, ~source) => {
       let config =
-        scenarioTrackedBy(denyingHasura).config->Scenario.withMockSources(~sources=[(1, source(1))])
+        scenarioTrackedBy(denyingHasura).config->Scenario.withScriptedSources(
+          ~sources=[(1, source(1))],
+        )
       let refusal = switch await indexer.restart(~config, ~reset=true, ()) {
       | _ => None
       | exception JsExn(e) => e->JsExn.message

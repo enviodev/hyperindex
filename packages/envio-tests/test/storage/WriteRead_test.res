@@ -220,15 +220,15 @@ type tokenContext = {
   @as("Token") token: entityOps<token, tokenFilter>,
 }
 
-let methods: array<MockSource.method> = [#getHeightOrThrow, #getItemsOrThrow]
+let methods: array<ScriptedSource.method> = [#getHeightOrThrow, #getItemsOrThrow]
 
 // Head 300 against maxReorgDepth 199: one query opens at block 1, and its
 // response is what every case below rides in on.
-let reachFirstQuery = async (~source: MockSource.t) => {
+let reachFirstQuery = async (~source: ScriptedSource.t) => {
   await Scenario.resolveInitialHeight(~source, ~head=300)
 }
 
-let firstQuery = (items): MockSource.expectedItemsQuery => {
+let firstQuery = (items): ScriptedSource.expectedItemsQuery => {
   partitionId: "0",
   fromBlock: 1,
   toBlock: Bounded(100),

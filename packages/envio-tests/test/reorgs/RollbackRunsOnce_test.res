@@ -93,7 +93,7 @@ describe("A rollback", () => {
       mock.resolveGetBlockHashes(
         mock.getBlockHashesCalls
         ->Array.flat
-        ->Array.map((blockNumber): BufferPage.observedBlock => {
+        ->Array.map((blockNumber): ScriptedSource.blockData => {
           blockNumber,
           blockHash: `0x${blockNumber->Int.toString}`,
           blockTimestamp: blockNumber,

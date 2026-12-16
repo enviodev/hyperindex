@@ -225,7 +225,7 @@ type rowOps = {
 }
 type handlerContext = {@as("Row") row: rowOps}
 
-let inHandler = (~block, run: handlerContext => promise<unit>): MockSource.itemMock => {
+let inHandler = (~block, run: handlerContext => promise<unit>): ScriptedSource.itemMock => {
   blockNumber: block,
   logIndex: 0,
   handler: async args =>

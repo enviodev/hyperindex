@@ -34,7 +34,7 @@ let sources: array<Scenario.sourceMock> = [
 
 // Stops at block 200 on the way to the head, so the rollback has a stored block
 // inside the reorg threshold to look up, then reports block 300 re-orged.
-let reorgAtHead = async (~indexer: IndexerRunner.t, ~mock: MockSource.t) => {
+let reorgAtHead = async (~indexer: IndexerRunner.t, ~mock: ScriptedSource.t) => {
   mock.resolveGetHeightOrThrow(300)
   await mock.expectItemsQueries([
     {fromBlock: 1, toBlock: Bounded(100), reply: Respond({items: []})},
@@ -60,7 +60,7 @@ let reorgAtHead = async (~indexer: IndexerRunner.t, ~mock: MockSource.t) => {
   ])
 }
 
-let lookups = (mock: MockSource.t) => mock.getBlockHashesCalls->Array.length
+let lookups = (mock: ScriptedSource.t) => mock.getBlockHashesCalls->Array.length
 
 let awaitLookup = (mock, ~count) =>
   Scenario.waitUntil(
@@ -68,12 +68,12 @@ let awaitLookup = (mock, ~count) =>
     ~message=`block-hash lookup #${count->Int.toString}`,
   )
 
-let block200: array<BufferPage.observedBlock> = [
+let block200: array<ScriptedSource.blockData> = [
   {blockNumber: 200, blockHash: "0x200", blockTimestamp: 200},
 ]
 
 // The rollback resolved at the lookup's answer, and the chain refetches past it.
-let finishRollback = async (mock: MockSource.t) => {
+let finishRollback = async (mock: ScriptedSource.t) => {
   await mock.expectBlockHashLookup({blockNumbers: [200], reply: block200})
   await mock.expectItemsQueries([{fromBlock: 201, reply: LeavePending}])
 }

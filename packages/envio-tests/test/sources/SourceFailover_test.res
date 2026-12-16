@@ -27,17 +27,22 @@ type Gravatar {
 `,
 )
 
-let withBackoff = MockSource.Fail(Source.Backoff({message: "test", backoffMillis: 0}))
+let withBackoff = ScriptedSource.Fail(Source.Backoff({message: "test", backoffMillis: 0}))
 
-let impossible = MockSource.Fail(Source.WrongSourceForQuery({message: "test impossible"}))
+let impossible = ScriptedSource.Fail(Source.WrongSourceForQuery({message: "test impossible"}))
 
-let unsupported = MockSource.Fail(Source.Unusable({message: "test disable"}))
+let unsupported = ScriptedSource.Fail(Source.Unusable({message: "test disable"}))
 
-let upTo = toBlock => MockSource.Respond({items: [], latestFetchedBlockNumber: toBlock})
+let upTo = toBlock => ScriptedSource.Respond({items: [], latestFetchedBlockNumber: toBlock})
 
 // Fails the query on `failing` until the schedule moves it on, which is the
 // third attempt, and answers it on `next`.
-let failOver = async (~failing: MockSource.t, ~next: MockSource.t, ~fromBlock, ~toBlock) => {
+let failOver = async (
+  ~failing: ScriptedSource.t,
+  ~next: ScriptedSource.t,
+  ~fromBlock,
+  ~toBlock,
+) => {
   for retryCount in 0 to 2 {
     await failing.expectItemsQueries([{fromBlock, retryCount, reply: withBackoff}])
   }
@@ -47,7 +52,7 @@ let failOver = async (~failing: MockSource.t, ~next: MockSource.t, ~fromBlock, ~
 // What an operator is told about a source by name, such as it falling behind.
 let sourceLogs = (indexer: IndexerRunner.t) =>
   indexer.infoAndAboveLogs()->Array.filterMap(({msg}) =>
-    msg->String.startsWith("MockSource ") ? Some(msg) : None
+    msg->String.startsWith("ScriptedSource ") ? Some(msg) : None
   )
 
 // How many times items queries moved to another source.
@@ -195,7 +200,7 @@ describe("Source failover", () => {
         [],
         [],
         [
-          "MockSource is still catching up to block 150. This is a delay on the provider's side; indexing will continue automatically, using another data source if one is configured.",
+          "ScriptedSource is still catching up to block 150. This is a delay on the provider's side; indexing will continue automatically, using another data source if one is configured.",
         ],
         2,
       ))
@@ -338,9 +343,9 @@ describe("Source failover", () => {
         {partitionId: "0", fromBlock: 1, reply: LeavePending},
         {partitionId: "1", fromBlock: 1, reply: LeavePending},
       ])
-      let behindHead = MockSource.Fail(Source.BehindHead({blockNumber: 1}))
+      let behindHead = ScriptedSource.Fail(Source.BehindHead({blockNumber: 1}))
       let waits = [100, 200, 400, 800, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000]
-      (sync.pendingItemsQueries->Array.getUnsafe(0)->MockSource.control).fail(
+      (sync.pendingItemsQueries->Array.getUnsafe(0)->ScriptedSource.control).fail(
         Source.BehindHead({blockNumber: 1}),
         ~requestStats=[],
       )
@@ -452,7 +457,7 @@ describe("Source failover", () => {
       await indexer.advanceTime(10)
       await fallback.expectItemsQueries([{fromBlock: 101, reply: impossible}])
 
-      let behindHead = MockSource.Fail(Source.BehindHead({blockNumber: 101}))
+      let behindHead = ScriptedSource.Fail(Source.BehindHead({blockNumber: 101}))
       // Which held source each attempt lands on, and the backoff after it. The
       // last resort takes the one that failed longest ago.
       let attempts = [

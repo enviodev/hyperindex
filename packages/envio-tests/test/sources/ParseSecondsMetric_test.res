@@ -36,7 +36,7 @@ describe("envio_fetching_block_range_parse_seconds", () => {
               items: Array.fromInitializer(
                 ~length=20_000,
                 index => {
-                  MockSource.blockNumber: 5 + index / 250,
+                  ScriptedSource.blockNumber: 5 + index / 250,
                   logIndex: mod(index, 250),
                 },
               ),

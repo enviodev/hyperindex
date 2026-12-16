@@ -42,18 +42,18 @@ type counter = {id: string, count: bigint}
 
 external toUnknown: bigint => unknown = "%identity"
 
-let setCounter = (~block, ~count): MockSource.itemMock => {
+let setCounter = (~block, ~count): ScriptedSource.itemMock => {
   event: "Token.Transfer",
   blockNumber: block,
   logIndex: 0,
   params: dict{"value": count->toUnknown},
 }
 
-let methods: array<MockSource.method> = [#getHeightOrThrow, #getItemsOrThrow, #getBlockHashes]
+let methods: array<ScriptedSource.method> = [#getHeightOrThrow, #getItemsOrThrow, #getBlockHashes]
 
 // Head 300 with maxReorgDepth 200: the pre-threshold query stops at block 100,
 // and the next one reaches the head.
-let enterThresholdAndIndex = async (~indexer: IndexerRunner.t, ~source: MockSource.t) => {
+let enterThresholdAndIndex = async (~indexer: IndexerRunner.t, ~source: ScriptedSource.t) => {
   source.resolveGetHeightOrThrow(300)
 
   await source.expectItemsQueries([

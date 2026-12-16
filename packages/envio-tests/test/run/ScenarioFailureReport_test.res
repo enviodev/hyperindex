@@ -64,7 +64,7 @@ describe("A failing scenario body", () => {
     )
   })
 
-  Async.it("says what each mock source had pending", async t => {
+  Async.it("says what each scripted source had pending", async t => {
     let rejection = await rejectionOf(
       scenario->Scenario.run(
         ~sources=[{chain: 1}],
@@ -82,7 +82,7 @@ describe("A failing scenario body", () => {
       Some(
         Nullable.make(`the body failed
 
-Mock source for chain 1 at the failure:
+Scripted source for chain 1 at the failure:
   pending item queries:
     {partitionId: "0", fromBlock: 1, toBlock: Bounded(100), retryCount: 0}
   pending block-hash lookups: none
@@ -91,7 +91,7 @@ Mock source for chain 1 at the failure:
     )
   })
 
-  Async.it("says what each mock source had pending after a ReScript exception", async t => {
+  Async.it("says what each scripted source had pending after a ReScript exception", async t => {
     let rejection = await rejectionOf(
       scenario->Scenario.run(
         ~sources=[{chain: 1}],
@@ -109,7 +109,7 @@ Mock source for chain 1 at the failure:
       Some(
         Nullable.make(`Not_found
 
-Mock source for chain 1 at the failure:
+Scripted source for chain 1 at the failure:
   pending item queries:
     {partitionId: "0", fromBlock: 1, toBlock: Bounded(100), retryCount: 0}
   pending block-hash lookups: none
@@ -178,7 +178,7 @@ Mock source for chain 1 at the failure:
       Some(
         Nullable.make(`Height calls no expectation accounted for on source for chain 1: 1 (calls 2 to 2). Name each poll where the test causes it with \`expectNewHeightCalls(n)\`, so one nobody planned for fails at the step that caused it.
 
-Mock source for chain 1 at the failure:
+Scripted source for chain 1 at the failure:
   pending item queries: none
   pending block-hash lookups: none
   height calls taken: 2

@@ -45,7 +45,7 @@ type handlerContext = {
 let asContext = (context: Internal.handlerContext) =>
   context->(Utils.magic: Internal.handlerContext => handlerContext)
 
-let methods: array<MockSource.method> = [#getHeightOrThrow, #getItemsOrThrow, #getBlockHashes]
+let methods: array<ScriptedSource.method> = [#getHeightOrThrow, #getItemsOrThrow, #getBlockHashes]
 
 describe("Storage load metrics with ClickHouse alongside Postgres", () => {
   scenario->Scenario.it(

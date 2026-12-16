@@ -48,13 +48,13 @@ let rowsPerSibling = 200
 
 type item = {id: string, owner: string}
 
-let writeItems = (~chainId): MockSource.itemMock => {
+let writeItems = (~chainId): ScriptedSource.itemMock => {
   event: "Gravatar.TestEvent",
   blockNumber: chainId,
   logIndex: 0,
 }
 
-let catchUp = async (sibling: IndexerRunner.t, ~source: MockSource.t, ~chainId) => {
+let catchUp = async (sibling: IndexerRunner.t, ~source: ScriptedSource.t, ~chainId) => {
   source.resolveGetHeightOrThrow(500)
   await source.expectItemsQueries([
     {fromBlock: 1, toBlock: Bounded(300), reply: Respond({items: [writeItems(~chainId)]})},

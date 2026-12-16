@@ -95,7 +95,7 @@ describe("getWhere on a large or scaled number", () => {
       let restarted = await indexer.restart()
       let found = ref(None)
       source.resolveGetHeightOrThrow(10)
-      let readFilters: MockSource.itemMock = {
+      let readFilters: ScriptedSource.itemMock = {
         blockNumber: 6,
         logIndex: 0,
         handler: async args => {
@@ -176,7 +176,7 @@ describe("getWhere on a scaled BigDecimal", () => {
       let restarted = await indexer.restart()
       let found = ref(None)
       source.resolveGetHeightOrThrow(10)
-      let readFilters: MockSource.itemMock = {
+      let readFilters: ScriptedSource.itemMock = {
         blockNumber: 6,
         logIndex: 0,
         handler: async args => {
@@ -245,7 +245,7 @@ describe("getWhere on an unbounded BigDecimal", () => {
       let restarted = await indexer.restart()
       let found = ref(None)
       source.resolveGetHeightOrThrow(10)
-      let readFilters: MockSource.itemMock = {
+      let readFilters: ScriptedSource.itemMock = {
         blockNumber: 6,
         logIndex: 0,
         handler: async args => {

@@ -1,3 +1,10 @@
+// A test's source: the indexer asks it what it would ask HyperSync or an RPC
+// node, and the test answers with the items it scripts. The Rust source behind
+// it (`cli/src/sources/testing/scripted_source.rs`) routes those items to the
+// chain's registrations as a real source would, and the Rust ledger
+// (`scripted_source_ledger.rs`) records every call and decides what a test's
+// expectations match.
+
 // A promise the code under test awaits, held closed until the test opens it.
 // Wrap a storage method in `gate.wait()` to stall it and observe the indexer
 // while it is blocked, instead of guessing with `Utils.delay`.
@@ -99,35 +106,35 @@ let transactionRow = (fields: dict<unknown>, ~blockNumber, ~transactionIndex) =>
 let evmBlockHash = hex =>
   "0x" ++ hex->String.slice(~start=2, ~end=hex->String.length)->String.padStart(64, "0")
 
-type mockSourceHandler = Internal.handlerArgs => promise<unit>
-type mockSourceContractRegister = Internal.contractRegisterArgs => promise<unit>
-type mockCallbacks = {
-  handler?: mockSourceHandler,
-  preloadHandler?: mockSourceHandler,
-  contractRegister?: mockSourceContractRegister,
+type scriptedHandler = Internal.handlerArgs => promise<unit>
+type scriptedContractRegister = Internal.contractRegisterArgs => promise<unit>
+type scriptedCallbacks = {
+  handler?: scriptedHandler,
+  preloadHandler?: scriptedHandler,
+  contractRegister?: scriptedContractRegister,
 }
 // Fetched items wait in the Rust event store as plain data, which can't hold a
 // function, so an item carries its callbacks' id and the callbacks stay here.
-let callbacksById: dict<mockCallbacks> = Dict.make()
+let callbacksById: dict<scriptedCallbacks> = Dict.make()
 let nextCallbacksId = ref(0)
-let registerCallbacks = (callbacks: mockCallbacks) => {
+let registerCallbacks = (callbacks: scriptedCallbacks) => {
   let id = nextCallbacksId.contents
   nextCallbacksId := id + 1
   callbacksById->Utils.Dict.setByInt(id, callbacks)
   id
 }
-type mockSourceEvent = {__mockCallbacksId?: int}
-let callbacksOf = (event: mockSourceEvent) =>
-  switch event.__mockCallbacksId {
+type scriptedEventPayload = {__scriptedCallbacksId?: int}
+let callbacksOf = (event: scriptedEventPayload) =>
+  switch event.__scriptedCallbacksId {
   | Some(id) => callbacksById->Utils.Dict.dangerouslyGetByIntNonOption(id)
   | None => None
   }
 
-// MockSource items choose their callback at response time, after the chain has
+// Scripted items choose their callback at response time, after the chain has
 // already been made. Install one stable registration up front, whose callbacks
 // dispatch through callback metadata carried only by the test payload.
-let mockHandler: Internal.handler = args => {
-  let callbacks = args.event->(Utils.magic: Internal.event => mockSourceEvent)->callbacksOf
+let scriptedHandler: Internal.handler = args => {
+  let callbacks = args.event->(Utils.magic: Internal.event => scriptedEventPayload)->callbacksOf
   if args.context.isPreload {
     switch callbacks {
     | Some({preloadHandler: handler}) => handler(args)
@@ -140,20 +147,21 @@ let mockHandler: Internal.handler = args => {
     }
   }
 }
-let mockContractRegister: Internal.contractRegister = args => {
-  switch args.event->(Utils.magic: Internal.event => mockSourceEvent)->callbacksOf {
+let scriptedContractRegister: Internal.contractRegister = args => {
+  switch args.event->(Utils.magic: Internal.event => scriptedEventPayload)->callbacksOf {
   | Some({contractRegister}) => contractRegister(args)
   | _ => Promise.resolve()
   }
 }
 
-// The event a mock item without one of its own is delivered as. config.yaml
-// declares no such event: MockSource appends it to its contract's events in the
-// chain's config, where items find it by position.
-let mockEventConfig = (~contractName) => {
+// The event an item that names none is delivered as. config.yaml declares no
+// such event: the install appends it to its contract's events in the chain's
+// config, where items find it by position.
+let scriptedEventName = "ScriptedEvent"
+let scriptedEventConfig = (~contractName) => {
   let eventConfig: Internal.evmEventConfig = {
     contractName,
-    name: "MockEvent",
+    name: scriptedEventName,
     paramsRawEventSchema: EventConfigBuilder.buildParamsSchema([]),
     sighash: Some("0x" ++ "0"->String.repeat(64)),
     topicCount: 1,
@@ -162,118 +170,15 @@ let mockEventConfig = (~contractName) => {
   (eventConfig :> Internal.eventConfig)
 }
 
-// Two of one contract: an item with a contractRegister callback is delivered
-// through the one that registers, so only its block waits on a
-// contractRegister run, as a real chain's registering events do.
-type mockSourceRegistrations = {
-  plain: Core.compiledEvent,
-  registering: Core.compiledEvent,
-  eventConfig: Internal.eventConfig,
-}
-
-type mockSourceRegistrationRef = ref<option<mockSourceRegistrations>>
-// `isWildcard` decides whether the chain's mock registration depends on
+// `isWildcard` decides whether the chain's scripted registration depends on
 // addresses, and so whether its partition is an address partition or a wildcard
 // one: the two take different paths through a rollback.
-type mockSourceState = {
-  mockRegistrationsRef: mockSourceRegistrationRef,
-  // The chain's own registrations, for items that name the event they are.
-  chainRegistrationsRef: ref<array<Core.compiledEvent>>,
-  // The chain's contracts, for the config of an event an item names.
-  contractsRef: ref<array<Config.contract>>,
+type registrationState = {
+  // The contract the chain's items that name no event are delivered through,
+  // once installed.
+  scriptedContract: ref<option<string>>,
   isWildcard: bool,
-  mockEventContract: option<string>,
-}
-
-@get external getMockSourceState: Source.t => option<mockSourceState> = "__mockSourceState"
-
-let setMockSourceState = (source: Source.t, state: mockSourceState) => {
-  source
-  ->Utils.Object.definePropertyWithValue("__mockSourceState", {enumerable: false, value: state})
-  ->ignore
-}
-
-let installMockSourceRegistrations = (
-  ~config: Config.t,
-  ~registrations: HandlerRegister.registrations,
-) => {
-  let keep = (callback: unknown) => {
-    let slot = registrations.callbacks->Array.length
-    registrations.callbacks->Array.push(callback)
-    slot
-  }
-  let handlerSlot = keep(mockHandler->(Utils.magic: Internal.handler => unknown))
-  let contractRegisterSlot = keep(
-    mockContractRegister->(Utils.magic: Internal.contractRegister => unknown),
-  )
-  config.chainMap
-  ->ChainMap.values
-  ->Array.forEach(chainConfig => {
-    let sourceStates = switch chainConfig.sourceConfig {
-    | Config.CustomSources(sources) =>
-      sources->Array.filterMap(source => source->getMockSourceState)
-    | _ => []
-    }
-    // Mock items without an event of their own reach their callbacks through
-    // the synthetic registration, so its contract's addresses are fetched like
-    // any other's. It joins the contract a source names, or else the config's
-    // first one. A chain without contracts has no address index for it to live
-    // in, and nothing for a mock item to be delivered to.
-    let contractName = switch sourceStates
-    ->Array.filterMap(state => state.mockEventContract)
-    ->Utils.Set.fromArray
-    ->Utils.Set.toArray {
-    | [] => chainConfig.contracts->Array.get(0)->Option.map(contract => contract.name)
-    | [contractName] => Some(contractName)
-    | contractNames =>
-      JsError.throwWithMessage(
-        `The mock sources of chain ${chainConfig.id->ChainId.toString} name different contracts for their mock event: ${contractNames->Array.join(
-            ", ",
-          )}. A chain has one.`,
-      )
-    }
-    switch contractName {
-    | Some(contractName) if !(sourceStates->Utils.Array.isEmpty) =>
-      let chainRegistrations = (registrations.compiled->Core.compiledChain(chainConfig.id)).events
-      let isWildcard = sourceStates->Array.some(state => state.isWildcard)
-      let contractIndex =
-        chainConfig.contracts->Array.findIndex(contract => contract.name === contractName)
-      let contractEvents = (chainConfig.contracts->Array.getUnsafe(contractIndex)).events
-      // A restart installs into the same config again.
-      let eventIndex = switch contractEvents->Array.findIndex(event => event.name === "MockEvent") {
-      | -1 =>
-        contractEvents->Array.push(mockEventConfig(~contractName))->ignore
-        contractEvents->Array.length - 1
-      | eventIndex => eventIndex
-      }
-      let eventConfig = contractEvents->Array.getUnsafe(eventIndex)
-      let add = (~contractRegisterSlot) => {
-        let index = registrations.compiled->Core.Testing.addMockEvent(
-          ~chainId=chainConfig.id,
-          {
-            contractName,
-            contractIndex,
-            eventIndex,
-            isWildcard,
-            handlerSlot,
-            ?contractRegisterSlot,
-          },
-        )
-        (registrations.compiled->Core.compiledChain(chainConfig.id)).events->Array.getUnsafe(index)
-      }
-      let mockRegistrations = {
-        plain: add(~contractRegisterSlot=None),
-        registering: add(~contractRegisterSlot=Some(contractRegisterSlot)),
-        eventConfig,
-      }
-      sourceStates->Array.forEach(state => {
-        state.mockRegistrationsRef := Some(mockRegistrations)
-        state.chainRegistrationsRef := chainRegistrations
-        state.contractsRef := chainConfig.contracts
-      })
-    | _ => ()
-    }
-  })
+  scriptedEventContract: option<string>,
 }
 
 type method = [
@@ -286,11 +191,11 @@ type method = [
 type itemMock = {
   blockNumber: int,
   logIndex: int,
-  handler?: mockSourceHandler,
+  handler?: scriptedHandler,
   // Run in the handler's place while its batch preloads; the handler itself
   // only runs once preloading is done.
-  preloadHandler?: mockSourceHandler,
-  contractRegister?: mockSourceContractRegister,
+  preloadHandler?: scriptedHandler,
+  contractRegister?: scriptedContractRegister,
   // "Contract.Event": the item runs the handler and contract register the
   // scenario's own handlers registered for it, with `params` as its params,
   // instead of `handler` and `contractRegister`.
@@ -316,12 +221,27 @@ type pendingItemsQuery = {
   retryCount: int,
 }
 
+// An event registration a query fetches for.
+type queryEvent = {contractName: string, eventName: string, dependsOnAddresses: bool}
+
+// What a query fetches for, by name.
+type selection = {
+  events: array<queryEvent>,
+  // Only the block handlers that select block fields: one reading just the
+  // number is generated locally and never reaches a source.
+  blockHandlers: array<string>,
+  transactionHandlers: array<string>,
+  // Contracts fetched address-free though their registrations depend on
+  // addresses: their items pass the chain's address store instead of the
+  // query's addresses.
+  clientFilteredContracts?: array<string>,
+}
+
 // Non-enumerable on the query, so a whole-value `toEqual` snapshot of the
 // pending queries doesn't have to spell them out.
 @get external addresses: pendingItemsQuery => array<Address.t> = "addresses"
 @get external reorgableFrom: pendingItemsQuery => option<int> = "reorgableFrom"
-// The registrations the query fetches for.
-@get external selection: pendingItemsQuery => Source.selection = "selection"
+@get external selection: pendingItemsQuery => selection = "selection"
 
 // A block the chain has, for the block handlers of the query's selection that
 // run on it. Its number, timestamp and hash are those of `itemMock`'s block.
@@ -340,10 +260,13 @@ type transactionMock = {
 }
 
 // A block as reorg detection compares it: its number and the hash a source
-// reported for it.
+// reported for it. A short hash (`"0x200"`) is widened to 32 bytes, so a
+// block's scripted hash is `0x<blockNumber>` and anything else reads as
+// re-orged.
 type blockData = {
   blockHash: string,
   blockNumber: int,
+  blockTimestamp?: int,
 }
 
 type itemsResponse = {
@@ -389,9 +312,7 @@ type expectedItemsQuery = {
 
 type expectedBlockHashLookup = {
   blockNumbers: array<int>,
-  // Short hashes (`"0x200"`) are widened like a mocked items response's, so the
-  // block's stored hash is `0x<blockNumber>` and anything else reads as re-orged.
-  reply: array<BufferPage.observedBlock>,
+  reply: array<blockData>,
 }
 
 type pendingItemsQueryControl = {
@@ -401,8 +322,21 @@ type pendingItemsQueryControl = {
 }
 @get external control: pendingItemsQuery => pendingItemsQueryControl = "__control"
 
+// Calls as a run makes them, for a test of the source's own matching outside
+// a run. A reply to one builds nothing and reaches no indexer.
+type arrivals = {
+  height: unit => unit,
+  itemsQuery: (~partitionId: string) => unit,
+  blockHashLookup: array<int> => unit,
+}
+
 type t = {
-  source: Source.t,
+  // A fresh Rust source for one run, on `clock`.
+  native: (~clock: Clock.t) => Core.scriptedSource,
+  arrive: arrivals,
+  // Helpers only: what the install reads to register the chain's scripted
+  // event.
+  registrationState: registrationState,
   // Use array of bool instead of array of unit,
   // for better logging during debugging
   getHeightOrThrowCalls: array<bool>,
@@ -465,14 +399,13 @@ type t = {
     ~waitUntilIdle: unit => promise<unit>,
     ~progressBlock: unit => promise<option<int>>,
     ~isRegisteringContracts: unit => bool,
-    ~isIndexedAt: (Address.t, ~contractName: string, ~blockNumber: int) => bool,
   ) => unit,
   // Empty-responds every pending query, up to its own toBlock unless
   // `~latestFetchedBlockNumber` says otherwise. Never waits, and throws with none.
   drainPendingItemsQueries: (~latestFetchedBlockNumber: int=?) => unit,
   getBlockHashesCalls: array<array<int>>,
   // Answers every block-hash lookup in flight, and throws when there is none.
-  resolveGetBlockHashes: array<BufferPage.observedBlock> => unit,
+  resolveGetBlockHashes: array<blockData> => unit,
   // Answers every block-hash lookup in flight with a failure the source
   // reported, and throws when there is none. `requestStats` are the requests
   // the failed lookup made, reported on the response as a real source does.
@@ -516,7 +449,7 @@ let takeNewPendingItemsQueries = (mock: t, ~seen: array<pendingItemsQuery>) => {
   fresh
 }
 
-// The Rust ledger (`mock_source.rs`) that records every call the source takes
+// The Rust ledger (`scripted_source_ledger.rs`) that records every call the source takes
 // and decides what a test's expectations match. It answers nothing: each call
 // comes back with an id, each answer with the ids to settle, and the promises
 // they settle stay here.
@@ -555,7 +488,7 @@ module Ledger = {
 
   @send
   external make: (
-    Core.mockSourceCtor,
+    Core.scriptedSourceLedgerCtor,
     int,
     Null.t<string>,
     Null.t<int>,
@@ -593,18 +526,116 @@ module Ledger = {
   @send external dropPendingCalls: t => array<int> = "dropPendingCalls"
 }
 
-let blockHashesResponse = (blocks: array<BufferPage.observedBlock>) => {
-  Source.result: Ok(
-    BufferPage.fromBlocks(
-      blocks->Array.map((block): BufferPage.observedBlock => {
-        ...block,
-        blockHash: ?(block.blockHash->Option.map(evmBlockHash)),
-      }),
-      ~ecosystem=Evm,
-    ),
-  ),
-  requestStats: [],
+// The Rust source a run fetches from (`scripted_source.rs`): every call it
+// takes arrives through the dispatch it was made with, and its answer goes back
+// with the call's id.
+module Native = {
+  // An items query as the test reads it.
+  type query = {
+    partitionId: string,
+    fromBlock: int,
+    toBlock: Nullable.t<int>,
+    retry: int,
+    reorgableFrom: Nullable.t<int>,
+    knownHeight: int,
+    addresses: array<string>,
+    events: array<queryEvent>,
+    blockHandlers: array<string>,
+    transactionHandlers: array<string>,
+    clientFilteredContracts: Nullable.t<array<string>>,
+  }
+
+  // Every kind arrives as an object, so `OnReorg` carries a payload ReScript
+  // would otherwise spell as a bare string.
+  @tag("kind")
+  type call =
+    | GetHeight({call: int})
+    | GetItems({call: int, query: query})
+    | GetBlockHashes({call: int, blockNumbers: array<int>})
+    | SetStream({enabled: bool})
+    | OnReorg({})
+
+  type info = {
+    chainId: ChainId.t,
+    name: string,
+    sourceFor: Source.sourceFor,
+    pollingInterval: int,
+    poweredByHyperSync: bool,
+    canReadBlockHashes: bool,
+    canStream: bool,
+  }
+
+  // An item as its handler reads it, `payload`, and what the source routes it
+  // by.
+  type item = {
+    blockNumber: int,
+    logIndex: int,
+    event?: string,
+    srcAddress?: string,
+    registers: bool,
+    transactionIndex?: int,
+    payload: dict<unknown>,
+  }
+  type block = {blockNumber: int, payload: dict<unknown>}
+  type reply = {
+    items: array<item>,
+    blocks: array<block>,
+    transactions: array<dict<JSON.t>>,
+    latestFetchedBlockNumber: int,
+    latestFetchedBlockHash?: string,
+    prevRangeLastBlock?: blockData,
+  }
+
+  @send
+  external make: (
+    Core.scriptedSourceCtor,
+    info,
+    Clock.native,
+    call => unit,
+  ) => Core.scriptedSource = "make"
+  @send
+  external answerHeight: (Core.scriptedSource, int, int, array<Source.requestStat>) => unit =
+    "answerHeight"
+  // Returns the items it routed to no registration of the query.
+  @send
+  external buildItemsPage: (Core.scriptedSource, int, reply) => array<string> = "buildItemsPage"
+  @send
+  external answerItems: (
+    Core.scriptedSource,
+    int,
+    int,
+    Null.t<int>,
+    array<Source.requestStat>,
+  ) => unit = "answerItems"
+  @send
+  external answerBlockHashes: (
+    Core.scriptedSource,
+    int,
+    array<blockData>,
+    array<Source.requestStat>,
+  ) => unit = "answerBlockHashes"
+  @send
+  external fail: (Core.scriptedSource, int, Source.failure, array<Source.requestStat>) => unit =
+    "fail"
+  @send external threw: (Core.scriptedSource, int, string) => unit = "threw"
+  @send external pushHeight: (Core.scriptedSource, int) => unit = "pushHeight"
+  @send external pushLive: Core.scriptedSource => unit = "pushLive"
+  @send external pushDown: (Core.scriptedSource, string, option<string>) => unit = "pushDown"
+
+  // `then` with both handlers: a throw from `onFulfilled` rejects the promise it
+  // returns instead of reaching `onRejected`.
+  @send
+  external thenOrCatch: (promise<'a>, 'a => unit, exn => unit) => promise<unit> = "then"
+
+  let message = exn =>
+    switch exn->Utils.exnMessage {
+    | Some(message) => message
+    | None => "The source threw instead of answering"
+    }
 }
+
+// What an answered items query reports beside its page, which Rust keeps.
+type itemsAnswered = {latestFetchedBlockNumber: int, knownHeight: option<int>}
 
 @val external queueMicrotask: (unit => unit) => unit = "queueMicrotask"
 
@@ -628,7 +659,9 @@ let make = (
   ~sourceFor=Source.Sync,
   ~pollingInterval=1000,
   ~isWildcard=false,
-  ~mockEventContract=?,
+  // The contract items that name no event are delivered through. Defaults to
+  // the chain's first.
+  ~scriptedEventContract=?,
   // Pre-configures the standing height answer at construction time, before
   // the mock is handed to the indexer - needed for a call that happens during
   // startup itself (e.g. resolving a `latest` start block), which completes
@@ -653,7 +686,7 @@ let make = (
     }
   }
 
-  let ledger = Core.getAddon().mockSource->Ledger.make(
+  let ledger = Core.getAddon().testing.scriptedSourceLedger->Ledger.make(
     chainId,
     label->Null.fromOption,
     autoHeight->Null.fromOption,
@@ -684,7 +717,7 @@ let make = (
   let getBlockHashesCalls = []
   let blockHashCallers: Map.t<
     int,
-    (Source.outcome<BufferPage.t> => unit, JsError.t => unit),
+    (Source.outcome<array<blockData>> => unit, JsError.t => unit),
   > = Map.make()
   let settleBlockHashLookups = (ids, settle) =>
     ids->Array.forEach(id =>
@@ -702,12 +735,10 @@ let make = (
   let heightSubscriptionStatusCallbacks: array<Source.heightSubscriptionStatus => unit> = []
   let heightSubscriptionUnsubscribed = ref(false)
   let heightSubscriptionThrows = ref(None)
-  let state: mockSourceState = {
-    mockRegistrationsRef: ref(None),
-    chainRegistrationsRef: ref([]),
-    contractsRef: ref([]),
+  let registrationState = {
+    scriptedContract: ref(None),
     isWildcard,
-    mockEventContract,
+    scriptedEventContract,
   }
 
   // The ledger's pending queries as the objects a test holds, in the same
@@ -729,9 +760,6 @@ let make = (
   let arrivalGeneration = ref(0)
   let settling = ref(false)
   let isRegisteringContracts = ref(() => false)
-  // The chain's own address gate, once a scenario attaches its indexer. A mock
-  // outside one can't see the chain's store, so it lets every item through.
-  let isIndexedAt = ref((_, ~contractName as _, ~blockNumber as _) => true)
   let notifyArrival = () => {
     arrivalGeneration := arrivalGeneration.contents + 1
     if !settling.contents {
@@ -813,253 +841,117 @@ let make = (
     )
   }
 
-  let makeEventItem = (
-    item: itemMock,
-    registration: Core.compiledEvent,
-    ~eventConfig: Internal.eventConfig,
-  ) => {
-    let payload: Evm.payload = {
-      contractName: eventConfig.contractName,
-      eventName: eventConfig.name,
-      params: item.params
-      ->Option.getOr(Dict.make())
-      ->(Utils.magic: dict<unknown> => Internal.eventParams),
-      chainId,
-      srcAddress: item.srcAddress
-      ->Option.getOr("0x0000000000000000000000000000000000000000")
-      ->Address.unsafeFromString,
-      logIndex: item.logIndex,
-      block: Dict.fromArray([
-        ("number", item.blockNumber->(Utils.magic: int => unknown)),
-        ("timestamp", item.blockNumber->(Utils.magic: int => unknown)),
-        ("hash", `0x${item.blockNumber->Int.toString}`->(Utils.magic: string => unknown)),
-      ])
-      ->Dict.assign(item.blockFields->Option.getOr(Dict.make()))
-      ->(Utils.magic: dict<unknown> => Internal.eventBlock),
-      transaction: ?(
-        item.transactionFields->Option.map(fields =>
-          fields->(Utils.magic: dict<unknown> => Internal.eventTransaction)
-        )
-      ),
-    }
-    switch (item.handler, item.preloadHandler, item.contractRegister) {
-    | (None, None, None) => ()
-    | (handler, preloadHandler, contractRegister) =>
-      payload
-      ->(Utils.magic: Evm.payload => dict<int>)
-      ->Dict.set(
-        "__mockCallbacksId",
-        registerCallbacks({?handler, ?preloadHandler, ?contractRegister}),
-      )
-    }
-    BufferPage.SourceEvent({
-      registrationIndex: registration.index,
-      item: Internal.Event({
-        eventConfig,
-        chainId,
-        blockNumber: item.blockNumber,
-        logIndex: item.logIndex,
-        transactionIndex: 0,
-        payload: payload->Evm.fromPayload,
-      }),
-    })
-  }
-
-  // Like a real source, an item that names its emitter reaches an
-  // address-bound registration only through a query fetching that address,
-  // from the block it was registered at. A client-filtered contract is fetched
-  // address-free and gated on the chain's address store. An item that names no
-  // emitter arrives as given.
-  let isFetchedFor = (
-    item: itemMock,
-    registration: Core.compiledEvent,
-    ~selection: Source.selection,
-    ~addressSet,
-  ) => {
-    let contractName = registration.contractName
-    let isClientFiltered =
-      selection.clientFilteredContracts->Option.mapOr(false, names =>
-        names->Array.includes(contractName)
-      )
-    switch item.srcAddress {
-    | Some(srcAddress) if registration.dependsOnAddresses =>
-      let address = srcAddress->Address.unsafeFromString
-      isClientFiltered
-        ? isIndexedAt.contents(address, ~contractName, ~blockNumber=item.blockNumber)
-        : addressSet->AddressSet.containsAt(address, contractName, item.blockNumber)
-    | _ => true
-    }
-  }
-
-  let makeItemsResponse = (
+  // The reply as the Rust source takes it: each item as its handler reads it,
+  // which the source routes to the chain's registrations.
+  let toNativeReply = (
     response: itemsResponse,
-    ~partitionId,
-    ~fromBlock,
-    ~toBlock,
-    ~knownHeight,
-    ~selection: Source.selection,
-    ~addressSet: AddressSet.t,
-  ): Source.itemsPage => {
-    let items = response.items
-    let blocks = response.blocks->Option.getOr([])
-    let latestFetchedBlockNumber =
-      response.latestFetchedBlockNumber->Option.getOr(toBlock->Option.getOr(fromBlock))
-
+    ~fromBlock as _,
+    ~latestFetchedBlockNumber,
+  ): Native.reply => {
     // The store takes 32-byte hashes, so widen the decimal marker.
-    let mockBlockHash = blockNumber => evmBlockHash(`0x${blockNumber->Int.toString}`)
-    let latestFetchedBlockHash = switch response.latestFetchedBlockHash {
-    | Some(latestFetchedBlockHash) => latestFetchedBlockHash
-    | None => mockBlockHash(latestFetchedBlockNumber)
-    }
-    let observedBlocks = [
-      (
-        {
-          blockNumber: latestFetchedBlockNumber,
-          blockHash: evmBlockHash(latestFetchedBlockHash),
-          blockTimestamp: latestFetchedBlockNumber,
-        }: BufferPage.observedBlock
-      ),
-    ]
-    let prevEntry = switch response.prevRangeLastBlock {
-    | Some(prevRangeLastBlock: blockData) =>
-      Some(
+    let blockObject = (blockNumber, fields, ~hash) =>
+      Dict.fromArray([
+        ("number", blockNumber->(Utils.magic: int => unknown)),
+        ("timestamp", blockNumber->(Utils.magic: int => unknown)),
+        ("hash", hash->(Utils.magic: string => unknown)),
+      ])->Dict.assign(fields->Option.getOr(Dict.make()))
+    {
+      items: response.items->Array.map(item => {
+        let (contractName, eventName) = switch item.event {
+        | Some(event) =>
+          switch event->String.indexOf(".") {
+          | -1 => (event, "")
+          | dot => (
+              event->String.slice(~start=0, ~end=dot),
+              event->String.slice(~start=dot + 1, ~end=event->String.length),
+            )
+          }
+        | None => (registrationState.scriptedContract.contents->Option.getOr(""), scriptedEventName)
+        }
+        let payload = Dict.fromArray([
+          ("contractName", contractName->(Utils.magic: string => unknown)),
+          ("eventName", eventName->(Utils.magic: string => unknown)),
+          (
+            "params",
+            item.params->Option.getOr(Dict.make())->(Utils.magic: dict<unknown> => unknown),
+          ),
+          ("chainId", chainId->(Utils.magic: ChainId.t => unknown)),
+          (
+            "srcAddress",
+            item.srcAddress
+            ->Option.getOr("0x0000000000000000000000000000000000000000")
+            ->(Utils.magic: string => unknown),
+          ),
+          ("logIndex", item.logIndex->(Utils.magic: int => unknown)),
+          (
+            "block",
+            blockObject(
+              item.blockNumber,
+              item.blockFields,
+              ~hash=`0x${item.blockNumber->Int.toString}`,
+            )->(Utils.magic: dict<unknown> => unknown),
+          ),
+        ])
+        switch item.transactionFields {
+        | Some(fields) =>
+          payload->Dict.set("transaction", fields->(Utils.magic: dict<unknown> => unknown))
+        | None => ()
+        }
+        switch (item.handler, item.preloadHandler, item.contractRegister) {
+        | (None, None, None) => ()
+        | (handler, preloadHandler, contractRegister) =>
+          payload->Dict.set(
+            "__scriptedCallbacksId",
+            registerCallbacks({?handler, ?preloadHandler, ?contractRegister})->(
+              Utils.magic: int => unknown
+            ),
+          )
+        }
+
         (
           {
-            blockNumber: prevRangeLastBlock.blockNumber,
-            blockHash: evmBlockHash(prevRangeLastBlock.blockHash),
-          }: BufferPage.observedBlock
-        ),
-      )
-    | None =>
-      if fromBlock > 0 {
-        Some(
+            blockNumber: item.blockNumber,
+            logIndex: item.logIndex,
+            event: ?item.event,
+            srcAddress: ?item.srcAddress,
+            registers: item.contractRegister->Option.isSome,
+            transactionIndex: ?(item.transactionFields->Option.isSome ? None : Some(0)),
+            payload: Dict.fromArray([
+              ("kind", 0->(Utils.magic: int => unknown)),
+              ("chainId", chainId->(Utils.magic: ChainId.t => unknown)),
+              ("blockNumber", item.blockNumber->(Utils.magic: int => unknown)),
+              ("logIndex", item.logIndex->(Utils.magic: int => unknown)),
+              ("transactionIndex", 0->(Utils.magic: int => unknown)),
+              ("payload", payload->(Utils.magic: dict<unknown> => unknown)),
+            ]),
+          }: Native.item
+        )
+      }),
+      blocks: response.blocks
+      ->Option.getOr([])
+      ->Array.map(({blockNumber, ?blockFields}): Native.block => {
+        blockNumber,
+        payload: Dict.fromArray([
+          ("kind", 1->(Utils.magic: int => unknown)),
+          ("blockNumber", blockNumber->(Utils.magic: int => unknown)),
           (
-            {
-              blockNumber: fromBlock - 1,
-              blockHash: mockBlockHash(fromBlock - 1),
-            }: BufferPage.observedBlock
+            "block",
+            blockObject(
+              blockNumber,
+              blockFields,
+              ~hash=evmBlockHash(`0x${blockNumber->Int.toString}`),
+            )->(Utils.magic: dict<unknown> => unknown),
           ),
-        )
-      } else {
-        None
-      }
-    }
-    switch prevEntry {
-    | Some(prev) => observedBlocks->Array.unshift(prev)->ignore
-    | None => ()
-    }
-    // A real source returns the header of every block a matched item came
-    // from, so those blocks carry a hash and a timestamp too. Without them the
-    // store only ever learns the range's seam and end, and reorg detection
-    // never sees the blocks events landed on.
-    let transactions = response.transactions->Option.getOr([])
-    let appendTransactions = page => {
-      if transactions->Utils.Array.notEmpty {
-        page->BufferPage.append(
-          BufferPage.fromEvmJs(
-            ~transactions=transactions->Array.map(({blockNumber, transactionIndex, fields}) =>
-              fields->transactionRow(~blockNumber, ~transactionIndex)
-            ),
-            ~blocks=[],
-          ),
-        )
-      }
-      page
-    }
-    Array.concat(
-      Array.concat(
-        items->Array.map(item => item.blockNumber),
-        blocks->Array.map(block => block.blockNumber),
-      ),
-      transactions->Array.map(transaction => transaction.blockNumber),
-    )->Array.forEach(blockNumber => {
-      if !(observedBlocks->Array.some(b => b.blockNumber === blockNumber)) {
-        observedBlocks->Array.push({
-          blockNumber,
-          blockHash: mockBlockHash(blockNumber),
-          blockTimestamp: blockNumber,
-        })
-      }
-    })
-    {
-      Source.knownHeight: Some(response.knownHeight->Option.getOr(knownHeight)),
-      page: appendTransactions(
-        BufferPage.fromItems(
-          ~blocks=observedBlocks,
-          ~ecosystem=Evm,
-          items
-          ->Array.flatMap(item => {
-            let (registrations, eventConfigOf) = switch item.event {
-            | None =>
-              let {plain, registering, eventConfig} =
-                state.mockRegistrationsRef.contents->Option.getOrThrow(
-                  ~message="MockSource on-event registration was not installed before resolving items",
-                )
-              ([item.contractRegister->Option.isSome ? registering : plain], _ => eventConfig)
-            | Some(event) =>
-              let name = (registration: Core.compiledEvent) =>
-                `${registration.contractName}.${registration.eventName}`
-              let eventConfigOf = (registration: Core.compiledEvent) =>
-                (
-                  state.contractsRef.contents
-                  ->Array.find(contract => contract.name === registration.contractName)
-                  ->Option.getOrThrow
-                ).events
-                ->Array.find(eventConfig => eventConfig.name === registration.eventName)
-                ->Option.getOrThrow
-              // Like a real source, one item per handler registered for the event.
-              switch state.chainRegistrationsRef.contents->Array.filter(registration =>
-                registration->name === event
-              ) {
-              | [] =>
-                JsError.throwWithMessage(
-                  `An item names event "${event}", but chain ${chainId->ChainId.toString} has no handler registered for it. Registered: ${state.chainRegistrationsRef.contents
-                    ->Array.map(registration => `"${registration->name}"`)
-                    ->Utils.Set.fromArray
-                    ->Utils.Set.toArray
-                    ->Array.join(", ")}`,
-                )
-              | registrations => (registrations, eventConfigOf)
-              }
-            }
-            switch registrations->Array.filter(registration =>
-              item->isFetchedFor(registration, ~selection, ~addressSet)
-            ) {
-            | [] =>
-              droppedItems
-              ->Array.push(
-                `block ${item.blockNumber->Int.toString} log ${item.logIndex->Int.toString} from ${item.srcAddress->Option.getOr(
-                    "",
-                  )} by partition ${partitionId} at ${fromBlock->Int.toString}..${latestFetchedBlockNumber->Int.toString}`,
-              )
-              ->ignore
-              []
-            | fetched =>
-              fetched->Array.map(registration =>
-                makeEventItem(item, registration, ~eventConfig=registration->eventConfigOf)
-              )
-            }
-          })
-          ->Array.concat(
-            blocks->Array.flatMap(({blockNumber, ?blockFields}) =>
-              selection.onBlockRegistrations
-              ->Array.filter(reg => reg->BlockItem.runsOn(~blockNumber, ~chainStartBlock=0))
-              ->Array.map(registration => BufferPage.SourceBlock({
-                registrationIndex: registration.index,
-                blockNumber,
-                block: Dict.fromArray([
-                  ("number", blockNumber->(Utils.magic: int => unknown)),
-                  ("timestamp", blockNumber->(Utils.magic: int => unknown)),
-                  ("hash", mockBlockHash(blockNumber)->(Utils.magic: string => unknown)),
-                ])
-                ->Dict.assign(blockFields->Option.getOr(Dict.make()))
-                ->(Utils.magic: dict<unknown> => Internal.eventBlock),
-              }))
-            ),
-          ),
-        ),
+        ]),
+      }),
+      transactions: response.transactions
+      ->Option.getOr([])
+      ->Array.map(({blockNumber, transactionIndex, fields}) =>
+        fields->transactionRow(~blockNumber, ~transactionIndex)
       ),
       latestFetchedBlockNumber,
+      latestFetchedBlockHash: ?response.latestFetchedBlockHash,
+      prevRangeLastBlock: ?response.prevRangeLastBlock,
     }
   }
 
@@ -1233,6 +1125,255 @@ let make = (
     await awaitCount()
   }
 
+  let getBlockHashes = blockNumbers => {
+    getBlockHashesCalls->Array.push(blockNumbers)->ignore
+    let id = ledger->Ledger.takeBlockHashLookup(blockNumbers)
+    let promise = Promise.make((resolve, reject) =>
+      blockHashCallers->Map.set(id, (resolve, reject))
+    )
+    notifyArrival()
+    promise
+  }
+  let getHeight = implement(#getHeightOrThrow, () => {
+    getHeightOrThrowCalls->Array.push(true)->ignore
+    notifyArrival()
+    let {index, height, failure} = ledger->Ledger.takeHeightCall
+    note(
+      `height call ${(index + 1)->Int.toString} (${switch (
+          height->Nullable.toOption,
+          failure->Nullable.toOption,
+        ) {
+        | (Some(height), _) => `answered ${height->Int.toString}`
+        | (None, Some(_)) => "failed"
+        | (None, None) => "pending"
+        }})`,
+    )
+    switch (height->Nullable.toOption, failure->Nullable.toOption) {
+    | (Some(height), _) => Promise.resolve({Source.result: Ok(height), requestStats: []})
+    | (None, Some(message)) =>
+      Promise.reject(JsError.make(message)->(Utils.magic: JsError.t => exn))
+    | (None, None) =>
+      Promise.make((resolve, reject) =>
+        heightCallers->Map.set(index, {"resolve": resolve, "reject": reject})
+      )
+    }
+  })
+  let getItems = implement(#getItemsOrThrow, (~native, ~call, query: Native.query) => {
+    let {partitionId, fromBlock, retry, knownHeight} = query
+    let toBlock = query.toBlock->Nullable.toOption
+    let addresses = query.addresses->(Utils.magic: array<string> => array<Address.t>)
+    let id =
+      ledger->Ledger.takeItemsQuery(
+        partitionId,
+        fromBlock,
+        toBlock->Null.fromOption,
+        retry,
+        query.addresses->Array.map(String.toLowerCase),
+        knownHeight,
+      )
+    note(
+      `items query ${fromBlock->Int.toString}..${toBlock->Option.mapOr("", toBlock =>
+          toBlock->Int.toString
+        )} (partition ${partitionId})`,
+    )
+    let selection: selection = {
+      events: query.events,
+      blockHandlers: query.blockHandlers,
+      transactionHandlers: query.transactionHandlers,
+      clientFilteredContracts: ?(query.clientFilteredContracts->Nullable.toOption),
+    }
+    let promise = Promise.make((resolve, reject) => {
+      let pending: pendingItemsQuery = {
+        partitionId,
+        fromBlock,
+        toBlock: switch toBlock {
+        | Some(toBlock) => Bounded(toBlock)
+        | None => Unbounded
+        },
+        retryCount: retry,
+      }
+      let settle = () => {
+        ledger->Ledger.settleItemsQuery(id)
+        queriesById->Map.delete(id)->ignore
+        switch pendingItemsQueries->Array.indexOf(pending) {
+        | -1 => ()
+        | index => pendingItemsQueries->Array.splice(~start=index, ~remove=1, ~insert=[])->ignore
+        }
+      }
+      let queryControl = {
+        respond: response => {
+          let latestFetchedBlockNumber =
+            response.latestFetchedBlockNumber->Option.getOr(toBlock->Option.getOr(fromBlock))
+          // Built first, so a reply that can't be built leaves the query
+          // pending. A query that only arrived, outside a run, builds nothing.
+          native->Option.forEach(
+            native =>
+              native
+              ->Native.buildItemsPage(
+                call,
+                response->toNativeReply(~fromBlock, ~latestFetchedBlockNumber),
+              )
+              ->Array.forEach(item => droppedItems->Array.push(item)->ignore),
+          )
+          settle()
+          resolve({
+            Source.result: Ok(
+              (
+                {
+                  latestFetchedBlockNumber,
+                  knownHeight: Some(response.knownHeight->Option.getOr(knownHeight)),
+                }: itemsAnswered
+              ),
+            ),
+            requestStats: response.requestStats->Option.getOr([]),
+          })
+        },
+        fail: (failure, ~requestStats) => {
+          settle()
+          resolve({Source.result: Error(failure), requestStats})
+        },
+        throw: exn => {
+          settle()
+          reject(exn)
+        },
+      }
+      pending
+      ->Utils.Object.definePropertyWithValue("__id", {enumerable: false, value: id})
+      ->Utils.Object.definePropertyWithValue("addresses", {enumerable: false, value: addresses})
+      ->Utils.Object.definePropertyWithValue(
+        "reorgableFrom",
+        {enumerable: false, value: query.reorgableFrom->Nullable.toOption},
+      )
+      ->Utils.Object.definePropertyWithValue("selection", {enumerable: false, value: selection})
+      ->Utils.Object.definePropertyWithValue("__control", {enumerable: false, value: queryControl})
+      ->ignore
+      queriesById->Map.set(id, pending)
+      pendingItemsQueries->Array.push(pending)
+    })
+    notifyArrival()
+    promise
+  })
+  let subscribeHeights = (~onHeight, ~onStatus) => {
+    heightSubscriptionCalls->Array.push(true)->ignore
+    switch heightSubscriptionThrows.contents {
+    | Some(message) =>
+      heightSubscriptionThrows := None
+      JsError.throwWithMessage(message)
+    | None => ()
+    }
+    heightSubscriptionCallbacks->Array.push(onHeight)->ignore
+    heightSubscriptionStatusCallbacks->Array.push(onStatus)->ignore
+    heightSubscriptionUnsubscribed := false
+    () => {
+      heightSubscriptionCloseCalls->Array.push(true)->ignore
+      heightSubscriptionUnsubscribed := true
+      heightSubscriptionCallbacks->Utils.Array.clearInPlace
+      heightSubscriptionStatusCallbacks->Utils.Array.clearInPlace
+    }
+  }
+  let canReadBlockHashes = methods->Array.includes(#getBlockHashes)
+  let canStream = methods->Array.includes(#createHeightSubscription)
+  // A fresh Rust source for one run: every call it takes arrives through
+  // `dispatch`, and its answer goes back with the call's id.
+  let native = (~clock: Clock.t) => {
+    let nativeRef: ref<option<Core.scriptedSource>> = ref(None)
+    let native = () => nativeRef.contents->Option.getUnsafe
+    let unsubscribe = ref(None)
+    // Only what a call's promise threw is the call's failure. An answer can
+    // throw too, for a delivery it ran that threw, and that stays an unhandled
+    // rejection rather than a failure of a call already answered.
+    let answerWhenSettled = (promise, ~call, answer) =>
+      promise
+      ->Native.thenOrCatch(answer, exn => native()->Native.threw(call, exn->Native.message))
+      ->ignore
+    let closeStream = () =>
+      switch unsubscribe.contents {
+      | Some(stop) =>
+        unsubscribe := None
+        stop()
+      | None => ()
+      }
+    let dispatch = (call: Native.call) =>
+      switch call {
+      | GetHeight({call}) =>
+        switch getHeight() {
+        | promise =>
+          promise->answerWhenSettled(~call, ({result, requestStats}) =>
+            switch result {
+            | Ok(height) => native()->Native.answerHeight(call, height, requestStats)
+            | Error(failure) => native()->Native.fail(call, failure, requestStats)
+            }
+          )
+        | exception exn => native()->Native.threw(call, exn->Native.message)
+        }
+      | GetItems({call, query}) =>
+        switch getItems(~native=Some(native()), ~call, query) {
+        | promise =>
+          promise->answerWhenSettled(~call, ({result, requestStats}) =>
+            switch result {
+            | Ok({latestFetchedBlockNumber, knownHeight}) =>
+              native()->Native.answerItems(
+                call,
+                latestFetchedBlockNumber,
+                knownHeight->Null.fromOption,
+                requestStats,
+              )
+            | Error(failure) => native()->Native.fail(call, failure, requestStats)
+            }
+          )
+        | exception exn => native()->Native.threw(call, exn->Native.message)
+        }
+      | GetBlockHashes({call, blockNumbers}) =>
+        if canReadBlockHashes {
+          getBlockHashes(blockNumbers)->answerWhenSettled(~call, ({result, requestStats}) =>
+            switch result {
+            | Ok(blocks) => native()->Native.answerBlockHashes(call, blocks, requestStats)
+            | Error(failure) => native()->Native.fail(call, failure, requestStats)
+            }
+          )
+        } else {
+          native()->Native.threw(call, "The source can't read block hashes")
+        }
+      | SetStream({enabled: true}) =>
+        closeStream()
+        if canStream {
+          switch subscribeHeights(
+            ~onHeight=height => native()->Native.pushHeight(height),
+            ~onStatus=status =>
+              switch status {
+              | Live => native()->Native.pushLive
+              | Down({reason, ?detail}) =>
+                native()->Native.pushDown(reason->Source.downReasonLabel, detail)
+              },
+          ) {
+          | stop => unsubscribe := Some(stop)
+          | exception exn =>
+            native()->Native.pushDown(
+              Source.TransportError->Source.downReasonLabel,
+              Some(exn->Native.message),
+            )
+          }
+        }
+      | SetStream({enabled: false}) => closeStream()
+      | OnReorg(_) => ledger->Ledger.recordReorg
+      }
+    let made = Core.getAddon().testing.scriptedSource->Native.make(
+      {
+        chainId,
+        name: "ScriptedSource",
+        sourceFor,
+        pollingInterval,
+        poweredByHyperSync: false,
+        canReadBlockHashes,
+        canStream,
+      },
+      clock.native(),
+      dispatch,
+    )
+    nativeRef := Some(made)
+    made
+  }
+
   {
     getHeightOrThrowCalls,
     resolveGetHeightOrThrow: height => {
@@ -1266,12 +1407,10 @@ let make = (
       ~waitUntilIdle as wait,
       ~progressBlock as progress,
       ~isRegisteringContracts as registering,
-      ~isIndexedAt as gate,
     ) => {
       waitUntilIdle := wait
       progressBlock := progress
       isRegisteringContracts := registering
-      isIndexedAt := gate
     },
     drainPendingItemsQueries: (~latestFetchedBlockNumber=?) =>
       ledger
@@ -1290,7 +1429,9 @@ let make = (
     resolveGetBlockHashes: blockHashes =>
       ledger
       ->Ledger.settleAllBlockHashLookups("resolveGetBlockHashes")
-      ->settleBlockHashLookups(((resolve, _)) => resolve(blockHashes->blockHashesResponse)),
+      ->settleBlockHashLookups(((resolve, _)) =>
+        resolve({Source.result: Ok(blockHashes), requestStats: []})
+      ),
     failGetBlockHashes: (failure, ~requestStats=[]) =>
       ledger
       ->Ledger.settleAllBlockHashLookups("failGetBlockHashes")
@@ -1319,7 +1460,9 @@ let make = (
         }
       }
       let id = await awaitLookup()
-      [id]->settleBlockHashLookups(((resolve, _)) => resolve(reply->blockHashesResponse))
+      [id]->settleBlockHashLookups(((resolve, _)) =>
+        resolve({Source.result: Ok(reply), requestStats: []})
+      )
     },
     validateAnswersClaimed: () => {
       switch ledger->Ledger.unclaimedAnswersMessage->Nullable.toOption {
@@ -1370,178 +1513,126 @@ let make = (
         heightSubscriptionStatusCallbacks->Array.forEach(callback => callback(status))
       }
     },
-    source: {
-      let getBlockHashes =
-        methods->Array.includes(#getBlockHashes)
-          ? Some(
-              blockNumbers => {
-                getBlockHashesCalls->Array.push(blockNumbers)->ignore
-                let id = ledger->Ledger.takeBlockHashLookup(blockNumbers)
-                let promise = Promise.make((resolve, reject) =>
-                  blockHashCallers->Map.set(id, (resolve, reject))
-                )
-                notifyArrival()
-                promise
-              },
-            )
-          : None
-      let source: Source.t = {
-        name: "MockSource",
-        sourceFor,
-        poweredByHyperSync: false,
-        pollingInterval,
-        getHeight: implement(#getHeightOrThrow, () => {
-          getHeightOrThrowCalls->Array.push(true)->ignore
-          notifyArrival()
-          let {index, height, failure} = ledger->Ledger.takeHeightCall
-          note(
-            `height call ${(index + 1)->Int.toString} (${switch (
-                height->Nullable.toOption,
-                failure->Nullable.toOption,
-              ) {
-              | (Some(height), _) => `answered ${height->Int.toString}`
-              | (None, Some(_)) => "failed"
-              | (None, None) => "pending"
-              }})`,
-          )
-          switch (height->Nullable.toOption, failure->Nullable.toOption) {
-          | (Some(height), _) => Promise.resolve({Source.result: Ok(height), requestStats: []})
-          | (None, Some(message)) =>
-            Promise.reject(JsError.make(message)->(Utils.magic: JsError.t => exn))
-          | (None, None) =>
-            Promise.make((resolve, reject) =>
-              heightCallers->Map.set(index, {"resolve": resolve, "reject": reject})
-            )
-          }
-        }),
-        implementation: {
-          getBlockHashes,
-          getItems: implement(#getItemsOrThrow, (
-            ~fromBlock,
-            ~toBlock,
-            ~addressSet,
-            ~reorgableFrom,
-            ~knownHeight,
-            ~isHeadFetching as _,
-            ~partitionId,
-            ~selection,
-            ~retry,
-          ) => {
-            let addresses = addressSet->AddressSet.addresses
-            let id =
-              ledger->Ledger.takeItemsQuery(
-                partitionId,
-                fromBlock,
-                toBlock->Null.fromOption,
-                retry,
-                addresses->Array.map(address => address->Address.toString->String.toLowerCase),
-                knownHeight,
-              )
-            note(
-              `items query ${fromBlock->Int.toString}..${toBlock->Option.mapOr("", toBlock =>
-                  toBlock->Int.toString
-                )} (partition ${partitionId})`,
-            )
-            let promise = Promise.make((resolve, reject) => {
-              let query: pendingItemsQuery = {
-                partitionId,
-                fromBlock,
-                toBlock: switch toBlock {
-                | Some(toBlock) => Bounded(toBlock)
-                | None => Unbounded
-                },
-                retryCount: retry,
-              }
-              let settle = () => {
-                ledger->Ledger.settleItemsQuery(id)
-                queriesById->Map.delete(id)->ignore
-                switch pendingItemsQueries->Array.indexOf(query) {
-                | -1 => ()
-                | index =>
-                  pendingItemsQueries->Array.splice(~start=index, ~remove=1, ~insert=[])->ignore
-                }
-              }
-              let queryControl = {
-                respond: response => {
-                  // Built first, so a reply that can't be built leaves the query pending.
-                  let built = makeItemsResponse(
-                    response,
-                    ~partitionId,
-                    ~fromBlock,
-                    ~toBlock,
-                    ~knownHeight,
-                    ~selection,
-                    ~addressSet,
-                  )
-                  settle()
-                  resolve({
-                    Source.result: Ok(built),
-                    requestStats: response.requestStats->Option.getOr([]),
-                  })
-                },
-                fail: (failure, ~requestStats) => {
-                  settle()
-                  resolve({Source.result: Error(failure), requestStats})
-                },
-                throw: exn => {
-                  settle()
-                  reject(exn)
-                },
-              }
-              query
-              ->Utils.Object.definePropertyWithValue("__id", {enumerable: false, value: id})
-              ->Utils.Object.definePropertyWithValue(
-                "addresses",
-                {enumerable: false, value: addresses},
-              )
-              ->Utils.Object.definePropertyWithValue(
-                "reorgableFrom",
-                {enumerable: false, value: reorgableFrom},
-              )
-              ->Utils.Object.definePropertyWithValue(
-                "selection",
-                {enumerable: false, value: selection},
-              )
-              ->Utils.Object.definePropertyWithValue(
-                "__control",
-                {enumerable: false, value: queryControl},
-              )
-              ->ignore
-              queriesById->Map.set(id, query)
-              pendingItemsQueries->Array.push(query)
-            })
-            notifyArrival()
-            promise
-          }),
-          onReorg: () => ledger->Ledger.recordReorg,
-          createHeightSubscription: ?switch methods->Array.includes(#createHeightSubscription) {
-          | true =>
-            Some(
-              (~clock as _, ~onHeight, ~onStatus) => {
-                heightSubscriptionCalls->Array.push(true)->ignore
-                switch heightSubscriptionThrows.contents {
-                | Some(message) =>
-                  heightSubscriptionThrows := None
-                  JsError.throwWithMessage(message)
-                | None => ()
-                }
-                heightSubscriptionCallbacks->Array.push(onHeight)->ignore
-                heightSubscriptionStatusCallbacks->Array.push(onStatus)->ignore
-                heightSubscriptionUnsubscribed := false
-                () => {
-                  heightSubscriptionCloseCalls->Array.push(true)->ignore
-                  heightSubscriptionUnsubscribed := true
-                  heightSubscriptionCallbacks->Utils.Array.clearInPlace
-                  heightSubscriptionStatusCallbacks->Utils.Array.clearInPlace
-                }
-              },
-            )
-          | false => None
+    native,
+    arrive: {
+      height: () => getHeight()->ignore,
+      itemsQuery: (~partitionId) =>
+        getItems(
+          ~native=None,
+          ~call=0,
+          {
+            partitionId,
+            fromBlock: 0,
+            toBlock: Nullable.null,
+            retry: 0,
+            reorgableFrom: Nullable.null,
+            knownHeight: 100,
+            addresses: [],
+            events: [],
+            blockHandlers: [],
+            transactionHandlers: [],
+            clientFilteredContracts: Nullable.null,
           },
-        },
-      }
-      setMockSourceState(source, state)
-      source
+        )->ignore,
+      blockHashLookup: blockNumbers => getBlockHashes(blockNumbers)->ignore,
     },
+    registrationState,
   }
 }
+
+// Registers the chain's scripted event, which `sources`' items that name no
+// event are delivered through, and its contract-registering twin: an item with
+// a contractRegister callback is delivered through the one that registers, so
+// only its block waits on a contractRegister run, as a real chain's registering
+// events do.
+let installScriptedRegistrations = (
+  ~config: Config.t,
+  ~registrations: HandlerRegister.registrations,
+  ~sources: array<(ChainId.t, t)>,
+) => {
+  let keep = (callback: unknown) => {
+    let slot = registrations.callbacks->Array.length
+    registrations.callbacks->Array.push(callback)
+    slot
+  }
+  let handlerSlot = keep(scriptedHandler->(Utils.magic: Internal.handler => unknown))
+  let contractRegisterSlot = keep(
+    scriptedContractRegister->(Utils.magic: Internal.contractRegister => unknown),
+  )
+  config.chainMap
+  ->ChainMap.values
+  ->Array.forEach(chainConfig => {
+    let states =
+      sources->Array.filterMap(((chainId, source)) =>
+        chainId == chainConfig.id ? Some(source.registrationState) : None
+      )
+    // It joins the contract a source names, or else the config's first one. A
+    // chain without contracts has no address index for it to live in, and
+    // nothing for an item to be delivered to.
+    let contractName = switch states
+    ->Array.filterMap(state => state.scriptedEventContract)
+    ->Utils.Set.fromArray
+    ->Utils.Set.toArray {
+    | [] => chainConfig.contracts->Array.get(0)->Option.map(contract => contract.name)
+    | [contractName] => Some(contractName)
+    | contractNames =>
+      JsError.throwWithMessage(
+        `The scripted sources of chain ${chainConfig.id->ChainId.toString} name different contracts for their scripted event: ${contractNames->Array.join(
+            ", ",
+          )}. A chain has one.`,
+      )
+    }
+    switch contractName {
+    | Some(contractName) if !(states->Utils.Array.isEmpty) =>
+      let isWildcard = states->Array.some(state => state.isWildcard)
+      let contractIndex =
+        chainConfig.contracts->Array.findIndex(contract => contract.name === contractName)
+      let contractEvents = (chainConfig.contracts->Array.getUnsafe(contractIndex)).events
+      // A restart installs into the same config again.
+      let eventIndex = switch contractEvents->Array.findIndex(event =>
+        event.name === scriptedEventName
+      ) {
+      | -1 =>
+        contractEvents->Array.push(scriptedEventConfig(~contractName))->ignore
+        contractEvents->Array.length - 1
+      | eventIndex => eventIndex
+      }
+      let add = (~contractRegisterSlot) =>
+        registrations.compiled
+        ->Core.Testing.addScriptedEvent(
+          ~chainId=chainConfig.id,
+          {
+            contractName,
+            contractIndex,
+            eventIndex,
+            isWildcard,
+            handlerSlot,
+            ?contractRegisterSlot,
+          },
+        )
+        ->ignore
+      add(~contractRegisterSlot=None)
+      add(~contractRegisterSlot=Some(contractRegisterSlot))
+      states->Array.forEach(state => state.scriptedContract := Some(contractName))
+    | _ => ()
+    }
+  })
+}
+
+// The scripted sources a test gave a config, kept beside its chains: the
+// config itself is what config.yaml says, and the chains a source names fetch
+// from it instead. Keyed by the chain map, which a config spread keeps.
+let sourcesByChains: WeakMap.t<ChainMap.t<Config.chain>, array<(ChainId.t, t)>> = WeakMap.make()
+
+// `config`, its chains fetching from `sources` in place of config.yaml's.
+let withSources = (config: Config.t, ~sources) => {
+  let chainMap = config.chainMap->ChainMap.mapWithKey((_, chain) => chain)
+  sourcesByChains->WeakMap.set(chainMap, sources)->ignore
+  {...config, chainMap}
+}
+
+// The sources `withSources` gave the config.
+let sourcesOf = (config: Config.t) =>
+  sourcesByChains
+  ->WeakMap.get(config.chainMap)
+  ->Option.getOr([])

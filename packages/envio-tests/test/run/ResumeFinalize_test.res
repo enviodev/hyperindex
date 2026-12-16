@@ -63,7 +63,7 @@ name: resume-finalize-multichain${contractsYaml}chains:${chainYaml(1, gravatar1,
   ~schema,
 )
 
-let methods: array<MockSource.method> = [#getHeightOrThrow, #getItemsOrThrow, #getBlockHashes]
+let methods: array<ScriptedSource.method> = [#getHeightOrThrow, #getItemsOrThrow, #getBlockHashes]
 
 let aBIdIndex = "A_b_id_556h9mdu8a"
 
@@ -592,7 +592,7 @@ describe("Resuming a backfill that never finalized", () => {
   // for ranges at all.
   // Holds the second finalize open so the catch-up query below is provably
   // in flight when the handoff bumps the epoch: the window the leak needs.
-  let gate = MockSource.Gate.make()
+  let gate = ScriptedSource.Gate.make()
   let finalizeCalls = ref(0)
   let mapStorage = (storage: Persistence.storage) => {
     ...storage,

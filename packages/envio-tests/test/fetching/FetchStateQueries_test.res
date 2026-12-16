@@ -28,18 +28,18 @@ type Seen {
 type queryShape = {
   partitionId: string,
   fromBlock: int,
-  toBlock: MockSource.toBlock,
+  toBlock: ScriptedSource.toBlock,
   addresses: array<string>,
 }
 
-let shapeOf = (query: MockSource.pendingItemsQuery) => {
+let shapeOf = (query: ScriptedSource.pendingItemsQuery) => {
   partitionId: query.partitionId,
   fromBlock: query.fromBlock,
   toBlock: query.toBlock,
-  addresses: query->MockSource.addresses->Array.map(Address.toString),
+  addresses: query->ScriptedSource.addresses->Array.map(Address.toString),
 }
 
-let pendingShapes = (source: MockSource.t) => source.pendingItemsQueries->Array.map(shapeOf)
+let pendingShapes = (source: ScriptedSource.t) => source.pendingItemsQueries->Array.map(shapeOf)
 
 let scenario = Scenario.make(~configYaml=configYaml(), ~schema)
 
@@ -264,7 +264,7 @@ chains:
 
   // Partition "0" holds the second address, so its 15 buffered items stay
   // unprocessable until partition "1" catches up to them.
-  let proposesPastFullBuffer = async (~source: int => MockSource.t, ~toBlock) => {
+  let proposesPastFullBuffer = async (~source: int => ScriptedSource.t, ~toBlock) => {
     let sync = source(1337)
     sync.resolveGetHeightOrThrow(30)
     await sync.expectItemsQueries([
@@ -274,7 +274,7 @@ chains:
         toBlock,
         reply: Respond({
           items: Array.fromInitializer(~length=15, i => {
-            MockSource.blockNumber: 20 - i,
+            ScriptedSource.blockNumber: 20 - i,
             logIndex: 0,
           }),
           latestFetchedBlockNumber: 20,

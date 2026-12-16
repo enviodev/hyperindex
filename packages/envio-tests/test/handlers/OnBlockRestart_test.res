@@ -60,7 +60,7 @@ let stamps = async (indexer: IndexerRunner.t) =>
 let handlerBlocks = (~upTo) =>
   Array.fromInitializer(~length=(upTo - 51) / 100 + 1, i => {
     let blockNumber = 51 + i * 100
-    let block: MockSource.blockMock = {
+    let block: ScriptedSource.blockMock = {
       blockNumber,
       blockFields: dict{"timestamp": (1000 + blockNumber)->(Utils.magic: int => unknown)},
     }
@@ -69,7 +69,7 @@ let handlerBlocks = (~upTo) =>
 
 // Answers every pending query from a chain whose head is `head`, recording
 // where the block handler's partition asked to start.
-let answerUpTo = async (~indexer, ~source: MockSource.t, ~head, ~fromBlocks: array<int>) =>
+let answerUpTo = async (~indexer, ~source: ScriptedSource.t, ~head, ~fromBlocks: array<int>) =>
   await Scenario.answerUntilSettled(~indexer, ~source, () => {
     source.pendingItemsQueries
     ->Array.copy
@@ -81,7 +81,7 @@ let answerUpTo = async (~indexer, ~source: MockSource.t, ~head, ~fromBlocks: arr
       if query.partitionId === "0" {
         fromBlocks->Array.push(query.fromBlock)->ignore
       }
-      (query->MockSource.control).respond({
+      (query->ScriptedSource.control).respond({
         items: [],
         blocks: query.partitionId === "0"
           ? handlerBlocks(~upTo=head)->Array.filter(

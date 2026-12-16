@@ -58,7 +58,7 @@ indexer.onEvent({ contract: "Token", event: "Transfer" }, async ({ event, contex
 
 external toUnknown: bigint => unknown = "%identity"
 
-let setCounter = (~count): MockSource.itemMock => {
+let setCounter = (~count): ScriptedSource.itemMock => {
   event: "Token.Transfer",
   blockNumber: 5,
   logIndex: 0,

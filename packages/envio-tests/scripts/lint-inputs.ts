@@ -21,6 +21,7 @@ import { findUnsetDurations } from "./rules/reportedDurations.ts";
 import type { file, violation } from "./rules/shared.ts";
 import { findRealClockInSources } from "./rules/sourceClock.ts";
 import { findLoggingInTests } from "./rules/testLogging.ts";
+import { findTestingExportsInRuntime } from "./rules/testingExports.ts";
 import { findHandWrittenPolls, findRealTimeOnVirtualTime } from "./rules/virtualTime.ts";
 
 const repoRoot = fileURLToPath(new URL("../../../", import.meta.url));
@@ -65,6 +66,7 @@ const groups: { heading: string; rules: ((files: file[]) => violation[])[] }[] =
       findLoggingInTests,
       findEnvironmentReads,
       findProcessEndListeners,
+      findTestingExportsInRuntime,
     ],
   },
   {

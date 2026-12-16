@@ -3,18 +3,18 @@ module Summary = {
   type t = {
     partitionId: string,
     fromBlock: int,
-    toBlock: MockSource.toBlock,
+    toBlock: ScriptedSource.toBlock,
     addresses: array<string>,
   }
 
-  let summarize = (queries: array<MockSource.pendingItemsQuery>) =>
+  let summarize = (queries: array<ScriptedSource.pendingItemsQuery>) =>
     queries
     ->Array.map(query => {
       partitionId: query.partitionId,
       fromBlock: query.fromBlock,
       toBlock: query.toBlock,
       addresses: query
-      ->MockSource.addresses
+      ->ScriptedSource.addresses
       ->Array.map(Address.toString)
       ->Array.toSorted(String.compare),
     })
@@ -26,17 +26,17 @@ module ClientFiltered = {
   type t = {
     partitionId: string,
     fromBlock: int,
-    toBlock: MockSource.toBlock,
+    toBlock: ScriptedSource.toBlock,
     addresses: array<string>,
     clientFilteredContracts: option<array<string>>,
   }
 
-  let pendingQueries = (sourceMock: MockSource.t) =>
+  let pendingQueries = (sourceMock: ScriptedSource.t) =>
     sourceMock.pendingItemsQueries->Array.map(query => {
       partitionId: query.partitionId,
       fromBlock: query.fromBlock,
       toBlock: query.toBlock,
-      addresses: query->MockSource.addresses->Array.map(Address.toString),
-      clientFilteredContracts: (query->MockSource.selection).clientFilteredContracts,
+      addresses: query->ScriptedSource.addresses->Array.map(Address.toString),
+      clientFilteredContracts: (query->ScriptedSource.selection).clientFilteredContracts,
     })
 }

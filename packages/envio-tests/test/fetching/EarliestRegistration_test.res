@@ -107,7 +107,7 @@ let twoFactoriesScenario = Scenario.make(
 
 let sources: array<Scenario.sourceMock> = [{chain: 1337, autoHeight: 1000}]
 
-let pointed = (~blockNumber, ~logIndex=0, address): MockSource.itemMock => {
+let pointed = (~blockNumber, ~logIndex=0, address): ScriptedSource.itemMock => {
   event: "Factory.Pointed",
   blockNumber,
   logIndex,
@@ -115,12 +115,12 @@ let pointed = (~blockNumber, ~logIndex=0, address): MockSource.itemMock => {
   params: dict{"child": address->(Utils.magic: string => unknown)},
 }
 
-let spawned = (~blockNumber, ~logIndex=0, address): MockSource.itemMock => {
+let spawned = (~blockNumber, ~logIndex=0, address): ScriptedSource.itemMock => {
   ...pointed(~blockNumber, ~logIndex, address),
   event: "Factory.Spawned",
 }
 
-let opened = (~blockNumber, ~logIndex=0, address): MockSource.itemMock => {
+let opened = (~blockNumber, ~logIndex=0, address): ScriptedSource.itemMock => {
   event: "Factory.Opened",
   blockNumber,
   logIndex,
@@ -128,7 +128,7 @@ let opened = (~blockNumber, ~logIndex=0, address): MockSource.itemMock => {
   params: dict{"hub": address->(Utils.magic: string => unknown)},
 }
 
-let made = (~blockNumber, ~logIndex=0, address): MockSource.itemMock => {
+let made = (~blockNumber, ~logIndex=0, address): ScriptedSource.itemMock => {
   event: "Hub.Made",
   blockNumber,
   logIndex,
@@ -136,7 +136,7 @@ let made = (~blockNumber, ~logIndex=0, address): MockSource.itemMock => {
   params: dict{"child": address->(Utils.magic: string => unknown)},
 }
 
-let born = (~blockNumber, ~logIndex=0, address): MockSource.itemMock => {
+let born = (~blockNumber, ~logIndex=0, address): ScriptedSource.itemMock => {
   event: "Created.Born",
   blockNumber,
   logIndex,
@@ -144,7 +144,7 @@ let born = (~blockNumber, ~logIndex=0, address): MockSource.itemMock => {
   params: dict{},
 }
 
-let ping = (~blockNumber, ~logIndex=1, address): MockSource.itemMock => {
+let ping = (~blockNumber, ~logIndex=1, address): ScriptedSource.itemMock => {
   event: "Child.Ping",
   blockNumber,
   logIndex,
@@ -175,18 +175,18 @@ let registeredChildren = async (indexer: IndexerRunner.t) =>
   ->Array.toSorted(((a, _), (b, _)) => String.compare(a, b))
 
 let isFetchingFor = (address, query) =>
-  query->MockSource.addresses->Array.some(queried => queried->Address.toString === address)
+  query->ScriptedSource.addresses->Array.some(queried => queried->Address.toString === address)
 
 // The ChainWide query, which asks for the wildcard `Created.Born` whatever its
 // addresses.
 let asksAddressFree = query =>
-  (query->MockSource.selection).onEventRegistrations->Array.some(registration =>
+  (query->ScriptedSource.selection).events->Array.some(registration =>
     !registration.dependsOnAddresses
   )
 
 // The factory's first response points at `child` from block 50 while the
 // wildcard partition, which holds its birth, is still fetching.
-let pointAtChildFirst = async (~indexer: IndexerRunner.t, ~source: MockSource.t, ~items=[]) => {
+let pointAtChildFirst = async (~indexer: IndexerRunner.t, ~source: ScriptedSource.t, ~items=[]) => {
   await source.expectItemsQueries([
     {
       where: isFetchingFor(factory, ...),
@@ -433,7 +433,11 @@ describe("An address registered for one contract from two blocks", () => {
 // https://github.com/enviodev/hyperindex/issues/1810
 describe("A rollback after an address moved to an earlier registration", () => {
   // Inside the reorg threshold: registered at 110 after a registration at 150.
-  let replaceThenReorg = async (~indexer: IndexerRunner.t, ~source: MockSource.t, ~validUpTo) => {
+  let replaceThenReorg = async (
+    ~indexer: IndexerRunner.t,
+    ~source: ScriptedSource.t,
+    ~validUpTo,
+  ) => {
     source.resolveGetHeightOrThrow(300)
     await source.respondUpTo(99)
     await source.expectItemsQueries([
@@ -527,7 +531,7 @@ describe("An address registered twice below its contract's start block", () => {
         methods: [#getHeightOrThrow, #getItemsOrThrow, #getBlockHashes],
         // Off `Child`, the config's first contract, or the mock's own
         // registration would lift Child's start block.
-        mockEventContract: "Factory",
+        scriptedEventContract: "Factory",
       },
     ],
     ~maxAddrInPartition=1,

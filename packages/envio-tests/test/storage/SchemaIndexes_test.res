@@ -249,7 +249,7 @@ describe("Deferred schema indexes", () => {
     },
   )
 
-  let gate = ref(MockSource.Gate.make())
+  let gate = ref(ScriptedSource.Gate.make())
   scenario->Scenario.it(
     "Hold the indexer short of ready until they are committed",
     ~sources=[{chain: 1337}],
@@ -299,7 +299,7 @@ describe("Deferred schema indexes", () => {
   // Every scheduling path that reaches the FinalizingIndexes phase joins the
   // in-flight run. Without that, a fetch response landing while the indexes are
   // being built starts a second pass over the same schema.
-  let joinGate = ref(MockSource.Gate.make())
+  let joinGate = ref(ScriptedSource.Gate.make())
   let joinFinalizeCalls = ref(0)
   scenario->Scenario.it(
     "Finalize once however many ticks reach the phase",

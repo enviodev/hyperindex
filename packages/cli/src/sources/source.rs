@@ -106,8 +106,8 @@ enum HeightSubscriptionTarget {
     },
 }
 
-#[napi(object)]
-pub struct ItemsQuery {
+/// What the fetch loop asks a source for.
+pub(crate) struct ItemsQuery {
     pub from_block: u32,
     /// Inclusive. Absent asks for everything the backend has from
     /// `from_block` on.

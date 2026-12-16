@@ -71,13 +71,11 @@ type _Unnamed = Accounts["_"];
 )
 
 let chainId = 7565164
-let registrations = () => parsed->InternalTestIndexer.compiledEvents(~chainId)
 
 let namedAccountsOf = accounts => {
-  let reg = registrations()->Array.getUnsafe(0)
   let eventConfig =
     parsed
-    ->InternalTestIndexer.eventConfigOf(~chainId, reg)
+    ->InternalTestIndexer.eventConfigOf(~chainId, ~contractName="Swapper", ~eventName="swap")
     ->(Utils.magic: Internal.eventConfig => Internal.svmInstructionEventConfig)
   let instruction = SvmEventItem.toSvmInstruction(
     {
@@ -89,7 +87,7 @@ let namedAccountsOf = accounts => {
       data: Uint8Array.fromArray([0x09]),
       isInner: false,
       args: %raw(`{}`),
-      fields: reg.svmFields,
+      fields: InternalTestIndexer.svmFieldBits(~instruction=["accounts"]),
       logs: Nullable.undefined,
     },
     ~programName="Swapper",

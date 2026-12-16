@@ -18,13 +18,13 @@ type selectionSummary = {
   events: array<string>,
 }
 
-let summarizeSelections = (queries: array<MockSource.pendingItemsQuery>) =>
+let summarizeSelections = (queries: array<ScriptedSource.pendingItemsQuery>) =>
   queries
   ->Array.map(query => {
-    let selection = query->MockSource.selection
+    let selection = query->ScriptedSource.selection
     {
       partitionId: query.partitionId,
-      events: selection.onEventRegistrations->Array.map(registration =>
+      events: selection.events->Array.map(registration =>
         `${registration.contractName}.${registration.eventName}`
       ),
     }
@@ -45,7 +45,7 @@ chains:
 
 // Gravatar has only wildcard handlers. Factory and SimpleNft each have a
 // wildcard handler whose `where` filters on their own addresses, and Factory
-// one plain handler. Factory comes first: the mock source hangs its own,
+// one plain handler. Factory comes first: the scripted source hangs its own,
 // address-dependent registration on the chain's first contract.
 let scenario = Scenario.make(
   ~configYaml=chainYaml(
@@ -99,7 +99,12 @@ indexer.onEvent({ contract: "Gravatar", event: "TestEvent", wildcard: true }, as
 `,
 )
 
-let register = (~blockNumber, ~logIndex=0, contractName, contractAddress): MockSource.itemMock => {
+let register = (
+  ~blockNumber,
+  ~logIndex=0,
+  contractName,
+  contractAddress,
+): ScriptedSource.itemMock => {
   event: "Factory.Register",
   blockNumber,
   logIndex,
@@ -137,8 +142,8 @@ describe("Wildcard and address-filtered partitions", () => {
               "Factory.Register",
               "Factory.Transfer",
               "SimpleNft.Transfer",
-              "Factory.MockEvent",
-              "Factory.MockEvent",
+              "Factory.ScriptedEvent",
+              "Factory.ScriptedEvent",
             ],
           },
         ],
@@ -261,8 +266,8 @@ indexer.onEvent(
             events: [
               "ContractA.Transfer",
               "ContractB.Transfer",
-              "ContractA.MockEvent",
-              "ContractA.MockEvent",
+              "ContractA.ScriptedEvent",
+              "ContractA.ScriptedEvent",
             ],
           },
         ],

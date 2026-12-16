@@ -41,7 +41,7 @@ let setCounter = (~id, ~count) =>
 
 let feed = async (
   indexer: IndexerRunner.t,
-  ~source: MockSource.t,
+  ~source: ScriptedSource.t,
   ~blockNumber,
   // Answered once per indexer, and only while it is still asking: a chain far
   // from its head stays in backfill and fetches on without polling again.
