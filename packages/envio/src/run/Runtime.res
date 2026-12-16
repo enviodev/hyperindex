@@ -234,8 +234,6 @@ let start = (
     dispatch,
   )
 
-// The chain's address store, shared with its fetch loop and sources.
-@send external addressStore: (t, ChainId.t) => AddressStore.t = "addressStore"
 @send external answer: (t, int, answer) => unit = "answer"
 // Stops every loop for good, dropping what waits for an answer.
 @send external stop: t => unit = "stop"

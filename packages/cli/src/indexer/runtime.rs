@@ -257,8 +257,7 @@ impl Indexer {
 
     /// The address store of a chain the indexer runs, shared with its fetch
     /// loop and sources.
-    #[napi]
-    pub fn address_store(&self, chain_id: i64) -> napi::Result<AddressStore> {
+    pub(crate) fn address_store(&self, chain_id: i64) -> napi::Result<AddressStore> {
         self.running()?
             .chains
             .iter()

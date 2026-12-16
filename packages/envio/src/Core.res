@@ -11,7 +11,6 @@ type indexerCtor
 type indexer
 type clockCtor
 type chainBufferCtor
-type addressStoreCtor
 type tuiCtor
 type loggerCtor
 // Test-only: a local HyperSync server, bound by MockHyperSyncServer in envio-tests.
@@ -112,8 +111,6 @@ type addon = {
   clock: clockCtor,
   @as("ChainBuffer")
   chainBuffer: chainBufferCtor,
-  @as("AddressStore")
-  addressStore: addressStoreCtor,
   @as("Tui")
   tui: tuiCtor,
   @as("Logger")

@@ -459,15 +459,6 @@ type onTransactionArgs = {
   context: handlerContext,
 }
 
-// Fields ANDed, the values of one field ORed; an absent field matches any
-// value. Validated at registration, so a source can map it as given.
-// `status` is the one outcome to run on, absent for both.
-type transactionFilter = {
-  from?: array<string>,
-  to?: array<string>,
-  status?: int,
-}
-
 @tag("kind")
 type item =
   | @as(0)
