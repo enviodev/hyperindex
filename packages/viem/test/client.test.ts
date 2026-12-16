@@ -515,3 +515,23 @@ test("getBlock, getTransaction and getTransactionReceipt on OP Stack chains, Cel
   }).toEqual({ [mainnet.name]: [0, 0, 1], [base.name]: [0, 0, 1], [envioChains.celo.name]: [0, 0, 1], [envioChains.zksync.name]: [0, 0, 1] });
   seen.length = 0;
 });
+
+test("getLogs builds its logs, topics included, without JSON.parse", async () => {
+  const log = (logIndex: string) => ({
+    address: addresses[1], blockHash: `0x${"11".repeat(32)}`, blockNumber: "0x5", data: "0x", logIndex, removed: false,
+    topics: [`0x${"aa".repeat(32)}`, `0x${"bb".repeat(32)}`], transactionHash: `0x${"22".repeat(32)}`, transactionIndex: "0x0",
+  });
+  handler = (r) => ({ body: { jsonrpc: "2.0", id: r.id, result: [log("0x0"), log("0x1")] } });
+  const client = envio.createPublicClient({ chain: envioChains.mainnet, transport: envio.http(url) });
+  const read = () => client.getLogs({ fromBlock: 5n, toBlock: 5n });
+  await read();
+  let parses = 0;
+  JSON.parse = (...args: Parameters<typeof JSON.parse>) => (parses++, parseJson(...args));
+  try {
+    await read();
+  } finally {
+    JSON.parse = parseJson;
+  }
+  expect(parses).toBe(0);
+  seen.length = 0;
+});

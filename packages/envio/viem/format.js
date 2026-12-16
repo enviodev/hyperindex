@@ -203,6 +203,8 @@ const valueOf = (field) => {
     case "r":
     case "j":
       return `JSON.parse(${slice})`;
+    case "H":
+      return `strings(s, o, o[p + ${field.at}], o[p + ${field.at + 1}])`;
     default:
       // A list indexed where this context doesn't expect one.
       throw new NotMirrored();

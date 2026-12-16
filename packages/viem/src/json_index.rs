@@ -26,7 +26,8 @@
 //! - `j`: any other array or object, for `JSON.parse`;
 //! - `L`: a list of objects, indexed;
 //! - `H`: a list of strings without escapes (a block's transaction
-//!   hashes): `[count, positions]`, with `[start, end)` per string there.
+//!   hashes, a log's topics): `[count, positions]`, with `[start, end)` per
+//!   string there.
 //!
 //! A `type` string also carries its value (`type:s0x2`): which fields a
 //! transaction has depends on it.
@@ -287,7 +288,8 @@ impl Indexer<'_> {
     }
 
     /// Indexes the object at `at` (`root`: whose `transactions` and `logs`
-    /// lists are indexed too): its end and its node's position.
+    /// lists are indexed too; otherwise its `topics`): its end and its node's
+    /// position.
     fn object(&mut self, at: usize, root: bool) -> Option<(usize, i32)> {
         let depth = usize::from(!root);
         let mut fields = std::mem::take(&mut self.fields[depth]);
@@ -337,7 +339,11 @@ impl Indexer<'_> {
                         fields.extend([count, positions]);
                         (end, b'L')
                     }
-                    b'[' if root && key == b"transactions" && {
+                    b'[' if (if root {
+                        key == b"transactions"
+                    } else {
+                        key == b"topics"
+                    }) && {
                         let first = self.skip_whitespace(i + 1);
                         self.json.get(first) == Some(&b'"')
                     } =>
