@@ -50,7 +50,7 @@ let pendingShapes = (source: MockSource.t) =>
     fromBlock: query.fromBlock,
     toBlock: query.toBlock,
     events: (query->MockSource.selection).onEventRegistrations->Array.map(registration =>
-      registration.eventConfig.name
+      registration.eventName
     ),
   })
 

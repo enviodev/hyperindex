@@ -166,7 +166,7 @@ let fromUserApi = (
     }
     let site = callSite()
     claimProcess(~site)
-    HandlerRegister.resetOnEventRegistrations()
+    HandlerRegister.resetRegistration()
     HandlerRegister.startRegistration(~logger=Logger.makeInMemory(), ~config)
     mkdirSync(tmpDir, {"recursive": true})
     let handlersFile = writeModule(~kind="handlers", ~site, ~source=handlers)
@@ -248,3 +248,16 @@ let parseError = (~schema=?, ~env=?, ~files=?, ~configYaml) =>
   } catch {
   | JsExn(e) => e->JsExn.message->Option.getOr("an error with a message")
   }
+
+// A chain's event registrations, as Rust compiled them from the handlers.
+let compiledEvents = (parsed: parsed, ~chainId) =>
+  (parsed.registrations().compiled->Core.compiledChain(chainId->ChainId.fromInt)).events
+
+// The config of the event a compiled registration is of.
+let eventConfigOf = (parsed: parsed, ~chainId, registration: Core.compiledEvent) =>
+  (parsed.config.chainMap->ChainMap.get(chainId->ChainId.fromInt)).contracts
+  ->Array.find(contract => contract.name === registration.contractName)
+  ->Option.flatMap(contract =>
+    contract.events->Array.find(eventConfig => eventConfig.name === registration.eventName)
+  )
+  ->Option.getOrThrow

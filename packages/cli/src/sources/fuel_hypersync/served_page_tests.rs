@@ -171,6 +171,7 @@ fn serve(receipts: u64, kept_one_in: u64) -> Arc<Fuel> {
             transaction_masks: vec![],
             event_block_masks: vec![],
             transaction_registrations: vec![],
+            dispatch: Default::default(),
         },
         &store,
     )
@@ -252,6 +253,7 @@ async fn live_page_reads_receipts_and_blocks() {
             transaction_masks: vec![],
             event_block_masks: vec![],
             transaction_registrations: vec![],
+            dispatch: Default::default(),
         },
         &store,
     )
@@ -319,6 +321,7 @@ async fn a_rate_limited_page_is_the_wait_the_manager_retries_on() {
             transaction_masks: vec![],
             event_block_masks: vec![],
             transaction_registrations: vec![],
+            dispatch: Default::default(),
         },
         &store,
     )

@@ -124,75 +124,51 @@ let callbacksOf = (event: mockSourceEvent) =>
   }
 
 // MockSource items choose their callback at response time, after the chain has
-// already been made. Install one stable registration up front and dispatch
-// through callback metadata carried only by the test payload.
-let makeMockSourceRegistration = (
-  ~index,
-  ~contractName,
-  ~isWildcard,
-  ~registers,
-): Internal.onEventRegistration => {
-  let handler: Internal.handler = args => {
-    let callbacks = args.event->(Utils.magic: Internal.event => mockSourceEvent)->callbacksOf
-    if args.context.isPreload {
-      switch callbacks {
-      | Some({preloadHandler: handler}) => handler(args)
-      | _ => Promise.resolve()
-      }
-    } else {
-      switch callbacks {
-      | Some({handler}) => handler(args)
-      | _ => Promise.resolve()
-      }
+// already been made. Install one stable registration up front, whose callbacks
+// dispatch through callback metadata carried only by the test payload.
+let mockHandler: Internal.handler = args => {
+  let callbacks = args.event->(Utils.magic: Internal.event => mockSourceEvent)->callbacksOf
+  if args.context.isPreload {
+    switch callbacks {
+    | Some({preloadHandler: handler}) => handler(args)
+    | _ => Promise.resolve()
     }
-  }
-  let contractRegister: Internal.contractRegister = args => {
-    switch args.event->(Utils.magic: Internal.event => mockSourceEvent)->callbacksOf {
-    | Some({contractRegister}) => contractRegister(args)
+  } else {
+    switch callbacks {
+    | Some({handler}) => handler(args)
     | _ => Promise.resolve()
     }
   }
-  ({
-    index,
-    eventConfig: ({
-      // Keep the synthetic registration in the same address-dependent fetch
-      // partition as the config's registrations. MockSource ignores the
-      // query selection, while the chain still owns and resolves this slot.
-      contractName,
-      name: "MockEvent",
-      paramsRawEventSchema: EventConfigBuilder.buildParamsSchema([]),
-      fieldSelection: Internal.makeFieldSelection(
-        ~blockFields=Utils.Set.make(),
-        ~transactionFields=Utils.Set.make(),
-        ~blockMaskFn=Evm.eventBlockFieldMask,
-        ~transactionMaskFn=Evm.eventTransactionFieldMask,
-      ),
-      sighash: Some("0x" ++ "0"->String.repeat(64)),
-      topicCount: 1,
-      paramsMetadata: [],
-    }: Internal.evmEventConfig :> Internal.eventConfig),
-    isWildcard,
-    filterByAddresses: false,
-    dependsOnAddresses: !isWildcard,
-    startBlock: None,
-    handler,
-    contractRegister: registers ? Some(contractRegister) : None,
-    fieldSelection: Internal.makeFieldSelection(
-      ~blockFields=Utils.Set.make(),
-      ~transactionFields=Utils.Set.make(),
-      ~blockMaskFn=Evm.eventBlockFieldMask,
-      ~transactionMaskFn=Evm.eventTransactionFieldMask,
-    ),
-    topicFilters: [],
-  }: Internal.evmOnEventRegistration :> Internal.onEventRegistration)
+}
+let mockContractRegister: Internal.contractRegister = args => {
+  switch args.event->(Utils.magic: Internal.event => mockSourceEvent)->callbacksOf {
+  | Some({contractRegister}) => contractRegister(args)
+  | _ => Promise.resolve()
+  }
+}
+
+// The event a mock item without one of its own is delivered as. config.yaml
+// declares no such event: MockSource appends it to its contract's events in the
+// chain's config, where items find it by position.
+let mockEventConfig = (~contractName) => {
+  let eventConfig: Internal.evmEventConfig = {
+    contractName,
+    name: "MockEvent",
+    paramsRawEventSchema: EventConfigBuilder.buildParamsSchema([]),
+    sighash: Some("0x" ++ "0"->String.repeat(64)),
+    topicCount: 1,
+    paramsMetadata: [],
+  }
+  (eventConfig :> Internal.eventConfig)
 }
 
 // Two of one contract: an item with a contractRegister callback is delivered
 // through the one that registers, so only its block waits on a
 // contractRegister run, as a real chain's registering events do.
 type mockSourceRegistrations = {
-  plain: Internal.onEventRegistration,
-  registering: Internal.onEventRegistration,
+  plain: Core.compiledEvent,
+  registering: Core.compiledEvent,
+  eventConfig: Internal.eventConfig,
 }
 
 type mockSourceRegistrationRef = ref<option<mockSourceRegistrations>>
@@ -200,9 +176,11 @@ type mockSourceRegistrationRef = ref<option<mockSourceRegistrations>>
 // addresses, and so whether its partition is an address partition or a wildcard
 // one: the two take different paths through a rollback.
 type mockSourceState = {
-  onEventRegistrationRef: mockSourceRegistrationRef,
+  mockRegistrationsRef: mockSourceRegistrationRef,
   // The chain's own registrations, for items that name the event they are.
-  chainRegistrationsRef: ref<array<Internal.onEventRegistration>>,
+  chainRegistrationsRef: ref<array<Core.compiledEvent>>,
+  // The chain's contracts, for the config of an event an item names.
+  contractsRef: ref<array<Config.contract>>,
   isWildcard: bool,
   mockEventContract: option<string>,
 }
@@ -218,7 +196,16 @@ let setMockSourceState = (source: Source.t, state: mockSourceState) => {
 let installMockSourceRegistrations = (
   ~config: Config.t,
   ~registrations: HandlerRegister.registrations,
-) =>
+) => {
+  let keep = (callback: unknown) => {
+    let slot = registrations.callbacks->Array.length
+    registrations.callbacks->Array.push(callback)
+    slot
+  }
+  let handlerSlot = keep(mockHandler->(Utils.magic: Internal.handler => unknown))
+  let contractRegisterSlot = keep(
+    mockContractRegister->(Utils.magic: Internal.contractRegister => unknown),
+  )
   config.chainMap
   ->ChainMap.values
   ->Array.forEach(chainConfig => {
@@ -247,33 +234,47 @@ let installMockSourceRegistrations = (
     }
     switch contractName {
     | Some(contractName) if !(sourceStates->Utils.Array.isEmpty) =>
-      let chain = registrations->HandlerRegister.chainOf(~chainId=chainConfig.id)
+      let chainRegistrations = (registrations.compiled->Core.compiledChain(chainConfig.id)).events
       let isWildcard = sourceStates->Array.some(state => state.isWildcard)
-      // Added in Rust too, at the same index.
-      let add = (~registers) =>
-        makeMockSourceRegistration(
-          ~isWildcard,
-          ~index=registrations.compiled->Core.Testing.addMockEvent(
-            ~chainId=chainConfig.id,
-            ~contractName,
-            ~isWildcard,
-            ~registers,
-          ),
-          ~contractName,
-          ~registers,
+      let contractIndex =
+        chainConfig.contracts->Array.findIndex(contract => contract.name === contractName)
+      let contractEvents = (chainConfig.contracts->Array.getUnsafe(contractIndex)).events
+      // A restart installs into the same config again.
+      let eventIndex = switch contractEvents->Array.findIndex(event => event.name === "MockEvent") {
+      | -1 =>
+        contractEvents->Array.push(mockEventConfig(~contractName))->ignore
+        contractEvents->Array.length - 1
+      | eventIndex => eventIndex
+      }
+      let eventConfig = contractEvents->Array.getUnsafe(eventIndex)
+      let add = (~contractRegisterSlot) => {
+        let index = registrations.compiled->Core.Testing.addMockEvent(
+          ~chainId=chainConfig.id,
+          {
+            contractName,
+            contractIndex,
+            eventIndex,
+            isWildcard,
+            handlerSlot,
+            ?contractRegisterSlot,
+          },
         )
-      let chainRegistrations = chain.onEventRegistrations->Array.copy
-      let plain = add(~registers=false)
-      chain.onEventRegistrations->Array.push(plain)->ignore
-      let registering = add(~registers=true)
-      chain.onEventRegistrations->Array.push(registering)->ignore
+        (registrations.compiled->Core.compiledChain(chainConfig.id)).events->Array.getUnsafe(index)
+      }
+      let mockRegistrations = {
+        plain: add(~contractRegisterSlot=None),
+        registering: add(~contractRegisterSlot=Some(contractRegisterSlot)),
+        eventConfig,
+      }
       sourceStates->Array.forEach(state => {
-        state.onEventRegistrationRef := Some({plain, registering})
+        state.mockRegistrationsRef := Some(mockRegistrations)
         state.chainRegistrationsRef := chainRegistrations
+        state.contractsRef := chainConfig.contracts
       })
     | _ => ()
     }
   })
+}
 
 type method = [
   | #getBlockHashes
@@ -702,8 +703,9 @@ let make = (
   let heightSubscriptionUnsubscribed = ref(false)
   let heightSubscriptionThrows = ref(None)
   let state: mockSourceState = {
-    onEventRegistrationRef: ref(None),
+    mockRegistrationsRef: ref(None),
     chainRegistrationsRef: ref([]),
+    contractsRef: ref([]),
     isWildcard,
     mockEventContract,
   }
@@ -811,10 +813,14 @@ let make = (
     )
   }
 
-  let makeEventItem = (item: itemMock, onEventRegistration: Internal.onEventRegistration) => {
+  let makeEventItem = (
+    item: itemMock,
+    registration: Core.compiledEvent,
+    ~eventConfig: Internal.eventConfig,
+  ) => {
     let payload: Evm.payload = {
-      contractName: onEventRegistration.eventConfig.contractName,
-      eventName: onEventRegistration.eventConfig.name,
+      contractName: eventConfig.contractName,
+      eventName: eventConfig.name,
       params: item.params
       ->Option.getOr(Dict.make())
       ->(Utils.magic: dict<unknown> => Internal.eventParams),
@@ -846,13 +852,16 @@ let make = (
         registerCallbacks({?handler, ?preloadHandler, ?contractRegister}),
       )
     }
-    Internal.Event({
-      onEventRegistration,
-      chainId,
-      blockNumber: item.blockNumber,
-      logIndex: item.logIndex,
-      transactionIndex: 0,
-      payload: payload->Evm.fromPayload,
+    BufferPage.SourceEvent({
+      registrationIndex: registration.index,
+      item: Internal.Event({
+        eventConfig,
+        chainId,
+        blockNumber: item.blockNumber,
+        logIndex: item.logIndex,
+        transactionIndex: 0,
+        payload: payload->Evm.fromPayload,
+      }),
     })
   }
 
@@ -863,11 +872,11 @@ let make = (
   // emitter arrives as given.
   let isFetchedFor = (
     item: itemMock,
-    registration: Internal.onEventRegistration,
+    registration: Core.compiledEvent,
     ~selection: Source.selection,
     ~addressSet,
   ) => {
-    let contractName = registration.eventConfig.contractName
+    let contractName = registration.contractName
     let isClientFiltered =
       selection.clientFilteredContracts->Option.mapOr(false, names =>
         names->Array.includes(contractName)
@@ -980,16 +989,24 @@ let make = (
           ~ecosystem=Evm,
           items
           ->Array.flatMap(item => {
-            let registrations = switch item.event {
+            let (registrations, eventConfigOf) = switch item.event {
             | None =>
-              let {plain, registering} =
-                state.onEventRegistrationRef.contents->Option.getOrThrow(
+              let {plain, registering, eventConfig} =
+                state.mockRegistrationsRef.contents->Option.getOrThrow(
                   ~message="MockSource on-event registration was not installed before resolving items",
                 )
-              [item.contractRegister->Option.isSome ? registering : plain]
+              ([item.contractRegister->Option.isSome ? registering : plain], _ => eventConfig)
             | Some(event) =>
-              let name = (registration: Internal.onEventRegistration) =>
-                `${registration.eventConfig.contractName}.${registration.eventConfig.name}`
+              let name = (registration: Core.compiledEvent) =>
+                `${registration.contractName}.${registration.eventName}`
+              let eventConfigOf = (registration: Core.compiledEvent) =>
+                (
+                  state.contractsRef.contents
+                  ->Array.find(contract => contract.name === registration.contractName)
+                  ->Option.getOrThrow
+                ).events
+                ->Array.find(eventConfig => eventConfig.name === registration.eventName)
+                ->Option.getOrThrow
               // Like a real source, one item per handler registered for the event.
               switch state.chainRegistrationsRef.contents->Array.filter(registration =>
                 registration->name === event
@@ -1002,7 +1019,7 @@ let make = (
                     ->Utils.Set.toArray
                     ->Array.join(", ")}`,
                 )
-              | registrations => registrations
+              | registrations => (registrations, eventConfigOf)
               }
             }
             switch registrations->Array.filter(registration =>
@@ -1018,15 +1035,17 @@ let make = (
               ->ignore
               []
             | fetched =>
-              fetched->Array.map(onEventRegistration => makeEventItem(item, onEventRegistration))
+              fetched->Array.map(registration =>
+                makeEventItem(item, registration, ~eventConfig=registration->eventConfigOf)
+              )
             }
           })
           ->Array.concat(
             blocks->Array.flatMap(({blockNumber, ?blockFields}) =>
               selection.onBlockRegistrations
               ->Array.filter(reg => reg->BlockItem.runsOn(~blockNumber, ~chainStartBlock=0))
-              ->Array.map(onBlockRegistration => Internal.Block({
-                onBlockRegistration,
+              ->Array.map(registration => BufferPage.SourceBlock({
+                registrationIndex: registration.index,
                 blockNumber,
                 block: Dict.fromArray([
                   ("number", blockNumber->(Utils.magic: int => unknown)),

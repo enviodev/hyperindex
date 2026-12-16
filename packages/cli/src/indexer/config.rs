@@ -129,7 +129,7 @@ pub(crate) struct CommandFields {
     pub project_flags: Option<String>,
 }
 
-/// `testing.projectConfigFromUserApi`'s options.
+/// `testing.runConfigFromUserApi`'s options.
 #[napi(object)]
 #[derive(Default)]
 pub(crate) struct FromUserApiOptions {

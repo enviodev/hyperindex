@@ -112,24 +112,6 @@ let buildParamsSchema = (params: array<paramMeta>): S.t<Internal.eventParams> =>
   }
 }
 
-// ============== Field selection ==============
-
-// What config.yaml selects for an event, as Rust resolved it.
-let resolveFieldSelection = (
-  ~blockFields: array<Internal.evmBlockField>,
-  ~transactionFields: array<Internal.evmTransactionField>,
-) =>
-  Internal.makeFieldSelection(
-    ~blockFields=Utils.Set.fromArray(
-      blockFields->(Utils.magic: array<Internal.evmBlockField> => array<string>),
-    ),
-    ~transactionFields=Utils.Set.fromArray(
-      transactionFields->(Utils.magic: array<Internal.evmTransactionField> => array<string>),
-    ),
-    ~blockMaskFn=Evm.eventBlockFieldMask,
-    ~transactionMaskFn=Evm.eventTransactionFieldMask,
-  )
-
 // ============== Build complete EVM event config ==============
 
 let buildEvmEventConfig = (
@@ -137,8 +119,6 @@ let buildEvmEventConfig = (
   ~eventName: string,
   ~sighash: option<string>,
   ~params: array<paramMeta>,
-  ~blockFields: array<Internal.evmBlockField>=[],
-  ~transactionFields: array<Internal.evmTransactionField>=[],
 ): Internal.evmEventConfig => {
   let topicCount =
     params->Array.reduce(sighash->Option.isSome ? 1 : 0, (acc, p) => p.indexed ? acc + 1 : acc)
@@ -147,7 +127,6 @@ let buildEvmEventConfig = (
     name: eventName,
     contractName,
     paramsRawEventSchema: buildParamsSchema(params),
-    fieldSelection: resolveFieldSelection(~blockFields, ~transactionFields),
     sighash,
     topicCount,
     paramsMetadata: params,
@@ -170,19 +149,12 @@ let buildSvmInstructionEventConfig = (
     ->Utils.Schema.coerceToJsonPgType
     ->(Utils.magic: S.t<JSON.t> => S.t<Internal.eventParams>)
 
-  let fieldSelection = Internal.makeFieldSelection(
-    ~blockFields=Utils.Set.fromArray(["slot"]),
-    ~transactionFields=Utils.Set.make(),
-    ~blockMaskFn=Svm.eventBlockFieldMask,
-    ~transactionMaskFn=Svm.eventTransactionFieldMask,
-  )
   {
     name: instructionName,
     contractName,
     paramsRawEventSchema: paramsSchema,
     programId,
     discriminator,
-    fieldSelection,
     accounts,
     args,
     definedTypes,
@@ -227,15 +199,6 @@ let buildFuelEventConfig = (
     name: eventName,
     contractName,
     paramsRawEventSchema: paramsSchema,
-    // Fuel keeps the transaction inline on the payload, so nothing is selected
-    // for it; the block is materialised from the store with the full
-    // always-queried trio.
-    fieldSelection: Internal.makeFieldSelection(
-      ~blockFields=Utils.Set.fromArray(Fuel.blockFields),
-      ~transactionFields=Utils.Set.fromArray(Fuel.transactionFields),
-      ~blockMaskFn=Fuel.eventBlockFieldMask,
-      ~transactionMaskFn=Fuel.eventTransactionFieldMask,
-    ),
     kind: fuelKind,
   }
 }

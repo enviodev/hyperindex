@@ -72,18 +72,10 @@ indexer.onInstruction(
 `,
 )
 
-let chainId = "7565164"
-
 // `block.slot._gte` is read in JavaScript; the account filters resolve in
 // Rust (`indexer::registration`).
-let startBlockOf = index => {
-  let registration: Internal.onEventRegistration = (
-    parsed.registrations().byChainId
-    ->Utils.Dict.dangerouslyGetNonOption(chainId)
-    ->Option.getOrThrow
-  ).onEventRegistrations->Array.getUnsafe(index)
-  registration.startBlock
-}
+let startBlockOf = index =>
+  (parsed->InternalTestIndexer.compiledEvents(~chainId=7565164)->Array.getUnsafe(index)).startBlock
 
 describe("SVM onInstruction where", () => {
   it("promotes block.slot._gte to the registration start block, else keeps none", t => {

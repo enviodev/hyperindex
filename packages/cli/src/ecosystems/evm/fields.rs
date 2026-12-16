@@ -1,9 +1,7 @@
 use napi_derive::napi;
 use strum::VariantArray;
 
-/// Block field codes shared with ReScript by ordinal: the order mirrors
-/// `Evm.res` `blockFields`, and the ordinal is the field's bit in a selection
-/// mask and its column in the blocks table.
+/// Block field codes: the ordinal is the field's bit in a selection mask and its column in the blocks table.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, VariantArray)]
 #[repr(i32)]
 pub(crate) enum EvmBlockField {
@@ -71,9 +69,7 @@ impl EvmBlockField {
     }
 }
 
-/// Transaction field codes shared with ReScript by ordinal: the order mirrors
-/// `Evm.res` `transactionFields`, and the ordinal is the field's bit in a
-/// selection mask and its column in the transactions table.
+/// Transaction field codes: the ordinal is the field's bit in a selection mask and its column in the transactions table.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, VariantArray)]
 #[repr(i32)]
 pub(crate) enum EvmTxField {
