@@ -44,13 +44,13 @@ pub(super) async fn run_local(
                 DbMigrateSubcommands::Setup => MigrationAction::Setup,
                 DbMigrateSubcommands::Down => MigrationAction::Down,
             };
-            Ok(Some(HostWork::Migrate(Migration {
+            Ok(Some(HostWork::Migrate(Box::new(Migration {
                 config: run_config,
                 action,
                 cache_dir: crate::indexer::run::cache_dir_of(
                     &config.parsed_project_paths.project_root,
                 ),
-            })))
+            }))))
         }
     }
 }

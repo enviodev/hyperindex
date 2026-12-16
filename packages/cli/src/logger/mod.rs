@@ -594,15 +594,37 @@ impl Logger {
     /// starts.
     #[napi(factory)]
     pub fn from_environment() -> napi::Result<Logger> {
-        let env = crate::config_parsing::run_settings::RunSettings::from_process()
-            .map_err(napi::Error::from_reason)?;
-        let logger = env.logger;
+        let logger = Self::environment_settings()?;
         Logger::make(LoggerConfig {
             strategy: logger.strategy,
             log_file: logger.file,
             level: logger.level.unwrap_or("info").to_string(),
             file_level: logger.file_level.to_string(),
         })
+    }
+
+    /// A test indexer's logger, as the environment sets it up, but silent,
+    /// file included, unless `LOG_LEVEL` is set: a test's output is its
+    /// assertions.
+    #[napi(factory)]
+    pub fn for_test_indexer() -> napi::Result<Logger> {
+        let logger = Self::environment_settings()?;
+        let (level, file_level) = match logger.level {
+            Some(level) => (level, logger.file_level),
+            None => ("silent", "silent"),
+        };
+        Logger::make(LoggerConfig {
+            strategy: logger.strategy,
+            log_file: logger.file,
+            level: level.to_string(),
+            file_level: file_level.to_string(),
+        })
+    }
+
+    fn environment_settings() -> napi::Result<crate::config_parsing::run_settings::LoggerSettings> {
+        crate::config_parsing::run_settings::RunSettings::from_process()
+            .map(|settings| settings.logger)
+            .map_err(napi::Error::from_reason)
     }
 
     /// Keeps every line, trace included, for a test to read back. Not a

@@ -628,15 +628,7 @@ let getRegistrations = (~config, ~logger) =>
 // One per process: a file strategy opens its file once, not per test indexer.
 // Silent everywhere unless LOG_LEVEL asks otherwise: a test's output is its
 // assertions.
-let logger = Lazy.make(() => {
-  let {strategy, file, ?level, fileLevel} = Config.load().logger
-  Logger.make({
-    strategy,
-    logFile: file,
-    level: level->Option.getOr(#silent),
-    fileLevel: level->Option.mapOr(#silent, _ => fileLevel),
-  })
-})
+let logger = Lazy.make(Logger.forTestIndexer)
 
 let createTestIndexer = (): t<'processConfig> => {
   let config = Config.load()

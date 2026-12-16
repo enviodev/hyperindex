@@ -30,9 +30,9 @@ use schemars::schema_for;
 /// part: what runs on the host's logger, and for a run, on its handlers.
 pub(crate) enum HostWork {
     /// `envio start` and `envio dev`.
-    Run(StartRun),
+    Run(Box<StartRun>),
     /// `envio local db-migrate`.
-    Migrate(Migration),
+    Migrate(Box<Migration>),
 }
 
 /// `envio local db-migrate up`, `setup` or `down`.
@@ -143,9 +143,9 @@ async fn execute_command(
             Ok(None)
         }
 
-        CommandType::Dev(dev_args) => Ok(Some(HostWork::Run(
+        CommandType::Dev(dev_args) => Ok(Some(HostWork::Run(Box::new(
             dev::run_dev(parsed_project_paths, dev_args.restart, project_flags).await?,
-        ))),
+        )))),
 
         CommandType::Stop => {
             docker_env::down().await?;
@@ -189,14 +189,14 @@ async fn execute_command(
 
             // `envio start` doesn't manage Docker; users are expected to
             // have their own services and env vars set up (e.g. via .env).
-            Ok(Some(HostWork::Run(StartRun {
+            Ok(Some(HostWork::Run(Box::new(StartRun {
                 config,
                 reset: start_args.restart,
                 command: RunCommand::Start,
                 click_house: None,
                 chains: start_args.chains,
                 project_flags: project_flags.to_string(),
-            })))
+            }))))
         }
 
         CommandType::Local(local_commands) => {

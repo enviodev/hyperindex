@@ -54,6 +54,7 @@ type native
 @send external makeNative: (Core.loggerCtor, config) => native = "make"
 @send external makeInMemoryNative: Core.loggerCtor => native = "makeInMemory"
 @send external fromEnvironmentNative: Core.loggerCtor => native = "fromEnvironment"
+@send external forTestIndexerNative: Core.loggerCtor => native = "forTestIndexer"
 @send external nativeMinLevel: native => int = "minLevel"
 @send external nativeFlush: native => unit = "flush"
 @send external nativeInMemoryLines: native => array<dict<JSON.t>> = "inMemoryLines"
@@ -204,6 +205,10 @@ let make = (config: config) => Core.getAddon().logger->makeNative(config)->flush
 // The process's logger, as the environment sets it up. Throws every problem
 // the environment has, as one block.
 let fromEnvironment = () => Core.getAddon().logger->fromEnvironmentNative->flushedOnExit
+
+// A test indexer's logger: as the environment sets it up, but silent unless
+// LOG_LEVEL is set, file included.
+let forTestIndexer = () => Core.getAddon().logger->forTestIndexerNative->flushedOnExit
 
 // Keeps every line in memory, where a test reads it back as JSON.
 let makeInMemory = () => Core.getAddon().logger->makeInMemoryNative->wrapNative

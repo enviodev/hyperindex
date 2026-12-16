@@ -26,7 +26,7 @@ use crate::config_parsing::public_config::{
     RpcConfig, SvmEventItem,
 };
 use crate::config_parsing::run_settings::{
-    ClickHouseSettings, HasuraSettings, LoggerSettings, RunCommand, RunSettings, ThrottleSettings,
+    ClickHouseSettings, HasuraSettings, RunCommand, RunSettings, ThrottleSettings,
 };
 use crate::sources::evm_hypersync::config::SerializationFormat;
 use crate::sources::source::{
@@ -444,8 +444,6 @@ pub(crate) struct HostConfig {
     /// The run's settings that processing reads.
     pub(crate) in_memory_objects_target: u32,
     pub(crate) throttle: ThrottleSettings,
-    /// What a test indexer makes its own logger from.
-    pub(crate) logger: LoggerSettings,
 }
 
 #[derive(Serialize, Debug)]
@@ -817,7 +815,6 @@ impl RunConfig {
             entities,
             in_memory_objects_target: settings.in_memory_objects_target,
             throttle: settings.throttle.clone(),
-            logger: settings.logger.clone(),
         };
 
         Ok(RunConfig {

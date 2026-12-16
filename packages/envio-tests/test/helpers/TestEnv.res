@@ -1,7 +1,14 @@
 // What tests read of the settings the environment gives a run, as Rust reads
 // them: `testing.environment`.
+type loggerSettings = {
+  strategy: string,
+  file: string,
+  level?: Logger.level,
+  fileLevel: Logger.level,
+}
+
 type t = {
-  logger: Config.loggerSettings,
+  logger: loggerSettings,
   chainMetadataIntervalMillis: int,
   pgPort: int,
   envioApiToken?: string,

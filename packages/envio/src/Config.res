@@ -56,15 +56,6 @@ type throttle = {
   pruneStaleDataIntervalMillis: int,
 }
 
-type loggerSettings = {
-  strategy: string,
-  file: string,
-  // Unset means the entry point's own default: info for a run, silent for a
-  // test indexer.
-  level?: Logger.level,
-  fileLevel: Logger.level,
-}
-
 type t = {
   name: string,
   description: option<string>,
@@ -101,8 +92,6 @@ type t = {
   // holds before processing waits for the write cycle to catch up.
   inMemoryObjectsTarget: int,
   throttle: throttle,
-  // What a test indexer makes its own logger from.
-  logger: loggerSettings,
 }
 
 // For the paths that have no chain to read a head from - the test indexer and
@@ -217,7 +206,6 @@ type hostConfig = {
   entities: array<entityJson>,
   inMemoryObjectsTarget: int,
   throttle: throttle,
-  logger: loggerSettings,
 }
 
 @send external hostOf: Core.runConfig => hostConfig = "host"
@@ -539,7 +527,6 @@ let fromNative = (native: Core.runConfig) => {
     native,
     inMemoryObjectsTarget: host.inMemoryObjectsTarget,
     throttle: host.throttle,
-    logger: host.logger,
   }
 }
 

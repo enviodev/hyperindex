@@ -137,10 +137,10 @@ pub(crate) fn run_cli<'env>(
         match run {
             None => Ok(None),
             Some(crate::executor::HostWork::Run(run)) => {
-                crate::indexer::run::start(run, host).await.map(Some)
+                crate::indexer::run::start(*run, host).await.map(Some)
             }
             Some(crate::executor::HostWork::Migrate(migration)) => {
-                crate::indexer::run::migrate(migration, &host).await?;
+                crate::indexer::run::migrate(*migration, &host).await?;
                 Ok(None)
             }
         }
