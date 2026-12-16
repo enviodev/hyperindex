@@ -75,6 +75,9 @@ that may be intended.
 | M32 | An `onBlock` `where` of the wrong outer shape (`{ number: { _every: 100 } }` without the `block` wrapper, or extra keys) is silently read as "every block". | `Lft_OnBlockWhereShape` | `ecosystems/Evm.res:33-35` `onBlockFilterSchema` is not strict (same in `Fuel.res`, `Svm.res`) | Bug: `onEvent` and `onTransaction` reject the same mistake. Make the wrappers strict. |
 | M33 | `S.unknown` is declared in `index.d.ts` but missing at runtime: `createEffect({ input: S.unknown })` type-checks, then fails with "Expected undefined". | `Rst_SchemaUnknown` | `index.js` `S` object has no `unknown` key | Certain bug, one line; add a test that every declared `S` key exists. |
 | M34 | The erc20 init template credits the balance on a self-transfer (`from == to`): both accounts are read before either write. | `Rst_Erc20TemplateSelfTransfer` | `templates/static/erc20_template/typescript/src/handlers/ERC20.ts` | Bug in the template users copy. Check the other language variants. |
+| M35 | `raw_events: true` with the `authorizationList` transaction field stops the indexer on the first EIP-7702 transaction ("Do not know how to serialize a BigInt"). Verified with a scripted source, not a live client. | `Fin_RawEventsAuthorizationList` | `ecosystems/RawEvent.res:1-18` stringifies only top-level bigints | Bug. Serialise recursively, ideally in Rust. |
+| M36 | A cached effect whose `S.optional(...)` output was `undefined` is called again after every restart (stored as NULL, read back as `null`, rejected by the schema). | `Fin_EffectCacheOutputs` | `Internal.res:680-689`, `LoadLayer.res:421-438` | Bug, small fix. |
+| M37 | The external-calls init template's `pnpm test` calls a public RPC (viem's default when the env var is unset), so it fails on a 429 or offline; its "falls back to 18" comment is false. | `shell/Fin_repro.sh 1` | `external_calls_template/.../UniswapV3Factory.ts` | Bug in the template. Build a client only when the env var is set. |
 
 ## Low
 
@@ -112,3 +115,14 @@ that may be intended.
 - `ENVIO_PG_MAX_CONNECTIONS=4000000000` aborts on a failed allocation instead of a validation error; `MAX_PARTITION_SIZE=0` errors without naming the variable.
 - Two RPC urls on one host share the source name `RPC (host)`, merging their metrics; `get_block_hashes` may retry an unusable failure forever.
 - `polling_interval: 0` polling with no sleep; `result: null` for an empty `eth_getLogs` treated as malformed.
+
+## Coverage
+
+Sixteen review passes over four waves read the Rust CLI and runtime (`packages/cli/src`), the ReScript runtime
+(`packages/envio/src`), `index.d.ts`, the init templates and the user skills. Not read by anyone:
+`packages/build-envio` (release packaging), the `#[cfg(test)]` halves of the Rust files, part of `clock.rs`
+(the virtual clock), `tui/logo.rs`, and parts of `chain_buffer/tables/table.rs`. Not exercised: Docker
+container paths (no Docker here), interactive `envio init` prompts, and `--package-manager npm|yarn|bun`.
+
+The reviewers left these behind on the local test services: Postgres database `envio-review-pg-en` (needed by
+`Pg_GetWhereCollation`) and schemas `fin_*` in `envio-dev`; ClickHouse databases `fin_ch_2`, `fin_ch_4`.
