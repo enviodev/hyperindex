@@ -11,6 +11,8 @@ pub(crate) mod evm_rpc;
 pub(crate) mod failure;
 pub(crate) mod fuel_hypersync;
 pub(crate) mod heights;
+#[cfg(test)]
+mod hypersync_invariant_tests;
 pub(crate) mod request_stats;
 pub(crate) mod simulate;
 pub(crate) mod source;
