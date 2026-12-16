@@ -47,12 +47,12 @@ external toUnknown: bigint => unknown = "%identity"
 
 let feed = async (
   indexer: IndexerRunner.t,
-  ~source: MockSource.t,
+  ~source: ScriptedSource.t,
   ~blockNumber,
   ~count,
   ~leaveLaterPending=false,
 ) => {
-  let reply: MockSource.expectedItemsQuery = {
+  let reply: ScriptedSource.expectedItemsQuery = {
     coversBlock: blockNumber,
     reply: Respond({
       items: [

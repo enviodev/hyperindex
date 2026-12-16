@@ -160,11 +160,11 @@ chains:${chainYaml(100, ~startBlock=110, ~maxReorgDepth=15)}${chainYaml(
 `,
 )
 
-let methods: array<MockSource.method> = [#getHeightOrThrow, #getItemsOrThrow, #getBlockHashes]
+let methods: array<ScriptedSource.method> = [#getHeightOrThrow, #getItemsOrThrow, #getBlockHashes]
 
 external toUnknown: bigint => unknown = "%identity"
 
-let setCounter = (~block, ~count: bigint): MockSource.itemMock => {
+let setCounter = (~block, ~count: bigint): ScriptedSource.itemMock => {
   event: "Token.Transfer",
   blockNumber: block,
   logIndex: 0,
@@ -191,7 +191,7 @@ let driveChain100Ahead = async (~indexer: IndexerRunner.t, ~source100, ~lagging)
   ))
 
   let _ = await Promise.all2((
-    source100.MockSource.expectItemsQueries([
+    source100.ScriptedSource.expectItemsQueries([
       {
         fromBlock: 110,
         reply: Respond({
@@ -200,7 +200,7 @@ let driveChain100Ahead = async (~indexer: IndexerRunner.t, ~source100, ~lagging)
         }),
       },
     ]),
-    lagging.MockSource.expectItemsQueries([
+    lagging.ScriptedSource.expectItemsQueries([
       {
         fromBlock: 1,
         reply: Respond({items: [setCounter(~block=5, ~count=20n)], latestFetchedBlockNumber: 110}),

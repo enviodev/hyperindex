@@ -13,13 +13,6 @@ type startBlock =
   | Block(int)
   | @as("latest") Latest
 
-// The sources a chain fetches from.
-type sourceConfig =
-  // The ones config.yaml names, which Rust makes and runs.
-  | ConfigYamlSources
-  // For tests: pass custom sources directly
-  | CustomSources(array<Source.t>)
-
 type chain = {
   name: string,
   id: ChainId.t,
@@ -31,7 +24,6 @@ type chain = {
   startBlock: startBlock,
   endBlock?: int,
   contracts: array<contract>,
-  sourceConfig: sourceConfig,
 }
 
 // How a backend spells column names, mirroring `column_name_format` in
@@ -507,7 +499,6 @@ let fromNative = (native: Core.projectConfig) => {
       startBlock: hostChain.startBlock,
       endBlock: ?hostChain.endBlock,
       contracts,
-      sourceConfig: ConfigYamlSources,
     }
   })
 

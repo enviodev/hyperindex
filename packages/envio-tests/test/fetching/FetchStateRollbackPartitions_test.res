@@ -45,7 +45,7 @@ let registering = (
   ~logIndex=0,
   ~srcAddress=?,
   addresses: array<string>,
-): MockSource.itemMock => {
+): ScriptedSource.itemMock => {
   event: "Gravatar.TestEvent",
   blockNumber,
   logIndex,
@@ -56,26 +56,26 @@ let registering = (
 type queryShape = {
   partitionId: string,
   fromBlock: int,
-  toBlock: MockSource.toBlock,
+  toBlock: ScriptedSource.toBlock,
   addresses: array<string>,
 }
 
-let pendingShapes = (source: MockSource.t) =>
+let pendingShapes = (source: ScriptedSource.t) =>
   source.pendingItemsQueries->Array.map(query => {
     partitionId: query.partitionId,
     fromBlock: query.fromBlock,
     toBlock: query.toBlock,
-    addresses: query->MockSource.addresses->Array.map(Address.toString),
+    addresses: query->ScriptedSource.addresses->Array.map(Address.toString),
   })
 
-let upTo = latestFetchedBlockNumber => MockSource.Respond({items: [], latestFetchedBlockNumber})
+let upTo = latestFetchedBlockNumber => ScriptedSource.Respond({items: [], latestFetchedBlockNumber})
 
 // Every block below sits past the first query's 9800, inside the reorg
 // threshold, where a rollback can reach. Partition "0" holds the static
 // address, fetched to block 9810; partition "1" holds addresses 1 and 2,
 // registered at blocks 9801 and 9802 and caught up to 9810; partition "2"
 // holds address 3, registered at block 9802 and fetched to it.
-let reachTwoPartitions = async (~indexer: IndexerRunner.t, ~sync: MockSource.t) => {
+let reachTwoPartitions = async (~indexer: IndexerRunner.t, ~sync: ScriptedSource.t) => {
   sync.resolveGetHeightOrThrow(10_000)
   await sync.expectItemsQueries([{partitionId: "0", toBlock: Bounded(9800), reply: upTo(9800)}])
   await indexer.getBatchWritePromise()
@@ -123,7 +123,7 @@ let reachTwoPartitions = async (~indexer: IndexerRunner.t, ~sync: MockSource.t) 
   ])
 }
 
-let hashOf = (~blockNumber, ~validUpTo): BufferPage.observedBlock => {
+let hashOf = (~blockNumber, ~validUpTo): ScriptedSource.blockData => {
   blockNumber,
   blockHash: blockNumber <= validUpTo
     ? `0x${blockNumber->Int.toString}`
@@ -133,7 +133,11 @@ let hashOf = (~blockNumber, ~validUpTo): BufferPage.observedBlock => {
 
 // Rolls back to `validUpTo` and returns the queries the indexer issues next,
 // besides the one partition "2" had in flight from before the reorg.
-let queriesAfterRollback = async (~indexer: IndexerRunner.t, ~sync: MockSource.t, ~validUpTo) => {
+let queriesAfterRollback = async (
+  ~indexer: IndexerRunner.t,
+  ~sync: ScriptedSource.t,
+  ~validUpTo,
+) => {
   await reachTwoPartitions(~indexer, ~sync)
   let inFlightBeforeReorg = sync.pendingItemsQueries->Array.copy
   await sync.expectBlockHashLookup({

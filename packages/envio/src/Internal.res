@@ -459,15 +459,6 @@ type onTransactionArgs = {
   context: handlerContext,
 }
 
-// Fields ANDed, the values of one field ORed; an absent field matches any
-// value. Validated at registration, so a source can map it as given.
-// `status` is the one outcome to run on, absent for both.
-type transactionFilter = {
-  from?: array<string>,
-  to?: array<string>,
-  status?: int,
-}
-
 @tag("kind")
 type item =
   | @as(0)
@@ -494,7 +485,7 @@ type item =
       handler: onBlockArgs => promise<unit>,
       chainId: ChainId.t,
       blockNumber: int,
-      // The registration's selected fields: inline from a mock source,
+      // The registration's selected fields: inline from a scripted source,
       // otherwise joined by the build from the chain buffer's blocks. Absent
       // for a registration that selects none.
       block?: eventBlock,

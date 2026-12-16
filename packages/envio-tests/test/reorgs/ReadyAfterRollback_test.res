@@ -79,7 +79,7 @@ describe("A batch finished while a reorg resolves", () => {
         mock.getBlockHashesCalls
         ->Array.flat
         ->Array.map(
-          (blockNumber): BufferPage.observedBlock => {
+          (blockNumber): ScriptedSource.blockData => {
             blockNumber,
             blockHash: blockNumber <= 250
               ? `0x${blockNumber->Int.toString}`

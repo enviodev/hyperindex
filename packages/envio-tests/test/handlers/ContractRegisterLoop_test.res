@@ -76,7 +76,11 @@ let address = n => `0x${n->Int.toString->String.padStart(40, "0")}`->Address.uns
 type registerOps = {add: Address.t => unit}
 type registerContext = {chain: {"Gravatar": registerOps}}
 
-let heldRegister = (~blockNumber, ~gate: MockSource.Gate.t, addresses): MockSource.itemMock => {
+let heldRegister = (
+  ~blockNumber,
+  ~gate: ScriptedSource.Gate.t,
+  addresses,
+): ScriptedSource.itemMock => {
   blockNumber,
   logIndex: 0,
   contractRegister: async args => {
@@ -97,7 +101,7 @@ describe("contractRegister loop", () => {
     ~sources=[{chain: 1337, methods}],
     async (~t, ~indexer as _, ~source) => {
       let sourceMock = source(1337)
-      let gate = MockSource.Gate.make()
+      let gate = ScriptedSource.Gate.make()
       sourceMock.resolveGetHeightOrThrow(2000)
       await sourceMock.expectItemsQueries([
         {
@@ -123,7 +127,7 @@ describe("contractRegister loop", () => {
     ~sources=[{chain: 1337, methods}],
     async (~t, ~indexer, ~source) => {
       let sourceMock = source(1337)
-      let gate = MockSource.Gate.make()
+      let gate = ScriptedSource.Gate.make()
       sourceMock.resolveGetHeightOrThrow(2000)
       await sourceMock.expectItemsQueries([
         {
@@ -172,7 +176,7 @@ describe("contractRegister loop", () => {
     ~sources=[{chain: 1337, methods}],
     async (~t, ~indexer, ~source) => {
       let sourceMock = source(1337)
-      let gate = MockSource.Gate.make()
+      let gate = ScriptedSource.Gate.make()
       sourceMock.resolveGetHeightOrThrow(2000)
       await sourceMock.expectItemsQueries([
         {
@@ -232,7 +236,7 @@ describe("contractRegister loop", () => {
       t.expect(
         sourceMock.pendingItemsQueries
         ->Array.filter(query => query.partitionId === "1")
-        ->Array.map(query => query->MockSource.addresses->Array.map(Address.toString)),
+        ->Array.map(query => query->ScriptedSource.addresses->Array.map(Address.toString)),
       ).toEqual([[address(1)->Address.toString]])
     },
   )
@@ -243,8 +247,8 @@ describe("contractRegister loop", () => {
     ~sources=[{chain: 1337, methods}],
     async (~t, ~indexer, ~source) => {
       let sourceMock = source(1337)
-      let handlerGate = MockSource.Gate.make()
-      let registerGate = MockSource.Gate.make()
+      let handlerGate = ScriptedSource.Gate.make()
+      let registerGate = ScriptedSource.Gate.make()
       let ranOnBlocks = []
       sourceMock.resolveGetHeightOrThrow(100)
       // The batch at the head holds its handler, so the chain catches up
@@ -305,7 +309,7 @@ describe("contractRegister loop", () => {
     ~maxAddrInPartition=1,
     async (~t, ~indexer, ~source) => {
       let sourceMock = source(1337)
-      let gate = MockSource.Gate.make()
+      let gate = ScriptedSource.Gate.make()
       sourceMock.resolveGetHeightOrThrow(2000)
       await sourceMock.expectItemsQueries([
         {
@@ -429,7 +433,7 @@ describe("contractRegister loop", () => {
       t.expect(
         sourceMock.pendingItemsQueries
         ->Array.filter(query => query.partitionId === "1")
-        ->Array.map(query => query->MockSource.addresses->Array.map(Address.toString)),
+        ->Array.map(query => query->ScriptedSource.addresses->Array.map(Address.toString)),
       ).toEqual([[address(1)->Address.toString]])
     },
   )

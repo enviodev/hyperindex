@@ -34,7 +34,7 @@ type Seen {
   id: ID!
 }
 `,
-  // The factory's registrations come from the mock source's items.
+  // The factory's registrations come from the scripted source's items.
   ~handlers=`
 import { indexer } from "envio";
 
@@ -51,7 +51,7 @@ type registerOps = {add: Address.t => unit}
 type registerContext = {chain: {"Pair": registerOps, "Token": registerOps}}
 
 // The factory creates a pair and its token in `blockNumber`.
-let createdAt = (blockNumber, ~pair, ~token): MockSource.itemMock => {
+let createdAt = (blockNumber, ~pair, ~token): ScriptedSource.itemMock => {
   blockNumber,
   logIndex: 0,
   contractRegister: async args => {
@@ -61,7 +61,7 @@ let createdAt = (blockNumber, ~pair, ~token): MockSource.itemMock => {
   },
 }
 
-let upTo = (~items=[], ~knownHeight=?, block) => MockSource.Respond({
+let upTo = (~items=[], ~knownHeight=?, block) => ScriptedSource.Respond({
   items,
   latestFetchedBlockNumber: block,
   ?knownHeight,
@@ -71,13 +71,13 @@ let upTo = (~items=[], ~knownHeight=?, block) => MockSource.Respond({
 // fetched address-free), sorted so the order a partition lists them in
 // doesn't matter.
 let record = (asked: array<_>) =>
-  (query: MockSource.pendingItemsQuery) => {
+  (query: ScriptedSource.pendingItemsQuery) => {
     asked
     ->Array.push((
       query.fromBlock,
       query.toBlock,
-      query->MockSource.addresses->Array.map(Address.toString)->Array.toSorted(String.compare),
-      (query->MockSource.selection).clientFilteredContracts->Option.map(names =>
+      query->ScriptedSource.addresses->Array.map(Address.toString)->Array.toSorted(String.compare),
+      (query->ScriptedSource.selection).clientFilteredContracts->Option.map(names =>
         names->Array.toSorted(String.compare)
       ),
     ))
@@ -131,9 +131,9 @@ describe("Fetching at the head", () => {
         ~message="each head block is one query carrying the factory's address and fetching Pair and Token address-free; block 301's registrations are caught up in one query; nothing else is asked",
       ).toEqual((
         [
-          (301, MockSource.Unbounded, [factory], Some(["Pair", "Token"])),
-          (301, MockSource.Bounded(301), [address(3), address(4)], None),
-          (302, MockSource.Unbounded, [factory], Some(["Pair", "Token"])),
+          (301, ScriptedSource.Unbounded, [factory], Some(["Pair", "Token"])),
+          (301, ScriptedSource.Bounded(301), [address(3), address(4)], None),
+          (302, ScriptedSource.Unbounded, [factory], Some(["Pair", "Token"])),
         ],
         0,
       ))
@@ -225,7 +225,7 @@ describe("Fetching at the head with a config partition that shares a dynamic con
       t.expect(
         (asked, sourceMock.pendingItemsQueries->Array.length),
         ~message="the factory's and the oracle's addresses go in the head query, Pair and Token are fetched address-free, and nothing else is asked",
-      ).toEqual(([(301, MockSource.Unbounded, [oracle, factory], Some(["Pair", "Token"]))], 0))
+      ).toEqual(([(301, ScriptedSource.Unbounded, [oracle, factory], Some(["Pair", "Token"]))], 0))
     },
   )
 })
@@ -277,7 +277,7 @@ indexer.onEvent({ contract: "Token", event: "Transfer", wildcard: true }, async 
 `,
 )
 
-let pairCreatedAt = (blockNumber, pair): MockSource.itemMock => {
+let pairCreatedAt = (blockNumber, pair): ScriptedSource.itemMock => {
   blockNumber,
   logIndex: 0,
   contractRegister: async args => {
@@ -331,10 +331,10 @@ describe("Fetching at the head with a config partition over the address cap", ()
         sourceMock.pendingItemsQueries->Array.map(query => (query.fromBlock, query.toBlock)),
         ~message="the registration at 301 adds its catch-up and asks for 251 to 300 no second time",
       ).toEqual([
-        (251, MockSource.Unbounded),
-        (251, MockSource.Bounded(300)),
-        (301, MockSource.Unbounded),
-        (301, MockSource.Bounded(301)),
+        (251, ScriptedSource.Unbounded),
+        (251, ScriptedSource.Bounded(300)),
+        (301, ScriptedSource.Unbounded),
+        (301, ScriptedSource.Bounded(301)),
       ])
     },
   )
@@ -346,7 +346,7 @@ describe("Fetching at the head with a config partition over the address cap", ()
 // address-free from their block, so it waits while that block is further
 // behind the head than the head fetching distance.
 describe("Entering head fetching with contractRegister still to run", () => {
-  let lastBackfillPage = async (sourceMock: MockSource.t, ~createdAtBlock) => {
+  let lastBackfillPage = async (sourceMock: ScriptedSource.t, ~createdAtBlock) => {
     sourceMock.resolveGetHeightOrThrow(300)
     await sourceMock.expectItemsQueries([
       {

@@ -59,7 +59,7 @@ indexer.contractRegister({ contract: "Gravatar", event: "TestEvent" }, async ({ 
 
 type run = {id: string, order: string}
 
-let event = (~blockNumber, ~logIndex=0, ~registers=[]): MockSource.itemMock => {
+let event = (~blockNumber, ~logIndex=0, ~registers=[]): ScriptedSource.itemMock => {
   event: "Gravatar.TestEvent",
   blockNumber,
   logIndex,

@@ -76,7 +76,7 @@ struct FixedPage {
 }
 
 /// A HyperSync server bound to a localhost port, ephemeral unless one is given.
-#[napi]
+#[napi(namespace = "testing")]
 pub struct MockHyperSyncServer {
     url: String,
     state: Arc<Mutex<State>>,
@@ -88,7 +88,7 @@ fn err(e: impl std::fmt::Display) -> napi::Error {
     napi::Error::from_reason(format!("{e}"))
 }
 
-#[napi]
+#[napi(namespace = "testing")]
 impl MockHyperSyncServer {
     #[napi(factory)]
     pub fn new(height: Option<i64>, port: Option<u32>) -> napi::Result<Self> {

@@ -50,7 +50,7 @@ let read = async (sql, ~pgSchema) => {
   rows
 }
 
-let event = (~block, ~logIndex): MockSource.itemMock => {
+let event = (~block, ~logIndex): ScriptedSource.itemMock => {
   blockNumber: block,
   logIndex,
   handler: async _ => (),
@@ -125,7 +125,7 @@ describe("Raw events", () => {
     ~sources=[{chain: 1}],
     async (~t, ~indexer, ~source) => {
       let handledLogIndexes = []
-      let counted = (~block, ~logIndex): MockSource.itemMock => {
+      let counted = (~block, ~logIndex): ScriptedSource.itemMock => {
         blockNumber: block,
         logIndex,
         handler: async ({event}) =>
@@ -180,7 +180,7 @@ describe("Raw events", () => {
                   ),
                   "chainId": JSON.Number(1.),
                   "contract": JSON.String("Gravatar"),
-                  "event": JSON.String("MockEvent"),
+                  "event": JSON.String("ScriptedEvent"),
                   "block": JSON.Number(block->Int.toFloat),
                   "logIndex": JSON.Number(logIndex),
                   "address": JSON.String("0x0000000000000000000000000000000000000000"),
@@ -243,7 +243,7 @@ describe("Raw events", () => {
               `{
           "chain_id": 1,
           "event_id": "${EventUtils.packEventIndex(~logIndex=3, ~blockNumber=5)->BigInt.toString}",
-          "event_name": "MockEvent",
+          "event_name": "ScriptedEvent",
           "contract_name": "Gravatar",
           "block_number": 5,
           "log_index": 3,

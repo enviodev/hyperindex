@@ -158,26 +158,26 @@ let readLog: unit => array<
 
 external toUnknown: 'a => unknown = "%identity"
 
-let set = (~block, ~id, ~value): MockSource.itemMock => {
+let set = (~block, ~id, ~value): ScriptedSource.itemMock => {
   event: "Registry.Set",
   blockNumber: block,
   logIndex: 0,
   params: dict{"id": id->toUnknown, "value": value->toUnknown},
 }
 
-let remove = (~block, ~id): MockSource.itemMock => {
+let remove = (~block, ~id): ScriptedSource.itemMock => {
   event: "Registry.Remove",
   blockNumber: block,
   logIndex: 0,
   params: dict{"id": id->toUnknown},
 }
 
-let methods: array<MockSource.method> = [#getHeightOrThrow, #getItemsOrThrow, #getBlockHashes]
+let methods: array<ScriptedSource.method> = [#getHeightOrThrow, #getItemsOrThrow, #getBlockHashes]
 
 // Indexes up to block 300 of a 300 block chain: `a` and `d` below the reorg
 // threshold, then inside it an update of `a`, a create of `b` and a delete of
 // `d`, which a rollback to block 101 takes back.
-let indexToHead = async (~indexer: IndexerRunner.t, ~source: MockSource.t) => {
+let indexToHead = async (~indexer: IndexerRunner.t, ~source: ScriptedSource.t) => {
   source.resolveGetHeightOrThrow(300)
   await source.expectItemsQueries([
     {

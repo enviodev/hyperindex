@@ -59,7 +59,7 @@ let readyByChainId = async (indexer: IndexerRunner.t) =>
     chain.readyAt->Option.isSome,
   ))
 
-let catchUp = async (~indexer: IndexerRunner.t, ~source: MockSource.t) => {
+let catchUp = async (~indexer: IndexerRunner.t, ~source: ScriptedSource.t) => {
   source.resolveGetHeightOrThrow(100)
   await source.expectItemsQueries([
     {fromBlock: 1, toBlock: Unbounded, reply: Respond({items: [], latestFetchedBlockNumber: 100})},

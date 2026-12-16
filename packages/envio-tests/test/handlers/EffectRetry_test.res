@@ -269,13 +269,13 @@ let results = async (indexer: IndexerRunner.t) =>
   )
 
 let transfers = blocks =>
-  blocks->Array.map((blockNumber): MockSource.itemMock => {
+  blocks->Array.map((blockNumber): ScriptedSource.itemMock => {
     event: "Token.Transfer",
     blockNumber,
     logIndex: 0,
   })
 
-let deliver = async (source: MockSource.t, ~blocks) => {
+let deliver = async (source: ScriptedSource.t, ~blocks) => {
   source.resolveGetHeightOrThrow(100)
   await source.expectItemsQueries([
     {reply: Respond({items: transfers(blocks), latestFetchedBlockNumber: 100})},

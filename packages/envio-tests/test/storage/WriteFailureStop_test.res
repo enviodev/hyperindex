@@ -59,7 +59,7 @@ describe("A refused batch write", () => {
     },
     async (~t, ~indexer, ~source) => {
       let handledBlocks = []
-      let handled = (~blockNumber): MockSource.itemMock => {
+      let handled = (~blockNumber): ScriptedSource.itemMock => {
         blockNumber,
         logIndex: 0,
         handler: async _ => handledBlocks->Array.push(blockNumber)->ignore,

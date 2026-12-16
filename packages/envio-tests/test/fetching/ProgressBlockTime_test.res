@@ -101,7 +101,7 @@ let metricValue = async (indexer: IndexerRunner.t, name) =>
 // scrape sees the state it started from.
 let traceThroughRollback = async (
   ~indexer: IndexerRunner.t,
-  ~mock: MockSource.t,
+  ~mock: ScriptedSource.t,
   ~reorg: unit => promise<unit>,
   ~lookup=?,
   ~answerRefetch=false,
@@ -186,7 +186,9 @@ describe("Progress block time", () => {
       // Replying to a query drops it from the pending list, so each one's flag is
       // read while it is still in flight.
       let pendingFlags = () =>
-        mock.pendingItemsQueries->Array.map(query => query->MockSource.reorgableFrom->Option.isSome)
+        mock.pendingItemsQueries->Array.map(
+          query => query->ScriptedSource.reorgableFrom->Option.isSome,
+        )
 
       mock.resolveGetHeightOrThrow(300)
       await mock.expectItemsQueries([{fromBlock: 1, reply: LeavePending}])

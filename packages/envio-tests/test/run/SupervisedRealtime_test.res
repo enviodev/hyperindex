@@ -84,7 +84,7 @@ let readyAtByChainId = async (indexer: IndexerRunner.t) =>
 
 // The hold keeps the pre-threshold lag in place, and the lag is deeper than
 // this head, so a held chain asks for no items until it is released.
-let catchUpOnRelease = async (~source: MockSource.t) =>
+let catchUpOnRelease = async (~source: ScriptedSource.t) =>
   await source.expectItemsQueries([
     {
       fromBlock: 1,
@@ -213,7 +213,7 @@ describe("A supervised worker on a chain with a reorg depth", () => {
     async (~t, ~indexer, ~source) => {
       // Each chain fetches the whole finalized range, which is all it may fetch
       // until the indexer enters the reorg threshold.
-      let catchUpToSafeBlock = async (~source: MockSource.t) => {
+      let catchUpToSafeBlock = async (~source: ScriptedSource.t) => {
         source.resolveGetHeightOrThrow(300)
         await source.expectItemsQueries([
           {fromBlock: 1, toBlock: Bounded(100), reply: Respond({items: []})},

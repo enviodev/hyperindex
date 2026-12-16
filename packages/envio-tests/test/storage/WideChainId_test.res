@@ -41,14 +41,14 @@ indexer.onEvent({ contract: "Token", event: "Transfer" }, async ({ event, contex
 
 type tally = {id: string, count: int}
 
-let setTally = (~block, ~count: bigint): MockSource.itemMock => {
+let setTally = (~block, ~count: bigint): ScriptedSource.itemMock => {
   event: "Token.Transfer",
   blockNumber: block,
   logIndex: 0,
   params: dict{"value": count->(Utils.magic: bigint => unknown)},
 }
 
-let methods: array<MockSource.method> = [#getHeightOrThrow, #getItemsOrThrow, #getBlockHashes]
+let methods: array<ScriptedSource.method> = [#getHeightOrThrow, #getItemsOrThrow, #getBlockHashes]
 
 describe("A chain id past int32", () => {
   scenario->Scenario.it(
