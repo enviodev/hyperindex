@@ -10,6 +10,9 @@ mod enrich;
 mod head_checks;
 mod inflight;
 mod interval;
+#[cfg(test)]
+#[path = "../evm_rpc_invariant_tests.rs"]
+mod invariant_tests;
 mod logs;
 #[cfg(test)]
 mod source_tests;
