@@ -18,3 +18,6 @@ pub(crate) mod svm_catalog;
 pub(crate) mod svm_idl;
 pub(crate) mod system_config;
 pub(crate) mod validation;
+
+#[cfg(test)]
+mod invariant_tests;

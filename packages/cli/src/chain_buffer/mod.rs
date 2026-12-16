@@ -9,6 +9,8 @@ pub(crate) mod decoded;
 pub(crate) mod deliver;
 pub(crate) mod matching;
 pub(crate) mod merge;
+#[cfg(test)]
+mod merge_invariant_tests;
 pub(crate) mod page;
 pub(crate) mod schedule;
 #[cfg(test)]

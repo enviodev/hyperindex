@@ -10,3 +10,5 @@ pub(crate) mod host;
 pub(crate) mod indexer;
 #[cfg(test)]
 mod invariant_tests;
+#[cfg(test)]
+mod rollback_invariant_tests;
