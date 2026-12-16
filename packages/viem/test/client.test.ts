@@ -357,6 +357,8 @@ test("batch replies in any order, with any ids, go to their requests as viem's d
       c.readContract({ address: token, abi, functionName: "name", blockNumber: 20_000_000n }),
       c.readContract({ address: token, abi, functionName: "nothing", blockNumber: 20_000_000n }),
       c.getTransactionCount({ address: addresses[4] }),
+      c.call({ to: token, data: viem.encodeFunctionData({ abi, functionName: "balanceOf", args: [addresses[5]] }) }),
+      c.call({ to: token, data: viem.encodeFunctionData({ abi, functionName: "nothing" }), blockNumber: 20_000_000n }),
     ]).then((results) => results.map((result) => (result.status === "fulfilled" ? result.value : `${result.reason.name}: ${result.reason.message.replaceAll(/"id":\d+/g, '"id":N')}`)));
   const ids = [(r: any) => r.id, (r: any) => String(r.id), () => null, (r: any) => r.id + 1000];
   try {
