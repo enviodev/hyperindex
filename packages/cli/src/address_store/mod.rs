@@ -4,6 +4,8 @@
 
 pub(crate) mod client_filtered_contracts;
 mod columns;
+#[cfg(test)]
+mod invariant_tests;
 
 use parking_lot::{RwLock, RwLockReadGuard};
 use std::collections::{HashMap, HashSet};
