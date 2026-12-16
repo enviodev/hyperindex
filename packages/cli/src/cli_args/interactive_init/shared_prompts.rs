@@ -99,7 +99,7 @@ pub(super) fn prompt_contract_address<T: Clone + FromStr + Display + PartialEq +
 
 ///Represents the choice a user makes for adding values to
 ///their auto config selection
-#[derive(strum_macros::Display, EnumIter, Default, PartialEq)]
+#[derive(strum::Display, EnumIter, Default, PartialEq)]
 enum AddNewContractOption {
     #[default]
     #[strum(serialize = "I'm finished")]

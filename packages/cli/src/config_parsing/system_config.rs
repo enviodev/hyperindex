@@ -2713,7 +2713,7 @@ mod test {
 
     #[test]
     fn refuses_a_project_with_rescript_json() {
-        let tmp = tempdir::TempDir::new("envio-rescript-project").expect("create tempdir");
+        let tmp = tempfile::TempDir::with_prefix("envio-rescript-project").expect("create tempdir");
         let project_root = tmp.path();
         std::fs::write(
             project_root.join("config.yaml"),

@@ -680,7 +680,7 @@ mod tests {
 
     #[test]
     fn file_level_is_capped_for_ecs_file_and_both_prettyconsole() {
-        let dir = tempdir::TempDir::new("envio-logger").unwrap();
+        let dir = tempfile::TempDir::with_prefix("envio-logger").unwrap();
         let min_level = |strategy: &str, level: &str, file_level: &str| {
             Logger::make(LoggerConfig {
                 strategy: strategy.into(),
@@ -711,7 +711,7 @@ mod tests {
 
     #[test]
     fn file_sink_appends_json_lines_at_its_own_level() {
-        let dir = tempdir::TempDir::new("envio-logger").unwrap();
+        let dir = tempfile::TempDir::with_prefix("envio-logger").unwrap();
         let path = dir.path().join("nested/envio.log");
         let logger = Logger::make(LoggerConfig {
             strategy: "file-only".into(),
@@ -808,7 +808,7 @@ mod tests {
 
     #[test]
     fn a_users_level_passes_where_its_standard_counterpart_does() {
-        let dir = tempdir::TempDir::new("envio-logger").unwrap();
+        let dir = tempfile::TempDir::with_prefix("envio-logger").unwrap();
         let written_at = |file_level: &str| {
             let path = dir.path().join(format!("{file_level}.log"));
             let logger = Logger::make(LoggerConfig {
@@ -845,7 +845,7 @@ mod tests {
 
     #[test]
     fn writes_in_memory_lines_to_a_file_as_json_lines() {
-        let dir = tempdir::TempDir::new("envio-logger").unwrap();
+        let dir = tempfile::TempDir::with_prefix("envio-logger").unwrap();
         let path = dir.path().join("logs/run.jsonl");
         let logger = Logger::make_in_memory();
         logger.log(Level::INFO, "one", None, None);

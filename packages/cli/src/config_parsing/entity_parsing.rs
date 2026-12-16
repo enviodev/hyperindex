@@ -3013,7 +3013,7 @@ impl Serialize for FieldType {
 }
 
 #[subenum(BuiltInGqlScalar, AdditionalGqlScalar)]
-#[derive(Debug, Clone, PartialEq, strum_macros::Display, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, strum::Display, Eq, Hash)]
 pub(crate) enum GqlScalar {
     #[subenum(BuiltInGqlScalar)]
     ID,

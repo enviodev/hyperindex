@@ -579,7 +579,7 @@ mod tests {
 
     #[test]
     fn from_path_loads_and_looks_up_vars() {
-        let dir = tempdir::TempDir::new("envio_dotenv_test").unwrap();
+        let dir = tempfile::TempDir::with_prefix("envio_dotenv_test").unwrap();
         let path = dir.path().join(".env");
         std::fs::write(&path, "FOO=bar\nBAZ=\"qu ux\"\n").unwrap();
 

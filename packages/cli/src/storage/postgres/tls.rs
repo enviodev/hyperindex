@@ -332,7 +332,7 @@ mod tests {
     #[tokio::test]
     async fn each_ssl_mode_connects_the_way_it_says() {
         let (ca_pem, acceptor) = certificates();
-        let dir = tempdir::TempDir::new("envio-tls").unwrap();
+        let dir = tempfile::TempDir::with_prefix("envio-tls").unwrap();
         let ca_file = dir.path().join("ca.pem");
         std::fs::write(&ca_file, ca_pem).unwrap();
         let tls = FakeServer::start(Some(acceptor)).await;
