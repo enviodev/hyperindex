@@ -13,7 +13,7 @@
 // is built by `JSON.parse` and viem's own formatter. Anything that throws
 // is the caller's to make again through viem, which throws its own error.
 
-import * as viem from "viem";
+import * as viem from "./vendor/js/index.js";
 
 // viem's tables (utils/formatters/transaction.ts, transactionReceipt.ts).
 const transactionType = { "0x0": "legacy", "0x1": "eip2930", "0x2": "eip1559", "0x3": "eip4844", "0x4": "eip7702" };

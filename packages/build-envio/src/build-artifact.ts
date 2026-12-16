@@ -3,7 +3,8 @@
  *
  * Steps:
  * 1. Compiles ReScript sources (in-source, inside packages/envio)
- * 2. Copies publish-worthy files into a dist directory
+ * 2. Vendors the pinned viem into packages/envio/viem/vendor (vendor-viem.ts)
+ * 3. Copies publish-worthy files into a dist directory
  * 3. Writes a publish-ready package.json into dist
  *
  * Usage:
@@ -16,6 +17,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { execSync } from "node:child_process";
 import { parseArgs } from "node:util";
+import { vendorViem } from "./vendor-viem.ts";
 
 // ── Types ────────────────────────────────────────────────────────────
 
@@ -33,6 +35,8 @@ export type BuildOptions = {
   licensesDir?: string;
   /** Skip ReScript compilation (useful for tests). */
   skipRescript?: boolean;
+  /** Skip vendoring viem: `envioDir/viem/vendor` is used as it is (useful for tests). */
+  skipVendorViem?: boolean;
 };
 
 // ── Helpers ──────────────────────────────────────────────────────────
@@ -169,7 +173,7 @@ export function copyPublishFiles(envioDir: string, outDir: string): void {
 /**
  * Runs the full build: compile ReScript, copy files to dist, write package.json, copy README and licenses.
  */
-export function build(opts: BuildOptions): void {
+export async function build(opts: BuildOptions): Promise<void> {
   const envioDir = opts.envioDir ?? ENVIO_DIR;
   const outDir = opts.outDir ?? path.join(envioDir, "dist");
   const readmePath = opts.readmePath ?? README_PATH;
@@ -179,6 +183,10 @@ export function build(opts: BuildOptions): void {
   // 1. Compile ReScript (in-source, before copying)
   if (!opts.skipRescript) {
     compileRescript(envioDir);
+  }
+
+  if (!opts.skipVendorViem) {
+    await vendorViem(envioDir);
   }
 
   // 2. Copy publish files to dist
@@ -207,7 +215,7 @@ export function build(opts: BuildOptions): void {
 
 // ── CLI entry point ──────────────────────────────────────────────────
 
-function main(): void {
+async function main(): Promise<void> {
   // Strip the leading "--" that pnpm inserts when forwarding args via `pnpm build -- --version …`
   const args = process.argv.slice(2).filter((a) => a !== "--");
   const { values } = parseArgs({
@@ -226,7 +234,7 @@ function main(): void {
     process.exit(1);
   }
 
-  build({
+  await build({
     version: values.version,
     platformPkgVersion: values["platform-pkg-version"],
     outDir: values.out ? path.resolve(values.out) : undefined,
@@ -240,5 +248,5 @@ if (
   (process.argv[1].endsWith("build-artifact.ts") ||
     process.argv[1].endsWith("build-artifact.js"))
 ) {
-  main();
+  await main();
 }

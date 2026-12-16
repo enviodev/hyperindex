@@ -4,11 +4,13 @@
 //
 //   node upstream/run.ts
 
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, relative } from "node:path";
+import { pathToFileURL } from "node:url";
 import type { TestModule } from "vitest/node";
 import { startVitest } from "vitest/node";
+import { vendorViem } from "../../build-envio/src/vendor-viem.ts";
 import { redirectToEnvioViem } from "./redirect.ts";
 import { skips } from "./skips.ts";
 import {
@@ -20,8 +22,11 @@ import {
   pinnedVersion,
   readJson,
   resolveRelative,
+  vendoredViemPath,
   viemSource,
 } from "./viemSource.ts";
+
+await vendorViem();
 
 const upstreamDir = join(packageDir, "upstream");
 const version = pinnedVersion();
@@ -75,10 +80,25 @@ for (const sourceFile of new Set(definitions.values())) {
   else selected.push(relative(sourceRoot, testFile));
 }
 
+// The npm viem of the pinned version, whose dependencies (ox, @noble/*,
+// abitype, ...) the checkout imports: this package's own, as envio installs
+// none.
 const npmViemEntry = (() => {
-  const manifestPath = createRequire(envioViemPath).resolve("viem/package.json");
+  const manifestPath = createRequire(join(packageDir, "package.json")).resolve("viem/package.json");
   return join(dirname(manifestPath), readJson(manifestPath).exports["."].import);
 })();
+
+// The bundle's chunks export what its entry points share, viem's error
+// classes included, whether or not a public entry point exports them.
+const vendoredErrorClasses = new Map<string, { file: string; exportName: string }>();
+const chunksDir = join(dirname(vendoredViemPath), "chunks");
+for (const file of [vendoredViemPath, ...readdirSync(chunksDir).map((chunk) => join(chunksDir, chunk))]) {
+  for (const [exportName, value] of Object.entries(await import(pathToFileURL(file).href))) {
+    if (typeof value === "function" && value.prototype instanceof Error && !vendoredErrorClasses.has(value.name)) {
+      vendoredErrorClasses.set(value.name, { file, exportName });
+    }
+  }
+}
 
 // Kept by the reporter below: the modules of the finished run.
 let testModules: ReadonlyArray<TestModule> = [];
@@ -97,7 +117,7 @@ const vitest = await startVitest(
     reporters: ["default", { onTestRunEnd: (modules) => void (testModules = modules) }],
     projects: [
       {
-        plugins: [redirectToEnvioViem({ sourceRoot, overridden, envioViemPath, npmViemEntry, skips })],
+        plugins: [redirectToEnvioViem({ sourceRoot, overridden, envioViemPath, npmViemEntry, vendoredErrorClasses, skips })],
         test: {
           name: `viem@${version}`,
           root: sourceRoot,

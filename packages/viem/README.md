@@ -8,17 +8,30 @@ for everything else.
 
 ```ts
 import { decodeEventLog, getAddress, keccak256 } from "envio/viem";
+import { mainnet } from "envio/viem/chains";
 ```
 
-The viem version is pinned in `packages/envio/package.json`. The speedups per
-function are in [bench/RESULTS.md](bench/RESULTS.md).
+`envio` has no viem dependency: the viem version pinned in
+`packages/envio/package.json` (a devDependency) is bundled into
+`packages/envio/viem/vendor` by `packages/build-envio/src/vendor-viem.ts`,
+with its dependencies (ox, abitype, @noble, @scure, ws), its types and their
+licenses. Every Node subpath of viem is `envio/viem/<subpath>`, listed in
+`envio`'s exports map; `viem/window` is left out. The bundle is about 2.8 MB
+of JS and 10.5 MB of declarations, against about 44 MB in 13,000 files for
+viem and its dependencies installed from npm, and `envio/viem` imports in
+about 65 ms, addon included, where `viem` takes about 100 ms.
+
+The build of the `envio` artifact, `pnpm test`, `pnpm upstream` and
+`pnpm bench` vendor it first; it is rebuilt when the pin or the script
+changes. The speedups per function are in [bench/RESULTS.md](bench/RESULTS.md).
 
 ## Layout
 
 | path | what |
 | --- | --- |
 | `src/` | the `envio-viem` crate: the `viem.node` addon, on raw Node-API; `rpc.rs` is the client, `json_index.rs` indexes its replies |
-| `../envio/viem/` | the published JS: `index.js` (overrides), `http.js` (the transport), `format.js` (viem's formatters over indexed replies), `native.js` (loads the addon) |
+| `../envio/viem/` | the published JS: `index.js` (overrides), `http.js` (the transport), `format.js` (viem's formatters over indexed replies), `native.js` (loads the addon), `vendor/` (the bundled viem, not in git) |
+| `../build-envio/src/vendor-viem.ts` | bundles the pinned viem into `../envio/viem/vendor` |
 | `test/` | differential property tests against viem (fast-check), export parity |
 | `upstream/` | runs viem's own test suite with the overridden functions taken from envio/viem |
 | `scripts/drift.ts` | compares the pinned viem with npm's latest, for the functions envio/viem overrides |
@@ -194,4 +207,6 @@ node --expose-gc bench/clientMemory.mjs run envio readContract 4000
 `viem-drift.yml` fails daily while npm's latest viem differs from the pin.
 `pnpm drift` prints the source changes in overridden functions. Port them,
 bump `viem` in `packages/envio/package.json` and in this package, then run
-`pnpm drift --update-lock`, `pnpm test` and `pnpm upstream`.
+`pnpm drift --update-lock`, `pnpm test` and `pnpm upstream`. A release that
+adds or removes a subpath fails the vendoring with the `./viem/<subpath>`
+entries `packages/envio/package.json`'s exports map must list.

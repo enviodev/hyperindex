@@ -4,13 +4,13 @@
 // takes the common inputs on a native fast path and hands any other input to
 // viem's function of the same name, so results and errors are viem's. The
 // native side signals "not mine" by returning `undefined`.
-import * as viem from "viem";
+import * as viem from "./vendor/js/index.js";
 import { native } from "./native.js";
-import { formatAbiItem } from "viem/utils";
+import { formatAbiItem } from "./vendor/js/utils.js";
 
-export * from "viem";
+export * from "./vendor/js/index.js";
 export { http } from "./http.js";
-import * as viemActions from "viem/actions";
+import * as viemActions from "./vendor/js/actions.js";
 import { NotFound, nativeCalls, sendCall, sendIndexed, viemOnly } from "./http.js";
 import { IndexedReply, formatList, formatObject } from "./format.js";
 

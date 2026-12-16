@@ -115,7 +115,10 @@ jobs:
       - name: Verify envio artifact
         run: node packages/build-envio/src/verify-artifact.ts envio-dist
 
-      - name: Test the artifact build follows package.json files
+      # The black-box test of envio/viem loads the addon built above.
+      - name: Test the artifact build
+        env:
+          ENVIO_VIEM_ADDON: ${{ github.workspace }}/envio-linux-x64/viem.node
         run: pnpm --filter build-envio test
 
       - name: Upload linux-x64 platform npm package

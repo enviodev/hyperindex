@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "test": "vitest run",
-    "bench": "node bench/run.ts",
+    "bench": "node ../build-envio/src/vendor-viem.ts && node bench/run.ts",
     "upstream": "node upstream/run.ts",
     "drift": "node scripts/drift.ts",
     "drift:check-lock": "node scripts/drift.ts --check-lock"

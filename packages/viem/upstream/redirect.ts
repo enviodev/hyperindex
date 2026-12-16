@@ -2,8 +2,8 @@
 // imports a viem source module exporting an overridden function gets that
 // module with the overridden names taken from envio/viem instead.
 
-import { existsSync, readFileSync } from "node:fs";
-import { dirname, join, relative, sep } from "node:path";
+import { readFileSync } from "node:fs";
+import { join, sep } from "node:path";
 import type { Plugin } from "vitest/config";
 import type { Skip } from "./skips.ts";
 import { valueExports } from "./viemSource.ts";
@@ -29,27 +29,27 @@ export const redirectToEnvioViem = (options: {
   envioViemPath: string;
   /** viem's own `viem` package, whose dependencies the source imports. */
   npmViemEntry: string;
+  /** Where each error class of the vendored viem can be imported from, by class name. */
+  vendoredErrorClasses: Map<string, { file: string; exportName: string }>;
   skips: Skip[];
 }): Plugin => {
-  const { sourceRoot, envioViemPath, npmViemEntry } = options;
+  const { sourceRoot, envioViemPath, npmViemEntry, vendoredErrorClasses } = options;
   const overridden = new Set(options.overridden);
   const insideSource = (id: string) => id.startsWith(sourceRoot + sep);
 
-  // envio/viem's fallbacks throw the error classes of the npm viem they
-  // call, so a test's `toThrowError(SomeError)` must get those classes, not
-  // the checkout's: `src/errors/x.ts` maps to the npm `_esm/errors/x.js`.
+  // envio/viem's fallbacks throw the error classes of the viem vendored into
+  // it, so a test's `toThrowError(SomeError)` must get those classes, not the
+  // checkout's: a class `src/errors/x.ts` defines is taken from the vendored
+  // bundle.
   const errorsRoot = join(sourceRoot, "src", "errors") + sep;
-  const npmErrorModule = (file: string) =>
-    join(dirname(npmViemEntry), relative(join(sourceRoot, "src"), file).replace(/\.ts$/, ".js"));
   const errorClassesCache = new Map<string, string[]>();
   const errorClasses = (file: string) => {
     let names = errorClassesCache.get(file);
     if (names === undefined) {
-      const npmFile = npmErrorModule(file);
-      const npmCode = file.startsWith(errorsRoot) && existsSync(npmFile) ? readFileSync(npmFile, "utf8") : "";
-      names = valueExports(readFileSync(file, "utf8"))
+      const code = file.startsWith(errorsRoot) ? readFileSync(file, "utf8") : "";
+      names = valueExports(code)
         .map((entry) => entry.name)
-        .filter((name) => new RegExp(`^export class ${name}\\b`, "m").test(npmCode));
+        .filter((name) => vendoredErrorClasses.has(name) && new RegExp(`^export class ${name}\\b`, "m").test(code));
       errorClassesCache.set(file, names);
     }
     return names;
@@ -94,7 +94,10 @@ export const redirectToEnvioViem = (options: {
       const names = overriddenExports(file);
       if (names.length > 0) lines.push(`export { ${names.join(", ")} } from ${JSON.stringify(envioViemPath)};`);
       const classes = errorClasses(file);
-      if (classes.length > 0) lines.push(`export { ${classes.join(", ")} } from ${JSON.stringify(npmErrorModule(file))};`);
+      for (const name of classes) {
+        const { file: from, exportName } = vendoredErrorClasses.get(name)!;
+        lines.push(`export { ${exportName} as ${name} } from ${JSON.stringify(from)};`);
+      }
       return lines.join("\n");
     },
     transform(code, id) {

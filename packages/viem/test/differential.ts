@@ -2,6 +2,7 @@
 // or what was thrown: the error's class name and message.
 import * as viem from "viem";
 import * as envio from "envio/viem";
+import * as vendored from "envio/viem/vendor/js/index.js";
 import { expect } from "vitest";
 
 export type Outcome = { value: unknown } | { error: string };
@@ -42,5 +43,6 @@ export const sameAsync = async (name: string, ...args: unknown[]) => {
 const describe = (args: unknown[]) =>
   JSON.stringify(args, (_, x) => (typeof x === "bigint" ? `${x}n` : x instanceof Uint8Array ? `Uint8Array(${Buffer.from(x).toString("hex")})` : x)).slice(0, 2000);
 
+/** The exports envio/viem defines itself rather than re-exporting from its vendored viem. */
 export const overridden = () =>
-  Object.keys(envio).filter((k) => (envio as any)[k] !== (viem as any)[k]).sort();
+  Object.keys(envio).filter((k) => (envio as any)[k] !== (vendored as any)[k]).sort();

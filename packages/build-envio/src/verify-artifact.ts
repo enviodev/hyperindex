@@ -26,6 +26,13 @@ const REQUIRED_COMPILED = [
   "src/Bin.res.mjs",
 ];
 
+// envio/viem's vendored viem (vendor-viem.ts): its code, types and licenses.
+const REQUIRED_VENDORED_VIEM = [
+  "viem/vendor/js/index.js",
+  "viem/vendor/types/entries/index.d.ts",
+  "viem/vendor/licenses",
+];
+
 /**
  * Lists what is wrong with the artifact in `dir`, empty when it is complete.
  * What it must ship is read from the source package, `envioDir`, not from the
@@ -66,6 +73,12 @@ export function verifyArtifact(dir: string, envioDir: string = ENVIO_DIR): strin
     }
   }
 
+  for (const file of REQUIRED_VENDORED_VIEM) {
+    if (!fs.existsSync(path.join(dir, file))) {
+      errors.push(`Missing vendored viem file: ${file}`);
+    }
+  }
+
   for (const file of fs.readdirSync(dir, { recursive: true, encoding: "utf-8" })) {
     if (isRescriptSource(file)) {
       errors.push(`ReScript source in artifact, only its compiled .res.mjs should ship: ${file}`);
@@ -90,6 +103,9 @@ export function verifyArtifact(dir: string, envioDir: string = ENVIO_DIR): strin
       const deps = pkg.dependencies as Record<string, unknown> | undefined;
       if (deps && "rescript" in deps) {
         errors.push("package.json dependencies must not include 'rescript' (compiler is build-time only)");
+      }
+      if (deps && "viem" in deps) {
+        errors.push("package.json dependencies must not include 'viem': envio/viem ships it vendored");
       }
     }
   }

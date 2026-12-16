@@ -4,7 +4,6 @@
 
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { createRequire } from "node:module";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -42,20 +41,16 @@ export const viemSource = (version: string): string => {
   return dir;
 };
 
-/** The `viem` module `envio/viem` itself imports (a separate instance from this package's `viem`). */
+/** envio/viem's entry. */
 export const envioViemPath = fileURLToPath(import.meta.resolve("envio/viem"));
 
-const importViemOf = async (path: string) => {
-  const require = createRequire(path);
-  const manifestPath = require.resolve("viem/package.json");
-  const entry = readJson(manifestPath).exports["."].import;
-  return import(pathToFileURL(join(dirname(manifestPath), entry)).href);
-};
+/** The viem bundle vendored into envio/viem, whose exports envio/viem re-exports. */
+export const vendoredViemPath = join(dirname(envioViemPath), "vendor", "js", "index.js");
 
-/** Every export of `envio/viem` that is not viem's own: the functions it overrides. */
+/** Every export of `envio/viem` that is not the vendored viem's own: the functions it overrides. */
 export const overriddenNames = async (): Promise<string[]> => {
   const envioViem = await import(pathToFileURL(envioViemPath).href);
-  const viem = await importViemOf(envioViemPath);
+  const viem = await import(pathToFileURL(vendoredViemPath).href);
   return Object.keys(envioViem).filter((name) => envioViem[name] !== viem[name]).sort();
 };
 

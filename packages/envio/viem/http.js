@@ -4,7 +4,7 @@
 // viem's; only the request itself leaves the JS thread, which is where
 // `fetch` spends ~300µs of CPU per call.
 
-import * as viem from "viem";
+import * as viem from "./vendor/js/index.js";
 import { native } from "./native.js";
 import { IndexedReply, shapes } from "./format.js";
 
