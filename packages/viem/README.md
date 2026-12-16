@@ -89,9 +89,19 @@ current-thread tokio runtime, on a thread of its own.
   is `readMethods` in `../envio/viem/http.js`) on a transport with no
   `onFetchRequest`, `methods`, `raw` or `fetchOptions` beyond `headers`.
   JSON-RPC batches are built in Rust from the transport's `batch` options;
-  JS gets each `result` as JSON text. Other requests, and every request of
-  a transport given `fetchFn` or `onFetchResponse`, go through viem with
-  the addon answering its `fetchFn`. Writes always go through viem, once.
+  JS gets each `result` as JSON text. Other requests go through viem with
+  the addon answering its `fetchFn`; writes always do, once. A transport
+  given `fetchFn` or `onFetchResponse` is viem's own.
+- **Node's network settings.** The addon's client trusts the certificate
+  authorities Node's `fetch` trusts (`tls.getCACertificates("default")`:
+  Node's bundled ones or the system's with `--use-openssl-ca`, plus
+  `NODE_EXTRA_CA_CERTS`) and no proxy. Where `fetch` would connect
+  differently, the transport is viem's own: a proxy (`NODE_USE_ENV_PROXY=1`,
+  `--use-env-proxy` or an undici global dispatcher), no certificate checks
+  (`NODE_TLS_REJECT_UNAUTHORIZED=0`), or a `--tls-*` or `--openssl-config`
+  flag. A request the addon cannot connect for (rustls refuses some
+  certificates OpenSSL accepts, such as a self-signed one used as its own
+  authority) is sent with `fetch`: before a connection nothing was sent.
 - **`readContract`.** `createPublicClient` encodes the call in JS, Rust sends
   the `eth_call` (grouped into multicall3 `aggregate3` calls as viem groups
   them, with `batch.multicall`), and the reply is hex-decoded and

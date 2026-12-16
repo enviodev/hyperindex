@@ -4,13 +4,15 @@
 // viem's; only the request itself leaves the JS thread, which is where
 // `fetch` spends ~300µs of CPU per call.
 
+import { getCACertificates } from "node:tls";
 import * as viem from "./vendor/js/index.js";
 import { native } from "./native.js";
 import { IndexedReply, shapes } from "./format.js";
 
 const defaultMaxResponseBodySize = 10_485_760;
 
-// Requests in flight by id: [resolve, reject, signal, onAbort].
+// Requests in flight by id: [resolve, reject, signal, onAbort,
+// maxResponseBodySize, fallback, rpcBody, rpcUrl, viaFetch].
 const inFlight = new Map();
 
 // The headers of a 2xx response: viem reads only its content type, and
@@ -55,7 +57,7 @@ const deliver = (id, status, contentType, body, headers, statusText) => {
   const request = inFlight.get(id);
   if (request === undefined) return;
   inFlight.delete(id);
-  const [resolve, reject, signal, onAbort, maxResponseBodySize, fallback, rpcBody, rpcUrl] = request;
+  const [resolve, reject, signal, onAbort, maxResponseBodySize, fallback, rpcBody, rpcUrl, viaFetch] = request;
   if (status === 2) return resolve(body.length > 1 ? body : body[0]);
   if (status === 3) return resolve(fallback());
   if (status === 4) return resolve(JSON.parse(body));
@@ -68,7 +70,9 @@ const deliver = (id, status, contentType, body, headers, statusText) => {
       ? resolve(fallback(JSON.parse(body)))
       : reject(new viem.RpcRequestError({ body: rpcBody, error: JSON.parse(body), url: rpcUrl }));
   signal?.removeEventListener("abort", onAbort);
-  if (status === 0) reject(new TypeError("fetch failed", { cause: new Error(body) }));
+  // No connection: nothing was sent, so `fetch` may make the request instead.
+  if (status === 8 && viaFetch !== undefined) return resolve(viaFetch());
+  if (status === 0 || status === 8) reject(new TypeError("fetch failed", { cause: new Error(body) }));
   else if (status === 1)
     reject(new viem.ResponseBodyTooLargeError({ maxSize: maxResponseBodySize, size: Number(body) }));
   else {
@@ -93,7 +97,7 @@ const nativeFetch = (maxResponseBodySize) => (url, init) => {
     return fetch(url, init);
   if (signal?.aborted) return Promise.reject(signal.reason);
   if (!started) {
-    native.rpcInit(deliver);
+    native.rpcInit(deliver, getCACertificates("default"));
     started = true;
   }
   const flat = [];
@@ -109,13 +113,37 @@ const nativeFetch = (maxResponseBodySize) => (url, init) => {
       };
       signal.addEventListener("abort", onAbort, { once: true });
     }
-    inFlight.set(id, [resolve, reject, signal, onAbort, maxResponseBodySize]);
+    inFlight.set(id, [resolve, reject, signal, onAbort, maxResponseBodySize, undefined, undefined, undefined, () => fetch(url, init)]);
   });
 };
 
+// Node flags that change how `fetch` connects other than through the
+// certificate authorities, which the addon's client takes from Node.
+const NETWORK_FLAG = /^--(openssl-config|openssl-shared-config|tls-)/;
+
+/**
+ * Whether Node's `fetch` has network settings the addon's client does not
+ * follow: a proxy (NODE_USE_ENV_PROXY and --use-env-proxy install a global
+ * dispatcher, as a caller's own undici `setGlobalDispatcher` does), no
+ * certificate checks, or OpenSSL and TLS version settings.
+ */
+const fetchHasNetworkSettings = () => {
+  const { env } = process;
+  if (env.NODE_TLS_REJECT_UNAUTHORIZED === "0") return true;
+  const flags = [...process.execArgv, ...(env.NODE_OPTIONS ?? "").split(/\s+/)];
+  // Node reads `_` in a flag's name as `-`.
+  if (flags.some((flag) => NETWORK_FLAG.test(flag.replaceAll("_", "-")))) return true;
+  // Unset until the first `fetch`, which sets Node's default `Agent`.
+  const dispatcher = globalThis[Symbol.for("undici.globalDispatcher.1")];
+  return dispatcher !== undefined && dispatcher.constructor?.name !== "Agent";
+};
+
 export function http(url, config = {}) {
-  // A caller's own fetch or response hook expects the real `fetch`.
-  if (config.fetchFn !== undefined || config.onFetchResponse !== undefined) return viem.http(url, config);
+  // A caller's own fetch or response hook expects the real `fetch`, and so do
+  // Node's proxy and certificate settings.
+  if (config.fetchFn !== undefined || config.onFetchResponse !== undefined || fetchHasNetworkSettings()) {
+    return viem.http(url, config);
+  }
   const { maxResponseBodySize = defaultMaxResponseBodySize } = config;
   return withNativeCalls(config, viem.http(url, { ...config, maxResponseBodySize: false, fetchFn: nativeFetch(maxResponseBodySize) }));
 }
@@ -255,7 +283,7 @@ const endpointOf = (calls) =>
 
 const start = () => {
   if (!started) {
-    native.rpcInit(deliver);
+    native.rpcInit(deliver, getCACertificates("default"));
     started = true;
   }
 };

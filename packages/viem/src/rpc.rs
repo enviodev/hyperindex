@@ -212,6 +212,12 @@ fn runtime() -> &'static tokio::runtime::Handle {
     &lanes[NEXT.fetch_add(1, Ordering::Relaxed) % lanes.len()]
 }
 
+/// The certificate authorities Node's own TLS trusts by default
+/// (`tls.getCACertificates("default")`: its bundled ones, or the system's
+/// with `--use-openssl-ca`, and those of NODE_EXTRA_CA_CERTS), from the first
+/// `rpcInit`. Node reads them once per process, as the lanes are.
+static CERTIFICATE_AUTHORITIES: OnceLock<Vec<reqwest::Certificate>> = OnceLock::new();
+
 thread_local! {
     /// The connection pool of the lane this thread runs.
     static CLIENT: reqwest::Client = {
@@ -221,10 +227,18 @@ thread_local! {
             reqwest::header::ACCEPT_ENCODING,
             reqwest::header::HeaderValue::from_static("gzip, deflate"),
         );
-        reqwest::Client::builder()
+        let mut builder = reqwest::Client::builder()
             .default_headers(headers)
-            .build()
-            .expect("the RPC client builds")
+            // Node's fetch reads no proxy setting on its own; when Node is
+            // told to (NODE_USE_ENV_PROXY), envio/viem's `http` leaves the
+            // requests to it.
+            .no_proxy()
+            // The certificate authorities Node's fetch trusts, and no others.
+            .tls_built_in_root_certs(false);
+        for certificate in CERTIFICATE_AUTHORITIES.get().map(Vec::as_slice).unwrap_or_default() {
+            builder = builder.add_root_certificate(certificate.clone());
+        }
+        builder.build().expect("the RPC client builds")
     };
 }
 
@@ -412,10 +426,26 @@ unsafe extern "C" fn tsfn_finalized(_env: napi_env, shared: *mut c_void, _hint: 
     *shared.tsfn.lock().expect("unpoisoned") = 0;
 }
 
-/// `rpcInit(deliver)`.
+/// `rpcInit(deliver, certificateAuthorities)`: the PEM certificates of
+/// `tls.getCACertificates("default")`.
 pub(crate) unsafe extern "C" fn rpc_init(env: napi_env, info: napi_callback_info) -> napi_value {
-    let [deliver] = unsafe { napi::args::<1>(env, info) };
+    let [deliver, certificate_authorities] = unsafe { napi::args::<2>(env, info) };
     unsafe {
+        CERTIFICATE_AUTHORITIES.get_or_init(|| {
+            let mut length = 0;
+            napi::napi_get_array_length(env, certificate_authorities, &mut length);
+            let mut pem = Vec::new();
+            (0..length)
+                .filter_map(|i| {
+                    let mut element = ptr::null_mut();
+                    napi::napi_get_element(env, certificate_authorities, i, &mut element);
+                    // Skipped if rustls can't read it, where Node could.
+                    (napi::read_utf8(env, element, &mut pem))
+                        .then(|| reqwest::Certificate::from_pem(&pem).ok())
+                        .flatten()
+                })
+                .collect()
+        });
         let state = crate::instance(env);
         if state.rpc.is_none() {
             let shared = Arc::new(Shared {
@@ -528,6 +558,10 @@ async fn send(
     }
     let mut response = match request.send().await {
         Ok(response) => response,
+        // 8: no connection, so nothing of the request was sent, and Node's
+        // fetch may still connect where this client can't (rustls refuses
+        // some certificates OpenSSL accepts).
+        Err(error) if error.is_connect() => return failed(8, error.to_string()),
         Err(error) => return failed(0, error.to_string()),
     };
     let status = response.status();
