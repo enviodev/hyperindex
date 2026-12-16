@@ -28,7 +28,8 @@ type Gravatar {
 `,
 )
 
-let fail = (mock: MockSource.t) => mock.rejectGetHeightOrThrow(JsError.make("height unavailable"))
+let fail = (mock: ScriptedSource.t) =>
+  mock.rejectGetHeightOrThrow(JsError.make("height unavailable"))
 
 let ramp: Runtime.retrySchedule = {
   initialMillis: 50,

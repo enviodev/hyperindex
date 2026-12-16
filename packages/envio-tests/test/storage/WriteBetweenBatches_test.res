@@ -41,7 +41,7 @@ describe("Event loop turns between batches", () => {
         {
           reply: Respond({
             items: [10, 20, 30, 40]->Array.map(
-              (blockNumber): MockSource.itemMock => {
+              (blockNumber): ScriptedSource.itemMock => {
                 blockNumber,
                 logIndex: 0,
                 handler: async _ => {

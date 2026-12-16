@@ -77,7 +77,7 @@ type handlerContext = {
   @as("BigNumbered") bigNumbered: bigNumberedOps,
 }
 
-let at = (~block, write: handlerContext => unit): MockSource.itemMock => {
+let at = (~block, write: handlerContext => unit): ScriptedSource.itemMock => {
   blockNumber: block,
   logIndex: 0,
   handler: async args =>
@@ -126,13 +126,13 @@ let render = (item: item) => (
   item.bigs,
 )
 
-let methods: array<MockSource.method> = [#getHeightOrThrow, #getItemsOrThrow, #getBlockHashes]
+let methods: array<ScriptedSource.method> = [#getHeightOrThrow, #getItemsOrThrow, #getBlockHashes]
 
 // Head 300 with a reorg depth of 199: block 50 lands below the threshold and
 // is the state the rollback has to return to; block 200 lands inside it.
 let indexBeforeAndAfter = async (
   ~indexer: IndexerRunner.t,
-  ~source: MockSource.t,
+  ~source: ScriptedSource.t,
   ~below: handlerContext => unit,
   ~inside: handlerContext => unit,
 ) => {

@@ -54,7 +54,7 @@ let inReorgThreshold = async (indexer: IndexerRunner.t) =>
 
 let respondOnceAndWaitForBatch = async (
   ~indexer: IndexerRunner.t,
-  ~mock: MockSource.t,
+  ~mock: ScriptedSource.t,
   ~fromBlock,
   ~to,
 ) => {
@@ -68,7 +68,7 @@ let respondOnceAndWaitForBatch = async (
 // the indexer is in the threshold after each.
 let thresholdShortOfAndAt = async (
   ~indexer,
-  ~source: (int, ~index: int=?) => MockSource.t,
+  ~source: (int, ~index: int=?) => ScriptedSource.t,
   ~readyAt,
 ) => {
   let mock = source(1)
@@ -136,7 +136,7 @@ describe("FetchState readiness for the reorg threshold", () => {
     ~reorgThresholdReadyTolerance=0,
     async (~t, ~indexer, ~source) => {
       let mock = source(1)
-      let holdFirstBatch = MockSource.Gate.make()
+      let holdFirstBatch = ScriptedSource.Gate.make()
       mock.resolveGetHeightOrThrow(1000)
       await mock.expectItemsQueries([
         {
@@ -195,9 +195,9 @@ describe("FetchState readiness for the reorg threshold", () => {
       t.expect((
         await inReorgThreshold(indexer),
         mock.pendingItemsQueries->Array.map(
-          query => (query.toBlock, query->MockSource.reorgableFrom),
+          query => (query.toBlock, query->ScriptedSource.reorgableFrom),
         ),
-      )).toEqual((["1"], [(MockSource.Unbounded, Some(0))]))
+      )).toEqual((["1"], [(ScriptedSource.Unbounded, Some(0))]))
     },
   )
 })

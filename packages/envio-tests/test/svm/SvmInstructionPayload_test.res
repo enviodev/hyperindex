@@ -59,53 +59,24 @@ indexer.onInstruction(
 )
 
 let chainId = 7565164
-let registrations = () => parsed->InternalTestIndexer.compiledEvents(~chainId)
+// The bits of what each handler above selects: every instruction and log
+// field, and only the log kind. What Rust compiles from the `fields` options
+// is tested in `packages/cli/src/indexer/registration.rs`.
+let everyField = InternalTestIndexer.svmFieldBits(
+  ~instruction=["programId", "data", "path", "isInner", "accounts", "accountArguments"],
+  ~log=["kind", "message"],
+)
+let logKindOnly = InternalTestIndexer.svmFieldBits(~log=["kind"])
 
-describe("SVM handler fields registration", () => {
-  it("records nested selection on the registration", t => {
-    let reg = registrations()->Array.getUnsafe(0)
-    let fs = reg.fields
-    let sorted = names => names->Array.toSorted(String.compare)
-    t.expect({
-      "instruction": fs.instructionFields->sorted,
-      "transaction": fs.transactionFields->sorted,
-      "accountActivity": fs.accountActivityFields->sorted,
-      "block": fs.blockFields->sorted,
-      "log": fs.logFields->sorted,
-    }).toEqual({
-      "instruction": [
-        "accountArguments",
-        "accounts",
-        "args",
-        "data",
-        "isInner",
-        "path",
-        "programId",
-      ],
-      "transaction": ["accountActivities", "accountKeys", "signature"],
-      "accountActivity": [
-        "lamports.post",
-        "lamports.pre",
-        "token.decimals",
-        "token.mint",
-        "token.owner",
-        "token.postAmount",
-        "token.preAmount",
-        "transactionAccountIndex",
-      ],
-      "block": ["hash", "slot", "time"],
-      "log": ["kind", "message"],
-    })
-  })
-})
+let swapConfig = () =>
+  parsed
+  ->InternalTestIndexer.eventConfigOf(~chainId, ~contractName="Swapper", ~eventName="swap")
+  ->(Utils.magic: Internal.eventConfig => Internal.svmInstructionEventConfig)
 
 describe("SVM instruction payload assembly", () => {
   it("hex-encodes the whole data as the discriminator of a program-wide registration", t => {
-    let reg = registrations()->Array.getUnsafe(0)
     let eventConfig = {
-      ...parsed
-      ->InternalTestIndexer.eventConfigOf(~chainId, reg)
-      ->(Utils.magic: Internal.eventConfig => Internal.svmInstructionEventConfig),
+      ...swapConfig(),
       discriminator: None,
     }
     let item: SvmEventItem.item = {
@@ -117,7 +88,7 @@ describe("SVM instruction payload assembly", () => {
       data: Uint8Array.fromArray([0x09, 0xab, 0x00]),
       isInner: false,
       args: %raw(`{}`),
-      fields: reg.svmFields,
+      fields: everyField,
       logs: Nullable.undefined,
     }
     let instruction = SvmEventItem.toSvmInstruction(
@@ -133,11 +104,7 @@ describe("SVM instruction payload assembly", () => {
   })
 
   it("zips IDL names onto account arguments without an activity row", t => {
-    let reg = registrations()->Array.getUnsafe(0)
-    let eventConfig =
-      parsed
-      ->InternalTestIndexer.eventConfigOf(~chainId, reg)
-      ->(Utils.magic: Internal.eventConfig => Internal.svmInstructionEventConfig)
+    let eventConfig = swapConfig()
     let item: SvmEventItem.item = {
       slot: 10,
       transactionIndex: 1,
@@ -150,7 +117,7 @@ describe("SVM instruction payload assembly", () => {
       data: Uint8Array.fromArray([0x09]),
       isInner: false,
       args: %raw(`{}`),
-      fields: reg.svmFields,
+      fields: everyField,
       logs: Nullable.undefined,
     }
     let instruction = SvmEventItem.toSvmInstruction(
@@ -194,11 +161,7 @@ describe("SVM instruction payload assembly", () => {
   it(
     "passes decoded args through with bigints intact, and reads an undecoded item as empty args",
     t => {
-      let reg = registrations()->Array.getUnsafe(0)
-      let eventConfig =
-        parsed
-        ->InternalTestIndexer.eventConfigOf(~chainId, reg)
-        ->(Utils.magic: Internal.eventConfig => Internal.svmInstructionEventConfig)
+      let eventConfig = swapConfig()
       let base: SvmEventItem.item = {
         slot: 10,
         transactionIndex: 1,
@@ -208,7 +171,7 @@ describe("SVM instruction payload assembly", () => {
         data: Uint8Array.fromArray([0x09]),
         isInner: false,
         args: %raw(`{}`),
-        fields: reg.svmFields,
+        fields: everyField,
         logs: Nullable.undefined,
       }
       let decoded = SvmEventItem.toSvmInstruction(
@@ -232,11 +195,7 @@ describe("SVM instruction payload assembly", () => {
 
   // NAPI leaves a Rust `None` object field as `undefined`, not `null`.
   it("emits an empty logs array when log fields are selected and the logs are missing", t => {
-    let reg = registrations()->Array.getUnsafe(0)
-    let eventConfig =
-      parsed
-      ->InternalTestIndexer.eventConfigOf(~chainId, reg)
-      ->(Utils.magic: Internal.eventConfig => Internal.svmInstructionEventConfig)
+    let eventConfig = swapConfig()
     let instruction = SvmEventItem.toSvmInstruction(
       {
         slot: 10,
@@ -247,7 +206,7 @@ describe("SVM instruction payload assembly", () => {
         data: Uint8Array.fromArray([0x09]),
         isInner: false,
         args: %raw(`{}`),
-        fields: reg.svmFields,
+        fields: everyField,
         logs: Nullable.undefined,
       },
       ~programName="Swapper",
@@ -258,11 +217,7 @@ describe("SVM instruction payload assembly", () => {
   })
 
   it("omits unselected log keys on the payload", t => {
-    let reg = registrations()->Array.getUnsafe(1)
-    let eventConfig =
-      parsed
-      ->InternalTestIndexer.eventConfigOf(~chainId, reg)
-      ->(Utils.magic: Internal.eventConfig => Internal.svmInstructionEventConfig)
+    let eventConfig = swapConfig()
     let instruction = SvmEventItem.toSvmInstruction(
       {
         slot: 10,
@@ -273,7 +228,7 @@ describe("SVM instruction payload assembly", () => {
         data: Uint8Array.fromArray([0x09]),
         isInner: false,
         args: %raw(`{}`),
-        fields: reg.svmFields,
+        fields: logKindOnly,
         logs: Nullable.make([
           {SvmEventItem.kind: Nullable.make("data"), message: Nullable.undefined},
         ]),

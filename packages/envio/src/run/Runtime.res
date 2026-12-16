@@ -34,25 +34,8 @@ type chainProgress = {
 // Rust builds a chain's production sources from config.yaml at the start:
 // HyperSync for EVM, Fuel and SVM, and RPC for EVM.
 
-// A chain whose sources JavaScript makes (`hostSourcesOf`) rather than Rust
-// from config.yaml.
-let isHostSourced = (chainConfig: Config.chain) =>
-  switch chainConfig.sourceConfig {
-  | Config.CustomSources(_) => true
-  | Config.ConfigYamlSources => false
-  }
-
-let hostSourcedChainIds = (config: Config.t) =>
-  config.chainMap
-  ->ChainMap.values
-  ->Array.filterMap(chainConfig => chainConfig->isHostSourced ? Some(chainConfig.id) : None)
-
-// The ready-made sources tests hand over for a chain.
-let hostSourcesOf = (chainConfig: Config.chain): array<Source.t> =>
-  switch chainConfig.sourceConfig {
-  | Config.CustomSources(sources) => sources
-  | Config.ConfigYamlSources => []
-  }
+// A test runs a chain on scripted sources instead (`Runtime.start`'s
+// `~scriptedSources`).
 
 // --- A chain's source timing. ---
 
@@ -87,20 +70,6 @@ type nativeTiming = {
   heightRetryMaxMillis?: int,
   heightPollTimeout?: int,
 }
-
-type chainSource
-
-@send external chainSourceOfJs: (Core.chainSourceCtor, JsSource.native) => chainSource = "ofJs"
-
-let chainSourcesOf = (
-  sources: array<Source.t>,
-  ~clock: Clock.t,
-  // How the queries a JavaScript source receives name their registrations.
-  ~resolveSelection=JsSource.unresolvable,
-) =>
-  sources->Array.map(source =>
-    Core.getAddon().chainSource->chainSourceOfJs(source->JsSource.make(~clock, ~resolveSelection))
-  )
 
 let nativeTimingOf = (timing: timing): nativeTiming => {
   newBlockStallTimeout: ?timing.newBlockStallTimeout,
@@ -237,23 +206,21 @@ external startNative: (
   startConfig,
   Core.compiledRegistrations,
   array<startChain>,
-  array<ChainId.t>,
-  array<chainSource>,
+  array<Core.scriptedSource>,
   array<ChainId.t>,
   Logger.native,
   Clock.native,
   request => unit,
 ) => unit = "start"
 
-// Builds every chain and starts fetching and processing. `hostSources` are
-// the sources JavaScript made, each with its chain's id.
+// Builds every chain and starts fetching and processing. A chain with
+// `scriptedSources`, a test's, fetches from them instead of config.yaml's.
 let start = (
   indexer: t,
   ~config,
   ~registrations: Core.compiledRegistrations,
   ~chains,
-  ~hostSourcedChainIds: array<ChainId.t>,
-  ~hostSources: array<(ChainId.t, chainSource)>,
+  ~scriptedSources: array<(ChainId.t, Core.scriptedSource)>,
   ~logger: Logger.t,
   ~clock: Clock.t,
   ~dispatch,
@@ -262,9 +229,8 @@ let start = (
     config,
     registrations,
     chains,
-    hostSourcedChainIds,
-    hostSources->Array.map(((_, source)) => source),
-    hostSources->Array.map(((chainId, _)) => chainId),
+    scriptedSources->Array.map(((_, source)) => source),
+    scriptedSources->Array.map(((chainId, _)) => chainId),
     logger.output.native,
     clock.native(),
     dispatch,

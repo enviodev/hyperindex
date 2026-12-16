@@ -26,10 +26,10 @@ type Gravatar {
 `
 let scenario = Scenario.make(~configYaml, ~schema)
 
-let upTo = toBlock => MockSource.Respond({items: [], latestFetchedBlockNumber: toBlock})
+let upTo = toBlock => ScriptedSource.Respond({items: [], latestFetchedBlockNumber: toBlock})
 
 // Backfills the chain to `head` on `sync`, which is where a realtime wait starts.
-let backfill = async (~sync: MockSource.t, ~head=100) => {
+let backfill = async (~sync: ScriptedSource.t, ~head=100) => {
   sync.resolveGetHeightOrThrow(head)
   await sync.expectItemsQueries([{fromBlock: 1, reply: upTo(head)}])
 }
@@ -531,7 +531,7 @@ indexer.onEvent({ contract: "NftFactory", event: "SimpleNftCreated" }, async () 
 type contractOps = {add: Address.t => unit}
 type registerContext = {chain: {"NftFactory": contractOps}}
 
-let registeringAt = (~blockNumber): MockSource.itemMock => {
+let registeringAt = (~blockNumber): ScriptedSource.itemMock => {
   blockNumber,
   logIndex: 0,
   handler: async _ => (),

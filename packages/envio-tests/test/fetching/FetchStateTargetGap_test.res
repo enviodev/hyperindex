@@ -37,19 +37,19 @@ chains:
 
 type issuedQuery = {
   fromBlock: int,
-  toBlock: MockSource.toBlock,
+  toBlock: ScriptedSource.toBlock,
 }
 
 // The queries issued since the last call, in arrival order.
-let takeNewQueries = (mock: MockSource.t, ~seen: array<MockSource.pendingItemsQuery>) => {
+let takeNewQueries = (mock: ScriptedSource.t, ~seen: array<ScriptedSource.pendingItemsQuery>) => {
   mock
-  ->MockSource.takeNewPendingItemsQueries(~seen)
+  ->ScriptedSource.takeNewPendingItemsQueries(~seen)
   ->Array.map((query): issuedQuery => {fromBlock: query.fromBlock, toBlock: query.toBlock})
 }
 
-let respondWithItemPerBlock = (~fromBlock, ~toBlock): MockSource.reply => Respond({
+let respondWithItemPerBlock = (~fromBlock, ~toBlock): ScriptedSource.reply => Respond({
   items: Array.fromInitializer(~length=toBlock - fromBlock + 1, index => {
-    MockSource.blockNumber: fromBlock + index,
+    ScriptedSource.blockNumber: fromBlock + index,
     logIndex: 0,
   }),
   latestFetchedBlockNumber: toBlock,

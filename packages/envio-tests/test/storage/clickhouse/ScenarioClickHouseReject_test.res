@@ -60,7 +60,7 @@ type handlerContext = {
 // 21 digits, one more than a precision of 20 holds.
 let overflowing = 100000000000000000000n
 
-let writeBatch = async (~source: MockSource.t, set: handlerContext => unit) => {
+let writeBatch = async (~source: ScriptedSource.t, set: handlerContext => unit) => {
   source.resolveGetHeightOrThrow(10)
   await source.expectItemsQueries([
     {

@@ -494,7 +494,7 @@ type item =
       handler: onBlockArgs => promise<unit>,
       chainId: ChainId.t,
       blockNumber: int,
-      // The registration's selected fields: inline from a mock source,
+      // The registration's selected fields: inline from a scripted source,
       // otherwise joined by the build from the chain buffer's blocks. Absent
       // for a registration that selects none.
       block?: eventBlock,

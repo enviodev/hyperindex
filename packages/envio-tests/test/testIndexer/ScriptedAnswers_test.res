@@ -67,7 +67,7 @@ let reorgSources: array<Scenario.sourceMock> = [
 
 // Stops at block 200 on the way to the head, so the rollback has a stored block
 // inside the reorg threshold to look up, then reports block 300 re-orged.
-let reorgAtHead = async (~indexer: IndexerRunner.t, ~mock: MockSource.t) => {
+let reorgAtHead = async (~indexer: IndexerRunner.t, ~mock: ScriptedSource.t) => {
   mock.resolveGetHeightOrThrow(300)
   await mock.expectItemsQueries([
     {fromBlock: 1, toBlock: Bounded(100), reply: Respond({items: []})},
@@ -101,7 +101,7 @@ let failureOf = async promise =>
   | JsExn(exn) => exn->JsExn.message
   }
 
-describe("MockSource.expectItemsQueries", () => {
+describe("ScriptedSource.expectItemsQueries", () => {
   scenario->Scenario.it("waits for the query it names and replies to it", ~sources, async (
     ~t,
     ~indexer,
@@ -516,7 +516,7 @@ The list replies only once every entry matches, but the indexer may send a query
     async (~t, ~indexer, ~source) => {
       let mock = source(1)
       mock.resolveGetHeightOrThrow(300)
-      let halfway = MockSource.RespondWith(
+      let halfway = ScriptedSource.RespondWith(
         query => {items: [], latestFetchedBlockNumber: query.fromBlock + 49},
       )
       await mock.expectItemsQueries([
@@ -600,7 +600,7 @@ indexer.onEvent({ contract: "Token", event: "Transfer" }, async ({ event, contex
 type counterTotal = {id: string, total: bigint}
 type sender = {id: string}
 
-describe("MockSource items naming an event", () => {
+describe("ScriptedSource items naming an event", () => {
   handlersScenario->Scenario.it(
     "run every handler the scenario registered for it, with the params and address given",
     ~sources,
@@ -670,7 +670,7 @@ describe("MockSource items naming an event", () => {
   )
 })
 
-describe("MockSource.expectNewHeightCalls", () => {
+describe("ScriptedSource.expectNewHeightCalls", () => {
   scenario->Scenario.it("waits for the chain's first height call", ~sources, async (
     ~t,
     ~indexer,
@@ -707,7 +707,7 @@ describe("MockSource.expectNewHeightCalls", () => {
   })
 })
 
-describe("MockSource.expectBlockHashLookup", () => {
+describe("ScriptedSource.expectBlockHashLookup", () => {
   reorgScenario->Scenario.it(
     "waits for the rollback's lookup and replies with the hashes it gives",
     ~sources=reorgSources,
@@ -786,27 +786,10 @@ describe("MockSource.expectBlockHashLookup", () => {
 
 // A test that starts expecting while a burst is still landing has to see the
 // whole burst, not match whichever call happened to arrive first.
-describe("MockSource waits for a burst to fully arrive", () => {
+describe("ScriptedSource waits for a burst to fully arrive", () => {
   Async.it("matches a fan-out of item queries only once all of it is pending", async t => {
-    let mock = MockSource.make([#getItemsOrThrow])
-    let query = partitionId =>
-      mock.source.implementation.getItems(
-        ~fromBlock=0,
-        ~toBlock=None,
-        ~addressSet=AddressStore.make(~ecosystem=Evm, ~contracts=[])->AddressStore.makeSet(
-          ~contractName="",
-        ),
-        ~reorgableFrom=None,
-        ~knownHeight=100,
-        ~isHeadFetching=false,
-        ~partitionId,
-        ~selection={
-          onEventRegistrations: [],
-          onBlockRegistrations: [],
-          onTransactionRegistrations: [],
-        },
-        ~retry=0,
-      )->ignore
+    let mock = ScriptedSource.make([#getItemsOrThrow])
+    let query = partitionId => mock.arrive.itemsQuery(~partitionId)
     query("0")
     let expectation = mock.expectItemsQueries([{reply: Respond({items: []})}])
     query("1")
@@ -822,10 +805,10 @@ Give each query its own entry, told apart by partitionId:
   })
 
   Async.it("counts height calls only once all of them have arrived", async t => {
-    let mock = MockSource.make([#getHeightOrThrow])
-    let _ = mock.source.getHeight()
+    let mock = ScriptedSource.make([#getHeightOrThrow])
+    mock.arrive.height()
     let expectation = mock.expectNewHeightCalls(1)
-    let _ = mock.source.getHeight()
+    mock.arrive.height()
     t.expect(await failureOf(expectation)).toEqual(
       Some(
         "expectNewHeightCalls expected 1 new height calls, but source for chain 1 has taken 2 since the last expectation (2 in all)",
@@ -834,9 +817,8 @@ Give each query its own entry, told apart by partitionId:
   })
 
   Async.it("answers a block-hash lookup only once all of them have arrived", async t => {
-    let mock = MockSource.make([#getBlockHashes])
-    let lookUp = blockNumbers =>
-      (mock.source.implementation.getBlockHashes->Option.getOrThrow)(blockNumbers)->ignore
+    let mock = ScriptedSource.make([#getBlockHashes])
+    let lookUp = mock.arrive.blockHashLookup
     lookUp([10])
     let expectation = mock.expectBlockHashLookup({blockNumbers: [10], reply: []})
     lookUp([20])

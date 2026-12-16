@@ -133,9 +133,6 @@ type rec t = {
   // A contractRegister run is in flight: its handlers run off the clock, and
   // the registrations it makes reach fetching only once it ends.
   isRegisteringContracts: unit => bool,
-  // Whether the chain indexes the address for the contract at the block: the
-  // gate a real source applies to every item it matches.
-  isIndexedAt: (~chainId: int, Address.t, ~contractName: string, ~blockNumber: int) => bool,
   // A reorg rollback is under way: no chain dispatches a query until it ends.
   isResolvingReorg: unit => bool,
   // A write or another storage call is in flight. A wait that bounds itself by
@@ -423,7 +420,17 @@ let run = async (
     | None => failWith
     }
 
+    // The chains this run drives that the test gave scripted sources, each
+    // made afresh for the run on the clock `timing` names.
+    let scriptedSources = (timing: option<Runtime.timing>) => {
+      let clock = timing->Option.flatMap(timing => timing.clock)->Option.getOr(Clock.real)
+      baseConfig
+      ->ScriptedSource.sourcesOf
+      ->Array.filter(((chainId, _)) => config.chainMap->ChainMap.keys->Array.includes(chainId))
+      ->Array.map(((chainId, source)) => (chainId, source.native(~clock)))
+    }
     let client = await Indexer.make(
+      ~scriptedSources=scriptedSources(startupTiming),
       ~storage=Storage.optionsFromEnv(~config, ~pgSchema, ~port=?postgresPort),
       ~config,
       ~purpose=Index,
@@ -454,7 +461,11 @@ let run = async (
     // The client above is already in `clients`, so teardown still closes it;
     // only the loop must not start, since teardown may have passed `stops`.
     throwIfClosing()
-    MockSource.installMockSourceRegistrations(~config, ~registrations)
+    ScriptedSource.installScriptedRegistrations(
+      ~config,
+      ~registrations,
+      ~sources=baseConfig->ScriptedSource.sourcesOf,
+    )
 
     // Only when the test didn't ask for the hold itself: one that did is
     // testing the barrier and owns its own release. The stand-in supervisor
@@ -478,6 +489,7 @@ let run = async (
       None
     }
     let state = HostState.makeFromDbState(
+      ~scriptedSources=scriptedSources(sourceTiming),
       ~config,
       ~logger,
       ~storage,
@@ -905,12 +917,6 @@ let run = async (
       },
       waitUntilIdle,
       isRegisteringContracts: () => activity().isRegisteringContracts,
-      isIndexedAt: (~chainId, address, ~contractName, ~blockNumber) =>
-        state
-        ->HostState.runtime
-        ->Runtime.addressStore(chainId->ChainId.fromInt)
-        ->AddressStore.makeSet(~contractName)
-        ->AddressSet.containsAt(address, contractName, blockNumber),
       isResolvingReorg: () => state->HostState.runtime->Runtime.isResolvingReorg,
       isWaitingOnStorage,
       advanceTime: millis =>

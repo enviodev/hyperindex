@@ -897,7 +897,7 @@ impl AddressSet {
     }
 
     /// Whether this set holds the address under `contract_name` and it has
-    /// already started at `block_number`, the gate the mock source applies
+    /// already started at `block_number`, the gate the scripted source applies
     /// to a partition's query: ownership answered by the set, the
     /// temporal half by the store (a merged partition's addresses don't all
     /// start at the same block).

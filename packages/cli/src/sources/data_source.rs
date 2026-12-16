@@ -1,7 +1,7 @@
 //! What the fetch loop asks of a chain's source, whichever side implements
 //! it: the addon's clients (`Source`), the test indexer's `simulate` items
-//! (`SimulateSource`), or a source written in JavaScript, which tests use
-//! (`JsSource`).
+//! (`SimulateSource`), or a test's scripted source, whose replies a scenario
+//! writes in JavaScript (`ScriptedSource`).
 
 use std::sync::Arc;
 

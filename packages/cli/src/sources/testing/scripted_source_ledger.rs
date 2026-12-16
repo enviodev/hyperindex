@@ -1,12 +1,12 @@
-//! The test double that stands in for a chain's data source.
+//! The ledger of a test's scripted source ([`super::scripted_source`]).
 //!
 //! It is the ledger of everything the indexer has asked a source and the test
 //! has not answered yet (height calls, item queries, block-hash lookups), and
 //! it decides what a test's expectations match and what is wrong with them. It
 //! answers nothing itself. Every call is recorded under an id, and every answer
 //! a test gives comes back as the ids to settle, so whoever holds the pending
-//! callers settles them. The JS shim implementing `Source.t` holds them as
-//! promise resolvers and settles them synchronously, so an answer reaches the
+//! callers settles them. `ScriptedSource.res` holds them as promise resolvers
+//! and settles them synchronously, so an answer reaches the
 //! indexer within the microtask the test gave it in; tests rely on that order.
 //!
 //! What only JS can hold stays there: the reply items, which carry handler
@@ -23,7 +23,7 @@ use crate::js_number::count_to_js;
 /// An answer for a height call startup makes before a test body can answer it.
 #[napi(object)]
 #[derive(Clone)]
-pub struct MockStartupHeight {
+pub struct ScriptedStartupHeight {
     pub height: Option<i64>,
     pub failure: Option<String>,
 }
@@ -31,7 +31,7 @@ pub struct MockStartupHeight {
 /// What a height call got on arrival. With neither field set it is parked
 /// under `index` until a test answers it.
 #[napi(object)]
-pub struct MockHeightCall {
+pub struct ScriptedHeightCall {
     pub index: u32,
     pub height: Option<i64>,
     pub failure: Option<String>,
@@ -39,7 +39,7 @@ pub struct MockHeightCall {
 
 #[napi(object)]
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct MockItemsQuery {
+pub(crate) struct ScriptedItemsQuery {
     pub id: u32,
     pub partition_id: String,
     pub from_block: i64,
@@ -57,7 +57,7 @@ pub(crate) struct MockItemsQuery {
 /// when it has one.
 #[napi(object)]
 #[derive(Clone, Default)]
-pub struct MockExpectedQuery {
+pub struct ScriptedExpectedQuery {
     pub partition_id: Option<String>,
     pub from_block: Option<i64>,
     pub to_block: Option<i64>,
@@ -77,7 +77,7 @@ pub struct MockExpectedQuery {
 /// nothing matches yet, and `message` is what to say if nothing ever does.
 /// `error`: the list itself is wrong, and `message` says how.
 #[napi(object)]
-pub struct MockItemsMatch {
+pub struct ScriptedItemsMatch {
     pub status: String,
     pub assignment: Vec<u32>,
     pub left_pending: Vec<u32>,
@@ -86,7 +86,7 @@ pub struct MockItemsMatch {
 
 /// A reply about to be given, for the checks a real source's reply passes.
 #[napi(object)]
-pub struct MockItemsReply {
+pub struct ScriptedItemsReply {
     pub id: u32,
     pub checked: bool,
     pub is_failure: bool,
@@ -95,20 +95,20 @@ pub struct MockItemsReply {
 }
 
 #[napi(object)]
-pub struct MockDrainReply {
+pub struct ScriptedDrainReply {
     pub id: u32,
     pub latest_fetched_block_number: Option<i64>,
 }
 
 #[napi(object)]
-pub struct MockHeightCallsCheck {
+pub struct ScriptedHeightCallsCheck {
     pub done: bool,
     pub error: Option<String>,
 }
 
 /// `status` is `matched` with the lookup's `id`, `wait`, or `error`.
 #[napi(object)]
-pub struct MockLookupMatch {
+pub struct ScriptedLookupMatch {
     pub status: String,
     pub id: Option<u32>,
     pub message: Option<String>,
@@ -131,7 +131,7 @@ struct Ledger {
     chain_id: u32,
     label: Option<String>,
     auto_height: Option<i64>,
-    startup_heights: VecDeque<MockStartupHeight>,
+    startup_heights: VecDeque<ScriptedStartupHeight>,
     /// One entry per height call taken, in arrival order, so an index is the
     /// call number a test counted. `true` while it waits for an answer.
     height_calls: Vec<bool>,
@@ -141,7 +141,7 @@ struct Ledger {
     /// Height answers given before their call arrived, claimed in order.
     deferred_heights: VecDeque<DeferredHeight>,
     next_id: u32,
-    pending_queries: Vec<MockItemsQuery>,
+    pending_queries: Vec<ScriptedItemsQuery>,
     /// Queries an earlier expectation left pending. A later one doesn't have to
     /// name them again to account for them.
     kept_queries: HashSet<u32>,
@@ -156,7 +156,7 @@ fn describe_to_block(to_block: Option<i64>) -> String {
     }
 }
 
-fn query_field(query: &MockItemsQuery, name: &str) -> String {
+fn query_field(query: &ScriptedItemsQuery, name: &str) -> String {
     match name {
         "partitionId" => format!("\"{}\"", query.partition_id),
         "fromBlock" => query.from_block.to_string(),
@@ -166,7 +166,7 @@ fn query_field(query: &MockItemsQuery, name: &str) -> String {
 }
 
 // Pasteable as an entry, so a failure's suggestion can go straight into the test.
-fn describe_query(query: &MockItemsQuery, fields: &[&str], reply: Option<&str>) -> String {
+fn describe_query(query: &ScriptedItemsQuery, fields: &[&str], reply: Option<&str>) -> String {
     let mut parts: Vec<String> = fields
         .iter()
         .map(|name| format!("{name}: {}", query_field(query, name)))
@@ -177,7 +177,7 @@ fn describe_query(query: &MockItemsQuery, fields: &[&str], reply: Option<&str>) 
     format!("{{{}}}", parts.join(", "))
 }
 
-fn describe_queries<'a>(queries: impl IntoIterator<Item = &'a MockItemsQuery>) -> String {
+fn describe_queries<'a>(queries: impl IntoIterator<Item = &'a ScriptedItemsQuery>) -> String {
     let lines: Vec<String> = queries
         .into_iter()
         .map(|query| format!("  {}", describe_query(query, &QUERY_FIELDS, None)))
@@ -194,11 +194,11 @@ fn describe_block_numbers(block_numbers: &[i64]) -> String {
     format!("[{}]", numbers.join(", "))
 }
 
-fn is_replying(entry: &MockExpectedQuery) -> bool {
+fn is_replying(entry: &ScriptedExpectedQuery) -> bool {
     entry.reply != "LeavePending"
 }
 
-fn describe_expected(entry: &MockExpectedQuery) -> String {
+fn describe_expected(entry: &ScriptedExpectedQuery) -> String {
     let mut parts = Vec::new();
     if let Some(partition_id) = &entry.partition_id {
         parts.push(format!("partitionId: \"{partition_id}\""));
@@ -234,7 +234,7 @@ fn describe_expected(entry: &MockExpectedQuery) -> String {
     clippy::option_option,
     reason = "the outer None pins nothing, the inner one an unbounded query"
 )]
-fn expected_to_block(entry: &MockExpectedQuery) -> Option<Option<i64>> {
+fn expected_to_block(entry: &ScriptedExpectedQuery) -> Option<Option<i64>> {
     if entry.to_block_unbounded == Some(true) {
         Some(None)
     } else {
@@ -242,12 +242,12 @@ fn expected_to_block(entry: &MockExpectedQuery) -> Option<Option<i64>> {
     }
 }
 
-fn covers_block(query: &MockItemsQuery, block_number: i64) -> bool {
+fn covers_block(query: &ScriptedItemsQuery, block_number: i64) -> bool {
     query.from_block <= block_number && query.to_block.is_none_or(|to| block_number <= to)
 }
 
 // Everything but `where`, which only the shim can run.
-fn fields_match(entry: &MockExpectedQuery, query: &MockItemsQuery) -> bool {
+fn fields_match(entry: &ScriptedExpectedQuery, query: &ScriptedItemsQuery) -> bool {
     entry
         .partition_id
         .as_ref()
@@ -266,7 +266,7 @@ fn fields_match(entry: &MockExpectedQuery, query: &MockItemsQuery) -> bool {
         })
 }
 
-fn entry_matches(entry: &MockExpectedQuery, query: &MockItemsQuery) -> bool {
+fn entry_matches(entry: &ScriptedExpectedQuery, query: &ScriptedItemsQuery) -> bool {
     fields_match(entry, query)
         && entry
             .where_ids
@@ -276,11 +276,14 @@ fn entry_matches(entry: &MockExpectedQuery, query: &MockItemsQuery) -> bool {
 
 // Every way to give each replying entry its own pending query, stopping at two:
 // one is the answer, two means the list leaves the choice to arrival order.
-fn reply_assignments(replying: &[&MockExpectedQuery], queries: &[MockItemsQuery]) -> Vec<Vec<u32>> {
+fn reply_assignments(
+    replying: &[&ScriptedExpectedQuery],
+    queries: &[ScriptedItemsQuery],
+) -> Vec<Vec<u32>> {
     fn assign(
         index: usize,
-        replying: &[&MockExpectedQuery],
-        queries: &[MockItemsQuery],
+        replying: &[&ScriptedExpectedQuery],
+        queries: &[ScriptedItemsQuery],
         current: &mut Vec<u32>,
         found: &mut Vec<Vec<u32>>,
     ) {
@@ -311,7 +314,7 @@ impl Ledger {
         self.next_id
     }
 
-    fn query(&self, id: u32) -> Option<&MockItemsQuery> {
+    fn query(&self, id: u32) -> Option<&ScriptedItemsQuery> {
         self.pending_queries.iter().find(|query| query.id == id)
     }
 
@@ -333,14 +336,14 @@ impl Ledger {
         }
     }
 
-    fn take_height_call(&mut self) -> MockHeightCall {
+    fn take_height_call(&mut self) -> ScriptedHeightCall {
         let index = self.height_calls_taken();
         let answer = match self.startup_heights.pop_front() {
             Some(scripted) => Some(scripted),
             None => self
                 .auto_height
                 .or_else(|| self.deferred_heights.pop_front().map(|d| d.height))
-                .map(|height| MockStartupHeight {
+                .map(|height| ScriptedStartupHeight {
                     height: Some(height),
                     failure: None,
                 }),
@@ -353,12 +356,12 @@ impl Ledger {
             .is_none_or(|answer| answer.height.is_none() && answer.failure.is_none());
         self.height_calls.push(pending);
         match answer {
-            Some(MockStartupHeight { height, failure }) => MockHeightCall {
+            Some(ScriptedStartupHeight { height, failure }) => ScriptedHeightCall {
                 index,
                 height,
                 failure,
             },
-            None => MockHeightCall {
+            None => ScriptedHeightCall {
                 index,
                 height: None,
                 failure: None,
@@ -413,11 +416,11 @@ impl Ledger {
 
     /// Met once exactly `count` calls have arrived since the last expectation,
     /// which it then accounts for.
-    fn check_new_height_calls(&mut self, count: u32) -> MockHeightCallsCheck {
+    fn check_new_height_calls(&mut self, count: u32) -> ScriptedHeightCallsCheck {
         let taken = self.height_calls_taken();
         let new = self.new_height_calls();
         if new > count {
-            MockHeightCallsCheck {
+            ScriptedHeightCallsCheck {
                 done: true,
                 error: Some(format!(
                     "expectNewHeightCalls expected {count} new height calls, but {} has taken {new} since the last expectation ({taken} in all)",
@@ -430,7 +433,7 @@ impl Ledger {
             if done {
                 self.claimed_height_calls = self.claimed_height_calls.max(count);
             }
-            MockHeightCallsCheck { done, error: None }
+            ScriptedHeightCallsCheck { done, error: None }
         }
     }
 
@@ -487,7 +490,7 @@ impl Ledger {
             .map(|answer| format!("  resolveGetHeightOrThrow at {}", answer.site))
             .collect();
         Some(format!(
-            "Chain {} registered these mock answers before their call arrived, and no call ever claimed them:\n{}",
+            "Chain {} registered these scripted answers before their call arrived, and no call ever claimed them:\n{}",
             self.chain_id,
             lines.join("\n")
         ))
@@ -503,7 +506,7 @@ impl Ledger {
         known_height: i64,
     ) -> u32 {
         let id = self.next_id();
-        self.pending_queries.push(MockItemsQuery {
+        self.pending_queries.push(ScriptedItemsQuery {
             id,
             partition_id,
             from_block,
@@ -520,8 +523,12 @@ impl Ledger {
         self.kept_queries.remove(&id);
     }
 
-    fn timeout_message(&self, entries: &[MockExpectedQuery], replied: Option<&[u32]>) -> String {
-        let matches_some = |entry: &MockExpectedQuery| {
+    fn timeout_message(
+        &self,
+        entries: &[ScriptedExpectedQuery],
+        replied: Option<&[u32]>,
+    ) -> String {
+        let matches_some = |entry: &ScriptedExpectedQuery| {
             self.pending_queries
                 .iter()
                 .any(|query| entry_matches(entry, query))
@@ -533,7 +540,7 @@ impl Ledger {
             .iter()
             .enumerate()
             .map(|(index, entry)| {
-                let matching: Vec<&MockItemsQuery> = self
+                let matching: Vec<&ScriptedItemsQuery> = self
                     .pending_queries
                     .iter()
                     .filter(|query| entry_matches(entry, query))
@@ -573,7 +580,7 @@ impl Ledger {
 
     fn ambiguous_message(
         &self,
-        entries: &[MockExpectedQuery],
+        entries: &[ScriptedExpectedQuery],
         replying_indices: &[usize],
         first: &[u32],
         second: &[u32],
@@ -589,7 +596,8 @@ impl Ledger {
                 }
             }
         }
-        let queries: Vec<&MockItemsQuery> = ids.iter().filter_map(|id| self.query(*id)).collect();
+        let queries: Vec<&ScriptedItemsQuery> =
+            ids.iter().filter_map(|id| self.query(*id)).collect();
         let distinguishing = QUERY_FIELDS.iter().find(|name| {
             let values: Vec<String> = queries.iter().map(|q| query_field(q, name)).collect();
             values
@@ -624,18 +632,18 @@ impl Ledger {
     // Only a reply needs a query of its own: which query takes a reply is the
     // one thing arrival order must not decide. `LeavePending` hands nothing
     // out, so it accounts for every remaining query it matches.
-    fn match_items_queries(&self, entries: &[MockExpectedQuery]) -> MockItemsMatch {
+    fn match_items_queries(&self, entries: &[ScriptedExpectedQuery]) -> ScriptedItemsMatch {
         let replying_indices: Vec<usize> = entries
             .iter()
             .enumerate()
             .filter(|(_, entry)| is_replying(entry))
             .map(|(index, _)| index)
             .collect();
-        let replying: Vec<&MockExpectedQuery> = replying_indices
+        let replying: Vec<&ScriptedExpectedQuery> = replying_indices
             .iter()
             .map(|index| &entries[*index])
             .collect();
-        let wait = |message| MockItemsMatch {
+        let wait = |message| ScriptedItemsMatch {
             status: "wait".to_string(),
             assignment: vec![],
             left_pending: vec![],
@@ -660,7 +668,7 @@ impl Ledger {
                     }
                     left_pending.extend(accounted);
                 }
-                let unlisted: Vec<&MockItemsQuery> = self
+                let unlisted: Vec<&ScriptedItemsQuery> = self
                     .pending_queries
                     .iter()
                     .filter(|query| {
@@ -670,21 +678,21 @@ impl Ledger {
                     })
                     .collect();
                 if !unlisted.is_empty() {
-                    return MockItemsMatch {
+                    return ScriptedItemsMatch {
                         status: "error".to_string(),
                         assignment: vec![],
                         left_pending: vec![],
                         message: Some(unlisted_message(&unlisted)),
                     };
                 }
-                MockItemsMatch {
+                ScriptedItemsMatch {
                     status: "matched".to_string(),
                     assignment: assignment.clone(),
                     left_pending,
                     message: None,
                 }
             }
-            [first, second, ..] => MockItemsMatch {
+            [first, second, ..] => ScriptedItemsMatch {
                 status: "error".to_string(),
                 assignment: vec![],
                 left_pending: vec![],
@@ -697,7 +705,7 @@ impl Ledger {
         self.kept_queries.extend(ids.iter().copied());
     }
 
-    fn check_replies(&self, replies: &[MockItemsReply]) -> Option<String> {
+    fn check_replies(&self, replies: &[ScriptedItemsReply]) -> Option<String> {
         for reply in replies {
             let Some(query) = self.query(reply.id) else {
                 continue;
@@ -741,7 +749,7 @@ impl Ledger {
         None
     }
 
-    fn drain(&self, latest: Option<i64>) -> Result<Vec<MockDrainReply>, String> {
+    fn drain(&self, latest: Option<i64>) -> Result<Vec<ScriptedDrainReply>, String> {
         if self.pending_queries.is_empty() {
             return Err("drainPendingItemsQueries has no pending query to drain".to_string());
         }
@@ -758,7 +766,7 @@ impl Ledger {
         Ok(self
             .pending_queries
             .iter()
-            .map(|query| MockDrainReply {
+            .map(|query| ScriptedDrainReply {
                 id: query.id,
                 latest_fetched_block_number: latest,
             })
@@ -782,8 +790,8 @@ impl Ledger {
             .collect())
     }
 
-    fn match_lookup(&mut self, block_numbers: &[i64]) -> MockLookupMatch {
-        let outcome = |status: &str, id, message| MockLookupMatch {
+    fn match_lookup(&mut self, block_numbers: &[i64]) -> ScriptedLookupMatch {
+        let outcome = |status: &str, id, message| ScriptedLookupMatch {
             status: status.to_string(),
             id,
             message,
@@ -849,7 +857,7 @@ impl Ledger {
                 .join(", ")
         };
         format!(
-            "Mock {} at the failure:\n  pending item queries:{queries}\n  pending block-hash lookups: {lookups}\n  height calls taken: {}",
+            "Scripted {} at the failure:\n  pending item queries:{queries}\n  pending block-hash lookups: {lookups}\n  height calls taken: {}",
             self.source_name(),
             self.height_calls.len()
         )
@@ -866,7 +874,7 @@ impl Ledger {
     }
 }
 
-fn unlisted_message(unlisted: &[&MockItemsQuery]) -> String {
+fn unlisted_message(unlisted: &[&ScriptedItemsQuery]) -> String {
     let mut partition_ids: Vec<&str> = Vec::new();
     for query in unlisted {
         if !partition_ids.contains(&query.partition_id.as_str()) {
@@ -888,23 +896,23 @@ fn reason(message: String) -> napi::Error {
     napi::Error::from_reason(message)
 }
 
-/// The ledger a test's mock source keeps. See the module docs for what it
+/// The ledger a test's scripted source keeps. See the module docs for what it
 /// holds and what it leaves to its caller.
-#[napi]
-pub struct MockSource {
+#[napi(namespace = "testing")]
+pub struct ScriptedSourceLedger {
     ledger: Ledger,
 }
 
-#[napi]
-impl MockSource {
+#[napi(namespace = "testing")]
+impl ScriptedSourceLedger {
     #[napi(factory)]
     pub fn new(
         chain_id: u32,
         label: Option<String>,
         auto_height: Option<i64>,
-        startup_heights: Vec<MockStartupHeight>,
+        startup_heights: Vec<ScriptedStartupHeight>,
     ) -> Self {
-        MockSource {
+        ScriptedSourceLedger {
             ledger: Ledger {
                 chain_id,
                 label,
@@ -916,7 +924,7 @@ impl MockSource {
     }
 
     #[napi]
-    pub fn take_height_call(&mut self) -> MockHeightCall {
+    pub fn take_height_call(&mut self) -> ScriptedHeightCall {
         self.ledger.take_height_call()
     }
 
@@ -943,7 +951,7 @@ impl MockSource {
     }
 
     #[napi]
-    pub fn check_new_height_calls(&mut self, count: u32) -> MockHeightCallsCheck {
+    pub fn check_new_height_calls(&mut self, count: u32) -> ScriptedHeightCallsCheck {
         self.ledger.check_new_height_calls(count)
     }
 
@@ -997,7 +1005,7 @@ impl MockSource {
     /// ones the shim runs that entry's `where` on, since a predicate may assume
     /// the shape the other fields guarantee.
     #[napi]
-    pub fn entry_candidates(&self, entries: Vec<MockExpectedQuery>) -> Vec<Vec<u32>> {
+    pub fn entry_candidates(&self, entries: Vec<ScriptedExpectedQuery>) -> Vec<Vec<u32>> {
         entries
             .iter()
             .map(|entry| {
@@ -1012,7 +1020,7 @@ impl MockSource {
     }
 
     #[napi]
-    pub fn match_items_queries(&self, entries: Vec<MockExpectedQuery>) -> MockItemsMatch {
+    pub fn match_items_queries(&self, entries: Vec<ScriptedExpectedQuery>) -> ScriptedItemsMatch {
         self.ledger.match_items_queries(&entries)
     }
 
@@ -1022,7 +1030,7 @@ impl MockSource {
     }
 
     #[napi]
-    pub fn check_replies(&self, replies: Vec<MockItemsReply>) -> Option<String> {
+    pub fn check_replies(&self, replies: Vec<ScriptedItemsReply>) -> Option<String> {
         self.ledger.check_replies(&replies)
     }
 
@@ -1030,7 +1038,7 @@ impl MockSource {
     pub fn drain_items_queries(
         &self,
         latest_fetched_block_number: Option<i64>,
-    ) -> napi::Result<Vec<MockDrainReply>> {
+    ) -> napi::Result<Vec<ScriptedDrainReply>> {
         self.ledger
             .drain(latest_fetched_block_number)
             .map_err(reason)
@@ -1048,7 +1056,7 @@ impl MockSource {
     }
 
     #[napi]
-    pub fn match_block_hash_lookup(&mut self, block_numbers: Vec<i64>) -> MockLookupMatch {
+    pub fn match_block_hash_lookup(&mut self, block_numbers: Vec<i64>) -> ScriptedLookupMatch {
         self.ledger.match_lookup(&block_numbers)
     }
 
@@ -1095,17 +1103,17 @@ mod tests {
         ledger.take_items_query(partition_id, from_block, to_block, retry_count, vec![], 0)
     }
 
-    fn reply(name: &str) -> MockExpectedQuery {
-        MockExpectedQuery {
+    fn reply(name: &str) -> ScriptedExpectedQuery {
+        ScriptedExpectedQuery {
             reply: name.to_string(),
-            ..MockExpectedQuery::default()
+            ..ScriptedExpectedQuery::default()
         }
     }
 
     #[test]
     fn answers_heights_from_script_then_standing_then_deferred() {
         let mut ledger = ledger();
-        ledger.startup_heights = VecDeque::from([MockStartupHeight {
+        ledger.startup_heights = VecDeque::from([ScriptedStartupHeight {
             height: None,
             failure: Some("down".to_string()),
         }]);
@@ -1139,7 +1147,7 @@ mod tests {
     #[test]
     fn parks_a_call_whose_scripted_answer_is_empty() {
         let mut ledger = ledger();
-        ledger.startup_heights = VecDeque::from([MockStartupHeight {
+        ledger.startup_heights = VecDeque::from([ScriptedStartupHeight {
             height: None,
             failure: None,
         }]);
@@ -1154,7 +1162,7 @@ mod tests {
         assert_eq!(
             ledger.unclaimed_answers_message().as_deref(),
             Some(
-                "Chain 1 registered these mock answers before their call arrived, and no call ever claimed them:\n  resolveGetHeightOrThrow at Foo_test.res:3"
+                "Chain 1 registered these scripted answers before their call arrived, and no call ever claimed them:\n  resolveGetHeightOrThrow at Foo_test.res:3"
             )
         );
     }
@@ -1248,7 +1256,7 @@ mod tests {
         let a = take(&mut ledger, "0".to_string(), 1, Some(10), 0);
         let b = take(&mut ledger, "1".to_string(), 1, Some(10), 0);
         let outcome = ledger.match_items_queries(&[
-            MockExpectedQuery {
+            ScriptedExpectedQuery {
                 partition_id: Some("0".to_string()),
                 ..reply("Respond")
             },
@@ -1269,7 +1277,7 @@ mod tests {
         let mut ledger = ledger();
         take(&mut ledger, "0".to_string(), 1, None, 0);
         take(&mut ledger, "1".to_string(), 5, None, 0);
-        let outcome = ledger.match_items_queries(&[MockExpectedQuery {
+        let outcome = ledger.match_items_queries(&[ScriptedExpectedQuery {
             from_block: Some(1),
             ..reply("Respond")
         }]);
@@ -1285,7 +1293,7 @@ mod tests {
     fn waits_with_the_reason_each_entry_is_unmatched() {
         let mut ledger = ledger();
         take(&mut ledger, "0".to_string(), 1, Some(100), 0);
-        let outcome = ledger.match_items_queries(&[MockExpectedQuery {
+        let outcome = ledger.match_items_queries(&[ScriptedExpectedQuery {
             from_block: Some(101),
             to_block_unbounded: Some(true),
             ..reply("LeavePending")
@@ -1321,7 +1329,7 @@ mod tests {
             0,
         );
         let outcome = ledger.match_items_queries(&[
-            MockExpectedQuery {
+            ScriptedExpectedQuery {
                 address: Some("0x00000000000000000000000000000000000000BB".to_string()),
                 ..reply("Respond")
             },
@@ -1338,11 +1346,11 @@ mod tests {
         let mut ledger = ledger();
         take(&mut ledger, "0".to_string(), 1, None, 0);
         let outcome = ledger.match_items_queries(&[
-            MockExpectedQuery {
+            ScriptedExpectedQuery {
                 partition_id: Some("0".to_string()),
                 ..reply("Respond")
             },
-            MockExpectedQuery {
+            ScriptedExpectedQuery {
                 partition_id: Some("1".to_string()),
                 address: Some("0xAb".to_string()),
                 ..reply("Respond")
@@ -1362,7 +1370,7 @@ mod tests {
         let id = ledger.take_items_query("0".to_string(), 101, None, 0, vec![], 300);
         assert_eq!(
             ledger
-                .check_replies(&[MockItemsReply {
+                .check_replies(&[ScriptedItemsReply {
                     id,
                     checked: true,
                     is_failure: false,
@@ -1380,14 +1388,14 @@ mod tests {
     fn refuses_a_reply_past_the_query_range() {
         let mut ledger = ledger();
         let id = take(&mut ledger, "0".to_string(), 1, Some(100), 0);
-        let past_to_block = MockItemsReply {
+        let past_to_block = ScriptedItemsReply {
             id,
             checked: true,
             is_failure: false,
             latest_fetched_block_number: Some(101),
             item_block_numbers: vec![],
         };
-        let item_past_latest = MockItemsReply {
+        let item_past_latest = ScriptedItemsReply {
             latest_fetched_block_number: Some(50),
             item_block_numbers: vec![60],
             ..past_to_block
@@ -1434,7 +1442,7 @@ mod tests {
             (ledger.drop_pending(), ledger.describe_state()),
             (
                 vec![0],
-                "Mock source for chain 1 at the failure:\n  pending item queries: none\n  pending block-hash lookups: none\n  height calls taken: 1".to_string()
+                "Scripted source for chain 1 at the failure:\n  pending item queries: none\n  pending block-hash lookups: none\n  height calls taken: 1".to_string()
             )
         );
     }

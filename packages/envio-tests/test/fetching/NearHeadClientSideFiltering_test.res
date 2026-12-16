@@ -59,7 +59,7 @@ let first = "0x1111111111111111111111111111111111111111"->Address.unsafeFromStri
 let second = "0x2222222222222222222222222222222222222222"->Address.unsafeFromString
 let atHead = "0x3333333333333333333333333333333333333333"->Address.unsafeFromString
 
-let register = (addresses): MockSource.mockSourceContractRegister =>
+let register = (addresses): ScriptedSource.scriptedContractRegister =>
   async args => {
     let context = args.context->(Utils.magic: Internal.contractRegisterContext => registerContext)
     addresses->Array.forEach(address => context.chain["Gravatar"].add(address))
@@ -70,12 +70,13 @@ let lowercase = addresses =>
 
 // A query's addresses come back lowercased, whatever the chain's address format.
 let hasAddresses = addresses =>
-  (query: MockSource.pendingItemsQuery) =>
-    query->MockSource.addresses->Array.map(Address.toString) == addresses->lowercase
+  (query: ScriptedSource.pendingItemsQuery) =>
+    query->ScriptedSource.addresses->Array.map(Address.toString) == addresses->lowercase
 
-let isAddressBound = (query: MockSource.pendingItemsQuery) => query->MockSource.addresses != []
+let isAddressBound = (query: ScriptedSource.pendingItemsQuery) =>
+  query->ScriptedSource.addresses != []
 
-let upTo = (~knownHeight=?, block) => MockSource.Respond({
+let upTo = (~knownHeight=?, block) => ScriptedSource.Respond({
   items: [],
   latestFetchedBlockNumber: block,
   ?knownHeight,
@@ -90,7 +91,7 @@ describe("Near-head client-side filtering of dynamic contracts", () => {
     ~maxAddrInPartition=1,
     async (~t, ~indexer, ~source) => {
       let processed = []
-      let record = (~blockNumber, ~logIndex): MockSource.mockSourceHandler =>
+      let record = (~blockNumber, ~logIndex): ScriptedSource.scriptedHandler =>
         async _ => processed->Array.push((blockNumber, logIndex))->ignore
 
       let sourceMock = source(1337)
@@ -336,9 +337,9 @@ describe("Near-head client-side filtering of dynamic contracts", () => {
       let _ = await indexer.restart()
       sourceMock.resolveGetHeightOrThrow(600)
       let gapAddresses = []
-      let respondUpTo600 = MockSource.RespondWith(
+      let respondUpTo600 = ScriptedSource.RespondWith(
         query => {
-          gapAddresses->Array.push(query->MockSource.addresses)->ignore
+          gapAddresses->Array.push(query->ScriptedSource.addresses)->ignore
           {items: [], latestFetchedBlockNumber: 600, knownHeight: 600}
         },
       )

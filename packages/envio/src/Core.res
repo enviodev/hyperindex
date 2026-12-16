@@ -4,8 +4,6 @@
 
 // NAPI encodes Rust `Option<T>` as `null | T` (never `undefined`), so the
 // tighter `Null.t` captures the exact boundary shape.
-type jsSourceCtor
-type chainSourceCtor
 type indexerCtor
 // JavaScript's one handle on Rust: the storage, the start and the running
 // loops. `Indexer` binds how it is made, `StorageClient` its storage calls and
@@ -13,14 +11,17 @@ type indexerCtor
 type indexer
 type clockCtor
 type chainBufferCtor
-type pageCtor
 type addressStoreCtor
 type tuiCtor
 type loggerCtor
 // Test-only: a local HyperSync server, bound by MockHyperSyncServer in envio-tests.
 type mockHyperSyncServerCtor
-// Test-only: the ledger behind envio-tests' MockSource.
-type mockSourceCtor
+// Test-only: a test's source and its ledger, bound by envio-tests'
+// ScriptedSource.
+type scriptedSourceCtor
+type scriptedSourceLedgerCtor
+// A test's source, as the indexer takes it in place of config.yaml's.
+type scriptedSource
 // Test-only: the virtual clock a scenario's source layer runs on.
 type virtualClockCtor
 // The project's config as Rust decoded it: `Config` reads it, and it makes the
@@ -59,14 +60,15 @@ type fromUserApiOptions = {
 }
 
 // What only tests call: `#[napi(namespace = "testing")]` in Rust.
-// The registration envio-tests' MockSource delivers its items through.
-type mockEvent = {
+// The registration envio-tests' ScriptedSource delivers the items that name
+// no event through.
+type scriptedEvent = {
   contractName: string,
-  // Where MockSource put the event in `Config.chain`.
+  // Where ScriptedSource put the event in `Config.chain`.
   contractIndex: int,
   eventIndex: int,
   isWildcard: bool,
-  // The callbacks MockSource keeps.
+  // The callbacks ScriptedSource keeps.
   handlerSlot: int,
   contractRegisterSlot?: int,
 }
@@ -75,7 +77,15 @@ type testingAddon = {
   projectConfigFromUserApi: (string, fromUserApiOptions) => projectConfig,
   projectConfigWithCommand: (projectConfig, commandFields) => projectConfig,
   indexerTypes: projectConfig => string,
-  addMockEvent: (compiledRegistrations, ChainId.t, mockEvent) => int,
+  addScriptedEvent: (compiledRegistrations, ChainId.t, scriptedEvent) => int,
+  @as("ScriptedSource")
+  scriptedSource: scriptedSourceCtor,
+  @as("ScriptedSourceLedger")
+  scriptedSourceLedger: scriptedSourceLedgerCtor,
+  @as("MockHyperSyncServer")
+  mockHyperSyncServer: mockHyperSyncServerCtor,
+  @as("VirtualClock")
+  virtualClock: virtualClockCtor,
 }
 
 type addon = {
@@ -96,18 +106,12 @@ type addon = {
   tsCheckHandlerFormat: string => unit,
   tsResolveCandidates: (string, Null.t<string>) => array<string>,
   tsNotFoundCandidates: (string, Null.t<string>, string) => array<string>,
-  @as("JsSource")
-  jsSource: jsSourceCtor,
-  @as("ChainSource")
-  chainSource: chainSourceCtor,
   @as("Indexer")
   indexer: indexerCtor,
   @as("Clock")
   clock: clockCtor,
   @as("ChainBuffer")
   chainBuffer: chainBufferCtor,
-  @as("Page")
-  page: pageCtor,
   @as("AddressStore")
   addressStore: addressStoreCtor,
   @as("Tui")
@@ -116,12 +120,6 @@ type addon = {
   logger: loggerCtor,
   writeStdoutLine: string => unit,
   writeStderrLine: string => unit,
-  @as("MockHyperSyncServer")
-  mockHyperSyncServer: mockHyperSyncServerCtor,
-  @as("MockSource")
-  mockSource: mockSourceCtor,
-  @as("VirtualClock")
-  virtualClock: virtualClockCtor,
   encodeAddresses: (~ecosystem: string, ~addresses: array<Address.t>) => array<NodeJs.Buffer.t>,
   normalizeEvmAddress: (~address: string, ~shouldChecksum: bool) => Null.t<Address.t>,
   renderAddresses: (
@@ -386,53 +384,6 @@ type onTransactionCall = {
   callSite: callSite,
 }
 
-// The fields a registration reads: its inline ones, or else what config.yaml
-// selects for its event.
-type compiledFields = {
-  blockFields: array<string>,
-  transactionFields: array<string>,
-  instructionFields: array<string>,
-  accountActivityFields: array<string>,
-  logFields: array<string>,
-}
-
-type compiledEvent = {
-  index: int,
-  contractName: string,
-  eventName: string,
-  handlerSlot?: int,
-  contractRegisterSlot?: int,
-  isWildcard: bool,
-  dependsOnAddresses: bool,
-  startBlock?: int,
-  fields: compiledFields,
-  // SVM: the instruction and log fields its items deliver, as
-  // `SvmEventItem.item.fields` holds them.
-  svmFields: int,
-}
-
-type compiledBlock = {
-  index: int,
-  name: string,
-  slot: int,
-  startBlock?: int,
-  endBlock?: int,
-  interval: int,
-}
-
-type compiledTransaction = {
-  index: int,
-  name: string,
-  slot: int,
-  filter: Internal.transactionFilter,
-}
-
-type compiledChain = {
-  events: array<compiledEvent>,
-  blocks: array<compiledBlock>,
-  transactions: array<compiledTransaction>,
-}
-
 @send external makeRegistryRaw: (registryCtor, projectConfig) => registry = "of"
 let makeRegistry = config => getAddon().registry->makeRegistryRaw(config)
 // The slot a call's callback is kept by, or nothing for a call a test's copy of
@@ -444,7 +395,6 @@ external registryOnTransaction: (registry, onTransactionCall) => Nullable.t<int>
 @send external registryOnRollback: (registry, callSite) => bool = "onRollback"
 @send
 external compileRegistrations: (registry, array<ChainId.t>) => compiledRegistrations = "compile"
-@send external compiledChain: (compiledRegistrations, ChainId.t) => compiledChain = "chain"
 @get
 external skippedEventsMessage: compiledRegistrations => Null.t<string> = "skippedEventsMessage"
 
@@ -467,10 +417,10 @@ module Testing = {
   // The `.envio/types.d.ts` codegen writes for the config.
   let indexerTypes = config => getAddon().testing.indexerTypes(config)
 
-  // Adds the registration envio-tests' MockSource delivers its items through
-  // and returns its index.
-  let addMockEvent = (registrations, ~chainId, mockEvent) =>
-    getAddon().testing.addMockEvent(registrations, chainId, mockEvent)
+  // Adds the registration envio-tests' ScriptedSource delivers the items that
+  // name no event through, and returns its index.
+  let addScriptedEvent = (registrations, ~chainId, scriptedEvent) =>
+    getAddon().testing.addScriptedEvent(registrations, chainId, scriptedEvent)
 }
 
 let runCli = args => {

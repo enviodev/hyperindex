@@ -80,7 +80,7 @@ describe("context.log", () => {
         let eventFields = (~block) => [
           ("chainId", JSON.Number(1.)),
           ("contract", JSON.String("Token")),
-          ("event", JSON.String("MockEvent")),
+          ("event", JSON.String("ScriptedEvent")),
           ("block", JSON.Number(block)),
           ("logIndex", JSON.Number(2.)),
           ("address", JSON.String("0x0000000000000000000000000000000000000000")),
@@ -425,7 +425,7 @@ describe("console in a handler", () => {
         let eventFields = [
           ("chainId", JSON.Number(1.)),
           ("contract", JSON.String("Token")),
-          ("event", JSON.String("MockEvent")),
+          ("event", JSON.String("ScriptedEvent")),
           ("block", JSON.Number(5.)),
           ("logIndex", JSON.Number(2.)),
           ("address", JSON.String("0x0000000000000000000000000000000000000000")),

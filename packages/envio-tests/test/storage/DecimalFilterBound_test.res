@@ -45,7 +45,7 @@ type wideOps = {
 }
 type handlerContext = {@as("Wide") wide: wideOps}
 
-let inHandler = (~block, run: handlerContext => promise<unit>): MockSource.itemMock => {
+let inHandler = (~block, run: handlerContext => promise<unit>): ScriptedSource.itemMock => {
   blockNumber: block,
   logIndex: 0,
   handler: async args =>

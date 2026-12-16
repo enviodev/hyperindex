@@ -79,7 +79,7 @@ let noRollbackMultichainScenario = makeScenario(
   ~chains=chainYaml(100) ++ chainYaml(1337),
 )
 
-let methods: array<MockSource.method> = [#getHeightOrThrow, #getItemsOrThrow, #getBlockHashes]
+let methods: array<ScriptedSource.method> = [#getHeightOrThrow, #getItemsOrThrow, #getBlockHashes]
 
 type simpleEntity = {id: string, value: string}
 type simpleEntityOps = {set: simpleEntity => unit}
@@ -1227,7 +1227,7 @@ describe("E2E tests", () => {
     ~sources=[{chain: 1337, methods}],
     async (~t as _, ~indexer, ~source) => {
       let sourceMock = source(1337)
-      let chunkSize = (query: MockSource.pendingItemsQuery) =>
+      let chunkSize = (query: ScriptedSource.pendingItemsQuery) =>
         switch query.toBlock {
         | Bounded(toBlock) => toBlock - query.fromBlock + 1
         | Unbounded => 0
@@ -1295,7 +1295,7 @@ describe("E2E tests", () => {
       // tail at the grown chunkRange (540). New tail chunks reach ceil(540*1.8)=972.
       await sourceMock.expectItemsQueries(
         sourceMock.pendingItemsQueries->Array.map(
-          (query): MockSource.expectedItemsQuery => {
+          (query): ScriptedSource.expectedItemsQuery => {
             fromBlock: query.fromBlock,
             reply: Respond({items: [{blockNumber: query.fromBlock, logIndex: 0}]}),
           },
@@ -1506,7 +1506,7 @@ describe("E2E tests", () => {
             items: [
               ...Array.fromInitializer(
                 ~length=100,
-                (i): MockSource.itemMock => {blockNumber: 3000 + i, logIndex: 0},
+                (i): ScriptedSource.itemMock => {blockNumber: 3000 + i, logIndex: 0},
               ),
               {
                 blockNumber: 5000,
@@ -1572,7 +1572,7 @@ describe("E2E tests", () => {
           query => (
             query.partitionId != dc1Partition->Option.getUnsafe &&
               query.partitionId != dc2Partition->Option.getUnsafe,
-            query->MockSource.addresses->Array.length,
+            query->ScriptedSource.addresses->Array.length,
           ),
         ),
         ~message="the partitions fold into a single new address-free partition",

@@ -20,8 +20,8 @@ use crate::fetching::chain::ChainFetch;
 use crate::fetching::chain_parts::{ChainFetchParams, ContractStartBlock, make_chain_parts};
 use crate::fetching::fetch_state::EventRegistration;
 use crate::fetching::source_manager::{SourceManager, Timing};
-use crate::fetching::source_manager_js::{ChainSource, SourceTiming, sources_by_chain, timing};
-use crate::indexer::registration::{ChainInputs, CompiledRegistrations};
+use crate::fetching::source_manager_js::{SourceTiming, timing};
+use crate::indexer::registration::{ChainInputs, CompiledRegistrations, RegistrationNames};
 use crate::js_number::{chain_id_from_js, checkpoint_id_from_js, u64_to_js};
 use crate::js_thread::{JsCallback, JsThread, run_woken};
 use crate::logger::Logger;
@@ -34,6 +34,9 @@ use crate::sources::simulate::{
     self, DeclaredContract, DeclaredEvent, SimulateChain, SimulateSource,
 };
 use crate::sources::source::{ChainSourcesConfig, make_chain_sources};
+use crate::sources::testing::scripted_source::{
+    ScriptedChain, ScriptedSource, scripted_sources_by_chain,
+};
 use crate::storage::types::ResumedChain;
 
 /// A chain to run. Its handlers are the compiled registrations'; where it
@@ -134,10 +137,9 @@ pub struct SafeCheckpoint {
 #[napi]
 impl Indexer {
     /// Builds every chain from where it starts and starts fetching and
-    /// processing. A chain `hostSourcedChainIds` names fetches from the
-    /// sources JavaScript made, `hostSources`, with `hostSourceChainIds`
-    /// naming each one's chain; every other chain from the sources
-    /// config.yaml names. Everything the loops ask goes to `dispatch`.
+    /// processing. A chain fetches from the sources config.yaml names, or
+    /// from a test's `scriptedSources`, with `scriptedSourceChainIds` naming
+    /// each one's chain, in their place. Everything the loops ask goes to `dispatch`.
     #[napi]
     pub fn start(
         &self,
@@ -145,9 +147,8 @@ impl Indexer {
         mut config: StartConfig,
         registrations: &CompiledRegistrations,
         chains: Vec<StartChain>,
-        host_sourced_chain_ids: Vec<i64>,
-        host_sources: Vec<&ChainSource>,
-        host_source_chain_ids: Vec<i64>,
+        scripted_sources: Vec<&ScriptedSource>,
+        scripted_source_chain_ids: Vec<i64>,
         logger: &Logger,
         clock: &ClockHandle,
         dispatch: Function<HostRequest, ()>,
@@ -179,7 +180,8 @@ impl Indexer {
         });
         let max_addresses_per_request = u32::try_from(config.max_addr_in_partition)
             .map_err(|_| napi::Error::from_reason("maxAddrInPartition must fit in a u32"))?;
-        let mut host_sources_by_chain = sources_by_chain(&host_sources, host_source_chain_ids);
+        let mut scripted_sources_by_chain =
+            scripted_sources_by_chain(&scripted_sources, &scripted_source_chain_ids);
         let mut rows = indexing.starting_rows();
         let mut built = Vec::with_capacity(chains.len());
         for chain in chains {
@@ -192,23 +194,23 @@ impl Indexer {
                         chain.chain_id
                     ))
                 })?;
-            let host_sources = host_sources_by_chain
-                .remove(&chain.chain_id)
-                .unwrap_or_default();
             let no_rows = ChainStartingRows::default();
             let chain_rows = rows.by_chain.get(&chain.chain_id).unwrap_or(&no_rows);
-            let config_sources = if host_sourced_chain_ids.contains(&chain.chain_id) {
-                None
-            } else {
-                startup.chain_sources(chain.chain_id, max_addresses_per_request)
+            let sources = match scripted_sources_by_chain.remove(&chain.chain_id) {
+                Some(sources) => ChainSources::Scripted {
+                    sources,
+                    names: registrations.registration_names(chain.chain_id),
+                },
+                None => ChainSources::Config(
+                    startup.chain_sources(chain.chain_id, max_addresses_per_request),
+                ),
             };
             let handlers = registrations.chain_handlers(chain.chain_id)?;
             built.push(build_chain(
                 chain,
                 handlers,
                 chain_progress,
-                host_sources,
-                config_sources,
+                sources,
                 chain_rows,
                 &startup.startup,
                 &startup.host.contracts,
@@ -417,6 +419,17 @@ impl Indexer {
     }
 }
 
+/// Where a chain fetches from.
+enum ChainSources {
+    /// The sources config.yaml names, if it names any.
+    Config(Option<ChainSourcesConfig>),
+    /// A test's, in their place.
+    Scripted {
+        sources: Vec<ScriptedSource>,
+        names: RegistrationNames,
+    },
+}
+
 /// A chain's address store, buffer, sources and fetch state, from where it
 /// starts.
 fn build_chain(
@@ -428,8 +441,7 @@ fn build_chain(
         transactions: on_transaction_registrations,
     }: ChainInputs,
     progress: &ChainProgress,
-    host_sources: Vec<Arc<dyn DataSource>>,
-    config_sources: Option<ChainSourcesConfig>,
+    sources: ChainSources,
     rows: &ChainStartingRows,
     startup: &StartupConfig,
     // What config.yaml declares of each contract: `simulate` items are read
@@ -475,7 +487,7 @@ fn build_chain(
         handlers.into_config(!startup.lowercase_addresses, start_block),
         &address_store,
     )?;
-    let mut chain_sources = host_sources;
+    let mut chain_sources: Vec<Arc<dyn DataSource>> = Vec::new();
     let mut simulate_delivery = None;
     let mut end_block = progress.end_block;
     if let Some((items_json, registrations)) = simulate {
@@ -496,13 +508,28 @@ fn build_chain(
         }
         simulate_delivery = Some(source.delivery());
         chain_sources = vec![Arc::new(source) as Arc<dyn DataSource>];
-    } else if let Some(sources) = config_sources {
-        chain_sources.extend(
-            make_chain_sources(sources, &chain_buffer, &chain_logger, clock)
-                .map_err(|error| napi::Error::from_reason(format!("{error:#}")))?
-                .into_iter()
-                .map(|source| Arc::new(source) as Arc<dyn DataSource>),
-        );
+    } else {
+        match sources {
+            ChainSources::Config(Some(sources)) => chain_sources.extend(
+                make_chain_sources(sources, &chain_buffer, &chain_logger, clock)
+                    .map_err(|error| napi::Error::from_reason(format!("{error:#}")))?
+                    .into_iter()
+                    .map(|source| Arc::new(source) as Arc<dyn DataSource>),
+            ),
+            ChainSources::Config(None) => {}
+            ChainSources::Scripted { sources, names } => {
+                for source in sources {
+                    source
+                        .bind(ScriptedChain {
+                            shared: chain_buffer.shared(),
+                            address_store: address_store.clone(),
+                            names: names.clone(),
+                        })
+                        .map_err(napi::Error::from_reason)?;
+                    chain_sources.push(source.data_source());
+                }
+            }
+        }
     }
     let source_manager = SourceManager::new(
         chain_sources,

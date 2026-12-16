@@ -72,11 +72,11 @@ indexer.onEvent({ contract: "Token", event: "Transfer" }, async ({ event, contex
 `,
 )
 
-let methods: array<MockSource.method> = [#getHeightOrThrow, #getItemsOrThrow]
+let methods: array<ScriptedSource.method> = [#getHeightOrThrow, #getItemsOrThrow]
 
 external toUnknown: bigint => unknown = "%identity"
 
-let bump = (count: bigint): MockSource.itemMock => {
+let bump = (count: bigint): ScriptedSource.itemMock => {
   event: "Token.Transfer",
   blockNumber: 5,
   logIndex: 0,
