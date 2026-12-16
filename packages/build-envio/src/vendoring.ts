@@ -261,6 +261,70 @@ export const bundle = async (options: {
       js: 'import { createRequire as __envioCreateRequire } from "node:module";\nconst require = __envioCreateRequire(import.meta.url);',
     },
     logLevel: "warning",
+    metafile: true,
   });
   if (result.errors.length > 0) throw new Error(`esbuild failed to bundle ${options.entryPoints.map((entry) => entry.in).join(", ")}`);
+  for (const output of Object.keys(result.metafile.outputs)) {
+    const file = path.resolve(options.fromDir, output);
+    if (file.endsWith(".js") || file.endsWith(".mjs")) fs.writeFileSync(file, dropInferredNames(fs.readFileSync(file, "utf8")));
+  }
+};
+
+/**
+ * keepNames wraps a named function in `__name(fn, "name")`, which redefines
+ * its `name` each time the function is created: about 150 ns, for every
+ * closure the bundle creates at run time (viem's createPublicClient creates
+ * some 70). Where JS gives the function that name itself, the wrapper is
+ * dropped: the function is the value of a variable, an assignment to a
+ * variable or a property of that name, and has no name of its own that
+ * differs. A name bundling changed (`BaseError2` for `BaseError`) keeps it.
+ */
+export const dropInferredNames = (code: string): string => {
+  const source = ts.createSourceFile("bundle.js", code, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
+  const nameGivenTo = (call: ts.Node): string | undefined => {
+    const { parent } = call;
+    if (ts.isVariableDeclaration(parent) && parent.initializer === call && ts.isIdentifier(parent.name)) return parent.name.text;
+    if (ts.isPropertyAssignment(parent) && parent.initializer === call && (ts.isIdentifier(parent.name) || ts.isStringLiteral(parent.name)))
+      return parent.name.text;
+    if (ts.isBinaryExpression(parent) && parent.right === call && parent.operatorToken.kind === ts.SyntaxKind.EqualsToken && ts.isIdentifier(parent.left))
+      return parent.left.text;
+    return undefined;
+  };
+  // `__name(f, "f");` after the declaration of `f` in the same block, which
+  // already names it (a class, unless a static `name` member renames it).
+  const declaresItsName = (statement: ts.Statement): boolean => {
+    if (!ts.isExpressionStatement(statement)) return false;
+    const call = statement.expression;
+    if (!ts.isCallExpression(call) || !ts.isIdentifier(call.expression) || call.expression.text !== "__name" || call.arguments.length !== 2) return false;
+    const [target, name] = call.arguments;
+    if (!ts.isIdentifier(target) || !ts.isStringLiteral(name) || target.text !== name.text) return false;
+    const block = statement.parent;
+    if (!ts.isSourceFile(block) && !ts.isBlock(block) && !ts.isModuleBlock(block)) return false;
+    return block.statements.some(
+      (declaration) =>
+        (ts.isFunctionDeclaration(declaration) && declaration.name?.text === target.text) ||
+        (ts.isClassDeclaration(declaration) &&
+          declaration.name?.text === target.text &&
+          !declaration.members.some((member) => member.name !== undefined && ts.isIdentifier(member.name) && member.name.text === "name" &&
+            ts.getCombinedModifierFlags(member as ts.Declaration) & ts.ModifierFlags.Static)),
+    );
+  };
+  const cuts: [number, number][] = [];
+  const visit = (node: ts.Node) => {
+    if (ts.isExpressionStatement(node) && declaresItsName(node)) {
+      cuts.push([node.getStart(source), node.end]);
+      return;
+    }
+    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "__name" && node.arguments.length === 2) {
+      const [fn, name] = node.arguments;
+      const unnamed = ts.isArrowFunction(fn) || (ts.isFunctionExpression(fn) && (fn.name === undefined || fn.name.text === (name as ts.StringLiteral).text));
+      if (unnamed && ts.isStringLiteral(name) && nameGivenTo(node) === name.text)
+        cuts.push([node.getStart(source), fn.getStart(source)], [fn.end, node.end]);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  let out = code;
+  for (const [start, end] of cuts.sort((a, b) => b[0] - a[0])) out = out.slice(0, start) + out.slice(end);
+  return out;
 };
