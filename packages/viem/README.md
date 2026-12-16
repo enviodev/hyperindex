@@ -117,8 +117,11 @@ current-thread tokio runtime, on a thread of its own.
   indexes the reply (`src/json_index.rs`): where each value sits, in the
   same pass that reads the JSON-RPC envelope, with each object's shape (its
   keys and the kind of each value) numbered once. JS builds viem's objects
-  from slices of the reply string, which share its characters instead of
-  copying them, with one generated function per shape
+  from the reply's bytes, a Node Buffer, copying out each value
+  (`latin1Slice`): a value an app keeps holds only its own characters, not
+  the reply, as with viem. Short quantities come as numbers with the index,
+  and log address topics come checksummed, hashed while indexing. One
+  generated function builds each shape
   (`../envio/viem/format.js`). Each mirrors viem's `formatBlock`,
   `formatTransaction`, `formatTransactionReceipt` or `formatLog`, or the OP
   Stack formatters that 62 of viem's chains (Base, OP Mainnet...) share,

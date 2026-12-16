@@ -2,8 +2,7 @@
 // formatLog (utils/formatters/*.ts), building their objects from a reply
 // that the addon indexed (packages/viem/src/json_index.rs, which documents
 // the index) instead of from `JSON.parse`'s: the parse ran off the JS
-// thread, and `s.slice` shares the reply's characters instead of copying
-// them.
+// thread.
 //
 // The reply comes as a Node Buffer: each value is copied out of it with
 // `latin1Slice` (the reply is ASCII), so a value an app keeps does not keep

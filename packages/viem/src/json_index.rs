@@ -1,8 +1,8 @@
 //! Where each value of a JSON-RPC result sits in its text, so JS builds
-//! viem's block, transaction, receipt and log objects from slices of the
-//! reply string (`packages/envio/viem/format.js`) instead of `JSON.parse`
-//! and viem's formatters: the parse runs here, off the JS thread, and V8
-//! slices share the reply's characters instead of copying them.
+//! viem's block, transaction, receipt and log objects from the reply's
+//! bytes (`packages/envio/viem/format.js`) instead of `JSON.parse` and
+//! viem's formatters: the parse runs here, off the JS thread, and JS copies
+//! out only the values.
 //!
 //! The index is `i32`s. It starts with the root: `[0, node, 0]` for an
 //! object, `[1, positions, count]` for an array of objects, then the
