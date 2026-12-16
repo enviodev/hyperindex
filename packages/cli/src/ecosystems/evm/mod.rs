@@ -7,6 +7,8 @@ pub(crate) mod abi;
 pub(crate) mod address;
 pub(crate) mod fields;
 pub(crate) mod format;
+#[cfg(test)]
+mod invariant_tests;
 pub(crate) mod log_encoder;
 pub(crate) mod registration;
 pub(crate) mod rpc_fields;
