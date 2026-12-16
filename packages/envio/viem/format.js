@@ -587,6 +587,39 @@ export const formatObject = (reply, context) => {
   return builderOf(context, index[index[1]])(text, index, index[1]);
 };
 
+// For a reply whose list holds logs of one shape: a function that makes
+// viem's parseEventLogs result for one of them and its decoded event,
+// `{ ...event, ...log }`, as one object literal. `undefined` otherwise, or
+// where viem builds the logs.
+export const eventLogMergerOf = (reply) => {
+  const { index } = reply;
+  if (index[0] !== 1 || index[2] === 0) return undefined;
+  const positions = index[1];
+  const shapeId = index[index[positions]];
+  for (let i = 1; i < index[2]; i++) if (index[index[positions + i]] !== shapeId) return undefined;
+  if (!(shapeId in mergers)) mergers[shapeId] = mergerOf(shapes[shapeId]);
+  return mergers[shapeId] ?? undefined;
+};
+
+// Event log mergers by shape number: one generated function per shape seen,
+// `null` where viem builds the shape's logs.
+const mergers = [];
+
+const mergerOf = (shape) => {
+  let keys;
+  try {
+    keys = [...mirror.log(fieldsOf(shape)).entries.keys()];
+  } catch (error) {
+    if (!(error instanceof NotMirrored)) throw error;
+    return null;
+  }
+  // The log's own `eventName` or `args`, if it has one, overwrites the
+  // event's in place, as the spread does.
+  const first = ["eventName", "args"].map((key) => `${key}: ${keys.includes(key) ? "l" : "e"}.${key}`);
+  const rest = keys.filter((key) => key !== "eventName" && key !== "args").map((key) => `${key}: l.${key}`);
+  return new Function("e", "l", `return { ${[...first, ...rest].join(", ")} };`);
+};
+
 // The reply's list of objects, each formatted as `context`, or `undefined`
 // when it is not a list.
 export const formatList = (reply, context) => {

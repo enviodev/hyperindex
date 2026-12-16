@@ -12,7 +12,7 @@ export * from "./vendor/js/index.js";
 export { http } from "./http.js";
 import * as viemActions from "./vendor/js/actions.js";
 import { NotFound, nativeCalls, sendCall, sendIndexed, viemOnly } from "./http.js";
-import { IndexedReply, formatContextsOf, formatList, formatObject, viemFormat } from "./format.js";
+import { IndexedReply, eventLogMergerOf, formatContextsOf, formatList, formatObject, viemFormat } from "./format.js";
 import { celo, zksync } from "./vendor/js/internal/chain-formatters.js";
 
 const addressRegex = /^0x[a-fA-F0-9]{40}$/;
@@ -478,6 +478,12 @@ const plainEventsOf = (abi, compiled) => {
 };
 
 export function parseEventLogs(parameters) {
+  return parseLogs(parameters, undefined);
+}
+
+// parseEventLogs, each result made by `merge(event, log)` where given: the
+// logs then come from one reply, built by eventLogMergerOf's builder.
+const parseLogs = (parameters, merge) => {
   const { abi, args, logs, strict = true } = parameters;
   if (typeof strict !== "boolean" || !Array.isArray(abi) || !Array.isArray(logs)) return viem.parseEventLogs(parameters);
   const compiled = compiledAbiOf(abi);
@@ -541,10 +547,10 @@ export function parseEventLogs(parameters) {
       }
     }
     if (!includesArgs({ args: event.args, inputs, matchArgs: args, topics })) continue;
-    result.push({ ...event, ...formattedLog });
+    result.push(merge !== undefined ? merge(event, formattedLog) : { ...event, ...formattedLog });
   }
   return result;
-}
+};
 
 // viem's own (utils/abi/parseEventLogs.ts), for an event that is not anonymous.
 function includesArgs(parameters) {
@@ -1610,6 +1616,7 @@ const getLogsOf =
           },
         ];
     const formatLogs = (logs) => logs.map((log) => viem.formatLog(log));
+    let merge;
     const formattedLogs =
       calls === undefined
         ? formatLogs(await client.request({ method: "eth_getLogs", params }))
@@ -1617,14 +1624,17 @@ const getLogsOf =
             calls,
             "eth_getLogs",
             params,
-            (reply) =>
-              reply instanceof IndexedReply
-                ? (formatList(reply, "log") ?? formatLogs(reply.parse()))
-                : formatLogs(reply),
+            (reply) => {
+              if (!(reply instanceof IndexedReply)) return formatLogs(reply);
+              const logs = formatList(reply, "log");
+              if (logs === undefined) return formatLogs(reply.parse());
+              merge = eventLogMergerOf(reply);
+              return logs;
+            },
             async (signal) => formatLogs(await client.request({ method: "eth_getLogs", params }, { signal })),
           );
     if (!events) return formattedLogs;
-    return parseEventLogs({ abi: events, args, logs: formattedLogs, strict });
+    return parseLogs({ abi: events, args, logs: formattedLogs, strict }, merge);
   };
 
 // viem's getFilterChanges and getFilterLogs (actions/public/getFilterChanges.ts,
@@ -1634,12 +1644,12 @@ const getLogsOf =
 const filterLogsOf = (client, calls, method) => async ({ filter }) => {
   const strict = method === "eth_getFilterChanges" ? "strict" in filter && filter.strict : (filter.strict ?? false);
   const params = [filter.id];
-  const onLogs = (logs, formattedLogs) => {
+  const onLogs = (logs, formattedLogs, merge) => {
     if (method === "eth_getFilterChanges" && typeof logs[0] === "string") return logs;
     formattedLogs ??= logs.map((log) => viem.formatLog(log));
     const hasAbi = method === "eth_getFilterChanges" ? "abi" in filter && filter.abi : filter.abi;
     if (!hasAbi) return formattedLogs;
-    return parseEventLogs({ abi: filter.abi, eventName: filter.eventName, logs: formattedLogs, strict });
+    return parseLogs({ abi: filter.abi, eventName: filter.eventName, logs: formattedLogs, strict }, merge);
   };
   if (calls === undefined || filter.request !== client.request)
     return onLogs(await filter.request({ method, params }));
@@ -1650,7 +1660,7 @@ const filterLogsOf = (client, calls, method) => async ({ filter }) => {
     (reply) => {
       if (!(reply instanceof IndexedReply)) return onLogs(reply);
       const formattedLogs = formatList(reply, "log");
-      return formattedLogs !== undefined ? onLogs(formattedLogs, formattedLogs) : onLogs(reply.parse());
+      return formattedLogs !== undefined ? onLogs(formattedLogs, formattedLogs, eventLogMergerOf(reply)) : onLogs(reply.parse());
     },
     async (signal) => onLogs(await client.request({ method, params }, { signal })),
   );

@@ -345,6 +345,18 @@ test("getLogs and getContractEvents return what viem returns", async () => {
     await same((c) => c.getContractEvents({ address: token, abi: [...events, ...abi], strict }));
     await same((c) => c.getContractEvents({ address: token, abi: events, eventName: "Approval", args: { owner: addresses[3] }, strict }));
   }
+  // Decoded logs keep viem's key order (the event's, then the log's), and a
+  // log's own `args` wins, as in viem's spread: compared as JSON. Replies
+  // whose logs differ in shape too.
+  const exactly = (value: unknown) => JSON.stringify(value, (_, x) => (typeof x === "bigint" ? `${x}n` : x === undefined ? "<undefined>" : x));
+  for (const logs of [rpcLogs, rpcLogs.map((log) => ({ ...log, args: "own" })), rpcLogs.map((log, i) => (i % 2 ? { ...log, extra: 1 } : log))]) {
+    handler = (r) => ({ body: { jsonrpc: "2.0", id: r.id, result: r.method === "eth_getLogs" ? logs : null } });
+    for (const strict of [true, false]) {
+      await same((c) => c.getContractEvents({ address: token, abi: events, strict }).then(exactly));
+      await same((c) => c.getLogs({ events, strict }).then(exactly));
+    }
+  }
+  handler = (r) => ({ body: { jsonrpc: "2.0", id: r.id, result: r.method === "eth_getLogs" ? rpcLogs : r.method === "eth_blockNumber" ? "0x20" : null } });
   await same((c) => c.getLogs({ address: token }));
   await same((c) => c.getLogs({ event: Transfer, fromBlock: 1n, toBlock: 20n, blockRange: 8n }));
   // A client off the native transport decodes logs the same way.
