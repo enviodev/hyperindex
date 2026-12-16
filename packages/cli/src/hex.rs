@@ -66,3 +66,7 @@ pub(crate) fn decode_fixed(s: &str, len: usize) -> Option<Vec<u8>> {
 pub(crate) fn encode(bytes: &[u8]) -> String {
     faster_hex::hex_string(bytes)
 }
+
+#[cfg(kani)]
+#[path = "hex_kani_proofs.rs"]
+mod kani_proofs;

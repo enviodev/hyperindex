@@ -284,3 +284,7 @@ impl Host {
             .release(&self.js_thread, self.clock.busy(), false);
     }
 }
+
+#[cfg(kani)]
+#[path = "host_kani_proofs.rs"]
+mod kani_proofs;

@@ -49,3 +49,7 @@ pub(crate) fn checkpoint_id_from_js(id: &napi::bindgen_prelude::BigInt) -> napi:
         )),
     }
 }
+
+#[cfg(kani)]
+#[path = "js_number_kani_proofs.rs"]
+mod kani_proofs;

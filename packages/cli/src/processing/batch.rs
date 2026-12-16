@@ -387,3 +387,7 @@ pub(crate) async fn make(
         history,
     })
 }
+
+#[cfg(kani)]
+#[path = "batch_kani_proofs.rs"]
+mod kani_proofs;

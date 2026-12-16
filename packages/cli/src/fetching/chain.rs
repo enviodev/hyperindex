@@ -587,3 +587,7 @@ pub(crate) fn narrow_selection_to_range(
         selection.client_filtered_contracts.clone(),
     ))
 }
+
+#[cfg(kani)]
+#[path = "chain_kani_proofs.rs"]
+mod kani_proofs;

@@ -116,6 +116,9 @@ warnings = "deny"
 # spreading. It misses a type declared `pub` whose trait impls name another
 # `pub` type: rustc counts each as reachable through the other.
 unreachable_pub = "deny"
+# `cfg(kani)` is set only by the Kani model checker (`cargo kani --lib`), for
+# the `*_kani_proofs.rs` harnesses.
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }
 
 [lints.clippy]
 # These take a long, flat argument list by nature; splitting them into structs

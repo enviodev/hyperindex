@@ -2645,3 +2645,7 @@ fn rollback_pending_queries(
 #[cfg(test)]
 #[path = "fetch_state_argued_invariant_tests.rs"]
 mod argued_invariant_tests;
+
+#[cfg(kani)]
+#[path = "fetch_state_kani_proofs.rs"]
+mod kani_proofs;
