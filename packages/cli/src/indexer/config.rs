@@ -11,6 +11,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use anyhow::{Context, Result, anyhow, bail};
+use napi::Env;
 use napi_derive::napi;
 use serde::Serialize;
 use serde_json::Value;
@@ -153,9 +154,11 @@ fn to_napi(error: anyhow::Error) -> napi::Error {
 #[napi]
 impl RunConfigHandle {
     /// Parses the working directory's project the way every command does:
-    /// `ENVIO_CONFIG`, else `config.yaml`.
+    /// `ENVIO_CONFIG`, else `config.yaml`, with its `.env` put into
+    /// `process.env` first.
     #[napi(factory)]
-    pub fn load() -> napi::Result<RunConfigHandle> {
+    pub fn load(env: Env) -> napi::Result<RunConfigHandle> {
+        crate::napi::put_dotenv_into_process(env, std::path::Path::new("."))?;
         let config_path = ProcessEnv::read()
             .config_path
             .unwrap_or_else(|| "config.yaml".to_string());

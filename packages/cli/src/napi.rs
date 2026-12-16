@@ -1,6 +1,7 @@
 use crate::clap_definitions::CommandLineArgs;
 use anyhow::Context;
 use clap::{CommandFactory, FromArgMatches};
+use napi::Env;
 
 /// What tests read of the settings the environment gives a run, with no
 /// config loaded: where logs go, how often chain metadata is written, the
@@ -18,6 +19,41 @@ pub(crate) fn environment() -> napi::Result<serde_json::Value> {
         read["envioApiToken"] = token.into();
     }
     Ok(read)
+}
+
+/// Puts the project's `.env` into `process.env`, under what the environment
+/// already sets, as the process starts: the logger and the run's settings read
+/// it, and so do handlers. The project is the directory `-d` names in `args`,
+/// or the working directory.
+#[napi_derive::napi]
+pub(crate) fn load_project_dotenv(env: Env, args: Vec<String>) -> napi::Result<()> {
+    let directory = CommandLineArgs::command()
+        .try_get_matches_from(std::iter::once("envio".to_string()).chain(args))
+        .ok()
+        .and_then(|matches| CommandLineArgs::from_arg_matches(&matches).ok())
+        .and_then(|command_line_args| command_line_args.project_paths.directory);
+    put_dotenv_into_process(
+        env,
+        std::path::Path::new(directory.as_deref().unwrap_or(".")),
+    )
+}
+
+/// Sets each variable the `.env` of `project_root` sets, and the environment
+/// doesn't, in `process.env`: Node's own setter, which keeps its copy and the
+/// process's in step.
+pub(crate) fn put_dotenv_into_process(
+    env: Env,
+    project_root: &std::path::Path,
+) -> napi::Result<()> {
+    use napi::bindgen_prelude::{JsObjectValue, Object};
+    let process: Object = env.get_global()?.get_named_property("process")?;
+    let mut process_env: Object = process.get_named_property("env")?;
+    for (name, value) in crate::config_parsing::project_env::dotenv_vars(project_root) {
+        if !process_env.has_named_property(&name)? {
+            process_env.set_named_property(&name, value)?;
+        }
+    }
+    Ok(())
 }
 
 #[napi_derive::napi]

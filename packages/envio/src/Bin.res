@@ -16,7 +16,8 @@ let runWith = async (args, ~logger) => {
   }
 }
 
-let run = args =>
+let run = args => {
+  Core.getAddon().loadProjectDotenv(args)
   // Every problem with the environment, as one block, before anything starts.
   switch Logger.fromEnvironment() {
   | exception JsExn(error) =>
@@ -25,3 +26,4 @@ let run = args =>
     Promise.resolve()
   | logger => runWith(args, ~logger)
   }
+}

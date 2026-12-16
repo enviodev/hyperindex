@@ -126,6 +126,8 @@ type addon = {
     ~host: cliHost,
   ) => promise<Null.t<int>>,
   loadTs: string => string,
+  // Puts the `.env` of the project the arguments name into `process.env`.
+  loadProjectDotenv: array<string> => unit,
   testing: testingAddon,
   tsCheckHandlerFormat: string => unit,
   tsResolveCandidates: (string, Null.t<string>) => array<string>,
@@ -263,10 +265,6 @@ let addCommand = () =>
   | Some(ua) if ua->String.startsWith("bun/") => "bun add"
   | _ => "npm install"
   }
-
-// Puts the working directory's .env into the process environment before the
-// addon reads it, where user handlers expect it in `process.env` too.
-%%raw(`import 'dotenv/config'`)
 
 let loadAddon = () => {
   let req = createRequire(importMetaUrl)

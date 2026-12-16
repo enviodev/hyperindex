@@ -1,5 +1,13 @@
 import { spawn, spawnSync } from "child_process";
-import { cpSync, mkdirSync, mkdtempSync, writeFileSync } from "fs";
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "fs";
 import { tmpdir } from "os";
 import { createServer, type Socket } from "net";
 import path from "path";
@@ -59,34 +67,106 @@ const startFromOutside = (project: string): Promise<Ending> =>
 
 describe("envio start -d", () => {
   it("finds the project's handlers from another directory", async () => {
-    assert.deepEqual(await startFromOutside("test/fixtures/handler_type_error"), {
-      exitCode: 1,
-      errors: ["The handler type check found errors. Fix them to start the indexer:"],
+    assert.deepEqual(
+      await startFromOutside("test/fixtures/handler_type_error"),
+      {
+        exitCode: 1,
+        errors: [
+          "The handler type check found errors. Fix them to start the indexer:",
+        ],
+      },
+    );
+  });
+});
+
+// The value of `process.env.SEEN_BY_HANDLERS` that the handlers of a run
+// started with `envio start -d <project>` from another directory read as
+// they load, with the project's .env setting it.
+const projectEnvSeenByHandlers = async (): Promise<string> => {
+  const project = mkdtempSync(path.join(tmpdir(), "envio-dotenv-project-"));
+  cpSync(path.join(TESTS_DIR, "test/fixtures/handler_type_error"), project, {
+    recursive: true,
+  });
+  rmSync(path.join(project, "src/handlers"), { recursive: true });
+  mkdirSync(path.join(project, "src/handlers"));
+  const seen = path.join(project, "seen.txt");
+  writeFileSync(
+    path.join(project, "src/handlers/Seen.ts"),
+    `import { writeFileSync } from "fs";
+writeFileSync(${JSON.stringify(seen)}, process.env.SEEN_BY_HANDLERS ?? "unset");
+await new Promise(() => {});
+`,
+  );
+  writeFileSync(path.join(project, "package.json"), '{"type":"module"}');
+  writeFileSync(
+    path.join(project, ".env"),
+    `SEEN_BY_HANDLERS="from the project's .env"\n`,
+  );
+  const run = spawn(
+    process.execPath,
+    [ENVIO_BIN, "start", "-r", "-d", project],
+    {
+      cwd: TESTS_DIR,
+      env: {
+        ...process.env,
+        ENVIO_PG_SCHEMA: "envio_test_project_dotenv",
+        ENVIO_HASURA: "false",
+        ENVIO_TUI: "false",
+      },
+      stdio: "ignore",
+    },
+  );
+  try {
+    await vi.waitFor(() => assert.ok(existsSync(seen)), {
+      timeout: 60_000,
+      interval: 200,
     });
+    return readFileSync(seen, "utf8");
+  } finally {
+    run.kill("SIGKILL");
+  }
+};
+
+describe("envio start -d", () => {
+  // https://github.com/enviodev/hyperindex/pull/1988
+  it("gives the handlers the project's .env", async () => {
+    assert.equal(await projectEnvSeenByHandlers(), "from the project's .env");
   });
 });
 
 describe("envio local db-migrate -d", () => {
   it("loads the effect cache saved in the project, not in the directory it runs from", () => {
     const project = mkdtempSync(path.join(tmpdir(), "envio-migrate-project-"));
-    cpSync(path.join(TESTS_DIR, "test/fixtures/handler_type_error"), project, { recursive: true });
-    mkdirSync(path.join(project, ".envio/cache"), { recursive: true });
-    writeFileSync(path.join(project, ".envio/cache/fetchName.tsv"), "id\toutput\n");
-    const run = spawnSync(process.execPath, [ENVIO_BIN, "local", "db-migrate", "setup", "-d", project], {
-      cwd: TESTS_DIR,
-      env: {
-        ...process.env,
-        ENVIO_PG_SCHEMA: "envio_test_project_directory",
-        ENVIO_HASURA: "false",
-        LOG_STRATEGY: "ecs-console",
-      },
-      encoding: "utf8",
+    cpSync(path.join(TESTS_DIR, "test/fixtures/handler_type_error"), project, {
+      recursive: true,
     });
+    mkdirSync(path.join(project, ".envio/cache"), { recursive: true });
+    writeFileSync(
+      path.join(project, ".envio/cache/fetchName.tsv"),
+      "id\toutput\n",
+    );
+    const run = spawnSync(
+      process.execPath,
+      [ENVIO_BIN, "local", "db-migrate", "setup", "-d", project],
+      {
+        cwd: TESTS_DIR,
+        env: {
+          ...process.env,
+          ENVIO_PG_SCHEMA: "envio_test_project_directory",
+          ENVIO_HASURA: "false",
+          LOG_STRATEGY: "ecs-console",
+        },
+        encoding: "utf8",
+      },
+    );
     const cacheLines = (run.stdout + run.stderr)
       .split("\n")
       .filter((line) => line.startsWith("{"))
       .map((line) => JSON.parse(line).message)
       .filter((message) => message.includes("cache"));
-    assert.deepEqual({ status: run.status, cacheLines }, { status: 0, cacheLines: ["Successfully uploaded cache."] });
+    assert.deepEqual(
+      { status: run.status, cacheLines },
+      { status: 0, cacheLines: ["Successfully uploaded cache."] },
+    );
   });
 });

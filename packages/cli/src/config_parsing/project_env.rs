@@ -26,16 +26,27 @@ impl ProjectEnv {
             return Some(val);
         }
         self.dotenv
-            .get_or_init(|| match dotenv::from_path(self.project_root.join(".env")) {
-                Ok(env_map) => env_map,
-                Err(err) => {
-                    if !matches!(err, dotenv::Error::Io(..)) {
-                        eprintln!("Warning: Failed loading .env file with unexpected error: {err}");
-                    }
-                    EnvMap::new()
-                }
-            })
+            .get_or_init(|| read(&self.project_root))
             .var(name)
             .ok()
     }
+}
+
+/// The variables the project's `.env` sets: none when it has no `.env`, and
+/// none, with a warning, when it can't be parsed.
+fn read(project_root: &Path) -> EnvMap {
+    match dotenv::from_path(project_root.join(".env")) {
+        Ok(env_map) => env_map,
+        Err(err) => {
+            if !matches!(err, dotenv::Error::Io(..)) {
+                eprintln!("Warning: Failed loading .env file with unexpected error: {err}");
+            }
+            EnvMap::new()
+        }
+    }
+}
+
+/// Each variable the project's `.env` sets, by name.
+pub(crate) fn dotenv_vars(project_root: &Path) -> std::collections::BTreeMap<String, String> {
+    read(project_root).into_iter().collect()
 }

@@ -33,6 +33,15 @@ impl DerefMut for EnvMap {
     }
 }
 
+impl IntoIterator for EnvMap {
+    type Item = (String, String);
+    type IntoIter = std::collections::hash_map::IntoIter<String, String>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter()
+    }
+}
+
 impl EnvMap {
     #[must_use]
     pub(crate) fn new() -> Self {
