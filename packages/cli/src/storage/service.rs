@@ -157,8 +157,9 @@ impl Storage {
     /// before the reorg threshold, which no chain's progress is rewound to
     /// redo: the rollback only replays what Postgres keeps. So it lands on the
     /// last checkpoint below those Postgres keeps: every chain's under a
-    /// shared counter, where one chain's rollback reverts them all. None when
-    /// Postgres keeps no checkpoint at all: the rollback reverts no batch.
+    /// shared counter, where one chain's rollback reverts them all. Without
+    /// ClickHouse, None when Postgres keeps no checkpoint at all: the rollback
+    /// reverts no batch.
     pub(crate) async fn rollback_target_checkpoint(
         &self,
         chain_id: i64,
@@ -177,7 +178,14 @@ impl Storage {
         };
         let kept_from = self.postgres.lowest_checkpoint(chain_id).await?;
         match &self.clickhouse {
-            Some(clickhouse) => clickhouse.last_checkpoint_below(chain_id, kept_from).await,
+            // No ClickHouse checkpoint below the kept ones: every batch
+            // ClickHouse holds is one the rollback replays, so all revert.
+            Some(clickhouse) => Ok(Some(
+                clickhouse
+                    .last_checkpoint_below(chain_id, kept_from)
+                    .await?
+                    .unwrap_or(0),
+            )),
             // Checkpoint ids only grow, so every batch below the first kept
             // checkpoint is at or below the one before it.
             None => Ok(kept_from.map(|kept_from| kept_from - 1)),
