@@ -135,8 +135,8 @@ impl StartConfig {
                 config.startup.batch_size
             },
             exit_after_first_event_block,
-            hold_realtime: config.startup.hold_realtime,
-            keep_process_alive: config.host.is_dev,
+            hold_realtime: settings.hold_realtime,
+            keep_process_alive: settings.command.keeps_running_when_done(),
             should_rollback_on_reorg: config.startup.should_rollback_on_reorg
                 && !chains.is_test_indexer,
             max_addr_in_partition: settings.max_partition_size,

@@ -3,7 +3,7 @@ use crate::{
     config_parsing::indexer_config::IndexerConfig,
     docker_env,
     executor::{HostWork, Migration, MigrationAction},
-    indexer::config::{CommandFields, RunConfig},
+    indexer::config::RunConfig,
     project_paths::ParsedProjectPaths,
 };
 use anyhow::{Context, Result};
@@ -36,14 +36,9 @@ pub(super) async fn run_local(
             }
         },
         LocalCommandTypes::DbMigrate(subcommand) => {
-            let config = RunConfig::for_run(
-                &config,
-                &CommandFields {
-                    project_flags: Some(project_flags.to_string()),
-                    ..CommandFields::default()
-                },
-                |_| {},
-            )?;
+            let config = RunConfig::for_run(&config, |settings| {
+                settings.project_flags = project_flags.to_string();
+            })?;
             let action = match subcommand {
                 DbMigrateSubcommands::Up => MigrationAction::Up,
                 DbMigrateSubcommands::Setup => MigrationAction::Setup,

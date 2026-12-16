@@ -200,7 +200,6 @@ describe("start_block: latest", () => {
         ~config,
         ~purpose=Migrate,
         ~reset=false,
-        ~isDevelopmentMode=false,
         ~logger,
       )
       await migrated->StorageClient.close

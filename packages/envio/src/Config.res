@@ -96,7 +96,6 @@ type t = {
   ecosystem: Ecosystem.t,
   enableRawEvents: bool,
   lowercaseAddresses: bool,
-  isDev: bool,
   // An `envio start --chain` process: drives a subset of the schema's chains
   // while sibling processes drive the rest, so it only touches what its own
   // chains own: their partitions' indexes, their `ready_at`, their resume.
@@ -215,7 +214,6 @@ type hostConfig = {
   description?: string,
   handlers: string,
   ecosystem: Ecosystem.name,
-  isDev: bool,
   isolated: bool,
   shouldSaveFullHistory: bool,
   enableRawEvents: bool,
@@ -542,7 +540,6 @@ let fromNative = (native: Core.runConfig) => {
     enableRawEvents: host.enableRawEvents,
     ecosystem,
     lowercaseAddresses: host.lowercaseAddresses,
-    isDev: host.isDev,
     isolated: host.isolated,
     // Keyed by the capitalized entity name to match the handler-context
     // accessor (`context.Pool_snapshots`) the generated types expose, while
@@ -607,18 +604,14 @@ module Testing = {
   // A config parsed the way a user's project would, from `yaml` and what the
   // options give, never the filesystem. `env` feeds the YAML's interpolation;
   // runtime settings still come from the process environment.
-  let fromUserApi = (~schema=?, ~env=?, ~files=?, ~command=?, yaml) =>
-    Core.Testing.runConfigFromUserApi(yaml, {?schema, ?env, ?files, ?command})->fromNative
+  let fromUserApi = (~schema=?, ~env=?, ~files=?, ~overrides=?, yaml) =>
+    Core.Testing.runConfigFromUserApi(yaml, {?schema, ?env, ?files, ?overrides})->fromNative
 
-  // The same config driving only `chainIds`: Rust loads it again under
-  // `envio start --chain`'s command, and the chains already built stay, so
-  // what a test set on them stays too.
+  // The same config driving only `chainIds`, as `envio start --chain` loads
+  // it: the chains already built stay, so what a test set on them stays too.
   let isolate = (config: t, ~chainIds: array<ChainId.t>) => {
     chainIds->Array.forEach(chainId => config->getChain(~chainId)->ignore)
-    let native = config.native->Core.Testing.runConfigWithCommand({
-      isolatedChains: chainIds,
-      isDev: config.isDev,
-    })
+    let native = config.native->Core.Testing.runConfigWithOverrides({isolatedChains: chainIds})
     let chains =
       config.chainMap->ChainMap.values->Array.filter(chain => chainIds->Array.includes(chain.id))
     {

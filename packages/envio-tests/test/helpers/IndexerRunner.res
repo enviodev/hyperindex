@@ -429,7 +429,6 @@ let run = async (
       ~config,
       ~purpose=Index,
       ~reset,
-      ~isDevelopmentMode=true,
       ~logger,
       ~cacheDir,
       ~headRetry=?startBlockRetry,

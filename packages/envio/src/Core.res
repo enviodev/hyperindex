@@ -32,23 +32,6 @@ type registryCtor
 // The registrations of a set of chains, numbered as indexing runs them.
 type compiledRegistrations
 
-// What the command decided rather than the project's files.
-type commandFields = {
-  // The chains an `envio start --chain` process drives.
-  isolatedChains?: array<ChainId.t>,
-  isDev?: bool,
-  // The operator's `-d` / `--config` flags, repeated in every command the
-  // runtime prints for them to run next.
-  projectFlags?: string,
-}
-
-type fromUserApiOptions = {
-  schema?: string,
-  env?: dict<string>,
-  files?: dict<string>,
-  command?: commandFields,
-}
-
 // Where a test's ClickHouse is: `TestClickHouse` in Rust.
 type testClickHouse = {
   host: string,
@@ -59,12 +42,26 @@ type testClickHouse = {
 
 // What a test sets that a user has no say over: `TestOverrides` in Rust.
 type testOverrides = {
+  // `envio dev` rather than `envio start`.
+  dev?: bool,
+  // The chains an `envio start --chain` process drives.
+  isolatedChains?: array<ChainId.t>,
+  // The operator's `-d` / `--config` flags, repeated in every command the
+  // runtime prints for them to run next.
+  projectFlags?: string,
   indexingMaxBufferSize?: int,
   inMemoryObjectsTarget?: int,
   maxPartitionSize?: int,
   clientFilterAddressThreshold?: int,
   reorgThresholdReadyTolerance?: int,
   holdRealtime?: bool,
+}
+
+type fromUserApiOptions = {
+  schema?: string,
+  env?: dict<string>,
+  files?: dict<string>,
+  overrides?: testOverrides,
 }
 
 // Where a test's Hasura is: `TestHasura` in Rust.
@@ -94,7 +91,6 @@ type testingAddon = {
   // What tests read of the settings the environment gives a run.
   environment: unit => JSON.t,
   runConfigFromUserApi: (string, fromUserApiOptions) => runConfig,
-  runConfigWithCommand: (runConfig, commandFields) => runConfig,
   runConfigWithClickHouse: (runConfig, option<testClickHouse>) => runConfig,
   runConfigWithHasura: (runConfig, testHasura) => runConfig,
   runConfigWithOverrides: (runConfig, testOverrides) => runConfig,
@@ -486,11 +482,6 @@ module Testing = {
   // authoritative; omitted or blank schema text means an empty schema.
   let runConfigFromUserApi = (yaml, options) =>
     getAddon().testing.runConfigFromUserApi(yaml, options)
-
-  // The same config, loaded again under `command`, as a worker started with
-  // those flags loads it.
-  let runConfigWithCommand = (config, command) =>
-    getAddon().testing.runConfigWithCommand(config, command)
 
   type clickHouse = testClickHouse
   type hasura = testHasura

@@ -39,8 +39,6 @@ type options = {
   // Where a test points the storage instead of where the environment says.
   storage?: StorageClient.overrides,
   reset: bool,
-  // Names `envio dev` rather than `envio start` in what a refusal prints.
-  isDevelopmentMode: bool,
   headRetry?: headRetry,
   cacheDir: string,
   sourceTiming?: Runtime.nativeTiming,
@@ -123,7 +121,6 @@ let make = async (
   ~config: Config.t,
   ~purpose,
   ~reset,
-  ~isDevelopmentMode,
   ~logger: Logger.t,
   ~cacheDir=Storage.defaultCacheDir(),
   ~headRetry=?,
@@ -139,7 +136,6 @@ let make = async (
       purpose,
       ?storage,
       reset,
-      isDevelopmentMode,
       ?headRetry,
       cacheDir: cacheDir->NodeJs.Path.toString,
       sourceTiming: sourceTiming->Runtime.nativeTimingOf,

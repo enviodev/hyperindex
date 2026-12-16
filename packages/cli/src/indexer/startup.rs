@@ -74,8 +74,6 @@ pub(crate) struct Options {
     pub purpose: Purpose,
     /// Wipes the storage first: `envio start -r`.
     pub reset: bool,
-    /// Names `envio dev` rather than `envio start` in what a refusal prints.
-    pub is_development_mode: bool,
     /// Whether every entity belongs to one chain, which lets an existing
     /// schema take a chain in under its own `envio start --chain`.
     pub is_per_chain: bool,
@@ -93,11 +91,7 @@ fn commands(config: &StartupConfig, options: &Options) -> Commands {
     let (reset, run) = match options.purpose {
         Purpose::Migrate => (config.command("envio local db-migrate setup"), None),
         Purpose::Index | Purpose::Supervise => {
-            let run = if options.is_development_mode {
-                "envio dev"
-            } else {
-                "envio start"
-            };
+            let run = config.run_command.name();
             (
                 config.command(&format!("{run} -r")),
                 Some(config.command(run)),
@@ -347,6 +341,7 @@ mod tests {
 
     use super::*;
     use crate::chain_buffer::Ecosystem;
+    use crate::config_parsing::run_settings::RunCommand;
     use crate::indexer::config::Contract;
     use crate::indexer::resume_plan::StoredChain;
     use crate::logger::Logger;
@@ -455,7 +450,7 @@ mod tests {
             ecosystem: Ecosystem::Evm,
             chains,
             isolated: false,
-            hold_realtime: false,
+            run_command: RunCommand::Dev,
             batch_size: 5000,
             should_rollback_on_reorg: true,
             contract_names: vec![],
@@ -470,7 +465,6 @@ mod tests {
         Options {
             purpose,
             reset,
-            is_development_mode: true,
             is_per_chain: false,
         }
     }

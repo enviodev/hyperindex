@@ -55,7 +55,7 @@ struct Server {
     serving: tokio::task::JoinHandle<io::Result<()>>,
 }
 
-fn server(is_development_mode: bool) -> Server {
+fn server(serves_dev_console: bool) -> Server {
     let readings = Readings::new();
     let dumps = Arc::new(AtomicUsize::new(0));
     let counted = dumps.clone();
@@ -63,7 +63,7 @@ fn server(is_development_mode: bool) -> Server {
     let gate = dump_gate.clone();
     let routes = Arc::new(Routes {
         readings: readings.clone(),
-        is_development_mode,
+        serves_dev_console,
         envio_app_url: "http://localhost:3000".to_string(),
         dump_effect_cache: Arc::new(move || {
             counted.fetch_add(1, Ordering::SeqCst);

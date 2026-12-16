@@ -1220,7 +1220,7 @@ chains:
         let config = crate::indexer::config::tests::config_of(
             CLICKHOUSE_CONFIG,
             "type Tally @storage(clickhouse: true) { id: ID! }",
-            Default::default(),
+            |_| {},
         );
         assert_eq!(
             StorageOptions::of(

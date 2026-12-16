@@ -44,7 +44,7 @@ chains:
 `
 
 let parse = (~schema, ~isolatedChains=?) =>
-  Config.Testing.fromUserApi(~schema, ~command={isolatedChains: ?isolatedChains}, configYaml)
+  Config.Testing.fromUserApi(~schema, ~overrides={isolatedChains: ?isolatedChains}, configYaml)
 
 let chainIds = (config: Config.t) => config.chainMap->ChainMap.keys->Array.map(ChainId.toString)
 
@@ -88,24 +88,5 @@ describe("Isolated config", () => {
       () => parse(~schema=crossChainSchema, ~isolatedChains=[1->ChainId.fromInt]),
       "Only a schema whose entities are all per-chain can be split across processes. Shared across chains: GlobalCounter.",
     )
-  })
-})
-
-describe("A split run's worker config", () => {
-  // `envio dev` keeps the run up once every chain has reached its end block, so
-  // the console it serves stays whole. A worker that read the run as a plain
-  // `envio start` would exit there and take its chains out of that console.
-  it("Keeps a dev run a dev run in the process that drives part of it", t => {
-    let workerConfig = Config.Testing.fromUserApi(
-      ~schema=perChainSchema,
-      ~command={isolatedChains: [1->ChainId.fromInt], isDev: true},
-      configYaml,
-    )
-
-    t.expect((
-      workerConfig.isDev,
-      workerConfig.isolated,
-      workerConfig.chainMap->ChainMap.keys,
-    )).toStrictEqual((true, true, [1->ChainId.fromInt]))
   })
 })

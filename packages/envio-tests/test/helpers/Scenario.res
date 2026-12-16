@@ -77,7 +77,7 @@ let make = (
   ~schema=?,
   ~env=?,
   ~files=?,
-  ~command=?,
+  ~overrides=?,
   ~handlers=?,
   ~unsupported=[],
   ~supervised=true,
@@ -92,7 +92,7 @@ let make = (
   // down before the skip could apply.
   let configYaml = isUnsupported ? configYaml : configYaml->withLegStorage
 
-  let native = Core.Testing.runConfigFromUserApi(configYaml, {?schema, ?env, ?files, ?command})
+  let native = Core.Testing.runConfigFromUserApi(configYaml, {?schema, ?env, ?files, ?overrides})
 
   let site = UserModule.callSite()
 

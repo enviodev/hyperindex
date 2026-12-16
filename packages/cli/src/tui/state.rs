@@ -40,8 +40,9 @@ impl TuiInfo {
             graphql_url: env.hasura.url.clone(),
             graphql_password: (env.hasura.secret == "testing").then(|| "testing".to_string()),
             dev_console_url: config
-                .host
-                .is_dev
+                .settings
+                .command
+                .serves_dev_console()
                 .then(|| format!("{}/console", env.envio_app_url)),
             clickhouse_url: match (config.startup.has_clickhouse, &env.click_house.host) {
                 (true, Some(host)) => Some(format!("{host}/play")),
@@ -366,7 +367,8 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::indexer::config::{CommandFields, tests::config_of};
+    use crate::config_parsing::run_settings::RunCommand;
+    use crate::indexer::config::tests::config_of;
 
     #[test]
     fn reads_what_the_display_shows_off_the_config() {
@@ -381,10 +383,7 @@ chains:
     rpc: https://rpc.example.test
 "#,
             "",
-            CommandFields {
-                is_dev: Some(true),
-                ..CommandFields::default()
-            },
+            |settings| settings.command = RunCommand::Dev,
         );
         assert_eq!(
             TuiInfo::of(&config, "/project".to_string()),

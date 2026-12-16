@@ -1,14 +1,57 @@
-//! Every environment variable the indexer runtime reads, parsed and validated
-//! in one pass. The runtime gets this as config and never reads the
-//! environment itself: what a run changes, such as a worker's share of the
-//! budgets or `envio dev`'s ClickHouse, it sets on these values.
+//! How a run goes, apart from what the project's files say: every
+//! environment variable the indexer runtime reads, parsed and validated in
+//! one pass, and what the command line decided. The runtime gets this as
+//! config and never reads the environment itself: what a run changes, such
+//! as its command, a worker's share of the budgets or `envio dev`'s
+//! ClickHouse, it sets on these values.
 
 use serde::{Deserialize, Serialize};
 
 use crate::fetching::fetch_state::MAX_CHAIN_CONCURRENCY;
 
+/// The command that started the run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum RunCommand {
+    /// `envio start`, and what runs without a command: a migration, a test.
+    #[default]
+    Start,
+    /// `envio dev`.
+    Dev,
+}
+
+impl RunCommand {
+    /// What the operator types to run it again.
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            RunCommand::Start => "envio start",
+            RunCommand::Dev => "envio dev",
+        }
+    }
+
+    /// Keeps the process up once every chain has reached its end block, for
+    /// the operator to look at.
+    pub(crate) fn keeps_running_when_done(self) -> bool {
+        self == RunCommand::Dev
+    }
+
+    /// Serves the dev console and links to it.
+    pub(crate) fn serves_dev_console(self) -> bool {
+        self == RunCommand::Dev
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct RunSettings {
+    pub command: RunCommand,
+    /// The chains an `envio start --chain` process drives. None drives every
+    /// configured chain.
+    pub isolated_chains: Option<Vec<i64>>,
+    /// The operator's `-d` / `--config` flags, repeated in every command
+    /// printed for them to run next.
+    pub project_flags: String,
+    /// A split run's worker: waits for its supervisor before entering the
+    /// reorg threshold or switching to realtime.
+    pub hold_realtime: bool,
     pub indexing_max_buffer_size: u32,
     pub max_partition_size: u32,
     /// Per-contract registered-address count past which a contract switches to
@@ -480,6 +523,10 @@ impl RunSettings {
         };
 
         let value = RunSettings {
+            command: RunCommand::Start,
+            isolated_chains: None,
+            project_flags: String::new(),
+            hold_realtime: false,
             indexing_max_buffer_size: env.u32("ENVIO_INDEXING_MAX_BUFFER_SIZE").unwrap_or(300_000),
             max_partition_size,
             client_filter_address_threshold: env
@@ -533,6 +580,10 @@ mod tests {
         assert_eq!(
             read(&[]).unwrap(),
             RunSettings {
+                command: RunCommand::Start,
+                isolated_chains: None,
+                project_flags: String::new(),
+                hold_realtime: false,
                 indexing_max_buffer_size: 300_000,
                 max_partition_size: 5_000,
                 client_filter_address_threshold: 100_000,

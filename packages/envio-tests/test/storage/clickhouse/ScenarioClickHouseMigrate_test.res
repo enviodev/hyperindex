@@ -69,7 +69,6 @@ describe("A migration beside a run that is indexing", () => {
       ~config,
       ~purpose=Migrate,
       ~reset=false,
-      ~isDevelopmentMode=false,
       ~logger,
     )
     await migrated->StorageClient.close

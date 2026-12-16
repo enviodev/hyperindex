@@ -62,8 +62,6 @@ pub struct MakeOptions {
     pub storage: Option<StorageOverrides>,
     /// Wipes the storage first: `envio start -r`.
     pub reset: bool,
-    /// Names `envio dev` rather than `envio start` in what a refusal prints.
-    pub is_development_mode: bool,
     /// How long a `latest` start block waits on a chain that won't answer.
     /// Defaults to `UntilItAnswers`, or `Once` for a migration.
     pub head_retry: Option<HeadRetry>,
@@ -128,7 +126,6 @@ impl UnboundServer {
         env: Env,
         serve: ServeOptions,
         run_settings: &RunSettings,
-        is_development_mode: bool,
         readings: Arc<Readings>,
         dump_effect_cache: http::DumpEffectCache,
         logger: BoundLogger,
@@ -156,7 +153,7 @@ impl UnboundServer {
             port,
             routes: Arc::new(http::Routes {
                 readings,
-                is_development_mode,
+                serves_dev_console: run_settings.command.serves_dev_console(),
                 envio_app_url: run_settings.envio_app_url.clone(),
                 dump_effect_cache,
                 dumping: Mutex::new(None),
@@ -294,7 +291,6 @@ pub(crate) async fn migrate(
     let options = Options {
         purpose: Purpose::Migrate,
         reset,
-        is_development_mode: false,
         is_per_chain: storage.inner.schema.sequence == Sequence::PerChain,
     };
     let started = start_storage(
@@ -751,7 +747,6 @@ impl Indexer {
                     env,
                     serve,
                     run_settings,
-                    options.is_development_mode,
                     readings.clone(),
                     dump_effect_cache,
                     logger.clone(),
@@ -779,7 +774,6 @@ impl Indexer {
         let startup_options = Options {
             purpose,
             reset: options.reset,
-            is_development_mode: options.is_development_mode,
             is_per_chain: storage.inner.schema.sequence == Sequence::PerChain,
         };
         let cache_dir = PathBuf::from(options.cache_dir);
@@ -993,7 +987,7 @@ chains:
       - name: Token
 "#,
             "",
-            config::CommandFields::default(),
+            |_| {},
         ));
         let key = |byte: u8| vec![byte; 20];
         // Pool is contract 0 and Token contract 1: ids follow the names' order.

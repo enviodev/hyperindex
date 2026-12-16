@@ -47,7 +47,6 @@ describe("The indexer server", () => {
         ~config=indexer.config,
         ~purpose=Index,
         ~reset=true,
-        ~isDevelopmentMode=false,
         ~logger,
         ~serve={port, keepProcessAlive: false, drawsProgress: false},
       )

@@ -12,7 +12,7 @@ use tokio::net::UnixStream;
 use tokio::net::unix::OwnedWriteHalf;
 
 use super::Indexer;
-use super::config::{CommandFields, RunConfigHandle};
+use super::config::RunConfigHandle;
 use super::host::Host;
 use super::readings::Readings;
 use super::run::{ExitCode, FAILURE, SUCCESS, make_indexer};
@@ -155,16 +155,9 @@ async fn start(settings: &WorkerSettings, host: &Host) -> napi::Result<Option<In
     })?;
     let indexer_config =
         IndexerConfig::parse_from_project_files(&project_paths).map_err(to_napi)?;
-    let run_config = RunConfigHandle::for_run(
-        Arc::new(indexer_config),
-        CommandFields {
-            isolated_chains: Some(settings.chain_ids.clone()),
-            is_dev: Some(settings.is_dev),
-            hold_realtime: Some(settings.hold_realtime),
-            project_flags: None,
-        },
-        |run_settings| settings.apply_to(run_settings),
-    )?;
+    let run_config = RunConfigHandle::for_run(Arc::new(indexer_config), |run_settings| {
+        settings.apply_to(run_settings);
+    })?;
     let config = run_config.inner.clone();
     if !host.load(run_config).await? {
         return Ok(None);

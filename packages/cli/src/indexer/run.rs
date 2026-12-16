@@ -10,13 +10,13 @@ use std::sync::Arc;
 use napi::bindgen_prelude::{Function, JsObjectValue, Object, Unknown};
 
 use super::Indexer;
-use super::config::{CommandFields, RunConfig, RunConfigHandle};
+use super::config::{RunConfig, RunConfigHandle};
 use super::host::{Host, PlannedWorker};
 use super::startup::Purpose;
 use super::supervisor::{self, ForkSettings, Group, Outcome, WorkerFailed, worker_name};
 use super::{MakeOptions, ServeOptions};
 use crate::clock::ClockHandle;
-use crate::config_parsing::run_settings::ClickHouseSettings;
+use crate::config_parsing::run_settings::{ClickHouseSettings, RunCommand};
 use crate::executor::{Migration, MigrationAction, StartRun};
 use crate::logger::Level;
 use crate::process_end::{EndingSignal, handle_signals};
@@ -63,18 +63,19 @@ pub(crate) async fn start(run: StartRun, host: Host) -> napi::Result<ExitCode> {
         .config_relative_to_root()
         .to_string_lossy()
         .into_owned();
-    let command = CommandFields {
-        isolated_chains: (!chains.is_empty()).then(|| {
+    let run_config = RunConfigHandle::for_run(Arc::new(indexer_config), |settings| {
+        settings.command = if is_dev {
+            RunCommand::Dev
+        } else {
+            RunCommand::Start
+        };
+        settings.isolated_chains = (!chains.is_empty()).then(|| {
             chains
                 .iter()
                 .map(|&chain| i64::try_from(chain).unwrap_or(i64::MAX))
                 .collect()
-        }),
-        is_dev: Some(is_dev),
-        hold_realtime: None,
-        project_flags: Some(project_flags),
-    };
-    let run_config = RunConfigHandle::for_run(Arc::new(indexer_config), command, |settings| {
+        });
+        settings.project_flags = project_flags;
         // `envio dev`'s own ClickHouse, which the environment may not name.
         if let Some(click_house) = click_house {
             settings.click_house = ClickHouseSettings {
@@ -136,7 +137,6 @@ pub(crate) async fn make_indexer(
         purpose,
         storage: None,
         reset,
-        is_development_mode: config.host.is_dev,
         head_retry: None,
         cache_dir: cache_dir()?.to_string_lossy().into_owned(),
         source_timing: None,
@@ -270,7 +270,6 @@ async fn supervise(
             // nobody a wait: its workers start realtime and there is no
             // barrier to open.
             hold_realtime: !indexer.is_realtime(),
-            is_dev: config.host.is_dev,
             config_path: split.config_path,
             run_settings: config.settings.clone(),
             pipe_output: draws_progress,

@@ -26,7 +26,7 @@ use super::config::RunConfig;
 use super::host::PlannedWorker;
 use crate::clock::ClockHandle;
 use crate::config_parsing::process_env::forked_environment;
-use crate::config_parsing::run_settings::{ClickHouseSettings, RunSettings};
+use crate::config_parsing::run_settings::{ClickHouseSettings, RunCommand, RunSettings};
 use crate::logger::{BoundLogger, Level};
 use crate::storage::types::Sequence;
 
@@ -139,8 +139,16 @@ impl WorkerSettings {
     }
 
     /// Makes `settings`, its own environment's, the ones this worker runs
-    /// with: its slices of the run's budgets and the supervisor's ClickHouse.
+    /// with: the run's command, its chains, its slices of the run's budgets
+    /// and the supervisor's ClickHouse.
     pub(crate) fn apply_to(&self, settings: &mut RunSettings) {
+        settings.command = if self.is_dev {
+            RunCommand::Dev
+        } else {
+            RunCommand::Start
+        };
+        settings.isolated_chains = Some(self.chain_ids.clone());
+        settings.hold_realtime = self.hold_realtime;
         settings.indexing_max_buffer_size = self.indexing_max_buffer_size;
         settings.in_memory_objects_target = self.in_memory_objects_target;
         settings.db.max_connections = self.max_connections;
@@ -189,10 +197,9 @@ pub(crate) struct ForkSettings {
     /// every chain resumed already caught up: there is nothing left to wait
     /// for, and a barrier nobody can open would hold the run forever.
     pub(crate) hold_realtime: bool,
-    pub(crate) is_dev: bool,
     pub(crate) config_path: String,
-    /// The run's settings: each worker gets a share of its budgets, a log
-    /// file next to its own, and its ClickHouse.
+    /// The run's settings: each worker gets its command, a share of its
+    /// budgets, a log file next to its own, and its ClickHouse.
     pub(crate) run_settings: Arc<RunSettings>,
     /// A run that draws a display reads its workers' output instead of
     /// letting them write to the terminal behind the frame's back.
@@ -411,7 +418,7 @@ impl Group {
             let worker_settings = WorkerSettings {
                 chain_ids: worker.chain_ids.clone(),
                 hold_realtime: settings.hold_realtime,
-                is_dev: settings.is_dev,
+                is_dev: settings.run_settings.command == RunCommand::Dev,
                 config_path: settings.config_path.clone(),
                 max_connections: worker.max_connections,
                 indexing_max_buffer_size: memory_share(
@@ -759,7 +766,7 @@ async fn read_lines(pipe: impl AsyncRead + Unpin, stream: Stream, on_output: OnO
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::indexer::config::{CommandFields, tests::config_of};
+    use crate::indexer::config::tests::config_of;
 
     #[test]
     fn reads_a_signalled_worker_as_a_run_being_stopped_not_as_one_failing() {
@@ -822,6 +829,28 @@ mod tests {
                 .map(|settings| assert!(!settings.hold_realtime)),
             ],
             [None, None, Some(())]
+        );
+    }
+
+    // `envio dev` keeps the run up once every chain has reached its end block,
+    // so the console it serves stays whole. A worker that read the run as a
+    // plain `envio start` would exit there and take its chains out of it.
+    #[test]
+    fn runs_a_worker_under_the_command_and_chains_its_supervisor_ran() {
+        let mut settings = crate::indexer::config::tests::test_env();
+        WorkerSettings::parse(
+            r#"{"chainIds":[1],"holdRealtime":true,"isDev":true,"configPath":"config.yaml","maxConnections":2,"indexingMaxBufferSize":10,"inMemoryObjectsTarget":10,"clickHouse":{}}"#,
+        )
+        .unwrap()
+        .apply_to(&mut settings);
+        assert_eq!(
+            (
+                settings.command,
+                settings.command.keeps_running_when_done(),
+                settings.isolated_chains,
+                settings.hold_realtime,
+            ),
+            (RunCommand::Dev, true, Some(vec![1]), true)
         );
     }
 
@@ -921,7 +950,6 @@ mod tests {
             &entry(serde_json::Value::Object(modes), fixture.arrived),
             &ForkSettings {
                 hold_realtime: fixture.hold_realtime,
-                is_dev: false,
                 config_path: "config.yaml".to_string(),
                 run_settings: Arc::new(crate::indexer::config::tests::test_env()),
                 pipe_output: fixture.pipe_output,
@@ -959,9 +987,11 @@ mod tests {
             &entry(json!({}), false),
             &ForkSettings {
                 hold_realtime: true,
-                is_dev: true,
                 config_path: "config.head.yaml".to_string(),
-                run_settings: Arc::new(env.clone()),
+                run_settings: Arc::new(RunSettings {
+                    command: RunCommand::Dev,
+                    ..env.clone()
+                }),
                 pipe_output: false,
             },
             &print_output(),
@@ -1336,14 +1366,9 @@ chains:
         max_connections: u32,
         isolated_chains: Option<Vec<i64>>,
     ) -> Option<Vec<Vec<i64>>> {
-        let mut config = config_of(
-            &config_yaml(chain_ids),
-            schema,
-            CommandFields {
-                isolated_chains,
-                ..CommandFields::default()
-            },
-        );
+        let mut config = config_of(&config_yaml(chain_ids), schema, |settings| {
+            settings.isolated_chains = isolated_chains
+        });
         let mut env = (*config.settings).clone();
         env.db.max_connections = max_connections;
         config.settings = std::sync::Arc::new(env);
@@ -1392,11 +1417,7 @@ chains:
 
     #[test]
     fn keeps_a_run_in_one_process_until_the_budget_is_raised() {
-        let config = config_of(
-            &config_yaml(&[1, 56, 137, 8453]),
-            PER_CHAIN,
-            CommandFields::default(),
-        );
+        let config = config_of(&config_yaml(&[1, 56, 137, 8453]), PER_CHAIN, |_| {});
         // Splitting a run costs connections the operator didn't ask to spend,
         // so the budget they didn't set is the one a single process has
         // always used.

@@ -55,11 +55,12 @@ let deployment = (
   ~schema=schema,
   ~addressFormat="checksum",
   ~storage="",
-  ~command=?,
+  // An `envio dev` run's, so a refusal names the command a developer reruns.
+  ~overrides: Core.testOverrides={dev: true},
 ) =>
   Scenario.make(
     ~schema,
-    ~command?,
+    ~overrides,
     ~unsupported=storage === "" ? [] : Scenario.configuresOwnStorage,
     ~configYaml=`
 name: ${name}
@@ -620,7 +621,7 @@ Pick one:
       let config =
         deployment(
           ~chains=[chain(1, ~endBlock=1000)],
-          ~command={projectFlags: "-d indexer --config config.head.yaml"},
+          ~overrides={dev: true, projectFlags: "-d indexer --config config.head.yaml"},
         ).config->Scenario.withMockSources(~sources=[(1, source)])
 
       let refusal = switch await indexer.restart(~config, ()) {

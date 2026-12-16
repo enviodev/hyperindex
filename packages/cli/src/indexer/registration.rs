@@ -2108,7 +2108,7 @@ mod tests {
 
     fn registry(yaml: &str) -> Registry {
         Registry {
-            config: Arc::new(config_of(yaml, "type A { id: ID! }", Default::default())),
+            config: Arc::new(config_of(yaml, "type A { id: ID! }", |_| {})),
             next_slot: 0,
             by_chain: BTreeMap::new(),
             calls: Vec::new(),

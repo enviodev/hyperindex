@@ -47,7 +47,6 @@ describe("Announcing a resume", () => {
         ~config=resumed.config,
         ~purpose=Supervise,
         ~reset=false,
-        ~isDevelopmentMode=false,
         ~logger=supervisorLogger,
       )
       await supervisor->StorageClient.close
