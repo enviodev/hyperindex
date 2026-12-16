@@ -53,6 +53,8 @@ const keptPerCall = (lib: "viem" | "envio") =>
           logTransactionHash: async () => (await client.getLogs({ fromBlock: 1n, toBlock: 2n }))[3].transactionHash,
           decodedAddress: async () => (await client.getContractEvents({ abi, fromBlock: 1n, toBlock: 2n }))[3].args.from,
           transactionFrom: async () => (await client.getTransaction({ hash: hex(32, 1) })).from,
+          // Logs an app passes in: their address topics checksummed in one batch.
+          parsedAddress: async () => lib.parseEventLogs({ abi, logs: results.eth_getLogs.map(lib.formatLog) })[3].args.from,
         };
         const used = () => { const m = process.memoryUsage(); return m.heapUsed + m.external + m.arrayBuffers; };
         const out = {};
@@ -81,5 +83,6 @@ test("a string a read returns keeps its own characters, not the reply", () => {
     logTransactionHash: true,
     decodedAddress: true,
     transactionFrom: true,
+    parsedAddress: true,
   });
 });

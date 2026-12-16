@@ -452,8 +452,7 @@ const decodeEventOfRow = (compiled, row, data, topics, addresses, topicAddresses
   if (plan === null) return undefined;
   const { indexed, addressTopics } = plan;
   const indexedValues = new Array(indexed.length);
-  // This log's addresses, one string of 42 characters each, where no call
-  // checksummed them.
+  // This log's addresses, where no call checksummed them.
   let checksummed;
   if (addresses === undefined && addressTopics.length > 1) {
     const list = [];
@@ -472,7 +471,7 @@ const decodeEventOfRow = (compiled, row, data, topics, addresses, topicAddresses
     const index = indexed[i];
     let value;
     if (index.kind !== "address") value = decodeTopic(index, topic);
-    else if (checksummed !== undefined) value = checksummed.slice(42 * address, 42 * ++address);
+    else if (checksummed !== undefined) value = checksummed[address++];
     else {
       const place = topicAddresses === undefined ? -1 : topicAddresses.placeOf(logIndex, i + 1);
       value = place >= 0 ? topicAddresses.bytes.latin1Slice(place, place + 42) : (addresses?.get(topic) ?? native.topicAddress(topic));
@@ -560,7 +559,7 @@ const parseLogs = (parameters, merge, topicAddresses) => {
   if (pending.length > 0) {
     const checksummed = native.topicAddresses(pending);
     // An invalid topic among them: each is checksummed, or not, on its own.
-    if (checksummed !== undefined) for (let i = 0; i < pending.length; i++) addresses.set(pending[i], checksummed.slice(42 * i, 42 * i + 42));
+    if (checksummed !== undefined) for (let i = 0; i < pending.length; i++) addresses.set(pending[i], checksummed[i]);
   }
   const result = [];
   for (let i = 0; i < logs.length; i++) {

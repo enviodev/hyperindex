@@ -179,9 +179,10 @@ unsafe extern "C" fn address_word(env: napi_env, info: napi_callback_info) -> na
     })
 }
 
-/// `topicAddress` of each topic of an array, hashed eight at a time, as one
-/// string of 42 characters each (JS slices it), or `undefined` unless every
-/// one is an address topic.
+/// `topicAddress` of each topic of an array, hashed eight at a time, as an
+/// array of strings, or `undefined` unless every one is an address topic.
+/// Each address is a string of its own: a slice of one string of them all
+/// would keep every address alive while any one is kept.
 unsafe extern "C" fn topic_addresses(env: napi_env, info: napi_callback_info) -> napi_value {
     let [topics] = unsafe { napi::args::<1>(env, info) };
     SCRATCH.with_borrow_mut(|s| unsafe {
@@ -211,7 +212,11 @@ unsafe extern "C" fn topic_addresses(env: napi_env, info: napi_callback_info) ->
         }
         let mut out = vec![[0u8; 42]; lowers.len()];
         hash::checksums(&lowers, &mut out);
-        napi::latin1(env, out.as_flattened())
+        let addresses = napi::array(env, out.len());
+        for (i, address) in out.iter().enumerate() {
+            napi::set_element(env, addresses, i, napi::latin1(env, address));
+        }
+        addresses
     })
 }
 
