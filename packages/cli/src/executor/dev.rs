@@ -45,7 +45,7 @@ pub(super) async fn run_dev(
         config,
         reset: restart,
         is_dev: true,
-        env: up_result.indexer_env,
+        click_house: up_result.click_house,
         chains: vec![],
         project_flags: project_flags.to_string(),
     })

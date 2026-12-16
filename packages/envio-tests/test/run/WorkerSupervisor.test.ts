@@ -37,6 +37,7 @@ const runWorkerWhoseSupervisorDies = (): Promise<Ending> =>
           maxConnections: 2,
           indexingMaxBufferSize: 1000,
           inMemoryObjectsTarget: 1000,
+          clickHouse: {},
         }),
       },
       // A "pipe" past stdio is a Unix socket pair, as a supervisor's channel is.

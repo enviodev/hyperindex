@@ -402,12 +402,12 @@ let run = async (
     | Some(chainIds) => baseConfig->Config.Testing.isolate(~chainIds)
     | None => baseConfig
     }
-    let config = config->Config.Testing.withEnv(
+    let config = config->Config.Testing.withClickHouse(
       switch clickHouseDatabase {
       | Some(database) if config.storage.clickhouse =>
         usedClickHouse := true
-        TestClickHouse.use(~database)
-      | _ => TestClickHouse.unset
+        Some(TestClickHouse.use(~database))
+      | _ => None
       },
     )
     let sql = TestPgSchema.client(~logger)

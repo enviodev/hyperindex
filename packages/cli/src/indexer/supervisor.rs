@@ -25,7 +25,7 @@ use tokio::sync::{mpsc, oneshot};
 use super::config::IndexerConfig;
 use super::host::PlannedWorker;
 use crate::clock::ClockHandle;
-use crate::config_parsing::indexer_env::IndexerEnv;
+use crate::config_parsing::indexer_env::{ClickHouseEnv, DbEnv, IndexerEnv};
 use crate::config_parsing::process_env::forked_environment;
 use crate::logger::{BoundLogger, Level};
 use crate::storage::types::Sequence;
@@ -126,6 +126,8 @@ pub(crate) struct WorkerSettings {
     /// The worker's share of the run's memory budgets.
     pub(crate) indexing_max_buffer_size: u32,
     pub(crate) in_memory_objects_target: u32,
+    /// The supervisor's: `envio dev` sets its own over the environment.
+    pub(crate) click_house: ClickHouseEnv,
 }
 
 impl WorkerSettings {
@@ -136,23 +138,19 @@ impl WorkerSettings {
         serde_json::from_str(json).ok()
     }
 
-    /// The worker's slices of the run's budgets, set over its environment
-    /// when it loads its config.
-    pub(crate) fn budgets(&self) -> HashMap<String, Option<String>> {
-        HashMap::from([
-            (
-                "ENVIO_PG_MAX_CONNECTIONS".to_string(),
-                Some(self.max_connections.to_string()),
-            ),
-            (
-                "ENVIO_INDEXING_MAX_BUFFER_SIZE".to_string(),
-                Some(self.indexing_max_buffer_size.to_string()),
-            ),
-            (
-                "ENVIO_IN_MEMORY_OBJECTS_TARGET".to_string(),
-                Some(self.in_memory_objects_target.to_string()),
-            ),
-        ])
+    /// The settings this worker runs with: its own environment's, with its
+    /// slices of the run's budgets and the supervisor's ClickHouse.
+    pub(crate) fn settings_of(&self, env: IndexerEnv) -> IndexerEnv {
+        IndexerEnv {
+            indexing_max_buffer_size: self.indexing_max_buffer_size,
+            in_memory_objects_target: self.in_memory_objects_target,
+            db: DbEnv {
+                max_connections: self.max_connections,
+                ..env.db
+            },
+            click_house: self.click_house.clone(),
+            ..env
+        }
     }
 }
 
@@ -199,11 +197,9 @@ pub(crate) struct ForkSettings {
     pub(crate) hold_realtime: bool,
     pub(crate) is_dev: bool,
     pub(crate) config_path: String,
-    /// The run's budgets and log file, which each worker gets a share of.
+    /// The run's settings: each worker gets a share of its budgets, a log
+    /// file next to its own, and its ClickHouse.
     pub(crate) indexer_env: Arc<IndexerEnv>,
-    /// Set over the supervisor's environment in every worker's: `envio dev`'s
-    /// ClickHouse settings.
-    pub(crate) run_env: Vec<(String, String)>,
     /// A run that draws a display reads its workers' output instead of
     /// letting them write to the terminal behind the frame's back.
     pub(crate) pipe_output: bool,
@@ -432,8 +428,9 @@ impl Group {
                     settings.indexer_env.in_memory_objects_target,
                     workers.len(),
                 ),
+                click_house: settings.indexer_env.click_house.clone(),
             };
-            let mut overrides: HashMap<String, String> = settings.run_env.iter().cloned().collect();
+            let mut overrides = HashMap::new();
             overrides.insert(
                 "ENVIO_INTERNAL_WORKER".to_string(),
                 serde_json::to_string(&worker_settings).unwrap_or_default(),
@@ -826,7 +823,7 @@ mod tests {
                 // A supervisor's settings without the hold are a worker that
                 // doesn't wait.
                 WorkerSettings::parse(
-                    r#"{"chainIds":[1],"isDev":false,"configPath":"config.yaml","maxConnections":2,"indexingMaxBufferSize":10,"inMemoryObjectsTarget":10}"#
+                    r#"{"chainIds":[1],"isDev":false,"configPath":"config.yaml","maxConnections":2,"indexingMaxBufferSize":10,"inMemoryObjectsTarget":10,"clickHouse":{}}"#
                 )
                 .map(|settings| assert!(!settings.hold_realtime)),
             ],
@@ -888,13 +885,19 @@ mod tests {
         }
     }
 
-    fn entry() -> Entry {
+    /// The fixture worker, each ending in the mode its first chain is given,
+    /// and reporting whether it has arrived at the head.
+    fn entry(modes: serde_json::Value, arrived: bool) -> Entry {
         Entry {
             program: "node".into(),
-            args: vec![format!(
-                "{}/test/supervisor/fake_worker.mjs",
-                env!("CARGO_MANIFEST_DIR")
-            )],
+            args: vec![
+                format!(
+                    "{}/test/supervisor/fake_worker.mjs",
+                    env!("CARGO_MANIFEST_DIR")
+                ),
+                modes.to_string(),
+                arrived.to_string(),
+            ],
         }
     }
 
@@ -921,22 +924,12 @@ mod tests {
             .collect();
         let group = Group::fork(
             &workers,
-            &entry(),
+            &entry(serde_json::Value::Object(modes), fixture.arrived),
             &ForkSettings {
                 hold_realtime: fixture.hold_realtime,
                 is_dev: false,
                 config_path: "config.yaml".to_string(),
                 indexer_env: Arc::new(crate::indexer::config::tests::test_env()),
-                run_env: vec![
-                    (
-                        "FAKE_WORKER_MODES".to_string(),
-                        serde_json::Value::Object(modes).to_string(),
-                    ),
-                    (
-                        "FAKE_WORKER_ARRIVED".to_string(),
-                        if fixture.arrived { "1" } else { "0" }.to_string(),
-                    ),
-                ],
                 pipe_output: fixture.pipe_output,
             },
             &on_output,
@@ -969,13 +962,12 @@ mod tests {
             .collect();
         let group = Group::fork(
             &workers,
-            &entry(),
+            &entry(json!({}), false),
             &ForkSettings {
                 hold_realtime: true,
                 is_dev: true,
                 config_path: "config.head.yaml".to_string(),
                 indexer_env: Arc::new(env.clone()),
-                run_env: vec![],
                 pipe_output: false,
             },
             &print_output(),
@@ -1014,6 +1006,14 @@ mod tests {
                     "maxConnections": 3,
                     "indexingMaxBufferSize": env.indexing_max_buffer_size / 4,
                     "inMemoryObjectsTarget": env.in_memory_objects_target / 4,
+                    "clickHouse": {
+                        "host": null,
+                        "database": null,
+                        "username": null,
+                        "password": null,
+                        "replicated": false,
+                        "databaseEngine": null,
+                    },
                 }),
                 worker_log_file_path(1, &env.logger.file).as_str(),
             )

@@ -19,6 +19,7 @@ use super::run::{ExitCode, FAILURE, SUCCESS, make_indexer};
 use super::startup::Purpose;
 use super::supervisor::{Message, WORKER_CHANNEL_FD, WorkerSettings, into_tokio};
 use crate::clock::ClockHandle;
+use crate::config_parsing::indexer_env::IndexerEnv;
 use crate::config_parsing::system_config::SystemConfig;
 use crate::js_thread::run_woken;
 use crate::logger::Level;
@@ -163,7 +164,7 @@ async fn start(settings: &WorkerSettings, host: &Host) -> napi::Result<Option<In
             is_dev: Some(settings.is_dev),
             project_flags: None,
         },
-        settings.budgets(),
+        settings.settings_of(IndexerEnv::from_process().map_err(napi::Error::from_reason)?),
     )?;
     let config = project_config.inner.clone();
     if !host.load(project_config).await? {

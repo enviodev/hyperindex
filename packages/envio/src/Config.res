@@ -59,6 +59,20 @@ type contractHandler = {
   handler: option<string>,
 }
 
+type throttle = {
+  chainMetadataIntervalMillis: int,
+  pruneStaleDataIntervalMillis: int,
+}
+
+type loggerSettings = {
+  strategy: string,
+  file: string,
+  // Unset means the entry point's own default: info for a run, silent for a
+  // test indexer.
+  level?: Logger.level,
+  fileLevel: Logger.level,
+}
+
 type t = {
   name: string,
   description: option<string>,
@@ -106,8 +120,15 @@ type t = {
   checkpointSequence: CheckpointSequence.t,
   // The config as Rust decoded it, which makes the indexer.
   native: Core.projectConfig,
-  // Nothing below reads the environment itself.
-  env: IndexerEnv.t,
+  // The whole-indexer fetch buffer pool, independent of chain count. A
+  // buffered item takes about 360 bytes of process memory.
+  indexingMaxBufferSize: int,
+  // Uncommitted entity/effect changes plus unwritten batch items the store
+  // holds before processing waits for the write cycle to catch up.
+  inMemoryObjectsTarget: int,
+  throttle: throttle,
+  // What a test indexer makes its own logger from.
+  logger: loggerSettings,
 }
 
 // For the paths that have no chain to read a head from - the test indexer and
@@ -228,6 +249,12 @@ type hostConfig = {
   chains: array<hostChain>,
   enums: dict<array<string>>,
   entities: array<entityJson>,
+  maxPartitionSize: int,
+  clientFilterAddressThreshold: int,
+  indexingMaxBufferSize: int,
+  inMemoryObjectsTarget: int,
+  throttle: throttle,
+  logger: loggerSettings,
 }
 
 @send external hostOf: Core.projectConfig => hostConfig = "host"
@@ -472,7 +499,6 @@ let buildContractEvents = (
 
 // The config Rust decoded, as JavaScript reads it.
 let fromNative = (native: Core.projectConfig) => {
-  let env = IndexerEnv.ofConfig(native)
   let host = native->hostOf
   let ecosystemName = host.ecosystem
   let ecosystem = switch ecosystemName {
@@ -540,8 +566,8 @@ let fromNative = (native: Core.projectConfig) => {
     defaultChain: chains->Array.get(0),
     enableRawEvents: host.enableRawEvents,
     ecosystem,
-    maxAddrInPartition: env.maxPartitionSize,
-    clientFilterAddressThreshold: env.clientFilterAddressThreshold,
+    maxAddrInPartition: host.maxPartitionSize,
+    clientFilterAddressThreshold: host.clientFilterAddressThreshold,
     batchSize: host.batchSize,
     reorgThresholdReadyTolerance: 100,
     lowercaseAddresses: host.lowercaseAddresses,
@@ -558,7 +584,10 @@ let fromNative = (native: Core.projectConfig) => {
     allEnums,
     checkpointSequence: CheckpointSequence.fromEntities(userEntities),
     native,
-    env,
+    indexingMaxBufferSize: host.indexingMaxBufferSize,
+    inMemoryObjectsTarget: host.inMemoryObjectsTarget,
+    throttle: host.throttle,
+    logger: host.logger,
   }
 }
 
@@ -631,12 +660,17 @@ module Testing = {
     }
   }
 
-  // The same config under the process's environment with `env` set over it,
-  // where null unsets a variable: Rust reads it again, and the chains already
-  // built stay, so what a test set on them stays too.
-  let withEnv = (config: t, env: dict<Null.t<string>>) => {
-    let native = config.native->Core.Testing.projectConfigWithEnv(env)
-    {...config, native, env: IndexerEnv.ofConfig(native)}
+  // The same config reaching the ClickHouse a test made, or none: the chains
+  // already built stay, so what a test set on them stays too.
+  let withClickHouse = (config: t, clickHouse: option<Core.Testing.clickHouse>) => {
+    ...config,
+    native: config.native->Core.Testing.projectConfigWithClickHouse(clickHouse),
+  }
+
+  // The same config reaching the Hasura a test made.
+  let withHasura = (config: t, hasura: Core.Testing.hasura) => {
+    ...config,
+    native: config.native->Core.Testing.projectConfigWithHasura(hasura),
   }
 
   // Makes `load` return `config`: what a test indexer runs.

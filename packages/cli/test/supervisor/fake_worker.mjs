@@ -1,10 +1,12 @@
-// Stands in for a forked indexer process. `FAKE_WORKER_MODES` picks how it
+// Stands in for a forked indexer process. Its first argument picks how it
 // ends, by its first chain, so a supervisor's handling of a clean finish and of
-// a failure can both be driven with real processes.
+// a failure can both be driven with real processes. Its second says whether it
+// reports having arrived at the head.
 import net from "node:net";
 
 const settings = JSON.parse(process.env.ENVIO_INTERNAL_WORKER);
-const mode = JSON.parse(process.env.FAKE_WORKER_MODES ?? "{}")[settings.chainIds[0]] ?? "report";
+const [modes, arrived] = process.argv.slice(2);
+const mode = JSON.parse(modes)[settings.chainIds[0]] ?? "report";
 
 // The worker's end of the supervisor's socket pair, inherited on fd 3.
 const supervisor = new net.Socket({ fd: 3, readable: true, writable: true });
@@ -23,7 +25,7 @@ const reported = new Promise((resolve) =>
         pid: process.pid,
       }),
       // The one reading the supervisor's barrier asks each worker for.
-      hasArrivedAtHead: process.env.FAKE_WORKER_ARRIVED === "1",
+      hasArrivedAtHead: arrived === "true",
     }) + "\n",
     resolve,
   ),

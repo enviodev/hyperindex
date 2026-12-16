@@ -59,16 +59,14 @@ let scenarioTrackedBy = (~enabled=true, hasura: MockHasura.t) => {
   let scenario = Scenario.make(~supervised=false, ~configYaml, ~schema)
   {
     ...scenario,
-    config: scenario.config->Config.Testing.withEnv(
-      dict{
-        "ENVIO_HASURA": Null.make(enabled ? "true" : "false"),
-        "HASURA_GRAPHQL_ENDPOINT": Null.make(hasura.endpoint),
-        "HASURA_GRAPHQL_ROLE": Null.make("admin"),
-        "HASURA_GRAPHQL_ADMIN_SECRET": Null.make("testing"),
-        "ENVIO_HASURA_RESPONSE_LIMIT": Null.make("50"),
-        "ENVIO_HASURA_PUBLIC_AGGREGATE": Null.make(`["Account"]`),
-      },
-    ),
+    config: scenario.config->Config.Testing.withHasura({
+      enabled,
+      graphqlEndpoint: hasura.endpoint,
+      role: "admin",
+      secret: "testing",
+      responseLimit: 50,
+      aggregateEntities: ["Account"],
+    }),
   }
 }
 

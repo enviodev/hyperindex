@@ -1,15 +1,13 @@
 //! Every environment variable the indexer runtime reads, parsed and validated
 //! in one pass. The runtime gets this as config and never reads the
-//! environment itself.
+//! environment itself: what a run changes, such as a worker's share of the
+//! budgets or `envio dev`'s ClickHouse, it sets on these values.
 
-use std::collections::HashMap;
-
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::fetching::fetch_state::MAX_CHAIN_CONCURRENCY;
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct IndexerEnv {
     pub indexing_max_buffer_size: u32,
     pub max_partition_size: u32,
@@ -19,28 +17,15 @@ pub(crate) struct IndexerEnv {
     /// the partition size.
     pub client_filter_address_threshold: u32,
     pub in_memory_objects_target: u32,
-    /// Read by Rust alone, so not sent to JavaScript.
-    #[serde(skip)]
     pub server_port: u16,
     pub tui: bool,
-    /// Read by Rust alone, so not sent to JavaScript.
-    #[serde(skip)]
     pub envio_app_url: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub envio_api_token: Option<String>,
-    /// Read by Rust alone, so not sent to JavaScript.
-    #[serde(skip)]
     pub hyper_sync: HyperSyncEnv,
-    /// Read by Rust alone, so not sent to JavaScript.
-    #[serde(skip)]
     pub rpc_sync: RpcSyncEnv,
     pub logger: LoggerEnv,
     pub db: DbEnv,
-    /// Read by Rust alone, so not sent to JavaScript.
-    #[serde(skip)]
     pub click_house: ClickHouseEnv,
-    /// Read by Rust alone, so not sent to JavaScript.
-    #[serde(skip)]
     pub hasura: HasuraEnv,
     pub throttle: ThrottleEnv,
 }
@@ -61,6 +46,7 @@ pub(crate) struct RpcSyncEnv {
     pub interval_ceiling: Option<u32>,
 }
 
+/// Also what a test indexer makes its own logger from.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct LoggerEnv {
@@ -73,22 +59,14 @@ pub(crate) struct LoggerEnv {
     pub file_level: &'static str,
 }
 
-/// JavaScript reads the port and the connection budget; Rust alone connects.
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct DbEnv {
-    #[serde(skip)]
     pub host: String,
     pub port: u16,
-    #[serde(skip)]
     pub user: String,
-    #[serde(skip)]
     pub password: String,
-    #[serde(skip)]
     pub database: String,
-    #[serde(skip)]
     pub schema: String,
-    #[serde(skip)]
     pub ssl_mode: &'static str,
     /// The budget for the whole run, not for one process: a run that splits
     /// across workers divides it among them, and each caps its own pool to its
@@ -97,7 +75,10 @@ pub(crate) struct DbEnv {
     pub max_connections: u32,
 }
 
-#[derive(Debug, Clone, PartialEq, Default)]
+/// Also what a supervisor hands its workers, since `envio dev` may have set it
+/// over the environment.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
 pub(crate) struct ClickHouseEnv {
     pub host: Option<String>,
     pub database: Option<String>,
@@ -118,6 +99,17 @@ pub(crate) struct HasuraEnv {
     pub role: String,
     pub secret: String,
     pub aggregate_entities: Vec<String>,
+}
+
+impl HasuraEnv {
+    /// Hasura at `graphql_endpoint`, the metadata API's URL.
+    pub(crate) fn at(graphql_endpoint: String) -> (String, String) {
+        let url = graphql_endpoint
+            .strip_suffix("/v1/metadata")
+            .unwrap_or(&graphql_endpoint)
+            .to_string();
+        (graphql_endpoint, url)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -316,42 +308,13 @@ pub(crate) fn server_port(lookup: &dyn Fn(&str) -> Option<String>) -> Result<u16
     env.finish(port)
 }
 
-/// The variables an environment was read from, kept so it can be read again
-/// with some of them changed, rather than from whatever the process holds by
-/// then.
-#[derive(Clone, Debug, Default)]
-pub(crate) struct EnvVars(HashMap<String, String>);
-
-impl EnvVars {
-    pub(crate) fn of_process() -> Self {
-        EnvVars(super::env::vars().into_iter().collect())
-    }
-
-    /// These variables with `overrides` set over them, where `None` unsets
-    /// one.
-    pub(crate) fn with(&self, overrides: HashMap<String, Option<String>>) -> Self {
-        let mut vars = self.0.clone();
-        vars.retain(|name, _| !overrides.contains_key(name));
-        vars.extend(
-            overrides
-                .into_iter()
-                .filter_map(|(name, value)| Some((name, value?))),
-        );
-        EnvVars(vars)
-    }
-}
-
 impl IndexerEnv {
     /// Every variable the indexer runtime uses, read off the process and
     /// validated once.
     pub(crate) fn from_process() -> Result<Self, String> {
-        Self::from_vars(&EnvVars::of_process())
-    }
-
-    pub(crate) fn from_vars(vars: &EnvVars) -> Result<Self, String> {
         use std::io::IsTerminal;
         Self::read(
-            &|name| vars.0.get(name).cloned(),
+            &super::env::var,
             Terminal {
                 stdout_is_tty: std::io::stdout().is_terminal(),
             },
@@ -477,13 +440,11 @@ impl IndexerEnv {
             );
             let role = env.raw("HASURA_GRAPHQL_ROLE");
             let secret = env.raw("HASURA_GRAPHQL_ADMIN_SECRET");
+            let (graphql_endpoint, url) = HasuraEnv::at(graphql_endpoint);
             HasuraEnv {
                 enabled,
                 response_limit,
-                url: graphql_endpoint
-                    .strip_suffix("/v1/metadata")
-                    .unwrap_or(&graphql_endpoint)
-                    .to_string(),
+                url,
                 graphql_endpoint,
                 role: env.dev_default("HASURA_GRAPHQL_ROLE", role, "admin".to_string()),
                 secret: env.dev_default(
@@ -545,6 +506,8 @@ impl IndexerEnv {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashMap;
+
     use super::*;
 
     fn read(vars: &[(&str, &str)]) -> Result<IndexerEnv, String> {

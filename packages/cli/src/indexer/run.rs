@@ -16,6 +16,7 @@ use super::startup::Purpose;
 use super::supervisor::{self, ForkSettings, Group, Outcome, WorkerFailed, worker_name};
 use super::{MakeOptions, ServeOptions};
 use crate::clock::ClockHandle;
+use crate::config_parsing::indexer_env::{ClickHouseEnv, IndexerEnv};
 use crate::executor::{Migration, MigrationAction, StartRun};
 use crate::logger::Level;
 use crate::process_end::{EndingSignal, handle_signals};
@@ -34,7 +35,7 @@ pub(crate) async fn start(run: StartRun, host: Host) -> napi::Result<ExitCode> {
         config: system,
         reset,
         is_dev,
-        env,
+        click_house,
         chains,
         project_flags,
     } = run;
@@ -72,31 +73,23 @@ pub(crate) async fn start(run: StartRun, host: Host) -> napi::Result<ExitCode> {
         is_dev: Some(is_dev),
         project_flags: Some(project_flags),
     };
-    let project_config = ProjectConfig::for_run(
-        Arc::new(system),
-        command,
-        env.iter()
-            .map(|(name, value)| (name.clone(), Some(value.clone())))
-            .collect(),
-    )?;
+    let mut env = IndexerEnv::from_process().map_err(napi::Error::from_reason)?;
+    if let Some(click_house) = click_house {
+        env.click_house = ClickHouseEnv {
+            host: Some(click_house.host),
+            username: Some(click_house.username),
+            password: Some(click_house.password),
+            database: Some(click_house.database),
+            ..env.click_house
+        };
+    }
+    let project_config = ProjectConfig::for_run(Arc::new(system), command, env)?;
     let config = project_config.inner.clone();
     if !host.load(project_config).await? {
         return Ok(FAILURE);
     }
     match supervisor::plan_for_run(&config) {
-        Some(workers) => {
-            supervise(
-                config,
-                &workers,
-                Split {
-                    reset,
-                    config_path,
-                    run_env: env,
-                },
-                &host,
-            )
-            .await
-        }
+        Some(workers) => supervise(config, &workers, Split { reset, config_path }, &host).await,
         None => index(config, reset, &host).await,
     }
 }
@@ -212,8 +205,6 @@ struct Split {
     reset: bool,
     /// Where the workers find the config, relative to the project root.
     config_path: String,
-    /// Set over the supervisor's environment in every worker's.
-    run_env: Vec<(String, String)>,
 }
 
 /// Runs the chains in `workers`' processes: creates the schema for every
@@ -287,7 +278,6 @@ async fn supervise(
             is_dev: config.host.is_dev,
             config_path: split.config_path,
             indexer_env: config.env.clone(),
-            run_env: split.run_env,
             pipe_output: draws_progress,
         },
         &supervisor::print_output(),

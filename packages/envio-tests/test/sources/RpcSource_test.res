@@ -5,7 +5,7 @@ open Vitest
 // off one is RpcFieldSelectionServed_test.
 
 let testApiToken =
-  IndexerEnv.Testing.read().envioApiToken->Option.getOrThrow(
+  TestEnv.read().envioApiToken->Option.getOrThrow(
     ~message="ENVIO_API_TOKEN env var must be set to run RpcSource tests",
   )
 

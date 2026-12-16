@@ -49,14 +49,32 @@ type fromUserApiOptions = {
   command?: commandFields,
 }
 
+// Where a test's ClickHouse is: `TestClickHouse` in Rust.
+type testClickHouse = {
+  host: string,
+  username: string,
+  password: string,
+  database: string,
+}
+
+// Where a test's Hasura is: `TestHasura` in Rust.
+type testHasura = {
+  enabled: bool,
+  graphqlEndpoint: string,
+  role: string,
+  secret: string,
+  responseLimit?: int,
+  aggregateEntities: array<string>,
+}
+
 // What only tests call: `#[napi(namespace = "testing")]` in Rust.
 type testingAddon = {
-  // Every environment variable the runtime reads, as JSON in the shape of
-  // `IndexerEnv.t`.
-  indexerEnv: unit => string,
+  // What tests read of the settings the environment gives a run.
+  environment: unit => JSON.t,
   projectConfigFromUserApi: (string, fromUserApiOptions) => projectConfig,
   projectConfigWithCommand: (projectConfig, commandFields) => projectConfig,
-  projectConfigWithEnv: (projectConfig, dict<Null.t<string>>) => projectConfig,
+  projectConfigWithClickHouse: (projectConfig, option<testClickHouse>) => projectConfig,
+  projectConfigWithHasura: (projectConfig, testHasura) => projectConfig,
   indexerTypes: projectConfig => string,
   addMockEvent: (compiledRegistrations, ChainId.t, string, bool, bool) => int,
 }
@@ -241,6 +259,10 @@ let addCommand = () =>
   | _ => "npm install"
   }
 
+// Puts the working directory's .env into the process environment before the
+// addon reads it, where user handlers expect it in `process.env` too.
+%%raw(`import 'dotenv/config'`)
+
 let loadAddon = () => {
   let req = createRequire(importMetaUrl)
 
@@ -322,7 +344,6 @@ let getAddon = () =>
 
 @send
 external loadProjectConfigRaw: projectConfigCtor => projectConfig = "load"
-@send external configEnvJson: projectConfig => JSON.t = "env"
 
 // One chain's `where` of an `onEvent`, `onInstruction` or `contractRegister`
 // call, as JavaScript ran it.
@@ -461,9 +482,19 @@ module Testing = {
   let projectConfigWithCommand = (config, command) =>
     getAddon().testing.projectConfigWithCommand(config, command)
 
-  // The same config, loaded again with the process's environment and `env`
-  // set over it, where null unsets a variable.
-  let projectConfigWithEnv = (config, env) => getAddon().testing.projectConfigWithEnv(config, env)
+  type clickHouse = testClickHouse
+  type hasura = testHasura
+
+  // The same config reaching the ClickHouse a test made, or none.
+  let projectConfigWithClickHouse = (config, clickHouse) =>
+    getAddon().testing.projectConfigWithClickHouse(config, clickHouse)
+
+  // The same config reaching the Hasura a test made.
+  let projectConfigWithHasura = (config, hasura) =>
+    getAddon().testing.projectConfigWithHasura(config, hasura)
+
+  // What tests read of the settings the environment gives a run.
+  let environment = () => getAddon().testing.environment()
 
   // The `.envio/types.d.ts` codegen writes for the config.
   let indexerTypes = config => getAddon().testing.indexerTypes(config)

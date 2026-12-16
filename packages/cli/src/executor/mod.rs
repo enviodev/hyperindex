@@ -58,9 +58,9 @@ pub(crate) struct StartRun {
     pub(crate) reset: bool,
     /// `envio dev`.
     pub(crate) is_dev: bool,
-    /// Set over the process's environment for the run: `envio dev` hands its
-    /// ClickHouse settings over here.
-    pub(crate) env: Vec<(String, String)>,
+    /// Where `envio dev` has the run reach ClickHouse, in place of the
+    /// environment's.
+    pub(crate) click_house: Option<crate::docker_env::ClickHouseConnection>,
     /// `--chain`: the chains this process drives. Empty drives every chain.
     pub(crate) chains: Vec<u64>,
     /// The operator's `-d` / `--config` flags, repeated in every command the
@@ -189,7 +189,7 @@ async fn execute_command(
                 config,
                 reset: start_args.restart,
                 is_dev: false,
-                env: vec![],
+                click_house: None,
                 chains: start_args.chains,
                 project_flags: project_flags.to_string(),
             })))

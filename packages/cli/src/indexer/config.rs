@@ -18,7 +18,9 @@ use serde_json::Value;
 use crate::chain_buffer::Ecosystem;
 use crate::config_parsing::human_config::svm::ArgType;
 use crate::config_parsing::human_config::{ColumnNameFormat, StartBlock as HumanStartBlock};
-use crate::config_parsing::indexer_env::{EnvVars, IndexerEnv};
+use crate::config_parsing::indexer_env::{
+    ClickHouseEnv, HasuraEnv, IndexerEnv, LoggerEnv, ThrottleEnv,
+};
 use crate::config_parsing::process_env::ProcessEnv;
 use crate::config_parsing::public_config::{
     ChainConfig, ContractConfig, EntityJson, EventParam, EventParamComponent, PublicConfigJson,
@@ -146,11 +148,9 @@ pub(crate) struct IndexerConfig {
 pub struct ProjectConfig {
     pub(crate) inner: Arc<IndexerConfig>,
     /// What `inner` was decoded from, so a test can load it again under
-    /// another command or environment.
+    /// another command or settings.
     system: Arc<SystemConfig>,
     command: CommandFields,
-    /// The variables `inner.env` was read from.
-    env_vars: Arc<EnvVars>,
 }
 
 fn to_napi(error: anyhow::Error) -> napi::Error {
@@ -178,44 +178,42 @@ impl ProjectConfig {
         serde_json::to_value(&self.inner.host)
             .map_err(|error| napi::Error::from_reason(format!("{error}")))
     }
-
-    /// Every environment variable the runtime reads, as the config was loaded
-    /// with, in the shape of `IndexerEnv.t`.
-    #[napi]
-    pub fn env(&self) -> napi::Result<Value> {
-        serde_json::to_value(&*self.inner.env)
-            .map_err(|error| napi::Error::from_reason(format!("{error}")))
-    }
 }
 
 impl ProjectConfig {
     /// The config a command's run loads: `system` under what the command
-    /// decided, with `env_overrides` set over the process's environment.
+    /// decided, with the settings the run starts with.
     pub(crate) fn for_run(
         system: Arc<SystemConfig>,
         command: CommandFields,
-        env_overrides: HashMap<String, Option<String>>,
+        env: IndexerEnv,
     ) -> napi::Result<ProjectConfig> {
-        ProjectConfig::with(system, command, EnvVars::of_process().with(env_overrides))
+        ProjectConfig::with(system, command, Arc::new(env))
     }
 
     fn new(system: Arc<SystemConfig>, command: CommandFields) -> napi::Result<ProjectConfig> {
-        ProjectConfig::with(system, command, EnvVars::of_process())
+        let env = IndexerEnv::from_process().map_err(napi::Error::from_reason)?;
+        ProjectConfig::with(system, command, Arc::new(env))
     }
 
     fn with(
         system: Arc<SystemConfig>,
         command: CommandFields,
-        env_vars: EnvVars,
+        env: Arc<IndexerEnv>,
     ) -> napi::Result<ProjectConfig> {
-        let env = IndexerEnv::from_vars(&env_vars).map_err(napi::Error::from_reason)?;
-        let inner = IndexerConfig::new(&system, &command, Arc::new(env)).map_err(to_napi)?;
+        let inner = IndexerConfig::new(&system, &command, env).map_err(to_napi)?;
         Ok(ProjectConfig {
             inner: Arc::new(inner),
             system,
             command,
-            env_vars: Arc::new(env_vars),
         })
+    }
+
+    /// The same config, made again with `change` made to its settings.
+    fn with_env(&self, change: impl FnOnce(&mut IndexerEnv)) -> napi::Result<ProjectConfig> {
+        let mut env = (*self.inner.env).clone();
+        change(&mut env);
+        ProjectConfig::with(self.system.clone(), self.command.clone(), Arc::new(env))
     }
 }
 
@@ -247,22 +245,66 @@ pub(crate) fn project_config_with_command(
     config: &ProjectConfig,
     command: CommandFields,
 ) -> napi::Result<ProjectConfig> {
-    ProjectConfig::with(config.system.clone(), command, (*config.env_vars).clone())
+    ProjectConfig::with(config.system.clone(), command, config.inner.env.clone())
 }
 
-/// The same config, loaded again with `env` set over the environment it was
-/// loaded with, where null unsets a variable: what a run under that
-/// environment loads.
+/// Where a test's ClickHouse is.
+#[napi(object, namespace = "testing")]
+pub(crate) struct TestClickHouse {
+    pub host: String,
+    pub username: String,
+    pub password: String,
+    pub database: String,
+}
+
+/// The same config with the ClickHouse a test made, or with none to reach.
 #[napi(namespace = "testing")]
-pub(crate) fn project_config_with_env(
+pub(crate) fn project_config_with_click_house(
     config: &ProjectConfig,
-    env: HashMap<String, Option<String>>,
+    click_house: Option<TestClickHouse>,
 ) -> napi::Result<ProjectConfig> {
-    ProjectConfig::with(
-        config.system.clone(),
-        config.command.clone(),
-        config.env_vars.with(env),
-    )
+    config.with_env(|env| {
+        env.click_house =
+            click_house.map_or_else(ClickHouseEnv::default, |click_house| ClickHouseEnv {
+                host: Some(click_house.host),
+                username: Some(click_house.username),
+                password: Some(click_house.password),
+                database: Some(click_house.database),
+                replicated: false,
+                database_engine: None,
+            });
+    })
+}
+
+/// Where a test's Hasura is, and how a run reaches it.
+#[napi(object, namespace = "testing")]
+pub(crate) struct TestHasura {
+    pub enabled: bool,
+    pub graphql_endpoint: String,
+    pub role: String,
+    pub secret: String,
+    pub response_limit: Option<u32>,
+    pub aggregate_entities: Vec<String>,
+}
+
+/// The same config with the Hasura a test made.
+#[napi(namespace = "testing")]
+pub(crate) fn project_config_with_hasura(
+    config: &ProjectConfig,
+    hasura: TestHasura,
+) -> napi::Result<ProjectConfig> {
+    config.with_env(|env| {
+        let (graphql_endpoint, url) = HasuraEnv::at(hasura.graphql_endpoint);
+        env.hasura = HasuraEnv {
+            enabled: hasura.enabled,
+            response_limit: hasura.response_limit,
+            graphql_endpoint,
+            url,
+            role: hasura.role,
+            secret: hasura.secret,
+            aggregate_entities: hasura.aggregate_entities,
+        };
+    })
 }
 
 /// The `.envio/types.d.ts` codegen writes for the config, so a test can
@@ -342,6 +384,14 @@ pub(crate) struct HostConfig {
     pub(crate) chains: Vec<HostChain>,
     pub(crate) enums: BTreeMap<String, Vec<String>>,
     pub(crate) entities: Vec<EntityJson>,
+    /// The run's settings that processing reads.
+    pub(crate) max_partition_size: u32,
+    pub(crate) client_filter_address_threshold: u32,
+    pub(crate) indexing_max_buffer_size: u32,
+    pub(crate) in_memory_objects_target: u32,
+    pub(crate) throttle: ThrottleEnv,
+    /// What a test indexer makes its own logger from.
+    pub(crate) logger: LoggerEnv,
 }
 
 #[derive(Serialize, Debug)]
@@ -701,6 +751,12 @@ impl IndexerConfig {
             chains: host_chains,
             enums,
             entities,
+            max_partition_size: env.max_partition_size,
+            client_filter_address_threshold: env.client_filter_address_threshold,
+            indexing_max_buffer_size: env.indexing_max_buffer_size,
+            in_memory_objects_target: env.in_memory_objects_target,
+            throttle: env.throttle.clone(),
+            logger: env.logger.clone(),
         };
 
         Ok(IndexerConfig {

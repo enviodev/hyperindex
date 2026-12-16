@@ -816,7 +816,16 @@ pub(crate) struct UpOptions<'a> {
 /// ClickHouse container we just booted).
 pub(crate) struct UpResult {
     pub hasura_enabled: bool,
-    pub indexer_env: Vec<(String, String)>,
+    /// Where the run reaches ClickHouse, when it stores there.
+    pub click_house: Option<ClickHouseConnection>,
+}
+
+/// The ClickHouse `envio dev` hands the run, in place of the environment's.
+pub(crate) struct ClickHouseConnection {
+    pub host: String,
+    pub username: String,
+    pub password: String,
+    pub database: String,
 }
 
 #[expect(
@@ -938,31 +947,18 @@ pub(crate) async fn up(opts: UpOptions<'_>) -> anyhow::Result<UpResult> {
     // (runtime sees our container creds) and the external case (runtime
     // sees the user-provided URL as-is) work without the user having to
     // duplicate values into .env.
-    let indexer_env = if opts.clickhouse {
-        vec![
-            (
-                "ENVIO_CLICKHOUSE_HOST".to_string(),
-                env.ch_host_str().to_string(),
-            ),
-            ("ENVIO_CLICKHOUSE_USERNAME".to_string(), env.ch_user.clone()),
-            (
-                "ENVIO_CLICKHOUSE_PASSWORD".to_string(),
-                env.ch_password.clone(),
-            ),
-            (
-                "ENVIO_CLICKHOUSE_DATABASE".to_string(),
-                env.ch_database.clone(),
-            ),
-        ]
-    } else {
-        Vec::new()
-    };
+    let click_house = opts.clickhouse.then(|| ClickHouseConnection {
+        host: env.ch_host_str().to_string(),
+        username: env.ch_user.clone(),
+        password: env.ch_password.clone(),
+        database: env.ch_database.clone(),
+    });
 
     // If all services are already running, nothing to do.
     if !need_pg && !need_hasura && !need_ch {
         return Ok(UpResult {
             hasura_enabled: env.hasura_enabled,
-            indexer_env,
+            click_house,
         });
     }
 
@@ -1303,7 +1299,7 @@ pub(crate) async fn up(opts: UpOptions<'_>) -> anyhow::Result<UpResult> {
 
     Ok(UpResult {
         hasura_enabled: env.hasura_enabled,
-        indexer_env,
+        click_house,
     })
 }
 

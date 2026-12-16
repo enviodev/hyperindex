@@ -191,8 +191,8 @@ let make = (
   ~startChains: array<Runtime.startChain>=[],
   ~hostSources: array<(ChainId.t, Runtime.chainSource)>=[],
   ~sourceTiming: Runtime.nativeTiming={},
-  ~targetBufferSize=config.env.indexingMaxBufferSize,
-  ~inMemoryObjectsTarget=config.env.inMemoryObjectsTarget->Int.toFloat,
+  ~targetBufferSize=config.indexingMaxBufferSize,
+  ~inMemoryObjectsTarget=config.inMemoryObjectsTarget->Int.toFloat,
   ~holdRealtime=false,
   ~committedFrontier=Frontier.empty(),
   ~writtenBlocks=WrittenBlocks.make(),
@@ -207,7 +207,7 @@ let make = (
   ~effectCallRecorder=?,
 ) => {
   let chainMetaThrottler = {
-    let intervalMillis = config.env.throttle.chainMetadataIntervalMillis
+    let intervalMillis = config.throttle.chainMetadataIntervalMillis
     Throttler.make(
       ~clock,
       ~intervalMillis,
@@ -299,7 +299,7 @@ let makeFromDbState = (
   ~isDevelopmentMode=false,
   ~exitAfterFirstEventBlock=false,
   ~sourceTiming=?,
-  ~targetBufferSize=config.env.indexingMaxBufferSize,
+  ~targetBufferSize=config.indexingMaxBufferSize,
   ~inMemoryObjectsTarget=?,
   // A process driving part of a split run waits for its supervisor before
   // entering the reorg threshold or switching to realtime.

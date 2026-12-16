@@ -141,7 +141,9 @@ let changes = [
 // Staging reaches neither store, so the ClickHouse database is never created.
 let client = Storage.makeClient(
   ~logger=Logger.makeInMemory(),
-  ~config=config->Config.Testing.withEnv(TestClickHouse.use(~database=TestClickHouse.make())),
+  ~config=config->Config.Testing.withClickHouse(
+    Some(TestClickHouse.use(~database=TestClickHouse.make())),
+  ),
   ~overrides={maxConnections: 1},
 )
 

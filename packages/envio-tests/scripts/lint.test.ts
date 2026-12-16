@@ -872,7 +872,8 @@ test("logging in a test", () => {
 
 test("the runtime reading the environment", () => {
   const path = "packages/envio/src/processing/Batch.res";
-  const fix = "Read it in packages/cli/src/config_parsing/indexer_env.rs, add it to IndexerEnv.t, and read it from config.env.";
+  const fix =
+    "Read it in packages/cli/src/config_parsing/indexer_env.rs, add it to HostConfig in packages/cli/src/indexer/config.rs, and read it from the config.";
   const host = "packages/envio/src/run/CliHost.res";
   const core = "packages/envio/src/Core.res";
   const bad = [
@@ -887,14 +888,14 @@ test("the runtime reading the environment", () => {
     fileOf(core, '@val external home: option<string> = "process.env.HOME"'),
   ];
   const good = [
-    fileOf("packages/envio/src/IndexerEnv.res", "%%raw(`import 'dotenv/config'`)"),
     fileOf(
       core,
+      "%%raw(`import 'dotenv/config'`)",
       "  var preBuilt = process.env.ENVIO_DEV_ADDON;",
       "  process.env.ENVIO_DEV_ADDON = nodePath;",
       '@val external npmUserAgent: option<string> = "process.env.npm_config_user_agent"',
     ),
-    fileOf(path, "// process.env is read in Rust.", "let size = config.env.batchSize"),
+    fileOf(path, "// process.env is read in Rust.", "let size = config.batchSize"),
     fileOf("packages/envio/src/processing/Batch.resi", "let size: int = %raw(`process.env.SIZE`)"),
     fileOf("packages/envio-tests/test/helpers/TestClickHouse.res", 'NodeJs.Process.process.env->Dict.get("X")'),
   ];
@@ -1060,7 +1061,6 @@ test("a path a rule lists that is no longer in the repo", () => {
   const renamed = [
     "packages/envio/src/processing/LoadLayer.res",
     "packages/envio/src/utils/Clock.res",
-    "packages/envio/src/IndexerEnv.res",
     "packages/envio-tests/test/fixtures/ConsoleOrder.res",
   ];
   const everyListedFile = listedPaths.map(({ path }) => fileOf(path, ""));
@@ -1080,11 +1080,6 @@ test("a path a rule lists that is no longer in the repo", () => {
         ...violationsIn("packages/envio-tests/scripts/rules/performanceReads.ts")([
           1,
           "`packages/envio/src/utils/Clock.res` is listed here and is not in the repo",
-          fix,
-        ]),
-        ...violationsIn("packages/envio-tests/scripts/rules/environmentReads.ts")([
-          1,
-          "`packages/envio/src/IndexerEnv.res` is listed here and is not in the repo",
           fix,
         ]),
         ...violationsIn("packages/envio-tests/scripts/rules/testLogging.ts")([

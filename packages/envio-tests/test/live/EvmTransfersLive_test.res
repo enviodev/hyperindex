@@ -3,7 +3,7 @@
 // each reaching its handler routed, from USDC, in range, with decoded params.
 
 let _apiToken =
-  IndexerEnv.Testing.read().envioApiToken->Option.getOrThrow(
+  TestEnv.read().envioApiToken->Option.getOrThrow(
     ~message="ENVIO_API_TOKEN env var must be set to run the live EVM transfers test",
   )
 

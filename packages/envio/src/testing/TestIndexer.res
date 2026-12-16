@@ -674,7 +674,7 @@ let getRegistrations = (~config, ~logger) =>
 // Silent everywhere unless LOG_LEVEL asks otherwise: a test's output is its
 // assertions.
 let logger = Lazy.make(() => {
-  let {strategy, file, ?level, fileLevel} = Config.load().env.logger
+  let {strategy, file, ?level, fileLevel} = Config.load().logger
   Logger.make({
     strategy,
     logFile: file,

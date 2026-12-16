@@ -2,15 +2,22 @@ use crate::clap_definitions::CommandLineArgs;
 use anyhow::Context;
 use clap::{CommandFactory, FromArgMatches};
 
-/// Every environment variable the indexer runtime uses, read and validated
-/// once, as JSON in the shape of `IndexerEnv.t`: what a test reads with no
-/// config loaded.
+/// What tests read of the settings the environment gives a run, with no
+/// config loaded: where logs go, how often chain metadata is written, the
+/// Postgres port and the HyperSync token.
 #[napi_derive::napi(namespace = "testing")]
-pub(crate) fn indexer_env() -> napi::Result<String> {
+pub(crate) fn environment() -> napi::Result<serde_json::Value> {
     let env = crate::config_parsing::indexer_env::IndexerEnv::from_process()
         .map_err(napi::Error::from_reason)?;
-    serde_json::to_string(&env)
-        .map_err(|e| napi::Error::from_reason(format!("Failed serializing the environment: {e}")))
+    let mut read = serde_json::json!({
+        "logger": env.logger,
+        "chainMetadataIntervalMillis": env.throttle.chain_metadata_interval_millis,
+        "pgPort": env.db.port,
+    });
+    if let Some(token) = env.envio_api_token {
+        read["envioApiToken"] = token.into();
+    }
+    Ok(read)
 }
 
 #[napi_derive::napi]
