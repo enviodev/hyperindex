@@ -429,48 +429,6 @@ mod tests {
         );
     }
 
-    fn quoted_names_between(src: &str, start_marker: &str, end_marker: &str) -> Vec<String> {
-        let start = src
-            .find(start_marker)
-            .unwrap_or_else(|| panic!("{start_marker}"));
-        let rest = &src[start + start_marker.len()..];
-        let end = rest
-            .find(end_marker)
-            .unwrap_or_else(|| panic!("{end_marker}"));
-        let mut names = Vec::new();
-        let mut chars = rest[..end].chars();
-        while let Some(c) = chars.next() {
-            if c == '"' {
-                let mut name = String::new();
-                for c in chars.by_ref() {
-                    if c == '"' {
-                        break;
-                    }
-                    name.push(c);
-                }
-                names.push(name);
-            }
-        }
-        names
-    }
-
-    /// `Svm.blockFields` positions are the block field codes its masks use.
-    #[test]
-    fn svm_res_block_fields_match_store_ordinals() {
-        let svm_res = std::fs::read_to_string(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../envio/src/ecosystems/Svm.res"
-        ))
-        .expect("read Svm.res");
-        assert_eq!(
-            quoted_names_between(&svm_res, "let blockFields", "let eventBlockFieldMask"),
-            SvmBlockField::VARIANTS
-                .iter()
-                .map(|field| field.name().to_string())
-                .collect::<Vec<_>>()
-        );
-    }
-
     #[test]
     fn query_columns_are_hypersync_fields() {
         for field in TRANSACTION {

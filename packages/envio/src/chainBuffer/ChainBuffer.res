@@ -14,7 +14,8 @@ type arenaShape = {
   rows: int,
 }
 
-type paramsShape = {registrationIndex: int, shape: arenaShape}
+// An EVM log's params, grouped by `paramsGroup`.
+type paramsShape = {group: int, shape: arenaShape}
 
 // A build's transactions or blocks: an arena with a row each and a column per
 // selected field, the nested fields beside it.

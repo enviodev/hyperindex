@@ -324,44 +324,6 @@ let processConfigSchema = S.schema(s =>
   }
 )
 
-let getSimulateEndBlock = (
-  ~simulateItems: array<JSON.t>,
-  ~config: Config.t,
-  ~startBlock: int,
-): int => {
-  let maxBlock = ref(startBlock)
-  let blockNumberKey = switch config.ecosystem.name {
-  | Svm => "slot"
-  | _ => config.ecosystem.blockNumberName
-  }
-  let bump = (n: option<int>) =>
-    switch n {
-    | Some(v) if v > maxBlock.contents => maxBlock := v
-    | _ => ()
-    }
-  let getInt = (d: dict<JSON.t>, key) =>
-    d
-    ->Dict.get(key)
-    ->Option.flatMap(v => v->(Utils.magic: JSON.t => Nullable.t<int>)->Nullable.toOption)
-  simulateItems->Array.forEach(rawJson => {
-    let itemDict = rawJson->(Utils.magic: JSON.t => dict<JSON.t>)
-    // SVM items carry the slot at the top level (`block.slot` is the override).
-    switch config.ecosystem.name {
-    | Svm => itemDict->getInt("slot")->bump
-    | _ => ()
-    }
-    let blockJson: option<JSON.t> =
-      (rawJson->(Utils.magic: JSON.t => {..}))["block"]
-      ->(Utils.magic: 'a => Nullable.t<JSON.t>)
-      ->Nullable.toOption
-    switch blockJson {
-    | Some(bj) => bj->(Utils.magic: JSON.t => dict<JSON.t>)->getInt(blockNumberKey)->bump
-    | None => ()
-    }
-  })
-  maxBlock.contents
-}
-
 // Parse and validate block range from raw processConfig for a single chain.
 // Resolves optional startBlock/endBlock with defaults and validates the range.
 let parseBlockRange = (
@@ -388,18 +350,9 @@ let parseBlockRange = (
     }
   }
 
-  let endBlock = switch rawChainConfig.endBlock {
-  | Some(eb) => Some(eb)
-  | None if rawChainConfig.simulate->Option.isSome =>
-    Some(
-      getSimulateEndBlock(
-        ~simulateItems=rawChainConfig.simulate->Option.getOrThrow,
-        ~config,
-        ~startBlock,
-      ),
-    )
-  | None => None // auto-exit mode: will fetch first block with events and exit
-  }
+  // With none, a simulate run ends at its items' highest block, which Rust
+  // reads; any other run stops after the first block with events.
+  let endBlock = rawChainConfig.endBlock
 
   if startBlock < configStartBlock {
     JsError.throwWithMessage(
@@ -871,9 +824,11 @@ let createTestIndexer = (): t<'processConfig> => {
           rawChainConfig: rawChainConfig,
           processChainConfig: chainConfig,
         )) => {
-          // No endBlock means auto-exit mode: process one block checkpoint at a
-          // time and stop after the first block with events.
-          let exitAfterFirstEventBlock = processChainConfig.endBlock->Option.isNone
+          // No endBlock and no simulate items means auto-exit mode: process one
+          // block checkpoint at a time and stop after the first block with
+          // events.
+          let exitAfterFirstEventBlock =
+            processChainConfig.endBlock->Option.isNone && rawChainConfig.simulate->Option.isNone
 
           let registrations = await getRegistrations(~config, ~logger)
           let simulateByChainId = Dict.make()

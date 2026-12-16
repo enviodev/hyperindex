@@ -184,9 +184,7 @@ impl<'a> InstructionView<'a> {
     }
 }
 
-/// Block field codes shared with ReScript by ordinal: the order mirrors
-/// `Svm.res` `blockFields`, and the ordinal is the field's bit in a selection
-/// mask and its column in the blocks table.
+/// Block field codes: the ordinal is the field's bit in a selection mask and its column in the blocks table.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, VariantArray)]
 #[repr(i32)]
 pub(crate) enum SvmBlockField {
@@ -383,9 +381,7 @@ pub(crate) fn block_columns(
     )
 }
 
-/// Transaction field codes shared with ReScript by ordinal: the order mirrors
-/// `Svm.res` `transactionFields`, and the ordinal is the field's bit in a
-/// selection mask and its column in the transactions table.
+/// Transaction field codes: the ordinal is the field's bit in a selection mask and its column in the transactions table.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, VariantArray)]
 #[repr(i32)]
 pub(crate) enum SvmTxField {

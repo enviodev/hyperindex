@@ -112,7 +112,9 @@ pub(crate) struct SimulateChain {
     pub(crate) items_json: String,
     /// The block an item that names none lands on, until one names it.
     pub(crate) first_block: u64,
-    pub(crate) end_block: u64,
+    /// The block the run ends at, when the test gave one: otherwise the
+    /// highest block an item lands on.
+    pub(crate) end_block: Option<u64>,
     /// More than one makes a missing handler's message name the chain.
     pub(crate) chain_count: usize,
     pub(crate) contracts: Vec<DeclaredContract>,
@@ -427,6 +429,8 @@ fn matched_registrations(shared: &Shared, row: &EventRow) -> anyhow::Result<Vec<
 }
 
 struct Rows {
+    /// The highest block an item lands on, `first_block` with none.
+    highest_block: u64,
     events: Vec<EventRow>,
     transactions: Table,
     blocks: Table,
@@ -517,6 +521,7 @@ struct Reader<'a> {
     chain: &'a SimulateChain,
     shared: &'a Shared,
     current_block: u64,
+    highest_block: u64,
     /// The next logIndex an item that leaves it out takes, or `None` once every
     /// automatic logIndex is used up.
     next_log_index: Option<u64>,
@@ -595,6 +600,13 @@ impl<'a> Reader<'a> {
 
     /// The block an item lands on, its fields read and the block made
     /// current.
+    /// The block the item being read, and each after it that names none,
+    /// lands on.
+    fn land_on(&mut self, number: u64) {
+        self.current_block = number;
+        self.highest_block = self.highest_block.max(number);
+    }
+
     fn read_block(&mut self, block: Option<&Map<String, Value>>, own: bool) -> ValueResult<u64> {
         let number = match self.shared.ecosystem {
             Ecosystem::Evm => {
@@ -638,7 +650,7 @@ impl<'a> Reader<'a> {
                 number
             }
         };
-        self.current_block = number;
+        self.land_on(number);
         Ok(number)
     }
 
@@ -1028,7 +1040,7 @@ impl<'a> Reader<'a> {
                 "item at index {index} on chain {chain_id} is at slot {slot} but its block is slot {block_slot}. Give the slot once."
             )));
         }
-        self.current_block = slot;
+        self.land_on(slot);
         let mut block = block.cloned().unwrap_or_default();
         block.insert("slot".to_string(), Value::from(slot));
         self.read_block(Some(&block), false).map_err(in_item)?;
@@ -1274,6 +1286,7 @@ impl<'a> Reader<'a> {
             row.push(&mut events).map_err(fail)?;
         }
         Ok(Rows {
+            highest_block: self.highest_block,
             events: self.events,
             transactions,
             blocks,
@@ -1573,6 +1586,7 @@ fn read_rows(chain: &SimulateChain, shared: &Shared) -> Result<Rows, String> {
         chain,
         shared,
         current_block: chain.first_block,
+        highest_block: chain.first_block,
         next_log_index: Some(0),
         coordinates: HashMap::new(),
         events: Vec::new(),
@@ -1623,6 +1637,7 @@ struct Inner {
 
 /// A chain's `simulate` items as its one source.
 pub(crate) struct SimulateSource {
+    end_block: u64,
     inner: Arc<Inner>,
     delivery: Arc<SimulateDelivery>,
 }
@@ -1637,13 +1652,15 @@ impl SimulateSource {
         let delivery = Arc::new(SimulateDelivery {
             pending: Mutex::new(std::mem::take(&mut rows.delivery)),
         });
+        let end_block = chain.end_block.unwrap_or(rows.highest_block);
         Ok(SimulateSource {
+            end_block,
             inner: Arc::new(Inner {
                 shared,
                 rows,
                 // At least 1, so the chain doesn't read a height of 0 as no
                 // blocks yet.
-                height: chain.end_block.max(1),
+                height: end_block.max(1),
                 registrations: chain
                     .registrations
                     .iter()
@@ -1652,6 +1669,11 @@ impl SimulateSource {
             }),
             delivery,
         })
+    }
+
+    /// Where the chain's run ends.
+    pub(crate) fn end_block(&self) -> u64 {
+        self.end_block
     }
 
     pub(crate) fn delivery(&self) -> Arc<SimulateDelivery> {

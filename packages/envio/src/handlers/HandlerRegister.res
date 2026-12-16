@@ -4,19 +4,16 @@
 // callback by the slot Rust gives it. Rust validates the calls and compiles
 // them into each chain's registrations; JavaScript only runs user code.
 
-// One chain's registrations, as items dispatch them.
-type chainRegistrations = {
-  onEventRegistrations: array<Internal.onEventRegistration>,
-  onBlockRegistrations: array<Internal.onBlockRegistration>,
-  onTransactionRegistrations: array<Internal.onTransactionRegistration>,
-  onRollbackHandlers: array<Internal.onRollbackHandler>,
-}
-
-// What `finishRegistration` returns: the compiled registrations Rust indexes
-// by, and the same registrations by chain with their callbacks.
+// What `finishRegistration` returns: the registrations Rust compiled, which
+// put on each item the slots of the callbacks it runs, and the callbacks.
 type registrations = {
   compiled: Core.compiledRegistrations,
-  byChainId: dict<chainRegistrations>,
+  // By slot: the handler, contractRegister, block or transaction handler of
+  // each call.
+  callbacks: array<unknown>,
+  // By slot: the name of each `onBlock` and `onTransaction` call, for logs.
+  handlerNames: array<string>,
+  onRollbackHandlers: array<Internal.onRollbackHandler>,
 }
 
 // The one registration, made once and reused. Handlers register into it at
@@ -31,6 +28,8 @@ type activeRegistration = {
   // By slot: the handler, contractRegister, block or transaction handler of
   // each call.
   callbacks: array<unknown>,
+  // By slot: the name of each `onBlock` and `onTransaction` call.
+  handlerNames: array<string>,
   onRollbackHandlers: array<Internal.onRollbackHandler>,
   // Effects the handler files defined without `mode`, named in one warning.
   deprecatedEffectNames: array<string>,
@@ -41,7 +40,7 @@ type activeRegistration = {
 
 // Test-only: reset to fresh-import state so a new registration cycle starts
 // empty (production starts each isolate empty and registers once).
-let resetOnEventRegistrations = () => {
+let resetRegistration = () => {
   EnvioGlobal.value.activeRegistration = None
   EnvioGlobal.value.deprecatedEffectNames = None
 }
@@ -116,6 +115,7 @@ let makeRegistration = (~config: Config.t, ~logger): registration => {
   logger,
   registry: Core.makeRegistry(config.native),
   callbacks: [],
+  handlerNames: [],
   onRollbackHandlers: [],
   deprecatedEffectNames: [],
   finished: false,
@@ -174,8 +174,20 @@ let keepCallback = (r: activeRegistration, ~slot: Nullable.t<int>, callback: 'ca
   | None => false
   }
 
-let callbackOf = (r: activeRegistration, slot): 'callback =>
-  r.callbacks->Array.getUnsafe(slot)->(Utils.magic: unknown => 'callback)
+// Keeps an `onBlock` or `onTransaction` handler with its name.
+let keepNamedCallback = (r: activeRegistration, ~slot, ~name, callback) => {
+  let kept = r->keepCallback(~slot, callback)
+  if kept {
+    r.handlerNames->Array.setUnsafe(slot->Nullable.getUnsafe, name)
+  }
+  kept
+}
+
+let callbackAt = (registrations: registrations, slot): 'callback =>
+  registrations.callbacks->Array.getUnsafe(slot)->(Utils.magic: unknown => 'callback)
+
+let handlerNameAt = (registrations: registrations, slot) =>
+  registrations.handlerNames->Array.getUnsafe(slot)
 
 let isPlainObject = (value: unknown) =>
   typeof(value) === #object && value !== %raw(`null`) && !Array.isArray(value)
@@ -533,7 +545,7 @@ let registerOnBlock = (
       ranges,
       callSite,
     })
-    let kept = r->keepCallback(~slot, handler)
+    let kept = r->keepNamedCallback(~slot, ~name, handler)
 
     if kept && ranges->Utils.Array.isEmpty {
       r.logger
@@ -660,7 +672,7 @@ let registerOnTransaction = (
       whereByChain,
       callSite,
     })
-    let kept = r->keepCallback(~slot, handler)
+    let kept = r->keepNamedCallback(~slot, ~name, handler)
 
     if kept && whereByChain->Utils.Array.isEmpty {
       r.logger
@@ -673,94 +685,6 @@ let registerOnTransaction = (
 }
 
 // --- Finishing ---
-
-let fieldSelectionOf = (fields: Core.compiledFields): Internal.fieldSelection => {
-  blockFields: fields.blockFields->Utils.Set.fromArray,
-  transactionFields: fields.transactionFields->Utils.Set.fromArray,
-  instructionFields: fields.instructionFields->Utils.Set.fromArray,
-  accountActivityFields: fields.accountActivityFields->Utils.Set.fromArray,
-  logFields: fields.logFields->Utils.Set.fromArray,
-  blockMask: fields.blockMask,
-  transactionMask: fields.transactionMask,
-}
-
-let withTopicFilters = (
-  registration: Internal.onEventRegistration,
-  topicFilters,
-): Internal.evmOnEventRegistration => {
-  index: registration.index,
-  eventConfig: registration.eventConfig,
-  handler: ?registration.handler,
-  contractRegister: registration.contractRegister,
-  isWildcard: registration.isWildcard,
-  filterByAddresses: registration.filterByAddresses,
-  dependsOnAddresses: registration.dependsOnAddresses,
-  startBlock: registration.startBlock,
-  fieldSelection: registration.fieldSelection,
-  topicFilters,
-}
-
-// A chain's compiled registrations, with their callbacks.
-let chainRegistrationsOf = (
-  r: activeRegistration,
-  ~compiled: Core.compiledRegistrations,
-  ~chainConfig: Config.chain,
-): chainRegistrations => {
-  let chainId = chainConfig.id
-  let {events, blocks, transactions} = compiled->Core.compiledChain(chainId)
-  {
-    onEventRegistrations: events->Array.map(event => {
-      let eventConfig =
-        chainConfig.contracts
-        ->Array.find(contract => contract.name === event.contractName)
-        ->Option.flatMap(contract =>
-          contract.events->Array.find(eventConfig => eventConfig.name === event.eventName)
-        )
-        ->Option.getOrThrow
-      let registration: Internal.onEventRegistration = {
-        index: event.index,
-        eventConfig,
-        handler: ?(event.handlerSlot->Option.map(slot => r->callbackOf(slot))),
-        contractRegister: event.contractRegisterSlot->Option.map(slot => r->callbackOf(slot)),
-        isWildcard: event.isWildcard,
-        filterByAddresses: event.filterByAddresses,
-        dependsOnAddresses: event.dependsOnAddresses,
-        startBlock: event.startBlock,
-        fieldSelection: switch event.fields {
-        | Some(fields) => fields->fieldSelectionOf
-        | None => eventConfig.fieldSelection
-        },
-      }
-      switch event.topicFilters {
-      | Some(topicFilters) =>
-        (registration->withTopicFilters(topicFilters) :> Internal.onEventRegistration)
-      | None => registration
-      }
-    }),
-    onBlockRegistrations: blocks->Array.map((block): Internal.onBlockRegistration => {
-      index: block.index,
-      name: block.name,
-      chainId,
-      startBlock: block.startBlock,
-      endBlock: block.endBlock,
-      interval: block.interval,
-      handler: r->callbackOf(block.slot),
-      blockFieldMask: block.blockFieldMask,
-    }),
-    onTransactionRegistrations: transactions->Array.map((
-      transaction
-    ): Internal.onTransactionRegistration => {
-      index: transaction.index,
-      name: transaction.name,
-      chainId,
-      filter: transaction.filter,
-      transactionFieldMask: transaction.transactionFieldMask,
-      blockFieldMask: transaction.blockFieldMask,
-      handler: r->callbackOf(transaction.slot),
-    }),
-    onRollbackHandlers: r.onRollbackHandlers->Array.copy,
-  }
-}
 
 // Envio's loader imports the handler files inside `load`. A call made
 // meanwhile is the loader's; any other came from a module something else, such
@@ -791,30 +715,15 @@ let finishRegistration = (~config: Config.t): registrations => {
         `Deprecated: these effects call createEffect without "mode": ${names}. To migrate each: (1) add mode: "readWithSpeculativeInput", "crossChain", "timeout" and "retry"; (2) a throw is then retried without end and blocks indexing, so catch a failure that will not pass and return it through "output" (null, or a tagged union), with context.cache = false unless it should be stored; (3) remove try/catch around context.effect in handlers and branch on the returned value.`,
       )
     }
-    let byChainId = Dict.make()
-    config.chainMap
-    ->ChainMap.values
-    ->Array.forEach(chainConfig =>
-      byChainId->Dict.set(
-        chainConfig.id->ChainId.toString,
-        r->chainRegistrationsOf(~compiled, ~chainConfig),
-      )
-    )
-    {compiled, byChainId}
+    {
+      compiled,
+      callbacks: r.callbacks,
+      handlerNames: r.handlerNames,
+      onRollbackHandlers: r.onRollbackHandlers,
+    }
   | None =>
     JsError.throwWithMessage(
       "The indexer has not started registering handlers, so can't finish it.",
     )
   }
 }
-
-let chainOf = (registrations: registrations, ~chainId: ChainId.t): chainRegistrations =>
-  switch registrations.byChainId->Utils.Dict.dangerouslyGetNonOption(chainId->ChainId.toString) {
-  | Some(chain) => chain
-  | None => {
-      onEventRegistrations: [],
-      onBlockRegistrations: [],
-      onTransactionRegistrations: [],
-      onRollbackHandlers: [],
-    }
-  }

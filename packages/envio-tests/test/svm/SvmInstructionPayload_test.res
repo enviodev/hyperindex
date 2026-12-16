@@ -58,27 +58,20 @@ indexer.onInstruction(
 `,
 )
 
-let chainId = "7565164"
-let registrations = () => {
-  let byChain = parsed.registrations().byChainId
-  byChain
-  ->Utils.Dict.dangerouslyGetNonOption(chainId)
-  ->Option.getOrThrow
-  ->((r: HandlerRegister.chainRegistrations) => r.onEventRegistrations)
-}
+let chainId = 7565164
+let registrations = () => parsed->InternalTestIndexer.compiledEvents(~chainId)
 
 describe("SVM handler fields registration", () => {
   it("records nested selection on the registration", t => {
     let reg = registrations()->Array.getUnsafe(0)
-    let fs = reg.fieldSelection
+    let fs = reg.fields
+    let sorted = names => names->Array.toSorted(String.compare)
     t.expect({
-      "instruction": fs.instructionFields->Utils.Set.toArray->Array.toSorted(String.compare),
-      "transaction": fs.transactionFields->Utils.Set.toArray->Array.toSorted(String.compare),
-      "accountActivity": fs.accountActivityFields
-      ->Utils.Set.toArray
-      ->Array.toSorted(String.compare),
-      "block": fs.blockFields->Utils.Set.toArray->Array.toSorted(String.compare),
-      "log": fs.logFields->Utils.Set.toArray->Array.toSorted(String.compare),
+      "instruction": fs.instructionFields->sorted,
+      "transaction": fs.transactionFields->sorted,
+      "accountActivity": fs.accountActivityFields->sorted,
+      "block": fs.blockFields->sorted,
+      "log": fs.logFields->sorted,
     }).toEqual({
       "instruction": [
         "accountArguments",
@@ -110,7 +103,9 @@ describe("SVM instruction payload assembly", () => {
   it("hex-encodes the whole data as the discriminator of a program-wide registration", t => {
     let reg = registrations()->Array.getUnsafe(0)
     let eventConfig = {
-      ...reg.eventConfig->(Utils.magic: Internal.eventConfig => Internal.svmInstructionEventConfig),
+      ...parsed
+      ->InternalTestIndexer.eventConfigOf(~chainId, reg)
+      ->(Utils.magic: Internal.eventConfig => Internal.svmInstructionEventConfig),
       discriminator: None,
     }
     let item: SvmEventItem.item = {
@@ -122,6 +117,7 @@ describe("SVM instruction payload assembly", () => {
       data: Uint8Array.fromArray([0x09, 0xab, 0x00]),
       isInner: false,
       args: %raw(`{}`),
+      fields: reg.svmFields,
       logs: Nullable.undefined,
     }
     let instruction = SvmEventItem.toSvmInstruction(
@@ -129,7 +125,6 @@ describe("SVM instruction payload assembly", () => {
       ~programName="Swapper",
       ~instructionName="swap",
       ~eventConfig,
-      ~fieldSelection=reg.fieldSelection,
     )
     t.expect({"discriminator": instruction.discriminator, "data": instruction.data}).toEqual({
       "discriminator": "0x09ab00",
@@ -140,7 +135,9 @@ describe("SVM instruction payload assembly", () => {
   it("zips IDL names onto account arguments without an activity row", t => {
     let reg = registrations()->Array.getUnsafe(0)
     let eventConfig =
-      reg.eventConfig->(Utils.magic: Internal.eventConfig => Internal.svmInstructionEventConfig)
+      parsed
+      ->InternalTestIndexer.eventConfigOf(~chainId, reg)
+      ->(Utils.magic: Internal.eventConfig => Internal.svmInstructionEventConfig)
     let item: SvmEventItem.item = {
       slot: 10,
       transactionIndex: 1,
@@ -153,6 +150,7 @@ describe("SVM instruction payload assembly", () => {
       data: Uint8Array.fromArray([0x09]),
       isInner: false,
       args: %raw(`{}`),
+      fields: reg.svmFields,
       logs: Nullable.undefined,
     }
     let instruction = SvmEventItem.toSvmInstruction(
@@ -160,7 +158,6 @@ describe("SVM instruction payload assembly", () => {
       ~programName="Swapper",
       ~instructionName="swap",
       ~eventConfig,
-      ~fieldSelection=reg.fieldSelection,
     )
     t.expect({
       "source": instruction.accounts->Option.getOrThrow->Dict.getUnsafe("source"),
@@ -199,7 +196,9 @@ describe("SVM instruction payload assembly", () => {
     t => {
       let reg = registrations()->Array.getUnsafe(0)
       let eventConfig =
-        reg.eventConfig->(Utils.magic: Internal.eventConfig => Internal.svmInstructionEventConfig)
+        parsed
+        ->InternalTestIndexer.eventConfigOf(~chainId, reg)
+        ->(Utils.magic: Internal.eventConfig => Internal.svmInstructionEventConfig)
       let base: SvmEventItem.item = {
         slot: 10,
         transactionIndex: 1,
@@ -209,6 +208,7 @@ describe("SVM instruction payload assembly", () => {
         data: Uint8Array.fromArray([0x09]),
         isInner: false,
         args: %raw(`{}`),
+        fields: reg.svmFields,
         logs: Nullable.undefined,
       }
       let decoded = SvmEventItem.toSvmInstruction(
@@ -216,14 +216,12 @@ describe("SVM instruction payload assembly", () => {
         ~programName="Swapper",
         ~instructionName="swap",
         ~eventConfig,
-        ~fieldSelection=reg.fieldSelection,
       )
       let undecoded = SvmEventItem.toSvmInstruction(
         base,
         ~programName="Swapper",
         ~instructionName="swap",
         ~eventConfig,
-        ~fieldSelection=reg.fieldSelection,
       )
       t.expect((decoded.args, undecoded.args)).toEqual((
         Some(%raw(`{amountIn: 18446744073709551615n}`)),
@@ -236,7 +234,9 @@ describe("SVM instruction payload assembly", () => {
   it("emits an empty logs array when log fields are selected and the logs are missing", t => {
     let reg = registrations()->Array.getUnsafe(0)
     let eventConfig =
-      reg.eventConfig->(Utils.magic: Internal.eventConfig => Internal.svmInstructionEventConfig)
+      parsed
+      ->InternalTestIndexer.eventConfigOf(~chainId, reg)
+      ->(Utils.magic: Internal.eventConfig => Internal.svmInstructionEventConfig)
     let instruction = SvmEventItem.toSvmInstruction(
       {
         slot: 10,
@@ -247,12 +247,12 @@ describe("SVM instruction payload assembly", () => {
         data: Uint8Array.fromArray([0x09]),
         isInner: false,
         args: %raw(`{}`),
+        fields: reg.svmFields,
         logs: Nullable.undefined,
       },
       ~programName="Swapper",
       ~instructionName="swap",
       ~eventConfig,
-      ~fieldSelection=reg.fieldSelection,
     )
     t.expect(instruction.logs).toEqual(Some([]))
   })
@@ -260,7 +260,9 @@ describe("SVM instruction payload assembly", () => {
   it("omits unselected log keys on the payload", t => {
     let reg = registrations()->Array.getUnsafe(1)
     let eventConfig =
-      reg.eventConfig->(Utils.magic: Internal.eventConfig => Internal.svmInstructionEventConfig)
+      parsed
+      ->InternalTestIndexer.eventConfigOf(~chainId, reg)
+      ->(Utils.magic: Internal.eventConfig => Internal.svmInstructionEventConfig)
     let instruction = SvmEventItem.toSvmInstruction(
       {
         slot: 10,
@@ -271,6 +273,7 @@ describe("SVM instruction payload assembly", () => {
         data: Uint8Array.fromArray([0x09]),
         isInner: false,
         args: %raw(`{}`),
+        fields: reg.svmFields,
         logs: Nullable.make([
           {SvmEventItem.kind: Nullable.make("data"), message: Nullable.undefined},
         ]),
@@ -278,7 +281,6 @@ describe("SVM instruction payload assembly", () => {
       ~programName="Swapper",
       ~instructionName="swap",
       ~eventConfig,
-      ~fieldSelection=reg.fieldSelection,
     )
     let log = instruction.logs->Option.getOrThrow->Array.getUnsafe(0)
     t.expect({

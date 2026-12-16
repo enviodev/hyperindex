@@ -55,27 +55,22 @@ indexer.onEvent(
 `,
 )
 
-let getEvmRegistration = (~contractName, ~eventName) => {
-  let {HandlerRegister.onEventRegistrations: onEventRegistrations} =
-    parsed.registrations().byChainId->Dict.getUnsafe("1")
-  onEventRegistrations
+let getEvmRegistration = (~contractName, ~eventName) =>
+  (parsed.registrations().compiled->Core.compiledChain(1->ChainId.fromInt)).events
   ->Array.find(registration =>
-    registration.eventConfig.contractName === contractName &&
-      registration.eventConfig.name === eventName
+    registration.contractName === contractName && registration.eventName === eventName
   )
   ->Option.getOrThrow
-  ->(Utils.magic: Internal.onEventRegistration => Internal.evmOnEventRegistration)
-}
 
 describe("onEventRegistration handler-state fields", () => {
   it("propagates handler from onEvent into the event config", t => {
     let registration = getEvmRegistration(~contractName="SimpleNft", ~eventName="Transfer")
-    t.expect(registration.handler->Option.isSome).toBe(true)
+    t.expect(registration.handlerSlot->Option.isSome).toBe(true)
   })
 
   it("propagates contractRegister from indexer.contractRegister", t => {
     let registration = getEvmRegistration(~contractName="NftFactory", ~eventName="SimpleNftCreated")
-    t.expect(registration.contractRegister->Option.isSome).toBe(true)
+    t.expect(registration.contractRegisterSlot->Option.isSome).toBe(true)
   })
 
   it("marks wildcard: true registrations as isWildcard", t => {

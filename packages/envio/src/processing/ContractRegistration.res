@@ -4,10 +4,13 @@
 // what the handlers add.
 
 let invokeContractRegister = (runtime: HandlerRuntime.t, item: Internal.item) => {
-  let contractRegister = switch (item->Internal.castUnsafeEventItem).onEventRegistration {
-  | {contractRegister: Some(contractRegister)} => contractRegister
-  | {contractRegister: None, eventConfig: {name: eventName}} =>
-    JsError.throwWithMessage("Contract register is not set for event " ++ eventName)
+  let eventItem = item->Internal.castUnsafeEventItem
+  let contractRegister = switch eventItem.contractRegister {
+  | Some(contractRegister) => contractRegister
+  | None =>
+    JsError.throwWithMessage(
+      "Contract register is not set for event " ++ eventItem.eventConfig.name,
+    )
   }
   contractRegister({
     event: item->Ecosystem.getItemEvent(~ecosystem=runtime->HandlerRuntime.ecosystem),

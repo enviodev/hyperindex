@@ -1,6 +1,6 @@
 // Mirrors `BlockHandler::runs_on` in `chain_buffer/schedule.rs`.
 let runsOn = (
-  {startBlock, endBlock, interval}: Internal.onBlockRegistration,
+  {?startBlock, ?endBlock, interval}: Core.compiledBlock,
   ~blockNumber,
   ~chainStartBlock,
 ) => {
