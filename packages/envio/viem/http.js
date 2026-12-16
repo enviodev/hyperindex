@@ -63,7 +63,10 @@ const deliver = (id, status, contentType, body, headers, statusText) => {
   // A call's reply that only viem reads (a result that didn't decode, an
   // error in a batch), as JSON text (`body`): viem's request reads it as its
   // reply.
-  if (status === 3) return resolve(typeof body === "string" ? fallback(sharedReply(body)) : fallback());
+  // A call's part of an aggregate3 result that failed or didn't decode, as
+  // JSON text: viem's multicall of that call reads it as its part.
+  if (status === 3)
+    return resolve(typeof body !== "string" ? fallback() : body.startsWith('{"success"') ? fallback(sharedParts(), body) : fallback(sharedReply(body)));
   if (status === 4) return resolve(JSON.parse(body));
   if (status === 6) return resolve(new IndexedReply(body, headers));
   // What viem's http transport throws for a JSON-RPC error reply; for an
@@ -124,6 +127,43 @@ const passAnswer = (key, response) => {
 const sharedAnswer = (status, contentType, body, headers, statusText, maxResponseBodySize) =>
   passAnswer(`${status} ${headers} ${body}`, () => responseOf(status, contentType, body, headers, statusText, maxResponseBodySize));
 const sharedReply = (reply) => passAnswer(`reply ${reply}`, () => replyResponse(reply));
+
+// The aggregate3 parts of the calls that failed in one `deliver` pass, by
+// block, target and calldata: viem's multicalls of those calls are answered
+// from them.
+const sharedParts = () => {
+  const answer = passAnswer("parts", () => undefined);
+  if (answer.parts === undefined) {
+    answer.parts = new Map();
+    answer.response = partsResponse(answer.parts);
+  }
+  return answer;
+};
+const partKey = (block, target, callData) => `${block} ${target.toLowerCase()} ${callData}`;
+
+// A 200 response to viem's aggregate3 call (or batch of them) with `parts`;
+// a request they don't answer goes to `fetch`.
+const partsResponse = (parts) => (url, init) => {
+  const request = JSON.parse(init.body);
+  const replyTo = ({ id, method, params }) => {
+    if (method !== "eth_call") return undefined;
+    const [{ data }, block] = params;
+    let calls;
+    try {
+      calls = viem.decodeFunctionData({ abi: viem.multicall3Abi, data }).args[0];
+    } catch {
+      return undefined;
+    }
+    const result = calls.map(({ target, callData }) => parts.get(partKey(block, target, callData)));
+    if (result.includes(undefined)) return undefined;
+    const encoded = viem.encodeFunctionResult({ abi: viem.multicall3Abi, functionName: "aggregate3", result });
+    return `{"jsonrpc":"2.0","id":${JSON.stringify(id)},"result":"${encoded}"}`;
+  };
+  const replies = (Array.isArray(request) ? request : [request]).map(replyTo);
+  if (replies.includes(undefined)) return fetch(url, init);
+  const body = Array.isArray(request) ? `[${replies.join(",")}]` : replies[0];
+  return Promise.resolve(new NativeResponse(200, "", new SuccessHeaders("application/json"), body));
+};
 
 // A 200 response with `reply` (`result` and `error` as JSON text) to the
 // request, or to each request of a batch.
@@ -388,7 +428,11 @@ export const sendCall = (calls, to, data, block, plan, fallback, multicall, mult
   const id = native.rpcCall(calls.endpoint, to, data, block, plan, multicall, batchSize);
   if (id === undefined) return fallback({ signal: viemOnly });
   // viem waits for the multicall batch, then for the JSON-RPC batch.
-  return queued(calls, id, (answer) => fallback(requestOptionsOf(answer)), multicall !== undefined ? wait : 0, multicall !== undefined);
+  const retry = (answer, part) => {
+    if (part !== undefined) answer.parts.set(partKey(block, to, data), JSON.parse(part));
+    return fallback(requestOptionsOf(answer));
+  };
+  return queued(calls, id, retry, multicall !== undefined ? wait : 0, multicall !== undefined);
 };
 
 // How the addon indexes a request's result: not at all (the result comes as
@@ -402,35 +446,51 @@ export const Indexing = { none: 0, values: 1, valuesAndTopicAddresses: 2 };
 // action through viem with `signal` on its requests (for a JSON-RPC error,
 // one that replays it). `onReply` turns a reply into the action's result;
 // where it throws, viem's action reads the same reply. `indexing` is one of
-// `Indexing`'s indexed kinds.
-export const sendIndexed = (calls, method, params, onReply, fallback, indexing = Indexing.values) => {
+// `Indexing`'s indexed kinds; `dedupe`, viem's option of that name for the
+// action's request.
+export const sendIndexed = (calls, method, params, onReply, fallback, indexing = Indexing.values, dedupe = false) => {
   let json;
   try {
     json = viem.stringify(params);
   } catch {
     return fallback(viemOnly);
   }
-  start();
-  calls.endpoint ??= endpointOf(calls);
-  const id = native.rpcRequest(calls.endpoint, method, json, indexing);
-  if (id === undefined) return fallback(viemOnly);
-  let fellBack = false;
-  const viaViem = (answer) => {
-    fellBack = true;
-    return fallback(requestOptionsOf(answer).signal);
-  };
-  return queued(calls, id, viaViem, 0, false).then((reply) => {
-    if (fellBack) return reply;
+  // As viem's request with `dedupe`: identical requests in flight share one.
+  const key = dedupe ? `${indexing} ${method} ${json}` : undefined;
+  let reply = key === undefined ? undefined : calls.requestsInFlight?.get(key);
+  if (reply === undefined) {
+    start();
+    calls.endpoint ??= endpointOf(calls);
+    const id = native.rpcRequest(calls.endpoint, method, json, indexing);
+    if (id === undefined) return fallback(viemOnly);
+    reply = queued(calls, id, (answer) => new Unanswered(answer), 0, false);
+    if (key !== undefined) {
+      calls.requestsInFlight ??= new Map();
+      calls.requestsInFlight.set(key, reply);
+      const settled = () => calls.requestsInFlight.delete(key);
+      reply.then(settled, settled);
+    }
+  }
+  return reply.then((reply) => {
+    if (reply instanceof Unanswered) return fallback(requestOptionsOf(reply.answer).signal);
     try {
       return onReply(reply);
     } catch (error) {
       if (error instanceof NotFound) throw error.error;
       // viem's request reads the same reply, and throws as viem would.
       const result = reply instanceof IndexedReply ? reply.parse() : reply;
-      return viaViem(sharedReply(`{"result":${JSON.stringify(result)}}`));
+      return fallback(requestOptionsOf(sharedReply(`{"result":${JSON.stringify(result)}}`)).signal);
     }
   });
 };
+
+// What a request the addon sent got where it has no reply to read: the
+// answer, if any, that viem's request reads instead.
+class Unanswered {
+  constructor(answer) {
+    this.answer = answer;
+  }
+}
 
 // What `onReply` throws for an action whose result is missing: viem throws
 // `error` too, so the action throws it without asking viem again.

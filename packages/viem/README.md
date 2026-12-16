@@ -164,9 +164,10 @@ current-thread tokio runtime, on a thread of its own.
   `Retry-After` included, with no second request. Calls of one failed
   batch share it, so viem batches them again as it would have. So does a
   reply viem's action would reject: a `readContract` result that doesn't
-  decode, or a result its formatter throws on. A read that couldn't
-  connect, or a call's part of a multicall3 result that doesn't decode, is
-  made again by viem.
+  decode, or a result its formatter throws on. A call batched through
+  multicall3 whose part failed or doesn't decode gets that part when viem
+  makes its multicall again. Only a read that couldn't connect is made
+  again by viem.
 - **`ENVIO_VIEM_RPC_THREADS`** (default 1) sets how many runtime threads
   send requests, each with its own connections. Two served 20-35% more
   unbatched calls per second on 4 cores; single calls made together can
@@ -176,15 +177,11 @@ current-thread tokio runtime, on a thread of its own.
 Where the wire differs from viem's:
 
 - A read that couldn't connect natively (a certificate rustls refuses,
-  say) is sent once more, by viem; so is a call batched through multicall3
-  whose part of the result doesn't decode: one extra request.
+  say) is sent once more, by viem: one extra request.
 - Native requests take their ids from a counter of their own, which
   viem's requests don't share: an id can repeat across the two.
 - With both `batch.multicall` and a JSON-RPC `batch`, the same calls can be
   grouped into fewer HTTP requests.
-- The native paths of `readContract`, `getBlock`, `getTransaction`,
-  `getTransactionReceipt`, `getCode` and `getTransactionCount` don't dedupe
-  identical concurrent calls.
 - Over HTTPS, reqwest negotiates HTTP/2 and multiplexes every call in flight
   over one connection, where Node's fetch opens one HTTP/1.1 connection per
   concurrent request.

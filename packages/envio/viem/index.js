@@ -1570,7 +1570,8 @@ const getBlockNatively = async (client, calls, context, parameters) => {
       params = [blockNumber !== undefined ? viem.numberToHex(blockNumber) : blockTag, includeTransactions];
     }
     const notFound = () => new viem.BlockNotFoundError({ blockHash, blockNumber });
-    return await sendIndexed(calls, method, params, (reply) => formatReply(reply, context, notFound), fallback);
+    const dedupe = Boolean(blockHash) || blockNumber !== undefined;
+    return await sendIndexed(calls, method, params, (reply) => formatReply(reply, context, notFound), fallback, Indexing.values, dedupe);
   } catch (error) {
     if (method === undefined) return fallback();
     throw error;
@@ -1603,7 +1604,9 @@ const blockReadOf = (client, calls, name, method, convert) => async (parameters)
     return fallback();
   }
   const params = name === "getStorageAt" ? [address, slot, block] : [address, block];
-  return sendIndexed(calls, method, params, (reply) => convert(reply instanceof IndexedReply ? reply.parse() : reply), fallback);
+  // viem dedupes getCode's and getTransactionCount's request at a block number.
+  const dedupe = (name === "getCode" || name === "getTransactionCount") && typeof blockNumber === "bigint";
+  return sendIndexed(calls, method, params, (reply) => convert(reply instanceof IndexedReply ? reply.parse() : reply), fallback, Indexing.values, dedupe);
 };
 
 // viem's getTransaction (actions/public/getTransaction.ts).
@@ -1628,7 +1631,8 @@ const getTransactionNatively = async (client, calls, context, parameters) => {
       params = [sender, viem.numberToHex(nonce)];
     } else return fallback();
     const notFound = () => new viem.TransactionNotFoundError({ blockHash, blockNumber, blockTag, hash, index });
-    return await sendIndexed(calls, method, params, (reply) => formatReply(reply, context, notFound), fallback);
+    const dedupe = method !== "eth_getTransactionByBlockNumberAndIndex" || blockNumberHex !== undefined;
+    return await sendIndexed(calls, method, params, (reply) => formatReply(reply, context, notFound), fallback, Indexing.values, dedupe);
   } catch (error) {
     if (method === undefined) return fallback();
     throw error;
@@ -1647,6 +1651,8 @@ const getTransactionReceiptNatively = async (client, calls, context, parameters)
     [hash],
     (reply) => formatReply(reply, context, notFound),
     fallback,
+    Indexing.values,
+    true,
   );
 };
 

@@ -385,7 +385,8 @@ unsafe extern "C" fn deliver_all(
                             napi::napi_typeof(env, value, &mut kind);
                             // 0 is napi_undefined: the bytes didn't decode.
                             // A call's whole result goes with it, for viem
-                            // to read as its reply.
+                            // to read as its reply; a part of an aggregate3
+                            // result, as viem's multicall's part.
                             match (kind, call.whole_result) {
                                 (0, true) => {
                                     let mut reply = br#"{"result":""#.to_vec();
@@ -393,7 +394,7 @@ unsafe extern "C" fn deliver_all(
                                     reply.extend_from_slice(br#""}"#);
                                     (3.0, napi::latin1(env, &reply))
                                 }
-                                (0, false) => (3.0, napi::undefined(env)),
+                                (0, false) => (3.0, napi::latin1(env, &part_text(true, &data))),
                                 _ => (2.0, value),
                             }
                         }
@@ -856,7 +857,7 @@ fn aggregate3(calls: &[(&str, &str)]) -> Option<String> {
 /// The `(bool success, bytes returnData)[]` an `aggregate3` returned: each
 /// call's bytes where it succeeded with some, `None` where viem should
 /// make it.
-fn aggregate3_results(data: &[u8], count: usize) -> Option<Vec<Option<Vec<u8>>>> {
+fn aggregate3_results(data: &[u8], count: usize) -> Option<Vec<(bool, Vec<u8>)>> {
     let word = |at: usize| -> Option<usize> {
         let bytes = data.get(at..at + 32)?;
         if bytes[..24].iter().any(|&b| b != 0) {
@@ -876,7 +877,7 @@ fn aggregate3_results(data: &[u8], count: usize) -> Option<Vec<Option<Vec<u8>>>>
             let bytes = tuple + word(tuple + 32)?;
             let length = word(bytes)?;
             let returned = data.get(bytes + 32..bytes + 32 + length)?;
-            Some((success == 1 && !returned.is_empty()).then(|| returned.to_vec()))
+            Some((success == 1, returned.to_vec()))
         })
         .collect()
 }
@@ -1056,16 +1057,48 @@ async fn send_chunk(endpoint: Arc<Endpoint>, shared: Arc<Shared>, chunk: Vec<Wir
             }
             data => data,
         };
+        // An aggregate3 result that isn't one: each call gets it as the
+        // reply, which viem's multicall of the same calls reads.
+        let data = match (wire.kind, data) {
+            (WireKind::Aggregate, Some(Answer::Result(data))) => {
+                match aggregate3_results(&data, wire.members.len()) {
+                    // A call's part that failed or returned nothing goes to
+                    // viem's call as its part of the multicall's result.
+                    Some(parts) => {
+                        finished.extend(wire.members.iter().zip(parts).map(
+                            |(&(id, plan), (success, returned))| {
+                                let answered = success && !returned.is_empty();
+                                Finished::Call(CallDone {
+                                    id,
+                                    plan,
+                                    data: Some(if answered {
+                                        returned
+                                    } else {
+                                        part_text(success, &returned)
+                                    }),
+                                    rpc_error: false,
+                                    whole_result: false,
+                                    reply: !answered,
+                                    index: None,
+                                })
+                            },
+                        ));
+                        continue;
+                    }
+                    None => {
+                        let mut text = br#"{"result":""#.to_vec();
+                        crate::hex::encode_into(&mut text, &data);
+                        text.extend_from_slice(br#""}"#);
+                        Some(Answer::Reply(text))
+                    }
+                }
+            }
+            (_, data) => data,
+        };
         let (answers, rpc_error) = match (wire.kind, data) {
-            (WireKind::Aggregate, Some(Answer::Result(data))) => (
-                aggregate3_results(&data, wire.members.len())
-                    .unwrap_or_else(|| vec![None; wire.members.len()]),
-                false,
-            ),
             (WireKind::Request | WireKind::IndexedRequest(_), Some(Answer::Error(json))) => {
                 (vec![Some(json)], true)
             }
-            (WireKind::Aggregate, _) => (vec![None; wire.members.len()], false),
             (_, Some(Answer::Result(data))) => (vec![Some(data)], false),
             // Each call of the wire gets the reply, to read as viem would.
             (_, Some(Answer::Reply(text))) => {
@@ -1082,7 +1115,7 @@ async fn send_chunk(endpoint: Arc<Endpoint>, shared: Arc<Shared>, chunk: Vec<Wir
                 }));
                 continue;
             }
-            (_, _) => (vec![None], false),
+            (_, _) => (vec![None; wire.members.len()], false),
         };
         finished.extend(
             wire.members
@@ -1133,6 +1166,15 @@ enum Answer {
     /// A call's reply that only viem reads, as a JSON object of its
     /// `result` and `error`.
     Reply(Vec<u8>),
+}
+
+/// A call's part of an aggregate3 result, as the JSON object of viem's
+/// decoded part.
+fn part_text(success: bool, returned: &[u8]) -> Vec<u8> {
+    let mut text = format!(r#"{{"success":{success},"returnData":""#).into_bytes();
+    crate::hex::encode_into(&mut text, returned);
+    text.extend_from_slice(br#""}"#);
+    text
 }
 
 /// `reply`'s `result` and `error`, those it has, as a JSON object.

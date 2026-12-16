@@ -287,6 +287,28 @@ test("requests deduplicate as viem's", async () => {
   );
 });
 
+test("actions deduplicate their requests as viem's do", async () => {
+  handler = (r) => ({ body: { jsonrpc: "2.0", id: r.id, result: ["eth_getBlockByNumber", "eth_getBlockByHash", "eth_getTransactionReceipt", "eth_getTransactionByHash"].includes(r.method) ? null : "0x1" } });
+  const hash = `0x${"22".repeat(32)}`;
+  const twice = (read: () => Promise<unknown>) => [read(), read()];
+  await same((c) =>
+    Promise.allSettled([
+      ...twice(() => c.getCode({ address: addresses[1], blockNumber: 5n })),
+      ...twice(() => c.getCode({ address: addresses[1] })),
+      ...twice(() => c.getTransactionCount({ address: addresses[2], blockNumber: 5n })),
+      ...twice(() => c.getTransactionCount({ address: addresses[2], blockTag: "safe" })),
+      ...twice(() => c.getBalance({ address: addresses[3], blockNumber: 5n })),
+      ...twice(() => c.getBlock({ blockNumber: 7n })),
+      ...twice(() => c.getBlock({ blockHash: hash })),
+      ...twice(() => c.getBlock()),
+      ...twice(() => c.getTransactionReceipt({ hash })),
+      ...twice(() => c.getTransaction({ hash })),
+      ...twice(() => c.getTransaction({ blockNumber: 7n, index: 1 })),
+      ...twice(() => c.getTransaction({ blockTag: "latest", index: 1 })),
+    ]).then((results) => results.map((result) => (result.status === "fulfilled" ? result.value : `${result.reason.name}: ${result.reason.message}`))),
+  );
+});
+
 test("batch replies go to their requests as viem's do: by id, echoed as a string too, else in order", async () => {
   const reads = (c: any) =>
     Promise.all([
@@ -406,8 +428,24 @@ test("readContracts batched through multicall3 return what viem returns", async 
   await same((c) => many(c), { client: { batch: { multicall: { batchSize: 100 } } }, transport: { batch: true }, sameCalls: true });
   // Before multicall3 was deployed, each call goes alone.
   await same((c) => many(c, 1_000_000n), { client: { batch: { multicall: true } } });
-  // A call that fails in the batch errors as viem's, made again through viem.
-  await same((c) => c.readContract({ address: token, abi, functionName: "nothing" }), { client: { batch: { multicall: true } }, sameRequests: false, extraRequests: 1 });
+  // A call that fails in the batch, or whose part doesn't decode, errors as
+  // viem's, with no second request.
+  const wrongAbi = viem.parseAbi(["function balanceOf(address) view returns (string)"]);
+  const failing = (c: any) =>
+    Promise.allSettled([
+      c.readContract({ address: token, abi, functionName: "nothing" }),
+      c.readContract({ address: token, abi, functionName: "balanceOf", args: [addresses[3]] }),
+      c.readContract({ address: token, abi: wrongAbi, functionName: "balanceOf", args: [addresses[4]] }),
+      c.readContract({ address: addresses[5], abi, functionName: "nothing" }),
+      c.readContract({ address: token, abi, functionName: "name", blockNumber: 20_000_000n }),
+      c.readContract({ address: token, abi, functionName: "nothing", blockNumber: 20_000_000n }),
+    ]).then((results) => results.map((result) => (result.status === "fulfilled" ? result.value : `${result.reason.name}: ${result.reason.message}`)));
+  await same((c) => c.readContract({ address: token, abi, functionName: "nothing" }), { client: { batch: { multicall: true } } });
+  await same(failing, { client: { batch: { multicall: true } }, sameCalls: true });
+  // An aggregate3 result that doesn't decode is each call's reply.
+  handler = (r) => ({ body: { jsonrpc: "2.0", id: r.id, result: "0x1234" } });
+  await same(failing, { client: { batch: { multicall: true } }, sameCalls: true });
+  handler = answering;
   // A batch the server fails is viem's error, with no second request. Its
   // two aggregate3 calls go out at once, so either can reach the server first.
   handler = () => ({ status: 429, contentType: "text/plain", body: "slow down" });
