@@ -586,7 +586,8 @@ const mirror = {
 };
 
 // A reply the addon indexed (http.js resolves with it): `text` holds the
-// result, maybe within the whole JSON-RPC reply.
+// result, maybe within the whole JSON-RPC reply, then the addresses of its
+// logs' address topics, which the addon checksummed.
 export class IndexedReply {
   constructor(text, index) {
     this.text = text;
@@ -639,6 +640,36 @@ const mergerOf = (shape) => {
   const first = ["eventName", "args"].map((key) => `${key}: ${keys.includes(key) ? "l" : "e"}.${key}`);
   const rest = keys.filter((key) => key !== "eventName" && key !== "args").map((key) => `${key}: l.${key}`);
   return new Function("e", "l", `return { ${[...first, ...rest].join(", ")} };`);
+};
+
+// For a reply whose list holds logs: a function giving the checksummed
+// address the addon appended for topic `k` of log `i`, or `undefined` where
+// it appended none.
+export const topicAddressesOf = (reply) => {
+  const { text, index } = reply;
+  if (index[0] !== 1) return undefined;
+  const positions = index[1];
+  return (i, k) => {
+    const node = index[positions + i];
+    const at = topicsAtOf(index[node]);
+    if (at < 0) return undefined;
+    const count = index[node + at];
+    if (k >= count) return undefined;
+    const place = index[index[node + at + 1] + 2 * count + k];
+    return place < 0 ? undefined : text.slice(place, place + 42);
+  };
+};
+
+// Where a log shape's indexed `topics` are in its node, by shape number;
+// -1 where they are not indexed.
+const topicsAt = [];
+const topicsAtOf = (shapeId) => {
+  let at = topicsAt[shapeId];
+  if (at === undefined) {
+    const topics = fieldsOf(shapes[shapeId]).get("topics");
+    at = topicsAt[shapeId] = topics?.kind === "H" ? topics.at : -1;
+  }
+  return at;
 };
 
 // The reply's list of objects, each formatted as `context`, or `undefined`

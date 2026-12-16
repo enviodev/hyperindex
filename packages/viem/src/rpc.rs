@@ -1009,21 +1009,27 @@ async fn send_chunk(endpoint: Arc<Endpoint>, shared: Arc<Shared>, chunk: Vec<Wir
             (_, Some(Answer::Result(data))) => (vec![Some(data)], false),
             (_, _) => (vec![None], false),
         };
-        finished.extend(wire.members.iter().zip(answers).map(|(&(id, plan), data)| {
-            let index = match (&data, wire.kind, rpc_error) {
-                (Some(json), WireKind::IndexedRequest, false) => {
-                    crate::json_index::index(json, &mut shared.shapes.lock().expect("unpoisoned"))
-                }
-                _ => None,
-            };
-            Finished::Call(CallDone {
-                id,
-                plan,
-                data,
-                rpc_error,
-                index,
-            })
-        }));
+        finished.extend(
+            wire.members
+                .iter()
+                .zip(answers)
+                .map(|(&(id, plan), mut data)| {
+                    let index = match (&mut data, wire.kind, rpc_error) {
+                        (Some(json), WireKind::IndexedRequest, false) => crate::json_index::index(
+                            json,
+                            &mut shared.shapes.lock().expect("unpoisoned"),
+                        ),
+                        _ => None,
+                    };
+                    Finished::Call(CallDone {
+                        id,
+                        plan,
+                        data,
+                        rpc_error,
+                        index,
+                    })
+                }),
+        );
     }
     shared.finish_all(finished);
 }
@@ -1109,7 +1115,7 @@ async fn send_calls(
         }
         Some(bytes)
     };
-    let Ok(Some(bytes)) = tokio::time::timeout(endpoint.timeout, response).await else {
+    let Ok(Some(mut bytes)) = tokio::time::timeout(endpoint.timeout, response).await else {
         return failed();
     };
     // One request alone: index its result in place, one pass over the
@@ -1117,8 +1123,10 @@ async fn send_calls(
     if let [wire] = wires
         && !batched
         && wire.kind == WireKind::IndexedRequest
-        && let Some(index) =
-            crate::json_index::index_reply(&bytes, &mut shared.shapes.lock().expect("unpoisoned"))
+        && let Some(index) = crate::json_index::index_reply(
+            &mut bytes,
+            &mut shared.shapes.lock().expect("unpoisoned"),
+        )
     {
         return vec![Some(Answer::Indexed(bytes, index))];
     }

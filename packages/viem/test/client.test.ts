@@ -325,6 +325,18 @@ test("getLogs and getContractEvents return what viem returns", async () => {
       topics: viem.encodeEventTopics({ abi: events, eventName: "Approval", args: { owner: addresses[3], spender: addresses[4] } }),
       data: viem.encodeAbiParameters([{ type: "uint256" }], [9n]),
     },
+    // Address topics the addon checksums while indexing the reply, and
+    // ones it leaves to the decoder: uppercase digits, nonzero upper bytes,
+    // one character short, a character that is no hex digit.
+    ...((transferLog) => {
+      const [selector, from, to] = transferLog.topics as string[];
+      return [
+        { ...transferLog, topics: [selector, `0x${from.slice(2).toUpperCase()}`, to] },
+        { ...transferLog, topics: [selector, `0x${"ff".repeat(12)}${from.slice(26)}`, to] },
+        { ...transferLog, topics: [selector, from.slice(0, 65), to] },
+        { ...transferLog, topics: [selector, `${from.slice(0, 65)}g`, to] },
+      ];
+    })(transfer(addresses[3], addresses[1], 3n)),
   ].map((log, i) => ({
     ...log,
     address: token.toLowerCase(),
