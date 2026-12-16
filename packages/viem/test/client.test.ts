@@ -298,6 +298,16 @@ test("readContracts batched through multicall3 return what viem returns", async 
   await same((c) => c.readContract({ address: token, abi, functionName: "nothing" }), { client: { batch: { multicall: true } }, sameRequests: false, extraRequests: 1 });
 });
 
+// viem's own createPublicClient test snapshots the client and its
+// transport: what envio/viem keeps for its native reads is not on either.
+test("a client and its transport have viem's own keys, and no other", () => {
+  const keys = (lib: any) => {
+    const client = lib.createPublicClient({ chain: mainnet, transport: lib.http(url, { batch: true }) });
+    return { client: Reflect.ownKeys(client).map(String), transport: Reflect.ownKeys(client.transport).map(String) };
+  };
+  expect(keys(envio)).toEqual(keys(viem));
+});
+
 test("clients outside the fast path are viem's", async () => {
   handler = answering;
   await same((c) => c.readContract({ address: token, abi, functionName: "balanceOf", args: [addresses[6]] }), { client: { batch: { multicall: { deployless: true } } } });

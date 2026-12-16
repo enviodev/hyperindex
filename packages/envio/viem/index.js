@@ -11,7 +11,7 @@ import { formatAbiItem } from "./vendor/js/utils.js";
 export * from "./vendor/js/index.js";
 export { http } from "./http.js";
 import * as viemActions from "./vendor/js/actions.js";
-import { Indexing, NotFound, nativeCalls, sendCall, sendIndexed, viemOnly } from "./http.js";
+import { Indexing, NotFound, nativeCallsOf, sendCall, sendIndexed, viemOnly } from "./http.js";
 import { IndexedReply, eventLogMergerOf, eventLogsOf, fillEventLog, formatContextsOf, formatList, formatObject, topicAddressesOf, viemFormat } from "./format.js";
 import { celo, zksync } from "./vendor/js/internal/chain-formatters.js";
 
@@ -1397,7 +1397,7 @@ export function createPublicClient(parameters) {
   const client = viem.createClient({ ...parameters, key, name, type: "publicClient" });
   // viem's `scope()` runs each extend again on a client whose requests carry
   // the scope's signal; the addon's would not, so a scope's reads are viem's.
-  return client.extend((base) => publicActionsOf(base, base === client ? client.transport[nativeCalls] : undefined));
+  return client.extend((base) => publicActionsOf(base, base === client ? nativeCallsOf(client.transport) : undefined));
 }
 
 // viem's public actions bound to `client`, with these in their place:

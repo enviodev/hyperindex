@@ -152,13 +152,17 @@ export function http(url, config = {}) {
 
 // --- calls answered in Rust ------------------------------------------------
 //
-// A transport from `http` above carries, under this key, what the addon
+// A transport from `http` above has, in `nativeCallsByRequest` below, what the addon
 // needs to send `eth_call` itself: then `createPublicClient`'s `readContract`
 // sends the call from Rust, which parses the reply and decodes the result,
 // so JS sees only the decoded value. Any failure (an HTTP or RPC error, a
 // revert, a result that doesn't decode) makes the call again through viem,
 // which then returns or throws exactly as it would have.
-export const nativeCalls = Symbol("envio/viem native calls");
+// What the addon needs, by the transport's `request` function: the one value
+// of the transport that a client keeps as it is (`client.transport.request`),
+// so nothing of envio/viem's is on the client or its transport.
+const nativeCallsByRequest = new WeakMap();
+export const nativeCallsOf = (transport) => nativeCallsByRequest.get(transport?.request);
 
 // viem's request headers: Basic credentials from the URL, the JSON content
 // type, then `fetchOptions.headers`.
@@ -208,20 +212,16 @@ const withNativeCalls = (config, makeTransport) => (params) => {
   const plainFetchOptions = fetchOptions === undefined || Object.keys(fetchOptions).every((key) => key === "headers");
   if (onFetchRequest === undefined && methods === undefined && !raw && plainFetchOptions) {
     const { batchSize = 1000, wait = 0 } = typeof batch === "object" ? batch : {};
-    transport.value = {
-      ...transport.value,
-      [nativeCalls]: {
-        url: transport.value.url,
-        fetchOptions,
-        timeout: transport.config.timeout,
-        batchSize: batch ? batchSize : 0,
-        wait,
-        maxResponseBodySize: config.maxResponseBodySize ?? defaultMaxResponseBodySize,
-        endpoint: undefined,
-        scheduled: false,
-      },
+    const calls = {
+      url: transport.value.url,
+      fetchOptions,
+      timeout: transport.config.timeout,
+      batchSize: batch ? batchSize : 0,
+      wait,
+      maxResponseBodySize: config.maxResponseBodySize ?? defaultMaxResponseBodySize,
+      endpoint: undefined,
+      scheduled: false,
     };
-    const calls = transport.value[nativeCalls];
     // viem retries and deduplicates around this request, as around its own.
     const viemRequest = transport.config.request;
     const request = (args, options) => {
@@ -248,6 +248,7 @@ const withNativeCalls = (config, makeTransport) => (params) => {
       if (id === undefined) return fallback();
       return queued(calls, id, fallback, 0, false, { method, params }, transport.value.url);
     };
+    nativeCallsByRequest.set(request, calls);
     return viem.createTransport({ ...transport.config, request }, transport.value);
   }
   return transport;
