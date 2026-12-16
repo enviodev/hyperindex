@@ -4,5 +4,7 @@
 
 pub(crate) mod evm;
 pub(crate) mod fuel;
+#[cfg(test)]
+mod invariant_tests;
 pub(crate) mod svm;
 pub(crate) mod table;
