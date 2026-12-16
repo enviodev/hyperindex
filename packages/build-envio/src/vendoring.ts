@@ -18,7 +18,8 @@ export type PackageJson = {
   types?: string;
 };
 
-export const readJson = <T>(file: string): T => JSON.parse(fs.readFileSync(file, "utf8"));
+export const readJson = <T>(file: string): T =>
+  JSON.parse(fs.readFileSync(file, "utf8"));
 
 /** `@scope/name/sub/path` → `@scope/name`, `name/sub` → `name`. */
 export const packageNameOf = (specifier: string): string => {
@@ -27,7 +28,9 @@ export const packageNameOf = (specifier: string): string => {
 };
 
 export const isBareSpecifier = (specifier: string): boolean =>
-  !specifier.startsWith(".") && !specifier.startsWith("/") && !specifier.startsWith("node:");
+  !specifier.startsWith(".") &&
+  !specifier.startsWith("/") &&
+  !specifier.startsWith("node:");
 
 /**
  * The directory of `name` as Node's lookup from `fromDir` finds it. Walked by
@@ -37,20 +40,26 @@ export const isBareSpecifier = (specifier: string): boolean =>
 export const packageDirOf = (name: string, fromDir: string): string => {
   for (let dir = fromDir; ; dir = path.dirname(dir)) {
     const candidate = path.join(dir, "node_modules", name);
-    if (fs.existsSync(path.join(candidate, "package.json"))) return fs.realpathSync(candidate);
-    if (path.dirname(dir) === dir) throw new Error(`${name} is not installed where ${fromDir} can find it`);
+    if (fs.existsSync(path.join(candidate, "package.json")))
+      return fs.realpathSync(candidate);
+    if (path.dirname(dir) === dir)
+      throw new Error(`${name} is not installed where ${fromDir} can find it`);
   }
 };
 
 /** `names`, found from `fromDir`, and the dependencies they install, transitively: name → directory. */
-export const packageClosure = (names: string[], fromDir: string): Map<string, string> => {
+export const packageClosure = (
+  names: string[],
+  fromDir: string,
+): Map<string, string> => {
   const found = new Map<string, string>();
   const visit = (name: string, from: string) => {
     if (found.has(name)) return;
     const dir = packageDirOf(name, from);
     found.set(name, dir);
     const manifest = readJson<PackageJson>(path.join(dir, "package.json"));
-    for (const dependency of Object.keys(manifest.dependencies ?? {})) visit(dependency, dir);
+    for (const dependency of Object.keys(manifest.dependencies ?? {}))
+      visit(dependency, dir);
   };
   for (const name of names) visit(name, fromDir);
   return found;
@@ -64,7 +73,9 @@ export const packageClosure = (names: string[], fromDir: string): Map<string, st
  */
 export const typesOf = (entry: unknown, dir: string): string | undefined => {
   if (typeof entry === "string") {
-    const declaration = entry.endsWith(".d.ts") ? entry : entry.replace(/\.m?js$/, ".d.ts");
+    const declaration = entry.endsWith(".d.ts")
+      ? entry
+      : entry.replace(/\.m?js$/, ".d.ts");
     return fs.existsSync(path.join(dir, declaration)) ? declaration : undefined;
   }
   if (entry === null || typeof entry !== "object") return undefined;
@@ -81,18 +92,29 @@ export const typesOf = (entry: unknown, dir: string): string | undefined => {
 const substitute = (entry: unknown, value: string): unknown => {
   if (typeof entry === "string") return entry.replace("*", value);
   if (entry === null || typeof entry !== "object") return entry;
-  return Object.fromEntries(Object.entries(entry).map(([key, nested]) => [key, substitute(nested, value)]));
+  return Object.fromEntries(
+    Object.entries(entry).map(([key, nested]) => [
+      key,
+      substitute(nested, value),
+    ]),
+  );
 };
 
 /** The declaration file a bare `specifier` of one of `packages` resolves to. */
-export const declarationOf = (specifier: string, packages: Map<string, string>): string | undefined => {
+export const declarationOf = (
+  specifier: string,
+  packages: Map<string, string>,
+): string | undefined => {
   const name = packageNameOf(specifier);
   const dir = packages.get(name);
   if (dir === undefined) return undefined;
   const manifest = readJson<PackageJson>(path.join(dir, "package.json"));
   const subpath = "." + specifier.slice(name.length);
   const exports = manifest.exports;
-  if (exports === undefined) return subpath === "." && manifest.types ? path.join(dir, manifest.types) : undefined;
+  if (exports === undefined)
+    return subpath === "." && manifest.types
+      ? path.join(dir, manifest.types)
+      : undefined;
   const direct = typesOf(exports[subpath], dir);
   if (direct) return path.join(dir, direct);
   for (const [pattern, entry] of Object.entries(exports)) {
@@ -101,17 +123,28 @@ export const declarationOf = (specifier: string, packages: Map<string, string>):
     const prefix = pattern.slice(0, star);
     const suffix = pattern.slice(star + 1);
     if (!subpath.startsWith(prefix) || !subpath.endsWith(suffix)) continue;
-    const target = typesOf(substitute(entry, subpath.slice(prefix.length, subpath.length - suffix.length)), dir);
+    const target = typesOf(
+      substitute(
+        entry,
+        subpath.slice(prefix.length, subpath.length - suffix.length),
+      ),
+      dir,
+    );
     if (target) return path.join(dir, target);
   }
   return undefined;
 };
 
 /** Files under `dir`, `node_modules` left out, that `keep` accepts. */
-export const filesUnder = (dir: string, keep: (file: string) => boolean): string[] =>
+export const filesUnder = (
+  dir: string,
+  keep: (file: string) => boolean,
+): string[] =>
   fs
     .readdirSync(dir, { recursive: true, encoding: "utf8" })
-    .filter((file) => !file.split(path.sep).includes("node_modules") && keep(file))
+    .filter(
+      (file) => !file.split(path.sep).includes("node_modules") && keep(file),
+    )
     .map((file) => path.join(dir, file));
 
 /** The specifier that imports `toFile` from `fromFile`, a declaration named by its `.js`. */
@@ -129,7 +162,10 @@ export const relativeSpecifier = (fromFile: string, toFile: string): string => {
  * dynamic imports, re-exports and `import("x")` types. Imports in comments
  * (viem's JSDoc examples) stay as written.
  */
-export const rewriteSpecifiers = (code: string, replace: (specifier: string) => string | undefined): string => {
+export const rewriteSpecifiers = (
+  code: string,
+  replace: (specifier: string) => string | undefined,
+): string => {
   const { importedFiles } = ts.preProcessFile(code, true, true);
   let rewritten = "";
   let copiedUpTo = 0;
@@ -151,9 +187,14 @@ export const bareSpecifiers = (code: string): string[] =>
     .filter(isBareSpecifier);
 
 /** Where a file of one of `packages` lands under `typesDir`. */
-export const vendoredPath = (file: string, packages: Map<string, string>, typesDir: string): string => {
+export const vendoredPath = (
+  file: string,
+  packages: Map<string, string>,
+  typesDir: string,
+): string => {
   for (const [name, dir] of packages) {
-    if (file.startsWith(dir + path.sep)) return path.join(typesDir, name, path.relative(dir, file));
+    if (file.startsWith(dir + path.sep))
+      return path.join(typesDir, name, path.relative(dir, file));
   }
   throw new Error(`${file} is in no vendored package`);
 };
@@ -163,21 +204,38 @@ export const vendoredPath = (file: string, packages: Map<string, string>, typesD
  * with each import of one of them rewritten to the relative path of its
  * declaration.
  */
-export const vendorTypes = (packages: Map<string, string>, typesDir: string): void => {
+export const vendorTypes = (
+  packages: Map<string, string>,
+  typesDir: string,
+): void => {
   for (const [name, dir] of packages) {
     // Declarations resolve their relative imports by their package's module
     // format: rescript-schema's CommonJS `S.d.ts` imports `../RescriptSchema.gen`
     // without an extension, which envio's `"type": "module"` would refuse.
-    const { type } = readJson<PackageJson & { type?: string }>(path.join(dir, "package.json"));
+    const { type } = readJson<PackageJson & { type?: string }>(
+      path.join(dir, "package.json"),
+    );
     fs.mkdirSync(path.join(typesDir, name), { recursive: true });
-    fs.writeFileSync(path.join(typesDir, name, "package.json"), JSON.stringify({ type: type ?? "commonjs" }));
+    fs.writeFileSync(
+      path.join(typesDir, name, "package.json"),
+      JSON.stringify({ type: type ?? "commonjs" }),
+    );
     for (const file of filesUnder(dir, (name) => name.endsWith(".d.ts"))) {
       const target = vendoredPath(file, packages, typesDir);
-      const rewritten = rewriteSpecifiers(fs.readFileSync(file, "utf8"), (specifier) => {
-        if (!isBareSpecifier(specifier)) return undefined;
-        const declaration = declarationOf(specifier, packages);
-        return declaration && relativeSpecifier(target, vendoredPath(declaration, packages, typesDir));
-      });
+      const rewritten = rewriteSpecifiers(
+        fs.readFileSync(file, "utf8"),
+        (specifier) => {
+          if (!isBareSpecifier(specifier)) return undefined;
+          const declaration = declarationOf(specifier, packages);
+          return (
+            declaration &&
+            relativeSpecifier(
+              target,
+              vendoredPath(declaration, packages, typesDir),
+            )
+          );
+        },
+      );
       fs.mkdirSync(path.dirname(target), { recursive: true });
       fs.writeFileSync(target, rewritten);
     }
@@ -189,21 +247,40 @@ export const vendorTypes = (packages: Map<string, string>, typesDir: string): vo
  * A package that ships none (@rescript/runtime, rescript-schema) gets a notice
  * of what its package.json declares.
  */
-export const vendorLicenses = (packages: Map<string, string>, licensesDir: string): void => {
+export const vendorLicenses = (
+  packages: Map<string, string>,
+  licensesDir: string,
+): void => {
   fs.mkdirSync(licensesDir, { recursive: true });
   for (const [name, dir] of packages) {
-    const manifest = readJson<PackageJson & { license?: string; repository?: string | { url?: string }; author?: unknown }>(
-      path.join(dir, "package.json"),
+    const manifest = readJson<
+      PackageJson & {
+        license?: string;
+        repository?: string | { url?: string };
+        author?: unknown;
+      }
+    >(path.join(dir, "package.json"));
+    const target = path.join(
+      licensesDir,
+      `${name.replace("/", "__")}@${manifest.version}.txt`,
     );
-    const target = path.join(licensesDir, `${name.replace("/", "__")}@${manifest.version}.txt`);
-    const license = fs.readdirSync(dir).find((file) => /^licen[cs]e/i.test(file));
+    const license = fs
+      .readdirSync(dir)
+      .find((file) => /^licen[cs]e/i.test(file));
     if (license !== undefined) {
       fs.copyFileSync(path.join(dir, license), target);
       continue;
     }
-    if (manifest.license === undefined) throw new Error(`${name} declares no license to vendor it under`);
-    const repository = typeof manifest.repository === "string" ? manifest.repository : manifest.repository?.url;
-    const author = typeof manifest.author === "string" ? manifest.author : JSON.stringify(manifest.author);
+    if (manifest.license === undefined)
+      throw new Error(`${name} declares no license to vendor it under`);
+    const repository =
+      typeof manifest.repository === "string"
+        ? manifest.repository
+        : manifest.repository?.url;
+    const author =
+      typeof manifest.author === "string"
+        ? manifest.author
+        : JSON.stringify(manifest.author);
     fs.writeFileSync(
       target,
       [
@@ -227,18 +304,28 @@ export const bundle = async (options: {
   entryPoints: { in: string; out: string }[];
   outdir: string;
   external?: string[];
+  /** Where shared chunks go, relative to `outdir`; defaults to `chunks/`. */
+  chunkNames?: string;
+  outExtension?: string;
+  plugins?: esbuild.Plugin[];
 }): Promise<void> => {
   const result = await esbuild.build({
     absWorkingDir: options.fromDir,
     entryPoints: options.entryPoints,
-    nodePaths: [path.join(options.fromDir, "node_modules"), path.dirname(options.fromDir)],
+    nodePaths: [
+      path.join(options.fromDir, "node_modules"),
+      path.dirname(options.fromDir),
+    ],
     bundle: true,
     splitting: true,
     format: "esm",
     platform: "node",
     target: "node22",
     outdir: options.outdir,
-    chunkNames: "chunks/[name]-[hash]",
+    chunkNames: options.chunkNames ?? "chunks/[name]-[hash]",
+    ...(options.outExtension
+      ? { outExtension: { ".js": options.outExtension } }
+      : {}),
     // Whitespace and syntax only: identifiers keep their names, so stack
     // traces read as the package's own.
     minifyWhitespace: true,
@@ -249,6 +336,7 @@ export const bundle = async (options: {
     keepNames: true,
     legalComments: "none",
     external: options.external ?? [],
+    plugins: options.plugins ?? [],
     // CommonJS modules (ws, dotenv) call `require` for Node built-ins, which
     // an ES module does not have.
     banner: {
@@ -256,5 +344,8 @@ export const bundle = async (options: {
     },
     logLevel: "warning",
   });
-  if (result.errors.length > 0) throw new Error(`esbuild failed to bundle ${options.entryPoints.map((entry) => entry.in).join(", ")}`);
+  if (result.errors.length > 0)
+    throw new Error(
+      `esbuild failed to bundle ${options.entryPoints.map((entry) => entry.in).join(", ")}`,
+    );
 };

@@ -9,7 +9,11 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { builtinModules } from "node:module";
-import { ENVIO_DIR, isRescriptSource, readPublishFiles } from "./build-artifact.ts";
+import {
+  ENVIO_DIR,
+  isRescriptSource,
+  readPublishFiles,
+} from "./build-artifact.ts";
 import { bareSpecifiers, packageNameOf } from "./vendoring.ts";
 
 // License files that must ship inside the licenses/ directory.
@@ -21,11 +25,12 @@ const REQUIRED_LICENSES = [
 ];
 
 // Some .res.mjs files that must exist (proves ReScript compiled)
+// envio's modules are bundled (bundle-envio.ts) into these entries, which
+// import BigDecimal.js as a file of its own.
 const REQUIRED_COMPILED = [
-  "src/Envio.res.mjs",
-  "src/Config.res.mjs",
-  "src/Main.res.mjs",
+  "src/index.mjs",
   "src/Bin.res.mjs",
+  "src/bigdecimal/BigDecimal.js",
 ];
 
 // Imports a bundled module may make of what the artifact does not ship, as
@@ -46,9 +51,16 @@ const REQUIRED_VENDORED_VIEM = [
  * What it must ship is read from the source package, `envioDir`, not from the
  * artifact's own package.json, so a bad build can't approve itself.
  */
-export function verifyArtifact(dir: string, envioDir: string = ENVIO_DIR): string[] {
+export function verifyArtifact(
+  dir: string,
+  envioDir: string = ENVIO_DIR,
+): string[] {
   const errors: string[] = [];
-  const requiredFiles = [...readPublishFiles(envioDir), "package.json", "README.md"];
+  const requiredFiles = [
+    ...readPublishFiles(envioDir),
+    "package.json",
+    "README.md",
+  ];
 
   // Check all required files/dirs exist
   for (const file of requiredFiles) {
@@ -87,17 +99,33 @@ export function verifyArtifact(dir: string, envioDir: string = ENVIO_DIR): strin
     }
   }
 
-  for (const file of fs.readdirSync(dir, { recursive: true, encoding: "utf-8" })) {
+  for (const file of fs.readdirSync(dir, {
+    recursive: true,
+    encoding: "utf-8",
+  })) {
     if (/\.m?js$/.test(file)) {
-      for (const specifier of bareSpecifiers(fs.readFileSync(path.join(dir, file), "utf-8"))) {
+      for (const specifier of bareSpecifiers(
+        fs.readFileSync(path.join(dir, file), "utf-8"),
+      )) {
         const name = packageNameOf(specifier);
         if (!builtinModules.includes(name) && !OPTIONAL_IMPORTS.has(name)) {
-          errors.push(`${file} imports ${specifier}, which the artifact neither ships nor depends on`);
+          errors.push(
+            `${file} imports ${specifier}, which the artifact neither ships nor depends on`,
+          );
         }
       }
     }
+    // Every module of envio's own is in the bundle (bundle-envio.ts): one file
+    // per ReScript module costs a process tens of milliseconds to load.
+    if (file.endsWith(".res.mjs") && file !== path.join("src", "Bin.res.mjs")) {
+      errors.push(
+        `Unbundled module in artifact, bundle-envio.ts should have bundled it: ${file}`,
+      );
+    }
     if (isRescriptSource(file)) {
-      errors.push(`ReScript source in artifact, only its compiled .res.mjs should ship: ${file}`);
+      errors.push(
+        `ReScript source in artifact, only its compiled .res.mjs should ship: ${file}`,
+      );
     }
   }
 
@@ -108,15 +136,22 @@ export function verifyArtifact(dir: string, envioDir: string = ENVIO_DIR): strin
     try {
       pkg = JSON.parse(fs.readFileSync(pkgPath, "utf-8"));
     } catch (e) {
-      errors.push(`package.json read/parse error: ${(e as Error).message} for ${pkgPath}`);
+      errors.push(
+        `package.json read/parse error: ${(e as Error).message} for ${pkgPath}`,
+      );
     }
     if (pkg) {
       if (pkg.private) errors.push("package.json still has private: true");
-      if (pkg.bin !== "./bin.mjs") errors.push(`package.json bin is "${pkg.bin}", expected "./bin.mjs"`);
-      if (!pkg.optionalDependencies) errors.push("package.json missing optionalDependencies");
-      if (pkg.dependencies) errors.push("package.json has dependencies: the artifact bundles them (vendor-dependencies.ts)");
-      if (pkg.devDependencies) errors.push("package.json still has devDependencies");
-
+      if (pkg.bin !== "./bin.mjs")
+        errors.push(`package.json bin is "${pkg.bin}", expected "./bin.mjs"`);
+      if (!pkg.optionalDependencies)
+        errors.push("package.json missing optionalDependencies");
+      if (pkg.dependencies)
+        errors.push(
+          "package.json has dependencies: the artifact bundles them (vendor-dependencies.ts)",
+        );
+      if (pkg.devDependencies)
+        errors.push("package.json still has devDependencies");
     }
   }
 

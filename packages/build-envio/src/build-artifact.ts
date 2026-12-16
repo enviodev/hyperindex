@@ -5,7 +5,8 @@
  * 1. Compiles ReScript sources (in-source, inside packages/envio)
  * 2. Vendors the pinned viem into packages/envio/viem/vendor (vendor-viem.ts)
  * 3. Copies publish-worthy files into a dist directory
- * 4. Bundles envio's npm dependencies into it (vendor-dependencies.ts)
+ * 4. Bundles envio's JavaScript and its npm dependencies there (bundle-envio.ts),
+ *    with their declarations and licenses (vendor-dependencies.ts)
  * 3. Writes a publish-ready package.json into dist
  *
  * Usage:
@@ -18,6 +19,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { execSync } from "node:child_process";
 import { parseArgs } from "node:util";
+import { bundleEnvio } from "./bundle-envio.ts";
 import { vendorDependencies } from "./vendor-dependencies.ts";
 import { vendorViem } from "./vendor-viem.ts";
 
@@ -45,7 +47,7 @@ export type BuildOptions = {
 
 const REPO_ROOT = path.resolve(
   import.meta.dirname ?? path.dirname(new URL(import.meta.url).pathname),
-  "../../../"
+  "../../../",
 );
 
 export const ENVIO_DIR = path.join(REPO_ROOT, "packages/envio");
@@ -63,7 +65,7 @@ const LICENSES_DIR = path.join(REPO_ROOT, "licenses");
 export function buildPackageJson(
   devPkg: Record<string, unknown>,
   version: string,
-  platformPkgVersion: string
+  platformPkgVersion: string,
 ): Record<string, unknown> {
   const pkg: Record<string, unknown> = { ...devPkg };
 
@@ -131,7 +133,8 @@ export function copyLicenses(licensesDir: string, destDir: string): void {
  * Copies a file or directory recursively from src to dest.
  */
 // ReScript sources: the runtime loads only their compiled `.res.mjs`.
-export const isRescriptSource = (file: string): boolean => /\.resi?$/.test(file);
+export const isRescriptSource = (file: string): boolean =>
+  /\.resi?$/.test(file);
 
 function copyRecursive(src: string, dest: string): void {
   const stat = fs.statSync(src);
@@ -152,7 +155,9 @@ function copyRecursive(src: string, dest: string): void {
  * only list of what the artifact ships.
  */
 export function readPublishFiles(envioDir: string): string[] {
-  const pkg = JSON.parse(fs.readFileSync(path.join(envioDir, "package.json"), "utf-8"));
+  const pkg = JSON.parse(
+    fs.readFileSync(path.join(envioDir, "package.json"), "utf-8"),
+  );
   return pkg.files;
 }
 
@@ -199,17 +204,20 @@ export async function build(opts: BuildOptions): Promise<void> {
   copyPublishFiles(envioDir, outDir);
   console.log(`Copied publish files to ${outDir}`);
 
-  const vendored = await vendorDependencies(outDir, envioDir);
-  console.log(`Bundled ${vendored.join(", ")} into ${path.join(outDir, "src", "vendor")}`);
+  await bundleEnvio(outDir, envioDir);
+  const vendored = vendorDependencies(outDir, envioDir);
+  console.log(
+    `Bundled envio's modules and ${vendored.join(", ")} into ${path.join(outDir, "src")}`,
+  );
 
   // 3. Write publish-ready package.json into dist
   const devPkg = JSON.parse(
-    fs.readFileSync(path.join(envioDir, "package.json"), "utf-8")
+    fs.readFileSync(path.join(envioDir, "package.json"), "utf-8"),
   );
   const publishPkg = buildPackageJson(devPkg, opts.version, platformPkgVersion);
   fs.writeFileSync(
     path.join(outDir, "package.json"),
-    JSON.stringify(publishPkg, null, 2) + "\n"
+    JSON.stringify(publishPkg, null, 2) + "\n",
   );
   console.log(`Wrote publish package.json (version=${opts.version})`);
 

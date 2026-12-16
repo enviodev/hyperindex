@@ -40,12 +40,21 @@ const BROWSER_ONLY_SUBPATHS = new Set(["./window"]);
 
 /** viem's Node subpaths: `.` → `index`, `./chains/utils` → `chains/utils`. */
 export const viemSubpaths = (viemDir: string): string[] =>
-  Object.keys(readJson<PackageJson>(path.join(viemDir, "package.json")).exports ?? {})
-    .filter((subpath) => subpath !== "./package.json" && !BROWSER_ONLY_SUBPATHS.has(subpath));
+  Object.keys(
+    readJson<PackageJson>(path.join(viemDir, "package.json")).exports ?? {},
+  ).filter(
+    (subpath) =>
+      subpath !== "./package.json" && !BROWSER_ONLY_SUBPATHS.has(subpath),
+  );
 
-export const subpathFile = (subpath: string): string => (subpath === "." ? "index" : subpath.slice(2));
+export const subpathFile = (subpath: string): string =>
+  subpath === "." ? "index" : subpath.slice(2);
 
-const vendorJs = (viemDir: string, subpaths: string[], jsDir: string): Promise<void> =>
+const vendorJs = (
+  viemDir: string,
+  subpaths: string[],
+  jsDir: string,
+): Promise<void> =>
   bundle({
     fromDir: viemDir,
     entryPoints: subpaths.map((subpath) => ({
@@ -62,14 +71,26 @@ const vendorJs = (viemDir: string, subpaths: string[], jsDir: string): Promise<v
  * `./viem/<subpath>` entries of envio's exports map point at, as
  * viem's own exports map does.
  */
-const vendorTypeEntries = (viemDir: string, subpaths: string[], typesDir: string): void => {
+const vendorTypeEntries = (
+  viemDir: string,
+  subpaths: string[],
+  typesDir: string,
+): void => {
   const { exports } = readJson<PackageJson>(path.join(viemDir, "package.json"));
   for (const subpath of subpaths) {
     const declaration = typesOf(exports?.[subpath], viemDir);
-    if (declaration === undefined) throw new Error(`viem's ${subpath} declares no types`);
-    const entry = path.join(typesDir, "entries", `${subpathFile(subpath)}.d.ts`);
+    if (declaration === undefined)
+      throw new Error(`viem's ${subpath} declares no types`);
+    const entry = path.join(
+      typesDir,
+      "entries",
+      `${subpathFile(subpath)}.d.ts`,
+    );
     fs.mkdirSync(path.dirname(entry), { recursive: true });
-    fs.writeFileSync(entry, `export * from "${relativeSpecifier(entry, path.join(typesDir, "viem", declaration))}";\n`);
+    fs.writeFileSync(
+      entry,
+      `export * from "${relativeSpecifier(entry, path.join(typesDir, "viem", declaration))}";\n`,
+    );
   }
 };
 
@@ -78,15 +99,28 @@ const vendorTypeEntries = (viemDir: string, subpaths: string[], typesDir: string
  * pattern would also catch envio/viem's own files. Throws when the map and
  * the pinned viem's subpaths differ.
  */
-export const checkSubpathExports = (envioDir: string, subpaths: string[]): void => {
-  const { exports } = readJson<PackageJson>(path.join(envioDir, "package.json"));
+export const checkSubpathExports = (
+  envioDir: string,
+  subpaths: string[],
+): void => {
+  const { exports } = readJson<PackageJson>(
+    path.join(envioDir, "package.json"),
+  );
   const expected = subpaths
     .filter((subpath) => subpath !== ".")
     .map((subpath) => {
       const file = subpathFile(subpath);
-      return [`./viem/${file}`, { types: `./viem/vendor/types/entries/${file}.d.ts`, default: `./viem/vendor/js/${file}.js` }];
+      return [
+        `./viem/${file}`,
+        {
+          types: `./viem/vendor/types/entries/${file}.d.ts`,
+          default: `./viem/vendor/js/${file}.js`,
+        },
+      ];
     });
-  const actual = Object.entries(exports ?? {}).filter(([key]) => key.startsWith("./viem/"));
+  const actual = Object.entries(exports ?? {}).filter(([key]) =>
+    key.startsWith("./viem/"),
+  );
   if (JSON.stringify(actual) !== JSON.stringify(expected)) {
     throw new Error(
       `packages/envio/package.json "exports" must list viem's subpaths, in viem's order, right after "./viem":\n` +
@@ -96,7 +130,9 @@ export const checkSubpathExports = (envioDir: string, subpaths: string[]): void 
 };
 
 /** Vendors the pinned viem into `<envioDir>/viem/vendor`; returns that directory. */
-export async function vendorViem(envioDir: string = ENVIO_DIR): Promise<string> {
+export async function vendorViem(
+  envioDir: string = ENVIO_DIR,
+): Promise<string> {
   const packages = packageClosure(["viem"], envioDir);
   const viemDir = packages.get("viem")!;
   const { version } = readJson<PackageJson>(path.join(viemDir, "package.json"));
@@ -110,11 +146,16 @@ export async function vendorViem(envioDir: string = ENVIO_DIR): Promise<string> 
       .update(fs.readFileSync(path.join(import.meta.dirname, "vendoring.ts")))
       .digest("hex"),
   };
-  if (fs.existsSync(stampPath) && JSON.stringify(readJson(stampPath)) === JSON.stringify(stamp)) {
+  if (
+    fs.existsSync(stampPath) &&
+    JSON.stringify(readJson(stampPath)) === JSON.stringify(stamp)
+  ) {
     return vendorDir;
   }
 
-  console.log(`Vendoring viem@${version} into ${path.relative(REPO_ROOT, vendorDir)}`);
+  console.log(
+    `Vendoring viem@${version} into ${path.relative(REPO_ROOT, vendorDir)}`,
+  );
   fs.rmSync(vendorDir, { recursive: true, force: true });
   const subpaths = viemSubpaths(viemDir);
   await vendorJs(viemDir, subpaths, path.join(vendorDir, "js"));
@@ -131,5 +172,7 @@ if (process.argv[1] === import.meta.filename) {
     options: { "envio-dir": { type: "string" } },
     strict: true,
   });
-  await vendorViem(values["envio-dir"] ? path.resolve(values["envio-dir"]) : ENVIO_DIR);
+  await vendorViem(
+    values["envio-dir"] ? path.resolve(values["envio-dir"]) : ENVIO_DIR,
+  );
 }
