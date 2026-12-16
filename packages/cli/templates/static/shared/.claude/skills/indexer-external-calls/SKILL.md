@@ -132,7 +132,7 @@ indexer.onEvent({ contract: "Pool", event: "Swap" }, async ({ event, context }) 
 - At least once: an attempt that throws or times out is retried with `retry.backoff`, and a restart sends what was saved and not yet sent. Make the receiver idempotent, for example by a key built from the input.
 - Indexing does not wait for a delivery. A failing one logs a warning at most once a minute.
 - `giveUpAfter: "never"` retries until it succeeds. A duration (at most 1 day) drops the delivery once that long has passed since its first attempt.
-- Reorgs: a delivery of a removed block that was not sent yet is never sent. One already sent is not taken back, and the replayed block sends its own. Call a delivery from `indexer.onRollback` to tell the receiver: it is sent after the removed blocks' running attempts end, and before the replayed blocks' deliveries.
+- Reorgs: a delivery of a removed block that was not sent yet is never sent, unless the indexer stops after finding the reorg and before saving the rollback: the next run can send it before it finds the reorg again. One already sent is not taken back, and the replayed block sends its own. Call a delivery from `indexer.onRollback` to tell the receiver: it is sent after the removed blocks' running attempts end, and before the replayed blocks' deliveries.
 - Deliveries are sent in parallel and can arrive in any order (`ordering: "unordered"` is required). `crossChain` must be `false`: each chain saves and sends its own.
 - At the end block the indexer exits once every delivery is sent or given up.
 - Each call is a row in the table `envio_deliveries`, with `status` `pending`, `succeeded`, `given_up` or `rolled_back`, its input, attempt count and last error. Rows are kept.
@@ -230,14 +230,15 @@ const getTokenMetadata = createEffect(
 | Option | Type | |
 |---|---|---|
 | `name` | `string` | required; at most 32 characters |
-| `mode` | `"readWithSpeculativeInput" \| "durableDeliveryAfterCommit"` | required; see "Sending a message after the data is saved" for the second |
-| `crossChain` | `boolean` | required |
+| `mode` | `"readWithSpeculativeInput" \| "durableDeliveryAfterCommit"` | required; a read, or a delivery (see "Sending a message after the data is saved") |
+| `crossChain` | `boolean` | required; `false` for a delivery |
+| `ordering` | `"unordered"` | required for a delivery; not for a read |
 | `input` | `S.Schema` | required |
-| `output` | `S.Schema` | required |
-| `cache` | `boolean` | `false` |
+| `output` | `S.Schema` | required for a read; not allowed for a delivery |
+| `cache` | `boolean` | `false`; not allowed for a delivery |
 | `rateLimit` | `false \| { calls, per }` | required |
 | `timeout` | duration | required |
-| `retry` | `{ backoff: { initial, factor, max }, giveUpAfter: "neverSoUnhandledErrorsBlockIndexing" }` | required; cannot be `false` |
+| `retry` | `{ backoff: { initial, factor, max }, giveUpAfter }` | required; cannot be `false`. `giveUpAfter`: `"neverSoUnhandledErrorsBlockIndexing"` for a read; `"never"` or a duration (at most 1 day) for a delivery |
 
 ## crossChain (per-chain caching)
 

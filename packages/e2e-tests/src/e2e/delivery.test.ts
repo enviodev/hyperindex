@@ -133,17 +133,23 @@ describe.skipIf(!reachable)("E2E: durable deliveries", () => {
       env: indexerEnv,
     });
     const exited = new Promise((resolve) => first.on("close", resolve));
-    // Every event saved, and each delivery tried and refused at least once.
-    await waitUntil(async () => {
-      const [[pending, attempted] = [0, 0]] = await pgRows(
-        `SELECT COUNT(*)::int AS "pending",
-           COUNT(*) FILTER (WHERE "attempt_count" > 0)::int AS "attempted"
-         FROM "${PG_SCHEMA}"."envio_deliveries" WHERE "status" = 'pending'`
-      ).catch(() => [[0, 0]]);
-      return pending === EVENTS && attempted === EVENTS;
-    }, "every delivery to be refused once");
-    first.kill("SIGINT");
-    await exited;
+    try {
+      // Every event saved, and each delivery tried and refused at least once.
+      await waitUntil(async () => {
+        const [[pending, attempted] = [0, 0]] = await pgRows(
+          `SELECT COUNT(*)::int AS "pending",
+             COUNT(*) FILTER (WHERE "attempt_count" > 0)::int AS "attempted"
+           FROM "${PG_SCHEMA}"."envio_deliveries" WHERE "status" = 'pending'`
+        ).catch(() => [[0, 0]]);
+        return pending === EVENTS && attempted === EVENTS;
+      }, "every delivery to be refused once");
+    } finally {
+      // Stopped on every path: it retries the refused deliveries without end.
+      first.kill("SIGINT");
+      const forceKill = setTimeout(() => first.kill("SIGKILL"), 30_000);
+      await exited;
+      clearTimeout(forceKill);
+    }
     const afterStop = await deliveriesByStatus();
 
     webhook.failAll = false;

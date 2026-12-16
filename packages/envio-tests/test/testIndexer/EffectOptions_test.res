@@ -182,6 +182,13 @@ describe("createEffect", () => {
         // @ts-expect-error A delivery spells never differently.
         createEffect({ ...delivery, retry: { ...delivery.retry, giveUpAfter: "neverSoUnhandledErrorsBlockIndexing" } }, send)
       ),
+      deliveryNoRetry: message(() => {
+        const { retry: _, ...options } = delivery;
+        // @ts-expect-error retry is required.
+        return createEffect(options, send);
+      }),
+      // @ts-expect-error retry can't be turned off.
+      deliveryRetryOff: message(() => createEffect({ ...delivery, retry: false }, send)),
       deliveryGiveUpOverADay: message(() =>
         createEffect({ ...delivery, retry: { ...delivery.retry, giveUpAfter: { days: 1, seconds: 1 } } }, send)
       ),
@@ -236,6 +243,10 @@ describe("createEffect", () => {
         'Effect "notifySwap": the option "ordering" is required with mode "durableDeliveryAfterCommit". Deliveries are sent in parallel and can arrive in any order. Write ordering: "unordered"',
       deliveryGiveUpRead:
         'Effect "notifySwap": "retry.giveUpAfter" must be "never" or a duration with mode "durableDeliveryAfterCommit". "never" retries a delivery until it succeeds. A duration, for example { hours: 1 }, drops the delivery once that long has passed since its first attempt.',
+      deliveryNoRetry:
+        'Effect "notifySwap": the option "retry" is required with mode "durableDeliveryAfterCommit". It sets how a failed attempt is retried. Example: retry: { backoff: { initial: { milliseconds: 250 }, factor: 2, max: { seconds: 10 } }, giveUpAfter: "never" }',
+      deliveryRetryOff:
+        'Effect "notifySwap": "retry" cannot be turned off. State the policy, for example: retry: { backoff: { initial: { milliseconds: 250 }, factor: 2, max: { seconds: 10 } }, giveUpAfter: "never" }',
       deliveryGiveUpOverADay:
         'Effect "notifySwap": "retry.giveUpAfter" adds up to 86401000 ms. The longest supported is 1 day.',
       longName:

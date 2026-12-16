@@ -1047,8 +1047,8 @@ impl Indexer {
     }
 
     /// Records where deliveries' attempts got to, in one transaction: sent,
-    /// failed and retried, given up. `at` (Unix milliseconds) is when the
-    /// sent and given-up ones finished.
+    /// failed and retried, given up. A sent or given-up one is finished at its
+    /// `attempt_ended_at`.
     #[napi]
     pub async fn record_delivery_outcomes(
         &self,

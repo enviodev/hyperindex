@@ -115,6 +115,9 @@ type t = {
   boundaries: Map.t<ChainId.t, array<row>>,
   // A rollback is on its way: nothing starts until its write commits.
   mutable isPaused: bool,
+  // Between a rollback's prepare and its commit, before it has a diff for a
+  // write to take.
+  mutable isPreparingRollback: bool,
   // Waiting for the one `recordDeliveryOutcomes` at a time.
   mutable outcomes: outcomes,
   mutable isRecording: bool,
@@ -130,6 +133,7 @@ let make = () => {
   lanes: Map.make(),
   boundaries: Map.make(),
   isPaused: false,
+  isPreparingRollback: false,
   outcomes: emptyOutcomes(),
   isRecording: false,
   drainWaiters: [],

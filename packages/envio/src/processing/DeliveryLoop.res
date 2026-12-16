@@ -105,15 +105,13 @@ let inBackground = (state: HostState.t, work: promise<unit>, ~operation) =>
   })
   ->ignore
 
-// The failures a write records: each row's latest, and none for a row the
-// same write finishes. A slow write leaves several outcomes of one row to the
-// next; an UPDATE matching a row twice keeps either, and the failed one runs
-// after the succeeded one.
-let latestFailures = ({succeeded, failed, givenUp}: Delivery.outcomes) => {
+// The failures a write records: each row's latest. A slow write leaves
+// several outcomes of one row to the next; an UPDATE matching a row twice
+// keeps either. The failures run first, so a row the same write finishes
+// keeps its last error and gets its final attempt from the finishing one.
+let latestFailures = (failed: array<Delivery.outcome>) => {
   let byRow = Map.make()
   failed->Array.forEach((outcome: Delivery.outcome) => byRow->Map.set(outcome.row, outcome))
-  succeeded->Array.forEach((outcome: Delivery.outcome) => byRow->Map.delete(outcome.row)->ignore)
-  givenUp->Array.forEach((outcome: Delivery.outcome) => byRow->Map.delete(outcome.row)->ignore)
   byRow->Map.values->Iterator.toArray
 }
 
@@ -121,7 +119,7 @@ let latestFailures = ({succeeded, failed, givenUp}: Delivery.outcomes) => {
 // while the last one was on its way.
 let rec recordOutcomes = async (state: HostState.t) => {
   let loop = state->HostState.deliveries
-  let {succeeded, failed, givenUp} as outcomes = loop.outcomes
+  let {succeeded, failed, givenUp} = loop.outcomes
   if (
     !loop.isRecording &&
     (succeeded->Utils.Array.notEmpty ||
@@ -134,7 +132,7 @@ let rec recordOutcomes = async (state: HostState.t) => {
     let _ = await state->ConnectionRetry.retryUntilReachable(~operation="delivery outcomes", () =>
       storage.recordDeliveryOutcomes(
         ~succeeded=succeeded->Array.map(outcomeOf),
-        ~failed=outcomes->latestFailures->Array.map(outcomeOf),
+        ~failed=failed->latestFailures->Array.map(outcomeOf),
         ~givenUp=givenUp->Array.map(outcomeOf),
       )
     )
@@ -472,7 +470,11 @@ and read = async (state: HostState.t, lane: lane) => {
   )
   lane.isReading = false
   switch read {
-  | Some(_) if lane.rollbacks !== rollbacks => lane.hasMore = true
+  // A rollback on its way may have written already, so the rows can include
+  // replayed ones whose commit the lane hears of with the rollback's: read
+  // again after it.
+  | Some(_) if lane.rollbacks !== rollbacks || (state->HostState.deliveries).isPaused =>
+    lane.hasMore = true
   | Some(stored) =>
     stored->Array.forEach(stored => lane.rows->Set.add(lane->rowOf(stored)))
     lane->changeUnread(~by=-(stored->Array.length))
@@ -658,7 +660,16 @@ let recountUnread = (state: HostState.t, lane: lane, ~upTo) => {
 
 // Holds back every new attempt and read until the rollback's write commits,
 // so nothing is sent from a block it removes.
-let pause = (state: HostState.t) => (state->HostState.deliveries).isPaused = true
+let pause = (state: HostState.t) => {
+  let loop = state->HostState.deliveries
+  loop.isPaused = true
+  loop.isPreparingRollback = true
+}
+
+// The rollback's diff is armed for the next write, whose commit resumes
+// sending.
+let rollbackArmed = (state: HostState.t) =>
+  (state->HostState.deliveries).isPreparingRollback = false
 
 // The write committed: the rows of the blocks its rollback removed leave their
 // lanes, and its deliveries join theirs.
@@ -728,10 +739,20 @@ let onWriteCommitted = (
           firstAttemptedAt: None,
           state: Waiting,
         }
+        let isRead = switch lane.cursor {
+        | Some((checkpointId, index)) =>
+          saved.checkpointId < checkpointId ||
+            (saved.checkpointId === checkpointId && saved.index <= index)
+        | None => false
+        }
         if saved.isRollbackBoundary {
           let rows = loop.boundaries->Map.get(saved.chainId)->Option.getOr([])
           rows->Array.push(row)->ignore
           loop.boundaries->Map.set(saved.chainId, rows)
+        } else if isRead {
+          // A read from storage saw the commit before the run was told of it,
+          // took the row and counted it out of `unread`: it is in the lane.
+          lane->changeUnread(~by=1)
         } else if lane->keepsCommit {
           lane.rows->Set.add(row)
           lane.cursor = Some((saved.checkpointId, saved.index))
@@ -742,7 +763,14 @@ let onWriteCommitted = (
       }
     )
   }
-  if rollback->Option.isSome {
+
+  // A rollback prepared while this write was on its way removes rows of its
+  // own, so sending waits for the write that carries it.
+  if (
+    rollback->Option.isSome &&
+    !loop.isPreparingRollback &&
+    state->HostState.pendingRollback->Option.isNone
+  ) {
     loop.isPaused = false
   }
   state->pump

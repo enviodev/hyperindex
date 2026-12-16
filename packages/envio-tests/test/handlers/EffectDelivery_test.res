@@ -40,7 +40,7 @@ const send = async (name: string, input: { pool: string; amount: bigint }, chain
   const left = s.failures[key];
   if (left === "always" || (typeof left === "number" && left > 0)) {
     if (typeof left === "number") s.failures[key] = left - 1;
-    throw new Error(key + " failed");
+    throw new Error(key + " failed on attempt " + s.attempts.filter((attempted) => attempted === key).length);
   }
   s.sent.push(key + " amount " + input.amount + " on chain " + chainId);
   s.timeline.push("sent " + key);
@@ -198,6 +198,10 @@ let setState: (
 }`)
 let readState: unit => state = %raw(`() => globalThis.effectDelivery`)
 let noteTimeline: string => unit = %raw(`(line) => globalThis.effectDelivery.timeline.push(line)`)
+// Resolves once the callbacks already queued have run, promise ones included.
+let afterPendingCallbacks: unit => promise<
+  unit,
+> = %raw(`() => new Promise((resolve) => setImmediate(resolve))`)
 
 let start = (
   ~failures=[],
@@ -389,7 +393,7 @@ describe("A delivery", () => {
             ~firstAttemptedAt=0.,
             ~lastAttemptedAt=3000.,
             ~finishedAt=3000.,
-            ~lastError="notifySwap:p5 failed",
+            ~lastError="notifySwap:p5 failed on attempt 2",
           ),
           row(
             ~checkpointId=3,
@@ -446,7 +450,7 @@ describe("A delivery", () => {
             ~firstAttemptedAt=0.,
             ~lastAttemptedAt=3000.,
             ~finishedAt=3000.,
-            ~lastError="notifySwap:p5 failed",
+            ~lastError="notifySwap:p5 failed on attempt 2",
           ),
         ],
       ))
@@ -499,7 +503,7 @@ describe("A delivery", () => {
             ~firstAttemptedAt=0.,
             ~lastAttemptedAt=303_000.,
             ~finishedAt=303_000.,
-            ~lastError="notifyBounded:p5 failed",
+            ~lastError="notifyBounded:p5 failed on attempt 11",
           ),
           row(
             ~checkpointId=2,
@@ -558,7 +562,7 @@ describe("A delivery", () => {
             ~attemptCount=1,
             ~firstAttemptedAt=0.,
             ~lastAttemptedAt=0.,
-            ~lastError="notifySwap:p5 failed",
+            ~lastError="notifySwap:p5 failed on attempt 1",
           ),
         ],
         [
@@ -570,7 +574,7 @@ describe("A delivery", () => {
             ~firstAttemptedAt=0.,
             ~lastAttemptedAt=0.,
             ~finishedAt=0.,
-            ~lastError="notifySwap:p5 failed",
+            ~lastError="notifySwap:p5 failed on attempt 1",
           ),
         ],
         ["notifySwap:p5", "notifySwap:p5"],
@@ -651,6 +655,85 @@ describe("A delivery", () => {
         attemptedAfterFirstCommit,
         readState().attempts->Array.filter(attempt => attempt === "notifySwap:p6"),
       )).toEqual((5001, []))
+    },
+  )
+
+  // https://github.com/enviodev/hyperindex/issues/1979
+  // A read from storage can see a commit before the run is told of it.
+  let commitLanded = ref(None)
+  let readEnded = ref(None)
+  scenario->Scenario.it(
+    "is attempted once when a read from storage sees its commit before the run is told of it",
+    ~sources=[{chain: 1}],
+    ~mapStorage=storage => {
+      ...storage,
+      readPendingDeliveries: async (~effectId, ~chainId, ~after, ~limit) => {
+        switch commitLanded.contents {
+        | Some((landed, _)) => await landed
+        | None => ()
+        }
+        let rows = await storage.readPendingDeliveries(~effectId, ~chainId, ~after, ~limit)
+        switch readEnded.contents {
+        | Some((_, resolve)) => resolve()
+        | None => ()
+        }
+        rows
+      },
+      writeBatch: async (
+        ~batch,
+        ~rollback,
+        ~checkpoints,
+        ~config,
+        ~updatedEffectsCache,
+        ~updatedEntities,
+        ~registeredAddresses,
+        ~deliveries,
+        ~chainMetaData,
+        ~onWrite,
+      ) => {
+        await storage.writeBatch(
+          ~batch,
+          ~rollback,
+          ~checkpoints,
+          ~config,
+          ~updatedEffectsCache,
+          ~updatedEntities,
+          ~registeredAddresses,
+          ~deliveries,
+          ~chainMetaData,
+          ~onWrite,
+        )
+        switch (commitLanded.contents, readEnded.contents) {
+        | (Some((_, land)), Some((ended, _))) if deliveries->Utils.Array.notEmpty =>
+          commitLanded := None
+          land()
+          await ended
+          await afterPendingCallbacks()
+        | _ => ()
+        }
+      },
+    },
+    async (~t, ~indexer, ~source) => {
+      start(~failures=[("notifySwap:p5", always)])
+      await deliver(source(1), ~blocks=[5])
+      await indexer.getBatchWritePromise()
+      await indexer.advanceTime(0)
+      start()
+      // The restart's first read waits until block 106's commit has landed,
+      // and the run hears of that commit only once the read ended.
+      let land = ref(() => ())
+      commitLanded := Some((Promise.make((resolve, _) => land := resolve), () => land.contents()))
+      let endRead = ref(() => ())
+      readEnded :=
+        Some((Promise.make((resolve, _) => endRead := resolve), () => endRead.contents()))
+      let resumed = await indexer.restart()
+      await deliver(source(1), ~blocks=[106], ~latest=200)
+      await resumed.getBatchWritePromise()
+      await resumed.advanceTime(0)
+      t.expect((
+        readState().attempts->Array.toSorted(String.compare),
+        await resumed->effectQueue("notifySwap"),
+      )).toEqual((["notifySwap:p106", "notifySwap:p5"], ["0"]))
     },
   )
 

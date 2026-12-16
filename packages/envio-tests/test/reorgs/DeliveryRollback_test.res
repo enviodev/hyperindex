@@ -160,6 +160,11 @@ let readState: unit => state = %raw(`() => globalThis.deliveryRollback`)
 let resolveHung: string => unit = %raw(`(key) => globalThis.deliveryRollback.hung[key].resolve()`)
 let rejectHung: string => unit = %raw(`(key) => globalThis.deliveryRollback.hung[key].reject(new Error(key + " failed"))`)
 
+// Resolves once the callbacks already queued have run, promise ones included.
+let afterPendingCallbacks: unit => promise<
+  unit,
+> = %raw(`() => new Promise((resolve) => setImmediate(resolve))`)
+
 let start = (~hang=[], ~failures=[]) => setState(~hang, ~failures=Dict.fromArray(failures))
 
 external toUnknown: 'a => unknown = "%identity"
@@ -430,6 +435,293 @@ describe("A reorg", () => {
           notifyRow(~id="a", ~block=200, "rolled_back"),
           notifyRow(~id="b", ~block=210, "succeeded"),
           rollbackRow(~toBlock=101, "succeeded"),
+        ],
+      ))
+    },
+  )
+
+  // https://github.com/enviodev/hyperindex/issues/1979
+  // The read the restart starts is held until the rollback's write landed,
+  // and the run hears of that write only once the read ended.
+  let rollbackLanded: ref<option<(promise<unit>, unit => unit)>> = ref(None)
+  let readEnded: ref<option<(promise<unit>, unit => unit)>> = ref(None)
+  singleChainScenario->Scenario.it(
+    "sends a replayed block's delivery that a read from storage saw while the rollback was on its way",
+    ~sources=[{chain: 1, methods}],
+    ~mapStorage=storage => {
+      ...storage,
+      readPendingDeliveries: async (~effectId, ~chainId, ~after, ~limit) => {
+        switch rollbackLanded.contents {
+        | Some((landed, _)) => await landed
+        | None => ()
+        }
+        let rows = await storage.readPendingDeliveries(~effectId, ~chainId, ~after, ~limit)
+        switch readEnded.contents {
+        | Some((_, resolve)) => resolve()
+        | None => ()
+        }
+        rows
+      },
+      writeBatch: async (
+        ~batch,
+        ~rollback,
+        ~checkpoints,
+        ~config,
+        ~updatedEffectsCache,
+        ~updatedEntities,
+        ~registeredAddresses,
+        ~deliveries,
+        ~chainMetaData,
+        ~onWrite,
+      ) => {
+        await storage.writeBatch(
+          ~batch,
+          ~rollback,
+          ~checkpoints,
+          ~config,
+          ~updatedEffectsCache,
+          ~updatedEntities,
+          ~registeredAddresses,
+          ~deliveries,
+          ~chainMetaData,
+          ~onWrite,
+        )
+        switch (rollbackLanded.contents, readEnded.contents, rollback) {
+        | (Some((_, land)), Some((ended, _)), Some(_)) =>
+          rollbackLanded := None
+          land()
+          await ended
+          await afterPendingCallbacks()
+        | _ => ()
+        }
+      },
+    },
+    async (~t, ~indexer, ~source) => {
+      start(~failures=[("notify:b@210", 100)])
+      let source = source(1)
+      await indexToHead(~indexer, ~source)
+      await indexer.advanceTime(0)
+      start()
+      let land = ref(() => ())
+      rollbackLanded := Some((Promise.make((resolve, _) => land := resolve), () => land.contents()))
+      let endRead = ref(() => ())
+      readEnded :=
+        Some((Promise.make((resolve, _) => endRead := resolve), () => endRead.contents()))
+      let resumed = await indexer.restart()
+      source.resolveGetHeightOrThrow(301)
+      await source.expectItemsQueries([
+        {
+          reply: Respond({
+            items: [],
+            latestFetchedBlockNumber: 301,
+            prevRangeLastBlock: {blockNumber: 300, blockHash: `0x300a`},
+          }),
+        },
+      ])
+      // Driven by hand: the held read keeps the run from looking idle,
+      // which `Scenario.driveRollback` waits for.
+      let refetched = [set(~block=150, ~id="c", ~value=1n)]
+      while rollbackLanded.contents->Option.isSome {
+        await Scenario.waitUntil(
+          () =>
+            rollbackLanded.contents->Option.isNone ||
+            source.getBlockHashesCalls->Utils.Array.notEmpty ||
+            source.pendingItemsQueries->Array.some(query => query.fromBlock <= 301),
+          ~message="the rollback to ask the source or write",
+        )
+        if source.getBlockHashesCalls->Utils.Array.notEmpty {
+          let requested = source.getBlockHashesCalls->Array.copy->Array.flat
+          source.getBlockHashesCalls->Utils.Array.clearInPlace
+          source.resolveGetBlockHashes(
+            requested->Array.map((blockNumber): ScriptedSource.blockData => {
+              blockNumber,
+              blockHash: blockNumber <= 101
+                ? `0x${blockNumber->Int.toString}`
+                : `0x${blockNumber->Int.toString}a`,
+              blockTimestamp: blockNumber,
+            }),
+          )
+        }
+        source.pendingItemsQueries
+        ->Array.filter(query => query.fromBlock <= 301)
+        ->Array.forEach(query => {
+          let latest = switch query.toBlock {
+          | Bounded(toBlock) => Math.Int.min(toBlock, 301)
+          | Unbounded => 301
+          }
+          (query->ScriptedSource.control).respond({
+            items: refetched->Array.filter(
+              (item: ScriptedSource.itemMock) =>
+                item.blockNumber >= query.fromBlock && item.blockNumber <= latest,
+            ),
+            latestFetchedBlockNumber: latest,
+          })
+        })
+      }
+      await resumed.waitUntilIdle()
+      await resumed.advanceTime(5000)
+      t.expect((readState().attempts, await resumed->statuses)).toEqual((
+        ["rollback:101", "notify:c@150"],
+        [
+          notifyRow(~id="a", ~block=50, "succeeded"),
+          notifyRow(~id="a", ~block=200, "succeeded"),
+          notifyRow(~id="b", ~block=210, "rolled_back"),
+          rollbackRow(~toBlock=101, "succeeded"),
+          notifyRow(~id="c", ~block=150, "succeeded"),
+        ],
+      ))
+    },
+  )
+
+  // https://github.com/enviodev/hyperindex/issues/1979
+  // Holds the first rollback's write until the test releases it.
+  let firstRollbackWrite: ref<option<promise<unit>>> = ref(None)
+  let firstRollbackWriteHeld = ref(false)
+  singleChainScenario->Scenario.it(
+    "sends nothing a second rollback removes while the first one's write lands",
+    ~sources=[{chain: 1, methods}],
+    ~mapStorage=storage => {
+      ...storage,
+      writeBatch: async (
+        ~batch,
+        ~rollback,
+        ~checkpoints,
+        ~config,
+        ~updatedEffectsCache,
+        ~updatedEntities,
+        ~registeredAddresses,
+        ~deliveries,
+        ~chainMetaData,
+        ~onWrite,
+      ) => {
+        switch (firstRollbackWrite.contents, rollback) {
+        | (Some(hold), Some(_)) =>
+          firstRollbackWrite := None
+          firstRollbackWriteHeld := true
+          await hold
+        | _ => ()
+        }
+        await storage.writeBatch(
+          ~batch,
+          ~rollback,
+          ~checkpoints,
+          ~config,
+          ~updatedEffectsCache,
+          ~updatedEntities,
+          ~registeredAddresses,
+          ~deliveries,
+          ~chainMetaData,
+          ~onWrite,
+        )
+      },
+    },
+    async (~t, ~indexer, ~source) => {
+      start()
+      let source = source(1)
+      await indexToHead(~indexer, ~source)
+      await indexer.advanceTime(0)
+      let release = ref(() => ())
+      firstRollbackWrite := Some(Promise.make((resolve, _) => release := resolve))
+      // Answers the source as a chain whose block hashes `hashOf` gives, until
+      // `isDone`. By hand: the held write keeps the run from looking idle,
+      // which `Scenario.driveRollback` waits for.
+      let answer = async (~hashOf, ~head, ~refetched, ~isDone, ~message) =>
+        while !isDone() {
+          await Scenario.waitUntil(
+            () =>
+              isDone() ||
+              source.getBlockHashesCalls->Utils.Array.notEmpty ||
+              source.pendingItemsQueries->Array.some(query => query.fromBlock <= head),
+            ~message,
+          )
+          if source.getBlockHashesCalls->Utils.Array.notEmpty {
+            let requested = source.getBlockHashesCalls->Array.copy->Array.flat
+            source.getBlockHashesCalls->Utils.Array.clearInPlace
+            source.resolveGetBlockHashes(
+              requested->Array.map((blockNumber): ScriptedSource.blockData => {
+                blockNumber,
+                blockHash: `0x${blockNumber->Int.toString}${hashOf(blockNumber)}`,
+                blockTimestamp: blockNumber,
+              }),
+            )
+          }
+          source.pendingItemsQueries
+          ->Array.filter(query => query.fromBlock <= head)
+          ->Array.forEach(query => {
+            let latest = switch query.toBlock {
+            | Bounded(toBlock) => Math.Int.min(toBlock, head)
+            | Unbounded => head
+            }
+            (query->ScriptedSource.control).respond({
+              items: refetched->Array.filter(
+                (item: ScriptedSource.itemMock) =>
+                  item.blockNumber >= query.fromBlock && item.blockNumber <= latest,
+              ),
+              latestFetchedBlockNumber: latest,
+            })
+          })
+        }
+      // The first reorg replays block 150, whose delivery its write saves.
+      source.resolveGetHeightOrThrow(301)
+      await source.expectItemsQueries([
+        {
+          reply: Respond({
+            items: [],
+            latestFetchedBlockNumber: 301,
+            prevRangeLastBlock: {blockNumber: 300, blockHash: `0x300a`},
+          }),
+        },
+      ])
+      await answer(
+        ~hashOf=block => block <= 101 ? "" : "a",
+        ~head=301,
+        ~refetched=[set(~block=150, ~id="c", ~value=1n)],
+        ~isDone=() => firstRollbackWriteHeld.contents,
+        ~message="the first rollback's write",
+      )
+      // A second reorg, past block 120, is found while that write is held. It
+      // rolls back to block 102, the nearest one the run kept a hash for.
+      source.resolveGetHeightOrThrow(302)
+      await source.expectItemsQueries([
+        {
+          fromBlock: 302,
+          reply: Respond({
+            items: [],
+            latestFetchedBlockNumber: 302,
+            prevRangeLastBlock: {blockNumber: 301, blockHash: `0x301b`},
+          }),
+        },
+      ])
+      await answer(
+        ~hashOf=block => block <= 120 ? "" : "b",
+        ~head=302,
+        ~refetched=[],
+        ~isDone=() => indexer.isPreparingRollback(),
+        ~message="the second rollback to start",
+      )
+      // The second rollback waits for the held write.
+      release.contents()
+      await answer(
+        ~hashOf=block => block <= 120 ? "" : "b",
+        ~head=302,
+        ~refetched=[],
+        ~isDone=() =>
+          !indexer.isResolvingReorg() &&
+          source.getBlockHashesCalls->Utils.Array.isEmpty &&
+          !(source.pendingItemsQueries->Array.some(query => query.fromBlock <= 302)),
+        ~message="the second rollback",
+      )
+      await indexer.waitUntilIdle()
+      await indexer.advanceTime(5000)
+      t.expect((readState().attempts, await indexer->statuses)).toEqual((
+        ["notify:a@50", "notify:a@200", "notify:b@210", "rollback:101", "rollback:102"],
+        [
+          notifyRow(~id="a", ~block=50, "succeeded"),
+          notifyRow(~id="a", ~block=200, "succeeded"),
+          notifyRow(~id="b", ~block=210, "succeeded"),
+          rollbackRow(~toBlock=101, "succeeded"),
+          notifyRow(~id="c", ~block=150, "rolled_back"),
+          rollbackRow(~toBlock=102, "succeeded"),
         ],
       ))
     },

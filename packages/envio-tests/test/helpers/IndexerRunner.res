@@ -152,6 +152,8 @@ type rec t = {
   isRegisteringContracts: unit => bool,
   // A reorg rollback is under way: no chain dispatches a query until it ends.
   isResolvingReorg: unit => bool,
+  // The host prepared a rollback and has not yet armed its diff for a write.
+  isPreparingRollback: unit => bool,
   // A write or another storage call is in flight. A wait that bounds itself by
   // ticks counts none of these: slow storage is progress, not a hang, and the
   // test's own timeout still catches a call that never returns.
@@ -542,6 +544,9 @@ let run = async (
     } else {
       None
     }
+    let registeredEffects = await DeliveryLoop.registerEffects(~storage, ~effects=resolveEffects())
+    // The test may have started its teardown while the effects registered.
+    throwIfClosing()
     let state = HostState.makeFromDbState(
       ~scriptedSources=scriptedSources(sourceTiming),
       ~config,
@@ -558,7 +563,7 @@ let run = async (
       ~onError,
       ~onExit?,
       ~onArrivedAtHead?,
-      ~registeredEffects=await DeliveryLoop.registerEffects(~storage, ~effects=resolveEffects()),
+      ~registeredEffects,
     )
     stateRef := Some(state)
     Clock.refuseReal := clock->Option.isSome
@@ -973,6 +978,7 @@ let run = async (
       waitUntilIdle,
       isRegisteringContracts: () => activity().isRegisteringContracts,
       isResolvingReorg: () => state->HostState.runtime->Runtime.isResolvingReorg,
+      isPreparingRollback: () => (state->HostState.deliveries).isPreparingRollback,
       isWaitingOnStorage,
       advanceTime: millis =>
         switch clock {

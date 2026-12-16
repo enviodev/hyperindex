@@ -162,6 +162,7 @@ let commitRollback = async (
     ~progressedChains,
     ~changedEntityIds=diff["changedEntityIds"],
   )
+  state->DeliveryLoop.rollbackArmed
   Runtime.RollbackCommitted()
 }
 

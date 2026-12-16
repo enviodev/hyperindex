@@ -935,17 +935,19 @@ impl Storage {
     /// Records where deliveries' attempts got to, in one transaction.
     pub(crate) async fn record_delivery_outcomes(&self, outcomes: &DeliveryOutcomes) -> Result<()> {
         let schema = self.schema();
+        // Failures first: a row the same call finishes keeps their last
+        // error, and takes its final attempt from the finishing update.
         let mut updates = Vec::new();
-        if !outcomes.succeeded.is_empty() {
-            updates.push((
-                internal::record_succeeded_deliveries(schema),
-                outcome_params(&outcomes.succeeded, OutcomeKind::Succeeded),
-            ));
-        }
         if !outcomes.failed.is_empty() {
             updates.push((
                 internal::record_failed_deliveries(schema),
                 outcome_params(&outcomes.failed, OutcomeKind::Failed),
+            ));
+        }
+        if !outcomes.succeeded.is_empty() {
+            updates.push((
+                internal::record_succeeded_deliveries(schema),
+                outcome_params(&outcomes.succeeded, OutcomeKind::Succeeded),
             ));
         }
         if !outcomes.given_up.is_empty() {

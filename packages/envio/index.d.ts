@@ -312,8 +312,10 @@ export type ReadWithSpeculativeInputOptions<Input, Output> = EffectOptionsBase<I
  *   or times out is retried per `retry`, and a restart sends what was saved
  *   and not yet sent. Make the receiver idempotent.
  * - A saved call whose block a reorg removes is not sent if it has not been
- *   yet. A call from onRollback is sent after the removed blocks' attempts
- *   end and before the replayed blocks' calls.
+ *   yet, unless the indexer stops after finding the reorg and before saving
+ *   the rollback: the next run can send it before it finds the reorg again.
+ *   A call from onRollback is sent after the removed blocks' attempts end and
+ *   before the replayed blocks' calls.
  * - At the end block, the indexer exits once every delivery is sent or given
  *   up.
  * - Each call is a row in the table `envio_deliveries`, with its status:

@@ -9,7 +9,11 @@ let deliveryMode = "durableDeliveryAfterCommit"
 let deliveryNever = "never"
 
 let backoffExample = "backoff: { initial: { milliseconds: 250 }, factor: 2, max: { seconds: 10 } }"
-let policyExample = `retry: { ${backoffExample}, giveUpAfter: "${readGiveUpAfter}" }`
+// `mode` is the user's spelling of the effect's mode.
+let policyExample = (~mode) =>
+  `retry: { ${backoffExample}, giveUpAfter: "${mode === deliveryMode
+      ? deliveryNever
+      : readGiveUpAfter}" }`
 
 let longestDurationMs = 86400000.
 
@@ -96,17 +100,20 @@ let durationMsOrThrow = (~name, ~path, value: unknown) => {
 
 let crossChainHint = "false gives each chain its own cache and rate limit and makes context.chain.id available."
 
-let missingHint = option =>
+let missingHint = (option, ~mode) =>
   switch option {
   | "timeout" => "It limits one attempt of the effect's function. Example: timeout: { seconds: 10 }"
-  | "retry" => `It sets how a failed attempt is retried. Example: ${policyExample}`
+  | "retry" => `It sets how a failed attempt is retried. Example: ${policyExample(~mode)}`
   | "crossChain" => `${crossChainHint} Example: crossChain: false`
   | "output" => "It is the schema of the value the effect returns to the handler. Example: output: S.string"
   | _ => ""
   }
 
 let failMissing = (~name, ~mode, option) =>
-  fail(~name, `the option "${option}" is required with mode "${mode}". ${missingHint(option)}`)
+  fail(
+    ~name,
+    `the option "${option}" is required with mode "${mode}". ${missingHint(option, ~mode)}`,
+  )
 
 let requireOrThrow = (raw, ~name, ~mode, option) =>
   switch raw->field(option) {
@@ -118,7 +125,10 @@ let requireOrThrow = (raw, ~name, ~mode, option) =>
 let retryOrThrow = (raw, ~name, ~mode) => {
   let retry = raw->requireOrThrow(~name, ~mode, "retry")
   if !(retry->isObject) {
-    fail(~name, `"retry" cannot be turned off. State the policy, for example: ${policyExample}`)
+    fail(
+      ~name,
+      `"retry" cannot be turned off. State the policy, for example: ${policyExample(~mode)}`,
+    )
   }
   let retry = retry->(Utils.magic: unknown => dict<unknown>)
   let backoff = switch retry->field("backoff") {
