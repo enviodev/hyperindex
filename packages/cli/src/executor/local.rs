@@ -1,13 +1,12 @@
 use crate::{
     cli_args::clap_definitions::{DbMigrateSubcommands, LocalCommandTypes, LocalDockerSubcommands},
-    config_parsing::{indexer_config::IndexerConfig, run_settings::RunSettings},
+    config_parsing::indexer_config::IndexerConfig,
     docker_env,
     executor::{HostWork, Migration, MigrationAction},
     indexer::config::{CommandFields, RunConfig},
     project_paths::ParsedProjectPaths,
 };
 use anyhow::{Context, Result};
-use std::sync::Arc;
 
 pub(super) async fn run_local(
     local_commands: &LocalCommandTypes,
@@ -20,10 +19,10 @@ pub(super) async fn run_local(
     match local_commands {
         LocalCommandTypes::Docker(subcommand) => match subcommand {
             LocalDockerSubcommands::Up => {
-                // local docker up intentionally doesn't propagate run_settings
+                // local docker up intentionally doesn't propagate its settings
                 // since it doesn't spawn the indexer; callers are expected
                 // to run `envio start`/`envio dev` afterwards, which will
-                // compute the run_settings fresh.
+                // read the settings fresh.
                 docker_env::up(docker_env::UpOptions {
                     project_root: &config.parsed_project_paths.project_root,
                     clickhouse: config.storage.clickhouse.is_some(),
@@ -37,14 +36,13 @@ pub(super) async fn run_local(
             }
         },
         LocalCommandTypes::DbMigrate(subcommand) => {
-            let env = RunSettings::from_process().map_err(anyhow::Error::msg)?;
-            let config = RunConfig::new(
+            let config = RunConfig::for_run(
                 &config,
                 &CommandFields {
                     project_flags: Some(project_flags.to_string()),
                     ..CommandFields::default()
                 },
-                Arc::new(env),
+                |_| {},
             )?;
             let action = match subcommand {
                 DbMigrateSubcommands::Up => MigrationAction::Up,

@@ -410,6 +410,11 @@ let run = async (
       | _ => None
       },
     )
+    let config = config->Config.Testing.withOverrides({
+      indexingMaxBufferSize: ?targetBufferSize,
+      ?inMemoryObjectsTarget,
+      holdRealtime: holdRealtime || superviseRun,
+    })
     let sql = TestPgSchema.client(~logger)
     clients->Array.push(sql)->ignore
     Main.setGlobalIndexer(None)
@@ -480,10 +485,6 @@ let run = async (
       ~indexer=client,
       ~registrations,
       ~sourceTiming?,
-      ~targetBufferSize?,
-      ~inMemoryObjectsTarget?,
-      ~isDevelopmentMode=false,
-      ~holdRealtime={holdRealtime || superviseRun},
       ~onError,
       ~onExit,
       ~onArrivedAtHead?,

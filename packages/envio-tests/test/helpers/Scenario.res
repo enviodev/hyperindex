@@ -221,16 +221,12 @@ let withInternalOverrides = (
   ~maxAddrInPartition,
   ~clientFilterAddressThreshold,
   ~reorgThresholdReadyTolerance,
-) => {
-  ...config,
-  maxAddrInPartition: maxAddrInPartition->Option.getOr(config.maxAddrInPartition),
-  clientFilterAddressThreshold: clientFilterAddressThreshold->Option.getOr(
-    config.clientFilterAddressThreshold,
-  ),
-  reorgThresholdReadyTolerance: reorgThresholdReadyTolerance->Option.getOr(
-    config.reorgThresholdReadyTolerance,
-  ),
-}
+) =>
+  config->Config.Testing.withOverrides({
+    maxPartitionSize: ?maxAddrInPartition,
+    ?clientFilterAddressThreshold,
+    ?reorgThresholdReadyTolerance,
+  })
 
 let run = async (
   scenario: t,
@@ -307,14 +303,15 @@ let run = async (
     )
   })
 
+  // Before the mock sources: they are set on the chains, which a config Rust
+  // makes again doesn't keep.
   let config =
-    (
-      yamlSources ? scenario.config : scenario.config->withMockSources(~sources=mocks)
-    )->withInternalOverrides(
+    scenario.config->withInternalOverrides(
       ~maxAddrInPartition,
       ~clientFilterAddressThreshold,
       ~reorgThresholdReadyTolerance,
     )
+  let config = yamlSources ? config : config->withMockSources(~sources=mocks)
 
   // `~index` picks between several mocks given for one chain, in the order
   // `~sources` listed them.

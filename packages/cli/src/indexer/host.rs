@@ -2,10 +2,9 @@
 //! runs them, and type-checks them. Everything else about the process, from
 //! the config to the exit code, is the CLI's.
 
-use napi::bindgen_prelude::{ClassInstance, FnArgs, Function, JsObjectValue, Object, Promise};
+use napi::bindgen_prelude::{ClassInstance, Function, JsObjectValue, Object, Promise};
 use napi::threadsafe_function::{ThreadsafeFunction, ThreadsafeFunctionCallMode};
 use napi::{Env, Status};
-use napi_derive::napi;
 use tokio::sync::oneshot;
 
 use super::Indexer;
@@ -19,14 +18,6 @@ type HostFunction<Args, Return> = ThreadsafeFunction<Args, Return, Args, Status,
 
 /// Work for the JavaScript thread, with the `Env` it runs under.
 type JsThreadJob = Box<dyn FnOnce(Env) + Send>;
-
-/// How `startIndexer` runs the indexer it is handed.
-#[napi(object)]
-pub(crate) struct StartIndexerOptions {
-    /// Waits for the run before entering the reorg threshold or switching to
-    /// realtime: a split run's worker, until its supervisor releases it.
-    pub hold_realtime: bool,
-}
 
 /// One process of a split run: the chains it drives and its share of the
 /// run's connection budget.
@@ -42,7 +33,7 @@ pub(crate) struct Host {
     pub(crate) logger: Logger,
     load: HostFunction<RunConfigHandle, bool>,
     type_check: HostFunction<(), Promise<bool>>,
-    start_indexer: HostFunction<FnArgs<(Indexer, StartIndexerOptions)>, Promise<bool>>,
+    start_indexer: HostFunction<Indexer, Promise<bool>>,
     js_thread: ThreadsafeFunction<JsThreadJob, (), (), Status, false, true>,
 }
 
@@ -99,13 +90,9 @@ impl Host {
     /// Loads the handlers and runs `indexer` from where it resumed. Settles
     /// when the run ends: true once it has finished, false when it failed,
     /// which JavaScript has logged. A run that keeps going never settles.
-    pub(crate) async fn start_indexer(
-        &self,
-        indexer: Indexer,
-        options: StartIndexerOptions,
-    ) -> napi::Result<bool> {
+    pub(crate) async fn start_indexer(&self, indexer: Indexer) -> napi::Result<bool> {
         self.start_indexer
-            .call_async(FnArgs::from((indexer, options)))
+            .call_async(indexer)
             .await
             .map_err(|error| host_call_failed("startIndexer", &error))?
             .await

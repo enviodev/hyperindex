@@ -57,6 +57,16 @@ type testClickHouse = {
   database: string,
 }
 
+// What a test sets that a user has no say over: `TestOverrides` in Rust.
+type testOverrides = {
+  indexingMaxBufferSize?: int,
+  inMemoryObjectsTarget?: int,
+  maxPartitionSize?: int,
+  clientFilterAddressThreshold?: int,
+  reorgThresholdReadyTolerance?: int,
+  holdRealtime?: bool,
+}
+
 // Where a test's Hasura is: `TestHasura` in Rust.
 type testHasura = {
   enabled: bool,
@@ -75,6 +85,7 @@ type testingAddon = {
   runConfigWithCommand: (runConfig, commandFields) => runConfig,
   runConfigWithClickHouse: (runConfig, option<testClickHouse>) => runConfig,
   runConfigWithHasura: (runConfig, testHasura) => runConfig,
+  runConfigWithOverrides: (runConfig, testOverrides) => runConfig,
   indexerTypes: runConfig => string,
   addMockEvent: (compiledRegistrations, ChainId.t, string, bool, bool) => int,
 }
@@ -492,6 +503,12 @@ module Testing = {
   // The same config reaching the Hasura a test made.
   let runConfigWithHasura = (config, hasura) =>
     getAddon().testing.runConfigWithHasura(config, hasura)
+
+  type overrides = testOverrides
+
+  // The same config with what a test sets that a user has no say over.
+  let runConfigWithOverrides = (config, overrides) =>
+    getAddon().testing.runConfigWithOverrides(config, overrides)
 
   // What tests read of the settings the environment gives a run.
   let environment = () => getAddon().testing.environment()

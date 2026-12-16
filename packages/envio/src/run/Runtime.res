@@ -215,26 +215,10 @@ type answer =
 
 // --- The class. ---
 
-type startConfig = {
-  targetBufferSize: float,
-  batchSize: int,
-  exitAfterFirstEventBlock: bool,
-  // Set on a process driving part of a split run.
-  holdRealtime: bool,
-  keepProcessAlive: bool,
-  shouldRollbackOnReorg: bool,
-  maxAddrInPartition: int,
-  clientFilterAddressThreshold: int,
-  // How close to the head the frontier counts as ready to enter the reorg
-  // threshold.
-  reorgThresholdReadyTolerance: int,
-  sourceTiming: nativeTiming,
-}
-
 @send
 external startNative: (
   t,
-  startConfig,
+  nativeTiming,
   Core.compiledRegistrations,
   array<startChain>,
   array<ChainId.t>,
@@ -245,11 +229,12 @@ external startNative: (
   request => unit,
 ) => unit = "start"
 
-// Builds every chain and starts fetching and processing. `hostSources` are
-// the sources JavaScript made, each with its chain's id.
+// Builds every chain and starts fetching and processing, with what the
+// indexer's config says. `hostSources` are the sources JavaScript made, each
+// with its chain's id.
 let start = (
   indexer: t,
-  ~config,
+  ~sourceTiming,
   ~registrations: Core.compiledRegistrations,
   ~chains,
   ~hostSourcedChainIds: array<ChainId.t>,
@@ -259,7 +244,7 @@ let start = (
   ~dispatch,
 ) =>
   indexer->startNative(
-    config,
+    sourceTiming,
     registrations,
     chains,
     hostSourcedChainIds,

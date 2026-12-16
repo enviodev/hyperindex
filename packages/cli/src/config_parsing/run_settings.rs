@@ -17,6 +17,10 @@ pub(crate) struct RunSettings {
     /// the partition size.
     pub client_filter_address_threshold: u32,
     pub in_memory_objects_target: u32,
+    /// How close to the head, in blocks, a chain still counts as ready to
+    /// enter the reorg threshold, absorbing head advances between catching up
+    /// and the check. Not read from the environment: only a test changes it.
+    pub reorg_threshold_ready_tolerance: u32,
     pub server_port: u16,
     pub tui: bool,
     pub envio_app_url: String,
@@ -486,6 +490,7 @@ impl RunSettings {
                         .unwrap_or(u32::MAX)
                 }),
             in_memory_objects_target: env.u32("ENVIO_IN_MEMORY_OBJECTS_TARGET").unwrap_or(100_000),
+            reorg_threshold_ready_tolerance: 100,
             server_port,
             tui,
             envio_app_url: env
@@ -532,6 +537,7 @@ mod tests {
                 max_partition_size: 5_000,
                 client_filter_address_threshold: 100_000,
                 in_memory_objects_target: 100_000,
+                reorg_threshold_ready_tolerance: 100,
                 server_port: 9898,
                 tui: true,
                 envio_app_url: "https://envio.dev".to_string(),

@@ -26,7 +26,7 @@ use super::config::RunConfig;
 use super::host::PlannedWorker;
 use crate::clock::ClockHandle;
 use crate::config_parsing::process_env::forked_environment;
-use crate::config_parsing::run_settings::{ClickHouseSettings, DbSettings, RunSettings};
+use crate::config_parsing::run_settings::{ClickHouseSettings, RunSettings};
 use crate::logger::{BoundLogger, Level};
 use crate::storage::types::Sequence;
 
@@ -138,19 +138,13 @@ impl WorkerSettings {
         serde_json::from_str(json).ok()
     }
 
-    /// The settings this worker runs with: its own environment's, with its
-    /// slices of the run's budgets and the supervisor's ClickHouse.
-    pub(crate) fn settings_of(&self, env: RunSettings) -> RunSettings {
-        RunSettings {
-            indexing_max_buffer_size: self.indexing_max_buffer_size,
-            in_memory_objects_target: self.in_memory_objects_target,
-            db: DbSettings {
-                max_connections: self.max_connections,
-                ..env.db
-            },
-            click_house: self.click_house.clone(),
-            ..env
-        }
+    /// Makes `settings`, its own environment's, the ones this worker runs
+    /// with: its slices of the run's budgets and the supervisor's ClickHouse.
+    pub(crate) fn apply_to(&self, settings: &mut RunSettings) {
+        settings.indexing_max_buffer_size = self.indexing_max_buffer_size;
+        settings.in_memory_objects_target = self.in_memory_objects_target;
+        settings.db.max_connections = self.max_connections;
+        settings.click_house = self.click_house.clone();
     }
 }
 

@@ -98,8 +98,6 @@ type t = {
   logger: Logger.t,
   clock: Clock.t,
   storage: Persistence.storage,
-  // Processing waits for writes once the store holds this many changes.
-  inMemoryObjectsTarget: float,
   chains: dict<chain>,
   // Fetching, batching, rollback and the run's phases, in Rust. Asks what it
   // needs through `dispatch`, which RuntimeHost wires before `startRuntime`.
@@ -191,14 +189,9 @@ let make = (
   ~startChains: array<Runtime.startChain>=[],
   ~hostSources: array<(ChainId.t, Runtime.chainSource)>=[],
   ~sourceTiming: Runtime.nativeTiming={},
-  ~targetBufferSize=config.indexingMaxBufferSize,
-  ~inMemoryObjectsTarget=config.inMemoryObjectsTarget->Int.toFloat,
-  ~holdRealtime=false,
   ~committedFrontier=Frontier.empty(),
   ~writtenBlocks=WrittenBlocks.make(),
   ~storedEffectCaches=Dict.make(),
-  ~isDevelopmentMode=false,
-  ~exitAfterFirstEventBlock=false,
   ~onError: ErrorHandling.t => unit,
   ~onExit,
   ~onArrivedAtHead=?,
@@ -225,18 +218,7 @@ let make = (
   })
   let startRuntime = () =>
     indexer->Runtime.start(
-      ~config={
-        targetBufferSize: targetBufferSize->Int.toFloat,
-        batchSize: config.batchSize,
-        exitAfterFirstEventBlock,
-        holdRealtime,
-        keepProcessAlive: isDevelopmentMode,
-        shouldRollbackOnReorg: config.shouldRollbackOnReorg,
-        maxAddrInPartition: config.maxAddrInPartition,
-        clientFilterAddressThreshold: config.clientFilterAddressThreshold,
-        reorgThresholdReadyTolerance: config.reorgThresholdReadyTolerance,
-        sourceTiming,
-      },
+      ~sourceTiming,
       ~registrations,
       ~chains=startChains,
       ~hostSourcedChainIds=config->Runtime.hostSourcedChainIds,
@@ -250,7 +232,6 @@ let make = (
     logger,
     clock,
     storage,
-    inMemoryObjectsTarget,
     chains: chainsById,
     runtime: indexer,
     dispatch,
@@ -296,14 +277,7 @@ let makeFromDbState = (
   ~storage: Persistence.storage,
   ~indexer: Indexer.t,
   ~registrations: HandlerRegister.registrations,
-  ~isDevelopmentMode=false,
-  ~exitAfterFirstEventBlock=false,
   ~sourceTiming=?,
-  ~targetBufferSize=config.indexingMaxBufferSize,
-  ~inMemoryObjectsTarget=?,
-  // A process driving part of a split run waits for its supervisor before
-  // entering the reorg threshold or switching to realtime.
-  ~holdRealtime=false,
   ~onError,
   ~onExit,
   ~onArrivedAtHead=?,
@@ -374,9 +348,6 @@ let makeFromDbState = (
     ~startChains,
     ~hostSources,
     ~sourceTiming=?sourceTiming->Option.map(Runtime.nativeTimingOf),
-    ~targetBufferSize,
-    ~inMemoryObjectsTarget?,
-    ~holdRealtime,
     ~effectRetries?,
     ~effectCallRecorder?,
     ~committedFrontier=indexer->Indexer.committedFrontier,
@@ -385,8 +356,6 @@ let makeFromDbState = (
     ->Array.map(chain => (chain.id, chain.progressBlockNumber))
     ->WrittenBlocks.fromEntries,
     ~storedEffectCaches,
-    ~isDevelopmentMode,
-    ~exitAfterFirstEventBlock,
     ~onError,
     ~onExit,
     ~onArrivedAtHead?,
@@ -465,7 +434,8 @@ let getSafeCheckpointIdByChain = (state: t) =>
 let config = (state: t) => state.config
 let logger = (state: t) => state.logger
 let clock = (state: t) => state.clock
-let inMemoryObjectsTarget = (state: t) => state.inMemoryObjectsTarget
+// Processing waits for writes once the store holds this many changes.
+let inMemoryObjectsTarget = (state: t) => state.config.inMemoryObjectsTarget->Int.toFloat
 let storage = (state: t) => state.storage
 let entities = (state: t) => state.entities
 let runtime = (state: t) => state.runtime

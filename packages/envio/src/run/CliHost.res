@@ -5,14 +5,12 @@
 // Every function here logs its own failure and reports it as `false`, so Rust
 // only has to decide what the process exits with.
 
-type startIndexerOptions = {holdRealtime: bool}
-
 type t = {
   // The process's logger: Rust logs through the same one.
   logger: Logger.native,
   load: Core.runConfig => bool,
   typeCheck: unit => promise<bool>,
-  startIndexer: (Indexer.t, startIndexerOptions) => promise<bool>,
+  startIndexer: Indexer.t => promise<bool>,
 }
 
 // Logs the exception's own message and the user code it came from, such as the
@@ -62,7 +60,7 @@ let typeCheck = async (~logger) =>
 // Loads the user's handler files and runs them on `indexer`. Settles once the
 // run ends: true once it has finished, false once it failed, which is logged
 // with the chain it failed on.
-let run = async (~logger, ~indexer, ~holdRealtime) => {
+let run = async (~logger, ~indexer) => {
   let config = Config.load()
   let storage = Storage.make(~client=indexer)
   // Before handler files load: they may read the indexer's chains at module
@@ -83,10 +81,6 @@ let run = async (~logger, ~indexer, ~holdRealtime) => {
       ~storage,
       ~indexer,
       ~registrations,
-      // Whether the indexer stays alive after all chains finish, and whether
-      // the console API is exposed: `envio dev`.
-      ~isDevelopmentMode=config.isDev,
-      ~holdRealtime,
       // The run's one fatal-error handler, invoked once.
       ~onError=errHandler => {
         errHandler->ErrorHandling.log
@@ -103,8 +97,8 @@ let run = async (~logger, ~indexer, ~holdRealtime) => {
   })
 }
 
-let startIndexer = async (~logger, indexer, {holdRealtime}) =>
-  switch await run(~logger, ~indexer, ~holdRealtime) {
+let startIndexer = async (~logger, indexer) =>
+  switch await run(~logger, ~indexer) {
   | finished => finished
   | exception exn =>
     logFailure(~logger, exn)
@@ -115,7 +109,7 @@ let make = (~logger: Logger.t): t => {
   logger: logger.output.native,
   load: native => load(~logger, native),
   typeCheck: () => typeCheck(~logger),
-  startIndexer: (indexer, options) => startIndexer(~logger, indexer, options),
+  startIndexer: indexer => startIndexer(~logger, indexer),
 }
 
 external toCore: t => Core.cliHost = "%identity"

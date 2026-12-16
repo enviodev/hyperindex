@@ -78,7 +78,6 @@ type t = {
   description: option<string>,
   handlers: string,
   contractHandlers: array<contractHandler>,
-  shouldRollbackOnReorg: bool,
   shouldSaveFullHistory: bool,
   // False when `disable_default_cross_chain: true` in config.yaml. Entities
   // carry their own resolved `crossChain`; this only decides the default for
@@ -96,15 +95,6 @@ type t = {
   defaultChain: option<chain>,
   ecosystem: Ecosystem.t,
   enableRawEvents: bool,
-  maxAddrInPartition: int,
-  // Per-contract registered-address count past which a dynamic contract switches
-  // to client-side filtering. Overridable in tests.
-  clientFilterAddressThreshold: int,
-  batchSize: int,
-  // Slack (in blocks) below the lagged head within which a chain still counts as
-  // ready to enter the reorg threshold, absorbing head advances between catch-up
-  // and the entry check. Overridable in tests.
-  reorgThresholdReadyTolerance: int,
   lowercaseAddresses: bool,
   isDev: bool,
   // An `envio start --chain` process: drives a subset of the schema's chains
@@ -120,9 +110,6 @@ type t = {
   checkpointSequence: CheckpointSequence.t,
   // The config as Rust decoded it, which makes the indexer.
   native: Core.runConfig,
-  // The whole-indexer fetch buffer pool, independent of chain count. A
-  // buffered item takes about 360 bytes of process memory.
-  indexingMaxBufferSize: int,
   // Uncommitted entity/effect changes plus unwritten batch items the store
   // holds before processing waits for the write cycle to catch up.
   inMemoryObjectsTarget: int,
@@ -234,11 +221,9 @@ type hostConfig = {
   ecosystem: Ecosystem.name,
   isDev: bool,
   isolated: bool,
-  shouldRollbackOnReorg: bool,
   shouldSaveFullHistory: bool,
   enableRawEvents: bool,
   defaultCrossChain: bool,
-  batchSize: int,
   chainIdMode: ChainId.mode,
   lowercaseAddresses: bool,
   storage: hostStorage,
@@ -249,9 +234,6 @@ type hostConfig = {
   chains: array<hostChain>,
   enums: dict<array<string>>,
   entities: array<entityJson>,
-  maxPartitionSize: int,
-  clientFilterAddressThreshold: int,
-  indexingMaxBufferSize: int,
   inMemoryObjectsTarget: int,
   throttle: throttle,
   logger: loggerSettings,
@@ -554,7 +536,6 @@ let fromNative = (native: Core.runConfig) => {
     description: host.description,
     handlers: host.handlers,
     contractHandlers: host.contracts->Array.map(({name, ?handler}) => {name, handler}),
-    shouldRollbackOnReorg: host.shouldRollbackOnReorg,
     shouldSaveFullHistory: host.shouldSaveFullHistory,
     defaultCrossChain: host.defaultCrossChain,
     storage: globalStorage,
@@ -566,10 +547,6 @@ let fromNative = (native: Core.runConfig) => {
     defaultChain: chains->Array.get(0),
     enableRawEvents: host.enableRawEvents,
     ecosystem,
-    maxAddrInPartition: host.maxPartitionSize,
-    clientFilterAddressThreshold: host.clientFilterAddressThreshold,
-    batchSize: host.batchSize,
-    reorgThresholdReadyTolerance: 100,
     lowercaseAddresses: host.lowercaseAddresses,
     isDev: host.isDev,
     isolated: host.isolated,
@@ -584,7 +561,6 @@ let fromNative = (native: Core.runConfig) => {
     allEnums,
     checkpointSequence: CheckpointSequence.fromEntities(userEntities),
     native,
-    indexingMaxBufferSize: host.indexingMaxBufferSize,
     inMemoryObjectsTarget: host.inMemoryObjectsTarget,
     throttle: host.throttle,
     logger: host.logger,
@@ -671,6 +647,13 @@ module Testing = {
   let withHasura = (config: t, hasura: Core.Testing.hasura) => {
     ...config,
     native: config.native->Core.Testing.runConfigWithHasura(hasura),
+  }
+
+  // The same config with what a test sets that a user has no say over: the
+  // chains already built stay, so what a test set on them stays too.
+  let withOverrides = (config: t, overrides: Core.Testing.overrides) => {
+    let native = config.native->Core.Testing.runConfigWithOverrides(overrides)
+    {...config, native, inMemoryObjectsTarget: (native->hostOf).inMemoryObjectsTarget}
   }
 
   // Makes `load` return `config`: what a test indexer runs.

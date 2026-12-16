@@ -11,12 +11,12 @@ use napi::bindgen_prelude::{Function, JsObjectValue, Object, Unknown};
 
 use super::Indexer;
 use super::config::{CommandFields, RunConfig, RunConfigHandle};
-use super::host::{Host, PlannedWorker, StartIndexerOptions};
+use super::host::{Host, PlannedWorker};
 use super::startup::Purpose;
 use super::supervisor::{self, ForkSettings, Group, Outcome, WorkerFailed, worker_name};
 use super::{MakeOptions, ServeOptions};
 use crate::clock::ClockHandle;
-use crate::config_parsing::run_settings::{ClickHouseSettings, RunSettings};
+use crate::config_parsing::run_settings::ClickHouseSettings;
 use crate::executor::{Migration, MigrationAction, StartRun};
 use crate::logger::Level;
 use crate::process_end::{EndingSignal, handle_signals};
@@ -71,19 +71,21 @@ pub(crate) async fn start(run: StartRun, host: Host) -> napi::Result<ExitCode> {
                 .collect()
         }),
         is_dev: Some(is_dev),
+        hold_realtime: None,
         project_flags: Some(project_flags),
     };
-    let mut env = RunSettings::from_process().map_err(napi::Error::from_reason)?;
-    if let Some(click_house) = click_house {
-        env.click_house = ClickHouseSettings {
-            host: Some(click_house.host),
-            username: Some(click_house.username),
-            password: Some(click_house.password),
-            database: Some(click_house.database),
-            ..env.click_house
-        };
-    }
-    let run_config = RunConfigHandle::for_run(Arc::new(indexer_config), command, env)?;
+    let run_config = RunConfigHandle::for_run(Arc::new(indexer_config), command, |settings| {
+        // `envio dev`'s own ClickHouse, which the environment may not name.
+        if let Some(click_house) = click_house {
+            settings.click_house = ClickHouseSettings {
+                host: Some(click_house.host),
+                username: Some(click_house.username),
+                password: Some(click_house.password),
+                database: Some(click_house.database),
+                ..settings.click_house.clone()
+            };
+        }
+    })?;
     let config = run_config.inner.clone();
     if !host.load(run_config).await? {
         return Ok(FAILURE);
@@ -162,14 +164,7 @@ async fn index(config: Arc<RunConfig>, reset: bool, host: &Host) -> napi::Result
     let Some(indexer) = make_checked(config, Purpose::Index, reset, host).await? else {
         return Ok(FAILURE);
     };
-    let finished = host
-        .start_indexer(
-            indexer,
-            StartIndexerOptions {
-                hold_realtime: false,
-            },
-        )
-        .await?;
+    let finished = host.start_indexer(indexer).await?;
     Ok(exit_code(finished))
 }
 

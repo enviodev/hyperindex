@@ -80,6 +80,13 @@ pub(crate) struct StartupConfig {
     pub chains: Vec<Chain>,
     /// Set for an `envio start --chain` process.
     pub isolated: bool,
+    /// A split run's worker: waits for its supervisor before entering the
+    /// reorg threshold or switching to realtime.
+    pub hold_realtime: bool,
+    /// config.yaml's `full_batch_size`.
+    pub batch_size: u32,
+    /// config.yaml's `rollback_on_reorg`.
+    pub should_rollback_on_reorg: bool,
     /// In id order, from every configured chain: an isolated process's ids
     /// must be the ones the whole schema was stored with.
     pub contract_names: Vec<String>,
@@ -115,6 +122,9 @@ pub(crate) struct CommandFields {
     pub isolated_chains: Option<Vec<i64>>,
     /// `envio dev`.
     pub is_dev: Option<bool>,
+    /// A split run's worker, which waits for its supervisor before entering
+    /// the reorg threshold or switching to realtime.
+    pub hold_realtime: Option<bool>,
     /// The operator's `-d` / `--config` flags.
     pub project_flags: Option<String>,
 }
@@ -182,22 +192,27 @@ impl RunConfigHandle {
 }
 
 impl RunConfigHandle {
-    /// The config a command's run loads: `indexer_config` under what the command
-    /// decided, with the settings the run starts with.
+    /// The config a command's run loads: `indexer_config` under what the
+    /// command decided, with the settings the environment gives as `adjust`
+    /// changes them for this run.
     pub(crate) fn for_run(
         indexer_config: Arc<IndexerConfig>,
         command: CommandFields,
-        env: RunSettings,
+        adjust: impl FnOnce(&mut RunSettings),
     ) -> napi::Result<RunConfigHandle> {
-        RunConfigHandle::with(indexer_config, command, Arc::new(env))
+        let inner = RunConfig::for_run(&indexer_config, &command, adjust).map_err(to_napi)?;
+        Ok(RunConfigHandle {
+            inner: Arc::new(inner),
+            indexer_config,
+            command,
+        })
     }
 
     fn new(
         indexer_config: Arc<IndexerConfig>,
         command: CommandFields,
     ) -> napi::Result<RunConfigHandle> {
-        let env = RunSettings::from_process().map_err(napi::Error::from_reason)?;
-        RunConfigHandle::with(indexer_config, command, Arc::new(env))
+        RunConfigHandle::for_run(indexer_config, command, |_| {})
     }
 
     fn with(
@@ -326,6 +341,59 @@ pub(crate) fn run_config_with_hasura(
     })
 }
 
+/// What a test sets that a user has no say over: values that make a
+/// scenario reach a state that would otherwise take thousands of blocks or
+/// addresses, and a split run's worker without its supervisor.
+#[napi(object, namespace = "testing")]
+pub(crate) struct TestOverrides {
+    pub indexing_max_buffer_size: Option<u32>,
+    pub in_memory_objects_target: Option<u32>,
+    pub max_partition_size: Option<u32>,
+    pub client_filter_address_threshold: Option<u32>,
+    pub reorg_threshold_ready_tolerance: Option<u32>,
+    pub hold_realtime: Option<bool>,
+}
+
+/// The same config with what `overrides` sets.
+#[napi(namespace = "testing")]
+pub(crate) fn run_config_with_overrides(
+    config: &RunConfigHandle,
+    overrides: TestOverrides,
+) -> napi::Result<RunConfigHandle> {
+    let TestOverrides {
+        indexing_max_buffer_size,
+        in_memory_objects_target,
+        max_partition_size,
+        client_filter_address_threshold,
+        reorg_threshold_ready_tolerance,
+        hold_realtime,
+    } = overrides;
+    let mut settings = (*config.inner.settings).clone();
+    let set = |value: &mut u32, to: Option<u32>| *value = to.unwrap_or(*value);
+    set(
+        &mut settings.indexing_max_buffer_size,
+        indexing_max_buffer_size,
+    );
+    set(
+        &mut settings.in_memory_objects_target,
+        in_memory_objects_target,
+    );
+    set(&mut settings.max_partition_size, max_partition_size);
+    set(
+        &mut settings.client_filter_address_threshold,
+        client_filter_address_threshold,
+    );
+    set(
+        &mut settings.reorg_threshold_ready_tolerance,
+        reorg_threshold_ready_tolerance,
+    );
+    let command = CommandFields {
+        hold_realtime: hold_realtime.or(config.command.hold_realtime),
+        ..config.command.clone()
+    };
+    RunConfigHandle::with(config.indexer_config.clone(), command, Arc::new(settings))
+}
+
 /// The `.envio/types.d.ts` codegen writes for the config, so a test can
 /// type-check handlers against its generated `indexer` surface.
 #[napi(namespace = "testing")]
@@ -387,13 +455,11 @@ pub(crate) struct HostConfig {
     pub(crate) is_dev: bool,
     /// An `envio start --chain` process.
     pub(crate) isolated: bool,
-    pub(crate) should_rollback_on_reorg: bool,
     pub(crate) should_save_full_history: bool,
     pub(crate) enable_raw_events: bool,
     /// False when `disable_default_cross_chain: true`: the default for
     /// effects that don't state their own.
     pub(crate) default_cross_chain: bool,
-    pub(crate) batch_size: u32,
     pub(crate) chain_id_mode: ChainIdMode,
     pub(crate) lowercase_addresses: bool,
     storage: HostStorage,
@@ -407,9 +473,6 @@ pub(crate) struct HostConfig {
     pub(crate) enums: BTreeMap<String, Vec<String>>,
     pub(crate) entities: Vec<EntityJson>,
     /// The run's settings that processing reads.
-    pub(crate) max_partition_size: u32,
-    pub(crate) client_filter_address_threshold: u32,
-    pub(crate) indexing_max_buffer_size: u32,
     pub(crate) in_memory_objects_target: u32,
     pub(crate) throttle: ThrottleSettings,
     /// What a test indexer makes its own logger from.
@@ -519,6 +582,19 @@ fn to_i64(value: u64, what: &str) -> Result<i64> {
 }
 
 impl RunConfig {
+    /// The config a command runs: `indexer_config` under what the command
+    /// decided, with the settings the environment gives as `adjust` changes
+    /// them for this run. The one place a run reads its settings.
+    pub(crate) fn for_run(
+        indexer_config: &IndexerConfig,
+        command: &CommandFields,
+        adjust: impl FnOnce(&mut RunSettings),
+    ) -> Result<Self> {
+        let mut settings = RunSettings::from_process().map_err(|error| anyhow!(error))?;
+        adjust(&mut settings);
+        RunConfig::new(indexer_config, command, Arc::new(settings))
+    }
+
     /// Decodes the config a process runs, chains included.
     pub(crate) fn new(
         indexer_config: &IndexerConfig,
@@ -755,11 +831,9 @@ impl RunConfig {
             ecosystem: ecosystem_name(ecosystem),
             is_dev: command.is_dev.unwrap_or(false),
             isolated,
-            should_rollback_on_reorg: rollback_on_reorg,
             should_save_full_history: save_full_history,
             enable_raw_events: raw_events,
             default_cross_chain,
-            batch_size: full_batch_size.map_or(5000, |size| size.try_into().unwrap_or(u32::MAX)),
             chain_id_mode,
             lowercase_addresses,
             storage: HostStorage {
@@ -773,9 +847,6 @@ impl RunConfig {
             chains: host_chains,
             enums,
             entities,
-            max_partition_size: env.max_partition_size,
-            client_filter_address_threshold: env.client_filter_address_threshold,
-            indexing_max_buffer_size: env.indexing_max_buffer_size,
             in_memory_objects_target: env.in_memory_objects_target,
             throttle: env.throttle.clone(),
             logger: env.logger.clone(),
@@ -786,6 +857,10 @@ impl RunConfig {
                 ecosystem,
                 chains,
                 isolated,
+                hold_realtime: command.hold_realtime.unwrap_or(false),
+                batch_size: full_batch_size
+                    .map_or(5000, |size| size.try_into().unwrap_or(u32::MAX)),
+                should_rollback_on_reorg: rollback_on_reorg,
                 contract_names,
                 envio_info,
                 lowercase_addresses,
@@ -1151,6 +1226,7 @@ chains:
             CommandFields {
                 isolated_chains: Some(vec![137]),
                 is_dev: Some(true),
+                hold_realtime: None,
                 project_flags: Some("-d sub".to_string()),
             },
         );

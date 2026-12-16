@@ -122,7 +122,7 @@ struct UnboundServer {
 }
 
 impl UnboundServer {
-    /// Serves on the port `run_settings` names, or `serve.port`. Made on the
+    /// Serves on the port the settings name, or `serve.port`. Made on the
     /// JavaScript thread, which holding the process open needs.
     fn new(
         env: Env,
@@ -391,6 +391,8 @@ enum IndexerChains {
 struct ConfigChains {
     config: Arc<config::RunConfig>,
     progress: Vec<ChainProgress>,
+    /// The test indexer's chains, whose entities stay in JavaScript's memory.
+    is_test_indexer: bool,
 }
 
 /// Chains the indexer runs: from their starting rows until `start`, then in
@@ -574,6 +576,7 @@ impl Indexer {
                 ConfigChains {
                     config,
                     progress: chains,
+                    is_test_indexer: true,
                 },
                 vec![],
                 StartingRows::new(storage::addresses(addresses)?, vec![])?,
@@ -841,6 +844,7 @@ impl Indexer {
         let config_chains = |chains: Vec<ResumedChain>| ConfigChains {
             config,
             progress: chains.into_iter().map(ChainProgress::from).collect(),
+            is_test_indexer: false,
         };
         let chains = match started {
             Started::Migrated => IndexerChains::None,
@@ -999,6 +1003,7 @@ chains:
                 ConfigChains {
                     config,
                     progress: vec![],
+                    is_test_indexer: false,
                 },
                 vec![],
                 StartingRows::new(

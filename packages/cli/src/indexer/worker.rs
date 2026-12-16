@@ -13,14 +13,13 @@ use tokio::net::unix::OwnedWriteHalf;
 
 use super::Indexer;
 use super::config::{CommandFields, RunConfigHandle};
-use super::host::{Host, StartIndexerOptions};
+use super::host::Host;
 use super::readings::Readings;
 use super::run::{ExitCode, FAILURE, SUCCESS, make_indexer};
 use super::startup::Purpose;
 use super::supervisor::{Message, WORKER_CHANNEL_FD, WorkerSettings, into_tokio};
 use crate::clock::ClockHandle;
 use crate::config_parsing::indexer_config::IndexerConfig;
-use crate::config_parsing::run_settings::RunSettings;
 use crate::js_thread::run_woken;
 use crate::logger::Level;
 use crate::process_end::{EndingSignal, handle_signals};
@@ -105,9 +104,7 @@ pub(crate) async fn run(
         };
         let readings = indexer.readings();
         let finished = tokio::select! {
-            finished = host.start_indexer(indexer, StartIndexerOptions {
-                hold_realtime: settings.hold_realtime,
-            }) => finished?,
+            finished = host.start_indexer(indexer) => finished?,
             failed = async {
                 while releases.recv().await.is_some() {
                     let readings = readings.clone();
@@ -163,9 +160,10 @@ async fn start(settings: &WorkerSettings, host: &Host) -> napi::Result<Option<In
         CommandFields {
             isolated_chains: Some(settings.chain_ids.clone()),
             is_dev: Some(settings.is_dev),
+            hold_realtime: Some(settings.hold_realtime),
             project_flags: None,
         },
-        settings.settings_of(RunSettings::from_process().map_err(napi::Error::from_reason)?),
+        |run_settings| settings.apply_to(run_settings),
     )?;
     let config = run_config.inner.clone();
     if !host.load(run_config).await? {
