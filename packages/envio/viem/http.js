@@ -4,6 +4,7 @@
 // viem's; only the request itself leaves the JS thread, which is where
 // `fetch` spends ~300µs of CPU per call.
 
+import { AsyncLocalStorage } from "node:async_hooks";
 import { getCACertificates } from "node:tls";
 import * as viem from "./vendor/js/index.js";
 import { native } from "./native.js";
@@ -67,8 +68,12 @@ const deliver = (id, status, contentType, body, headers, statusText) => {
   // error to replay.
   if (status === 5)
     return rpcUrl === undefined
-      ? resolve(fallback(JSON.parse(body)))
+      ? resolve(fallback({ error: JSON.parse(body) }))
       : reject(new viem.RpcRequestError({ body: rpcBody, error: JSON.parse(body), url: rpcUrl }));
+  // A request the addon sent that got what only viem reads (an HTTP error, a
+  // reply that isn't JSON-RPC, a timeout): viem's request reads it as its
+  // first attempt's response, then retries as it would have.
+  if (fallback !== undefined) return resolve(fallback(sharedAnswer(status, contentType, body, headers, statusText, maxResponseBodySize)));
   signal?.removeEventListener("abort", onAbort);
   // No connection: nothing was sent, so `fetch` may make the request instead.
   if (status === 8 && viaFetch !== undefined) return resolve(viaFetch());
@@ -79,6 +84,40 @@ const deliver = (id, status, contentType, body, headers, statusText) => {
     const responseHeaders = headers === undefined ? new SuccessHeaders(contentType) : new Headers(pairsOf(headers));
     resolve(new NativeResponse(status, statusText ?? "", responseHeaders, body));
   }
+};
+
+// What the addon's `fetch` gives viem for `deliver`'s status 0 (no
+// response), 1 (too large), 9 (no response in time) or an HTTP response:
+// the response, or a function that rejects as `fetch` and viem's read of
+// the body would.
+const responseOf = (status, contentType, body, headers, statusText, maxResponseBodySize) => {
+  if (status === 0) return () => Promise.reject(new TypeError("fetch failed", { cause: new Error(body) }));
+  if (status === 1) return () => Promise.reject(new viem.ResponseBodyTooLargeError({ maxSize: maxResponseBodySize, size: Number(body) }));
+  if (status === 9)
+    return (url, init) => {
+      const { jsonrpc, id, ...request } = JSON.parse(init.body);
+      return Promise.reject(new viem.TimeoutError({ body: request, url }));
+    };
+  const responseHeaders = headers === undefined ? new SuccessHeaders(contentType) : new Headers(pairsOf(headers));
+  return () => Promise.resolve(new NativeResponse(status, statusText ?? "", responseHeaders, body));
+};
+
+// The calls of one batch request that failed each get its response, in one
+// `deliver` pass: they share one answer, so viem's calls made with it batch
+// together again, as viem's own would have, and get it once.
+let answersOfPass;
+const sharedAnswer = (status, contentType, body, headers, statusText, maxResponseBodySize) => {
+  if (answersOfPass === undefined) {
+    answersOfPass = new Map();
+    queueMicrotask(() => (answersOfPass = undefined));
+  }
+  const key = `${status} ${headers} ${body}`;
+  let answer = answersOfPass.get(key);
+  if (answer === undefined) {
+    answer = { response: responseOf(status, contentType, body, headers, statusText, maxResponseBodySize) };
+    answersOfPass.set(key, answer);
+  }
+  return answer;
 };
 
 const pairsOf = (flat) => {
@@ -206,6 +245,11 @@ const readMethods = new Set([
   "trace_transaction", "trace_block", "trace_filter", "trace_call", "trace_replayTransaction", "trace_replayBlockTransactions",
 ]);
 
+// The response the addon already got for the request viem's `replayed`
+// transport (below) is making: its `fetch` answers with it.
+const replayedResponse = new AsyncLocalStorage();
+const replayFetch = (url, init) => replayedResponse.getStore()(url, init);
+
 const withNativeCalls = (config, makeTransport) => (params) => {
   const transport = makeTransport(params);
   const { fetchOptions, methods, onFetchRequest, raw, batch } = config;
@@ -224,18 +268,22 @@ const withNativeCalls = (config, makeTransport) => (params) => {
     };
     // viem retries and deduplicates around this request, as around its own.
     const viemRequest = transport.config.request;
+    // viem's request with the response the addon got.
+    const replayed = viem.http(transport.value.url, { ...config, fetchFn: replayFetch })(params).config.request;
+    const replay = (args, options, response) => replayedResponse.run(response, () => replayed(args, options));
     const request = (args, options) => {
       const { method, params } = args;
       if (options?.signal !== undefined) {
         // The first attempt of a request an action already made natively
-        // fails with its error, as the native request below would have.
-        const error = replaying.get(options.signal);
-        if (error === undefined) return viemRequest(args, options);
-        replaying.delete(options.signal);
-        return Promise.reject(new viem.RpcRequestError({ body: { method, params }, error, url: transport.value.url }));
+        // fails as the native request below would have.
+        const answer = replaying.get(options.signal);
+        if (answer === undefined || !firstAttempt(answer, args)) return viemRequest(args, options);
+        if (answer.response !== undefined) return replay(args, options, answer.response);
+        return Promise.reject(new viem.RpcRequestError({ body: { method, params }, error: answer.error, url: transport.value.url }));
       }
       if (!readMethods.has(method)) return viemRequest(args, options);
-      const fallback = () => viemRequest(args, options);
+      const fallback = (answer) =>
+        answer === undefined || !firstAttempt(answer, args) ? viemRequest(args, options) : replay(args, options, answer.response);
       let json;
       try {
         json = params === undefined ? undefined : viem.stringify(params);
@@ -268,7 +316,7 @@ const queued = (calls, id, fallback, delay, waits, rpcBody, rpcUrl) => {
     else queueMicrotask(flush);
   }
   return new Promise((resolve, reject) => {
-    inFlight.set(id, [resolve, reject, undefined, undefined, undefined, fallback, rpcBody, rpcUrl]);
+    inFlight.set(id, [resolve, reject, undefined, undefined, calls.maxResponseBodySize, fallback, rpcBody, rpcUrl]);
   });
 };
 
@@ -276,10 +324,32 @@ const queued = (calls, id, fallback, delay, waits, rpcBody, rpcUrl) => {
 // so a call that failed natively is made by viem alone.
 export const viemOnly = new AbortController().signal;
 
-// Signals, each for one request whose JSON-RPC error the addon already
-// received: the transport fails its first attempt with that error, so
-// viem's request maps it and decides on retries as for its own.
+// Signals, each for one request the addon already made: its answer, a
+// JSON-RPC error (`{ error }`) or what `responseOf` gives (`{ response }`).
+// The transport fails its first attempt as that answer, so viem's request
+// maps it and decides on retries as for its own.
 const replaying = new WeakMap();
+
+// The request options of viem's calls that answer with `answer`: one
+// object, as viem batches calls by their options.
+const requestOptionsOf = (answer) => {
+  if (answer === undefined) return { signal: viemOnly };
+  if (answer.requestOptions === undefined) {
+    answer.requestOptions = { signal: new AbortController().signal };
+    replaying.set(answer.requestOptions.signal, answer);
+  }
+  return answer.requestOptions;
+};
+
+// Whether viem's request `args` with `answer` is its first attempt, which
+// answers with it; viem's retries are sent.
+const firstAttempt = (answer, { method, params }) => {
+  const request = viem.stringify([method, params]);
+  answer.answered ??= new Set();
+  if (answer.answered.has(request)) return false;
+  answer.answered.add(request);
+  return true;
+};
 
 // The addon's client for `calls`, made on its first request.
 const endpointOf = (calls) =>
@@ -292,7 +362,9 @@ const start = () => {
   }
 };
 
-// Resolves to the decoded result, or to `fallback()`'s. `multicall` is the
+// Resolves to the decoded result, or to `fallback(requestOptions)`'s, which
+// makes the call through viem with those request options (ones that replay
+// what the addon got, if anything). `multicall` is the
 // multicall3 contract to batch the call through, or undefined, with viem's
 // `batch.multicall` options.
 export const sendCall = (calls, to, data, block, plan, fallback, multicall, multicallOptions) => {
@@ -300,9 +372,9 @@ export const sendCall = (calls, to, data, block, plan, fallback, multicall, mult
   calls.endpoint ??= endpointOf(calls);
   const { batchSize = 1024, wait = 0 } = typeof multicallOptions === "object" ? multicallOptions : {};
   const id = native.rpcCall(calls.endpoint, to, data, block, plan, multicall, batchSize);
-  if (id === undefined) return fallback();
+  if (id === undefined) return fallback({ signal: viemOnly });
   // viem waits for the multicall batch, then for the JSON-RPC batch.
-  return queued(calls, id, fallback, multicall !== undefined ? wait : 0, multicall !== undefined);
+  return queued(calls, id, (answer) => fallback(requestOptionsOf(answer)), multicall !== undefined ? wait : 0, multicall !== undefined);
 };
 
 // How the addon indexes a request's result: not at all (the result comes as
@@ -329,12 +401,9 @@ export const sendIndexed = (calls, method, params, onReply, fallback, indexing =
   const id = native.rpcRequest(calls.endpoint, method, json, indexing);
   if (id === undefined) return fallback(viemOnly);
   let fellBack = false;
-  const viaViem = (error) => {
+  const viaViem = (answer) => {
     fellBack = true;
-    if (error === undefined) return fallback(viemOnly);
-    const signal = new AbortController().signal;
-    replaying.set(signal, error);
-    return fallback(signal);
+    return fallback(requestOptionsOf(answer).signal);
   };
   return queued(calls, id, viaViem, 0, false).then((reply) => {
     if (fellBack) return reply;

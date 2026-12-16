@@ -101,7 +101,8 @@ struct Done {
 
 /// One finished call from `rpcCall` or request from `rpcRequest`: the
 /// bytes the call returned, or the request's `result` as JSON text; `None`
-/// where viem should make it instead (any failure).
+/// where viem should make it instead. A call whose request got what only
+/// viem reads finishes as a `Done` with that response (see `Unanswered`).
 struct CallDone {
     id: u32,
     /// How to decode a call's bytes; `None` for a request.
@@ -257,6 +258,8 @@ thread_local! {
             .no_proxy()
             // As many redirects as Node's fetch follows.
             .redirect(reqwest::redirect::Policy::limited(20))
+            // Node's fetch sends no Referer when it follows a redirect.
+            .referer(false)
             // The certificate authorities Node's fetch trusts, and no others.
             .tls_built_in_root_certs(false);
         for certificate in CERTIFICATE_AUTHORITIES.get().map(Vec::as_slice).unwrap_or_default() {
@@ -993,7 +996,23 @@ fn plan_wires(queued: &[Queued]) -> (Vec<Wire>, Vec<(u32, Option<u32>)>) {
 
 /// Sends `chunk` in one HTTP request and finishes each of its calls.
 async fn send_chunk(endpoint: Arc<Endpoint>, shared: Arc<Shared>, chunk: Vec<Wire>, batched: bool) {
-    let results = send_calls(&endpoint, &shared, &chunk, batched).await;
+    let results = match send_calls(&endpoint, &shared, &chunk, batched).await {
+        Ok(results) => results,
+        // Each call gets the response, for viem to read as its own.
+        Err(response) => {
+            shared.finish_all(chunk.iter().flat_map(|wire| &wire.members).map(|&(id, _)| {
+                Finished::Fetch(Done {
+                    id,
+                    status: response.status,
+                    content_type: response.content_type.clone(),
+                    body: response.body.clone(),
+                    headers: response.headers.clone(),
+                    status_text: response.status_text,
+                })
+            }));
+            return;
+        }
+    };
     let mut finished = Vec::new();
     for (wire, data) in chunk.iter().zip(results) {
         let data = match data {
@@ -1071,13 +1090,39 @@ enum Answer {
     Indexed(Vec<u8>, Vec<i32>),
 }
 
-/// Each wire call's answer, `None` for any that viem should send again.
+/// What a request got that only viem knows how to read: an HTTP status
+/// outside 200-299, a reply that isn't a JSON-RPC answer, no reply in time
+/// (status 9), a reply past the size limit (status 1, its size as `body`),
+/// or a connection lost after the request was sent (status 0, the error as
+/// `body`). viem's request reads it as the response to its first attempt.
+struct Unanswered {
+    status: u16,
+    content_type: Option<String>,
+    body: Vec<u8>,
+    headers: Option<Vec<(String, String)>>,
+    status_text: Option<&'static str>,
+}
+
+impl Unanswered {
+    fn without_response(status: u16, body: String) -> Self {
+        Self {
+            status,
+            content_type: None,
+            body: body.into_bytes(),
+            headers: None,
+            status_text: None,
+        }
+    }
+}
+
+/// Each wire call's answer, `None` for any that viem should send again; or,
+/// for the whole request, what viem should read as its response.
 async fn send_calls(
     endpoint: &Endpoint,
     shared: &Shared,
     wires: &[Wire],
     batched: bool,
-) -> Vec<Option<Answer>> {
+) -> Result<Vec<Option<Answer>>, Unanswered> {
     let mut body = String::with_capacity(
         wires
             .iter()
@@ -1115,40 +1160,85 @@ async fn send_calls(
         request = request.header(&pair[0], &pair[1]);
     }
     let response = async {
-        let mut response = request.send().await.ok()?;
-        if !response.status().is_success() {
-            return None;
-        }
+        let mut response = match request.send().await {
+            Ok(response) => response,
+            // Nothing was sent: viem sends it, through `fetch` where this
+            // client can't connect.
+            Err(error) if error.is_connect() => return Ok(None),
+            Err(error) => return Err(Unanswered::without_response(0, error.to_string())),
+        };
+        let status = response.status();
+        let content_type = response
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_owned);
+        let headers = (!status.is_success()).then(|| {
+            response
+                .headers()
+                .iter()
+                .map(|(name, value)| {
+                    (
+                        name.as_str().to_owned(),
+                        String::from_utf8_lossy(value.as_bytes()).into_owned(),
+                    )
+                })
+                .collect()
+        });
+        // As viem's readResponseBody: a declared length past the limit fails
+        // before the body is read, a body that grows past it fails once it
+        // does.
         let max = endpoint.max_size.unwrap_or(u64::MAX);
-        if response.content_length().is_some_and(|length| length > max) {
-            return None;
+        if let Some(length) = response.content_length().filter(|&length| length > max) {
+            return Err(Unanswered::without_response(1, length.to_string()));
         }
         let mut bytes = Vec::with_capacity(
             usize::try_from(response.content_length().unwrap_or(0)).unwrap_or(0),
         );
-        while let Some(chunk) = response.chunk().await.ok()? {
-            bytes.extend_from_slice(&chunk);
-            if bytes.len() as u64 > max {
-                return None;
+        loop {
+            match response.chunk().await {
+                Ok(Some(chunk)) => {
+                    bytes.extend_from_slice(&chunk);
+                    if bytes.len() as u64 > max {
+                        return Err(Unanswered::without_response(1, bytes.len().to_string()));
+                    }
+                }
+                Ok(None) => break,
+                Err(error) => return Err(Unanswered::without_response(0, error.to_string())),
             }
         }
-        Some(bytes)
+        let response = Unanswered {
+            status: status.as_u16(),
+            content_type,
+            body: bytes,
+            headers,
+            status_text: (!status.is_success()).then(|| status.canonical_reason().unwrap_or("")),
+        };
+        if status.is_success() {
+            Ok(Some(response))
+        } else {
+            Err(response)
+        }
     };
-    let Ok(Some(mut bytes)) = tokio::time::timeout(endpoint.timeout, response).await else {
-        return failed();
+    let mut response = match tokio::time::timeout(endpoint.timeout, response).await {
+        Ok(Ok(Some(response))) => response,
+        Ok(Ok(None)) => return Ok(failed()),
+        Ok(Err(unanswered)) => return Err(unanswered),
+        Err(_) => return Err(Unanswered::without_response(9, String::new())),
     };
+    let bytes = &mut response.body;
     // One request alone: index its result in place, one pass over the
     // reply and no copy of it.
     if let [wire] = wires
         && !batched
         && let WireKind::IndexedRequest(topic_addresses) = wire.kind
         && let Some(index) = crate::json_index::index_reply(
-            &mut bytes,
+            bytes,
             &mut shared.shapes.lock().expect("unpoisoned"),
             topic_addresses,
         )
     {
-        return vec![Some(Answer::Indexed(bytes, index))];
+        return Ok(vec![Some(Answer::Indexed(std::mem::take(bytes), index))]);
     }
     // A request's result or error as its JSON text; a call's result as the
     // bytes of its hex.
@@ -1172,8 +1262,8 @@ async fn send_calls(
         crate::hex::decode_digits_into(digits.as_bytes(), &mut out).then_some(Answer::Result(out))
     };
     if batched {
-        let Ok(replies) = serde_json::from_slice::<Vec<Reply<'_>>>(&bytes) else {
-            return failed();
+        let Ok(replies) = serde_json::from_slice::<Vec<Reply<'_>>>(bytes) else {
+            return Err(response);
         };
         let mut out = failed();
         for reply in &replies {
@@ -1184,12 +1274,15 @@ async fn send_calls(
                 out[i] = data_of(reply, wires[i].kind);
             }
         }
-        out
+        Ok(out)
     } else {
-        let Ok(reply) = serde_json::from_slice::<Reply<'_>>(&bytes) else {
-            return failed();
-        };
-        vec![data_of(&reply, wires[0].kind)]
+        let answer = serde_json::from_slice::<Reply<'_>>(bytes)
+            .ok()
+            .and_then(|reply| data_of(&reply, wires[0].kind));
+        match answer {
+            Some(answer) => Ok(vec![Some(answer)]),
+            None => Err(response),
+        }
     }
 }
 
@@ -1198,7 +1291,9 @@ async fn send_calls(
 /// back as JSON text (status 4), or its JSON-RPC `error` (status 5). With
 /// `indexing` 1, or 2 to checksum its logs' address topics too, a result
 /// `json_index` can index comes as status 6: its shapes, its text and its
-/// index. Returns its id, or `undefined` where viem should send it.
+/// index. A response only viem reads comes as `rpcSend`'s do, status 9
+/// for none in time; status 3 has viem send it. Returns its id, or
+/// `undefined` where viem should send it.
 pub(crate) unsafe extern "C" fn rpc_request(env: napi_env, info: napi_callback_info) -> napi_value {
     let [endpoint, method, params, indexing] = unsafe { napi::args::<4>(env, info) };
     unsafe {

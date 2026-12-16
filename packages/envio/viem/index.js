@@ -1797,6 +1797,6 @@ const readContractNatively = (client, calls, viemReadContract, parameters) => {
       multicall = viem.getChainContractAddress({ blockNumber, chain: client.chain, contract: "multicall3" });
     } catch {}
   }
-  const retry = () => viemReadContract({ ...parameters, requestOptions: { signal: viemOnly } });
+  const retry = (requestOptions) => viemReadContract({ ...parameters, requestOptions });
   return sendCall(calls, address, data, block, entry.outputsPlan, retry, multicall, client.batch?.multicall);
 };

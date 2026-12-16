@@ -209,15 +209,17 @@ test("readContract errors as viem's", async () => {
     (r) => ({ status: 429, body: { jsonrpc: "2.0", id: r.id, error: { code: 429, message: "rate limited" } } }),
     () => ({ contentType: "text/plain", body: "not json" }),
     (r) => ({ body: { jsonrpc: "2.0", id: r.id, result: "0x" } }),
-    (r) => ({ body: { jsonrpc: "2.0", id: r.id, result: "0x1234" } }),
   ];
+  // The fast path's failed attempt is viem's first: the server sees viem's requests.
   for (const case_ of cases) {
     handler = case_;
-    // The fast path's own failed attempt is the one extra request.
-    await same((c) => c.readContract({ address: token, abi, functionName: "balanceOf", args: [addresses[2]] }), { sameRequests: false, extraRequests: 1 });
+    await same((c) => c.readContract({ address: token, abi, functionName: "balanceOf", args: [addresses[2]] }));
   }
+  // A result that doesn't decode is made again through viem: one extra request.
+  handler = (r) => ({ body: { jsonrpc: "2.0", id: r.id, result: "0x1234" } });
+  await same((c) => c.readContract({ address: token, abi, functionName: "balanceOf", args: [addresses[2]] }), { sameRequests: false, extraRequests: 1 });
   handler = answering;
-  await same((c) => c.readContract({ address: token, abi, functionName: "nothing" }), { sameRequests: false, extraRequests: 1 });
+  await same((c) => c.readContract({ address: token, abi, functionName: "nothing" }));
   await same((c) => c.readContract({ address: "0x12", abi, functionName: "balanceOf", args: [addresses[2]] }));
   await same((c) => c.readContract({ address: token, abi, functionName: "missing" as any }));
   await same((c) => c.readContract({ address: token, abi, functionName: "balanceOf", args: ["0xnope"] }));
@@ -227,9 +229,59 @@ test("readContract times out as viem's", async () => {
   handler = () => "hang";
   await same((c) => c.readContract({ address: token, abi, functionName: "balanceOf", args: [addresses[3]] }), {
     transport: { timeout: 200 },
-    sameRequests: false,
-    extraRequests: 1,
   });
+});
+
+// https://github.com/enviodev/hyperindex/pull/1993: viem's http transport
+// tests (retryCount, retry by HTTP status) failed against envio/viem.
+test("failed requests are retried as viem retries them", async () => {
+  let failures = 0;
+  const failingTwice = (status: number, headers?: Record<string, string>): Handler => (r) =>
+    failures++ % 3 < 2 ? { status, contentType: "text/plain", headers, body: "busy" } : answering(r);
+  for (const [status, headers] of [[500], [503], [429, { "retry-after": "0" }], [404]] as const) {
+    handler = failingTwice(status, headers);
+    failures = 0;
+    await same((c) => c.getBlockNumber({ cacheTime: 0 }), { transport: { retryCount: 2, retryDelay: 1 } });
+    failures = 0;
+    await same((c) => c.getBalance({ address: addresses[1] }), { transport: { retryCount: 2, retryDelay: 1 } });
+    failures = 0;
+    await same((c) => c.readContract({ address: token, abi, functionName: "balanceOf", args: [addresses[2]] }), {
+      transport: { retryCount: 2, retryDelay: 1 },
+    });
+    // Each client's two attempts fail.
+    handler = () => ({ status, contentType: "text/plain", headers, body: "busy" });
+    await same((c) => c.request({ method: "eth_chainId" }), { transport: { retryCount: 1, retryDelay: 1 } });
+  }
+  // A 429's Retry-After is waited for, as viem waits: each client's first
+  // attempt is refused, its second answered.
+  failures = 0;
+  handler = (r) => (failures++ % 2 === 0 ? { status: 429, contentType: "text/plain", headers: { "retry-after": "1" }, body: "busy" } : answering(r));
+  const started = performance.now();
+  await same((c) => c.getBlockNumber({ cacheTime: 0 }), { transport: { retryCount: 1, retryDelay: 1 } });
+  expect(performance.now() - started).toBeGreaterThan(2 * 900);
+  // A JSON-RPC batch the server fails is one error per request, each with
+  // the batch's body (whose ids count each library's own requests).
+  handler = () => ({ status: 500, contentType: "text/plain", body: "busy" });
+  const messages = (results: PromiseSettledResult<unknown>[]) =>
+    results.map((result) => (result.status === "fulfilled" ? result.value : `${result.reason.name}: ${result.reason.message.replaceAll(/"id":\d+/g, '"id":N')}`));
+  await same(
+    (c) => Promise.allSettled([c.getBlockNumber({ cacheTime: 0 }), c.request({ method: "eth_chainId" }), c.request({ method: "eth_gasPrice" })]).then(messages),
+    { transport: { batch: true } },
+  );
+});
+
+test("requests deduplicate as viem's", async () => {
+  handler = answering;
+  await same((c) =>
+    Promise.all([
+      c.request({ method: "eth_blockNumber" }, { dedupe: true }),
+      c.request({ method: "eth_blockNumber" }, { dedupe: true }),
+      c.request({ method: "eth_blockNumber", params: [1] }, { dedupe: true }),
+      c.request({ method: "eth_chainId" }, { dedupe: true }),
+      c.request({ method: "eth_blockNumber" }),
+      c.request({ method: "eth_blockNumber" }, { dedupe: true }),
+    ]),
+  );
 });
 
 test("credentials in the URL and fetchOptions headers reach the server as viem sends them", async () => {
@@ -243,8 +295,7 @@ test("credentials in the URL and fetchOptions headers reach the server as viem s
 
 test("a redirect loop fails after as many redirects as Node's fetch follows", async () => {
   handler = () => ({ status: 307, headers: { location: url }, body: "" });
-  // The failed read is retried once through viem, which follows the loop again.
-  await same((c) => c.getBlockNumber({ cacheTime: 0 }), { sameRequests: false, extraRequests: 21 });
+  await same((c) => c.getBlockNumber({ cacheTime: 0 }));
 });
 
 test("other actions go through the native fetch and return what viem returns", async () => {
@@ -262,17 +313,14 @@ test("other actions go through the native fetch and return what viem returns", a
   found = { ...tx, input: `0x${"ab".repeat(8192)}` };
   await same((c) => c.getTransaction({ hash: tx.hash }));
   found = tx;
-  // A reply too large or an HTTP error fails the native attempt; viem then
-  // makes the request itself, once more.
+  // A reply too large or an HTTP error is viem's error, with no second request.
   await same((c) => c.getTransaction({ hash: tx.hash }), {
     transport: { maxResponseBodySize: 100 },
-    sameRequests: false,
-    extraRequests: 1,
     // The reply echoes the request id, whose length differs between runs.
     normalize: (message) => message.replace(/Received: \d+ bytes/, "Received: N bytes"),
   });
   handler = () => ({ status: 503, contentType: "text/plain", body: "maintenance" });
-  await same((c) => c.getBlockNumber(), { sameRequests: false, extraRequests: 1 });
+  await same((c) => c.getBlockNumber());
   // A JSON-RPC error is viem's error, with no second request.
   handler = (r) => ({ body: { jsonrpc: "2.0", id: r.id, error: { code: -32000, message: "missing trie node", data: "0x01" } } });
   await same((c) => c.getTransaction({ hash: tx.hash }));
@@ -296,6 +344,16 @@ test("readContracts batched through multicall3 return what viem returns", async 
   await same((c) => many(c, 1_000_000n), { client: { batch: { multicall: true } } });
   // A call that fails in the batch errors as viem's, made again through viem.
   await same((c) => c.readContract({ address: token, abi, functionName: "nothing" }), { client: { batch: { multicall: true } }, sameRequests: false, extraRequests: 1 });
+  // A batch the server fails is viem's error, with no second request. Its
+  // two aggregate3 calls go out at once, so either can reach the server first.
+  handler = () => ({ status: 429, contentType: "text/plain", body: "slow down" });
+  const settled = (c: any) =>
+    Promise.allSettled([
+      ...addresses.map((a) => c.readContract({ address: token, abi, functionName: "balanceOf", args: [a] })),
+      c.readContract({ address: token, abi, functionName: "name" }),
+    ]).then((results) => results.map((result) => (result.status === "fulfilled" ? result.value : `${result.reason.name}: ${result.reason.message}`)));
+  await same(settled, { client: { batch: { multicall: true } }, sameCalls: true });
+  handler = answering;
 });
 
 // viem's own createPublicClient test snapshots the client and its
@@ -674,6 +732,17 @@ test("viem's actions built on these reads take their native paths: multicall, wa
   for (const allowFailure of [undefined, true, false])
     for (const batchSize of [undefined, 0, 40, 100])
       await same((c) => c.multicall({ contracts: mixed, allowFailure, batchSize }));
+  // Concurrent multicalls at one block share an aggregate3 call, up to the
+  // batch size; at different blocks, or one that fails, they don't.
+  const settledOf = (results: PromiseSettledResult<unknown>[]) =>
+    results.map((result) => (result.status === "fulfilled" ? result.value : `${result.reason.name}: ${result.reason.message}`));
+  for (const batchSize of [undefined, 40]) {
+    await same((c) => Promise.all([c.multicall({ contracts, batchSize }), c.multicall({ contracts: mixed, batchSize }), c.multicall({ contracts, batchSize })]));
+    await same((c) => Promise.all([c.multicall({ contracts, batchSize, blockNumber: 20_000_000n }), c.multicall({ contracts, batchSize })]));
+    await same((c) =>
+      Promise.allSettled([c.multicall({ contracts: mixed, batchSize, allowFailure: false }), c.multicall({ contracts, batchSize })]).then(settledOf),
+    );
+  }
   await same((c) => c.multicall({ contracts, multicallAddress: viemChains.zksync.contracts.multicall3.address }));
   await same((c) => c.multicall({ contracts, deployless: true }));
   await same((c) => c.multicall({ contracts, blockNumber: 16n, blockTag: undefined }));
@@ -684,11 +753,10 @@ test("viem's actions built on these reads take their native paths: multicall, wa
   await same((c) => c.multicall({ contracts }), { client: { account: addresses[2] } });
   await same((c) => c.multicall({ contracts }), { chain: "optimism" });
   // The node fails each aggregate3 call: each result is that error, or it
-  // is thrown. As for readContract, each of the 3 chunks' native attempt is
-  // one extra request.
+  // is thrown.
   handler = (r) => ({ body: { jsonrpc: "2.0", id: r.id, error: { code: -32000, message: "execution aborted" } } });
-  await same((c) => c.multicall({ contracts: mixed, batchSize: 40 }), { sameRequests: false, extraRequests: 3 });
-  await same((c) => c.multicall({ contracts, allowFailure: false, batchSize: 40 }), { sameRequests: false, extraRequests: 2 });
+  await same((c) => c.multicall({ contracts: mixed, batchSize: 40 }));
+  await same((c) => c.multicall({ contracts, allowFailure: false, batchSize: 40 }));
   handler = answering;
   // Each request viem's code sends is parsed once; the native ones not at all.
   const parsesOf = async (run: () => Promise<unknown>) => {

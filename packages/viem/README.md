@@ -156,13 +156,15 @@ current-thread tokio runtime, on a thread of its own.
   the same poll arrive in one wake (3.3 per wake with 50 unbatched calls in
   flight). Results of 4 KB or more reach JS as external strings over the
   Rust buffer, their size reported to V8 so GC keeps pace.
-- **Failures.** A JSON-RPC error is viem's `RpcRequestError` (for the
-  actions above, replayed through viem's request, so its mapping and
-  retries are viem's), with no second request. Any other failure of a
-  native read (HTTP status, non-JSON reply, network error, timeout, a reply
-  over `maxResponseBodySize`, a call that can't be decoded, a value viem's
-  formatter would throw on) is made again by viem, which then retries and
-  throws as it does.
+- **Failures.** What a native read got and can't answer with (a JSON-RPC
+  error, an HTTP status outside 2xx, a reply that isn't JSON-RPC, a timeout,
+  a reply over `maxResponseBodySize`, a connection lost after sending) is
+  the response to the first attempt of viem's own request, so viem builds
+  the error and decides on retries, `retryCount`, `retryDelay` and a 429's
+  `Retry-After` included, with no second request. Calls of one failed
+  batch share it, so viem batches them again as it would have. A read that
+  couldn't connect, a result that doesn't decode, or a value viem's
+  formatter would throw on is made again by viem.
 - **`ENVIO_VIEM_RPC_THREADS`** (default 1) sets how many runtime threads
   send requests, each with its own connections. Two served 20-35% more
   unbatched calls per second on 4 cores; single calls made together can
@@ -171,8 +173,11 @@ current-thread tokio runtime, on a thread of its own.
 
 Where the wire differs from viem's:
 
-- A read that fails natively for a reason other than a JSON-RPC error is
-  sent once more, by viem: one extra request, and a timeout waits twice.
+- A read that couldn't connect natively (a certificate rustls refuses,
+  say) is sent once more, by viem; so is one whose result doesn't decode
+  or that viem's formatter would throw on: one extra request.
+- Native requests are numbered from 0 in each HTTP request; viem numbers
+  its requests from one counter.
 - With both `batch.multicall` and a JSON-RPC `batch`, the same calls can be
   grouped into fewer HTTP requests.
 - The native paths of `readContract`, `getBlock`, `getTransaction`,
@@ -252,7 +257,7 @@ unless `ENVIO_VIEM_ADDON` names a built `viem.node`.
 pnpm test                 # differential fuzz and export parity against viem
 pnpm live                 # the client against viem on pinned blocks of five chains, through HyperRPC (needs ENVIO_API_TOKEN)
 pnpm upstream             # viem's own tests against envio/viem (414)
-ENVIO_VIEM_ANVIL=1 pnpm upstream   # and those that fork mainnet through anvil (v1.8.7, viem's pin, on PATH), the replaced client actions' included (539)
+ENVIO_VIEM_ANVIL=1 pnpm upstream   # and those that fork mainnet through anvil (v1.8.7, viem's pin, on PATH), the replaced client actions' and http transport's included, with viem's test contracts built by forge (732)
 pnpm drift:check-lock     # the lock matches the pinned viem's sources
 pnpm bench                # writes bench/RESULTS.md (--filter <substring>)
 node --expose-gc bench/client.mjs [viem|envio|both] [filter] [--server-threads N]   # calls/s and CPU per call
