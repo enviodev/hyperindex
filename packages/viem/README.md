@@ -206,6 +206,10 @@ current-thread tokio runtime, on a thread of its own.
   call starts the next. Each batch's timer is a `setTimeout` with viem's
   `wait`, so the timers fire in viem's order: a multicall batch's then
   queues its aggregate3 call in the JSON-RPC batch, whose timer sends it.
+  The transports one `http()` makes share their batches by URL, as viem's
+  do: `fallback` makes its transports again for each request, and their
+  calls still go out in one batch. An endpoint whose transports are all
+  collected is freed, so a client made per read keeps no memory.
 - **`ENVIO_VIEM_RPC_THREADS`** (default 1) sets how many runtime threads
   send requests, each with its own connections. Two served 20-35% more
   unbatched calls per second on 4 cores; single calls made together can

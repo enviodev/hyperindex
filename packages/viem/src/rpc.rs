@@ -205,6 +205,8 @@ pub(crate) struct Rpc {
     endpoints: Vec<Arc<Endpoint>>,
     /// Each endpoint's batches, by index.
     schedules: Vec<Schedule>,
+    /// Indexes of endpoints JS dropped, for `rpcEndpoint` to reuse.
+    free_endpoints: Vec<u32>,
     /// Scratch for decoding on the JS thread.
     hex: Vec<u8>,
 }
@@ -545,6 +547,7 @@ pub(crate) unsafe extern "C" fn rpc_init(env: napi_env, info: napi_callback_info
                 pending: 0,
                 endpoints: Vec::new(),
                 schedules: Vec::new(),
+                free_endpoints: Vec::new(),
                 hex: Vec::new(),
             });
         }
@@ -736,18 +739,53 @@ pub(crate) unsafe extern "C" fn rpc_endpoint(
             reason = "a byte count JS gave"
         )]
         let max_size = (max >= 0.0).then_some(max as u64);
-        rpc.schedules.push(Schedule::new(size as usize));
-        rpc.endpoints.push(Arc::new(Endpoint {
+        let endpoint = Arc::new(Endpoint {
             url,
             headers: list,
             timeout,
             batch_size: size as usize,
             max_size,
-        }));
-        napi::number(
-            env,
-            f64::from(u32::try_from(rpc.endpoints.len() - 1).unwrap_or(u32::MAX)),
-        )
+        });
+        let index = match rpc.free_endpoints.pop() {
+            Some(index) => {
+                rpc.schedules[index as usize] = Schedule::new(size as usize);
+                rpc.endpoints[index as usize] = endpoint;
+                index
+            }
+            None => {
+                rpc.schedules.push(Schedule::new(size as usize));
+                rpc.endpoints.push(endpoint);
+                u32::try_from(rpc.endpoints.len() - 1).unwrap_or(u32::MAX)
+            }
+        };
+        napi::number(env, f64::from(index))
+    }
+}
+
+/// `rpcEndpointDrop(endpoint)`: JS holds `endpoint` no more (its transport
+/// was collected), so `rpcEndpoint` may reuse its index. Requests in flight
+/// keep the endpoint they were sent with. One with calls still queued,
+/// which JS's timers would have kept alive, stays.
+pub(crate) unsafe extern "C" fn rpc_endpoint_drop(
+    env: napi_env,
+    info: napi_callback_info,
+) -> napi_value {
+    let [endpoint] = unsafe { napi::args::<1>(env, info) };
+    unsafe {
+        let Some(rpc) = crate::instance(env).rpc.as_mut() else {
+            return napi::undefined(env);
+        };
+        let mut index = 0u32;
+        if napi::napi_get_value_uint32(env, endpoint, &mut index) == napi::NAPI_OK
+            && rpc
+                .schedules
+                .get(index as usize)
+                .is_some_and(Schedule::is_idle)
+            && !rpc.free_endpoints.contains(&index)
+        {
+            rpc.free_endpoints.push(index);
+        }
+        napi::undefined(env)
     }
 }
 
@@ -963,6 +1001,11 @@ struct Schedule {
 }
 
 impl Schedule {
+    /// Nothing queued, waiting or ready to send.
+    fn is_idle(&self) -> bool {
+        self.requests.is_empty() && self.batches.is_empty() && self.ready.is_empty()
+    }
+
     fn new(batch_size: usize) -> Self {
         Self {
             batch_size,

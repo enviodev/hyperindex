@@ -1,10 +1,13 @@
 // envio/viem's `createPublicClient` and `http` against viem's, through one
 // local JSON-RPC server: each scenario runs through both clients and must
 // return or throw the same, and the server must see the same requests.
+import { execFile } from "node:child_process";
 import http from "node:http";
 import net from "node:net";
 import zlib from "node:zlib";
-import { isDeepStrictEqual } from "node:util";
+import { isDeepStrictEqual, promisify } from "node:util";
+import { dirname } from "node:path";
+import { fileURLToPath } from "node:url";
 import * as viem from "viem";
 import * as envio from "envio/viem";
 import * as envioChains from "envio/viem/chains";
@@ -685,6 +688,103 @@ test("a response's status line and headers read as Node's fetch reads them: the 
   expect(Object.entries(outcomes).filter(([, [actual, expected]]) => !isDeepStrictEqual(actual, expected))).toEqual([]);
 });
 
+test("a fallback transport over envio/viem's http moves on from a failing endpoint as viem's does", async () => {
+  handler = answering;
+  const failing: Record<string, (body: any, res: http.ServerResponse) => void> = {
+    "HTTP 500": (_, res) => res.writeHead(500).end("down"),
+    "HTTP 429": (_, res) => res.writeHead(429).end("slow down"),
+    "a JSON-RPC internal error": (body, res) => {
+      const one = (request: any) => ({ jsonrpc: "2.0", id: request.id, error: { code: -32603, message: "internal error" } });
+      res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(Array.isArray(body) ? body.map(one) : one(body)));
+    },
+    "a revert": (body, res) => {
+      const one = (request: any) => ({ jsonrpc: "2.0", id: request.id, error: { code: 3, message: "execution reverted", data: "0x" } });
+      res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(Array.isArray(body) ? body.map(one) : one(body)));
+    },
+    "no reply in time": () => {},
+  };
+  let current = "";
+  let failed = 0;
+  const bad = http.createServer((req, res) => {
+    let text = "";
+    req.on("data", (chunk) => (text += chunk));
+    req.on("end", () => {
+      failed++;
+      failing[current](JSON.parse(text), res);
+    });
+  });
+  await new Promise<void>((resolve) => bad.listen(0, "127.0.0.1", resolve));
+  const badUrl = `http://127.0.0.1:${(bad.address() as any).port}`;
+  // The results, and how many requests each endpoint got.
+  const reads = async (lib: any, batch: boolean) => {
+    failed = 0;
+    seen.length = 0;
+    const transport = lib.fallback([lib.http(badUrl, { timeout: 150, retryCount: 0, batch }), lib.http(url, { batch })], { retryCount: 0 });
+    const c = lib.createPublicClient({ chain: mainnet, batch: batch ? { multicall: true } : undefined, transport });
+    const results = await Promise.allSettled([
+      c.readContract({ address: token, abi, functionName: "balanceOf", args: [addresses[2]] }),
+      c.getBalance({ address: addresses[2] }),
+      c.getTransactionCount({ address: addresses[3] }),
+    ]);
+    return { results: results.map((r) => (r.status === "fulfilled" ? r.value : `${r.reason.name}: ${r.reason.shortMessage}`)), failed, answered: seen.length };
+  };
+  const outcomes: Record<string, [envio: unknown, viem: unknown]> = {};
+  try {
+    for (current of Object.keys(failing))
+      for (const batch of [false, true]) outcomes[`${current}, batch ${batch}`] = [await reads(envio, batch), await reads(viem, batch)];
+  } finally {
+    bad.closeAllConnections();
+    bad.close();
+  }
+  expect(Object.entries(outcomes).filter(([, [actual, expected]]) => !isDeepStrictEqual(actual, expected))).toEqual([]);
+});
+
+test("transports made by one http() share batches and one native endpoint, as viem's share batches: behind fallback, and in clients made per read", async () => {
+  // A process of its own, to collect garbage at will. viem's fallback
+  // makes its transports again for each request, and an app may make a
+  // client per read: each kept an endpoint of its own in the addon.
+  const script = `
+    import http from "node:http";
+    import * as envio from "envio/viem";
+    import { mainnet } from "envio/viem/chains";
+    import { native } from "envio/viem/native.js";
+    let requests = 0;
+    const server = http.createServer((req, res) => {
+      let text = "";
+      req.on("data", (chunk) => (text += chunk));
+      req.on("end", () => {
+        requests++;
+        const body = JSON.parse(text);
+        const one = (request) => ({ jsonrpc: "2.0", id: request.id, result: "0x7" });
+        res.setHeader("content-type", "application/json");
+        res.end(JSON.stringify(Array.isArray(body) ? body.map(one) : one(body)));
+      });
+    });
+    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const url = "http://127.0.0.1:" + server.address().port;
+    const address = "0x0000000000000000000000000000000000000003";
+    const behindFallback = envio.createPublicClient({ chain: mainnet, transport: envio.fallback([envio.http(url, { batch: true })]) });
+    await Promise.all([1, 2, 3].map(() => behindFallback.getTransactionCount({ address })));
+    const fallbackRequests = requests;
+    for (let i = 0; i < 500; i++) await behindFallback.getTransactionCount({ address });
+    for (let i = 0; i < 500; i++) await envio.createPublicClient({ chain: mainnet, transport: envio.http(url) }).getTransactionCount({ address });
+    // V8 runs finalizers in a task of their own, some time after a
+    // collection: collect until a new endpoint takes a freed index.
+    let endpointsKept;
+    for (let i = 0; i < 100 && !(endpointsKept < 10); i++) {
+      gc({ type: "major", execution: "sync" });
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      endpointsKept = native.rpcEndpoint(url, [], 0, 0, -1);
+    }
+    console.log(JSON.stringify({ fallbackRequests, endpointsKept }));
+    server.close();
+  `;
+  const { stdout, stderr } = await promisify(execFile)(process.execPath, ["--expose-gc", "--input-type=module", "-e", script], { cwd: dirname(fileURLToPath(import.meta.url)) }).catch((error) => error);
+  const { fallbackRequests, endpointsKept } = JSON.parse(stdout || `{"error": ${JSON.stringify(stderr)}}`);
+  // One batch, as viem's; and the endpoints of collected transports reused.
+  expect({ fallbackRequests, fewEndpointsKept: endpointsKept < 10 }).toEqual({ fallbackRequests: 1, fewEndpointsKept: true });
+});
+
 test("retries of reads that failed in one JSON-RPC batch go out in one batch, as viem's", async () => {
   handler = (request) => ({ body: { jsonrpc: "2.0", id: request.id, error: { code: -32603, message: "internal error" } } });
   const failing = (c: any) =>
@@ -738,6 +838,7 @@ test("actions deduplicate their requests as viem's do", async () => {
       ...twice(() => c.getTransaction({ blockNumber: 7n, index: 1 })),
       ...twice(() => c.getTransaction({ blockTag: "latest", index: 1 })),
     ]).then((results) => results.map((result) => (result.status === "fulfilled" ? result.value : `${result.reason.name}: ${result.reason.message}`))),
+    { concurrentRequests: true },
   );
 });
 

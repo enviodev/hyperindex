@@ -432,31 +432,47 @@ const replayFetch = (url, init) => {
   return [...responses][0](url, init);
 };
 
-const withNativeCalls = (config, makeTransport) => (params) => {
-  const transport = makeTransport(params);
+// The transports one `http()` makes share, by URL and timeout, their
+// batches, as viem's share theirs (viem's `fallback` makes its transports
+// again for each request), and so the addon's endpoint that keeps them.
+const withNativeCalls = (config, makeTransport) => {
+  const sharedByUrl = new Map();
+  return (params) => withNativeCallsOf(config, makeTransport(params), params, sharedByUrl);
+};
+
+const withNativeCallsOf = (config, transport, params, sharedByUrl) => {
   const { fetchOptions, methods, onFetchRequest, raw, batch } = config;
   const plainFetchOptions = fetchOptions === undefined || Object.keys(fetchOptions).every((key) => key === "headers");
   if (onFetchRequest === undefined && methods === undefined && !raw && plainFetchOptions) {
     const { batchSize = 1000, wait = 0 } = typeof batch === "object" ? batch : {};
-    const calls = {
-      url: transport.value.url,
-      fetchOptions,
-      timeout: transport.config.timeout,
-      batchSize: batch ? batchSize : 0,
-      wait,
-      maxResponseBodySize: config.maxResponseBodySize ?? defaultMaxResponseBodySize,
-      endpoint: undefined,
-      // The timers of its batches, by batch (-1: the JSON-RPC batch).
-      timers: undefined,
-      flushing: false,
-    };
+    const key = `${transport.value.url} ${transport.config.timeout}`;
+    let shared = sharedByUrl.get(key);
+    if (shared === undefined) {
+      // viem's request with the response the addon got. Its batch waits no
+      // more: the request already did, and the requests of one answer are
+      // made together.
+      const replayBatch = batch && { ...(typeof batch === "object" ? batch : {}), wait: 0 };
+      shared = {
+        calls: {
+          url: transport.value.url,
+          fetchOptions,
+          timeout: transport.config.timeout,
+          batchSize: batch ? batchSize : 0,
+          wait,
+          maxResponseBodySize: config.maxResponseBodySize ?? defaultMaxResponseBodySize,
+          endpoint: undefined,
+          // The timers of its batches, by batch (-1: the JSON-RPC batch).
+          timers: undefined,
+          flushing: false,
+        },
+        replayTransport: viem.http(transport.value.url, { ...config, batch: replayBatch, fetchFn: replayFetch }),
+      };
+      sharedByUrl.set(key, shared);
+    }
+    const { calls } = shared;
     // viem retries and deduplicates around this request, as around its own.
     const viemRequest = transport.config.request;
-    // viem's request with the response the addon got. Its batch waits no
-    // more: the request already did, and the requests of one answer are
-    // made together.
-    const replayBatch = batch && { ...(typeof batch === "object" ? batch : {}), wait: 0 };
-    const replayed = viem.http(transport.value.url, { ...config, batch: replayBatch, fetchFn: replayFetch })(params).config.request;
+    const replayed = shared.replayTransport(params).config.request;
     const replay = (args, options, response) => {
       const key = replayKey(args.method, args.params);
       const responses = replayedResponses.get(key) ?? [];
@@ -589,8 +605,20 @@ const firstAttempt = (answer, args) => {
 };
 
 // The addon's client for `calls`, made on its first request.
-const endpointOf = (calls) =>
-  native.rpcEndpoint(urlWithoutCredentials(calls.url), requestHeaders(calls.url, calls.fetchOptions), calls.timeout ?? 0, calls.batchSize, calls.maxResponseBodySize === false ? -1 : calls.maxResponseBodySize);
+// The addon's endpoint of `calls`, dropped once `calls` is collected: its
+// transports are gone, and with them every timer of its batches.
+const endpoints = new FinalizationRegistry((endpoint) => native.rpcEndpointDrop(endpoint));
+const endpointOf = (calls) => {
+  const endpoint = native.rpcEndpoint(
+    urlWithoutCredentials(calls.url),
+    requestHeaders(calls.url, calls.fetchOptions),
+    calls.timeout ?? 0,
+    calls.batchSize,
+    calls.maxResponseBodySize === false ? -1 : calls.maxResponseBodySize,
+  );
+  endpoints.register(calls, endpoint);
+  return endpoint;
+};
 
 const start = () => {
   if (!started) {
