@@ -204,8 +204,11 @@ if (withoutTests.length > 0) console.log(`Sources without a test file: ${without
 const ranFiles = new Set(testModules.map((module) => relative(sourceRoot, module.moduleId)));
 const skipped = skips.filter((skip) => ranFiles.has(skip.file));
 if (skipped.length > 0) {
-  console.log("Skipped (upstream/skips.ts):");
-  for (const skip of skipped) console.log(`  ${skip.file} > ${skip.test}: ${skip.reason}`);
+  console.log("Skipped, or run without an assertion (upstream/skips.ts):");
+  for (const skip of skipped) {
+    const test = [skip.file, skip.describe, skip.test].filter((part) => part !== undefined).join(" > ");
+    console.log(`  ${test}${skip.drops === undefined ? "" : ` without ${skip.drops}`}: ${skip.reason}`);
+  }
 }
 console.log(`Tests: ${counts.passed} passed, ${counts.failed} failed, ${counts.skipped} skipped`);
 

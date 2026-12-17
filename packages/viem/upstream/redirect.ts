@@ -46,16 +46,23 @@ export const redirectToEnvioViem = (options: {
   // envio/viem's fallbacks throw the error classes of the viem vendored into
   // it, so a test's `toThrowError(SomeError)` must get those classes, not the
   // checkout's: a class `src/errors/x.ts` defines is taken from the vendored
-  // bundle.
+  // bundle, whichever module the test imports it from (`src/index.ts`
+  // re-exports them).
   const errorsRoot = join(sourceRoot, "src", "errors") + sep;
   const errorClassesCache = new Map<string, string[]>();
   const errorClasses = (file: string) => {
     let names = errorClassesCache.get(file);
     if (names === undefined) {
-      const code = file.startsWith(errorsRoot) ? readFileSync(file, "utf8") : "";
+      const code = readFileSync(file, "utf8");
       names = valueExports(code)
         .map((entry) => entry.name)
-        .filter((name) => vendoredErrorClasses.has(name) && new RegExp(`^export class ${name}\\b`, "m").test(code));
+        .filter((name) => {
+          if (!vendoredErrorClasses.has(name)) return false;
+          const definition = definitionOf(file, name);
+          if (definition === undefined || !definition.file.startsWith(errorsRoot)) return false;
+          const definedIn = definition.file === file ? code : readFileSync(definition.file, "utf8");
+          return new RegExp(`^export class ${definition.local}\\b`, "m").test(definedIn);
+        });
       errorClassesCache.set(file, names);
     }
     return names;
@@ -130,14 +137,40 @@ export const redirectToEnvioViem = (options: {
       const fileSkips = options.skips.filter((skip) => skip.file === file);
       if (fileSkips.length === 0) return null;
       let transformed = code;
+      const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      // `test('title'`, `test.runIf(x)('title'`, `describe.each([...])('title'`.
+      const callOf = (kind: string, title?: string) =>
+        new RegExp(`\\b(${kind})((?:\\.\\w+\\([^)]*\\))?)\\((\\s*)(['"\`])${title === undefined ? "" : `${escape(title)}\\4`}`, "g");
       for (const skip of fileSkips) {
-        const title = skip.test.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-        const call = new RegExp(`\\b(test|it)\\((\\s*)(['"\`])${title}\\3`);
-        if (!call.test(transformed)) {
+        const where = skip.describe === undefined ? undefined : callOf("describe", skip.describe).exec(transformed);
+        if (skip.describe !== undefined && where == null) {
+          throw new Error(`upstream/skips.ts names describe "${skip.describe}" in ${file}, which has no such block: remove or correct the entry.`);
+        }
+        const call = callOf("test|it", skip.test);
+        call.lastIndex = where?.index ?? 0;
+        const found = call.exec(transformed);
+        if (found === null) {
           throw new Error(`upstream/skips.ts names "${skip.test}" in ${file}, which has no such test: remove or correct the entry.`);
         }
-        const leaves = skip.leaves === undefined ? "" : `$1(${JSON.stringify(`${skip.test} (what it leaves for later tests)`)}, () => { ${skip.leaves} });\n`;
-        transformed = transformed.replace(call, (leaves + "$1.skip($2$3" + skip.test + "$3").replace(/\$(?![123])/g, "$$$$"));
+        if (skip.drops !== undefined) {
+          // The test runs to the next test, without each `drops(...)`.
+          const next = callOf("test|it");
+          next.lastIndex = found.index + found[0].length;
+          const end = next.exec(transformed)?.index ?? transformed.length;
+          const body = transformed.slice(found.index, end);
+          const dropped = body.replace(new RegExp(`${escape(skip.drops)}\\([^)]*\\)`, "g"), "");
+          if (dropped === body) {
+            throw new Error(`upstream/skips.ts drops "${skip.drops}" from "${skip.test}" in ${file}, which has none: remove or correct the entry.`);
+          }
+          transformed = transformed.slice(0, found.index) + dropped + transformed.slice(end);
+          continue;
+        }
+        const leaves = skip.leaves === undefined ? "" : `${found[1]}(${JSON.stringify(`${skip.test} (what it leaves for later tests)`)}, () => { ${skip.leaves} });\n`;
+        transformed =
+          transformed.slice(0, found.index) +
+          // A modifier (`runIf(x)`) goes: the test is skipped either way.
+          `${leaves}${found[1]}.skip(${found[3]}${found[4]}${skip.test}${found[4]}` +
+          transformed.slice(found.index + found[0].length);
       }
       return { code: transformed, map: null };
     },

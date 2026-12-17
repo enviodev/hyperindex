@@ -14,7 +14,7 @@ import * as envio from "envio/viem";
  */
 export const actions: Record<string, string> = Object.fromEntries(
   [
-    "getBalance", "getBlock", "getCode", "getContractEvents", "getFilterChanges", "getFilterLogs", "getLogs", "getStorageAt",
+    "call", "getBalance", "getBlock", "getCode", "getContractEvents", "getFilterChanges", "getFilterLogs", "getLogs", "getStorageAt",
     "getTransaction", "getTransactionCount", "getTransactionReceipt", "multicall", "readContract",
   ].map((name) => [`src/actions/public/${name}.ts`, name]),
 );
