@@ -348,7 +348,7 @@ impl ChainIdMode {
 }
 
 #[derive(Debug)]
-pub(crate) struct SystemConfig {
+pub(crate) struct IndexerConfig {
     pub name: String,
     pub parsed_project_paths: ParsedProjectPaths,
     pub chains: ChainMap,
@@ -940,8 +940,8 @@ pub(crate) fn validate_clickhouse_nullable_arrays(
     ))
 }
 
-//Getter methods for system config
-impl SystemConfig {
+// Getter methods.
+impl IndexerConfig {
     pub(crate) fn get_contracts(&self) -> Vec<&Contract> {
         self.contracts.values().collect()
     }
@@ -1141,7 +1141,7 @@ impl SystemConfig {
 
                 let chain_id_mode = ChainIdMode::resolve(&chains)?;
 
-                Ok(SystemConfig {
+                Ok(IndexerConfig {
                     name: base_config.name.clone(),
                     parsed_project_paths: final_project_paths,
                     chains,
@@ -1286,7 +1286,7 @@ impl SystemConfig {
 
                 let chain_id_mode = ChainIdMode::resolve(&chains)?;
 
-                Ok(SystemConfig {
+                Ok(IndexerConfig {
                     name: base_config.name.clone(),
                     parsed_project_paths: final_project_paths,
                     chains,
@@ -1394,7 +1394,7 @@ impl SystemConfig {
 
                 let chain_id_mode = ChainIdMode::resolve(&chains)?;
 
-                Ok(SystemConfig {
+                Ok(IndexerConfig {
                     name: svm_config.base.name.clone(),
                     parsed_project_paths: final_project_paths,
                     chains,
@@ -2707,8 +2707,8 @@ impl FieldSelection {
 mod test {
     use std::{collections::HashMap, path::PathBuf};
 
-    use super::SystemConfig;
-    use crate::{config_parsing::system_config::Event, project_paths::ParsedProjectPaths};
+    use super::IndexerConfig;
+    use crate::{config_parsing::indexer_config::Event, project_paths::ParsedProjectPaths};
     use pretty_assertions::assert_eq;
 
     #[test]
@@ -2726,7 +2726,7 @@ mod test {
         let project_paths = ParsedProjectPaths::new(project_root.to_str().unwrap(), "config.yaml")
             .expect("project paths");
 
-        let error = SystemConfig::parse_from_project_files(&project_paths)
+        let error = IndexerConfig::parse_from_project_files(&project_paths)
             .expect_err("a project with rescript.json should be refused");
 
         assert_eq!(
@@ -2747,7 +2747,7 @@ mod test {
         let project_paths = ParsedProjectPaths::new(&test_dir, "configs/unquoted-hex-address.yaml")
             .expect("project paths");
         let filesystem =
-            SystemConfig::parse_from_project_files(&project_paths).expect("filesystem config");
+            IndexerConfig::parse_from_project_files(&project_paths).expect("filesystem config");
 
         let yaml = std::fs::read_to_string(&project_paths.config).expect("config YAML");
         let schema =
@@ -2756,7 +2756,7 @@ mod test {
         let abi = std::fs::read_to_string(PathBuf::from(&test_dir).join("abis/Contract1.json"))
             .expect("ABI");
         let files = HashMap::from([("../abis/Contract1.json".to_string(), abi)]);
-        let memory = SystemConfig::parse_yaml(&yaml, Some(&schema), &HashMap::new(), &files)
+        let memory = IndexerConfig::parse_yaml(&yaml, Some(&schema), &HashMap::new(), &files)
             .expect("in-memory config");
 
         assert_eq!(
@@ -2801,7 +2801,7 @@ mod test {
             ),
         );
         let config =
-            SystemConfig::parse_yaml(&yaml, Some(schema), &HashMap::new(), &HashMap::new())
+            IndexerConfig::parse_yaml(&yaml, Some(schema), &HashMap::new(), &HashMap::new())
                 .expect("svm config");
         let mut ids: Vec<_> = config.chains.keys().copied().collect();
         ids.sort_unstable();
@@ -2823,7 +2823,7 @@ mod test {
             )
         };
         let parse = |yaml: &str| {
-            SystemConfig::parse_yaml(yaml, Some(schema), &HashMap::new(), &HashMap::new())
+            IndexerConfig::parse_yaml(yaml, Some(schema), &HashMap::new(), &HashMap::new())
                 .expect("svm config")
                 .handlers
         };
@@ -2845,7 +2845,7 @@ mod test {
         let schema = "type A { id: ID! }";
         let parse = |yaml: &str| {
             let config =
-                SystemConfig::parse_yaml(yaml, Some(schema), &HashMap::new(), &HashMap::new())
+                IndexerConfig::parse_yaml(yaml, Some(schema), &HashMap::new(), &HashMap::new())
                     .expect("config");
             config
                 .chains
@@ -2875,7 +2875,7 @@ mod test {
     #[test]
     fn refuses_a_block_number_past_what_storage_keeps() {
         let parse_error = |yaml: &str| {
-            SystemConfig::parse_yaml(
+            IndexerConfig::parse_yaml(
                 yaml,
                 Some("type A { id: ID! }"),
                 &HashMap::new(),
@@ -2910,7 +2910,7 @@ mod test {
                  number envio's storage keeps. Set {field} to 2147483647 or lower in config.yaml."
             )
         };
-        let at_the_limit = SystemConfig::parse_yaml(
+        let at_the_limit = IndexerConfig::parse_yaml(
             "name: x\nchains:\n  - id: 1\n    rpc: https://rpc.example.test\n    start_block: \
              2147483647\n",
             Some("type A { id: ID! }"),
@@ -2938,7 +2938,7 @@ mod test {
         let project_paths =
             ParsedProjectPaths::new(&test_dir, "configs/fuel-config.yaml").expect("project paths");
         let filesystem =
-            SystemConfig::parse_from_project_files(&project_paths).expect("filesystem config");
+            IndexerConfig::parse_from_project_files(&project_paths).expect("filesystem config");
 
         let yaml = std::fs::read_to_string(&project_paths.config).expect("config YAML");
         let schema =
@@ -2947,7 +2947,7 @@ mod test {
         let abi = std::fs::read_to_string(PathBuf::from(&test_dir).join("abis/greeter-abi.json"))
             .expect("Fuel ABI");
         let files = HashMap::from([("../abis/greeter-abi.json".to_string(), abi)]);
-        let memory = SystemConfig::parse_yaml(&yaml, Some(&schema), &HashMap::new(), &files)
+        let memory = IndexerConfig::parse_yaml(&yaml, Some(&schema), &HashMap::new(), &files)
             .expect("in-memory config");
 
         assert_eq!(
@@ -2970,9 +2970,9 @@ chains:
           - event: Failure(string action)
 "#;
 
-    fn parse_with_abi(abi: &str) -> anyhow::Result<SystemConfig> {
+    fn parse_with_abi(abi: &str) -> anyhow::Result<IndexerConfig> {
         let files = HashMap::from([("abis/Comptroller.json".to_string(), abi.to_string())]);
-        SystemConfig::parse_yaml(
+        IndexerConfig::parse_yaml(
             ABI_CONFIG,
             Some("type T @entity { id: ID! }"),
             &HashMap::new(),
@@ -3024,7 +3024,7 @@ chains:
             .expect("Failed creating parsed_paths");
 
         let config =
-            SystemConfig::parse_from_project_files(&project_paths).expect("Failed parsing config");
+            IndexerConfig::parse_from_project_files(&project_paths).expect("Failed parsing config");
 
         let contract_name = "Contract1".to_string();
 
@@ -3838,15 +3838,15 @@ type Foo {
     mod svm_translation {
         use std::collections::HashMap;
 
-        use super::SystemConfig;
-        use crate::config_parsing::system_config::{Abi, DataSource, EventKind, SvmSchemaSource};
+        use super::IndexerConfig;
+        use crate::config_parsing::indexer_config::{Abi, DataSource, EventKind, SvmSchemaSource};
         use crate::project_paths::ParsedProjectPaths;
         use pretty_assertions::assert_eq;
 
         /// One program reading `idl`, with whatever instruction block the case
         /// needs. The IDL arrives in memory, so a case is one string here
         /// rather than a fixture file.
-        fn program_reading_idl(idl: &str, instructions: &str) -> anyhow::Result<SystemConfig> {
+        fn program_reading_idl(idl: &str, instructions: &str) -> anyhow::Result<IndexerConfig> {
             let instructions_yaml = if instructions.is_empty() {
                 String::new()
             } else {
@@ -3858,7 +3858,7 @@ type Foo {
                  TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA\n    idl: \
                  idls/pool.json\n{instructions_yaml}"
             );
-            SystemConfig::parse_yaml(
+            IndexerConfig::parse_yaml(
                 &yaml,
                 Some("type Foo @entity { id: ID! }"),
                 &HashMap::new(),
@@ -3870,7 +3870,7 @@ type Foo {
         /// names of the attached layout, `None` where none is attached.
         type SvmEvent = (String, Option<String>, Vec<String>, Option<Vec<String>>);
 
-        fn svm_events(config: &SystemConfig) -> Vec<SvmEvent> {
+        fn svm_events(config: &IndexerConfig) -> Vec<SvmEvent> {
             config
                 .contracts
                 .values()
@@ -3959,7 +3959,7 @@ type Foo {
             let yaml = "name: svm-idl\necosystem: svm\nchains:\n  - id: solana\n    start_slot: \
                  0\nprograms:\n  - name: Pool\n    program_id: \
                  TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA\n    idl: idls/pool.json\n";
-            let config = SystemConfig::parse_yaml(
+            let config = IndexerConfig::parse_yaml(
                 yaml,
                 Some("type Foo @entity { id: ID! }"),
                 &HashMap::new(),
@@ -4010,7 +4010,7 @@ type Foo {
                  swap\n        discriminator: \"0x01\"\n        args: []\n        accounts: \
                  {accounts}\n"
             );
-            let config = SystemConfig::parse_yaml(
+            let config = IndexerConfig::parse_yaml(
                 &yaml,
                 Some("type Foo @entity { id: ID! }"),
                 &HashMap::new(),
@@ -4447,7 +4447,7 @@ type Foo {
                 "config.yaml",
             )
             .expect("paths");
-            let config = SystemConfig::parse_from_project_files(&project_paths).expect("parse");
+            let config = IndexerConfig::parse_from_project_files(&project_paths).expect("parse");
 
             let dispatched: Vec<_> = svm_events(&config)
                 .into_iter()
@@ -4590,7 +4590,7 @@ type Foo {
             let yaml = "name: metaplex\necosystem: svm\nchains:\n  - id: solana\n    start_slot: \
                  0\nprograms:\n  - name: TokenMetadata\n    \
                  program_id: metaqbxxUerdq28cj1RbAWkYQm3ybzjb6a8bt518x1s\n";
-            let config = SystemConfig::parse_yaml(
+            let config = IndexerConfig::parse_yaml(
                 yaml,
                 Some("type Foo @entity { id: ID! }"),
                 &HashMap::new(),
@@ -4618,7 +4618,7 @@ type Foo {
             let project_paths =
                 ParsedProjectPaths::new(&test_dir, "configs/svm-metaplex-config.yaml")
                     .expect("paths");
-            let config = SystemConfig::parse_from_project_files(&project_paths).expect("parse");
+            let config = IndexerConfig::parse_from_project_files(&project_paths).expect("parse");
 
             let contracts = config.contracts.values().collect::<Vec<_>>();
             let token_metadata = contracts[0];

@@ -15,7 +15,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 use super::internal::{CHAIN_METADATA_VIEW, META_VIEW};
-use crate::config_parsing::indexer_env::HasuraEnv;
+use crate::config_parsing::run_settings::HasuraSettings;
 use crate::logger::{BoundLogger, Level};
 use crate::storage::schema::{Entity, RAW_EVENTS_TABLE, Schema};
 
@@ -36,7 +36,7 @@ pub(crate) const FETCH_READ_TIMEOUT: Duration = Duration::from_secs(300);
 
 pub(crate) struct Hasura {
     client: reqwest::Client,
-    settings: HasuraEnv,
+    settings: HasuraSettings,
     pg_schema: String,
     logger: BoundLogger,
 }
@@ -48,7 +48,7 @@ enum Answer {
 
 impl Hasura {
     pub(crate) fn new(
-        settings: HasuraEnv,
+        settings: HasuraSettings,
         pg_schema: String,
         logger: BoundLogger,
     ) -> anyhow::Result<Self> {
@@ -211,7 +211,7 @@ struct Operations {
 }
 
 /// The metadata requests that track `schema` in `pg_schema`.
-fn operations(schema: &Schema, pg_schema: &str, settings: &HasuraEnv) -> Operations {
+fn operations(schema: &Schema, pg_schema: &str, settings: &HasuraSettings) -> Operations {
     let table = |name: &str| json!({"schema": pg_schema, "name": name});
     // Hasura serves what Postgres keeps; `@internal` keeps an entity out of
     // the API.

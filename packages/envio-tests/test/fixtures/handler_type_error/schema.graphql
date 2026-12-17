@@ -1,0 +1,3 @@
+type Transfer {
+  id: ID!
+}

@@ -15,7 +15,7 @@ fn resolve_port(project_root: &Path) -> Result<u16> {
              and `envio metrics` will use it."
         ));
     }
-    crate::config_parsing::indexer_env::server_port(&|name| env.var(name))
+    crate::config_parsing::run_settings::server_port(&|name| env.var(name))
         .map_err(|message| anyhow!(message))
 }
 

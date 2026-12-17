@@ -311,15 +311,11 @@ fn write_to_stdout_or_above_display(bytes: &[u8]) -> io::Result<()> {
 }
 
 /// A line already written by a worker's logger, passed on as it is.
-#[napi]
-#[cfg_attr(test, allow(dead_code))]
-pub(crate) fn write_stdout_line(line: String) {
+pub(crate) fn write_stdout_line(line: &str) {
     let _ = write_to_stdout_or_above_display(format!("{line}\n").as_bytes());
 }
 
-#[napi]
-#[cfg_attr(test, allow(dead_code))]
-pub(crate) fn write_stderr_line(line: String) {
+pub(crate) fn write_stderr_line(line: &str) {
     let line = format!("{line}\n");
     if !crate::tui::print_above_stderr(line.as_bytes()) {
         let _ = stderr().write_all(line.as_bytes());
@@ -590,6 +586,45 @@ impl Logger {
             min_level,
             output: Arc::new(Output::Written(sender)),
         })
+    }
+
+    /// The process's logger, as the environment sets it up: `LOG_STRATEGY`,
+    /// `LOG_FILE`, `LOG_LEVEL` (info unless set) and `FILE_LOG_LEVEL`. Fails
+    /// with every problem the environment has, as one block, before anything
+    /// starts.
+    #[napi(factory)]
+    pub fn from_environment() -> napi::Result<Logger> {
+        let logger = Self::environment_settings()?;
+        Logger::make(LoggerConfig {
+            strategy: logger.strategy,
+            log_file: logger.file,
+            level: logger.level.unwrap_or("info").to_string(),
+            file_level: logger.file_level.to_string(),
+        })
+    }
+
+    /// A test indexer's logger, as the environment sets it up, but silent,
+    /// file included, unless `LOG_LEVEL` is set: a test's output is its
+    /// assertions.
+    #[napi(factory)]
+    pub fn for_test_indexer() -> napi::Result<Logger> {
+        let logger = Self::environment_settings()?;
+        let (level, file_level) = match logger.level {
+            Some(level) => (level, logger.file_level),
+            None => ("silent", "silent"),
+        };
+        Logger::make(LoggerConfig {
+            strategy: logger.strategy,
+            log_file: logger.file,
+            level: level.to_string(),
+            file_level: file_level.to_string(),
+        })
+    }
+
+    fn environment_settings() -> napi::Result<crate::config_parsing::run_settings::LoggerSettings> {
+        crate::config_parsing::run_settings::RunSettings::from_process()
+            .map(|settings| settings.logger)
+            .map_err(napi::Error::from_reason)
     }
 
     /// Keeps every line, trace included, for a test to read back. Not a

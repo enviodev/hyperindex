@@ -124,7 +124,7 @@ let select = (state: HostState.t, ~writtenEntityNames, ~isRollback) => {
         ~writtenEntityNames,
         ~isRollback,
         ~nowMillis=Date.now(),
-        ~intervalMillis=config.env.throttle.pruneStaleDataIntervalMillis->Int.toFloat,
+        ~intervalMillis=config.throttle.pruneStaleDataIntervalMillis->Int.toFloat,
         ~safeCheckpoints,
       )
     )

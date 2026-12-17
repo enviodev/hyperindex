@@ -8,40 +8,6 @@
 
 type t = Core.indexer
 
-type postgresOptions = {
-  host: string,
-  port: int,
-  user: string,
-  password: string,
-  database: string,
-  // As `ENVIO_PG_SSL_MODE` spells it.
-  ssl: string,
-  maxConnections: int,
-  applicationName: string,
-  pgSchema: string,
-  // Hasura cannot read a `numeric[]`, so a schema it tracks stores those as
-  // `text[]` (issue #788). A schema the storage creates is tracked in it.
-  // Absent or disabled, Hasura is left alone.
-  hasura?: IndexerEnv.hasura,
-  // An `envio start --chain` process: builds and looks for a per-chain
-  // entity's indexes on its own chains' partitions only.
-  isolated: bool,
-}
-
-type clickHouseOptions = {
-  url: string,
-  username: string,
-  password: string,
-  database: string,
-  replicated: bool,
-  databaseEngine?: string,
-}
-
-type options = {
-  postgres: postgresOptions,
-  clickhouse?: clickHouseOptions,
-}
-
 type queryResult = {
   handle: int,
   names: array<string>,
@@ -170,25 +136,6 @@ type batch = {
 }
 
 type writeTiming = {store: store, seconds: float}
-
-@send
-external openNative: (
-  Core.indexerCtor,
-  options,
-  Null.t<Core.projectConfig>,
-  Logger.native,
-  array<string>,
-) => t = "open"
-
-// The indexer of the entities `config` declares, or of none, kept in the stores `options` names, made only for its
-// storage. The addon logs through `logger` itself, with the fields bound to it.
-let make = (options, ~config=?, ~logger: Logger.t) =>
-  Core.getAddon().indexer->openNative(
-    options,
-    config->Null.fromOption,
-    logger.output.native,
-    logger.boundFieldsJson,
-  )
 
 @send external layouts: t => layouts = "layouts"
 

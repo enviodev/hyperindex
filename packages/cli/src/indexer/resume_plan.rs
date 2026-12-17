@@ -253,6 +253,7 @@ pub(crate) fn changed_config_address_paths(
 mod tests {
     use super::*;
     use crate::chain_buffer::Ecosystem;
+    use crate::config_parsing::run_settings::RunCommand;
     use crate::indexer::config::Contract;
     use serde_json::json;
 
@@ -291,6 +292,9 @@ mod tests {
             ecosystem: Ecosystem::Evm,
             chains,
             isolated,
+            run_command: RunCommand::Start,
+            batch_size: 5000,
+            should_rollback_on_reorg: true,
             contract_names: vec!["Token".to_string()],
             envio_info: json!({"name": "a"}),
             lowercase_addresses: false,

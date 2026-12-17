@@ -51,9 +51,6 @@ importers:
       '@rescript/runtime':
         specifier: 12.3.1
         version: 12.3.1
-      dotenv:
-        specifier: 16.4.5
-        version: 16.4.5
       rescript-schema:
         specifier: 9.5.1
         version: 9.5.1(rescript@12.3.1)
@@ -661,10 +658,6 @@ packages:
     resolution: {integrity: sha512-yxJ2mFy/sibVQlu5qHjOkf9J3K6zgmCxgJ94u2EdvDOV09H+32LtRswEcUsmUWN72pVLOEnTSRaIVVzVQgS0dg==}
     engines: {node: '>=8'}
     deprecated: Use your platform's native DOMException instead
-
-  dotenv@16.4.5:
-    resolution: {integrity: sha512-ZmdL2rui+eB2YwhsWzjInR8LldtZHGDoQ1ugH85ppHKwpUHL7j7rN0Ti9NCnGiQbhaZ11FpR+7ao1dNsmduNUg==}
-    engines: {node: '>=12'}
 
   dunder-proto@1.0.1:
     resolution: {integrity: sha512-KIN/nDJBQRcXw0MLVhZE9iQHmG68qAVIBg9CqmUYjmQIhgij9U5MFvrqkUL5FbtyyzZuOeOt0zdeRe4UY7ct+A==}
@@ -1515,8 +1508,6 @@ snapshots:
     dependencies:
       webidl-conversions: 5.0.0
     optional: true
-
-  dotenv@16.4.5: {}
 
   dunder-proto@1.0.1:
     dependencies:

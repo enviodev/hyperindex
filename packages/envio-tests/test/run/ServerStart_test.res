@@ -42,14 +42,13 @@ describe("The indexer server", () => {
     let (port, release) = await holdPort()
     let logger = Logger.makeInMemory()
     let made = try {
-      let _ = await Indexer.make(
-        ~storage=Storage.optionsFromEnv(~config=indexer.config, ~pgSchema=indexer.pgSchema),
+      let _ = await IndexerForTests.make(
+        ~storage={pgSchema: indexer.pgSchema},
         ~config=indexer.config,
         ~purpose=Index,
         ~reset=true,
-        ~isDevelopmentMode=false,
         ~logger,
-        ~serve={port, keepProcessAlive: false},
+        ~serve={port, keepProcessAlive: false, drawsProgress: false},
       )
       "made"
     } catch {

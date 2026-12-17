@@ -9,17 +9,6 @@ external toMethod: 'a => 'a = "%unsafe_to_method"
 
 @val external importPath: string => promise<unknown> = "import"
 
-// Clearing a pending timer and forgetting it are one action. A ref left holding
-// a spent id reads as a timer still pending, and the next clear looks like it
-// did something.
-let clearTimeoutRef = timeoutId => {
-  switch timeoutId.contents {
-  | Some(id) => clearTimeout(id)
-  | None => ()
-  }
-  timeoutId := None
-}
-
 let delay = milliseconds =>
   Promise.make((resolve, _) => {
     let _interval = setTimeout(_ => {

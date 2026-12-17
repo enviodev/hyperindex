@@ -2,7 +2,7 @@
 let _ = InternalTestIndexer.fromUserApi(
   ~configYaml=`
 name: registration-error-stack-parentheses
-handlers: "test/fixtures/invalid_where (copy)"
+handlers: "test/fixtures/invalid_where (parentheses)"
 chains:
   - id: 1
     start_block: 0
@@ -25,7 +25,7 @@ describe("An invalid registration in a folder with parentheses", () => {
     );
 
     t.expect(error?.stack?.replaceAll(process.cwd(), ".").split("\\n")[1]).toBe(
-      "    at file://./test/fixtures/invalid_where%20(copy)/Transfers.ts:5:9",
+      "    at file://./test/fixtures/invalid_where%20(parentheses)/Transfers.ts:5:9",
     );
   });
 });
