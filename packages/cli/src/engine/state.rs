@@ -48,9 +48,9 @@ impl Reorg {
     }
 }
 
-/// A rollback executed and not yet written over by a batch: what it took
-/// from each chain's events counter, which a rollback redone before that
-/// write gives back first.
+/// A rollback executed and not yet handed to a batch, whose write carries
+/// it: what it took from each chain's events counter, which a rollback redone
+/// before then gives back first.
 pub(crate) struct UnwrittenRollback {
     pub(crate) events_processed_diff: HashMap<u64, f64>,
 }
