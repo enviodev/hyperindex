@@ -400,6 +400,8 @@ const fuzzReads = async (seeds: number, retryCounts: number[], compare: { concur
       const batch = pick<unknown>([false, true, { wait: 10 }, { wait: 30, batchSize: 3 }, { batchSize: 1 }, { batchSize: 2 }]);
       const retryCount = pick(retryCounts);
       const shape = pick(["http", "http", "fallback", "two clients"] as const);
+      // Chains whose formatters change what the native paths build.
+      const chain = pick(["mainnet", "mainnet", "base", "celo", "zksync"] as const);
       // Reads whose requests viem shares while one is in flight (a block
       // number, a block by number) are never repeated: whether the first
       // came back by a later step is up to real I/O, not the fake clock.
@@ -451,9 +453,9 @@ const fuzzReads = async (seeds: number, retryCounts: number[], compare: { concur
       };
       // The fake clock runs ahead of the replies: no request times out.
       const transport = { batch, retryCount, retryDelay: 1, timeout: 600_000 };
-      await same(run, { client: { batch: { multicall } }, transport, shape, ...compare }).catch((error) => {
+      await same(run, { client: { batch: { multicall } }, transport, shape, chain, ...compare }).catch((error) => {
         const json = (value: unknown) => JSON.stringify(value, (_, v) => (typeof v === "bigint" ? `${v}n` : v));
-        throw new Error(`seed ${seed}: ${json({ multicall, batch, retryCount, shape, steps })}\n${error.message}\nenvio/viem: ${json(error.actual)}\nviem: ${json(error.expected)}`);
+        throw new Error(`seed ${seed}: ${json({ multicall, batch, retryCount, shape, chain, steps })}\n${error.message}\nenvio/viem: ${json(error.actual)}\nviem: ${json(error.expected)}`);
       });
     }
   } finally {
@@ -534,6 +536,7 @@ test("random broken responses get viem's results and errors", async () => {
       const reads = 1 + next(4);
       const retryCount = next(2);
       const shape = (["http", "http", "fallback", "two clients"] as const)[next(4)];
+      const chain = (["mainnet", "mainnet", "base", "celo", "zksync"] as const)[next(5)];
       // The first HTTP request that carries this read is broken, found by
       // what it asks: requests made together reach the server in either
       // order, over several connections.
@@ -571,9 +574,10 @@ test("random broken responses get viem's results and errors", async () => {
         client: { batch: { multicall } },
         transport: { batch, retryCount, retryDelay: 1, timeout: 600_000 },
         shape,
+        chain,
         concurrentRequests: true,
       }).catch((error) => {
-        throw new Error(`seed ${seed}: ${JSON.stringify({ corrupt: corruptions.indexOf(corrupt), corruptionSeed, broken, batch, multicall, reads, retryCount, shape })}\n${error.message}\nenvio/viem: ${viem.stringify(error.actual)}\nviem: ${viem.stringify(error.expected)}`);
+        throw new Error(`seed ${seed}: ${JSON.stringify({ corrupt: corruptions.indexOf(corrupt), corruptionSeed, broken, batch, multicall, reads, retryCount, shape, chain })}\n${error.message}\nenvio/viem: ${viem.stringify(error.actual)}\nviem: ${viem.stringify(error.expected)}`);
       });
     }
   } finally {
