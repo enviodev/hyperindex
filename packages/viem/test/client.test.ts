@@ -19,6 +19,15 @@ type Reply = { status?: number; contentType?: string; headers?: Record<string, s
 type Handler = (request: any, headers: http.IncomingHttpHeaders) => Reply;
 
 let handler: Handler = () => ({ body: {} });
+// Replies the server holds until `releaseReplies`, while `holdReplies` is on:
+// a read aborted meanwhile has a request out and no reply, whatever the timing.
+let held: (() => void)[] | undefined;
+const holdReplies = () => (held = []);
+const releaseReplies = () => {
+  const replies = held ?? [];
+  held = undefined;
+  for (const reply of replies) reply();
+};
 // The order a batch's replies go back in.
 let replyOrder = <T>(replies: T[]) => replies;
 // Rewrites a whole response, after the handler's replies are made.
@@ -41,6 +50,10 @@ beforeAll(async () => {
       // A batch is answered element by element; a non-200 reply answers it whole.
       const replies = (Array.isArray(body) ? body : [body]).map((request) => handler(request, req.headers));
       if (replies.includes("hang")) return;
+      if (held !== undefined) held.push(() => respond(body, replies));
+      else respond(body, replies);
+    });
+    const respond = (body: any, replies: Reply[]) => {
       const first = replies[0] as Exclude<Reply, "hang">;
       res.statusCode = first.status ?? 200;
       res.setHeader("content-type", first.contentType ?? "application/json");
@@ -64,7 +77,7 @@ beforeAll(async () => {
         res.setHeader("content-encoding", "gzip");
         res.end(zlib.gzipSync(reply));
       } else res.end(reply);
-    });
+    };
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   url = `http://127.0.0.1:${(server.address() as any).port}`;
@@ -402,7 +415,12 @@ const settledUnderFakeTimers = async (reads: Promise<unknown>[]) => {
   return all;
 };
 
-const fuzzReads = async (seeds: number, retryCounts: number[], compare: { concurrentRequests: true } | { sameCalls: true }) => {
+const fuzzReads = async (
+  seeds: number,
+  retryCounts: number[],
+  compare: { concurrentRequests: true } | { sameCalls: true } | { sameRequests: false },
+  aborts = false,
+) => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   try {
     for (let seed = 1; seed <= seeds; seed++) {
@@ -432,14 +450,22 @@ const fuzzReads = async (seeds: number, retryCounts: number[], compare: { concur
           { read: "multicall", i, blockNumber },
           { gap: pick([1, 5, 10, 15, 30, 40]) },
           { gap: pick([1, 5, 10, 15, 30, 40]) },
+          ...(aborts ? [{ abort: next(2) }] : []),
         ]);
       });
-      const run = async (c: any) => {
+      // Reads made in a scope whose signal a later step aborts.
+      const scopes = steps.map(() => (aborts ? pick([undefined, 0, 1]) : undefined));
+      const run = async (client: any) => {
         // Each read is handled as it is made: one can fail in a later gap.
         const reads: Promise<unknown>[] = [];
-        const read = (made: Promise<unknown>) => reads.push(made.catch((error) => `${error.name}: ${error.shortMessage}`));
-        for (const step of steps) {
+        const read = (made: Promise<unknown>) => reads.push(made.catch((error) => `${error.name}: ${error.shortMessage ?? error.message}`));
+        const controllers = [new AbortController(), new AbortController()];
+        if (aborts) holdReplies();
+        for (const [k, step] of steps.entries()) {
+          const scope = scopes[k];
+          const c = scope === undefined ? client : client.scope({ signal: controllers[scope].signal });
           if ("gap" in step) await vi.advanceTimersByTimeAsync(step.gap);
+          else if ("abort" in step) controllers[step.abort].abort(new Error(`scope ${step.abort} aborted`));
           else if (step.read === "readContract")
             read(c.readContract({ address: token, abi, functionName: "balanceOf", args: [addresses[step.i]], blockNumber: step.blockNumber }));
           else if (step.read === "call")
@@ -459,6 +485,7 @@ const fuzzReads = async (seeds: number, retryCounts: number[], compare: { concur
             );
           else read(c[step.read]({ address: addresses[step.i], blockNumber: step.blockNumber }));
         }
+        releaseReplies();
         // A read viem's call makes again (a reverted multicall part) starts
         // its timers once the replies come.
         return settledUnderFakeTimers(reads);
@@ -467,10 +494,11 @@ const fuzzReads = async (seeds: number, retryCounts: number[], compare: { concur
       const transport = { batch, retryCount, retryDelay: 1, timeout: 600_000 };
       await same(run, { client: { batch: { multicall } }, transport, shape, chain, ...compare }).catch((error) => {
         const json = (value: unknown) => JSON.stringify(value, (_, v) => (typeof v === "bigint" ? `${v}n` : v));
-        throw new Error(`seed ${seed}: ${json({ multicall, batch, retryCount, shape, chain, steps })}\n${error.message}\nenvio/viem: ${json(error.actual)}\nviem: ${json(error.expected)}`);
+        throw new Error(`seed ${seed}: ${json({ multicall, batch, retryCount, shape, chain, steps, scopes })}\n${error.message}\nenvio/viem: ${json(error.actual)}\nviem: ${json(error.expected)}`);
       });
     }
   } finally {
+    releaseReplies();
     vi.useRealTimers();
   }
 };
@@ -478,6 +506,33 @@ const fuzzReads = async (seeds: number, retryCounts: number[], compare: { concur
 test("random reads, gaps, waits and batch sizes get viem's results in viem's HTTP requests, under fake timers", async () => {
   handler = answering;
   await fuzzReads(600, [0], { concurrentRequests: true });
+});
+
+test("a scope aborted once its response came, before its body is read, fails the read as with Node's fetch", async () => {
+  handler = answering;
+  for (const batch of [false, true]) {
+    const outcomes = [];
+    for (const lib of [viem, envio] as any[]) {
+      const controller = new AbortController();
+      const client = lib.createPublicClient({ chain: mainnet, transport: lib.http(url, { batch, retryCount: 0, onFetchResponse: () => controller.abort(new Error("aborted after the response")) }) });
+      outcomes.push(
+        await client
+          .scope({ signal: controller.signal })
+          .getBalance({ address: addresses[1] })
+          .then(String, (error: any) => `${error.name}: ${error.shortMessage ?? error.message}`),
+      );
+    }
+    expect(outcomes[1]).toEqual(outcomes[0]);
+  }
+});
+
+// The server holds its replies until the last step: an abort meets each of
+// its scope's reads unsent or waiting for its reply, as timing would
+// otherwise decide. Whether an aborted request reaches the server is up to
+// timing too, so only results are compared.
+test("random reads in scopes aborted at random steps get viem's results", async () => {
+  handler = answering;
+  await fuzzReads(300, [0, 1], { sameRequests: false }, true);
 });
 
 test("random reads that fail and are retried get viem's errors and send viem's calls", async () => {
@@ -1716,9 +1771,18 @@ test("a scoped client reads as viem's scoped client does: its requests carry the
     () => c.getBalance({ address: addresses[1] }),
     () => c.readContract({ address: token, abi, functionName: "balanceOf", args: [addresses[1]] }),
     () => c.multicall({ contracts: [{ address: token, abi, functionName: "balanceOf", args: [addresses[1]] }] }),
+    () => c.call({ to: token, data: viem.encodeFunctionData({ abi, functionName: "balanceOf", args: [addresses[1]] }) }),
+    () => c.getTransactionCount({ address: addresses[1] }),
+    () => c.getCode({ address: addresses[1] }),
   ];
   for (let i = 0; i < reads(undefined).length; i++) {
     await same((c) => reads(c.scope({ signal: aborted }))[i]());
     await same((c) => reads(c.scope())[i]());
+  }
+  // Batched through multicall3, and with a read outside the scope.
+  for (let i = 0; i < reads(undefined).length; i++) {
+    const withOther = (c: any) => Promise.allSettled([reads(c.scope({ signal: aborted }))[i](), c.getBalance({ address: addresses[2] })]);
+    await same(withOther, { client: { batch: { multicall: true } }, sameCalls: true });
+    await same(withOther, { client: { batch: { multicall: true } }, transport: { batch: true }, sameCalls: true });
   }
 });
