@@ -178,7 +178,7 @@ let isSending = (state: HostState.t) => {
 let isWaiting = (row: row) =>
   switch row.state {
   | Waiting => true
-  | Attempting(_) | BackingOff => false
+  | Attempting(_) | BackingOff(_) => false
   }
 
 let inMemTableOf = (state: HostState.t, lane: lane) =>
@@ -240,6 +240,25 @@ let syncQueue = (state: HostState.t, lane: lane) => {
 let changeUnread = (lane: lane, ~by) => {
   lane.unread = lane.unread + by
   lane.unreadChangeSinceRecount = lane.unreadChangeSinceRecount + by
+}
+
+// The row's `retry.giveUpAfter`, once that long passed since its first
+// attempt: checked when an attempt fails and when its retry falls due.
+let passedGiveUpAfter = (failure: Delivery.outcome, ~now) =>
+  failure.row.lane.options.giveUpAfterMs->Option.filter(giveUpAfterMs =>
+    now -. failure.firstAttemptedAt >= giveUpAfterMs->Int.toFloat
+  )
+
+// Ends the row with its latest failure.
+let giveUp = (state: HostState.t, failure: Delivery.outcome, ~giveUpAfterMs, ~logger) => {
+  state->removeRow(failure.row)
+  (state->HostState.deliveries).outcomes.givenUp->Array.push(failure)->ignore
+  logger->Logger.warn(
+    `Effect "${failure.row.lane.effect.name}" gave up on a delivery: "retry.giveUpAfter" of ${EffectOptions.formatDuration(
+        giveUpAfterMs,
+      )} passed since its first attempt. ${givenUpTail}`,
+    ~params={"err": failure.error},
+  )
 }
 
 let rec readIfLow = (state: HostState.t, lane: lane) =>
@@ -327,7 +346,7 @@ and attempt = async (
   | input =>
     let clock = state->HostState.clock
     let loop = state->HostState.deliveries
-    let {timeoutMs, backoff, giveUpAfterMs} = row.lane.options
+    let {timeoutMs, backoff} = row.lane.options
     let logger = state->rowLogger(row)
     row.attemptCount = row.attemptCount + 1
     let attemptedAt = clock.wallTime()
@@ -352,7 +371,7 @@ and attempt = async (
     )
     let isBlockRemoved = switch row.state {
     | Attempting({isBlockRemoved}) => isBlockRemoved
-    | Waiting | BackingOff => false
+    | Waiting | BackingOff(_) => false
     }
     if isBlockRemoved {
       row.lane.removedAttempting = row.lane.removedAttempting - 1
@@ -382,24 +401,13 @@ and attempt = async (
         ->Array.push(outcomeWith(~error=Some(error)))
         ->ignore
       } else {
-        switch giveUpAfterMs {
-        | Some(giveUpAfterMs) if failingForMs >= giveUpAfterMs->Int.toFloat =>
-          state->removeRow(row)
-          loop.outcomes.givenUp
-          ->Array.push(outcomeWith(~error=Some(error)))
-          ->ignore
-          logger->Logger.warn(
-            `Effect "${effect.name}" gave up on a delivery: "retry.giveUpAfter" of ${EffectOptions.formatDuration(
-                giveUpAfterMs,
-              )} passed since its first attempt. ${givenUpTail}`,
-            ~params={"err": exn},
-          )
-        | _ =>
-          loop.outcomes.failed
-          ->Array.push(outcomeWith(~error=Some(error)))
-          ->ignore
+        let failure = outcomeWith(~error=Some(error))
+        switch failure->passedGiveUpAfter(~now=clock.wallTime()) {
+        | Some(giveUpAfterMs) => state->giveUp(failure, ~giveUpAfterMs, ~logger)
+        | None =>
+          loop.outcomes.failed->Array.push(failure)->ignore
           let waitMs = backoff->LoadLayer.backoffMs(~failures=row.attemptCount)
-          row.state = BackingOff
+          row.state = BackingOff({failure: failure})
           switch inMemTable.stats->EffectState.recordRetriedFailure {
           | Some(failedAttemptsNotLogged) =>
             logger->Logger.warn(
@@ -419,16 +427,22 @@ and attempt = async (
         }
       }
     }
-    state->inBackground(state->recordOutcomes, ~operation="record delivery outcomes")
-    state->syncQueue(row.lane)
-    if row.isRollbackBoundary || isBlockRemoved {
-      state->pump
-    } else {
-      if state->isSending {
-        state->readIfLow(row.lane)
-      }
-      state->wakeDrainWaiters
+    state->afterOutcome(row, ~liftsGate=row.isRollbackBoundary || isBlockRemoved)
+  }
+}
+
+// Writes the outcome back, and lets what waited on the row go on: an
+// onRollback delivery or a removed block's attempt holds the chain's gate.
+and afterOutcome = (state: HostState.t, row: row, ~liftsGate) => {
+  state->inBackground(state->recordOutcomes, ~operation="record delivery outcomes")
+  state->syncQueue(row.lane)
+  if liftsGate {
+    state->pump
+  } else {
+    if state->isSending {
+      state->readIfLow(row.lane)
     }
+    state->wakeDrainWaiters
   }
 }
 
@@ -439,12 +453,15 @@ and attempt = async (
 // every row.
 and retry = (state: HostState.t, row: row) =>
   switch row.state {
-  | BackingOff =>
+  | BackingOff({failure}) =>
     row.state = Waiting
     let lane = row.lane
-    if row.isRollbackBoundary {
-      state->pump
-    } else if lane.rows->Set.has(row) {
+    switch failure->passedGiveUpAfter(~now=(state->HostState.clock).wallTime()) {
+    | Some(giveUpAfterMs) if row.isRollbackBoundary || lane.rows->Set.has(row) =>
+      state->giveUp(failure, ~giveUpAfterMs, ~logger=state->rowLogger(row))
+      state->afterOutcome(row, ~liftsGate=row.isRollbackBoundary)
+    | _ if row.isRollbackBoundary => state->pump
+    | _ if lane.rows->Set.has(row) =>
       if state->isSending {
         let inMemTable = state->inMemTableOf(lane)
         if inMemTable->EffectState.takeRateLimitSlots(~wanted=1) === 1 {
@@ -454,6 +471,7 @@ and retry = (state: HostState.t, row: row) =>
         }
       }
       state->syncQueue(lane)
+    | _ => ()
     }
   | Waiting | Attempting(_) => ()
   }
@@ -692,7 +710,7 @@ let onWriteCommitted = (
                 lane.attempting = lane.attempting - 1
                 lane.removedAttempting = lane.removedAttempting + 1
               | Attempting({isBlockRemoved: true}) => ()
-              | Waiting | BackingOff => lane.rows->Set.delete(row)->ignore
+              | Waiting | BackingOff(_) => lane.rows->Set.delete(row)->ignore
               }
             }
           )

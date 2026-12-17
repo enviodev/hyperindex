@@ -337,8 +337,8 @@ export type DurableDeliveryAfterCommitOptions<Input> = EffectOptionsBase<Input> 
     readonly backoff: RetryBackoff;
     /** `"never"` retries a delivery until it succeeds. A duration, at most
      * 1 day, for example `{ hours: 1 }`, drops the delivery once that long
-     * has passed since its first attempt: it stays in `envio_deliveries` with
-     * status `given_up` and its last error. */
+     * has passed since its first attempt: no attempt starts after it. It
+     * stays in `envio_deliveries` with status `given_up` and its last error. */
     readonly giveUpAfter: "never" | Duration;
   };
 };

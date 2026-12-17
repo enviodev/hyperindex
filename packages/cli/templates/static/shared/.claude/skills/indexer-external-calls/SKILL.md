@@ -131,7 +131,7 @@ indexer.onEvent({ contract: "Pool", event: "Swap" }, async ({ event, context }) 
 - The call is saved in the same database transaction as the block's entities and resolves at once with `undefined`. The function runs after the commit, never in the preload pass.
 - At least once: an attempt that throws or times out is retried with `retry.backoff`, and a restart sends what was saved and not yet sent. Make the receiver idempotent, for example by a key built from the input.
 - Indexing does not wait for a delivery. A failing one logs a warning at most once a minute.
-- `giveUpAfter: "never"` retries until it succeeds. A duration (at most 1 day) drops the delivery once that long has passed since its first attempt.
+- `giveUpAfter: "never"` retries until it succeeds. A duration (at most 1 day) drops the delivery once that long has passed since its first attempt: no attempt starts after it.
 - Reorgs: a delivery of a removed block that was not sent yet is never sent, unless the indexer stops after finding the reorg and before saving the rollback: the next run can send it before it finds the reorg again. One already sent is not taken back, and the replayed block sends its own. Call a delivery from `indexer.onRollback` to tell the receiver: it is sent after the removed blocks' running attempts end, and before the replayed blocks' deliveries.
 - Deliveries are sent in parallel and can arrive in any order (`ordering: "unordered"` is required). `crossChain` must be `false`: each chain saves and sends its own.
 - At the end block the indexer exits once every delivery is sent or given up.

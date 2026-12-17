@@ -17,18 +17,6 @@ type queued = {
   inputJson: string,
 }
 
-type rowState =
-  // Its turn comes when the loop starts it: once nothing holds it back and
-  // the rate limit has a slot.
-  | Waiting
-  // An attempt is on its way. `isBlockRemoved`: a rollback removed its block
-  // meanwhile, so the attempt finishes and nothing is tried again.
-  | Attempting({isBlockRemoved: bool})
-  // Waiting out the backoff after a failed attempt, until its retry timer
-  // fires. A state, not a time: a Node timer can fire a little before the
-  // monotonic clock reaches the time it was armed for.
-  | BackingOff
-
 // A saved delivery, pending until an attempt of its function succeeds or it is
 // given up.
 type rec row = {
@@ -79,7 +67,20 @@ and lane = {
   mutable countedInQueue: int,
 }
 
-type outcome = {
+and rowState =
+  // Its turn comes when the loop starts it: once nothing holds it back and
+  // the rate limit has a slot.
+  | Waiting
+  // An attempt is on its way. `isBlockRemoved`: a rollback removed its block
+  // meanwhile, so the attempt finishes and nothing is tried again.
+  | Attempting({isBlockRemoved: bool})
+  // Waiting out the backoff after a failed attempt, until its retry timer
+  // fires. A state, not a time: a Node timer can fire a little before the
+  // monotonic clock reaches the time it was armed for. A retry that falls due
+  // past `retry.giveUpAfter` gives up with this failure.
+  | BackingOff({failure: outcome})
+
+and outcome = {
   row: row,
   // The row's count with the attempt this outcome ends: a later attempt may
   // have started by the time it is recorded.

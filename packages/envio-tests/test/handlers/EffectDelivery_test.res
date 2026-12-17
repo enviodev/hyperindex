@@ -457,6 +457,8 @@ describe("A delivery", () => {
     },
   )
 
+  // https://github.com/enviodev/hyperindex/issues/1979
+  // The retry that falls due past the deadline gives up without its attempt.
   scenario->Scenario.it(
     "is given up once \"retry.giveUpAfter\" passed since its first attempt, and the next is still sent",
     ~sources=[{chain: 1}],
@@ -464,7 +466,8 @@ describe("A delivery", () => {
       start(~failures=[("notifyBounded:p5", always)], ~alsoCall=["notifyBounded"])
       await deliver(source(1), ~blocks=[5, 6])
       await indexer.getBatchWritePromise()
-      // Attempts at 0, 1, 3, 7, 15, 31, 63, 123, 183, 243 and 303 seconds.
+      // Attempts at 0, 1, 3, 7, 15, 31, 63, 123, 183 and 243 seconds. The
+      // retry due at 303 seconds is past the 5 minutes.
       await indexer.advanceTime(302_999)
       let beforeGivingUp = await indexer.queryDeliveries()
       await indexer.advanceTime(1)
@@ -499,11 +502,11 @@ describe("A delivery", () => {
             ~effect="notifyBounded",
             ~pool="p5",
             ~status="given_up",
-            ~attemptCount=11,
+            ~attemptCount=10,
             ~firstAttemptedAt=0.,
-            ~lastAttemptedAt=303_000.,
-            ~finishedAt=303_000.,
-            ~lastError="notifyBounded:p5 failed on attempt 11",
+            ~lastAttemptedAt=243_000.,
+            ~finishedAt=243_000.,
+            ~lastError="notifyBounded:p5 failed on attempt 10",
           ),
           row(
             ~checkpointId=2,
