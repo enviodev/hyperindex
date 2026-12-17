@@ -26,7 +26,8 @@ secp256k1 = { version = "0.31", default-features = false, features = ["recovery"
 # does, with the decoders below (the versions reqwest's own would bring).
 reqwest = { version = "0.12", default-features = false, features = [
   "charset",
-  "http2",
+  # No "http2": HTTP/1.1 only, as Node's fetch (undici without `allowH2`)
+  # speaks it to a server that offers HTTP/2 too.
   # The certificate authorities come from Node (`tls.getCACertificates`),
   # and proxies are Node's fetch's to use: none built in or read here.
   "rustls-tls-manual-roots",

@@ -2,14 +2,15 @@
 // server answers after 300ms), the JS heap per call and the process RSS;
 // then GCs and CPU per call over 20k calls.
 //   node --expose-gc bench/clientMemory.mjs run [viem|envio] [readContract|getTransaction] [K]
-// TLS=1 serves HTTPS, HTTP/2 and HTTP/1.1, as providers do, with a key and
+// TLS=1 serves HTTPS, offering HTTP/2 and HTTP/1.1 as providers do (both
+// clients speak HTTP/1.1), with a key and
 // certificate in bench/scratch (gitignored), signed by a CA there:
 //   cd bench/scratch
 //   openssl req -x509 -newkey rsa:2048 -nodes -keyout ca.key -out ca.pem -days 30 -subj "/CN=bench CA"
 //   openssl req -newkey rsa:2048 -nodes -keyout key.pem -out leaf.csr -subj "/CN=127.0.0.1"
 //   printf "subjectAltName=IP:127.0.0.1\nbasicConstraints=CA:FALSE\n" > leaf.ext
 //   openssl x509 -req -in leaf.csr -CA ca.pem -CAkey ca.key -CAcreateserial -out cert.pem -days 30 -extfile leaf.ext
-// and trust ca.pem: NODE_EXTRA_CA_CERTS (viem) and SSL_CERT_FILE (envio/viem).
+// and trust ca.pem with NODE_EXTRA_CA_CERTS.
 import * as viem from "viem";
 import { mainnet } from "viem/chains";
 import http from "node:http";

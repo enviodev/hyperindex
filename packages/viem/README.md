@@ -231,9 +231,6 @@ Where the wire differs from viem's:
   reason. It shows only in an `HttpRequestError` whose body says nothing.
 - Native requests take their ids from a counter of their own, which
   viem's requests don't share: an id can repeat across the two.
-- Over HTTPS, reqwest negotiates HTTP/2 and multiplexes every call in flight
-  over one connection, where Node's fetch opens one HTTP/1.1 connection per
-  concurrent request.
 
 Calls per second, measured with `bench/client.mjs` against
 `examples/rpc_server.rs` (a hyper server with precomputed replies, one
@@ -269,8 +266,8 @@ Memory, 4000 `readContract`s in flight (server answers after 300ms):
 | JS heap per call in flight | 27 KB | 0.7 KB |
 | GC time per call | 52µs | 1.5µs |
 | process RSS, HTTP | 319 MB | 226 MB |
-| process RSS, HTTPS (HTTP/2 for envio/viem) | 563 MB | 170 MB |
-| CPU per call, HTTPS, JS thread / all threads | 250 / 375µs | 10.5 / 49µs |
+| process RSS, HTTPS | 582 MB | 247 MB |
+| CPU per call, HTTPS, JS thread / all threads | 261 / 386µs | 8.1 / 99µs |
 
 Ideas measured and left out: building `getBlock`'s objects in Rust through
 Node-API (150 transactions' objects cost as much as `JSON.parse` plus

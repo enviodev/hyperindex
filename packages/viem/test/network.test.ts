@@ -4,6 +4,7 @@
 import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
+import http2 from "node:http2";
 import https from "node:https";
 import net from "node:net";
 import os from "node:os";
@@ -39,6 +40,12 @@ const tlsServer = (name: string) =>
   https.createServer({ cert: fs.readFileSync(file(`${name}.pem`)), key: fs.readFileSync(file(`${name}.key`)) }, answer("0x10"));
 const rpcOverTls = tlsServer("server");
 const rpcSelfSigned = tlsServer("self-signed");
+// Offers HTTP/2 and HTTP/1.1, and answers the block number of the HTTP
+// version the client chose: 2 or 1.
+const rpcOfferingHttp2 = http2.createSecureServer(
+  { cert: fs.readFileSync(file("server.pem")), key: fs.readFileSync(file("server.key")), allowHTTP1: true },
+  (req, res) => answer(`0x${req.httpVersionMajor}`)(req as unknown as http.IncomingMessage, res as unknown as http.ServerResponse),
+);
 const proxy = http.createServer(answer("0x20"));
 const behindProxy = http.createServer(answer("0x20"));
 proxy.on("connect", (_req, client: net.Socket, head: Buffer) => {
@@ -51,16 +58,16 @@ proxy.on("connect", (_req, client: net.Socket, head: Buffer) => {
   client.on("error", () => tunnel.destroy());
   tunnel.on("error", () => client.destroy());
 });
-const servers = [rpc, rpcOverTls, rpcSelfSigned, proxy, behindProxy];
-const urlOf = (server: http.Server | https.Server) =>
-  `${server instanceof https.Server ? "https" : "http"}://127.0.0.1:${(server.address() as net.AddressInfo).port}`;
+const servers = [rpc, rpcOverTls, rpcSelfSigned, rpcOfferingHttp2, proxy, behindProxy];
+const urlOf = (server: http.Server | https.Server | http2.Http2SecureServer) =>
+  `${server instanceof http.Server && !(server instanceof https.Server) ? "http" : "https"}://127.0.0.1:${(server.address() as net.AddressInfo).port}`;
 
 beforeAll(async () => {
   await Promise.all(servers.map((server) => new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))));
 });
 afterAll(() => {
   for (const server of servers) {
-    server.closeAllConnections();
+    if ("closeAllConnections" in server) server.closeAllConnections();
     server.close();
   }
   fs.rmSync(certificateDir, { recursive: true, force: true });
@@ -69,7 +76,7 @@ afterAll(() => {
 // What each library's client reads from `server`, the block number or the
 // error's details, in a process with `env` added to its environment, a
 // proxy set and no exceptions to it.
-const blockNumbers = async (server: http.Server | https.Server, env: Record<string, string>) => {
+const blockNumbers = async (server: http.Server | https.Server | http2.Http2SecureServer, env: Record<string, string>) => {
   const child = spawn(
     process.execPath,
     [
@@ -117,4 +124,8 @@ test("a self-signed certificate is trusted when NODE_EXTRA_CA_CERTS names it", a
 
 test("any certificate is accepted when NODE_TLS_REJECT_UNAUTHORIZED=0", async () => {
   expect(await blockNumbers(rpcOverTls, { NODE_TLS_REJECT_UNAUTHORIZED: "0" })).toEqual({ viem: "16", envio: "16" });
+});
+
+test("a server that offers HTTP/2 is spoken to in HTTP/1.1, as Node's fetch speaks to it", async () => {
+  expect(await blockNumbers(rpcOfferingHttp2, { NODE_EXTRA_CA_CERTS: file("ca.pem") })).toEqual({ viem: "1", envio: "1" });
 });
