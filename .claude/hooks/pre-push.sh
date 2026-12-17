@@ -39,6 +39,15 @@ if [ -n "$res" ]; then
   fi
 fi
 
+# packages/envio turns every warning into an error in its own build, which CI
+# runs. The envio-tests build compiles it as a dependency with warnings off,
+# so a local test run passes code that fails CI.
+if [ -n "$(changed_files 'packages/envio/src/*.res' 'packages/envio/src/*.resi' packages/envio/rescript.json)" ]; then
+  if ! out=$(cd packages/envio && pnpm --silent rescript 2>&1); then
+    problems="$problems"$'\n'"packages/envio does not build, its warnings being errors (rerun: cd packages/envio && pnpm rescript):"$'\n'"$(printf '%s\n' "$out" | tail -n 60)"
+  fi
+fi
+
 # Everything that can change what rustfmt or clippy report. The templates,
 # snapshots and docs under packages/cli reach the build as bytes at most.
 rust_inputs=('packages/cli/*.rs' packages/cli/Cargo.toml packages/cli/clippy.toml Cargo.toml Cargo.lock rust-toolchain.toml)

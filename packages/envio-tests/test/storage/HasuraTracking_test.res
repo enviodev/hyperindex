@@ -357,12 +357,8 @@ describe("Hasura tracking", () => {
         )
       // Without its chains table the schema reads as someone else's, and an
       // empty ClickHouse leaves the refusal to Postgres.
-      await indexer.usePostgresSql(
-        async sql => {
-          let _: array<unknown> = await sql->Sql.queryForTests(
-            `ALTER TABLE "${indexer.pgSchema}".envio_chains RENAME TO user_chains;`,
-          )
-        },
+      await indexer.queryInternalTables(
+        `ALTER TABLE "${indexer.pgSchema}".envio_chains RENAME TO user_chains;`,
       )
       await TestClickHouse.drop(~database=TestClickHouse.currentDatabase())
       let refusal = switch await indexer.restart(~config, ()) {

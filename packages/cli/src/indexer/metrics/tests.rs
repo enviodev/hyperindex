@@ -93,6 +93,20 @@ fn escapes_both_the_effect_and_the_scope_label_values() {
     );
 }
 
+// https://github.com/enviodev/hyperindex/issues/1979
+#[test]
+fn renders_an_effects_empty_queue_as_zero() {
+    let snapshot = with_effects(vec![EffectMetrics {
+        effect: "getPrice".to_string(),
+        scope: "1".to_string(),
+        ..EffectMetrics::default()
+    }]);
+    assert_eq!(
+        sample_lines(&render(Some(&snapshot)), "envio_effect_queue{"),
+        vec!["envio_effect_queue{effect=\"getPrice\",scope=\"1\"} 0"]
+    );
+}
+
 #[test]
 fn omits_the_height_stream_families_when_no_source_subscribes() {
     assert_eq!(

@@ -16,7 +16,8 @@ use super::handoff::{Failure, Gate, Handoff, WriteError};
 use super::rows::ResultSet;
 use super::schema::{Entity, Schema};
 use super::types::{
-    Bounds, ChainMeta, Frontier, ProgressDiff, ResumedChain, Sequence, StoredConfig,
+    Bounds, ChainMeta, DeliveryKey, DeliveryOutcomes, EffectMode, Frontier, ProgressDiff,
+    ResumedChain, Sequence, StoredConfig, StoredDelivery,
 };
 use super::{AddChain, Holding, Initialize, Resume, Resumed, Store};
 use crate::entity_filter::Condition;
@@ -149,14 +150,16 @@ impl Storage {
         self.postgres.read_stored_config().await
     }
 
-    /// Postgres keeps only the checkpoints anchoring its history, and a
-    /// rollback below all of them lands on 0, where its backfill holds what
-    /// came before. ClickHouse rows carry every batch's checkpoint, and 0
-    /// would revert the batches before the reorg threshold, which no chain's
-    /// progress is rewound to redo: the rollback only replays what Postgres
-    /// keeps. So with ClickHouse it lands on the last checkpoint below those
-    /// Postgres keeps: every chain's under a shared counter, where one
-    /// chain's rollback reverts them all.
+    /// Postgres keeps only the checkpoints anchoring its history, and its
+    /// backfill holds what came before them. Other rows carry every batch's
+    /// checkpoint: those of `envio_deliveries`, and of ClickHouse with it. A
+    /// rollback below every kept checkpoint must not revert the batches
+    /// before the reorg threshold, which no chain's progress is rewound to
+    /// redo: the rollback only replays what Postgres keeps. So it lands on the
+    /// last checkpoint below those Postgres keeps: every chain's under a
+    /// shared counter, where one chain's rollback reverts them all. Without
+    /// ClickHouse, None when Postgres keeps no checkpoint at all: the rollback
+    /// reverts no batch.
     pub(crate) async fn rollback_target_checkpoint(
         &self,
         chain_id: i64,
@@ -166,15 +169,27 @@ impl Storage {
             .postgres
             .rollback_target_checkpoint(chain_id, block_number)
             .await?;
-        let (None, Some(clickhouse)) = (target, &self.clickhouse) else {
+        if target.is_some() {
             return Ok(target);
-        };
+        }
         let chain_id = match self.schema.sequence {
             Sequence::PerChain => Some(chain_id),
             Sequence::SharedAcrossChains => None,
         };
         let kept_from = self.postgres.lowest_checkpoint(chain_id).await?;
-        clickhouse.last_checkpoint_below(chain_id, kept_from).await
+        match &self.clickhouse {
+            // No ClickHouse checkpoint below the kept ones: every batch
+            // ClickHouse holds is one the rollback replays, so all revert.
+            Some(clickhouse) => Ok(Some(
+                clickhouse
+                    .last_checkpoint_below(chain_id, kept_from)
+                    .await?
+                    .unwrap_or(0),
+            )),
+            // Checkpoint ids only grow, so every batch below the first kept
+            // checkpoint is at or below the one before it.
+            None => Ok(kept_from.map(|kept_from| kept_from - 1)),
+        }
     }
 
     pub(crate) async fn rollback_progress_diff(
@@ -232,6 +247,43 @@ impl Storage {
     /// Postgres holds the frontier of record; ClickHouse follows it.
     pub(crate) async fn read_frontier(&self) -> Result<Frontier> {
         self.postgres.read_frontier().await
+    }
+
+    /// Deliveries live in Postgres alone: they are the indexer's own state,
+    /// which no other store follows.
+    pub(crate) async fn register_effects(
+        &self,
+        effects: &[(String, EffectMode)],
+    ) -> Result<Vec<(String, i32)>> {
+        self.postgres.register_effects(effects).await
+    }
+
+    pub(crate) async fn read_pending_deliveries(
+        &self,
+        effect_id: i32,
+        chain_id: i64,
+        after: Option<DeliveryKey>,
+        limit: u32,
+    ) -> Result<Vec<StoredDelivery>> {
+        self.postgres
+            .read_pending_deliveries(effect_id, chain_id, after, limit)
+            .await
+    }
+
+    pub(crate) async fn count_pending_deliveries(
+        &self,
+        effect_id: i32,
+        chain_id: i64,
+        after: Option<DeliveryKey>,
+        up_to: i64,
+    ) -> Result<i64> {
+        self.postgres
+            .count_pending_deliveries(effect_id, chain_id, after, up_to)
+            .await
+    }
+
+    pub(crate) async fn record_delivery_outcomes(&self, outcomes: &DeliveryOutcomes) -> Result<()> {
+        self.postgres.record_delivery_outcomes(outcomes).await
     }
 
     pub(crate) async fn set_chain_meta(&self, chains: &[ChainMeta]) -> Result<()> {

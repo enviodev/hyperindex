@@ -290,6 +290,48 @@ let getTable = (self: t, ~effect: Internal.effect, ~scope: Internal.chainScope) 
   }
 }
 
+// Takes up to `wanted` calls from the rate limit's current window, opening a
+// new window once the last one ended. Returns how many it took: all of them
+// without a rate limit.
+let takeRateLimitSlots = (inMemTable: effectCacheInMemTable, ~wanted) =>
+  switch inMemTable.rateLimitState {
+  | None => wanted
+  | Some(state) =>
+    let now = state.clock.now()
+    if now >= state.windowStartTime +. state.durationMs->Int.toFloat {
+      state.availableCalls = state.callsPerDuration
+      state.windowStartTime = now
+      state.nextWindowPromise = None
+    }
+    let granted = Math.Int.min(state.availableCalls, wanted)
+    state.availableCalls = state.availableCalls - granted
+    granted
+  }
+
+// Resolves when the rate limit's next window opens: one timer per window,
+// whoever waits on it. Its wait counts once toward the queue-wait metric.
+let nextRateLimitWindow = (inMemTable: effectCacheInMemTable) =>
+  switch inMemTable.rateLimitState {
+  | None => Promise.resolve()
+  | Some(state) =>
+    switch state.nextWindowPromise {
+    | Some(nextWindow) => nextWindow
+    | None =>
+      let millisUntilReset =
+        (state.windowStartTime +. state.durationMs->Int.toFloat -. state.clock.now())->Float.toInt
+      let nextWindow =
+        state.clock
+        ->Clock.delay(~label="effect rate limit window", millisUntilReset)
+        ->Promise.thenResolve(() =>
+          if millisUntilReset > 0 {
+            inMemTable.stats->addQueueWaitSeconds(~seconds=millisUntilReset->Int.toFloat /. 1000.)
+          }
+        )
+      state.nextWindowPromise = Some(nextWindow)
+      nextWindow
+    }
+  }
+
 let forEach = (self: t, fn) => self.tables->Utils.Dict.forEach(fn)
 
 // Clear the cache-derived fields on every table in place. The cache is

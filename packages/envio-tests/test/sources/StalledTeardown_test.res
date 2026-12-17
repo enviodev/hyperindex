@@ -44,6 +44,7 @@ Async.it("reports a failing body while a write it stalled is still pending", asy
           ~updatedEffectsCache,
           ~updatedEntities,
           ~registeredAddresses,
+          ~deliveries,
           ~chainMetaData,
           ~onWrite,
         ) =>
@@ -56,6 +57,7 @@ Async.it("reports a failing body while a write it stalled is still pending", asy
               ~updatedEffectsCache,
               ~updatedEntities,
               ~registeredAddresses,
+              ~deliveries,
               ~chainMetaData,
               ~onWrite,
             )
