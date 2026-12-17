@@ -22,19 +22,18 @@ memchr = "2.8"
 secp256k1 = { version = "0.31", default-features = false, features = ["recovery", "std"] }
 # The RPC client behind `envio/viem`'s `http` transport: the indexer's own
 # HTTP stack (the same version as packages/cli), so a combined addon links it
-# once. Plus the decoders Node's fetch has: viem's requests accept compressed
-# replies, so the addon's must too.
+# once. It undoes no content coding itself: src/body.rs does, as Node's fetch
+# does, with the decoders below (the versions reqwest's own would bring).
 reqwest = { version = "0.12", default-features = false, features = [
-  "brotli",
   "charset",
-  "deflate",
-  "gzip",
   "http2",
   # The certificate authorities come from Node (`tls.getCACertificates`),
   # and proxies are Node's fetch's to use: none built in or read here.
   "rustls-tls-manual-roots",
 ] }
 tokio = { version = "1.49", features = ["rt-multi-thread", "time", "sync"] }
+flate2 = "1.1"
+brotli-decompressor = "6.4"
 
 # `examples/rpc_server.rs`: the JSON-RPC server the client benchmarks run
 # against, fast enough that the client is what they measure.

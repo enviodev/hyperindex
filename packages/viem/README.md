@@ -178,6 +178,18 @@ current-thread tokio runtime, on a thread of its own.
   viem's own retries are with its requests. The answers are found by request, not by
   async context, so this holds under an app's fake timers too. Only a read
   that couldn't connect is made again by viem.
+- **Bodies.** A body reads as Node's fetch reads it, so viem gets the same
+  text or error. The addon undoes a `gzip`, `x-gzip`, `deflate` or `br`
+  body that decodes whole as one stream (`src/body.rs`); any other coded
+  body (cut short, with trailing bytes, more than one coding, a case or
+  spacing of its own) reaches JS as it came, and JS undoes it with Node's
+  zlib exactly as undici does (`decodedResponse` in http.js): a stream cut
+  short gives what it decoded, a broken one fails with `terminated`, an
+  unknown coding leaves the body as it is. A connection lost after the
+  headers is `terminated` too, and a leading byte order mark is dropped,
+  as `TextDecoder` drops it. A reply with `result` or `error` set to
+  `null` counts as having it, and only a JSON object is a reply, as in
+  viem's `isRpcResponse`.
 - **HTTP requests.** Calls go out when, and in the HTTP requests, viem's
   would. The addon keeps each endpoint's batches as viem's schedulers do:
   the JSON-RPC batch, and a multicall batch per multicall3 contract and

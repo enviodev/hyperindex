@@ -5,13 +5,17 @@
 //!
 //! JS calls `rpcInit(deliver)` once, then `rpcSend(url, headers, body,
 //! maxSize)`, which returns the request's id at once. Later `deliver(id,
-//! status, contentType, body, headers, statusText)` runs on the JS thread
-//! for each response. `status` is the HTTP status; 0 for a request that
-//! failed before one, with the error message as `body`; 1 for a body past
-//! `maxSize` bytes (-1: no limit), with its size as `body`. `headers`
-//! (`[name, value, ...]`) and `statusText` come only for a status outside
-//! 200-299, where viem reads them.
+//! status, contentType, body, headers, statusText, contentEncoding)` runs on
+//! the JS thread for each response. `status` is the HTTP status; 0 for a
+//! request that failed before one, with the error message as `body`; 10 for
+//! one whose connection failed after its headers (Node's fetch's
+//! "terminated"), likewise; 1 for a body past `maxSize` bytes (-1: no
+//! limit), with its size as `body`. `headers` (`[name, value, ...]`) and
+//! `statusText` come only for a status outside 200-299, where viem reads
+//! them, and for a body JS decodes: one with `contentEncoding`, a
+//! `Uint8Array` of the bytes as they came (see `body`).
 
+use crate::body::Body;
 use crate::json_index::TopicAddresses;
 use crate::napi::{self, napi_callback_info, napi_env, napi_value};
 use std::ffi::c_void;
@@ -97,6 +101,8 @@ struct Done {
     body: Vec<u8>,
     headers: Option<Vec<(String, String)>>,
     status_text: Option<&'static str>,
+    /// The `Content-Encoding` of a `body` that came encoded, for JS to undo.
+    content_encoding: Option<String>,
 }
 
 /// One finished call from `rpcCall` or request from `rpcRequest`: the
@@ -444,7 +450,9 @@ unsafe extern "C" fn deliver_all(
                 }
                 None => napi::undefined(env),
             };
-            let body = if done.body.is_ascii() {
+            let body = if done.content_encoding.is_some() {
+                napi::uint8_array(env, &done.body)
+            } else if done.body.is_ascii() {
                 napi::latin1(env, &done.body)
             } else {
                 napi::utf8(env, &done.body)
@@ -459,6 +467,9 @@ unsafe extern "C" fn deliver_all(
                 headers,
                 done.status_text
                     .map_or_else(|| napi::undefined(env), |t| napi::latin1(env, t.as_bytes())),
+                done.content_encoding
+                    .as_ref()
+                    .map_or_else(|| napi::undefined(env), |t| napi::utf8(env, t.as_bytes())),
             ];
             let mut result = ptr::null_mut();
             napi_call_function(
@@ -605,6 +616,7 @@ async fn send(
         body: message.into_bytes(),
         headers: None,
         status_text: None,
+        content_encoding: None,
     };
     let mut request = client().post(url).body(body);
     for pair in headers.as_chunks::<2>().0 {
@@ -619,54 +631,48 @@ async fn send(
         Err(error) => return failed(0, error.to_string()),
     };
     let status = response.status();
-    let content_type = response
-        .headers()
-        .get(reqwest::header::CONTENT_TYPE)
-        .and_then(|value| value.to_str().ok())
-        .map(str::to_owned);
-    let headers = (!status.is_success()).then(|| {
-        response
-            .headers()
-            .iter()
-            .map(|(name, value)| {
-                (
-                    name.as_str().to_owned(),
-                    String::from_utf8_lossy(value.as_bytes()).into_owned(),
-                )
-            })
-            .collect()
-    });
-    // As viem's readResponseBody: a declared length past the limit fails
-    // before the body is read, a body that grows past it fails once it does.
-    if let (Some(max), Some(length)) = (max_size, response.content_length())
-        && length > max
-    {
-        return failed(1, length.to_string());
-    }
-    let mut bytes =
-        Vec::with_capacity(usize::try_from(response.content_length().unwrap_or(0)).unwrap_or(0));
-    loop {
-        match response.chunk().await {
-            Ok(Some(chunk)) => {
-                bytes.extend_from_slice(&chunk);
-                if let Some(max) = max_size
-                    && bytes.len() as u64 > max
-                {
-                    return failed(1, bytes.len().to_string());
-                }
-            }
-            Ok(None) => break,
-            Err(error) => return failed(0, error.to_string()),
-        }
-    }
+    let content_type = content_type_of(&response);
+    let (body, content_encoding) =
+        match crate::body::read(&mut response, max_size.unwrap_or(u64::MAX)).await {
+            Body::Text(text) => (text, None),
+            Body::Encoded(encoding, bytes) => (bytes, Some(encoding)),
+            Body::TooLarge(size) => return failed(1, size.to_string()),
+            Body::Terminated(error) => return failed(10, error),
+        };
+    // What viem reads of a failure, and all of a response JS decodes.
+    let headers =
+        (!status.is_success() || content_encoding.is_some()).then(|| header_pairs(&response));
     Done {
         id,
         status: status.as_u16(),
         content_type,
-        body: bytes,
+        body,
         headers,
         status_text: (!status.is_success()).then(|| status.canonical_reason().unwrap_or("")),
+        content_encoding,
     }
+}
+
+fn content_type_of(response: &reqwest::Response) -> Option<String> {
+    response
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_owned)
+}
+
+/// `response`'s headers, as `[name, value]` pairs.
+fn header_pairs(response: &reqwest::Response) -> Vec<(String, String)> {
+    response
+        .headers()
+        .iter()
+        .map(|(name, value)| {
+            (
+                name.as_str().to_owned(),
+                String::from_utf8_lossy(value.as_bytes()).into_owned(),
+            )
+        })
+        .collect()
 }
 
 /// Reads a JS string as UTF-8, or `None`.
@@ -1247,6 +1253,7 @@ async fn send_chunk(endpoint: Arc<Endpoint>, shared: Arc<Shared>, chunk: Vec<Wir
                     body: response.body.clone(),
                     headers: response.headers.clone(),
                     status_text: response.status_text,
+                    content_encoding: response.content_encoding.clone(),
                 })
             }));
             return;
@@ -1459,6 +1466,7 @@ struct Unanswered {
     body: Vec<u8>,
     headers: Option<Vec<(String, String)>>,
     status_text: Option<&'static str>,
+    content_encoding: Option<String>,
 }
 
 impl Unanswered {
@@ -1469,6 +1477,7 @@ impl Unanswered {
             body: body.into_bytes(),
             headers: None,
             status_text: None,
+            content_encoding: None,
         }
     }
 }
@@ -1528,53 +1537,27 @@ async fn send_calls(
             Err(error) => return Err(Unanswered::without_response(0, error.to_string())),
         };
         let status = response.status();
-        let content_type = response
-            .headers()
-            .get(reqwest::header::CONTENT_TYPE)
-            .and_then(|value| value.to_str().ok())
-            .map(str::to_owned);
-        let headers = (!status.is_success()).then(|| {
-            response
-                .headers()
-                .iter()
-                .map(|(name, value)| {
-                    (
-                        name.as_str().to_owned(),
-                        String::from_utf8_lossy(value.as_bytes()).into_owned(),
-                    )
-                })
-                .collect()
-        });
-        // As viem's readResponseBody: a declared length past the limit fails
-        // before the body is read, a body that grows past it fails once it
-        // does.
+        let content_type = content_type_of(&response);
         let max = endpoint.max_size.unwrap_or(u64::MAX);
-        if let Some(length) = response.content_length().filter(|&length| length > max) {
-            return Err(Unanswered::without_response(1, length.to_string()));
-        }
-        let mut bytes = Vec::with_capacity(
-            usize::try_from(response.content_length().unwrap_or(0)).unwrap_or(0),
-        );
-        loop {
-            match response.chunk().await {
-                Ok(Some(chunk)) => {
-                    bytes.extend_from_slice(&chunk);
-                    if bytes.len() as u64 > max {
-                        return Err(Unanswered::without_response(1, bytes.len().to_string()));
-                    }
-                }
-                Ok(None) => break,
-                Err(error) => return Err(Unanswered::without_response(0, error.to_string())),
-            }
-        }
+        let (body, content_encoding) = match crate::body::read(&mut response, max).await {
+            Body::Text(text) => (text, None),
+            Body::Encoded(encoding, bytes) => (bytes, Some(encoding)),
+            Body::TooLarge(size) => return Err(Unanswered::without_response(1, size.to_string())),
+            Body::Terminated(error) => return Err(Unanswered::without_response(10, error)),
+        };
+        let headers =
+            (!status.is_success() || content_encoding.is_some()).then(|| header_pairs(&response));
+        // An encoded body is JS's to decode, for viem to read.
+        let encoded = content_encoding.is_some();
         let response = Unanswered {
             status: status.as_u16(),
             content_type,
-            body: bytes,
+            body,
             headers,
             status_text: (!status.is_success()).then(|| status.canonical_reason().unwrap_or("")),
+            content_encoding,
         };
-        if status.is_success() {
+        if status.is_success() && !encoded {
             Ok(Some(response))
         } else {
             Err(response)

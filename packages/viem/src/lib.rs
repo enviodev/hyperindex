@@ -4,6 +4,7 @@
 //! then returns or throws exactly what viem does.
 
 mod abi;
+mod body;
 mod hash;
 mod hex;
 mod json_index;

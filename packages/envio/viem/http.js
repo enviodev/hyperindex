@@ -5,6 +5,8 @@
 // `fetch` spends ~300µs of CPU per call.
 
 import { getCACertificates } from "node:tls";
+import { pipeline, Readable, Transform } from "node:stream";
+import zlib from "node:zlib";
 import * as viem from "./vendor/js/index.js";
 import { native } from "./native.js";
 import { IndexedReply, shapes } from "./format.js";
@@ -51,7 +53,7 @@ class NativeResponse {
   }
 }
 
-const deliver = (id, status, contentType, body, headers, statusText) => {
+const deliver = (id, status, contentType, body, headers, statusText, contentEncoding) => {
   // Shapes the addon numbered, for the indexed replies that follow.
   if (status === 7) return void shapes.push(...contentType);
   const request = inFlight.get(id);
@@ -78,34 +80,109 @@ const deliver = (id, status, contentType, body, headers, statusText) => {
   // A request the addon sent that got what only viem reads (an HTTP error, a
   // reply that isn't JSON-RPC, a timeout): viem's request reads it as its
   // first attempt's response, then retries as it would have.
-  if (fallback !== undefined) return resolve(fallback(sharedAnswer(status, contentType, body, headers, statusText, maxResponseBodySize)));
+  if (fallback !== undefined)
+    return resolve(fallback(sharedAnswer(status, contentType, body, headers, statusText, maxResponseBodySize, contentEncoding)));
   signal?.removeEventListener("abort", onAbort);
   // No connection: nothing was sent, so `fetch` may make the request instead.
   if (status === 8 && viaFetch !== undefined) return resolve(viaFetch());
   if (status === 0 || status === 8) reject(new TypeError("fetch failed", { cause: new Error(body) }));
+  else if (status === 10) reject(new TypeError("terminated", { cause: new Error(body) }));
   else if (status === 1)
     reject(new viem.ResponseBodyTooLargeError({ maxSize: maxResponseBodySize, size: Number(body) }));
+  else if (contentEncoding !== undefined) resolve(decodedResponse(status, statusText ?? "", new Headers(pairsOf(headers)), body, contentEncoding));
   else {
     const responseHeaders = headers === undefined ? new SuccessHeaders(contentType) : new Headers(pairsOf(headers));
     resolve(new NativeResponse(status, statusText ?? "", responseHeaders, body));
   }
 };
 
-// What the addon's `fetch` gives viem for `deliver`'s status 0 (no
-// response), 1 (too large), 9 (no response in time) or an HTTP response:
-// the response, or a function that rejects as `fetch` and viem's read of
-// the body would.
-const responseOf = (status, contentType, body, headers, statusText, maxResponseBodySize) => {
-  if (status === 0) return () => Promise.reject(new TypeError("fetch failed", { cause: new Error(body) }));
+// What the addon's `fetch` gives viem for `deliver`'s status 0 or 8 (no
+// response), 10 (a connection lost after the headers), 1 (too large), 9 (no
+// response in time) or an HTTP response: a function that resolves to the
+// response, or rejects as `fetch` and viem's read of the body would.
+const responseOf = (status, contentType, body, headers, statusText, maxResponseBodySize, contentEncoding) => {
+  if (status === 0 || status === 8) return () => Promise.reject(new TypeError("fetch failed", { cause: new Error(body) }));
+  if (status === 10) return () => Promise.reject(new TypeError("terminated", { cause: new Error(body) }));
   if (status === 1) return () => Promise.reject(new viem.ResponseBodyTooLargeError({ maxSize: maxResponseBodySize, size: Number(body) }));
   if (status === 9)
     return (url, init) => {
       const { jsonrpc, id, ...request } = JSON.parse(init.body);
       return Promise.reject(new viem.TimeoutError({ body: request, url }));
     };
+  if (contentEncoding !== undefined) return () => decodedResponse(status, statusText ?? "", new Headers(pairsOf(headers)), body, contentEncoding);
   const responseHeaders = headers === undefined ? new SuccessHeaders(contentType) : new Headers(pairsOf(headers));
   return () => Promise.resolve(new NativeResponse(status, statusText ?? "", responseHeaders, body));
 };
+
+// The response Node's fetch makes of `bytes` that came with
+// `contentEncoding`: undici 6's `onHeaders` (Node 22's fetch), whose
+// decoders the addon's client has no match for where a stream is cut short,
+// trails bytes or lists more than one coding.
+const decodedResponse = (status, statusText, headers, bytes, contentEncoding) => {
+  const codings = contentEncoding.toLowerCase().split(",");
+  if (codings.length > 5)
+    return Promise.reject(
+      new TypeError("fetch failed", { cause: new Error(`too many content-encodings in response: ${codings.length}, maximum allowed is 5`) }),
+    );
+  // Undone last to first; a coding it doesn't know leaves the body as it is.
+  let decoders = [];
+  for (let i = codings.length - 1; i >= 0; --i) {
+    const coding = codings[i].trim();
+    const lenient = { flush: zlib.constants.Z_SYNC_FLUSH, finishFlush: zlib.constants.Z_SYNC_FLUSH };
+    if (coding === "x-gzip" || coding === "gzip") decoders.push(zlib.createGunzip(lenient));
+    else if (coding === "deflate") decoders.push(new InflateStream(lenient));
+    else if (coding === "br")
+      decoders.push(
+        zlib.createBrotliDecompress({ flush: zlib.constants.BROTLI_OPERATION_FLUSH, finishFlush: zlib.constants.BROTLI_OPERATION_FLUSH }),
+      );
+    else {
+      decoders = [];
+      break;
+    }
+  }
+  const source = Readable.from([Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)]);
+  const decoded = decoders.length === 0 ? source : pipeline(source, ...decoders, () => {});
+  const iterator = decoded[Symbol.asyncIterator]();
+  const body = new ReadableStream({
+    async pull(controller) {
+      try {
+        const { done, value } = await iterator.next();
+        if (done) controller.close();
+        else controller.enqueue(new Uint8Array(value.buffer, value.byteOffset, value.byteLength));
+      } catch (error) {
+        // As Node's fetch: a body that fails once the response came.
+        controller.error(new TypeError("terminated", { cause: error }));
+      }
+    },
+  });
+  return Promise.resolve(new Response(body, { status, statusText, headers }));
+};
+
+// undici 6's `createInflate`: a zlib stream where the first byte says so,
+// else raw deflate.
+class InflateStream extends Transform {
+  constructor(options) {
+    super();
+    this.options = options;
+  }
+  _transform(chunk, encoding, callback) {
+    if (this.inflate === undefined) {
+      if (chunk.length === 0) return callback();
+      this.inflate = (chunk[0] & 0x0f) === 0x08 ? zlib.createInflate(this.options) : zlib.createInflateRaw(this.options);
+      this.inflate.on("data", this.push.bind(this));
+      this.inflate.on("end", () => this.push(null));
+      this.inflate.on("error", (error) => this.destroy(error));
+    }
+    this.inflate.write(chunk, encoding, callback);
+  }
+  _final(callback) {
+    if (this.inflate !== undefined) {
+      this.inflate.end();
+      this.inflate = null;
+    }
+    callback();
+  }
+}
 
 // The calls of one batch request that failed each get its response, in one
 // `deliver` pass: they share one answer, so viem's calls made with it batch
@@ -123,8 +200,10 @@ const passAnswer = (key, response) => {
   }
   return answer;
 };
-const sharedAnswer = (status, contentType, body, headers, statusText, maxResponseBodySize) =>
-  passAnswer(`${status} ${headers} ${body}`, () => responseOf(status, contentType, body, headers, statusText, maxResponseBodySize));
+const sharedAnswer = (status, contentType, body, headers, statusText, maxResponseBodySize, contentEncoding) =>
+  passAnswer(`${status} ${headers} ${contentEncoding} ${body}`, () =>
+    responseOf(status, contentType, body, headers, statusText, maxResponseBodySize, contentEncoding),
+  );
 const sharedReply = (reply) => passAnswer(`reply ${reply}`, () => replyResponse(reply));
 
 // The aggregate3 parts of the calls that failed in one `deliver` pass, by

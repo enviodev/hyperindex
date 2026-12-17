@@ -3,6 +3,7 @@
 // return or throw the same, and the server must see the same requests.
 import http from "node:http";
 import zlib from "node:zlib";
+import { isDeepStrictEqual } from "node:util";
 import * as viem from "viem";
 import * as envio from "envio/viem";
 import * as envioChains from "envio/viem/chains";
@@ -528,6 +529,89 @@ test("random broken responses get viem's results and errors", async () => {
     });
   }
   rewrite = undefined;
+});
+
+test("a response's body reads as Node's fetch reads it: its content codings, a stream cut short, a connection lost mid-body, a BOM", async () => {
+  // One id for each client's requests, which neither checks alone: the
+  // same bytes, cut short at the same place.
+  const reply = () => JSON.stringify({ jsonrpc: "2.0", id: 1, result: `0x${word(5n)}` });
+  const gzip = (text: string) => zlib.gzipSync(text);
+  const cases: Record<string, (text: string) => [encoding: string | undefined, body: Buffer]> = {
+    gzip: (text) => ["gzip", gzip(text)],
+    "x-gzip": (text) => ["x-gzip", gzip(text)],
+    "deflate, zlib-wrapped": (text) => ["deflate", zlib.deflateSync(text)],
+    "deflate, raw": (text) => ["deflate", zlib.deflateRawSync(text)],
+    br: (text) => ["br", zlib.brotliCompressSync(text)],
+    "upper case": (text) => ["GZIP", gzip(text)],
+    "with spaces": (text) => [" gzip ", gzip(text)],
+    "twice, listed": (text) => ["gzip, gzip", gzip(text).length ? zlib.gzipSync(gzip(text)) : gzip(text)],
+    "twice, listed once": (text) => ["gzip", zlib.gzipSync(gzip(text))],
+    "two members": (text) => ["gzip", Buffer.concat([gzip(text.slice(0, 9)), gzip(text.slice(9))])],
+    "a trailing comma": (text) => ["gzip,", gzip(text)],
+    "unknown coding": (text) => ["zstd", Buffer.from(text)],
+    identity: (text) => ["identity", Buffer.from(text)],
+    "six codings": (text) => ["identity,identity,identity,identity,identity,identity", Buffer.from(text)],
+    "gzip, not compressed": (text) => ["gzip", Buffer.from(text)],
+    "br, not compressed": (text) => ["br", Buffer.from(text)],
+    "gzip cut short": (text) => ["gzip", gzip(text).subarray(0, -6)],
+    "gzip cut in its header": (text) => ["gzip", gzip(text).subarray(0, 5)],
+    "br cut short": (text) => ["br", zlib.brotliCompressSync(text).subarray(0, -3)],
+    "deflate cut short": (text) => ["deflate", zlib.deflateSync(text).subarray(0, -6)],
+    "gzip, wrong checksum": (text) => {
+      const body = Buffer.from(gzip(text));
+      body[body.length - 6] ^= 0xff;
+      return ["gzip", body];
+    },
+    "gzip, trailing bytes": (text) => ["gzip", Buffer.concat([gzip(text), Buffer.from("xx")])],
+    "gzip, trailing zeros": (text) => ["gzip", Buffer.concat([gzip(text), Buffer.alloc(4)])],
+    "br, trailing bytes": (text) => ["br", Buffer.concat([zlib.brotliCompressSync(text), Buffer.from("xx")])],
+    "gzip, empty": () => ["gzip", Buffer.alloc(0)],
+    "a BOM": (text) => [undefined, Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(text)])],
+    "a BOM, gzipped": (text) => ["gzip", gzip(`\ufeff${text}`)],
+    "invalid UTF-8": (text) => [undefined, Buffer.concat([Buffer.from(text.slice(0, -1)), Buffer.from([0xc3, 0x28, 0xff]), Buffer.from("}")])],
+  };
+  let current = "";
+  // A server of its own: the connections it drops stay out of the pools
+  // both clients keep for the other tests' server.
+  const raw = http.createServer((req, res) => {
+    req.resume();
+    req.on("end", () => {
+      if (current === "connection lost mid-body") {
+        res.writeHead(200, { "content-type": "application/json", "content-length": "500" });
+        res.write(reply().slice(0, 20));
+        setTimeout(() => res.destroy(), 20);
+        return;
+      }
+      const [encoding, body] = cases[current](reply());
+      res.setHeader("content-type", "application/json");
+      if (encoding !== undefined) res.setHeader("content-encoding", encoding);
+      res.end(body);
+    });
+  });
+  await new Promise<void>((resolve) => raw.listen(0, "127.0.0.1", resolve));
+  const rawUrl = `http://127.0.0.1:${(raw.address() as any).port}`;
+  const reads = (c: any) =>
+    Promise.all(
+      [
+        () => c.readContract({ address: token, abi, functionName: "balanceOf", args: [addresses[1]] }),
+        () => c.getBalance({ address: addresses[1] }),
+        () => c.getBlockNumber({ cacheTime: 0 }),
+        () => c.getTransactionCount({ address: addresses[1] }),
+      ].map((read) => read().catch((error: any) => `${error.name}: ${error.details ?? error.shortMessage}`)),
+    );
+  const outcomes: Record<string, [envio: unknown, viem: unknown]> = {};
+  try {
+    // With a limit the body passes only once decoded, or only as it came.
+    for (const maxResponseBodySize of [undefined, 60, 120])
+      for (current of [...Object.keys(cases), "connection lost mid-body"]) {
+        const make = (lib: any) => lib.createPublicClient({ chain: mainnet, transport: lib.http(rawUrl, { retryCount: 0, maxResponseBodySize }) });
+        outcomes[`${current}, limit ${maxResponseBodySize}`] = [await outcome(() => reads(make(envio))), await outcome(() => reads(make(viem)))];
+      }
+  } finally {
+    raw.closeAllConnections();
+    raw.close();
+  }
+  expect(Object.entries(outcomes).filter(([, [actual, expected]]) => !isDeepStrictEqual(actual, expected))).toEqual([]);
 });
 
 test("retries of reads that failed in one JSON-RPC batch go out in one batch, as viem's", async () => {
