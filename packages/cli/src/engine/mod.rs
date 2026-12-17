@@ -5,9 +5,10 @@
 //! on a reorg, runs contractRegister handlers, and plans, runs and applies
 //! fetches. Every step runs as a task on the JavaScript thread, one at a time,
 //! between JavaScript's own steps (see `js_thread`). Only entry points take
-//! the lock: task bodies, the napi methods of `indexer/runtime.rs` and the
-//! readings of `indexer/readings.rs`; everything below them is lent the
-//! state. Rust leads: JavaScript answers what `host` asks of it. Must not be
+//! the lock: task bodies, the napi methods of `indexer/runtime.rs`, the
+//! readings of `indexer/readings.rs`, and the closures a query hands its
+//! source manager, which calls them with its own lock released; everything
+//! below them is lent the state. Rust leads: JavaScript answers what `host` asks of it. Must not be
 //! imported by fetching.
 
 pub(crate) mod batch;
@@ -156,10 +157,11 @@ impl Engine {
         self.state.lock()
     }
 
-    fn chain_index(&self, chain_id: u64) -> Option<usize> {
+    /// `chains` is sorted by id.
+    pub(crate) fn chain_index(&self, chain_id: u64) -> Option<usize> {
         self.chains
-            .iter()
-            .position(|chain| chain.config.chain_id == chain_id)
+            .binary_search_by_key(&chain_id, |chain| chain.config.chain_id)
+            .ok()
     }
 
     fn launch(self: &Arc<Self>, step: impl Future<Output = ()> + Send + 'static) {

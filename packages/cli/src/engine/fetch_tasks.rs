@@ -46,10 +46,7 @@ impl Engine {
             }
         };
         for (chain_index, action) in actions {
-            let engine = self.clone();
-            self.launch(async move {
-                engine.fetch_chain(chain_index, action, fetch_epoch).await;
-            });
+            self.launch(self.clone().fetch_chain(chain_index, action, fetch_epoch));
         }
     }
 

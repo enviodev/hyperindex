@@ -295,24 +295,41 @@ impl Indexing {
 
     fn snapshot(&self, host: HostCounters) -> Snapshot {
         let engine = &self.engine;
-        let state = engine.state();
+        // Released before the sources' samples, which read only their own.
+        let (
+            is_in_reorg_threshold,
+            has_arrived_at_head,
+            processing_stalled_on_fetch_seconds,
+            rollback_seconds,
+            rollback_count,
+            rollback_events_count,
+            chains,
+        ) = {
+            let state = engine.state();
+            (
+                state.is_in_reorg_threshold(),
+                state.has_arrived_at_head(&engine.chains),
+                state.counters.stalled_on_fetch.seconds(self.clock.now_ms()),
+                state.counters.rollback_seconds,
+                state.counters.rollback_count,
+                state.counters.rollback_events_count,
+                chain_metrics_under(engine, &state),
+            )
+        };
         Snapshot {
             start_time: self.start_time,
             metric_time: wall_clock_ms(),
             elapsed_seconds: (self.clock.now_ms() - self.start_clock_ms) / 1000.,
             target_buffer_size: self.target_buffer_size,
-            is_in_reorg_threshold: state.is_in_reorg_threshold(),
-            has_arrived_at_head: state.has_arrived_at_head(&engine.chains),
+            is_in_reorg_threshold,
+            has_arrived_at_head,
             rollback_enabled: self.rollback_enabled,
             max_batch_size: self.max_batch_size,
-            processing_stalled_on_fetch_seconds: state
-                .counters
-                .stalled_on_fetch
-                .seconds(self.clock.now_ms()),
-            rollback_seconds: state.counters.rollback_seconds,
-            rollback_count: state.counters.rollback_count,
-            rollback_events_count: state.counters.rollback_events_count,
-            chains: chain_metrics_under(engine, &state),
+            processing_stalled_on_fetch_seconds,
+            rollback_seconds,
+            rollback_count,
+            rollback_events_count,
+            chains,
             source_requests: engine
                 .chains
                 .iter()

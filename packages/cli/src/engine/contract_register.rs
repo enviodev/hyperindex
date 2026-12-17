@@ -23,8 +23,7 @@ impl Engine {
     /// At most one run in flight per chain; a run drains the backlog and
     /// kicks fetching and processing after each pass.
     pub(super) fn schedule_contract_register(self: &Arc<Self>, chain_id: u64) {
-        let engine = self.clone();
-        self.launch(async move { engine.drain_contract_register(chain_id).await });
+        self.launch(self.clone().drain_contract_register(chain_id));
     }
 
     async fn drain_contract_register(self: Arc<Self>, chain_id: u64) {

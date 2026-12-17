@@ -15,8 +15,7 @@ use crate::storage::types::Addresses;
 
 impl Engine {
     pub(crate) fn schedule_processing(self: &Arc<Self>) {
-        let engine = self.clone();
-        self.launch(async move { engine.start_processing().await });
+        self.launch(self.clone().start_processing());
     }
 
     /// Whether the loop stops: the run stopped, or a reorg is resolving.
@@ -70,10 +69,12 @@ impl Engine {
                 Ok(()) => {
                     let state = self.state();
                     has_more_work = state.processed_batches_count > processed_before
-                        || state.batch_loop
-                            == (BatchLoop::Running {
-                                requested_again: true,
-                            });
+                        || matches!(
+                            state.batch_loop,
+                            BatchLoop::Running {
+                                requested_again: true
+                            }
+                        );
                 }
             }
         }
@@ -267,10 +268,8 @@ impl Engine {
         for mut chain_items in chains {
             let meta = std::mem::take(&mut chain_items.items.meta);
             if let Some(delivery) = self
-                .chains
-                .iter()
-                .find(|chain| chain.config.chain_id == chain_items.chain_id)
-                .and_then(|chain| chain.simulate_delivery.as_ref())
+                .chain_index(chain_items.chain_id)
+                .and_then(|chain_index| self.chains[chain_index].simulate_delivery.as_ref())
             {
                 delivery.mark_delivered(&meta);
             }
