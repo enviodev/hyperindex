@@ -11,9 +11,10 @@
 // removed blocks still on the way, and the deliveries of later blocks of its
 // chain wait for it.
 //
-// Only `pumpLane` starts an attempt, and only while the loop sends: a row
-// waits for a rate-limit slot as `Waiting`, so a rollback or a pause reaches
-// it before it is sent.
+// Only `startOrGiveUp` starts an attempt, from a pump or a row's retry, and
+// only while the loop sends to its chain: a row waits for a rate-limit slot as
+// `Waiting`, so a rollback, a pause or its `retry.giveUpAfter` reaches it
+// before it is sent.
 
 open Delivery
 

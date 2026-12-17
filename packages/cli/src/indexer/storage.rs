@@ -1052,16 +1052,17 @@ impl Indexer {
         effects: Vec<EffectRegistration>,
     ) -> napi::Result<Vec<i32>> {
         let known = &self.indexing()?.effects.effects;
-        let mut new_or_changed: Vec<(String, EffectMode)> = vec![];
-        for effect in &effects {
-            let is_known = known
-                .iter()
-                .any(|stored| stored.name == effect.name && stored.mode == effect.mode);
-            let is_listed = new_or_changed.iter().any(|(name, _)| *name == effect.name);
-            if !is_known && !is_listed {
-                new_or_changed.push((effect.name.clone(), effect.mode));
-            }
-        }
+        // One entry per name: the host lists the effects its registration
+        // keeps by name.
+        let new_or_changed: Vec<(String, EffectMode)> = effects
+            .iter()
+            .filter(|effect| {
+                !known
+                    .iter()
+                    .any(|stored| stored.name == effect.name && stored.mode == effect.mode)
+            })
+            .map(|effect| (effect.name.clone(), effect.mode))
+            .collect();
         let registered = if new_or_changed.is_empty() {
             vec![]
         } else {

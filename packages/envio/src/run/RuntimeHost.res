@@ -184,7 +184,6 @@ let stageChainMeta = (state: HostState.t, chains: array<Runtime.chainMeta>) => {
   state->Writing.setChainMeta(chainsData)
 }
 
-// Starts the runtime, answering what it asks from then on.
 // Deliveries are still being sent when the run is over, and every one is sent
 // or given up before the exit: a pending one would otherwise wait for a run
 // that may never come.
@@ -202,6 +201,7 @@ let exitOnceDelivered = async (state: HostState.t) => {
   }
 }
 
+// Starts the runtime, answering what it asks from then on.
 let start = (state: HostState.t) => {
   let runtime = state->HostState.runtime
   let isRealtime = runtime->Runtime.isRealtime
