@@ -586,6 +586,28 @@ test("random broken responses get viem's results and errors", async () => {
   }
 });
 
+test("a reply that isn't JSON only inside a value fails a read as viem's does", async () => {
+  // Text the addon's indexer skips to its end, for JS to slice: a list it
+  // doesn't index, a number, a string with a raw control character.
+  const results = [
+    '{"hash":"0x22","number":"0x1","transactions":[e"0xb"],"logsBloom":null}',
+    '{"hash":"0x22","number":"0x1","transactions":[],"uncles":[1,]}',
+    '{"hash":"0x22","number":"0x1","transactions":[{"type":"0x2","v":01}]}',
+    '{"hash":"0x22","number":"0x1","transactions":[],"extraData":"0x\u0001"}',
+    '{"hash":"0x22","number":"0x1","transactions":[],"nonce":tru}',
+    '[{"address":"0x01","topics":[],"data":"0x","logIndex":"0x0","removed":nul}]',
+  ];
+  const outcomes = [];
+  for (const result of results) {
+    handler = (request) => ({ body: `{"jsonrpc":"2.0","id":${request.id},"result":${result}}` });
+    const read = (c: any) =>
+      (result.startsWith("[") ? c.getLogs({ fromBlock: 1n, toBlock: 1n }) : Promise.all([c.getBlock({ blockNumber: 1n }), c.getTransaction({ hash: `0x${"33".repeat(32)}` })]))
+        .then(() => "read", (error: any) => `${error.name}: ${error.details}`);
+    outcomes.push(await same(read));
+  }
+  expect(outcomes).toEqual(results.map(() => ({ value: expect.stringMatching(/^HttpRequestError: /) })));
+});
+
 test("a response's body reads as Node's fetch reads it: its content codings, a stream cut short, a connection lost mid-body, a BOM", async () => {
   // One id for each client's requests, which neither checks alone: the
   // same bytes, cut short at the same place.

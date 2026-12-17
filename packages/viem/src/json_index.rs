@@ -77,7 +77,7 @@ pub(crate) enum TopicAddresses {
 /// `json`'s index, or `None` where JS should `JSON.parse` it: not ASCII
 /// (JS string offsets must be byte offsets), not an object or an array of
 /// objects, a key that is not a plain identifier, a repeated key, text that
-/// does not parse, or a new shape past `MAX_SHAPES`.
+/// is not JSON, or a new shape past `MAX_SHAPES`.
 pub(crate) fn index(
     json: &mut Vec<u8>,
     shapes: &mut Shapes,
@@ -100,8 +100,8 @@ pub(crate) fn index(
 
 /// The index of a whole JSON-RPC reply's `result`, as `index` gives it, or
 /// `None` where the reply is to be read as usual: an `error` that is not
-/// `null`, no `result`, or a result `index` leaves to `JSON.parse`. The
-/// reply's other values are not checked.
+/// `null`, no `result`, a result `index` leaves to `JSON.parse`, or text
+/// that is not JSON.
 pub(crate) fn index_reply(
     json: &mut Vec<u8>,
     shapes: &mut Shapes,
@@ -188,6 +188,9 @@ type AddressTopics = Vec<(usize, usize)>;
 
 struct Indexer<'a> {
     json: &'a [u8],
+    /// Whether `json` has a byte below 0x20: one a string may not hold
+    /// unescaped, so strings are checked for them only then.
+    control: bool,
     offsets: Vec<i32>,
     shapes: &'a mut Shapes,
     /// Scratch for the shape being built (ASCII).
@@ -218,8 +221,15 @@ impl<'a> Indexer<'a> {
         if !json.is_ascii() || i32::try_from(json.len()).is_err() {
             return None;
         }
+        // In blocks, with no early exit, for the compiler to vectorize.
+        let control = json.chunks(64).any(|block| {
+            block
+                .iter()
+                .fold(false, |found, &byte| found | (byte < 0x20))
+        });
         Some(Indexer {
             json,
+            control,
             offsets: {
                 let mut offsets = Vec::with_capacity(json.len() / 8);
                 offsets.resize(5, 0);
@@ -279,6 +289,12 @@ impl<'a> Indexer<'a> {
     }
 }
 
+/// Whether `text` is one JSON value: what the indexer leaves for `JSON.parse`
+/// in JS is checked here, so a reply that is not JSON goes whole to viem.
+fn json_text(text: &[u8]) -> bool {
+    serde_json::from_slice::<serde::de::IgnoredAny>(text).is_ok()
+}
+
 /// `at` as an index entry: `index` checked the text fits.
 fn entry(at: usize) -> i32 {
     i32::try_from(at).unwrap_or(i32::MAX)
@@ -331,23 +347,37 @@ impl Indexer<'_> {
     }
 
     /// The end of the string starting at `at` (its opening quote), past its
-    /// closing quote, and whether it has escapes.
+    /// closing quote, and whether it has escapes. `None` for one that is not
+    /// JSON: JS takes a string with no escapes as sliced.
     fn string(&self, at: usize) -> Option<(usize, bool)> {
         let mut escaped = false;
         let mut i = at + 1;
         loop {
             i += memchr::memchr2(b'"', b'\\', self.json.get(i..)?)?;
             if self.json[i] == b'"' {
-                return Some((i + 1, escaped));
+                let end = i + 1;
+                let valid = if escaped {
+                    json_text(&self.json[at..end])
+                } else {
+                    !self.control || self.json[at + 1..i].iter().all(|&byte| byte >= 0x20)
+                };
+                return valid.then_some((end, escaped));
             }
             escaped = true;
             i += 2;
         }
     }
 
-    /// The end of the array or object starting at `at`, unchecked inside
-    /// but for strings: `JSON.parse` in JS checks it.
+    /// The end of the array or object starting at `at`, `None` where it is
+    /// not JSON: its text is left to `JSON.parse` in JS.
     fn nested(&self, at: usize) -> Option<usize> {
+        let end = self.nested_end(at)?;
+        json_text(&self.json[at..end]).then_some(end)
+    }
+
+    /// The end of the array or object starting at `at`, unchecked inside
+    /// but for strings.
+    fn nested_end(&self, at: usize) -> Option<usize> {
         let mut depth = 0usize;
         let mut i = at;
         loop {
@@ -374,7 +404,8 @@ impl Indexer<'_> {
         let length = self.json[at..]
             .iter()
             .position(|b| !(b.is_ascii_alphanumeric() || matches!(b, b'-' | b'+' | b'.')))?;
-        (length > 0).then_some(at + length)
+        let text = &self.json[at..at + length];
+        (matches!(text, b"null" | b"true" | b"false") || json_text(text)).then_some(at + length)
     }
 
     /// Indexes the array of objects at `at`: its end, where its nodes'
@@ -945,5 +976,77 @@ mod tests {
                 String::from_utf8_lossy(json)
             );
         }
+    }
+
+    /// Replies a server might send, each changed at random many times (a
+    /// byte replaced, a run cut, repeated or cut short): the indexer reads
+    /// bytes a server chose, so it never panics, and indexes only JSON.
+    #[test]
+    fn indexes_only_json_and_never_panics_on_changed_replies() {
+        let topic = |byte: &str| format!(r#""0x{}""#, byte.repeat(32));
+        let address_topic = format!(r#""0x{}{}""#, "00".repeat(12), "ab".repeat(20));
+        let log = format!(
+            r#"{{"address":"0x{}","topics":[{},{},{}],"data":"0x01","blockNumber":"0x10","logIndex":"0x0","removed":false}}"#,
+            "11".repeat(20),
+            topic("dd"),
+            address_topic,
+            address_topic
+        );
+        let results = [
+            format!("[{log},{log}]"),
+            r#"{"number":"0x1","hash":"0x22","transactions":[{"type":"0x2","v":1,"input":"a\"b","to":null}],"uncles":[],"x":true,"n":-1.5e3}"#.to_string(),
+            r#"{"transactions":["0xa","0xb"],"logsBloom":null}"#.to_string(),
+        ];
+        let mut state = 0x9e37_79b9_u32;
+        let mut random = |n: usize| {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            state as usize % n
+        };
+        let alphabet = br#"{}[]":,0x\ae1-.n "#;
+        let mut indexed = 0;
+        for round in 0..30_000 {
+            let result = &results[round % results.len()];
+            let mut json = if round % 2 == 0 {
+                result.as_bytes().to_vec()
+            } else {
+                format!(r#"{{"jsonrpc":"2.0","id":1,"result":{result}}}"#).into_bytes()
+            };
+            for _ in 0..1 + random(3) {
+                let at = random(json.len() + 1);
+                match random(5) {
+                    0 if at < json.len() => json[at] = alphabet[random(alphabet.len())],
+                    1 => json.insert(at, alphabet[random(alphabet.len())]),
+                    2 => json.truncate(at),
+                    3 => {
+                        let end = (at + random(8)).min(json.len());
+                        json.drain(at..end);
+                    }
+                    _ => {
+                        let end = (at + random(16)).min(json.len());
+                        let run = json[at..end].to_vec();
+                        json.splice(at..at, run);
+                    }
+                }
+            }
+            let text = json.clone();
+            let mut shapes = Shapes::default();
+            let index = if round % 2 == 0 {
+                index(&mut json, &mut shapes, TopicAddresses::Checksummed)
+            } else {
+                index_reply(&mut json, &mut shapes, TopicAddresses::Checksummed)
+            };
+            if index.is_some() {
+                indexed += 1;
+                assert!(
+                    serde_json::from_slice::<serde_json::Value>(&text).is_ok(),
+                    "indexed text that is not JSON: {}",
+                    String::from_utf8_lossy(&text)
+                );
+            }
+        }
+        // Some changed replies are still JSON, and are indexed.
+        assert!(indexed > 1_000, "{indexed} indexed");
     }
 }
