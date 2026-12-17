@@ -1109,6 +1109,32 @@ test("readContracts batched through multicall3 return what viem returns", async 
   handler = answering;
 });
 
+test("results that aren't plain hex read as viem reads them", async () => {
+  const word = "0".repeat(63) + "5";
+  const results = [`0x${word}0`, `0x${word.slice(1)}`, `0x${word.slice(0, 63)}g`, `0X${word}`, `0x${word.toUpperCase().replace("5", "A")}`, word, "0x", "", " 0x" + word, "0x0", "0x00", "0x-1", "0x1.5", "0x1e3", `0x${"f".repeat(80)}`, "-0x1", 5, 1.5, -1, null, true, { data: "0x" }, ["0x"]];
+  const read = (c: any) =>
+    Promise.allSettled([
+      c.readContract({ address: token, abi, functionName: "balanceOf", args: [addresses[1]] }),
+      c.call({ to: token, data: "0x06fdde03" }),
+      c.getBalance({ address: addresses[1] }),
+      c.getBlockNumber(),
+      c.getTransactionCount({ address: addresses[1] }),
+      c.getCode({ address: addresses[1] }),
+      c.getStorageAt({ address: addresses[1], slot: "0x0" }),
+      c.getChainId(),
+      c.getGasPrice(),
+    ]).then((settled) =>
+      settled.map((result) => (result.status === "fulfilled" ? result.value : `${result.reason.name}: ${result.reason.message}`)),
+    );
+  const outcomes = [];
+  for (const result of results) {
+    handler = (request) => ({ body: { jsonrpc: "2.0", id: request.id, result } });
+    for (const options of [{}, { transport: { batch: true } }]) outcomes.push(await same(read, { ...options, sameCalls: true }).then(() => "same", (error) => `${JSON.stringify(result)}: ${error.message.split("\n")[0]}`));
+  }
+  handler = answering;
+  expect(outcomes.filter((outcome) => outcome !== "same")).toEqual([]);
+});
+
 test("aggregate3 results changed word by word read as viem reads them", async () => {
   const words = (hex: string) => hex.slice(2).match(/.{64}/g)!;
   const word = (n: bigint) => n.toString(16).padStart(64, "0");
