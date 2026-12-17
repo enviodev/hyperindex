@@ -94,8 +94,6 @@ jobs:
       # half minutes here for a smaller binary the tests don't need. Releases
       # still build with it (build-platforms.yml).
       - name: Build envio NAPI addon
-        env:
-          SVM_TARGET_PLATFORM: linux-amd64
         run: cargo build --profile ci --lib --locked
 
       - name: Install dependencies

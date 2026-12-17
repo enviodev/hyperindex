@@ -1676,13 +1676,13 @@ mod test {
     /// write-once: a user-modified version is preserved across subsequent codegen runs.
     #[test]
     fn generate_templates_writes_expected_files() {
-        use tempdir::TempDir;
+        use tempfile::TempDir;
 
         let project_template = get_project_template_helper("config1.yaml");
 
         // Drive `generate_templates` against a fresh tempdir so we can poke
         // at the on-disk output without polluting the test fixtures.
-        let tmp = TempDir::new("envio-codegen-test").expect("create tempdir");
+        let tmp = TempDir::with_prefix("envio-codegen-test").expect("create tempdir");
         let project_root = tmp.path().to_path_buf();
         let project_paths = ParsedProjectPaths {
             project_root: project_root.clone(),
