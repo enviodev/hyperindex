@@ -758,6 +758,58 @@ test("a response's body reads as Node's fetch reads it: its content codings, a s
   expect(Object.entries(outcomes).filter(([, [actual, expected]]) => !isDeepStrictEqual(actual, expected))).toEqual([]);
 });
 
+test("compressed bodies changed byte by byte read as Node's fetch reads them", async () => {
+  const reply = JSON.stringify({ jsonrpc: "2.0", id: 1, result: `0x${word(5n)}` });
+  const codings: [string, (text: string) => Buffer][] = [
+    ["gzip", (text) => zlib.gzipSync(text)],
+    ["deflate", (text) => zlib.deflateSync(text)],
+    ["deflate", (text) => zlib.deflateRawSync(text)],
+    ["br", (text) => zlib.brotliCompressSync(text)],
+  ];
+  let body = Buffer.alloc(0);
+  let encoding = "";
+  const raw = http.createServer((req, res) => {
+    req.resume();
+    req.on("end", () => {
+      res.setHeader("content-type", "application/json");
+      res.setHeader("content-encoding", encoding);
+      res.end(body);
+    });
+  });
+  await new Promise<void>((resolve) => raw.listen(0, "127.0.0.1", resolve));
+  const rawUrl = `http://127.0.0.1:${(raw.address() as any).port}`;
+  const read = (lib: any) =>
+    lib
+      .createPublicClient({ chain: mainnet, transport: lib.http(rawUrl, { retryCount: 0 }) })
+      .getBalance({ address: addresses[1] })
+      .then(String, (error: any) => `${error.name}: ${error.details ?? error.shortMessage}`);
+  const mismatches = [];
+  try {
+    for (let seed = 1; seed <= 1000; seed++) {
+      const random = seededRandom(seed);
+      const [name, compress] = codings[random(codings.length)];
+      const changed = Buffer.from(compress(reply));
+      const bytes = [...changed];
+      for (let k = 1 + random(2); k > 0; k--) {
+        const at = random(bytes.length + 1);
+        const change = random(4);
+        if (change === 0 && at < bytes.length) bytes[at] ^= 1 << random(8);
+        else if (change === 1) bytes.length = at;
+        else if (change === 2) bytes.splice(at, 0, random(256));
+        else bytes.push(random(256));
+      }
+      body = Buffer.from(bytes);
+      encoding = name;
+      const [actual, expected] = [await read(envio), await read(viem)];
+      if (actual !== expected) mismatches.push({ seed, encoding, body: body.toString("hex"), actual, expected });
+    }
+  } finally {
+    raw.closeAllConnections();
+    raw.close();
+  }
+  expect(mismatches).toEqual([]);
+});
+
 test("a response's status line and headers read as Node's fetch reads them: the server's reason phrase, Latin-1 header bytes", async () => {
   const reply = JSON.stringify({ jsonrpc: "2.0", id: 1, result: "0x5" });
   const ok = `HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: ${reply.length}\r\n\r\n${reply}`;

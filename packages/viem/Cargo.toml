@@ -32,7 +32,11 @@ reqwest = { version = "0.12", default-features = false, features = [
   "rustls-tls-manual-roots",
 ] }
 tokio = { version = "1.49", features = ["rt-multi-thread", "time", "sync"] }
-flate2 = "1.1"
+# zlib-rs, a port of zlib: corrupt streams fail as Node's zlib fails them,
+# where miniz_oxide decodes some (a distance past the start, a stored block
+# whose length check is wrong). The workspace's parquet turns it on anyway:
+# set here, envio-viem built alone decodes as the released addon does.
+flate2 = { version = "1.1", default-features = false, features = ["zlib-rs"] }
 # For the reason phrase reqwest's responses carry (`hyper::ext::ReasonPhrase`).
 hyper = "1.8.1"
 brotli-decompressor = "6.4"
