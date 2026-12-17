@@ -703,6 +703,7 @@ unsafe extern "C" fn napi_register_module_v1(env: napi_env, exports: napi_value)
         ("rpcSend", rpc::rpc_send),
         ("rpcEndpoint", rpc::rpc_endpoint),
         ("rpcCall", rpc::rpc_call),
+        ("rpcFire", rpc::rpc_fire),
         ("rpcFlush", rpc::rpc_flush),
         ("rpcRequest", rpc::rpc_request),
     ];

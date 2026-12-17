@@ -134,6 +134,8 @@ const same = async (
     client?: Record<string, unknown>;
     url?: string;
     sameRequests?: boolean;
+    /** Several HTTP requests go out at once, so reach the server in either order: compare them as a set. */
+    concurrentRequests?: boolean;
     /** Compare the calls sent, not how they were grouped into HTTP requests. */
     sameCalls?: boolean;
     /** Applied to both error messages before they are compared. */
@@ -156,7 +158,13 @@ const same = async (
   expect(normalized(actual)).toEqual(normalized(expected));
   const callsOf = (sent: ReturnType<typeof requests>) => sent.flatMap((request) => request.body.map((body: any) => JSON.stringify(body))).sort();
   if (options.sameCalls) expect(callsOf(envioRequests)).toEqual(callsOf(viemRequests));
-  else if (options.sameRequests ?? true) expect(envioRequests).toEqual(viemRequests);
+  else if (options.concurrentRequests) {
+    // Keys sorted, as toEqual ignores their order.
+    const canonical = (_: string, value: unknown) =>
+      value && typeof value === "object" && !Array.isArray(value) ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : 1))) : value;
+    const sorted = (sent: ReturnType<typeof requests>) => sent.map((request) => JSON.stringify(request, canonical)).sort();
+    expect(sorted(envioRequests)).toEqual(sorted(viemRequests));
+  } else if (options.sameRequests ?? true) expect(envioRequests).toEqual(viemRequests);
   if (options.extraRequests !== undefined) expect(envioRequests.length).toBe(viemRequests.length + options.extraRequests);
   return actual;
 };
@@ -201,7 +209,7 @@ test("concurrent readContracts in JSON-RPC batches return what viem returns", as
   handler = answering;
   const value = await same(
     (c) => Promise.all(addresses.map((a) => c.readContract({ address: token, abi, functionName: "balanceOf", args: [a] }))),
-    { transport: { batch: { batchSize: 16 } } },
+    { transport: { batch: { batchSize: 16 } }, concurrentRequests: true },
   );
   expect((value as any).value).toHaveLength(addresses.length);
 });
@@ -308,7 +316,21 @@ test("calls go out in the HTTP requests viem's batch schedulers make, for each w
     [{ batchSize: 100 }, { wait: 10 }],
     [{ batchSize: 100 }, { batchSize: 2 }],
   ])
-    for (const plainFirst of [true, false]) await same((c) => reads(c, plainFirst), { client: { batch: { multicall } }, transport: { batch } });
+    for (const plainFirst of [true, false])
+      await same((c) => reads(c, plainFirst), { client: { batch: { multicall } }, transport: { batch }, concurrentRequests: true });
+});
+
+test("calls made while a multicall batch waits join it, and requests made meanwhile go when their batch's timer fires, as viem's", async () => {
+  handler = answering;
+  const balanceOf = (c: any, i: number) => c.readContract({ address: token, abi, functionName: "balanceOf", args: [addresses[i]] });
+  const spread = async (c: any) => {
+    const reads = [c.getTransactionCount({ address: addresses[1] }), balanceOf(c, 2)];
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    reads.push(balanceOf(c, 3), c.getBlockNumber({ cacheTime: 0 }));
+    return Promise.all(reads);
+  };
+  for (const batch of [true, false])
+    await same(spread, { client: { batch: { multicall: { wait: 60 } } }, transport: { batch }, concurrentRequests: true });
 });
 
 test("actions deduplicate their requests as viem's do", async () => {
@@ -462,7 +484,7 @@ test("readContracts batched through multicall3 return what viem returns", async 
   await same((c) => many(c), { client: { batch: { multicall: true } } });
   // Batches split by calldata size, and JSON-RPC batched on top: viem sends
   // the batches it splits early in one HTTP request and the last in another.
-  await same((c) => many(c), { client: { batch: { multicall: { batchSize: 100 } } }, transport: { batch: true } });
+  await same((c) => many(c), { client: { batch: { multicall: { batchSize: 100 } } }, transport: { batch: true }, concurrentRequests: true });
   // A request made before a multicall batch goes in an HTTP request of its own.
   const plainFirst = (c: any) =>
     Promise.all([c.getTransactionCount({ address: addresses[1] }), c.readContract({ address: token, abi, functionName: "name" }), c.getBlockNumber({ cacheTime: 0 })]);

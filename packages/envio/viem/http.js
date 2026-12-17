@@ -318,7 +318,9 @@ const withNativeCalls = (config, makeTransport) => (params) => {
       wait,
       maxResponseBodySize: config.maxResponseBodySize ?? defaultMaxResponseBodySize,
       endpoint: undefined,
-      scheduled: false,
+      // The timers of its batches, by batch (-1: the JSON-RPC batch).
+      timers: undefined,
+      flushing: false,
     };
     // viem retries and deduplicates around this request, as around its own.
     const viemRequest = transport.config.request;
@@ -346,9 +348,9 @@ const withNativeCalls = (config, makeTransport) => (params) => {
       }
       start();
       calls.endpoint ??= endpointOf(calls);
-      const id = native.rpcRequest(calls.endpoint, method, json, Indexing.none);
+      const id = scheduled(calls, native.rpcRequest(calls.endpoint, method, json, Indexing.none));
       if (id === undefined) return fallback();
-      return queued(calls, id, fallback, 0, false, { method, params }, transport.value.url);
+      return queued(calls, id, fallback, { method, params }, transport.value.url);
     };
     nativeCallsByRequest.set(request, calls);
     return viem.createTransport({ ...transport.config, request }, transport.value);
@@ -356,23 +358,47 @@ const withNativeCalls = (config, makeTransport) => (params) => {
   return transport;
 };
 
-// Schedules the endpoint's flush, as viem schedules its batches: after
-// `delay` ms where some batch waits, else in a microtask; then waits for
-// request `id`.
-const queued = (calls, id, fallback, delay, waits, rpcBody, rpcUrl) => {
-  if (!calls.scheduled) {
-    calls.scheduled = true;
-    const flush = () => {
-      calls.scheduled = false;
+// The id of a call the addon queued (`undefined` where it didn't), after
+// doing what the addon asks in the bits above it: (re)start the JSON-RPC
+// batch's timer (1) or a multicall batch's (2, with its id from bit 3), or
+// send what is ready, in a microtask (4). The timers are viem's
+// schedulers': `setTimeout` with their `wait`, so they fire in the order
+// viem's would.
+const TWO_32 = 4294967296;
+const scheduled = (calls, packed, multicallWait = 0) => {
+  if (packed === undefined || packed < TWO_32) return packed;
+  const flags = Math.floor(packed / TWO_32);
+  scheduleTimers(calls, flags, multicallWait);
+  if (flags & 4 && !calls.flushing) {
+    calls.flushing = true;
+    queueMicrotask(() => {
+      calls.flushing = false;
       native.rpcFlush(calls.endpoint);
-    };
-    if (waits || calls.batchSize > 0) setTimeout(flush, delay + (calls.batchSize > 0 ? calls.wait : 0));
-    else queueMicrotask(flush);
+    });
   }
-  return new Promise((resolve, reject) => {
+  return packed - flags * TWO_32;
+};
+const scheduleTimers = (calls, flags, multicallWait) => {
+  if (flags & 1) startTimer(calls, -1, calls.wait);
+  if (flags & 2) startTimer(calls, flags >>> 3, multicallWait);
+};
+const startTimer = (calls, batch, wait) => {
+  calls.timers ??= new Map();
+  clearTimeout(calls.timers.get(batch));
+  calls.timers.set(
+    batch,
+    setTimeout(() => {
+      calls.timers.delete(batch);
+      scheduleTimers(calls, native.rpcFire(calls.endpoint, batch), 0);
+    }, wait),
+  );
+};
+
+// Waits for request `id`'s answer.
+const queued = (calls, id, fallback, rpcBody, rpcUrl) =>
+  new Promise((resolve, reject) => {
     inFlight.set(id, [resolve, reject, undefined, undefined, calls.maxResponseBodySize, fallback, rpcBody, rpcUrl]);
   });
-};
 
 // A signal that never aborts: requests made with it skip the native path,
 // so a call that failed natively is made by viem alone.
@@ -407,7 +433,7 @@ const firstAttempt = (answer, { method, params }) => {
 
 // The addon's client for `calls`, made on its first request.
 const endpointOf = (calls) =>
-  native.rpcEndpoint(urlWithoutCredentials(calls.url), requestHeaders(calls.url, calls.fetchOptions), calls.timeout ?? 0, calls.batchSize, calls.maxResponseBodySize === false ? -1 : calls.maxResponseBodySize, calls.wait);
+  native.rpcEndpoint(urlWithoutCredentials(calls.url), requestHeaders(calls.url, calls.fetchOptions), calls.timeout ?? 0, calls.batchSize, calls.maxResponseBodySize === false ? -1 : calls.maxResponseBodySize);
 
 const start = () => {
   if (!started) {
@@ -425,14 +451,13 @@ export const sendCall = (calls, to, data, block, plan, fallback, multicall, mult
   start();
   calls.endpoint ??= endpointOf(calls);
   const { batchSize = 1024, wait = 0 } = typeof multicallOptions === "object" ? multicallOptions : {};
-  const id = native.rpcCall(calls.endpoint, to, data, block, plan, multicall, batchSize, wait);
+  const id = scheduled(calls, native.rpcCall(calls.endpoint, to, data, block, plan, multicall, batchSize), wait);
   if (id === undefined) return fallback({ signal: viemOnly });
-  // viem waits for the multicall batch, then for the JSON-RPC batch.
   const retry = (answer, part) => {
     if (part !== undefined) answer.parts.set(partKey(block, to, data), JSON.parse(part));
     return fallback(requestOptionsOf(answer));
   };
-  return queued(calls, id, retry, multicall !== undefined ? wait : 0, multicall !== undefined);
+  return queued(calls, id, retry);
 };
 
 // How the addon indexes a request's result: not at all (the result comes as
@@ -461,9 +486,9 @@ export const sendIndexed = (calls, method, params, onReply, fallback, indexing =
   if (reply === undefined) {
     start();
     calls.endpoint ??= endpointOf(calls);
-    const id = native.rpcRequest(calls.endpoint, method, json, indexing);
+    const id = scheduled(calls, native.rpcRequest(calls.endpoint, method, json, indexing));
     if (id === undefined) return fallback(viemOnly);
-    reply = queued(calls, id, (answer) => new Unanswered(answer), 0, false);
+    reply = queued(calls, id, (answer) => new Unanswered(answer));
     if (key !== undefined) {
       calls.requestsInFlight ??= new Map();
       calls.requestsInFlight.set(key, reply);

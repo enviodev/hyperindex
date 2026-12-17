@@ -131,8 +131,6 @@ struct Endpoint {
     timeout: std::time::Duration,
     /// Calls per JSON-RPC batch request; 0 sends each alone.
     batch_size: usize,
-    /// viem's `batch.wait` for the JSON-RPC batch, in ms.
-    batch_wait: f64,
     /// A reply past this many bytes is viem's to read (and reject).
     max_size: Option<u64>,
 }
@@ -142,14 +140,11 @@ struct Multicall {
     address: String,
     /// The most calldata bytes one aggregate3 call takes (`batchSize`).
     batch_size: usize,
-    /// ms to wait for more calls (`wait`).
-    wait: f64,
 }
 
-/// A call waiting for `rpcFlush`.
+/// A call queued in its endpoint's `Schedule`.
 struct Queued {
     id: u32,
-    endpoint: u32,
     work: Work,
 }
 
@@ -202,7 +197,8 @@ pub(crate) struct Rpc {
     next_id: u32,
     pending: u32,
     endpoints: Vec<Arc<Endpoint>>,
-    queued: Vec<Queued>,
+    /// Each endpoint's batches, by index.
+    schedules: Vec<Schedule>,
     /// Scratch for decoding on the JS thread.
     hex: Vec<u8>,
 }
@@ -536,7 +532,7 @@ pub(crate) unsafe extern "C" fn rpc_init(env: napi_env, info: napi_callback_info
                 next_id: 0,
                 pending: 0,
                 endpoints: Vec::new(),
-                queued: Vec::new(),
+                schedules: Vec::new(),
                 hex: Vec::new(),
             });
         }
@@ -687,8 +683,7 @@ pub(crate) unsafe extern "C" fn rpc_endpoint(
     env: napi_env,
     info: napi_callback_info,
 ) -> napi_value {
-    let [url, headers, timeout, batch_size, max_size, batch_wait] =
-        unsafe { napi::args::<6>(env, info) };
+    let [url, headers, timeout, batch_size, max_size] = unsafe { napi::args::<5>(env, info) };
     unsafe {
         let Some(rpc) = crate::instance(env).rpc.as_mut() else {
             return napi::undefined(env);
@@ -717,20 +712,18 @@ pub(crate) unsafe extern "C" fn rpc_endpoint(
         };
         let mut max = -1f64;
         napi::napi_get_value_double(env, max_size, &mut max);
-        let mut wait = 0f64;
-        napi::napi_get_value_double(env, batch_wait, &mut wait);
         #[expect(
             clippy::cast_possible_truncation,
             clippy::cast_sign_loss,
             reason = "a byte count JS gave"
         )]
         let max_size = (max >= 0.0).then_some(max as u64);
+        rpc.schedules.push(Schedule::new(size as usize));
         rpc.endpoints.push(Arc::new(Endpoint {
             url,
             headers: list,
             timeout,
             batch_size: size as usize,
-            batch_wait: wait,
             max_size,
         }));
         napi::number(
@@ -747,13 +740,13 @@ fn plain(text: &str) -> bool {
 }
 
 /// `rpcCall(endpoint, to, data, block, plan, multicall, batchSize)`:
-/// queues `eth_call` of `data` at `to`, at `block` (a tag or hex number), for
-/// `rpcFlush` to send, through the multicall3 contract at `multicall` where
-/// that is a string. Returns its id, or `undefined` where viem should make
-/// the call.
+/// queues `eth_call` of `data` at `to`, at `block` (a tag or hex number),
+/// through the multicall3 contract at `multicall` where that is a string.
+/// Returns its id, with what JS does next (`START_REQUESTS_TIMER`, ...) in
+/// the bits above it, or `undefined` where viem should make the call.
 pub(crate) unsafe extern "C" fn rpc_call(env: napi_env, info: napi_callback_info) -> napi_value {
-    let [endpoint, to, data, block, plan, multicall, batch_size, wait] =
-        unsafe { napi::args::<8>(env, info) };
+    let [endpoint, to, data, block, plan, multicall, batch_size] =
+        unsafe { napi::args::<7>(env, info) };
     unsafe {
         let Some(rpc) = crate::instance(env).rpc.as_mut() else {
             return napi::undefined(env);
@@ -777,13 +770,11 @@ pub(crate) unsafe extern "C" fn rpc_call(env: napi_env, info: napi_callback_info
             let Some(address) = string(env, multicall).filter(|address| plain(address)) else {
                 return napi::undefined(env);
             };
-            let (mut size, mut wait_ms) = (0u32, 0f64);
+            let mut size = 0u32;
             napi::napi_get_value_uint32(env, batch_size, &mut size);
-            napi::napi_get_value_double(env, wait, &mut wait_ms);
             Some(Multicall {
                 address,
                 batch_size: size as usize,
-                wait: wait_ms,
             })
         } else {
             None
@@ -794,9 +785,8 @@ pub(crate) unsafe extern "C" fn rpc_call(env: napi_env, info: napi_callback_info
             napi_ref_threadsafe_function(env, rpc.tsfn);
         }
         rpc.pending += 1;
-        rpc.queued.push(Queued {
+        let flags = rpc.schedules[endpoint_index as usize].add(Queued {
             id,
-            endpoint: endpoint_index,
             work: Work::Call {
                 plan: plan_id,
                 to,
@@ -805,7 +795,7 @@ pub(crate) unsafe extern "C" fn rpc_call(env: napi_env, info: napi_callback_info
                 multicall,
             },
         });
-        napi::number(env, f64::from(id))
+        napi::number(env, scheduled(id, flags))
     }
 }
 
@@ -900,10 +890,218 @@ fn aggregate3_results(data: &[u8], count: usize) -> Option<Vec<(bool, Vec<u8>)>>
         .collect()
 }
 
-/// `rpcFlush(endpoint)`: sends the calls queued for `endpoint`: the ones
-/// through multicall3 grouped by contract and block into `aggregate3` calls
-/// of at most their batch size, then every call in JSON-RPC batches where
-/// the endpoint batches.
+/// What JS does after a call is queued or a timer fires, as bits above a
+/// call's id in `rpcCall`'s and `rpcRequest`'s number, or `rpcFire`'s:
+/// (re)start the JSON-RPC batch's timer, (re)start the multicall batch's
+/// timer (its id in the bits from `BATCH_ID_SHIFT`), flush in a microtask.
+const START_REQUESTS_TIMER: u32 = 1;
+const START_BATCH_TIMER: u32 = 2;
+const FLUSH: u32 = 4;
+const BATCH_ID_SHIFT: u32 = 3;
+/// Multicall batch ids fit in what a JS number holds above a u32 id.
+const BATCH_IDS: u32 = 1 << 18;
+
+fn scheduled(id: u32, flags: u32) -> f64 {
+    f64::from(id) + f64::from(flags) * 4_294_967_296.0
+}
+
+/// A request the next HTTP requests carry: a call or request of its own,
+/// or a multicall batch's calls, for one `aggregate3` call.
+enum Pending {
+    One(Queued),
+    Aggregate {
+        address: String,
+        block: String,
+        calls: Vec<Queued>,
+    },
+}
+
+/// A multicall batch waiting for its timer: viem's scheduler of one
+/// multicall3 contract and block.
+struct Batch {
+    key: (String, String),
+    /// `batchSize`, in hex digits of calldata.
+    limit: usize,
+    size: usize,
+    calls: Vec<Queued>,
+}
+
+/// An endpoint's batches, as viem's schedulers keep them: the JSON-RPC
+/// batch, sent when its timer fires or a request would take it past
+/// `batch_size`, and the multicall batches, each queued in it as one
+/// aggregate3 call when its timer fires or a call would take it past its
+/// size. JS runs the timers (`setTimeout`, with viem's waits), so they fire
+/// in viem's order.
+struct Schedule {
+    batch_size: usize,
+    requests: Vec<Pending>,
+    batches: std::collections::HashMap<u32, Batch>,
+    batch_ids: std::collections::HashMap<(String, String), u32>,
+    next_batch_id: u32,
+    /// The batch the last call joined: calls made together mostly share one.
+    last_batch: Option<u32>,
+    /// HTTP requests to send at the next flush, in order.
+    ready: Vec<Vec<Pending>>,
+}
+
+impl Schedule {
+    fn new(batch_size: usize) -> Self {
+        Self {
+            batch_size,
+            requests: Vec::new(),
+            batches: std::collections::HashMap::new(),
+            batch_ids: std::collections::HashMap::new(),
+            next_batch_id: 0,
+            last_batch: None,
+            ready: Vec::new(),
+        }
+    }
+
+    /// Queues `pending` in the JSON-RPC batch, or alone where the endpoint
+    /// doesn't batch.
+    fn enqueue(&mut self, pending: Pending) -> u32 {
+        // JS flushes once for what is ready by then.
+        let flush = if self.ready.is_empty() { FLUSH } else { 0 };
+        if self.batch_size == 0 {
+            self.ready.push(vec![pending]);
+            return flush;
+        }
+        let mut flags = 0;
+        if self.requests.len() >= self.batch_size {
+            self.ready.push(std::mem::take(&mut self.requests));
+            flags |= flush;
+        }
+        if self.requests.is_empty() {
+            flags |= START_REQUESTS_TIMER;
+        }
+        self.requests.push(pending);
+        flags
+    }
+
+    fn add(&mut self, call: Queued) -> u32 {
+        let (block, multicall, size) = match &call.work {
+            Work::Call {
+                block,
+                multicall: Some(multicall),
+                data,
+                ..
+            } => (block, multicall, data.len() - 2),
+            _ => return self.enqueue(Pending::One(call)),
+        };
+        let last = self.last_batch.filter(|id| {
+            self.batches
+                .get(id)
+                .is_some_and(|batch| batch.key.0 == multicall.address && batch.key.1 == *block)
+        });
+        let found = last.or_else(|| {
+            self.batch_ids
+                .get(&(multicall.address.clone(), block.clone()))
+                .copied()
+        });
+        let id = match found {
+            Some(id) => id,
+            None => {
+                let key = (multicall.address.clone(), block.clone());
+                while self.batches.contains_key(&self.next_batch_id) {
+                    self.next_batch_id = (self.next_batch_id + 1) % BATCH_IDS;
+                }
+                let id = self.next_batch_id;
+                self.next_batch_id = (id + 1) % BATCH_IDS;
+                self.batch_ids.insert(key.clone(), id);
+                self.batches.insert(
+                    id,
+                    Batch {
+                        key,
+                        limit: multicall.batch_size * 2,
+                        size: 0,
+                        calls: Vec::new(),
+                    },
+                );
+                id
+            }
+        };
+        let batch = self.batches.get_mut(&id).expect("just found or made");
+        let mut flags = 0;
+        // A call that would take the batch past its size sends the batch
+        // now, and starts the next.
+        if !batch.calls.is_empty() && batch.size + size > batch.limit {
+            let calls = std::mem::take(&mut batch.calls);
+            batch.size = 0;
+            let (address, block) = batch.key.clone();
+            flags |= self.enqueue(Pending::Aggregate {
+                address,
+                block,
+                calls,
+            });
+        }
+        self.last_batch = Some(id);
+        let batch = self.batches.get_mut(&id).expect("still there");
+        if batch.calls.is_empty() {
+            flags |= START_BATCH_TIMER | (id << BATCH_ID_SHIFT);
+        }
+        batch.calls.push(call);
+        batch.size += size;
+        flags
+    }
+
+    /// The timer of multicall batch `id` fired, or the JSON-RPC batch's
+    /// (`None`).
+    fn fire(&mut self, id: Option<u32>) -> u32 {
+        match id {
+            None => {
+                if !self.requests.is_empty() {
+                    self.ready.push(std::mem::take(&mut self.requests));
+                }
+                0
+            }
+            Some(id) => {
+                let Some(batch) = self.batches.remove(&id) else {
+                    return 0;
+                };
+                self.batch_ids.remove(&batch.key);
+                if batch.calls.is_empty() {
+                    return 0;
+                }
+                let (address, block) = batch.key;
+                self.enqueue(Pending::Aggregate {
+                    address,
+                    block,
+                    calls: batch.calls,
+                })
+            }
+        }
+    }
+}
+
+/// `rpcFire(endpoint, batch)`: the timer of multicall batch `batch` (or,
+/// for -1, the JSON-RPC batch's) fired. Returns the flags for JS, past
+/// `FLUSH`: what is ready goes now.
+pub(crate) unsafe extern "C" fn rpc_fire(env: napi_env, info: napi_callback_info) -> napi_value {
+    let [endpoint, batch] = unsafe { napi::args::<2>(env, info) };
+    unsafe {
+        let Some(rpc) = crate::instance(env).rpc.as_mut() else {
+            return napi::undefined(env);
+        };
+        let mut index = 0u32;
+        napi::napi_get_value_uint32(env, endpoint, &mut index);
+        let mut id = -1f64;
+        napi::napi_get_value_double(env, batch, &mut id);
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "a batch id this module gave JS"
+        )]
+        let id = (id >= 0.0).then_some(id as u32);
+        let Some(schedule) = rpc.schedules.get_mut(index as usize) else {
+            return napi::undefined(env);
+        };
+        let flags = schedule.fire(id);
+        send_ready(rpc, index);
+        napi::number(env, f64::from(flags & !FLUSH))
+    }
+}
+
+/// `rpcFlush(endpoint)`: sends the HTTP requests ready for `endpoint`.
 pub(crate) unsafe extern "C" fn rpc_flush(env: napi_env, info: napi_callback_info) -> napi_value {
     let [endpoint] = unsafe { napi::args::<1>(env, info) };
     unsafe {
@@ -912,18 +1110,30 @@ pub(crate) unsafe extern "C" fn rpc_flush(env: napi_env, info: napi_callback_inf
         };
         let mut index = 0u32;
         napi::napi_get_value_uint32(env, endpoint, &mut index);
-        let (queued, kept): (Vec<Queued>, Vec<Queued>) = std::mem::take(&mut rpc.queued)
-            .into_iter()
-            .partition(|call| call.endpoint == index);
-        rpc.queued = kept;
-        let Some(endpoint) = rpc.endpoints.get(index as usize).cloned() else {
-            return napi::undefined(env);
-        };
-        let shared = Arc::clone(&rpc.shared);
-        // Planning and sending run on the runtime thread: the JS thread
-        // hands over the queue and wakes the runtime once.
-        runtime().spawn(async move {
-            let (wires, fallbacks) = plan_wires(&queued, endpoint.batch_size, endpoint.batch_wait);
+        send_ready(rpc, index);
+        napi::undefined(env)
+    }
+}
+
+/// Sends the endpoint's ready HTTP requests, in order. Encoding and
+/// sending run on the runtime thread: the JS thread hands them over and
+/// wakes the runtime once.
+fn send_ready(rpc: &mut Rpc, index: u32) {
+    let (Some(schedule), Some(endpoint)) = (
+        rpc.schedules.get_mut(index as usize),
+        rpc.endpoints.get(index as usize).cloned(),
+    ) else {
+        return;
+    };
+    if schedule.ready.is_empty() {
+        return;
+    }
+    let ready = std::mem::take(&mut schedule.ready);
+    let shared = Arc::clone(&rpc.shared);
+    runtime().spawn(async move {
+        let batched = endpoint.batch_size > 0;
+        for request in ready {
+            let (chunk, fallbacks) = wires_of(request);
             shared.finish_all(fallbacks.into_iter().map(|(id, plan)| {
                 Finished::Call(CallDone {
                     id,
@@ -935,242 +1145,92 @@ pub(crate) unsafe extern "C" fn rpc_flush(env: napi_env, info: napi_callback_inf
                     index: None,
                 })
             }));
-            let batched = endpoint.batch_size > 0;
-            // Unbatched, each wire is a request of its own.
-            let requests = if batched {
-                wires
-            } else {
-                vec![wires.into_iter().flatten().collect()]
-            };
-            for wires in requests {
-                let mut wires = wires.into_iter().peekable();
-                while wires.peek().is_some() {
-                    let chunk: Vec<Wire> =
-                        wires.by_ref().take(endpoint.batch_size.max(1)).collect();
-                    let spread =
-                        !batched && chunk.iter().all(|wire| wire.kind != WireKind::Aggregate);
-                    let send =
-                        send_chunk(Arc::clone(&endpoint), Arc::clone(&shared), chunk, batched);
-                    // Single calls are independent requests: spread them over
-                    // the lanes. Batches and multicalls stay on this lane, so
-                    // they go out in the order the calls came.
-                    if spread {
-                        runtime().spawn(send);
-                    } else {
-                        tokio::spawn(send);
-                    }
-                }
+            if chunk.is_empty() {
+                continue;
             }
-        });
-        napi::undefined(env)
-    }
+            let spread = !batched && chunk.iter().all(|wire| wire.kind != WireKind::Aggregate);
+            let send = send_chunk(Arc::clone(&endpoint), Arc::clone(&shared), chunk, batched);
+            // Single calls are independent requests: spread them over the
+            // lanes. Batches and multicalls stay on this lane, so they go
+            // out in the order they were made.
+            if spread {
+                runtime().spawn(send);
+            } else {
+                tokio::spawn(send);
+            }
+        }
+    });
 }
 
 /// A call viem makes itself: its id and plan.
 type Fallback = (u32, Option<u32>);
 
-/// The wire calls for `queued`, multicalls grouped and encoded, in the HTTP
-/// requests a batching transport (`batch_size` calls at most, after
-/// `batch_wait` ms) sends them in, and the calls whose aggregate3 could
-/// not be encoded, for viem to make.
-///
-/// As viem's schedulers, each on a timer of its `wait` (as Node's
-/// `setTimeout`: at least 1 ms, the same expiry firing in the order set):
-/// the JSON-RPC batch's timer starts with the first request it queues; a
-/// multicall batch's with its first call. A batch that a call would take
-/// past its size goes at once (a multicall batch's aggregate3 call joining
-/// the JSON-RPC batch) and the call starts the next, on a new timer. A
-/// JSON-RPC timer sends what it has queued; a multicall timer queues its
-/// aggregate3 call.
-fn plan_wires(
-    queued: &[Queued],
-    batch_size: usize,
-    batch_wait: f64,
-) -> (Vec<Vec<Wire>>, Vec<Fallback>) {
-    #[derive(Clone, Copy)]
-    enum Timer {
-        // The JSON-RPC batch's, by batch.
-        Requests(usize),
-        // A multicall batch's (group, batch).
-        Multicall(usize, usize),
-    }
-    // Each call as (id, plan, to, data).
-    type Member<'a> = (u32, u32, &'a str, &'a str);
-    struct Group<'a> {
-        key: (&'a str, &'a str),
-        limit: usize,
-        wait: f64,
-        batch: usize,
-        calls: Vec<Member<'a>>,
-        size: usize,
-    }
-    struct Requests {
-        wires: Vec<Wire>,
-        batch: usize,
-        // The most a batch takes; `usize::MAX` where requests go alone.
-        size: usize,
-        wait: f64,
-    }
-    struct Timers {
-        // (expiry, timer), in the order set.
-        set: Vec<(f64, Timer)>,
-        now: f64,
-    }
-    impl Timers {
-        fn start(&mut self, wait: f64, timer: Timer) {
-            // Node: a delay under 1 ms (or not a number) is 1 ms.
-            let delay = if wait >= 1.0 { wait } else { 1.0 };
-            self.set.push((self.now + delay, timer));
-        }
-        // The next to fire: the earliest expiry, the first set of those.
-        fn next(&mut self) -> Option<Timer> {
-            let (index, _) = self
-                .set
-                .iter()
-                .enumerate()
-                .min_by(|(i, (a, _)), (j, (b, _))| a.total_cmp(b).then(i.cmp(j)))?;
-            let (at, timer) = self.set.remove(index);
-            self.now = at;
-            Some(timer)
-        }
-    }
-    let mut chunks: Vec<Vec<Wire>> = Vec::new();
+/// The wires of one HTTP request, aggregate3 calls encoded, and the calls
+/// of those that could not be, for viem to make.
+fn wires_of(request: Vec<Pending>) -> (Vec<Wire>, Vec<Fallback>) {
+    let mut wires = Vec::with_capacity(request.len());
     let mut fallbacks = Vec::new();
-    let mut requests = Requests {
-        wires: Vec::new(),
-        batch: 0,
-        size: if batch_size > 0 {
-            batch_size
-        } else {
-            usize::MAX
-        },
-        wait: batch_wait,
-    };
-    let mut timers = Timers {
-        set: Vec::new(),
-        now: 0.0,
-    };
-    let mut groups: Vec<Group<'_>> = Vec::new();
-    let enqueue =
-        |wire: Wire, requests: &mut Requests, timers: &mut Timers, chunks: &mut Vec<Vec<Wire>>| {
-            if !requests.wires.is_empty() && requests.wires.len() + 1 > requests.size {
-                chunks.push(std::mem::take(&mut requests.wires));
-                requests.batch += 1;
-            }
-            if requests.wires.is_empty() {
-                timers.start(requests.wait, Timer::Requests(requests.batch));
-            }
-            requests.wires.push(wire);
-        };
-    let aggregate = |group: &mut Group<'_>, fallbacks: &mut Vec<Fallback>| -> Option<Wire> {
-        let calls = std::mem::take(&mut group.calls);
-        group.size = 0;
-        group.batch += 1;
-        let pairs: Vec<(&str, &str)> = calls.iter().map(|call| (call.2, call.3)).collect();
-        let (address, block) = group.key;
-        match aggregate3(&pairs) {
-            Some(data) => Some(Wire {
-                method: "eth_call".to_owned(),
-                params: Some(format!(r#"{{"to":"{address}","data":"{data}"}},"{block}""#)),
-                members: calls.iter().map(|call| (call.0, Some(call.1))).collect(),
-                kind: WireKind::Aggregate,
-            }),
-            None => {
-                fallbacks.extend(calls.iter().map(|call| (call.0, Some(call.1))));
-                None
-            }
-        }
-    };
-    for call in queued {
-        let wire = match &call.work {
-            Work::Request {
-                method,
-                params,
-                indexing,
-            } => Wire {
-                method: method.clone(),
-                params: params.clone(),
-                members: vec![(call.id, None)],
-                kind: match indexing {
-                    Some(topic_addresses) => WireKind::IndexedRequest(*topic_addresses),
-                    None => WireKind::Request,
+    for pending in request {
+        match pending {
+            Pending::One(Queued { id, work }) => wires.push(match work {
+                Work::Request {
+                    method,
+                    params,
+                    indexing,
+                } => Wire {
+                    method,
+                    params,
+                    members: vec![(id, None)],
+                    kind: match indexing {
+                        Some(topic_addresses) => WireKind::IndexedRequest(topic_addresses),
+                        None => WireKind::Request,
+                    },
                 },
-            },
-            Work::Call {
-                plan,
-                to,
-                data,
+                Work::Call {
+                    plan,
+                    to,
+                    data,
+                    block,
+                    ..
+                } => Wire {
+                    method: "eth_call".to_owned(),
+                    params: Some(format!(r#"{{"data":"{data}","to":"{to}"}},"{block}""#)),
+                    members: vec![(id, Some(plan))],
+                    kind: WireKind::Call,
+                },
+            }),
+            Pending::Aggregate {
+                address,
                 block,
-                multicall: None,
-            } => Wire {
-                method: "eth_call".to_owned(),
-                params: Some(format!(r#"{{"data":"{data}","to":"{to}"}},"{block}""#)),
-                members: vec![(call.id, Some(*plan))],
-                kind: WireKind::Call,
-            },
-            Work::Call {
-                plan,
-                to,
-                data,
-                block,
-                multicall: Some(multicall),
+                calls,
             } => {
-                let key = (multicall.address.as_str(), block.as_str());
-                let g = match groups.iter().position(|group| group.key == key) {
-                    Some(g) => g,
-                    None => {
-                        groups.push(Group {
-                            key,
-                            limit: multicall.batch_size * 2,
-                            wait: multicall.wait,
-                            batch: 0,
-                            calls: Vec::new(),
-                            size: 0,
-                        });
-                        groups.len() - 1
-                    }
-                };
-                let size = data.len() - 2;
-                let group = &mut groups[g];
-                if !group.calls.is_empty()
-                    && group.size + size > group.limit
-                    && let Some(wire) = aggregate(group, &mut fallbacks)
-                {
-                    enqueue(wire, &mut requests, &mut timers, &mut chunks);
-                }
-                let group = &mut groups[g];
-                if group.calls.is_empty() {
-                    timers.start(group.wait, Timer::Multicall(g, group.batch));
-                }
-                group
-                    .calls
-                    .push((call.id, *plan, to.as_str(), data.as_str()));
-                group.size += size;
-                continue;
-            }
-        };
-        enqueue(wire, &mut requests, &mut timers, &mut chunks);
-    }
-    while let Some(timer) = timers.next() {
-        match timer {
-            Timer::Requests(batch) => {
-                if requests.batch == batch && !requests.wires.is_empty() {
-                    chunks.push(std::mem::take(&mut requests.wires));
-                    requests.batch += 1;
-                }
-            }
-            Timer::Multicall(g, batch) => {
-                let group = &mut groups[g];
-                if group.batch == batch
-                    && !group.calls.is_empty()
-                    && let Some(wire) = aggregate(group, &mut fallbacks)
-                {
-                    enqueue(wire, &mut requests, &mut timers, &mut chunks);
+                let members: Vec<(u32, Option<u32>)> = calls
+                    .iter()
+                    .map(|call| match &call.work {
+                        Work::Call { plan, .. } => (call.id, Some(*plan)),
+                        Work::Request { .. } => (call.id, None),
+                    })
+                    .collect();
+                let pairs: Vec<(&str, &str)> = calls
+                    .iter()
+                    .filter_map(|call| match &call.work {
+                        Work::Call { to, data, .. } => Some((to.as_str(), data.as_str())),
+                        Work::Request { .. } => None,
+                    })
+                    .collect();
+                match aggregate3(&pairs) {
+                    Some(data) => wires.push(Wire {
+                        method: "eth_call".to_owned(),
+                        params: Some(format!(r#"{{"to":"{address}","data":"{data}"}},"{block}""#)),
+                        members,
+                        kind: WireKind::Aggregate,
+                    }),
+                    None => fallbacks.extend(members),
                 }
             }
         }
     }
-    (chunks, fallbacks)
+    (wires, fallbacks)
 }
 
 /// Sends `chunk` in one HTTP request and finishes each of its calls.
@@ -1578,13 +1638,14 @@ async fn send_calls(
 }
 
 /// `rpcRequest(endpoint, method, params, indexing)`: queues a read-only
-/// JSON-RPC request (`params` as JSON) for `rpcFlush`; its `result` comes
+/// JSON-RPC request (`params` as JSON); its `result` comes
 /// back as JSON text (status 4), or its JSON-RPC `error` (status 5). With
 /// `indexing` 1, or 2 to checksum its logs' address topics too, a result
 /// `json_index` can index comes as status 6: its shapes, its text and its
 /// index. A response only viem reads comes as `rpcSend`'s do, status 9
-/// for none in time; status 3 has viem send it. Returns its id, or
-/// `undefined` where viem should send it.
+/// for none in time; status 3 has viem send it. Returns its id, with what
+/// JS does next in the bits above it (as `rpcCall`'s), or `undefined` where
+/// viem should send it.
 pub(crate) unsafe extern "C" fn rpc_request(env: napi_env, info: napi_callback_info) -> napi_value {
     let [endpoint, method, params, indexing] = unsafe { napi::args::<4>(env, info) };
     unsafe {
@@ -1625,9 +1686,8 @@ pub(crate) unsafe extern "C" fn rpc_request(env: napi_env, info: napi_callback_i
             napi_ref_threadsafe_function(env, rpc.tsfn);
         }
         rpc.pending += 1;
-        rpc.queued.push(Queued {
+        let flags = rpc.schedules[endpoint_index as usize].add(Queued {
             id,
-            endpoint: endpoint_index,
             work: Work::Request {
                 method,
                 params,
@@ -1638,7 +1698,7 @@ pub(crate) unsafe extern "C" fn rpc_request(env: napi_env, info: napi_callback_i
                 },
             },
         });
-        napi::number(env, f64::from(id))
+        napi::number(env, scheduled(id, flags))
     }
 }
 
