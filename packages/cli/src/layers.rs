@@ -115,11 +115,76 @@ const ALLOWED_LOCKS: &[(&str, Option<(&str, &str)>)] = &[
     ("fetching/source_manager.rs", None),
 ];
 
+/// Every field of a struct defined in `text` whose type holds a lock, as
+/// (line number, struct, field, type). Only struct bodies are read: a struct
+/// literal's `flag: AtomicBool::new(false),` or a signature's parameter is
+/// not a field.
+fn lock_fields(text: &str) -> Vec<(usize, String, String, String)> {
+    let struct_start =
+        regex::Regex::new(r"^(\s*)(?:pub(?:\([^)]*\))?\s+)?struct (\w+)\b[^;]*\{$").unwrap();
+    let field = regex::Regex::new(r"^\s*(?:pub(?:\([^)]*\))?\s+)?(\w+):\s*(.+),$").unwrap();
+    let mut fields = Vec::new();
+    // The struct being read, and the indentation its closing brace has.
+    let mut current: Option<(String, String)> = None;
+    for (line_index, line) in text.lines().enumerate() {
+        if let Some((name, indent)) = &current {
+            if line == format!("{indent}}}") {
+                current = None;
+            } else if let Some(captures) = field.captures(line) {
+                let field_type = &captures[2];
+                if ["Mutex<", "RwLock<", "Atomic"]
+                    .iter()
+                    .any(|lock| field_type.contains(lock))
+                {
+                    fields.push((
+                        line_index + 1,
+                        name.clone(),
+                        captures[1].to_string(),
+                        field_type.to_string(),
+                    ));
+                }
+            }
+        } else if let Some(captures) = struct_start.captures(line) {
+            current = Some((captures[2].to_string(), captures[1].to_string()));
+        }
+    }
+    fields
+}
+
+#[test]
+fn lock_fields_reads_struct_bodies_only() {
+    let text = "\
+pub(crate) struct Run {
+    pending: Mutex<(bool, bool)>,
+    count: AtomicU64,
+    plain: u64,
+}
+
+fn build() -> Run {
+    Run {
+        pending: Mutex::new((false, false)),
+        count: AtomicU64::new(0),
+        plain: 0,
+    }
+}
+";
+    assert_eq!(
+        lock_fields(text),
+        vec![
+            (
+                2,
+                "Run".into(),
+                "pending".into(),
+                "Mutex<(bool, bool)>".into()
+            ),
+            (3, "Run".into(), "count".into(), "AtomicU64".into()),
+        ]
+    );
+}
+
 #[test]
 fn state_lives_in_one_lock() {
     let source_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    let field = regex::Regex::new(r"^\s*(?:pub(?:\([^)]*\))?\s+)?(\w+):\s*([^(]*),$").unwrap();
-    let struct_name = regex::Regex::new(r"^\s*(?:pub(?:\([^)]*\))?\s+)?struct (\w+)").unwrap();
     let mut unlisted = Vec::new();
     for directory in ["engine", "fetching"] {
         for file in rust_files_under(&source_root.join(directory)) {
@@ -129,27 +194,15 @@ fn state_lives_in_one_lock() {
                 .to_string_lossy()
                 .replace('\\', "/");
             let text = std::fs::read_to_string(&file).unwrap();
-            let mut current_struct = "";
-            for (line_index, line) in text.lines().enumerate() {
-                if let Some(captures) = struct_name.captures(line) {
-                    current_struct = captures.get(1).unwrap().as_str();
-                    continue;
-                }
-                let Some(captures) = field.captures(line) else {
-                    continue;
-                };
-                let (name, field_type) = (&captures[1], &captures[2]);
-                let is_lock = ["Mutex<", "RwLock<", "Atomic"]
-                    .iter()
-                    .any(|lock| field_type.contains(lock));
+            for (line_number, struct_name, name, field_type) in lock_fields(&text) {
                 let is_allowed = ALLOWED_LOCKS.iter().any(|(path, allowed)| {
                     *path == relative_path
-                        && allowed.is_none_or(|allowed| allowed == (current_struct, name))
+                        && allowed
+                            .is_none_or(|allowed| allowed == (struct_name.as_str(), name.as_str()))
                 });
-                if is_lock && !is_allowed {
+                if !is_allowed {
                     unlisted.push(format!(
-                        "src/{relative_path}:{}: {current_struct}.{name}: {field_type}",
-                        line_index + 1
+                        "src/{relative_path}:{line_number}: {struct_name}.{name}: {field_type}"
                     ));
                 }
             }
