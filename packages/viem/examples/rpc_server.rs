@@ -14,6 +14,12 @@ use std::io::Write as _;
 use std::sync::Arc;
 
 const MULTICALL3: &str = "0xca11bde05977b3631167028862be2a173976ca11";
+/// An `eth_call` to this address reverts with `Error("not allowed")`.
+const REVERTS: &str = "0x000000000000000000000000000000000000dead";
+/// An `eth_call` to this address answers `0x`, as one to an account without code.
+const NO_CODE: &str = "0x000000000000000000000000000000000000c0de";
+/// The transaction of this hash is not found.
+const UNKNOWN_HASH: &str = "0x00000000000000000000000000000000000000000000000000000000000000ff";
 const TRANSFER: &str = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
 
 /// Deterministic hex, so runs see the same replies.
@@ -163,23 +169,47 @@ fn aggregate3(data: &str, replies: &Replies, out: &mut String) {
 fn answer(call: &Call<'_>, turn: usize, replies: &Replies, out: &mut String) {
     out.push_str(r#"{"jsonrpc":"2.0","id":"#);
     out.push_str(call.id.get());
-    out.push_str(r#","result":"#);
     let params = call.params.as_deref().unwrap_or(&[]);
+    let object = (call.method == "eth_call")
+        .then(|| params.first())
+        .flatten()
+        .and_then(|p| serde_json::from_str::<CallObject<'_>>(p.get()).ok());
+    if object
+        .as_ref()
+        .and_then(|o| o.to)
+        .is_some_and(|to| to.eq_ignore_ascii_case(REVERTS))
+    {
+        // Error(string) of "not allowed", as a node reports a revert.
+        out.push_str(concat!(
+            r#","error":{"code":3,"message":"execution reverted: not allowed","data":"0x08c379a0"#,
+            "0000000000000000000000000000000000000000000000000000000000000020",
+            "000000000000000000000000000000000000000000000000000000000000000b",
+            "6e6f7420616c6c6f776564000000000000000000000000000000000000000000",
+            r#""}}"#,
+        ));
+        return;
+    }
+    out.push_str(r#","result":"#);
     match call.method {
-        "eth_call" => {
-            let object = params
-                .first()
-                .and_then(|p| serde_json::from_str::<CallObject<'_>>(p.get()).ok());
-            match object {
-                Some(CallObject {
-                    to: Some(to),
-                    data: Some(data),
-                }) if to.eq_ignore_ascii_case(MULTICALL3) => aggregate3(data, replies, out),
-                _ => out.push_str(&replies.words[turn % replies.words.len()]),
+        "eth_call" => match object {
+            Some(CallObject { to: Some(to), .. }) if to.eq_ignore_ascii_case(NO_CODE) => {
+                out.push_str(r#""0x""#)
             }
-        }
+            Some(CallObject {
+                to: Some(to),
+                data: Some(data),
+            }) if to.eq_ignore_ascii_case(MULTICALL3) => aggregate3(data, replies, out),
+            _ => out.push_str(&replies.words[turn % replies.words.len()]),
+        },
         "eth_getTransactionByHash" => {
-            out.push_str(&replies.transactions[turn % replies.transactions.len()])
+            if params
+                .first()
+                .is_some_and(|p| p.get().trim_matches('"') == UNKNOWN_HASH)
+            {
+                out.push_str("null");
+            } else {
+                out.push_str(&replies.transactions[turn % replies.transactions.len()]);
+            }
         }
         "eth_getBlockByNumber" | "eth_getBlockByHash" => {
             let full = params.get(1).is_some_and(|p| p.get() == "true");

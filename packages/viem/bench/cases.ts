@@ -10,6 +10,8 @@ export type Case = {
   /** The viem subpath `fn` is exported from, when not viem's root: `accounts` is `viem/accounts` against `envio/viem/accounts`. */
   module?: "accounts";
   async?: boolean;
+  /** Every input is invalid: the case times the call to the error it throws, the same error as viem's. */
+  throws?: boolean;
   inputs: unknown[][];
 };
 
@@ -130,4 +132,14 @@ export const cases: Case[] = [
   },
   { name: "privateKeyToAccount", fn: "privateKeyToAccount", module: "accounts", inputs: privateKeys.map((privateKey) => [privateKey]) },
   { name: "privateKeyToAddress", fn: "privateKeyToAddress", module: "accounts", inputs: privateKeys.map((privateKey) => [privateKey]) },
+  // The error path: inputs an indexer meets in practice, each thrown as viem's error.
+  { name: "error: getAddress not hex", fn: "getAddress", throws: true, inputs: addresses.map((a) => [`${a.slice(0, 41)}z`]) },
+  { name: "error: decodeEventLog unknown event", fn: "decodeEventLog", throws: true, inputs: transferLogs.map((l, i) => [{ ...l, topics: [words[i], ...l.topics.slice(1)] }]) },
+  { name: "error: decodeEventLog ERC-721 Transfer with the ERC-20 ABI", fn: "decodeEventLog", throws: true, inputs: transferLogs.map((l, i) => [{ ...l, topics: [...l.topics, words[i]], data: "0x" }]) },
+  { name: "error: decodeEventLog data too short", fn: "decodeEventLog", throws: true, inputs: transferLogs.map((l) => [{ ...l, data: l.data.slice(0, 40) }]) },
+  { name: "error: decodeFunctionResult empty data", fn: "decodeFunctionResult", throws: true, inputs: [[{ abi: erc20, functionName: "balanceOf", data: "0x" }]] },
+  { name: "error: decodeAbiParameters empty data", fn: "decodeAbiParameters", throws: true, inputs: [[mixedParams, "0x"]] },
+  { name: "error: decodeFunctionData unknown selector", fn: "decodeFunctionData", throws: true, inputs: transferCalldata.map((data, i) => [{ abi: erc20, data: `${words[i].slice(0, 10)}${data.slice(10)}` }]) },
+  { name: "error: encodeAbiParameters uint8 out of range", fn: "encodeAbiParameters", throws: true, inputs: bigints.map((b) => [viem.parseAbiParameters("uint8"), [256n + (b >> 200n)]]) },
+  { name: "error: encodeFunctionData bad address", fn: "encodeFunctionData", throws: true, inputs: addresses.map((a, i) => [{ abi: erc20, functionName: "transfer", args: [a.slice(0, 40), bigints[i]] }]) },
 ];

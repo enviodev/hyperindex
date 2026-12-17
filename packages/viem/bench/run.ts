@@ -39,13 +39,21 @@ const measure = async (impl: Impl, c: Case): Promise<number> => {
   const fn = impl[c.fn];
   const n = c.inputs.length;
   let i = 0;
-  const call = c.async
+  const call = c.throws
     ? async (k: number) => {
-        for (let j = 0; j < k; j++) await fn(...c.inputs[i++ % n]);
+        for (let j = 0; j < k; j++) {
+          try {
+            await fn(...c.inputs[i++ % n]);
+          } catch {}
+        }
       }
-    : async (k: number) => {
-        for (let j = 0; j < k; j++) fn(...c.inputs[i++ % n]);
-      };
+    : c.async
+      ? async (k: number) => {
+          for (let j = 0; j < k; j++) await fn(...c.inputs[i++ % n]);
+        }
+      : async (k: number) => {
+          for (let j = 0; j < k; j++) fn(...c.inputs[i++ % n]);
+        };
   // Warm up until the JIT has settled on both the call and the inputs.
   const warmEnd = performance.now() + sampleMs;
   while (performance.now() < warmEnd) await call(64);
@@ -94,7 +102,16 @@ for (const c of cases) {
     const modules = modulesOf(c);
     // An account's methods are functions of its own: compare what is not.
     const comparable = (v: any) => (typeof v === "object" && v !== null && "signMessage" in v ? { ...v, ...Object.fromEntries(Object.keys(v).filter((k) => typeof v[k] === "function").map((k) => [k, "function"])) } : v);
-    const [a, b] = await Promise.all([modules.viem[c.fn], modules.envio[c.fn]].map(async (f: any) => stringify(comparable(await f(...args)))));
+    // An error compares by class name, message and its own fields.
+    const outcome = async (f: any) => {
+      try {
+        return stringify(comparable(await f(...args)));
+      } catch (error: any) {
+        return `threw ${error?.constructor?.name} ${stringify({ ...error, message: error?.message })}`;
+      }
+    };
+    const [a, b] = await Promise.all([modules.viem[c.fn], modules.envio[c.fn]].map(outcome));
+    if (Boolean(c.throws) !== a.startsWith("threw ")) throw new Error(`${c.name}: viem ${c.throws ? "returned" : "threw"} ${a}`);
     if (a !== b) throw new Error(`${c.name}: envio/viem returned ${b}, viem ${a}`);
   }
   if (modulesOf(c).envio[c.fn] === modulesOf(c).viem[c.fn]) {

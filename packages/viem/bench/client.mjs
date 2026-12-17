@@ -79,5 +79,16 @@ for (const [name, lib] of [["viem", viem], ["envio", envio]]) {
   await run(`${name}: getContractEvents, 1000 logs`, 3, 8, (i) => plain.getContractEvents({ abi: transferAbi, fromBlock: BigInt(i + 1), toBlock: BigInt(i + 1) }));
   const filter = only && !`${name}: getFilterChanges, 1000 logs`.includes(only) ? undefined : await plain.createContractEventFilter({ abi: transferAbi });
   await run(`${name}: getFilterChanges, 1000 logs`, 3, 8, () => plain.getFilterChanges({ filter }));
+  // The error path: each call rejects with the error viem's does.
+  const rejects = (call) => (i) => call(i).then(
+    () => {
+      throw new Error("expected the call to reject");
+    },
+    () => {},
+  );
+  const read = (address) => (i) => plain.readContract({ address, abi: erc20, functionName: "balanceOf", args: [addresses[i % 4096]] });
+  await run(`${name}: error: readContract reverted`, 3, 256, rejects(read("0x000000000000000000000000000000000000dEaD")));
+  await run(`${name}: error: readContract of no code`, 3, 256, rejects(read("0x000000000000000000000000000000000000c0DE")));
+  await run(`${name}: error: getTransaction not found`, 3, 256, rejects(() => plain.getTransaction({ hash: `0x${"0".repeat(62)}ff` })));
 }
 server.kill();
