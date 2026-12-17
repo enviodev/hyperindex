@@ -319,16 +319,19 @@ fn quantity(text: &[u8]) -> Option<f64> {
     Some(value as f64)
 }
 
-/// A key JS can write as an object literal's property name, in the order
-/// `JSON.parse` would create it: not an integer, and not `__proto__`.
-fn plain_key(key: &[u8]) -> bool {
-    key.first()
-        .is_some_and(|b| b.is_ascii_alphabetic() || *b == b'_' || *b == b'$')
-        && key
-            .iter()
-            .all(|b| b.is_ascii_alphanumeric() || *b == b'_' || *b == b'$')
-        && key != b"__proto__"
-}
+/// The bytes of a key JS can write as an object literal's property name, in
+/// the order `JSON.parse` would create it (see `plain_key_end`).
+const PLAIN_KEY_BYTE: [bool; 256] = {
+    let mut table = [false; 256];
+    let mut byte = 0u8;
+    loop {
+        table[byte as usize] = byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'$';
+        if byte == u8::MAX {
+            break table;
+        }
+        byte += 1;
+    }
+};
 
 impl Indexer<'_> {
     /// The text between two offsets of the index.
@@ -349,6 +352,20 @@ impl Indexer<'_> {
     /// The end of the string starting at `at` (its opening quote), past its
     /// closing quote, and whether it has escapes. `None` for one that is not
     /// JSON: JS takes a string with no escapes as sliced.
+    /// The end of the key starting at `at`, past its closing quote, where JS
+    /// can write it as an object literal's property name, in the order
+    /// `JSON.parse` would create it: not an integer, and not `__proto__`.
+    /// `None` otherwise, an escaped key included.
+    fn plain_key_end(&self, at: usize) -> Option<usize> {
+        let rest = self.json.get(at + 1..)?;
+        let length = rest.iter().position(|&b| !PLAIN_KEY_BYTE[usize::from(b)])?;
+        let key = &rest[..length];
+        (rest[length] == b'"'
+            && key.first().is_some_and(|b| !b.is_ascii_digit())
+            && key != b"__proto__")
+            .then_some(at + length + 2)
+    }
+
     fn string(&self, at: usize) -> Option<(usize, bool)> {
         let mut escaped = false;
         let mut i = at + 1;
@@ -522,11 +539,8 @@ impl Indexer<'_> {
                 if self.json.get(i) != Some(&b'"') {
                     return None;
                 }
-                let (key_end, escaped) = self.string(i)?;
+                let key_end = self.plain_key_end(i)?;
                 let key = &self.json[i + 1..key_end - 1];
-                if escaped || !plain_key(key) {
-                    return None;
-                }
                 i = self.skip_whitespace(key_end);
                 if self.json.get(i) != Some(&b':') {
                     return None;
@@ -959,6 +973,10 @@ mod tests {
             &br#"{"a":1,"a":2}"#[..],
             br#"{"__proto__":1}"#,
             br#"{"0":1}"#,
+            br#"{"1a":1}"#,
+            br#"{"":1}"#,
+            br#"{"a-b":1}"#,
+            br#"{"ab"#,
             br#"{"a\u0041":1}"#,
             "{\"a\":\"\u{e9}\"}".as_bytes(),
             b"[1]",
