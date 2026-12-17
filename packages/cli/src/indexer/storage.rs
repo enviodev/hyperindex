@@ -156,6 +156,8 @@ pub struct DeliveryOutput {
     pub attempt_count: i32,
     /// Unix milliseconds.
     pub first_attempted_at: Option<f64>,
+    /// Unix milliseconds.
+    pub last_attempted_at: Option<f64>,
 }
 
 /// A delivery's place in its chain's order.
@@ -211,6 +213,7 @@ fn delivery_output(delivery: StoredDelivery) -> DeliveryOutput {
         input: delivery.input,
         attempt_count: delivery.attempt_count,
         first_attempted_at: delivery.first_attempted_at,
+        last_attempted_at: delivery.last_attempted_at,
     }
 }
 

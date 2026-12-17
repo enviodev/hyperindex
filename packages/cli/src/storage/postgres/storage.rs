@@ -1712,6 +1712,7 @@ fn deliveries(rows: &[Row]) -> Result<Vec<StoredDelivery>> {
                 input: cell(row, 5)?,
                 attempt_count: cell(row, 6)?,
                 first_attempted_at: cell(row, 7)?,
+                last_attempted_at: cell(row, 8)?,
             })
         })
         .collect()

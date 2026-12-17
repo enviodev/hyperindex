@@ -31,6 +31,7 @@ type rec row = {
   mutable attemptCount: int,
   // Unix milliseconds.
   mutable firstAttemptedAt: option<float>,
+  mutable lastAttemptedAt: option<float>,
   mutable state: rowState,
 }
 
@@ -76,11 +77,10 @@ and rowState =
   | Attempting({isBlockRemoved: bool})
   // Waiting out the backoff after a failed attempt, until its retry timer
   // fires. A state, not a time: a Node timer can fire a little before the
-  // monotonic clock reaches the time it was armed for. A retry that falls due
-  // past `retry.giveUpAfter` gives up with this failure.
-  | BackingOff({failure: outcome})
+  // monotonic clock reaches the time it was armed for.
+  | BackingOff
 
-and outcome = {
+type outcome = {
   row: row,
   // The row's count with the attempt this outcome ends: a later attempt may
   // have started by the time it is recorded.
@@ -88,7 +88,9 @@ and outcome = {
   // Unix milliseconds.
   firstAttemptedAt: float,
   // When the attempt this outcome ends started, and when it ended. Unix
-  // milliseconds.
+  // milliseconds. One given up before its next attempt has the latest
+  // attempt's start, ends when it was given up, and no error: storage keeps
+  // the last one.
   lastAttemptedAt: float,
   attemptEndedAt: float,
   error: option<string>,

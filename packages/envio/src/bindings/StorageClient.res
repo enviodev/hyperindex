@@ -324,6 +324,7 @@ type storedDelivery = {
   attemptCount: int,
   // Unix milliseconds.
   firstAttemptedAt: Nullable.t<float>,
+  lastAttemptedAt: Nullable.t<float>,
 }
 
 type resumedEffects = {

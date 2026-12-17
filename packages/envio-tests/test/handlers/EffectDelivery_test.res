@@ -111,7 +111,19 @@ const notifyLimited = createEffect(
   async ({ input, context }) => send("notifyLimited", input, context.chain.id),
 );
 
-const deliveries = { notifySwap, notifyOther, notifyBounded, notifyLimited };
+// One slot a minute: a retry due within the deadline waits for the next
+// window past it.
+const notifyBoundedLimited = createEffect(
+  {
+    ...deliveryOptions(),
+    name: "notifyBoundedLimited",
+    rateLimit: { calls: 1, per: "minute" },
+    retry: { backoff, giveUpAfter: { seconds: 30 } },
+  },
+  async ({ input, context }) => send("notifyBoundedLimited", input, context.chain.id),
+);
+
+const deliveries = { notifySwap, notifyOther, notifyBounded, notifyLimited, notifyBoundedLimited };
 
 let notifyLate: typeof notifySwap | undefined;
 
@@ -351,6 +363,7 @@ describe("A delivery", () => {
           ("getPrice", "readWithSpeculativeInput"),
           ("legacy", "readWithSpeculativeInput"),
           ("notifyBounded", "durableDeliveryAfterCommit"),
+          ("notifyBoundedLimited", "durableDeliveryAfterCommit"),
           ("notifyLimited", "durableDeliveryAfterCommit"),
           ("notifyOther", "durableDeliveryAfterCommit"),
           ("notifySwap", "durableDeliveryAfterCommit"),
@@ -505,7 +518,7 @@ describe("A delivery", () => {
             ~attemptCount=10,
             ~firstAttemptedAt=0.,
             ~lastAttemptedAt=243_000.,
-            ~finishedAt=243_000.,
+            ~finishedAt=303_000.,
             ~lastError="notifyBounded:p5 failed on attempt 10",
           ),
           row(
@@ -539,6 +552,78 @@ describe("A delivery", () => {
             "notifyBounded",
             `Effect "notifyBounded" gave up on a delivery: "retry.giveUpAfter" of 5 minutes passed since its first attempt. It is not sent again. Its input and last error stay in the table "envio_deliveries" with status "given_up".`,
             None,
+          ),
+        ],
+      ))
+    },
+  )
+
+  // https://github.com/enviodev/hyperindex/issues/1979
+  // Its retry fell due within the deadline, then waited for a rate-limit slot.
+  scenario->Scenario.it(
+    "is given up without an attempt when it waited for a rate-limit slot past \"retry.giveUpAfter\"",
+    ~sources=[{chain: 1}],
+    async (~t, ~indexer, ~source) => {
+      start(~failures=[("notifyBoundedLimited:p5", always)], ~alsoCall=["notifyBoundedLimited"])
+      await deliver(source(1), ~blocks=[5])
+      await indexer.getBatchWritePromise()
+      await indexer.advanceTime(120_000)
+      t.expect((
+        readState().attempts->Array.filter(key => key->String.startsWith("notifyBoundedLimited")),
+        (await indexer.queryDeliveries())->Array.filter(
+          row => row.effect === "notifyBoundedLimited",
+        ),
+      )).toEqual((
+        ["notifyBoundedLimited:p5"],
+        [
+          row(
+            ~checkpointId=1,
+            ~index=1,
+            ~effect="notifyBoundedLimited",
+            ~pool="p5",
+            ~status="given_up",
+            ~attemptCount=1,
+            ~firstAttemptedAt=0.,
+            ~lastAttemptedAt=0.,
+            ~finishedAt=60_000.,
+            ~lastError="notifyBoundedLimited:p5 failed on attempt 1",
+          ),
+        ],
+      ))
+    },
+  )
+
+  // https://github.com/enviodev/hyperindex/issues/1979
+  scenario->Scenario.it(
+    "past \"retry.giveUpAfter\" at a restart is given up without an attempt",
+    ~sources=[{chain: 1}],
+    async (~t, ~indexer, ~source) => {
+      start(~failures=[("notifyBounded:p5", always)], ~alsoCall=["notifyBounded"])
+      await deliver(source(1), ~blocks=[5])
+      await indexer.getBatchWritePromise()
+      // The tenth attempt, at 243 seconds, retries at 303.
+      await indexer.advanceTime(302_000)
+      let resumed = await indexer.restart()
+      await resumed.advanceTime(0)
+      t.expect((
+        readState().attempts
+        ->Array.filter(key => key->String.startsWith("notifyBounded"))
+        ->Array.length,
+        (await resumed.queryDeliveries())->Array.filter(row => row.effect === "notifyBounded"),
+      )).toEqual((
+        10,
+        [
+          row(
+            ~checkpointId=1,
+            ~index=1,
+            ~effect="notifyBounded",
+            ~pool="p5",
+            ~status="given_up",
+            ~attemptCount=10,
+            ~firstAttemptedAt=0.,
+            ~lastAttemptedAt=243_000.,
+            ~finishedAt=302_000.,
+            ~lastError="notifyBounded:p5 failed on attempt 10",
           ),
         ],
       ))

@@ -287,6 +287,8 @@ pub(crate) struct StoredDelivery {
     pub attempt_count: i32,
     /// Unix milliseconds.
     pub first_attempted_at: Option<f64>,
+    /// Unix milliseconds.
+    pub last_attempted_at: Option<f64>,
 }
 
 /// What a start sends its deliveries from, read with the rest of the resume.

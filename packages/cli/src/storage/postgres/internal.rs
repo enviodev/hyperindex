@@ -218,7 +218,8 @@ pub(crate) fn pending_delivery_counts(pg_schema: &str) -> String {
 
 const DELIVERY_COLUMNS: &str = "\"chain_id\"::int8, \"checkpoint_id\"::int8, \
      \"delivery_index_in_checkpoint\", \"effect_id\", \"is_rollback_boundary\", \"input\", \
-     \"attempt_count\", (extract(epoch FROM \"first_attempted_at\") * 1000)::float8";
+     \"attempt_count\", (extract(epoch FROM \"first_attempted_at\") * 1000)::float8, \
+     (extract(epoch FROM \"last_attempted_at\") * 1000)::float8";
 
 /// The pending deliveries called from onRollback on the chains of `$1`: few,
 /// and every one gates its chain, so a start reads them all.
@@ -327,13 +328,15 @@ pub(crate) fn record_failed_deliveries(pg_schema: &str) -> String {
     )
 }
 
-/// Deliveries whose `retry.giveUpAfter` passed, finished when their last
-/// attempt ended. Only a
-/// pending one: a rollback's cancel already said it is never sent.
+/// Deliveries whose `retry.giveUpAfter` passed, finished when they were given
+/// up. One given up before its next attempt has no error of its own and keeps
+/// the stored one. Only a pending one: a rollback's cancel already said it is
+/// never sent.
 pub(crate) fn record_given_up_deliveries(pg_schema: &str) -> String {
     format!(
         "UPDATE \"{pg_schema}\".\"{DELIVERIES}\" d SET \"status\" = 'given_up', \"finished_at\" = \
-         to_timestamp(o.attempt_ended_at / 1000), {ATTEMPTS}, \"last_error\" = o.last_error\nFROM {}\nWHERE {} AND d.\"status\" = \
+         to_timestamp(o.attempt_ended_at / 1000), {ATTEMPTS}, \"last_error\" = \
+         COALESCE(o.last_error, d.\"last_error\")\nFROM {}\nWHERE {} AND d.\"status\" = \
          'pending';",
         delivery_outcomes(OutcomeKind::GivenUp),
         delivery_match()
@@ -858,7 +861,7 @@ mod tests {
                     .to_string(),
                 "UPDATE \"s\".\"envio_deliveries\" d SET \"attempt_count\" = o.attempt_count, \"first_attempted_at\" = COALESCE(d.\"first_attempted_at\", to_timestamp(o.first_attempted_at / 1000)), \"last_attempted_at\" = to_timestamp(o.last_attempted_at / 1000), \"last_error\" = o.last_error\nFROM unnest($1::int8[], $2::int8[], $3::int4[], $4::int4[], $5::float8[], $6::float8[], $7::TEXT[]) AS o(chain_id, checkpoint_id, delivery_index, attempt_count, first_attempted_at, last_attempted_at, last_error)\nWHERE d.\"chain_id\" = o.chain_id AND d.\"checkpoint_id\" = o.checkpoint_id AND d.\"delivery_index_in_checkpoint\" = o.delivery_index;"
                     .to_string(),
-                "UPDATE \"s\".\"envio_deliveries\" d SET \"status\" = 'given_up', \"finished_at\" = to_timestamp(o.attempt_ended_at / 1000), \"attempt_count\" = o.attempt_count, \"first_attempted_at\" = COALESCE(d.\"first_attempted_at\", to_timestamp(o.first_attempted_at / 1000)), \"last_attempted_at\" = to_timestamp(o.last_attempted_at / 1000), \"last_error\" = o.last_error\nFROM unnest($1::int8[], $2::int8[], $3::int4[], $4::int4[], $5::float8[], $6::float8[], $7::float8[], $8::TEXT[]) AS o(chain_id, checkpoint_id, delivery_index, attempt_count, first_attempted_at, last_attempted_at, attempt_ended_at, last_error)\nWHERE d.\"chain_id\" = o.chain_id AND d.\"checkpoint_id\" = o.checkpoint_id AND d.\"delivery_index_in_checkpoint\" = o.delivery_index AND d.\"status\" = 'pending';"
+                "UPDATE \"s\".\"envio_deliveries\" d SET \"status\" = 'given_up', \"finished_at\" = to_timestamp(o.attempt_ended_at / 1000), \"attempt_count\" = o.attempt_count, \"first_attempted_at\" = COALESCE(d.\"first_attempted_at\", to_timestamp(o.first_attempted_at / 1000)), \"last_attempted_at\" = to_timestamp(o.last_attempted_at / 1000), \"last_error\" = COALESCE(o.last_error, d.\"last_error\")\nFROM unnest($1::int8[], $2::int8[], $3::int4[], $4::int4[], $5::float8[], $6::float8[], $7::float8[], $8::TEXT[]) AS o(chain_id, checkpoint_id, delivery_index, attempt_count, first_attempted_at, last_attempted_at, attempt_ended_at, last_error)\nWHERE d.\"chain_id\" = o.chain_id AND d.\"checkpoint_id\" = o.checkpoint_id AND d.\"delivery_index_in_checkpoint\" = o.delivery_index AND d.\"status\" = 'pending';"
                     .to_string(),
             )
         );
@@ -875,7 +878,7 @@ mod tests {
                 pending_delivery_counts("s"),
                 read_effects("s"),
             ),
-            ("INSERT INTO \"s\".\"envio_effects\" (\"effect_name\", \"mode\")\nSELECT * FROM unnest($1::TEXT[], $2::TEXT[]::\"s\".envio_effect_mode[])\nON CONFLICT(\"effect_name\") DO UPDATE SET \"mode\" = EXCLUDED.\"mode\"\nRETURNING \"effect_name\", \"effect_id\";".to_string(), "SELECT \"chain_id\"::int8, \"checkpoint_id\"::int8, \"delivery_index_in_checkpoint\", \"effect_id\", \"is_rollback_boundary\", \"input\", \"attempt_count\", (extract(epoch FROM \"first_attempted_at\") * 1000)::float8\nFROM \"s\".\"envio_deliveries\"\nWHERE \"status\" = 'pending' AND NOT \"is_rollback_boundary\" AND \"effect_id\" = $1::int4 AND \"chain_id\" = $2::int8\n  AND (\"checkpoint_id\", \"delivery_index_in_checkpoint\") > ($3::int8, $4::int4)\nORDER BY \"chain_id\", \"effect_id\", \"checkpoint_id\", \"delivery_index_in_checkpoint\"\nLIMIT $5::int8;".to_string(), "SELECT COUNT(*)::int8 FROM \"s\".\"envio_deliveries\"\nWHERE \"status\" = 'pending' AND NOT \"is_rollback_boundary\" AND \"effect_id\" = $1::int4 AND \"chain_id\" = $2::int8\n  AND (\"checkpoint_id\", \"delivery_index_in_checkpoint\") > ($3::int8, $4::int4) AND \"checkpoint_id\" <= $5::int8;".to_string(), "SELECT \"chain_id\"::int8, \"checkpoint_id\"::int8, \"delivery_index_in_checkpoint\", \"effect_id\", \"is_rollback_boundary\", \"input\", \"attempt_count\", (extract(epoch FROM \"first_attempted_at\") * 1000)::float8\nFROM \"s\".\"envio_deliveries\"\nWHERE \"status\" = 'pending' AND \"is_rollback_boundary\" AND \"chain_id\" = ANY($1::int8[])\nORDER BY \"chain_id\", \"checkpoint_id\", \"delivery_index_in_checkpoint\";".to_string(), "SELECT \"effect_id\", \"chain_id\"::int8, COUNT(*)::int8 FROM \"s\".\"envio_deliveries\"\nWHERE \"status\" = 'pending' AND NOT \"is_rollback_boundary\" AND \"chain_id\" = ANY($1::int8[])\nGROUP BY \"effect_id\", \"chain_id\"\nORDER BY \"effect_id\", \"chain_id\";".to_string(), "SELECT \"effect_name\", \"effect_id\", \"mode\"::text FROM \"s\".\"envio_effects\" ORDER BY \"effect_id\";".to_string())
+            ("INSERT INTO \"s\".\"envio_effects\" (\"effect_name\", \"mode\")\nSELECT * FROM unnest($1::TEXT[], $2::TEXT[]::\"s\".envio_effect_mode[])\nON CONFLICT(\"effect_name\") DO UPDATE SET \"mode\" = EXCLUDED.\"mode\"\nRETURNING \"effect_name\", \"effect_id\";".to_string(), "SELECT \"chain_id\"::int8, \"checkpoint_id\"::int8, \"delivery_index_in_checkpoint\", \"effect_id\", \"is_rollback_boundary\", \"input\", \"attempt_count\", (extract(epoch FROM \"first_attempted_at\") * 1000)::float8, (extract(epoch FROM \"last_attempted_at\") * 1000)::float8\nFROM \"s\".\"envio_deliveries\"\nWHERE \"status\" = 'pending' AND NOT \"is_rollback_boundary\" AND \"effect_id\" = $1::int4 AND \"chain_id\" = $2::int8\n  AND (\"checkpoint_id\", \"delivery_index_in_checkpoint\") > ($3::int8, $4::int4)\nORDER BY \"chain_id\", \"effect_id\", \"checkpoint_id\", \"delivery_index_in_checkpoint\"\nLIMIT $5::int8;".to_string(), "SELECT COUNT(*)::int8 FROM \"s\".\"envio_deliveries\"\nWHERE \"status\" = 'pending' AND NOT \"is_rollback_boundary\" AND \"effect_id\" = $1::int4 AND \"chain_id\" = $2::int8\n  AND (\"checkpoint_id\", \"delivery_index_in_checkpoint\") > ($3::int8, $4::int4) AND \"checkpoint_id\" <= $5::int8;".to_string(), "SELECT \"chain_id\"::int8, \"checkpoint_id\"::int8, \"delivery_index_in_checkpoint\", \"effect_id\", \"is_rollback_boundary\", \"input\", \"attempt_count\", (extract(epoch FROM \"first_attempted_at\") * 1000)::float8, (extract(epoch FROM \"last_attempted_at\") * 1000)::float8\nFROM \"s\".\"envio_deliveries\"\nWHERE \"status\" = 'pending' AND \"is_rollback_boundary\" AND \"chain_id\" = ANY($1::int8[])\nORDER BY \"chain_id\", \"checkpoint_id\", \"delivery_index_in_checkpoint\";".to_string(), "SELECT \"effect_id\", \"chain_id\"::int8, COUNT(*)::int8 FROM \"s\".\"envio_deliveries\"\nWHERE \"status\" = 'pending' AND NOT \"is_rollback_boundary\" AND \"chain_id\" = ANY($1::int8[])\nGROUP BY \"effect_id\", \"chain_id\"\nORDER BY \"effect_id\", \"chain_id\";".to_string(), "SELECT \"effect_name\", \"effect_id\", \"mode\"::text FROM \"s\".\"envio_effects\" ORDER BY \"effect_id\";".to_string())
         );
     }
 }
