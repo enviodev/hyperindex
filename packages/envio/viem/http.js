@@ -381,7 +381,13 @@ const withNativeCalls = (config, makeTransport) => (params) => {
         // The first attempt of a request an action already made natively
         // fails as the native request below would have.
         const answer = replaying.get(options.signal);
-        if (answer === undefined || !firstAttempt(answer, args)) return viemRequest(args, options);
+        if (answer === undefined || !firstAttempt(answer, args)) {
+          // A request viem sends goes without a signal of this module's:
+          // viem batches requests by their signal, and it would send this
+          // one without. A first attempt keeps its answer's, so it batches
+          // with the requests that answer answers.
+          return viemRequest(args, answer !== undefined || options.signal === viemOnly ? undefined : options);
+        }
         if (answer.response !== undefined) return replay(args, options, answer.response);
         return Promise.reject(new viem.RpcRequestError({ body: { method, params }, error: answer.error, url: transport.value.url }));
       }

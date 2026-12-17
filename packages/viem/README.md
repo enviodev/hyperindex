@@ -172,7 +172,8 @@ current-thread tokio runtime, on a thread of its own.
   makes its multicall again. Each request viem makes again is answered by
   its own call's answer, also where viem's batch wait puts requests of
   several answers in one batch, and identical calls are each answered, so
-  only viem's retries are sent. The answers are found by request, not by
+  only viem's retries are sent. Those go without the signal that marks
+  the replay, so viem batches them with its other requests, as its own. The answers are found by request, not by
   async context, so this holds under an app's fake timers too. Only a read
   that couldn't connect is made again by viem.
 - **HTTP requests.** Calls go out when, and in the HTTP requests, viem's
@@ -195,6 +196,11 @@ Where the wire differs from viem's:
   say) is sent once more, by viem: one extra request.
 - Native requests take their ids from a counter of their own, which
   viem's requests don't share: an id can repeat across the two.
+- A read that failed natively is made again by viem's action, whose
+  first attempt is answered with the failure at once but waits out the
+  client's batch waits first (`batch.multicall.wait`, the transport's
+  `batch.wait`): its retries start that much later than viem's, so they
+  can go in a later JSON-RPC batch than viem's would.
 - Over HTTPS, reqwest negotiates HTTP/2 and multiplexes every call in flight
   over one connection, where Node's fetch opens one HTTP/1.1 connection per
   concurrent request.

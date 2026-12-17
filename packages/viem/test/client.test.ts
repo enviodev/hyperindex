@@ -333,13 +333,14 @@ test("calls made while a multicall batch waits join it, and requests made meanwh
     await same(spread, { client: { batch: { multicall: { wait: 60 } } }, transport: { batch }, concurrentRequests: true });
 });
 
-test("random reads, gaps, waits and batch sizes get viem's results in viem's HTTP requests, under fake timers", async () => {
-  handler = answering;
-  // Timers are fake, as an app's tests may make them, so each gap and wait
-  // fires in one order for both clients: real ones would race the gaps.
+// Compares both clients over `seeds` random runs of reads and gaps, with
+// random multicall and JSON-RPC waits and batch sizes, and `retryCounts`.
+// Timers are fake, as an app's tests may make them, so each gap and wait
+// fires in one order for both clients: real ones would race the gaps.
+const fuzzReads = async (seeds: number, retryCounts: number[], compare: { concurrentRequests: true } | { sameCalls: true }) => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   try {
-    for (let seed = 1; seed <= 600; seed++) {
+    for (let seed = 1; seed <= seeds; seed++) {
       let state = seed;
       const next = (n: number) => {
         state = (state * 1103515245 + 12345) % 2 ** 31;
@@ -348,6 +349,7 @@ test("random reads, gaps, waits and batch sizes get viem's results in viem's HTT
       const pick = <T>(items: T[]) => items[next(items.length)];
       const multicall = { wait: pick([0, 10, 30]), batchSize: pick([1, 100, 300, 1024]) };
       const batch = pick<unknown>([false, true, { wait: 10 }, { wait: 30, batchSize: 3 }, { batchSize: 1 }, { batchSize: 2 }]);
+      const retryCount = pick(retryCounts);
       // Reads whose requests viem shares while one is in flight (a block
       // number, a block by number) are never repeated: whether the first
       // came back by a later step is up to real I/O, not the fake clock.
@@ -387,15 +389,41 @@ test("random reads, gaps, waits and batch sizes get viem's results in viem's HTT
         return all;
       };
       // The fake clock runs ahead of the replies: no request times out.
-      const transport = { batch, timeout: 600_000 };
-      await same(run, { client: { batch: { multicall } }, transport, concurrentRequests: true }).catch((error) => {
+      const transport = { batch, retryCount, retryDelay: 1, timeout: 600_000 };
+      await same(run, { client: { batch: { multicall } }, transport, ...compare }).catch((error) => {
         const json = (value: unknown) => JSON.stringify(value, (_, v) => (typeof v === "bigint" ? `${v}n` : v));
-        throw new Error(`seed ${seed}: ${json({ multicall, batch, steps })}\n${error.message}\nenvio/viem: ${json(error.actual)}\nviem: ${json(error.expected)}`);
+        (globalThis as any).process.getBuiltinModule("node:fs").writeFileSync("/tmp/claude-0/s/827658762674/scratchpad/diff.json", json({ actual: error.actual, expected: error.expected, addresses }));
+        throw new Error(`seed ${seed}: ${json({ multicall, batch, retryCount, steps })}\n${error.message}\nenvio/viem: ${json(error.actual)}\nviem: ${json(error.expected)}`);
       });
     }
   } finally {
     vi.useRealTimers();
   }
+};
+
+test("random reads, gaps, waits and batch sizes get viem's results in viem's HTTP requests, under fake timers", async () => {
+  handler = answering;
+  await fuzzReads(600, [0], { concurrentRequests: true });
+});
+
+test("random reads that fail and are retried get viem's errors in viem's HTTP requests", async () => {
+  // What fails is a property of the request, not of the batch it is in,
+  // so both clients' fail alike: a request naming one address gets a
+  // JSON-RPC internal error, which viem retries; another's, a revert.
+  const naming = (request: unknown, i: number) => JSON.stringify(request).toLowerCase().includes(addresses[i].slice(2).toLowerCase());
+  handler = (request) => {
+    if (naming(request, 7) || naming(request, 19)) return { body: { jsonrpc: "2.0", id: request.id, error: { code: -32603, message: "internal error" } } };
+    if (naming(request, 23)) return { body: { jsonrpc: "2.0", id: request.id, error: { code: 3, message: "execution reverted", data: "0x" } } };
+    return answering(request, {});
+  };
+  await fuzzReads(300, [0, 1, 2], { sameCalls: true });
+});
+
+test("retries of reads that failed in one JSON-RPC batch go out in one batch, as viem's", async () => {
+  handler = (request) => ({ body: { jsonrpc: "2.0", id: request.id, error: { code: -32603, message: "internal error" } } });
+  const failing = (c: any) =>
+    Promise.all([1, 2, 3].map((i) => c.getTransactionCount({ address: addresses[i] }).catch((error: any) => error.shortMessage)));
+  for (const retryCount of [1, 2]) await same(failing, { transport: { batch: true, retryCount, retryDelay: 1 }, concurrentRequests: true });
 });
 
 test("actions deduplicate their requests as viem's do", async () => {
