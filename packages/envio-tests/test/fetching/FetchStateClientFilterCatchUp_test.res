@@ -34,7 +34,7 @@ type Seen {
   id: ID!
 }
 `,
-  // Gravatar's events come from the mock source's own registration.
+  // Gravatar's events come from the scripted source's own registration.
   ~handlers=`
 import { indexer } from "envio";
 
@@ -47,7 +47,7 @@ let address = n => `0x${n->Int.toString->String.padStart(40, "0")}`->Address.uns
 type registerOps = {add: Address.t => unit}
 type registerContext = {chain: {"Gravatar": registerOps}}
 
-let registerAt = (blockNumber, addresses): MockSource.itemMock => {
+let registerAt = (blockNumber, addresses): ScriptedSource.itemMock => {
   blockNumber,
   logIndex: 0,
   contractRegister: async args => {
@@ -56,7 +56,7 @@ let registerAt = (blockNumber, addresses): MockSource.itemMock => {
   },
 }
 
-let eventAt = (handled, blockNumber): MockSource.itemMock => {
+let eventAt = (handled, blockNumber): ScriptedSource.itemMock => {
   blockNumber,
   logIndex: 1,
   handler: async _ => handled->Array.push(blockNumber)->ignore,
@@ -64,7 +64,7 @@ let eventAt = (handled, blockNumber): MockSource.itemMock => {
 
 // The lowest pending query of each partition: a partition that learned its
 // event density from a response fetches ahead in chunks.
-let nextQueries = (sourceMock: MockSource.t) => {
+let nextQueries = (sourceMock: ScriptedSource.t) => {
   let queries = sourceMock->pendingQueries
   queries->Array.filter(query =>
     !(
@@ -75,7 +75,7 @@ let nextQueries = (sourceMock: MockSource.t) => {
   )
 }
 
-let upTo = (~items=[], block) => MockSource.Respond({items, latestFetchedBlockNumber: block})
+let upTo = (~items=[], block) => ScriptedSource.Respond({items, latestFetchedBlockNumber: block})
 
 let addressFree = (~partitionId="2", fromBlock, toBlock) => {
   partitionId,
@@ -98,7 +98,7 @@ let catchUp = (~partitionId="3", ~address=address(3), fromBlock, toBlock) => {
 // registration block, 3. Partition 0 had covered blocks 1 to 5 already, and its
 // query from block 6, out before the registration, still carries Gravatar's
 // config address.
-let collapseGravatar = async (sourceMock: MockSource.t, ~height=1000) => {
+let collapseGravatar = async (sourceMock: ScriptedSource.t, ~height=1000) => {
   sourceMock.resolveGetHeightOrThrow(height)
   await sourceMock.expectItemsQueries([
     {
@@ -112,7 +112,7 @@ let collapseGravatar = async (sourceMock: MockSource.t, ~height=1000) => {
 // Partition 2 reaches block 50 and has its next, open-ended query out when
 // NftFactory's partition 0 fetches to the head and registers address 3 at
 // `registeredAt`.
-let registerWhileAddressFreeQueryIsOpen = async (sourceMock: MockSource.t, ~registeredAt) => {
+let registerWhileAddressFreeQueryIsOpen = async (sourceMock: ScriptedSource.t, ~registeredAt) => {
   await sourceMock->collapseGravatar
   await sourceMock.expectItemsQueries([
     {partitionId: "2", fromBlock: 3, reply: upTo(50)},

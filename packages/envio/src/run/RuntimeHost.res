@@ -42,12 +42,7 @@ let runBatch = async (state: HostState.t, ~handlerRuntime, ~batch: Runtime.batch
   | Error(errHandler) =>
     state->HostState.errorExit(errHandler)
     None
-  | Ok() =>
-    switch state->HostState.simulateDeadInputTracker {
-    | Some(tracker) => tracker->SimulateDeadInputTracker.recordProcessed(~batch)
-    | None => ()
-    }
-    Some(Runtime.Done())
+  | Ok() => Some(Runtime.Done())
   }
 }
 
@@ -260,7 +255,11 @@ let start = (state: HostState.t) => {
           runtime: ?(runtime ? Some(NodeRuntime.sample()) : None),
         }),
       )
-    | Exit(_) => ExitOnCaughtUp.run(state)
+    // Everything is processed and written.
+    | Exit(_) =>
+      if !(state->HostState.isStopped) {
+        (state->HostState.onExit)()
+      }
     | StageChainMeta({chains}) => state->stageChainMeta(chains)
     | ArrivedAtHead(_) =>
       switch state->HostState.onArrivedAtHead {

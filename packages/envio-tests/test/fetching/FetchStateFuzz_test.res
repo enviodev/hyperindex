@@ -257,7 +257,7 @@ type awaitedRetry = {
   suggestedToBlock: option<int>,
 }
 
-let isRetryOf = (query: MockSource.pendingItemsQuery, retry) =>
+let isRetryOf = (query: ScriptedSource.pendingItemsQuery, retry) =>
   retry.partitionId === query.partitionId &&
   retry.fromBlock === query.fromBlock &&
   switch retry.suggestedToBlock {
@@ -268,14 +268,14 @@ let isRetryOf = (query: MockSource.pendingItemsQuery, retry) =>
 type fuzz = {
   rng: unit => float,
   world: world,
-  source: MockSource.t,
+  source: ScriptedSource.t,
   indexer: IndexerRunner.t,
   mutable height: int,
   violations: array<string>,
   steps: array<string>,
-  seen: Set.t<MockSource.pendingItemsQuery>,
+  seen: Set.t<ScriptedSource.pendingItemsQuery>,
   // In flight when a rollback started: the indexer drops their replies.
-  stale: Set.t<MockSource.pendingItemsQuery>,
+  stale: Set.t<ScriptedSource.pendingItemsQuery>,
   awaitedRetries: array<awaitedRetry>,
   fetchedByPartition: dict<array<(int, int)>>,
   // Registered by a handled log some reply carried, so a query may name them.
@@ -296,7 +296,7 @@ let note = (fuzz, step) => {
   }
 }
 
-let describeQuery = (query: MockSource.pendingItemsQuery) =>
+let describeQuery = (query: ScriptedSource.pendingItemsQuery) =>
   `p${query.partitionId} ${query.fromBlock->Int.toString}..${switch query.toBlock {
     | Bounded(toBlock) => toBlock->Int.toString
     | Unbounded => ""
@@ -326,8 +326,8 @@ let inspectNewQueries = fuzz =>
       // Every contract is fetched by address, so a query naming none must tell
       // the source to gate it on the address store; else it reads as wildcard.
       if (
-        query->MockSource.addresses->Array.length === 0 &&
-          (query->MockSource.selection).clientFilteredContracts
+        query->ScriptedSource.addresses->Array.length === 0 &&
+          (query->ScriptedSource.selection).clientFilteredContracts
           ->Option.getOr([])
           ->Array.length === 0
       ) {
@@ -338,7 +338,7 @@ let inspectNewQueries = fuzz =>
       // to the bounds every query keeps.
       if !(fuzz.stale->Set.has(query)) {
         query
-        ->MockSource.addresses
+        ->ScriptedSource.addresses
         ->Array.map(address => address->Address.toString->String.toLowerCase)
         ->Array.forEach(address =>
           if (
@@ -368,7 +368,7 @@ let inspectNewQueries = fuzz =>
     }
   )
 
-let upperBound = (fuzz, query: MockSource.pendingItemsQuery) =>
+let upperBound = (fuzz, query: ScriptedSource.pendingItemsQuery) =>
   switch query.toBlock {
   | Bounded(toBlock) => Math.Int.min(toBlock, fuzz.height)
   | Unbounded => fuzz.height
@@ -378,11 +378,13 @@ let passesAddressStoreGate = (fuzz, log) =>
   staticAddresses->Array.includes(log.address) ||
     (fuzz.servedRegistrations->Set.has(log.address) && fuzz.world->isHandled(log))
 
-let respond = (fuzz, query: MockSource.pendingItemsQuery, ~latest, ~prevRangeLastBlock=?) => {
+let respond = (fuzz, query: ScriptedSource.pendingItemsQuery, ~latest, ~prevRangeLastBlock=?) => {
   let addresses =
-    query->MockSource.addresses->Array.map(address => address->Address.toString->String.toLowerCase)
+    query
+    ->ScriptedSource.addresses
+    ->Array.map(address => address->Address.toString->String.toLowerCase)
   let clientFilteredContracts =
-    (query->MockSource.selection).clientFilteredContracts->Option.getOr([])
+    (query->ScriptedSource.selection).clientFilteredContracts->Option.getOr([])
   let served = fuzz.world.logs->Array.filter(log =>
     log.blockNumber >= query.fromBlock &&
     log.blockNumber <= latest &&
@@ -393,8 +395,8 @@ let respond = (fuzz, query: MockSource.pendingItemsQuery, ~latest, ~prevRangeLas
       clientFilteredContracts->Array.includes(contractOf(log.address))) &&
     fuzz->passesAddressStoreGate(log)
   )
-  (query->MockSource.control).respond({
-    items: served->Array.map((log): MockSource.itemMock => {
+  (query->ScriptedSource.control).respond({
+    items: served->Array.map((log): ScriptedSource.itemMock => {
       event: `${contractOf(log.address)}.TestEvent`,
       blockNumber: log.blockNumber,
       logIndex: log.logIndex,
@@ -442,7 +444,7 @@ let answerBlockHashLookups = fuzz =>
     fuzz.source.resolveGetBlockHashes(
       fuzz.source.getBlockHashesCalls
       ->Array.flat
-      ->Array.map((blockNumber): BufferPage.observedBlock => {
+      ->Array.map((blockNumber): ScriptedSource.blockData => {
         blockNumber,
         blockHash: blockNumber <= fuzz.validUpTo
           ? `0x${blockNumber->Int.toString}`
@@ -486,11 +488,9 @@ let failStalled = (fuzz, ~seed, message) =>
 let completeRollback = async (fuzz, ~seed) => {
   let ready = ref(false)
   fuzz.indexer.getRollbackReadyPromise()->Promise.thenResolve(() => ready := true)->ignore
-  let rounds = ref(0)
-  while !ready.contents && rounds.contents < 2000 {
-    if !fuzz.indexer.isWaitingOnStorage() {
-      rounds := rounds.contents + 1
-    }
+  let waves = ref(0)
+  while !ready.contents && waves.contents < 100 {
+    waves := waves.contents + 1
 
     // No query goes out while the rollback is under way, so any pending now
     // was asked of the orphaned chain.
@@ -498,8 +498,9 @@ let completeRollback = async (fuzz, ~seed) => {
       fuzz.source.pendingItemsQueries->Array.forEach(query => fuzz.stale->Set.add(query))
     }
     fuzz->answerBlockHashLookups
-    // Real time: the rollback reads and writes the database between lookups.
-    await Utils.delay(1)
+    // Settles through the rollback's database reads and writes between
+    // lookups.
+    await fuzz.indexer.advanceTime(0)
   }
   if !ready.contents {
     fuzz->failStalled(~seed, "a rollback never finished")
@@ -600,7 +601,7 @@ let failRandomly = fuzz =>
       })
     }
     fuzz->note(`fail ${query->describeQuery}`)
-    (query->MockSource.control).fail(failure, ~requestStats=[])
+    (query->ScriptedSource.control).fail(failure, ~requestStats=[])
   | None => ()
   }
 
@@ -646,12 +647,9 @@ let injectReorg = async (fuzz, ~seed) => {
         ~latest=query.fromBlock,
         ~prevRangeLastBlock={blockNumber: reorged, blockHash: fuzz->forkHash(reorged)},
       )
-    let rounds = ref(0)
-    while fuzz->reorgsDetected === before && rounds.contents < 2000 {
-      rounds := rounds.contents + 1
-      // Real time: the reply is checked against the block store off the clock.
-      await Utils.delay(1)
-    }
+    // The reply is checked against the block store before the indexer
+    // settles, so the settle tells a detected reorg from an unnoticed one.
+    await fuzz.indexer.advanceTime(0)
 
     // Unnoticed, as for a block the indexer holds no hash of: the reply is
     // merged as an ordinary one, its registrations included.
@@ -723,7 +721,7 @@ let drainHonestly = async (fuzz, ~seed) => {
   }
 }
 
-let fuzzSeed = async (~t: Vitest.testContext, ~indexer, ~source: MockSource.t, ~seed) => {
+let fuzzSeed = async (~t: Vitest.testContext, ~indexer, ~source: ScriptedSource.t, ~seed) => {
   let rng = makeRandom(seed)
   let world = {logs: [], registrationBlocks: Dict.make()}
   world->regenerateAbove(~rng, ~keepUpTo=0)

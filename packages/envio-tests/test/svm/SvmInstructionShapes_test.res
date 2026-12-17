@@ -1,13 +1,13 @@
-open Vitest
-
 // Instruction shapes the ecosystem actually ships: SPL Memo dispatches on
 // nothing, so it takes the empty prefix and its whole data is the args; Serum
 // v3 dispatches on a
 // version byte plus a 4-byte tag, a 5-byte prefix; an Anchor program upgrade
 // keeps the discriminator (a hash of the name) while changing the args, so
 // two layouts share one prefix. Each is a separate instruction with its own
-// registrations, and none of them is a config error.
-let parsed = InternalTestIndexer.fromUserApi(
+// registrations, and none of them is a config error: registering the
+// handlers below fails the suite otherwise. What Rust compiles from them is
+// tested in `packages/cli/src/indexer/registration.rs`.
+let _ = InternalTestIndexer.fromUserApi(
   ~schema=ApiTypesFixtures.schema,
   ~registerHandlers=true,
   ~configYaml=`
@@ -88,25 +88,3 @@ indexer.onInstruction({ program: "Swapper", instruction: "any" }, async () => {}
 indexer.onInstruction({ program: "Swapper", instruction: "anyAgain" }, async () => {});
 `,
 )
-
-describe("SVM instruction shapes", () => {
-  it("registers every instruction, whatever its prefix", t => {
-    let {HandlerRegister.onEventRegistrations: onEventRegistrations} =
-      parsed.registrations()->Dict.valuesToArray->Array.getUnsafe(0)
-    let shapes = onEventRegistrations->Array.map(
-      reg => {
-        let eventConfig =
-          reg.eventConfig->(Utils.magic: Internal.eventConfig => Internal.svmInstructionEventConfig)
-        (eventConfig.contractName, eventConfig.name, eventConfig.discriminator)
-      },
-    )
-    t.expect(shapes).toEqual([
-      ("Memo", "memo", None),
-      ("Serum", "newOrderV3", Some("0x000a000000")),
-      ("Swapper", "swapV1", Some("0x09")),
-      ("Swapper", "swapV2", Some("0x09")),
-      ("Swapper", "any", None),
-      ("Swapper", "anyAgain", None),
-    ])
-  })
-})

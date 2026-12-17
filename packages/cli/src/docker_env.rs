@@ -1,4 +1,5 @@
-use crate::utils::project_env::ProjectEnv;
+use crate::config_parsing::process_env::ProcessEnv;
+use crate::config_parsing::project_env::ProjectEnv;
 use anyhow::Context;
 use bollard::models::{
     ContainerCreateBody, EndpointSettings, HealthConfig, HostConfig, Mount, MountTypeEnum,
@@ -57,7 +58,7 @@ const NETWORK: &str = "envio-network";
 fn docker_socket_candidates() -> Vec<PathBuf> {
     let mut paths = Vec::new();
 
-    if let Some(home) = crate::env::var("HOME") {
+    if let Some(home) = ProcessEnv::read().home {
         // Docker Desktop 4.x+ (macOS / Linux Desktop)
         paths.push(PathBuf::from(&home).join(".docker/run/docker.sock"));
         // Older Docker Desktop (macOS)
@@ -71,12 +72,12 @@ fn podman_socket_candidates() -> Vec<PathBuf> {
     let mut paths = Vec::new();
 
     // Rootless: $XDG_RUNTIME_DIR/podman/podman.sock
-    if let Some(xdg) = crate::env::var("XDG_RUNTIME_DIR") {
+    if let Some(xdg) = ProcessEnv::read().xdg_runtime_dir {
         paths.push(PathBuf::from(xdg).join("podman/podman.sock"));
     }
 
     // macOS Podman machine
-    if let Some(home) = crate::env::var("HOME") {
+    if let Some(home) = ProcessEnv::read().home {
         paths.push(PathBuf::from(&home).join(".local/share/containers/podman/machine/podman.sock"));
         paths.push(
             PathBuf::from(&home).join(".local/share/containers/podman/machine/qemu/podman.sock"),
@@ -156,7 +157,7 @@ async fn connect_docker() -> anyhow::Result<Docker> {
     if let Ok(docker) = Docker::connect_with_local_defaults()
         && docker.ping().await.is_ok()
     {
-        if let Some(host) = crate::env::var("DOCKER_HOST") {
+        if let Some(host) = ProcessEnv::read().docker_host {
             println!("Connected to Docker via DOCKER_HOST ({host})");
         } else {
             println!("Connected to Docker via default socket");
@@ -176,7 +177,7 @@ async fn connect_docker() -> anyhow::Result<Docker> {
     }
 
     // Try CONTAINER_HOST (Podman's equivalent of DOCKER_HOST)
-    if let Some(host) = crate::env::var("CONTAINER_HOST") {
+    if let Some(host) = ProcessEnv::read().container_host {
         let path = socket_path_from_uri(&host);
         if let Some(docker) = try_socket(path).await {
             println!("Connected to Podman via CONTAINER_HOST ({host})");
@@ -220,7 +221,7 @@ async fn connect_docker() -> anyhow::Result<Docker> {
 }
 
 fn is_on_path(executable: &str) -> bool {
-    crate::env::var_os("PATH").is_some_and(|path| {
+    ProcessEnv::read().path.is_some_and(|path| {
         std::env::split_paths(&path).any(|directory| directory.join(executable).is_file())
     })
 }
@@ -815,7 +816,16 @@ pub(crate) struct UpOptions<'a> {
 /// ClickHouse container we just booted).
 pub(crate) struct UpResult {
     pub hasura_enabled: bool,
-    pub indexer_env: Vec<(String, String)>,
+    /// Where the run reaches ClickHouse, when it stores there.
+    pub click_house: Option<ClickHouseConnection>,
+}
+
+/// The ClickHouse `envio dev` hands the run, in place of the environment's.
+pub(crate) struct ClickHouseConnection {
+    pub host: String,
+    pub username: String,
+    pub password: String,
+    pub database: String,
 }
 
 #[expect(
@@ -931,37 +941,22 @@ pub(crate) async fn up(opts: UpOptions<'_>) -> anyhow::Result<UpResult> {
         }
     }
 
-    // Build the env vars we need to pass to the indexer subprocess. When
-    // ClickHouse is selected, the runtime requires all four variables set;
-    // we pass them unconditionally so that both the managed-container case
-    // (runtime sees our container creds) and the external case (runtime
-    // sees the user-provided URL as-is) work without the user having to
-    // duplicate values into .env.
-    let indexer_env = if opts.clickhouse {
-        vec![
-            (
-                "ENVIO_CLICKHOUSE_HOST".to_string(),
-                env.ch_host_str().to_string(),
-            ),
-            ("ENVIO_CLICKHOUSE_USERNAME".to_string(), env.ch_user.clone()),
-            (
-                "ENVIO_CLICKHOUSE_PASSWORD".to_string(),
-                env.ch_password.clone(),
-            ),
-            (
-                "ENVIO_CLICKHOUSE_DATABASE".to_string(),
-                env.ch_database.clone(),
-            ),
-        ]
-    } else {
-        Vec::new()
-    };
+    // The ClickHouse the run reaches, set on its settings over the
+    // environment's. All four values are passed either way, so the managed
+    // container (our credentials) and an external one (the user's URL as it
+    // is) both work without the user copying values into .env.
+    let click_house = opts.clickhouse.then(|| ClickHouseConnection {
+        host: env.ch_host_str().to_string(),
+        username: env.ch_user.clone(),
+        password: env.ch_password.clone(),
+        database: env.ch_database.clone(),
+    });
 
     // If all services are already running, nothing to do.
     if !need_pg && !need_hasura && !need_ch {
         return Ok(UpResult {
             hasura_enabled: env.hasura_enabled,
-            indexer_env,
+            click_house,
         });
     }
 
@@ -1302,7 +1297,7 @@ pub(crate) async fn up(opts: UpOptions<'_>) -> anyhow::Result<UpResult> {
 
     Ok(UpResult {
         hasura_enabled: env.hasura_enabled,
-        indexer_env,
+        click_house,
     })
 }
 

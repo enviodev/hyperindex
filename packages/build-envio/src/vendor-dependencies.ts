@@ -1,6 +1,6 @@
 /**
  * The declarations and licenses of envio's npm dependencies (its package.json
- * `dependencies`: @rescript/runtime, rescript-schema, dotenv) for a built
+ * `dependencies`: @rescript/runtime, rescript-schema) for a built
  * artifact, whose code bundle-envio.ts has bundled in, so the published
  * package depends on nothing:
  *

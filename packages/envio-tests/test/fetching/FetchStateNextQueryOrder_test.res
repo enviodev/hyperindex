@@ -39,13 +39,13 @@ type Seen {
 type queryShape = {
   partitionId: string,
   fromBlock: int,
-  toBlock: MockSource.toBlock,
+  toBlock: ScriptedSource.toBlock,
   reservedItems: option<int>,
   addresses: array<string>,
 }
 
 // The pending queries, each open-ended probe with the buffer items it reserved.
-let pendingShapes = (source: MockSource.t, ~indexer: IndexerRunner.t) =>
+let pendingShapes = (source: ScriptedSource.t, ~indexer: IndexerRunner.t) =>
   source.pendingItemsQueries->Array.map(query => {
     partitionId: query.partitionId,
     fromBlock: query.fromBlock,
@@ -54,10 +54,10 @@ let pendingShapes = (source: MockSource.t, ~indexer: IndexerRunner.t) =>
       ~partitionId=query.partitionId,
       ~fromBlock=query.fromBlock,
     ),
-    addresses: query->MockSource.addresses->Array.map(Address.toString),
+    addresses: query->ScriptedSource.addresses->Array.map(Address.toString),
   })
 
-let upTo = latestFetchedBlockNumber => MockSource.Respond({items: [], latestFetchedBlockNumber})
+let upTo = latestFetchedBlockNumber => ScriptedSource.Respond({items: [], latestFetchedBlockNumber})
 
 let staggeredStarts = Scenario.make(
   ~configYaml=`
@@ -271,7 +271,10 @@ describe("FetchState next query order", () => {
     async (~t, ~indexer, ~source) => {
       let sync = source(1337)
       let itemsIn = (~from, ~count) =>
-        Array.fromInitializer(~length=count, i => {MockSource.blockNumber: from + i, logIndex: 0})
+        Array.fromInitializer(
+          ~length=count,
+          i => {ScriptedSource.blockNumber: from + i, logIndex: 0},
+        )
       let chunkRanges = () =>
         sync.pendingItemsQueries->Array.map(
           query => (
@@ -308,11 +311,11 @@ describe("FetchState next query order", () => {
       t.expect((firstWave, chunkRanges())).toEqual((
         Array.fromInitializer(
           ~length=12,
-          i => (200 + i * 180, MockSource.Bounded(379 + i * 180), None),
+          i => (200 + i * 180, ScriptedSource.Bounded(379 + i * 180), None),
         ),
         Array.fromInitializer(
           ~length=10,
-          i => (560 + i * 180, MockSource.Bounded(739 + i * 180), None),
+          i => (560 + i * 180, ScriptedSource.Bounded(739 + i * 180), None),
         )->Array.concat([(2360, Bounded(2539), None), (2540, Bounded(2863), None)]),
       ))
     },

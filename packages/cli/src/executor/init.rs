@@ -9,7 +9,7 @@ use crate::{
     config_parsing::{
         entity_parsing::Schema,
         human_config::HumanConfig,
-        system_config::{SystemConfig, get_envio_version},
+        indexer_config::{IndexerConfig, get_envio_version},
     },
     project_paths::ParsedProjectPaths,
     template_dirs::TemplateDirs,
@@ -18,7 +18,7 @@ use crate::{
 use anyhow::{Context, Result};
 
 use std::fs;
-use std::io::{IsTerminal, Write};
+use std::io::Write;
 use std::path::Path;
 
 /// Exit code used when `envio init` short-circuits with an agent prompt.
@@ -42,15 +42,8 @@ pub(crate) async fn run_init_args(
     // routing it through `anyhow::bail!` would pass it through the JS host's
     // `Logger.error`, which wraps the message in a log line's envelope and
     // buries the steps the agent needs to read.
-    let is_non_interactive = !crate::indexer_env::shows_progress_display(
-        crate::env::var("ENVIO_TUI")
-            .as_deref()
-            .and_then(crate::indexer_env::parse_bool),
-        &crate::env::var,
-        &crate::indexer_env::Terminal {
-            stdout_is_tty: std::io::stdout().is_terminal(),
-        },
-    );
+    let is_non_interactive =
+        !crate::config_parsing::process_env::ProcessEnv::read().shows_progress_display;
     if init_args.init_commands.is_none() && is_non_interactive {
         let prompt = agentic_init_prompt(init_args.api_token.is_some());
         let mut stderr = std::io::stderr().lock();
@@ -123,7 +116,7 @@ pub(crate) async fn run_init_args(
             // TODO: Allow parsed paths to not depend on a written config.yaml file in file system
             file_system::write_file_string_to_system(
                 crate::config_parsing::human_config::quote_known_addresses(
-                    fuel_config.to_string(),
+                    fuel_config.to_yaml()?,
                     addresses,
                 ),
                 staged_paths.project_root.join("config.yaml"),
@@ -145,7 +138,7 @@ pub(crate) async fn run_init_args(
 
             //Use an empty schema config to generate auto_schema_handler_template
             //After it's been generated, the schema exists and codegen can parse it/use it
-            let system_config = SystemConfig::from_human_config(
+            let indexer_config = IndexerConfig::from_human_config(
                 HumanConfig::Fuel(fuel_config),
                 Schema::empty(),
                 &staged_paths,
@@ -154,7 +147,7 @@ pub(crate) async fn run_init_args(
 
             let auto_schema_handler_template =
                 contract_import_templates::AutoSchemaHandlerTemplate::try_from(
-                    system_config,
+                    indexer_config,
                     init_config.api_token.clone(),
                 )
                 .context("Failed converting config to auto auto_schema_handler_template")?;
@@ -193,7 +186,7 @@ pub(crate) async fn run_init_args(
             // TODO: Allow parsed paths to not depend on a written config.yaml file in file system
             file_system::write_file_string_to_system(
                 crate::config_parsing::human_config::quote_known_addresses(
-                    evm_config.to_string(),
+                    evm_config.to_yaml()?,
                     addresses,
                 ),
                 staged_paths.project_root.join("config.yaml"),
@@ -202,7 +195,7 @@ pub(crate) async fn run_init_args(
 
             //Use an empty schema config to generate auto_schema_handler_template
             //After it's been generated, the schema exists and codegen can parse it/use it
-            let system_config = SystemConfig::from_human_config(
+            let indexer_config = IndexerConfig::from_human_config(
                 HumanConfig::Evm(evm_config),
                 Schema::empty(),
                 &staged_paths,
@@ -211,7 +204,7 @@ pub(crate) async fn run_init_args(
 
             let auto_schema_handler_template =
                 contract_import_templates::AutoSchemaHandlerTemplate::try_from(
-                    system_config,
+                    indexer_config,
                     init_config.api_token.clone(),
                 )
                 .context("Failed converting config to auto auto_schema_handler_template")?;
@@ -286,7 +279,7 @@ pub(crate) async fn run_init_args(
     println!("Project template ready");
     println!("Running codegen");
 
-    let config = SystemConfig::parse_from_project_files(&parsed_project_paths)
+    let config = IndexerConfig::parse_from_project_files(&parsed_project_paths)
         .context("Failed parsing config")?;
 
     commands::codegen::run_codegen(&config)?;

@@ -1,4 +1,4 @@
-use crate::utils::project_env::ProjectEnv;
+use crate::config_parsing::project_env::ProjectEnv;
 use anyhow::{Context, Result, anyhow};
 use std::{path::Path, time::Duration};
 
@@ -15,7 +15,8 @@ fn resolve_port(project_root: &Path) -> Result<u16> {
              and `envio metrics` will use it."
         ));
     }
-    crate::indexer_env::server_port(&|name| env.var(name)).map_err(|message| anyhow!(message))
+    crate::config_parsing::run_settings::server_port(&|name| env.var(name))
+        .map_err(|message| anyhow!(message))
 }
 
 pub(super) async fn run(runtime: bool, project_root: &Path) -> Result<()> {
@@ -57,10 +58,10 @@ pub(super) async fn run(runtime: bool, project_root: &Path) -> Result<()> {
 mod test {
     use super::*;
     use std::fs;
-    use tempdir::TempDir;
+    use tempfile::TempDir;
 
     fn project_with_env(contents: &str) -> TempDir {
-        let tmp = TempDir::new("envio_metrics_port").expect("tempdir");
+        let tmp = TempDir::with_prefix("envio_metrics_port").expect("tempdir");
         fs::write(tmp.path().join(".env"), contents).expect("write .env");
         tmp
     }
@@ -106,7 +107,7 @@ mod test {
 
     #[test]
     fn falls_back_to_the_default_port_without_a_dotenv() {
-        let project = TempDir::new("envio_metrics_port").expect("tempdir");
+        let project = TempDir::with_prefix("envio_metrics_port").expect("tempdir");
         assert_eq!(resolve_port(project.path()).unwrap(), 9898);
     }
 

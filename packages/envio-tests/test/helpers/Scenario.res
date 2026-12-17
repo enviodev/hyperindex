@@ -31,7 +31,7 @@ type t = {
 
 type sourceMock = {
   chain: int,
-  methods?: array<MockSource.method>,
+  methods?: array<ScriptedSource.method>,
   sourceFor?: Source.sourceFor,
   pollingInterval?: int,
   // Feed this chain's items through a wildcard registration rather than an
@@ -40,7 +40,7 @@ type sourceMock = {
   // The contract whose address partition the source's own registration joins,
   // the config's first one by default. Name a contract with handlers when the
   // first one has none, or its addresses get fetched too.
-  mockEventContract?: string,
+  scriptedEventContract?: string,
   // Pre-configures the standing height answer before the indexer starts -
   // needed to answer a height call made during startup itself (e.g.
   // resolving a `latest` start block), which a test body can't reach in time
@@ -48,10 +48,10 @@ type sourceMock = {
   autoHeight?: int,
   // Answers for the first height calls, ahead of `autoHeight`, for a startup
   // height call that has to fail first.
-  startupHeights?: array<MockSource.startupHeight>,
+  startupHeights?: array<ScriptedSource.startupHeight>,
 }
 
-let defaultMethods: array<MockSource.method> = [#getHeightOrThrow, #getItemsOrThrow]
+let defaultMethods: array<ScriptedSource.method> = [#getHeightOrThrow, #getItemsOrThrow]
 
 // The ClickHouse leg indexes the same scenario with every entity kept in
 // ClickHouse alone, so every handler read, getWhere and rollback reads it there.
@@ -77,7 +77,7 @@ let make = (
   ~schema=?,
   ~env=?,
   ~files=?,
-  ~command=?,
+  ~overrides=?,
   ~handlers=?,
   ~unsupported=[],
   ~supervised=true,
@@ -92,21 +92,14 @@ let make = (
   // down before the skip could apply.
   let configYaml = isUnsupported ? configYaml : configYaml->withLegStorage
 
-  let withIndexerTypes = handlers->Option.isSome
-  let native = Core.projectConfigFromUserApi(
-    configYaml,
-    {?schema, ?env, ?files, withIndexerTypes, ?command},
-  )
+  let native = Core.Testing.runConfigFromUserApi(configYaml, {?schema, ?env, ?files, ?overrides})
 
   let site = UserModule.callSite()
 
   switch handlers {
   | None => ()
   | Some(source) =>
-    let typesDts = switch native->Core.indexerTypesRaw->Null.toOption {
-    | Some(typesDts) => typesDts
-    | None => JsError.throwWithMessage("Config parsed without generated indexer types.")
-    }
+    let typesDts = native->Core.Testing.indexerTypes
     switch UserModule.typeErrors(~typesDts, ~handlers=source) {
     | Some(message) => JsError.throwWithMessage(message)
     | None => ()
@@ -145,15 +138,30 @@ let makeWithEnvironmentVariable = (name, value: option<string>, make) => {
   }
 }
 
+// Polls until `predicate` holds. Bounded so a condition that never arrives
+// fails with what it was waiting for, rather than as a suite-level timeout.
+let waitUntilAsync = async (predicate, ~message, ~timeoutMs=5000.) => {
+  let deadline = Date.now() +. timeoutMs
+  while !(await predicate()) {
+    if Date.now() > deadline {
+      JsError.throwWithMessage(`Timed out waiting for ${message}`)
+    }
+    await Utils.delay(1)
+  }
+}
+
+let waitUntil = (predicate, ~message, ~timeoutMs=?) =>
+  waitUntilAsync(async () => predicate(), ~message, ~timeoutMs?)
+
 // Every source's known height, as `envio_source_known_height` reports them
 // once the first is known, for a run whose sources answer over real I/O.
 let firstKnownHeights = async (indexer: IndexerRunner.t) => {
   let knownHeights = ref([])
-  while knownHeights.contents->Array.length === 0 {
-    // Real time: the height is read over real I/O.
-    await Utils.delay(5)
+  // The height is read over real I/O.
+  await waitUntilAsync(async () => {
     knownHeights := (await indexer.metric("envio_source_known_height"))
-  }
+    knownHeights.contents->Utils.Array.notEmpty
+  }, ~message="a source to report its known height")
   knownHeights.contents
 }
 
@@ -163,7 +171,7 @@ let firstKnownHeights = async (indexer: IndexerRunner.t) => {
 // The runner starts every chain in the config, so a chain left unmocked would
 // query the source its YAML names: a live URL. Requiring the two sets to match
 // exactly turns that into a failure at setup rather than a hanging test.
-let withMockSources = (config: Config.t, ~sources: array<(int, MockSource.t)>) => {
+let withScriptedSources = (config: Config.t, ~sources: array<(int, ScriptedSource.t)>) => {
   let configured = config.chainMap->ChainMap.keys
   let mocked = sources->Array.map(((chain, _)) => chain->ChainId.fromInt)
 
@@ -175,7 +183,7 @@ let withMockSources = (config: Config.t, ~sources: array<(int, MockSource.t)>) =
     JsError.throwWithMessage(
       `Chains ${missing->Array.join(
           ", ",
-        )} are configured but have no mock source. Add them to \`~sources\`, or drop them from the scenario's YAML.`,
+        )} are configured but have no scripted source. Add them to \`~sources\`, or drop them from the scenario's YAML.`,
     )
   }
 
@@ -185,24 +193,17 @@ let withMockSources = (config: Config.t, ~sources: array<(int, MockSource.t)>) =
     ->Array.map(ChainId.toString)
   if unknown->Utils.Array.notEmpty {
     JsError.throwWithMessage(
-      `Mock sources given for chains ${unknown->Array.join(
+      `Scripted sources given for chains ${unknown->Array.join(
           ", ",
         )}, which the scenario's YAML doesn't configure.`,
     )
   }
 
-  // A chain may be given several mocks (a Sync and a Realtime one, say), and
-  // they reach its source config in the order `~sources` listed them.
-  let chainMap = config.chainMap->ChainMap.mapWithKey((chainId, chainConfig) =>
-    switch sources->Array.filter(((mockedChain, _)) => mockedChain->ChainId.fromInt == chainId) {
-    | [] => chainConfig
-    | mocks => {
-        ...chainConfig,
-        sourceConfig: Config.CustomSources(mocks->Array.map(((_, mock)) => mock.source)),
-      }
-    }
+  // A chain may be given several sources (a Sync and a Realtime one, say), and
+  // it fetches from them in the order `~sources` listed them.
+  config->ScriptedSource.withSources(
+    ~sources=sources->Array.map(((chain, source)) => (chain->ChainId.fromInt, source)),
   )
-  {...config, chainMap}
 }
 
 // Knobs a user has no say over: they exist to make a scenario reach a state
@@ -213,16 +214,12 @@ let withInternalOverrides = (
   ~maxAddrInPartition,
   ~clientFilterAddressThreshold,
   ~reorgThresholdReadyTolerance,
-) => {
-  ...config,
-  maxAddrInPartition: maxAddrInPartition->Option.getOr(config.maxAddrInPartition),
-  clientFilterAddressThreshold: clientFilterAddressThreshold->Option.getOr(
-    config.clientFilterAddressThreshold,
-  ),
-  reorgThresholdReadyTolerance: reorgThresholdReadyTolerance->Option.getOr(
-    config.reorgThresholdReadyTolerance,
-  ),
-}
+) =>
+  config->Config.Testing.withOverrides({
+    maxPartitionSize: ?maxAddrInPartition,
+    ?clientFilterAddressThreshold,
+    ?reorgThresholdReadyTolerance,
+  })
 
 let run = async (
   scenario: t,
@@ -252,7 +249,10 @@ let run = async (
   ~postgresPort=?,
   ~provideClickHouse=?,
   ~chains=?,
-  body: (~indexer: IndexerRunner.t, ~source: (int, ~index: int=?) => MockSource.t) => promise<unit>,
+  body: (
+    ~indexer: IndexerRunner.t,
+    ~source: (int, ~index: int=?) => ScriptedSource.t,
+  ) => promise<unit>,
 ) => {
   let virtualTime = virtualTime->Option.getOr(scenario.virtualTime)
   let clock = virtualTime ? Some(VirtualClock.make()) : None
@@ -263,7 +263,7 @@ let run = async (
       ?sourceFor,
       ?pollingInterval,
       ?isWildcard,
-      ?mockEventContract,
+      ?scriptedEventContract,
       ?autoHeight,
       ?startupHeights,
     },
@@ -283,13 +283,13 @@ let run = async (
     let sharesChain = sources->Array.filter(other => other.chain === chain)->Array.length > 1
     (
       chain,
-      MockSource.make(
+      ScriptedSource.make(
         methods->Option.getOr(defaultMethods),
         ~chainId=chain,
         ~sourceFor?,
         ~pollingInterval?,
         ~isWildcard?,
-        ~mockEventContract?,
+        ~scriptedEventContract?,
         ~autoHeight?,
         ~startupHeights?,
         ~label=?sharesChain ? Some(name) : None,
@@ -301,7 +301,7 @@ let run = async (
 
   let config =
     (
-      yamlSources ? scenario.config : scenario.config->withMockSources(~sources=mocks)
+      yamlSources ? scenario.config : scenario.config->withScriptedSources(~sources=mocks)
     )->withInternalOverrides(
       ~maxAddrInPartition,
       ~clientFilterAddressThreshold,
@@ -317,7 +317,7 @@ let run = async (
     | Some((_, mock)) => mock
     | None =>
       JsError.throwWithMessage(
-        `No mock source at index ${index->Int.toString} for chain ${chain->Int.toString}. Add it to \`~sources\` in Scenario.run.`,
+        `No scripted source at index ${index->Int.toString} for chain ${chain->Int.toString}. Add it to \`~sources\` in Scenario.run.`,
       )
     }
 
@@ -366,7 +366,6 @@ let run = async (
         mock.attachIndexer(
           ~waitUntilIdle=indexer.waitUntilIdle,
           ~isRegisteringContracts=indexer.isRegisteringContracts,
-          ~isIndexedAt=indexer.isIndexedAt(~chainId=chain, ...),
           ~progressBlock=async () =>
             (await indexer.metric("envio_progress_block"))
             ->Array.find(({labels}) => labels->Dict.get("chainId") === Some(chain->Int.toString))
@@ -437,7 +436,7 @@ let it = (
   body: (
     ~t: Vitest.testContext,
     ~indexer: IndexerRunner.t,
-    ~source: (int, ~index: int=?) => MockSource.t,
+    ~source: (int, ~index: int=?) => ScriptedSource.t,
   ) => promise<unit>,
 ) => {
   switch scenario.unsupported->Array.concat(unsupported)->skipReason {
@@ -498,9 +497,9 @@ let startError = async (scenario: t) =>
 // result names the retries that did: an empty list is the schedule kept.
 let failThroughBackoff = async (
   ~indexer: IndexerRunner.t,
-  ~source: MockSource.t,
+  ~source: ScriptedSource.t,
   // Where the next attempt could land instead, after a failover.
-  ~alsoWatching: array<MockSource.t>=[],
+  ~alsoWatching: array<ScriptedSource.t>=[],
   ~reply,
   ~waits: array<int>,
 ) => {
@@ -520,7 +519,7 @@ let failThroughBackoff = async (
   early
 }
 
-let resolveInitialHeight = async (~source: MockSource.t, ~head) => {
+let resolveInitialHeight = async (~source: ScriptedSource.t, ~head) => {
   await source.waitForHeightCall()
   source.resolveGetHeightOrThrow(head)
 }
@@ -532,7 +531,7 @@ let resolveInitialHeight = async (~source: MockSource.t, ~head) => {
 // before the behaviour they test is reachable.
 let enterReorgThreshold = async (
   ~indexer: IndexerRunner.t,
-  ~source: MockSource.t,
+  ~source: ScriptedSource.t,
   ~head=300,
   ~preThresholdTo=100,
   ~fromBlock=1,
@@ -548,18 +547,6 @@ let enterReorgThreshold = async (
     },
   ])
   await indexer.getBatchWritePromise()
-}
-
-// Polls until `predicate` holds. Bounded so a condition that never arrives
-// fails with what it was waiting for, rather than as a suite-level timeout.
-let waitUntil = async (predicate, ~message, ~timeoutMs=5000.) => {
-  let deadline = Date.now() +. timeoutMs
-  while !predicate() {
-    if Date.now() > deadline {
-      JsError.throwWithMessage(`Timed out waiting for ${message}`)
-    }
-    await Utils.delay(1)
-  }
 }
 
 // A refused write reaches the indexer's error boundary rather than a promise the
@@ -603,6 +590,28 @@ let captureRefusal = () => {
   }
 }
 
+// Runs `answer` over what the source has pending, then settles the indexer, in
+// waves until a settle leaves nothing to answer. Ends on the indexer's state
+// rather than after a number of turns, which slow storage outlasts.
+let answerUntilSettled = async (~indexer: IndexerRunner.t, ~source: ScriptedSource.t, answer) => {
+  let hasPending = () =>
+    source.pendingItemsQueries->Utils.Array.notEmpty ||
+      source.getBlockHashesCalls->Utils.Array.notEmpty
+  let waves = ref(0)
+  let isDone = ref(false)
+  while !isDone.contents && waves.contents < 1000 {
+    waves := waves.contents + 1
+    answer()
+    await indexer.advanceTime(0)
+    isDone := !hasPending()
+  }
+  if !isDone.contents {
+    JsError.throwWithMessage(
+      `The indexer kept asking the source after ${waves.contents->Int.toString} answered waves`,
+    )
+  }
+}
+
 // Answers whatever the reorg resolution asks for: block hashes for the depth
 // search (blocks past `validUpTo` come back re-orged), and, for every query up
 // to `head`, the `refetched` items of its range: what the new chain holds.
@@ -613,12 +622,12 @@ let captureRefusal = () => {
 // only lands beside the next batch, unwritten.
 let driveRollback = async (
   ~indexer: IndexerRunner.t,
-  ~source: MockSource.t,
+  ~source: ScriptedSource.t,
   ~validUpTo,
   ~head=301,
   ~refetched=[],
 ) => {
-  let isDue = (query: MockSource.pendingItemsQuery) => query.fromBlock <= head
+  let isDue = (query: ScriptedSource.pendingItemsQuery) => query.fromBlock <= head
   let rollbackCount = () => (indexer.snapshot()->IndexerRunner.reported).rollbackCount
   let rollbacksBefore = rollbackCount()
   let hasRolledBack = () => rollbackCount() > rollbacksBefore
@@ -633,7 +642,7 @@ let driveRollback = async (
       source.resolveGetBlockHashes(
         requested
         ->Array.flat
-        ->Array.map((blockNumber): BufferPage.observedBlock => {
+        ->Array.map((blockNumber): ScriptedSource.blockData => {
           blockNumber,
           // Past `validUpTo` the chain is orphaned, so the hash the source
           // reports differs from the one the store recorded.
@@ -654,8 +663,8 @@ let driveRollback = async (
       | Bounded(toBlock) => Math.Int.min(toBlock, head)
       | Unbounded => head
       }
-      (query->MockSource.control).respond({
-        items: refetched->Array.filter((item: MockSource.itemMock) =>
+      (query->ScriptedSource.control).respond({
+        items: refetched->Array.filter((item: ScriptedSource.itemMock) =>
           item.blockNumber >= query.fromBlock && item.blockNumber <= latest
         ),
         latestFetchedBlockNumber: latest,
@@ -684,7 +693,7 @@ let driveRollback = async (
 // new chain holds `refetched` up to `head`.
 let reorgAbove = async (
   ~indexer: IndexerRunner.t,
-  ~source: MockSource.t,
+  ~source: ScriptedSource.t,
   ~head,
   ~validUpTo,
   ~refetched=?,

@@ -2,98 +2,7 @@
 // from the moment a source returns them until the chain removes them. It keeps
 // no processing state; the chain says which range a build reads and when
 // processed rows go.
-type t = BufferPage.buffer
-
-module Page = BufferPage
-
-// The registrations with a contractRegister, by index.
-let contractRegisterIndexesOf = (onEventRegistrations: array<Internal.onEventRegistration>) =>
-  onEventRegistrations->Array.filterMap(registration =>
-    switch registration {
-    | {contractRegister: Some(_), index} => Some(index)
-    | _ => None
-    }
-  )
-
-@tag("ecosystem")
-type registrations =
-  | @as("evm") Evm({registrations: array<ChainRegistrations.Evm.input>})
-  | @as("svm") Svm({programs: array<ChainRegistrations.Svm.program>})
-  | @as("fuel") Fuel({registrations: array<ChainRegistrations.Fuel.input>})
-
-// `OnTransactionRegistrationInput` in `chain_buffer/matching_transactions.rs`.
-type onTransactionRegistrationInput = {
-  index: int,
-  from?: array<string>,
-  to?: array<string>,
-  status?: int,
-  transactionFieldMask: float,
-  blockFieldMask: float,
-}
-
-let toTransactionRegistrationInputs = (
-  onTransactionRegistrations: array<Internal.onTransactionRegistration>,
-) =>
-  onTransactionRegistrations->Array.map(({
-    index,
-    filter,
-    transactionFieldMask,
-    blockFieldMask,
-  }): onTransactionRegistrationInput => {
-    index,
-    from: ?filter.from,
-    to: ?filter.to,
-    status: ?filter.status,
-    transactionFieldMask,
-    blockFieldMask,
-  })
-
-// What a chain's handlers match and decode. `indexer.start` builds the
-// chain's buffer from it.
-type handlers = {
-  registrations: registrations,
-  contractRegisterIndexes: array<int>,
-  blockHandlers: array<BlockItem.blockHandlerInput>,
-  // By event registration index.
-  transactionMasks: array<float>,
-  eventBlockMasks: array<float>,
-  transactionRegistrations: array<onTransactionRegistrationInput>,
-}
-
-let handlersOf = (
-  ~ecosystem: Ecosystem.name,
-  ~onEventRegistrations: array<Internal.onEventRegistration>,
-  ~onBlockRegistrations: array<Internal.onBlockRegistration>,
-  ~onTransactionRegistrations: array<Internal.onTransactionRegistration>=[],
-): handlers => {
-  registrations: switch ecosystem {
-  | Evm =>
-    Evm({
-      registrations: onEventRegistrations
-      ->(Utils.magic: array<Internal.onEventRegistration> => array<Internal.evmOnEventRegistration>)
-      ->ChainRegistrations.Evm.fromOnEventRegistrations,
-    })
-  | Svm =>
-    Svm({
-      programs: onEventRegistrations
-      ->(Utils.magic: array<Internal.onEventRegistration> => array<Internal.svmOnEventRegistration>)
-      ->ChainRegistrations.Svm.fromOnEventRegistrations,
-    })
-  | Fuel =>
-    Fuel({
-      registrations: onEventRegistrations->ChainRegistrations.Fuel.fromOnEventRegistrations,
-    })
-  },
-  contractRegisterIndexes: onEventRegistrations->contractRegisterIndexesOf,
-  blockHandlers: onBlockRegistrations->BlockItem.toBlockHandlerInputs,
-  transactionMasks: onEventRegistrations->Array.map(registration =>
-    registration.fieldSelection.transactionMask
-  ),
-  eventBlockMasks: onEventRegistrations->Array.map(registration =>
-    registration.fieldSelection.blockMask
-  ),
-  transactionRegistrations: onTransactionRegistrations->toTransactionRegistrationInputs,
-}
+type t
 
 // The columns of one arena, as `Reading` builds its views from them.
 type arenaShape = {
@@ -103,7 +12,8 @@ type arenaShape = {
   rows: int,
 }
 
-type paramsShape = {registrationIndex: int, shape: arenaShape}
+// An EVM log's params, grouped by `paramsGroup`.
+type paramsShape = {group: int, shape: arenaShape}
 
 // A build's transactions or blocks: an arena with a row each and a column per
 // selected field, the nested fields beside it.

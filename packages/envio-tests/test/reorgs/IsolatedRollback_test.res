@@ -135,11 +135,11 @@ let snakeCaseScenario = Scenario.make(
   ),
 )
 
-let methods: array<MockSource.method> = [#getHeightOrThrow, #getItemsOrThrow, #getBlockHashes]
+let methods: array<ScriptedSource.method> = [#getHeightOrThrow, #getItemsOrThrow, #getBlockHashes]
 
 external toUnknown: bigint => unknown = "%identity"
 
-let transfer = (~block, ~count: bigint): MockSource.itemMock => {
+let transfer = (~block, ~count: bigint): ScriptedSource.itemMock => {
   event: "Token.Transfer",
   blockNumber: block,
   logIndex: 0,
@@ -175,8 +175,8 @@ let counterHistory = (indexer: IndexerRunner.t): promise<array<HistoryRow.t<coun
 // higher id than the chain-1337 rows a reorg on 1337 has to delete.
 let driveBothChainsToBlock102 = async (
   ~indexer: IndexerRunner.t,
-  ~source100: MockSource.t,
-  ~source1337: MockSource.t,
+  ~source100: ScriptedSource.t,
+  ~source1337: ScriptedSource.t,
   // Otherwise both chains report the same hash for every block number.
   ~chain1337Block102Hash=?,
 ) => {
@@ -233,8 +233,8 @@ let driveBothChainsToBlock102 = async (
 // rollback leaves the sibling indexing, and passes no `sibling` to void.
 let reorgAt = async (
   ~indexer: IndexerRunner.t,
-  ~source: MockSource.t,
-  ~sibling: option<MockSource.t>=?,
+  ~source: ScriptedSource.t,
+  ~sibling: option<ScriptedSource.t>=?,
   ~atBlock,
   ~scanned: array<(int, [#valid | #orphaned])>=[],
   // The chunks above the reorged one, still in flight when the rollback voids them.
@@ -242,7 +242,7 @@ let reorgAt = async (
 ) => {
   sibling->Option.forEach(sibling => sibling.dropPendingCalls())
   let reorgsBefore = source.reorgCallCount()
-  let reorg: MockSource.expectedItemsQuery = {
+  let reorg: ScriptedSource.expectedItemsQuery = {
     coversBlock: atBlock + 1,
     reply: Respond({
       items: [],
@@ -268,7 +268,7 @@ let reorgAt = async (
     // The rollback's depth search re-fetches the scanned block hashes.
     await source.expectBlockHashLookup({
       blockNumbers: scanned->Array.map(((blockNumber, _)) => blockNumber),
-      reply: scanned->Array.map(((blockNumber, fate)): BufferPage.observedBlock => {
+      reply: scanned->Array.map(((blockNumber, fate)): ScriptedSource.blockData => {
         blockNumber,
         blockHash: switch fate {
         | #valid => `0x${blockNumber->Int.toString}`
@@ -286,7 +286,7 @@ let reorgAtBlock102 = (~indexer, ~source, ~sibling) =>
 
 // The rollback diff only reaches the database with the next batch, so the reorg
 // chain re-delivers block 102 to flush it.
-let reindexBlock102 = async (~indexer: IndexerRunner.t, ~source: MockSource.t, ~count) => {
+let reindexBlock102 = async (~indexer: IndexerRunner.t, ~source: ScriptedSource.t, ~count) => {
   await source.expectItemsQueries([
     {
       coversBlock: 102,
@@ -298,7 +298,7 @@ let reindexBlock102 = async (~indexer: IndexerRunner.t, ~source: MockSource.t, ~
 
 // A chain fans the range it re-fetches out into chunks, issued over several
 // ticks, lowest first. Where it picks back up is the lowest block it asks for.
-let firstBlockAskedFor = async (source: MockSource.t) => {
+let firstBlockAskedFor = async (source: ScriptedSource.t) => {
   await source.expectItemsQueries([{partitionId: "0", reply: LeavePending}])
   source.pendingItemsQueries
   ->Array.map(query => query.fromBlock)
@@ -313,8 +313,8 @@ let firstBlockAskedFor = async (source: MockSource.t) => {
 // back to the fork block itself.
 let driveToDistantChain1337 = async (
   ~indexer: IndexerRunner.t,
-  ~source100: MockSource.t,
-  ~source1337: MockSource.t,
+  ~source100: ScriptedSource.t,
+  ~source1337: ScriptedSource.t,
 ) => {
   let _ = await Promise.all2((
     Scenario.enterReorgThreshold(~indexer, ~source=source100),
@@ -355,8 +355,8 @@ let driveToDistantChain1337 = async (
 // own block 101 in place for a later reorg to contradict.
 let driveToDistantChain1337HashingBlock101 = async (
   ~indexer: IndexerRunner.t,
-  ~source100: MockSource.t,
-  ~source1337: MockSource.t,
+  ~source100: ScriptedSource.t,
+  ~source1337: ScriptedSource.t,
 ) => {
   let _ = await Promise.all2((
     Scenario.enterReorgThreshold(~indexer, ~source=source100),
@@ -399,7 +399,7 @@ let checkpoint = (~id, ~chain, ~block, ~events): InternalTable.Checkpoints.t => 
   id,
   chainId: chain->ChainId.fromInt,
   blockNumber: block,
-  blockHash: Js.Null.Value(MockSource.evmBlockHash(`0x0${block->Int.toString}`)),
+  blockHash: Js.Null.Value(ScriptedSource.evmBlockHash(`0x0${block->Int.toString}`)),
   eventsProcessed: events,
 }
 

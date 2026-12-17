@@ -14,7 +14,27 @@ type item = {
   isInner: bool,
   args: Nullable.t<unknown>,
   logs: Nullable.t<array<log>>,
+  // The instruction and log fields the handler reads, one bit each, as
+  // `svm_field_bits` in `chain_buffer/deliver.rs` packs them.
+  fields: int,
 }
+
+// Bit positions in `item.fields`.
+let instructionFieldBits =
+  [
+    ("programId", 0),
+    ("data", 1),
+    ("path", 2),
+    ("isInner", 3),
+    ("accounts", 4),
+    ("accountArguments", 5),
+  ]->Dict.fromArray
+let logFieldBits = [("kind", 6), ("message", 7)]->Dict.fromArray
+%%private(
+  let logKindBit = logFieldBits->Dict.getUnsafe("kind")
+  let logMessageBit = logFieldBits->Dict.getUnsafe("message")
+  let hasBit = (fields, bit) => fields->Int.shiftRight(bit)->Int.bitwiseAnd(1) === 1
+)
 
 %%private(
   let namedAccounts = (
@@ -41,15 +61,15 @@ type item = {
     out
   }
 
-  let selectedLog = (log: log, ~logFields: Utils.Set.t<string>): Envio.svmLog => {
+  let selectedLog = (log: log, ~fields): Envio.svmLog => {
     let out = Dict.make()
-    if logFields->Utils.Set.has("kind") {
+    if fields->hasBit(logKindBit) {
       switch log.kind->Nullable.toOption {
       | Some(kind) => out->Dict.set("kind", kind)
       | None => ()
       }
     }
-    if logFields->Utils.Set.has("message") {
+    if fields->hasBit(logMessageBit) {
       switch log.message->Nullable.toOption {
       | Some(message) => out->Dict.set("message", message)
       | None => ()
@@ -70,9 +90,8 @@ let toSvmInstruction = (
   ~programName,
   ~instructionName,
   ~eventConfig: Internal.svmInstructionEventConfig,
-  ~fieldSelection: Internal.fieldSelection,
 ): Envio.svmInstruction => {
-  let hasSelection = name => fieldSelection.instructionFields->Utils.Set.has(name)
+  let hasSelection = name => item.fields->hasBit(instructionFieldBits->Dict.getUnsafe(name))
   // A program-wide registration has no configured discriminator, so the whole
   // data stands in, hex-encoded like a configured one would be.
   let discriminator = switch eventConfig.discriminator {
@@ -112,12 +131,10 @@ let toSvmInstruction = (
   if hasSelection("accountArguments") {
     out->setField("accountArguments", item.accounts->SvmTypes.Pubkey.fromStringsUnsafe)
   }
-  if fieldSelection.logFields->Utils.Set.size > 0 {
+  if item.fields->hasBit(logKindBit) || item.fields->hasBit(logMessageBit) {
     out->setField(
       "logs",
-      item.logs
-      ->Nullable.getOr([])
-      ->Array.map(log => selectedLog(log, ~logFields=fieldSelection.logFields)),
+      item.logs->Nullable.getOr([])->Array.map(log => selectedLog(log, ~fields=item.fields)),
     )
   }
   out->(Utils.magic: dict<unknown> => Envio.svmInstruction)
@@ -125,22 +142,23 @@ let toSvmInstruction = (
 
 let toInternalItem = (
   item: item,
-  ~onEventRegistration: Internal.onEventRegistration,
+  ~eventConfig as baseEventConfig: Internal.eventConfig,
+  ~handler: option<Internal.handler>,
+  ~contractRegister: option<Internal.contractRegister>,
   ~chainId,
 ): Internal.item => {
   let eventConfig =
-    onEventRegistration.eventConfig->(
-      Utils.magic: Internal.eventConfig => Internal.svmInstructionEventConfig
-    )
+    baseEventConfig->(Utils.magic: Internal.eventConfig => Internal.svmInstructionEventConfig)
   let payload = toSvmInstruction(
     item,
     ~programName=eventConfig.contractName,
     ~instructionName=eventConfig.name,
     ~eventConfig,
-    ~fieldSelection=onEventRegistration.fieldSelection,
   )
   Internal.Event({
-    onEventRegistration,
+    eventConfig: baseEventConfig,
+    ?handler,
+    ?contractRegister,
     chainId,
     blockNumber: item.slot,
     // A slot orders by `(transactionIndex, path)`: the

@@ -33,11 +33,11 @@ chains:${chainYaml(~id=1, ~endBlock=firstChainEndBlock)}${chainYaml(~id=2, ~endB
 
 let sources: array<Scenario.sourceMock> = [{chain: 1}, {chain: 2}]
 
-let eventAt = (blockNumber): MockSource.itemMock => {blockNumber, logIndex: 0}
+let eventAt = (blockNumber): ScriptedSource.itemMock => {blockNumber, logIndex: 0}
 
-let newQueries = (mock: MockSource.t, ~indexer, ~chainId, ~seen) =>
+let newQueries = (mock: ScriptedSource.t, ~indexer, ~chainId, ~seen) =>
   mock
-  ->MockSource.takeNewPendingItemsQueries(~seen)
+  ->ScriptedSource.takeNewPendingItemsQueries(~seen)
   ->Array.map(query => (
     query.fromBlock,
     query.toBlock,
@@ -52,7 +52,7 @@ let newQueries = (mock: MockSource.t, ~indexer, ~chainId, ~seen) =>
 // chain 2 reaches block 400. Returns the queries each chain issues after that.
 let queriesOnceBothFetched = async (
   ~indexer: IndexerRunner.t,
-  ~source: (int, ~index: int=?) => MockSource.t,
+  ~source: (int, ~index: int=?) => ScriptedSource.t,
   ~leaderEventAt,
   ~leaderFetchedTo,
 ) => {
@@ -115,7 +115,7 @@ describe("Cross-chain alignment", () => {
     // event at 500, chain 1 would read 20% and take the anchor instead.
     t.expect(
       await queriesOnceBothFetched(~indexer, ~source, ~leaderEventAt=500, ~leaderFetchedTo=600),
-    ).toEqual(([], [(401, MockSource.Unbounded, Some(2))]))
+    ).toEqual(([], [(401, ScriptedSource.Unbounded, Some(2))]))
   })
 
   makeScenario(
@@ -130,7 +130,10 @@ describe("Cross-chain alignment", () => {
       // chain's reserves less of the pool.
       t.expect(
         await queriesOnceBothFetched(~indexer, ~source, ~leaderEventAt=1, ~leaderFetchedTo=250),
-      ).toEqual(([(251, MockSource.Bounded(500), Some(1))], [(401, MockSource.Unbounded, Some(2))]))
+      ).toEqual((
+        [(251, ScriptedSource.Bounded(500), Some(1))],
+        [(401, ScriptedSource.Unbounded, Some(2))],
+      ))
     },
   )
 })

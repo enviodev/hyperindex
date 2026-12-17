@@ -85,13 +85,10 @@ describe("RPC realtime without a ws url", () => {
       // A real RPC source against a local server: its polls resolve on real I/O.
       ~virtualTime=false,
       async (~indexer, ~source as _) => {
-        let deadline = Date.now() +. 5_000.
-        while (await indexer->metricValues("envio_progress_block")) != ["101"] {
-          if Date.now() > deadline {
-            JsError.throwWithMessage("Timed out waiting for block 101 to be indexed")
-          }
-          await Utils.delay(10)
-        }
+        await Scenario.waitUntilAsync(
+          async () => (await indexer->metricValues("envio_progress_block")) == ["101"],
+          ~message="block 101 to be indexed",
+        )
         t.expect((
           blockNumberCalls.contents > 4,
           await indexer->metricValues("envio_source_height_stream_connects_total"),

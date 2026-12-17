@@ -136,47 +136,6 @@ let allEvmTransactionFields: array<evmTransactionField> = [
 ]
 let evmTransactionFieldSchema = S.enum(allEvmTransactionFields)
 
-// SVM transaction fields. Order mirrors the Rust `SvmTxField` ordinals (the bit
-// position in the selection mask) and `Svm.res` `transactionFields`.
-type svmTransactionField =
-  | @as("transactionIndex") TransactionIndex
-  | @as("signature") Signature
-  | @as("feePayer") FeePayer
-  | @as("success") Success
-  | @as("err") Err
-  | @as("fee") Fee
-  | @as("computeUnitsConsumed") ComputeUnitsConsumed
-  | @as("accountKeys") AccountKeys
-  | @as("recentBlockhash") RecentBlockhash
-  | @as("version") Version
-  | @as("allSignatures") AllSignatures
-  | @as("accountActivities") AccountActivities
-
-let allSvmTransactionFields: array<svmTransactionField> = [
-  TransactionIndex,
-  Signature,
-  FeePayer,
-  Success,
-  Err,
-  Fee,
-  ComputeUnitsConsumed,
-  AccountKeys,
-  RecentBlockhash,
-  Version,
-  AllSignatures,
-  AccountActivities,
-]
-
-// All SVM block fields. `slot` is always included (the item's key); the rest
-// are selectable via handler `fields.block`.
-type svmBlockField =
-  | @as("slot") Slot
-  | @as("time") Time
-  | @as("hash") Hash
-  | @as("height") Height
-  | @as("parentSlot") ParentSlot
-  | @as("parentHash") ParentHash
-
 type evmBlockInput = {
   number?: int,
   timestamp?: int,
@@ -286,11 +245,6 @@ type blockHolder
 external payloadBlockHolder: eventPayload => blockHolder = "%identity"
 @set external setHolderBlock: (blockHolder, eventBlock) => unit = "block"
 
-// The log's emitting address (EVM/Fuel; the program id carries it for SVM).
-@get external getPayloadSrcAddress: eventPayload => Address.t = "srcAddress"
-
-@get external getPayloadParams: eventPayload => dict<unknown> = "params"
-
 type genericContractRegisterArgs<'event, 'context> = {
   event: 'event,
   context: 'context,
@@ -337,66 +291,8 @@ type rec paramMeta = {
   components?: array<paramMeta>,
 }
 
-// What a single registration fetches and materialises. Field names are strings
-// so every ecosystem shares one type: the typed field variants are strings at
-// runtime. Always built through `makeFieldSelection`/`unionFieldSelection`
-// below, so a set and its mask are never derived from different inputs. Unlike
-// `eventConfig`, not `private`: that would block those two constructors too,
-// since a private record can only be coerced from a distinct record type.
-type fieldSelection = {
-  blockFields: Utils.Set.t<string>,
-  transactionFields: Utils.Set.t<string>,
-  instructionFields: Utils.Set.t<string>,
-  accountActivityFields: Utils.Set.t<string>,
-  logFields: Utils.Set.t<string>,
-  // The sets precompiled to the store selections a chain's buffer
-  // materialises with.
-  blockMask: float,
-  transactionMask: float,
-}
-
-// `~blockMaskFn`/`~transactionMaskFn` are the ecosystem's `Evm`/`Svm`/`Fuel`
-// mask functions, which the ecosystem modules pass in (they depend on this
-// module, so it can't reach them).
-let makeFieldSelection = (
-  ~blockFields: Utils.Set.t<string>,
-  ~transactionFields: Utils.Set.t<string>,
-  ~instructionFields: Utils.Set.t<string>=Utils.Set.make(),
-  ~accountActivityFields: Utils.Set.t<string>=Utils.Set.make(),
-  ~logFields: Utils.Set.t<string>=Utils.Set.make(),
-  ~blockMaskFn: Utils.Set.t<string> => float,
-  ~transactionMaskFn: Utils.Set.t<string> => float,
-): fieldSelection => {
-  blockFields,
-  transactionFields,
-  instructionFields,
-  accountActivityFields,
-  logFields,
-  blockMask: blockMaskFn(blockFields),
-  transactionMask: transactionMaskFn(transactionFields),
-}
-
-// Two registrations merged into one dispatch off a single item, so it has to
-// carry the union of what both callbacks read. Each callback's type only claims
-// its own selection, so the extra fields are unread rather than unsound.
-//
-// The overwhelmingly common case is two registrations that never named fields
-// inline and so share their event config's sets by reference. Returning those
-// unchanged keeps the merge allocation-free.
-let unionFields = (a, b) => a === b ? a : a->Utils.Set.union(b)
-
-let unionFieldSelection = (a: fieldSelection, b: fieldSelection): fieldSelection => {
-  blockFields: unionFields(a.blockFields, b.blockFields),
-  transactionFields: unionFields(a.transactionFields, b.transactionFields),
-  instructionFields: unionFields(a.instructionFields, b.instructionFields),
-  accountActivityFields: unionFields(a.accountActivityFields, b.accountActivityFields),
-  logFields: unionFields(a.logFields, b.logFields),
-  blockMask: FieldMask.orMask(a.blockMask, b.blockMask),
-  transactionMask: FieldMask.orMask(a.transactionMask, b.transactionMask),
-}
-
-// Definition of an event/instruction we know how to decode: identity + decode
-// schemas + chain-independent field selection. A pure function of the ABI +
+// Definition of an event/instruction we know how to decode: identity and decode
+// schemas. A pure function of the ABI +
 // config, shared across chains. `private` so it can only be coerced from an
 // ecosystem variant (fields never overwritten), which lets sources cast the
 // base back down to evm/fuel/svm safely.
@@ -404,13 +300,6 @@ type eventConfig = private {
   name: string,
   contractName: string,
   paramsRawEventSchema: S.schema<eventParams>,
-  simulateParamsSchema: S.schema<eventParams>,
-  // The `config.yaml` selection, which every registration of this event
-  // inherits unless it names its own fields inline. Held by reference, so two
-  // un-customized registrations share one set, which is what keeps a merge
-  // allocation-free and the per-source parser caches (keyed on set identity)
-  // effective.
-  fieldSelection: fieldSelection,
 }
 
 // The contract and event names of a line about one of this event's items, as
@@ -431,32 +320,6 @@ type fuelEventConfig = {
   ...eventConfig,
   kind: fuelEventKind,
 }
-// A single topic position of a resolved `where`: any value, static
-// pre-encoded values (never empty), or a marker for "the currently registered
-// addresses of this contract", expanded to topic values when a source query is
-// built.
-type topicConstraint =
-  | Any
-  | Values(array<EvmTypes.Hex.t>)
-  | ContractAddresses({contractName: string})
-
-// topic0 is the event signature, or for an anonymous event its first indexed
-// param.
-type topicFilter = {
-  topic0: topicConstraint,
-  topic1: topicConstraint,
-  topic2: topicConstraint,
-  topic3: topicConstraint,
-}
-
-// The registered `where` fully resolved at registration time for one chain.
-// `topicFilters` is in disjunctive normal form (outer array is OR);
-// an empty array means the `where` returned `false` for this chain.
-type resolvedWhere = {
-  topicFilters: array<topicFilter>,
-  startBlock: option<int>,
-}
-
 // Per-event, per-invocation arguments passed to a `where` callback. The
 // concrete `chain` shape (which contract key it exposes) is generated per
 // event in user-project codegen. Here it's an open record so codegen'd
@@ -471,20 +334,6 @@ type evmEventConfig = {
   paramsMetadata: array<paramMeta>,
 }
 
-// Shared formula for a registration's `dependsOnAddresses`. Kept here so the
-// `EventConfigBuilder.build*OnEventRegistration` builders stay in sync. Fuel
-// and SVM events always have `filterByAddresses=false`, so callers there pass
-// it through as `false`.
-let dependsOnAddresses = (~isWildcard, ~filterByAddresses) => !isWildcard || filterByAddresses
-
-type svmAccountFilter = {
-  position: int,
-  values: array<SvmTypes.Pubkey.t>,
-}
-
-/** AND-group: every entry must match the same instruction. */
-type svmAccountFilterGroup = array<svmAccountFilter>
-
 /** One positional account slot of an instruction. An `Optional` slot is absent
  from the payload when the call carries no such slot, or fills it with the id of
  the program being invoked. `Unnamed` holds a position and surfaces nothing. */
@@ -492,12 +341,6 @@ type svmAccountSlot =
   | Unnamed
   | Required(string)
   | Optional(string)
-
-let svmAccountSlotName = slot =>
-  switch slot {
-  | Unnamed => None
-  | Required(name) | Optional(name) => Some(name)
-  }
 
 type svmInstructionEventConfig = {
   ...eventConfig,
@@ -519,75 +362,15 @@ type svmInstructionEventConfig = {
   definedTypes: JSON.t,
 }
 
-// Per-(event, chain) registration produced when user handler code registers an
-// event (`onEvent`) or a dynamic contract registers. References its definition
-// by value as `.eventConfig` and adds the handler binding plus the
-// registration/`where`-derived fetch state. Not `private`: the
-// ecosystem→base casts in sources are sound by ecosystem homogeneity: an EVM
-// chain only ever holds `evmOnEventRegistration`s.
-type onEventRegistration = {
-  // Chain-scoped sequential index: the registration's position in the
-  // chain's onEventRegistrations array, assigned when registration finishes
-  // (-1 until then). Native-matched items reference their registration by this
-  // index across the napi boundary; sources resolve it before creating an item.
-  index: int,
-  eventConfig: eventConfig,
-  // Keep at least one field optional: with every field required, ReScript
-  // compiles a `{...registration, ...}` spread into an explicit field-by-field
-  // copy, which drops the ecosystem-only fields an `evmOnEventRegistration`
-  // carries.
-  handler?: handler,
-  contractRegister: option<contractRegister>,
-  isWildcard: bool,
-  // Whether the event has an event filter which uses addresses.
-  filterByAddresses: bool,
-  // Usually always false for wildcard events, but might be true for a wildcard
-  // event with a dynamic event filter by addresses.
-  dependsOnAddresses: bool,
-  // Final start block: the contract/chain config value, overridden by a
-  // `where.block.number._gte` when the registered `where` supplies one.
-  startBlock: option<int>,
-  // The `eventConfig` selection unless the registration passed an inline
-  // `fields` option, which replaces it. Two registrations of one event can
-  // select different fields, so this is per-registration rather than shared.
-  fieldSelection: fieldSelection,
-}
-
-type evmOnEventRegistration = {
-  ...onEventRegistration,
-  resolvedWhere: resolvedWhere,
-}
-
-type fuelOnEventRegistration = {
-  ...onEventRegistration,
-  // The `where` is `false` for this chain. Kept until
-  // registration finishes so the event still counts as registered, then dropped.
-  skippedByWhere: bool,
-}
-
-type svmOnEventRegistration = {
-  ...onEventRegistration,
-  /** Disjunctive normal form: outer array is OR of AND-groups, inner array is
-   AND across positions. Empty outer array means "no account filter". */
-  accountFilters: array<svmAccountFilterGroup>,
-  /** `None` matches both outer and inner (CPI-invoked) instructions. */
-  isInner: option<bool>,
-}
-
-type indexingAddress = {
-  address: Address.t,
-  contractName: string,
-  // Needed for rollback.
-  // -1 for config addresses that shouldn't be rolled back.
-  registrationBlock: int,
-}
-
-// Duplicate the type from item to keep item properly unboxed. Runtime event
-// items carry the registration their source already resolved from the
-// chain's registration array.
+// Duplicate the type from item to keep item properly unboxed. An event item
+// carries what it runs with: the build resolves its event and callbacks from
+// the slots and config position Rust puts on its row.
 type eventItem = private {
   kind: [#0],
-  onEventRegistration: onEventRegistration,
+  eventConfig: eventConfig,
+  // Absent for an event registered only for its contract register.
+  handler?: handler,
+  contractRegister?: contractRegister,
   chainId: ChainId.t,
   blockNumber: int,
   logIndex: int,
@@ -599,9 +382,9 @@ type eventItem = private {
 }
 
 // The fields of a line about an event item, as a JSON object. `address` is the
-// event's source address, which simulate input can set to any string.
+// event's source address.
 let eventItemFieldsJson = (eventItem: eventItem, ~address: Address.t) =>
-  `{${eventItem.onEventRegistration.eventConfig->contractAndEventJson},"block":${eventItem.blockNumber->Int.toString},"logIndex":${eventItem.logIndex->Int.toString},"address":${JSON.stringify(
+  `{${eventItem.eventConfig->contractAndEventJson},"block":${eventItem.blockNumber->Int.toString},"logIndex":${eventItem.logIndex->Int.toString},"address":${JSON.stringify(
       JSON.String(address->Address.toString),
     )}}`
 
@@ -629,22 +412,6 @@ type onBlockArgs = {
   context: handlerContext,
 }
 
-type onBlockRegistration = {
-  // When there are multiple onBlock handlers per chain,
-  // we want to use the order they are defined for sorting
-  index: int,
-  name: string,
-  chainId: ChainId.t,
-  startBlock: option<int>,
-  endBlock: option<int>,
-  interval: int,
-  handler: onBlockArgs => promise<unit>,
-  // The selected block fields as the blocks table's bitmask, key included.
-  // `None` when the handler reads only the block's key, which needs nothing
-  // from a source: its items are generated locally, block by block.
-  blockFieldMask: option<float>,
-}
-
 type rollbackProgressBlockBefore = {number: int}
 type rollbackProgressBlockAfter = {number: int}
 
@@ -669,33 +436,13 @@ type onTransactionArgs = {
   context: handlerContext,
 }
 
-// Fields ANDed, the values of one field ORed; an absent field matches any
-// value. Validated at registration, so a source can map it as given.
-// `status` is the one outcome to run on, absent for both.
-type transactionFilter = {
-  from?: array<string>,
-  to?: array<string>,
-  status?: int,
-}
-
-type onTransactionRegistration = {
-  // Chain-scoped, in registration order: the order a transaction's handlers
-  // run in.
-  index: int,
-  name: string,
-  chainId: ChainId.t,
-  filter: transactionFilter,
-  // The fields the handler reads as the tables' bitmasks.
-  transactionFieldMask: float,
-  blockFieldMask: float,
-  handler: onTransactionArgs => promise<unit>,
-}
-
 @tag("kind")
 type item =
   | @as(0)
   Event({
-      onEventRegistration: onEventRegistration,
+      eventConfig: eventConfig,
+      handler?: handler,
+      contractRegister?: contractRegister,
       chainId: ChainId.t,
       blockNumber: int,
       logIndex: int,
@@ -710,9 +457,12 @@ type item =
     })
   | @as(1)
   Block({
-      onBlockRegistration: onBlockRegistration,
+      // The `onBlock` name, for logs.
+      name: string,
+      handler: onBlockArgs => promise<unit>,
+      chainId: ChainId.t,
       blockNumber: int,
-      // The registration's selected fields: inline from a simulate source,
+      // The registration's selected fields: inline from a scripted source,
       // otherwise joined by the build from the chain buffer's blocks. Absent
       // for a registration that selects none.
       block?: eventBlock,
@@ -722,7 +472,10 @@ type item =
     })
   | @as(2)
   Transaction({
-      onTransactionRegistration: onTransactionRegistration,
+      // The `onTransaction` name, for logs.
+      name: string,
+      handler: onTransactionArgs => promise<unit>,
+      chainId: ChainId.t,
       blockNumber: int,
       transactionIndex: int,
       // Joined by the build from the chain buffer's rows, for the
@@ -736,9 +489,7 @@ external itemBlockHolder: item => blockHolder = "%identity"
 
 let getItemChainId = item =>
   switch item {
-  | Event({chainId})
-  | Block({onBlockRegistration: {chainId}})
-  | Transaction({onTransactionRegistration: {chainId}}) => chainId
+  | Event({chainId}) | Block({chainId}) | Transaction({chainId}) => chainId
   }
 
 let getItemBlockNumber = item =>

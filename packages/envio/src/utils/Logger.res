@@ -53,6 +53,8 @@ type config = {
 type native
 @send external makeNative: (Core.loggerCtor, config) => native = "make"
 @send external makeInMemoryNative: Core.loggerCtor => native = "makeInMemory"
+@send external fromEnvironmentNative: Core.loggerCtor => native = "fromEnvironment"
+@send external forTestIndexerNative: Core.loggerCtor => native = "forTestIndexer"
 @send external nativeMinLevel: native => int = "minLevel"
 @send external nativeFlush: native => unit = "flush"
 @send external nativeInMemoryLines: native => array<dict<JSON.t>> = "inMemoryLines"
@@ -188,28 +190,25 @@ let flush = (logger: t) => {
 let loggers: array<t> = []
 
 // Lines are written off the JS thread, so the ones still waiting when the
-// process exits, or is stopped by a signal, are written before it goes. A
-// signal nothing else handles is raised again once its listener is gone, so its
-// default action still ends the process; one that something else handles is
-// left to it, and the exit that follows flushes again.
-let flushOnExit: (unit => unit) => unit = %raw(`function (flushAll) {
-  process.on("exit", flushAll);
-  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
-    process.once(signal, () => {
-      flushAll();
-      if (process.listenerCount(signal) === 0) process.kill(process.pid, signal);
-    });
-  }
-}`)
-
-let make = (config: config) => {
-  let logger = Core.getAddon().logger->makeNative(config)->wrapNative
+// process exits, or is stopped by a signal, are written before it goes.
+let flushedOnExit = native => {
+  let logger = native->wrapNative
   if loggers->Array.length === 0 {
-    flushOnExit(() => loggers->Array.forEach(flush))
+    Core.getAddon().finishOnProcessEnd(() => loggers->Array.forEach(flush))
   }
   loggers->Array.push(logger)
   logger
 }
+
+let make = (config: config) => Core.getAddon().logger->makeNative(config)->flushedOnExit
+
+// The process's logger, as the environment sets it up. Throws every problem
+// the environment has, as one block.
+let fromEnvironment = () => Core.getAddon().logger->fromEnvironmentNative->flushedOnExit
+
+// A test indexer's logger: as the environment sets it up, but silent unless
+// LOG_LEVEL is set, file included.
+let forTestIndexer = () => Core.getAddon().logger->forTestIndexerNative->flushedOnExit
 
 // Keeps every line in memory, where a test reads it back as JSON.
 let makeInMemory = () => Core.getAddon().logger->makeInMemoryNative->wrapNative

@@ -4,8 +4,8 @@ use anyhow::{Context, Result, anyhow, bail};
 use hypersync_client_solana::decode::NamedField as SvmNamedField;
 
 use super::human_config::{self, svm::AccountSlot};
+use super::indexer_config::yaml_arg_to_named_field;
 use super::svm_idl::{IxIdl, ProgramIdl, Unusable};
-use super::system_config::yaml_arg_to_named_field;
 use super::validation::validate_svm_args;
 
 /// What one configured instruction dispatches on and decodes into.

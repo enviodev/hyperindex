@@ -95,9 +95,14 @@ let metricValue = async (indexer: IndexerRunner.t, name) =>
 // `answerRefetch` covers the re-fetch queries the rollback schedules. A test
 // that needs the rolled-back state to stay put leaves them pending instead:
 // answering them carries progress forward again within a tick.
+//
+// `reorg` answers the query that reports the reorg. The first sample is taken
+// before it: once that query is answered, the rollback can finish before any
+// scrape sees the state it started from.
 let traceThroughRollback = async (
   ~indexer: IndexerRunner.t,
-  ~mock: MockSource.t,
+  ~mock: ScriptedSource.t,
+  ~reorg: unit => promise<unit>,
   ~lookup=?,
   ~answerRefetch=false,
 ) => {
@@ -105,13 +110,11 @@ let traceThroughRollback = async (
   | Some(lookup) => mock.expectBlockHashLookup(lookup)
   | None => Promise.resolve()
   }
+  let rollbackCount = () => IndexerRunner.reported(indexer.snapshot()).rollbackCount
+  let rollbacksBefore = rollbackCount()
   let trace = []
-  for _ in 0 to 300 {
-    // The refetch is answered only once the trace holds the rolled-back
-    // state, which would otherwise race the scrape that should see it.
-    if answerRefetch && trace->Array.length > 1 && mock.pendingItemsQueries->Array.length > 0 {
-      mock.drainPendingItemsQueries(~latestFetchedBlockNumber=301)
-    }
+  // Both names from one scrape: the run moves on while a scrape is answered.
+  let takeSample = async () => {
     let sample =
       (await indexer.metrics(["envio_progress_block", "envio_progress_block_time_seconds"]))
       ->Array.map(samples => samples->Array.map(m => m.value)->Array.join(","))
@@ -119,8 +122,32 @@ let traceThroughRollback = async (
     if trace->Array.last != Some(sample) {
       trace->Array.push(sample)->ignore
     }
+  }
+  let isRolledBack = () => rollbackCount() > rollbacksBefore && !indexer.isResolvingReorg()
+  let hasRefetchToAnswer = () => answerRefetch && mock.pendingItemsQueries->Utils.Array.notEmpty
+  // Sampled on every turn, since each state in between is what is checked,
+  // until the rollback has run and its re-fetch is answered.
+  await takeSample()
+  await reorg()
+  let turns = ref(0)
+  while (!isRolledBack() || hasRefetchToAnswer()) && turns.contents < 5000 {
+    turns := turns.contents + 1
+
+    // The refetch is answered only once the trace holds the rolled-back
+    // state, which would otherwise race the scrape that should see it.
+    if hasRefetchToAnswer() && trace->Array.length > 1 {
+      mock.drainPendingItemsQueries(~latestFetchedBlockNumber=301)
+    }
+    await takeSample()
     await Utils.delay(0)
   }
+  if !isRolledBack() {
+    JsError.throwWithMessage(
+      `The rollback didn't finish within ${turns.contents->Int.toString} turns`,
+    )
+  }
+  await indexer.advanceTime(0)
+  await takeSample()
   await lookupAnswered
   trace
 }
@@ -159,7 +186,9 @@ describe("Progress block time", () => {
       // Replying to a query drops it from the pending list, so each one's flag is
       // read while it is still in flight.
       let pendingFlags = () =>
-        mock.pendingItemsQueries->Array.map(query => query->MockSource.reorgableFrom->Option.isSome)
+        mock.pendingItemsQueries->Array.map(
+          query => query->ScriptedSource.reorgableFrom->Option.isSome,
+        )
 
       mock.resolveGetHeightOrThrow(300)
       await mock.expectItemsQueries([{fromBlock: 1, reply: LeavePending}])
@@ -230,26 +259,29 @@ describe("Progress block time", () => {
       // the progress frontier - the minimum across partitions - stays at 100.
       // Partition 1 reports a different hash for block 300, so the reorg is
       // above the progress block and the rollback leaves progress at 100.
-      await mock.expectItemsQueries([
-        {
-          partitionId: "0",
-          fromBlock: 101,
-          reply: Respond({items: [], latestFetchedBlockNumber: 300}),
-        },
-        {
-          partitionId: "1",
-          fromBlock: 101,
-          reply: Respond({
-            items: [],
-            latestFetchedBlockNumber: 300,
-            latestFetchedBlockHash: "0x300a",
-          }),
-        },
-      ])
-
       // No stored block in the reorg window lies below the reorged 300, so the
       // rollback falls back to block 100, just below the window, without a lookup.
-      let trace = await traceThroughRollback(~indexer, ~mock)
+      let trace = await traceThroughRollback(
+        ~indexer,
+        ~mock,
+        ~reorg=() =>
+          mock.expectItemsQueries([
+            {
+              partitionId: "0",
+              fromBlock: 101,
+              reply: Respond({items: [], latestFetchedBlockNumber: 300}),
+            },
+            {
+              partitionId: "1",
+              fromBlock: 101,
+              reply: Respond({
+                items: [],
+                latestFetchedBlockNumber: 300,
+                latestFetchedBlockHash: "0x300a",
+              }),
+            },
+          ]),
+      )
 
       t.expect(
         (mock.getBlockHashesCalls, trace),
@@ -284,14 +316,21 @@ describe("Progress block time", () => {
       // Block 300 comes back with a different hash, so it and everything above
       // the last valid block are orphaned.
       mock.resolveGetHeightOrThrow(301)
-      await mock.expectItemsQueries([
-        {
-          fromBlock: 301,
-          reply: Respond({items: [], prevRangeLastBlock: {blockNumber: 300, blockHash: "0x300a"}}),
-        },
-      ])
-
-      let trace = await traceThroughRollback(~indexer, ~mock, ~answerRefetch=true)
+      let trace = await traceThroughRollback(
+        ~indexer,
+        ~mock,
+        ~answerRefetch=true,
+        ~reorg=() =>
+          mock.expectItemsQueries([
+            {
+              fromBlock: 301,
+              reply: Respond({
+                items: [],
+                prevRangeLastBlock: {blockNumber: 300, blockHash: "0x300a"},
+              }),
+            },
+          ]),
+      )
 
       t.expect(
         mock.getBlockHashesCalls,

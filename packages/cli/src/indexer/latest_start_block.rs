@@ -47,8 +47,8 @@ const NO_HISTORICAL_SOURCE: &str =
 /// config may lack what they need, such as an API token.
 pub(crate) struct SourceHeads {
     pub sources_configs_by_chain: HashMap<i64, ChainSourcesConfig>,
-    /// The sources JavaScript made.
-    pub host_sources_by_chain: HashMap<i64, Vec<Arc<dyn DataSource>>>,
+    /// A test's scripted sources, in place of config.yaml's.
+    pub scripted_sources_by_chain: HashMap<i64, Vec<Arc<dyn DataSource>>>,
     pub ecosystem: Ecosystem,
     pub should_checksum: bool,
     pub retry: HeadRetry,
@@ -64,7 +64,7 @@ impl SourceHeads {
         logger: &BoundLogger,
     ) -> Result<Vec<Arc<dyn DataSource>>, String> {
         let mut sources = self
-            .host_sources_by_chain
+            .scripted_sources_by_chain
             .get(&chain_id)
             .cloned()
             .unwrap_or_default();
@@ -78,7 +78,7 @@ impl SourceHeads {
             )
             .map_err(to_message)?;
             sources.extend(
-                make_chain_sources(config.clone(), &buffer, logger)
+                make_chain_sources(config.clone(), &buffer, logger, &self.clock)
                     .map_err(|error| format!("{error:#}"))?
                     .into_iter()
                     .map(|source| Arc::new(source) as Arc<dyn DataSource>),

@@ -63,7 +63,7 @@ name: resume-finalize-multichain${contractsYaml}chains:${chainYaml(1, gravatar1,
   ~schema,
 )
 
-let methods: array<MockSource.method> = [#getHeightOrThrow, #getItemsOrThrow, #getBlockHashes]
+let methods: array<ScriptedSource.method> = [#getHeightOrThrow, #getItemsOrThrow, #getBlockHashes]
 
 let aBIdIndex = "A_b_id_556h9mdu8a"
 
@@ -568,12 +568,11 @@ describe("Resuming a backfill that never finalized", () => {
         await restarted.waitUntilReady()
         // The repair runs alongside indexing rather than blocking the loop, so it
         // isn't done by the time readiness is observable.
-        let attempts = ref(0)
-        // Real time: the repair is a database index build, polled until it lands.
-        while !(await hasIndex(aBIdIndex, ~sql, ~pgSchema)) && attempts.contents < 100 {
-          attempts := attempts.contents + 1
-          await Utils.delay(10)
-        }
+        // The repair is a database index build, polled until it lands.
+        await Scenario.waitUntilAsync(
+          () => hasIndex(aBIdIndex, ~sql, ~pgSchema),
+          ~message="the index to be restored",
+        )
 
         t.expect(
           (
@@ -593,7 +592,7 @@ describe("Resuming a backfill that never finalized", () => {
   // for ranges at all.
   // Holds the second finalize open so the catch-up query below is provably
   // in flight when the handoff bumps the epoch: the window the leak needs.
-  let gate = MockSource.Gate.make()
+  let gate = ScriptedSource.Gate.make()
   let finalizeCalls = ref(0)
   let mapStorage = (storage: Persistence.storage) => {
     ...storage,

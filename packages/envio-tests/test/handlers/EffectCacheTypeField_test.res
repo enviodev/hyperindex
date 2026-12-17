@@ -55,7 +55,7 @@ let typed = Envio.createEffect(
 
 let outputs = ref([])
 
-let callEffect: MockSource.itemMock = {
+let callEffect: ScriptedSource.itemMock = {
   blockNumber: 1,
   logIndex: 0,
   handler: async args => {

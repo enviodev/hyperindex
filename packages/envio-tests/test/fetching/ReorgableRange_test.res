@@ -41,7 +41,7 @@ describe("Reorgable range", () => {
       // Replying to a query drops it from the pending list, so each one's
       // marker is read while it is still in flight.
       let pendingReorgableFrom = () =>
-        source.pendingItemsQueries->Array.map(MockSource.reorgableFrom)
+        source.pendingItemsQueries->Array.map(ScriptedSource.reorgableFrom)
 
       // Catch-up stops one block below the window, so the window's first block,
       // 800, is read by a query that marks it reorgable.
@@ -101,7 +101,7 @@ describe("Reorgable range with the default reorg depth", () => {
     async (~t, ~indexer, ~source) => {
       let source = source(1337)
       let pendingReorgableFrom = () =>
-        source.pendingItemsQueries->Array.map(MockSource.reorgableFrom)
+        source.pendingItemsQueries->Array.map(ScriptedSource.reorgableFrom)
 
       source.resolveGetHeightOrThrow(1000)
       await source.expectItemsQueries([{toBlock: Bounded(800), reply: LeavePending}])

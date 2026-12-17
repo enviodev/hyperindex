@@ -32,7 +32,7 @@ let chainLabels = dict{"chainId": "1"}
 
 // Holds the batch the item lands in until the test has read the progress the
 // batches before it left.
-let heldItem = (~blockNumber, ~logIndex, ~gate: MockSource.Gate.t): MockSource.itemMock => {
+let heldItem = (~blockNumber, ~logIndex, ~gate: ScriptedSource.Gate.t): ScriptedSource.itemMock => {
   blockNumber,
   logIndex,
   handler: _ => gate.wait(),
@@ -57,8 +57,8 @@ describe("FetchState progress", () => {
     ~sources=[{chain: 1}],
     async (~t, ~indexer, ~source) => {
       let mock = source(1)
-      let atLogIndexZero = MockSource.Gate.make()
-      let atLaterLogIndex = MockSource.Gate.make()
+      let atLogIndexZero = ScriptedSource.Gate.make()
+      let atLaterLogIndex = ScriptedSource.Gate.make()
       mock.resolveGetHeightOrThrow(1000)
       await mock.expectItemsQueries([
         {

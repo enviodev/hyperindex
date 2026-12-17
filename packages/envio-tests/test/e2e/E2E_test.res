@@ -79,7 +79,7 @@ let noRollbackMultichainScenario = makeScenario(
   ~chains=chainYaml(100) ++ chainYaml(1337),
 )
 
-let methods: array<MockSource.method> = [#getHeightOrThrow, #getItemsOrThrow, #getBlockHashes]
+let methods: array<ScriptedSource.method> = [#getHeightOrThrow, #getItemsOrThrow, #getBlockHashes]
 
 type simpleEntity = {id: string, value: string}
 type simpleEntityOps = {set: simpleEntity => unit}
@@ -163,7 +163,7 @@ describe("E2E tests", () => {
     ~source,
   ) => {
     let sourceMock = source(1337)
-    await Utils.delay(0)
+    await indexer.advanceTime(0)
 
     t.expect(await indexer.metric("envio_reorg_threshold")).toEqual([
       {value: "0", labels: Dict.make()},
@@ -279,7 +279,7 @@ describe("E2E tests", () => {
                 },
                 handler: async args => {
                   let context = args.context->asContext
-                  let _ = setTimeout(
+                  let _ = indexer.delay(1)->Promise.thenResolve(
                     () => {
                       try {
                         context.simpleEntity.set({
@@ -290,7 +290,6 @@ describe("E2E tests", () => {
                       | exn => contextAfterResolveErrors->Array.push(exn->Utils.prettifyExn)
                       }
                     },
-                    1,
                   )
                 },
               },
@@ -303,15 +302,16 @@ describe("E2E tests", () => {
                     id: "1",
                     value: "value-2",
                   })
-                  // Real time: a handler still running when its batch would time out.
-                  // Wait to see what will happen when timeout finishes during the batch
-                  await Utils.delay(1)
+                  // Still running when block 10's write fires, so the batch
+                  // that block 10 belongs to hasn't finished yet.
+                  await indexer.delay(2)
                 },
               },
             ],
           }),
         },
       ])
+      await indexer.advanceTime(2)
       await indexer.waitUntilIdle()
 
       t.expect(await (indexer.query("SimpleEntity"): promise<array<simpleEntity>>)).toEqual([
@@ -333,7 +333,7 @@ describe("E2E tests", () => {
     ~source,
   ) => {
     let sourceMock = source(1337)
-    await Utils.delay(0)
+    await indexer.advanceTime(0)
 
     let testEffectWithCache = Envio.createEffect(
       {
@@ -430,7 +430,7 @@ describe("E2E tests", () => {
     ])
 
     let restarted = await indexer.restart()
-    await Utils.delay(0)
+    await restarted.advanceTime(0)
 
     t.expect(
       await restarted.metric("envio_effect_call_total"),
@@ -1227,7 +1227,7 @@ describe("E2E tests", () => {
     ~sources=[{chain: 1337, methods}],
     async (~t as _, ~indexer, ~source) => {
       let sourceMock = source(1337)
-      let chunkSize = (query: MockSource.pendingItemsQuery) =>
+      let chunkSize = (query: ScriptedSource.pendingItemsQuery) =>
         switch query.toBlock {
         | Bounded(toBlock) => toBlock - query.fromBlock + 1
         | Unbounded => 0
@@ -1295,7 +1295,7 @@ describe("E2E tests", () => {
       // tail at the grown chunkRange (540). New tail chunks reach ceil(540*1.8)=972.
       await sourceMock.expectItemsQueries(
         sourceMock.pendingItemsQueries->Array.map(
-          (query): MockSource.expectedItemsQuery => {
+          (query): ScriptedSource.expectedItemsQuery => {
             fromBlock: query.fromBlock,
             reply: Respond({items: [{blockNumber: query.fromBlock, logIndex: 0}]}),
           },
@@ -1404,8 +1404,7 @@ describe("E2E tests", () => {
         {partitionId: "0", reply: LeavePending},
       ])
       // Wait for chunk3's response to be processed
-      await Utils.delay(0)
-      await Utils.delay(0)
+      await indexer.advanceTime(0)
 
       // Item at 2000 should NOT be in DB yet: earlier chunks haven't completed,
       // so bufferBlockNumber=800 and 2000 > 800 means it's not ready.
@@ -1507,7 +1506,7 @@ describe("E2E tests", () => {
             items: [
               ...Array.fromInitializer(
                 ~length=100,
-                (i): MockSource.itemMock => {blockNumber: 3000 + i, logIndex: 0},
+                (i): ScriptedSource.itemMock => {blockNumber: 3000 + i, logIndex: 0},
               ),
               {
                 blockNumber: 5000,
@@ -1573,7 +1572,7 @@ describe("E2E tests", () => {
           query => (
             query.partitionId != dc1Partition->Option.getUnsafe &&
               query.partitionId != dc2Partition->Option.getUnsafe,
-            query->MockSource.addresses->Array.length,
+            query->ScriptedSource.addresses->Array.length,
           ),
         ),
         ~message="the partitions fold into a single new address-free partition",

@@ -38,7 +38,7 @@ indexer.onEvent({ contract: "Token", event: "Transfer" }, async ({ event, contex
 
 external toUnknown: bigint => unknown = "%identity"
 
-let setCounter = (~block, ~count: bigint): MockSource.itemMock => {
+let setCounter = (~block, ~count: bigint): ScriptedSource.itemMock => {
   event: "Token.Transfer",
   blockNumber: block,
   logIndex: 0,
@@ -64,12 +64,11 @@ describe("A migration beside a run that is indexing", () => {
 
     let config = indexer.config
     let logger = Logger.makeInMemory()
-    let migrated = await Indexer.make(
-      ~storage=Storage.optionsFromEnv(~config, ~pgSchema=indexer.pgSchema),
+    let migrated = await IndexerForTests.make(
+      ~storage={pgSchema: indexer.pgSchema},
       ~config,
       ~purpose=Migrate,
       ~reset=false,
-      ~isDevelopmentMode=false,
       ~logger,
     )
     await migrated->StorageClient.close

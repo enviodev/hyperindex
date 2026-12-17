@@ -26,7 +26,7 @@ use super::svm_hypersync::{self, SvmHyperSyncClient};
 use crate::address_store::AddressSet;
 use crate::chain_buffer::page::Page;
 use crate::chain_buffer::{ChainBuffer, Ecosystem};
-use crate::clock::Clock;
+use crate::clock::{Busy, Clock};
 use crate::logger::{BoundLogger, Level};
 
 /// How often a HyperSync source is asked for the height while nothing is
@@ -40,7 +40,7 @@ Set the ENVIO_API_TOKEN environment variable in your .env file.
 Learn more or get a free Envio API token at: https://envio.dev/app/api-tokens";
 
 #[napi(string_enum)]
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SourceFor {
     Sync,
     Fallback,
@@ -106,8 +106,8 @@ enum HeightSubscriptionTarget {
     },
 }
 
-#[napi(object)]
-pub struct ItemsQuery {
+/// What the fetch loop asks a source for.
+pub(crate) struct ItemsQuery {
     pub from_block: u32,
     /// Inclusive. Absent asks for everything the backend has from
     /// `from_block` on.
@@ -199,6 +199,8 @@ pub(crate) struct Source {
     /// The chain's buffer, which a client reads to know the blocks and
     /// transactions it already holds.
     buffer: ChainBuffer,
+    /// Shows each request while it is out on the network.
+    clock: Arc<dyn Clock>,
 }
 
 fn indexes(indexes: &[u32]) -> Vec<i64> {
@@ -441,12 +443,8 @@ impl DataSource for Source {
         query: ItemsQuery,
         address_set: AddressSet,
     ) -> BoxFuture<'static, Result<ItemsAnswer, SourceBug>> {
-        on_runtime(fetch_items(
-            self.client.clone(),
-            self.buffer.clone(),
-            query,
-            address_set,
-        ))
+        let fetching = fetch_items(self.client.clone(), self.buffer.clone(), query, address_set);
+        on_runtime(self.clock.network_call(), fetching)
     }
 
     fn get_block_hashes(
@@ -454,7 +452,9 @@ impl DataSource for Source {
         block_numbers: Vec<u32>,
     ) -> BoxFuture<'static, Result<BlockHashesAnswer, SourceBug>> {
         let client = self.client.clone();
-        on_runtime(async move { Ok(fetch_block_hashes(client, block_numbers).await) })
+        on_runtime(self.clock.network_call(), async move {
+            Ok(fetch_block_hashes(client, block_numbers).await)
+        })
     }
 
     fn height_source(&self) -> Arc<dyn HeightSource> {
@@ -463,10 +463,17 @@ impl DataSource for Source {
 }
 
 /// Runs a request on the tokio runtime, whoever polls the answer: the fetch
-/// loop polls on the JavaScript thread, which mustn't decode pages.
+/// loop polls on the JavaScript thread, which mustn't decode pages. `call`
+/// is held until the request has its answer.
 fn on_runtime<T: Send + 'static>(
+    call: Busy,
     request: impl std::future::Future<Output = Result<T, SourceBug>> + Send + 'static,
 ) -> BoxFuture<'static, Result<T, SourceBug>> {
+    let request = async move {
+        let answer = request.await;
+        drop(call);
+        answer
+    };
     let running = napi::bindgen_prelude::within_runtime_if_available(|| tokio::spawn(request));
     Box::pin(async move {
         running
@@ -539,9 +546,12 @@ impl HeightSource for Source {
 
     fn request_height(&self, clock: &Arc<dyn Clock>, done: HeightDone) {
         let source = self.clone();
-        clock.spawn(Box::pin(
-            async move { done(Ok(source.read_height().await)) },
-        ));
+        let call = clock.network_call();
+        clock.spawn(Box::pin(async move {
+            let outcome = source.read_height().await;
+            drop(call);
+            done(Ok(outcome));
+        }));
     }
 
     fn height_stream(&self) -> Option<Arc<dyn HeightStream>> {
@@ -598,6 +608,7 @@ pub(crate) fn make_chain_sources(
     config: ChainSourcesConfig,
     buffer: &ChainBuffer,
     chain_logger: &BoundLogger,
+    clock: &Arc<dyn Clock>,
 ) -> anyhow::Result<Vec<Source>> {
     let ecosystem = Ecosystem::parse(&config.ecosystem)?;
     let bind = |source: &str| chain_logger.with_fields(&json!({ "source": source }));
@@ -664,6 +675,7 @@ pub(crate) fn make_chain_sources(
             logger: bind(name),
             warned_unauthorized: Arc::new(AtomicBool::new(false)),
             buffer: buffer.clone(),
+            clock: clock.clone(),
         });
     }
     if ecosystem == Ecosystem::Evm {
@@ -701,6 +713,7 @@ pub(crate) fn make_chain_sources(
                 name,
                 warned_unauthorized: Arc::new(AtomicBool::new(false)),
                 buffer: buffer.clone(),
+                clock: clock.clone(),
             });
         }
     }
@@ -753,6 +766,7 @@ mod tests {
                 transaction_masks: vec![],
                 event_block_masks: vec![],
                 transaction_registrations: vec![],
+                dispatch: Default::default(),
             },
             &crate::address_store::test_support::evm_store(&[]),
         )
@@ -789,7 +803,8 @@ mod tests {
             max_addresses_per_request: 1_000,
             user_agent: "test".to_string(),
         };
-        make_chain_sources(config, &buffer, &logger.bind(Vec::new())).unwrap()
+        let clock: Arc<dyn Clock> = Arc::new(crate::clock::SystemClock::new());
+        make_chain_sources(config, &buffer, &logger.bind(Vec::new()), &clock).unwrap()
     }
 
     #[tokio::test(flavor = "multi_thread")]

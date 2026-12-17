@@ -50,7 +50,7 @@ describe("TypeScript handler with a syntax error", () => {
       );
 
     t.expect(error).toBe(
-      \`Failed to auto-load handler file: test/fixtures/ts_loader_syntax_error/TransferHandlers.ts. Cause: Error: Failed parsing \${file}:
+      \`Failed parsing \${file}:
   × Unexpected token
    ╭─[\${file}:4:41]
  3 │ indexer.onEvent({ contract: "Token", event: "Transfer" }, async ({ context }) => {

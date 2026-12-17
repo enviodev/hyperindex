@@ -1,36 +1,19 @@
 type name = | @as("evm") Evm | @as("fuel") Fuel | @as("svm") Svm
 
-/** What a block handler's `fields` option selects from. */
-type onBlockFields = {
-  /** In mask order: a field's index is its bit in the blocks table's mask. */
-  fields: array<string>,
-  /** The field keying a block in the buffer, which a handler always has. */
-  keyField: string,
-  mask: Utils.Set.t<string> => float,
-}
-
 type t = {
   name: name,
   blockNumberName: string,
-  blockTimestampName: string,
-  /** `None` where block handlers get the block's key alone (Fuel). */
-  onBlockFields: option<onBlockFields>,
   /** Method name that the block handler is exposed under on the public
       `indexer` object: `"onBlock"` for chain-based ecosystems, `"onSlot"`
       for SVM. Centralised here so adding a new ecosystem only requires a
       new ecosystem record, not another switch in `Main.res`. */
   onBlockMethodName: string,
-  /** What the ecosystem calls a contract and one of its events, for
-      registration errors that are shared across ecosystems: "contract" /
-      "event" on EVM and Fuel, "program" / "instruction" on SVM. */
-  contractNoun: string,
-  eventNoun: string,
   /** Schema that unwraps the ecosystem-specific outer wrapper around the
       user's `where`-returned filter (`block.number` on EVM, `block.height`
       on Fuel, `slot` on SVM) and surfaces the raw inner `{_gte?, _lte?,
       _every?}` chunk as `option<unknown>`. The inner chunk is then parsed
-      a second time in `Main.res` by the shared `blockRangeSchema`, which
-      keeps range-field validation in one place for every ecosystem. */
+      a second time in `HandlerRegister.res` by the shared `blockRangeSchema`,
+      which keeps range-field validation in one place for every ecosystem. */
   onBlockFilterSchema: S.t<option<unknown>>,
   /** Schema that unwraps the ecosystem-specific `block` wrapper from the
       user's `onEvent` `where` value (`block.number` on EVM, `block.height`
@@ -38,12 +21,12 @@ type t = {
       `option<unknown>`. Separate from `onBlockFilterSchema` because event
       block filters support only `_gte` (→ per-event `startBlock`). `_lte`
       and `_every` are rejected by the inner `eventBlockRangeSchema` in
-      `LogSelection.res`. SVM parses its own `where` (including the
-      `block.slot` chunk), so its schema always surfaces `None`. */
+      `HandlerRegister.res`. SVM reads its own `block.slot` chunk, so its
+      schema always surfaces `None`. */
   onEventBlockFilterSchema: S.t<option<unknown>>,
   /** Materialise the user-facing event handed to handlers and contract
       registration from an item's opaque payload. `event.transaction` is written
-      onto the payload at batch prep (HyperSync) or inline (RPC/simulate). */
+      onto the payload at batch prep (HyperSync) or inline (RPC). */
   toEvent: Internal.eventItem => Internal.event,
   /** Build the per-item child logger for an event item, with
       ecosystem-specific log fields (EVM/Fuel: contract/event/address; SVM:
@@ -76,16 +59,14 @@ let getItemEvent = {
 let loggerForItem = (item: Internal.item, ~ecosystem: t, ~logger: Logger.t): Logger.t =>
   switch item {
   | Internal.Event(_) => ecosystem.withEventFields(item->Internal.castUnsafeEventItem, ~logger)
-  | Block({blockNumber, onBlockRegistration}) =>
+  | Block({blockNumber, name}) =>
     logger->Logger.withFieldsJson(
-      `{"onBlock":${JSON.stringify(
-          JSON.String(onBlockRegistration.name),
-        )},"block":${blockNumber->Int.toString}}`,
+      `{"onBlock":${JSON.stringify(JSON.String(name))},"block":${blockNumber->Int.toString}}`,
     )
-  | Transaction({blockNumber, transactionIndex, onTransactionRegistration}) =>
+  | Transaction({blockNumber, transactionIndex, name}) =>
     logger->Logger.withFieldsJson(
       `{"onTransaction":${JSON.stringify(
-          JSON.String(onTransactionRegistration.name),
+          JSON.String(name),
         )},"block":${blockNumber->Int.toString},"transactionIndex":${transactionIndex->Int.toString}}`,
     )
   }

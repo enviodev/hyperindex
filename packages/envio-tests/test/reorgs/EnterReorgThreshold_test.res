@@ -74,19 +74,15 @@ chains:
   ~schema,
 )
 
-let waitKnownHeight = async (indexer: IndexerRunner.t, ~chainId, ~height) => {
-  let deadline = Date.now() +. 2000.
-  let isKnown = async () =>
-    (await indexer.metric("envio_indexing_known_height"))->Array.some(sample =>
-      sample.labels->Dict.get("chainId") === Some(chainId) && sample.value === height
-    )
-  while !(await isKnown()) {
-    if Date.now() > deadline {
-      JsError.throwWithMessage(`Timed out waiting for chain ${chainId} to know height ${height}`)
-    }
-    await Utils.delay(1)
-  }
-}
+let waitKnownHeight = (indexer: IndexerRunner.t, ~chainId, ~height) =>
+  Scenario.waitUntilAsync(
+    async () =>
+      (await indexer.metric("envio_indexing_known_height"))->Array.some(sample =>
+        sample.labels->Dict.get("chainId") === Some(chainId) && sample.value === height
+      ),
+    ~message=`chain ${chainId} to know height ${height}`,
+    ~timeoutMs=2000.,
+  )
 
 describe("PIN: multichain indexer enters the reorg threshold", () => {
   multichain->Scenario.it(
@@ -106,10 +102,10 @@ describe("PIN: multichain indexer enters the reorg threshold", () => {
 
       // Chain A wins the initial priority tie and fetches to its pre-threshold
       // head (block 800), seeding a density signal from its events.
-      let densitySeed: array<MockSource.itemMock> = Array.fromInitializer(
+      let densitySeed: array<ScriptedSource.itemMock> = Array.fromInitializer(
         ~length=100,
         i => {
-          MockSource.blockNumber: 1 + i * 3,
+          ScriptedSource.blockNumber: 1 + i * 3,
           logIndex: 0,
         },
       )
@@ -144,7 +140,7 @@ describe("PIN: multichain indexer enters the reorg threshold", () => {
         {
           fromBlock: 1,
           reply: Respond({
-            items: [{MockSource.blockNumber: 800, logIndex: 0}],
+            items: [{ScriptedSource.blockNumber: 800, logIndex: 0}],
             latestFetchedBlockNumber: 800,
             knownHeight: 1000,
           }),
@@ -180,7 +176,7 @@ describe("PIN: multichain indexer enters the reorg threshold", () => {
         {
           toBlock: Bounded(800),
           reply: Respond({
-            items: [{MockSource.blockNumber: 750, logIndex: 0}],
+            items: [{ScriptedSource.blockNumber: 750, logIndex: 0}],
             latestFetchedBlockNumber: 750,
             knownHeight: 1000,
           }),

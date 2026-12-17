@@ -1830,7 +1830,7 @@ const STORAGE_DIRECTIVE_HINT: &str = "Expected args from {postgres, clickhouse}:
 /// `@internal`): present at most once, with no arguments. Their semantics are
 /// checked elsewhere: `@crossChain` legality depends on the config's
 /// `disable_default_cross_chain`, and `@internal` relationship rules live in
-/// `system_config.rs`.
+/// `indexer_config.rs`.
 fn parse_flag_directive(
     obj: &ObjectType<String>,
     directive_name: &str,
@@ -1870,7 +1870,7 @@ fn parse_flag_directive(
 /// unmentioned backend. The `clickhouse` arg accepts a boolean or a
 /// ClickHouse table options object (the object form implies the backend is
 /// enabled). Cross-entity checks (backend-not-globally-enabled,
-/// missing-in-multi-storage-mode) happen later in `system_config.rs`.
+/// missing-in-multi-storage-mode) happen later in `indexer_config.rs`.
 fn parse_storage_directive(
     obj: &ObjectType<String>,
     resolver: &ColumnResolver,
@@ -3013,7 +3013,7 @@ impl Serialize for FieldType {
 }
 
 #[subenum(BuiltInGqlScalar, AdditionalGqlScalar)]
-#[derive(Debug, Clone, PartialEq, strum_macros::Display, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, strum::Display, Eq, Hash)]
 pub(crate) enum GqlScalar {
     #[subenum(BuiltInGqlScalar)]
     ID,

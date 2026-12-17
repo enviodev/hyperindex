@@ -38,7 +38,7 @@ describe("envio_processing_stalled_on_storage_write_seconds", () => {
   scenario->Scenario.it(
     "times processing held back by a write by the run's clock",
     ~sources=[{chain: 1}],
-    ~inMemoryObjectsTarget=1.,
+    ~inMemoryObjectsTarget=1,
     ~mapStorage=storage => {
       ...storage,
       writeBatch: async (

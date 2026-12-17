@@ -190,7 +190,7 @@ pub(crate) fn make_chain_parts(
 mod tests {
     use super::*;
 
-    // The scenario mock source only builds EVM registrations, so no test from
+    // The scenario scripted source only builds EVM registrations, so no test from
     // outside reaches a Fuel or SVM chain over the threshold.
     #[test]
     fn only_evm_filters_addresses_client_side() {

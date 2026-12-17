@@ -258,7 +258,7 @@ export const bundle = async (options: {
     legalComments: "none",
     external: options.external ?? [],
     plugins: options.plugins ?? [],
-    // CommonJS modules (ws, dotenv) call `require` for Node built-ins, which
+    // CommonJS modules (ws) call `require` for Node built-ins, which
     // an ES module does not have.
     banner: {
       js: 'import { createRequire as __envioCreateRequire } from "node:module";\nconst require = __envioCreateRequire(import.meta.url);',

@@ -15,7 +15,7 @@ use hypersync_client_solana::decode::{
 };
 
 use crate::config_parsing::human_config::svm::{ArgDef, ArgType};
-use crate::config_parsing::system_config::arg_type_to_field_type;
+use crate::config_parsing::indexer_config::arg_type_to_field_type;
 use crate::js_value::JsTape;
 
 /// A program's nominal types, shared by every instruction of the program.
@@ -40,9 +40,9 @@ pub(crate) fn parse_defined_types(json: Option<&str>) -> Result<DefinedTypes> {
 /// instruction's data prefix, walked in declared order.
 #[derive(Debug)]
 pub(crate) struct ArgsSchema {
-    prefix_len: usize,
-    fields: Vec<UpstreamNamedField>,
-    defined_types: Arc<DefinedTypes>,
+    pub(super) prefix_len: usize,
+    pub(super) fields: Vec<UpstreamNamedField>,
+    pub(super) defined_types: Arc<DefinedTypes>,
 }
 
 impl ArgsSchema {

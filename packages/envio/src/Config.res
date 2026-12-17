@@ -1,14 +1,3 @@
-type sourceSyncOptions = {
-  initialBlockInterval?: int,
-  backoffMultiplicative?: float,
-  accelerationAdditive?: int,
-  intervalCeiling?: int,
-  backoffMillis?: int,
-  queryTimeoutMillis?: int,
-  fallbackStallTimeout?: int,
-  pollingInterval?: int,
-}
-
 type contract = {
   name: string,
   abi: EvmTypes.Abi.t,
@@ -17,52 +6,12 @@ type contract = {
   startBlock: option<int>,
 }
 
-// A source config.yaml names for a chain, which Rust makes.
-type evmRpcConfig = {
-  url: string,
-  sourceFor: Source.sourceFor,
-  // With environment overrides applied.
-  syncConfig: sourceSyncOptions,
-  ws?: string,
-  headers?: dict<string>,
-}
-
 // Unboxed so the runtime value is exactly what Rust's `HostConfig` holds: a
 // number, or the string "latest".
 @unboxed
 type startBlock =
   | Block(int)
   | @as("latest") Latest
-
-type simulatedTransaction = {simulateIndex: int, blockNumber: int, transactionIndex: int}
-
-// The sources a chain fetches from. Rust makes the ones config.yaml names, by
-// HyperSync URL and RPCs.
-type sourceConfig =
-  | EvmSourceConfig({hypersync: option<string>, rpcs: array<evmRpcConfig>})
-  | FuelSourceConfig({hypersync: string})
-  | SvmSourceConfig({hypersync: string})
-  // A `simulate` run: the items the test fed in, parsed against the chain's
-  // registrations. The source itself is built with the chain's address store,
-  // like every other source, so it can apply the same gates.
-  | SimulateSourceConfig({
-      items: array<Internal.item>,
-      // The index in the `simulate` array each of `items` came from: an event
-      // fans out to one item per registration, and a transaction or a block
-      // given on its own makes none.
-      itemSimulateIndexes: array<int>,
-      // The block a block handler selecting fields reads at a number, if the
-      // simulated chain has one there.
-      getBlock: int => option<Internal.eventBlock>,
-      endBlock: int,
-      page?: BufferPage.t,
-      // Where each simulated transaction sits, by its index in the `simulate`
-      // array: it enters as a raw row in `page`, so only the item a build
-      // makes of it shows a handler ran.
-      transactions: array<simulatedTransaction>,
-    })
-  // For tests: pass custom sources directly
-  | CustomSources(array<Source.t>)
 
 type chain = {
   name: string,
@@ -75,7 +24,6 @@ type chain = {
   startBlock: startBlock,
   endBlock?: int,
   contracts: array<contract>,
-  sourceConfig: sourceConfig,
 }
 
 // How a backend spells column names, mirroring `column_name_format` in
@@ -103,12 +51,16 @@ type contractHandler = {
   handler: option<string>,
 }
 
+type throttle = {
+  chainMetadataIntervalMillis: int,
+  pruneStaleDataIntervalMillis: int,
+}
+
 type t = {
   name: string,
   description: option<string>,
   handlers: string,
   contractHandlers: array<contractHandler>,
-  shouldRollbackOnReorg: bool,
   shouldSaveFullHistory: bool,
   // False when `disable_default_cross_chain: true` in config.yaml. Entities
   // carry their own resolved `crossChain`; this only decides the default for
@@ -126,21 +78,7 @@ type t = {
   defaultChain: option<chain>,
   ecosystem: Ecosystem.t,
   enableRawEvents: bool,
-  maxAddrInPartition: int,
-  // Per-contract registered-address count past which a dynamic contract switches
-  // to client-side filtering. Overridable in tests.
-  clientFilterAddressThreshold: int,
-  batchSize: int,
-  // Slack (in blocks) below the lagged head within which a chain still counts as
-  // ready to enter the reorg threshold, absorbing head advances between catch-up
-  // and the entry check. Overridable in tests.
-  reorgThresholdReadyTolerance: int,
   lowercaseAddresses: bool,
-  isDev: bool,
-  // An `envio start --chain` process: drives a subset of the schema's chains
-  // while sibling processes drive the rest, so it only touches what its own
-  // chains own: their partitions' indexes, their `ready_at`, their resume.
-  isolated: bool,
   userEntitiesByName: dict<Internal.entityConfig>,
   userEntities: array<Internal.entityConfig>,
   allEnums: array<Table.enumConfig<Table.enum>>,
@@ -149,13 +87,15 @@ type t = {
   // reach, so its checkpoints have to be comparable across chains.
   checkpointSequence: CheckpointSequence.t,
   // The config as Rust decoded it, which makes the indexer.
-  native: Core.projectConfig,
-  // Nothing below reads the environment itself.
-  env: IndexerEnv.t,
+  native: Core.runConfig,
+  // Uncommitted entity/effect changes plus unwritten batch items the store
+  // holds before processing waits for the write cycle to catch up.
+  inMemoryObjectsTarget: int,
+  throttle: throttle,
 }
 
 // For the paths that have no chain to read a head from - the test indexer and
-// simulated items - where `Latest` never gets resolved and every simulated
+// its simulated items - where `Latest` never gets resolved and every simulated
 // block should be in range.
 let startBlockOrZero = (chain: chain) =>
   switch chain.startBlock {
@@ -186,10 +126,6 @@ type hostEvent = {
   sighash?: string,
   params: array<Internal.paramMeta>,
   kind?: string,
-  // EVM: what the event selects, the always-selected number, timestamp and
-  // hash first.
-  blockFields: array<Internal.evmBlockField>,
-  transactionFields: array<Internal.evmTransactionField>,
   svm?: hostSvmEvent,
 }
 
@@ -201,8 +137,6 @@ type hostContract = {
   svmDefinedTypes?: JSON.t,
 }
 
-type hostSources = {hyperSync?: string, rpcs: array<evmRpcConfig>}
-
 type hostChainContract = {name: string, addresses: array<string>, startBlock?: int}
 
 type hostChain = {
@@ -211,7 +145,6 @@ type hostChain = {
   startBlock: startBlock,
   endBlock?: int,
   contracts: array<hostChainContract>,
-  sources: hostSources,
 }
 
 type compositeIndexFieldJson = {fieldName: string, direction: string}
@@ -258,13 +191,9 @@ type hostConfig = {
   description?: string,
   handlers: string,
   ecosystem: Ecosystem.name,
-  isDev: bool,
-  isolated: bool,
-  shouldRollbackOnReorg: bool,
   shouldSaveFullHistory: bool,
   enableRawEvents: bool,
   defaultCrossChain: bool,
-  batchSize: int,
   chainIdMode: ChainId.mode,
   lowercaseAddresses: bool,
   storage: hostStorage,
@@ -275,9 +204,11 @@ type hostConfig = {
   chains: array<hostChain>,
   enums: dict<array<string>>,
   entities: array<entityJson>,
+  inMemoryObjectsTarget: int,
+  throttle: throttle,
 }
 
-@send external hostOf: Core.projectConfig => hostConfig = "host"
+@send external hostOf: Core.runConfig => hostConfig = "host"
 
 let getFieldTypeAndSchema = (
   prop: propertyJson,
@@ -474,16 +405,6 @@ let getChain = (config, ~chainId) =>
         "No chain with id " ++ chainId->ChainId.toString ++ " found in config.yaml",
       )
 
-// Whether every entity belongs to exactly one chain. Read off the checkpoint
-// sequence rather than the entities again: a chain gets a counter of its own
-// only when no other chain can reach its rows, which is the same fact and the
-// one that makes splitting a run across processes safe.
-let isPerChain = (config: t) =>
-  switch config.checkpointSequence {
-  | PerChain => true
-  | SharedAcrossChains => false
-  }
-
 // The events a contract's chains index, as `HandlerRegister` resolves its
 // registrations against them.
 let buildContractEvents = (
@@ -521,14 +442,12 @@ let buildContractEvents = (
         ~eventName,
         ~sighash=event.sighash,
         ~params=event.params,
-        ~blockFields=event.blockFields,
-        ~transactionFields=event.transactionFields,
       ) :> Internal.eventConfig)
     }
   })
 
 // The config Rust decoded, as JavaScript reads it.
-let fromNative = (native: Core.projectConfig, ~env=IndexerEnv.read()) => {
+let fromNative = (native: Core.runConfig) => {
   let host = native->hostOf
   let ecosystemName = host.ecosystem
   let ecosystem = switch ecosystemName {
@@ -552,7 +471,6 @@ let fromNative = (native: Core.projectConfig, ~env=IndexerEnv.read()) => {
         startBlock: chainContract.startBlock,
       }
     })
-    let {sources} = hostChain
     {
       name: hostChain.name,
       id: chainId,
@@ -560,11 +478,6 @@ let fromNative = (native: Core.projectConfig, ~env=IndexerEnv.read()) => {
       startBlock: hostChain.startBlock,
       endBlock: ?hostChain.endBlock,
       contracts,
-      sourceConfig: switch ecosystemName {
-      | Evm => EvmSourceConfig({hypersync: sources.hyperSync, rpcs: sources.rpcs})
-      | Fuel => FuelSourceConfig({hypersync: sources.hyperSync->Option.getOrThrow})
-      | Svm => SvmSourceConfig({hypersync: sources.hyperSync->Option.getOrThrow})
-      },
     }
   })
 
@@ -589,7 +502,6 @@ let fromNative = (native: Core.projectConfig, ~env=IndexerEnv.read()) => {
     description: host.description,
     handlers: host.handlers,
     contractHandlers: host.contracts->Array.map(({name, ?handler}) => {name, handler}),
-    shouldRollbackOnReorg: host.shouldRollbackOnReorg,
     shouldSaveFullHistory: host.shouldSaveFullHistory,
     defaultCrossChain: host.defaultCrossChain,
     storage: globalStorage,
@@ -601,13 +513,7 @@ let fromNative = (native: Core.projectConfig, ~env=IndexerEnv.read()) => {
     defaultChain: chains->Array.get(0),
     enableRawEvents: host.enableRawEvents,
     ecosystem,
-    maxAddrInPartition: env.maxPartitionSize,
-    clientFilterAddressThreshold: env.clientFilterAddressThreshold,
-    batchSize: host.batchSize,
-    reorgThresholdReadyTolerance: 100,
     lowercaseAddresses: host.lowercaseAddresses,
-    isDev: host.isDev,
-    isolated: host.isolated,
     // Keyed by the capitalized entity name to match the handler-context
     // accessor (`context.Pool_snapshots`) the generated types expose, while
     // entityConfig.name stays the original schema name used for the physical
@@ -619,35 +525,10 @@ let fromNative = (native: Core.projectConfig, ~env=IndexerEnv.read()) => {
     allEnums,
     checkpointSequence: CheckpointSequence.fromEntities(userEntities),
     native,
-    env,
+    inMemoryObjectsTarget: host.inMemoryObjectsTarget,
+    throttle: host.throttle,
   }
 }
-
-// Narrows a config to the chains one `envio start --chain` process drives.
-// Rust keeps the contract ids whole: they are what the migration that created
-// the schema stored.
-// Narrows the chains already built, so what a caller set on them stays.
-let isolate = (config: t, ~chainIds: array<ChainId.t>) => {
-  // Within the current selection, so the native config and `chainMap` keep
-  // driving the same chains.
-  chainIds->Array.forEach(chainId => config->getChain(~chainId)->ignore)
-  let native = config.native->Core.isolateConfig(chainIds)
-  let chains =
-    config.chainMap->ChainMap.values->Array.filter(chain => chainIds->Array.includes(chain.id))
-  {
-    ...config,
-    native,
-    chainMap: chains->Array.map(chain => (chain.id, chain))->ChainMap.fromArrayUnsafe,
-    defaultChain: chains->Array.get(0),
-    isolated: true,
-  }
-}
-
-// A config parsed the way a user's project would, from `yaml` and what the
-// options give, never the filesystem. `env` feeds the YAML's interpolation;
-// runtime settings still come from the process environment.
-let fromUserApi = (~schema=?, ~env=?, ~files=?, ~command=?, yaml) =>
-  Core.projectConfigFromUserApi(yaml, {?schema, ?env, ?files, ?command})->fromNative
 
 let normalizeEvmAddress = (config: t, address: Address.t) =>
   Core.getAddon().normalizeEvmAddress(
@@ -657,8 +538,7 @@ let normalizeEvmAddress = (config: t, address: Address.t) =>
 
 // Canonicalize a user-provided address to the configured casing so it matches
 // addresses parsed from config.yaml during matching. HyperSync/RPC data arrives
-// already canonical; only user-land input (simulate srcAddress, contractRegister
-// add) can carry arbitrary casing and needs this before comparison.
+// already canonical; only user-land input (a contractRegister add) can carry arbitrary casing and needs this before comparison.
 let normalizeUserAddress = (config: t, address: Address.t): Address.t =>
   switch config.ecosystem.name {
   | Ecosystem.Evm =>
@@ -673,51 +553,67 @@ let normalizeUserAddress = (config: t, address: Address.t): Address.t =>
   | Ecosystem.Fuel | Ecosystem.Svm => address
   }
 
-// Relaxed counterpart to normalizeUserAddress, used only for simulate srcAddress.
-// Tests commonly use short placeholder strings like "0xfoo" as a stand-in
-// identity (e.g. for a wildcard event whose srcAddress doesn't need to resolve
-// to any real contract), so only the "0x" prefix is enforced here. A real
-// address is normalized whatever its input casing; a placeholder that isn't
-// valid hex only follows the configured casing.
-let normalizeSimulateAddress = (config: t, address: Address.t): Address.t =>
-  switch config.ecosystem.name {
-  | Ecosystem.Evm =>
-    let str = address->Address.toString
-    if !(str->String.startsWith("0x")) {
-      JsError.throwWithMessage(
-        `simulate: srcAddress "${str}" is invalid. Expected a string starting with "0x".`,
-      )
-    }
-    switch config->normalizeEvmAddress(address) {
-    | Some(normalized) => normalized
-    | None if config.lowercaseAddresses => str->String.toLowerCase->Address.unsafeFromString
-    | None => address
-    }
-  | Ecosystem.Fuel | Ecosystem.Svm => address
-  }
-
-// Where this process loads its config from: the CLI command says, and a
-// worker or a test sets it before the first `load`. Setting it again
-// invalidates the memo.
-%%private(let source: ref<Core.loadConfigOptions> = ref(({}: Core.loadConfigOptions)))
 %%private(let cached: ref<option<t>> = ref(None))
 
-let setSource = (options: Core.loadConfigOptions): unit => {
-  source := options
-  cached := None
-}
+// The config the CLI loaded for this process's run: what `load` returns from
+// here on.
+let setLoaded = (native: Core.runConfig): unit => cached := Some(native->fromNative)
 
-// Makes `load` return `config`: what a test indexer runs.
-let prime = (config: t): unit => cached := Some(config)
-
-// Parsed once per process: what the command, or a worker's supervisor,
-// decided is part of what `setSource` gave.
+// Parsed once per process, from the working directory's project when no run
+// set it.
 let load = () =>
   switch cached.contents {
   | Some(c) => c
   | None => {
-      let c = Core.loadProjectConfig(source.contents)->fromNative
+      let c = Core.loadRunConfig()->fromNative
       cached := Some(c)
       c
     }
   }
+
+// What only tests call.
+module Testing = {
+  // A config parsed the way a user's project would, from `yaml` and what the
+  // options give, never the filesystem. `env` feeds the YAML's interpolation;
+  // runtime settings still come from the process environment.
+  let fromUserApi = (~schema=?, ~env=?, ~files=?, ~overrides=?, yaml) =>
+    Core.Testing.runConfigFromUserApi(yaml, {?schema, ?env, ?files, ?overrides})->fromNative
+
+  // The same config driving only `chainIds`, as `envio start --chain` loads
+  // it: the chains already built stay, so what a test set on them stays too.
+  let isolate = (config: t, ~chainIds: array<ChainId.t>) => {
+    chainIds->Array.forEach(chainId => config->getChain(~chainId)->ignore)
+    let native = config.native->Core.Testing.runConfigWithOverrides({isolatedChains: chainIds})
+    let chains =
+      config.chainMap->ChainMap.values->Array.filter(chain => chainIds->Array.includes(chain.id))
+    {
+      ...config,
+      native,
+      chainMap: chains->Array.map(chain => (chain.id, chain))->ChainMap.fromArrayUnsafe,
+      defaultChain: chains->Array.get(0),
+    }
+  }
+
+  // The same config reaching the ClickHouse a test made, or none: the chains
+  // already built stay, so what a test set on them stays too.
+  let withClickHouse = (config: t, clickHouse: option<Core.Testing.clickHouse>) => {
+    ...config,
+    native: config.native->Core.Testing.runConfigWithClickHouse(clickHouse),
+  }
+
+  // The same config reaching the Hasura a test made.
+  let withHasura = (config: t, hasura: Core.Testing.hasura) => {
+    ...config,
+    native: config.native->Core.Testing.runConfigWithHasura(hasura),
+  }
+
+  // The same config with what a test sets that a user has no say over: the
+  // chains already built stay, so what a test set on them stays too.
+  let withOverrides = (config: t, overrides: Core.Testing.overrides) => {
+    let native = config.native->Core.Testing.runConfigWithOverrides(overrides)
+    {...config, native, inMemoryObjectsTarget: (native->hostOf).inMemoryObjectsTarget}
+  }
+
+  // Makes `load` return `config`: what a test indexer runs.
+  let prime = (config: t): unit => cached := Some(config)
+}

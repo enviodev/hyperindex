@@ -98,8 +98,6 @@ type t = {
   logger: Logger.t,
   clock: Clock.t,
   storage: Persistence.storage,
-  // Processing waits for writes once the store holds this many changes.
-  inMemoryObjectsTarget: float,
   chains: dict<chain>,
   // Fetching, batching, rollback and the run's phases, in Rust. Asks what it
   // needs through `dispatch`, which RuntimeHost wires before `startRuntime`.
@@ -149,11 +147,9 @@ type t = {
   loadManager: LoadManager.t,
   // The single fatal-error handler.
   onError: ErrorHandling.t => unit,
-  // Invoked once when the indexer catches up and would otherwise exit the
-  // process. `None` keeps the production behavior (exit the process); the
-  // in-process test runner injects a callback that resolves its run promise
-  // instead, so a caught-up run doesn't kill the test process.
-  onExit: option<unit => unit>,
+  // Invoked once when the indexer has finished: everything processed and
+  // written. Whoever started the run decides what finishing means.
+  onExit: unit => unit,
   // Told, in the processing pass that gets it there, that a run holding its
   // realtime transitions has gone as far as it can on its own. The test
   // runner's stand-in supervisor releases from it, so the release lands at a
@@ -169,8 +165,6 @@ type t = {
   // A batch's handlers are running. They run on after a stop, until their
   // work settles.
   mutable isRunningHandlers: bool,
-  // None off the simulate path.
-  simulateDeadInputTracker: option<SimulateDeadInputTracker.t>,
   // --- Metric counters, rendered by Rust at scrape time. ---
   mutable preloadSeconds: float,
   mutable processingSeconds: float,
@@ -190,28 +184,23 @@ let make = (
   ~storage: Persistence.storage,
   ~indexer: Runtime.t,
   ~chains: array<chain>,
-  // What Rust builds each chain from, and the sources JavaScript made for it.
+  // What Rust builds each chain from, and a test's sources for it.
+  ~registrations: Core.compiledRegistrations,
   ~startChains: array<Runtime.startChain>=[],
-  ~hostSources: array<(ChainId.t, Runtime.chainSource)>=[],
+  ~scriptedSources: array<Core.scriptedSource>=[],
   ~sourceTiming: Runtime.nativeTiming={},
-  ~targetBufferSize=config.env.indexingMaxBufferSize,
-  ~inMemoryObjectsTarget=config.env.inMemoryObjectsTarget->Int.toFloat,
-  ~holdRealtime=false,
   ~committedFrontier=Frontier.empty(),
   ~writtenBlocks=WrittenBlocks.make(),
   ~storedEffectCaches=Dict.make(),
-  ~isDevelopmentMode=false,
-  ~shouldUseTui=false,
-  ~exitAfterFirstEventBlock=false,
   ~onError: ErrorHandling.t => unit,
-  ~onExit=?,
+  ~onExit,
   ~onArrivedAtHead=?,
   ~clock=Clock.real,
   ~effectRetries=true,
   ~effectCallRecorder=?,
 ) => {
   let chainMetaThrottler = {
-    let intervalMillis = config.env.throttle.chainMetadataIntervalMillis
+    let intervalMillis = config.throttle.chainMetadataIntervalMillis
     Throttler.make(
       ~clock,
       ~intervalMillis,
@@ -229,21 +218,10 @@ let make = (
   })
   let startRuntime = () =>
     indexer->Runtime.start(
-      ~config={
-        targetBufferSize: targetBufferSize->Int.toFloat,
-        batchSize: config.batchSize,
-        exitAfterFirstEventBlock,
-        holdRealtime,
-        keepProcessAlive: isDevelopmentMode || shouldUseTui,
-        shouldRollbackOnReorg: config.shouldRollbackOnReorg,
-        maxAddrInPartition: config.maxAddrInPartition,
-        clientFilterAddressThreshold: config.clientFilterAddressThreshold,
-        reorgThresholdReadyTolerance: config.reorgThresholdReadyTolerance,
-        sourceTiming,
-      },
+      ~sourceTiming,
+      ~registrations,
       ~chains=startChains,
-      ~hostSourcedChainIds=config->Runtime.hostSourcedChainIds,
-      ~hostSources,
+      ~scriptedSources,
       ~logger,
       ~clock,
       ~dispatch=request => dispatch.contents(request),
@@ -253,7 +231,6 @@ let make = (
     logger,
     clock,
     storage,
-    inMemoryObjectsTarget,
     chains: chainsById,
     runtime: indexer,
     dispatch,
@@ -282,7 +259,6 @@ let make = (
     effectRetries,
     effectCallRecorder,
     isRunningHandlers: false,
-    simulateDeadInputTracker: SimulateDeadInputTracker.makeFromConfig(config),
     preloadSeconds: 0.,
     processingSeconds: 0.,
     processingStalledOnStorageWriteSeconds: 0.,
@@ -299,83 +275,48 @@ let makeFromDbState = (
   ~logger: Logger.t,
   ~storage: Persistence.storage,
   ~indexer: Indexer.t,
-  ~registrationsByChainId,
-  ~isDevelopmentMode=false,
-  ~shouldUseTui=false,
-  ~exitAfterFirstEventBlock=false,
+  ~registrations: HandlerRegister.registrations,
   ~sourceTiming=?,
-  ~targetBufferSize=config.env.indexingMaxBufferSize,
-  ~inMemoryObjectsTarget=?,
-  // A process driving part of a split run waits for its supervisor before
-  // entering the reorg threshold or switching to realtime.
-  ~holdRealtime=false,
   ~onError,
-  ~onExit=?,
+  ~onExit,
   ~onArrivedAtHead=?,
   ~effectRetries=?,
   ~effectCallRecorder=?,
+  // The test indexer's `simulate` items as JSON, by chain id.
+  ~simulateByChainId=Dict.make(),
+  // A test's sources: the chain each serves fetches from them instead of
+  // config.yaml's.
+  ~scriptedSources=[],
 ) => {
   let clock =
     sourceTiming->Option.flatMap((timing: Runtime.timing) => timing.clock)->Option.getOr(Clock.real)
   let chains = []
   let startChains = []
-  let hostSources = []
   indexer
   ->Indexer.chains
-  ->Array.forEach(({id: chainId, startBlock}) => {
+  ->Array.forEach(({id: chainId}) => {
     let chainConfig = config.chainMap->ChainMap.get(Config.getChain(config, ~chainId))
     let logger = logger->Logger.withChainId(chainId)
-    let {
-      onEventRegistrations,
-      onBlockRegistrations,
-      onTransactionRegistrations,
-      onRollbackHandlers,
-    }: HandlerRegister.chainRegistrations =
-      registrationsByChainId
-      ->Utils.Dict.dangerouslyGetNonOption(chainId->ChainId.toString)
-      ->Option.getOr({
-        HandlerRegister.onEventRegistrations: [],
-        onBlockRegistrations: [],
-        onTransactionRegistrations: [],
-        onRollbackHandlers: [],
-      })
     chains
     ->Array.push({
       logger,
       itemContext: {
         chainId,
         ecosystem: chainConfig.ecosystem,
-        onEventRegistrations,
-        onBlockRegistrations,
-        onTransactionRegistrations,
+        contracts: chainConfig.contracts,
+        registrations,
       },
       entities: EntityTables.make(config.userEntities->EntityTables.perChain),
-      onRollbackHandlers,
+      onRollbackHandlers: registrations.onRollbackHandlers,
     })
     ->ignore
     startChains
-    ->Array.push(
-      chainConfig->Runtime.startChainOf(
-        ~onEventRegistrations,
-        ~onBlockRegistrations,
-        ~onTransactionRegistrations,
-        ~logger,
-      ),
-    )
+    ->Array.push({
+      Runtime.chainId,
+      boundFieldsJson: logger.boundFieldsJson,
+      simulate: ?(simulateByChainId->Dict.get(chainId->ChainId.toString)),
+    })
     ->ignore
-    chainConfig
-    ->Runtime.hostSourcesOf(~chainStartBlock=startBlock, ~addressStore=() =>
-      indexer->Runtime.addressStore(chainId)
-    )
-    ->Runtime.chainSourcesOf(
-      ~clock,
-      ~resolveSelection=JsSource.resolveSelectionOf(
-        ~onEventRegistrations,
-        ~onBlockRegistrations,
-        ~onTransactionRegistrations,
-      ),
-    )
-    ->Array.forEach(source => hostSources->Array.push((chainId, source))->ignore)
   })
 
   let storedEffectCaches = indexer->Indexer.storedEffectCaches->Storage.effectCacheRecordsOf
@@ -384,13 +325,11 @@ let makeFromDbState = (
     ~logger,
     ~storage,
     ~indexer,
+    ~registrations=registrations.compiled,
     ~chains,
     ~startChains,
-    ~hostSources,
+    ~scriptedSources,
     ~sourceTiming=?sourceTiming->Option.map(Runtime.nativeTimingOf),
-    ~targetBufferSize,
-    ~inMemoryObjectsTarget?,
-    ~holdRealtime,
     ~effectRetries?,
     ~effectCallRecorder?,
     ~committedFrontier=indexer->Indexer.committedFrontier,
@@ -399,11 +338,8 @@ let makeFromDbState = (
     ->Array.map(chain => (chain.id, chain.progressBlockNumber))
     ->WrittenBlocks.fromEntries,
     ~storedEffectCaches,
-    ~isDevelopmentMode,
-    ~shouldUseTui,
-    ~exitAfterFirstEventBlock,
     ~onError,
-    ~onExit?,
+    ~onExit,
     ~onArrivedAtHead?,
     ~clock,
   )
@@ -480,7 +416,8 @@ let getSafeCheckpointIdByChain = (state: t) =>
 let config = (state: t) => state.config
 let logger = (state: t) => state.logger
 let clock = (state: t) => state.clock
-let inMemoryObjectsTarget = (state: t) => state.inMemoryObjectsTarget
+// Processing waits for writes once the store holds this many changes.
+let inMemoryObjectsTarget = (state: t) => state.config.inMemoryObjectsTarget->Int.toFloat
 let storage = (state: t) => state.storage
 let entities = (state: t) => state.entities
 let runtime = (state: t) => state.runtime
@@ -551,7 +488,6 @@ let isRunningHandlers = (state: t) => state.isRunningHandlers
 let setRunningHandlers = (state: t, isRunningHandlers) =>
   state.isRunningHandlers = isRunningHandlers
 let lastPrunedAtMillis = (state: t) => state.lastPrunedAtMillis
-let simulateDeadInputTracker = (state: t) => state.simulateDeadInputTracker
 
 // What only JavaScript counts, cumulative since the process started: what it
 // answers when Rust asks for a scrape, or a worker reports to its supervisor.
@@ -601,19 +537,6 @@ let hostCounters = (state: t): HostCounters.t => {
     historyPrunes,
   }
 }
-
-// The snapshot a split run's worker hands its supervisor, opaque to both.
-let metricsSnapshot = (state: t) =>
-  state.runtime->Indexer.metricsSnapshot({
-    counters: state->hostCounters,
-    runtime: NodeRuntime.sample(),
-  })
-
-// What a split run's worker reports to its supervisor.
-let workerReport = (state: t) => Worker.Snapshot({
-  snapshot: state->metricsSnapshot,
-  hasArrivedAtHead: state.runtime->Indexer.hasArrivedAtHead,
-})
 
 // --- Metric counters. ---
 

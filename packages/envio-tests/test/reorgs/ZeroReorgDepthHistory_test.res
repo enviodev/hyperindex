@@ -89,9 +89,9 @@ chains:${chainYaml(100, ~maxReorgDepth=10)}
 `,
 )
 
-let methods: array<MockSource.method> = [#getHeightOrThrow, #getItemsOrThrow, #getBlockHashes]
+let methods: array<ScriptedSource.method> = [#getHeightOrThrow, #getItemsOrThrow, #getBlockHashes]
 
-let setCounter = (~block, ~count: bigint): MockSource.itemMock => {
+let setCounter = (~block, ~count: bigint): ScriptedSource.itemMock => {
   event: "Token.Transfer",
   blockNumber: block,
   logIndex: 0,

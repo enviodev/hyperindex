@@ -54,7 +54,12 @@ type loaded<'id> = {
 // Sets two tokens and a holder pointing at the first, deletes the second by
 // id, then in a later batch reads the survivors back from storage by id and
 // through the foreign key.
-let run = async (~indexer: IndexerRunner.t, ~source: MockSource.t, ~kept: 'id, ~dropped: 'id) => {
+let run = async (
+  ~indexer: IndexerRunner.t,
+  ~source: ScriptedSource.t,
+  ~kept: 'id,
+  ~dropped: 'id,
+) => {
   source.resolveGetHeightOrThrow(10)
   await source.expectItemsQueries([
     {
@@ -117,7 +122,7 @@ let run = async (~indexer: IndexerRunner.t, ~source: MockSource.t, ~kept: 'id, ~
 let rollbackScenario = (~bytesType) =>
   Scenario.make(~supervised=false, ~schema, ~configYaml=configYaml(~bytesType, ~rollback=true))
 
-let tokenItem = (~block, handler): MockSource.itemMock => {
+let tokenItem = (~block, handler): ScriptedSource.itemMock => {
   blockNumber: block,
   logIndex: 0,
   handler: async args =>
@@ -129,7 +134,7 @@ let tokenItem = (~block, handler): MockSource.itemMock => {
 // other, both keyed on the Bytes id read back from storage.
 let rollback = async (
   ~indexer: IndexerRunner.t,
-  ~source: MockSource.t,
+  ~source: ScriptedSource.t,
   ~restored: 'id,
   ~removed: 'id,
 ) => {
@@ -197,7 +202,11 @@ let rollback = async (
   (beforeReorg, afterReorg)
 }
 
-let reorgMethods: array<MockSource.method> = [#getHeightOrThrow, #getItemsOrThrow, #getBlockHashes]
+let reorgMethods: array<ScriptedSource.method> = [
+  #getHeightOrThrow,
+  #getItemsOrThrow,
+  #getBlockHashes,
+]
 
 @val @scope("Buffer") external bufferFrom: array<int> => Uint8Array.t = "from"
 

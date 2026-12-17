@@ -32,7 +32,7 @@ type handlerContext = {@as("Note") note: {"set": unknown => unit}}
 let contextOf = (args: Internal.handlerArgs) =>
   args.context->(Utils.magic: Internal.handlerContext => handlerContext)
 
-let setNote = (sourceMock: MockSource.t, note) =>
+let setNote = (sourceMock: ScriptedSource.t, note) =>
   sourceMock.expectItemsQueries([
     {
       fromBlock: 1,

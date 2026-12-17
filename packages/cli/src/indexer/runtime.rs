@@ -8,42 +8,49 @@ use napi::Env;
 use napi::bindgen_prelude::{BigInt, Function};
 use napi_derive::napi;
 
-use super::config::{Chain as ConfigChain, StartupConfig};
+use super::config::{Chain as ConfigChain, HostContract, StartupConfig};
 use super::metrics::HostReport;
 use super::readings::{Indexing, wall_clock_ms};
 use super::{ChainStartingRows, ConfigChains, Indexer, IndexerChains, StartingRows};
 use crate::address_store::{AddressStore, AddressStoreContract};
+use crate::chain_buffer::ChainBuffer;
 use crate::chain_buffer::page::ObservedBlock;
-use crate::chain_buffer::{ChainBuffer, ChainHandlers};
 use crate::clock::{Clock, ClockHandle};
 use crate::fetching::chain::ChainFetch;
 use crate::fetching::chain_parts::{ChainFetchParams, ContractStartBlock, make_chain_parts};
-use crate::fetching::fetch_state::{BlockRegistration, EventRegistration, TransactionRegistration};
+use crate::fetching::fetch_state::EventRegistration;
 use crate::fetching::source_manager::{SourceManager, Timing};
-use crate::fetching::source_manager_js::{ChainSource, SourceTiming, sources_by_chain, timing};
+use crate::fetching::source_manager_js::{SourceTiming, timing};
+use crate::indexer::registration::{ChainInputs, CompiledRegistrations, RegistrationNames};
 use crate::js_number::{chain_id_from_js, checkpoint_id_from_js, u64_to_js};
 use crate::js_thread::{JsCallback, JsThread, run_woken};
 use crate::logger::Logger;
 use crate::processing::chain::{Chain, ChainStart, is_progress_in_reorg_threshold, log_notice};
 use crate::processing::checkpoints::{SafeCheckpointTracking, WrittenOnChain};
 use crate::processing::host::{ChainHistory, Host, HostAnswer, HostRequest, RuntimeActivity};
-use crate::processing::indexer::{Indexer as Running, IndexerParts, RunConfig};
+use crate::processing::indexer::{Indexer as Running, IndexerParts, ProcessingSettings};
 use crate::sources::data_source::DataSource;
+use crate::sources::simulate::{
+    self, DeclaredContract, DeclaredEvent, SimulateChain, SimulateSource,
+};
 use crate::sources::source::{ChainSourcesConfig, make_chain_sources};
+use crate::sources::testing::scripted_source::{
+    ScriptedChain, ScriptedSource, scripted_sources_by_chain,
+};
 use crate::storage::types::ResumedChain;
 
-/// A chain's handlers as JavaScript registered them. Where the chain starts
-/// is the indexer's already.
+/// A chain to run. Its handlers are the compiled registrations'; where it
+/// starts is the indexer's already.
 #[napi(object, object_to_js = false)]
 pub struct StartChain {
     /// Any safe integer: config.yaml accepts chain ids past 32 bits.
     pub chain_id: i64,
-    pub handlers: ChainHandlers,
-    pub on_event_registrations: Vec<EventRegistration>,
-    pub on_block_registrations: Vec<BlockRegistration>,
-    pub on_transaction_registrations: Vec<TransactionRegistration>,
     /// The fields the chain's log lines carry.
     pub bound_fields_json: Vec<String>,
+    /// The test indexer's `simulate` items for the chain, as JSON: the
+    /// chain's one source then. A bigint is its decimal string, bytes `0x`
+    /// hex.
+    pub simulate: Option<String>,
 }
 
 /// Where a chain's processing stands, as storage resumed it or, for the test
@@ -89,24 +96,57 @@ impl From<ResumedChain> for ChainProgress {
     }
 }
 
-#[napi(object, object_to_js = false)]
-pub struct StartConfig {
+/// What a start runs with, read off the run's config.
+struct StartConfig {
     /// Indexer-wide fetch buffer pool (item count), shared across chains.
-    pub target_buffer_size: f64,
-    pub batch_size: u32,
-    pub exit_after_first_event_block: bool,
+    target_buffer_size: f64,
+    batch_size: u32,
+    exit_after_first_event_block: bool,
     /// Set on a process driving part of a split run.
-    pub hold_realtime: bool,
-    pub keep_process_alive: bool,
-    pub should_rollback_on_reorg: bool,
-    pub max_addr_in_partition: i64,
+    hold_realtime: bool,
+    keep_process_alive: bool,
+    should_rollback_on_reorg: bool,
+    max_addr_in_partition: u32,
     /// The address count past which a contract's addresses are filtered
     /// client-side.
-    pub client_filter_address_threshold: i64,
+    client_filter_address_threshold: u32,
     /// How close to the head the frontier counts as ready to enter the reorg
     /// threshold.
-    pub reorg_threshold_ready_tolerance: i64,
-    pub source_timing: Option<SourceTiming>,
+    reorg_threshold_ready_tolerance: u32,
+}
+
+impl StartConfig {
+    fn of(chains: &ConfigChains, starting: &[StartChain]) -> StartConfig {
+        let config = &chains.config;
+        let settings = &config.settings;
+        // The test indexer never rolls back, and a chain it runs with neither
+        // an end block nor `simulate` items stops after its first block with
+        // events, one event at a time.
+        let exit_after_first_event_block = chains.is_test_indexer
+            && starting.iter().any(|start| {
+                start.simulate.is_none()
+                    && chains
+                        .progress
+                        .iter()
+                        .any(|chain| chain.id == start.chain_id && chain.end_block.is_none())
+            });
+        StartConfig {
+            target_buffer_size: f64::from(settings.indexing_max_buffer_size),
+            batch_size: if exit_after_first_event_block {
+                1
+            } else {
+                config.startup.batch_size
+            },
+            exit_after_first_event_block,
+            hold_realtime: settings.hold_realtime,
+            keep_process_alive: settings.command.keeps_running_when_done(),
+            should_rollback_on_reorg: config.startup.should_rollback_on_reorg
+                && !chains.is_test_indexer,
+            max_addr_in_partition: settings.max_partition_size,
+            client_filter_address_threshold: settings.client_filter_address_threshold,
+            reorg_threshold_ready_tolerance: settings.reorg_threshold_ready_tolerance,
+        }
+    }
 }
 
 /// The checkpoints a write committed, as columns.
@@ -130,19 +170,17 @@ pub struct SafeCheckpoint {
 #[napi]
 impl Indexer {
     /// Builds every chain from where it starts and starts fetching and
-    /// processing. A chain `hostSourcedChainIds` names fetches from the
-    /// sources JavaScript made, `hostSources`, with `hostSourceChainIds`
-    /// naming each one's chain; every other chain from the sources
-    /// config.yaml names. Everything the loops ask goes to `dispatch`.
+    /// processing. A chain fetches from the sources config.yaml names, or
+    /// from a test's `scriptedSources` for it, in their place. Everything the
+    /// loops ask goes to `dispatch`.
     #[napi]
     pub fn start(
         &self,
         env: Env,
-        mut config: StartConfig,
+        source_timing: Option<SourceTiming>,
+        registrations: &CompiledRegistrations,
         chains: Vec<StartChain>,
-        host_sourced_chain_ids: Vec<i64>,
-        host_sources: Vec<&ChainSource>,
-        host_source_chain_ids: Vec<i64>,
+        scripted_sources: Vec<&ScriptedSource>,
         logger: &Logger,
         clock: &ClockHandle,
         dispatch: Function<HostRequest, ()>,
@@ -154,8 +192,10 @@ impl Indexer {
         let ConfigChains {
             config: startup,
             progress,
+            ..
         } = &indexing.chains;
-        let source_timing = timing(config.source_timing.take());
+        let config = StartConfig::of(&indexing.chains, &chains);
+        let source_timing = timing(source_timing);
         let clock = clock.clock();
         let js_thread = JsThread::of(env)?;
         let host = Host::new(
@@ -172,9 +212,8 @@ impl Indexer {
                 chain.max_reorg_depth,
             )
         });
-        let max_addresses_per_request = u32::try_from(config.max_addr_in_partition)
-            .map_err(|_| napi::Error::from_reason("maxAddrInPartition must fit in a u32"))?;
-        let mut host_sources_by_chain = sources_by_chain(&host_sources, host_source_chain_ids);
+        let max_addresses_per_request = config.max_addr_in_partition;
+        let mut scripted_sources_by_chain = scripted_sources_by_chain(&scripted_sources);
         let mut rows = indexing.starting_rows();
         let mut built = Vec::with_capacity(chains.len());
         for chain in chains {
@@ -187,23 +226,26 @@ impl Indexer {
                         chain.chain_id
                     ))
                 })?;
-            let host_sources = host_sources_by_chain
-                .remove(&chain.chain_id)
-                .unwrap_or_default();
             let no_rows = ChainStartingRows::default();
             let chain_rows = rows.by_chain.get(&chain.chain_id).unwrap_or(&no_rows);
-            let config_sources = if host_sourced_chain_ids.contains(&chain.chain_id) {
-                None
-            } else {
-                startup.chain_sources(chain.chain_id, max_addresses_per_request)
+            let sources = match scripted_sources_by_chain.remove(&chain.chain_id) {
+                Some(sources) => ChainSources::Scripted {
+                    sources,
+                    names: registrations.registration_names(chain.chain_id),
+                },
+                None => ChainSources::Config(
+                    startup.chain_sources(chain.chain_id, max_addresses_per_request),
+                ),
             };
+            let handlers = registrations.chain_handlers(chain.chain_id)?;
             built.push(build_chain(
                 chain,
+                handlers,
                 chain_progress,
-                host_sources,
-                config_sources,
+                sources,
                 chain_rows,
                 &startup.startup,
+                &startup.host.contracts,
                 &config,
                 is_in_reorg_threshold,
                 source_timing,
@@ -211,6 +253,8 @@ impl Indexer {
                 &clock,
             )?);
         }
+        // A display holds the process open, as it is the operator's to stop.
+        let keep_process_alive = config.keep_process_alive || self.draws_progress();
         // Dropped only once every chain is built: a start that fails leaves
         // `contractAddresses` answering from them.
         *rows = StartingRows::default();
@@ -218,10 +262,10 @@ impl Indexer {
         let run_clock = clock.clone();
         let running = Running::new(IndexerParts {
             chains: built,
-            config: RunConfig {
+            config: ProcessingSettings {
                 batch_size: config.batch_size,
                 should_rollback_on_reorg: config.should_rollback_on_reorg,
-                keep_process_alive: config.keep_process_alive,
+                keep_process_alive,
                 exit_after_first_event_block: config.exit_after_first_event_block,
             },
             hold_realtime: config.hold_realtime,
@@ -244,13 +288,15 @@ impl Indexer {
             target_buffer_size: config.target_buffer_size,
         });
         running.start();
+        // Once the run's readings have started: the display draws its first
+        // frame from them at once.
+        self.draw_progress(env);
         run_woken(env)
     }
 
     /// The address store of a chain the indexer runs, shared with its fetch
     /// loop and sources.
-    #[napi]
-    pub fn address_store(&self, chain_id: i64) -> napi::Result<AddressStore> {
+    pub(crate) fn address_store(&self, chain_id: i64) -> napi::Result<AddressStore> {
         self.running()?
             .chains
             .iter()
@@ -279,8 +325,7 @@ impl Indexer {
     }
 
     /// The supervisor's go-ahead: every chain of the run reached the head.
-    #[napi]
-    pub fn release_realtime(&self, env: Env) -> napi::Result<()> {
+    pub(crate) fn release_realtime(&self, env: Env) -> napi::Result<()> {
         self.running()?.release_realtime();
         run_woken(env)
     }
@@ -372,17 +417,10 @@ impl Indexer {
 
     /// What a split run's worker reports to its supervisor: its snapshot
     /// with JavaScript's counters and runtime, `host`, as an opaque string.
-    #[napi]
-    pub fn metrics_snapshot(&self, host: HostReport) -> napi::Result<String> {
+    pub(crate) fn metrics_snapshot(&self, host: HostReport) -> napi::Result<String> {
         self.readings
             .worker_report(host)
             .map_err(napi::Error::from_reason)
-    }
-
-    /// Whether every chain has reached its head or end block.
-    #[napi]
-    pub fn has_arrived_at_head(&self) -> napi::Result<bool> {
-        Ok(self.running()?.has_arrived_at_head())
     }
 }
 
@@ -409,15 +447,34 @@ impl Indexer {
     }
 }
 
+/// Where a chain fetches from.
+enum ChainSources {
+    /// The sources config.yaml names, if it names any.
+    Config(Option<ChainSourcesConfig>),
+    /// A test's, in their place.
+    Scripted {
+        sources: Vec<ScriptedSource>,
+        names: RegistrationNames,
+    },
+}
+
 /// A chain's address store, buffer, sources and fetch state, from where it
 /// starts.
 fn build_chain(
     chain: StartChain,
+    ChainInputs {
+        handlers,
+        events: on_event_registrations,
+        blocks: on_block_registrations,
+        transactions: on_transaction_registrations,
+    }: ChainInputs,
     progress: &ChainProgress,
-    host_sources: Vec<Arc<dyn DataSource>>,
-    config_sources: Option<ChainSourcesConfig>,
+    sources: ChainSources,
     rows: &ChainStartingRows,
     startup: &StartupConfig,
+    // What config.yaml declares of each contract: `simulate` items are read
+    // against it.
+    declared_contracts: &[HostContract],
     config: &StartConfig,
     is_in_reorg_threshold: bool,
     source_timing: Timing,
@@ -426,11 +483,8 @@ fn build_chain(
 ) -> napi::Result<Chain> {
     let StartChain {
         chain_id: _,
-        handlers,
-        on_event_registrations,
-        on_block_registrations,
-        on_transaction_registrations,
         bound_fields_json,
+        simulate,
     } = chain;
     let chain_config = startup
         .chains
@@ -451,18 +505,59 @@ fn build_chain(
         address_store_contracts(&startup.contract_names, &on_event_registrations)?,
     )?;
     let has_contract_register = !handlers.contract_register_indexes.is_empty();
+    let simulate = simulate.map(|items_json| {
+        (
+            items_json,
+            simulate::registration_names(&handlers.registrations),
+        )
+    });
     let chain_buffer = ChainBuffer::make(
         handlers.into_config(!startup.lowercase_addresses, start_block),
         &address_store,
     )?;
-    let mut chain_sources = host_sources;
-    if let Some(sources) = config_sources {
-        chain_sources.extend(
-            make_chain_sources(sources, &chain_buffer, &chain_logger)
-                .map_err(|error| napi::Error::from_reason(format!("{error:#}")))?
-                .into_iter()
-                .map(|source| Arc::new(source) as Arc<dyn DataSource>),
-        );
+    let mut chain_sources: Vec<Arc<dyn DataSource>> = Vec::new();
+    let mut simulate_delivery = None;
+    let mut end_block = progress.end_block;
+    if let Some((items_json, registrations)) = simulate {
+        let source = SimulateSource::new(
+            &simulate_chain(
+                startup,
+                declared_contracts,
+                chain_config,
+                progress,
+                items_json,
+                registrations,
+            ),
+            &chain_buffer,
+        )
+        .map_err(napi::Error::from_reason)?;
+        if end_block.is_none() {
+            end_block = Some(simulate_end_block(chain_config, source.end_block())?);
+        }
+        simulate_delivery = Some(source.delivery());
+        chain_sources = vec![Arc::new(source) as Arc<dyn DataSource>];
+    } else {
+        match sources {
+            ChainSources::Config(Some(sources)) => chain_sources.extend(
+                make_chain_sources(sources, &chain_buffer, &chain_logger, clock)
+                    .map_err(|error| napi::Error::from_reason(format!("{error:#}")))?
+                    .into_iter()
+                    .map(|source| Arc::new(source) as Arc<dyn DataSource>),
+            ),
+            ChainSources::Config(None) => {}
+            ChainSources::Scripted { sources, names } => {
+                for source in sources {
+                    source
+                        .bind(ScriptedChain {
+                            shared: chain_buffer.shared(),
+                            address_store: address_store.clone(),
+                            names: names.clone(),
+                        })
+                        .map_err(napi::Error::from_reason)?;
+                    chain_sources.push(source.data_source());
+                }
+            }
+        }
     }
     let source_manager = SourceManager::new(
         chain_sources,
@@ -474,9 +569,9 @@ fn build_chain(
     let params = ChainFetchParams {
         chain_id: progress.id,
         start_block,
-        end_block: progress.end_block,
+        end_block,
         on_event_registrations,
-        max_addr_in_partition: config.max_addr_in_partition,
+        max_addr_in_partition: config.max_addr_in_partition.into(),
         known_height: progress.source_block_number,
         stored_progress_block_number: progress.progress_block_number,
         on_block_registrations,
@@ -484,14 +579,14 @@ fn build_chain(
         block_lag: chain_config.block_lag,
         block_throttle: chain_config.block_throttle,
         first_event_block: progress.first_event_block_number,
-        client_filter_address_threshold: config.client_filter_address_threshold,
+        client_filter_address_threshold: config.client_filter_address_threshold.into(),
         should_rollback_on_reorg: config.should_rollback_on_reorg,
         // The resumed depth, not the config one: the pre-threshold lag must
         // match the window reorg detection compares.
         max_reorg_depth: progress.max_reorg_depth,
         has_contract_register,
         contract_start_blocks: contract_start_blocks(chain_config),
-        reorg_threshold_ready_tolerance: config.reorg_threshold_ready_tolerance,
+        reorg_threshold_ready_tolerance: config.reorg_threshold_ready_tolerance.into(),
     };
     let mut notices = Vec::new();
     let (fetch_config, facts, fetch_state) = make_chain_parts(
@@ -546,8 +641,74 @@ fn build_chain(
             num_events_processed: progress.num_events_processed,
             ready_at: progress.ready_at,
             safe_checkpoint_tracking,
+            simulate_delivery,
         },
     ))
+}
+
+/// Where a run the test gave no endBlock ends: the highest block its
+/// `simulate` items reach, which config.yaml's endBlock bounds.
+fn simulate_end_block(chain_config: &ConfigChain, highest_block: u64) -> napi::Result<i64> {
+    let highest_block = i64::try_from(highest_block).map_err(|_| {
+        napi::Error::from_reason(format!(
+            "The simulate items of chain {} reach block {highest_block}, past the highest block an indexer can run to.",
+            chain_config.id
+        ))
+    })?;
+    match chain_config.end_block {
+        Some(config_end_block) if highest_block > config_end_block => {
+            Err(napi::Error::from_reason(format!(
+                "Invalid block range for chain {}: the simulate items reach block {highest_block}, past config.endBlock ({config_end_block}). Give every item a block at most {config_end_block}.",
+                chain_config.id
+            )))
+        }
+        Some(_) | None => Ok(highest_block),
+    }
+}
+
+/// What a chain's `simulate` items are read against.
+fn simulate_chain(
+    startup: &StartupConfig,
+    declared_contracts: &[HostContract],
+    chain_config: &ConfigChain,
+    progress: &ChainProgress,
+    items_json: String,
+    registrations: Vec<simulate::RegistrationName>,
+) -> SimulateChain {
+    SimulateChain {
+        chain_id: chain_config.id.unsigned_abs(),
+        items_json,
+        first_block: u64::try_from(progress.progress_block_number + 1).unwrap_or(0),
+        end_block: progress
+            .end_block
+            .and_then(|end_block| u64::try_from(end_block).ok()),
+        chain_count: startup.chains.len(),
+        contracts: declared_contracts
+            .iter()
+            .map(|contract| DeclaredContract {
+                name: contract.name.clone(),
+                first_address: chain_config
+                    .contracts
+                    .iter()
+                    .find(|on_chain| on_chain.name.eq_ignore_ascii_case(&contract.name))
+                    .and_then(|on_chain| on_chain.addresses.first().cloned()),
+                events: contract
+                    .events
+                    .iter()
+                    .map(|event| DeclaredEvent {
+                        name: event.name.clone(),
+                        account_slots: event
+                            .svm
+                            .iter()
+                            .flat_map(|svm| &svm.accounts)
+                            .map(|slot| slot.name.clone())
+                            .collect(),
+                    })
+                    .collect(),
+            })
+            .collect(),
+        registrations,
+    }
 }
 
 /// The start blocks config.yaml gives the chain's contracts.

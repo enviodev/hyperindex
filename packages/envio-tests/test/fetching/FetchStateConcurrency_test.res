@@ -33,19 +33,19 @@ let sources: array<Scenario.sourceMock> = [{chain: 1}]
 type issuedQuery = {
   partitionId: string,
   fromBlock: int,
-  toBlock: MockSource.toBlock,
+  toBlock: ScriptedSource.toBlock,
   reservedItems: option<int>,
 }
 
 // The queries issued since the last call, in arrival order, each probe with
 // the buffer items it reserved.
 let takeNewQueries = (
-  mock: MockSource.t,
+  mock: ScriptedSource.t,
   ~indexer: IndexerRunner.t,
-  ~seen: array<MockSource.pendingItemsQuery>,
+  ~seen: array<ScriptedSource.pendingItemsQuery>,
 ) => {
   mock
-  ->MockSource.takeNewPendingItemsQueries(~seen)
+  ->ScriptedSource.takeNewPendingItemsQueries(~seen)
   ->Array.map((query): issuedQuery => {
     partitionId: query.partitionId,
     fromBlock: query.fromBlock,
@@ -58,7 +58,7 @@ let takeNewQueries = (
 }
 
 let itemsAt = (~blockNumber, ~count) =>
-  Array.fromInitializer(~length=count, logIndex => {MockSource.blockNumber, logIndex})
+  Array.fromInitializer(~length=count, logIndex => {ScriptedSource.blockNumber, logIndex})
 
 let probe = (~partitionId, ~fromBlock, ~reservedItems) => {
   partitionId,
@@ -92,7 +92,7 @@ describe("FetchState per-chain concurrency over the indexer loop", () => {
         Array.fromInitializer(
           ~length=30,
           index => {
-            MockSource.partitionId: index->Int.toString,
+            ScriptedSource.partitionId: index->Int.toString,
             reply: Respond({items: [], latestFetchedBlockNumber: 10}),
           },
         ),
@@ -179,7 +179,7 @@ describe("FetchState per-chain concurrency over the indexer loop", () => {
         Array.fromInitializer(
           ~length=11,
           index => {
-            MockSource.partitionId: "0",
+            ScriptedSource.partitionId: "0",
             fromBlock: 39 + index * 18,
             reply: Respond({items: []}),
           },

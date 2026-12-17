@@ -7,13 +7,14 @@ mod state;
 #[cfg(test)]
 mod testing;
 
-use crate::indexer::Indexer;
+use crate::indexer::config::RunConfig;
 use crate::indexer::readings::Readings;
-use crate::logger::Logger;
+use crate::logger::{BoundLogger, Level};
 use messages::{Asker, Question};
-use napi_derive::napi;
+use napi::Env;
 use parking_lot::Mutex;
 use render::{ColorLevel, Palette, SPINNER_INTERVAL_MS};
+use serde_json::json;
 use session::{Session, Size};
 use state::TuiInfo;
 use state::{Messages, State};
@@ -292,28 +293,22 @@ impl Write for LogWriter {
 
 /// The progress display. Drawn by a thread of its own, so it keeps animating
 /// while the indexer keeps the event loop busy.
-#[napi]
-pub struct Tui {
+struct Tui {
     commands: mpsc::Sender<Command>,
     running: bool,
 }
 
-#[napi]
 impl Tui {
-    /// Draws `indexer`'s chains, from its start. Logs what it can't load
-    /// through `logger`, with `boundFieldsJson` as the JavaScript logger binds
-    /// them.
-    #[napi(factory)]
-    pub fn start(
-        mut info: TuiInfo,
-        indexer: &Indexer,
-        logger: &Logger,
-        bound_fields_json: Vec<String>,
-    ) -> napi::Result<Self> {
-        let readings = indexer.readings();
-        let start_time = readings.start_time().ok_or_else(|| {
-            napi::Error::from_reason("The TUI draws an indexer that has started.")
-        })?;
+    /// Draws the run `readings` reads, from its start, with what `config` says
+    /// of the project. Logs what it can't load through `logger`.
+    fn start(config: &RunConfig, readings: Arc<Readings>, logger: BoundLogger) -> io::Result<Self> {
+        let project_dir = std::env::current_dir()
+            .map(|dir| dir.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let mut info = TuiInfo::of(config, project_dir);
+        let start_time = readings
+            .start_time()
+            .ok_or_else(|| io::Error::other("the TUI draws an indexer that has started"))?;
         let messages = Asker {
             url: format!("{}/api/hyperindex/init", info.envio_app_url),
             question: Question {
@@ -323,25 +318,24 @@ impl Tui {
                 hyper_sync_networks: std::mem::take(&mut info.hyper_sync_networks),
                 rpc_networks: std::mem::take(&mut info.rpc_networks),
             },
-            logger: logger.bind(bound_fields_json),
+            logger,
         };
-        if let Some(home) = crate::env::var("HOME") {
-            info.project_dir = format::home_relative(&info.project_dir, &home);
+        let process_env = crate::config_parsing::process_env::ProcessEnv::read();
+        if let Some(home) = process_env.home.as_deref() {
+            info.project_dir = format::home_relative(&info.project_dir, home);
         }
-        let to_napi =
-            |e: io::Error| napi::Error::from_reason(format!("Failed to start the TUI: {e}"));
-        let tty = Tty::open().map_err(to_napi)?;
-        tty.size().map_err(to_napi)?;
+        let tty = Tty::open()?;
+        tty.size()?;
         let mut session = Session::new(
             tty.clone(),
             Palette {
-                level: ColorLevel::detect(crate::env::var),
+                level: ColorLevel::detect(&process_env.color),
             },
         );
         if let Some(cursor) = cursor_position() {
             session.started_at(cursor);
         }
-        session.hide_cursor().map_err(to_napi)?;
+        session.hide_cursor()?;
         let (commands, receiver) = mpsc::channel();
         thread::Builder::new()
             .name("envio-tui".to_string())
@@ -354,8 +348,7 @@ impl Tui {
                     &readings,
                     receiver,
                 )
-            })
-            .map_err(to_napi)?;
+            })?;
         *DISPLAY.lock() = Some(commands.clone());
         messages.ask(commands.clone());
         Ok(Tui {
@@ -366,8 +359,7 @@ impl Tui {
 
     /// Draws the final frame and returns once it is on screen, so it can run
     /// from an exit handler.
-    #[napi]
-    pub fn stop(&mut self) {
+    fn stop(&mut self) {
         if !std::mem::replace(&mut self.running, false) {
             return;
         }
@@ -376,6 +368,38 @@ impl Tui {
         if self.commands.send(Command::Stop(ack)).is_ok() {
             let _ = done.recv_timeout(Duration::from_secs(2));
         }
+    }
+}
+
+/// Draws the run `readings` reads until the process ends: the display a
+/// process that draws for its run shows. One that can't start is logged
+/// through `logger`, and the run goes on without it.
+pub(crate) fn draw_until_exit(
+    env: Env,
+    config: &RunConfig,
+    readings: Arc<Readings>,
+    logger: &BoundLogger,
+) {
+    let started = Tui::start(config, readings, logger.clone())
+        .map_err(|error| format!("Failed to start the TUI: {error}"))
+        .and_then(|tui| {
+            let tui = Arc::new(Mutex::new(tui));
+            let finished = tui.clone();
+            crate::process_end::finish_with(env, move |_| {
+                finished.lock().stop();
+                Ok(())
+            })
+            .map_err(|error| {
+                tui.lock().stop();
+                error.reason.clone()
+            })
+        });
+    if let Err(message) = started {
+        logger.log(
+            Level::WARN,
+            "Failed to start the TUI. Continuing without it.",
+            &json!({ "err": message }),
+        );
     }
 }
 

@@ -51,7 +51,7 @@ describe("TypeScript handler loading in a CommonJS package", () => {
       );
 
     t.expect(error).toBe(
-      \`Failed to auto-load handler file: test/fixtures/ts_loader_commonjs/TransferHandlers.ts. Cause: Error: \${join(fixture, "TransferHandlers.ts")} can't load: envio handlers are ES modules, and \${join(fixture, "package.json")} doesn't declare them. Add "type": "module" to it.\`
+      \`\${join(fixture, "TransferHandlers.ts")} can't load: envio handlers are ES modules, and \${join(fixture, "package.json")} doesn't declare them. Add "type": "module" to it.\`
     );
   });
 });

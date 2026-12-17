@@ -80,14 +80,14 @@ let perChainScenario = Scenario.make(
   ~handlers,
 )
 
-let setCounter = (~block, ~count: bigint): MockSource.itemMock => {
+let setCounter = (~block, ~count: bigint): ScriptedSource.itemMock => {
   event: "Token.Transfer",
   blockNumber: block,
   logIndex: 0,
   params: dict{"value": count->(Utils.magic: bigint => unknown)},
 }
 
-let registerPool = (~block): MockSource.itemMock => {
+let registerPool = (~block): ScriptedSource.itemMock => {
   event: "Token.Deployed",
   blockNumber: block,
   logIndex: 1,
@@ -109,7 +109,7 @@ describe("Sibling-chain rollback with an in-flight query", () => {
   // how far the resulting rollback reaches.
   let runIncident = async (
     ~indexer: IndexerRunner.t,
-    ~source: (int, ~index: int=?) => MockSource.t,
+    ~source: (int, ~index: int=?) => ScriptedSource.t,
   ) => {
     let victim = source(1)
     let sibling = source(137)
@@ -374,10 +374,10 @@ describe("Sibling-chain rollback with a retired partition in flight", () => {
       let victim = source(1)
       let sibling = source(137)
       let oracle = "0x00000000000000000000000000000000000000aa"
-      let byOracle = (query: MockSource.pendingItemsQuery) =>
-        query->MockSource.addresses->Array.map(Address.toString) == [oracle]
-      let addressFree = (query: MockSource.pendingItemsQuery) =>
-        query->MockSource.addresses->Array.length === 0
+      let byOracle = (query: ScriptedSource.pendingItemsQuery) =>
+        query->ScriptedSource.addresses->Array.map(Address.toString) == [oracle]
+      let addressFree = (query: ScriptedSource.pendingItemsQuery) =>
+        query->ScriptedSource.addresses->Array.length === 0
       victim.resolveGetHeightOrThrow(1000)
       sibling.resolveGetHeightOrThrow(1000)
       // Below the reorg window both chains read to 800.

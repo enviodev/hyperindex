@@ -3,22 +3,31 @@
 //! rows point at, the record it checks a restart against, each chain's
 //! sources, the schema, and the `HostConfig` JavaScript reads.
 //!
-//! Rust keeps one serialized form of the config, the `envio_info` record it
-//! stores and diffs on a restart. Everything here is decoded from that record
-//! in one pass, so the runtime can't read the config differently from what it
-//! stored.
+//! Everything here is read off the typed public config, the same value the
+//! `envio_info` record serializes, so the runtime can't read the config
+//! differently from what it stores and diffs on a restart.
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use anyhow::{Context, Result, anyhow, bail};
+use napi::Env;
 use napi_derive::napi;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::Value;
 
 use crate::chain_buffer::Ecosystem;
-use crate::config_parsing::system_config::{SystemConfig, VERSION};
-use crate::indexer_env::{IndexerEnv, Terminal};
+use crate::config_parsing::human_config::svm::ArgType;
+use crate::config_parsing::human_config::{ColumnNameFormat, StartBlock as HumanStartBlock};
+use crate::config_parsing::indexer_config::{ChainIdMode, IndexerConfig, VERSION};
+use crate::config_parsing::process_env::ProcessEnv;
+use crate::config_parsing::public_config::{
+    ChainConfig, ContractConfig, EntityJson, EventParam, EventParamComponent, PublicConfigJson,
+    RpcConfig, SvmEventItem,
+};
+use crate::config_parsing::run_settings::{
+    ClickHouseSettings, HasuraSettings, RunCommand, RunSettings, ThrottleSettings,
+};
 use crate::sources::evm_hypersync::config::SerializationFormat;
 use crate::sources::source::{
     ChainSourcesConfig, HyperSyncOptions, RpcOptions, RpcSyncOptions, SourceFor,
@@ -32,19 +41,6 @@ pub(crate) enum StartBlock {
     Block(i64),
     /// The chain's head when storage first writes the chain's row.
     Latest,
-}
-
-impl<'de> Deserialize<'de> for StartBlock {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let value = Value::deserialize(deserializer)?;
-        if value.as_str() == Some("latest") {
-            return Ok(StartBlock::Latest);
-        }
-        value
-            .as_i64()
-            .map(StartBlock::Block)
-            .ok_or_else(|| serde::de::Error::custom("expected a block number or \"latest\""))
-    }
 }
 
 impl Serialize for StartBlock {
@@ -85,6 +81,13 @@ pub(crate) struct StartupConfig {
     pub chains: Vec<Chain>,
     /// Set for an `envio start --chain` process.
     pub isolated: bool,
+    /// The command that started the run, which a refusal tells the operator
+    /// to run again.
+    pub run_command: RunCommand,
+    /// config.yaml's `full_batch_size`.
+    pub batch_size: u32,
+    /// config.yaml's `rollback_on_reorg`.
+    pub should_rollback_on_reorg: bool,
     /// In id order, from every configured chain: an isolated process's ids
     /// must be the ones the whole schema was stored with.
     pub contract_names: Vec<String>,
@@ -111,145 +114,59 @@ impl StartupConfig {
     }
 }
 
-/// What the command decided rather than the project's files.
-#[napi(object)]
-#[derive(Clone, Debug, Default)]
-pub struct CommandFields {
-    /// The chains an `envio start --chain` process drives. Absent drives
-    /// every configured chain.
-    pub isolated_chains: Option<Vec<i64>>,
-    /// `envio dev`.
-    pub is_dev: Option<bool>,
-    /// The operator's `-d` / `--config` flags.
-    pub project_flags: Option<String>,
-}
-
-/// Where a process finds its project's config.
+/// `testing.runConfigFromUserApi`'s options.
 #[napi(object)]
 #[derive(Default)]
-pub struct LoadConfigOptions {
-    /// The project root. Defaults to the working directory.
-    pub directory: Option<String>,
-    /// Relative to `directory`. Defaults to `ENVIO_CONFIG`, else
-    /// `config.yaml`.
-    pub config_path: Option<String>,
-    pub command: Option<CommandFields>,
-}
-
-/// `fromUserApi`'s options.
-#[napi(object)]
-#[derive(Default)]
-pub struct FromUserApiOptions {
+pub(crate) struct FromUserApiOptions {
     pub schema: Option<String>,
     pub env: Option<HashMap<String, String>>,
     pub files: Option<HashMap<String, String>>,
-    /// Also generate the `.envio/types.d.ts` contents, so a caller can
-    /// type-check handlers against the config's generated `indexer` surface.
-    pub with_indexer_types: Option<bool>,
-    pub command: Option<CommandFields>,
+    pub overrides: Option<TestOverrides>,
 }
 
 /// The config a process runs, as Rust decoded it.
-pub(crate) struct IndexerConfig {
+pub(crate) struct RunConfig {
     pub startup: StartupConfig,
     pub schema: Arc<Schema>,
     /// The sources config.yaml names, by chain id, for every chain this
     /// process drives.
     pub sources: HashMap<i64, ChainSourcesConfig>,
     pub host: HostConfig,
+    /// How the run goes: its command and every environment variable the
+    /// runtime reads, read once with the config.
+    pub settings: Arc<RunSettings>,
 }
 
 /// The project's config, loaded once per process: what JavaScript reads it
 /// through, and what makes an indexer.
-#[napi]
-pub struct ProjectConfig {
-    pub(crate) inner: Arc<IndexerConfig>,
-    /// What `inner` was decoded from, for `isolate`.
-    record: Arc<Value>,
-    command: CommandFields,
-    env: Arc<IndexerEnv>,
-    indexer_types: Option<String>,
+#[napi(js_name = "RunConfig")]
+pub struct RunConfigHandle {
+    pub(crate) inner: Arc<RunConfig>,
+    /// What `inner` was decoded from, so a test can load it again under
+    /// other settings.
+    indexer_config: Arc<IndexerConfig>,
 }
 
 fn to_napi(error: anyhow::Error) -> napi::Error {
     napi::Error::from_reason(format!("{error:#}"))
 }
 
-fn read_env() -> napi::Result<IndexerEnv> {
-    use std::io::IsTerminal;
-    IndexerEnv::read(
-        &crate::env::var,
-        Terminal {
-            stdout_is_tty: std::io::stdout().is_terminal(),
-        },
-    )
-    .map_err(napi::Error::from_reason)
-}
-
 #[napi]
-impl ProjectConfig {
-    /// Parses the project's files the way every command does.
+impl RunConfigHandle {
+    /// Parses the working directory's project the way every command does:
+    /// `ENVIO_CONFIG`, else `config.yaml`, with its `.env` put into
+    /// `process.env` first.
     #[napi(factory)]
-    pub fn load(options: Option<LoadConfigOptions>) -> napi::Result<ProjectConfig> {
-        let options = options.unwrap_or_default();
-        let project_root = options.directory.unwrap_or_else(|| ".".to_string());
-        let config_path = options
+    pub fn load(env: Env) -> napi::Result<RunConfigHandle> {
+        crate::napi::put_dotenv_into_process(env, std::path::Path::new("."))?;
+        let config_path = ProcessEnv::read()
             .config_path
-            .or_else(|| crate::env::var("ENVIO_CONFIG"))
             .unwrap_or_else(|| "config.yaml".to_string());
-        let project_paths =
-            crate::project_paths::ParsedProjectPaths::new(&project_root, &config_path).map_err(
-                |e| napi::Error::from_reason(format!("Failed parsing project paths: {e}")),
-            )?;
-        let system = SystemConfig::parse_from_project_files(&project_paths).map_err(to_napi)?;
-        ProjectConfig::new(&system, options.command.unwrap_or_default(), None)
-    }
-
-    /// Parses an inline config the way a user's project would, without the
-    /// filesystem or the process environment: the schema, interpolation
-    /// variables and ABI/IDL file bodies are given.
-    #[napi(factory)]
-    pub fn from_user_api(
-        yaml: String,
-        options: Option<FromUserApiOptions>,
-    ) -> napi::Result<ProjectConfig> {
-        let options = options.unwrap_or_default();
-        let system = SystemConfig::parse_yaml(
-            &yaml,
-            options.schema.as_deref(),
-            &options.env.unwrap_or_default(),
-            &options.files.unwrap_or_default(),
-        )
-        .map_err(to_napi)?;
-        let indexer_types = if options.with_indexer_types.unwrap_or(false) {
-            let template = crate::codegen::codegen_templates::ProjectTemplate::from_config(&system)
-                .map_err(|e| {
-                    napi::Error::from_reason(format!("Failed generating indexer types: {e:#}"))
-                })?;
-            Some(template.indexer_types_dts().to_string())
-        } else {
-            None
-        };
-        ProjectConfig::new(&system, options.command.unwrap_or_default(), indexer_types)
-    }
-
-    /// The same config, driving only `chainIds`: what an `envio start
-    /// --chain` process loads.
-    #[napi]
-    pub fn isolate(&self, chain_ids: Vec<i64>) -> napi::Result<ProjectConfig> {
-        let command = CommandFields {
-            isolated_chains: Some(chain_ids),
-            ..self.command.clone()
-        };
-        let inner = IndexerConfig::from_record((*self.record).clone(), &command, &self.env)
-            .map_err(to_napi)?;
-        Ok(ProjectConfig {
-            inner: Arc::new(inner),
-            record: self.record.clone(),
-            command,
-            env: self.env.clone(),
-            indexer_types: self.indexer_types.clone(),
-        })
+        let project_paths = crate::project_paths::ParsedProjectPaths::new(".", &config_path)
+            .map_err(|e| napi::Error::from_reason(format!("Failed parsing project paths: {e}")))?;
+        let indexer_config =
+            IndexerConfig::parse_from_project_files(&project_paths).map_err(to_napi)?;
+        RunConfigHandle::for_run(Arc::new(indexer_config), |_| {})
     }
 
     /// What JavaScript reads off the config.
@@ -258,172 +175,241 @@ impl ProjectConfig {
         serde_json::to_value(&self.inner.host)
             .map_err(|error| napi::Error::from_reason(format!("{error}")))
     }
-
-    /// The generated `.envio/types.d.ts`, when `fromUserApi` asked for it.
-    #[napi(getter)]
-    pub fn indexer_types(&self) -> Option<String> {
-        self.indexer_types.clone()
-    }
 }
 
-impl ProjectConfig {
-    fn new(
-        system: &SystemConfig,
-        command: CommandFields,
-        indexer_types: Option<String>,
-    ) -> napi::Result<ProjectConfig> {
-        let record = system
-            .public_config_value()
-            .map_err(|e| napi::Error::from_reason(format!("Failed serializing config: {e}")))?;
-        let env = read_env()?;
-        let inner = IndexerConfig::from_record(record.clone(), &command, &env).map_err(to_napi)?;
-        Ok(ProjectConfig {
+impl RunConfigHandle {
+    /// The config a command's run loads: `indexer_config` with the settings
+    /// the environment gives, as `adjust` sets what the command decided and
+    /// changes them for this run.
+    pub(crate) fn for_run(
+        indexer_config: Arc<IndexerConfig>,
+        adjust: impl FnOnce(&mut RunSettings),
+    ) -> napi::Result<RunConfigHandle> {
+        let inner = RunConfig::for_run(&indexer_config, adjust).map_err(to_napi)?;
+        Ok(RunConfigHandle {
             inner: Arc::new(inner),
-            record: Arc::new(record),
-            command,
-            env: Arc::new(env),
-            indexer_types,
+            indexer_config,
+        })
+    }
+
+    /// The same config, made again with `change` made to its settings.
+    fn with_settings(
+        &self,
+        change: impl FnOnce(&mut RunSettings),
+    ) -> napi::Result<RunConfigHandle> {
+        let mut settings = (*self.inner.settings).clone();
+        change(&mut settings);
+        let inner = RunConfig::new(&self.indexer_config, Arc::new(settings)).map_err(to_napi)?;
+        Ok(RunConfigHandle {
+            inner: Arc::new(inner),
+            indexer_config: self.indexer_config.clone(),
         })
     }
 }
 
-// --- The stored record's shape, as the runtime reads it. ---
+// --- Only tests call these. ---
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct PublicConfig {
-    name: String,
-    description: Option<String>,
-    handlers: Option<String>,
-    full_batch_size: Option<u32>,
-    rollback_on_reorg: Option<bool>,
-    #[serde(default)]
-    save_full_history: bool,
-    #[serde(default)]
-    raw_events: bool,
-    chain_id_mode: Option<Value>,
-    default_cross_chain: Option<bool>,
-    storage: StorageJson,
-    evm: Option<EcosystemJson>,
-    fuel: Option<EcosystemJson>,
-    svm: Option<EcosystemJson>,
-    #[serde(default)]
-    enums: BTreeMap<String, Vec<String>>,
-    #[serde(default)]
-    entities: Vec<Value>,
+/// Parses an inline config the way a user's project would, without the
+/// filesystem: the schema, interpolation variables and ABI/IDL file bodies
+/// are given. Runtime settings still come from the process environment.
+#[napi(namespace = "testing")]
+pub(crate) fn run_config_from_user_api(
+    yaml: String,
+    options: Option<FromUserApiOptions>,
+) -> napi::Result<RunConfigHandle> {
+    let options = options.unwrap_or_default();
+    let indexer_config = IndexerConfig::parse_yaml(
+        &yaml,
+        options.schema.as_deref(),
+        &options.env.unwrap_or_default(),
+        &options.files.unwrap_or_default(),
+    )
+    .map_err(to_napi)?;
+    RunConfigHandle::for_run(Arc::new(indexer_config), |settings| {
+        if let Some(overrides) = options.overrides {
+            overrides.apply_to(settings);
+        }
+    })
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct StorageJson {
-    postgres: bool,
-    #[serde(default)]
-    clickhouse: bool,
-    postgres_column_name_format: Option<String>,
-    clickhouse_column_name_format: Option<String>,
+/// Where a test's ClickHouse is.
+#[napi(object, namespace = "testing")]
+pub(crate) struct TestClickHouse {
+    pub host: String,
+    pub username: String,
+    pub password: String,
+    pub database: String,
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct EcosystemJson {
-    chains: Vec<ChainJson>,
-    #[serde(default)]
-    contracts: BTreeMap<String, ContractJson>,
-    /// SVM's name for its contracts.
-    #[serde(default)]
-    programs: BTreeMap<String, ContractJson>,
-    address_format: Option<String>,
-    #[serde(default)]
-    global_block_fields: Vec<String>,
-    #[serde(default)]
-    global_transaction_fields: Vec<String>,
+/// The same config with the ClickHouse a test made, or with none to reach.
+#[napi(namespace = "testing")]
+pub(crate) fn run_config_with_click_house(
+    config: &RunConfigHandle,
+    click_house: Option<TestClickHouse>,
+) -> napi::Result<RunConfigHandle> {
+    config.with_settings(|settings| {
+        settings.click_house =
+            click_house.map_or_else(ClickHouseSettings::default, |click_house| {
+                ClickHouseSettings {
+                    host: Some(click_house.host),
+                    username: Some(click_house.username),
+                    password: Some(click_house.password),
+                    database: Some(click_house.database),
+                    replicated: false,
+                    database_engine: None,
+                }
+            });
+    })
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct ChainJson {
-    name: String,
-    id: i64,
-    start_block: StartBlock,
-    end_block: Option<i64>,
-    max_reorg_depth: Option<i64>,
-    #[serde(default)]
-    block_lag: i64,
-    #[serde(default)]
-    block_throttle: i64,
-    hypersync: Option<String>,
-    #[serde(default)]
-    rpcs: Vec<RpcJson>,
-    #[serde(default)]
-    contracts: BTreeMap<String, ChainContractJson>,
+/// Where a test's Hasura is, and how a run reaches it.
+#[napi(object, namespace = "testing")]
+pub(crate) struct TestHasura {
+    pub enabled: bool,
+    pub graphql_endpoint: String,
+    pub role: String,
+    pub secret: String,
+    pub response_limit: Option<u32>,
+    pub aggregate_entities: Vec<String>,
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct RpcJson {
-    url: String,
-    #[serde(rename = "for")]
-    source_for: String,
-    ws: Option<String>,
-    headers: Option<HashMap<String, String>>,
-    initial_block_interval: Option<u32>,
-    backoff_multiplicative: Option<f64>,
-    acceleration_additive: Option<u32>,
-    interval_ceiling: Option<u32>,
-    backoff_millis: Option<u32>,
-    fallback_stall_timeout: Option<u32>,
-    query_timeout_millis: Option<u32>,
-    polling_interval: Option<u32>,
+/// The same config with the Hasura a test made.
+#[napi(namespace = "testing")]
+pub(crate) fn run_config_with_hasura(
+    config: &RunConfigHandle,
+    hasura: TestHasura,
+) -> napi::Result<RunConfigHandle> {
+    config.with_settings(|settings| {
+        settings.hasura = HasuraSettings {
+            enabled: hasura.enabled,
+            response_limit: hasura.response_limit,
+            graphql_endpoint: hasura.graphql_endpoint,
+            role: hasura.role,
+            secret: hasura.secret,
+            aggregate_entities: hasura.aggregate_entities,
+        };
+    })
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct ChainContractJson {
-    #[serde(default)]
-    addresses: Vec<String>,
-    start_block: Option<i64>,
+/// What a test sets that a user has no say over: the command, values that
+/// make a scenario reach a state that would otherwise take thousands of
+/// blocks or addresses, and a split run's worker without its supervisor.
+#[napi(object, namespace = "testing")]
+#[derive(Default)]
+pub(crate) struct TestOverrides {
+    /// `envio dev` rather than `envio start`.
+    pub dev: Option<bool>,
+    pub isolated_chains: Option<Vec<i64>>,
+    pub project_flags: Option<String>,
+    pub hold_realtime: Option<bool>,
+    pub indexing_max_buffer_size: Option<u32>,
+    pub in_memory_objects_target: Option<u32>,
+    pub max_partition_size: Option<u32>,
+    pub client_filter_address_threshold: Option<u32>,
+    pub reorg_threshold_ready_tolerance: Option<u32>,
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct ContractJson {
-    abi: Value,
-    handler: Option<String>,
-    #[serde(default)]
-    events: Vec<EventJson>,
-    svm_abi: Option<SvmAbiJson>,
+impl TestOverrides {
+    fn apply_to(self, settings: &mut RunSettings) {
+        let TestOverrides {
+            dev,
+            isolated_chains,
+            project_flags,
+            hold_realtime,
+            indexing_max_buffer_size,
+            in_memory_objects_target,
+            max_partition_size,
+            client_filter_address_threshold,
+            reorg_threshold_ready_tolerance,
+        } = self;
+        if let Some(dev) = dev {
+            settings.command = if dev {
+                RunCommand::Dev
+            } else {
+                RunCommand::Start
+            };
+        }
+        if isolated_chains.is_some() {
+            settings.isolated_chains = isolated_chains;
+        }
+        if let Some(project_flags) = project_flags {
+            settings.project_flags = project_flags;
+        }
+        settings.hold_realtime = hold_realtime.unwrap_or(settings.hold_realtime);
+        let set = |value: &mut u32, to: Option<u32>| *value = to.unwrap_or(*value);
+        set(
+            &mut settings.indexing_max_buffer_size,
+            indexing_max_buffer_size,
+        );
+        set(
+            &mut settings.in_memory_objects_target,
+            in_memory_objects_target,
+        );
+        set(&mut settings.max_partition_size, max_partition_size);
+        set(
+            &mut settings.client_filter_address_threshold,
+            client_filter_address_threshold,
+        );
+        set(
+            &mut settings.reorg_threshold_ready_tolerance,
+            reorg_threshold_ready_tolerance,
+        );
+    }
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct SvmAbiJson {
-    #[serde(default)]
-    defined_types: Value,
+/// The same config with what `overrides` sets.
+#[napi(namespace = "testing")]
+pub(crate) fn run_config_with_overrides(
+    config: &RunConfigHandle,
+    overrides: TestOverrides,
+) -> napi::Result<RunConfigHandle> {
+    config.with_settings(|settings| overrides.apply_to(settings))
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct EventJson {
-    name: String,
-    sighash: Option<String>,
-    #[serde(default)]
-    params: Vec<ParamJson>,
-    kind: Option<String>,
-    block_fields: Option<Vec<String>>,
-    transaction_fields: Option<Vec<String>>,
-    svm: Option<Value>,
+/// The `.envio/types.d.ts` codegen writes for the config, so a test can
+/// type-check handlers against its generated `indexer` surface.
+#[napi(namespace = "testing")]
+pub(crate) fn indexer_types(config: &RunConfigHandle) -> napi::Result<String> {
+    let template =
+        crate::codegen::codegen_templates::ProjectTemplate::from_config(&config.indexer_config)
+            .map_err(|e| {
+                napi::Error::from_reason(format!("Failed generating indexer types: {e:#}"))
+            })?;
+    Ok(template.indexer_types_dts().to_string())
 }
 
 /// An EVM event param, `indexed` and `components` spelled out.
-#[derive(Deserialize, Serialize, Clone, Debug)]
+#[derive(Serialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
-struct ParamJson {
-    name: String,
-    abi_type: String,
-    #[serde(default)]
-    indexed: bool,
+pub(crate) struct ParamJson {
+    pub(crate) name: String,
+    pub(crate) abi_type: String,
+    pub(crate) indexed: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
-    components: Option<Vec<ParamJson>>,
+    pub(crate) components: Option<Vec<ParamJson>>,
+}
+
+impl From<EventParam> for ParamJson {
+    fn from(param: EventParam) -> Self {
+        ParamJson {
+            name: param.name,
+            abi_type: param.abi_type,
+            indexed: param.indexed,
+            components: param.components.map(components_of),
+        }
+    }
+}
+
+fn components_of(components: Vec<EventParamComponent>) -> Vec<ParamJson> {
+    components
+        .into_iter()
+        .map(|component| ParamJson {
+            name: component.name,
+            abi_type: component.abi_type,
+            indexed: false,
+            components: component.components.map(components_of),
+        })
+        .collect()
 }
 
 // --- What JavaScript reads. ---
@@ -432,34 +418,32 @@ struct ParamJson {
 #[derive(Serialize, Debug)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct HostConfig {
-    name: String,
+    pub(crate) name: String,
     #[serde(skip_serializing_if = "Option::is_none")]
-    description: Option<String>,
+    pub(crate) description: Option<String>,
     /// Where handler files are auto-loaded from.
-    handlers: String,
-    ecosystem: &'static str,
-    is_dev: bool,
-    /// An `envio start --chain` process.
-    isolated: bool,
-    should_rollback_on_reorg: bool,
-    should_save_full_history: bool,
-    enable_raw_events: bool,
+    pub(crate) handlers: String,
+    pub(crate) ecosystem: &'static str,
+    pub(crate) should_save_full_history: bool,
+    pub(crate) enable_raw_events: bool,
     /// False when `disable_default_cross_chain: true`: the default for
     /// effects that don't state their own.
-    default_cross_chain: bool,
-    batch_size: u32,
-    chain_id_mode: Value,
-    lowercase_addresses: bool,
+    pub(crate) default_cross_chain: bool,
+    pub(crate) chain_id_mode: ChainIdMode,
+    pub(crate) lowercase_addresses: bool,
     storage: HostStorage,
     /// Every contract the project declares, by its capitalized name.
-    contracts: Vec<HostContract>,
+    pub(crate) contracts: Vec<HostContract>,
     /// In id order, from every configured chain, isolated or not: the ids
     /// address rows are stored by.
-    contract_names: Vec<String>,
+    pub(crate) contract_names: Vec<String>,
     /// The chains this process drives, in config order.
-    chains: Vec<HostChain>,
-    enums: BTreeMap<String, Vec<String>>,
-    entities: Vec<Value>,
+    pub(crate) chains: Vec<HostChain>,
+    pub(crate) enums: BTreeMap<String, Vec<String>>,
+    pub(crate) entities: Vec<EntityJson>,
+    /// The run's settings that processing reads.
+    pub(crate) in_memory_objects_target: u32,
+    pub(crate) throttle: ThrottleSettings,
 }
 
 #[derive(Serialize, Debug)]
@@ -467,106 +451,62 @@ pub(crate) struct HostConfig {
 struct HostStorage {
     postgres: bool,
     clickhouse: bool,
-    postgres_column_name_format: String,
-    clickhouse_column_name_format: String,
+    postgres_column_name_format: ColumnNameFormat,
+    clickhouse_column_name_format: ColumnNameFormat,
 }
 
 #[derive(Serialize, Debug)]
 #[serde(rename_all = "camelCase")]
-struct HostContract {
-    name: String,
+pub(crate) struct HostContract {
+    pub(crate) name: String,
     /// EVM and Fuel: the contract's ABI. Null for an SVM program.
-    abi: Value,
+    pub(crate) abi: Value,
     #[serde(skip_serializing_if = "Option::is_none")]
-    handler: Option<String>,
-    events: Vec<HostEvent>,
+    pub(crate) handler: Option<String>,
+    pub(crate) events: Vec<HostEvent>,
     /// SVM: the program's defined-types registry.
     #[serde(skip_serializing_if = "Option::is_none")]
-    svm_defined_types: Option<Value>,
+    pub(crate) svm_defined_types: Option<BTreeMap<String, ArgType>>,
 }
 
 #[derive(Serialize, Debug)]
 #[serde(rename_all = "camelCase")]
-struct HostEvent {
-    name: String,
+pub(crate) struct HostEvent {
+    pub(crate) name: String,
     /// Absent for an anonymous EVM event.
     #[serde(skip_serializing_if = "Option::is_none")]
-    sighash: Option<String>,
-    params: Vec<ParamJson>,
+    pub(crate) sighash: Option<String>,
+    pub(crate) params: Vec<ParamJson>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    kind: Option<String>,
+    pub(crate) kind: Option<String>,
     /// EVM: the block fields the event selects, the always-selected number,
     /// timestamp and hash first.
-    block_fields: Vec<String>,
+    pub(crate) block_fields: Vec<String>,
     /// EVM: the transaction fields the event selects.
-    transaction_fields: Vec<String>,
+    pub(crate) transaction_fields: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    svm: Option<Value>,
+    pub(crate) svm: Option<SvmEventItem>,
 }
 
 #[derive(Serialize, Debug)]
 #[serde(rename_all = "camelCase")]
-struct HostChain {
-    id: i64,
-    name: String,
+pub(crate) struct HostChain {
+    pub(crate) id: i64,
+    pub(crate) name: String,
     /// What config.yaml says, never rewritten.
-    start_block: StartBlock,
+    pub(crate) start_block: StartBlock,
     #[serde(skip_serializing_if = "Option::is_none")]
-    end_block: Option<i64>,
-    contracts: Vec<HostChainContract>,
-    sources: HostSources,
+    pub(crate) end_block: Option<i64>,
+    pub(crate) contracts: Vec<HostChainContract>,
 }
 
 #[derive(Serialize, Debug)]
 #[serde(rename_all = "camelCase")]
-struct HostChainContract {
-    name: String,
-    addresses: Vec<String>,
+pub(crate) struct HostChainContract {
+    pub(crate) name: String,
+    pub(crate) addresses: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    start_block: Option<i64>,
-}
-
-/// The sources config.yaml names for a chain, as Rust makes them.
-#[derive(Serialize, Debug)]
-#[serde(rename_all = "camelCase")]
-struct HostSources {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    hyper_sync: Option<String>,
-    rpcs: Vec<HostRpc>,
-}
-
-#[derive(Serialize, Debug)]
-#[serde(rename_all = "camelCase")]
-struct HostRpc {
-    url: String,
-    source_for: &'static str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    ws: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    headers: Option<BTreeMap<String, String>>,
-    /// With the environment's overrides applied.
-    sync_config: HostRpcSync,
-}
-
-#[derive(Serialize, Debug)]
-#[serde(rename_all = "camelCase")]
-struct HostRpcSync {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    initial_block_interval: Option<u32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    backoff_multiplicative: Option<f64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    acceleration_additive: Option<u32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    interval_ceiling: Option<u32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    backoff_millis: Option<u32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    query_timeout_millis: Option<u32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    fallback_stall_timeout: Option<u32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    polling_interval: Option<u32>,
+    pub(crate) start_block: Option<i64>,
 }
 
 /// Every event's block fields start with these, whatever it selects.
@@ -595,67 +535,149 @@ fn ordered_set<'a>(fields: impl IntoIterator<Item = &'a str>) -> Vec<String> {
     seen
 }
 
-impl IndexerConfig {
-    #[cfg(test)]
-    pub(crate) fn new(
-        system: &SystemConfig,
-        command: &CommandFields,
-        env: &IndexerEnv,
+/// One ecosystem's part of the public config.
+struct EcosystemConfig<'a> {
+    chains: Vec<ChainConfig>,
+    contracts: BTreeMap<&'a str, ContractConfig>,
+    lowercase_addresses: bool,
+    global_block_fields: Vec<String>,
+    global_transaction_fields: Vec<String>,
+}
+
+fn to_i64(value: u64, what: &str) -> Result<i64> {
+    i64::try_from(value).with_context(|| format!("The {what} {value} is too large"))
+}
+
+impl RunConfig {
+    /// The config a command runs: `indexer_config` with the settings the
+    /// environment gives, as `adjust` sets what the command decided and
+    /// changes them for this run.
+    pub(crate) fn for_run(
+        indexer_config: &IndexerConfig,
+        adjust: impl FnOnce(&mut RunSettings),
     ) -> Result<Self> {
-        Self::from_record(system.public_config_value()?, command, env)
+        let mut settings = RunSettings::from_process().map_err(|error| anyhow!(error))?;
+        adjust(&mut settings);
+        RunConfig::new(indexer_config, Arc::new(settings))
     }
 
-    /// Decodes the `envio_info` record, chains included.
-    fn from_record(record: Value, command: &CommandFields, env: &IndexerEnv) -> Result<Self> {
-        let schema = Schema::from_config_value(&record)?;
-        let config: PublicConfig =
-            serde_json::from_value(record.clone()).context("Invalid indexer config")?;
-        let (ecosystem, ecosystem_json) = match (config.evm, config.fuel, config.svm) {
-            (Some(evm), None, None) => (Ecosystem::Evm, evm),
-            (None, Some(fuel), None) => (Ecosystem::Fuel, fuel),
-            (None, None, Some(svm)) => (Ecosystem::Svm, svm),
+    /// Decodes the config a process runs, chains included.
+    pub(crate) fn new(indexer_config: &IndexerConfig, settings: Arc<RunSettings>) -> Result<Self> {
+        let config = indexer_config.public_config()?;
+        let envio_info =
+            envio_info_of(serde_json::to_value(&config).context("Failed serializing the config")?);
+        let schema = Schema::from_public_config(&config)?;
+        let PublicConfigJson {
+            name,
+            description,
+            handlers,
+            full_batch_size,
+            rollback_on_reorg,
+            save_full_history,
+            raw_events,
+            chain_id_mode,
+            default_cross_chain,
+            storage,
+            evm,
+            fuel,
+            svm,
+            enums,
+            entities,
+            ..
+        } = config;
+        let (ecosystem, ecosystem_config) = match (evm, fuel, svm) {
+            (Some(evm), None, None) => (
+                Ecosystem::Evm,
+                EcosystemConfig {
+                    chains: evm.chains,
+                    contracts: evm.contracts,
+                    lowercase_addresses: evm.address_format == "lowercase",
+                    global_block_fields: evm.global_block_fields,
+                    global_transaction_fields: evm.global_transaction_fields,
+                },
+            ),
+            (None, Some(fuel), None) => (
+                Ecosystem::Fuel,
+                EcosystemConfig {
+                    chains: fuel.chains,
+                    contracts: fuel.contracts,
+                    lowercase_addresses: false,
+                    global_block_fields: vec![],
+                    global_transaction_fields: vec![],
+                },
+            ),
+            (None, None, Some(svm)) => (
+                Ecosystem::Svm,
+                EcosystemConfig {
+                    chains: svm.chains,
+                    contracts: svm.programs,
+                    lowercase_addresses: false,
+                    global_block_fields: vec![],
+                    global_transaction_fields: vec![],
+                },
+            ),
             _ => bail!("Invalid indexer config: expected exactly one of evm, fuel or svm"),
         };
-        let lowercase_addresses = ecosystem_json.address_format.as_deref() == Some("lowercase");
-        let declared = match ecosystem {
-            Ecosystem::Svm => &ecosystem_json.programs,
-            Ecosystem::Evm | Ecosystem::Fuel => &ecosystem_json.contracts,
-        };
-        let declared_names: Vec<String> = declared.keys().map(|name| name.capitalize()).collect();
-
-        let all_chains: Vec<Chain> = ecosystem_json
-            .chains
-            .iter()
-            .map(|chain| Chain {
-                id: chain.id,
-                start_block: chain.start_block,
-                end_block: chain.end_block,
-                max_reorg_depth: max_reorg_depth(ecosystem, chain.max_reorg_depth),
-                block_lag: chain.block_lag,
-                block_throttle: chain.block_throttle,
-                // Fuel and SVM chains are only ever fetched from HyperSync.
-                powered_by_hyper_sync: ecosystem != Ecosystem::Evm || chain.hypersync.is_some(),
-                contracts: declared_names
-                    .iter()
-                    // An SVM program the config left off a chain has nothing
-                    // to index there, and no dynamic registration can add it
-                    // later.
-                    .filter(|name| {
-                        ecosystem != Ecosystem::Svm || chain.contracts.contains_key(*name)
-                    })
-                    .map(|name| {
-                        let on_chain = chain.contracts.get(name);
-                        Contract {
-                            name: name.clone(),
-                            addresses: on_chain
-                                .map(|contract| contract.addresses.clone())
-                                .unwrap_or_default(),
-                            start_block: on_chain.and_then(|contract| contract.start_block),
-                        }
-                    })
-                    .collect(),
-            })
+        let EcosystemConfig {
+            chains: chain_configs,
+            contracts: declared,
+            lowercase_addresses,
+            global_block_fields,
+            global_transaction_fields,
+        } = ecosystem_config;
+        let declared_names: Vec<String> = declared
+            .keys()
+            .map(|name| name.to_string().capitalize())
             .collect();
+
+        let all_chains: Vec<Chain> = chain_configs
+            .iter()
+            .map(|chain| {
+                Ok(Chain {
+                    id: to_i64(chain.id, "chain id")?,
+                    start_block: match chain.start_block {
+                        HumanStartBlock::Number(block) => {
+                            StartBlock::Block(to_i64(block, "start block")?)
+                        }
+                        HumanStartBlock::Tag(_) => StartBlock::Latest,
+                    },
+                    end_block: chain
+                        .end_block
+                        .map(|block| to_i64(block, "end block"))
+                        .transpose()?,
+                    max_reorg_depth: max_reorg_depth(
+                        ecosystem,
+                        chain.max_reorg_depth.map(i64::from),
+                    ),
+                    block_lag: chain.block_lag.map_or(0, i64::from),
+                    block_throttle: chain.block_throttle.map_or(0, i64::from),
+                    // Fuel and SVM chains are only ever fetched from HyperSync.
+                    powered_by_hyper_sync: ecosystem != Ecosystem::Evm || chain.hypersync.is_some(),
+                    contracts: declared_names
+                        .iter()
+                        // An SVM program the config left off a chain has
+                        // nothing to index there, and no dynamic registration
+                        // can add it later.
+                        .filter(|name| {
+                            ecosystem != Ecosystem::Svm || chain.contracts.contains_key(*name)
+                        })
+                        .map(|name| {
+                            let on_chain = chain.contracts.get(name);
+                            Ok(Contract {
+                                name: name.clone(),
+                                addresses: on_chain
+                                    .map(|contract| contract.addresses.clone())
+                                    .unwrap_or_default(),
+                                start_block: on_chain
+                                    .and_then(|contract| contract.start_block)
+                                    .map(|block| to_i64(block, "start block"))
+                                    .transpose()?,
+                            })
+                        })
+                        .collect::<Result<_>>()?,
+                })
+            })
+            .collect::<Result<_>>()?;
         let contract_names = crate::address_store::canonical_contract_names(
             all_chains
                 .iter()
@@ -663,163 +685,157 @@ impl IndexerConfig {
                 .collect(),
         );
 
-        let isolated = command.isolated_chains.is_some();
-        if let Some(ids) = &command.isolated_chains {
+        let isolated = settings.isolated_chains.is_some();
+        if let Some(ids) = &settings.isolated_chains {
             isolation_check(&schema, ids, &all_chains)?;
         }
         let is_driven = |id: i64| {
-            command
+            settings
                 .isolated_chains
                 .as_ref()
                 .is_none_or(|ids| ids.contains(&id))
         };
-        // In config order, so a repeated `--chain` collapses.
-        let chains: Vec<Chain> = all_chains
+        // In config order, so a repeated `--chain` collapses. Each chain with
+        // the config it was decoded from.
+        let driven: Vec<(Chain, &ChainConfig)> = all_chains
             .into_iter()
-            .filter(|chain| is_driven(chain.id))
+            .zip(&chain_configs)
+            .filter(|(chain, _)| is_driven(chain.id))
             .collect();
 
-        let sources: HashMap<i64, ChainSourcesConfig> = ecosystem_json
-            .chains
+        let sources: HashMap<i64, ChainSourcesConfig> = driven
             .iter()
-            .filter(|chain| is_driven(chain.id))
-            .map(|chain| {
+            .map(|(chain, config)| {
                 Ok((
                     chain.id,
-                    chain_sources(chain, ecosystem, env, env.max_partition_size)?,
+                    chain_sources(
+                        chain.id,
+                        config,
+                        ecosystem,
+                        &settings,
+                        settings.max_partition_size,
+                    )?,
                 ))
             })
             .collect::<Result<_>>()?;
 
-        let (global_block_fields, global_transaction_fields) = (
-            &ecosystem_json.global_block_fields,
-            &ecosystem_json.global_transaction_fields,
-        );
-        let contracts: Vec<HostContract> = declared
+        let host_chains: Vec<HostChain> = driven
             .iter()
-            .map(|(name, contract)| HostContract {
-                name: name.capitalize(),
-                abi: contract.abi.clone(),
-                handler: contract.handler.clone(),
-                events: contract
-                    .events
+            .map(|(chain, config)| HostChain {
+                id: chain.id,
+                name: config.name.clone(),
+                start_block: chain.start_block,
+                end_block: chain.end_block,
+                contracts: chain
+                    .contracts
                     .iter()
-                    .map(|event| HostEvent {
-                        name: event.name.clone(),
-                        sighash: event.sighash.clone(),
-                        params: event.params.clone(),
-                        kind: event.kind.clone(),
-                        block_fields: match ecosystem {
-                            Ecosystem::Evm => ordered_set(
-                                ALWAYS_SELECTED_BLOCK_FIELDS.into_iter().chain(
+                    .map(|contract| HostChainContract {
+                        name: contract.name.clone(),
+                        addresses: contract.addresses.clone(),
+                        start_block: contract.start_block,
+                    })
+                    .collect(),
+            })
+            .collect();
+        let chains: Vec<Chain> = driven.into_iter().map(|(chain, _)| chain).collect();
+
+        let contracts: Vec<HostContract> = declared
+            .into_iter()
+            .map(|(name, contract)| {
+                Ok(HostContract {
+                    name: name.to_string().capitalize(),
+                    abi: serde_json::from_str(contract.abi.get())
+                        .with_context(|| format!("Invalid ABI of contract {name}"))?,
+                    handler: contract.handler,
+                    events: contract
+                        .events
+                        .into_iter()
+                        .map(|event| HostEvent {
+                            block_fields: match ecosystem {
+                                Ecosystem::Evm => ordered_set(
+                                    ALWAYS_SELECTED_BLOCK_FIELDS.into_iter().chain(
+                                        event
+                                            .block_fields
+                                            .as_ref()
+                                            .unwrap_or(&global_block_fields)
+                                            .iter()
+                                            .map(String::as_str),
+                                    ),
+                                ),
+                                Ecosystem::Fuel | Ecosystem::Svm => vec![],
+                            },
+                            transaction_fields: match ecosystem {
+                                Ecosystem::Evm => ordered_set(
                                     event
-                                        .block_fields
+                                        .transaction_fields
                                         .as_ref()
-                                        .unwrap_or(global_block_fields)
+                                        .unwrap_or(&global_transaction_fields)
                                         .iter()
                                         .map(String::as_str),
                                 ),
-                            ),
-                            Ecosystem::Fuel | Ecosystem::Svm => vec![],
-                        },
-                        transaction_fields: match ecosystem {
-                            Ecosystem::Evm => ordered_set(
-                                event
-                                    .transaction_fields
-                                    .as_ref()
-                                    .unwrap_or(global_transaction_fields)
-                                    .iter()
-                                    .map(String::as_str),
-                            ),
-                            Ecosystem::Fuel | Ecosystem::Svm => vec![],
-                        },
-                        svm: event.svm.clone(),
-                    })
-                    .collect(),
-                svm_defined_types: contract
-                    .svm_abi
-                    .as_ref()
-                    .map(|svm_abi| svm_abi.defined_types.clone()),
-            })
-            .collect();
-
-        let host_chains: Vec<HostChain> = ecosystem_json
-            .chains
-            .iter()
-            .filter(|chain| is_driven(chain.id))
-            .map(|chain| {
-                let config_chain = chains
-                    .iter()
-                    .find(|config_chain| config_chain.id == chain.id)
-                    .expect("every driven chain is decoded");
-                HostChain {
-                    id: chain.id,
-                    name: chain.name.clone(),
-                    start_block: chain.start_block,
-                    end_block: chain.end_block,
-                    contracts: config_chain
-                        .contracts
-                        .iter()
-                        .map(|contract| HostChainContract {
-                            name: contract.name.clone(),
-                            addresses: contract.addresses.clone(),
-                            start_block: contract.start_block,
+                                Ecosystem::Fuel | Ecosystem::Svm => vec![],
+                            },
+                            name: event.name,
+                            sighash: event.sighash,
+                            params: event.params.into_iter().map(ParamJson::from).collect(),
+                            kind: event.kind,
+                            svm: event.svm,
                         })
                         .collect(),
-                    sources: host_sources(chain, env),
-                }
+                    svm_defined_types: contract
+                        .svm_abi
+                        .map(|svm_abi| svm_abi.defined_types)
+                        .filter(|defined_types| !defined_types.is_empty()),
+                })
             })
-            .collect();
+            .collect::<Result<_>>()?;
 
         let format =
-            |format: &Option<String>| format.clone().unwrap_or_else(|| "original".to_string());
+            |format: Option<ColumnNameFormat>| format.unwrap_or(ColumnNameFormat::Original);
         let host = HostConfig {
-            name: config.name,
-            description: config.description,
-            handlers: config
-                .handlers
-                .unwrap_or_else(|| "src/handlers".to_string()),
+            name: name.to_string(),
+            description: description.map(str::to_string),
+            handlers: handlers.unwrap_or("src/handlers").to_string(),
             ecosystem: ecosystem_name(ecosystem),
-            is_dev: command.is_dev.unwrap_or(false),
-            isolated,
-            should_rollback_on_reorg: config.rollback_on_reorg.unwrap_or(true),
-            should_save_full_history: config.save_full_history,
-            enable_raw_events: config.raw_events,
-            default_cross_chain: config.default_cross_chain.unwrap_or(true),
-            batch_size: config.full_batch_size.unwrap_or(5000),
-            chain_id_mode: config
-                .chain_id_mode
-                .unwrap_or(Value::String("int32".to_string())),
+            should_save_full_history: save_full_history,
+            enable_raw_events: raw_events,
+            default_cross_chain,
+            chain_id_mode,
             lowercase_addresses,
             storage: HostStorage {
-                postgres: config.storage.postgres,
-                clickhouse: config.storage.clickhouse,
-                postgres_column_name_format: format(&config.storage.postgres_column_name_format),
-                clickhouse_column_name_format: format(
-                    &config.storage.clickhouse_column_name_format,
-                ),
+                postgres: storage.postgres,
+                clickhouse: storage.clickhouse,
+                postgres_column_name_format: format(storage.postgres_column_name_format),
+                clickhouse_column_name_format: format(storage.clickhouse_column_name_format),
             },
             contracts,
             contract_names: contract_names.clone(),
             chains: host_chains,
-            enums: config.enums,
-            entities: config.entities,
+            enums,
+            entities,
+            in_memory_objects_target: settings.in_memory_objects_target,
+            throttle: settings.throttle.clone(),
         };
 
-        Ok(IndexerConfig {
+        Ok(RunConfig {
             startup: StartupConfig {
                 ecosystem,
                 chains,
                 isolated,
+                run_command: settings.command,
+                batch_size: full_batch_size
+                    .map_or(5000, |size| size.try_into().unwrap_or(u32::MAX)),
+                should_rollback_on_reorg: rollback_on_reorg,
                 contract_names,
-                envio_info: envio_info_of(record),
+                envio_info,
                 lowercase_addresses,
-                has_clickhouse: config.storage.clickhouse,
-                project_flags: command.project_flags.clone().unwrap_or_default(),
+                has_clickhouse: storage.clickhouse,
+                project_flags: settings.project_flags.clone(),
             },
             schema: Arc::new(schema),
             sources,
             host,
+            settings,
         })
     }
 
@@ -879,95 +895,65 @@ fn source_for(name: &str) -> Result<SourceFor> {
 }
 
 /// The environment overrides config.yaml for the range knobs.
-fn rpc_sync(rpc: &RpcJson, env: &IndexerEnv) -> HostRpcSync {
-    HostRpcSync {
-        initial_block_interval: env
+fn rpc_sync(rpc: &RpcConfig, settings: &RunSettings) -> RpcSyncOptions {
+    RpcSyncOptions {
+        initial_block_interval: settings
             .rpc_sync
             .initial_block_interval
             .or(rpc.initial_block_interval),
-        backoff_multiplicative: env
+        backoff_multiplicative: settings
             .rpc_sync
             .backoff_multiplicative
             .or(rpc.backoff_multiplicative),
-        acceleration_additive: env
+        acceleration_additive: settings
             .rpc_sync
             .acceleration_additive
             .or(rpc.acceleration_additive),
-        interval_ceiling: env.rpc_sync.interval_ceiling.or(rpc.interval_ceiling),
+        interval_ceiling: settings.rpc_sync.interval_ceiling.or(rpc.interval_ceiling),
         backoff_millis: rpc.backoff_millis,
         query_timeout_millis: rpc.query_timeout_millis,
-        fallback_stall_timeout: rpc.fallback_stall_timeout,
         polling_interval: rpc.polling_interval,
-    }
-}
-
-fn host_sources(chain: &ChainJson, env: &IndexerEnv) -> HostSources {
-    HostSources {
-        hyper_sync: chain.hypersync.clone(),
-        rpcs: chain
-            .rpcs
-            .iter()
-            .map(|rpc| HostRpc {
-                url: rpc.url.clone(),
-                source_for: match rpc.source_for.as_str() {
-                    "fallback" => "Fallback",
-                    "realtime" => "Realtime",
-                    _ => "Sync",
-                },
-                ws: rpc.ws.clone(),
-                headers: rpc
-                    .headers
-                    .as_ref()
-                    .map(|headers| headers.clone().into_iter().collect()),
-                sync_config: rpc_sync(rpc, env),
-            })
-            .collect(),
     }
 }
 
 /// The sources Rust makes for a chain, `maxAddressesPerRequest` per
 /// `eth_getLogs`.
 fn chain_sources(
-    chain: &ChainJson,
+    chain_id: i64,
+    chain: &ChainConfig,
     ecosystem: Ecosystem,
-    env: &IndexerEnv,
+    settings: &RunSettings,
     max_addresses_per_request: u32,
 ) -> Result<ChainSourcesConfig> {
     let hyper_sync = chain.hypersync.as_ref().map(|url| HyperSyncOptions {
         url: url.clone(),
-        api_token: env.envio_api_token.clone(),
-        http_req_timeout_millis: env.hyper_sync.client_timeout_millis,
-        serialization_format: match env.hyper_sync.serialization_format {
+        api_token: settings.envio_api_token.clone(),
+        http_req_timeout_millis: settings.hyper_sync.client_timeout_millis,
+        serialization_format: match settings.hyper_sync.serialization_format {
             "Json" => SerializationFormat::Json,
             _ => SerializationFormat::CapnProto,
         },
-        enable_query_caching: env.hyper_sync.enable_query_caching,
-        log_filter: env.hyper_sync.log_filter.clone(),
+        enable_query_caching: settings.hyper_sync.enable_query_caching,
+        log_filter: settings.hyper_sync.log_filter.clone(),
     });
     let rpcs = chain
         .rpcs
         .iter()
         .map(|rpc| {
-            let sync = rpc_sync(rpc, env);
             Ok(RpcOptions {
                 url: rpc.url.clone(),
-                source_for: source_for(&rpc.source_for)?,
+                source_for: source_for(rpc.source_for)?,
                 ws: rpc.ws.clone(),
-                headers: rpc.headers.clone(),
-                sync_config: RpcSyncOptions {
-                    initial_block_interval: sync.initial_block_interval,
-                    backoff_multiplicative: sync.backoff_multiplicative,
-                    acceleration_additive: sync.acceleration_additive,
-                    interval_ceiling: sync.interval_ceiling,
-                    backoff_millis: sync.backoff_millis,
-                    query_timeout_millis: sync.query_timeout_millis,
-                    polling_interval: sync.polling_interval,
-                },
+                headers: rpc
+                    .headers
+                    .as_ref()
+                    .map(|headers| headers.clone().into_iter().collect()),
+                sync_config: rpc_sync(rpc, settings),
             })
         })
         .collect::<Result<_>>()?;
     Ok(ChainSourcesConfig {
-        chain_id: chain.id,
+        chain_id,
         ecosystem: ecosystem_name(ecosystem).to_string(),
         hyper_sync,
         rpcs,
@@ -1000,10 +986,11 @@ fn envio_info_of(mut public_config: Value) -> Value {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::config_parsing::run_settings::Terminal;
     use serde_json::json;
 
-    pub(crate) fn test_env() -> IndexerEnv {
-        IndexerEnv::read(
+    pub(crate) fn test_settings() -> RunSettings {
+        RunSettings::read(
             &|_| None,
             Terminal {
                 stdout_is_tty: false,
@@ -1012,15 +999,158 @@ pub(crate) mod tests {
         .unwrap()
     }
 
-    pub(crate) fn config_of(yaml: &str, schema: &str, command: CommandFields) -> IndexerConfig {
-        let system =
-            SystemConfig::parse_yaml(yaml, Some(schema), &HashMap::new(), &HashMap::new()).unwrap();
-        IndexerConfig::new(&system, &command, &test_env()).unwrap()
+    pub(crate) fn config_of(
+        yaml: &str,
+        schema: &str,
+        change: impl FnOnce(&mut RunSettings),
+    ) -> RunConfig {
+        let indexer_config =
+            IndexerConfig::parse_yaml(yaml, Some(schema), &HashMap::new(), &HashMap::new())
+                .unwrap();
+        let mut settings = test_settings();
+        change(&mut settings);
+        RunConfig::new(&indexer_config, Arc::new(settings)).unwrap()
     }
 
     /// What starting reads off `yaml`, with no schema and no command flags.
     pub(crate) fn startup_of(yaml: &str) -> StartupConfig {
-        config_of(yaml, "", CommandFields::default()).startup
+        config_of(yaml, "", |_| {}).startup
+    }
+
+    /// A chain's id, HyperSync URL and RPCs `(url, for, ws)`.
+    type ChainSources = (
+        i64,
+        Option<String>,
+        Vec<(String, SourceFor, Option<String>)>,
+    );
+
+    /// The sources Rust makes from `yaml` with `env` interpolated, by chain.
+    fn sources_of(yaml: &str, env: &[(&str, &str)]) -> Vec<ChainSources> {
+        let env = env
+            .iter()
+            .map(|(name, value)| (name.to_string(), value.to_string()))
+            .collect();
+        let indexer_config =
+            IndexerConfig::parse_yaml(yaml, Some(""), &env, &HashMap::new()).unwrap();
+        let config = RunConfig::new(&indexer_config, Arc::new(test_settings())).unwrap();
+        let mut sources: Vec<_> = config
+            .sources
+            .into_values()
+            .map(|chain| {
+                (
+                    chain.chain_id,
+                    chain.hyper_sync.map(|hyper_sync| hyper_sync.url),
+                    chain
+                        .rpcs
+                        .into_iter()
+                        .map(|rpc| (rpc.url, rpc.source_for, rpc.ws))
+                        .collect(),
+                )
+            })
+            .collect();
+        sources.sort_by_key(|(chain_id, _, _)| *chain_id);
+        sources
+    }
+
+    #[test]
+    fn makes_the_sources_config_yaml_names() {
+        let evm = |chain: &str| format!("name: sources\nchains:\n{chain}");
+        let svm = |chains: &str, program_id: &str| {
+            format!(
+                "name: sources\necosystem: svm\nchains:\n{chains}programs:\n  - name: Program\n    \
+                 program_id: {program_id}\n    instructions: []\n"
+            )
+        };
+        const PROGRAM: &str = "metaqbxxUerdq28cj1RbAWkYQm3ybzjb6a8bt518x1s";
+        let cases = [
+            sources_of(
+                &evm(
+                    "  - id: 1\n    start_block: 0\n    rpc:\n      url: ${RPC_URL}\n      for: sync\n",
+                ),
+                &[("RPC_URL", "https://rpc.example.test")],
+            ),
+            // An entry whose url interpolates to nothing, quoted or not, is left out.
+            sources_of(
+                &evm(
+                    "  - id: 1\n    start_block: 0\n    rpc:\n      - url: ${ENVIO_RPC_URL_1:-}\n        \
+                     for: realtime\n        ws: ${ENVIO_WS_URL_1:-}\n      - url: \"${ENVIO_RPC_URL_2:-}\"\n        \
+                     for: fallback\n",
+                ),
+                &[],
+            ),
+            // A quoted ws that interpolates to nothing keeps the entry, without the ws.
+            sources_of(
+                &evm(
+                    "  - id: 1\n    start_block: 0\n    rpc:\n      - url: ${ENVIO_RPC_URL_1:-}\n        \
+                     for: realtime\n        ws: \"${ENVIO_WS_URL_1:-}\"\n",
+                ),
+                &[("ENVIO_RPC_URL_1", "https://rpc.example.test")],
+            ),
+            sources_of(
+                &evm(
+                    "  - id: 1\n    start_block: 0\n    hypersync_config:\n      url: https://eth.hypersync.xyz//\n",
+                ),
+                &[],
+            ),
+            sources_of(
+                &svm(
+                    "  - id: solana\n    start_slot: 0\n  - id: solana-devnet\n    start_slot: 0\n",
+                    &format!("\n      solana: {PROGRAM}\n      solana-devnet: {PROGRAM}"),
+                ),
+                &[],
+            ),
+            sources_of(
+                &svm(
+                    "  - id: solana\n    start_slot: 0\n    hypersync_config:\n      url: https://custom.hypersync.test//\n",
+                    PROGRAM,
+                ),
+                &[],
+            ),
+            // SVM fetches from HyperSync only.
+            sources_of(
+                &svm(
+                    "  - id: solana\n    start_slot: 0\n    rpc: https://api.mainnet-beta.solana.com\n",
+                    PROGRAM,
+                ),
+                &[],
+            ),
+        ];
+        let hyper_sync = |url: &str| Some(url.to_string());
+        assert_eq!(
+            cases,
+            [
+                vec![(
+                    1,
+                    None,
+                    vec![(
+                        "https://rpc.example.test".to_string(),
+                        SourceFor::Sync,
+                        None
+                    )]
+                )],
+                vec![(1, hyper_sync("https://1.hypersync.xyz"), vec![])],
+                vec![(
+                    1,
+                    hyper_sync("https://1.hypersync.xyz"),
+                    vec![(
+                        "https://rpc.example.test".to_string(),
+                        SourceFor::Realtime,
+                        None
+                    )]
+                )],
+                vec![(1, hyper_sync("https://eth.hypersync.xyz"), vec![])],
+                vec![
+                    (7565164, hyper_sync("https://solana.hypersync.xyz"), vec![]),
+                    (
+                        7565165,
+                        hyper_sync("https://solana-devnet.hypersync.xyz"),
+                        vec![]
+                    ),
+                ],
+                vec![(7565164, hyper_sync("https://custom.hypersync.test"), vec![])],
+                vec![(7565164, hyper_sync("https://solana.hypersync.xyz"), vec![])],
+            ]
+        );
     }
 
     const TWO_CHAINS: &str = r#"
@@ -1056,15 +1186,11 @@ chains:
 
     #[test]
     fn reads_what_starting_needs_off_the_config() {
-        let config = config_of(
-            TWO_CHAINS,
-            "type Counter { id: ID! }",
-            CommandFields {
-                isolated_chains: Some(vec![137]),
-                is_dev: Some(true),
-                project_flags: Some("-d sub".to_string()),
-            },
-        );
+        let config = config_of(TWO_CHAINS, "type Counter { id: ID! }", |settings| {
+            settings.isolated_chains = Some(vec![137]);
+            settings.command = RunCommand::Dev;
+            settings.project_flags = "-d sub".to_string();
+        });
         let startup = &config.startup;
         assert_eq!(
             (
@@ -1116,20 +1242,19 @@ chains:
 
     #[test]
     fn an_isolated_process_needs_every_entity_per_chain() {
-        let system = SystemConfig::parse_yaml(
+        let indexer_config = IndexerConfig::parse_yaml(
             &TWO_CHAINS.replace("disable_default_cross_chain: true\n", ""),
             Some("type Counter { id: ID! }"),
             &HashMap::new(),
             &HashMap::new(),
         )
         .unwrap();
-        let error = IndexerConfig::new(
-            &system,
-            &CommandFields {
+        let error = RunConfig::new(
+            &indexer_config,
+            Arc::new(RunSettings {
                 isolated_chains: Some(vec![1]),
-                ..CommandFields::default()
-            },
-            &test_env(),
+                ..test_settings()
+            }),
         )
         .err()
         .map(|error| format!("{error:#}"));
@@ -1165,7 +1290,7 @@ chains:
       - name: Pool
 "#,
             "",
-            CommandFields::default(),
+            |_| {},
         );
         let host = serde_json::to_value(&config.host).unwrap();
         assert_eq!(

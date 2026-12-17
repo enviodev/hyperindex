@@ -6,14 +6,16 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use anyhow::{Context, Result, anyhow, bail};
-use serde::Deserialize;
-
 use super::types::Sequence;
 use crate::config_parsing::entity_parsing::{IndexLiteral, IndexOperator};
 use crate::config_parsing::human_config::ColumnNameFormat;
-use crate::config_parsing::system_config::ChainIdMode;
+use crate::config_parsing::indexer_config::ChainIdMode;
+use crate::config_parsing::public_config::{
+    CompositeIndexJson, EntityClickHouseOptionsJson, EntityClickHouseStorageJson, EntityJson,
+    PropertyJson, PublicConfigJson,
+};
 use crate::storage::columnar::ColumnKind;
+use anyhow::{Context, Result, anyhow, bail};
 
 /// The schema's scalars, as the table model names them. `BigInt` and
 /// `BigDecimal` carry the precision and scale a `@config` directive set, which
@@ -170,44 +172,36 @@ pub(crate) struct CompositeIndex {
     pub filter: Vec<IndexCondition>,
 }
 
-#[derive(Clone, PartialEq, Eq, Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub(crate) struct IndexCondition {
     /// The schema field compared.
-    #[serde(rename = "fieldName")]
     pub field: String,
     pub operator: IndexOperator,
     /// One value, or the values of an `_in`.
     pub values: Vec<IndexLiteral>,
 }
 
-#[derive(Clone, PartialEq, Eq, Debug, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub(crate) struct DerivedFrom {
     /// What schema.graphql names the derived field itself.
-    #[serde(rename = "fieldName")]
     pub name: String,
-    #[serde(rename = "derivedFromEntity")]
     pub entity: String,
-    #[serde(rename = "derivedFromField")]
     pub field: String,
     pub description: Option<String>,
 }
 
-#[derive(Clone, PartialEq, Eq, Debug, Default, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub(crate) struct ClickHouseOptions {
     pub partition_by: Option<String>,
     pub order_by: Option<Vec<String>>,
     pub ttl: Option<String>,
-    #[serde(default)]
     pub skipping_indexes: Vec<SkippingIndex>,
 }
 
-#[derive(Clone, PartialEq, Eq, Debug, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub(crate) struct SkippingIndex {
     pub name: String,
     pub expr: String,
-    #[serde(rename = "type")]
     pub index_type: String,
     pub granularity: Option<u32>,
 }
@@ -421,156 +415,18 @@ impl Schema {
     /// The entities, enums and storage settings of the config the CLI wrote,
     /// read the way the runtime reads them: whatever the CLI left out because
     /// it is the default is resolved here, to the same default.
-    pub(crate) fn from_config_value(record: &serde_json::Value) -> Result<Self> {
-        let config =
-            ConfigJson::deserialize(record).context("Failed reading the config's entities")?;
-        config.resolve()
-    }
-
-    #[cfg(test)]
-    pub(crate) fn from_system_config(
-        config: &crate::config_parsing::system_config::SystemConfig,
-    ) -> Result<Self> {
-        Self::from_config_value(&config.public_config_value()?)
-    }
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct ConfigJson {
-    #[serde(default = "default_chain_id_mode")]
-    chain_id_mode: ChainIdMode,
-    #[serde(default = "default_true")]
-    default_cross_chain: bool,
-    storage: StorageJson,
-    #[serde(default)]
-    enums: BTreeMap<String, Vec<String>>,
-    #[serde(default)]
-    entities: Vec<EntityJson>,
-}
-
-fn default_chain_id_mode() -> ChainIdMode {
-    ChainIdMode::Int32
-}
-
-fn default_true() -> bool {
-    true
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct StorageJson {
-    postgres: bool,
-    #[serde(default)]
-    clickhouse: bool,
-    postgres_column_name_format: Option<ColumnNameFormat>,
-    clickhouse_column_name_format: Option<ColumnNameFormat>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct EntityJson {
-    name: String,
-    cross_chain: Option<bool>,
-    storage: Option<EntityStorageJson>,
-    properties: Vec<PropertyJson>,
-    #[serde(default)]
-    derived_fields: Vec<DerivedFrom>,
-    #[serde(default, rename = "compositeIndices")]
-    composite_indexes: Vec<Vec<CompositeIndexJson>>,
-    #[serde(default, rename = "coveringIndices")]
-    covering_indexes: Vec<CoveringIndexJson>,
-    #[serde(default, rename = "partialIndices")]
-    partial_indexes: Vec<PartialIndexJson>,
-    #[serde(default)]
-    internal: bool,
-    description: Option<String>,
-}
-
-#[derive(Deserialize)]
-struct CoveringIndexJson {
-    fields: Vec<CompositeIndexJson>,
-    include: Vec<String>,
-}
-
-#[derive(Deserialize)]
-struct PartialIndexJson {
-    fields: Vec<CompositeIndexJson>,
-    include: Vec<String>,
-    #[serde(rename = "where")]
-    conditions: Vec<IndexCondition>,
-}
-
-#[derive(Deserialize)]
-struct EntityStorageJson {
-    postgres: Option<bool>,
-    clickhouse: Option<ClickHouseStorageJson>,
-}
-
-#[derive(Deserialize)]
-#[serde(untagged)]
-enum ClickHouseStorageJson {
-    Enabled(bool),
-    Options(ClickHouseOptions),
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct PropertyJson {
-    name: String,
-    postgres_db_name: Option<String>,
-    clickhouse_db_name: Option<String>,
-    #[serde(rename = "type")]
-    field_type: String,
-    #[serde(default)]
-    is_nullable: bool,
-    #[serde(default)]
-    is_array: bool,
-    #[serde(default)]
-    is_index: bool,
-    linked_entity: Option<String>,
-    #[serde(rename = "enum")]
-    enum_name: Option<String>,
-    precision: Option<u32>,
-    scale: Option<u32>,
-    description: Option<String>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct CompositeIndexJson {
-    field_name: String,
-    direction: String,
-}
-
-fn chain_id_column_name(format: Option<ColumnNameFormat>) -> String {
-    match format.unwrap_or(ColumnNameFormat::Original) {
-        ColumnNameFormat::Original => CHAIN_ID_FIELD.to_string(),
-        ColumnNameFormat::SnakeCase => "chain_id".to_string(),
-    }
-}
-
-impl ConfigJson {
-    fn resolve(self) -> Result<Schema> {
+    pub(crate) fn from_public_config(config: &PublicConfigJson) -> Result<Self> {
         let chain_id = ChainIdColumn {
-            pg_column: chain_id_column_name(self.storage.postgres_column_name_format),
-            ch_column: chain_id_column_name(self.storage.clickhouse_column_name_format),
+            pg_column: chain_id_column_name(config.storage.postgres_column_name_format),
+            ch_column: chain_id_column_name(config.storage.clickhouse_column_name_format),
         };
-        let entities = self
+        let entities = config
             .entities
-            .into_iter()
+            .iter()
             .enumerate()
             .map(|(index, entity)| {
-                let name = entity.name.clone();
-                entity
-                    .resolve(
-                        index,
-                        &self.enums,
-                        &self.storage,
-                        self.default_cross_chain,
-                        &chain_id,
-                    )
-                    .with_context(|| format!("Failed reading entity \"{name}\""))
+                resolve_entity(entity, index, config, &chain_id)
+                    .with_context(|| format!("Failed reading entity \"{}\"", entity.name))
                     .map(Arc::new)
             })
             .collect::<Result<Vec<_>>>()?;
@@ -583,145 +439,205 @@ impl ConfigJson {
         };
         Ok(Schema {
             entities,
-            enums: self.enums.into_iter().collect(),
+            enums: config
+                .enums
+                .iter()
+                .map(|(name, variants)| (name.clone(), variants.clone()))
+                .collect(),
             sequence,
-            chain_id_mode: self.chain_id_mode,
+            chain_id_mode: config.chain_id_mode,
         })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn from_indexer_config(
+        config: &crate::config_parsing::indexer_config::IndexerConfig,
+    ) -> Result<Self> {
+        Self::from_public_config(&config.public_config()?)
     }
 }
 
-impl EntityJson {
-    fn resolve(
-        self,
-        index: usize,
-        enums: &BTreeMap<String, Vec<String>>,
-        storage: &StorageJson,
-        default_cross_chain: bool,
-        chain_id: &ChainIdColumn,
-    ) -> Result<Entity> {
-        let fields = self
-            .properties
-            .into_iter()
-            .map(|property| property.resolve(enums))
-            .collect::<Result<Vec<_>>>()?;
-        let (postgres, clickhouse) = match self.storage {
-            None => (
-                storage.postgres,
-                storage.clickhouse.then(ClickHouseOptions::default),
-            ),
-            Some(directive) => (
-                directive.postgres.unwrap_or(false),
-                match directive.clickhouse {
-                    None | Some(ClickHouseStorageJson::Enabled(false)) => None,
-                    Some(ClickHouseStorageJson::Enabled(true)) => {
-                        Some(ClickHouseOptions::default())
-                    }
-                    Some(ClickHouseStorageJson::Options(options)) => Some(options),
-                },
-            ),
-        };
-        let index_fields = |fields: Vec<CompositeIndexJson>| {
-            fields
-                .into_iter()
-                .map(|field| {
-                    Ok(IndexField {
-                        field: field.field_name,
-                        direction: match field.direction.as_str() {
-                            "Asc" => Direction::Asc,
-                            "Desc" => Direction::Desc,
-                            other => bail!("`{other}` is not an index direction"),
-                        },
-                    })
-                })
-                .collect::<Result<Vec<_>>>()
-        };
-        let composite_indexes = self
-            .composite_indexes
-            .into_iter()
-            .map(|fields| (fields, Vec::new(), Vec::new()))
-            .chain(
-                self.covering_indexes
-                    .into_iter()
-                    .map(|index| (index.fields, index.include, Vec::new())),
-            )
-            .chain(
-                self.partial_indexes
-                    .into_iter()
-                    .map(|index| (index.fields, index.include, index.conditions)),
-            )
-            .map(|(fields, include, filter)| {
-                Ok(CompositeIndex {
-                    fields: index_fields(fields)?,
-                    include,
-                    filter,
-                })
+fn chain_id_column_name(format: Option<ColumnNameFormat>) -> String {
+    match format.unwrap_or(ColumnNameFormat::Original) {
+        ColumnNameFormat::Original => CHAIN_ID_FIELD.to_string(),
+        ColumnNameFormat::SnakeCase => "chain_id".to_string(),
+    }
+}
+
+fn clickhouse_options(options: &EntityClickHouseOptionsJson) -> ClickHouseOptions {
+    ClickHouseOptions {
+        partition_by: options.partition_by.clone(),
+        order_by: options.order_by.clone(),
+        ttl: options.ttl.clone(),
+        skipping_indexes: options
+            .skipping_indexes
+            .iter()
+            .flatten()
+            .map(|index| SkippingIndex {
+                name: index.name.clone(),
+                expr: index.expr.clone(),
+                index_type: index.index_type.clone(),
+                granularity: index.granularity,
             })
-            .collect::<Result<Vec<_>>>()?;
-        Ok(Entity {
-            index,
-            history_table: history_table_name(&self.name, index),
-            name: self.name,
-            fields,
-            chain_id: (!self.cross_chain.unwrap_or(default_cross_chain)).then(|| chain_id.clone()),
-            postgres,
-            clickhouse,
-            composite_indexes,
-            derived_from: self.derived_fields,
-            internal: self.internal,
-            description: self.description,
-        })
+            .collect(),
     }
 }
 
-impl PropertyJson {
-    fn resolve(self, enums: &BTreeMap<String, Vec<String>>) -> Result<Field> {
-        let field_type = match self.field_type.as_str() {
-            "string" => FieldType::String,
-            "bytes" => FieldType::Bytea,
-            "boolean" => FieldType::Boolean,
-            "int" => FieldType::Int32,
-            "bigint" => FieldType::BigInt {
-                precision: self.precision,
-            },
-            "bigdecimal" => FieldType::BigDecimal {
-                config: self
-                    .precision
-                    .map(|precision| (precision, self.scale.unwrap_or(0))),
-            },
-            "float" => FieldType::Number,
-            "serial" => FieldType::Serial,
-            "json" => FieldType::Json,
-            "date" => FieldType::Date,
-            "enum" => {
-                let name = self
-                    .enum_name
-                    .ok_or_else(|| anyhow!("Field \"{}\" names no enum", self.name))?;
-                let variants = enums
-                    .get(&name)
-                    .ok_or_else(|| anyhow!("The config has no enum \"{name}\""))?
-                    .clone();
-                FieldType::Enum { name, variants }
-            }
-            other => bail!("Field \"{}\" has an unknown type `{other}`", self.name),
-        };
-        let name = match self.linked_entity {
-            Some(_) => format!("{}_id", self.name),
-            None => self.name.clone(),
-        };
-        Ok(Field {
-            pg_column: self.postgres_db_name.unwrap_or_else(|| name.clone()),
-            ch_column: self.clickhouse_db_name.unwrap_or_else(|| name.clone()),
-            is_primary_key: self.name == ID_FIELD,
-            schema_name: self.name,
-            name,
-            field_type,
-            is_array: self.is_array,
-            is_nullable: self.is_nullable,
-            is_index: self.is_index,
-            linked_entity: self.linked_entity,
-            description: self.description,
+fn index_fields(fields: &[CompositeIndexJson]) -> Result<Vec<IndexField>> {
+    fields
+        .iter()
+        .map(|field| {
+            Ok(IndexField {
+                field: field.field_name.clone(),
+                direction: match field.direction.as_str() {
+                    "Asc" => Direction::Asc,
+                    "Desc" => Direction::Desc,
+                    other => bail!("`{other}` is not an index direction"),
+                },
+            })
         })
-    }
+        .collect()
+}
+
+fn resolve_entity(
+    entity: &EntityJson,
+    index: usize,
+    config: &PublicConfigJson,
+    chain_id: &ChainIdColumn,
+) -> Result<Entity> {
+    let fields = entity
+        .properties
+        .iter()
+        .map(|property| resolve_field(property, &config.enums))
+        .collect::<Result<Vec<_>>>()?;
+    let (postgres, clickhouse) = match &entity.storage {
+        None => (
+            config.storage.postgres,
+            config.storage.clickhouse.then(ClickHouseOptions::default),
+        ),
+        Some(directive) => (
+            directive.postgres.unwrap_or(false),
+            match &directive.clickhouse {
+                None | Some(EntityClickHouseStorageJson::Enabled(false)) => None,
+                Some(EntityClickHouseStorageJson::Enabled(true)) => {
+                    Some(ClickHouseOptions::default())
+                }
+                Some(EntityClickHouseStorageJson::Options(options)) => {
+                    Some(clickhouse_options(options))
+                }
+            },
+        ),
+    };
+    let composite_indexes = entity
+        .composite_indexes
+        .iter()
+        .map(|fields| (fields, &[][..], &[][..]))
+        .chain(
+            entity
+                .covering_indexes
+                .iter()
+                .map(|index| (&index.fields, &index.include[..], &[][..])),
+        )
+        .chain(
+            entity
+                .partial_indexes
+                .iter()
+                .map(|index| (&index.fields, &index.include[..], &index.conditions[..])),
+        )
+        .map(|(fields, include, conditions)| {
+            Ok(CompositeIndex {
+                fields: index_fields(fields)?,
+                include: include.to_vec(),
+                filter: conditions
+                    .iter()
+                    .map(|condition| IndexCondition {
+                        field: condition.field_name.clone(),
+                        operator: condition.operator,
+                        values: condition.values.clone(),
+                    })
+                    .collect(),
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    Ok(Entity {
+        index,
+        history_table: history_table_name(&entity.name, index),
+        name: entity.name.clone(),
+        fields,
+        chain_id: (!entity.cross_chain.unwrap_or(config.default_cross_chain))
+            .then(|| chain_id.clone()),
+        postgres,
+        clickhouse,
+        composite_indexes,
+        derived_from: entity
+            .derived_fields
+            .iter()
+            .map(|derived| DerivedFrom {
+                name: derived.field_name.clone(),
+                entity: derived.derived_from_entity.clone(),
+                field: derived.derived_from_field.clone(),
+                description: derived.description.clone(),
+            })
+            .collect(),
+        internal: entity.internal,
+        description: entity.description.clone(),
+    })
+}
+
+fn resolve_field(property: &PropertyJson, enums: &BTreeMap<String, Vec<String>>) -> Result<Field> {
+    let field_type = match property.field_type.as_str() {
+        "string" => FieldType::String,
+        "bytes" => FieldType::Bytea,
+        "boolean" => FieldType::Boolean,
+        "int" => FieldType::Int32,
+        "bigint" => FieldType::BigInt {
+            precision: property.precision,
+        },
+        "bigdecimal" => FieldType::BigDecimal {
+            config: property
+                .precision
+                .map(|precision| (precision, property.scale.unwrap_or(0))),
+        },
+        "float" => FieldType::Number,
+        "serial" => FieldType::Serial,
+        "json" => FieldType::Json,
+        "date" => FieldType::Date,
+        "enum" => {
+            let name = property
+                .enum_name
+                .clone()
+                .ok_or_else(|| anyhow!("Field \"{}\" names no enum", property.name))?;
+            let variants = enums
+                .get(&name)
+                .ok_or_else(|| anyhow!("The config has no enum \"{name}\""))?
+                .clone();
+            FieldType::Enum { name, variants }
+        }
+        other => bail!("Field \"{}\" has an unknown type `{other}`", property.name),
+    };
+    let name = match property.linked_entity {
+        Some(_) => format!("{}_id", property.name),
+        None => property.name.clone(),
+    };
+    Ok(Field {
+        pg_column: property
+            .postgres_db_name
+            .clone()
+            .unwrap_or_else(|| name.clone()),
+        ch_column: property
+            .clickhouse_db_name
+            .clone()
+            .unwrap_or_else(|| name.clone()),
+        is_primary_key: property.name == ID_FIELD,
+        schema_name: property.name.clone(),
+        name,
+        field_type,
+        is_array: property.is_array,
+        is_nullable: property.is_nullable,
+        is_index: property.is_index,
+        linked_entity: property.linked_entity.clone(),
+        description: property.description.clone(),
+    })
 }
 
 #[cfg(test)]
@@ -759,15 +675,15 @@ pub(crate) mod test_support {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config_parsing::system_config::SystemConfig;
+    use crate::config_parsing::indexer_config::IndexerConfig;
     use pretty_assertions::assert_eq;
     use std::collections::HashMap;
 
     fn schema_of(yaml: &str, graphql: &str) -> Schema {
         let config =
-            SystemConfig::parse_yaml(yaml, Some(graphql), &HashMap::new(), &HashMap::new())
+            IndexerConfig::parse_yaml(yaml, Some(graphql), &HashMap::new(), &HashMap::new())
                 .unwrap();
-        Schema::from_system_config(&config).unwrap()
+        Schema::from_indexer_config(&config).unwrap()
     }
 
     const YAML: &str = r#"

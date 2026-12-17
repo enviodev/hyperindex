@@ -69,7 +69,7 @@ let columns = async (sql, ~pgSchema) => {
 
 let writeAndRead = async (
   ~indexer: IndexerRunner.t,
-  ~source: (int, ~index: int=?) => MockSource.t,
+  ~source: (int, ~index: int=?) => ScriptedSource.t,
   ~sql,
 ) => {
   let source = source(1)

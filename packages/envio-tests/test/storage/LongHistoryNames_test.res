@@ -87,7 +87,7 @@ indexer.onEvent({ contract: "Gravatar", event: "TestEvent" }, async ({ context }
 
 type named = {id: string}
 
-let setBoth: MockSource.itemMock = {event: "Gravatar.TestEvent", blockNumber: 1, logIndex: 0}
+let setBoth: ScriptedSource.itemMock = {event: "Gravatar.TestEvent", blockNumber: 1, logIndex: 0}
 
 let ids = (changes: array<HistoryRow.t<named>>) =>
   changes->Array.map(change =>

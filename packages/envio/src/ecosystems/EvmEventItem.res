@@ -1,4 +1,5 @@
-// The item of a decoded EVM log that matched `onEventRegistration`. Its
+// The item of a decoded EVM log that matched one of `eventConfig`'s
+// registrations, with the callbacks that registration runs. Its
 // `block` and `transaction` are left out of the payload: the build that
 // delivers it joins them.
 let toInternalItem = (
@@ -7,17 +8,21 @@ let toInternalItem = (
   ~blockNumber,
   ~transactionIndex,
   ~params: Internal.eventParams,
-  ~onEventRegistration: Internal.evmOnEventRegistration,
+  ~eventConfig: Internal.eventConfig,
+  ~handler: option<Internal.handler>,
+  ~contractRegister: option<Internal.contractRegister>,
   ~chainId,
 ): Internal.item => Internal.Event({
-  onEventRegistration: (onEventRegistration :> Internal.onEventRegistration),
+  eventConfig,
+  ?handler,
+  ?contractRegister,
   chainId,
   blockNumber,
   logIndex,
   transactionIndex,
   payload: {
-    contractName: onEventRegistration.eventConfig.contractName,
-    eventName: onEventRegistration.eventConfig.name,
+    contractName: eventConfig.contractName,
+    eventName: eventConfig.name,
     chainId,
     params,
     srcAddress,

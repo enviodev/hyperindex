@@ -400,8 +400,7 @@ fn check_registration_block(registration_block: i64) -> napi::Result<()> {
     }
 }
 
-#[napi(object)]
-pub struct AddressStoreContract {
+pub(crate) struct AddressStoreContract {
     pub name: String,
     pub start_block: Option<i64>,
     pub depends_on_addresses: bool,
@@ -450,9 +449,8 @@ pub(crate) struct RejectedRow {
     pub existing_effective_start_block: i64,
 }
 
-#[napi(object)]
 #[derive(Default)]
-pub struct MakeSetOptions {
+pub(crate) struct MakeSetOptions {
     pub min_id: Option<i64>,
     pub from_start_block: Option<i64>,
     pub to_start_block: Option<i64>,
@@ -461,32 +459,12 @@ pub struct MakeSetOptions {
 }
 
 /// Cloning shares the store, as the chain's sources and fetch loop do.
-#[napi]
 #[derive(Clone)]
 pub struct AddressStore {
     inner: Arc<RwLock<StoreInner>>,
 }
 
-#[napi]
 impl AddressStore {
-    /// `contracts` are every contract the config declares; registering an
-    /// address for a name that isn't among them is a caller bug, not a
-    /// user-facing rejection.
-    #[napi(factory)]
-    pub fn new_evm(contracts: Vec<AddressStoreContract>) -> napi::Result<Self> {
-        Self::with_ecosystem(Ecosystem::Evm, contracts)
-    }
-
-    #[napi(factory)]
-    pub fn new_svm(contracts: Vec<AddressStoreContract>) -> napi::Result<Self> {
-        Self::with_ecosystem(Ecosystem::Svm, contracts)
-    }
-
-    #[napi(factory)]
-    pub fn new_fuel(contracts: Vec<AddressStoreContract>) -> napi::Result<Self> {
-        Self::with_ecosystem(Ecosystem::Fuel, contracts)
-    }
-
     pub(crate) fn ecosystem(&self) -> Ecosystem {
         self.read().ecosystem
     }
@@ -539,8 +517,11 @@ impl AddressStore {
 
     /// An ordered snapshot of one contract's addresses. Empty selections are
     /// legal: a wildcard partition carries an empty set rather than none.
-    #[napi]
-    pub fn make_set(&self, contract_name: String, options: Option<MakeSetOptions>) -> AddressSet {
+    pub(crate) fn make_set(
+        &self,
+        contract_name: String,
+        options: Option<MakeSetOptions>,
+    ) -> AddressSet {
         let options = options.unwrap_or_default();
         let store = self.read();
         let ids = match store.contract_idx(&contract_name) {
@@ -612,21 +593,6 @@ impl AddressStore {
             .sum()
     }
 
-    /// Whether an address is registered for a contract and already started at
-    /// `block_number`. It is the chain-wide gate, exposed for the simulate source,
-    /// which has no real query boundary to gate at.
-    #[napi]
-    pub fn is_indexed_at(&self, address: String, contract_name: String, block_number: i64) -> bool {
-        let store = self.read();
-        let (Some(key), Some(contract_idx)) = (
-            address_key(store.ecosystem, &address),
-            store.contract_idx(&contract_name),
-        ) else {
-            return false;
-        };
-        store.is_indexed_at(&key, contract_idx, block_number)
-    }
-
     /// Drops every address registered after `target_block`, returning the
     /// registrations the database has to delete with it. Ids are tombstoned
     /// rather than reused, so a set built before the rollback keeps pointing at
@@ -681,8 +647,11 @@ impl AddressStore {
     /// Every address registered under one contract, in set order, spelled the
     /// way the chain shows addresses: what `chain.<Contract>.addresses` answers
     /// with.
-    #[napi]
-    pub fn contract_addresses(&self, contract_name: String, should_checksum: bool) -> Vec<String> {
+    pub(crate) fn contract_addresses(
+        &self,
+        contract_name: String,
+        should_checksum: bool,
+    ) -> Vec<String> {
         let store = self.read();
         match store.contract_idx(&contract_name) {
             None => Vec::new(),
@@ -698,6 +667,9 @@ impl AddressStore {
 }
 
 impl AddressStore {
+    /// `contracts` are every contract the config declares; registering an
+    /// address for a name that isn't among them is a caller bug, not a
+    /// user-facing rejection.
     pub(crate) fn with_ecosystem(
         ecosystem: Ecosystem,
         contracts: Vec<AddressStoreContract>,
@@ -866,7 +838,7 @@ fn group_start_blocks(store: &StoreInner, ids: &[Id]) -> Vec<StartBlockGroup> {
 /// One contract's addresses in a set, rendered for a query: the strings an
 /// address filter takes and, for EVM, their padded topic forms.
 #[derive(Default)]
-pub struct ContractAddresses {
+pub(crate) struct ContractAddresses {
     pub addresses: Vec<String>,
     pub topics: Vec<String>,
 }
@@ -875,12 +847,12 @@ pub struct ContractAddresses {
 /// rather than kept: a set of thousands renders in about a millisecond, and
 /// keeping the strings would cost every partition hundreds of bytes per
 /// address.
-pub struct RenderedSet {
+pub(crate) struct RenderedSet {
     by_contract: HashMap<String, ContractAddresses>,
 }
 
 impl RenderedSet {
-    pub fn slice(&self, contract_name: &str) -> Option<&ContractAddresses> {
+    pub(crate) fn slice(&self, contract_name: &str) -> Option<&ContractAddresses> {
         self.by_contract.get(contract_name)
     }
 }
@@ -896,28 +868,30 @@ impl RenderedSet {
 /// it would bring back. An entry retired by an earlier registration is
 /// different: its address is live under the new entry, so a set holding the
 /// retired id still asks for it and matching keeps its items.
-#[napi]
 #[derive(Clone)]
-pub struct AddressSet {
+pub(crate) struct AddressSet {
     store: Arc<RwLock<StoreInner>>,
     ids: Arc<[Id]>,
     /// Each contract's address count, in the order the contracts first appear.
     counts: OnceLock<Vec<(u32, u32)>>,
 }
 
-#[napi]
 impl AddressSet {
     pub(crate) fn size(&self) -> i64 {
         u64_to_js(self.ids.len() as u64)
     }
 
     /// Whether this set holds the address under `contract_name` and it has
-    /// already started at `block_number`, the gate the mock and simulate
-    /// sources apply to a partition's query: ownership answered by the set, the
+    /// already started at `block_number`, the gate the scripted source applies
+    /// to a partition's query: ownership answered by the set, the
     /// temporal half by the store (a merged partition's addresses don't all
     /// start at the same block).
-    #[napi]
-    pub fn contains_at(&self, address: String, contract_name: String, block_number: i64) -> bool {
+    pub(crate) fn contains_at(
+        &self,
+        address: String,
+        contract_name: String,
+        block_number: i64,
+    ) -> bool {
         let store = self.store.read();
         let (Some(key), Some(contract_idx)) = (
             address_key(store.ecosystem, &address),
@@ -942,6 +916,23 @@ impl AddressSet {
             .map_or(0, |(_, count)| i64::from(*count))
     }
 
+    /// Whether no live address of `contract_name` is outside this set, so a
+    /// query from it alone sees every pair of the contract's addresses.
+    pub(crate) fn holds_every_address_of(&self, contract_name: &str) -> bool {
+        let store = self.store.read();
+        let Some(contract_idx) = store.contract_idx(contract_name) else {
+            return true;
+        };
+        let held = self
+            .ids
+            .iter()
+            .filter(|&&id| {
+                store.entries.contract_idx(id) == contract_idx && !store.entries.is_dead(id)
+            })
+            .count();
+        held == store.live_count_by_contract[contract_idx as usize] as usize
+    }
+
     pub(crate) fn contract_names(&self) -> Vec<String> {
         // Counted before reading the store: counting reads it too, and a second
         // read on this thread waits behind any writer queued in between.
@@ -955,8 +946,7 @@ impl AddressSet {
 
     /// The set's addresses in set order, spelled canonically: what a query
     /// built from the set asks for.
-    #[napi]
-    pub fn addresses(&self) -> Vec<String> {
+    pub(crate) fn addresses(&self) -> Vec<String> {
         let store = self.store.read();
         self.ids
             .iter()
@@ -1083,7 +1073,11 @@ impl AddressSet {
     /// its own, in registration order, as sets of at most `max_addresses`
     /// each, for a query's address filter. A chunk holding one contract
     /// becomes one request rather than one per contract.
-    pub fn contract_chunks(&self, contract_names: &[String], max_addresses: usize) -> Vec<Self> {
+    pub(crate) fn contract_chunks(
+        &self,
+        contract_names: &[String],
+        max_addresses: usize,
+    ) -> Vec<Self> {
         let store = self.store.read();
         let ids_by_contract: Vec<Vec<Id>> = contract_names
             .iter()
@@ -1107,7 +1101,7 @@ impl AddressSet {
     }
 
     /// The set's addresses by contract, in set order, rendered for a query.
-    pub fn render(&self) -> RenderedSet {
+    pub(crate) fn render(&self) -> RenderedSet {
         let store = self.store.read();
         let mut by_contract: HashMap<String, ContractAddresses> = HashMap::new();
         for &id in self.ids.iter() {
@@ -1125,10 +1119,6 @@ impl AddressSet {
             }
         }
         RenderedSet { by_contract }
-    }
-
-    pub fn store(&self) -> &Arc<RwLock<StoreInner>> {
-        &self.store
     }
 }
 
@@ -1270,8 +1260,16 @@ mod tests {
 
     fn describe(store: &AddressStore, id_cursor: i64) -> Described {
         (
-            store.is_indexed_at(CHILD.to_string(), "Child".to_string(), 9),
-            store.is_indexed_at(CHILD.to_string(), "Child".to_string(), 10),
+            store.make_set("Child".to_string(), None).contains_at(
+                CHILD.to_string(),
+                "Child".to_string(),
+                9,
+            ),
+            store.make_set("Child".to_string(), None).contains_at(
+                CHILD.to_string(),
+                "Child".to_string(),
+                10,
+            ),
             store.contract_count("Child".to_string()),
             groups(&child_set(store, id_cursor)),
             drained_blocks(store),
@@ -1362,8 +1360,16 @@ mod tests {
         assert_eq!(
             (
                 verdicts,
-                store.is_indexed_at(CHILD.to_string(), "Child".to_string(), 199),
-                store.is_indexed_at(CHILD.to_string(), "Child".to_string(), 200),
+                store.make_set("Child".to_string(), None).contains_at(
+                    CHILD.to_string(),
+                    "Child".to_string(),
+                    199
+                ),
+                store.make_set("Child".to_string(), None).contains_at(
+                    CHILD.to_string(),
+                    "Child".to_string(),
+                    200
+                ),
                 drained_blocks(&store),
             ),
             (vec![ADDED, ADDED], false, true, vec![110],),

@@ -54,7 +54,7 @@ let sent = async (indexer: IndexerRunner.t) =>
 
 let transactions = (~upTo) =>
   Array.fromInitializer(~length=(upTo - 51) / 100 + 1, i => {
-    let transaction: MockSource.transactionMock = {
+    let transaction: ScriptedSource.transactionMock = {
       blockNumber: 51 + i * 100,
       transactionIndex: 0,
       fields: dict{
@@ -66,8 +66,8 @@ let transactions = (~upTo) =>
 
 // Answers every pending query from a chain whose head is `head`, recording
 // where the transaction handler's partition asked to start.
-let answerUpTo = async (~source: MockSource.t, ~head, ~fromBlocks: array<int>) =>
-  for _ in 0 to 300 {
+let answerUpTo = async (~indexer, ~source: ScriptedSource.t, ~head, ~fromBlocks: array<int>) =>
+  await Scenario.answerUntilSettled(~indexer, ~source, () => {
     source.pendingItemsQueries
     ->Array.copy
     ->Array.forEach(query => {
@@ -78,18 +78,18 @@ let answerUpTo = async (~source: MockSource.t, ~head, ~fromBlocks: array<int>) =
       if query.partitionId === "0" {
         fromBlocks->Array.push(query.fromBlock)->ignore
       }
-      (query->MockSource.control).respond({
+      (query->ScriptedSource.control).respond({
         items: [],
         transactions: query.partitionId === "0"
-          ? transactions(~upTo=head)->Array.filter(transaction =>
-              transaction.blockNumber >= query.fromBlock && transaction.blockNumber <= toBlock
+          ? transactions(~upTo=head)->Array.filter(
+              transaction =>
+                transaction.blockNumber >= query.fromBlock && transaction.blockNumber <= toBlock,
             )
           : [],
         latestFetchedBlockNumber: toBlock,
       })
     })
-    await Utils.delay(0)
-  }
+  })
 
 describe("A restart under a transaction handler", () => {
   scenario->Scenario.it(
@@ -99,13 +99,13 @@ describe("A restart under a transaction handler", () => {
       let source = source(1)
       source.setAutoHeight(300)
       let beforeRestart = []
-      await answerUpTo(~source, ~head=300, ~fromBlocks=beforeRestart)
+      await answerUpTo(~indexer, ~source, ~head=300, ~fromBlocks=beforeRestart)
       await indexer.waitUntilIdle()
 
       source.setAutoHeight(600)
       let restarted = await indexer.restart()
       let afterRestart = []
-      await answerUpTo(~source, ~head=600, ~fromBlocks=afterRestart)
+      await answerUpTo(~indexer=restarted, ~source, ~head=600, ~fromBlocks=afterRestart)
       await restarted.waitUntilIdle()
 
       t.expect((afterRestart->Array.get(0), await sent(restarted))).toEqual((

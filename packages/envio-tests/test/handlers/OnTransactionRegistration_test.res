@@ -29,6 +29,8 @@ describe("onTransaction registration errors", () => {
       statusNotAList: errorOf(() => ({ transaction: { status: 1 } })),
       unknownStatus: errorOf(() => ({ transaction: { status: [2] } })),
       noStatus: errorOf(() => ({ transaction: { status: [] } })),
+      nullTo: errorOf(() => ({ transaction: { to: null } })),
+      nullStatus: errorOf(() => ({ transaction: { status: null } })),
     }).toEqual({
       shortAddress: invalid('\\\`from\\\` value "0x1234" is not a 20-byte hex address.'),
       notAList: invalid("\\\`to\\\` must be an array of 20-byte hex addresses."),
@@ -36,6 +38,8 @@ describe("onTransaction registration errors", () => {
       statusNotAList: invalid("\\\`status\\\` must be an array of 0 (reverted) and 1 (succeeded)."),
       unknownStatus: invalid("\\\`status\\\` value 2 is not 0 (reverted) or 1 (succeeded)."),
       noStatus: invalid("\\\`status\\\` lists no value, so it would match no transaction."),
+      nullTo: invalid("\\\`to\\\` must be an array of 20-byte hex addresses."),
+      nullStatus: invalid("\\\`status\\\` must be an array of 0 (reverted) and 1 (succeeded)."),
     });
   });
 

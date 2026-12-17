@@ -51,7 +51,7 @@ type run = {id: string, order: string}
 
 let sources: array<Scenario.sourceMock> = [{chain: 1}, {chain: 2}, {chain: 3}, {chain: 4}]
 
-let transferAt = (blockNumber): MockSource.itemMock => {
+let transferAt = (blockNumber): ScriptedSource.itemMock => {
   event: "Token.Transfer",
   blockNumber,
   logIndex: 0,
@@ -59,7 +59,7 @@ let transferAt = (blockNumber): MockSource.itemMock => {
 
 let handlerOrder = async (
   ~indexer: IndexerRunner.t,
-  ~source: (int, ~index: int=?) => MockSource.t,
+  ~source: (int, ~index: int=?) => ScriptedSource.t,
   ~itemBlocksByChain: array<(int, array<int>)>,
 ) => {
   sources->Array.forEach(({chain}) => source(chain).resolveGetHeightOrThrow(100))
@@ -71,7 +71,7 @@ let handlerOrder = async (
   }
   await indexer.waitUntilIdle()
 
-  let holdProcessing = MockSource.Gate.make()
+  let holdProcessing = ScriptedSource.Gate.make()
   await source(4).expectItemsQueries([
     {
       fromBlock: 1,

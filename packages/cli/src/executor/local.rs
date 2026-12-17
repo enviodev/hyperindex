@@ -1,8 +1,9 @@
 use crate::{
     cli_args::clap_definitions::{DbMigrateSubcommands, LocalCommandTypes, LocalDockerSubcommands},
-    config_parsing::system_config::SystemConfig,
+    config_parsing::indexer_config::IndexerConfig,
     docker_env,
-    executor::{Command, ConfigSource},
+    executor::{HostWork, Migration, MigrationAction},
+    indexer::config::RunConfig,
     project_paths::ParsedProjectPaths,
 };
 use anyhow::{Context, Result};
@@ -10,23 +11,23 @@ use anyhow::{Context, Result};
 pub(super) async fn run_local(
     local_commands: &LocalCommandTypes,
     project_paths: &ParsedProjectPaths,
-) -> Result<Option<Command>> {
+    project_flags: &str,
+) -> Result<Option<HostWork>> {
     let config =
-        SystemConfig::parse_from_project_files(project_paths).context("Failed parsing config")?;
+        IndexerConfig::parse_from_project_files(project_paths).context("Failed parsing config")?;
 
     match local_commands {
         LocalCommandTypes::Docker(subcommand) => match subcommand {
             LocalDockerSubcommands::Up => {
-                // local docker up intentionally doesn't propagate indexer_env
+                // local docker up intentionally doesn't propagate its settings
                 // since it doesn't spawn the indexer; callers are expected
                 // to run `envio start`/`envio dev` afterwards, which will
-                // compute the indexer_env fresh.
+                // read the settings fresh.
                 docker_env::up(docker_env::UpOptions {
                     project_root: &config.parsed_project_paths.project_root,
                     clickhouse: config.storage.clickhouse.is_some(),
                 })
-                .await
-                .map(|_| ())?;
+                .await?;
                 Ok(None)
             }
             LocalDockerSubcommands::Down => {
@@ -34,20 +35,22 @@ pub(super) async fn run_local(
                 Ok(None)
             }
         },
-        LocalCommandTypes::DbMigrate(subcommand) => match subcommand {
-            DbMigrateSubcommands::Up => Ok(Some(Command::Migrate {
-                reset: false,
-                config: ConfigSource::of(&config),
-            })),
-
-            DbMigrateSubcommands::Down => Ok(Some(Command::DropSchema {
-                config: ConfigSource::of(&config),
-            })),
-
-            DbMigrateSubcommands::Setup => Ok(Some(Command::Migrate {
-                reset: true,
-                config: ConfigSource::of(&config),
-            })),
-        },
+        LocalCommandTypes::DbMigrate(subcommand) => {
+            let run_config = RunConfig::for_run(&config, |settings| {
+                settings.project_flags = project_flags.to_string();
+            })?;
+            let action = match subcommand {
+                DbMigrateSubcommands::Up => MigrationAction::Up,
+                DbMigrateSubcommands::Setup => MigrationAction::Setup,
+                DbMigrateSubcommands::Down => MigrationAction::Down,
+            };
+            Ok(Some(HostWork::Migrate(Box::new(Migration {
+                config: run_config,
+                action,
+                cache_dir: crate::indexer::run::cache_dir_of(
+                    &config.parsed_project_paths.project_root,
+                ),
+            }))))
+        }
     }
 }

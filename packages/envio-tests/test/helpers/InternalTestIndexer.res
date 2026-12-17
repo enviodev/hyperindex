@@ -10,10 +10,9 @@ external checkDeclarations: string => array<string> = "checkDeclarations"
 // Type errors in a config's generated types and in envio's own declarations,
 // as reported to a project that turns `skipLibCheck` off.
 let declarationErrors = (~schema=?, ~files=?, configYaml) => {
-  switch Core.indexerTypesFromUserApi(~schema?, ~files?, configYaml) {
-  | Some(typesDts) => checkDeclarations(typesDts)
-  | None => JsError.throwWithMessage("Config parsed without generated indexer types.")
-  }
+  Core.Testing.runConfigFromUserApi(configYaml, {?schema, ?files})
+  ->Core.Testing.indexerTypes
+  ->checkDeclarations
 }
 
 // Member names an editor offers at the `/*HERE*/` marker of `handlers`.
@@ -25,7 +24,7 @@ type parsed = {
   // The per-chain registrations the `handlers` module produced, with
   // `~registerHandlers`. Readable from a test body: the module is imported while
   // vitest collects the suite, so nothing at module scope can see them yet.
-  registrations: unit => HandlerRegister.registrationsByChainId,
+  registrations: unit => HandlerRegister.registrations,
 }
 
 @module("node:fs") external mkdirSync: (string, {..}) => unit = "mkdirSync"
@@ -93,10 +92,9 @@ let claimProcess = (~site) => {
 }
 
 let completionsAt = (~schema=?, ~env=?, ~files=?, ~handlers, ~configYaml): array<string> => {
-  switch Core.indexerTypesFromUserApi(~schema?, ~env?, ~files?, configYaml) {
-  | Some(typesDts) => completionsAtUnsafe(typesDts, handlers)
-  | None => JsError.throwWithMessage("Config parsed without generated indexer types.")
-  }
+  Core.Testing.runConfigFromUserApi(configYaml, {?schema, ?env, ?files})
+  ->Core.Testing.indexerTypes
+  ->completionsAtUnsafe(handlers)
 }
 
 // Parse the same YAML a user supplies, the way the runtime parses config.yaml. `handlers` and `test` are ordinary user modules (the same source
@@ -120,13 +118,10 @@ let fromUserApi = (
   ~configYaml,
 ): parsed => {
   let withIndexerTypes = handlers->Option.isSome || test->Option.isSome
-  let native = Core.projectConfigFromUserApi(configYaml, {?schema, ?env, ?files, withIndexerTypes})
+  let native = Core.Testing.runConfigFromUserApi(configYaml, {?schema, ?env, ?files})
 
   let typeErrors = if withIndexerTypes {
-    let typesDts = switch native->Core.indexerTypesRaw->Null.toOption {
-    | Some(typesDts) => typesDts
-    | None => JsError.throwWithMessage("Config parsed without generated indexer types.")
-    }
+    let typesDts = native->Core.Testing.indexerTypes
     switch checkSources(typesDts, {?handlers, ?test}) {
     | [] => None
     | errors => Some("Type errors:\n" ++ errors->Array.join("\n"))
@@ -171,7 +166,7 @@ let fromUserApi = (
     }
     let site = callSite()
     claimProcess(~site)
-    HandlerRegister.resetOnEventRegistrations()
+    HandlerRegister.resetRegistration()
     HandlerRegister.startRegistration(~logger=Logger.makeInMemory(), ~config)
     mkdirSync(tmpDir, {"recursive": true})
     let handlersFile = writeModule(~kind="handlers", ~site, ~source=handlers)
@@ -199,7 +194,7 @@ let fromUserApi = (
 
       // Makes `Config.load()` resolve to this fixture, which is what lets the
       // real `createTestIndexer` from "envio" run with no project on disk.
-      Config.prime(config)
+      Config.Testing.prime(config)
       HandlerRegister.startRegistration(~logger=Logger.makeInMemory(), ~config)
 
       mkdirSync(tmpDir, {"recursive": true})
@@ -253,3 +248,23 @@ let parseError = (~schema=?, ~env=?, ~files=?, ~configYaml) =>
   } catch {
   | JsExn(e) => e->JsExn.message->Option.getOr("an error with a message")
   }
+
+// The config of a chain's event, by its contract and event name.
+let eventConfigOf = (parsed: parsed, ~chainId, ~contractName, ~eventName) =>
+  (parsed.config.chainMap->ChainMap.get(chainId->ChainId.fromInt)).contracts
+  ->Array.find(contract => contract.name === contractName)
+  ->Option.flatMap(contract =>
+    contract.events->Array.find(eventConfig => eventConfig.name === eventName)
+  )
+  ->Option.getOrThrow
+
+// The `fields` bits of an SVM item that delivers the instruction and log
+// fields named.
+let svmFieldBits = (~instruction=[], ~log=[]) => {
+  let bitsOf = (names, table) =>
+    names->Array.map(name => 1->Int.shiftLeft(table->Dict.getUnsafe(name)))
+  Array.concat(
+    instruction->bitsOf(SvmEventItem.instructionFieldBits),
+    log->bitsOf(SvmEventItem.logFieldBits),
+  )->Array.reduce(0, Int.bitwiseOr)
+}

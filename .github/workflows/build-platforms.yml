@@ -17,11 +17,11 @@ jobs:
     strategy:
       matrix:
         job:
-          - { os: "ubuntu-22.04", target: "x86_64-unknown-linux-gnu", platform: "linux", arch: "x64", libc: "glibc", svm_target_platform: "linux-amd64", name: "linux-x64" }
-          - { os: "ubuntu-22.04", target: "x86_64-unknown-linux-musl", platform: "linux", arch: "x64", libc: "musl", svm_target_platform: "linux-amd64", name: "linux-x64-musl" }
-          - { os: "ubuntu-22.04", target: "aarch64-unknown-linux-gnu", platform: "linux", arch: "arm64", libc: "glibc", svm_target_platform: "linux-aarch64", name: "linux-arm64" }
-          - { os: "macos-latest", target: "x86_64-apple-darwin", platform: "darwin", arch: "x64", svm_target_platform: "macosx-amd64", name: "darwin-x64" }
-          - { os: "macos-latest", target: "aarch64-apple-darwin", platform: "darwin", arch: "arm64", svm_target_platform: "macosx-aarch64", name: "darwin-arm64" }
+          - { os: "ubuntu-22.04", target: "x86_64-unknown-linux-gnu", platform: "linux", arch: "x64", libc: "glibc", name: "linux-x64" }
+          - { os: "ubuntu-22.04", target: "x86_64-unknown-linux-musl", platform: "linux", arch: "x64", libc: "musl", name: "linux-x64-musl" }
+          - { os: "ubuntu-22.04", target: "aarch64-unknown-linux-gnu", platform: "linux", arch: "arm64", libc: "glibc", name: "linux-arm64" }
+          - { os: "macos-latest", target: "x86_64-apple-darwin", platform: "darwin", arch: "x64", name: "darwin-x64" }
+          - { os: "macos-latest", target: "aarch64-apple-darwin", platform: "darwin", arch: "arm64", name: "darwin-arm64" }
 
     steps:
       - name: Checkout sources
@@ -73,8 +73,6 @@ jobs:
 
       # Builds every workspace cdylib: envio and envio-viem.
       - name: Build NAPI addons
-        env:
-          SVM_TARGET_PLATFORM: ${{ matrix.job.svm_target_platform }}
         run: cargo build --release --lib --locked --target ${{ matrix.job.target }}
 
       - name: Install node

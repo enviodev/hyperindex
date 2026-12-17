@@ -8,22 +8,6 @@
 
 type t = Core.indexer
 
-type eventRegistrationRecord = {
-  index: int,
-  contractName: string,
-  dependsOnAddresses: bool,
-  startBlock: option<int>,
-}
-
-type blockRegistrationRecord = {
-  index: int,
-  startBlock: option<int>,
-  // Whether the handler reads block fields, which a source has to fetch.
-  isFetched: bool,
-}
-
-type transactionRegistrationRecord = {index: int}
-
 // Where a chain's processing stands, as storage resumed it or, for the test
 // indexer, as the run's block range puts it.
 type chainProgress = {
@@ -50,46 +34,8 @@ type chainProgress = {
 // Rust builds a chain's production sources from config.yaml at the start:
 // HyperSync for EVM, Fuel and SVM, and RPC for EVM.
 
-// A chain whose sources JavaScript makes (`hostSourcesOf`) rather than Rust
-// from config.yaml.
-let isHostSourced = (chainConfig: Config.chain) =>
-  switch chainConfig.sourceConfig {
-  | Config.SimulateSourceConfig(_) | Config.CustomSources(_) => true
-  | Config.EvmSourceConfig(_) | Config.FuelSourceConfig(_) | Config.SvmSourceConfig(_) => false
-  }
-
-let hostSourcedChainIds = (config: Config.t) =>
-  config.chainMap
-  ->ChainMap.values
-  ->Array.filterMap(chainConfig => chainConfig->isHostSourced ? Some(chainConfig.id) : None)
-
-// The sources JavaScript makes for a chain: the test indexer's simulated one,
-// and the ready-made ones tests hand over.
-let hostSourcesOf = (
-  chainConfig: Config.chain,
-  // As storage resolved it, which config.yaml's may not say.
-  ~chainStartBlock: int,
-  // The chain's store, which Rust builds at the start, before a source is
-  // asked for anything.
-  ~addressStore: unit => AddressStore.t,
-): array<Source.t> =>
-  switch chainConfig.sourceConfig {
-  | Config.SimulateSourceConfig({items, getBlock, endBlock, ?page}) => [
-      SimulateSource.make(
-        ~items,
-        ~getBlock,
-        ~endBlock,
-        ~chainStartBlock,
-        ~addressStore,
-        ~ecosystem=chainConfig.ecosystem,
-        ~page,
-      ),
-    ]
-  | Config.CustomSources(sources) => sources
-  | Config.EvmSourceConfig(_)
-  | Config.FuelSourceConfig(_)
-  | Config.SvmSourceConfig(_) => []
-  }
+// A test runs a chain on scripted sources instead (`Runtime.start`'s
+// `~scriptedSources`).
 
 // --- A chain's source timing. ---
 
@@ -125,20 +71,6 @@ type nativeTiming = {
   heightPollTimeout?: int,
 }
 
-type chainSource
-
-@send external chainSourceOfJs: (Core.chainSourceCtor, JsSource.native) => chainSource = "ofJs"
-
-let chainSourcesOf = (
-  sources: array<Source.t>,
-  ~clock: Clock.t,
-  // How the queries a JavaScript source receives name their registrations.
-  ~resolveSelection=JsSource.unresolvable,
-) =>
-  sources->Array.map(source =>
-    Core.getAddon().chainSource->chainSourceOfJs(source->JsSource.make(~clock, ~resolveSelection))
-  )
-
 let nativeTimingOf = (timing: timing): nativeTiming => {
   newBlockStallTimeout: ?timing.newBlockStallTimeout,
   newBlockStallTimeoutRealtime: ?timing.newBlockStallTimeoutRealtime,
@@ -152,46 +84,13 @@ let nativeTimingOf = (timing: timing): nativeTiming => {
 
 // --- What a chain starts from. ---
 
-// A chain's handlers as JavaScript registered them. Where the chain starts is
-// the indexer's already.
+// A chain to run. Its handlers are the compiled registrations'; where it
+// starts is the indexer's already.
 type startChain = {
   chainId: ChainId.t,
-  handlers: ChainBuffer.handlers,
-  onEventRegistrations: array<eventRegistrationRecord>,
-  onBlockRegistrations: array<blockRegistrationRecord>,
-  onTransactionRegistrations: array<transactionRegistrationRecord>,
   boundFieldsJson: array<string>,
-}
-
-let startChainOf = (
-  chainConfig: Config.chain,
-  ~onEventRegistrations: array<Internal.onEventRegistration>,
-  ~onBlockRegistrations: array<Internal.onBlockRegistration>,
-  ~onTransactionRegistrations: array<Internal.onTransactionRegistration>,
-  ~logger: Logger.t,
-): startChain => {
-  chainId: chainConfig.id,
-  handlers: ChainBuffer.handlersOf(
-    ~ecosystem=chainConfig.ecosystem,
-    ~onEventRegistrations,
-    ~onBlockRegistrations,
-    ~onTransactionRegistrations,
-  ),
-  onEventRegistrations: onEventRegistrations->Array.map((reg): eventRegistrationRecord => {
-    index: reg.index,
-    contractName: reg.eventConfig.contractName,
-    dependsOnAddresses: reg.dependsOnAddresses,
-    startBlock: reg.startBlock,
-  }),
-  onBlockRegistrations: onBlockRegistrations->Array.map((reg): blockRegistrationRecord => {
-    index: reg.index,
-    startBlock: reg.startBlock,
-    isFetched: reg->BlockItem.isFetched,
-  }),
-  onTransactionRegistrations: onTransactionRegistrations->Array.map((
-    reg
-  ): transactionRegistrationRecord => {index: reg.index}),
-  boundFieldsJson: logger.boundFieldsJson,
+  // The test indexer's `simulate` items as JSON: the chain's one source then.
+  simulate?: string,
 }
 
 // --- What the runtime asks. ---
@@ -285,65 +184,44 @@ type answer =
 
 // --- The class. ---
 
-type startConfig = {
-  targetBufferSize: float,
-  batchSize: int,
-  exitAfterFirstEventBlock: bool,
-  // Set on a process driving part of a split run.
-  holdRealtime: bool,
-  keepProcessAlive: bool,
-  shouldRollbackOnReorg: bool,
-  maxAddrInPartition: int,
-  clientFilterAddressThreshold: int,
-  // How close to the head the frontier counts as ready to enter the reorg
-  // threshold.
-  reorgThresholdReadyTolerance: int,
-  sourceTiming: nativeTiming,
-}
-
 @send
 external startNative: (
   t,
-  startConfig,
+  nativeTiming,
+  Core.compiledRegistrations,
   array<startChain>,
-  array<ChainId.t>,
-  array<chainSource>,
-  array<ChainId.t>,
+  array<Core.scriptedSource>,
   Logger.native,
   Clock.native,
   request => unit,
 ) => unit = "start"
 
-// Builds every chain and starts fetching and processing. `hostSources` are
-// the sources JavaScript made, each with its chain's id.
+// Builds every chain and starts fetching and processing, with what the
+// indexer's config says. A chain a test's `scriptedSources` serve fetches
+// from them instead of config.yaml's.
 let start = (
   indexer: t,
-  ~config,
+  ~sourceTiming,
+  ~registrations: Core.compiledRegistrations,
   ~chains,
-  ~hostSourcedChainIds: array<ChainId.t>,
-  ~hostSources: array<(ChainId.t, chainSource)>,
+  ~scriptedSources: array<Core.scriptedSource>,
   ~logger: Logger.t,
   ~clock: Clock.t,
   ~dispatch,
 ) =>
   indexer->startNative(
-    config,
+    sourceTiming,
+    registrations,
     chains,
-    hostSourcedChainIds,
-    hostSources->Array.map(((_, source)) => source),
-    hostSources->Array.map(((chainId, _)) => chainId),
+    scriptedSources,
     logger.output.native,
     clock.native(),
     dispatch,
   )
 
-// The chain's address store, shared with its fetch loop and sources.
-@send external addressStore: (t, ChainId.t) => AddressStore.t = "addressStore"
 @send external answer: (t, int, answer) => unit = "answer"
 // Stops every loop for good, dropping what waits for an answer.
 @send external stop: t => unit = "stop"
-// The supervisor's go-ahead: every chain of the run reached the head.
-@send external releaseRealtime: t => unit = "releaseRealtime"
 @send external isRealtime: t => bool = "isRealtime"
 // From when a reorg is detected until its rollback target is resolved.
 @send external isResolvingReorg: t => bool = "isResolvingReorg"

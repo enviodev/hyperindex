@@ -59,7 +59,7 @@ let hash = marker => "0x" ++ marker->String.padStart(64, "0")
 
 // Keyed by hash, so a row an orphaned transaction wrote can't hide behind the
 // new chain's row for the same block.
-let transaction = (blockNumber, ~marker, ~value): MockSource.transactionMock => {
+let transaction = (blockNumber, ~marker, ~value): ScriptedSource.transactionMock => {
   blockNumber,
   transactionIndex: 0,
   fields: dict{
@@ -73,18 +73,19 @@ let transaction = (blockNumber, ~marker, ~value): MockSource.transactionMock => 
 // rollback settles. On the re-orged chain every block above 100 has a new
 // hash, which a query reports for the block before its range.
 let answerFromChain = async (
-  ~source: MockSource.t,
-  ~transactions: array<MockSource.transactionMock>,
+  ~indexer: IndexerRunner.t,
+  ~source: ScriptedSource.t,
+  ~transactions: array<ScriptedSource.transactionMock>,
   ~head,
   ~reorged=false,
 ) =>
-  for _ in 0 to 300 {
+  await Scenario.answerUntilSettled(~indexer, ~source, () => {
     if source.getBlockHashesCalls->Array.length > 0 {
       let requested = source.getBlockHashesCalls->Array.copy
       source.resolveGetBlockHashes(
         requested
         ->Array.flat
-        ->Array.map((blockNumber): BufferPage.observedBlock => {
+        ->Array.map((blockNumber): ScriptedSource.blockData => {
           blockNumber,
           blockHash: blockNumber <= 100
             ? `0x${blockNumber->Int.toString}`
@@ -101,26 +102,26 @@ let answerFromChain = async (
       | Bounded(toBlock) => Pervasives.min(toBlock, head)
       | Unbounded => head
       }
-      (query->MockSource.control).respond({
+      (query->ScriptedSource.control).respond({
         items: [],
         transactions: query.partitionId === "0"
-          ? transactions->Array.filter(transaction =>
-              transaction.blockNumber >= query.fromBlock && transaction.blockNumber <= toBlock
+          ? transactions->Array.filter(
+              transaction =>
+                transaction.blockNumber >= query.fromBlock && transaction.blockNumber <= toBlock,
             )
           : [],
         latestFetchedBlockNumber: toBlock,
         prevRangeLastBlock: ?(
           reorged && query.fromBlock - 1 > 100
             ? Some({
-                MockSource.blockNumber: query.fromBlock - 1,
+                ScriptedSource.blockNumber: query.fromBlock - 1,
                 blockHash: `0x${(query.fromBlock - 1)->Int.toString}a`,
               })
             : None
         ),
       })
     })
-    await Utils.delay(0)
-  }
+  })
 
 describe("A reorg under a transaction handler", () => {
   scenario->Scenario.it(
@@ -130,6 +131,7 @@ describe("A reorg under a transaction handler", () => {
       let source = source(1)
       source.resolveGetHeightOrThrow(300)
       await answerFromChain(
+        ~indexer,
         ~source,
         ~transactions=[
           transaction(51, ~marker="51", ~value=1n),
@@ -145,6 +147,7 @@ describe("A reorg under a transaction handler", () => {
       // and block 251's transaction is gone.
       source.resolveGetHeightOrThrow(301)
       await answerFromChain(
+        ~indexer,
         ~source,
         ~transactions=[
           transaction(51, ~marker="51", ~value=1n),

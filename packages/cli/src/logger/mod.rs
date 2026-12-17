@@ -311,15 +311,11 @@ fn write_to_stdout_or_above_display(bytes: &[u8]) -> io::Result<()> {
 }
 
 /// A line already written by a worker's logger, passed on as it is.
-#[napi]
-#[cfg_attr(test, allow(dead_code))]
-pub(crate) fn write_stdout_line(line: String) {
+pub(crate) fn write_stdout_line(line: &str) {
     let _ = write_to_stdout_or_above_display(format!("{line}\n").as_bytes());
 }
 
-#[napi]
-#[cfg_attr(test, allow(dead_code))]
-pub(crate) fn write_stderr_line(line: String) {
+pub(crate) fn write_stderr_line(line: &str) {
     let line = format!("{line}\n");
     if !crate::tui::print_above_stderr(line.as_bytes()) {
         let _ = stderr().write_all(line.as_bytes());
@@ -346,15 +342,13 @@ fn supports_color(
 }
 
 fn stdout_supports_color() -> bool {
+    let color = crate::config_parsing::process_env::ProcessEnv::read().color;
     supports_color(
-        crate::env::var("FORCE_COLOR").as_deref(),
-        crate::env::is_set("NO_COLOR"),
-        crate::env::var("TERM").as_deref(),
+        color.force_color.as_deref(),
+        color.no_color.is_some(),
+        color.term.as_deref(),
         io::stdout().is_terminal(),
-        crate::env::is_set("CI")
-            && ["GITHUB_ACTIONS", "GITLAB_CI", "CIRCLECI"]
-                .iter()
-                .any(|name| crate::env::is_set(name)),
+        color.colored_ci,
     )
 }
 
@@ -594,6 +588,45 @@ impl Logger {
         })
     }
 
+    /// The process's logger, as the environment sets it up: `LOG_STRATEGY`,
+    /// `LOG_FILE`, `LOG_LEVEL` (info unless set) and `FILE_LOG_LEVEL`. Fails
+    /// with every problem the environment has, as one block, before anything
+    /// starts.
+    #[napi(factory)]
+    pub fn from_environment() -> napi::Result<Logger> {
+        let logger = Self::environment_settings()?;
+        Logger::make(LoggerConfig {
+            strategy: logger.strategy,
+            log_file: logger.file,
+            level: logger.level.unwrap_or("info").to_string(),
+            file_level: logger.file_level.to_string(),
+        })
+    }
+
+    /// A test indexer's logger, as the environment sets it up, but silent,
+    /// file included, unless `LOG_LEVEL` is set: a test's output is its
+    /// assertions.
+    #[napi(factory)]
+    pub fn for_test_indexer() -> napi::Result<Logger> {
+        let logger = Self::environment_settings()?;
+        let (level, file_level) = match logger.level {
+            Some(level) => (level, logger.file_level),
+            None => ("silent", "silent"),
+        };
+        Logger::make(LoggerConfig {
+            strategy: logger.strategy,
+            log_file: logger.file,
+            level: level.to_string(),
+            file_level: file_level.to_string(),
+        })
+    }
+
+    fn environment_settings() -> napi::Result<crate::config_parsing::run_settings::LoggerSettings> {
+        crate::config_parsing::run_settings::RunSettings::from_process()
+            .map(|settings| settings.logger)
+            .map_err(napi::Error::from_reason)
+    }
+
     /// Keeps every line, trace included, for a test to read back. Not a
     /// `LOG_STRATEGY`, so a deployment can't swallow its own logs.
     #[napi(factory)]
@@ -682,7 +715,7 @@ mod tests {
 
     #[test]
     fn file_level_is_capped_for_ecs_file_and_both_prettyconsole() {
-        let dir = tempdir::TempDir::new("envio-logger").unwrap();
+        let dir = tempfile::TempDir::with_prefix("envio-logger").unwrap();
         let min_level = |strategy: &str, level: &str, file_level: &str| {
             Logger::make(LoggerConfig {
                 strategy: strategy.into(),
@@ -713,7 +746,7 @@ mod tests {
 
     #[test]
     fn file_sink_appends_json_lines_at_its_own_level() {
-        let dir = tempdir::TempDir::new("envio-logger").unwrap();
+        let dir = tempfile::TempDir::with_prefix("envio-logger").unwrap();
         let path = dir.path().join("nested/envio.log");
         let logger = Logger::make(LoggerConfig {
             strategy: "file-only".into(),
@@ -773,6 +806,7 @@ mod tests {
         let mut fds = [0; 2];
         // SAFETY: `pipe` fills both descriptors, which the `File`s then own.
         assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
+        // SAFETY: the two descriptors `pipe` just opened, each owned by one `File`.
         let (reader, writer) = unsafe { (File::from_raw_fd(fds[0]), File::from_raw_fd(fds[1])) };
         let logger = std::sync::Arc::new(Logger {
             min_level: Level::TRACE,
@@ -809,7 +843,7 @@ mod tests {
 
     #[test]
     fn a_users_level_passes_where_its_standard_counterpart_does() {
-        let dir = tempdir::TempDir::new("envio-logger").unwrap();
+        let dir = tempfile::TempDir::with_prefix("envio-logger").unwrap();
         let written_at = |file_level: &str| {
             let path = dir.path().join(format!("{file_level}.log"));
             let logger = Logger::make(LoggerConfig {
@@ -846,7 +880,7 @@ mod tests {
 
     #[test]
     fn writes_in_memory_lines_to_a_file_as_json_lines() {
-        let dir = tempdir::TempDir::new("envio-logger").unwrap();
+        let dir = tempfile::TempDir::with_prefix("envio-logger").unwrap();
         let path = dir.path().join("logs/run.jsonl");
         let logger = Logger::make_in_memory();
         logger.log(Level::INFO, "one", None, None);

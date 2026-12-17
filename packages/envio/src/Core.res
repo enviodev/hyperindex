@@ -4,8 +4,6 @@
 
 // NAPI encodes Rust `Option<T>` as `null | T` (never `undefined`), so the
 // tighter `Null.t` captures the exact boundary shape.
-type jsSourceCtor
-type chainSourceCtor
 type indexerCtor
 // JavaScript's one handle on Rust: the storage, the start and the running
 // loops. `Indexer` binds how it is made, `StorageClient` its storage calls and
@@ -13,84 +11,135 @@ type indexerCtor
 type indexer
 type clockCtor
 type chainBufferCtor
-type pageCtor
-type addressStoreCtor
-type tuiCtor
 type loggerCtor
 // Test-only: a local HyperSync server, bound by MockHyperSyncServer in envio-tests.
 type mockHyperSyncServerCtor
-// Test-only: the ledger behind envio-tests' MockSource.
-type mockSourceCtor
+// Test-only: a test's source and its ledger, bound by envio-tests'
+// ScriptedSource.
+type scriptedSourceCtor
+type scriptedSourceLedgerCtor
+// A test's source, as the indexer takes it in place of config.yaml's.
+type scriptedSource
 // Test-only: the virtual clock a scenario's source layer runs on.
 type virtualClockCtor
 // The project's config as Rust decoded it: `Config` reads it, and it makes the
 // indexer.
-type projectConfig
-type projectConfigCtor
+type runConfig
+type runConfigCtor
+// The handler registration calls, recorded as data (`cli/src/indexer/registration.rs`).
+type registry
+type registryCtor
+// The registrations of a set of chains, numbered as indexing runs them.
+type compiledRegistrations
 
-// What the command decided rather than the project's files.
-type commandFields = {
+// Where a test's ClickHouse is: `TestClickHouse` in Rust.
+type testClickHouse = {
+  host: string,
+  username: string,
+  password: string,
+  database: string,
+}
+
+// What a test sets that a user has no say over: `TestOverrides` in Rust.
+type testOverrides = {
+  // `envio dev` rather than `envio start`.
+  dev?: bool,
   // The chains an `envio start --chain` process drives.
   isolatedChains?: array<ChainId.t>,
-  isDev?: bool,
   // The operator's `-d` / `--config` flags, repeated in every command the
   // runtime prints for them to run next.
   projectFlags?: string,
-}
-
-type loadConfigOptions = {
-  // The project root. Defaults to the working directory.
-  directory?: string,
-  // Relative to `directory`. Defaults to `ENVIO_CONFIG`, else `config.yaml`.
-  configPath?: string,
-  command?: commandFields,
+  indexingMaxBufferSize?: int,
+  inMemoryObjectsTarget?: int,
+  maxPartitionSize?: int,
+  clientFilterAddressThreshold?: int,
+  reorgThresholdReadyTolerance?: int,
+  holdRealtime?: bool,
 }
 
 type fromUserApiOptions = {
   schema?: string,
   env?: dict<string>,
   files?: dict<string>,
-  withIndexerTypes?: bool,
-  command?: commandFields,
+  overrides?: testOverrides,
 }
 
+// Where a test's Hasura is: `TestHasura` in Rust.
+type testHasura = {
+  enabled: bool,
+  graphqlEndpoint: string,
+  role: string,
+  secret: string,
+  responseLimit?: int,
+  aggregateEntities: array<string>,
+}
+
+// The registration envio-tests' ScriptedSource delivers the items that name
+// no event through.
+type scriptedEvent = {
+  contractName: string,
+  // Where ScriptedSource put the event in `Config.chain`.
+  contractIndex: int,
+  eventIndex: int,
+  isWildcard: bool,
+  // The callbacks ScriptedSource keeps.
+  handlerSlot: int,
+  contractRegisterSlot?: int,
+}
+
+// What only tests call: `#[napi(namespace = "testing")]` in Rust.
+type testingAddon = {
+  // What tests read of the settings the environment gives a run.
+  environment: unit => JSON.t,
+  runConfigFromUserApi: (string, fromUserApiOptions) => runConfig,
+  runConfigWithClickHouse: (runConfig, option<testClickHouse>) => runConfig,
+  runConfigWithHasura: (runConfig, testHasura) => runConfig,
+  runConfigWithOverrides: (runConfig, testOverrides) => runConfig,
+  indexerTypes: runConfig => string,
+  addScriptedEvent: (compiledRegistrations, ChainId.t, scriptedEvent) => int,
+  @as("ScriptedSource")
+  scriptedSource: scriptedSourceCtor,
+  @as("ScriptedSourceLedger")
+  scriptedSourceLedger: scriptedSourceLedgerCtor,
+  @as("MockHyperSyncServer")
+  mockHyperSyncServer: mockHyperSyncServerCtor,
+  @as("VirtualClock")
+  virtualClock: virtualClockCtor,
+}
+
+// What JavaScript does for a run the CLI starts: `CliHost.t`.
+type cliHost
+
 type addon = {
-  readIndexerEnv: unit => string,
-  encodeIndexedTopic: (~abiType: string, ~value: unknown) => EvmTypes.Hex.t,
-  isSvmPubkey: (~value: string) => bool,
-  @as("ProjectConfig")
-  projectConfig: projectConfigCtor,
-  runCli: (~args: array<string>, ~envioPackageDir: Null.t<string>) => promise<Null.t<string>>,
+  // Calls the function once as the process ends: on exit, or on a signal
+  // nothing else listens for, which the process then ends with.
+  finishOnProcessEnd: (unit => unit) => unit,
+  @as("RunConfig")
+  runConfig: runConfigCtor,
+  @as("Registry")
+  registry: registryCtor,
+  // Settles with null once a command that finishes in Rust is done, and with
+  // the exit code once a run has ended.
+  runCli: (
+    ~args: array<string>,
+    ~envioPackageDir: Null.t<string>,
+    ~host: cliHost,
+  ) => promise<Null.t<int>>,
   loadTs: string => string,
+  // Puts the `.env` of the project the arguments name into `process.env`.
+  loadProjectDotenv: array<string> => unit,
+  testing: testingAddon,
   tsCheckHandlerFormat: string => unit,
   tsResolveCandidates: (string, Null.t<string>) => array<string>,
   tsNotFoundCandidates: (string, Null.t<string>, string) => array<string>,
-  @as("JsSource")
-  jsSource: jsSourceCtor,
-  @as("ChainSource")
-  chainSource: chainSourceCtor,
   @as("Indexer")
   indexer: indexerCtor,
   @as("Clock")
   clock: clockCtor,
   @as("ChainBuffer")
   chainBuffer: chainBufferCtor,
-  @as("Page")
-  page: pageCtor,
-  @as("AddressStore")
-  addressStore: addressStoreCtor,
-  @as("Tui")
-  tui: tuiCtor,
   @as("Logger")
   logger: loggerCtor,
-  writeStdoutLine: string => unit,
-  writeStderrLine: string => unit,
-  @as("MockHyperSyncServer")
-  mockHyperSyncServer: mockHyperSyncServerCtor,
-  @as("MockSource")
-  mockSource: mockSourceCtor,
-  @as("VirtualClock")
-  virtualClock: virtualClockCtor,
   encodeAddresses: (~ecosystem: string, ~addresses: array<Address.t>) => array<NodeJs.Buffer.t>,
   normalizeEvmAddress: (~address: string, ~shouldChecksum: bool) => Null.t<Address.t>,
   renderAddresses: (
@@ -100,15 +149,6 @@ type addon = {
     ~lengths: array<int>,
   ) => array<Address.t>,
   canonicalContractNames: array<string> => array<string>,
-  // Ordered transaction-field names exposed for the field-code contract test
-  // (the ReScript `transactionFields` arrays must match the Rust ordinals).
-  evmTransactionFieldNames: unit => array<string>,
-  svmTransactionFieldNames: unit => array<string>,
-  // Ordered block-field names for the same contract test (`blockFields` arrays
-  // must match the Rust ordinals).
-  evmBlockFieldNames: unit => array<string>,
-  svmBlockFieldNames: unit => array<string>,
-  fuelBlockFieldNames: unit => array<string>,
 }
 
 @module("node:module") external createRequire: string => {..} = "createRequire"
@@ -314,31 +354,118 @@ let getAddon = () =>
   }
 
 @send
-external loadProjectConfigRaw: (projectConfigCtor, loadConfigOptions) => projectConfig = "load"
+external loadRunConfigRaw: runConfigCtor => runConfig = "load"
+
+// One chain's `where` of an `onEvent`, `onInstruction` or `contractRegister`
+// call, as JavaScript ran it.
+type chainWhere = {
+  chainId: ChainId.t,
+  // `chain.<Contract>.addresses` replaced by `{"$addressesOf": "<Contract>"}`.
+  value: unknown,
+  // The `_gte` of its `block` filter.
+  startBlock?: int,
+  readsAddresses: bool,
+}
+
+// Where user code made a registration call. Rust compares the files of a call
+// envio's loader made with those of one a module something else imported made,
+// to tell a file a test imported and envio evaluated again.
+type callSite = {
+  // The user files on the call's stack, innermost first, relative to the
+  // working directory.
+  files: array<string>,
+  loadedByEnvio: bool,
+}
+
+type onEventCall = {
+  contractName: string,
+  eventName: string,
+  isContractRegister: bool,
+  isWildcard: bool,
+  fields?: unknown,
+  whereByChain?: array<chainWhere>,
+  callSite: callSite,
+}
+
+type chainBlockRange = {
+  chainId: ChainId.t,
+  chainStartBlock: int,
+  startBlock?: int,
+  endBlock?: int,
+  interval: int,
+}
+
+type onBlockCall = {
+  name: string,
+  fields?: unknown,
+  ranges: array<chainBlockRange>,
+  callSite: callSite,
+}
+
+type chainTransactionWhere = {chainId: ChainId.t, value: unknown}
+
+type onTransactionCall = {
+  name: string,
+  fields?: unknown,
+  whereByChain: array<chainTransactionWhere>,
+  callSite: callSite,
+}
+
+@send external makeRegistryRaw: (registryCtor, runConfig) => registry = "of"
+let makeRegistry = config => getAddon().registry->makeRegistryRaw(config)
+// The slot a call's callback is kept by, or nothing for a call a test's copy of
+// its file already made.
+@send external registryOnEvent: (registry, onEventCall) => Nullable.t<int> = "onEvent"
+@send external registryOnBlock: (registry, onBlockCall) => Nullable.t<int> = "onBlock"
 @send
-external fromUserApiRaw: (projectConfigCtor, string, fromUserApiOptions) => projectConfig =
-  "fromUserApi"
-@send external isolateConfig: (projectConfig, array<ChainId.t>) => projectConfig = "isolate"
-@get external indexerTypesRaw: projectConfig => Null.t<string> = "indexerTypes"
+external registryOnTransaction: (registry, onTransactionCall) => Nullable.t<int> = "onTransaction"
+@send external registryOnRollback: (registry, callSite) => bool = "onRollback"
+@send
+external compileRegistrations: (registry, array<ChainId.t>) => compiledRegistrations = "compile"
+@get
+external skippedEventsMessage: compiledRegistrations => Null.t<string> = "skippedEventsMessage"
 
-let loadProjectConfig = options => getAddon().projectConfig->loadProjectConfigRaw(options)
+let loadRunConfig = () => getAddon().runConfig->loadRunConfigRaw
 
-// Config entry point without cwd, config file, schema file or .env lookup: the
-// options' `env` feeds the YAML's interpolation, and runtime settings still come
-// from the process environment. A supplied schema is authoritative; omitted or
-// blank schema text means an empty schema.
-let projectConfigFromUserApi = (yaml, options) =>
-  getAddon().projectConfig->fromUserApiRaw(yaml, options)
+// What only tests call.
+module Testing = {
+  // Config entry point without cwd, config file, schema file or .env lookup:
+  // the options' `env` feeds the YAML's interpolation, and runtime settings
+  // still come from the process environment. A supplied schema is
+  // authoritative; omitted or blank schema text means an empty schema.
+  let runConfigFromUserApi = (yaml, options) =>
+    getAddon().testing.runConfigFromUserApi(yaml, options)
 
-// With `withIndexerTypes`, the single parse also generates `.envio/types.d.ts`,
-// so callers can type-check handlers against the config's `indexer` surface
-// without re-parsing.
-let indexerTypesFromUserApi = (~schema=?, ~env=?, ~files=?, yaml) =>
-  projectConfigFromUserApi(yaml, {?schema, ?env, ?files, withIndexerTypes: true})
-  ->indexerTypesRaw
-  ->Null.toOption
+  type clickHouse = testClickHouse
+  type hasura = testHasura
 
-let runCli = args => {
+  // The same config reaching the ClickHouse a test made, or none.
+  let runConfigWithClickHouse = (config, clickHouse) =>
+    getAddon().testing.runConfigWithClickHouse(config, clickHouse)
+
+  // The same config reaching the Hasura a test made.
+  let runConfigWithHasura = (config, hasura) =>
+    getAddon().testing.runConfigWithHasura(config, hasura)
+
+  type overrides = testOverrides
+
+  // The same config with what a test sets that a user has no say over.
+  let runConfigWithOverrides = (config, overrides) =>
+    getAddon().testing.runConfigWithOverrides(config, overrides)
+
+  // What tests read of the settings the environment gives a run.
+  let environment = () => getAddon().testing.environment()
+
+  // The `.envio/types.d.ts` codegen writes for the config.
+  let indexerTypes = config => getAddon().testing.indexerTypes(config)
+
+  // Adds the registration envio-tests' ScriptedSource delivers the items that
+  // name no event through, and returns its index.
+  let addScriptedEvent = (registrations, ~chainId, scriptedEvent) =>
+    getAddon().testing.addScriptedEvent(registrations, chainId, scriptedEvent)
+}
+
+let runCli = (args, ~host) => {
   let addon = getAddon()
-  addon.runCli(~args, ~envioPackageDir=Null.make(envioPackageDir))
+  addon.runCli(~args, ~envioPackageDir=Null.make(envioPackageDir), ~host)
 }

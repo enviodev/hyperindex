@@ -4,13 +4,11 @@
 
 use parking_lot::Mutex;
 
-use napi_derive::napi;
-
 use super::to_napi;
 use crate::js_number::u64_to_js;
 
 use super::Ecosystem;
-use super::decoded::{DecodedEvent, DecodedEventInput, DecodedEvents};
+use super::decoded::DecodedEvents;
 use super::merge::{HashMismatch, first_hash_mismatch};
 use super::tables::table::{Chunk, Table, block_of_key};
 
@@ -168,14 +166,13 @@ impl PageData {
     }
 }
 
-#[napi]
-pub struct Page {
+/// What a source answers a query with, handed to the fetch loop.
+pub(crate) struct Page {
     pub(crate) data: Mutex<PageData>,
 }
 
 /// A block a source saw, known by its hash and maybe its time.
-#[napi(object)]
-pub struct ObservedBlock {
+pub(crate) struct ObservedBlock {
     pub block_number: i64,
     pub block_hash: Option<String>,
     pub block_timestamp: Option<i64>,
@@ -195,87 +192,7 @@ impl Page {
     }
 }
 
-#[napi]
 impl Page {
-    #[napi(factory)]
-    pub fn empty(ecosystem: String) -> napi::Result<Self> {
-        let ecosystem = Ecosystem::parse(&ecosystem).map_err(to_napi)?;
-        Ok(Page::from_data(PageData::new(ecosystem)))
-    }
-
-    /// A page of blocks JS observed (RPC heads) and
-    /// of events built in JS (simulate and mock sources).
-    #[napi(factory)]
-    pub fn from_js(
-        ecosystem: String,
-        blocks: Vec<ObservedBlock>,
-        decoded_events: Option<Vec<DecodedEventInput>>,
-    ) -> napi::Result<Self> {
-        let ecosystem = Ecosystem::parse(&ecosystem).map_err(to_napi)?;
-        let mut data = PageData::of_observed_blocks(ecosystem, &blocks)?;
-        for input in decoded_events.unwrap_or_default() {
-            data.decoded
-                .insert(DecodedEvent::from_input(input).map_err(to_napi)?);
-        }
-        Ok(Page::from_data(data))
-    }
-
-    /// A page of simulated SVM transactions, their account activity and
-    /// slots, which simulated instructions read from the buffer as fetched
-    /// ones do.
-    #[napi(factory)]
-    pub fn from_svm_js(
-        transactions: Vec<crate::chain_buffer::tables::svm::SvmTxInput>,
-        activities: Vec<crate::chain_buffer::tables::svm::SvmActivityInput>,
-        blocks: Vec<ObservedBlock>,
-    ) -> napi::Result<Self> {
-        let page = Page::from_js("svm".to_string(), blocks, None)?;
-        {
-            let mut data = page.data.lock();
-            let mut rows = data.transactions.builder();
-            crate::chain_buffer::tables::svm::push_simulated_transactions(
-                &mut rows,
-                transactions,
-                activities,
-            )
-            .map_err(to_napi)?;
-            data.add_transactions(rows.finish());
-        }
-        Ok(page)
-    }
-
-    /// A page of simulated EVM transactions and their blocks, as a JSON-RPC
-    /// node spells them, which a build matches and joins as fetched ones.
-    #[napi(factory)]
-    pub fn from_evm_js(
-        transactions: Vec<serde_json::Map<String, serde_json::Value>>,
-        blocks: Vec<serde_json::Map<String, serde_json::Value>>,
-    ) -> napi::Result<Self> {
-        let mut data = PageData::new(Ecosystem::Evm);
-        let mut rows = data.blocks.builder();
-        for block in &blocks {
-            super::simulate_evm::push_simulated_block(&mut rows, block).map_err(to_napi)?;
-        }
-        data.add_blocks(rows.finish());
-        let mut rows = data.transactions.builder();
-        for transaction in &transactions {
-            super::simulate_evm::push_simulated_transaction(&mut rows, transaction)
-                .map_err(to_napi)?;
-        }
-        data.add_transactions(rows.finish());
-        Ok(Page::from_data(data))
-    }
-
-    /// Moves another page's rows into this one.
-    #[napi]
-    pub fn append(&self, other: &Page) {
-        if std::ptr::eq(self, other) {
-            return;
-        }
-        let other = other.take();
-        self.data.lock().append(other);
-    }
-
     pub(crate) fn first_row_block_number(&self) -> Option<i64> {
         self.data.lock().first_row_block_number().map(u64_to_js)
     }

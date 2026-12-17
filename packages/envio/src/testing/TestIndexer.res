@@ -284,6 +284,8 @@ let makeIndexer = (
   let chain: Runtime.chainProgress = {
     id: chainId,
     startBlock: config.chainMap->ChainMap.get(chainId)->Config.startBlockOrZero,
+    // None, with no `simulate` items: the run stops after the first block
+    // with events, one event at a time.
     endBlock: processChainConfig.endBlock,
     sourceBlockNumber: processChainConfig.endBlock->Option.getOr(0),
     maxReorgDepth: 0, // No reorg support in test indexer
@@ -324,44 +326,6 @@ let processConfigSchema = S.schema(s =>
   }
 )
 
-let getSimulateEndBlock = (
-  ~simulateItems: array<JSON.t>,
-  ~config: Config.t,
-  ~startBlock: int,
-): int => {
-  let maxBlock = ref(startBlock)
-  let blockNumberKey = switch config.ecosystem.name {
-  | Svm => "slot"
-  | _ => config.ecosystem.blockNumberName
-  }
-  let bump = (n: option<int>) =>
-    switch n {
-    | Some(v) if v > maxBlock.contents => maxBlock := v
-    | _ => ()
-    }
-  let getInt = (d: dict<JSON.t>, key) =>
-    d
-    ->Dict.get(key)
-    ->Option.flatMap(v => v->(Utils.magic: JSON.t => Nullable.t<int>)->Nullable.toOption)
-  simulateItems->Array.forEach(rawJson => {
-    let itemDict = rawJson->(Utils.magic: JSON.t => dict<JSON.t>)
-    // SVM items carry the slot at the top level (`block.slot` is the override).
-    switch config.ecosystem.name {
-    | Svm => itemDict->getInt("slot")->bump
-    | _ => ()
-    }
-    let blockJson: option<JSON.t> =
-      (rawJson->(Utils.magic: JSON.t => {..}))["block"]
-      ->(Utils.magic: 'a => Nullable.t<JSON.t>)
-      ->Nullable.toOption
-    switch blockJson {
-    | Some(bj) => bj->(Utils.magic: JSON.t => dict<JSON.t>)->getInt(blockNumberKey)->bump
-    | None => ()
-    }
-  })
-  maxBlock.contents
-}
-
 // Parse and validate block range from raw processConfig for a single chain.
 // Resolves optional startBlock/endBlock with defaults and validates the range.
 let parseBlockRange = (
@@ -388,18 +352,9 @@ let parseBlockRange = (
     }
   }
 
-  let endBlock = switch rawChainConfig.endBlock {
-  | Some(eb) => Some(eb)
-  | None if rawChainConfig.simulate->Option.isSome =>
-    Some(
-      getSimulateEndBlock(
-        ~simulateItems=rawChainConfig.simulate->Option.getOrThrow,
-        ~config,
-        ~startBlock,
-      ),
-    )
-  | None => None // auto-exit mode: will fetch first block with events and exit
-  }
+  // With none, a simulate run ends at its items' highest block, which Rust
+  // reads; any other run stops after the first block with events.
+  let endBlock = rawChainConfig.endBlock
 
   if startBlock < configStartBlock {
     JsError.throwWithMessage(
@@ -642,35 +597,22 @@ let makeInMemoryStorage = (~state: testIndexerState): Persistence.storage => {
   close: async () => (),
 }
 
-// Copy the per-chain registration arrays so a process() run's simulate-source
-// additions (SimulateItems.patchConfig pushes onEventRegistrations) never
-// mutate the shared base registration. It lets independent createTestIndexer
-// runs proceed in parallel without clobbering each other's registrations.
-let cloneRegistrations = (
-  base: HandlerRegister.registrationsByChainId,
-): HandlerRegister.registrationsByChainId => {
-  let clone = Dict.make()
-  base
-  ->Dict.toArray
-  ->Array.forEach(((chainIdStr, chainRegistrations: HandlerRegister.chainRegistrations)) =>
-    clone->Dict.set(
-      chainIdStr,
-      {
-        HandlerRegister.onEventRegistrations: chainRegistrations.onEventRegistrations->Array.copy,
-        onBlockRegistrations: chainRegistrations.onBlockRegistrations->Array.copy,
-        onTransactionRegistrations: chainRegistrations.onTransactionRegistrations->Array.copy,
-        onRollbackHandlers: chainRegistrations.onRollbackHandlers->Array.copy,
-      },
-    )
-  )
-  clone
-}
+// The `simulate` items as the JSON the Rust source reads: a bigint as its
+// decimal string, bytes as 0x hex.
+let simulateJsonOf: array<
+  JSON.t,
+> => string = %raw(`items => JSON.stringify(items, function (key, value) {
+  const raw = this[key];
+  if (typeof raw === "bigint") return raw.toString();
+  if (raw instanceof Uint8Array) return "0x" + Buffer.from(raw).toString("hex");
+  return value;
+})`)
 
 // User handlers register into the process-global HandlerRegister as an import
 // side effect. Capture the resolved registrations once per process (imports are
 // module-cached anyway) and reuse them across every createTestIndexer run, so
 // the global registration cycle runs a single time and never races.
-let registrationsRef: ref<option<promise<HandlerRegister.registrationsByChainId>>> = ref(None)
+let registrationsRef: ref<option<promise<HandlerRegister.registrations>>> = ref(None)
 let getRegistrations = (~config, ~logger) =>
   switch registrationsRef.contents {
   | Some(promise) => promise
@@ -686,15 +628,7 @@ let getRegistrations = (~config, ~logger) =>
 // One per process: a file strategy opens its file once, not per test indexer.
 // Silent everywhere unless LOG_LEVEL asks otherwise: a test's output is its
 // assertions.
-let logger = Lazy.make(() => {
-  let {strategy, file, ?level, fileLevel} = IndexerEnv.read().logger
-  Logger.make({
-    strategy,
-    logFile: file,
-    level: level->Option.getOr(#silent),
-    fileLevel: level->Option.mapOr(#silent, _ => fileLevel),
-  })
-})
+let logger = Lazy.make(Logger.forTestIndexer)
 
 let createTestIndexer = (): t<'processConfig> => {
   let config = Config.load()
@@ -884,44 +818,12 @@ let createTestIndexer = (): t<'processConfig> => {
           rawChainConfig: rawChainConfig,
           processChainConfig: chainConfig,
         )) => {
-          // No endBlock means auto-exit mode: process one block checkpoint at a
-          // time and stop after the first block with events.
-          let exitAfterFirstEventBlock = processChainConfig.endBlock->Option.isNone
-
-          // Rebuild the processConfig JSON that SimulateItems.patchConfig reads
-          // to turn `simulate` items into a SimulateSource for the chain.
-          let resolvedChainDict: dict<unknown> = Dict.make()
-          resolvedChainDict->Dict.set(
-            "startBlock",
-            processChainConfig.startBlock->(Utils.magic: int => unknown),
-          )
-          switch processChainConfig.endBlock {
-          | Some(eb) => resolvedChainDict->Dict.set("endBlock", eb->(Utils.magic: int => unknown))
-          | None => ()
-          }
+          let registrations = await getRegistrations(~config, ~logger)
+          let simulateByChainId = Dict.make()
           switch rawChainConfig.simulate {
-          | Some(s) =>
-            resolvedChainDict->Dict.set("simulate", s->(Utils.magic: array<JSON.t> => unknown))
+          | Some(items) => simulateByChainId->Dict.set(chainIdStr, items->simulateJsonOf)
           | None => ()
           }
-          let resolvedChainsDict: dict<unknown> = Dict.make()
-          resolvedChainsDict->Dict.set(
-            chainIdStr,
-            resolvedChainDict->(Utils.magic: dict<unknown> => unknown),
-          )
-          let processConfigJson =
-            {"chains": resolvedChainsDict}->(Utils.magic: {"chains": dict<unknown>} => JSON.t)
-
-          // Each run gets its own copy of the shared base registration so the
-          // simulate-source registration it appends stays isolated.
-          let registrationsByChainId = cloneRegistrations(await getRegistrations(~config, ~logger))
-          let patchedConfig: Config.t = SimulateItems.patchConfig(
-            ~config,
-            ~processConfig=processConfigJson,
-            ~registrationsByChainId,
-          )
-          let runConfig = {...patchedConfig, shouldRollbackOnReorg: false}
-          let runConfig = exitAfterFirstEventBlock ? {...runConfig, batchSize: 1} : runConfig
 
           let hostStateRef = ref(None)
           // Stop the loop and let any in-flight processing/write settle, so a
@@ -947,7 +849,7 @@ let createTestIndexer = (): t<'processConfig> => {
           try {
             await Promise.make((resolve, reject) => {
               let hostState = HostState.makeFromDbState(
-                ~config=runConfig,
+                ~config,
                 ~logger,
                 ~storage,
                 // Made per chain, so later chains in the same process() call
@@ -958,8 +860,8 @@ let createTestIndexer = (): t<'processConfig> => {
                   ~processChainConfig,
                   ~addresses=state.addresses->AddressRows.Table.rows,
                 ),
-                ~registrationsByChainId,
-                ~exitAfterFirstEventBlock,
+                ~registrations,
+                ~simulateByChainId,
                 ~effectRetries=false,
                 ~effectCallRecorder=state->recordEffectCall,
                 ~onError=errHandler => {

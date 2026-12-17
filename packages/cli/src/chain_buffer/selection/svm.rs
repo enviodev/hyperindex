@@ -5,7 +5,6 @@ use anyhow::{Context, Result};
 use hypersync_client_solana::simple_types as simple;
 use hypersync_solana_net_types::query as net;
 use hypersync_solana_net_types::types::Address;
-use napi_derive::napi;
 
 use super::svm_fields as fields;
 use crate::address_store::StoreInner;
@@ -61,8 +60,7 @@ impl TryFrom<&simple::InstructionCall> for InstructionCall {
     }
 }
 
-#[napi(object)]
-#[derive(Clone)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct SvmAccountFilterInput {
     /// Positional account index (`a0`..`a9` on the wire).
     pub position: i64,
@@ -73,7 +71,6 @@ pub struct SvmAccountFilterInput {
 /// One `onInstruction`/`contractRegister` binding of a config instruction on a
 /// chain: the handler-specific matching state and what the fetch state queries
 /// are built from.
-#[napi(object)]
 #[derive(Clone)]
 pub struct SvmOnEventRegistrationInput {
     /// Chain-scoped sequential registration index; returned on every matched
@@ -89,7 +86,7 @@ pub struct SvmOnEventRegistrationInput {
     pub account_filters: Vec<Vec<SvmAccountFilterInput>>,
     /// Selected transaction fields, camelCase (`Internal.svmTransactionField`).
     pub transaction_fields: Vec<String>,
-    /// Selected block fields, camelCase (`Internal.svmBlockField`).
+    /// Selected block fields, camelCase (`fields::BLOCK`).
     pub block_fields: Vec<String>,
     /// Dotted account-activity field names from handler `fields.accountActivity`.
     pub account_activity_fields: Vec<String>,
@@ -102,7 +99,6 @@ pub struct SvmOnEventRegistrationInput {
 
 /// One config instruction: its identity and Borsh layout, shared by every
 /// registration bound to it.
-#[napi(object)]
 #[derive(Clone)]
 pub struct SvmInstructionInput {
     pub name: String,
@@ -117,7 +113,6 @@ pub struct SvmInstructionInput {
     pub registrations: Vec<SvmOnEventRegistrationInput>,
 }
 
-#[napi(object)]
 #[derive(Clone)]
 pub struct SvmProgramInput {
     /// The config's program name.
@@ -431,6 +426,13 @@ impl SelectionBuilder {
             instructions,
             registrations,
         })
+    }
+
+    /// The config instruction a registration hangs off.
+    pub(crate) fn instruction_of(&self, registration: i64) -> Option<&Arc<Instruction>> {
+        self.registrations
+            .get(&registration)
+            .map(|(position, _)| &self.instructions[*position])
     }
 
     /// Every registration's index, ascending.
@@ -1016,11 +1018,14 @@ mod tests {
         // SVM gets the same temporal gate as EVM and Fuel: an instruction from
         // before the program's registration slot never reaches its handler.
         let owned = program_named("Owned", PROG_A, vec![ix(Some("0x21"), vec![reg(0, false)])]);
-        let store = AddressStore::new_svm(vec![crate::address_store::AddressStoreContract {
-            name: "Owned".to_string(),
-            start_block: None,
-            depends_on_addresses: true,
-        }])
+        let store = AddressStore::with_ecosystem(
+            crate::chain_buffer::Ecosystem::Svm,
+            vec![crate::address_store::AddressStoreContract {
+                name: "Owned".to_string(),
+                start_block: None,
+                depends_on_addresses: true,
+            }],
+        )
         .unwrap();
         store
             .register_batch(vec![crate::address_store::AddressRegistration {
