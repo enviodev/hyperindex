@@ -1,5 +1,6 @@
 import { after, test } from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -70,4 +71,36 @@ test("verification fails when a package.json `files` entry is missing from the a
   fs.rmSync(path.join(outDir, "extra.txt"));
 
   assert.deepEqual(verifyArtifact(outDir, envioDir), ["Missing: extra.txt"]);
+});
+
+test("a platform package carries the envio licence and its files", () => {
+  const outDir = makeTempDir("envio-platform-");
+  execFileSync(
+    process.execPath,
+    [
+      path.join(import.meta.dirname, "../build-platform-package.ts"),
+      ...["--version", "0.0.1-dev", "--platform", "linux", "--arch", "x64", "--out", outDir],
+    ],
+    { stdio: "ignore" }
+  );
+
+  const envioPkg = JSON.parse(fs.readFileSync(path.join(ENVIO_DIR, "package.json"), "utf-8"));
+  assert.deepEqual(
+    {
+      license: JSON.parse(fs.readFileSync(path.join(outDir, "package.json"), "utf-8")).license,
+      files: fs.readdirSync(outDir, { recursive: true, encoding: "utf-8" }).sort(),
+    },
+    {
+      license: envioPkg.license,
+      files: [
+        "README.md",
+        "licenses",
+        "licenses/CLA.md",
+        "licenses/EULA.md",
+        "licenses/LICENSE.md",
+        "licenses/README.md",
+        "package.json",
+      ],
+    }
+  );
 });
