@@ -1,7 +1,8 @@
 ---
-name: indexer-external-calls
+name: indexer-external-reads
 description: >-
-  Use when making RPC calls, fetch requests, or any external I/O from handlers.
+  Use when a handler reads external data: RPC calls, fetch requests, or any
+  external I/O.
   Effect API with createEffect, S schema validation, context.effect(), preload
   optimization (handlers run twice), mode, timeout, retry, cache and rateLimit
   options, returning a failure, migrating an effect without mode. To send a
@@ -10,7 +11,7 @@ metadata:
   managed-by: envio
 ---
 
-# External Calls (Effect API)
+# Reading external data (Effect API)
 
 Handlers run twice: parallel **preload pass** (warms caches), then **sequential pass** (state changes). All external I/O (fetch, RPC, APIs) MUST go through `createEffect` + `context.effect()`. Otherwise it double-executes and blocks parallelization.
 

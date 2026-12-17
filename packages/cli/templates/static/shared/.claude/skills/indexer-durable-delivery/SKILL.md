@@ -139,4 +139,4 @@ await redis.xadd("swaps", "*", "id", input.id, "body", body);
 - Pending messages are sent by the effect with the same `name`, read with its `input` schema. Keep both while messages are pending; the indexer says what to do if they don't match. To change `input`, create a new effect under a new name.
 - The `envio_effect_queue` metric shows how many messages of each effect are waiting, and a failing receiver logs a warning at most once a minute.
 - In `createTestIndexer`, a delivery shows up in `effectCalls` as `{ input }` and is not sent, so a test can check what would be sent.
-- Effect options in general (`timeout`, `retry`, `rateLimit`): see the `indexer-external-calls` skill.
+- Effect options in general (`timeout`, `retry`, `rateLimit`): see the `indexer-external-reads` skill.

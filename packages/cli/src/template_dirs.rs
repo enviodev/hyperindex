@@ -386,7 +386,7 @@ mod test {
                 "indexer-blocks",
                 "indexer-configuration",
                 "indexer-durable-delivery",
-                "indexer-external-calls",
+                "indexer-external-reads",
                 "indexer-factory",
                 "indexer-filters",
                 "indexer-handlers",
