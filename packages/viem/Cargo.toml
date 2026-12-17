@@ -33,6 +33,8 @@ reqwest = { version = "0.12", default-features = false, features = [
 ] }
 tokio = { version = "1.49", features = ["rt-multi-thread", "time", "sync"] }
 flate2 = "1.1"
+# For the reason phrase reqwest's responses carry (`hyper::ext::ReasonPhrase`).
+hyper = "1.8.1"
 brotli-decompressor = "6.4"
 
 # `examples/rpc_server.rs`: the JSON-RPC server the client benchmarks run

@@ -2,6 +2,7 @@
 // local JSON-RPC server: each scenario runs through both clients and must
 // return or throw the same, and the server must see the same requests.
 import http from "node:http";
+import net from "node:net";
 import zlib from "node:zlib";
 import { isDeepStrictEqual } from "node:util";
 import * as viem from "viem";
@@ -609,6 +610,76 @@ test("a response's body reads as Node's fetch reads it: its content codings, a s
       }
   } finally {
     raw.closeAllConnections();
+    raw.close();
+  }
+  expect(Object.entries(outcomes).filter(([, [actual, expected]]) => !isDeepStrictEqual(actual, expected))).toEqual([]);
+});
+
+test("a response's status line and headers read as Node's fetch reads them: the server's reason phrase, Latin-1 header bytes", async () => {
+  const reply = JSON.stringify({ jsonrpc: "2.0", id: 1, result: "0x5" });
+  const ok = `HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: ${reply.length}\r\n\r\n${reply}`;
+  // Each response as the bytes of its status line, headers and body: the
+  // first for a request to the URL, the second for one a redirect makes.
+  const cases: Record<string, [string, string?]> = {
+    "a reason of the server's own": ["HTTP/1.1 500 Upstream Exploded\r\ncontent-length: 0\r\n\r\n"],
+    "a reason of the server's own, 429": ["HTTP/1.1 429 Slow Down\r\ncontent-length: 0\r\nretry-after: 0\r\n\r\n"],
+    "an empty reason": ["HTTP/1.1 503 \r\ncontent-length: 0\r\n\r\n"],
+    "no reason": ["HTTP/1.1 502\r\ncontent-length: 0\r\n\r\n"],
+    "a status of no standard": ["HTTP/1.1 599 Weird\r\ncontent-length: 0\r\n\r\n"],
+    "a Latin-1 header byte": ["HTTP/1.1 500 Oops\r\ncontent-type: text/plain\r\nx-note: caf\xe9\r\ncontent-length: 4\r\n\r\nnope"],
+    "a reason with punctuation": ["HTTP/1.1 500 Back-end: out of gas (try later)\r\ncontent-length: 0\r\n\r\n"],
+    "a header twice": ["HTTP/1.1 500 Oops\r\nx-note: a\r\nx-note: b\r\ncontent-length: 0\r\n\r\n"],
+    "a reason on success": [`HTTP/1.1 200 Fine\r\ncontent-type: application/json\r\ncontent-length: ${reply.length}\r\n\r\n${reply}`],
+    "a 302 redirect": ["HTTP/1.1 302 Found\r\nlocation: /next\r\ncontent-length: 0\r\n\r\n", ok],
+    "a 307 redirect": ["HTTP/1.1 307 Temporary Redirect\r\nlocation: /next\r\ncontent-length: 0\r\n\r\n", ok],
+    "a chunked body": [`HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ntransfer-encoding: chunked\r\n\r\n${reply.length.toString(16)}\r\n${reply}\r\n0\r\n\r\n`],
+    "a body to the connection's close": [`HTTP/1.0 200 OK\r\ncontent-type: application/json\r\n\r\n${reply}`],
+  };
+  let current = "";
+  const requests: string[] = [];
+  const raw = net.createServer((socket) => {
+    let received = "";
+    socket.on("data", (data) => {
+      received += data.toString("latin1");
+      for (let end; (end = received.indexOf("\r\n\r\n")) >= 0; ) {
+        const length = Number(/content-length: (\d+)/i.exec(received.slice(0, end))?.[1] ?? 0);
+        if (received.length < end + 4 + length) return;
+        const [method, path] = received.split(" ");
+        // A redirected request's method and whether it has a body.
+        requests.push(`${method} ${length > 0 ? "with" : "without"} a body`);
+        received = received.slice(end + 4 + length);
+        const [first, redirected = first] = cases[current];
+        const response = path === "/" ? first : redirected;
+        // HTTP/1.0's body runs to the connection's close.
+        if (response.startsWith("HTTP/1.0")) socket.end(Buffer.from(response, "latin1"));
+        else socket.write(Buffer.from(response, "latin1"));
+      }
+    });
+  });
+  await new Promise<void>((resolve) => raw.listen(0, "127.0.0.1", resolve));
+  const rawUrl = `http://127.0.0.1:${(raw.address() as any).port}`;
+  // A redirect's next request goes on a connection of its own: each starts at its first response.
+  const reads = async (c: any) => {
+    const results = [];
+    for (const read of [() => c.getBalance({ address: addresses[1] }), () => c.getBlockNumber({ cacheTime: 0 })]) {
+      requests.length = 0;
+      results.push(
+        await read().then(
+          (value: unknown) => value,
+          (error: any) => ({ name: error.name, details: error.details, status: error.status, headers: error.headers && [...error.headers] }),
+        ),
+        [...requests],
+      );
+    }
+    return results;
+  };
+  const outcomes: Record<string, [envio: unknown, viem: unknown]> = {};
+  try {
+    for (current of Object.keys(cases)) {
+      const make = (lib: any) => lib.createPublicClient({ chain: mainnet, transport: lib.http(rawUrl, { retryCount: 0 }) });
+      outcomes[current] = [await outcome(() => reads(make(envio))), await outcome(() => reads(make(viem)))];
+    }
+  } finally {
     raw.close();
   }
   expect(Object.entries(outcomes).filter(([, [actual, expected]]) => !isDeepStrictEqual(actual, expected))).toEqual([]);

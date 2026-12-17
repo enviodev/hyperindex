@@ -187,7 +187,9 @@ current-thread tokio runtime, on a thread of its own.
   short gives what it decoded, a broken one fails with `terminated`, an
   unknown coding leaves the body as it is. A connection lost after the
   headers is `terminated` too, and a leading byte order mark is dropped,
-  as `TextDecoder` drops it. A reply with `result` or `error` set to
+  as `TextDecoder` drops it. Header values read as Latin-1 and a status's
+  reason phrase as the server sent it, as Node's fetch reads them (header
+  bytes past ASCII threw in `new Headers`, uncaught). A reply with `result` or `error` set to
   `null` counts as having it, and only a JSON object is a reply, as in
   viem's `isRpcResponse`.
 - **HTTP requests.** Calls go out when, and in the HTTP requests, viem's
@@ -208,6 +210,9 @@ Where the wire differs from viem's:
 
 - A read that couldn't connect natively (a certificate rustls refuses,
   say) is sent once more, by viem: one extra request.
+- A reason phrase with a byte past ASCII (`500 Café`) reads as empty,
+  where Node's fetch reads it as UTF-8: hyper's parser keeps no such
+  reason. It shows only in an `HttpRequestError` whose body says nothing.
 - Native requests take their ids from a counter of their own, which
   viem's requests don't share: an id can repeat across the two.
 - Over HTTPS, reqwest negotiates HTTP/2 and multiplexes every call in flight

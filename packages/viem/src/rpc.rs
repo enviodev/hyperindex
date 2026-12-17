@@ -100,9 +100,9 @@ struct Done {
     content_type: Option<String>,
     body: Vec<u8>,
     headers: Option<Vec<(String, String)>>,
-    status_text: Option<&'static str>,
+    status_text: Option<Box<str>>,
     /// The `Content-Encoding` of a `body` that came encoded, for JS to undo.
-    content_encoding: Option<String>,
+    content_encoding: Option<Box<str>>,
 }
 
 /// One finished call from `rpcCall` or request from `rpcRequest`: the
@@ -466,7 +466,8 @@ unsafe extern "C" fn deliver_all(
                 body,
                 headers,
                 done.status_text
-                    .map_or_else(|| napi::undefined(env), |t| napi::latin1(env, t.as_bytes())),
+                    .as_ref()
+                    .map_or_else(|| napi::undefined(env), |t| napi::utf8(env, t.as_bytes())),
                 done.content_encoding
                     .as_ref()
                     .map_or_else(|| napi::undefined(env), |t| napi::utf8(env, t.as_bytes())),
@@ -648,7 +649,7 @@ async fn send(
         content_type,
         body,
         headers,
-        status_text: (!status.is_success()).then(|| status.canonical_reason().unwrap_or("")),
+        status_text: (!status.is_success()).then(|| status_text_of(&response)),
         content_encoding,
     }
 }
@@ -661,18 +662,29 @@ fn content_type_of(response: &reqwest::Response) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// `response`'s headers, as `[name, value]` pairs.
+/// `response`'s headers, as `[name, value]` pairs: each value's bytes as
+/// Latin-1, as Node's fetch reads them (a `Headers` takes no other).
 fn header_pairs(response: &reqwest::Response) -> Vec<(String, String)> {
     response
         .headers()
         .iter()
-        .map(|(name, value)| {
-            (
-                name.as_str().to_owned(),
-                String::from_utf8_lossy(value.as_bytes()).into_owned(),
-            )
-        })
+        .map(|(name, value)| (name.as_str().to_owned(), latin1(value.as_bytes())))
         .collect()
+}
+
+/// The reason phrase of `response`'s status line, as Node's fetch's
+/// `statusText`: the server's own, read as UTF-8 (its header values are
+/// Latin-1). hyper keeps it only where it isn't the status's standard one,
+/// and HTTP/2 has none: the standard one, or none.
+fn status_text_of(response: &reqwest::Response) -> Box<str> {
+    match response.extensions().get::<hyper::ext::ReasonPhrase>() {
+        Some(reason) => String::from_utf8_lossy(reason.as_bytes()).into(),
+        None => response.status().canonical_reason().unwrap_or("").into(),
+    }
+}
+
+fn latin1(bytes: &[u8]) -> String {
+    bytes.iter().map(|&byte| char::from(byte)).collect()
 }
 
 /// Reads a JS string as UTF-8, or `None`.
@@ -1252,7 +1264,7 @@ async fn send_chunk(endpoint: Arc<Endpoint>, shared: Arc<Shared>, chunk: Vec<Wir
                     content_type: response.content_type.clone(),
                     body: response.body.clone(),
                     headers: response.headers.clone(),
-                    status_text: response.status_text,
+                    status_text: response.status_text.clone(),
                     content_encoding: response.content_encoding.clone(),
                 })
             }));
@@ -1465,8 +1477,8 @@ struct Unanswered {
     content_type: Option<String>,
     body: Vec<u8>,
     headers: Option<Vec<(String, String)>>,
-    status_text: Option<&'static str>,
-    content_encoding: Option<String>,
+    status_text: Option<Box<str>>,
+    content_encoding: Option<Box<str>>,
 }
 
 impl Unanswered {
@@ -1554,7 +1566,7 @@ async fn send_calls(
             content_type,
             body,
             headers,
-            status_text: (!status.is_success()).then(|| status.canonical_reason().unwrap_or("")),
+            status_text: (!status.is_success()).then(|| status_text_of(&response)),
             content_encoding,
         };
         if status.is_success() && !encoded {

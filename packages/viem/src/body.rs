@@ -18,7 +18,7 @@ pub(crate) enum Body {
     Text(Vec<u8>),
     /// The bytes as they came, with the `Content-Encoding` value that
     /// lists their codings: for JS to undo.
-    Encoded(String, Vec<u8>),
+    Encoded(Box<str>, Vec<u8>),
     /// Past `max` bytes: the declared length, or how far it got.
     TooLarge(u64),
     /// The connection failed after the headers: Node's fetch's
@@ -42,7 +42,7 @@ pub(crate) async fn read(response: &mut reqwest::Response, max: u64) -> Body {
         .as_ref()
         .filter(|encoding| encoding.split(',').count() > MAX_CODINGS)
     {
-        return Body::Encoded(encoding.clone(), Vec::new());
+        return Body::Encoded(encoding.as_str().into(), Vec::new());
     }
     if let Some(length) = response.content_length().filter(|&length| length > max) {
         return Body::TooLarge(length);
@@ -67,7 +67,7 @@ pub(crate) async fn read(response: &mut reqwest::Response, max: u64) -> Body {
     match decoded(&encoding, &bytes, max) {
         Some(Decoded::Text(text)) => Body::Text(without_byte_order_mark(text)),
         Some(Decoded::TooLarge(size)) => Body::TooLarge(size),
-        None => Body::Encoded(encoding, bytes),
+        None => Body::Encoded(encoding.into_boxed_str(), bytes),
     }
 }
 

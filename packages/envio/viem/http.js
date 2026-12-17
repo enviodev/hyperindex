@@ -59,6 +59,16 @@ const deliver = (id, status, contentType, body, headers, statusText, contentEnco
   const request = inFlight.get(id);
   if (request === undefined) return;
   inFlight.delete(id);
+  // What throws here fails its request: thrown out of the addon's call, it
+  // would end the process.
+  try {
+    settle(request, status, contentType, body, headers, statusText, contentEncoding);
+  } catch (error) {
+    request[1](error);
+  }
+};
+
+const settle = (request, status, contentType, body, headers, statusText, contentEncoding) => {
   const [resolve, reject, signal, onAbort, maxResponseBodySize, fallback, rpcBody, rpcUrl, viaFetch] = request;
   if (status === 2) return resolve(body.length > 1 ? body : body[0]);
   // A call's reply that only viem reads (a result that didn't decode, an
