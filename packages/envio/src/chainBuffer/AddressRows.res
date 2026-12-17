@@ -40,8 +40,6 @@ module Table = {
 
   let make = (): t => Dict.make()
 
-  let clear = (table: t) => table->Utils.Dict.clearInPlace
-
   let insert = (table: t, row: row) => {
     let key = row->keyOf->dictKey
     switch table->Utils.Dict.dangerouslyGetNonOption(key) {
@@ -51,8 +49,6 @@ module Table = {
   }
 
   let insertMany = (table: t, rows: array<row>) => rows->Array.forEach(row => table->insert(row))
-
-  let delete = (table: t, key: key) => table->Utils.Dict.deleteInPlace(key->dictKey)
 
   let rows = (table: t): array<row> => table->Dict.valuesToArray
 }

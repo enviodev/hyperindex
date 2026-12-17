@@ -38,7 +38,6 @@ reqwest = { version = "0.12", default-features = false, features = [
   "rustls-tls-webpki-roots",
 ] }
 strum = { version = "0.26", features = ["derive"] }
-strum_macros = "0.26"
 tokio = { version = "1.49", features = [
   "macros",
   "net",
@@ -190,10 +189,6 @@ linkedlist = "deny"
 
 [features]
 hypersync_health = []
-# Transitional alias: the base-branch CI still invokes `--features
-# integration_tests` (pull_request_target runs main's workflow). Remove once
-# main's workflow uses `hypersync_health`.
-integration_tests = ["hypersync_health"]
 
 [build-dependencies]
 napi-build = "=2.3.1"
@@ -201,9 +196,7 @@ napi-build = "=2.3.1"
 [dev-dependencies]
 # Builds an IPC footer arrow's writer can't: one listing no record batches.
 flatbuffers = "25"
-tempdir = "0.3.7"
 paste = "1.0.15"
-tracing-subscriber = "0.3.22"
 pretty_assertions = "1.4.1"
 insta = "1.48.0"
 vt100 = "0.16.2"

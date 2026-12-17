@@ -58,10 +58,10 @@ pub(super) async fn run(runtime: bool, project_root: &Path) -> Result<()> {
 mod test {
     use super::*;
     use std::fs;
-    use tempdir::TempDir;
+    use tempfile::TempDir;
 
     fn project_with_env(contents: &str) -> TempDir {
-        let tmp = TempDir::new("envio_metrics_port").expect("tempdir");
+        let tmp = TempDir::with_prefix("envio_metrics_port").expect("tempdir");
         fs::write(tmp.path().join(".env"), contents).expect("write .env");
         tmp
     }
@@ -107,7 +107,7 @@ mod test {
 
     #[test]
     fn falls_back_to_the_default_port_without_a_dotenv() {
-        let project = TempDir::new("envio_metrics_port").expect("tempdir");
+        let project = TempDir::with_prefix("envio_metrics_port").expect("tempdir");
         assert_eq!(resolve_port(project.path()).unwrap(), 9898);
     }
 

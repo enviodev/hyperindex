@@ -159,7 +159,7 @@ pub(super) fn run_update(project_paths: &ParsedProjectPaths) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tempdir::TempDir;
+    use tempfile::TempDir;
 
     fn shipped_skill_names() -> Vec<String> {
         let mut names: Vec<String> = TemplateDirs::new()
@@ -196,7 +196,7 @@ mod tests {
 
     #[test]
     fn skills_follow_the_projects_package_manager() {
-        let tmp = TempDir::new("envio_skills").expect("tempdir");
+        let tmp = TempDir::with_prefix("envio_skills").expect("tempdir");
         let project_paths =
             ParsedProjectPaths::default_with_root(tmp.path().to_str().expect("utf-8 path"))
                 .expect("parsed project paths");
@@ -224,7 +224,7 @@ mod tests {
 
     #[test]
     fn replaces_managed_skills_and_keeps_user_skills() {
-        let tmp = TempDir::new("envio_skills").expect("tempdir");
+        let tmp = TempDir::with_prefix("envio_skills").expect("tempdir");
         let project_paths =
             ParsedProjectPaths::default_with_root(tmp.path().to_str().expect("utf-8 path"))
                 .expect("parsed project paths");
@@ -267,7 +267,7 @@ mod tests {
 
     #[test]
     fn removes_legacy_skills_without_marker() {
-        let tmp = TempDir::new("envio_skills_legacy").expect("tempdir");
+        let tmp = TempDir::with_prefix("envio_skills_legacy").expect("tempdir");
         let project_paths =
             ParsedProjectPaths::default_with_root(tmp.path().to_str().expect("utf-8 path"))
                 .expect("parsed project paths");
@@ -303,7 +303,7 @@ mod tests {
 
     #[test]
     fn leaves_unmarked_skills_untouched() {
-        let tmp = TempDir::new("envio_skills_unmarked").expect("tempdir");
+        let tmp = TempDir::with_prefix("envio_skills_unmarked").expect("tempdir");
         let project_paths =
             ParsedProjectPaths::default_with_root(tmp.path().to_str().expect("utf-8 path"))
                 .expect("parsed project paths");
