@@ -6,45 +6,6 @@ let storeName = (store: StorageClient.store) =>
 
 let postgresName = Postgres->storeName
 
-let postgresOptions = (
-  ~db: IndexerEnv.db,
-  ~pgSchema=db.schema,
-  ~hasura=?,
-  ~maxConnections=db.maxConnections,
-  ~isolated=false,
-  ~port=db.port,
-): StorageClient.postgresOptions => {
-  {
-    host: db.host,
-    port,
-    user: db.user,
-    password: db.password,
-    database: db.database,
-    ssl: db.sslMode,
-    maxConnections,
-    // What pg_stat_activity, and a pooler's or provider's list of who is
-    // connected, shows the indexer's connections as.
-    applicationName: `hyperindex/${Utils.EnvioPackage.value.version}`,
-    pgSchema,
-    ?hasura,
-    isolated,
-  }
-}
-
-// One client per storage: the config it was created with decides every table
-// and every statement the addon builds. Without one it keeps no entities.
-let makeClient = (
-  ~logger: Logger.t,
-  ~config: option<Config.t>=?,
-  ~postgres: StorageClient.postgresOptions,
-  ~clickhouse: option<StorageClient.clickHouseOptions>=?,
-): StorageClient.t =>
-  StorageClient.make(
-    {postgres, ?clickhouse},
-    ~config=?config->Option.map(config => config.native),
-    ~logger,
-  )
-
 let boundsOfFrontier = (frontier: Frontier.t): StorageClient.bounds => {
   chainIds: frontier->Frontier.chainIds,
   checkpointIds: frontier->Frontier.chainIds->Array.map(chainId => frontier->Frontier.get(chainId)),
@@ -726,43 +687,3 @@ let make = (
     close,
   }
 }
-
-// The stores the environment names for the config's entities.
-let optionsFromEnv = (
-  ~config: Config.t,
-  ~pgSchema=config.env.db.schema,
-  ~maxConnections=?,
-  ~port=?,
-): StorageClient.options => {
-  postgres: postgresOptions(
-    ~db=config.env.db,
-    ~pgSchema,
-    ~hasura=config.env.hasura,
-    ~maxConnections?,
-    ~isolated=config.isolated,
-    ~port?,
-  ),
-  clickhouse: ?(
-    config.storage.clickhouse ? Some(ClickHouse.optionsOrThrow(config.env.clickHouse)) : None
-  ),
-}
-
-let clientFromEnv = (
-  ~config: Config.t,
-  ~logger: Logger.t,
-  ~pgSchema=?,
-  ~maxConnections=?,
-  ~port=?,
-) =>
-  StorageClient.make(
-    optionsFromEnv(~config, ~pgSchema?, ~maxConnections?, ~port?),
-    ~config=config.native,
-    ~logger,
-  )
-
-let makeStorageFromEnv = (
-  ~config: Config.t,
-  ~logger,
-  ~pgSchema=config.env.db.schema,
-  ~cacheDir=?,
-) => make(~client=clientFromEnv(~config, ~logger, ~pgSchema), ~cacheDir?)

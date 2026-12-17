@@ -67,7 +67,7 @@ fn failing_on_panic(me: Weak<Indexer>, step: Task) -> Task {
     })
 }
 
-pub(crate) struct RunConfig {
+pub(crate) struct ProcessingSettings {
     pub(crate) batch_size: u32,
     pub(crate) should_rollback_on_reorg: bool,
     /// Development mode and the TUI keep the process up once caught up.
@@ -147,9 +147,10 @@ struct Run {
     rollback: RollbackState,
     processed_batches_count: u64,
     reported_arrival_at_head: bool,
-    /// The host exits once told, after its deliveries are sent: a step that
-    /// runs while it waits must not tell it again.
-    told_to_exit: bool,
+    /// The run has told the host it is over, which it does once: a batch
+    /// still in flight, or a step while the host waits for its deliveries to
+    /// be sent, can find every chain done again.
+    has_exited: bool,
     stalled_on_fetch: FetchStall,
     rollback_seconds: f64,
     rollback_count: u32,
@@ -161,7 +162,7 @@ pub(crate) struct Indexer {
     pub(crate) chains: Vec<Chain>,
     pub(crate) fetcher: Arc<Fetcher>,
     pub(crate) host: Host,
-    config: RunConfig,
+    config: ProcessingSettings,
     run: Mutex<Run>,
     logger: BoundLogger,
     clock: Arc<dyn Clock>,
@@ -190,7 +191,7 @@ type Step<T = ()> = std::result::Result<T, StepError>;
 
 pub(crate) struct IndexerParts {
     pub(crate) chains: Vec<Chain>,
-    pub(crate) config: RunConfig,
+    pub(crate) config: ProcessingSettings,
     pub(crate) hold_realtime: bool,
     pub(crate) target_buffer_size: f64,
     pub(crate) logger: BoundLogger,
@@ -262,7 +263,7 @@ impl Indexer {
                     rollback: RollbackState::None,
                     processed_batches_count: 0,
                     reported_arrival_at_head: false,
-                    told_to_exit: false,
+                    has_exited: false,
                     stalled_on_fetch: FetchStall::default(),
                     rollback_seconds: 0.,
                     rollback_count: 0,
@@ -991,6 +992,9 @@ impl Indexer {
     }
 
     async fn exit(&self) -> Step {
+        if self.run().has_exited {
+            return Ok(());
+        }
         // A test indexer run fails rather than succeed when an item it
         // simulated never reached a handler: dead test input.
         let undelivered: Vec<(u64, Vec<usize>)> = self
@@ -1011,7 +1015,7 @@ impl Indexer {
             .await?;
         // A reorg found during the flush parks a rollback to recover instead.
         if !self.fetcher.is_resolving_reorg()
-            && !std::mem::replace(&mut self.run().told_to_exit, true)
+            && !std::mem::replace(&mut self.run().has_exited, true)
         {
             self.host.tell(HostRequest::Exit);
         }

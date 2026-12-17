@@ -3,7 +3,7 @@ use crate::{
         chain_helpers::Network,
         entity_parsing::{Entity, Field, GraphQLEnum},
         event_parsing::abi_to_type_ident,
-        system_config::{self, Ecosystem, SelectedField, SystemConfig},
+        indexer_config::{self, Ecosystem, IndexerConfig, SelectedField},
     },
     constants::{
         project_paths::{ENVIO_ENV_DTS_FILE, ENVIO_TYPES_FILE},
@@ -52,7 +52,7 @@ pub(crate) struct EntityParamTypeTemplate {
 }
 
 impl EntityParamTypeTemplate {
-    fn from_entity_field(field: &Field, config: &SystemConfig) -> Result<Self> {
+    fn from_entity_field(field: &Field, config: &IndexerConfig) -> Result<Self> {
         let field_type: TypeIdent = field
             .field_type
             .to_type_ident(&config.schema)
@@ -85,7 +85,7 @@ pub(crate) struct EntityRecordTypeTemplate {
 }
 
 impl EntityRecordTypeTemplate {
-    fn from_config_entity(entity: &Entity, config: &SystemConfig) -> Result<Self> {
+    fn from_config_entity(entity: &Entity, config: &IndexerConfig) -> Result<Self> {
         let params: Vec<EntityParamTypeTemplate> = entity
             .get_fields()
             .iter()
@@ -159,7 +159,7 @@ impl FieldSelection {
         }
     }
 
-    fn global_selection(cfg: &system_config::FieldSelection) -> Self {
+    fn global_selection(cfg: &indexer_config::FieldSelection) -> Self {
         Self::new(FieldSelectionOptions {
             transaction_fields: cfg.transaction_fields.clone(),
             block_fields: cfg.block_fields.clone(),
@@ -260,7 +260,7 @@ impl ProjectTemplate {
     /// `EvmTransaction` over the event's own `field_selection`, or the global
     /// one when it has none.
     fn evm_event_block_and_transaction_ts_types(
-        event: &system_config::Event,
+        event: &indexer_config::Event,
         global_field_selection: &FieldSelection,
     ) -> (String, String) {
         let event_field_selection = event.field_selection.as_ref().map(|event_fs| {
@@ -296,14 +296,14 @@ impl ProjectTemplate {
     /// Produces a type with contractName, eventName, params, block, transaction, etc.
     fn generate_contract_event_ts_type(
         contract_name: &str,
-        event: &system_config::Event,
+        event: &indexer_config::Event,
         chain_id_type_name: &str,
         block_ts_type: &str,
         transaction_ts_type: &str,
     ) -> String {
         // Build params TS type
         let params_ts = match &event.kind {
-            system_config::EventKind::Params(params) if !params.is_empty() => {
+            indexer_config::EventKind::Params(params) if !params.is_empty() => {
                 let fields: Vec<String> = params
                     .iter()
                     .map(|p| {
@@ -315,23 +315,23 @@ impl ProjectTemplate {
                     .collect();
                 format!("{{ {} }}", fields.join("; "))
             }
-            system_config::EventKind::Fuel(system_config::FuelEventKind::Mint)
-            | system_config::EventKind::Fuel(system_config::FuelEventKind::Burn) => {
+            indexer_config::EventKind::Fuel(indexer_config::FuelEventKind::Mint)
+            | indexer_config::EventKind::Fuel(indexer_config::FuelEventKind::Burn) => {
                 "{ readonly subId: string; readonly amount: bigint }".to_string()
             }
-            system_config::EventKind::Fuel(system_config::FuelEventKind::Transfer)
-            | system_config::EventKind::Fuel(system_config::FuelEventKind::Call) => {
+            indexer_config::EventKind::Fuel(indexer_config::FuelEventKind::Transfer)
+            | indexer_config::EventKind::Fuel(indexer_config::FuelEventKind::Call) => {
                 "{ readonly to: Address; readonly assetId: string; readonly amount: bigint }"
                     .to_string()
             }
-            system_config::EventKind::Fuel(system_config::FuelEventKind::LogData(type_ident)) => {
+            indexer_config::EventKind::Fuel(indexer_config::FuelEventKind::LogData(type_ident)) => {
                 // Reference FuelTypes namespace for the contract's ABI type.
                 // Use `to_ts_type_string_with_namespace` so nested type
                 // parameters (e.g. `type4<type26>`) also get the namespace
                 // prefix recursively.
                 type_ident.to_ts_type_string_with_namespace(&format!("FuelTypes.{}", contract_name))
             }
-            system_config::EventKind::Params(_) | system_config::EventKind::Svm(_) => {
+            indexer_config::EventKind::Params(_) | indexer_config::EventKind::Svm(_) => {
                 "undefined".to_string()
             }
         };
@@ -374,10 +374,10 @@ readonly srcAddress: Address;
     /// An anonymous event is marked `anonymous: true`, which makes `where`
     /// required, and its first indexed param (its topic0) is required in
     /// every filter.
-    fn generate_event_where_ts(event: &system_config::Event) -> String {
+    fn generate_event_where_ts(event: &indexer_config::Event) -> String {
         let anonymous = event.sighash.is_none();
         let params_ts = match &event.kind {
-            system_config::EventKind::Params(params) => {
+            indexer_config::EventKind::Params(params) => {
                 let indexed_fields: Vec<String> = params
                     .iter()
                     .filter(|p| p.indexed)
@@ -402,7 +402,7 @@ readonly srcAddress: Address;
                     format!("{{ {} }}", indexed_fields.join("; "))
                 }
             }
-            system_config::EventKind::Fuel(_) | system_config::EventKind::Svm(_) => {
+            indexer_config::EventKind::Fuel(_) | indexer_config::EventKind::Svm(_) => {
                 "{}".to_string()
             }
         };
@@ -416,7 +416,7 @@ readonly srcAddress: Address;
         }
     }
 
-    pub(crate) fn from_config(cfg: &SystemConfig) -> Result<Self> {
+    pub(crate) fn from_config(cfg: &IndexerConfig) -> Result<Self> {
         let entities: Vec<EntityRecordTypeTemplate> = cfg
             .get_entities()
             .iter()
@@ -643,7 +643,7 @@ readonly srcAddress: Address;
                     .into_iter()
                     .filter_map(|contract| {
                         let name = &contract.name;
-                        if let system_config::Abi::Fuel(fuel_abi) = &contract.abi {
+                        if let indexer_config::Abi::Fuel(fuel_abi) = &contract.abi {
                             let ns = format!("FuelTypes.{}", name);
                             let type_entries: Vec<String> = fuel_abi
                                 .to_type_decl_multi()
@@ -705,7 +705,7 @@ readonly srcAddress: Address;
             svm_programs_body = if cfg.get_ecosystem() == Ecosystem::Svm {
                 let mut program_entries: Vec<String> = Vec::new();
                 for contract in cfg.get_contracts() {
-                    use crate::config_parsing::system_config::{Abi, EventKind};
+                    use crate::config_parsing::indexer_config::{Abi, EventKind};
                     let svm_abi = match &contract.abi {
                         Abi::Svm(abi) => abi,
                         Abi::Evm(_) | Abi::Fuel(_) => continue,
@@ -1179,7 +1179,7 @@ fn indent_ts_by_brace_depth(code: &str) -> String {
 #[cfg(test)]
 mod test {
     use super::*;
-    use crate::{config_parsing::system_config::SystemConfig, project_paths::ParsedProjectPaths};
+    use crate::{config_parsing::indexer_config::IndexerConfig, project_paths::ParsedProjectPaths};
     use pretty_assertions::assert_eq;
     use std::collections::{BTreeSet, HashMap};
 
@@ -1192,7 +1192,7 @@ mod test {
         let config = format!("configs/{}", configs_file_name);
         let project_paths = ParsedProjectPaths::new(&project_root, &config).expect("Parsed paths");
 
-        let config = SystemConfig::parse_from_project_files(&project_paths)
+        let config = IndexerConfig::parse_from_project_files(&project_paths)
             .expect("Deserialized yml config should be parseable");
 
         super::ProjectTemplate::from_config(&config)
@@ -1204,7 +1204,7 @@ mod test {
         let config = format!("configs/{}", configs_file_name);
         let project_paths = ParsedProjectPaths::new(&project_root, &config).expect("Parsed paths");
 
-        let config = SystemConfig::parse_from_project_files(&project_paths)
+        let config = IndexerConfig::parse_from_project_files(&project_paths)
             .expect("Deserialized yml config should be parseable");
 
         config
@@ -1235,7 +1235,7 @@ mod test {
     /// The synthetic `mixedTuple` param covers tuples that mix named and
     /// unnamed components: unnamed fields fall back to their positional
     /// index as the JS object key.
-    fn sablier_named_struct_event() -> system_config::Event {
+    fn sablier_named_struct_event() -> indexer_config::Event {
         use crate::config_parsing::abi_compat::{AbiTupleField, AbiType, EventParam};
 
         fn named(name: &str, kind: AbiType) -> AbiTupleField {
@@ -1285,9 +1285,9 @@ mod test {
             unnamed(AbiType::Bool),
         ]);
 
-        system_config::Event {
+        indexer_config::Event {
             name: "CreateLockupTranchedStream".to_string(),
-            kind: system_config::EventKind::Params(vec![
+            kind: indexer_config::EventKind::Params(vec![
                 EventParam {
                     name: "streamId".to_string(),
                     kind: AbiType::Uint(256),
@@ -1341,7 +1341,7 @@ mod test {
 
     #[test]
     fn internal_config_json_code_generated_for_fuel() {
-        // Note: Fuel defaults to rollback_on_reorg: false in system_config.rs,
+        // Note: Fuel defaults to rollback_on_reorg: false in indexer_config.rs,
         // which differs from the runtime default of true, so it's included
         let json = get_internal_config_json_helper("fuel-config.yaml");
         insta::assert_snapshot!(json);
@@ -1841,7 +1841,7 @@ mod test {
     fn global_config_declares_strict_hex_type_only_when_opted_in() {
         let strict_hex_type_lines = |yaml: &str| -> Vec<String> {
             let config =
-                SystemConfig::parse_yaml(yaml, None, &HashMap::new(), &HashMap::new()).unwrap();
+                IndexerConfig::parse_yaml(yaml, None, &HashMap::new(), &HashMap::new()).unwrap();
             super::ProjectTemplate::from_config(&config)
                 .unwrap()
                 .envio_types_dts
@@ -1877,7 +1877,7 @@ mod test {
     /// enums. Hand-written there so the inline `fields` option types work in a
     /// project that never ran codegen; rendered here so they can't drift.
     fn evm_all_fields_dts() -> String {
-        let all = system_config::FieldSelection::all_evm();
+        let all = indexer_config::FieldSelection::all_evm();
         let selection = super::FieldSelection::new(FieldSelectionOptions {
             block_fields: all.block_fields,
             transaction_fields: all.transaction_fields,
@@ -1921,7 +1921,7 @@ mod test {
 
     #[test]
     fn fuel_fields_dts_matches_hand_written_index_dts() {
-        let fuel = system_config::FieldSelection::fuel();
+        let fuel = indexer_config::FieldSelection::fuel();
         let render = |fields: Vec<SelectedField>| {
             let fields = fields
                 .into_iter()

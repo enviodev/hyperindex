@@ -185,6 +185,23 @@ let stageChainMeta = (state: HostState.t, chains: array<Runtime.chainMeta>) => {
 }
 
 // Starts the runtime, answering what it asks from then on.
+// Deliveries are still being sent when the run is over, and every one is sent
+// or given up before the exit: a pending one would otherwise wait for a run
+// that may never come.
+let exitOnceDelivered = async (state: HostState.t) => {
+  if !(state->HostState.isStopped || state->HostState.deliveries->DeliveryLoop.isDrained) {
+    state
+    ->HostState.logger
+    ->Logger.info(
+      "Indexing reached the end block. Waiting for deliveries to be sent or given up before exiting.",
+    )
+  }
+  await state->DeliveryLoop.whenDrained
+  if !(state->HostState.isStopped) {
+    (state->HostState.onExit)()
+  }
+}
+
 let start = (state: HostState.t) => {
   let runtime = state->HostState.runtime
   let isRealtime = runtime->Runtime.isRealtime
@@ -266,8 +283,10 @@ let start = (state: HostState.t) => {
           runtime: ?(runtime ? Some(NodeRuntime.sample()) : None),
         }),
       )
+    // Everything is processed and written.
     | Exit(_) =>
-      ExitOnCaughtUp.run(state)
+      state
+      ->exitOnceDelivered
       ->Promise.catch(exn => {
         failUnexpectedly(exn)
         Promise.resolve()

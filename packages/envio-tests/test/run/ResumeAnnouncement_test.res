@@ -42,12 +42,11 @@ describe("Announcing a resume", () => {
       let beforeResuming = indexer->resumeLines
       let resumed = await indexer.restart()
       let supervisorLogger = Logger.makeInMemory()
-      let supervisor = await Indexer.make(
-        ~storage=Storage.optionsFromEnv(~config=resumed.config, ~pgSchema=resumed.pgSchema),
+      let supervisor = await IndexerForTests.make(
+        ~storage={pgSchema: resumed.pgSchema},
         ~config=resumed.config,
         ~purpose=Supervise,
         ~reset=false,
-        ~isDevelopmentMode=false,
         ~logger=supervisorLogger,
       )
       await supervisor->StorageClient.close

@@ -17,7 +17,6 @@ type t = {
   version: string,
   mutable activeRegistration: option<unknown>,
   preRegistered: array<unknown>,
-  mutable hostState: option<unknown>,
   mutable indexer: option<unknown>,
   // The active registration's effects by name, which `createEffect` adds to
   // while handler files load. `Envio` sits above `HandlerRegister` in the
@@ -44,7 +43,6 @@ let value: t = {
       version,
       activeRegistration: None,
       preRegistered: [],
-      hostState: None,
       indexer: None,
       effects: None,
     }

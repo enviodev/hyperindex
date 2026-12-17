@@ -26,16 +26,38 @@ impl ProjectEnv {
             return Some(val);
         }
         self.dotenv
-            .get_or_init(|| match dotenv::from_path(self.project_root.join(".env")) {
-                Ok(env_map) => env_map,
-                Err(err) => {
-                    if !matches!(err, dotenv::Error::Io(..)) {
-                        eprintln!("Warning: Failed loading .env file with unexpected error: {err}");
-                    }
-                    EnvMap::new()
-                }
-            })
-            .var(name)
-            .ok()
+            .get_or_init(|| read(&self.project_root))
+            .get(name)
+            .cloned()
     }
+}
+
+/// The variables the project's `.env` sets: none when it has none, and none,
+/// with a warning, when it can't be read.
+fn read(project_root: &Path) -> EnvMap {
+    read_parsed(project_root).vars
+}
+
+fn read_parsed(project_root: &Path) -> dotenv::Parsed {
+    match dotenv::from_path(project_root.join(".env")) {
+        Ok(parsed) => parsed,
+        Err(error) => {
+            if error.source.kind() != std::io::ErrorKind::NotFound {
+                eprintln!("Warning: The project's .env was not loaded: {error}");
+            }
+            dotenv::Parsed::default()
+        }
+    }
+}
+
+/// Each variable the project's `.env` sets, by name, as the process starts:
+/// the one read that warns about each line read differently from how it
+/// looks.
+pub(crate) fn dotenv_vars(project_root: &Path) -> EnvMap {
+    let parsed = read_parsed(project_root);
+    let path = project_root.join(".env");
+    for problem in &parsed.problems {
+        eprintln!("Warning: {} {problem}", path.display());
+    }
+    parsed.vars
 }

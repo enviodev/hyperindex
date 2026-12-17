@@ -373,7 +373,7 @@ let run = async (
   // have), but the hold, the predicate and the release are the production ones.
   ~superviseRun=false,
   ~onError=?,
-  ~onExit=?,
+  ~onExit=() => (),
   ~mapStorage: Persistence.storage => Persistence.storage=storage => storage,
   // Where the indexer reaches Postgres, for a test standing a proxy in front of
   // it. The test's own reads still go straight to the server.
@@ -453,18 +453,19 @@ let run = async (
     | Some(chainIds) => baseConfig->Config.Testing.isolate(~chainIds)
     | None => baseConfig
     }
-    let config = {
-      ...config,
-      env: {
-        ...config.env,
-        clickHouse: switch clickHouseDatabase {
-        | Some(database) if config.storage.clickhouse =>
-          usedClickHouse := true
-          TestClickHouse.use(~database)
-        | _ => {replicated: false}
-        },
+    let config = config->Config.Testing.withClickHouse(
+      switch clickHouseDatabase {
+      | Some(database) if config.storage.clickhouse =>
+        usedClickHouse := true
+        Some(TestClickHouse.use(~database))
+      | _ => None
       },
-    }
+    )
+    let config = config->Config.Testing.withOverrides({
+      indexingMaxBufferSize: ?targetBufferSize,
+      ?inMemoryObjectsTarget,
+      holdRealtime: holdRealtime || superviseRun,
+    })
     let sql = TestPgSchema.client(~logger)
     clients->Array.push(sql)->ignore
     Main.setGlobalIndexer(None)
@@ -483,19 +484,18 @@ let run = async (
       ->Array.filter(((chainId, _)) => config.chainMap->ChainMap.keys->Array.includes(chainId))
       ->Array.map(((_, source)) => source.native(~clock))
     }
-    let client = await Indexer.make(
+    let client = await IndexerForTests.make(
       ~scriptedSources=scriptedSources(startupTiming),
-      ~storage=Storage.optionsFromEnv(~config, ~pgSchema, ~port=?postgresPort),
+      ~storage={pgSchema, port: ?postgresPort},
       ~config,
       ~purpose=Index,
       ~reset,
-      ~isDevelopmentMode=true,
       ~logger,
       ~cacheDir,
       ~headRetry=?startBlockRetry,
       ~sourceTiming=?startupTiming,
       // Any free port: tests run side by side, and `metric` scrapes it.
-      ~serve={port: 0, keepProcessAlive: false},
+      ~serve={port: 0, keepProcessAlive: false, drawsProgress: false},
     )
     let isDead = ref(false)
     let storage =
@@ -505,12 +505,12 @@ let run = async (
       ->mapStorage
       ->countStorageCalls(~inFlight=storageCallsInFlight)
     storages->Array.push(storage)
-    // `Main.start` does this before handler modules load, so the exported
+    // `CliHost.run` does this before handler modules load, so the exported
     // indexer can expose persisted state. Without it every `indexer.chains[N]`
     // getter silently falls back to static config.
     Main.setGlobalIndexer(Some(client))
 
-    // Same order as `Main.start`: storage is initialized - which is where a
+    // Same order as a CLI run: storage is initialized - which is where a
     // `start_block: latest` chain reads its head - before handler modules load,
     // so a registration-time `chain.startBlock` sees the resolved block.
     let registrations = await resolveRegistrations(~config)
@@ -536,7 +536,7 @@ let run = async (
           Promise.resolve()
           ->Promise.thenResolve(() =>
             stateRef.contents->Option.forEach(state =>
-              state->HostState.runtime->Runtime.releaseRealtime
+              state->HostState.runtime->IndexerForTests.releaseRealtime
             )
           )
           ->ignore,
@@ -555,13 +555,8 @@ let run = async (
       ~indexer=client,
       ~registrations,
       ~sourceTiming?,
-      ~targetBufferSize?,
-      ~inMemoryObjectsTarget?,
-      ~isDevelopmentMode=false,
-      ~shouldUseTui=false,
-      ~holdRealtime={holdRealtime || superviseRun},
       ~onError,
-      ~onExit?,
+      ~onExit,
       ~onArrivedAtHead?,
       ~registeredEffects,
     )
@@ -1000,7 +995,7 @@ let run = async (
             "indexer.delay waits on virtual time, and this run opted out of it.",
           )
         },
-      releaseRealtime: () => state->HostState.runtime->Runtime.releaseRealtime,
+      releaseRealtime: () => state->HostState.runtime->IndexerForTests.releaseRealtime,
       waitUntilReady: async () => {
         let isReady = () => state->HostState.runtime->Runtime.isRealtime
         let attempts = ref(0)
@@ -1134,7 +1129,7 @@ let run = async (
         ->Sql.queryForTests(loadAllQuery(~pgSchema, ~tableName))
         ->(Utils.magic: promise<array<unknown>> => promise<array<{"id": string, "output": JSON.t}>>)
       },
-      snapshot: () => state->HostState.metricsSnapshot,
+      snapshot: () => state->IndexerForTests.metricsSnapshot,
       metric: async name => (await scrapeMetrics())->samplesOf(name),
       metrics: async names => {
         let body = await scrapeMetrics()

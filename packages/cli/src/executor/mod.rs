@@ -4,7 +4,7 @@ use crate::{
     commands,
     config_parsing::{
         human_config,
-        system_config::{SystemConfig, VERSION},
+        indexer_config::{IndexerConfig, VERSION},
     },
     constants::project_paths::DEFAULT_CONFIG_PATH,
     docker_env,
@@ -21,75 +21,55 @@ mod metrics;
 mod skills;
 mod tools;
 
+use crate::config_parsing::run_settings::RunCommand;
 use anyhow::{Context, Result};
 use clap::{CommandFactory, FromArgMatches};
 use schemars::schema_for;
 
-/// A deferred work item the executor asks its host to run after Rust returns.
-/// Anything that must run in the JS event loop (migrations, indexer start,
-/// anything that loads `envio/src/*.res.mjs`) is encoded as a `Command`.
-///
-/// Wire format: serde-tagged JSON on the `kind` field.
-#[derive(Debug, Clone, serde::Serialize)]
-#[serde(tag = "kind", rename_all = "kebab-case")]
-pub(crate) enum Command {
-    /// `reset: true` wipes the schema before the indexer's first init call;
-    /// the runtime makes the storage fit the config either way (see
-    /// `indexer::startup`).
-    Start {
-        reset: bool,
-        cwd: String,
-        env: serde_json::Map<String, serde_json::Value>,
-        config: ConfigSource,
-    },
-    Migrate {
-        reset: bool,
-        config: ConfigSource,
-    },
-    DropSchema {
-        config: ConfigSource,
-    },
+/// What a command leaves to the process's Node host once Rust has done its
+/// part: what runs on the host's logger, and for a run, on its handlers.
+pub(crate) enum HostWork {
+    /// `envio start` and `envio dev`.
+    Run(Box<StartRun>),
+    /// `envio local db-migrate`.
+    Migrate(Box<Migration>),
 }
 
-/// Where the runtime loads the project's config from, and what the command
-/// decided on top of it: `ProjectConfig.load`'s options.
-#[derive(Debug, Clone, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct ConfigSource {
-    directory: String,
-    /// Relative to `directory`.
-    config_path: String,
-    command: CommandFields,
+/// `envio local db-migrate up`, `setup` or `down`.
+pub(crate) struct Migration {
+    pub(crate) config: crate::indexer::config::RunConfig,
+    pub(crate) action: MigrationAction,
+    /// The project's effect cache, which `setup` reloads into the fresh
+    /// schema. A migration doesn't enter the project directory, so it is
+    /// found from the project root rather than the working directory.
+    pub(crate) cache_dir: std::path::PathBuf,
 }
 
-#[derive(Debug, Clone, Default, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct CommandFields {
-    /// `--chain`: the chains this process drives. Absent drives every chain.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    isolated_chains: Option<Vec<u64>>,
-    is_dev: bool,
+pub(crate) enum MigrationAction {
+    /// Makes the storage fit the config.
+    Up,
+    /// Wipes the storage, then makes it fit the config.
+    Setup,
+    /// Drops the indexer's schema.
+    Down,
+}
+
+/// A run of the indexer, `envio start` or `envio dev`, which Rust starts
+/// once the command's own part is done.
+pub(crate) struct StartRun {
+    pub(crate) config: IndexerConfig,
+    /// Wipes the schema before the indexer's first init call; the runtime
+    /// makes the storage fit the config either way (see `indexer::startup`).
+    pub(crate) reset: bool,
+    pub(crate) command: RunCommand,
+    /// Where `envio dev` has the run reach ClickHouse, in place of the
+    /// environment's.
+    pub(crate) click_house: Option<crate::docker_env::ClickHouseConnection>,
+    /// `--chain`: the chains this process drives. Empty drives every chain.
+    pub(crate) chains: Vec<u64>,
     /// The operator's `-d` / `--config` flags, repeated in every command the
     /// runtime prints for them to run next.
-    project_flags: String,
-}
-
-impl ConfigSource {
-    pub(crate) fn of(config: &SystemConfig) -> Self {
-        ConfigSource {
-            directory: config
-                .parsed_project_paths
-                .project_root
-                .to_string_lossy()
-                .into_owned(),
-            config_path: config
-                .parsed_project_paths
-                .config_relative_to_root()
-                .to_string_lossy()
-                .into_owned(),
-            command: CommandFields::default(),
-        }
-    }
+    pub(crate) project_flags: String,
 }
 
 /// `envio_package_dir` is only consumed by `get_envio_version` on dev builds
@@ -98,15 +78,14 @@ impl ConfigSource {
 /// may pass `None`; init/codegen/dev/start on a dev build without it will
 /// error out of `get_envio_version`.
 ///
-/// Returns `None` for commands that finish entirely in Rust. The NAPI shim
-/// forwards that to JS as `null` so the host exits cleanly.
+/// Returns `None` for commands that finish entirely in Rust, and what is left
+/// to the host for the rest.
 pub(crate) async fn execute(
     command_line_args: CommandLineArgs,
     envio_package_dir: Option<&str>,
-) -> Result<Option<Command>> {
+) -> Result<Option<HostWork>> {
     let project_flags = project_flags(&command_line_args.project_paths);
-    let command = execute_command(command_line_args, envio_package_dir).await?;
-    Ok(command.map(|command| command.with_project_flags(project_flags)))
+    execute_command(command_line_args, envio_package_dir, &project_flags).await
 }
 
 /// Runs a `script` subcommand named by the process arguments. Those finish in
@@ -144,22 +123,11 @@ fn project_flags(project_paths: &ProjectPaths) -> String {
     directory.chain(config).collect::<Vec<_>>().join(" ")
 }
 
-impl Command {
-    fn with_project_flags(mut self, project_flags: String) -> Self {
-        if !project_flags.is_empty() {
-            let (Command::Start { config, .. }
-            | Command::Migrate { config, .. }
-            | Command::DropSchema { config }) = &mut self;
-            config.command.project_flags = project_flags;
-        }
-        self
-    }
-}
-
 async fn execute_command(
     command_line_args: CommandLineArgs,
     envio_package_dir: Option<&str>,
-) -> Result<Option<Command>> {
+    project_flags: &str,
+) -> Result<Option<HostWork>> {
     let global_project_paths = command_line_args.project_paths;
     let parsed_project_paths = ParsedProjectPaths::try_from(global_project_paths.clone())
         .context("Failed parsing project paths")?;
@@ -175,9 +143,9 @@ async fn execute_command(
             Ok(None)
         }
 
-        CommandType::Dev(dev_args) => Ok(Some(
-            dev::run_dev(parsed_project_paths, dev_args.restart).await?,
-        )),
+        CommandType::Dev(dev_args) => Ok(Some(HostWork::Run(Box::new(
+            dev::run_dev(parsed_project_paths, dev_args.restart, project_flags).await?,
+        )))),
 
         CommandType::Stop => {
             docker_env::down().await?;
@@ -206,7 +174,7 @@ async fn execute_command(
         }
 
         CommandType::Start(start_args) => {
-            let config = SystemConfig::parse_from_project_files(&parsed_project_paths)
+            let config = IndexerConfig::parse_from_project_files(&parsed_project_paths)
                 .context("Failed parsing config")?;
 
             // Before codegen, so a mistyped `--chain` fails in the moment rather
@@ -215,23 +183,24 @@ async fn execute_command(
 
             // Always regenerate so the runtime never boots against stale
             // codegen output (e.g. after an `envio` package upgrade).
-            // Mirrors `envio dev`; the JS side handles DB compat via
-            // `envio_info`.
+            // Mirrors `envio dev`; the run compares the config with the
+            // database's `envio_info` itself.
             commands::codegen::run_codegen(&config).context("Failed running codegen")?;
 
             // `envio start` doesn't manage Docker; users are expected to
             // have their own services and env vars set up (e.g. via .env).
-            Ok(Some(build_start_command(
-                &config,
-                start_args.restart,
-                false,
-                &[],
-                &start_args.chains,
-            )))
+            Ok(Some(HostWork::Run(Box::new(StartRun {
+                config,
+                reset: start_args.restart,
+                command: RunCommand::Start,
+                click_house: None,
+                chains: start_args.chains,
+                project_flags: project_flags.to_string(),
+            }))))
         }
 
         CommandType::Local(local_commands) => {
-            Ok(local::run_local(&local_commands, &parsed_project_paths).await?)
+            local::run_local(&local_commands, &parsed_project_paths, project_flags).await
         }
 
         CommandType::Script(Script::PrintCliHelpMd) => {
@@ -276,56 +245,11 @@ async fn execute_command(
     }
 }
 
-/// `ENVIO_CONFIG` is always present in the returned `env`; callers may
-/// append extra env pairs (e.g. ClickHouse credentials from Docker for
-/// `envio dev`).
-///
-/// `ENVIO_CONFIG` is root-relative: consumers resolve it against
-/// `cwd` / `--directory`, so a cwd-joined value would double the prefix.
-pub(crate) fn build_start_command(
-    config: &SystemConfig,
-    reset: bool,
-    is_dev: bool,
-    extra_env: &[(String, String)],
-    // `--chain`: rides with the config's source as `isolatedChains`, next to
-    // `isDev`. Empty means every chain, which is what a run without the flag
-    // does.
-    chains: &[u64],
-) -> Command {
-    let config_path = config
-        .parsed_project_paths
-        .config_relative_to_root()
-        .to_string_lossy()
-        .into_owned();
-
-    let env: serde_json::Map<String, serde_json::Value> =
-        std::iter::once(("ENVIO_CONFIG".to_string(), config_path.into()))
-            .chain(extra_env.iter().map(|(k, v)| (k.clone(), v.clone().into())))
-            .collect();
-
-    let mut source = ConfigSource::of(config);
-    source.command.is_dev = is_dev;
-    if !chains.is_empty() {
-        source.command.isolated_chains = Some(chains.to_vec());
-    }
-
-    Command::Start {
-        reset,
-        cwd: config
-            .parsed_project_paths
-            .project_root
-            .to_string_lossy()
-            .into_owned(),
-        env,
-        config: source,
-    }
-}
-
 /// `--chain` splits one schema's chains across processes. Two things have to
 /// hold, and both are cheaper to reject here than to discover at runtime: every
 /// id has to name a configured chain, and no entity may be shared across chains,
 /// since separate processes each advance their own checkpoint sequence.
-fn validate_chain_selection(config: &SystemConfig, chains: &[u64], restart: bool) -> Result<()> {
+fn validate_chain_selection(config: &IndexerConfig, chains: &[u64], restart: bool) -> Result<()> {
     if chains.is_empty() {
         return Ok(());
     }
@@ -392,7 +316,7 @@ fn validate_chain_selection(config: &SystemConfig, chains: &[u64], restart: bool
 #[cfg(test)]
 mod chain_selection_tests {
     use super::validate_chain_selection;
-    use crate::config_parsing::system_config::SystemConfig;
+    use crate::config_parsing::indexer_config::IndexerConfig;
     use std::collections::HashMap;
 
     const PER_CHAIN_SCHEMA: &str = r#"
@@ -402,7 +326,7 @@ type Counter {
 }
 "#;
 
-    fn config(disable_default_cross_chain: bool) -> SystemConfig {
+    fn config(disable_default_cross_chain: bool) -> IndexerConfig {
         let yaml = format!(
             r#"
 name: chain-selection
@@ -431,7 +355,7 @@ chains:
         );
         // The same schema either way: without the flag every entity is
         // cross-chain by default, which is the case `--chain` has to reject.
-        SystemConfig::parse_yaml(
+        IndexerConfig::parse_yaml(
             &yaml,
             Some(PER_CHAIN_SCHEMA),
             &HashMap::new(),
@@ -496,29 +420,21 @@ chains:
 
 #[cfg(test)]
 mod project_flags_tests {
-    use super::{Command, execute};
     use crate::cli_args::clap_definitions::CommandLineArgs;
     use clap::Parser;
 
-    async fn project_flags(args: &[&str]) -> serde_json::Value {
-        let command = execute(CommandLineArgs::parse_from(args), None)
-            .await
-            .expect("the command should run")
-            .expect("the command should hand work to the runtime");
-        let Command::Migrate { config, .. } = command else {
-            panic!("expected a migration, got {command:?}");
-        };
-        config.command.project_flags.into()
+    fn project_flags(args: &[&str]) -> serde_json::Value {
+        super::project_flags(&CommandLineArgs::parse_from(args).project_paths).into()
     }
 
     // The runtime prints commands for the operator to run next, and they have to
     // find the same project the operator's own command did.
-    #[tokio::test]
-    async fn carries_the_flags_that_locate_the_project() {
+    #[test]
+    fn carries_the_flags_that_locate_the_project() {
         let directory = format!("{}/../../scenarios/split_test", env!("CARGO_MANIFEST_DIR"));
         assert_eq!(
             (
-                project_flags(&["envio", "local", "db-migrate", "up", "-d", &directory]).await,
+                project_flags(&["envio", "local", "db-migrate", "up", "-d", &directory]),
                 project_flags(&[
                     "envio",
                     "local",
@@ -528,8 +444,7 @@ mod project_flags_tests {
                     &directory,
                     "--config",
                     "config.head.yaml",
-                ])
-                .await,
+                ]),
             ),
             (
                 serde_json::json!(format!("-d {directory}")),

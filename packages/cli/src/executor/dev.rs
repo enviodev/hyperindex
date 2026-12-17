@@ -1,20 +1,25 @@
+use crate::config_parsing::run_settings::RunCommand;
 use crate::{
     commands,
-    config_parsing::system_config::SystemConfig,
+    config_parsing::indexer_config::IndexerConfig,
     docker_env,
-    executor::{Command, build_start_command},
+    executor::StartRun,
     project_paths::ParsedProjectPaths,
     service_health::{self, EndpointHealth},
 };
 use anyhow::{Context, Result, anyhow};
 
-pub(super) async fn run_dev(project_paths: ParsedProjectPaths, restart: bool) -> Result<Command> {
+pub(super) async fn run_dev(
+    project_paths: ParsedProjectPaths,
+    restart: bool,
+    project_flags: &str,
+) -> Result<StartRun> {
     let config =
-        SystemConfig::parse_from_project_files(&project_paths).context("Failed parsing config")?;
+        IndexerConfig::parse_from_project_files(&project_paths).context("Failed parsing config")?;
 
-    // Always regenerate before launching: the JS runtime does the
-    // config-vs-DB compatibility check, so there's no separate file-based
-    // codegen-staleness gate to maintain.
+    // Always regenerate before launching: the run compares the config with
+    // the database itself (`indexer/resume_plan.rs`), so there's no separate
+    // file-based codegen-staleness gate to maintain.
     commands::codegen::run_codegen(&config).context("Failed running codegen")?;
 
     let up_result = docker_env::up(docker_env::UpOptions {
@@ -35,15 +40,14 @@ pub(super) async fn run_dev(project_paths: ParsedProjectPaths, restart: bool) ->
         }
     }
 
-    // DB compatibility and migration decisions live in ReScript: the runtime
-    // reads `envio_info`, compares against the current config, and either
-    // reuses the existing schema, initializes a fresh one, or errors out on
-    // incompatible changes. `restart` only forces a reset.
-    Ok(build_start_command(
-        &config,
-        restart,
-        true,
-        &up_result.indexer_env,
-        &[],
-    ))
+    // Whether the existing schema is resumed, built afresh or refused is the
+    // run's decision (`indexer/resume_plan.rs`). `restart` only forces a reset.
+    Ok(StartRun {
+        config,
+        reset: restart,
+        command: RunCommand::Dev,
+        click_house: up_result.click_house,
+        chains: vec![],
+        project_flags: project_flags.to_string(),
+    })
 }

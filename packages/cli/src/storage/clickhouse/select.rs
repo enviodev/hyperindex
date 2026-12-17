@@ -646,7 +646,7 @@ pub(crate) fn history(database: &str, table: &Table, frontier: &Frontier) -> Str
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config_parsing::system_config::ChainIdMode;
+    use crate::config_parsing::indexer_config::ChainIdMode;
     use crate::storage::clickhouse::table::test_support::{
         account, column, entity_input, per_chain_account,
     };

@@ -9,11 +9,11 @@ use std::sync::Arc;
 use super::types::{EffectMode, Sequence};
 use crate::config_parsing::entity_parsing::{IndexLiteral, IndexOperator};
 use crate::config_parsing::human_config::ColumnNameFormat;
+use crate::config_parsing::indexer_config::ChainIdMode;
 use crate::config_parsing::public_config::{
     CompositeIndexJson, EntityClickHouseOptionsJson, EntityClickHouseStorageJson, EntityJson,
     PropertyJson, PublicConfigJson,
 };
-use crate::config_parsing::system_config::ChainIdMode;
 use crate::storage::columnar::ColumnKind;
 use anyhow::{Context, Result, anyhow, bail};
 
@@ -517,8 +517,8 @@ impl Schema {
     }
 
     #[cfg(test)]
-    pub(crate) fn from_system_config(
-        config: &crate::config_parsing::system_config::SystemConfig,
+    pub(crate) fn from_indexer_config(
+        config: &crate::config_parsing::indexer_config::IndexerConfig,
     ) -> Result<Self> {
         Self::from_public_config(&config.public_config()?)
     }
@@ -742,15 +742,15 @@ pub(crate) mod test_support {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config_parsing::system_config::SystemConfig;
+    use crate::config_parsing::indexer_config::IndexerConfig;
     use pretty_assertions::assert_eq;
     use std::collections::HashMap;
 
     fn schema_of(yaml: &str, graphql: &str) -> Schema {
         let config =
-            SystemConfig::parse_yaml(yaml, Some(graphql), &HashMap::new(), &HashMap::new())
+            IndexerConfig::parse_yaml(yaml, Some(graphql), &HashMap::new(), &HashMap::new())
                 .unwrap();
-        Schema::from_system_config(&config).unwrap()
+        Schema::from_indexer_config(&config).unwrap()
     }
 
     const YAML: &str = r#"

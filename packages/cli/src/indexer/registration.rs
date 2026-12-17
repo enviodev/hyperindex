@@ -14,7 +14,7 @@ use napi_derive::napi;
 use serde_json::{Map, Value};
 use strum::VariantArray;
 
-use super::config::{HostChain, HostContract, HostEvent, IndexerConfig, ParamJson, ProjectConfig};
+use super::config::{HostChain, HostContract, HostEvent, ParamJson, RunConfig, RunConfigHandle};
 use crate::chain_buffer::Ecosystem;
 use crate::chain_buffer::deliver::svm_field_bits;
 use crate::chain_buffer::matching::transactions::OnTransactionRegistrationInput;
@@ -332,7 +332,7 @@ struct RecordedCall {
 /// The calls the handler files made, against the config they were made for.
 #[napi]
 pub struct Registry {
-    config: Arc<IndexerConfig>,
+    config: Arc<RunConfig>,
     next_slot: u32,
     by_chain: BTreeMap<i64, ChainCalls>,
     calls: Vec<RecordedCall>,
@@ -1232,7 +1232,7 @@ fn is_address(text: &str) -> bool {
 impl Registry {
     /// Records the calls of handler files written for `config`'s chains.
     #[napi(factory)]
-    pub fn of(config: &ProjectConfig) -> Self {
+    pub fn of(config: &RunConfigHandle) -> Self {
         Registry {
             config: config.inner.clone(),
             next_slot: 0,
@@ -1497,7 +1497,7 @@ fn merge(
 }
 
 fn host_event<'a>(
-    config: &'a IndexerConfig,
+    config: &'a RunConfig,
     contract_name: &str,
     event_name: &str,
 ) -> Option<(&'a HostContract, &'a HostEvent)> {
@@ -1515,7 +1515,7 @@ fn host_event<'a>(
 
 /// What a registration that names no fields reads: config.yaml's selection.
 fn default_fields(
-    config: &IndexerConfig,
+    config: &RunConfig,
     ecosystem: Ecosystem,
     contract_name: &str,
     event_name: &str,
@@ -1562,7 +1562,7 @@ pub(crate) struct ChainInputs {
 
 #[napi]
 pub struct CompiledRegistrations {
-    config: Arc<IndexerConfig>,
+    config: Arc<RunConfig>,
     by_chain: BTreeMap<i64, CompiledChain>,
     skipped_events_message: Option<String>,
 }
@@ -2030,7 +2030,7 @@ mod tests {
 
     fn registry(yaml: &str) -> Registry {
         Registry {
-            config: Arc::new(config_of(yaml, "type A { id: ID! }", Default::default())),
+            config: Arc::new(config_of(yaml, "type A { id: ID! }", |_| {})),
             next_slot: 0,
             by_chain: BTreeMap::new(),
             calls: Vec::new(),

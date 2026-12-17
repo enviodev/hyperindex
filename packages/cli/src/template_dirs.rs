@@ -475,7 +475,7 @@ mod test {
     /// ignored, so shipping one tells the reader it picks the data source.
     #[test]
     fn svm_template_configs_sync_over_hypersync() {
-        use crate::config_parsing::system_config::{DataSource, SystemConfig};
+        use crate::config_parsing::indexer_config::{DataSource, IndexerConfig};
         use std::collections::HashMap;
 
         let static_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("templates/static");
@@ -502,7 +502,7 @@ mod test {
                 .expect("read schema.graphql");
 
             let config =
-                SystemConfig::parse_yaml(&yaml, Some(&schema), &HashMap::new(), &HashMap::new())
+                IndexerConfig::parse_yaml(&yaml, Some(&schema), &HashMap::new(), &HashMap::new())
                     .unwrap_or_else(|e| panic!("template '{name}' config.yaml must parse: {e:?}"));
 
             let human: crate::config_parsing::human_config::svm::HumanConfig =
