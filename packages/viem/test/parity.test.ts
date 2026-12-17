@@ -2,8 +2,13 @@
 // keeps viem's name and arity.
 import * as viem from "viem";
 import * as envio from "envio/viem";
-import { readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import * as esbuild from "esbuild";
 import { expect, test } from "vitest";
 import { overridden } from "./differential.ts";
 
@@ -47,4 +52,38 @@ test("loads its addon from the platform packages envio loads its own from, in th
   expect(hosts.map(([platform, arch, glibc]) => addonCandidates(platform, arch, glibc))).toEqual(
     hosts.map(([platform, arch, glibc]) => Core.addonCandidates(platform, arch, glibc)),
   );
+});
+
+test("bundled without its platform package, it names the ways to its binary, and reads with ENVIO_VIEM_ADDON", async () => {
+  const { addonCandidates } = await import("envio/viem/native.js");
+  const glibc = Boolean((process.report?.getReport() as any).header.glibcVersionRuntime);
+  const [pkg] = addonCandidates(process.platform, process.arch, process.platform === "linux" && glibc);
+  // The binary this run loaded: a checkout's build, or the installed
+  // package's, which resolves from envio's own place, as native.js does.
+  const addon = process.env.ENVIO_VIEM_ADDON ?? createRequire(require.resolve("envio/viem/native.js")).resolve(`${pkg}/viem.node`);
+  const dir = mkdtempSync(join(tmpdir(), "envio-viem-bundle-"));
+  try {
+    const app = join(dir, "app.mjs");
+    await esbuild.build({
+      stdin: { contents: `import { keccak256 } from "envio/viem"; console.log(keccak256("0x01"));`, resolveDir: dirname(fileURLToPath(import.meta.url)) },
+      bundle: true,
+      platform: "node",
+      format: "esm",
+      outfile: app,
+      logLevel: "silent",
+    });
+    const run = (env: Record<string, string>) => {
+      const { ENVIO_VIEM_ADDON, ...inherited } = process.env;
+      const { stdout, stderr } = spawnSync(process.execPath, [app], { cwd: dir, env: { ...inherited, ...env }, encoding: "utf8" });
+      return stdout.trim() || /^Error: (.*)$/m.exec(stderr)?.[1];
+    };
+    expect({ without: run({}), with: run({ ENVIO_VIEM_ADDON: addon }) }).toEqual({
+      without:
+        `envio/viem can't find its native binary, which the ${pkg} package holds. Install dependencies without --omit=optional so that it is installed. ` +
+        `In a bundle, keep "envio" external (esbuild: --external:envio), or set ENVIO_VIEM_ADDON to the path of ${pkg}/viem.node.`,
+      with: viem.keccak256("0x01"),
+    });
+  } finally {
+    rmSync(dir, { recursive: true });
+  }
 });

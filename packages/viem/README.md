@@ -21,6 +21,12 @@ of JS and 10.5 MB of declarations, against about 44 MB in 13,000 files for
 viem and its dependencies installed from npm, and `envio/viem` imports in
 about 58 ms, addon included, where `viem` takes about 100 ms.
 
+Its native binary comes from the platform package `envio` installs
+(`envio-linux-x64`, `envio-darwin-arm64`, ...). A bundler copies the JS and
+not that package: keep `envio` external (esbuild's `--external:envio`), or
+set `ENVIO_VIEM_ADDON` to the path of the package's `viem.node`. Without
+either, importing `envio/viem` throws an error that says so.
+
 The build of the `envio` artifact, `pnpm test`, `pnpm live`, `pnpm upstream` and
 `pnpm bench` vendor it first; it is rebuilt when the pin or the script
 changes. The speedups per function are in [bench/RESULTS.md](bench/RESULTS.md).

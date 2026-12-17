@@ -17,6 +17,7 @@
   "devDependencies": {
     "@paulmillr/trusted-setups": "0.1.2",
     "@types/node": "24.12.2",
+    "esbuild": "0.25.12",
     "fast-check": "4.11.0",
     "micro-eth-signer": "0.14.0",
     "prool": "0.2.18",

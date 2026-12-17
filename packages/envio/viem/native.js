@@ -1,6 +1,7 @@
 // Loads the addon behind `envio/viem`: `viem.node` from the installed
-// `envio-<os>-<arch>` package, or in a checkout of the envio repository, a
-// release build of `packages/viem` (`ENVIO_VIEM_ADDON` names a prebuilt one).
+// `envio-<os>-<arch>` package, else the file `ENVIO_VIEM_ADDON` names (a
+// bundle's way to it, or a prebuilt one in a checkout), else in a checkout
+// of the envio repository, a release build of `packages/viem`.
 
 import { createRequire } from "node:module";
 import { execSync } from "node:child_process";
@@ -32,9 +33,10 @@ export const addonCandidates = (platform, arch, glibc) => {
   }
 };
 
+const hostCandidates = () => addonCandidates(process.platform, process.arch, process.platform === "linux" && isGlibc());
+
 const loadInstalled = () => {
-  const glibc = process.platform === "linux" && isGlibc();
-  for (const pkg of addonCandidates(process.platform, process.arch, glibc)) {
+  for (const pkg of hostCandidates()) {
     try {
       return require(`${pkg}/viem.node`);
     } catch (error) {
@@ -67,9 +69,14 @@ const loadFromCheckout = () => {
 const load = () => {
   const addon = loadInstalled() ?? loadFromCheckout();
   if (addon) return addon;
+  const [pkg] = hostCandidates();
+  if (pkg === undefined)
+    throw new Error(`envio/viem has no native binary for ${process.platform}-${process.arch}: it runs on Linux and macOS, on x64 and arm64.`);
+  // Not installed, or bundled: a bundler copies the JS, not the package.
   throw new Error(
-    `envio/viem has no native binary for ${process.platform}-${process.arch}. ` +
-      `Import from "viem" instead, or reinstall dependencies without --omit=optional so the envio-${process.platform}-${process.arch} package is installed.`,
+    `envio/viem can't find its native binary, which the ${pkg} package holds. ` +
+      `Install dependencies without --omit=optional so that it is installed. ` +
+      `In a bundle, keep "envio" external (esbuild: --external:envio), or set ENVIO_VIEM_ADDON to the path of ${pkg}/viem.node.`,
   );
 };
 
