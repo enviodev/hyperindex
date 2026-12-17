@@ -201,3 +201,35 @@ test("decodeFunctionData and decodeFunctionResult match viem", () => {
     runs,
   );
 });
+
+test("the errors envio/viem throws without asking viem's decoder are viem's, field for field", () => {
+  const plain = viem.parseAbi([
+    "event Transfer(address indexed from, address indexed to, uint256 value)",
+    "event Swap(address indexed sender, int256 amount0, int256 amount1)",
+    "function balanceOf(address owner) view returns (uint256)",
+    "function transfer(address to, uint256 amount) returns (bool)",
+  ]);
+  const transfer = viem.toEventSelector("Transfer(address,address,uint256)");
+  const swap = viem.toEventSelector("Swap(address,int256,int256)");
+  const word = `0x${"00".repeat(12)}${"ab".repeat(20)}`;
+  for (const [topics, data] of [
+    // A selector the ABI lacks.
+    [[`0x${"12".repeat(32)}`, word, word], word],
+    // An ERC-721 Transfer, its token id indexed, read with the ERC-20 ABI.
+    [[transfer, word, word, word], "0x"],
+    [[transfer, word, word], undefined],
+    [[transfer, word, word], `0x${"01".repeat(31)}`],
+    [[transfer, word, word], "0x123"],
+    [[swap, word], `0x${"01".repeat(40)}`],
+  ] as const)
+    same("decodeEventLog", { abi: plain, topics, data });
+  for (const data of ["0x", "0x00", `0x${"ff".repeat(31)}`, "0x1", `0x${"ff".repeat(31)}f`])
+    same("decodeFunctionResult", { abi: plain, functionName: "balanceOf", data });
+  for (const data of ["0x", "0x00", `0x${"ff".repeat(31)}`])
+    same("decodeAbiParameters", viem.parseAbiParameters("uint256 a, string b"), data);
+  for (const data of ["0x12345678", `0x12345678${"00".repeat(64)}`, "0xA9059CBB"]) same("decodeFunctionData", { abi: plain, data });
+  for (const address of ["0x1234", `0x${"g".repeat(40)}`, `0x${"ab".repeat(20)}0`, "", "0X" + "ab".repeat(20)]) {
+    same("getAddress", address);
+    same("getAddress", address, 1);
+  }
+});

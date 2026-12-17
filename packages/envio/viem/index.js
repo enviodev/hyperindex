@@ -56,9 +56,11 @@ export function checksumAddress(address_, chainId) {
 }
 
 export function getAddress(address, chainId) {
-  if (!chainId && typeof address === "string" && address.length === 42) {
-    const checksummed = checksumOf(address);
-    if (checksummed !== undefined) return checksummed;
+  if (typeof address === "string") {
+    const checksummed = address.length === 42 ? checksumOf(address) : undefined;
+    // Not `0x` and 40 hex digits: viem's isAddress fails it whatever the chain.
+    if (checksummed === undefined) throw new viem.InvalidAddressError({ address });
+    if (!chainId) return checksummed;
   }
   return viem.getAddress(address, chainId);
 }
@@ -168,10 +170,30 @@ const decodeNative = (params, data, offset) => {
   return id < 0 ? undefined : native.abiDecode(id, data, offset);
 };
 
+const hexRegexLoose = /^0x[0-9a-fA-F]*$/;
+
+// The byte size of `data` when it is a hex string shorter than one word,
+// which viem's decodeAbiParameters refuses before reading it; else -1.
+const shortDataSize = (data) => {
+  if (typeof data !== "string" || data.length >= 66 || !hexRegexLoose.test(data)) return -1;
+  return Math.ceil((data.length - 2) / 2);
+};
+
+// The error viem's decodeAbiParameters throws for `params` and `data` that
+// is shorter than one word, or undefined.
+const shortDataError = (params, data) => {
+  const size = params.length > 0 ? shortDataSize(data) : -1;
+  if (size === 0) return new viem.AbiDecodingZeroDataError();
+  if (size > 0) return new viem.AbiDecodingDataSizeTooSmallError({ data, params, size });
+  return undefined;
+};
+
 export function decodeAbiParameters(params, data) {
   if (Array.isArray(params)) {
     const values = decodeNative(params, data, 0);
     if (values !== undefined) return values;
+    const error = shortDataError(params, data);
+    if (error !== undefined) throw error;
   }
   return viem.decodeAbiParameters(params, data);
 }
@@ -288,7 +310,9 @@ const compileAbi = (abi) => {
   const events = [];
   const functions = [];
   const byName = new Map();
+  let functionItems = 0;
   for (const item of abi) {
+    if (item?.type === "function") functionItems++;
     if (item?.type === "event" && "name" in item && !item.anonymous) {
       const selector = tryOr(() => viem.toEventSelector(formatAbiItem(item)), undefined);
       if (selector !== undefined) events.push([selector, item]);
@@ -310,6 +334,9 @@ const compileAbi = (abi) => {
     eventPlans: eventTable.values.map(eventPlan),
     functions: functionTable,
     functionRows: Int32Array.from(functionTable.values, packFunction),
+    // Every function has a selector: calldata that selects none is one viem
+    // finds no function for.
+    allFunctions: functions.length === functionItems,
     names,
     // Per name: the ABI item when the name has exactly one, else null.
     nameItems: names.map((name) => (byName.get(name).length === 1 ? byName.get(name)[0] : null)),
@@ -435,7 +462,14 @@ export function decodeEventLog(parameters) {
     const row = rowOfTopic(compiled.events, topics[0]);
     if (row >= 0) {
       const event = decodeEventOfRow(compiled, row, data, topics);
+      if (event === DATA_MISMATCH) {
+        const { nonIndexed } = compiled.eventPlans[row];
+        const size = data && data !== "0x" ? shortDataSize(data) : 0;
+        throw new viem.DecodeLogDataMismatch({ abiItem: compiled.events.values[row], data: size === 0 ? "0x" : data, params: nonIndexed, size });
+      }
       if (event !== undefined) return event;
+    } else if (plainEventsOf(abi, compiled)) {
+      throw new viem.AbiEventSignatureNotFoundError(topics[0], { docsPath: "/docs/contract/decodeEventLog" });
     }
   }
   return viem.decodeEventLog(parameters);
@@ -447,6 +481,10 @@ export function decodeEventLog(parameters) {
 // `addresses`, when given, maps the address topics of this call's logs to
 // their address, and `topicAddresses` has those of log `logIndex` of the
 // reply they came from (see parseLogs).
+// What decodeEventOfRow returns for a log whose topics decode and whose data
+// is shorter than one word: viem's strict decode throws DecodeLogDataMismatch.
+const DATA_MISMATCH = Symbol("data mismatch");
+
 const decodeEventOfRow = (compiled, row, data, topics, addresses, topicAddresses, logIndex) => {
   const plan = compiled.eventPlans[row];
   if (plan === null) return undefined;
@@ -484,7 +522,7 @@ const decodeEventOfRow = (compiled, row, data, topics, addresses, topicAddresses
   if (uintWords > 0 && typeof data === "string" && data.length === 2 + 64 * uintWords) decoded = uintWordsOf(data, uintWords);
   if (decoded === undefined && plan.nonIndexed.length > 0) {
     decoded = data && data !== "0x" && plan.nonIndexedPlan >= 0 ? native.abiDecode(plan.nonIndexedPlan, data, 0) : undefined;
-    if (decoded === undefined) return undefined;
+    if (decoded === undefined) return !data || data === "0x" || shortDataSize(data) > 0 ? DATA_MISMATCH : undefined;
   }
   if (plan.inputs.length === 0) return { eventName: plan.name, args: undefined };
   if (plan.buildArgs !== null) return { eventName: plan.name, args: plan.buildArgs(indexedValues, decoded) };
@@ -591,6 +629,8 @@ const parseLogs = (parameters, merge, topicAddresses) => {
           decodeEventOfRow(compiled, row, data, topics, addresses, topicAddresses, i) ??
           viem.decodeEventLog({ abi, data, topics, strict: true });
       } catch {}
+      // viem's strict decode throws for it.
+      if (event === DATA_MISMATCH) event = undefined;
     }
     if (event === undefined) {
       if (strict) continue;
@@ -660,6 +700,8 @@ export function decodeFunctionData(parameters) {
       if ((packed & 0xff) === 0) return { functionName: name, args: undefined };
       const args = packed >>> 8 === 0 ? undefined : native.abiDecode((packed >>> 8) - 1, data, 4);
       if (args !== undefined) return { functionName: name, args };
+    } else if (compiled.allFunctions) {
+      throw new viem.AbiFunctionSignatureNotFoundError(data.slice(0, 10), { docsPath: "/docs/contract/decodeFunctionData" });
     }
   }
   return viem.decodeFunctionData(parameters);
@@ -669,17 +711,20 @@ export function decodeFunctionResult(parameters) {
   const { abi, functionName, data } = parameters;
   if (Array.isArray(abi)) {
     let plan = -1;
+    let item;
     if (!functionName) {
-      const item = abi[0];
+      item = abi[0];
       if (item?.type === "function" && Array.isArray(item.outputs)) plan = planOf(item.outputs);
     } else {
       const compiled = compiledAbiOf(abi);
       const name = nameIndexOf(compiled, functionName);
-      if (name >= 0 && compiled.nameFunctions[name] !== null) plan = compiled.nameFunctions[name].outputsPlan;
+      if (name >= 0 && compiled.nameFunctions[name] !== null) ({ item, outputsPlan: plan } = compiled.nameFunctions[name]);
     }
     if (plan >= 0) {
       const values = native.abiDecode(plan, data, 0);
       if (values !== undefined) return values.length > 1 ? values : values[0];
+      const error = shortDataError(item.outputs, data);
+      if (error !== undefined) throw error;
     }
   }
   return viem.decodeFunctionResult(parameters);
