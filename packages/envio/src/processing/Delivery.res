@@ -104,7 +104,11 @@ type state =
   // Not started, or a run that sends nothing: createTestIndexer only lists
   // the calls.
   | Idle
-  | Running
+  | Sending
+  // A rollback is on its way: nothing of `chains` starts until its write
+  // commits. `isPreparingRollback`: between its prepare and its commit,
+  // before it has a diff for a write to take.
+  | Paused({chains: array<ChainId.t>, isPreparingRollback: bool})
 
 type t = {
   mutable queued: array<queued>,
@@ -116,11 +120,6 @@ type t = {
   lanes: Map.t<string, lane>,
   // Pending deliveries called from onRollback, by chain, in key order.
   boundaries: Map.t<ChainId.t, array<row>>,
-  // A rollback is on its way: nothing starts until its write commits.
-  mutable isPaused: bool,
-  // Between a rollback's prepare and its commit, before it has a diff for a
-  // write to take.
-  mutable isPreparingRollback: bool,
   // Waiting for the one `recordDeliveryOutcomes` at a time.
   mutable outcomes: outcomes,
   mutable isRecording: bool,
@@ -135,8 +134,6 @@ let make = () => {
   deliveryEffects: Map.make(),
   lanes: Map.make(),
   boundaries: Map.make(),
-  isPaused: false,
-  isPreparingRollback: false,
   outcomes: emptyOutcomes(),
   isRecording: false,
   drainWaiters: [],

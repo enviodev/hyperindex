@@ -170,9 +170,19 @@ let contextOf = (logger, ~chainId) =>
     "chain": {"id": chainId},
   }->(Utils.magic: {..} => Internal.effectContext)
 
-let isSending = (state: HostState.t) => {
+// A rollback on its way may remove the chain's rows.
+let isPaused = (loop: Delivery.t, ~chainId) =>
+  switch loop.state {
+  | Paused({chains}) => chains->Array.includes(chainId)
+  | Idle | Sending => false
+  }
+
+let isSending = (state: HostState.t, ~chainId) => {
   let loop = state->HostState.deliveries
-  loop.state === Running && !loop.isPaused && !(state->HostState.isStopped)
+  switch loop.state {
+  | Sending | Paused(_) => !(loop->isPaused(~chainId)) && !(state->HostState.isStopped)
+  | Idle => false
+  }
 }
 
 let isWaiting = (row: row) =>
@@ -270,12 +280,12 @@ let rec readIfLow = (state: HostState.t, lane: lane) =>
 // lane's rows in key order, each once the rate limit gives it a slot. A row
 // left without one waits for the next window, which pumps the lane again.
 and pumpLane = (state: HostState.t, lane: lane) => {
-  if state->isSending {
+  if state->isSending(~chainId=lane.chainId) {
     let loop = state->HostState.deliveries
     let inMemTable = state->inMemTableOf(lane)
     let hasSlots = ref(true)
     let take = row =>
-      if hasSlots.contents && state->isSending {
+      if hasSlots.contents && state->isSending(~chainId=lane.chainId) {
         if inMemTable->EffectState.takeRateLimitSlots(~wanted=1) === 1 {
           state->start(row, ~inMemTable)
         } else {
@@ -439,7 +449,7 @@ and afterOutcome = (state: HostState.t, row: row, ~liftsGate) => {
   if liftsGate {
     state->pump
   } else {
-    if state->isSending {
+    if state->isSending(~chainId=row.lane.chainId) {
       state->readIfLow(row.lane)
     }
     state->wakeDrainWaiters
@@ -462,7 +472,7 @@ and retry = (state: HostState.t, row: row) =>
       state->afterOutcome(row, ~liftsGate=row.isRollbackBoundary)
     | _ if row.isRollbackBoundary => state->pump
     | _ if lane.rows->Set.has(row) =>
-      if state->isSending {
+      if state->isSending(~chainId=lane.chainId) {
         let inMemTable = state->inMemTableOf(lane)
         if inMemTable->EffectState.takeRateLimitSlots(~wanted=1) === 1 {
           state->start(row, ~inMemTable)
@@ -497,7 +507,9 @@ and read = async (state: HostState.t, lane: lane) => {
   // A rollback on its way may have written already, so the rows can include
   // replayed ones whose commit the lane hears of with the rollback's: read
   // again after it.
-  | Some(_) if lane.rollbacks !== rollbacks || (state->HostState.deliveries).isPaused =>
+  | Some(_)
+    if lane.rollbacks !== rollbacks ||
+      state->HostState.deliveries->isPaused(~chainId=lane.chainId) =>
     lane.hasMore = true
   | Some(stored) =>
     stored->Array.forEach(stored => lane.rows->Set.add(lane->rowOf(stored)))
@@ -630,7 +642,7 @@ let start = (state: HostState.t) => {
           loop.boundaries->Map.set(stored.chainId, rows)
         })
       )
-      loop.state = Running
+      loop.state = Sending
       state->pump
     }
   }
@@ -671,18 +683,40 @@ let recountUnread = (state: HostState.t, lane: lane, ~upTo) => {
   )
 }
 
-// Holds back every new attempt and read until the rollback's write commits,
-// so nothing is sent from a block it removes.
-let pause = (state: HostState.t) => {
+// Holds back every new attempt and read of the chains the rollback may take
+// back until its write commits, so nothing is sent from a block it removes.
+// Under one shared checkpoint sequence that is every chain; with a counter
+// per chain the reorg chain alone, as `RollbackFloors.make` says.
+let pause = (state: HostState.t, ~reorgChainId) => {
   let loop = state->HostState.deliveries
-  loop.isPaused = true
-  loop.isPreparingRollback = true
+  let config = state->HostState.config
+  let chains = switch config.checkpointSequence {
+  | SharedAcrossChains => config.chainMap->ChainMap.keys
+  | PerChain => [reorgChainId]
+  }
+  switch loop.state {
+  | Idle => ()
+  | Sending => loop.state = Paused({chains, isPreparingRollback: true})
+  // A rollback prepared before this one's write still removes its rows.
+  | Paused({chains: paused}) =>
+    loop.state = Paused({
+      chains: paused->Array.concat(
+        chains->Array.filter(chainId => !(paused->Array.includes(chainId))),
+      ),
+      isPreparingRollback: true,
+    })
+  }
 }
 
 // The rollback's diff is armed for the next write, whose commit resumes
 // sending.
-let rollbackArmed = (state: HostState.t) =>
-  (state->HostState.deliveries).isPreparingRollback = false
+let rollbackArmed = (state: HostState.t) => {
+  let loop = state->HostState.deliveries
+  switch loop.state {
+  | Paused({chains}) => loop.state = Paused({chains, isPreparingRollback: false})
+  | Idle | Sending => ()
+  }
+}
 
 // The write committed: the rows of the blocks its rollback removed leave their
 // lanes, and its deliveries join theirs.
@@ -692,7 +726,7 @@ let onWriteCommitted = (
   ~rollback: option<Persistence.rollback>,
 ) => {
   let loop = state->HostState.deliveries
-  if loop.state === Running {
+  if loop.state !== Idle {
     switch rollback {
     | Some({floors}) =>
       // Under one shared sequence every chain is listed, with the same floor.
@@ -779,12 +813,11 @@ let onWriteCommitted = (
 
   // A rollback prepared while this write was on its way removes rows of its
   // own, so sending waits for the write that carries it.
-  if (
-    rollback->Option.isSome &&
-    !loop.isPreparingRollback &&
-    state->HostState.pendingRollback->Option.isNone
-  ) {
-    loop.isPaused = false
+  switch loop.state {
+  | Paused({isPreparingRollback: false})
+    if rollback->Option.isSome && state->HostState.pendingRollback->Option.isNone =>
+    loop.state = Sending
+  | Idle | Sending | Paused(_) => ()
   }
   state->pump
 }
@@ -796,7 +829,7 @@ let whenDrained = (state: HostState.t) => {
   let loop = state->HostState.deliveries
   switch loop.state {
   | Idle => Promise.resolve()
-  | Running =>
+  | Sending | Paused(_) =>
     Promise.make((resolve, _) => {
       loop.drainWaiters->Array.push(resolve)->ignore
       state->wakeDrainWaiters

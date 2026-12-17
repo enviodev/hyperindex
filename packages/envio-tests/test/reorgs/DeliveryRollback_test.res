@@ -151,6 +151,18 @@ contracts:${registryYaml}chains:${chainYaml(~id=1)}${chainYaml(~id=10)}`,
   ~handlers,
 )
 
+// A cross-chain entity, so both chains share one checkpoint sequence and a
+// reorg on one takes both back.
+let sharedTwoChainScenario = Scenario.make(
+  ~supervised=false,
+  ~configYaml=`
+name: delivery-rollback-shared-two-chains
+rollback_on_reorg: true
+contracts:${registryYaml}chains:${chainYaml(~id=1)}${chainYaml(~id=10)}`,
+  ~schema,
+  ~handlers,
+)
+
 type state = {attempts: array<string>, sent: array<string>}
 
 let setState: (~hang: array<string>, ~failures: dict<int>) => unit = %raw(`(hang, failures) => {
@@ -979,6 +991,122 @@ describe("A reorg", () => {
           rollbackRow(~toBlock=102, "succeeded"),
         ],
       ))
+    },
+  )
+
+  // https://github.com/enviodev/hyperindex/issues/1979
+  // With a checkpoint counter per chain, a rollback removes the reorg chain's
+  // rows alone, so only that chain waits for its write.
+  // https://github.com/enviodev/hyperindex/issues/1979
+  // Under one shared checkpoint sequence the rollback takes the sibling back
+  // too, so its rows wait for the write as well.
+  sharedTwoChainScenario->Scenario.it(
+    "of one chain holds a sibling's retry under a shared checkpoint sequence until the rollback is written",
+    ~sources=[{chain: 1, methods}, {chain: 10, methods}],
+    ~reorgThresholdReadyTolerance=0,
+    async (~t, ~indexer, ~source) => {
+      start(~failures=[("notify:x@102 on 10", 1)])
+      let source1 = source(1)
+      let source10 = source(10)
+      let _ = await Promise.all2((
+        Scenario.enterReorgThreshold(~indexer, ~source=source1),
+        Scenario.enterReorgThreshold(~indexer, ~source=source10),
+      ))
+      await source1.expectItemsQueries([
+        {
+          fromBlock: 101,
+          reply: Respond({
+            items: [set(~block=102, ~id="a", ~value=1n)],
+            latestFetchedBlockNumber: 102,
+          }),
+        },
+      ])
+      await source10.expectItemsQueries([
+        {
+          fromBlock: 101,
+          reply: Respond({
+            items: [set(~block=102, ~id="x", ~value=1n)],
+            latestFetchedBlockNumber: 102,
+          }),
+        },
+      ])
+      await indexer.getBatchWritePromise()
+      await indexer.advanceTime(0)
+      // Chain 10's delivery failed and backs off for a second. Chain 1 reorgs
+      // back to block 100, and its rollback waits for a batch to carry it.
+      source10.dropPendingCalls()
+      let reorgsBefore = source1.reorgCallCount()
+      await source1.expectItemsQueries([
+        {
+          coversBlock: 103,
+          reply: Respond({
+            items: [],
+            prevRangeLastBlock: {blockNumber: 102, blockHash: "0x102a"},
+          }),
+        },
+      ])
+      await Scenario.waitUntil(
+        () => source1.reorgCallCount() > reorgsBefore,
+        ~message="the rollback's depth search to start",
+      )
+      await indexer.getRollbackReadyPromise()
+      await indexer.advanceTime(1000)
+      t.expect(readState().attempts).toEqual(["notify:a@102", "notify:x@102 on 10"])
+    },
+  )
+
+  twoChainScenario->Scenario.it(
+    "of one chain leaves a sibling's retry flowing while the rollback waits for its write",
+    ~sources=[{chain: 1, methods}, {chain: 10, methods}],
+    ~reorgThresholdReadyTolerance=0,
+    async (~t, ~indexer, ~source) => {
+      start(~failures=[("notify:x@101 on 10", 1)])
+      let source1 = source(1)
+      let source10 = source(10)
+      let _ = await Promise.all2((
+        Scenario.enterReorgThreshold(~indexer, ~source=source1),
+        Scenario.enterReorgThreshold(~indexer, ~source=source10),
+      ))
+      await source1.expectItemsQueries([
+        {
+          fromBlock: 101,
+          reply: Respond({
+            items: [set(~block=102, ~id="a", ~value=1n)],
+            latestFetchedBlockNumber: 102,
+          }),
+        },
+      ])
+      await source10.expectItemsQueries([
+        {
+          fromBlock: 101,
+          reply: Respond({
+            items: [set(~block=101, ~id="x", ~value=1n)],
+            latestFetchedBlockNumber: 101,
+          }),
+        },
+      ])
+      await indexer.getBatchWritePromise()
+      await indexer.advanceTime(0)
+      // Chain 10's delivery failed and backs off for a second. Chain 1 reorgs
+      // back to block 100, and its rollback waits for a batch to carry it.
+      source10.dropPendingCalls()
+      let reorgsBefore = source1.reorgCallCount()
+      await source1.expectItemsQueries([
+        {
+          coversBlock: 103,
+          reply: Respond({
+            items: [],
+            prevRangeLastBlock: {blockNumber: 102, blockHash: "0x102a"},
+          }),
+        },
+      ])
+      await Scenario.waitUntil(
+        () => source1.reorgCallCount() > reorgsBefore,
+        ~message="the rollback's depth search to start",
+      )
+      await indexer.getRollbackReadyPromise()
+      await indexer.advanceTime(1000)
+      t.expect(readState().sent).toEqual(["notify:a@102", "notify:x@101 on 10"])
     },
   )
 

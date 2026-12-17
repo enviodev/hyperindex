@@ -978,7 +978,11 @@ let run = async (
       waitUntilIdle,
       isRegisteringContracts: () => activity().isRegisteringContracts,
       isResolvingReorg: () => state->HostState.runtime->Runtime.isResolvingReorg,
-      isPreparingRollback: () => (state->HostState.deliveries).isPreparingRollback,
+      isPreparingRollback: () =>
+        switch (state->HostState.deliveries).state {
+        | Paused({isPreparingRollback}) => isPreparingRollback
+        | Idle | Sending => false
+        },
       isWaitingOnStorage,
       advanceTime: millis =>
         switch clock {

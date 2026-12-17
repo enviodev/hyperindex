@@ -72,9 +72,9 @@ let runContractRegister = async (
 // without the chain progress being rolled back, so the events are never
 // reprocessed.
 let prepareRollback = async (state: HostState.t, ~reorgChainId, ~targetBlockNumber) => {
-  // Nothing more is sent until the rollback's write says which deliveries it
-  // removed.
-  state->DeliveryLoop.pause
+  // Nothing more of the chains it may take back is sent until the rollback's
+  // write says which deliveries it removed.
+  state->DeliveryLoop.pause(~reorgChainId)
   await state->Writing.flush
   let storage = state->HostState.storage
   let floorCheckpointId = switch await storage.getRollbackTargetCheckpoint(
