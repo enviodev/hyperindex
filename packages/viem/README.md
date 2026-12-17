@@ -172,10 +172,12 @@ current-thread tokio runtime, on a thread of its own.
   makes its multicall again. Only a read that couldn't connect is made
   again by viem.
 - **HTTP requests.** With a JSON-RPC `batch`, calls go out in the HTTP
-  requests viem's would: viem's schedulers run on timers that fire in the
-  order they started, so a multicall batch split off by `batchSize` joins
-  the JSON-RPC batch at once, the rest of it later, and requests made
-  before a multicall batch go out before it.
+  requests viem's would: viem's schedulers run on timers of their `wait`
+  (at least 1 ms, as Node's `setTimeout`) that fire in the order they
+  expire, then were set. A batch split off by size (a multicall batch's
+  `batchSize`, a JSON-RPC batch's count) goes at once, and the call that
+  didn't fit starts the next; a multicall timer queues its aggregate3 call
+  in the JSON-RPC batch, whose timer sends it.
 - **`ENVIO_VIEM_RPC_THREADS`** (default 1) sets how many runtime threads
   send requests, each with its own connections. Two served 20-35% more
   unbatched calls per second on 4 cores; single calls made together can

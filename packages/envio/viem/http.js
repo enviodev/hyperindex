@@ -407,7 +407,7 @@ const firstAttempt = (answer, { method, params }) => {
 
 // The addon's client for `calls`, made on its first request.
 const endpointOf = (calls) =>
-  native.rpcEndpoint(urlWithoutCredentials(calls.url), requestHeaders(calls.url, calls.fetchOptions), calls.timeout ?? 0, calls.batchSize, calls.maxResponseBodySize === false ? -1 : calls.maxResponseBodySize);
+  native.rpcEndpoint(urlWithoutCredentials(calls.url), requestHeaders(calls.url, calls.fetchOptions), calls.timeout ?? 0, calls.batchSize, calls.maxResponseBodySize === false ? -1 : calls.maxResponseBodySize, calls.wait);
 
 const start = () => {
   if (!started) {
@@ -425,7 +425,7 @@ export const sendCall = (calls, to, data, block, plan, fallback, multicall, mult
   start();
   calls.endpoint ??= endpointOf(calls);
   const { batchSize = 1024, wait = 0 } = typeof multicallOptions === "object" ? multicallOptions : {};
-  const id = native.rpcCall(calls.endpoint, to, data, block, plan, multicall, batchSize);
+  const id = native.rpcCall(calls.endpoint, to, data, block, plan, multicall, batchSize, wait);
   if (id === undefined) return fallback({ signal: viemOnly });
   // viem waits for the multicall batch, then for the JSON-RPC batch.
   const retry = (answer, part) => {

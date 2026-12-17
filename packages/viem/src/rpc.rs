@@ -131,8 +131,19 @@ struct Endpoint {
     timeout: std::time::Duration,
     /// Calls per JSON-RPC batch request; 0 sends each alone.
     batch_size: usize,
+    /// viem's `batch.wait` for the JSON-RPC batch, in ms.
+    batch_wait: f64,
     /// A reply past this many bytes is viem's to read (and reject).
     max_size: Option<u64>,
+}
+
+/// A call's multicall3 batching, as viem's `batch.multicall`.
+struct Multicall {
+    address: String,
+    /// The most calldata bytes one aggregate3 call takes (`batchSize`).
+    batch_size: usize,
+    /// ms to wait for more calls (`wait`).
+    wait: f64,
 }
 
 /// A call waiting for `rpcFlush`.
@@ -149,10 +160,8 @@ enum Work {
         to: String,
         data: String,
         block: String,
-        /// Through which multicall3 contract, and the most calldata bytes
-        /// one of its calls takes (viem's `batch.multicall.batchSize`);
-        /// `None` calls `to` directly.
-        multicall: Option<(String, usize)>,
+        /// Through which multicall3 contract; `None` calls `to` directly.
+        multicall: Option<Multicall>,
     },
     /// Any read-only method, with its params as JSON (`None`: no params);
     /// with an `indexing`, its result comes with a `json_index` index.
@@ -678,7 +687,8 @@ pub(crate) unsafe extern "C" fn rpc_endpoint(
     env: napi_env,
     info: napi_callback_info,
 ) -> napi_value {
-    let [url, headers, timeout, batch_size, max_size] = unsafe { napi::args::<5>(env, info) };
+    let [url, headers, timeout, batch_size, max_size, batch_wait] =
+        unsafe { napi::args::<6>(env, info) };
     unsafe {
         let Some(rpc) = crate::instance(env).rpc.as_mut() else {
             return napi::undefined(env);
@@ -707,6 +717,8 @@ pub(crate) unsafe extern "C" fn rpc_endpoint(
         };
         let mut max = -1f64;
         napi::napi_get_value_double(env, max_size, &mut max);
+        let mut wait = 0f64;
+        napi::napi_get_value_double(env, batch_wait, &mut wait);
         #[expect(
             clippy::cast_possible_truncation,
             clippy::cast_sign_loss,
@@ -718,6 +730,7 @@ pub(crate) unsafe extern "C" fn rpc_endpoint(
             headers: list,
             timeout,
             batch_size: size as usize,
+            batch_wait: wait,
             max_size,
         }));
         napi::number(
@@ -739,8 +752,8 @@ fn plain(text: &str) -> bool {
 /// that is a string. Returns its id, or `undefined` where viem should make
 /// the call.
 pub(crate) unsafe extern "C" fn rpc_call(env: napi_env, info: napi_callback_info) -> napi_value {
-    let [endpoint, to, data, block, plan, multicall, batch_size] =
-        unsafe { napi::args::<7>(env, info) };
+    let [endpoint, to, data, block, plan, multicall, batch_size, wait] =
+        unsafe { napi::args::<8>(env, info) };
     unsafe {
         let Some(rpc) = crate::instance(env).rpc.as_mut() else {
             return napi::undefined(env);
@@ -764,9 +777,14 @@ pub(crate) unsafe extern "C" fn rpc_call(env: napi_env, info: napi_callback_info
             let Some(address) = string(env, multicall).filter(|address| plain(address)) else {
                 return napi::undefined(env);
             };
-            let mut size = 0u32;
+            let (mut size, mut wait_ms) = (0u32, 0f64);
             napi::napi_get_value_uint32(env, batch_size, &mut size);
-            Some((address, size as usize))
+            napi::napi_get_value_double(env, wait, &mut wait_ms);
+            Some(Multicall {
+                address,
+                batch_size: size as usize,
+                wait: wait_ms,
+            })
         } else {
             None
         };
@@ -905,7 +923,7 @@ pub(crate) unsafe extern "C" fn rpc_flush(env: napi_env, info: napi_callback_inf
         // Planning and sending run on the runtime thread: the JS thread
         // hands over the queue and wakes the runtime once.
         runtime().spawn(async move {
-            let (wires, fallbacks) = plan_wires(&queued);
+            let (wires, fallbacks) = plan_wires(&queued, endpoint.batch_size, endpoint.batch_wait);
             shared.finish_all(fallbacks.into_iter().map(|(id, plan)| {
                 Finished::Call(CallDone {
                     id,
@@ -952,18 +970,27 @@ pub(crate) unsafe extern "C" fn rpc_flush(env: napi_env, info: napi_callback_inf
 type Fallback = (u32, Option<u32>);
 
 /// The wire calls for `queued`, multicalls grouped and encoded, in the HTTP
-/// requests a batching transport sends them in, and the calls whose
-/// aggregate3 could not be encoded, for viem to make.
+/// requests a batching transport (`batch_size` calls at most, after
+/// `batch_wait` ms) sends them in, and the calls whose aggregate3 could
+/// not be encoded, for viem to make.
 ///
-/// As viem's schedulers, which run on timers that fire in the order they
-/// were made: the JSON-RPC batch's timer starts with the first request it
-/// queues; a multicall batch's starts with its first call, and again with
-/// the call that splits it off by size, the split-off aggregate3 call
-/// joining the JSON-RPC batch at once. A JSON-RPC timer sends what it has
-/// queued; a multicall timer queues its aggregate3 call.
-fn plan_wires(queued: &[Queued]) -> (Vec<Vec<Wire>>, Vec<Fallback>) {
+/// As viem's schedulers, each on a timer of its `wait` (as Node's
+/// `setTimeout`: at least 1 ms, the same expiry firing in the order set):
+/// the JSON-RPC batch's timer starts with the first request it queues; a
+/// multicall batch's with its first call. A batch that a call would take
+/// past its size goes at once (a multicall batch's aggregate3 call joining
+/// the JSON-RPC batch) and the call starts the next, on a new timer. A
+/// JSON-RPC timer sends what it has queued; a multicall timer queues its
+/// aggregate3 call.
+fn plan_wires(
+    queued: &[Queued],
+    batch_size: usize,
+    batch_wait: f64,
+) -> (Vec<Vec<Wire>>, Vec<Fallback>) {
+    #[derive(Clone, Copy)]
     enum Timer {
-        Requests,
+        // The JSON-RPC batch's, by batch.
+        Requests(usize),
         // A multicall batch's (group, batch).
         Multicall(usize, usize),
     }
@@ -972,46 +999,88 @@ fn plan_wires(queued: &[Queued]) -> (Vec<Vec<Wire>>, Vec<Fallback>) {
     struct Group<'a> {
         key: (&'a str, &'a str),
         limit: usize,
+        wait: f64,
         batch: usize,
         calls: Vec<Member<'a>>,
         size: usize,
     }
+    struct Requests {
+        wires: Vec<Wire>,
+        batch: usize,
+        // The most a batch takes; `usize::MAX` where requests go alone.
+        size: usize,
+        wait: f64,
+    }
+    struct Timers {
+        // (expiry, timer), in the order set.
+        set: Vec<(f64, Timer)>,
+        now: f64,
+    }
+    impl Timers {
+        fn start(&mut self, wait: f64, timer: Timer) {
+            // Node: a delay under 1 ms (or not a number) is 1 ms.
+            let delay = if wait >= 1.0 { wait } else { 1.0 };
+            self.set.push((self.now + delay, timer));
+        }
+        // The next to fire: the earliest expiry, the first set of those.
+        fn next(&mut self) -> Option<Timer> {
+            let (index, _) = self
+                .set
+                .iter()
+                .enumerate()
+                .min_by(|(i, (a, _)), (j, (b, _))| a.total_cmp(b).then(i.cmp(j)))?;
+            let (at, timer) = self.set.remove(index);
+            self.now = at;
+            Some(timer)
+        }
+    }
     let mut chunks: Vec<Vec<Wire>> = Vec::new();
     let mut fallbacks = Vec::new();
-    let mut requests: Vec<Wire> = Vec::new();
-    let mut requests_timer = false;
-    let mut timers: Vec<Timer> = Vec::new();
-    let mut groups: Vec<Group<'_>> = Vec::new();
-    let enqueue = |wire: Wire,
-                   requests: &mut Vec<Wire>,
-                   timers: &mut Vec<Timer>,
-                   requests_timer: &mut bool| {
-        if !*requests_timer {
-            *requests_timer = true;
-            timers.push(Timer::Requests);
-        }
-        requests.push(wire);
+    let mut requests = Requests {
+        wires: Vec::new(),
+        batch: 0,
+        size: if batch_size > 0 {
+            batch_size
+        } else {
+            usize::MAX
+        },
+        wait: batch_wait,
     };
-    let aggregate =
-        |group: &mut Group<'_>, fallbacks: &mut Vec<(u32, Option<u32>)>| -> Option<Wire> {
-            let calls = std::mem::take(&mut group.calls);
-            group.size = 0;
-            group.batch += 1;
-            let pairs: Vec<(&str, &str)> = calls.iter().map(|call| (call.2, call.3)).collect();
-            let (address, block) = group.key;
-            match aggregate3(&pairs) {
-                Some(data) => Some(Wire {
-                    method: "eth_call".to_owned(),
-                    params: Some(format!(r#"{{"to":"{address}","data":"{data}"}},"{block}""#)),
-                    members: calls.iter().map(|call| (call.0, Some(call.1))).collect(),
-                    kind: WireKind::Aggregate,
-                }),
-                None => {
-                    fallbacks.extend(calls.iter().map(|call| (call.0, Some(call.1))));
-                    None
-                }
+    let mut timers = Timers {
+        set: Vec::new(),
+        now: 0.0,
+    };
+    let mut groups: Vec<Group<'_>> = Vec::new();
+    let enqueue =
+        |wire: Wire, requests: &mut Requests, timers: &mut Timers, chunks: &mut Vec<Vec<Wire>>| {
+            if !requests.wires.is_empty() && requests.wires.len() + 1 > requests.size {
+                chunks.push(std::mem::take(&mut requests.wires));
+                requests.batch += 1;
             }
+            if requests.wires.is_empty() {
+                timers.start(requests.wait, Timer::Requests(requests.batch));
+            }
+            requests.wires.push(wire);
         };
+    let aggregate = |group: &mut Group<'_>, fallbacks: &mut Vec<Fallback>| -> Option<Wire> {
+        let calls = std::mem::take(&mut group.calls);
+        group.size = 0;
+        group.batch += 1;
+        let pairs: Vec<(&str, &str)> = calls.iter().map(|call| (call.2, call.3)).collect();
+        let (address, block) = group.key;
+        match aggregate3(&pairs) {
+            Some(data) => Some(Wire {
+                method: "eth_call".to_owned(),
+                params: Some(format!(r#"{{"to":"{address}","data":"{data}"}},"{block}""#)),
+                members: calls.iter().map(|call| (call.0, Some(call.1))).collect(),
+                kind: WireKind::Aggregate,
+            }),
+            None => {
+                fallbacks.extend(calls.iter().map(|call| (call.0, Some(call.1))));
+                None
+            }
+        }
+    };
     for call in queued {
         let wire = match &call.work {
             Work::Request {
@@ -1044,15 +1113,16 @@ fn plan_wires(queued: &[Queued]) -> (Vec<Vec<Wire>>, Vec<Fallback>) {
                 to,
                 data,
                 block,
-                multicall: Some((address, batch_size)),
+                multicall: Some(multicall),
             } => {
-                let key = (address.as_str(), block.as_str());
+                let key = (multicall.address.as_str(), block.as_str());
                 let g = match groups.iter().position(|group| group.key == key) {
                     Some(g) => g,
                     None => {
                         groups.push(Group {
                             key,
-                            limit: batch_size * 2,
+                            limit: multicall.batch_size * 2,
+                            wait: multicall.wait,
                             batch: 0,
                             calls: Vec::new(),
                             size: 0,
@@ -1062,17 +1132,15 @@ fn plan_wires(queued: &[Queued]) -> (Vec<Vec<Wire>>, Vec<Fallback>) {
                 };
                 let size = data.len() - 2;
                 let group = &mut groups[g];
-                // A call that would take the batch past its size sends the
-                // batch now.
                 if !group.calls.is_empty()
                     && group.size + size > group.limit
                     && let Some(wire) = aggregate(group, &mut fallbacks)
                 {
-                    enqueue(wire, &mut requests, &mut timers, &mut requests_timer);
+                    enqueue(wire, &mut requests, &mut timers, &mut chunks);
                 }
                 let group = &mut groups[g];
                 if group.calls.is_empty() {
-                    timers.push(Timer::Multicall(g, group.batch));
+                    timers.start(group.wait, Timer::Multicall(g, group.batch));
                 }
                 group
                     .calls
@@ -1081,14 +1149,15 @@ fn plan_wires(queued: &[Queued]) -> (Vec<Vec<Wire>>, Vec<Fallback>) {
                 continue;
             }
         };
-        enqueue(wire, &mut requests, &mut timers, &mut requests_timer);
+        enqueue(wire, &mut requests, &mut timers, &mut chunks);
     }
-    let mut next = 0;
-    while next < timers.len() {
-        match timers[next] {
-            Timer::Requests => {
-                chunks.push(std::mem::take(&mut requests));
-                requests_timer = false;
+    while let Some(timer) = timers.next() {
+        match timer {
+            Timer::Requests(batch) => {
+                if requests.batch == batch && !requests.wires.is_empty() {
+                    chunks.push(std::mem::take(&mut requests.wires));
+                    requests.batch += 1;
+                }
             }
             Timer::Multicall(g, batch) => {
                 let group = &mut groups[g];
@@ -1096,11 +1165,10 @@ fn plan_wires(queued: &[Queued]) -> (Vec<Vec<Wire>>, Vec<Fallback>) {
                     && !group.calls.is_empty()
                     && let Some(wire) = aggregate(group, &mut fallbacks)
                 {
-                    enqueue(wire, &mut requests, &mut timers, &mut requests_timer);
+                    enqueue(wire, &mut requests, &mut timers, &mut chunks);
                 }
             }
         }
-        next += 1;
     }
     (chunks, fallbacks)
 }

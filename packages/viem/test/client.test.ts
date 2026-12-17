@@ -291,6 +291,26 @@ test("requests deduplicate as viem's", async () => {
   );
 });
 
+test("calls go out in the HTTP requests viem's batch schedulers make, for each wait and size", async () => {
+  handler = answering;
+  const reads = (c: any, plainFirst: boolean) => {
+    const plain = () => c.getTransactionCount({ address: addresses[1] });
+    const calls = () => addresses.slice(2, 8).map((a) => c.readContract({ address: token, abi, functionName: "balanceOf", args: [a] }));
+    return Promise.all(plainFirst ? [plain(), ...calls()] : [...calls(), plain()]);
+  };
+  for (const [multicall, batch] of [
+    [{ wait: 0 }, { wait: 10 }],
+    [{ wait: 10 }, { wait: 0 }],
+    [{ wait: 5 }, { wait: 5 }],
+    [{ wait: 20 }, { wait: 5 }],
+    [{ batchSize: 100 }, { wait: 0 }],
+    [{ batchSize: 100, wait: 10 }, { wait: 0 }],
+    [{ batchSize: 100 }, { wait: 10 }],
+    [{ batchSize: 100 }, { batchSize: 2 }],
+  ])
+    for (const plainFirst of [true, false]) await same((c) => reads(c, plainFirst), { client: { batch: { multicall } }, transport: { batch } });
+});
+
 test("actions deduplicate their requests as viem's do", async () => {
   handler = (r) => ({ body: { jsonrpc: "2.0", id: r.id, result: ["eth_getBlockByNumber", "eth_getBlockByHash", "eth_getTransactionReceipt", "eth_getTransactionByHash"].includes(r.method) ? null : "0x1" } });
   const hash = `0x${"22".repeat(32)}`;
