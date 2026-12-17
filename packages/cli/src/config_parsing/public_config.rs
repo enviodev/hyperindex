@@ -1,11 +1,11 @@
 use super::{
     entity_parsing, field_types,
     human_config::{self, ColumnNameFormat, evm::For, svm::AccountSlot},
-    numeric::Precision,
-    system_config::{
-        self, Abi, ChainIdMode, Ecosystem, EventKind, FuelEventKind, SvmAbi, SvmSchemaSource,
-        SystemConfig, field_type_to_arg_type, named_field_to_arg_def,
+    indexer_config::{
+        self, Abi, ChainIdMode, Ecosystem, EventKind, FuelEventKind, IndexerConfig, SvmAbi,
+        SvmSchemaSource, field_type_to_arg_type, named_field_to_arg_def,
     },
+    numeric::Precision,
 };
 use crate::{config_parsing::chain_helpers::Network, utils::text::Capitalize};
 use anyhow::{Result, anyhow};
@@ -89,15 +89,15 @@ pub(crate) struct StorageConfig {
     pub(crate) clickhouse_column_name_format: Option<ColumnNameFormat>,
 }
 
-fn non_default_format(backend: system_config::StorageBackend) -> Option<ColumnNameFormat> {
+fn non_default_format(backend: indexer_config::StorageBackend) -> Option<ColumnNameFormat> {
     match backend.column_name_format {
         ColumnNameFormat::Original => None,
         format @ ColumnNameFormat::SnakeCase => Some(format),
     }
 }
 
-impl From<&system_config::Storage> for StorageConfig {
-    fn from(s: &system_config::Storage) -> Self {
+impl From<&indexer_config::Storage> for StorageConfig {
+    fn from(s: &indexer_config::Storage) -> Self {
         Self {
             postgres: true,
             clickhouse: s.clickhouse.is_some(),
@@ -536,7 +536,7 @@ fn chain_id_to_name(chain_id: u64, ecosystem: &Ecosystem) -> String {
     }
 }
 
-impl SystemConfig {
+impl IndexerConfig {
     /// The config as `envio_info` records it, chains included.
     #[cfg(test)]
     pub(crate) fn to_public_config_json(&self) -> Result<String> {
@@ -565,12 +565,12 @@ impl SystemConfig {
                 let chain_name = chain_id_to_name(network.id, &cfg.get_ecosystem());
 
                 let (hypersync, rpcs) = match &network.sync_source {
-                    system_config::DataSource::Evm { main, rpcs } => {
+                    indexer_config::DataSource::Evm { main, rpcs } => {
                         let hypersync_url = match main {
-                            system_config::MainEvmDataSource::HyperSync {
+                            indexer_config::MainEvmDataSource::HyperSync {
                                 hypersync_endpoint_url,
                             } => Some(hypersync_endpoint_url.clone()),
-                            system_config::MainEvmDataSource::Rpc(_) => None,
+                            indexer_config::MainEvmDataSource::Rpc(_) => None,
                         };
                         let rpc_configs: Vec<RpcConfig> = rpcs
                             .iter()
@@ -598,10 +598,10 @@ impl SystemConfig {
                             .collect();
                         (hypersync_url, rpc_configs)
                     }
-                    system_config::DataSource::Fuel {
+                    indexer_config::DataSource::Fuel {
                         hypersync_endpoint_url,
                     } => (Some(hypersync_endpoint_url.clone()), vec![]),
-                    system_config::DataSource::Svm {
+                    indexer_config::DataSource::Svm {
                         hypersync_endpoint_url,
                     } => (Some(hypersync_endpoint_url.clone()), vec![]),
                 };
@@ -838,7 +838,7 @@ impl SystemConfig {
                                     ("enum".into(), Some(name.clone()), None, None, None)
                                 }
                             };
-                        let db_name_for = |backend: system_config::StorageBackend| match backend
+                        let db_name_for = |backend: indexer_config::StorageBackend| match backend
                             .column_name_format
                         {
                             ColumnNameFormat::Original => None,
@@ -976,7 +976,7 @@ impl SystemConfig {
             .collect::<Result<_>>()?;
 
         let config = PublicConfigJson {
-            version: system_config::VERSION,
+            version: indexer_config::VERSION,
             name: &cfg.name,
             description: cfg.human_config.get_base_config().description.as_deref(),
             handlers: cfg.handlers.as_deref(),
@@ -999,7 +999,7 @@ impl SystemConfig {
 
     pub(crate) fn to_view_json(&self) -> Result<String> {
         let view = ConfigView {
-            version: system_config::VERSION,
+            version: indexer_config::VERSION,
             storage: ViewStorageConfig {
                 postgres: true,
                 clickhouse: self.storage.clickhouse.is_some(),
@@ -1028,7 +1028,7 @@ struct ViewStorageConfig {
 
 #[cfg(test)]
 mod tests {
-    use crate::config_parsing::system_config::SystemConfig;
+    use crate::config_parsing::indexer_config::IndexerConfig;
     use serde_json::{Value, json};
     use std::collections::HashMap;
 
@@ -1036,7 +1036,7 @@ mod tests {
     // successful init, so a field that only ever repeats a default would force
     // every project predating it to reset and reindex.
     fn record_of(yaml: &str, schema: &str) -> Value {
-        SystemConfig::parse_yaml(yaml, Some(schema), &HashMap::new(), &HashMap::new())
+        IndexerConfig::parse_yaml(yaml, Some(schema), &HashMap::new(), &HashMap::new())
             .unwrap()
             .public_config()
             .map(|config| serde_json::to_value(config).unwrap())

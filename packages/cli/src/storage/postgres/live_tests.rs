@@ -1088,7 +1088,7 @@ async fn a_partial_index_is_built_from_its_declaration_and_recognised_afterwards
         .unwrap();
 
     let declared = |index: &str| {
-        let config = crate::config_parsing::system_config::SystemConfig::parse_yaml(
+        let config = crate::config_parsing::indexer_config::IndexerConfig::parse_yaml(
             "name: live-partial-index\nchains:\n  - id: 1\n    start_block: 0\n",
             Some(&format!(
                 "enum Status {{
@@ -1115,7 +1115,7 @@ type Tx {index} {{
             &std::collections::HashMap::new(),
         )
         .unwrap();
-        let schema = Schema::from_system_config(&config).unwrap();
+        let schema = Schema::from_indexer_config(&config).unwrap();
         schema_indexes(&schema, None)
             .into_iter()
             .find(|definition| definition.table_name == "Tx")

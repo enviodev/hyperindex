@@ -187,7 +187,7 @@ pub(crate) fn schema_indexes(schema: &Schema, partitions: Option<&[i64]>) -> Vec
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config_parsing::system_config::ChainIdMode;
+    use crate::config_parsing::indexer_config::ChainIdMode;
     use crate::storage::schema::test_support::{entity, id};
     use crate::storage::schema::{CompositeIndex, DerivedFrom, Field, FieldType, IndexField};
     use crate::storage::types::Sequence;
@@ -276,7 +276,7 @@ mod tests {
     #[test]
     fn a_derived_lookup_indexes_the_column_it_reads_once() {
         let indexes = |spelling: &str| {
-            let config = crate::config_parsing::system_config::SystemConfig::parse_yaml(
+            let config = crate::config_parsing::indexer_config::IndexerConfig::parse_yaml(
                 "name: derived-from\nchains:\n  - id: 1\n    start_block: 0\n",
                 Some(&format!(
                     "type Parent {{
@@ -293,7 +293,7 @@ type Child {{
                 &std::collections::HashMap::new(),
             )
             .unwrap();
-            let schema = Schema::from_system_config(&config).unwrap();
+            let schema = Schema::from_indexer_config(&config).unwrap();
             schema_indexes(&schema, None)
                 .iter()
                 .map(IndexDefinition::describe)
@@ -307,14 +307,14 @@ type Child {{
     }
 
     fn described(yaml: &str, graphql: &str) -> Vec<String> {
-        let config = crate::config_parsing::system_config::SystemConfig::parse_yaml(
+        let config = crate::config_parsing::indexer_config::IndexerConfig::parse_yaml(
             yaml,
             Some(graphql),
             &std::collections::HashMap::new(),
             &std::collections::HashMap::new(),
         )
         .unwrap();
-        let schema = Schema::from_system_config(&config).unwrap();
+        let schema = Schema::from_indexer_config(&config).unwrap();
         schema_indexes(&schema, None)
             .iter()
             .map(IndexDefinition::describe)
@@ -431,7 +431,7 @@ type Collection {{
     #[test]
     fn included_columns_reach_the_config_without_changing_what_was_already_there() {
         let entity = |index: &str| {
-            let config = crate::config_parsing::system_config::SystemConfig::parse_yaml(
+            let config = crate::config_parsing::indexer_config::IndexerConfig::parse_yaml(
                 "name: entity-index-include\nchains:\n  - id: 1\n    start_block: 0\n",
                 Some(&format!(
                     "type Token {index} {{
@@ -593,7 +593,7 @@ type Safe {{
     #[test]
     fn conditions_reach_the_config_without_changing_what_was_already_there() {
         let entity = |index: &str| {
-            let config = crate::config_parsing::system_config::SystemConfig::parse_yaml(
+            let config = crate::config_parsing::indexer_config::IndexerConfig::parse_yaml(
                 "name: entity-index-where\nchains:\n  - id: 1\n    start_block: 0\n",
                 Some(&format!(
                     "type Token {index} {{
@@ -689,7 +689,7 @@ type Safe {{
     /// other, and can carry the appended chain column.
     #[test]
     fn a_covering_index_is_built_per_partition_and_can_include_the_chain_column() {
-        let config = crate::config_parsing::system_config::SystemConfig::parse_yaml(
+        let config = crate::config_parsing::indexer_config::IndexerConfig::parse_yaml(
             "name: per-chain\ndisable_default_cross_chain: true\nchains:\n  - id: 1\n    start_block: 0\n",
             Some(
                 "type Transfer @index(fields: [\"timestamp\"], include: [\"chainId\", \"amount\"]) {
@@ -702,7 +702,7 @@ type Safe {{
             &std::collections::HashMap::new(),
         )
         .unwrap();
-        let schema = Schema::from_system_config(&config).unwrap();
+        let schema = Schema::from_indexer_config(&config).unwrap();
         let described = |partitions: Option<&[i64]>| {
             schema_indexes(&schema, partitions)
                 .iter()

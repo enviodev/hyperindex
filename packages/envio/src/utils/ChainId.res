@@ -9,8 +9,6 @@ type t = float
 // silently truncating ids.
 type mode = | @as("int32") Int32 | @as("int64") Int64
 
-let modeSchema = S.enum([Int32, Int64])
-
 // Number.MAX_SAFE_INTEGER: above this a chain id can't round-trip through
 // JSON or a JS number at all.
 let maxSafe = 9007199254740991.

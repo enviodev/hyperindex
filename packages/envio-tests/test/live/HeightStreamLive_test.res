@@ -5,7 +5,7 @@ open Vitest
 // each frame is pinned against a local server in HeightStreamServed_test.
 
 let _apiToken =
-  IndexerEnv.read().envioApiToken->Option.getOrThrow(
+  TestEnv.read().envioApiToken->Option.getOrThrow(
     ~message="ENVIO_API_TOKEN env var must be set to run the live height stream test",
   )
 

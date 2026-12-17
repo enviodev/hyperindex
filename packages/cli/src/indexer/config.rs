@@ -11,6 +11,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use anyhow::{Context, Result, anyhow, bail};
+use napi::Env;
 use napi_derive::napi;
 use serde::Serialize;
 use serde_json::Value;
@@ -18,13 +19,15 @@ use serde_json::Value;
 use crate::chain_buffer::Ecosystem;
 use crate::config_parsing::human_config::svm::ArgType;
 use crate::config_parsing::human_config::{ColumnNameFormat, StartBlock as HumanStartBlock};
-use crate::config_parsing::indexer_env::IndexerEnv;
+use crate::config_parsing::indexer_config::{ChainIdMode, IndexerConfig, VERSION};
 use crate::config_parsing::process_env::ProcessEnv;
 use crate::config_parsing::public_config::{
     ChainConfig, ContractConfig, EntityJson, EventParam, EventParamComponent, PublicConfigJson,
     RpcConfig, SvmEventItem,
 };
-use crate::config_parsing::system_config::{ChainIdMode, SystemConfig, VERSION};
+use crate::config_parsing::run_settings::{
+    ClickHouseSettings, HasuraSettings, RunCommand, RunSettings, ThrottleSettings,
+};
 use crate::sources::evm_hypersync::config::SerializationFormat;
 use crate::sources::source::{
     ChainSourcesConfig, HyperSyncOptions, RpcOptions, RpcSyncOptions, SourceFor,
@@ -78,6 +81,13 @@ pub(crate) struct StartupConfig {
     pub chains: Vec<Chain>,
     /// Set for an `envio start --chain` process.
     pub isolated: bool,
+    /// The command that started the run, which a refusal tells the operator
+    /// to run again.
+    pub run_command: RunCommand,
+    /// config.yaml's `full_batch_size`.
+    pub batch_size: u32,
+    /// config.yaml's `rollback_on_reorg`.
+    pub should_rollback_on_reorg: bool,
     /// In id order, from every configured chain: an isolated process's ids
     /// must be the ones the whole schema was stored with.
     pub contract_names: Vec<String>,
@@ -104,62 +114,37 @@ impl StartupConfig {
     }
 }
 
-/// What the command decided rather than the project's files.
-#[napi(object)]
-#[derive(Clone, Debug, Default)]
-pub struct CommandFields {
-    /// The chains an `envio start --chain` process drives. Absent drives
-    /// every configured chain.
-    pub isolated_chains: Option<Vec<i64>>,
-    /// `envio dev`.
-    pub is_dev: Option<bool>,
-    /// The operator's `-d` / `--config` flags.
-    pub project_flags: Option<String>,
-}
-
-/// Where a process finds its project's config.
-#[napi(object)]
-#[derive(Default)]
-pub struct LoadConfigOptions {
-    /// The project root. Defaults to the working directory.
-    pub directory: Option<String>,
-    /// Relative to `directory`. Defaults to `ENVIO_CONFIG`, else
-    /// `config.yaml`.
-    pub config_path: Option<String>,
-    pub command: Option<CommandFields>,
-}
-
-/// `testing.projectConfigFromUserApi`'s options.
+/// `testing.runConfigFromUserApi`'s options.
 #[napi(object)]
 #[derive(Default)]
 pub(crate) struct FromUserApiOptions {
     pub schema: Option<String>,
     pub env: Option<HashMap<String, String>>,
     pub files: Option<HashMap<String, String>>,
-    pub command: Option<CommandFields>,
+    pub overrides: Option<TestOverrides>,
 }
 
 /// The config a process runs, as Rust decoded it.
-pub(crate) struct IndexerConfig {
+pub(crate) struct RunConfig {
     pub startup: StartupConfig,
     pub schema: Arc<Schema>,
     /// The sources config.yaml names, by chain id, for every chain this
     /// process drives.
     pub sources: HashMap<i64, ChainSourcesConfig>,
     pub host: HostConfig,
-    /// Every environment variable the runtime reads, read once with the
-    /// config.
-    pub env: Arc<IndexerEnv>,
+    /// How the run goes: its command and every environment variable the
+    /// runtime reads, read once with the config.
+    pub settings: Arc<RunSettings>,
 }
 
 /// The project's config, loaded once per process: what JavaScript reads it
 /// through, and what makes an indexer.
-#[napi]
-pub struct ProjectConfig {
-    pub(crate) inner: Arc<IndexerConfig>,
+#[napi(js_name = "RunConfig")]
+pub struct RunConfigHandle {
+    pub(crate) inner: Arc<RunConfig>,
     /// What `inner` was decoded from, so a test can load it again under
-    /// another command.
-    system: Arc<SystemConfig>,
+    /// other settings.
+    indexer_config: Arc<IndexerConfig>,
 }
 
 fn to_napi(error: anyhow::Error) -> napi::Error {
@@ -167,22 +152,21 @@ fn to_napi(error: anyhow::Error) -> napi::Error {
 }
 
 #[napi]
-impl ProjectConfig {
-    /// Parses the project's files the way every command does.
+impl RunConfigHandle {
+    /// Parses the working directory's project the way every command does:
+    /// `ENVIO_CONFIG`, else `config.yaml`, with its `.env` put into
+    /// `process.env` first.
     #[napi(factory)]
-    pub fn load(options: Option<LoadConfigOptions>) -> napi::Result<ProjectConfig> {
-        let options = options.unwrap_or_default();
-        let project_root = options.directory.unwrap_or_else(|| ".".to_string());
-        let config_path = options
+    pub fn load(env: Env) -> napi::Result<RunConfigHandle> {
+        crate::napi::put_dotenv_into_process(env, std::path::Path::new("."))?;
+        let config_path = ProcessEnv::read()
             .config_path
-            .or_else(|| ProcessEnv::read().config_path)
             .unwrap_or_else(|| "config.yaml".to_string());
-        let project_paths =
-            crate::project_paths::ParsedProjectPaths::new(&project_root, &config_path).map_err(
-                |e| napi::Error::from_reason(format!("Failed parsing project paths: {e}")),
-            )?;
-        let system = SystemConfig::parse_from_project_files(&project_paths).map_err(to_napi)?;
-        ProjectConfig::new(Arc::new(system), options.command.unwrap_or_default())
+        let project_paths = crate::project_paths::ParsedProjectPaths::new(".", &config_path)
+            .map_err(|e| napi::Error::from_reason(format!("Failed parsing project paths: {e}")))?;
+        let indexer_config =
+            IndexerConfig::parse_from_project_files(&project_paths).map_err(to_napi)?;
+        RunConfigHandle::for_run(Arc::new(indexer_config), |_| {})
     }
 
     /// What JavaScript reads off the config.
@@ -191,23 +175,34 @@ impl ProjectConfig {
         serde_json::to_value(&self.inner.host)
             .map_err(|error| napi::Error::from_reason(format!("{error}")))
     }
-
-    /// Every environment variable the runtime reads, as the config was loaded
-    /// with, in the shape of `IndexerEnv.t`.
-    #[napi]
-    pub fn env(&self) -> napi::Result<Value> {
-        serde_json::to_value(&*self.inner.env)
-            .map_err(|error| napi::Error::from_reason(format!("{error}")))
-    }
 }
 
-impl ProjectConfig {
-    fn new(system: Arc<SystemConfig>, command: CommandFields) -> napi::Result<ProjectConfig> {
-        let env = IndexerEnv::from_process().map_err(napi::Error::from_reason)?;
-        let inner = IndexerConfig::new(&system, &command, Arc::new(env)).map_err(to_napi)?;
-        Ok(ProjectConfig {
+impl RunConfigHandle {
+    /// The config a command's run loads: `indexer_config` with the settings
+    /// the environment gives, as `adjust` sets what the command decided and
+    /// changes them for this run.
+    pub(crate) fn for_run(
+        indexer_config: Arc<IndexerConfig>,
+        adjust: impl FnOnce(&mut RunSettings),
+    ) -> napi::Result<RunConfigHandle> {
+        let inner = RunConfig::for_run(&indexer_config, adjust).map_err(to_napi)?;
+        Ok(RunConfigHandle {
             inner: Arc::new(inner),
-            system,
+            indexer_config,
+        })
+    }
+
+    /// The same config, made again with `change` made to its settings.
+    fn with_settings(
+        &self,
+        change: impl FnOnce(&mut RunSettings),
+    ) -> napi::Result<RunConfigHandle> {
+        let mut settings = (*self.inner.settings).clone();
+        change(&mut settings);
+        let inner = RunConfig::new(&self.indexer_config, Arc::new(settings)).map_err(to_napi)?;
+        Ok(RunConfigHandle {
+            inner: Arc::new(inner),
+            indexer_config: self.indexer_config.clone(),
         })
     }
 }
@@ -218,42 +213,168 @@ impl ProjectConfig {
 /// filesystem: the schema, interpolation variables and ABI/IDL file bodies
 /// are given. Runtime settings still come from the process environment.
 #[napi(namespace = "testing")]
-pub(crate) fn project_config_from_user_api(
+pub(crate) fn run_config_from_user_api(
     yaml: String,
     options: Option<FromUserApiOptions>,
-) -> napi::Result<ProjectConfig> {
+) -> napi::Result<RunConfigHandle> {
     let options = options.unwrap_or_default();
-    let system = SystemConfig::parse_yaml(
+    let indexer_config = IndexerConfig::parse_yaml(
         &yaml,
         options.schema.as_deref(),
         &options.env.unwrap_or_default(),
         &options.files.unwrap_or_default(),
     )
     .map_err(to_napi)?;
-    ProjectConfig::new(Arc::new(system), options.command.unwrap_or_default())
+    RunConfigHandle::for_run(Arc::new(indexer_config), |settings| {
+        if let Some(overrides) = options.overrides {
+            overrides.apply_to(settings);
+        }
+    })
 }
 
-/// The same config, loaded again under `command`: what a worker started with
-/// those flags loads.
+/// Where a test's ClickHouse is.
+#[napi(object, namespace = "testing")]
+pub(crate) struct TestClickHouse {
+    pub host: String,
+    pub username: String,
+    pub password: String,
+    pub database: String,
+}
+
+/// The same config with the ClickHouse a test made, or with none to reach.
 #[napi(namespace = "testing")]
-pub(crate) fn project_config_with_command(
-    config: &ProjectConfig,
-    command: CommandFields,
-) -> napi::Result<ProjectConfig> {
-    let inner =
-        IndexerConfig::new(&config.system, &command, config.inner.env.clone()).map_err(to_napi)?;
-    Ok(ProjectConfig {
-        inner: Arc::new(inner),
-        system: config.system.clone(),
+pub(crate) fn run_config_with_click_house(
+    config: &RunConfigHandle,
+    click_house: Option<TestClickHouse>,
+) -> napi::Result<RunConfigHandle> {
+    config.with_settings(|settings| {
+        settings.click_house =
+            click_house.map_or_else(ClickHouseSettings::default, |click_house| {
+                ClickHouseSettings {
+                    host: Some(click_house.host),
+                    username: Some(click_house.username),
+                    password: Some(click_house.password),
+                    database: Some(click_house.database),
+                    replicated: false,
+                    database_engine: None,
+                }
+            });
     })
+}
+
+/// Where a test's Hasura is, and how a run reaches it.
+#[napi(object, namespace = "testing")]
+pub(crate) struct TestHasura {
+    pub enabled: bool,
+    pub graphql_endpoint: String,
+    pub role: String,
+    pub secret: String,
+    pub response_limit: Option<u32>,
+    pub aggregate_entities: Vec<String>,
+}
+
+/// The same config with the Hasura a test made.
+#[napi(namespace = "testing")]
+pub(crate) fn run_config_with_hasura(
+    config: &RunConfigHandle,
+    hasura: TestHasura,
+) -> napi::Result<RunConfigHandle> {
+    config.with_settings(|settings| {
+        settings.hasura = HasuraSettings {
+            enabled: hasura.enabled,
+            response_limit: hasura.response_limit,
+            graphql_endpoint: hasura.graphql_endpoint,
+            role: hasura.role,
+            secret: hasura.secret,
+            aggregate_entities: hasura.aggregate_entities,
+        };
+    })
+}
+
+/// What a test sets that a user has no say over: the command, values that
+/// make a scenario reach a state that would otherwise take thousands of
+/// blocks or addresses, and a split run's worker without its supervisor.
+#[napi(object, namespace = "testing")]
+#[derive(Default)]
+pub(crate) struct TestOverrides {
+    /// `envio dev` rather than `envio start`.
+    pub dev: Option<bool>,
+    pub isolated_chains: Option<Vec<i64>>,
+    pub project_flags: Option<String>,
+    pub hold_realtime: Option<bool>,
+    pub indexing_max_buffer_size: Option<u32>,
+    pub in_memory_objects_target: Option<u32>,
+    pub max_partition_size: Option<u32>,
+    pub client_filter_address_threshold: Option<u32>,
+    pub reorg_threshold_ready_tolerance: Option<u32>,
+}
+
+impl TestOverrides {
+    fn apply_to(self, settings: &mut RunSettings) {
+        let TestOverrides {
+            dev,
+            isolated_chains,
+            project_flags,
+            hold_realtime,
+            indexing_max_buffer_size,
+            in_memory_objects_target,
+            max_partition_size,
+            client_filter_address_threshold,
+            reorg_threshold_ready_tolerance,
+        } = self;
+        if let Some(dev) = dev {
+            settings.command = if dev {
+                RunCommand::Dev
+            } else {
+                RunCommand::Start
+            };
+        }
+        if isolated_chains.is_some() {
+            settings.isolated_chains = isolated_chains;
+        }
+        if let Some(project_flags) = project_flags {
+            settings.project_flags = project_flags;
+        }
+        settings.hold_realtime = hold_realtime.unwrap_or(settings.hold_realtime);
+        let set = |value: &mut u32, to: Option<u32>| *value = to.unwrap_or(*value);
+        set(
+            &mut settings.indexing_max_buffer_size,
+            indexing_max_buffer_size,
+        );
+        set(
+            &mut settings.in_memory_objects_target,
+            in_memory_objects_target,
+        );
+        set(&mut settings.max_partition_size, max_partition_size);
+        set(
+            &mut settings.client_filter_address_threshold,
+            client_filter_address_threshold,
+        );
+        set(
+            &mut settings.reorg_threshold_ready_tolerance,
+            reorg_threshold_ready_tolerance,
+        );
+    }
+}
+
+/// The same config with what `overrides` sets.
+#[napi(namespace = "testing")]
+pub(crate) fn run_config_with_overrides(
+    config: &RunConfigHandle,
+    overrides: TestOverrides,
+) -> napi::Result<RunConfigHandle> {
+    config.with_settings(|settings| overrides.apply_to(settings))
 }
 
 /// The `.envio/types.d.ts` codegen writes for the config, so a test can
 /// type-check handlers against its generated `indexer` surface.
 #[napi(namespace = "testing")]
-pub(crate) fn indexer_types(config: &ProjectConfig) -> napi::Result<String> {
-    let template = crate::codegen::codegen_templates::ProjectTemplate::from_config(&config.system)
-        .map_err(|e| napi::Error::from_reason(format!("Failed generating indexer types: {e:#}")))?;
+pub(crate) fn indexer_types(config: &RunConfigHandle) -> napi::Result<String> {
+    let template =
+        crate::codegen::codegen_templates::ProjectTemplate::from_config(&config.indexer_config)
+            .map_err(|e| {
+                napi::Error::from_reason(format!("Failed generating indexer types: {e:#}"))
+            })?;
     Ok(template.indexer_types_dts().to_string())
 }
 
@@ -303,16 +424,11 @@ pub(crate) struct HostConfig {
     /// Where handler files are auto-loaded from.
     pub(crate) handlers: String,
     pub(crate) ecosystem: &'static str,
-    pub(crate) is_dev: bool,
-    /// An `envio start --chain` process.
-    pub(crate) isolated: bool,
-    pub(crate) should_rollback_on_reorg: bool,
     pub(crate) should_save_full_history: bool,
     pub(crate) enable_raw_events: bool,
     /// False when `disable_default_cross_chain: true`: the default for
     /// effects that don't state their own.
     pub(crate) default_cross_chain: bool,
-    pub(crate) batch_size: u32,
     pub(crate) chain_id_mode: ChainIdMode,
     pub(crate) lowercase_addresses: bool,
     storage: HostStorage,
@@ -325,6 +441,9 @@ pub(crate) struct HostConfig {
     pub(crate) chains: Vec<HostChain>,
     pub(crate) enums: BTreeMap<String, Vec<String>>,
     pub(crate) entities: Vec<EntityJson>,
+    /// The run's settings that processing reads.
+    pub(crate) in_memory_objects_target: u32,
+    pub(crate) throttle: ThrottleSettings,
 }
 
 #[derive(Serialize, Debug)]
@@ -429,14 +548,22 @@ fn to_i64(value: u64, what: &str) -> Result<i64> {
     i64::try_from(value).with_context(|| format!("The {what} {value} is too large"))
 }
 
-impl IndexerConfig {
-    /// Decodes the config a process runs, chains included.
-    pub(crate) fn new(
-        system: &SystemConfig,
-        command: &CommandFields,
-        env: Arc<IndexerEnv>,
+impl RunConfig {
+    /// The config a command runs: `indexer_config` with the settings the
+    /// environment gives, as `adjust` sets what the command decided and
+    /// changes them for this run.
+    pub(crate) fn for_run(
+        indexer_config: &IndexerConfig,
+        adjust: impl FnOnce(&mut RunSettings),
     ) -> Result<Self> {
-        let config = system.public_config()?;
+        let mut settings = RunSettings::from_process().map_err(|error| anyhow!(error))?;
+        adjust(&mut settings);
+        RunConfig::new(indexer_config, Arc::new(settings))
+    }
+
+    /// Decodes the config a process runs, chains included.
+    pub(crate) fn new(indexer_config: &IndexerConfig, settings: Arc<RunSettings>) -> Result<Self> {
+        let config = indexer_config.public_config()?;
         let envio_info =
             envio_info_of(serde_json::to_value(&config).context("Failed serializing the config")?);
         let schema = Schema::from_public_config(&config)?;
@@ -558,12 +685,12 @@ impl IndexerConfig {
                 .collect(),
         );
 
-        let isolated = command.isolated_chains.is_some();
-        if let Some(ids) = &command.isolated_chains {
+        let isolated = settings.isolated_chains.is_some();
+        if let Some(ids) = &settings.isolated_chains {
             isolation_check(&schema, ids, &all_chains)?;
         }
         let is_driven = |id: i64| {
-            command
+            settings
                 .isolated_chains
                 .as_ref()
                 .is_none_or(|ids| ids.contains(&id))
@@ -581,7 +708,13 @@ impl IndexerConfig {
             .map(|(chain, config)| {
                 Ok((
                     chain.id,
-                    chain_sources(chain.id, config, ecosystem, &env, env.max_partition_size)?,
+                    chain_sources(
+                        chain.id,
+                        config,
+                        ecosystem,
+                        &settings,
+                        settings.max_partition_size,
+                    )?,
                 ))
             })
             .collect::<Result<_>>()?;
@@ -664,13 +797,9 @@ impl IndexerConfig {
             description: description.map(str::to_string),
             handlers: handlers.unwrap_or("src/handlers").to_string(),
             ecosystem: ecosystem_name(ecosystem),
-            is_dev: command.is_dev.unwrap_or(false),
-            isolated,
-            should_rollback_on_reorg: rollback_on_reorg,
             should_save_full_history: save_full_history,
             enable_raw_events: raw_events,
             default_cross_chain,
-            batch_size: full_batch_size.map_or(5000, |size| size.try_into().unwrap_or(u32::MAX)),
             chain_id_mode,
             lowercase_addresses,
             storage: HostStorage {
@@ -684,23 +813,29 @@ impl IndexerConfig {
             chains: host_chains,
             enums,
             entities,
+            in_memory_objects_target: settings.in_memory_objects_target,
+            throttle: settings.throttle.clone(),
         };
 
-        Ok(IndexerConfig {
+        Ok(RunConfig {
             startup: StartupConfig {
                 ecosystem,
                 chains,
                 isolated,
+                run_command: settings.command,
+                batch_size: full_batch_size
+                    .map_or(5000, |size| size.try_into().unwrap_or(u32::MAX)),
+                should_rollback_on_reorg: rollback_on_reorg,
                 contract_names,
                 envio_info,
                 lowercase_addresses,
                 has_clickhouse: storage.clickhouse,
-                project_flags: command.project_flags.clone().unwrap_or_default(),
+                project_flags: settings.project_flags.clone(),
             },
             schema: Arc::new(schema),
             sources,
             host,
-            env,
+            settings,
         })
     }
 
@@ -760,21 +895,21 @@ fn source_for(name: &str) -> Result<SourceFor> {
 }
 
 /// The environment overrides config.yaml for the range knobs.
-fn rpc_sync(rpc: &RpcConfig, env: &IndexerEnv) -> RpcSyncOptions {
+fn rpc_sync(rpc: &RpcConfig, settings: &RunSettings) -> RpcSyncOptions {
     RpcSyncOptions {
-        initial_block_interval: env
+        initial_block_interval: settings
             .rpc_sync
             .initial_block_interval
             .or(rpc.initial_block_interval),
-        backoff_multiplicative: env
+        backoff_multiplicative: settings
             .rpc_sync
             .backoff_multiplicative
             .or(rpc.backoff_multiplicative),
-        acceleration_additive: env
+        acceleration_additive: settings
             .rpc_sync
             .acceleration_additive
             .or(rpc.acceleration_additive),
-        interval_ceiling: env.rpc_sync.interval_ceiling.or(rpc.interval_ceiling),
+        interval_ceiling: settings.rpc_sync.interval_ceiling.or(rpc.interval_ceiling),
         backoff_millis: rpc.backoff_millis,
         query_timeout_millis: rpc.query_timeout_millis,
         polling_interval: rpc.polling_interval,
@@ -787,19 +922,19 @@ fn chain_sources(
     chain_id: i64,
     chain: &ChainConfig,
     ecosystem: Ecosystem,
-    env: &IndexerEnv,
+    settings: &RunSettings,
     max_addresses_per_request: u32,
 ) -> Result<ChainSourcesConfig> {
     let hyper_sync = chain.hypersync.as_ref().map(|url| HyperSyncOptions {
         url: url.clone(),
-        api_token: env.envio_api_token.clone(),
-        http_req_timeout_millis: env.hyper_sync.client_timeout_millis,
-        serialization_format: match env.hyper_sync.serialization_format {
+        api_token: settings.envio_api_token.clone(),
+        http_req_timeout_millis: settings.hyper_sync.client_timeout_millis,
+        serialization_format: match settings.hyper_sync.serialization_format {
             "Json" => SerializationFormat::Json,
             _ => SerializationFormat::CapnProto,
         },
-        enable_query_caching: env.hyper_sync.enable_query_caching,
-        log_filter: env.hyper_sync.log_filter.clone(),
+        enable_query_caching: settings.hyper_sync.enable_query_caching,
+        log_filter: settings.hyper_sync.log_filter.clone(),
     });
     let rpcs = chain
         .rpcs
@@ -813,7 +948,7 @@ fn chain_sources(
                     .headers
                     .as_ref()
                     .map(|headers| headers.clone().into_iter().collect()),
-                sync_config: rpc_sync(rpc, env),
+                sync_config: rpc_sync(rpc, settings),
             })
         })
         .collect::<Result<_>>()?;
@@ -851,11 +986,11 @@ fn envio_info_of(mut public_config: Value) -> Value {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::config_parsing::indexer_env::Terminal;
+    use crate::config_parsing::run_settings::Terminal;
     use serde_json::json;
 
-    pub(crate) fn test_env() -> IndexerEnv {
-        IndexerEnv::read(
+    pub(crate) fn test_settings() -> RunSettings {
+        RunSettings::read(
             &|_| None,
             Terminal {
                 stdout_is_tty: false,
@@ -864,15 +999,22 @@ pub(crate) mod tests {
         .unwrap()
     }
 
-    pub(crate) fn config_of(yaml: &str, schema: &str, command: CommandFields) -> IndexerConfig {
-        let system =
-            SystemConfig::parse_yaml(yaml, Some(schema), &HashMap::new(), &HashMap::new()).unwrap();
-        IndexerConfig::new(&system, &command, Arc::new(test_env())).unwrap()
+    pub(crate) fn config_of(
+        yaml: &str,
+        schema: &str,
+        change: impl FnOnce(&mut RunSettings),
+    ) -> RunConfig {
+        let indexer_config =
+            IndexerConfig::parse_yaml(yaml, Some(schema), &HashMap::new(), &HashMap::new())
+                .unwrap();
+        let mut settings = test_settings();
+        change(&mut settings);
+        RunConfig::new(&indexer_config, Arc::new(settings)).unwrap()
     }
 
     /// What starting reads off `yaml`, with no schema and no command flags.
     pub(crate) fn startup_of(yaml: &str) -> StartupConfig {
-        config_of(yaml, "", CommandFields::default()).startup
+        config_of(yaml, "", |_| {}).startup
     }
 
     /// A chain's id, HyperSync URL and RPCs `(url, for, ws)`.
@@ -888,9 +1030,9 @@ pub(crate) mod tests {
             .iter()
             .map(|(name, value)| (name.to_string(), value.to_string()))
             .collect();
-        let system = SystemConfig::parse_yaml(yaml, Some(""), &env, &HashMap::new()).unwrap();
-        let config =
-            IndexerConfig::new(&system, &CommandFields::default(), Arc::new(test_env())).unwrap();
+        let indexer_config =
+            IndexerConfig::parse_yaml(yaml, Some(""), &env, &HashMap::new()).unwrap();
+        let config = RunConfig::new(&indexer_config, Arc::new(test_settings())).unwrap();
         let mut sources: Vec<_> = config
             .sources
             .into_values()
@@ -1044,15 +1186,11 @@ chains:
 
     #[test]
     fn reads_what_starting_needs_off_the_config() {
-        let config = config_of(
-            TWO_CHAINS,
-            "type Counter { id: ID! }",
-            CommandFields {
-                isolated_chains: Some(vec![137]),
-                is_dev: Some(true),
-                project_flags: Some("-d sub".to_string()),
-            },
-        );
+        let config = config_of(TWO_CHAINS, "type Counter { id: ID! }", |settings| {
+            settings.isolated_chains = Some(vec![137]);
+            settings.command = RunCommand::Dev;
+            settings.project_flags = "-d sub".to_string();
+        });
         let startup = &config.startup;
         assert_eq!(
             (
@@ -1104,20 +1242,19 @@ chains:
 
     #[test]
     fn an_isolated_process_needs_every_entity_per_chain() {
-        let system = SystemConfig::parse_yaml(
+        let indexer_config = IndexerConfig::parse_yaml(
             &TWO_CHAINS.replace("disable_default_cross_chain: true\n", ""),
             Some("type Counter { id: ID! }"),
             &HashMap::new(),
             &HashMap::new(),
         )
         .unwrap();
-        let error = IndexerConfig::new(
-            &system,
-            &CommandFields {
+        let error = RunConfig::new(
+            &indexer_config,
+            Arc::new(RunSettings {
                 isolated_chains: Some(vec![1]),
-                ..CommandFields::default()
-            },
-            Arc::new(test_env()),
+                ..test_settings()
+            }),
         )
         .err()
         .map(|error| format!("{error:#}"));
@@ -1153,7 +1290,7 @@ chains:
       - name: Pool
 "#,
             "",
-            CommandFields::default(),
+            |_| {},
         );
         let host = serde_json::to_value(&config.host).unwrap();
         assert_eq!(

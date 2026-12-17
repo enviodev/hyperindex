@@ -23,14 +23,9 @@ export const environmentAllowed: { file: string; code: string; reason: string }[
     reason: "it names the install command when the addon is missing, before there is any Rust to ask",
   },
   {
-    file: "IndexerEnv.res",
+    file: "Core.res",
     code: "%%raw(`import 'dotenv/config'`)",
     reason: "it loads .env into the process, where Rust and user handlers read it",
-  },
-  {
-    file: "Bin.res",
-    code: "let setEnvVar: (string, string) => unit = %raw(`(k, v) => { process.env[k] = v; }`)",
-    reason: "it puts the variables the CLI resolved into the process its workers inherit",
   },
 ];
 
@@ -54,7 +49,7 @@ export const findEnvironmentReads = (files: file[]): violation[] =>
                   file: path,
                   line: index + 1,
                   title: "Reads the environment in ReScript",
-                  fix: "Read it in packages/cli/src/config_parsing/indexer_env.rs, add it to IndexerEnv.t, and read it from config.env.",
+                  fix: "Read it in packages/cli/src/config_parsing/run_settings.rs, add it to HostConfig in packages/cli/src/indexer/config.rs, and read it from the config.",
                 },
               ]
             : [],

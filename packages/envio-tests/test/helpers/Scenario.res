@@ -77,7 +77,7 @@ let make = (
   ~schema=?,
   ~env=?,
   ~files=?,
-  ~command=?,
+  ~overrides=?,
   ~handlers=?,
   ~unsupported=[],
   ~supervised=true,
@@ -92,7 +92,7 @@ let make = (
   // down before the skip could apply.
   let configYaml = isUnsupported ? configYaml : configYaml->withLegStorage
 
-  let native = Core.Testing.projectConfigFromUserApi(configYaml, {?schema, ?env, ?files, ?command})
+  let native = Core.Testing.runConfigFromUserApi(configYaml, {?schema, ?env, ?files, ?overrides})
 
   let site = UserModule.callSite()
 
@@ -214,16 +214,12 @@ let withInternalOverrides = (
   ~maxAddrInPartition,
   ~clientFilterAddressThreshold,
   ~reorgThresholdReadyTolerance,
-) => {
-  ...config,
-  maxAddrInPartition: maxAddrInPartition->Option.getOr(config.maxAddrInPartition),
-  clientFilterAddressThreshold: clientFilterAddressThreshold->Option.getOr(
-    config.clientFilterAddressThreshold,
-  ),
-  reorgThresholdReadyTolerance: reorgThresholdReadyTolerance->Option.getOr(
-    config.reorgThresholdReadyTolerance,
-  ),
-}
+) =>
+  config->Config.Testing.withOverrides({
+    maxPartitionSize: ?maxAddrInPartition,
+    ?clientFilterAddressThreshold,
+    ?reorgThresholdReadyTolerance,
+  })
 
 let run = async (
   scenario: t,

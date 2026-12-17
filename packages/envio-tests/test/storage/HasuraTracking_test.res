@@ -57,24 +57,16 @@ type Token @storage(clickhouse: true) {
 
 let scenarioTrackedBy = (~enabled=true, hasura: MockHasura.t) => {
   let scenario = Scenario.make(~supervised=false, ~configYaml, ~schema)
-  let env = scenario.config.env
   {
     ...scenario,
-    config: {
-      ...scenario.config,
-      env: {
-        ...env,
-        hasura: {
-          ...env.hasura,
-          enabled,
-          graphqlEndpoint: hasura.endpoint,
-          role: "admin",
-          secret: "testing",
-          responseLimit: 50,
-          aggregateEntities: ["Account"],
-        },
-      },
-    },
+    config: scenario.config->Config.Testing.withHasura({
+      enabled,
+      graphqlEndpoint: hasura.endpoint,
+      role: "admin",
+      secret: "testing",
+      responseLimit: 50,
+      aggregateEntities: ["Account"],
+    }),
   }
 }
 

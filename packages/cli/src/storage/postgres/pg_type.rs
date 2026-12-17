@@ -1,4 +1,4 @@
-pub(crate) use crate::config_parsing::system_config::ChainIdMode;
+pub(crate) use crate::config_parsing::indexer_config::ChainIdMode;
 
 use crate::storage::schema::FieldType;
 

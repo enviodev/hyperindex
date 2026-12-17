@@ -11,7 +11,6 @@ type indexerCtor
 type indexer
 type clockCtor
 type chainBufferCtor
-type tuiCtor
 type loggerCtor
 // Test-only: a local HyperSync server, bound by MockHyperSyncServer in envio-tests.
 type mockHyperSyncServerCtor
@@ -25,40 +24,56 @@ type scriptedSource
 type virtualClockCtor
 // The project's config as Rust decoded it: `Config` reads it, and it makes the
 // indexer.
-type projectConfig
-type projectConfigCtor
+type runConfig
+type runConfigCtor
 // The handler registration calls, recorded as data (`cli/src/indexer/registration.rs`).
 type registry
 type registryCtor
 // The registrations of a set of chains, numbered as indexing runs them.
 type compiledRegistrations
 
-// What the command decided rather than the project's files.
-type commandFields = {
+// Where a test's ClickHouse is: `TestClickHouse` in Rust.
+type testClickHouse = {
+  host: string,
+  username: string,
+  password: string,
+  database: string,
+}
+
+// What a test sets that a user has no say over: `TestOverrides` in Rust.
+type testOverrides = {
+  // `envio dev` rather than `envio start`.
+  dev?: bool,
   // The chains an `envio start --chain` process drives.
   isolatedChains?: array<ChainId.t>,
-  isDev?: bool,
   // The operator's `-d` / `--config` flags, repeated in every command the
   // runtime prints for them to run next.
   projectFlags?: string,
-}
-
-type loadConfigOptions = {
-  // The project root. Defaults to the working directory.
-  directory?: string,
-  // Relative to `directory`. Defaults to `ENVIO_CONFIG`, else `config.yaml`.
-  configPath?: string,
-  command?: commandFields,
+  indexingMaxBufferSize?: int,
+  inMemoryObjectsTarget?: int,
+  maxPartitionSize?: int,
+  clientFilterAddressThreshold?: int,
+  reorgThresholdReadyTolerance?: int,
+  holdRealtime?: bool,
 }
 
 type fromUserApiOptions = {
   schema?: string,
   env?: dict<string>,
   files?: dict<string>,
-  command?: commandFields,
+  overrides?: testOverrides,
 }
 
-// What only tests call: `#[napi(namespace = "testing")]` in Rust.
+// Where a test's Hasura is: `TestHasura` in Rust.
+type testHasura = {
+  enabled: bool,
+  graphqlEndpoint: string,
+  role: string,
+  secret: string,
+  responseLimit?: int,
+  aggregateEntities: array<string>,
+}
+
 // The registration envio-tests' ScriptedSource delivers the items that name
 // no event through.
 type scriptedEvent = {
@@ -72,10 +87,15 @@ type scriptedEvent = {
   contractRegisterSlot?: int,
 }
 
+// What only tests call: `#[napi(namespace = "testing")]` in Rust.
 type testingAddon = {
-  projectConfigFromUserApi: (string, fromUserApiOptions) => projectConfig,
-  projectConfigWithCommand: (projectConfig, commandFields) => projectConfig,
-  indexerTypes: projectConfig => string,
+  // What tests read of the settings the environment gives a run.
+  environment: unit => JSON.t,
+  runConfigFromUserApi: (string, fromUserApiOptions) => runConfig,
+  runConfigWithClickHouse: (runConfig, option<testClickHouse>) => runConfig,
+  runConfigWithHasura: (runConfig, testHasura) => runConfig,
+  runConfigWithOverrides: (runConfig, testOverrides) => runConfig,
+  indexerTypes: runConfig => string,
   addScriptedEvent: (compiledRegistrations, ChainId.t, scriptedEvent) => int,
   @as("ScriptedSource")
   scriptedSource: scriptedSourceCtor,
@@ -87,20 +107,27 @@ type testingAddon = {
   virtualClock: virtualClockCtor,
 }
 
+// What JavaScript does for a run the CLI starts: `CliHost.t`.
+type cliHost
+
 type addon = {
-  readIndexerEnv: unit => string,
-  // The environment a forked worker starts with: this process's, with the
-  // overrides set over it.
-  forkedEnvironment: dict<string> => dict<string>,
   // Calls the function once as the process ends: on exit, or on a signal
   // nothing else listens for, which the process then ends with.
   finishOnProcessEnd: (unit => unit) => unit,
-  @as("ProjectConfig")
-  projectConfig: projectConfigCtor,
+  @as("RunConfig")
+  runConfig: runConfigCtor,
   @as("Registry")
   registry: registryCtor,
-  runCli: (~args: array<string>, ~envioPackageDir: Null.t<string>) => promise<Null.t<string>>,
+  // Settles with null once a command that finishes in Rust is done, and with
+  // the exit code once a run has ended.
+  runCli: (
+    ~args: array<string>,
+    ~envioPackageDir: Null.t<string>,
+    ~host: cliHost,
+  ) => promise<Null.t<int>>,
   loadTs: string => string,
+  // Puts the `.env` of the project the arguments name into `process.env`.
+  loadProjectDotenv: array<string> => unit,
   testing: testingAddon,
   tsCheckHandlerFormat: string => unit,
   tsResolveCandidates: (string, Null.t<string>) => array<string>,
@@ -111,12 +138,8 @@ type addon = {
   clock: clockCtor,
   @as("ChainBuffer")
   chainBuffer: chainBufferCtor,
-  @as("Tui")
-  tui: tuiCtor,
   @as("Logger")
   logger: loggerCtor,
-  writeStdoutLine: string => unit,
-  writeStderrLine: string => unit,
   encodeAddresses: (~ecosystem: string, ~addresses: array<Address.t>) => array<NodeJs.Buffer.t>,
   normalizeEvmAddress: (~address: string, ~shouldChecksum: bool) => Null.t<Address.t>,
   renderAddresses: (
@@ -323,8 +346,7 @@ let getAddon = () =>
   }
 
 @send
-external loadProjectConfigRaw: (projectConfigCtor, loadConfigOptions) => projectConfig = "load"
-@send external configEnvJson: projectConfig => JSON.t = "env"
+external loadRunConfigRaw: runConfigCtor => runConfig = "load"
 
 // One chain's `where` of an `onEvent`, `onInstruction` or `contractRegister`
 // call, as JavaScript ran it.
@@ -381,7 +403,7 @@ type onTransactionCall = {
   callSite: callSite,
 }
 
-@send external makeRegistryRaw: (registryCtor, projectConfig) => registry = "of"
+@send external makeRegistryRaw: (registryCtor, runConfig) => registry = "of"
 let makeRegistry = config => getAddon().registry->makeRegistryRaw(config)
 // The slot a call's callback is kept by, or nothing for a call a test's copy of
 // its file already made.
@@ -395,7 +417,7 @@ external compileRegistrations: (registry, array<ChainId.t>) => compiledRegistrat
 @get
 external skippedEventsMessage: compiledRegistrations => Null.t<string> = "skippedEventsMessage"
 
-let loadProjectConfig = options => getAddon().projectConfig->loadProjectConfigRaw(options)
+let loadRunConfig = () => getAddon().runConfig->loadRunConfigRaw
 
 // What only tests call.
 module Testing = {
@@ -403,13 +425,28 @@ module Testing = {
   // the options' `env` feeds the YAML's interpolation, and runtime settings
   // still come from the process environment. A supplied schema is
   // authoritative; omitted or blank schema text means an empty schema.
-  let projectConfigFromUserApi = (yaml, options) =>
-    getAddon().testing.projectConfigFromUserApi(yaml, options)
+  let runConfigFromUserApi = (yaml, options) =>
+    getAddon().testing.runConfigFromUserApi(yaml, options)
 
-  // The same config, loaded again under `command`, as a worker started with
-  // those flags loads it.
-  let projectConfigWithCommand = (config, command) =>
-    getAddon().testing.projectConfigWithCommand(config, command)
+  type clickHouse = testClickHouse
+  type hasura = testHasura
+
+  // The same config reaching the ClickHouse a test made, or none.
+  let runConfigWithClickHouse = (config, clickHouse) =>
+    getAddon().testing.runConfigWithClickHouse(config, clickHouse)
+
+  // The same config reaching the Hasura a test made.
+  let runConfigWithHasura = (config, hasura) =>
+    getAddon().testing.runConfigWithHasura(config, hasura)
+
+  type overrides = testOverrides
+
+  // The same config with what a test sets that a user has no say over.
+  let runConfigWithOverrides = (config, overrides) =>
+    getAddon().testing.runConfigWithOverrides(config, overrides)
+
+  // What tests read of the settings the environment gives a run.
+  let environment = () => getAddon().testing.environment()
 
   // The `.envio/types.d.ts` codegen writes for the config.
   let indexerTypes = config => getAddon().testing.indexerTypes(config)
@@ -420,7 +457,7 @@ module Testing = {
     getAddon().testing.addScriptedEvent(registrations, chainId, scriptedEvent)
 }
 
-let runCli = args => {
+let runCli = (args, ~host) => {
   let addon = getAddon()
-  addon.runCli(~args, ~envioPackageDir=Null.make(envioPackageDir))
+  addon.runCli(~args, ~envioPackageDir=Null.make(envioPackageDir), ~host)
 }

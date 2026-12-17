@@ -7,7 +7,7 @@ use regex::{Captures, Regex};
 
 use super::ch_type::ChType;
 use super::{literal, quoted, quoted_list, table_ref};
-use crate::config_parsing::system_config::ChainIdMode;
+use crate::config_parsing::indexer_config::ChainIdMode;
 use crate::storage::schema::{Field, SkippingIndex};
 use crate::storage::types::{
     CHAINS_TABLE, CHANGE_COLUMN, CHECKPOINT_ID_COLUMN, CHECKPOINTS_TABLE, DELETE, INFO_TABLE, SET,
