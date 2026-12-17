@@ -158,9 +158,12 @@ const partsResponse = (parts) =>
     return `{"jsonrpc":"2.0","id":${JSON.stringify(id)},"result":"${encoded}"}`;
   });
 
-// A 200 response with `reply` (`result` and `error` as JSON text) to the
-// request, or to each request of a batch.
-const replyResponse = (reply) => answering(({ id }) => `{"jsonrpc":"2.0","id":${JSON.stringify(id)},${reply.slice(1)}`);
+// A 200 response with `reply` (`result` and `error` as JSON text, `{}`
+// when it has neither) to the request, or to each request of a batch.
+const replyResponse = (reply) => {
+  const fields = reply === "{}" ? "}" : `,${reply.slice(1)}`;
+  return answering(({ id }) => `{"jsonrpc":"2.0","id":${JSON.stringify(id)}${fields}`);
+};
 
 // A `fetch` that answers each JSON-RPC request with `replyTo(request)`'s
 // reply text, in a 200 response; where that is undefined, `fetch` sends

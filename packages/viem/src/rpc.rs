@@ -1362,13 +1362,53 @@ async fn send_chunk(endpoint: Arc<Endpoint>, shared: Arc<Shared>, chunk: Vec<Wir
     shared.finish_all(finished);
 }
 
-#[derive(serde::Deserialize)]
+/// A JSON-RPC reply's fields. `result` and `error` are `Some` when they
+/// are there, `null` included: viem reads a reply with either key as an
+/// answer. Read from a JSON object only, as viem reads one: serde's derive
+/// would take an array's elements as the fields, in order.
 struct Reply<'a> {
     id: Option<serde_json::Value>,
-    #[serde(borrow)]
     result: Option<&'a serde_json::value::RawValue>,
-    #[serde(borrow)]
     error: Option<&'a serde_json::value::RawValue>,
+}
+
+impl<'de> serde::Deserialize<'de> for Reply<'de> {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct ObjectOnly;
+        impl<'de> serde::de::Visitor<'de> for ObjectOnly {
+            type Value = Reply<'de>;
+            fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
+                formatter.write_str("a JSON-RPC reply object")
+            }
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+                self,
+                map: A,
+            ) -> Result<Reply<'de>, A::Error> {
+                let ReplyFields { id, result, error } = serde::Deserialize::deserialize(
+                    serde::de::value::MapAccessDeserializer::new(map),
+                )?;
+                Ok(Reply { id, result, error })
+            }
+        }
+        deserializer.deserialize_map(ObjectOnly)
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct ReplyFields<'a> {
+    id: Option<serde_json::Value>,
+    #[serde(borrow, default, deserialize_with = "present")]
+    result: Option<&'a serde_json::value::RawValue>,
+    #[serde(borrow, default, deserialize_with = "present")]
+    error: Option<&'a serde_json::value::RawValue>,
+}
+
+/// A field that is there, as `Some`: serde's own `Option` reads `null` as
+/// `None`.
+fn present<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<&'de serde_json::value::RawValue>, D::Error> {
+    serde::Deserialize::deserialize(deserializer).map(Some)
 }
 
 /// A wire call's answer: a call's bytes or a request's `result` JSON, or a

@@ -16,6 +16,9 @@ type Handler = (request: any, headers: http.IncomingHttpHeaders) => Reply;
 let handler: Handler = () => ({ body: {} });
 // The order a batch's replies go back in.
 let replyOrder = <T>(replies: T[]) => replies;
+// Rewrites a whole response, after the handler's replies are made.
+type RawResponse = { status: number; contentType: string; text: string };
+let rewrite: ((response: RawResponse, request: any) => RawResponse) | undefined;
 // The server's own parse, which the tests that count the client's don't count.
 const parseJson = JSON.parse;
 const seen: { body: any; headers: http.IncomingHttpHeaders }[] = [];
@@ -37,7 +40,13 @@ beforeAll(async () => {
       res.setHeader("content-type", first.contentType ?? "application/json");
       for (const [name, value] of Object.entries(first.headers ?? {})) res.setHeader(name, value);
       const payload = Array.isArray(body) && first.status === undefined ? replyOrder(replies.map((r: any) => r.body)) : first.body;
-      const reply = typeof payload === "string" ? payload : JSON.stringify(payload);
+      let reply = typeof payload === "string" ? payload : JSON.stringify(payload);
+      if (rewrite !== undefined) {
+        const rewritten = rewrite({ status: res.statusCode, contentType: String(res.getHeader("content-type")), text: reply }, body);
+        res.statusCode = rewritten.status;
+        res.setHeader("content-type", rewritten.contentType);
+        reply = rewritten.text;
+      }
       // Compressed as a provider would, when the client accepts it.
       const accepted = String(req.headers["accept-encoding"] ?? "");
       if (/\bbr\b/.test(accepted)) {
@@ -435,6 +444,90 @@ test("random reads that fail and are retried get viem's errors and send viem's c
   // How retries group into HTTP requests is left to the tests above: the
   // fake clock moves in steps, and a retry's timers start between them.
   await fuzzReads(300, [0, 1, 2], { sameCalls: true });
+});
+
+test("random broken responses get viem's results and errors", async () => {
+  const hash = `0x${"22".repeat(32)}`;
+  const events = viem.parseAbi(["event Transfer(address indexed from, address indexed to, uint256 value)"]);
+  const rpcLog = {
+    address: token.toLowerCase(), blockHash: hash, blockNumber: "0x10", logIndex: "0x0", removed: false,
+    topics: viem.encodeEventTopics({ abi: events, eventName: "Transfer", args: { from: addresses[1], to: addresses[2] } }),
+    data: viem.encodeAbiParameters([{ type: "uint256" }], [5n]), transactionHash: hash, transactionIndex: "0x0",
+  };
+  const rpcBlock = { hash, number: "0x5", timestamp: "0x6", transactions: [hash], baseFeePerGas: "0x1", stateRoot: hash, logsBloom: null };
+  handler = (request, headers) =>
+    request.method === "eth_getBlockByNumber"
+      ? { body: { jsonrpc: "2.0", id: request.id, result: rpcBlock } }
+      : request.method === "eth_getLogs"
+        ? { body: { jsonrpc: "2.0", id: request.id, result: [rpcLog, { ...rpcLog, logIndex: "0x1" }] } }
+        : answering(request, headers);
+  const corruptions: ((response: RawResponse, seed: number) => RawResponse)[] = [
+    (response, seed) => ({ ...response, status: [200, 201, 204, 400, 404, 500, 503][seed % 7] }),
+    (response, seed) => ({ ...response, contentType: ["text/html", "text/plain", "application/json; charset=utf-8", ""][seed % 4] }),
+    (response, seed) => ({ ...response, text: response.text.slice(0, -1 - (seed % 6)) }),
+    (response, seed) => ({ ...response, text: ["", "null", "[]", "{}", "1", '"x"', "<html>bad gateway</html>", "[null]", "[{}]"][seed % 9] }),
+    (response, seed) => {
+      const parsed = JSON.parse(response.text);
+      // Each reply with a field missing, or null.
+      const each = (change: (reply: any) => unknown) => (Array.isArray(parsed) ? parsed.map(change) : change(parsed));
+      const replies = [
+        each(({ result, ...reply }: any) => reply),
+        each((reply: any) => ({ ...reply, result: null })),
+        each((reply: any) => ({ ...reply, error: null })),
+        each(({ result, ...reply }: any) => ({ ...reply, error: null })),
+        each((reply: any) => ({ ...reply, id: undefined })),
+        Array.isArray(parsed) ? parsed.slice(1) : [parsed],
+        Array.isArray(parsed) ? parsed.slice(0, -1) : [],
+        Array.isArray(parsed) ? [...parsed, parsed[0]] : [parsed, parsed],
+        Array.isArray(parsed) ? parsed[0] : parsed.result,
+      ][seed % 9];
+      return { ...response, text: JSON.stringify(replies) };
+    },
+  ];
+  for (let seed = 1; seed <= 400; seed++) {
+    let state = seed;
+    const next = (n: number) => {
+      state = (state * 1103515245 + 12345) % 2 ** 31;
+      return state % n;
+    };
+    const corrupt = corruptions[next(corruptions.length)];
+    const corruptionSeed = next(1000);
+    // Which HTTP request is broken: each library sends the same ones.
+    const broken = next(3);
+    let count = 0;
+    rewrite = (response) => (count++ === broken ? corrupt(response, corruptionSeed) : response);
+    const batch = [false, true][next(2)];
+    const multicall = [false, true][next(2)];
+    const reads = 1 + next(4);
+    const retryCount = next(2);
+    const run = (c: any) => {
+      count = 0;
+      return Promise.all(
+        Array.from({ length: reads }, (_, i) =>
+          [
+            () => c.readContract({ address: token, abi, functionName: "balanceOf", args: [addresses[i + 1]] }),
+            () => c.getBalance({ address: addresses[i + 1] }),
+            () => c.getTransactionCount({ address: addresses[i + 1] }),
+            () => c.getBlock({ blockNumber: BigInt(i) }),
+            () => c.getLogs({ address: token, event: events[0], fromBlock: BigInt(i), toBlock: BigInt(i) }),
+            () => c.call({ to: token, data: viem.encodeFunctionData({ abi, functionName: "balanceOf", args: [addresses[i + 1]] }) }),
+          ][(i + seed) % 6]().catch((error: any) =>
+            // A request's id is each client's own count, and moves where a
+            // reply cut short ends.
+            `${error.name}: ${error.message}`.replace(/"id":\d+/g, '"id":0').replace(/position \d+ \(line 1 column \d+\)/, "position"),
+          ),
+        ),
+      );
+    };
+    await same(run, {
+      client: { batch: { multicall } },
+      transport: { batch, retryCount, retryDelay: 1 },
+      concurrentRequests: true,
+    }).catch((error) => {
+      throw new Error(`seed ${seed}: ${JSON.stringify({ corrupt: corruptions.indexOf(corrupt), corruptionSeed, broken, batch, multicall, reads, retryCount })}\n${error.message}\nenvio/viem: ${viem.stringify(error.actual)}\nviem: ${viem.stringify(error.expected)}`);
+    });
+  }
+  rewrite = undefined;
 });
 
 test("retries of reads that failed in one JSON-RPC batch go out in one batch, as viem's", async () => {
