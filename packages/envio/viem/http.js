@@ -437,14 +437,17 @@ const replayFetch = (url, init) => {
 // made again so far. They start together once the pass's actions have made
 // them all, in the order the addon sent the requests: viem batches them
 // again in the order they start, and its actions get to them each after
-// its own number of awaits.
+// its own number of awaits. A call viem batches through multicall3 gets
+// there in a timer that its scheduler set by then, so they start in a timer
+// set after it: viem's first attempts failed together, and so its retries
+// of them are made together.
 let failedOfPass;
 let replaysOfPass;
 const noteFailed = (failed) => {
   if (failedOfPass === undefined) {
     failedOfPass = [];
     replaysOfPass = [];
-    setImmediate(startReplays);
+    setImmediate(() => setTimeout(startReplays, 0));
   }
   failedOfPass.push(failed);
 };

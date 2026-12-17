@@ -22,7 +22,8 @@ let handler: Handler = () => ({ body: {} });
 // The order a batch's replies go back in.
 let replyOrder = <T>(replies: T[]) => replies;
 // Rewrites a whole response, after the handler's replies are made.
-type RawResponse = { status: number; contentType: string; text: string };
+/** `drop`: the connection is closed with no response. */
+type RawResponse = { status: number; contentType: string; text: string; headers?: Record<string, string>; drop?: boolean };
 let rewrite: ((response: RawResponse, request: any) => RawResponse) | undefined;
 // The server's own parse, which the tests that count the client's don't count.
 const parseJson = JSON.parse;
@@ -48,8 +49,10 @@ beforeAll(async () => {
       let reply = typeof payload === "string" ? payload : JSON.stringify(payload);
       if (rewrite !== undefined) {
         const rewritten = rewrite({ status: res.statusCode, contentType: String(res.getHeader("content-type")), text: reply }, body);
+        if (rewritten.drop) return void req.socket.destroy();
         res.statusCode = rewritten.status;
         res.setHeader("content-type", rewritten.contentType);
+        for (const [name, value] of Object.entries(rewritten.headers ?? {})) res.setHeader(name, value);
         reply = rewritten.text;
       }
       // Compressed as a provider would, when the client accepts it.
@@ -374,6 +377,19 @@ const seededRandom = (seed: number) => {
   };
 };
 
+// Every one of `reads`, the fake clock moving in steps between I/O: a timer
+// fires at a step, never as a reply comes in, so timers and replies order
+// the same way for both clients.
+const settledUnderFakeTimers = async (reads: Promise<unknown>[]) => {
+  let settled = false;
+  const all = Promise.all(reads).finally(() => (settled = true));
+  while (!settled) {
+    await new Promise((resolve) => setImmediate(resolve));
+    await vi.advanceTimersByTimeAsync(5);
+  }
+  return all;
+};
+
 const fuzzReads = async (seeds: number, retryCounts: number[], compare: { concurrentRequests: true } | { sameCalls: true }) => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   try {
@@ -429,15 +445,9 @@ const fuzzReads = async (seeds: number, retryCounts: number[], compare: { concur
             );
           else read(c[step.read]({ address: addresses[step.i], blockNumber: step.blockNumber }));
         }
-        // Until every read settles: a read viem's call makes again (a
-        // reverted multicall part) starts its timers once the replies come.
-        let settled = false;
-        const all = Promise.all(reads).finally(() => (settled = true));
-        while (!settled) {
-          await new Promise((resolve) => setImmediate(resolve));
-          await vi.advanceTimersByTimeAsync(5);
-        }
-        return all;
+        // A read viem's call makes again (a reverted multicall part) starts
+        // its timers once the replies come.
+        return settledUnderFakeTimers(reads);
       };
       // The fake clock runs ahead of the replies: no request times out.
       const transport = { batch, retryCount, retryDelay: 1, timeout: 600_000 };
@@ -491,6 +501,10 @@ test("random broken responses get viem's results and errors", async () => {
     (response, seed) => ({ ...response, contentType: ["text/html", "text/plain", "application/json; charset=utf-8", ""][seed % 4] }),
     (response, seed) => ({ ...response, text: response.text.slice(0, -1 - (seed % 6)) }),
     (response, seed) => ({ ...response, text: ["", "null", "[]", "{}", "1", '"x"', "<html>bad gateway</html>", "[null]", "[{}]"][seed % 9] }),
+    // One JSON-RPC error for the whole request, as a server that can't read it sends.
+    (response, seed) => ({ ...response, text: JSON.stringify({ jsonrpc: "2.0", id: [null, 1][seed % 2], error: { code: -32600, message: "Invalid Request" } }) }),
+    (response, seed) => ({ ...response, status: 429, headers: { "retry-after": "0" }, text: ["", "rate limited"][seed % 2] }),
+    (response) => ({ ...response, drop: true }),
     (response, seed) => {
       const parsed = JSON.parse(response.text);
       // Each reply with a field missing, or null.
@@ -509,46 +523,63 @@ test("random broken responses get viem's results and errors", async () => {
       return { ...response, text: JSON.stringify(replies) };
     },
   ];
-  for (let seed = 1; seed <= 400; seed++) {
-    const next = seededRandom(seed);
-    const corrupt = corruptions[next(corruptions.length)];
-    const corruptionSeed = next(1000);
-    // Which HTTP request is broken: each library sends the same ones.
-    const broken = next(3);
-    let count = 0;
-    rewrite = (response) => (count++ === broken ? corrupt(response, corruptionSeed) : response);
-    const batch = [false, true][next(2)];
-    const multicall = [false, true][next(2)];
-    const reads = 1 + next(4);
-    const retryCount = next(2);
-    const run = (c: any) => {
-      count = 0;
-      return Promise.all(
-        Array.from({ length: reads }, (_, i) =>
-          [
-            () => c.readContract({ address: token, abi, functionName: "balanceOf", args: [addresses[i + 1]] }),
-            () => c.getBalance({ address: addresses[i + 1] }),
-            () => c.getTransactionCount({ address: addresses[i + 1] }),
-            () => c.getBlock({ blockNumber: BigInt(i) }),
-            () => c.getLogs({ address: token, event: events[0], fromBlock: BigInt(i), toBlock: BigInt(i) }),
-            () => c.call({ to: token, data: viem.encodeFunctionData({ abi, functionName: "balanceOf", args: [addresses[i + 1]] }) }),
-          ][(i + seed) % 6]().catch((error: any) =>
-            // A request's id is each client's own count, and moves where a
-            // reply cut short ends.
-            `${error.name}: ${error.message}`.replace(/"id":\d+/g, '"id":0').replace(/position \d+ \(line 1 column \d+\)/, "position"),
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    for (let seed = 1; seed <= 400; seed++) {
+      const next = seededRandom(seed);
+      const corrupt = corruptions[next(corruptions.length)];
+      const corruptionSeed = next(1000);
+      const batch = [false, true][next(2)];
+      const multicall = [false, true][next(2)];
+      const reads = 1 + next(4);
+      const retryCount = next(2);
+      const shape = (["http", "http", "fallback", "two clients"] as const)[next(4)];
+      // The first HTTP request that carries this read is broken, found by
+      // what it asks: requests made together reach the server in either
+      // order, over several connections.
+      const broken = next(reads);
+      const kindOf = (i: number) => (i + seed) % 6;
+      const blockOf = (i: number) => BigInt(0x1000 + i);
+      const marker = kindOf(broken) === 3 || kindOf(broken) === 4 ? `"0x${blockOf(broken).toString(16)}"` : addresses[broken + 1].slice(2).toLowerCase();
+      let corrupted = false;
+      rewrite = (response, request) => {
+        if (corrupted || !JSON.stringify(request).toLowerCase().includes(marker)) return response;
+        corrupted = true;
+        return corrupt(response, corruptionSeed);
+      };
+      const run = (c: any) => {
+        corrupted = false;
+        return settledUnderFakeTimers(
+          Array.from({ length: reads }, (_, i) =>
+            [
+              () => c.readContract({ address: token, abi, functionName: "balanceOf", args: [addresses[i + 1]] }),
+              () => c.getBalance({ address: addresses[i + 1] }),
+              () => c.getTransactionCount({ address: addresses[i + 1] }),
+              () => c.getBlock({ blockNumber: blockOf(i) }),
+              () => c.getLogs({ address: token, event: events[0], fromBlock: blockOf(i), toBlock: blockOf(i) }),
+              () => c.call({ to: token, data: viem.encodeFunctionData({ abi, functionName: "balanceOf", args: [addresses[i + 1]] }) }),
+            ][kindOf(i)]().catch((error: any) =>
+              // A request's id is each client's own count, and moves where a
+              // reply cut short ends.
+              `${error.name}: ${error.message}`.replace(/"id":\d+/g, '"id":0').replace(/position \d+ \(line 1 column \d+\)/, "position"),
+            ),
           ),
-        ),
-      );
-    };
-    await same(run, {
-      client: { batch: { multicall } },
-      transport: { batch, retryCount, retryDelay: 1 },
-      concurrentRequests: true,
-    }).catch((error) => {
-      throw new Error(`seed ${seed}: ${JSON.stringify({ corrupt: corruptions.indexOf(corrupt), corruptionSeed, broken, batch, multicall, reads, retryCount })}\n${error.message}\nenvio/viem: ${viem.stringify(error.actual)}\nviem: ${viem.stringify(error.expected)}`);
-    });
+        );
+      };
+      // The fake clock runs ahead of the replies: no request times out.
+      await same(run, {
+        client: { batch: { multicall } },
+        transport: { batch, retryCount, retryDelay: 1, timeout: 600_000 },
+        shape,
+        concurrentRequests: true,
+      }).catch((error) => {
+        throw new Error(`seed ${seed}: ${JSON.stringify({ corrupt: corruptions.indexOf(corrupt), corruptionSeed, broken, batch, multicall, reads, retryCount, shape })}\n${error.message}\nenvio/viem: ${viem.stringify(error.actual)}\nviem: ${viem.stringify(error.expected)}`);
+      });
+    }
+  } finally {
+    vi.useRealTimers();
+    rewrite = undefined;
   }
-  rewrite = undefined;
 });
 
 test("a response's body reads as Node's fetch reads it: its content codings, a stream cut short, a connection lost mid-body, a BOM", async () => {
