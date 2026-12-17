@@ -1563,7 +1563,7 @@ test("a transaction type with the characters of a shape's own syntax is read as 
   }
 });
 
-test("blocks, transactions, receipts and logs changed value by value read as viem reads them", async () => {
+test("blocks, transactions, receipts and logs changed value by value read as viem reads them, on Ethereum, OP Stack, Celo and ZKsync", async () => {
   const hash = (i: number) => `0x${i.toString(16).padStart(2, "0").repeat(32)}`;
   const events = viem.parseAbi(["event Transfer(address indexed from, address indexed to, uint256 value)"]);
   const log = (i: number) => ({
@@ -1605,9 +1605,11 @@ test("blocks, transactions, receipts and logs changed value by value read as vie
     return out;
   };
   const differences = [];
-  for (let seed = 0; seed < 600; seed++) {
+  for (let seed = 0; seed < 2000; seed++) {
     const random = seededRandom(seed);
     const { method, reply, read } = replies[random(replies.length)];
+    // Each chain's own formatters: OP Stack, Celo and ZKsync build these reads too.
+    const chain = ([undefined, "base", "celo", "zksync"] as const)[random(4)];
     const result: any = reply();
     for (let changes = 1 + random(3); changes > 0; changes--) {
       const all = places(result);
@@ -1618,7 +1620,7 @@ test("blocks, transactions, receipts and logs changed value by value read as vie
       else parent[key] = structuredClone(odd[random(odd.length)]);
     }
     handler = (request) => ({ body: { jsonrpc: "2.0", id: request.id, result: request.method === method ? result : null } });
-    await same(read).catch((error) => differences.push(`${seed} ${method}: ${JSON.stringify(result).slice(0, 2000)}\n${error.message.slice(0, 1500)}`));
+    await same(read, { chain }).catch((error) => differences.push(`${seed} ${chain} ${method}: ${JSON.stringify(result).slice(0, 2000)}\n${error.message.slice(0, 1500)}`));
   }
   handler = answering;
   expect(differences).toEqual([]);

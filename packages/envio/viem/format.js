@@ -367,16 +367,15 @@ const blockLiteral = (fields, transactionContext) => {
 
 // What OP Stack's, Celo's and ZKsync's block formatters make of formatBlock's
 // object: each transaction built in `transactionContext`, and none when the
-// reply has no list.
+// reply has no list. They map only an array, and pass anything else on to
+// formatBlock, whose `.map` throws for an object as `.map` does here: the
+// read then falls back to viem's, which throws its own error.
 const chainBlockLiteral = (fields, transactionContext) => {
   const transactions = fields.get("transactions");
   const out = blockLiteral(fields, transactionContext);
   if (transactions === undefined || transactions.kind === "n") return out.set("transactions", "undefined");
   if (transactions.kind === "j")
-    out.set(
-      "transactions",
-      `((t) => Array.isArray(t) ? t.map((t) => typeof t === "string" ? t : viemFormat.${transactionContext}(t)) : undefined)(${valueOf(transactions)})`,
-    );
+    out.set("transactions", `${valueOf(transactions)}.map((t) => typeof t === "string" ? t : viemFormat.${transactionContext}(t))`);
   return out;
 };
 
