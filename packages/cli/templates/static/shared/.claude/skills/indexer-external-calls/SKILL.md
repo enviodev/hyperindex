@@ -4,8 +4,8 @@ description: >-
   Use when making RPC calls, fetch requests, or any external I/O from handlers.
   Effect API with createEffect, S schema validation, context.effect(), preload
   optimization (handlers run twice), mode, timeout, retry, cache and rateLimit
-  options, returning a failure, migrating an effect without mode, sending a
-  webhook or message after the data is saved (durableDeliveryAfterCommit).
+  options, returning a failure, migrating an effect without mode. To send a
+  webhook or a message after indexing, see indexer-durable-delivery.
 metadata:
   managed-by: envio
 ---
@@ -97,53 +97,7 @@ Never `try/catch` around `context.effect(...)` in a handler: branch on the retur
 
 ## Sending a message after the data is saved
 
-For a webhook, a notification or a queue message that must go out once the block's data is committed, use `mode: "durableDeliveryAfterCommit"`:
-
-```ts
-const notifySwap = createEffect(
-  {
-    name: "notifySwap",
-    mode: "durableDeliveryAfterCommit",
-    crossChain: false,
-    ordering: "unordered",
-    input: { pool: S.string, amount: S.bigint },
-    rateLimit: { calls: 10, per: "second" },
-    timeout: { seconds: 10 },
-    retry: {
-      backoff: { initial: { seconds: 1 }, factor: 2, max: { minutes: 5 } },
-      giveUpAfter: "never", // or a duration, e.g. { hours: 1 }
-    },
-  },
-  async ({ input, context }) => {
-    const res = await fetch(process.env.WEBHOOK_URL!, {
-      method: "POST",
-      body: JSON.stringify({ chainId: context.chain.id, pool: input.pool, amount: input.amount.toString() }),
-    });
-    if (!res.ok) throw new Error(`Webhook: HTTP ${res.status}`); // retried
-  }
-);
-
-indexer.onEvent({ contract: "Pool", event: "Swap" }, async ({ event, context }) => {
-  context.effect(notifySwap, { pool: event.srcAddress, amount: event.params.amount });
-});
-```
-
-- The call is saved in the same database transaction as the block's entities and resolves at once with `undefined`. The function runs after the commit, never in the preload pass.
-- At least once: an attempt that throws or times out is retried with `retry.backoff`, and a restart sends what was saved and not yet sent. Make the receiver idempotent, for example by a key built from the input.
-- Indexing does not wait for a delivery. A failing one logs a warning at most once a minute.
-- `giveUpAfter: "never"` retries until it succeeds. A duration (at most 1 day) drops the delivery once that long has passed since its first attempt: no attempt starts after it.
-- Reorgs: a delivery of a removed block that was not sent yet is never sent, unless the indexer stops after finding the reorg and before saving the rollback: the next run can send it before it finds the reorg again. One already sent is not taken back, and the replayed block sends its own. Call a delivery from `indexer.onRollback` to tell the receiver: it is sent after the removed blocks' running attempts end, and before the replayed blocks' deliveries.
-- Deliveries are sent in parallel and can arrive in any order (`ordering: "unordered"` is required). `crossChain` must be `false`: each chain saves and sends its own.
-- At the end block the indexer exits once every delivery is sent or given up.
-- Each call is a row in the table `envio_deliveries`, with `status` `pending`, `succeeded`, `given_up` or `rolled_back`, its input, attempt count and last error. Rows are kept.
-- Not allowed: `output`, `cache`, and calling a delivery from inside another effect's function (that function also runs ahead of time). Return a value from the read and call the delivery from the handler.
-- Create a delivery at the top level of a handler file: one created inside a handler throws at its `context.effect` call.
-- The function gets the input as saved, parsed afresh for every attempt: changing the object after `context.effect` changes nothing.
-- The function's `context` has `log` and `chain` only.
-- Saved deliveries are sent by the effect with their name, read with its `input` schema. While it has saved deliveries left, keep both: the indexer stops with an error if the effect is gone or its schema can't read them.
-  - To remove an effect: stop calling it, and remove it once it has no saved deliveries left.
-  - To drop its saved deliveries instead: give it a function that does nothing, then remove it.
-  - To change `input`: create a new effect under another name, and remove the old one once it has no saved deliveries left.
+For a webhook or a message to a queue or a chat that must go out once the data is saved, use `mode: "durableDeliveryAfterCommit"`: see the `indexer-durable-delivery` skill.
 
 ## Pass minimum input
 
@@ -230,7 +184,7 @@ const getTokenMetadata = createEffect(
 | Option | Type | |
 |---|---|---|
 | `name` | `string` | required; at most 32 characters |
-| `mode` | `"readWithSpeculativeInput" \| "durableDeliveryAfterCommit"` | required; a read, or a delivery (see "Sending a message after the data is saved") |
+| `mode` | `"readWithSpeculativeInput" \| "durableDeliveryAfterCommit"` | required; a read, or a delivery (see `indexer-durable-delivery`) |
 | `crossChain` | `boolean` | required; `false` for a delivery |
 | `ordering` | `"unordered"` | required for a delivery; not for a read |
 | `input` | `S.Schema` | required |

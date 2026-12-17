@@ -385,6 +385,7 @@ mod test {
                 "envio-docs",
                 "indexer-blocks",
                 "indexer-configuration",
+                "indexer-durable-delivery",
                 "indexer-external-calls",
                 "indexer-factory",
                 "indexer-filters",

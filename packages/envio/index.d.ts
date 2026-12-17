@@ -60,8 +60,7 @@ export declare abstract class Effect<I, O> {
 }
 
 /** Calls an {@link Effect} with the given input and returns its output. A
- * delivery (`mode: "durableDeliveryAfterCommit"`) resolves at once with
- * `undefined`: the call is saved with the block's data and sent after commit. */
+ * delivery resolves at once with `undefined`. */
 export type EffectCaller = <I, O>(
   effect: Effect<I, O>,
   // This is a hack to make the call complain on undefined
@@ -128,17 +127,14 @@ export type EffectArgs<Input> = {
   readonly context: EffectContext;
 };
 
-/** Context passed to a delivery's function
- * (`mode: "durableDeliveryAfterCommit"`). */
+/** Context passed to a delivery's function. */
 export type DeliveryContext = {
-  /** Logs with the chain and the effect's name as context. */
   readonly log: Logger;
   /** The chain the delivery was called on. */
   readonly chain: EffectChain;
 };
 
-/** Arguments passed to a delivery's function
- * (`mode: "durableDeliveryAfterCommit"`). */
+/** Arguments passed to a delivery's function. */
 export type DeliveryArgs<Input> = {
   readonly input: Input;
   readonly context: DeliveryContext;
@@ -228,8 +224,8 @@ type DurationUnits = {
   days: number;
 };
 /** A length of time, at most 1 day, with Temporal's unit names. State at least
- * one unit, each a whole number; several units add up:
- * `{ minutes: 1, seconds: 30 }` is 90 seconds. A `Temporal.Duration` works too. */
+ * one unit, each a whole number; several units add up: `{ minutes: 1,
+ * seconds: 30 }` is 90 seconds. A `Temporal.Duration` works too. */
 export type Duration = {
   [Unit in keyof DurationUnits]: { readonly [K in Unit]: number } & {
     readonly [K in Exclude<keyof DurationUnits, Unit>]?: number;
@@ -298,46 +294,22 @@ export type ReadWithSpeculativeInputOptions<Input, Output> = EffectOptionsBase<I
   };
 };
 
-/** Options of an effect that sends a message once the data is saved:
- * `mode: "durableDeliveryAfterCommit"`.
- *
- * - `context.effect(delivery, input)` in a handler or an onRollback handler
- *   saves the call in the same database transaction as the block's entities,
- *   and resolves at once with `undefined`. Create the effect at the top level
- *   of a handler file: one created inside a handler throws at the call.
- * - Every attempt gets the input as saved, parsed afresh: changing the object
- *   after the call changes nothing.
- * - The function runs after that commit, at least once: an attempt that throws
- *   or times out is retried per `retry`, and a restart sends what was saved
- *   and not yet sent. Make the receiver idempotent.
- * - A saved call whose block a reorg removes is not sent if it has not been
- *   yet, unless the indexer stops after finding the reorg and before saving
- *   the rollback: the next run can send it before it finds the reorg again.
- *   A call from onRollback is sent after the removed blocks' attempts end and
- *   before the replayed blocks' calls.
- * - At the end block, the indexer exits once every delivery is sent or given
- *   up.
- * - Each call is a row in the table `envio_deliveries`, with its status:
- *   `pending`, `succeeded`, `given_up` or `rolled_back`.
- * - Saved deliveries are sent by the effect with their `name` and read with
- *   its `input`: keep both while any are left, or the indexer stops with an
- *   error. To change `input`, create a new effect under another name.
- */
+/** Options of an effect that sends a webhook or a message after the block's
+ * data is committed. The call is saved with that data and sent at least once,
+ * also after a restart, so make the receiver idempotent. A delivery of a block
+ * a reorg removes is not sent if it hasn't been yet. Keep `name` and `input`
+ * while any delivery is pending: they are how the saved ones are sent. */
 export type DurableDeliveryAfterCommitOptions<Input> = EffectOptionsBase<Input> & {
   readonly mode: "durableDeliveryAfterCommit";
-  /** Each chain saves and sends its own deliveries. */
   readonly crossChain: false;
-  /** Deliveries are sent in parallel and can arrive in any order. */
+  /** Deliveries can arrive in any order. */
   readonly ordering: "unordered";
   readonly output?: undefined;
   readonly cache?: undefined;
   /** How a failed attempt is retried. Indexing does not wait for it. */
   readonly retry: {
     readonly backoff: RetryBackoff;
-    /** `"never"` retries a delivery until it succeeds. A duration, at most
-     * 1 day, for example `{ hours: 1 }`, drops the delivery once that long
-     * has passed since its first attempt: no attempt starts after it. It
-     * stays in `envio_deliveries` with status `given_up` and its last error. */
+    /** `"never"`, or how long after its first attempt a delivery is given up. */
     readonly giveUpAfter: "never" | Duration;
   };
 };
@@ -2514,7 +2486,7 @@ type EffectCall = {
   /** The value the handler passed. */
   readonly input: unknown;
   /** The value the handler received. Absent when the call failed or had not
-   * resolved, and on a delivery (`mode: "durableDeliveryAfterCommit"`). */
+   * resolved, and on a delivery. */
   readonly output?: unknown;
 };
 
@@ -2578,8 +2550,7 @@ type EntityChange<Config extends IndexerConfigTypes = GlobalConfig> = {
    *   the same objects: a handler that mutates one changes the entry.
    *   No `output` on a call that failed, or that the handler did not await and
    *   that had not resolved.
-   * - A delivery (`mode: "durableDeliveryAfterCommit"`) is listed as `{ input }`.
-   *   Its function is not run.
+   * - A delivery is listed as `{ input }`; its function is not run.
    */
   readonly effectCalls?: {
     readonly [effectName: string]: readonly EffectCall[];
