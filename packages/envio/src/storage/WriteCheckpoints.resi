@@ -31,7 +31,16 @@ let frontier: t => Frontier.t
 let writtenBlocks: t => WrittenBlocks.t
 
 // The checkpoint a change in `scope` is written with: its block's, or for a
-// rollback's row the diff's. Throws for a change the write has none for.
+// rollback's row the diff's. None for a change the write has none for: one of
+// a later block than the write takes.
+let findIdOf: (
+  t,
+  ~scope: Internal.chainScope,
+  ~chainId: ChainId.t,
+  ~block: ChangeBlock.t,
+) => option<Internal.checkpointId>
+
+// The same, throwing for a change the write has none for.
 let idOf: (
   t,
   ~scope: Internal.chainScope,

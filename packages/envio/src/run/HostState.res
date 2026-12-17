@@ -113,6 +113,9 @@ type t = {
   // The effect cache tables the storage holds, by table name, each with the
   // row count read at startup plus what this process has written since.
   storedEffectCaches: dict<Persistence.effectCacheRecord>,
+  // The effects any run registered and what their deliveries start from, as
+  // storage held them when the run started.
+  resumedEffects: StorageClient.resumedEffects,
   mutable rollback: option<Persistence.rollback>,
   // Taken by the next batch to run, which may be processed well before the
   // write that takes `rollback`.
@@ -162,6 +165,14 @@ type t = {
   effectRetries: bool,
   // Only the test indexer passes one, so a running indexer records nothing.
   effectCallRecorder: option<effectCallRecorder>,
+  // Whether a delivery a handler calls is saved and sent. Off for the test
+  // indexer, which only lists the call.
+  runsDeliveries: bool,
+  // Every effect the handler files created, with the id storage registered it
+  // under. A delivery is saved under its effect's id, so one created later
+  // has none. Empty for a run that sends nothing.
+  effectIds: Map.t<Internal.effect, int>,
+  deliveries: Delivery.t,
   // A batch's handlers are running. They run on after a stop, until their
   // work settles.
   mutable isRunningHandlers: bool,
@@ -192,12 +203,15 @@ let make = (
   ~committedFrontier=Frontier.empty(),
   ~writtenBlocks=WrittenBlocks.make(),
   ~storedEffectCaches=Dict.make(),
+  ~resumedEffects: StorageClient.resumedEffects={effects: [], pending: [], rollbackBoundaries: []},
   ~onError: ErrorHandling.t => unit,
   ~onExit,
   ~onArrivedAtHead=?,
   ~clock=Clock.real,
   ~effectRetries=true,
   ~effectCallRecorder=?,
+  ~runsDeliveries=true,
+  ~registeredEffects: array<(Internal.effect, int)>=[],
 ) => {
   let chainMetaThrottler = {
     let intervalMillis = config.throttle.chainMetadataIntervalMillis
@@ -238,6 +252,7 @@ let make = (
     entities: EntityTables.make(config.userEntities->EntityTables.crossChain),
     effectState: EffectState.make(~clock, ()),
     storedEffectCaches,
+    resumedEffects,
     rollback: None,
     rollbackForHandlers: None,
     committedFrontier,
@@ -258,6 +273,9 @@ let make = (
     isStopped: false,
     effectRetries,
     effectCallRecorder,
+    runsDeliveries,
+    effectIds: Map.fromArray(registeredEffects),
+    deliveries: Delivery.make(),
     isRunningHandlers: false,
     preloadSeconds: 0.,
     processingSeconds: 0.,
@@ -282,6 +300,8 @@ let makeFromDbState = (
   ~onArrivedAtHead=?,
   ~effectRetries=?,
   ~effectCallRecorder=?,
+  ~runsDeliveries=?,
+  ~registeredEffects=?,
   // The test indexer's `simulate` items as JSON, by chain id.
   ~simulateByChainId=Dict.make(),
   // A test's sources: the chain each serves fetches from them instead of
@@ -332,12 +352,15 @@ let makeFromDbState = (
     ~sourceTiming=?sourceTiming->Option.map(Runtime.nativeTimingOf),
     ~effectRetries?,
     ~effectCallRecorder?,
+    ~runsDeliveries?,
+    ~registeredEffects?,
     ~committedFrontier=indexer->Indexer.committedFrontier,
     ~writtenBlocks=indexer
     ->Indexer.chains
     ->Array.map(chain => (chain.id, chain.progressBlockNumber))
     ->WrittenBlocks.fromEntries,
     ~storedEffectCaches,
+    ~resumedEffects=indexer->Indexer.resumedEffects,
     ~onError,
     ~onExit,
     ~onArrivedAtHead?,
@@ -484,6 +507,54 @@ let onArrivedAtHead = (state: t) => state.onArrivedAtHead
 let isStopped = (state: t) => state.isStopped
 let effectRetries = (state: t) => state.effectRetries
 let effectCallRecorder = (state: t) => state.effectCallRecorder
+let resumedEffects = (state: t) => state.resumedEffects
+let runsDeliveries = (state: t) => state.runsDeliveries
+// The id storage registered the effect under: None for one created after the
+// run started.
+let effectIdOf = (state: t, effect: Internal.effect) => state.effectIds->Map.get(effect)
+let effectIds = (state: t) => state.effectIds
+let deliveries = (state: t) => state.deliveries
+
+let queueDelivery = (state: t, queued: Delivery.queued) =>
+  state.deliveries.queued->Array.push(queued)->ignore
+
+// The queued deliveries of the blocks a write takes, as it saves them: each
+// under its checkpoint, at its place among that checkpoint's, in call order.
+// Those of later blocks stay queued for the write that takes them.
+let takeDeliveriesFor = (state: t, ~checkpoints: WriteCheckpoints.t) => {
+  let taken = []
+  let kept = []
+  let countByCheckpoint = Map.make()
+  state.deliveries.queued->Array.forEach(queued =>
+    switch checkpoints->WriteCheckpoints.findIdOf(
+      ~scope=Chain(queued.chainId),
+      ~chainId=queued.chainId,
+      ~block=queued.block,
+    ) {
+    | Some(checkpointId) =>
+      let key = `${queued.chainId->ChainId.toString}.${checkpointId->BigInt.toString}`
+      let index = countByCheckpoint->Map.get(key)->Option.getOr(0)
+      countByCheckpoint->Map.set(key, index + 1)
+      taken
+      ->Array.push(
+        (
+          {
+            chainId: queued.chainId,
+            checkpointId,
+            index,
+            effectId: queued.effectId,
+            isRollbackBoundary: queued.isRollbackBoundary,
+            input: queued.inputJson,
+          }: Persistence.delivery
+        ),
+      )
+      ->ignore
+    | None => kept->Array.push(queued)->ignore
+    }
+  )
+  state.deliveries.queued = kept
+  taken
+}
 let isRunningHandlers = (state: t) => state.isRunningHandlers
 let setRunningHandlers = (state: t, isRunningHandlers) =>
   state.isRunningHandlers = isRunningHandlers
@@ -809,6 +880,9 @@ let beginRollbackDiff = (
   // rebuilt from scratch alongside the cross-chain one.
   state.chains->Utils.Dict.forEach(chain => chain.entities = EntityTables.make(perChainEntities))
   state.effectState->EffectState.resetForRollback
+
+  // Called by handlers whose changes the rollback discards.
+  state.deliveries.queued = []
   // The address store reports only what each rollback killed, and never
   // re-reports a registration it already tombstoned. A rollback that lands
   // before the previous one has been written must therefore carry the earlier
@@ -835,6 +909,7 @@ let beginRollbackDiff = (
     floors,
     progressedChains,
     rolledBackAddresses,
+    cancelledAt: state.clock.wallTime(),
   })
 }
 

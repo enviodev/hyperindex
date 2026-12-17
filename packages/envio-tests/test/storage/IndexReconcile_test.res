@@ -232,12 +232,8 @@ describe("Indexes on a database that already holds some", () => {
       // Unstamped, the restart finalizes again rather than resuming ready.
       // Stopped first: its last flush carries the stamp it already holds.
       await indexer.stop()
-      await indexer.usePostgresSql(
-        async sql =>
-          await sql->shape(
-            ~pgSchema=indexer.pgSchema,
-            pgSchema => `UPDATE "${pgSchema}"."envio_chains" SET "ready_at" = NULL;`,
-          ),
+      await indexer.queryInternalTables(
+        `UPDATE "${indexer.pgSchema}"."envio_chains" SET "ready_at" = NULL;`,
       )
       source.setAutoHeight(100)
       let restarted = await indexer.restart()

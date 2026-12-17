@@ -107,19 +107,17 @@ let makeTimeoutError: string => exn = %raw(`(message) => {
   return error;
 }`)
 
-// One run of the effect's function, ended by the timeout of an explicit mode.
+// One run of an effect's function, ended by its timeout when it has one.
 // JavaScript can't stop a timed-out run, so its later outcome is ignored.
-let runAttempt = (
+let runWithTimeout = (
   ~effect: Internal.effect,
-  ~arg: Internal.effectArgs,
-  ~inMemTable: EffectState.effectCacheInMemTable,
+  ~timeoutMs: option<int>,
+  ~stats: EffectState.effectStats,
   ~clock: Clock.t,
-) =>
+  run: unit => promise<'output>,
+): promise<result<'output, exn>> =>
   Promise.make((resolve, _) => {
-    let context = arg.makeContext()
-    let effectRun = context->RunScope.effectRunOf
-    let fail = exn => Failed({exn, effectRun})
-    let timerRef = inMemTable.stats->EffectState.startCall
+    let timerRef = stats->EffectState.startCall
     let timer = ref(None)
     let isSettled = ref(false)
     let settle = outcome =>
@@ -128,17 +126,16 @@ let runAttempt = (
         timer.contents->Option.forEach(clock.clearTimeout)
         resolve(outcome)
       }
-    switch effect.mode {
-    | ReadWithSpeculativeInput({timeoutMs}) =>
+    timeoutMs->Option.forEach(timeoutMs =>
       timer :=
         Some(
           clock.setTimeout(
             ~label="effect timeout",
             () =>
               if !isSettled.contents {
-                inMemTable.stats->EffectState.recordTimeout
+                stats->EffectState.recordTimeout
                 settle(
-                  fail(
+                  Error(
                     makeTimeoutError(
                       `Effect "${effect.name}" did not finish within its timeout of ${EffectOptions.formatDuration(
                           timeoutMs,
@@ -150,26 +147,42 @@ let runAttempt = (
             timeoutMs,
           ),
         )
-    | DeprecatedReadWithSpeculativeInput => ()
-    }
-    let run = try RunScope.enterEffect(context, () =>
-      effect.handler({input: arg.input, context})
-    ) catch {
+    )
+    let running = try run() catch {
     | exn => Promise.reject(exn)
     }
-    run
+    running
     // A timed-out attempt is still running, so it stays active until it settles.
-    ->Promise.finally(() => inMemTable.stats->EffectState.endCall(~startTimerRef=timerRef))
-    ->Promise.thenResolve(output =>
-      settle(
-        effectRun.sawAbort
-          ? fail(PreloadAbort.error)
-          : Returned({output, shouldCache: context.cache}),
-      )
-    )
-    ->Utils.Promise.catchResolve(exn => settle(fail(exn->Utils.prettifyExn)))
+    ->Promise.finally(() => stats->EffectState.endCall(~startTimerRef=timerRef))
+    ->Promise.thenResolve(output => settle(Ok(output)))
+    ->Utils.Promise.catchResolve(exn => settle(Error(exn->Utils.prettifyExn)))
     ->ignore
   })
+
+// One run of a read's function.
+let runAttempt = (
+  ~effect: Internal.effect,
+  ~arg: Internal.effectArgs,
+  ~inMemTable: EffectState.effectCacheInMemTable,
+  ~clock: Clock.t,
+) => {
+  let context = arg.makeContext()
+  let effectRun = context->RunScope.effectRunOf
+  let timeoutMs = switch effect.mode {
+  | ReadWithSpeculativeInput({timeoutMs}) | DurableDeliveryAfterCommit({timeoutMs}) =>
+    Some(timeoutMs)
+  | DeprecatedReadWithSpeculativeInput => None
+  }
+  runWithTimeout(~effect, ~timeoutMs, ~stats=inMemTable.stats, ~clock, () =>
+    RunScope.enterEffect(context, () => effect.handler({input: arg.input, context}))
+  )->Promise.thenResolve(outcome =>
+    switch outcome {
+    | Ok(_) if effectRun.sawAbort => Failed({exn: PreloadAbort.error, effectRun})
+    | Ok(output) => Returned({output, shouldCache: context.cache})
+    | Error(exn) => Failed({exn, effectRun})
+    }
+  )
+}
 
 // The wait after the n-th failed attempt: min(initial * factor^(n-1), max).
 let backoffMs = (backoff: Internal.effectBackoff, ~failures) =>
@@ -223,79 +236,26 @@ let rec executeWithRateLimit = (
   ~call: Internal.effectArgs => promise<unit>,
   ~isFromQueue: bool,
 ) => {
-  let promises = []
-
-  switch inMemTable.rateLimitState {
-  | None =>
-    // No rate limiting - execute all immediately
-    for idx in 0 to effectArgs->Array.length - 1 {
-      promises->Array.push(call(effectArgs->Array.getUnsafe(idx)))->ignore
-    }
-
-  | Some(state) =>
-    let now = state.clock.now()
-
-    // Check if we need to reset the window
-    if now >= state.windowStartTime +. state.durationMs->Int.toFloat {
-      state.availableCalls = state.callsPerDuration
-      state.windowStartTime = now
-      state.nextWindowPromise = None
-    }
-
-    // Split into immediate and queued
-    let immediateCount = Math.Int.min(state.availableCalls, effectArgs->Array.length)
-    let immediateArgs = effectArgs->Array.slice(~start=0, ~end=immediateCount)
-    let queuedArgs = effectArgs->Array.slice(~start=immediateCount)
-
-    // Update available calls
-    state.availableCalls = state.availableCalls - immediateCount
-
-    // Call immediate effects
-    for idx in 0 to immediateArgs->Array.length - 1 {
-      promises->Array.push(call(immediateArgs->Array.getUnsafe(idx)))->ignore
-    }
-
-    if immediateCount > 0 && isFromQueue {
-      inMemTable.stats->EffectState.queueDequeued(~count=immediateCount)
-    }
-
-    // Handle queued items
-    if queuedArgs->Utils.Array.notEmpty {
-      if !isFromQueue {
-        inMemTable.stats->EffectState.queueEnqueued(~count=queuedArgs->Array.length)
-      }
-
-      let millisUntilReset = ref(0)
-      let nextWindowPromise = switch state.nextWindowPromise {
-      | Some(p) => p
-      | None =>
-        millisUntilReset :=
-          (state.windowStartTime +. state.durationMs->Int.toFloat -. now)->Float.toInt
-        let p =
-          state.clock->Clock.delay(~label="effect rate limit window", millisUntilReset.contents)
-        state.nextWindowPromise = Some(p)
-        p
-      }
-
-      // Wait for next window and recursively process queue
-      promises
-      ->Array.push(
-        nextWindowPromise
-        ->Promise.then(() => {
-          if millisUntilReset.contents > 0 {
-            inMemTable.stats->EffectState.addQueueWaitSeconds(
-              ~seconds=millisUntilReset.contents->Int.toFloat /. 1000.,
-            )
-          }
-          executeWithRateLimit(~effectArgs=queuedArgs, ~inMemTable, ~call, ~isFromQueue=true)
-        })
-        ->Utils.Promise.ignoreValue,
-      )
-      ->ignore
-    }
+  let granted = inMemTable->EffectState.takeRateLimitSlots(~wanted=effectArgs->Array.length)
+  let promises = effectArgs->Array.slice(~start=0, ~end=granted)->Array.map(call)
+  if granted > 0 && isFromQueue {
+    inMemTable.stats->EffectState.queueDequeued(~count=granted)
   }
-
-  // Wait for all to complete
+  let queuedArgs = effectArgs->Array.slice(~start=granted)
+  if queuedArgs->Utils.Array.notEmpty {
+    if !isFromQueue {
+      inMemTable.stats->EffectState.queueEnqueued(~count=queuedArgs->Array.length)
+    }
+    promises
+    ->Array.push(
+      inMemTable
+      ->EffectState.nextRateLimitWindow
+      ->Promise.then(() =>
+        executeWithRateLimit(~effectArgs=queuedArgs, ~inMemTable, ~call, ~isFromQueue=true)
+      ),
+    )
+    ->ignore
+  }
   promises->Promise.all->Utils.Promise.ignoreValue
 }
 
@@ -366,7 +326,9 @@ let rec runCall = (
             ~isFromQueue=false,
           )
         })
-      | ReadWithSpeculativeInput(_) | DeprecatedReadWithSpeculativeInput =>
+      | ReadWithSpeculativeInput(_)
+      | DeprecatedReadWithSpeculativeInput
+      | DurableDeliveryAfterCommit(_) =>
         onError(~inputKey=arg.cacheKey, ~exn)
         Promise.resolve()
       }

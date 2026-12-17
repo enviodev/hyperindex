@@ -31,8 +31,9 @@ type activeRegistration = {
   // By slot: the name of each `onBlock` and `onTransaction` call.
   handlerNames: array<string>,
   onRollbackHandlers: array<Internal.onRollbackHandler>,
-  // Effects the handler files defined without `mode`, named in one warning.
-  deprecatedEffectNames: array<string>,
+  // Every effect the handler files created, by name. Those without `mode` are
+  // named in one warning.
+  effects: Map.t<string, Internal.effect>,
   mutable finished: bool,
   // While envio's loader imports the handler files.
   mutable loading: bool,
@@ -42,8 +43,12 @@ type activeRegistration = {
 // empty (production starts each isolate empty and registers once).
 let resetRegistration = () => {
   EnvioGlobal.value.activeRegistration = None
-  EnvioGlobal.value.deprecatedEffectNames = None
+  EnvioGlobal.value.effects = None
 }
+
+let effectsSlot = (effects: Map.t<string, Internal.effect>) => Some(
+  effects->(Utils.magic: Map.t<string, Internal.effect> => Map.t<string, unknown>),
+)
 
 let getActiveRegistration = () =>
   EnvioGlobal.value.activeRegistration->(Utils.magic: option<unknown> => option<activeRegistration>)
@@ -117,7 +122,7 @@ let makeRegistration = (~config: Config.t, ~logger): registration => {
   callbacks: [],
   handlerNames: [],
   onRollbackHandlers: [],
-  deprecatedEffectNames: [],
+  effects: Map.make(),
   finished: false,
   loading: false,
 }
@@ -132,7 +137,7 @@ let startRegistration = (~config: Config.t, ~logger) => {
   | None =>
     let r = makeRegistration(~config, ~logger)
     EnvioGlobal.value.activeRegistration = Some(r->(Utils.magic: activeRegistration => unknown))
-    EnvioGlobal.value.deprecatedEffectNames = Some(r.deprecatedEffectNames)
+    EnvioGlobal.value.effects = effectsSlot(r.effects)
     // Replayed in source order: for several handlers of one event this order
     // is the dispatch order.
     let queued = preRegistered->Array.copy
@@ -141,18 +146,24 @@ let startRegistration = (~config: Config.t, ~logger) => {
   }
 }
 
+// The effects a registration's handler files created.
+let effectsOf = (registration: registration) => registration.effects->Map.values->Array.fromIterator
+
+// The effects of the registration `startRegistration` installed.
+let activeEffects = () => getActiveRegistration()->Option.mapOr([], effectsOf)
+
 // Makes `registration` the target of `indexer.onEvent` & co. for the duration
 // of `fn`, restoring whatever was active before, so one caller's handlers
 // never land in another's registration. Concurrent scopes would still clobber
 // each other: the pointer they swap is process-global.
 let useRegistration = async (registration: registration, fn) => {
   let previous = EnvioGlobal.value.activeRegistration
-  let previousDeprecatedEffectNames = EnvioGlobal.value.deprecatedEffectNames
+  let previousEffects = EnvioGlobal.value.effects
   EnvioGlobal.value.activeRegistration = Some(registration->(Utils.magic: registration => unknown))
-  EnvioGlobal.value.deprecatedEffectNames = Some(registration.deprecatedEffectNames)
+  EnvioGlobal.value.effects = effectsSlot(registration.effects)
   let restore = () => {
     EnvioGlobal.value.activeRegistration = previous
-    EnvioGlobal.value.deprecatedEffectNames = previousDeprecatedEffectNames
+    EnvioGlobal.value.effects = previousEffects
   }
   switch await fn() {
   | result =>
@@ -709,8 +720,17 @@ let finishRegistration = (~config: Config.t): registrations => {
     | Some(message) => r.logger->Logger.info(message)
     | None => ()
     }
-    if r.deprecatedEffectNames->Utils.Array.notEmpty {
-      let names = r.deprecatedEffectNames->Array.map(name => `"${name}"`)->Array.joinUnsafe(", ")
+    let deprecatedEffectNames =
+      r
+      ->effectsOf
+      ->Array.filterMap(effect =>
+        switch effect.mode {
+        | DeprecatedReadWithSpeculativeInput => Some(effect.name)
+        | ReadWithSpeculativeInput(_) | DurableDeliveryAfterCommit(_) => None
+        }
+      )
+    if deprecatedEffectNames->Utils.Array.notEmpty {
+      let names = deprecatedEffectNames->Array.map(name => `"${name}"`)->Array.joinUnsafe(", ")
       r.logger->Logger.warn(
         `Deprecated: these effects call createEffect without "mode": ${names}. To migrate each: (1) add mode: "readWithSpeculativeInput", "crossChain", "timeout" and "retry"; (2) a throw is then retried without end and blocks indexing, so catch a failure that will not pass and return it through "output" (null, or a tagged union), with context.cache = false unless it should be stored; (3) remove try/catch around context.effect in handlers and branch on the returned value.`,
       )

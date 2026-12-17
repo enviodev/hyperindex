@@ -72,6 +72,9 @@ let runContractRegister = async (
 // without the chain progress being rolled back, so the events are never
 // reprocessed.
 let prepareRollback = async (state: HostState.t, ~reorgChainId, ~targetBlockNumber) => {
+  // Nothing more of the chains it may take back is sent until the rollback's
+  // write says which deliveries it removed.
+  state->DeliveryLoop.pause(~reorgChainId)
   await state->Writing.flush
   let storage = state->HostState.storage
   let floorCheckpointId = switch await storage.getRollbackTargetCheckpoint(
@@ -79,7 +82,14 @@ let prepareRollback = async (state: HostState.t, ~reorgChainId, ~targetBlockNumb
     ~lastKnownValidBlockNumber=targetBlockNumber,
   ) {
   | Some(checkpointId) => checkpointId
-  | None => 0n
+  // Storage keeps no checkpoint a rollback can revert: every committed batch
+  // stays.
+  | None =>
+    let committed = state->HostState.committedFrontier
+    switch (state->HostState.config).checkpointSequence {
+    | PerChain => committed->Frontier.get(reorgChainId)
+    | SharedAcrossChains => committed->Frontier.max
+    }
   }
   // The diff computed here replaces a pending one rather than merging with it,
   // so its deletes have to cover everything that one would have deleted. The
@@ -152,6 +162,7 @@ let commitRollback = async (
     ~progressedChains,
     ~changedEntityIds=diff["changedEntityIds"],
   )
+  state->DeliveryLoop.rollbackArmed
   Runtime.RollbackCommitted()
 }
 
@@ -171,6 +182,23 @@ let stageChainMeta = (state: HostState.t, chains: array<Runtime.chainMeta>) => {
     )
   )
   state->Writing.setChainMeta(chainsData)
+}
+
+// Deliveries are still being sent when the run is over, and every one is sent
+// or given up before the exit: a pending one would otherwise wait for a run
+// that may never come.
+let exitOnceDelivered = async (state: HostState.t) => {
+  if !(state->HostState.isStopped || state->HostState.deliveries->DeliveryLoop.isDrained) {
+    state
+    ->HostState.logger
+    ->Logger.info(
+      "Indexing reached the end block. Waiting for deliveries to be sent or given up before exiting.",
+    )
+  }
+  await state->DeliveryLoop.whenDrained
+  if !(state->HostState.isStopped) {
+    (state->HostState.onExit)()
+  }
 }
 
 // Starts the runtime, answering what it asks from then on.
@@ -257,9 +285,13 @@ let start = (state: HostState.t) => {
       )
     // Everything is processed and written.
     | Exit(_) =>
-      if !(state->HostState.isStopped) {
-        (state->HostState.onExit)()
-      }
+      state
+      ->exitOnceDelivered
+      ->Promise.catch(exn => {
+        failUnexpectedly(exn)
+        Promise.resolve()
+      })
+      ->Promise.ignore
     | StageChainMeta({chains}) => state->stageChainMeta(chains)
     | ArrivedAtHead(_) =>
       switch state->HostState.onArrivedAtHead {
@@ -277,6 +309,7 @@ let start = (state: HostState.t) => {
     }
   )
 
+  state->DeliveryLoop.start
   state->HostState.startRuntime
 
   // Resuming already ready means the FinalizingIndexes phase is behind us and

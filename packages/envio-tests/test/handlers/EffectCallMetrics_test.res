@@ -66,4 +66,43 @@ describe("effect call metrics", () => {
       },
     )
   })
+
+  // https://github.com/enviodev/hyperindex/issues/1979
+  Async.it("report an effect's empty queue as 0, with or without a rate limit", async t => {
+    await scenario->Scenario.run(
+      ~sources=[{chain: 1}],
+      async (~indexer, ~source) => {
+        let getPrice = Envio.createEffect(
+          {name: "getPrice", input: S.string, output: S.string, rateLimit: Disable},
+          async ({input}) => input,
+        )
+        let mock = source(1)
+        mock.resolveGetHeightOrThrow(300)
+        await mock.expectItemsQueries([
+          {
+            reply: Respond({
+              items: [
+                {
+                  blockNumber: 5,
+                  logIndex: 1,
+                  handler: async args => {
+                    let context =
+                      args.context->(Utils.magic: Internal.handlerContext => handlerContext)
+                    let _ = await context.effect(getPrice, "input")
+                  },
+                },
+              ],
+              latestFetchedBlockNumber: 100,
+            }),
+          },
+        ])
+        await indexer.getBatchWritePromise()
+        t.expect(
+          (await indexer.metric("envio_effect_queue"))->Array.map(
+            ({value, labels}) => (labels->Dict.get("effect"), value),
+          ),
+        ).toEqual([(Some("getPrice"), "0")])
+      },
+    )
+  })
 })

@@ -123,6 +123,23 @@ type chainRow = {
   readyAt: option<Date.t>,
 }
 
+// An `envio_deliveries` row, with its effect named and each time in
+// milliseconds since the Unix epoch: a virtual clock's start at 0.
+type deliveryRow = {
+  chainId: int,
+  checkpointId: int,
+  index: int,
+  effect: string,
+  isRollbackBoundary: bool,
+  input: string,
+  status: string,
+  attemptCount: int,
+  firstAttemptedAt: option<float>,
+  lastAttemptedAt: option<float>,
+  finishedAt: option<float>,
+  lastError: option<string>,
+}
+
 // A logged line as a test reads it: what was said, and the fields said with it.
 type logEntry = {msg: string, params: dict<JSON.t>}
 
@@ -135,6 +152,8 @@ type rec t = {
   isRegisteringContracts: unit => bool,
   // A reorg rollback is under way: no chain dispatches a query until it ends.
   isResolvingReorg: unit => bool,
+  // The host prepared a rollback and has not yet armed its diff for a write.
+  isPreparingRollback: unit => bool,
   // A write or another storage call is in flight. A wait that bounds itself by
   // ticks counts none of these: slow storage is progress, not a hang, and the
   // test's own timeout still catches a call that never returns.
@@ -154,6 +173,10 @@ type rec t = {
   queryCheckpoints: unit => promise<array<InternalTable.Checkpoints.t>>,
   // Ordered by chain id.
   queryChains: unit => promise<array<chainRow>>,
+  // In key order: chain, checkpoint, then call order.
+  queryDeliveries: unit => promise<array<deliveryRow>>,
+  // `envio_effects` as each effect's name and mode, ordered by name.
+  queryEffects: unit => promise<array<(string, string)>>,
   queryEffectCache: 'input 'output. (
     Envio.effect<'input, 'output>,
     ~scope: Internal.chainScope,
@@ -168,11 +191,19 @@ type rec t = {
   // The config the indexer runs under, storage settings included.
   config: Config.t,
   // Skipped, without calling back, when the run's config keeps no entity in
-  // Postgres, as the harness ClickHouse leg does.
+  // Postgres, as the harness ClickHouse leg does: for entity tables. A
+  // statement on the indexer's own tables goes to `queryInternalTables`.
   usePostgresSql: (StorageClient.t => promise<unit>) => promise<unit>,
+  // Runs a statement on the indexer's own tables, which stay in Postgres
+  // whatever stores the entities.
+  queryInternalTables: string => promise<unit>,
   // Quiesce the run: its loops keep driving the database otherwise, and the
   // schema is dropped out from under them at the end of `run`.
   stop: unit => promise<unit>,
+  // Ends the run as a killed process would: no flush, and from here nothing
+  // it sends reaches the database. A call already on its way lands, but the
+  // run never hears back.
+  crash: unit => unit,
   // `~chains` resumes the same schema driving only those chains, the way
   // `envio start --chain` does. The chains left out keep their stored state.
   // `~config` resumes under an edited config.yaml, and later restarts keep it.
@@ -200,6 +231,26 @@ type rec t = {
 // counting it as held by the test, as a row lock or a server it keeps from
 // answering holds it.
 let realCallLimitMillis = 2_000.
+
+// After `crash`, a storage call never answers: the dead process can't hear
+// back, and nothing it would do next reaches the database.
+let killable: (
+  Persistence.storage,
+  ~isDead: ref<bool>,
+) => Persistence.storage = %raw(`(storage, isDead) =>
+  Object.fromEntries(Object.entries(storage).map(([name, value]) => [
+    name,
+    typeof value !== "function" || name === "close"
+      ? value
+      : (...args) => {
+          const never = new Promise(() => {});
+          if (isDead.contents) return never;
+          const result = value(...args);
+          return result && typeof result.then === "function"
+            ? result.then((v) => (isDead.contents ? never : v), (e) => (isDead.contents ? never : Promise.reject(e)))
+            : result;
+        },
+  ]))`)
 
 // Storage the indexer awaits outside a processing pass or a write, as
 // catching up does on its way to realtime, is still the indexer at work. A
@@ -298,6 +349,9 @@ let writeLogsForFailure = (logger, ~pgSchema) => {
 let run = async (
   ~config: Config.t,
   ~resolveRegistrations: (~config: Config.t) => promise<HandlerRegister.registrations>,
+  // The effects the handlers created, as the run reads them after loading the
+  // handlers. Deliveries are sent only for these.
+  ~resolveEffects: unit => array<Internal.effect>=() => [],
   // One capture for the whole run, `restart` and siblings included, so a test
   // reads the resumed indexer's lines after the ones that led to them.
   ~logger=Logger.makeInMemory(),
@@ -443,8 +497,10 @@ let run = async (
       // Any free port: tests run side by side, and `metric` scrapes it.
       ~serve={port: 0, keepProcessAlive: false, drawsProgress: false},
     )
+    let isDead = ref(false)
     let storage =
       Storage.make(~client, ~cacheDir)
+      ->killable(~isDead)
       ->countStorageCalls(~inFlight=databaseCallsInFlight)
       ->mapStorage
       ->countStorageCalls(~inFlight=storageCallsInFlight)
@@ -488,6 +544,9 @@ let run = async (
     } else {
       None
     }
+    let registeredEffects = await DeliveryLoop.registerEffects(~storage, ~effects=resolveEffects())
+    // The test may have started its teardown while the effects registered.
+    throwIfClosing()
     let state = HostState.makeFromDbState(
       ~scriptedSources=scriptedSources(sourceTiming),
       ~config,
@@ -499,6 +558,7 @@ let run = async (
       ~onError,
       ~onExit,
       ~onArrivedAtHead?,
+      ~registeredEffects,
     )
     stateRef := Some(state)
     Clock.refuseReal := clock->Option.isSome
@@ -913,6 +973,11 @@ let run = async (
       waitUntilIdle,
       isRegisteringContracts: () => activity().isRegisteringContracts,
       isResolvingReorg: () => state->HostState.runtime->Runtime.isResolvingReorg,
+      isPreparingRollback: () =>
+        switch (state->HostState.deliveries).state {
+        | Paused({isPreparingRollback}) => isPreparingRollback
+        | Idle | Sending => false
+        },
       isWaitingOnStorage,
       advanceTime: millis =>
         switch clock {
@@ -1016,6 +1081,47 @@ let run = async (
           readyAt: row["readyAt"]->Null.toOption,
         })
       },
+      queryDeliveries: async () => {
+        let rows: array<{
+          "chainId": int,
+          "checkpointId": int,
+          "index": int,
+          "effect": string,
+          "isRollbackBoundary": bool,
+          "input": string,
+          "status": string,
+          "attemptCount": int,
+          "firstAttemptedAt": Null.t<float>,
+          "lastAttemptedAt": Null.t<float>,
+          "finishedAt": Null.t<float>,
+          "lastError": Null.t<string>,
+        }> = await sql->Sql.queryForTests(
+          `SELECT d."chain_id"::int AS "chainId", d."checkpoint_id"::int AS "checkpointId", d."delivery_index_in_checkpoint" AS "index", e."effect_name" AS "effect", d."is_rollback_boundary" AS "isRollbackBoundary", d."input", d."status"::text AS "status", d."attempt_count" AS "attemptCount", (extract(epoch from d."first_attempted_at") * 1000)::float8 AS "firstAttemptedAt", (extract(epoch from d."last_attempted_at") * 1000)::float8 AS "lastAttemptedAt", (extract(epoch from d."finished_at") * 1000)::float8 AS "finishedAt", d."last_error" AS "lastError" FROM "${pgSchema}"."envio_deliveries" d JOIN "${pgSchema}"."envio_effects" e ON e."effect_id" = d."effect_id" ORDER BY d."chain_id", d."checkpoint_id", d."delivery_index_in_checkpoint";`,
+        )
+        rows->Array.map(row => {
+          chainId: row["chainId"],
+          checkpointId: row["checkpointId"],
+          index: row["index"],
+          effect: row["effect"],
+          isRollbackBoundary: row["isRollbackBoundary"],
+          input: row["input"],
+          status: row["status"],
+          attemptCount: row["attemptCount"],
+          firstAttemptedAt: row["firstAttemptedAt"]->Null.toOption,
+          lastAttemptedAt: row["lastAttemptedAt"]->Null.toOption,
+          finishedAt: row["finishedAt"]->Null.toOption,
+          lastError: row["lastError"]->Null.toOption,
+        })
+      },
+      queryEffects: async () => {
+        let rows: array<{
+          "name": string,
+          "mode": string,
+        }> = await sql->Sql.queryForTests(
+          `SELECT "effect_name" AS "name", "mode"::text AS "mode" FROM "${pgSchema}"."envio_effects" ORDER BY "effect_name";`,
+        )
+        rows->Array.map(row => (row["name"], row["mode"]))
+      },
       queryEffectCache: (type input output, effect: Envio.effect<input, output>, ~scope) => {
         let effect = effect->(Utils.magic: Envio.effect<input, output> => Internal.effect)
         let tableName = Internal.EffectCache.toTableName(~effectName=effect.name, ~scope)
@@ -1037,7 +1143,15 @@ let run = async (
         } else {
           Promise.resolve()
         },
+      queryInternalTables: async query => {
+        let _: array<unknown> = await sql->Sql.queryForTests(query)
+      },
       stop,
+      crash: () => {
+        isDead := true
+        state->HostState.stop
+        stopped := Some(Promise.resolve())
+      },
       infoAndAboveLogs: () => logger->Logger.inMemoryLines->Array.filterMap(toInfoLogEntry),
       allLogsAsJson: () => logger->Logger.inMemoryLines,
       sibling: async (~chains) => {

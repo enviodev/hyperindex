@@ -6,12 +6,6 @@ description: >
   chain grew the cache monotonically (~5GB compressed) until extraction
   filled the disk on ubuntu-22.04 runners and crashed the job.
 
-inputs:
-  cache-suffix:
-    description: Extra string appended to the cache key (e.g. a cross-compile target).
-    required: false
-    default: ""
-
 runs:
   using: composite
   steps:
@@ -21,4 +15,4 @@ runs:
         # root's, where the build profiles live. Without its hash, a profile
         # change keeps restoring the old profile's build and never saves the
         # new one.
-        key: ${{ inputs.cache-suffix }}-${{ hashFiles('Cargo.toml') }}
+        key: ${{ hashFiles('Cargo.toml') }}

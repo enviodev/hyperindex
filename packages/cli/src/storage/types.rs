@@ -209,3 +209,126 @@ mod tests {
         );
     }
 }
+
+/// How an effect runs, by the name `envio_effects` stores it under.
+#[napi_derive::napi(string_enum)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub enum EffectMode {
+    #[napi(value = "readWithSpeculativeInput")]
+    ReadWithSpeculativeInput,
+    #[napi(value = "durableDeliveryAfterCommit")]
+    DurableDeliveryAfterCommit,
+}
+
+impl EffectMode {
+    pub(crate) const ALL: [EffectMode; 2] = [
+        EffectMode::ReadWithSpeculativeInput,
+        EffectMode::DurableDeliveryAfterCommit,
+    ];
+
+    /// The `envio_effect_mode` value.
+    pub(crate) const fn stored_name(self) -> &'static str {
+        match self {
+            EffectMode::ReadWithSpeculativeInput => "readWithSpeculativeInput",
+            EffectMode::DurableDeliveryAfterCommit => "durableDeliveryAfterCommit",
+        }
+    }
+
+    pub(crate) fn from_stored_name(name: &str) -> anyhow::Result<EffectMode> {
+        EffectMode::ALL
+            .into_iter()
+            .find(|mode| mode.stored_name() == name)
+            .ok_or_else(|| anyhow::anyhow!("Unknown effect mode \"{name}\" in envio_effects"))
+    }
+}
+
+/// An effect as the schema registered it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct StoredEffect {
+    pub name: String,
+    pub id: i32,
+    pub mode: EffectMode,
+}
+
+/// How many deliveries of an effect wait to be sent on a chain.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct PendingDeliveries {
+    pub effect_id: i32,
+    pub chain_id: i64,
+    pub count: i64,
+}
+
+/// Where a delivery sits in its chain's order: the checkpoint that saved it,
+/// then its call order within that checkpoint.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct DeliveryKey {
+    pub checkpoint_id: i64,
+    pub index: i32,
+}
+
+impl DeliveryKey {
+    /// Before every delivery: checkpoint ids start at 1.
+    pub(crate) const BEFORE_ALL: Self = Self {
+        checkpoint_id: 0,
+        index: -1,
+    };
+}
+
+/// A saved delivery waiting to be sent.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct StoredDelivery {
+    pub chain_id: i64,
+    pub checkpoint_id: i64,
+    pub index: i32,
+    pub effect_id: i32,
+    pub is_rollback_boundary: bool,
+    /// JSON text.
+    pub input: String,
+    pub attempt_count: i32,
+    /// Unix milliseconds.
+    pub first_attempted_at: Option<f64>,
+    /// Unix milliseconds.
+    pub last_attempted_at: Option<f64>,
+}
+
+/// What a start sends its deliveries from, read with the rest of the resume.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub(crate) struct ResumedEffects {
+    /// Every effect the schema ever registered, those this run no longer
+    /// creates included.
+    pub effects: Vec<StoredEffect>,
+    /// The pending deliveries read a window at a time: all but those called
+    /// from onRollback.
+    pub pending: Vec<PendingDeliveries>,
+    /// The pending deliveries called from onRollback, in key order.
+    pub rollback_boundaries: Vec<StoredDelivery>,
+}
+
+/// Where one delivery's attempts got to.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct DeliveryOutcome {
+    pub chain_id: i64,
+    pub checkpoint_id: i64,
+    pub index: i32,
+    pub attempt_count: i32,
+    /// Unix milliseconds.
+    pub first_attempted_at: f64,
+    /// When the attempt this outcome ends started. Unix milliseconds.
+    pub last_attempted_at: f64,
+    /// When that attempt ended: what a succeeded or given-up one records as
+    /// finished. Unix milliseconds.
+    pub attempt_ended_at: f64,
+    /// The last failure, for one that failed or was given up.
+    pub error: Option<String>,
+}
+
+/// Outcomes recorded together, in one transaction.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub(crate) struct DeliveryOutcomes {
+    pub succeeded: Vec<DeliveryOutcome>,
+    pub failed: Vec<DeliveryOutcome>,
+    pub given_up: Vec<DeliveryOutcome>,
+}
+
+/// The longest error a delivery keeps, in characters.
+pub(crate) const DELIVERY_ERROR_CHARS: usize = 1000;

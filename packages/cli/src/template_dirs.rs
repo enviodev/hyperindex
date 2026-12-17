@@ -153,13 +153,6 @@ pub(crate) struct TemplateDirs<'a> {
     dir: TemplateDir<'a>,
 }
 
-///Current Options for our template folders
-#[derive(strum_macros::Display)]
-#[strum(serialize_all = "lowercase")]
-enum TemplateType {
-    Static,
-}
-
 impl<'a> TemplateDirs<'a> {
     ///Instantiates the client that interacts with the templates dir
     pub(crate) fn new() -> Self {
@@ -168,18 +161,18 @@ impl<'a> TemplateDirs<'a> {
         }
     }
 
-    ///Gets either the static or dynamic dir
-    fn get_template_dir(&self, template_type: TemplateType) -> Result<RelativeDir<'a>> {
+    ///Gets the templates/static directory
+    fn get_static_dir(&self) -> Result<RelativeDir<'a>> {
         self.dir
-            .get_dir(template_type.to_string())
+            .get_dir("static")
             .map(|d| d.into())
-            .ok_or_else(|| anyhow!("Unexpected, {} templates dir does not exist", template_type))
+            .ok_or_else(|| anyhow!("Unexpected, static templates dir does not exist"))
     }
 
     ///Gets the templates/static/shared directory
     pub(crate) fn get_shared_static_dir(&self) -> Result<RelativeDir<'a>> {
         let template_dir = self
-            .get_template_dir(TemplateType::Static)
+            .get_static_dir()
             .context("Failed getting template dir")?;
 
         // These are files with cursor rules and additional helpers
@@ -200,7 +193,7 @@ impl<'a> TemplateDirs<'a> {
     ///Gets template from templates/static/{init_template}
     fn get_init_template_static_dirs(&self, template: String) -> Result<RelativeDir<'a>> {
         let template_dir = self
-            .get_template_dir(TemplateType::Static)
+            .get_static_dir()
             .context("Failed getting template dir")?;
 
         let template_folder_name = format!("{}_template", template);
@@ -314,7 +307,7 @@ mod test {
     use super::*;
     use crate::cli_args::init_config::PackageManager;
     use strum::IntoEnumIterator;
-    use tempdir::TempDir;
+    use tempfile::TempDir;
 
     #[test]
     fn shipped_docs_and_workflow_follow_the_package_manager() {
@@ -392,7 +385,8 @@ mod test {
                 "envio-docs",
                 "indexer-blocks",
                 "indexer-configuration",
-                "indexer-external-calls",
+                "indexer-durable-delivery",
+                "indexer-external-reads",
                 "indexer-factory",
                 "indexer-filters",
                 "indexer-handlers",
@@ -443,8 +437,8 @@ mod test {
     #[test]
     fn all_init_templates_extract_succesfully() {
         let template_dirs = TemplateDirs::new();
-        let temp_dir =
-            TempDir::new("init_extract_lang_test").expect("Failed creating tempdir init template");
+        let temp_dir = TempDir::with_prefix("init_extract_lang_test")
+            .expect("Failed creating tempdir init template");
 
         for template in evm::Template::iter() {
             template_dirs
@@ -462,8 +456,8 @@ mod test {
                 .expect("static template");
         }
 
-        let temp_dir =
-            TempDir::new("init_extract_blank_lang_test").expect("Failed creating tempdir blank");
+        let temp_dir = TempDir::with_prefix("init_extract_blank_lang_test")
+            .expect("Failed creating tempdir blank");
         template_dirs
             .get_and_extract_blank_template(&temp_dir.path().into())
             .expect("static blank");

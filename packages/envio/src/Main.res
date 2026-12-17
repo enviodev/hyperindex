@@ -219,13 +219,6 @@ let getGlobalIndexer = (): 'indexer => {
     )
   }
 
-  let onRollbackCommitFn = (callback: 'a) => {
-    HandlerRegister.throwIfFinishedRegistration(
-      ~methodName="~internalAndWillBeRemovedSoon_onRollbackCommit",
-    )
-    let _ = RollbackCommit.register(callback->(Utils.magic: 'a => RollbackCommit.callback))
-  }
-
   let onRollbackFn = (handler: 'a) => {
     HandlerRegister.throwIfFinishedRegistration(~methodName="onRollback")
     HandlerRegister.registerOnRollback(handler->(Utils.magic: 'a => Internal.onRollbackHandler))
@@ -287,7 +280,6 @@ let getGlobalIndexer = (): 'indexer => {
             "onBlock",
             ...ecosystem === Evm ? ["onTransaction"] : [],
             "onRollback",
-            "~internalAndWillBeRemovedSoon_onRollbackCommit",
           ]
         | Svm => [
             "name",
@@ -297,7 +289,6 @@ let getGlobalIndexer = (): 'indexer => {
             "onInstruction",
             "onSlot",
             "onRollback",
-            "~internalAndWillBeRemovedSoon_onRollbackCommit",
           ]
         }
         keysMemo := Some(keys)
@@ -324,8 +315,6 @@ let getGlobalIndexer = (): 'indexer => {
     // Reached on Fuel and SVM too, where registering says why it can't.
     | "onTransaction" => onTransactionFn->(Utils.magic: (('a, 'b) => unit) => unknown)
     | "onRollback" => onRollbackFn->(Utils.magic: ('a => unit) => unknown)
-    | "~internalAndWillBeRemovedSoon_onRollbackCommit" =>
-      onRollbackCommitFn->(Utils.magic: ('a => unit) => unknown)
     | _ =>
       JsError.throwWithMessage(
         `Field \`${prop}\` does not exist on \`indexer\`. Available fields: ${getKeys()->Array.join(

@@ -245,11 +245,6 @@ type blockHolder
 external payloadBlockHolder: eventPayload => blockHolder = "%identity"
 @set external setHolderBlock: (blockHolder, eventBlock) => unit = "block"
 
-// The log's emitting address (EVM/Fuel; the program id carries it for SVM).
-@get external getPayloadSrcAddress: eventPayload => Address.t = "srcAddress"
-
-@get external getPayloadParams: eventPayload => dict<unknown> = "params"
-
 type genericContractRegisterArgs<'event, 'context> = {
   event: 'event,
   context: 'context,
@@ -612,10 +607,20 @@ type rateLimitOptions = {
 // Waits between attempts: after the n-th failed attempt,
 // min(initialMs * factor^(n-1), maxMs).
 type effectBackoff = {initialMs: int, factor: float, maxMs: int}
+// `giveUpAfterMs` counts from the first attempt; None retries until it
+// succeeds.
+type deliveryOptions = {timeoutMs: int, backoff: effectBackoff, giveUpAfterMs: option<int>}
 type effectMode =
   | ReadWithSpeculativeInput({timeoutMs: int, backoff: effectBackoff})
   // `createEffect` without `mode`: no timeout and no retry.
   | DeprecatedReadWithSpeculativeInput
+  // Saved with the block that called it and sent once that block commits, at
+  // least once.
+  | DurableDeliveryAfterCommit(deliveryOptions)
+// What `envio_effects` stores an effect's mode as.
+type storedEffectMode =
+  | @as("readWithSpeculativeInput") StoredReadWithSpeculativeInput
+  | @as("durableDeliveryAfterCommit") StoredDurableDeliveryAfterCommit
 type effect = {
   name: string,
   mode: effectMode,

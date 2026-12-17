@@ -6,9 +6,10 @@
  *   node build-platform-package.ts --version <version> --platform <os> --arch <arch> --out <dir>
  */
 
-import { writeFileSync, copyFileSync, mkdirSync } from "node:fs";
+import { writeFileSync, copyFileSync, mkdirSync, readFileSync } from "node:fs";
 import { join, resolve, dirname } from "node:path";
 import { parseArgs } from "node:util";
+import { ENVIO_DIR, LICENSES_DIR, copyLicenses } from "./src/build-artifact.ts";
 
 const { values } = parseArgs({
   options: {
@@ -47,7 +48,9 @@ const pkg: Record<string, unknown> = {
   },
   keywords: ["blockchain", "indexer", "ethereum", "data", "dapp"],
   author: "envio contributors <about@envio.dev>",
-  license: "GPL-3.0",
+  // The addon is the same product under the same terms as the envio package
+  // that loads it, and ships the licence files that field points at.
+  license: JSON.parse(readFileSync(join(ENVIO_DIR, "package.json"), "utf-8")).license,
   bugs: { url: "https://github.com/enviodev/hyperindex/issues" },
   homepage: "https://envio.dev",
   os: [platform],
@@ -67,3 +70,5 @@ const repoRoot = resolve(dirname(new URL(import.meta.url).pathname), "../../");
 const readmeSrc = join(repoRoot, "packages/cli/README.md");
 copyFileSync(readmeSrc, join(out, "README.md"));
 console.log(`Copied README to ${join(out, "README.md")}`);
+
+copyLicenses(LICENSES_DIR, out);

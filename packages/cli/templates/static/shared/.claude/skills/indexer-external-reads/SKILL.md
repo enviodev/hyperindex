@@ -1,15 +1,17 @@
 ---
-name: indexer-external-calls
+name: indexer-external-reads
 description: >-
-  Use when making RPC calls, fetch requests, or any external I/O from handlers.
+  Use when a handler reads external data: RPC calls, fetch requests, or any
+  external I/O.
   Effect API with createEffect, S schema validation, context.effect(), preload
   optimization (handlers run twice), mode, timeout, retry, cache and rateLimit
-  options, returning a failure, migrating an effect without mode.
+  options, returning a failure, migrating an effect without mode. To send a
+  webhook or a message after indexing, see indexer-durable-delivery.
 metadata:
   managed-by: envio
 ---
 
-# External Calls (Effect API)
+# Reading external data (Effect API)
 
 Handlers run twice: parallel **preload pass** (warms caches), then **sequential pass** (state changes). All external I/O (fetch, RPC, APIs) MUST go through `createEffect` + `context.effect()`. Otherwise it double-executes and blocks parallelization.
 
@@ -93,6 +95,10 @@ Never `try/catch` around `context.effect(...)` in a handler: branch on the retur
 1. Add `mode: "readWithSpeculativeInput"`, `crossChain`, `timeout` and `retry` as in the example above.
 2. A throw is now retried without end and blocks indexing. Keep throwing for a failure that may pass; catch one that will not pass and return it through `output` (see "Returning a failure"), with `context.cache = false` unless it should be stored.
 3. Remove `try/catch` around `context.effect(...)` in handlers and branch on the returned value. The call no longer throws there.
+
+## Sending a message after the data is saved
+
+For a webhook or a message to a queue or a chat that must go out once the data is saved, use `mode: "durableDeliveryAfterCommit"`: see the `indexer-durable-delivery` skill.
 
 ## Pass minimum input
 
@@ -178,15 +184,16 @@ const getTokenMetadata = createEffect(
 
 | Option | Type | |
 |---|---|---|
-| `name` | `string` | required |
-| `mode` | `"readWithSpeculativeInput"` | required |
-| `crossChain` | `boolean` | required |
+| `name` | `string` | required; at most 32 characters |
+| `mode` | `"readWithSpeculativeInput" \| "durableDeliveryAfterCommit"` | required; a read, or a delivery (see `indexer-durable-delivery`) |
+| `crossChain` | `boolean` | required; `false` for a delivery |
+| `ordering` | `"unordered"` | required for a delivery; not for a read |
 | `input` | `S.Schema` | required |
-| `output` | `S.Schema` | required |
-| `cache` | `boolean` | `false` |
+| `output` | `S.Schema` | required for a read; not allowed for a delivery |
+| `cache` | `boolean` | `false`; not allowed for a delivery |
 | `rateLimit` | `false \| { calls, per }` | required |
 | `timeout` | duration | required |
-| `retry` | `{ backoff: { initial, factor, max }, giveUpAfter: "neverSoUnhandledErrorsBlockIndexing" }` | required; cannot be `false` |
+| `retry` | `{ backoff: { initial, factor, max }, giveUpAfter }` | required; cannot be `false`. `giveUpAfter`: `"neverSoUnhandledErrorsBlockIndexing"` for a read; `"never"` or a duration (at most 1 day) for a delivery |
 
 ## crossChain (per-chain caching)
 

@@ -392,7 +392,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_saved_caches_are_the_tsv_files_at_the_top_and_in_chain_directories() {
-        let directory = tempdir::TempDir::new("envio-cache").unwrap();
+        let directory = tempfile::TempDir::with_prefix("envio-cache").unwrap();
         let root = directory.path();
         std::fs::create_dir_all(root.join("137")).unwrap();
         std::fs::create_dir_all(root.join("notes")).unwrap();
@@ -420,7 +420,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_directory_of_caches_not_named_by_a_chain_id_is_refused() {
-        let directory = tempdir::TempDir::new("envio-cache").unwrap();
+        let directory = tempfile::TempDir::with_prefix("envio-cache").unwrap();
         let root = directory.path();
         std::fs::create_dir_all(root.join("mainnet")).unwrap();
         std::fs::write(root.join("mainnet/price.tsv"), "id\toutput\n").unwrap();
@@ -438,7 +438,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_dump_that_fails_part_way_leaves_the_file_it_would_replace() {
-        let directory = tempdir::TempDir::new("envio-dump").unwrap();
+        let directory = tempfile::TempDir::with_prefix("envio-dump").unwrap();
         let path = directory.path().join("price.tsv");
         std::fs::write(&path, "id\toutput\nk1\t1\n").unwrap();
         let dump = CacheFile {

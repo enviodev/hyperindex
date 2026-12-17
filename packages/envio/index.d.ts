@@ -59,7 +59,8 @@ export declare abstract class Effect<I, O> {
   protected opaque: I | O;
 }
 
-/** Calls an {@link Effect} with the given input and returns its output. */
+/** Calls an {@link Effect} with the given input and returns its output. A
+ * delivery resolves at once with `undefined`. */
 export type EffectCaller = <I, O>(
   effect: Effect<I, O>,
   // This is a hack to make the call complain on undefined
@@ -124,6 +125,19 @@ export type EffectOptions<Input, Output> = {
 export type EffectArgs<Input> = {
   readonly input: Input;
   readonly context: EffectContext;
+};
+
+/** Context passed to a delivery's function. */
+export type DeliveryContext = {
+  readonly log: Logger;
+  /** The chain the delivery was called on. */
+  readonly chain: EffectChain;
+};
+
+/** Arguments passed to a delivery's function. */
+export type DeliveryArgs<Input> = {
+  readonly input: Input;
+  readonly context: DeliveryContext;
 };
 
 export const TestHelpers: {
@@ -280,6 +294,26 @@ export type ReadWithSpeculativeInputOptions<Input, Output> = EffectOptionsBase<I
   };
 };
 
+/** Options of an effect that sends a webhook or a message after the block's
+ * data is committed. The call is saved with that data and sent at least once,
+ * also after a restart, so make the receiver idempotent. A delivery of a block
+ * a reorg removes is not sent if it hasn't been yet. Keep `name` and `input`
+ * while any delivery is pending: they are how the saved ones are sent. */
+export type DurableDeliveryAfterCommitOptions<Input> = EffectOptionsBase<Input> & {
+  readonly mode: "durableDeliveryAfterCommit";
+  readonly crossChain: false;
+  /** Deliveries can arrive in any order. */
+  readonly ordering: "unordered";
+  readonly output?: undefined;
+  readonly cache?: undefined;
+  /** How a failed attempt is retried. Indexing does not wait for it. */
+  readonly retry: {
+    readonly backoff: RetryBackoff;
+    /** `"never"`, or how long after its first attempt a delivery is given up. */
+    readonly giveUpAfter: "never" | Duration;
+  };
+};
+
 /** Options of an effect defined without `mode`. */
 export type DeprecatedReadWithSpeculativeInputOptions<Input, Output> = {
   /** The name of the effect. Used for logging and debugging. */
@@ -328,6 +362,11 @@ export function createEffect<
   options: ReadWithSpeculativeInputOptions<IS, OS>,
   handler: (args: EffectArgs<I>) => Promise<R>
 ): Effect<I, O>;
+export function createEffect<IS, I = UnknownToOutput<IS>>(
+  options: DurableDeliveryAfterCommitOptions<IS>,
+  /** Sends the message. What it returns is ignored; a throw is retried. */
+  handler: (args: DeliveryArgs<I>) => Promise<unknown>
+): Effect<I, undefined>;
 /**
  * @deprecated Use `mode: "readWithSpeculativeInput"`. To migrate an effect:
  *
@@ -2247,18 +2286,6 @@ export type IndexerFromConfig<Config extends IndexerConfigTypes = GlobalConfig> 
      * after a restart. `createTestIndexer` never rolls back, so it never runs this handler.
      */
     readonly onRollback: (handler: (args: OnRollbackArgs<Config>) => Promise<void>) => void;
-    /**
-     * Internal, unstable API that will be removed without notice. Registers a
-     * callback fired once per chain affected by a reorg rollback, after the
-     * rollback is durably written to the database. A throwing callback crashes
-     * the indexer through the same path as a failed write.
-     */
-    readonly "~internalAndWillBeRemovedSoon_onRollbackCommit": (
-      callback: (args: {
-        readonly chainId: number;
-        readonly rollbackToBlock: number;
-      }) => Promise<void>,
-    ) => void;
   } & SingleEcosystemChains<Config>
 >;
 
@@ -2458,7 +2485,8 @@ type AddressRegistration = {
 type EffectCall = {
   /** The value the handler passed. */
   readonly input: unknown;
-  /** The value the handler received. Absent when the call failed or had not resolved. */
+  /** The value the handler received. Absent when the call failed or had not
+   * resolved, and on a delivery. */
   readonly output?: unknown;
 };
 
@@ -2522,6 +2550,7 @@ type EntityChange<Config extends IndexerConfigTypes = GlobalConfig> = {
    *   the same objects: a handler that mutates one changes the entry.
    *   No `output` on a call that failed, or that the handler did not await and
    *   that had not resolved.
+   * - A delivery is listed as `{ input }`; its function is not run.
    */
   readonly effectCalls?: {
     readonly [effectName: string]: readonly EffectCall[];

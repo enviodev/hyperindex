@@ -46,7 +46,7 @@ export const ENVIO_DIR = path.join(REPO_ROOT, "packages/envio");
 
 const README_PATH = path.join(REPO_ROOT, "packages/cli/README.md");
 
-const LICENSES_DIR = path.join(REPO_ROOT, "licenses");
+export const LICENSES_DIR = path.join(REPO_ROOT, "licenses");
 
 // ── Core logic ──────────────────────────────────────────────────────
 

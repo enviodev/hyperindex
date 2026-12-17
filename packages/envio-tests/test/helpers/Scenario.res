@@ -343,6 +343,7 @@ let run = async (
         }
         HandlerRegister.finishRegistration(~config)
       }),
+    ~resolveEffects=() => registration->HandlerRegister.effectsOf,
     ~sourceTiming?,
     ~clock?,
     ~startBlockRetry?,
