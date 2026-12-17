@@ -195,6 +195,10 @@ impl Engine {
             }
             // The next batch's items build while this one's handlers run.
             self.prebuild_next_batch(&mut state);
+            // Handed over below with no await between: this batch's write
+            // carries the rollback, and a rollback redone meanwhile flushes
+            // that write before it reads storage, so nothing is given back.
+            state.unwritten_rollback = None;
         }
         // A response landing mid-batch commits only fetch-frontier fields,
         // and the batch's progress only progress fields.
@@ -210,7 +214,6 @@ impl Engine {
                 state.apply_batch_progress(&self.chains, &batch);
                 return Ok(());
             }
-            state.unwritten_rollback = None;
             state.apply_batch_progress(&self.chains, &batch);
             drop(batch);
             state.report_finished(&self.chains);
