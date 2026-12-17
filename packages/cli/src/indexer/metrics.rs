@@ -63,7 +63,7 @@ pub(crate) struct ChainMetrics {
 }
 
 impl ChainMetrics {
-    /// Agrees with `processing::chain::Chain::has_processed_to_end_block`,
+    /// Agrees with `engine::state::ChainState::has_processed_to_end_block`,
     /// which is what a live chain is read from.
     pub(crate) fn has_processed_to_end_block(&self) -> bool {
         self.end_block

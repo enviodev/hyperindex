@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 /// Which `crate::` paths files under each directory must not name, so that
 /// imports point down: ecosystem modules, then the address store and the chain
-/// buffer, then the sources, then fetch planning, then processing. None of
+/// buffer, then the sources, then fetch planning, then the engine. None of
 /// them reads the environment: only `config_parsing` can, and the indexer
 /// passes what it read in as config.
 const FORBIDDEN_IMPORTS: &[(&str, &[&str])] = &[
@@ -13,7 +13,7 @@ const FORBIDDEN_IMPORTS: &[(&str, &[&str])] = &[
             "crate::address_store",
             "crate::sources",
             "crate::fetching",
-            "crate::processing",
+            "crate::engine",
             "crate::config_parsing::process_env",
         ],
     ),
@@ -22,7 +22,7 @@ const FORBIDDEN_IMPORTS: &[(&str, &[&str])] = &[
         &[
             "crate::sources",
             "crate::fetching",
-            "crate::processing",
+            "crate::engine",
             "crate::config_parsing::process_env",
         ],
     ),
@@ -31,7 +31,7 @@ const FORBIDDEN_IMPORTS: &[(&str, &[&str])] = &[
         &[
             "crate::sources",
             "crate::fetching",
-            "crate::processing",
+            "crate::engine",
             "crate::config_parsing::process_env",
         ],
     ),
@@ -39,15 +39,15 @@ const FORBIDDEN_IMPORTS: &[(&str, &[&str])] = &[
         "sources/",
         &[
             "crate::fetching",
-            "crate::processing",
+            "crate::engine",
             "crate::config_parsing::process_env",
         ],
     ),
     (
         "fetching/",
-        &["crate::processing", "crate::config_parsing::process_env"],
+        &["crate::engine", "crate::config_parsing::process_env"],
     ),
-    ("processing/", &["crate::config_parsing::process_env"]),
+    ("engine/", &["crate::config_parsing::process_env"]),
 ];
 
 pub(crate) fn rust_files_under(directory: &Path) -> Vec<PathBuf> {
@@ -101,5 +101,117 @@ fn layer_imports_point_down() {
         violations.is_empty(),
         "imports pointing up a layer:\n{}",
         violations.join("\n")
+    );
+}
+
+/// The locks allowed under `engine/` and `fetching/`, as (file, struct,
+/// field): run state lives in the engine's one `IndexerState`, so a new lock
+/// there is either a data-plane handle's own or state that belongs in it.
+/// `None` allows every lock of the file.
+const ALLOWED_LOCKS: &[(&str, Option<(&str, &str)>)] = &[
+    ("engine/mod.rs", Some(("Engine", "state"))),
+    ("engine/host.rs", Some(("Host", "pending"))),
+    // The sources' own bookkeeping: what each source is asked and answers.
+    ("fetching/source_manager.rs", None),
+];
+
+/// Every field of a struct defined in `text` whose type holds a lock, as
+/// (line number, struct, field, type). Only struct bodies are read: a struct
+/// literal's `flag: AtomicBool::new(false),` or a signature's parameter is
+/// not a field.
+fn lock_fields(text: &str) -> Vec<(usize, String, String, String)> {
+    let struct_start =
+        regex::Regex::new(r"^(\s*)(?:pub(?:\([^)]*\))?\s+)?struct (\w+)\b[^;]*\{$").unwrap();
+    let field = regex::Regex::new(r"^\s*(?:pub(?:\([^)]*\))?\s+)?(\w+):\s*(.+),$").unwrap();
+    let mut fields = Vec::new();
+    // The struct being read, and the indentation its closing brace has.
+    let mut current: Option<(String, String)> = None;
+    for (line_index, line) in text.lines().enumerate() {
+        if let Some((name, indent)) = &current {
+            if line == format!("{indent}}}") {
+                current = None;
+            } else if let Some(captures) = field.captures(line) {
+                let field_type = &captures[2];
+                if ["Mutex<", "RwLock<", "Atomic"]
+                    .iter()
+                    .any(|lock| field_type.contains(lock))
+                {
+                    fields.push((
+                        line_index + 1,
+                        name.clone(),
+                        captures[1].to_string(),
+                        field_type.to_string(),
+                    ));
+                }
+            }
+        } else if let Some(captures) = struct_start.captures(line) {
+            current = Some((captures[2].to_string(), captures[1].to_string()));
+        }
+    }
+    fields
+}
+
+#[test]
+fn lock_fields_reads_struct_bodies_only() {
+    let text = "\
+pub(crate) struct Run {
+    pending: Mutex<(bool, bool)>,
+    count: AtomicU64,
+    plain: u64,
+}
+
+fn build() -> Run {
+    Run {
+        pending: Mutex::new((false, false)),
+        count: AtomicU64::new(0),
+        plain: 0,
+    }
+}
+";
+    assert_eq!(
+        lock_fields(text),
+        vec![
+            (
+                2,
+                "Run".into(),
+                "pending".into(),
+                "Mutex<(bool, bool)>".into()
+            ),
+            (3, "Run".into(), "count".into(), "AtomicU64".into()),
+        ]
+    );
+}
+
+#[test]
+fn state_lives_in_one_lock() {
+    let source_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut unlisted = Vec::new();
+    for directory in ["engine", "fetching"] {
+        for file in rust_files_under(&source_root.join(directory)) {
+            let relative_path = file
+                .strip_prefix(&source_root)
+                .unwrap()
+                .to_string_lossy()
+                .replace('\\', "/");
+            let text = std::fs::read_to_string(&file).unwrap();
+            for (line_number, struct_name, name, field_type) in lock_fields(&text) {
+                let is_allowed = ALLOWED_LOCKS.iter().any(|(path, allowed)| {
+                    *path == relative_path
+                        && allowed
+                            .is_none_or(|allowed| allowed == (struct_name.as_str(), name.as_str()))
+                });
+                if !is_allowed {
+                    unlisted.push(format!(
+                        "src/{relative_path}:{line_number}: {struct_name}.{name}: {field_type}"
+                    ));
+                }
+            }
+        }
+    }
+    assert!(
+        unlisted.is_empty(),
+        "locks outside the engine's one state lock (put the state in `IndexerState`, or list \
+         a data-plane handle's own lock in ALLOWED_LOCKS):\n{}",
+        unlisted.join("\n")
     );
 }

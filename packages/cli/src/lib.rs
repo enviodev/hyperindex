@@ -32,6 +32,7 @@ mod commands;
 mod config_parsing;
 mod constants;
 mod docker_env;
+mod engine;
 mod executor;
 mod hex;
 mod hypersync_http;
@@ -56,7 +57,6 @@ mod napi;
     )
 )]
 mod process_end;
-mod processing;
 mod project_paths;
 mod registration_start_block;
 mod scripts;
