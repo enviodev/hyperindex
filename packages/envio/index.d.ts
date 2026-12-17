@@ -227,10 +227,9 @@ type DurationUnits = {
   hours: number;
   days: number;
 };
-/** A length of time, at most 1 day unless the option says otherwise, with
- * Temporal's unit names. State at least one unit, each a whole number; several
- * units add up: `{ minutes: 1, seconds: 30 }` is 90 seconds. A
- * `Temporal.Duration` works too. */
+/** A length of time, at most 1 day, with Temporal's unit names. State at least
+ * one unit, each a whole number; several units add up:
+ * `{ minutes: 1, seconds: 30 }` is 90 seconds. A `Temporal.Duration` works too. */
 export type Duration = {
   [Unit in keyof DurationUnits]: { readonly [K in Unit]: number } & {
     readonly [K in Exclude<keyof DurationUnits, Unit>]?: number;

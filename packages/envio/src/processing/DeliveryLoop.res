@@ -434,7 +434,6 @@ and attempt = async (
       ->ignore
     | Error(exn) =>
       let error = exn->errorText
-      let failingForMs = clock.wallTime() -. firstAttemptedAt
       if isBlockRemoved {
         state->removeRow(row)
         loop.outcomes.failed
@@ -456,7 +455,7 @@ and attempt = async (
                 "input": row.inputJson->LoadLayer.cutText(~limit=1000),
                 "err": exn,
                 "attempt": row.attemptCount,
-                "failingForSeconds": (failingForMs /. 1000.)->Math.floor,
+                "failingForSeconds": ((clock.wallTime() -. firstAttemptedAt) /. 1000.)->Math.floor,
                 "retryInMillis": waitMs,
                 "failedAttemptsNotLogged": failedAttemptsNotLogged,
               },
