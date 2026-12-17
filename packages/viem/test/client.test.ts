@@ -1563,6 +1563,67 @@ test("a transaction type with the characters of a shape's own syntax is read as 
   }
 });
 
+test("blocks, transactions, receipts and logs changed value by value read as viem reads them", async () => {
+  const hash = (i: number) => `0x${i.toString(16).padStart(2, "0").repeat(32)}`;
+  const events = viem.parseAbi(["event Transfer(address indexed from, address indexed to, uint256 value)"]);
+  const log = (i: number) => ({
+    address: addresses[0], blockHash: hash(1), blockNumber: "0x10", data: viem.encodeAbiParameters([{ type: "uint256" }], [BigInt(i)]),
+    logIndex: `0x${i.toString(16)}`, removed: false, transactionHash: hash(i + 2), transactionIndex: "0x0",
+    topics: viem.encodeEventTopics({ abi: events, eventName: "Transfer", args: { from: addresses[i + 1], to: addresses[i + 2] } }),
+  });
+  const transaction = (i: number) => ({
+    blockHash: hash(1), blockNumber: "0x10", chainId: "0x1", from: addresses[i + 1], gas: "0x5208", gasPrice: "0x3b9aca00", hash: hash(i + 2),
+    input: "0x", maxFeePerGas: "0x3b9aca00", maxPriorityFeePerGas: "0x1", nonce: `0x${i.toString(16)}`, r: hash(i + 5), s: hash(i + 6),
+    to: addresses[i + 2], transactionIndex: `0x${i.toString(16)}`, type: "0x2", v: "0x0", value: "0x7", yParity: "0x0", accessList: [{ address: addresses[3], storageKeys: [hash(9)] }],
+  });
+  const block = (transactions: unknown[]) => ({
+    baseFeePerGas: "0x7", difficulty: "0x0", extraData: "0x", gasLimit: "0x1c9c380", gasUsed: "0x5208", hash: hash(1), logsBloom: `0x${"0".repeat(512)}`,
+    miner: addresses[4], mixHash: hash(7), nonce: "0x0000000000000000", number: "0x10", parentHash: hash(8), receiptsRoot: hash(9), sha3Uncles: hash(10),
+    size: "0x220", stateRoot: hash(11), timestamp: "0x6553f100", totalDifficulty: null, transactions, transactionsRoot: hash(12), uncles: [], withdrawals: [], withdrawalsRoot: hash(13),
+  });
+  const receipt = {
+    blockHash: hash(1), blockNumber: "0x10", contractAddress: null, cumulativeGasUsed: "0x5208", effectiveGasPrice: "0x3b9aca00", from: addresses[1], gasUsed: "0x5208",
+    logs: [log(0), log(1)], logsBloom: `0x${"0".repeat(512)}`, status: "0x1", to: addresses[2], transactionHash: hash(2), transactionIndex: "0x0", type: "0x2",
+  };
+  const odd = ["0x", "0x0", "0x00", "0x01", "0X1", "0xAbC", `0x${"f".repeat(14)}`, `0x${"f".repeat(80)}`, "0x-1", "0x1.5", "0xzz", "-0x1", "1", "", " 0x1", "0x1 ", 'a"b', "\u0001", "0x\\1", "é", 0, 5, 1.5, -1, 1e300, null, true, false, [], ["0x1"], {}, { a: "0x1" }];
+  const replies = [
+    { method: "eth_getBlockByNumber", reply: () => block([transaction(0), transaction(1)]), read: (c: any) => c.getBlock({ blockNumber: 16n, includeTransactions: true }) },
+    { method: "eth_getBlockByHash", reply: () => block([hash(2), hash(3)]), read: (c: any) => c.getBlock({ blockHash: hash(1) }) },
+    { method: "eth_getTransactionByHash", reply: () => transaction(0), read: (c: any) => c.getTransaction({ hash: hash(2) }) },
+    { method: "eth_getTransactionReceipt", reply: () => structuredClone(receipt), read: (c: any) => c.getTransactionReceipt({ hash: hash(2) }) },
+    { method: "eth_getLogs", reply: () => [log(0), log(1), log(2)], read: (c: any) => c.getLogs({ fromBlock: 1n, toBlock: 2n }) },
+    { method: "eth_getLogs", reply: () => [log(0), log(1), log(2)], read: (c: any) => c.getContractEvents({ abi: events, fromBlock: 1n, toBlock: 2n }) },
+    { method: "eth_getLogs", reply: () => [log(0), log(1), log(2)], read: (c: any) => c.getLogs({ event: events[0], fromBlock: 1n, toBlock: 2n }) },
+  ];
+  // Every object or array in `value`, with the keys or indexes in it.
+  const places = (value: any, out: [any, string | number][] = []) => {
+    if (value === null || typeof value !== "object") return out;
+    for (const key of Array.isArray(value) ? value.keys() : Object.keys(value)) {
+      out.push([value, key]);
+      places(value[key], out);
+    }
+    return out;
+  };
+  const differences = [];
+  for (let seed = 0; seed < 600; seed++) {
+    const random = seededRandom(seed);
+    const { method, reply, read } = replies[random(replies.length)];
+    const result: any = reply();
+    for (let changes = 1 + random(3); changes > 0; changes--) {
+      const all = places(result);
+      const [parent, key] = all[random(all.length)];
+      const change = random(10);
+      if (change === 0 && !Array.isArray(parent)) delete parent[key];
+      else if (change === 1 && !Array.isArray(parent)) parent[`extra${seed}`] = odd[random(odd.length)];
+      else parent[key] = structuredClone(odd[random(odd.length)]);
+    }
+    handler = (request) => ({ body: { jsonrpc: "2.0", id: request.id, result: request.method === method ? result : null } });
+    await same(read).catch((error) => differences.push(`${seed} ${method}: ${JSON.stringify(result).slice(0, 2000)}\n${error.message.slice(0, 1500)}`));
+  }
+  handler = answering;
+  expect(differences).toEqual([]);
+});
+
 test("getBlock, getTransaction and getTransactionReceipt on OP Stack chains, Celo and ZKsync parse no more JSON than on Ethereum", async () => {
   const hash: envio.Hex = `0x${"22".repeat(32)}`;
   const replies: Record<string, unknown> = {
