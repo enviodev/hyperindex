@@ -618,6 +618,16 @@ pub(crate) unsafe extern "C" fn rpc_send(env: napi_env, info: napi_callback_info
     }
 }
 
+/// The message of the `cause` Node's fetch rejects with, as "fetch failed",
+/// for a request that failed this way.
+fn fetch_failure_cause(error: &reqwest::Error) -> String {
+    if error.is_redirect() {
+        // undici's, past its 20 redirects.
+        return "redirect count exceeded".to_owned();
+    }
+    error.to_string()
+}
+
 async fn send(
     id: u32,
     url: &str,
@@ -644,7 +654,7 @@ async fn send(
         // fetch may still connect where this client can't (rustls refuses
         // some certificates OpenSSL accepts).
         Err(error) if error.is_connect() => return failed(8, error.to_string()),
-        Err(error) => return failed(0, error.to_string()),
+        Err(error) => return failed(0, fetch_failure_cause(&error)),
     };
     let status = response.status();
     let content_type = content_type_of(&response);
@@ -1623,7 +1633,7 @@ async fn send_calls(
             // Nothing was sent: viem sends it, through `fetch` where this
             // client can't connect.
             Err(error) if error.is_connect() => return Ok(None),
-            Err(error) => return Err(Unanswered::without_response(0, error.to_string())),
+            Err(error) => return Err(Unanswered::without_response(0, fetch_failure_cause(&error))),
         };
         let status = response.status();
         let content_type = content_type_of(&response);

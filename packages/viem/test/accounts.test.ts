@@ -7,15 +7,16 @@ import * as envioAccounts from "envio/viem/accounts";
 import * as vendoredAccounts from "envio/viem/vendor/js/accounts.js";
 import { expect, test } from "vitest";
 import { hexBytes, text } from "./arbitraries.ts";
+import { errorValue } from "./differential.ts";
 
 const runs = { numRuns: 300 };
 
-type Outcome = { value: unknown } | { error: string };
+type Outcome = { value: unknown } | { error: unknown };
 const outcome = async (run: () => unknown): Promise<Outcome> => {
   try {
     return { value: await run() };
   } catch (e: any) {
-    return { error: `${e?.constructor?.name}: ${e?.message}` };
+    return { error: errorValue(e) };
   }
 };
 const describe = (args: unknown) =>

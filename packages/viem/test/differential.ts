@@ -1,17 +1,24 @@
 // Runs the same call through viem and envio/viem and compares what came back
-// or what was thrown: the error's class name and message.
+// or what was thrown: the error's class name, message, own fields and cause.
 import * as viem from "viem";
 import * as envio from "envio/viem";
 import * as vendored from "envio/viem/vendor/js/index.js";
 import { expect } from "vitest";
 
-export type Outcome = { value: unknown } | { error: string };
+export type Outcome = { value: unknown } | { error: unknown };
+
+/** An error as a value to compare: its class, message, own fields and cause, without its stack. */
+export const errorValue = (e: any): unknown => {
+  if (typeof e !== "object" || e === null) return e;
+  const { cause, ...fields } = e;
+  return { class: e.constructor?.name, message: e.message, fields, cause: errorValue(cause) };
+};
 
 const outcome = (run: () => unknown): Outcome => {
   try {
     return { value: run() };
   } catch (e: any) {
-    return { error: `${e?.constructor?.name}: ${e?.message}` };
+    return { error: errorValue(e) };
   }
 };
 
@@ -19,7 +26,7 @@ const asyncOutcome = async (run: () => Promise<unknown>): Promise<Outcome> => {
   try {
     return { value: await run() };
   } catch (e: any) {
-    return { error: `${e?.constructor?.name}: ${e?.message}` };
+    return { error: errorValue(e) };
   }
 };
 

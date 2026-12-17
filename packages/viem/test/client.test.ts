@@ -14,6 +14,7 @@ import * as envioChains from "envio/viem/chains";
 import * as viemChains from "viem/chains";
 import { base, mainnet } from "viem/chains";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
+import { errorValue } from "./differential.ts";
 
 type Reply = { status?: number; contentType?: string; headers?: Record<string, string>; body: unknown } | "hang";
 type Handler = (request: any, headers: http.IncomingHttpHeaders) => Reply;
@@ -137,7 +138,7 @@ const answering: Handler = (request) => ({
   },
 });
 
-type Outcome = { value: unknown } | { error: string };
+type Outcome = { value: unknown } | { error: unknown };
 // Once V8 optimizes an error's constructor, it can leave `cause` as the
 // non-enumerable property Error's constructor makes, not the enumerable class
 // field viem declares: in viem and envio/viem alike, each at its own time.
@@ -153,8 +154,15 @@ const outcome = async (run: () => Promise<unknown>): Promise<Outcome> => {
   try {
     return { value: await run() };
   } catch (e: any) {
-    return { error: `${e?.constructor?.name}: ${e?.message}` };
+    return { error: errorValue(e) };
   }
+};
+// Every string in `value`, mapped by `map`.
+const mapStrings = (value: unknown, map: (s: string) => string): unknown => {
+  if (typeof value === "string") return map(value);
+  if (Array.isArray(value)) return value.map((x) => mapStrings(x, map));
+  if (value === null || typeof value !== "object" || Object.getPrototypeOf(value) !== Object.prototype) return value;
+  return Object.fromEntries(Object.entries(value).map(([k, x]) => [k, mapStrings(x, map)]));
 };
 // What the server saw: each request without its id, and its headers but
 // `connection`, which Node's fetch sets to HTTP/1.1's default and HTTP/2
@@ -179,7 +187,7 @@ const same = async (
     concurrentRequests?: boolean;
     /** Compare the calls sent, not how they were grouped into HTTP requests. */
     sameCalls?: boolean;
-    /** Applied to both error messages before they are compared. */
+    /** Applied to every string of both errors before they are compared. */
     normalize?: (message: string) => string;
     extraRequests?: number;
     /** The http transport behind viem's fallback, or shared by two clients that take reads in turn. */
@@ -206,7 +214,7 @@ const same = async (
   const actual = await outcome(() => run(make(envio)));
   const envioRequests = requests();
   causesUnenumerable([actual, expected]);
-  const normalized = (o: Outcome) => ("error" in o && options.normalize ? { error: options.normalize(o.error) } : o);
+  const normalized = (o: Outcome) => ("error" in o && options.normalize ? { error: mapStrings(o.error, options.normalize) } : o);
   expect(normalized(actual)).toEqual(normalized(expected));
   const callsOf = (sent: ReturnType<typeof requests>) => sent.flatMap((request) => request.body.map((body: any) => JSON.stringify(body))).sort();
   if (options.sameCalls) expect(callsOf(envioRequests)).toEqual(callsOf(viemRequests));
@@ -1141,11 +1149,10 @@ test("other actions go through the native fetch and return what viem returns", a
   await same((c) => c.getTransaction({ hash: tx.hash }));
   found = tx;
   // A reply too large or an HTTP error is viem's error, with no second request.
-  await same((c) => c.getTransaction({ hash: tx.hash }), {
-    transport: { maxResponseBodySize: 100 },
-    // The reply echoes the request id, whose length differs between runs.
-    normalize: (message) => message.replace(/Received: \d+ bytes/, "Received: N bytes"),
-  });
+  // The reply's id is fixed: the error tells its size, and ids differ between runs.
+  const tooLarge = handler;
+  handler = (r) => ({ ...tooLarge({ ...r, id: 0 }) });
+  await same((c) => c.getTransaction({ hash: tx.hash }), { transport: { maxResponseBodySize: 100 } });
   handler = () => ({ status: 503, contentType: "text/plain", body: "maintenance" });
   await same((c) => c.getBlockNumber());
   // A JSON-RPC error is viem's error, with no second request.
