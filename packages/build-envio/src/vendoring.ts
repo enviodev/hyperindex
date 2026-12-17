@@ -185,6 +185,23 @@ export const vendorTypes = (packages: Map<string, string>, typesDir: string): vo
 };
 
 /**
+ * Deletes each declaration under `typesDir` that TypeScript, checking
+ * `roots`, never loads: viem's packages ship declarations of modules their
+ * own declarations don't import (@noble/ciphers, tempo's relay internals).
+ */
+export const pruneUnreachedDeclarations = (typesDir: string, roots: string[]): void => {
+  const program = ts.createProgram(roots, {
+    noEmit: true,
+    types: [],
+    module: ts.ModuleKind.NodeNext,
+    moduleResolution: ts.ModuleResolutionKind.NodeNext,
+  });
+  const loaded = new Set(program.getSourceFiles().map((file) => path.resolve(file.fileName)));
+  for (const file of filesUnder(typesDir, (name) => name.endsWith(".d.ts")))
+    if (!loaded.has(path.resolve(file))) fs.rmSync(file);
+};
+
+/**
  * Copies each package's license file to `licensesDir/<name>@<version>.txt`.
  * A package that ships none (@rescript/runtime, rescript-schema) gets a notice
  * of what its package.json declares.

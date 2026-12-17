@@ -8,7 +8,8 @@
  *   beside a package.json that saves Node walking up to envio's.
  * - `types/`: the declarations of viem and of the dependencies they import,
  *   with every import of those packages rewritten to a relative path, and
- *   `types/entries/<subpath>.d.ts` for each subpath.
+ *   `types/entries/<subpath>.d.ts` for each subpath; only those a type
+ *   check of the entries loads.
  * - `licenses/`: the license of each vendored package.
  *
  * Usage:
@@ -25,7 +26,9 @@ import { createHash } from "node:crypto";
 import { parseArgs } from "node:util";
 import {
   bundle,
+  filesUnder,
   packageClosure,
+  pruneUnreachedDeclarations,
   readJson,
   relativeSpecifier,
   typesOf,
@@ -156,6 +159,11 @@ export async function vendorViem(envioDir: string = ENVIO_DIR): Promise<string> 
   await vendorJs(viemDir, subpaths, path.join(vendorDir, "js"));
   vendorTypes(packages, path.join(vendorDir, "types"));
   vendorTypeEntries(viemDir, subpaths, path.join(vendorDir, "types"));
+  // envio's own viem/index.d.ts reaches viem only through these entries.
+  pruneUnreachedDeclarations(
+    path.join(vendorDir, "types"),
+    filesUnder(path.join(vendorDir, "types", "entries"), (name) => name.endsWith(".d.ts")),
+  );
   vendorLicenses(packages, path.join(vendorDir, "licenses"));
   fs.writeFileSync(stampPath, JSON.stringify(stamp));
   return vendorDir;

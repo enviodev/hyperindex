@@ -7,6 +7,7 @@ import * as path from "node:path";
 import { build, ENVIO_DIR } from "../src/build-artifact.ts";
 import { verifyArtifact } from "../src/verify-artifact.ts";
 import { vendorViem } from "../src/vendor-viem.ts";
+import ts from "typescript";
 
 // The artifacts below copy envio's viem/ as it is, vendored viem included.
 before(async () => {
@@ -223,6 +224,27 @@ console.log(JSON.stringify({ chainId, clientChainId, hash, address, signature, v
       },
     },
   );
+});
+
+test("envio/viem ships only the declarations its exports' types reach", () => {
+  const exports: Record<string, { types?: string }> = JSON.parse(fs.readFileSync(path.join(ENVIO_DIR, "package.json"), "utf-8")).exports;
+  const roots = Object.entries(exports)
+    .filter(([subpath, entry]) => subpath.startsWith("./viem") && entry.types !== undefined)
+    .map(([, entry]) => path.join(ENVIO_DIR, entry.types!));
+  // TypeScript's own resolution, as a consumer's type check loads them.
+  const program = ts.createProgram(roots, {
+    noEmit: true,
+    types: [],
+    module: ts.ModuleKind.NodeNext,
+    moduleResolution: ts.ModuleResolutionKind.NodeNext,
+  });
+  const loaded = new Set(program.getSourceFiles().map((file) => path.resolve(file.fileName)));
+  const typesDir = path.join(ENVIO_DIR, "viem", "vendor", "types");
+  const unreached = fs
+    .readdirSync(typesDir, { recursive: true, encoding: "utf8" })
+    .filter((file) => file.endsWith(".d.ts") && !loaded.has(path.join(typesDir, file)));
+
+  assert.deepEqual(unreached, []);
 });
 
 test("a platform package carries the envio licence and its files", () => {
