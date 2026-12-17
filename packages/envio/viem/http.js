@@ -258,7 +258,10 @@ const partsResponse = (parts) =>
 // when it has neither) to the request, or to each request of a batch.
 const replyResponse = (reply) => {
   const fields = reply === "{}" ? "}" : `,${reply.slice(1)}`;
-  return answering(({ id }) => `{"jsonrpc":"2.0","id":${JSON.stringify(id)}${fields}`);
+  const respond = answering(({ id }) => `{"jsonrpc":"2.0","id":${JSON.stringify(id)}${fields}`);
+  // viem's http client fails a reply with neither as invalid.
+  if (reply !== "{}") respond.reply = reply;
+  return respond;
 };
 
 // A `fetch` that answers each JSON-RPC request with `replyTo(request)`'s
@@ -461,7 +464,11 @@ const noteFailed = (failed) => {
 const startReplays = () => {
   const replays = replaysOfPass.sort((a, b) => (a.order === b.order ? 0 : a.order < b.order ? -1 : 1));
   failedOfPass = replaysOfPass = undefined;
-  for (const replay of replays) replay.start();
+  // viem's retries are made in the order the failures reach it, and a
+  // reply answered without viem's fetch fails sooner than a response it
+  // reads: only a pass of replies alone skips that fetch.
+  const direct = replays.every((replay) => replay.response.reply !== undefined);
+  for (const replay of replays) replay.start(direct);
 };
 // The id of the failed request that viem's request `args` makes again; last
 // where none matches (an aggregate3 call viem's multicall makes of parts).
@@ -522,8 +529,17 @@ const withNativeCallsOf = (config, transport, params, sharedByUrl) => {
     const viemRequest = transport.config.request;
     const replayed = shared.replayTransport(params).config.request;
     // `id`: the failed request's, where known.
+    // A reply the addon already read: what viem's http transport makes of
+    // it, without its fetch. Its hooks and `raw` see the fetch, so with
+    // them viem makes it.
+    const answersReply = !raw && onFetchRequest === undefined && config.onFetchResponse === undefined;
     const replay = (args, options, response, id) => {
-      const start = () => {
+      const start = (direct) => {
+        if (direct && answersReply) {
+          const { error, result } = JSON.parse(response.reply);
+          if (error) throw new viem.RpcRequestError({ body: { method: args.method, params: args.params }, error, url: transport.value.url });
+          return result;
+        }
         const key = replayKey(args.method, args.params);
         const responses = replayedResponses.get(key) ?? [];
         responses.push(response);
@@ -539,7 +555,9 @@ const withNativeCallsOf = (config, transport, params, sharedByUrl) => {
       // A promise as deep either way: viem's retries of these requests are
       // made in the order their failures reach it.
       const started = new Promise((resolve) =>
-        failedOfPass === undefined ? resolve() : replaysOfPass.push({ order: id ?? failedIdOf(args), start: resolve }),
+        failedOfPass === undefined
+          ? resolve(response.reply !== undefined)
+          : replaysOfPass.push({ order: id ?? failedIdOf(args), response, start: resolve }),
       );
       return started.then(start);
     };
