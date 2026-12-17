@@ -248,6 +248,9 @@ export const bundle = async (options: {
     // traces read as the package's own.
     minifyWhitespace: true,
     minifySyntax: true,
+    // Node prints the source line an uncaught error was thrown on: without a
+    // limit, minifying puts a whole module on that line.
+    lineLimit: 200,
     // Bundling renames a class whose name another module also declares (ox
     // and viem both have `BaseError`); its `.name`, and so
     // `error.constructor.name`, must stay the package's.

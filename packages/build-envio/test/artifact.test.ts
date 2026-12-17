@@ -157,6 +157,29 @@ console.log(JSON.stringify({ transfer: { ...transfer, value: String(transfer.val
 
 // A project outside the repository, where no viem is installed, gets viem and
 // its types from envio alone.
+test("an error thrown inside bundled code and not caught prints no line longer than the bundle's line limit", async () => {
+  const outDir = await buildArtifact(ENVIO_DIR);
+  const project = makeTempDir("envio-consumer-");
+  fs.mkdirSync(path.join(project, "node_modules"));
+  fs.symlinkSync(outDir, path.join(project, "node_modules", "envio"));
+  fs.writeFileSync(path.join(project, "package.json"), JSON.stringify({ type: "module" }));
+  // parseAbiItem is the vendored viem's: Node prints the bundle's line it throws on.
+  fs.writeFileSync(path.join(project, "index.js"), `import { parseAbiItem } from "envio/viem";\nparseAbiItem("nonsense");\n`);
+  const stderr = (() => {
+    try {
+      execFileSync(process.execPath, ["index.js"], { cwd: project, encoding: "utf-8", stdio: "pipe" });
+      return "";
+    } catch (error) {
+      return (error as { stderr: string }).stderr;
+    }
+  })();
+
+  assert.deepEqual(
+    { threw: stderr.includes("UnknownSignatureError: Unknown signature."), longLineLengths: stderr.split("\n").map((line) => line.length).filter((length) => length > 500) },
+    { threw: true, longLineLengths: [] },
+  );
+});
+
 test("envio/viem from the artifact runs and type-checks without viem installed", async () => {
   const outDir = await buildArtifact(ENVIO_DIR);
   // envio/viem/native.js finds the addon through ENVIO_VIEM_ADDON, which
