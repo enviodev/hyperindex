@@ -159,6 +159,9 @@ console.log(JSON.stringify({ transfer: { ...transfer, value: String(transfer.val
 // its types from envio alone.
 test("an error thrown inside bundled code and not caught prints no line longer than the bundle's line limit", async () => {
   const outDir = await buildArtifact(ENVIO_DIR);
+  // envio/viem/native.js finds the addon through ENVIO_VIEM_ADDON, which
+  // loading it from the checkout sets.
+  await import(path.join(ENVIO_DIR, "viem", "native.js"));
   const project = makeTempDir("envio-consumer-");
   fs.mkdirSync(path.join(project, "node_modules"));
   fs.symlinkSync(outDir, path.join(project, "node_modules", "envio"));
