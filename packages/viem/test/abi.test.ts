@@ -202,7 +202,7 @@ test("decodeFunctionData and decodeFunctionResult match viem", () => {
   );
 });
 
-test("the errors envio/viem throws without asking viem's decoder are viem's, field for field", () => {
+test("the errors envio/viem throws itself are viem's, field for field", () => {
   const plain = viem.parseAbi([
     "event Transfer(address indexed from, address indexed to, uint256 value)",
     "event Swap(address indexed sender, int256 amount0, int256 amount1)",
@@ -228,6 +228,32 @@ test("the errors envio/viem throws without asking viem's decoder are viem's, fie
   for (const data of ["0x", "0x00", `0x${"ff".repeat(31)}`])
     same("decodeAbiParameters", viem.parseAbiParameters("uint256 a, string b"), data);
   for (const data of ["0x12345678", `0x12345678${"00".repeat(64)}`, "0xA9059CBB"]) same("decodeFunctionData", { abi: plain, data });
+  const encodeParams = viem.parseAbiParameters("address a, bool b, uint8 c, int16 d, uint256[2] e, (bool x, address[] y) f");
+  const valid = [`0x${"ab".repeat(20)}`, true, 1, -2n, [1n, 2n], { x: false, y: [] }] as const;
+  const withValue = (i: number, value: unknown) => valid.map((v, j) => (j === i ? value : v));
+  for (const values of [
+    valid.slice(1),
+    withValue(0, "0x1234"),
+    withValue(0, `0x${"aB".repeat(20)}`),
+    withValue(1, "true"),
+    withValue(1, null),
+    withValue(1, undefined),
+    withValue(1, 1),
+    withValue(2, 256),
+    withValue(2, -1n),
+    withValue(3, 32768n),
+    withValue(3, -32769),
+    withValue(4, [1n]),
+    withValue(4, "12"),
+    withValue(5, { x: "no", y: [] }),
+    withValue(5, { x: true, y: ["0x12"] }),
+    withValue(5, { x: true, y: "0x12" }),
+    // The first invalid value decides, as in viem.
+    [valid[0], "yes", 999, -2n, [1n], { x: false, y: [] }],
+  ]) {
+    same("encodeAbiParameters", encodeParams, values);
+    same("encodeFunctionData", { abi: [{ type: "function", name: "f", inputs: encodeParams, outputs: [], stateMutability: "view" }], functionName: "f", args: values });
+  }
   for (const address of ["0x1234", `0x${"g".repeat(40)}`, `0x${"ab".repeat(20)}0`, "", "0X" + "ab".repeat(20)]) {
     same("getAddress", address);
     same("getAddress", address, 1);

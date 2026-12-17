@@ -1126,7 +1126,7 @@ const compileEncode = (param) => {
     if (length === 0) return null;
     const child = compileEncode({ ...param, type: array[1] });
     if (child === null) return null;
-    return { kind: "array", length, child, dynamic: length === null || child.dynamic };
+    return { kind: "array", length, child, childType: array[1], dynamic: length === null || child.dynamic };
   }
   if (type === "tuple") {
     const { components } = param;
@@ -1147,7 +1147,7 @@ const compileEncode = (param) => {
     const bits = BigInt(integer[2] ?? 256);
     const signed = integer[1] === "int";
     const max = 2n ** (bits - (signed ? 1n : 0n)) - 1n;
-    return { kind: "number", min: signed ? -max - 1n : 0n, max, dynamic: false };
+    return { kind: "number", min: signed ? -max - 1n : 0n, max, signed, bytes: Number(bits) / 8, dynamic: false };
   }
   const bytes = bytesRegex.exec(type);
   if (bytes && bytes[1]) return { kind: "fixedBytes", size: Number(bytes[1]), dynamic: false };
@@ -1182,22 +1182,39 @@ const word = (value) => {
 let checkedAddress = NOT_FAST;
 let checkedAddressWord;
 
+// Where encodeFast returns NOT_FAST at a value viem's encoder throws for,
+// the error viem throws, else undefined: viem encodes values in the same
+// order, so the first value encodeFast stops at is the one viem throws at.
+let encodeError;
+const failEncode = (error) => {
+  encodeError = error;
+  return NOT_FAST;
+};
+
 // The hex digits viem's `encode` writes for `value`, or NOT_FAST.
 const encodeValue = (c, value) => {
   switch (c.kind) {
     case "address": {
       if (value === checkedAddress) return checkedAddressWord;
       const word = native.addressWord(value, false);
-      if (word === undefined) return NOT_FAST;
+      if (word === undefined) return typeof value === "string" ? failEncode(() => new viem.InvalidAddressError({ address: value })) : NOT_FAST;
       checkedAddress = value;
       checkedAddressWord = word;
       return word;
     }
     case "bool":
-      if (typeof value !== "boolean") return NOT_FAST;
+      if (typeof value !== "boolean") {
+        // An object's or symbol's text is viem's to make.
+        if (value !== null && (typeof value === "object" || typeof value === "symbol" || typeof value === "function")) return NOT_FAST;
+        return failEncode(() => new viem.BaseError(`Invalid boolean value: "${value}" (type: ${typeof value}). Expected: \`true\` or \`false\`.`));
+      }
       return value ? `${zeros64.slice(1)}1` : zeros64;
     case "number": {
-      if (!(typeof value === "bigint" || Number.isSafeInteger(value)) || value > c.max || value < c.min) return NOT_FAST;
+      if (!(typeof value === "bigint" || Number.isSafeInteger(value))) return NOT_FAST;
+      if (value > c.max || value < c.min)
+        return failEncode(
+          () => new viem.IntegerOutOfRangeError({ max: c.max.toString(), min: c.min.toString(), signed: c.signed, size: c.bytes, value: value.toString() }),
+        );
       const hex = (value < 0 ? (1n << 256n) + BigInt(value) : value).toString(16);
       return zeros64.slice(hex.length) + hex;
     }
@@ -1216,7 +1233,11 @@ const encodeValue = (c, value) => {
       return word(data.length / 2) + data + (remainder ? zeros64.slice(remainder) : "");
     }
     case "array": {
-      if (!Array.isArray(value) || (c.length !== null && value.length !== c.length)) return NOT_FAST;
+      if (!Array.isArray(value)) return failEncode(() => new viem.InvalidArrayError(value));
+      if (c.length !== null && value.length !== c.length)
+        return failEncode(
+          () => new viem.AbiEncodingArrayLengthMismatchError({ expectedLength: c.length, givenLength: value.length, type: `${c.childType}[${c.length}]` }),
+        );
       const { child } = c;
       let data = "";
       if (child.dynamic) {
@@ -1274,7 +1295,10 @@ const encodeParts = (compiled, parts) => {
 
 // encodeAbiParameters without the fallback: the hex digits, or NOT_FAST.
 const encodeFast = (params, values) => {
-  if (!Array.isArray(params) || !Array.isArray(values) || params.length !== values.length) return NOT_FAST;
+  encodeError = undefined;
+  if (!Array.isArray(params) || !Array.isArray(values)) return NOT_FAST;
+  if (params.length !== values.length)
+    return failEncode(() => new viem.AbiEncodingLengthMismatchError({ expectedLength: params.length, givenLength: values.length }));
   const plan = encodePlanOf(params);
   if (plan === null) return NOT_FAST;
   checkedAddress = NOT_FAST;
@@ -1289,7 +1313,9 @@ const encodeFast = (params, values) => {
 
 export function encodeAbiParameters(params, values) {
   const data = encodeFast(params, values);
-  return data === NOT_FAST ? viem.encodeAbiParameters(params, values) : `0x${data}`;
+  if (data !== NOT_FAST) return `0x${data}`;
+  if (encodeError !== undefined) throw encodeError();
+  return viem.encodeAbiParameters(params, values);
 }
 
 export function encodeFunctionData(parameters) {
@@ -1310,6 +1336,7 @@ export function encodeFunctionData(parameters) {
       if (!("inputs" in item && item.inputs)) return selector;
       const data = encodeFast(item.inputs, args ?? []);
       if (data !== NOT_FAST) return `${selector}${data}`;
+      if (encodeError !== undefined) throw encodeError();
     }
   }
   return viem.encodeFunctionData(parameters);
