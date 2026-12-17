@@ -942,10 +942,12 @@ fn aggregate3(calls: &[(&str, &str)]) -> Option<String> {
 
 /// The `(bool success, bytes returnData)[]` an `aggregate3` returned: each
 /// call's bytes where it succeeded with some, `None` where viem should
-/// make it.
+/// make it: anything this does not read as viem would, such as a `success`
+/// word other than 0 or 1, which viem's decoder throws on.
 fn aggregate3_results(data: &[u8], count: usize) -> Option<Vec<(bool, Vec<u8>)>> {
+    // Offsets are the server's: added checked, never wrapped.
     let word = |at: usize| -> Option<usize> {
-        let bytes = data.get(at..at + 32)?;
+        let bytes = data.get(at..at.checked_add(32)?)?;
         if bytes[..24].iter().any(|&b| b != 0) {
             return None;
         }
@@ -955,15 +957,19 @@ fn aggregate3_results(data: &[u8], count: usize) -> Option<Vec<(bool, Vec<u8>)>>
     if word(array)? != count {
         return None;
     }
-    let heads = array + 32;
+    let heads = array.checked_add(32)?;
     (0..count)
         .map(|i| {
-            let tuple = heads + word(heads + 32 * i)?;
-            let success = word(tuple)?;
-            let bytes = tuple + word(tuple + 32)?;
-            let length = word(bytes)?;
-            let returned = data.get(bytes + 32..bytes + 32 + length)?;
-            Some((success == 1, returned.to_vec()))
+            let tuple = heads.checked_add(word(heads.checked_add(32 * i)?)?)?;
+            let success = match word(tuple)? {
+                0 => false,
+                1 => true,
+                _ => return None,
+            };
+            let bytes = tuple.checked_add(word(tuple.checked_add(32)?)?)?;
+            let start = bytes.checked_add(32)?;
+            let returned = data.get(start..start.checked_add(word(bytes)?)?)?;
+            Some((success, returned.to_vec()))
         })
         .collect()
 }
@@ -1927,5 +1933,55 @@ unsafe fn json_string(env: napi_env, json: Vec<u8>) -> napi_value {
             return napi::undefined(env);
         }
         result
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::aggregate3_results;
+
+    /// `words` as 32-byte big-endian words.
+    fn abi(words: &[u128]) -> Vec<u8> {
+        words
+            .iter()
+            .flat_map(|&word| {
+                let mut bytes = [0u8; 32];
+                bytes[16..].copy_from_slice(&word.to_be_bytes());
+                bytes
+            })
+            .collect()
+    }
+
+    /// One `(bool, bytes)` result: its array's offset, length, the tuple's
+    /// offset, then the tuple: `success`, the bytes' offset, their length,
+    /// and one word of them.
+    fn one(success: u128, tuple_offset: u128, bytes_offset: u128) -> Vec<u8> {
+        abi(&[0x20, 1, tuple_offset, success, bytes_offset, 32, 7])
+    }
+
+    #[test]
+    fn reads_only_what_viem_decodes_and_never_wraps_an_offset() {
+        let near_end = u128::from(u64::MAX) - 16;
+        let results = [
+            one(1, 0x20, 0x40),
+            one(0, 0x20, 0x40),
+            // viem's decoder throws on a bool word other than 0 or 1.
+            one(2, 0x20, 0x40),
+            // Offsets that would wrap past `usize::MAX` once added.
+            one(1, near_end, 0x40),
+            one(1, 0x20, near_end),
+        ]
+        .map(|data| aggregate3_results(&data, 1));
+        let returned = abi(&[7]);
+        assert_eq!(
+            results,
+            [
+                Some(vec![(true, returned.clone())]),
+                Some(vec![(false, returned)]),
+                None,
+                None,
+                None,
+            ]
+        );
     }
 }

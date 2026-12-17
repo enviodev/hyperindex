@@ -125,6 +125,17 @@ const answering: Handler = (request) => ({
 });
 
 type Outcome = { value: unknown } | { error: string };
+// Once V8 optimizes an error's constructor, it can leave `cause` as the
+// non-enumerable property Error's constructor makes, not the enumerable class
+// field viem declares: in viem and envio/viem alike, each at its own time.
+// Every error in a value gets the same `cause`, so toEqual compares the rest.
+const causesUnenumerable = (value: unknown, seen = new Set<unknown>()): void => {
+  if (value === null || typeof value !== "object" || seen.has(value)) return;
+  seen.add(value);
+  if (value instanceof Error && Object.hasOwn(value, "cause")) Object.defineProperty(value, "cause", { enumerable: false });
+  for (const key of Object.keys(value)) causesUnenumerable((value as any)[key], seen);
+  if (value instanceof Error) causesUnenumerable(value.cause, seen);
+};
 const outcome = async (run: () => Promise<unknown>): Promise<Outcome> => {
   try {
     return { value: await run() };
@@ -181,6 +192,7 @@ const same = async (
   const viemRequests = requests();
   const actual = await outcome(() => run(make(envio)));
   const envioRequests = requests();
+  causesUnenumerable([actual, expected]);
   const normalized = (o: Outcome) => ("error" in o && options.normalize ? { error: options.normalize(o.error) } : o);
   expect(normalized(actual)).toEqual(normalized(expected));
   const callsOf = (sent: ReturnType<typeof requests>) => sent.flatMap((request) => request.body.map((body: any) => JSON.stringify(body))).sort();
@@ -1095,6 +1107,47 @@ test("readContracts batched through multicall3 return what viem returns", async 
     ]).then((results) => results.map((result) => (result.status === "fulfilled" ? result.value : `${result.reason.name}: ${result.reason.message}`)));
   await same(settled, { client: { batch: { multicall: true } }, sameCalls: true });
   handler = answering;
+});
+
+test("aggregate3 results changed word by word read as viem reads them", async () => {
+  const words = (hex: string) => hex.slice(2).match(/.{64}/g)!;
+  const word = (n: bigint) => n.toString(16).padStart(64, "0");
+  const message = (error: any) => `${error.name}: ${error.message}`;
+  // The multicall action goes after the reads: its aggregate3 joins their
+  // batch or not by timing, in viem too.
+  const settled = async (c: any) => [
+    ...(
+      await Promise.allSettled([
+        ...addresses.slice(0, 3).map((a) => c.readContract({ address: token, abi, functionName: "balanceOf", args: [a] })),
+        c.readContract({ address: token, abi, functionName: "name" }),
+      ])
+    ).map((result) => (result.status === "fulfilled" ? result.value : message(result.reason))),
+    await c.multicall({ contracts: addresses.slice(3, 5).map((a) => ({ address: token, abi, functionName: "balanceOf", args: [a] })) }).catch(message),
+  ];
+  const mismatches = [];
+  for (let seed = 1; seed <= 300; seed++) {
+    handler = (request) => {
+      const reply = answering(request) as { body: { result: string } };
+      if (!request.params[0].data.startsWith("0x82ad56cb")) return reply;
+      // Each client's aggregate3 is changed the same way.
+      const random = seededRandom(seed);
+      const changed = words(reply.body.result);
+      for (let k = 1 + random(2); k > 0; k--) {
+        const at = random(changed.length);
+        const values = [0n, 1n, 2n, 4n, 5n, 31n, 33n, 32n * BigInt(random(changed.length + 2)), BigInt(random(32 * changed.length + 64)), 2n ** 64n - 1n, 2n ** 255n, 2n ** 256n - 1n];
+        const value = word(values[random(values.length)]);
+        const change = random(10);
+        if (change === 0) changed.length = at;
+        else if (change === 1) changed.push(value);
+        else changed[at] = value;
+      }
+      return { body: { ...reply.body, result: `0x${changed.join("")}` } };
+    };
+    const outcome = await same(settled, { client: { batch: { multicall: true } } }).catch((error) => error);
+    if (outcome instanceof Error) mismatches.push({ seed, message: outcome.message.split("\n").slice(0, 8).join("\n") });
+  }
+  handler = answering;
+  expect(mismatches).toEqual([]);
 });
 
 // viem's own createPublicClient test snapshots the client and its
