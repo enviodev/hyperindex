@@ -169,8 +169,12 @@ current-thread tokio runtime, on a thread of its own.
   reply viem's action would reject: a `readContract` result that doesn't
   decode, or a result its formatter throws on. A call batched through
   multicall3 whose part failed or doesn't decode gets that part when viem
-  makes its multicall again. Only a read that couldn't connect is made
-  again by viem.
+  makes its multicall again. Each request viem makes again is answered by
+  its own call's answer, also where viem's batch wait puts requests of
+  several answers in one batch, and identical calls are each answered, so
+  only viem's retries are sent. The answers are found by request, not by
+  async context, so this holds under an app's fake timers too. Only a read
+  that couldn't connect is made again by viem.
 - **HTTP requests.** Calls go out when, and in the HTTP requests, viem's
   would. The addon keeps each endpoint's batches as viem's schedulers do:
   the JSON-RPC batch, and a multicall batch per multicall3 contract and

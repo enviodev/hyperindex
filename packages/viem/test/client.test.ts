@@ -8,7 +8,7 @@ import * as envio from "envio/viem";
 import * as envioChains from "envio/viem/chains";
 import * as viemChains from "viem/chains";
 import { base, mainnet } from "viem/chains";
-import { afterAll, beforeAll, expect, test } from "vitest";
+import { afterAll, beforeAll, expect, test, vi } from "vitest";
 
 type Reply = { status?: number; contentType?: string; headers?: Record<string, string>; body: unknown } | "hang";
 type Handler = (request: any, headers: http.IncomingHttpHeaders) => Reply;
@@ -331,6 +331,71 @@ test("calls made while a multicall batch waits join it, and requests made meanwh
   };
   for (const batch of [true, false])
     await same(spread, { client: { batch: { multicall: { wait: 60 } } }, transport: { batch }, concurrentRequests: true });
+});
+
+test("random reads, gaps, waits and batch sizes get viem's results in viem's HTTP requests, under fake timers", async () => {
+  handler = answering;
+  // Timers are fake, as an app's tests may make them, so each gap and wait
+  // fires in one order for both clients: real ones would race the gaps.
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    for (let seed = 1; seed <= 600; seed++) {
+      let state = seed;
+      const next = (n: number) => {
+        state = (state * 1103515245 + 12345) % 2 ** 31;
+        return state % n;
+      };
+      const pick = <T>(items: T[]) => items[next(items.length)];
+      const multicall = { wait: pick([0, 10, 30]), batchSize: pick([1, 100, 300, 1024]) };
+      const batch = pick<unknown>([false, true, { wait: 10 }, { wait: 30, batchSize: 3 }, { batchSize: 1 }, { batchSize: 2 }]);
+      // Reads whose requests viem shares while one is in flight (a block
+      // number, a block by number) are never repeated: whether the first
+      // came back by a later step is up to real I/O, not the fake clock.
+      const steps = Array.from({ length: 4 + next(10) }, () => {
+        const i = 1 + next(30);
+        return pick([
+          { read: "readContract", i },
+          { read: "readContract", i },
+          { read: "getTransactionCount", i },
+          { read: "getBalance", i },
+          { read: "call", i },
+          { read: "getCode", i },
+          { read: "getBlock", i },
+          { gap: pick([1, 5, 10, 15, 30, 40]) },
+          { gap: pick([1, 5, 10, 15, 30, 40]) },
+        ]);
+      });
+      const run = async (c: any) => {
+        // Each read is handled as it is made: one can fail in a later gap.
+        const reads: Promise<unknown>[] = [];
+        const read = (made: Promise<unknown>) => reads.push(made.catch((error) => `${error.name}: ${error.shortMessage}`));
+        for (const step of steps) {
+          if ("gap" in step) await vi.advanceTimersByTimeAsync(step.gap);
+          else if (step.read === "readContract") read(c.readContract({ address: token, abi, functionName: "balanceOf", args: [addresses[step.i]] }));
+          else if (step.read === "call") read(c.call({ to: token, data: viem.encodeFunctionData({ abi, functionName: "balanceOf", args: [addresses[step.i]] }) }));
+          else if (step.read === "getBlock") read(c.getBlock({ blockNumber: BigInt(reads.length) }));
+          else read(c[step.read]({ address: addresses[step.i] }));
+        }
+        // Until every read settles: a read viem's call makes again (a
+        // reverted multicall part) starts its timers once the replies come.
+        let settled = false;
+        const all = Promise.all(reads).finally(() => (settled = true));
+        while (!settled) {
+          await new Promise((resolve) => setImmediate(resolve));
+          await vi.advanceTimersByTimeAsync(5);
+        }
+        return all;
+      };
+      // The fake clock runs ahead of the replies: no request times out.
+      const transport = { batch, timeout: 600_000 };
+      await same(run, { client: { batch: { multicall } }, transport, concurrentRequests: true }).catch((error) => {
+        const json = (value: unknown) => JSON.stringify(value, (_, v) => (typeof v === "bigint" ? `${v}n` : v));
+        throw new Error(`seed ${seed}: ${json({ multicall, batch, steps })}\n${error.message}\nenvio/viem: ${json(error.actual)}\nviem: ${json(error.expected)}`);
+      });
+    }
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 test("actions deduplicate their requests as viem's do", async () => {

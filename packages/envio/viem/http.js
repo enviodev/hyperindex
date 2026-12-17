@@ -4,7 +4,6 @@
 // viem's; only the request itself leaves the JS thread, which is where
 // `fetch` spends ~300µs of CPU per call.
 
-import { AsyncLocalStorage } from "node:async_hooks";
 import { getCACertificates } from "node:tls";
 import * as viem from "./vendor/js/index.js";
 import { native } from "./native.js";
@@ -143,9 +142,8 @@ const partKey = (block, target, callData) => `${block} ${target.toLowerCase()} $
 
 // A 200 response to viem's aggregate3 call (or batch of them) with `parts`;
 // a request they don't answer goes to `fetch`.
-const partsResponse = (parts) => (url, init) => {
-  const request = JSON.parse(init.body);
-  const replyTo = ({ id, method, params }) => {
+const partsResponse = (parts) =>
+  answering(({ id, method, params }) => {
     if (method !== "eth_call") return undefined;
     const [{ data }, block] = params;
     let calls;
@@ -158,19 +156,33 @@ const partsResponse = (parts) => (url, init) => {
     if (result.includes(undefined)) return undefined;
     const encoded = viem.encodeFunctionResult({ abi: viem.multicall3Abi, functionName: "aggregate3", result });
     return `{"jsonrpc":"2.0","id":${JSON.stringify(id)},"result":"${encoded}"}`;
-  };
-  const replies = (Array.isArray(request) ? request : [request]).map(replyTo);
-  if (replies.includes(undefined)) return fetch(url, init);
-  const body = Array.isArray(request) ? `[${replies.join(",")}]` : replies[0];
-  return Promise.resolve(new NativeResponse(200, "", new SuccessHeaders("application/json"), body));
-};
+  });
 
 // A 200 response with `reply` (`result` and `error` as JSON text) to the
 // request, or to each request of a batch.
-const replyResponse = (reply) => (url, init) => {
-  const request = JSON.parse(init.body);
-  const withId = ({ id }) => `{"jsonrpc":"2.0","id":${JSON.stringify(id)},${reply.slice(1)}`;
-  const body = Array.isArray(request) ? `[${request.map(withId).join(",")}]` : withId(request);
+const replyResponse = (reply) => answering(({ id }) => `{"jsonrpc":"2.0","id":${JSON.stringify(id)},${reply.slice(1)}`);
+
+// A `fetch` that answers each JSON-RPC request with `replyTo(request)`'s
+// reply text, in a 200 response; where that is undefined, `fetch` sends
+// them. `replyTo` stays on it, for a body whose requests other answers
+// answer too.
+const answering = (replyTo) => {
+  const respond = (url, init) => respondWith(JSON.parse(init.body), [replyTo]) ?? fetch(url, init);
+  respond.replyTo = replyTo;
+  return respond;
+};
+
+// A 200 response to `request` (one or a batch) with, for each, the reply of
+// the first of `replyTos` that has one; undefined where one has none.
+const respondWith = (request, replyTos) => {
+  const replies = [];
+  for (const one of Array.isArray(request) ? request : [request]) {
+    let reply;
+    for (const replyTo of replyTos) if ((reply = replyTo(one)) !== undefined) break;
+    if (reply === undefined) return undefined;
+    replies.push(reply);
+  }
+  const body = Array.isArray(request) ? `[${replies.join(",")}]` : replies[0];
   return Promise.resolve(new NativeResponse(200, "", new SuccessHeaders("application/json"), body));
 };
 
@@ -299,10 +311,34 @@ const readMethods = new Set([
   "trace_transaction", "trace_block", "trace_filter", "trace_call", "trace_replayTransaction", "trace_replayBlockTransactions",
 ]);
 
-// The response the addon already got for the request viem's `replayed`
-// transport (below) is making: its `fetch` answers with it.
-const replayedResponse = new AsyncLocalStorage();
-const replayFetch = (url, init) => replayedResponse.getStore()(url, init);
+// The responses the addon already got for the requests viem's `replayed`
+// transport (below) is making, by request: its `fetch` answers with the
+// response of a request in its body. Found by the body, not by async
+// context: with a JSON-RPC batch, viem's fetch runs in its batch timer,
+// which carries no context under fake timers and that of the first replay
+// under real ones.
+const replayedResponses = new Map();
+const replayKey = (method, params) => viem.stringify([method, params ?? null]);
+const replayFetch = (url, init) => {
+  let request;
+  try {
+    request = JSON.parse(init.body);
+  } catch {
+    return fetch(url, init);
+  }
+  // The answers of the requests in the body: one batch can hold requests
+  // of several, which viem made again in its batch's wait.
+  const responses = new Set();
+  for (const { method, params } of Array.isArray(request) ? request : [request])
+    for (const response of replayedResponses.get(replayKey(method, params)) ?? []) responses.add(response);
+  if (responses.size === 0) return fetch(url, init);
+  const replyTos = [...responses].map((response) => response.replyTo);
+  if (responses.size > 1 && replyTos.every((replyTo) => replyTo !== undefined)) {
+    const response = respondWith(request, replyTos);
+    if (response !== undefined) return response;
+  }
+  return [...responses][0](url, init);
+};
 
 const withNativeCalls = (config, makeTransport) => (params) => {
   const transport = makeTransport(params);
@@ -326,7 +362,19 @@ const withNativeCalls = (config, makeTransport) => (params) => {
     const viemRequest = transport.config.request;
     // viem's request with the response the addon got.
     const replayed = viem.http(transport.value.url, { ...config, fetchFn: replayFetch })(params).config.request;
-    const replay = (args, options, response) => replayedResponse.run(response, () => replayed(args, options));
+    const replay = (args, options, response) => {
+      const key = replayKey(args.method, args.params);
+      const responses = replayedResponses.get(key) ?? [];
+      responses.push(response);
+      replayedResponses.set(key, responses);
+      const done = () => {
+        responses.splice(responses.indexOf(response), 1);
+        if (responses.length === 0 && replayedResponses.get(key) === responses) replayedResponses.delete(key);
+      };
+      const replying = replayed(args, options);
+      replying.then(done, done);
+      return replying;
+    };
     const request = (args, options) => {
       const { method, params } = args;
       if (options?.signal !== undefined) {
@@ -422,12 +470,13 @@ const requestOptionsOf = (answer) => {
 };
 
 // Whether viem's request `args` with `answer` is its first attempt, which
-// answers with it; viem's retries are sent.
-const firstAttempt = (answer, { method, params }) => {
-  const request = viem.stringify([method, params]);
-  answer.answered ??= new Set();
-  if (answer.answered.has(request)) return false;
-  answer.answered.add(request);
+// answers with it; viem's retries are sent. viem retries with the same
+// `args` object, and each call it makes has its own: two identical calls
+// that share an answer are each a first attempt.
+const firstAttempt = (answer, args) => {
+  answer.answered ??= new WeakSet();
+  if (answer.answered.has(args)) return false;
+  answer.answered.add(args);
   return true;
 };
 
