@@ -5,6 +5,9 @@
 //     exit 0: the pinned version is the latest
 //     exit 1: the latest changes the source of an overridden function (report printed)
 //     exit 2: the latest is newer, and no overridden function's source changed: safe to bump
+//   node scripts/drift.ts --main        compare the pinned viem with viem's main branch, unreleased:
+//     the changes the next release will likely bring to overridden functions
+//     exit 0: none; exit 1: some (report printed)
 //   node scripts/drift.ts --check-lock  verify viem-sources.lock.json against the pinned version
 //     exit 0: matches; exit 1: stale
 //   node scripts/drift.ts --update-lock rewrite viem-sources.lock.json for the pinned version
@@ -148,9 +151,9 @@ const truncate = (text: string, maxLines: number) => {
     : [...lines.slice(0, maxLines), `... ${lines.length - maxLines} more lines`].join("\n");
 };
 
-const compareWithLatest = (names: string[]): number => {
+const compareWithLatest = (names: string[], target: "latest" | "main"): number => {
   const pinned = pinnedVersion();
-  const latest = latestVersion();
+  const latest = target === "main" ? "main" : latestVersion();
   if (latest === pinned) {
     console.log(`viem@${pinned} is the latest release.`);
     return 0;
@@ -179,6 +182,10 @@ const compareWithLatest = (names: string[]): number => {
     return changed.length > 0 ? [`${name}: ${changed.join(", ")}`] : [];
   });
 
+  if (affected.length === 0 && target === "main") {
+    console.log(`viem's main branch changes no source behind the ${names.length} overridden functions (pinned: ${pinned}).`);
+    return 0;
+  }
   if (affected.length === 0) {
     console.log(
       `viem@${latest} is out (pinned: ${pinned}). No source behind the ${names.length} overridden functions changed: ` +
@@ -186,15 +193,21 @@ const compareWithLatest = (names: string[]): number => {
     );
     return 2;
   }
-  console.log(`viem@${latest} is out (pinned: ${pinned}) and changes the source of overridden functions:\n`);
+  console.log(
+    target === "main"
+      ? `viem's main branch, unreleased, changes the source of overridden functions (pinned: ${pinned}):\n`
+      : `viem@${latest} is out (pinned: ${pinned}) and changes the source of overridden functions:\n`,
+  );
   console.log(affected.map((line) => `  ${line}`).join("\n"));
   for (const [file, diff] of changedFiles) {
     console.log(`\n--- ${file}`);
     console.log(diff === "added" || diff === "deleted" ? `  ${diff} in ${latest}` : truncate(diff, diffLinesPerFile));
   }
   console.log(
-    "\nPort each change to its override in packages/envio/viem and packages/viem/src, bump viem, " +
-      "run `pnpm upstream`, then `node scripts/drift.ts --update-lock`.",
+    target === "main"
+      ? "\nOnce a release brings them, `node scripts/drift.ts` reports them again: port each then. envio/viem matches the latest release, not main."
+      : "\nPort each change to its override in packages/envio/viem and packages/viem/src, bump viem, " +
+          "run `pnpm upstream`, then `node scripts/drift.ts --update-lock`.",
   );
   return 1;
 };
@@ -204,8 +217,9 @@ try {
   const mode = process.argv[2];
   if (mode === "--check-lock") process.exit(checkLock(names));
   if (mode === "--update-lock") process.exit(updateLock(names));
-  if (mode !== undefined) throw new Error(`Unknown argument ${mode}: expected --check-lock, --update-lock or none.`);
-  process.exit(compareWithLatest(names));
+  if (mode === "--main") process.exit(compareWithLatest(names, "main"));
+  if (mode !== undefined) throw new Error(`Unknown argument ${mode}: expected --main, --check-lock, --update-lock or none.`);
+  process.exit(compareWithLatest(names, "latest"));
 } catch (error) {
   console.error(error);
   process.exit(3);

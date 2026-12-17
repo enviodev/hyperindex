@@ -333,3 +333,8 @@ bump `viem` in `packages/envio/package.json` and in this package, then run
 `pnpm drift --update-lock`, `pnpm test` and `pnpm upstream`. A release that
 adds or removes a subpath fails the vendoring with the `./viem/<subpath>`
 entries `packages/envio/package.json`'s exports map must list.
+
+`pnpm drift:main` prints the same report for viem's main branch, which no
+release has yet: what the next release will likely change in overridden
+functions, to plan its port. envio/viem matches the latest release, so
+nothing is ported from main.

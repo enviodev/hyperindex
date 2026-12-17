@@ -9,7 +9,8 @@
     "live": "vitest run --config vitest.live.config.ts",
     "upstream": "node upstream/run.ts",
     "drift": "node scripts/drift.ts",
-    "drift:check-lock": "node scripts/drift.ts --check-lock"
+    "drift:check-lock": "node scripts/drift.ts --check-lock",
+    "drift:main": "node scripts/drift.ts --main"
   },
   "dependencies": {
     "envio": "link:../envio"

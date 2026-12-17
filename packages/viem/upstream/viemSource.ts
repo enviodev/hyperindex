@@ -22,17 +22,18 @@ export const latestVersion = (): string =>
 
 /**
  * viem's `src/` and `test/` at the `viem@<version>` tag, cloned once into
- * `upstream/.cache/viem-<version>`. Returns the checkout's root.
+ * `upstream/.cache/viem-<version>`, or, for `main`, at the head of viem's
+ * main branch, cloned again each time. Returns the checkout's root.
  */
 export const viemSource = (version: string): string => {
   const dir = join(cacheDir, `viem-${version}`);
   const completeMarker = join(dir, ".envio-complete");
-  if (existsSync(completeMarker)) return dir;
+  if (version !== "main" && existsSync(completeMarker)) return dir;
   rmSync(dir, { recursive: true, force: true });
   const git = (...args: string[]) => execFileSync("git", args, { stdio: ["ignore", "ignore", "inherit"] });
   console.log(`Fetching viem@${version} source into ${relative(packageDir, dir)}`);
   git(
-    "clone", "--quiet", "--depth", "1", "--branch", `viem@${version}`,
+    "clone", "--quiet", "--depth", "1", "--branch", version === "main" ? "main" : `viem@${version}`,
     "--filter=blob:none", "--no-checkout", "https://github.com/wevm/viem.git", dir,
   );
   git("-C", dir, "sparse-checkout", "set", "--no-cone", "/src/", "/test/", "/tsconfig.base.json");
