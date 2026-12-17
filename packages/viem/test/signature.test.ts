@@ -60,7 +60,9 @@ test("recoverAddress and recoverPublicKey match viem", async () => {
         }
       },
     ),
-    runs,
+    // Each run compares 128 recoveries, nearly all the time viem's own
+    // secp256k1 in JS: 400 runs took 60 s on Node 24, the test timeout.
+    { numRuns: 100 },
   );
 });
 

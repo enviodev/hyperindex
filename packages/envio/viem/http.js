@@ -125,9 +125,9 @@ const responseOf = (status, contentType, body, headers, statusText, maxResponseB
 };
 
 // The response Node's fetch makes of `bytes` that came with
-// `contentEncoding`: undici 6's `onHeaders` (Node 22's fetch), whose
-// decoders the addon's client has no match for where a stream is cut short,
-// trails bytes or lists more than one coding.
+// `contentEncoding`: undici's `onHeaders` (Node's fetch), whose decoders
+// the addon's client has no match for where a stream is cut short, trails
+// bytes or lists more than one coding.
 const decodedResponse = (status, statusText, headers, bytes, contentEncoding) => {
   const codings = contentEncoding.toLowerCase().split(",");
   if (codings.length > 5)
@@ -145,6 +145,8 @@ const decodedResponse = (status, statusText, headers, bytes, contentEncoding) =>
       decoders.push(
         zlib.createBrotliDecompress({ flush: zlib.constants.BROTLI_OPERATION_FLUSH, finishFlush: zlib.constants.BROTLI_OPERATION_FLUSH }),
       );
+    else if (coding === "zstd" && fetchUndoesZstd)
+      decoders.push(zlib.createZstdDecompress({ flush: zlib.constants.ZSTD_e_continue, finishFlush: zlib.constants.ZSTD_e_end }));
     else {
       decoders = [];
       break;
@@ -168,7 +170,12 @@ const decodedResponse = (status, statusText, headers, bytes, contentEncoding) =>
   return Promise.resolve(new Response(body, { status, statusText, headers }));
 };
 
-// undici 6's `createInflate`: a zlib stream where the first byte says so,
+// Node's fetch undoes zstd from undici 7.11 on (Node 24), where zlib has
+// it; Node 22's undici 6 leaves it as an unknown coding.
+const [undiciMajor, undiciMinor] = (process.versions.undici ?? "0.0").split(".").map(Number);
+const fetchUndoesZstd = typeof zlib.createZstdDecompress === "function" && (undiciMajor > 7 || (undiciMajor === 7 && undiciMinor >= 11));
+
+// undici's `createInflate`: a zlib stream where the first byte says so,
 // else raw deflate.
 class InflateStream extends Transform {
   constructor(options) {

@@ -692,7 +692,10 @@ test("a response's body reads as Node's fetch reads it: its content codings, a s
     "twice, listed once": (text) => ["gzip", zlib.gzipSync(gzip(text))],
     "two members": (text) => ["gzip", Buffer.concat([gzip(text.slice(0, 9)), gzip(text.slice(9))])],
     "a trailing comma": (text) => ["gzip,", gzip(text)],
-    "unknown coding": (text) => ["zstd", Buffer.from(text)],
+    // Node 24's fetch undoes zstd, Node 22's leaves it: as the running Node's.
+    "zstd, not compressed": (text) => ["zstd", Buffer.from(text)],
+    zstd: (text) => ["zstd", zlib.zstdCompressSync(text)],
+    "unknown coding": (text) => ["compress", Buffer.from(text)],
     identity: (text) => ["identity", Buffer.from(text)],
     "six codings": (text) => ["identity,identity,identity,identity,identity,identity", Buffer.from(text)],
     "gzip, not compressed": (text) => ["gzip", Buffer.from(text)],
