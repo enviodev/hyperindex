@@ -355,14 +355,17 @@ const fuzzReads = async (seeds: number, retryCounts: number[], compare: { concur
       // came back by a later step is up to real I/O, not the fake clock.
       const steps = Array.from({ length: 4 + next(10) }, () => {
         const i = 1 + next(30);
+        // A block of its own puts a call in a multicall batch of its own.
+        const blockNumber = pick([undefined, undefined, 7n, 8n]);
         return pick([
-          { read: "readContract", i },
-          { read: "readContract", i },
+          { read: "readContract", i, blockNumber },
+          { read: "readContract", i, blockNumber },
           { read: "getTransactionCount", i },
-          { read: "getBalance", i },
-          { read: "call", i },
+          { read: "getBalance", i, blockNumber },
+          { read: "call", i, blockNumber },
           { read: "getCode", i },
           { read: "getBlock", i },
+          { read: "multicall", i, blockNumber },
           { gap: pick([1, 5, 10, 15, 30, 40]) },
           { gap: pick([1, 5, 10, 15, 30, 40]) },
         ]);
@@ -373,10 +376,24 @@ const fuzzReads = async (seeds: number, retryCounts: number[], compare: { concur
         const read = (made: Promise<unknown>) => reads.push(made.catch((error) => `${error.name}: ${error.shortMessage}`));
         for (const step of steps) {
           if ("gap" in step) await vi.advanceTimersByTimeAsync(step.gap);
-          else if (step.read === "readContract") read(c.readContract({ address: token, abi, functionName: "balanceOf", args: [addresses[step.i]] }));
-          else if (step.read === "call") read(c.call({ to: token, data: viem.encodeFunctionData({ abi, functionName: "balanceOf", args: [addresses[step.i]] }) }));
+          else if (step.read === "readContract")
+            read(c.readContract({ address: token, abi, functionName: "balanceOf", args: [addresses[step.i]], blockNumber: step.blockNumber }));
+          else if (step.read === "call")
+            read(c.call({ to: token, data: viem.encodeFunctionData({ abi, functionName: "balanceOf", args: [addresses[step.i]] }), blockNumber: step.blockNumber }));
           else if (step.read === "getBlock") read(c.getBlock({ blockNumber: BigInt(reads.length) }));
-          else read(c[step.read]({ address: addresses[step.i] }));
+          else if (step.read === "multicall")
+            read(
+              c.multicall({
+                contracts: [
+                  { address: token, abi, functionName: "balanceOf", args: [addresses[step.i]] },
+                  { address: token, abi, functionName: "name" },
+                  { address: token, abi, functionName: "info" },
+                  { address: token, abi, functionName: "nothing" },
+                ],
+                blockNumber: step.blockNumber,
+              }),
+            );
+          else read(c[step.read]({ address: addresses[step.i], blockNumber: step.blockNumber }));
         }
         // Until every read settles: a read viem's call makes again (a
         // reverted multicall part) starts its timers once the replies come.
