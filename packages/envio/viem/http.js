@@ -360,8 +360,11 @@ const withNativeCalls = (config, makeTransport) => (params) => {
     };
     // viem retries and deduplicates around this request, as around its own.
     const viemRequest = transport.config.request;
-    // viem's request with the response the addon got.
-    const replayed = viem.http(transport.value.url, { ...config, fetchFn: replayFetch })(params).config.request;
+    // viem's request with the response the addon got. Its batch waits no
+    // more: the request already did, and the requests of one answer are
+    // made together.
+    const replayBatch = batch && { ...(typeof batch === "object" ? batch : {}), wait: 0 };
+    const replayed = viem.http(transport.value.url, { ...config, batch: replayBatch, fetchFn: replayFetch })(params).config.request;
     const replay = (args, options, response) => {
       const key = replayKey(args.method, args.params);
       const responses = replayedResponses.get(key) ?? [];
@@ -378,18 +381,21 @@ const withNativeCalls = (config, makeTransport) => (params) => {
     const request = (args, options) => {
       const { method, params } = args;
       if (options?.signal !== undefined) {
-        // The first attempt of a request an action already made natively
-        // fails as the native request below would have.
         const answer = replaying.get(options.signal);
-        if (answer === undefined || !firstAttempt(answer, args)) {
-          // A request viem sends goes without a signal of this module's:
-          // viem batches requests by their signal, and it would send this
-          // one without. A first attempt keeps its answer's, so it batches
-          // with the requests that answer answers.
-          return viemRequest(args, answer !== undefined || options.signal === viemOnly ? undefined : options);
+        if (answer === undefined) {
+          // The app's own signal, which only viem's fetch takes, or one
+          // that keeps a request off the native path: viem sends it, as it
+          // would without one (viem batches requests by their signal).
+          return viemRequest(args, options.signal === viemOnly ? undefined : options);
         }
-        if (answer.response !== undefined) return replay(args, options, answer.response);
-        return Promise.reject(new viem.RpcRequestError({ body: { method, params }, error: answer.error, url: transport.value.url }));
+        // The first attempt of a request an action already made natively
+        // fails as the native request did, batched with the requests of
+        // that answer; viem's retries are sent as its others, below.
+        if (firstAttempt(answer, args)) {
+          if (answer.response !== undefined) return replay(args, options, answer.response);
+          return Promise.reject(new viem.RpcRequestError({ body: { method, params }, error: answer.error, url: transport.value.url }));
+        }
+        options = undefined;
       }
       if (!readMethods.has(method)) return viemRequest(args, options);
       const fallback = (answer) =>
@@ -474,6 +480,10 @@ const requestOptionsOf = (answer) => {
   }
   return answer.requestOptions;
 };
+
+// Whether viem's request options carry an answer the addon got: those of
+// a call it already made.
+export const answered = (requestOptions) => requestOptions?.signal !== undefined && replaying.has(requestOptions.signal);
 
 // Whether viem's request `args` with `answer` is its first attempt, which
 // answers with it; viem's retries are sent. viem retries with the same

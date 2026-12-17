@@ -11,7 +11,7 @@ import { formatAbiItem } from "./vendor/js/utils.js";
 export * from "./vendor/js/index.js";
 export { http } from "./http.js";
 import * as viemActions from "./vendor/js/actions.js";
-import { Indexing, NotFound, nativeCallsOf, sendCall, sendIndexed, viemOnly } from "./http.js";
+import { Indexing, NotFound, answered, nativeCallsOf, sendCall, sendIndexed, viemOnly } from "./http.js";
 import { IndexedReply, eventLogMergerOf, eventLogsOf, fillEventLog, formatContextsOf, formatList, formatObject, topicAddressesOf, viemFormat } from "./format.js";
 import { celo, zksync } from "./vendor/js/internal/chain-formatters.js";
 
@@ -1535,6 +1535,16 @@ const multicallOf = (client, viemMulticall) => async (parameters) => {
 const addsNothingToACall = (formatter) =>
   formatter === undefined || formatter === celo.transactionRequest || formatter === zksync.transactionRequest;
 
+// The client viem's call makes a call with: where the addon already made
+// it (`requestOptions` with the answer it got), one that waits out no
+// multicall batch, as the call already did, so viem's error and retries
+// come when they would have; its calls still batch by that answer.
+const callClientOf = (client, requestOptions) => {
+  const multicall = client.batch?.multicall;
+  if (!multicall || !answered(requestOptions)) return client;
+  return { ...client, batch: { ...client.batch, multicall: { ...(typeof multicall === "object" ? multicall : {}), wait: 0 } } };
+};
+
 // `client`, its requests made with `signal`: for an action the addon
 // failed (see sendIndexed).
 const viemOnlyClient = (client, signal) => ({
@@ -1631,7 +1641,7 @@ const blockReadOf = (client, calls, name, method, convert, callsNatively) => asy
     const viaViem = async (requestOptions) => {
       const call = { to, data, blockNumber, blockTag, requestOptions };
       // viem's getAction: the client's call, else viem's on the client.
-      const result = await (client.call ?? ((parameters) => viemActions.call(client, parameters)))(call);
+      const result = await (client.call ?? ((parameters) => viemActions.call(callClientOf(client, requestOptions), parameters)))(call);
       return viem.decodeFunctionResult({ abi: viem.multicall3Abi, functionName: "getEthBalance", args: [address], data: result.data || "0x" });
     };
     return sendCall(calls, to, data, block, getEthBalancePlan(), viaViem, multicall, client.batch.multicall);
@@ -1815,7 +1825,7 @@ const UNDECODED = 0xffffffff;
 // its result, or its part, and makes its result or error.
 const callNatively = (client, calls, parameters) => {
   const viemCall = (requestOptions) =>
-    viemActions.call(client, requestOptions === undefined ? parameters : { ...parameters, requestOptions });
+    viemActions.call(callClientOf(client, requestOptions), requestOptions === undefined ? parameters : { ...parameters, requestOptions });
   if (typeof parameters !== "object" || parameters === null) return viemCall();
   const { to, data, blockNumber, blockTag, ...rest } = parameters;
   for (const key in rest) if (rest[key] !== undefined) return viemCall();
@@ -1864,6 +1874,6 @@ const readContractNatively = (client, calls, viemReadContract, parameters) => {
       multicall = viem.getChainContractAddress({ blockNumber, chain: client.chain, contract: "multicall3" });
     } catch {}
   }
-  const retry = (requestOptions) => viemReadContract({ ...parameters, requestOptions });
+  const retry = (requestOptions) => viemActions.readContract(callClientOf(client, requestOptions), { ...parameters, requestOptions });
   return sendCall(calls, address, data, block, entry.outputsPlan, retry, multicall, client.batch?.multicall);
 };

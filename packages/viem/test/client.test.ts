@@ -392,7 +392,6 @@ const fuzzReads = async (seeds: number, retryCounts: number[], compare: { concur
       const transport = { batch, retryCount, retryDelay: 1, timeout: 600_000 };
       await same(run, { client: { batch: { multicall } }, transport, ...compare }).catch((error) => {
         const json = (value: unknown) => JSON.stringify(value, (_, v) => (typeof v === "bigint" ? `${v}n` : v));
-        (globalThis as any).process.getBuiltinModule("node:fs").writeFileSync("/tmp/claude-0/s/827658762674/scratchpad/diff.json", json({ actual: error.actual, expected: error.expected, addresses }));
         throw new Error(`seed ${seed}: ${json({ multicall, batch, retryCount, steps })}\n${error.message}\nenvio/viem: ${json(error.actual)}\nviem: ${json(error.expected)}`);
       });
     }
@@ -406,7 +405,7 @@ test("random reads, gaps, waits and batch sizes get viem's results in viem's HTT
   await fuzzReads(600, [0], { concurrentRequests: true });
 });
 
-test("random reads that fail and are retried get viem's errors in viem's HTTP requests", async () => {
+test("random reads that fail and are retried get viem's errors and send viem's calls", async () => {
   // What fails is a property of the request, not of the batch it is in,
   // so both clients' fail alike: a request naming one address gets a
   // JSON-RPC internal error, which viem retries; another's, a revert.
@@ -416,6 +415,8 @@ test("random reads that fail and are retried get viem's errors in viem's HTTP re
     if (naming(request, 23)) return { body: { jsonrpc: "2.0", id: request.id, error: { code: 3, message: "execution reverted", data: "0x" } } };
     return answering(request, {});
   };
+  // How retries group into HTTP requests is left to the tests above: the
+  // fake clock moves in steps, and a retry's timers start between them.
   await fuzzReads(300, [0, 1, 2], { sameCalls: true });
 });
 
@@ -424,6 +425,33 @@ test("retries of reads that failed in one JSON-RPC batch go out in one batch, as
   const failing = (c: any) =>
     Promise.all([1, 2, 3].map((i) => c.getTransactionCount({ address: addresses[i] }).catch((error: any) => error.shortMessage)));
   for (const retryCount of [1, 2]) await same(failing, { transport: { batch: true, retryCount, retryDelay: 1 }, concurrentRequests: true });
+});
+
+test("a read that fails rejects after the client's batch waits, as viem's", async () => {
+  // Every call reverts, in an aggregate3 or alone.
+  const failedParts = (data: viem.Hex) =>
+    viem.encodeFunctionResult({
+      abi: viem.multicall3Abi,
+      functionName: "aggregate3",
+      result: viem.decodeFunctionData({ abi: viem.multicall3Abi, data }).args[0].map(() => ({ success: false, returnData: "0x" as const })),
+    });
+  handler = (request) =>
+    request.params[0].data.startsWith("0x82ad56cb")
+      ? { body: { jsonrpc: "2.0", id: request.id, result: failedParts(request.params[0].data) } }
+      : { body: { jsonrpc: "2.0", id: request.id, error: { code: 3, message: "execution reverted", data: "0x" } } };
+  // Real time: a wait is 200 ms, and a read late by one is past the 100 ms
+  // that I/O may take either way.
+  const settleTime = async (c: any) => {
+    const t0 = performance.now();
+    const reason = await c.readContract({ address: token, abi, functionName: "balanceOf", args: [addresses[1]] }).catch((error: any) => error.shortMessage);
+    return { reason, elapsed: performance.now() - t0 };
+  };
+  for (const [multicall, batch] of [[{ wait: 200 }, false], [false, { wait: 200 }], [{ wait: 200 }, { wait: 200 }]] as const) {
+    const timed = (lib: any) => settleTime(lib.createPublicClient({ chain: mainnet, batch: { multicall }, transport: lib.http(url, { batch, retryCount: 0 }) }));
+    const [viemRead, envioRead] = [await timed(viem), await timed(envio)];
+    const inTime = Math.abs(envioRead.elapsed - viemRead.elapsed) < 100;
+    expect({ reason: envioRead.reason, inTime }).toEqual({ reason: viemRead.reason, inTime: true });
+  }
 });
 
 test("actions deduplicate their requests as viem's do", async () => {
