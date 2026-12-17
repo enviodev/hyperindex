@@ -171,8 +171,14 @@ current-thread tokio runtime, on a thread of its own.
   the response to the first attempt of viem's own request, so viem builds
   the error and decides on retries, `retryCount`, `retryDelay` and a 429's
   `Retry-After` included, with no second request. Calls of one failed
-  batch share it, so viem batches them again as it would have. So does a
-  reply viem's action would reject: a `readContract` result that doesn't
+  batch share it, so viem batches them again as it would have: in the
+  order the addon sent them, which viem's actions reach each after its own
+  number of awaits, and with their failures reaching viem's retries in that
+  order too. A batch reply with fewer replies than requests fails the
+  whole batch, a request that no reply answers gets viem's `Missing
+  response for request.`, and a reply with neither `result` nor `error`
+  reads as `undefined`, as in viem's batch. A reply viem's action would
+  reject is shared the same way: a `readContract` result that doesn't
   decode, or a result its formatter throws on. A call batched through
   multicall3 whose part failed or doesn't decode gets that part when viem
   makes its multicall again. Each request viem makes again is answered by

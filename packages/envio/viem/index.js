@@ -1644,7 +1644,7 @@ const blockReadOf = (client, calls, name, method, convert, callsNatively) => asy
       const result = await (client.call ?? ((parameters) => viemActions.call(callClientOf(client, requestOptions), parameters)))(call);
       return viem.decodeFunctionResult({ abi: viem.multicall3Abi, functionName: "getEthBalance", args: [address], data: result.data || "0x" });
     };
-    return sendCall(calls, to, data, block, getEthBalancePlan(), viaViem, multicall, client.batch.multicall);
+    return sendCall(client, calls, to, data, block, getEthBalancePlan(), viaViem, multicall, client.batch.multicall);
   }
   const params = name === "getStorageAt" ? [address, slot, block] : [address, block];
   // viem dedupes getCode's and getTransactionCount's request at a block number.
@@ -1840,7 +1840,7 @@ const callNatively = (client, calls, parameters) => {
   try {
     multicall = viem.getChainContractAddress({ blockNumber, chain: client.chain, contract: "multicall3" });
   } catch {}
-  return sendCall(calls, to, data, block, UNDECODED, viemCall, multicall, client.batch.multicall);
+  return sendCall(client, calls, to, data, block, UNDECODED, viemCall, multicall, client.batch.multicall);
 };
 
 const readContractNatively = (client, calls, viemReadContract, parameters) => {
@@ -1875,5 +1875,5 @@ const readContractNatively = (client, calls, viemReadContract, parameters) => {
     } catch {}
   }
   const retry = (requestOptions) => viemActions.readContract(callClientOf(client, requestOptions), { ...parameters, requestOptions });
-  return sendCall(calls, address, data, block, entry.outputsPlan, retry, multicall, client.batch?.multicall);
+  return sendCall(client, calls, address, data, block, entry.outputsPlan, retry, multicall, client.batch?.multicall);
 };

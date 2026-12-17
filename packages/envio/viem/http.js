@@ -432,6 +432,44 @@ const replayFetch = (url, init) => {
   return [...responses][0](url, init);
 };
 
+// The requests the addon sent that failed in this pass of `deliver`, each
+// with what viem's request made again for it looks like, and those requests
+// made again so far. They start together once the pass's actions have made
+// them all, in the order the addon sent the requests: viem batches them
+// again in the order they start, and its actions get to them each after
+// its own number of awaits.
+let failedOfPass;
+let replaysOfPass;
+const noteFailed = (failed) => {
+  if (failedOfPass === undefined) {
+    failedOfPass = [];
+    replaysOfPass = [];
+    setImmediate(startReplays);
+  }
+  failedOfPass.push(failed);
+};
+const startReplays = () => {
+  const replays = replaysOfPass.sort((a, b) => (a.order === b.order ? 0 : a.order < b.order ? -1 : 1));
+  failedOfPass = replaysOfPass = undefined;
+  for (const replay of replays) replay.start();
+};
+// The id of the failed request that viem's request `args` makes again; last
+// where none matches (an aggregate3 call viem's multicall makes of parts).
+const failedIdOf = (args) => {
+  let json;
+  for (const failed of failedOfPass) {
+    if (failed.method !== args.method) continue;
+    if (failed.to === undefined) {
+      json ??= args.params === undefined ? undefined : viem.stringify(args.params);
+      if (json === failed.json) return failed.id;
+      continue;
+    }
+    const [call, block] = Array.isArray(args.params) ? args.params : [];
+    if (call?.data === failed.data && call?.to?.toLowerCase() === failed.to.toLowerCase() && block === failed.block) return failed.id;
+  }
+  return Infinity;
+};
+
 // The transports one `http()` makes share, by URL and timeout, their
 // batches, as viem's share theirs (viem's `fallback` makes its transports
 // again for each request), and so the addon's endpoint that keeps them.
@@ -473,18 +511,27 @@ const withNativeCallsOf = (config, transport, params, sharedByUrl) => {
     // viem retries and deduplicates around this request, as around its own.
     const viemRequest = transport.config.request;
     const replayed = shared.replayTransport(params).config.request;
-    const replay = (args, options, response) => {
-      const key = replayKey(args.method, args.params);
-      const responses = replayedResponses.get(key) ?? [];
-      responses.push(response);
-      replayedResponses.set(key, responses);
-      const done = () => {
-        responses.splice(responses.indexOf(response), 1);
-        if (responses.length === 0 && replayedResponses.get(key) === responses) replayedResponses.delete(key);
+    // `id`: the failed request's, where known.
+    const replay = (args, options, response, id) => {
+      const start = () => {
+        const key = replayKey(args.method, args.params);
+        const responses = replayedResponses.get(key) ?? [];
+        responses.push(response);
+        replayedResponses.set(key, responses);
+        const done = () => {
+          responses.splice(responses.indexOf(response), 1);
+          if (responses.length === 0 && replayedResponses.get(key) === responses) replayedResponses.delete(key);
+        };
+        const replying = replayed(args, options);
+        replying.then(done, done);
+        return replying;
       };
-      const replying = replayed(args, options);
-      replying.then(done, done);
-      return replying;
+      // A promise as deep either way: viem's retries of these requests are
+      // made in the order their failures reach it.
+      const started = new Promise((resolve) =>
+        failedOfPass === undefined ? resolve() : replaysOfPass.push({ order: id ?? failedIdOf(args), start: resolve }),
+      );
+      return started.then(start);
     };
     const request = (args, options) => {
       const { method, params } = args;
@@ -500,14 +547,23 @@ const withNativeCallsOf = (config, transport, params, sharedByUrl) => {
         // fails as the native request did, batched with the requests of
         // that answer; viem's retries are sent as its others, below.
         if (firstAttempt(answer, args)) {
-          if (answer.response !== undefined) return replay(args, options, answer.response);
+          // Adopted by a promise, as the replay of a request this
+          // transport sent is by its `queued` promise: viem's retries are
+          // made in the order the failures reach them.
+          if (answer.response !== undefined) return new Promise((resolve) => resolve(replay(args, options, answer.response)));
           return Promise.reject(new viem.RpcRequestError({ body: { method, params }, error: answer.error, url: transport.value.url }));
         }
         options = undefined;
       }
       if (!readMethods.has(method)) return viemRequest(args, options);
-      const fallback = (answer) =>
-        answer === undefined || !firstAttempt(answer, args) ? viemRequest(args, options) : replay(args, options, answer.response);
+      // With its answer's signal, as an action's call that shares the
+      // answer: viem batches requests by signal, so the requests of one
+      // answer, and only they, go out together again.
+      const fallback = (answer) => {
+        if (answer === undefined || !firstAttempt(answer, args)) return viemRequest(args, options);
+        noteFailed({ id, method, json });
+        return replay(args, { ...options, signal: requestOptionsOf(answer).signal }, answer.response, id);
+      };
       let json;
       try {
         json = params === undefined ? undefined : viem.stringify(params);
@@ -631,15 +687,17 @@ const start = () => {
 // makes the call through viem with those request options (ones that replay
 // what the addon got, if anything). `multicall` is the
 // multicall3 contract to batch the call through, or undefined, with viem's
-// `batch.multicall` options.
-export const sendCall = (calls, to, data, block, plan, fallback, multicall, multicallOptions) => {
+// `batch.multicall` options; `client`'s calls batch apart from those of
+// other clients on the same transport, as viem's do.
+export const sendCall = (client, calls, to, data, block, plan, fallback, multicall, multicallOptions) => {
   start();
   calls.endpoint ??= endpointOf(calls);
   const { batchSize = 1024, wait = 0 } = typeof multicallOptions === "object" ? multicallOptions : {};
-  const id = scheduled(calls, native.rpcCall(calls.endpoint, to, data, block, plan, multicall, batchSize), wait);
+  const id = scheduled(calls, native.rpcCall(calls.endpoint, to, data, block, plan, multicall, batchSize, client.uid), wait);
   if (id === undefined) return fallback({ signal: viemOnly });
   const retry = (answer, part) => {
     if (part !== undefined) answer.parts.set(partKey(block, to, data), JSON.parse(part));
+    noteFailed({ id, method: "eth_call", to, data, block });
     return fallback(requestOptionsOf(answer));
   };
   return queued(calls, id, retry);
@@ -673,7 +731,10 @@ export const sendIndexed = (calls, method, params, onReply, fallback, indexing =
     calls.endpoint ??= endpointOf(calls);
     const id = scheduled(calls, native.rpcRequest(calls.endpoint, method, json, indexing));
     if (id === undefined) return fallback(viemOnly);
-    reply = queued(calls, id, (answer) => new Unanswered(answer));
+    reply = queued(calls, id, (answer) => {
+      noteFailed({ id, method, json });
+      return new Unanswered(answer);
+    });
     if (key !== undefined) {
       calls.requestsInFlight ??= new Map();
       calls.requestsInFlight.set(key, reply);

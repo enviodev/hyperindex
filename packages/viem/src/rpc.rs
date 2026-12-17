@@ -143,9 +143,21 @@ struct Endpoint {
 
 /// A call's multicall3 batching, as viem's `batch.multicall`.
 struct Multicall {
+    /// The client's `uid`: as viem's, each client batches its own calls,
+    /// also where clients share a transport.
+    client: String,
     address: String,
     /// The most calldata bytes one aggregate3 call takes (`batchSize`).
     batch_size: usize,
+}
+
+/// What a multicall batch is for: one client's calls to one multicall3
+/// contract at one block.
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct BatchKey {
+    client: String,
+    address: String,
+    block: String,
 }
 
 /// A call queued in its endpoint's `Schedule`.
@@ -381,6 +393,7 @@ unsafe extern "C" fn deliver_all(
                 unsafe {
                     let mut extra = napi::undefined(env);
                     let (status, value) = match (call.data, call.plan) {
+                        (Some(reply), _) if call.reply => (3.0, napi::utf8(env, &reply)),
                         (Some(json), None) => match call.index {
                             Some(index) => {
                                 extra = napi::int32_array(env, &index);
@@ -391,7 +404,6 @@ unsafe extern "C" fn deliver_all(
                                 json_string(env, json),
                             ),
                         },
-                        (Some(reply), Some(_)) if call.reply => (3.0, napi::utf8(env, &reply)),
                         (Some(data), Some(plan)) => {
                             let value = crate::decode_with_plan(env, plan, &data, &mut rpc.hex);
                             let mut kind = 0i32;
@@ -795,14 +807,23 @@ fn plain(text: &str) -> bool {
     text.bytes().all(|b| b.is_ascii_alphanumeric())
 }
 
-/// `rpcCall(endpoint, to, data, block, plan, multicall, batchSize)`:
+/// `rpcCall(endpoint, to, data, block, plan, multicall, batchSize, client)`:
 /// queues `eth_call` of `data` at `to`, at `block` (a tag or hex number),
-/// through the multicall3 contract at `multicall` where that is a string.
+/// through the multicall3 contract at `multicall` where that is a string,
+/// in the multicall batch of the client whose `uid` is `client`.
 /// Returns its id, with what JS does next (`START_REQUESTS_TIMER`, ...) in
 /// the bits above it, or `undefined` where viem should make the call.
 pub(crate) unsafe extern "C" fn rpc_call(env: napi_env, info: napi_callback_info) -> napi_value {
-    let [endpoint, to, data, block, plan, multicall, batch_size] =
-        unsafe { napi::args::<7>(env, info) };
+    let [
+        endpoint,
+        to,
+        data,
+        block,
+        plan,
+        multicall,
+        batch_size,
+        client,
+    ] = unsafe { napi::args::<8>(env, info) };
     unsafe {
         let Some(rpc) = crate::instance(env).rpc.as_mut() else {
             return napi::undefined(env);
@@ -829,6 +850,7 @@ pub(crate) unsafe extern "C" fn rpc_call(env: napi_env, info: napi_callback_info
             let mut size = 0u32;
             napi::napi_get_value_uint32(env, batch_size, &mut size);
             Some(Multicall {
+                client: string(env, client).unwrap_or_default(),
                 address,
                 batch_size: size as usize,
             })
@@ -975,7 +997,7 @@ enum Pending {
 /// A multicall batch waiting for its timer: viem's scheduler of one
 /// multicall3 contract and block.
 struct Batch {
-    key: (String, String),
+    key: BatchKey,
     /// `batchSize`, in hex digits of calldata.
     limit: usize,
     size: usize,
@@ -992,7 +1014,7 @@ struct Schedule {
     batch_size: usize,
     requests: Vec<Pending>,
     batches: std::collections::HashMap<u32, Batch>,
-    batch_ids: std::collections::HashMap<(String, String), u32>,
+    batch_ids: std::collections::HashMap<BatchKey, u32>,
     next_batch_id: u32,
     /// The batch the last call joined: calls made together mostly share one.
     last_batch: Option<u32>,
@@ -1050,19 +1072,22 @@ impl Schedule {
             _ => return self.enqueue(Pending::One(call)),
         };
         let last = self.last_batch.filter(|id| {
-            self.batches
-                .get(id)
-                .is_some_and(|batch| batch.key.0 == multicall.address && batch.key.1 == *block)
+            self.batches.get(id).is_some_and(|batch| {
+                batch.key.address == multicall.address
+                    && batch.key.block == *block
+                    && batch.key.client == multicall.client
+            })
         });
-        let found = last.or_else(|| {
-            self.batch_ids
-                .get(&(multicall.address.clone(), block.clone()))
-                .copied()
-        });
+        let key = || BatchKey {
+            client: multicall.client.clone(),
+            address: multicall.address.clone(),
+            block: block.clone(),
+        };
+        let found = last.or_else(|| self.batch_ids.get(&key()).copied());
         let id = match found {
             Some(id) => id,
             None => {
-                let key = (multicall.address.clone(), block.clone());
+                let key = key();
                 while self.batches.contains_key(&self.next_batch_id) {
                     self.next_batch_id = (self.next_batch_id + 1) % BATCH_IDS;
                 }
@@ -1088,7 +1113,7 @@ impl Schedule {
         if !batch.calls.is_empty() && batch.size + size > batch.limit {
             let calls = std::mem::take(&mut batch.calls);
             batch.size = 0;
-            let (address, block) = batch.key.clone();
+            let BatchKey { address, block, .. } = batch.key.clone();
             flags |= self.enqueue(Pending::Aggregate {
                 address,
                 block,
@@ -1123,7 +1148,7 @@ impl Schedule {
                 if batch.calls.is_empty() {
                     return 0;
                 }
-                let (address, block) = batch.key;
+                let BatchKey { address, block, .. } = batch.key;
                 self.enqueue(Pending::Aggregate {
                     address,
                     block,
@@ -1473,6 +1498,9 @@ fn present<'de, D: serde::Deserializer<'de>>(
     serde::Deserialize::deserialize(deserializer).map(Some)
 }
 
+/// viem's JSON-RPC error for a request of a batch that no reply answers.
+const MISSING_RESPONSE: &[u8] = br#"{"code":-32603,"message":"Missing response for request."}"#;
+
 /// A wire call's answer: a call's bytes or a request's `result` JSON, or a
 /// request's JSON-RPC `error` JSON.
 enum Answer {
@@ -1648,6 +1676,9 @@ async fn send_calls(
                     Some(Answer::Error(error.get().as_bytes().to_vec()))
                 }
                 (_, Some(result)) => Some(Answer::Result(result.get().as_bytes().to_vec())),
+                // In a batch, viem's request reads it as a result of
+                // `undefined`; alone, it is no JSON-RPC response.
+                (_, None) if batched => Some(Answer::Reply(reply_text(reply))),
                 (_, None) => None,
             };
         }
@@ -1671,9 +1702,14 @@ async fn send_calls(
         })
     };
     if batched {
+        // Fewer replies than requests fail the whole batch, in viem's
+        // HTTP client.
         let Ok(replies) = serde_json::from_slice::<Vec<Reply<'_>>>(bytes) else {
             return Err(response);
         };
+        if replies.len() < wires.len() {
+            return Err(response);
+        }
         // As viem: a reply goes to the request of its id, which a server can
         // echo as a string; replies with no requested id fill the requests
         // left without one, in order.
@@ -1698,11 +1734,18 @@ async fn send_calls(
         Ok(replied
             .into_iter()
             .zip(wires)
-            .map(|(reply, wire)| {
-                reply
-                    .or_else(|| unattributed.next())
-                    .and_then(|reply| data_of(reply, wire.kind))
-            })
+            .map(
+                |(reply, wire)| match reply.or_else(|| unattributed.next()) {
+                    Some(reply) => data_of(reply, wire.kind),
+                    // viem's error for a request that no reply answers.
+                    None => Some(match wire.kind {
+                        WireKind::Request | WireKind::IndexedRequest(_) => {
+                            Answer::Error(MISSING_RESPONSE.to_vec())
+                        }
+                        _ => Answer::Reply([br#"{"error":"#, MISSING_RESPONSE, b"}"].concat()),
+                    }),
+                },
+            )
             .collect())
     } else {
         let answer = serde_json::from_slice::<Reply<'_>>(bytes)

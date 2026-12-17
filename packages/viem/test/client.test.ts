@@ -155,14 +155,24 @@ const same = async (
     /** Applied to both error messages before they are compared. */
     normalize?: (message: string) => string;
     extraRequests?: number;
+    /** The http transport behind viem's fallback, or shared by two clients that take reads in turn. */
+    shape?: "http" | "fallback" | "two clients";
   } = {},
 ) => {
-  const make = (lib: any) =>
-    lib.createPublicClient({
-      chain: options.chain === undefined ? mainnet : (lib === envio ? envioChains : viemChains)[options.chain],
-      ...options.client,
-      transport: lib.http(options.url ?? url, { retryCount: 0, ...options.transport }),
-    });
+  const make = (lib: any) => {
+    const transportConfig = { retryCount: 0, ...options.transport };
+    const http = lib.http(options.url ?? url, transportConfig);
+    const client = () =>
+      lib.createPublicClient({
+        chain: options.chain === undefined ? mainnet : (lib === envio ? envioChains : viemChains)[options.chain],
+        ...options.client,
+        transport: options.shape === "fallback" ? lib.fallback([http], { retryCount: transportConfig.retryCount, retryDelay: transportConfig.retryDelay }) : http,
+      });
+    if (options.shape !== "two clients") return client();
+    const clients = [client(), client()];
+    let turn = 0;
+    return new Proxy(clients[0], { get: (_, key) => clients[turn++ % 2][key] });
+  };
   seen.length = 0;
   const expected = await outcome(() => run(make(viem)));
   const viemRequests = requests();
@@ -351,19 +361,29 @@ test("calls made while a multicall batch waits join it, and requests made meanwh
 // random multicall and JSON-RPC waits and batch sizes, and `retryCounts`.
 // Timers are fake, as an app's tests may make them, so each gap and wait
 // fires in one order for both clients: real ones would race the gaps.
+// mulberry32: a whole number below n, the same for a seed on every run.
+// Not a bare LCG mod 2^31: its low bits repeat every few draws, so
+// `state % n` picked the same option at the same position for every seed.
+const seededRandom = (seed: number) => {
+  let state = seed | 0;
+  return (n: number) => {
+    state = (state + 0x6d2b79f5) | 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) % n;
+  };
+};
+
 const fuzzReads = async (seeds: number, retryCounts: number[], compare: { concurrentRequests: true } | { sameCalls: true }) => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   try {
     for (let seed = 1; seed <= seeds; seed++) {
-      let state = seed;
-      const next = (n: number) => {
-        state = (state * 1103515245 + 12345) % 2 ** 31;
-        return state % n;
-      };
+      const next = seededRandom(seed);
       const pick = <T>(items: T[]) => items[next(items.length)];
       const multicall = { wait: pick([0, 10, 30]), batchSize: pick([1, 100, 300, 1024]) };
       const batch = pick<unknown>([false, true, { wait: 10 }, { wait: 30, batchSize: 3 }, { batchSize: 1 }, { batchSize: 2 }]);
       const retryCount = pick(retryCounts);
+      const shape = pick(["http", "http", "fallback", "two clients"] as const);
       // Reads whose requests viem shares while one is in flight (a block
       // number, a block by number) are never repeated: whether the first
       // came back by a later step is up to real I/O, not the fake clock.
@@ -421,9 +441,9 @@ const fuzzReads = async (seeds: number, retryCounts: number[], compare: { concur
       };
       // The fake clock runs ahead of the replies: no request times out.
       const transport = { batch, retryCount, retryDelay: 1, timeout: 600_000 };
-      await same(run, { client: { batch: { multicall } }, transport, ...compare }).catch((error) => {
+      await same(run, { client: { batch: { multicall } }, transport, shape, ...compare }).catch((error) => {
         const json = (value: unknown) => JSON.stringify(value, (_, v) => (typeof v === "bigint" ? `${v}n` : v));
-        throw new Error(`seed ${seed}: ${json({ multicall, batch, retryCount, steps })}\n${error.message}\nenvio/viem: ${json(error.actual)}\nviem: ${json(error.expected)}`);
+        throw new Error(`seed ${seed}: ${json({ multicall, batch, retryCount, shape, steps })}\n${error.message}\nenvio/viem: ${json(error.actual)}\nviem: ${json(error.expected)}`);
       });
     }
   } finally {
@@ -490,11 +510,7 @@ test("random broken responses get viem's results and errors", async () => {
     },
   ];
   for (let seed = 1; seed <= 400; seed++) {
-    let state = seed;
-    const next = (n: number) => {
-      state = (state * 1103515245 + 12345) % 2 ** 31;
-      return state % n;
-    };
+    const next = seededRandom(seed);
     const corrupt = corruptions[next(corruptions.length)];
     const corruptionSeed = next(1000);
     // Which HTTP request is broken: each library sends the same ones.
@@ -860,10 +876,9 @@ test("batch replies in any order, with any ids, go to their requests as viem's d
   // A seeded shuffle, the same for both clients.
   const shuffled = (seed: number) => <T>(items: T[]) => {
     const out = [...items];
-    let state = seed;
+    const next = seededRandom(seed);
     for (let i = out.length - 1; i > 0; i--) {
-      state = (state * 1103515245 + 12345) % 2 ** 31;
-      const j = state % (i + 1);
+      const j = next(i + 1);
       [out[i], out[j]] = [out[j], out[i]];
     }
     return out;
