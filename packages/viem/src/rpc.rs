@@ -1833,9 +1833,9 @@ pub(crate) unsafe extern "C" fn rpc_request(env: napi_env, info: napi_callback_i
 /// place, and they leave the JS heap's young generation alone.
 const EXTERNAL_FROM: usize = 4096;
 
-/// Node passes the string's or buffer's pointer as `data`; the owning
-/// `Box<Vec<u8>>` travels as `hint`.
-unsafe extern "C" fn free_external(env: napi_env, _data: *mut c_void, hint: *mut c_void) {
+/// Node passes the string's pointer as `data`; the owning `Box<Vec<u8>>`
+/// travels as `hint`.
+unsafe extern "C" fn free_external_string(env: napi_env, _data: *mut c_void, hint: *mut c_void) {
     let json = unsafe { Box::from_raw(hint.cast::<Vec<u8>>()) };
     let mut total = 0;
     unsafe {
@@ -1847,6 +1847,11 @@ unsafe extern "C" fn free_external(env: napi_env, _data: *mut c_void, hint: *mut
     };
 }
 
+/// As `free_external_string`, for a buffer: V8 counted its bytes itself.
+unsafe extern "C" fn free_external_buffer(_env: napi_env, _data: *mut c_void, hint: *mut c_void) {
+    drop(unsafe { Box::from_raw(hint.cast::<Vec<u8>>()) });
+}
+
 /// An indexed reply as a Node `Buffer`, external when large, copied
 /// otherwise: JS copies each value out of it (`latin1Slice`), so a value an
 /// app keeps does not keep the reply alive, as a slice of a string would.
@@ -1854,10 +1859,9 @@ unsafe fn json_buffer(env: napi_env, json: Vec<u8>) -> napi_value {
     let mut result = ptr::null_mut();
     unsafe {
         if json.len() >= EXTERNAL_FROM {
-            // V8 does not see the buffer: report it, or GC runs too rarely.
-            let mut total = 0;
-            let capacity = i64::try_from(json.capacity()).unwrap_or(i64::MAX);
-            napi_adjust_external_memory(env, capacity, &mut total);
+            // No `napi_adjust_external_memory`: V8 counts an array buffer's
+            // bytes as external memory itself, and counted twice they made
+            // it collect the old generation twice as often.
             let boxed = Box::new(json);
             let (pointer, length) = (boxed.as_ptr().cast_mut(), boxed.len());
             let data = Box::into_raw(boxed);
@@ -1865,7 +1869,7 @@ unsafe fn json_buffer(env: napi_env, json: Vec<u8>) -> napi_value {
                 env,
                 length,
                 pointer.cast(),
-                Some(free_external),
+                Some(free_external_buffer),
                 data.cast(),
                 &mut result,
             ) == napi::NAPI_OK
@@ -1874,7 +1878,6 @@ unsafe fn json_buffer(env: napi_env, json: Vec<u8>) -> napi_value {
             }
             // External buffers are not allowed (a sandboxed V8): Node did
             // not take the bytes, so they are copied.
-            napi_adjust_external_memory(env, -capacity, &mut total);
             let json = Box::from_raw(data);
             napi_create_buffer_copy(
                 env,
@@ -1922,14 +1925,14 @@ unsafe fn json_string(env: napi_env, json: Vec<u8>) -> napi_value {
             env,
             pointer.cast(),
             length,
-            Some(free_external),
+            Some(free_external_string),
             data.cast(),
             &mut result,
             &mut copied,
         );
         // When `copied`, Node has already run the finalizer.
         if status != napi::NAPI_OK {
-            free_external(env, ptr::null_mut(), data.cast());
+            free_external_string(env, ptr::null_mut(), data.cast());
             return napi::undefined(env);
         }
         result
