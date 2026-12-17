@@ -1,6 +1,6 @@
 # yaml-language-server: $schema=../../../envio/evm.schema.json
 # Address kept unquoted on purpose: drives the regression test in
-# system_config.rs that locks the indexer-side YAML pipeline.
+# indexer_config.rs that locks the indexer-side YAML pipeline.
 name: unquoted-hex-address
 schema: ../schemas/schema.graphql
 description: Unquoted address regression

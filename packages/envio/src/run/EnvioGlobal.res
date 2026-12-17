@@ -18,7 +18,6 @@ type t = {
   mutable activeRegistration: option<unknown>,
   preRegistered: array<unknown>,
   rollbackCommitCallbacks: array<unknown>,
-  mutable hostState: option<unknown>,
   mutable indexer: option<unknown>,
   // The active registration's list of effects defined without `mode`, which
   // `createEffect` appends to while handler files load. `Envio` sits above
@@ -46,7 +45,6 @@ let value: t = {
       activeRegistration: None,
       preRegistered: [],
       rollbackCommitCallbacks: [],
-      hostState: None,
       indexer: None,
       deprecatedEffectNames: None,
     }

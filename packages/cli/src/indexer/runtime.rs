@@ -20,7 +20,7 @@ use crate::engine::chain::{is_progress_in_reorg_threshold, log_notice};
 use crate::engine::checkpoints::{SafeCheckpointTracking, WrittenOnChain};
 use crate::engine::host::{ChainHistory, Host, HostAnswer, HostRequest, RuntimeActivity};
 use crate::engine::state::{ChainStart, ChainState};
-use crate::engine::{Engine, EngineParts, RunConfig};
+use crate::engine::{Engine, EngineParts, ProcessingSettings};
 use crate::fetching::chain::Chain;
 use crate::fetching::chain_parts::{ChainFetchParams, ContractStartBlock, make_chain_parts};
 use crate::fetching::fetch_state::EventRegistration;
@@ -97,24 +97,57 @@ impl From<ResumedChain> for ChainProgress {
     }
 }
 
-#[napi(object, object_to_js = false)]
-pub struct StartConfig {
+/// What a start runs with, read off the run's config.
+struct StartConfig {
     /// Indexer-wide fetch buffer pool (item count), shared across chains.
-    pub target_buffer_size: f64,
-    pub batch_size: u32,
-    pub exit_after_first_event_block: bool,
+    target_buffer_size: f64,
+    batch_size: u32,
+    exit_after_first_event_block: bool,
     /// Set on a process driving part of a split run.
-    pub hold_realtime: bool,
-    pub keep_process_alive: bool,
-    pub should_rollback_on_reorg: bool,
-    pub max_addr_in_partition: i64,
+    hold_realtime: bool,
+    keep_process_alive: bool,
+    should_rollback_on_reorg: bool,
+    max_addr_in_partition: u32,
     /// The address count past which a contract's addresses are filtered
     /// client-side.
-    pub client_filter_address_threshold: i64,
+    client_filter_address_threshold: u32,
     /// How close to the head the frontier counts as ready to enter the reorg
     /// threshold.
-    pub reorg_threshold_ready_tolerance: i64,
-    pub source_timing: Option<SourceTiming>,
+    reorg_threshold_ready_tolerance: u32,
+}
+
+impl StartConfig {
+    fn of(chains: &ConfigChains, starting: &[StartChain]) -> StartConfig {
+        let config = &chains.config;
+        let settings = &config.settings;
+        // The test indexer never rolls back, and a chain it runs with neither
+        // an end block nor `simulate` items stops after its first block with
+        // events, one event at a time.
+        let exit_after_first_event_block = chains.is_test_indexer
+            && starting.iter().any(|start| {
+                start.simulate.is_none()
+                    && chains
+                        .progress
+                        .iter()
+                        .any(|chain| chain.id == start.chain_id && chain.end_block.is_none())
+            });
+        StartConfig {
+            target_buffer_size: f64::from(settings.indexing_max_buffer_size),
+            batch_size: if exit_after_first_event_block {
+                1
+            } else {
+                config.startup.batch_size
+            },
+            exit_after_first_event_block,
+            hold_realtime: settings.hold_realtime,
+            keep_process_alive: settings.command.keeps_running_when_done(),
+            should_rollback_on_reorg: config.startup.should_rollback_on_reorg
+                && !chains.is_test_indexer,
+            max_addr_in_partition: settings.max_partition_size,
+            client_filter_address_threshold: settings.client_filter_address_threshold,
+            reorg_threshold_ready_tolerance: settings.reorg_threshold_ready_tolerance,
+        }
+    }
 }
 
 /// The checkpoints a write committed, as columns.
@@ -145,7 +178,7 @@ impl Indexer {
     pub fn start(
         &self,
         env: Env,
-        mut config: StartConfig,
+        source_timing: Option<SourceTiming>,
         registrations: &CompiledRegistrations,
         chains: Vec<StartChain>,
         scripted_sources: Vec<&ScriptedSource>,
@@ -160,8 +193,10 @@ impl Indexer {
         let ConfigChains {
             config: startup,
             progress,
+            ..
         } = &indexing.chains;
-        let source_timing = timing(config.source_timing.take());
+        let config = StartConfig::of(&indexing.chains, &chains);
+        let source_timing = timing(source_timing);
         let clock = clock.clock();
         let js_thread = JsThread::of(env)?;
         let host = Host::new(
@@ -178,8 +213,7 @@ impl Indexer {
                 chain.max_reorg_depth,
             )
         });
-        let max_addresses_per_request = u32::try_from(config.max_addr_in_partition)
-            .map_err(|_| napi::Error::from_reason("maxAddrInPartition must fit in a u32"))?;
+        let max_addresses_per_request = config.max_addr_in_partition;
         let mut scripted_sources_by_chain = scripted_sources_by_chain(&scripted_sources);
         let mut rows = indexing.starting_rows();
         let mut built = Vec::with_capacity(chains.len());
@@ -220,6 +254,8 @@ impl Indexer {
                 &clock,
             )?);
         }
+        // A display holds the process open, as it is the operator's to stop.
+        let keep_process_alive = config.keep_process_alive || self.draws_progress();
         // Dropped only once every chain is built: a start that fails leaves
         // `contractAddresses` answering from them.
         *rows = StartingRows::default();
@@ -227,10 +263,10 @@ impl Indexer {
         let run_clock = clock.clone();
         let engine = Engine::new(EngineParts {
             chains: built,
-            config: RunConfig {
+            config: ProcessingSettings {
                 batch_size: config.batch_size,
                 should_rollback_on_reorg: config.should_rollback_on_reorg,
-                keep_process_alive: config.keep_process_alive,
+                keep_process_alive,
                 exit_after_first_event_block: config.exit_after_first_event_block,
                 target_buffer_size: config.target_buffer_size,
             },
@@ -253,6 +289,9 @@ impl Indexer {
             target_buffer_size: config.target_buffer_size,
         });
         engine.start();
+        // Once the run's readings have started: the display draws its first
+        // frame from them at once.
+        self.draw_progress(env);
         run_woken(env)
     }
 
@@ -287,8 +326,7 @@ impl Indexer {
     }
 
     /// The supervisor's go-ahead: every chain of the run reached the head.
-    #[napi]
-    pub fn release_realtime(&self, env: Env) -> napi::Result<()> {
+    pub(crate) fn release_realtime(&self, env: Env) -> napi::Result<()> {
         self.engine()?.release_realtime();
         run_woken(env)
     }
@@ -371,17 +409,10 @@ impl Indexer {
 
     /// What a split run's worker reports to its supervisor: its snapshot
     /// with JavaScript's counters and runtime, `host`, as an opaque string.
-    #[napi]
-    pub fn metrics_snapshot(&self, host: HostReport) -> napi::Result<String> {
+    pub(crate) fn metrics_snapshot(&self, host: HostReport) -> napi::Result<String> {
         self.readings
             .worker_report(host)
             .map_err(napi::Error::from_reason)
-    }
-
-    /// Whether every chain has reached its head or end block.
-    #[napi]
-    pub fn has_arrived_at_head(&self) -> napi::Result<bool> {
-        Ok(self.engine()?.has_arrived_at_head())
     }
 }
 
@@ -541,7 +572,7 @@ fn build_chain(
         start_block,
         end_block,
         on_event_registrations,
-        max_addr_in_partition: config.max_addr_in_partition,
+        max_addr_in_partition: config.max_addr_in_partition.into(),
         known_height: progress.source_block_number,
         stored_progress_block_number: progress.progress_block_number,
         on_block_registrations,
@@ -549,14 +580,14 @@ fn build_chain(
         block_lag: chain_config.block_lag,
         block_throttle: chain_config.block_throttle,
         first_event_block: progress.first_event_block_number,
-        client_filter_address_threshold: config.client_filter_address_threshold,
+        client_filter_address_threshold: config.client_filter_address_threshold.into(),
         should_rollback_on_reorg: config.should_rollback_on_reorg,
         // The resumed depth, not the config one: the pre-threshold lag must
         // match the window reorg detection compares.
         max_reorg_depth: progress.max_reorg_depth,
         has_contract_register,
         contract_start_blocks: contract_start_blocks(chain_config),
-        reorg_threshold_ready_tolerance: config.reorg_threshold_ready_tolerance,
+        reorg_threshold_ready_tolerance: config.reorg_threshold_ready_tolerance.into(),
     };
     let mut notices = Vec::new();
     let (fetch_config, facts, fetch_state) = make_chain_parts(

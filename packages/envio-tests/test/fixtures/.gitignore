@@ -1,0 +1,3 @@
+# What a run writes into a fixture project.
+.envio/
+envio-env.d.ts

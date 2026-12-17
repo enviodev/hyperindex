@@ -14,7 +14,7 @@ use pretty_assertions::assert_eq;
 use super::client::{Client, Connection, Tuning};
 use super::storage::{Settings, Storage};
 use super::table::test_support::{column, entity_input};
-use crate::config_parsing::system_config::ChainIdMode;
+use crate::config_parsing::indexer_config::ChainIdMode;
 use crate::entity_filter::{Condition, Operator, ValueKind};
 use crate::storage::changes::ChangeSet;
 use crate::storage::changes::test_support::{Change as Staged, change_set};

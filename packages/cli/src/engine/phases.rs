@@ -194,6 +194,9 @@ impl Engine {
     }
 
     pub(super) async fn exit(&self) -> Step {
+        if self.state().has_exited {
+            return Ok(());
+        }
         // A test indexer run fails rather than succeed when an item it
         // simulated never reached a handler: dead test input.
         let undelivered: Vec<(u64, Vec<usize>)> = self
@@ -213,7 +216,11 @@ impl Engine {
             .ask(|request| HostRequest::Flush { request })
             .await?;
         // A reorg found during the flush parks a rollback to recover instead.
-        if !self.state().reorg.is_resolving() {
+        let should_exit = {
+            let mut state = self.state();
+            !state.reorg.is_resolving() && !std::mem::replace(&mut state.has_exited, true)
+        };
+        if should_exit {
             self.host.tell(HostRequest::Exit);
         }
         Ok(())

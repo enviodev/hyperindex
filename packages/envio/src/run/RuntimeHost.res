@@ -255,7 +255,11 @@ let start = (state: HostState.t) => {
           runtime: ?(runtime ? Some(NodeRuntime.sample()) : None),
         }),
       )
-    | Exit(_) => ExitOnCaughtUp.run(state)
+    // Everything is processed and written.
+    | Exit(_) =>
+      if !(state->HostState.isStopped) {
+        (state->HostState.onExit)()
+      }
     | StageChainMeta({chains}) => state->stageChainMeta(chains)
     | ArrivedAtHead(_) =>
       switch state->HostState.onArrivedAtHead {

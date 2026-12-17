@@ -284,6 +284,8 @@ let makeIndexer = (
   let chain: Runtime.chainProgress = {
     id: chainId,
     startBlock: config.chainMap->ChainMap.get(chainId)->Config.startBlockOrZero,
+    // None, with no `simulate` items: the run stops after the first block
+    // with events, one event at a time.
     endBlock: processChainConfig.endBlock,
     sourceBlockNumber: processChainConfig.endBlock->Option.getOr(0),
     maxReorgDepth: 0, // No reorg support in test indexer
@@ -626,15 +628,7 @@ let getRegistrations = (~config, ~logger) =>
 // One per process: a file strategy opens its file once, not per test indexer.
 // Silent everywhere unless LOG_LEVEL asks otherwise: a test's output is its
 // assertions.
-let logger = Lazy.make(() => {
-  let {strategy, file, ?level, fileLevel} = Config.load().env.logger
-  Logger.make({
-    strategy,
-    logFile: file,
-    level: level->Option.getOr(#silent),
-    fileLevel: level->Option.mapOr(#silent, _ => fileLevel),
-  })
-})
+let logger = Lazy.make(Logger.forTestIndexer)
 
 let createTestIndexer = (): t<'processConfig> => {
   let config = Config.load()
@@ -824,20 +818,12 @@ let createTestIndexer = (): t<'processConfig> => {
           rawChainConfig: rawChainConfig,
           processChainConfig: chainConfig,
         )) => {
-          // No endBlock and no simulate items means auto-exit mode: process one
-          // block checkpoint at a time and stop after the first block with
-          // events.
-          let exitAfterFirstEventBlock =
-            processChainConfig.endBlock->Option.isNone && rawChainConfig.simulate->Option.isNone
-
           let registrations = await getRegistrations(~config, ~logger)
           let simulateByChainId = Dict.make()
           switch rawChainConfig.simulate {
           | Some(items) => simulateByChainId->Dict.set(chainIdStr, items->simulateJsonOf)
           | None => ()
           }
-          let runConfig = {...config, shouldRollbackOnReorg: false}
-          let runConfig = exitAfterFirstEventBlock ? {...runConfig, batchSize: 1} : runConfig
 
           let hostStateRef = ref(None)
           // Stop the loop and let any in-flight processing/write settle, so a
@@ -863,7 +849,7 @@ let createTestIndexer = (): t<'processConfig> => {
           try {
             await Promise.make((resolve, reject) => {
               let hostState = HostState.makeFromDbState(
-                ~config=runConfig,
+                ~config,
                 ~logger,
                 ~storage,
                 // Made per chain, so later chains in the same process() call
@@ -876,7 +862,6 @@ let createTestIndexer = (): t<'processConfig> => {
                 ),
                 ~registrations,
                 ~simulateByChainId,
-                ~exitAfterFirstEventBlock,
                 ~effectRetries=false,
                 ~effectCallRecorder=state->recordEffectCall,
                 ~onError=errHandler => {

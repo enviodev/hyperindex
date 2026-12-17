@@ -30,7 +30,7 @@ use tokio::net::TcpListener;
 
 use super::metrics::{self, ChainMetrics};
 use super::readings::{ConsoleRun, Readings};
-use crate::config_parsing::system_config::VERSION;
+use crate::config_parsing::indexer_config::VERSION;
 
 /// The console the hosted app serves, whose origin is always allowed.
 const PROD_ENVIO_APP_URL: &str = "https://envio.dev";
@@ -45,7 +45,7 @@ type SharedDump = Shared<Pin<Box<dyn Future<Output = Result<(), String>> + Send>
 pub(crate) struct Routes {
     pub readings: Arc<Readings>,
     /// `envio dev`: the console reads the run and may dump the cache.
-    pub is_development_mode: bool,
+    pub serves_dev_console: bool,
     /// The console's origin besides envio.dev, from `ENVIO_APP_URL`.
     pub envio_app_url: String,
     pub dump_effect_cache: DumpEffectCache,
@@ -226,7 +226,7 @@ impl Routes {
     }
 
     fn console_state(&self) -> ConsoleState {
-        if !self.is_development_mode {
+        if !self.serves_dev_console {
             return ConsoleState::Disabled;
         }
         match self.readings.console() {
@@ -249,7 +249,7 @@ impl Routes {
     /// left unanswered, the request would stay open for as long as the
     /// indexer runs.
     async fn sync_cache(&self) -> bool {
-        if !self.is_development_mode {
+        if !self.serves_dev_console {
             return false;
         }
         let dumping = {

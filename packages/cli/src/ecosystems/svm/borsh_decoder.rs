@@ -15,7 +15,7 @@ use hypersync_client_solana::decode::{
 };
 
 use crate::config_parsing::human_config::svm::{ArgDef, ArgType};
-use crate::config_parsing::system_config::arg_type_to_field_type;
+use crate::config_parsing::indexer_config::arg_type_to_field_type;
 use crate::js_value::JsTape;
 
 /// A program's nominal types, shared by every instruction of the program.

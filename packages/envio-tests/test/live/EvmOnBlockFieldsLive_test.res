@@ -5,7 +5,7 @@
 // time; once `dense` starts within 1000 blocks, the page reads the range.
 
 let _apiToken =
-  IndexerEnv.read().envioApiToken->Option.getOrThrow(
+  TestEnv.read().envioApiToken->Option.getOrThrow(
     ~message="ENVIO_API_TOKEN env var must be set to run the live EVM onBlock fields test",
   )
 

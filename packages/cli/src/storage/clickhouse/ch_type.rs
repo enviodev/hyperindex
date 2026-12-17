@@ -2,7 +2,7 @@ use std::fmt;
 
 use anyhow::{Result, bail};
 
-use crate::config_parsing::system_config::ChainIdMode;
+use crate::config_parsing::indexer_config::ChainIdMode;
 use crate::storage::schema::{Field, FieldType};
 
 /// How wide an `Enum` column's variant list can get before it needs two bytes.

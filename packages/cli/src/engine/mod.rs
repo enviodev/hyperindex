@@ -68,7 +68,7 @@ fn failing_on_panic(me: Weak<Engine>, step: Task) -> Task {
     })
 }
 
-pub(crate) struct RunConfig {
+pub(crate) struct ProcessingSettings {
     pub(crate) batch_size: u32,
     pub(crate) should_rollback_on_reorg: bool,
     /// Development mode and the TUI keep the process up once caught up.
@@ -83,7 +83,7 @@ pub(crate) struct Engine {
     /// By chain id, ascending, like `IndexerState.chains`.
     pub(crate) chains: Vec<Chain>,
     pub(crate) host: Host,
-    config: RunConfig,
+    config: ProcessingSettings,
     logger: BoundLogger,
     clock: Arc<dyn Clock>,
     js_thread: Arc<JsThread>,
@@ -111,7 +111,7 @@ type Step<T = ()> = std::result::Result<T, StepError>;
 
 pub(crate) struct EngineParts {
     pub(crate) chains: Vec<(Chain, ChainState)>,
-    pub(crate) config: RunConfig,
+    pub(crate) config: ProcessingSettings,
     pub(crate) hold_realtime: bool,
     pub(crate) logger: BoundLogger,
     pub(crate) clock: Arc<dyn Clock>,

@@ -126,10 +126,10 @@ async fn execute_command_silent(
 }
 
 pub(crate) mod codegen {
-    use crate::config_parsing::system_config::SystemConfig;
+    use crate::config_parsing::indexer_config::IndexerConfig;
     use anyhow::{self, Context};
 
-    pub(crate) fn run_codegen(config: &SystemConfig) -> anyhow::Result<()> {
+    pub(crate) fn run_codegen(config: &IndexerConfig) -> anyhow::Result<()> {
         let template = crate::codegen::codegen_templates::ProjectTemplate::from_config(config)
             .context("Failed creating project template")?;
 

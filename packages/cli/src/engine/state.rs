@@ -202,6 +202,9 @@ pub(crate) struct IndexerState {
     pub(crate) reorg_epoch: u64,
     pub(crate) processed_batches_count: u64,
     pub(crate) reported_arrival_at_head: bool,
+    /// The run has told the host it is over, which it does once: a batch
+    /// still in flight can find every chain done again.
+    pub(crate) has_exited: bool,
     pub(crate) counters: RunCounters,
     /// Same order as `Engine.chains`: by chain id.
     pub(crate) chains: Vec<ChainState>,
@@ -228,6 +231,7 @@ impl IndexerState {
             reorg_epoch: 0,
             processed_batches_count: 0,
             reported_arrival_at_head: false,
+            has_exited: false,
             counters: RunCounters::default(),
             chains,
         }

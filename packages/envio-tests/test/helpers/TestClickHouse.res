@@ -1,7 +1,7 @@
 // Every indexer under test gets its own ClickHouse database, the same way it
 // gets its own Postgres schema, so files can run in parallel against one server.
 //
-// A run reaches its database through its config's `env.clickHouse`.
+// A run reaches its database through the config it is loaded with.
 
 let host = () =>
   switch NodeJs.Process.process.env->Dict.get("ENVIO_CLICKHOUSE_HOST") {
@@ -46,10 +46,10 @@ let make = TestPgSchema.make
 // The database of the run that last took one, for a test to read back.
 %%private(let current = ref(None))
 
-// The settings that point a run's config at `database`.
-let use = (~database): IndexerEnv.clickHouse => {
+// Where a run reaches `database`.
+let use = (~database): Core.Testing.clickHouse => {
   current := Some(database)
-  {host: host(), username: username(), password: password(), database, replicated: false}
+  {host: host(), username: username(), password: password(), database}
 }
 
 let drop = async (~database) => {

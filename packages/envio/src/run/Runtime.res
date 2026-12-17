@@ -184,26 +184,10 @@ type answer =
 
 // --- The class. ---
 
-type startConfig = {
-  targetBufferSize: float,
-  batchSize: int,
-  exitAfterFirstEventBlock: bool,
-  // Set on a process driving part of a split run.
-  holdRealtime: bool,
-  keepProcessAlive: bool,
-  shouldRollbackOnReorg: bool,
-  maxAddrInPartition: int,
-  clientFilterAddressThreshold: int,
-  // How close to the head the frontier counts as ready to enter the reorg
-  // threshold.
-  reorgThresholdReadyTolerance: int,
-  sourceTiming: nativeTiming,
-}
-
 @send
 external startNative: (
   t,
-  startConfig,
+  nativeTiming,
   Core.compiledRegistrations,
   array<startChain>,
   array<Core.scriptedSource>,
@@ -212,11 +196,12 @@ external startNative: (
   request => unit,
 ) => unit = "start"
 
-// Builds every chain and starts fetching and processing. A chain a test's
-// `scriptedSources` serve fetches from them instead of config.yaml's.
+// Builds every chain and starts fetching and processing, with what the
+// indexer's config says. A chain a test's `scriptedSources` serve fetches
+// from them instead of config.yaml's.
 let start = (
   indexer: t,
-  ~config,
+  ~sourceTiming,
   ~registrations: Core.compiledRegistrations,
   ~chains,
   ~scriptedSources: array<Core.scriptedSource>,
@@ -225,7 +210,7 @@ let start = (
   ~dispatch,
 ) =>
   indexer->startNative(
-    config,
+    sourceTiming,
     registrations,
     chains,
     scriptedSources,
@@ -237,8 +222,6 @@ let start = (
 @send external answer: (t, int, answer) => unit = "answer"
 // Stops every loop for good, dropping what waits for an answer.
 @send external stop: t => unit = "stop"
-// The supervisor's go-ahead: every chain of the run reached the head.
-@send external releaseRealtime: t => unit = "releaseRealtime"
 @send external isRealtime: t => bool = "isRealtime"
 // From when a reorg is detected until its rollback target is resolved.
 @send external isResolvingReorg: t => bool = "isResolvingReorg"

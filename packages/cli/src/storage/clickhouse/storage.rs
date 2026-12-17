@@ -19,7 +19,7 @@ use super::row_binary::{self, EncodedRows, Value, encode_values};
 use super::select;
 use super::table::Table;
 use super::{literal, quoted, table_ref};
-use crate::config_parsing::system_config::ChainIdMode;
+use crate::config_parsing::indexer_config::ChainIdMode;
 use crate::entity_filter::Condition;
 use crate::storage::changes::ChangeSet;
 use crate::storage::rows::{self, Cell, ColumnRead, Decoded, ReadKind, ResultSet};

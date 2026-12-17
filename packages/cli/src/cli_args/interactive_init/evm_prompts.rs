@@ -17,7 +17,7 @@ use crate::{
             ContractImportResult, contract_import,
             converters::{self, ContractImportNetworkSelection, SelectedContract},
         },
-        system_config::EvmAbi,
+        indexer_config::EvmAbi,
     },
     ecosystems::evm::{abi::AbiOrNestedAbi, address::Address},
     init_config::evm::{ContractImportSelection, InitFlow},

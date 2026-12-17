@@ -44,7 +44,7 @@ chains:
 `
 
 let parse = (~schema, ~isolatedChains=?) =>
-  Config.Testing.fromUserApi(~schema, ~command={isolatedChains: ?isolatedChains}, configYaml)
+  Config.Testing.fromUserApi(~schema, ~overrides={isolatedChains: ?isolatedChains}, configYaml)
 
 let chainIds = (config: Config.t) => config.chainMap->ChainMap.keys->Array.map(ChainId.toString)
 
@@ -53,25 +53,14 @@ describe("Isolated config", () => {
     let whole = parse(~schema=perChainSchema)
     let isolated = parse(~schema=perChainSchema, ~isolatedChains=[137->ChainId.fromInt])
     t.expect((
-      (whole.isolated, whole->chainIds),
+      whole->chainIds,
       (
-        isolated.isolated,
         isolated->chainIds,
         isolated.defaultChain->Option.map(chain => chain.id->ChainId.toString),
         isolated.contractMapping->ContractMapping.names ==
           whole.contractMapping->ContractMapping.names,
       ),
-    )).toEqual(((false, ["1", "137"]), (true, ["137"], Some("137"), true)))
-  })
-
-  // Naming every chain is still an isolated run: it needs the database the
-  // migration built rather than initializing one of its own.
-  it("Is isolated even when the selection names every chain", t => {
-    let config = parse(
-      ~schema=perChainSchema,
-      ~isolatedChains=[1->ChainId.fromInt, 137->ChainId.fromInt],
-    )
-    t.expect((config.isolated, config->chainIds)).toEqual((true, ["1", "137"]))
+    )).toEqual((["1", "137"], (["137"], Some("137"), true)))
   })
 
   it("Rejects a chain the config doesn't declare", t => {

@@ -9,7 +9,7 @@ use crate::{
     config_parsing::{
         entity_parsing::Schema,
         human_config::HumanConfig,
-        system_config::{SystemConfig, get_envio_version},
+        indexer_config::{IndexerConfig, get_envio_version},
     },
     project_paths::ParsedProjectPaths,
     template_dirs::TemplateDirs,
@@ -138,7 +138,7 @@ pub(crate) async fn run_init_args(
 
             //Use an empty schema config to generate auto_schema_handler_template
             //After it's been generated, the schema exists and codegen can parse it/use it
-            let system_config = SystemConfig::from_human_config(
+            let indexer_config = IndexerConfig::from_human_config(
                 HumanConfig::Fuel(fuel_config),
                 Schema::empty(),
                 &staged_paths,
@@ -147,7 +147,7 @@ pub(crate) async fn run_init_args(
 
             let auto_schema_handler_template =
                 contract_import_templates::AutoSchemaHandlerTemplate::try_from(
-                    system_config,
+                    indexer_config,
                     init_config.api_token.clone(),
                 )
                 .context("Failed converting config to auto auto_schema_handler_template")?;
@@ -195,7 +195,7 @@ pub(crate) async fn run_init_args(
 
             //Use an empty schema config to generate auto_schema_handler_template
             //After it's been generated, the schema exists and codegen can parse it/use it
-            let system_config = SystemConfig::from_human_config(
+            let indexer_config = IndexerConfig::from_human_config(
                 HumanConfig::Evm(evm_config),
                 Schema::empty(),
                 &staged_paths,
@@ -204,7 +204,7 @@ pub(crate) async fn run_init_args(
 
             let auto_schema_handler_template =
                 contract_import_templates::AutoSchemaHandlerTemplate::try_from(
-                    system_config,
+                    indexer_config,
                     init_config.api_token.clone(),
                 )
                 .context("Failed converting config to auto auto_schema_handler_template")?;
@@ -279,7 +279,7 @@ pub(crate) async fn run_init_args(
     println!("Project template ready");
     println!("Running codegen");
 
-    let config = SystemConfig::parse_from_project_files(&parsed_project_paths)
+    let config = IndexerConfig::parse_from_project_files(&parsed_project_paths)
         .context("Failed parsing config")?;
 
     commands::codegen::run_codegen(&config)?;

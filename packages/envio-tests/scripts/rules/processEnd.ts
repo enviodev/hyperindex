@@ -10,19 +10,11 @@ import { blankComments, isRescript, runtimeRoot } from "./shared.ts";
 const processEndListener =
   /\bonSignal\b|\bProcess\.(?:onExit|kill)\b|\bprocess\.(?:on|once|addListener|kill)\(/;
 
-// Each ends the process itself, with `process.exit`, rather than falling back on
-// a signal's default action.
-export const processEndAllowed: Record<string, string> = {
-  "run/Supervisor.res": "it stops its workers on a signal and exits itself",
-  "run/Worker.res": "it ignores SIGINT, which its supervisor stops it for",
-};
-
 export const findProcessEndListeners = (files: file[]): violation[] =>
   files
     .filter((file) => {
       if (!file.path.startsWith(runtimeRoot) || !isRescript(file)) return false;
-      const module = file.path.slice(runtimeRoot.length);
-      return !module.startsWith("bindings/") && !(module in processEndAllowed);
+      return !file.path.slice(runtimeRoot.length).startsWith("bindings/");
     })
     .flatMap(({ path, text }) =>
       blankComments(text)
