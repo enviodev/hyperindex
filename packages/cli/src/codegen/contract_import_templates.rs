@@ -601,9 +601,10 @@ impl Param {
         };
         let type_ident = abi_to_type_ident(&kind);
         // Simulate takes a bytesN param only at its full length.
-        let default_value_typescript = match kind {
-            AbiType::FixedBytes(len) => format!("\"0x{}\" as const", "00".repeat(len)),
-            _ => type_ident.get_default_value_typescript(),
+        let default_value_typescript = if let AbiType::FixedBytes(len) = kind {
+            format!("\"0x{}\" as const", "00".repeat(len))
+        } else {
+            type_ident.get_default_value_typescript()
         };
 
         // Detect tuple / array-of-tuple params. These get flattened to a
