@@ -161,7 +161,7 @@ type request =
   // with a runtime sample when `runtime`: taking one resets the event loop
   // histogram, so only a runtime scrape asks for it.
   | ReportMetrics({request: int, runtime: bool})
-  | Failed({message: string, cause?: string})
+  | Failed({message: string, cause?: string, refusedWhile?: string})
 
 // --- What ReScript answers. ---
 

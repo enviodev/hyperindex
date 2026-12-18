@@ -207,11 +207,15 @@ let start = (state: HostState.t) => {
       | Some(onArrivedAtHead) => onArrivedAtHead()
       | None => ()
       }
-    | Failed({message, ?cause}) =>
+    | Failed({message, ?cause, ?refusedWhile}) =>
+      let error =
+        JsError.make(cause->Option.getOr(message))->(Utils.magic: JsError.t => exn)
       state->HostState.errorExit(
-        JsError.make(cause->Option.getOr(message))
-        ->(Utils.magic: JsError.t => exn)
-        ->ErrorHandling.make(~logger=state->HostState.logger, ~msg=message),
+        switch refusedWhile {
+        | Some(context) =>
+          Persistence.StorageError({message: context, reason: error->JsExn.anyToExnInternal})
+        | None => error
+        }->ErrorHandling.make(~logger=state->HostState.logger, ~msg=message),
       )
     } catch {
     | exn => failUnexpectedly(exn)

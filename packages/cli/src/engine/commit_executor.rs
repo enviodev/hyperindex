@@ -102,14 +102,26 @@ enum CallError {
     /// The connection went: the call is safe to send again.
     Lost(String),
     Failed(String),
+    /// Storage refused the write: what it was doing, and its own error.
+    Refused {
+        context: String,
+        cause: String,
+    },
 }
 
 impl CallError {
+    fn refused(failure: Failure) -> CallError {
+        CallError::Refused {
+            cause: message_of(&failure.error),
+            context: failure.context,
+        }
+    }
+
     fn of(error: anyhow::Error) -> CallError {
         if is_connection_lost(&error) {
             CallError::Lost(message_of(&error))
         } else {
-            CallError::Failed(format!("{error:#}"))
+            CallError::Failed(message_of(&error))
         }
     }
 }
@@ -264,7 +276,7 @@ impl Engine {
                     )
                     .await;
                 if let Err(error) = finalized {
-                    self.fail(UNEXPECTED_ERROR_MESSAGE, Some(format!("{error:#}")));
+                    self.fail(UNEXPECTED_ERROR_MESSAGE, Some(message_of(&error)));
                     return Err(StepError::Stopped);
                 }
                 if let Some(Done::Finalize) = self.on_written() {
@@ -441,10 +453,10 @@ impl Engine {
                         if self.has_batch_landed(moved).await? {
                             Ok((Vec::new(), FOUND_LANDED))
                         } else {
-                            Err(CallError::Failed(describe(&failure)))
+                            Err(CallError::refused(failure))
                         }
                     }
-                    Err(WriteError::Failed(failure)) => Err(CallError::Failed(describe(&failure))),
+                    Err(WriteError::Failed(failure)) => Err(CallError::refused(failure)),
                     Err(WriteError::Gated) => Err(CallError::Failed(
                         "Internal error: a store was told not to commit".to_string(),
                     )),
@@ -496,6 +508,10 @@ impl Engine {
                 Ok(value) => return Ok(value),
                 Err(_) if self.state().stopped => return Err(StepError::Stopped),
                 Err(CallError::Failed(cause)) => return Err(self.fail_write(cause)),
+                Err(CallError::Refused { context, cause }) => {
+                    self.fail_with(WRITE_FAILED_MESSAGE, Some(cause), Some(context));
+                    return Err(StepError::Stopped);
+                }
                 Err(CallError::Lost(message)) => {
                     let now = self.clock.now_ms();
                     let failed_at = *first_failed_at.get_or_insert(now);

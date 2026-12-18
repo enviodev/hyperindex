@@ -739,7 +739,7 @@ async fn chain_metadata_from_before_the_ready_stamp_keeps_it() {
 #[ignore = "needs a Postgres and a ClickHouse server"]
 async fn a_merged_write_stores_what_its_batches_store_in_order() {
     use crate::storage::changes::ChangeSet;
-    use clickhouse::live_tests::{account_input, batch};
+    use clickhouse::live_tests::{Change, account_input, batch};
 
     let first_changes = [("a", Some(("alice", "1")), 1), ("b", Some(("bob", "2")), 1)];
     let second_changes = [("a", Some(("carol", "3")), 2), ("b", None, 2)];
@@ -769,7 +769,7 @@ async fn a_merged_write_stores_what_its_batches_store_in_order() {
     let merged = Live::with("merge_merged", vec![keyed_account()]);
     merged.initialize().await;
     let account = merged.storage.schema.entities[0].clone();
-    let staged_rows = |changes: &[(&str, Option<(&str, &str)>, u64)]| {
+    let staged_rows = |changes: &[Change<'_>]| {
         let staged = batch(&account, changes, &[], (1, 0)).changes.remove(0);
         Arc::try_unwrap(staged).ok().unwrap().rows
     };

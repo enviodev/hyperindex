@@ -194,7 +194,7 @@ fn committed(checkpoint_id: i64) -> Frontier {
 }
 
 /// An account history row: set to `(owner, balance)`, or a delete.
-type Change<'a> = (&'a str, Option<(&'a str, &'a str)>, u64);
+pub(crate) type Change<'a> = (&'a str, Option<(&'a str, &'a str)>, u64);
 
 pub(crate) fn history(entity: &Arc<Entity>, changes: &[Change<'_>]) -> ChangeSet {
     let values = changes

@@ -163,6 +163,9 @@ pub enum HostRequest {
     Failed {
         message: String,
         cause: Option<String>,
+        /// For a write storage refused: what it was doing, with `cause` the
+        /// store's own error.
+        refused_while: Option<String>,
     },
 }
 

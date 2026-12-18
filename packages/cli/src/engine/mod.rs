@@ -68,6 +68,7 @@ fn failing_on_panic(me: Weak<Engine>, step: Task) -> Task {
                     indexer.host.tell(HostRequest::Failed {
                         message: UNEXPECTED_ERROR_MESSAGE.to_string(),
                         cause: Some(cause),
+                        refused_while: None,
                     });
                 }
             }
@@ -254,10 +255,15 @@ impl Engine {
     /// The single fatal path: stops every loop before reporting, and only the
     /// first failure is reported.
     fn fail(&self, message: &str, cause: Option<String>) {
+        self.fail_with(message, cause, None);
+    }
+
+    fn fail_with(&self, message: &str, cause: Option<String>, refused_while: Option<String>) {
         if self.stop_run() {
             self.host.tell(HostRequest::Failed {
                 message: message.to_string(),
                 cause,
+                refused_while,
             });
             // A step already past its last check asks nothing after the
             // failure: JavaScript would run it against a stopped indexer.

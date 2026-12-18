@@ -564,7 +564,22 @@ let run = async (
       ~registeredEffects,
     )
     stateRef := Some(state)
-    interceptStorage->Option.forEach(hook => client->IndexerForTests.interceptStorage(hook))
+    // A call the hook holds is in flight, as a held JavaScript storage call
+    // is: a call whose start the hook refuses never gets an end.
+    interceptStorage->Option.forEach(hook =>
+      client->IndexerForTests.interceptStorage(call => {
+        let settle = () => storageCallsInFlight := storageCallsInFlight.contents - 1
+        switch call.phase {
+        | #start =>
+          storageCallsInFlight := storageCallsInFlight.contents + 1
+          hook(call)->Promise.catch(exn => {
+            settle()
+            Promise.reject(exn)
+          })
+        | #end => hook(call)->Promise.finally(settle)
+        }
+      })
+    )
     Clock.refuseReal := clock->Option.isSome
     state->RuntimeHost.start
     let activity = () => state->HostState.runtime->Runtime.activity

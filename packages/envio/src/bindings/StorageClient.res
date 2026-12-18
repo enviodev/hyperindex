@@ -3,8 +3,9 @@
 // a Rust-owned arena that `lendResult` hands over and `releaseResult` takes
 // back. Reading or writing through a buffer after it has been handed back is
 // what detaching prevents. The rules are the ones at the top of
-// `packages/cli/src/columnar/mod.rs`. The calls are the indexer's: an indexer
-// made without stores (the test indexer's) refuses them.
+// `packages/cli/src/storage/columnar/mod.rs`. The calls are the indexer's: an
+// indexer made without stores (the test indexer's) stages its writes the same
+// way and refuses the reads.
 
 type t = Core.indexer
 
