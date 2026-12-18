@@ -424,7 +424,9 @@ let makeStager = (client: StorageClient.t): stager => {
           deliveries->Array.map(delivery =>
             dict{
               "chain_id": delivery.chainId->(Utils.magic: ChainId.t => unknown),
-              "checkpoint_id": delivery.checkpointId->(Utils.magic: Internal.checkpointId => unknown),
+              "checkpoint_id": delivery.checkpointId->(
+                Utils.magic: Internal.checkpointId => unknown
+              ),
               "delivery_index_in_checkpoint": delivery.index->(Utils.magic: int => unknown),
               "effect_id": delivery.effectId->(Utils.magic: int => unknown),
               "is_rollback_boundary": delivery.isRollbackBoundary->(Utils.magic: bool => unknown),

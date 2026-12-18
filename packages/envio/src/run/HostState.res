@@ -660,6 +660,7 @@ let beginRollback = (
   // rebuilt from scratch alongside the cross-chain one.
   state.chains->Utils.Dict.forEach(chain => chain.entities = EntityTables.make(perChainEntities))
   state.effectState->EffectState.resetForRollback
+
   // Called by handlers whose changes the rollback discards.
   state.deliveries.queued = []
 }
@@ -674,7 +675,6 @@ let waitForDatabase = async (state: t, wait) => {
     throw(exn)
   }
 }
-
 
 // The deliveries the handlers called, each under its block's checkpoint, at
 // its place among that checkpoint's, in call order.
@@ -710,8 +710,7 @@ let takeCommittedDeliveries = (state: t) => {
   let kept = []
   state.stagedDeliveries->Array.forEach(delivery =>
     switch state.committedFrontier->Frontier.find(delivery.chainId) {
-    | Some(checkpointId) if delivery.checkpointId <= checkpointId =>
-      committed->Array.push(delivery)
+    | Some(checkpointId) if delivery.checkpointId <= checkpointId => committed->Array.push(delivery)
     | _ => kept->Array.push(delivery)
     }
   )

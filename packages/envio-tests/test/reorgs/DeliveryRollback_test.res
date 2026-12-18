@@ -604,8 +604,7 @@ describe("A reorg", () => {
     ~sources=[{chain: 1, methods}],
     ~interceptStorage=call =>
       switch (call, firstRollbackWrite.contents) {
-      | ({operation: "writeBatch", phase: #start}, Some(hold))
-        if call->carriesRollback =>
+      | ({operation: "writeBatch", phase: #start}, Some(hold)) if call->carriesRollback =>
         firstRollbackWrite := None
         firstRollbackWriteHeld := true
         hold

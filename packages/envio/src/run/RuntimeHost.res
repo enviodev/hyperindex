@@ -171,7 +171,13 @@ let start = (state: HostState.t) => {
     | RunContractRegister({request, chainId, items}) =>
       answerWith(request, () => runContractRegister(state, ~handlerRuntime, ~chainId, ~items))
     | RollbackStarted({reorgChainId}) => state->DeliveryLoop.pause(~reorgChainId)
-    | LoadRollback({request, bounds, progressedChains, committedProgress, progressBeforeRollback}) =>
+    | LoadRollback({
+        request,
+        bounds,
+        progressedChains,
+        committedProgress,
+        progressBeforeRollback,
+      }) =>
       answerWith(request, async () => Some(
         await loadRollback(
           state,
@@ -208,8 +214,7 @@ let start = (state: HostState.t) => {
       | None => ()
       }
     | Failed({message, ?cause, ?refusedWhile}) =>
-      let error =
-        JsError.make(cause->Option.getOr(message))->(Utils.magic: JsError.t => exn)
+      let error = JsError.make(cause->Option.getOr(message))->(Utils.magic: JsError.t => exn)
       state->HostState.errorExit(
         switch refusedWhile {
         | Some(context) =>

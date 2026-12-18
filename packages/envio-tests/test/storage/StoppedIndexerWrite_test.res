@@ -50,8 +50,13 @@ let makeHeldStorage = () => {
 }
 
 describe("Stopping an indexer while it finalizes the backfill", () => {
-  let (finalizeStarted, releaseFinalize, isStopped, writesAfterStop, interceptStorage) =
-    makeHeldStorage()
+  let (
+    finalizeStarted,
+    releaseFinalize,
+    isStopped,
+    writesAfterStop,
+    interceptStorage,
+  ) = makeHeldStorage()
   let errors = []
 
   // A stopped indexer's schema is dropped straight after, so a write landing

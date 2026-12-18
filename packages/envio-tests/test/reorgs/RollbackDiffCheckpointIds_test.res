@@ -186,7 +186,9 @@ describe("Rollback diff checkpoint ids", () => {
       t.expect(
         (
           stagedDiffs->Array.length,
-          sorted->Array.every(diff => diff.checkpointId->BigInt.fromFloatOrThrow > highestCommitted),
+          sorted->Array.every(diff =>
+            diff.checkpointId->BigInt.fromFloatOrThrow > highestCommitted
+          ),
           sorted->Array.everyWithIndex((diff, index) =>
             index === 0 || diff.checkpointId !== (sorted->Array.getUnsafe(index - 1)).checkpointId
           ),

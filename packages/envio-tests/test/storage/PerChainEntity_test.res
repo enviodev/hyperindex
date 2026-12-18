@@ -92,7 +92,6 @@ let snakeCaseScenario = Scenario.make(
   ),
 )
 
-
 let methods: array<ScriptedSource.method> = [#getHeightOrThrow, #getItemsOrThrow]
 let reorgMethods: array<ScriptedSource.method> = [
   #getHeightOrThrow,

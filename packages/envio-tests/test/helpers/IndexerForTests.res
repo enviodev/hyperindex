@@ -138,8 +138,11 @@ let storageCallDetail: (storageCall, string) => option<JSON.t> = (call, name) =>
   call->(Utils.magic: storageCall => dict<JSON.t>)->Dict.get(name)
 
 @send
-external interceptStorageNative: (Core.testingAddon, Indexer.t, storageCall => promise<unit>) => unit =
-  "interceptStorage"
+external interceptStorageNative: (
+  Core.testingAddon,
+  Indexer.t,
+  storageCall => promise<unit>,
+) => unit = "interceptStorage"
 
 // A call waits for the promise `hook` returns, and one whose `#start` the
 // promise rejects fails with its message. Set before the run starts.

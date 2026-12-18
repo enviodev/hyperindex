@@ -3503,10 +3503,7 @@ describe("E2E rollback tests", () => {
     // pending.
     ~interceptStorage=call =>
       switch call {
-      | {
-          operation: "getRollbackTargetCheckpoint" | "getRollbackProgressDiff",
-          phase: #start,
-        } =>
+      | {operation: "getRollbackTargetCheckpoint" | "getRollbackProgressDiff", phase: #start} =>
         if stallWriteBatch.contents->Option.isSome {
           rollbackReadBeforeFlush := true
         }

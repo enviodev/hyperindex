@@ -143,9 +143,7 @@ let loadRollback = async (
       ->ignore
       state
       ->getInMemTable(~entityConfig, ~scope)
-      ->InMemoryTable.Entity.set(
-        Delete({entityId, chainId: Change.noChainId, block: RollbackDiff}),
-      )
+      ->InMemoryTable.Entity.set(Delete({entityId, chainId: Change.noChainId, block: RollbackDiff}))
     })
 
     restoredEntities->Array.forEach((entity: Internal.entity) => {

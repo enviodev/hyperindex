@@ -572,10 +572,12 @@ let run = async (
         switch call.phase {
         | #start =>
           storageCallsInFlight := storageCallsInFlight.contents + 1
-          hook(call)->Promise.catch(exn => {
-            settle()
-            Promise.reject(exn)
-          })
+          hook(call)->Promise.catch(
+            exn => {
+              settle()
+              Promise.reject(exn)
+            },
+          )
         | #end => hook(call)->Promise.finally(settle)
         }
       })

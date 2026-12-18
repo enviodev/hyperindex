@@ -277,16 +277,18 @@ let applyCommitted = (state: testIndexerState, ~config, ~indexer: Indexer.t, ~fr
       ->Frontier.find(batch.checkpointChainIds->Array.getUnsafe(index))
       ->Option.mapOr(false, committed => checkpointId <= committed)
     )
-  let (committed, staged) =
-    state.stagedBatches->Array.reduce(([], []), ((committed, staged), (batch, updated)) =>
-      if staged->Utils.Array.isEmpty && batch->isCommitted {
-        committed->Array.push((batch, updated))
-        (committed, staged)
-      } else {
-        staged->Array.push((batch, updated))
-        (committed, staged)
-      }
-    )
+  let (committed, staged) = state.stagedBatches->Array.reduce(([], []), (
+    (committed, staged),
+    (batch, updated),
+  ) =>
+    if staged->Utils.Array.isEmpty && batch->isCommitted {
+      committed->Array.push((batch, updated))
+      (committed, staged)
+    } else {
+      staged->Array.push((batch, updated))
+      (committed, staged)
+    }
+  )
   state.stagedBatches = staged
   state->handleWriteBatch(
     ~config,
@@ -857,14 +859,14 @@ let createTestIndexer = (): t<'processConfig> => {
           try {
             await Promise.make((resolve, reject) => {
               // Made per chain, so later chains in the same process() call
-            // see contracts registered by earlier ones.
-            let indexer = makeIndexer(
-              ~config,
-              ~chainId=chainIdStr,
-              ~processChainConfig,
-              ~addresses=state.addresses->AddressRows.Table.rows,
-            )
-            let hostState = HostState.makeFromDbState(
+              // see contracts registered by earlier ones.
+              let indexer = makeIndexer(
+                ~config,
+                ~chainId=chainIdStr,
+                ~processChainConfig,
+                ~addresses=state.addresses->AddressRows.Table.rows,
+              )
+              let hostState = HostState.makeFromDbState(
                 ~config,
                 ~logger,
                 ~storage,

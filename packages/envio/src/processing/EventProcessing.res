@@ -288,8 +288,7 @@ let processEventBatch = async (~batch: Batch.t, ~runtime: HandlerRuntime.t) => {
     }
 
     let staged = try hostState->InMemoryStore.stageBatch(~batch) catch {
-    | Persistence.StorageError(_) as exn =>
-      throw(StagingError(exn))
+    | Persistence.StorageError(_) as exn => throw(StagingError(exn))
     }
 
     let loaderDuration = elapsedTimeAfterLoaders
@@ -305,7 +304,10 @@ let processEventBatch = async (~batch: Batch.t, ~runtime: HandlerRuntime.t) => {
   } catch {
   | StagingError(exn) =>
     exn
-    ->ErrorHandling.make(~logger=hostState->HostState.logger, ~msg="Failed writing batch to the database")
+    ->ErrorHandling.make(
+      ~logger=hostState->HostState.logger,
+      ~msg="Failed writing batch to the database",
+    )
     ->Error
   | Persistence.StorageError({message, reason}) =>
     reason->ErrorHandling.make(~msg=message, ~logger)->Error

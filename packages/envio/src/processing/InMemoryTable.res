@@ -174,9 +174,7 @@ module Entity = {
       // runs them in order, and a rollback resets the table. A block's
       // handlers run together, so a change of another block is an earlier
       // one, kept for the history its block writes until it is staged.
-      if (
-        inMemTable.unstagedIds->Utils.Set.has(entityKey) && !(prev->Change.isSameBlock(change))
-      ) {
+      if inMemTable.unstagedIds->Utils.Set.has(entityKey) && !(prev->Change.isSameBlock(change)) {
         inMemTable.prevEntityChanges->Array.push(prev)
         inMemTable.changesCount = inMemTable.changesCount +. 1.
       }
