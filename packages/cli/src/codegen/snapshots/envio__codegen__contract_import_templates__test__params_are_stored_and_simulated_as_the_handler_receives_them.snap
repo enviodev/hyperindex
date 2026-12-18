@@ -7,6 +7,7 @@ type Vault_Deposited {
   share: String!
   ids: String!
   label: String!
+  salt: String!
   value: BigInt!
 }
 
@@ -26,6 +27,7 @@ indexer.onEvent({ contract: "Vault", event: "Deposited" }, async ({ event, conte
     share: event.params.share,
     ids: event.params.ids,
     label: event.params.label,
+    salt: event.params.salt,
     value: event.params.value,
   };
 
@@ -48,6 +50,7 @@ describe("Vault contract Deposited event tests", () => {
         share: "0x0000000000000000000000000000000000000000000000000000000000000000" as const,
         ids: "0x0000000000000000000000000000000000000000000000000000000000000000" as const,
         label: "0x0000000000000000000000000000000000000000000000000000000000000000" as const,
+        salt: "0x0000000000000000000000000000000000000000000000000000000000000000" as const,
         value: 0n,
       },
     };
@@ -69,6 +72,7 @@ describe("Vault contract Deposited event tests", () => {
       share: event.params.share,
       ids: event.params.ids,
       label: event.params.label,
+      salt: event.params.salt,
       value: event.params.value,
       chainId: 1,
     };

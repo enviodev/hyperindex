@@ -240,14 +240,13 @@ use super::env_template;
 use crate::{
     config_parsing::{
         entity_parsing::{Field, FieldType},
-        event_parsing::event_param_to_type_ident,
+        event_parsing::abi_to_type_ident,
         indexer_config::{self, Ecosystem, EventKind, IndexerConfig},
     },
     template_dirs::TemplateDirs,
     type_schema::TypeIdent,
     utils::text::{Capitalize, CapitalizedOptions},
 };
-use alloy_dyn_abi::DynSolType;
 use anyhow::{Context, Result};
 use nested_params::{FlattenedEventParam, flatten_event_inputs};
 use std::{path::Path, vec};
@@ -592,40 +591,40 @@ impl Param {
     fn from_event_param(flattened_event_param: FlattenedEventParam) -> Result<Self> {
         use crate::config_parsing::abi_compat::AbiType;
 
-        let js_name = flattened_event_param.event_param.name.clone();
-        let type_ident = event_param_to_type_ident(&flattened_event_param.event_param);
-        let logged_as_hash = flattened_event_param.event_param.is_logged_as_hash();
-        // A simulated hashed param takes a 32-byte hash, which "0x" is not.
-        let default_value_typescript = if logged_as_hash {
-            format!("\"0x{}\" as const", "0".repeat(64))
+        let event_param = &flattened_event_param.event_param;
+        // The handler receives a hashed param as its 32-byte hash, so every
+        // shape below follows what it receives rather than the ABI type.
+        let kind = if event_param.is_logged_as_hash() {
+            AbiType::FixedBytes(32)
         } else {
-            type_ident.get_default_value_typescript()
+            event_param.kind.clone()
+        };
+        let type_ident = abi_to_type_ident(&kind);
+        // Simulate takes a bytesN param only at its full length.
+        let default_value_typescript = match kind {
+            AbiType::FixedBytes(len) => format!("\"0x{}\" as const", "00".repeat(len)),
+            _ => type_ident.get_default_value_typescript(),
         };
 
         // Detect tuple / array-of-tuple params. These get flattened to a
         // single JSON entity column instead of per-field expansion, so the
         // contract-import path handles every ABI shape uniformly.
         let is_tuple = |kind: &AbiType| matches!(kind, AbiType::Tuple(_));
-        let kind = &flattened_event_param.event_param.kind;
-        let holds_tuples = !logged_as_hash
-            && (is_tuple(kind)
-                || matches!(kind, AbiType::Array(inner) | AbiType::FixedArray(inner, _) if is_tuple(inner)));
+        let holds_tuples = is_tuple(&kind)
+            || matches!(&kind, AbiType::Array(inner) | AbiType::FixedArray(inner, _) if is_tuple(inner));
         let json_type = holds_tuples.then_some(type_ident);
-        let stored_type = if logged_as_hash {
-            DynSolType::FixedBytes(32)
-        } else {
-            kind.to_dyn_sol_type()
-        };
 
         Ok(Param {
-            js_name,
+            js_name: event_param.name.clone(),
             entity_key: flattened_event_param.get_entity_key(),
             event_key: flattened_event_param.get_event_param_key(),
-            graphql_type: FieldType::from_dyn_sol_type(&stored_type).context(format!(
-                "Converting eth event param '{}' to gql scalar",
-                flattened_event_param.event_param.name
-            ))?,
-            is_eth_address: matches!(flattened_event_param.event_param.kind, AbiType::Address),
+            graphql_type: FieldType::from_dyn_sol_type(&kind.to_dyn_sol_type()).context(
+                format!(
+                    "Converting eth event param '{}' to gql scalar",
+                    event_param.name
+                ),
+            )?,
+            is_eth_address: matches!(kind, AbiType::Address),
             json_type,
             default_value_typescript,
         })
@@ -951,7 +950,7 @@ mod test {
     }
 
     #[test]
-    fn indexed_hashed_params_are_stored_and_simulated_as_hashes() {
+    fn params_are_stored_and_simulated_as_the_handler_receives_them() {
         let template = get_test_template_helper("indexed-hashed-events-config.yaml");
         let contract = &template.imported_contracts[0];
         insta::assert_snapshot!(format!(

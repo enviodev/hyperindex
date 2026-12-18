@@ -1,7 +1,7 @@
 # yaml-language-server: $schema=../../../envio/evm.schema.json
 name: indexed-hashed-events-config
 schema: ../schemas/schema.graphql
-description: Indexed struct, array and string params, which a log carries as keccak256 hashes
+description: Indexed struct, array and string params, which a log carries as keccak256 hashes, and a bytes32 param
 chains:
   - id: 1
     rpc:
@@ -13,4 +13,4 @@ chains:
         handler: ./src/EventHandler.js
         address: "0x99C9fc46f92E8a1c0deC1b1747d010903E884bE1"
         events:
-          - event: Deposited((address holder, uint256 amount) indexed share, uint256[] indexed ids, string indexed label, uint256 value)
+          - event: Deposited((address holder, uint256 amount) indexed share, uint256[] indexed ids, string indexed label, bytes32 salt, uint256 value)

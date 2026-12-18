@@ -4,6 +4,7 @@
 //! using the alloy crates, while maintaining an API similar to the previous
 //! ethers-based implementation.
 
+use crate::ecosystems::evm::topic_encoding::is_hashed_when_indexed;
 use alloy_dyn_abi::DynSolType;
 use alloy_json_abi::{Event as AlloyEvent, EventParam as AlloyEventParam, Param as AlloyParam};
 use anyhow::{Context, Result, anyhow};
@@ -183,19 +184,10 @@ impl EventParam {
         })
     }
 
-    /// Whether the log carries the keccak256 hash of this param's value
-    /// rather than the value: an indexed param of a dynamic type (string,
-    /// bytes, an array or a tuple). The handler receives that hash.
+    /// Whether the log carries, and the handler receives, the keccak256 hash
+    /// of this param's value rather than the value.
     pub(crate) fn is_logged_as_hash(&self) -> bool {
-        self.indexed
-            && matches!(
-                self.kind,
-                AbiType::String
-                    | AbiType::Bytes
-                    | AbiType::Array(_)
-                    | AbiType::FixedArray(..)
-                    | AbiType::Tuple(_)
-            )
+        self.indexed && is_hashed_when_indexed(&self.kind.to_dyn_sol_type())
     }
 }
 
