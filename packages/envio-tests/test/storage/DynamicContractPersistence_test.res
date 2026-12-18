@@ -190,7 +190,7 @@ describe("Dynamic contract persistence", () => {
         registeredAddressesPerWrite->Array.push(
           switch call->IndexerForTests.storageCallDetail("registeredAddresses") {
           | Some(Number(count)) => count->Float.toInt
-          | _ => 0
+          | _ => JsError.throwWithMessage("A writeBatch call carries no registeredAddresses count")
           },
         )
         stall.contents->Option.getOr(Promise.resolve())

@@ -208,6 +208,7 @@ impl RollbackFloors {
         }
     }
 
+    /// Keeps the deeper of the two floors for every chain.
     pub(crate) fn merge(&mut self, later: &RollbackFloors) {
         merge_min(&mut self.checkpoints, &later.checkpoints);
         for (&chain_id, &block) in &later.fork_blocks {
@@ -554,6 +555,8 @@ impl<S: Staged> CommitQueue<S> {
                     });
                     return Ok(Some(Commit::Batch(batch)));
                 }
+                // A batch next carries the chain metadata in its own write.
+                Commit::ChainMeta(_) if matches!(self.queued.front(), Some(Commit::Batch(_))) => {}
                 Commit::ChainMeta(_) => {
                     let chains = self.take_chain_meta();
                     if !chains.is_empty() {
@@ -1011,6 +1014,12 @@ mod tests {
         model.queue.stage_chain_meta(vec![meta(1, 10), meta(2, 25)]);
         model.queue.enqueue(Commit::ChainMeta(Vec::new()));
         write(&mut model);
+        // A batch queued behind the throttle's write takes its place.
+        model.queue.stage_chain_meta(vec![meta(1, 11), meta(2, 25)]);
+        model.queue.enqueue(Commit::ChainMeta(Vec::new()));
+        model.batch(&[1], true, &[0]);
+        write(&mut model);
+        write(&mut model);
         assert_eq!(
             written,
             vec![
@@ -1018,6 +1027,8 @@ mod tests {
                 None,
                 Some(("chain meta", vec![meta(1, 10), meta(2, 20)])),
                 Some(("chain meta", vec![meta(1, 10), meta(2, 25)])),
+                Some(("batch", vec![meta(1, 11), meta(2, 25)])),
+                None,
             ]
         );
     }

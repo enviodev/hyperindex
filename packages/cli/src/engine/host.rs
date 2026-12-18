@@ -62,7 +62,6 @@ pub struct DiffCheckpointToRun {
 /// they cover as columns, each with the checkpoint its rows are staged at.
 #[napi(object, object_from_js = false)]
 pub struct BatchToRun {
-    pub total_batch_size: u32,
     pub chains: Vec<ChainItems>,
     pub progressed_chains: Vec<ProgressedChain>,
     pub checkpoint_ids: Vec<BigInt>,

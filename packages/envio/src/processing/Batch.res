@@ -4,7 +4,6 @@
 type chainAfterBatch = Runtime.progressedChain
 
 type t = {
-  totalBatchSize: int,
   items: array<Internal.item>,
   progressedChainsById: dict<chainAfterBatch>,
   // The blocks the batch covers, as unnest-like columns in the order their
@@ -24,7 +23,6 @@ type t = {
 }
 
 let make = (
-  ~totalBatchSize,
   ~items,
   ~progressedChainsById,
   ~checkpointIds: array<Internal.checkpointId>,
@@ -48,7 +46,6 @@ let make = (
     )
   })
   {
-    totalBatchSize,
     items,
     progressedChainsById,
     checkpointIds,

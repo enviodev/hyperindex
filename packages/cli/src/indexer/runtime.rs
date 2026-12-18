@@ -348,8 +348,12 @@ impl Indexer {
         }
     }
 
+    /// Nothing to write for an indexer that never started.
     pub(crate) fn flush_chain_meta(&self, env: Env) -> napi::Result<()> {
-        self.engine()?.flush_chain_meta();
+        let Some(engine) = self.engine_if_started() else {
+            return Ok(());
+        };
+        engine.flush_chain_meta();
         run_woken(env)
     }
 

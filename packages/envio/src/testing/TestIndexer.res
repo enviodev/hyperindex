@@ -857,6 +857,10 @@ let createTestIndexer = (): t<'processConfig> => {
           rawChainConfig: rawChainConfig,
           processChainConfig: chainConfig,
         )) => {
+          // A run that failed can leave batches it staged but never saw commit:
+          // they belong to its indexer, not this one.
+          state.stagedBatches = []
+          state.unappliedAddresses = []
           let registrations = await getRegistrations(~config, ~logger)
           let simulateByChainId = Dict.make()
           switch rawChainConfig.simulate {

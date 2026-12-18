@@ -114,9 +114,6 @@ type t = {
   // Last block of each chain whose changes are in the db: what an in-memory
   // change is compared against to tell whether it is written.
   mutable writtenBlocks: WrittenBlocks.t,
-  // Storage calls parked on their retry timer after losing the connection.
-  // Until the clock fires it, such a call does nothing.
-  mutable waitingOnDatabase: int,
   loadManager: LoadManager.t,
   // The single fatal-error handler.
   onError: ErrorHandling.t => unit,
@@ -221,7 +218,6 @@ let make = (
     rollbackForHandlers: None,
     committedFrontier,
     writtenBlocks,
-    waitingOnDatabase: 0,
     loadManager: LoadManager.make(),
     onError,
     onExit,
@@ -663,17 +659,6 @@ let beginRollback = (
 
   // Called by handlers whose changes the rollback discards.
   state.deliveries.queued = []
-}
-
-let waitingOnDatabase = (state: t) => state.waitingOnDatabase
-let waitForDatabase = async (state: t, wait) => {
-  state.waitingOnDatabase = state.waitingOnDatabase + 1
-  switch await wait {
-  | () => state.waitingOnDatabase = state.waitingOnDatabase - 1
-  | exception exn =>
-    state.waitingOnDatabase = state.waitingOnDatabase - 1
-    throw(exn)
-  }
 }
 
 // The deliveries the handlers called, each under its block's checkpoint, at

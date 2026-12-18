@@ -594,9 +594,8 @@ let run = async (
       }
     }
 
-    // Persist before stopping, else a resumed indexer loses uncommitted state,
-    // then let any in-flight batch or write settle so nothing from this run
-    // lands on the database afterwards.
+    // Lets any in-flight batch or write settle so nothing from this run lands
+    // on the database afterwards.
     // Idempotent: `restart` stops the previous indexer, and so does the `run`
     // teardown that stops every indexer the scope created.
     let stopped = ref(None)
@@ -608,9 +607,7 @@ let run = async (
           async () => {
             // Persist before stopping, else a resumed indexer reads chain
             // metadata older than this run's.
-            try client->IndexerForTests.flushChainMeta catch {
-            | _ => ()
-            }
+            client->IndexerForTests.flushChainMeta
             await waitForCommits(~timeoutMillis=30_000.)
             state->HostState.stop
             // Tests deliberately leave handlers that never resolve, which pins
@@ -865,8 +862,7 @@ let run = async (
     // another timer. Weaker than `waitUntilIdle`: a chain mid-rollback, or left
     // waiting on a query, is settled without being idle. So is a batch or write
     // a test keeps from finishing, once nothing has touched the clock or the
-    // sources for a while, which is why pending writes are only started here,
-    // not awaited.
+    // sources for a while,.
     let settleOn = async clock => {
       let idle = ref(0)
       let still = ref(0)

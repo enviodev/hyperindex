@@ -75,7 +75,6 @@ let chainId = ChainId.fromInt(1)
 
 // Blocks 1 to 3 of chain 1, each staged at the checkpoint its number names.
 let batch = Batch.make(
-  ~totalBatchSize=0,
   ~items=[],
   ~progressedChainsById=Dict.make(),
   ~checkpointIds=[1n, 2n, 3n],

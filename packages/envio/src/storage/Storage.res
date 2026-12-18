@@ -54,16 +54,6 @@ let throwConnectionLostOr = (exn, ~otherwise) =>
     ? throw(Persistence.ConnectionLost(exn->Utils.exnMessage->Option.getOr("")))
     : otherwise(exn)
 
-let storageErrorOf = exn =>
-  switch exn->causeOf {
-  | Some(cause) =>
-    Persistence.StorageError({
-      message: exn->Utils.exnMessage->Option.getOr(""),
-      reason: cause->JsExn.anyToExnInternal,
-    })
-  | None => exn
-  }
-
 // The chain a rollback row belongs to, read from the chain-id column both
 // rollback queries select. None for a cross-chain entity, which has no column.
 let rollbackChainIdSchema: Table.table => option<S.t<ChainId.t>> = Utils.WeakMap.memoize(table =>

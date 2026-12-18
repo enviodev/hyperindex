@@ -323,7 +323,6 @@ impl Engine {
             kept.push((chain_items.chain_id, meta));
         }
         let to_run = BatchToRun {
-            total_batch_size,
             chains: Vec::new(),
             progressed_chains: progressed_chains.iter().map(progressed_to_js).collect(),
             checkpoint_ids: checkpoint_ids.iter().copied().map(BigInt::from).collect(),

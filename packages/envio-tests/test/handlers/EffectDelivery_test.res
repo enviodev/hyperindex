@@ -237,7 +237,7 @@ let always = JSON.Encode.string("always")
 let deliveriesWritten = call =>
   switch call->IndexerForTests.storageCallDetail("deliveries") {
   | Some(Number(count)) => count->Float.toInt
-  | _ => 0
+  | _ => JsError.throwWithMessage("A writeBatch call carries no deliveries count")
   }
 
 // Notes each commit in the timeline, so a send shows it came after.

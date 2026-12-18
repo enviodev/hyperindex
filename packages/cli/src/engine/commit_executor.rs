@@ -692,6 +692,9 @@ impl Engine {
     async fn prune_entities(&self, entities: &[u32], targets: &Targets) {
         let schema = self.commit.stores.schema().clone();
         for &index in entities {
+            if self.state().stopped {
+                return;
+            }
             let Ok(entity) = schema.entity(index).cloned() else {
                 continue;
             };
@@ -735,6 +738,9 @@ impl Engine {
     }
 
     async fn prune_checkpoints(&self, targets: &Targets) {
+        if self.state().stopped {
+            return;
+        }
         self.state().commits.prune.mark(
             Pruned::Checkpoints,
             crate::indexer::readings::wall_clock_ms(),

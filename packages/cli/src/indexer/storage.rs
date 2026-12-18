@@ -446,7 +446,7 @@ impl Staging {
         self.stages.begin(env, handle, rows, kinds, names, layout)
     }
 
-    /// Hands a committed batch over to be written.
+    /// Hands a staged batch over to be written.
     pub(crate) fn take(&self, handle: u32) -> Result<Arena, napi::Error> {
         self.stages.take_sealed(handle).map(|staged| staged.arena)
     }

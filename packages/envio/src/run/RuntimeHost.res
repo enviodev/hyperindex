@@ -16,7 +16,6 @@ let toBatch = (state: HostState.t, batch: Runtime.batch): Batch.t => {
     progressedChainsById->ChainId.Dict.set(chain.chainId, chain)
   )
   Batch.make(
-    ~totalBatchSize=batch.totalBatchSize,
     ~items,
     ~progressedChainsById,
     ~checkpointIds=batch.checkpointIds,
@@ -112,7 +111,6 @@ let onCommitted = (
     ~saved=state->HostState.takeCommittedDeliveries,
     ~rollbackBounds=rollbackBounds->Option.map(frontierOf),
   )
-  state->InMemoryStore.freeCommitted
   switch state->HostState.onCommitted {
   | Some(onCommitted) => onCommitted(state->HostState.committedFrontier)
   | None => ()

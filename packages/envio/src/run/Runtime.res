@@ -116,7 +116,6 @@ type diffCheckpoint = {chainId: ChainId.t, checkpointId: Internal.checkpointId}
 // A batch to run: its items by chain in the order they run, and the blocks
 // they cover as columns, with the checkpoint each block's rows are staged at.
 type batch = {
-  totalBatchSize: int,
   chains: array<chainItems>,
   progressedChains: array<progressedChain>,
   checkpointIds: array<Internal.checkpointId>,
