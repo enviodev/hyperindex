@@ -226,7 +226,7 @@ fn checkpoints(entries: &[(i64, i64, i32)]) -> Checkpoints {
     }
 }
 
-fn batch(
+pub(crate) fn batch(
     table: &Arc<Entity>,
     changes: &[Change<'_>],
     checkpoint_entries: &[(i64, i64, i32)],
@@ -300,7 +300,7 @@ async fn write_on(storage: &Storage, batch: Batch) {
 }
 
 /// A result's rows, every cell as the value JavaScript would see.
-fn rows(result: &ResultSet) -> Vec<Vec<String>> {
+pub(crate) fn rows(result: &ResultSet) -> Vec<Vec<String>> {
     let columns = result.arena.columns();
     (0..result.arena.rows())
         .map(|row| {

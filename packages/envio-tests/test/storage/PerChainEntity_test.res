@@ -92,8 +92,6 @@ let snakeCaseScenario = Scenario.make(
   ),
 )
 
-// The history prune is asserted through raw SQL against the history tables.
-let pruneScenario = Scenario.make(~supervised=false, ~schema, ~configYaml=makeConfigYaml())
 
 let methods: array<ScriptedSource.method> = [#getHeightOrThrow, #getItemsOrThrow]
 let reorgMethods: array<ScriptedSource.method> = [
@@ -592,120 +590,6 @@ describe("Effect scope under the disabled default", () => {
         [%raw(`137`)],
         [{id: "total", count: 1n, chainId: 1}, {id: "total", count: 137n, chainId: 137}],
       ))
-    },
-  )
-})
-
-describe("Per-chain history prune", () => {
-  // The prune keeps, per (id, chain), the latest history row at or below the
-  // safe checkpoint, but only when that chain still has a row above it.
-  // Grouping by id alone would take one chain's anchor as the other's and
-  // delete the row a later rollback needs, which no assertion on the entity
-  // tables would reveal. The checkpoints are seeded directly so the safe point
-  // can sit between them.
-  let entityConfig = pruneScenario.config->IndexerRunner.entityConfigByName("Counter")
-
-  pruneScenario->Scenario.it(
-    "Keeps each chain's own anchor",
-    ~unsupported=[
-      {
-        backend: #clickhouse,
-        reason: "seeds the Postgres history tables and prunes them through a Postgres storage, which the ClickHouse leg has none of",
-      },
-    ],
-    ~sources=[{chain: 1, methods}, {chain: 137, methods}],
-    async (~t, ~indexer, ~source) => {
-      let source1 = source(1)
-      let source137 = source(137)
-      source1.resolveGetHeightOrThrow(300)
-      source137.resolveGetHeightOrThrow(300)
-      let _ = await Promise.all2((
-        source1.expectItemsQueries([{fromBlock: 1, reply: LeavePending}]),
-        source137.expectItemsQueries([{fromBlock: 1, reply: LeavePending}]),
-      ))
-      await indexer.stop()
-
-      let globalEntityConfig =
-        pruneScenario.config->IndexerRunner.entityConfigByName("GlobalCounter")
-      await indexer.usePostgresSql(
-        async sql => {
-          let pgSchema = indexer.pgSchema
-          let historyTableOf = (entityConfig: Internal.entityConfig) =>
-            EntityHistory.historyTableName(
-              ~entityName=entityConfig.name,
-              ~entityIndex=entityConfig.index,
-            )
-          let historyTable = entityConfig->historyTableOf
-          let globalHistoryTable = globalEntityConfig->historyTableOf
-
-          // Chain 137 straddles the safe checkpoint (10 below, 40 above), chain 1's
-          // "shared" sits entirely below it and its "above" entirely above.
-          let _ = await sql->Sql.queryForTests(
-            `INSERT INTO "${pgSchema}"."${historyTable}"
-           ("id", "count", "chainId", "envio_checkpoint_id", "envio_change")
-         VALUES ('shared', 1, 137, 10, 'SET'),
-                ('shared', 2, 137, 40, 'SET'),
-                ('shared', 3, 1, 20, 'SET'),
-                ('above', 4, 1, 50, 'SET')`,
-          )
-          // The same three shapes without a chain column, so the cross-chain form of
-          // the query is exercised too.
-          let _ = await sql->Sql.queryForTests(
-            `INSERT INTO "${pgSchema}"."${globalHistoryTable}"
-           ("id", "count", "envio_checkpoint_id", "envio_change")
-         VALUES ('straddle', 1, 10, 'SET'),
-                ('straddle', 2, 40, 'SET'),
-                ('below', 3, 20, 'SET'),
-                ('above', 4, 50, 'SET')`,
-          )
-
-          let storage = Storage.make(
-            ~client=TestPgSchema.client(~pgSchema, ~config=pruneScenario.config),
-          )
-          let prune = entityConfig =>
-            storage.pruneStaleEntityHistory(
-              ~entityConfig,
-              ~safeCheckpoints={
-                CheckpointSequence.sequence: SharedAcrossChains,
-                byChain: Frontier.fromEntries([(1->ChainId.fromInt, 30n)]),
-              },
-            )
-          await prune(entityConfig)
-          await prune(globalEntityConfig)
-          await storage.close()
-
-          let remaining: array<{
-            "chainId": int,
-            "envio_checkpoint_id": string,
-          }> = await sql->Sql.queryForTests(
-            `SELECT "chainId", "envio_checkpoint_id"::text FROM "${pgSchema}"."${historyTable}"
-           ORDER BY "chainId", "envio_checkpoint_id"`,
-          )
-          let globalRemaining: array<{
-            "id": string,
-            "envio_checkpoint_id": string,
-          }> = await sql->Sql.queryForTests(
-            `SELECT "id", "envio_checkpoint_id"::text FROM "${pgSchema}"."${globalHistoryTable}"
-           ORDER BY "id", "envio_checkpoint_id"`,
-          )
-          let _ = await sql->Sql.queryForTests(`DELETE FROM "${pgSchema}"."${historyTable}"`)
-          let _ = await sql->Sql.queryForTests(`DELETE FROM "${pgSchema}"."${globalHistoryTable}"`)
-
-          t.expect((
-            remaining->Array.map(row => (row["chainId"], row["envio_checkpoint_id"])),
-            globalRemaining->Array.map(row => (row["id"], row["envio_checkpoint_id"])),
-          )).toEqual((
-            [
-              // Nothing of chain 1's "above" is stale yet, and chain 137 keeps its
-              // anchor at 10 because it has a later row at 40.
-              (1, "50"),
-              (137, "10"),
-              (137, "40"),
-            ],
-            [("above", "50"), ("straddle", "10"), ("straddle", "40")],
-          ))
-        },
-      )
     },
   )
 })

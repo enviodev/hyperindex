@@ -126,6 +126,29 @@ impl Live {
     }
 }
 
+/// A storage that keeps everything in Postgres, under the schema `name`.
+fn postgres_only(client: &postgres::client::PgClient, name: &str, schema: Arc<Schema>) -> Storage {
+    Storage {
+        schema: schema.clone(),
+        postgres: Arc::new(
+            postgres::storage::Storage::new(
+                client.clone(),
+                postgres::storage::Settings {
+                    pg_schema: name.to_string(),
+                    pg_user: "postgres".to_string(),
+                    numeric_array_as_text: false,
+                    isolated: false,
+                },
+                schema,
+                Arc::new(|_| ()),
+            )
+            .unwrap(),
+        ),
+        clickhouse: None,
+        hasura: None,
+    }
+}
+
 /// Two deployments of one config each pair a Postgres schema with the
 /// ClickHouse database built alongside it. Crossing them resumes neither.
 #[tokio::test]
@@ -462,25 +485,7 @@ async fn startup_reads_the_address_table_only_to_resume_a_chain() {
     let name = format!("envio_address_scans_{}", std::process::id());
     let client = postgres::live_tests::pinned_client();
     let schema: Arc<Schema> = clickhouse::live_tests::schema_of(Vec::new());
-    let storage = Storage {
-        schema: schema.clone(),
-        postgres: Arc::new(
-            postgres::storage::Storage::new(
-                client.clone(),
-                postgres::storage::Settings {
-                    pg_schema: name.clone(),
-                    pg_user: "postgres".to_string(),
-                    numeric_array_as_text: false,
-                    isolated: false,
-                },
-                schema,
-                Arc::new(|_| ()),
-            )
-            .unwrap(),
-        ),
-        clickhouse: None,
-        hasura: None,
-    };
+    let storage = postgres_only(&client, &name, schema);
     let chain = |id| ChainConfig {
         id,
         ..clickhouse::live_tests::initialize_input().chains[0].clone()
@@ -566,4 +571,258 @@ async fn a_reset_one_store_refuses_touches_neither() {
 
     live.drop_all().await;
     assert_eq!((refused, kept), (true, (true, "1".to_string())));
+}
+
+/// The prune keeps, per id and chain, the latest history row at or below the
+/// safe checkpoint, and only where that chain still has a row above it.
+/// Grouping by id alone would take one chain's anchor as the other's and delete
+/// the row a later rollback needs, which no entity table would show.
+#[tokio::test]
+#[ignore = "needs a Postgres server"]
+async fn a_prune_keeps_each_chains_own_anchor() {
+    use crate::config_parsing::indexer_config::ChainIdMode;
+    use crate::storage::clickhouse::table::test_support::{column, entity_input};
+    use crate::storage::schema::{ChainIdColumn, history_table_name};
+    use crate::storage::types::{Bounds, Sequence};
+
+    let name = format!("envio_prune_anchor_{}", std::process::id());
+    let client = postgres::live_tests::client();
+    let counter = |entity_name: &str, index: usize, chain_id: Option<ChainIdColumn>| Entity {
+        index,
+        history_table: history_table_name(entity_name, index),
+        chain_id,
+        clickhouse: None,
+        ..entity_input(
+            entity_name,
+            vec![column("id", "String"), column("count", "Int32")],
+        )
+    };
+    let schema: Arc<Schema> = Arc::new(Schema {
+        entities: vec![
+            Arc::new(counter(
+                "Counter",
+                0,
+                Some(ChainIdColumn {
+                    pg_column: "chainId".to_string(),
+                    ch_column: "chain_id".to_string(),
+                }),
+            )),
+            Arc::new(counter("GlobalCounter", 1, None)),
+        ],
+        enums: Vec::new(),
+        sequence: Sequence::SharedAcrossChains,
+        chain_id_mode: ChainIdMode::Int32,
+    });
+    let storage = postgres_only(&client, &name, schema.clone());
+    storage
+        .initialize(clickhouse::live_tests::initialize_input())
+        .await
+        .unwrap();
+    let per_chain = &schema.entities[0];
+    let global = &schema.entities[1];
+    // Chain 137 straddles the safe checkpoint (10 below, 40 above), chain 1's
+    // "shared" sits entirely below it and its "above" entirely above. The
+    // global table holds the same three shapes without a chain column.
+    client
+        .batch(&format!(
+            "INSERT INTO \"{name}\".\"{per_chain_history}\" (\"id\", \"count\", \"chainId\", \
+             \"envio_checkpoint_id\", \"envio_change\") VALUES ('shared', 1, 137, 10, 'SET'), \
+             ('shared', 2, 137, 40, 'SET'), ('shared', 3, 1, 20, 'SET'), ('above', 4, 1, 50, \
+             'SET'); INSERT INTO \"{name}\".\"{global_history}\" (\"id\", \"count\", \
+             \"envio_checkpoint_id\", \"envio_change\") VALUES ('straddle', 1, 10, 'SET'), \
+             ('straddle', 2, 40, 'SET'), ('below', 3, 20, 'SET'), ('above', 4, 50, 'SET')",
+            per_chain_history = per_chain.history_table,
+            global_history = global.history_table,
+        ))
+        .await
+        .unwrap();
+
+    let bounds = Bounds {
+        sequence: Sequence::SharedAcrossChains,
+        frontier: Frontier::from([(1, 30)]),
+    };
+    storage.prune_history(per_chain, &bounds).await.unwrap();
+    storage.prune_history(global, &bounds).await.unwrap();
+
+    let remaining = |query: String| {
+        let client = client.clone();
+        async move {
+            let (rows, _) = client.query(&query, &[]).await.unwrap();
+            rows.iter()
+                .map(|row| (row.get::<_, String>(0), row.get::<_, String>(1)))
+                .collect::<Vec<_>>()
+        }
+    };
+    let per_chain_remaining = remaining(format!(
+        "SELECT \"chainId\"::text, \"envio_checkpoint_id\"::text FROM \"{name}\".\"{}\" ORDER BY \
+         \"chainId\", \"envio_checkpoint_id\"",
+        per_chain.history_table
+    ))
+    .await;
+    let global_remaining = remaining(format!(
+        "SELECT \"id\", \"envio_checkpoint_id\"::text FROM \"{name}\".\"{}\" ORDER BY \"id\", \
+         \"envio_checkpoint_id\"",
+        global.history_table
+    ))
+    .await;
+    client
+        .batch(&format!("DROP SCHEMA IF EXISTS \"{name}\" CASCADE"))
+        .await
+        .unwrap();
+
+    let pairs = |rows: &[(&str, &str)]| {
+        rows.iter()
+            .map(|(a, b)| (a.to_string(), b.to_string()))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        (per_chain_remaining, global_remaining),
+        (
+            // Nothing of chain 1's "above" is stale yet, and chain 137 keeps its
+            // anchor at 10 because it has a later row at 40.
+            pairs(&[("1", "50"), ("137", "10"), ("137", "40")]),
+            pairs(&[("above", "50"), ("straddle", "10"), ("straddle", "40")]),
+        )
+    );
+}
+
+/// `ready_at` is stamped by the finalization, while chain metadata is written
+/// on a throttle of its own. A snapshot taken before the stamp can reach the
+/// database after it, and must not clear it.
+#[tokio::test]
+#[ignore = "needs a Postgres server"]
+async fn chain_metadata_from_before_the_ready_stamp_keeps_it() {
+    use crate::storage::types::ChainMeta;
+
+    let name = format!("envio_ready_at_stale_meta_{}", std::process::id());
+    let client = postgres::live_tests::client();
+    let storage = postgres_only(
+        &client,
+        &name,
+        clickhouse::live_tests::schema_of(Vec::new()),
+    );
+    storage
+        .initialize(clickhouse::live_tests::initialize_input())
+        .await
+        .unwrap();
+    let before_ready = ChainMeta {
+        chain_id: 1,
+        first_event_block: None,
+        buffer_block: 100,
+        ready_at: None,
+        is_hyper_sync: false,
+    };
+    storage.finalize_backfill(&[1], 1_000.0).await.unwrap();
+    storage.set_chain_meta(&[before_ready]).await.unwrap();
+
+    let (rows, _) = client
+        .query(
+            &format!(
+                "SELECT (extract(epoch FROM \"ready_at\") * 1000)::int8 FROM \"{name}\".\"envio_chains\" \
+                 WHERE \"id\" = 1"
+            ),
+            &[],
+        )
+        .await
+        .unwrap();
+    client
+        .batch(&format!("DROP SCHEMA IF EXISTS \"{name}\" CASCADE"))
+        .await
+        .unwrap();
+    assert_eq!(rows[0].get::<_, Option<i64>>(0), Some(1_000));
+}
+
+/// Adjacent batches that keep the same history merge into one write, whose
+/// change sets are theirs appended in order. Both stores then hold what writing
+/// the batches one after the other leaves, an id the two both touch included.
+#[tokio::test]
+#[ignore = "needs a Postgres and a ClickHouse server"]
+async fn a_merged_write_stores_what_its_batches_store_in_order() {
+    use crate::storage::changes::ChangeSet;
+    use clickhouse::live_tests::{account_input, batch};
+
+    let first_changes = [("a", Some(("alice", "1")), 1), ("b", Some(("bob", "2")), 1)];
+    let second_changes = [("a", Some(("carol", "3")), 2), ("b", None, 2)];
+    let first_checkpoints = [(1, 1, 10)];
+    let second_checkpoints = [(2, 1, 20)];
+
+    // Keyed by its id, as every entity schema.graphql declares.
+    let keyed_account = || {
+        let mut account = account_input();
+        account.fields[0].is_primary_key = true;
+        account
+    };
+    let in_order = Live::with("merge_in_order", vec![keyed_account()]);
+    in_order.initialize().await;
+    let account = in_order.storage.schema.entities[0].clone();
+    for (changes, checkpoints, frontier) in [
+        (&first_changes, &first_checkpoints, 1),
+        (&second_changes, &second_checkpoints, 2),
+    ] {
+        in_order
+            .storage
+            .write_batch(&batch(&account, changes, checkpoints, (1, frontier)))
+            .await
+            .unwrap_or_else(|_| panic!("batch {frontier} is written"));
+    }
+
+    let merged = Live::with("merge_merged", vec![keyed_account()]);
+    merged.initialize().await;
+    let account = merged.storage.schema.entities[0].clone();
+    let staged_rows = |changes: &[(&str, Option<(&str, &str)>, u64)]| {
+        let staged = batch(&account, changes, &[], (1, 0)).changes.remove(0);
+        Arc::try_unwrap(staged).ok().unwrap().rows
+    };
+    let mut arena = staged_rows(&first_changes);
+    arena.append(staged_rows(&second_changes)).unwrap();
+    let both_checkpoints = [first_checkpoints, second_checkpoints].concat();
+    merged
+        .storage
+        .write_batch(&Batch {
+            changes: vec![Arc::new(
+                ChangeSet::new(account.clone(), None, true, arena).unwrap(),
+            )],
+            ..batch(&account, &[], &both_checkpoints, (1, 2))
+        })
+        .await
+        .unwrap_or_else(|_| panic!("the merged batch is written"));
+
+    let written_in_order = stored_accounts(&in_order).await;
+    let written_merged = stored_accounts(&merged).await;
+
+    in_order.drop_all().await;
+    merged.drop_all().await;
+    assert_eq!(written_merged, written_in_order);
+}
+
+type StoredRows = (
+    Vec<Vec<String>>,
+    Vec<String>,
+    Vec<Vec<String>>,
+    Vec<Vec<String>>,
+);
+
+/// The accounts and their history, as Postgres and then ClickHouse hold them.
+async fn stored_accounts(live: &Live) -> StoredRows {
+    use clickhouse::live_tests::rows;
+
+    let storage = &live.storage;
+    let account = &storage.schema.entities[0];
+    let (history, _) = postgres::live_tests::client()
+        .query(
+            &format!(
+                "SELECT row_to_json(h)::text FROM \"{}\".\"{}\" h ORDER BY \"envio_checkpoint_id\", \
+                 \"id\"",
+                live.name, account.history_table
+            ),
+            &[],
+        )
+        .await
+        .unwrap();
+    (
+        rows(&storage.load_where(account, Vec::new()).await.unwrap()),
+        history.iter().map(|row| row.get::<_, String>(0)).collect(),
+        rows(&storage.clickhouse_rows(account).await.unwrap()),
+        rows(&storage.clickhouse_history(account).await.unwrap()),
+    )
 }

@@ -234,6 +234,12 @@ let rollbackRow = (~toBlock, status) => (
   status,
 )
 
+let carriesRollback = call =>
+  switch call->IndexerForTests.storageCallDetail("rollback") {
+  | None | Some(Null) => false
+  | Some(_) => true
+  }
+
 describe("A reorg", () => {
   // https://github.com/enviodev/hyperindex/issues/1979
   // The onRollback deliveries are read apart from the others, so their effect
@@ -444,18 +450,13 @@ describe("A reorg", () => {
   singleChainScenario->Scenario.it(
     "never retries a delivery while a rollback is on its way, so one of a removed block is not sent",
     ~sources=[{chain: 1, methods}],
-    ~mapStorage=storage => {
-      ...storage,
-      getRollbackTargetCheckpoint: async (~reorgChainId, ~lastKnownValidBlockNumber) => {
-        switch rollbackHold.contents {
-        | Some(hold) =>
-          rollbackHeld := true
-          await hold
-        | None => ()
-        }
-        await storage.getRollbackTargetCheckpoint(~reorgChainId, ~lastKnownValidBlockNumber)
+    ~interceptStorage=call =>
+      switch (call, rollbackHold.contents) {
+      | ({operation: "getRollbackTargetCheckpoint", phase: #start}, Some(hold)) =>
+        rollbackHeld := true
+        hold
+      | _ => Promise.resolve()
       },
-    },
     async (~t, ~indexer, ~source) => {
       start(~failures=[("notify:a@200", 1)])
       let source = source(1)
@@ -507,40 +508,16 @@ describe("A reorg", () => {
         }
         rows
       },
-      writeBatch: async (
-        ~batch,
-        ~rollback,
-        ~checkpoints,
-        ~config,
-        ~updatedEffectsCache,
-        ~updatedEntities,
-        ~registeredAddresses,
-        ~deliveries,
-        ~chainMetaData,
-        ~onWrite,
-      ) => {
-        await storage.writeBatch(
-          ~batch,
-          ~rollback,
-          ~checkpoints,
-          ~config,
-          ~updatedEffectsCache,
-          ~updatedEntities,
-          ~registeredAddresses,
-          ~deliveries,
-          ~chainMetaData,
-          ~onWrite,
-        )
-        switch (rollbackLanded.contents, readEnded.contents, rollback) {
-        | (Some((_, land)), Some((ended, _)), Some(_)) =>
-          rollbackLanded := None
-          land()
-          await ended
-          await afterPendingCallbacks()
-        | _ => ()
-        }
-      },
     },
+    ~interceptStorage=call =>
+      switch (call, rollbackLanded.contents, readEnded.contents) {
+      | ({operation: "writeBatch", phase: #end}, Some((_, land)), Some((ended, _)))
+        if call->carriesRollback =>
+        rollbackLanded := None
+        land()
+        ended->Promise.then(afterPendingCallbacks)
+      | _ => Promise.resolve()
+      },
     async (~t, ~indexer, ~source) => {
       start(~failures=[("notify:b@210", 100)])
       let source = source(1)
@@ -625,41 +602,15 @@ describe("A reorg", () => {
   singleChainScenario->Scenario.it(
     "sends nothing a second rollback removes while the first one's write lands",
     ~sources=[{chain: 1, methods}],
-    ~mapStorage=storage => {
-      ...storage,
-      writeBatch: async (
-        ~batch,
-        ~rollback,
-        ~checkpoints,
-        ~config,
-        ~updatedEffectsCache,
-        ~updatedEntities,
-        ~registeredAddresses,
-        ~deliveries,
-        ~chainMetaData,
-        ~onWrite,
-      ) => {
-        switch (firstRollbackWrite.contents, rollback) {
-        | (Some(hold), Some(_)) =>
-          firstRollbackWrite := None
-          firstRollbackWriteHeld := true
-          await hold
-        | _ => ()
-        }
-        await storage.writeBatch(
-          ~batch,
-          ~rollback,
-          ~checkpoints,
-          ~config,
-          ~updatedEffectsCache,
-          ~updatedEntities,
-          ~registeredAddresses,
-          ~deliveries,
-          ~chainMetaData,
-          ~onWrite,
-        )
+    ~interceptStorage=call =>
+      switch (call, firstRollbackWrite.contents) {
+      | ({operation: "writeBatch", phase: #start}, Some(hold))
+        if call->carriesRollback =>
+        firstRollbackWrite := None
+        firstRollbackWriteHeld := true
+        hold
+      | _ => Promise.resolve()
       },
-    },
     async (~t, ~indexer, ~source) => {
       start()
       let source = source(1)
@@ -892,24 +843,17 @@ describe("A reorg", () => {
   // the removed blocks' deliveries in place. The next run sends them, and
   // onRollback's delivery follows them once it finds the reorg again.
   let rollbackHeld = ref(false)
-  let runs = ref(0)
   singleChainScenario->Scenario.it(
     "cut short by a crash is found again after the restart, and onRollback's delivery follows the removed blocks'",
     ~sources=[{chain: 1, methods}],
-    ~mapStorage=storage => {
-      runs := runs.contents + 1
-      let run = runs.contents
-      {
-        ...storage,
-        getRollbackTargetCheckpoint: (~reorgChainId, ~lastKnownValidBlockNumber) =>
-          if run === 1 {
-            rollbackHeld := true
-            Promise.make((_, _) => ())
-          } else {
-            storage.getRollbackTargetCheckpoint(~reorgChainId, ~lastKnownValidBlockNumber)
-          },
-      }
-    },
+    // Only the first run's rollback is held: the restarted one finds it held.
+    ~interceptStorage=call =>
+      switch call {
+      | {operation: "getRollbackTargetCheckpoint", phase: #start} if !rollbackHeld.contents =>
+        rollbackHeld := true
+        Promise.make((_, _) => ())
+      | _ => Promise.resolve()
+      },
     async (~t, ~indexer, ~source) => {
       start(~hang=["notify:a@200", "notify:b@210"])
       let source = source(1)

@@ -294,46 +294,47 @@ impl Indexing {
         })
     }
 
-    fn snapshot(&self, mut host: HostCounters) -> Snapshot {
+    fn snapshot(&self, host: HostCounters) -> Snapshot {
         let engine = &self.engine;
         // Released before the sources' samples, which read only their own.
         let (
             is_in_reorg_threshold,
             has_arrived_at_head,
             processing_stalled_on_fetch_seconds,
+            processing_stalled_on_storage_write_seconds,
+            storage_writes,
+            history_prunes,
             rollback_seconds,
             rollback_count,
             rollback_events_count,
             chains,
         ) = {
             let state = engine.state();
-            // The engine counts its storage writes, JavaScript the rest.
-            host.processing_stalled_on_storage_write_seconds +=
-                state.counters.stalled_on_storage_write_seconds;
-            host.storage_writes
-                .extend(
-                    state
-                        .counters
-                        .storage_writes
-                        .iter()
-                        .map(|(storage, timed)| StorageWriteMetrics {
-                            storage: storage.clone(),
-                            seconds: timed.seconds,
-                            count: timed.count,
-                        }),
-                );
-            host.history_prunes
-                .extend(state.counters.history_prunes.iter().map(|(entity, timed)| {
-                    HistoryPruneMetrics {
-                        entity: entity.clone(),
-                        seconds: timed.seconds,
-                        count: timed.count,
-                    }
-                }));
             (
                 state.is_in_reorg_threshold(),
                 state.has_arrived_at_head(&engine.chains),
                 state.counters.stalled_on_fetch.seconds(self.clock.now_ms()),
+                state.counters.stalled_on_storage_write_seconds,
+                state
+                    .counters
+                    .storage_writes
+                    .iter()
+                    .map(|(storage, timed)| StorageWriteMetrics {
+                        storage: storage.clone(),
+                        seconds: timed.seconds,
+                        count: timed.count,
+                    })
+                    .collect(),
+                state
+                    .counters
+                    .history_prunes
+                    .iter()
+                    .map(|(entity, timed)| HistoryPruneMetrics {
+                        entity: entity.clone(),
+                        seconds: timed.seconds,
+                        count: timed.count,
+                    })
+                    .collect(),
                 state.counters.rollback_seconds,
                 state.counters.rollback_count,
                 state.counters.rollback_events_count,
@@ -350,6 +351,9 @@ impl Indexing {
             rollback_enabled: self.rollback_enabled,
             max_batch_size: self.max_batch_size,
             processing_stalled_on_fetch_seconds,
+            processing_stalled_on_storage_write_seconds,
+            storage_writes,
+            history_prunes,
             rollback_seconds,
             rollback_count,
             rollback_events_count,

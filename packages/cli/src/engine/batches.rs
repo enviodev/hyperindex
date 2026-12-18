@@ -113,12 +113,16 @@ impl Engine {
         }
     }
 
-    /// Holds the next batch while the writes queued hold as many rows and
-    /// items as the run keeps in memory. A reorg stops the wait: its rollback
-    /// drains the queue.
+    /// Holds the next batch while the writes owed hold as many rows and items
+    /// as the run keeps in memory and a batch waits behind the one in flight:
+    /// only a write can free them, and with no batch queued the next batch is
+    /// what the next write takes. A reorg stops the wait: its rollback drains
+    /// the queue.
     async fn wait_for_storage_capacity(&self) -> Step {
         let target = self.commit.in_memory_objects_target;
-        let is_over = |state: &IndexerState| state.commits.queue.staged_rows() >= target;
+        let is_over = |state: &IndexerState| {
+            state.commits.queue.has_queued_batch() && state.commits.queue.staged_rows() >= target
+        };
         if !is_over(&self.state()) {
             return Ok(());
         }

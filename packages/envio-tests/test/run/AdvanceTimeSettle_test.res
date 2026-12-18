@@ -118,12 +118,20 @@ let slowStorage: Persistence.storage => Persistence.storage = %raw(`storage =>
     },
   })`)
 
+// The engine's own storage calls answer as late.
+let slowEngineStorage: IndexerForTests.storageCall => promise<unit> = %raw(`call =>
+  call.phase === "start"
+    // Real time: the slow store is what the test is about.
+    ? new Promise(resolve => setTimeout(resolve, 25))
+    : Promise.resolve()`)
+
 describe("advanceTime", () => {
   // https://github.com/enviodev/hyperindex/actions/runs/41418919751/job/125191181354
   scenario->Scenario.it(
     "Waits out the storage the indexer is waiting on before firing a timer",
     ~sources=[{chain: 1337, pollingInterval: 1}],
     ~mapStorage=slowStorage,
+    ~interceptStorage=slowEngineStorage,
     async (~t as _, ~indexer, ~source) => {
       let mock = source(1337)
       mock.resolveGetHeightOrThrow(100)

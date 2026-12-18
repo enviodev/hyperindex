@@ -498,6 +498,13 @@ impl<S: Staged> CommitQueue<S> {
         }
     }
 
+    /// A batch waits behind the write in flight.
+    pub(crate) fn has_queued_batch(&self) -> bool {
+        self.queued
+            .iter()
+            .any(|commit| matches!(commit, Commit::Batch(_)))
+    }
+
     /// The rows and items the queue holds until they commit, the one in
     /// flight included.
     pub(crate) fn staged_rows(&self) -> usize {
