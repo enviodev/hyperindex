@@ -14,6 +14,8 @@
 pub(crate) mod batch;
 pub(crate) mod chain;
 pub(crate) mod checkpoints;
+pub(crate) mod commits;
+pub(crate) mod history;
 pub(crate) mod host;
 pub(crate) mod state;
 
@@ -21,6 +23,7 @@ mod batches;
 mod contract_register;
 mod fetch_tasks;
 mod phases;
+mod prune;
 mod rollback;
 
 use parking_lot::{Mutex, MutexGuard};
