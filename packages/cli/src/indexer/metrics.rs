@@ -195,19 +195,23 @@ pub struct HistoryPruneMetrics {
     pub count: f64,
 }
 
-/// What only JavaScript counts: handlers, effects and storage calls. Each
-/// total is cumulative since the process started.
+/// What a process counts of its handlers, effects and storage calls. Each
+/// total is cumulative since the process started. JavaScript counts all but
+/// the storage writes, which the engine adds at the scrape.
 #[napi(object, object_to_js = false)]
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HostCounters {
     pub preload_seconds: f64,
     pub processing_seconds: f64,
+    #[napi(skip)]
     pub processing_stalled_on_storage_write_seconds: f64,
     pub handlers: Vec<HandlerMetrics>,
     pub effects: Vec<EffectMetrics>,
     pub storage_loads: Vec<StorageLoadMetrics>,
+    #[napi(skip)]
     pub storage_writes: Vec<StorageWriteMetrics>,
+    #[napi(skip)]
     pub history_prunes: Vec<HistoryPruneMetrics>,
 }
 

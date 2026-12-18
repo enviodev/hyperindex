@@ -58,9 +58,73 @@ impl Reorg {
 /// once per interval.
 #[derive(Default)]
 pub(crate) struct ChainMetaThrottle {
-    pub(crate) last_run_ms: Option<f64>,
+    last_run_ms: Option<f64>,
     /// A timer is set for the next run.
-    pub(crate) is_waiting: bool,
+    is_waiting: bool,
+}
+
+/// What a throttled metadata write does now.
+#[derive(Debug, PartialEq)]
+pub(crate) enum Throttled {
+    Run,
+    /// Set a timer for this many milliseconds.
+    WaitMs(f64),
+    /// A timer is already set: it runs the latest staged metadata.
+    Pending,
+}
+
+impl ChainMetaThrottle {
+    /// At most one run per interval, the first at once. The wait counts from
+    /// the last run, never from the latest call.
+    pub(crate) fn next(&mut self, now_ms: f64, interval_ms: f64) -> Throttled {
+        if self.is_waiting {
+            return Throttled::Pending;
+        }
+        let since_last_ms = self
+            .last_run_ms
+            .map_or(f64::INFINITY, |last_run_ms| now_ms - last_run_ms);
+        if since_last_ms >= interval_ms {
+            self.last_run_ms = Some(now_ms);
+            Throttled::Run
+        } else {
+            self.is_waiting = true;
+            Throttled::WaitMs(interval_ms - since_last_ms)
+        }
+    }
+
+    pub(crate) fn timer_fired(&mut self) {
+        self.is_waiting = false;
+    }
+}
+
+#[cfg(test)]
+mod chain_meta_throttle_tests {
+    use super::{ChainMetaThrottle, Throttled};
+
+    #[test]
+    fn runs_at_once_then_once_per_interval() {
+        let mut throttle = ChainMetaThrottle::default();
+        let steps = vec![
+            throttle.next(1_000., 100.),
+            throttle.next(1_050., 100.),
+            throttle.next(1_060., 100.),
+            {
+                throttle.timer_fired();
+                throttle.next(1_100., 100.)
+            },
+            throttle.next(1_130., 100.),
+        ];
+        assert_eq!(
+            steps,
+            vec![
+                Throttled::Run,
+                Throttled::WaitMs(50.),
+                Throttled::Pending,
+                Throttled::Run,
+                Throttled::WaitMs(70.),
+            ]
+        );
+    }
 }
 
 /// What the engine owes storage and how it numbers it.
@@ -376,6 +440,10 @@ impl IndexerState {
                 .any(|state| state.fetch.is_registering_contracts()),
             should_finalize_indexes: self.should_finalize_indexes(),
             processed_batches_count: self.processed_batches_count as f64,
+            // A stopped run's queue is never written, but a write already on
+            // its way still lands.
+            is_committing: self.commits.is_writing
+                || (!self.stopped && !self.commits.queue.is_empty()),
         }
     }
 

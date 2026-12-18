@@ -180,13 +180,16 @@ impl Engine {
             .ok()
     }
 
-    fn launch(self: &Arc<Self>, step: impl Future<Output = ()> + Send + 'static) {
-        if !self.state().stopped {
+    /// False when the run has stopped, and the step never runs.
+    fn launch(self: &Arc<Self>, step: impl Future<Output = ()> + Send + 'static) -> bool {
+        let is_running = !self.state().stopped;
+        if is_running {
             self.js_thread.spawn(
                 self.clock.clone(),
                 failing_on_panic(Arc::downgrade(self), Box::pin(step)),
             );
         }
+        is_running
     }
 
     pub(crate) fn start(self: &Arc<Self>) {

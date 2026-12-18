@@ -131,7 +131,10 @@ impl Engine {
         };
         if should_start {
             let engine = self.clone();
-            self.launch(async move { engine.write_commits().await });
+            if !self.launch(async move { engine.write_commits().await }) {
+                // Stopped since the check: no loop runs, and none is writing.
+                self.state().commits.is_writing = false;
+            }
         }
     }
 

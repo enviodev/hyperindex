@@ -31,11 +31,11 @@ module Entity = {
     // Recorded changes (new latest ids + prevEntityChanges pushes), tracked
     // manually so InMemoryStore can gauge size without scanning every dict.
     mutable changesCount: float,
-    // Ids set since the last snapshot, so a write reads its changes without
-    // scanning every entity the table keeps warm.
-    mutable dirtyIds: Utils.Set.t<string>,
-    // Swapped out when a write starts so processing keeps appending while the
-    // previous changes persist in the background.
+    // Ids set since the last batch was staged, so staging reads its changes
+    // without scanning every entity the table keeps warm.
+    mutable unstagedIds: Utils.Set.t<string>,
+    // Earlier changes of unstaged ids, kept for the history their blocks
+    // write.
     mutable prevEntityChanges: array<Change.t<Internal.entity>>,
     // Every index an entity currently belongs to, so a write can drop it from
     // the ones it stopped matching without consulting the others.
@@ -68,7 +68,7 @@ module Entity = {
     entityIdToKey,
     latestEntityChangeById: Utils.Map.make(),
     changesCount: 0.,
-    dirtyIds: Utils.Set.make(),
+    unstagedIds: Utils.Set.make(),
     prevEntityChanges: [],
     indexesByEntityId: Dict.make(),
     indexesByKey: Dict.make(),
@@ -77,45 +77,19 @@ module Entity = {
     hasIndexes: false,
   }
 
-  // Changes to persist: written by now once `upToBlocks` is, and not yet
-  // before. Those above `upToBlocks` stay in the table for a later write, while
-  // concurrent processing keeps accumulating.
-  let snapshotChanges = (
-    self: t,
-    ~writtenBlocks: WrittenBlocks.t,
-    ~upToBlocks: WrittenBlocks.t,
-  ): array<Change.t<Internal.entity>> => {
-    let changes = []
-    let keptPrev = []
-    self.prevEntityChanges->Array.forEach(change => {
-      if !(change->Change.isWritten(~writtenBlocks=upToBlocks)) {
-        keptPrev->Array.push(change)
-      } else if !(change->Change.isWritten(~writtenBlocks)) {
-        changes->Array.push(change)
-      }
-      // Drop changes already written: the write that committed them snapshotted
-      // them. They land here when an entity is overwritten while that write is
-      // still in flight (set's guard reads the not-yet-advanced written
-      // blocks), and re-emitting them would write duplicate history rows.
-    })
-    let removedCount = self.prevEntityChanges->Array.length - keptPrev->Array.length
-    self.prevEntityChanges = keptPrev
-    self.changesCount = self.changesCount -. removedCount->Int.toFloat
-    // An id whose latest change is above `upToBlocks` stays dirty for a later
-    // write; the rest leave the set whether or not they're emitted.
-    let keptDirty = Utils.Set.make()
-    self.dirtyIds->Utils.Set.forEach(id =>
+  // Every change since the last batch was staged, for the batch that ends
+  // now. Their latest values stay in the table until they are written.
+  let takeUnstagedChanges = (self: t): array<Change.t<Internal.entity>> => {
+    let changes = self.prevEntityChanges
+    self.changesCount = self.changesCount -. changes->Array.length->Int.toFloat
+    self.prevEntityChanges = []
+    self.unstagedIds->Utils.Set.forEach(id =>
       switch self.latestEntityChangeById->Utils.Map.get(id) {
-      | Some(change) =>
-        if !(change->Change.isWritten(~writtenBlocks=upToBlocks)) {
-          keptDirty->Utils.Set.add(id)->ignore
-        } else if !(change->Change.isWritten(~writtenBlocks)) {
-          changes->Array.push(change)
-        }
+      | Some(change) => changes->Array.push(change)
       | None => ()
       }
     )
-    self.dirtyIds = keptDirty
+    self.unstagedIds = Utils.Set.make()
     changes
   }
 
@@ -191,7 +165,7 @@ module Entity = {
     inMemTable.latestEntityChangeById->Utils.Map.set(entityKey, change)->ignore
   }
 
-  let set = (inMemTable: t, ~writtenBlocks, change: Change.t<Internal.entity>) => {
+  let set = (inMemTable: t, change: Change.t<Internal.entity>) => {
     let entityKey = inMemTable.entityIdToKey(change->Change.getEntityId)
     switch inMemTable.latestEntityChangeById->Utils.Map.get(entityKey) {
     | Some(prev) =>
@@ -199,17 +173,17 @@ module Entity = {
       // state because a chain's blocks reach it in order: the processing loop
       // runs them in order, and a rollback resets the table. A block's
       // handlers run together, so a change of another block is an earlier
-      // one, kept for the history its block writes.
-      if !(prev->Change.isWritten(~writtenBlocks)) && !(prev->Change.isSameBlock(change)) {
+      // one, kept for the history its block writes until it is staged.
+      if (
+        inMemTable.unstagedIds->Utils.Set.has(entityKey) && !(prev->Change.isSameBlock(change))
+      ) {
         inMemTable.prevEntityChanges->Array.push(prev)
         inMemTable.changesCount = inMemTable.changesCount +. 1.
       }
     | None => inMemTable.changesCount = inMemTable.changesCount +. 1.
     }
     inMemTable->storeLatest(~entityKey, change)
-    if !(change->Change.isWritten(~writtenBlocks)) {
-      inMemTable.dirtyIds->Utils.Set.add(entityKey)->ignore
-    }
+    inMemTable.unstagedIds->Utils.Set.add(entityKey)->ignore
   }
 
   // Seeds an entity read from the db, unless the table already has it. A row

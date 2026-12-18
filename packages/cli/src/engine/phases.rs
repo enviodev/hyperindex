@@ -9,7 +9,7 @@ use super::batch::Batch;
 use super::chain::{Finished, REORG_THRESHOLD_ENTRY_MESSAGE};
 use super::commits::{ChainMeta, Commit};
 use super::host::HostRequest;
-use super::state::{IndexerState, Phase};
+use super::state::{IndexerState, Phase, Throttled};
 use super::{Engine, Step};
 use crate::fetching::chain::Chain;
 use crate::js_number::u64_to_js;
@@ -174,23 +174,21 @@ impl Engine {
     fn throttle_chain_meta(self: &Arc<Self>) {
         let wait_ms = {
             let mut state = self.state();
-            if state.stopped || state.commits.chain_meta_throttle.is_waiting {
+            if state.stopped {
                 return;
             }
             let interval_ms = self.commit.chain_meta_interval_ms as f64;
-            let now_ms = self.clock.now_ms();
-            let since_last_ms = state
+            match state
                 .commits
                 .chain_meta_throttle
-                .last_run_ms
-                .map_or(f64::INFINITY, |last_run_ms| now_ms - last_run_ms);
-            if since_last_ms >= interval_ms {
-                state.commits.chain_meta_throttle.last_run_ms = Some(now_ms);
-                state.commits.queue.enqueue(Commit::ChainMeta(Vec::new()));
-                None
-            } else {
-                state.commits.chain_meta_throttle.is_waiting = true;
-                Some(interval_ms - since_last_ms)
+                .next(self.clock.now_ms(), interval_ms)
+            {
+                Throttled::Pending => return,
+                Throttled::Run => {
+                    state.commits.queue.enqueue(Commit::ChainMeta(Vec::new()));
+                    None
+                }
+                Throttled::WaitMs(wait_ms) => Some(wait_ms),
             }
         };
         match wait_ms {
@@ -205,7 +203,7 @@ impl Engine {
                     )]
                     let wait_ms = wait_ms.round() as u64;
                     engine.clock.sleep("throttled write", wait_ms).await;
-                    engine.state().commits.chain_meta_throttle.is_waiting = false;
+                    engine.state().commits.chain_meta_throttle.timer_fired();
                     engine.throttle_chain_meta();
                 });
             }

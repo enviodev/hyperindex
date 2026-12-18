@@ -126,6 +126,26 @@ let makeClient = (
 @send external releaseRealtimeNative: (Core.testingAddon, Indexer.t) => unit = "releaseRealtime"
 let releaseRealtime = indexer => Core.getAddon().testing->releaseRealtimeNative(indexer)
 
+// A storage call the engine makes: its writes, the rollback's reads and the
+// index build. Told once before the call runs (`#start`) and once after it
+// (`#end`, with the call's `error` if it failed), with what the call carries
+// beside: `checkpointIds`, `changes` and the rest of a write's, `chainIds` of
+// the index build's, as fields of the same object.
+type storageCall = {operation: string, phase: [#start | #end], error: Null.t<string>}
+
+// The field a call carries beside the three above.
+let storageCallDetail: (storageCall, string) => option<JSON.t> = (call, name) =>
+  call->(Utils.magic: storageCall => dict<JSON.t>)->Dict.get(name)
+
+@send
+external interceptStorageNative: (Core.testingAddon, Indexer.t, storageCall => promise<unit>) => unit =
+  "interceptStorage"
+
+// A call waits for the promise `hook` returns, and one whose `#start` the
+// promise rejects fails with its message. Set before the run starts.
+let interceptStorage = (indexer, hook) =>
+  Core.getAddon().testing->interceptStorageNative(indexer, hook)
+
 // What JavaScript reports alongside Rust's own readings.
 type hostReport = {counters: HostCounters.t, runtime: NodeRuntime.sample}
 

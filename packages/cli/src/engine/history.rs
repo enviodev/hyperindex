@@ -82,11 +82,13 @@ mod tests {
                 policy(false, Sequence::SharedAcrossChains).decide(&SAVES),
                 policy(false, Sequence::PerChain).decide(&SAVES),
                 policy(true, Sequence::PerChain).decide(&[(1, false)]),
+                policy(false, Sequence::SharedAcrossChains).decide(&[(1, false), (137, false)]),
             ],
             [
                 History::from([(1, true), (137, true)]),
                 History::from([(1, true), (137, false)]),
                 History::from([(1, true)]),
+                History::from([(1, false), (137, false)]),
             ]
         );
     }

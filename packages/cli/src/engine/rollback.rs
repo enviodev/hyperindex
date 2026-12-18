@@ -11,7 +11,7 @@ use serde_json::json;
 use super::chain::RolledBackTo;
 use super::commit_executor::{frontier_to_js, frontier_to_storage, storage_sequence};
 use super::commits::{AddressKey, ChainProgress, PendingRollback, RollbackFloors};
-use super::host::{ChainBlock, HostAnswer, HostRequest, ProgressedChain, RolledBackAddressKey};
+use super::host::{ChainBlock, HostAnswer, HostRequest, ProgressedChain};
 use super::state::{BatchLoop, Reorg};
 use super::{Engine, Step, UNEXPECTED_ERROR_MESSAGE};
 use crate::js_number::{chain_id_from_js, u64_to_js};
@@ -236,7 +236,6 @@ impl Engine {
         let mut progressed_chains = Vec::new();
         let mut progress = Vec::new();
         let mut progress_before_rollback = Vec::new();
-        let mut rolled_back_addresses = Vec::new();
         let mut removed_addresses = Vec::new();
         let committed_progress: Vec<ChainBlock> = {
             let mut state = self.state();
@@ -263,11 +262,6 @@ impl Engine {
                     (None, None) => RolledBackTo::Untouched,
                 };
                 for address in chain_state.rollback(chain, rolled_back_to)? {
-                    rolled_back_addresses.push(RolledBackAddressKey {
-                        chain_id: u64_to_js(address.chain_id),
-                        address: address.address.clone().into(),
-                        contract_id: address.contract_id,
-                    });
                     removed_addresses.push(AddressKey {
                         chain_id: address.chain_id,
                         address: address.address,
@@ -334,7 +328,6 @@ impl Engine {
                 request,
                 bounds: frontier_to_js(&floors.checkpoints),
                 progressed_chains,
-                rolled_back_addresses,
                 committed_progress,
                 progress_before_rollback,
             })

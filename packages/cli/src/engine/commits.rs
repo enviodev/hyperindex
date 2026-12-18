@@ -980,6 +980,55 @@ mod tests {
     }
 
     #[test]
+    fn chain_meta_rides_the_next_write_and_only_a_change_is_written() {
+        let meta = |chain_id, buffer_block| ChainMeta {
+            chain_id,
+            first_event_block: None,
+            buffer_block,
+            ready_at: None,
+            is_hyper_sync: false,
+        };
+        let mut model = Model::new(Sequence::PerChain);
+        let mut written = Vec::new();
+        let mut write = |model: &mut Model| {
+            let commit = model.queue.next_commit().unwrap();
+            written.push(match &commit {
+                Some(Commit::Batch(batch)) => Some(("batch", batch.chain_meta.clone())),
+                Some(Commit::ChainMeta(chains)) => Some(("chain meta", chains.clone())),
+                Some(Commit::Finalize { .. }) => Some(("finalize", Vec::new())),
+                None => None,
+            });
+            if commit.is_some() {
+                model.queue.on_outcome(Outcome::Committed, &mut model.ids);
+            }
+        };
+        // Staged before a batch: the batch's write carries it.
+        model.queue.stage_chain_meta(vec![meta(1, 10)]);
+        model.batch(&[1], true, &[0]);
+        write(&mut model);
+        // The same value again stages nothing, so nothing is written.
+        model.queue.stage_chain_meta(vec![meta(1, 10)]);
+        model.queue.enqueue(Commit::ChainMeta(Vec::new()));
+        write(&mut model);
+        // One chain changed: the write carries every chain's.
+        model.queue.stage_chain_meta(vec![meta(1, 10), meta(2, 20)]);
+        model.queue.enqueue(Commit::ChainMeta(Vec::new()));
+        write(&mut model);
+        model.queue.stage_chain_meta(vec![meta(1, 10), meta(2, 25)]);
+        model.queue.enqueue(Commit::ChainMeta(Vec::new()));
+        write(&mut model);
+        assert_eq!(
+            written,
+            vec![
+                Some(("batch", vec![meta(1, 10)])),
+                None,
+                Some(("chain meta", vec![meta(1, 10), meta(2, 20)])),
+                Some(("chain meta", vec![meta(1, 10), meta(2, 25)])),
+            ]
+        );
+    }
+
+    #[test]
     fn adjacent_batches_merge_only_while_their_history_is_equal() {
         let mut model = Model::new(Sequence::PerChain);
         model.in_flight = Some(Commit::ChainMeta(Vec::new()));

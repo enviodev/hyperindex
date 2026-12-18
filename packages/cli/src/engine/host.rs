@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::future::Future;
 use std::sync::Arc;
 
-use napi::bindgen_prelude::{BigInt, Buffer};
+use napi::bindgen_prelude::BigInt;
 use napi_derive::napi;
 use tokio::sync::{oneshot, watch};
 
@@ -29,6 +29,8 @@ pub struct RuntimeActivity {
     /// Caught up, owing the indexes and `ready_at` the next pass commits.
     pub should_finalize_indexes: bool,
     pub processed_batches_count: f64,
+    /// A write is queued or on its way to storage.
+    pub is_committing: bool,
 }
 
 /// Where a batch or a rollback leaves a chain, as storage writes it.
@@ -103,13 +105,6 @@ pub struct StagedBatch {
     pub clickhouse_staging_seconds: f64,
 }
 
-#[napi(object, object_from_js = false)]
-pub struct RolledBackAddressKey {
-    pub chain_id: i64,
-    pub address: Buffer,
-    pub contract_id: u32,
-}
-
 #[napi(object)]
 pub struct ChainBlock {
     pub chain_id: i64,
@@ -143,7 +138,6 @@ pub enum HostRequest {
         request: u32,
         bounds: FrontierInput,
         progressed_chains: Vec<ProgressedChain>,
-        rolled_back_addresses: Vec<RolledBackAddressKey>,
         /// Every chain's committed progress block after the rollback.
         committed_progress: Vec<ChainBlock>,
         /// Each chain the rollback moved, at the progress block it had

@@ -769,18 +769,6 @@ impl Indexer {
         }
     }
 
-    /// Restores whatever the schema promises and Postgres no longer has.
-    /// Rejects only without stores: a failed build is reported, and its
-    /// queries run unindexed until the next restart.
-    #[napi]
-    pub async fn ensure_schema_indexes(&self, chain_ids: Vec<i64>) -> napi::Result<()> {
-        self.storage()?
-            .inner
-            .ensure_schema_indexes(&chain_ids)
-            .await;
-        Ok(())
-    }
-
     /// The single-column indexes a getWhere on `columns` wants. Null when the
     /// catalog already covers them, which is every call but the first: this
     /// runs on every batched load, so it answers without leaving the thread.

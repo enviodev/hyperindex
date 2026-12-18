@@ -36,6 +36,10 @@ external contractAddresses: (t, ChainId.t, string) => array<Address.t> = "contra
 let inMemory = (~config: Config.t, ~chains, ~addresses) =>
   Core.getAddon().indexer->inMemoryNative(config.native, chains, addresses)
 
+// The test indexer's: the addresses its committed batches registered since
+// the last call.
+@send external takeCommittedAddresses: t => array<AddressRows.row> = "takeCommittedAddresses"
+
 // Where each chain's checkpoint sequence stands in the storage.
 let committedFrontier = (indexer: t) =>
   Frontier.fromEntries(indexer->chains->Array.map(chain => (chain.id, chain.checkpointId)))

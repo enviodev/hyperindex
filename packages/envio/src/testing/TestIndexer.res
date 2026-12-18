@@ -25,6 +25,8 @@ type testIndexerState = {
   // chain and block -> effect name -> the calls its handlers made, in call
   // order, until the checkpoint is written.
   mutable effectCallsByCheckpoint: dict<dict<array<HostState.effectCall>>>,
+  // What each batch staged, applied to `entities` once its write commits.
+  mutable stagedBatches: array<(Batch.t, array<Persistence.updatedEntity>)>,
 }
 
 let checkpointKey = (~chainId, ~blockNumber) =>
@@ -102,7 +104,7 @@ let handleWriteBatch = (
   state: testIndexerState,
   ~config: Config.t,
   ~updatedEntities: array<Persistence.updatedEntity>,
-  ~registeredAddresses: array<AddressRows.registered>,
+  ~registeredRows as rows: array<AddressRows.row>,
   ~checkpointChainIds: array<ChainId.t>,
   ~checkpointBlockNumbers: array<int>,
   ~checkpointEventsProcessed: array<int>,
@@ -115,7 +117,6 @@ let handleWriteBatch = (
   // the change log. Rendering is the Rust codec's job, so the rows keep their
   // keys right up to here.
   let addressesByCheckpoint: dict<array<{"address": Address.t, "contract": string}>> = Dict.make()
-  let rows = registeredAddresses->Array.flatMap(AddressRows.registeredRows)
   let rendered = rows->renderRows(~config)
   rows->Array.forEachWithIndex((row, idx) => {
     state.addresses->AddressRows.Table.insert(row)
@@ -265,6 +266,38 @@ let handleWriteBatch = (
     ->Array.push(change->(Utils.magic: dict<unknown> => unknown))
     ->ignore
   }
+}
+
+// Applies the batches the write left committed, with the addresses they
+// registered.
+let applyCommitted = (state: testIndexerState, ~config, ~indexer: Indexer.t, ~frontier) => {
+  let isCommitted = (batch: Batch.t) =>
+    batch.checkpointIds->Array.everyWithIndex((checkpointId, index) =>
+      frontier
+      ->Frontier.find(batch.checkpointChainIds->Array.getUnsafe(index))
+      ->Option.mapOr(false, committed => checkpointId <= committed)
+    )
+  let (committed, staged) =
+    state.stagedBatches->Array.reduce(([], []), ((committed, staged), (batch, updated)) =>
+      if staged->Utils.Array.isEmpty && batch->isCommitted {
+        committed->Array.push((batch, updated))
+        (committed, staged)
+      } else {
+        staged->Array.push((batch, updated))
+        (committed, staged)
+      }
+    )
+  state.stagedBatches = staged
+  state->handleWriteBatch(
+    ~config,
+    ~updatedEntities=committed->Array.flatMap(((_, updated)) => updated),
+    ~registeredRows=indexer->Indexer.takeCommittedAddresses,
+    ~checkpointChainIds=committed->Array.flatMap(((batch, _)) => batch.checkpointChainIds),
+    ~checkpointBlockNumbers=committed->Array.flatMap(((batch, _)) => batch.checkpointBlockNumbers),
+    ~checkpointEventsProcessed=committed->Array.flatMap(((batch, _)) =>
+      batch.checkpointEventsProcessed
+    ),
+  )
 }
 
 // Where the run's chain starts, with every address the test indexer holds.
@@ -554,45 +587,9 @@ let makeInMemoryStorage = (~state: testIndexerState): Persistence.storage => {
     ->(Utils.magic: array<Internal.entity> => array<unknown>),
   // The in-memory storage has no indexes to build, and it's always ready.
   ensureQueryIndexes: async (~entityConfig as _, ~scope as _, ~filters as _) => (),
-  ensureSchemaIndexes: async (~chainIds as _) => (),
-  finalizeBackfill: async (~chainIds as _, ~readyAt as _) => (),
-  writeBatch: async (
-    ~batch,
-    ~rollback as _,
-    ~checkpoints as _,
-    ~config,
-    ~updatedEffectsCache as _,
-    ~updatedEntities,
-    ~registeredAddresses,
-    // The test indexer only lists a delivery's call, so none is ever saved.
-    ~deliveries as _,
-    ~chainMetaData as _,
-    ~onWrite as _,
-  ) =>
-    state->handleWriteBatch(
-      ~config,
-      ~updatedEntities,
-      ~registeredAddresses,
-      ~checkpointChainIds=batch.checkpointChainIds,
-      ~checkpointBlockNumbers=batch.checkpointBlockNumbers,
-      ~checkpointEventsProcessed=batch.checkpointEventsProcessed,
-    ),
   dumpEffectCache: async () => (),
   reset: async () => (),
-  setChainMeta: async _ => Obj.magic(),
-  readFrontier: async () =>
-    JsError.throwWithMessage("The test indexer's writes never leave a COMMIT in doubt"),
-  pruneStaleCheckpoints: async (~safeCheckpoints as _) => (),
-  pruneStaleEntityHistory: async (~entityConfig as _, ~safeCheckpoints as _) => (),
-  getRollbackTargetCheckpoint: async (~reorgChainId as _, ~lastKnownValidBlockNumber as _) =>
-    JsError.throwWithMessage(
-      "TestIndexer: Rollback is not supported. The runner forces rollbackOnReorg off, so this should be unreachable.",
-    ),
-  getRollbackProgressDiff: async (~floors as _) =>
-    JsError.throwWithMessage(
-      "TestIndexer: Rollback is not supported. The runner forces rollbackOnReorg off, so this should be unreachable.",
-    ),
-  getRollbackData: async (~entityConfig as _, ~floors as _) =>
+  getRollbackData: async (~entityConfig as _, ~bounds as _) =>
     JsError.throwWithMessage(
       "TestIndexer: Rollback is not supported. The runner forces rollbackOnReorg off, so this should be unreachable.",
     ),
@@ -674,6 +671,7 @@ let createTestIndexer = (): t<'processConfig> => {
     contractMapping,
     processChanges: [],
     effectCallsByCheckpoint: Dict.make(),
+    stagedBatches: [],
   }
 
   // Per-instance in-memory storage over `state.entities`. Separate indexers
@@ -850,34 +848,30 @@ let createTestIndexer = (): t<'processConfig> => {
             switch hostStateRef.contents {
             | Some(hostState) =>
               hostState->HostState.stop
-              while (
-                hostState->HostState.isRunningHandlers ||
-                  hostState->HostState.writeFiber->Option.isSome
-              ) {
-                switch hostState->HostState.writeFiber {
-                // Await the in-flight write directly; only fall back to a tick
-                // yield while processing hasn't yet spawned a write fiber.
-                | Some(fiber) => await fiber
-                | None => await Utils.delay(0)
-                }
+              while hostState->HostState.isRunningHandlers {
+                await Utils.delay(0)
               }
             | None => ()
             }
           }
           try {
             await Promise.make((resolve, reject) => {
-              let hostState = HostState.makeFromDbState(
+              // Made per chain, so later chains in the same process() call
+            // see contracts registered by earlier ones.
+            let indexer = makeIndexer(
+              ~config,
+              ~chainId=chainIdStr,
+              ~processChainConfig,
+              ~addresses=state.addresses->AddressRows.Table.rows,
+            )
+            let hostState = HostState.makeFromDbState(
                 ~config,
                 ~logger,
                 ~storage,
-                // Made per chain, so later chains in the same process() call
-                // see contracts registered by earlier ones.
-                ~indexer=makeIndexer(
-                  ~config,
-                  ~chainId=chainIdStr,
-                  ~processChainConfig,
-                  ~addresses=state.addresses->AddressRows.Table.rows,
-                ),
+                ~indexer,
+                ~onStaged=(~batch, ~updatedEntities) =>
+                  state.stagedBatches->Array.push((batch, updatedEntities))->ignore,
+                ~onCommitted=frontier => state->applyCommitted(~config, ~indexer, ~frontier),
                 ~registrations,
                 ~simulateByChainId,
                 ~effectRetries=false,

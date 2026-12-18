@@ -1,7 +1,8 @@
 //! The test indexer's store: it takes the batches the engine commits to a
 //! database, so a test runs the commit path a deployment runs, and keeps
-//! only where each chain's committed checkpoints stand. The entities stay in
-//! JavaScript, which applies what it staged once a write says it committed.
+//! where each chain's committed checkpoints stand and the addresses the
+//! committed batches registered. The entities stay in JavaScript, which
+//! applies what it staged once a write says it committed.
 
 use std::sync::Arc;
 
@@ -9,11 +10,13 @@ use parking_lot::Mutex;
 
 use super::batch::Batch;
 use super::schema::Schema;
-use super::types::Frontier;
+use super::types::{Addresses, Frontier};
 
 pub(crate) struct MemoryStore {
     pub schema: Arc<Schema>,
     frontier: Mutex<Frontier>,
+    /// Registered by committed batches and not yet taken.
+    addresses: Mutex<Addresses>,
 }
 
 impl MemoryStore {
@@ -21,6 +24,7 @@ impl MemoryStore {
         Self {
             schema,
             frontier: Mutex::default(),
+            addresses: Mutex::default(),
         }
     }
 
@@ -29,6 +33,11 @@ impl MemoryStore {
         for (&chain_id, &checkpoint_id) in &batch.frontier {
             frontier.insert(chain_id, checkpoint_id);
         }
+        self.addresses.lock().extend_from(&batch.addresses);
+    }
+
+    pub(crate) fn take_addresses(&self) -> Addresses {
+        std::mem::take(&mut *self.addresses.lock())
     }
 
     pub(crate) fn frontier(&self) -> Frontier {

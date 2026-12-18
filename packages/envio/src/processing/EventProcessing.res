@@ -242,15 +242,11 @@ let processEventBatch = async (~batch: Batch.t, ~runtime: HandlerRuntime.t) => {
   })
 
   try {
-    // Backpressure: wait while the store holds as many changes as the in-memory
-    // objects target allows.
-    await hostState->Writing.awaitCapacity
-
     let clock = hostState->HostState.clock
     let timeRef = clock->Clock.readTimeRef
 
     // The first batch after a rollback reports it before its own handlers run,
-    // and is the one whose write commits the rollback diff.
+    // and is the one that stages the rows the rollback restored.
     let rollbackRuns = switch hostState->HostState.takeRollbackForHandlers {
     | Some(rollback) => runtime->makeRollbackRuns(rollback)
     | None => []
@@ -289,7 +285,7 @@ let processEventBatch = async (~batch: Batch.t, ~runtime: HandlerRuntime.t) => {
       )
     }
 
-    hostState->Writing.commitBatch(~batch)
+    let staged = hostState->InMemoryStore.stageBatch(~batch)
 
     let loaderDuration = elapsedTimeAfterLoaders
     let handlerDuration = elapsedTimeAfterProcessing -. loaderDuration
@@ -300,7 +296,7 @@ let processEventBatch = async (~batch: Batch.t, ~runtime: HandlerRuntime.t) => {
       ~loadDuration=loaderDuration,
       ~handlerDuration,
     )
-    Ok()
+    Ok(staged)
   } catch {
   | Persistence.StorageError({message, reason}) =>
     reason->ErrorHandling.make(~msg=message, ~logger)->Error

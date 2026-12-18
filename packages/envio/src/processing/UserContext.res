@@ -243,7 +243,7 @@ let makeEntityContext = (params: params, ~entityConfig: Internal.entityConfig) =
     let scope = run->scopeOf
     params.hostState
     ->InMemoryStore.getInMemTable(~entityConfig, ~scope)
-    ->InMemoryTable.Entity.set(~writtenBlocks=params.hostState->HostState.writtenBlocks, change)
+    ->InMemoryTable.Entity.set(change)
   }
 
   // An onRollback run only reads, preload included.

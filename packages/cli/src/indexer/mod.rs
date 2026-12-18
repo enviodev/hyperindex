@@ -498,6 +498,15 @@ impl ChainStartingRows {
     }
 }
 
+/// An address a batch registered, as `AddressRows.row`.
+#[napi(object, object_from_js = false)]
+pub struct RegisteredAddressRow {
+    pub chain_id: i64,
+    pub address: napi::bindgen_prelude::Buffer,
+    pub contract_id: u32,
+    pub registration_block: i32,
+}
+
 #[napi]
 impl Indexer {
     /// The test indexer's: its entities stay in JavaScript's memory, and its
@@ -531,6 +540,31 @@ impl Indexer {
             draws_progress: false,
             display_logger: Mutex::new(None),
         })
+    }
+
+    /// The test indexer's: the addresses its committed batches registered
+    /// since the last call.
+    #[napi]
+    pub fn take_committed_addresses(&self) -> Vec<RegisteredAddressRow> {
+        let Some(memory) = &self.memory else {
+            return vec![];
+        };
+        let addresses = memory.take_addresses();
+        addresses
+            .chain_ids
+            .into_iter()
+            .zip(addresses.addresses)
+            .zip(addresses.contract_ids)
+            .zip(addresses.registration_blocks)
+            .map(
+                |(((chain_id, address), contract_id), registration_block)| RegisteredAddressRow {
+                    chain_id,
+                    address: address.into(),
+                    contract_id,
+                    registration_block,
+                },
+            )
+            .collect()
     }
 
     /// Where each chain starts, or where it stood for a supervisor.

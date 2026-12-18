@@ -1,6 +1,6 @@
 // Entity and effect table primitives over HostState's in-memory store. State
-// mutations route through HostState's domain operations; the write loop and
-// capacity/flush coordination live in Writing.
+// mutations route through HostState's domain operations; what the runtime
+// commits is staged at each batch's end.
 
 // The scope must match the entity's own: a cross-chain entity has one table on
 // the indexer, a per-chain entity one table per chain. Taking the scope
@@ -117,19 +117,15 @@ let dropCommittedEffects = (
   inMemTable.changesCount = inMemTable.changesCount -. keysToDelete->Array.length->Int.toFloat
 }
 
-let prepareRollbackDiff = async (
+// Resets the store and loads what the rollback restores: the rows changed
+// above `bounds`, as each stood at its chain's bound. They are staged with
+// the batch that carries the rollback.
+let loadRollback = async (
   state: HostState.t,
-  ~floors: RollbackFloors.t,
-  ~progressedChains,
-  ~rolledBackAddresses,
+  ~bounds: StorageClient.bounds,
   ~committedProgress,
 ) => {
-  state->HostState.beginRollbackDiff(
-    ~floors,
-    ~progressedChains,
-    ~rolledBackAddresses,
-    ~committedProgress,
-  )
+  state->HostState.beginRollback(~bounds, ~committedProgress)
   let storage = state->HostState.storage
 
   let deletedEntities = Dict.make()
@@ -138,7 +134,7 @@ let prepareRollbackDiff = async (
 
   let _ = await (state->HostState.config).userEntities
   ->Array.map(async entityConfig => {
-    let (removals, restoredEntities) = await storage.getRollbackData(~entityConfig, ~floors)
+    let (removals, restoredEntities) = await storage.getRollbackData(~entityConfig, ~bounds)
 
     removals->Array.forEach(({entityId, scope}: Persistence.rollbackRemoval) => {
       deletedEntities->Utils.Dict.push(entityConfig.name, entityId)
@@ -148,7 +144,6 @@ let prepareRollbackDiff = async (
       state
       ->getInMemTable(~entityConfig, ~scope)
       ->InMemoryTable.Entity.set(
-        ~writtenBlocks=state->HostState.writtenBlocks,
         Delete({entityId, chainId: Change.noChainId, block: RollbackDiff}),
       )
     })
@@ -166,7 +161,6 @@ let prepareRollbackDiff = async (
       state
       ->getInMemTable(~entityConfig, ~scope)
       ->InMemoryTable.Entity.set(
-        ~writtenBlocks=state->HostState.writtenBlocks,
         Set({
           entityId: entity.id->EntityId.unsafeOfString,
           entity,
@@ -184,3 +178,121 @@ let prepareRollbackDiff = async (
     "changedEntityIds": changedEntityIds,
   }
 }
+
+// The cache:true outputs set since the last batch was staged. The entries stay
+// warm, dropped once committed like an entity's.
+let takeUnstagedEffects = (state: HostState.t): array<Persistence.updatedEffectCache> => {
+  let cache = state->HostState.storedEffectCaches
+  let acc = []
+  state
+  ->HostState.effectState
+  ->EffectState.forEach(inMemTable => {
+    let {idsToStore, dict, effect, invalidationsCount, scope, table} = inMemTable
+    switch idsToStore {
+    | [] => ()
+    | ids =>
+      let items = ids->Array.map((id): Internal.effectCacheItem => {
+        id,
+        output: (dict->Dict.getUnsafe(id)).output,
+      })
+      let effectName = effect.name
+      let tableName = table.tableName
+      let effectCacheRecord = switch cache->Utils.Dict.dangerouslyGetNonOption(tableName) {
+      | Some(c) => c
+      | None =>
+        let c: Persistence.effectCacheRecord = {effectName, scope, tableName, count: 0}
+        cache->Dict.set(tableName, c)
+        c
+      }
+      let shouldInitialize = effectCacheRecord.count === 0
+      effectCacheRecord.count = effectCacheRecord.count + items->Array.length - invalidationsCount
+      inMemTable->EffectState.commitCacheCount(~count=effectCacheRecord.count)
+      acc
+      ->Array.push(
+        (
+          {
+            table,
+            itemSchema: effect.storageMeta.itemSchema,
+            items,
+            shouldInitialize,
+          }: Persistence.updatedEffectCache
+        ),
+      )
+      ->ignore
+    }
+    inMemTable.idsToStore = []
+    inMemTable.invalidationsCount = 0
+  })
+  acc
+}
+
+// Stages everything the batch's handlers changed for the runtime to commit.
+let stageBatch = (state: HostState.t, ~batch: Batch.t): Runtime.staged => {
+  let config = state->HostState.config
+  let updatedEntities = []
+  state->HostState.eachEntityTable((~entityConfig, ~scope, ~table) =>
+    switch table->InMemoryTable.Entity.takeUnstagedChanges {
+    | [] => ()
+    | changes =>
+      updatedEntities->Array.push(({entityConfig, scope, changes}: Persistence.updatedEntity))
+    }
+  )
+  // A log `event_id` can't hold is warned about when its batch is processed.
+  let rawEvents = if config.enableRawEvents {
+    batch.items
+    ->RawEvent.eventItemsOnePerLog(~keep=RawEvent.logIndexFitsEventId)
+    ->Array.map(item => config.ecosystem.toRawEvent(item->Internal.castUnsafeEventItem))
+  } else {
+    []
+  }
+  let staged = (state->HostState.stageBatch)(
+    ~batch,
+    ~rawEvents,
+    ~updatedEntities,
+    ~deliveries=state->HostState.stageDeliveries(~batch),
+    ~effectCaches=state->takeUnstagedEffects,
+  )
+  switch state->HostState.onStaged {
+  | Some(onStaged) => onStaged(~batch, ~updatedEntities)
+  | None => ()
+  }
+  staged
+}
+
+let getChangesCount = (state: HostState.t) => {
+  let total = ref(0.)
+  state->HostState.eachEntityTable((~entityConfig as _, ~scope as _, ~table) => {
+    total := total.contents +. table.changesCount
+  })
+  state
+  ->HostState.effectState
+  ->EffectState.forEach(inMemTable => {
+    total := total.contents +. inMemTable.changesCount
+  })
+  total.contents
+}
+
+// Drops committed entity and effect entries across all tables. With
+// keepLoadedFromDb, entries seeded from a db read are spared.
+let dropCommitted = (state: HostState.t, ~keepLoadedFromDb) => {
+  let writtenBlocks = state->HostState.writtenBlocks
+  state->HostState.eachEntityTable((~entityConfig as _, ~scope as _, ~table) =>
+    table->InMemoryTable.Entity.dropCommittedChanges(~writtenBlocks, ~keepLoadedFromDb)
+  )
+  state
+  ->HostState.effectState
+  ->EffectState.forEach(inMemTable =>
+    inMemTable->dropCommittedEffects(~writtenBlocks, ~keepLoadedFromDb)
+  )
+}
+
+// Frees what is committed once the store holds as many changes as the
+// in-memory objects target: the writes first, sparing entries a db read
+// seeded (explicitly requested, so likelier to be read again), then those too.
+let freeCommitted = (state: HostState.t) =>
+  if state->getChangesCount >= state->HostState.inMemoryObjectsTarget {
+    state->dropCommitted(~keepLoadedFromDb=true)
+    if state->getChangesCount >= state->HostState.inMemoryObjectsTarget {
+      state->dropCommitted(~keepLoadedFromDb=false)
+    }
+  }
