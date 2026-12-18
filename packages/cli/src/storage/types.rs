@@ -50,9 +50,8 @@ pub(crate) struct ChainConfig {
     pub max_reorg_depth: i32,
 }
 
-#[napi_derive::napi(object)]
 #[derive(Clone, Debug)]
-pub struct Progress {
+pub(crate) struct Progress {
     pub chain_id: i64,
     pub progress_block: i32,
     /// Unix seconds, as a block header carries them.
@@ -61,9 +60,8 @@ pub struct Progress {
     pub source_block: i32,
 }
 
-#[napi_derive::napi(object)]
 #[derive(Clone, Debug)]
-pub struct ChainMeta {
+pub(crate) struct ChainMeta {
     pub chain_id: i64,
     pub first_event_block: Option<i32>,
     pub buffer_block: i32,

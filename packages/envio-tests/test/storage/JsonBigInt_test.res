@@ -81,11 +81,14 @@ indexer.onEvent({ contract: "WXTZ", event: "BatchSent" }, async ({ event, contex
 });
 
 indexer.onEvent({ contract: "WXTZ", event: "EnforcedOptionSet" }, async ({ event, context }) => {
-  context.WXTZ_EnforcedOptionSet.set({
-    id: "unconverted",
-    // @ts-expect-error a bigint is not JSON
-    _enforcedOptions: event.params._enforcedOptions,
-  });
+  // Block 99 alone: the test there checks that storing the bigints fails.
+  if (event.block.number === 99) {
+    context.WXTZ_EnforcedOptionSet.set({
+      id: "unconverted",
+      // @ts-expect-error a bigint is not JSON
+      _enforcedOptions: event.params._enforcedOptions,
+    });
+  }
 });
 `,
   ~test=`
@@ -153,6 +156,30 @@ describe("Json fields from tuple params", () => {
       await indexer.WXTZ_PeerSet.getOrThrow("1_0_1"),
       await indexer.WXTZ_BatchSent.getOrThrow("1_0_2"),
     ]).toEqual(expected);
+  });
+
+  it("fails process() on a bigint stored in a Json field, as a real run does", async (t) => {
+    const indexer = createTestIndexer();
+    await t
+      .expect(
+        indexer.process({
+          chains: {
+            1: {
+              simulate: [
+                {
+                  contract: "WXTZ",
+                  event: "EnforcedOptionSet",
+                  block: { number: 99 },
+                  params: { _enforcedOptions: [{ 0: 1n, 1: 2n, 2: "0x" }] },
+                },
+              ],
+            },
+          },
+        }),
+      )
+      .rejects.toThrow(
+        'Failed to insert items into table "WXTZ_EnforcedOptionSet": Do not know how to serialize a BigInt',
+      );
   });
 });
 `,

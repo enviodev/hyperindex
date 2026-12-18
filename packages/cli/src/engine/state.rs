@@ -3,13 +3,16 @@
 //! work drop, and each chain's fetch and processing state. Fetching keeps
 //! none: it plans, executes and applies on what the engine lends it.
 
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
 use super::batch::{Batch, Prebuilt};
 use super::checkpoints::SafeCheckpointTracking;
+use super::commits::{CheckpointIds, CommitQueue, PendingRollback};
 use super::host::RuntimeActivity;
+use super::prune::PruneSchedule;
 use crate::fetching::chain::{Chain, FetchCounters, ProcessingFacts};
 use crate::fetching::fetch_state::FetchState;
+use crate::storage::columnar::Arena;
 
 /// Where the run is. Only moves forward.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -48,11 +51,116 @@ impl Reorg {
     }
 }
 
-/// A rollback executed and not yet handed to a batch, whose write carries
-/// it: what it took from each chain's events counter, which a rollback redone
-/// before then gives back first.
-pub(crate) struct UnwrittenRollback {
-    pub(crate) events_processed_diff: HashMap<u64, f64>,
+/// When chain metadata last went to storage on its own, which it does at most
+/// once per interval.
+#[derive(Default)]
+pub(crate) struct ChainMetaThrottle {
+    last_run_ms: Option<f64>,
+    /// A timer is set for the next run.
+    is_waiting: bool,
+}
+
+/// What a throttled metadata write does now.
+#[derive(Debug, PartialEq)]
+pub(crate) enum Throttled {
+    Run,
+    /// Set a timer for this many milliseconds.
+    WaitMs(f64),
+    /// A timer is already set: it runs the latest staged metadata.
+    Pending,
+}
+
+impl ChainMetaThrottle {
+    /// At most one run per interval, the first at once. The wait counts from
+    /// the last run, never from the latest call.
+    pub(crate) fn next(&mut self, now_ms: f64, interval_ms: f64) -> Throttled {
+        if self.is_waiting {
+            return Throttled::Pending;
+        }
+        let since_last_ms = self
+            .last_run_ms
+            .map_or(f64::INFINITY, |last_run_ms| now_ms - last_run_ms);
+        if since_last_ms >= interval_ms {
+            self.last_run_ms = Some(now_ms);
+            Throttled::Run
+        } else {
+            self.is_waiting = true;
+            Throttled::WaitMs(interval_ms - since_last_ms)
+        }
+    }
+
+    pub(crate) fn timer_fired(&mut self) {
+        self.is_waiting = false;
+    }
+}
+
+#[cfg(test)]
+mod chain_meta_throttle_tests {
+    use super::{ChainMetaThrottle, Throttled};
+
+    #[test]
+    fn runs_at_once_then_once_per_interval() {
+        let mut throttle = ChainMetaThrottle::default();
+        let steps = vec![
+            throttle.next(1_000., 100.),
+            throttle.next(1_050., 100.),
+            throttle.next(1_060., 100.),
+            {
+                throttle.timer_fired();
+                throttle.next(1_100., 100.)
+            },
+            throttle.next(1_130., 100.),
+        ];
+        assert_eq!(
+            steps,
+            vec![
+                Throttled::Run,
+                Throttled::WaitMs(50.),
+                Throttled::Pending,
+                Throttled::Run,
+                Throttled::WaitMs(70.),
+            ]
+        );
+    }
+}
+
+/// What the engine owes storage and how it numbers it.
+pub(crate) struct Commits {
+    pub(crate) queue: CommitQueue<Arena>,
+    pub(crate) ids: CheckpointIds,
+    /// Read from storage, and carried by the next batch's write.
+    pub(crate) pending_rollback: Option<PendingRollback>,
+    pub(crate) prune: PruneSchedule,
+    /// A write loop is draining the queue.
+    pub(crate) is_writing: bool,
+    pub(crate) chain_meta_throttle: ChainMetaThrottle,
+}
+
+impl Commits {
+    pub(crate) fn new(ids: CheckpointIds) -> Commits {
+        Commits {
+            queue: CommitQueue::default(),
+            ids,
+            pending_rollback: None,
+            prune: PruneSchedule::default(),
+            is_writing: false,
+            chain_meta_throttle: ChainMetaThrottle::default(),
+        }
+    }
+}
+
+/// A store's cumulative write time and count.
+#[derive(Default, Clone, Copy)]
+pub(crate) struct Timed {
+    pub(crate) seconds: f64,
+    pub(crate) count: f64,
+}
+
+impl Timed {
+    pub(crate) fn record(&mut self, seconds: f64) {
+        self.seconds += seconds;
+        self.count += 1.;
+    }
 }
 
 /// The one processing loop.
@@ -102,6 +210,14 @@ impl FetchStall {
 #[derive(Default)]
 pub(crate) struct RunCounters {
     pub(crate) stalled_on_fetch: FetchStall,
+    pub(crate) stalled_on_storage_write_seconds: f64,
+    /// By store name.
+    pub(crate) storage_writes: BTreeMap<String, Timed>,
+    /// By store name: the staging time of batches not yet written, counted
+    /// with the store's next write.
+    pub(crate) unwritten_staging_seconds: BTreeMap<String, f64>,
+    /// By entity name.
+    pub(crate) history_prunes: BTreeMap<String, Timed>,
     pub(crate) rollback_seconds: f64,
     pub(crate) rollback_count: u32,
     pub(crate) rollback_events_count: f64,
@@ -184,8 +300,7 @@ impl ChainState {
 pub(crate) struct IndexerState {
     pub(crate) phase: Phase,
     pub(crate) reorg: Reorg,
-    /// Armed for the next write: see `UnwrittenRollback`.
-    pub(crate) unwritten_rollback: Option<UnwrittenRollback>,
+    pub(crate) commits: Commits,
     pub(crate) batch_loop: BatchLoop,
     /// Set once on a fatal error or a stop: every loop stops at it.
     pub(crate) stopped: bool,
@@ -215,7 +330,11 @@ impl IndexerState {
     /// `ready_at` is durable: a run whose every chain once caught up resumes
     /// realtime, and the deferred indexes committed alongside that stamp are
     /// not owed again.
-    pub(crate) fn new(chains: Vec<ChainState>, hold_realtime: bool) -> IndexerState {
+    pub(crate) fn new(
+        chains: Vec<ChainState>,
+        hold_realtime: bool,
+        checkpoint_ids: CheckpointIds,
+    ) -> IndexerState {
         let is_realtime = !chains.is_empty() && chains.iter().all(ChainState::is_ready);
         IndexerState {
             phase: if is_realtime {
@@ -224,7 +343,7 @@ impl IndexerState {
                 Phase::Backfill
             },
             reorg: Reorg::None,
-            unwritten_rollback: None,
+            commits: Commits::new(checkpoint_ids),
             batch_loop: BatchLoop::Idle,
             stopped: false,
             hold_realtime,
@@ -324,6 +443,10 @@ impl IndexerState {
                 .any(|state| state.fetch.is_registering_contracts()),
             should_finalize_indexes: self.should_finalize_indexes(),
             processed_batches_count: self.processed_batches_count as f64,
+            // A stopped run's queue is never written, but a write already on
+            // its way still lands.
+            is_committing: self.commits.is_writing
+                || (!self.stopped && !self.commits.queue.is_empty()),
         }
     }
 
@@ -376,7 +499,7 @@ impl IndexerState {
     /// A response's hash differs from the stored one at `block_number` on a
     /// chain that rolls back: fetching pauses, nothing in flight lands, and
     /// the batch and contractRegister work started on the state the rollback
-    /// changes is dropped. What an unwritten rollback took from each events
+    /// changes is dropped. What a pending rollback took from each events
     /// counter is given back first, before this one takes again.
     pub(crate) fn detect_reorg(
         &mut self,
@@ -391,9 +514,9 @@ impl IndexerState {
         };
         self.invalidate_inflight_fetches();
         self.reorg_epoch += 1;
-        if let Some(unwritten) = self.unwritten_rollback.take() {
+        if let Some(pending) = &self.commits.pending_rollback {
             for (chain, state) in chains.iter().zip(&mut self.chains) {
-                let diff = unwritten.events_processed_diff.get(&chain.config.chain_id);
+                let diff = pending.events_processed_diff.get(&chain.config.chain_id);
                 state.prepare_reorg(diff.copied());
             }
         }
@@ -401,13 +524,14 @@ impl IndexerState {
         self.counters.stalled_on_fetch.settle(now_ms);
     }
 
-    /// The rollback is executed: fetching and processing resume, and its diff
-    /// is armed for the next write.
-    pub(crate) fn end_rollback(&mut self, events_processed_diff: HashMap<u64, f64>) {
+    /// The rollback is executed: fetching and processing resume, and the next
+    /// batch's write carries it, merged into one still pending.
+    pub(crate) fn end_rollback(&mut self, rollback: PendingRollback) {
         self.reorg = Reorg::None;
-        self.unwritten_rollback = Some(UnwrittenRollback {
-            events_processed_diff,
-        });
+        match &mut self.commits.pending_rollback {
+            Some(pending) => pending.merge(rollback),
+            None => self.commits.pending_rollback = Some(rollback),
+        }
     }
 
     /// Whether this call stopped the run, so only the first failure is

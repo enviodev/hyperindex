@@ -39,40 +39,14 @@ describe("envio_processing_stalled_on_storage_write_seconds", () => {
     "times processing held back by a write by the run's clock",
     ~sources=[{chain: 1}],
     ~inMemoryObjectsTarget=1,
-    ~mapStorage=storage => {
-      ...storage,
-      writeBatch: async (
-        ~batch,
-        ~rollback,
-        ~checkpoints,
-        ~config,
-        ~updatedEffectsCache,
-        ~updatedEntities,
-        ~registeredAddresses,
-        ~deliveries,
-        ~chainMetaData,
-        ~onWrite,
-      ) => {
-        switch holdWrite.contents {
-        | Some(hold) if updatedEntities->Utils.Array.notEmpty =>
-          holdWrite := None
-          await hold()
-        | _ => ()
-        }
-        await storage.writeBatch(
-          ~batch,
-          ~rollback,
-          ~checkpoints,
-          ~config,
-          ~updatedEffectsCache,
-          ~updatedEntities,
-          ~registeredAddresses,
-          ~deliveries,
-          ~chainMetaData,
-          ~onWrite,
-        )
+    ~interceptStorage=call =>
+      switch (call, holdWrite.contents) {
+      | ({operation: "writeBatch", phase: #start}, Some(hold))
+        if call->IndexerForTests.storageCallDetail("changes") !== Some(JSON.Array([])) =>
+        holdWrite := None
+        hold()
+      | _ => Promise.resolve()
       },
-    },
     async (~t, ~indexer, ~source) => {
       holdWrite := Some(() => indexer.delay(50))
       let secondHandled = ref(false)
