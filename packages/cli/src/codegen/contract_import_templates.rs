@@ -592,13 +592,8 @@ impl Param {
         use crate::config_parsing::abi_compat::AbiType;
 
         let event_param = &flattened_event_param.event_param;
-        // The handler receives a hashed param as its 32-byte hash, so every
-        // shape below follows what it receives rather than the ABI type.
-        let kind = if event_param.is_logged_as_hash() {
-            AbiType::FixedBytes(32)
-        } else {
-            event_param.kind.clone()
-        };
+        // Every shape below follows what the handler receives.
+        let kind = event_param.received_kind();
         let type_ident = abi_to_type_ident(&kind);
         // Simulate takes a bytesN param only at its full length.
         let default_value_typescript = if let AbiType::FixedBytes(len) = kind {

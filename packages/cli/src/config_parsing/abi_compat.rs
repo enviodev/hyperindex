@@ -189,6 +189,16 @@ impl EventParam {
     pub(crate) fn is_logged_as_hash(&self) -> bool {
         self.indexed && is_hashed_when_indexed(&self.kind.to_dyn_sol_type())
     }
+
+    /// The type the handler receives this param as: a hashed param arrives as
+    /// its 32-byte hash.
+    pub(crate) fn received_kind(&self) -> AbiType {
+        if self.is_logged_as_hash() {
+            AbiType::FixedBytes(32)
+        } else {
+            self.kind.clone()
+        }
+    }
 }
 
 /// Parse an event signature string (e.g., "event Transfer(address indexed from, address indexed to, uint256 value)")

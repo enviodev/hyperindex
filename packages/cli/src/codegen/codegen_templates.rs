@@ -2,7 +2,7 @@ use crate::{
     config_parsing::{
         chain_helpers::Network,
         entity_parsing::{Entity, Field, GraphQLEnum},
-        event_parsing::event_param_to_type_ident,
+        event_parsing::abi_to_type_ident,
         indexer_config::{self, Ecosystem, IndexerConfig, SelectedField},
     },
     constants::{
@@ -308,7 +308,7 @@ impl ProjectTemplate {
                     .iter()
                     .map(|p| {
                         let ts_type = Self::to_envio_dts_type(
-                            &event_param_to_type_ident(p).to_ts_type_string(),
+                            &abi_to_type_ident(&p.received_kind()).to_ts_type_string(),
                         );
                         format!("readonly {}: {}", p.name, ts_type)
                     })
