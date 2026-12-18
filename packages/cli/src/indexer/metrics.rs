@@ -63,7 +63,7 @@ pub(crate) struct ChainMetrics {
 }
 
 impl ChainMetrics {
-    /// Agrees with `processing::chain::Chain::has_processed_to_end_block`,
+    /// Agrees with `engine::state::ChainState::has_processed_to_end_block`,
     /// which is what a live chain is read from.
     pub(crate) fn has_processed_to_end_block(&self) -> bool {
         self.end_block
@@ -1224,12 +1224,12 @@ fn render_snapshot(b: &mut Builder, metrics: &Snapshot) {
         &effect_totals,
         |&(invalidations, _)| (invalidations > 0.).then_some(invalidations),
     );
-    b.series_opt(
+    b.series(
         "envio_effect_queue",
-        "The number of effect calls waiting in the rate limit queue.",
+        "The number of effect calls waiting to run: for a delivery, every saved one with no attempt on its way, whether it waits for a rate-limit slot, a retry or its turn in storage.",
         "gauge",
         &effects,
-        |s| (s.queue_count > 0. || s.queue_wait_seconds > 0.).then_some(s.queue_count),
+        |s| s.queue_count,
     );
     b.series_opt(
         "envio_effect_queue_wait_seconds",

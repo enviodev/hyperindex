@@ -150,6 +150,9 @@ let runOneWrite = async (state: HostState.t) => {
       ~batch,
     )
 
+    // Saved in the same transaction as the blocks that called them.
+    let deliveries = state->HostState.takeDeliveriesFor(~checkpoints)
+
     // Entity changes of later blocks stay queued for the next write.
     let upToBlocks = WrittenBlocks.mergeMax(
       state->HostState.writtenBlocks,
@@ -212,6 +215,7 @@ let runOneWrite = async (state: HostState.t) => {
             ~updatedEntities,
             ~registeredAddresses,
             ~updatedEffectsCache,
+            ~deliveries,
             ~chainMetaData,
             ~onWrite=(~storage, ~timeSeconds) =>
               state->HostState.recordStorageWrite(~storage, ~timeSeconds),
@@ -244,12 +248,7 @@ let runOneWrite = async (state: HostState.t) => {
       state->HostState.markCommitted(~checkpoints)
       let {ids, chainIds, blockNumbers} = checkpoints->WriteCheckpoints.batch
       state->HostState.runtime->Runtime.recordWrittenCheckpoints({ids, chainIds, blockNumbers})
-
-      switch rollback {
-      | Some({progressedChains}) if RollbackCommit.callbacks->Utils.Array.notEmpty =>
-        await RollbackCommit.fire(~progressedChains)
-      | _ => ()
-      }
+      state->DeliveryLoop.onWriteCommitted(~saved=deliveries, ~rollback)
 
       // Entities starved of the concurrent prune (eg written in every batch) are
       // pruned here with no other pg writer running.

@@ -482,7 +482,7 @@ impl OptimizedPartitions {
     // Every path that stops a partition from fetching keeps it until its last
     // response lands, so a response always has a partition to advance. A rollback
     // does delete partitions mid-run, but it bumps the indexer epoch and
-    // ChainFetching drops older responses before they reach here.
+    // The engine drops stale responses before they reach here.
     pub(crate) fn handle_query_response(
         &mut self,
         query: &Query,

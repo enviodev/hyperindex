@@ -92,10 +92,6 @@ let dropIndex = async (name, ~sql, ~pgSchema) => {
   let _ = await sql->Sql.queryForTests(`DROP INDEX "${pgSchema}"."${name}";`)
 }
 
-let clearReadyAt = async (~sql, ~pgSchema) => {
-  let _ = await sql->Sql.queryForTests(`UPDATE "${pgSchema}"."envio_chains" SET "ready_at" = NULL;`)
-}
-
 // Rejects the first `failCount` finalize attempts before delegating to the real
 // implementation, standing in for a process that dies mid-transaction.
 let makeFlakyFinalize = (~failCount) => {
@@ -490,7 +486,9 @@ describe("Resuming a backfill that never finalized", () => {
       await indexer.waitUntilReady()
 
       // Rewind only the readiness stamp, leaving the indexes the first run built.
-      await indexer.usePostgresSql(sql => clearReadyAt(~sql, ~pgSchema))
+      await indexer.queryInternalTables(
+        `UPDATE "${pgSchema}"."envio_chains" SET "ready_at" = NULL;`,
+      )
 
       t.expect(
         (finalizeCalls.contents, await persistedChains(indexer)),
@@ -701,11 +699,9 @@ describe("Resuming a backfill that never finalized", () => {
 
       // Stand in for a chain joining a synced indexer: chain 1 keeps the stamp it
       // earned, chain 1337 arrives without one.
-      await indexer.usePostgresSql(async sql => {
-        let _ = await sql->Sql.queryForTests(
-          `UPDATE "${indexer.pgSchema}"."envio_chains" SET "ready_at" = NULL WHERE "id" = 1337;`,
-        )
-      })
+      await indexer.queryInternalTables(
+        `UPDATE "${indexer.pgSchema}"."envio_chains" SET "ready_at" = NULL WHERE "id" = 1337;`,
+      )
       let readyAtBefore = await persistedReadyAt(indexer)
       t.expect(
         (finalizeCalls.contents, await persistedChains(indexer)),

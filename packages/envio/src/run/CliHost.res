@@ -81,6 +81,12 @@ let run = async (~logger, ~indexer) => {
   // per-chain registrations. `config` itself holds only event definitions.
   let autoLoadFiles = await getAutoLoadFiles(~config)
   let registrations = await HandlerLoader.registerAllHandlers(~config, ~logger, ~autoLoadFiles)
+  // After the handler files loaded, which create the effects. A delivery is
+  // saved under the id its effect is registered with.
+  let registeredEffects = await DeliveryLoop.registerEffects(
+    ~storage,
+    ~effects=HandlerRegister.activeEffects(),
+  )
 
   await Promise.make((resolve, _) => {
     NodeRuntime.startCollectors()
@@ -99,6 +105,7 @@ let run = async (~logger, ~indexer) => {
         logger->Logger.info("Exiting with success")
         resolve(true)
       },
+      ~registeredEffects,
     )
     // Draws the run's progress display too, when this process is the one to.
     state->RuntimeHost.start

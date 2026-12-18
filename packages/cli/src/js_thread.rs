@@ -1,15 +1,14 @@
 //! The JavaScript thread, as Rust code that works with JavaScript reaches it:
-//! the fetch loop's tasks run here, and everything Rust hands to JavaScript
-//! (a call to a JavaScript source, a fetch event) is delivered here, all in
-//! one order.
+//! the engine's tasks run here, and everything Rust hands to JavaScript (a
+//! call to a JavaScript source, a request of the host) is delivered here, all
+//! in one order.
 //!
-//! The loop shares its chains' fetch state, buffer and address store with
-//! ReScript, which reads and changes them between its own steps. Polled here,
-//! one task at a time and in the order they woke, a response is handled whole
-//! between two JavaScript steps, and what it hands to JavaScript arrives right
-//! after it, before anything else runs: the guarantees the loop had when it
-//! ran in ReScript. The I/O a task awaits still runs on the tokio runtime,
-//! whose context each poll enters.
+//! JavaScript reads the chains' buffers and address stores between its own
+//! steps. Polled here, one task at a time and in the order they woke, a
+//! response is handled whole between two JavaScript steps, and what it hands
+//! to JavaScript arrives right after it, before anything else runs: the
+//! guarantees the loop had when it ran in ReScript. The I/O a task awaits
+//! still runs on the tokio runtime, whose context each poll enters.
 //!
 //! A call from JavaScript that wakes Rust (a source's answer, a fetch tick)
 //! holds no lock when it is done, so it runs what it woke right there

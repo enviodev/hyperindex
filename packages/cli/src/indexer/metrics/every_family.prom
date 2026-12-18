@@ -252,7 +252,7 @@ envio_effect_cache{effect="getMetadata",scope="crossChain"} 128
 # TYPE envio_effect_cache_invalidations counter
 envio_effect_cache_invalidations{effect="getMetadata"} 3
 
-# HELP envio_effect_queue The number of effect calls waiting in the rate limit queue.
+# HELP envio_effect_queue The number of effect calls waiting to run: for a delivery, every saved one with no attempt on its way, whether it waits for a rate-limit slot, a retry or its turn in storage.
 # TYPE envio_effect_queue gauge
 envio_effect_queue{effect="getMetadata",scope="crossChain"} 4
 

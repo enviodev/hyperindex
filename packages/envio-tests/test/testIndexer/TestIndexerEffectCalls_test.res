@@ -97,6 +97,26 @@ const unhashable = createEffect(
   async () => "never"
 );
 
+// Sent after commit by a running indexer; the test indexer only lists the call.
+const notifySwap = createEffect(
+  {
+    name: "notifySwap",
+    mode: "durableDeliveryAfterCommit",
+    crossChain: false,
+    ordering: "unordered",
+    input: S.string,
+    rateLimit: false,
+    timeout: { seconds: 30 },
+    retry: {
+      backoff: { initial: { seconds: 1 }, factor: 2, max: { minutes: 1 } },
+      giveUpAfter: "never",
+    },
+  },
+  async () => {
+    ran("notifySwap");
+  }
+);
+
 indexer.onEvent({ contract: "Token", event: "Transfer" }, async ({ event, context }) => {
   switch (event.params.value) {
     case 1n:
@@ -146,6 +166,9 @@ indexer.onEvent({ contract: "Token", event: "Transfer" }, async ({ event, contex
         (globalThis as any).breaksOutputSchemaResult = { error: (error as Error).message };
       }
       return;
+    case 9n:
+      context.effect(notifySwap, "swap");
+      return;
   }
 });
 `,
@@ -190,6 +213,22 @@ describe("Effect calls in result.changes", () => {
         { block: 2, chainId: 1, eventsProcessed: 1 },
       ],
       timesFunctionRan: { fetchTokenDetails: 2, getPrice: 1 },
+    });
+  });
+
+  // toStrictEqual: a delivery returns nothing, so its call has no output key.
+  it("lists a delivery's input without running its function", async (t) => {
+    const timesFunctionRan = (globalThis as any).timesFunctionRan as Record<string, number>;
+    for (const key of Object.keys(timesFunctionRan)) delete timesFunctionRan[key];
+    const indexer = createTestIndexer();
+
+    const result = await indexer.process({
+      chains: { 1: { startBlock: 1, endBlock: 1, simulate: [transfer(9n, 1)] } },
+    });
+
+    t.expect({ changes: result.changes, timesFunctionRan }).toStrictEqual({
+      changes: [{ block: 1, chainId: 1, eventsProcessed: 1, effectCalls: { notifySwap: [{ input: "swap" }] } }],
+      timesFunctionRan: {},
     });
   });
 

@@ -55,6 +55,7 @@ describe("Concurrent batch write and processing", () => {
         ~updatedEffectsCache,
         ~updatedEntities,
         ~registeredAddresses,
+        ~deliveries,
         ~chainMetaData,
         ~onWrite,
       ) => {
@@ -74,6 +75,7 @@ describe("Concurrent batch write and processing", () => {
             ~updatedEffectsCache,
             ~updatedEntities,
             ~registeredAddresses,
+            ~deliveries,
             ~chainMetaData,
             ~onWrite,
           ) {

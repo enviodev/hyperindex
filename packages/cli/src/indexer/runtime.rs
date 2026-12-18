@@ -1,6 +1,6 @@
 //! The running indexer: `start` builds each chain's address store, buffer,
 //! sources and fetch state, and the loops over them. From then on JavaScript
-//! only answers what they ask (`processing::host`) and reads what they report.
+//! only answers what they ask (`engine::host`) and reads what they report.
 
 use std::sync::Arc;
 
@@ -16,7 +16,12 @@ use crate::address_store::{AddressStore, AddressStoreContract};
 use crate::chain_buffer::ChainBuffer;
 use crate::chain_buffer::page::ObservedBlock;
 use crate::clock::{Clock, ClockHandle};
-use crate::fetching::chain::ChainFetch;
+use crate::engine::chain::{is_progress_in_reorg_threshold, log_notice};
+use crate::engine::checkpoints::{SafeCheckpointTracking, WrittenOnChain};
+use crate::engine::host::{ChainHistory, Host, HostAnswer, HostRequest, RuntimeActivity};
+use crate::engine::state::{ChainStart, ChainState};
+use crate::engine::{Engine, EngineParts, ProcessingSettings};
+use crate::fetching::chain::Chain;
 use crate::fetching::chain_parts::{ChainFetchParams, ContractStartBlock, make_chain_parts};
 use crate::fetching::fetch_state::EventRegistration;
 use crate::fetching::source_manager::{SourceManager, Timing};
@@ -25,10 +30,6 @@ use crate::indexer::registration::{ChainInputs, CompiledRegistrations, Registrat
 use crate::js_number::{chain_id_from_js, checkpoint_id_from_js, u64_to_js};
 use crate::js_thread::{JsCallback, JsThread, run_woken};
 use crate::logger::Logger;
-use crate::processing::chain::{Chain, ChainStart, is_progress_in_reorg_threshold, log_notice};
-use crate::processing::checkpoints::{SafeCheckpointTracking, WrittenOnChain};
-use crate::processing::host::{ChainHistory, Host, HostAnswer, HostRequest, RuntimeActivity};
-use crate::processing::indexer::{Indexer as Running, IndexerParts, ProcessingSettings};
 use crate::sources::data_source::DataSource;
 use crate::sources::simulate::{
     self, DeclaredContract, DeclaredEvent, SimulateChain, SimulateSource,
@@ -186,7 +187,7 @@ impl Indexer {
         dispatch: Function<HostRequest, ()>,
     ) -> napi::Result<()> {
         let indexing = self.indexing()?;
-        if indexing.running.get().is_some() {
+        if indexing.engine.get().is_some() {
             return Err(napi::Error::from_reason("The indexer has already started."));
         }
         let ConfigChains {
@@ -260,26 +261,26 @@ impl Indexer {
         *rows = StartingRows::default();
         drop(rows);
         let run_clock = clock.clone();
-        let running = Running::new(IndexerParts {
+        let engine = Engine::new(EngineParts {
             chains: built,
             config: ProcessingSettings {
                 batch_size: config.batch_size,
                 should_rollback_on_reorg: config.should_rollback_on_reorg,
                 keep_process_alive,
                 exit_after_first_event_block: config.exit_after_first_event_block,
+                target_buffer_size: config.target_buffer_size,
             },
             hold_realtime: config.hold_realtime,
-            target_buffer_size: config.target_buffer_size,
             logger: logger.bind(Vec::new()),
             clock: clock.clone(),
             js_thread,
             host,
         });
-        if indexing.running.set(running.clone()).is_err() {
+        if indexing.engine.set(engine.clone()).is_err() {
             return Err(napi::Error::from_reason("The indexer has already started."));
         }
         self.readings.start_indexing(Indexing {
-            running: running.clone(),
+            engine: engine.clone(),
             start_time: wall_clock_ms(),
             start_clock_ms: run_clock.now_ms(),
             clock: run_clock,
@@ -287,7 +288,7 @@ impl Indexer {
             max_batch_size: config.batch_size,
             target_buffer_size: config.target_buffer_size,
         });
-        running.start();
+        engine.start();
         // Once the run's readings have started: the display draws its first
         // frame from them at once.
         self.draw_progress(env);
@@ -297,11 +298,11 @@ impl Indexer {
     /// The address store of a chain the indexer runs, shared with its fetch
     /// loop and sources.
     pub(crate) fn address_store(&self, chain_id: i64) -> napi::Result<AddressStore> {
-        self.running()?
+        self.engine()?
             .chains
             .iter()
-            .find(|chain| u64_to_js(chain.id) == chain_id)
-            .map(|chain| chain.fetch.address_store.clone())
+            .find(|chain| u64_to_js(chain.config.chain_id) == chain_id)
+            .map(|chain| chain.address_store.clone())
             .ok_or_else(|| {
                 napi::Error::from_reason(format!("The indexer runs no chain {chain_id}."))
             })
@@ -311,7 +312,7 @@ impl Indexer {
     /// goes to its own error exit instead, which stops the runtime.
     #[napi]
     pub fn answer(&self, request: u32, answer: HostAnswer, env: Env) -> napi::Result<()> {
-        self.running()?.host.answer(request, answer);
+        self.engine()?.host.answer(request, answer);
         run_woken(env)
     }
 
@@ -319,14 +320,14 @@ impl Indexer {
     /// nothing before the start.
     #[napi]
     pub fn stop(&self) {
-        if let Some(running) = self.running_if_started() {
-            running.stop();
+        if let Some(engine) = self.engine_if_started() {
+            engine.stop();
         }
     }
 
     /// The supervisor's go-ahead: every chain of the run reached the head.
     pub(crate) fn release_realtime(&self, env: Env) -> napi::Result<()> {
-        self.running()?.release_realtime();
+        self.engine()?.release_realtime();
         run_woken(env)
     }
 
@@ -334,8 +335,8 @@ impl Indexer {
     /// block when it was stored.
     #[napi]
     pub fn is_realtime(&self) -> bool {
-        match self.running_if_started() {
-            Some(running) => running.fetcher.is_realtime(),
+        match self.engine_if_started() {
+            Some(engine) => engine.is_realtime(),
             None => self.config_chains().is_ok_and(|chains| {
                 !chains.progress.is_empty()
                     && chains.progress.iter().all(|chain| chain.ready_at.is_some())
@@ -345,22 +346,21 @@ impl Indexer {
 
     #[napi]
     pub fn is_resolving_reorg(&self) -> napi::Result<bool> {
-        Ok(self.running()?.fetcher.is_resolving_reorg())
+        Ok(self.engine()?.is_resolving_reorg())
     }
 
     /// What the loops are doing now, for a caller waiting on them to settle.
     #[napi]
     pub fn activity(&self) -> napi::Result<RuntimeActivity> {
-        Ok(self.running()?.activity())
+        Ok(self.engine()?.activity())
     }
 
     /// Tracks the checkpoints a write committed, each on its own chain, so a
     /// later prune knows how far back it may go.
     #[napi]
     pub fn record_written_checkpoints(&self, written: WrittenCheckpoints) -> napi::Result<()> {
-        // Chains are sorted by id, so a checkpoint finds its chain by search.
-        let chains = &self.running()?.chains;
-        let mut written_by_chain = vec![WrittenOnChain::default(); chains.len()];
+        let engine = self.engine()?;
+        let mut written_by_chain = vec![WrittenOnChain::default(); engine.chains.len()];
         for ((id, &chain_id), &block_number) in written
             .ids
             .iter()
@@ -368,17 +368,15 @@ impl Indexer {
             .zip(&written.block_numbers)
         {
             let chain_id = chain_id_from_js(chain_id)?;
-            let chain_index = chains
-                .binary_search_by_key(&chain_id, |chain| chain.id)
-                .map_err(|_| {
-                    napi::Error::from_reason(format!(
-                        "A written checkpoint names chain {chain_id}, which is not indexed"
-                    ))
-                })?;
+            let chain_index = engine.chain_index(chain_id).ok_or_else(|| {
+                napi::Error::from_reason(format!(
+                    "A written checkpoint names chain {chain_id}, which is not indexed"
+                ))
+            })?;
             written_by_chain[chain_index].push(checkpoint_id_from_js(id)?, block_number);
         }
-        for (chain, written) in chains.iter().zip(&written_by_chain) {
-            chain.record_written_checkpoints(written);
+        for (chain_state, written) in engine.state().chains.iter_mut().zip(&written_by_chain) {
+            chain_state.record_written_checkpoints(written);
         }
         Ok(())
     }
@@ -386,33 +384,23 @@ impl Indexer {
     /// Whether each chain's writes keep history now.
     #[napi]
     pub fn should_save_history(&self) -> Vec<ChainHistory> {
-        self.running_chains()
-            .iter()
-            .map(|chain| ChainHistory {
-                chain_id: u64_to_js(chain.id),
-                should_save_history: chain.should_save_history(),
-            })
-            .collect()
+        self.read_chains(|chain, chain_state| ChainHistory {
+            chain_id: u64_to_js(chain.config.chain_id),
+            should_save_history: chain_state.should_save_history(chain),
+        })
     }
 
     #[napi]
     pub fn safe_checkpoints(&self) -> Vec<SafeCheckpoint> {
-        self.running_chains()
-            .iter()
-            .map(|chain| {
-                let known_height = chain.known_height();
-                let state = chain.state();
-                SafeCheckpoint {
-                    chain_id: u64_to_js(chain.id),
-                    is_tracked: state.safe_checkpoint_tracking.is_some(),
-                    checkpoint_id: state
-                        .safe_checkpoint_tracking
-                        .as_ref()
-                        .and_then(|tracking| tracking.safe_checkpoint_id(known_height))
-                        .map(BigInt::from),
-                }
-            })
-            .collect()
+        self.read_chains(|chain, chain_state| SafeCheckpoint {
+            chain_id: u64_to_js(chain.config.chain_id),
+            is_tracked: chain_state.safe_checkpoint_tracking.is_some(),
+            checkpoint_id: chain_state
+                .safe_checkpoint_tracking
+                .as_ref()
+                .and_then(|tracking| tracking.safe_checkpoint_id(chain_state.fetch.known_height))
+                .map(BigInt::from),
+        })
     }
 
     /// What a split run's worker reports to its supervisor: its snapshot
@@ -425,25 +413,34 @@ impl Indexer {
 }
 
 impl Indexer {
-    fn running(&self) -> napi::Result<&Arc<Running>> {
+    fn engine(&self) -> napi::Result<&Arc<Engine>> {
         self.indexing()?
-            .running
+            .engine
             .get()
             .ok_or_else(|| napi::Error::from_reason("The indexer has not started yet."))
     }
 
     /// None before the indexer starts, and for one that runs no chain.
-    fn running_if_started(&self) -> Option<&Arc<Running>> {
+    fn engine_if_started(&self) -> Option<&Arc<Engine>> {
         match &self.chains {
-            IndexerChains::Indexing(indexing) => indexing.running.get(),
+            IndexerChains::Indexing(indexing) => indexing.engine.get(),
             IndexerChains::None | IndexerChains::Supervising(_) => None,
         }
     }
 
-    /// None before the indexer starts.
-    fn running_chains(&self) -> &[Chain] {
-        self.running_if_started()
-            .map_or(&[], |running| running.chains.as_slice())
+    /// Each chain's reading, under one lock. Empty before the indexer
+    /// starts.
+    fn read_chains<T>(&self, read: impl Fn(&Chain, &ChainState) -> T) -> Vec<T> {
+        let Some(engine) = self.engine_if_started() else {
+            return Vec::new();
+        };
+        let state = engine.state();
+        engine
+            .chains
+            .iter()
+            .zip(&state.chains)
+            .map(|(chain, chain_state)| read(chain, chain_state))
+            .collect()
     }
 }
 
@@ -480,7 +477,7 @@ fn build_chain(
     source_timing: Timing,
     logger: &Logger,
     clock: &Arc<dyn Clock>,
-) -> napi::Result<Chain> {
+) -> napi::Result<(Chain, ChainState)> {
     let StartChain {
         chain_id: _,
         bound_fields_json,
@@ -623,17 +620,17 @@ fn build_chain(
             })
             .collect::<Vec<_>>(),
     )?;
-    let fetch = Arc::new(ChainFetch::new(
-        fetch_config,
-        chain_logger,
-        fetch_state,
+    let chain = Chain {
+        config: fetch_config,
+        logger: chain_logger,
         chain_buffer,
         address_store,
         source_manager,
+        simulate_delivery,
+    };
+    let chain_state = ChainState::new(
+        fetch_state,
         facts,
-    ));
-    Ok(Chain::new(
-        fetch,
         ChainStart {
             // A block's time never changes, so the stored one stays true for
             // the block progress is at.
@@ -641,9 +638,9 @@ fn build_chain(
             num_events_processed: progress.num_events_processed,
             ready_at: progress.ready_at,
             safe_checkpoint_tracking,
-            simulate_delivery,
         },
-    ))
+    );
+    Ok((chain, chain_state))
 }
 
 /// Where a run the test gave no endBlock ends: the highest block its

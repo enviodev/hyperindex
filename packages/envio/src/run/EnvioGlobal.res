@@ -8,7 +8,7 @@
 // Slots are opaque (`unknown`) so this module stays at the bottom of the
 // dependency graph; each owning module casts its slot to the real type once
 // (`HandlerRegister` for the registration slots, `Main` for the runtime
-// slots, `RollbackCommit` for its callbacks).
+// slots).
 //
 // Version-gated: the slot shapes can evolve between envio versions, so the
 // guard uses strict full-version equality. On mismatch we throw with a
@@ -17,12 +17,11 @@ type t = {
   version: string,
   mutable activeRegistration: option<unknown>,
   preRegistered: array<unknown>,
-  rollbackCommitCallbacks: array<unknown>,
   mutable indexer: option<unknown>,
-  // The active registration's list of effects defined without `mode`, which
-  // `createEffect` appends to while handler files load. `Envio` sits above
-  // `HandlerRegister` in the dependency graph, so the list is handed over here.
-  mutable deprecatedEffectNames: option<array<string>>,
+  // The active registration's effects by name, which `createEffect` adds to
+  // while handler files load. `Envio` sits above `HandlerRegister` in the
+  // dependency graph, so the map is handed over here.
+  mutable effects: option<Map.t<string, unknown>>,
 }
 
 // Record type with `mutable` so assignment typechecks; ReScript keeps the
@@ -44,9 +43,8 @@ let value: t = {
       version,
       activeRegistration: None,
       preRegistered: [],
-      rollbackCommitCallbacks: [],
       indexer: None,
-      deprecatedEffectNames: None,
+      effects: None,
     }
     globalThis.__envioGlobal = Nullable.make(fresh)
     fresh

@@ -15,12 +15,14 @@ use crate::storage::types::{
 pub(crate) const CHANGE_TYPE: &str = "ENVIO_HISTORY_CHANGE";
 
 /// The pieces a statement splices in to read its bound as `checkpoint_id`: a
-/// join for a select, a `USING` for a delete.
+/// join for a select, a `USING` for a delete, a `FROM` for an update.
 #[derive(Debug)]
 pub(crate) struct Bounds {
     pub join: String,
     pub using: String,
     pub using_match: String,
+    /// For an update: the relation its `FROM` joins.
+    pub from: String,
     pub checkpoint_id: String,
 }
 
@@ -38,6 +40,7 @@ pub(crate) fn bounds(
             join: String::new(),
             using: String::new(),
             using_match: String::new(),
+            from: String::new(),
             checkpoint_id: "$1".to_string(),
         }),
         (Sequence::PerChain, Some(column)) => {
@@ -46,6 +49,7 @@ pub(crate) fn bounds(
                 join: format!(" JOIN {RELATION} ON {chain_match}"),
                 using: format!(" USING {RELATION}"),
                 using_match: format!(" AND {chain_match}"),
+                from: format!(" FROM {RELATION}"),
                 checkpoint_id: "envio_bounds.checkpoint_id".to_string(),
             })
         }

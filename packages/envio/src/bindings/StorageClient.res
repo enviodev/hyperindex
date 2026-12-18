@@ -35,9 +35,10 @@ type layouts = {
   entities: array<entityLayout>,
   rawEvents: array<stagedField>,
   effectCache: array<stagedField>,
+  deliveries: array<stagedField>,
 }
 
-type stagedTable = RawEvents | EffectCache
+type stagedTable = RawEvents | EffectCache | Deliveries
 
 type bounds = {
   chainIds: array<ChainId.t>,
@@ -108,6 +109,8 @@ type rollbackWrite = {
   progress: array<progress>,
   removedAddresses: addresses,
   diffCheckpoints: array<diffCheckpoint>,
+  // Unix milliseconds: when the deliveries the rollback cancels finished.
+  cancelledAt: float,
 }
 
 type checkpoints = {
@@ -127,6 +130,7 @@ type batch = {
   rollback?: rollbackWrite,
   progress: array<progress>,
   rawEvents?: int,
+  deliveries?: int,
   changes: array<changes>,
   chainMeta: array<chainMeta>,
   registeredAddresses: array<AddressRows.registered>,
@@ -249,6 +253,89 @@ external rollbackTargetCheckpoint: (t, ChainId.t, int) => promise<Nullable.t<big
 external rollbackProgressDiff: (t, bounds) => promise<array<progressDiff>> = "rollbackProgressDiff"
 
 @send external rollbackData: (t, int, bounds) => promise<rollbackData> = "rollbackData"
+
+type effectRegistration = {name: string, mode: Internal.storedEffectMode}
+
+type storedEffect = {name: string, id: int}
+
+type pendingDeliveries = {effectId: int, chainId: ChainId.t, count: int}
+
+type storedDelivery = {
+  chainId: ChainId.t,
+  checkpointId: bigint,
+  index: int,
+  effectId: int,
+  isRollbackBoundary: bool,
+  // JSON text.
+  input: string,
+  attemptCount: int,
+  // Unix milliseconds.
+  firstAttemptedAt: Nullable.t<float>,
+  lastAttemptedAt: Nullable.t<float>,
+}
+
+type resumedEffects = {
+  // Every effect any run registered.
+  effects: array<storedEffect>,
+  // Pending deliveries a lane reads a window at a time: all but those called
+  // from onRollback.
+  pending: array<pendingDeliveries>,
+  // The pending deliveries called from onRollback, in key order.
+  rollbackBoundaries: array<storedDelivery>,
+}
+
+type deliveryOutcome = {
+  chainId: ChainId.t,
+  checkpointId: bigint,
+  index: int,
+  attemptCount: int,
+  // Unix milliseconds.
+  firstAttemptedAt: float,
+  // Unix milliseconds.
+  lastAttemptedAt: float,
+  // Unix milliseconds: what a succeeded or given-up one records as finished.
+  attemptEndedAt: float,
+  error?: string,
+}
+
+// Registers the effects this run creates and returns the id of each, in the
+// order given. Storage is written only for an effect no run registered, or
+// one whose mode changed.
+@send
+external registerEffects: (t, array<effectRegistration>) => promise<array<int>> = "registerEffects"
+
+type deliveryKey = {checkpointId: bigint, index: int}
+
+// Up to `limit` of an effect's pending deliveries on a chain, in call order,
+// after `after` when given.
+@send
+external readPendingDeliveries: (
+  t,
+  ~effectId: int,
+  ~chainId: ChainId.t,
+  ~after: Nullable.t<deliveryKey>,
+  ~limit: int,
+) => promise<array<storedDelivery>> = "readPendingDeliveries"
+
+// How many of an effect's pending deliveries on a chain storage holds in call
+// order after `after` when given, up to checkpoint `upTo`.
+@send
+external countPendingDeliveries: (
+  t,
+  ~effectId: int,
+  ~chainId: ChainId.t,
+  ~after: Nullable.t<deliveryKey>,
+  ~upTo: bigint,
+) => promise<int> = "countPendingDeliveries"
+
+// In one transaction.
+@send
+external recordDeliveryOutcomes: (
+  t,
+  ~succeeded: array<deliveryOutcome>,
+  ~failed: array<deliveryOutcome>,
+  ~givenUp: array<deliveryOutcome>,
+) => promise<unit> = "recordDeliveryOutcomes"
 
 // Never rejects: a dump that doesn't finish is logged.
 @send external dumpEffectCache: (t, string) => promise<unit> = "dumpEffectCache"

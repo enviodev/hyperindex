@@ -2,7 +2,7 @@
 //! how responses advance the partitions, and how registrations, rollbacks and
 //! client-side address filtering reshape them.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 
 use indexmap::IndexSet;
@@ -425,6 +425,11 @@ pub(crate) struct FetchState {
     // ascending and unique. A registration at one of them can make rows of that
     // block and later ones match, so nothing at or above the lowest is ready.
     pub(crate) contract_register_backlog: Vec<i64>,
+    // While a contractRegister run is in flight, the backlog blocks responses
+    // have brought registering events for since it started: those go back to
+    // the backlog even if the run covered them, since it didn't read the new
+    // events.
+    contract_register_run: Option<HashSet<i64>>,
 }
 
 /// What fetch state has to tell an operator. It decides nothing from these; the
@@ -1727,6 +1732,7 @@ impl FetchState {
             client_filter_address_threshold,
             is_head_fetching: false,
             contract_register_backlog: Vec::new(),
+            contract_register_run: None,
         })
     }
 
@@ -2043,6 +2049,9 @@ impl FetchState {
         if !registering_block_numbers.is_empty() {
             self.contract_register_backlog =
                 merge_sorted_unique(&self.contract_register_backlog, registering_block_numbers);
+            if let Some(readded) = &mut self.contract_register_run {
+                readded.extend(registering_block_numbers.iter().copied());
+            }
         }
         Ok(())
     }
@@ -2051,6 +2060,44 @@ impl FetchState {
     pub(crate) fn pop_contract_register_backlog(&mut self, blocks: &[i64]) {
         self.contract_register_backlog
             .retain(|block| !blocks.contains(block));
+    }
+
+    pub(crate) fn is_registering_contracts(&self) -> bool {
+        self.contract_register_run.is_some()
+    }
+
+    /// Starts a contractRegister run, returning the backlog it reads.
+    pub(crate) fn begin_contract_register_run(&mut self) -> Vec<i64> {
+        self.contract_register_run = Some(HashSet::new());
+        self.contract_register_backlog.clone()
+    }
+
+    pub(crate) fn end_contract_register_run(&mut self) {
+        self.contract_register_run = None;
+    }
+
+    /// The backlog blocks a run covered that no response re-added while it
+    /// ran.
+    pub(crate) fn covered_by_run(&self, built_block_numbers: &[i64]) -> Vec<i64> {
+        built_block_numbers
+            .iter()
+            .copied()
+            .filter(|block| {
+                !self
+                    .contract_register_run
+                    .as_ref()
+                    .is_some_and(|readded| readded.contains(block))
+            })
+            .collect()
+    }
+
+    /// In auto-exit mode, pins the end block to the earliest observed event
+    /// block.
+    pub(crate) fn set_end_block_to_first_event(&mut self, block_number: i64) {
+        match self.end_block {
+            Some(current_end_block) if block_number >= current_end_block => {}
+            _ => self.end_block = Some(block_number),
+        }
     }
 
     pub(crate) fn start_fetching_queries(&mut self, queries: &[Query]) -> Result<(), String> {
@@ -2096,7 +2143,7 @@ impl FetchState {
     }
 
     /// Candidate queries are sized against chain_target_block, the soft querying
-    /// horizon the owning chain wants to reach this tick, derived by `ChainFetch`
+    /// horizon the owning chain wants to reach this tick, derived by `fetching::chain::next_query`
     /// from its share of the indexer-wide buffer budget and its chain-level event
     /// density. chain_target_block is never used as a hard query end, only to (a)
     /// select which partitions are "in range" this tick and (b) size an open-ended

@@ -58,7 +58,10 @@ pub(crate) mod reserved_keywords {
     pub(crate) const ENVIO_TYPE_EXPORTS: &[&str] = &[
         "Address",
         "BigDecimal",
+        "DeliveryArgs",
+        "DeliveryContext",
         "DeprecatedReadWithSpeculativeInputOptions",
+        "DurableDeliveryAfterCommitOptions",
         "Duration",
         "Effect",
         "EffectArgs",

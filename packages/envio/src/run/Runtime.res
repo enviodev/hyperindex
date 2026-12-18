@@ -1,4 +1,4 @@
-// The indexer's running loops, in Rust (`cli/src/processing/`): fetching,
+// The indexer's running loops, in Rust (`cli/src/engine/`): fetching,
 // building batches, rolling back, running contractRegister handlers, and the
 // moves between backfill and realtime. `start` hands Rust each chain's
 // registrations and where it starts; Rust builds the chain's address store,

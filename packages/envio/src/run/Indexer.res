@@ -22,6 +22,10 @@ external inMemoryNative: (
 @send
 external storedEffectCaches: t => array<StorageClient.storedEffectCache> = "storedEffectCaches"
 
+// Every effect any run registered, the deliveries the chains still have to
+// send per effect and chain, and the pending ones called from onRollback.
+@send external resumedEffects: t => StorageClient.resumedEffects = "resumedEffects"
+
 // Every address of the contract on the chain, as the chain shows addresses:
 // from the stored rows before the start, from the address store after it.
 @send
