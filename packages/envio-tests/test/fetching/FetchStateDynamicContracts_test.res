@@ -123,7 +123,7 @@ let registerInFirstResponse = async (
 // Answers every pending query to its end, which carries the chain's progress
 // past every registration so far, so they are all persisted.
 let fetchPendingAndReadRows = async (sourceMock: ScriptedSource.t, indexer: IndexerRunner.t) => {
-  sourceMock.drainPendingItemsQueries()
+  await sourceMock.drainPendingItemsQueries()
   await indexer.waitUntilIdle()
   await dynamicAddressRows(indexer)
 }
