@@ -201,9 +201,9 @@ mod json_value {
 }
 
 use super::env_template;
-use crate::config_parsing::abi_compat::AbiType;
 use crate::{
     config_parsing::{
+        abi_compat::AbiType,
         entity_parsing::{Field, FieldType},
         event_parsing::abi_to_type_ident,
         indexer_config::{self, Ecosystem, EventKind, IndexerConfig},
