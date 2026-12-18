@@ -118,6 +118,11 @@ Each `createTestIndexer()` has its own entity store; within one indexer, entity
 state and block progress persist across `process()` calls (each continues where
 the last stopped).
 
+Entities a handler sets are encoded as a real run stores them, so a value storage
+can't hold fails `process()` the same way: a `bigint` in a `Json` field, for
+one, fails with "Failed to insert items into table ...". Store it as
+`.toString()`.
+
 Tests run in-process, so **module-level** state in your handler code (top-level
 `let`/`const`, memoized clients, effect caches) is shared across every indexer
 and test in the file and persists between them. Reset it yourself (e.g. in a

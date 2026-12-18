@@ -81,11 +81,14 @@ indexer.onEvent({ contract: "WXTZ", event: "BatchSent" }, async ({ event, contex
 });
 
 indexer.onEvent({ contract: "WXTZ", event: "EnforcedOptionSet" }, async ({ event, context }) => {
-  context.WXTZ_EnforcedOptionSet.set({
-    id: "unconverted",
-    // @ts-expect-error a bigint is not JSON
-    _enforcedOptions: event.params._enforcedOptions,
-  });
+  // Here for the type check alone: stored, the bigints fail the write.
+  if (event.block.number < 0) {
+    context.WXTZ_EnforcedOptionSet.set({
+      id: "unconverted",
+      // @ts-expect-error a bigint is not JSON
+      _enforcedOptions: event.params._enforcedOptions,
+    });
+  }
 });
 `,
   ~test=`
