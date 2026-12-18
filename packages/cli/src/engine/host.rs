@@ -1,14 +1,14 @@
 //! The one way processing reaches JavaScript: a request it answers, or a
 //! message it only takes note of, each through one `dispatch` function.
-//! JavaScript runs handlers, writes and reads storage, and keeps the
-//! in-memory store; Rust decides when.
+//! JavaScript runs handlers, stages the rows they change, reads storage and
+//! keeps the in-memory store; Rust decides what is written, and when.
 
 use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::future::Future;
 use std::sync::Arc;
 
-use napi::bindgen_prelude::Buffer;
+use napi::bindgen_prelude::{BigInt, Buffer};
 use napi_derive::napi;
 use tokio::sync::{oneshot, watch};
 
@@ -16,7 +16,7 @@ use crate::address_store::AddressRegistration;
 use crate::chain_buffer::deliver::BuiltItems;
 use crate::clock::Clock;
 use crate::indexer::metrics::{HostCounters, RuntimeSample};
-use crate::indexer::storage::RegisteredAddresses;
+use crate::indexer::storage::FrontierInput;
 use crate::js_thread::{JsCallback, JsThread};
 
 /// What the loops are doing now, for a caller waiting on them to settle.
@@ -48,30 +48,59 @@ pub struct ChainItems {
     pub items: BuiltItems,
 }
 
+/// The checkpoint a rollback's restored rows are stamped with, for a chain
+/// the rollback moved.
 #[napi(object, object_from_js = false)]
-pub struct ChainHistory {
+pub struct DiffCheckpointToRun {
     pub chain_id: i64,
-    pub should_save_history: bool,
+    pub checkpoint_id: BigInt,
 }
 
 /// A batch to run: its items by chain in the order they run, and the blocks
-/// they cover as columns, which become checkpoints when the batch is written.
+/// they cover as columns, each with the checkpoint its rows are staged at.
 #[napi(object, object_from_js = false)]
 pub struct BatchToRun {
     pub total_batch_size: u32,
     pub chains: Vec<ChainItems>,
     pub progressed_chains: Vec<ProgressedChain>,
+    pub checkpoint_ids: Vec<BigInt>,
     pub checkpoint_chain_ids: Vec<i64>,
     pub checkpoint_block_numbers: Vec<i64>,
-    pub checkpoint_block_hashes: Vec<Option<String>>,
     pub checkpoint_events_processed: Vec<u32>,
-    /// None when the batch registered no address, as most don't.
-    pub registered_addresses: Option<RegisteredAddresses>,
-    /// Whether each chain's writes keep history, which the history policy is
-    /// decided from.
-    pub history: Vec<ChainHistory>,
+    /// Set when the batch carries a rollback: the checkpoints its restored
+    /// rows are staged at, the diff's ids, ahead of the batch's own.
+    pub diff_checkpoints: Vec<DiffCheckpointToRun>,
     /// Every chain is ready: what `context.chain` says.
     pub is_realtime: bool,
+}
+
+/// One entity's changes within one chain scope, staged.
+#[napi(object, object_to_js = false)]
+pub struct StagedChanges {
+    pub entity: u32,
+    /// The scope's chain, for a per-chain entity.
+    pub chain_id: Option<i64>,
+    pub handle: u32,
+}
+
+#[napi(object, object_to_js = false)]
+pub struct StagedEffectCache {
+    pub table: String,
+    /// The first write to a cache creates its table.
+    pub create: bool,
+    pub handle: u32,
+}
+
+/// What a batch's handlers left to write, staged by JavaScript.
+#[napi(object, object_to_js = false)]
+pub struct StagedBatch {
+    pub raw_events: Option<u32>,
+    pub deliveries: Option<u32>,
+    pub changes: Vec<StagedChanges>,
+    pub effect_caches: Vec<StagedEffectCache>,
+    /// How long staging took for each store, charged to its write.
+    pub postgres_staging_seconds: f64,
+    pub clickhouse_staging_seconds: f64,
 }
 
 #[napi(object, object_from_js = false)]
@@ -87,16 +116,6 @@ pub struct ChainBlock {
     pub block_number: i64,
 }
 
-#[napi(object, object_from_js = false)]
-pub struct ChainMeta {
-    pub chain_id: i64,
-    pub first_event_block_number: Option<i64>,
-    pub is_hyper_sync: bool,
-    pub latest_fetched_block_number: i64,
-    /// Milliseconds since the epoch.
-    pub ready_at: Option<f64>,
-}
-
 /// What processing asks of JavaScript. One with a `request` waits for
 /// `Runtime.answer` with it.
 #[napi(discriminant = "kind", object_from_js = false)]
@@ -105,7 +124,8 @@ pub struct ChainMeta {
     reason = "made once per request and moved straight into JavaScript"
 )]
 pub enum HostRequest {
-    /// Run the batch's handlers and queue its write. Answered `Done`.
+    /// Run the batch's handlers and stage what they changed. Answered
+    /// `BatchDone`.
     RunBatch { request: u32, batch: BatchToRun },
     /// Run the contractRegister handlers of these items. Answered
     /// `Registrations`.
@@ -114,17 +134,14 @@ pub enum HostRequest {
         chain_id: i64,
         items: BuiltItems,
     },
-    /// Flush writes, then read where a rollback to `target_block_number` on
-    /// the reorg chain takes each chain. Answered `RollbackPrepared`.
-    RollbackPrepare {
+    /// A reorg on `reorg_chain_id` is being rolled back: nothing more of the
+    /// chains it may take back is sent until its write commits.
+    RollbackStarted { reorg_chain_id: i64 },
+    /// Reset the in-memory store and load what the rollback restores, from
+    /// above `bounds`. Answered `Done`.
+    LoadRollback {
         request: u32,
-        reorg_chain_id: i64,
-        target_block_number: i64,
-    },
-    /// Reset the in-memory store and arm the rollback diff with where the
-    /// rollback left the chains. Answered `RollbackCommitted`.
-    RollbackCommit {
-        request: u32,
+        bounds: FrontierInput,
         progressed_chains: Vec<ProgressedChain>,
         rolled_back_addresses: Vec<RolledBackAddressKey>,
         /// Every chain's committed progress block after the rollback.
@@ -133,15 +150,15 @@ pub enum HostRequest {
         /// before: what `indexer.onRollback` reports as `progressBlockBefore`.
         progress_before_rollback: Vec<ChainBlock>,
     },
-    /// Flush, then build the indexes the schema promises these chains and
-    /// commit their `ready_at`. Answered `Finalized`.
-    FinalizeBackfill { request: u32, chain_ids: Vec<i64> },
-    /// Write everything processed so far. Answered `Done`.
-    Flush { request: u32 },
+    /// A write committed: where it left each chain's checkpoints and blocks,
+    /// and the bounds of the rollback it carried.
+    Committed {
+        frontier: FrontierInput,
+        written_blocks: Vec<ChainBlock>,
+        rollback_bounds: Option<FrontierInput>,
+    },
     /// Exit: every chain is processed to its end block and written.
     Exit,
-    /// Stage each chain's metadata for the next write.
-    StageChainMeta { chains: Vec<ChainMeta> },
     /// A run holding its realtime transitions has got as far as it can.
     ArrivedAtHead,
     /// Report what only JavaScript counts, for a scrape. Answered
@@ -155,13 +172,6 @@ pub enum HostRequest {
     },
 }
 
-#[napi(object)]
-pub struct ProgressDiff {
-    pub chain_id: i64,
-    pub block_number: i64,
-    pub events_processed: f64,
-}
-
 /// JavaScript's answer to a request.
 #[napi(discriminant = "kind", object_to_js = false)]
 #[expect(
@@ -170,18 +180,11 @@ pub struct ProgressDiff {
 )]
 pub enum HostAnswer {
     Done,
+    BatchDone {
+        staged: StagedBatch,
+    },
     Registrations {
         registrations: Vec<AddressRegistration>,
-    },
-    RollbackPrepared {
-        progress_diffs: Vec<ProgressDiff>,
-        /// The block each chain the rollback forks is cut back to.
-        fork_blocks: Vec<ChainBlock>,
-    },
-    RollbackCommitted,
-    Finalized {
-        /// Milliseconds since the epoch of the committed `ready_at`.
-        ready_at: f64,
     },
     Metrics {
         counters: HostCounters,

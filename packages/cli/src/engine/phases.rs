@@ -7,7 +7,8 @@ use serde_json::json;
 
 use super::batch::Batch;
 use super::chain::{Finished, REORG_THRESHOLD_ENTRY_MESSAGE};
-use super::host::{ChainMeta, HostAnswer, HostRequest};
+use super::commits::{ChainMeta, Commit};
+use super::host::HostRequest;
 use super::state::{IndexerState, Phase};
 use super::{Engine, Step};
 use crate::fetching::chain::Chain;
@@ -71,7 +72,7 @@ impl IndexerState {
     }
 
     /// Ends the FinalizingIndexes phase with the committed `ready_at`.
-    fn mark_ready(&mut self, chains: &[Chain], ready_at: f64) {
+    pub(super) fn mark_ready(&mut self, chains: &[Chain], ready_at: f64) {
         for (chain, state) in chains.iter().zip(&mut self.chains) {
             let was_ready = state.ready_at.is_some();
             state.ready_at.get_or_insert(ready_at);
@@ -114,11 +115,11 @@ impl IndexerState {
             .iter()
             .zip(&self.chains)
             .map(|(chain, state)| ChainMeta {
-                chain_id: u64_to_js(chain.config.chain_id),
-                first_event_block_number: state.fetch.first_event_block,
-                is_hyper_sync: chain.source_manager.active_source().powered_by_hyper_sync(),
-                latest_fetched_block_number: state.fetch.buffer_block_number(),
+                chain_id: chain.config.chain_id,
+                first_event_block: state.fetch.first_event_block,
+                buffer_block: state.fetch.buffer_block_number(),
                 ready_at: state.ready_at,
+                is_hyper_sync: chain.source_manager.active_source().powered_by_hyper_sync(),
             })
             .collect()
     }
@@ -157,44 +158,86 @@ impl Engine {
         }
     }
 
-    pub(super) fn stage_chain_meta(&self) {
-        let chains = self.state().chain_meta(&self.chains);
-        self.host.tell(HostRequest::StageChainMeta { chains });
+    /// Stages the chains' metadata for the next write. Written on its own
+    /// at most once per interval, when no batch carries it sooner.
+    pub(super) fn stage_chain_meta(self: &Arc<Self>) {
+        let is_dirty = {
+            let mut state = self.state();
+            let meta = state.chain_meta(&self.chains);
+            state.commits.queue.stage_chain_meta(meta)
+        };
+        if is_dirty {
+            self.throttle_chain_meta();
+        }
     }
 
-    /// The FinalizingIndexes phase: processing is paused while JavaScript
-    /// builds every index the schema promises these chains and commits their
-    /// `ready_at`.
-    pub(super) async fn finalize_backfill(&self) -> Step {
+    fn throttle_chain_meta(self: &Arc<Self>) {
+        let wait_ms = {
+            let mut state = self.state();
+            if state.stopped || state.commits.chain_meta_throttle.is_waiting {
+                return;
+            }
+            let interval_ms = self.commit.chain_meta_interval_ms as f64;
+            let now_ms = self.clock.now_ms();
+            let since_last_ms = state
+                .commits
+                .chain_meta_throttle
+                .last_run_ms
+                .map_or(f64::INFINITY, |last_run_ms| now_ms - last_run_ms);
+            if since_last_ms >= interval_ms {
+                state.commits.chain_meta_throttle.last_run_ms = Some(now_ms);
+                state.commits.queue.enqueue(Commit::ChainMeta(Vec::new()));
+                None
+            } else {
+                state.commits.chain_meta_throttle.is_waiting = true;
+                Some(interval_ms - since_last_ms)
+            }
+        };
+        match wait_ms {
+            None => self.kick_commits(),
+            Some(wait_ms) => {
+                let engine = self.clone();
+                self.launch(async move {
+                    #[expect(
+                        clippy::cast_possible_truncation,
+                        clippy::cast_sign_loss,
+                        reason = "positive and below the interval"
+                    )]
+                    let wait_ms = wait_ms.round() as u64;
+                    engine.clock.sleep("throttled write", wait_ms).await;
+                    engine.state().commits.chain_meta_throttle.is_waiting = false;
+                    engine.throttle_chain_meta();
+                });
+            }
+        }
+    }
+
+    /// The FinalizingIndexes phase: processing is paused while storage builds
+    /// every index the schema promises these chains and commits their
+    /// `ready_at`, once everything before it is written.
+    pub(super) async fn finalize_backfill(self: &Arc<Self>) -> Step {
         // Whatever brought the process here, its chains say where they
         // finished before it says what it does about that.
         self.state().report_finished(&self.chains);
-        let chain_ids: Vec<i64> = self
+        let chain_ids: Vec<u64> = self
             .chains
             .iter()
-            .map(|chain| u64_to_js(chain.config.chain_id))
+            .map(|chain| chain.config.chain_id)
             .collect();
         let message = "Building database indexes. Indexing is paused until they are ready, which can take a while on a large database.";
         let params = match chain_ids.as_slice() {
-            [chain_id] => json!({"chainId": chain_id}),
-            chain_ids => json!({"chainIds": chain_ids}),
+            [chain_id] => json!({"chainId": u64_to_js(*chain_id)}),
+            chain_ids => {
+                json!({"chainIds": chain_ids.iter().copied().map(u64_to_js).collect::<Vec<_>>()})
+            }
         };
         self.logger.log(Level::INFO, message, &params);
-        let HostAnswer::Finalized { ready_at } = self
-            .host
-            .ask(|request| HostRequest::FinalizeBackfill { request, chain_ids })
-            .await?
-        else {
-            return Err(anyhow::anyhow!("Expected the committed ready_at").into());
-        };
-        // Only after the commit: readiness never runs ahead of the
-        // `ready_at` a restart reads back.
-        self.state().mark_ready(&self.chains, ready_at);
-        Ok(())
+        self.enqueue_commit(Commit::Finalize { chain_ids });
+        self.drain_commits().await
     }
 
-    pub(super) async fn exit(&self) -> Step {
-        if self.state().has_exited {
+    pub(super) async fn exit(self: &Arc<Self>) -> Step {
+        if self.state().phase == Phase::Exited {
             return Ok(());
         }
         // A test indexer run fails rather than succeed when an item it
@@ -211,14 +254,22 @@ impl Engine {
             self.fail(&message, None);
             return Ok(());
         }
-        self.stage_chain_meta();
-        self.host
-            .ask(|request| HostRequest::Flush { request })
-            .await?;
-        // A reorg found during the flush parks a rollback to recover instead.
+        // The last metadata goes out now, not after the throttle's interval.
+        {
+            let mut state = self.state();
+            let meta = state.chain_meta(&self.chains);
+            state.commits.queue.stage_chain_meta(meta);
+            state.commits.queue.enqueue(Commit::ChainMeta(Vec::new()));
+        }
+        self.drain_commits().await?;
+        // A reorg found while it drained parks a rollback to recover instead.
         let should_exit = {
             let mut state = self.state();
-            !state.reorg.is_resolving() && !std::mem::replace(&mut state.has_exited, true)
+            let should_exit = !state.reorg.is_resolving() && state.phase != Phase::Exited;
+            if should_exit {
+                state.phase = Phase::Exited;
+            }
+            should_exit
         };
         if should_exit {
             self.host.tell(HostRequest::Exit);

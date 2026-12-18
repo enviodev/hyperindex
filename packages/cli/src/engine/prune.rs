@@ -7,8 +7,6 @@
 //! later rollback. So the concurrent group holds only entities absent from the
 //! write it runs beside, and the forced group runs alone after it.
 
-#![allow(dead_code, reason = "TEMP: wired up by the commit executor")]
-
 use std::collections::{BTreeSet, HashMap};
 
 use super::commits::{Frontier, Sequence};

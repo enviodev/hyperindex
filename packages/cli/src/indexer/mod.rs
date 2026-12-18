@@ -54,7 +54,7 @@ use resume_plan::{Stored, StoredChain};
 use runtime::ChainProgress;
 use startup::{Options, Purpose, Started, StartupError, StartupStorage};
 use storage::{
-    AddressesInput, ResumedEffectsOutput, StorageHandle, StorageOptions, StorageOverrides,
+    AddressesInput, ResumedEffectsOutput, Staging, StorageHandle, StorageOptions, StorageOverrides,
     StoredEffectCache, resumed_effects_output, stored_effect_cache,
 };
 
@@ -95,6 +95,12 @@ pub(crate) struct ServeOptions {
 pub struct Indexer {
     /// None when JavaScript keeps the entities in memory: the test indexer.
     storage: Option<StorageHandle>,
+    /// What JavaScript stages each batch's rows in, for the engine to commit.
+    staging: Arc<Staging>,
+    /// Where the test indexer's run commits, in place of storage.
+    memory: Option<Arc<crate::storage::memory::MemoryStore>>,
+    /// A test's hold on the engine's storage calls, set before the start.
+    storage_hook: Mutex<Option<crate::engine::StorageHook>>,
     chains: IndexerChains,
     /// What the server and the display read the run from.
     readings: Arc<Readings>,
@@ -505,6 +511,11 @@ impl Indexer {
         let config = config.inner.clone();
         Ok(Indexer {
             storage: None,
+            staging: Staging::new(config.schema.clone()),
+            memory: Some(Arc::new(crate::storage::memory::MemoryStore::new(
+                config.schema.clone(),
+            ))),
+            storage_hook: Mutex::default(),
             chains: IndexerChains::indexing(
                 ConfigChains {
                     config,
@@ -815,6 +826,9 @@ impl Indexer {
             }
         };
         Ok(Indexer {
+            staging: Staging::new(storage.inner.schema.clone()),
+            memory: None,
+            storage_hook: Mutex::default(),
             storage: Some(storage),
             chains,
             readings,
@@ -954,6 +968,9 @@ chains:
         // Pool is contract 0 and Token contract 1: ids follow the names' order.
         let indexer = Indexer {
             storage: None,
+            staging: Staging::new(config.schema.clone()),
+            memory: None,
+            storage_hook: Mutex::default(),
             chains: IndexerChains::indexing(
                 ConfigChains {
                     config,

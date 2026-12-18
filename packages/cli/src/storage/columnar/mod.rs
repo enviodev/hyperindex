@@ -663,13 +663,11 @@ impl Arena {
                 other.columns.len()
             );
         }
-        let Arena {
-            rows, mut columns, ..
-        } = other;
+        let Arena { rows, columns, .. } = other;
         for column in &mut self.columns {
             column.truncate(self.rows);
         }
-        for (column, mut more) in self.columns.iter_mut().zip(columns.drain(..)) {
+        for (column, mut more) in self.columns.iter_mut().zip(columns) {
             more.truncate(rows);
             column.append(more)?;
         }

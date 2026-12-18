@@ -5,10 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use napi::Env;
-use napi::bindgen_prelude::{
-    ArrayBuffer, BigInt, Buffer, FromNapiRef, FromNapiValue, Object, PromiseRaw,
-};
-use napi::sys;
+use napi::bindgen_prelude::{ArrayBuffer, BigInt, Buffer, Object, PromiseRaw};
 use napi_derive::napi;
 use serde_json::json;
 
@@ -17,10 +14,10 @@ use super::config::StartupConfig;
 use crate::config_parsing::indexer_config::VERSION;
 use crate::config_parsing::run_settings::{ClickHouseSettings, HasuraSettings, RunSettings};
 use crate::entity_filter::Condition;
-use crate::js_number::{checkpoint_id_from_js, count_to_js, exact_integer};
+use crate::js_number::{checkpoint_id_from_js, count_to_js};
 use crate::logger::{BoundLogger, Level};
-use crate::storage::batch::{Batch, EffectCacheWrite, RollbackWrite};
-use crate::storage::changes::{self, ChangeSet};
+use crate::storage::Store;
+use crate::storage::changes;
 use crate::storage::clickhouse;
 use crate::storage::clickhouse::client::{Connection, Tuning};
 use crate::storage::columnar::js::StagedLayout;
@@ -28,7 +25,7 @@ use crate::storage::columnar::{self, Arena, ColumnKind};
 use crate::storage::effect_cache::{CacheEvent, Scope, StoredCache};
 use crate::storage::postgres;
 use crate::storage::postgres::client::{self, PgConnectionOptions, SslSetting};
-use crate::storage::postgres::error::{message_of, to_napi};
+use crate::storage::postgres::error::to_napi;
 use crate::storage::postgres::hasura::Hasura;
 use crate::storage::postgres::indexes::IndexEvent;
 use crate::storage::postgres::param::Param;
@@ -37,10 +34,9 @@ use crate::storage::schema::{
     Encoding, Field, Schema, delivery_fields, effect_cache_fields, raw_event_fields,
 };
 use crate::storage::types::{
-    Addresses, Bounds, ChainMeta, Checkpoints, DeliveryKey, DeliveryOutcome, DeliveryOutcomes,
-    DiffCheckpoint, EffectMode, Frontier, Progress, ResumedEffects, StoredDelivery, StoredEffect,
+    Addresses, Bounds, DeliveryKey, DeliveryOutcome, DeliveryOutcomes, EffectMode, Frontier,
+    ResumedEffects, StoredDelivery, StoredEffect,
 };
-use crate::storage::{Failure, Store, WriteError};
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct PostgresOptions {
@@ -382,59 +378,6 @@ pub struct AddressesInput {
     pub registration_blocks: Option<Vec<i32>>,
 }
 
-/// The addresses a batch registered, as columns Rust keeps. JavaScript only
-/// carries it from the batch to `writeBatch`, which writes it with the batch.
-#[napi]
-pub struct RegisteredAddresses {
-    columns: Arc<Addresses>,
-}
-
-/// One address of a `RegisteredAddresses`, for the test indexer's in-memory
-/// storage.
-#[napi(object, object_from_js = false)]
-pub struct RegisteredAddressRow {
-    pub chain_id: i64,
-    pub address: Buffer,
-    pub contract_id: u32,
-    pub registration_block: i32,
-}
-
-impl RegisteredAddresses {
-    pub(crate) fn new(columns: Addresses) -> Self {
-        Self {
-            columns: Arc::new(columns),
-        }
-    }
-}
-
-#[napi]
-impl RegisteredAddresses {
-    #[napi]
-    pub fn rows(&self) -> Vec<RegisteredAddressRow> {
-        let columns = &self.columns;
-        (0..columns.chain_ids.len())
-            .map(|index| RegisteredAddressRow {
-                chain_id: columns.chain_ids[index],
-                address: columns.addresses[index].clone().into(),
-                contract_id: columns.contract_ids[index],
-                registration_block: columns.registration_blocks[index],
-            })
-            .collect()
-    }
-}
-
-/// The columns of a `RegisteredAddresses` a write takes. Shared, not moved: a
-/// write that fails is made again with the same one.
-pub struct RegisteredAddressesInput(Arc<Addresses>);
-
-impl FromNapiValue for RegisteredAddressesInput {
-    unsafe fn from_napi_value(env: sys::napi_env, value: sys::napi_value) -> napi::Result<Self> {
-        // SAFETY: `env` and `value` are the ones this call was given.
-        let held = unsafe { RegisteredAddresses::from_napi_ref(env, value)? };
-        Ok(Self(held.columns.clone()))
-    }
-}
-
 pub(crate) fn stored_effect_cache(stored: StoredCache) -> StoredEffectCache {
     StoredEffectCache {
         table_name: stored.cache.table_name(),
@@ -445,13 +388,6 @@ pub(crate) fn stored_effect_cache(stored: StoredCache) -> StoredEffectCache {
         effect_name: stored.cache.effect_name,
         rows: stored.rows,
     }
-}
-
-#[napi(object)]
-pub struct ProgressDiffOutput {
-    pub chain_id: i64,
-    pub events_processed: String,
-    pub progress_block: i32,
 }
 
 #[napi(object)]
@@ -470,90 +406,6 @@ pub struct StoredEffectCache {
     pub rows: i32,
 }
 
-/// One entity's changes within one chain scope, staged.
-#[napi(object)]
-pub struct ChangesInput {
-    pub entity: u32,
-    /// The scope's chain, for a per-chain entity.
-    pub chain_id: Option<i64>,
-    pub keeps_history: bool,
-    pub changes: u32,
-}
-
-#[napi(object)]
-pub struct DiffCheckpointInput {
-    pub chain_id: i64,
-    pub checkpoint_id: BigInt,
-    pub block_number: i32,
-}
-
-#[napi(object)]
-pub struct RollbackWriteInput {
-    pub bounds: FrontierInput,
-    pub progress: Vec<Progress>,
-    pub removed_addresses: AddressesInput,
-    pub diff_checkpoints: Vec<DiffCheckpointInput>,
-    /// Unix milliseconds: when the deliveries it cancels finished.
-    pub cancelled_at: f64,
-}
-
-#[napi(object)]
-pub struct CheckpointsInput {
-    pub ids: Vec<BigInt>,
-    pub chain_ids: Vec<i64>,
-    pub block_numbers: Vec<i32>,
-    pub block_hashes: Vec<Option<String>>,
-    pub events_processed: Vec<f64>,
-    pub keeps_history: Vec<bool>,
-}
-
-#[napi(object)]
-pub struct EffectCacheWriteInput {
-    pub table: String,
-    pub create: bool,
-    pub rows: u32,
-}
-
-#[napi(object, object_to_js = false)]
-pub struct BatchInput {
-    pub rollback: Option<RollbackWriteInput>,
-    pub progress: Vec<Progress>,
-    pub raw_events: Option<u32>,
-    pub deliveries: Option<u32>,
-    pub changes: Vec<ChangesInput>,
-    pub chain_meta: Vec<ChainMeta>,
-    /// One per batch the write takes in that registered an address.
-    pub registered_addresses: Vec<RegisteredAddressesInput>,
-    pub frontier: FrontierInput,
-    pub checkpoints: CheckpointsInput,
-    pub effect_caches: Vec<EffectCacheWriteInput>,
-}
-
-#[napi(object)]
-pub struct WriteTiming {
-    pub store: Store,
-    pub seconds: f64,
-}
-
-#[napi(object)]
-pub struct WriteOutcome {
-    pub timings: Vec<WriteTiming>,
-    /// Set, with no timings, when the connection went before anything of the
-    /// batch committed: what failed, for the caller to log before writing the
-    /// same batch again.
-    pub unwritten: Option<String>,
-    /// Set, with no timings, when the connection went while the COMMIT was on
-    /// its way: what failed. Whether the batch landed is for `readFrontier` to
-    /// say once the database answers.
-    pub uncertain: Option<String>,
-}
-
-#[napi(object)]
-pub struct FrontierRead {
-    pub chain_ids: Vec<i64>,
-    pub checkpoint_ids: Vec<BigInt>,
-}
-
 /// The stores an indexer writes to, and what JavaScript holds of them between
 /// calls.
 pub(crate) struct StorageHandle {
@@ -562,9 +414,43 @@ pub(crate) struct StorageHandle {
     /// Result sets handed out but not yet read and released. An entry lives
     /// only between the call that returned it and `releaseResult`.
     results: Mutex<HashMap<u32, Arena>>,
-    /// Batches lent to JavaScript to fill, and then waiting to be written.
-    staged: columnar::js::Stages,
     next_handle: AtomicU32,
+}
+
+/// The batches JavaScript stages for the engine to commit, laid out by the
+/// schema. Every indexer has one, the test indexer's included.
+pub(crate) struct Staging {
+    schema: Arc<Schema>,
+    /// Lent to JavaScript to fill, then waiting for the engine to take them.
+    stages: columnar::js::Stages,
+    next_handle: AtomicU32,
+}
+
+impl Staging {
+    pub(crate) fn new(schema: Arc<Schema>) -> Arc<Staging> {
+        Arc::new(Staging {
+            schema,
+            stages: columnar::js::Stages::default(),
+            next_handle: AtomicU32::new(0),
+        })
+    }
+
+    fn begin<'env>(
+        &self,
+        env: &'env Env,
+        rows: u32,
+        kinds: &[ColumnKind],
+        names: Vec<String>,
+        layout: StagedLayout,
+    ) -> napi::Result<Object<'env>> {
+        let handle = self.next_handle.fetch_add(1, Ordering::Relaxed);
+        self.stages.begin(env, handle, rows, kinds, names, layout)
+    }
+
+    /// Hands a committed batch over to be written.
+    pub(crate) fn take(&self, handle: u32) -> Result<Arena, napi::Error> {
+        self.stages.take_sealed(handle).map(|staged| staged.arena)
+    }
 }
 
 impl StorageHandle {
@@ -652,7 +538,6 @@ impl StorageHandle {
                 hasura,
             }),
             results: Mutex::new(HashMap::new()),
-            staged: Default::default(),
             next_handle: AtomicU32::new(0),
         })
     }
@@ -668,17 +553,18 @@ impl StorageHandle {
 impl Indexer {
     /// How every batch JavaScript stages is laid out.
     #[napi]
-    pub fn layouts(&self) -> napi::Result<Layouts> {
-        let storage = self.storage()?;
-        Ok(Layouts {
-            entities: storage
-                .inner
+    pub fn layouts(&self) -> Layouts {
+        // The test indexer keeps its entities in memory: no store is home.
+        let storage = self.storage().ok();
+        Layouts {
+            entities: self
+                .staging
                 .schema
                 .entities
                 .iter()
                 .map(|entity| EntityLayout {
                     name: entity.name.clone(),
-                    home: storage.inner.home(entity).ok(),
+                    home: storage.and_then(|storage| storage.inner.home(entity).ok()),
                     fields: entity.fields.iter().map(StagedField::from).collect(),
                 })
                 .collect(),
@@ -688,7 +574,7 @@ impl Indexer {
                 .map(StagedField::from)
                 .collect(),
             deliveries: delivery_fields().iter().map(StagedField::from).collect(),
-        })
+        }
     }
 
     /// Lays out an entity's change set and lends JavaScript the memory to fill
@@ -701,9 +587,9 @@ impl Indexer {
         entity: u32,
         rows: u32,
     ) -> napi::Result<Object<'env>> {
-        let storage = self.storage()?;
-        let (names, kinds) = changes::layout(storage.inner.schema.entity(entity).map_err(to_napi)?);
-        storage.begin(env, rows, &kinds, names, StagedLayout::Changes(entity))
+        let (names, kinds) = changes::layout(self.staging.schema.entity(entity).map_err(to_napi)?);
+        self.staging
+            .begin(env, rows, &kinds, names, StagedLayout::Changes(entity))
     }
 
     #[napi]
@@ -722,7 +608,7 @@ impl Indexer {
             .iter()
             .map(|field| (field.name.clone(), field.encoding().kind()))
             .unzip();
-        self.storage()?.begin(env, rows, &kinds, names, layout)
+        self.staging.begin(env, rows, &kinds, names, layout)
     }
 
     #[napi]
@@ -734,14 +620,12 @@ impl Indexer {
         needed: u32,
         stale: ArrayBuffer,
     ) -> napi::Result<ArrayBuffer<'env>> {
-        self.storage()?
-            .staged
-            .grow(env, handle, column, needed, stale)
+        self.staging.stages.grow(env, handle, column, needed, stale)
     }
 
     #[napi]
     pub fn commit_stage(&self, handle: u32, buffers: Vec<ArrayBuffer>) -> napi::Result<()> {
-        self.storage()?.staged.commit(handle, buffers)
+        self.staging.stages.commit(handle, buffers)
     }
 
     /// Gives up on a batch. Whatever sent the caller here is the error worth
@@ -749,19 +633,15 @@ impl Indexer {
     /// reported over the top of it.
     #[napi]
     pub fn abort_stage(&self, handle: u32, buffers: Vec<ArrayBuffer>) {
-        if let Ok(storage) = self.storage() {
-            let _ = storage.staged.abort(handle, buffers);
-        }
+        let _ = self.staging.stages.abort(handle, buffers);
     }
 
-    /// Frees batches staged for a write the addon never took: one whose next
-    /// table failed to stage, or one `writeBatch` refused before reading.
+    /// Frees batches staged for a batch that never reached the engine: one
+    /// whose next table failed to stage.
     #[napi]
     pub fn discard_staged(&self, handles: Vec<u32>) {
-        if let Ok(storage) = self.storage() {
-            for handle in handles {
-                let _ = storage.staged.take_sealed(handle);
-            }
+        for handle in handles {
+            let _ = self.staging.stages.take_sealed(handle);
         }
     }
 
@@ -889,40 +769,6 @@ impl Indexer {
         }
     }
 
-    #[napi]
-    pub async fn read_frontier(&self) -> napi::Result<FrontierRead> {
-        let frontier = self
-            .storage()?
-            .inner
-            .read_frontier()
-            .await
-            .map_err(to_napi)?;
-        Ok(FrontierRead {
-            chain_ids: frontier.keys().copied().collect(),
-            checkpoint_ids: frontier.values().map(|&id| BigInt::from(id)).collect(),
-        })
-    }
-
-    #[napi]
-    pub async fn set_chain_meta(&self, chains: Vec<ChainMeta>) -> napi::Result<()> {
-        self.storage()?
-            .inner
-            .set_chain_meta(&chains)
-            .await
-            .map_err(to_napi)
-    }
-
-    /// Builds every index the schema promises for the chains, then stamps
-    /// them ready at `readyAt`, in unix milliseconds.
-    #[napi]
-    pub async fn finalize_backfill(&self, chain_ids: Vec<i64>, ready_at: f64) -> napi::Result<()> {
-        self.storage()?
-            .inner
-            .finalize_backfill(&chain_ids, ready_at)
-            .await
-            .map_err(to_napi)
-    }
-
     /// Restores whatever the schema promises and Postgres no longer has.
     /// Rejects only without stores: a failed build is reported, and its
     /// queries run unindexed until the next restart.
@@ -962,65 +808,6 @@ impl Indexer {
                 })
                 .map(Some),
         }
-    }
-
-    #[napi]
-    pub async fn prune_checkpoints(&self, bounds: FrontierInput) -> napi::Result<()> {
-        let storage = self.storage()?;
-        let bounds = storage.bounds(bounds)?;
-        storage
-            .inner
-            .prune_checkpoints(&bounds)
-            .await
-            .map_err(to_napi)
-    }
-
-    #[napi]
-    pub async fn prune_history(&self, entity: u32, bounds: FrontierInput) -> napi::Result<()> {
-        let storage = self.storage()?;
-        let entity = storage.entity(entity)?;
-        let bounds = storage.bounds(bounds)?;
-        storage
-            .inner
-            .prune_history(&entity, &bounds)
-            .await
-            .map_err(to_napi)
-    }
-
-    #[napi]
-    pub async fn rollback_target_checkpoint(
-        &self,
-        chain_id: i64,
-        block_number: i32,
-    ) -> napi::Result<Option<BigInt>> {
-        Ok(self
-            .storage()?
-            .inner
-            .rollback_target_checkpoint(chain_id, block_number)
-            .await
-            .map_err(to_napi)?
-            .map(BigInt::from))
-    }
-
-    #[napi]
-    pub async fn rollback_progress_diff(
-        &self,
-        bounds: FrontierInput,
-    ) -> napi::Result<Vec<ProgressDiffOutput>> {
-        let storage = self.storage()?;
-        let bounds = storage.bounds(bounds)?;
-        Ok(storage
-            .inner
-            .rollback_progress_diff(&bounds)
-            .await
-            .map_err(to_napi)?
-            .into_iter()
-            .map(|diff| ProgressDiffOutput {
-                chain_id: diff.chain_id,
-                events_processed: diff.events_processed.to_string(),
-                progress_block: diff.progress_block,
-            })
-            .collect())
     }
 
     #[napi]
@@ -1175,44 +962,6 @@ impl Indexer {
         self.storage()?.inner.reset().await.map_err(to_napi)
     }
 
-    /// Writes a batch to every store, answering how long each one took. A
-    /// failed write rejects with what it was doing as the message, and the
-    /// store's own error as the `cause`; one the connection cut off resolves
-    /// as `unwritten` or `uncertain` instead.
-    #[napi]
-    pub async fn write_batch(&self, batch: BatchInput) -> napi::Result<WriteOutcome> {
-        let storage = self.storage()?;
-        let batch = storage.to_batch(batch)?;
-        let describe =
-            |failure: &Failure| format!("{}: {}", failure.context, message_of(&failure.error));
-        match storage.inner.write_batch(batch).await {
-            Ok(timings) => Ok(WriteOutcome {
-                timings: timings
-                    .into_iter()
-                    .map(|(store, seconds)| WriteTiming { store, seconds })
-                    .collect(),
-                unwritten: None,
-                uncertain: None,
-            }),
-            Err(WriteError::Unwritten(failure)) => Ok(WriteOutcome {
-                timings: Vec::new(),
-                unwritten: Some(describe(&failure)),
-                uncertain: None,
-            }),
-            Err(WriteError::Uncertain(failure)) => Ok(WriteOutcome {
-                timings: Vec::new(),
-                unwritten: None,
-                uncertain: Some(describe(&failure)),
-            }),
-            Err(WriteError::Failed(failure)) => {
-                let mut failed = napi::Error::from_reason(failure.context);
-                failed.set_cause(to_napi(failure.error));
-                Err(failed)
-            }
-            Err(WriteError::Gated) => unreachable!("the storage reports a gated store as failed"),
-        }
-    }
-
     #[napi]
     pub async fn close(&self) {
         if let Ok(storage) = self.storage() {
@@ -1222,18 +971,6 @@ impl Indexer {
 }
 
 impl StorageHandle {
-    fn begin<'env>(
-        &self,
-        env: &'env Env,
-        rows: u32,
-        kinds: &[ColumnKind],
-        names: Vec<String>,
-        layout: StagedLayout,
-    ) -> napi::Result<Object<'env>> {
-        let handle = self.next_handle.fetch_add(1, Ordering::Relaxed);
-        self.staged.begin(env, handle, rows, kinds, names, layout)
-    }
-
     fn entity(&self, index: u32) -> napi::Result<Arc<crate::storage::schema::Entity>> {
         self.inner.schema.entity(index).cloned().map_err(to_napi)
     }
@@ -1258,123 +995,6 @@ impl StorageHandle {
         Ok(Bounds {
             sequence: self.inner.schema.sequence,
             frontier: frontier("bound", bounds)?,
-        })
-    }
-
-    fn arena(&self, handle: u32, problems: &mut Vec<napi::Error>) -> Option<Arena> {
-        match self.staged.take_sealed(handle) {
-            Ok(staged) => Some(staged.arena),
-            Err(error) => {
-                problems.push(error);
-                None
-            }
-        }
-    }
-
-    /// Takes every batch a write names out of the registry before anything
-    /// can fail, so a write refused here frees them rather than leaving them
-    /// for a `discardStaged` nobody makes.
-    fn to_batch(&self, batch: BatchInput) -> napi::Result<Batch> {
-        let mut problems = Vec::new();
-        let raw_events = batch
-            .raw_events
-            .and_then(|handle| self.arena(handle, &mut problems));
-        let deliveries = batch
-            .deliveries
-            .and_then(|handle| self.arena(handle, &mut problems));
-        let changes = batch
-            .changes
-            .into_iter()
-            .filter_map(|input| {
-                let rows = self.arena(input.changes, &mut problems)?;
-                let entity = self
-                    .entity(input.entity)
-                    .map_err(|error| problems.push(error))
-                    .ok()?;
-                ChangeSet::new(entity, input.chain_id, input.keeps_history, rows)
-                    .map(Arc::new)
-                    .map_err(|error| problems.push(to_napi(error)))
-                    .ok()
-            })
-            .collect();
-        let effect_caches = batch
-            .effect_caches
-            .into_iter()
-            .filter_map(|write| {
-                Some(EffectCacheWrite {
-                    rows: self.arena(write.rows, &mut problems)?,
-                    table: write.table,
-                    create: write.create,
-                })
-            })
-            .collect();
-        if let Some(problem) = problems.into_iter().next() {
-            return Err(problem);
-        }
-        let rollback = batch
-            .rollback
-            .map(|rollback| -> napi::Result<RollbackWrite> {
-                Ok(RollbackWrite {
-                    bounds: self.bounds(rollback.bounds)?,
-                    progress: rollback.progress,
-                    removed_addresses: addresses(rollback.removed_addresses)?,
-                    diff_checkpoints: rollback
-                        .diff_checkpoints
-                        .into_iter()
-                        .map(|diff| {
-                            Ok(DiffCheckpoint {
-                                chain_id: diff.chain_id,
-                                checkpoint_id: checkpoint_id_from_js(&diff.checkpoint_id)?,
-                                block_number: diff.block_number,
-                            })
-                        })
-                        .collect::<napi::Result<_>>()?,
-                    cancelled_at: rollback.cancelled_at,
-                })
-            })
-            .transpose()?;
-        let checkpoints = &batch.checkpoints;
-        same_length(
-            "checkpoint",
-            &[
-                checkpoints.ids.len(),
-                checkpoints.chain_ids.len(),
-                checkpoints.block_numbers.len(),
-                checkpoints.block_hashes.len(),
-                checkpoints.events_processed.len(),
-                checkpoints.keeps_history.len(),
-            ],
-        )?;
-        Ok(Batch {
-            rollback,
-            progress: batch.progress,
-            raw_events,
-            deliveries,
-            changes,
-            chain_meta: batch.chain_meta,
-            addresses: registered_addresses(&batch.registered_addresses),
-            frontier: frontier("frontier", batch.frontier)?,
-            checkpoints: Checkpoints {
-                ids: checkpoint_ids(batch.checkpoints.ids)?,
-                chain_ids: batch.checkpoints.chain_ids,
-                block_numbers: batch.checkpoints.block_numbers,
-                block_hashes: batch.checkpoints.block_hashes,
-                events_processed: batch
-                    .checkpoints
-                    .events_processed
-                    .into_iter()
-                    .map(|count| {
-                        exact_integer(count).ok_or_else(|| {
-                            napi::Error::from_reason(format!(
-                                "A checkpoint's events processed count {count} is not a whole \
-                                 number below 2^53."
-                            ))
-                        })
-                    })
-                    .collect::<napi::Result<_>>()?,
-                keeps_history: batch.checkpoints.keeps_history,
-            },
-            effect_caches,
         })
     }
 }
@@ -1429,14 +1049,6 @@ pub(crate) fn addresses(addresses: AddressesInput) -> napi::Result<Addresses> {
         contract_ids: addresses.contract_ids,
         registration_blocks: addresses.registration_blocks.unwrap_or_default(),
     })
-}
-
-fn registered_addresses(registered: &[RegisteredAddressesInput]) -> Addresses {
-    let mut addresses = Addresses::default();
-    for RegisteredAddressesInput(columns) in registered {
-        addresses.extend_from(columns);
-    }
-    addresses
 }
 
 /// After a failed lend. A result already lent out still has JavaScript views

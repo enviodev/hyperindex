@@ -3,8 +3,6 @@
 //! rollback reaches every chain's rows, so the run decides together; with a
 //! counter per chain only the chain's own rollback reaches its rows.
 
-#![allow(dead_code, reason = "TEMP: wired up by the commit executor")]
-
 use std::collections::BTreeMap;
 
 use anyhow::{Result, anyhow};

@@ -184,7 +184,7 @@ async fn a_take_over_refuses_a_frontier_another_process_moved() {
     let resumed = live.storage.resume(&[1]).await.unwrap();
     let written = live
         .storage
-        .write_batch(Batch {
+        .write_batch(&Batch {
             progress: vec![Progress {
                 chain_id: 1,
                 progress_block: 10,
@@ -301,7 +301,7 @@ async fn clickhouse_commits_what_postgres_committed_whatever_its_caches_do() {
 
     let written = live
         .storage
-        .write_batch(Batch {
+        .write_batch(&Batch {
             progress: vec![Progress {
                 chain_id: 1,
                 progress_block: 10,

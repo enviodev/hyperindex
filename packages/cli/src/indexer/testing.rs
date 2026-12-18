@@ -2,6 +2,7 @@
 //! releases realtime and reads its worker snapshot there too.
 
 use napi::Env;
+use napi::bindgen_prelude::{Function, Promise};
 use napi_derive::napi;
 
 use super::*;
@@ -69,6 +70,9 @@ pub(crate) fn open_indexer(
     let options = options.map_err(napi::Error::from_reason)?;
     let storage = StorageHandle::connect(options, schema, logger.bind(bound_fields_json))?;
     Ok(Indexer {
+        staging: Staging::new(storage.inner.schema.clone()),
+        memory: None,
+        storage_hook: Mutex::default(),
         storage: Some(storage),
         chains: IndexerChains::None,
         readings: Readings::new(),
@@ -90,4 +94,38 @@ pub(crate) fn release_realtime(env: Env, indexer: &Indexer) -> napi::Result<()> 
 #[napi(namespace = "testing")]
 pub(crate) fn metrics_snapshot(indexer: &Indexer, host: HostReport) -> napi::Result<String> {
     indexer.metrics_snapshot(host)
+}
+
+/// Hands every storage call the engine makes to `hook`, before it runs and
+/// after, as `{operation, phase, error, ...details}`. A call waits for the
+/// promise `hook` returns, and one whose start the promise rejects fails
+/// with its message. Set before the start.
+#[napi(namespace = "testing")]
+pub(crate) fn intercept_storage(
+    indexer: &Indexer,
+    hook: Function<serde_json::Value, Promise<()>>,
+) -> napi::Result<()> {
+    let hook = hook
+        .build_threadsafe_function::<serde_json::Value>()
+        .callee_handled::<false>()
+        .weak::<true>()
+        .build()?;
+    let hook = Arc::new(hook);
+    let engine_hook: crate::engine::StorageHook = Arc::new(move |call| {
+        let hook = hook.clone();
+        Box::pin(async move {
+            let mut value = call.details;
+            if let serde_json::Value::Object(fields) = &mut value {
+                fields.insert("operation".into(), call.operation.into());
+                fields.insert("phase".into(), call.phase.into());
+                fields.insert("error".into(), call.error.into());
+            }
+            match hook.call_async(value).await {
+                Ok(promise) => promise.await.map_err(|error| error.reason.clone()),
+                Err(error) => Err(error.reason.clone()),
+            }
+        })
+    });
+    *indexer.storage_hook.lock() = Some(engine_hook);
+    Ok(())
 }

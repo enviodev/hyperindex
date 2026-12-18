@@ -17,10 +17,12 @@ use crate::chain_buffer::ChainBuffer;
 use crate::chain_buffer::page::ObservedBlock;
 use crate::clock::{Clock, ClockHandle};
 use crate::engine::chain::{is_progress_in_reorg_threshold, log_notice};
-use crate::engine::checkpoints::{SafeCheckpointTracking, WrittenOnChain};
-use crate::engine::host::{ChainHistory, Host, HostAnswer, HostRequest, RuntimeActivity};
+use crate::engine::checkpoints::SafeCheckpointTracking;
+use crate::engine::commits::{CheckpointIds, Sequence};
+use crate::engine::history::HistoryPolicy;
+use crate::engine::host::{Host, HostAnswer, HostRequest, RuntimeActivity};
 use crate::engine::state::{ChainStart, ChainState};
-use crate::engine::{Engine, EngineParts, ProcessingSettings};
+use crate::engine::{CommitSettings, Engine, EngineParts, ProcessingSettings};
 use crate::fetching::chain::Chain;
 use crate::fetching::chain_parts::{ChainFetchParams, ContractStartBlock, make_chain_parts};
 use crate::fetching::fetch_state::EventRegistration;
@@ -38,7 +40,8 @@ use crate::sources::source::{ChainSourcesConfig, make_chain_sources};
 use crate::sources::testing::scripted_source::{
     ScriptedChain, ScriptedSource, scripted_sources_by_chain,
 };
-use crate::storage::types::ResumedChain;
+use crate::storage::stores::Stores;
+use crate::storage::types::{ResumedChain, Sequence as StoredSequence};
 
 /// A chain to run. Its handlers are the compiled registrations'; where it
 /// starts is the indexer's already.
@@ -150,24 +153,6 @@ impl StartConfig {
     }
 }
 
-/// The checkpoints a write committed, as columns.
-#[napi(object, object_to_js = false)]
-pub struct WrittenCheckpoints {
-    pub ids: Vec<BigInt>,
-    pub chain_ids: Vec<i64>,
-    pub block_numbers: Vec<i64>,
-}
-
-/// A chain's safe checkpoint: the last one a reorg can no longer reach.
-#[napi(object, object_from_js = false)]
-pub struct SafeCheckpoint {
-    pub chain_id: i64,
-    /// A chain that can't roll back tracks none: everything committed is
-    /// safe from it.
-    pub is_tracked: bool,
-    pub checkpoint_id: Option<BigInt>,
-}
-
 #[napi]
 impl Indexer {
     /// Builds every chain from where it starts and starts fetching and
@@ -261,6 +246,29 @@ impl Indexer {
         *rows = StartingRows::default();
         drop(rows);
         let run_clock = clock.clone();
+        let stores = match (&self.storage, &self.memory) {
+            (Some(storage), _) => Stores::Database(storage.inner.clone()),
+            (None, Some(memory)) => Stores::Memory(memory.clone()),
+            (None, None) => {
+                return Err(napi::Error::from_reason(
+                    "Internal error: the indexer has neither storage nor an in-memory store.",
+                ));
+            }
+        };
+        let sequence = match stores.schema().sequence {
+            StoredSequence::PerChain => Sequence::PerChain,
+            StoredSequence::SharedAcrossChains => Sequence::SharedAcrossChains,
+        };
+        let committed = progress
+            .iter()
+            .map(|chain| {
+                Ok((
+                    chain_id_from_js(chain.id)?,
+                    checkpoint_id_from_js(&chain.checkpoint_id)?,
+                ))
+            })
+            .collect::<napi::Result<_>>()?;
+        let host_config = &startup.host;
         let engine = Engine::new(EngineParts {
             chains: built,
             config: ProcessingSettings {
@@ -275,6 +283,21 @@ impl Indexer {
             clock: clock.clone(),
             js_thread,
             host,
+            commit: CommitSettings {
+                stores,
+                staging: self.staging.clone(),
+                history_policy: HistoryPolicy {
+                    save_full_history: host_config.should_save_full_history,
+                    sequence,
+                },
+                in_memory_objects_target: host_config.in_memory_objects_target as usize,
+                chain_meta_interval_ms: u64::from(
+                    host_config.throttle.chain_metadata_interval_millis,
+                ),
+                prune_interval_ms: f64::from(host_config.throttle.prune_stale_data_interval_millis),
+                storage_hook: self.storage_hook.lock().clone(),
+            },
+            checkpoint_ids: CheckpointIds::new(sequence, committed),
         });
         if indexing.engine.set(engine.clone()).is_err() {
             return Err(napi::Error::from_reason("The indexer has already started."));
@@ -355,54 +378,6 @@ impl Indexer {
         Ok(self.engine()?.activity())
     }
 
-    /// Tracks the checkpoints a write committed, each on its own chain, so a
-    /// later prune knows how far back it may go.
-    #[napi]
-    pub fn record_written_checkpoints(&self, written: WrittenCheckpoints) -> napi::Result<()> {
-        let engine = self.engine()?;
-        let mut written_by_chain = vec![WrittenOnChain::default(); engine.chains.len()];
-        for ((id, &chain_id), &block_number) in written
-            .ids
-            .iter()
-            .zip(&written.chain_ids)
-            .zip(&written.block_numbers)
-        {
-            let chain_id = chain_id_from_js(chain_id)?;
-            let chain_index = engine.chain_index(chain_id).ok_or_else(|| {
-                napi::Error::from_reason(format!(
-                    "A written checkpoint names chain {chain_id}, which is not indexed"
-                ))
-            })?;
-            written_by_chain[chain_index].push(checkpoint_id_from_js(id)?, block_number);
-        }
-        for (chain_state, written) in engine.state().chains.iter_mut().zip(&written_by_chain) {
-            chain_state.record_written_checkpoints(written);
-        }
-        Ok(())
-    }
-
-    /// Whether each chain's writes keep history now.
-    #[napi]
-    pub fn should_save_history(&self) -> Vec<ChainHistory> {
-        self.read_chains(|chain, chain_state| ChainHistory {
-            chain_id: u64_to_js(chain.config.chain_id),
-            should_save_history: chain_state.should_save_history(chain),
-        })
-    }
-
-    #[napi]
-    pub fn safe_checkpoints(&self) -> Vec<SafeCheckpoint> {
-        self.read_chains(|chain, chain_state| SafeCheckpoint {
-            chain_id: u64_to_js(chain.config.chain_id),
-            is_tracked: chain_state.safe_checkpoint_tracking.is_some(),
-            checkpoint_id: chain_state
-                .safe_checkpoint_tracking
-                .as_ref()
-                .and_then(|tracking| tracking.safe_checkpoint_id(chain_state.fetch.known_height))
-                .map(BigInt::from),
-        })
-    }
-
     /// What a split run's worker reports to its supervisor: its snapshot
     /// with JavaScript's counters and runtime, `host`, as an opaque string.
     pub(crate) fn metrics_snapshot(&self, host: HostReport) -> napi::Result<String> {
@@ -426,21 +401,6 @@ impl Indexer {
             IndexerChains::Indexing(indexing) => indexing.engine.get(),
             IndexerChains::None | IndexerChains::Supervising(_) => None,
         }
-    }
-
-    /// Each chain's reading, under one lock. Empty before the indexer
-    /// starts.
-    fn read_chains<T>(&self, read: impl Fn(&Chain, &ChainState) -> T) -> Vec<T> {
-        let Some(engine) = self.engine_if_started() else {
-            return Vec::new();
-        };
-        let state = engine.state();
-        engine
-            .chains
-            .iter()
-            .zip(&state.chains)
-            .map(|(chain, chain_state)| read(chain, chain_state))
-            .collect()
     }
 }
 

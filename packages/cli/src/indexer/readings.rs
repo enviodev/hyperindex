@@ -12,8 +12,9 @@ use tokio::sync::watch;
 
 use super::config::{StartBlock, StartupConfig};
 use super::metrics::{
-    self, ChainMetrics, HostCounters, HostReport, RunReading, RuntimeSample, Snapshot,
-    SourceHeightMetrics, SourceHeightStreamMetrics, SourceRequestMetrics, WorkerReport,
+    self, ChainMetrics, HistoryPruneMetrics, HostCounters, HostReport, RunReading, RuntimeSample,
+    Snapshot, SourceHeightMetrics, SourceHeightStreamMetrics, SourceRequestMetrics,
+    StorageWriteMetrics, WorkerReport,
 };
 use super::runtime::ChainProgress;
 use crate::clock::Clock;
@@ -293,7 +294,7 @@ impl Indexing {
         })
     }
 
-    fn snapshot(&self, host: HostCounters) -> Snapshot {
+    fn snapshot(&self, mut host: HostCounters) -> Snapshot {
         let engine = &self.engine;
         // Released before the sources' samples, which read only their own.
         let (
@@ -306,6 +307,29 @@ impl Indexing {
             chains,
         ) = {
             let state = engine.state();
+            // The engine counts its storage writes, JavaScript the rest.
+            host.processing_stalled_on_storage_write_seconds +=
+                state.counters.stalled_on_storage_write_seconds;
+            host.storage_writes
+                .extend(
+                    state
+                        .counters
+                        .storage_writes
+                        .iter()
+                        .map(|(storage, timed)| StorageWriteMetrics {
+                            storage: storage.clone(),
+                            seconds: timed.seconds,
+                            count: timed.count,
+                        }),
+                );
+            host.history_prunes
+                .extend(state.counters.history_prunes.iter().map(|(entity, timed)| {
+                    HistoryPruneMetrics {
+                        entity: entity.clone(),
+                        seconds: timed.seconds,
+                        count: timed.count,
+                    }
+                }));
             (
                 state.is_in_reorg_threshold(),
                 state.has_arrived_at_head(&engine.chains),

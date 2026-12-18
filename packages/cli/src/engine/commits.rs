@@ -8,8 +8,6 @@
 //! Checkpoint ids are handed out when a batch is built, the rollback diff's
 //! first, so a batch retried after a lost connection carries the same ones.
 
-#![allow(dead_code, reason = "TEMP: wired up by the commit executor")]
-
 use std::collections::{BTreeMap, VecDeque};
 
 use anyhow::Result;
@@ -235,6 +233,9 @@ pub(crate) struct PendingRollback {
     pub(crate) diff_blocks: Vec<(u64, i64)>,
     /// Unix milliseconds: when the deliveries it cancels finished.
     pub(crate) cancelled_at: f64,
+    /// What it took from each chain's events counter, which a rollback redone
+    /// before it is written gives back first.
+    pub(crate) events_processed_diff: BTreeMap<u64, f64>,
 }
 
 impl PendingRollback {
@@ -254,6 +255,8 @@ impl PendingRollback {
         self.removed_addresses.extend(later.removed_addresses);
         self.diff_blocks = later.diff_blocks;
         self.cancelled_at = later.cancelled_at;
+        // Read from storage against the merged floors: it covers this one.
+        self.events_processed_diff = later.events_processed_diff;
     }
 }
 
@@ -370,14 +373,13 @@ impl<S: Staged> BatchCommit<S> {
 /// What the queue holds and hands out.
 #[derive(Debug)]
 pub(crate) enum Commit<S> {
-    Batch(BatchCommit<S>),
+    Batch(Box<BatchCommit<S>>),
     /// The chains' metadata alone, when no batch has carried it for a while.
     ChainMeta(Vec<ChainMeta>),
     /// Build the indexes the schema promises these chains, then stamp them
-    /// ready at `ready_at`, in milliseconds since the epoch.
+    /// ready: the executor dates it once everything before it is written.
     Finalize {
         chain_ids: Vec<u64>,
-        ready_at: f64,
     },
 }
 
@@ -408,9 +410,7 @@ pub(crate) enum Done {
         rollback_floors: Option<RollbackFloors>,
     },
     ChainMeta,
-    Finalize {
-        ready_at: f64,
-    },
+    Finalize,
 }
 
 /// The in-flight commit as the queue remembers it.
@@ -423,9 +423,7 @@ enum InFlight {
         staged_rows: usize,
     },
     ChainMeta,
-    Finalize {
-        ready_at: f64,
-    },
+    Finalize,
 }
 
 /// What the executor does after reporting an outcome.
@@ -475,12 +473,9 @@ impl<S: Staged> CommitQueue<S> {
         self.failed || (self.queued.is_empty() && self.in_flight.is_none())
     }
 
+    #[cfg(test)]
     pub(crate) fn has_failed(&self) -> bool {
         self.failed
-    }
-
-    pub(crate) fn is_in_flight(&self) -> bool {
-        self.in_flight.is_some()
     }
 
     /// Stages each chain's metadata for the next write, dirtying the stage
@@ -492,10 +487,6 @@ impl<S: Staged> CommitQueue<S> {
                 self.chain_meta_dirty = true;
             }
         }
-        self.chain_meta_dirty
-    }
-
-    pub(crate) fn is_chain_meta_dirty(&self) -> bool {
         self.chain_meta_dirty
     }
 
@@ -543,7 +534,7 @@ impl<S: Staged> CommitQueue<S> {
                         let Some(Commit::Batch(later)) = self.queued.pop_front() else {
                             unreachable!("the front was a batch");
                         };
-                        batch.absorb(later)?;
+                        batch.absorb(*later)?;
                     }
                     batch.chain_meta = self.take_chain_meta();
                     self.in_flight = Some(InFlight::Batch {
@@ -561,15 +552,9 @@ impl<S: Staged> CommitQueue<S> {
                         return Ok(Some(Commit::ChainMeta(chains)));
                     }
                 }
-                Commit::Finalize {
-                    chain_ids,
-                    ready_at,
-                } => {
-                    self.in_flight = Some(InFlight::Finalize { ready_at });
-                    return Ok(Some(Commit::Finalize {
-                        chain_ids,
-                        ready_at,
-                    }));
+                Commit::Finalize { chain_ids } => {
+                    self.in_flight = Some(InFlight::Finalize);
+                    return Ok(Some(Commit::Finalize { chain_ids }));
                 }
             }
         }
@@ -615,7 +600,7 @@ impl<S: Staged> CommitQueue<S> {
                 }
             }
             InFlight::ChainMeta => Done::ChainMeta,
-            InFlight::Finalize { ready_at } => Done::Finalize { ready_at },
+            InFlight::Finalize => Done::Finalize,
         })
     }
 }
@@ -784,7 +769,7 @@ mod tests {
                 rows,
                 has_rollback: rollback.is_some(),
             });
-            self.queue.enqueue(Commit::Batch(BatchCommit {
+            self.queue.enqueue(Commit::Batch(Box::new(BatchCommit {
                 checkpoints: chains
                     .iter()
                     .zip(&ids)
@@ -807,7 +792,7 @@ mod tests {
                 chain_meta: Vec::new(),
                 rollback,
                 items: chains.len(),
-            }));
+            })));
         }
 
         /// Takes the next commit out, checking it against what its batches
@@ -919,6 +904,7 @@ mod tests {
                         removed_addresses: Vec::new(),
                         diff_blocks: vec![(1, floor)],
                         cancelled_at: 0.,
+                        events_processed_diff: BTreeMap::new(),
                     };
                     match &mut self.pending {
                         Some(pending) => pending.merge(rollback),
@@ -943,10 +929,7 @@ mod tests {
                     if !self.queue.has_failed() {
                         self.finalizes.push_back(self.batches_enqueued);
                     }
-                    self.queue.enqueue(Commit::Finalize {
-                        chain_ids: vec![1],
-                        ready_at: 0.,
-                    });
+                    self.queue.enqueue(Commit::Finalize { chain_ids: vec![1] });
                 }
                 Step::Write(outcome) => {
                     self.take_next();
@@ -1059,6 +1042,7 @@ mod tests {
             }],
             diff_blocks: vec![(1, 100), (137, 50)],
             cancelled_at: 1.,
+            events_processed_diff: BTreeMap::from([(1, 5.)]),
         };
         pending.merge(PendingRollback {
             floors: RollbackFloors::new(Sequence::SharedAcrossChains, &CHAINS, 137, 7, 40),
@@ -1076,6 +1060,7 @@ mod tests {
             }],
             diff_blocks: vec![(1, 100), (137, 40)],
             cancelled_at: 2.,
+            events_processed_diff: BTreeMap::from([(1, 5.), (137, 2.)]),
         });
         assert_eq!(
             (

@@ -20,6 +20,7 @@ pub(crate) mod host;
 pub(crate) mod state;
 
 mod batches;
+mod commit_executor;
 mod contract_register;
 mod fetch_tasks;
 mod phases;
@@ -33,6 +34,8 @@ use std::sync::{Arc, Weak};
 
 use futures_util::FutureExt;
 
+pub(crate) use self::commit_executor::{CommitSettings, StorageHook};
+use self::commits::CheckpointIds;
 use self::host::{Host, HostRequest, RuntimeActivity, Stopped};
 use self::state::{ChainState, IndexerState};
 use crate::clock::{Clock, Task};
@@ -91,6 +94,9 @@ pub(crate) struct Engine {
     logger: BoundLogger,
     clock: Arc<dyn Clock>,
     js_thread: Arc<JsThread>,
+    commit: CommitSettings,
+    /// Woken after every commit, and when the run stops.
+    commit_progress: tokio::sync::Notify,
 }
 
 /// A step stops quietly once the indexer has, whatever it was waiting on.
@@ -121,6 +127,9 @@ pub(crate) struct EngineParts {
     pub(crate) clock: Arc<dyn Clock>,
     pub(crate) js_thread: Arc<JsThread>,
     pub(crate) host: Host,
+    pub(crate) commit: CommitSettings,
+    /// Numbered from each chain's committed checkpoint.
+    pub(crate) checkpoint_ids: CheckpointIds,
 }
 
 impl Engine {
@@ -133,10 +142,12 @@ impl Engine {
             clock,
             js_thread,
             host,
+            commit,
+            checkpoint_ids,
         } = parts;
         chains.sort_by_key(|(chain, _)| chain.config.chain_id);
         let (chains, chain_states): (Vec<Chain>, Vec<ChainState>) = chains.into_iter().unzip();
-        let mut state = IndexerState::new(chain_states, hold_realtime);
+        let mut state = IndexerState::new(chain_states, hold_realtime, checkpoint_ids);
         if state.is_realtime() {
             for chain in &chains {
                 chain.source_manager.start_in_realtime();
@@ -151,6 +162,8 @@ impl Engine {
             logger,
             clock,
             js_thread,
+            commit,
+            commit_progress: tokio::sync::Notify::new(),
         })
     }
 
@@ -179,6 +192,23 @@ impl Engine {
     pub(crate) fn start(self: &Arc<Self>) {
         self.schedule_fetch();
         self.schedule_processing();
+        // Resuming already ready means the FinalizingIndexes phase is behind
+        // us and won't run again, so this is the only pass that can restore
+        // an index the database lost while the indexer was down. Not awaited:
+        // indexing is live and correct without it, only slower.
+        if self.is_realtime() {
+            let stores = self.commit.stores.clone();
+            let chain_ids: Vec<i64> = self
+                .chains
+                .iter()
+                .map(|chain| crate::js_number::u64_to_js(chain.config.chain_id))
+                .collect();
+            let network_call = self.clock.network_call();
+            self.clock.spawn(Box::pin(async move {
+                stores.ensure_schema_indexes(&chain_ids).await;
+                drop(network_call);
+            }));
+        }
     }
 
     /// What the loops are doing now, for a caller waiting on them to settle.
@@ -208,6 +238,7 @@ impl Engine {
                 chain.source_manager.stop();
             }
         }
+        self.commit_progress.notify_waiters();
         was_running
     }
 
