@@ -79,7 +79,7 @@ type storage = {
   // Everything above `bounds` on each chain they name.
   getRollbackData: (
     ~entityConfig: Internal.entityConfig,
-    ~bounds: StorageClient.bounds,
+    ~bounds: StorageClient.frontier,
   ) => promise<(array<rollbackRemoval>, array<Internal.entity>)>,
   // Registers the effects this run creates, as name and mode, and returns the
   // id of each, in the order given. Writes only what no run registered yet.

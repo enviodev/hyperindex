@@ -906,7 +906,16 @@ let createTestIndexer = (): t<'processConfig> => {
                 ~runsDeliveries=false,
                 ~onError=errHandler => {
                   errHandler->ErrorHandling.log
-                  reject(errHandler->ErrorHandling.toExn)
+                  reject(
+                    switch errHandler->ErrorHandling.toExn {
+                    // A value storage can't take: which table, and why.
+                    | Persistence.StorageError({message, reason}) =>
+                      Utils.Error.make(
+                        `${message}: ${reason->Utils.exnMessage->Option.getOr("unknown reason")}`,
+                      )
+                    | exn => exn
+                    },
+                  )
                 },
                 // Caught up: resolve the run instead of exiting the process.
                 ~onExit=() => resolve(),

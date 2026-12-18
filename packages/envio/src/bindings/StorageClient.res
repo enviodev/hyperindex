@@ -41,9 +41,10 @@ type layouts = {
 
 type stagedTable = RawEvents | EffectCache | Deliveries
 
-type bounds = {
+// Every chain's checkpoint, as columns.
+type frontier = {
   chainIds: array<ChainId.t>,
-  checkpointIds: array<bigint>,
+  checkpointIds: array<Internal.checkpointId>,
 }
 
 type addresses = {
@@ -154,7 +155,7 @@ external ensureQueryIndexes: (
   ~columns: array<string>,
 ) => Null.t<promise<unit>> = "ensureQueryIndexes"
 
-@send external rollbackData: (t, int, bounds) => promise<rollbackData> = "rollbackData"
+@send external rollbackData: (t, int, frontier) => promise<rollbackData> = "rollbackData"
 
 type effectRegistration = {name: string, mode: Internal.storedEffectMode}
 

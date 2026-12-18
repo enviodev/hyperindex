@@ -120,8 +120,8 @@ the last stopped).
 
 Entities a handler sets are encoded as a real run stores them, so a value storage
 can't hold fails `process()` the same way: a `bigint` in a `Json` field, for
-one, fails with "Failed to insert items into table ...". Store it as
-`.toString()`.
+one, fails with `Failed to insert items into table "<Entity>": Do not know how
+to serialize a BigInt`. Store it as `.toString()`.
 
 Tests run in-process, so **module-level** state in your handler code (top-level
 `let`/`const`, memoized clients, effect caches) is shared across every indexer

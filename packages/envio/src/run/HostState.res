@@ -643,7 +643,7 @@ let markCommitted = (state: t, ~frontier: Frontier.t, ~writtenBlocks: WrittenBlo
 // rollback.
 let beginRollback = (
   state: t,
-  ~bounds: StorageClient.bounds,
+  ~bounds: StorageClient.frontier,
   ~committedProgress: array<Runtime.chainBlock>,
 ) => {
   state.writtenBlocks =

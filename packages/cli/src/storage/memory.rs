@@ -13,7 +13,7 @@ use super::schema::Schema;
 use super::types::{Addresses, Frontier};
 
 pub(crate) struct MemoryStore {
-    pub schema: Arc<Schema>,
+    pub(crate) schema: Arc<Schema>,
     frontier: Mutex<Frontier>,
     /// Registered by committed batches and not yet taken.
     addresses: Mutex<Addresses>,

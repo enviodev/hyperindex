@@ -122,7 +122,7 @@ let dropCommittedEffects = (
 // the batch that carries the rollback.
 let loadRollback = async (
   state: HostState.t,
-  ~bounds: StorageClient.bounds,
+  ~bounds: StorageClient.frontier,
   ~committedProgress,
 ) => {
   state->HostState.beginRollback(~bounds, ~committedProgress)

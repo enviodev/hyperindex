@@ -132,7 +132,7 @@ type batch = {
 type chainBlock = {chainId: ChainId.t, blockNumber: int}
 
 // A checkpoint id per chain, as two arrays read side by side.
-type frontier = {chainIds: array<ChainId.t>, checkpointIds: array<Internal.checkpointId>}
+type frontier = StorageClient.frontier
 
 // `HostRequest`. One with `request` waits for `answer` with it.
 @tag("kind")

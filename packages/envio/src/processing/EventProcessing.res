@@ -1,6 +1,5 @@
 exception ProcessingError({message: string, exn: exn, logger: Logger.t})
 // A batch its handlers ran whose rows could not be staged for the write.
-exception StagingError(exn)
 
 // An event registered only for its contract register has no handler to run.
 let hasHandler = (item: Internal.item) =>
@@ -243,7 +242,7 @@ let processEventBatch = async (~batch: Batch.t, ~runtime: HandlerRuntime.t) => {
     )
   })
 
-  try {
+  let processed = try {
     // Only between batches: a commit lands at any await of a handler, and
     // freeing then would pull entries and indexes from under its loads.
     hostState->InMemoryStore.freeCommitted
@@ -291,10 +290,6 @@ let processEventBatch = async (~batch: Batch.t, ~runtime: HandlerRuntime.t) => {
       )
     }
 
-    let staged = try hostState->InMemoryStore.stageBatch(~batch) catch {
-    | Persistence.StorageError(_) as exn => throw(StagingError(exn))
-    }
-
     let loaderDuration = elapsedTimeAfterLoaders
     let handlerDuration = elapsedTimeAfterProcessing -. loaderDuration
     registerProcessEventBatchMetrics(
@@ -304,18 +299,26 @@ let processEventBatch = async (~batch: Batch.t, ~runtime: HandlerRuntime.t) => {
       ~loadDuration=loaderDuration,
       ~handlerDuration,
     )
-    Ok(staged)
+    Ok()
   } catch {
-  | StagingError(exn) =>
-    exn
-    ->ErrorHandling.make(
-      ~logger=hostState->HostState.logger,
-      ~msg="Failed writing batch to the database",
-    )
-    ->Error
   | Persistence.StorageError({message, reason}) =>
     reason->ErrorHandling.make(~msg=message, ~logger)->Error
   | ProcessingError({message, exn, logger}) => exn->ErrorHandling.make(~msg=message, ~logger)->Error
   | exn => exn->ErrorHandling.make(~msg="Failed processing batch", ~logger)->Error
+  }
+  switch processed {
+  | Error(_) as error => error
+  | Ok() =>
+    switch hostState->InMemoryStore.stageBatch(~batch) {
+    | staged => Ok(staged)
+    | exception (Persistence.StorageError(_) as exn) =>
+      exn
+      ->ErrorHandling.make(
+        ~logger=hostState->HostState.logger,
+        ~msg="Failed writing batch to the database",
+      )
+      ->Error
+    | exception exn => exn->ErrorHandling.make(~msg="Failed processing batch", ~logger)->Error
+    }
   }
 }

@@ -72,10 +72,7 @@ let loadRollback = async (
   ~committedProgress,
   ~progressBeforeRollback,
 ) => {
-  let diff = await state->InMemoryStore.loadRollback(
-    ~bounds={chainIds: bounds.chainIds, checkpointIds: bounds.checkpointIds},
-    ~committedProgress,
-  )
+  let diff = await state->InMemoryStore.loadRollback(~bounds, ~committedProgress)
   state
   ->HostState.logger
   ->Logger.trace(
