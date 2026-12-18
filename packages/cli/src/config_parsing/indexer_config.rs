@@ -36,7 +36,7 @@ use anyhow::{Context, Result, anyhow};
 use indexmap::IndexMap;
 use itertools::Itertools;
 
-use super::abi_compat::EventParam;
+use super::abi_compat::{EventParam, expand_type_aliases};
 use regex::Regex;
 use std::{
     collections::{BTreeMap, HashMap},
@@ -2278,7 +2278,7 @@ impl Event {
 
         let event_string = &Self::normalize_event_signature(event_string);
 
-        if event_string.starts_with("event ") {
+        let event = if event_string.starts_with("event ") {
             parse_event_sig(event_string)
         } else if event_string.contains('(') {
             let signature = format!("event {}", event_string);
@@ -2298,7 +2298,8 @@ impl Event {
                 }
                 None => Err(anyhow!("No abi file provided for event {}", event_string)),
             }
-        }
+        }?;
+        Ok(expand_type_aliases(event))
     }
 
     /// Convert alloy EventParam to our abi_compat EventParam
@@ -2956,10 +2957,11 @@ mod test {
         );
     }
 
-    // Solidity's `uint` and `int` are aliases of `uint256` and `int256`, and
-    // topic0 hashes the canonical name: hashing `uint` matched no log.
+    // The aliases expand wherever they sit: inside a tuple, under an array
+    // suffix. `test/handlers/EventTypeAlias_test` indexes a top-level `uint`
+    // end to end, declared by signature and through an ABI file.
     #[test]
-    fn hashes_the_canonical_type_for_uint_and_int_shorthand() {
+    fn hashes_uint_and_int_shorthand_nested_in_tuples_and_arrays_as_canonical_types() {
         let yaml = r#"
 name: shorthand
 chains:
@@ -2970,8 +2972,7 @@ chains:
         address: "0x6b175474e89094c44da98b954eedeac495271d0f"
         handler: ./src/handlers.ts
         events:
-          - event: Transfer(address indexed from, address indexed to, uint value)
-          - event: Delta(int amount, (uint a, int[] b)[2] pairs)
+          - event: Delta(int amount, (uint a, int[] b)[2] pairs, uint[3] totals)
 "#;
         let config = IndexerConfig::parse_yaml(
             yaml,
@@ -2981,27 +2982,19 @@ chains:
         )
         .expect("config");
 
-        let canonical_selector = |sig: &str| {
-            Event::get_abi_event(sig, None)
-                .expect("canonical signature")
-                .selector()
-                .to_string()
-        };
         assert_eq!(
             config.contracts["Token"]
                 .events
                 .iter()
-                .map(|event| event.sighash.clone())
+                .map(|event| (event.sighash.clone(), event.event_signature.clone()))
                 .collect::<Vec<_>>(),
-            vec![
+            vec![(
                 Some(
-                    "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef"
+                    alloy_primitives::keccak256("Delta(int256,(uint256,int256[])[2],uint256[3])")
                         .to_string()
                 ),
-                Some(canonical_selector(
-                    "Delta(int256 amount, (uint256 a, int256[] b)[2] pairs)"
-                )),
-            ]
+                "Delta(int256 amount, (uint256,int256[])[2] pairs, uint256[3] totals)".to_string(),
+            )]
         );
     }
 
