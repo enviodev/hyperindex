@@ -1,15 +1,18 @@
 // viem's `http` transport with its requests sent by the addon's HTTP client
-// (packages/viem/src/rpc.rs) instead of `fetch`. viem's own transport does
-// everything else, retries, batching, timeouts and errors, so it behaves as
-// viem's; only the request itself leaves the JS thread, which is where
+// (packages/viem/src/rpc.rs) instead of `fetch`. A port of viem's transport,
+// over viem's RPC client and batch scheduler, does everything else, retries,
+// batching, timeouts and errors, so it behaves as viem's; only the request itself leaves the JS thread, which is where
 // `fetch` spends ~300µs of CPU per call.
 
 import { getCACertificates } from "node:tls";
 import { pipeline, Readable, Transform } from "node:stream";
 import zlib from "node:zlib";
 import * as viem from "./vendor/js/index.js";
+import { getHttpRpcClient } from "./vendor/js/utils.js";
+import { createBatchScheduler, idCache, uid } from "./vendor/js/internal/transport.js";
 import { native } from "./native.js";
 import { IndexedReply, shapes } from "./format.js";
+import { decodeFunctionData } from "./index.js";
 
 const defaultMaxResponseBodySize = 10_485_760;
 
@@ -244,7 +247,7 @@ const partsResponse = (parts) =>
     const [{ data }, block] = params;
     let calls;
     try {
-      calls = viem.decodeFunctionData({ abi: viem.multicall3Abi, data }).args[0];
+      calls = decodeFunctionData({ abi: viem.multicall3Abi, data }).args[0];
     } catch {
       return undefined;
     }
@@ -347,14 +350,94 @@ const fetchHasNetworkSettings = () => {
   return dispatcher !== undefined && dispatcher.constructor?.name !== "Agent";
 };
 
+// viem's http transport (clients/transports/http.ts), the transport
+// envio/viem's is built on: viem's own RPC client, batch scheduler and
+// request ids under it.
+let signalId = 0;
+const signalIds = new WeakMap();
+const getSignalId = (signal) => {
+  if (!signal) return "default";
+  const id = signalIds.get(signal);
+  if (id !== undefined) return id;
+  const nextId = signalId++;
+  signalIds.set(signal, nextId);
+  return nextId;
+};
+
+const httpTransport = (url, config = {}) => {
+  const { batch, fetchFn, fetchOptions, key = "http", maxResponseBodySize, methods, name = "HTTP JSON-RPC", onFetchRequest, onFetchResponse, retryDelay, raw } =
+    config;
+  const batchId = uid();
+  return ({ chain, retryCount: retryCount_, timeout: timeout_ }) => {
+    const { batchSize = 1000, wait = 0 } = typeof batch === "object" ? batch : {};
+    const retryCount = config.retryCount ?? retryCount_;
+    const timeout = timeout_ ?? config.timeout ?? 10_000;
+    const url_ = url || chain?.rpcUrls.default.http[0];
+    if (!url_) throw new viem.UrlRequiredError();
+    const rpcClient = getHttpRpcClient(url_, {
+      fetchFn,
+      fetchOptions,
+      maxResponseBodySize,
+      onRequest: onFetchRequest,
+      onResponse: onFetchResponse,
+      timeout,
+    });
+    return viem.createTransport(
+      {
+        key,
+        methods,
+        name,
+        async request({ method, params }, options) {
+          const body = { method, params };
+          const fetchOptions = options?.signal ? { signal: options.signal } : undefined;
+          const { schedule } = createBatchScheduler({
+            id: `${batchId}.${url_}.${getSignalId(options?.signal)}`,
+            wait,
+            shouldSplitBatch: (size) => size > batchSize,
+            fn: async (requests) => {
+              const body = requests.map((request) => ({ ...request, id: idCache.take() }));
+              const replies = await rpcClient.request({ body, fetchOptions });
+              const byId = new Map(body.map(({ id }) => [String(id), undefined]));
+              const unattributed = [];
+              for (const reply of replies) {
+                const id = String(reply.id);
+                if (byId.has(id)) byId.set(id, reply);
+                else unattributed.push(reply);
+              }
+              return body.map(
+                ({ id }) =>
+                  byId.get(String(id)) ??
+                  unattributed.shift() ?? { jsonrpc: "2.0", id, error: { code: -32603, message: "Missing response for request." } },
+              );
+            },
+          });
+          const fn = async (body) => (batch ? schedule(body) : [await rpcClient.request({ body, fetchOptions })]);
+          const [{ error, result }] = await fn(body).catch((err) => {
+            if (raw && err instanceof viem.RpcRequestError) return [{ error: err.cause, result: undefined }];
+            throw err;
+          });
+          if (raw) return { error, result };
+          if (error) throw new viem.RpcRequestError({ body, error, url: url_ });
+          return result;
+        },
+        retryCount,
+        retryDelay,
+        timeout,
+        type: "http",
+      },
+      { fetchOptions, url: url_ },
+    );
+  };
+};
+
 export function http(url, config = {}) {
   // A caller's own fetch or response hook expects the real `fetch`, and so do
   // Node's proxy and certificate settings.
   if (config.fetchFn !== undefined || config.onFetchResponse !== undefined || fetchHasNetworkSettings()) {
-    return viem.http(url, config);
+    return httpTransport(url, config);
   }
   const { maxResponseBodySize = defaultMaxResponseBodySize } = config;
-  return withNativeCalls(config, viem.http(url, { ...config, maxResponseBodySize: false, fetchFn: nativeFetch(maxResponseBodySize) }));
+  return withNativeCalls(config, httpTransport(url, { ...config, maxResponseBodySize: false, fetchFn: nativeFetch(maxResponseBodySize) }));
 }
 
 // --- calls answered in Rust ------------------------------------------------
@@ -520,7 +603,7 @@ const withNativeCallsOf = (config, transport, params, sharedByUrl) => {
           timers: undefined,
           flushing: false,
         },
-        replayTransport: viem.http(transport.value.url, { ...config, batch: replayBatch, fetchFn: replayFetch }),
+        replayTransport: httpTransport(transport.value.url, { ...config, batch: replayBatch, fetchFn: replayFetch }),
       };
       sharedByUrl.set(key, shared);
     }

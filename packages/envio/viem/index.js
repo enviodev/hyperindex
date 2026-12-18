@@ -1,12 +1,15 @@
 // envio/viem: viem, with its hot functions run natively (packages/viem).
 //
 // Every export not defined below is viem's own. Each function defined below
-// takes the common inputs on a native fast path and hands any other input to
-// viem's function of the same name, so results and errors are viem's. The
-// native side signals "not mine" by returning `undefined`.
+// is envio/viem's for every input: it returns what viem's function of the
+// same name returns and throws the error viem's throws, built from viem's
+// error classes, without calling viem's function.
 import * as viem from "./vendor/js/index.js";
 import { native } from "./native.js";
+import * as jsAbi from "./abi.js";
 import { formatAbiItem } from "./vendor/js/utils.js";
+// abitype's, which viem's signature hashes format an ABI item with.
+import { formatAbiItem as formatAbiSignature } from "./vendor/js/internal/abitype.js";
 
 export * from "./vendor/js/index.js";
 export { http } from "./http.js";
@@ -22,22 +25,30 @@ const SCRATCH_OUT = 2;
 
 // --- hashes ---------------------------------------------------------------
 
+// The native digests read a `0x` string of hex digits as its bytes, any
+// other string as UTF-8 and a Uint8Array as is, and return undefined for
+// anything else, which noble refuses with this error.
+const notBytes = () => new Error("Uint8Array expected");
+
 export function keccak256(value, to_) {
   const hash = native.keccak256(value, to_ === "bytes" && SCRATCH_OUT);
   if (hash === true) return scratch.slice(0, 32);
-  return hash === undefined ? viem.keccak256(value, to_) : hash;
+  if (hash === undefined) throw notBytes();
+  return hash;
 }
 
 export function sha256(value, to_) {
   const hash = native.sha256(value, to_ === "bytes" && SCRATCH_OUT);
   if (hash === true) return scratch.slice(0, 32);
-  return hash === undefined ? viem.sha256(value, to_) : hash;
+  if (hash === undefined) throw notBytes();
+  return hash;
 }
 
 export function ripemd160(value, to_) {
   const hash = native.ripemd160(value, to_ === "bytes" && SCRATCH_OUT);
   if (hash === true) return scratch.slice(0, 20);
-  return hash === undefined ? viem.ripemd160(value, to_) : hash;
+  if (hash === undefined) throw notBytes();
+  return hash;
 }
 
 // --- addresses ------------------------------------------------------------
@@ -52,25 +63,47 @@ export function checksumAddress(address_, chainId) {
     const checksummed = checksumOf(address_);
     if (checksummed !== undefined) return checksummed;
   }
-  return viem.checksumAddress(address_, chainId);
+  // Any other string, or EIP-1191's checksum with a chain: the lowercase text
+  // (after `${chainId}` and `0x` with a chain, else after its first two
+  // characters) with each of its first 40 characters uppercased where its
+  // nibble of the hash is 8 or more. Not a string: the TypeError viem's
+  // `address_.toLowerCase()` throws.
+  const lower = address_.toLowerCase();
+  const hexAddress = chainId ? `${chainId}${lower}` : lower.substring(2);
+  const hash = keccak256(viem.stringToBytes(hexAddress), "bytes");
+  const address = (chainId ? hexAddress.substring(`${chainId}0x`.length) : hexAddress).split("");
+  for (let i = 0; i < 40; i += 2) {
+    if (hash[i >> 1] >> 4 >= 8 && address[i]) address[i] = address[i].toUpperCase();
+    if ((hash[i >> 1] & 0x0f) >= 8 && address[i + 1]) address[i + 1] = address[i + 1].toUpperCase();
+  }
+  return `0x${address.join("")}`;
 }
+
+const addressRegex = /^0x[a-fA-F0-9]{40}$/;
 
 export function getAddress(address, chainId) {
   if (typeof address === "string") {
     const checksummed = address.length === 42 ? checksumOf(address) : undefined;
     // Not `0x` and 40 hex digits: viem's isAddress fails it whatever the chain.
     if (checksummed === undefined) throw new viem.InvalidAddressError({ address });
-    if (!chainId) return checksummed;
+    return chainId ? checksumAddress(address, chainId) : checksummed;
   }
-  return viem.getAddress(address, chainId);
+  // A value whose text is an address passes viem's regex test.
+  if (!addressRegex.test(address)) throw new viem.InvalidAddressError({ address });
+  return checksumAddress(address, chainId);
 }
 
 export function isAddress(address, options) {
-  if (typeof address !== "string") return viem.isAddress(address, options);
   const { strict = true } = options ?? {};
-  // A regex test of the 42 characters costs more than this whole native call.
-  const kind = native.addressKind(address);
-  return kind === 1 || kind === 2 || (kind === 3 && !strict);
+  if (typeof address === "string") {
+    // A regex test of the 42 characters costs more than this whole native call.
+    const kind = native.addressKind(address);
+    return kind === 1 || kind === 2 || (kind === 3 && !strict);
+  }
+  // A value whose text is an address, as viem's regex test reads it.
+  if (!addressRegex.test(address)) return false;
+  if (!strict || address.toLowerCase() === address) return true;
+  return checksumAddress(address) === address;
 }
 
 export function getContractAddress(opts) {
@@ -79,16 +112,23 @@ export function getContractAddress(opts) {
 }
 
 export function getCreateAddress(opts) {
-  const { from, nonce } = opts;
+  const from = opts.from;
+  const nonce = opts.nonce;
   if (typeof from === "string" && typeof nonce === "bigint" && nonce >= 0n) {
     const address = native.createAddress(from, nonce);
     if (address !== undefined) return address;
   }
-  return viem.getCreateAddress(opts);
+  // viem's steps, in its order: the RLP of the address and the nonce's
+  // minimal bytes (none for zero).
+  const fromBytes = viem.toBytes(getAddress(from));
+  let nonceBytes = viem.toBytes(nonce);
+  if (nonceBytes[0] === 0) nonceBytes = new Uint8Array([]);
+  return getAddress(`0x${keccak256(viem.toRlp([fromBytes, nonceBytes], "bytes")).slice(26)}`);
 }
 
 export function getCreate2Address(opts) {
-  const { from, salt } = opts;
+  const from = opts.from;
+  const salt = opts.salt;
   if (typeof from === "string" && typeof salt === "string") {
     let bytecodeHash;
     if ("bytecodeHash" in opts) {
@@ -101,34 +141,68 @@ export function getCreate2Address(opts) {
       if (address !== undefined) return address;
     }
   }
-  return viem.getCreate2Address(opts);
+  // viem's steps, in its order, for every other input and its errors.
+  const fromBytes = viem.toBytes(getAddress(from));
+  const saltBytes = viem.pad(viem.isBytes(salt) ? salt : viem.toBytes(salt), { size: 32 });
+  let bytecodeHash;
+  if ("bytecodeHash" in opts) bytecodeHash = viem.isBytes(opts.bytecodeHash) ? opts.bytecodeHash : viem.toBytes(opts.bytecodeHash);
+  else bytecodeHash = keccak256(opts.bytecode, "bytes");
+  return getAddress(viem.slice(keccak256(viem.concat([viem.toBytes("0xff"), fromBytes, saltBytes, bytecodeHash])), 12));
 }
 
 // --- ENS ------------------------------------------------------------------
 
+const zeroHash = `0x${"0".repeat(64)}`;
+
+// viem's encodedLabelToLabelhash: `[<64 hex digits>]` stands for the hash
+// it holds, digits as given; null for anything else.
+const encodedLabelHash = (label) => {
+  if (label.length !== 66 || label.indexOf("[") !== 0 || label.indexOf("]") !== 65) return null;
+  const hash = `0x${label.slice(1, 65)}`;
+  return hexRegex.test(hash) ? hash : null;
+};
+
 export function labelhash(label) {
-  // An encoded label `[<hash>]` comes back with the digits as given, which
-  // viem does without hashing.
-  if (typeof label === "string" && label.charCodeAt(0) !== 91 /* [ */) {
-    return native.labelhash(label, false);
-  }
-  return viem.labelhash(label);
+  if (!label) return zeroHash;
+  if (typeof label === "string" && label.charCodeAt(0) !== 91 /* [ */) return native.labelhash(label, false);
+  // A label that isn't a string hashes as its text, as TextEncoder reads it.
+  return encodedLabelHash(label) || keccak256(viem.stringToBytes(label));
 }
 
 export function namehash(name) {
+  if (!name) return zeroHash;
   if (typeof name === "string") return native.namehash(name, false);
-  return viem.namehash(name);
+  // Anything else is split as viem splits it, with the error a value
+  // without `split` throws.
+  const labels = name.split(".");
+  let result = new Uint8Array(32);
+  for (let i = labels.length - 1; i >= 0; i -= 1) {
+    const hashFromEncodedLabel = encodedLabelHash(labels[i]);
+    const hashed = hashFromEncodedLabel ? viem.toBytes(hashFromEncodedLabel) : keccak256(viem.stringToBytes(labels[i]), "bytes");
+    result = keccak256(viem.concat([result, hashed]), "bytes");
+  }
+  return viem.bytesToHex(result);
 }
 
 // --- messages -------------------------------------------------------------
 
 export function hashMessage(message, to_) {
   const toBytes = to_ === "bytes";
-  let hash;
-  if (typeof message === "string") hash = native.hashMessage(message, toBytes);
-  else if (message != null) hash = native.hashRawMessage(message.raw, toBytes);
-  return hash === undefined ? viem.hashMessage(message, to_) : hash;
+  if (typeof message === "string") return native.hashMessage(message, toBytes);
+  // Read as viem reads it, with its TypeError for a null message.
+  const raw = message.raw;
+  if (raw instanceof Uint8Array || (typeof raw === "string" && (raw.length & 1) === 0 && hexRegex.test(raw)))
+    return native.hashRawMessage(raw, toBytes);
+  return keccak256(prefixedMessageOf(raw), to_);
 }
+
+// viem's toPrefixedMessage of `{ raw }`, for a raw message that isn't bytes
+// or hex of whole bytes: odd hex is padded to whole bytes, other text is
+// joined as viem's concat joins it.
+const prefixedMessageOf = (raw) => {
+  const message = typeof raw === "string" ? (raw.length % 2 ? `0x0${raw.slice(2)}` : raw) : viem.bytesToHex(raw);
+  return viem.concat([viem.stringToHex(`${viem.presignMessagePrefix}${viem.size(message)}`), message]);
+};
 
 // --- ABI decoding ---------------------------------------------------------
 //
@@ -195,7 +269,7 @@ export function decodeAbiParameters(params, data) {
     const error = shortDataError(params, data);
     if (error !== undefined) throw error;
   }
-  return viem.decodeAbiParameters(params, data);
+  return jsAbi.decodeAbiParameters(params, data);
 }
 
 // --- compiled ABIs --------------------------------------------------------
@@ -314,11 +388,11 @@ const compileAbi = (abi) => {
   for (const item of abi) {
     if (item?.type === "function") functionItems++;
     if (item?.type === "event" && "name" in item && !item.anonymous) {
-      const selector = tryOr(() => viem.toEventSelector(formatAbiItem(item)), undefined);
+      const selector = tryOr(() => toSignatureHash(formatAbiItem(item)), undefined);
       if (selector !== undefined) events.push([selector, item]);
     }
     if (item?.type === "function") {
-      const selector = tryOr(() => viem.toFunctionSelector(formatAbiItem(item)), undefined);
+      const selector = tryOr(() => toFunctionSelector(formatAbiItem(item)), undefined);
       if (selector !== undefined) functions.push([selector, item]);
     }
     if (item !== null && typeof item === "object" && "name" in item && typeof item.name === "string") {
@@ -347,7 +421,7 @@ const compileAbi = (abi) => {
       if (item === null) return null;
       return {
         item,
-        selector: tryOr(() => viem.toFunctionSelector(formatAbiItem(item)), undefined),
+        selector: tryOr(() => toFunctionSelector(formatAbiItem(item)), undefined),
         outputsPlan: Array.isArray(item.outputs) ? planOf(item.outputs) : -1,
       };
     }),
@@ -472,7 +546,7 @@ export function decodeEventLog(parameters) {
       throw new viem.AbiEventSignatureNotFoundError(topics[0], { docsPath: "/docs/contract/decodeEventLog" });
     }
   }
-  return viem.decodeEventLog(parameters);
+  return jsAbi.decodeEventLog(parameters);
 }
 
 // The event a strict decodeEventLog returns for a log whose first topic
@@ -576,9 +650,9 @@ export function parseEventLogs(parameters) {
 // for that reply's address topics (format.js's topicAddressesOf).
 const parseLogs = (parameters, merge, topicAddresses) => {
   const { abi, args, logs, strict = true } = parameters;
-  if (!decodesItself(abi, strict) || !Array.isArray(logs)) return viem.parseEventLogs(parameters);
+  if (!decodesItself(abi, strict) || !Array.isArray(logs)) return jsAbi.parseEventLogs(parameters);
   const compiled = compiledAbiOf(abi);
-  for (const log of logs) if (log?.eventName !== undefined) return viem.parseEventLogs(parameters);
+  for (const log of logs) if (log?.eventName !== undefined) return jsAbi.parseEventLogs(parameters);
   const eventName = !parameters.eventName ? undefined : Array.isArray(parameters.eventName) ? parameters.eventName : [parameters.eventName];
   // Each log's event, and the address topics of all logs, checksummed in one
   // call: one call's logs often share addresses, and the addon hashes eight
@@ -627,7 +701,7 @@ const parseLogs = (parameters, merge, topicAddresses) => {
       try {
         event =
           decodeEventOfRow(compiled, row, data, topics, addresses, topicAddresses, i) ??
-          viem.decodeEventLog({ abi, data, topics, strict: true });
+          jsAbi.decodeEventLog({ abi, data, topics, strict: true });
       } catch {}
       // viem's strict decode throws for it.
       if (event === DATA_MISMATCH) event = undefined;
@@ -636,7 +710,7 @@ const parseLogs = (parameters, merge, topicAddresses) => {
       if (strict) continue;
       // As viem: the event decoded leniently, or with no args.
       try {
-        event = viem.decodeEventLog({ abi, data, topics, strict: false });
+        event = jsAbi.decodeEventLog({ abi, data, topics, strict: false });
       } catch {
         event = { eventName: item.name, args: inputs.some((x) => !("name" in x && x.name)) ? [] : {} };
       }
@@ -704,7 +778,7 @@ export function decodeFunctionData(parameters) {
       throw new viem.AbiFunctionSignatureNotFoundError(data.slice(0, 10), { docsPath: "/docs/contract/decodeFunctionData" });
     }
   }
-  return viem.decodeFunctionData(parameters);
+  return jsAbi.decodeFunctionData(parameters);
 }
 
 export function decodeFunctionResult(parameters) {
@@ -727,13 +801,14 @@ export function decodeFunctionResult(parameters) {
       if (error !== undefined) throw error;
     }
   }
-  return viem.decodeFunctionResult(parameters);
+  return jsAbi.decodeFunctionResult(parameters);
 }
 
 // --- signatures -----------------------------------------------------------
 
 // The signer's public key (or, `asAddress`, its address) for a 32-byte hash
-// and a signature, or undefined for viem to handle.
+// and a signature in one of their usual forms, or anything but a string for
+// recoverExactly to decide.
 const recoverWith = (hash, signature, asAddress) => {
   if (typeof hash === "string" ? hash.length !== 66 : !(hash instanceof Uint8Array)) return undefined;
   if (typeof signature === "object" && signature !== null && "r" in signature && "s" in signature) {
@@ -756,12 +831,82 @@ const recoverWith = (hash, signature, asAddress) => {
   return native.recover(hash, signature, asAddress);
 };
 
+const curveOrder = 0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141n;
+
+// viem's recoverPublicKey, step for step and with each error noble throws,
+// for any hash and signature: the hash (hex, or anything toHex takes) is
+// truncated and reduced as noble's bits2int_modN does, and `r`, `s` and the
+// recovery bit are checked as viem and noble check them, in their order.
+const recoverExactly = (hash, signature, asAddress) => {
+  const hashHex = viem.isHex(hash) ? hash : viem.toHex(hash);
+  let r;
+  let s;
+  let recoveryBit;
+  if (typeof signature === "object" && "r" in signature && "s" in signature) {
+    const { r: r_, s: s_, v, yParity } = signature;
+    // EIP-155 `v` (`chainId * 2 + 35 + yParity`): the parity of the bigint.
+    if (yParity === undefined && v !== undefined && v >= 35n) recoveryBit = v % 2n === 0n ? 1 : 0;
+    else recoveryBit = toRecoveryBit(Number(yParity ?? v));
+    r = viem.hexToBigInt(r_);
+    s = viem.hexToBigInt(s_);
+  } else {
+    const signatureHex = viem.isHex(signature) ? signature : viem.toHex(signature);
+    if (viem.size(signatureHex) !== 65) throw new Error("invalid signature length");
+    recoveryBit = toRecoveryBit(viem.hexToNumber(`0x${signatureHex.slice(130)}`));
+    r = BigInt(`0x${signatureHex.substring(2, 66)}`);
+    s = BigInt(`0x${signatureHex.substring(66, 130)}`);
+  }
+  inCurveOrder("r", r);
+  inCurveOrder("s", s);
+  const digest = hashDigestOf(hashHex.substring(2));
+  const key = native.recoverParts(`0x${digest.toString(16).padStart(64, "0")}`, `0x${r.toString(16)}`, `0x${s.toString(16)}`, recoveryBit, asAddress);
+  if (key === 1) throw new Error("Point is not on curve: Cannot find square root");
+  if (key === 2) throw new Error("point at infinify");
+  return key;
+};
+
+function toRecoveryBit(yParityOrV) {
+  if (yParityOrV === 0 || yParityOrV === 1) return yParityOrV;
+  if (yParityOrV === 27) return 0;
+  if (yParityOrV === 28) return 1;
+  throw new Error("Invalid yParityOrV value");
+}
+
+// noble's check of a signature's `r` and `s`: 1 <= n < the curve order.
+const inCurveOrder = (title, n) => {
+  if (!(n >= 1n && n < curveOrder)) throw new Error(`expected valid ${title}: 1 <= n < ${curveOrder}, got ${n}`);
+};
+
+// noble's bits2int_modN of the hash's hex digits: the leftmost 256 bits,
+// modulo the curve order. Its hex reader refuses an odd digit count.
+const hashDigestOf = (digits) => {
+  let bytes;
+  try {
+    bytes = nobleHexToBytes(digits);
+  } catch (e) {
+    throw new Error(`msgHash must be hex string or Uint8Array, cause: ${e}`);
+  }
+  if (bytes.length > 8192) throw new Error("input is too large");
+  const number = bytes.length === 0 ? 0n : BigInt(`0x${digits}`);
+  const delta = bytes.length * 8 - 256;
+  return (delta > 0 ? number >> BigInt(delta) : number) % curveOrder;
+};
+
+// noble's hexToBytes, with Node's own reader where it has one, as noble does.
+const nobleHexToBytes = (hex) => {
+  if (typeof Uint8Array.fromHex === "function") return Uint8Array.fromHex(hex);
+  if (hex.length % 2) throw new Error(`hex string expected, got unpadded hex of length ${hex.length}`);
+  return Buffer.from(hex, "hex");
+};
+
 export async function recoverPublicKey({ hash, signature }) {
-  return recoverWith(hash, signature, false) ?? viem.recoverPublicKey({ hash, signature });
+  const key = recoverWith(hash, signature, false);
+  return typeof key === "string" ? key : recoverExactly(hash, signature, false);
 }
 
 export async function recoverAddress({ hash, signature }) {
-  return recoverWith(hash, signature, true) ?? viem.recoverAddress({ hash, signature });
+  const address = recoverWith(hash, signature, true);
+  return typeof address === "string" ? address : recoverExactly(hash, signature, true);
 }
 
 export async function recoverMessageAddress({ message, signature }) {
@@ -1071,14 +1216,14 @@ export function hashTypedData(parameters) {
     if (schema !== null && Object.hasOwn(schema.types, primaryType)) {
       // viem validates the whole message before it encodes any of it, so an
       // error the walk meets (from a `bytes` field, say) may not be the one
-      // viem throws: viem decides.
+      // viem throws: the port of viem's decides.
       try {
         const hash = typedDataProgramHash(schema, domain, primaryType, message);
         if (hash !== undefined) return hash;
       } catch {}
     }
   }
-  return viem.hashTypedData(parameters);
+  return jsAbi.hashTypedData(parameters);
 }
 
 export async function recoverTypedDataAddress(parameters) {
@@ -1096,17 +1241,17 @@ export async function verifyTypedData(parameters) {
 
 // --- signature hashes -----------------------------------------------------
 
-const signatureHashOf = (signature) => native.signatureHash(signature);
-
-// viem exports this one function as each of the three names.
+// viem exports this one function as each of the three names. An ABI item
+// is formatted first; a signature viem can't normalize throws its error.
 function toSignatureHash(fn) {
-  return (typeof fn === "string" ? signatureHashOf(fn) : undefined) ?? viem.toEventSelector(fn);
+  const hash = native.signatureHash(typeof fn === "string" ? fn : formatAbiSignature(fn));
+  if (hash === undefined) throw new viem.BaseError("Unable to normalize signature.");
+  return hash;
 }
 export { toSignatureHash as toEventSelector, toSignatureHash as toEventHash, toSignatureHash as toFunctionHash };
 
 export function toFunctionSelector(fn) {
-  const hash = typeof fn === "string" ? signatureHashOf(fn) : undefined;
-  return hash === undefined ? viem.toFunctionSelector(fn) : hash.slice(0, 10);
+  return toSignatureHash(fn).slice(0, 10);
 }
 
 // --- ABI encoding ---------------------------------------------------------
@@ -1315,7 +1460,7 @@ export function encodeAbiParameters(params, values) {
   const data = encodeFast(params, values);
   if (data !== NOT_FAST) return `0x${data}`;
   if (encodeError !== undefined) throw encodeError();
-  return viem.encodeAbiParameters(params, values);
+  return jsAbi.encodeAbiParameters(params, values);
 }
 
 export function encodeFunctionData(parameters) {
@@ -1339,7 +1484,7 @@ export function encodeFunctionData(parameters) {
       if (encodeError !== undefined) throw encodeError();
     }
   }
-  return viem.encodeFunctionData(parameters);
+  return jsAbi.encodeFunctionData(parameters);
 }
 
 // One indexed argument's topic, as viem's encodeArg makes it.
@@ -1449,7 +1594,7 @@ export function encodeEventTopics(parameters) {
       if (ok) return topics;
     }
   }
-  return viem.encodeEventTopics(parameters);
+  return jsAbi.encodeEventTopics(parameters);
 }
 
 // --- clients --------------------------------------------------------------
@@ -1714,7 +1859,7 @@ const blockReadOf = (client, calls, name, method, convert, callsNatively) => asy
       const call = { to, data, blockNumber, blockTag, requestOptions };
       // viem's getAction: the client's call, else viem's on the client.
       const result = await (client.call ?? ((parameters) => viemActions.call(callClientOf(client, requestOptions), parameters)))(call);
-      return viem.decodeFunctionResult({ abi: viem.multicall3Abi, functionName: "getEthBalance", args: [address], data: result.data || "0x" });
+      return decodeFunctionResult({ abi: viem.multicall3Abi, functionName: "getEthBalance", args: [address], data: result.data || "0x" });
     };
     return sendCall(client, calls, to, data, block, getEthBalancePlan(), viaViem, multicall, client.batch.multicall);
   }

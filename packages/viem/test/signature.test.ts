@@ -66,6 +66,23 @@ test("recoverAddress and recoverPublicKey match viem", async () => {
   );
 });
 
+test("recovery matches viem for any r, s, recovery bit and hash", async () => {
+  const curveOrder = 0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141n;
+  const word = fc.oneof(fc.bigInt({ min: 0n, max: 2n ** 256n - 1n }), fc.constantFrom(0n, 1n, 7n, curveOrder - 1n, curveOrder, 2n ** 256n - 1n));
+  const parity = fc.constantFrom<unknown>(0, 1, 27, 28, 2, "x", undefined, 0n);
+  const hash = fc.oneof(hexBytes(0, 70), hexish, bytes, fc.constantFrom<unknown>(0, 1n, "abc", "0x123"));
+  await fc.assert(
+    fc.asyncProperty(word, word, parity, hash, async (r, s, yParity, h) => {
+      const signature = { r: viem.numberToHex(r), s: viem.numberToHex(s), yParity };
+      await sameAsync("recoverAddress", { hash: h, signature });
+      await sameAsync("recoverPublicKey", { hash: h, signature });
+      const compact = `0x${r.toString(16).padStart(64, "0")}${s.toString(16).padStart(64, "0")}1b`;
+      await sameAsync("recoverAddress", { hash: h, signature: compact });
+    }),
+    { numRuns: 400 },
+  );
+});
+
 test("recoverAddress matches viem on random signatures", async () => {
   await fc.assert(
     fc.asyncProperty(hexBytes(32, 32), fc.oneof(hexBytes(65, 65), hexish, bytes), async (hash, signature) => {

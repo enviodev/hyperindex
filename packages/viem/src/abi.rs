@@ -1,14 +1,14 @@
 //! ABI decoding, as viem's `decodeAbiParameters` does it: the same cursor
 //! walk, step for step, so a well-formed input decodes to the same values.
-//! Every input viem would reject ends in `Err(Bail)` here instead, and the
-//! JavaScript side lets viem throw its own error. Some inputs viem accepts
-//! bail too (a tail read twice, invalid UTF-8 in a string); viem decodes
-//! those.
+//! Every input viem would reject ends in `Err(Bail)` here instead, and
+//! envio/viem's JavaScript codec (`packages/envio/viem/abi.js`) throws viem's
+//! error. Some inputs viem accepts bail too (a tail read twice, invalid UTF-8
+//! in a string); that codec decodes those.
 
 use crate::napi::{self, napi_env, napi_ref, napi_value};
 use serde_json::Value;
 
-/// Not handled here: viem takes the input.
+/// Not handled here: envio/viem's JavaScript codec takes the input.
 #[derive(Debug)]
 pub(crate) struct Bail;
 
@@ -103,7 +103,7 @@ fn compile_type(
     if let Some((length, inner)) = array_components(ty) {
         let child = compile_type(inner, components, tuple_keys)?;
         // Zero-width types decode by viem's read-limit accounting; leave
-        // those to viem.
+        // those to the JavaScript codec.
         if length == Some(0) {
             return None;
         }
@@ -441,7 +441,7 @@ unsafe fn decode_param(
                 unsafe { napi::utf8(env, b"") }
             } else {
                 let data = c.read_bytes(length, 32)?;
-                // TextDecoder would replace invalid sequences; leave that to viem.
+                // TextDecoder would replace invalid sequences; leave that to the JavaScript codec.
                 let text = std::str::from_utf8(data).map_err(|_| Bail)?;
                 let value = unsafe { napi::utf8(env, text.as_bytes()) };
                 c.spend(length)?;

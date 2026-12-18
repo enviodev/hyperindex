@@ -67,6 +67,20 @@ const vendorJs = async (viemDir: string, subpaths: string[], jsDir: string): Pro
       .map(([name, dir]) => `export { formatters as ${name} } from ${JSON.stringify(path.join(viemDir, "_esm", dir, "formatters.js"))};\n`)
       .join(""),
   );
+  // What viem's http transport is built of that viem does not export, for
+  // envio/viem's port of it: the same modules, so request ids continue
+  // viem's own sequence.
+  const transportParts = path.join(entryDir, "transport.js");
+  fs.writeFileSync(
+    transportParts,
+    [
+      ["createBatchScheduler", "utils/promise/createBatchScheduler.js"],
+      ["idCache", "utils/rpc/id.js"],
+      ["uid", "utils/uid.js"],
+    ]
+      .map(([name, file]) => `export { ${name} } from ${JSON.stringify(path.join(viemDir, "_esm", file))};\n`)
+      .join(""),
+  );
   try {
     await bundle({
       fromDir: viemDir,
@@ -76,6 +90,14 @@ const vendorJs = async (viemDir: string, subpaths: string[], jsDir: string): Pro
           out: subpathFile(subpath),
         })),
         { in: chainFormatters, out: "internal/chain-formatters" },
+        { in: transportParts, out: "internal/transport" },
+        // abitype's formatAbiItem, which viem's signature hashes format an
+        // ABI item with (viem's own formatAbiItem throws where it doesn't).
+        { in: "abitype", out: "internal/abitype" },
+        // The curve and seed function viem's accounts sign and derive with,
+        // for envio/viem/accounts' ports of them.
+        { in: "@noble/curves/secp256k1", out: "internal/secp256k1" },
+        { in: "@scure/bip39", out: "internal/bip39" },
       ],
       outdir: jsDir,
       // ws loads its optional native speedups in a try/catch.

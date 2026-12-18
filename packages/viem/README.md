@@ -3,8 +3,10 @@
 `envio/viem` is viem, with its hot functions ported to Rust. It exports
 everything `viem` exports, typed by viem's own `.d.ts`. A function it
 overrides returns what viem returns and throws what viem throws: each one
-takes a native path for the inputs it handles and calls viem's own function
-for everything else.
+takes a native path for the inputs it handles and envio/viem's own JS port of
+viem's code for everything else, never viem's function. `test/noFallback.test.ts`
+fails if an envio/viem module calls viem's version of a function it overrides.
+The ABI codec and typed-data hash port is `../envio/viem/abi.js`.
 
 ```ts
 import { decodeEventLog, getAddress, keccak256 } from "envio/viem";
@@ -86,8 +88,9 @@ can't avoid either.
 
 viem's own client spends most of a call's CPU in `fetch`: ~300µs across
 threads for one unbatched `readContract`, ~185µs of it on the JS thread.
-envio/viem's `http` keeps viem's transport (its retries, dedupe, errors and
-options) and sends the requests from Rust instead: reqwest on a
+envio/viem's `http` is a port of viem's transport over viem's own RPC client
+and batch scheduler (so its retries, dedupe, errors and options are viem's)
+and sends the requests from Rust instead: reqwest on a
 current-thread tokio runtime, on a thread of its own.
 
 - **What goes native.** A read-only JSON-RPC method (`eth_call`,
@@ -288,10 +291,10 @@ signature, so each signature is the one viem makes, byte for byte. About
 against 180µs.
 
 A key or hash libsecp256k1 doesn't take (zero or past the curve order, not
-32 bytes, not hex) goes to viem's own function, which throws what it
-throws. After `setSignEntropy`, which mixes entropy into each nonce,
-every signature is viem's. `mnemonicToAccount` derives the key with viem's
-own (its seed function is not exported), then builds the account.
+32 bytes, not hex) goes to noble, as viem's does, which throws what viem
+throws. After `setSignEntropy`, which mixes entropy into each nonce, every
+signature is noble's, as viem's is. `mnemonicToAccount` derives the seed with
+@scure/bip39, as viem does.
 
 ## Commands
 

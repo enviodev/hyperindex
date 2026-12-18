@@ -1,7 +1,7 @@
 //! The native half of `envio/viem`. Every export takes JavaScript values
 //! straight from Node-API and returns `undefined` for an input it doesn't
-//! handle, so the JavaScript side can hand that input to viem itself, which
-//! then returns or throws exactly what viem does.
+//! handle, so envio/viem's JavaScript takes that input on its general path,
+//! which returns or throws exactly what viem does.
 
 mod abi;
 mod body;
@@ -87,12 +87,40 @@ unsafe fn output(
     unsafe { napi::latin1(env, out) }
 }
 
+/// Reads what viem's `keccak256`, `sha256` and `ripemd160` hash: a `0x`
+/// string of hex digits is their bytes (an odd count reads as if a `0` led),
+/// any other string its UTF-8 bytes, a `Uint8Array` its bytes. `false` for
+/// anything else, which noble refuses.
+unsafe fn read_digest_input(
+    env: napi_env,
+    value: napi_value,
+    text: &mut Vec<u8>,
+    bytes: &mut Vec<u8>,
+) -> bool {
+    bytes.clear();
+    if let Some(b) = unsafe { napi::bytes_of(env, value) } {
+        bytes.extend_from_slice(b);
+        return true;
+    }
+    if !unsafe { napi::read_utf8(env, value, text) } {
+        return false;
+    }
+    if let Some(digits) = hex::digits(text)
+        && hex::decode_digits_into(digits, bytes)
+    {
+        return true;
+    }
+    bytes.clear();
+    bytes.extend_from_slice(text);
+    true
+}
+
 macro_rules! digest_export {
     ($name:ident, $digest:path) => {
         unsafe extern "C" fn $name(env: napi_env, info: napi_callback_info) -> napi_value {
             let [value, to_bytes] = unsafe { napi::args::<2>(env, info) };
             SCRATCH.with_borrow_mut(|s| unsafe {
-                if !read_input(env, value, &mut s.text, &mut s.bytes) {
+                if !read_digest_input(env, value, &mut s.text, &mut s.bytes) {
                     return napi::undefined(env);
                 }
                 let digest = $digest(&s.bytes);
@@ -531,14 +559,20 @@ pub(crate) unsafe fn decode_with_plan(
 /// hold a primitive, such as an interned property key. Node 22.14 has it.
 /// The public key or address that signed: hex, or when `as_address` the
 /// checksummed address.
+/// The recovered key (or, `as_address`, its address) as hex; for a failure,
+/// `undefined` where the signature is invalid, 1 where `r` is no point's
+/// x-coordinate and 2 where the point is at infinity.
 unsafe fn recovered(
     env: napi_env,
-    key: Option<[u8; 65]>,
+    key: Result<[u8; 65], signature::RecoverFailure>,
     as_address: napi_value,
     out: &mut Vec<u8>,
 ) -> napi_value {
-    let Some(key) = key else {
-        return unsafe { napi::undefined(env) };
+    let key = match key {
+        Ok(key) => key,
+        Err(signature::RecoverFailure::Invalid) => return unsafe { napi::undefined(env) },
+        Err(signature::RecoverFailure::NotOnCurve) => return unsafe { napi::number(env, 1.0) },
+        Err(signature::RecoverFailure::Infinity) => return unsafe { napi::number(env, 2.0) },
     };
     if unsafe { napi::truthy_bool(env, as_address) } {
         return unsafe { napi::latin1(env, &hash::checksum_bytes(&signature::address_of(&key))) };

@@ -1,31 +1,35 @@
 // envio/viem/accounts: viem/accounts, its private key accounts signing with
 // libsecp256k1 (see packages/viem). Each function here ports viem's
-// (accounts/), and calls viem's own where the addon declines an input, so
-// it returns and throws what viem does.
+// (accounts/): the addon signs and derives keys, and noble, which viem signs
+// with, takes the inputs the addon declines, so it returns and throws what
+// viem does.
 import * as viemAccounts from "./vendor/js/accounts.js";
+import { bytesToHex, hexToBytes, isHex, numberToHex } from "./vendor/js/index.js";
 import { hashAuthorization } from "./vendor/js/utils.js";
+import { secp256k1 } from "./vendor/js/internal/secp256k1.js";
+import { mnemonicToSeedSync } from "./vendor/js/internal/bip39.js";
 import { hashMessage, hashTypedData, keccak256, serializeSignature, serializeTransaction, toHex } from "./index.js";
 import { native } from "./native.js";
 
 export * from "./vendor/js/accounts.js";
 
-// Whether setSignEntropy was called: noble then mixes entropy into each
-// nonce, which only viem's sign does.
-let signEntropy = false;
+// What setSignEntropy set: noble then mixes it into each nonce, which the
+// addon does not.
+let extraEntropy = false;
 
 // viem's (accounts/utils/sign.ts).
 export function setSignEntropy(entropy) {
-  viemAccounts.setSignEntropy(entropy);
-  signEntropy = true;
+  if (!entropy) throw new Error("must be a `true` or a hex value.");
+  extraEntropy = entropy;
 }
 
 // viem's (accounts/utils/sign.ts).
 export async function sign({ hash, privateKey, to = "object" }) {
   const signed =
-    !signEntropy && typeof hash === "string" && typeof privateKey === "string"
+    extraEntropy === false && typeof hash === "string" && typeof privateKey === "string"
       ? native.sign(hash.slice(2), privateKey.slice(2))
       : undefined;
-  if (signed === undefined) return viemAccounts.sign({ hash, privateKey, to });
+  if (signed === undefined) return nobleSign({ hash, privateKey, to });
   const r = `0x${signed.slice(0, 64)}`;
   const s = `0x${signed.slice(64, 128)}`;
   const yParity = signed.charCodeAt(128) - 48;
@@ -34,6 +38,26 @@ export async function sign({ hash, privateKey, to = "object" }) {
   if (to === "bytes") return serializeSignature({ ...signature, to });
   return signature;
 }
+
+// viem's sign, with noble.
+const nobleSign = ({ hash, privateKey, to }) => {
+  const { r, s, recovery } = secp256k1.sign(hash.slice(2), privateKey.slice(2), {
+    lowS: true,
+    extraEntropy: isHex(extraEntropy, { strict: false }) ? hexToBytes(extraEntropy) : extraEntropy,
+  });
+  const signature = { r: numberToHex(r, { size: 32 }), s: numberToHex(s, { size: 32 }), v: recovery ? 28n : 27n, yParity: recovery };
+  if (to === "bytes" || to === "hex") return serializeSignature({ ...signature, to });
+  return signature;
+};
+
+// The uncompressed public key of `privateKey` and its address, as viem
+// derives them.
+const keysOf = (privateKey) => {
+  const keys = typeof privateKey === "string" ? native.publicKey(privateKey.slice(2)) : undefined;
+  if (keys !== undefined) return { publicKey: keys.slice(0, 132), address: keys.slice(132) };
+  const publicKey = bytesToHex(secp256k1.getPublicKey(privateKey.slice(2), false));
+  return { publicKey, address: viemAccounts.publicKeyToAddress(publicKey) };
+};
 
 // viem's (accounts/utils/signMessage.ts).
 export async function signMessage({ message, privateKey }) {
@@ -74,18 +98,13 @@ export async function signTransaction(parameters) {
 
 // viem's (accounts/utils/privateKeyToAddress.ts).
 export function privateKeyToAddress(privateKey) {
-  const keys = typeof privateKey === "string" ? native.publicKey(privateKey.slice(2)) : undefined;
-  if (keys === undefined) return viemAccounts.privateKeyToAddress(privateKey);
-  return keys.slice(132);
+  return keysOf(privateKey).address;
 }
 
 // viem's (accounts/privateKeyToAccount.ts).
 export function privateKeyToAccount(privateKey, options = {}) {
-  const keys = typeof privateKey === "string" ? native.publicKey(privateKey.slice(2)) : undefined;
-  if (keys === undefined) return viemAccounts.privateKeyToAccount(privateKey, options);
   const { nonceManager } = options;
-  const publicKey = keys.slice(0, 132);
-  const address = keys.slice(132);
+  const { publicKey, address } = keysOf(privateKey);
   const account = viemAccounts.toAccount({
     address,
     nonceManager,
@@ -115,13 +134,8 @@ export function hdKeyToAccount(hdKey_, { accountIndex = 0, addressIndex = 0, cha
   return { ...account, getHdKey: () => hdKey, source: "hd" };
 }
 
-// viem's (accounts/mnemonicToAccount.ts): viem derives the key (its seed
-// function is not exported), and the account is built as hdKeyToAccount
-// builds it.
+// viem's (accounts/mnemonicToAccount.ts).
 export function mnemonicToAccount(mnemonic, { passphrase, ...hdKeyOpts } = {}) {
-  const { accountIndex, addressIndex, changeIndex, path, ...options } = hdKeyOpts;
-  const derived = viemAccounts.mnemonicToAccount(mnemonic, { passphrase, ...hdKeyOpts });
-  const hdKey = derived.getHdKey();
-  const account = privateKeyToAccount(toHex(hdKey.privateKey), options);
-  return { ...account, getHdKey: () => hdKey, source: "hd" };
+  const seed = mnemonicToSeedSync(mnemonic, passphrase);
+  return hdKeyToAccount(viemAccounts.HDKey.fromMasterSeed(seed), hdKeyOpts);
 }

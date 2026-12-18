@@ -26,16 +26,41 @@ pub(crate) fn public_key(private_key: &[u8; 32]) -> Option<[u8; 65]> {
     Some(PublicKey::from_secret_key(&SIGNER, &key).serialize_uncompressed())
 }
 
+/// Why no public key signed a hash with a signature.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum RecoverFailure {
+    /// `r` or `s` is zero or not below the curve order, or the bit isn't 0 or 1.
+    Invalid,
+    /// `r` is no point's x-coordinate: noble's "Point is not on curve".
+    NotOnCurve,
+    /// The recovered point is the point at infinity.
+    Infinity,
+}
+
 /// The uncompressed public key (65 bytes, `0x04` first) that signed `hash`
-/// with `r || s` and recovery bit `bit`, or `None` when there is none
-/// (r or s zero or not below the curve order, or no point).
-pub(crate) fn recover(hash: &[u8; 32], r_s: &[u8; 64], bit: u8) -> Option<[u8; 65]> {
-    let id = RecoveryId::try_from(i32::from(bit)).ok()?;
-    let signature = RecoverableSignature::from_compact(r_s, id).ok()?;
-    let key = SECP
-        .recover_ecdsa(Message::from_digest(*hash), &signature)
-        .ok()?;
-    Some(key.serialize_uncompressed())
+/// with `r || s` and recovery bit `bit`.
+pub(crate) fn recover(
+    hash: &[u8; 32],
+    r_s: &[u8; 64],
+    bit: u8,
+) -> Result<[u8; 65], RecoverFailure> {
+    let id = RecoveryId::try_from(i32::from(bit)).map_err(|_| RecoverFailure::Invalid)?;
+    let signature =
+        RecoverableSignature::from_compact(r_s, id).map_err(|_| RecoverFailure::Invalid)?;
+    match SECP.recover_ecdsa(Message::from_digest(*hash), &signature) {
+        Ok(key) => Ok(key.serialize_uncompressed()),
+        Err(_) => {
+            // libsecp256k1 fails both ways alike: R is the point whose x is r.
+            let mut compressed = [0u8; 33];
+            compressed[0] = 0x02 | bit;
+            compressed[1..].copy_from_slice(&r_s[..32]);
+            Err(if PublicKey::from_slice(&compressed).is_ok() {
+                RecoverFailure::Infinity
+            } else {
+                RecoverFailure::NotOnCurve
+            })
+        }
+    }
 }
 
 /// The address of an uncompressed public key: the last 20 bytes of the
@@ -119,7 +144,7 @@ mod timing {
         let n = 20_000u32;
         let start = std::time::Instant::now();
         for _ in 0..n {
-            std::hint::black_box(super::recover(std::hint::black_box(&hash), &r_s, 0));
+            let _ = std::hint::black_box(super::recover(std::hint::black_box(&hash), &r_s, 0));
         }
         println!("recover {:?}", start.elapsed() / n);
         let n = 2_000_000u32;
