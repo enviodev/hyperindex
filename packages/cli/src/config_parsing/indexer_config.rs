@@ -2956,6 +2956,55 @@ mod test {
         );
     }
 
+    // Solidity's `uint` and `int` are aliases of `uint256` and `int256`, and
+    // topic0 hashes the canonical name: hashing `uint` matched no log.
+    #[test]
+    fn hashes_the_canonical_type_for_uint_and_int_shorthand() {
+        let yaml = r#"
+name: shorthand
+chains:
+  - id: 1
+    start_block: 0
+    contracts:
+      - name: Token
+        address: "0x6b175474e89094c44da98b954eedeac495271d0f"
+        handler: ./src/handlers.ts
+        events:
+          - event: Transfer(address indexed from, address indexed to, uint value)
+          - event: Delta(int amount, (uint a, int[] b)[2] pairs)
+"#;
+        let config = IndexerConfig::parse_yaml(
+            yaml,
+            Some("type T @entity { id: ID! }"),
+            &HashMap::new(),
+            &HashMap::new(),
+        )
+        .expect("config");
+
+        let canonical_selector = |sig: &str| {
+            Event::get_abi_event(sig, None)
+                .expect("canonical signature")
+                .selector()
+                .to_string()
+        };
+        assert_eq!(
+            config.contracts["Token"]
+                .events
+                .iter()
+                .map(|event| event.sighash.clone())
+                .collect::<Vec<_>>(),
+            vec![
+                Some(
+                    "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef"
+                        .to_string()
+                ),
+                Some(canonical_selector(
+                    "Delta(int256 amount, (uint256 a, int256[] b)[2] pairs)"
+                )),
+            ]
+        );
+    }
+
     const ABI_CONFIG: &str = r#"
 name: abi-test
 chains:

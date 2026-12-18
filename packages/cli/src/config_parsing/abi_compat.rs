@@ -310,9 +310,8 @@ mod sig_parser {
         } else {
             let leaf = p
                 .ident()
-                .ok_or_else(|| anyhow!("expected type in event signature '{}'", sig))?
-                .to_string();
-            (leaf, Vec::new())
+                .ok_or_else(|| anyhow!("expected type in event signature '{}'", sig))?;
+            (canonical_leaf_type(leaf).to_string(), Vec::new())
         };
         loop {
             p.skip_ws();
@@ -339,6 +338,16 @@ mod sig_parser {
             }
         }
         Ok((base_ty, components))
+    }
+
+    /// The selector is keccak256 of the signature with canonical type names,
+    /// so Solidity's aliases must be expanded before anything hashes `ty`.
+    fn canonical_leaf_type(leaf: &str) -> &str {
+        match leaf {
+            "uint" => "uint256",
+            "int" => "int256",
+            other => other,
+        }
     }
 
     struct Cursor<'a> {
