@@ -240,13 +240,14 @@ use super::env_template;
 use crate::{
     config_parsing::{
         entity_parsing::{Field, FieldType},
-        event_parsing::abi_to_type_ident,
+        event_parsing::event_param_to_type_ident,
         indexer_config::{self, Ecosystem, EventKind, IndexerConfig},
     },
     template_dirs::TemplateDirs,
     type_schema::TypeIdent,
     utils::text::{Capitalize, CapitalizedOptions},
 };
+use alloy_dyn_abi::DynSolType;
 use anyhow::{Context, Result};
 use nested_params::{FlattenedEventParam, flatten_event_inputs};
 use std::{path::Path, vec};
@@ -592,26 +593,35 @@ impl Param {
         use crate::config_parsing::abi_compat::AbiType;
 
         let js_name = flattened_event_param.event_param.name.clone();
-        let type_ident = abi_to_type_ident(&flattened_event_param.event_param.kind);
-        let default_value_typescript = type_ident.get_default_value_typescript();
+        let type_ident = event_param_to_type_ident(&flattened_event_param.event_param);
+        let logged_as_hash = flattened_event_param.event_param.is_logged_as_hash();
+        // A simulated hashed param takes a 32-byte hash, which "0x" is not.
+        let default_value_typescript = if logged_as_hash {
+            format!("\"0x{}\" as const", "0".repeat(64))
+        } else {
+            type_ident.get_default_value_typescript()
+        };
 
         // Detect tuple / array-of-tuple params. These get flattened to a
         // single JSON entity column instead of per-field expansion, so the
         // contract-import path handles every ABI shape uniformly.
         let is_tuple = |kind: &AbiType| matches!(kind, AbiType::Tuple(_));
         let kind = &flattened_event_param.event_param.kind;
-        let holds_tuples = is_tuple(kind)
-            || matches!(kind, AbiType::Array(inner) | AbiType::FixedArray(inner, _) if is_tuple(inner));
+        let holds_tuples = !logged_as_hash
+            && (is_tuple(kind)
+                || matches!(kind, AbiType::Array(inner) | AbiType::FixedArray(inner, _) if is_tuple(inner)));
         let json_type = holds_tuples.then_some(type_ident);
+        let stored_type = if logged_as_hash {
+            DynSolType::FixedBytes(32)
+        } else {
+            kind.to_dyn_sol_type()
+        };
 
         Ok(Param {
             js_name,
             entity_key: flattened_event_param.get_entity_key(),
             event_key: flattened_event_param.get_event_param_key(),
-            graphql_type: FieldType::from_dyn_sol_type(
-                &flattened_event_param.event_param.kind.to_dyn_sol_type(),
-            )
-            .context(format!(
+            graphql_type: FieldType::from_dyn_sol_type(&stored_type).context(format!(
                 "Converting eth event param '{}' to gql scalar",
                 flattened_event_param.event_param.name
             ))?,
@@ -938,6 +948,18 @@ mod test {
         let template = get_test_template_helper("json-bigint-events-config.yaml");
         let content = template.imported_contracts[0].generate_typescript_handler_content(false);
         insta::assert_snapshot!(content);
+    }
+
+    #[test]
+    fn indexed_hashed_params_are_stored_and_simulated_as_hashes() {
+        let template = get_test_template_helper("indexed-hashed-events-config.yaml");
+        let contract = &template.imported_contracts[0];
+        insta::assert_snapshot!(format!(
+            "{}\n// ---- handler ----\n{}\n// ---- test ----\n{}",
+            template.render_schema_graphql(),
+            contract.generate_typescript_handler_content(false),
+            contract.generate_typescript_test_content(false, template.first_chain_id),
+        ));
     }
 
     #[test]

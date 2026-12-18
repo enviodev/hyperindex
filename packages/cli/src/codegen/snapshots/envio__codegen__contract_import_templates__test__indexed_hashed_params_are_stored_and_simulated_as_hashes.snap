@@ -1,0 +1,91 @@
+---
+source: packages/cli/src/codegen/contract_import_templates.rs
+expression: "format!(\"{}\\n// ---- handler ----\\n{}\\n// ---- test ----\\n{}\",\ntemplate.render_schema_graphql(),\ncontract.generate_typescript_handler_content(false),\ncontract.generate_typescript_test_content(false, template.first_chain_id),)"
+---
+type Vault_Deposited {
+  id: ID!
+  share: String!
+  ids: String!
+  label: String!
+  value: BigInt!
+}
+
+
+// ---- handler ----
+/*
+ * Please refer to https://docs.envio.dev for a thorough guide on all Envio indexer features
+ */
+import { indexer } from "envio";
+import type {
+  Vault_Deposited,
+} from "envio";
+
+indexer.onEvent({ contract: "Vault", event: "Deposited" }, async ({ event, context }) => {
+  const entity: Vault_Deposited = {
+    id: `${event.chainId}_${event.block.number}_${event.logIndex}`,
+    share: event.params.share,
+    ids: event.params.ids,
+    label: event.params.label,
+    value: event.params.value,
+  };
+
+  context.Vault_Deposited.set(entity);
+});
+
+// ---- test ----
+import { describe, it } from "vitest";
+import { createTestIndexer, type Vault_Deposited } from "envio";
+
+describe("Vault contract Deposited event tests", () => {
+  it("Vault_Deposited is created correctly", async (t) => {
+    const indexer = createTestIndexer();
+
+    // Creating mock for Vault contract Deposited event
+    const event = {
+      contract: "Vault" as const,
+      event: "Deposited" as const,
+      params: {
+        share: "0x0000000000000000000000000000000000000000000000000000000000000000" as const,
+        ids: "0x0000000000000000000000000000000000000000000000000000000000000000" as const,
+        label: "0x0000000000000000000000000000000000000000000000000000000000000000" as const,
+        value: 0n,
+      },
+    };
+
+    await indexer.process({
+      chains: {
+        1: {
+          simulate: [event],
+        },
+      },
+    });
+
+    // Getting the actual entity from the test indexer
+    let actualVaultDeposited = await indexer.Vault_Deposited.getOrThrow("1_0_0");
+
+    // Creating the expected entity
+    const expectedVaultDeposited = {
+      id: "1_0_0",
+      share: event.params.share,
+      ids: event.params.ids,
+      label: event.params.label,
+      value: event.params.value,
+      chainId: 1,
+    };
+    // Asserting that the entity in the mock database is the same as the expected entity
+    t.expect(actualVaultDeposited, "Actual VaultDeposited should be the same as the expected VaultDeposited").toEqual(expectedVaultDeposited);
+  });
+});
+
+describe("Indexer smoke test", () => {
+  it("processes the first block with events on chain 1", async (t) => {
+    const indexer = createTestIndexer();
+
+    const result = await indexer.process({ chains: { 1: {} } });
+
+    t.expect(result.changes.length, "Should have at least one change").toBeGreaterThan(0);
+    const firstChange = result.changes[0]!;
+    t.expect(firstChange.chainId).toBe(1);
+    t.expect(firstChange.eventsProcessed).toBeGreaterThan(0);
+  }, 60_000);
+});

@@ -666,12 +666,9 @@ impl IndexerConfig {
                                             name: p.name.clone(),
                                             abi_type: p.kind.to_signature_string(),
                                             indexed: p.indexed,
-                                            // Indexed structs/tuples are delivered as keccak256
-                                            // topic hashes, not decoded tuples, so the runtime
-                                            // can't rebuild a named record from them. Skip the
-                                            // component metadata so the decoder takes the legacy
-                                            // path and leaves the value as the raw hash.
-                                            components: if p.indexed {
+                                            // A hashed param has no fields to rebuild a
+                                            // named record from: the decoder leaves the hash.
+                                            components: if p.is_logged_as_hash() {
                                                 None
                                             } else {
                                                 abi_type_to_components(&p.kind)

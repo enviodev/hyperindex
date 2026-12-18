@@ -1,4 +1,4 @@
-use crate::config_parsing::abi_compat::AbiType;
+use crate::config_parsing::abi_compat::{AbiType, EventParam};
 use crate::type_schema::{RecordField, TypeIdent};
 
 /// Same as [`abi_to_type_ident`] but discards component names, using the
@@ -31,6 +31,16 @@ pub(crate) fn abi_to_type_ident_positional(ty: &AbiType) -> TypeIdent {
                 })
                 .collect(),
         ),
+    }
+}
+
+/// The type of `param` as its handler receives it: the decoded value, or the
+/// 32-byte hash for a param the log carries as a hash.
+pub(crate) fn event_param_to_type_ident(param: &EventParam) -> TypeIdent {
+    if param.is_logged_as_hash() {
+        TypeIdent::Hex
+    } else {
+        abi_to_type_ident(&param.kind)
     }
 }
 

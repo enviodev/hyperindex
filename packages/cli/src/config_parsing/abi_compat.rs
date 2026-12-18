@@ -182,6 +182,21 @@ impl EventParam {
             indexed: param.indexed,
         })
     }
+
+    /// Whether the log carries the keccak256 hash of this param's value
+    /// rather than the value: an indexed param of a dynamic type (string,
+    /// bytes, an array or a tuple). The handler receives that hash.
+    pub(crate) fn is_logged_as_hash(&self) -> bool {
+        self.indexed
+            && matches!(
+                self.kind,
+                AbiType::String
+                    | AbiType::Bytes
+                    | AbiType::Array(_)
+                    | AbiType::FixedArray(..)
+                    | AbiType::Tuple(_)
+            )
+    }
 }
 
 /// Parse an event signature string (e.g., "event Transfer(address indexed from, address indexed to, uint256 value)")

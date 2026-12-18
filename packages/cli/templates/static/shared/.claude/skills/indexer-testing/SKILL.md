@@ -93,7 +93,7 @@ for it, and runs the handlers a fetched one would:
   or the handler is a wildcard.
 - `where` filters apply: params, SVM accounts, start blocks.
 - Params are written as the handler reads them. An indexed `string`, `bytes`,
-  array or tuple param is its keccak256 hash, as on chain.
+  array or tuple param is its keccak256 hash, as on chain, typed `Hex`.
 - An address may be a placeholder such as `"0xalice"`.
 - A param (SVM arg) left out takes its type's zero value.
 - An item no handler runs on fails the run.
