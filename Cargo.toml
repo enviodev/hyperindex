@@ -1,5 +1,5 @@
 [workspace]
-members = ["packages/cli"]
+members = ["packages/cli", "packages/viem"]
 resolver = "2"
 
 # One optimisation unit across all crates: the npm addon ships 27% smaller
@@ -8,6 +8,11 @@ resolver = "2"
 [profile.release]
 lto = "fat"
 codegen-units = 1
+# The symbol table only names functions in a panic backtrace (printed with
+# RUST_BACKTRACE set): about 12 MB of the 41 MB linux-x64 envio.node, in
+# every install. Node finds the addon's entry point in the dynamic symbol
+# table, which stripping keeps.
+strip = "symbols"
 
 # The addon CI tests: release without the cross-crate optimisation, which
 # rebuilds in about a minute and a half instead of four. Releases keep it.

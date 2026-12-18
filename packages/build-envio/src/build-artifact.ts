@@ -3,7 +3,10 @@
  *
  * Steps:
  * 1. Compiles ReScript sources (in-source, inside packages/envio)
- * 2. Copies publish-worthy files into a dist directory
+ * 2. Vendors the pinned viem into packages/envio/viem/vendor (vendor-viem.ts)
+ * 3. Copies publish-worthy files into a dist directory
+ * 4. Bundles envio's JavaScript and its npm dependencies there (bundle-envio.ts),
+ *    with their declarations and licenses (vendor-dependencies.ts)
  * 3. Writes a publish-ready package.json into dist
  *
  * Usage:
@@ -16,6 +19,9 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { execSync } from "node:child_process";
 import { parseArgs } from "node:util";
+import { bundleEnvio } from "./bundle-envio.ts";
+import { vendorDependencies } from "./vendor-dependencies.ts";
+import { vendorViem } from "./vendor-viem.ts";
 
 // ── Types ────────────────────────────────────────────────────────────
 
@@ -33,6 +39,8 @@ export type BuildOptions = {
   licensesDir?: string;
   /** Skip ReScript compilation (useful for tests). */
   skipRescript?: boolean;
+  /** Skip vendoring viem: `envioDir/viem/vendor` is used as it is (useful for tests). */
+  skipVendorViem?: boolean;
 };
 
 // ── Helpers ──────────────────────────────────────────────────────────
@@ -66,12 +74,16 @@ export function buildPackageJson(
   delete pkg.private;
   delete pkg.scripts;
   delete pkg.devDependencies;
+  // Bundled into the artifact by vendor-dependencies.ts.
+  delete pkg.dependencies;
 
   pkg.bin = "./bin.mjs";
 
-  // Add optional platform-specific dependencies. npm/pnpm use the `libc`
-  // field in each platform package's package.json to skip the wrong flavor
-  // on Linux (glibc vs musl).
+  // Add optional platform-specific dependencies. npm, bun and pnpm 10.29.1+
+  // use the `libc` field in each platform package's package.json to skip the
+  // wrong flavor on Linux (glibc vs musl). The registry's install metadata
+  // leaves `libc` out, so yarn 1 and older pnpm install both binaries
+  // (~40 MB each), and load the right one.
   pkg.optionalDependencies = {
     "envio-linux-x64": platformPkgVersion,
     "envio-linux-x64-musl": platformPkgVersion,
@@ -169,7 +181,7 @@ export function copyPublishFiles(envioDir: string, outDir: string): void {
 /**
  * Runs the full build: compile ReScript, copy files to dist, write package.json, copy README and licenses.
  */
-export function build(opts: BuildOptions): void {
+export async function build(opts: BuildOptions): Promise<void> {
   const envioDir = opts.envioDir ?? ENVIO_DIR;
   const outDir = opts.outDir ?? path.join(envioDir, "dist");
   const readmePath = opts.readmePath ?? README_PATH;
@@ -181,9 +193,17 @@ export function build(opts: BuildOptions): void {
     compileRescript(envioDir);
   }
 
+  if (!opts.skipVendorViem) {
+    await vendorViem(envioDir);
+  }
+
   // 2. Copy publish files to dist
   copyPublishFiles(envioDir, outDir);
   console.log(`Copied publish files to ${outDir}`);
+
+  await bundleEnvio(outDir, envioDir);
+  const vendored = vendorDependencies(outDir, envioDir);
+  console.log(`Bundled envio's modules and ${vendored.join(", ")} into ${path.join(outDir, "src")}`);
 
   // 3. Write publish-ready package.json into dist
   const devPkg = JSON.parse(
@@ -207,7 +227,7 @@ export function build(opts: BuildOptions): void {
 
 // ── CLI entry point ──────────────────────────────────────────────────
 
-function main(): void {
+async function main(): Promise<void> {
   // Strip the leading "--" that pnpm inserts when forwarding args via `pnpm build -- --version …`
   const args = process.argv.slice(2).filter((a) => a !== "--");
   const { values } = parseArgs({
@@ -226,7 +246,7 @@ function main(): void {
     process.exit(1);
   }
 
-  build({
+  await build({
     version: values.version,
     platformPkgVersion: values["platform-pkg-version"],
     outDir: values.out ? path.resolve(values.out) : undefined,
@@ -240,5 +260,5 @@ if (
   (process.argv[1].endsWith("build-artifact.ts") ||
     process.argv[1].endsWith("build-artifact.js"))
 ) {
-  main();
+  await main();
 }

@@ -1,0 +1,60 @@
+name: viem release drift
+
+# envio/viem overrides viem functions with native ports. A viem release that
+# changes the source of an overridden function must be reviewed (and the port
+# updated) before packages/envio pins it; this fails until someone does.
+
+on:
+  schedule:
+    - cron: "17 5 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  drift:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust toolchain
+        run: rustup toolchain install
+
+      - uses: ./.github/actions/cargo-cache
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          run_install: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: "pnpm"
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      # Exit 1: an overridden function's source changed in the latest viem.
+      # Exit 2: the latest viem changes no overridden source: bump the pin in
+      # packages/envio/package.json and packages/viem/package.json, then
+      # `pnpm --filter envio-viem-tests drift --update-lock` and run the tests.
+      - name: Compare the pinned viem with npm's latest
+        working-directory: packages/viem
+        run: |
+          set +e
+          pnpm drift
+          status=$?
+          case "$status" in
+            0) echo "The pinned viem is npm's latest." ;;
+            1) echo "::error::A viem release changes the source of a function envio/viem overrides. Port the change (report above), bump the pin, then run 'pnpm drift --update-lock', 'pnpm test' and 'pnpm upstream' in packages/viem." ;;
+            2) echo "::error::A newer viem changes no overridden function: bump the pin in packages/envio and packages/viem, run 'pnpm drift --update-lock', 'pnpm test' and 'pnpm upstream' in packages/viem." ;;
+            *) echo "::error::The drift check failed to run (exit $status); see the log above." ;;
+          esac
+          exit "$status"

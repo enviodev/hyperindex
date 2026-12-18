@@ -32,6 +32,16 @@ rpc:
     for: realtime
 ```
 
+## Hashing, Addresses and ABI Decoding in Handlers
+
+`envio/viem` is viem with native (Rust) versions of its hot functions, same results and errors: `keccak256`, `getAddress`, `isAddress`, `checksumAddress`, `getContractAddress`, `namehash`, `labelhash`, `hashMessage`, `hashTypedData`, `decodeEventLog`, `parseEventLogs`, `decodeAbiParameters`, `decodeFunctionData`, `decodeFunctionResult`, `encodeAbiParameters`, `encodeFunctionData`, `encodeEventTopics`, `toEventSelector`, `toFunctionSelector`, `recoverAddress`, `recoverMessageAddress`, `verifyMessage` and more; `envio/viem/accounts` signs about 12x faster (`privateKeyToAccount`, `signMessage`, `signTransaction`, `signTypedData`). Swap the import:
+
+```ts
+import { decodeEventLog, getAddress, keccak256 } from "envio/viem"; // was "viem"
+```
+
+Pass the same `abi` / `types` object on every call (define it once at module level, don't mutate it): it is compiled on first use into lookup tables kept with that object. A client from `envio/viem`'s `createPublicClient` and `http` sends its reads from Rust, decodes `readContract` results and `getLogs`/`getContractEvents`/`getFilterChanges`/`getFilterLogs` logs natively, and builds `getBlock`, `getTransaction` and `getTransactionReceipt` results from the reply without `JSON.parse`; viem's actions built on these (`multicall`, `watchContractEvent`, `waitForTransactionReceipt`) use them too: 5-9x the calls per second of viem's client (about 40x less main-thread time per unbatched `readContract`). See `indexer-external-calls`.
+
 ## Database Indexes
 
 Add `@index` to schema fields for faster queries. See `indexer-schema` for full syntax (single-field, composite, DESC direction).
