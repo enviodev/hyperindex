@@ -308,7 +308,7 @@ impl ProjectTemplate {
                     .iter()
                     .map(|p| {
                         let ts_type = Self::to_envio_dts_type(
-                            &abi_to_type_ident(&p.kind).to_ts_type_string(),
+                            &abi_to_type_ident(&p.received_kind()).to_ts_type_string(),
                         );
                         format!("readonly {}: {}", p.name, ts_type)
                     })

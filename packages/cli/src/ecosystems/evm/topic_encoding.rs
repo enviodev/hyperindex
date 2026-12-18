@@ -15,6 +15,19 @@ pub(crate) fn encode_indexed_topic_value(abi_type: &str, value: Value) -> Result
     Ok(format!("0x{}", faster_hex::hex_string(&topic)))
 }
 
+/// Whether an indexed param of `ty` is logged, and reaches handlers, as the
+/// keccak256 hash of its value rather than the value itself.
+pub(crate) fn is_hashed_when_indexed(ty: &DynSolType) -> bool {
+    matches!(
+        ty,
+        DynSolType::String
+            | DynSolType::Bytes
+            | DynSolType::Array(_)
+            | DynSolType::FixedArray(..)
+            | DynSolType::Tuple(_)
+    )
+}
+
 /// The topic an indexed param of type `ty` holding `value` carries.
 pub(crate) fn topic_of(ty: &DynSolType, value: DynSolValue, abi_type: &str) -> Result<Vec<u8>> {
     Ok(match ty {

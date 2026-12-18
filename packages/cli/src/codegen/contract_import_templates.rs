@@ -591,31 +591,36 @@ impl Param {
     fn from_event_param(flattened_event_param: FlattenedEventParam) -> Result<Self> {
         use crate::config_parsing::abi_compat::AbiType;
 
-        let js_name = flattened_event_param.event_param.name.clone();
-        let type_ident = abi_to_type_ident(&flattened_event_param.event_param.kind);
-        let default_value_typescript = type_ident.get_default_value_typescript();
+        let event_param = &flattened_event_param.event_param;
+        // Every shape below follows what the handler receives.
+        let kind = event_param.received_kind();
+        let type_ident = abi_to_type_ident(&kind);
+        // Simulate takes a bytesN param only at its full length.
+        let default_value_typescript = if let AbiType::FixedBytes(len) = kind {
+            format!("\"0x{}\" as const", "00".repeat(len))
+        } else {
+            type_ident.get_default_value_typescript()
+        };
 
         // Detect tuple / array-of-tuple params. These get flattened to a
         // single JSON entity column instead of per-field expansion, so the
         // contract-import path handles every ABI shape uniformly.
         let is_tuple = |kind: &AbiType| matches!(kind, AbiType::Tuple(_));
-        let kind = &flattened_event_param.event_param.kind;
-        let holds_tuples = is_tuple(kind)
-            || matches!(kind, AbiType::Array(inner) | AbiType::FixedArray(inner, _) if is_tuple(inner));
+        let holds_tuples = is_tuple(&kind)
+            || matches!(&kind, AbiType::Array(inner) | AbiType::FixedArray(inner, _) if is_tuple(inner));
         let json_type = holds_tuples.then_some(type_ident);
 
         Ok(Param {
-            js_name,
+            js_name: event_param.name.clone(),
             entity_key: flattened_event_param.get_entity_key(),
             event_key: flattened_event_param.get_event_param_key(),
-            graphql_type: FieldType::from_dyn_sol_type(
-                &flattened_event_param.event_param.kind.to_dyn_sol_type(),
-            )
-            .context(format!(
-                "Converting eth event param '{}' to gql scalar",
-                flattened_event_param.event_param.name
-            ))?,
-            is_eth_address: matches!(flattened_event_param.event_param.kind, AbiType::Address),
+            graphql_type: FieldType::from_dyn_sol_type(&kind.to_dyn_sol_type()).context(
+                format!(
+                    "Converting eth event param '{}' to gql scalar",
+                    event_param.name
+                ),
+            )?,
+            is_eth_address: matches!(kind, AbiType::Address),
             json_type,
             default_value_typescript,
         })
@@ -938,6 +943,18 @@ mod test {
         let template = get_test_template_helper("json-bigint-events-config.yaml");
         let content = template.imported_contracts[0].generate_typescript_handler_content(false);
         insta::assert_snapshot!(content);
+    }
+
+    #[test]
+    fn params_are_stored_and_simulated_as_the_handler_receives_them() {
+        let template = get_test_template_helper("indexed-hashed-events-config.yaml");
+        let contract = &template.imported_contracts[0];
+        insta::assert_snapshot!(format!(
+            "{}\n// ---- handler ----\n{}\n// ---- test ----\n{}",
+            template.render_schema_graphql(),
+            contract.generate_typescript_handler_content(false),
+            contract.generate_typescript_test_content(false, template.first_chain_id),
+        ));
     }
 
     #[test]
