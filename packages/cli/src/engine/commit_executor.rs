@@ -282,7 +282,9 @@ impl Engine {
                 if let Some(Done::Finalize) = self.on_written() {
                     // Only after the commit: readiness never runs ahead of
                     // the `ready_at` a restart reads back.
-                    self.state().mark_ready(&self.chains, ready_at);
+                    let mut state = self.state();
+                    state.mark_ready(&self.chains, ready_at);
+                    state.commits.queue.record_written_ready_at(ready_at);
                 }
                 Ok(())
             }

@@ -606,6 +606,11 @@ let run = async (
       | None =>
         let promise = (
           async () => {
+            // Persist before stopping, else a resumed indexer reads chain
+            // metadata older than this run's.
+            try client->IndexerForTests.flushChainMeta catch {
+            | _ => ()
+            }
             await waitForCommits(~timeoutMillis=30_000.)
             state->HostState.stop
             // Tests deliberately leave handlers that never resolve, which pins

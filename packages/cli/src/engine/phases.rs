@@ -171,6 +171,19 @@ impl Engine {
         }
     }
 
+    /// Queues the chain metadata the throttle holds back for the next write
+    /// now: what a test stopping its run writes before the stop.
+    pub(crate) fn flush_chain_meta(self: &Arc<Self>) {
+        {
+            let mut state = self.state();
+            if state.stopped || !state.commits.queue.has_staged_chain_meta() {
+                return;
+            }
+            state.commits.queue.enqueue(Commit::ChainMeta(Vec::new()));
+        }
+        self.kick_commits();
+    }
+
     fn throttle_chain_meta(self: &Arc<Self>) {
         let wait_ms = {
             let mut state = self.state();

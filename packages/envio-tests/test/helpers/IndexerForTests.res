@@ -126,6 +126,10 @@ let makeClient = (
 @send external releaseRealtimeNative: (Core.testingAddon, Indexer.t) => unit = "releaseRealtime"
 let releaseRealtime = indexer => Core.getAddon().testing->releaseRealtimeNative(indexer)
 
+@send external flushChainMetaNative: (Core.testingAddon, Indexer.t) => unit = "flushChainMeta"
+// Writes the chain metadata the throttle holds back, as a drained stop would.
+let flushChainMeta = indexer => Core.getAddon().testing->flushChainMetaNative(indexer)
+
 // A storage call the engine makes: its writes, the rollback's reads and the
 // index build. Told once before the call runs (`#start`) and once after it
 // (`#end`, with the call's `error` if it failed), with what the call carries

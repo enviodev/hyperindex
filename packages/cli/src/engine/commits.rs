@@ -490,6 +490,19 @@ impl<S: Staged> CommitQueue<S> {
         self.chain_meta_dirty
     }
 
+    /// Takes a `ready_at` the finalize wrote as written, so staging it
+    /// again is no change.
+    pub(crate) fn record_written_ready_at(&mut self, ready_at: f64) {
+        for meta in self.chain_meta.values_mut() {
+            meta.ready_at.get_or_insert(ready_at);
+        }
+    }
+
+    /// Whether chain metadata waits for a write.
+    pub(crate) fn has_staged_chain_meta(&self) -> bool {
+        self.chain_meta_dirty
+    }
+
     fn take_chain_meta(&mut self) -> Vec<ChainMeta> {
         if std::mem::take(&mut self.chain_meta_dirty) {
             self.chain_meta.values().cloned().collect()

@@ -89,6 +89,14 @@ pub(crate) fn release_realtime(env: Env, indexer: &Indexer) -> napi::Result<()> 
     indexer.release_realtime(env)
 }
 
+/// Writes `indexer`'s chain metadata without waiting out its throttle, as a
+/// stop that drains the run would. `activity().isCommitting` says when it
+/// landed.
+#[napi(namespace = "testing")]
+pub(crate) fn flush_chain_meta(env: Env, indexer: &Indexer) -> napi::Result<()> {
+    indexer.flush_chain_meta(env)
+}
+
 /// What a split run's worker would report to its supervisor: `indexer`'s
 /// snapshot with JavaScript's counters and runtime, `host`.
 #[napi(namespace = "testing")]

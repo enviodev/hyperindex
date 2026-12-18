@@ -349,6 +349,11 @@ impl Indexer {
     }
 
     /// The supervisor's go-ahead: every chain of the run reached the head.
+    pub(crate) fn flush_chain_meta(&self, env: Env) -> napi::Result<()> {
+        self.engine()?.flush_chain_meta();
+        run_woken(env)
+    }
+
     pub(crate) fn release_realtime(&self, env: Env) -> napi::Result<()> {
         self.engine()?.release_realtime();
         run_woken(env)
