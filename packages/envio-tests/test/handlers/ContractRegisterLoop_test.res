@@ -165,7 +165,7 @@ describe("contractRegister loop", () => {
       })
       await indexer.getRollbackReadyPromise()
       gate.release()
-      sourceMock.drainPendingItemsQueries()
+      await sourceMock.drainPendingItemsQueries()
       await indexer.waitUntilIdle()
       t.expect(await dynamicAddresses(indexer)).toEqual([])
     },
@@ -228,7 +228,7 @@ describe("contractRegister loop", () => {
         ],
       })
       await indexer.getRollbackReadyPromise()
-      sourceMock.drainPendingItemsQueries()
+      await sourceMock.drainPendingItemsQueries()
       await sourceMock.expectItemsQueries([
         {partitionId: "0", reply: LeavePending},
         {partitionId: "1", reply: LeavePending},
@@ -381,7 +381,7 @@ describe("contractRegister loop", () => {
         ],
       })
       await indexer.getRollbackReadyPromise()
-      sourceMock.drainPendingItemsQueries()
+      await sourceMock.drainPendingItemsQueries()
       await sourceMock.expectItemsQueries([
         {partitionId: "0", reply: LeavePending},
         {partitionId: "1", reply: LeavePending},
