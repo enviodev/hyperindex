@@ -374,8 +374,7 @@ pub struct AddressesInput {
     pub chain_ids: Vec<i64>,
     pub addresses: Vec<Buffer>,
     pub contract_ids: Vec<u32>,
-    /// Left out for a key.
-    pub registration_blocks: Option<Vec<i32>>,
+    pub registration_blocks: Vec<i32>,
 }
 
 pub(crate) fn stored_effect_cache(stored: StoredCache) -> StoredEffectCache {
@@ -1020,12 +1019,12 @@ fn frontier(rows: &str, input: FrontierInput) -> napi::Result<Frontier> {
 }
 
 pub(crate) fn addresses(addresses: AddressesInput) -> napi::Result<Addresses> {
-    let mut lengths = vec![
+    let lengths = [
         addresses.chain_ids.len(),
         addresses.addresses.len(),
         addresses.contract_ids.len(),
+        addresses.registration_blocks.len(),
     ];
-    lengths.extend(addresses.registration_blocks.as_ref().map(Vec::len));
     same_length("address", &lengths)?;
     Ok(Addresses {
         chain_ids: addresses.chain_ids,
@@ -1035,7 +1034,7 @@ pub(crate) fn addresses(addresses: AddressesInput) -> napi::Result<Addresses> {
             .map(|bytes| bytes.to_vec())
             .collect(),
         contract_ids: addresses.contract_ids,
-        registration_blocks: addresses.registration_blocks.unwrap_or_default(),
+        registration_blocks: addresses.registration_blocks,
     })
 }
 

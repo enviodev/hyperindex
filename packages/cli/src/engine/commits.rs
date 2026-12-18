@@ -324,9 +324,15 @@ impl<S: Staged> BatchCommit<S> {
         frontier
     }
 
+    /// What processing holds back on: the entity and effect cache changes,
+    /// and the items.
     fn staged_rows(&self) -> usize {
         self.staged
             .iter()
+            .filter(|part| match part.table {
+                StagedTable::Changes { .. } | StagedTable::EffectCache { .. } => true,
+                StagedTable::RawEvents | StagedTable::Deliveries => false,
+            })
             .map(|part| part.rows.rows())
             .sum::<usize>()
             + self.items
@@ -387,13 +393,6 @@ pub(crate) enum Commit<S> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Outcome {
     Committed,
-    /// Nothing of it committed: the same commit is written again.
-    Unwritten,
-    /// The connection went while the COMMIT was on its way, and the frontier
-    /// read back says whether it landed.
-    Uncertain {
-        landed: bool,
-    },
     /// Nothing is sent after it.
     Failed,
 }
@@ -424,16 +423,6 @@ enum InFlight {
     },
     ChainMeta,
     Finalize,
-}
-
-/// What the executor does after reporting an outcome.
-#[derive(Debug, PartialEq)]
-pub(crate) enum Next {
-    /// Write the same commit again.
-    Retry,
-    Done(Done),
-    /// The queue failed: nothing more is sent.
-    Stop,
 }
 
 /// Commits waiting, the one in flight, and the chains' latest metadata.
@@ -583,24 +572,14 @@ impl<S: Staged> CommitQueue<S> {
 
     /// Reports how the commit in flight went. The committed frontier only
     /// moves on a batch that committed.
-    pub(crate) fn on_outcome(&mut self, outcome: Outcome, ids: &mut CheckpointIds) -> Next {
-        let Some(in_flight) = self.in_flight.take() else {
-            return Next::Stop;
-        };
-        let landed = match outcome {
-            Outcome::Committed | Outcome::Uncertain { landed: true } => true,
-            Outcome::Unwritten | Outcome::Uncertain { landed: false } => {
-                self.in_flight = Some(in_flight);
-                return Next::Retry;
-            }
-            Outcome::Failed => {
-                self.failed = true;
-                self.queued.clear();
-                return Next::Stop;
-            }
-        };
-        debug_assert!(landed);
-        Next::Done(match in_flight {
+    pub(crate) fn on_outcome(&mut self, outcome: Outcome, ids: &mut CheckpointIds) -> Option<Done> {
+        let in_flight = self.in_flight.take()?;
+        if outcome == Outcome::Failed {
+            self.failed = true;
+            self.queued.clear();
+            return None;
+        }
+        Some(match in_flight {
             InFlight::Batch {
                 frontier,
                 checkpoints,
@@ -683,9 +662,7 @@ mod tests {
             1 => Just(Step::ChainMeta),
             1 => Just(Step::Finalize),
             6 => prop_oneof![
-                4 => Just(Outcome::Committed),
-                1 => Just(Outcome::Unwritten),
-                1 => any::<bool>().prop_map(|landed| Outcome::Uncertain { landed }),
+                6 => Just(Outcome::Committed),
                 1 => Just(Outcome::Failed),
             ]
             .prop_map(Step::Write),
@@ -884,11 +861,8 @@ mod tests {
             if self.in_flight.is_none() {
                 return;
             }
-            match self.queue.on_outcome(outcome, &mut self.ids) {
-                Next::Retry => {}
-                Next::Done(_) => self.in_flight = None,
-                Next::Stop => self.in_flight = None,
-            }
+            self.queue.on_outcome(outcome, &mut self.ids);
+            self.in_flight = None;
             for (chain_id, &id) in &self.ids.committed {
                 assert!(
                     id >= self.committed_before.get(chain_id).copied().unwrap_or(0),

@@ -464,12 +464,11 @@ impl Engine {
             ("clickhouse", staged.clickhouse_staging_seconds),
         ] {
             if seconds > 0. {
-                state
+                *state
                     .counters
-                    .storage_writes
+                    .unwritten_staging_seconds
                     .entry(store.to_string())
-                    .or_default()
-                    .seconds += seconds;
+                    .or_default() += seconds;
             }
         }
         Ok(parts)

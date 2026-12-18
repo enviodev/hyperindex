@@ -248,7 +248,7 @@ impl Engine {
     }
 
     pub(super) async fn exit(self: &Arc<Self>) -> Step {
-        if self.state().phase == Phase::Exited {
+        if self.state().has_exited {
             return Ok(());
         }
         // A test indexer run fails rather than succeed when an item it
@@ -276,9 +276,9 @@ impl Engine {
         // A reorg found while it drained parks a rollback to recover instead.
         let should_exit = {
             let mut state = self.state();
-            let should_exit = !state.reorg.is_resolving() && state.phase != Phase::Exited;
+            let should_exit = !state.reorg.is_resolving() && !state.has_exited;
             if should_exit {
-                state.phase = Phase::Exited;
+                state.has_exited = true;
             }
             should_exit
         };

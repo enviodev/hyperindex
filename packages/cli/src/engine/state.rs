@@ -24,9 +24,6 @@ pub(crate) enum Phase {
     CaughtUp,
     /// The indexes the chains owe are committed.
     Realtime,
-    /// Every chain is processed to its end block and written, and the host
-    /// was told so. Only a reorg found while it drained keeps a run from it.
-    Exited,
 }
 
 /// A reorg being resolved: from its detection until its rollback is
@@ -216,6 +213,9 @@ pub(crate) struct RunCounters {
     pub(crate) stalled_on_storage_write_seconds: f64,
     /// By store name.
     pub(crate) storage_writes: BTreeMap<String, Timed>,
+    /// By store name: the staging time of batches not yet written, counted
+    /// with the store's next write.
+    pub(crate) unwritten_staging_seconds: BTreeMap<String, f64>,
     /// By entity name.
     pub(crate) history_prunes: BTreeMap<String, Timed>,
     pub(crate) rollback_seconds: f64,
@@ -317,6 +317,10 @@ pub(crate) struct IndexerState {
     pub(crate) reorg_epoch: u64,
     pub(crate) processed_batches_count: u64,
     pub(crate) reported_arrival_at_head: bool,
+    /// The run has told the host it is over, which it does once: a batch
+    /// still in flight, or a step while the host waits for its deliveries to
+    /// be sent, can find every chain done again.
+    pub(crate) has_exited: bool,
     pub(crate) counters: RunCounters,
     /// Same order as `Engine.chains`: by chain id.
     pub(crate) chains: Vec<ChainState>,
@@ -347,15 +351,14 @@ impl IndexerState {
             reorg_epoch: 0,
             processed_batches_count: 0,
             reported_arrival_at_head: false,
+            has_exited: false,
             counters: RunCounters::default(),
             chains,
         }
     }
 
-    /// An exited run stays as it was: exiting only follows realtime or an
-    /// end block, and nothing reads it after.
     pub(crate) fn is_realtime(&self) -> bool {
-        self.phase >= Phase::Realtime
+        self.phase == Phase::Realtime
     }
 
     /// A fetch response or new-block wait is stale once the run stopped or a
@@ -479,7 +482,7 @@ impl IndexerState {
 
     /// The deferred indexes and `ready_at` are committed.
     pub(crate) fn enter_realtime(&mut self) {
-        self.phase = self.phase.max(Phase::Realtime);
+        self.phase = Phase::Realtime;
     }
 
     /// Drops in-flight fetches and waiters, and the pending queries with

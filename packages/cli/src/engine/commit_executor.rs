@@ -16,7 +16,7 @@ use serde_json::json;
 
 use super::checkpoints::WrittenOnChain;
 use super::commits::{
-    self, BatchCommit, Commit, Done, Frontier, Next, Outcome, PendingRollback, Staged, StagedTable,
+    self, BatchCommit, Commit, Done, Frontier, Outcome, PendingRollback, Staged, StagedTable,
 };
 use super::history::{self, HistoryPolicy};
 use super::host::{ChainBlock, HostRequest};
@@ -178,10 +178,11 @@ impl Engine {
         }
     }
 
-    /// Everything queued so far is written.
+    /// Everything queued so far is written, and the prune after the last
+    /// write has ended: what reads storage next never races its deletes.
     pub(super) async fn drain_commits(self: &Arc<Self>) -> Step {
         self.kick_commits();
-        self.wait_for_commits(|state| state.commits.queue.is_empty())
+        self.wait_for_commits(|state| state.commits.queue.is_empty() && !state.commits.is_writing)
             .await
     }
 
@@ -291,19 +292,13 @@ impl Engine {
         }
     }
 
-    /// Reports the commit in flight as committed.
+    /// Reports the commit in flight as committed: what it was.
     fn on_written(&self) -> Option<Done> {
-        self.report(Outcome::Committed)
-    }
-
-    /// What the commit in flight did. Done once it landed.
-    fn report(&self, outcome: Outcome) -> Option<Done> {
         let mut state = self.state();
         let commits = &mut state.commits;
-        match commits.queue.on_outcome(outcome, &mut commits.ids) {
-            Next::Done(done) => Some(done),
-            Next::Retry | Next::Stop => None,
-        }
+        commits
+            .queue
+            .on_outcome(Outcome::Committed, &mut commits.ids)
     }
 
     fn fail_write(&self, cause: String) -> StepError {
@@ -340,14 +335,14 @@ impl Engine {
             self.prune_concurrent(targets.as_ref()),
         )
         .await;
-        let (timings, outcome) = written?;
+        let timings = written?;
 
         let Some(Done::Batch {
             committed,
             checkpoints,
             written_blocks,
             rollback_floors,
-        }) = self.report(outcome)
+        }) = self.on_written()
         else {
             return Ok(());
         };
@@ -363,12 +358,18 @@ impl Engine {
                 chain_state.record_written_checkpoints(written);
             }
             for (store, seconds) in timings {
+                let store = store_name(store);
+                let staging_seconds = state
+                    .counters
+                    .unwritten_staging_seconds
+                    .remove(store)
+                    .unwrap_or(0.);
                 state
                     .counters
                     .storage_writes
-                    .entry(store_name(store).to_string())
+                    .entry(store.to_string())
                     .or_default()
-                    .record(seconds);
+                    .record(seconds + staging_seconds);
             }
         }
         self.host.tell(HostRequest::Committed {
@@ -398,19 +399,15 @@ impl Engine {
         self: &Arc<Self>,
         batch: Arc<Batch>,
         moved: &Frontier,
-    ) -> Step<(Vec<(Store, f64)>, Outcome)> {
-        const FOUND_LANDED: Outcome = Outcome::Uncertain { landed: true };
+    ) -> Step<Vec<(Store, f64)>> {
         let may_have_landed = std::sync::atomic::AtomicBool::new(false);
         let may_have_landed = &may_have_landed;
         self.retry_until_reachable("batch write", || {
             let batch = batch.clone();
             async move {
                 use std::sync::atomic::Ordering;
-                if may_have_landed.load(Ordering::SeqCst) {
-                    if self.has_batch_landed(moved).await? {
-                        return Ok((Vec::new(), FOUND_LANDED));
-                    }
-                    self.report(Outcome::Uncertain { landed: false });
+                if may_have_landed.load(Ordering::SeqCst) && self.has_batch_landed(moved).await? {
+                    return Ok(Vec::new());
                 }
                 let stores = self.commit.stores.clone();
                 let details_of = batch.clone();
@@ -434,7 +431,7 @@ impl Engine {
                     )
                     .await;
                 match written {
-                    Ok(timings) => Ok((timings, Outcome::Committed)),
+                    Ok(timings) => Ok(timings),
                     Err(WriteError::Uncertain(_)) if moved.is_empty() => {
                         Err(CallError::Failed(LANDING_UNKNOWN_MESSAGE.to_string()))
                     }
@@ -442,10 +439,7 @@ impl Engine {
                         may_have_landed.store(true, Ordering::SeqCst);
                         Err(CallError::Lost(describe(&failure)))
                     }
-                    Err(WriteError::Unwritten(failure)) => {
-                        self.report(Outcome::Unwritten);
-                        Err(CallError::Lost(describe(&failure)))
-                    }
+                    Err(WriteError::Unwritten(failure)) => Err(CallError::Lost(describe(&failure))),
                     // A COMMIT cut off on its way can reach the server after
                     // the batch was looked for. Writing it again then waits on
                     // that transaction's rows and collides with it on the
@@ -453,7 +447,7 @@ impl Engine {
                     // for once more.
                     Err(WriteError::Failed(failure)) if may_have_landed.load(Ordering::SeqCst) => {
                         if self.has_batch_landed(moved).await? {
-                            Ok((Vec::new(), FOUND_LANDED))
+                            Ok(Vec::new())
                         } else {
                             Err(CallError::refused(failure))
                         }
@@ -732,7 +726,7 @@ impl Engine {
                     "Failed to prune stale entity history",
                     &json!({
                         "entityName": entity.name,
-                        "safeCheckpoints": safe_checkpoints_param(targets),
+                        "safeCheckpoints": safe_checkpoints_param(self.commit.history_policy.sequence, targets),
                         "err": format!("{error:#}"),
                     }),
                 ),
@@ -757,7 +751,7 @@ impl Engine {
                 Level::ERROR,
                 "Failed to prune stale checkpoints",
                 &json!({
-                    "safeCheckpoints": safe_checkpoints_param(targets),
+                    "safeCheckpoints": safe_checkpoints_param(self.commit.history_policy.sequence, targets),
                     "err": format!("{error:#}"),
                 }),
             );
@@ -814,14 +808,17 @@ fn write_details(batch: &Batch) -> serde_json::Value {
     })
 }
 
-fn safe_checkpoints_param(targets: &Targets) -> serde_json::Value {
-    json!(
-        targets
-            .safe_checkpoints
-            .iter()
-            .map(|(chain_id, checkpoint_id)| (chain_id.to_string(), json!(checkpoint_id)))
-            .collect::<serde_json::Map<String, serde_json::Value>>()
-    )
+fn safe_checkpoints_param(sequence: commits::Sequence, targets: &Targets) -> serde_json::Value {
+    let by_chain: serde_json::Map<String, serde_json::Value> = targets
+        .safe_checkpoints
+        .iter()
+        .map(|(chain_id, checkpoint_id)| (chain_id.to_string(), json!(checkpoint_id)))
+        .collect();
+    let sequence = match sequence {
+        commits::Sequence::PerChain => "PerChain",
+        commits::Sequence::SharedAcrossChains => "SharedAcrossChains",
+    };
+    json!({ "sequence": sequence, "byChain": by_chain })
 }
 
 fn store_name(store: Store) -> &'static str {

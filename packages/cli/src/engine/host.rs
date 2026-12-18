@@ -33,7 +33,7 @@ pub struct RuntimeActivity {
     pub is_committing: bool,
 }
 
-/// Where a batch or a rollback leaves a chain, as storage writes it.
+/// Where a batch or a rollback leaves a chain.
 #[napi(object, object_from_js = false)]
 pub struct ProgressedChain {
     pub chain_id: i64,

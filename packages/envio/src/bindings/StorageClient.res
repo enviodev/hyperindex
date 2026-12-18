@@ -50,8 +50,7 @@ type addresses = {
   chainIds: array<ChainId.t>,
   addresses: array<NodeJs.Buffer.t>,
   contractIds: array<int>,
-  // Left out for a key.
-  registrationBlocks?: array<int>,
+  registrationBlocks: array<int>,
 }
 
 // `chainId` is left out for a cross-chain cache.
