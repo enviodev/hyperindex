@@ -219,6 +219,7 @@ describe("Test indexer reports deleted ids with the entity's id type", () => {
       processChanges: [],
       effectCallsByCheckpoint: Dict.make(),
       stagedBatches: [],
+      unappliedAddresses: [],
     }
   }
 

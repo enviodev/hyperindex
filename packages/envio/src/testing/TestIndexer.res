@@ -27,6 +27,10 @@ type testIndexerState = {
   mutable effectCallsByCheckpoint: dict<dict<array<HostState.effectCall>>>,
   // What each batch staged, applied to `entities` once its write commits.
   mutable stagedBatches: array<(Batch.t, array<Persistence.updatedEntity>)>,
+  // Addresses storage committed for a batch whose commit JavaScript hasn't
+  // applied yet: a later write can land before the earlier one's
+  // `Committed` is handled.
+  mutable unappliedAddresses: array<AddressRows.row>,
 }
 
 let checkpointKey = (~chainId, ~blockNumber) =>
@@ -290,10 +294,26 @@ let applyCommitted = (state: testIndexerState, ~config, ~indexer: Indexer.t, ~fr
     }
   )
   state.stagedBatches = staged
+  let lastAppliedBlockByChain = Dict.make()
+  committed->Array.forEach(((batch, _)) =>
+    batch.checkpointChainIds->Array.forEachWithIndex((chainId, index) =>
+      lastAppliedBlockByChain->ChainId.Dict.set(
+        chainId,
+        batch.checkpointBlockNumbers->Array.getUnsafe(index),
+      )
+    )
+  )
+  let isApplied = (row: AddressRows.row) =>
+    switch lastAppliedBlockByChain->ChainId.Dict.dangerouslyGetNonOption(row.chainId) {
+    | Some(lastBlock) => row.registrationBlock <= lastBlock
+    | None => false
+    }
+  let rows = state.unappliedAddresses->Array.concat(indexer->Indexer.takeCommittedAddresses)
+  state.unappliedAddresses = rows->Array.filter(row => !isApplied(row))
   state->handleWriteBatch(
     ~config,
     ~updatedEntities=committed->Array.flatMap(((_, updated)) => updated),
-    ~registeredRows=indexer->Indexer.takeCommittedAddresses,
+    ~registeredRows=rows->Array.filter(isApplied),
     ~checkpointChainIds=committed->Array.flatMap(((batch, _)) => batch.checkpointChainIds),
     ~checkpointBlockNumbers=committed->Array.flatMap(((batch, _)) => batch.checkpointBlockNumbers),
     ~checkpointEventsProcessed=committed->Array.flatMap(((batch, _)) =>
@@ -674,6 +694,7 @@ let createTestIndexer = (): t<'processConfig> => {
     processChanges: [],
     effectCallsByCheckpoint: Dict.make(),
     stagedBatches: [],
+    unappliedAddresses: [],
   }
 
   // Per-instance in-memory storage over `state.entities`. Separate indexers
