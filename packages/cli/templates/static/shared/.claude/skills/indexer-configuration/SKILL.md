@@ -163,5 +163,6 @@ Add at top of file for IDE schema validation:
 - `event_decoder`: removed
 - `rpc_config`: replaced by `rpc:` under chains
 - `unordered_multichain_mode`: removed
+- `fallback_stall_timeout` on an `rpc`: never had an effect and is now rejected. A `for: fallback` RPC is asked for its height once no new block arrives for 20s in realtime; the indexer fetches from it, with a warning, only when it is more than one block ahead of the main source.
 
 > If something is unclear, use the `envio-docs` skill to search and read the latest documentation.

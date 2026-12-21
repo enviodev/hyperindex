@@ -30,9 +30,9 @@ use crate::clock::{Busy, Clock};
 use crate::logger::{BoundLogger, Level};
 
 /// How often a HyperSync source is asked for the height while nothing is
-/// pushing one: short enough that a chain at the head isn't held up behind
-/// it, long enough that waiting out a block isn't thousands of requests.
-const HYPERSYNC_POLLING_INTERVAL_MILLIS: u32 = 400;
+/// pushing one: while its stream reconnects, and on every block for HyperFuel,
+/// which has none. The same second an RPC source polls at by default.
+const HYPERSYNC_POLLING_INTERVAL_MILLIS: u32 = 1_000;
 
 const MISSING_API_TOKEN: &str =
     "An Envio API token is required for using HyperSync as a data-source.

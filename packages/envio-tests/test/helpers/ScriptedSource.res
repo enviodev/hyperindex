@@ -358,8 +358,8 @@ type t = {
   // Answering them is still up to the resolvers above.
   expectNewHeightCalls: (int, ~within: float=?) => promise<unit>,
   // Waits for at least `count` new height calls and accounts for all of them.
-  // For a step whose number of polls rides on the clock's jitter, such as a
-  // polling cadence started by a stall poke anywhere in its window.
+  // For a step whose number of polls rides on the clock's jitter, or on how
+  // many cadences a step spans, such as polling a stream found behind.
   expectNewHeightCallsAtLeast: int => promise<unit>,
   // Helpers only: waits for the next height call without accounting for the
   // test's height calls, for a step such as answering the first height. The

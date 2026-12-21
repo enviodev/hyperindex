@@ -343,8 +343,6 @@ pub(crate) struct RpcConfig {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) backoff_millis: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) fallback_stall_timeout: Option<u32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) query_timeout_millis: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) polling_interval: Option<u32>,
@@ -591,7 +589,6 @@ impl IndexerConfig {
                                 acceleration_additive: rpc.acceleration_additive,
                                 interval_ceiling: rpc.interval_ceiling,
                                 backoff_millis: rpc.backoff_millis,
-                                fallback_stall_timeout: rpc.fallback_stall_timeout,
                                 query_timeout_millis: rpc.query_timeout_millis,
                                 polling_interval: rpc.polling_interval,
                             })
