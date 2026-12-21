@@ -29,10 +29,14 @@ use crate::chain_buffer::{ChainBuffer, Ecosystem};
 use crate::clock::{Busy, Clock};
 use crate::logger::{BoundLogger, Level};
 
-/// How often a HyperSync source is asked for the height while nothing is
-/// pushing one: while its stream reconnects, and on every block for HyperFuel,
-/// which has none. The same second an RPC source polls at by default.
+/// How often a HyperSync source with a height stream is asked for the height
+/// while its stream isn't pushing one, as while it reconnects. The same second
+/// an RPC source polls at by default.
 const HYPERSYNC_POLLING_INTERVAL_MILLIS: u32 = 1_000;
+
+/// How often HyperFuel, which has no height stream, is asked for the height on
+/// every block: short enough that a chain at the head isn't held up behind it.
+const HYPERFUEL_POLLING_INTERVAL_MILLIS: u32 = 400;
 
 const MISSING_API_TOKEN: &str =
     "An Envio API token is required for using HyperSync as a data-source.
@@ -666,7 +670,11 @@ pub(crate) fn make_chain_sources(
             client: Arc::new(client),
             name: name.to_string(),
             source_for: SourceFor::Sync,
-            polling_interval: HYPERSYNC_POLLING_INTERVAL_MILLIS,
+            polling_interval: if streams {
+                HYPERSYNC_POLLING_INTERVAL_MILLIS
+            } else {
+                HYPERFUEL_POLLING_INTERVAL_MILLIS
+            },
             height_subscription: streams.then_some(HeightSubscriptionTarget::HyperSyncSse {
                 url: hyper_sync.url,
                 api_token,
@@ -855,6 +863,28 @@ mod tests {
                 ],
                 vec![("SvmHyperSync".to_string(), true)],
                 vec![("HyperFuel".to_string(), false)],
+            ]
+        );
+    }
+
+    #[test]
+    fn hyperfuel_polls_its_height_faster_than_a_hypersync_source_that_streams() {
+        let polling_interval = |ecosystem| {
+            sources(ecosystem, true, &[], &Logger::make_in_memory())
+                .iter()
+                .map(|source| (source.name.clone(), source.polling_interval))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            [
+                polling_interval("evm"),
+                polling_interval("svm"),
+                polling_interval("fuel")
+            ],
+            [
+                vec![("HyperSync".to_string(), 1_000)],
+                vec![("SvmHyperSync".to_string(), 1_000)],
+                vec![("HyperFuel".to_string(), 400)],
             ]
         );
     }

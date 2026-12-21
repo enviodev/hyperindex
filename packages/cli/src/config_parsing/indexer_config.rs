@@ -1591,15 +1591,6 @@ impl DataSource {
             if rpc.url.is_empty() {
                 continue;
             }
-            if rpc.fallback_stall_timeout.is_some() {
-                return Err(anyhow!(
-                    "`fallback_stall_timeout` on the rpc `{}` of chain {} has no effect: the \
-                     indexer asks a fallback for its height by itself whenever no new block \
-                     arrives. Remove it from config.yaml.",
-                    rpc.url,
-                    network.id
-                ));
-            }
             match parse_url(rpc.url.as_str()) {
                 None => {
                     return Err(anyhow!(

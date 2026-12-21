@@ -809,10 +809,11 @@ pub(crate) mod evm {
         #[serde(skip_serializing_if = "Option::is_none")]
         #[schemars(description = "After an error, how long to wait before retrying")]
         pub backoff_millis: Option<u32>,
-        /// Never had an effect. Read only to reject it with a message that says
-        /// so, rather than as an unknown field, and left out of the schema.
         #[serde(skip_serializing_if = "Option::is_none")]
-        #[schemars(skip)]
+        #[schemars(
+            description = "If a fallback RPC is provided, the amount of time in ms to wait before \
+                           kicking off the next provider"
+        )]
         pub fallback_stall_timeout: Option<u32>,
         #[serde(skip_serializing_if = "Option::is_none")]
         #[schemars(description = "How long to wait before cancelling an RPC request")]

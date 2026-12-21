@@ -594,6 +594,15 @@
           "format": "uint32",
           "minimum": 0
         },
+        "fallback_stall_timeout": {
+          "description": "If a fallback RPC is provided, the amount of time in ms to wait before kicking off the next provider",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
         "query_timeout_millis": {
           "description": "How long to wait before cancelling an RPC request",
           "type": [
