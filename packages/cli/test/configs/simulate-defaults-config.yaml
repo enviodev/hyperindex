@@ -1,7 +1,7 @@
 # yaml-language-server: $schema=../../../envio/evm.schema.json
 name: simulate-defaults-config
 schema: ../schemas/schema.graphql
-description: Params whose generated test value simulate checks by length, at the top level and inside a struct
+description: Params whose generated test value simulate checks, by length and as the hash an indexed param arrives as
 chains:
   - id: 1
     rpc:
@@ -12,4 +12,4 @@ chains:
       - name: Vault
         address: "0x99C9fc46f92E8a1c0deC1b1747d010903E884bE1"
         events:
-          - event: Shaped(uint256[2] pair, (bytes32 salt, address who, uint8[3] steps) data, bytes4[2] tags, uint256 value)
+          - event: Shaped((address holder, uint256 amount) indexed share, uint256[] indexed ids, string indexed label, uint256[2] pair, (bytes32 salt, address who, uint8[3] steps) data, bytes4[2] tags, uint256 value)

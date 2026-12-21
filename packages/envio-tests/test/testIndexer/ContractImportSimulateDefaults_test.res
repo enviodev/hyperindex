@@ -5,8 +5,9 @@
 @val external importMetaUrl: string = "import.meta.url"
 
 // The schema, handler and test `envio init` contract import generates for
-// params that simulate checks by length (`T[N]`, `bytesN`, inside a struct
-// too), run as the generated project would run them. The Rust test
+// params whose simulated value simulate checks (indexed params it takes as
+// their hash, `T[N]` and `bytesN` by length, inside a struct too), run as the
+// generated project would run them. The Rust test
 // `generated_test_values_are_ones_simulate_accepts` pins the snapshot read here
 // to what the generator writes.
 let cliDir = pathJoin([pathDirname(fileURLToPath(importMetaUrl)), "..", "..", "..", "cli"])

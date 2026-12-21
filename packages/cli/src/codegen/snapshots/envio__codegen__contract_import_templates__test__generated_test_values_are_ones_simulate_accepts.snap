@@ -4,6 +4,9 @@ expression: "format!(\"{}\\n// ---- handler ----\\n{}\\n// ---- test ----\\n{}\"
 ---
 type Vault_Shaped {
   id: ID!
+  share: String!
+  ids: String!
+  label: String!
   pair: [BigInt!]!
   data: Json!
   tags: [String!]!
@@ -23,6 +26,9 @@ import type {
 indexer.onEvent({ contract: "Vault", event: "Shaped" }, async ({ event, context }) => {
   const entity: Vault_Shaped = {
     id: `${event.chainId}_${event.block.number}_${event.logIndex}`,
+    share: event.params.share,
+    ids: event.params.ids,
+    label: event.params.label,
     pair: event.params.pair,
     data: {
       salt: event.params.data.salt,
@@ -50,6 +56,9 @@ describe("Vault contract Shaped event tests", () => {
       contract: "Vault" as const,
       event: "Shaped" as const,
       params: {
+        share: "0x0000000000000000000000000000000000000000000000000000000000000000" as const,
+        ids: "0x0000000000000000000000000000000000000000000000000000000000000000" as const,
+        label: "0x0000000000000000000000000000000000000000000000000000000000000000" as const,
         pair: [0n, 0n],
         data: {salt: "0x0000000000000000000000000000000000000000000000000000000000000000" as const, who: TestHelpers.Addresses.defaultAddress, steps: [0n, 0n, 0n]},
         tags: ["0x00000000" as const, "0x00000000" as const],
@@ -71,6 +80,9 @@ describe("Vault contract Shaped event tests", () => {
     // Creating the expected entity
     const expectedVaultShaped = {
       id: "1_0_0",
+      share: event.params.share,
+      ids: event.params.ids,
+      label: event.params.label,
       pair: event.params.pair,
       data: {
         salt: event.params.data.salt,

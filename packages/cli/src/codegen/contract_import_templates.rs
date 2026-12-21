@@ -954,20 +954,6 @@ mod test {
     }
 
     #[test]
-    fn params_are_stored_and_simulated_as_the_handler_receives_them() {
-        let template = get_test_template_helper("indexed-hashed-events-config.yaml");
-        let contract = &template.imported_contracts[0];
-        insta::assert_snapshot!(format!(
-            "{}\n// ---- handler ----\n{}\n// ---- test ----\n{}",
-            template.render_schema_graphql(),
-            contract.generate_typescript_handler_content(false),
-            contract.generate_typescript_test_content(false, template.first_chain_id),
-        ));
-    }
-
-    // `packages/envio-tests/test/testIndexer/ContractImportSimulateDefaults_test.res`
-    // runs this snapshot's handler and test through the test indexer.
-    #[test]
     fn generated_test_values_are_ones_simulate_accepts() {
         let template = get_test_template_helper("simulate-defaults-config.yaml");
         let contract = &template.imported_contracts[0];
