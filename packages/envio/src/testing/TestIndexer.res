@@ -898,7 +898,13 @@ let createTestIndexer = (): t<'processConfig> => {
                 ~indexer,
                 ~onStaged=(~batch, ~updatedEntities) =>
                   state.stagedBatches->Array.push((batch, updatedEntities))->ignore,
-                ~onCommitted=frontier => state->applyCommitted(~config, ~indexer, ~frontier),
+                // A write that lands after this run stopped belongs to its
+                // indexer alone: the next run has reset what it would apply to.
+                ~onCommitted=frontier =>
+                  switch hostStateRef.contents {
+                  | Some(hostState) if hostState->HostState.isStopped => ()
+                  | _ => state->applyCommitted(~config, ~indexer, ~frontier)
+                  },
                 ~registrations,
                 ~simulateByChainId,
                 ~effectRetries=false,

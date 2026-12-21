@@ -75,7 +75,7 @@ describe("A reorg detected while the indexes are built", () => {
       let source = source(1)
       // The build of the `Held` index waits on this lock, and nothing else of
       // the run touches the table.
-      let lock = TestPgSchema.client(~pgSchema=indexer.pgSchema, ~maxConnections=1)
+      let lock = indexer.postgresClient(~maxConnections=1, ())
       let _: array<unknown> = await lock->Sql.queryForTests("BEGIN;")
       let _: array<unknown> = await lock->Sql.queryForTests(
         `LOCK TABLE "${indexer.pgSchema}"."Held" IN ACCESS EXCLUSIVE MODE;`,
@@ -91,7 +91,7 @@ describe("A reorg detected while the indexes are built", () => {
           }),
         },
       ])
-      let observer = TestPgSchema.client(~pgSchema=indexer.pgSchema)
+      let observer = indexer.postgresClient()
       await Scenario.waitUntilAsync(
         () => observer->isWaitingOnLock(~pgSchema=indexer.pgSchema, ~tableName="Held"),
         ~message="the index build to wait on the lock",
@@ -153,8 +153,6 @@ describe("A reorg detected while the indexes are built", () => {
         [{id: "total", count: 5n}],
         [("total", Some(5n))],
       ))
-      let _ = await lock->StorageClient.close
-      let _ = await observer->StorageClient.close
     },
   )
 })

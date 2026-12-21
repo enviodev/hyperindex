@@ -95,8 +95,8 @@ describe("A write committing while a handler waits on a load", () => {
       ])
       await Scenario.waitUntil(() => isWriteHeld.contents, ~message="the first write to land")
 
-      let lock = TestPgSchema.client(~pgSchema=indexer.pgSchema, ~maxConnections=1)
-      let observer = TestPgSchema.client(~pgSchema=indexer.pgSchema)
+      let lock = indexer.postgresClient(~maxConnections=1, ())
+      let observer = indexer.postgresClient()
       let _: array<unknown> = await lock->Sql.queryForTests("BEGIN;")
       let _: array<unknown> = await lock->Sql.queryForTests(
         `LOCK TABLE "${indexer.pgSchema}"."Pool" IN ACCESS EXCLUSIVE MODE;`,
@@ -132,8 +132,6 @@ describe("A write committing while a handler waits on a load", () => {
       await indexer.advanceTime(0)
 
       let _: array<unknown> = await lock->Sql.queryForTests("COMMIT;")
-      let _ = await lock->StorageClient.close
-      let _ = await observer->StorageClient.close
       await Scenario.waitUntil(() => loaded.contents->Option.isSome, ~message="the handler's load")
 
       t.expect(loaded.contents).toEqual(Some([]))

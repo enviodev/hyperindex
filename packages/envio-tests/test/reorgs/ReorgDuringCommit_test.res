@@ -88,8 +88,8 @@ let reorgWhileCommitHeld = async (
   ])
   await indexer.getBatchWritePromise()
 
-  let lock = TestPgSchema.client(~pgSchema=indexer.pgSchema, ~maxConnections=1)
-  let observer = TestPgSchema.client(~pgSchema=indexer.pgSchema)
+  let lock = indexer.postgresClient(~maxConnections=1, ())
+  let observer = indexer.postgresClient()
   let _: array<unknown> = await lock->Sql.queryForTests("BEGIN;")
   let _: array<unknown> = await lock->Sql.queryForTests(
     `LOCK TABLE "${indexer.pgSchema}"."Counter" IN ACCESS EXCLUSIVE MODE;`,
@@ -137,8 +137,6 @@ let reorgWhileCommitHeld = async (
   source.getBlockHashesCalls->Utils.Array.clearInPlace
 
   let _: array<unknown> = await lock->Sql.queryForTests("COMMIT;")
-  let _ = await lock->StorageClient.close
-  let _ = await observer->StorageClient.close
 }
 
 let rollbackMessages = (indexer: IndexerRunner.t) =>

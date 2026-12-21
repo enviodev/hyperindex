@@ -42,7 +42,7 @@ describe("envio_processing_stalled_on_storage_write_seconds", () => {
     ~interceptStorage=call =>
       switch (call, holdWrite.contents) {
       | ({operation: "writeBatch", phase: #start}, Some(hold))
-        if call->IndexerForTests.storageCallDetail("changes") !== Some(JSON.Array([])) =>
+        if call->IndexerForTests.storageCallDetail("changes") != Some(JSON.Array([])) =>
         holdWrite := None
         hold()
       | _ => Promise.resolve()

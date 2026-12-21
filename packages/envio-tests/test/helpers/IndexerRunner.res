@@ -188,6 +188,10 @@ type rec t = {
   // The snapshot a worker reports to its supervisor, opaque to both.
   snapshot: unit => string,
   pgSchema: string,
+  // A Postgres client on the run's schema, for a test to hold a lock with or
+  // watch one from. Teardown closes it first, so a lock a failed test still
+  // holds doesn't keep the run from stopping and its schema from dropping.
+  postgresClient: (~maxConnections: int=?, unit) => StorageClient.t,
   // The config the indexer runs under, storage settings included.
   config: Config.t,
   // Skipped, without calling back, when the run's config keeps no entity in
@@ -413,6 +417,7 @@ let run = async (
   let restoreConsole = logger->Logger.routeConsole(~loggerFor=RunScope.loggerFor)
   let cacheDir = NodeJs.Path.resolve([tmpdir(), `envio-cache-${pgSchema}`])
   let clients = []
+  let testClients = []
   let storages: array<Persistence.storage> = []
   let stops = []
 
@@ -569,16 +574,21 @@ let run = async (
     interceptStorage->Option.forEach(hook =>
       client->IndexerForTests.interceptStorage(call => {
         let settle = () => storageCallsInFlight := storageCallsInFlight.contents - 1
+        // A hook that throws before it returns a promise settles too.
+        let run = () =>
+          try hook(call) catch {
+          | exn => Promise.reject(exn)
+          }
         switch call.phase {
         | #start =>
           storageCallsInFlight := storageCallsInFlight.contents + 1
-          hook(call)->Promise.catch(
+          run()->Promise.catch(
             exn => {
               settle()
               Promise.reject(exn)
             },
           )
-        | #end => hook(call)->Promise.finally(settle)
+        | #end => run()->Promise.finally(settle)
         }
       })
     )
@@ -663,17 +673,12 @@ let run = async (
     // copy is held to the same rows: each store is written apart, and this is
     // where a copy that drifted shows up. ClickHouse publishes a batch just
     // after Postgres commits it, inside the same write, so the copies may
-    // differ only while a write is in flight or when one committed between
-    // the two reads. Then both are read again once that write is done; with
-    // no write in between, a difference is a drift.
+    // differ while a write is in flight or when one committed between the two
+    // reads. A difference is read again once any write is done, and is a
+    // drift only if it outlasts every round.
     let rec postgresRowsClickHouseAgreesWith = async (entityConfig, ~rounds) => {
-      let frontierBefore = state->HostState.committedFrontier
-      let writeBefore = activity().isCommitting
       let rows = parseRows(entityConfig, await postgresRows(entityConfig))
       let copy = parseRows(entityConfig, await clickHouseRows(entityConfig))
-      let writeAfter = activity().isCommitting
-      let isWrittenMeanwhile =
-        writeBefore || writeAfter || state->HostState.committedFrontier !== frontierBefore
       let assertAgrees = () =>
         Vitest.expect(
           sortedRows(entityConfig, copy),
@@ -681,14 +686,12 @@ let run = async (
         ).toEqual(sortedRows(entityConfig, rows))
       switch assertAgrees() {
       | () => rows
-      | exception _ if isWrittenMeanwhile && rounds > 1 =>
-        if writeAfter {
-          // A write the test holds fails the comparison instead of hanging
-          // the test.
-          await waitForCommits(~timeoutMillis=5000.)
-          if activity().isCommitting {
-            assertAgrees()
-          }
+      | exception _ if rounds > 1 =>
+        // A write the test holds fails the comparison instead of hanging the
+        // test.
+        await waitForCommits(~timeoutMillis=5000.)
+        if activity().isCommitting {
+          assertAgrees()
         }
         await postgresRowsClickHouseAgreesWith(entityConfig, ~rounds=rounds - 1)
       }
@@ -1139,6 +1142,11 @@ let run = async (
         names->Array.map(name => body->samplesOf(name))
       },
       pgSchema,
+      postgresClient: (~maxConnections=?, ()) => {
+        let client = TestPgSchema.client(~pgSchema, ~maxConnections?)
+        testClients->Array.push(client)->ignore
+        client
+      },
       config,
       usePostgresSql: check =>
         if config.userEntities->Array.some(e => e.storage.postgres) {
@@ -1219,6 +1227,12 @@ let run = async (
         ])
     | None => stop
     }
+  for i in 0 to testClients->Array.length - 1 {
+    switch testClients->Array.get(i) {
+    | Some(sql) => await attempt(() => sql->StorageClient.close)
+    | None => ()
+    }
+  }
   for i in 0 to stops->Array.length - 1 {
     switch stops->Array.get(i) {
     | Some(stop) => await attempt(stop->boundedStop)

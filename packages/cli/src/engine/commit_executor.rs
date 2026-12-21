@@ -265,7 +265,7 @@ impl Engine {
             Commit::Finalize { chain_ids } => {
                 // Dated once everything before it is written, as the restart
                 // that reads it back would see it.
-                let ready_at = crate::indexer::readings::wall_clock_ms();
+                let ready_at = self.clock.wall_ms();
                 let chain_ids: Vec<i64> = chain_ids.into_iter().map(u64_to_js).collect();
                 let stores = self.commit.stores.clone();
                 let details_of = chain_ids.clone();
