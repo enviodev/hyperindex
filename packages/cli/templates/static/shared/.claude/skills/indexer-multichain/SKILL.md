@@ -46,15 +46,10 @@ type GlobalCounter @crossChain {   # one row shared by every chain
 ```
 
 `@crossChain` is only valid when `disable_default_cross_chain: true`. Without
-the flag entities are already cross-chain and codegen rejects the directive.
-
-Per-chain entities reserve the `chainId` column name (`chain_id` under
-`column_name_format: snake_case`), so a schema field can't claim it.
+the flag entities are already cross-chain.
 
 Outside a handler there is no chain in context, so the test indexer's
-chain-agnostic operations take one: `indexer.Counter.set({ id, count, chainId })`,
-and `indexer.Counter.get(id)` throws if the id exists on more than one chain.
-Narrow it with `indexer.Counter.getWhere({ chainId: { _eq: 1 } })`.
+chain-agnostic operations take one: `indexer.Counter.set({ id, count, chainId })`.
 
 ## Entity ID Namespacing
 

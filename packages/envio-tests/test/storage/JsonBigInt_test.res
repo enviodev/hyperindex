@@ -178,7 +178,7 @@ describe("Json fields from tuple params", () => {
         }),
       )
       .rejects.toThrow(
-        'Failed to insert items into table "WXTZ_EnforcedOptionSet": Do not know how to serialize a BigInt',
+        'Failed to insert items into table "WXTZ_EnforcedOptionSet": A bigint cannot be stored in the \`_enforcedOptions\` Json field: JSON has no bigint. Store it as a string, for example with \`.toString()\`.',
       );
   });
 });

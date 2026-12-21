@@ -18,6 +18,7 @@ The contributor guide, for people and agents. A rule that a tool checks is not w
 - Names say what the thing does, spelled out: `entityIdToKey`, not `idKey`. Types do the same: a domain type over a bare primitive, invalid states unrepresentable.
 - Text a user reads (an error, CLI help, a log line) uses the user's words and names the next action. An AI agent should be able to act on it.
 - A user-visible change updates `packages/envio/index.d.ts` and the user skills under `packages/cli/templates/static/shared/.claude/skills` in the same pull request.
+- A user skill holds what an agent needs before writing code. What a user learns only on hitting an error goes in the error message, which states the problem and the fix: never a skill. Every skill line is context every user pays for.
 - A test checks the whole value with one assert. A comment is for what the code cannot show: a constraint, an invariant, a quirk of something we don't own.
 
 ## Working with the maintainer

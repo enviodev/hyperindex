@@ -5,7 +5,7 @@ description: >-
   external I/O.
   Effect API with createEffect, S schema validation, context.effect(), preload
   optimization (handlers run twice), mode, timeout, retry, cache and rateLimit
-  options, returning a failure, migrating an effect without mode. To send a
+  options, returning a failure. To send a
   webhook or a message after indexing, see indexer-durable-delivery.
 metadata:
   managed-by: envio
@@ -56,7 +56,7 @@ indexer.onEvent(
 
 ## Failures, retry and timeout
 
-In the preload pass a call makes one attempt. If it fails, Envio ends that handler's preload run early (the handler still runs normally afterwards) and the handler's real run calls the effect again. Nothing is logged for a preload failure.
+In the preload pass a call makes one attempt. If it fails, Envio ends that handler's preload run early (the handler still runs normally afterwards) and the handler's real run calls the effect again.
 
 In the handler's real run a failed attempt (a throw, a rejection, or `timeout` passing) is retried with `retry.backoff` until an attempt returns, and indexing waits for it. A function that keeps throwing blocks indexing, with a warning at most once a minute naming the effect, the input and the error.
 
@@ -87,14 +87,6 @@ output: S.union([
 A returned failure is an output like any other, so `cache: true` stores it and the function is never called again for that input. Set `context.cache = false` before returning a failure, unless it is certain to stay the same.
 
 Never `try/catch` around `context.effect(...)` in a handler: branch on the returned value. In a preload run the error you would catch is Envio's own, and `context` stops working after it.
-
-## Migrating an effect without `mode`
-
-`createEffect` without `mode` is deprecated, and the indexer names such effects in a warning at start. To migrate each:
-
-1. Add `mode: "readWithSpeculativeInput"`, `crossChain`, `timeout` and `retry` as in the example above.
-2. A throw is now retried without end and blocks indexing. Keep throwing for a failure that may pass; catch one that will not pass and return it through `output` (see "Returning a failure"), with `context.cache = false` unless it should be stored.
-3. Remove `try/catch` around `context.effect(...)` in handlers and branch on the returned value. The call no longer throws there.
 
 ## Sending a message after the data is saved
 
@@ -222,6 +214,6 @@ const getBalance = createEffect(
 );
 ```
 
-A cross-chain effect can only call other cross-chain effects (it has no single chain to resolve a chain-scoped call against); a chain-scoped effect can call either. Reading `context.chain` on a cross-chain effect throws. Changing an effect's `crossChain` or `name` starts a fresh cache.
+A cross-chain effect can only call other cross-chain effects (it has no single chain to resolve a chain-scoped call against); a chain-scoped effect can call either. Changing an effect's `crossChain` or `name` starts a fresh cache.
 
 > If something is unclear, use the `envio-docs` skill to search and read the latest documentation.
