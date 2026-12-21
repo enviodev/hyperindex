@@ -1,20 +1,6 @@
 packages:
   - "packages/*"
   - "scenarios/*"
-minimumReleaseAgeExclude:
-  - '@oven/bun-darwin-aarch64@1.5.0'
-  - '@oven/bun-darwin-x64@1.5.0'
-  - '@oven/bun-freebsd-aarch64@1.5.0'
-  - '@oven/bun-freebsd-x64@1.5.0'
-  - '@oven/bun-linux-aarch64-android@1.5.0'
-  - '@oven/bun-linux-aarch64-musl@1.5.0'
-  - '@oven/bun-linux-aarch64@1.5.0'
-  - '@oven/bun-linux-x64-android@1.5.0'
-  - '@oven/bun-linux-x64-musl@1.5.0'
-  - '@oven/bun-linux-x64@1.5.0'
-  - '@oven/bun-windows-aarch64@1.5.0'
-  - '@oven/bun-windows-x64@1.5.0'
-  - bun@1.5.0
 
 # Bun puts its binary in place in its install script.
 allowBuilds:

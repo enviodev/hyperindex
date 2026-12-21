@@ -1,9 +1,11 @@
 import module from "node:module";
-import { fileURLToPath } from "node:url";
+import { existsSync } from "node:fs";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { unsupportedNodeMessage } from "./NodeVersion.mjs";
 
 const TS_URL = /\.[cm]?tsx?$/;
 const JSON_URL = /\.json($|\?)/;
+const RELATIVE_JS_SPECIFIER = /^\.\.?\/.*\.[cm]?jsx?$/;
 const BIG_DECIMAL_URL = new URL("./bigdecimal/BigDecimal.js", import.meta.url).href;
 const NOT_FOUND_CODES = new Set([
   "ERR_MODULE_NOT_FOUND",
@@ -41,6 +43,32 @@ const mapLoadedTsInStackFormatter = () => {
     formatter(error, callSites.map(toSourcePosition));
 };
 
+// Bun runs TypeScript itself: it transpiles, resolves as `moduleResolution:
+// "bundler"` does, imports JSON without an attribute, maps stack traces and
+// lowers `experimentalDecorators`. What's left is the `bignumber.js` redirect,
+// and a `.js` spelling whose TypeScript sibling exists too: Bun takes the
+// JavaScript file, and the addon's candidates put the TypeScript one first.
+const registerInBun = (addon) => {
+  const bigDecimalPath = fileURLToPath(BIG_DECIMAL_URL);
+  Bun.plugin({
+    name: "envio",
+    setup(build) {
+      build.onResolve({ filter: /^bignumber\.js$/ }, ({ importer }) =>
+        importer.includes("/node_modules/") ? undefined : { path: bigDecimalPath },
+      );
+      build.onResolve({ filter: RELATIVE_JS_SPECIFIER }, ({ path: specifier, importer }) => {
+        if (importer.includes("/node_modules/")) return undefined;
+        const parentUrl = pathToFileURL(importer).href;
+        for (const candidate of addon.tsResolveCandidates(specifier, parentUrl)) {
+          const candidatePath = fileURLToPath(new URL(candidate, parentUrl));
+          if (existsSync(candidatePath)) return { path: candidatePath };
+        }
+        return undefined;
+      });
+    },
+  });
+};
+
 // Node's own resolver still resolves every candidate the addon offers, so
 // package exports and conditions behave as they do without the hooks.
 export const register = (addon) => {
@@ -50,6 +78,11 @@ export const register = (addon) => {
   // The CLI checks this first thing; a test indexer gets here without it.
   const unsupported = unsupportedNodeMessage();
   if (unsupported !== undefined) throw new Error(unsupported);
+
+  if (typeof Bun !== "undefined") {
+    registerInBun(addon);
+    return;
+  }
 
   // Node ignores the source maps `loadTs` inlines unless this is on.
   module.setSourceMapsSupport(true);

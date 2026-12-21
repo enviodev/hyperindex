@@ -94,7 +94,7 @@ A few apps built with them, from the showcase:
 
 ## Getting started
 
-**Requirements**: Node.js 22.15 or newer, and Docker for local development. pnpm is recommended.
+**Requirements**: Node.js 22.15 or newer, or Bun (run the indexer with `bun --bun run dev`), and Docker for local development. pnpm is recommended.
 
 ```bash
 pnpx envio init

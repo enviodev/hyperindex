@@ -20,7 +20,7 @@ enum Direction {
   In = "in",
 }
 
-const logged = (value: () => number, _context: ClassMethodDecoratorContext) => value;
+const logged = (_target: object, _key: string, descriptor: PropertyDescriptor) => descriptor;
 
 class Counter {
   @logged

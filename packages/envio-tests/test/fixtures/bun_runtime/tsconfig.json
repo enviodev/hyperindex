@@ -16,6 +16,9 @@
     "noUncheckedIndexedAccess": true,
     "noImplicitOverride": true,
 
+    /* Legacy decorators, which both runtimes lower the same way: */
+    "experimentalDecorators": true,
+
     /* For running Envio: */
     "module": "ESNext",
     "moduleResolution": "bundler",
