@@ -5,21 +5,22 @@
 //! for the next deadline. The driver (`drive` in `mod.rs`) starts each task with
 //! the lock released, and each executor reports back with an outcome.
 //!
-//! Fetching, contractRegister runs, rollbacks, writing and the chain metadata
-//! throttle are decided here. Processing still decides inside its own async
-//! step: `Task::Process` starts it, and it reports what concerns the rest
-//! through `Outcome::Processing` and `Outcome::CommitQueued`.
+//! Fetching, contractRegister runs, processing, rollbacks, writing and the
+//! chain metadata throttle are all decided here.
 //!
 //! The decisions' modules import no clock, runtime, storage or JavaScript:
 //! time comes in as `Lent::now_ms` (`layers.rs` checks the imports).
 
 use std::collections::VecDeque;
 
+use super::batch::{Batch, ChainBeforeBatch, Prebuild};
+use super::commits::Commit;
 use super::contract_register::ContractRegisterRun;
 use super::history::HistoryPolicy;
+use super::process::{BatchRan, BatchRun};
 use super::prune::PrunableEntity;
 use super::rollback::{LoadRollback, RollbackRead};
-use super::state::{IndexerState, QueuedCommit};
+use super::state::IndexerState;
 use super::write::{CommittedBatch, PruneRun, WriteAttempt, WriteFailure, Written};
 use super::{ProcessingSettings, UNEXPECTED_ERROR_MESSAGE};
 use crate::fetching::chain::Chain;
@@ -37,6 +38,9 @@ pub(crate) struct Lent<'a> {
     /// The schema's entities, by index.
     pub(crate) prunable_entities: &'a [PrunableEntity],
     pub(crate) prune_interval_ms: f64,
+    /// Rows and items the commit queue may hold before processing waits for
+    /// writes.
+    pub(crate) in_memory_objects_target: usize,
     /// Chain metadata goes out on its own at most once per interval.
     pub(crate) chain_meta_interval_ms: f64,
     pub(crate) logger: &'a BoundLogger,
@@ -82,8 +86,23 @@ pub(crate) enum Task {
     Prune(PruneRun),
     /// Tell JavaScript a batch committed.
     TellCommitted(CommittedBatch),
-    /// Run batches while there is work.
-    Process,
+    /// Let JavaScript's event loop turn once. Answered with
+    /// `EventLoopTurned`.
+    TurnEventLoop,
+    /// Build a batch's items from the chains' buffers. Answered with
+    /// `BatchBuilt`.
+    BuildBatch {
+        chains: Vec<ChainBeforeBatch>,
+        is_realtime: bool,
+    },
+    /// Run a batch's handlers in JavaScript. Answered with `BatchRan`.
+    RunBatch(Box<BatchRun>),
+    /// Build the next batch's first items while this one's handlers run.
+    Prebuild(Prebuild),
+    /// Tell the supervisor this process arrived at the head.
+    TellArrivedAtHead,
+    /// Tell JavaScript the run is over.
+    TellExit,
     /// Answer `Woke` at this time.
     WakeAt { at_ms: f64, label: &'static str },
     /// Stop every loop and report the failure.
@@ -95,23 +114,19 @@ pub(crate) enum Task {
     },
 }
 
-/// What processing, which still decides inside its own async step, tells the
-/// rest of the engine.
-pub(crate) enum ProcessingEvent {
-    /// A batch moved its chains on or freed buffer room, or the run went
-    /// realtime: fetching may plan further.
-    MovedChains,
-    /// A batch changed the chains' metadata.
-    ChangedChainMeta,
-    /// The loop stopped running batches: a rollback found waiting runs now.
-    WentIdle,
-}
-
 /// What the engine hears about.
 pub(crate) enum Outcome {
     /// The run started: fetching and processing begin.
     Started,
-    Processing(ProcessingEvent),
+    /// A process holding realtime back may go on.
+    RealtimeReleased,
+    /// Write the chain metadata the throttle holds back now.
+    ChainMetaFlushed,
+    EventLoopTurned,
+    /// `Err(None)`: the run stopped.
+    BatchBuilt(Result<Batch, Option<String>>),
+    /// `Err(None)`: the run stopped.
+    BatchRan(Result<Box<BatchRan>, Option<String>>),
     /// A chain's sources saw a block above its known height.
     NewHeight {
         chain_index: usize,
@@ -146,8 +161,6 @@ pub(crate) enum Outcome {
     RollbackFailed {
         cause: String,
     },
-    /// Processing queued a commit.
-    CommitQueued(QueuedCommit),
     Wrote(Result<Written, WriteFailure>),
     /// A prune ended: its timings, by entity name.
     Pruned(Vec<(String, f64)>),
@@ -196,15 +209,23 @@ impl IndexerState {
         match outcome {
             Outcome::Started => {
                 self.plan_fetch(lent);
-                self.tasks.push(Task::Process);
+                self.kick_processing(lent);
             }
-            Outcome::Processing(ProcessingEvent::MovedChains) => self.plan_fetch(lent),
-            Outcome::Processing(ProcessingEvent::ChangedChainMeta) => self.stage_chain_meta(lent),
-            Outcome::Processing(ProcessingEvent::WentIdle) => self.advance_rollback(lent),
-            Outcome::CommitQueued(commit) => {
-                self.commits.queue.enqueue(commit);
-                self.write_next(lent);
+            Outcome::RealtimeReleased => {
+                self.hold_realtime = false;
+                // Every chain is parked at the head with no batch coming:
+                // only a pass through processing notices the hold is gone.
+                self.kick_processing(lent);
             }
+            Outcome::ChainMetaFlushed => {
+                if !self.stopped && self.commits.queue.has_staged_chain_meta() {
+                    self.commits.queue.enqueue(Commit::ChainMeta(Vec::new()));
+                    self.write_next(lent);
+                }
+            }
+            Outcome::EventLoopTurned => self.turned_event_loop(lent),
+            Outcome::BatchBuilt(built) => self.built_batch(lent, built),
+            Outcome::BatchRan(ran) => self.ran_batch(lent, ran),
             Outcome::Wrote(result) => self.apply_write(lent, result),
             Outcome::Pruned(timings) => self.apply_prune(lent, timings),
             Outcome::NewHeight {
@@ -292,7 +313,8 @@ pub(super) mod tests {
     use crate::engine::commits::Commit;
     use crate::engine::commits::{CheckpointIds, Frontier, Sequence};
     use crate::engine::history::HistoryPolicy;
-    use crate::engine::state::{BatchLoop, IndexerState, Reorg};
+    use crate::engine::process::Processing;
+    use crate::engine::state::{IndexerState, Reorg};
     use crate::engine::write::WritePayload;
     use crate::engine::write::Written;
     use crate::logger::Logger;
@@ -314,6 +336,15 @@ pub(super) mod tests {
         outcome: Outcome,
         now_ms: f64,
     ) -> Vec<String> {
+        tasks_after_doing(state, now_ms, |state, lent| state.handle(lent, outcome))
+    }
+
+    /// The tasks a decision queues at `now_ms`, named.
+    pub(in crate::engine) fn tasks_after_doing(
+        state: &mut IndexerState,
+        now_ms: f64,
+        decide: impl FnOnce(&mut IndexerState, &Lent),
+    ) -> Vec<String> {
         let settings = settings();
         let logger = Logger::make_in_memory().bind(Vec::new());
         let lent = Lent {
@@ -325,13 +356,14 @@ pub(super) mod tests {
             },
             prunable_entities: &[],
             prune_interval_ms: 30_000.,
+            in_memory_objects_target: 1_000,
             chain_meta_interval_ms: 500.,
             logger: &logger,
             now_ms,
             wall_ms: now_ms,
             jitter: &|delay_ms| delay_ms,
         };
-        state.handle(&lent, outcome);
+        decide(state, &lent);
         std::iter::from_fn(|| state.poll_task())
             .map(|task| match task {
                 Task::Fetch { chain_index, .. } => format!("Fetch {chain_index}"),
@@ -351,7 +383,12 @@ pub(super) mod tests {
                 ),
                 Task::Prune(run) => format!("Prune {:?}", run.entities),
                 Task::TellCommitted(_) => "TellCommitted".to_string(),
-                Task::Process => "Process".to_string(),
+                Task::TurnEventLoop => "TurnEventLoop".to_string(),
+                Task::BuildBatch { .. } => "BuildBatch".to_string(),
+                Task::RunBatch(_) => "RunBatch".to_string(),
+                Task::Prebuild(_) => "Prebuild".to_string(),
+                Task::TellArrivedAtHead => "TellArrivedAtHead".to_string(),
+                Task::TellExit => "TellExit".to_string(),
                 Task::WakeAt { at_ms, label } => format!("WakeAt {at_ms} {label}"),
                 Task::Fail { message, cause, .. } => format!("Fail {message} {cause:?}"),
             })
@@ -378,7 +415,7 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn stale_answers_and_kicks_during_a_reorg_start_nothing_and_a_failure_fails() {
+    fn stale_answers_start_nothing_and_a_failure_fails() {
         let mut state = state();
         state.invalidate_inflight_fetches();
         let stale_height = tasks_after(
@@ -390,12 +427,6 @@ pub(super) mod tests {
             },
             0.,
         );
-        state.reorg = Reorg::FindingDepth { chain_id: 1 };
-        let kicked_during_reorg = tasks_after(
-            &mut state,
-            Outcome::Processing(super::ProcessingEvent::MovedChains),
-            0.,
-        );
         let failed = tasks_after(
             &mut state,
             Outcome::FetchFailed {
@@ -405,9 +436,8 @@ pub(super) mod tests {
             0.,
         );
         assert_eq!(
-            (stale_height, kicked_during_reorg, failed),
+            (stale_height, failed),
             (
-                Vec::<String>::new(),
                 Vec::<String>::new(),
                 vec!["Fail No source answers Some(\"timeout\")".to_string()],
             )
@@ -418,37 +448,33 @@ pub(super) mod tests {
     fn chain_metadata_writes_at_once_then_wakes_once_per_interval() {
         let mut state = state();
         let mut steps = Vec::new();
-        for (buffer_block, now_ms, outcome) in [
-            (
-                10,
-                1_000.,
-                Outcome::Processing(super::ProcessingEvent::ChangedChainMeta),
-            ),
+        let changed = || {
+            Box::new(|state: &mut IndexerState, lent: &Lent| state.stage_chain_meta(lent))
+                as Box<dyn FnOnce(&mut IndexerState, &Lent)>
+        };
+        let answer = |outcome: Outcome| {
+            Box::new(move |state: &mut IndexerState, lent: &Lent| state.handle(lent, outcome))
+                as Box<dyn FnOnce(&mut IndexerState, &Lent)>
+        };
+        for (buffer_block, now_ms, decide) in [
+            (10, 1_000., changed()),
             (
                 10,
                 1_050.,
-                Outcome::Wrote(Ok(Written {
+                answer(Outcome::Wrote(Ok(Written {
                     timings: Vec::new(),
                     ready_at: None,
-                })),
+                }))),
             ),
-            (
-                20,
-                1_100.,
-                Outcome::Processing(super::ProcessingEvent::ChangedChainMeta),
-            ),
-            (
-                30,
-                1_200.,
-                Outcome::Processing(super::ProcessingEvent::ChangedChainMeta),
-            ),
-            (30, 1_500., Outcome::Woke { at_ms: 1_500. }),
+            (20, 1_100., changed()),
+            (30, 1_200., changed()),
+            (30, 1_500., answer(Outcome::Woke { at_ms: 1_500. })),
         ] {
             state
                 .commits
                 .queue
                 .stage_chain_meta(vec![chain_meta(buffer_block)]);
-            steps.push(tasks_after(&mut state, outcome, now_ms));
+            steps.push(tasks_after_doing(&mut state, now_ms, decide));
         }
         assert_eq!(
             steps,
@@ -465,8 +491,8 @@ pub(super) mod tests {
     #[test]
     fn a_rollback_waits_for_the_batch_then_for_the_writes_owed_then_reads_storage() {
         let mut state = state();
-        state.batch_loop = BatchLoop::Running {
-            requested_again: false,
+        state.processing = Processing::Running {
+            is_realtime_before: false,
         };
         state.reorg = Reorg::FoundDepth {
             chain_id: 1,
@@ -474,17 +500,15 @@ pub(super) mod tests {
         };
         state.commits.queue.stage_chain_meta(vec![chain_meta(10)]);
         state.commits.queue.enqueue(Commit::ChainMeta(Vec::new()));
-        let mut steps = vec![tasks_after(
+        let mut steps = vec![tasks_after_doing(
             &mut state,
-            Outcome::Processing(super::ProcessingEvent::MovedChains),
             0.,
+            IndexerState::advance_rollback,
         )];
-        state.batch_loop = BatchLoop::Idle;
-        steps.push(tasks_after(
-            &mut state,
-            Outcome::Processing(super::ProcessingEvent::WentIdle),
-            0.,
-        ));
+        steps.push(tasks_after_doing(&mut state, 0., |state, lent| {
+            state.processing = Processing::Idle;
+            state.advance_rollback(lent);
+        }));
         // Nothing moves while the write is in flight.
         steps.push(tasks_after(&mut state, Outcome::Woke { at_ms: 0. }, 0.));
         for _ in 0..2 {

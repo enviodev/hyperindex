@@ -67,7 +67,7 @@ impl IndexerState {
             return;
         }
         self.plan_fetch(lent);
-        self.tasks.push(Task::Process);
+        self.kick_processing(lent);
     }
 
     pub(super) fn apply_query_response(
@@ -110,7 +110,7 @@ impl IndexerState {
                 if has_registering_blocks {
                     self.start_contract_register(chain_index);
                 }
-                self.tasks.push(Task::Process);
+                self.kick_processing(lent);
             }
         }
     }

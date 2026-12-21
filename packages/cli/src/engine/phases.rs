@@ -5,17 +5,14 @@ use std::sync::Arc;
 
 use serde_json::json;
 
+use super::Engine;
 use super::batch::Batch;
 use super::chain::{Finished, REORG_THRESHOLD_ENTRY_MESSAGE};
-use super::commits::{ChainMeta, Commit};
-use super::host::HostRequest;
+use super::commits::ChainMeta;
 use super::state::{IndexerState, Phase};
-use super::tasks::ProcessingEvent;
-use super::{Engine, Step};
+use super::tasks::Outcome;
 use crate::fetching::chain::Chain;
-use crate::js_number::u64_to_js;
 use crate::logger::Level;
-use crate::sources::simulate::undelivered_message;
 
 impl IndexerState {
     pub(super) fn is_ready_to_enter_reorg_threshold(
@@ -135,112 +132,9 @@ impl IndexerState {
 }
 
 impl Engine {
-    /// Catching up switches the active source (sync to live): the waiter
-    /// parked during backfill is bound to the old one.
-    pub(super) fn switch_to_realtime_source(self: &Arc<Self>, is_realtime_before: bool) {
-        let switched = {
-            let mut state = self.state();
-            let switched = !is_realtime_before && state.is_realtime();
-            if switched {
-                state.invalidate_inflight_fetches();
-            }
-            switched
-        };
-        if switched {
-            self.report_processing(ProcessingEvent::MovedChains);
-        }
-    }
-
-    pub(super) fn report_arrival_at_head(&self) {
-        let arrived = {
-            let mut state = self.state();
-            let arrived = !state.reported_arrival_at_head
-                && state.hold_realtime
-                && state.has_arrived_at_head(&self.chains);
-            if arrived {
-                state.reported_arrival_at_head = true;
-            }
-            arrived
-        };
-        if arrived {
-            self.host.tell(HostRequest::ArrivedAtHead);
-        }
-    }
-
     /// Queues the chain metadata the throttle holds back for the next write
     /// now: what a test stopping its run writes before the stop.
     pub(crate) fn flush_chain_meta(self: &Arc<Self>) {
-        let has_staged_chain_meta = {
-            let state = self.state();
-            !state.stopped && state.commits.queue.has_staged_chain_meta()
-        };
-        if has_staged_chain_meta {
-            self.enqueue_commit(Commit::ChainMeta(Vec::new()));
-        }
-    }
-
-    /// The FinalizingIndexes phase: processing is paused while storage builds
-    /// every index the schema promises these chains and commits their
-    /// `ready_at`, once everything before it is written.
-    pub(super) async fn finalize_backfill(self: &Arc<Self>) -> Step {
-        // Whatever brought the process here, its chains say where they
-        // finished before it says what it does about that.
-        self.state().report_finished(&self.chains);
-        let chain_ids: Vec<u64> = self
-            .chains
-            .iter()
-            .map(|chain| chain.config.chain_id)
-            .collect();
-        let message = "Building database indexes. Indexing is paused until they are ready, which can take a while on a large database.";
-        let params = match chain_ids.as_slice() {
-            [chain_id] => json!({"chainId": u64_to_js(*chain_id)}),
-            chain_ids => {
-                json!({"chainIds": chain_ids.iter().copied().map(u64_to_js).collect::<Vec<_>>()})
-            }
-        };
-        self.logger.log(Level::INFO, message, &params);
-        self.enqueue_commit(Commit::Finalize { chain_ids });
-        self.drain_commits().await
-    }
-
-    pub(super) async fn exit(self: &Arc<Self>) -> Step {
-        if self.state().has_exited {
-            return Ok(());
-        }
-        // A test indexer run fails rather than succeed when an item it
-        // simulated never reached a handler: dead test input.
-        let undelivered: Vec<(u64, Vec<usize>)> = self
-            .chains
-            .iter()
-            .filter_map(|chain| {
-                let delivery = chain.simulate_delivery.as_ref()?;
-                Some((chain.config.chain_id, delivery.undelivered()))
-            })
-            .collect();
-        if let Some(message) = undelivered_message(&undelivered) {
-            self.fail(&message, None);
-            return Ok(());
-        }
-        // The last metadata goes out now, not after the throttle's interval.
-        {
-            let mut state = self.state();
-            let meta = state.chain_meta(&self.chains);
-            state.commits.queue.stage_chain_meta(meta);
-        }
-        self.enqueue_commit(Commit::ChainMeta(Vec::new()));
-        self.drain_commits().await?;
-        // A reorg found while it drained parks a rollback to recover instead.
-        let should_exit = {
-            let mut state = self.state();
-            let should_exit = !state.reorg.is_resolving() && !state.has_exited;
-            if should_exit {
-                state.has_exited = true;
-            }
-            should_exit
-        };
-        if should_exit {
-            self.host.tell(HostRequest::Exit);
-        }
-        Ok(())
+        self.drive(Outcome::ChainMetaFlushed);
     }
 }

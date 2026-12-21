@@ -12,7 +12,7 @@ use super::chain::RolledBackTo;
 use super::commits::{
     AddressKey, ChainProgress, Frontier, PendingRollback, RollbackFloors, Sequence,
 };
-use super::state::{BatchLoop, IndexerState, Reorg};
+use super::state::{IndexerState, Reorg};
 use super::tasks::{Lent, Task};
 use crate::logger::Level;
 
@@ -137,7 +137,7 @@ impl IndexerState {
             chain_id,
             target_block_number,
         };
-        if self.batch_loop != BatchLoop::Idle {
+        if !self.processing.is_idle() {
             lent.logger.log(
                 Level::TRACE,
                 "Waiting for batch to finish processing before executing rollback",
@@ -159,7 +159,7 @@ impl IndexerState {
             target_block_number,
         } = self.reorg
         {
-            if self.batch_loop != BatchLoop::Idle {
+            if !self.processing.is_idle() {
                 return;
             }
             lent.logger
@@ -356,7 +356,7 @@ impl IndexerState {
             events_processed_diff,
         });
         self.plan_fetch(lent);
-        self.tasks.push(Task::Process);
+        self.kick_processing(lent);
         // A contractRegister run that ended during the rollback was dropped;
         // the backlog the rollback kept still runs.
         for chain_index in 0..self.chains.len() {

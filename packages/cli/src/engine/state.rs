@@ -9,6 +9,7 @@ use super::batch::{Batch, Prebuilt};
 use super::checkpoints::SafeCheckpointTracking;
 use super::commits::{CheckpointIds, Commit, CommitQueue, PendingRollback};
 use super::host::RuntimeActivity;
+use super::process::Processing;
 use super::prune::PruneSchedule;
 use super::rollback::RolledBack;
 use super::tasks::Tasks;
@@ -185,18 +186,6 @@ impl Timed {
     }
 }
 
-/// The one processing loop.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum BatchLoop {
-    Idle,
-    /// A batch is being built or run, or the phase it led to is being
-    /// finalized or exited. `requested_again`: asked for while a batch ran,
-    /// which was built before whatever asked.
-    Running {
-        requested_again: bool,
-    },
-}
-
 /// Time processing sat idle waiting on fetching, for its metric. Settled
 /// whenever the reason for the idle changes, so it never spans time another
 /// counter owns (a rollback) or runs on past a stop.
@@ -323,7 +312,10 @@ pub(crate) struct IndexerState {
     pub(crate) phase: Phase,
     pub(crate) reorg: Reorg,
     pub(crate) commits: Commits,
-    pub(crate) batch_loop: BatchLoop,
+    pub(crate) processing: Processing,
+    /// Processing was asked for while a batch ran, which was built before
+    /// whatever asked.
+    pub(crate) processing_requested: bool,
     /// Set once on a fatal error or a stop: every loop stops at it.
     pub(crate) stopped: bool,
     /// Set on a process driving part of a split run, until its supervisor
@@ -368,7 +360,8 @@ impl IndexerState {
             },
             reorg: Reorg::None,
             commits: Commits::new(checkpoint_ids),
-            batch_loop: BatchLoop::Idle,
+            processing: Processing::Idle,
+            processing_requested: false,
             stopped: false,
             hold_realtime,
             fetch_epoch: 0,
@@ -461,7 +454,7 @@ impl IndexerState {
     pub(crate) fn activity(&self) -> RuntimeActivity {
         #[expect(clippy::cast_precision_loss, reason = "a batch count, far below 2^53")]
         RuntimeActivity {
-            is_processing: matches!(self.batch_loop, BatchLoop::Running { .. }),
+            is_processing: !self.processing.is_idle(),
             is_registering_contracts: self
                 .chains
                 .iter()
@@ -535,6 +528,7 @@ impl IndexerState {
     pub(crate) fn stop(&mut self, now_ms: f64) -> bool {
         self.counters.stalled_on_fetch.settle(now_ms);
         self.abandon_write_retry();
+        self.stop_processing(now_ms);
         !std::mem::replace(&mut self.stopped, true)
     }
 }

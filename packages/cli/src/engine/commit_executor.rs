@@ -12,13 +12,13 @@ use anyhow::{Context as _, Result, anyhow};
 use napi::bindgen_prelude::BigInt;
 use serde_json::json;
 
+use super::Engine;
 use super::commits::{self, BatchCommit, Commit, Frontier, PendingRollback, Staged, StagedTable};
 use super::history::{self, HistoryPolicy};
 use super::host::{ChainBlock, HostRequest};
-use super::state::{IndexerState, QueuedCommit};
+use super::state::QueuedCommit;
 use super::tasks::Outcome as TaskOutcome;
 use super::write::{CommittedBatch, PruneRun, WriteAttempt, WriteFailure, WritePayload, Written};
-use super::{Engine, Step, StepError};
 use crate::indexer::storage::{FrontierInput, Staging};
 use crate::js_number::u64_to_js;
 use crate::logger::Level;
@@ -143,54 +143,14 @@ fn describe(failure: &Failure) -> String {
 }
 
 impl Engine {
-    /// Hands processing's commit to the writer.
-    pub(super) fn enqueue_commit(self: &Arc<Self>, commit: QueuedCommit) {
-        self.drive(TaskOutcome::CommitQueued(commit));
-    }
-
-    /// Resolves once `done` holds of the state, rechecked after every write
-    /// and prune. Stopped once the run is.
-    pub(super) async fn wait_for_commits(
-        &self,
-        mut done: impl FnMut(&IndexerState) -> bool,
-    ) -> Step {
-        loop {
-            let notified = self.commit_progress.notified();
-            tokio::pin!(notified);
-            notified.as_mut().enable();
-            {
-                let state = self.state();
-                if state.stopped {
-                    return Err(StepError::Stopped);
-                }
-                if done(&state) {
-                    return Ok(());
-                }
-            }
-            notified.await;
-        }
-    }
-
-    /// Everything queued so far is written, and the prune after the last
-    /// write has ended: what reads storage next never races its deletes.
-    pub(super) async fn drain_commits(self: &Arc<Self>) -> Step {
-        self.wait_for_commits(IndexerState::commits_idle).await
-    }
-
-    /// Applies a write's or a prune's answer, and wakes what waits on writes.
-    fn answer_write(self: &Arc<Self>, outcome: TaskOutcome) {
-        self.drive(outcome);
-        self.commit_progress.notify_waiters();
-    }
-
     pub(super) fn write(self: &Arc<Self>, attempt: WriteAttempt) {
         let engine = self.clone();
         let launched = self.launch(async move {
             let result = engine.make_attempt(attempt).await;
-            engine.answer_write(TaskOutcome::Wrote(result));
+            engine.drive(TaskOutcome::Wrote(result));
         });
         if !launched {
-            self.answer_write(TaskOutcome::Wrote(Err(WriteFailure::Stopped)));
+            self.drive(TaskOutcome::Wrote(Err(WriteFailure::Stopped)));
         }
     }
 
@@ -198,10 +158,10 @@ impl Engine {
         let engine = self.clone();
         let launched = self.launch(async move {
             let timings = engine.run_prune(run).await;
-            engine.answer_write(TaskOutcome::Pruned(timings));
+            engine.drive(TaskOutcome::Pruned(timings));
         });
         if !launched {
-            self.answer_write(TaskOutcome::Pruned(Vec::new()));
+            self.drive(TaskOutcome::Pruned(Vec::new()));
         }
     }
 

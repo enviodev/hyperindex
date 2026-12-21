@@ -108,7 +108,7 @@ impl IndexerState {
         }
         self.stage_chain_meta(lent);
         self.plan_fetch(lent);
-        self.tasks.push(Task::Process);
+        self.kick_processing(lent);
         self.start_contract_register(chain_index);
     }
 }

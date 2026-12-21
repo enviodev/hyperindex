@@ -401,6 +401,7 @@ impl IndexerState {
         if self.commits.writer.is_idle() {
             self.advance_rollback(lent);
         }
+        self.commits_moved(lent);
     }
 
     /// Whether a prune after the write runs.
@@ -561,7 +562,6 @@ mod tests {
     use std::sync::Arc;
 
     use super::{PreparedWrite, WriteFailure};
-    use crate::engine::commits::Commit;
     use crate::engine::tasks::Outcome;
     use crate::engine::tasks::tests::{chain_meta, state, tasks_after};
 
@@ -577,11 +577,7 @@ mod tests {
     fn a_lost_connection_retries_with_backoff_until_its_deadline_then_fails() {
         let mut state = state();
         state.commits.queue.stage_chain_meta(vec![chain_meta(10)]);
-        let mut steps = vec![tasks_after(
-            &mut state,
-            Outcome::CommitQueued(Commit::ChainMeta(Vec::new())),
-            0.,
-        )];
+        let mut steps = vec![tasks_after(&mut state, Outcome::ChainMetaFlushed, 0.)];
         // Each retry goes out once its wake-up is due, and not before.
         for (lost_at_ms, woke_at_ms) in [(10., 510.), (600., 1_600.), (59_000., 60_010.)] {
             steps.push(tasks_after(&mut state, lost(), lost_at_ms));

@@ -12,10 +12,9 @@
 //! imported by fetching.
 //!
 //! Decisions live in `tasks` and the modules it calls (`fetch`, `chain_meta`,
-//! `contract_register`, `rollback`, `write`), which do no I/O: `drive` hands
+//! `contract_register`, `process`, `rollback`, `write`), which do no I/O: `drive` hands
 //! them an outcome and starts the tasks they call for, each through its
-//! `*_executor` module. Processing (`batches`, `phases`) still decides inside
-//! its own async step.
+//! `*_executor` module.
 
 pub(crate) mod batch;
 pub(crate) mod chain;
@@ -25,7 +24,7 @@ pub(crate) mod history;
 pub(crate) mod host;
 pub(crate) mod state;
 
-mod batches;
+mod batch_executor;
 mod chain_meta;
 mod commit_executor;
 mod contract_register;
@@ -33,6 +32,7 @@ mod contract_register_executor;
 mod fetch;
 mod fetch_executor;
 mod phases;
+mod process;
 mod prune;
 mod rollback;
 mod rollback_executor;
@@ -51,7 +51,7 @@ use self::commits::CheckpointIds;
 use self::host::{Host, HostRequest, RuntimeActivity, Stopped};
 use self::prune::PrunableEntity;
 use self::state::{ChainState, IndexerState};
-use self::tasks::{Lent, Outcome, ProcessingEvent, Task};
+use self::tasks::{Lent, Outcome, Task};
 use crate::clock::{self, Clock};
 use crate::fetching::chain::Chain;
 use crate::js_thread::JsThread;
@@ -112,8 +112,6 @@ pub(crate) struct Engine {
     commit: CommitSettings,
     /// The schema's entities, by index, as pruning picks them.
     prunable_entities: Vec<PrunableEntity>,
-    /// Woken after every write and prune, and when the run stops.
-    commit_progress: tokio::sync::Notify,
 }
 
 /// A step stops quietly once the indexer has, whatever it was waiting on.
@@ -188,7 +186,6 @@ impl Engine {
             js_thread,
             commit,
             prunable_entities,
-            commit_progress: tokio::sync::Notify::new(),
         })
     }
 
@@ -265,7 +262,6 @@ impl Engine {
                 chain.source_manager.stop();
             }
         }
-        self.commit_progress.notify_waiters();
         was_running
     }
 
@@ -294,12 +290,6 @@ impl Engine {
         }
     }
 
-    fn fail_step(&self, message: &str, error: StepError) {
-        if let StepError::Failed(error) = error {
-            self.fail(message, Some(format!("{error:#}")));
-        }
-    }
-
     /// Applies an outcome under the lock, then starts the tasks it calls for
     /// in the order queued, with the lock released.
     fn drive(self: &Arc<Self>, outcome: Outcome) {
@@ -317,6 +307,7 @@ impl Engine {
                 history_policy: self.commit.history_policy,
                 prunable_entities: &self.prunable_entities,
                 prune_interval_ms: self.commit.prune_interval_ms,
+                in_memory_objects_target: self.commit.in_memory_objects_target,
                 chain_meta_interval_ms,
                 logger: &self.logger,
                 now_ms: self.clock.now_ms(),
@@ -329,12 +320,6 @@ impl Engine {
         for task in tasks {
             self.start_task(task);
         }
-    }
-
-    /// What processing, which still decides inside its own step, tells the
-    /// rest of the engine.
-    fn report_processing(self: &Arc<Self>, event: ProcessingEvent) {
-        self.drive(Outcome::Processing(event));
     }
 
     fn start_task(self: &Arc<Self>, task: Task) {
@@ -358,7 +343,15 @@ impl Engine {
             Task::Write(attempt) => self.write(attempt),
             Task::Prune(run) => self.prune(run),
             Task::TellCommitted(committed) => self.tell_committed(committed),
-            Task::Process => self.schedule_processing(),
+            Task::TurnEventLoop => self.turn_event_loop(),
+            Task::BuildBatch {
+                chains,
+                is_realtime,
+            } => self.build_batch(chains, is_realtime),
+            Task::RunBatch(run) => self.run_batch(*run),
+            Task::Prebuild(prebuild) => self.prebuild(prebuild),
+            Task::TellArrivedAtHead => self.host.tell(HostRequest::ArrivedAtHead),
+            Task::TellExit => self.host.tell(HostRequest::Exit),
             Task::WakeAt { at_ms, label } => {
                 let engine = self.clone();
                 #[expect(
@@ -381,9 +374,6 @@ impl Engine {
     }
 
     pub(crate) fn release_realtime(self: &Arc<Self>) {
-        self.state().hold_realtime = false;
-        // Every chain is parked at the head with no batch coming: only a pass
-        // through processing notices the hold is gone.
-        self.schedule_processing();
+        self.drive(Outcome::RealtimeReleased);
     }
 }
