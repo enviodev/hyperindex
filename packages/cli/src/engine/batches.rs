@@ -6,12 +6,19 @@ use std::sync::Arc;
 use anyhow::{Context as _, Result};
 
 use super::batch::{self, Batch, Prebuilt};
-use super::host::{BatchToRun, ChainHistory, ChainItems, HostRequest, ProgressedChain};
+use napi::bindgen_prelude::BigInt;
+
+use super::commits::{
+    BatchCommit, ChainProgress, Checkpoint, Commit, RegisteredAddress, StagedPart, StagedTable,
+};
+use super::host::{
+    BatchToRun, ChainItems, DiffCheckpointToRun, HostAnswer, HostRequest, ProgressedChain,
+    StagedBatch,
+};
 use super::state::{BatchLoop, ChainState, IndexerState};
 use super::{Engine, Step, UNEXPECTED_ERROR_MESSAGE};
-use crate::indexer::storage::RegisteredAddresses;
-use crate::js_number::u64_to_js;
-use crate::storage::types::Addresses;
+use crate::js_number::{chain_id_from_js, u64_to_js};
+use crate::storage::columnar::Arena;
 
 impl Engine {
     pub(crate) fn schedule_processing(self: &Arc<Self>) {
@@ -54,6 +61,9 @@ impl Engine {
             // behind all of them and the in-memory store held every change
             // meanwhile.
             self.js_thread.event_loop_turn(self.clock.busy()).await;
+            if self.is_processing_paused() || self.wait_for_storage_capacity().await.is_err() {
+                break;
+            }
             if self.is_processing_paused() {
                 break;
             }
@@ -101,6 +111,28 @@ impl Engine {
         if is_resolving_reorg {
             self.schedule_rollback();
         }
+    }
+
+    /// Holds the next batch while the writes owed hold as many rows and items
+    /// as the run keeps in memory and a batch waits behind the one in flight:
+    /// only a write can free them, and with no batch queued the next batch is
+    /// what the next write takes. A reorg stops the wait: its rollback drains
+    /// the queue.
+    async fn wait_for_storage_capacity(&self) -> Step {
+        let target = self.commit.in_memory_objects_target;
+        let is_over = |state: &IndexerState| {
+            state.commits.queue.has_queued_batch() && state.commits.queue.staged_rows() >= target
+        };
+        if !is_over(&self.state()) {
+            return Ok(());
+        }
+        let started_ms = self.clock.now_ms();
+        let waited = self
+            .wait_for_commits(|state| !is_over(state) || state.reorg.is_resolving())
+            .await;
+        self.state().counters.stalled_on_storage_write_seconds +=
+            (self.clock.now_ms() - started_ms) / 1000.;
+        waited
     }
 
     async fn process_next_batch(self: &Arc<Self>) -> Step {
@@ -195,10 +227,6 @@ impl Engine {
             }
             // The next batch's items build while this one's handlers run.
             self.prebuild_next_batch(&mut state);
-            // Handed over below with no await between: this batch's write
-            // carries the rollback, and a rollback redone meanwhile flushes
-            // that write before it reads storage, so nothing is given back.
-            state.unwritten_rollback = None;
         }
         // A response landing mid-batch commits only fetch-frontier fields,
         // and the batch's progress only progress fields.
@@ -253,12 +281,27 @@ impl Engine {
         Ok(())
     }
 
-    /// Hands the batch to JavaScript and waits for its handlers to run.
-    /// Returns what Rust keeps of it.
-    pub(super) async fn ask_to_run(&self, batch: Batch) -> Step<Batch> {
-        let registered_addresses = self.drain_registered_addresses(&batch)?;
-        // Every chain is ready: what `context.chain` says.
-        let is_realtime = self.state().chains.iter().all(ChainState::is_ready);
+    /// Hands the batch to JavaScript, waits for its handlers to run and
+    /// queues the write of what they staged. Returns what Rust keeps of it.
+    pub(super) async fn ask_to_run(self: &Arc<Self>, batch: Batch) -> Step<Batch> {
+        let addresses = self.drain_registered_addresses(&batch)?;
+        // Numbered when it is handed over, with no await before: a batch
+        // carries the rollback executed before it, whose diff takes the first
+        // ids, and a reorg found later drains it before it reads storage.
+        let (rollback, diff_checkpoints, checkpoint_ids, is_realtime) = {
+            let mut state = self.state();
+            let rollback = state.commits.pending_rollback.take();
+            let diff_blocks = rollback
+                .as_ref()
+                .map_or(&[][..], |rollback| rollback.diff_blocks.as_slice());
+            let (diff_checkpoints, checkpoint_ids) = state
+                .commits
+                .ids
+                .allocate(diff_blocks, &batch.checkpoints.chain_ids);
+            // Every chain is ready: what `context.chain` says.
+            let is_realtime = state.chains.iter().all(ChainState::is_ready);
+            (rollback, diff_checkpoints, checkpoint_ids, is_realtime)
+        };
         let Batch {
             total_batch_size,
             chains,
@@ -280,9 +323,9 @@ impl Engine {
             kept.push((chain_items.chain_id, meta));
         }
         let to_run = BatchToRun {
-            total_batch_size,
             chains: Vec::new(),
             progressed_chains: progressed_chains.iter().map(progressed_to_js).collect(),
+            checkpoint_ids: checkpoint_ids.iter().copied().map(BigInt::from).collect(),
             checkpoint_chain_ids: checkpoints
                 .chain_ids
                 .iter()
@@ -290,22 +333,20 @@ impl Engine {
                 .map(u64_to_js)
                 .collect(),
             checkpoint_block_numbers: checkpoints.block_numbers.clone(),
-            // Only storage reads the hashes and event counts.
-            checkpoint_block_hashes: std::mem::take(&mut checkpoints.block_hashes),
-            checkpoint_events_processed: std::mem::take(&mut checkpoints.events_processed),
-            registered_addresses,
-            history: history
+            checkpoint_events_processed: checkpoints.events_processed.clone(),
+            diff_checkpoints: diff_checkpoints
                 .iter()
-                .map(|&(chain_id, should_save_history)| ChainHistory {
-                    chain_id: u64_to_js(chain_id),
-                    should_save_history,
+                .map(|diff| DiffCheckpointToRun {
+                    chain_id: u64_to_js(diff.chain_id),
+                    checkpoint_id: BigInt::from(diff.checkpoint_id),
                 })
                 .collect(),
             is_realtime,
         };
         // Handed over only once the request is made: a request a stopped host
         // never makes leaves the rows held, and dropping them frees them.
-        self.host
+        let HostAnswer::BatchDone { staged } = self
+            .host
             .ask(|request| HostRequest::RunBatch {
                 request,
                 batch: BatchToRun {
@@ -319,7 +360,42 @@ impl Engine {
                     ..to_run
                 },
             })
-            .await?;
+            .await?
+        else {
+            return Err(anyhow::anyhow!("Expected the batch's staged rows").into());
+        };
+        let staged = self.take_staged(staged)?;
+        let commit = BatchCommit {
+            checkpoints: checkpoint_ids
+                .iter()
+                .enumerate()
+                .map(|(index, &id)| Checkpoint {
+                    id,
+                    chain_id: checkpoints.chain_ids[index],
+                    block_number: checkpoints.block_numbers[index],
+                    block_hash: checkpoints.block_hashes[index].take(),
+                    events_processed: checkpoints.events_processed[index],
+                })
+                .collect(),
+            diff_checkpoints,
+            staged,
+            history: self.commit.history_policy.decide(&history),
+            progress: progressed_chains
+                .iter()
+                .map(|after| ChainProgress {
+                    chain_id: after.chain_id,
+                    progress_block: after.progress_block_number,
+                    progress_block_time: after.progress_block_time,
+                    source_block: after.source_block_number,
+                    events_processed: after.total_events_processed,
+                })
+                .collect(),
+            addresses,
+            chain_meta: Vec::new(),
+            rollback,
+            items: total_batch_size as usize,
+        };
+        self.enqueue_commit(Commit::Batch(Box::new(commit)));
         Ok(Batch {
             total_batch_size,
             chains: kept
@@ -336,12 +412,73 @@ impl Engine {
         })
     }
 
+    /// What JavaScript staged for the batch, taken out of staging. Staging
+    /// time is charged to the store it was for.
+    fn take_staged(&self, staged: StagedBatch) -> Result<Vec<StagedPart<Arena>>> {
+        let staging = &self.commit.staging;
+        let take = |handle: u32| {
+            staging
+                .take(handle)
+                .map_err(|error| anyhow::anyhow!("{}", error.reason))
+        };
+        let mut parts = Vec::new();
+        if let Some(handle) = staged.raw_events {
+            parts.push(StagedPart {
+                table: StagedTable::RawEvents,
+                creates: false,
+                rows: take(handle)?,
+            });
+        }
+        if let Some(handle) = staged.deliveries {
+            parts.push(StagedPart {
+                table: StagedTable::Deliveries,
+                creates: false,
+                rows: take(handle)?,
+            });
+        }
+        for changes in staged.changes {
+            parts.push(StagedPart {
+                table: StagedTable::Changes {
+                    entity: changes.entity,
+                    chain_id: changes
+                        .chain_id
+                        .map(chain_id_from_js)
+                        .transpose()
+                        .map_err(|error| anyhow::anyhow!("{}", error.reason))?,
+                },
+                creates: false,
+                rows: take(changes.handle)?,
+            });
+        }
+        for cache in staged.effect_caches {
+            parts.push(StagedPart {
+                table: StagedTable::EffectCache { table: cache.table },
+                creates: cache.create,
+                rows: take(cache.handle)?,
+            });
+        }
+        let mut state = self.state();
+        for (store, seconds) in [
+            ("postgres", staged.postgres_staging_seconds),
+            ("clickhouse", staged.clickhouse_staging_seconds),
+        ] {
+            if seconds > 0. {
+                *state
+                    .counters
+                    .unwritten_staging_seconds
+                    .entry(store.to_string())
+                    .or_default() += seconds;
+            }
+        }
+        Ok(parts)
+    }
+
     /// The registrations each progressed chain's batch commits.
     pub(super) fn drain_registered_addresses(
         &self,
         batch: &Batch,
-    ) -> Result<Option<RegisteredAddresses>> {
-        let mut columns = Addresses::default();
+    ) -> Result<Vec<RegisteredAddress>> {
+        let mut registered = Vec::new();
         for after in &batch.progressed_chains {
             let Some(chain_index) = self.chain_index(after.chain_id) else {
                 continue;
@@ -352,18 +489,18 @@ impl Engine {
                 continue;
             }
             for address in address_store.drain_for_write(after.progress_block_number) {
-                columns.chain_ids.push(u64_to_js(after.chain_id));
-                columns.addresses.push(address.address);
-                columns.contract_ids.push(address.contract_id);
-                // Fetching refuses a height past what storage keeps, and an
-                // address registers at a fetched block.
-                columns.registration_blocks.push(
-                    i32::try_from(address.registration_block)
+                registered.push(RegisteredAddress {
+                    chain_id: after.chain_id,
+                    address: address.address,
+                    contract_id: address.contract_id,
+                    // Fetching refuses a height past what storage keeps, and
+                    // an address registers at a fetched block.
+                    registration_block: i32::try_from(address.registration_block)
                         .context("Internal error: a registration block passed the known height")?,
-                );
+                });
             }
         }
-        Ok((!columns.chain_ids.is_empty()).then(|| RegisteredAddresses::new(columns)))
+        Ok(registered)
     }
 
     /// Builds ahead the items of the chain the next batch starts with.

@@ -6,25 +6,6 @@ let isNullable = true
 
 // Names and record types of the tables the indexer keeps for itself.
 
-module Chains = {
-  type metaFields = {
-    @as("first_event_block")
-    firstEventBlockNumber: Null.t<int>,
-    @as("buffer_block") latestFetchedBlockNumber: int,
-    @as("ready_at")
-    timestampCaughtUpToHeadOrEndblock: Null.t<Date.t>,
-    @as("_is_hyper_sync") isHyperSync: bool,
-  }
-
-  type progressedChain = {
-    chainId: ChainId.t,
-    progressBlockNumber: int,
-    progressBlockTime: option<int>,
-    sourceBlockNumber: int,
-    totalEventsProcessed: float,
-  }
-}
-
 module Checkpoints = {
   type t = {
     id: bigint,

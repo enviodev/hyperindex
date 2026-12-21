@@ -34,6 +34,9 @@ pub(crate) type Task = Pin<Box<dyn Future<Output = ()> + Send>>;
 
 pub(crate) trait Clock: Send + Sync {
     fn now_ms(&self) -> f64;
+    /// Milliseconds since the Unix epoch, for a date storage keeps. A virtual
+    /// clock reads its own time, so a test can name the date.
+    fn wall_ms(&self) -> f64;
     /// `label` names the timer in a virtual clock's timeline.
     fn sleep(&self, label: &str, millis: u64) -> Sleep;
     /// Uniform in `[0, 1)`.
@@ -107,6 +110,10 @@ fn process_start() -> Instant {
 impl Clock for SystemClock {
     fn now_ms(&self) -> f64 {
         process_start().elapsed().as_secs_f64() * 1000.
+    }
+
+    fn wall_ms(&self) -> f64 {
+        crate::indexer::readings::wall_clock_ms()
     }
 
     #[expect(
@@ -414,6 +421,10 @@ impl VirtualClock {
 impl Clock for VirtualClock {
     fn now_ms(&self) -> f64 {
         self.state().now
+    }
+
+    fn wall_ms(&self) -> f64 {
+        self.now_ms()
     }
 
     fn sleep(&self, label: &str, millis: u64) -> Sleep {

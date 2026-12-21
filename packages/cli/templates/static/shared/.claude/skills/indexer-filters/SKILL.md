@@ -148,7 +148,7 @@ indexer.onEvent(
 );
 ```
 
-On Fuel, key the block range on `block.height` instead of `block.number`. Fuel events have no indexed params, so a Fuel `where` takes only `block`: `params` is rejected. SVM has no event handlers. Only `_gte` is accepted on event filters. The `block` filter is only valid at the top level of `where`, not nested inside `params` array entries.
+On Fuel, key the block range on `block.height` instead of `block.number`. Fuel events have no indexed params, so a Fuel `where` takes only `block`. SVM has no event handlers.
 
 ## Anonymous Events
 
@@ -161,7 +161,7 @@ contracts:
       - event: LogNote(bytes4 indexed sig, address indexed usr, bytes32 indexed arg1, bytes32 indexed arg2, bytes data) anonymous
 ```
 
-Every registration of an anonymous event **must** have a `where` whose every `params` entry names values for the first indexed parameter. That's how the indexer selects its logs. A missing `where`, `true`, `{}`, a block-only filter, an empty `params` list, an entry without the first parameter or with an empty list for it, or `chain.<Contract>.addresses` on it fails at registration. A callback may return `false` to skip a chain.
+Every registration of an anonymous event **must** have a `where` whose every `params` entry names values for the first indexed parameter. That's how the indexer selects its logs. A callback may return `false` to skip a chain.
 
 ```ts
 indexer.onEvent(

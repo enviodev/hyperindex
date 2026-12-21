@@ -218,6 +218,8 @@ describe("Test indexer reports deleted ids with the entity's id type", () => {
       contractMapping: ContractMapping.make(~names=[]),
       processChanges: [],
       effectCallsByCheckpoint: Dict.make(),
+      stagedBatches: [],
+      unappliedAddresses: [],
     }
   }
 
@@ -225,13 +227,12 @@ describe("Test indexer reports deleted ids with the entity's id type", () => {
     let state = makeState(~entityConfig)
     state->TestIndexer.handleWriteBatch(
       ~config=idTypesConfig,
-      ~registeredAddresses=[],
+      ~registeredRows=[],
       ~updatedEntities=[
         {
           entityConfig,
           scope: Internal.CrossChain,
           changes: [Change.Delete({entityId, chainId: 1337->ChainId.fromInt, block: Block(5)})],
-          shouldSaveHistory: true,
         },
       ],
       ~checkpointChainIds=[1337->ChainId.fromInt],

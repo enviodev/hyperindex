@@ -443,6 +443,8 @@ pub(crate) struct HostConfig {
     pub(crate) entities: Vec<EntityJson>,
     /// The run's settings that processing reads.
     pub(crate) in_memory_objects_target: u32,
+    /// Read by the runtime alone.
+    #[serde(skip)]
     pub(crate) throttle: ThrottleSettings,
 }
 
