@@ -41,7 +41,7 @@ describe("rpc options", () => {
       parseError(~rpcOption=""),
     )).toEqual((
       Some(
-        "`fallback_stall_timeout` on the rpc `https://rpc.example.test` of chain 1 has no effect: a fallback is asked for its height as soon as no new block arrives for 20 seconds. Remove it from config.yaml.",
+        "`fallback_stall_timeout` on the rpc `https://rpc.example.test` of chain 1 has no effect: the indexer asks a fallback for its height by itself whenever no new block arrives. Remove it from config.yaml.",
       ),
       None,
     ))

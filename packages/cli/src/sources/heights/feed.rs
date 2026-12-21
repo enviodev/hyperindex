@@ -832,13 +832,12 @@ impl Feed {
         }
         state.stream_behind = true;
         Self::sync_polling(state);
+        if height - delivered == 1 {
+            return;
+        }
         let name = self.source.name();
         self.logger.log(
-            if height - delivered > 1 {
-                Level::WARN
-            } else {
-                Level::DEBUG
-            },
+            Level::WARN,
             &format!(
                 "The height stream of {name} is connected but stopped delivering new blocks: it \
                  last delivered block {delivered}, while {name} reports block {height}. Polling \
@@ -981,8 +980,8 @@ impl Feed {
                 },
                 0.,
             )]);
-            // Either way it is the stream delivering, which is all the silence
-            // behind a check that found it behind ever claimed otherwise, and the source
+            // Either way it is the stream delivering, which is all a check
+            // that found it behind ever claimed otherwise, and the source
             // answering at all, which any backoff was waiting to find out. Only
             // a height that advances accounts for the gap a connect leaves.
             state.clear_backoff();

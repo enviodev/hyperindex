@@ -1295,7 +1295,6 @@ impl SourceManager {
             known_height,
             logger,
             main_sources: main_sources.clone(),
-            is_realtime,
             settled: AtomicBool::new(false),
             stalled: AtomicBool::new(false),
             warned: AtomicBool::new(false),
@@ -1328,7 +1327,13 @@ impl SourceManager {
                     break;
                 }
                 quiet_millis += stall_timeout;
-                let checked = self.on_stall(&wait, reduced_polling, stall_timeout, quiet_millis);
+                let checked = self.on_stall(
+                    &wait,
+                    is_realtime,
+                    reduced_polling,
+                    stall_timeout,
+                    quiet_millis,
+                );
                 tokio::select! {
                     biased;
                     height = &mut answered => return height.unwrap_or(known_height),
@@ -1350,6 +1355,7 @@ impl SourceManager {
     fn on_stall(
         &self,
         wait: &Arc<Wait>,
+        is_realtime: bool,
         reduced_polling: bool,
         stall_timeout: u64,
         quiet_millis: u64,
@@ -1371,7 +1377,7 @@ impl SourceManager {
                         && !wait.main_sources.contains(index)
                         && get_source_role(
                             self.sources[*index].source.source_for(),
-                            wait.is_realtime,
+                            is_realtime,
                             inner.has_realtime,
                         )
                         .is_some()
@@ -1385,9 +1391,8 @@ impl SourceManager {
         let warn_after = stall_timeout.max(self.timing.new_block_stall_timeout);
         if fallback_sources.is_empty()
             && quiet_millis >= warn_after
-            && quiet_millis - stall_timeout < warn_after
+            && !wait.warned.swap(true, Ordering::SeqCst)
         {
-            wait.warned.store(true, Ordering::SeqCst);
             wait.logger.log(
                 Level::WARN,
                 &format!(
@@ -1943,7 +1948,6 @@ struct Wait {
     known_height: u64,
     logger: BoundLogger,
     main_sources: Vec<usize>,
-    is_realtime: bool,
     settled: AtomicBool,
     /// Whether this wait has already run out its stall window. It changes the
     /// cadence the sources poll at, and makes a fallback that answers it a
