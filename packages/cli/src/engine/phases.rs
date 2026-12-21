@@ -170,14 +170,13 @@ impl Engine {
     /// Queues the chain metadata the throttle holds back for the next write
     /// now: what a test stopping its run writes before the stop.
     pub(crate) fn flush_chain_meta(self: &Arc<Self>) {
-        {
-            let mut state = self.state();
-            if state.stopped || !state.commits.queue.has_staged_chain_meta() {
-                return;
-            }
-            state.commits.queue.enqueue(Commit::ChainMeta(Vec::new()));
+        let has_staged_chain_meta = {
+            let state = self.state();
+            !state.stopped && state.commits.queue.has_staged_chain_meta()
+        };
+        if has_staged_chain_meta {
+            self.enqueue_commit(Commit::ChainMeta(Vec::new()));
         }
-        self.kick_commits();
     }
 
     /// The FinalizingIndexes phase: processing is paused while storage builds
@@ -227,8 +226,8 @@ impl Engine {
             let mut state = self.state();
             let meta = state.chain_meta(&self.chains);
             state.commits.queue.stage_chain_meta(meta);
-            state.commits.queue.enqueue(Commit::ChainMeta(Vec::new()));
         }
+        self.enqueue_commit(Commit::ChainMeta(Vec::new()));
         self.drain_commits().await?;
         // A reorg found while it drained parks a rollback to recover instead.
         let should_exit = {

@@ -12,11 +12,10 @@
 //! imported by fetching.
 //!
 //! Decisions live in `tasks` and the modules it calls (`fetch`, `chain_meta`,
-//! `contract_register`, `rollback`), which do no I/O: `drive` hands them an
-//! outcome and starts the tasks they call for, each through its `*_executor`
-//! module. Processing (`batches`, `phases`) still decides inside its own async
-//! step, and writing is the commit queue's (`commits`), run by
-//! `commit_executor`.
+//! `contract_register`, `rollback`, `write`), which do no I/O: `drive` hands
+//! them an outcome and starts the tasks they call for, each through its
+//! `*_executor` module. Processing (`batches`, `phases`) still decides inside
+//! its own async step.
 
 pub(crate) mod batch;
 pub(crate) mod chain;
@@ -38,6 +37,7 @@ mod prune;
 mod rollback;
 mod rollback_executor;
 mod tasks;
+mod write;
 
 use parking_lot::{Mutex, MutexGuard};
 use std::future::Future;
@@ -49,6 +49,7 @@ use futures_util::FutureExt;
 pub(crate) use self::commit_executor::{CommitSettings, StorageHook};
 use self::commits::CheckpointIds;
 use self::host::{Host, HostRequest, RuntimeActivity, Stopped};
+use self::prune::PrunableEntity;
 use self::state::{ChainState, IndexerState};
 use self::tasks::{Lent, Outcome, ProcessingEvent, Task};
 use crate::clock::{self, Clock};
@@ -109,7 +110,9 @@ pub(crate) struct Engine {
     clock: Arc<dyn Clock>,
     js_thread: Arc<JsThread>,
     commit: CommitSettings,
-    /// Woken after every commit, and when the run stops.
+    /// The schema's entities, by index, as pruning picks them.
+    prunable_entities: Vec<PrunableEntity>,
+    /// Woken after every write and prune, and when the run stops.
     commit_progress: tokio::sync::Notify,
 }
 
@@ -168,6 +171,13 @@ impl Engine {
             }
         }
         state.mark_caught_up_on_resume(&chains);
+        let prunable_entities = (0u32..)
+            .zip(&commit.stores.schema().entities)
+            .map(|(index, entity)| PrunableEntity {
+                index,
+                postgres: entity.postgres,
+            })
+            .collect();
         Arc::new(Engine {
             state: Mutex::new(state),
             chains,
@@ -177,6 +187,7 @@ impl Engine {
             clock,
             js_thread,
             commit,
+            prunable_entities,
             commit_progress: tokio::sync::Notify::new(),
         })
     }
@@ -297,15 +308,20 @@ impl Engine {
             reason = "an interval in milliseconds is far below 2^53"
         )]
         let chain_meta_interval_ms = self.commit.chain_meta_interval_ms as f64;
+        let jitter = |delay_ms| clock::jitter(&*self.clock, delay_ms);
         let tasks: Vec<Task> = {
             let mut state = self.state();
             let lent = Lent {
                 chains: &self.chains,
                 settings: &self.config,
-                sequence: self.commit.history_policy.sequence,
+                history_policy: self.commit.history_policy,
+                prunable_entities: &self.prunable_entities,
+                prune_interval_ms: self.commit.prune_interval_ms,
                 chain_meta_interval_ms,
                 logger: &self.logger,
                 now_ms: self.clock.now_ms(),
+                wall_ms: crate::indexer::readings::wall_clock_ms(),
+                jitter: &jitter,
             };
             state.handle(&lent, outcome);
             std::iter::from_fn(|| state.poll_task()).collect()
@@ -339,7 +355,9 @@ impl Engine {
             Task::TellRollbackStarted { chain_id } => self.tell_rollback_started(chain_id),
             Task::ReadRollback(read) => self.read_rollback(read),
             Task::LoadRollback(load) => self.load_rollback(load),
-            Task::WriteCommits => self.kick_commits(),
+            Task::Write(attempt) => self.write(attempt),
+            Task::Prune(run) => self.prune(run),
+            Task::TellCommitted(committed) => self.tell_committed(committed),
             Task::Process => self.schedule_processing(),
             Task::WakeAt { at_ms, label } => {
                 let engine = self.clone();
@@ -354,7 +372,11 @@ impl Engine {
                     engine.drive(Outcome::Woke { at_ms });
                 });
             }
-            Task::Fail { message, cause } => self.fail(&message, cause),
+            Task::Fail {
+                message,
+                cause,
+                refused_while,
+            } => self.fail_with(&message, cause, refused_while),
         }
     }
 

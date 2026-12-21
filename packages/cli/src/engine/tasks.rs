@@ -5,21 +5,22 @@
 //! for the next deadline. The driver (`drive` in `mod.rs`) starts each task with
 //! the lock released, and each executor reports back with an outcome.
 //!
-//! Fetching, contractRegister runs, rollbacks and the chain metadata throttle
-//! are decided here. Processing still decides inside its own async step:
-//! `Task::Process` starts it, and it reports what concerns the rest through
-//! `Outcome::Processing`. Writing is the commit queue's (`commits.rs`), run
-//! by `Task::WriteCommits`.
+//! Fetching, contractRegister runs, rollbacks, writing and the chain metadata
+//! throttle are decided here. Processing still decides inside its own async
+//! step: `Task::Process` starts it, and it reports what concerns the rest
+//! through `Outcome::Processing` and `Outcome::CommitQueued`.
 //!
 //! The decisions' modules import no clock, runtime, storage or JavaScript:
 //! time comes in as `Lent::now_ms` (`layers.rs` checks the imports).
 
 use std::collections::VecDeque;
 
-use super::commits::Sequence;
 use super::contract_register::ContractRegisterRun;
+use super::history::HistoryPolicy;
+use super::prune::PrunableEntity;
 use super::rollback::{LoadRollback, RollbackRead};
-use super::state::IndexerState;
+use super::state::{IndexerState, QueuedCommit};
+use super::write::{CommittedBatch, PruneRun, WriteAttempt, WriteFailure, Written};
 use super::{ProcessingSettings, UNEXPECTED_ERROR_MESSAGE};
 use crate::fetching::chain::Chain;
 use crate::fetching::fetch_state::Query;
@@ -32,11 +33,18 @@ pub(crate) struct Lent<'a> {
     /// By chain id, like `IndexerState.chains`.
     pub(crate) chains: &'a [Chain],
     pub(crate) settings: &'a ProcessingSettings,
-    pub(crate) sequence: Sequence,
+    pub(crate) history_policy: HistoryPolicy,
+    /// The schema's entities, by index.
+    pub(crate) prunable_entities: &'a [PrunableEntity],
+    pub(crate) prune_interval_ms: f64,
     /// Chain metadata goes out on its own at most once per interval.
     pub(crate) chain_meta_interval_ms: f64,
     pub(crate) logger: &'a BoundLogger,
     pub(crate) now_ms: f64,
+    /// The date, for what is scheduled across restarts.
+    pub(crate) wall_ms: f64,
+    /// Spreads a delay over its upper half, from the run's seeded draws.
+    pub(crate) jitter: &'a dyn Fn(u64) -> u64,
 }
 
 /// What the engine asks for, started in the order queued.
@@ -68,9 +76,12 @@ pub(crate) enum Task {
     /// Hand JavaScript what the rollback restores. Answered with
     /// `RollbackLoaded`.
     LoadRollback(LoadRollback),
-    /// Write what the commit queue holds, unless a write loop runs. The loop
-    /// answers `CommitsMoved` when it ends.
-    WriteCommits,
+    /// Make one attempt at a commit. Answered with `Wrote`.
+    Write(WriteAttempt),
+    /// Prune stale history. Answered with `Pruned`.
+    Prune(PruneRun),
+    /// Tell JavaScript a batch committed.
+    TellCommitted(CommittedBatch),
     /// Run batches while there is work.
     Process,
     /// Answer `Woke` at this time.
@@ -79,6 +90,8 @@ pub(crate) enum Task {
     Fail {
         message: String,
         cause: Option<String>,
+        /// What storage was doing when it refused a write.
+        refused_while: Option<String>,
     },
 }
 
@@ -133,8 +146,11 @@ pub(crate) enum Outcome {
     RollbackFailed {
         cause: String,
     },
-    /// The write loop ended: the queue is empty, or the run stopped.
-    CommitsMoved,
+    /// Processing queued a commit.
+    CommitQueued(QueuedCommit),
+    Wrote(Result<Written, WriteFailure>),
+    /// A prune ended: its timings, by entity name.
+    Pruned(Vec<(String, f64)>),
     Woke {
         at_ms: f64,
     },
@@ -157,7 +173,20 @@ impl Tasks {
     }
 
     pub(super) fn fail_with(&mut self, message: String, cause: Option<String>) {
-        self.push(Task::Fail { message, cause });
+        self.fail_refused(message, cause, None);
+    }
+
+    pub(super) fn fail_refused(
+        &mut self,
+        message: String,
+        cause: Option<String>,
+        refused_while: Option<String>,
+    ) {
+        self.push(Task::Fail {
+            message,
+            cause,
+            refused_while,
+        });
     }
 }
 
@@ -171,9 +200,13 @@ impl IndexerState {
             }
             Outcome::Processing(ProcessingEvent::MovedChains) => self.plan_fetch(lent),
             Outcome::Processing(ProcessingEvent::ChangedChainMeta) => self.stage_chain_meta(lent),
-            Outcome::Processing(ProcessingEvent::WentIdle) | Outcome::CommitsMoved => {
-                self.advance_rollback(lent);
+            Outcome::Processing(ProcessingEvent::WentIdle) => self.advance_rollback(lent),
+            Outcome::CommitQueued(commit) => {
+                self.commits.queue.enqueue(commit);
+                self.write_next(lent);
             }
+            Outcome::Wrote(result) => self.apply_write(lent, result),
+            Outcome::Pruned(timings) => self.apply_prune(lent, timings),
             Outcome::NewHeight {
                 chain_index,
                 known_height,
@@ -200,6 +233,7 @@ impl IndexerState {
                 if self.tasks.wake_at_ms == Some(at_ms) {
                     self.tasks.wake_at_ms = None;
                 }
+                self.retry_write_if_due(lent);
                 self.fire_chain_meta_timer(lent);
             }
         }
@@ -221,10 +255,18 @@ impl IndexerState {
 
     /// When to wake if no outcome comes first, and what for.
     pub(crate) fn next_deadline(&self) -> Option<(f64, &'static str)> {
-        self.commits
+        let retry = self
+            .write_retry_due_ms()
+            .map(|at_ms| (at_ms, "Storage retry"));
+        let throttle = self
+            .commits
             .chain_meta_throttle
             .due_ms()
-            .map(|at_ms| (at_ms, "throttled write"))
+            .map(|at_ms| (at_ms, "throttled write"));
+        [retry, throttle]
+            .into_iter()
+            .flatten()
+            .min_by(|(left, _), (right, _)| left.total_cmp(right))
     }
 
     /// Who the chain id is, by its index in `Lent::chains`.
@@ -234,21 +276,25 @@ impl IndexerState {
             .ok()
     }
 
-    /// The commit queue holds nothing and no write loop runs: what reads
-    /// storage next sees everything queued so far, and no prune racing it.
+    /// The commit queue holds nothing and nothing is being written: what
+    /// reads storage next sees everything queued so far, and no prune racing
+    /// it.
     pub(super) fn commits_idle(&self) -> bool {
-        self.commits.queue.is_empty() && !self.commits.is_writing
+        self.commits.queue.is_empty() && self.commits.writer.is_idle()
     }
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::{Lent, Outcome, Task};
     use crate::engine::ProcessingSettings;
     use crate::engine::commits::ChainMeta;
     use crate::engine::commits::Commit;
     use crate::engine::commits::{CheckpointIds, Frontier, Sequence};
+    use crate::engine::history::HistoryPolicy;
     use crate::engine::state::{BatchLoop, IndexerState, Reorg};
+    use crate::engine::write::WritePayload;
+    use crate::engine::write::Written;
     use crate::logger::Logger;
 
     fn settings() -> ProcessingSettings {
@@ -261,17 +307,29 @@ mod tests {
         }
     }
 
-    /// The tasks an outcome queues at `now_ms`, named.
-    fn tasks_after(state: &mut IndexerState, outcome: Outcome, now_ms: f64) -> Vec<String> {
+    /// The tasks an outcome queues at `now_ms`, named. Delays are not
+    /// jittered.
+    pub(in crate::engine) fn tasks_after(
+        state: &mut IndexerState,
+        outcome: Outcome,
+        now_ms: f64,
+    ) -> Vec<String> {
         let settings = settings();
         let logger = Logger::make_in_memory().bind(Vec::new());
         let lent = Lent {
             chains: &[],
             settings: &settings,
-            sequence: Sequence::PerChain,
+            history_policy: HistoryPolicy {
+                save_full_history: false,
+                sequence: Sequence::PerChain,
+            },
+            prunable_entities: &[],
+            prune_interval_ms: 30_000.,
             chain_meta_interval_ms: 500.,
             logger: &logger,
             now_ms,
+            wall_ms: now_ms,
+            jitter: &|delay_ms| delay_ms,
         };
         state.handle(&lent, outcome);
         std::iter::from_fn(|| state.poll_task())
@@ -284,15 +342,34 @@ mod tests {
                 Task::TellRollbackStarted { chain_id } => format!("TellRollbackStarted {chain_id}"),
                 Task::ReadRollback(_) => "ReadRollback".to_string(),
                 Task::LoadRollback(_) => "LoadRollback".to_string(),
-                Task::WriteCommits => "WriteCommits".to_string(),
+                Task::Write(attempt) => format!(
+                    "Write {}",
+                    match attempt.commit {
+                        WritePayload::Queued(_) => "queued",
+                        WritePayload::Prepared(_) => "prepared",
+                    }
+                ),
+                Task::Prune(run) => format!("Prune {:?}", run.entities),
+                Task::TellCommitted(_) => "TellCommitted".to_string(),
                 Task::Process => "Process".to_string(),
                 Task::WakeAt { at_ms, label } => format!("WakeAt {at_ms} {label}"),
-                Task::Fail { message, cause } => format!("Fail {message} {cause:?}"),
+                Task::Fail { message, cause, .. } => format!("Fail {message} {cause:?}"),
             })
             .collect()
     }
 
-    fn state() -> IndexerState {
+    /// What a chain would stage: the tests have no chains of their own.
+    pub(in crate::engine) fn chain_meta(buffer_block: i64) -> ChainMeta {
+        ChainMeta {
+            chain_id: 1,
+            first_event_block: None,
+            buffer_block,
+            ready_at: None,
+            is_hyper_sync: true,
+        }
+    }
+
+    pub(in crate::engine) fn state() -> IndexerState {
         IndexerState::new(
             Vec::new(),
             false,
@@ -348,6 +425,14 @@ mod tests {
                 Outcome::Processing(super::ProcessingEvent::ChangedChainMeta),
             ),
             (
+                10,
+                1_050.,
+                Outcome::Wrote(Ok(Written {
+                    timings: Vec::new(),
+                    ready_at: None,
+                })),
+            ),
+            (
                 20,
                 1_100.,
                 Outcome::Processing(super::ProcessingEvent::ChangedChainMeta),
@@ -359,23 +444,20 @@ mod tests {
             ),
             (30, 1_500., Outcome::Woke { at_ms: 1_500. }),
         ] {
-            // What the chains would stage: the test has no chains of its own.
-            state.commits.queue.stage_chain_meta(vec![ChainMeta {
-                chain_id: 1,
-                first_event_block: None,
-                buffer_block,
-                ready_at: None,
-                is_hyper_sync: true,
-            }]);
+            state
+                .commits
+                .queue
+                .stage_chain_meta(vec![chain_meta(buffer_block)]);
             steps.push(tasks_after(&mut state, outcome, now_ms));
         }
         assert_eq!(
             steps,
             vec![
-                vec!["WriteCommits".to_string()],
+                vec!["Write queued".to_string()],
+                Vec::new(),
                 vec!["WakeAt 1500 throttled write".to_string()],
                 Vec::new(),
-                vec!["WriteCommits".to_string()],
+                vec!["Write queued".to_string()],
             ]
         );
     }
@@ -390,6 +472,7 @@ mod tests {
             chain_id: 1,
             target_block_number: 10,
         };
+        state.commits.queue.stage_chain_meta(vec![chain_meta(10)]);
         state.commits.queue.enqueue(Commit::ChainMeta(Vec::new()));
         let mut steps = vec![tasks_after(
             &mut state,
@@ -402,20 +485,25 @@ mod tests {
             Outcome::Processing(super::ProcessingEvent::WentIdle),
             0.,
         ));
-        // The write loop took the queued write and is still writing.
-        let _taken = state.commits.queue.next_commit();
-        state.commits.is_writing = true;
+        // Nothing moves while the write is in flight.
         steps.push(tasks_after(&mut state, Outcome::Woke { at_ms: 0. }, 0.));
-        state.commits.is_writing = false;
-        steps.push(tasks_after(&mut state, Outcome::CommitsMoved, 0.));
-        steps.push(tasks_after(&mut state, Outcome::CommitsMoved, 0.));
+        for _ in 0..2 {
+            steps.push(tasks_after(
+                &mut state,
+                Outcome::Wrote(Ok(Written {
+                    timings: Vec::new(),
+                    ready_at: None,
+                })),
+                0.,
+            ));
+        }
         assert_eq!(
             steps,
             vec![
                 Vec::<String>::new(),
                 vec![
                     "TellRollbackStarted 1".to_string(),
-                    "WriteCommits".to_string()
+                    "Write queued".to_string()
                 ],
                 Vec::new(),
                 vec!["ReadRollback".to_string()],

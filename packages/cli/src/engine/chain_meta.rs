@@ -3,7 +3,7 @@
 
 use super::commits::Commit;
 use super::state::IndexerState;
-use super::tasks::{Lent, Task};
+use super::tasks::Lent;
 
 impl IndexerState {
     /// Stages the chains' metadata, and writes it if it changed since it was
@@ -24,7 +24,7 @@ impl IndexerState {
             .should_run(lent.now_ms, lent.chain_meta_interval_ms)
         {
             self.commits.queue.enqueue(Commit::ChainMeta(Vec::new()));
-            self.tasks.push(Task::WriteCommits);
+            self.write_next(lent);
         }
     }
 

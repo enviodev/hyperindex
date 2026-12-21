@@ -178,9 +178,7 @@ impl IndexerState {
             // target checkpoint, the progress diff and the restored rows are
             // read from one state of storage.
             self.tasks.push(Task::TellRollbackStarted { chain_id });
-            if !self.commits_idle() {
-                self.tasks.push(Task::WriteCommits);
-            }
+            self.write_next(lent);
         }
         if let Reorg::Draining {
             chain_id,
@@ -199,7 +197,7 @@ impl IndexerState {
             self.tasks.push(Task::ReadRollback(RollbackRead {
                 reorg_chain_id: chain_id,
                 target_block_number,
-                sequence: lent.sequence,
+                sequence: lent.history_policy.sequence,
                 chain_ids: lent
                     .chains
                     .iter()

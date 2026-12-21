@@ -7,14 +7,18 @@ use std::collections::BTreeMap;
 
 use super::batch::{Batch, Prebuilt};
 use super::checkpoints::SafeCheckpointTracking;
-use super::commits::{CheckpointIds, CommitQueue, PendingRollback};
+use super::commits::{CheckpointIds, Commit, CommitQueue, PendingRollback};
 use super::host::RuntimeActivity;
 use super::prune::PruneSchedule;
 use super::rollback::RolledBack;
 use super::tasks::Tasks;
+use super::write::Writer;
 use crate::fetching::chain::{Chain, FetchCounters, ProcessingFacts};
 use crate::fetching::fetch_state::FetchState;
 use crate::storage::columnar::Arena;
+
+/// A commit as processing queues it.
+pub(crate) type QueuedCommit = Commit<Arena>;
 
 /// Where the run is. Only moves forward.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -150,8 +154,7 @@ pub(crate) struct Commits {
     /// Read from storage, and carried by the next batch's write.
     pub(crate) pending_rollback: Option<PendingRollback>,
     pub(crate) prune: PruneSchedule,
-    /// A write loop is draining the queue.
-    pub(crate) is_writing: bool,
+    pub(crate) writer: Writer,
     pub(crate) chain_meta_throttle: ChainMetaThrottle,
 }
 
@@ -162,7 +165,7 @@ impl Commits {
             ids,
             pending_rollback: None,
             prune: PruneSchedule::default(),
-            is_writing: false,
+            writer: Writer::Idle,
             chain_meta_throttle: ChainMetaThrottle::default(),
         }
     }
@@ -467,7 +470,7 @@ impl IndexerState {
             processed_batches_count: self.processed_batches_count as f64,
             // A stopped run's queue is never written, but a write already on
             // its way still lands.
-            is_committing: self.commits.is_writing
+            is_committing: !self.commits.writer.is_idle()
                 || (!self.stopped && !self.commits.queue.is_empty()),
         }
     }
@@ -531,6 +534,7 @@ impl IndexerState {
     /// reported.
     pub(crate) fn stop(&mut self, now_ms: f64) -> bool {
         self.counters.stalled_on_fetch.settle(now_ms);
+        self.abandon_write_retry();
         !std::mem::replace(&mut self.stopped, true)
     }
 }

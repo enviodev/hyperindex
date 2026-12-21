@@ -61,6 +61,7 @@ const FORBIDDEN_IMPORTS: &[(&str, &[&str])] = &[
     ("engine/chain_meta.rs", DECISIONS_FORBID),
     ("engine/contract_register.rs", DECISIONS_FORBID),
     ("engine/rollback.rs", DECISIONS_FORBID),
+    ("engine/write.rs", DECISIONS_FORBID),
 ];
 
 /// What the engine's decisions must not name: they do no I/O, so they hold
