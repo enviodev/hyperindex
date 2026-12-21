@@ -1,0 +1,117 @@
+//! Fetching's decisions: when to plan a tick, and what a new height or a page
+//! changes. Its executor is `fetch_executor.rs`.
+
+use super::state::IndexerState;
+use super::tasks::{Lent, Task};
+use crate::fetching::fetch_state::Query;
+use crate::fetching::query::{self, Applied};
+use crate::fetching::source_manager::BlockRangeFetchResponse;
+use crate::fetching::tick::{TickChain, plan_tick};
+
+impl IndexerState {
+    /// A fetch tick, unless the run stopped or a reorg is resolving: a query
+    /// planned then is never sent, and the rollback would find it in flight.
+    pub(super) fn plan_fetch(&mut self, lent: &Lent) {
+        if self.stopped || self.reorg.is_resolving() {
+            return;
+        }
+        let is_realtime = self.is_realtime();
+        let planned = {
+            let mut tick_chains: Vec<TickChain> = lent
+                .chains
+                .iter()
+                .zip(&mut self.chains)
+                .map(|(chain, chain_state)| TickChain {
+                    chain,
+                    facts: chain_state.processing_facts(),
+                    fetch_state: &mut chain_state.fetch,
+                })
+                .collect();
+            plan_tick(
+                &mut tick_chains,
+                lent.settings.target_buffer_size,
+                is_realtime,
+            )
+        };
+        match planned {
+            Err(message) => self.tasks.fail(message),
+            Ok(actions) => {
+                for (chain_index, action) in actions {
+                    self.tasks.push(Task::Fetch {
+                        chain_index,
+                        action,
+                        fetch_epoch: self.fetch_epoch,
+                    });
+                }
+            }
+        }
+    }
+
+    pub(super) fn apply_new_height(
+        &mut self,
+        lent: &Lent,
+        chain_index: usize,
+        known_height: i64,
+        fetch_epoch: u64,
+    ) {
+        if self.is_fetch_stale(fetch_epoch) {
+            return;
+        }
+        let applied = query::apply_new_height(
+            &lent.chains[chain_index],
+            &mut self.chains[chain_index].fetch,
+            known_height,
+        );
+        if let Err(message) = applied {
+            self.tasks.fail(message);
+            return;
+        }
+        self.plan_fetch(lent);
+        self.tasks.push(Task::Process);
+    }
+
+    pub(super) fn apply_query_response(
+        &mut self,
+        lent: &Lent,
+        chain_index: usize,
+        query: &Query,
+        response: &BlockRangeFetchResponse,
+        fetch_epoch: u64,
+    ) {
+        if self.is_fetch_stale(fetch_epoch) {
+            return;
+        }
+        let chain = &lent.chains[chain_index];
+        let chain_state = &mut self.chains[chain_index];
+        let applied = query::apply_query_response(
+            chain,
+            &mut chain_state.fetch,
+            &mut chain_state.counters.fetch,
+            response,
+            query,
+            lent.settings.exit_after_first_event_block,
+        );
+        match applied {
+            Err(message) => self.tasks.fail(message),
+            Ok(Applied::Reorg { block_number }) => {
+                // Paused and invalidated in the same step: nothing fetched
+                // for the chain state about to be rolled back can land.
+                self.detect_reorg(lent, chain_index, block_number);
+            }
+            Ok(Applied::Merged {
+                reorg_block_number,
+                has_registering_blocks,
+            }) => {
+                if let Some(block_number) = reorg_block_number {
+                    chain_state.record_reorg_detected(block_number);
+                }
+                self.stage_chain_meta(lent);
+                self.plan_fetch(lent);
+                if has_registering_blocks {
+                    self.start_contract_register(chain_index);
+                }
+                self.tasks.push(Task::Process);
+            }
+        }
+    }
+}

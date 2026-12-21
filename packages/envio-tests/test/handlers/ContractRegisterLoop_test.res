@@ -302,6 +302,80 @@ describe("contractRegister loop", () => {
     },
   )
 
+  // https://github.com/enviodev/hyperindex/pull/2005
+  realtimeScenario->Scenario.it(
+    "runs the events a response added to a block while that block's run was in flight",
+    ~sources=[{chain: 1337, methods}],
+    ~maxAddrInPartition=1,
+    async (~t, ~indexer, ~source) => {
+      let sourceMock = source(1337)
+      let gate = ScriptedSource.Gate.make()
+      let addedEventRuns = ref(0)
+      sourceMock.resolveGetHeightOrThrow(2000)
+      await sourceMock.expectItemsQueries([
+        {
+          partitionId: "0",
+          fromBlock: 1,
+          reply: Respond({
+            items: [
+              {
+                blockNumber: 550,
+                logIndex: 0,
+                contractRegister: async args => {
+                  let context =
+                    args.context->(Utils.magic: Internal.contractRegisterContext => registerContext)
+                  context.chain["Gravatar"].add(address(1))
+                },
+              },
+            ],
+            latestFetchedBlockNumber: 650,
+          }),
+        },
+      ])
+      await sourceMock.expectItemsQueries([
+        {
+          partitionId: "0",
+          fromBlock: 651,
+          reply: Respond({
+            items: [heldRegister(~blockNumber=660, ~gate, [address(2)])],
+            latestFetchedBlockNumber: 700,
+          }),
+        },
+        {partitionId: "1", fromBlock: 550, reply: LeavePending},
+      ])
+      // Real time: the held contractRegister runs off the clock.
+      await Scenario.waitUntil(() => gate.entered.contents > 0, ~message="the contractRegister")
+      // The registered address's partition brings an event at the same block
+      // while the run that read it is still out.
+      await sourceMock.expectItemsQueries([
+        {
+          partitionId: "1",
+          fromBlock: 550,
+          reply: Respond({
+            items: [
+              {
+                blockNumber: 660,
+                logIndex: 1,
+                srcAddress: address(1)->Address.toString,
+                contractRegister: async _ => addedEventRuns := addedEventRuns.contents + 1,
+              },
+            ],
+            latestFetchedBlockNumber: 700,
+          }),
+        },
+        {partitionId: "0", reply: LeavePending},
+      ])
+      gate.release()
+      // Real time: the released contractRegister runs off the clock.
+      await Scenario.waitUntil(
+        () => !indexer.isRegisteringContracts(),
+        ~message="the contractRegister runs to end",
+      )
+      await indexer.advanceTime(0)
+      t.expect(addedEventRuns.contents).toEqual(1)
+    },
+  )
+
   // https://github.com/enviodev/hyperindex/pull/1904
   scenario->Scenario.it(
     "plans no query while a rollback is finding its depth",
