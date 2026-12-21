@@ -234,37 +234,20 @@ let start = (
 let times = count => JSON.Encode.int(count)
 let always = JSON.Encode.string("always")
 
+let deliveriesWritten = call =>
+  switch call->IndexerForTests.storageCallDetail("deliveries") {
+  | Some(Number(count)) => count->Float.toInt
+  | _ => JsError.throwWithMessage("A writeBatch call carries no deliveries count")
+  }
+
 // Notes each commit in the timeline, so a send shows it came after.
-let noteCommits = (storage: Persistence.storage) => {
-  ...storage,
-  writeBatch: async (
-    ~batch,
-    ~rollback,
-    ~checkpoints,
-    ~config,
-    ~updatedEffectsCache,
-    ~updatedEntities,
-    ~registeredAddresses,
-    ~deliveries,
-    ~chainMetaData,
-    ~onWrite,
-  ) => {
-    await storage.writeBatch(
-      ~batch,
-      ~rollback,
-      ~checkpoints,
-      ~config,
-      ~updatedEffectsCache,
-      ~updatedEntities,
-      ~registeredAddresses,
-      ~deliveries,
-      ~chainMetaData,
-      ~onWrite,
-    )
-    if deliveries->Utils.Array.notEmpty {
-      noteTimeline(`committed ${deliveries->Array.length->Int.toString} deliveries`)
-    }
-  },
+let noteCommits = (call: IndexerForTests.storageCall) => {
+  switch call {
+  | {operation: "writeBatch", phase: #end, error: Null} if call->deliveriesWritten > 0 =>
+    noteTimeline(`committed ${call->deliveriesWritten->Int.toString} deliveries`)
+  | _ => ()
+  }
+  Promise.resolve()
 }
 
 let transfers = blocks =>
@@ -328,7 +311,7 @@ describe("A delivery", () => {
   scenario->Scenario.it(
     "is sent once, after the commit that saved it, with its input and chain",
     ~sources=[{chain: 1}],
-    ~mapStorage=noteCommits,
+    ~interceptStorage=noteCommits,
     async (~t, ~indexer, ~source) => {
       start()
       await deliver(source(1), ~blocks=[5])
@@ -768,41 +751,18 @@ describe("A delivery", () => {
         }
         rows
       },
-      writeBatch: async (
-        ~batch,
-        ~rollback,
-        ~checkpoints,
-        ~config,
-        ~updatedEffectsCache,
-        ~updatedEntities,
-        ~registeredAddresses,
-        ~deliveries,
-        ~chainMetaData,
-        ~onWrite,
-      ) => {
-        await storage.writeBatch(
-          ~batch,
-          ~rollback,
-          ~checkpoints,
-          ~config,
-          ~updatedEffectsCache,
-          ~updatedEntities,
-          ~registeredAddresses,
-          ~deliveries,
-          ~chainMetaData,
-          ~onWrite,
-        )
-        switch (commitLanded.contents, readEnded.contents) {
-        | (Some((_, land)), Some((ended, _))) if deliveries->Utils.Array.notEmpty =>
-          commitLanded := None
-          land()
-          await ended
-          await afterPendingCallbacks()
-          await beforeNotified.contents()
-        | _ => ()
-        }
-      },
     },
+    ~interceptStorage=call =>
+      switch (call, commitLanded.contents, readEnded.contents) {
+      | ({operation: "writeBatch", phase: #end}, Some((_, land)), Some((ended, _)))
+        if call->deliveriesWritten > 0 =>
+        commitLanded := None
+        land()
+        ended
+        ->Promise.then(afterPendingCallbacks)
+        ->Promise.then(() => beforeNotified.contents())
+      | _ => Promise.resolve()
+      },
     async (~t, ~indexer, ~source) => {
       start(~failures=[("notifySwap:p5", always)])
       await deliver(source(1), ~blocks=[5])

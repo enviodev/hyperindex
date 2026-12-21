@@ -571,6 +571,111 @@ impl Arena {
     }
 }
 
+impl Column {
+    /// Keeps the first `rows` rows and what they use, and nothing past them: a
+    /// variable payload's spare capacity, a list's unused elements.
+    fn truncate(&mut self, rows: usize) {
+        self.nulls.truncate(rows);
+        match &mut self.storage {
+            Storage::Fixed(words) => words.truncate(rows),
+            Storage::Variable { data, ends } => {
+                ends.truncate(rows);
+                data.truncate(ends.last().map_or(0, |&end| end as usize));
+            }
+            Storage::List { elements, row_ends } => {
+                row_ends.truncate(rows);
+                elements.truncate(row_ends.last().map_or(0, |&end| end as usize));
+            }
+        }
+    }
+
+    /// Both truncated to their rows, so every value of `other` follows this
+    /// column's last one.
+    fn append(&mut self, other: Column) -> Result<()> {
+        if self.kind != other.kind {
+            bail!(
+                "a {:?} column cannot take a {:?} one",
+                self.kind,
+                other.kind
+            );
+        }
+        let Column {
+            storage,
+            nulls,
+            any_null,
+            ..
+        } = other;
+        match (&mut self.storage, storage) {
+            (Storage::Fixed(words), Storage::Fixed(more)) => words.extend(more),
+            (
+                Storage::Variable { data, ends },
+                Storage::Variable {
+                    data: more,
+                    ends: more_ends,
+                },
+            ) => {
+                let base = data.len();
+                if base + more.len() > u32::MAX as usize {
+                    bail!("a staged column cannot hold more than {} bytes", u32::MAX);
+                }
+                data.extend(more);
+                ends.extend(
+                    more_ends
+                        .iter()
+                        .map(|&end| arena_offset(base + end as usize)),
+                );
+            }
+            (
+                Storage::List { elements, row_ends },
+                Storage::List {
+                    elements: more,
+                    row_ends: more_ends,
+                },
+            ) => {
+                let base = elements.len();
+                elements.append(*more)?;
+                row_ends.extend(
+                    more_ends
+                        .iter()
+                        .map(|&end| arena_offset(base + end as usize)),
+                );
+            }
+            _ => bail!("columns of one kind are laid out alike"),
+        }
+        self.nulls.extend(nulls);
+        self.any_null |= any_null;
+        Ok(())
+    }
+}
+
+impl Arena {
+    /// Appends `other`'s rows after this arena's, in order. Both have to be
+    /// sealed and of the same layout: a merged write then reads one change set
+    /// where it would have read two.
+    pub(crate) fn append(&mut self, other: Arena) -> Result<()> {
+        if !self.is_sealed() || !other.is_sealed() {
+            bail!("only sealed batches can be appended");
+        }
+        if self.columns.len() != other.columns.len() {
+            bail!(
+                "a batch of {} columns cannot take one of {}",
+                self.columns.len(),
+                other.columns.len()
+            );
+        }
+        let Arena { rows, columns, .. } = other;
+        for column in &mut self.columns {
+            column.truncate(self.rows);
+        }
+        for (column, mut more) in self.columns.iter_mut().zip(columns) {
+            more.truncate(rows);
+            column.append(more)?;
+        }
+        self.rows += rows;
+        Ok(())
+    }
+}
+
 /// Filling an arena from Rust: how a result set is laid out on its way to
 /// JavaScript, and how the encoder's own tests build a batch without an isolate.
 /// On the way in it is JavaScript that writes these same bytes, through the
@@ -925,6 +1030,97 @@ mod tests {
         assert_eq!(
             Arena::new(0, &[ColumnKind::F64]).err().unwrap().to_string(),
             "a staged batch needs at least one row"
+        );
+    }
+
+    /// One row of a fixed, a text and a list-of-text column: what a test
+    /// reads back of an appended arena.
+    fn rows_of(arena: &Arena) -> Vec<(f64, Option<String>, Vec<String>)> {
+        let columns = arena.columns();
+        let (elements, row_ends) = columns[2].list().unwrap();
+        (0..arena.rows())
+            .map(|row| {
+                let start = if row == 0 {
+                    0
+                } else {
+                    row_ends[row - 1] as usize
+                };
+                (
+                    columns[0].f64_at(row),
+                    (!columns[1].is_null(row)).then(|| columns[1].str_at(row).unwrap().to_string()),
+                    (start..row_ends[row] as usize)
+                        .map(|element| elements.str_at(element).unwrap().to_string())
+                        .collect(),
+                )
+            })
+            .collect()
+    }
+
+    fn arena_of(rows: &[(f64, Option<&str>, &[&str])]) -> Arena {
+        let elements: usize = rows.iter().map(|(_, _, list)| list.len()).sum();
+        let mut arena = Arena::new_filled(
+            rows.len(),
+            &[
+                ColumnSpec::Scalar(ColumnKind::F64),
+                ColumnSpec::Scalar(ColumnKind::Text),
+                // Room for one more than used: an append must not carry it.
+                ColumnSpec::List {
+                    element: ColumnKind::Text,
+                    elements: elements + 1,
+                },
+            ],
+        );
+        let mut element = 0;
+        for (row, (number, text, list)) in rows.iter().enumerate() {
+            arena.set_f64(0, row, *number);
+            match text {
+                Some(text) => arena.set_bytes(1, row, text.as_bytes()),
+                None => arena.mark_null(1, row),
+            }
+            for value in *list {
+                arena.set_element_bytes(2, element, value.as_bytes());
+                element += 1;
+            }
+            arena.end_list_row(2, row, element);
+        }
+        arena.set_element_bytes(2, element, b"spare");
+        arena.seal_for_test().unwrap();
+        arena
+    }
+
+    #[test]
+    fn an_appended_arena_reads_as_both_in_order() {
+        let mut first = arena_of(&[(1., Some("a"), &["x", "yy"]), (2., None, &[])]);
+        let second = arena_of(&[(3., Some("bcd"), &["z"]), (4., Some(""), &["", "w"])]);
+        first.append(second).unwrap();
+        let text = |value: &str| Some(value.to_string());
+        let list = |values: &[&str]| values.iter().map(ToString::to_string).collect::<Vec<_>>();
+        assert_eq!(
+            rows_of(&first),
+            vec![
+                (1., text("a"), list(&["x", "yy"])),
+                (2., None, list(&[])),
+                (3., text("bcd"), list(&["z"])),
+                (4., text(""), list(&["", "w"])),
+            ]
+        );
+    }
+
+    #[test]
+    fn only_sealed_arenas_of_one_layout_append() {
+        let mut sealed = arena_of(&[(1., None, &[])]);
+        let unsealed = Arena::new(1, &[ColumnKind::F64]).unwrap();
+        let mut other_layout = Arena::new(1, &[ColumnKind::F64]).unwrap();
+        other_layout.seal_for_test().unwrap();
+        assert_eq!(
+            (
+                sealed.append(unsealed).unwrap_err().to_string(),
+                sealed.append(other_layout).unwrap_err().to_string(),
+            ),
+            (
+                "only sealed batches can be appended".to_string(),
+                "a batch of 3 columns cannot take one of 1".to_string(),
+            )
         );
     }
 }

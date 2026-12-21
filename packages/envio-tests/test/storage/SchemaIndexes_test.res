@@ -253,11 +253,11 @@ describe("Deferred schema indexes", () => {
   scenario->Scenario.it(
     "Hold the indexer short of ready until they are committed",
     ~sources=[{chain: 1337}],
-    ~mapStorage=storage => {
-      ...storage,
-      finalizeBackfill: (~chainIds, ~readyAt) =>
-        gate.contents.wait()->Promise.then(() => storage.finalizeBackfill(~chainIds, ~readyAt)),
-    },
+    ~interceptStorage=call =>
+      switch call {
+      | {operation: "finalizeBackfill", phase: #start} => gate.contents.wait()
+      | _ => Promise.resolve()
+      },
     async (~t, ~indexer, ~source) => {
       let gate = gate.contents
       let source = source(1337)
@@ -304,13 +304,13 @@ describe("Deferred schema indexes", () => {
   scenario->Scenario.it(
     "Finalize once however many ticks reach the phase",
     ~sources=[{chain: 1337}],
-    ~mapStorage=storage => {
-      ...storage,
-      finalizeBackfill: (~chainIds, ~readyAt) => {
+    ~interceptStorage=call =>
+      switch call {
+      | {operation: "finalizeBackfill", phase: #start} =>
         joinFinalizeCalls := joinFinalizeCalls.contents + 1
-        joinGate.contents.wait()->Promise.then(() => storage.finalizeBackfill(~chainIds, ~readyAt))
+        joinGate.contents.wait()
+      | _ => Promise.resolve()
       },
-    },
     async (~t, ~indexer, ~source) => {
       let gate = joinGate.contents
       let finalizeCalls = joinFinalizeCalls
@@ -363,13 +363,13 @@ describe("Deferred schema indexes", () => {
   multichainScenario->Scenario.it(
     "Wait for every chain before finalizing, and stamp them together",
     ~sources=[{chain: 100}, {chain: 1337}],
-    ~mapStorage=storage => {
-      ...storage,
-      finalizeBackfill: (~chainIds, ~readyAt) => {
+    ~interceptStorage=call =>
+      switch call {
+      | {operation: "finalizeBackfill", phase: #start} =>
         multichainFinalizeCalls := multichainFinalizeCalls.contents + 1
-        storage.finalizeBackfill(~chainIds, ~readyAt)
+        Promise.resolve()
+      | _ => Promise.resolve()
       },
-    },
     async (~t, ~indexer, ~source) => {
       // Counted from where this pass began: a multichain scenario runs a second
       // time behind the barrier, over the same counter.

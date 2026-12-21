@@ -56,7 +56,7 @@ indexer.onEvent(
 
 ## Failures, retry and timeout
 
-In the preload pass a call makes one attempt. If it fails, Envio ends that handler's preload run early (the handler still runs normally afterwards) and the handler's real run calls the effect again. Nothing is logged for a preload failure.
+In the preload pass a call makes one attempt. If it fails, Envio ends that handler's preload run early (the handler still runs normally afterwards) and the handler's real run calls the effect again.
 
 In the handler's real run a failed attempt (a throw, a rejection, or `timeout` passing) is retried with `retry.backoff` until an attempt returns, and indexing waits for it. A function that keeps throwing blocks indexing, with a warning at most once a minute naming the effect, the input and the error.
 
@@ -222,6 +222,6 @@ const getBalance = createEffect(
 );
 ```
 
-A cross-chain effect can only call other cross-chain effects (it has no single chain to resolve a chain-scoped call against); a chain-scoped effect can call either. Reading `context.chain` on a cross-chain effect throws. Changing an effect's `crossChain` or `name` starts a fresh cache.
+A cross-chain effect can only call other cross-chain effects (it has no single chain to resolve a chain-scoped call against); a chain-scoped effect can call either. Changing an effect's `crossChain` or `name` starts a fresh cache.
 
 > If something is unclear, use the `envio-docs` skill to search and read the latest documentation.

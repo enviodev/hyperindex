@@ -464,7 +464,6 @@ describe("Write/read tests", () => {
     )
     let add = (id, blockNumber) =>
       table->InMemoryTable.Entity.set(
-        ~writtenBlocks=WrittenBlocks.make(),
         Set({
           entityId: id->EntityId.unsafeOfString,
           entity: makeEntity(id),
@@ -499,7 +498,6 @@ describe("Write/read tests", () => {
     )
     let add = (id, blockNumber) =>
       table->InMemoryTable.Entity.set(
-        ~writtenBlocks=WrittenBlocks.make(),
         Set({
           entityId: id->EntityId.unsafeOfString,
           entity: makeEntity(id),

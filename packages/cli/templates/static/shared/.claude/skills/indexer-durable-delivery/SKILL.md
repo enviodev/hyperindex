@@ -136,7 +136,7 @@ await redis.xadd("swaps", "*", "id", input.id, "body", body);
 
 - `input` is all the function gets, apart from `context.log` and `context.chain`. Put everything the message needs into it. Bigints are fine.
 - Use `rateLimit: { calls, per }` for a receiver with a quota, like a chat API.
-- Pending messages are sent by the effect with the same `name`, read with its `input` schema. Keep both while messages are pending; the indexer says what to do if they don't match. To change `input`, create a new effect under a new name.
+- Pending messages are sent by the effect with the same `name`, read with its `input` schema. Keep both while messages are pending. To change `input`, create a new effect under a new name.
 - The `envio_effect_queue` metric shows how many messages of each effect are waiting, and a failing receiver logs a warning at most once a minute.
 - In `createTestIndexer`, a delivery shows up in `effectCalls` as `{ input }` and is not sent, so a test can check what would be sent.
 - Effect options in general (`timeout`, `retry`, `rateLimit`): see the `indexer-external-reads` skill.

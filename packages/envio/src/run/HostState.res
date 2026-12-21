@@ -31,17 +31,6 @@ type storageLoadStat = {
   mutable pendingTimerRef: Clock.timeRef,
 }
 
-type storageWriteStat = {
-  storage: string,
-  mutable seconds: float,
-  mutable count: int,
-}
-
-type historyPruneStat = {
-  mutable seconds: float,
-  mutable count: int,
-}
-
 // What JavaScript keeps of a chain: what turns built items back into what a
 // handler receives, the chain's logger and its in-memory entity partition.
 // Its fetching parts and where it got to live in the Rust indexer.
@@ -105,7 +94,7 @@ type t = {
   dispatch: ref<Runtime.request => unit>,
   // Builds every chain in Rust and starts its loops. None once started.
   mutable startRuntime: option<unit => unit>,
-  // --- In-memory store: entity/effect tables and the pending-write queue. ---
+  // --- In-memory store: entity and effect tables. ---
   // Cross-chain entities only; each chain holds its own partition for the
   // per-chain ones.
   mutable entities: EntityTables.t,
@@ -116,37 +105,15 @@ type t = {
   // The effects any run registered and what their deliveries start from, as
   // storage held them when the run started.
   resumedEffects: StorageClient.resumedEffects,
-  mutable rollback: option<Persistence.rollback>,
-  // Taken by the next batch to run, which may be processed well before the
-  // write that takes `rollback`.
+  // Stages what a batch's handlers left to write into the runtime's arenas.
+  stageBatch: Storage.stager,
+  // Taken by the next batch to run, the one that carries the rollback.
   mutable rollbackForHandlers: option<rollbackForHandlers>,
-  // Last checkpoint each chain has persisted to the db. The next write numbers
-  // its checkpoints from here.
+  // Last checkpoint each chain has persisted to the db.
   mutable committedFrontier: Frontier.t,
   // Last block of each chain whose changes are in the db: what an in-memory
   // change is compared against to tell whether it is written.
   mutable writtenBlocks: WrittenBlocks.t,
-  // Processed but unwritten. The cycle drains them, splitting each write at a
-  // change in the history policy so it never mixes history-saving modes.
-  mutable processedBatches: array<Batch.t>,
-  // The single in-flight write loop, None when idle.
-  mutable writeFiber: option<promise<unit>>,
-  // Set once a write throws, to stop the loop. The error itself goes to onError.
-  mutable hasFailedWrite: bool,
-  // Storage calls parked on their retry timer after losing the connection.
-  // Until the clock fires it, such a call does nothing.
-  mutable waitingOnDatabase: int,
-  // Resolved after every commit so capacity/flush waiters can re-evaluate.
-  mutable commitWaiters: array<unit => unit>,
-  // Latest metadata staged per chain; used to skip unchanged restages.
-  mutable chainMeta: dict<InternalTable.Chains.metaFields>,
-  // Set on a real change. Folded into a batch write, else flushed on the throttle.
-  mutable chainMetaDirty: bool,
-  // Throttles metadata-only writes when no batches flow.
-  chainMetaThrottler: Throttler.t,
-  // When an entity's history was last pruned. No key = never pruned yet,
-  // which counts as overdue.
-  lastPrunedAtMillis: dict<float>,
   loadManager: LoadManager.t,
   // The single fatal-error handler.
   onError: ErrorHandling.t => unit,
@@ -173,20 +140,24 @@ type t = {
   // has none. Empty for a run that sends nothing.
   effectIds: Map.t<Internal.effect, int>,
   deliveries: Delivery.t,
+  // Staged with their batch, joining their lanes once its write commits.
+  mutable stagedDeliveries: array<Persistence.delivery>,
+  // Only the test indexer passes one: told what each batch staged, and where
+  // each write leaves the committed frontier, it keeps the committed entities
+  // its getters read.
+  onStaged: option<(~batch: Batch.t, ~updatedEntities: array<Persistence.updatedEntity>) => unit>,
+  onCommitted: option<Frontier.t => unit>,
   // A batch's handlers are running. They run on after a stop, until their
   // work settles.
   mutable isRunningHandlers: bool,
   // --- Metric counters, rendered by Rust at scrape time. ---
   mutable preloadSeconds: float,
   mutable processingSeconds: float,
-  mutable processingStalledOnStorageWriteSeconds: float,
   // One stat per contract/event metric series. Per-chain event configs share a
   // series, so the by-config map only spares a run from building the key.
   handlerStatBySeries: dict<handlerStat>,
   handlerStatByEventConfig: Utils.Map.t<Internal.eventConfig, handlerStat>,
   storageLoadStats: dict<storageLoadStat>,
-  storageWriteStats: dict<storageWriteStat>,
-  historyPruneStats: dict<historyPruneStat>,
 }
 
 let make = (
@@ -212,19 +183,9 @@ let make = (
   ~effectCallRecorder=?,
   ~runsDeliveries=true,
   ~registeredEffects: array<(Internal.effect, int)>=[],
+  ~onStaged=?,
+  ~onCommitted=?,
 ) => {
-  let chainMetaThrottler = {
-    let intervalMillis = config.throttle.chainMetadataIntervalMillis
-    Throttler.make(
-      ~clock,
-      ~intervalMillis,
-      ~logger=logger->Logger.withFields({
-        "context": "Throttler for chain metadata writes",
-        "intervalMillis": intervalMillis,
-      }),
-    )
-  }
-
   let dispatch = ref((_: Runtime.request) => ())
   let chainsById = Dict.make()
   chains->Array.forEach((chain: chain) => {
@@ -253,19 +214,10 @@ let make = (
     effectState: EffectState.make(~clock, ()),
     storedEffectCaches,
     resumedEffects,
-    rollback: None,
+    stageBatch: Storage.makeStager(indexer),
     rollbackForHandlers: None,
     committedFrontier,
     writtenBlocks,
-    processedBatches: [],
-    writeFiber: None,
-    hasFailedWrite: false,
-    waitingOnDatabase: 0,
-    commitWaiters: [],
-    chainMeta: Dict.make(),
-    chainMetaDirty: false,
-    chainMetaThrottler,
-    lastPrunedAtMillis: Dict.make(),
     loadManager: LoadManager.make(),
     onError,
     onExit,
@@ -276,15 +228,15 @@ let make = (
     runsDeliveries,
     effectIds: Map.fromArray(registeredEffects),
     deliveries: Delivery.make(),
+    stagedDeliveries: [],
+    onStaged,
+    onCommitted,
     isRunningHandlers: false,
     preloadSeconds: 0.,
     processingSeconds: 0.,
-    processingStalledOnStorageWriteSeconds: 0.,
     handlerStatBySeries: Dict.make(),
     handlerStatByEventConfig: Utils.Map.make(),
     storageLoadStats: Dict.make(),
-    storageWriteStats: Dict.make(),
-    historyPruneStats: Dict.make(),
   }
 }
 
@@ -302,6 +254,8 @@ let makeFromDbState = (
   ~effectCallRecorder=?,
   ~runsDeliveries=?,
   ~registeredEffects=?,
+  ~onStaged=?,
+  ~onCommitted=?,
   // The test indexer's `simulate` items as JSON, by chain id.
   ~simulateByChainId=Dict.make(),
   // A test's sources: the chain each serves fetches from them instead of
@@ -354,6 +308,8 @@ let makeFromDbState = (
     ~effectCallRecorder?,
     ~runsDeliveries?,
     ~registeredEffects?,
+    ~onStaged?,
+    ~onCommitted?,
     ~committedFrontier=indexer->Indexer.committedFrontier,
     ~writtenBlocks=indexer
     ->Indexer.chains
@@ -414,23 +370,6 @@ let loggerForScope = (state: t, scope: Internal.chainScope) =>
   | CrossChain => state.logger
   }
 
-// A chain that can't roll back tracks no safe checkpoint: everything it
-// committed is safe.
-let getSafeCheckpointIdByChain = (state: t) =>
-  state.runtime
-  ->Runtime.safeCheckpoints
-  ->Array.map(({chainId, isTracked, checkpointId}) => (
-    chainId,
-    isTracked
-      ? checkpointId
-      : Some(
-          state.config.checkpointSequence->CheckpointSequence.position(
-            state.committedFrontier,
-            ~chainId,
-          ),
-        ),
-  ))
-
 // --- Read accessors. Modules read state through these and change it only
 // through the operations below. Accessors
 // returning a mutable dict/array let callers mutate the container in place (eg
@@ -439,7 +378,7 @@ let getSafeCheckpointIdByChain = (state: t) =>
 let config = (state: t) => state.config
 let logger = (state: t) => state.logger
 let clock = (state: t) => state.clock
-// Processing waits for writes once the store holds this many changes.
+// Committed entries are dropped once the store holds this many changes.
 let inMemoryObjectsTarget = (state: t) => state.config.inMemoryObjectsTarget->Int.toFloat
 let storage = (state: t) => state.storage
 let entities = (state: t) => state.entities
@@ -482,12 +421,6 @@ let storedEffectCaches = (state: t) => state.storedEffectCaches
 let committedFrontier = (state: t) => state.committedFrontier
 let writtenBlocks = (state: t) => state.writtenBlocks
 
-let processedBatches = (state: t) => state.processedBatches
-let writeFiber = (state: t) => state.writeFiber
-let hasFailedWrite = (state: t) => state.hasFailedWrite
-let chainMetaDirty = (state: t) => state.chainMetaDirty
-let chainMetaThrottler = (state: t) => state.chainMetaThrottler
-
 // RuntimeHost's answer to what the runtime asks.
 let bindDispatch = (state: t, dispatch) => state.dispatch := dispatch
 
@@ -518,63 +451,19 @@ let deliveries = (state: t) => state.deliveries
 let queueDelivery = (state: t, queued: Delivery.queued) =>
   state.deliveries.queued->Array.push(queued)->ignore
 
-// The queued deliveries of the blocks a write takes, as it saves them: each
-// under its checkpoint, at its place among that checkpoint's, in call order.
-// Those of later blocks stay queued for the write that takes them.
-let takeDeliveriesFor = (state: t, ~checkpoints: WriteCheckpoints.t) => {
-  let taken = []
-  let kept = []
-  let countByCheckpoint = Map.make()
-  state.deliveries.queued->Array.forEach(queued =>
-    switch checkpoints->WriteCheckpoints.findIdOf(
-      ~scope=Chain(queued.chainId),
-      ~chainId=queued.chainId,
-      ~block=queued.block,
-    ) {
-    | Some(checkpointId) =>
-      let key = `${queued.chainId->ChainId.toString}.${checkpointId->BigInt.toString}`
-      let index = countByCheckpoint->Map.get(key)->Option.getOr(0)
-      countByCheckpoint->Map.set(key, index + 1)
-      taken
-      ->Array.push(
-        (
-          {
-            chainId: queued.chainId,
-            checkpointId,
-            index,
-            effectId: queued.effectId,
-            isRollbackBoundary: queued.isRollbackBoundary,
-            input: queued.inputJson,
-          }: Persistence.delivery
-        ),
-      )
-      ->ignore
-    | None => kept->Array.push(queued)->ignore
-    }
-  )
-  state.deliveries.queued = kept
-  taken
-}
 let isRunningHandlers = (state: t) => state.isRunningHandlers
 let setRunningHandlers = (state: t, isRunningHandlers) =>
   state.isRunningHandlers = isRunningHandlers
-let lastPrunedAtMillis = (state: t) => state.lastPrunedAtMillis
+let stageBatch = (state: t) => state.stageBatch
+let onStaged = (state: t) => state.onStaged
+let onCommitted = (state: t) => state.onCommitted
 
 // What only JavaScript counts, cumulative since the process started: what it
 // answers when Rust asks for a scrape, or a worker reports to its supervisor.
 let hostCounters = (state: t): HostCounters.t => {
-  let historyPrunes = []
-  state.historyPruneStats->Utils.Dict.forEachWithKey((s, entityName) =>
-    historyPrunes->Array.push({
-      HostCounters.entity: entityName,
-      seconds: s.seconds,
-      count: s.count,
-    })
-  )
   {
     preloadSeconds: state.preloadSeconds,
     processingSeconds: state.processingSeconds,
-    processingStalledOnStorageWriteSeconds: state.processingStalledOnStorageWriteSeconds,
     handlers: state.handlerStatBySeries
     ->Dict.valuesToArray
     ->Array.map(s => {
@@ -598,14 +487,6 @@ let hostCounters = (state: t): HostCounters.t => {
       whereSize: s.whereSize,
       size: s.size,
     }),
-    storageWrites: state.storageWriteStats
-    ->Dict.valuesToArray
-    ->Array.map(s => {
-      HostCounters.storage: s.storage,
-      seconds: s.seconds,
-      count: s.count,
-    }),
-    historyPrunes,
   }
 }
 
@@ -715,97 +596,7 @@ let endStorageLoad = (state: t, timerRef, ~storage, ~operation, ~whereSize, ~siz
   stat.size = stat.size +. size->Int.toFloat
 }
 
-let recordStorageWrite = (state: t, ~storage, ~timeSeconds) => {
-  let stat = switch state.storageWriteStats->Utils.Dict.dangerouslyGetNonOption(storage) {
-  | Some(stat) => stat
-  | None =>
-    let stat: storageWriteStat = {storage, seconds: 0., count: 0}
-    state.storageWriteStats->Dict.set(storage, stat)
-    stat
-  }
-  stat.seconds = stat.seconds +. timeSeconds
-  stat.count = stat.count + 1
-}
-
-let recordHistoryPrune = (state: t, ~entityName, ~timeSeconds) => {
-  let stat = switch state.historyPruneStats->Utils.Dict.dangerouslyGetNonOption(entityName) {
-  | Some(stat) => stat
-  | None =>
-    let stat: historyPruneStat = {seconds: 0., count: 0}
-    state.historyPruneStats->Dict.set(entityName, stat)
-    stat
-  }
-  stat.seconds = stat.seconds +. timeSeconds
-  stat.count = stat.count + 1
-}
-
-let recordStalledOnStorageWrite = (state: t, ~seconds) =>
-  state.processingStalledOnStorageWriteSeconds =
-    state.processingStalledOnStorageWriteSeconds +. seconds
-
 // --- Store domain operations. ---
-
-// Queue a processed batch for writing.
-let queueProcessedBatch = (state: t, ~batch: Batch.t) =>
-  state.processedBatches->Array.push(batch)->ignore
-
-// Take the leading run of queued batches sharing a history policy as one merged
-// batch, leaving the rest queued for the next write. Caller guarantees the queue
-// is non-empty.
-let drainBatchRun = (state: t): Batch.t => {
-  let all = state.processedBatches
-  let history = (all->Array.getUnsafe(0)).history
-
-  let rest = []
-  let progressedChainsById = Dict.make()
-  let totalBatchSize = ref(0)
-  let items = []
-  let checkpointChainIds = []
-  let checkpointBlockNumbers = []
-  let checkpointBlockHashes = []
-  let checkpointEventsProcessed = []
-  let registeredAddresses = []
-  all->Array.forEach(batch => {
-    // Once one batch lands in rest, all later ones follow it, preserving order.
-    if rest->Utils.Array.isEmpty && batch.history == history {
-      batch.progressedChainsById->Utils.Dict.forEachWithKey((chainAfterBatch, key) =>
-        progressedChainsById->Dict.set(key, chainAfterBatch)
-      )
-      totalBatchSize := totalBatchSize.contents + batch.totalBatchSize
-      items->Array.pushMany(batch.items)
-      checkpointChainIds->Array.pushMany(batch.checkpointChainIds)
-      checkpointBlockNumbers->Array.pushMany(batch.checkpointBlockNumbers)
-      checkpointBlockHashes->Array.pushMany(batch.checkpointBlockHashes)
-      checkpointEventsProcessed->Array.pushMany(batch.checkpointEventsProcessed)
-      registeredAddresses->Array.pushMany(batch.registeredAddresses)
-    } else {
-      rest->Array.push(batch)
-    }
-  })
-  state.processedBatches = rest
-
-  {
-    totalBatchSize: totalBatchSize.contents,
-    items,
-    progressedChainsById,
-    history,
-    checkpointChainIds,
-    checkpointBlockNumbers,
-    checkpointBlockHashes,
-    checkpointEventsProcessed,
-    registeredAddresses,
-    // Read already: a run is drained from batches that were processed.
-  }
-}
-
-let pendingRollback = (state: t): option<Persistence.rollback> => state.rollback
-
-// Take the pending rollback diff to write, clearing it from the store.
-let takeRollback = (state: t): option<Persistence.rollback> => {
-  let rollback = state.rollback
-  state.rollback = None
-  rollback
-}
 
 // Keeps the rollback for the next batch's onRollback handlers. A chain moved by
 // a rollback still waiting for its batch keeps where it was before that one.
@@ -838,42 +629,27 @@ let takeRollbackForHandlers = (state: t) => {
   rollback
 }
 
-// Advance the committed (durably persisted) frontier and written blocks after a
-// successful write. Written rows leave the buffer only once the transaction
-// that holds them has committed. A failed write keeps them, and re-inserting a
-// row the database already has is a no-op. Rows staged while the write was in
-// flight belong to later blocks, so this can't drop one unwritten.
-let markCommitted = (state: t, ~checkpoints: WriteCheckpoints.t) => {
-  state.committedFrontier = Frontier.mergeMax(
-    state.committedFrontier,
-    checkpoints->WriteCheckpoints.frontier,
-  )
-  state.writtenBlocks = WrittenBlocks.mergeMax(
-    state.writtenBlocks,
-    checkpoints->WriteCheckpoints.writtenBlocks,
-  )
+// Where a committed write left the stored frontier and written blocks. Rows
+// staged since belong to later blocks, so dropping what is written can't drop
+// one unwritten.
+let markCommitted = (state: t, ~frontier: Frontier.t, ~writtenBlocks: WrittenBlocks.t) => {
+  state.committedFrontier = Frontier.mergeMax(state.committedFrontier, frontier)
+  state.writtenBlocks = WrittenBlocks.mergeMax(state.writtenBlocks, writtenBlocks)
 }
 
-// Reset the in-memory tables and arm the rollback diff that the next write
-// commits, at the block the rollback left each chain it moved on. The write
-// numbers the diff's checkpoints from the committed frontier, so a rollback
-// that supersedes an unwritten one takes over its ids along with its rows. A
-// sibling the rollback leaves alone gets no diff row.
-let beginRollbackDiff = (
+// Resets the in-memory tables for the rows a rollback restores, at the block
+// the rollback left each chain it moved on: what is written there stays
+// written, and the restored rows are written with the batch that carries the
+// rollback.
+let beginRollback = (
   state: t,
-  ~floors: RollbackFloors.t,
-  ~progressedChains: array<InternalTable.Chains.progressedChain>,
-  ~rolledBackAddresses,
-  // Every chain's committed progress block after the rollback.
+  ~bounds: StorageClient.frontier,
   ~committedProgress: array<Runtime.chainBlock>,
 ) => {
-  let diffBlocks =
-    floors.checkpointBounds.byChain
-    ->Frontier.chainIds
-    ->Array.map(chainId =>
-      committedProgress->Array.find(chain => chain.chainId === chainId)->Option.getOrThrow
+  state.writtenBlocks =
+    state.writtenBlocks->WrittenBlocks.rollBack(
+      ~to=committedProgress->Array.filter(({chainId}) => bounds.chainIds->Array.includes(chainId)),
     )
-  state.writtenBlocks = state.writtenBlocks->WrittenBlocks.rollBack(~to=diffBlocks)
   let perChainEntities = state.config.userEntities->EntityTables.perChain
   state.entities = EntityTables.make(state.config.userEntities->EntityTables.crossChain)
   // Rollback discards every uncommitted change, so each chain's partition is
@@ -883,99 +659,46 @@ let beginRollbackDiff = (
 
   // Called by handlers whose changes the rollback discards.
   state.deliveries.queued = []
-  // The address store reports only what each rollback killed, and never
-  // re-reports a registration it already tombstoned. A rollback that lands
-  // before the previous one has been written must therefore carry the earlier
-  // keys too, or their rows outlive every rollback that could delete them.
-  let rolledBackAddresses = switch state.rollback {
-  | Some({rolledBackAddresses: pending}) => pending->Array.concat(rolledBackAddresses)
-  | None => rolledBackAddresses
-  }
-  // Same for the chains: this rollback recomputes progress from the checkpoints,
-  // so a chain the pending diff already moved can land on exactly the block it
-  // is now at and go unreported here. Its stored progress still needs
-  // correcting, so the pending rows carry over: this rollback's row for a
-  // chain wins, being the later reading of the same chain state.
-  let progressedChains = switch state.rollback {
-  | Some({progressedChains: pending}) =>
-    let byChainId = Dict.make()
-    pending->Array.forEach(chain => byChainId->ChainId.Dict.set(chain.chainId, chain))
-    progressedChains->Array.forEach(chain => byChainId->ChainId.Dict.set(chain.chainId, chain))
-    byChainId->Dict.valuesToArray
-  | None => progressedChains
-  }
-  state.rollback = Some({
-    diffBlocks,
-    floors,
-    progressedChains,
-    rolledBackAddresses,
-    cancelledAt: state.clock.wallTime(),
-  })
 }
 
-// Stops the write loop and the indexer: the runtime asks nothing more of a run
-// whose writes no longer land. Only the first failure is reported.
-let recordWriteFailure = (state: t, exn) => {
-  state.hasFailedWrite = true
-  state->errorExit(
-    exn->ErrorHandling.make(~logger=state.logger, ~msg="Failed writing batch to the database"),
+// The deliveries the handlers called, each under its block's checkpoint, at
+// its place among that checkpoint's, in call order.
+let stageDeliveries = (state: t, ~batch: Batch.t) => {
+  let countByCheckpoint = Map.make()
+  let staged = state.deliveries.queued->Array.map((queued): Persistence.delivery => {
+    let checkpointId =
+      batch->Batch.checkpointIdOf(
+        ~scope=Chain(queued.chainId),
+        ~chainId=queued.chainId,
+        ~block=queued.block,
+      )
+    let key = `${queued.chainId->ChainId.toString}.${checkpointId->BigInt.toString}`
+    let index = countByCheckpoint->Map.get(key)->Option.getOr(0)
+    countByCheckpoint->Map.set(key, index + 1)
+    {
+      chainId: queued.chainId,
+      checkpointId,
+      index,
+      effectId: queued.effectId,
+      isRollbackBoundary: queued.isRollbackBoundary,
+      input: queued.inputJson,
+    }
+  })
+  state.deliveries.queued = []
+  state.stagedDeliveries->Array.pushMany(staged)
+  staged
+}
+
+// The staged deliveries the committed frontier now covers.
+let takeCommittedDeliveries = (state: t) => {
+  let committed = []
+  let kept = []
+  state.stagedDeliveries->Array.forEach(delivery =>
+    switch state.committedFrontier->Frontier.find(delivery.chainId) {
+    | Some(checkpointId) if delivery.checkpointId <= checkpointId => committed->Array.push(delivery)
+    | _ => kept->Array.push(delivery)
+    }
   )
+  state.stagedDeliveries = kept
+  committed
 }
-
-// Ends the write loop as a failure does, with nothing to report: whatever
-// stopped the indexer has said why.
-let abandonWrites = (state: t) => state.hasFailedWrite = true
-
-let waitingOnDatabase = (state: t) => state.waitingOnDatabase
-let waitForDatabase = async (state: t, wait) => {
-  state.waitingOnDatabase = state.waitingOnDatabase + 1
-  switch await wait {
-  | () => state.waitingOnDatabase = state.waitingOnDatabase - 1
-  | exception exn =>
-    state.waitingOnDatabase = state.waitingOnDatabase - 1
-    throw(exn)
-  }
-}
-
-let beginWriteFiber = (state: t, fiber) => state.writeFiber = Some(fiber)
-let endWriteFiber = (state: t) => state.writeFiber = None
-
-// Resolve and clear everyone waiting on a commit so they can re-evaluate.
-let wakeCommitWaiters = (state: t) => {
-  let waiters = state.commitWaiters
-  state.commitWaiters = []
-  waiters->Array.forEach(resolve => resolve())
-}
-
-let addCommitWaiter = (state: t, resolve) => state.commitWaiters->Array.push(resolve)->ignore
-
-let metaFieldsEqual = (a: InternalTable.Chains.metaFields, b: InternalTable.Chains.metaFields) =>
-  a.firstEventBlockNumber == b.firstEventBlockNumber &&
-  a.latestFetchedBlockNumber == b.latestFetchedBlockNumber &&
-  a.isHyperSync == b.isHyperSync &&
-  // Date is boxed; compare epoch ms.
-  a.timestampCaughtUpToHeadOrEndblock->Null.toOption->Option.map(Date.getTime) ==
-    b.timestampCaughtUpToHeadOrEndblock->Null.toOption->Option.map(Date.getTime)
-
-// Stage per-chain metadata, dirtying only on a real change so restages are no-ops.
-let stageChainMeta = (state: t, chainsData: dict<InternalTable.Chains.metaFields>) =>
-  chainsData->Utils.Dict.forEachWithKey((meta, chainId) => {
-    let changed = switch state.chainMeta->Utils.Dict.dangerouslyGetNonOption(chainId) {
-    | Some(prev) => !metaFieldsEqual(meta, prev)
-    | None => true
-    }
-    if changed {
-      state.chainMeta->Dict.set(chainId, meta)
-      state.chainMetaDirty = true
-    }
-  })
-
-// Take a snapshot of staged metadata to write, clearing the dirty flag. A restage
-// during the in-flight write re-dirties it and is rewritten next iteration.
-let takeChainMetaSnapshot = (state: t): option<dict<InternalTable.Chains.metaFields>> =>
-  if state.chainMetaDirty {
-    state.chainMetaDirty = false
-    Some(state.chainMeta->Utils.Dict.shallowCopy)
-  } else {
-    None
-  }

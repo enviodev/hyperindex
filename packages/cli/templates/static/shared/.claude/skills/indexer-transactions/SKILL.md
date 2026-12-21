@@ -62,14 +62,9 @@ filter:
   transaction: use the event it emits instead.
 - A handler runs on succeeded transactions unless `status` lists `0`: a
   reverted transaction emits no events, so it is opt-in. `[0, 1]` runs on
-  every mined transaction, `[0]` on reverted ones only. HyperSync has a
-  status for every transaction; an RPC node has none before Byzantium
-  (mainnet block 4,370,000), so over RPC any other list stops the indexer
-  with an error there: use HyperSync, or `[0, 1]`.
+  every mined transaction, `[0]` on reverted ones only.
 - A filter naming no `from` or `to` runs on every transaction of the
   chain. Over RPC that reads every block in full.
-- An address that isn't 20 bytes, an empty list or a `status` value other
-  than 0 or 1 throws at registration.
 - Several handlers may match one transaction: each runs, in registration order.
 
 What the handler gets:
@@ -143,8 +138,7 @@ indexer.onEvent(
 );
 ```
 
-Reading a field you didn't list is a type error. `event.block.number` is
-available without listing it.
+`event.block.number` is available without listing it.
 
 Available on `indexer.onEvent`, `indexer.contractRegister` and
 `indexer.onTransaction`. Two handlers on the same event can list different
