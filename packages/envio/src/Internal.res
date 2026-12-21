@@ -590,10 +590,6 @@ type effectArgs = {
   // diff); stamped on the in-memory cache entry so it's evicted once written.
   chainId: ChainId.t,
   block: ChangeBlock.t,
-  // Whether a handler's preload run asked for this call. A call is shared by
-  // the runs that ask for the same input, and the first decides: a preload
-  // call makes one attempt, a handler run's call retries.
-  isPreload: bool,
 }
 type effectCacheItem = {id: string, output: effectOutput}
 type effectCacheStorageMeta = {

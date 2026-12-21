@@ -1,21 +1,3 @@
-let loadById: (
-  ~loadManager: LoadManager.t,
-  ~entityConfig: Internal.entityConfig,
-  ~scope: Internal.chainScope,
-  ~hostState: HostState.t,
-  ~shouldGroup: bool,
-  ~entityId: string,
-) => promise<option<Internal.entity>>
-
-let loadByFilter: (
-  ~loadManager: LoadManager.t,
-  ~entityConfig: Internal.entityConfig,
-  ~scope: Internal.chainScope,
-  ~hostState: HostState.t,
-  ~shouldGroup: bool,
-  ~filter: dict<dict<unknown>>,
-) => promise<array<Internal.entity>>
-
 let loadEffect: (
   ~loadManager: LoadManager.t,
   ~effect: Internal.effect,

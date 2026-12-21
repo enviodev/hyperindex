@@ -15,6 +15,7 @@ use tokio::sync::{oneshot, watch};
 use crate::address_store::AddressRegistration;
 use crate::chain_buffer::deliver::BuiltItems;
 use crate::clock::Clock;
+use crate::entity_filter::Condition;
 use crate::indexer::metrics::{HostCounters, RuntimeSample};
 use crate::indexer::storage::{FrontierInput, QueryResult};
 use crate::js_thread::{JsCallback, JsThread};
@@ -120,6 +121,16 @@ pub struct RolledBackRows {
     pub ids: QueryResult,
 }
 
+/// Rows a batch's handlers read that the batch doesn't hold: an entity's
+/// rows within one chain scope, by id or by a getWhere filter.
+#[napi(object, object_to_js = false)]
+pub struct RowsRead {
+    pub entity: u32,
+    /// The scope's chain, for a per-chain entity.
+    pub chain_id: Option<i64>,
+    pub conditions: Vec<Condition>,
+}
+
 /// What processing asks of JavaScript. One with a `request` waits for
 /// `Runtime.answer` with it.
 #[napi(discriminant = "kind", object_from_js = false)]
@@ -129,8 +140,15 @@ pub struct RolledBackRows {
 )]
 pub enum HostRequest {
     /// Run the batch's handlers and stage what they changed. Answered
-    /// `BatchDone`.
+    /// `BatchDone`, or `RowsWanted` while its handlers miss rows.
     RunBatch { request: u32, batch: BatchToRun },
+    /// The rows the batch running asked for with `RowsWanted`, one result per
+    /// read, in its order: what earlier batches wrote, committed or not.
+    /// Answered like `RunBatch`.
+    Rows {
+        request: u32,
+        rows: Vec<QueryResult>,
+    },
     /// Run the contractRegister handlers of these items. Answered
     /// `Registrations`.
     RunContractRegister {
@@ -190,6 +208,11 @@ pub enum HostAnswer {
     Done,
     BatchDone {
         staged: StagedBatch,
+    },
+    /// The batch's handlers stopped on rows it doesn't hold. Answered
+    /// `Rows`.
+    RowsWanted {
+        reads: Vec<RowsRead>,
     },
     Registrations {
         registrations: Vec<AddressRegistration>,

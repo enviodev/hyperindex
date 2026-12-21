@@ -6,7 +6,6 @@ let effectContextForTest = () => {
   context->RunScope.attachEffectRun({
     caller: %raw(`undefined`),
     effectName: "test",
-    sawAbort: false,
   })
   context
 }
@@ -83,7 +82,6 @@ describe("LoadLayer effect cache", () => {
             cacheKey: "test",
             chainId: 1337->ChainId.fromInt,
             block: Block(0),
-            isPreload: false,
           },
           ~scope=Internal.CrossChain,
           ~hostState,
@@ -112,7 +110,6 @@ describe("LoadLayer effect scope isolation", () => {
           cacheKey: input,
           chainId: 1337->ChainId.fromInt,
           block: Block(0),
-          isPreload: false,
         },
         ~scope,
         ~hostState,
@@ -294,7 +291,6 @@ chains:
         cacheKey: "a",
         chainId: 1337->ChainId.fromInt,
         block: Block(5),
-        isPreload: false,
       },
       ~scope=CrossChain,
       ~hostState,

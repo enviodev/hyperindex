@@ -4,12 +4,14 @@
 //! gets, and a rollback's rows staged as the changes its batch writes.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use anyhow::{Context, Result, bail};
 use serde_json::Value as Json;
 
 use super::entities::filter::{Compare, FieldShape, Shape};
 use super::entities::value::{Key, Row, Value};
+use super::entities::{RowRef, RowSource};
 use crate::config_parsing::indexer_config::ChainIdMode;
 use crate::storage::changes;
 use crate::storage::columnar::{Arena, Column, ColumnKind, ColumnSpec};
@@ -136,14 +138,38 @@ fn staged_value(field: &Field, column: &Column, row: usize, mode: ChainIdMode) -
     })
 }
 
-/// The latest change of every id a change set holds: the row it set, or none
-/// for one it deleted.
+/// A staged change set, its rows read into values one at a time.
+struct StagedRows {
+    entity: Arc<Entity>,
+    arena: Arena,
+    mode: ChainIdMode,
+}
+
+impl RowSource for StagedRows {
+    fn row(&self, index: usize) -> Result<Row> {
+        self.entity
+            .fields
+            .iter()
+            .zip(self.arena.columns())
+            .map(|(field, column)| staged_value(field, column, index, self.mode))
+            .collect()
+    }
+}
+
+/// The latest change of every id a change set holds: the row it set, kept in
+/// the change set until a read returns it, or none for one it deleted. Reads
+/// only the ids.
 pub(crate) fn staged_changes(
-    entity: &Entity,
+    entity: &Arc<Entity>,
     arena: &Arena,
     mode: ChainIdMode,
-) -> Result<BTreeMap<Key, Option<Row>>> {
+) -> Result<BTreeMap<Key, Option<RowRef>>> {
     let (id, _) = entity.id()?;
+    let source: Arc<dyn RowSource> = Arc::new(StagedRows {
+        entity: entity.clone(),
+        arena: arena.copy_sealed()?,
+        mode,
+    });
     let columns = arena.columns();
     let fields = entity.fields.len();
     let mut latest = BTreeMap::new();
@@ -151,18 +177,10 @@ pub(crate) fn staged_changes(
         let is_delete = columns[fields + 1].f64_at(row) != 0.0;
         let key = Key::of(&staged_value(&entity.fields[id], &columns[id], row, mode)?)
             .with_context(|| format!("A change of \"{}\" has no id", entity.name))?;
-        let value = if is_delete {
-            None
-        } else {
-            Some(
-                entity
-                    .fields
-                    .iter()
-                    .zip(columns)
-                    .map(|(field, column)| staged_value(field, column, row, mode))
-                    .collect::<Result<Row>>()?,
-            )
-        };
+        let value = (!is_delete).then(|| RowRef::Kept {
+            source: source.clone(),
+            index: row,
+        });
         latest.insert(key, value);
     }
     Ok(latest)
@@ -460,7 +478,7 @@ fn stage_value(
 /// carries it writes, all at `checkpoint_id`. None when there are none.
 pub(crate) fn staged_rollback(
     entity: &Entity,
-    rows: &BTreeMap<Key, Option<Row>>,
+    rows: &BTreeMap<Key, Option<RowRef>>,
     checkpoint_id: i64,
 ) -> Result<Option<Arena>> {
     if rows.is_empty() {
@@ -474,6 +492,7 @@ pub(crate) fn staged_rollback(
     for (row, (key, value)) in rows.iter().enumerate() {
         match value {
             Some(values) => {
+                let values = values.row()?;
                 for (column, (field, value)) in entity.fields.iter().zip(values.iter()).enumerate()
                 {
                     stage_value(&mut arena, column, row, field, value)?;
@@ -531,7 +550,11 @@ mod tests {
             ],
         );
         let latest = staged_changes(&pool(), &changes.rows, ChainIdMode::Int32).unwrap();
-        let row_a = latest[&Key::Text("a".into())].clone().unwrap();
+        let row_a = latest[&Key::Text("a".into())]
+            .as_ref()
+            .unwrap()
+            .row()
+            .unwrap();
         let result = result_of(
             &pool(),
             None,
@@ -541,11 +564,11 @@ mod tests {
         .unwrap();
         assert_eq!(
             (
-                latest.get(&Key::Text("b".into())),
+                latest.get(&Key::Text("b".into())).map(Option::is_some),
                 result_rows(&pool(), &result).unwrap(),
             ),
             (
-                Some(&None),
+                Some(false),
                 vec![(
                     Key::Text("a".into()),
                     Row::from(vec![

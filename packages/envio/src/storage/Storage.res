@@ -481,49 +481,27 @@ let makeStager = (client: StorageClient.t): stager => {
   }
 }
 
-// The rows of an entity within a chain scope that `filter` names, as a
-// handler reads them: what earlier batches wrote, whether storage holds it
-// yet or not. `ConnectionLost` when the connection went, which a read can
-// simply run again.
-let readEntitiesOrThrow = async (
+// The rows Rust answered a handler's read with, as the entity schema parses
+// them.
+let readRowsOrThrow = (
   client: StorageClient.t,
   ~entityConfig: Internal.entityConfig,
-  ~scope: Internal.chainScope,
-  ~filter: EntityFilter.t,
+  ~conditions: array<LoadCondition.t>,
+  result: StorageClient.queryResult,
 ): array<Internal.entity> => {
   let table = entityConfig.table
-  let conditions = LoadFilter.make(
-    ~filter=filter->EntityFilter.scoped(~table, ~scope),
-    ~table,
-    ~column=field => field.pgDbFieldName,
-  )
-  switch await client->StorageClient.readEntities(
-    ~entity=entityConfig.index,
-    ~chainId=scope->Internal.chainScopeChainId->Null.fromOption,
-    ~conditions,
-  ) {
-  | exception exn =>
-    exn->throwConnectionLostOr(~otherwise=exn =>
-      throw(
-        Persistence.StorageError({
-          message: `Failed loading "${table.tableName}" from storage by ${conditions->LoadFilter.describe}.`,
-          reason: exn,
-        }),
-      )
+  try client
+  ->StorageClient.read(result)
+  ->(Utils.magic: array<dict<unknown>> => array<unknown>)
+  ->S.parseOrThrow(table->Table.pgEntityRowsSchema)
+  ->(Utils.magic: array<unknown> => array<Internal.entity>) catch {
+  | exn =>
+    throw(
+      Persistence.StorageError({
+        message: `Failed to parse "${table.tableName}" loaded from storage by ${conditions->LoadFilter.describe}.`,
+        reason: exn,
+      }),
     )
-  | rows =>
-    try rows
-    ->(Utils.magic: array<dict<unknown>> => array<unknown>)
-    ->S.parseOrThrow(table->Table.pgEntityRowsSchema)
-    ->(Utils.magic: array<unknown> => array<Internal.entity>) catch {
-    | exn =>
-      throw(
-        Persistence.StorageError({
-          message: `Failed to parse "${table.tableName}" loaded from storage by ${conditions->LoadFilter.describe}.`,
-          reason: exn,
-        }),
-      )
-    }
   }
 }
 

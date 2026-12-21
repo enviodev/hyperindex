@@ -26,17 +26,37 @@ let toBatch = (state: HostState.t, batch: Runtime.batch): Batch.t => {
   )
 }
 
-let runBatch = async (state: HostState.t, ~handlerRuntime, ~batch: Runtime.batch) => {
+// Runs the batch's handlers and answers with what they staged. While its runs
+// miss rows, the batch answers with the rows it wants instead, and goes on
+// once the `Rows` request carrying them comes: that request is the one it
+// answers next.
+let runBatch = async (state: HostState.t, ~handlerRuntime, ~request, ~batch: Runtime.batch) => {
   handlerRuntime->HandlerRuntime.refreshChains(~isRealtime=batch.isRealtime)
   let batch = state->toBatch(batch)
+  let request = ref(request)
+  let requestRows = reads =>
+    Promise.make((resolve, reject) => {
+      state.awaitingRows = Some({
+        resume: (~request as rowsRequest, rows) => {
+          request := rowsRequest
+          resolve(rows)
+        },
+        abort: reject,
+      })
+      state->HostState.runtime->Runtime.answer(request.contents, RowsWanted({reads: reads}))
+    })
   state->HostState.setRunningHandlers(true)
-  let result = await EventProcessing.processEventBatch(~batch, ~runtime=handlerRuntime)
+  let result = await EventProcessing.processEventBatch(
+    ~batch,
+    ~runtime=handlerRuntime,
+    ~requestRows,
+  )
   state->HostState.setRunningHandlers(false)
   switch result {
   | Error(errHandler) =>
     state->HostState.errorExit(errHandler)
     None
-  | Ok(staged) => Some(Runtime.BatchDone({staged: staged}))
+  | Ok(staged) => Some((request.contents, Runtime.BatchDone({staged: staged})))
   }
 }
 
@@ -179,7 +199,28 @@ let start = (state: HostState.t) => {
   state->HostState.bindDispatch((request: Runtime.request) =>
     try switch request {
     | RunBatch({request, batch}) =>
-      answerWith(request, () => runBatch(state, ~handlerRuntime, ~batch))
+      runBatch(state, ~handlerRuntime, ~request, ~batch)
+      ->Promise.thenResolve(answer =>
+        switch answer {
+        | Some((request, answer)) if !(state->HostState.isStopped) =>
+          runtime->Runtime.answer(request, answer)
+        | _ => ()
+        }
+      )
+      ->Promise.catch(exn => {
+        if !(state->HostState.isStopped) {
+          failUnexpectedly(exn)
+        }
+        Promise.resolve()
+      })
+      ->Promise.ignore
+    | Rows({request, rows}) =>
+      switch state.awaitingRows {
+      | Some({resume}) =>
+        state.awaitingRows = None
+        resume(~request, rows)
+      | None => failUnexpectedly(Utils.Error.make("Rows came for no batch waiting on them"))
+      }
     | RunContractRegister({request, chainId, items}) =>
       answerWith(request, () => runContractRegister(state, ~handlerRuntime, ~chainId, ~items))
     | RollbackStarted({reorgChainId}) => state->DeliveryLoop.pause(~reorgChainId)

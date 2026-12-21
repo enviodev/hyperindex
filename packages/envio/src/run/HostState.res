@@ -82,6 +82,11 @@ type effectCallRecorder = (
   effectCall,
 ) => unit
 
+type awaitingRows = {
+  resume: (~request: int, array<StorageClient.queryResult>) => unit,
+  abort: exn => unit,
+}
+
 type t = {
   config: Config.t,
   logger: Logger.t,
@@ -150,6 +155,9 @@ type t = {
   // A batch's handlers are running. They run on after a stop, until their
   // work settles.
   mutable isRunningHandlers: bool,
+  // The batch running waits for the rows it asked for: resumed by the `Rows`
+  // request that answers, ended by a stop.
+  mutable awaitingRows: option<awaitingRows>,
   // --- Metric counters, rendered by Rust at scrape time. ---
   mutable preloadSeconds: float,
   mutable processingSeconds: float,
@@ -232,6 +240,7 @@ let make = (
     onStaged,
     onCommitted,
     isRunningHandlers: false,
+    awaitingRows: None,
     preloadSeconds: 0.,
     processingSeconds: 0.,
     handlerStatBySeries: Dict.make(),
@@ -345,6 +354,12 @@ let unexpectedErrorMsg = "Indexer has failed with an unexpected error"
 let stop = (state: t) => {
   state.isStopped = true
   state.runtime->Runtime.stop
+  switch state.awaitingRows {
+  | Some({abort}) =>
+    state.awaitingRows = None
+    abort(Utils.Error.make("The indexer stopped while a batch waited for its rows"))
+  | None => ()
+  }
 }
 
 let getChain = (state: t, ~chainId: ChainId.t): chain =>

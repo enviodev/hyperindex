@@ -277,7 +277,9 @@ describe("A getWhere over committed rows", () => {
         // Restarted, so nothing the writes left in memory can answer a getWhere.
         source.setAutoHeight(100)
         running := (await running.contents.restart())
-        let results = []
+        // A handler can run more than once: the run that finishes last is
+        // the one kept.
+        let results = ref([])
         await source.expectItemsQueries([
           {
             coversBlock: writeBlock + 1,
@@ -285,12 +287,15 @@ describe("A getWhere over committed rows", () => {
               items: [
                 inHandler(
                   ~block=writeBlock + 1,
-                  async context =>
+                  async context => {
+                    let found = []
                     for idx in 0 to filters->Array.length - 1 {
-                      results
+                      found
                       ->Array.push((await context.row.getWhere(filters->Array.getUnsafe(idx)))->ids)
                       ->ignore
-                    },
+                    }
+                    results := found
+                  },
                 ),
               ],
               latestFetchedBlockNumber: writeBlock + 1,
@@ -315,7 +320,7 @@ describe("A getWhere over committed rows", () => {
               ->Array.filter(filter->EntityFilter.makeMatcher(~table))
               ->(Utils.magic: array<Internal.entity> => array<unknown>)
               ->ids
-            let actual = results->Array.get(idx)->Option.getOr(["missing"])
+            let actual = results.contents->Array.get(idx)->Option.getOr(["missing"])
             expectedLoaded := expectedLoaded.contents + expected->Array.length
             if expected->Array.length > 0 {
               matched := matched.contents + 1

@@ -11,14 +11,9 @@ type handlerSubject =
 
 type handlerRun = {
   subject: handlerSubject,
-  // A preload run is silent until it resolves, and its writes are no-ops, so
-  // its context stays usable after it resolves.
-  isPreload: bool,
+  // What the run read and would change, held until its batch keeps it.
+  attempt: HandlerAttempt.t,
   mutable isResolved: bool,
-  // Set when a preload run is ended early: an effect it called failed. Every
-  // later `context` access of the run throws `PreloadAbort.error`, so a handler
-  // that catches the error can't go on with entity reads, writes or effects.
-  mutable isAborted: bool,
   chainLogger: Logger.t,
   ecosystem: Ecosystem.t,
 }
@@ -38,9 +33,6 @@ type contractRegisterRun = {
 type effectRun = {
   caller: handlerRun,
   effectName: string,
-  // An effect this one called aborted during its attempt, so the attempt's
-  // output is discarded even if the function caught the abort and returned.
-  mutable sawAbort: bool,
 }
 
 // A saved delivery's function, run by the delivery loop after its block
@@ -115,15 +107,12 @@ let throwOutside = (~prop) =>
   )
 
 // The handler run a `context.${prop}` call belongs to. Work a run started
-// without awaiting it is caught here once the run has resolved; a preload
-// run's context stays usable, since its writes are no-ops anyway.
+// without awaiting it is caught here once the run has resolved; a run set
+// aside stays usable, since nothing it does counts anyway.
 let currentHandlerRunOrThrow = (~prop) =>
   switch storage->getStore->Nullable.toOption {
   | Some(Handler(run)) =>
-    if run.isAborted {
-      throw(PreloadAbort.error)
-    }
-    if run.isResolved && !run.isPreload {
+    if run.isResolved && !run.attempt.isAbandoned {
       throwResolved(~prop, ~runName="handler", ~logger=run->handlerLogger)
     }
     run
@@ -141,17 +130,27 @@ let currentContractRegisterRunOrThrow = (~prop) =>
   }
 
 // The logger a `console` line goes through: the scope's, or `root` outside any.
-// `None` drops the line. A preload run is silent only until it resolves: work
-// it started that finishes later prints like any other code.
+// `None` drops the line.
 let loggerFor = (root: Logger.t) =>
   switch storage->getStore->Nullable.toOption {
-  | Some(Handler({isPreload: true, isResolved: false})) => None
-  | Some(Handler({isPreload: true, isResolved: true})) => Some(root)
   | Some(Handler(run)) => Some(run->handlerLogger)
   | Some(ContractRegister(run)) => Some(run->contractRegisterLogger)
   | Some(Effect(run)) => Some(run->effectLogger)
   | Some(Delivery({logger})) => Some(logger)
   | None => Some(root)
+  }
+
+// Holds a line a handler run writes until its batch keeps the run, and drops
+// it for a run set aside. False outside a handler run, which writes at once.
+let holdLine = (write: unit => unit) =>
+  switch storage->getStore->Nullable.toOption {
+  | Some(Handler({attempt})) if !attempt.isKept =>
+    attempt->HandlerAttempt.onKeep(write)
+    true
+  | Some(Effect({caller: {attempt}})) if !attempt.isKept =>
+    attempt->HandlerAttempt.onKeep(write)
+    true
+  | Some(Handler(_) | ContractRegister(_) | Effect(_) | Delivery(_)) | None => false
   }
 
 // An effect context carries its effect run under a symbol, so it stays out of

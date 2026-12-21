@@ -137,6 +137,7 @@ fn arena_offset(position: usize) -> u32 {
     position as u32
 }
 
+#[derive(Clone)]
 enum Storage {
     /// One 8-byte slot per row. `f64`, `u64` and `i64` all live here as raw
     /// bits, which is exactly what the matching JS typed array writes.
@@ -158,6 +159,7 @@ enum Storage {
     },
 }
 
+#[derive(Clone)]
 pub(crate) struct Column {
     kind: ColumnKind,
     storage: Storage,
@@ -427,6 +429,19 @@ impl Arena {
                 .map(|(column, &kind)| Column::reserving(kind, rows, per_row(column)))
                 .collect(),
             phase: Phase::Filling,
+        })
+    }
+
+    /// A copy of a sealed arena. All of it is Rust's own memory, with nothing
+    /// lent out, so the copy is sealed as well.
+    pub(crate) fn copy_sealed(&self) -> Result<Arena> {
+        if !self.is_sealed() {
+            bail!("only a sealed batch can be copied");
+        }
+        Ok(Arena {
+            rows: self.rows,
+            columns: self.columns.clone(),
+            phase: Phase::Sealed,
         })
     }
 

@@ -153,20 +153,6 @@ external ensureQueryIndexes: (
   ~columns: array<string>,
 ) => Null.t<promise<unit>> = "ensureQueryIndexes"
 
-// The rows of an entity within a chain scope that `conditions` name, as a
-// handler reads them: what earlier batches wrote, whether storage holds it
-// yet or not.
-@send
-external readEntitiesRaw: (
-  t,
-  int,
-  Null.t<ChainId.t>,
-  array<LoadCondition.t>,
-) => promise<queryResult> = "readEntities"
-
-let readEntities = async (client, ~entity, ~chainId, ~conditions) =>
-  client->read(await client->readEntitiesRaw(entity, chainId, conditions))
-
 // Rows a memory store holds already, staged as a change set: the test
 // indexer's entities from before its run started.
 @send

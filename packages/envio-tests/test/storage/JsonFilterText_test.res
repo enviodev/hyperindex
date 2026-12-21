@@ -76,22 +76,26 @@ describe("A getWhere by a document holding text Postgres can't", () => {
       // Restarted, so the getWhere is answered by Postgres rather than memory.
       source.setAutoHeight(100)
       let indexer = await indexer.restart()
-      let found = []
+      // A handler can run more than once: the run that finishes last is the
+      // one kept.
+      let found = ref([])
       await source.expectItemsQueries([
         {
           coversBlock: 2,
           reply: Respond({
             items: [
-              inHandler(~block=2, async context =>
+              inHandler(~block=2, async context => {
+                let run = []
                 for at in 0 to 1 {
                   let filter = [payload, stored]->Array.getUnsafe(at)
                   let ids =
                     (await context.doc.getWhere(dict{"payload": dict{"_eq": filter}}))->Array.map(
                       doc => doc.id,
                     )
-                  found->Array.push(ids)->ignore
+                  run->Array.push(ids)->ignore
                 }
-              ),
+                found := run
+              }),
             ],
             latestFetchedBlockNumber: 2,
           }),
@@ -105,7 +109,7 @@ describe("A getWhere by a document holding text Postgres can't", () => {
         ~timeoutMs=15000.,
       )
 
-      t.expect((refused, found)).toEqual(([], [[], ["1"]]))
+      t.expect((refused, found.contents)).toEqual(([], [[], ["1"]]))
     },
   )
 })

@@ -365,21 +365,17 @@ let writeInMemoryLinesToFile = (logger: t, ~path) => {
   logger.output.native->nativeWriteInMemoryLinesToFile(path)
 }
 
-// `context.log` while a handler is only being preloaded, which must not log.
-let silentContextLog: Envio.logger = {
-  info: (_message: string, ~params as _=?) => (),
-  debug: (_message: string, ~params as _=?) => (),
-  warn: (_message: string, ~params as _=?) => (),
-  error: (_message: string, ~params as _=?) => (),
-  errorWithExn: (_message: string, _exn) => (),
-}
-
 // The handler's `context.log`, on the `u*` levels a user's log level filters
 // separately from the indexer's own. A plain-JS handler can pass a message
 // that isn't a string, which must not throw out of the handler.
-let asContextLog = (logger: t): Envio.logger => {
-  let logAt = (level, message, ~params=?) =>
-    logger->logAt(level, message->(Utils.magic: string => unknown)->String.make, ~params?)
+let asContextLog = (logger: t, ~holdLine: (unit => unit) => bool=_ => false): Envio.logger => {
+  let logAt = (level, message, ~params=?) => {
+    let message = message->(Utils.magic: string => unknown)->String.make
+    let write = () => logger->logAt(level, message, ~params?)
+    if !holdLine(write) {
+      write()
+    }
+  }
   {
     info: (message: string, ~params=?) => logAt(#uinfo, message, ~params?),
     debug: (message: string, ~params=?) => logAt(#udebug, message, ~params?),
@@ -463,7 +459,7 @@ let routeConsoleTo: (
 // method names, instead of writing stdout behind the logger's back.
 // `loggerFor` picks the logger in scope where the call is made, or `None` to
 // drop the line. Returns the function that puts the original methods back.
-let routeConsole = (logger: t, ~loggerFor: t => option<t>) =>
+let routeConsole = (logger: t, ~loggerFor: t => option<t>, ~holdLine: (unit => unit) => bool) =>
   routeConsoleTo(
     consoleClass,
     writableClass,
@@ -472,6 +468,10 @@ let routeConsole = (logger: t, ~loggerFor: t => option<t>) =>
       levelSeverity(level) >= logger.minLevel
         ? loggerFor(logger)->Nullable.fromOption
         : Nullable.null,
-    (logger, level, message, params) =>
-      logger->logAt(level, message, ~params=?params->Nullable.toOption),
+    (logger, level, message, params) => {
+      let write = () => logger->logAt(level, message, ~params=?params->Nullable.toOption)
+      if !holdLine(write) {
+        write()
+      }
+    },
   )

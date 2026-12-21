@@ -142,6 +142,9 @@ type rolledBackRows = {entity: int, chainId?: ChainId.t, ids: StorageClient.quer
 @tag("kind")
 type request =
   | RunBatch({request: int, batch: batch})
+  // The rows the batch running asked for with `RowsWanted`, one result per
+  // read, in its order. Answered like `RunBatch`.
+  | Rows({request: int, rows: array<StorageClient.queryResult>})
   | RunContractRegister({request: int, chainId: ChainId.t, items: ChainBuffer.builtItems})
   // A reorg on `reorgChainId` is being rolled back: nothing more of the chains
   // it may take back is sent until its write commits.
@@ -184,12 +187,18 @@ type staged = {
   clickhouseStagingSeconds: float,
 }
 
+// Rows of an entity within one chain scope a batch's handlers read and the
+// batch doesn't hold.
+type rowsRead = {entity: int, chainId?: ChainId.t, conditions: array<LoadCondition.t>}
+
 // `HostAnswer`. `Done(unit)` keeps Done an object, as napi reads every answer
 // by its `kind`.
 @tag("kind")
 type answer =
   | Done(unit)
   | BatchDone({staged: staged})
+  // The batch's handlers stopped on rows it doesn't hold. Answered `Rows`.
+  | RowsWanted({reads: array<rowsRead>})
   | Registrations({registrations: array<AddressStore.registration>})
   | Metrics({counters: HostCounters.t, runtime?: NodeRuntime.sample})
 

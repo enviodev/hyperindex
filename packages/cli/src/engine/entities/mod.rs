@@ -13,6 +13,8 @@ pub(crate) mod value;
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 
+use anyhow::Result;
+
 use self::filter::{Filter, Shape};
 use self::value::{Key, Row};
 
@@ -29,7 +31,45 @@ pub(crate) type Frontier = BTreeMap<u64, i64>;
 
 /// What a batch left each row it changed as: the row it set, or none for one
 /// it deleted.
-pub(crate) type Changes = BTreeMap<Table, BTreeMap<Key, Option<Row>>>;
+pub(crate) type Changes = BTreeMap<Table, BTreeMap<Key, Option<RowRef>>>;
+
+/// Rows kept in the layout they arrived in: a batch's staged changes, read
+/// into values only when a read returns one, since most never are.
+pub(crate) trait RowSource: Send + Sync {
+    fn row(&self, index: usize) -> Result<Row>;
+}
+
+/// A row, read or still in its source's layout.
+#[derive(Clone)]
+pub(crate) enum RowRef {
+    Read(Row),
+    Kept {
+        source: Arc<dyn RowSource>,
+        index: usize,
+    },
+}
+
+impl RowRef {
+    pub(crate) fn row(&self) -> Result<Row> {
+        match self {
+            Self::Read(row) => Ok(row.clone()),
+            Self::Kept { source, index } => source.row(*index),
+        }
+    }
+}
+
+impl std::fmt::Debug for RowRef {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Read(row) => row.fmt(formatter),
+            Self::Kept { index, .. } => write!(formatter, "Kept({index})"),
+        }
+    }
+}
+
+fn read(row: Option<&RowRef>) -> Result<Option<Row>> {
+    row.map(RowRef::row).transpose()
+}
 
 /// Where a loaded row came from, which is what eviction frees first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -43,7 +83,7 @@ enum Origin {
 #[derive(Debug)]
 struct Loaded {
     /// None for a row storage doesn't have.
-    row: Option<Row>,
+    row: Option<RowRef>,
     origin: Origin,
 }
 
@@ -153,7 +193,7 @@ impl EntityRows {
 
     /// Rows a store holds, loaded for good: the test indexer's, which has no
     /// storage to read them from later.
-    pub(crate) fn seed(&mut self, table: Table, rows: impl IntoIterator<Item = (Key, Row)>) {
+    pub(crate) fn seed(&mut self, table: Table, rows: impl IntoIterator<Item = (Key, RowRef)>) {
         let loaded = self.loaded.entry(table).or_default();
         for (key, row) in rows {
             if loaded
@@ -171,17 +211,19 @@ impl EntityRows {
         }
     }
 
-    pub(crate) fn find(&self, table: Table, key: &Key) -> Found {
+    pub(crate) fn find(&self, table: Table, key: &Key) -> Result<Found> {
         for layer in self.layers.iter().rev() {
             if let Some(row) = layer.changes.get(&table).and_then(|rows| rows.get(key)) {
-                return Found::Known(row.clone());
+                return Ok(Found::Known(read(row.as_ref())?));
             }
         }
-        match self.loaded.get(&table).and_then(|rows| rows.get(key)) {
-            Some(loaded) => Found::Known(loaded.row.clone()),
-            None if self.is_complete => Found::Known(None),
-            None => Found::Unknown,
-        }
+        Ok(
+            match self.loaded.get(&table).and_then(|rows| rows.get(key)) {
+                Some(loaded) => Found::Known(read(loaded.row.as_ref())?),
+                None if self.is_complete => Found::Known(None),
+                None => Found::Unknown,
+            },
+        )
     }
 
     /// The layers as they are now, for a read that asks storage meanwhile:
@@ -212,7 +254,7 @@ impl EntityRows {
         for (key, row) in rows {
             if let std::collections::btree_map::Entry::Vacant(entry) = loaded.entry(key) {
                 entry.insert(Loaded {
-                    row,
+                    row: row.map(RowRef::Read),
                     origin: Origin::Storage,
                 });
                 self.loaded_count += 1;
@@ -227,14 +269,16 @@ impl EntityRows {
         table: Table,
         shape: &Shape,
         filter: &Filter,
-    ) -> Vec<(Key, Row)> {
-        self.loaded
-            .get(&table)
-            .into_iter()
-            .flatten()
-            .filter_map(|(key, loaded)| Some((key.clone(), loaded.row.clone()?)))
-            .filter(|(_, row)| filter.matches(shape, row))
-            .collect()
+    ) -> Result<Vec<(Key, Row)>> {
+        let mut rows = Vec::new();
+        for (key, loaded) in self.loaded.get(&table).into_iter().flatten() {
+            if let Some(row) = read(loaded.row.as_ref())?
+                && filter.matches(shape, &row)
+            {
+                rows.push((key.clone(), row));
+            }
+        }
+        Ok(rows)
     }
 
     /// Frees loaded rows once there are as many as the target: those commits
@@ -276,8 +320,8 @@ impl Snapshot {
         shape: &Shape,
         filter: &Filter,
         stored: Vec<(Key, Row)>,
-    ) -> Vec<Row> {
-        let mut changed: BTreeMap<&Key, &Option<Row>> = BTreeMap::new();
+    ) -> Result<Vec<Row>> {
+        let mut changed: BTreeMap<&Key, &Option<RowRef>> = BTreeMap::new();
         for layer in &self.layers {
             for (key, row) in layer.get(&self.table).into_iter().flatten() {
                 changed.entry(key).or_insert(row);
@@ -288,14 +332,13 @@ impl Snapshot {
             .filter(|(key, _)| !changed.contains_key(key))
             .map(|(_, row)| row)
             .collect();
-        rows.extend(
-            changed
-                .into_values()
-                .filter_map(Option::as_ref)
-                .filter(|row| filter.matches(shape, row))
-                .cloned(),
-        );
-        rows
+        for row in changed.into_values().flatten() {
+            let row = row.row()?;
+            if filter.matches(shape, &row) {
+                rows.push(row);
+            }
+        }
+        Ok(rows)
     }
 }
 
@@ -342,7 +385,7 @@ mod tests {
         Changes::from([(
             POOL,
             rows.iter()
-                .map(|(id, value)| (key(id), value.map(|value| row(id, value))))
+                .map(|(id, value)| (key(id), value.map(|value| RowRef::Read(row(id, value)))))
                 .collect(),
         )])
     }
@@ -380,9 +423,9 @@ mod tests {
         );
         assert_eq!(
             (
-                rows.find(POOL, &key("a")),
-                rows.find(POOL, &key("b")),
-                rows.find(POOL, &key("c")),
+                rows.find(POOL, &key("a")).unwrap(),
+                rows.find(POOL, &key("b")).unwrap(),
+                rows.find(POOL, &key("c")).unwrap(),
             ),
             (
                 Found::Known(Some(row("a", 3.))),
@@ -409,7 +452,10 @@ mod tests {
             (key("c"), row("c", 2.)),
             (key("e"), row("e", 2.)),
         ];
-        let merged = rows.snapshot(POOL).merge(&shape(), &value_is("2"), stored);
+        let merged = rows
+            .snapshot(POOL)
+            .merge(&shape(), &value_is("2"), stored)
+            .unwrap();
         assert_eq!(merged, vec![row("e", 2.), row("a", 2.), row("d", 2.)]);
     }
 
@@ -422,7 +468,7 @@ mod tests {
         // A read that asked storage before the commit landed answers late.
         rows.remember(POOL, [(key("a"), Some(row("a", 1.)))]);
         assert_eq!(
-            (rows.layer_count(), rows.find(POOL, &key("a"))),
+            (rows.layer_count(), rows.find(POOL, &key("a")).unwrap()),
             (1, Found::Known(Some(row("a", 2.))))
         );
     }
@@ -436,8 +482,8 @@ mod tests {
         rows.evict();
         assert_eq!(
             (
-                rows.find(POOL, &key("read")),
-                rows.find(POOL, &key("written"))
+                rows.find(POOL, &key("read")).unwrap(),
+                rows.find(POOL, &key("written")).unwrap()
             ),
             (Found::Known(Some(row("read", 1.))), Found::Unknown)
         );
@@ -449,12 +495,12 @@ mod tests {
         rows.remember(POOL, [(key("a"), Some(row("a", 5.)))]);
         rows.reset_for_rollback(changes(&[("b", Some(1.))]));
         let restored = rows.take_rollback(&Frontier::from([(1, 7)])).is_some();
-        let before_commit = rows.find(POOL, &key("b"));
+        let before_commit = rows.find(POOL, &key("b")).unwrap();
         rows.commit(&Frontier::from([(1, 7)]));
         assert_eq!(
             (
                 restored,
-                rows.find(POOL, &key("a")),
+                rows.find(POOL, &key("a")).unwrap(),
                 before_commit,
                 rows.layer_count()
             ),

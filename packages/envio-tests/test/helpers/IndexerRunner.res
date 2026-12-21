@@ -414,7 +414,8 @@ let run = async (
   let pgSchema = TestPgSchema.make()
   // Handler files log through `console` as they load and run, so the run's
   // capture holds those lines too.
-  let restoreConsole = logger->Logger.routeConsole(~loggerFor=RunScope.loggerFor)
+  let restoreConsole =
+    logger->Logger.routeConsole(~loggerFor=RunScope.loggerFor, ~holdLine=RunScope.holdLine)
   let cacheDir = NodeJs.Path.resolve([tmpdir(), `envio-cache-${pgSchema}`])
   let clients = []
   let testClients = []

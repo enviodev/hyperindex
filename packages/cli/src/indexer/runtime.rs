@@ -23,14 +23,12 @@ use crate::engine::history::HistoryPolicy;
 use crate::engine::host::{Host, HostAnswer, HostRequest, RuntimeActivity};
 use crate::engine::state::{ChainStart, ChainState};
 use crate::engine::{CommitSettings, Engine, EngineParts, ProcessingSettings};
-use crate::entity_filter::Condition;
 use crate::fetching::chain::Chain;
 use crate::fetching::chain_parts::{ChainFetchParams, ContractStartBlock, make_chain_parts};
 use crate::fetching::fetch_state::EventRegistration;
 use crate::fetching::source_manager::{SourceManager, Timing};
 use crate::fetching::source_manager_js::{SourceTiming, timing};
 use crate::indexer::registration::{ChainInputs, CompiledRegistrations, RegistrationNames};
-use crate::indexer::storage::QueryResult;
 use crate::js_number::{chain_id_from_js, checkpoint_id_from_js, u64_to_js};
 use crate::js_thread::{JsCallback, JsThread, run_woken};
 use crate::logger::Logger;
@@ -332,25 +330,6 @@ impl Indexer {
             .ok_or_else(|| {
                 napi::Error::from_reason(format!("The indexer runs no chain {chain_id}."))
             })
-    }
-
-    /// The rows of an entity within a chain scope that `conditions` name, as
-    /// a handler reads them: what earlier batches wrote, whether storage
-    /// holds it yet or not.
-    #[napi]
-    pub async fn read_entities(
-        &self,
-        entity: u32,
-        chain_id: Option<i64>,
-        conditions: Vec<Condition>,
-    ) -> napi::Result<QueryResult> {
-        let engine = self.engine()?.clone();
-        let chain_id = chain_id.map(chain_id_from_js).transpose()?;
-        let result = engine
-            .read_entities(entity, chain_id, conditions)
-            .await
-            .map_err(to_napi)?;
-        Ok(self.staging.hold(result))
     }
 
     /// Hands the run the rows its memory store holds already, staged as a

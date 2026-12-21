@@ -22,6 +22,11 @@ module Entity = {
   }
 
   type t = {
+    // The position, among the runs its batch kept, of the last one that
+    // wrote each row: a run started before it that read the row is stale.
+    keptAt: Utils.Map.t<string, int>,
+    // The same for any row of the table, which a getWhere reads.
+    mutable tableKeptAt: int,
     // Keys every id dict and Set below; see Table.table.
     entityIdToKey: EntityId.t => string,
     // The batch's rows: what it loaded and what its handlers set. Rust keeps
@@ -63,6 +68,8 @@ module Entity = {
   }
 
   let make = (~entityIdToKey): t => {
+    keptAt: Utils.Map.make(),
+    tableKeptAt: -1,
     entityIdToKey,
     latestEntityChangeById: Utils.Map.make(),
     unstagedIds: Utils.Set.make(),

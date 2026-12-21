@@ -345,7 +345,7 @@ impl Engine {
         };
         // Handed over only once the request is made: a request a stopped host
         // never makes leaves the rows held, and dropping them frees them.
-        let HostAnswer::BatchDone { staged } = self
+        let mut answer = self
             .host
             .ask(|request| HostRequest::RunBatch {
                 request,
@@ -360,9 +360,25 @@ impl Engine {
                     ..to_run
                 },
             })
-            .await?
-        else {
-            return Err(anyhow::anyhow!("Expected the batch's staged rows").into());
+            .await?;
+        // The handlers run until no run misses a row: each round's misses are
+        // read in one go and handed back.
+        let staged = loop {
+            match answer {
+                HostAnswer::BatchDone { staged } => break staged,
+                HostAnswer::RowsWanted { reads } => {
+                    let rows = self.read_rows(reads).await?;
+                    answer = self
+                        .host
+                        .ask(|request| HostRequest::Rows { request, rows })
+                        .await?;
+                }
+                HostAnswer::Done
+                | HostAnswer::Registrations { .. }
+                | HostAnswer::Metrics { .. } => {
+                    return Err(anyhow::anyhow!("Expected the batch's staged rows").into());
+                }
+            }
         };
         let staged = self.take_staged(staged)?;
         let mut commit = BatchCommit {

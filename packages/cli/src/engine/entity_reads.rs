@@ -3,29 +3,48 @@
 //! loaded rows, and a handler's read is answered from the layers, the loaded
 //! rows and storage, merged.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use anyhow::{Context as _, Result};
 
 use serde_json::json;
 
+use super::commit_executor::{
+    LOST_CONNECTION_MESSAGE, RETRY_DEADLINE_MS, UNREACHABLE_MESSAGE, retry_delay_ms,
+};
 use super::commits::{DiffCheckpoint, StagedPart, StagedTable};
 use super::entities::filter::{Filter, Shape};
 use super::entities::value::{Key, Row};
-use super::entities::{Changes, Found, Frontier, Table};
+use super::entities::{Changes, Found, Frontier, RowRef, Table};
 use super::entity_rows::{
     ids_result, result_of, result_rows, rollback_changes, shape_of, staged_changes, staged_rollback,
 };
-use super::host::RolledBackRows;
-use super::{Engine, Step};
+use super::host::{RolledBackRows, RowsRead};
+use super::{Engine, Step, StepError};
 use crate::entity_filter::{Condition, Operator};
+use crate::indexer::storage::QueryResult;
+use crate::js_number::chain_id_from_js;
 use crate::js_number::u64_to_js;
+use crate::logger::Level;
 use crate::storage::columnar::Arena;
+use crate::storage::postgres::error::{is_connection_lost, message_of};
 use crate::storage::rows::ResultSet;
 use crate::storage::schema::Entity;
 use crate::storage::stores::Stores;
 use crate::storage::types::Bounds;
+
+/// A load a handler's run waited on failed: the storage's error follows.
+const READ_FAILED_MESSAGE: &str = "Failed loading entities from storage";
+
+/// The fields and operators a load filtered on, for an error to name.
+fn describe(conditions: &[Condition]) -> String {
+    conditions
+        .iter()
+        .map(|condition| format!("\"{}\" {:?}", condition.column, condition.operator))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
 
 impl Engine {
     fn entity_of(&self, index: u32) -> Result<(Arc<Entity>, Shape)> {
@@ -98,7 +117,7 @@ impl Engine {
     /// The rows of `entity` within a chain scope that `conditions` name, as
     /// the run's handlers see them: what earlier batches wrote, committed or
     /// not.
-    pub(crate) async fn read_entities(
+    async fn read_entities(
         &self,
         entity_index: u32,
         chain_id: Option<u64>,
@@ -133,14 +152,16 @@ impl Engine {
         conditions: Vec<Condition>,
     ) -> Result<Vec<Row>> {
         let mut rows = Vec::with_capacity(keys.len());
-        let mut missing = Vec::new();
+        let mut missing = BTreeSet::new();
         {
             let state = self.state();
             for key in keys {
-                match state.entities.find(table, &key) {
+                match state.entities.find(table, &key)? {
                     Found::Known(Some(row)) => rows.push(row),
                     Found::Known(None) => {}
-                    Found::Unknown => missing.push(key),
+                    Found::Unknown => {
+                        missing.insert(key);
+                    }
                 }
             }
         }
@@ -161,7 +182,7 @@ impl Engine {
                 condition
             })
             .collect();
-        let stored = self.load_stored(entity, conditions).await?;
+        let stored = self.load_stored(entity, table.chain_id, conditions).await?;
         let mut answered: BTreeMap<Key, Option<Row>> =
             missing.into_iter().map(|key| (key, None)).collect();
         for (key, row) in stored {
@@ -185,7 +206,7 @@ impl Engine {
         let (snapshot, complete) = {
             let state = self.state();
             let complete = match &self.commit.stores {
-                Stores::Memory(_) => Some(state.entities.loaded_matching(table, shape, filter)),
+                Stores::Memory(_) => Some(state.entities.loaded_matching(table, shape, filter)?),
                 Stores::Database(_) => None,
             };
             (state.entities.snapshot(table), complete)
@@ -193,7 +214,7 @@ impl Engine {
         let stored = match complete {
             Some(rows) => rows,
             None => {
-                let stored = self.load_stored(entity, conditions).await?;
+                let stored = self.load_stored(entity, table.chain_id, conditions).await?;
                 self.state().entities.remember(
                     table,
                     stored
@@ -203,19 +224,150 @@ impl Engine {
                 stored
             }
         };
-        Ok(snapshot.merge(shape, filter, stored))
+        snapshot.merge(shape, filter, stored)
     }
 
     async fn load_stored(
         &self,
         entity: &Entity,
+        chain_id: Option<u64>,
         conditions: Vec<Condition>,
     ) -> Result<Vec<(Key, Row)>> {
         let Stores::Database(storage) = &self.commit.stores else {
             return Ok(Vec::new());
         };
-        let result = storage.load_where(entity, conditions).await?;
+        // Any field can be filtered on, so the columns a getWhere reads are
+        // indexed on demand before it runs rather than promised by the schema.
+        let columns: Vec<String> = conditions
+            .iter()
+            .filter(|condition| !condition.is_chain_id)
+            .map(|condition| condition.column.clone())
+            .collect();
+        if let Some(building) = storage.ensure_query_indexes(
+            entity,
+            chain_id.and_then(|chain_id| i64::try_from(chain_id).ok()),
+            columns,
+        ) {
+            building.await;
+        }
+        let described = describe(&conditions);
+        let result = storage
+            .load_where(entity, conditions)
+            .await
+            .with_context(|| {
+                format!(
+                    "Failed loading \"{}\" from storage by {described}",
+                    entity.name
+                )
+            })?;
         result_rows(entity, &result)
+    }
+
+    /// The reads as the handlers wrote them, for a warning to name:
+    /// `Pool.get` for a read by id, `Pool.getWhere` for one by filter.
+    fn operations_of(&self, reads: &[(u32, Option<u64>, Vec<Condition>)]) -> String {
+        let schema = self.commit.stores.schema();
+        let mut operations: Vec<String> = reads
+            .iter()
+            .map(|(entity, _, conditions)| {
+                let name = schema
+                    .entity(*entity)
+                    .map_or("an entity", |entity| entity.name.as_str());
+                let by_id = self
+                    .entity_of(*entity)
+                    .and_then(|(_, shape)| {
+                        Filter::compile(&shape, conditions)
+                            .map(|filter| filter.ids(&shape).is_some())
+                    })
+                    .unwrap_or(false);
+                format!("{name}.{}", if by_id { "get" } else { "getWhere" })
+            })
+            .collect();
+        operations.sort();
+        operations.dedup();
+        operations.join(", ")
+    }
+
+    /// The rows a batch's handlers missed, each read answered from the layers,
+    /// the loaded rows and storage, merged. Storage is read off the
+    /// JavaScript thread, and a lost connection is waited out as a write's
+    /// is.
+    pub(super) async fn read_rows(
+        self: &Arc<Self>,
+        reads: Vec<RowsRead>,
+    ) -> Step<Vec<QueryResult>> {
+        let reads: Vec<(u32, Option<u64>, Vec<Condition>)> = reads
+            .into_iter()
+            .map(|read| {
+                Ok((
+                    read.entity,
+                    read.chain_id.map(chain_id_from_js).transpose()?,
+                    read.conditions,
+                ))
+            })
+            .collect::<napi::Result<_>>()
+            .map_err(|error| anyhow::anyhow!("{}", error.reason))?;
+        let operation = self.operations_of(&reads);
+        let mut first_failed_at: Option<f64> = None;
+        let mut attempt = 0u32;
+        loop {
+            let engine = self.clone();
+            let round = reads.clone();
+            let read = self
+                .on_runtime(async move {
+                    futures_util::future::try_join_all(round.into_iter().map(
+                        |(entity, chain_id, conditions)| {
+                            engine.read_entities(entity, chain_id, conditions)
+                        },
+                    ))
+                    .await
+                })
+                .await;
+            let error = match read {
+                Ok(results) => {
+                    return Ok(results
+                        .into_iter()
+                        .map(|result| self.commit.staging.hold(result))
+                        .collect());
+                }
+                Err(_) if self.state().stopped => return Err(StepError::Stopped),
+                Err(error) => error,
+            };
+            if !is_connection_lost(&error) {
+                self.fail(READ_FAILED_MESSAGE, Some(format!("{error:#}")));
+                return Err(StepError::Stopped);
+            }
+            let now = self.clock.now_ms();
+            let failed_at = *first_failed_at.get_or_insert(now);
+            let left_ms = RETRY_DEADLINE_MS - (now - failed_at).trunc();
+            if left_ms <= 0. {
+                self.fail(UNREACHABLE_MESSAGE, Some(message_of(&error)));
+                return Err(StepError::Stopped);
+            }
+            #[expect(
+                clippy::cast_possible_truncation,
+                clippy::cast_sign_loss,
+                reason = "positive and below the deadline"
+            )]
+            let left_ms = left_ms as u64;
+            let delay_ms = crate::clock::jitter(&*self.clock, retry_delay_ms(attempt)).min(left_ms);
+            self.logger.log(
+                Level::WARN,
+                LOST_CONNECTION_MESSAGE,
+                &json!({
+                    "operation": operation,
+                    "err": message_of(&error),
+                    "attempt": attempt + 1,
+                    "retryInMillis": delay_ms,
+                    "stopsInSeconds": left_ms.div_ceil(1000),
+                }),
+            );
+            self.clock.sleep("Storage retry", delay_ms).await;
+            if self.state().stopped {
+                return Err(StepError::Stopped);
+            }
+            attempt += 1;
+        }
     }
 
     /// Reads what a rollback to `bounds` changes from storage and makes it the
@@ -245,7 +397,7 @@ impl Engine {
                         chain_id,
                     })
                     .or_default()
-                    .insert(key, row);
+                    .insert(key, row.map(RowRef::Read));
             }
         }
         let changed = restored
