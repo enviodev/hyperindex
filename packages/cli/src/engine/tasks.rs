@@ -246,8 +246,9 @@ mod tests {
     use super::{Lent, Outcome, Task};
     use crate::engine::ProcessingSettings;
     use crate::engine::commits::ChainMeta;
+    use crate::engine::commits::Commit;
     use crate::engine::commits::{CheckpointIds, Frontier, Sequence};
-    use crate::engine::state::{IndexerState, Reorg};
+    use crate::engine::state::{BatchLoop, IndexerState, Reorg};
     use crate::logger::Logger;
 
     fn settings() -> ProcessingSettings {
@@ -375,6 +376,50 @@ mod tests {
                 vec!["WakeAt 1500 throttled write".to_string()],
                 Vec::new(),
                 vec!["WriteCommits".to_string()],
+            ]
+        );
+    }
+
+    #[test]
+    fn a_rollback_waits_for_the_batch_then_for_the_writes_owed_then_reads_storage() {
+        let mut state = state();
+        state.batch_loop = BatchLoop::Running {
+            requested_again: false,
+        };
+        state.reorg = Reorg::FoundDepth {
+            chain_id: 1,
+            target_block_number: 10,
+        };
+        state.commits.queue.enqueue(Commit::ChainMeta(Vec::new()));
+        let mut steps = vec![tasks_after(
+            &mut state,
+            Outcome::Processing(super::ProcessingEvent::MovedChains),
+            0.,
+        )];
+        state.batch_loop = BatchLoop::Idle;
+        steps.push(tasks_after(
+            &mut state,
+            Outcome::Processing(super::ProcessingEvent::WentIdle),
+            0.,
+        ));
+        // The write loop took the queued write and is still writing.
+        let _taken = state.commits.queue.next_commit();
+        state.commits.is_writing = true;
+        steps.push(tasks_after(&mut state, Outcome::Woke { at_ms: 0. }, 0.));
+        state.commits.is_writing = false;
+        steps.push(tasks_after(&mut state, Outcome::CommitsMoved, 0.));
+        steps.push(tasks_after(&mut state, Outcome::CommitsMoved, 0.));
+        assert_eq!(
+            steps,
+            vec![
+                Vec::<String>::new(),
+                vec![
+                    "TellRollbackStarted 1".to_string(),
+                    "WriteCommits".to_string()
+                ],
+                Vec::new(),
+                vec!["ReadRollback".to_string()],
+                Vec::new(),
             ]
         );
     }

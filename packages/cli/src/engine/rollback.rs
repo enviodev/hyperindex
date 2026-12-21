@@ -16,12 +16,15 @@ use super::state::{BatchLoop, IndexerState, Reorg};
 use super::tasks::{Lent, Task};
 use crate::logger::Level;
 
-/// What a rollback has rewound and not yet handed JavaScript, kept until
-/// JavaScript answers.
+/// What a rollback has rewound, kept until JavaScript has loaded what it
+/// restores: then it becomes the pending rollback the next write carries.
 #[derive(Debug, PartialEq)]
 pub(crate) struct RolledBack {
-    pending: PendingRollback,
-    rolled_back_events: f64,
+    floors: RollbackFloors,
+    progress: Vec<ChainProgress>,
+    removed_addresses: Vec<AddressKey>,
+    diff_blocks: Vec<(u64, i64)>,
+    events_processed_diff: BTreeMap<u64, f64>,
 }
 
 /// Where storage keeps the rollback's target, and what it reads against.
@@ -317,16 +320,11 @@ impl IndexerState {
         self.reorg = Reorg::Loading {
             started_ms,
             rolled_back: Box::new(RolledBack {
-                rolled_back_events: events_processed_diff.values().sum(),
-                pending: PendingRollback {
-                    floors,
-                    progress,
-                    removed_addresses,
-                    diff_blocks,
-                    // Set when JavaScript answers.
-                    cancelled_at: 0.,
-                    events_processed_diff,
-                },
+                floors,
+                progress,
+                removed_addresses,
+                diff_blocks,
+                events_processed_diff,
             }),
         };
     }
@@ -342,14 +340,23 @@ impl IndexerState {
             return;
         };
         let RolledBack {
-            mut pending,
-            rolled_back_events,
+            floors,
+            progress,
+            removed_addresses,
+            diff_blocks,
+            events_processed_diff,
         } = *rolled_back;
-        pending.cancelled_at = cancelled_at;
         self.counters.rollback_seconds += (lent.now_ms - started_ms) / 1000.;
         self.counters.rollback_count += 1;
-        self.counters.rollback_events_count += rolled_back_events;
-        self.keep_pending_rollback(pending);
+        self.counters.rollback_events_count += events_processed_diff.values().sum::<f64>();
+        self.keep_pending_rollback(PendingRollback {
+            floors,
+            progress,
+            removed_addresses,
+            diff_blocks,
+            cancelled_at,
+            events_processed_diff,
+        });
         self.plan_fetch(lent);
         self.tasks.push(Task::Process);
         // A contractRegister run that ended during the rollback was dropped;
