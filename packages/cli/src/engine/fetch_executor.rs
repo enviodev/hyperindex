@@ -1,4 +1,4 @@
-//! Fetching's executor: runs the fetch tasks `tasks.rs` decides on against
+//! Fetching's executor: runs the fetch tasks `fetch.rs` decides on against
 //! each chain's sources, and hands back what they answered as outcomes.
 
 use std::sync::Arc;
@@ -11,11 +11,6 @@ use crate::fetching::source_manager::Fatal;
 use crate::fetching::tick::Action;
 
 impl Engine {
-    /// Kicks a fetch tick, for a step not yet decided in `tasks.rs`.
-    pub(super) fn schedule_fetch(self: &Arc<Self>) {
-        self.drive(Outcome::FetchKicked);
-    }
-
     /// Runs a chain's action against its sources.
     pub(super) async fn fetch_chain(
         self: Arc<Self>,

@@ -54,17 +54,25 @@ const FORBIDDEN_IMPORTS: &[(&str, &[&str])] = &[
     ("engine/commits.rs", &["crate::storage", "napi", "tokio"]),
     ("engine/prune.rs", &["crate::storage", "napi", "tokio"]),
     ("engine/history.rs", &["crate::storage", "napi", "tokio"]),
-    // The engine's decisions: time comes in as an argument.
-    (
-        "engine/tasks.rs",
-        &[
-            "crate::storage",
-            "napi",
-            "tokio",
-            "crate::clock",
-            "std::time",
-        ],
-    ),
+    // The engine's decisions: time comes in as an argument, and I/O is their
+    // executors'.
+    ("engine/tasks.rs", DECISIONS_FORBID),
+    ("engine/fetch.rs", DECISIONS_FORBID),
+    ("engine/chain_meta.rs", DECISIONS_FORBID),
+    ("engine/contract_register.rs", DECISIONS_FORBID),
+    ("engine/rollback.rs", DECISIONS_FORBID),
+];
+
+/// What the engine's decisions must not name: they do no I/O, so they hold
+/// no storage, JavaScript, runtime or clock, and no `Engine` to reach them.
+const DECISIONS_FORBID: &[&str] = &[
+    "crate::storage",
+    "napi",
+    "tokio",
+    "crate::clock",
+    "std::time",
+    "host::",
+    "Engine",
 ];
 
 pub(crate) fn rust_files_under(directory: &Path) -> Vec<PathBuf> {
