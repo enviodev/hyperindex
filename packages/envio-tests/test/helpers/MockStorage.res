@@ -53,30 +53,9 @@ let make = (methods: array<method>, ~dbEntities=[]) => {
         })
       },
       ensureQueryIndexes: (~entityConfig as _, ~scope as _, ~filters as _) => Promise.resolve(),
-      ensureSchemaIndexes: (~chainIds as _) => Promise.resolve(),
-      finalizeBackfill: (~chainIds as _, ~readyAt as _) => Promise.resolve(),
       reset: () => JsError.throwWithMessage("Not implemented"),
-      setChainMeta: _ => JsError.throwWithMessage("Not implemented"),
-      readFrontier: () => JsError.throwWithMessage("Not implemented"),
-      pruneStaleCheckpoints: async (~safeCheckpoints as _) => (),
-      pruneStaleEntityHistory: async (~entityConfig as _, ~safeCheckpoints as _) => (),
-      getRollbackTargetCheckpoint: (~reorgChainId as _, ~lastKnownValidBlockNumber as _) =>
+      getRollbackData: (~entityConfig as _, ~bounds as _) =>
         JsError.throwWithMessage("Not implemented"),
-      getRollbackProgressDiff: (~floors as _) => JsError.throwWithMessage("Not implemented"),
-      getRollbackData: (~entityConfig as _, ~floors as _) =>
-        JsError.throwWithMessage("Not implemented"),
-      writeBatch: (
-        ~batch as _,
-        ~rollback as _,
-        ~checkpoints as _,
-        ~config as _,
-        ~updatedEffectsCache as _,
-        ~updatedEntities as _,
-        ~registeredAddresses as _,
-        ~deliveries as _,
-        ~chainMetaData as _,
-        ~onWrite as _,
-      ) => JsError.throwWithMessage("Not implemented"),
       registerEffects: (~effects as _) => JsError.throwWithMessage("Not implemented"),
       readPendingDeliveries: (~effectId as _, ~chainId as _, ~after as _, ~limit as _) =>
         JsError.throwWithMessage("Not implemented"),

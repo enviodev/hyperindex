@@ -34,9 +34,21 @@ let stringifyDocument = (value: unknown): string => value->stringify->storable
 // A document's text, spelled one way whatever order its keys were set in.
 let sortedDocument = (value: unknown): string => value->stringifyWith(withSortedKeys)
 
+// JSON has no bigint: `JSON.stringify` refuses one without saying where.
+exception BigIntInDocument
+
+let bigIntInDocumentMessage = (~column) =>
+  `A bigint cannot be stored in the \`${column}\` Json field: JSON has no bigint. Store it as a string, for example with \`.toString()\`.`
+
+%%private(
+  let withSortedKeysRefusingBigInt = (key, value) =>
+    typeof(value) == #bigint ? throw(BigIntInDocument) : withSortedKeys(key, value)
+)
+
 // A document as ClickHouse stores and filters it, which compares documents as
 // their text.
-let canonicalDocument = (value: unknown): string => value->sortedDocument->storable
+let canonicalDocument = (value: unknown): string =>
+  value->stringifyWith(withSortedKeysRefusingBigInt)->storable
 
 // Every parameter reaches the server as text: the statement's own casts say
 // what type to read it back as, so a value only has to render itself.
