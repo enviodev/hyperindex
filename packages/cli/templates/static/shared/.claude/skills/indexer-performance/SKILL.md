@@ -39,12 +39,8 @@ Add `@index` to schema fields for faster queries. See `indexer-schema` for full 
 
 ## Running on Bun
 
-The indexer runs on Bun as well as Node.js. Pass `--bun`, or the `envio` bin runs on Node.js through its shebang:
-
 ```bash
 bun --bun run dev      # or: bun --bun run start
 ```
-
-Handlers load the same way: TypeScript, extensionless and `.js`-spelled imports, JSON imports, legacy decorators, and the project's `bignumber.js` resolving to envio's `BigDecimal`. Whether it's faster depends on the handlers: compare a sync of the same block range on both before switching. Tests run on Node.js through vitest either way.
 
 > If something is unclear, use the `envio-docs` skill to search and read the latest documentation.
