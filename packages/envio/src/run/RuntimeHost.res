@@ -26,25 +26,11 @@ let toBatch = (state: HostState.t, batch: Runtime.batch): Batch.t => {
   )
 }
 
-// Runs the batch's handlers and answers with what they staged. While its runs
-// miss rows, the batch answers with the rows it wants instead, and goes on
-// once the `Rows` request carrying them comes: that request is the one it
-// answers next.
+// Runs the batch's handlers and answers with what they staged.
 let runBatch = async (state: HostState.t, ~handlerRuntime, ~request, ~batch: Runtime.batch) => {
   handlerRuntime->HandlerRuntime.refreshChains(~isRealtime=batch.isRealtime)
   let batch = state->toBatch(batch)
-  let request = ref(request)
-  let requestRows = reads =>
-    Promise.make((resolve, reject) => {
-      state.awaitingRows = Some({
-        resume: (~request as rowsRequest, rows) => {
-          request := rowsRequest
-          resolve(rows)
-        },
-        abort: reject,
-      })
-      state->HostState.runtime->Runtime.answer(request.contents, RowsWanted({reads: reads}))
-    })
+  let requestRows = reads => state->HostState.readRows(reads)
   state->HostState.setRunningHandlers(true)
   let result = await EventProcessing.processEventBatch(
     ~batch,
@@ -56,7 +42,7 @@ let runBatch = async (state: HostState.t, ~handlerRuntime, ~request, ~batch: Run
   | Error(errHandler) =>
     state->HostState.errorExit(errHandler)
     None
-  | Ok(staged) => Some((request.contents, Runtime.BatchDone({staged: staged})))
+  | Ok(staged) => Some((request, Runtime.BatchDone({staged: staged})))
   }
 }
 
@@ -214,12 +200,13 @@ let start = (state: HostState.t) => {
         Promise.resolve()
       })
       ->Promise.ignore
-    | Rows({request, rows}) =>
-      switch state.awaitingRows {
-      | Some({resume}) =>
-        state.awaitingRows = None
-        resume(~request, rows)
-      | None => failUnexpectedly(Utils.Error.make("Rows came for no batch waiting on them"))
+    | Rows({read, rows}) =>
+      switch state.awaitedRows->Map.get(read) {
+      | Some({resolve}) =>
+        state.awaitedRows->Map.delete(read)->ignore
+        resolve(rows)
+      // The stop that dropped the read already settled it.
+      | None => ()
       }
     | RunContractRegister({request, chainId, items}) =>
       answerWith(request, () => runContractRegister(state, ~handlerRuntime, ~chainId, ~items))

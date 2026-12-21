@@ -82,9 +82,9 @@ type effectCallRecorder = (
   effectCall,
 ) => unit
 
-type awaitingRows = {
-  resume: (~request: int, array<StorageClient.queryResult>) => unit,
-  abort: exn => unit,
+type awaitedRows = {
+  resolve: array<StorageClient.queryResult> => unit,
+  reject: exn => unit,
 }
 
 type t = {
@@ -155,9 +155,10 @@ type t = {
   // A batch's handlers are running. They run on after a stop, until their
   // work settles.
   mutable isRunningHandlers: bool,
-  // The batch running waits for the rows it asked for: resumed by the `Rows`
-  // request that answers, ended by a stop.
-  mutable awaitingRows: option<awaitingRows>,
+  // The reads of rows a batch's handlers wait on, by number: settled by the
+  // `Rows` request that answers each, or by a stop.
+  awaitedRows: Map.t<int, awaitedRows>,
+  mutable nextRead: int,
   // --- Metric counters, rendered by Rust at scrape time. ---
   mutable preloadSeconds: float,
   mutable processingSeconds: float,
@@ -240,7 +241,8 @@ let make = (
     onStaged,
     onCommitted,
     isRunningHandlers: false,
-    awaitingRows: None,
+    awaitedRows: Map.make(),
+    nextRead: 0,
     preloadSeconds: 0.,
     processingSeconds: 0.,
     handlerStatBySeries: Dict.make(),
@@ -354,13 +356,21 @@ let unexpectedErrorMsg = "Indexer has failed with an unexpected error"
 let stop = (state: t) => {
   state.isStopped = true
   state.runtime->Runtime.stop
-  switch state.awaitingRows {
-  | Some({abort}) =>
-    state.awaitingRows = None
-    abort(Utils.Error.make("The indexer stopped while a batch waited for its rows"))
-  | None => ()
-  }
+  let awaited = state.awaitedRows->Map.values->Iterator.toArray
+  state.awaitedRows->Map.clear
+  awaited->Array.forEach(({reject}) =>
+    reject(Utils.Error.make("The indexer stopped while a batch waited for its rows"))
+  )
 }
+
+// The rows of `reads`, read while the handlers go on.
+let readRows = (state: t, reads) =>
+  Promise.make((resolve, reject) => {
+    let read = state.nextRead
+    state.nextRead = read + 1
+    state.awaitedRows->Map.set(read, {resolve, reject})
+    state.runtime->Runtime.readRows(read, reads)
+  })
 
 let getChain = (state: t, ~chainId: ChainId.t): chain =>
   switch state.chains->ChainId.Dict.dangerouslyGetNonOption(chainId) {

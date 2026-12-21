@@ -202,9 +202,8 @@ let makeEntityContext = (params: params, ~entityConfig: Internal.entityConfig) =
     entityConfig->InMemoryStore.entityScope(~chainId=run->RunScope.handlerChainId)
 
   // The row as the run sees it: its own write, else what the batch holds. A
-  // row the batch doesn't hold stops the run.
-  let loadById = (entityId: EntityId.t) => {
-    let run = RunScope.currentHandlerRunOrThrow(~prop)
+  // row the batch doesn't hold yet is waited for.
+  let rec loadByIdIn = (run: RunScope.handlerRun, entityId: EntityId.t) => {
     let attempt = run.attempt
     if attempt.isAbandoned {
       HandlerAttempt.never()
@@ -218,13 +217,17 @@ let makeEntityContext = (params: params, ~entityConfig: Internal.entityConfig) =
         attempt->HandlerAttempt.read(~table, ~entityKey)
         switch table.latestEntityChangeById->Utils.Map.get(entityKey) {
         | Some(change) => Promise.resolve(change->InMemoryTable.Entity.mapChangeToEntity)
-        | None => attempt->HandlerAttempt.miss(ById({entityConfig, scope, entityId}))
+        | None =>
+          attempt.rows.wait(ById({entityConfig, scope, entityId}))->Promise.then(() =>
+            loadByIdIn(run, entityId)
+          )
         }
       }
     }
   }
+  let loadById = entityId => loadByIdIn(RunScope.currentHandlerRunOrThrow(~prop), entityId)
 
-  let getWhereParsed = (run: RunScope.handlerRun, filter: EntityFilter.t) => {
+  let rec getWhereParsed = (run: RunScope.handlerRun, filter: EntityFilter.t) => {
     let attempt = run.attempt
     if attempt.isAbandoned {
       HandlerAttempt.never()
@@ -236,7 +239,9 @@ let makeEntityContext = (params: params, ~entityConfig: Internal.entityConfig) =
       if !(table->InMemoryTable.Entity.hasIndex)(filterKey) {
         table->InMemoryTable.Entity.tryIndexFromLoadedValues(~filter, ~table=entityConfig.table)
       }
-      if (table->InMemoryTable.Entity.hasIndex)(filterKey) {
+      switch attempt.rows.filterPending(~table, ~filterKey) {
+      | Some(pending) => pending->Promise.then(() => getWhereParsed(run, filter))
+      | None if (table->InMemoryTable.Entity.hasIndex)(filterKey) =>
         let held = (table->InMemoryTable.Entity.getUnsafeOnIndex)(filterKey)
         if attempt->HandlerAttempt.wroteTable(~table) {
           // The run's own writes to the table replace what the batch holds of
@@ -260,8 +265,10 @@ let makeEntityContext = (params: params, ~entityConfig: Internal.entityConfig) =
         } else {
           Promise.resolve(held)
         }
-      } else {
-        attempt->HandlerAttempt.miss(ByFilter({entityConfig, scope, filter}))
+      | None =>
+        attempt.rows.wait(ByFilter({entityConfig, scope, filter}))->Promise.then(() =>
+          getWhereParsed(run, filter)
+        )
       }
     }
   }
@@ -431,8 +438,9 @@ let makeHandlerContext = (params: params): Internal.handlerContext => {
     },
   )
   ->ignore
-  // Every run is a real one now: kept or set aside by its batch.
-  define("isPreload", _ => false->(Utils.magic: bool => unknown))
+  define("isPreload", run =>
+    run.attempt->HandlerAttempt.readIsPreload->(Utils.magic: bool => unknown)
+  )
   define("chain", run =>
     params.chains
     ->ChainId.Dict.dangerouslyGetNonOption(run->RunScope.handlerChainId)

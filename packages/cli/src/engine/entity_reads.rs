@@ -20,7 +20,7 @@ use super::entities::{Changes, Found, Frontier, RowRef, Table};
 use super::entity_rows::{
     ids_result, result_of, result_rows, rollback_changes, shape_of, staged_changes, staged_rollback,
 };
-use super::host::{RolledBackRows, RowsRead};
+use super::host::{HostRequest, RolledBackRows, RowsRead};
 use super::{Engine, Step, StepError};
 use crate::entity_filter::{Condition, Operator};
 use crate::indexer::storage::QueryResult;
@@ -292,10 +292,25 @@ impl Engine {
     /// the loaded rows and storage, merged. Storage is read off the
     /// JavaScript thread, and a lost connection is waited out as a write's
     /// is.
-    pub(super) async fn read_rows(
-        self: &Arc<Self>,
-        reads: Vec<RowsRead>,
-    ) -> Step<Vec<QueryResult>> {
+    /// Reads what a batch's handlers missed while they go on running, and
+    /// tells JavaScript the rows as `read`. Several are in flight at once. A
+    /// read that fails stops the run, which JavaScript hears instead.
+    pub(crate) fn start_read(self: &Arc<Self>, read: u32, reads: Vec<RowsRead>) {
+        let engine = self.clone();
+        // On the runtime, not the JavaScript thread: the read starts now,
+        // while the handlers go on, rather than once they yield.
+        self.clock.spawn(Box::pin(async move {
+            match engine.read_rows(reads).await {
+                Ok(rows) => engine.host.tell(HostRequest::Rows { read, rows }),
+                Err(StepError::Stopped) => {}
+                Err(StepError::Failed(error)) => {
+                    engine.fail(READ_FAILED_MESSAGE, Some(format!("{error:#}")));
+                }
+            }
+        }));
+    }
+
+    async fn read_rows(self: &Arc<Self>, reads: Vec<RowsRead>) -> Step<Vec<QueryResult>> {
         let reads: Vec<(u32, Option<u64>, Vec<Condition>)> = reads
             .into_iter()
             .map(|read| {

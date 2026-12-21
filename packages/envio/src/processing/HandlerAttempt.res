@@ -1,6 +1,6 @@
-// One run of a handler against the rows its batch holds. A run reads only
-// those rows: one it doesn't hold stops it, and the batch asks Rust for the
-// rows the stopped runs missed. What a run would change (entity
+// One run of a handler against the rows its batch holds. A read of a row the
+// batch doesn't hold waits while the batch reads it from Rust, together with
+// every other row its runs missed meanwhile, and the run goes on. What a run would change (entity
 // writes, deliveries, log lines) is held until the batch keeps it, which it
 // does in event order: as it is, when no run kept since it started wrote what
 // it read, and after running it again on what is kept otherwise.
@@ -17,6 +17,15 @@ type miss =
       filter: EntityFilter.t,
     })
 
+// How a run gets the rows its batch doesn't hold yet.
+type rows = {
+  // Resolves once the batch holds the row.
+  wait: miss => promise<unit>,
+  // The read bringing every row a filter matches, while it is in flight:
+  // its index is not complete before.
+  filterPending: (~table: InMemoryTable.Entity.t, ~filterKey: string) => option<promise<unit>>,
+}
+
 type write = {
   table: InMemoryTable.Entity.t,
   entityKey: string,
@@ -26,6 +35,12 @@ type write = {
 type t = {
   // How many runs the batch had kept when this one started.
   startedAt: int,
+  // A batch's first runs of its events are preload runs: context.isPreload
+  // is true in them.
+  isPreload: bool,
+  // A preload run that read context.isPreload may have skipped work for it,
+  // so the batch runs the event again rather than keep it.
+  mutable readIsPreload: bool,
   // Every row it read by id, held or not: its table and key, side by side.
   mutable readTables: Null.t<array<InMemoryTable.Entity.t>>,
   mutable readKeys: Null.t<array<string>>,
@@ -35,18 +50,17 @@ type t = {
   // What else it holds until kept, in order: deliveries, log lines, recorded
   // effect calls.
   mutable onKeep: Null.t<array<unit => unit>>,
-  mutable misses: Null.t<array<miss>>,
-  // Set by the batch running it: ends the run's turn.
-  mutable stop: unit => unit,
-  // Stopped on a miss, or set aside: nothing it does from then on counts.
+  rows: rows,
+  // Set aside for a run again: nothing it does from then on counts.
   mutable isAbandoned: bool,
   mutable isKept: bool,
 }
 
-let make = (~startedAt): t => {
+let make = (~startedAt, ~isPreload, ~rows): t => {
   startedAt,
-  misses: Null.null,
-  stop: () => (),
+  isPreload,
+  readIsPreload: false,
+  rows,
   readTables: Null.null,
   readKeys: Null.null,
   filteredTables: Null.null,
@@ -70,18 +84,10 @@ let forEach = (array: Null.t<array<'a>>, f) =>
   | None => ()
   }
 
-let misses = (attempt: t) => attempt.misses->Null.getOr([])
-
-// A read the batch can't answer: the run stops at it and never resumes. A new
-// promise for every read, so a stopped run is garbage once nothing else holds
-// it: one shared promise would keep every stopped run waiting on it alive.
+// A read of a run set aside, which never answers. A new promise for every
+// read, so the run is garbage once nothing else holds it: one shared promise
+// would keep every such run waiting on it alive.
 let never = (): promise<'a> => Promise.make((_, _) => ())
-
-let miss = (attempt: t, miss) => {
-  attempt.misses = attempt.misses->push(miss)
-  attempt.stop()
-  never()
-}
 
 let read = (attempt: t, ~table, ~entityKey) => {
   attempt.readTables = attempt.readTables->push(table)
@@ -129,10 +135,19 @@ let onKeep = (attempt: t, apply: unit => unit) =>
     attempt.onKeep = attempt.onKeep->push(apply)
   }
 
-// No run kept since this one started wrote what it read.
+// What context.isPreload reads in the run.
+let readIsPreload = (attempt: t) => {
+  if attempt.isPreload {
+    attempt.readIsPreload = true
+  }
+  attempt.isPreload
+}
+
+// The batch can keep the run: it didn't branch on being a preload run, and
+// no run kept since it started wrote what it read.
 let isValid = (attempt: t) => {
   let startedAt = attempt.startedAt
-  let isValid = ref(true)
+  let isValid = ref(!attempt.readIsPreload)
   switch (attempt.readTables->Null.toOption, attempt.readKeys->Null.toOption) {
   | (Some(tables), Some(keys)) =>
     let index = ref(0)

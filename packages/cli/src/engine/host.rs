@@ -142,13 +142,9 @@ pub enum HostRequest {
     /// Run the batch's handlers and stage what they changed. Answered
     /// `BatchDone`, or `RowsWanted` while its handlers miss rows.
     RunBatch { request: u32, batch: BatchToRun },
-    /// The rows the batch running asked for with `RowsWanted`, one result per
-    /// read, in its order: what earlier batches wrote, committed or not.
-    /// Answered like `RunBatch`.
-    Rows {
-        request: u32,
-        rows: Vec<QueryResult>,
-    },
+    /// The rows `readRows` asked for as `read`, one result per read, in its
+    /// order: what earlier batches wrote, committed or not. Not answered.
+    Rows { read: u32, rows: Vec<QueryResult> },
     /// Run the contractRegister handlers of these items. Answered
     /// `Registrations`.
     RunContractRegister {
@@ -208,11 +204,6 @@ pub enum HostAnswer {
     Done,
     BatchDone {
         staged: StagedBatch,
-    },
-    /// The batch's handlers stopped on rows it doesn't hold. Answered
-    /// `Rows`.
-    RowsWanted {
-        reads: Vec<RowsRead>,
     },
     Registrations {
         registrations: Vec<AddressRegistration>,

@@ -7,6 +7,7 @@
 //!
 //! Pure: what the rows are read from and written to is the engine's.
 
+mod bloom;
 pub(crate) mod filter;
 pub(crate) mod value;
 
@@ -15,6 +16,7 @@ use std::sync::Arc;
 
 use anyhow::Result;
 
+use self::bloom::Written;
 use self::filter::{Filter, Shape};
 use self::value::{Key, Row};
 
@@ -71,20 +73,13 @@ fn read(row: Option<&RowRef>) -> Result<Option<Row>> {
     row.map(RowRef::row).transpose()
 }
 
-/// Where a loaded row came from, which is what eviction frees first.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Origin {
-    /// A read asked for it, so another read is likely to.
-    Storage,
-    /// A commit wrote it, which no read may ask for again.
-    Commit,
-}
-
 #[derive(Debug)]
 struct Loaded {
     /// None for a row storage doesn't have.
     row: Option<RowRef>,
-    origin: Origin,
+    /// The commit or read that loaded it, counted up: eviction frees the
+    /// oldest first.
+    generation: u64,
 }
 
 struct Layer {
@@ -108,26 +103,42 @@ pub(crate) struct EntityRows {
     layers: VecDeque<Layer>,
     loaded: BTreeMap<Table, BTreeMap<Key, Loaded>>,
     loaded_count: usize,
+    /// Counts the commits and reads that loaded rows.
+    generation: u64,
     /// How many loaded rows are kept before eviction frees some.
     target: usize,
     /// The loaded rows are every committed row, there being no storage to
     /// read the rest from: the test indexer's. Nothing is evicted.
     is_complete: bool,
+    /// Every key each table had written, when storage held no row of it
+    /// before this run: a key never written is in no storage either.
+    written: Option<BTreeMap<Table, Written>>,
 }
 
 impl EntityRows {
-    pub(crate) fn new(target: usize, is_complete: bool) -> Self {
+    /// `storage_starts_empty`: storage holds no row this run didn't write.
+    pub(crate) fn new(target: usize, is_complete: bool, storage_starts_empty: bool) -> Self {
         Self {
             layers: VecDeque::new(),
             loaded: BTreeMap::new(),
             loaded_count: 0,
+            generation: 0,
             target,
             is_complete,
+            written: storage_starts_empty.then(BTreeMap::new),
         }
     }
 
     /// The changes of a batch written at `frontier`, over every earlier one.
     pub(crate) fn push_batch(&mut self, frontier: Frontier, changes: Changes) {
+        if let Some(written) = &mut self.written {
+            for (table, rows) in &changes {
+                let table_written = written.entry(*table).or_default();
+                for key in rows.keys() {
+                    table_written.insert(key);
+                }
+            }
+        }
         self.layers.push_back(Layer {
             frontier: Some(frontier),
             changes: Arc::new(changes),
@@ -173,6 +184,7 @@ impl EntityRows {
             let Some(layer) = self.layers.pop_front() else {
                 break;
             };
+            self.generation += 1;
             for (table, rows) in layer.changes.iter() {
                 let loaded = self.loaded.entry(*table).or_default();
                 for (key, row) in rows {
@@ -180,7 +192,7 @@ impl EntityRows {
                         key.clone(),
                         Loaded {
                             row: row.clone(),
-                            origin: Origin::Commit,
+                            generation: self.generation,
                         },
                     );
                     if previous.is_none() {
@@ -201,7 +213,7 @@ impl EntityRows {
                     key,
                     Loaded {
                         row: Some(row),
-                        origin: Origin::Storage,
+                        generation: self.generation,
                     },
                 )
                 .is_none()
@@ -220,10 +232,21 @@ impl EntityRows {
         Ok(
             match self.loaded.get(&table).and_then(|rows| rows.get(key)) {
                 Some(loaded) => Found::Known(read(loaded.row.as_ref())?),
-                None if self.is_complete => Found::Known(None),
+                None if self.is_complete || !self.may_be_stored(table, key) => Found::Known(None),
                 None => Found::Unknown,
             },
         )
+    }
+
+    /// False only for a row no batch of this run wrote, of a storage that
+    /// held none before it.
+    fn may_be_stored(&self, table: Table, key: &Key) -> bool {
+        match &self.written {
+            Some(written) => written
+                .get(&table)
+                .is_some_and(|written| written.may_contain(key)),
+            None => true,
+        }
     }
 
     /// The layers as they are now, for a read that asks storage meanwhile:
@@ -250,12 +273,13 @@ impl EntityRows {
         if self.is_complete {
             return;
         }
+        self.generation += 1;
         let loaded = self.loaded.entry(table).or_default();
         for (key, row) in rows {
             if let std::collections::btree_map::Entry::Vacant(entry) = loaded.entry(key) {
                 entry.insert(Loaded {
                     row: row.map(RowRef::Read),
-                    origin: Origin::Storage,
+                    generation: self.generation,
                 });
                 self.loaded_count += 1;
             }
@@ -281,22 +305,31 @@ impl EntityRows {
         Ok(rows)
     }
 
-    /// Frees loaded rows once there are as many as the target: those commits
-    /// wrote first, sparing what reads asked for, then those too.
+    /// Frees loaded rows once there are as many as the target, the oldest
+    /// first, down to half the target: the rows recent batches touched are
+    /// the ones the next read most.
     pub(crate) fn evict(&mut self) {
         if self.is_complete || self.loaded_count < self.target {
             return;
         }
-        for origin in [Origin::Commit, Origin::Storage] {
-            for rows in self.loaded.values_mut() {
-                rows.retain(|_, loaded| loaded.origin != origin);
-            }
-            self.loaded.retain(|_, rows| !rows.is_empty());
-            self.loaded_count = self.loaded.values().map(BTreeMap::len).sum();
-            if self.loaded_count < self.target {
-                return;
-            }
+        let mut by_generation: BTreeMap<u64, usize> = BTreeMap::new();
+        for loaded in self.loaded.values().flat_map(BTreeMap::values) {
+            *by_generation.entry(loaded.generation).or_default() += 1;
         }
+        let mut kept = 0;
+        let mut oldest_kept = u64::MAX;
+        for (&generation, &count) in by_generation.iter().rev() {
+            if kept + count > self.target / 2 {
+                break;
+            }
+            kept += count;
+            oldest_kept = generation;
+        }
+        for rows in self.loaded.values_mut() {
+            rows.retain(|_, loaded| loaded.generation >= oldest_kept);
+        }
+        self.loaded.retain(|_, rows| !rows.is_empty());
+        self.loaded_count = kept;
     }
 
     #[cfg(test)]
@@ -408,7 +441,7 @@ mod tests {
 
     #[test]
     fn the_newest_layer_wins_and_a_delete_hides_what_is_under_it() {
-        let mut rows = EntityRows::new(100, false);
+        let mut rows = EntityRows::new(100, false, false);
         rows.remember(
             POOL,
             [
@@ -437,7 +470,7 @@ mod tests {
 
     #[test]
     fn a_get_where_merges_layers_over_storage_without_duplicates() {
-        let mut rows = EntityRows::new(100, false);
+        let mut rows = EntityRows::new(100, false, false);
         rows.push_batch(
             Frontier::from([(1, 1)]),
             changes(&[("a", Some(2.)), ("b", Some(1.)), ("c", Some(2.))]),
@@ -461,7 +494,7 @@ mod tests {
 
     #[test]
     fn a_committed_layer_leaves_its_rows_loaded_and_a_later_read_keeps_them() {
-        let mut rows = EntityRows::new(100, false);
+        let mut rows = EntityRows::new(100, false, false);
         rows.push_batch(Frontier::from([(1, 1)]), changes(&[("a", Some(2.))]));
         rows.push_batch(Frontier::from([(1, 2)]), changes(&[("b", Some(2.))]));
         rows.commit(&Frontier::from([(1, 1)]));
@@ -474,24 +507,33 @@ mod tests {
     }
 
     #[test]
-    fn eviction_frees_what_commits_wrote_before_what_reads_asked_for() {
-        let mut rows = EntityRows::new(2, false);
-        rows.remember(POOL, [(key("read"), Some(row("read", 1.)))]);
-        rows.push_batch(Frontier::from([(1, 1)]), changes(&[("written", Some(1.))]));
+    fn eviction_frees_the_oldest_rows_down_to_half_the_target() {
+        let mut rows = EntityRows::new(4, false, false);
+        rows.remember(POOL, [(key("old"), Some(row("old", 1.)))]);
+        rows.push_batch(
+            Frontier::from([(1, 1)]),
+            changes(&[("a", Some(1.)), ("b", Some(1.))]),
+        );
         rows.commit(&Frontier::from([(1, 1)]));
+        rows.remember(POOL, [(key("new"), Some(row("new", 1.)))]);
         rows.evict();
         assert_eq!(
             (
-                rows.find(POOL, &key("read")).unwrap(),
-                rows.find(POOL, &key("written")).unwrap()
+                rows.find(POOL, &key("old")).unwrap(),
+                rows.find(POOL, &key("a")).unwrap(),
+                rows.find(POOL, &key("new")).unwrap()
             ),
-            (Found::Known(Some(row("read", 1.))), Found::Unknown)
+            (
+                Found::Unknown,
+                Found::Unknown,
+                Found::Known(Some(row("new", 1.)))
+            )
         );
     }
 
     #[test]
     fn a_rollback_forgets_every_row_and_its_layer_commits_with_the_batch_carrying_it() {
-        let mut rows = EntityRows::new(100, false);
+        let mut rows = EntityRows::new(100, false, false);
         rows.remember(POOL, [(key("a"), Some(row("a", 5.)))]);
         rows.reset_for_rollback(changes(&[("b", Some(1.))]));
         let restored = rows.take_rollback(&Frontier::from([(1, 7)])).is_some();

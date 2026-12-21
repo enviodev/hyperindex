@@ -349,6 +349,20 @@ impl Indexer {
             .map_err(to_napi)
     }
 
+    /// Reads the rows a batch's handlers missed, answered from the rows
+    /// earlier batches left and storage, and hands them back as the `Rows`
+    /// request numbered `read`. Several can be in flight at once. The read
+    /// starts on a turn of its own, not inside the handlers' step.
+    #[napi]
+    pub fn read_rows(
+        &self,
+        read: u32,
+        reads: Vec<crate::engine::host::RowsRead>,
+    ) -> napi::Result<()> {
+        self.engine()?.start_read(read, reads);
+        Ok(())
+    }
+
     /// Answers the request `request` names. An error JavaScript ran into
     /// goes to its own error exit instead, which stops the runtime.
     #[napi]

@@ -142,9 +142,9 @@ type rolledBackRows = {entity: int, chainId?: ChainId.t, ids: StorageClient.quer
 @tag("kind")
 type request =
   | RunBatch({request: int, batch: batch})
-  // The rows the batch running asked for with `RowsWanted`, one result per
-  // read, in its order. Answered like `RunBatch`.
-  | Rows({request: int, rows: array<StorageClient.queryResult>})
+  // The rows `readRows` asked for as `read`, one result per read, in its
+  // order. Not answered.
+  | Rows({read: int, rows: array<StorageClient.queryResult>})
   | RunContractRegister({request: int, chainId: ChainId.t, items: ChainBuffer.builtItems})
   // A reorg on `reorgChainId` is being rolled back: nothing more of the chains
   // it may take back is sent until its write commits.
@@ -197,8 +197,6 @@ type rowsRead = {entity: int, chainId?: ChainId.t, conditions: array<LoadConditi
 type answer =
   | Done(unit)
   | BatchDone({staged: staged})
-  // The batch's handlers stopped on rows it doesn't hold. Answered `Rows`.
-  | RowsWanted({reads: array<rowsRead>})
   | Registrations({registrations: array<AddressStore.registration>})
   | Metrics({counters: HostCounters.t, runtime?: NodeRuntime.sample})
 
@@ -240,6 +238,9 @@ let start = (
   )
 
 @send external answer: (t, int, answer) => unit = "answer"
+// Reads the rows a batch's handlers missed: the `Rows` request numbered
+// `read` hands them back.
+@send external readRows: (t, int, array<rowsRead>) => unit = "readRows"
 // Stops every loop for good, dropping what waits for an answer.
 @send external stop: t => unit = "stop"
 @send external isRealtime: t => bool = "isRealtime"

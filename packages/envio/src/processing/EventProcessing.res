@@ -86,88 +86,85 @@ let makeRollbackRuns = (
 let invokeRollbackHandler = (runtime: HandlerRuntime.t, run: rollbackRun) =>
   run.handler({rollback: run.rollback, context: runtime.handlerContext})
 
-// How one run of a handler ended. A stopped run missed a row the batch
-// doesn't hold, and was set aside.
+// How one run of a handler ended.
 type outcome =
   | Finished
   | Failed(exn)
-  | Stopped
 
 // One handler run of the batch, in the order the batch keeps them: the
 // onRollback runs first, then every item with a handler.
 type entry = {
-  run: (~startedAt: int) => promise<(RunScope.handlerRun, outcome)>,
-  // Its latest run that didn't stop.
+  run: (
+    ~startedAt: int,
+    ~isPreload: bool,
+    ~rows: HandlerAttempt.rows,
+  ) => promise<(RunScope.handlerRun, outcome)>,
+  // Its latest run.
   mutable last: option<(RunScope.handlerRun, outcome)>,
+  // It ran once: a preload run, the first run of every event.
+  mutable preloaded: bool,
+  // Its preload run, while it runs: started while the batch keeps the runs
+  // before it.
+  mutable pendingRun: option<promise<unit>>,
+  // Its handler is learned to read nothing but what `predict` names: its
+  // event needs no run to find its rows.
+  isPredicted: unit => bool,
+  // Counts a run whose rows were predicted, for `isPredicted`.
+  countPredictedRun: unit => unit,
+  // Adds the rows its handler is learned to read, and the batch doesn't
+  // hold, to `misses`: those computed from rows the batch holds now.
+  predict: array<HandlerAttempt.miss> => unit,
+  // Learns from a row a run of it missed: `predicted`, a run whose rows
+  // were predicted.
+  learn: (HandlerAttempt.miss, ~predicted: bool) => unit,
   error: exn => exn,
   stat: option<HostState.handlerStat>,
 }
 
-@val external queueMicrotask: (unit => unit) => unit = "queueMicrotask"
-
-// Runs user code once against the rows the batch holds. A miss ends the run's
-// turn at once, without waiting for the rest of it.
+// Runs user code once against the rows the batch holds, waiting on `rows`
+// for those it doesn't hold yet.
 let runAttempt = (
   runtime: HandlerRuntime.t,
   ~subject: RunScope.handlerSubject,
   ~chainLogger,
   ~startedAt,
+  ~isPreload,
+  ~rows,
   invoke: (HandlerRuntime.t, 'a) => promise<unit>,
   arg: 'a,
 ) => {
-  let attempt = HandlerAttempt.make(~startedAt)
   let run: RunScope.handlerRun = {
     subject,
-    attempt,
+    attempt: HandlerAttempt.make(~startedAt, ~isPreload, ~rows),
     isResolved: false,
     chainLogger,
     ecosystem: runtime->HandlerRuntime.ecosystem,
   }
-  Promise.make((resolve, _) => {
-    // Once: a run that settles past its miss stays stopped.
-    let isSettled = ref(false)
-    let settle = outcome =>
-      if !isSettled.contents {
-        isSettled := true
-        switch outcome {
-        | Stopped => ()
-        | Finished | Failed(_) => run.isResolved = true
-        }
-        resolve((run, outcome))
-      }
-
-    // A miss settles first: the run waits on it forever. It is set aside only
-    // once the code running with it yields, so the other reads it starts
-    // together, as in a `Promise.all`, are all asked for in one round.
-    attempt.stop = () => {
-      attempt.stop = () => ()
-      queueMicrotask(() => attempt.isAbandoned = true)
-      settle(Stopped)
-    }
-    switch RunScope.enter(Handler(run), invoke, runtime, arg) {
-    | running =>
-      running
-      ->Promise.thenResolve(_ => settle(Finished))
-      ->Promise.catch(exn => {
-        settle(Failed(exn->Utils.prettifyExn))
-        Promise.resolve()
-      })
-      ->ignore
-    | exception exn => settle(Failed(exn->Utils.prettifyExn))
-    }
-  })
+  let settle = outcome => {
+    run.isResolved = true
+    (run, outcome)
+  }
+  switch RunScope.enter(Handler(run), invoke, runtime, arg) {
+  | running =>
+    running
+    ->Promise.thenResolve(_ => settle(Finished))
+    ->Promise.catch(exn => Promise.resolve(settle(Failed(exn->Utils.prettifyExn))))
+  | exception exn => Promise.resolve(settle(Failed(exn->Utils.prettifyExn)))
+  }
 }
 
 let itemEntry = (runtime: HandlerRuntime.t, item: Internal.item) => {
   let stat = runtime->eventStat(item)
   {
-    run: (~startedAt) => {
+    run: (~startedAt, ~isPreload, ~rows) => {
       let started = stat->Option.map(HostState.startPreloadHandler)
       runtime
       ->runAttempt(
         ~subject=Item(item),
         ~chainLogger=runtime->HandlerRuntime.chainLoggerFor(item),
         ~startedAt,
+        ~isPreload,
+        ~rows,
         invokeHandler,
         item,
       )
@@ -180,6 +177,52 @@ let itemEntry = (runtime: HandlerRuntime.t, item: Internal.item) => {
       })
     },
     last: None,
+    preloaded: false,
+    pendingRun: None,
+    isPredicted: () =>
+      switch item {
+      | Event({eventConfig}) =>
+        switch LearnedReads.learnedOf(eventConfig) {
+        | Some(learned) => learned->LearnedReads.isPredicted
+        | None => false
+        }
+      | Block(_) | Transaction(_) => false
+      },
+    countPredictedRun: () =>
+      switch item {
+      | Event({eventConfig}) =>
+        LearnedReads.learnedOf(eventConfig)->Option.forEach(LearnedReads.countPredictedRun)
+      | Block(_) | Transaction(_) => ()
+      },
+    predict: misses =>
+      switch item {
+      | Event({eventConfig}) =>
+        switch LearnedReads.learnedOf(eventConfig) {
+        | Some(learned) =>
+          LearnedReads.predict(
+            ~event=item->Ecosystem.getItemEvent(~ecosystem=runtime->HandlerRuntime.ecosystem),
+            ~learned,
+            ~hostState=runtime.params.hostState,
+            ~chainId=item->Internal.getItemChainId,
+            ~misses,
+          )
+        | None => ()
+        }
+      | Block(_) | Transaction(_) => ()
+      },
+    learn: (miss, ~predicted) =>
+      switch item {
+      | Event({eventConfig}) =>
+        LearnedReads.learn(
+          ~event=item->Ecosystem.getItemEvent(~ecosystem=runtime->HandlerRuntime.ecosystem),
+          ~eventConfig,
+          ~miss,
+          ~predicted,
+          ~hostState=runtime.params.hostState,
+          ~chainId=item->Internal.getItemChainId,
+        )
+      | Block(_) | Transaction(_) => ()
+      },
     error: exn => ProcessingError({
       message: item->handlerErrorMessage,
       exn,
@@ -194,15 +237,23 @@ let rollbackEntry = (runtime: HandlerRuntime.t, rollbackRun: rollbackRun) => {
     runtime.params.hostState->HostState.getChain(~chainId=rollbackRun.chainId)
   ).logger
   {
-    run: (~startedAt) =>
+    run: (~startedAt, ~isPreload, ~rows) =>
       runtime->runAttempt(
         ~subject=Rollback({chainId: rollbackRun.chainId}),
         ~chainLogger,
         ~startedAt,
+        ~isPreload,
+        ~rows,
         invokeRollbackHandler,
         rollbackRun,
       ),
     last: None,
+    preloaded: false,
+    pendingRun: None,
+    isPredicted: () => false,
+    countPredictedRun: () => (),
+    predict: _ => (),
+    learn: (_, ~predicted as _) => (),
     error: exn => ProcessingError({
       message: `Unexpected error in the onRollback handler for chain ${rollbackRun.chainId->ChainId.toString}. Please handle the error to keep the indexer running smoothly.`,
       exn,
@@ -389,6 +440,150 @@ let loadMissesOrThrow = async (
 // each depending on the last, one round per link.
 let maxRounds = 1000
 
+// A batch reads its rows a chunk of events at a time, each chunk's read
+// running while the next chunks are discovered and the earlier ones kept. The
+// first chunk is small, so the batch starts keeping runs soon; each next one
+// is twice as large, up to the last size.
+let firstChunkSize = 250
+let lastChunkSize = 4000
+
+// Where each chunk of `count` events ends.
+let chunkEnds = count => {
+  let ends = []
+  let size = ref(firstChunkSize)
+  let end = ref(0)
+  while end.contents < count {
+    end := Math.Int.min(count, end.contents + size.contents)
+    ends->Array.push(end.contents)->ignore
+    size := Math.Int.min(lastChunkSize, size.contents * 2)
+  }
+  ends
+}
+
+@val external setImmediate: (unit => unit) => unit = "setImmediate"
+
+// The rows a batch's runs wait on, read from Rust. The misses made while the
+// runs have work left go in one read; a row or filter a read in flight
+// already brings waits on that read instead.
+type rowsLoader = {
+  runtime: HandlerRuntime.t,
+  requestRows: array<Runtime.rowsRead> => promise<array<StorageClient.queryResult>>,
+  // By table, then by row key or `?` and filter: the read in flight
+  // bringing it.
+  inFlight: Map.t<InMemoryTable.Entity.t, Map.t<string, promise<unit>>>,
+  mutable queued: array<HandlerAttempt.miss>,
+  mutable queuedKeys: array<(InMemoryTable.Entity.t, string)>,
+  // The read the queued misses go in: settled once its rows are in the
+  // tables.
+  mutable next: option<(promise<unit>, unit => unit, exn => unit)>,
+  mutable rounds: int,
+  mutable seconds: float,
+  // The read that failed, which ends the batch.
+  mutable failure: option<exn>,
+}
+
+let makeRowsLoader = (runtime, ~requestRows) => {
+  runtime,
+  requestRows,
+  inFlight: Map.make(),
+  queued: [],
+  queuedKeys: [],
+  next: None,
+  rounds: 0,
+  seconds: 0.,
+  failure: None,
+}
+
+let pendingOf = (loader: rowsLoader, ~table, ~key) =>
+  switch loader.inFlight->Map.get(table) {
+  | Some(keys) => keys->Map.get(key)
+  | None => None
+  }
+
+// Reads every queued miss now.
+let readQueued = (loader: rowsLoader) =>
+  switch loader.next {
+  | None => ()
+  | Some((_, resolve, reject)) =>
+    let misses = loader.queued
+    let keys = loader.queuedKeys
+    loader.next = None
+    loader.queued = []
+    loader.queuedKeys = []
+    loader.rounds = loader.rounds + 1
+    let read = async () => {
+      if loader.rounds > maxRounds {
+        JsError.throwWithMessage(
+          `Handlers kept reading rows they had not read before for ${maxRounds->Int.toString} rounds. Each read that depends on the one before it costs a round: read the rows a handler needs together, with Promise.all, where you can.`,
+        )
+      }
+      await loader.runtime->loadMissesOrThrow(~misses, ~requestRows=loader.requestRows)
+    }
+    read()
+    ->Promise.thenResolve(seconds => {
+      loader.seconds = loader.seconds +. seconds
+      keys->Array.forEach(((table, key)) =>
+        switch loader.inFlight->Map.get(table) {
+        | Some(inFlight) => inFlight->Map.delete(key)->ignore
+        | None => ()
+        }
+      )
+      resolve()
+    })
+    ->Promise.catch(exn => {
+      loader.failure = Some(exn)
+      reject(exn)
+      Promise.resolve()
+    })
+    ->ignore
+  }
+
+// Resolves once the batch holds the row or the filter's rows.
+let waitForRow = (loader: rowsLoader, miss: HandlerAttempt.miss) => {
+  let hostState = loader.runtime.params.hostState
+  let (table, key) = switch miss {
+  | ById({entityConfig, scope, entityId}) =>
+    let table = hostState->InMemoryStore.getInMemTable(~entityConfig, ~scope)
+    (table, table.entityIdToKey(entityId))
+  | ByFilter({entityConfig, scope, filter}) => (
+      hostState->InMemoryStore.getInMemTable(~entityConfig, ~scope),
+      "?" ++ filter->EntityFilter.toString(~table=entityConfig.table),
+    )
+  }
+  switch loader->pendingOf(~table, ~key) {
+  | Some(pending) => pending
+  | None =>
+    let pending = switch loader.next {
+    | Some((pending, _, _)) => pending
+    | None =>
+      let resolveRef = ref(() => ())
+      let rejectRef = ref(_ => ())
+      let pending = Promise.make((resolve, reject) => {
+        resolveRef := resolve
+        rejectRef := reject
+      })
+      // Handled by the runs that wait on it; one that ended the batch
+      // waits for nothing.
+      pending->Promise.catch(_ => Promise.resolve())->ignore
+      loader.next = Some((pending, resolveRef.contents, rejectRef.contents))
+      // Once the runs have done what they can without it.
+      setImmediate(() => loader->readQueued)
+      pending
+    }
+    loader.queued->Array.push(miss)->ignore
+    loader.queuedKeys->Array.push((table, key))->ignore
+    let inFlight = switch loader.inFlight->Map.get(table) {
+    | Some(inFlight) => inFlight
+    | None =>
+      let inFlight = Map.make()
+      loader.inFlight->Map.set(table, inFlight)
+      inFlight
+    }
+    inFlight->Map.set(key, pending)
+    pending
+  }
+}
+
 let registerProcessEventBatchMetrics = (
   ~logger,
   ~batch: Batch.t,
@@ -410,11 +605,12 @@ let registerProcessEventBatchMetrics = (
   hostState->HostState.recordBatchDurations(~loadDuration, ~handlerDuration)
 }
 
-// Runs every handler of the batch once against the rows the batch holds, all
-// at once. Runs that miss rows stop; the batch asks Rust for every row they
-// missed and runs them again, until none misses. Then it keeps the runs in
-// event order: a run is kept as it is if no run kept before it wrote what it
-// read, and runs again on what the kept runs left otherwise.
+// Runs every handler of the batch at once against the rows the batch holds,
+// each waiting for the rows it misses while the batch reads them from Rust,
+// except those whose rows its handler is learned to read: those are read
+// ahead. Then it keeps the runs in event order: a run is kept as it is if no
+// run kept before it wrote what it read, and runs again on what the kept runs
+// left otherwise.
 let processEventBatch = async (~batch: Batch.t, ~runtime: HandlerRuntime.t, ~requestRows) => {
   let hostState = runtime.params.hostState
 
@@ -448,42 +644,118 @@ let processEventBatch = async (~batch: Batch.t, ~runtime: HandlerRuntime.t, ~req
       }
     )
 
-    let loadSeconds = ref(0.)
-    // How many runs the batch has kept.
+    LearnedReads.startBatch()
+    let loader = runtime->makeRowsLoader(~requestRows)
     let kept = ref(0)
-    let rounds = ref(0)
-    // Every run from `from` on, at once, against what is kept so far; then the
-    // rows the stopped ones missed, read in one go.
-    let discover = async (~from) => {
-      rounds := rounds.contents + 1
-      if rounds.contents > maxRounds {
-        JsError.throwWithMessage(
-          `Handlers kept reading rows they had not read before for ${maxRounds->Int.toString} rounds. Each read that depends on the one before it costs a round: read the rows a handler needs together, with Promise.all, where you can.`,
-        )
-      }
-      let pending = entries->Array.slice(~start=from)
-      let results = await pending
-      ->Array.map(entry => entry.run(~startedAt=kept.contents))
-      ->Promise.all
-      let misses = []
-      results->Array.forEachWithIndex(((run, outcome) as result, index) =>
-        switch outcome {
-        | Stopped => misses->Array.pushMany(run.attempt->HandlerAttempt.misses)
-        | Finished | Failed(_) => (pending->Array.getUnsafe(index)).last = Some(result)
-        }
-      )
-      if misses->Utils.Array.notEmpty {
-        loadSeconds :=
-          loadSeconds.contents +. (await runtime->loadMissesOrThrow(~misses, ~requestRows))
-      }
-    }
+    // Where the walk below is: the entry it runs, and where its chunk ends.
+    let walkIndex = ref(0)
+    let walkChunkEnd = ref(0)
+    let rediscoveredUntil = ref(0)
+    let rec rowsFor = (entry, ~predicted): HandlerAttempt.rows => {
+      wait: miss => {
+        entry.learn(miss, ~predicted)
 
-    await discover(~from=0)
+        // A predicted run missed a row: the rest of its chunk may too, so
+        // its events not run yet run now, at once, their misses read with
+        // this one, rather than one read each as the walk reaches them.
+        if predicted && rediscoveredUntil.contents < walkChunkEnd.contents {
+          rediscoveredUntil := walkChunkEnd.contents
+          for index in walkIndex.contents + 1 to walkChunkEnd.contents - 1 {
+            let other = entries->Array.getUnsafe(index)
+            if !other.preloaded {
+              other.preloaded = true
+              other.pendingRun = Some(
+                other.run(
+                  ~startedAt=kept.contents,
+                  ~isPreload=true,
+                  ~rows=rowsFor(other, ~predicted=false),
+                )->Promise.thenResolve(result => other.last = Some(result)),
+              )
+            }
+          }
+        }
+        loader->waitForRow(miss)
+      },
+      filterPending: (~table, ~filterKey) => loader->pendingOf(~table, ~key="?" ++ filterKey),
+    }
+    // Throws what ended the batch: a failed read, which the runs waiting on
+    // it failed with too.
+    let throwIfReadFailed = () =>
+      switch loader.failure {
+      | Some(exn) => throw(exn)
+      | None => ()
+      }
+
+    // A chunk at a time: the rows its handlers are learned to read and the
+    // first rows its other events' runs miss are read at once, while the
+    // next chunks start and the earlier ones are kept. Those runs wait on
+    // what they miss and go on, a read for each round of misses.
+    let ends = chunkEnds(entries->Array.length)
+    let prepare = async (~from, ~until) => {
+      let predicted = []
+      let runs = []
+      for index in from to until - 1 {
+        let entry = entries->Array.getUnsafe(index)
+        if entry.isPredicted() {
+          predicted->Array.push(entry)->ignore
+        } else {
+          entry.preloaded = true
+          runs
+          ->Array.push(
+            entry.run(
+              ~startedAt=0,
+              ~isPreload=true,
+              ~rows=rowsFor(entry, ~predicted=false),
+            )->Promise.thenResolve(result => entry.last = Some(result)),
+          )
+          ->ignore
+        }
+      }
+      // A stage at a time: the rows the learned recipes name from the rows
+      // the batch holds, until they name none it doesn't hold.
+      let isDone = ref(false)
+      while !isDone.contents {
+        let misses = []
+        predicted->Array.forEach(entry => entry.predict(misses))
+        if misses->Utils.Array.isEmpty {
+          isDone := true
+        } else {
+          let waits = misses->Array.map(miss => loader->waitForRow(miss))
+          loader->readQueued
+          let _ = await Promise.all(waits)
+        }
+      }
+      let _ = await Promise.all(runs)
+    }
+    let chunkReady = ends->Array.mapWithIndex((until, chunk) =>
+      // Settles with the read that failed, if one did: a later chunk's may
+      // fail once the batch no longer waits on it.
+      prepare(~from=chunk === 0 ? 0 : ends->Array.getUnsafe(chunk - 1), ~until)
+      ->Promise.thenResolve(_ => None)
+      ->Promise.catch(exn => Promise.resolve(Some(exn)))
+    )
     // In event order: keep a run as it is if no run kept since it started
     // wrote what it read, and run it again on what is kept otherwise. A run
-    // that misses a row has the runs after it look for theirs too.
+    // reading context.isPreload is never kept from a preload run.
+    let chunk = ref(-1)
     for index in 0 to entries->Array.length - 1 {
+      if chunk.contents < 0 || index === ends->Array.getUnsafe(chunk.contents) {
+        chunk := chunk.contents + 1
+        walkChunkEnd := ends->Array.getUnsafe(chunk.contents)
+        switch await chunkReady->Array.getUnsafe(chunk.contents) {
+        | Some(exn) => throw(exn)
+        | None => ()
+        }
+      }
+      walkIndex := index
       let entry = entries->Array.getUnsafe(index)
+      switch entry.pendingRun {
+      | Some(pendingRun) =>
+        entry.pendingRun = None
+        await pendingRun
+        throwIfReadFailed()
+      | None => ()
+      }
       let current = ref(None)
       while current.contents->Option.isNone {
         switch entry.last {
@@ -491,22 +763,28 @@ let processEventBatch = async (~batch: Batch.t, ~runtime: HandlerRuntime.t, ~req
         | last =>
           last->Option.forEach(((run, _)) => run.attempt.isAbandoned = true)
           let timerRef = clock->Clock.readTimeRef
-          let (_, outcome) as result = await entry.run(~startedAt=kept.contents)
-          switch outcome {
-          | Stopped =>
-            entry.last = None
-            await discover(~from=index)
-          | Finished | Failed(_) =>
-            entry.last = Some(result)
-            entry.stat->Option.forEach(stat =>
-              stat->HostState.recordHandlerDuration(~duration=clock->Clock.secondsSince(timerRef))
-            )
+          // The first run of an event is a preload run.
+          let isPreload = !entry.preloaded
+          let predicted = !entry.preloaded
+          if predicted {
+            entry.countPredictedRun()
           }
+          entry.preloaded = true
+          let result = await entry.run(
+            ~startedAt=kept.contents,
+            ~isPreload,
+            ~rows=rowsFor(entry, ~predicted),
+          )
+          throwIfReadFailed()
+          entry.last = Some(result)
+          entry.stat->Option.forEach(stat =>
+            stat->HostState.recordHandlerDuration(~duration=clock->Clock.secondsSince(timerRef))
+          )
         }
       }
       switch current.contents {
       | Some((_, Failed(exn))) => throw(entry.error(exn))
-      | Some((run, _)) =>
+      | Some((run, Finished)) =>
         run.attempt->HandlerAttempt.keep(~position=kept.contents)
         kept := kept.contents + 1
       | None => ()
@@ -527,7 +805,7 @@ let processEventBatch = async (~batch: Batch.t, ~runtime: HandlerRuntime.t, ~req
       )
     }
 
-    let loaderDuration = loadSeconds.contents
+    let loaderDuration = loader.seconds
     let handlerDuration = elapsedTimeAfterProcessing -. loaderDuration
     registerProcessEventBatchMetrics(
       ~logger,

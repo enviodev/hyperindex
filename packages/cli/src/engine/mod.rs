@@ -155,6 +155,11 @@ impl Engine {
         let entities = EntityRows::new(
             commit.in_memory_objects_target,
             matches!(commit.stores, crate::storage::stores::Stores::Memory(_)),
+            // No chain committed a checkpoint: no batch wrote to storage.
+            checkpoint_ids
+                .committed
+                .values()
+                .all(|&checkpoint_id| checkpoint_id == 0),
         );
         let mut state = IndexerState::new(chain_states, hold_realtime, checkpoint_ids, entities);
         if state.is_realtime() {
@@ -190,7 +195,10 @@ impl Engine {
     }
 
     /// False when the run has stopped, and the step never runs.
-    fn launch(self: &Arc<Self>, step: impl Future<Output = ()> + Send + 'static) -> bool {
+    pub(super) fn launch(
+        self: &Arc<Self>,
+        step: impl Future<Output = ()> + Send + 'static,
+    ) -> bool {
         let is_running = !self.state().stopped;
         if is_running {
             self.js_thread.spawn(
