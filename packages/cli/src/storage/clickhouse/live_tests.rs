@@ -194,7 +194,7 @@ fn committed(checkpoint_id: i64) -> Frontier {
 }
 
 /// An account history row: set to `(owner, balance)`, or a delete.
-type Change<'a> = (&'a str, Option<(&'a str, &'a str)>, u64);
+pub(crate) type Change<'a> = (&'a str, Option<(&'a str, &'a str)>, u64);
 
 pub(crate) fn history(entity: &Arc<Entity>, changes: &[Change<'_>]) -> ChangeSet {
     let values = changes
@@ -226,7 +226,7 @@ fn checkpoints(entries: &[(i64, i64, i32)]) -> Checkpoints {
     }
 }
 
-fn batch(
+pub(crate) fn batch(
     table: &Arc<Entity>,
     changes: &[Change<'_>],
     checkpoint_entries: &[(i64, i64, i32)],
@@ -300,7 +300,7 @@ async fn write_on(storage: &Storage, batch: Batch) {
 }
 
 /// A result's rows, every cell as the value JavaScript would see.
-fn rows(result: &ResultSet) -> Vec<Vec<String>> {
+pub(crate) fn rows(result: &ResultSet) -> Vec<Vec<String>> {
     let columns = result.arena.columns();
     (0..result.arena.rows())
         .map(|row| {

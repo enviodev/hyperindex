@@ -62,46 +62,30 @@ let setCounterAndTotal = (~block, ~count: bigint): ScriptedSource.itemMock => {
   params: dict{"count": count->(Utils.magic: bigint => unknown)},
 }
 
-// Installed by `mapStorage`, which is an argument to the test rather than part
-// of its body, so the handle lives out here, where both can reach it.
-let stagedDiffs: array<StorageClient.diffCheckpoint> = []
+type diffCheckpoint = {chainId: int, checkpointId: float, blockNumber: int}
+type rollbackDetails = {diffCheckpoints: array<diffCheckpoint>}
+type writeDetails = {rollback: Null.t<rollbackDetails>}
+
+// Installed by `interceptStorage`, which is an argument to the test rather
+// than part of its body, so the handle lives out here, where both can reach it.
+let stagedDiffs: array<diffCheckpoint> = []
 
 describe("Rollback diff checkpoint ids", () => {
   scenario->Scenario.it(
     "Stamps each rolled-back chain's diff with an id of its own, above everything committed",
     ~sources=[{chain: 100, methods}, {chain: 1337, methods}],
     ~reorgThresholdReadyTolerance=0,
-    ~mapStorage=storage => {
-      ...storage,
-      writeBatch: (
-        ~batch,
-        ~rollback,
-        ~checkpoints,
-        ~config,
-        ~updatedEffectsCache,
-        ~updatedEntities,
-        ~registeredAddresses,
-        ~deliveries,
-        ~chainMetaData,
-        ~onWrite,
-      ) => {
-        checkpoints
-        ->WriteCheckpoints.diff
-        ->Array.forEach(diff => stagedDiffs->Array.push(diff)->ignore)
-        storage.writeBatch(
-          ~batch,
-          ~rollback,
-          ~checkpoints,
-          ~config,
-          ~updatedEffectsCache,
-          ~updatedEntities,
-          ~registeredAddresses,
-          ~deliveries,
-          ~chainMetaData,
-          ~onWrite,
-        )
+    ~interceptStorage=call =>
+      switch call {
+      | {operation: "writeBatch", phase: #start} =>
+        switch (call->(Utils.magic: IndexerForTests.storageCall => writeDetails)).rollback {
+        | Value({diffCheckpoints}) =>
+          diffCheckpoints->Array.forEach(diff => stagedDiffs->Array.push(diff)->ignore)
+        | Null => ()
+        }
+        Promise.resolve()
+      | _ => Promise.resolve()
       },
-    },
     async (~t, ~indexer, ~source) => {
       let source100 = source(100)
       let source1337 = source(1337)
@@ -202,7 +186,9 @@ describe("Rollback diff checkpoint ids", () => {
       t.expect(
         (
           stagedDiffs->Array.length,
-          sorted->Array.every(diff => diff.checkpointId > highestCommitted),
+          sorted->Array.every(diff =>
+            diff.checkpointId->BigInt.fromFloatOrThrow > highestCommitted
+          ),
           sorted->Array.everyWithIndex((diff, index) =>
             index === 0 || diff.checkpointId !== (sorted->Array.getUnsafe(index - 1)).checkpointId
           ),
@@ -211,8 +197,8 @@ describe("Rollback diff checkpoint ids", () => {
           // it. A resume that found one there would call the row uncovered and
           // trim the diff away, un-reverting what the rollback reverted.
           sorted
-          ->Array.toSorted((a, b) => ChainId.compare(a.chainId, b.chainId)->Int.toFloat)
-          ->Array.map(diff => (diff.chainId->ChainId.toInt, diff.blockNumber)),
+          ->Array.toSorted((a, b) => Int.compare(a.chainId, b.chainId))
+          ->Array.map(diff => (diff.chainId, diff.blockNumber)),
         ),
         ~message="Each rolled-back chain's diff gets its own id, above everything committed, stamped with the block the rollback left it on",
       ).toEqual((2, true, true, [(100, 101), (1337, 101)]))

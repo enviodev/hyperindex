@@ -26,7 +26,7 @@ let kindOf = (fieldType: Table.fieldType): valueKind =>
 @send external toISOString: unknown => string = "toISOString"
 
 // A value as its field's schema converts it for storage, spelled as its kind.
-let render = (value: unknown, ~kind) =>
+let render = (value: unknown, ~kind, ~field) =>
   switch value->(Utils.magic: unknown => Nullable.t<unknown>)->Nullable.toOption {
   | None => Null.null
   | Some(value) =>
@@ -34,7 +34,12 @@ let render = (value: unknown, ~kind) =>
       switch kind {
       // A document is its JSON text even when it is a bare string or number,
       // spelled as ClickHouse stores it.
-      | Json => value->Sql.canonicalDocument
+      | Json =>
+        switch value->Sql.canonicalDocument {
+        | document => document
+        | exception Sql.BigIntInDocument =>
+          JsError.throwWithMessage(Sql.bigIntInDocumentMessage(~column=field))
+        }
       | _ =>
         switch value->typeof {
         | #boolean => value->(Utils.magic: unknown => bool) ? "true" : "false"
@@ -82,8 +87,8 @@ let make = (~filter: EntityFilter.t, ~table: Table.table, ~column: Table.queryFi
       queryField.isArray
         ? converted
           ->(Utils.magic: unknown => array<unknown>)
-          ->Array.map(element => render(element, ~kind))
-        : [render(converted, ~kind)]
+          ->Array.map(element => render(element, ~kind, ~field=fieldName))
+        : [render(converted, ~kind, ~field=fieldName)]
     }
     operators->Utils.Dict.forEachWithKey((fieldValue, operator) => {
       let (operator, values) = switch operator {

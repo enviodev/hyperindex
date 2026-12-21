@@ -73,23 +73,15 @@ let emptyBytes = Uint8Array.fromLength(0)
 
 let chainId = ChainId.fromInt(1)
 
-// Blocks 1 to 3 of chain 1 with nothing committed before them, so each block's
-// checkpoint id is its number.
-let checkpoints = WriteCheckpoints.make(
-  ~sequence=PerChain,
-  ~committedFrontier=Frontier.empty(),
-  ~diffBlocks=[],
-  ~batch={
-    totalBatchSize: 0,
-    items: [],
-    progressedChainsById: Dict.make(),
-    history: Dict.make(),
-    checkpointChainIds: [chainId, chainId, chainId],
-    checkpointBlockNumbers: [1, 2, 3],
-    checkpointBlockHashes: [Null.null, Null.null, Null.null],
-    checkpointEventsProcessed: [0, 0, 0],
-    registeredAddresses: [],
-  },
+// Blocks 1 to 3 of chain 1, each staged at the checkpoint its number names.
+let batch = Batch.make(
+  ~items=[],
+  ~progressedChainsById=Dict.make(),
+  ~checkpointIds=[1n, 2n, 3n],
+  ~checkpointChainIds=[chainId, chainId, chainId],
+  ~checkpointBlockNumbers=[1, 2, 3],
+  ~checkpointEventsProcessed=[0, 0, 0],
+  ~diffCheckpoints=[],
 )
 
 let changes = [
@@ -157,7 +149,7 @@ let columns = writers->StagedRows.columnsOf->Array.concat(Storage.changeColumns)
 
 describe("Change staging", () => {
   let stage = (arena, ~changes) =>
-    arena->Storage.stageChangesOrThrow(~writers, ~scope=Chain(chainId), ~changes, ~checkpoints)
+    arena->Storage.stageChangesOrThrow(~writers, ~scope=Chain(chainId), ~changes, ~batch)
 
   it("writes every field of every change in the encoding its layout declares", t => {
     let (mock, arena) = MockArena.make(~columns)

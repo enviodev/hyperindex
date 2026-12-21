@@ -1,7 +1,7 @@
 //! Rolling back on a reorg: finding how deep it goes, then rewinding every
 //! chain and storage to the last valid block.
 
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -9,11 +9,14 @@ use anyhow::Context as _;
 use serde_json::json;
 
 use super::chain::RolledBackTo;
-use super::host::{ChainBlock, HostAnswer, HostRequest, ProgressedChain, RolledBackAddressKey};
+use super::commit_executor::{frontier_to_js, frontier_to_storage, storage_sequence};
+use super::commits::{AddressKey, ChainProgress, PendingRollback, RollbackFloors};
+use super::host::{ChainBlock, HostAnswer, HostRequest, ProgressedChain};
 use super::state::{BatchLoop, Reorg};
 use super::{Engine, Step, UNEXPECTED_ERROR_MESSAGE};
 use crate::js_number::{chain_id_from_js, u64_to_js};
 use crate::logger::Level;
+use crate::storage::types::Bounds;
 
 impl Engine {
     pub(super) fn schedule_rollback(self: &Arc<Self>) {
@@ -148,79 +151,152 @@ impl Engine {
                 .rollback_target_block = Some(target_block_number);
         }
 
-        let HostAnswer::RollbackPrepared {
-            progress_diffs,
-            fork_blocks,
-        } = self
-            .host
-            .ask(|request| HostRequest::RollbackPrepare {
-                request,
-                reorg_chain_id: u64_to_js(reorg_chain_id),
-                target_block_number,
-            })
-            .await?
-        else {
-            return Err(anyhow::anyhow!("Expected the rollback's progress diff").into());
-        };
+        // Nothing more of the chains it may take back is sent until its
+        // write commits. Everything queued before it lands first: the target
+        // checkpoint, the progress diff and the restored rows are read from
+        // one state of storage.
+        self.host.tell(HostRequest::RollbackStarted {
+            reorg_chain_id: u64_to_js(reorg_chain_id),
+        });
+        self.drain_commits().await?;
 
-        let rollbacked_events: f64 = progress_diffs
+        let stores = self.commit.stores.clone();
+        let target_block = i32::try_from(target_block_number)
+            .with_context(|| format!("Block {target_block_number} is past what storage keeps"))?;
+        let floor_checkpoint_id = match self
+            .storage_call(
+                "getRollbackTargetCheckpoint",
+                || json!({ "reorgChainId": u64_to_js(reorg_chain_id), "blockNumber": target_block }),
+                async move {
+                    stores
+                        .rollback_target_checkpoint(u64_to_js(reorg_chain_id), target_block)
+                        .await
+                },
+            )
+            .await?
+        {
+            Some(checkpoint_id) => checkpoint_id,
+            // Storage keeps no checkpoint a rollback can revert: every
+            // committed batch stays.
+            None => self
+                .state()
+                .commits
+                .ids
+                .committed_position(reorg_chain_id),
+        };
+        let sequence = self.commit.history_policy.sequence;
+        // A rollback not yet written is superseded: its floors and this one's
+        // merge, so the diff read below covers what it would have deleted.
+        let floors = {
+            let chain_ids: Vec<u64> = self
+                .chains
+                .iter()
+                .map(|chain| chain.config.chain_id)
+                .collect();
+            let mut floors = RollbackFloors::new(
+                sequence,
+                &chain_ids,
+                reorg_chain_id,
+                floor_checkpoint_id,
+                target_block_number,
+            );
+            if let Some(pending) = &self.state().commits.pending_rollback {
+                let mut merged = pending.floors.clone();
+                merged.merge(&floors);
+                floors = merged;
+            }
+            floors
+        };
+        let stores = self.commit.stores.clone();
+        let bounds = Bounds {
+            sequence: storage_sequence(sequence),
+            frontier: frontier_to_storage(&floors.checkpoints),
+        };
+        let progress_diffs = self
+            .storage_call("getRollbackProgressDiff", || json!({}), async move {
+                stores.rollback_progress_diff(&bounds).await
+            })
+            .await?;
+
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "an events count is far below 2^53"
+        )]
+        let events_processed_diff: BTreeMap<u64, f64> = progress_diffs
             .iter()
-            .map(|diff| diff.events_processed)
-            .sum();
+            .map(|diff| {
+                Ok((
+                    chain_id_from_js(diff.chain_id)?,
+                    diff.events_processed as f64,
+                ))
+            })
+            .collect::<napi::Result<_>>()
+            .map_err(|error| anyhow::anyhow!("{}", error.reason))?;
+        let rollbacked_events: f64 = events_processed_diff.values().sum();
         let mut progressed_chains = Vec::new();
+        let mut progress = Vec::new();
         let mut progress_before_rollback = Vec::new();
-        let mut rolled_back_addresses = Vec::new();
-        let committed_progress = {
+        let mut removed_addresses = Vec::new();
+        let committed_progress: Vec<ChainBlock> = {
             let mut state = self.state();
             for (chain, chain_state) in self.chains.iter().zip(&mut state.chains) {
-                let chain_id = u64_to_js(chain.config.chain_id);
+                let chain_id = chain.config.chain_id;
                 let from_block = chain_state.committed_progress_block_number;
-                let diff = progress_diffs.iter().find(|diff| diff.chain_id == chain_id);
-                let fork_block = fork_blocks
+                let diff = progress_diffs
                     .iter()
-                    .find(|fork| fork.chain_id == chain_id)
-                    .map(|fork| fork.block_number);
+                    .find(|diff| diff.chain_id == u64_to_js(chain_id));
+                let fork_block = floors.fork_blocks.get(&chain_id).copied();
                 let rolled_back_to = match (diff, fork_block) {
-                    (Some(diff), fork_block) => RolledBackTo::RecomputedProgress {
-                        block_number: fork_block
-                            .map_or(diff.block_number, |fork| diff.block_number.min(fork)),
-                        events_processed: diff.events_processed,
-                    },
+                    (Some(diff), fork_block) => {
+                        let block_number = i64::from(diff.progress_block);
+                        RolledBackTo::RecomputedProgress {
+                            block_number: fork_block
+                                .map_or(block_number, |fork| block_number.min(fork)),
+                            events_processed: events_processed_diff
+                                .get(&chain_id)
+                                .copied()
+                                .unwrap_or(0.),
+                        }
+                    }
                     (None, Some(fork_block)) => RolledBackTo::ForkBlock(fork_block),
                     (None, None) => RolledBackTo::Untouched,
                 };
-                rolled_back_addresses.extend(
-                    chain_state
-                        .rollback(chain, rolled_back_to)?
-                        .into_iter()
-                        .map(|address| RolledBackAddressKey {
-                            chain_id: u64_to_js(address.chain_id),
-                            address: address.address.into(),
-                            contract_id: address.contract_id,
-                        }),
-                );
+                for address in chain_state.rollback(chain, rolled_back_to)? {
+                    removed_addresses.push(AddressKey {
+                        chain_id: address.chain_id,
+                        address: address.address,
+                        contract_id: address.contract_id,
+                    });
+                }
                 let to_block = chain_state.committed_progress_block_number;
                 if from_block != to_block {
                     progressed_chains.push(ProgressedChain {
-                        chain_id,
+                        chain_id: u64_to_js(chain_id),
                         batch_size: 0,
                         progress_block_number: to_block,
                         progress_block_time: chain_state.committed_progress_block_time,
                         source_block_number: chain_state.fetch.known_height,
                         total_events_processed: chain_state.num_events_processed,
                     });
-                    progress_before_rollback.push(ChainBlock {
+                    progress.push(ChainProgress {
                         chain_id,
+                        progress_block: to_block,
+                        progress_block_time: chain_state.committed_progress_block_time,
+                        source_block: chain_state.fetch.known_height,
+                        events_processed: chain_state.num_events_processed,
+                    });
+                    progress_before_rollback.push(ChainBlock {
+                        chain_id: u64_to_js(chain_id),
                         block_number: from_block,
                     });
                     logger.log(
                         Level::INFO,
                         "Rollbacked",
                         &json!({
-                            "chainId": chain_id,
+                            "chainId": u64_to_js(chain_id),
                             "fromBlock": from_block,
                             "toBlock": to_block,
-                            "rollbackedEvents": diff.map_or(0., |diff| diff.events_processed),
+                            "rollbackedEvents": events_processed_diff.get(&chain_id).copied().unwrap_or(0.),
                         }),
                     );
                 }
@@ -234,31 +310,46 @@ impl Engine {
                 })
                 .collect()
         };
-        let HostAnswer::RollbackCommitted = self
+        // Where the rollback left each chain the floors name: the block its
+        // diff checkpoint records.
+        let diff_blocks: Vec<(u64, i64)> = floors
+            .checkpoints
+            .keys()
+            .filter_map(|&chain_id| {
+                committed_progress
+                    .iter()
+                    .find(|chain| chain.chain_id == u64_to_js(chain_id))
+                    .map(|chain| (chain_id, chain.block_number))
+            })
+            .collect();
+        let HostAnswer::Done = self
             .host
-            .ask(|request| HostRequest::RollbackCommit {
+            .ask(|request| HostRequest::LoadRollback {
                 request,
+                bounds: frontier_to_js(&floors.checkpoints),
                 progressed_chains,
-                rolled_back_addresses,
                 committed_progress,
                 progress_before_rollback,
             })
             .await?
         else {
-            return Err(anyhow::anyhow!("Expected the rollback to be committed").into());
+            return Err(anyhow::anyhow!("Expected the rollback to be loaded").into());
+        };
+        let rollback = PendingRollback {
+            floors,
+            progress,
+            removed_addresses,
+            diff_blocks,
+            cancelled_at: self.clock.wall_ms(),
+            events_processed_diff,
         };
 
-        let events_processed_diff = progress_diffs
-            .iter()
-            .map(|diff| Ok((chain_id_from_js(diff.chain_id)?, diff.events_processed)))
-            .collect::<napi::Result<HashMap<_, _>>>()
-            .map_err(|error| anyhow::anyhow!("{}", error.reason))?;
         let chains_with_backlog: Vec<u64> = {
             let mut state = self.state();
             state.counters.rollback_seconds += started.elapsed().as_secs_f64();
             state.counters.rollback_count += 1;
             state.counters.rollback_events_count += rollbacked_events;
-            state.end_rollback(events_processed_diff);
+            state.end_rollback(rollback);
             self.chains
                 .iter()
                 .zip(&state.chains)

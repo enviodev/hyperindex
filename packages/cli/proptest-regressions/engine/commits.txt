@@ -1,0 +1,8 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 7acb186297f13be60e02a88d35e382ffd0d790aa56353a509013039ba2113e69 # shrinks to shared = false, steps = [Batch { chains: [], keeps_history: false, tables: [] }, ChainMeta, Finalize, Batch { chains: [], keeps_history: false, tables: [] }]
+cc ae94652de0bd506c3818eeaf50943aeb599013c3a1fc8b4512ee8d62e08fc8a6 # shrinks to shared = false, steps = [Batch { chains: [], keeps_history: false, tables: [] }, Batch { chains: [], keeps_history: false, tables: [] }, Batch { chains: [], keeps_history: false, tables: [0] }]

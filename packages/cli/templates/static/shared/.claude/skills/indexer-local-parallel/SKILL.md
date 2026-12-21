@@ -15,8 +15,7 @@ The local CLI creates its Docker resources with fixed global names
 (`envio-postgres`, `envio-hasura`, `envio-network`, `envio-postgres-data`), so
 two projects on default settings collide: the second `pnpm dev` either fails on
 the container-name conflict or attaches to the same database and schema, where
-one project's migrations clobber the other's data. Tracked in
-enviodev/hyperindex#1397.
+one project's migrations clobber the other's data.
 
 ## The working pattern: per-project schema + port
 
@@ -32,8 +31,6 @@ ENVIO_INDEXER_PORT=9899     # unique per project, default is 9898
 All projects then share the one `envio-postgres` container, each project's data
 lands in its own schema, and every indexer syncs at full speed. This pattern is
 proven at scale: 20+ indexers side by side against a single local Postgres.
-If you forget the vars, the CLI errors are friendly and name exactly these
-variables, but setting them up front avoids the failed first run.
 
 Tips:
 

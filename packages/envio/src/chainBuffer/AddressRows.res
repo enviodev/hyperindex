@@ -11,13 +11,6 @@ type row = {
   registrationBlock: int,
 }
 
-// The addresses a batch registered, as columns Rust keeps. Carried from the
-// batch to the storage write, which reads them in Rust.
-type registered
-
-// For the test indexer's in-memory storage, which keeps rows in JavaScript.
-@send external registeredRows: registered => array<row> = "rows"
-
 // Config addresses are registered by no event. Rollback never reaches them.
 let configRegistrationBlock = -1
 

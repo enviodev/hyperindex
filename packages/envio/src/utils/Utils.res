@@ -168,13 +168,6 @@ module Array = {
     | _ => true
     }
 
-  let awaitEach = async (arr: array<'a>, fn: 'a => promise<unit>) => {
-    for i in 0 to arr->Array.length - 1 {
-      let item = arr->Array.getUnsafe(i)
-      await item->fn
-    }
-  }
-
   let firstUnsafe = (arr: array<'a>): 'a => arr->Array.getUnsafe(0)
 
   @send

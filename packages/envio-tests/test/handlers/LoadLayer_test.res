@@ -1002,7 +1002,7 @@ chains:
       (1->ChainId.fromInt, 2),
       (1337->ChainId.fromInt, 5),
     ])
-    hostState->Writing.dropCommitted(~keepLoadedFromDb=false)
+    hostState->InMemoryStore.dropCommitted(~keepLoadedFromDb=false)
 
     t.expect((config.checkpointSequence, before, inMemTable.changesCount)).toEqual((
       PerChain,
@@ -1038,17 +1038,9 @@ chains:
     // Consume chain 1's single-call-per-window budget.
     let _ = await call(~scope=Chain(1->ChainId.fromInt), ~input="a")
 
-    // A reorg wipes the effect in-mem tables (HostState.beginRollbackDiff).
-    hostState->HostState.beginRollbackDiff(
-      ~floors=RollbackFloors.make(
-        ~sequence=SharedAcrossChains,
-        ~chainIds=[],
-        ~floorCheckpointId=0n,
-        ~reorgChainId=1->ChainId.fromInt,
-        ~forkBlockNumber=0,
-      ),
-      ~progressedChains=[],
-      ~rolledBackAddresses=[],
+    // A reorg wipes the effect in-mem tables (HostState.beginRollback).
+    hostState->HostState.beginRollback(
+      ~bounds={chainIds: [], checkpointIds: []},
       ~committedProgress=[],
     )
 

@@ -5,6 +5,15 @@
 @send external toFixed: unknown => string = "toFixed"
 @val @scope("Array") external isArray: unknown => bool = "isArray"
 
+%%private(
+  let documentOrThrow = (value, ~column) =>
+    switch value->Sql.canonicalDocument {
+    | document => document->(Utils.magic: string => unknown)
+    | exception Sql.BigIntInDocument =>
+      JsError.throwWithMessage(Sql.bigIntInDocumentMessage(~column))
+    }
+)
+
 // A list element as its JSON: the encoding a scalar of its type would take,
 // except that a boolean stays one and bytes become their values.
 %%private(
@@ -16,7 +25,7 @@
     | Date => value => value->getTime->(Utils.magic: float => unknown)
     | Digits => value => value->Staging.stringOf->(Utils.magic: string => unknown)
     | Decimal => value => value->toFixed->(Utils.magic: string => unknown)
-    | Document => value => value->Sql.canonicalDocument->(Utils.magic: string => unknown)
+    | Document => value => value->documentOrThrow(~column)
     | Bytes =>
       value =>
         value
@@ -49,7 +58,7 @@
       value => (value->(Utils.magic: unknown => bool) ? 1. : 0.)->(Utils.magic: float => unknown)
     | Date => value => value->getTime->(Utils.magic: float => unknown)
     | Decimal => value => value->toFixed->(Utils.magic: string => unknown)
-    | Document => value => value->Sql.canonicalDocument->(Utils.magic: string => unknown)
+    | Document => value => value->documentOrThrow(~column=name)
     | List =>
       let encode = elementOf(element, ~column=name)
       // A document can be a list itself, so a list of them is one level deep.

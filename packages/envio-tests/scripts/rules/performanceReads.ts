@@ -13,7 +13,6 @@ const realWork = "it times real I/O or CPU work, which virtual time would report
 export const performanceAllowed: Record<string, string> = {
   "utils/Clock.res": "it is the real clock",
   "storage/Storage.res": realWork,
-  "storage/PruneStaleHistory.res": realWork,
 };
 
 export const findPerformanceReads = (files: file[]): violation[] =>

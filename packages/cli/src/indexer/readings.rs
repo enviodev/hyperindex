@@ -12,8 +12,9 @@ use tokio::sync::watch;
 
 use super::config::{StartBlock, StartupConfig};
 use super::metrics::{
-    self, ChainMetrics, HostCounters, HostReport, RunReading, RuntimeSample, Snapshot,
-    SourceHeightMetrics, SourceHeightStreamMetrics, SourceRequestMetrics, WorkerReport,
+    self, ChainMetrics, HistoryPruneMetrics, HostCounters, HostReport, RunReading, RuntimeSample,
+    Snapshot, SourceHeightMetrics, SourceHeightStreamMetrics, SourceRequestMetrics,
+    StorageWriteMetrics, WorkerReport,
 };
 use super::runtime::ChainProgress;
 use crate::clock::Clock;
@@ -300,6 +301,9 @@ impl Indexing {
             is_in_reorg_threshold,
             has_arrived_at_head,
             processing_stalled_on_fetch_seconds,
+            processing_stalled_on_storage_write_seconds,
+            storage_writes,
+            history_prunes,
             rollback_seconds,
             rollback_count,
             rollback_events_count,
@@ -310,6 +314,27 @@ impl Indexing {
                 state.is_in_reorg_threshold(),
                 state.has_arrived_at_head(&engine.chains),
                 state.counters.stalled_on_fetch.seconds(self.clock.now_ms()),
+                state.counters.stalled_on_storage_write_seconds,
+                state
+                    .counters
+                    .storage_writes
+                    .iter()
+                    .map(|(storage, timed)| StorageWriteMetrics {
+                        storage: storage.clone(),
+                        seconds: timed.seconds,
+                        count: timed.count,
+                    })
+                    .collect(),
+                state
+                    .counters
+                    .history_prunes
+                    .iter()
+                    .map(|(entity, timed)| HistoryPruneMetrics {
+                        entity: entity.clone(),
+                        seconds: timed.seconds,
+                        count: timed.count,
+                    })
+                    .collect(),
                 state.counters.rollback_seconds,
                 state.counters.rollback_count,
                 state.counters.rollback_events_count,
@@ -326,6 +351,9 @@ impl Indexing {
             rollback_enabled: self.rollback_enabled,
             max_batch_size: self.max_batch_size,
             processing_stalled_on_fetch_seconds,
+            processing_stalled_on_storage_write_seconds,
+            storage_writes,
+            history_prunes,
             rollback_seconds,
             rollback_count,
             rollback_events_count,

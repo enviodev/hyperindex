@@ -51,13 +51,20 @@ let setEntity = (~block, ~value, ~onHandled=() => ()): ScriptedSource.itemMock =
 
 let showKeep = keeps => keeps ? "keep" : "skip"
 
-let showPolicy = (policy: HistoryPolicy.t) =>
-  policy
-  ->Dict.toArray
-  ->Array.map(((chainId, keeps)) => `${chainId}:${keeps->showKeep}`)
-  ->Array.join(",")
+type writeDetails = {history: dict<bool>, changes: array<{"keepsHistory": bool}>}
 
-// The stall is driven from the test body but installed by `mapStorage`, which
+let showWrite = (call: IndexerForTests.storageCall) => {
+  let details = call->(Utils.magic: IndexerForTests.storageCall => writeDetails)
+  let policy =
+    details.history
+    ->Dict.toArray
+    ->Array.map(((chainId, keeps)) => `${chainId}:${keeps->showKeep}`)
+    ->Array.join(",")
+  let changes = details.changes->Array.map(changes => changes["keepsHistory"]->showKeep)
+  `${policy}/${changes->Array.join(",")}`
+}
+
+// The stall is driven from the test body but installed by `interceptStorage`, which
 // is an argument to the test rather than part of its body, so the handles live
 // out here, where both can reach them.
 let stallWriteBatch: ref<option<promise<unit>>> = ref(None)
@@ -75,48 +82,16 @@ describe("A batch keeps the history decision it was created with", () => {
     "Writes a below-threshold batch's entity rows on the batch's own decision, not the live threshold",
     ~sources=[{chain: 1337, methods: [#getHeightOrThrow, #getItemsOrThrow, #getBlockHashes]}],
     ~reorgThresholdReadyTolerance=0,
-    ~mapStorage=storage => {
-      ...storage,
-      writeBatch: (
-        ~batch,
-        ~rollback,
-        ~checkpoints,
-        ~config,
-        ~updatedEffectsCache,
-        ~updatedEntities,
-        ~registeredAddresses,
-        ~deliveries,
-        ~chainMetaData,
-        ~onWrite,
-      ) => {
-        writes
-        ->Array.push(
-          `${batch.history->showPolicy}/${updatedEntities
-            ->Array.map(updated => updated.shouldSaveHistory->showKeep)
-            ->Array.join(",")}`,
-        )
-        ->ignore
-        let run = async () => {
-          switch stallWriteBatch.contents {
-          | Some(gate) => await gate
-          | None => ()
-          }
-          await storage.writeBatch(
-            ~batch,
-            ~rollback,
-            ~checkpoints,
-            ~config,
-            ~updatedEffectsCache,
-            ~updatedEntities,
-            ~registeredAddresses,
-            ~deliveries,
-            ~chainMetaData,
-            ~onWrite,
-          )
+    ~interceptStorage=call =>
+      switch call {
+      | {operation: "writeBatch", phase: #start} =>
+        writes->Array.push(call->showWrite)->ignore
+        switch stallWriteBatch.contents {
+        | Some(gate) => gate
+        | None => Promise.resolve()
         }
-        run()
+      | _ => Promise.resolve()
       },
-    },
     async (~t, ~indexer, ~source) => {
       let sourceMock = source(1337)
       // max_reorg_depth holds the chain one block below its 199-block window
