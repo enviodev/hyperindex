@@ -10,6 +10,10 @@
 //! source manager, which calls them with its own lock released; everything
 //! below them is lent the state. Rust leads: JavaScript answers what `host` asks of it. Must not be
 //! imported by fetching.
+//!
+//! Decisions move into `tasks`, which does no I/O: `drive` hands it an
+//! outcome and starts the tasks it calls for. Fetching is decided there; the
+//! other steps still decide inside their own async bodies.
 
 pub(crate) mod batch;
 pub(crate) mod chain;
@@ -26,6 +30,7 @@ mod fetch_tasks;
 mod phases;
 mod prune;
 mod rollback;
+mod tasks;
 
 use parking_lot::{Mutex, MutexGuard};
 use std::future::Future;
@@ -38,7 +43,8 @@ pub(crate) use self::commit_executor::{CommitSettings, StorageHook};
 use self::commits::CheckpointIds;
 use self::host::{Host, HostRequest, RuntimeActivity, Stopped};
 use self::state::{ChainState, IndexerState};
-use crate::clock::{Clock, Task};
+use self::tasks::{Outcome, Task};
+use crate::clock::{self, Clock};
 use crate::fetching::chain::Chain;
 use crate::js_thread::JsThread;
 use crate::logger::BoundLogger;
@@ -47,7 +53,7 @@ const UNEXPECTED_ERROR_MESSAGE: &str = "Indexer has failed with an unexpected er
 
 /// A panic in a step fails the indexer, which JavaScript reports and exits on,
 /// instead of unwinding into the JavaScript thread that polls it.
-fn failing_on_panic(me: Weak<Engine>, step: Task) -> Task {
+fn failing_on_panic(me: Weak<Engine>, step: clock::Task) -> clock::Task {
     Box::pin(async move {
         if let Err(panic) = AssertUnwindSafe(step).catch_unwind().await {
             let message = panic
@@ -274,6 +280,36 @@ impl Engine {
     fn fail_step(&self, message: &str, error: StepError) {
         if let StepError::Failed(error) = error {
             self.fail(message, Some(format!("{error:#}")));
+        }
+    }
+
+    /// Applies an outcome under the lock, then starts the tasks it calls for
+    /// in the order queued, with the lock released.
+    fn drive(self: &Arc<Self>, outcome: Outcome) {
+        let tasks: Vec<Task> = {
+            let mut state = self.state();
+            state.handle(&self.chains, &self.config, outcome, self.clock.now_ms());
+            std::iter::from_fn(|| state.poll_task()).collect()
+        };
+        for task in tasks {
+            self.start_task(task);
+        }
+    }
+
+    fn start_task(self: &Arc<Self>, task: Task) {
+        match task {
+            Task::Fetch {
+                chain_index,
+                action,
+                fetch_epoch,
+            } => {
+                self.launch(self.clone().fetch_chain(chain_index, action, fetch_epoch));
+            }
+            Task::ThrottleChainMeta => self.throttle_chain_meta(),
+            Task::ContractRegister { chain_id } => self.schedule_contract_register(chain_id),
+            Task::Process => self.schedule_processing(),
+            Task::Rollback => self.schedule_rollback(),
+            Task::Fail { message, cause } => self.fail(&message, cause),
         }
     }
 

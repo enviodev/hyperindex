@@ -110,6 +110,14 @@ impl IndexerState {
         }
     }
 
+    /// Stages the chains' metadata for the next write. Whether it changed
+    /// since it was last written: the throttle then writes it on its own,
+    /// unless a batch carries it sooner.
+    pub(super) fn stage_chain_meta(&mut self, chains: &[Chain]) -> bool {
+        let meta = self.chain_meta(chains);
+        self.commits.queue.stage_chain_meta(meta)
+    }
+
     fn chain_meta(&self, chains: &[Chain]) -> Vec<ChainMeta> {
         chains
             .iter()
@@ -161,11 +169,7 @@ impl Engine {
     /// Stages the chains' metadata for the next write. Written on its own
     /// at most once per interval, when no batch carries it sooner.
     pub(super) fn stage_chain_meta(self: &Arc<Self>) {
-        let is_dirty = {
-            let mut state = self.state();
-            let meta = state.chain_meta(&self.chains);
-            state.commits.queue.stage_chain_meta(meta)
-        };
+        let is_dirty = self.state().stage_chain_meta(&self.chains);
         if is_dirty {
             self.throttle_chain_meta();
         }
@@ -184,7 +188,7 @@ impl Engine {
         self.kick_commits();
     }
 
-    fn throttle_chain_meta(self: &Arc<Self>) {
+    pub(super) fn throttle_chain_meta(self: &Arc<Self>) {
         let wait_ms = {
             let mut state = self.state();
             if state.stopped {

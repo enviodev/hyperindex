@@ -10,6 +10,7 @@ use super::checkpoints::SafeCheckpointTracking;
 use super::commits::{CheckpointIds, CommitQueue, PendingRollback};
 use super::host::RuntimeActivity;
 use super::prune::PruneSchedule;
+use super::tasks::Tasks;
 use crate::fetching::chain::{Chain, FetchCounters, ProcessingFacts};
 use crate::fetching::fetch_state::FetchState;
 use crate::storage::columnar::Arena;
@@ -324,6 +325,8 @@ pub(crate) struct IndexerState {
     pub(crate) counters: RunCounters,
     /// Same order as `Engine.chains`: by chain id.
     pub(crate) chains: Vec<ChainState>,
+    /// Queued by `handle`, handed out by `poll_task`.
+    pub(super) tasks: Tasks,
 }
 
 impl IndexerState {
@@ -354,6 +357,7 @@ impl IndexerState {
             has_exited: false,
             counters: RunCounters::default(),
             chains,
+            tasks: Tasks::default(),
         }
     }
 

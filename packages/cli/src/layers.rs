@@ -54,6 +54,17 @@ const FORBIDDEN_IMPORTS: &[(&str, &[&str])] = &[
     ("engine/commits.rs", &["crate::storage", "napi", "tokio"]),
     ("engine/prune.rs", &["crate::storage", "napi", "tokio"]),
     ("engine/history.rs", &["crate::storage", "napi", "tokio"]),
+    // The engine's decisions: time comes in as an argument.
+    (
+        "engine/tasks.rs",
+        &[
+            "crate::storage",
+            "napi",
+            "tokio",
+            "crate::clock",
+            "std::time",
+        ],
+    ),
 ];
 
 pub(crate) fn rust_files_under(directory: &Path) -> Vec<PathBuf> {
