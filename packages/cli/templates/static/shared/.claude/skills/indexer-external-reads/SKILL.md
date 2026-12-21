@@ -5,7 +5,7 @@ description: >-
   external I/O.
   Effect API with createEffect, S schema validation, context.effect(), preload
   optimization (handlers run twice), mode, timeout, retry, cache and rateLimit
-  options, returning a failure. To send a
+  options, returning a failure, migrating an effect without mode. To send a
   webhook or a message after indexing, see indexer-durable-delivery.
 metadata:
   managed-by: envio
@@ -87,6 +87,14 @@ output: S.union([
 A returned failure is an output like any other, so `cache: true` stores it and the function is never called again for that input. Set `context.cache = false` before returning a failure, unless it is certain to stay the same.
 
 Never `try/catch` around `context.effect(...)` in a handler: branch on the returned value. In a preload run the error you would catch is Envio's own, and `context` stops working after it.
+
+## Migrating an effect without `mode`
+
+`createEffect` without `mode` is deprecated, and the indexer names such effects in a warning at start. To migrate each:
+
+1. Add `mode: "readWithSpeculativeInput"`, `crossChain`, `timeout` and `retry` as in the example above.
+2. A throw is now retried without end and blocks indexing. Keep throwing for a failure that may pass; catch one that will not pass and return it through `output` (see "Returning a failure"), with `context.cache = false` unless it should be stored.
+3. Remove `try/catch` around `context.effect(...)` in handlers and branch on the returned value. The call no longer throws there.
 
 ## Sending a message after the data is saved
 
