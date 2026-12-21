@@ -34,8 +34,8 @@ use crate::storage::schema::{
     Encoding, Field, Schema, delivery_fields, effect_cache_fields, raw_event_fields,
 };
 use crate::storage::types::{
-    Addresses, Bounds, DeliveryKey, DeliveryOutcome, DeliveryOutcomes, EffectMode, Frontier,
-    ResumedEffects, StoredDelivery, StoredEffect,
+    Addresses, DeliveryKey, DeliveryOutcome, DeliveryOutcomes, EffectMode, ResumedEffects,
+    StoredDelivery, StoredEffect,
 };
 
 #[derive(Clone, Debug, PartialEq)]
@@ -389,12 +389,6 @@ pub(crate) fn stored_effect_cache(stored: StoredCache) -> StoredEffectCache {
     }
 }
 
-#[napi(object)]
-pub struct RollbackDataOutput {
-    pub removed: QueryResult,
-    pub restored: QueryResult,
-}
-
 #[napi(object, object_from_js = false)]
 #[derive(Clone)]
 pub struct StoredEffectCache {
@@ -410,19 +404,20 @@ pub struct StoredEffectCache {
 pub(crate) struct StorageHandle {
     pub(crate) inner: Arc<crate::storage::Storage>,
     pub(crate) logger: BoundLogger,
-    /// Result sets handed out but not yet read and released. An entry lives
-    /// only between the call that returned it and `releaseResult`.
-    results: Mutex<HashMap<u32, Arena>>,
-    next_handle: AtomicU32,
 }
 
-/// The batches JavaScript stages for the engine to commit, laid out by the
-/// schema. Every indexer has one, the test indexer's included.
+/// The arenas lent to JavaScript: the batches it stages for the engine to
+/// commit, laid out by the schema, and the result sets it reads. Every indexer
+/// has one, the test indexer's included.
 pub(crate) struct Staging {
     schema: Arc<Schema>,
     /// Lent to JavaScript to fill, then waiting for the engine to take them.
     stages: columnar::js::Stages,
     next_handle: AtomicU32,
+    /// Result sets handed out but not yet read and released. An entry lives
+    /// only between the call that returned it and `releaseResult`.
+    results: Mutex<HashMap<u32, Arena>>,
+    next_result: AtomicU32,
 }
 
 impl Staging {
@@ -431,7 +426,26 @@ impl Staging {
             schema,
             stages: columnar::js::Stages::default(),
             next_handle: AtomicU32::new(0),
+            results: Mutex::new(HashMap::new()),
+            next_result: AtomicU32::new(0),
         })
+    }
+
+    /// Keeps a result for JavaScript to read and release.
+    pub(crate) fn hold(&self, result: ResultSet) -> QueryResult {
+        let ResultSet { columns, arena } = result;
+        let result = QueryResult {
+            handle: self.next_result.fetch_add(1, Ordering::Relaxed),
+            names: columns.iter().map(|column| column.name.clone()).collect(),
+            kinds: columns.iter().map(|column| column.kind as u8).collect(),
+            element_kinds: columns
+                .iter()
+                .map(|column| column.element.map(|kind| kind as u8))
+                .collect(),
+            rows: count_to_js(arena.rows()),
+        };
+        self.results.lock().insert(result.handle, arena);
+        result
     }
 
     fn begin<'env>(
@@ -536,8 +550,6 @@ impl StorageHandle {
                 clickhouse,
                 hasura,
             }),
-            results: Mutex::new(HashMap::new()),
-            next_handle: AtomicU32::new(0),
         })
     }
 }
@@ -665,7 +677,9 @@ impl Indexer {
             .query(&sql, &params)
             .await
             .map_err(to_napi)?;
-        Ok(storage.hold(postgres::rows::into_result(&rows, &columns).map_err(to_napi)?))
+        Ok(self
+            .staging
+            .hold(postgres::rows::into_result(&rows, &columns).map_err(to_napi)?))
     }
 
     /// Every committed history row of an entity ClickHouse keeps, for tests to
@@ -679,7 +693,7 @@ impl Indexer {
             .clickhouse_history(&entity)
             .await
             .map_err(to_napi)?;
-        Ok(storage.hold(result))
+        Ok(self.staging.hold(result))
     }
 
     /// Every current row of an entity's ClickHouse copy, wherever it is read
@@ -693,7 +707,7 @@ impl Indexer {
             .clickhouse_rows(&entity)
             .await
             .map_err(to_napi)?;
-        Ok(storage.hold(result))
+        Ok(self.staging.hold(result))
     }
 
     #[napi]
@@ -709,7 +723,7 @@ impl Indexer {
             .load_where(&entity, conditions)
             .await
             .map_err(to_napi)?;
-        Ok(storage.hold(result))
+        Ok(self.staging.hold(result))
     }
 
     #[napi]
@@ -724,7 +738,7 @@ impl Indexer {
             .load_effect_cache(&table, conditions)
             .await
             .map_err(to_napi)?;
-        Ok(storage.hold(result))
+        Ok(self.staging.hold(result))
     }
 
     /// The buffers a result's columns live in. They stay valid until
@@ -736,7 +750,7 @@ impl Indexer {
         env: &'env Env,
         handle: u32,
     ) -> napi::Result<Vec<ArrayBuffer<'env>>> {
-        let mut results = self.storage()?.results.lock();
+        let mut results = self.staging.results.lock();
         let arena = results
             .get_mut(&handle)
             .ok_or_else(|| napi::Error::from_reason(format!("Unknown result {handle}")))?;
@@ -752,7 +766,7 @@ impl Indexer {
     /// abandoned rather than freed.
     #[napi]
     pub fn release_result(&self, handle: u32, buffers: Vec<ArrayBuffer>) -> napi::Result<()> {
-        let mut results = self.storage()?.results.lock();
+        let mut results = self.staging.results.lock();
         let Some(arena) = results.get_mut(&handle) else {
             return Ok(());
         };
@@ -795,26 +809,6 @@ impl Indexer {
                 })
                 .map(Some),
         }
-    }
-
-    #[napi]
-    pub async fn rollback_data(
-        &self,
-        entity: u32,
-        bounds: FrontierInput,
-    ) -> napi::Result<RollbackDataOutput> {
-        let storage = self.storage()?;
-        let entity = storage.entity(entity)?;
-        let bounds = storage.bounds(bounds)?;
-        let (removed, restored) = storage
-            .inner
-            .rollback_data(&entity, &bounds)
-            .await
-            .map_err(to_napi)?;
-        Ok(RollbackDataOutput {
-            removed: storage.hold(removed),
-            restored: storage.hold(restored),
-        })
     }
 
     /// Registers the effects this run creates and returns the id of each, in
@@ -961,29 +955,6 @@ impl StorageHandle {
     fn entity(&self, index: u32) -> napi::Result<Arc<crate::storage::schema::Entity>> {
         self.inner.schema.entity(index).cloned().map_err(to_napi)
     }
-
-    fn hold(&self, result: ResultSet) -> QueryResult {
-        let ResultSet { columns, arena } = result;
-        let result = QueryResult {
-            handle: self.next_handle.fetch_add(1, Ordering::Relaxed),
-            names: columns.iter().map(|column| column.name.clone()).collect(),
-            kinds: columns.iter().map(|column| column.kind as u8).collect(),
-            element_kinds: columns
-                .iter()
-                .map(|column| column.element.map(|kind| kind as u8))
-                .collect(),
-            rows: count_to_js(arena.rows()),
-        };
-        self.results.lock().insert(result.handle, arena);
-        result
-    }
-
-    fn bounds(&self, bounds: FrontierInput) -> napi::Result<Bounds> {
-        Ok(Bounds {
-            sequence: self.inner.schema.sequence,
-            frontier: frontier("bound", bounds)?,
-        })
-    }
 }
 
 /// Rows cross as one list per column, which every store reads by index
@@ -996,26 +967,6 @@ fn same_length(rows: &str, lengths: &[usize]) -> napi::Result<()> {
             "Internal error: the {rows} columns have different lengths, {lengths:?}"
         )))
     }
-}
-
-fn checkpoint_ids(ids: Vec<BigInt>) -> napi::Result<Vec<i64>> {
-    ids.iter().map(checkpoint_id_from_js).collect()
-}
-
-fn frontier(rows: &str, input: FrontierInput) -> napi::Result<Frontier> {
-    same_length(rows, &[input.chain_ids.len(), input.checkpoint_ids.len()])?;
-    let chains = input.chain_ids.len();
-    let frontier = input
-        .chain_ids
-        .into_iter()
-        .zip(checkpoint_ids(input.checkpoint_ids)?)
-        .collect::<Frontier>();
-    if frontier.len() != chains {
-        return Err(napi::Error::from_reason(format!(
-            "Internal error: the {rows} names a chain twice"
-        )));
-    }
-    Ok(frontier)
 }
 
 pub(crate) fn addresses(addresses: AddressesInput) -> napi::Result<Addresses> {

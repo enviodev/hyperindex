@@ -213,7 +213,6 @@ impl Column {
     }
 
     /// The elements of a list column, and where each row's run of them stops.
-    #[cfg(test)]
     pub(crate) fn list(&self) -> Result<(&Column, &[u32])> {
         match &self.storage {
             Storage::List { elements, row_ends } => Ok((elements, row_ends)),
@@ -772,7 +771,6 @@ impl Arena {
         self.columns[column].write_word(row, value);
     }
 
-    #[cfg(test)]
     pub(crate) fn set_i64(&mut self, column: usize, row: usize, value: i64) {
         self.columns[column].write_word(row, value.cast_unsigned());
     }

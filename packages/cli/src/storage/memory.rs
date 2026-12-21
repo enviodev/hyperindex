@@ -1,8 +1,10 @@
 //! The test indexer's store: it takes the batches the engine commits to a
 //! database, so a test runs the commit path a deployment runs, and keeps
 //! where each chain's committed checkpoints stand and the addresses the
-//! committed batches registered. The entities stay in JavaScript, which
-//! applies what it staged once a write says it committed.
+//! committed batches registered. The engine keeps every row the run reads
+//! (`engine::entities`), seeded with the test indexer's own, which keeps its
+//! copy in JavaScript and applies what it staged once a write says it
+//! committed.
 
 use std::sync::Arc;
 

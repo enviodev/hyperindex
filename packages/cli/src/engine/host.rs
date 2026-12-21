@@ -1,7 +1,7 @@
 //! The one way processing reaches JavaScript: a request it answers, or a
 //! message it only takes note of, each through one `dispatch` function.
-//! JavaScript runs handlers, stages the rows they change, reads storage and
-//! keeps the in-memory store; Rust decides what is written, and when.
+//! JavaScript runs handlers and stages the rows they change; Rust keeps the
+//! rows between batches and decides what is written, and when.
 
 use parking_lot::Mutex;
 use std::collections::HashMap;
@@ -16,7 +16,7 @@ use crate::address_store::AddressRegistration;
 use crate::chain_buffer::deliver::BuiltItems;
 use crate::clock::Clock;
 use crate::indexer::metrics::{HostCounters, RuntimeSample};
-use crate::indexer::storage::FrontierInput;
+use crate::indexer::storage::{FrontierInput, QueryResult};
 use crate::js_thread::{JsCallback, JsThread};
 
 /// What the loops are doing now, for a caller waiting on them to settle.
@@ -110,6 +110,16 @@ pub struct ChainBlock {
     pub block_number: i64,
 }
 
+/// The rows of an entity within one chain scope a rollback changed.
+#[napi(object, object_from_js = false)]
+pub struct RolledBackRows {
+    pub entity: u32,
+    /// The scope's chain, for a per-chain entity.
+    pub chain_id: Option<i64>,
+    /// Their ids, with the chain column of a per-chain entity.
+    pub ids: QueryResult,
+}
+
 /// What processing asks of JavaScript. One with a `request` waits for
 /// `Runtime.answer` with it.
 #[napi(discriminant = "kind", object_from_js = false)]
@@ -131,11 +141,13 @@ pub enum HostRequest {
     /// A reorg on `reorg_chain_id` is being rolled back: nothing more of the
     /// chains it may take back is sent until its write commits.
     RollbackStarted { reorg_chain_id: i64 },
-    /// Reset the in-memory store and load what the rollback restores, from
-    /// above `bounds`. Answered `Done`.
+    /// A rollback to `bounds` is loaded: what its batch's handlers held of
+    /// the rolled-back state goes, and `changed` names every entity row it
+    /// changed. Answered `Done`.
     LoadRollback {
         request: u32,
         bounds: FrontierInput,
+        changed: Vec<RolledBackRows>,
         progressed_chains: Vec<ProgressedChain>,
         /// Every chain's committed progress block after the rollback.
         committed_progress: Vec<ChainBlock>,

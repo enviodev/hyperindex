@@ -7,6 +7,7 @@ use anyhow::Result;
 
 use super::batch::Batch;
 use super::memory::MemoryStore;
+use super::rows::ResultSet;
 use super::schema::{Entity, Schema};
 use super::service::Storage;
 use super::types::{Bounds, ChainMeta, Frontier, ProgressDiff};
@@ -92,6 +93,19 @@ impl Stores {
                     .rollback_target_checkpoint(chain_id, block_number)
                     .await
             }
+            Stores::Memory(_) => Ok(None),
+        }
+    }
+
+    /// The keys a rollback removes from an entity, and the rows it restores.
+    /// None for memory, which never rolls back.
+    pub(crate) async fn rollback_data(
+        &self,
+        entity: &Entity,
+        bounds: &Bounds,
+    ) -> Result<Option<(ResultSet, ResultSet)>> {
+        match self {
+            Stores::Database(storage) => Ok(Some(storage.rollback_data(entity, bounds).await?)),
             Stores::Memory(_) => Ok(None),
         }
     }

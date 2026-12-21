@@ -134,6 +134,10 @@ type chainBlock = {chainId: ChainId.t, blockNumber: int}
 // A checkpoint id per chain, as two arrays read side by side.
 type frontier = StorageClient.frontier
 
+// The rows of an entity within one chain scope a rollback changed: their ids,
+// with the chain column of a per-chain entity.
+type rolledBackRows = {entity: int, chainId?: ChainId.t, ids: StorageClient.queryResult}
+
 // `HostRequest`. One with `request` waits for `answer` with it.
 @tag("kind")
 type request =
@@ -142,11 +146,13 @@ type request =
   // A reorg on `reorgChainId` is being rolled back: nothing more of the chains
   // it may take back is sent until its write commits.
   | RollbackStarted({reorgChainId: ChainId.t})
-  // Reset the in-memory store and load what the rollback restores, from above
-  // `bounds`. Answered `Done`.
+  // A rollback to `bounds` is loaded in Rust: what the batch's handlers held
+  // of the rolled-back state goes, and `changed` names every entity row it
+  // changed. Answered `Done`.
   | LoadRollback({
       request: int,
       bounds: frontier,
+      changed: array<rolledBackRows>,
       progressedChains: array<progressedChain>,
       committedProgress: array<chainBlock>,
       progressBeforeRollback: array<chainBlock>,

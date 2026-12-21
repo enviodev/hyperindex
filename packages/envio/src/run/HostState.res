@@ -637,10 +637,18 @@ let markCommitted = (state: t, ~frontier: Frontier.t, ~writtenBlocks: WrittenBlo
   state.writtenBlocks = WrittenBlocks.mergeMax(state.writtenBlocks, writtenBlocks)
 }
 
-// Resets the in-memory tables for the rows a rollback restores, at the block
-// the rollback left each chain it moved on: what is written there stays
-// written, and the restored rows are written with the batch that carries the
-// rollback.
+// Drops every row the entity tables hold: they hold the rows of one batch,
+// and Rust keeps them past it.
+let resetEntityTables = (state: t) => {
+  let perChainEntities = state.config.userEntities->EntityTables.perChain
+  state.entities = EntityTables.make(state.config.userEntities->EntityTables.crossChain)
+  state.chains->Utils.Dict.forEach(chain => chain.entities = EntityTables.make(perChainEntities))
+}
+
+// Drops what JavaScript holds of the state a rollback took back: the entity
+// tables, effect outputs, and the blocks written past where the rollback left
+// each chain it moved. Rust keeps the rows it restores, which the batch that
+// carries the rollback writes.
 let beginRollback = (
   state: t,
   ~bounds: StorageClient.frontier,
@@ -650,11 +658,7 @@ let beginRollback = (
     state.writtenBlocks->WrittenBlocks.rollBack(
       ~to=committedProgress->Array.filter(({chainId}) => bounds.chainIds->Array.includes(chainId)),
     )
-  let perChainEntities = state.config.userEntities->EntityTables.perChain
-  state.entities = EntityTables.make(state.config.userEntities->EntityTables.crossChain)
-  // Rollback discards every uncommitted change, so each chain's partition is
-  // rebuilt from scratch alongside the cross-chain one.
-  state.chains->Utils.Dict.forEach(chain => chain.entities = EntityTables.make(perChainEntities))
+  state->resetEntityTables
   state.effectState->EffectState.resetForRollback
 
   // Called by handlers whose changes the rollback discards.

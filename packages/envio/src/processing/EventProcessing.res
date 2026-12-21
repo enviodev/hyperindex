@@ -244,8 +244,8 @@ let processEventBatch = async (~batch: Batch.t, ~runtime: HandlerRuntime.t) => {
 
   let processed = try {
     // Only between batches: a commit lands at any await of a handler, and
-    // freeing then would pull entries and indexes from under its loads.
-    hostState->InMemoryStore.freeCommitted
+    // freeing then would pull entries from under its loads.
+    hostState->InMemoryStore.freeCommittedEffects
 
     let clock = hostState->HostState.clock
     let timeRef = clock->Clock.readTimeRef

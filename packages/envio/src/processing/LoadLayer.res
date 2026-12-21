@@ -37,20 +37,19 @@ let loadById = (
       let storageName = storage.entityStoreName(entityConfig)
       let timerRef = hostState->HostState.startStorageLoad(~storage=storageName, ~operation=key)
 
-      // Since LoadManager.call prevents registering entities already in the in-memory store,
-      // we can be sure that we load only the new ones.
+      // Since LoadManager.call prevents registering entities already in the
+      // batch's table, we can be sure that we load only the new ones. Rust
+      // answers from the rows earlier batches left, then storage.
       let dbEntities = try {
-        (
-          await hostState->loadUntilReachable(~operation=key, () =>
-            storage.loadOrThrow(
-              ~table=entityConfig.table,
-              ~filter=EntityFilter.byIds(idsToLoad)->EntityFilter.scoped(
-                ~table=entityConfig.table,
-                ~scope,
-              ),
-            )
+        await hostState->loadUntilReachable(~operation=key, () =>
+          hostState
+          ->HostState.runtime
+          ->Storage.readEntitiesOrThrow(
+            ~entityConfig,
+            ~scope,
+            ~filter=EntityFilter.byIds(idsToLoad),
           )
-        )->(Utils.magic: array<unknown> => array<Internal.entity>)
+        )
       } catch {
       | Persistence.StorageError({message, reason}) =>
         reason->ErrorHandling.mkLogAndRaise(
@@ -481,15 +480,9 @@ let loadByParsedFilter = (
     let _ = await queries
     ->Array.map(async filter => {
       try {
-        let entities =
-          (
-            await hostState->loadUntilReachable(~operation=key, () =>
-              storage.loadOrThrow(
-                ~table=entityConfig.table,
-                ~filter=filter->EntityFilter.scoped(~table=entityConfig.table, ~scope),
-              )
-            )
-          )->(Utils.magic: array<unknown> => array<Internal.entity>)
+        let entities = await hostState->loadUntilReachable(~operation=key, () =>
+          hostState->HostState.runtime->Storage.readEntitiesOrThrow(~entityConfig, ~scope, ~filter)
+        )
 
         entities->Array.forEach(entity => {
           inMemTable->InMemoryTable.Entity.initValue(

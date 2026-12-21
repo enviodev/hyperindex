@@ -365,7 +365,7 @@ impl Engine {
             return Err(anyhow::anyhow!("Expected the batch's staged rows").into());
         };
         let staged = self.take_staged(staged)?;
-        let commit = BatchCommit {
+        let mut commit = BatchCommit {
             checkpoints: checkpoint_ids
                 .iter()
                 .enumerate()
@@ -395,6 +395,8 @@ impl Engine {
             rollback,
             items: total_batch_size as usize,
         };
+        let frontier = commit.frontier();
+        self.layer_batch(&mut commit.staged, frontier, &commit.diff_checkpoints)?;
         self.enqueue_commit(Commit::Batch(Box::new(commit)));
         Ok(Batch {
             total_batch_size,

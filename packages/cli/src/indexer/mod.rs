@@ -2,8 +2,8 @@
 //! the storage, makes it fit the config and resumes where each chain starts, and
 //! `start` runs the fetch and processing loops from there. Every storage call
 //! goes through it too (`storage`), and it serves the run's metrics, health and
-//! dev console over HTTP (`http`). JavaScript hosts the rest: handlers and the
-//! in-memory entity store.
+//! dev console over HTTP (`http`). JavaScript hosts the rest: handlers, and the
+//! rows of the batch they run.
 
 pub(crate) mod config;
 mod config_diff;

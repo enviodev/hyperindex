@@ -322,11 +322,18 @@ impl Engine {
                     .map(|chain| (chain_id, chain.block_number))
             })
             .collect();
+        let changed = self
+            .load_rollback(&Bounds {
+                sequence: storage_sequence(sequence),
+                frontier: frontier_to_storage(&floors.checkpoints),
+            })
+            .await?;
         let HostAnswer::Done = self
             .host
             .ask(|request| HostRequest::LoadRollback {
                 request,
                 bounds: frontier_to_js(&floors.checkpoints),
+                changed,
                 progressed_chains,
                 committed_progress,
                 progress_before_rollback,

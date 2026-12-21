@@ -22,11 +22,6 @@ external getBlock: t<'entity> => ChangeBlock.t = "block"
 
 let noChainId = ChainId.fromInt(-1)
 
-let isLoadedFromDb = (change: t<'entity>) => change->getBlock === LoadedFromDb
-
-let isWritten = (change: t<'entity>, ~writtenBlocks: WrittenBlocks.t) =>
-  writtenBlocks->WrittenBlocks.includes(~chainId=change->getChainId, ~block=change->getBlock)
-
 // One block leaves one change per entity in history: a later change of the
 // same block replaces the earlier one.
 let isSameBlock = (a: t<'entity>, b: t<'entity>) =>

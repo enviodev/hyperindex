@@ -348,6 +348,7 @@ impl Engine {
         };
         {
             let mut state = self.state();
+            state.entities.commit(&committed);
             let mut written_by_chain = vec![WrittenOnChain::default(); self.chains.len()];
             for checkpoint in &checkpoints {
                 if let Some(chain_index) = self.chain_index(checkpoint.chain_id) {

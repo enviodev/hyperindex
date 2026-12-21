@@ -1,6 +1,6 @@
-// Entity and effect table primitives over HostState's in-memory store. State
-// mutations route through HostState's domain operations; what the runtime
-// commits is staged at each batch's end.
+// Entity and effect table primitives over HostState's in-memory store. The
+// entity tables hold the rows of the batch running only: Rust keeps them
+// between batches. What the runtime commits is staged at each batch's end.
 
 // The scope must match the entity's own: a cross-chain entity has one table on
 // the indexer, a per-chain entity one table per chain. Taking the scope
@@ -19,28 +19,6 @@ let getInMemTable = (
 // on `chainId`.
 let entityScope = (entityConfig: Internal.entityConfig, ~chainId): Internal.chainScope =>
   entityConfig.crossChain ? CrossChain : Chain(chainId)
-
-// The chain a row loaded from storage belongs to, taken off the row so what's
-// left matches the entity schema the handlers see. A per-chain entity whose row
-// carries no chain id would silently land in the wrong partition, so it throws.
-let takeRowScope = (
-  entity: Internal.entity,
-  ~entityConfig: Internal.entityConfig,
-): Internal.chainScope =>
-  switch entityConfig.table->Table.getChainIdField {
-  | None => CrossChain
-  | Some(field) =>
-    let row = entity->(Utils.magic: Internal.entity => dict<ChainId.t>)
-    switch row->Utils.Dict.dangerouslyGetNonOption(field.fieldName) {
-    | Some(chainId) =>
-      row->Utils.Dict.deleteInPlace(field.fieldName)
-      Chain(chainId)
-    | None =>
-      JsError.throwWithMessage(
-        `Rollback row for the per-chain entity "${entityConfig.name}" with id "${entity.id}" is missing its "${field.fieldName}" value.`,
-      )
-    }
-  }
 
 let getEffectInMemTable = (
   state: HostState.t,
@@ -98,7 +76,7 @@ let initEffectOutputFromDb = (
 
 // Frees committed entries (re-readable from the db, or re-runnable for
 // cache:false). Uncommitted entries stay warm. With keepLoadedFromDb, entries
-// seeded from a db read are spared. Mirrors entity dropCommittedChanges.
+// seeded from a db read are spared.
 let dropCommittedEffects = (
   inMemTable: EffectState.effectCacheInMemTable,
   ~writtenBlocks: WrittenBlocks.t,
@@ -115,66 +93,6 @@ let dropCommittedEffects = (
   })
   keysToDelete->Array.forEach(key => inMemTable.dict->Utils.Dict.deleteInPlace(key))
   inMemTable.changesCount = inMemTable.changesCount -. keysToDelete->Array.length->Int.toFloat
-}
-
-// Resets the store and loads what the rollback restores: the rows changed
-// above `bounds`, as each stood at its chain's bound. They are staged with
-// the batch that carries the rollback.
-let loadRollback = async (
-  state: HostState.t,
-  ~bounds: StorageClient.frontier,
-  ~committedProgress,
-) => {
-  state->HostState.beginRollback(~bounds, ~committedProgress)
-  let storage = state->HostState.storage
-
-  let deletedEntities = Dict.make()
-  let setEntities = Dict.make()
-  let changedEntityIds: array<HostState.changedEntityId> = []
-
-  let _ = await (state->HostState.config).userEntities
-  ->Array.map(async entityConfig => {
-    let (removals, restoredEntities) = await storage.getRollbackData(~entityConfig, ~bounds)
-
-    removals->Array.forEach(({entityId, scope}: Persistence.rollbackRemoval) => {
-      deletedEntities->Utils.Dict.push(entityConfig.name, entityId)
-      changedEntityIds
-      ->Array.push({entityName: entityConfig.name, entityId, scope})
-      ->ignore
-      state
-      ->getInMemTable(~entityConfig, ~scope)
-      ->InMemoryTable.Entity.set(Delete({entityId, chainId: Change.noChainId, block: RollbackDiff}))
-    })
-
-    restoredEntities->Array.forEach((entity: Internal.entity) => {
-      let scope = entity->takeRowScope(~entityConfig)
-      setEntities->Utils.Dict.push(entityConfig.name, entity.id)
-      changedEntityIds
-      ->Array.push({
-        entityName: entityConfig.name,
-        entityId: entity.id->EntityId.unsafeOfString,
-        scope,
-      })
-      ->ignore
-      state
-      ->getInMemTable(~entityConfig, ~scope)
-      ->InMemoryTable.Entity.set(
-        Set({
-          entityId: entity.id->EntityId.unsafeOfString,
-          entity,
-          chainId: Change.noChainId,
-          block: RollbackDiff,
-        }),
-      )
-    })
-  })
-  ->Promise.all
-
-  {
-    "deletedEntities": deletedEntities,
-    "setEntities": setEntities,
-    "changedEntityIds": changedEntityIds,
-  }
 }
 
 // The cache:true outputs set since the last batch was staged. The entries stay
@@ -225,6 +143,7 @@ let takeUnstagedEffects = (state: HostState.t): array<Persistence.updatedEffectC
 }
 
 // Stages everything the batch's handlers changed for the runtime to commit.
+// The rows stay in Rust from here, so the batch's own are dropped.
 let stageBatch = (state: HostState.t, ~batch: Batch.t): Runtime.staged => {
   let config = state->HostState.config
   let updatedEntities = []
@@ -254,14 +173,12 @@ let stageBatch = (state: HostState.t, ~batch: Batch.t): Runtime.staged => {
   | Some(onStaged) => onStaged(~batch, ~updatedEntities)
   | None => ()
   }
+  state->HostState.resetEntityTables
   staged
 }
 
-let getChangesCount = (state: HostState.t) => {
+let getEffectsCount = (state: HostState.t) => {
   let total = ref(0.)
-  state->HostState.eachEntityTable((~entityConfig as _, ~scope as _, ~table) => {
-    total := total.contents +. table.changesCount
-  })
   state
   ->HostState.effectState
   ->EffectState.forEach(inMemTable => {
@@ -270,13 +187,10 @@ let getChangesCount = (state: HostState.t) => {
   total.contents
 }
 
-// Drops committed entity and effect entries across all tables. With
-// keepLoadedFromDb, entries seeded from a db read are spared.
-let dropCommitted = (state: HostState.t, ~keepLoadedFromDb) => {
+// Drops committed effect entries across all tables. With keepLoadedFromDb,
+// entries seeded from a db read are spared.
+let dropCommittedEffectEntries = (state: HostState.t, ~keepLoadedFromDb) => {
   let writtenBlocks = state->HostState.writtenBlocks
-  state->HostState.eachEntityTable((~entityConfig as _, ~scope as _, ~table) =>
-    table->InMemoryTable.Entity.dropCommittedChanges(~writtenBlocks, ~keepLoadedFromDb)
-  )
   state
   ->HostState.effectState
   ->EffectState.forEach(inMemTable =>
@@ -284,13 +198,14 @@ let dropCommitted = (state: HostState.t, ~keepLoadedFromDb) => {
   )
 }
 
-// Frees what is committed once the store holds as many changes as the
-// in-memory objects target: the writes first, sparing entries a db read
-// seeded (explicitly requested, so likelier to be read again), then those too.
-let freeCommitted = (state: HostState.t) =>
-  if state->getChangesCount >= state->HostState.inMemoryObjectsTarget {
-    state->dropCommitted(~keepLoadedFromDb=true)
-    if state->getChangesCount >= state->HostState.inMemoryObjectsTarget {
-      state->dropCommitted(~keepLoadedFromDb=false)
+// Frees committed effect outputs once there are as many as the in-memory
+// objects target: those handlers computed first, sparing entries a db read
+// seeded (explicitly requested, so likelier to be read again), then those
+// too. Entity rows are kept, and freed, in Rust.
+let freeCommittedEffects = (state: HostState.t) =>
+  if state->getEffectsCount >= state->HostState.inMemoryObjectsTarget {
+    state->dropCommittedEffectEntries(~keepLoadedFromDb=true)
+    if state->getEffectsCount >= state->HostState.inMemoryObjectsTarget {
+      state->dropCommittedEffectEntries(~keepLoadedFromDb=false)
     }
   }

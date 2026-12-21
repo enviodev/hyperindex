@@ -65,24 +65,41 @@ let frontierOf = ({chainIds, checkpointIds}: Runtime.frontier) =>
   ->Array.mapWithIndex((chainId, index) => (chainId, checkpointIds->Array.getUnsafe(index)))
   ->Frontier.fromEntries
 
-let loadRollback = async (
+let loadRollback = (
   state: HostState.t,
   ~bounds: Runtime.frontier,
+  ~changed: array<Runtime.rolledBackRows>,
   ~progressedChains,
   ~committedProgress,
   ~progressBeforeRollback,
 ) => {
-  let diff = await state->InMemoryStore.loadRollback(~bounds, ~committedProgress)
+  state->HostState.beginRollback(~bounds, ~committedProgress)
+  let userEntities = (state->HostState.config).userEntities
+  let changedEntityIds = changed->Array.flatMap(({entity, ?chainId, ids}) => {
+    let entityConfig =
+      userEntities
+      ->Array.find(entityConfig => entityConfig.index === entity)
+      ->Option.getOrThrow
+    let scope = switch chainId {
+    | Some(chainId) => Internal.Chain(chainId)
+    | None => CrossChain
+    }
+    state
+    ->HostState.runtime
+    ->Storage.rolledBackIds(~table=entityConfig.table, ids)
+    ->Array.map((entityId): HostState.changedEntityId => {
+      entityName: entityConfig.name,
+      entityId,
+      scope,
+    })
+  })
   state
   ->HostState.logger
-  ->Logger.trace(
-    "Rollback entity changes",
-    ~params={"deleted": diff["deletedEntities"], "upserted": diff["setEntities"]},
-  )
+  ->Logger.trace("Rollback entity changes", ~params={"changed": changedEntityIds->Array.length})
   state->HostState.recordRollbackForHandlers(
     ~progressBeforeRollback,
     ~progressedChains,
-    ~changedEntityIds=diff["changedEntityIds"],
+    ~changedEntityIds,
   )
   state->DeliveryLoop.rollbackArmed
   Runtime.Done()
@@ -169,14 +186,16 @@ let start = (state: HostState.t) => {
     | LoadRollback({
         request,
         bounds,
+        changed,
         progressedChains,
         committedProgress,
         progressBeforeRollback,
       }) =>
       answerWith(request, async () => Some(
-        await loadRollback(
+        loadRollback(
           state,
           ~bounds,
+          ~changed,
           ~progressedChains,
           ~committedProgress,
           ~progressBeforeRollback,

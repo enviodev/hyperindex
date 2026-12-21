@@ -15,6 +15,7 @@ pub(crate) mod batch;
 pub(crate) mod chain;
 pub(crate) mod checkpoints;
 pub(crate) mod commits;
+pub(crate) mod entities;
 pub(crate) mod history;
 pub(crate) mod host;
 pub(crate) mod state;
@@ -22,6 +23,8 @@ pub(crate) mod state;
 mod batches;
 mod commit_executor;
 mod contract_register;
+mod entity_reads;
+mod entity_rows;
 mod fetch_tasks;
 mod phases;
 mod prune;
@@ -36,6 +39,7 @@ use futures_util::FutureExt;
 
 pub(crate) use self::commit_executor::{CommitSettings, StorageHook};
 use self::commits::CheckpointIds;
+use self::entities::EntityRows;
 use self::host::{Host, HostRequest, RuntimeActivity, Stopped};
 use self::state::{ChainState, IndexerState};
 use crate::clock::{Clock, Task};
@@ -148,7 +152,11 @@ impl Engine {
         } = parts;
         chains.sort_by_key(|(chain, _)| chain.config.chain_id);
         let (chains, chain_states): (Vec<Chain>, Vec<ChainState>) = chains.into_iter().unzip();
-        let mut state = IndexerState::new(chain_states, hold_realtime, checkpoint_ids);
+        let entities = EntityRows::new(
+            commit.in_memory_objects_target,
+            matches!(commit.stores, crate::storage::stores::Stores::Memory(_)),
+        );
+        let mut state = IndexerState::new(chain_states, hold_realtime, checkpoint_ids, entities);
         if state.is_realtime() {
             for chain in &chains {
                 chain.source_manager.start_in_realtime();

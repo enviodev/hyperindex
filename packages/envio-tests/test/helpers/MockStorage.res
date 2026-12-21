@@ -54,8 +54,6 @@ let make = (methods: array<method>, ~dbEntities=[]) => {
       },
       ensureQueryIndexes: (~entityConfig as _, ~scope as _, ~filters as _) => Promise.resolve(),
       reset: () => JsError.throwWithMessage("Not implemented"),
-      getRollbackData: (~entityConfig as _, ~bounds as _) =>
-        JsError.throwWithMessage("Not implemented"),
       registerEffects: (~effects as _) => JsError.throwWithMessage("Not implemented"),
       readPendingDeliveries: (~effectId as _, ~chainId as _, ~after as _, ~limit as _) =>
         JsError.throwWithMessage("Not implemented"),

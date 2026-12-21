@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 use super::batch::{Batch, Prebuilt};
 use super::checkpoints::SafeCheckpointTracking;
 use super::commits::{CheckpointIds, CommitQueue, PendingRollback};
+use super::entities::EntityRows;
 use super::host::RuntimeActivity;
 use super::prune::PruneSchedule;
 use crate::fetching::chain::{Chain, FetchCounters, ProcessingFacts};
@@ -324,6 +325,8 @@ pub(crate) struct IndexerState {
     pub(crate) counters: RunCounters,
     /// Same order as `Engine.chains`: by chain id.
     pub(crate) chains: Vec<ChainState>,
+    /// The entity rows handlers read, kept between batches.
+    pub(crate) entities: EntityRows,
 }
 
 impl IndexerState {
@@ -334,6 +337,7 @@ impl IndexerState {
         chains: Vec<ChainState>,
         hold_realtime: bool,
         checkpoint_ids: CheckpointIds,
+        entities: EntityRows,
     ) -> IndexerState {
         let is_realtime = !chains.is_empty() && chains.iter().all(ChainState::is_ready);
         IndexerState {
@@ -354,6 +358,7 @@ impl IndexerState {
             has_exited: false,
             counters: RunCounters::default(),
             chains,
+            entities,
         }
     }
 

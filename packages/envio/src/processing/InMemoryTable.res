@@ -24,15 +24,13 @@ module Entity = {
   type t = {
     // Keys every id dict and Set below; see Table.table.
     entityIdToKey: EntityId.t => string,
-    // A Map, not a dict: the table takes a fresh id per write and drops most
-    // of them after each commit, which keeps an object in dictionary mode,
-    // where inserting, `for in` and `delete` cost several times a Map's.
+    // The batch's rows: what it loaded and what its handlers set. Rust keeps
+    // them past the batch. A Map, not a dict: the table takes a fresh id per
+    // write, which keeps an object in dictionary mode, where inserting and
+    // `for in` cost several times a Map's.
     latestEntityChangeById: Utils.Map.t<string, Change.t<Internal.entity>>,
-    // Recorded changes (new latest ids + prevEntityChanges pushes), tracked
-    // manually so InMemoryStore can gauge size without scanning every dict.
-    mutable changesCount: float,
-    // Ids set since the last batch was staged, so staging reads its changes
-    // without scanning every entity the table keeps warm.
+    // Ids set in the batch, so staging reads its changes without scanning
+    // every row the batch loaded.
     mutable unstagedIds: Utils.Set.t<string>,
     // Earlier changes of unstaged ids, kept for the history their blocks
     // write.
@@ -67,7 +65,6 @@ module Entity = {
   let make = (~entityIdToKey): t => {
     entityIdToKey,
     latestEntityChangeById: Utils.Map.make(),
-    changesCount: 0.,
     unstagedIds: Utils.Set.make(),
     prevEntityChanges: [],
     indexesByEntityId: Dict.make(),
@@ -77,11 +74,9 @@ module Entity = {
     hasIndexes: false,
   }
 
-  // Every change since the last batch was staged, for the batch that ends
-  // now. Their latest values stay in the table until they are written.
+  // Every change the batch made, for the batch that ends now.
   let takeUnstagedChanges = (self: t): array<Change.t<Internal.entity>> => {
     let changes = self.prevEntityChanges
-    self.changesCount = self.changesCount -. changes->Array.length->Int.toFloat
     self.prevEntityChanges = []
     self.unstagedIds->Utils.Set.forEach(id =>
       switch self.latestEntityChangeById->Utils.Map.get(id) {
@@ -91,29 +86,6 @@ module Entity = {
     )
     self.unstagedIds = Utils.Set.make()
     changes
-  }
-
-  // Frees written changes: drops latest entries already in storage (re-readable
-  // from the db) and clears the per-batch indexes (rebuilt on the next
-  // getWhere). Unwritten changes are kept. With keepLoadedFromDb, entries seeded
-  // from a db read are spared so the cheaper-to-re-derive writes are dropped first.
-  let dropCommittedChanges = (self: t, ~writtenBlocks, ~keepLoadedFromDb) => {
-    let keysToDelete = []
-    self.latestEntityChangeById->Utils.Map.forEach((change, key) => {
-      if (
-        change->Change.isWritten(~writtenBlocks) &&
-          !(keepLoadedFromDb && change->Change.isLoadedFromDb)
-      ) {
-        keysToDelete->Array.push(key)
-      }
-    })
-    keysToDelete->Array.forEach(key => self.latestEntityChangeById->Utils.Map.delete(key)->ignore)
-    self.changesCount = self.changesCount -. keysToDelete->Array.length->Int.toFloat
-    self.indexesByEntityId = Dict.make()
-    self.indexesByKey = Dict.make()
-    self.eqBucketsByField = Dict.make()
-    self.scanIndexes = []
-    self.hasIndexes = false
   }
 
   let updateIndexes = (self: t, ~entityId: string, ~entity: Internal.entity) =>
@@ -171,21 +143,20 @@ module Entity = {
     | Some(prev) =>
       // The table keeps one latest change per entity, the entity's current
       // state because a chain's blocks reach it in order: the processing loop
-      // runs them in order, and a rollback resets the table. A block's
-      // handlers run together, so a change of another block is an earlier
-      // one, kept for the history its block writes until it is staged.
+      // runs them in order. A block's handlers run together, so a change of
+      // another block is an earlier one, kept for the history its block
+      // writes.
       if inMemTable.unstagedIds->Utils.Set.has(entityKey) && !(prev->Change.isSameBlock(change)) {
         inMemTable.prevEntityChanges->Array.push(prev)
-        inMemTable.changesCount = inMemTable.changesCount +. 1.
       }
-    | None => inMemTable.changesCount = inMemTable.changesCount +. 1.
+    | None => ()
     }
     inMemTable->storeLatest(~entityKey, change)
     inMemTable.unstagedIds->Utils.Set.add(entityKey)->ignore
   }
 
-  // Seeds an entity read from the db, unless the table already has it. A row
-  // from the db is written, so it is neither history nor dirty.
+  // Seeds an entity a read returned, unless the table already has it. A row
+  // read is no change of the batch's, so it is neither history nor dirty.
   let initValue = (inMemTable: t, ~entityId: EntityId.t, ~entity: option<Internal.entity>) => {
     let entityKey = inMemTable.entityIdToKey(entityId)
     if !(inMemTable.latestEntityChangeById->Utils.Map.has(entityKey)) {
@@ -194,7 +165,6 @@ module Entity = {
       | Some(entity) => Set({entityId, entity, chainId, block: LoadedFromDb})
       | None => Delete({entityId, chainId, block: LoadedFromDb})
       }
-      inMemTable.changesCount = inMemTable.changesCount +. 1.
       inMemTable->storeLatest(~entityKey, change)
     }
   }
