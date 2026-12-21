@@ -62,7 +62,7 @@ impl IndexerState {
     pub(super) fn apply_contract_register(&mut self, lent: &Lent, ran: ContractRegisterRan) {
         let ContractRegisterRan { run, result } = ran;
         let chain_index = run.chain_index;
-        self.chains[chain_index].fetch.end_contract_register_run();
+        let readded = self.chains[chain_index].fetch.end_contract_register_run();
         let registered = match result {
             Ok(registered) => registered,
             Err(None) => return,
@@ -88,20 +88,19 @@ impl IndexerState {
             }),
         );
         if !stale {
-            let built_block_numbers: Vec<i64> = match registered.last_block {
+            // The blocks the run built, but for those a response re-added
+            // while it ran.
+            let covered: Vec<i64> = match registered.last_block {
                 Some(last_block) => run
                     .block_numbers
                     .into_iter()
-                    .filter(|block| *block <= last_block)
+                    .filter(|block| *block <= last_block && !readded.contains(block))
                     .collect(),
                 None => Vec::new(),
             };
-            if let Err(error) = register_contracts(
-                chain,
-                chain_state,
-                registered.registrations,
-                &built_block_numbers,
-            ) {
+            if let Err(error) =
+                register_contracts(chain, chain_state, registered.registrations, &covered)
+            {
                 self.tasks
                     .fail_with(FAILED_MESSAGE.to_string(), Some(format!("{error:#}")));
                 return;
@@ -123,11 +122,10 @@ fn register_contracts(
     chain: &Chain,
     chain_state: &mut ChainState,
     registrations: Vec<AddressRegistration>,
-    built_block_numbers: &[i64],
+    covered: &[i64],
 ) -> Result<()> {
     let count = registrations.len();
     let fetch_state = &mut chain_state.fetch;
-    let covered = fetch_state.covered_by_run(built_block_numbers);
     let mut notices = Vec::new();
     if !registrations.is_empty() {
         // A run comes out of no response, so a query claims no further than
@@ -144,7 +142,7 @@ fn register_contracts(
             )
             .map_err(anyhow::Error::msg)?;
     }
-    fetch_state.pop_contract_register_backlog(&covered);
+    fetch_state.pop_contract_register_backlog(covered);
     for notice in notices {
         log_notice(&chain.logger, notice);
     }
