@@ -1,5 +1,6 @@
 // What only JavaScript counts, each total cumulative since the process
-// started: Rust's `HostCounters`, which renders them.
+// started: Rust's `HostCounters`, which renders them with the storage writes
+// the engine counts.
 
 // Per contract and event, summed over every chain.
 type handlerMetrics = {
@@ -44,25 +45,10 @@ type storageLoadMetrics = {
   size: float,
 }
 
-type storageWriteMetrics = {
-  storage: string,
-  seconds: float,
-  count: int,
-}
-
-type historyPruneMetrics = {
-  entity: string,
-  seconds: float,
-  count: int,
-}
-
 type t = {
   preloadSeconds: float,
   processingSeconds: float,
-  processingStalledOnStorageWriteSeconds: float,
   handlers: array<handlerMetrics>,
   effects: array<effectMetrics>,
   storageLoads: array<storageLoadMetrics>,
-  storageWrites: array<storageWriteMetrics>,
-  historyPrunes: array<historyPruneMetrics>,
 }

@@ -2778,6 +2778,142 @@ describe("E2E rollback tests", () => {
     },
   )
 
+  // https://github.com/enviodev/hyperindex/pull/1996#discussion_r4962472335
+  multichainScenario->Scenario.it(
+    "A reorg found while a batch carries the last rollback keeps the other chain's events counter at what storage holds",
+    ~sources=[{chain: 100, methods, isWildcard: true}, {chain: 1337, methods}],
+    ~reorgThresholdReadyTolerance=0,
+    async (~t, ~indexer, ~source) => {
+      let sourceMock1337 = source(1337)
+      let sourceMock100 = source(100)
+      let _ = await Promise.all2((
+        Scenario.enterReorgThreshold(~indexer, ~source=sourceMock1337),
+        Scenario.enterReorgThreshold(~indexer, ~source=sourceMock100),
+      ))
+
+      await sourceMock100.expectItemsQueries([
+        {
+          fromBlock: 101,
+          reply: Respond({
+            items: [
+              {
+                blockNumber: 102,
+                logIndex: 0,
+                handler: async args => {
+                  let context = args.context->asContext
+                  context.simpleEntity.set({id: "1", value: "value-1"})
+                },
+              },
+              {
+                blockNumber: 103,
+                logIndex: 0,
+                handler: async args => {
+                  let context = args.context->asContext
+                  context.simpleEntity.set({id: "2", value: "value-2"})
+                },
+              },
+            ],
+            latestFetchedBlockNumber: 103,
+          }),
+        },
+      ])
+      await sourceMock1337.expectItemsQueries([
+        {
+          fromBlock: 101,
+          reply: Respond({
+            items: [
+              {
+                blockNumber: 102,
+                logIndex: 0,
+                handler: async args => {
+                  let context = args.context->asContext
+                  context.simpleEntity.set({id: "3", value: "value-3"})
+                },
+              },
+            ],
+            latestFetchedBlockNumber: 103,
+          }),
+        },
+      ])
+      await indexer.getBatchWritePromise()
+
+      // The first reorg takes every event back from both chains. Its diff
+      // stays unwritten until the next batch carries it to storage.
+      await sourceMock1337.expectItemsQueries([
+        {
+          fromBlock: 104,
+          reply: Respond({
+            items: [],
+            prevRangeLastBlock: {blockNumber: 103, blockHash: "0x103a"},
+          }),
+        },
+      ])
+      await sourceMock1337.expectBlockHashLookup({
+        blockNumbers: [102],
+        reply: [{blockNumber: 102, blockHash: "0x102a", blockTimestamp: 102}],
+      })
+      sourceMock100.drainPendingItemsQueries()
+      await indexer.getRollbackReadyPromise()
+
+      // A batch that moves only chain 1337, held in its handler while the
+      // second reorg on chain 1337 is found.
+      let isHandlerHeld = ref(false)
+      await sourceMock1337.expectItemsQueries([
+        {
+          fromBlock: 101,
+          reply: Respond({
+            items: [
+              {
+                blockNumber: 101,
+                logIndex: 0,
+                handler: async args => {
+                  isHandlerHeld := true
+                  await indexer.delay(1000)
+                  let context = args.context->asContext
+                  context.simpleEntity.set({id: "4", value: "value-4"})
+                },
+              },
+            ],
+            latestFetchedBlockNumber: 101,
+          }),
+        },
+      ])
+      await Scenario.waitUntil(
+        () => isHandlerHeld.contents,
+        ~message="the batch moving chain 1337 to run its handler",
+      )
+      await sourceMock1337.expectItemsQueries([
+        {
+          fromBlock: 102,
+          reply: Respond({
+            items: [],
+            prevRangeLastBlock: {blockNumber: 101, blockHash: "0x101a"},
+          }),
+        },
+      ])
+      await indexer.advanceTime(1000)
+      sourceMock100.drainPendingItemsQueries()
+      await indexer.getRollbackReadyPromise()
+
+      t.expect(
+        {
+          let metrics = await indexer.metric("envio_progress_events")
+          metrics->Array.toSorted(
+            (a, b) =>
+              String.compare(
+                a.labels->Dict.get("chainId")->Option.getOr(""),
+                b.labels->Dict.get("chainId")->Option.getOr(""),
+              ),
+          )
+        },
+        ~message="Chain 100's events were all rolled back, and storage says so: none is processed",
+      ).toEqual([
+        {value: "0", labels: dict{"chainId": "100"}},
+        {value: "0", labels: dict{"chainId": "1337"}},
+      ])
+    },
+  )
+
   // Root cause test: validatePartitionQueryResponse must restore counters
   // for every chain when re-reorging from RollbackReady state.
   // Without the fix, only the reorg chain's counter is restored,
@@ -3362,57 +3498,21 @@ describe("E2E rollback tests", () => {
     "Flushes in-flight batch write before computing rollback diffs (no silent data loss on non-reorg chain)",
     ~sources=[{chain: 100, methods, isWildcard: true}, {chain: 1337, methods}],
     ~reorgThresholdReadyTolerance=0,
-    ~mapStorage=storage => {
-      ...storage,
-      // Record an ordering violation instead of relying on timing alone:
-      // the rollback must not read checkpoints while a stalled batch
-      // write is still pending.
-      getRollbackTargetCheckpoint: (~reorgChainId, ~lastKnownValidBlockNumber) => {
+    // Record an ordering violation instead of relying on timing alone: the
+    // rollback must not read checkpoints while a stalled batch write is still
+    // pending.
+    ~interceptStorage=call =>
+      switch call {
+      | {operation: "getRollbackTargetCheckpoint" | "getRollbackProgressDiff", phase: #start} =>
         if stallWriteBatch.contents->Option.isSome {
           rollbackReadBeforeFlush := true
         }
-        storage.getRollbackTargetCheckpoint(~reorgChainId, ~lastKnownValidBlockNumber)
-      },
-      getRollbackProgressDiff: (~floors) => {
-        if stallWriteBatch.contents->Option.isSome {
-          rollbackReadBeforeFlush := true
-        }
-        storage.getRollbackProgressDiff(~floors)
-      },
-      writeBatch: (
-        ~batch,
-        ~rollback,
-        ~checkpoints,
-        ~config,
-        ~updatedEffectsCache,
-        ~updatedEntities,
-        ~registeredAddresses,
-        ~deliveries,
-        ~chainMetaData,
-        ~onWrite,
-      ) => {
+        Promise.resolve()
+      | {operation: "writeBatch", phase: #start} =>
         writeBatchCalls := writeBatchCalls.contents + 1
-        let run = async () => {
-          switch stallWriteBatch.contents {
-          | Some(gate) => await gate
-          | None => ()
-          }
-          await storage.writeBatch(
-            ~batch,
-            ~rollback,
-            ~checkpoints,
-            ~config,
-            ~updatedEffectsCache,
-            ~updatedEntities,
-            ~registeredAddresses,
-            ~deliveries,
-            ~chainMetaData,
-            ~onWrite,
-          )
-        }
-        run()
+        stallWriteBatch.contents->Option.getOr(Promise.resolve())
+      | _ => Promise.resolve()
       },
-    },
     async (~t, ~indexer, ~source) => {
       let sourceMock1337 = source(1337)
       let sourceMock100 = source(100)

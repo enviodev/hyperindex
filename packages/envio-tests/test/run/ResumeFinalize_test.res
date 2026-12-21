@@ -96,18 +96,16 @@ let dropIndex = async (name, ~sql, ~pgSchema) => {
 // implementation, standing in for a process that dies mid-transaction.
 let makeFlakyFinalize = (~failCount) => {
   let calls = ref(0)
-  let mapStorage = (storage: Persistence.storage) => {
-    ...storage,
-    finalizeBackfill: (~chainIds, ~readyAt) => {
+  let interceptStorage = (call: IndexerForTests.storageCall) =>
+    switch call {
+    | {operation: "finalizeBackfill", phase: #start} =>
       calls := calls.contents + 1
-      if calls.contents <= failCount {
-        Promise.reject(Utils.Error.make("simulated crash before commit"))
-      } else {
-        storage.finalizeBackfill(~chainIds, ~readyAt)
-      }
-    },
-  }
-  (calls, mapStorage)
+      calls.contents <= failCount
+        ? Promise.reject(Utils.Error.make("simulated crash before commit"))
+        : Promise.resolve()
+    | _ => Promise.resolve()
+    }
+  (calls, interceptStorage)
 }
 
 describe("Resuming a backfill that never finalized", () => {
@@ -116,12 +114,12 @@ describe("Resuming a backfill that never finalized", () => {
   // The resumed run has no batch to process and (since the head hasn't moved)
   // no source response to react to either, so readiness has to come from the
   // persisted progress/height alone.
-  let (finalizeCalls, mapStorage) = makeFlakyFinalize(~failCount=1)
+  let (finalizeCalls, interceptStorage) = makeFlakyFinalize(~failCount=1)
 
   scenario->Scenario.it(
     "Finalizes an open-ended chain without waiting for a new source block",
     ~sources=[{chain: 1337, methods}],
-    ~mapStorage,
+    ~interceptStorage,
     // The simulated crash reaches the loop's error boundary; swallow it so it
     // doesn't take the test worker down with it.
     ~onError=_ => (),
@@ -190,12 +188,12 @@ describe("Resuming a backfill that never finalized", () => {
   // Every restart used to clear the in-memory readiness timestamps, so an
   // indexer that had already finalized looked unready and built its indexes and
   // stamped `ready_at` again on every boot.
-  let (finalizeCalls, mapStorage) = makeFlakyFinalize(~failCount=0)
+  let (finalizeCalls, interceptStorage) = makeFlakyFinalize(~failCount=0)
 
   scenario->Scenario.it(
     "Leaves a restart that is already ready alone",
     ~sources=[{chain: 1337, methods}],
-    ~mapStorage,
+    ~interceptStorage,
     // The simulated crash reaches the loop's error boundary; swallow it so it
     // doesn't take the test worker down with it.
     ~onError=_ => (),
@@ -233,12 +231,12 @@ describe("Resuming a backfill that never finalized", () => {
   // a batch that progresses must not be read as "already realtime": the run is
   // past the head it committed, but the indexes it owes for that head are still
   // missing.
-  let (finalizeCalls, mapStorage) = makeFlakyFinalize(~failCount=1)
+  let (finalizeCalls, interceptStorage) = makeFlakyFinalize(~failCount=1)
 
   scenario->Scenario.it(
     "Finalizes after the resumed run processes a fresh block",
     ~sources=[{chain: 1337, methods}],
-    ~mapStorage,
+    ~interceptStorage,
     ~onError=_ => (),
     async (~t, ~indexer, ~source) => {
       let source = source(1337)
@@ -282,12 +280,12 @@ describe("Resuming a backfill that never finalized", () => {
 
   // Same crash, but "caught up" is the configured endBlock rather than a live
   // head, so the resumed run doesn't need a height response at all.
-  let (finalizeCalls, mapStorage) = makeFlakyFinalize(~failCount=1)
+  let (finalizeCalls, interceptStorage) = makeFlakyFinalize(~failCount=1)
 
   endBlockScenario->Scenario.it(
     "Finalizes a finite endBlock chain without waiting for a new source block",
     ~sources=[{chain: 1337, methods}],
-    ~mapStorage,
+    ~interceptStorage,
     // The simulated crash reaches the loop's error boundary; swallow it so it
     // doesn't take the test worker down with it.
     ~onError=_ => (),
@@ -340,12 +338,12 @@ describe("Resuming a backfill that never finalized", () => {
 
   // Two chains at different heads: neither is allowed to hold finalization back
   // waiting for a source response, and readiness is stamped on both together.
-  let (finalizeCalls, mapStorage) = makeFlakyFinalize(~failCount=1)
+  let (finalizeCalls, interceptStorage) = makeFlakyFinalize(~failCount=1)
 
   multichainScenario->Scenario.it(
     "Finalizes two open-ended chains caught up to different persisted heads",
     ~sources=[{chain: 1, methods}, {chain: 1337, methods}],
-    ~mapStorage,
+    ~interceptStorage,
     // The simulated crash reaches the loop's error boundary; swallow it so it
     // doesn't take the test worker down with it.
     ~onError=_ => (),
@@ -409,11 +407,11 @@ describe("Resuming a backfill that never finalized", () => {
   // first height already reports blocks past the persisted progress, so nothing
   // about the live fetch frontier says "caught up" any more, but the indexes
   // owed for the progress that was committed can't wait out another backfill.
-  let (finalizeCalls, mapStorage) = makeFlakyFinalize(~failCount=1)
+  let (finalizeCalls, interceptStorage) = makeFlakyFinalize(~failCount=1)
   scenario->Scenario.it(
     "Finalizes a chain the head has already outrun by the time it resumes",
     ~sources=[{chain: 1337, methods}],
-    ~mapStorage,
+    ~interceptStorage,
     // The simulated crash reaches the loop's error boundary; swallow it so it
     // doesn't take the test worker down with it.
     ~onError=_ => (),
@@ -459,7 +457,7 @@ describe("Resuming a backfill that never finalized", () => {
 
   // The indexes committed, then readiness was lost before it could be observed.
   // The resumed run has nothing to build and only has to stamp ready_at.
-  let (finalizeCalls, mapStorage) = makeFlakyFinalize(~failCount=0)
+  let (finalizeCalls, interceptStorage) = makeFlakyFinalize(~failCount=0)
 
   scenario->Scenario.it(
     "Stamps readiness without rebuilding indexes that already exist",
@@ -470,7 +468,7 @@ describe("Resuming a backfill that never finalized", () => {
       },
     ],
     ~sources=[{chain: 1337, methods}],
-    ~mapStorage,
+    ~interceptStorage,
     // The simulated crash reaches the loop's error boundary; swallow it so it
     // doesn't take the test worker down with it.
     ~onError=_ => (),
@@ -528,7 +526,7 @@ describe("Resuming a backfill that never finalized", () => {
   // Durable readiness means an already-ready indexer never runs the finalize
   // pass again, so that pass can no longer be what notices an index the schema
   // promises going missing. Something else has to.
-  let (finalizeCalls, mapStorage) = makeFlakyFinalize(~failCount=0)
+  let (finalizeCalls, interceptStorage) = makeFlakyFinalize(~failCount=0)
 
   scenario->Scenario.it(
     "Rebuilds a schema index the database lost while it was down",
@@ -539,7 +537,7 @@ describe("Resuming a backfill that never finalized", () => {
       },
     ],
     ~sources=[{chain: 1337, methods}],
-    ~mapStorage,
+    ~interceptStorage,
     // The simulated crash reaches the loop's error boundary; swallow it so it
     // doesn't take the test worker down with it.
     ~onError=_ => (),
@@ -592,21 +590,21 @@ describe("Resuming a backfill that never finalized", () => {
   // in flight when the handoff bumps the epoch: the window the leak needs.
   let gate = ScriptedSource.Gate.make()
   let finalizeCalls = ref(0)
-  let mapStorage = (storage: Persistence.storage) => {
-    ...storage,
-    finalizeBackfill: (~chainIds, ~readyAt) => {
+  let interceptStorage = (call: IndexerForTests.storageCall) =>
+    switch call {
+    | {operation: "finalizeBackfill", phase: #start} =>
       finalizeCalls := finalizeCalls.contents + 1
       if finalizeCalls.contents == 1 {
         Promise.reject(Utils.Error.make("simulated crash before commit"))
       } else {
-        gate.wait()->Promise.then(() => storage.finalizeBackfill(~chainIds, ~readyAt))
+        gate.wait()
       }
-    },
-  }
+    | _ => Promise.resolve()
+    }
   scenario->Scenario.it(
     "Keeps fetching after the resume handoff discards an in-flight query",
     ~sources=[{chain: 1337, methods}],
-    ~mapStorage,
+    ~interceptStorage,
     // The simulated crash reaches the loop's error boundary; swallow it so it
     // doesn't take the test worker down with it.
     ~onError=_ => (),
@@ -667,7 +665,7 @@ describe("Resuming a backfill that never finalized", () => {
 
   // A chain added to an already-synced indexer resumes with `ready_at` on every
   // other chain and none of its own, so finalization runs over a mix.
-  let (finalizeCalls, mapStorage) = makeFlakyFinalize(~failCount=0)
+  let (finalizeCalls, interceptStorage) = makeFlakyFinalize(~failCount=0)
 
   multichainScenario->Scenario.it(
     "Leaves the timestamps of already-ready chains alone",
@@ -678,7 +676,7 @@ describe("Resuming a backfill that never finalized", () => {
       },
     ],
     ~sources=[{chain: 1, methods}, {chain: 1337, methods}],
-    ~mapStorage,
+    ~interceptStorage,
     // The simulated crash reaches the loop's error boundary; swallow it so it
     // doesn't take the test worker down with it.
     ~onError=_ => (),

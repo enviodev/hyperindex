@@ -24,9 +24,6 @@ let get = (writtenBlocks: t, chainId): int =>
   | None => nothingWritten
   }
 
-let set = (writtenBlocks: t, chainId, blockNumber) =>
-  writtenBlocks.blockByChain->ChainId.Dict.set(chainId, blockNumber)
-
 let includes = (writtenBlocks: t, ~chainId, ~block: ChangeBlock.t) =>
   switch block {
   | LoadedFromDb => true

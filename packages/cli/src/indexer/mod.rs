@@ -37,10 +37,10 @@ use serde_json::json;
 use crate::address_store::shown_address_string;
 use crate::clock::ClockHandle;
 use crate::config_parsing::run_settings::RunSettings;
+use crate::engine::Engine;
 use crate::fetching::fetch_state::SeedRows;
 use crate::fetching::source_manager_js::{SourceTiming, timing};
 use crate::logger::{BoundLogger, Level, Logger};
-use crate::processing::indexer::Indexer as Running;
 use crate::sources::testing::scripted_source::{ScriptedSource, scripted_sources_by_chain};
 use crate::storage::effect_cache::CacheEvent;
 use crate::storage::types::{
@@ -54,7 +54,7 @@ use resume_plan::{Stored, StoredChain};
 use runtime::ChainProgress;
 use startup::{Options, Purpose, Started, StartupError, StartupStorage};
 use storage::{
-    AddressesInput, ResumedEffectsOutput, StorageHandle, StorageOptions, StorageOverrides,
+    AddressesInput, ResumedEffectsOutput, Staging, StorageHandle, StorageOptions, StorageOverrides,
     StoredEffectCache, resumed_effects_output, stored_effect_cache,
 };
 
@@ -95,6 +95,12 @@ pub(crate) struct ServeOptions {
 pub struct Indexer {
     /// None when JavaScript keeps the entities in memory: the test indexer.
     storage: Option<StorageHandle>,
+    /// What JavaScript stages each batch's rows in, for the engine to commit.
+    staging: Arc<Staging>,
+    /// Where the test indexer's run commits, in place of storage.
+    memory: Option<Arc<crate::storage::memory::MemoryStore>>,
+    /// A test's hold on the engine's storage calls, set before the start.
+    storage_hook: Mutex<Option<crate::engine::StorageHook>>,
     chains: IndexerChains,
     /// What the server and the display read the run from.
     readings: Arc<Readings>,
@@ -413,7 +419,7 @@ struct IndexingChains {
     effects: ResumedEffects,
     /// Emptied by the start once every chain is built.
     starting_rows: Mutex<StartingRows>,
-    running: OnceLock<Arc<Running>>,
+    engine: OnceLock<Arc<Engine>>,
 }
 
 /// Each chain's stored rows, by chain id.
@@ -492,6 +498,15 @@ impl ChainStartingRows {
     }
 }
 
+/// An address a batch registered, as `AddressRows.row`.
+#[napi(object, object_from_js = false)]
+pub struct RegisteredAddressRow {
+    pub chain_id: i64,
+    pub address: napi::bindgen_prelude::Buffer,
+    pub contract_id: u32,
+    pub registration_block: i32,
+}
+
 #[napi]
 impl Indexer {
     /// The test indexer's: its entities stay in JavaScript's memory, and its
@@ -505,6 +520,11 @@ impl Indexer {
         let config = config.inner.clone();
         Ok(Indexer {
             storage: None,
+            staging: Staging::new(config.schema.clone()),
+            memory: Some(Arc::new(crate::storage::memory::MemoryStore::new(
+                config.schema.clone(),
+            ))),
+            storage_hook: Mutex::default(),
             chains: IndexerChains::indexing(
                 ConfigChains {
                     config,
@@ -520,6 +540,31 @@ impl Indexer {
             draws_progress: false,
             display_logger: Mutex::new(None),
         })
+    }
+
+    /// The test indexer's: the addresses its committed batches registered
+    /// since the last call.
+    #[napi]
+    pub fn take_committed_addresses(&self) -> Vec<RegisteredAddressRow> {
+        let Some(memory) = &self.memory else {
+            return vec![];
+        };
+        let addresses = memory.take_addresses();
+        addresses
+            .chain_ids
+            .into_iter()
+            .zip(addresses.addresses)
+            .zip(addresses.contract_ids)
+            .zip(addresses.registration_blocks)
+            .map(
+                |(((chain_id, address), contract_id), registration_block)| RegisteredAddressRow {
+                    chain_id,
+                    address: address.into(),
+                    contract_id,
+                    registration_block,
+                },
+            )
+            .collect()
     }
 
     /// Where each chain starts, or where it stood for a supervisor.
@@ -588,7 +633,7 @@ impl Indexer {
         let indexing = self.indexing()?;
         let config = &indexing.chains.config.startup;
         let should_checksum = !config.lowercase_addresses;
-        if indexing.running.get().is_some() {
+        if indexing.engine.get().is_some() {
             return Ok(self
                 .address_store(chain_id)?
                 .contract_addresses(contract_name, should_checksum));
@@ -625,7 +670,7 @@ impl IndexerChains {
             effect_caches,
             effects,
             starting_rows: Mutex::new(starting_rows),
-            running: OnceLock::new(),
+            engine: OnceLock::new(),
         }))
     }
 }
@@ -815,6 +860,9 @@ impl Indexer {
             }
         };
         Ok(Indexer {
+            staging: Staging::new(storage.inner.schema.clone()),
+            memory: None,
+            storage_hook: Mutex::default(),
             storage: Some(storage),
             chains,
             readings,
@@ -954,6 +1002,9 @@ chains:
         // Pool is contract 0 and Token contract 1: ids follow the names' order.
         let indexer = Indexer {
             storage: None,
+            staging: Staging::new(config.schema.clone()),
+            memory: None,
+            storage_hook: Mutex::default(),
             chains: IndexerChains::indexing(
                 ConfigChains {
                     config,

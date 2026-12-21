@@ -34,35 +34,11 @@ Async.it("reports a failing body while a write it stalled is still pending", asy
   let failure = try {
     await scenario->Scenario.run(
       ~sources=[{chain: 1, methods: [#getHeightOrThrow, #getItemsOrThrow]}],
-      ~mapStorage=storage => {
-        ...storage,
-        writeBatch: (
-          ~batch,
-          ~rollback,
-          ~checkpoints,
-          ~config,
-          ~updatedEffectsCache,
-          ~updatedEntities,
-          ~registeredAddresses,
-          ~deliveries,
-          ~chainMetaData,
-          ~onWrite,
-        ) =>
-          gate.wait()->Promise.then(() =>
-            storage.writeBatch(
-              ~batch,
-              ~rollback,
-              ~checkpoints,
-              ~config,
-              ~updatedEffectsCache,
-              ~updatedEntities,
-              ~registeredAddresses,
-              ~deliveries,
-              ~chainMetaData,
-              ~onWrite,
-            )
-          ),
-      },
+      ~interceptStorage=call =>
+        switch call {
+        | {operation: "writeBatch", phase: #start} => gate.wait()
+        | _ => Promise.resolve()
+        },
       async (~indexer as _, ~source) => {
         let mock = source(1)
         mock.resolveGetHeightOrThrow(100)

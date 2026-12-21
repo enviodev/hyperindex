@@ -63,7 +63,7 @@ pub(crate) struct ChainMetrics {
 }
 
 impl ChainMetrics {
-    /// Agrees with `processing::chain::Chain::has_processed_to_end_block`,
+    /// Agrees with `engine::state::ChainState::has_processed_to_end_block`,
     /// which is what a live chain is read from.
     pub(crate) fn has_processed_to_end_block(&self) -> bool {
         self.end_block
@@ -177,38 +177,33 @@ pub struct StorageLoadMetrics {
     pub size: f64,
 }
 
-#[napi(object, object_to_js = false)]
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct StorageWriteMetrics {
+pub(crate) struct StorageWriteMetrics {
     pub storage: String,
     pub seconds: f64,
     pub count: f64,
 }
 
-#[napi(object, object_to_js = false)]
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct HistoryPruneMetrics {
+pub(crate) struct HistoryPruneMetrics {
     pub entity: String,
     pub seconds: f64,
     pub count: f64,
 }
 
-/// What only JavaScript counts: handlers, effects and storage calls. Each
-/// total is cumulative since the process started.
+/// What JavaScript counts of a process's handlers, effects and storage loads.
+/// Each total is cumulative since the process started.
 #[napi(object, object_to_js = false)]
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HostCounters {
     pub preload_seconds: f64,
     pub processing_seconds: f64,
-    pub processing_stalled_on_storage_write_seconds: f64,
     pub handlers: Vec<HandlerMetrics>,
     pub effects: Vec<EffectMetrics>,
     pub storage_loads: Vec<StorageLoadMetrics>,
-    pub storage_writes: Vec<StorageWriteMetrics>,
-    pub history_prunes: Vec<HistoryPruneMetrics>,
 }
 
 #[napi(object, object_to_js = false)]
@@ -294,6 +289,9 @@ pub(crate) struct Snapshot {
     pub rollback_enabled: bool,
     pub max_batch_size: u32,
     pub processing_stalled_on_fetch_seconds: f64,
+    pub processing_stalled_on_storage_write_seconds: f64,
+    pub storage_writes: Vec<StorageWriteMetrics>,
+    pub history_prunes: Vec<HistoryPruneMetrics>,
     pub rollback_seconds: f64,
     pub rollback_count: u32,
     pub rollback_events_count: f64,
@@ -381,6 +379,25 @@ pub(crate) fn merge(snapshots: &[Snapshot], run: &RunReading) -> Snapshot {
             .max()
             .unwrap_or(0),
         processing_stalled_on_fetch_seconds: sum(|s| s.processing_stalled_on_fetch_seconds),
+        processing_stalled_on_storage_write_seconds: sum(|s| {
+            s.processing_stalled_on_storage_write_seconds
+        }),
+        storage_writes: sum_by_key(
+            concat(snapshots, |s| &s.storage_writes),
+            |w| w.storage.clone(),
+            |a, b| {
+                a.seconds += b.seconds;
+                a.count += b.count;
+            },
+        ),
+        history_prunes: sum_by_key(
+            concat(snapshots, |s| &s.history_prunes),
+            |p| p.entity.clone(),
+            |a, b| {
+                a.seconds += b.seconds;
+                a.count += b.count;
+            },
+        ),
         rollback_seconds: sum(|s| s.rollback_seconds),
         rollback_count: snapshots.iter().map(|s| s.rollback_count).sum(),
         rollback_events_count: sum(|s| s.rollback_events_count),
@@ -391,10 +408,6 @@ pub(crate) fn merge(snapshots: &[Snapshot], run: &RunReading) -> Snapshot {
         host: HostCounters {
             preload_seconds: hosts.iter().map(|h| h.preload_seconds).sum(),
             processing_seconds: hosts.iter().map(|h| h.processing_seconds).sum(),
-            processing_stalled_on_storage_write_seconds: hosts
-                .iter()
-                .map(|h| h.processing_stalled_on_storage_write_seconds)
-                .sum(),
             handlers: sum_by_key(
                 concat_host(&hosts, |h| &h.handlers),
                 |h| (h.contract.clone(), h.event.clone()),
@@ -444,22 +457,6 @@ pub(crate) fn merge(snapshots: &[Snapshot], run: &RunReading) -> Snapshot {
                     a.count += b.count;
                     a.where_size += b.where_size;
                     a.size += b.size;
-                },
-            ),
-            storage_writes: sum_by_key(
-                concat_host(&hosts, |h| &h.storage_writes),
-                |w| w.storage.clone(),
-                |a, b| {
-                    a.seconds += b.seconds;
-                    a.count += b.count;
-                },
-            ),
-            history_prunes: sum_by_key(
-                concat_host(&hosts, |h| &h.history_prunes),
-                |p| p.entity.clone(),
-                |a, b| {
-                    a.seconds += b.seconds;
-                    a.count += b.count;
                 },
             ),
         },
@@ -671,7 +668,7 @@ fn render_snapshot(b: &mut Builder, metrics: &Snapshot) {
             )
         })
         .collect();
-    let storage_writes: Vec<(String, &StorageWriteMetrics)> = host
+    let storage_writes: Vec<(String, &StorageWriteMetrics)> = metrics
         .storage_writes
         .iter()
         .map(|s| {
@@ -681,7 +678,7 @@ fn render_snapshot(b: &mut Builder, metrics: &Snapshot) {
             )
         })
         .collect();
-    let history_prunes: Vec<(String, &HistoryPruneMetrics)> = host
+    let history_prunes: Vec<(String, &HistoryPruneMetrics)> = metrics
         .history_prunes
         .iter()
         .map(|s| {
@@ -794,7 +791,7 @@ fn render_snapshot(b: &mut Builder, metrics: &Snapshot) {
         "envio_processing_stalled_on_storage_write_seconds",
         "Time the indexer paused processing because too many changes were still waiting to be written. A high rate means storage writes are the bottleneck: check envio_storage_write_seconds and the database performance.",
         "counter",
-        host.processing_stalled_on_storage_write_seconds,
+        metrics.processing_stalled_on_storage_write_seconds,
     );
     b.series(
         "envio_progress_ready",

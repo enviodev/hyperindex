@@ -31,7 +31,7 @@ metadata:
 | `BigDecimal!` | `BigDecimal` | Use `@config(precision: N, scale: M)`. Import it from `envio` |
 | `Bytes!` | `Hex` or `Uint8Array` | Depends on `bytes_type` in config.yaml: `hex` (the EVM/Fuel default) gives a hex-encoded `Hex` (a `string`, or `` `0x${string}` `` with `strict_hex_type: true`), `uint8array` gives a `Uint8Array` stored as raw bytes. SVM is always `Uint8Array` |
 | `Timestamp!` | `Date` | |
-| `Json!` | `JSON` | JSON values only. Store a `bigint` as its `.toString()` |
+| `Json!` | `JSON` | JSON values only |
 
 ## Enums
 
@@ -134,7 +134,7 @@ type Trade @index(fields: ["poolId"], where: { isSettled: { _eq: false }, volume
 | Decimal of unknown size or decimals | `BigDecimal!` |
 | Small integer: fee in bps, token decimals, tick | `Int!`, not `BigInt` |
 
-- `precision` takes 1 to 1000 and `scale` 0 to 1000, whatever the entity is stored in; codegen refuses anything else. For a value too large for that, leave out `@config`.
+- `precision` takes 1 to 1000 and `scale` 0 to 1000, whatever the entity is stored in. For a value too large for that, leave out `@config`.
 - **Postgres** rounds a bounded value to `scale` decimals and stops the indexer on one with more than `precision − scale` whole digits.
 - **ClickHouse** stores precision ≤ 76 (with scale ≤ precision) as a numeric `Decimal(P, S)`. Anything else is a `String`: cast it in SQL (`toUInt256(x)`, `toInt256(x)`, `toDecimal256(x, 18)`), keep it out of `clickhouse.orderBy`, and give an entity whose `BigInt` id is unbounded an `orderBy` of other fields.
 
@@ -142,7 +142,7 @@ type Trade @index(fields: ["poolId"], where: { isSettled: { _eq: false }, volume
 
 - Supported: `[Type!]!`, non-nullable elements, non-nullable array
 - **Not supported**: `[Type]!` (nullable elements), nested arrays, `[Boolean!]!`, `[Timestamp!]!`
-- Entity arrays require `@derivedFrom`. A bare `[Swap!]!` without it causes a codegen error
+- Entity arrays require `@derivedFrom`
 
 ## Example
 

@@ -1,4 +1,4 @@
-// The indexer's running loops, in Rust (`cli/src/processing/`): fetching,
+// The indexer's running loops, in Rust (`cli/src/engine/`): fetching,
 // building batches, rolling back, running contractRegister handlers, and the
 // moves between backfill and realtime. `start` hands Rust each chain's
 // registrations and where it starts; Rust builds the chain's address store,
@@ -111,75 +111,80 @@ type progressedChain = {
 
 type chainItems = {chainId: ChainId.t, items: ChainBuffer.builtItems}
 
-type chainHistory = {chainId: ChainId.t, shouldSaveHistory: bool}
+type diffCheckpoint = {chainId: ChainId.t, checkpointId: Internal.checkpointId}
 
 // A batch to run: its items by chain in the order they run, and the blocks
-// they cover as columns, which become checkpoints when the batch is written.
+// they cover as columns, with the checkpoint each block's rows are staged at.
 type batch = {
-  totalBatchSize: int,
   chains: array<chainItems>,
   progressedChains: array<progressedChain>,
+  checkpointIds: array<Internal.checkpointId>,
   checkpointChainIds: array<ChainId.t>,
   checkpointBlockNumbers: array<int>,
-  // napi gives a missing array element as null, a missing field as undefined.
-  checkpointBlockHashes: array<Null.t<string>>,
   checkpointEventsProcessed: array<int>,
-  // Left out when the batch registered no address, as most don't.
-  registeredAddresses: option<AddressRows.registered>,
-  history: array<chainHistory>,
+  // Set when the batch carries a rollback: the checkpoints its restored rows
+  // are staged at, ahead of the batch's own.
+  diffCheckpoints: array<diffCheckpoint>,
   // Every chain is ready: what `context.chain` says.
   isRealtime: bool,
 }
 
-type rolledBackAddressKey = {chainId: ChainId.t, address: NodeJs.Buffer.t, contractId: int}
-
 type chainBlock = {chainId: ChainId.t, blockNumber: int}
 
-type chainMeta = {
-  chainId: ChainId.t,
-  firstEventBlockNumber: option<int>,
-  isHyperSync: bool,
-  latestFetchedBlockNumber: int,
-  readyAt: option<float>,
-}
+// A checkpoint id per chain, as two arrays read side by side.
+type frontier = StorageClient.frontier
 
 // `HostRequest`. One with `request` waits for `answer` with it.
 @tag("kind")
 type request =
   | RunBatch({request: int, batch: batch})
   | RunContractRegister({request: int, chainId: ChainId.t, items: ChainBuffer.builtItems})
-  | RollbackPrepare({request: int, reorgChainId: ChainId.t, targetBlockNumber: int})
-  | RollbackCommit({
+  // A reorg on `reorgChainId` is being rolled back: nothing more of the chains
+  // it may take back is sent until its write commits.
+  | RollbackStarted({reorgChainId: ChainId.t})
+  // Reset the in-memory store and load what the rollback restores, from above
+  // `bounds`. Answered `Done`.
+  | LoadRollback({
       request: int,
+      bounds: frontier,
       progressedChains: array<progressedChain>,
-      rolledBackAddresses: array<rolledBackAddressKey>,
       committedProgress: array<chainBlock>,
       progressBeforeRollback: array<chainBlock>,
     })
-  | FinalizeBackfill({request: int, chainIds: array<ChainId.t>})
-  | Flush({request: int})
+  // A write committed: where it left each chain's checkpoints and blocks, and
+  // the bounds of the rollback it carried.
+  | Committed({frontier: frontier, writtenBlocks: array<chainBlock>, rollbackBounds?: frontier})
   | Exit({})
-  | StageChainMeta({chains: array<chainMeta>})
   | ArrivedAtHead({})
   // Report what only JavaScript counts, for a scrape. Answered `Metrics`,
   // with a runtime sample when `runtime`: taking one resets the event loop
   // histogram, so only a runtime scrape asks for it.
   | ReportMetrics({request: int, runtime: bool})
-  | Failed({message: string, cause?: string})
+  | Failed({message: string, cause?: string, refusedWhile?: string})
 
 // --- What ReScript answers. ---
 
-type progressDiff = {chainId: ChainId.t, blockNumber: int, eventsProcessed: float}
+type stagedChanges = {entity: int, chainId?: ChainId.t, handle: int}
+type stagedEffectCache = {table: string, create: bool, handle: int}
+
+// What a batch's handlers left to write, staged for the runtime to commit.
+type staged = {
+  rawEvents?: int,
+  deliveries?: int,
+  changes: array<stagedChanges>,
+  effectCaches: array<stagedEffectCache>,
+  // How long staging took for each store, charged to its write.
+  postgresStagingSeconds: float,
+  clickhouseStagingSeconds: float,
+}
 
 // `HostAnswer`. `Done(unit)` keeps Done an object, as napi reads every answer
 // by its `kind`.
 @tag("kind")
 type answer =
   | Done(unit)
+  | BatchDone({staged: staged})
   | Registrations({registrations: array<AddressStore.registration>})
-  | RollbackPrepared({progressDiffs: array<progressDiff>, forkBlocks: array<chainBlock>})
-  | RollbackCommitted(unit)
-  | Finalized({readyAt: float})
   | Metrics({counters: HostCounters.t, runtime?: NodeRuntime.sample})
 
 // --- The class. ---
@@ -234,25 +239,7 @@ type activity = {
   // Caught up, owing the indexes and `ready_at` the next pass commits.
   shouldFinalizeIndexes: bool,
   processedBatchesCount: float,
+  // A write is queued or on its way to storage.
+  isCommitting: bool,
 }
 @send external activity: t => activity = "activity"
-@send external shouldSaveHistory: t => array<chainHistory> = "shouldSaveHistory"
-
-type safeCheckpoint = {
-  chainId: ChainId.t,
-  // A chain that can't roll back tracks none: everything committed is safe
-  // from it.
-  isTracked: bool,
-  checkpointId: option<Internal.checkpointId>,
-}
-@send external safeCheckpoints: t => array<safeCheckpoint> = "safeCheckpoints"
-
-// The checkpoints a write committed, as columns: what tells a later prune how
-// far back it may go.
-type writtenCheckpoints = {
-  ids: array<Internal.checkpointId>,
-  chainIds: array<ChainId.t>,
-  blockNumbers: array<int>,
-}
-@send
-external recordWrittenCheckpoints: (t, writtenCheckpoints) => unit = "recordWrittenCheckpoints"

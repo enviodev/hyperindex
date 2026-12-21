@@ -51,11 +51,6 @@ type contractHandler = {
   handler: option<string>,
 }
 
-type throttle = {
-  chainMetadataIntervalMillis: int,
-  pruneStaleDataIntervalMillis: int,
-}
-
 type t = {
   name: string,
   description: option<string>,
@@ -91,7 +86,6 @@ type t = {
   // Uncommitted entity/effect changes plus unwritten batch items the store
   // holds before processing waits for the write cycle to catch up.
   inMemoryObjectsTarget: int,
-  throttle: throttle,
 }
 
 // For the paths that have no chain to read a head from - the test indexer and
@@ -205,7 +199,6 @@ type hostConfig = {
   enums: dict<array<string>>,
   entities: array<entityJson>,
   inMemoryObjectsTarget: int,
-  throttle: throttle,
 }
 
 @send external hostOf: Core.runConfig => hostConfig = "host"
@@ -526,7 +519,6 @@ let fromNative = (native: Core.runConfig) => {
     checkpointSequence: CheckpointSequence.fromEntities(userEntities),
     native,
     inMemoryObjectsTarget: host.inMemoryObjectsTarget,
-    throttle: host.throttle,
   }
 }
 

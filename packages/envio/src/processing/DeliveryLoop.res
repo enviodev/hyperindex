@@ -710,7 +710,7 @@ let recountUnread = (state: HostState.t, lane: lane, ~upTo) => {
 // Holds back every new attempt and read of the chains the rollback may take
 // back until its write commits, so nothing is sent from a block it removes.
 // Under one shared checkpoint sequence that is every chain; with a counter
-// per chain the reorg chain alone, as `RollbackFloors.make` says.
+// per chain the reorg chain alone, as the rollback's floors say.
 let pause = (state: HostState.t, ~reorgChainId) => {
   let loop = state->HostState.deliveries
   let config = state->HostState.config
@@ -747,14 +747,15 @@ let rollbackArmed = (state: HostState.t) => {
 let onWriteCommitted = (
   state: HostState.t,
   ~saved: array<Persistence.delivery>,
-  ~rollback: option<Persistence.rollback>,
+  // The floors of the rollback the write carried.
+  ~rollbackBounds: option<Frontier.t>,
 ) => {
   let loop = state->HostState.deliveries
   if loop.state !== Idle {
-    switch rollback {
-    | Some({floors}) =>
+    switch rollbackBounds {
+    | Some(bounds) =>
       // Under one shared sequence every chain is listed, with the same floor.
-      let floorOf = chainId => floors.checkpointBounds.byChain->Frontier.find(chainId)
+      let floorOf = chainId => bounds->Frontier.find(chainId)
       loop.lanes->Map.forEach(lane =>
         switch floorOf(lane.chainId) {
         | Some(floor) =>
@@ -836,12 +837,10 @@ let onWriteCommitted = (
     )
   }
 
-  // A rollback prepared while this write was on its way removes rows of its
+  // A rollback started while this write was on its way removes rows of its
   // own, so sending waits for the write that carries it.
   switch loop.state {
-  | Paused({isPreparingRollback: false})
-    if rollback->Option.isSome && state->HostState.pendingRollback->Option.isNone =>
-    loop.state = Sending
+  | Paused({isPreparingRollback: false}) if rollbackBounds->Option.isSome => loop.state = Sending
   | Idle | Sending | Paused(_) => ()
   }
   state->pump
