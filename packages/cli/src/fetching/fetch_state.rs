@@ -2072,23 +2072,11 @@ impl FetchState {
         self.contract_register_backlog.clone()
     }
 
-    pub(crate) fn end_contract_register_run(&mut self) {
-        self.contract_register_run = None;
-    }
-
-    /// The backlog blocks a run covered that no response re-added while it
-    /// ran.
-    pub(crate) fn covered_by_run(&self, built_block_numbers: &[i64]) -> Vec<i64> {
-        built_block_numbers
-            .iter()
-            .copied()
-            .filter(|block| {
-                !self
-                    .contract_register_run
-                    .as_ref()
-                    .is_some_and(|readded| readded.contains(block))
-            })
-            .collect()
+    /// Ends the run, returning the blocks a response re-added to the backlog
+    /// while it ran: the run read them before those events arrived, so they
+    /// stay in the backlog for another run.
+    pub(crate) fn end_contract_register_run(&mut self) -> HashSet<i64> {
+        self.contract_register_run.take().unwrap_or_default()
     }
 
     /// In auto-exit mode, pins the end block to the earliest observed event

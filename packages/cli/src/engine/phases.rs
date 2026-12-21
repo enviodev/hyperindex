@@ -9,7 +9,8 @@ use super::batch::Batch;
 use super::chain::{Finished, REORG_THRESHOLD_ENTRY_MESSAGE};
 use super::commits::{ChainMeta, Commit};
 use super::host::HostRequest;
-use super::state::{IndexerState, Phase, Throttled};
+use super::state::{IndexerState, Phase};
+use super::tasks::ProcessingEvent;
 use super::{Engine, Step};
 use crate::fetching::chain::Chain;
 use crate::js_number::u64_to_js;
@@ -110,6 +111,14 @@ impl IndexerState {
         }
     }
 
+    /// Stages the chains' metadata for the next write. Whether it changed
+    /// since it was last written: the throttle then writes it on its own,
+    /// unless a batch carries it sooner.
+    pub(super) fn stage_chain_meta_rows(&mut self, chains: &[Chain]) -> bool {
+        let meta = self.chain_meta(chains);
+        self.commits.queue.stage_chain_meta(meta)
+    }
+
     fn chain_meta(&self, chains: &[Chain]) -> Vec<ChainMeta> {
         chains
             .iter()
@@ -138,7 +147,7 @@ impl Engine {
             switched
         };
         if switched {
-            self.schedule_fetch();
+            self.report_processing(ProcessingEvent::MovedChains);
         }
     }
 
@@ -158,19 +167,6 @@ impl Engine {
         }
     }
 
-    /// Stages the chains' metadata for the next write. Written on its own
-    /// at most once per interval, when no batch carries it sooner.
-    pub(super) fn stage_chain_meta(self: &Arc<Self>) {
-        let is_dirty = {
-            let mut state = self.state();
-            let meta = state.chain_meta(&self.chains);
-            state.commits.queue.stage_chain_meta(meta)
-        };
-        if is_dirty {
-            self.throttle_chain_meta();
-        }
-    }
-
     /// Queues the chain metadata the throttle holds back for the next write
     /// now: what a test stopping its run writes before the stop.
     pub(crate) fn flush_chain_meta(self: &Arc<Self>) {
@@ -182,45 +178,6 @@ impl Engine {
             state.commits.queue.enqueue(Commit::ChainMeta(Vec::new()));
         }
         self.kick_commits();
-    }
-
-    fn throttle_chain_meta(self: &Arc<Self>) {
-        let wait_ms = {
-            let mut state = self.state();
-            if state.stopped {
-                return;
-            }
-            let interval_ms = self.commit.chain_meta_interval_ms as f64;
-            match state
-                .commits
-                .chain_meta_throttle
-                .next(self.clock.now_ms(), interval_ms)
-            {
-                Throttled::Pending => return,
-                Throttled::Run => {
-                    state.commits.queue.enqueue(Commit::ChainMeta(Vec::new()));
-                    None
-                }
-                Throttled::WaitMs(wait_ms) => Some(wait_ms),
-            }
-        };
-        match wait_ms {
-            None => self.kick_commits(),
-            Some(wait_ms) => {
-                let engine = self.clone();
-                self.launch(async move {
-                    #[expect(
-                        clippy::cast_possible_truncation,
-                        clippy::cast_sign_loss,
-                        reason = "positive and below the interval"
-                    )]
-                    let wait_ms = wait_ms.round() as u64;
-                    engine.clock.sleep("throttled write", wait_ms).await;
-                    engine.state().commits.chain_meta_throttle.timer_fired();
-                    engine.throttle_chain_meta();
-                });
-            }
-        }
     }
 
     /// The FinalizingIndexes phase: processing is paused while storage builds
