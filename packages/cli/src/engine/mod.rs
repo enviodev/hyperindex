@@ -3,7 +3,7 @@
 //! sit beside it, each with its own. It builds batches from the chains'
 //! buffers, asks JavaScript to run their handlers and write them, rolls back
 //! on a reorg, runs contractRegister handlers, and plans, runs and applies
-//! fetches. Every step runs as a task on the JavaScript thread, one at a time,
+//! fetches. Every task's I/O runs on the JavaScript thread, one at a time,
 //! between JavaScript's own steps (see `js_thread`). Only entry points take
 //! the lock: task bodies, the napi methods of `indexer/runtime.rs`, the
 //! readings of `indexer/readings.rs`, and the closures a query hands its
@@ -36,6 +36,8 @@ mod process;
 mod prune;
 mod rollback;
 mod rollback_executor;
+#[cfg(test)]
+mod simulation;
 mod tasks;
 mod write;
 
@@ -59,11 +61,11 @@ use crate::logger::BoundLogger;
 
 const UNEXPECTED_ERROR_MESSAGE: &str = "Indexer has failed with an unexpected error";
 
-/// A panic in a step fails the indexer, which JavaScript reports and exits on,
+/// A panic in a task fails the indexer, which JavaScript reports and exits on,
 /// instead of unwinding into the JavaScript thread that polls it.
-fn failing_on_panic(me: Weak<Engine>, step: clock::Task) -> clock::Task {
+fn failing_on_panic(me: Weak<Engine>, task: clock::Task) -> clock::Task {
     Box::pin(async move {
-        if let Err(panic) = AssertUnwindSafe(step).catch_unwind().await {
+        if let Err(panic) = AssertUnwindSafe(task).catch_unwind().await {
             let message = panic
                 .downcast_ref::<&str>()
                 .map(|message| (*message).to_string())
@@ -114,25 +116,36 @@ pub(crate) struct Engine {
     prunable_entities: Vec<PrunableEntity>,
 }
 
-/// A step stops quietly once the indexer has, whatever it was waiting on.
-enum StepError {
+/// Why a task's I/O gave no answer. A task stops quietly once the indexer
+/// has, whatever it was waiting on.
+enum TaskError {
     Stopped,
     Failed(anyhow::Error),
 }
 
-impl From<Stopped> for StepError {
+impl TaskError {
+    /// What its outcome reports: nothing once the run stopped.
+    fn into_cause(self) -> Option<String> {
+        match self {
+            TaskError::Stopped => None,
+            TaskError::Failed(error) => Some(format!("{error:#}")),
+        }
+    }
+}
+
+impl From<Stopped> for TaskError {
     fn from(_: Stopped) -> Self {
-        StepError::Stopped
+        TaskError::Stopped
     }
 }
 
-impl From<anyhow::Error> for StepError {
+impl From<anyhow::Error> for TaskError {
     fn from(error: anyhow::Error) -> Self {
-        StepError::Failed(error)
+        TaskError::Failed(error)
     }
 }
 
-type Step<T = ()> = std::result::Result<T, StepError>;
+type TaskResult<T = ()> = std::result::Result<T, TaskError>;
 
 pub(crate) struct EngineParts {
     pub(crate) chains: Vec<(Chain, ChainState)>,
@@ -190,7 +203,7 @@ impl Engine {
     }
 
     /// The run's state. Taken only at entry points: the lock is not
-    /// reentrant, and a step can't hold it across an await.
+    /// reentrant, and a task can't hold it across an await.
     pub(crate) fn state(&self) -> MutexGuard<'_, IndexerState> {
         self.state.lock()
     }
@@ -202,13 +215,13 @@ impl Engine {
             .ok()
     }
 
-    /// False when the run has stopped, and the step never runs.
-    fn launch(self: &Arc<Self>, step: impl Future<Output = ()> + Send + 'static) -> bool {
+    /// False when the run has stopped, and the task never runs.
+    fn launch(self: &Arc<Self>, task: impl Future<Output = ()> + Send + 'static) -> bool {
         let is_running = !self.state().stopped;
         if is_running {
             self.js_thread.spawn(
                 self.clock.clone(),
-                failing_on_panic(Arc::downgrade(self), Box::pin(step)),
+                failing_on_panic(Arc::downgrade(self), Box::pin(task)),
             );
         }
         is_running
@@ -284,7 +297,7 @@ impl Engine {
                 cause,
                 refused_while,
             });
-            // A step already past its last check asks nothing after the
+            // A task already past its last check asks nothing after the
             // failure: JavaScript would run it against a stopped indexer.
             self.host.stop();
         }

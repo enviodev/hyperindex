@@ -15,7 +15,7 @@ use super::host::{
 };
 use super::process::{BatchRan, BatchRun, StagingSeconds};
 use super::tasks::Outcome;
-use super::{Engine, Step, StepError};
+use super::{Engine, TaskResult};
 use crate::js_number::{chain_id_from_js, u64_to_js};
 use crate::storage::columnar::Arena;
 
@@ -49,8 +49,7 @@ impl Engine {
         let launched = self.launch(async move {
             let ran = match engine.ask_to_run(run).await {
                 Ok(ran) => Ok(Box::new(ran)),
-                Err(StepError::Stopped) => Err(None),
-                Err(StepError::Failed(error)) => Err(Some(format!("{error:#}"))),
+                Err(error) => Err(error.into_cause()),
             };
             engine.drive(Outcome::BatchRan(ran));
         });
@@ -65,7 +64,7 @@ impl Engine {
 
     /// Hands the batch to JavaScript, waits for its handlers to run and
     /// takes what they staged. Returns what Rust keeps of it, and its write.
-    async fn ask_to_run(&self, run: BatchRun) -> Step<BatchRan> {
+    async fn ask_to_run(&self, run: BatchRun) -> TaskResult<BatchRan> {
         let BatchRun {
             batch,
             addresses,

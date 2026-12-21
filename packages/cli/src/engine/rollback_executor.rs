@@ -11,7 +11,7 @@ use super::commit_executor::{frontier_to_js, frontier_to_storage, storage_sequen
 use super::host::{ChainBlock, HostAnswer, HostRequest, ProgressedChain};
 use super::rollback::{LoadRollback, ProgressDiff, RollbackRead, RollbackReadDone};
 use super::tasks::Outcome;
-use super::{Engine, Step, StepError};
+use super::{Engine, TaskResult};
 use crate::js_number::{chain_id_from_js, u64_to_js};
 use crate::storage::types::Bounds;
 
@@ -40,7 +40,7 @@ impl Engine {
         chain_index: usize,
         scanned: Vec<i64>,
         is_realtime: bool,
-    ) -> Step<Option<i64>> {
+    ) -> TaskResult<Option<i64>> {
         let chain = &self.chains[chain_index];
         // Before the search: a read in flight from before the reorg describes
         // the orphaned chain.
@@ -77,7 +77,7 @@ impl Engine {
         });
     }
 
-    async fn read_rollback_from_storage(&self, read: RollbackRead) -> Step<RollbackReadDone> {
+    async fn read_rollback_from_storage(&self, read: RollbackRead) -> TaskResult<RollbackReadDone> {
         let reorg_chain_id = u64_to_js(read.reorg_chain_id);
         let target_block_number = read.target_block_number;
         let target_block = i32::try_from(target_block_number)
@@ -135,7 +135,7 @@ impl Engine {
         });
     }
 
-    async fn ask_to_load_rollback(&self, load: LoadRollback) -> Step {
+    async fn ask_to_load_rollback(&self, load: LoadRollback) -> TaskResult {
         let chain_blocks = |blocks: Vec<(u64, i64)>| -> Vec<ChainBlock> {
             blocks
                 .into_iter()
@@ -174,13 +174,18 @@ impl Engine {
     }
 
     /// A rollback step's answer, or its failure; nothing once the run stopped.
-    fn report_rollback<T>(self: &Arc<Self>, result: Step<T>, outcome: impl FnOnce(T) -> Outcome) {
+    fn report_rollback<T>(
+        self: &Arc<Self>,
+        result: TaskResult<T>,
+        outcome: impl FnOnce(T) -> Outcome,
+    ) {
         match result {
             Ok(value) => self.drive(outcome(value)),
-            Err(StepError::Stopped) => {}
-            Err(StepError::Failed(error)) => self.drive(Outcome::RollbackFailed {
-                cause: format!("{error:#}"),
-            }),
+            Err(error) => {
+                if let Some(cause) = error.into_cause() {
+                    self.drive(Outcome::RollbackFailed { cause });
+                }
+            }
         }
     }
 }

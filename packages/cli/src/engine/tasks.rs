@@ -157,7 +157,7 @@ pub(crate) enum Outcome {
     RollbackLoaded {
         cancelled_at: f64,
     },
-    /// A rollback step's I/O failed.
+    /// A rollback task's I/O failed.
     RollbackFailed {
         cause: String,
     },
@@ -319,7 +319,7 @@ pub(super) mod tests {
     use crate::engine::write::Written;
     use crate::logger::Logger;
 
-    fn settings() -> ProcessingSettings {
+    pub(in crate::engine) fn settings() -> ProcessingSettings {
         ProcessingSettings {
             batch_size: 5_000,
             should_rollback_on_reorg: true,
