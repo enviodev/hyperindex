@@ -36,7 +36,7 @@ use anyhow::{Context, Result, anyhow};
 use indexmap::IndexMap;
 use itertools::Itertools;
 
-use super::abi_compat::EventParam;
+use super::abi_compat::{EventParam, expand_type_aliases};
 use regex::Regex;
 use std::{
     collections::{BTreeMap, HashMap},
@@ -2278,7 +2278,7 @@ impl Event {
 
         let event_string = &Self::normalize_event_signature(event_string);
 
-        if event_string.starts_with("event ") {
+        let event = if event_string.starts_with("event ") {
             parse_event_sig(event_string)
         } else if event_string.contains('(') {
             let signature = format!("event {}", event_string);
@@ -2298,7 +2298,8 @@ impl Event {
                 }
                 None => Err(anyhow!("No abi file provided for event {}", event_string)),
             }
-        }
+        }?;
+        Ok(expand_type_aliases(event))
     }
 
     /// Convert alloy EventParam to our abi_compat EventParam
@@ -2953,6 +2954,47 @@ mod test {
         assert_eq!(
             filesystem.to_public_config_json().unwrap(),
             memory.to_public_config_json().unwrap(),
+        );
+    }
+
+    // The aliases expand wherever they sit: inside a tuple, under an array
+    // suffix. `test/handlers/EventTypeAlias_test` indexes a top-level `uint`
+    // end to end, declared by signature and through an ABI file.
+    #[test]
+    fn hashes_uint_and_int_shorthand_nested_in_tuples_and_arrays_as_canonical_types() {
+        let yaml = r#"
+name: shorthand
+chains:
+  - id: 1
+    start_block: 0
+    contracts:
+      - name: Token
+        address: "0x6b175474e89094c44da98b954eedeac495271d0f"
+        handler: ./src/handlers.ts
+        events:
+          - event: Delta(int amount, (uint a, int[] b)[2] pairs, uint[3] totals)
+"#;
+        let config = IndexerConfig::parse_yaml(
+            yaml,
+            Some("type T @entity { id: ID! }"),
+            &HashMap::new(),
+            &HashMap::new(),
+        )
+        .expect("config");
+
+        assert_eq!(
+            config.contracts["Token"]
+                .events
+                .iter()
+                .map(|event| (event.sighash.clone(), event.event_signature.clone()))
+                .collect::<Vec<_>>(),
+            vec![(
+                Some(
+                    alloy_primitives::keccak256("Delta(int256,(uint256,int256[])[2],uint256[3])")
+                        .to_string()
+                ),
+                "Delta(int256 amount, (uint256,int256[])[2] pairs, uint256[3] totals)".to_string(),
+            )]
         );
     }
 
