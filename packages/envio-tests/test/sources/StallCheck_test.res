@@ -31,10 +31,18 @@ type Gravatar {
 
 open RealtimeChain
 
-let warnings = (indexer: IndexerRunner.t) =>
+// What the console shows about the wait: every warning, and the lines saying
+// newer blocks were found. Each is checked with its level and fields.
+let waitLogs = (indexer: IndexerRunner.t) =>
   indexer.allLogsAsJson()->Array.filterMap(line =>
     switch (line->Dict.get("level"), line->Dict.get("msg")) {
-    | (Some(String("warn" | "error" | "fatal")), Some(String(msg))) => Some(msg)
+    | (Some(String("info")), Some(String(msg)))
+      if !(msg->String.startsWith("Found newer blocks")) =>
+      None
+    | (Some(String("info" | "warn" | "error" | "fatal")), _) =>
+      let line = line->Dict.copy
+      line->Dict.delete("time")
+      Some(line)
     | _ => None
     }
   )
@@ -44,6 +52,39 @@ let withFallback: array<Scenario.sourceMock> = [
   {chain: 1337, methods: streaming},
   {chain: 1337, sourceFor: Fallback},
 ]
+
+let fallbackAhead = dict{
+  "level": JSON.String("info"),
+  "msg": JSON.String(
+    "Found newer blocks on the fallback data source. Indexing continues as normal.",
+  ),
+  "chainId": JSON.Number(1337.),
+  "knownHeight": JSON.Number(101.),
+  "source": JSON.String("ScriptedSource"),
+  "sourceHeight": JSON.Number(101.),
+  "fallback": JSON.String("ScriptedSource"),
+  "fallbackHeight": JSON.Number(103.),
+  "waitedSeconds": JSON.Number(20.),
+}
+let streamBehind = dict{
+  "level": JSON.String("info"),
+  "msg": JSON.String(
+    "Found newer blocks by asking the data source directly. Indexing continues as normal.",
+  ),
+  "chainId": JSON.Number(1337.),
+  "source": JSON.String("ScriptedSource"),
+  "previousHeight": JSON.Number(101.),
+  "newHeight": JSON.Number(103.),
+}
+let stillWaiting = dict{
+  "level": JSON.String("warn"),
+  "msg": JSON.String(
+    "Still waiting for a new block. Indexing resumes automatically once it arrives. To also check a second data source, add a fallback RPC: https://docs.envio.dev/docs/HyperIndex/rpc-sync",
+  ),
+  "chainId": JSON.Number(1337.),
+  "knownHeight": JSON.Number(101.),
+  "waitedSeconds": JSON.Number(60.),
+}
 
 describe("Stall check on a live height stream", () => {
   scenario->Scenario.it(
@@ -72,7 +113,7 @@ describe("Stall check on a live height stream", () => {
       await fallback.expectNewHeightCalls(0)
       main.triggerHeightSubscription(102)
       await main.expectItemsQueries([{fromBlock: 102, reply: LeavePending}])
-      t.expect(indexer->warnings).toEqual([])
+      t.expect(indexer->waitLogs).toEqual([])
     },
   )
 
@@ -93,7 +134,7 @@ describe("Stall check on a live height stream", () => {
       }
       main.triggerHeightSubscription(102)
       await main.expectItemsQueries([{fromBlock: 102, reply: LeavePending}])
-      t.expect(indexer->warnings).toEqual([])
+      t.expect(indexer->waitLogs).toEqual([])
     },
   )
 
@@ -112,12 +153,12 @@ describe("Stall check on a live height stream", () => {
       main.resolveGetHeightOrThrow(101)
       fallback.resolveGetHeightOrThrow(102)
       await main.expectItemsQueries([{fromBlock: 102, reply: LeavePending}])
-      t.expect((indexer->warnings, fallback.pendingItemsQueries)).toEqual(([], []))
+      t.expect((indexer->waitLogs, fallback.pendingItemsQueries)).toEqual(([], []))
     },
   )
 
   scenario->Scenario.it(
-    "Warns and switches to a fallback more than a block ahead of the main source",
+    "Switches to a fallback more than a block ahead of the main source",
     ~sources=withFallback,
     async (~t, ~indexer, ~source) => {
       let main = source(1337)
@@ -130,9 +171,7 @@ describe("Stall check on a live height stream", () => {
       main.resolveGetHeightOrThrow(101)
       fallback.resolveGetHeightOrThrow(103)
       await fallback.expectItemsQueries([{fromBlock: 102, reply: LeavePending}])
-      t.expect(indexer->warnings).toEqual([
-        "No new block for 20s: ScriptedSource is at block 101 while the fallback ScriptedSource is at block 103. Fetching from the fallback until ScriptedSource catches up.",
-      ])
+      t.expect(indexer->waitLogs).toEqual([fallbackAhead])
     },
   )
 
@@ -156,9 +195,7 @@ describe("Stall check on a live height stream", () => {
       main.resolveGetHeightOrThrow(101)
       fallback.resolveGetHeightOrThrow(103)
       await fallback.expectItemsQueries([{fromBlock: 102, reply: LeavePending}])
-      t.expect(indexer->warnings).toEqual([
-        "No new block for 20s: ScriptedSource is at block 101 while the fallback ScriptedSource is at block 103. Fetching from the fallback until ScriptedSource catches up.",
-      ])
+      t.expect(indexer->waitLogs).toEqual([fallbackAhead])
     },
   )
 
@@ -175,9 +212,7 @@ describe("Stall check on a live height stream", () => {
       await main.expectNewHeightCalls(1)
       main.resolveGetHeightOrThrow(103)
       await main.expectItemsQueries([{fromBlock: 102, reply: LeavePending}])
-      t.expect(indexer->warnings).toEqual([
-        "The height stream of ScriptedSource is connected but stopped delivering new blocks: it last delivered block 101, while ScriptedSource reports block 103. Polling ScriptedSource for new blocks until the stream delivers again.",
-      ])
+      t.expect(indexer->waitLogs).toEqual([streamBehind])
     },
   )
 
@@ -193,17 +228,12 @@ describe("Stall check on a live height stream", () => {
         await main.expectNewHeightCalls(1)
         main.resolveGetHeightOrThrow(101)
       }
-      let warnedEarly = indexer->warnings
+      let warnedEarly = indexer->waitLogs
       await indexer.advanceTime(20_000)
       await main.expectNewHeightCalls(1)
       main.resolveGetHeightOrThrow(101)
       await indexer.advanceTime(0)
-      t.expect((warnedEarly, indexer->warnings)).toEqual((
-        [],
-        [
-          "No new blocks detected within 60s. Polling will continue at a reduced rate. For better reliability, refer to our RPC fallback guide: https://docs.envio.dev/docs/HyperIndex/rpc-sync",
-        ],
-      ))
+      t.expect((warnedEarly, indexer->waitLogs)).toEqual(([], [stillWaiting]))
     },
   )
 
@@ -218,14 +248,9 @@ describe("Stall check on a live height stream", () => {
       await indexer.advanceTime(20_000)
       await main.expectNewHeightCalls(1)
       await indexer.advanceTime(39_999)
-      let warnedEarly = indexer->warnings
+      let warnedEarly = indexer->waitLogs
       await indexer.advanceTime(1)
-      t.expect((warnedEarly, indexer->warnings)).toEqual((
-        [],
-        [
-          "No new blocks detected within 60s. Polling will continue at a reduced rate. For better reliability, refer to our RPC fallback guide: https://docs.envio.dev/docs/HyperIndex/rpc-sync",
-        ],
-      ))
+      t.expect((warnedEarly, indexer->waitLogs)).toEqual(([], [stillWaiting]))
     },
   )
 })

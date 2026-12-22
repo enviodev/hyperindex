@@ -522,14 +522,14 @@ describe("Height subscription", () => {
       fallback.resolveGetHeightOrThrow(105)
       await fallback.expectItemsQueries([{fromBlock: 101, reply: LeavePending}])
       await sync.expectNewHeightCalls(1)
-      let stallWarnings = () =>
+      let fallbackLogs = () =>
         indexer.infoAndAboveLogs()
-        ->Array.filter(({msg}) => msg->String.startsWith("No new block for"))
+        ->Array.filter(({msg}) => msg->String.startsWith("Found newer blocks on the fallback"))
         ->Array.length
-      let warningsAtAnswer = stallWarnings()
+      let logsAtAnswer = fallbackLogs()
       await indexer.advanceTime(200)
       await fallback.expectNewHeightCalls(0)
-      t.expect((warningsAtAnswer, stallWarnings())).toEqual((1, 1))
+      t.expect((logsAtAnswer, fallbackLogs())).toEqual((1, 1))
     },
   )
 

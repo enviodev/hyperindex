@@ -10,7 +10,7 @@ use std::collections::HashSet;
 use std::future::Future;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Weak};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use futures_util::future::join_all;
 use indexmap::IndexMap;
@@ -1298,6 +1298,7 @@ impl SourceManager {
             settled: AtomicBool::new(false),
             stalled: AtomicBool::new(false),
             warned: AtomicBool::new(false),
+            started: self.clock.now_ms(),
             watched: Mutex::new(Vec::new()),
             answer: Mutex::new(Some(answer)),
         });
@@ -1314,7 +1315,6 @@ impl SourceManager {
             // shorter than the window, a fixed time after the last block falls
             // between blocks, where a random time can land in the moment a
             // fallback has seen a block that the main stream is about to push.
-            let started = self.clock.now_ms();
             // On its own timer, so a check that hangs until its timeout
             // doesn't hold it back.
             let warning = self.warn_without_fallback(&wait, is_realtime, stall_timeout);
@@ -1331,8 +1331,7 @@ impl SourceManager {
                 if wait.settled.load(Ordering::SeqCst) {
                     break;
                 }
-                let quiet_millis = self.clock.now_ms() - started;
-                let checked = self.on_stall(&wait, is_realtime, reduced_polling, quiet_millis);
+                let checked = self.on_stall(&wait, is_realtime, reduced_polling);
                 tokio::select! {
                     biased;
                     height = &mut answered => return height.unwrap_or(known_height),
@@ -1374,17 +1373,14 @@ impl SourceManager {
             self.clock.sleep("no fallback warning", warn_after).await;
             if self.fallback_sources(wait, is_realtime).is_empty()
                 && !wait.settled.load(Ordering::SeqCst)
-                && !wait.warned.swap(true, Ordering::SeqCst)
             {
+                wait.warned.store(true, Ordering::SeqCst);
                 wait.logger.log(
                     Level::WARN,
-                    &format!(
-                        "No new blocks detected within {}s. Polling will continue at a reduced \
-                         rate. For better reliability, refer to our RPC fallback guide: \
-                         https://docs.envio.dev/docs/HyperIndex/rpc-sync",
-                        warn_after / 1000
-                    ),
-                    &json!({}),
+                    "Still waiting for a new block. Indexing resumes automatically once it \
+                     arrives. To also check a second data source, add a fallback RPC: \
+                     https://docs.envio.dev/docs/HyperIndex/rpc-sync",
+                    &json!({ "waitedSeconds": wait.waited_seconds(&*self.clock) }),
                 );
             }
         }
@@ -1403,7 +1399,6 @@ impl SourceManager {
         wait: &Arc<Wait>,
         is_realtime: bool,
         reduced_polling: bool,
-        quiet_millis: f64,
     ) -> oneshot::Receiver<()> {
         // The sources already watching slow down from their next poll.
         if !wait.stalled.swap(true, Ordering::SeqCst) && !reduced_polling {
@@ -1426,7 +1421,6 @@ impl SourceManager {
         let round = Arc::new(StallCheck {
             wait: wait.clone(),
             reduced_polling,
-            quiet_millis,
             remaining: AtomicUsize::new(main_checked.len() + fallback_sources.len()),
             done: Mutex::new(Some(done)),
         });
@@ -1852,25 +1846,29 @@ impl SourceManager {
 struct StallCheck {
     wait: Arc<Wait>,
     reduced_polling: bool,
-    quiet_millis: f64,
     remaining: AtomicUsize,
     done: Mutex<Option<oneshot::Sender<()>>>,
 }
 
 impl StallCheck {
     fn answer(&self, index: usize, is_fallback: bool, height: Option<u64>) {
-        if is_fallback && let Some(height) = height.filter(|it| *it > self.wait.known_height) {
-            self.take_fallback(index, height);
+        let manager = self.wait.manager.upgrade();
+        if let Some(manager) = &manager
+            && is_fallback
+            && height.is_some_and(|height| height > self.wait.known_height)
+        {
+            // Recruited to poll, not to stream: see `Wait::watch`. Its feed
+            // has the height already, so this answers the wait.
+            self.wait.watch(manager, index, false, self.reduced_polling);
         }
         if self.remaining.fetch_sub(1, Ordering::SeqCst) == 1 {
-            if !self.wait.settled.load(Ordering::SeqCst) {
+            if let Some(manager) = &manager
+                && !self.wait.settled.load(Ordering::SeqCst)
+            {
                 self.wait.logger.log(
                     Level::DEBUG,
-                    &format!(
-                        "No new block for {:.0}s, and no source has seen one: the chain is quiet.",
-                        self.quiet_millis / 1000.
-                    ),
-                    &json!({}),
+                    "No newer blocks found yet. Waiting for the next one.",
+                    &json!({ "waitedSeconds": self.wait.waited_seconds(&*manager.clock) }),
                 );
             }
             self.finish();
@@ -1882,53 +1880,6 @@ impl StallCheck {
         if let Some(done) = done {
             let _ = done.send(());
         }
-    }
-
-    /// Answers the wait with a fallback's height. It is only news to an
-    /// operator more than a block past every main source: one block is the
-    /// fallback having seen a block the main stream is about to push. A main
-    /// source still answering its own check is judged by the height its feed
-    /// has; if the check then finds it ahead, the hold the fallback put on it
-    /// is released by the hold's own first poll.
-    fn take_fallback(&self, fallback: usize, height: u64) {
-        let wait = &self.wait;
-        let Some(manager) = wait.manager.upgrade() else {
-            return;
-        };
-        if wait.settled.load(Ordering::SeqCst) {
-            return;
-        }
-        let (main, main_height) = wait
-            .main_sources
-            .iter()
-            .map(|index| (*index, manager.sources[*index].feed.known_height()))
-            .max_by_key(|(_, height)| *height)
-            .unwrap_or((fallback, height));
-        // Two fallbacks can answer at once, and one warning covers both.
-        if height.saturating_sub(main_height) > 1 && !wait.warned.swap(true, Ordering::SeqCst) {
-            let main_name = manager.name(main);
-            let fallback_name = manager.name(fallback);
-            let quiet_seconds = format!("{:.0}", self.quiet_millis / 1000.);
-            // A main source with no height yet is not held behind the fallback
-            // (see `Wait::settle`), so only the height is taken from it.
-            let message = if main_height == 0 {
-                format!(
-                    "No new block for {quiet_seconds}s: {main_name} has not reported a height \
-                     yet, while the fallback {fallback_name} is at block {height}. Continuing \
-                     from the fallback's height."
-                )
-            } else {
-                format!(
-                    "No new block for {quiet_seconds}s: {main_name} is at block {main_height} \
-                     while the fallback {fallback_name} is at block {height}. Fetching from the \
-                     fallback until {main_name} catches up."
-                )
-            };
-            wait.logger.log(Level::WARN, &message, &json!({}));
-        }
-        // Recruited to poll, not to stream: see `Wait::watch`. Its feed has the
-        // height already, so this answers the wait.
-        wait.watch(&manager, fallback, false, self.reduced_polling);
     }
 }
 
@@ -1947,6 +1898,7 @@ struct Wait {
     /// Whether this wait warned an operator, so the line that closes it is
     /// one they see too.
     warned: AtomicBool,
+    started: f64,
     /// Every waiter this wait holds, on primaries and on any fallback
     /// recruited later, so a stall reaches all of them.
     watched: Mutex<Vec<WaiterHandle>>,
@@ -1954,6 +1906,10 @@ struct Wait {
 }
 
 impl Wait {
+    fn waited_seconds(&self, clock: &dyn Clock) -> u64 {
+        Duration::from_secs_f64((clock.now_ms() - self.started).max(0.) / 1000.).as_secs()
+    }
+
     /// A copy of the waiters, to act on with the lock released: acting on one
     /// can answer the wait, and settling takes the lock.
     fn watched(&self) -> Vec<WaiterHandle> {
@@ -2034,8 +1990,31 @@ impl Wait {
         // the chain moved on. One that ends more than a block behind has
         // stopped following its chain: a single block is too little to tell
         // that from a block it hasn't polled yet, and a source with no height
-        // has told us nothing either way.
+        // has told us nothing either way. A main source still answering its own
+        // check is judged by the height its feed has; if the check then finds
+        // it ahead, the hold taken here is released by the hold's own first
+        // poll.
         if stalled && !self.main_sources.contains(&answered_index) {
+            let furthest = self
+                .main_sources
+                .iter()
+                .map(|index| (*index, manager.sources[*index].feed.known_height()))
+                .max_by_key(|(_, height)| *height);
+            if let Some((source, source_height)) = furthest
+                && height.saturating_sub(source_height) > 1
+            {
+                self.logger.log(
+                    Level::INFO,
+                    "Found newer blocks on the fallback data source. Indexing continues as normal.",
+                    &without_nulls(json!({
+                        "source": manager.name(source),
+                        "sourceHeight": (source_height > 0).then_some(source_height),
+                        "fallback": manager.name(answered_index),
+                        "fallbackHeight": height,
+                        "waitedSeconds": self.waited_seconds(&*manager.clock),
+                    })),
+                );
+            }
             for index in &self.main_sources {
                 let own_height = manager.sources[*index].feed.known_height();
                 if own_height > 0 && height.saturating_sub(own_height) > 1 {

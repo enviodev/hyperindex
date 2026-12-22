@@ -726,7 +726,7 @@ describe("Source failover", () => {
             line->Dict.get("msg") ==
               Some(
                 String(
-                  "No new blocks detected within 0s. Polling will continue at a reduced rate. For better reliability, refer to our RPC fallback guide: https://docs.envio.dev/docs/HyperIndex/rpc-sync",
+                  "Still waiting for a new block. Indexing resumes automatically once it arrives. To also check a second data source, add a fallback RPC: https://docs.envio.dev/docs/HyperIndex/rpc-sync",
                 ),
               ),
         ),

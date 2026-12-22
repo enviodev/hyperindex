@@ -835,15 +835,14 @@ impl Feed {
         if height - delivered == 1 {
             return;
         }
-        let name = self.source.name();
         self.logger.log(
-            Level::WARN,
-            &format!(
-                "The height stream of {name} is connected but stopped delivering new blocks: it \
-                 last delivered block {delivered}, while {name} reports block {height}. Polling \
-                 {name} for new blocks until the stream delivers again."
-            ),
-            &json!({}),
+            Level::INFO,
+            "Found newer blocks by asking the data source directly. Indexing continues as normal.",
+            &json!({
+                "source": self.source.name(),
+                "previousHeight": delivered,
+                "newHeight": height,
+            }),
         );
     }
 

@@ -37,8 +37,8 @@ let backfill = async (~sync: ScriptedSource.t, ~head=100) => {
 let hasLog = (indexer: IndexerRunner.t, msg) =>
   indexer.allLogsAsJson()->Array.some(line => line->Dict.get("msg") == Some(String(msg)))
 
-let fallbackAhead = "No new block for 0s: ScriptedSource has not reported a height yet, while the fallback ScriptedSource is at block 101. Continuing from the fallback's height."
-let slowedDown = "No new blocks detected within 0s. Polling will continue at a reduced rate. For better reliability, refer to our RPC fallback guide: https://docs.envio.dev/docs/HyperIndex/rpc-sync"
+let fallbackAhead = "Found newer blocks on the fallback data source. Indexing continues as normal."
+let stillWaiting = "Still waiting for a new block. Indexing resumes automatically once it arrives. To also check a second data source, add a fallback RPC: https://docs.envio.dev/docs/HyperIndex/rpc-sync"
 
 describe("Waiting for the first height", () => {
   scenario->Scenario.it(
@@ -214,7 +214,7 @@ describe("Waiting for the first height", () => {
       await sync.expectNewHeightCalls(1)
       await indexer.advanceTime(20)
       await sync.expectNewHeightCalls(20)
-      let warned = indexer->hasLog(slowedDown)
+      let warned = indexer->hasLog(stillWaiting)
       await indexer.advanceTime(5)
       await sync.expectNewHeightCalls(1)
       sync.setAutoHeight(101)
@@ -240,7 +240,7 @@ describe("Waiting for the first height", () => {
       await sync.expectNewHeightCalls(0)
       await indexer.advanceTime(1)
       await sync.expectNewHeightCalls(1)
-      t.expect(indexer->hasLog(slowedDown)).toBe(true)
+      t.expect(indexer->hasLog(stillWaiting)).toBe(true)
     },
   )
 })
@@ -439,7 +439,7 @@ describe("Waiting across a sibling's rollback", () => {
           line =>
             line->Dict.get("chainId") == Some(Number(1.)) &&
               switch line->Dict.get("msg") {
-              | Some(String(msg)) => msg->String.startsWith("No new blocks detected")
+              | Some(String(msg)) => msg->String.startsWith("Still waiting for a new block")
               | _ => false
               },
         ),
