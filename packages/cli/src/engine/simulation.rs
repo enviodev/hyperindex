@@ -296,14 +296,14 @@ impl Storage {
             .checkpoints
             .iter()
             .filter_map(|(&chain_id, &floor)| {
-                let above: Vec<_> = self.chains[&chain_id]
+                let (above, kept): (Vec<_>, Vec<_>) = self.chains[&chain_id]
                     .checkpoints
                     .iter()
-                    .filter(|&&(id, ..)| id > floor)
-                    .collect();
+                    .partition(|&&(id, ..)| id > floor);
                 Some(ProgressDiff {
                     chain_id,
-                    progress_block: above.iter().map(|(_, block, _)| *block).min()? - 1,
+                    first_removed_block: above.iter().map(|(_, block, _)| *block).min()?,
+                    last_kept_block: kept.iter().map(|(_, block, _)| *block).max(),
                     events_processed: above.iter().map(|(.., events)| f64::from(*events)).sum(),
                 })
             })

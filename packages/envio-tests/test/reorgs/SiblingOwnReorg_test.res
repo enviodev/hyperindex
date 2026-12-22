@@ -69,7 +69,7 @@ indexer.onBlock(
   {
     name: "runs",
     where: ({ chain }) =>
-      chain.id === 100 ? { block: { number: { _gte: 130, _lte: 130 } } } : false,
+      chain.id === 1337 ? { block: { number: { _gte: 130, _lte: 130 } } } : false,
   },
   async ({ block, context }) => {
     const runs = await context.Runs.getOrCreate({ id: "" + block.number, count: 0 });
@@ -138,8 +138,9 @@ let sources: array<Scenario.sourceMock> = [
 ]
 
 // Both chains read blocks 101 to 110, then 111 to 150, each range ending on an
-// event. Chain 1337 then turns out reorged above block 110, while chain 100
-// silently moves to `fork`: the rollback takes chain 100 back over block 150.
+// event, chain 1337 after chain 100. Chain 100 then turns out reorged above
+// block 110, while chain 1337 silently moves to `fork`: the rollback removes
+// chain 1337's block 150, written after the first block it removes of chain 100.
 let reorgBothChains = async (
   ~indexer: IndexerRunner.t,
   ~source: (int, ~index: int=?) => ScriptedSource.t,
@@ -163,10 +164,10 @@ let reorgBothChains = async (
   }
 
   let sibling = {transfers: [transfer(110, 1n), transfer(150, 2n)], forkedFrom: 111}
-  // What chain 100 asked for before the rollback is void.
-  source100.dropPendingCalls()
-  let reorgsBefore = source1337.reorgCallCount()
-  await source1337.expectItemsQueries([
+  // What chain 1337 asked for before the rollback is void.
+  source1337.dropPendingCalls()
+  let reorgsBefore = source100.reorgCallCount()
+  await source100.expectItemsQueries([
     {
       fromBlock: 151,
       reply: Respond({
@@ -178,12 +179,12 @@ let reorgBothChains = async (
     {partitionId: "0", reply: LeavePending},
   ])
   await Scenario.waitUntil(
-    () => source1337.reorgCallCount() > reorgsBefore,
-    ~message="chain 1337's reorg to be detected",
+    () => source100.reorgCallCount() > reorgsBefore,
+    ~message="chain 100's reorg to be detected",
   )
-  await Scenario.answerUntilSettled(~indexer, ~source=source1337, ~sibling=source100, () => {
-    sibling->answerFrom(source1337, ~head=300)
-    fork->answerFrom(source100, ~head=300)
+  await Scenario.answerUntilSettled(~indexer, ~source=source100, ~sibling=source1337, () => {
+    sibling->answerFrom(source100, ~head=300)
+    fork->answerFrom(source1337, ~head=300)
   })
   await indexer.waitUntilIdle()
 }
@@ -203,9 +204,9 @@ describe("A chain with its own reorg, rolled back by a sibling's", () => {
         ~fork={transfers: [transfer(120, 3n)], forkedFrom: 105},
       )
       t.expect(await seen(indexer)).toEqual([
-        {id: "100-120", value: 3n},
-        {id: "1337-110", value: 1n},
-        {id: "1337-150", value: 2n},
+        {id: "100-110", value: 1n},
+        {id: "100-150", value: 2n},
+        {id: "1337-120", value: 3n},
       ])
     },
   )
@@ -222,9 +223,9 @@ describe("A chain with its own reorg, rolled back by a sibling's", () => {
       )
       t.expect(await seen(indexer)).toEqual([
         {id: "100-110", value: 1n},
-        {id: "100-120", value: 3n},
+        {id: "100-150", value: 2n},
         {id: "1337-110", value: 1n},
-        {id: "1337-150", value: 2n},
+        {id: "1337-120", value: 3n},
       ])
     },
   )
@@ -246,7 +247,7 @@ describe("A chain with its own reorg, rolled back by a sibling's", () => {
       )
       t.expect(await runsAndSeen(indexer)).toEqual((
         [{id: "130", count: 1}],
-        [{id: "100-120", value: 3n}, {id: "1337-110", value: 1n}, {id: "1337-150", value: 2n}],
+        [{id: "100-110", value: 1n}, {id: "100-150", value: 2n}, {id: "1337-120", value: 3n}],
       ))
     },
   )
@@ -265,9 +266,9 @@ describe("A chain with its own reorg, rolled back by a sibling's", () => {
         [{id: "130", count: 1}],
         [
           {id: "100-110", value: 1n},
-          {id: "100-150", value: 1n},
+          {id: "100-150", value: 2n},
           {id: "1337-110", value: 1n},
-          {id: "1337-150", value: 2n},
+          {id: "1337-150", value: 1n},
         ],
       ))
     },
