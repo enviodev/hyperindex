@@ -50,6 +50,9 @@ let onceEvery10 = (~upTo) => Array.fromInitializer(~length=upTo / 10 + 1, i => (
 let progress = async (indexer: IndexerRunner.t) =>
   (await indexer.metric("envio_progress_block"))->Array.map(({value}) => value)
 
+let bufferBlock = async (indexer: IndexerRunner.t) =>
+  (await indexer.metric("envio_indexing_buffer_block"))->Array.map(({value}) => value)
+
 let sources: array<Scenario.sourceMock> = [
   {chain: 1, methods: [#getHeightOrThrow, #getItemsOrThrow, #getBlockHashes]},
 ]
@@ -94,7 +97,7 @@ describe("A chain with only onBlock handlers", () => {
     let source = source(1)
     source.setAutoHeight(20)
     await indexer.advanceTime(5000)
-    let beforeTheLag = await runs(indexer)
+    let beforeTheLag = (await runs(indexer), await bufferBlock(indexer))
     source.setAutoHeight(100)
     await indexer.advanceTime(5000)
     let atFirstHead = (await runs(indexer), await progress(indexer))
@@ -107,7 +110,7 @@ describe("A chain with only onBlock handlers", () => {
       beforeTheLag,
       atFirstHead,
       (await runs(restarted), await progress(restarted)),
-    )).toEqual(([], (onceEvery10(~upTo=70), ["70"]), (onceEvery10(~upTo=95), ["95"])))
+    )).toEqual((([], ["-1"]), (onceEvery10(~upTo=70), ["70"]), (onceEvery10(~upTo=95), ["95"])))
   })
 
   // The backfill stops below the reorg window, and a restart begins below it
