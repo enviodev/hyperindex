@@ -786,8 +786,11 @@ impl Simulation {
     fn start_write(&mut self, attempt: WriteAttempt) -> Outstanding {
         // The metadata is nothing a rollback reads.
         let is_batch = matches!(attempt.commit, WritePayload::Queued(Commit::Batch(_)));
+        // A retry goes on beside the prune its first attempt started with.
+        let is_first_attempt = matches!(attempt.commit, WritePayload::Queued(_));
         self.assert_none_out("a write", |task| {
             matches!(task, Outstanding::Write { .. })
+                || (is_first_attempt && matches!(task, Outstanding::Prune(_)))
                 || (is_batch && matches!(task, Outstanding::ReadRollback(_)))
         });
         match attempt.commit {
