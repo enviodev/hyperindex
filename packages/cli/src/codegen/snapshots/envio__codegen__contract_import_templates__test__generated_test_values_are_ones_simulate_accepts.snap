@@ -2,12 +2,14 @@
 source: packages/cli/src/codegen/contract_import_templates.rs
 expression: "format!(\"{}\\n// ---- handler ----\\n{}\\n// ---- test ----\\n{}\",\ntemplate.render_schema_graphql(),\ncontract.generate_typescript_handler_content(false),\ncontract.generate_typescript_test_content(false, template.first_chain_id),)"
 ---
-type Vault_Deposited {
+type Vault_Shaped {
   id: ID!
   share: String!
   ids: String!
   label: String!
-  salt: String!
+  pair: [BigInt!]!
+  data: Json!
+  tags: [String!]!
   value: BigInt!
 }
 
@@ -18,39 +20,48 @@ type Vault_Deposited {
  */
 import { indexer } from "envio";
 import type {
-  Vault_Deposited,
+  Vault_Shaped,
 } from "envio";
 
-indexer.onEvent({ contract: "Vault", event: "Deposited" }, async ({ event, context }) => {
-  const entity: Vault_Deposited = {
+indexer.onEvent({ contract: "Vault", event: "Shaped" }, async ({ event, context }) => {
+  const entity: Vault_Shaped = {
     id: `${event.chainId}_${event.block.number}_${event.logIndex}`,
     share: event.params.share,
     ids: event.params.ids,
     label: event.params.label,
-    salt: event.params.salt,
+    pair: event.params.pair,
+    data: {
+      salt: event.params.data.salt,
+      who: event.params.data.who,
+      steps: event.params.data.steps.map((item) => item.toString()),
+    },
+    tags: event.params.tags,
     value: event.params.value,
   };
 
-  context.Vault_Deposited.set(entity);
+  context.Vault_Shaped.set(entity);
 });
 
 // ---- test ----
 import { describe, it } from "vitest";
-import { createTestIndexer, type Vault_Deposited } from "envio";
+import { createTestIndexer, type Vault_Shaped } from "envio";
+import { TestHelpers } from "envio";
 
-describe("Vault contract Deposited event tests", () => {
-  it("Vault_Deposited is created correctly", async (t) => {
+describe("Vault contract Shaped event tests", () => {
+  it("Vault_Shaped is created correctly", async (t) => {
     const indexer = createTestIndexer();
 
-    // Creating mock for Vault contract Deposited event
+    // Creating mock for Vault contract Shaped event
     const event = {
       contract: "Vault" as const,
-      event: "Deposited" as const,
+      event: "Shaped" as const,
       params: {
         share: "0x0000000000000000000000000000000000000000000000000000000000000000" as const,
         ids: "0x0000000000000000000000000000000000000000000000000000000000000000" as const,
         label: "0x0000000000000000000000000000000000000000000000000000000000000000" as const,
-        salt: "0x0000000000000000000000000000000000000000000000000000000000000000" as const,
+        pair: [0n, 0n],
+        data: {salt: "0x0000000000000000000000000000000000000000000000000000000000000000" as const, who: TestHelpers.Addresses.defaultAddress, steps: [0n, 0n, 0n]},
+        tags: ["0x00000000" as const, "0x00000000" as const],
         value: 0n,
       },
     };
@@ -64,20 +75,26 @@ describe("Vault contract Deposited event tests", () => {
     });
 
     // Getting the actual entity from the test indexer
-    let actualVaultDeposited = await indexer.Vault_Deposited.getOrThrow("1_0_0");
+    let actualVaultShaped = await indexer.Vault_Shaped.getOrThrow("1_0_0");
 
     // Creating the expected entity
-    const expectedVaultDeposited = {
+    const expectedVaultShaped = {
       id: "1_0_0",
       share: event.params.share,
       ids: event.params.ids,
       label: event.params.label,
-      salt: event.params.salt,
+      pair: event.params.pair,
+      data: {
+        salt: event.params.data.salt,
+        who: event.params.data.who,
+        steps: event.params.data.steps.map((item) => item.toString()),
+      },
+      tags: event.params.tags,
       value: event.params.value,
       chainId: 1,
     };
     // Asserting that the entity in the mock database is the same as the expected entity
-    t.expect(actualVaultDeposited, "Actual VaultDeposited should be the same as the expected VaultDeposited").toEqual(expectedVaultDeposited);
+    t.expect(actualVaultShaped, "Actual VaultShaped should be the same as the expected VaultShaped").toEqual(expectedVaultShaped);
   });
 });
 

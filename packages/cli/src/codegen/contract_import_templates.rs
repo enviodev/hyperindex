@@ -198,47 +198,12 @@ mod json_value {
             }
         }
     }
-
-    ///The value [`typescript`] renders for the param's default value, in which
-    ///every bigint is `0n` and every array is empty.
-    pub(super) fn typescript_default(type_ident: &TypeIdent, indent: &str) -> String {
-        match type_ident {
-            TypeIdent::BigInt => "\"0\"".to_string(),
-            TypeIdent::Array(_) => "[]".to_string(),
-            TypeIdent::Record(fields) if holds_bigint(type_ident) => {
-                typescript_record(fields, indent, |field, _, inner_indent| {
-                    typescript_default(&field.type_ident, inner_indent)
-                })
-            }
-            other @ (TypeIdent::Unit
-            | TypeIdent::ID
-            | TypeIdent::Int
-            | TypeIdent::Float
-            | TypeIdent::BigDecimal
-            | TypeIdent::Address
-            | TypeIdent::String
-            | TypeIdent::StrictHex
-            | TypeIdent::Hex
-            | TypeIdent::Bytes
-            | TypeIdent::Json
-            | TypeIdent::Bool
-            | TypeIdent::Unknown
-            | TypeIdent::Timestamp
-            | TypeIdent::SchemaEnum(_)
-            | TypeIdent::Option(_)
-            | TypeIdent::Tuple(_)
-            | TypeIdent::Record(_)
-            | TypeIdent::GenericParam(_)
-            | TypeIdent::TypeApplication { .. }) => {
-                typescript(other, &other.get_default_value_typescript(), indent)
-            }
-        }
-    }
 }
 
 use super::env_template;
 use crate::{
     config_parsing::{
+        abi_compat::AbiType,
         entity_parsing::{Field, FieldType},
         event_parsing::abi_to_type_ident,
         indexer_config::{self, Ecosystem, EventKind, IndexerConfig},
@@ -248,6 +213,7 @@ use crate::{
     utils::text::{Capitalize, CapitalizedOptions},
 };
 use anyhow::{Context, Result};
+use itertools::Itertools;
 use nested_params::{FlattenedEventParam, flatten_event_inputs};
 use std::{path::Path, vec};
 
@@ -362,7 +328,7 @@ impl Contract {
         let entity_name = format!("{}_{}", contract_name, event_name);
         let entity_id = format!("{}_0_0", chain_id);
 
-        let has_address_param = first_event.params.iter().any(|p| p.is_eth_address);
+        let has_address_param = first_event.params.iter().any(|p| p.holds_address);
 
         let mut content = String::new();
 
@@ -409,7 +375,7 @@ impl Contract {
                 for param in &first_event.params {
                     content.push_str(&format!(
                         "        {}: {},\n",
-                        param.js_name, param.default_value_typescript
+                        param.js_name, param.simulated_value
                     ));
                 }
                 content.push_str("      },\n");
@@ -443,9 +409,10 @@ impl Contract {
             ));
             content.push_str(&format!("      id: \"{}\",\n", entity_id));
             for param in &first_event.params {
+                let value = format!("event.params.{}", param.event_key.original);
                 let value = match &param.json_type {
-                    Some(json_type) => json_value::typescript_default(json_type, "      "),
-                    None => format!("event.params.{}", param.js_name),
+                    Some(json_type) => json_value::typescript(json_type, &value, "      "),
+                    None => value,
                 };
                 content.push_str(&format!(
                     "      {}: {},\n",
@@ -580,27 +547,68 @@ pub(crate) struct Param {
     ///Runtime event-object key. Same as the param name.
     event_key: CapitalizedOptions,
     graphql_type: FieldType,
-    is_eth_address: bool,
+    ///Whether an address appears anywhere in the param, which the generated
+    ///test then writes as `TestHelpers.Addresses.defaultAddress`.
+    holds_address: bool,
+    ///The value the generated test simulates for the param.
+    simulated_value: String,
     ///Set when the param is a tuple (struct), `tuple[]`, or `tuple[N]`, which
     ///is stored in a Json entity field and has to be converted to JSON first.
     json_type: Option<TypeIdent>,
-    default_value_typescript: String,
+}
+
+///A value of `kind` that simulate accepts: zero, empty or the default
+///address, at the full length simulate checks for `bytesN` and `T[N]`.
+fn simulated_value(kind: &AbiType) -> String {
+    match kind {
+        AbiType::Bool => "false".to_string(),
+        AbiType::Uint(_) | AbiType::Int(_) => "0n".to_string(),
+        AbiType::Address => "TestHelpers.Addresses.defaultAddress".to_string(),
+        AbiType::String => "\"default string value\"".to_string(),
+        AbiType::Bytes => "\"0x\" as const".to_string(),
+        AbiType::FixedBytes(len) => format!("\"0x{}\" as const", "00".repeat(*len)),
+        AbiType::Function => {
+            unreachable!("Function type should be filtered out before reaching here")
+        }
+        AbiType::Array(_) => "[]".to_string(),
+        AbiType::FixedArray(inner, len) => {
+            format!("[{}]", vec![simulated_value(inner); *len].join(", "))
+        }
+        AbiType::Tuple(fields) => {
+            let entries = fields
+                .iter()
+                .enumerate()
+                .map(|(position, field)| {
+                    let key = field.name.clone().unwrap_or_else(|| position.to_string());
+                    format!("{key}: {}", simulated_value(&field.kind))
+                })
+                .join(", ");
+            format!("{{{entries}}}")
+        }
+    }
+}
+
+fn holds_address(kind: &AbiType) -> bool {
+    match kind {
+        AbiType::Address => true,
+        AbiType::Array(inner) | AbiType::FixedArray(inner, _) => holds_address(inner),
+        AbiType::Tuple(fields) => fields.iter().any(|field| holds_address(&field.kind)),
+        AbiType::Bool
+        | AbiType::Uint(_)
+        | AbiType::Int(_)
+        | AbiType::String
+        | AbiType::Bytes
+        | AbiType::FixedBytes(_)
+        | AbiType::Function => false,
+    }
 }
 
 impl Param {
     fn from_event_param(flattened_event_param: FlattenedEventParam) -> Result<Self> {
-        use crate::config_parsing::abi_compat::AbiType;
-
         let event_param = &flattened_event_param.event_param;
         // Every shape below follows what the handler receives.
         let kind = event_param.received_kind();
         let type_ident = abi_to_type_ident(&kind);
-        // Simulate takes a bytesN param only at its full length.
-        let default_value_typescript = if let AbiType::FixedBytes(len) = kind {
-            format!("\"0x{}\" as const", "00".repeat(len))
-        } else {
-            type_ident.get_default_value_typescript()
-        };
 
         // Detect tuple / array-of-tuple params. These get flattened to a
         // single JSON entity column instead of per-field expansion, so the
@@ -620,9 +628,9 @@ impl Param {
                     event_param.name
                 ),
             )?,
-            is_eth_address: matches!(kind, AbiType::Address),
+            holds_address: holds_address(&kind),
+            simulated_value: simulated_value(&kind),
             json_type,
-            default_value_typescript,
         })
     }
 }
@@ -946,8 +954,8 @@ mod test {
     }
 
     #[test]
-    fn params_are_stored_and_simulated_as_the_handler_receives_them() {
-        let template = get_test_template_helper("indexed-hashed-events-config.yaml");
+    fn generated_test_values_are_ones_simulate_accepts() {
+        let template = get_test_template_helper("simulate-defaults-config.yaml");
         let contract = &template.imported_contracts[0];
         insta::assert_snapshot!(format!(
             "{}\n// ---- handler ----\n{}\n// ---- test ----\n{}",
