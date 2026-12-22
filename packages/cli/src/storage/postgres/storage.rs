@@ -1111,7 +1111,8 @@ impl Storage {
                 Ok(ProgressDiff {
                     chain_id: cell(row, 0)?,
                     events_processed: cell(row, 1)?,
-                    progress_block: cell(row, 2)?,
+                    first_removed_block: cell(row, 2)?,
+                    last_kept_block: cell(row, 3)?,
                 })
             })
             .collect()

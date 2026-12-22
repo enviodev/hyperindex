@@ -595,13 +595,21 @@ let captureRefusal = () => {
   }
 }
 
-// Runs `answer` over what the source has pending, then settles the indexer, in
-// waves until a settle leaves nothing to answer. Ends on the indexer's state
+// Runs `answer` over what the source, and its `sibling` if given, has pending,
+// then settles the indexer, in waves until a settle leaves nothing to answer. Ends on the indexer's state
 // rather than after a number of turns, which slow storage outlasts.
-let answerUntilSettled = async (~indexer: IndexerRunner.t, ~source: ScriptedSource.t, answer) => {
+let answerUntilSettled = async (
+  ~indexer: IndexerRunner.t,
+  ~source: ScriptedSource.t,
+  ~sibling: option<ScriptedSource.t>=?,
+  answer,
+) => {
+  let sources = [source]->Array.concat(sibling->Option.mapOr([], sibling => [sibling]))
   let hasPending = () =>
-    source.pendingItemsQueries->Utils.Array.notEmpty ||
-      source.getBlockHashesCalls->Utils.Array.notEmpty
+    sources->Array.some(source =>
+      source.pendingItemsQueries->Utils.Array.notEmpty ||
+        source.getBlockHashesCalls->Utils.Array.notEmpty
+    )
   let waves = ref(0)
   let isDone = ref(false)
   while !isDone.contents && waves.contents < 1000 {

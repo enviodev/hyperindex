@@ -642,10 +642,22 @@ pub(crate) fn rollback_progress_diff(
 ) -> anyhow::Result<String> {
     let bounds = bounds(sequence, Some("chain_id"), "t")?;
     Ok(format!(
-        "SELECT t.\"chain_id\"::int8, SUM(t.\"events_processed\")::int8, \
-         MIN(t.\"block_number\") - 1\nFROM \"{pg_schema}\".\"{CHECKPOINTS}\" t{}\nWHERE \
-         t.\"id\" > {}\nGROUP BY t.\"chain_id\";",
-        bounds.join, bounds.checkpoint_id
+        "SELECT removed.\"chain_id\"::int8, removed.\"events_processed\", removed.\"first_block\", (\n  \
+         SELECT kept.\"block_number\"\n  \
+         FROM \"{pg_schema}\".\"{CHECKPOINTS}\" kept\n  \
+         WHERE kept.\"chain_id\" = removed.\"chain_id\" AND kept.\"id\" <= removed.\"floor_id\"\n  \
+         ORDER BY kept.\"id\" DESC\n  \
+         LIMIT 1\n\
+         )\n\
+         FROM (\n  \
+         SELECT t.\"chain_id\", SUM(t.\"events_processed\")::int8 AS \"events_processed\", \
+         MIN(t.\"block_number\") AS \"first_block\", MIN({floor}::int8) AS \"floor_id\"\n  \
+         FROM \"{pg_schema}\".\"{CHECKPOINTS}\" t{join}\n  \
+         WHERE t.\"id\" > {floor}\n  \
+         GROUP BY t.\"chain_id\"\n\
+         ) removed;",
+        join = bounds.join,
+        floor = bounds.checkpoint_id,
     ))
 }
 

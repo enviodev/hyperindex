@@ -240,12 +240,17 @@ describe("Sibling-chain rollback with an in-flight query", () => {
       let victim = source(1)
       let sibling = source(137)
 
-      // The victim refetches from the rolled-back block 250, re-registering the
-      // pruned dynamic address when the block is re-delivered.
+      // Both victim partitions refetch from above block 200, its last kept checkpoint,
+      // re-registering the pruned dynamic address when its block is re-delivered.
       await victim.expectItemsQueries([
         {
           partitionId: "0",
-          fromBlock: 250,
+          fromBlock: 201,
+          reply: Respond({items: [registerPool(~block=250)], latestFetchedBlockNumber: 302}),
+        },
+        {
+          partitionId: "1",
+          fromBlock: 201,
           reply: Respond({items: [registerPool(~block=250)], latestFetchedBlockNumber: 302}),
         },
       ])
@@ -257,11 +262,6 @@ describe("Sibling-chain rollback with an in-flight query", () => {
         },
       ])
       await victim.expectItemsQueries([
-        {
-          partitionId: "1",
-          fromBlock: 250,
-          reply: Respond({items: [registerPool(~block=250)], latestFetchedBlockNumber: 302}),
-        },
         // The re-registered Pool address catches up on its own, since the
         // ChainWide partition's query went out before it was registered.
         {
@@ -275,7 +275,7 @@ describe("Sibling-chain rollback with an in-flight query", () => {
       t.expect(
         (progressAfterRollback, await victimProgress(indexer)),
         ~message="the victim chain gives back the progress the global rollback took, then catches up again",
-      ).toEqual((Some("249"), Some("302")))
+      ).toEqual((Some("200"), Some("302")))
     },
   )
 

@@ -114,7 +114,8 @@ impl Engine {
                 let events_processed = diff.events_processed as f64;
                 Ok(ProgressDiff {
                     chain_id: chain_id_from_js(diff.chain_id)?,
-                    progress_block: i64::from(diff.progress_block),
+                    first_removed_block: i64::from(diff.first_removed_block),
+                    last_kept_block: diff.last_kept_block.map(i64::from),
                     events_processed,
                 })
             })

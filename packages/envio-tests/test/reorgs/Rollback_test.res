@@ -1692,12 +1692,12 @@ describe("E2E rollback tests", () => {
         await indexer.metric("envio_progress_block"),
         ~message="Progress block number after rollback",
       ).toEqual([
-        {value: "105", labels: dict{"chainId": "100"}},
-        // Chain 1337 forked at 103. Blocks 104-105 held no events on the
-        // orphaned chain, so no checkpoint of its own survives between the two,
-        // but the chain replacing them can have events there, so the rollback
-        // leaves it at the fork rather than at the block below its next
-        // checkpoint.
+        // Blocks 104-105 held no events on either chain, so no checkpoint
+        // survives between 103 and 106. Chain 1337 forked at 103, and the chain
+        // replacing it can have events there. Chain 100 can have a reorg of its
+        // own nobody has seen yet, so it goes back to its last kept checkpoint
+        // too, whose hash the refetch is checked against.
+        {value: "103", labels: dict{"chainId": "100"}},
         {value: "103", labels: dict{"chainId": "1337"}},
       ])
       t.expect(
@@ -1717,14 +1717,13 @@ describe("E2E rollback tests", () => {
         {partitionId: "0", fromBlock: 104, toBlock: Unbounded, retryCount: 0, reply: LeavePending},
       ])
       // Chain 100: partition KEPT (lfb <= target), chunk history preserved.
-      // chunkRange=3 -> chunkSize=ceil(3*1.8)=6, tiled uniformly from 106 and
-      // stopping at the alignment cap (chain 1337's fork block plus
-      // `ALIGNMENT_MARGIN` of chain 100's range).
+      // chunkRange=3 -> chunkSize=ceil(3*1.8)=6, tiled uniformly from 104 up
+      // to the 12 chunks a partition may have in flight.
       await sourceMock100.expectItemsQueries([
         {
           partitionId: "0",
-          fromBlock: 106,
-          toBlock: Bounded(111),
+          fromBlock: 104,
+          toBlock: Bounded(109),
           retryCount: 0,
           reply: Respond({
             items: [
@@ -1756,64 +1755,78 @@ describe("E2E rollback tests", () => {
         },
         {
           partitionId: "0",
-          fromBlock: 112,
-          toBlock: Bounded(117),
+          fromBlock: 110,
+          toBlock: Bounded(115),
           retryCount: 0,
           reply: LeavePending,
         },
         {
           partitionId: "0",
-          fromBlock: 118,
-          toBlock: Bounded(123),
+          fromBlock: 116,
+          toBlock: Bounded(121),
           retryCount: 0,
           reply: LeavePending,
         },
         {
           partitionId: "0",
-          fromBlock: 124,
-          toBlock: Bounded(129),
+          fromBlock: 122,
+          toBlock: Bounded(127),
           retryCount: 0,
           reply: LeavePending,
         },
         {
           partitionId: "0",
-          fromBlock: 130,
-          toBlock: Bounded(135),
+          fromBlock: 128,
+          toBlock: Bounded(133),
           retryCount: 0,
           reply: LeavePending,
         },
         {
           partitionId: "0",
-          fromBlock: 136,
-          toBlock: Bounded(141),
+          fromBlock: 134,
+          toBlock: Bounded(139),
           retryCount: 0,
           reply: LeavePending,
         },
         {
           partitionId: "0",
-          fromBlock: 142,
-          toBlock: Bounded(147),
+          fromBlock: 140,
+          toBlock: Bounded(145),
           retryCount: 0,
           reply: LeavePending,
         },
         {
           partitionId: "0",
-          fromBlock: 148,
-          toBlock: Bounded(153),
+          fromBlock: 146,
+          toBlock: Bounded(151),
           retryCount: 0,
           reply: LeavePending,
         },
         {
           partitionId: "0",
-          fromBlock: 154,
-          toBlock: Bounded(159),
+          fromBlock: 152,
+          toBlock: Bounded(157),
           retryCount: 0,
           reply: LeavePending,
         },
         {
           partitionId: "0",
-          fromBlock: 160,
+          fromBlock: 158,
           toBlock: Bounded(163),
+          retryCount: 0,
+          reply: LeavePending,
+        },
+        {
+          partitionId: "0",
+          fromBlock: 164,
+          toBlock: Bounded(169),
+          retryCount: 0,
+          reply: LeavePending,
+        },
+        {
+          partitionId: "0",
+          fromBlock: 170,
+          toBlock: Bounded(175),
           retryCount: 0,
           reply: LeavePending,
         },
@@ -1856,8 +1869,8 @@ describe("E2E rollback tests", () => {
             id: 10n,
             eventsProcessed: 0,
             chainId: 100->ChainId.fromInt,
-            blockNumber: 111,
-            blockHash: Js.Null.Value(ScriptedSource.evmBlockHash("0x0111")),
+            blockNumber: 109,
+            blockHash: Js.Null.Value(ScriptedSource.evmBlockHash("0x0109")),
           },
         ],
         [
@@ -2198,12 +2211,12 @@ describe("E2E rollback tests", () => {
         {partitionId: "0", fromBlock: 104, toBlock: Unbounded, retryCount: 0, reply: LeavePending},
       ])
       // Chain 100: partition KEPT, chunk history preserved.
-      // chunkRange=3 -> chunkSize=6, first uniform chunk is 106-111.
+      // chunkRange=3 -> chunkSize=6, first uniform chunk is 104-109.
       await sourceMock100.expectItemsQueries([
         {
           partitionId: "0",
-          fromBlock: 106,
-          toBlock: Bounded(111),
+          fromBlock: 104,
+          toBlock: Bounded(109),
           retryCount: 0,
           reply: Respond({
             items: [
@@ -2273,8 +2286,8 @@ describe("E2E rollback tests", () => {
             id: 10n,
             eventsProcessed: 0,
             chainId: 100->ChainId.fromInt,
-            blockNumber: 111,
-            blockHash: Js.Null.Value(ScriptedSource.evmBlockHash("0x0111")),
+            blockNumber: 109,
+            blockHash: Js.Null.Value(ScriptedSource.evmBlockHash("0x0109")),
           },
         ],
         [
@@ -3671,17 +3684,16 @@ describe("E2E rollback tests", () => {
       await sourceMock1337.expectItemsQueries([
         {partitionId: "0", fromBlock: 104, toBlock: Unbounded, retryCount: 0, reply: LeavePending},
       ])
-      // Chain 100 refetches from block 106 after rollback: its in-flight
+      // Chain 100 refetches from block 104 after rollback: its in-flight
       // checkpoint was flushed and included in the progress diff.
       // Partition kept (lfb <= target), chunk history preserved.
-      // chunkRange=3 -> chunkSize=6, tiled uniformly from 106 and stopping at
-      // the alignment cap (chain 1337's fork block plus
-      // `ALIGNMENT_MARGIN` of chain 100's range).
+      // chunkRange=3 -> chunkSize=6, tiled uniformly from 104 up to
+      // the 12 chunks a partition may have in flight.
       await sourceMock100.expectItemsQueries([
         {
           partitionId: "0",
-          fromBlock: 106,
-          toBlock: Bounded(111),
+          fromBlock: 104,
+          toBlock: Bounded(109),
           retryCount: 0,
           reply: Respond({
             items: [
@@ -3702,64 +3714,78 @@ describe("E2E rollback tests", () => {
         },
         {
           partitionId: "0",
-          fromBlock: 112,
-          toBlock: Bounded(117),
+          fromBlock: 110,
+          toBlock: Bounded(115),
           retryCount: 0,
           reply: LeavePending,
         },
         {
           partitionId: "0",
-          fromBlock: 118,
-          toBlock: Bounded(123),
+          fromBlock: 116,
+          toBlock: Bounded(121),
           retryCount: 0,
           reply: LeavePending,
         },
         {
           partitionId: "0",
-          fromBlock: 124,
-          toBlock: Bounded(129),
+          fromBlock: 122,
+          toBlock: Bounded(127),
           retryCount: 0,
           reply: LeavePending,
         },
         {
           partitionId: "0",
-          fromBlock: 130,
-          toBlock: Bounded(135),
+          fromBlock: 128,
+          toBlock: Bounded(133),
           retryCount: 0,
           reply: LeavePending,
         },
         {
           partitionId: "0",
-          fromBlock: 136,
-          toBlock: Bounded(141),
+          fromBlock: 134,
+          toBlock: Bounded(139),
           retryCount: 0,
           reply: LeavePending,
         },
         {
           partitionId: "0",
-          fromBlock: 142,
-          toBlock: Bounded(147),
+          fromBlock: 140,
+          toBlock: Bounded(145),
           retryCount: 0,
           reply: LeavePending,
         },
         {
           partitionId: "0",
-          fromBlock: 148,
-          toBlock: Bounded(153),
+          fromBlock: 146,
+          toBlock: Bounded(151),
           retryCount: 0,
           reply: LeavePending,
         },
         {
           partitionId: "0",
-          fromBlock: 154,
-          toBlock: Bounded(159),
+          fromBlock: 152,
+          toBlock: Bounded(157),
           retryCount: 0,
           reply: LeavePending,
         },
         {
           partitionId: "0",
-          fromBlock: 160,
+          fromBlock: 158,
           toBlock: Bounded(163),
+          retryCount: 0,
+          reply: LeavePending,
+        },
+        {
+          partitionId: "0",
+          fromBlock: 164,
+          toBlock: Bounded(169),
+          retryCount: 0,
+          reply: LeavePending,
+        },
+        {
+          partitionId: "0",
+          fromBlock: 170,
+          toBlock: Bounded(175),
           retryCount: 0,
           reply: LeavePending,
         },

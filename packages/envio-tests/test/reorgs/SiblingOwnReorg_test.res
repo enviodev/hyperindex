@@ -1,0 +1,275 @@
+open Vitest
+
+// A chain a sibling's reorg takes back drops the block hashes above where it
+// lands, and only a refetch that starts right above a hash it still keeps can
+// tell that the chain had a reorg of its own. Every chain here ends up on a
+// fork the indexer has not been told about: what it stores at the end has to
+// come from that fork alone.
+let configYaml = (~name) =>
+  `
+name: ${name}
+contracts:
+  - name: Token
+    events:
+      - event: Transfer(uint256 value)
+chains:
+  - id: 100
+    rpc:
+      url: https://rpc100.example.test
+      for: sync
+    start_block: 1
+    max_reorg_depth: 199
+    contracts:
+      - name: Token
+        address: "0x0000000000000000000000000000000000000001"
+  - id: 1337
+    rpc:
+      url: https://rpc1337.example.test
+      for: sync
+    start_block: 1
+    max_reorg_depth: 199
+    contracts:
+      - name: Token
+        address: "0x0000000000000000000000000000000000000001"
+`
+
+// Default cross-chain entities, so a reorg on one chain takes both back.
+let schema = `
+type Seen {
+  id: ID!
+  value: BigInt!
+}
+type Runs {
+  id: ID!
+  count: Int!
+}
+`
+
+let onTransfer = `
+import { indexer } from "envio";
+
+indexer.onEvent({ contract: "Token", event: "Transfer" }, async ({ event, context }) => {
+  context.Seen.set({ id: context.chain.id + "-" + event.block.number, value: event.params.value });
+});
+`
+
+let scenario = Scenario.make(
+  ~configYaml=configYaml(~name="sibling-own-reorg"),
+  ~schema,
+  ~handlers=onTransfer,
+)
+
+// A block handler selecting no fields runs on blocks no source reads, so its
+// checkpoint, at block 130, has no hash.
+let blockHandlerScenario = Scenario.make(
+  ~configYaml=configYaml(~name="sibling-own-reorg-block-handler"),
+  ~schema,
+  ~handlers=onTransfer ++ `
+indexer.onBlock(
+  {
+    name: "runs",
+    where: ({ chain }) =>
+      chain.id === 100 ? { block: { number: { _gte: 130, _lte: 130 } } } : false,
+  },
+  async ({ block, context }) => {
+    const runs = await context.Runs.getOrCreate({ id: "" + block.number, count: 0 });
+    context.Runs.set({ ...runs, count: runs.count + 1 });
+  },
+);
+`,
+)
+
+type seen = {id: string, value: bigint}
+type runs = {id: string, count: int}
+
+let transfer = (block, value: bigint): ScriptedSource.itemMock => {
+  event: "Token.Transfer",
+  blockNumber: block,
+  logIndex: 0,
+  params: dict{"value": value->(Utils.magic: bigint => unknown)},
+}
+
+// The chain a source serves: its events, and the first block of the fork it is
+// on, whose hashes differ from the ones first served.
+type served = {transfers: array<ScriptedSource.itemMock>, forkedFrom?: int}
+
+let hashOn = (served, blockNumber) =>
+  switch served.forkedFrom {
+  | Some(forkedFrom) if blockNumber >= forkedFrom => `0x${blockNumber->Int.toString}a`
+  | _ => `0x${blockNumber->Int.toString}`
+  }
+
+let answerFrom = (served, source: ScriptedSource.t, ~head) => {
+  if source.getBlockHashesCalls->Array.length > 0 {
+    let requested = source.getBlockHashesCalls->Array.flat
+    source.getBlockHashesCalls->Utils.Array.clearInPlace
+    source.resolveGetBlockHashes(
+      requested->Array.map((blockNumber): ScriptedSource.blockData => {
+        blockNumber,
+        blockHash: served->hashOn(blockNumber),
+        blockTimestamp: blockNumber,
+      }),
+    )
+  }
+  source.pendingItemsQueries
+  ->Array.copy
+  ->Array.forEach(query => {
+    let toBlock = switch query.toBlock {
+    | Bounded(toBlock) => Pervasives.min(toBlock, head)
+    | Unbounded => head
+    }
+    (query->ScriptedSource.control).respond({
+      items: served.transfers->Array.filter(item =>
+        item.blockNumber >= query.fromBlock && item.blockNumber <= toBlock
+      ),
+      latestFetchedBlockNumber: toBlock,
+      latestFetchedBlockHash: served->hashOn(toBlock),
+      prevRangeLastBlock: {
+        blockNumber: query.fromBlock - 1,
+        blockHash: served->hashOn(query.fromBlock - 1),
+      },
+    })
+  })
+}
+
+let sources: array<Scenario.sourceMock> = [
+  {chain: 100, methods: [#getHeightOrThrow, #getItemsOrThrow, #getBlockHashes]},
+  {chain: 1337, methods: [#getHeightOrThrow, #getItemsOrThrow, #getBlockHashes]},
+]
+
+// Both chains read blocks 101 to 110, then 111 to 150, each range ending on an
+// event. Chain 1337 then turns out reorged above block 110, while chain 100
+// silently moves to `fork`: the rollback takes chain 100 back over block 150.
+let reorgBothChains = async (
+  ~indexer: IndexerRunner.t,
+  ~source: (int, ~index: int=?) => ScriptedSource.t,
+  ~fork: served,
+) => {
+  let source100 = source(100)
+  let source1337 = source(1337)
+  let _ = await Promise.all2((
+    Scenario.enterReorgThreshold(~indexer, ~source=source100),
+    Scenario.enterReorgThreshold(~indexer, ~source=source1337),
+  ))
+  for index in 0 to 1 {
+    let (fromBlock, latestFetchedBlockNumber) = index === 0 ? (101, 110) : (111, 150)
+    let reply = ScriptedSource.Respond({
+      items: [transfer(latestFetchedBlockNumber, 1n)],
+      latestFetchedBlockNumber,
+    })
+    await source100.expectItemsQueries([{fromBlock, reply}])
+    await source1337.expectItemsQueries([{fromBlock, reply}])
+    await indexer.getBatchWritePromise()
+  }
+
+  let sibling = {transfers: [transfer(110, 1n), transfer(150, 2n)], forkedFrom: 111}
+  // What chain 100 asked for before the rollback is void.
+  source100.dropPendingCalls()
+  let reorgsBefore = source1337.reorgCallCount()
+  await source1337.expectItemsQueries([
+    {
+      fromBlock: 151,
+      reply: Respond({
+        items: [],
+        prevRangeLastBlock: {blockNumber: 150, blockHash: "0x150a"},
+      }),
+    },
+    // The ranges above, void once the reorg is found.
+    {partitionId: "0", reply: LeavePending},
+  ])
+  await Scenario.waitUntil(
+    () => source1337.reorgCallCount() > reorgsBefore,
+    ~message="chain 1337's reorg to be detected",
+  )
+  await Scenario.answerUntilSettled(~indexer, ~source=source1337, ~sibling=source100, () => {
+    sibling->answerFrom(source1337, ~head=300)
+    fork->answerFrom(source100, ~head=300)
+  })
+  await indexer.waitUntilIdle()
+}
+
+let seen = async (indexer: IndexerRunner.t): array<seen> =>
+  (await indexer.query("Seen"))->Array.toSorted((a: seen, b: seen) => String.compare(a.id, b.id))
+
+describe("A chain with its own reorg, rolled back by a sibling's", () => {
+  scenario->Scenario.it(
+    "drops the orphaned rows it wrote below where the sibling's rollback took it",
+    ~sources,
+    ~reorgThresholdReadyTolerance=0,
+    async (~t, ~indexer, ~source) => {
+      await reorgBothChains(
+        ~indexer,
+        ~source,
+        ~fork={transfers: [transfer(120, 3n)], forkedFrom: 105},
+      )
+      t.expect(await seen(indexer)).toEqual([
+        {id: "100-120", value: 3n},
+        {id: "1337-110", value: 1n},
+        {id: "1337-150", value: 2n},
+      ])
+    },
+  )
+
+  scenario->Scenario.it(
+    "indexes the fork's events between its last kept block and the first one rolled back",
+    ~sources,
+    ~reorgThresholdReadyTolerance=0,
+    async (~t, ~indexer, ~source) => {
+      await reorgBothChains(
+        ~indexer,
+        ~source,
+        ~fork={transfers: [transfer(110, 1n), transfer(120, 3n)], forkedFrom: 111},
+      )
+      t.expect(await seen(indexer)).toEqual([
+        {id: "100-110", value: 1n},
+        {id: "100-120", value: 3n},
+        {id: "1337-110", value: 1n},
+        {id: "1337-150", value: 2n},
+      ])
+    },
+  )
+
+  let runsAndSeen = async (indexer: IndexerRunner.t) => (
+    (await indexer.query("Runs"): array<runs>),
+    await seen(indexer),
+  )
+
+  blockHandlerScenario->Scenario.it(
+    "finds its reorg below a block handler's run whose block has no hash",
+    ~sources,
+    ~reorgThresholdReadyTolerance=0,
+    async (~t, ~indexer, ~source) => {
+      await reorgBothChains(
+        ~indexer,
+        ~source,
+        ~fork={transfers: [transfer(120, 3n)], forkedFrom: 105},
+      )
+      t.expect(await runsAndSeen(indexer)).toEqual((
+        [{id: "130", count: 1}],
+        [{id: "100-120", value: 3n}, {id: "1337-110", value: 1n}, {id: "1337-150", value: 2n}],
+      ))
+    },
+  )
+
+  blockHandlerScenario->Scenario.it(
+    "runs a block handler once on a block the rollback kept",
+    ~sources,
+    ~reorgThresholdReadyTolerance=0,
+    async (~t, ~indexer, ~source) => {
+      await reorgBothChains(
+        ~indexer,
+        ~source,
+        ~fork={transfers: [transfer(110, 1n), transfer(150, 1n)]},
+      )
+      t.expect(await runsAndSeen(indexer)).toEqual((
+        [{id: "130", count: 1}],
+        [
+          {id: "100-110", value: 1n},
+          {id: "100-150", value: 1n},
+          {id: "1337-110", value: 1n},
+          {id: "1337-150", value: 2n},
+        ],
+      ))
+    },
+  )
+})

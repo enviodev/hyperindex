@@ -174,10 +174,12 @@ pub(crate) struct ReorgCheckpoint {
     pub block_hash: String,
 }
 
+/// What a rollback removes of a chain's checkpoints, and where it stops.
 pub(crate) struct ProgressDiff {
     pub chain_id: i64,
     pub events_processed: i64,
-    pub progress_block: i32,
+    pub first_removed_block: i32,
+    pub last_kept_block: Option<i32>,
 }
 
 #[cfg(test)]
