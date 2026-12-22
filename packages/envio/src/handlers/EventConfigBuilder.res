@@ -85,6 +85,16 @@ let rec componentsToObjectSchema = (
   }
 }
 
+// Whether the log carries the keccak256 hash of the param's value rather than
+// the value: an indexed param of a dynamic type (string, bytes, an array or a
+// tuple). The handler receives that hash as a hex string.
+let isLoggedAsHash = (p: paramMeta) =>
+  p.indexed &&
+  (p.abiType == "string" ||
+  p.abiType == "bytes" ||
+  p.abiType->String.endsWith("]") ||
+  p.abiType->String.startsWith("("))
+
 // ============== Build paramsRawEventSchema ==============
 
 let buildParamsSchema = (params: array<paramMeta>): S.t<Internal.eventParams> => {
@@ -96,14 +106,16 @@ let buildParamsSchema = (params: array<paramMeta>): S.t<Internal.eventParams> =>
     S.object(s => {
       let dict = Dict.make()
       params->Array.forEach(p => {
-        // Indexed structs arrive as keccak256 topic hashes (single hex
-        // strings), so they keep the positional/leaf path; only non-indexed
-        // tuple params get the named-object shape that the HyperSync decoder
-        // (componentsToRemapper) produces.
-        let paramSchema = switch p.components {
-        | Some(components) if !p.indexed =>
-          componentsToObjectSchema(~leafSchema=abiTypeToSchema, p.abiType, components)
-        | _ => abiTypeToSchema(p.abiType)
+        // Only non-indexed tuple params get the named-object shape that the
+        // HyperSync decoder (componentsToRemapper) produces.
+        let paramSchema = if isLoggedAsHash(p) {
+          S.string->S.toUnknown
+        } else {
+          switch p.components {
+          | Some(components) =>
+            componentsToObjectSchema(~leafSchema=abiTypeToSchema, p.abiType, components)
+          | None => abiTypeToSchema(p.abiType)
+          }
         }
         dict->Dict.set(p.name, s.field(p.name, paramSchema))
       })

@@ -10,7 +10,7 @@ use alloy_primitives::{Address, FixedBytes, I256, U256};
 use serde_json::Value;
 
 use super::registration::ParamMeta;
-use super::topic_encoding::{coerce_json_value, topic_of};
+use super::topic_encoding::{coerce_json_value, is_hashed_when_indexed, topic_of};
 use crate::ecosystems::simulated_value::{
     self as value, PlaceholderAddresses, ValueError, ValueResult, WrittenAddress, array, at_index,
     at_key, expected, integer, shown,
@@ -47,7 +47,7 @@ pub(crate) fn encode_log(
             })?;
             let components = param.components.as_deref();
             let given = entries.get(&param.name);
-            if param.indexed && is_hashed(&ty) {
+            if param.indexed && is_hashed_when_indexed(&ty) {
                 topics.push(match given {
                     Some(given) => hash_topic(&ty, components, given, &param.abi_type)?,
                     None => [0; 32],
@@ -85,19 +85,6 @@ pub(crate) fn encode_log(
         topics,
         data: DynSolValue::Tuple(body).abi_encode_params(),
     })
-}
-
-/// Whether an indexed param of `ty` is logged as the keccak256 hash of its
-/// value rather than the value itself.
-fn is_hashed(ty: &DynSolType) -> bool {
-    matches!(
-        ty,
-        DynSolType::String
-            | DynSolType::Bytes
-            | DynSolType::Array(_)
-            | DynSolType::FixedArray(..)
-            | DynSolType::Tuple(_)
-    )
 }
 
 /// The topic of an indexed param logged as a hash: the 32-byte hash a test
