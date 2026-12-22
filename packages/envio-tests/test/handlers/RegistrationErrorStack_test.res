@@ -26,7 +26,7 @@ describe("An invalid registration", () => {
     );
 
     t.expect(error?.stack?.replaceAll(process.cwd(), ".")).toBe(
-      "Error: Invalid where configuration. Unknown field \\"parmas\\". Indexed parameter filters must be nested under \\\`params\\\` and block-range filters under \\\`block\\\`\\n    at file://./test/fixtures/invalid_where/Transfers.ts:5:9",
+      "Error: Invalid where configuration. Unknown field \\"parmas\\". Parameter filters must be nested under \\\`params\\\` and block-range filters under \\\`block\\\`\\n    at file://./test/fixtures/invalid_where/Transfers.ts:5:9",
     );
   });
 });

@@ -59,7 +59,7 @@ describe("onEvent where errors", () => {
 
   it("names a top-level key that is neither params nor block", (t) => {
     t.expect(errorOf({ blocks: { number: { _gte: 10 } } })).toBe(
-      'Invalid where configuration. Unknown field "blocks". Indexed parameter filters must be nested under \\\`params\\\` and block-range filters under \\\`block\\\`',
+      'Invalid where configuration. Unknown field "blocks". Parameter filters must be nested under \\\`params\\\` and block-range filters under \\\`block\\\`',
     );
   });
 
@@ -69,18 +69,23 @@ describe("onEvent where errors", () => {
     );
   });
 
-  it("names a param the event doesn't index", (t) => {
+  it("names a param the event doesn't have, or that no filter can test", (t) => {
     t.expect({
       missing: errorOf({ params: { from: ZERO, to: ZERO } }, "Burn"),
-      notIndexed: errorOf({ params: { value: 1n } }, "Burn"),
+      noOrder: errorOf({ params: { from: { _gt: ZERO } } }, "Burn"),
+      addressesOfNotIndexed: errorOf(({ chain }: any) => ({
+        params: { value: chain.ERC20.addresses },
+      })),
       ownProtoKey: errorOf({ params: JSON.parse('{"__proto__": "0x0"}') }),
     }).toEqual({
       missing:
-        'Invalid where configuration. The event doesn\\'t have an indexed parameter "to" and can\\'t use it for filtering',
-      notIndexed:
-        'Invalid where configuration. The event doesn\\'t have an indexed parameter "value" and can\\'t use it for filtering',
+        'Invalid where configuration. The event doesn\\'t have a parameter "to" and can\\'t use it for filtering. Its parameters: from, value.',
+      noOrder:
+        'Invalid where configuration. The filter of the parameter "from" can\\'t be used: \\\`_gt\\\` compares integers, and the parameter\\'s type is address. Use \\\`_eq\\\` or \\\`_in\\\`.',
+      addressesOfNotIndexed:
+        'Invalid where configuration. The filter of the parameter "value" can\\'t be used: \\\`chain.<Contract>.addresses\\\` can only filter an indexed parameter.',
       ownProtoKey:
-        'Invalid where configuration. The event doesn\\'t have an indexed parameter "__proto__" and can\\'t use it for filtering',
+        'Invalid where configuration. The event doesn\\'t have a parameter "__proto__" and can\\'t use it for filtering. Its parameters: from, to, value.',
     });
   });
 

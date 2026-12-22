@@ -13,6 +13,7 @@ use crate::ecosystems::evm::fields::{EvmBlockField, EvmTxField};
 use crate::ecosystems::evm::format::{
     AccessList as AccessListItem, Authorization as AuthorizationItem, encode_address, map_i64,
 };
+use crate::ecosystems::evm::log_filter::LogContent;
 use crate::js_number::u64_to_js;
 
 pub(crate) mod log_column {
@@ -42,7 +43,7 @@ pub(crate) fn logs_schema() -> Schema {
 pub(crate) struct LogView<'a> {
     pub(crate) block_number: u64,
     pub(crate) address: &'a [u8],
-    pub(crate) topics: [Option<&'a [u8]>; 4],
+    pub(crate) content: LogContent<'a>,
 }
 
 impl<'a> LogView<'a> {
@@ -51,13 +52,17 @@ impl<'a> LogView<'a> {
         Some(LogView {
             block_number: row.block_number(),
             address: row.bytes_at(log_column::ADDRESS)?,
-            topics: std::array::from_fn(|topic| row.bytes_at(log_column::TOPIC0 + topic)),
+            content: LogContent {
+                topics: std::array::from_fn(|topic| row.bytes_at(log_column::TOPIC0 + topic)),
+                data: row.bytes_at(log_column::DATA).unwrap_or(&[]),
+            },
         })
     }
 
     /// Topics up to the last present one.
     pub(crate) fn topic_count(&self) -> usize {
-        self.topics
+        self.content
+            .topics
             .iter()
             .rposition(Option::is_some)
             .map_or(0, |last| last + 1)

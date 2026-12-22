@@ -1,8 +1,9 @@
 ---
 name: indexer-filters
 description: >-
-  Use when filtering events by indexed parameters to reduce processing volume.
-  The `where` option supports static filters, dynamic per-chain functions,
+  Use when a handler only cares about some of an event's logs, before writing
+  an `if (...) return` in it. The `where` option filters by any event parameter
+  with operators, static or per chain, and supports
   contract address filtering, and conditional enable/disable.
 metadata:
   managed-by: envio
@@ -10,9 +11,9 @@ metadata:
 
 # Event Filters (`where`)
 
-The `where` handler option filters events by indexed parameters and restricts the per-event block range. Works with or without `wildcard: true`.
+The `where` handler option filters events by their parameters and restricts the per-event block range. Works with or without `wildcard: true`.
 
-The filter value is a `{ params?, block? }` record. `params` can be a **single object** (AND-conjunction across indexed parameters) or an **array** of objects (OR across multiple AND-conjunctions). `block.number._gte` (or `block.height._gte` on Fuel) promotes to the event's **startBlock** and overrides the contract-level `start_block` from `config.yaml`.
+The filter value is a `{ params?, block? }` record. `params` can be a **single object** (AND-conjunction across parameters) or an **array** of objects (OR across multiple AND-conjunctions). `block.number._gte` (or `block.height._gte` on Fuel) promotes to the event's **startBlock** and overrides the contract-level `start_block` from `config.yaml`.
 
 ## Single Object Form
 
@@ -29,6 +30,28 @@ indexer.onEvent(
   },
 );
 ```
+
+## Operators and Non-Indexed Parameters
+
+Prefer `where` to an early `return` in the handler: a log it rejects never reaches JavaScript.
+
+```ts
+indexer.onEvent(
+  {
+    contract: "ERC20",
+    event: "Transfer",
+    where: { params: { value: { _gte: 1_000_000n }, to: { _in: WHITELISTED } } },
+  },
+  async ({ event, context }) => {
+    /* ... */
+  },
+);
+```
+
+- Integers take `_eq`, `_gt`, `_lt`, `_gte`, `_lte`, `_in`. Other types take `_eq` and `_in`. Several operators on one parameter must all hold.
+- `{ value: 1n }` is short for `{ value: { _eq: 1n } }`, and `{ to: [a, b] }` for `{ to: { _in: [a, b] } }`.
+- Values of an **indexed** parameter (not ranges) also narrow what is fetched, so filter by one when the event has it, above all with `wildcard: true`.
+- Non-indexed arrays and structs can't be filtered by.
 
 ## Array Form: Static Filters (OR)
 
@@ -148,7 +171,7 @@ indexer.onEvent(
 );
 ```
 
-On Fuel, key the block range on `block.height` instead of `block.number`. Fuel events have no indexed params, so a Fuel `where` takes only `block`. SVM has no event handlers.
+On Fuel, key the block range on `block.height` instead of `block.number`. A Fuel event's params can't be filtered by, so a Fuel `where` takes only `block`. SVM has no event handlers.
 
 ## Anonymous Events
 
@@ -178,7 +201,7 @@ indexer.onEvent(
 
 ## Filter Semantics
 
-- Filter fields inside each `params` entry correspond to the event's **indexed parameters** only
+- Filter fields inside each `params` entry are the event's parameters
 - Multiple entries in the `params` array → OR (match any)
 - Multiple fields in one entry → AND (match all)
 - Array value in a field → match any value in the array

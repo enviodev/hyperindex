@@ -745,20 +745,20 @@ if (0) {
 `)
   )
 
-  it("narrows onEvent where.params by indexed event params", _ =>
+  it("narrows onEvent where.params by event params", _ =>
     check(`
 import { indexer } from "envio";
-import type { Address, EvmOnEventWhere, SingleOrMultiple } from "envio";
+import type { Address, EventParamFilter, EvmOnEventWhere } from "envio";
 import { expectType } from "ts-expect";
 
 const ZERO: Address = "0x0000000000000000000000000000000000000000";
 
-// Transfer's indexed params (from/to) resolve the where.params filter, each
-// accepting a single value or an array (OR semantics).
+// Each param accepts a single value, an array (OR semantics) or operators.
 type TransferWhere = EvmOnEventWhere<
   {
-    readonly from?: SingleOrMultiple<Address>;
-    readonly to?: SingleOrMultiple<Address>;
+    readonly from?: EventParamFilter<Address>;
+    readonly to?: EventParamFilter<Address>;
+    readonly value?: EventParamFilter<bigint>;
   },
   "Token"
 >;
@@ -781,8 +781,17 @@ if (0) {
       contract: "Token",
       event: "Transfer",
       wildcard: true,
-      // @ts-expect-error - value is not an indexed param, so it isn't filterable
-      where: { params: { value: 1n } },
+      where: { params: { value: { _gte: 1n, _lt: 10n }, from: { _in: [ZERO] } } },
+    },
+    async () => {},
+  );
+  indexer.onEvent(
+    {
+      contract: "Token",
+      event: "Transfer",
+      wildcard: true,
+      // @ts-expect-error - an address has no order
+      where: { params: { from: { _gt: ZERO } } },
     },
     async () => {},
   );

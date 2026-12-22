@@ -2,6 +2,7 @@ use alloy_dyn_abi::{DecodedEvent, DynSolValue};
 
 use std::sync::Arc;
 
+use crate::ecosystems::evm::log_filter::LogFilters;
 use crate::hex::to_hex;
 use crate::js_value::JsTape;
 use crate::storage::rows::ReadKind;
@@ -17,7 +18,7 @@ pub struct ParamMeta {
 /// The full per-(event, chain) registration crossing the boundary once at
 /// client construction: decode metadata (`sighash`/`topic_count`/`params`),
 /// matching identity (`id`/`contract_name`/`is_wildcard`), and the fetch state
-/// queries are built from (`topic_filters`, field selections).
+/// queries are built from (`log_filters`, field selections).
 pub struct OnEventRegistrationInput {
     /// Chain-scoped sequential registration index; returned on every matched
     /// item so JS resolves the registration by array index.
@@ -38,7 +39,7 @@ pub struct OnEventRegistrationInput {
     pub params: Vec<ParamMeta>,
     /// The registration's resolved `where` in disjunctive normal form (outer
     /// array is OR), topic0 included. Empty means the event is never fetched.
-    pub topic_filters: Vec<crate::ecosystems::evm::topic_filter::TopicFilterInput>,
+    pub(crate) log_filters: LogFilters,
     /// Block fields this event's handler reads (HyperSync field selection).
     pub block_fields: Vec<crate::ecosystems::evm::fields::BlockField>,
     /// Transaction fields this event's handler reads (HyperSync field

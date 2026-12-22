@@ -3,18 +3,6 @@ use alloy_primitives::keccak256;
 use anyhow::{Context, Result, bail};
 use serde_json::Value;
 
-/// Encodes a user-facing handler filter value into the topic representation
-/// used by Solidity for an indexed event parameter.
-pub(crate) fn encode_indexed_topic_value(abi_type: &str, value: Value) -> Result<String> {
-    let ty = DynSolType::parse(abi_type)
-        .with_context(|| format!("Failed to parse indexed event ABI type `{abi_type}`"))?;
-    let value = coerce_json_value(&ty, value)
-        .with_context(|| format!("Invalid filter value for indexed ABI type `{abi_type}`"))?;
-
-    let topic = topic_of(&ty, value, abi_type)?;
-    Ok(format!("0x{}", faster_hex::hex_string(&topic)))
-}
-
 /// Whether an indexed param of `ty` is logged, and reaches handlers, as the
 /// keccak256 hash of its value rather than the value itself.
 pub(crate) fn is_hashed_when_indexed(ty: &DynSolType) -> bool {
@@ -137,12 +125,13 @@ pub(crate) fn coerce_json_value(ty: &DynSolType, value: Value) -> Result<DynSolV
                 .collect::<Result<Vec<_>>>()
                 .map(DynSolValue::Tuple)
         }
+        // Without the parser's own error, a diagram over several lines.
         (scalar_ty, Value::String(value)) => scalar_ty
             .coerce_str(&value)
-            .with_context(|| format!("Could not parse `{value}` as {scalar_ty}")),
+            .map_err(|_| anyhow::anyhow!("Could not parse `{value}` as {scalar_ty}")),
         (scalar_ty @ (DynSolType::Int(_) | DynSolType::Uint(_)), Value::Number(value)) => scalar_ty
             .coerce_str(&value.to_string())
-            .with_context(|| format!("Could not parse `{value}` as {scalar_ty}")),
+            .map_err(|_| anyhow::anyhow!("Could not parse `{value}` as {scalar_ty}")),
         (expected, actual) => bail!(
             "Expected a value compatible with {expected}, received {}",
             json_kind(&actual)
@@ -205,6 +194,16 @@ fn json_kind(value: &Value) -> &'static str {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    fn encode_indexed_topic_value(abi_type: &str, value: Value) -> Result<String> {
+        let ty = DynSolType::parse(abi_type)
+            .with_context(|| format!("Failed to parse indexed event ABI type `{abi_type}`"))?;
+        let value = coerce_json_value(&ty, value)
+            .with_context(|| format!("Invalid filter value for indexed ABI type `{abi_type}`"))?;
+
+        let topic = topic_of(&ty, value, abi_type)?;
+        Ok(format!("0x{}", faster_hex::hex_string(&topic)))
+    }
 
     #[test]
     fn encodes_dynamic_array_like_solidity() {

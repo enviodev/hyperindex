@@ -73,6 +73,7 @@ pub(crate) mod reserved_keywords {
         "EntityName",
         "Enum",
         "EnumName",
+        "EventParamFilter",
         "EvmAllBlockFields",
         "EvmAllTransactionFields",
         "EvmAnonymousOnEventWhere",

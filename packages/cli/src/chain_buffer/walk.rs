@@ -575,7 +575,6 @@ impl Walker<'_> {
         let Some(log) = LogView::of_row(row) else {
             return;
         };
-        let data = row.bytes_at(log_column::DATA).unwrap_or(&[]);
         let transaction_index = row.u32_at(log_column::TRANSACTION_INDEX).unwrap_or(0);
         let store = evm.matcher.read_store();
         let mut src_address = None;
@@ -583,7 +582,7 @@ impl Walker<'_> {
             if contract_register_only && !self.shared.has_contract_register(registration.index) {
                 return;
             }
-            let Some(params) = evm.decoder.decode(registration.index, &log.topics, data) else {
+            let Some(params) = evm.decoder.decode(registration.index, &log.content) else {
                 return;
             };
             let src_address = src_address

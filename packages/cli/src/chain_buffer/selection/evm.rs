@@ -4,7 +4,7 @@ use anyhow::{Context, Result};
 
 use crate::address_store::AddressSet;
 use crate::ecosystems::evm::fields::{BlockField, TransactionField};
-use crate::ecosystems::evm::topic_filter::{TopicFilter, TopicFilters};
+use crate::ecosystems::evm::log_filter::{LogFilter, LogFilters};
 
 /// One log selection of a built query: the emitters it reaches, and the
 /// 4-position topic filter (empty position = match any).
@@ -165,7 +165,7 @@ struct RegistrationSelection {
     contract_name: String,
     is_wildcard: bool,
     depends_on_addresses: bool,
-    topic_filters: TopicFilters,
+    log_filters: LogFilters,
     block_fields: Vec<BlockField>,
     transaction_fields: Vec<TransactionField>,
 }
@@ -236,11 +236,25 @@ impl SelectionBuilder {
     ) -> Result<Self> {
         let mut map = HashMap::new();
         for reg in registrations {
+            // Without a signature (an anonymous event) an unconstrained topic0
+            // would fetch every log of the address (or of the chain, for a
+            // wildcard).
+            anyhow::ensure!(
+                reg.sighash.is_some()
+                    || reg
+                        .log_filters
+                        .iter()
+                        .all(|filter| filter.topics[0].listed().is_some()),
+                "Registration {} of the anonymous event {} must filter topic0 by values in every \
+                 alternative",
+                reg.index,
+                reg.event_name,
+            );
             let parsed = RegistrationSelection {
                 contract_name: reg.contract_name.clone(),
                 is_wildcard: reg.is_wildcard,
                 depends_on_addresses: reg.depends_on_addresses,
-                topic_filters: TopicFilters::parse(reg)?,
+                log_filters: reg.log_filters.clone(),
                 block_fields: reg.block_fields.clone(),
                 transaction_fields: reg.transaction_fields.clone(),
             };
@@ -266,8 +280,8 @@ impl SelectionBuilder {
         // events that filter an indexed param by registered addresses fold
         // the addresses into topics, so their query stays address-unbound.
         let mut no_address: Vec<(MaterializedTopics, (AddressFreeRole, i64))> = Vec::new();
-        let mut by_contract: HashMap<&str, Vec<(&TopicFilter, i64)>> = HashMap::new();
-        let mut wildcard_by_contract: HashMap<&str, Vec<(&TopicFilter, i64)>> = HashMap::new();
+        let mut by_contract: HashMap<&str, Vec<(&LogFilter, i64)>> = HashMap::new();
+        let mut wildcard_by_contract: HashMap<&str, Vec<(&LogFilter, i64)>> = HashMap::new();
         // First-appearance order of address-bound contracts, so the built
         // query is byte-stable across calls (query caching keys on it).
         let mut ordered_contracts: Vec<&str> = Vec::new();
@@ -288,7 +302,7 @@ impl SelectionBuilder {
                     transaction_fields.push(field);
                 }
             }
-            let alternatives = reg.topic_filters.alternatives();
+            let alternatives = &reg.log_filters;
             if reg.depends_on_addresses && !client_filtered.applies(&reg.contract_name) {
                 if !ordered_contracts.contains(&reg.contract_name.as_str()) {
                     ordered_contracts.push(reg.contract_name.as_str());
@@ -317,7 +331,7 @@ impl SelectionBuilder {
                 no_address.extend(
                     alternatives
                         .iter()
-                        .map(|filter| (filter.materialize(&[]), (role, id))),
+                        .map(|filter| (filter.query_topics(&[]), (role, id))),
                 );
             }
         }
@@ -349,11 +363,11 @@ impl SelectionBuilder {
             );
             let holds_every_address =
                 !pairs_addresses || address_set.holds_every_address_of(contract_name);
-            let keyed_by_each_contract_address = |filter: &TopicFilter| {
+            let keyed_by_each_contract_address = |filter: &LogFilter| {
                 if holds_every_address {
                     Vec::new()
                 } else {
-                    filter.keyed_by_each_contract_address(&slice.topics)
+                    filter.topics_keyed_by_each_contract_address(&slice.topics)
                 }
             };
             if let Some(filters) = by_contract.get(contract_name) {
@@ -362,9 +376,9 @@ impl SelectionBuilder {
                         .iter()
                         .map(|&(filter, _)| {
                             let topics = if holds_every_address {
-                                filter.materialize(&slice.topics)
+                                filter.query_topics(&slice.topics)
                             } else {
-                                filter.contract_addresses_open()
+                                filter.topics_with_contract_addresses_open()
                             };
                             (topics, ())
                         })
@@ -395,7 +409,7 @@ impl SelectionBuilder {
                         .flat_map(|&(filter, id)| {
                             let keyed = keyed_by_each_contract_address(filter);
                             let alternatives = if keyed.is_empty() {
-                                vec![filter.materialize(&slice.topics)]
+                                vec![filter.query_topics(&slice.topics)]
                             } else {
                                 keyed
                             };
@@ -465,8 +479,8 @@ mod tests {
     use super::*;
     use crate::address_store::client_filtered_contracts::ClientFilteredContracts;
     use crate::address_store::test_support::{evm_store, set_of};
+    use crate::ecosystems::evm::log_filter::test_support::{topic0, topics as topic_filter};
     use crate::ecosystems::evm::registration::OnEventRegistrationInput;
-    use crate::ecosystems::evm::topic_filter::TopicFilterInput;
 
     const SIGHASH_A: &str = "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
     const SIGHASH_B: &str = "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
@@ -493,12 +507,13 @@ mod tests {
             depends_on_addresses,
             start_block: None,
             params: vec![],
-            topic_filters: vec![TopicFilterInput {
-                topic0: Some(vec![sighash.to_string()]),
+            log_filters: [topic_filter([
+                Some(vec![sighash.to_string()]),
                 topic1,
-                topic2: Some(vec![]),
-                topic3: Some(vec![]),
-            }],
+                Some(vec![]),
+                Some(vec![]),
+            ])]
+            .into(),
             block_fields: vec![],
             transaction_fields: vec![],
         }
@@ -682,7 +697,13 @@ mod tests {
     /// a set holding all of `C`'s two addresses beside one holding the first.
     fn pairing_contract_addresses(is_wildcard: bool) -> (SelectionBuilder, AddressSet, AddressSet) {
         let mut registration = reg(0, SIGHASH_A, "C", is_wildcard, true, None);
-        registration.topic_filters[0].topic2 = None;
+        registration.log_filters = [topic_filter([
+            Some(vec![SIGHASH_A.to_string()]),
+            None,
+            None,
+            Some(vec![]),
+        ])]
+        .into();
         let builder = SelectionBuilder::from_registrations(&[registration]).unwrap();
         let every_address = addresses(&[("C", &[ADDR, ADDR_2])]).1;
         let first_address = every_address.slice(0, Some(1));
@@ -815,12 +836,13 @@ mod tests {
         // list of its siblings: folded, it would either vanish or narrow to
         // their signatures.
         let mut topic1_only = reg(1, SIGHASH_B, "C", true, false, None);
-        topic1_only.topic_filters = vec![TopicFilterInput {
-            topic0: Some(vec![]),
-            topic1: Some(vec![ADDR_TOPIC.to_string()]),
-            topic2: Some(vec![]),
-            topic3: Some(vec![]),
-        }];
+        topic1_only.log_filters = [topic_filter([
+            Some(vec![]),
+            Some(vec![ADDR_TOPIC.to_string()]),
+            Some(vec![]),
+            Some(vec![]),
+        ])]
+        .into();
         let builder = SelectionBuilder::from_registrations(&[
             reg(0, SIGHASH_A, "C", true, false, Some(vec![])),
             topic1_only,
@@ -848,20 +870,16 @@ mod tests {
     fn anonymous_registration_without_topic0_values_is_rejected() {
         let mut anonymous = reg(0, SIGHASH_A, "C", false, true, Some(vec![]));
         anonymous.sighash = None;
-        anonymous.topic_filters = vec![
-            TopicFilterInput {
-                topic0: Some(vec![SIGHASH_A.to_string()]),
-                topic1: Some(vec![]),
-                topic2: Some(vec![]),
-                topic3: Some(vec![]),
-            },
-            TopicFilterInput {
-                topic0: Some(vec![]),
-                topic1: Some(vec![ADDR_TOPIC.to_string()]),
-                topic2: Some(vec![]),
-                topic3: Some(vec![]),
-            },
-        ];
+        anonymous.log_filters = [
+            topic0(SIGHASH_A),
+            topic_filter([
+                Some(vec![]),
+                Some(vec![ADDR_TOPIC.to_string()]),
+                Some(vec![]),
+                Some(vec![]),
+            ]),
+        ]
+        .into();
         let err = SelectionBuilder::from_registrations(&[anonymous])
             .err()
             .unwrap();

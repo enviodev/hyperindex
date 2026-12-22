@@ -5,8 +5,8 @@ use crate::address_store::AddressStore;
 use crate::address_store::test_support::{evm_store, set_of};
 use crate::chain_buffer::page::Page;
 use crate::ecosystems::evm::fields::BlockField;
+use crate::ecosystems::evm::log_filter::test_support::topic0;
 use crate::ecosystems::evm::registration::{OnEventRegistrationInput, ParamMeta};
-use crate::ecosystems::evm::topic_filter::TopicFilterInput;
 use crate::sources::source::Source;
 use crate::sources::testing::chain_sources::{
     default_sync_options, events_query, evm_buffer, fetch, hyper_sync_source_with_token, rpc_source,
@@ -42,12 +42,7 @@ fn pair_created() -> OnEventRegistrationInput {
             param("pair", "address", false),
             param("allPairs", "uint256", false),
         ],
-        topic_filters: vec![TopicFilterInput {
-            topic0: Some(vec![PAIR_CREATED.to_string()]),
-            topic1: Some(vec![]),
-            topic2: Some(vec![]),
-            topic3: Some(vec![]),
-        }],
+        log_filters: [topic0(PAIR_CREATED)].into(),
         block_fields: vec![BlockField::Number, BlockField::Hash],
         transaction_fields: vec![],
     }
