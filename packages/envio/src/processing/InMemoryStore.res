@@ -142,6 +142,23 @@ let takeUnstagedEffects = (state: HostState.t): array<Persistence.updatedEffectC
   acc
 }
 
+// Says, before the batch runs, which tables need every change made to a row.
+// The others stage what the batch leaves, however often its handlers wrote it.
+let startBatch = (state: HostState.t, ~historyChainIds: array<ChainId.t>) => {
+  let isReported = state->HostState.onStaged->Option.isSome
+  state->HostState.eachEntityTable((~entityConfig, ~scope, ~table) =>
+    table.keepsEveryChange =
+      isReported ||
+      // It stores every change there was.
+      entityConfig.storage.clickhouse ||
+      switch scope {
+      | Chain(chainId) => historyChainIds->Array.includes(chainId)
+      // Any chain's rollback reaches it.
+      | CrossChain => historyChainIds->Utils.Array.notEmpty
+      }
+  )
+}
+
 // Stages everything the batch's handlers changed for the runtime to commit.
 // The rows stay in Rust from here, so the batch's own are dropped.
 let stageBatch = (state: HostState.t, ~batch: Batch.t): Runtime.staged => {

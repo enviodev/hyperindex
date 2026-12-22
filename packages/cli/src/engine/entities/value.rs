@@ -17,6 +17,27 @@ pub(crate) enum Value {
     List(Box<[Value]>),
 }
 
+/// What the allocator keeps beside a small allocation.
+const ALLOCATION_BYTES: usize = 16;
+
+impl Value {
+    /// The memory it takes, roughly.
+    fn bytes(&self) -> usize {
+        size_of::<Self>()
+            + match self {
+                Value::Null | Value::Bool(_) | Value::Number(_) | Value::Timestamp(_) => 0,
+                Value::Text(text) => text.len() + ALLOCATION_BYTES,
+                Value::Bytes(bytes) => bytes.len() + ALLOCATION_BYTES,
+                Value::List(values) => row_bytes(values),
+            }
+    }
+}
+
+/// The memory a row takes, roughly.
+pub(crate) fn row_bytes(row: &[Value]) -> usize {
+    row.iter().map(Value::bytes).sum::<usize>() + ALLOCATION_BYTES
+}
+
 /// A row's values, in the entity's field order. Shared: a layer, the loaded
 /// rows and a read in flight hold the same one.
 pub(crate) type Row = Arc<[Value]>;
@@ -55,6 +76,15 @@ impl KeyRef<'_> {
 }
 
 impl Key {
+    /// The memory it takes past its own size, roughly.
+    pub(crate) fn heap_bytes(&self) -> usize {
+        match self {
+            Key::Text(text) => text.len() + ALLOCATION_BYTES,
+            Key::Bytes(bytes) => bytes.len() + ALLOCATION_BYTES,
+            Key::Number(_) => 0,
+        }
+    }
+
     pub(crate) fn as_ref(&self) -> KeyRef<'_> {
         match self {
             Key::Text(text) => KeyRef::Text(Cow::Borrowed(text)),

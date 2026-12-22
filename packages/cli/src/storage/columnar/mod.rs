@@ -174,6 +174,34 @@ pub(crate) struct Column {
 }
 
 impl Column {
+    /// A copy without the room past the last row's bytes.
+    fn copy_filled(&self) -> Self {
+        let storage = match &self.storage {
+            Storage::Variable { data, ends } => Storage::Variable {
+                data: data[..ends.last().map_or(0, |&end| end as usize)].to_vec(),
+                ends: ends.clone(),
+            },
+            Storage::Fixed(_) | Storage::List { .. } => self.storage.clone(),
+        };
+        Self {
+            kind: self.kind,
+            storage,
+            nulls: self.nulls.clone(),
+            any_null: self.any_null,
+        }
+    }
+
+    fn bytes(&self) -> usize {
+        self.nulls.len()
+            + match &self.storage {
+                Storage::Fixed(slots) => size_of_val(slots.as_slice()),
+                Storage::Variable { data, ends } => data.len() + size_of_val(ends.as_slice()),
+                Storage::List { elements, row_ends } => {
+                    elements.bytes() + size_of_val(row_ends.as_slice())
+                }
+            }
+    }
+
     fn new(kind: ColumnKind, rows: usize) -> Self {
         Self::reserving(kind, rows, VARIABLE_GUESS_PER_ROW)
     }
@@ -440,9 +468,14 @@ impl Arena {
         }
         Ok(Arena {
             rows: self.rows,
-            columns: self.columns.clone(),
+            columns: self.columns.iter().map(Column::copy_filled).collect(),
             phase: Phase::Sealed,
         })
+    }
+
+    /// The memory its columns take, but for a few words each.
+    pub(crate) fn bytes(&self) -> usize {
+        self.columns.iter().map(Column::bytes).sum()
     }
 
     /// What a row of each column took, once the batch is sealed.

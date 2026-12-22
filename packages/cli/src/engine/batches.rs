@@ -309,6 +309,7 @@ impl Engine {
             mut checkpoints,
             history,
         } = batch;
+        let keeps_history = self.commit.history_policy.decide(&history);
         let mut kept = Vec::with_capacity(chains.len());
         let mut held = Vec::with_capacity(chains.len());
         for mut chain_items in chains {
@@ -340,6 +341,11 @@ impl Engine {
                     chain_id: u64_to_js(diff.chain_id),
                     checkpoint_id: BigInt::from(diff.checkpoint_id),
                 })
+                .collect(),
+            history_chain_ids: keeps_history
+                .iter()
+                .filter(|&(_, &keeps)| keeps)
+                .map(|(&chain_id, _)| u64_to_js(chain_id))
                 .collect(),
             is_realtime,
         };
@@ -382,7 +388,7 @@ impl Engine {
                 .collect(),
             diff_checkpoints,
             staged,
-            history: self.commit.history_policy.decide(&history),
+            history: keeps_history,
             progress: progressed_chains
                 .iter()
                 .map(|after| ChainProgress {

@@ -37,8 +37,10 @@ module Entity = {
     // Ids set in the batch, so staging reads its changes without scanning
     // every row the batch loaded.
     mutable unstagedIds: Utils.Set.t<string>,
-    // Earlier changes of unstaged ids, kept for the history their blocks
-    // write.
+    // Whether something wants every block's change of a row rather than the
+    // batch's last: its history, a store of changes or the test indexer.
+    mutable keepsEveryChange: bool,
+    // Earlier changes of unstaged ids, where every change is kept.
     mutable prevEntityChanges: array<Change.t<Internal.entity>>,
     // Every index an entity currently belongs to, so a write can drop it from
     // the ones it stopped matching without consulting the others.
@@ -73,6 +75,7 @@ module Entity = {
     entityIdToKey,
     latestEntityChangeById: Utils.Map.make(),
     unstagedIds: Utils.Set.make(),
+    keepsEveryChange: true,
     prevEntityChanges: [],
     indexesByEntityId: Dict.make(),
     indexesByKey: Dict.make(),
@@ -81,7 +84,7 @@ module Entity = {
     hasIndexes: false,
   }
 
-  // Every change the batch made, for the batch that ends now.
+  // The changes the batch made, for the batch that ends now.
   let takeUnstagedChanges = (self: t): array<Change.t<Internal.entity>> => {
     let changes = self.prevEntityChanges
     self.prevEntityChanges = []
@@ -146,7 +149,9 @@ module Entity = {
 
   let set = (inMemTable: t, change: Change.t<Internal.entity>) => {
     let entityKey = inMemTable.entityIdToKey(change->Change.getEntityId)
-    switch inMemTable.latestEntityChangeById->Utils.Map.get(entityKey) {
+    switch inMemTable.keepsEveryChange
+      ? inMemTable.latestEntityChangeById->Utils.Map.get(entityKey)
+      : None {
     | Some(prev) =>
       // The table keeps one latest change per entity, the entity's current
       // state because a chain's blocks reach it in order: the processing loop

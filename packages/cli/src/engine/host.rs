@@ -72,6 +72,9 @@ pub struct BatchToRun {
     /// Set when the batch carries a rollback: the checkpoints its restored
     /// rows are staged at, the diff's ids, ahead of the batch's own.
     pub diff_checkpoints: Vec<DiffCheckpointToRun>,
+    /// The chains whose rows keep history in this batch. A row of any other is
+    /// staged once, as the batch leaves it.
+    pub history_chain_ids: Vec<i64>,
     /// Every chain is ready: what `context.chain` says.
     pub is_realtime: bool,
 }

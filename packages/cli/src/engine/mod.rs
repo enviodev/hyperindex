@@ -92,6 +92,11 @@ pub(crate) struct ProcessingSettings {
     pub(crate) target_buffer_size: f64,
 }
 
+/// What an object of the in-memory objects target is taken to weigh, for the
+/// entity rows, which are kept by the memory they take: most are far lighter
+/// and so many more of them fit.
+const IN_MEMORY_OBJECT_BYTES: usize = 5_000;
+
 pub(crate) struct Engine {
     state: Mutex<IndexerState>,
     /// By chain id, ascending, like `IndexerState.chains`.
@@ -158,7 +163,9 @@ impl Engine {
         let (chains, chain_states): (Vec<Chain>, Vec<ChainState>) = chains.into_iter().unzip();
         let shaped_entities = entity_reads::shaped_entities(commit.stores.schema())?;
         let entities = EntityRows::new(
-            commit.in_memory_objects_target,
+            commit
+                .in_memory_objects_target
+                .saturating_mul(IN_MEMORY_OBJECT_BYTES),
             matches!(commit.stores, crate::storage::stores::Stores::Memory(_)),
             // No chain committed a checkpoint: no batch wrote to storage.
             checkpoint_ids

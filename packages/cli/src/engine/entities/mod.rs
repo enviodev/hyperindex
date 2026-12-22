@@ -17,7 +17,7 @@ pub(crate) mod value;
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::hash::{BuildHasher, RandomState};
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use anyhow::Result;
 use hashbrown::HashTable;
@@ -25,7 +25,7 @@ use hashbrown::hash_table::Entry as Slot;
 
 use self::bloom::Bloom;
 use self::filter::{Filter, Shape};
-use self::value::{Key, KeyRef, Row};
+use self::value::{Key, KeyRef, Row, row_bytes};
 
 /// The rows of one entity within one chain scope: the chain, for a per-chain
 /// entity.
@@ -42,6 +42,8 @@ pub(crate) type Frontier = BTreeMap<u64, i64>;
 /// change after another, a later one of the same key replacing the earlier.
 pub(crate) trait Changes: Send + Sync {
     fn len(&self) -> usize;
+    /// The memory it takes.
+    fn bytes(&self) -> usize;
     fn key(&self, index: usize) -> Result<KeyRef<'_>>;
     /// The row the change set. None when it deleted it.
     fn row(&self, index: usize) -> Result<Option<Row>>;
@@ -96,6 +98,16 @@ impl<C: Changes> Place<C> {
             Place::Read { key: read, .. } => read.as_ref() == *key,
         }
     }
+
+    /// The memory it takes of its own: a staged row is in its batch's buffers.
+    fn bytes(&self) -> usize {
+        match self {
+            Place::Staged { .. } => 0,
+            Place::Read { key, row } => {
+                key.heap_bytes() + row.as_ref().map_or(0, |row| row_bytes(row))
+            }
+        }
+    }
 }
 
 struct Indexed<C> {
@@ -147,8 +159,12 @@ pub(crate) struct EntityRows<C> {
     clock: u64,
     /// Counts the times rows were freed. See [`EntityRows::remember`].
     evictions: u64,
-    /// How many indexed rows are kept before eviction frees some.
-    target: usize,
+    /// The memory the rows may take before eviction frees some.
+    budget: usize,
+    /// What the rows read out of buffers take.
+    read_bytes: usize,
+    /// The staged buffers something still points into, and what each takes.
+    buffers: Vec<(Weak<C>, usize)>,
     /// There is no storage to read what is missing here from: the test
     /// indexer's. Nothing is evicted.
     is_complete: bool,
@@ -162,7 +178,7 @@ const BUFFERED_BATCHES: u64 = 8;
 
 impl<C: Changes> EntityRows<C> {
     /// `storage_starts_empty`: storage holds no row this run didn't write.
-    pub(crate) fn new(target: usize, is_complete: bool, storage_starts_empty: bool) -> Self {
+    pub(crate) fn new(budget: usize, is_complete: bool, storage_starts_empty: bool) -> Self {
         Self {
             tables: BTreeMap::new(),
             batches: VecDeque::new(),
@@ -172,7 +188,9 @@ impl<C: Changes> EntityRows<C> {
             count: 0,
             clock: 0,
             evictions: 0,
-            target,
+            budget,
+            read_bytes: 0,
+            buffers: Vec::new(),
             is_complete,
             storage_starts_empty,
             hasher: RandomState::new(),
@@ -199,6 +217,8 @@ impl<C: Changes> EntityRows<C> {
         let batch = self.last_batch;
         self.batches.push_back((batch, Some(frontier)));
         for (table, changes) in changes {
+            self.buffers
+                .push((Arc::downgrade(&changes), changes.bytes()));
             let rows = self.table(table);
             rows.uncommitted
                 .push_back((batch, Uncommitted::Staged(changes.clone())));
@@ -231,13 +251,17 @@ impl<C: Changes> EntityRows<C> {
     }
 
     fn put(&mut self, table: Table, key: &KeyRef<'_>, row: Indexed<C>) {
+        self.read_bytes += row.place.bytes();
         let rows = &mut self.table(table).rows;
         match rows.entry(
             row.hash,
             |other| other.place.has_key(key),
             |other| other.hash,
         ) {
-            Slot::Occupied(mut known) => *known.get_mut() = row,
+            Slot::Occupied(mut known) => {
+                let replaced = std::mem::replace(known.get_mut(), row);
+                self.read_bytes -= replaced.place.bytes();
+            }
             Slot::Vacant(slot) => {
                 slot.insert(row);
                 self.count += 1;
@@ -250,6 +274,7 @@ impl<C: Changes> EntityRows<C> {
     pub(crate) fn reset_for_rollback(&mut self, restored: Restored) {
         self.batches.clear();
         self.count = 0;
+        self.read_bytes = 0;
         self.evictions += 1;
         self.clock += 1;
         self.last_batch += 1;
@@ -467,52 +492,80 @@ impl<C: Changes> EntityRows<C> {
         Ok(matching.into_iter().collect())
     }
 
-    /// Frees rows storage has once there are as many as the target, down to
-    /// half of it, those least recently written or asked for first.
+    /// The memory the rows take, roughly.
+    fn bytes(&self) -> usize {
+        // Hash tables run between half and seven eighths full.
+        let index = self.count * size_of::<Indexed<C>>() * 3 / 2;
+        let buffers: usize = self.buffers.iter().map(|(_, bytes)| bytes).sum();
+        index + buffers + self.read_bytes
+    }
+
+    /// Frees memory once the rows take their budget: first the buffers of old
+    /// batches, which one row left in them keeps whole, then rows storage has,
+    /// those least recently written or asked for first, down to half of it.
     pub(crate) fn evict(&mut self) -> Result<()> {
-        if self.is_complete || self.count < self.target {
+        self.free_buffers();
+        if self.is_complete || self.bytes() < self.budget {
             return Ok(());
         }
         let committed = self.last_committed;
+        let buffered_from = self.last_batch.saturating_sub(BUFFERED_BATCHES);
         let mut by_use: BTreeMap<u64, usize> = BTreeMap::new();
-        let mut kept = self.count;
-        for row in self.tables.values().flat_map(|rows| rows.rows.iter()) {
-            if row.batch <= committed {
-                *by_use.entry(row.used).or_default() += 1;
+        for row in self
+            .tables
+            .values_mut()
+            .flat_map(|rows| rows.rows.iter_mut())
+        {
+            if row.batch > committed {
+                continue;
             }
+            if row.batch <= buffered_from
+                && let Place::Staged { changes, index } = &row.place
+            {
+                row.place = Place::Read {
+                    key: changes.key(*index)?.into_owned(),
+                    row: changes.row(*index)?,
+                };
+                self.read_bytes += row.place.bytes();
+            }
+            *by_use.entry(row.used).or_default() +=
+                row.place.bytes() + size_of::<Indexed<C>>() * 3 / 2;
         }
+        self.free_buffers();
+        // Room for batches to come, or this would run again after each.
+        if self.bytes() < self.budget / 4 * 3 {
+            return Ok(());
+        }
+        let mut kept = self.bytes();
         let mut used_until = 0;
-        for (&used, &count) in &by_use {
-            if kept <= self.target / 2 {
+        for (&used, &bytes) in &by_use {
+            if kept <= self.budget / 2 {
                 break;
             }
-            kept -= count;
+            kept = kept.saturating_sub(bytes);
             used_until = used;
         }
-        let buffered_from = self.last_batch.saturating_sub(BUFFERED_BATCHES);
         for rows in self.tables.values_mut() {
             let evicted = &mut rows.evicted;
             rows.rows.retain(|row| {
                 let is_kept = row.batch > committed || row.used > used_until;
-                if !is_kept && let Some(evicted) = evicted {
-                    evicted.insert(row.hash);
+                if !is_kept {
+                    self.read_bytes -= row.place.bytes();
+                    if let Some(evicted) = evicted {
+                        evicted.insert(row.hash);
+                    }
                 }
                 is_kept
             });
-            for row in rows.rows.iter_mut() {
-                if row.batch <= buffered_from.min(committed)
-                    && let Place::Staged { changes, index } = &row.place
-                {
-                    row.place = Place::Read {
-                        key: changes.key(*index)?.into_owned(),
-                        row: changes.row(*index)?,
-                    };
-                }
-            }
         }
         self.count = self.tables.values().map(|rows| rows.rows.len()).sum();
         self.evictions += 1;
         Ok(())
+    }
+
+    fn free_buffers(&mut self) {
+        self.buffers
+            .retain(|(changes, _)| changes.strong_count() > 0);
     }
 }
 
@@ -587,6 +640,9 @@ mod tests {
     impl Changes for Fake {
         fn len(&self) -> usize {
             self.0.len()
+        }
+        fn bytes(&self) -> usize {
+            10_000
         }
         fn key(&self, index: usize) -> Result<KeyRef<'_>> {
             Ok(self.0[index].0.as_ref())
@@ -681,7 +737,7 @@ mod tests {
 
     #[test]
     fn the_newest_change_wins_and_a_delete_hides_what_is_under_it() {
-        let mut rows = Rows::new(100, false, false);
+        let mut rows = Rows::new(1_000_000, false, false);
         look_up(&mut rows, &["a"]);
         rows.remember(
             POOL,
@@ -702,7 +758,7 @@ mod tests {
 
     #[test]
     fn a_table_read_for_the_first_time_finds_what_was_written_before() {
-        let mut rows = Rows::new(100, false, true);
+        let mut rows = Rows::new(1_000_000, false, true);
         rows.push_batch(at(1), changes(&[("committed", Some(1.))]))
             .unwrap();
         rows.push_batch(at(2), changes(&[("waiting", Some(2.))]))
@@ -717,7 +773,7 @@ mod tests {
 
     #[test]
     fn a_get_where_merges_uncommitted_changes_over_storage_without_duplicates() {
-        let mut rows = Rows::new(100, false, false);
+        let mut rows = Rows::new(1_000_000, false, false);
         rows.push_batch(
             at(1),
             changes(&[("a", Some(2.)), ("b", Some(1.)), ("c", Some(2.))]),
@@ -740,7 +796,7 @@ mod tests {
 
     #[test]
     fn a_row_storage_answers_late_never_replaces_a_batchs() {
-        let mut rows = Rows::new(100, false, false);
+        let mut rows = Rows::new(1_000_000, false, false);
         look_up(&mut rows, &["a"]);
         rows.push_batch(at(1), changes(&[("a", Some(2.))])).unwrap();
         rows.commit(&at(1));
@@ -749,29 +805,63 @@ mod tests {
     }
 
     #[test]
-    fn eviction_frees_what_was_used_least_recently_down_to_half_the_target() {
-        let mut rows = Rows::new(4, false, true);
+    fn eviction_spares_rows_storage_may_not_have_and_outdates_reads_in_flight() {
+        let mut rows = Rows::new(0, false, true);
         look_up(&mut rows, &["a"]);
-        rows.push_batch(at(1), changes(&[("hot", Some(1.)), ("old", Some(1.))]))
+        rows.push_batch(at(1), changes(&[("a", Some(1.)), ("b", Some(1.))]))
             .unwrap();
-        rows.push_batch(at(2), changes(&[("a", Some(1.))])).unwrap();
-        look_up(&mut rows, &["hot"]);
-        rows.push_batch(at(3), changes(&[("waiting", Some(1.))]))
+        rows.push_batch(at(2), changes(&[("waiting", Some(1.))]))
             .unwrap();
-        rows.commit(&at(2));
+        rows.commit(&at(1));
         let evictions = rows.evictions();
         rows.evict().unwrap();
         // Its storage answer predates the eviction.
-        rows.remember(POOL, evictions, [(key("old"), Some(row("old", 0.)))]);
+        rows.remember(POOL, evictions, [(key("b"), Some(row("b", 0.)))]);
         assert_eq!(
-            look_up(&mut rows, &["hot", "old", "a", "waiting", "never written"]),
-            ["?", "?", "?", "1", "none"]
+            look_up(&mut rows, &["a", "b", "waiting", "never written"]),
+            ["?", "?", "1", "none"]
+        );
+    }
+
+    #[test]
+    fn eviction_frees_the_rows_used_least_recently_down_to_half_the_budget() {
+        let mut rows = Rows::new(0, false, false);
+        for id in ["a", "b", "c", "d"] {
+            look_up(&mut rows, &[id]);
+            rows.remember(POOL, rows.evictions(), [(key(id), Some(row(id, 1.)))]);
+            rows.push_batch(at(1), vec![]).unwrap();
+        }
+        rows.commit(&at(1));
+        look_up(&mut rows, &["a"]);
+        rows.budget = rows.bytes();
+        rows.evict().unwrap();
+        assert_eq!(
+            look_up(&mut rows, &["a", "b", "c", "d"]),
+            ["1", "?", "?", "1"]
+        );
+    }
+
+    #[test]
+    fn an_old_batchs_buffer_is_freed_before_any_row_left_in_it() {
+        let mut rows = Rows::new(30_000, false, false);
+        look_up(&mut rows, &["a"]);
+        rows.push_batch(at(1), changes(&[("a", Some(1.))])).unwrap();
+        for _ in 0..BUFFERED_BATCHES {
+            rows.push_batch(at(2), vec![]).unwrap();
+        }
+        rows.push_batch(at(2), changes(&[("b", Some(2.))])).unwrap();
+        rows.push_batch(at(2), changes(&[("c", Some(3.))])).unwrap();
+        rows.commit(&at(2));
+        rows.evict().unwrap();
+        assert_eq!(
+            (rows.buffers.len(), look_up(&mut rows, &["a", "b", "c"])),
+            (2, vec!["1".to_string(), "2".to_string(), "3".to_string()])
         );
     }
 
     #[test]
     fn a_rollback_forgets_every_row_but_those_it_restores() {
-        let mut rows = Rows::new(100, false, true);
+        let mut rows = Rows::new(1_000_000, false, true);
         rows.push_batch(at(1), changes(&[("a", Some(5.))])).unwrap();
         rows.reset_for_rollback(Restored::from([(
             POOL,

@@ -125,6 +125,8 @@ type batch = {
   // Set when the batch carries a rollback: the checkpoints its restored rows
   // are staged at, ahead of the batch's own.
   diffCheckpoints: array<diffCheckpoint>,
+  // The chains whose rows keep history in this batch.
+  historyChainIds: array<ChainId.t>,
   // Every chain is ready: what `context.chain` says.
   isRealtime: bool,
 }

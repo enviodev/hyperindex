@@ -29,6 +29,7 @@ let toBatch = (state: HostState.t, batch: Runtime.batch): Batch.t => {
 // Runs the batch's handlers and answers with what they staged.
 let runBatch = async (state: HostState.t, ~handlerRuntime, ~request, ~batch: Runtime.batch) => {
   handlerRuntime->HandlerRuntime.refreshChains(~isRealtime=batch.isRealtime)
+  state->InMemoryStore.startBatch(~historyChainIds=batch.historyChainIds)
   let batch = state->toBatch(batch)
   state->HostState.setRunningHandlers(true)
   let result = await EventProcessing.processEventBatch(~batch, ~runtime=handlerRuntime)

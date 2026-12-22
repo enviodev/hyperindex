@@ -203,6 +203,10 @@ impl Changes for StagedChanges {
         self.arena.rows()
     }
 
+    fn bytes(&self) -> usize {
+        self.arena.bytes()
+    }
+
     fn key(&self, index: usize) -> Result<KeyRef<'_>> {
         let cell = staged_cell(
             &self.entity.fields[self.id],
