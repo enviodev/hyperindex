@@ -36,7 +36,6 @@ rpc:
 
 Envio runs a handler once per event where it can, and starts it early and concurrently where it waits on effects or storage. To keep it fast:
 
-- Don't read `context.isPreload` unless the handler needs it: every event then runs twice.
 - Read entities that don't depend on each other together: `await Promise.all([context.Token.get(a), context.Pool.get(b)])`.
 - Derive ids from the event (`${chainId}_${address}`) or from fields of an entity read before. Envio learns such ids and loads the rows ahead of the handlers.
 

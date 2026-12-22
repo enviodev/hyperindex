@@ -13,7 +13,7 @@ metadata:
 
 # Reading external data (Effect API)
 
-A handler that waits on external I/O is started early, together with the ones after it (its **preload run**). If an earlier event then changes a row it read, Envio discards that run and runs the handler again. All external I/O (fetch, RPC, APIs) MUST go through `createEffect` + `context.effect()`: its result is reused by the second run, while a plain `fetch` is sent again.
+A handler that waits on external I/O is started early, together with the ones after it. If an earlier event then changes a row it read, Envio discards that run and runs the handler again. All external reads (fetch, RPC, APIs) MUST go through `createEffect` + `context.effect()`, whose result the second run reuses, and sends through a delivery effect (`indexer-durable-delivery`). Otherwise they happen once per run.
 
 ## Define and call
 
@@ -56,7 +56,7 @@ indexer.onEvent(
 
 ## Failures, retry and timeout
 
-In a preload run a call makes one attempt. If it fails, Envio discards that run, and the handler's run in order calls the effect again.
+In a run started early a call makes one attempt. If it fails, Envio discards that run, and the handler's run in order calls the effect again.
 
 In the handler's real run a failed attempt (a throw, a rejection, or `timeout` passing) is retried with `retry.backoff` until an attempt returns, and indexing waits for it. A function that keeps throwing blocks indexing, with a warning at most once a minute naming the effect, the input and the error.
 
@@ -86,7 +86,7 @@ output: S.union([
 
 A returned failure is an output like any other, so `cache: true` stores it and the function is never called again for that input. Set `context.cache = false` before returning a failure, unless it is certain to stay the same.
 
-Never `try/catch` around `context.effect(...)` in a handler: branch on the returned value. In a preload run the error you would catch is Envio's own, and `context` stops working after it.
+Never `try/catch` around `context.effect(...)` in a handler: branch on the returned value. In a run started early the error you would catch is Envio's own, and `context` stops working after it.
 
 ## Migrating an effect without `mode`
 
@@ -120,7 +120,7 @@ Full ref: https://raw.githubusercontent.com/DZakh/sury/refs/tags/v9.3.0/docs/js-
 
 `envio` doesn't ship viem: add `viem` to the project's own `package.json` dependencies before importing it.
 
-Always pass `{ batch: true }` to the transport. Preload runs call effects for many events concurrently, and batching collapses them into a few JSON-RPC requests instead of one request per read.
+Always pass `{ batch: true }` to the transport. Runs started early call effects for many events concurrently, and batching collapses them into a few JSON-RPC requests instead of one request per read.
 
 ```ts
 import {

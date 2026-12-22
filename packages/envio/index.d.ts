@@ -745,11 +745,10 @@ type BaseHandlerContext<Config extends IndexerConfigTypes = GlobalConfig, ChainI
   readonly log: Logger;
   /** Call an Effect with the given input. */
   readonly effect: EffectCaller;
-  /**
-   * True in a handler's first run for an event, which may start before earlier events are
-   * handled. Reading it as true makes Envio run the handler again with false, in order, and
-   * discard what the first run changed. Leave it unread to have most events handled once.
-   */
+  /** True in a handler's first run for an event, which may start before earlier events are handled.
+   * Advanced: reading it as true makes Envio discard the run and handle the event again with false,
+   * so a handler that reads it is slower
+   * (https://docs.envio.dev/docs/HyperIndex/preload-optimization). */
   readonly isPreload: boolean;
   /** Chain state for the current event's chain. */
   readonly chain: {
@@ -809,11 +808,10 @@ export type OnRollbackContext<Config extends IndexerConfigTypes = GlobalConfig> 
     readonly log: Logger;
     /** Call an Effect with the given input. */
     readonly effect: EffectCaller;
-    /**
-     * True in a handler's first run for an event, which may start before earlier events are
-     * handled. Reading it as true makes Envio run the handler again with false, in order, and
-     * discard what the first run changed. Leave it unread to have most events handled once.
-     */
+    /** True in a handler's first run for an event, which may start before earlier events are handled.
+     * Advanced: reading it as true makes Envio discard the run and handle the event again with false,
+     * so a handler that reads it is slower
+     * (https://docs.envio.dev/docs/HyperIndex/preload-optimization). */
     readonly isPreload: boolean;
     /** The chain the rollback moved. */
     readonly chain: {
@@ -2295,8 +2293,8 @@ export type IndexerFromConfig<Config extends IndexerConfigTypes = GlobalConfig> 
      * batch's onEvent handlers, and reads entities as the rollback left them. It can't change
      * entities. A throw stops the indexer like an onEvent handler error.
      *
-     * Like onEvent, it can run more than once: do side effects only where `context.isPreload` is
-     * false.
+     * Like onEvent, it can run more than once: send messages through a delivery effect, which
+     * sends after the data is saved, not on each run.
      * If the indexer stops before the rollback is saved, the rollback and this handler can run again
      * after a restart. `createTestIndexer` never rolls back, so it never runs this handler.
      */
