@@ -13,7 +13,7 @@ metadata:
 
 # Reading external data (Effect API)
 
-Handlers run twice: parallel **preload pass** (warms caches), then **sequential pass** (state changes). All external I/O (fetch, RPC, APIs) MUST go through `createEffect` + `context.effect()`. Otherwise it double-executes and blocks parallelization.
+Handlers run twice: parallel **preload pass** (warms caches), then **sequential pass** (state changes). All external reads (fetch, RPC, APIs) MUST go through `createEffect` + `context.effect()`, and sends through a delivery effect (`indexer-durable-delivery`). Otherwise they double-execute and block parallelization.
 
 ## Define and call
 
