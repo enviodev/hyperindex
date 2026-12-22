@@ -22,6 +22,7 @@ use super::history::{self, HistoryPolicy};
 use super::host::{ChainBlock, HostRequest};
 use super::prune::{self, PrunableEntity, Pruned, Targets};
 use super::state::IndexerState;
+use super::tasks::Outcome as TaskOutcome;
 use super::{Engine, Step, StepError, UNEXPECTED_ERROR_MESSAGE};
 use crate::indexer::storage::{FrontierInput, Staging};
 use crate::js_number::u64_to_js;
@@ -231,6 +232,7 @@ impl Engine {
             }
         }
         self.commit_progress.notify_waiters();
+        self.drive(TaskOutcome::CommitsMoved);
     }
 
     /// Err once nothing more is written: the failure is reported.

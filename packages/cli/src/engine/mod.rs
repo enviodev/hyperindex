@@ -10,6 +10,13 @@
 //! source manager, which calls them with its own lock released; everything
 //! below them is lent the state. Rust leads: JavaScript answers what `host` asks of it. Must not be
 //! imported by fetching.
+//!
+//! Decisions live in `tasks` and the modules it calls (`fetch`, `chain_meta`,
+//! `contract_register`, `rollback`), which do no I/O: `drive` hands them an
+//! outcome and starts the tasks they call for, each through its `*_executor`
+//! module. Processing (`batches`, `phases`) still decides inside its own async
+//! step, and writing is the commit queue's (`commits`), run by
+//! `commit_executor`.
 
 pub(crate) mod batch;
 pub(crate) mod chain;
@@ -21,14 +28,19 @@ pub(crate) mod host;
 pub(crate) mod state;
 
 mod batches;
+mod chain_meta;
 mod commit_executor;
 mod contract_register;
+mod contract_register_executor;
 mod entity_reads;
 mod entity_rows;
-mod fetch_tasks;
+mod fetch;
+mod fetch_executor;
 mod phases;
 mod prune;
 mod rollback;
+mod rollback_executor;
+mod tasks;
 
 use parking_lot::{Mutex, MutexGuard};
 use std::future::Future;
@@ -43,7 +55,8 @@ use self::entities::EntityRows;
 use self::entities::filter::Shape;
 use self::host::{Host, HostRequest, RuntimeActivity, Stopped};
 use self::state::{ChainState, IndexerState};
-use crate::clock::{Clock, Task};
+use self::tasks::{Lent, Outcome, ProcessingEvent, Task};
+use crate::clock::{self, Clock};
 use crate::fetching::chain::Chain;
 use crate::js_thread::JsThread;
 use crate::logger::BoundLogger;
@@ -53,7 +66,7 @@ const UNEXPECTED_ERROR_MESSAGE: &str = "Indexer has failed with an unexpected er
 
 /// A panic in a step fails the indexer, which JavaScript reports and exits on,
 /// instead of unwinding into the JavaScript thread that polls it.
-fn failing_on_panic(me: Weak<Engine>, step: Task) -> Task {
+fn failing_on_panic(me: Weak<Engine>, step: clock::Task) -> clock::Task {
     Box::pin(async move {
         if let Err(panic) = AssertUnwindSafe(step).catch_unwind().await {
             let message = panic
@@ -223,8 +236,7 @@ impl Engine {
     }
 
     pub(crate) fn start(self: &Arc<Self>) {
-        self.schedule_fetch();
-        self.schedule_processing();
+        self.drive(Outcome::Started);
         // Resuming already ready means the FinalizingIndexes phase is behind
         // us and won't run again, so this is the only pass that can restore
         // an index the database lost while the indexer was down. Not awaited:
@@ -303,6 +315,75 @@ impl Engine {
     fn fail_step(&self, message: &str, error: StepError) {
         if let StepError::Failed(error) = error {
             self.fail(message, Some(format!("{error:#}")));
+        }
+    }
+
+    /// Applies an outcome under the lock, then starts the tasks it calls for
+    /// in the order queued, with the lock released.
+    fn drive(self: &Arc<Self>, outcome: Outcome) {
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "an interval in milliseconds is far below 2^53"
+        )]
+        let chain_meta_interval_ms = self.commit.chain_meta_interval_ms as f64;
+        let tasks: Vec<Task> = {
+            let mut state = self.state();
+            let lent = Lent {
+                chains: &self.chains,
+                settings: &self.config,
+                sequence: self.commit.history_policy.sequence,
+                chain_meta_interval_ms,
+                logger: &self.logger,
+                now_ms: self.clock.now_ms(),
+            };
+            state.handle(&lent, outcome);
+            std::iter::from_fn(|| state.poll_task()).collect()
+        };
+        for task in tasks {
+            self.start_task(task);
+        }
+    }
+
+    /// What processing, which still decides inside its own step, tells the
+    /// rest of the engine.
+    fn report_processing(self: &Arc<Self>, event: ProcessingEvent) {
+        self.drive(Outcome::Processing(event));
+    }
+
+    fn start_task(self: &Arc<Self>, task: Task) {
+        match task {
+            Task::Fetch {
+                chain_index,
+                action,
+                fetch_epoch,
+            } => {
+                self.launch(self.clone().fetch_chain(chain_index, action, fetch_epoch));
+            }
+            Task::RunContractRegister(run) => self.run_contract_register(run),
+            Task::FindReorgDepth {
+                chain_index,
+                scanned,
+                is_realtime,
+            } => self.find_reorg_depth(chain_index, scanned, is_realtime),
+            Task::TellRollbackStarted { chain_id } => self.tell_rollback_started(chain_id),
+            Task::ReadRollback(read) => self.read_rollback(read),
+            Task::LoadRollback(load) => self.load_rollback(load),
+            Task::WriteCommits => self.kick_commits(),
+            Task::Process => self.schedule_processing(),
+            Task::WakeAt { at_ms, label } => {
+                let engine = self.clone();
+                #[expect(
+                    clippy::cast_possible_truncation,
+                    clippy::cast_sign_loss,
+                    reason = "whole, positive and below the deadline's interval"
+                )]
+                let delay_ms = (at_ms - self.clock.now_ms()).max(0.).ceil() as u64;
+                self.launch(async move {
+                    engine.clock.sleep(label, delay_ms).await;
+                    engine.drive(Outcome::Woke { at_ms });
+                });
+            }
+            Task::Fail { message, cause } => self.fail(&message, cause),
         }
     }
 

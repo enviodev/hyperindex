@@ -458,7 +458,7 @@ impl Engine {
     /// Reads what a rollback to `bounds` changes from storage and makes it the
     /// one layer over storage, for the batch that carries the rollback to
     /// write. Every entity row it changed, by table.
-    pub(super) async fn load_rollback(&self, bounds: &Bounds) -> Step<Vec<RolledBackRows>> {
+    pub(super) async fn restore_rows(&self, bounds: &Bounds) -> Step<Vec<RolledBackRows>> {
         let schema = self.commit.stores.schema().clone();
         let mut restored = Restored::new();
         for entity in &schema.entities {

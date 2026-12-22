@@ -16,6 +16,7 @@ use super::host::{
     StagedBatch,
 };
 use super::state::{BatchLoop, ChainState, IndexerState};
+use super::tasks::ProcessingEvent;
 use super::{Engine, Step, UNEXPECTED_ERROR_MESSAGE};
 use crate::js_number::{chain_id_from_js, u64_to_js};
 use crate::storage::columnar::Arena;
@@ -109,7 +110,7 @@ impl Engine {
         };
         // A reorg detected mid-batch parks its rollback until the loop idles.
         if is_resolving_reorg {
-            self.schedule_rollback();
+            self.report_processing(ProcessingEvent::WentIdle);
         }
     }
 
@@ -194,7 +195,7 @@ impl Engine {
 
         if batch.progressed_chains.is_empty() {
             if should_enter_reorg_threshold {
-                self.schedule_fetch();
+                self.report_processing(ProcessingEvent::MovedChains);
             }
             // A backfill that reached the head and died before finalizing
             // resumes here, still owing the schema its deferred indexes.
@@ -230,7 +231,7 @@ impl Engine {
         }
         // A response landing mid-batch commits only fetch-frontier fields,
         // and the batch's progress only progress fields.
-        self.schedule_fetch();
+        self.report_processing(ProcessingEvent::MovedChains);
 
         let batch = self.ask_to_run(batch).await?;
         let should_finalize_indexes = {
@@ -276,7 +277,7 @@ impl Engine {
                 None,
             );
         } else {
-            self.stage_chain_meta();
+            self.report_processing(ProcessingEvent::ChangedChainMeta);
         }
         Ok(())
     }
