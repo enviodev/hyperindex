@@ -1314,35 +1314,81 @@ impl SourceManager {
             // shorter than the window, a fixed time after the last block falls
             // between blocks, where a random time can land in the moment a
             // fallback has seen a block that the main stream is about to push.
-            let mut quiet_millis = 0;
+            let started = self.clock.now_ms();
+            // On its own timer, so a check that hangs until its timeout
+            // doesn't hold it back.
+            let warning = self.warn_without_fallback(&wait, is_realtime, stall_timeout);
+            tokio::pin!(warning);
             loop {
                 let check = self.clock.sleep("stall check", stall_timeout);
                 tokio::select! {
                     biased;
                     height = &mut answered => return height.unwrap_or(known_height),
                     () = self.stopped() => return known_height,
+                    () = &mut warning => {}
                     () = check => {}
                 }
                 if wait.settled.load(Ordering::SeqCst) {
                     break;
                 }
-                quiet_millis += stall_timeout;
-                let checked = self.on_stall(
-                    &wait,
-                    is_realtime,
-                    reduced_polling,
-                    stall_timeout,
-                    quiet_millis,
-                );
+                let quiet_millis = self.clock.now_ms() - started;
+                let checked = self.on_stall(&wait, is_realtime, reduced_polling, quiet_millis);
                 tokio::select! {
                     biased;
                     height = &mut answered => return height.unwrap_or(known_height),
                     () = self.stopped() => return known_height,
+                    () = &mut warning => {}
                     _ = checked => {}
                 }
             }
         }
         answered.await.unwrap_or(known_height)
+    }
+
+    /// Non-disabled sources not in the main ones with a valid role, even ones
+    /// failing or held.
+    fn fallback_sources(&self, wait: &Wait, is_realtime: bool) -> Vec<usize> {
+        let inner = self.inner();
+        (0..self.sources.len())
+            .filter(|index| {
+                !inner.states[*index].disabled
+                    && !wait.main_sources.contains(index)
+                    && get_source_role(
+                        self.sources[*index].source.source_for(),
+                        is_realtime,
+                        inner.has_realtime,
+                    )
+                    .is_some()
+            })
+            .collect()
+    }
+
+    /// Warns once the wait has been quiet for the longer window, if there is
+    /// no fallback, then never finishes. With nothing to compare against, a
+    /// quiet chain and a stalled source look the same, and there is nothing to
+    /// switch to: the window only decides when an operator hears about it, so
+    /// it is the longer one. A chain with a fallback arms no timer.
+    async fn warn_without_fallback(&self, wait: &Wait, is_realtime: bool, stall_timeout: u64) {
+        if self.fallback_sources(wait, is_realtime).is_empty() {
+            let warn_after = stall_timeout.max(self.timing.new_block_stall_timeout);
+            self.clock.sleep("no fallback warning", warn_after).await;
+            if self.fallback_sources(wait, is_realtime).is_empty()
+                && !wait.settled.load(Ordering::SeqCst)
+                && !wait.warned.swap(true, Ordering::SeqCst)
+            {
+                wait.logger.log(
+                    Level::WARN,
+                    &format!(
+                        "No new blocks detected within {}s. Polling will continue at a reduced \
+                         rate. For better reliability, refer to our RPC fallback guide: \
+                         https://docs.envio.dev/docs/HyperIndex/rpc-sync",
+                        warn_after / 1000
+                    ),
+                    &json!({}),
+                );
+            }
+        }
+        std::future::pending::<()>().await;
     }
 
     /// Asks each fallback, and each main source that relies on its stream, for
@@ -1357,8 +1403,7 @@ impl SourceManager {
         wait: &Arc<Wait>,
         is_realtime: bool,
         reduced_polling: bool,
-        stall_timeout: u64,
-        quiet_millis: u64,
+        quiet_millis: f64,
     ) -> oneshot::Receiver<()> {
         // The sources already watching slow down from their next poll.
         if !wait.stalled.swap(true, Ordering::SeqCst) && !reduced_polling {
@@ -1367,43 +1412,7 @@ impl SourceManager {
             }
         }
 
-        // Non-disabled sources not in the main ones with a valid role, even
-        // ones failing or held.
-        let fallback_sources: Vec<usize> = {
-            let inner = self.inner();
-            (0..self.sources.len())
-                .filter(|index| {
-                    !inner.states[*index].disabled
-                        && !wait.main_sources.contains(index)
-                        && get_source_role(
-                            self.sources[*index].source.source_for(),
-                            is_realtime,
-                            inner.has_realtime,
-                        )
-                        .is_some()
-                })
-                .collect()
-        };
-
-        // With nothing to compare against, a quiet chain and a stalled source
-        // look the same, and there is nothing to switch to: the window only
-        // decides when an operator hears about it, so it is the longer one.
-        let warn_after = stall_timeout.max(self.timing.new_block_stall_timeout);
-        if fallback_sources.is_empty()
-            && quiet_millis >= warn_after
-            && !wait.warned.swap(true, Ordering::SeqCst)
-        {
-            wait.logger.log(
-                Level::WARN,
-                &format!(
-                    "No new blocks detected within {}s. Polling will continue at a reduced rate. \
-                     For better reliability, refer to our RPC fallback guide: \
-                     https://docs.envio.dev/docs/HyperIndex/rpc-sync",
-                    warn_after / 1000
-                ),
-                &json!({}),
-            );
-        }
+        let fallback_sources = self.fallback_sources(wait, is_realtime);
 
         // A main source being polled is asked anyway; only one that relies on
         // its stream needs asking.
@@ -1844,7 +1853,7 @@ impl SourceManager {
 struct StallCheck {
     wait: Arc<Wait>,
     reduced_polling: bool,
-    quiet_millis: u64,
+    quiet_millis: f64,
     remaining: AtomicUsize,
     fallbacks_remaining: AtomicUsize,
     fallback_heights: Mutex<Vec<(usize, u64)>>,
@@ -1900,8 +1909,8 @@ impl StallCheck {
             wait.logger.log(
                 Level::DEBUG,
                 &format!(
-                    "No new block for {}s, and no source has seen one: the chain is quiet.",
-                    self.quiet_millis / 1000
+                    "No new block for {:.0}s, and no source has seen one: the chain is quiet.",
+                    self.quiet_millis / 1000.
                 ),
                 &json!({}),
             );
@@ -1917,7 +1926,7 @@ impl StallCheck {
             wait.warned.store(true, Ordering::SeqCst);
             let main_name = manager.name(main);
             let fallback_name = manager.name(fallback);
-            let quiet_seconds = self.quiet_millis / 1000;
+            let quiet_seconds = format!("{:.0}", self.quiet_millis / 1000.);
             // A main source with no height yet is not held behind the fallback
             // (see `Wait::settle`), so only the height is taken from it.
             let message = if main_height == 0 {

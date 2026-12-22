@@ -180,4 +180,26 @@ describe("Stall check on a live height stream", () => {
       ))
     },
   )
+
+  // https://github.com/enviodev/hyperindex/pull/2006#discussion_r5014903099
+  scenario->Scenario.it(
+    "Warns after 60s with no fallback even while the source's own height check hangs",
+    ~sources=[{chain: 1337, methods: streaming}],
+    async (~t, ~indexer, ~source) => {
+      let main = source(1337)
+      await reach(~sync=main)
+      await main->goLive(~indexer)
+      await indexer.advanceTime(20_000)
+      await main.expectNewHeightCalls(1)
+      await indexer.advanceTime(39_999)
+      let warnedEarly = indexer->warnings
+      await indexer.advanceTime(1)
+      t.expect((warnedEarly, indexer->warnings)).toEqual((
+        [],
+        [
+          "No new blocks detected within 60s. Polling will continue at a reduced rate. For better reliability, refer to our RPC fallback guide: https://docs.envio.dev/docs/HyperIndex/rpc-sync",
+        ],
+      ))
+    },
+  )
 })
