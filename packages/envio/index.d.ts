@@ -2312,7 +2312,8 @@ type EvmSimulateItem<Config extends IndexerConfigTypes = GlobalConfig> =
             srcAddress?: Address;
             /** Override the log index. Auto-increments by default. */
             logIndex?: number;
-            /** Override block fields. */
+            /** Override block fields. The number defaults to the previous item's, and
+             * items on one block share its fields; a field given twice must agree. */
             block?: Partial<Contracts[C][E]["block"]>;
             /** Override transaction fields. The event belongs to the block's
              * transaction at `transactionIndex` (0 by default, settable when
@@ -2356,7 +2357,8 @@ type FuelSimulateItem<Config extends IndexerConfigTypes = GlobalConfig> =
             srcAddress?: Address;
             /** Override the log index. Auto-increments by default. */
             logIndex?: number;
-            /** Override block fields. */
+            /** Override block fields. The height defaults to the previous item's, and
+             * items on one block share its fields; a field given twice must agree. */
             block?: Partial<Contracts[C][E]["block"]>;
             /** Override transaction fields. */
             transaction?: Partial<Contracts[C][E]["transaction"]>;
@@ -2426,7 +2428,8 @@ type SvmSimulateItem<Config extends IndexerConfigTypes = GlobalConfig> =
             accountArguments?: readonly string[];
             /** Logs scoped to this instruction. */
             logs?: readonly { readonly kind?: string; readonly message?: string }[];
-            /** Override block fields. */
+            /** Override block fields. The slot defaults to the previous item's, and
+             * items on one block share its fields; a field given twice must agree. */
             block?: Partial<SvmAllBlockFields>;
             /** Override transaction fields. `accountActivities` are joined onto named accounts at process time. */
             transaction?: Partial<SvmAllTransactionFields> & {

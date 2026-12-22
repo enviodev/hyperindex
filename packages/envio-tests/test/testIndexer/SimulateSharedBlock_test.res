@@ -1,0 +1,86 @@
+// https://github.com/enviodev/hyperindex/issues/1951
+let _ = InternalTestIndexer.fromUserApi(
+  ~configYaml=`
+name: simulate-shared-block
+chains:
+  - id: 1
+    start_block: 0
+    contracts:
+      - name: Token
+        address: "0x1111111111111111111111111111111111111111"
+        events:
+          - event: Transfer(address indexed from, address indexed to, uint256 value)
+`,
+  ~schema=`
+type Transfer {
+  id: ID!
+  timestamp: Int!
+  gasUsed: BigInt!
+}
+`,
+  ~handlers=`
+import { indexer } from "envio";
+
+indexer.onEvent(
+  { contract: "Token", event: "Transfer", fields: { block: ["timestamp", "gasUsed"] } },
+  async ({ event, context }) => {
+    context.Transfer.set({
+      id: event.block.number + "_" + event.logIndex,
+      timestamp: event.block.timestamp,
+      gasUsed: event.block.gasUsed,
+    });
+  },
+);
+`,
+  ~test=`
+import { describe, it } from "vitest";
+import { createTestIndexer } from "envio";
+
+const transfer = { contract: "Token", event: "Transfer" } as const;
+
+describe("Simulate items on one block", () => {
+  it("share the fields any of them gives", async (t) => {
+    const indexer = createTestIndexer();
+    await indexer.process({
+      chains: {
+        1: {
+          simulate: [
+            transfer,
+            { ...transfer, block: { timestamp: 100 } },
+            { ...transfer, block: { number: 0, timestamp: 100, gasUsed: 7n } },
+            { ...transfer, block: { number: 1, timestamp: 200 } },
+            { block: { number: 1, gasUsed: 8n } },
+          ],
+        },
+      },
+    });
+
+    t.expect(await indexer.Transfer.getAll()).toEqual([
+      { id: "0_0", timestamp: 100, gasUsed: 7n },
+      { id: "0_1", timestamp: 100, gasUsed: 7n },
+      { id: "0_2", timestamp: 100, gasUsed: 7n },
+      { id: "1_3", timestamp: 200, gasUsed: 8n },
+    ]);
+  });
+
+  it("refuse a second value for a field, from an event or a block on its own", async (t) => {
+    const errorOf = (second: object) =>
+      createTestIndexer()
+        .process({
+          chains: { 1: { simulate: [{ ...transfer, block: { timestamp: 100 } }, second as any] } },
+        })
+        .then(
+          () => undefined,
+          (error: Error) => error.message,
+        );
+    const message =
+      "chains.1.simulate[1].block.timestamp: block 0 already has 100, got 200. Items on one block share its fields. Give this item its own block.number (left out, it is the previous item's) or the same timestamp.";
+
+    t.expect([
+      await errorOf({ ...transfer, block: { timestamp: 200 } }),
+      await errorOf({ block: { number: 0, timestamp: 200 } }),
+    ]).toEqual([message, message]);
+  });
+});
+`,
+)
