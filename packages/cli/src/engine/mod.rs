@@ -53,7 +53,7 @@ use self::commits::CheckpointIds;
 use self::host::{Host, HostRequest, RuntimeActivity, Stopped};
 use self::prune::PrunableEntity;
 use self::state::{ChainState, IndexerState};
-use self::tasks::{Lent, Outcome, Task};
+use self::tasks::{Failure, Lent, Outcome, Task};
 use crate::clock::{self, Clock};
 use crate::fetching::chain::Chain;
 use crate::js_thread::JsThread;
@@ -76,7 +76,7 @@ fn failing_on_panic(me: Weak<Engine>, task: clock::Task) -> clock::Task {
                     "A step panicked: {message}. This is a bug in envio: report it at https://github.com/enviodev/hyperindex/issues with these logs."
                 );
                 let failed = std::panic::catch_unwind(AssertUnwindSafe(|| {
-                    indexer.fail(UNEXPECTED_ERROR_MESSAGE, Some(cause.clone()))
+                    indexer.fail(Failure::unexpected(cause.clone()))
                 }));
                 // `fail` panicked in turn: still report the failure, through
                 // the one path that takes no lock.
@@ -265,42 +265,41 @@ impl Engine {
         self.state().has_arrived_at_head(&self.chains)
     }
 
-    /// Stops the run and the chains' sources with it: their height streams
-    /// close, and nothing more is asked of them. Whether this call stopped
-    /// it, so only the first failure is reported.
-    fn stop_run(&self) -> bool {
-        let was_running = self.state().stop(self.clock.now_ms());
-        if was_running {
-            for chain in &self.chains {
-                chain.source_manager.stop();
-            }
-        }
-        was_running
-    }
-
     /// Stops every loop without reporting anything.
     pub(crate) fn stop(&self) {
-        self.stop_run();
+        if self.state().stop(self.clock.now_ms()) {
+            self.stop_sources();
+        }
         self.host.stop();
     }
 
-    /// The single fatal path: stops every loop before reporting, and only the
-    /// first failure is reported.
-    fn fail(&self, message: &str, cause: Option<String>) {
-        self.fail_with(message, cause, None);
+    /// The chains' height streams close, and nothing more is asked of their
+    /// sources.
+    fn stop_sources(&self) {
+        for chain in &self.chains {
+            chain.source_manager.stop();
+        }
     }
 
-    fn fail_with(&self, message: &str, cause: Option<String>, refused_while: Option<String>) {
-        if self.stop_run() {
-            self.host.tell(HostRequest::Failed {
-                message: message.to_string(),
-                cause,
-                refused_while,
-            });
-            // A task already past its last check asks nothing after the
-            // failure: JavaScript would run it against a stopped indexer.
-            self.host.stop();
+    /// Fails the run from outside a decision. Only the first failure is
+    /// reported.
+    fn fail(&self, failure: Failure) {
+        if self.state().stop(self.clock.now_ms()) {
+            self.tell_failed(failure);
         }
+    }
+
+    /// Reports the failure that stopped the run.
+    fn tell_failed(&self, failure: Failure) {
+        self.stop_sources();
+        self.host.tell(HostRequest::Failed {
+            message: failure.message,
+            cause: failure.cause,
+            refused_while: failure.refused_while,
+        });
+        // A task already past its last check asks nothing after the
+        // failure: JavaScript would run it against a stopped indexer.
+        self.host.stop();
     }
 
     /// Applies an outcome under the lock, then starts the tasks it calls for
@@ -378,11 +377,7 @@ impl Engine {
                     engine.drive(Outcome::Woke { at_ms });
                 });
             }
-            Task::Fail {
-                message,
-                cause,
-                refused_while,
-            } => self.fail_with(&message, cause, refused_while),
+            Task::TellFailed(failure) => self.tell_failed(failure),
         }
     }
 

@@ -1,5 +1,5 @@
 //! All of the run's state, in one value behind the engine's one lock: the
-//! phase, a reorg being resolved, the batch loop, the epochs that make stale
+//! phase, a reorg being resolved, where processing is, the epochs that make stale
 //! work drop, and each chain's fetch and processing state. Fetching keeps
 //! none: it plans, executes and applies on what the engine lends it.
 
@@ -7,12 +7,12 @@ use std::collections::BTreeMap;
 
 use super::batch::{Batch, Prebuilt};
 use super::checkpoints::SafeCheckpointTracking;
-use super::commits::{CheckpointIds, Commit, CommitQueue, PendingRollback};
+use super::commits::{CheckpointIds, Commit, CommitQueue, PendingRollback, StagedPart};
 use super::host::RuntimeActivity;
 use super::process::Processing;
 use super::prune::PruneSchedule;
 use super::rollback::RolledBack;
-use super::tasks::Tasks;
+use super::tasks::{Lent, Tasks};
 use super::write::Writer;
 use crate::fetching::chain::{Chain, FetchCounters, ProcessingFacts};
 use crate::fetching::fetch_state::FetchState;
@@ -20,6 +20,9 @@ use crate::storage::columnar::Arena;
 
 /// A commit as processing queues it.
 pub(crate) type QueuedCommit = Commit<Arena>;
+
+/// One table's rows as JavaScript staged them for a batch.
+pub(crate) type StagedRows = StagedPart<Arena>;
 
 /// Where the run is. Only moves forward.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -471,10 +474,11 @@ impl IndexerState {
     /// Commits each progressed chain's batch progress, then whether the whole
     /// indexer caught up. Being caught up doesn't make it ready: the deferred
     /// indexes still have to be committed (`enter_realtime`).
-    pub(crate) fn apply_batch_progress(&mut self, chains: &[Chain], batch: &Batch) {
+    pub(crate) fn apply_batch_progress(&mut self, lent: &Lent, batch: &Batch) {
+        let chains = lent.chains;
         let mut every_chain_caught_up = true;
         for (chain, state) in chains.iter().zip(&mut self.chains) {
-            state.apply_batch_progress(chain, batch);
+            state.apply_batch_progress(chain, batch, lent.wall_ms);
             if !state.has_caught_up(chain) {
                 every_chain_caught_up = false;
             }

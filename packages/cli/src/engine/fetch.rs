@@ -2,7 +2,7 @@
 //! changes. Its executor is `fetch_executor.rs`.
 
 use super::state::IndexerState;
-use super::tasks::{Lent, Task};
+use super::tasks::{Failure, Lent, Task};
 use crate::fetching::fetch_state::Query;
 use crate::fetching::query::{self, Applied};
 use crate::fetching::source_manager::BlockRangeFetchResponse;
@@ -34,7 +34,7 @@ impl IndexerState {
             )
         };
         match planned {
-            Err(message) => self.tasks.fail(message),
+            Err(message) => self.fail(lent, Failure::new(message, None)),
             Ok(actions) => {
                 for (chain_index, action) in actions {
                     self.tasks.push(Task::Fetch {
@@ -63,7 +63,7 @@ impl IndexerState {
             known_height,
         );
         if let Err(message) = applied {
-            self.tasks.fail(message);
+            self.fail(lent, Failure::new(message, None));
             return;
         }
         self.plan_fetch(lent);
@@ -92,7 +92,7 @@ impl IndexerState {
             lent.settings.exit_after_first_event_block,
         );
         match applied {
-            Err(message) => self.tasks.fail(message),
+            Err(message) => self.fail(lent, Failure::new(message, None)),
             Ok(Applied::Reorg { block_number }) => {
                 // Paused and invalidated in the same step: nothing fetched
                 // for the chain state about to be rolled back can land.

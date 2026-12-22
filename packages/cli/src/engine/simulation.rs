@@ -1,274 +1,1234 @@
-//! Drives the engine core with seeded random interleavings of outcomes and
-//! time, with no executor: each task is answered by the simulation, in any
-//! order and after any delay, with the connection to storage lost at random.
-//! The invariants below hold whatever the order.
+//! Drives the engine's decisions with seeded random interleavings, with no
+//! executor. The chains, storage and JavaScript are small models: each task
+//! is answered by them, in any order and after any delay, while blocks
+//! arrive, chains fork, storage loses its connection and the run fails.
+//!
+//! Each model checks what it is asked as it is asked, eg JavaScript that it
+//! runs every block once and in order. Once the world stands still the
+//! engine has to settle with storage holding what the chains hold.
+//!
+//! Every block has one item, a block handler's run, so nothing here
+//! registers addresses or loads entities: those tasks are never expected.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use futures_util::future::BoxFuture;
 use proptest::prelude::*;
 
+use super::ProcessingSettings;
+use super::batch::{self, ChainBeforeBatch};
 use super::commit_executor::PreparedWrite;
-use super::commits::Commit;
-use super::commits::Sequence;
+use super::commits::{BatchCommit, ChainMeta, CheckpointIds, Commit, Frontier, Sequence};
 use super::history::HistoryPolicy;
-use super::state::IndexerState;
-use super::tasks::tests::{chain_meta, settings, state};
+use super::process::BatchRun;
+use super::prune::PrunableEntity;
+use super::rollback::{LoadRollback, ProgressDiff, RollbackRead, RollbackReadDone};
+use super::state::{ChainStart, ChainState, IndexerState, QueuedCommit};
 use super::tasks::{Lent, Outcome, Task};
-use super::write::{WriteFailure, WritePayload, Written};
+use super::write::{PruneRun, WriteAttempt, WriteFailure, WritePayload, Written};
+use crate::address_store::AddressSet;
+use crate::address_store::test_support::svm_store;
+use crate::chain_buffer::page::{ObservedBlock, Page, PageData};
+use crate::chain_buffer::schedule::BlockHandlerInput;
+use crate::chain_buffer::tables::svm::SvmBlockField;
+use crate::chain_buffer::{ChainBuffer, ChainBufferConfig, Ecosystem, RegistrationsInput};
+use crate::clock::{Clock, SystemClock};
+use crate::engine::checkpoints::SafeCheckpointTracking;
+use crate::fetching::chain::Chain;
+use crate::fetching::chain_parts::{ChainFetchParams, make_chain_parts};
+use crate::fetching::fetch_state::{BlockRegistration, Query, SeedRows};
+use crate::fetching::source_manager::{BlockRangeFetchResponse, SourceManager, Timing};
+use crate::fetching::tick::Action;
 use crate::logger::Logger;
+use crate::sources::data_source::{DataSource, SourceBug};
+use crate::sources::heights::feed::{HeightDone, HeightSource, HeightStream};
+use crate::sources::source::{BlockHashesAnswer, ItemsAnswer, ItemsQuery, SourceFor};
+
+/// What a run is made with.
+#[derive(Clone, Debug)]
+struct Setup {
+    /// Each chain's height at the start.
+    heights: Vec<u16>,
+    shared_sequence: bool,
+    max_reorg_depth: u8,
+    batch_size: u8,
+    in_memory_objects_target: u8,
+    /// Every chain ends at this block, and the run with them.
+    end_block: Option<u16>,
+}
+
+fn setup() -> impl Strategy<Value = Setup> {
+    (
+        prop::collection::vec(1u16..40, 1..=2),
+        any::<bool>(),
+        1u8..8,
+        1u8..12,
+        1u8..20,
+        prop::option::weighted(0.4, 5u16..60),
+    )
+        .prop_map(
+            |(
+                heights,
+                shared_sequence,
+                max_reorg_depth,
+                batch_size,
+                in_memory_objects_target,
+                end_block,
+            )| Setup {
+                heights,
+                shared_sequence,
+                max_reorg_depth,
+                batch_size,
+                in_memory_objects_target,
+                end_block,
+            },
+        )
+}
 
 #[derive(Clone, Debug)]
 enum Event {
-    /// The chain's metadata changes, as a batch or a response would change it.
-    Change,
-    /// The task at this index, among those not answered, ends: written, or
-    /// with the connection lost.
-    Answer { task: usize, lost: bool },
+    /// Blocks arrive on a chain.
+    Grow { chain: usize, blocks: u8 },
+    /// A chain's last blocks are replaced, and one more arrives.
+    Fork { chain: usize, depth: u8 },
+    /// The task at this index, among those not answered, is answered.
+    Answer { task: usize, how: How },
     /// Time passes; a wake-up due by then fires.
     Advance { ms: u32 },
 }
 
+/// How a task that can go more than one way is answered.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum How {
+    /// All of what was asked.
+    Fully,
+    /// A page shorter than the range asked for.
+    Partly,
+    /// The connection to storage is lost before the write reached it.
+    Lost,
+    /// Lost with the write landed and its answer not.
+    LostLanded,
+}
+
 fn event() -> impl Strategy<Value = Event> {
+    let how = prop_oneof![
+        6 => Just(How::Fully),
+        2 => Just(How::Partly),
+        1 => Just(How::Lost),
+        1 => Just(How::LostLanded),
+    ];
     prop_oneof![
-        2 => Just(Event::Change),
-        3 => (any::<usize>(), prop::bool::weighted(0.3))
-            .prop_map(|(task, lost)| Event::Answer { task, lost }),
-        2 => (0u32..400).prop_map(|ms| Event::Advance { ms }),
+        3 => (any::<usize>(), 1u8..6).prop_map(|(chain, blocks)| Event::Grow { chain, blocks }),
+        2 => (any::<usize>(), 1u8..8).prop_map(|(chain, depth)| Event::Fork { chain, depth }),
+        24 => (any::<usize>(), how).prop_map(|(task, how)| Event::Answer { task, how }),
+        3 => (0u32..400).prop_map(|ms| Event::Advance { ms }),
     ]
 }
 
-/// A write or prune out, and what it carries.
-enum Outstanding {
-    Write { buffer_block: Option<i64> },
-    Prune,
+/// The hash of each block, by number.
+#[derive(Clone)]
+struct Blockchain {
+    hashes: Vec<String>,
+    forks: u32,
+    /// A page reached the end block. Nothing is fetched past it, so nothing
+    /// would show a fork of the blocks below from then on.
+    fetched_to_end: bool,
+    /// The lowest block replaced that the indexer may still hold the old
+    /// hash of.
+    forked_from: Option<i64>,
 }
 
-struct Simulation {
-    state: IndexerState,
-    now_ms: f64,
-    outstanding: Vec<Outstanding>,
-    wake_at_ms: Option<f64>,
-    /// The deadline the last wake-up served.
-    served_wake_ms: Option<f64>,
-    staged_buffer_block: i64,
-    /// The last chain metadata storage holds.
-    written_buffer_block: Option<i64>,
-    /// What a lost attempt carried, for its retry.
-    retrying_buffer_block: Option<i64>,
-}
+impl Blockchain {
+    fn new(height: u16) -> Blockchain {
+        let mut blockchain = Blockchain {
+            hashes: Vec::new(),
+            forks: 0,
+            fetched_to_end: false,
+            forked_from: None,
+        };
+        blockchain.grow_to(i64::from(height));
+        blockchain
+    }
 
-impl Simulation {
-    fn new() -> Simulation {
-        Simulation {
-            state: state(),
-            now_ms: 0.,
-            outstanding: Vec::new(),
-            wake_at_ms: None,
-            served_wake_ms: None,
-            staged_buffer_block: 0,
-            written_buffer_block: None,
-            retrying_buffer_block: None,
+    fn height(&self) -> i64 {
+        i64::try_from(self.hashes.len()).unwrap() - 1
+    }
+
+    fn grow_to(&mut self, height: i64) {
+        while self.height() < height {
+            let block = self.hashes.len();
+            self.hashes.push(format!("{block}f{}", self.forks));
         }
     }
 
-    /// Runs one decision, then takes every task it queued.
-    fn decide(&mut self, decide: impl FnOnce(&mut IndexerState, &Lent)) {
-        let settings = settings();
-        let logger = Logger::make_in_memory().bind(Vec::new());
-        let lent = Lent {
-            chains: &[],
-            settings: &settings,
-            history_policy: HistoryPolicy {
-                save_full_history: false,
-                sequence: Sequence::PerChain,
+    fn hash(&self, block: i64) -> &str {
+        &self.hashes[usize::try_from(block).unwrap()]
+    }
+
+    fn observed(&self, block: i64) -> ObservedBlock {
+        ObservedBlock {
+            block_number: block,
+            block_hash: Some(self.hash(block).to_string()),
+            block_timestamp: Some(block),
+        }
+    }
+}
+
+fn page_of(blocks: &[ObservedBlock]) -> Page {
+    Page::from_data(PageData::of_observed_blocks(Ecosystem::Svm, blocks).unwrap())
+}
+
+/// What the entity table keeps of a block its handler ran on.
+#[derive(Clone, Debug, PartialEq)]
+struct Row {
+    checkpoint_id: i64,
+    block: i64,
+    /// Only a block inside the reorg window has one.
+    hash: Option<String>,
+    keeps_history: bool,
+}
+
+/// What storage holds of a chain.
+#[derive(Clone, Debug, Default)]
+struct StoredChain {
+    rows: Vec<Row>,
+    /// The rows' checkpoints not pruned: the id, the block and its events.
+    checkpoints: Vec<(i64, i64, u32)>,
+    progress_block: i64,
+    events_processed: f64,
+    /// No rollback may go below it.
+    pruned_to: i64,
+    meta: Option<ChainMeta>,
+}
+
+#[derive(Default)]
+struct Storage {
+    chains: BTreeMap<u64, StoredChain>,
+    frontier: Frontier,
+}
+
+impl Storage {
+    fn write_batch<S>(&mut self, batch: &BatchCommit<S>) {
+        if let Some(rollback) = &batch.rollback {
+            for (chain_id, &floor) in &rollback.floors.checkpoints {
+                let chain = self.chains.get_mut(chain_id).unwrap();
+                assert!(
+                    floor >= chain.pruned_to,
+                    "rolled chain {chain_id} back to {floor}, below its pruned {}",
+                    chain.pruned_to
+                );
+                for row in chain.rows.iter().filter(|row| row.checkpoint_id > floor) {
+                    assert!(row.keeps_history, "rolled back {row:?} with no history");
+                }
+                chain.rows.retain(|row| row.checkpoint_id <= floor);
+                chain.checkpoints.retain(|&(id, ..)| id <= floor);
+            }
+            for progress in &rollback.progress {
+                let chain = self.chains.get_mut(&progress.chain_id).unwrap();
+                chain.progress_block = progress.progress_block;
+                chain.events_processed = progress.events_processed;
+            }
+        }
+        for diff in &batch.diff_checkpoints {
+            self.advance_frontier(diff.chain_id, diff.checkpoint_id);
+        }
+        for checkpoint in &batch.checkpoints {
+            self.advance_frontier(checkpoint.chain_id, checkpoint.id);
+            let keeps_history = batch.history[&checkpoint.chain_id];
+            let chain = self.chains.get_mut(&checkpoint.chain_id).unwrap();
+            if keeps_history {
+                chain.checkpoints.push((
+                    checkpoint.id,
+                    checkpoint.block_number,
+                    checkpoint.events_processed,
+                ));
+            }
+            if checkpoint.events_processed > 0 {
+                chain.rows.push(Row {
+                    checkpoint_id: checkpoint.id,
+                    block: checkpoint.block_number,
+                    hash: checkpoint.block_hash.clone(),
+                    keeps_history,
+                });
+            }
+        }
+        for progress in &batch.progress {
+            let chain = self.chains.get_mut(&progress.chain_id).unwrap();
+            chain.progress_block = progress.progress_block;
+            chain.events_processed = progress.events_processed;
+        }
+        self.write_chain_meta(&batch.chain_meta);
+        for (chain_id, chain) in &self.chains {
+            let blocks: Vec<i64> = chain.rows.iter().map(|row| row.block).collect();
+            let every_block: Vec<i64> = (0..=chain.progress_block).collect();
+            assert_eq!(
+                blocks, every_block,
+                "the blocks storage holds of {chain_id}"
+            );
+        }
+    }
+
+    fn advance_frontier(&mut self, chain_id: u64, checkpoint_id: i64) {
+        let stored = self.frontier.insert(chain_id, checkpoint_id);
+        assert!(
+            stored < Some(checkpoint_id),
+            "checkpoint {checkpoint_id} of chain {chain_id} written after {stored:?}"
+        );
+    }
+
+    fn write_chain_meta(&mut self, rows: &[ChainMeta]) {
+        for meta in rows {
+            self.chains.get_mut(&meta.chain_id).unwrap().meta = Some(meta.clone());
+        }
+    }
+
+    fn read_rollback(&self, read: &RollbackRead) -> RollbackReadDone {
+        let target = self.chains[&read.reorg_chain_id]
+            .checkpoints
+            .iter()
+            .filter(|&&(_, block, _)| block <= read.target_block_number)
+            .map(|&(id, ..)| id)
+            .max();
+        let floors = read.floors(target);
+        let progress_diffs = floors
+            .checkpoints
+            .iter()
+            .filter_map(|(&chain_id, &floor)| {
+                let above: Vec<_> = self.chains[&chain_id]
+                    .checkpoints
+                    .iter()
+                    .filter(|&&(id, ..)| id > floor)
+                    .collect();
+                Some(ProgressDiff {
+                    chain_id,
+                    progress_block: above.iter().map(|(_, block, _)| *block).min()? - 1,
+                    events_processed: above.iter().map(|(.., events)| f64::from(*events)).sum(),
+                })
+            })
+            .collect();
+        RollbackReadDone {
+            floors,
+            progress_diffs,
+        }
+    }
+
+    fn prune(&mut self, run: &PruneRun, sequence: Sequence) {
+        for (chain_id, &own) in &run.safe_checkpoints {
+            // One shared counter has one bound: the lowest.
+            let safe = match sequence {
+                Sequence::SharedAcrossChains => *run.safe_checkpoints.values().min().unwrap(),
+                Sequence::PerChain => own,
+            };
+            let chain = self.chains.get_mut(chain_id).unwrap();
+            if run.checkpoints {
+                chain.checkpoints.retain(|&(id, ..)| id >= safe);
+            }
+            chain.pruned_to = chain.pruned_to.max(safe);
+        }
+    }
+}
+
+/// A task started and not answered.
+enum Outstanding {
+    WaitForBlock {
+        chain_index: usize,
+        known_height: i64,
+        fetch_epoch: u64,
+    },
+    Query {
+        chain_index: usize,
+        query: Query,
+        fetch_epoch: u64,
+    },
+    FindReorgDepth {
+        chain_index: usize,
+        scanned: Vec<i64>,
+    },
+    ReadRollback(RollbackRead),
+    LoadRollback(LoadRollback),
+    /// The commit, and what a retry looks for to tell whether it landed.
+    Write {
+        moved: Frontier,
+        may_have_landed: bool,
+    },
+    Prune(PruneRun),
+    TurnEventLoop,
+    BuildBatch {
+        chains: Vec<ChainBeforeBatch>,
+        is_realtime: bool,
+    },
+    RunBatch(Box<BatchRun>),
+}
+
+struct Simulation {
+    setup: Setup,
+    settings: ProcessingSettings,
+    chains: Vec<Chain>,
+    blockchains: Vec<Blockchain>,
+    state: IndexerState,
+    storage: Storage,
+    /// The commit being written, kept across the attempts at it.
+    writing: Option<QueuedCommit>,
+    /// The last block of each chain JavaScript ran.
+    ran_to: BTreeMap<u64, i64>,
+    outstanding: Vec<Outstanding>,
+    now_ms: f64,
+    wake_at_ms: Option<f64>,
+    exits: u32,
+    failures: u32,
+    /// The next write is refused, which fails the run.
+    refuses_writes: bool,
+    /// Runs the batch building, the one thing here that is really built.
+    runtime: tokio::runtime::Runtime,
+}
+
+struct NoSource;
+
+impl DataSource for NoSource {
+    fn name(&self) -> &str {
+        "NoSource"
+    }
+
+    fn source_for(&self) -> SourceFor {
+        SourceFor::Sync
+    }
+
+    fn powered_by_hyper_sync(&self) -> bool {
+        false
+    }
+
+    fn can_read_block_hashes(&self) -> bool {
+        true
+    }
+
+    fn on_reorg(&self) {}
+
+    fn get_items(
+        &self,
+        _query: ItemsQuery,
+        _address_set: AddressSet,
+    ) -> BoxFuture<'static, Result<ItemsAnswer, SourceBug>> {
+        unreachable!("the simulation answers queries itself")
+    }
+
+    fn get_block_hashes(
+        &self,
+        _block_numbers: Vec<u32>,
+    ) -> BoxFuture<'static, Result<BlockHashesAnswer, SourceBug>> {
+        unreachable!("the simulation answers hash lookups itself")
+    }
+
+    fn height_source(&self) -> Arc<dyn HeightSource> {
+        Arc::new(NoSource)
+    }
+}
+
+impl HeightSource for NoSource {
+    fn name(&self) -> &str {
+        "NoSource"
+    }
+
+    fn polling_interval_millis(&self) -> u32 {
+        1_000
+    }
+
+    fn request_height(&self, _clock: &Arc<dyn Clock>, _done: HeightDone) {
+        unreachable!("the simulation answers waits itself")
+    }
+
+    fn height_stream(&self) -> Option<Arc<dyn HeightStream>> {
+        None
+    }
+}
+
+fn chain_id_at(chain_index: usize) -> u64 {
+    u64::try_from(chain_index).unwrap() + 1
+}
+
+fn make_chain(setup: &Setup, chain_index: usize) -> (Chain, ChainState) {
+    let chain_id = chain_id_at(chain_index);
+    let max_reorg_depth = i64::from(setup.max_reorg_depth);
+    let address_store = svm_store(&[]);
+    // Reads the block's time, so a source has to return the block.
+    let time_mask = 1u64 << SvmBlockField::Time as u32;
+    #[expect(clippy::cast_precision_loss, reason = "one low bit")]
+    let block_field_mask = Some(time_mask as f64);
+    let chain_buffer = ChainBuffer::make(
+        ChainBufferConfig {
+            registrations: RegistrationsInput::Svm { programs: vec![] },
+            should_checksum: false,
+            contract_register_indexes: vec![],
+            block_handlers: vec![BlockHandlerInput {
+                index: 0,
+                start_block: None,
+                end_block: None,
+                interval: 1,
+                block_field_mask,
+            }],
+            chain_start_block: 0,
+            transaction_masks: vec![],
+            event_block_masks: vec![],
+            transaction_registrations: vec![],
+            dispatch: crate::chain_buffer::Dispatch {
+                block_slots: vec![0],
+                ..Default::default()
             },
-            prunable_entities: &[],
-            prune_interval_ms: 30_000.,
-            in_memory_objects_target: 1_000,
-            chain_meta_interval_ms: 500.,
-            logger: &logger,
-            now_ms: self.now_ms,
-            wall_ms: self.now_ms,
-            jitter: &|delay_ms| delay_ms,
+        },
+        &address_store,
+    )
+    .unwrap();
+    let (config, facts, fetch_state) = make_chain_parts(
+        ChainFetchParams {
+            chain_id: i64::try_from(chain_id).unwrap(),
+            start_block: 0,
+            end_block: setup.end_block.map(i64::from),
+            on_event_registrations: vec![],
+            max_addr_in_partition: 100,
+            known_height: 0,
+            stored_progress_block_number: -1,
+            on_block_registrations: vec![BlockRegistration {
+                index: 0,
+                start_block: None,
+                is_fetched: true,
+            }],
+            on_transaction_registrations: vec![],
+            block_lag: 0,
+            block_throttle: 0,
+            first_event_block: None,
+            client_filter_address_threshold: 1_000,
+            should_rollback_on_reorg: true,
+            max_reorg_depth,
+            has_contract_register: false,
+            contract_start_blocks: vec![],
+            reorg_threshold_ready_tolerance: 0,
+        },
+        false,
+        0.,
+        &address_store,
+        SeedRows {
+            addresses: &[],
+            lengths: &[],
+            contract_ids: &[],
+            registration_blocks: &[],
+        },
+        &mut |_| {},
+    )
+    .unwrap();
+    let logger = Logger::make_in_memory().bind(Vec::new());
+    let source_manager = SourceManager::new(
+        vec![Arc::new(NoSource)],
+        logger.clone(),
+        Timing::default(),
+        Arc::new(SystemClock::new()),
+    )
+    .unwrap();
+    let chain = Chain {
+        config,
+        logger,
+        chain_buffer,
+        address_store,
+        source_manager,
+        simulate_delivery: None,
+    };
+    let state = ChainState::new(
+        fetch_state,
+        facts,
+        ChainStart {
+            committed_progress_block_time: None,
+            num_events_processed: 0.,
+            ready_at: None,
+            safe_checkpoint_tracking: SafeCheckpointTracking::new(
+                max_reorg_depth,
+                true,
+                vec![],
+                vec![],
+            ),
+        },
+    );
+    (chain, state)
+}
+
+impl Simulation {
+    fn new(setup: Setup) -> Simulation {
+        let sequence = if setup.shared_sequence {
+            Sequence::SharedAcrossChains
+        } else {
+            Sequence::PerChain
         };
-        decide(&mut self.state, &lent);
+        let (chains, chain_states): (Vec<_>, Vec<_>) = (0..setup.heights.len())
+            .map(|chain_index| make_chain(&setup, chain_index))
+            .unzip();
+        let mut storage = Storage::default();
+        for chain in &chains {
+            storage.chains.insert(
+                chain.config.chain_id,
+                StoredChain {
+                    progress_block: -1,
+                    ..Default::default()
+                },
+            );
+        }
+        let mut simulation = Simulation {
+            settings: ProcessingSettings {
+                batch_size: setup.batch_size.into(),
+                should_rollback_on_reorg: true,
+                keep_process_alive: false,
+                exit_after_first_event_block: false,
+                target_buffer_size: 100.,
+            },
+            blockchains: setup.heights.iter().copied().map(Blockchain::new).collect(),
+            state: IndexerState::new(
+                chain_states,
+                false,
+                CheckpointIds::new(sequence, Frontier::new()),
+            ),
+            storage,
+            writing: None,
+            ran_to: chains
+                .iter()
+                .map(|chain| (chain.config.chain_id, -1))
+                .collect(),
+            chains,
+            setup,
+            outstanding: Vec::new(),
+            now_ms: 0.,
+            wake_at_ms: None,
+            exits: 0,
+            failures: 0,
+            refuses_writes: false,
+            runtime: tokio::runtime::Builder::new_current_thread()
+                .build()
+                .unwrap(),
+        };
+        simulation.tell(Outcome::Started);
+        simulation
+    }
+
+    /// Hands the engine an outcome, then starts every task it queued.
+    fn tell(&mut self, outcome: Outcome) {
+        self.decide(|state, lent| state.handle(lent, outcome));
+    }
+
+    fn history_policy(&self) -> HistoryPolicy {
+        HistoryPolicy {
+            save_full_history: false,
+            sequence: self.state.commits.ids.sequence,
+        }
+    }
+
+    fn decide(&mut self, decide: impl FnOnce(&mut IndexerState, &Lent)) {
+        let logger = Logger::make_in_memory().bind(Vec::new());
+        let history_policy = self.history_policy();
+        decide(
+            &mut self.state,
+            &Lent {
+                chains: &self.chains,
+                settings: &self.settings,
+                history_policy,
+                prunable_entities: &[PrunableEntity {
+                    index: 0,
+                    postgres: true,
+                }],
+                prune_interval_ms: 300.,
+                in_memory_objects_target: self.setup.in_memory_objects_target.into(),
+                chain_meta_interval_ms: 500.,
+                logger: &logger,
+                now_ms: self.now_ms,
+                // Every prune starts overdue, as on a real date.
+                wall_ms: 1e12 + self.now_ms,
+                jitter: &|delay_ms| delay_ms,
+            },
+        );
         while let Some(task) = self.state.poll_task() {
-            match task {
-                Task::Write(attempt) => {
-                    let buffer_block = match attempt.commit {
-                        WritePayload::Queued(Commit::ChainMeta(rows)) => {
-                            rows.iter().map(|row| row.buffer_block).max()
-                        }
-                        WritePayload::Queued(_) => None,
-                        WritePayload::Prepared(_) => self.retrying_buffer_block,
-                    };
-                    let writes_out = self
-                        .outstanding
-                        .iter()
-                        .filter(|task| matches!(task, Outstanding::Write { .. }))
-                        .count();
-                    assert_eq!(writes_out, 0, "a second write started beside one");
-                    self.outstanding.push(Outstanding::Write { buffer_block });
+            self.start(task);
+        }
+    }
+
+    /// What a stopped run's executors answer without starting the task.
+    fn answer_stopped(&mut self, task: &Task) {
+        match task {
+            Task::Write(_) => self.tell(Outcome::Wrote(Err(WriteFailure::Stopped))),
+            Task::Prune(_) => self.tell(Outcome::Pruned(Vec::new())),
+            Task::TurnEventLoop => self.tell(Outcome::EventLoopTurned),
+            Task::BuildBatch { .. } => self.tell(Outcome::BatchBuilt(Err(None))),
+            Task::RunBatch(_) => self.tell(Outcome::BatchRan(Err(None))),
+            Task::TellFailed(failure) => {
+                assert!(self.refuses_writes, "the run failed: {failure:?}");
+                self.failures += 1;
+            }
+            Task::TellExit => panic!("told to exit after the run failed"),
+            Task::Fetch { .. }
+            | Task::FindReorgDepth { .. }
+            | Task::TellRollbackStarted { .. }
+            | Task::ReadRollback(_)
+            | Task::LoadRollback(_)
+            | Task::TellCommitted(_)
+            | Task::Prebuild(_)
+            | Task::TellArrivedAtHead
+            | Task::WakeAt { .. }
+            | Task::RunContractRegister(_) => {}
+        }
+    }
+
+    fn start(&mut self, task: Task) {
+        if self.state.stopped {
+            self.answer_stopped(&task);
+            return;
+        }
+        let started = match task {
+            Task::Fetch {
+                chain_index,
+                action,
+                fetch_epoch,
+            } => {
+                match action {
+                    Action::WaitingForNewBlock => {
+                        // A later wait takes an earlier one over.
+                        self.outstanding.retain(|task| {
+                            !matches!(task, Outstanding::WaitForBlock { chain_index: waiting, .. }
+                                if *waiting == chain_index)
+                        });
+                        self.outstanding.push(Outstanding::WaitForBlock {
+                            chain_index,
+                            known_height: self.state.chains[chain_index].fetch.known_height,
+                            fetch_epoch,
+                        });
+                    }
+                    Action::Ready(queries) => {
+                        self.outstanding.extend(queries.into_iter().map(|query| {
+                            Outstanding::Query {
+                                chain_index,
+                                query,
+                                fetch_epoch,
+                            }
+                        }));
+                    }
                 }
-                Task::Prune(_) => self.outstanding.push(Outstanding::Prune),
-                Task::WakeAt { at_ms, .. } => {
-                    // A wake-up never repeats a deadline the last one served.
-                    assert_ne!(self.served_wake_ms, Some(at_ms), "woke for {at_ms} again");
-                    self.wake_at_ms = Some(at_ms);
-                }
-                Task::Fail { message, .. } => panic!("the run failed: {message}"),
-                // With no chains and no batches, nothing else is asked for.
-                task @ (Task::Fetch { .. }
-                | Task::RunContractRegister(_)
-                | Task::FindReorgDepth { .. }
-                | Task::TellRollbackStarted { .. }
-                | Task::ReadRollback(_)
-                | Task::LoadRollback(_)
-                | Task::TellCommitted(_)
-                | Task::TurnEventLoop
-                | Task::BuildBatch { .. }
-                | Task::RunBatch(_)
-                | Task::Prebuild(_)
-                | Task::TellArrivedAtHead
-                | Task::TellExit) => panic!("the simulation does not answer {}", task_name(&task)),
+                return;
+            }
+            Task::FindReorgDepth {
+                chain_index,
+                scanned,
+                is_realtime: _,
+            } => Outstanding::FindReorgDepth {
+                chain_index,
+                scanned,
+            },
+            Task::TellRollbackStarted { .. } | Task::TellCommitted(_) => return,
+            Task::ReadRollback(read) => {
+                self.assert_none_out("storage read for a rollback", |task| {
+                    matches!(
+                        task,
+                        Outstanding::Write { .. }
+                            | Outstanding::Prune(_)
+                            | Outstanding::BuildBatch { .. }
+                            | Outstanding::RunBatch(_)
+                    )
+                });
+                Outstanding::ReadRollback(read)
+            }
+            Task::LoadRollback(load) => Outstanding::LoadRollback(load),
+            Task::Write(attempt) => self.start_write(attempt),
+            Task::Prune(run) => {
+                let is_rollback_out =
+                    matches!(&self.writing, Some(Commit::Batch(batch)) if batch.rollback.is_some());
+                assert!(!is_rollback_out, "pruned beside a rollback's write");
+                Outstanding::Prune(run)
+            }
+            Task::TurnEventLoop => Outstanding::TurnEventLoop,
+            Task::BuildBatch {
+                chains,
+                is_realtime,
+            } => Outstanding::BuildBatch {
+                chains,
+                is_realtime,
+            },
+            Task::RunBatch(run) => {
+                self.start_run(&run);
+                Outstanding::RunBatch(run)
+            }
+            Task::Prebuild(prebuild) => {
+                self.runtime.block_on(prebuild.run());
+                return;
+            }
+            Task::TellExit => {
+                assert!(
+                    self.state.commits_idle(),
+                    "told to exit with a write still owed"
+                );
+                self.exits += 1;
+                return;
+            }
+            Task::WakeAt { at_ms, .. } => {
+                self.wake_at_ms = Some(self.wake_at_ms.map_or(at_ms, |out| out.min(at_ms)));
+                return;
+            }
+            Task::TellFailed(_) => unreachable!("only a stopped run tells it failed"),
+            Task::RunContractRegister(_) => unreachable!("nothing registers contracts"),
+            Task::TellArrivedAtHead => unreachable!("nothing holds realtime back"),
+        };
+        self.outstanding.push(started);
+    }
+
+    fn assert_none_out(&self, doing: &str, is_conflict: impl Fn(&Outstanding) -> bool) {
+        assert!(
+            !self.outstanding.iter().any(is_conflict),
+            "{doing} beside work it conflicts with"
+        );
+    }
+
+    fn start_write(&mut self, attempt: WriteAttempt) -> Outstanding {
+        // The metadata is nothing a rollback reads.
+        let is_batch = matches!(attempt.commit, WritePayload::Queued(Commit::Batch(_)));
+        self.assert_none_out("a write", |task| {
+            matches!(task, Outstanding::Write { .. })
+                || (is_batch && matches!(task, Outstanding::ReadRollback(_)))
+        });
+        match attempt.commit {
+            WritePayload::Queued(commit) => {
+                assert!(
+                    self.writing.is_none(),
+                    "a commit started before the last ended"
+                );
+                self.writing = Some(commit);
+            }
+            WritePayload::Prepared(_) => assert!(self.writing.is_some(), "retried nothing"),
+        }
+        Outstanding::Write {
+            moved: attempt.moved,
+            may_have_landed: attempt.may_have_landed,
+        }
+    }
+
+    /// JavaScript runs one batch at a time, every block once and in order.
+    fn start_run(&mut self, run: &BatchRun) {
+        self.assert_none_out("a batch", |task| {
+            matches!(
+                task,
+                Outstanding::RunBatch(_)
+                    | Outstanding::BuildBatch { .. }
+                    | Outstanding::ReadRollback(_)
+                    | Outstanding::LoadRollback(_)
+            )
+        });
+        for chain_items in &run.batch.chains {
+            let ran_to = self.ran_to.get_mut(&chain_items.chain_id).unwrap();
+            for meta in &chain_items.items.meta {
+                let block = i64::try_from(meta.block_number).unwrap();
+                assert_eq!(block, *ran_to + 1, "chain {} ran", chain_items.chain_id);
+                *ran_to = block;
             }
         }
     }
 
     fn run(&mut self, event: Event) {
         match event {
-            Event::Change => {
-                self.staged_buffer_block += 1;
-                let buffer_block = self.staged_buffer_block;
-                self.decide(|state, lent| {
-                    if state
-                        .commits
-                        .queue
-                        .stage_chain_meta(vec![chain_meta(buffer_block)])
-                    {
-                        state.stage_chain_meta(lent);
-                    }
-                });
+            Event::Grow { chain, blocks } => {
+                let chain_index = chain % self.chains.len();
+                let height = self.blockchains[chain_index].height() + i64::from(blocks);
+                self.grow(chain_index, height);
             }
-            Event::Answer { task, lost } => {
-                if self.outstanding.is_empty() {
+            Event::Fork { chain, depth } => {
+                let chain_index = chain % self.chains.len();
+                if self.blockchains[chain_index].fetched_to_end {
                     return;
                 }
-                let task = self.outstanding.remove(task % self.outstanding.len());
-                match task {
-                    Outstanding::Write { buffer_block } if lost => {
-                        self.retrying_buffer_block = buffer_block;
-                        self.decide(|state, lent| {
-                            state.handle(
-                                lent,
-                                Outcome::Wrote(Err(WriteFailure::Lost {
-                                    message: "connection reset".to_string(),
-                                    may_have_landed: false,
-                                    prepared: PreparedWrite::Finalize(Arc::from([])),
-                                })),
-                            );
-                        });
-                    }
-                    Outstanding::Write { buffer_block } => {
-                        if buffer_block.is_some() {
-                            self.written_buffer_block = buffer_block;
-                        }
-                        self.decide(|state, lent| {
-                            state.handle(
-                                lent,
-                                Outcome::Wrote(Ok(Written {
-                                    timings: Vec::new(),
-                                    ready_at: None,
-                                })),
-                            );
-                        });
-                    }
-                    Outstanding::Prune => {
-                        self.decide(|state, lent| state.handle(lent, Outcome::Pruned(Vec::new())));
-                    }
+                self.forget_found_fork(chain_index);
+                let max_reorg_depth = i64::from(self.setup.max_reorg_depth);
+                let blockchain = &mut self.blockchains[chain_index];
+                let height = blockchain.height();
+                let from = height + 1 - i64::from(depth).min(max_reorg_depth).min(height);
+                let lowest = blockchain
+                    .forked_from
+                    .map_or(from, |lowest| lowest.min(from));
+                // A fork is only seen once a block comes on top of it, which
+                // has to leave the lowest within reach.
+                if height + 1 > lowest + max_reorg_depth {
+                    return;
+                }
+                blockchain.forked_from = Some(lowest);
+                blockchain.forks += 1;
+                blockchain.hashes.truncate(usize::try_from(from).unwrap());
+                blockchain.grow_to(height + 1);
+            }
+            Event::Answer { task, how } => {
+                if !self.outstanding.is_empty() {
+                    let task = task % self.outstanding.len();
+                    self.answer(task, how);
                 }
             }
             Event::Advance { ms } => {
                 self.now_ms += f64::from(ms);
                 if let Some(at_ms) = self.wake_at_ms.filter(|&at_ms| at_ms <= self.now_ms) {
                     self.wake_at_ms = None;
-                    self.served_wake_ms = Some(at_ms);
-                    self.decide(|state, lent| state.handle(lent, Outcome::Woke { at_ms }));
+                    self.tell(Outcome::Woke { at_ms });
                 }
             }
         }
     }
 
-    /// Storage answers everything from now on, and time moves until nothing
-    /// is left to do.
+    /// Blocks arrive, unless they would bury a fork the indexer has not
+    /// found yet deeper than it looks: the limit `max_reorg_depth` sets.
+    fn grow(&mut self, chain_index: usize, height: i64) {
+        self.forget_found_fork(chain_index);
+        let blockchain = &mut self.blockchains[chain_index];
+        let height = match blockchain.forked_from {
+            Some(from) => height.min(from + i64::from(self.setup.max_reorg_depth)),
+            None => height,
+        };
+        blockchain.grow_to(height);
+    }
+
+    fn forget_found_fork(&mut self, chain_index: usize) {
+        let held = self.chains[chain_index]
+            .chain_buffer
+            .get_block_hashes(0, i64::from(u32::MAX));
+        let blockchain = &mut self.blockchains[chain_index];
+        let holds_orphaned = held
+            .block_numbers
+            .iter()
+            .zip(&held.hashes)
+            .any(|(&block, hash)| blockchain.hash(block) != hash);
+        if !holds_orphaned {
+            blockchain.forked_from = None;
+        }
+    }
+
+    fn answer(&mut self, task: usize, how: How) {
+        let outcome = match self.outstanding.remove(task) {
+            Outstanding::WaitForBlock {
+                chain_index,
+                known_height,
+                fetch_epoch,
+            } => {
+                let height = self.blockchains[chain_index].height();
+                if height <= known_height {
+                    self.outstanding.push(Outstanding::WaitForBlock {
+                        chain_index,
+                        known_height,
+                        fetch_epoch,
+                    });
+                    return;
+                }
+                Outcome::NewHeight {
+                    chain_index,
+                    known_height: height,
+                    fetch_epoch,
+                }
+            }
+            Outstanding::Query {
+                chain_index,
+                query,
+                fetch_epoch,
+            } => {
+                let response = self.answer_query(chain_index, &query, how);
+                Outcome::Fetched {
+                    chain_index,
+                    query,
+                    response: Box::new(response),
+                    fetch_epoch,
+                }
+            }
+            Outstanding::FindReorgDepth {
+                chain_index,
+                scanned,
+            } => {
+                let blockchain = &self.blockchains[chain_index];
+                let blocks: Vec<_> = scanned
+                    .iter()
+                    .map(|&block| blockchain.observed(block))
+                    .collect();
+                Outcome::ReorgDepthFound {
+                    chain_index,
+                    target_block_number: self.chains[chain_index]
+                        .chain_buffer
+                        .find_latest_block_with_matching_hash(&page_of(&blocks), scanned),
+                }
+            }
+            Outstanding::ReadRollback(read) => {
+                Outcome::RollbackRead(Box::new(self.storage.read_rollback(&read)))
+            }
+            Outstanding::LoadRollback(load) => {
+                self.ran_to = load.committed_blocks.into_iter().collect();
+                Outcome::RollbackLoaded {
+                    cancelled_at: self.now_ms,
+                }
+            }
+            Outstanding::Write {
+                moved,
+                may_have_landed,
+            } => Outcome::Wrote(self.answer_write(&moved, may_have_landed, how)),
+            Outstanding::Prune(run) => {
+                self.storage.prune(&run, self.state.commits.ids.sequence);
+                Outcome::Pruned(Vec::new())
+            }
+            Outstanding::TurnEventLoop => Outcome::EventLoopTurned,
+            Outstanding::BuildBatch {
+                chains,
+                is_realtime,
+            } => Outcome::BatchBuilt(
+                self.runtime
+                    .block_on(batch::make(chains, self.settings.batch_size, is_realtime))
+                    .map_err(|error| Some(format!("{error:#}"))),
+            ),
+            Outstanding::RunBatch(mut run) => {
+                drop(run.take_items());
+                let history_policy = self.history_policy();
+                Outcome::BatchRan(Ok(Box::new(run.ran(
+                    Vec::new(),
+                    Vec::new(),
+                    history_policy,
+                ))))
+            }
+        };
+        self.tell(outcome);
+    }
+
+    /// A page of the chain as it is now, with the block below the range, which
+    /// is where a source shows a fork of what was fetched before.
+    fn answer_query(
+        &mut self,
+        chain_index: usize,
+        query: &Query,
+        how: How,
+    ) -> BlockRangeFetchResponse {
+        let blockchain = &mut self.blockchains[chain_index];
+        let height = blockchain.height();
+        let to_block = query
+            .to_block
+            .map_or(height, |to_block| to_block.min(height));
+        let to_block = if how == How::Partly {
+            query.from_block.midpoint(to_block)
+        } else {
+            to_block
+        };
+        blockchain.fetched_to_end |= self.setup.end_block.map(i64::from) == Some(to_block);
+        let blocks: Vec<_> = (0.max(query.from_block - 1)..=to_block)
+            .map(|block| blockchain.observed(block))
+            .collect();
+        BlockRangeFetchResponse {
+            page: page_of(&blocks),
+            latest_fetched_block_number: u64::try_from(to_block).unwrap(),
+            known_height: u64::try_from(blockchain.height()).unwrap(),
+            total_time_elapsed: 0.,
+        }
+    }
+
+    fn answer_write(
+        &mut self,
+        moved: &Frontier,
+        may_have_landed: bool,
+        how: How,
+    ) -> Result<Written, WriteFailure> {
+        if self.refuses_writes {
+            self.writing = None;
+            return Err(WriteFailure::Failed("disk full".to_string()));
+        }
+        let is_batch = matches!(self.writing, Some(Commit::Batch(_)));
+        // A lost finalize fails the run, and only a batch looks for what
+        // landed: the metadata is written over.
+        let is_finalize = matches!(self.writing, Some(Commit::Finalize { .. }));
+        let lost = |may_have_landed| {
+            Err(WriteFailure::Lost {
+                message: "connection reset".to_string(),
+                may_have_landed,
+                prepared: PreparedWrite::Finalize(Arc::from([])),
+            })
+        };
+        if how == How::Lost && !is_finalize {
+            return lost(false);
+        }
+        let has_landed = may_have_landed
+            && moved
+                .iter()
+                .all(|(chain_id, id)| self.storage.frontier.get(chain_id) == Some(id));
+        let mut ready_at = None;
+        match self.writing.as_ref().expect("a commit is being written") {
+            Commit::Batch(_) if has_landed => {}
+            Commit::Batch(batch) => self.storage.write_batch(batch),
+            Commit::ChainMeta(rows) => self.storage.write_chain_meta(rows),
+            Commit::Finalize { .. } => ready_at = Some(1e12 + self.now_ms),
+        }
+        if how == How::LostLanded && is_batch && !moved.is_empty() {
+            return lost(true);
+        }
+        self.writing = None;
+        Ok(Written {
+            timings: Vec::new(),
+            ready_at,
+        })
+    }
+
+    /// The chains stand still and everything is answered, until nothing is
+    /// left to do but wait for the next block.
     fn settle(&mut self) {
-        for _ in 0..1_000 {
-            if !self.outstanding.is_empty() {
-                self.run(Event::Answer {
-                    task: 0,
-                    lost: false,
-                });
+        for _ in 0..20_000 {
+            let answerable = self.outstanding.iter().position(|task| {
+                let is_waiting = matches!(task, Outstanding::WaitForBlock { chain_index, known_height, .. }
+                    if self.blockchains[*chain_index].height() <= *known_height);
+                !is_waiting
+            });
+            if let Some(task) = answerable {
+                self.answer(task, How::Fully);
             } else if let Some(at_ms) = self.wake_at_ms {
-                #[expect(
-                    clippy::cast_possible_truncation,
-                    clippy::cast_sign_loss,
-                    reason = "a short wait in whole milliseconds"
-                )]
-                let ms = (at_ms - self.now_ms).max(0.).ceil() as u32;
-                self.run(Event::Advance { ms });
+                self.now_ms = self.now_ms.max(at_ms);
+                self.run(Event::Advance { ms: 0 });
             } else {
                 return;
             }
         }
         panic!("the engine never settled");
     }
+
+    /// The last block each chain is indexed to once settled.
+    fn last_block(&self, chain_index: usize) -> i64 {
+        let height = self.blockchains[chain_index].height();
+        self.setup
+            .end_block
+            .map_or(height, |end_block| height.min(end_block.into()))
+    }
 }
 
-fn task_name(task: &Task) -> &'static str {
-    match task {
-        Task::Fetch { .. } => "Fetch",
-        Task::RunContractRegister(_) => "RunContractRegister",
-        Task::FindReorgDepth { .. } => "FindReorgDepth",
-        Task::TellRollbackStarted { .. } => "TellRollbackStarted",
-        Task::ReadRollback(_) => "ReadRollback",
-        Task::LoadRollback(_) => "LoadRollback",
-        Task::Write(_) => "Write",
-        Task::Prune(_) => "Prune",
-        Task::TellCommitted(_) => "TellCommitted",
-        Task::TurnEventLoop => "TurnEventLoop",
-        Task::BuildBatch { .. } => "BuildBatch",
-        Task::RunBatch(_) => "RunBatch",
-        Task::Prebuild(_) => "Prebuild",
-        Task::TellArrivedAtHead => "TellArrivedAtHead",
-        Task::TellExit => "TellExit",
-        Task::WakeAt { .. } => "WakeAt",
-        Task::Fail { .. } => "Fail",
+/// What storage holds of a chain, as a test compares it: the block it got to,
+/// the events it counted, the blocks whose hash the chain no longer has, and
+/// the block its metadata says is fetched.
+type Held = (i64, f64, Vec<Row>, Option<i64>);
+
+/// What the engine still has going.
+fn is_busy(state: &IndexerState) -> bool {
+    let activity = state.activity();
+    activity.is_processing || activity.is_committing
+}
+
+impl Simulation {
+    fn held(&self, chain_index: usize) -> Held {
+        let stored = &self.storage.chains[&chain_id_at(chain_index)];
+        let blockchain = &self.blockchains[chain_index];
+        let orphaned = stored
+            .rows
+            .iter()
+            .filter(|row| {
+                row.hash
+                    .as_deref()
+                    .is_some_and(|hash| hash != blockchain.hash(row.block))
+            })
+            .cloned()
+            .collect();
+        (
+            stored.progress_block,
+            stored.events_processed,
+            orphaned,
+            stored.meta.as_ref().map(|meta| meta.buffer_block),
+        )
     }
+}
+
+// Too narrow for the random runs below to hit often: the write in flight has
+// to fail while the handlers of the run's last block are still going.
+#[test]
+fn a_run_whose_write_fails_beside_its_last_batch_never_says_it_is_done() {
+    let mut simulation = Simulation::new(Setup {
+        heights: vec![5],
+        shared_sequence: false,
+        max_reorg_depth: 1,
+        batch_size: 1,
+        in_memory_objects_target: 100,
+        end_block: Some(5),
+    });
+    let is_write = |task: &Outstanding| matches!(task, Outstanding::Write { .. });
+    while simulation.ran_to[&1] < 5 {
+        let task = simulation
+            .outstanding
+            .iter()
+            .position(|task| !is_write(task))
+            .expect("the run goes on beside its writes");
+        simulation.answer(task, How::Fully);
+    }
+    simulation.refuses_writes = true;
+    let write = simulation.outstanding.iter().position(is_write).unwrap();
+    simulation.answer(write, How::Fully);
+    simulation.settle();
+    assert_eq!(
+        (
+            simulation.failures,
+            simulation.exits,
+            is_busy(&simulation.state),
+        ),
+        (1, 0, false)
+    );
 }
 
 proptest! {
     #[test]
-    fn chain_metadata_is_written_one_write_at_a_time_and_ends_up_current(
-        events in prop::collection::vec(event(), 0..120),
+    fn storage_ends_up_holding_what_the_chains_hold(
+        setup in setup(),
+        events in prop::collection::vec(event(), 0..400),
     ) {
-        let mut simulation = Simulation::new();
+        let mut simulation = Simulation::new(setup);
         for event in events {
             simulation.run(event);
-            prop_assert_eq!(
-                simulation.state.commits.writer.is_idle(),
-                simulation.outstanding.is_empty()
-                    && simulation.state.write_retry_due_ms().is_none(),
-            );
         }
         simulation.settle();
-        let staged = (simulation.staged_buffer_block > 0).then_some(simulation.staged_buffer_block);
+        // A fork the last events made is only found by a block on top of it.
+        for chain_index in 0..simulation.chains.len() {
+            let height = simulation.blockchains[chain_index].height() + 1;
+            simulation.grow(chain_index, height);
+        }
+        simulation.settle();
+
+        let chain_indexes = 0..simulation.chains.len();
+        let held: Vec<Held> = chain_indexes.clone().map(|index| simulation.held(index)).collect();
+        let expected: Vec<Held> = chain_indexes
+            .map(|index| {
+                let last_block = simulation.last_block(index);
+                #[expect(clippy::cast_precision_loss, reason = "a few hundred blocks")]
+                let events = (last_block + 1) as f64;
+                (last_block, events, Vec::new(), Some(last_block))
+            })
+            .collect();
+        let ends = simulation.setup.end_block.is_some_and(|end_block| {
+            simulation
+                .blockchains
+                .iter()
+                .all(|blockchain| blockchain.height() >= i64::from(end_block))
+        });
+        prop_assert_eq!(
+            (held, simulation.exits, simulation.state.is_realtime(), is_busy(&simulation.state)),
+            (expected, u32::from(ends), true, false),
+        );
+    }
+
+    #[test]
+    fn a_failed_run_stops_once_and_leaves_nothing_waiting(
+        setup in setup(),
+        before in prop::collection::vec(event(), 0..200),
+        after in prop::collection::vec(event(), 0..60),
+    ) {
+        let mut simulation = Simulation::new(setup);
+        for event in before {
+            simulation.run(event);
+        }
+        // A run that already ended has nothing left to fail.
+        if simulation.exits > 0 {
+            return Ok(());
+        }
+        simulation.refuses_writes = true;
+        for event in after {
+            simulation.run(event);
+        }
+        for chain_index in 0..simulation.chains.len() {
+            let height = simulation.blockchains[chain_index].height() + 1;
+            simulation.grow(chain_index, height);
+        }
+        simulation.settle();
         prop_assert_eq!(
             (
-                simulation.written_buffer_block,
-                simulation.state.commits.queue.has_staged_chain_meta(),
-                simulation.state.commits_idle(),
+                simulation.failures,
+                simulation.state.stopped,
+                is_busy(&simulation.state),
             ),
-            (staged, false, true),
+            (1, true, false),
         );
     }
 }

@@ -5,11 +5,15 @@
 
 use serde_json::json;
 
-use super::UNEXPECTED_ERROR_MESSAGE;
 use super::batch::{self, Batch, ChainBeforeBatch, Prebuild};
-use super::commits::{Commit, DiffCheckpoint, PendingRollback, RegisteredAddress};
-use super::state::{ChainState, IndexerState, QueuedCommit};
-use super::tasks::{Lent, Task};
+use super::commits::{
+    BatchCommit, ChainProgress, Checkpoint, Commit, DiffCheckpoint, PendingRollback,
+    RegisteredAddress,
+};
+use super::history::HistoryPolicy;
+use super::state::{ChainState, IndexerState, QueuedCommit, StagedRows};
+use super::tasks::{Failure, Lent, Task};
+use crate::chain_buffer::HeldItems;
 use crate::js_number::u64_to_js;
 use crate::logger::Level;
 use crate::sources::simulate::undelivered_message;
@@ -68,6 +72,79 @@ pub(crate) struct BatchRun {
     pub(crate) checkpoint_ids: Vec<i64>,
     /// Every chain is ready: what `context.chain` says.
     pub(crate) is_realtime: bool,
+}
+
+impl BatchRun {
+    /// Each chain's items, for JavaScript. What applying the batch's progress
+    /// reads of them stays.
+    pub(crate) fn take_items(&mut self) -> Vec<(u64, HeldItems)> {
+        self.batch
+            .chains
+            .iter_mut()
+            .map(|chain_items| {
+                let meta = std::mem::take(&mut chain_items.items.meta);
+                let kept = HeldItems::meta_only(meta);
+                (
+                    chain_items.chain_id,
+                    std::mem::replace(&mut chain_items.items, kept),
+                )
+            })
+            .collect()
+    }
+
+    /// The batch once its handlers ran: its write, with the rows they staged.
+    pub(crate) fn ran(
+        self,
+        staged: Vec<StagedRows>,
+        staging_seconds: StagingSeconds,
+        history_policy: HistoryPolicy,
+    ) -> BatchRan {
+        let BatchRun {
+            mut batch,
+            addresses,
+            rollback,
+            diff_checkpoints,
+            checkpoint_ids,
+            is_realtime: _,
+        } = self;
+        let checkpoints = &mut batch.checkpoints;
+        let commit = BatchCommit {
+            checkpoints: checkpoint_ids
+                .into_iter()
+                .enumerate()
+                .map(|(index, id)| Checkpoint {
+                    id,
+                    chain_id: checkpoints.chain_ids[index],
+                    block_number: checkpoints.block_numbers[index],
+                    block_hash: checkpoints.block_hashes[index].take(),
+                    events_processed: checkpoints.events_processed[index],
+                })
+                .collect(),
+            diff_checkpoints,
+            staged,
+            history: history_policy.decide(&batch.history),
+            progress: batch
+                .progressed_chains
+                .iter()
+                .map(|after| ChainProgress {
+                    chain_id: after.chain_id,
+                    progress_block: after.progress_block_number,
+                    progress_block_time: after.progress_block_time,
+                    source_block: after.source_block_number,
+                    events_processed: after.total_events_processed,
+                })
+                .collect(),
+            addresses,
+            chain_meta: Vec::new(),
+            rollback,
+            items: batch.total_batch_size as usize,
+        };
+        BatchRan {
+            batch,
+            commit: Commit::Batch(Box::new(commit)),
+            staging_seconds,
+        }
+    }
 }
 
 /// Time spent staging rows, by the store they are for.
@@ -171,7 +248,7 @@ impl IndexerState {
         let batch = match built {
             Ok(batch) => batch,
             Err(cause) => {
-                self.batch_failed(cause);
+                self.batch_failed(lent, cause);
                 return;
             }
         };
@@ -220,7 +297,7 @@ impl IndexerState {
         let addresses = match drain_registered_addresses(lent, &batch) {
             Ok(addresses) => addresses,
             Err(cause) => {
-                self.batch_failed(Some(cause));
+                self.batch_failed(lent, Some(cause));
                 return;
             }
         };
@@ -255,7 +332,7 @@ impl IndexerState {
         let ran = match ran {
             Ok(ran) => *ran,
             Err(cause) => {
-                self.batch_failed(cause);
+                self.batch_failed(lent, cause);
                 return;
             }
         };
@@ -275,9 +352,11 @@ impl IndexerState {
         self.write_next(lent);
         self.processed_batches_count += 1;
         // Progress applied during a reorg too, so the rollback diff is
-        // computed against it; the loop then hands off to the rollback.
-        self.apply_batch_progress(lent.chains, &batch);
-        if self.reorg.is_resolving() {
+        // computed against it; the loop then hands off to the rollback. A
+        // stopped run writes nothing more, so it has nothing to finalize or
+        // exit after.
+        self.apply_batch_progress(lent, &batch);
+        if self.is_processing_paused() {
             self.batch_ended(lent, true);
             return;
         }
@@ -290,10 +369,9 @@ impl IndexerState {
         }
     }
 
-    fn batch_failed(&mut self, cause: Option<String>) {
+    fn batch_failed(&mut self, lent: &Lent, cause: Option<String>) {
         if let Some(cause) = cause {
-            self.tasks
-                .fail_with(UNEXPECTED_ERROR_MESSAGE.to_string(), Some(cause));
+            self.fail(lent, Failure::unexpected(cause));
         }
         self.processing = Processing::Idle;
     }
@@ -324,7 +402,7 @@ impl IndexerState {
                 .iter()
                 .all(ChainState::is_at_head_without_end_block)
         {
-            self.tasks.fail(NO_EVENTS_MESSAGE.to_string());
+            self.fail(lent, Failure::new(NO_EVENTS_MESSAGE, None));
         } else {
             self.stage_chain_meta(lent);
         }
@@ -455,7 +533,7 @@ impl IndexerState {
             })
             .collect();
         if let Some(message) = undelivered_message(&undelivered) {
-            self.tasks.fail(message);
+            self.fail(lent, Failure::new(message, None));
             self.batch_ended(lent, progressed);
             return;
         }

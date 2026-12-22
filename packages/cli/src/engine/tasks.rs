@@ -105,13 +105,31 @@ pub(crate) enum Task {
     TellExit,
     /// Answer `Woke` at this time.
     WakeAt { at_ms: f64, label: &'static str },
-    /// Stop every loop and report the failure.
-    Fail {
-        message: String,
-        cause: Option<String>,
-        /// What storage was doing when it refused a write.
-        refused_while: Option<String>,
-    },
+    /// Report why the run stopped, and stop what still runs of it.
+    TellFailed(Failure),
+}
+
+/// Why a run failed, as the user reads it.
+#[derive(Debug)]
+pub(crate) struct Failure {
+    pub(crate) message: String,
+    pub(crate) cause: Option<String>,
+    /// What storage was doing when it refused a write.
+    pub(crate) refused_while: Option<String>,
+}
+
+impl Failure {
+    pub(crate) fn new(message: impl Into<String>, cause: Option<String>) -> Failure {
+        Failure {
+            message: message.into(),
+            cause,
+            refused_while: None,
+        }
+    }
+
+    pub(crate) fn unexpected(cause: String) -> Failure {
+        Failure::new(UNEXPECTED_ERROR_MESSAGE, Some(cause))
+    }
 }
 
 /// What the engine hears about.
@@ -180,30 +198,18 @@ impl Tasks {
     pub(super) fn push(&mut self, task: Task) {
         self.queued.push_back(task);
     }
-
-    pub(super) fn fail(&mut self, message: String) {
-        self.fail_with(message, None);
-    }
-
-    pub(super) fn fail_with(&mut self, message: String, cause: Option<String>) {
-        self.fail_refused(message, cause, None);
-    }
-
-    pub(super) fn fail_refused(
-        &mut self,
-        message: String,
-        cause: Option<String>,
-        refused_while: Option<String>,
-    ) {
-        self.push(Task::Fail {
-            message,
-            cause,
-            refused_while,
-        });
-    }
 }
 
 impl IndexerState {
+    /// Stops the run and reports why, in one decision: nothing is decided on
+    /// a run that failed, so it can never go on to say it is done. Only the
+    /// first failure is reported.
+    pub(super) fn fail(&mut self, lent: &Lent, failure: Failure) {
+        if self.stop(lent.now_ms) {
+            self.tasks.push(Task::TellFailed(failure));
+        }
+    }
+
     /// Applies what a task finished, and queues what it calls for.
     pub(crate) fn handle(&mut self, lent: &Lent, outcome: Outcome) {
         match outcome {
@@ -239,7 +245,9 @@ impl IndexerState {
                 response,
                 fetch_epoch,
             } => self.apply_query_response(lent, chain_index, &query, &response, fetch_epoch),
-            Outcome::FetchFailed { message, cause } => self.tasks.fail_with(message, cause),
+            Outcome::FetchFailed { message, cause } => {
+                self.fail(lent, Failure::new(message, cause));
+            }
             Outcome::ContractRegisterRan(ran) => self.apply_contract_register(lent, *ran),
             Outcome::ReorgDepthFound {
                 chain_index,
@@ -247,9 +255,7 @@ impl IndexerState {
             } => self.found_reorg_depth(lent, chain_index, target_block_number),
             Outcome::RollbackRead(read) => self.apply_rollback_read(lent, *read),
             Outcome::RollbackLoaded { cancelled_at } => self.end_rollback(lent, cancelled_at),
-            Outcome::RollbackFailed { cause } => self
-                .tasks
-                .fail_with(UNEXPECTED_ERROR_MESSAGE.to_string(), Some(cause)),
+            Outcome::RollbackFailed { cause } => self.fail(lent, Failure::unexpected(cause)),
             Outcome::Woke { at_ms } => {
                 if self.tasks.wake_at_ms == Some(at_ms) {
                     self.tasks.wake_at_ms = None;
@@ -390,7 +396,9 @@ pub(super) mod tests {
                 Task::TellArrivedAtHead => "TellArrivedAtHead".to_string(),
                 Task::TellExit => "TellExit".to_string(),
                 Task::WakeAt { at_ms, label } => format!("WakeAt {at_ms} {label}"),
-                Task::Fail { message, cause, .. } => format!("Fail {message} {cause:?}"),
+                Task::TellFailed(failure) => {
+                    format!("TellFailed {} {:?}", failure.message, failure.cause)
+                }
             })
             .collect()
     }
@@ -439,7 +447,7 @@ pub(super) mod tests {
             (stale_height, failed),
             (
                 Vec::<String>::new(),
-                vec!["Fail No source answers Some(\"timeout\")".to_string()],
+                vec!["TellFailed No source answers Some(\"timeout\")".to_string()],
             )
         );
     }

@@ -7,13 +7,12 @@ use std::collections::BTreeMap;
 
 use serde_json::json;
 
-use super::UNEXPECTED_ERROR_MESSAGE;
 use super::chain::RolledBackTo;
 use super::commits::{
     AddressKey, ChainProgress, Frontier, PendingRollback, RollbackFloors, Sequence,
 };
 use super::state::{IndexerState, Reorg};
-use super::tasks::{Lent, Task};
+use super::tasks::{Failure, Lent, Task};
 use crate::logger::Level;
 
 /// What a rollback has rewound, kept until JavaScript has loaded what it
@@ -257,10 +256,7 @@ impl IndexerState {
             let removed = match chain_state.rollback(chain, rolled_back_to) {
                 Ok(removed) => removed,
                 Err(error) => {
-                    self.tasks.fail_with(
-                        UNEXPECTED_ERROR_MESSAGE.to_string(),
-                        Some(format!("{error:#}")),
-                    );
+                    self.fail(lent, Failure::unexpected(format!("{error:#}")));
                     return;
                 }
             };

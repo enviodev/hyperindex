@@ -7,13 +7,12 @@ use std::collections::BTreeSet;
 
 use serde_json::json;
 
-use super::UNEXPECTED_ERROR_MESSAGE;
 use super::checkpoints::WrittenOnChain;
 use super::commit_executor::PreparedWrite;
 use super::commits::{BatchCommit, Commit, Done, Frontier, Outcome as CommitOutcome, StagedTable};
 use super::prune::{self, Pruned, Targets};
 use super::state::{IndexerState, QueuedCommit};
-use super::tasks::{Lent, Task};
+use super::tasks::{Failure, Lent, Task};
 use crate::logger::Level;
 
 pub(super) const WRITE_FAILED_MESSAGE: &str = "Failed writing batch to the database";
@@ -166,10 +165,7 @@ impl IndexerState {
             Ok(Some(commit)) => commit,
             Ok(None) => return,
             Err(error) => {
-                self.tasks.fail_with(
-                    UNEXPECTED_ERROR_MESSAGE.to_string(),
-                    Some(format!("{error:#}")),
-                );
+                self.fail(lent, Failure::unexpected(format!("{error:#}")));
                 return;
             }
         };
@@ -259,7 +255,7 @@ impl IndexerState {
                 let failed_at = *writing.first_lost_at_ms.get_or_insert(lent.now_ms);
                 let left_ms = RETRY_DEADLINE_MS - (lent.now_ms - failed_at).trunc();
                 if left_ms <= 0. {
-                    self.fail_write(UNREACHABLE_MESSAGE, Some(message), None);
+                    self.fail_write(lent, Failure::new(UNREACHABLE_MESSAGE, Some(message)));
                     return;
                 }
                 #[expect(
@@ -289,13 +285,20 @@ impl IndexerState {
                 writing.attempt = Attempt::WaitingRetry { at_ms, prepared };
             }
             WriteFailure::Failed(cause) => {
-                self.fail_write(WRITE_FAILED_MESSAGE, Some(cause), None);
+                self.fail_write(lent, Failure::new(WRITE_FAILED_MESSAGE, Some(cause)));
             }
             WriteFailure::Refused { context, cause } => {
-                self.fail_write(WRITE_FAILED_MESSAGE, Some(cause), Some(context));
+                self.fail_write(
+                    lent,
+                    Failure {
+                        message: WRITE_FAILED_MESSAGE.to_string(),
+                        cause: Some(cause),
+                        refused_while: Some(context),
+                    },
+                );
             }
             WriteFailure::Unexpected(cause) => {
-                self.fail_write(UNEXPECTED_ERROR_MESSAGE, Some(cause), None);
+                self.fail_write(lent, Failure::unexpected(cause));
             }
             WriteFailure::Stopped => {
                 writing.attempt = Attempt::Abandoned;
@@ -499,10 +502,9 @@ impl IndexerState {
         1
     }
 
-    fn fail_write(&mut self, message: &str, cause: Option<String>, refused_while: Option<String>) {
-        self.tasks
-            .fail_refused(message.to_string(), cause, refused_while);
+    fn fail_write(&mut self, lent: &Lent, failure: Failure) {
         self.end_write(CommitOutcome::Failed);
+        self.fail(lent, failure);
     }
 
     fn end_write(&mut self, outcome: CommitOutcome) {
@@ -606,7 +608,7 @@ mod tests {
                     vec!["WakeAt 60010 Storage retry".to_string()],
                     vec!["Write prepared".to_string()],
                     vec![
-                        "Fail The database has been unreachable for 60 seconds. The \"Lost the connection to the database\" warnings above show the error behind it. Check that Postgres is running and that ENVIO_PG_HOST and ENVIO_PG_PORT point at it. Once the issue is resolved and the indexer is restarted, it resumes from the last block it saved. Some(\"connection reset\")".to_string()
+                        "TellFailed The database has been unreachable for 60 seconds. The \"Lost the connection to the database\" warnings above show the error behind it. Check that Postgres is running and that ENVIO_PG_HOST and ENVIO_PG_PORT point at it. Once the issue is resolved and the indexer is restarted, it resumes from the last block it saved. Some(\"connection reset\")".to_string()
                     ],
                     Vec::new(),
                 ],
