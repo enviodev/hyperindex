@@ -738,7 +738,10 @@ type EventIdentity<
  * from the project schema.
  */
 type BaseHandlerContext<Config extends IndexerConfigTypes = GlobalConfig, ChainId = unknown> = {
-  /** Access the logger instance. */
+  /**
+   * Access the logger instance. A run Envio discards and repeats logs nothing: a line can appear
+   * once the event's turn comes rather than when it's written.
+   */
   readonly log: Logger;
   /** Call an Effect with the given input. */
   readonly effect: EffectCaller;
@@ -799,7 +802,10 @@ export type RollbackProgressBlockAfter = {
 /** Context for `indexer.onRollback` handlers. Entities are read-only and already rolled back. */
 export type OnRollbackContext<Config extends IndexerConfigTypes = GlobalConfig> = Prettify<
   {
-    /** Access the logger instance. */
+    /**
+     * Access the logger instance. A run Envio discards and repeats logs nothing: a line can appear
+     * once the event's turn comes rather than when it's written.
+     */
     readonly log: Logger;
     /** Call an Effect with the given input. */
     readonly effect: EffectCaller;
