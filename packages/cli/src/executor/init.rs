@@ -524,7 +524,8 @@ fn shell_quote(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::cli_args::init_config::PackageManager;
+    use crate::cli_args::{clap_definitions::CommandLineArgs, init_config::PackageManager};
+    use clap::Parser;
 
     #[test]
     fn next_steps_in_subdir() {
@@ -595,5 +596,27 @@ mod tests {
     #[test]
     fn agentic_prompt_with_api_token() {
         insta::assert_snapshot!(agentic_init_prompt(true));
+    }
+
+    // https://github.com/enviodev/hyperindex/issues/1869
+    // Agents run the printed command with its placeholders filled in.
+    #[test]
+    fn agentic_prompt_command_parses_with_a_chain_id() {
+        let prompt = agentic_init_prompt(true);
+        let command = prompt
+            .split("\n\n")
+            .find(|block| block.starts_with("pnpx envio init"))
+            .expect("the plan prints an init command")
+            .replace("\\\n", " ")
+            .replace("${indexer-name}", "my-indexer")
+            .replace("${address}", "0xdAC17F958D2ee523a2206206994597C13D831ec7")
+            .replace("${chainId}", "1")
+            .replace("${directory}", "my-indexer");
+        assert_eq!(
+            CommandLineArgs::try_parse_from(command.split_whitespace().skip(1))
+                .map(|_| ())
+                .map_err(|e| e.to_string()),
+            Ok(())
+        );
     }
 }
