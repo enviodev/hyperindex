@@ -177,7 +177,6 @@ impl IndexerState {
             // target checkpoint, the progress diff and the restored rows are
             // read from one state of storage.
             self.tasks.push(Task::TellRollbackStarted { chain_id });
-            self.write_next(lent);
         }
         if let Reorg::Draining {
             chain_id,

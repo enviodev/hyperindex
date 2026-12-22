@@ -225,8 +225,7 @@ impl IndexerState {
             }
             Outcome::ChainMetaFlushed => {
                 if !self.stopped && self.commits.queue.has_staged_chain_meta() {
-                    self.commits.queue.enqueue(Commit::ChainMeta(Vec::new()));
-                    self.write_next(lent);
+                    self.write_commit(lent, Commit::ChainMeta(Vec::new()));
                 }
             }
             Outcome::EventLoopTurned => self.turned_event_loop(lent),
@@ -303,11 +302,12 @@ impl IndexerState {
             .ok()
     }
 
-    /// The commit queue holds nothing and nothing is being written: what
-    /// reads storage next sees everything queued so far, and no prune racing
-    /// it.
+    /// Nothing is being written, and so nothing is queued: `write_commit`
+    /// starts a commit unless one is being written, and the end of that one
+    /// starts it. What reads storage next sees everything queued so far, and
+    /// no prune racing it.
     pub(super) fn commits_idle(&self) -> bool {
-        self.commits.queue.is_empty() && self.commits.writer.is_idle()
+        self.commits.writer.is_idle()
     }
 }
 
@@ -507,12 +507,10 @@ pub(super) mod tests {
             target_block_number: 10,
         };
         state.commits.queue.stage_chain_meta(vec![chain_meta(10)]);
-        state.commits.queue.enqueue(Commit::ChainMeta(Vec::new()));
-        let mut steps = vec![tasks_after_doing(
-            &mut state,
-            0.,
-            IndexerState::advance_rollback,
-        )];
+        let mut steps = vec![tasks_after_doing(&mut state, 0., |state, lent| {
+            state.write_commit(lent, Commit::ChainMeta(Vec::new()));
+            state.advance_rollback(lent);
+        })];
         steps.push(tasks_after_doing(&mut state, 0., |state, lent| {
             state.processing = Processing::Idle;
             state.advance_rollback(lent);
@@ -532,11 +530,8 @@ pub(super) mod tests {
         assert_eq!(
             steps,
             vec![
-                Vec::<String>::new(),
-                vec![
-                    "TellRollbackStarted 1".to_string(),
-                    "Write queued".to_string()
-                ],
+                vec!["Write queued".to_string()],
+                vec!["TellRollbackStarted 1".to_string()],
                 Vec::new(),
                 vec!["ReadRollback".to_string()],
                 Vec::new(),

@@ -156,8 +156,15 @@ enum Attempt {
 }
 
 impl IndexerState {
+    /// Queues a commit, the one way in, and starts it unless one is being
+    /// written.
+    pub(super) fn write_commit(&mut self, lent: &Lent, commit: QueuedCommit) {
+        self.commits.queue.enqueue(commit);
+        self.write_next(lent);
+    }
+
     /// Starts the next queued commit, unless one is being written.
-    pub(super) fn write_next(&mut self, lent: &Lent) {
+    fn write_next(&mut self, lent: &Lent) {
         if self.stopped || !self.commits.writer.is_idle() {
             return;
         }

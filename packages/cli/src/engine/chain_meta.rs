@@ -23,8 +23,7 @@ impl IndexerState {
             .chain_meta_throttle
             .should_run(lent.now_ms, lent.chain_meta_interval_ms)
         {
-            self.commits.queue.enqueue(Commit::ChainMeta(Vec::new()));
-            self.write_next(lent);
+            self.write_commit(lent, Commit::ChainMeta(Vec::new()));
         }
     }
 

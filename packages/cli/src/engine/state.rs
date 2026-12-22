@@ -464,10 +464,7 @@ impl IndexerState {
                 .any(|state| state.fetch.is_registering_contracts()),
             should_finalize_indexes: self.should_finalize_indexes(),
             processed_batches_count: self.processed_batches_count as f64,
-            // A stopped run's queue is never written, but a write already on
-            // its way still lands.
-            is_committing: !self.commits.writer.is_idle()
-                || (!self.stopped && !self.commits.queue.is_empty()),
+            is_committing: !self.commits_idle(),
         }
     }
 

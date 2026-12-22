@@ -348,8 +348,7 @@ impl IndexerState {
                 .entry(store.to_string())
                 .or_default() += seconds;
         }
-        self.commits.queue.enqueue(commit);
-        self.write_next(lent);
+        self.write_commit(lent, commit);
         self.processed_batches_count += 1;
         // Progress applied during a reorg too, so the rollback diff is
         // computed against it; the loop then hands off to the rollback. A
@@ -512,8 +511,7 @@ impl IndexerState {
             &params,
         );
         self.processing = Processing::Finalizing(after);
-        self.commits.queue.enqueue(Commit::Finalize { chain_ids });
-        self.write_next(lent);
+        self.write_commit(lent, Commit::Finalize { chain_ids });
         self.commits_moved(lent);
     }
 
@@ -540,8 +538,7 @@ impl IndexerState {
         // The last metadata goes out now, not after the throttle's interval.
         self.stage_chain_meta_rows(lent.chains);
         self.processing = Processing::Exiting { progressed };
-        self.commits.queue.enqueue(Commit::ChainMeta(Vec::new()));
-        self.write_next(lent);
+        self.write_commit(lent, Commit::ChainMeta(Vec::new()));
         self.commits_moved(lent);
     }
 
