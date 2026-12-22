@@ -173,6 +173,7 @@ let rec runCall = (
   ~effect: Internal.effect,
   ~inMemTable: EffectState.effectCacheInMemTable,
   ~hostState,
+  ~onOutput,
   ~onError,
   ~failures=0,
   ~firstFailureAt=?,
@@ -188,6 +189,7 @@ let rec runCall = (
         ~output,
         ~shouldCache,
       )
+      onOutput(~inputKey=arg.cacheKey, ~output)
       Promise.resolve()
     | Failed(_) if arg.isAhead =>
       // The effect's own error is not kept: the run in order calls again and
@@ -227,7 +229,15 @@ let rec runCall = (
                 onError(~inputKey=arg.cacheKey, ~exn)
                 Promise.resolve()
               } else {
-                arg->runCall(~effect, ~inMemTable, ~hostState, ~onError, ~failures, ~firstFailureAt)
+                arg->runCall(
+                  ~effect,
+                  ~inMemTable,
+                  ~hostState,
+                  ~onOutput,
+                  ~onError,
+                  ~failures,
+                  ~firstFailureAt,
+                )
               },
             ~isFromQueue=false,
           )
@@ -262,7 +272,7 @@ let loadEffect = (
   | Chain(chainId) => `${effectName}.effect.${chainId->ChainId.toString}`
   }
 
-  let load = async (args, ~onError) => {
+  let load = async (args, ~onOutput, ~onError) => {
     let idsToLoad = args->Array.map((arg: Internal.effectArgs) => arg.cacheKey)
     let idsFromCache = Utils.Set.make()
 
@@ -295,6 +305,7 @@ let loadEffect = (
             ~cacheKey=dbEntity.id,
             ~output,
           )
+          onOutput(~inputKey=dbEntity.id, ~output)
         } catch {
         | S.Raised(error) =>
           inMemTable->EffectState.recordInvalidation
@@ -330,7 +341,7 @@ let loadEffect = (
         await executeWithRateLimit(
           ~effectArgs=argsToCall,
           ~inMemTable,
-          ~call=arg => arg->runCall(~effect, ~inMemTable, ~hostState, ~onError),
+          ~call=arg => arg->runCall(~effect, ~inMemTable, ~hostState, ~onOutput, ~onError),
           ~isFromQueue=false,
         )
       }

@@ -283,6 +283,10 @@ let runHandlers = async (
       entry.pending = Null.null
       let waitedFrom = clock->Clock.readTimeRef
       await pending
+      switch entry.run->Null.toOption {
+      | Some({attempt}) if attempt.openCalls > 0 => await attempt->RowsLoader.landLeftReads
+      | _ => ()
+      }
       aheadSeconds := aheadSeconds.contents +. clock->Clock.secondsSince(waitedFrom)
       throwIfReadFailed()
       clockAt := None

@@ -87,6 +87,7 @@ chains:
           - event: "BuiltInName(uint256 index)"
           - event: "Unawaited(uint256 index)"
           - event: "LeftBehind(uint256 index)"
+          - event: "UnawaitedCreate(uint256 index)"
 `,
   ~schema=`
 type Row {
@@ -300,6 +301,10 @@ indexer.onEvent({ contract: "Counter", event: "LeftBehind" }, async ({ event, co
   }
 });
 
+indexer.onEvent({ contract: "Counter", event: "UnawaitedCreate" }, async ({ event, context }) => {
+  void context.Row.getOrCreate({ id: event.params.index.toString(), bucket: 0, value: 1, next: "" });
+});
+
 // Ids that are names every JavaScript object has.
 indexer.onEvent({ contract: "Counter", event: "BuiltInName" }, async ({ event, context }) => {
   await context.Row.getWhere({ bucket: { _eq: 1 } });
@@ -318,7 +323,7 @@ ${step}
 
 const process = (
   indexer: ReturnType<typeof createTestIndexer>,
-  event: "Step" | "Plain" | "Guarded" | "Late" | "Walk" | "BadId" | "BadFilter" | "StaleEffect" | "CaughtEffect" | "LateWrite" | "BuiltInName" | "Unawaited" | "LeftBehind",
+  event: "Step" | "Plain" | "Guarded" | "Late" | "Walk" | "BadId" | "BadFilter" | "StaleEffect" | "CaughtEffect" | "LateWrite" | "BuiltInName" | "Unawaited" | "LeftBehind" | "UnawaitedCreate",
   count: number
 ) =>
   indexer.process({
@@ -456,6 +461,13 @@ describe("Handler runs", () => {
     await process(indexer, "LeftBehind", 2000);
 
     t.expect((await indexer.Result.getAll()).map(({ seen }) => seen)).toEqual(Array(19).fill(1));
+  });
+
+  it("never lose what a call nobody awaits creates", async (t) => {
+    const indexer = createTestIndexer();
+    await process(indexer, "UnawaitedCreate", 3);
+
+    t.expect((await indexer.Row.getAll()).map(({ id }) => id).sort()).toEqual(["0", "1", "2"]);
   });
 
   it("take any text for an id", async (t) => {

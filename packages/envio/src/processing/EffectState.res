@@ -60,9 +60,9 @@ type cacheEntry = {
 }
 
 type effectCacheInMemTable = {
-  // Cache keys whose handler output is persisted on the next write. Drained
-  // each write; eviction is driven by the per-entry block instead.
-  mutable idsToStore: array<string>,
+  // Handler outputs the next write persists. Drained each write; what stays in
+  // `dict` is driven by the per-entry block instead.
+  mutable itemsToStore: array<Internal.effectCacheItem>,
   mutable invalidationsCount: int,
   // Written entries are dropped once persisted or re-derivable, mirroring
   // entity changes; a db read is stamped LoadedFromDb.
@@ -275,7 +275,7 @@ let getTable = (self: t, ~effect: Internal.effect, ~scope: Internal.chainScope) 
       })
     }
     let inMemTable: effectCacheInMemTable = {
-      idsToStore: [],
+      itemsToStore: [],
       dict: Dict.make(),
       changesCount: 0.,
       invalidationsCount: 0,
@@ -340,7 +340,7 @@ let forEach = (self: t, fn) => self.tables->Utils.Dict.forEach(fn)
 let resetForRollback = (self: t) =>
   self.tables->Utils.Dict.forEach(t => {
     t.dict = Dict.make()
-    t.idsToStore = []
+    t.itemsToStore = []
     t.changesCount = 0.
     t.invalidationsCount = 0
   })

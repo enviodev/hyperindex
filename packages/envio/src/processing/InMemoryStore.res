@@ -80,7 +80,7 @@ let setEffectOutput = (
   }
   inMemTable.dict->Dict.set(cacheKey, {output, chainId, block})
   if shouldCache {
-    inMemTable.idsToStore->Array.push(cacheKey)->ignore
+    inMemTable.itemsToStore->Array.push({id: cacheKey, output})->ignore
   }
 }
 
@@ -126,14 +126,10 @@ let takeUnstagedEffects = (state: HostState.t): array<Persistence.updatedEffectC
   state
   ->HostState.effectState
   ->EffectState.forEach(inMemTable => {
-    let {idsToStore, dict, effect, invalidationsCount, scope, table} = inMemTable
-    switch idsToStore {
+    let {itemsToStore, effect, invalidationsCount, scope, table} = inMemTable
+    switch itemsToStore {
     | [] => ()
-    | ids =>
-      let items = ids->Array.map((id): Internal.effectCacheItem => {
-        id,
-        output: (dict->Dict.getUnsafe(id)).output,
-      })
+    | items =>
       let effectName = effect.name
       let tableName = table.tableName
       let effectCacheRecord = switch cache->Utils.Dict.dangerouslyGetNonOption(tableName) {
@@ -159,7 +155,7 @@ let takeUnstagedEffects = (state: HostState.t): array<Persistence.updatedEffectC
       )
       ->ignore
     }
-    inMemTable.idsToStore = []
+    inMemTable.itemsToStore = []
     inMemTable.invalidationsCount = 0
   })
   acc

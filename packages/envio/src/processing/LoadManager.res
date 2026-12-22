@@ -6,6 +6,9 @@ module Call = {
     resolve: output => unit,
     reject: exn => unit,
     mutable exn: option<exn>,
+    // Kept from when it was loaded: memory may be freed of it before every
+    // call loaded with it is done.
+    mutable output: output,
     mutable promise: promise<output>,
     mutable isLoading: bool,
   }
@@ -15,7 +18,11 @@ module Group = {
   type t = {
     // Unique calls by input as a key
     calls: dict<Call.t>,
-    load: (array<Call.input>, ~onError: (~inputKey: string, ~exn: exn) => unit) => promise<unit>,
+    load: (
+      array<Call.input>,
+      ~onOutput: (~inputKey: string, ~output: Call.output) => unit,
+      ~onError: (~inputKey: string, ~exn: exn) => unit,
+    ) => promise<unit>,
     getUnsafeInMemory: string => Call.output,
     hasInMemory: string => bool,
   }
@@ -56,7 +63,9 @@ let schedule = async loadManager => {
       if !call.isLoading {
         call.isLoading = true
         currentInputKeys->Array.push(inputKey)->ignore
-        if group.hasInMemory(inputKey)->not {
+        if group.hasInMemory(inputKey) {
+          call.output = group.getUnsafeInMemory(inputKey)
+        } else {
           inputsToLoad->Array.push(call.input)->ignore
         }
       }
@@ -64,10 +73,11 @@ let schedule = async loadManager => {
 
     if inputsToLoad->Utils.Array.isEmpty->not {
       try {
-        await group.load(inputsToLoad, ~onError=(~inputKey, ~exn) => {
-          let call = calls->Dict.getUnsafe(inputKey)
-          call.exn = Some(exn)
-        })
+        await group.load(
+          inputsToLoad,
+          ~onOutput=(~inputKey, ~output) => (calls->Dict.getUnsafe(inputKey)).output = output,
+          ~onError=(~inputKey, ~exn) => (calls->Dict.getUnsafe(inputKey)).exn = Some(exn),
+        )
       } catch {
       | exn => {
           let exn = exn->Utils.prettifyExn
@@ -85,7 +95,7 @@ let schedule = async loadManager => {
         calls->Utils.Dict.deleteInPlace(inputKey)
         switch call.exn {
         | Some(exn) => call.reject(exn->Utils.prettifyExn)
-        | None => call.resolve(group.getUnsafeInMemory(inputKey))
+        | None => call.resolve(call.output)
         }
       })
 
@@ -142,9 +152,14 @@ let call = (
           calls: Dict.make(),
           load: load->(
             Utils.magic: (
-              (array<'input>, ~onError: (~inputKey: string, ~exn: exn) => unit) => promise<unit>
+              (
+                array<'input>,
+                ~onOutput: (~inputKey: string, ~output: 'output) => unit,
+                ~onError: (~inputKey: string, ~exn: exn) => unit,
+              ) => promise<unit>
             ) => (
               array<Call.input>,
+              ~onOutput: (~inputKey: string, ~output: Call.output) => unit,
               ~onError: (~inputKey: string, ~exn: exn) => unit,
             ) => promise<unit>
           ),
@@ -168,6 +183,7 @@ let call = (
             reject,
             promise: %raw(`null`),
             exn: None,
+            output: %raw(`undefined`),
             isLoading: false,
           }
           group.calls->Dict.set(inputKey, call)

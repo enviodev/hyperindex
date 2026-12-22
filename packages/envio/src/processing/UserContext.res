@@ -104,8 +104,11 @@ let callDelivery = (
 // with a call it made and doesn't await, which is no reason to: the event runs
 // again in order.
 let asHandledIfAhead = (call: promise<'a>, ~run: RunScope.handlerRun) => {
-  if !run.attempt.isInOrder {
-    call->Promise.catch(_ => Promise.resolve(%raw(`undefined`)))->ignore
+  let {attempt} = run
+  if !attempt.isInOrder {
+    let close = _ => attempt.openCalls = attempt.openCalls - 1
+    attempt.openCalls = attempt.openCalls + 1
+    call->Promise.thenResolve(close)->Promise.catch(exn => exn->close->Promise.resolve)->ignore
   }
   call
 }

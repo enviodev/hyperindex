@@ -384,7 +384,7 @@ let start = (loader: t, read: read) => {
 // What a run waits for to have the row or rows it missed. Null when Rust had
 // them at hand, for a run in order: one started ahead has others missing rows
 // too, and waits to look for them together.
-let bring = (loader: t, attempt: HandlerAttempt.t, miss: HandlerAttempt.miss) => {
+let bringOnce = (loader: t, attempt: HandlerAttempt.t, miss: HandlerAttempt.miss) => {
   let (table, key) = miss->placeOf
   switch loader->inFlightOf(~table, ~key) {
   | Some(read) => loader->settled(read, ~attempt)->Null.make
@@ -416,6 +416,29 @@ let bring = (loader: t, attempt: HandlerAttempt.t, miss: HandlerAttempt.miss) =>
     }
   }
 }
+
+let bring = (loader: t, attempt: HandlerAttempt.t, miss) => {
+  let pending = loader->bringOnce(attempt, miss)
+  if pending !== Null.null {
+    attempt.lastRead = pending
+  }
+  pending
+}
+
+// Waits for the reads a run that is over left unawaited, for the run again to
+// find their rows.
+let rec landLeftReads = async (attempt: HandlerAttempt.t) =>
+  if attempt.openCalls > 0 {
+    switch attempt.lastRead->Null.toOption {
+    | Some(read) =>
+      attempt.lastRead = Null.null
+      try await read catch {
+      | _ => ()
+      }
+      await attempt->landLeftReads
+    | None => ()
+    }
+  }
 
 // Puts the rows the batch came with into its tables, before any run.
 let putBatchRows = (

@@ -58,6 +58,11 @@ type rec t = {
   // Set aside for a run again: nothing it does from then on counts.
   mutable isAbandoned: bool,
   mutable isKept: bool,
+  // Its calls not settled yet, of a run started ahead. One nobody awaits may
+  // still write or fail, which the run in order is to do in its turn.
+  mutable openCalls: int,
+  // The last read it waited for.
+  mutable lastRead: Null.t<promise<unit>>,
 }
 // How a run gets the rows its batch doesn't hold yet.
 and rows = {
@@ -92,6 +97,8 @@ let make = (~position, ~item, ~isInOrder, ~startedAt, ~isPreload, ~rows): t => {
   hasLeaked: false,
   isAbandoned: false,
   isKept: false,
+  openCalls: 0,
+  lastRead: Null.null,
 }
 
 let push = (array: Null.t<array<'a>>, value: 'a) =>
@@ -185,7 +192,9 @@ let readIsPreload = (attempt: t) => {
 // kept since it started wrote what it read.
 let isValid = (attempt: t) => {
   let startedAt = attempt.startedAt
-  let isValid = ref(!attempt.readIsPreload && !attempt.isAborted && !attempt.hasLeaked)
+  let isValid = ref(
+    !attempt.readIsPreload && !attempt.isAborted && !attempt.hasLeaked && attempt.openCalls === 0,
+  )
   switch (attempt.readTables->Null.toOption, attempt.readKeys->Null.toOption) {
   | (Some(tables), Some(keys)) =>
     let index = ref(0)
