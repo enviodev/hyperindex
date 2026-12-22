@@ -276,6 +276,11 @@ module Entity = {
     }
   }
 
+  // For a filter whose rows never came: it is to be read, not answered from
+  // an index that holds none of them.
+  let dropIndex = (inMemTable: t, ~filterKey) =>
+    inMemTable.indexesByKey->Utils.Dict.deleteInPlace(filterKey)
+
   // Called once a query's rows are in the table, so every row the filter's
   // values could match is now in memory.
   let recordLoadedValues = (inMemTable: t, ~filter: EntityFilter.t, ~table: Table.table) =>

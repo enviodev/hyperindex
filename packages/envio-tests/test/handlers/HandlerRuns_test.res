@@ -78,6 +78,12 @@ chains:
           - event: "Plain(uint256 index)"
           - event: "Guarded(uint256 index)"
           - event: "Late(uint256 index)"
+          - event: "Walk(uint256 index)"
+          - event: "BadId(uint256 index)"
+          - event: "BadFilter(uint256 index)"
+          - event: "StaleEffect(uint256 index)"
+          - event: "CaughtEffect(uint256 index)"
+          - event: "LateWrite(uint256 index)"
 `,
   ~schema=`
 type Row {
@@ -92,13 +98,18 @@ type Result {
   seen: Int!
 }
 
+type Price {
+  id: ID!
+  value: BigDecimal!
+}
+
 type Runs {
   id: ID!
   isPreload: [String!]!
 }
 `,
   ~handlers=`
-import { indexer, createEffect, S } from "envio";
+import { indexer, createEffect, BigDecimal, S } from "envio";
 ${step}
 
 const tripled = createEffect(
@@ -146,15 +157,120 @@ indexer.onEvent({ contract: "Counter", event: "Late" }, async ({ event, context 
   const row = await context.Row.get("counter");
   context.Row.set({ id: "counter", bucket: 0, value: (row?.value ?? 0) + 1, next: "" });
 });
+
+// Each read waits for the one before it.
+indexer.onEvent({ contract: "Counter", event: "Walk" }, async ({ event, context }) => {
+  for (let value = 0; value < 1100; value++) {
+    await context.Row.getWhere({ value: { _eq: value } });
+  }
+  context.Result.set({ id: event.params.index.toString(), seen: 1100 });
+});
+
+const pause = (milliseconds: number) => new Promise((resolve) => setTimeout(resolve, milliseconds));
+
+// The first event creates the row whose field the second reads by. Started
+// early, the second reads by undefined, together with what the third reads.
+indexer.onEvent({ contract: "Counter", event: "BadId" }, async ({ event, context }) => {
+  const id = event.params.index.toString();
+  if (id === "0") {
+    await pause(20);
+    context.Runs.set({ id: "head", isPreload: [] });
+    context.Row.set({ id: "pointer", bucket: 0, value: 0, next: "fine" });
+  } else if (id === "1") {
+    const pointer = await context.Runs.get("head");
+    const row = await context.Row.get(pointer === undefined ? (undefined as unknown as string) : "pointer");
+    context.Result.set({ id, seen: row === undefined ? 0 : 1 });
+  } else {
+    await context.Runs.get("nothing");
+    const row = await context.Row.get("fine");
+    context.Result.set({ id, seen: row === undefined ? 0 : 1 });
+  }
+});
+
+// Started early, the second event filters on NaN, which storage refuses.
+indexer.onEvent({ contract: "Counter", event: "BadFilter" }, async ({ event, context }) => {
+  if (event.params.index === 0n) {
+    await pause(20);
+    context.Row.set({ id: "input", bucket: 0, value: 5, next: "" });
+  } else if (event.params.index === 2n) {
+    // Read together with what storage refuses, which also comes second.
+    await context.Row.get("input");
+    const prices = await context.Price.getWhere({ value: { _eq: new BigDecimal(7) } });
+    context.Result.set({ id: "sevens", seen: prices.length });
+  } else {
+    const value = new BigDecimal(Number((await context.Row.get("input"))?.value));
+    const prices = await context.Price.getWhere({ value: { _eq: value } });
+    context.Result.set({ id: "fives", seen: prices.length });
+  }
+});
+
+const refusesZero = createEffect(
+  { name: "refusesZero", input: S.number, output: S.number, rateLimit: false },
+  async ({ input }) => {
+    await pause(1);
+    if (input <= 0) throw new Error("refused " + input);
+    return input;
+  }
+);
+
+let attempts = 0;
+const failsOnce = createEffect(
+  { name: "failsOnce", input: S.number, output: S.number, rateLimit: false },
+  async ({ input }) => {
+    if (attempts++ === 0) throw new Error("not yet");
+    return input;
+  }
+);
+
+indexer.onEvent({ contract: "Counter", event: "CaughtEffect" }, async ({ context }) => {
+  try {
+    const seen = await context.effect(failsOnce, 3);
+    context.Result.set({ id: "caught", seen });
+  } catch {
+    return;
+  }
+});
+
+const late = ((globalThis as unknown as { lateWrites: string[] }).lateWrites = []) as string[];
+
+// The second event writes once it is over, without awaiting it, while the
+// first still holds it back.
+indexer.onEvent({ contract: "Counter", event: "LateWrite" }, async ({ event, context }) => {
+  if (event.params.index === 1n) {
+    setTimeout(() => {
+      try {
+        context.Row.set({ id: "late", bucket: 0, value: 1, next: "" });
+      } catch (error) {
+        late.push((error as Error).message);
+      }
+    }, 5);
+  } else {
+    await pause(event.params.index === 0n ? 40 : 120);
+  }
+});
+
+// Started early, the second event calls the effect with what the first is yet
+// to write, and awaits the calls one after another.
+indexer.onEvent({ contract: "Counter", event: "StaleEffect" }, async ({ event, context }) => {
+  if (event.params.index === 0n) {
+    await pause(20);
+    context.Row.set({ id: "input", bucket: 0, value: 5, next: "" });
+  } else {
+    const value = (await context.Row.get("input"))?.value ?? 0;
+    const first = context.effect(refusesZero, value);
+    const second = context.effect(refusesZero, value === 0 ? -1 : value + 1);
+    context.Result.set({ id: "sum", seen: (await first) + (await second) });
+  }
+});
 `,
   ~test=`
 import { describe, it } from "vitest";
-import { createTestIndexer } from "envio";
+import { createTestIndexer, BigDecimal } from "envio";
 ${step}
 
 const process = (
   indexer: ReturnType<typeof createTestIndexer>,
-  event: "Step" | "Plain" | "Guarded" | "Late",
+  event: "Step" | "Plain" | "Guarded" | "Late" | "Walk" | "BadId" | "BadFilter" | "StaleEffect" | "CaughtEffect" | "LateWrite",
   count: number
 ) =>
   indexer.process({
@@ -231,6 +347,64 @@ describe("Handler runs", () => {
       bucket: 0,
       value: 300,
       next: "",
+    });
+  });
+
+  it("can each wait on a thousand reads and more", async (t) => {
+    const indexer = createTestIndexer();
+    await process(indexer, "Walk", 1);
+
+    t.expect(await indexer.Result.getAll()).toEqual([{ id: "0", seen: 1100 }]);
+  });
+
+  it("started early fail alone, whatever they read by", async (t) => {
+    const indexer = createTestIndexer();
+    await process(indexer, "BadId", 3);
+
+    t.expect(byId(await indexer.Result.getAll())).toEqual({
+      "1": { id: "1", seen: 1 },
+      "2": { id: "2", seen: 0 },
+    });
+  });
+
+  it("started early never stop the indexer with a filter storage refuses", async (t) => {
+    const indexer = createTestIndexer();
+    indexer.Price.set({ id: "five", value: new BigDecimal(5) });
+    indexer.Price.set({ id: "seven", value: new BigDecimal(7) });
+    await process(indexer, "BadFilter", 3);
+
+    t.expect(byId(await indexer.Result.getAll())).toEqual({
+      fives: { id: "fives", seen: 1 },
+      sevens: { id: "sevens", seen: 1 },
+    });
+  });
+
+  it("started early leave no trace of the effects that failed them", async (t) => {
+    const indexer = createTestIndexer();
+    await process(indexer, "StaleEffect", 2);
+
+    t.expect(await indexer.Result.getAll()).toEqual([{ id: "sum", seen: 11 }]);
+  });
+
+  it("started early are not kept once an effect failed them, even caught", async (t) => {
+    const indexer = createTestIndexer();
+    await process(indexer, "CaughtEffect", 1);
+
+    t.expect(await indexer.Result.getAll()).toEqual([{ id: "caught", seen: 3 }]);
+  });
+
+  it("started early write nothing once they are over, and say so", async (t) => {
+    const indexer = createTestIndexer();
+    await process(indexer, "LateWrite", 3);
+
+    t.expect({
+      row: await indexer.Row.get("late"),
+      late: (globalThis as unknown as { lateWrites: string[] }).lateWrites,
+    }).toEqual({
+      row: undefined,
+      late: [
+        "Impossible to access context.Row after the handler is resolved. Make sure you didn't miss an await in the handler.",
+      ],
     });
   });
 });

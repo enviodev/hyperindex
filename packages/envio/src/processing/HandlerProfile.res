@@ -34,12 +34,13 @@ let maxWaits = 4
 let minBackoff = 4
 let maxBackoff = 64
 
-// The first batch starts it ahead: nothing is known of what it waits for.
-let make = (~stat): t => {
+// The first batch starts it ahead by default: nothing is known of what it waits
+// for.
+let make = (~stat, ~runsAhead=true): t => {
   stat,
   reads: LearnedReads.make(),
   batch: 0,
-  runsAhead: true,
+  runsAhead,
   inOrderSeconds: 0.,
   stalledSeconds: 0.,
   waits: 0,

@@ -153,11 +153,16 @@ pub struct RowsRead {
 )]
 pub enum HostRequest {
     /// Run the batch's handlers and stage what they changed. Answered
-    /// `BatchDone`, or `RowsWanted` while its handlers miss rows.
+    /// `BatchDone`.
     RunBatch { request: u32, batch: BatchToRun },
     /// The rows `readRows` asked for as `read`, one result per read, in its
-    /// order: what earlier batches wrote, committed or not. Not answered.
-    Rows { read: u32, rows: Vec<QueryResult> },
+    /// order: what earlier batches wrote, committed or not. Or `refusal`, why
+    /// storage refused them. Not answered.
+    Rows {
+        read: u32,
+        rows: Vec<QueryResult>,
+        refusal: Option<String>,
+    },
     /// Run the contractRegister handlers of these items. Answered
     /// `Registrations`.
     RunContractRegister {

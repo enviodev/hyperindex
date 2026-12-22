@@ -18,10 +18,11 @@ type miss =
       filter: EntityFilter.t,
     })
 
-type write = {
+// The run's latest change of every row of a table it wrote, by key: a change,
+// since a deleted row has no entity to hold.
+type written = {
   table: InMemoryTable.Entity.t,
-  entityKey: string,
-  change: Change.t<Internal.entity>,
+  changes: Utils.Map.t<string, Change.t<Internal.entity>>,
 }
 
 type rec t = {
@@ -41,7 +42,7 @@ type rec t = {
   mutable readKeys: Null.t<array<string>>,
   // Every table it filtered with getWhere.
   mutable filteredTables: Null.t<array<InMemoryTable.Entity.t>>,
-  mutable writes: Null.t<array<write>>,
+  mutable writes: Null.t<array<written>>,
   // What else it holds until kept, in order: deliveries, recorded effect
   // calls.
   mutable onKeep: Null.t<array<unit => unit>>,
@@ -67,7 +68,7 @@ and rows = {
   bring: (t, miss) => Null.t<promise<unit>>,
   // The read bringing every row a filter matches, while it is in flight: the
   // filter's index is not complete before.
-  filterPending: (~table: InMemoryTable.Entity.t, ~filterKey: string) => option<promise<unit>>,
+  filterPending: (t, ~table: InMemoryTable.Entity.t, ~filterKey: string) => option<promise<unit>>,
   // The run calls something that takes its time: an effect with no output in
   // memory.
   noteWait: t => unit,
@@ -124,35 +125,27 @@ let filtered = (attempt: t, ~table) =>
     attempt.filteredTables = attempt.filteredTables->push(table)
   }
 
-// The run's own write of a row, which its own reads see: the latest one.
-let ownRow = (attempt: t, ~table, ~entityKey): option<option<Internal.entity>> =>
+// What the run itself changed in the table, which its own reads see.
+let writtenIn = (attempt: t, ~table) =>
   switch attempt.writes->Null.toOption {
   | Some(writes) =>
-    writes
-    ->Array.findLast(write => write.table === table && write.entityKey === entityKey)
-    ->Option.map(({change}) => change->InMemoryTable.Entity.mapChangeToEntity)
+    switch writes->Array.find(written => written.table === table) {
+    | Some({changes}) => Some(changes)
+    | None => None
+    }
   | None => None
   }
 
-let wroteTable = (attempt: t, ~table) =>
-  switch attempt.writes->Null.toOption {
-  | Some(writes) => writes->Array.some(write => write.table === table)
-  | None => false
+let write = (attempt: t, ~table, ~entityKey, change) => {
+  let changes = switch attempt->writtenIn(~table) {
+  | Some(changes) => changes
+  | None =>
+    let changes = Utils.Map.make()
+    attempt.writes = attempt.writes->push({table, changes})
+    changes
   }
-
-// The run's latest change of every row of `table` it wrote, by key: a
-// change, since a deleted row has no entity to hold.
-let ownChangesOf = (attempt: t, ~table) => {
-  let changes = Dict.make()
-  attempt.writes->forEach(write =>
-    if write.table === table {
-      changes->Dict.set(write.entityKey, write.change)
-    }
-  )
-  changes
+  changes->Utils.Map.set(entityKey, change)->ignore
 }
-
-let write = (attempt: t, write) => attempt.writes = attempt.writes->push(write)
 
 // Runs `apply` now if the run is kept, when the batch keeps it otherwise, and
 // never for a run set aside.
@@ -219,12 +212,14 @@ let isValid = (attempt: t) => {
 // started ahead may have read what this one writes.
 let keep = (attempt: t, ~kept, ~isTracked) => {
   attempt.isKept = true
-  attempt.writes->forEach(({table, entityKey, change}) => {
-    table->InMemoryTable.Entity.set(change)
-    if isTracked {
-      table.keptAt->Utils.Map.set(entityKey, kept)->ignore
-      table.tableKeptAt = kept
-    }
+  attempt.writes->forEach(({table, changes}) => {
+    changes->Utils.Map.forEach((change, entityKey) => {
+      table->InMemoryTable.Entity.set(change)
+      if isTracked {
+        table.keptAt->Utils.Map.set(entityKey, kept)->ignore
+      }
+    })
+    table.tableKeptAt = kept
   })
   attempt->printLines
   attempt.onKeep->forEach(apply => apply())

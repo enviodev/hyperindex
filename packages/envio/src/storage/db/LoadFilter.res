@@ -134,7 +134,7 @@ let describe = (conditions: array<LoadCondition.t>) =>
 // An id as `make` spells it.
 let idTextOrThrow = (id: EntityId.t, ~table: Table.table) =>
   switch table->Table.queryFields->Dict.getUnsafe(Table.idFieldName) {
-  | {fieldType: String, isArray: false} => id->(Utils.magic: EntityId.t => string)
+  | {fieldType: String, isArray: false} => id->(Utils.magic: EntityId.t => string)->String.make
   | {fieldType, fieldSchema} =>
     id
     ->(Utils.magic: EntityId.t => unknown)

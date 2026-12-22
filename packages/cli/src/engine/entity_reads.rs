@@ -1,7 +1,6 @@
 //! The entity rows between batches, as the engine keeps and serves them: each
-//! batch's staged changes become a layer, a commit moves its layers into the
-//! loaded rows, and a handler's read is answered from the layers, the loaded
-//! rows and storage, merged.
+//! batch's staged changes are kept, and a handler's read is answered from what
+//! is kept and storage, merged.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -16,9 +15,9 @@ use super::commit_executor::{
 use super::commits::{DiffCheckpoint, StagedPart, StagedTable};
 use super::entities::filter::{Filter, Shape};
 use super::entities::value::{Key, Row};
-use super::entities::{Found, Frontier, Restored, Table};
+use super::entities::{Found, Frontier, Held, Restored, Table};
 use super::entity_rows::{
-    StagedChanges, held_result, ids_result, result_of, result_rows, rollback_changes, shape_of,
+    StagedChanges, held_result, ids_result, result_rows, rollback_changes, shape_of,
     staged_rollback,
 };
 use super::host::{FoundRows, HostRequest, RolledBackRows, RowsRead};
@@ -34,9 +33,6 @@ use crate::storage::rows::ResultSet;
 use crate::storage::schema::{Entity, Schema};
 use crate::storage::stores::Stores;
 use crate::storage::types::Bounds;
-
-/// A load a handler's run waited on failed: the storage's error follows.
-const READ_FAILED_MESSAGE: &str = "Failed loading entities from storage";
 
 /// The fields and operators a load filtered on, for an error to name.
 fn describe(conditions: &[Condition]) -> String {
@@ -114,10 +110,10 @@ impl Engine {
         Ok(FoundRows { rows, unknown })
     }
 
-    /// Keeps what a batch changed as the newest layer, and stages the rows a
+    /// Keeps what a batch changed as the newest rows, and stages the rows a
     /// rollback restored ahead of the batch's own changes: the batch carrying
-    /// the rollback writes them. Frees loaded rows past the target.
-    pub(super) fn layer_batch(
+    /// the rollback writes them. Frees rows past the budget.
+    pub(super) fn keep_batch(
         &self,
         staged: &mut Vec<StagedPart<Arena>>,
         frontier: Frontier,
@@ -195,11 +191,13 @@ impl Engine {
                     .await?
             }
             None => {
-                self.read_where(entity, shape, &filter, table, conditions)
-                    .await?
+                let rows = self
+                    .read_where(entity, shape, &filter, table, conditions)
+                    .await?;
+                rows.into_iter().map(Held::Read).collect()
             }
         };
-        result_of(entity, chain_id, mode, &rows)
+        held_result(entity, chain_id, mode, &rows)
     }
 
     async fn read_by_ids(
@@ -209,28 +207,24 @@ impl Engine {
         table: Table,
         keys: Vec<Key>,
         conditions: Vec<Condition>,
-    ) -> Result<Vec<Row>> {
+    ) -> Result<Vec<Held<StagedChanges>>> {
         let mut rows = Vec::with_capacity(keys.len());
         let mut missing = BTreeSet::new();
-        let evictions;
+        let forgotten;
         {
             let mut state = self.state();
-            evictions = state.entities.evictions();
-            let mut held = Vec::new();
+            forgotten = state.entities.forgotten(table);
             let mut asked = keys.iter();
             state
                 .entities
                 .find(table, keys.iter().map(Key::as_ref), |found| {
                     let key = asked.next();
                     match found {
-                        Found::Known(Some(row)) => held.push(row),
+                        Found::Known(Some(row)) => rows.push(row),
                         Found::Known(None) => {}
                         Found::Unknown => missing.extend(key.cloned()),
                     }
                 })?;
-            for row in held {
-                rows.extend(row.row()?);
-            }
         }
         if missing.is_empty() {
             return Ok(rows);
@@ -254,11 +248,11 @@ impl Engine {
             missing.into_iter().map(|key| (key, None)).collect();
         for (key, row) in stored {
             if let Some(answer) = answered.get_mut(&key) {
-                rows.push(row.clone());
+                rows.push(Held::Read(row.clone()));
                 *answer = Some(row);
             }
         }
-        self.state().entities.remember(table, evictions, answered);
+        self.state().entities.remember(table, forgotten, answered);
         Ok(rows)
     }
 
@@ -270,7 +264,7 @@ impl Engine {
         table: Table,
         conditions: Vec<Condition>,
     ) -> Result<Vec<Row>> {
-        let (snapshot, complete, evictions) = {
+        let (snapshot, complete, forgotten) = {
             let state = self.state();
             let complete = match &self.commit.stores {
                 Stores::Memory(_) => Some(state.entities.matching(table, shape, filter)?),
@@ -279,7 +273,7 @@ impl Engine {
             (
                 state.entities.snapshot(table),
                 complete,
-                state.entities.evictions(),
+                state.entities.forgotten(table),
             )
         };
         let stored = match complete {
@@ -288,7 +282,7 @@ impl Engine {
                 let stored = self.load_stored(entity, table.chain_id, conditions).await?;
                 self.state().entities.remember(
                     table,
-                    evictions,
+                    forgotten,
                     stored
                         .iter()
                         .map(|(key, row)| (key.clone(), Some(row.clone()))),
@@ -360,24 +354,29 @@ impl Engine {
     }
 
     /// Reads what a batch's handlers missed while they go on running, and
-    /// tells JavaScript the rows as `read`. Several are in flight at once. A
-    /// read that fails stops the run, which JavaScript hears instead.
+    /// tells JavaScript the rows as `read`, or what storage refused: a run
+    /// started ahead of its order may ask for what the run in order never
+    /// would. Several are in flight at once. A database that stays away stops
+    /// the run, which JavaScript hears instead.
     pub(crate) fn start_read(self: &Arc<Self>, read: u32, reads: Vec<RowsRead>) {
         let engine = self.clone();
         // On the runtime, not the JavaScript thread: the read starts now,
         // while the handlers go on, rather than once they yield.
         self.clock.spawn(Box::pin(async move {
-            match engine.read_rows(reads).await {
-                Ok(rows) => engine.host.tell(HostRequest::Rows { read, rows }),
-                Err(StepError::Stopped) => {}
-                Err(StepError::Failed(error)) => {
-                    engine.fail(READ_FAILED_MESSAGE, Some(format!("{error:#}")));
-                }
-            }
+            let (rows, refusal) = match engine.read_rows(reads).await {
+                Ok(rows) => (rows, None),
+                Err(StepError::Stopped) => return,
+                Err(StepError::Failed(error)) => (Vec::new(), Some(format!("{error:#}"))),
+            };
+            engine.host.tell(HostRequest::Rows {
+                read,
+                rows,
+                refusal,
+            });
         }));
     }
 
-    /// Each read answered from the layers, the loaded rows and storage, merged.
+    /// Each read answered from the rows kept and storage, merged.
     /// Storage is read off the JavaScript thread, and a lost connection is
     /// waited out as a write's is.
     async fn read_rows(self: &Arc<Self>, reads: Vec<RowsRead>) -> Step<Vec<QueryResult>> {
@@ -419,8 +418,7 @@ impl Engine {
                 Err(error) => error,
             };
             if !is_connection_lost(&error) {
-                self.fail(READ_FAILED_MESSAGE, Some(format!("{error:#}")));
-                return Err(StepError::Stopped);
+                return Err(StepError::Failed(error));
             }
             let now = self.clock.now_ms();
             let failed_at = *first_failed_at.get_or_insert(now);
@@ -455,8 +453,8 @@ impl Engine {
         }
     }
 
-    /// Reads what a rollback to `bounds` changes from storage and makes it the
-    /// one layer over storage, for the batch that carries the rollback to
+    /// Reads what a rollback to `bounds` changes from storage and keeps it as
+    /// all there is over storage, for the batch that carries the rollback to
     /// write. Every entity row it changed, by table.
     pub(super) async fn restore_rows(&self, bounds: &Bounds) -> Step<Vec<RolledBackRows>> {
         let schema = self.commit.stores.schema().clone();

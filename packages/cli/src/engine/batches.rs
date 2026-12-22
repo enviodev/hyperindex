@@ -352,7 +352,7 @@ impl Engine {
         };
         // Handed over only once the request is made: a request a stopped host
         // never makes leaves the rows held, and dropping them frees them.
-        let answer = self
+        let HostAnswer::BatchDone { staged } = self
             .host
             .ask(|request| HostRequest::RunBatch {
                 request,
@@ -367,12 +367,9 @@ impl Engine {
                     ..to_run
                 },
             })
-            .await?;
-        let staged = match answer {
-            HostAnswer::BatchDone { staged } => staged,
-            HostAnswer::Done | HostAnswer::Registrations { .. } | HostAnswer::Metrics { .. } => {
-                return Err(anyhow::anyhow!("Expected the batch's staged rows").into());
-            }
+            .await?
+        else {
+            return Err(anyhow::anyhow!("Expected the batch's staged rows").into());
         };
         let staged = self.take_staged(staged)?;
         let mut commit = BatchCommit {
@@ -406,7 +403,7 @@ impl Engine {
             items: total_batch_size as usize,
         };
         let frontier = commit.frontier();
-        self.layer_batch(&mut commit.staged, frontier, &commit.diff_checkpoints)?;
+        self.keep_batch(&mut commit.staged, frontier, &commit.diff_checkpoints)?;
         self.enqueue_commit(Commit::Batch(Box::new(commit)));
         Ok(Batch {
             total_batch_size,

@@ -120,12 +120,6 @@ let queryForTests = async (client, sql, ~params=[]) =>
   client->read(await client->queryForTestsRaw(sql, params))
 
 @send
-external loadWhereRaw: (t, int, array<LoadCondition.t>) => promise<queryResult> = "loadWhere"
-
-let loadWhere = async (client, ~entity, ~conditions) =>
-  client->read(await client->loadWhereRaw(entity, conditions))
-
-@send
 external loadEffectCacheRaw: (t, string, array<LoadCondition.t>) => promise<queryResult> =
   "loadEffectCache"
 
@@ -142,16 +136,6 @@ let clickHouseRowsForTests = async (client, ~entity) =>
 
 let historyForTests = async (client, ~entity) =>
   client->read(await client->historyForTestsRaw(entity))
-
-// Null when the indexes are already there, which is every call but the first,
-// and every call for an entity Postgres doesn't keep.
-@send
-external ensureQueryIndexes: (
-  t,
-  ~entity: int,
-  ~chainId: Null.t<ChainId.t>,
-  ~columns: array<string>,
-) => Null.t<promise<unit>> = "ensureQueryIndexes"
 
 // Rows a memory store holds already, staged as a change set: the test
 // indexer's entities from before its run started.

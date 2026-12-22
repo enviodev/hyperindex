@@ -145,8 +145,8 @@ type rolledBackRows = {entity: int, chainId?: ChainId.t, ids: StorageClient.quer
 type request =
   | RunBatch({request: int, batch: batch})
   // The rows `readRows` asked for as `read`, one result per read, in its
-  // order. Not answered.
-  | Rows({read: int, rows: array<StorageClient.queryResult>})
+  // order, or why storage refused them. Not answered.
+  | Rows({read: int, rows: array<StorageClient.queryResult>, refusal?: string})
   | RunContractRegister({request: int, chainId: ChainId.t, items: ChainBuffer.builtItems})
   // A reorg on `reorgChainId` is being rolled back: nothing more of the chains
   // it may take back is sent until its write commits.

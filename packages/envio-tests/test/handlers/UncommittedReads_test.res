@@ -275,4 +275,70 @@ describe("A handler reading rows earlier batches wrote", () => {
       ])
     },
   )
+
+  scenario->Scenario.it(
+    "sees what later batches wrote over a row a rollback restored, not what it restored",
+    ~sources=[{chain: 1, methods}],
+    async (~t, ~indexer, ~source) => {
+      let source = source(1)
+      source.resolveGetHeightOrThrow(300)
+      await source.expectItemsQueries([
+        {
+          fromBlock: 1,
+          toBlock: Bounded(100),
+          reply: Respond({
+            items: [set(~block=50, ~id="a", ~value=1n), set(~block=60, ~id="b", ~value=1n)],
+          }),
+        },
+      ])
+      await indexer.getBatchWritePromise()
+      await source.expectItemsQueries([
+        {
+          fromBlock: 101,
+          reply: Respond({
+            items: [
+              set(~block=200, ~id="a", ~value=2n),
+              set(~block=200, ~logIndex=1, ~id="c", ~value=2n),
+            ],
+            latestFetchedBlockNumber: 300,
+          }),
+        },
+      ])
+      await indexer.getBatchWritePromise()
+      resetLog()
+
+      // Restores a=1 and removes c, which the refetched blocks write again.
+      // Nothing read a Pool by then.
+      await Scenario.reorgAbove(
+        ~indexer,
+        ~source,
+        ~head=300,
+        ~validUpTo=101,
+        ~refetched=[
+          set(~block=150, ~id="a", ~value=3n),
+          set(~block=150, ~logIndex=1, ~id="c", ~value=3n),
+        ],
+      )
+      await indexer.getBatchWritePromise()
+      source.resolveGetHeightOrThrow(302)
+      await source.expectItemsQueries([
+        {
+          fromBlock: 302,
+          reply: Respond({
+            items: [
+              read(~block=302, ~id="a", ~value=3n),
+              read(~block=302, ~logIndex=1, ~id="c", ~value=3n),
+            ],
+            latestFetchedBlockNumber: 302,
+          }),
+        },
+      ])
+      await indexer.getBatchWritePromise()
+
+      t.expect(readLog()->(Utils.magic: array<JSON.t> => array<unknown>)).toEqual([
+        ("a", Nullable.make("3"), "3", ["a", "c"])->toUnknown,
+        ("c", Nullable.make("3"), "3", ["a", "c"])->toUnknown,
+      ])
+    },
+  )
 })

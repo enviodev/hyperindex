@@ -38,8 +38,8 @@ pub(crate) fn row_bytes(row: &[Value]) -> usize {
     row.iter().map(Value::bytes).sum::<usize>() + ALLOCATION_BYTES
 }
 
-/// A row's values, in the entity's field order. Shared: a layer, the loaded
-/// rows and a read in flight hold the same one.
+/// A row's values, in the entity's field order. Shared: the rows
+/// kept and a read in flight hold the same one.
 pub(crate) type Row = Arc<[Value]>;
 
 /// What names one row of an entity: its id, by value. Two rows are the same

@@ -351,6 +351,9 @@ let errorExit = (state: t, errHandler) =>
 
 let unexpectedErrorMsg = "Indexer has failed with an unexpected error"
 
+let stoppedWhileReading = () =>
+  Utils.Error.make("The indexer stopped while a batch waited for its rows")
+
 // Halt the loops without reporting an error, eg to hand the shared db over to a
 // resumed indexer in tests.
 let stop = (state: t) => {
@@ -358,18 +361,20 @@ let stop = (state: t) => {
   state.runtime->Runtime.stop
   let awaited = state.awaitedRows->Map.values->Iterator.toArray
   state.awaitedRows->Map.clear
-  awaited->Array.forEach(({reject}) =>
-    reject(Utils.Error.make("The indexer stopped while a batch waited for its rows"))
-  )
+  awaited->Array.forEach(({reject}) => reject(stoppedWhileReading()))
 }
 
 // The rows of `reads`, read while the handlers go on.
 let readRows = (state: t, reads) =>
   Promise.make((resolve, reject) => {
-    let read = state.nextRead
-    state.nextRead = read + 1
-    state.awaitedRows->Map.set(read, {resolve, reject})
-    state.runtime->Runtime.readRows(read, reads)
+    if state.isStopped {
+      reject(stoppedWhileReading())
+    } else {
+      let read = state.nextRead
+      state.nextRead = read + 1
+      state.awaitedRows->Map.set(read, {resolve, reject})
+      state.runtime->Runtime.readRows(read, reads)
+    }
   })
 
 let getChain = (state: t, ~chainId: ChainId.t): chain =>

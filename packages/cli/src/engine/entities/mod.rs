@@ -11,7 +11,6 @@
 //!
 //! Pure: what the rows are read from and written to is the engine's.
 
-mod bloom;
 pub(crate) mod filter;
 pub(crate) mod value;
 
@@ -23,7 +22,6 @@ use anyhow::Result;
 use hashbrown::HashTable;
 use hashbrown::hash_table::Entry as Slot;
 
-use self::bloom::Bloom;
 use self::filter::{Filter, Shape};
 use self::value::{Key, KeyRef, Row, row_bytes};
 
@@ -57,15 +55,6 @@ pub(crate) type Restored = BTreeMap<Table, BTreeMap<Key, Option<Row>>>;
 pub(crate) enum Held<C> {
     Staged { changes: Arc<C>, index: usize },
     Read(Row),
-}
-
-impl<C: Changes> Held<C> {
-    pub(crate) fn row(&self) -> Result<Option<Row>> {
-        match self {
-            Held::Staged { changes, index } => changes.row(*index),
-            Held::Read(row) => Ok(Some(row.clone())),
-        }
-    }
 }
 
 /// Where a row was found without asking storage.
@@ -140,9 +129,12 @@ struct TableRows<C> {
     rows: HashTable<Indexed<C>>,
     /// The changes storage may not have yet, by batch, oldest first.
     uncommitted: VecDeque<(u64, Uncommitted<C>)>,
-    /// The keys storage may have that `rows` has not, when those are known:
-    /// every row evicted, of a storage that held none before this run.
-    evicted: Option<Bloom>,
+    /// Every row storage has is in `rows`, so a key that isn't has none: until
+    /// one is forgotten, of a storage that held none before this run.
+    has_all: bool,
+    /// Counts the commits of rows that were not indexed. See
+    /// [`EntityRows::forgotten`].
+    unindexed_commits: u64,
 }
 
 pub(crate) struct EntityRows<C> {
@@ -157,7 +149,7 @@ pub(crate) struct EntityRows<C> {
     /// Indexed rows, of every table.
     count: usize,
     clock: u64,
-    /// Counts the times rows were freed. See [`EntityRows::remember`].
+    /// Counts the times rows were freed. See [`EntityRows::forgotten`].
     evictions: u64,
     /// The memory the rows may take before eviction frees some.
     budget: usize,
@@ -202,7 +194,8 @@ impl<C: Changes> EntityRows<C> {
             is_read: self.is_complete,
             rows: HashTable::new(),
             uncommitted: VecDeque::new(),
-            evicted: self.storage_starts_empty.then(Bloom::default),
+            has_all: self.is_complete || self.storage_starts_empty,
+            unindexed_commits: 0,
         })
     }
 
@@ -283,18 +276,24 @@ impl<C: Changes> EntityRows<C> {
             rows.rows.clear();
             rows.uncommitted.clear();
             // Storage has rows this no longer knows of.
-            rows.evicted = None;
+            rows.has_all = false;
         }
         self.batches.push_back((batch, None));
         for (&table, changed) in &restored {
             self.table(table)
                 .uncommitted
                 .push_back((batch, Uncommitted::Restored(Arc::new(changed.clone()))));
-            for (key, row) in changed {
-                self.put_read(table, batch, key.clone(), row.clone());
+            if self.table(table).is_read {
+                self.index_restored(table, batch, changed);
             }
         }
         self.restored = Some(Arc::new(restored));
+    }
+
+    fn index_restored(&mut self, table: Table, batch: u64, rows: &BTreeMap<Key, Option<Row>>) {
+        for (key, row) in rows {
+            self.put_read(table, batch, key.clone(), row.clone());
+        }
     }
 
     fn put_read(&mut self, table: Table, batch: u64, key: Key, row: Option<Row>) {
@@ -347,7 +346,8 @@ impl<C: Changes> EntityRows<C> {
                 rows.uncommitted.pop_front();
                 if !rows.is_read {
                     // Storage has rows this never looked at.
-                    rows.evicted = None;
+                    rows.has_all = false;
+                    rows.unindexed_commits += 1;
                 }
             }
         }
@@ -368,22 +368,14 @@ impl<C: Changes> EntityRows<C> {
     ) -> Result<()> {
         if !self.table(table).is_read {
             self.table(table).is_read = true;
-            let unindexed: Vec<_> = self
-                .table(table)
-                .uncommitted
-                .iter()
-                .filter_map(|(batch, changes)| match changes {
-                    Uncommitted::Staged(changes) => Some((*batch, changes.clone())),
-                    // Indexed as it was restored.
-                    Uncommitted::Restored(_) => None,
-                })
-                .collect();
-            for (batch, changes) in unindexed {
-                self.index(table, batch, &changes)?;
+            for (batch, changes) in self.table(table).uncommitted.clone() {
+                match changes {
+                    Uncommitted::Staged(changes) => self.index(table, batch, &changes)?,
+                    Uncommitted::Restored(rows) => self.index_restored(table, batch, &rows),
+                }
             }
         }
         let used = self.clock;
-        let is_complete = self.is_complete;
         let hasher = self.hasher.clone();
         let rows = self.table(table);
         for key in keys {
@@ -403,14 +395,7 @@ impl<C: Changes> EntityRows<C> {
                             Place::Staged { .. } | Place::Read { row: None, .. } => None,
                         })
                     }
-                    None if is_complete
-                        || rows
-                            .evicted
-                            .as_ref()
-                            .is_some_and(|evicted| !evicted.may_contain(hash)) =>
-                    {
-                        Found::Known(None)
-                    }
+                    None if rows.has_all => Found::Known(None),
                     None => Found::Unknown,
                 },
             );
@@ -432,22 +417,27 @@ impl<C: Changes> EntityRows<C> {
         }
     }
 
-    /// What a read passes to [`EntityRows::remember`], taken before it asks
+    /// How often a row of the table storage may not have yet was forgotten:
+    /// what a read passes to [`EntityRows::remember`], taken before it asks
     /// storage.
-    pub(crate) fn evictions(&self) -> u64 {
+    pub(crate) fn forgotten(&self, table: Table) -> u64 {
         self.evictions
+            + self
+                .tables
+                .get(&table)
+                .map_or(0, |rows| rows.unindexed_commits)
     }
 
     /// Keeps what storage answered for rows nothing has kept since: a batch's
-    /// is newer. Keeps nothing when rows were freed since the read started,
-    /// at `evictions`: a newer row may have come and gone.
+    /// is newer. Keeps nothing when rows were forgotten since the read started,
+    /// at `forgotten`: a newer row may have come and gone.
     pub(crate) fn remember(
         &mut self,
         table: Table,
-        evictions: u64,
+        forgotten: u64,
         rows: impl IntoIterator<Item = (Key, Option<Row>)>,
     ) {
-        if self.is_complete || evictions != self.evictions || !self.table(table).is_read {
+        if self.is_complete || forgotten != self.forgotten(table) || !self.table(table).is_read {
             return;
         }
         for (key, row) in rows {
@@ -546,14 +536,11 @@ impl<C: Changes> EntityRows<C> {
             used_until = used;
         }
         for rows in self.tables.values_mut() {
-            let evicted = &mut rows.evicted;
             rows.rows.retain(|row| {
                 let is_kept = row.batch > committed || row.used > used_until;
                 if !is_kept {
                     self.read_bytes -= row.place.bytes();
-                    if let Some(evicted) = evicted {
-                        evicted.insert(row.hash);
-                    }
+                    rows.has_all = false;
                 }
                 is_kept
             });
@@ -707,7 +694,10 @@ mod tests {
                 Found::Unknown => "?".to_string(),
                 Found::Known(None) => "none".to_string(),
                 Found::Known(Some(held)) => {
-                    let row = held.row().unwrap().unwrap();
+                    let row = match held {
+                        Held::Staged { changes, index } => changes.row(index).unwrap().unwrap(),
+                        Held::Read(row) => row,
+                    };
                     let Value::Number(value) = row[1] else {
                         panic!("a value that is no number: {row:?}");
                     };
@@ -805,6 +795,49 @@ mod tests {
     }
 
     #[test]
+    fn a_row_written_over_a_restored_one_wins_when_the_table_is_first_read() {
+        let restored = || {
+            Restored::from([(
+                POOL,
+                BTreeMap::from([(key("a"), Some(row("a", 1.))), (key("b"), None)]),
+            )])
+        };
+        let later = changes(&[("a", Some(2.))]);
+        let mut waiting = Rows::new(1_000_000, false, false);
+        waiting.reset_for_rollback(restored());
+        waiting.take_rollback(&at(1));
+        waiting.push_batch(at(1), later.clone()).unwrap();
+        let mut committed = Rows::new(1_000_000, false, false);
+        committed.reset_for_rollback(restored());
+        committed.take_rollback(&at(1));
+        committed.push_batch(at(1), later).unwrap();
+        committed.commit(&at(1));
+        assert_eq!(
+            (
+                look_up(&mut waiting, &["a", "b"]),
+                look_up(&mut committed, &["a", "b"])
+            ),
+            (
+                vec!["2".to_string(), "none".to_string()],
+                vec!["?".to_string(), "?".to_string()]
+            )
+        );
+    }
+
+    #[test]
+    fn a_read_older_than_a_commit_nothing_indexed_is_not_remembered() {
+        let mut rows = Rows::new(1_000_000, false, false);
+        rows.push_batch(at(1), changes(&[("a", Some(2.))])).unwrap();
+        // A getWhere asks storage before the commit lands, and answers after a
+        // first get.
+        let forgotten = rows.forgotten(POOL);
+        rows.commit(&at(1));
+        look_up(&mut rows, &["b"]);
+        rows.remember(POOL, forgotten, [(key("a"), Some(row("a", 1.)))]);
+        assert_eq!(look_up(&mut rows, &["a"]), ["?"]);
+    }
+
+    #[test]
     fn eviction_spares_rows_storage_may_not_have_and_outdates_reads_in_flight() {
         let mut rows = Rows::new(0, false, true);
         look_up(&mut rows, &["a"]);
@@ -813,13 +846,13 @@ mod tests {
         rows.push_batch(at(2), changes(&[("waiting", Some(1.))]))
             .unwrap();
         rows.commit(&at(1));
-        let evictions = rows.evictions();
+        let forgotten = rows.forgotten(POOL);
         rows.evict().unwrap();
         // Its storage answer predates the eviction.
-        rows.remember(POOL, evictions, [(key("b"), Some(row("b", 0.)))]);
+        rows.remember(POOL, forgotten, [(key("b"), Some(row("b", 0.)))]);
         assert_eq!(
             look_up(&mut rows, &["a", "b", "waiting", "never written"]),
-            ["?", "?", "1", "none"]
+            ["?", "?", "1", "?"]
         );
     }
 
@@ -828,7 +861,7 @@ mod tests {
         let mut rows = Rows::new(0, false, false);
         for id in ["a", "b", "c", "d"] {
             look_up(&mut rows, &[id]);
-            rows.remember(POOL, rows.evictions(), [(key(id), Some(row(id, 1.)))]);
+            rows.remember(POOL, rows.forgotten(POOL), [(key(id), Some(row(id, 1.)))]);
             rows.push_batch(at(1), vec![]).unwrap();
         }
         rows.commit(&at(1));

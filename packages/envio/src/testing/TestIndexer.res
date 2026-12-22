@@ -606,12 +606,9 @@ type entityOperations = {
 let inMemoryStorage: Persistence.storage = {
   name: "test-inmemory",
   entityStoreName: _ => "test-inmemory",
-  // Entities are read from the run's rows in Rust. Effect caches reach here,
-  // and the test indexer keeps none: an empty result makes the effect
+  // The test indexer keeps no effect cache: an empty result makes the effect
   // recompute.
-  loadOrThrow: async (~filter as _, ~table as _) => [],
-  // The in-memory storage has no indexes to build, and it's always ready.
-  ensureQueryIndexes: async (~entityConfig as _, ~scope as _, ~filters as _) => (),
+  loadEffectCacheOrThrow: async (~filter as _, ~table as _) => [],
   dumpEffectCache: async () => (),
   reset: async () => (),
   registerEffects: async (~effects as _) =>

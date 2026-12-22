@@ -272,7 +272,7 @@ let loadEffect = (
       let {outputSchema} = effect.storageMeta
 
       let dbEntities = try {
-        (await storage.loadOrThrow(~table, ~filter=EntityFilter.byIds(idsToLoad)))->(
+        (await storage.loadEffectCacheOrThrow(~table, ~filter=EntityFilter.byIds(idsToLoad)))->(
           Utils.magic: array<unknown> => array<Internal.effectCacheItem>
         )
       } catch {

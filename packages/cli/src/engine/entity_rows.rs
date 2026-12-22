@@ -1,5 +1,5 @@
 //! Entity rows between the shapes storage and staging lay them out in and the
-//! one `entities` keeps them in: a staged change set read into a layer, a
+//! one `entities` keeps them in: a staged change set kept as it is staged, a
 //! result set read into rows, rows laid out as the result a handler's read
 //! gets, and a rollback's rows staged as the changes its batch writes.
 
@@ -50,23 +50,28 @@ fn compare_of(field: &Field, mode: ChainIdMode) -> Compare {
     }
 }
 
+fn column_of(field: &Field, mode: ChainIdMode) -> ColumnRead {
+    let kind = field.read_kind(mode);
+    if field.is_array {
+        ColumnRead::list(&field.pg_column, kind)
+    } else {
+        ColumnRead::scalar(&field.pg_column, kind)
+    }
+}
+
 /// What reads back for each column of the entity's rows: its fields, then the
 /// chain column of a per-chain entity, as storage returns them.
-fn columns_of(entity: &Entity, mode: ChainIdMode) -> Vec<(Field, ColumnRead)> {
+fn columns_of(entity: &Entity, mode: ChainIdMode) -> Vec<ColumnRead> {
     entity
         .fields
         .iter()
-        .cloned()
-        .chain(entity.chain_id.as_ref().map(|chain_id| chain_id.field()))
-        .map(|field| {
-            let kind = field.read_kind(mode);
-            let read = if field.is_array {
-                ColumnRead::list(&field.pg_column, kind)
-            } else {
-                ColumnRead::scalar(&field.pg_column, kind)
-            };
-            (field, read)
-        })
+        .map(|field| column_of(field, mode))
+        .chain(
+            entity
+                .chain_id
+                .as_ref()
+                .map(|chain_id| column_of(&chain_id.field(), mode)),
+        )
         .collect()
 }
 
@@ -423,29 +428,7 @@ pub(crate) fn held_result(
             ));
         }
     }
-    lay_out(&cells, columns.into_iter().map(|(_, read)| read).collect())
-}
-
-/// Rows of the entity within one chain scope, laid out as storage would have
-/// returned them.
-pub(crate) fn result_of(
-    entity: &Entity,
-    chain_id: Option<u64>,
-    mode: ChainIdMode,
-    rows: &[Row],
-) -> Result<ResultSet> {
-    let columns = columns_of(entity, mode);
-    let mut cells = Vec::with_capacity(rows.len() * columns.len());
-    for row in rows {
-        cells.extend(row.iter().map(cell_of));
-        if entity.chain_id.is_some() {
-            cells.push(chain_cell(
-                chain_id.context("A per-chain entity's rows were read without their chain")?,
-                mode,
-            ));
-        }
-    }
-    lay_out(&cells, columns.into_iter().map(|(_, read)| read).collect())
+    lay_out(&cells, columns)
 }
 
 /// The ids of rows, with the chain column of a per-chain entity: what a
@@ -474,10 +457,7 @@ pub(crate) fn ids_result(
     let reads = keep
         .into_iter()
         .map(|column| {
-            std::mem::replace(
-                &mut columns[column].1,
-                ColumnRead::scalar("", ReadKind::Text),
-            )
+            std::mem::replace(&mut columns[column], ColumnRead::scalar("", ReadKind::Text))
         })
         .collect();
     lay_out(&cells, reads)

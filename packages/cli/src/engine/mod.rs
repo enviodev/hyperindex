@@ -221,10 +221,7 @@ impl Engine {
     }
 
     /// False when the run has stopped, and the step never runs.
-    pub(super) fn launch(
-        self: &Arc<Self>,
-        step: impl Future<Output = ()> + Send + 'static,
-    ) -> bool {
+    fn launch(self: &Arc<Self>, step: impl Future<Output = ()> + Send + 'static) -> bool {
         let is_running = !self.state().stopped;
         if is_running {
             self.js_thread.spawn(

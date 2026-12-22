@@ -125,6 +125,45 @@ indexer.onRollback(async ({ rollback, context }) => {
 `,
 )
 
+// Neither handler reads isPreload, so each runs once where it can.
+let orderScenario = Scenario.make(
+  ~configYaml=`
+name: on-rollback-order
+rollback_on_reorg: true
+disable_default_cross_chain: true
+contracts:${registryYaml}chains:${chainYaml(~id=1)}`,
+  ~schema=`
+type Pool {
+  id: ID!
+  value: BigInt!
+}
+`,
+  ~handlers=`
+import { indexer } from "envio";
+
+const log = () => ((globalThis as unknown as { onRollbackLog: unknown[] }).onRollbackLog ??= []);
+
+indexer.onEvent({ contract: "Registry", event: "Set" }, async ({ event, context }) => {
+  log().push("onEvent");
+  context.Pool.set({ id: event.params.id, value: event.params.value });
+});
+
+indexer.onEvent({ contract: "Registry", event: "Remove" }, async ({ event, context }) => {
+  context.Pool.deleteUnsafe(event.params.id);
+});
+
+indexer.onRollback(async () => {
+  log().push("first starts");
+  await new Promise((resolve) => setImmediate(resolve));
+  log().push("first ends");
+});
+
+indexer.onRollback(async () => {
+  log().push("second");
+});
+`,
+)
+
 let refusedWriteScenario = Scenario.make(
   ~configYaml=`
 name: on-rollback-refused-write
@@ -262,6 +301,32 @@ describe("indexer.onRollback", () => {
         rolledBackTo101AndRefetched->Array.concat(["onEvent c=1 at block 302"->toUnknown]),
         [{"id": `"101"`, "output": "rolled back to 101"->JSON.String}],
       ))
+    },
+  )
+
+  orderScenario->Scenario.it(
+    "runs a chain's handlers one after another, then the batch's onEvent",
+    ~sources=[{chain: 1, methods}],
+    async (~t, ~indexer, ~source) => {
+      let source = source(1)
+      await indexToHead(~indexer, ~source)
+      resetLog()
+
+      await Scenario.reorgAbove(
+        ~indexer,
+        ~source,
+        ~head=300,
+        ~validUpTo=101,
+        ~refetched=[set(~block=150, ~id="a", ~value=3n)],
+      )
+      await indexer.getBatchWritePromise()
+
+      t.expect(readLog()->(Utils.magic: array<JSON.t> => array<string>)).toEqual([
+        "first starts",
+        "first ends",
+        "second",
+        "onEvent",
+      ])
     },
   )
 

@@ -5,6 +5,9 @@
 // some read in flight brings is waited for, not read again.
 
 type read = {
+  // Asked for by runs started ahead, or before any run: on rows an earlier
+  // event may be about to change, so what storage refuses of it is no error.
+  isAhead: bool,
   misses: array<HandlerAttempt.miss>,
   // What it brings, as `inFlight` has it.
   keys: array<(InMemoryTable.Entity.t, string)>,
@@ -18,26 +21,23 @@ type t = {
   hostState: HostState.t,
   // By table, then by row key or `?` and filter key: the read bringing it.
   inFlight: Map.t<InMemoryTable.Entity.t, Map.t<string, read>>,
-  // Takes the misses made until the runs have nothing left to do.
-  mutable next: option<read>,
-  mutable rounds: int,
+  // They take the misses made until the runs have nothing left to do, those of
+  // the run in order apart: it must not fail with another's.
+  mutable nextInOrder: option<read>,
+  mutable nextAhead: option<read>,
   mutable seconds: float,
-  // The read that failed, which ends the batch.
+  // The read of a run in order that failed, which ends the batch.
   mutable failure: option<exn>,
 }
 
 let make = (~hostState): t => {
   hostState,
   inFlight: Map.make(),
-  next: None,
-  rounds: 0,
+  nextInOrder: None,
+  nextAhead: None,
   seconds: 0.,
   failure: None,
 }
-
-// Handlers reading past this many rounds of rows, each named by the one
-// before, are taken for a loop.
-let maxRounds = 1000
 
 @val external setImmediate: (unit => unit) => unit = "setImmediate"
 
@@ -53,11 +53,13 @@ let tableOf = (loader: t, miss: HandlerAttempt.miss) =>
     loader.hostState->InMemoryStore.getInMemTable(~entityConfig, ~scope)
   }
 
+let filterKeyOf = (filter, ~entityConfig: Internal.entityConfig) =>
+  filter->EntityFilter.toString(~table=entityConfig.table)
+
 let keyOf = (~table: InMemoryTable.Entity.t, miss: HandlerAttempt.miss) =>
   switch miss {
   | ById({entityId}) => table.entityIdToKey(entityId)
-  | ByFilter({entityConfig, filter}) =>
-    "?" ++ filter->EntityFilter.toString(~table=entityConfig.table)
+  | ByFilter({entityConfig, filter}) => "?" ++ filter->filterKeyOf(~entityConfig)
   }
 
 let inFlightOf = (loader: t, ~table, ~key) =>
@@ -66,8 +68,15 @@ let inFlightOf = (loader: t, ~table, ~key) =>
   | None => None
   }
 
-let filterPending = (loader: t, ~table, ~filterKey) =>
-  loader->inFlightOf(~table, ~key="?" ++ filterKey)->Option.map(read => read.promise)
+// Settled once the read is over. One started ahead may fail for what it asked,
+// which is nothing to the run in order: it asks again on its own.
+let settled = (read: read, ~attempt: HandlerAttempt.t) =>
+  read.isAhead && attempt.isInOrder
+    ? read.promise->Promise.catch(_ => Promise.resolve())
+    : read.promise
+
+let filterPending = (loader: t, attempt, ~table, ~filterKey) =>
+  loader->inFlightOf(~table, ~key="?" ++ filterKey)->Option.map(read => read->settled(~attempt))
 
 let failWith = (loader: t, exn) => {
   loader.failure = Some(exn)
@@ -214,12 +223,6 @@ let actionsOf = (loader: t, misses: array<HandlerAttempt.miss>) => {
 // Reads the misses from storage into the tables the batch has now: a read
 // nobody awaited can land after the batch, when its rows are old.
 let load = async (loader: t, misses) => {
-  loader.rounds = loader.rounds + 1
-  if loader.rounds > maxRounds {
-    JsError.throwWithMessage(
-      `Handlers kept reading rows they had not read before for ${maxRounds->Int.toString} rounds. Each read that depends on the one before it costs a round: read the rows a handler needs together, with Promise.all, where you can.`,
-    )
-  }
   let {hostState} = loader
   let storage = hostState->HostState.storage
   let reads =
@@ -296,7 +299,7 @@ let load = async (loader: t, misses) => {
   }
 }
 
-let makeRead = (): read => {
+let makeRead = (~isAhead): read => {
   let resolveRef = ref(() => ())
   let rejectRef = ref(_ => ())
   let promise = Promise.make((resolve, reject) => {
@@ -305,7 +308,7 @@ let makeRead = (): read => {
   })
   // Handled by whatever waits on it, which may be nothing by then.
   promise->Promise.catch(_ => Promise.resolve())->ignore
-  {misses: [], keys: [], promise, resolve: resolveRef.contents, reject: rejectRef.contents}
+  {isAhead, misses: [], keys: [], promise, resolve: resolveRef.contents, reject: rejectRef.contents}
 }
 
 let addTo = (loader: t, read: read, ~table, ~key, miss) => {
@@ -321,14 +324,36 @@ let addTo = (loader: t, read: read, ~table, ~key, miss) => {
   reads->Map.set(key, read)
 }
 
-let land = (loader: t, read: read) => {
+// The read is over: what it was to bring is in the tables, or can be asked for
+// again.
+let endRead = (loader: t, read: read) =>
   read.keys->Array.forEach(((table, key)) =>
     switch loader.inFlight->Map.get(table) {
     | Some(reads) => reads->Map.delete(key)->ignore
     | None => ()
     }
   )
+
+let land = (loader: t, read: read) => {
+  loader->endRead(read)
   read.resolve()
+}
+
+let fail = (loader: t, read: read, exn) => {
+  if !read.isAhead {
+    loader.failure = Some(exn)
+  }
+  loader->endRead(read)
+  read.misses->Array.forEach(miss =>
+    switch miss {
+    | ById(_) => ()
+    | ByFilter({entityConfig, filter}) =>
+      loader
+      ->tableOf(miss)
+      ->InMemoryTable.Entity.dropIndex(~filterKey=filter->filterKeyOf(~entityConfig))
+    }
+  )
+  read.reject(exn)
 }
 
 let loadInto = (loader: t, read: read, ~misses) =>
@@ -336,23 +361,23 @@ let loadInto = (loader: t, read: read, ~misses) =>
   ->load(misses)
   ->Promise.thenResolve(() => loader->land(read))
   ->Promise.catch(exn => {
-    loader.failure = Some(exn)
-    read.reject(exn)
+    loader->fail(read, exn)
     Promise.resolve()
   })
   ->ignore
 
-let startNext = (loader: t) =>
-  switch loader.next {
-  | None => ()
-  | Some(read) =>
-    loader.next = None
-    switch loader->findAll(read.misses) {
-    | [] => loader->land(read)
-    | misses => loader->loadInto(read, ~misses)
-    | exception exn => read.reject(exn)
-    }
+let start = (loader: t, read: read) => {
+  if read.isAhead {
+    loader.nextAhead = None
+  } else {
+    loader.nextInOrder = None
   }
+  switch loader->findAll(read.misses) {
+  | [] => loader->land(read)
+  | misses => loader->loadInto(read, ~misses)
+  | exception exn => loader->fail(read, exn)
+  }
+}
 
 // What a run waits for to have the row or rows it missed. Null when Rust had
 // them at hand, for a run in order: one started ahead has others missing rows
@@ -361,7 +386,7 @@ let bring = (loader: t, attempt: HandlerAttempt.t, miss: HandlerAttempt.miss) =>
   let table = loader->tableOf(miss)
   let key = keyOf(~table, miss)
   switch loader->inFlightOf(~table, ~key) {
-  | Some(read) => read.promise->Null.make
+  | Some(read) => read->settled(~attempt)->Null.make
   | None =>
     let isUnknown = switch miss {
     | ById({entityConfig, scope, entityId}) if attempt.isInOrder =>
@@ -369,12 +394,16 @@ let bring = (loader: t, attempt: HandlerAttempt.t, miss: HandlerAttempt.miss) =>
     | ById(_) | ByFilter(_) => true
     }
     if isUnknown {
-      let read = switch loader.next {
+      let read = switch attempt.isInOrder ? loader.nextInOrder : loader.nextAhead {
       | Some(read) => read
       | None =>
-        let read = makeRead()
-        loader.next = Some(read)
-        setImmediate(() => loader->startNext)
+        let read = makeRead(~isAhead=!attempt.isInOrder)
+        if attempt.isInOrder {
+          loader.nextInOrder = Some(read)
+        } else {
+          loader.nextAhead = Some(read)
+        }
+        setImmediate(() => loader->start(read))
         read
       }
       loader->addTo(read, ~table, ~key, miss)
@@ -390,7 +419,7 @@ let bring = (loader: t, attempt: HandlerAttempt.t, miss: HandlerAttempt.miss) =>
 let bringAhead = (loader: t, misses: array<HandlerAttempt.miss>) => {
   let pending: Set.t<promise<unit>> = Set.make()
   let unknown = []
-  let read = makeRead()
+  let read = makeRead(~isAhead=true)
   loader
   ->findAll(misses)
   ->Array.forEach(miss => {
@@ -409,6 +438,14 @@ let bringAhead = (loader: t, misses: array<HandlerAttempt.miss>) => {
   }
   switch pending->Set.size {
   | 0 => Null.null
-  | _ => pending->Set.values->Iterator.toArray->Promise.all->Promise.thenResolve(_ => ())->Null.make
+  | _ =>
+    pending
+    ->Set.values
+    ->Iterator.toArray
+    // The run that asks for what failed hears of it.
+    ->Array.map(promise => promise->Promise.catch(_ => Promise.resolve()))
+    ->Promise.all
+    ->Promise.thenResolve(_ => ())
+    ->Null.make
   }
 }

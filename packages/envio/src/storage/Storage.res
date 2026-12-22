@@ -153,18 +153,9 @@ let make = (
   let cacheDirPath = cacheDir->Option.getOr(defaultCacheDir())
 
   let layouts = client->StorageClient.layouts
-  let entityIndexByName = Dict.make()
-  layouts.entities->Array.forEachWithIndex((layout, index) =>
-    entityIndexByName->Dict.set(layout.name, index)
-  )
-
-  let loadOrThrow = async (~filter: EntityFilter.t, ~table: Table.table) => {
+  let loadEffectCacheOrThrow = async (~filter: EntityFilter.t, ~table: Table.table) => {
     let conditions = LoadFilter.make(~filter, ~table, ~column=field => field.pgDbFieldName)
-    let loading = switch entityIndexByName->Utils.Dict.dangerouslyGetNonOption(table.tableName) {
-    | Some(entity) => client->StorageClient.loadWhere(~entity, ~conditions)
-    | None => client->StorageClient.loadEffectCache(~table=table.tableName, ~conditions)
-    }
-    switch await loading {
+    switch await client->StorageClient.loadEffectCache(~table=table.tableName, ~conditions) {
     | exception exn =>
       exn->throwConnectionLostOr(~otherwise=exn =>
         throw(
@@ -186,43 +177,6 @@ let make = (
       }
     }
   }
-
-  // The physical columns a filter reads, deduped and in first-seen order.
-  // Unknown field names are left to `loadOrThrow`, which reports them properly.
-  let filterColumns = (~table: Table.table, ~filters: array<EntityFilter.t>) => {
-    let queryFields = table->Table.queryFields
-    let columns = []
-    let seen = Utils.Set.make()
-    filters->Array.forEach(filter =>
-      filter
-      ->EntityFilter.entries
-      ->Utils.Dict.forEachWithKey((_, fieldName) =>
-        switch queryFields->Utils.Dict.dangerouslyGetNonOption(fieldName) {
-        | Some({pgDbFieldName}) =>
-          if !(seen->Utils.Set.has(pgDbFieldName)) {
-            seen->Utils.Set.add(pgDbFieldName)->ignore
-            columns->Array.push(pgDbFieldName)->ignore
-          }
-        | None => ()
-        }
-      )
-    )
-    columns
-  }
-
-  let ensureQueryIndexes = async (
-    ~entityConfig: Internal.entityConfig,
-    ~scope: Internal.chainScope,
-    ~filters: array<EntityFilter.t>,
-  ) =>
-    switch client->StorageClient.ensureQueryIndexes(
-      ~entity=entityConfig.index,
-      ~chainId=scope->Internal.chainScopeChainId->Null.fromOption,
-      ~columns=filterColumns(~table=entityConfig.table, ~filters),
-    ) {
-    | Value(building) => await building
-    | Null => ()
-    }
 
   let dumpEffectCache = () =>
     client->StorageClient.dumpEffectCache(cacheDirPath->NodeJs.Path.toString)
@@ -277,8 +231,7 @@ let make = (
         postgresName,
         storeName,
       ),
-    loadOrThrow,
-    ensureQueryIndexes,
+    loadEffectCacheOrThrow,
     dumpEffectCache,
     reset,
     registerEffects,

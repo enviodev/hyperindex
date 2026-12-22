@@ -26,8 +26,7 @@ let toBatch = (state: HostState.t, batch: Runtime.batch): Batch.t => {
   )
 }
 
-// Runs the batch's handlers and answers with what they staged.
-let runBatch = async (state: HostState.t, ~handlerRuntime, ~request, ~batch: Runtime.batch) => {
+let runBatch = async (state: HostState.t, ~handlerRuntime, ~batch: Runtime.batch) => {
   handlerRuntime->HandlerRuntime.refreshChains(~isRealtime=batch.isRealtime)
   state->InMemoryStore.startBatch(~historyChainIds=batch.historyChainIds)
   let batch = state->toBatch(batch)
@@ -38,7 +37,7 @@ let runBatch = async (state: HostState.t, ~handlerRuntime, ~request, ~batch: Run
   | Error(errHandler) =>
     state->HostState.errorExit(errHandler)
     None
-  | Ok(staged) => Some((request, Runtime.BatchDone({staged: staged})))
+  | Ok(staged) => Some(Runtime.BatchDone({staged: staged}))
   }
 }
 
@@ -181,26 +180,21 @@ let start = (state: HostState.t) => {
   state->HostState.bindDispatch((request: Runtime.request) =>
     try switch request {
     | RunBatch({request, batch}) =>
-      runBatch(state, ~handlerRuntime, ~request, ~batch)
-      ->Promise.thenResolve(answer =>
-        switch answer {
-        | Some((request, answer)) if !(state->HostState.isStopped) =>
-          runtime->Runtime.answer(request, answer)
-        | _ => ()
-        }
-      )
-      ->Promise.catch(exn => {
-        if !(state->HostState.isStopped) {
-          failUnexpectedly(exn)
-        }
-        Promise.resolve()
-      })
-      ->Promise.ignore
-    | Rows({read, rows}) =>
+      answerWith(request, () => runBatch(state, ~handlerRuntime, ~batch))
+    | Rows({read, rows, ?refusal}) =>
       switch state.awaitedRows->Map.get(read) {
-      | Some({resolve}) =>
+      | Some({resolve, reject}) =>
         state.awaitedRows->Map.delete(read)->ignore
-        resolve(rows)
+        switch refusal {
+        | None => resolve(rows)
+        | Some(refusal) =>
+          reject(
+            Persistence.StorageError({
+              message: "Failed loading entities from storage",
+              reason: Utils.Error.make(refusal),
+            }),
+          )
+        }
       // The stop that dropped the read already settled it.
       | None => ()
       }

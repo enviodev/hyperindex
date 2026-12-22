@@ -7,7 +7,7 @@
 // for `indexer.onRollback`.
 type handlerSubject =
   | Item(Internal.item)
-  | Rollback({chainId: ChainId.t})
+  | Rollback({chainId: ChainId.t, handler: Internal.onRollbackHandler, rollback: Internal.rollback})
 
 type handlerRun = {
   subject: handlerSubject,
@@ -84,15 +84,8 @@ let contractRegisterLogger = (run: contractRegisterRun) =>
 let effectLogger = (run: effectRun) =>
   run.caller->handlerLogger->Logger.withFields({"effect": run.effectName})
 
-let resolve = scope =>
-  switch scope {
-  | Handler(run) => run.isResolved = true
-  | ContractRegister(run) => run.isResolved = true
-  | Effect(_) | Delivery(_) => ()
-  }
-
-// Runs user code inside `scope`. The caller awaits it and calls `resolve` once
-// it settles either way, rather than this wrapping it in another promise per
+// Runs user code inside `scope`. The caller awaits it and sets its run's
+// `isResolved` once it settles either way, rather than this wrapping it in another promise per
 // run; code that throws before its first await throws here, so the await must
 // enclose the call. `f` takes its arguments rather than closing over them, so a
 // caller passes a function made once instead of one per run.

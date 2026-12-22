@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use napi::Env;
-use napi::bindgen_prelude::{ArrayBuffer, BigInt, Buffer, Object, PromiseRaw};
+use napi::bindgen_prelude::{ArrayBuffer, BigInt, Buffer, Object};
 use napi_derive::napi;
 use serde_json::json;
 
@@ -711,22 +711,6 @@ impl Indexer {
     }
 
     #[napi]
-    pub async fn load_where(
-        &self,
-        entity: u32,
-        conditions: Vec<Condition>,
-    ) -> napi::Result<QueryResult> {
-        let storage = self.storage()?;
-        let entity = storage.entity(entity)?;
-        let result = storage
-            .inner
-            .load_where(&entity, conditions)
-            .await
-            .map_err(to_napi)?;
-        Ok(self.staging.hold(result))
-    }
-
-    #[napi]
     pub async fn load_effect_cache(
         &self,
         table: String,
@@ -779,35 +763,6 @@ impl Indexer {
                 std::mem::forget(results.remove(&handle));
                 Err(failed)
             }
-        }
-    }
-
-    /// The single-column indexes a getWhere on `columns` wants. Null when the
-    /// catalog already covers them, which is every call but the first: this
-    /// runs on every batched load, so it answers without leaving the thread.
-    /// Never rejects: a failed build is reported, and the query runs without
-    /// it.
-    #[napi]
-    pub fn ensure_query_indexes<'env>(
-        &self,
-        env: &'env Env,
-        entity: u32,
-        chain_id: Option<i64>,
-        columns: Vec<String>,
-    ) -> napi::Result<Option<PromiseRaw<'env, ()>>> {
-        let storage = self.storage()?;
-        let entity = storage.entity(entity)?;
-        match storage
-            .inner
-            .ensure_query_indexes(&entity, chain_id, columns)
-        {
-            None => Ok(None),
-            Some(building) => env
-                .spawn_future(async move {
-                    building.await;
-                    Ok(())
-                })
-                .map(Some),
         }
     }
 
