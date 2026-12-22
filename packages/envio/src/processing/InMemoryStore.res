@@ -2,6 +2,20 @@
 // entity tables hold the rows of the batch running only: Rust keeps them
 // between batches. What the runtime commits is staged at each batch's end.
 
+// Whether something wants every block's change of the entity's rows in the
+// running batch rather than its last.
+let keepsEveryChange = (state: HostState.t, ~entityConfig: Internal.entityConfig, ~scope) =>
+  state->HostState.onStaged->Option.isSome ||
+  // It stores every change there was.
+  entityConfig.storage.clickhouse ||
+  switch (scope: Internal.chainScope) {
+  | Chain(chainId) => state->HostState.historyChainIds->Array.includes(chainId)
+  // Any chain's rollback reaches it.
+  | CrossChain => state->HostState.historyChainIds->Utils.Array.notEmpty
+  }
+
+// The batch's table for the entity, made when it is first reached.
+//
 // The scope must match the entity's own: a cross-chain entity has one table on
 // the indexer, a per-chain entity one table per chain. Taking the scope
 // rather than an optional chain id keeps a dummy chain id unrepresentable.
@@ -9,11 +23,20 @@ let getInMemTable = (
   state: HostState.t,
   ~entityConfig: Internal.entityConfig,
   ~scope: Internal.chainScope,
-): InMemoryTable.Entity.t =>
-  switch scope {
-  | CrossChain => state->HostState.entities
-  | Chain(chainId) => (state->HostState.getChain(~chainId)).entities
-  }->EntityTables.get(~entityName=entityConfig.name)
+): InMemoryTable.Entity.t => {
+  let tables = state->HostState.entityTables(~scope)
+  switch tables->Utils.Dict.dangerouslyGetNonOption(entityConfig.name) {
+  | Some(table) => table
+  | None =>
+    let table = InMemoryTable.Entity.make(
+      ~entityConfig,
+      ~scope,
+      ~keepsEveryChange=state->keepsEveryChange(~entityConfig, ~scope),
+    )
+    tables->Dict.set(entityConfig.name, table)
+    table
+  }
+}
 
 // The scope a given entity's rows live in when reached from a handler running
 // on `chainId`.
@@ -142,29 +165,12 @@ let takeUnstagedEffects = (state: HostState.t): array<Persistence.updatedEffectC
   acc
 }
 
-// Says, before the batch runs, which tables need every change made to a row.
-// The others stage what the batch leaves, however often its handlers wrote it.
-let startBatch = (state: HostState.t, ~historyChainIds: array<ChainId.t>) => {
-  let isReported = state->HostState.onStaged->Option.isSome
-  state->HostState.eachEntityTable((~entityConfig, ~scope, ~table) =>
-    table.keepsEveryChange =
-      isReported ||
-      // It stores every change there was.
-      entityConfig.storage.clickhouse ||
-      switch scope {
-      | Chain(chainId) => historyChainIds->Array.includes(chainId)
-      // Any chain's rollback reaches it.
-      | CrossChain => historyChainIds->Utils.Array.notEmpty
-      }
-  )
-}
-
 // Stages everything the batch's handlers changed for the runtime to commit.
 // The rows stay in Rust from here, so the batch's own are dropped.
 let stageBatch = (state: HostState.t, ~batch: Batch.t): Runtime.staged => {
   let config = state->HostState.config
   let updatedEntities = []
-  state->HostState.eachEntityTable((~entityConfig, ~scope, ~table) =>
+  state->HostState.eachEntityTable(({entityConfig, scope} as table) =>
     switch table->InMemoryTable.Entity.takeUnstagedChanges {
     | [] => ()
     | changes =>

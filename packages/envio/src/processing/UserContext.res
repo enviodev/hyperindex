@@ -241,18 +241,20 @@ let makeEntityContext = (params: params, ~entityConfig: Internal.entityConfig) =
   // The handler context is always chain-scoped, so a per-chain entity resolves
   // to the chain the handler runs on and a cross-chain one to the shared
   // partition.
-  let scopeOf = (run: RunScope.handlerRun) =>
-    entityConfig->InMemoryStore.entityScope(~chainId=run->RunScope.handlerChainId)
+  let tableOf = (run: RunScope.handlerRun) =>
+    params.hostState->InMemoryStore.getInMemTable(
+      ~entityConfig,
+      ~scope=entityConfig->InMemoryStore.entityScope(~chainId=run->RunScope.handlerChainId),
+    )
 
   // The row as the run sees it: its own write, else what the batch holds. A
-  // row the batch doesn't hold yet is waited for.
-  let rec loadByIdIn = (run: RunScope.handlerRun, entityId: EntityId.t) => {
+  // row the batch doesn't hold yet is waited for. A read nobody awaits can
+  // outlive its batch, and stays with the batch's own table.
+  let rec loadByIdIn = (run: RunScope.handlerRun, ~table: InMemoryTable.Entity.t, entityId) => {
     let attempt = run.attempt
     if attempt.isAbandoned {
       HandlerAttempt.never()
     } else {
-      let scope = run->scopeOf
-      let table = params.hostState->InMemoryStore.getInMemTable(~entityConfig, ~scope)
       let entityKey = table.entityIdToKey(entityId)
       let ownChange = switch attempt->HandlerAttempt.writtenIn(~table) {
       | Some(changes) => changes->Utils.Map.get(entityKey)
@@ -265,9 +267,9 @@ let makeEntityContext = (params: params, ~entityConfig: Internal.entityConfig) =
         switch table.latestEntityChangeById->Utils.Map.get(entityKey) {
         | Some(change) => Promise.resolve(change->InMemoryTable.Entity.mapChangeToEntity)
         | None =>
-          switch attempt.rows.bring(attempt, ById({entityConfig, scope, entityId}))->Null.toOption {
-          | None => loadByIdIn(run, entityId)
-          | Some(pending) => pending->Promise.then(() => loadByIdIn(run, entityId))
+          switch attempt.rows.bring(attempt, ById({table, entityId}))->Null.toOption {
+          | None => loadByIdIn(run, ~table, entityId)
+          | Some(pending) => pending->Promise.then(() => loadByIdIn(run, ~table, entityId))
           }
         }
       }
@@ -278,23 +280,25 @@ let makeEntityContext = (params: params, ~entityConfig: Internal.entityConfig) =
     if entityId->(Utils.magic: EntityId.t => unknown)->EntityFilter.nullish {
       Promise.resolve(None)
     } else {
-      loadByIdIn(run, entityId)->asHandledIfAhead(~run)
+      loadByIdIn(run, ~table=run->tableOf, entityId)->asHandledIfAhead(~run)
     }
 
-  let rec getWhereParsed = (run: RunScope.handlerRun, filter: EntityFilter.t) => {
+  let rec getWhereParsed = (
+    run: RunScope.handlerRun,
+    ~table: InMemoryTable.Entity.t,
+    filter: EntityFilter.t,
+  ) => {
     let attempt = run.attempt
     if attempt.isAbandoned {
       HandlerAttempt.never()
     } else {
-      let scope = run->scopeOf
-      let table = params.hostState->InMemoryStore.getInMemTable(~entityConfig, ~scope)
       attempt->HandlerAttempt.filtered(~table)
       let filterKey = filter->EntityFilter.toString(~table=entityConfig.table)
       if !(table->InMemoryTable.Entity.hasIndex)(filterKey) {
         table->InMemoryTable.Entity.tryIndexFromLoadedValues(~filter, ~table=entityConfig.table)
       }
       switch attempt.rows.filterPending(attempt, ~table, ~filterKey) {
-      | Some(pending) => pending->Promise.then(() => getWhereParsed(run, filter))
+      | Some(pending) => pending->Promise.then(() => getWhereParsed(run, ~table, filter))
       | None if (table->InMemoryTable.Entity.hasIndex)(filterKey) =>
         let held = (table->InMemoryTable.Entity.getUnsafeOnIndex)(filterKey)
         switch attempt->HandlerAttempt.writtenIn(~table) {
@@ -316,9 +320,9 @@ let makeEntityContext = (params: params, ~entityConfig: Internal.entityConfig) =
         | None => Promise.resolve(held)
         }
       | None =>
-        switch attempt.rows.bring(attempt, ByFilter({entityConfig, scope, filter}))->Null.toOption {
-        | None => getWhereParsed(run, filter)
-        | Some(pending) => pending->Promise.then(() => getWhereParsed(run, filter))
+        switch attempt.rows.bring(attempt, ByFilter({table, filter}))->Null.toOption {
+        | None => getWhereParsed(run, ~table, filter)
+        | Some(pending) => pending->Promise.then(() => getWhereParsed(run, ~table, filter))
         }
       }
     }
@@ -332,7 +336,7 @@ let makeEntityContext = (params: params, ~entityConfig: Internal.entityConfig) =
       ~table=entityConfig.table,
     ) {
     | exception exn => Promise.reject(exn->Utils.prettifyExn)
-    | filter => getWhereParsed(run, filter)
+    | filter => getWhereParsed(run, ~table=run->tableOf, filter)
     }->asHandledIfAhead(~run)
   }
 
@@ -354,7 +358,7 @@ let makeEntityContext = (params: params, ~entityConfig: Internal.entityConfig) =
     let (run, item) = writingRunOrThrow(~op)
     let attempt = run.attempt
     if !attempt.isAbandoned {
-      let table = params.hostState->InMemoryStore.getInMemTable(~entityConfig, ~scope=run->scopeOf)
+      let table = run->tableOf
       let chainId = item->Internal.getItemChainId
       let block = ChangeBlock.Block(item->Internal.getItemBlockNumber)
       attempt->HandlerAttempt.write(

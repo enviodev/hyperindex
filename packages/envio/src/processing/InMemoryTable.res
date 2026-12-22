@@ -22,6 +22,8 @@ module Entity = {
   }
 
   type t = {
+    entityConfig: Internal.entityConfig,
+    scope: Internal.chainScope,
     // The position, among the runs its batch kept, of the last one that
     // wrote each row: a run started before it that read the row is stale.
     keptAt: Utils.Map.t<string, int>,
@@ -39,7 +41,7 @@ module Entity = {
     mutable unstagedIds: Utils.Set.t<string>,
     // Whether something wants every block's change of a row rather than the
     // batch's last: its history, a store of changes or the test indexer.
-    mutable keepsEveryChange: bool,
+    keepsEveryChange: bool,
     // Earlier changes of unstaged ids, where every change is kept.
     mutable prevEntityChanges: array<Change.t<Internal.entity>>,
     // Every index an entity currently belongs to, so a write can drop it from
@@ -69,13 +71,15 @@ module Entity = {
     }
   }
 
-  let make = (~entityIdToKey): t => {
+  let make = (~entityConfig: Internal.entityConfig, ~scope, ~keepsEveryChange): t => {
+    entityConfig,
+    scope,
     keptAt: Utils.Map.make(),
     tableKeptAt: -1,
-    entityIdToKey,
+    entityIdToKey: entityConfig.table.entityIdToKey,
     latestEntityChangeById: Utils.Map.make(),
     unstagedIds: Utils.Set.make(),
-    keepsEveryChange: true,
+    keepsEveryChange,
     prevEntityChanges: [],
     indexesByEntityId: Utils.Map.make(),
     indexesByKey: Dict.make(),

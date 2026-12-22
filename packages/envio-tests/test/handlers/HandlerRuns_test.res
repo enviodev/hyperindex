@@ -86,6 +86,7 @@ chains:
           - event: "LateWrite(uint256 index)"
           - event: "BuiltInName(uint256 index)"
           - event: "Unawaited(uint256 index)"
+          - event: "LeftBehind(uint256 index)"
 `,
   ~schema=`
 type Row {
@@ -287,6 +288,18 @@ indexer.onEvent({ contract: "Counter", event: "Unawaited" }, async ({ event, con
   }
 });
 
+// The last event of a batch leaves a filter unawaited, which the first of the
+// next batch reads by.
+indexer.onEvent({ contract: "Counter", event: "LeftBehind" }, async ({ event, context }) => {
+  const index = Number(event.params.index);
+  if (index === 0) context.Row.set({ id: "only", bucket: 1, value: 0, next: "" });
+  if (index % 100 === 99) void context.Row.getWhere({ bucket: { _eq: 1 } });
+  if (index > 0 && index % 100 === 0) {
+    const rows = await context.Row.getWhere({ bucket: { _eq: 1 } });
+    context.Result.set({ id: index.toString(), seen: rows.length });
+  }
+});
+
 // Ids that are names every JavaScript object has.
 indexer.onEvent({ contract: "Counter", event: "BuiltInName" }, async ({ event, context }) => {
   await context.Row.getWhere({ bucket: { _eq: 1 } });
@@ -305,7 +318,7 @@ ${step}
 
 const process = (
   indexer: ReturnType<typeof createTestIndexer>,
-  event: "Step" | "Plain" | "Guarded" | "Late" | "Walk" | "BadId" | "BadFilter" | "StaleEffect" | "CaughtEffect" | "LateWrite" | "BuiltInName" | "Unawaited",
+  event: "Step" | "Plain" | "Guarded" | "Late" | "Walk" | "BadId" | "BadFilter" | "StaleEffect" | "CaughtEffect" | "LateWrite" | "BuiltInName" | "Unawaited" | "LeftBehind",
   count: number
 ) =>
   indexer.process({
@@ -436,6 +449,13 @@ describe("Handler runs", () => {
       "1": { id: "1", seen: 5 },
       "2": { id: "2", seen: 5 },
     });
+  });
+
+  it("read every row by a filter the batch before left unawaited", async (t) => {
+    const indexer = createTestIndexer();
+    await process(indexer, "LeftBehind", 2000);
+
+    t.expect((await indexer.Result.getAll()).map(({ seen }) => seen)).toEqual(Array(19).fill(1));
   });
 
   it("take any text for an id", async (t) => {

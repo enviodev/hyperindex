@@ -47,16 +47,20 @@ impl Engine {
         is_realtime: bool,
     ) -> TaskResult<Batch> {
         let mut batch = batch::make(chains, self.config.batch_size, is_realtime).await?;
-        for chain in &mut batch.chains {
-            batch.expected_rows.push(match chain.expected_rows.take() {
-                // Nothing when reading ahead failed: the handlers ask instead.
-                Some(expected_rows) => expected_rows.await.unwrap_or_default(),
-                None => {
-                    self.expected_rows(chain.chain_id, &chain.items.events)
-                        .await?
+        // Together: with many chains near the head, each would wait for the
+        // reads of those before it.
+        batch.expected_rows =
+            futures_util::future::try_join_all(batch.chains.iter_mut().map(async |chain| {
+                match chain.expected_rows.take() {
+                    // Nothing when reading ahead failed: the handlers ask instead.
+                    Some(expected_rows) => Ok(expected_rows.await.unwrap_or_default()),
+                    None => {
+                        self.expected_rows(chain.chain_id, &chain.items.events)
+                            .await
+                    }
                 }
-            });
-        }
+            }))
+            .await?;
         Ok(batch)
     }
 

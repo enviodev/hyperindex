@@ -38,9 +38,9 @@ type chain = {
   logger: Logger.t,
   // The chain's registrations, by the index built items carry.
   itemContext: StoredItems.context,
-  // In-memory tables for the entities whose rows belong to a single chain.
-  // Empty in the default cross-chain mode.
-  mutable entities: EntityTables.t,
+  // In-memory tables for the entities whose rows belong to a single chain, as
+  // `t.entities` holds the cross-chain ones.
+  mutable entities: dict<InMemoryTable.Entity.t>,
   onRollbackHandlers: array<Internal.onRollbackHandler>,
 }
 
@@ -101,8 +101,11 @@ type t = {
   mutable startRuntime: option<unit => unit>,
   // --- In-memory store: entity and effect tables. ---
   // Cross-chain entities only; each chain holds its own partition for the
-  // per-chain ones.
-  mutable entities: EntityTables.t,
+  // per-chain ones. Of the running batch, by entity name, each made when it is
+  // first reached.
+  mutable entities: dict<InMemoryTable.Entity.t>,
+  // The chains whose rows keep history in the running batch.
+  mutable historyChainIds: array<ChainId.t>,
   effectState: EffectState.t,
   // The effect cache tables the storage holds, by table name, each with the
   // row count read at startup plus what this process has written since.
@@ -219,7 +222,8 @@ let make = (
     runtime: indexer,
     dispatch,
     startRuntime: Some(startRuntime),
-    entities: EntityTables.make(config.userEntities->EntityTables.crossChain),
+    entities: Dict.make(),
+    historyChainIds: [],
     effectState: EffectState.make(~clock, ()),
     storedEffectCaches,
     resumedEffects,
@@ -291,7 +295,7 @@ let makeFromDbState = (
         contracts: chainConfig.contracts,
         registrations,
       },
-      entities: EntityTables.make(config.userEntities->EntityTables.perChain),
+      entities: Dict.make(),
       onRollbackHandlers: registrations.onRollbackHandlers,
     })
     ->ignore
@@ -411,41 +415,35 @@ let clock = (state: t) => state.clock
 // Committed entries are dropped once the store holds this many changes.
 let inMemoryObjectsTarget = (state: t) => state.config.inMemoryObjectsTarget->Int.toFloat
 let storage = (state: t) => state.storage
-let entities = (state: t) => state.entities
 let runtime = (state: t) => state.runtime
 let chains = (state: t) => state.chains
 let chainIds = (state: t) =>
   state.chains->Dict.valuesToArray->Array.map(chain => chain.itemContext.chainId)
 
-// Every in-memory entity table across all scopes, cross-chain first. The size,
-// drop and flush passes walk the whole store this way instead of assuming a
-// single partition.
-let eachEntityTable = (
-  state: t,
-  fn: (
-    ~entityConfig: Internal.entityConfig,
-    ~scope: Internal.chainScope,
-    ~table: InMemoryTable.Entity.t,
-  ) => unit,
-) => {
-  state.config.userEntities->Array.forEach(entityConfig =>
+let historyChainIds = (state: t) => state.historyChainIds
+let setHistoryChainIds = (state: t, historyChainIds) => state.historyChainIds = historyChainIds
+
+// The running batch's tables of one scope, by entity name.
+let entityTables = (state: t, ~scope: Internal.chainScope) =>
+  switch scope {
+  | CrossChain => state.entities
+  | Chain(chainId) => (state->getChain(~chainId)).entities
+  }
+
+// Every table the running batch reached, in the order of the entities.
+let eachEntityTable = (state: t, fn: InMemoryTable.Entity.t => unit) =>
+  state.config.userEntities->Array.forEach(entityConfig => {
+    let visit = tables =>
+      switch tables->Utils.Dict.dangerouslyGetNonOption(entityConfig.name) {
+      | Some(table) => fn(table)
+      | None => ()
+      }
     if entityConfig.crossChain {
-      fn(
-        ~entityConfig,
-        ~scope=Internal.CrossChain,
-        ~table=state.entities->EntityTables.get(~entityName=entityConfig.name),
-      )
+      visit(state.entities)
     } else {
-      state.chains->Utils.Dict.forEach(chain => {
-        fn(
-          ~entityConfig,
-          ~scope=Internal.Chain(chain.itemContext.chainId),
-          ~table=chain.entities->EntityTables.get(~entityName=entityConfig.name),
-        )
-      })
+      state.chains->Utils.Dict.forEach(chain => visit(chain.entities))
     }
-  )
-}
+  })
 let effectState = (state: t) => state.effectState
 let storedEffectCaches = (state: t) => state.storedEffectCaches
 let committedFrontier = (state: t) => state.committedFrontier
@@ -681,9 +679,8 @@ let markCommitted = (state: t, ~frontier: Frontier.t, ~writtenBlocks: WrittenBlo
 // Drops every row the entity tables hold: they hold the rows of one batch,
 // and Rust keeps them past it.
 let resetEntityTables = (state: t) => {
-  let perChainEntities = state.config.userEntities->EntityTables.perChain
-  state.entities = EntityTables.make(state.config.userEntities->EntityTables.crossChain)
-  state.chains->Utils.Dict.forEach(chain => chain.entities = EntityTables.make(perChainEntities))
+  state.entities = Dict.make()
+  state.chains->Utils.Dict.forEach(chain => chain.entities = Dict.make())
 }
 
 // Drops what JavaScript holds of the state a rollback took back: the entity

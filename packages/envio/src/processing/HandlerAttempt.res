@@ -11,12 +11,8 @@
 
 // A row a run asked for and the batch doesn't hold.
 type miss =
-  | ById({entityConfig: Internal.entityConfig, scope: Internal.chainScope, entityId: EntityId.t})
-  | ByFilter({
-      entityConfig: Internal.entityConfig,
-      scope: Internal.chainScope,
-      filter: EntityFilter.t,
-    })
+  | ById({table: InMemoryTable.Entity.t, entityId: EntityId.t})
+  | ByFilter({table: InMemoryTable.Entity.t, filter: EntityFilter.t})
 
 // The run's latest change of every row of a table it wrote, by key: a change,
 // since a deleted row has no entity to hold.
