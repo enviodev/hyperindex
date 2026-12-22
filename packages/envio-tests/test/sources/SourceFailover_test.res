@@ -703,7 +703,8 @@ describe("Source failover", () => {
   scenario->Scenario.it(
     "Doesn't poll a benched source as a stall fallback",
     ~sources=[{chain: 1337}, {chain: 1337, sourceFor: Realtime}],
-    ~sourceTiming={newBlockStallTimeoutRealtime: 5},
+    // With no fallback left, a stall warns once the longer window has passed.
+    ~sourceTiming={newBlockStallTimeoutRealtime: 5, newBlockStallTimeout: 5},
     async (~t, ~indexer, ~source) => {
       let sync = source(1337)
       let live = source(1337, ~index=1)
@@ -718,14 +719,14 @@ describe("Source failover", () => {
       // Several stall windows of the realtime wait that follows.
       await indexer.advanceTime(50)
       await live.expectNewHeightCalls(0)
-      // The stall did run, and found nothing left to recruit.
+      // The stall did run, and found no fallback left to ask.
       t.expect(
         indexer.allLogsAsJson()->Array.some(
           line =>
             line->Dict.get("msg") ==
               Some(
                 String(
-                  "No new blocks detected within 0s. Polling will continue at a reduced rate. For better reliability, refer to our RPC fallback guide: https://docs.envio.dev/docs/HyperIndex/rpc-sync",
+                  "No new block for a while. This can be normal on a quiet chain, and indexing continues with the next block. To also check a second data source, add a fallback RPC: https://docs.envio.dev/docs/HyperIndex/rpc-sync",
                 ),
               ),
         ),

@@ -2629,10 +2629,33 @@ describe("E2E rollback tests", () => {
         Scenario.enterReorgThreshold(~indexer, ~source=sourceMock100),
       ))
 
-      // Both chains process events at blocks 102-103
+      // Both chains process events at blocks 102-103, chain 100 after chain 1337,
+      // so a reorg of chain 1337 takes chain 100's back too.
       await sourceMock100.expectItemsQueries([
+        {fromBlock: 101, reply: Respond({items: [], latestFetchedBlockNumber: 101})},
+      ])
+      await sourceMock1337.expectItemsQueries([
         {
           fromBlock: 101,
+          reply: Respond({
+            items: [
+              {
+                blockNumber: 102,
+                logIndex: 0,
+                handler: async args => {
+                  let context = args.context->asContext
+                  context.simpleEntity.set({id: "3", value: "value-3"})
+                },
+              },
+            ],
+            latestFetchedBlockNumber: 103,
+          }),
+        },
+      ])
+      await indexer.getBatchWritePromise()
+      await sourceMock100.expectItemsQueries([
+        {
+          fromBlock: 102,
           reply: Respond({
             items: [
               {
@@ -2649,26 +2672,6 @@ describe("E2E rollback tests", () => {
                 handler: async args => {
                   let context = args.context->asContext
                   context.simpleEntity.set({id: "2", value: "value-2"})
-                },
-              },
-            ],
-            latestFetchedBlockNumber: 103,
-          }),
-        },
-      ])
-      // Chain 1337's query appears once the leader's (chain 100) response
-      // releases the budget.
-      await sourceMock1337.expectItemsQueries([
-        {
-          fromBlock: 101,
-          reply: Respond({
-            items: [
-              {
-                blockNumber: 102,
-                logIndex: 0,
-                handler: async args => {
-                  let context = args.context->asContext
-                  context.simpleEntity.set({id: "3", value: "value-3"})
                 },
               },
             ],
@@ -2804,9 +2807,33 @@ describe("E2E rollback tests", () => {
         Scenario.enterReorgThreshold(~indexer, ~source=sourceMock100),
       ))
 
+      // Chain 100's events come after chain 1337's, so a reorg of chain 1337
+      // takes them back too.
       await sourceMock100.expectItemsQueries([
+        {fromBlock: 101, reply: Respond({items: [], latestFetchedBlockNumber: 101})},
+      ])
+      await sourceMock1337.expectItemsQueries([
         {
           fromBlock: 101,
+          reply: Respond({
+            items: [
+              {
+                blockNumber: 102,
+                logIndex: 0,
+                handler: async args => {
+                  let context = args.context->asContext
+                  context.simpleEntity.set({id: "3", value: "value-3"})
+                },
+              },
+            ],
+            latestFetchedBlockNumber: 103,
+          }),
+        },
+      ])
+      await indexer.getBatchWritePromise()
+      await sourceMock100.expectItemsQueries([
+        {
+          fromBlock: 102,
           reply: Respond({
             items: [
               {
@@ -2823,24 +2850,6 @@ describe("E2E rollback tests", () => {
                 handler: async args => {
                   let context = args.context->asContext
                   context.simpleEntity.set({id: "2", value: "value-2"})
-                },
-              },
-            ],
-            latestFetchedBlockNumber: 103,
-          }),
-        },
-      ])
-      await sourceMock1337.expectItemsQueries([
-        {
-          fromBlock: 101,
-          reply: Respond({
-            items: [
-              {
-                blockNumber: 102,
-                logIndex: 0,
-                handler: async args => {
-                  let context = args.context->asContext
-                  context.simpleEntity.set({id: "3", value: "value-3"})
                 },
               },
             ],
@@ -2951,38 +2960,12 @@ describe("E2E rollback tests", () => {
         Scenario.enterReorgThreshold(~indexer, ~source=sourceMock137),
       ))
 
-      // Queries are serialized by the budget waterfall in ascending-chain-id
-      // order on the progress tie (100, then 137, then 1337): a chain keeps the
-      // budget until it reaches head, so drive each to head before the next
-      // one's turn. Each chain processes events at blocks 102-103.
+      // The budget goes to the chain furthest behind, lowest id first on a tie,
+      // and it keeps it until it reaches head. Each chain processes events at
+      // blocks 102-103. Chain 100's come after chain 1337's, so a reorg of chain
+      // 1337 takes them back too.
       await sourceMock100.expectItemsQueries([
-        {
-          fromBlock: 101,
-          reply: Respond({
-            items: [
-              {
-                blockNumber: 102,
-                logIndex: 0,
-                handler: async args => {
-                  let context = args.context->asContext
-                  context.simpleEntity.set({id: "1", value: "value-1"})
-                },
-              },
-              {
-                blockNumber: 103,
-                logIndex: 0,
-                handler: async args => {
-                  let context = args.context->asContext
-                  context.simpleEntity.set({id: "2", value: "value-2"})
-                },
-              },
-            ],
-            latestFetchedBlockNumber: 103,
-          }),
-        },
-      ])
-      await sourceMock100.expectItemsQueries([
-        {fromBlock: 104, reply: Respond({items: [], latestFetchedBlockNumber: 300})},
+        {fromBlock: 101, reply: Respond({items: [], latestFetchedBlockNumber: 101})},
       ])
       await sourceMock137.expectItemsQueries([
         {
@@ -3028,6 +3011,33 @@ describe("E2E rollback tests", () => {
               },
             ],
             latestFetchedBlockNumber: 103,
+          }),
+        },
+      ])
+      await indexer.getBatchWritePromise()
+      await sourceMock100.expectItemsQueries([
+        {
+          fromBlock: 102,
+          reply: Respond({
+            items: [
+              {
+                blockNumber: 102,
+                logIndex: 0,
+                handler: async args => {
+                  let context = args.context->asContext
+                  context.simpleEntity.set({id: "1", value: "value-1"})
+                },
+              },
+              {
+                blockNumber: 103,
+                logIndex: 0,
+                handler: async args => {
+                  let context = args.context->asContext
+                  context.simpleEntity.set({id: "2", value: "value-2"})
+                },
+              },
+            ],
+            latestFetchedBlockNumber: 300,
           }),
         },
       ])

@@ -1080,21 +1080,6 @@ impl Storage {
         rows.first().map(|row| cell(row, 0)).transpose()
     }
 
-    pub(crate) async fn lowest_checkpoint(&self, chain_id: Option<i64>) -> Result<Option<i64>> {
-        let params = chain_id
-            .map(|chain_id| Param::Text(chain_id.to_string()))
-            .into_iter()
-            .collect::<Vec<_>>();
-        let (rows, _) = self
-            .client
-            .query(
-                &internal::lowest_checkpoint(self.schema(), chain_id.is_some()),
-                &params,
-            )
-            .await?;
-        rows.first().map(|row| cell(row, 0)).transpose()
-    }
-
     pub(crate) async fn rollback_progress_diff(
         &self,
         bounds: &Bounds,

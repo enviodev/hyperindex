@@ -104,8 +104,8 @@ describe("Height subscription", () => {
       let mock = source(1337)
       await reachRealtime(~sync=mock)
       await mock->goLive(~indexer)
-      // Short of half the 20s stall window, the earliest a poke can land.
-      await indexer.advanceTime(9_999)
+      // Short of the 20s stall window, where the stall check asks.
+      await indexer.advanceTime(19_999)
       await mock.expectNewHeightCalls(0)
       mock.triggerHeightSubscription(102)
       await mock.expectItemsQueries([{fromBlock: 102, reply: LeavePending}])
@@ -149,41 +149,6 @@ describe("Height subscription", () => {
     },
   )
 
-  scenario->Scenario.it(
-    "Spreads the first stall poke below the window it warns at",
-    ~sources=[
-      {chain: 1337, pollingInterval: 10_000},
-      {chain: 1337, sourceFor: Realtime, methods: streaming, pollingInterval: 10_000},
-    ],
-    ~sourceTiming={newBlockStallTimeoutRealtime: 400},
-    async (~t as _, ~indexer, ~source) => {
-      let sync = source(1337)
-      let live = source(1337, ~index=1)
-      await reachRealtime(~sync, ~mock=live)
-      live.resolveGetHeightOrThrow(100)
-      live.setHeightSubscriptionStatus(Live)
-      await live.expectNewHeightCalls(1)
-      live.resolveGetHeightOrThrow(100)
-      live.triggerHeightSubscription(101)
-      // Answers the poll sync still has out from the backfill, so the poll the
-      // stall recruits it for is a fresh one.
-      sync.setAutoHeight(101)
-      await live->answerQuery(~fromBlock=101, ~toBlock=101)
-
-      // Timed from the reply, which is where the wait under test starts.
-      await indexer.advanceTime(199)
-      await live.expectNewHeightCalls(0)
-      await indexer.advanceTime(200)
-      await live.expectNewHeightCalls(1)
-      await sync.expectNewHeightCalls(0)
-      await indexer.advanceTime(1)
-      await sync.expectNewHeightCalls(1)
-
-      live.triggerHeightSubscription(102)
-      await live.expectItemsQueries([{fromBlock: 102, reply: LeavePending}])
-    },
-  )
-
   // https://github.com/enviodev/hyperindex/issues/1270
   scenario->Scenario.it(
     "Stale pushed heights do not multiply concurrent height polls",
@@ -200,7 +165,7 @@ describe("Height subscription", () => {
         await indexer.advanceTime(0)
       }
       await mock.expectNewHeightCalls(0)
-      // The stall poke allows one poll, which nothing answers.
+      // The stall check asks once, and nothing answers it.
       await indexer.advanceTime(200)
       await mock.expectNewHeightCalls(1)
 
@@ -537,7 +502,7 @@ describe("Height subscription", () => {
   )
 
   scenario->Scenario.it(
-    "Leaves no stall timer behind when recruiting a fallback answers the wait",
+    "Leaves no stall check behind when the fallback it asked answers the wait",
     ~sources=[
       {chain: 1337, pollingInterval: 10_000},
       {chain: 1337, sourceFor: Fallback, pollingInterval: 10_000},
@@ -548,29 +513,25 @@ describe("Height subscription", () => {
       let fallback = source(1337, ~index=1)
       sync.resolveGetHeightOrThrow(100)
       await sync->answerQuery(~fromBlock=1, ~toBlock=100)
-      sync.resolveGetHeightOrThrow(100)
+      sync.setAutoHeight(100)
       await sync.expectNewHeightCalls(3)
       await indexer.advanceTime(50)
       await fallback.expectNewHeightCalls(1)
-      // Sync settles the wait; the fallback's answer arrives after it, so the
-      // fallback knows a head the chain doesn't.
-      sync.resolveGetHeightOrThrow(101)
+      // Recruiting the fallback answers the wait inside the check that asked
+      // it, five blocks past sync, which is held for it and asked at once.
       fallback.resolveGetHeightOrThrow(105)
-      await sync->answerQuery(~fromBlock=101, ~toBlock=101)
-
-      // Recruiting the fallback answers this wait inside the stall callback
-      // that recruited it, four blocks past sync, which is held for it.
-      await indexer.advanceTime(50)
-      await fallback.expectItemsQueries([{fromBlock: 102, reply: LeavePending}])
+      await fallback.expectItemsQueries([{fromBlock: 101, reply: LeavePending}])
       await sync.expectNewHeightCalls(1)
-      let stallWarnings = () =>
+      let fallbackLogs = () =>
         indexer.infoAndAboveLogs()
-        ->Array.filter(({msg}) => msg->String.startsWith("No new blocks detected"))
+        ->Array.filter(
+          ({msg}) => msg->String.startsWith("The primary data source has had no new blocks"),
+        )
         ->Array.length
-      let warningsAtAnswer = stallWarnings()
+      let logsAtAnswer = fallbackLogs()
       await indexer.advanceTime(200)
       await fallback.expectNewHeightCalls(0)
-      t.expect((warningsAtAnswer, stallWarnings())).toEqual((2, 2))
+      t.expect((logsAtAnswer, fallbackLogs())).toEqual((1, 1))
     },
   )
 
@@ -582,17 +543,25 @@ describe("Height subscription", () => {
       let mock = source(1337)
       await reachRealtime(~sync=mock)
       await mock->goLive(~indexer)
-      // Every poll is answered on the spot, so none is left in flight to
-      // swallow the next poke.
+      // Every request is answered on the spot, so no stall check is left in
+      // flight to hold back the next one.
       mock.setAutoHeight(101)
       await indexer.advanceTime(100)
       await mock.expectNewHeightCalls(1)
 
-      // A reconnect whose catch-up succeeds takes the stream at its word again,
-      // and it goes quiet in exactly the same way.
+      // The poll the drop starts goes out before the reconnect, so it proves
+      // nothing about the new connection: polling covers it at the stalled
+      // cadence, and the stall checks leave a polled source alone.
       mock.setHeightSubscriptionStatus(Down({reason: Closed}))
       mock.setHeightSubscriptionStatus(Live)
       await mock.expectNewHeightCalls(1)
+      await indexer.advanceTime(4_999)
+      await mock.expectNewHeightCalls(0)
+      await indexer.advanceTime(1)
+      await mock.expectNewHeightCallsAtLeast(1)
+
+      // That poll proves it, the stream is taken at its word again, and it goes
+      // quiet in exactly the same way: the next stall check asks.
       await indexer.advanceTime(100)
       await mock.expectNewHeightCalls(1)
 
@@ -614,8 +583,8 @@ describe("Height subscription", () => {
       await mock.expectNewHeightCalls(1)
 
       // Any push takes the stream back at its word, even one of a height the
-      // chain already had, and then it goes quiet again. Only a poke armed
-      // again after the first is left to notice.
+      // chain already had, and then it goes quiet again. Only the next stall
+      // check is left to notice.
       mock.triggerHeightSubscription(101)
       await indexer.advanceTime(100)
       await mock.expectNewHeightCallsAtLeast(1)
@@ -626,7 +595,7 @@ describe("Height subscription", () => {
   )
 
   scenario->Scenario.it(
-    "Recruits a stalled wait's fallback to poll, without opening its stream",
+    "Takes a stalled wait's height from the fallback it asked, without opening its stream",
     ~sources=[
       {chain: 1337, pollingInterval: 10_000},
       {chain: 1337, sourceFor: Fallback, methods: streaming, pollingInterval: 10_000},
@@ -637,7 +606,7 @@ describe("Height subscription", () => {
       let fallback = source(1337, ~index=1)
       sync.resolveGetHeightOrThrow(100)
       await sync->answerQuery(~fromBlock=1, ~toBlock=100)
-      sync.resolveGetHeightOrThrow(100)
+      sync.setAutoHeight(100)
       await sync.expectNewHeightCalls(3)
       await indexer.advanceTime(50)
       await fallback.expectNewHeightCalls(1)

@@ -277,7 +277,7 @@ impl ChainState {
     }
 
     /// Commits a processed batch's progress for this chain.
-    pub(crate) fn apply_batch_progress(&mut self, chain: &Chain, batch: &Batch) {
+    pub(crate) fn apply_batch_progress(&mut self, chain: &Chain, batch: &Batch, wall_ms: f64) {
         let chain_id = chain.config.chain_id;
         let Some(after) = batch.progressed(chain_id) else {
             return;
@@ -286,16 +286,12 @@ impl ChainState {
             .last_item_block(chain_id)
             .and_then(|block| chain.chain_buffer.get_block_timestamp(block, false))
         {
+            // Against the block's own time, which only the date compares with.
             #[expect(
-                clippy::disallowed_methods,
-                reason = "latency is against the block's own wall-clock timestamp, which no Clock keeps"
+                clippy::cast_possible_truncation,
+                reason = "whole milliseconds, far below 2^53"
             )]
-            let now = std::time::SystemTime::now();
-            let now_ms = now
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |elapsed| {
-                    i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX)
-                });
+            let now_ms = wall_ms as i64;
             self.counters.progress_latency_ms = Some(now_ms - timestamp * 1000);
         }
 

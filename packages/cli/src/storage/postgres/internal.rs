@@ -616,23 +616,13 @@ pub(crate) fn prune_checkpoints(pg_schema: &str, sequence: Sequence) -> anyhow::
     ))
 }
 
+/// Just before the chain's first checkpoint above the block `$2`. Its last one
+/// at or below the block may be long gone, or older than what a sibling's
+/// rollback already took back and history was pruned to.
 pub(crate) fn rollback_target_checkpoint(pg_schema: &str) -> String {
     format!(
-        "SELECT \"id\"::int8 FROM \"{pg_schema}\".\"{CHECKPOINTS}\"\nWHERE \"chain_id\" = $1 \
-         AND \"block_number\" <= $2\nORDER BY \"id\" DESC\nLIMIT 1;"
-    )
-}
-
-/// The chain's first checkpoint when one is given as `$1`; every chain's
-/// otherwise.
-pub(crate) fn lowest_checkpoint(pg_schema: &str, per_chain: bool) -> String {
-    let chain = if per_chain {
-        "\nWHERE \"chain_id\" = $1"
-    } else {
-        ""
-    };
-    format!(
-        "SELECT \"id\"::int8 FROM \"{pg_schema}\".\"{CHECKPOINTS}\"{chain}\nORDER BY \"id\"\nLIMIT 1;"
+        "SELECT \"id\"::int8 - 1 FROM \"{pg_schema}\".\"{CHECKPOINTS}\"\nWHERE \"chain_id\" = $1 \
+         AND \"block_number\" > $2\nORDER BY \"id\"\nLIMIT 1;"
     )
 }
 

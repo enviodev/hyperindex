@@ -459,6 +459,7 @@ impl<S: Staged> CommitQueue<S> {
 
     /// Nothing queued and nothing in flight: everything handed to the queue
     /// is written, or never will be.
+    #[cfg(test)]
     pub(crate) fn is_empty(&self) -> bool {
         self.failed || (self.queued.is_empty() && self.in_flight.is_none())
     }
