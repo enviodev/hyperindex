@@ -284,10 +284,6 @@ impl Storage {
     }
 
     /// Lands just before the reorged chain's first checkpoint above its fork.
-    /// The real query differs, and is wrong where it does: it takes the chain's
-    /// last checkpoint below the fork, or one below every chain's when that is
-    /// pruned. With checkpoint ids shared across chains, a reorg on a chain a
-    /// sibling's reorg just took back then lands below pruned history.
     fn read_rollback(&self, read: &RollbackRead) -> RollbackReadDone {
         let target = self.chains[&read.reorg_chain_id]
             .checkpoints
