@@ -409,8 +409,9 @@ impl FuelAbi {
             .context("The ABI file path is invalid Unicode")?
             .to_string();
         let program = Self::decode_program(&raw).context(format!(
-            "Failed to decode Fuel ABI file at \"{}\". Make sure you built your program with the \
-             forc v0.33.0 or higher.",
+            "Can't read the Fuel ABI file at \"{}\". Envio reads the ABI format forc writes since \
+             version 0.63.0: rebuild the program with that version or newer, and use the ABI file \
+             it writes. The first problem in this one",
             path
         ))?;
         let types = Self::decode_types(&program).context(format!(
