@@ -137,6 +137,32 @@ describe("Stall check on a live height stream", () => {
   )
 
   scenario->Scenario.it(
+    "Switches to the first fallback found ahead while another one's check hangs",
+    ~sources=[
+      {chain: 1337, methods: streaming},
+      {chain: 1337, sourceFor: Fallback},
+      {chain: 1337, sourceFor: Fallback},
+    ],
+    async (~t, ~indexer, ~source) => {
+      let main = source(1337)
+      let hanging = source(1337, ~index=1)
+      let fallback = source(1337, ~index=2)
+      await reach(~sync=main)
+      await main->goLive(~indexer)
+      await indexer.advanceTime(20_000)
+      await main.expectNewHeightCalls(1)
+      await hanging.expectNewHeightCalls(1)
+      await fallback.expectNewHeightCalls(1)
+      main.resolveGetHeightOrThrow(101)
+      fallback.resolveGetHeightOrThrow(103)
+      await fallback.expectItemsQueries([{fromBlock: 102, reply: LeavePending}])
+      t.expect(indexer->warnings).toEqual([
+        "No new block for 20s: ScriptedSource is at block 101 while the fallback ScriptedSource is at block 103. Fetching from the fallback until ScriptedSource catches up.",
+      ])
+    },
+  )
+
+  scenario->Scenario.it(
     "Polls a stream that stays connected but stops pushing heights, with no fallback to compare",
     ~sources=[{chain: 1337, methods: streaming}],
     async (~t, ~indexer, ~source) => {

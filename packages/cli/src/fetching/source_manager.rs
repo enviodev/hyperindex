@@ -1428,8 +1428,6 @@ impl SourceManager {
             reduced_polling,
             quiet_millis,
             remaining: AtomicUsize::new(main_checked.len() + fallback_sources.len()),
-            fallbacks_remaining: AtomicUsize::new(fallback_sources.len()),
-            fallback_heights: Mutex::new(Vec::new()),
             done: Mutex::new(Some(done)),
         });
         if main_checked.is_empty() && fallback_sources.is_empty() {
@@ -1845,32 +1843,36 @@ impl SourceManager {
     }
 }
 
-/// One round of a stalled wait asking every source for its height. Judged
-/// once the fallbacks have answered, not the main sources: a main source whose
-/// request hangs would otherwise keep the wait from a fallback for the whole
-/// request timeout. The next round waits for all of them, so a hanging source
-/// is never asked again while it still owes an answer.
+/// One round of a stalled wait asking every source for its height. The first
+/// fallback above the wait answers it: a single one proves the chain moved on,
+/// and waiting for the rest would let one that hangs hold the wait for the
+/// whole request timeout. Only a quiet chain takes every answer to tell. The
+/// next round waits for all of them too, so a hanging source is never asked
+/// again while it still owes an answer.
 struct StallCheck {
     wait: Arc<Wait>,
     reduced_polling: bool,
     quiet_millis: f64,
     remaining: AtomicUsize,
-    fallbacks_remaining: AtomicUsize,
-    fallback_heights: Mutex<Vec<(usize, u64)>>,
     done: Mutex<Option<oneshot::Sender<()>>>,
 }
 
 impl StallCheck {
     fn answer(&self, index: usize, is_fallback: bool, height: Option<u64>) {
-        if is_fallback {
-            if let Some(height) = height {
-                self.fallback_heights.lock().push((index, height));
-            }
-            if self.fallbacks_remaining.fetch_sub(1, Ordering::SeqCst) == 1 {
-                self.judge();
-            }
+        if is_fallback && let Some(height) = height.filter(|it| *it > self.wait.known_height) {
+            self.take_fallback(index, height);
         }
         if self.remaining.fetch_sub(1, Ordering::SeqCst) == 1 {
+            if !self.wait.settled.load(Ordering::SeqCst) {
+                self.wait.logger.log(
+                    Level::DEBUG,
+                    &format!(
+                        "No new block for {:.0}s, and no source has seen one: the chain is quiet.",
+                        self.quiet_millis / 1000.
+                    ),
+                    &json!({}),
+                );
+            }
             self.finish();
         }
     }
@@ -1882,14 +1884,13 @@ impl StallCheck {
         }
     }
 
-    /// A main source that answered above the wait has answered it through its
-    /// feed already. A fallback above the wait answers it too, and is only
-    /// news to an operator more than a block past every main source: one
-    /// block is the fallback having seen a block the main stream is about to
-    /// push. A main source still answering its own check is judged by the
-    /// height its feed has; if the check then finds it ahead, the hold the
-    /// fallback put on it is released by the hold's own first poll.
-    fn judge(&self) {
+    /// Answers the wait with a fallback's height. It is only news to an
+    /// operator more than a block past every main source: one block is the
+    /// fallback having seen a block the main stream is about to push. A main
+    /// source still answering its own check is judged by the height its feed
+    /// has; if the check then finds it ahead, the hold the fallback put on it
+    /// is released by the hold's own first poll.
+    fn take_fallback(&self, fallback: usize, height: u64) {
         let wait = &self.wait;
         let Some(manager) = wait.manager.upgrade() else {
             return;
@@ -1897,33 +1898,14 @@ impl StallCheck {
         if wait.settled.load(Ordering::SeqCst) {
             return;
         }
-        let highest_fallback = self
-            .fallback_heights
-            .lock()
-            .iter()
-            .copied()
-            .max_by_key(|(_, height)| *height);
-        let Some((fallback, height)) =
-            highest_fallback.filter(|(_, height)| *height > wait.known_height)
-        else {
-            wait.logger.log(
-                Level::DEBUG,
-                &format!(
-                    "No new block for {:.0}s, and no source has seen one: the chain is quiet.",
-                    self.quiet_millis / 1000.
-                ),
-                &json!({}),
-            );
-            return;
-        };
         let (main, main_height) = wait
             .main_sources
             .iter()
             .map(|index| (*index, manager.sources[*index].feed.known_height()))
             .max_by_key(|(_, height)| *height)
             .unwrap_or((fallback, height));
-        if height.saturating_sub(main_height) > 1 {
-            wait.warned.store(true, Ordering::SeqCst);
+        // Two fallbacks can answer at once, and one warning covers both.
+        if height.saturating_sub(main_height) > 1 && !wait.warned.swap(true, Ordering::SeqCst) {
             let main_name = manager.name(main);
             let fallback_name = manager.name(fallback);
             let quiet_seconds = format!("{:.0}", self.quiet_millis / 1000.);
