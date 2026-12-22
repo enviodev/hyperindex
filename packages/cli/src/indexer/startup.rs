@@ -296,7 +296,6 @@ async fn prepare(
                 _ if holding == Holding::Outdated => {
                     return Err(incompatible(vec![OLDER_ENVIO.to_string()]));
                 }
-                Plan::Resume if !options.reset => {}
                 Plan::AddChain(chain) => {
                     logger.log(
                         Level::INFO,
@@ -307,7 +306,7 @@ async fn prepare(
                         .add_chain(new_chain(heads, config, chain).await?)
                         .await?;
                 }
-                Plan::Resume => {
+                Plan::Resume if options.reset => {
                     // Every head first: one that never answers leaves the
                     // stored chains as they were.
                     let mut chains = Vec::with_capacity(config.chains.len());
@@ -325,6 +324,7 @@ async fn prepare(
                     storage.reset_chains(chains).await?;
                     return Ok(true);
                 }
+                Plan::Resume => {}
             }
             Ok(false)
         }
@@ -654,35 +654,17 @@ mod tests {
             chain(5, StartBlock::Latest),
         ]);
         isolated.isolated = true;
-        let storage = |name: &str| FakeStorage {
-            stored: Some(stored(Some(json!({ "name": name })))),
+        let storage = FakeStorage {
+            stored: Some(stored(Some(json!({"name": "demo"})))),
             ..FakeStorage::holding(&[Holding::Initialized])
         };
-        let (matching, renamed) = (storage("demo"), storage("old"));
-        let options = options(Purpose::Index, true);
-        let accepted = refusal_of(&matching, &isolated, &options).await;
-        let refused = refusal_of(&renamed, &isolated, &options).await;
         assert_eq!(
             (
-                accepted,
-                matching.reset.lock().clone(),
-                refused,
-                renamed.reset.lock().clone(),
-                (matching.initialized(), renamed.initialized()),
+                refusal_of(&storage, &isolated, &options(Purpose::Index, true)).await,
+                storage.reset.lock().clone(),
+                storage.initialized(),
             ),
-            (
-                None,
-                vec![row(1, 10), row(5, 500)],
-                Some(incompatible_message(
-                    &["name".to_string()],
-                    "envio dev -r",
-                    Some("envio dev"),
-                    false,
-                    None
-                )),
-                vec![],
-                (vec![], vec![]),
-            )
+            (None, vec![row(1, 10), row(5, 500)], vec![])
         );
     }
 

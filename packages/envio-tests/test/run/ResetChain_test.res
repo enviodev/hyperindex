@@ -301,7 +301,10 @@ describe("envio start --chain --reset", () => {
       }
       await run("BEGIN")
       await indexer.usePostgresSql(
-        _ => run(`INSERT INTO "${pgSchema}"."Token" ("id", "owner", "chainId") VALUES ('open', 'owner', 1)`),
+        _ =>
+          run(
+            `INSERT INTO "${pgSchema}"."Token" ("id", "owner", "chainId") VALUES ('open', 'owner', 1)`,
+          ),
       )
       await run(`UPDATE "${pgSchema}".envio_chains SET progress_block = 101 WHERE id = 1`)
 
@@ -352,12 +355,19 @@ describe("envio start --chain --reset", () => {
       ->Promise.all
 
       let before = await inputsByCache()
-      let _ = await indexer.restart(~chains=chain137, ~reset=true, ())
+      let reset = await indexer.restart(~chains=chain137, ~reset=true, ())
       let after = await inputsByCache()
 
       let saved = key => before->Dict.getUnsafe(key)->Array.filter(id => id !== "unsaved")
-      t.expect((saved("envio_137_effect_price")->Array.length, after)).toEqual((
+      t.expect((
+        saved("envio_137_effect_price")->Array.length,
+        reset.infoAndAboveLogs()
+        ->Array.map(({msg}) => msg)
+        ->Array.filter(msg => msg->String.includes("upload")),
+        after,
+      )).toEqual((
         1,
+        ["Successfully uploaded cache."],
         dict{
           "envio_effect_symbol": before->Dict.getUnsafe("envio_effect_symbol"),
           "envio_1_effect_price": before->Dict.getUnsafe("envio_1_effect_price"),
