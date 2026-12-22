@@ -66,7 +66,7 @@ describe("Height subscription", () => {
       mock.resolveGetHeightOrThrow(100)
       await mock.expectItemsQueries([{fromBlock: 1, reply: LeavePending}])
       let subscriptionsInBackfill = mock.heightSubscriptionCalls->Array.length
-      mock.drainPendingItemsQueries(~latestFetchedBlockNumber=100)
+      await mock.drainPendingItemsQueries(~latestFetchedBlockNumber=100)
       await Scenario.waitUntil(
         () => mock.heightSubscriptionCalls->Array.length > 0,
         ~message="the height subscription",
@@ -371,7 +371,7 @@ describe("Height subscription", () => {
       await indexer.waitUntilIdle()
 
       // The next wait already knows the height the catch-up found.
-      mock.drainPendingItemsQueries(~latestFetchedBlockNumber=102)
+      await mock.drainPendingItemsQueries(~latestFetchedBlockNumber=102)
       await mock.expectItemsQueries([{fromBlock: 103, reply: LeavePending}])
       await mock.expectNewHeightCalls(0)
     },
@@ -391,7 +391,7 @@ describe("Height subscription", () => {
       // The catch-up goes out and is answered by nothing, ever.
       await mock.expectNewHeightCalls(1)
 
-      mock.drainPendingItemsQueries(~latestFetchedBlockNumber=102)
+      await mock.drainPendingItemsQueries(~latestFetchedBlockNumber=102)
       await mock.expectNewHeightCalls(1)
       // Answers the wait's own poll, the latest call, and not the catch-up.
       mock.resolveGetHeightOrThrowAt(~index=mock.getHeightOrThrowCalls->Array.length - 1, 103)
@@ -733,7 +733,7 @@ describe("Height subscription", () => {
       // Nothing until a wait asks for a stream: a source that can subscribe
       // but hasn't been asked to is no stream failing to connect.
       let beforeSubscribing = await indexer->streamMetrics
-      mock.drainPendingItemsQueries(~latestFetchedBlockNumber=100)
+      await mock.drainPendingItemsQueries(~latestFetchedBlockNumber=100)
       await Scenario.waitUntil(
         () => mock.heightSubscriptionCalls->Array.length > 0,
         ~message="the height subscription",

@@ -1,0 +1,112 @@
+---
+source: packages/cli/src/codegen/contract_import_templates.rs
+expression: "format!(\"{}\\n// ---- handler ----\\n{}\\n// ---- test ----\\n{}\",\ntemplate.render_schema_graphql(),\ncontract.generate_typescript_handler_content(false),\ncontract.generate_typescript_test_content(false, template.first_chain_id),)"
+---
+type Vault_Shaped {
+  id: ID!
+  share: String!
+  ids: String!
+  label: String!
+  pair: [BigInt!]!
+  data: Json!
+  tags: [String!]!
+  value: BigInt!
+}
+
+
+// ---- handler ----
+/*
+ * Please refer to https://docs.envio.dev for a thorough guide on all Envio indexer features
+ */
+import { indexer } from "envio";
+import type {
+  Vault_Shaped,
+} from "envio";
+
+indexer.onEvent({ contract: "Vault", event: "Shaped" }, async ({ event, context }) => {
+  const entity: Vault_Shaped = {
+    id: `${event.chainId}_${event.block.number}_${event.logIndex}`,
+    share: event.params.share,
+    ids: event.params.ids,
+    label: event.params.label,
+    pair: event.params.pair,
+    data: {
+      salt: event.params.data.salt,
+      who: event.params.data.who,
+      steps: event.params.data.steps.map((item) => item.toString()),
+    },
+    tags: event.params.tags,
+    value: event.params.value,
+  };
+
+  context.Vault_Shaped.set(entity);
+});
+
+// ---- test ----
+import { describe, it } from "vitest";
+import { createTestIndexer, type Vault_Shaped } from "envio";
+import { TestHelpers } from "envio";
+
+describe("Vault contract Shaped event tests", () => {
+  it("Vault_Shaped is created correctly", async (t) => {
+    const indexer = createTestIndexer();
+
+    // Creating mock for Vault contract Shaped event
+    const event = {
+      contract: "Vault" as const,
+      event: "Shaped" as const,
+      params: {
+        share: "0x0000000000000000000000000000000000000000000000000000000000000000" as const,
+        ids: "0x0000000000000000000000000000000000000000000000000000000000000000" as const,
+        label: "0x0000000000000000000000000000000000000000000000000000000000000000" as const,
+        pair: [0n, 0n],
+        data: {salt: "0x0000000000000000000000000000000000000000000000000000000000000000" as const, who: TestHelpers.Addresses.defaultAddress, steps: [0n, 0n, 0n]},
+        tags: ["0x00000000" as const, "0x00000000" as const],
+        value: 0n,
+      },
+    };
+
+    await indexer.process({
+      chains: {
+        1: {
+          simulate: [event],
+        },
+      },
+    });
+
+    // Getting the actual entity from the test indexer
+    let actualVaultShaped = await indexer.Vault_Shaped.getOrThrow("1_0_0");
+
+    // Creating the expected entity
+    const expectedVaultShaped = {
+      id: "1_0_0",
+      share: event.params.share,
+      ids: event.params.ids,
+      label: event.params.label,
+      pair: event.params.pair,
+      data: {
+        salt: event.params.data.salt,
+        who: event.params.data.who,
+        steps: event.params.data.steps.map((item) => item.toString()),
+      },
+      tags: event.params.tags,
+      value: event.params.value,
+      chainId: 1,
+    };
+    // Asserting that the entity in the mock database is the same as the expected entity
+    t.expect(actualVaultShaped, "Actual VaultShaped should be the same as the expected VaultShaped").toEqual(expectedVaultShaped);
+  });
+});
+
+describe("Indexer smoke test", () => {
+  it("processes the first block with events on chain 1", async (t) => {
+    const indexer = createTestIndexer();
+
+    const result = await indexer.process({ chains: { 1: {} } });
+
+    t.expect(result.changes.length, "Should have at least one change").toBeGreaterThan(0);
+    const firstChange = result.changes[0]!;
+    t.expect(firstChange.chainId).toBe(1);
+    t.expect(firstChange.eventsProcessed).toBeGreaterThan(0);
+  }, 60_000);
+});

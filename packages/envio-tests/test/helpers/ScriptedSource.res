@@ -400,9 +400,11 @@ type t = {
     ~progressBlock: unit => promise<option<int>>,
     ~isRegisteringContracts: unit => bool,
   ) => unit,
-  // Empty-responds every pending query, up to its own toBlock unless
-  // `~latestFetchedBlockNumber` says otherwise. Never waits, and throws with none.
-  drainPendingItemsQueries: (~latestFetchedBlockNumber: int=?) => unit,
+  // Waits for the queries the indexer is sending to settle, those a running
+  // contractRegister adds included, then empty-responds every pending query, up
+  // to its own toBlock unless `~latestFetchedBlockNumber` says otherwise. Throws
+  // with none.
+  drainPendingItemsQueries: (~latestFetchedBlockNumber: int=?) => promise<unit>,
   getBlockHashesCalls: array<array<int>>,
   // Answers every block-hash lookup in flight, and throws when there is none.
   resolveGetBlockHashes: array<blockData> => unit,
@@ -785,6 +787,13 @@ let make = (
       settle(~generation=arrivalGeneration.contents, ~quiet=0)
     }
   }
+  // Resolves once the indexer's current burst of queries has arrived, without
+  // needing one to start it: a query still on its way is waited for.
+  let settleArrivals = () =>
+    Promise.make((resolve, _reject) => {
+      arrivalListeners->Array.push(() => resolve())->ignore
+      notifyArrival()
+    })
   let nextArrival = (~deadline) =>
     Promise.make((resolve, _reject) => {
       let timer = setTimeout(
@@ -1412,7 +1421,8 @@ let make = (
       progressBlock := progress
       isRegisteringContracts := registering
     },
-    drainPendingItemsQueries: (~latestFetchedBlockNumber=?) =>
+    drainPendingItemsQueries: async (~latestFetchedBlockNumber=?) => {
+      await settleArrivals()
       ledger
       ->Ledger.drainItemsQueries(latestFetchedBlockNumber->Null.fromOption)
       ->Array.forEach(({id, latestFetchedBlockNumber}) =>
@@ -1424,7 +1434,8 @@ let make = (
             latestFetchedBlockNumber: ?(latestFetchedBlockNumber->Nullable.toOption),
           })
         )
-      ),
+      )
+    },
     getBlockHashesCalls,
     resolveGetBlockHashes: blockHashes =>
       ledger
