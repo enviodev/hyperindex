@@ -412,7 +412,7 @@ The list replies only once every entry matches, but the indexer may send a query
     ).toEqual(
       Some(`expectItemsQueries can't reply latestFetchedBlockNumber 300 to {partitionId: "0", fromBlock: 1, toBlock: Bounded(100), retryCount: 0}: a source never fetches past the toBlock it was asked for`),
     )
-    mock.drainPendingItemsQueries()
+    await mock.drainPendingItemsQueries()
     await indexer.getBatchWritePromise()
   })
 
@@ -914,7 +914,7 @@ Give each query its own entry, told apart by partitionId:
   {partitionId: "0", reply: …}
   {partitionId: "1", reply: …}`),
     )
-    mock.drainPendingItemsQueries()
+    await mock.drainPendingItemsQueries()
   })
 
   Async.it("counts height calls only once all of them have arrived", async t => {
@@ -939,4 +939,87 @@ Give each query its own entry, told apart by partitionId:
       Some("expectBlockHashLookup can't tell which of 2 pending lookups to answer: [10], [20]"),
     )
   })
+})
+
+// A contractRegister handler that awaits I/O finishes after the batch that ran
+// it, so the query its registration adds arrives late. The drain must still
+// answer it: answering only what was pending left the chain stuck below the
+// registering block, with nothing written.
+let registeringScenario = Scenario.make(
+  ~configYaml=`
+name: mock-answers-registering
+contracts:
+  - name: Factory
+    events:
+      - event: Created(address child)
+  - name: Child
+    events:
+      - event: Transfer()
+chains:
+  - id: 1
+    rpc:
+      url: https://rpc.example.test
+      for: sync
+    start_block: 1
+    contracts:
+      - name: Factory
+        address: "0x0000000000000000000000000000000000000001"
+`,
+  ~schema=`
+type Counter {
+  id: ID!
+  count: BigInt!
+}
+`,
+  ~handlers=`
+import { indexer } from "envio";
+
+indexer.onEvent({ contract: "Factory", event: "Created" }, async () => {});
+indexer.onEvent({ contract: "Child", event: "Transfer" }, async () => {});
+indexer.contractRegister({ contract: "Factory", event: "Created" }, async ({ event, context }) => {
+  // Real time: the point of the test, I/O that outlasts the batch that ran this handler.
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  context.chain.Child.add(event.params.child);
+});
+`,
+)
+
+let child = "0x2222222222222222222222222222222222222222"->Address.unsafeFromString
+
+describe("ScriptedSource.drainPendingItemsQueries", () => {
+  registeringScenario->Scenario.it(
+    "answers the query a slow contractRegister adds after the batch that ran it",
+    ~sources,
+    async (~t, ~indexer, ~source) => {
+      let mock = source(1)
+      mock.resolveGetHeightOrThrow(1000)
+      await mock.expectItemsQueries([
+        {
+          partitionId: "0",
+          fromBlock: 1,
+          reply: Respond({
+            items: [
+              {
+                event: "Factory.Created",
+                blockNumber: 10,
+                logIndex: 0,
+                params: dict{"child": child->(Utils.magic: Address.t => unknown)},
+              },
+            ],
+            latestFetchedBlockNumber: 200,
+          }),
+        },
+      ])
+      await indexer.getBatchWritePromise()
+      await mock.drainPendingItemsQueries(~latestFetchedBlockNumber=200)
+      await indexer.getBatchWritePromise()
+
+      let rows = await indexer.queryAddresses()
+      t.expect(
+        rows
+        ->Array.filter(row => row.registrationBlock !== -1)
+        ->Array.map(row => (row.address, row.contractName, row.registrationBlock)),
+      ).toEqual([(child, "Child", 10)])
+    },
+  )
 })
