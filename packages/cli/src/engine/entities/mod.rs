@@ -1,9 +1,13 @@
-//! The entity rows a run reads, kept between batches: one layer of changes
-//! per batch whose write has not committed, newest last, over the rows read
-//! from storage or written by a commit. A handler's read takes the newest
-//! layer that has the row, then the loaded rows, then storage. A layer leaves
-//! once its batch's write commits, its rows staying loaded until eviction
-//! frees them.
+//! The entity rows a run reads, kept between batches: what batches wrote,
+//! committed or not, and what reads found in storage. A handler's read is
+//! answered from here first, storage only saying what this has forgotten or
+//! never knew.
+//!
+//! Each table some read has asked of has one index over its rows, by key, each
+//! pointing at the newest version. Versions stay in the layout their batch
+//! staged them in, and are read into values only when a read returns them. A
+//! table nothing reads, an event log's, is not indexed: its batches are kept
+//! until they commit, in case something does.
 //!
 //! Pure: what the rows are read from and written to is the engine's.
 
@@ -11,14 +15,17 @@ mod bloom;
 pub(crate) mod filter;
 pub(crate) mod value;
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::hash::{BuildHasher, RandomState};
 use std::sync::Arc;
 
 use anyhow::Result;
+use hashbrown::HashTable;
+use hashbrown::hash_table::Entry as Slot;
 
-use self::bloom::Written;
+use self::bloom::Bloom;
 use self::filter::{Filter, Shape};
-use self::value::{Key, Row};
+use self::value::{Key, KeyRef, Row};
 
 /// The rows of one entity within one chain scope: the chain, for a per-chain
 /// entity.
@@ -31,147 +38,269 @@ pub(crate) struct Table {
 /// A checkpoint id per chain.
 pub(crate) type Frontier = BTreeMap<u64, i64>;
 
-/// What a batch left each row it changed as: the row it set, or none for one
-/// it deleted.
-pub(crate) type Changes = BTreeMap<Table, BTreeMap<Key, Option<RowRef>>>;
-
-/// Rows kept in the layout they arrived in: a batch's staged changes, read
-/// into values only when a read returns one, since most never are.
-pub(crate) trait RowSource: Send + Sync {
-    fn row(&self, index: usize) -> Result<Row>;
+/// What one batch changed in one table, in the layout it was staged in: one
+/// change after another, a later one of the same key replacing the earlier.
+pub(crate) trait Changes: Send + Sync {
+    fn len(&self) -> usize;
+    fn key(&self, index: usize) -> Result<KeyRef<'_>>;
+    /// The row the change set. None when it deleted it.
+    fn row(&self, index: usize) -> Result<Option<Row>>;
+    fn is_delete(&self, index: usize) -> bool;
 }
 
-/// A row, read or still in its source's layout.
-#[derive(Clone)]
-pub(crate) enum RowRef {
+/// The rows a rollback restored, none for those it removed, by table.
+pub(crate) type Restored = BTreeMap<Table, BTreeMap<Key, Option<Row>>>;
+
+/// A row found, still where it is kept.
+pub(crate) enum Held<C> {
+    Staged { changes: Arc<C>, index: usize },
     Read(Row),
-    Kept {
-        source: Arc<dyn RowSource>,
-        index: usize,
-    },
 }
 
-impl RowRef {
-    pub(crate) fn row(&self) -> Result<Row> {
+impl<C: Changes> Held<C> {
+    pub(crate) fn row(&self) -> Result<Option<Row>> {
         match self {
-            Self::Read(row) => Ok(row.clone()),
-            Self::Kept { source, index } => source.row(*index),
+            Held::Staged { changes, index } => changes.row(*index),
+            Held::Read(row) => Ok(Some(row.clone())),
         }
     }
-}
-
-impl std::fmt::Debug for RowRef {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Read(row) => row.fmt(formatter),
-            Self::Kept { index, .. } => write!(formatter, "Kept({index})"),
-        }
-    }
-}
-
-fn read(row: Option<&RowRef>) -> Result<Option<Row>> {
-    row.map(RowRef::row).transpose()
-}
-
-#[derive(Debug)]
-struct Loaded {
-    /// None for a row storage doesn't have.
-    row: Option<RowRef>,
-    /// The commit or read that loaded it, counted up: eviction frees the
-    /// oldest first.
-    generation: u64,
-}
-
-struct Layer {
-    /// The checkpoints its batch is written at. None for the rows a rollback
-    /// restored, until the batch that carries the rollback is numbered.
-    frontier: Option<Frontier>,
-    changes: Arc<Changes>,
 }
 
 /// Where a row was found without asking storage.
-#[derive(Debug, PartialEq)]
-pub(crate) enum Found {
-    /// A layer or the loaded rows say what it is: none when it is deleted or
-    /// storage doesn't have it.
-    Known(Option<Row>),
+pub(crate) enum Found<C> {
+    /// None when it is deleted or storage doesn't have it.
+    Known(Option<Held<C>>),
     /// Only storage can say.
     Unknown,
 }
 
-pub(crate) struct EntityRows {
-    layers: VecDeque<Layer>,
-    loaded: BTreeMap<Table, BTreeMap<Key, Loaded>>,
-    loaded_count: usize,
-    /// Counts the commits and reads that loaded rows.
-    generation: u64,
-    /// How many loaded rows are kept before eviction frees some.
-    target: usize,
-    /// The loaded rows are every committed row, there being no storage to
-    /// read the rest from: the test indexer's. Nothing is evicted.
-    is_complete: bool,
-    /// Every key each table had written, when storage held no row of it
-    /// before this run: a key never written is in no storage either.
-    written: Option<BTreeMap<Table, Written>>,
+enum Place<C> {
+    Staged {
+        changes: Arc<C>,
+        index: usize,
+    },
+    /// None for a row storage doesn't have.
+    Read {
+        key: Key,
+        row: Option<Row>,
+    },
 }
 
-impl EntityRows {
+impl<C: Changes> Place<C> {
+    fn has_key(&self, key: &KeyRef<'_>) -> bool {
+        match self {
+            // Its key was read when it was indexed.
+            Place::Staged { changes, index } => {
+                changes.key(*index).is_ok_and(|staged| staged == *key)
+            }
+            Place::Read { key: read, .. } => read.as_ref() == *key,
+        }
+    }
+}
+
+struct Indexed<C> {
+    hash: u64,
+    place: Place<C>,
+    /// The batch that wrote it, 0 for one read from storage.
+    batch: u64,
+    /// When it was last written or asked for, counted by
+    /// [`EntityRows::clock`].
+    used: u64,
+}
+
+enum Uncommitted<C> {
+    Staged(Arc<C>),
+    Restored(Arc<BTreeMap<Key, Option<Row>>>),
+}
+
+impl<C> Clone for Uncommitted<C> {
+    fn clone(&self) -> Self {
+        match self {
+            Uncommitted::Staged(changes) => Uncommitted::Staged(changes.clone()),
+            Uncommitted::Restored(rows) => Uncommitted::Restored(rows.clone()),
+        }
+    }
+}
+
+struct TableRows<C> {
+    /// Some read asked for a row of it by key, so its rows are indexed.
+    is_read: bool,
+    rows: HashTable<Indexed<C>>,
+    /// The changes storage may not have yet, by batch, oldest first.
+    uncommitted: VecDeque<(u64, Uncommitted<C>)>,
+    /// The keys storage may have that `rows` has not, when those are known:
+    /// every row evicted, of a storage that held none before this run.
+    evicted: Option<Bloom>,
+}
+
+pub(crate) struct EntityRows<C> {
+    tables: BTreeMap<Table, TableRows<C>>,
+    /// The batches storage may not have yet, oldest first, each with the
+    /// checkpoints it is written at. None for what a rollback restored, until
+    /// the batch that carries the rollback is numbered.
+    batches: VecDeque<(u64, Option<Frontier>)>,
+    last_batch: u64,
+    last_committed: u64,
+    restored: Option<Arc<Restored>>,
+    /// Indexed rows, of every table.
+    count: usize,
+    clock: u64,
+    /// Counts the times rows were freed. See [`EntityRows::remember`].
+    evictions: u64,
+    /// How many indexed rows are kept before eviction frees some.
+    target: usize,
+    /// There is no storage to read what is missing here from: the test
+    /// indexer's. Nothing is evicted.
+    is_complete: bool,
+    storage_starts_empty: bool,
+    hasher: RandomState,
+}
+
+/// Rows staged by a batch this much older than the last are read out of its
+/// buffers when eviction spares them, for the buffers to be freed.
+const BUFFERED_BATCHES: u64 = 8;
+
+impl<C: Changes> EntityRows<C> {
     /// `storage_starts_empty`: storage holds no row this run didn't write.
     pub(crate) fn new(target: usize, is_complete: bool, storage_starts_empty: bool) -> Self {
         Self {
-            layers: VecDeque::new(),
-            loaded: BTreeMap::new(),
-            loaded_count: 0,
-            generation: 0,
+            tables: BTreeMap::new(),
+            batches: VecDeque::new(),
+            last_batch: 0,
+            last_committed: 0,
+            restored: None,
+            count: 0,
+            clock: 0,
+            evictions: 0,
             target,
             is_complete,
-            written: storage_starts_empty.then(BTreeMap::new),
+            storage_starts_empty,
+            hasher: RandomState::new(),
         }
+    }
+
+    fn table(&mut self, table: Table) -> &mut TableRows<C> {
+        self.tables.entry(table).or_insert_with(|| TableRows {
+            is_read: self.is_complete,
+            rows: HashTable::new(),
+            uncommitted: VecDeque::new(),
+            evicted: self.storage_starts_empty.then(Bloom::default),
+        })
     }
 
     /// The changes of a batch written at `frontier`, over every earlier one.
-    pub(crate) fn push_batch(&mut self, frontier: Frontier, changes: Changes) {
-        if let Some(written) = &mut self.written {
-            for (table, rows) in &changes {
-                let table_written = written.entry(*table).or_default();
-                for key in rows.keys() {
-                    table_written.insert(key);
-                }
+    pub(crate) fn push_batch(
+        &mut self,
+        frontier: Frontier,
+        changes: Vec<(Table, Arc<C>)>,
+    ) -> Result<()> {
+        self.last_batch += 1;
+        self.clock += 1;
+        let batch = self.last_batch;
+        self.batches.push_back((batch, Some(frontier)));
+        for (table, changes) in changes {
+            let rows = self.table(table);
+            rows.uncommitted
+                .push_back((batch, Uncommitted::Staged(changes.clone())));
+            if rows.is_read {
+                self.index(table, batch, &changes)?;
             }
         }
-        self.layers.push_back(Layer {
-            frontier: Some(frontier),
-            changes: Arc::new(changes),
-        });
+        Ok(())
+    }
+
+    fn index(&mut self, table: Table, batch: u64, changes: &Arc<C>) -> Result<()> {
+        for index in 0..changes.len() {
+            let key = changes.key(index)?;
+            let hash = self.hasher.hash_one(&key);
+            self.put(
+                table,
+                &key,
+                Indexed {
+                    hash,
+                    place: Place::Staged {
+                        changes: changes.clone(),
+                        index,
+                    },
+                    batch,
+                    used: self.clock,
+                },
+            );
+        }
+        Ok(())
+    }
+
+    fn put(&mut self, table: Table, key: &KeyRef<'_>, row: Indexed<C>) {
+        let rows = &mut self.table(table).rows;
+        match rows.entry(
+            row.hash,
+            |other| other.place.has_key(key),
+            |other| other.hash,
+        ) {
+            Slot::Occupied(mut known) => *known.get_mut() = row,
+            Slot::Vacant(slot) => {
+                slot.insert(row);
+                self.count += 1;
+            }
+        }
     }
 
     /// Forgets every row: a rollback rewrites what storage holds, and the
-    /// rows it restores become the one layer.
-    pub(crate) fn reset_for_rollback(&mut self, restored: Changes) {
-        self.layers.clear();
-        self.loaded.clear();
-        self.loaded_count = 0;
-        self.layers.push_back(Layer {
-            frontier: None,
-            changes: Arc::new(restored),
-        });
+    /// rows it restores are all there is over it.
+    pub(crate) fn reset_for_rollback(&mut self, restored: Restored) {
+        self.batches.clear();
+        self.count = 0;
+        self.evictions += 1;
+        self.clock += 1;
+        self.last_batch += 1;
+        let batch = self.last_batch;
+        for rows in self.tables.values_mut() {
+            rows.rows.clear();
+            rows.uncommitted.clear();
+            // Storage has rows this no longer knows of.
+            rows.evicted = None;
+        }
+        self.batches.push_back((batch, None));
+        for (&table, changed) in &restored {
+            self.table(table)
+                .uncommitted
+                .push_back((batch, Uncommitted::Restored(Arc::new(changed.clone()))));
+            for (key, row) in changed {
+                self.put_read(table, batch, key.clone(), row.clone());
+            }
+        }
+        self.restored = Some(Arc::new(restored));
+    }
+
+    fn put_read(&mut self, table: Table, batch: u64, key: Key, row: Option<Row>) {
+        let hash = self.hasher.hash_one(key.as_ref());
+        self.put(
+            table,
+            &key.clone().as_ref(),
+            Indexed {
+                hash,
+                place: Place::Read { key, row },
+                batch,
+                used: self.clock,
+            },
+        );
     }
 
     /// The rows a rollback restored and no batch has carried yet, which the
     /// batch numbered now writes at `frontier`.
-    pub(crate) fn take_rollback(&mut self, frontier: &Frontier) -> Option<Arc<Changes>> {
-        let layer = self
-            .layers
+    pub(crate) fn take_rollback(&mut self, frontier: &Frontier) -> Option<Arc<Restored>> {
+        let (_, written_at) = self
+            .batches
             .iter_mut()
-            .find(|layer| layer.frontier.is_none())?;
-        layer.frontier = Some(frontier.clone());
-        Some(layer.changes.clone())
+            .find(|(_, written_at)| written_at.is_none())?;
+        *written_at = Some(frontier.clone());
+        self.restored.take()
     }
 
-    /// Moves every layer whose batch `committed` covers into the loaded rows.
+    /// Storage has every batch `committed` covers.
     pub(crate) fn commit(&mut self, committed: &Frontier) {
-        while let Some(layer) = self.layers.front() {
-            let is_committed = layer.frontier.as_ref().is_some_and(|frontier| {
+        while let Some((batch, frontier)) = self.batches.front() {
+            let is_committed = frontier.as_ref().is_some_and(|frontier| {
                 frontier.iter().all(|(chain_id, checkpoint_id)| {
                     committed
                         .get(chain_id)
@@ -181,196 +310,261 @@ impl EntityRows {
             if !is_committed {
                 break;
             }
-            let Some(layer) = self.layers.pop_front() else {
-                break;
-            };
-            self.generation += 1;
-            for (table, rows) in layer.changes.iter() {
-                let loaded = self.loaded.entry(*table).or_default();
-                for (key, row) in rows {
-                    let previous = loaded.insert(
-                        key.clone(),
-                        Loaded {
-                            row: row.clone(),
-                            generation: self.generation,
-                        },
-                    );
-                    if previous.is_none() {
-                        self.loaded_count += 1;
-                    }
+            self.last_committed = *batch;
+            self.batches.pop_front();
+        }
+        for rows in self.tables.values_mut() {
+            while rows
+                .uncommitted
+                .front()
+                .is_some_and(|(batch, _)| *batch <= self.last_committed)
+            {
+                rows.uncommitted.pop_front();
+                if !rows.is_read {
+                    // Storage has rows this never looked at.
+                    rows.evicted = None;
                 }
             }
         }
     }
 
-    /// Rows a store holds, loaded for good: the test indexer's, which has no
+    /// Rows a store holds, kept for good: the test indexer's, which has no
     /// storage to read them from later.
-    pub(crate) fn seed(&mut self, table: Table, rows: impl IntoIterator<Item = (Key, RowRef)>) {
-        let loaded = self.loaded.entry(table).or_default();
-        for (key, row) in rows {
-            if loaded
-                .insert(
-                    key,
-                    Loaded {
-                        row: Some(row),
-                        generation: self.generation,
-                    },
-                )
-                .is_none()
-            {
-                self.loaded_count += 1;
-            }
-        }
+    pub(crate) fn seed(&mut self, table: Table, rows: Arc<C>) -> Result<()> {
+        self.index(table, 0, &rows)
     }
 
-    pub(crate) fn find(&self, table: Table, key: &Key) -> Result<Found> {
-        for layer in self.layers.iter().rev() {
-            if let Some(row) = layer.changes.get(&table).and_then(|rows| rows.get(key)) {
-                return Ok(Found::Known(read(row.as_ref())?));
-            }
-        }
-        Ok(
-            match self.loaded.get(&table).and_then(|rows| rows.get(key)) {
-                Some(loaded) => Found::Known(read(loaded.row.as_ref())?),
-                None if self.is_complete || !self.may_be_stored(table, key) => Found::Known(None),
-                None => Found::Unknown,
-            },
-        )
-    }
-
-    /// False only for a row no batch of this run wrote, of a storage that
-    /// held none before it.
-    fn may_be_stored(&self, table: Table, key: &Key) -> bool {
-        match &self.written {
-            Some(written) => written
-                .get(&table)
-                .is_some_and(|written| written.may_contain(key)),
-            None => true,
-        }
-    }
-
-    /// The layers as they are now, for a read that asks storage meanwhile:
-    /// commits landing during it leave its view of them alone.
-    pub(crate) fn snapshot(&self, table: Table) -> Snapshot {
-        Snapshot {
-            table,
-            layers: self
-                .layers
+    /// Looks rows of `table` up by key.
+    pub(crate) fn find<'k>(
+        &mut self,
+        table: Table,
+        keys: impl IntoIterator<Item = KeyRef<'k>>,
+        mut each: impl FnMut(Found<C>),
+    ) -> Result<()> {
+        if !self.table(table).is_read {
+            self.table(table).is_read = true;
+            let unindexed: Vec<_> = self
+                .table(table)
+                .uncommitted
                 .iter()
-                .rev()
-                .map(|layer| layer.changes.clone())
+                .filter_map(|(batch, changes)| match changes {
+                    Uncommitted::Staged(changes) => Some((*batch, changes.clone())),
+                    // Indexed as it was restored.
+                    Uncommitted::Restored(_) => None,
+                })
+                .collect();
+            for (batch, changes) in unindexed {
+                self.index(table, batch, &changes)?;
+            }
+        }
+        let used = self.clock;
+        let is_complete = self.is_complete;
+        let hasher = self.hasher.clone();
+        let rows = self.table(table);
+        for key in keys {
+            let hash = hasher.hash_one(&key);
+            each(
+                match rows.rows.find_mut(hash, |row| row.place.has_key(&key)) {
+                    Some(row) => {
+                        row.used = used;
+                        Found::Known(match &row.place {
+                            Place::Staged { changes, index } if !changes.is_delete(*index) => {
+                                Some(Held::Staged {
+                                    changes: changes.clone(),
+                                    index: *index,
+                                })
+                            }
+                            Place::Read { row: Some(row), .. } => Some(Held::Read(row.clone())),
+                            Place::Staged { .. } | Place::Read { row: None, .. } => None,
+                        })
+                    }
+                    None if is_complete
+                        || rows
+                            .evicted
+                            .as_ref()
+                            .is_some_and(|evicted| !evicted.may_contain(hash)) =>
+                    {
+                        Found::Known(None)
+                    }
+                    None => Found::Unknown,
+                },
+            );
+        }
+        Ok(())
+    }
+
+    /// The changes storage may not have, for a read that asks storage
+    /// meanwhile: commits landing during it leave its view of them alone.
+    pub(crate) fn snapshot(&self, table: Table) -> Snapshot<C> {
+        Snapshot {
+            uncommitted: self
+                .tables
+                .get(&table)
+                .into_iter()
+                .flat_map(|rows| rows.uncommitted.iter().rev())
+                .map(|(_, changes)| changes.clone())
                 .collect(),
         }
     }
 
-    /// Keeps what storage answered for rows nothing has loaded since, a
-    /// commit included: that one is newer.
+    /// What a read passes to [`EntityRows::remember`], taken before it asks
+    /// storage.
+    pub(crate) fn evictions(&self) -> u64 {
+        self.evictions
+    }
+
+    /// Keeps what storage answered for rows nothing has kept since: a batch's
+    /// is newer. Keeps nothing when rows were freed since the read started,
+    /// at `evictions`: a newer row may have come and gone.
     pub(crate) fn remember(
         &mut self,
         table: Table,
+        evictions: u64,
         rows: impl IntoIterator<Item = (Key, Option<Row>)>,
     ) {
-        if self.is_complete {
+        if self.is_complete || evictions != self.evictions || !self.table(table).is_read {
             return;
         }
-        self.generation += 1;
-        let loaded = self.loaded.entry(table).or_default();
         for (key, row) in rows {
-            if let std::collections::btree_map::Entry::Vacant(entry) = loaded.entry(key) {
-                entry.insert(Loaded {
-                    row: row.map(RowRef::Read),
-                    generation: self.generation,
-                });
-                self.loaded_count += 1;
+            let hash = self.hasher.hash_one(key.as_ref());
+            let known = &self.table(table).rows;
+            if known
+                .find(hash, |row| row.place.has_key(&key.as_ref()))
+                .is_none()
+            {
+                self.put_read(table, 0, key, row);
             }
         }
     }
 
-    /// Every loaded row of `table` the filter matches: for a store whose
-    /// loaded rows are all there is.
-    pub(crate) fn loaded_matching(
+    /// Every row of `table` the filter matches, in the order of their keys:
+    /// for a store whose rows are all here.
+    pub(crate) fn matching(
         &self,
         table: Table,
         shape: &Shape,
         filter: &Filter,
     ) -> Result<Vec<(Key, Row)>> {
-        let mut rows = Vec::new();
-        for (key, loaded) in self.loaded.get(&table).into_iter().flatten() {
-            if let Some(row) = read(loaded.row.as_ref())?
+        let mut matching = BTreeMap::new();
+        for indexed in self
+            .tables
+            .get(&table)
+            .into_iter()
+            .flat_map(|rows| rows.rows.iter())
+        {
+            let (key, row) = match &indexed.place {
+                Place::Staged { changes, index } => {
+                    (changes.key(*index)?.into_owned(), changes.row(*index)?)
+                }
+                Place::Read { key, row } => (key.clone(), row.clone()),
+            };
+            if let Some(row) = row
                 && filter.matches(shape, &row)
             {
-                rows.push((key.clone(), row));
+                matching.insert(key, row);
             }
         }
-        Ok(rows)
+        Ok(matching.into_iter().collect())
     }
 
-    /// Frees loaded rows once there are as many as the target, the oldest
-    /// first, down to half the target: the rows recent batches touched are
-    /// the ones the next read most.
-    pub(crate) fn evict(&mut self) {
-        if self.is_complete || self.loaded_count < self.target {
-            return;
+    /// Frees rows storage has once there are as many as the target, down to
+    /// half of it, those least recently written or asked for first.
+    pub(crate) fn evict(&mut self) -> Result<()> {
+        if self.is_complete || self.count < self.target {
+            return Ok(());
         }
-        let mut by_generation: BTreeMap<u64, usize> = BTreeMap::new();
-        for loaded in self.loaded.values().flat_map(BTreeMap::values) {
-            *by_generation.entry(loaded.generation).or_default() += 1;
+        let committed = self.last_committed;
+        let mut by_use: BTreeMap<u64, usize> = BTreeMap::new();
+        let mut kept = self.count;
+        for row in self.tables.values().flat_map(|rows| rows.rows.iter()) {
+            if row.batch <= committed {
+                *by_use.entry(row.used).or_default() += 1;
+            }
         }
-        let mut kept = 0;
-        let mut oldest_kept = u64::MAX;
-        for (&generation, &count) in by_generation.iter().rev() {
-            if kept + count > self.target / 2 {
+        let mut used_until = 0;
+        for (&used, &count) in &by_use {
+            if kept <= self.target / 2 {
                 break;
             }
-            kept += count;
-            oldest_kept = generation;
+            kept -= count;
+            used_until = used;
         }
-        for rows in self.loaded.values_mut() {
-            rows.retain(|_, loaded| loaded.generation >= oldest_kept);
+        let buffered_from = self.last_batch.saturating_sub(BUFFERED_BATCHES);
+        for rows in self.tables.values_mut() {
+            let evicted = &mut rows.evicted;
+            rows.rows.retain(|row| {
+                let is_kept = row.batch > committed || row.used > used_until;
+                if !is_kept && let Some(evicted) = evicted {
+                    evicted.insert(row.hash);
+                }
+                is_kept
+            });
+            for row in rows.rows.iter_mut() {
+                if row.batch <= buffered_from.min(committed)
+                    && let Place::Staged { changes, index } = &row.place
+                {
+                    row.place = Place::Read {
+                        key: changes.key(*index)?.into_owned(),
+                        row: changes.row(*index)?,
+                    };
+                }
+            }
         }
-        self.loaded.retain(|_, rows| !rows.is_empty());
-        self.loaded_count = kept;
-    }
-
-    #[cfg(test)]
-    fn layer_count(&self) -> usize {
-        self.layers.len()
+        self.count = self.tables.values().map(|rows| rows.rows.len()).sum();
+        self.evictions += 1;
+        Ok(())
     }
 }
 
-/// The layers of one table as a read found them, newest first.
-pub(crate) struct Snapshot {
-    table: Table,
-    layers: Vec<Arc<Changes>>,
+/// The uncommitted changes of one table as a read found them, newest first.
+pub(crate) struct Snapshot<C> {
+    uncommitted: Vec<Uncommitted<C>>,
 }
 
-impl Snapshot {
-    /// The rows storage returned for a filter, with the layers over them: a
-    /// row a layer changed reads as the layer left it, kept only while it
-    /// still matches.
+impl<C: Changes> Snapshot<C> {
+    /// The rows storage returned for a filter, with the uncommitted changes
+    /// over them: a row one changed reads as the change left it, kept only
+    /// while it still matches.
     pub(crate) fn merge(
         &self,
         shape: &Shape,
         filter: &Filter,
         stored: Vec<(Key, Row)>,
     ) -> Result<Vec<Row>> {
-        let mut changed: BTreeMap<&Key, &Option<RowRef>> = BTreeMap::new();
-        for layer in &self.layers {
-            for (key, row) in layer.get(&self.table).into_iter().flatten() {
-                changed.entry(key).or_insert(row);
+        let mut changed: BTreeSet<Key> = BTreeSet::new();
+        let mut matching: BTreeMap<Key, Row> = BTreeMap::new();
+        let mut take = |key: Key, row: Option<Row>| {
+            if let Some(row) = row
+                && filter.matches(shape, &row)
+            {
+                matching.insert(key, row);
+            }
+        };
+        for changes in &self.uncommitted {
+            match changes {
+                Uncommitted::Staged(changes) => {
+                    for index in (0..changes.len()).rev() {
+                        let key = changes.key(index)?.into_owned();
+                        if changed.insert(key.clone()) {
+                            take(key, changes.row(index)?);
+                        }
+                    }
+                }
+                Uncommitted::Restored(rows) => {
+                    for (key, row) in rows.iter() {
+                        if changed.insert(key.clone()) {
+                            take(key.clone(), row.clone());
+                        }
+                    }
+                }
             }
         }
         let mut rows: Vec<Row> = stored
             .into_iter()
-            .filter(|(key, _)| !changed.contains_key(key))
+            .filter(|(key, _)| !changed.contains(key))
             .map(|(_, row)| row)
             .collect();
-        for row in changed.into_values().flatten() {
-            let row = row.row()?;
-            if filter.matches(shape, &row) {
-                rows.push(row);
-            }
-        }
+        rows.extend(matching.into_values());
         Ok(rows)
     }
 }
@@ -387,6 +581,25 @@ mod tests {
         entity: 0,
         chain_id: None,
     };
+
+    struct Fake(Vec<(Key, Option<Row>)>);
+
+    impl Changes for Fake {
+        fn len(&self) -> usize {
+            self.0.len()
+        }
+        fn key(&self, index: usize) -> Result<KeyRef<'_>> {
+            Ok(self.0[index].0.as_ref())
+        }
+        fn row(&self, index: usize) -> Result<Option<Row>> {
+            Ok(self.0[index].1.clone())
+        }
+        fn is_delete(&self, index: usize) -> bool {
+            self.0[index].1.is_none()
+        }
+    }
+
+    type Rows = EntityRows<Fake>;
 
     fn shape() -> Shape {
         Shape {
@@ -414,13 +627,40 @@ mod tests {
         Row::from(vec![Value::Text(id.into()), Value::Number(value)])
     }
 
-    fn changes(rows: &[(&str, Option<f64>)]) -> Changes {
-        Changes::from([(
+    fn changes(rows: &[(&str, Option<f64>)]) -> Vec<(Table, Arc<Fake>)> {
+        vec![(
             POOL,
-            rows.iter()
-                .map(|(id, value)| (key(id), value.map(|value| RowRef::Read(row(id, value)))))
-                .collect(),
-        )])
+            Arc::new(Fake(
+                rows.iter()
+                    .map(|(id, value)| (key(id), value.map(|value| row(id, value))))
+                    .collect(),
+            )),
+        )]
+    }
+
+    fn at(checkpoint_id: i64) -> Frontier {
+        Frontier::from([(1, checkpoint_id)])
+    }
+
+    /// What `find` says of each id: its value, `none` or `?`.
+    fn look_up(rows: &mut Rows, ids: &[&str]) -> Vec<String> {
+        let keys: Vec<Key> = ids.iter().map(|id| key(id)).collect();
+        let mut said = Vec::new();
+        rows.find(POOL, keys.iter().map(Key::as_ref), |found| {
+            said.push(match found {
+                Found::Unknown => "?".to_string(),
+                Found::Known(None) => "none".to_string(),
+                Found::Known(Some(held)) => {
+                    let row = held.row().unwrap().unwrap();
+                    let Value::Number(value) = row[1] else {
+                        panic!("a value that is no number: {row:?}");
+                    };
+                    value.to_string()
+                }
+            });
+        })
+        .unwrap();
+        said
     }
 
     fn value_is(value: &str) -> Filter {
@@ -440,46 +680,52 @@ mod tests {
     }
 
     #[test]
-    fn the_newest_layer_wins_and_a_delete_hides_what_is_under_it() {
-        let mut rows = EntityRows::new(100, false, false);
+    fn the_newest_change_wins_and_a_delete_hides_what_is_under_it() {
+        let mut rows = Rows::new(100, false, false);
+        look_up(&mut rows, &["a"]);
         rows.remember(
             POOL,
+            0,
             [
                 (key("a"), Some(row("a", 1.))),
                 (key("b"), Some(row("b", 1.))),
             ],
         );
-        rows.push_batch(Frontier::from([(1, 1)]), changes(&[("a", Some(2.))]));
+        rows.push_batch(at(1), changes(&[("a", Some(2.))])).unwrap();
         rows.push_batch(
-            Frontier::from([(1, 2)]),
-            changes(&[("a", Some(3.)), ("b", None)]),
-        );
+            at(2),
+            changes(&[("a", Some(3.)), ("b", None), ("a", Some(4.))]),
+        )
+        .unwrap();
+        assert_eq!(look_up(&mut rows, &["a", "b", "c"]), ["4", "none", "?"]);
+    }
+
+    #[test]
+    fn a_table_read_for_the_first_time_finds_what_was_written_before() {
+        let mut rows = Rows::new(100, false, true);
+        rows.push_batch(at(1), changes(&[("committed", Some(1.))]))
+            .unwrap();
+        rows.push_batch(at(2), changes(&[("waiting", Some(2.))]))
+            .unwrap();
+        rows.commit(&at(1));
+        // Storage started empty, yet has a row this never looked at.
         assert_eq!(
-            (
-                rows.find(POOL, &key("a")).unwrap(),
-                rows.find(POOL, &key("b")).unwrap(),
-                rows.find(POOL, &key("c")).unwrap(),
-            ),
-            (
-                Found::Known(Some(row("a", 3.))),
-                Found::Known(None),
-                Found::Unknown
-            )
+            look_up(&mut rows, &["waiting", "committed", "neither"]),
+            ["2", "?", "?"]
         );
     }
 
     #[test]
-    fn a_get_where_merges_layers_over_storage_without_duplicates() {
-        let mut rows = EntityRows::new(100, false, false);
+    fn a_get_where_merges_uncommitted_changes_over_storage_without_duplicates() {
+        let mut rows = Rows::new(100, false, false);
         rows.push_batch(
-            Frontier::from([(1, 1)]),
+            at(1),
             changes(&[("a", Some(2.)), ("b", Some(1.)), ("c", Some(2.))]),
-        );
-        rows.push_batch(
-            Frontier::from([(1, 2)]),
-            changes(&[("c", None), ("d", Some(2.))]),
-        );
-        // Storage still holds what the layers changed, as it stood before.
+        )
+        .unwrap();
+        rows.push_batch(at(2), changes(&[("c", None), ("d", Some(2.))]))
+            .unwrap();
+        // Storage still holds what they changed, as it stood before.
         let stored = vec![
             (key("a"), row("a", 2.)),
             (key("c"), row("c", 2.)),
@@ -493,60 +739,56 @@ mod tests {
     }
 
     #[test]
-    fn a_committed_layer_leaves_its_rows_loaded_and_a_later_read_keeps_them() {
-        let mut rows = EntityRows::new(100, false, false);
-        rows.push_batch(Frontier::from([(1, 1)]), changes(&[("a", Some(2.))]));
-        rows.push_batch(Frontier::from([(1, 2)]), changes(&[("b", Some(2.))]));
-        rows.commit(&Frontier::from([(1, 1)]));
-        // A read that asked storage before the commit landed answers late.
-        rows.remember(POOL, [(key("a"), Some(row("a", 1.)))]);
+    fn a_row_storage_answers_late_never_replaces_a_batchs() {
+        let mut rows = Rows::new(100, false, false);
+        look_up(&mut rows, &["a"]);
+        rows.push_batch(at(1), changes(&[("a", Some(2.))])).unwrap();
+        rows.commit(&at(1));
+        rows.remember(POOL, 0, [(key("a"), Some(row("a", 1.)))]);
+        assert_eq!(look_up(&mut rows, &["a"]), ["2"]);
+    }
+
+    #[test]
+    fn eviction_frees_what_was_used_least_recently_down_to_half_the_target() {
+        let mut rows = Rows::new(4, false, true);
+        look_up(&mut rows, &["a"]);
+        rows.push_batch(at(1), changes(&[("hot", Some(1.)), ("old", Some(1.))]))
+            .unwrap();
+        rows.push_batch(at(2), changes(&[("a", Some(1.))])).unwrap();
+        look_up(&mut rows, &["hot"]);
+        rows.push_batch(at(3), changes(&[("waiting", Some(1.))]))
+            .unwrap();
+        rows.commit(&at(2));
+        let evictions = rows.evictions();
+        rows.evict().unwrap();
+        // Its storage answer predates the eviction.
+        rows.remember(POOL, evictions, [(key("old"), Some(row("old", 0.)))]);
         assert_eq!(
-            (rows.layer_count(), rows.find(POOL, &key("a")).unwrap()),
-            (1, Found::Known(Some(row("a", 2.))))
+            look_up(&mut rows, &["hot", "old", "a", "waiting", "never written"]),
+            ["?", "?", "?", "1", "none"]
         );
     }
 
     #[test]
-    fn eviction_frees_the_oldest_rows_down_to_half_the_target() {
-        let mut rows = EntityRows::new(4, false, false);
-        rows.remember(POOL, [(key("old"), Some(row("old", 1.)))]);
-        rows.push_batch(
-            Frontier::from([(1, 1)]),
-            changes(&[("a", Some(1.)), ("b", Some(1.))]),
-        );
-        rows.commit(&Frontier::from([(1, 1)]));
-        rows.remember(POOL, [(key("new"), Some(row("new", 1.)))]);
-        rows.evict();
+    fn a_rollback_forgets_every_row_but_those_it_restores() {
+        let mut rows = Rows::new(100, false, true);
+        rows.push_batch(at(1), changes(&[("a", Some(5.))])).unwrap();
+        rows.reset_for_rollback(Restored::from([(
+            POOL,
+            BTreeMap::from([(key("b"), Some(row("b", 1.))), (key("c"), None)]),
+        )]));
+        let is_restored = rows.take_rollback(&at(7)).is_some();
         assert_eq!(
             (
-                rows.find(POOL, &key("old")).unwrap(),
-                rows.find(POOL, &key("a")).unwrap(),
-                rows.find(POOL, &key("new")).unwrap()
+                is_restored,
+                rows.take_rollback(&at(8)).is_some(),
+                look_up(&mut rows, &["a", "b", "c"]),
             ),
             (
-                Found::Unknown,
-                Found::Unknown,
-                Found::Known(Some(row("new", 1.)))
+                true,
+                false,
+                vec!["?".to_string(), "1".to_string(), "none".to_string()]
             )
-        );
-    }
-
-    #[test]
-    fn a_rollback_forgets_every_row_and_its_layer_commits_with_the_batch_carrying_it() {
-        let mut rows = EntityRows::new(100, false, false);
-        rows.remember(POOL, [(key("a"), Some(row("a", 5.)))]);
-        rows.reset_for_rollback(changes(&[("b", Some(1.))]));
-        let restored = rows.take_rollback(&Frontier::from([(1, 7)])).is_some();
-        let before_commit = rows.find(POOL, &key("b")).unwrap();
-        rows.commit(&Frontier::from([(1, 7)]));
-        assert_eq!(
-            (
-                restored,
-                rows.find(POOL, &key("a")).unwrap(),
-                before_commit,
-                rows.layer_count()
-            ),
-            (true, Found::Unknown, Found::Known(Some(row("b", 1.))), 0)
         );
     }
 }

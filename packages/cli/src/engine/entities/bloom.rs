@@ -1,11 +1,7 @@
-//! The keys a table ever had written, as a Bloom filter: one that says a key
-//! was never written is right, one that says it may have been is wrong about
-//! one key in a hundred. It grows by adding filters twice as large as the
-//! last, so it needs no size up front and keeps about ten bits a key.
-
-use std::hash::{DefaultHasher, Hash, Hasher};
-
-use super::value::Key;
+//! Whether a key was ever put in, as a Bloom filter: a no is right, a yes is
+//! wrong about one key in a hundred. It grows by adding filters twice as large
+//! as the last, so it needs no size up front and keeps about ten bits a key.
+//! Keys are their hashes, for the caller to hash each once.
 
 /// Bits per key at a filter's capacity, for about one wrong "may have been"
 /// in a hundred with `HASHES` hashes.
@@ -55,19 +51,12 @@ impl Filter {
 }
 
 #[derive(Default)]
-pub(crate) struct Written {
+pub(crate) struct Bloom {
     filters: Vec<Filter>,
 }
 
-fn hash_of(key: &Key) -> u64 {
-    let mut hasher = DefaultHasher::new();
-    key.hash(&mut hasher);
-    hasher.finish()
-}
-
-impl Written {
-    pub(crate) fn insert(&mut self, key: &Key) {
-        let hash = hash_of(key);
+impl Bloom {
+    pub(crate) fn insert(&mut self, hash: u64) {
         if self.filters.iter().any(|filter| filter.may_contain(hash)) {
             return;
         }
@@ -88,8 +77,7 @@ impl Written {
     }
 
     /// False only for a key never inserted.
-    pub(crate) fn may_contain(&self, key: &Key) -> bool {
-        let hash = hash_of(key);
+    pub(crate) fn may_contain(&self, hash: u64) -> bool {
         self.filters.iter().any(|filter| filter.may_contain(hash))
     }
 }
@@ -98,19 +86,21 @@ impl Written {
 mod tests {
     use super::*;
     use pretty_assertions::assert_eq;
+    use std::hash::{BuildHasher, RandomState};
 
     #[test]
     fn every_inserted_key_may_be_there_and_few_others_are_said_to_be() {
-        let mut written = Written::default();
-        let key = |index: usize| Key::Text(format!("0x{index:040x}").into());
+        let mut bloom = Bloom::default();
+        let hasher = RandomState::new();
+        let key = |index: usize| hasher.hash_one(format!("0x{index:040x}"));
         for index in 0..100_000 {
-            written.insert(&key(index));
+            bloom.insert(key(index));
         }
         let missed = (0..100_000)
-            .filter(|&index| !written.may_contain(&key(index)))
+            .filter(|&index| !bloom.may_contain(key(index)))
             .count();
         let wrongly_there = (100_000..200_000)
-            .filter(|&index| written.may_contain(&key(index)))
+            .filter(|&index| bloom.may_contain(key(index)))
             .count();
         assert_eq!((missed, wrongly_there < 3_000), (0, true));
     }

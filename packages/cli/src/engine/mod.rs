@@ -40,12 +40,14 @@ use futures_util::FutureExt;
 pub(crate) use self::commit_executor::{CommitSettings, StorageHook};
 use self::commits::CheckpointIds;
 use self::entities::EntityRows;
+use self::entities::filter::Shape;
 use self::host::{Host, HostRequest, RuntimeActivity, Stopped};
 use self::state::{ChainState, IndexerState};
 use crate::clock::{Clock, Task};
 use crate::fetching::chain::Chain;
 use crate::js_thread::JsThread;
 use crate::logger::BoundLogger;
+use crate::storage::schema::Entity;
 
 const UNEXPECTED_ERROR_MESSAGE: &str = "Indexer has failed with an unexpected error";
 
@@ -100,6 +102,8 @@ pub(crate) struct Engine {
     clock: Arc<dyn Clock>,
     js_thread: Arc<JsThread>,
     commit: CommitSettings,
+    /// Every entity with how its fields compare, by index.
+    entities: Vec<(Arc<Entity>, Shape)>,
     /// Woken after every commit, and when the run stops.
     commit_progress: tokio::sync::Notify,
 }
@@ -138,7 +142,7 @@ pub(crate) struct EngineParts {
 }
 
 impl Engine {
-    pub(crate) fn new(parts: EngineParts) -> Arc<Engine> {
+    pub(crate) fn new(parts: EngineParts) -> anyhow::Result<Arc<Engine>> {
         let EngineParts {
             mut chains,
             config,
@@ -152,6 +156,7 @@ impl Engine {
         } = parts;
         chains.sort_by_key(|(chain, _)| chain.config.chain_id);
         let (chains, chain_states): (Vec<Chain>, Vec<ChainState>) = chains.into_iter().unzip();
+        let shaped_entities = entity_reads::shaped_entities(commit.stores.schema())?;
         let entities = EntityRows::new(
             commit.in_memory_objects_target,
             matches!(commit.stores, crate::storage::stores::Stores::Memory(_)),
@@ -168,7 +173,7 @@ impl Engine {
             }
         }
         state.mark_caught_up_on_resume(&chains);
-        Arc::new(Engine {
+        Ok(Arc::new(Engine {
             state: Mutex::new(state),
             chains,
             host,
@@ -177,8 +182,9 @@ impl Engine {
             clock,
             js_thread,
             commit,
+            entities: shaped_entities,
             commit_progress: tokio::sync::Notify::new(),
-        })
+        }))
     }
 
     /// The run's state. Taken only at entry points: the lock is not

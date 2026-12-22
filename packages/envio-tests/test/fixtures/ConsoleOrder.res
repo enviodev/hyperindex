@@ -6,7 +6,12 @@ switch NodeJs.Process.process.env->Dict.get("ENVIO_TEST_LOGGING_FORMAT") {
 }
 
 let logger = Logger.make({strategy: "ecs-console", logFile: "", level: #info, fileLevel: #silent})
-let _ = logger->Logger.routeConsole(~loggerFor=RunScope.loggerFor, ~holdLine=RunScope.holdLine)
+let _ =
+  logger->Logger.routeConsole(
+    ~loggerFor=RunScope.loggerFor,
+    ~holdLine=RunScope.holdLine,
+    ~holdCall=RunScope.holdCall,
+  )
 let pad = "x"->String.repeat(200_000)
 for i in 0 to 49 {
   Console.log(`console ${i->Int.toString} ${pad}`)

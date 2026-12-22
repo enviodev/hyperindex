@@ -111,6 +111,16 @@ pub struct ChainBlock {
     pub block_number: i64,
 }
 
+/// What `findRows` found without storage.
+#[napi(object, object_from_js = false)]
+pub struct FoundRows {
+    /// The rows of the ids that have one. None when none does.
+    pub rows: Option<QueryResult>,
+    /// The ids, by position, only storage can answer. An id neither here nor
+    /// among the rows has none.
+    pub unknown: Vec<u32>,
+}
+
 /// The rows of an entity within one chain scope a rollback changed.
 #[napi(object, object_from_js = false)]
 pub struct RolledBackRows {

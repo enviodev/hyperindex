@@ -33,6 +33,9 @@ type contractRegisterRun = {
 type effectRun = {
   caller: handlerRun,
   effectName: string,
+  // An effect this one called aborted during its attempt, so the attempt's
+  // output is discarded even if the function caught the abort and returned.
+  mutable sawAbort: bool,
 }
 
 // A saved delivery's function, run by the delivery loop after its block
@@ -107,13 +110,19 @@ let throwOutside = (~prop) =>
   )
 
 // The handler run a `context.${prop}` call belongs to. Work a run started
-// without awaiting it is caught here once the run has resolved; a run set
-// aside stays usable, since nothing it does counts anyway.
+// without awaiting it is caught here once the run has resolved; one started
+// ahead stays usable until it is kept, for the run in order to be what throws.
 let currentHandlerRunOrThrow = (~prop) =>
   switch storage->getStore->Nullable.toOption {
-  | Some(Handler(run)) =>
-    if run.isResolved && !run.attempt.isAbandoned {
-      throwResolved(~prop, ~runName="handler", ~logger=run->handlerLogger)
+  | Some(Handler({attempt} as run)) =>
+    if attempt.isAborted {
+      throw(PreloadAbort.error)
+    }
+    if run.isResolved {
+      if attempt.isInOrder || attempt.isKept {
+        throwResolved(~prop, ~runName="handler", ~logger=run->handlerLogger)
+      }
+      attempt.hasLeaked = true
     }
     run
   | Some(ContractRegister(_) | Effect(_) | Delivery(_)) | None => throwOutside(~prop)
@@ -130,9 +139,11 @@ let currentContractRegisterRunOrThrow = (~prop) =>
   }
 
 // The logger a `console` line goes through: the scope's, or `root` outside any.
-// `None` drops the line.
+// `None` drops the line. Work a run set aside started prints like any other
+// code once it finishes later.
 let loggerFor = (root: Logger.t) =>
   switch storage->getStore->Nullable.toOption {
+  | Some(Handler({attempt: {isAbandoned: true}})) => Some(root)
   | Some(Handler(run)) => Some(run->handlerLogger)
   | Some(ContractRegister(run)) => Some(run->contractRegisterLogger)
   | Some(Effect(run)) => Some(run->effectLogger)
@@ -140,17 +151,21 @@ let loggerFor = (root: Logger.t) =>
   | None => Some(root)
   }
 
-// Holds a line a handler run writes until its batch keeps the run, and drops
-// it for a run set aside. False outside a handler run, which writes at once.
+// Holds a line a handler run writes until its batch keeps the run, which it
+// doesn't for a run set aside. False where a line is written at once: outside
+// a handler run, and in an effect, which runs once for every run that calls it.
 let holdLine = (write: unit => unit) =>
   switch storage->getStore->Nullable.toOption {
-  | Some(Handler({attempt})) if !attempt.isKept =>
-    attempt->HandlerAttempt.onKeep(write)
-    true
-  | Some(Effect({caller: {attempt}})) if !attempt.isKept =>
-    attempt->HandlerAttempt.onKeep(write)
-    true
-  | Some(Handler(_) | ContractRegister(_) | Effect(_) | Delivery(_)) | None => false
+  | Some(Handler({attempt})) => attempt->HandlerAttempt.holdLine(write)
+  | _ => false
+  }
+
+// The same for a console call that also moves a counter or a timer. A run in
+// order makes it at once, for a timer to tell the time.
+let holdCall = (call: unit => unit) =>
+  switch storage->getStore->Nullable.toOption {
+  | Some(Handler({attempt})) if !attempt.isInOrder => attempt->HandlerAttempt.holdLine(call)
+  | _ => false
   }
 
 // An effect context carries its effect run under a symbol, so it stays out of

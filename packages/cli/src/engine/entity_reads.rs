@@ -16,11 +16,12 @@ use super::commit_executor::{
 use super::commits::{DiffCheckpoint, StagedPart, StagedTable};
 use super::entities::filter::{Filter, Shape};
 use super::entities::value::{Key, Row};
-use super::entities::{Changes, Found, Frontier, RowRef, Table};
+use super::entities::{Found, Frontier, Restored, Table};
 use super::entity_rows::{
-    ids_result, result_of, result_rows, rollback_changes, shape_of, staged_changes, staged_rollback,
+    StagedChanges, held_result, ids_result, result_of, result_rows, rollback_changes, shape_of,
+    staged_rollback,
 };
-use super::host::{HostRequest, RolledBackRows, RowsRead};
+use super::host::{FoundRows, HostRequest, RolledBackRows, RowsRead};
 use super::{Engine, Step, StepError};
 use crate::entity_filter::{Condition, Operator};
 use crate::indexer::storage::QueryResult;
@@ -30,7 +31,7 @@ use crate::logger::Level;
 use crate::storage::columnar::Arena;
 use crate::storage::postgres::error::{is_connection_lost, message_of};
 use crate::storage::rows::ResultSet;
-use crate::storage::schema::Entity;
+use crate::storage::schema::{Entity, Schema};
 use crate::storage::stores::Stores;
 use crate::storage::types::Bounds;
 
@@ -46,12 +47,71 @@ fn describe(conditions: &[Condition]) -> String {
         .join(", ")
 }
 
+/// Every entity of the schema with how its fields compare, by index.
+pub(super) fn shaped_entities(schema: &Schema) -> Result<Vec<(Arc<Entity>, Shape)>> {
+    schema
+        .entities
+        .iter()
+        .map(|entity| Ok((entity.clone(), shape_of(entity, schema.chain_id_mode)?)))
+        .collect()
+}
+
 impl Engine {
-    fn entity_of(&self, index: u32) -> Result<(Arc<Entity>, Shape)> {
-        let schema = self.commit.stores.schema();
-        let entity = schema.entity(index)?.clone();
-        let shape = shape_of(&entity, schema.chain_id_mode)?;
-        Ok((entity, shape))
+    fn entity_of(&self, index: u32) -> Result<&(Arc<Entity>, Shape)> {
+        self.entities
+            .get(index as usize)
+            .with_context(|| format!("No entity is numbered {index}"))
+    }
+
+    /// The rows by id that need no storage: what earlier batches wrote or
+    /// read, and the ids known to have none. `unknown` are the ids, by
+    /// position, only storage can answer. Called from JavaScript as its
+    /// handlers run.
+    pub(crate) fn find_rows(
+        &self,
+        entity_index: u32,
+        chain_id: Option<u64>,
+        ids: Vec<String>,
+    ) -> Result<FoundRows> {
+        let (entity, shape) = self.entity_of(entity_index)?;
+        let table = Table {
+            entity: entity_index,
+            chain_id,
+        };
+        let mut rows = Vec::with_capacity(ids.len());
+        let mut unknown = Vec::new();
+        let mut asked = Vec::with_capacity(ids.len());
+        let keys = (0u32..).zip(&ids).filter_map(|(position, id)| {
+            let key = shape.key_of_text(id);
+            // Text no id reads as is storage's to refuse.
+            match key {
+                Some(_) => asked.push(position),
+                None => unknown.push(position),
+            }
+            key
+        });
+        let keys: Vec<_> = keys.collect();
+        let mut asked = asked.into_iter();
+        self.state().entities.find(table, keys, |found| {
+            let position = asked.next();
+            match found {
+                Found::Known(Some(row)) => rows.push(row),
+                Found::Known(None) => {}
+                Found::Unknown => unknown.extend(position),
+            }
+        })?;
+        unknown.sort_unstable();
+        let rows = if rows.is_empty() {
+            None
+        } else {
+            let mode = self.commit.stores.schema().chain_id_mode;
+            Some(
+                self.commit
+                    .staging
+                    .hold(held_result(entity, chain_id, mode, &rows)?),
+            )
+        };
+        Ok(FoundRows { rows, unknown })
     }
 
     /// Keeps what a batch changed as the newest layer, and stages the rows a
@@ -64,12 +124,12 @@ impl Engine {
         diff_checkpoints: &[DiffCheckpoint],
     ) -> Result<()> {
         let schema = self.commit.stores.schema().clone();
-        let mut changes = Changes::new();
+        let mut changes = Vec::new();
         for part in staged.iter() {
             if let StagedTable::Changes { entity, chain_id } = part.table {
                 let rows =
-                    staged_changes(schema.entity(entity)?, &part.rows, schema.chain_id_mode)?;
-                changes.insert(Table { entity, chain_id }, rows);
+                    StagedChanges::copy(schema.entity(entity)?, &part.rows, schema.chain_id_mode)?;
+                changes.push((Table { entity, chain_id }, Arc::new(rows)));
             }
         }
         let mut state = self.state();
@@ -108,10 +168,9 @@ impl Engine {
             }
         }
         if !changes.is_empty() {
-            state.entities.push_batch(frontier, changes);
+            state.entities.push_batch(frontier, changes)?;
         }
-        state.entities.evict();
-        Ok(())
+        state.entities.evict()
     }
 
     /// The rows of `entity` within a chain scope that `conditions` name, as
@@ -125,22 +184,22 @@ impl Engine {
     ) -> Result<ResultSet> {
         let (entity, shape) = self.entity_of(entity_index)?;
         let mode = self.commit.stores.schema().chain_id_mode;
-        let filter = Filter::compile(&shape, &conditions)?;
+        let filter = Filter::compile(shape, &conditions)?;
         let table = Table {
             entity: entity_index,
             chain_id,
         };
-        let rows = match filter.ids(&shape) {
+        let rows = match filter.ids(shape) {
             Some(keys) => {
-                self.read_by_ids(&entity, &shape, table, keys, conditions)
+                self.read_by_ids(entity, shape, table, keys, conditions)
                     .await?
             }
             None => {
-                self.read_where(&entity, &shape, &filter, table, conditions)
+                self.read_where(entity, shape, &filter, table, conditions)
                     .await?
             }
         };
-        result_of(&entity, chain_id, mode, &rows)
+        result_of(entity, chain_id, mode, &rows)
     }
 
     async fn read_by_ids(
@@ -153,16 +212,24 @@ impl Engine {
     ) -> Result<Vec<Row>> {
         let mut rows = Vec::with_capacity(keys.len());
         let mut missing = BTreeSet::new();
+        let evictions;
         {
-            let state = self.state();
-            for key in keys {
-                match state.entities.find(table, &key)? {
-                    Found::Known(Some(row)) => rows.push(row),
-                    Found::Known(None) => {}
-                    Found::Unknown => {
-                        missing.insert(key);
+            let mut state = self.state();
+            evictions = state.entities.evictions();
+            let mut held = Vec::new();
+            let mut asked = keys.iter();
+            state
+                .entities
+                .find(table, keys.iter().map(Key::as_ref), |found| {
+                    let key = asked.next();
+                    match found {
+                        Found::Known(Some(row)) => held.push(row),
+                        Found::Known(None) => {}
+                        Found::Unknown => missing.extend(key.cloned()),
                     }
-                }
+                })?;
+            for row in held {
+                rows.extend(row.row()?);
             }
         }
         if missing.is_empty() {
@@ -191,7 +258,7 @@ impl Engine {
                 *answer = Some(row);
             }
         }
-        self.state().entities.remember(table, answered);
+        self.state().entities.remember(table, evictions, answered);
         Ok(rows)
     }
 
@@ -203,13 +270,17 @@ impl Engine {
         table: Table,
         conditions: Vec<Condition>,
     ) -> Result<Vec<Row>> {
-        let (snapshot, complete) = {
+        let (snapshot, complete, evictions) = {
             let state = self.state();
             let complete = match &self.commit.stores {
-                Stores::Memory(_) => Some(state.entities.loaded_matching(table, shape, filter)?),
+                Stores::Memory(_) => Some(state.entities.matching(table, shape, filter)?),
                 Stores::Database(_) => None,
             };
-            (state.entities.snapshot(table), complete)
+            (
+                state.entities.snapshot(table),
+                complete,
+                state.entities.evictions(),
+            )
         };
         let stored = match complete {
             Some(rows) => rows,
@@ -217,6 +288,7 @@ impl Engine {
                 let stored = self.load_stored(entity, table.chain_id, conditions).await?;
                 self.state().entities.remember(
                     table,
+                    evictions,
                     stored
                         .iter()
                         .map(|(key, row)| (key.clone(), Some(row.clone()))),
@@ -276,8 +348,7 @@ impl Engine {
                 let by_id = self
                     .entity_of(*entity)
                     .and_then(|(_, shape)| {
-                        Filter::compile(&shape, conditions)
-                            .map(|filter| filter.ids(&shape).is_some())
+                        Filter::compile(shape, conditions).map(|filter| filter.ids(shape).is_some())
                     })
                     .unwrap_or(false);
                 format!("{name}.{}", if by_id { "get" } else { "getWhere" })
@@ -288,10 +359,6 @@ impl Engine {
         operations.join(", ")
     }
 
-    /// The rows a batch's handlers missed, each read answered from the layers,
-    /// the loaded rows and storage, merged. Storage is read off the
-    /// JavaScript thread, and a lost connection is waited out as a write's
-    /// is.
     /// Reads what a batch's handlers missed while they go on running, and
     /// tells JavaScript the rows as `read`. Several are in flight at once. A
     /// read that fails stops the run, which JavaScript hears instead.
@@ -310,6 +377,9 @@ impl Engine {
         }));
     }
 
+    /// Each read answered from the layers, the loaded rows and storage, merged.
+    /// Storage is read off the JavaScript thread, and a lost connection is
+    /// waited out as a write's is.
     async fn read_rows(self: &Arc<Self>, reads: Vec<RowsRead>) -> Step<Vec<QueryResult>> {
         let reads: Vec<(u32, Option<u64>, Vec<Condition>)> = reads
             .into_iter()
@@ -390,7 +460,7 @@ impl Engine {
     /// write. Every entity row it changed, by table.
     pub(super) async fn load_rollback(&self, bounds: &Bounds) -> Step<Vec<RolledBackRows>> {
         let schema = self.commit.stores.schema().clone();
-        let mut restored = Changes::new();
+        let mut restored = Restored::new();
         for entity in &schema.entities {
             let stores = self.commit.stores.clone();
             let read = (entity.clone(), bounds.clone());
@@ -412,7 +482,7 @@ impl Engine {
                         chain_id,
                     })
                     .or_default()
-                    .insert(key, row.map(RowRef::Read));
+                    .insert(key, row);
             }
         }
         let changed = restored
@@ -445,14 +515,13 @@ impl Engine {
         staged: &Arena,
     ) -> Result<()> {
         let schema = self.commit.stores.schema().clone();
-        let rows = staged_changes(schema.entity(entity_index)?, staged, schema.chain_id_mode)?;
+        let rows = StagedChanges::copy(schema.entity(entity_index)?, staged, schema.chain_id_mode)?;
         self.state().entities.seed(
             Table {
                 entity: entity_index,
                 chain_id,
             },
-            rows.into_iter().filter_map(|(key, row)| Some((key, row?))),
-        );
-        Ok(())
+            Arc::new(rows),
+        )
     }
 }

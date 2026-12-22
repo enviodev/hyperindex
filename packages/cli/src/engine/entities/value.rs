@@ -2,6 +2,7 @@
 //! JavaScript builds the field from. Text stands for every number a float
 //! would lose digits of, which is how storage hands them back too.
 
+use std::borrow::Cow;
 use std::sync::Arc;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -30,17 +31,44 @@ pub(crate) enum Key {
     Number(u64),
 }
 
+/// The bits a number is a key by, -0 read as 0.
+pub(crate) fn number_bits(number: f64) -> u64 {
+    if number == 0.0 { 0.0f64 } else { number }.to_bits()
+}
+
+/// A [`Key`] read where it is, not copied out.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum KeyRef<'a> {
+    Text(Cow<'a, str>),
+    Bytes(Cow<'a, [u8]>),
+    Number(u64),
+}
+
+impl KeyRef<'_> {
+    pub(crate) fn into_owned(self) -> Key {
+        match self {
+            KeyRef::Text(text) => Key::Text(text.into()),
+            KeyRef::Bytes(bytes) => Key::Bytes(bytes.into()),
+            KeyRef::Number(bits) => Key::Number(bits),
+        }
+    }
+}
+
 impl Key {
+    pub(crate) fn as_ref(&self) -> KeyRef<'_> {
+        match self {
+            Key::Text(text) => KeyRef::Text(Cow::Borrowed(text)),
+            Key::Bytes(bytes) => KeyRef::Bytes(Cow::Borrowed(bytes)),
+            Key::Number(bits) => KeyRef::Number(*bits),
+        }
+    }
+
     /// The key of an id value. None for a value no id can hold.
     pub(crate) fn of(value: &Value) -> Option<Key> {
         match value {
             Value::Text(text) => Some(Key::Text(text.clone())),
             Value::Bytes(bytes) => Some(Key::Bytes(bytes.clone())),
-            Value::Number(number) => Some(Key::Number(if *number == 0.0 {
-                0.0f64.to_bits()
-            } else {
-                number.to_bits()
-            })),
+            Value::Number(number) => Some(Key::Number(number_bits(*number))),
             Value::Null | Value::Bool(_) | Value::Timestamp(_) | Value::List(_) => None,
         }
     }

@@ -20,7 +20,7 @@ use crate::engine::chain::{is_progress_in_reorg_threshold, log_notice};
 use crate::engine::checkpoints::SafeCheckpointTracking;
 use crate::engine::commits::{CheckpointIds, Sequence};
 use crate::engine::history::HistoryPolicy;
-use crate::engine::host::{Host, HostAnswer, HostRequest, RuntimeActivity};
+use crate::engine::host::{FoundRows, Host, HostAnswer, HostRequest, RowsRead, RuntimeActivity};
 use crate::engine::state::{ChainStart, ChainState};
 use crate::engine::{CommitSettings, Engine, EngineParts, ProcessingSettings};
 use crate::fetching::chain::Chain;
@@ -299,7 +299,8 @@ impl Indexer {
                 storage_hook: self.storage_hook.lock().clone(),
             },
             checkpoint_ids: CheckpointIds::new(sequence, committed),
-        });
+        })
+        .map_err(to_napi)?;
         if indexing.engine.set(engine.clone()).is_err() {
             return Err(napi::Error::from_reason("The indexer has already started."));
         }
@@ -349,16 +350,26 @@ impl Indexer {
             .map_err(to_napi)
     }
 
+    /// The rows of an entity by id that need no storage, answered at once.
+    #[napi]
+    pub fn find_rows(
+        &self,
+        entity: u32,
+        chain_id: Option<i64>,
+        ids: Vec<String>,
+    ) -> napi::Result<FoundRows> {
+        let chain_id = chain_id.map(chain_id_from_js).transpose()?;
+        self.engine()?
+            .find_rows(entity, chain_id, ids)
+            .map_err(to_napi)
+    }
+
     /// Reads the rows a batch's handlers missed, answered from the rows
     /// earlier batches left and storage, and hands them back as the `Rows`
     /// request numbered `read`. Several can be in flight at once. The read
     /// starts on a turn of its own, not inside the handlers' step.
     #[napi]
-    pub fn read_rows(
-        &self,
-        read: u32,
-        reads: Vec<crate::engine::host::RowsRead>,
-    ) -> napi::Result<()> {
+    pub fn read_rows(&self, read: u32, reads: Vec<RowsRead>) -> napi::Result<()> {
         self.engine()?.start_read(read, reads);
         Ok(())
     }

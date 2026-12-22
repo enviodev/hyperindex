@@ -3,6 +3,7 @@
 //! result set read into rows, rows laid out as the result a handler's read
 //! gets, and a rollback's rows staged as the changes its batch writes.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -10,8 +11,8 @@ use anyhow::{Context, Result, bail};
 use serde_json::Value as Json;
 
 use super::entities::filter::{Compare, FieldShape, Shape};
-use super::entities::value::{Key, Row, Value};
-use super::entities::{RowRef, RowSource};
+use super::entities::value::{Key, KeyRef, Row, Value, number_bits};
+use super::entities::{Changes, Held};
 use crate::config_parsing::indexer_config::ChainIdMode;
 use crate::storage::changes;
 use crate::storage::columnar::{Arena, Column, ColumnKind, ColumnSpec};
@@ -103,34 +104,41 @@ fn element_value(element: &Json, kind: ReadKind) -> Result<Value> {
     })
 }
 
-/// A staged value, as it reads back.
-fn staged_value(field: &Field, column: &Column, row: usize, mode: ChainIdMode) -> Result<Value> {
-    if column.is_null(row) {
-        return Ok(Value::Null);
-    }
+fn list_value(field: &Field, column: &Column, row: usize, mode: ChainIdMode) -> Result<Value> {
     let kind = field.read_kind(mode);
+    let list: Vec<Json> = serde_json::from_slice(column.bytes_at(row))
+        .context("a list's value is not a JSON array")?;
+    Ok(Value::List(
+        list.iter()
+            .map(|element| element_value(element, kind))
+            .collect::<Result<Vec<_>>>()?
+            .into(),
+    ))
+}
+
+/// A staged value as it reads back, borrowed from where it was staged.
+fn staged_cell<'a>(
+    field: &Field,
+    column: &'a Column,
+    row: usize,
+    mode: ChainIdMode,
+) -> Result<Cell<'a>> {
+    if column.is_null(row) {
+        return Ok(Cell::Null);
+    }
     Ok(match (field.encoding(), column.kind()) {
-        (Encoding::List, ColumnKind::Text) => {
-            let list: Vec<Json> = serde_json::from_slice(column.bytes_at(row))
-                .context("a list's value is not a JSON array")?;
-            Value::List(
-                list.iter()
-                    .map(|element| element_value(element, kind))
-                    .collect::<Result<Vec<_>>>()?
-                    .into(),
-            )
-        }
-        (Encoding::Bool, ColumnKind::F64) => Value::Bool(column.f64_at(row) != 0.0),
-        (Encoding::Date, ColumnKind::F64) => Value::Timestamp(column.f64_at(row)),
+        (Encoding::List, ColumnKind::Text) => owned_cell(list_value(field, column, row, mode)?),
+        (Encoding::Bool, ColumnKind::F64) => Cell::Bool(column.f64_at(row) != 0.0),
+        (Encoding::Date, ColumnKind::F64) => Cell::Timestamp(column.f64_at(row)),
         (Encoding::Number, ColumnKind::F64) => {
-            if matches!(kind, ReadKind::Float | ReadKind::Tape) {
-                Value::Number(column.f64_at(row))
+            if matches!(field.read_kind(mode), ReadKind::Float | ReadKind::Tape) {
+                Cell::Num(column.f64_at(row))
             } else {
-                Value::Text(number_text(column.f64_at(row)))
+                Cell::Str(Cow::Owned(number_text(column.f64_at(row)).into()))
             }
         }
-        (_, ColumnKind::Text) => Value::Text(column.str_at(row)?.into()),
-        (_, ColumnKind::Bytes) => Value::Bytes(column.bytes_at(row).into()),
+        (_, ColumnKind::Text) => Cell::Str(Cow::Borrowed(column.str_at(row)?)),
+        (_, ColumnKind::Bytes) => Cell::Bytes(Cow::Borrowed(column.bytes_at(row))),
         (encoding, kind) => bail!(
             "`{}` was staged as {kind:?}, which no {encoding:?} value is",
             field.name
@@ -138,52 +146,93 @@ fn staged_value(field: &Field, column: &Column, row: usize, mode: ChainIdMode) -
     })
 }
 
-/// A staged change set, its rows read into values one at a time.
-struct StagedRows {
+fn cell_value(cell: Cell<'_>) -> Value {
+    match cell {
+        Cell::Null => Value::Null,
+        Cell::Bool(flag) => Value::Bool(flag),
+        Cell::Num(number) => Value::Number(number),
+        Cell::Str(text) => Value::Text(text.into()),
+        Cell::Bytes(bytes) => Value::Bytes(bytes.into()),
+        Cell::Timestamp(ms) => Value::Timestamp(ms),
+        Cell::Arr(items) => Value::List(items.into_iter().map(cell_value).collect()),
+    }
+}
+
+fn owned_cell(value: Value) -> Cell<'static> {
+    match value {
+        Value::Null => Cell::Null,
+        Value::Bool(flag) => Cell::Bool(flag),
+        Value::Number(number) => Cell::Num(number),
+        Value::Text(text) => Cell::Str(Cow::Owned(text.into())),
+        Value::Bytes(bytes) => Cell::Bytes(Cow::Owned(bytes.into())),
+        Value::Timestamp(ms) => Cell::Timestamp(ms),
+        Value::List(items) => Cell::Arr(items.into_iter().map(owned_cell).collect()),
+    }
+}
+
+/// What a batch changed in one table, in the buffers it was staged in.
+pub(crate) struct StagedChanges {
     entity: Arc<Entity>,
+    id: usize,
     arena: Arena,
     mode: ChainIdMode,
 }
 
-impl RowSource for StagedRows {
-    fn row(&self, index: usize) -> Result<Row> {
+impl StagedChanges {
+    /// Copies the buffers: the batch's write takes its own.
+    pub(crate) fn copy(entity: &Arc<Entity>, arena: &Arena, mode: ChainIdMode) -> Result<Self> {
+        Ok(Self {
+            entity: entity.clone(),
+            id: entity.id()?.0,
+            arena: arena.copy_sealed()?,
+            mode,
+        })
+    }
+
+    fn cells(&self, index: usize) -> impl Iterator<Item = Result<Cell<'_>>> {
         self.entity
             .fields
             .iter()
             .zip(self.arena.columns())
-            .map(|(field, column)| staged_value(field, column, index, self.mode))
-            .collect()
+            .map(move |(field, column)| staged_cell(field, column, index, self.mode))
     }
 }
 
-/// The latest change of every id a change set holds: the row it set, kept in
-/// the change set until a read returns it, or none for one it deleted. Reads
-/// only the ids.
-pub(crate) fn staged_changes(
-    entity: &Arc<Entity>,
-    arena: &Arena,
-    mode: ChainIdMode,
-) -> Result<BTreeMap<Key, Option<RowRef>>> {
-    let (id, _) = entity.id()?;
-    let source: Arc<dyn RowSource> = Arc::new(StagedRows {
-        entity: entity.clone(),
-        arena: arena.copy_sealed()?,
-        mode,
-    });
-    let columns = arena.columns();
-    let fields = entity.fields.len();
-    let mut latest = BTreeMap::new();
-    for row in 0..arena.rows() {
-        let is_delete = columns[fields + 1].f64_at(row) != 0.0;
-        let key = Key::of(&staged_value(&entity.fields[id], &columns[id], row, mode)?)
-            .with_context(|| format!("A change of \"{}\" has no id", entity.name))?;
-        let value = (!is_delete).then(|| RowRef::Kept {
-            source: source.clone(),
-            index: row,
-        });
-        latest.insert(key, value);
+impl Changes for StagedChanges {
+    fn len(&self) -> usize {
+        self.arena.rows()
     }
-    Ok(latest)
+
+    fn key(&self, index: usize) -> Result<KeyRef<'_>> {
+        let cell = staged_cell(
+            &self.entity.fields[self.id],
+            &self.arena.columns()[self.id],
+            index,
+            self.mode,
+        )?;
+        Ok(match cell {
+            Cell::Str(text) => KeyRef::Text(text),
+            Cell::Bytes(bytes) => KeyRef::Bytes(bytes),
+            Cell::Num(number) => KeyRef::Number(number_bits(number)),
+            Cell::Null | Cell::Bool(_) | Cell::Timestamp(_) | Cell::Arr(_) => {
+                bail!("A change of \"{}\" has no id", self.entity.name)
+            }
+        })
+    }
+
+    fn is_delete(&self, index: usize) -> bool {
+        self.arena.columns()[self.entity.fields.len() + 1].f64_at(index) != 0.0
+    }
+
+    fn row(&self, index: usize) -> Result<Option<Row>> {
+        if self.is_delete(index) {
+            return Ok(None);
+        }
+        self.cells(index)
+            .map(|cell| Ok(cell_value(cell?)))
+            .collect::<Result<Row>>()
+            .map(Some)
+    }
 }
 
 fn result_value(column: &Column, read: &ColumnRead, row: usize) -> Result<Value> {
@@ -344,6 +393,35 @@ fn chain_cell(chain_id: u64, mode: ChainIdMode) -> Cell<'static> {
     }
 }
 
+/// Rows found of the entity within one chain scope, laid out as storage would
+/// have returned them.
+pub(crate) fn held_result(
+    entity: &Entity,
+    chain_id: Option<u64>,
+    mode: ChainIdMode,
+    rows: &[Held<StagedChanges>],
+) -> Result<ResultSet> {
+    let columns = columns_of(entity, mode);
+    let mut cells = Vec::with_capacity(rows.len() * columns.len());
+    for row in rows {
+        match row {
+            Held::Staged { changes, index } => {
+                for cell in changes.cells(*index) {
+                    cells.push(cell?);
+                }
+            }
+            Held::Read(row) => cells.extend(row.iter().map(cell_of)),
+        }
+        if entity.chain_id.is_some() {
+            cells.push(chain_cell(
+                chain_id.context("A per-chain entity's rows were read without their chain")?,
+                mode,
+            ));
+        }
+    }
+    lay_out(&cells, columns.into_iter().map(|(_, read)| read).collect())
+}
+
 /// Rows of the entity within one chain scope, laid out as storage would have
 /// returned them.
 pub(crate) fn result_of(
@@ -478,7 +556,7 @@ fn stage_value(
 /// carries it writes, all at `checkpoint_id`. None when there are none.
 pub(crate) fn staged_rollback(
     entity: &Entity,
-    rows: &BTreeMap<Key, Option<RowRef>>,
+    rows: &BTreeMap<Key, Option<Row>>,
     checkpoint_id: i64,
 ) -> Result<Option<Arena>> {
     if rows.is_empty() {
@@ -492,7 +570,6 @@ pub(crate) fn staged_rollback(
     for (row, (key, value)) in rows.iter().enumerate() {
         match value {
             Some(values) => {
-                let values = values.row()?;
                 for (column, (field, value)) in entity.fields.iter().zip(values.iter()).enumerate()
                 {
                     stage_value(&mut arena, column, row, field, value)?;
@@ -537,7 +614,7 @@ mod tests {
     }
 
     #[test]
-    fn a_change_set_reads_as_the_latest_change_of_each_id_and_lays_out_as_storage_reads() {
+    fn a_change_set_reads_change_by_change_and_lays_out_as_storage_reads() {
         let changes = change_set(
             pool(),
             None,
@@ -549,34 +626,45 @@ mod tests {
                 Change::Delete("b", 2),
             ],
         );
-        let latest = staged_changes(&pool(), &changes.rows, ChainIdMode::Int32).unwrap();
-        let row_a = latest[&Key::Text("a".into())]
-            .as_ref()
-            .unwrap()
-            .row()
-            .unwrap();
-        let result = result_of(
+        let staged =
+            Arc::new(StagedChanges::copy(&pool(), &changes.rows, ChainIdMode::Int32).unwrap());
+        let result = held_result(
             &pool(),
             None,
             ChainIdMode::Int32,
-            std::slice::from_ref(&row_a),
+            &[Held::Staged {
+                changes: staged.clone(),
+                index: 2,
+            }],
         )
         .unwrap();
+        let row = |id: &str, owner: &str, count: &str| {
+            Row::from(vec![
+                Value::Text(id.into()),
+                Value::Text(owner.into()),
+                Value::Text(count.into()),
+            ])
+        };
         assert_eq!(
             (
-                latest.get(&Key::Text("b".into())).map(Option::is_some),
+                (0..staged.len())
+                    .map(|index| {
+                        (
+                            staged.key(index).unwrap().into_owned(),
+                            staged.row(index).unwrap(),
+                        )
+                    })
+                    .collect::<Vec<_>>(),
                 result_rows(&pool(), &result).unwrap(),
             ),
             (
-                Some(false),
-                vec![(
-                    Key::Text("a".into()),
-                    Row::from(vec![
-                        Value::Text("a".into()),
-                        Value::Text("z".into()),
-                        Value::Text("3".into()),
-                    ])
-                )]
+                vec![
+                    (Key::Text("a".into()), Some(row("a", "x", "1"))),
+                    (Key::Text("b".into()), Some(row("b", "y", "2"))),
+                    (Key::Text("a".into()), Some(row("a", "z", "3"))),
+                    (Key::Text("b".into()), None),
+                ],
+                vec![(Key::Text("a".into()), row("a", "z", "3"))]
             )
         );
     }

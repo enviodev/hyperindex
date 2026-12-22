@@ -81,6 +81,7 @@ let runAttempt = (
     RunScope.enterEffect(context, () => effect.handler({input: arg.input, context}))
   )->Promise.thenResolve(outcome =>
     switch outcome {
+    | Ok(_) if effectRun.sawAbort => Failed({exn: PreloadAbort.error, effectRun})
     | Ok(output) => Returned({output, shouldCache: context.cache})
     | Error(exn) => Failed({exn, effectRun})
     }
@@ -162,8 +163,11 @@ let rec executeWithRateLimit = (
   promises->Promise.all->Utils.Promise.ignoreValue
 }
 
-// A handler's run retries a read until an attempt returns, waiting on the
-// backoff and taking a rate-limit slot per attempt.
+// A call asked for by a run started ahead makes one attempt: its input may be
+// made of rows an earlier event is about to change, and never work. A failed
+// one aborts the runs ahead waiting on it. A run in order retries a read until
+// an attempt returns, waiting on the backoff and taking a rate-limit slot per
+// attempt.
 let rec runCall = (
   arg: Internal.effectArgs,
   ~effect: Internal.effect,
@@ -184,6 +188,11 @@ let rec runCall = (
         ~output,
         ~shouldCache,
       )
+      Promise.resolve()
+    | Failed(_) if arg.isAhead =>
+      // The effect's own error is not kept: the run in order calls again and
+      // reports it if it fails there too.
+      onError(~inputKey=arg.cacheKey, ~exn=PreloadAbort.error)
       Promise.resolve()
     | Failed({exn, effectRun}) =>
       switch effect.mode {

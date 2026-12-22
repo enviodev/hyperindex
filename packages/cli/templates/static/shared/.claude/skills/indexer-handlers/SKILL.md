@@ -87,7 +87,7 @@ context.Entity.deleteUnsafe(id);     // delete (sync, no await)
 ```ts
 context.chain.id           // number: current chain ID
 context.chain.isRealtime   // boolean: true when ALL chains have caught up to head
-context.isPreload      // boolean: true during preload phase
+context.isPreload      // boolean: true in an event's first run. Reading it as true makes the handler run again, so avoid it
 context.log            // { debug, info, warn, error }
 context.effect(fn, input)  // external call via Effect API (see indexer-external-reads)
 ```

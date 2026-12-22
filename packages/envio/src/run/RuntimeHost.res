@@ -30,13 +30,8 @@ let toBatch = (state: HostState.t, batch: Runtime.batch): Batch.t => {
 let runBatch = async (state: HostState.t, ~handlerRuntime, ~request, ~batch: Runtime.batch) => {
   handlerRuntime->HandlerRuntime.refreshChains(~isRealtime=batch.isRealtime)
   let batch = state->toBatch(batch)
-  let requestRows = reads => state->HostState.readRows(reads)
   state->HostState.setRunningHandlers(true)
-  let result = await EventProcessing.processEventBatch(
-    ~batch,
-    ~runtime=handlerRuntime,
-    ~requestRows,
-  )
+  let result = await EventProcessing.processEventBatch(~batch, ~runtime=handlerRuntime)
   state->HostState.setRunningHandlers(false)
   switch result {
   | Error(errHandler) =>

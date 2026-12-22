@@ -405,7 +405,8 @@ let routeConsoleTo: (
   formatWithOptions,
   level => Nullable.t<t>,
   (t, level, string, Nullable.t<unknown>) => unit,
-) => unit => unit = %raw(`(Console, Writable, formatWithOptions, loggerFor, write) => {
+  (unit => unit) => bool,
+) => unit => unit = %raw(`(Console, Writable, formatWithOptions, loggerFor, write, holdCall) => {
   const isParams = (value) =>
     value instanceof Error ||
     (typeof value === "object" && value !== null &&
@@ -431,11 +432,13 @@ let routeConsoleTo: (
     console[name] = method;
   };
   for (const name of Object.keys(directByName)) replace(name, direct(directByName[name]));
+  // The logger of the scope a held call was made in, while it is made.
+  let heldFor;
   for (const level of Object.keys(viaConsoleByLevel)) {
     const stream = new Writable({
       decodeStrings: false,
       write(chunk, _encoding, callback) {
-        const logger = loggerFor(level);
+        const logger = heldFor ?? loggerFor(level);
         // Each call ends its output with a newline, which a line doesn't need.
         if (logger != null) write(logger, level, String(chunk).replace(/\n$/, ""), undefined);
         callback();
@@ -443,10 +446,16 @@ let routeConsoleTo: (
     });
     const routed = new Console({stdout: stream, stderr: stream, colorMode: false});
     // A line that would be dropped mustn't move a counter or a timer either,
-    // or the preload run would count every call twice.
+    // or an event run twice would count every call twice.
     for (const name of viaConsoleByLevel[level]) {
       replace(name, (...args) => {
-        if (loggerFor(level) != null) routed[name](...args);
+        const logger = loggerFor(level);
+        if (logger == null) return;
+        const call = () => {
+          heldFor = logger;
+          try { routed[name](...args); } finally { heldFor = undefined; }
+        };
+        if (!holdCall(call)) call();
       });
     }
   }
@@ -458,8 +467,15 @@ let routeConsoleTo: (
 // A handler's `console` writes lines through `logger`, at the `u*` level its
 // method names, instead of writing stdout behind the logger's back.
 // `loggerFor` picks the logger in scope where the call is made, or `None` to
-// drop the line. Returns the function that puts the original methods back.
-let routeConsole = (logger: t, ~loggerFor: t => option<t>, ~holdLine: (unit => unit) => bool) =>
+// drop the line. `holdLine` and `holdCall` take a line, or a call that also
+// moves a counter or a timer, to make later or never, unless they return
+// false. Returns the function that puts the original methods back.
+let routeConsole = (
+  logger: t,
+  ~loggerFor: t => option<t>,
+  ~holdLine: (unit => unit) => bool,
+  ~holdCall: (unit => unit) => bool,
+) =>
   routeConsoleTo(
     consoleClass,
     writableClass,
@@ -474,4 +490,5 @@ let routeConsole = (logger: t, ~loggerFor: t => option<t>, ~holdLine: (unit => u
         write()
       }
     },
+    holdCall,
   )

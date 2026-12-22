@@ -102,6 +102,11 @@ let callDelivery = (
 
 // A chain-scoped effect always resolves against the chain of the handler run
 // that triggered the call, even several effects deep.
+//
+// In a run started ahead, a failed call aborts its caller: the handler run,
+// whose later `context` accesses then throw, or the effect run, whose output
+// is then discarded. A run in order that joined a call a run ahead started and
+// that aborted calls again.
 let rec callEffect = (
   params: params,
   ~run: RunScope.handlerRun,
@@ -135,7 +140,7 @@ and callRead = (
   }
 
   let makeContext = () => {
-    let effectRun: RunScope.effectRun = {caller: run, effectName: effect.name}
+    let effectRun: RunScope.effectRun = {caller: run, effectName: effect.name, sawAbort: false}
     let effectContext = makeEffectContext(
       ~chainId=switch scope {
       | Internal.Chain(chainId) => Some(chainId)
@@ -149,24 +154,55 @@ and callRead = (
     effectContext->RunScope.attachEffectRun(effectRun)
     effectContext
   }
-  LoadLayer.loadEffect(
+  let cacheKey = input->S.reverseConvertOrThrow(effect.input)->Utils.Hash.makeOrThrow
+  if (
+    !(
+      params.hostState
+      ->InMemoryStore.getEffectInMemTable(~effect, ~scope)
+      ->InMemoryStore.hasEffectOutput(cacheKey)
+    )
+  ) {
+    run.attempt.rows.noteWait(run.attempt)
+  }
+  let isAhead = !run.attempt.isInOrder
+  let call = LoadLayer.loadEffect(
     ~loadManager=params.loadManager,
     ~effect,
     ~effectArgs={
       input,
       makeContext,
-      cacheKey: input->S.reverseConvertOrThrow(effect.input)->Utils.Hash.makeOrThrow,
+      cacheKey,
       chainId: handlerChainId,
       block: run->RunScope.handlerChangeBlock,
+      isAhead,
     },
     ~scope,
     ~hostState=params.hostState,
-    ~shouldGroup=true,
-  )->Promise.catch(exn =>
-    // `Promise.catch` hands over a JavaScript error wrapped; the handler must
-    // get the effect's own error.
-    Promise.reject(exn->Utils.prettifyExn)
+    ~shouldGroup=isAhead,
   )
+  if isAhead {
+    let aborted = call->Promise.catch(_ => {
+      switch caller {
+      | Some((_, callerRun)) => callerRun.sawAbort = true
+      | None => run.attempt.isAborted = true
+      }
+      Promise.reject(PreloadAbort.error)
+    })
+    // The indexer exits on an unhandled rejection, and a handler may start a
+    // call without awaiting it.
+    aborted->Promise.catch(_ => Promise.resolve(%raw(`undefined`)))->ignore
+    aborted
+  } else {
+    call->Promise.catch(exn =>
+      if exn->PreloadAbort.is {
+        params->callEffect(~run, ~caller, effect, input)
+      } else {
+        // `Promise.catch` hands over a JavaScript error wrapped; the handler
+        // must get the effect's own error.
+        Promise.reject(exn->Utils.prettifyExn)
+      }
+    )
+  }
 }
 
 // A TTL drops an entity's rows whenever ClickHouse merges them, so for one kept
@@ -218,9 +254,10 @@ let makeEntityContext = (params: params, ~entityConfig: Internal.entityConfig) =
         switch table.latestEntityChangeById->Utils.Map.get(entityKey) {
         | Some(change) => Promise.resolve(change->InMemoryTable.Entity.mapChangeToEntity)
         | None =>
-          attempt.rows.wait(ById({entityConfig, scope, entityId}))->Promise.then(() =>
-            loadByIdIn(run, entityId)
-          )
+          switch attempt.rows.bring(attempt, ById({entityConfig, scope, entityId}))->Null.toOption {
+          | None => loadByIdIn(run, entityId)
+          | Some(pending) => pending->Promise.then(() => loadByIdIn(run, entityId))
+          }
         }
       }
     }
@@ -266,9 +303,10 @@ let makeEntityContext = (params: params, ~entityConfig: Internal.entityConfig) =
           Promise.resolve(held)
         }
       | None =>
-        attempt.rows.wait(ByFilter({entityConfig, scope, filter}))->Promise.then(() =>
-          getWhereParsed(run, filter)
-        )
+        switch attempt.rows.bring(attempt, ByFilter({entityConfig, scope, filter}))->Null.toOption {
+        | None => getWhereParsed(run, filter)
+        | Some(pending) => pending->Promise.then(() => getWhereParsed(run, filter))
+        }
       }
     }
   }

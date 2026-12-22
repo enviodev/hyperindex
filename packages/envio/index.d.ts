@@ -742,7 +742,11 @@ type BaseHandlerContext<Config extends IndexerConfigTypes = GlobalConfig, ChainI
   readonly log: Logger;
   /** Call an Effect with the given input. */
   readonly effect: EffectCaller;
-  /** True when running in preload mode (parallel pre-run for cache population). */
+  /**
+   * True in a handler's first run for an event, which may start before earlier events are
+   * handled. Reading it as true makes Envio run the handler again with false, in order, and
+   * discard what the first run changed. Leave it unread to have most events handled once.
+   */
   readonly isPreload: boolean;
   /** Chain state for the current event's chain. */
   readonly chain: {
@@ -799,7 +803,11 @@ export type OnRollbackContext<Config extends IndexerConfigTypes = GlobalConfig> 
     readonly log: Logger;
     /** Call an Effect with the given input. */
     readonly effect: EffectCaller;
-    /** True when running in preload mode (parallel pre-run for cache population). */
+    /**
+     * True in a handler's first run for an event, which may start before earlier events are
+     * handled. Reading it as true makes Envio run the handler again with false, in order, and
+     * discard what the first run changed. Leave it unread to have most events handled once.
+     */
     readonly isPreload: boolean;
     /** The chain the rollback moved. */
     readonly chain: {
@@ -2281,7 +2289,8 @@ export type IndexerFromConfig<Config extends IndexerConfigTypes = GlobalConfig> 
      * batch's onEvent handlers, and reads entities as the rollback left them. It can't change
      * entities. A throw stops the indexer like an onEvent handler error.
      *
-     * Like onEvent, it first runs with `context.isPreload` true: guard side effects with it.
+     * Like onEvent, it can run more than once: do side effects only where `context.isPreload` is
+     * false.
      * If the indexer stops before the rollback is saved, the rollback and this handler can run again
      * after a restart. `createTestIndexer` never rolls back, so it never runs this handler.
      */
@@ -2543,8 +2552,8 @@ type EntityChange<Config extends IndexerConfigTypes = GlobalConfig> = {
    * The `context.effect(...)` calls handlers made in this block, by effect
    * name, in call order. Absent when the block made no call.
    *
-   * - Calls made from inside another effect's function and the preload pass
-   *   are not listed.
+   * - Calls made from inside another effect's function and runs Envio
+   *   discarded are not listed.
    * - The same input called twice is two entries, though the function ran once.
    * - `input` is the value the handler passed, `output` the value it received,
    *   the same objects: a handler that mutates one changes the entry.

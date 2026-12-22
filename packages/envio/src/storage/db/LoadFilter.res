@@ -130,3 +130,15 @@ let describe = (conditions: array<LoadCondition.t>) =>
   conditions
   ->Array.map(condition => `"${condition.column}" ${(condition.operator :> string)}`)
   ->Array.join(", ")
+
+// An id as `make` spells it.
+let idTextOrThrow = (id: EntityId.t, ~table: Table.table) =>
+  switch table->Table.queryFields->Dict.getUnsafe(Table.idFieldName) {
+  | {fieldType: String, isArray: false} => id->(Utils.magic: EntityId.t => string)
+  | {fieldType, fieldSchema} =>
+    id
+    ->(Utils.magic: EntityId.t => unknown)
+    ->S.reverseConvertOrThrow(fieldSchema)
+    ->render(~kind=kindOf(fieldType), ~field=Table.idFieldName)
+    ->Null.getOr("")
+  }

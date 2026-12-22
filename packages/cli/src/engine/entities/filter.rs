@@ -4,11 +4,12 @@
 //! (`entity_filter`), and are read once, by the field's type, when the filter
 //! is compiled.
 
+use std::borrow::Cow;
 use std::cmp::Ordering;
 
 use anyhow::{Context, Result, bail};
 
-use super::value::{Key, Row, Value};
+use super::value::{Key, KeyRef, Row, Value};
 use crate::entity_filter::{Condition, Operator};
 
 /// How a field's values compare, which follows what they mean rather than the
@@ -190,6 +191,22 @@ impl Shape {
     /// The key of an id as a filter spells it. None for one that isn't an id.
     pub(crate) fn key_of(&self, elements: &[Option<String>]) -> Option<Key> {
         Key::of(&self.fields[self.id].parse(elements).ok()?)
+    }
+
+    /// The key of an id's text, read where it is when the text is the key.
+    pub(crate) fn key_of_text<'a>(&self, text: &'a str) -> Option<KeyRef<'a>> {
+        match &self.fields[self.id].compare {
+            Compare::Text | Compare::Decimal | Compare::Enum(_) | Compare::Json => {
+                Some(KeyRef::Text(Cow::Borrowed(text)))
+            }
+            Compare::Bytes | Compare::Float | Compare::Bool | Compare::Timestamp => {
+                Some(match self.key_of(&[Some(text.to_owned())])? {
+                    Key::Text(text) => KeyRef::Text(Cow::Owned(text.into())),
+                    Key::Bytes(bytes) => KeyRef::Bytes(Cow::Owned(bytes.into())),
+                    Key::Number(bits) => KeyRef::Number(bits),
+                })
+            }
+        }
     }
 }
 

@@ -66,15 +66,15 @@ let contextOf = (args: Internal.handlerArgs) =>
 // response staged land first and take the database away from what follows.
 // Without `~load` it counts from zero, so nothing but the write needs the
 // database.
-let replyWithOneTally = async (source: ScriptedSource.t, ~handled, ~load=true) =>
+let replyWithOneTally = async (source: ScriptedSource.t, ~handled, ~load=true, ~fromBlock=1) =>
   await source.expectItemsQueries([
     {
-      fromBlock: 1,
+      fromBlock,
       toBlock: Unbounded,
       reply: Respond({
         items: [
           {
-            blockNumber: 1,
+            blockNumber: fromBlock,
             logIndex: 0,
             handler: async args => {
               await handled
@@ -89,6 +89,25 @@ let replyWithOneTally = async (source: ScriptedSource.t, ~handled, ~load=true) =
       }),
     },
   ])
+
+// Resumes past a batch. A run that started with nothing in storage knows every
+// row it hasn't written is missing, and never asks the database for one.
+let resumeAtBlock2 = async (indexer: IndexerRunner.t, ~source: ScriptedSource.t) => {
+  await Scenario.resolveInitialHeight(~source, ~head=100)
+  await source.expectItemsQueries([
+    {
+      fromBlock: 1,
+      toBlock: Unbounded,
+      reply: Respond({
+        items: [{blockNumber: 1, logIndex: 0, handler: async _ => ()}],
+        latestFetchedBlockNumber: 1,
+        knownHeight: 100,
+      }),
+    },
+  ])
+  await indexer.advanceTime(1_000)
+  await indexer.restart()
+}
 
 let makeHeldHandler = () => {
   let release = ref(ignore)
@@ -171,9 +190,9 @@ describe("Postgres going away mid-run", () => {
     async (~t, ~indexer, ~source) => {
       let outage = outageWithDatabaseUp()
       let source = source(1337)
-      await Scenario.resolveInitialHeight(~source, ~head=100)
+      let indexer = await indexer->resumeAtBlock2(~source)
       let (handled, releaseHandler) = makeHeldHandler()
-      await source->replyWithOneTally(~handled)
+      await source->replyWithOneTally(~handled, ~fromBlock=2)
       await indexer.advanceTime(1_000)
 
       outage.goDown()
@@ -419,9 +438,9 @@ describe("Postgres going away mid-run", () => {
     async (~t, ~indexer, ~source) => {
       let outage = outageWithDatabaseUp()
       let source = source(1337)
-      await Scenario.resolveInitialHeight(~source, ~head=100)
+      let indexer = await indexer->resumeAtBlock2(~source)
       let (handled, releaseHandler) = makeHeldHandler()
-      await source->replyWithOneTally(~handled)
+      await source->replyWithOneTally(~handled, ~fromBlock=2)
       await indexer.advanceTime(1_000)
 
       outage.goDown()

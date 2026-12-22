@@ -6,6 +6,7 @@ let effectContextForTest = () => {
   context->RunScope.attachEffectRun({
     caller: %raw(`undefined`),
     effectName: "test",
+    sawAbort: false,
   })
   context
 }
@@ -78,6 +79,7 @@ describe("LoadLayer effect cache", () => {
           ~effect,
           ~effectArgs={
             input: "test"->(Utils.magic: string => Internal.effectInput),
+            isAhead: true,
             makeContext: effectContextForTest,
             cacheKey: "test",
             chainId: 1337->ChainId.fromInt,
@@ -106,6 +108,7 @@ describe("LoadLayer effect scope isolation", () => {
         ~effect,
         ~effectArgs={
           input: input->(Utils.magic: string => Internal.effectInput),
+          isAhead: true,
           makeContext: effectContextForTest,
           cacheKey: input,
           chainId: 1337->ChainId.fromInt,
@@ -287,6 +290,7 @@ chains:
       ~effect,
       ~effectArgs={
         input: "a"->(Utils.magic: string => Internal.effectInput),
+        isAhead: true,
         makeContext: effectContextForTest,
         cacheKey: "a",
         chainId: 1337->ChainId.fromInt,

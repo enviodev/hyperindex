@@ -238,6 +238,16 @@ let start = (
   )
 
 @send external answer: (t, int, answer) => unit = "answer"
+// What `findRows` found without storage: the rows of the ids that have one,
+// absent when none does, and the ids, by position, only storage can answer.
+type foundRows = {rows?: StorageClient.queryResult, unknown: array<int>}
+@send
+external findRows: (
+  t,
+  ~entity: int,
+  ~chainId: option<ChainId.t>,
+  ~ids: array<string>,
+) => foundRows = "findRows"
 // Reads the rows a batch's handlers missed: the `Rows` request numbered
 // `read` hands them back.
 @send external readRows: (t, int, array<rowsRead>) => unit = "readRows"

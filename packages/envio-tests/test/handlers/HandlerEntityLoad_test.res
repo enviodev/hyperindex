@@ -208,12 +208,12 @@ describe("Handler entity loading", () => {
     ).rejects.toThrow("Second loader failure aborts processing");
   });
 
-  it("set during the preload run is invisible to that run", async (t) => {
+  it("set during the preload run is seen by that run and by no other", async (t) => {
     const indexer = createTestIndexer();
     await run(indexer, "loaderSet");
 
     t.expect(await indexer.LoaderRun.getAll()).toEqual([
-      { id: "0", isPreload: true, sawEntityBeforeSet: false, sawEntityAfterSet: false },
+      { id: "0", isPreload: true, sawEntityBeforeSet: false, sawEntityAfterSet: true },
       { id: "1", isPreload: false, sawEntityBeforeSet: false, sawEntityAfterSet: true },
     ]);
   });

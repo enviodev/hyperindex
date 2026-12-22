@@ -4,7 +4,7 @@ description: >-
   Use when a handler reads external data: RPC calls, fetch requests, or any
   external I/O.
   Effect API with createEffect, S schema validation, context.effect(), preload
-  optimization (handlers run twice), mode, timeout, retry, cache and rateLimit
+  optimization (handlers can run more than once), mode, timeout, retry, cache and rateLimit
   options, returning a failure, migrating an effect without mode. To send a
   webhook or a message after indexing, see indexer-durable-delivery.
 metadata:
@@ -13,7 +13,7 @@ metadata:
 
 # Reading external data (Effect API)
 
-Handlers run twice: parallel **preload pass** (warms caches), then **sequential pass** (state changes). All external I/O (fetch, RPC, APIs) MUST go through `createEffect` + `context.effect()`. Otherwise it double-executes and blocks parallelization.
+A handler that waits on external I/O is started early, together with the ones after it (its **preload run**). If an earlier event then changes a row it read, Envio discards that run and runs the handler again. All external I/O (fetch, RPC, APIs) MUST go through `createEffect` + `context.effect()`: its result is reused by the second run, while a plain `fetch` is sent again.
 
 ## Define and call
 
@@ -56,7 +56,7 @@ indexer.onEvent(
 
 ## Failures, retry and timeout
 
-In the preload pass a call makes one attempt. If it fails, Envio ends that handler's preload run early (the handler still runs normally afterwards) and the handler's real run calls the effect again.
+In a preload run a call makes one attempt. If it fails, Envio discards that run, and the handler's run in order calls the effect again.
 
 In the handler's real run a failed attempt (a throw, a rejection, or `timeout` passing) is retried with `retry.backoff` until an attempt returns, and indexing waits for it. A function that keeps throwing blocks indexing, with a warning at most once a minute naming the effect, the input and the error.
 
@@ -120,7 +120,7 @@ Full ref: https://raw.githubusercontent.com/DZakh/sury/refs/tags/v9.3.0/docs/js-
 
 `envio` doesn't ship viem: add `viem` to the project's own `package.json` dependencies before importing it.
 
-Always pass `{ batch: true }` to the transport. The preload pass fires effects for the whole batch concurrently, and batching collapses them into a few JSON-RPC requests instead of one request per read.
+Always pass `{ batch: true }` to the transport. Preload runs call effects for many events concurrently, and batching collapses them into a few JSON-RPC requests instead of one request per read.
 
 ```ts
 import {

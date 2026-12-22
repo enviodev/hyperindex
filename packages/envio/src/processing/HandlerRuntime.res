@@ -8,6 +8,11 @@ type t = {
   handlerContext: Internal.handlerContext,
   contractRegisterContext: Internal.contractRegisterContext,
   mutable isRealtime: bool,
+  // By what an item runs: its event config, or an onBlock or onTransaction
+  // handler.
+  profiles: Map.t<unknown, HandlerProfile.t>,
+  // Counts the batches run, from 1.
+  mutable batch: int,
 }
 
 let makeChains = (hostChains: dict<HostState.chain>, ~isRealtime): Internal.chains => {
@@ -32,7 +37,32 @@ let make = (hostState: HostState.t, ~isRealtime) => {
     handlerContext: UserContext.makeHandlerContext(params),
     contractRegisterContext: ContractRegisterContext.make(~config),
     isRealtime,
+    profiles: Map.make(),
+    batch: 0,
   }
+}
+
+let profileOf = (runtime: t, item: Internal.item) => {
+  let key = switch item {
+  | Event({eventConfig}) => eventConfig->(Utils.magic: Internal.eventConfig => unknown)
+  | Block({handler}) => handler->Obj.magic
+  | Transaction({handler}) => handler->Obj.magic
+  }
+  let profile = switch runtime.profiles->Map.get(key) {
+  | Some(profile) => profile
+  | None =>
+    let profile = HandlerProfile.make(
+      ~stat=switch item {
+      | Event({eventConfig}) =>
+        Some(runtime.params.hostState->HostState.handlerStatFor(eventConfig))
+      | Block(_) | Transaction(_) => None
+      },
+    )
+    runtime.profiles->Map.set(key, profile)
+    profile
+  }
+  profile->HandlerProfile.startBatch(~batch=runtime.batch)
+  profile
 }
 
 // `context.chain` as of the batch about to run. Only the realtime flag, shared
