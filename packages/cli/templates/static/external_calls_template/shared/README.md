@@ -22,7 +22,7 @@ Effect options:
 - `input`: the input type of the effect
 - `output`: the output type of the effect
 - `cache`: whether to cache the effect result in the database
-- `rateLimit`: limits the execution frequency of this effect, read more in the [documentation](https://docs.envio.dev/docs/HyperIndex/effect-api#rate-limit)
+- `rateLimit`: limits the execution frequency of this effect, read more in the [documentation](https://docs.envio.dev/docs/HyperIndex/effect-api#options-every-mode-shares)
 - `timeout`: limits one attempt of the effect's function
 - `retry`: how a throw is retried; indexing waits until the effect returns
 

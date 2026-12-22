@@ -508,8 +508,6 @@ fn chain_metrics_of(chain: &Chain, state: &ChainState) -> ChainMetrics {
         concurrency: source_manager.in_flight_count(),
         partitions_count: u32::try_from(fetch_state.partitions_count()).unwrap_or(u32::MAX),
         buffer_size: chain_buffer.row_count(),
-        buffer_bytes: chain_buffer.heap_bytes(),
-        address_store_bytes: address_store.heap_bytes(),
         idle_seconds: source_manager.idle_seconds(),
         waiting_for_new_block_seconds: source_manager.waiting_for_new_block_seconds(),
         querying_seconds: source_manager.querying_seconds(),

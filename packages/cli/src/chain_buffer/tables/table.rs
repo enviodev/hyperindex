@@ -121,6 +121,7 @@ struct ColumnData {
 }
 
 impl ColumnData {
+    #[cfg(test)]
     fn heap_bytes(&self) -> usize {
         let values = match &self.values {
             Values::U32(values) => values.capacity() * 4,
@@ -305,6 +306,7 @@ impl Chunk {
         self.columns[column].bytes_at(row)
     }
 
+    #[cfg(test)]
     fn heap_bytes(&self) -> usize {
         (self.keys.capacity() + self.tiebreaks.capacity() + self.fetched.capacity()) * 8
             + self
@@ -946,7 +948,8 @@ impl Table {
 
     /// The bytes the table's chunks hold, a chunk shared by several slices
     /// counted once.
-    pub(crate) fn heap_bytes(&self) -> usize {
+    #[cfg(test)]
+    fn heap_bytes(&self) -> usize {
         let mut seen = std::collections::HashSet::new();
         self.slices
             .iter()
