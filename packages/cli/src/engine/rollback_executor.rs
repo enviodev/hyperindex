@@ -173,7 +173,7 @@ impl Engine {
         Ok(())
     }
 
-    /// A rollback step's answer, or its failure; nothing once the run stopped.
+    /// A rollback task's answer, or its failure; nothing once the run stopped.
     fn report_rollback<T>(
         self: &Arc<Self>,
         result: TaskResult<T>,

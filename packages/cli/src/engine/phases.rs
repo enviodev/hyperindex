@@ -1,5 +1,5 @@
-//! The run's phases and what moves it across them: entering the reorg
-//! threshold, catching up, finalizing the backfill into realtime, and exiting.
+//! The run's phases, and what each chain reports on its way through them.
+//! `process` decides when a batch moves the run to the next one.
 
 use std::sync::Arc;
 
