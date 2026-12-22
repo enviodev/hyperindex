@@ -1752,13 +1752,20 @@ impl FetchState {
         };
         match self.latest_fetched_and_registered_block() {
             Some(block) => head_cap.min(block),
-            None => {
-                let lagged_head = self.known_height - self.block_lag;
-                let last_block = self
-                    .end_block
-                    .map_or(lagged_head, |end_block| end_block.min(lagged_head));
-                head_cap.min(last_block).max(self.start_block - 1)
-            }
+            None => head_cap.min(self.fetch_ceiling()).max(self.start_block - 1),
+        }
+    }
+
+    /// The last block this chain can fetch right now: the lagged head, or the end
+    /// block when it's below that head. Matching `is_fetching_at_head`'s
+    /// definition of the head is what lets a chain parked at its lagged head read
+    /// 100% progress instead of looking behind against blocks it can't fetch.
+    /// Negative while the chain is shorter than its lag: not even block 0 is ready.
+    pub(crate) fn fetch_ceiling(&self) -> i64 {
+        let lagged_head = self.known_height - self.block_lag;
+        match self.end_block {
+            Some(end_block) => end_block.min(lagged_head),
+            None => lagged_head,
         }
     }
 

@@ -13,7 +13,7 @@ chains:
     rpc:
       url: https://rpc.example.test
       for: sync
-    start_block: 1
+    start_block: 0
     max_reorg_depth: 20
     ${chainOptions}
 `,
@@ -28,7 +28,7 @@ type Run {
 import { indexer } from "envio";
 
 indexer.onBlock(
-  { name: "every10", where: () => ({ block: { number: { _gte: 10, _every: 10 } } }) },
+  { name: "every10", where: () => ({ block: { number: { _every: 10 } } }) },
   async ({ block, context }) => {
     const id = String(block.number);
     context.Run.set({ id, number: block.number, times: ((await context.Run.get(id))?.times ?? 0) + 1 });
@@ -45,7 +45,7 @@ let runs = async (indexer: IndexerRunner.t) =>
   ->Array.map(run => (run.number, run.times))
   ->Array.toSorted(((a, _), (b, _)) => Int.compare(a, b))
 
-let onceEvery10 = (~upTo) => Array.fromInitializer(~length=upTo / 10, i => ((i + 1) * 10, 1))
+let onceEvery10 = (~upTo) => Array.fromInitializer(~length=upTo / 10 + 1, i => (i * 10, 1))
 
 let progress = async (indexer: IndexerRunner.t) =>
   (await indexer.metric("envio_progress_block"))->Array.map(({value}) => value)
