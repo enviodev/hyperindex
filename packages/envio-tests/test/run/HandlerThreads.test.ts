@@ -205,6 +205,6 @@ describe("A handler on a thread beside the main one", () => {
       TEST_WORKER_FAILURE: "exit",
     });
     assert.equal(exitCode, 3, output);
-    assert.match(output, /a handler of chain 137 called process\.exit\(3\)/);
+    assert.match(output, /a handler called process\.exit\(3\)/);
   });
 });

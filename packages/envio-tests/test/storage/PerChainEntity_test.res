@@ -131,10 +131,10 @@ describe("Per-chain entities against Postgres", () => {
       source1.resolveGetHeightOrThrow(300)
       source137.resolveGetHeightOrThrow(300)
 
-      let _ = await Promise.all2((
-        source1.expectItemsQueries([{fromBlock: 1, reply: Respond({items: [bump(1n)]})}]),
-        source137.expectItemsQueries([{fromBlock: 1, reply: Respond({items: [bump(10n)]})}]),
-      ))
+      // Chain 137 answers last, so the row both write ends up with its value.
+      await source1.expectItemsQueries([{fromBlock: 1, reply: Respond({items: [bump(1n)]})}])
+      await indexer.getBatchWritePromise()
+      await source137.expectItemsQueries([{fromBlock: 1, reply: Respond({items: [bump(10n)]})}])
       await indexer.getBatchWritePromise()
       let _ = await Promise.all2((source1.respondUpTo(300), source137.respondUpTo(300)))
       await indexer.waitUntilIdle()

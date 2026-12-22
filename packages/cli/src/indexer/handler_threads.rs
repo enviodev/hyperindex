@@ -34,7 +34,8 @@ const MAX_THREADS: u32 = 4;
 /// starting.
 const MEMORY_PER_THREAD_BYTES: f64 = 1024. * 1024. * 1024.;
 
-/// The chains each thread runs, the main thread's first.
+/// The chains each thread starts with, the main thread's first. One may move
+/// to another thread later (`offer_chain` of `engine/process.rs`).
 type Plan = Vec<Vec<i64>>;
 
 /// Deals `chain_ids` to `thread_count` threads, turning around at each end, so
@@ -115,10 +116,10 @@ impl HandlerThreads {
 #[napi]
 impl Indexer {
     /// Decides how many threads run the handlers and deals them the chains:
-    /// `ENVIO_HANDLER_THREADS`, or what the machine has room for. Answers each
-    /// thread's chains, the main thread's first. Called before the start.
+    /// `ENVIO_HANDLER_THREADS`, or what the machine has room for. Called before
+    /// the start.
     #[napi]
-    pub fn plan_handler_threads(&self, memory_bytes: f64) -> napi::Result<Vec<Vec<i64>>> {
+    pub fn plan_handler_threads(&self, memory_bytes: f64) -> napi::Result<u32> {
         let config = &self.indexing()?.chains.config;
         let chain_ids: Vec<i64> = config.startup.chains.iter().map(|chain| chain.id).collect();
         let thread_count = match config.settings.handler_threads {
@@ -132,9 +133,8 @@ impl Indexer {
                 memory_bytes,
             ),
         };
-        let mut threads = self.handler_threads.lock();
-        threads.plan = deal(&chain_ids, thread_count);
-        Ok(threads.plan.clone())
+        self.handler_threads.lock().plan = deal(&chain_ids, thread_count);
+        Ok(self.handler_thread_count())
     }
 
     /// Gives every chain back to the main thread, when another couldn't start.
@@ -153,7 +153,8 @@ impl Indexer {
         u32::try_from(self.handler_threads.lock().count()).unwrap_or(u32::MAX)
     }
 
-    /// The chains whose handlers run on this thread, from where each starts.
+    /// The chains whose handlers run on this thread at the start, from where
+    /// each starts.
     #[napi]
     pub fn handler_thread_chains(&self) -> napi::Result<Vec<ChainProgress>> {
         let own = self.own_chain_ids();

@@ -192,15 +192,16 @@ describe("Progress block time", () => {
           query => query->ScriptedSource.reorgableFrom->Option.isSome,
         )
 
-      mock.resolveGetHeightOrThrow(300)
+      // Far enough that the chain doesn't count as at the head from block 1.
+      mock.resolveGetHeightOrThrow(1000)
       await mock.expectItemsQueries([{fromBlock: 1, reply: LeavePending}])
       let backfill = pendingFlags()
-      await mock.respondUpTo(300)
+      await mock.respondUpTo(1000)
       await indexer.getBatchWritePromise()
       await indexer.waitUntilReady()
 
-      mock.resolveGetHeightOrThrow(301)
-      await mock.expectItemsQueries([{fromBlock: 301, reply: LeavePending}])
+      mock.resolveGetHeightOrThrow(1001)
+      await mock.expectItemsQueries([{fromBlock: 1001, reply: LeavePending}])
       let head = pendingFlags()
 
       t.expect(

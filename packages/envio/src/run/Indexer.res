@@ -17,13 +17,13 @@ external inMemoryNative: (
 
 // --- The JavaScript threads its handlers run on (`cli/src/indexer/handler_threads.rs`). ---
 
-// Decides how many threads run the handlers and which chains each one gets,
-// the main thread's first.
-@send external planHandlerThreads: (t, float) => array<array<ChainId.t>> = "planHandlerThreads"
+// Decides how many threads run the handlers, from the memory in bytes the
+// process may use, and deals them the chains.
+@send external planHandlerThreads: (t, float) => int = "planHandlerThreads"
 // Gives every chain back to the main thread.
 @send external useMainThreadOnly: t => unit = "useMainThreadOnly"
 @send external handlerThreadCount: t => int = "handlerThreadCount"
-// The chains whose handlers run on this thread.
+// The chains whose handlers run on this thread at the start.
 @send external handlerThreadChains: t => array<Runtime.chainProgress> = "handlerThreadChains"
 
 // Lets another thread of the process open the run by the id this returns,

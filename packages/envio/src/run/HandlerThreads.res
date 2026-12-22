@@ -1,6 +1,6 @@
 // The Node workers that run handlers beside the main thread, one per further
-// share of the chains. Rust decides how many there are and which chains each
-// one gets (`cli/src/indexer/handler_threads.rs`).
+// share of the chains. Rust decides how many there are, which chains each one
+// starts with (`cli/src/indexer/handler_threads.rs`), and which move later.
 
 type worker
 type resourceLimits = {maxYoungGenerationSizeMb: int}
@@ -32,7 +32,6 @@ let memoryLimit = () =>
   }
 
 type thread = {
-  chainIds: array<ChainId.t>,
   worker: worker,
   // Settles with None once the thread is ready, or with why it can't be.
   loaded: promise<option<string>>,
@@ -48,16 +47,12 @@ type t = {
   mutable onThreadEnd: int => unit,
 }
 
-let describe = chainIds =>
-  (chainIds->Array.length === 1 ? "chain " : "chains ") ++
-  chainIds->Array.map(id => id->ChainId.toString)->Array.join(", ")
-
-let startWorker = (self: t, ~runId, ~threadIndex, ~chainIds) => {
+let startWorker = (self: t, ~runId, ~threadIndex) => {
   let worker = makeWorker(
     makeUrl("./HandlerWorker.res.mjs", importMetaUrl),
     {
       workerData: {runId, threadIndex},
-      name: `envio handlers: ${chainIds->describe}`,
+      name: `envio handlers ${(threadIndex + 1)->Int.toString}`,
       // Twice Node's default. A batch's items outlive a small young generation,
       // so collecting it copies them over and over.
       resourceLimits: {maxYoungGenerationSizeMb: 96},
@@ -73,7 +68,7 @@ let startWorker = (self: t, ~runId, ~threadIndex, ~chainIds) => {
     worker->onError(exn => {
       if self.isRunning {
         self.logger->Logger.errorWithExn(
-          `The thread running the handlers of ${chainIds->describe} crashed. If the handlers can't run on several threads, set ENVIO_HANDLER_THREADS=1.`,
+          `A thread running handlers crashed. If the handlers can't run on several threads, set ENVIO_HANDLER_THREADS=1.`,
           exn,
         )
       }
@@ -84,7 +79,7 @@ let startWorker = (self: t, ~runId, ~threadIndex, ~chainIds) => {
         // 1 is how a thread ends on a failure it logged itself.
         if code !== 1 {
           self.logger->Logger.warn(
-            `Stopping the indexer: a handler of ${chainIds->describe} called process.exit(${code->Int.toString}).`,
+            `Stopping the indexer: a handler called process.exit(${code->Int.toString}).`,
           )
         }
         self.onThreadEnd(code)
@@ -92,21 +87,19 @@ let startWorker = (self: t, ~runId, ~threadIndex, ~chainIds) => {
       resolve(Some(`it exited with code ${code->Int.toString}`))
     })
   })
-  self.threads->Array.push({chainIds, worker, loaded})->ignore
+  self.threads->Array.push({worker, loaded})->ignore
 }
 
 // Starts the workers, which get ready to load handlers while the main thread
 // loads its own.
 let start = (~indexer, ~logger: Logger.t, ~config: Config.t): t => {
   let self = {indexer, logger, threads: [], isRunning: false, onThreadEnd: _ => ()}
-  let plan = indexer->Indexer.planHandlerThreads(memoryLimit())
-  if plan->Array.length > 1 {
+  let threadCount = indexer->Indexer.planHandlerThreads(memoryLimit())
+  if threadCount > 1 {
     let runId = indexer->Indexer.share(config.native, logger.output.native)
-    plan->Array.forEachWithIndex((chainIds, threadIndex) =>
-      if threadIndex > 0 {
-        self->startWorker(~runId, ~threadIndex, ~chainIds)
-      }
-    )
+    for threadIndex in 1 to threadCount - 1 {
+      self->startWorker(~runId, ~threadIndex)
+    }
   }
   self
 }
@@ -126,7 +119,7 @@ let loadHandlers = async (self: t, ~autoLoadFiles) => {
     if self.threads->Array.length > 0 {
       self.logger->Logger.info(
         `Handlers run on ${(self.threads->Array.length + 1)
-            ->Int.toString} threads, each with chains of its own.`,
+            ->Int.toString} threads, each running different chains.`,
       )
     }
   | Some(reason) =>

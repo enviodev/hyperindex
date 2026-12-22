@@ -313,7 +313,7 @@ pub(crate) struct IndexerState {
     pub(crate) phase: Phase,
     pub(crate) reorg: Reorg,
     pub(crate) commits: Commits,
-    /// At least one, each with chains of its own.
+    /// At least one, each running different chains.
     pub(crate) handler_threads: Vec<HandlerThread>,
     /// One at a time, and dropped by a reorg.
     pub(crate) chain_move: Option<ChainMove>,
