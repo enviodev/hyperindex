@@ -1,5 +1,5 @@
 //! All of the run's state, in one value behind the engine's one lock: the
-//! phase, a reorg being resolved, the batch loop, the epochs that make stale
+//! phase, a reorg being resolved, where processing is, the epochs that make stale
 //! work drop, and each chain's fetch and processing state. Fetching keeps
 //! none: it plans, executes and applies on what the engine lends it.
 
@@ -8,17 +8,25 @@ use std::collections::BTreeMap;
 use super::batch::{Batch, Prebuilt};
 use super::batch_rows::RunningBatch;
 use super::checkpoints::SafeCheckpointTracking;
-use super::commits::{CheckpointIds, CommitQueue, PendingRollback};
+use super::commits::{CheckpointIds, Commit, CommitQueue, PendingRollback, StagedPart};
 use super::entities::EntityRows;
 use super::entity_rows::StagedChanges;
 use super::host::{RuntimeActivity, StorageRead};
 use super::learned_reads::LearnedReads;
+use super::process::Processing;
 use super::prune::PruneSchedule;
 use super::rollback::RolledBack;
-use super::tasks::Tasks;
+use super::tasks::{Lent, Tasks};
+use super::write::Writer;
 use crate::fetching::chain::{Chain, FetchCounters, ProcessingFacts};
 use crate::fetching::fetch_state::FetchState;
 use crate::storage::columnar::Arena;
+
+/// A commit as processing queues it.
+pub(crate) type QueuedCommit = Commit<Arena>;
+
+/// One table's rows as JavaScript staged them for a batch.
+pub(crate) type StagedRows = StagedPart<Arena>;
 
 /// Where the run is. Only moves forward.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -55,13 +63,13 @@ pub(crate) enum Reorg {
         started_ms: f64,
     },
     /// Storage is read for where the rollback lands.
-    Reading {
+    ReadingRollbackFromStorage {
         chain_id: u64,
         target_block_number: i64,
         started_ms: f64,
     },
     /// The chains are rewound; JavaScript loads what the rollback restores.
-    Loading {
+    LoadingRollbackInJavaScript {
         started_ms: f64,
         rolled_back: Box<RolledBack>,
     },
@@ -154,8 +162,7 @@ pub(crate) struct Commits {
     /// Read from storage, and carried by the next batch's write.
     pub(crate) pending_rollback: Option<PendingRollback>,
     pub(crate) prune: PruneSchedule,
-    /// A write loop is draining the queue.
-    pub(crate) is_writing: bool,
+    pub(crate) writer: Writer,
     pub(crate) chain_meta_throttle: ChainMetaThrottle,
 }
 
@@ -166,7 +173,7 @@ impl Commits {
             ids,
             pending_rollback: None,
             prune: PruneSchedule::default(),
-            is_writing: false,
+            writer: Writer::Idle,
             chain_meta_throttle: ChainMetaThrottle::default(),
         }
     }
@@ -184,18 +191,6 @@ impl Timed {
         self.seconds += seconds;
         self.count += 1.;
     }
-}
-
-/// The one processing loop.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum BatchLoop {
-    Idle,
-    /// A batch is being built or run, or the phase it led to is being
-    /// finalized or exited. `requested_again`: asked for while a batch ran,
-    /// which was built before whatever asked.
-    Running {
-        requested_again: bool,
-    },
 }
 
 /// Time processing sat idle waiting on fetching, for its metric. Settled
@@ -324,7 +319,10 @@ pub(crate) struct IndexerState {
     pub(crate) phase: Phase,
     pub(crate) reorg: Reorg,
     pub(crate) commits: Commits,
-    pub(crate) batch_loop: BatchLoop,
+    pub(crate) processing: Processing,
+    /// Processing was asked for while a batch ran, which was built before
+    /// whatever asked.
+    pub(crate) processing_requested: bool,
     /// Set once on a fatal error or a stop: every loop stops at it.
     pub(crate) stopped: bool,
     /// Set on a process driving part of a split run, until its supervisor
@@ -376,7 +374,8 @@ impl IndexerState {
             },
             reorg: Reorg::None,
             commits: Commits::new(checkpoint_ids),
-            batch_loop: BatchLoop::Idle,
+            processing: Processing::Idle,
+            processing_requested: false,
             stopped: false,
             hold_realtime,
             fetch_epoch: 0,
@@ -473,27 +472,25 @@ impl IndexerState {
     pub(crate) fn activity(&self) -> RuntimeActivity {
         #[expect(clippy::cast_precision_loss, reason = "a batch count, far below 2^53")]
         RuntimeActivity {
-            is_processing: matches!(self.batch_loop, BatchLoop::Running { .. }),
+            is_processing: !self.processing.is_idle(),
             is_registering_contracts: self
                 .chains
                 .iter()
                 .any(|state| state.fetch.is_registering_contracts()),
             should_finalize_indexes: self.should_finalize_indexes(),
             processed_batches_count: self.processed_batches_count as f64,
-            // A stopped run's queue is never written, but a write already on
-            // its way still lands.
-            is_committing: self.commits.is_writing
-                || (!self.stopped && !self.commits.queue.is_empty()),
+            is_committing: !self.commits_idle(),
         }
     }
 
     /// Commits each progressed chain's batch progress, then whether the whole
     /// indexer caught up. Being caught up doesn't make it ready: the deferred
     /// indexes still have to be committed (`enter_realtime`).
-    pub(crate) fn apply_batch_progress(&mut self, chains: &[Chain], batch: &Batch) {
+    pub(crate) fn apply_batch_progress(&mut self, lent: &Lent, batch: &Batch) {
+        let chains = lent.chains;
         let mut every_chain_caught_up = true;
         for (chain, state) in chains.iter().zip(&mut self.chains) {
-            state.apply_batch_progress(chain, batch);
+            state.apply_batch_progress(chain, batch, lent.wall_ms);
             if !state.has_caught_up(chain) {
                 every_chain_caught_up = false;
             }
@@ -546,6 +543,8 @@ impl IndexerState {
     /// reported.
     pub(crate) fn stop(&mut self, now_ms: f64) -> bool {
         self.counters.stalled_on_fetch.settle(now_ms);
+        self.abandon_write_retry();
+        self.stop_processing(now_ms);
         !std::mem::replace(&mut self.stopped, true)
     }
 }

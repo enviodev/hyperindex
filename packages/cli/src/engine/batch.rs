@@ -4,13 +4,14 @@
 
 use std::cmp::Ordering;
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::Instant;
 
 use anyhow::Result;
 use tokio::sync::oneshot;
 
 use super::batch_rows::ExpectedRows;
-use crate::chain_buffer::{ChainBuffer, HeldItems};
+use crate::chain_buffer::{ChainBuffer, EventValues, HeldItems};
 use crate::js_number::u64_to_js;
 
 /// One checkpoint per block a chain's items cover, plus one per scanned
@@ -121,6 +122,73 @@ pub(crate) struct Prebuilt {
     pub(crate) expected_rows: oneshot::Receiver<ExpectedRows>,
 }
 
+/// Builds a prebuilt's items: what it is waiting on.
+pub(crate) struct Prebuild {
+    chain_id: u64,
+    buffer: ChainBuffer,
+    from_block: i64,
+    max_block: i64,
+    target_items: u32,
+    items: oneshot::Sender<Result<HeldItems>>,
+    expected_rows: oneshot::Sender<ExpectedRows>,
+}
+
+/// The rows the handlers of built items will read, still to be found.
+pub(crate) struct RowsToExpect {
+    pub(crate) chain_id: u64,
+    /// By item.
+    pub(crate) events: Arc<[Option<EventValues>]>,
+    pub(crate) expected_rows: oneshot::Sender<ExpectedRows>,
+}
+
+impl Prebuild {
+    /// The items to wait for, and the build that sends them.
+    pub(crate) fn start(
+        chain_id: u64,
+        buffer: ChainBuffer,
+        from_block: i64,
+        max_block: i64,
+        target_items: u32,
+    ) -> (Prebuilt, Prebuild) {
+        let (items_sender, items) = oneshot::channel();
+        let (rows_sender, expected_rows) = oneshot::channel();
+        (
+            Prebuilt {
+                from_block,
+                max_block,
+                target_items,
+                items,
+                expected_rows,
+            },
+            Prebuild {
+                chain_id,
+                buffer,
+                from_block,
+                max_block,
+                target_items,
+                items: items_sender,
+                expected_rows: rows_sender,
+            },
+        )
+    }
+
+    /// None when the build failed.
+    pub(crate) async fn run(self) -> Option<RowsToExpect> {
+        let built = self
+            .buffer
+            .build_handlers(self.from_block, self.max_block, self.target_items)
+            .await;
+        let rows = built.as_ref().ok().map(|items| RowsToExpect {
+            chain_id: self.chain_id,
+            events: items.events.clone(),
+            expected_rows: self.expected_rows,
+        });
+        // The batch it was for may have gone without it.
+        let _ = self.items.send(built);
+        rows
+    }
+}
+
 /// Where a batch leaves a chain it moved.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct ChainAfterBatch {
@@ -152,6 +220,8 @@ pub(crate) struct Batch {
     pub(crate) chains: Vec<ChainItems>,
     pub(crate) progressed_chains: Vec<ChainAfterBatch>,
     pub(crate) checkpoints: Checkpoints,
+    /// The rows its handlers will read, by chain, once they are looked for.
+    pub(crate) expected_rows: Vec<ExpectedRows>,
     /// Every chain's id with whether its writes keep history, by chain id.
     pub(crate) history: Vec<(u64, bool)>,
 }
@@ -395,6 +465,7 @@ pub(crate) async fn make(
     Ok(Batch {
         total_batch_size,
         chains: built_chains,
+        expected_rows: Vec::new(),
         progressed_chains,
         checkpoints,
         history,

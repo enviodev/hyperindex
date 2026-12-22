@@ -9,9 +9,6 @@ use anyhow::{Context as _, Result};
 
 use serde_json::json;
 
-use super::commit_executor::{
-    LOST_CONNECTION_MESSAGE, RETRY_DEADLINE_MS, UNREACHABLE_MESSAGE, retry_delay_ms,
-};
 use super::commits::{DiffCheckpoint, StagedPart, StagedTable};
 use super::entities::filter::{Filter, Shape};
 use super::entities::value::{Key, Row};
@@ -21,7 +18,11 @@ use super::entity_rows::{
     staged_rollback,
 };
 use super::host::{FoundRows, HostRequest, RolledBackRows, RowsRead};
-use super::{Engine, Step, StepError};
+use super::tasks::{Failure, Outcome};
+use super::write::{
+    LOST_CONNECTION_MESSAGE, RETRY_DEADLINE_MS, UNREACHABLE_MESSAGE, retry_delay_ms,
+};
+use super::{Engine, TaskError, TaskResult};
 use crate::entity_filter::{Condition, Operator};
 use crate::indexer::storage::QueryResult;
 use crate::js_number::chain_id_from_js;
@@ -390,8 +391,8 @@ impl Engine {
         self.clock.spawn(Box::pin(async move {
             let (rows, refusal) = match engine.read_rows(reads).await {
                 Ok(rows) => (rows, None),
-                Err(StepError::Stopped) => return,
-                Err(StepError::Failed(error)) => (Vec::new(), Some(format!("{error:#}"))),
+                Err(TaskError::Stopped) => return,
+                Err(TaskError::Failed(error)) => (Vec::new(), Some(format!("{error:#}"))),
             };
             engine.host.tell(HostRequest::Rows {
                 read,
@@ -404,7 +405,7 @@ impl Engine {
     /// Each read answered from the rows kept and storage, merged.
     /// Storage is read off the JavaScript thread, and a lost connection is
     /// waited out as a write's is.
-    async fn read_rows(self: &Arc<Self>, reads: Vec<RowsRead>) -> Step<Vec<QueryResult>> {
+    async fn read_rows(self: &Arc<Self>, reads: Vec<RowsRead>) -> TaskResult<Vec<QueryResult>> {
         let reads: Vec<(u32, Option<u64>, Vec<Condition>)> = reads
             .into_iter()
             .map(|read| {
@@ -450,7 +451,7 @@ impl Engine {
         self: &Arc<Self>,
         operation: impl Fn() -> String,
         read: impl Fn(Arc<Self>) -> F,
-    ) -> Step<T>
+    ) -> TaskResult<T>
     where
         T: Send + 'static,
         F: Future<Output = Result<T>> + Send + 'static,
@@ -460,18 +461,21 @@ impl Engine {
         loop {
             let error = match self.on_runtime(read(self.clone())).await {
                 Ok(answer) => return Ok(answer),
-                Err(_) if self.state().stopped => return Err(StepError::Stopped),
+                Err(_) if self.state().stopped => return Err(TaskError::Stopped),
                 Err(error) => error,
             };
             if !is_connection_lost(&error) {
-                return Err(StepError::Failed(error));
+                return Err(TaskError::Failed(error));
             }
             let now = self.clock.now_ms();
             let failed_at = *first_failed_at.get_or_insert(now);
             let left_ms = RETRY_DEADLINE_MS - (now - failed_at).trunc();
             if left_ms <= 0. {
-                self.fail(UNREACHABLE_MESSAGE, Some(message_of(&error)));
-                return Err(StepError::Stopped);
+                self.drive(Outcome::Failed(Failure::new(
+                    UNREACHABLE_MESSAGE,
+                    Some(message_of(&error)),
+                )));
+                return Err(TaskError::Stopped);
             }
             #[expect(
                 clippy::cast_possible_truncation,
@@ -493,7 +497,7 @@ impl Engine {
             );
             self.clock.sleep("Storage retry", delay_ms).await;
             if self.state().stopped {
-                return Err(StepError::Stopped);
+                return Err(TaskError::Stopped);
             }
             attempt += 1;
         }
@@ -502,7 +506,7 @@ impl Engine {
     /// Reads what a rollback to `bounds` changes from storage and keeps it as
     /// all there is over storage, for the batch that carries the rollback to
     /// write. Every entity row it changed, by table.
-    pub(super) async fn restore_rows(&self, bounds: &Bounds) -> Step<Vec<RolledBackRows>> {
+    pub(super) async fn restore_rows(&self, bounds: &Bounds) -> TaskResult<Vec<RolledBackRows>> {
         let schema = self.commit.stores.schema().clone();
         let mut restored = Restored::new();
         for entity in &schema.entities {

@@ -79,14 +79,23 @@ let inFlightOf = (loader: t, ~table, ~key) =>
   }
 
 // Settled once the read is over. One started ahead may fail for what it asked,
-// which is nothing to the run in order: it asks again on its own.
-let settled = (read: read, ~attempt: HandlerAttempt.t) =>
-  read.isAhead && attempt.isInOrder
-    ? read.promise->Promise.catch(_ => Promise.resolve())
-    : read.promise
+// which is nothing to the run in order: it asks again on its own. A run already
+// kept left the read unawaited, so nothing hears that the indexer stopped.
+let settled = (loader: t, read: read, ~attempt: HandlerAttempt.t) =>
+  read.promise->Promise.catch(exn =>
+    if read.isAhead && attempt.isInOrder {
+      Promise.resolve()
+    } else if attempt.isKept && loader.hostState->HostState.isStopped {
+      HandlerAttempt.never()
+    } else {
+      Promise.reject(exn)
+    }
+  )
 
 let filterPending = (loader: t, attempt, ~table, ~filterKey) =>
-  loader->inFlightOf(~table, ~key="?" ++ filterKey)->Option.map(read => read->settled(~attempt))
+  loader
+  ->inFlightOf(~table, ~key="?" ++ filterKey)
+  ->Option.map(read => loader->settled(read, ~attempt))
 
 let failWith = (loader: t, exn) => {
   loader.failure = Some(exn)
@@ -406,7 +415,7 @@ let bring = (loader: t, attempt: HandlerAttempt.t, miss: HandlerAttempt.miss) =>
   let table = loader->tableOf(miss)
   let key = keyOf(~table, miss)
   switch loader->inFlightOf(~table, ~key) {
-  | Some(read) => read->settled(~attempt)->Null.make
+  | Some(read) => loader->settled(read, ~attempt)->Null.make
   | None =>
     let isUnknown = switch miss {
     | ById({entityConfig, scope, entityId}) if attempt.isInOrder =>
@@ -429,7 +438,7 @@ let bring = (loader: t, attempt: HandlerAttempt.t, miss: HandlerAttempt.miss) =>
         read
       }
       loader->addTo(read, ~table, ~key, {miss, item: attempt.item})
-      read.promise->Null.make
+      loader->settled(read, ~attempt)->Null.make
     } else {
       Null.null
     }

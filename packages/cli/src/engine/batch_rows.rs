@@ -15,7 +15,7 @@ use super::entity_rows::{StagedChanges, held_result};
 use super::host::{RowsOfBatch, StorageRead};
 use super::learned_reads::{KnownRows, Recipe, predict, stages};
 use super::state::IndexerState;
-use super::{Engine, Step, StepError};
+use super::{Engine, TaskError, TaskResult};
 use crate::chain_buffer::EventValues;
 use crate::entity_filter::{Condition, Operator, ValueKind};
 use crate::indexer::storage::Staging;
@@ -239,7 +239,7 @@ impl Engine {
     async fn read_ahead(
         self: &Arc<Self>,
         unknown: Vec<(Table, Vec<String>)>,
-    ) -> Step<Vec<StorageRead>> {
+    ) -> TaskResult<Vec<StorageRead>> {
         let reads: Vec<(Table, Vec<Condition>)> = unknown
             .iter()
             .map(|(table, ids)| {
@@ -271,8 +271,8 @@ impl Engine {
             .await;
         let rows = match read {
             Ok(rows) => rows,
-            Err(StepError::Stopped) => return Err(StepError::Stopped),
-            Err(StepError::Failed(_)) => return Ok(Vec::new()),
+            Err(TaskError::Stopped) => return Err(TaskError::Stopped),
+            Err(TaskError::Failed(_)) => return Ok(Vec::new()),
         };
         let seconds = (self.clock.now_ms() - started_ms) / 1000.;
         Ok(unknown
@@ -294,7 +294,7 @@ impl Engine {
         self: &Arc<Self>,
         chain_id: u64,
         events: &[Option<EventValues>],
-    ) -> Step<ExpectedRows> {
+    ) -> TaskResult<ExpectedRows> {
         let recipes: BTreeMap<u32, Arc<[Recipe]>> = {
             let state = self.state();
             let registrations: BTreeSet<u32> = events
