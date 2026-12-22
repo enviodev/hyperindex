@@ -736,9 +736,10 @@ pub(crate) mod evm {
         )]
         Sync,
         #[schemars(
-            description = "Use RPC as a backup for the main data-source. Currently, it acts as a \
-                           fallback when real-time indexing stalls, with potential for more cases \
-                           in the future."
+            description = "Use RPC as a backup for the main data-source: while the main one is \
+                           failing or behind, both during historical sync and at the head. RPC \
+                           can need a request per block and per transaction with events, so an \
+                           outage during historical sync can use up a metered endpoint's quota."
         )]
         Fallback,
         #[schemars(
