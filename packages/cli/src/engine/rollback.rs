@@ -7,13 +7,12 @@ use std::collections::BTreeMap;
 
 use serde_json::json;
 
-use super::UNEXPECTED_ERROR_MESSAGE;
 use super::chain::RolledBackTo;
 use super::commits::{
     AddressKey, ChainProgress, Frontier, PendingRollback, RollbackFloors, Sequence,
 };
-use super::state::{BatchLoop, IndexerState, Reorg};
-use super::tasks::{Lent, Task};
+use super::state::{IndexerState, Reorg};
+use super::tasks::{Failure, Lent, Task};
 use crate::logger::Level;
 
 /// What a rollback has rewound, kept until JavaScript has loaded what it
@@ -137,7 +136,7 @@ impl IndexerState {
             chain_id,
             target_block_number,
         };
-        if self.batch_loop != BatchLoop::Idle {
+        if !self.processing.is_idle() {
             lent.logger.log(
                 Level::TRACE,
                 "Waiting for batch to finish processing before executing rollback",
@@ -159,13 +158,13 @@ impl IndexerState {
             target_block_number,
         } = self.reorg
         {
-            if self.batch_loop != BatchLoop::Idle {
+            if !self.processing.is_idle() {
                 return;
             }
             lent.logger
                 .with_fields(&rollback_fields(chain_id, target_block_number))
                 .log(Level::INFO, "Started rollback on reorg", &json!({}));
-            if let Some(chain_index) = Self::chain_index_of(lent, chain_id) {
+            if let Some(chain_index) = lent.chain_index(chain_id) {
                 self.chains[chain_index].counters.rollback_target_block = Some(target_block_number);
             }
             self.reorg = Reorg::Draining {
@@ -178,9 +177,6 @@ impl IndexerState {
             // target checkpoint, the progress diff and the restored rows are
             // read from one state of storage.
             self.tasks.push(Task::TellRollbackStarted { chain_id });
-            if !self.commits_idle() {
-                self.tasks.push(Task::WriteCommits);
-            }
         }
         if let Reorg::Draining {
             chain_id,
@@ -191,7 +187,7 @@ impl IndexerState {
             if !self.commits_idle() {
                 return;
             }
-            self.reorg = Reorg::Reading {
+            self.reorg = Reorg::ReadingRollbackFromStorage {
                 chain_id,
                 target_block_number,
                 started_ms,
@@ -199,7 +195,7 @@ impl IndexerState {
             self.tasks.push(Task::ReadRollback(RollbackRead {
                 reorg_chain_id: chain_id,
                 target_block_number,
-                sequence: lent.sequence,
+                sequence: lent.history_policy.sequence,
                 chain_ids: lent
                     .chains
                     .iter()
@@ -217,7 +213,7 @@ impl IndexerState {
 
     /// Rewinds every chain to where storage's diff and the floors put it.
     pub(super) fn apply_rollback_read(&mut self, lent: &Lent, read: RollbackReadDone) {
-        let Reorg::Reading {
+        let Reorg::ReadingRollbackFromStorage {
             chain_id: reorg_chain_id,
             target_block_number,
             started_ms,
@@ -259,10 +255,7 @@ impl IndexerState {
             let removed = match chain_state.rollback(chain, rolled_back_to) {
                 Ok(removed) => removed,
                 Err(error) => {
-                    self.tasks.fail_with(
-                        UNEXPECTED_ERROR_MESSAGE.to_string(),
-                        Some(format!("{error:#}")),
-                    );
+                    self.fail(lent, Failure::unexpected(format!("{error:#}")));
                     return;
                 }
             };
@@ -317,7 +310,7 @@ impl IndexerState {
             committed_blocks,
             blocks_before,
         }));
-        self.reorg = Reorg::Loading {
+        self.reorg = Reorg::LoadingRollbackInJavaScript {
             started_ms,
             rolled_back: Box::new(RolledBack {
                 floors,
@@ -332,7 +325,7 @@ impl IndexerState {
     /// JavaScript loaded what the rollback restores: fetching and processing
     /// resume, and the next batch's write carries the rollback.
     pub(super) fn end_rollback(&mut self, lent: &Lent, cancelled_at: f64) {
-        let Reorg::Loading {
+        let Reorg::LoadingRollbackInJavaScript {
             started_ms,
             rolled_back,
         } = std::mem::replace(&mut self.reorg, Reorg::None)
@@ -358,7 +351,7 @@ impl IndexerState {
             events_processed_diff,
         });
         self.plan_fetch(lent);
-        self.tasks.push(Task::Process);
+        self.kick_processing(lent);
         // A contractRegister run that ended during the rollback was dropped;
         // the backlog the rollback kept still runs.
         for chain_index in 0..self.chains.len() {

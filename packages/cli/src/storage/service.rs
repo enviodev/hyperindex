@@ -17,7 +17,7 @@ use super::rows::ResultSet;
 use super::schema::{Entity, Schema};
 use super::types::{
     Bounds, ChainMeta, DeliveryKey, DeliveryOutcomes, EffectMode, Frontier, ProgressDiff,
-    ResumedChain, Sequence, StoredConfig, StoredDelivery,
+    ResumedChain, StoredConfig, StoredDelivery,
 };
 use super::{AddChain, Holding, Initialize, Resume, Resumed, Store};
 use crate::entity_filter::Condition;
@@ -157,46 +157,20 @@ impl Storage {
         self.postgres.read_stored_config().await
     }
 
-    /// Postgres keeps only the checkpoints anchoring its history, and its
-    /// backfill holds what came before them. Other rows carry every batch's
-    /// checkpoint: those of `envio_deliveries`, and of ClickHouse with it. A
-    /// rollback below every kept checkpoint must not revert the batches
-    /// before the reorg threshold, which no chain's progress is rewound to
-    /// redo: the rollback only replays what Postgres keeps. So it lands on the
-    /// last checkpoint below those Postgres keeps: every chain's under a
-    /// shared counter, where one chain's rollback reverts them all. Without
-    /// ClickHouse, None when Postgres keeps no checkpoint at all: the rollback
-    /// reverts no batch.
+    /// The checkpoint a rollback of the chain to `block_number` lands on, or
+    /// None when Postgres keeps no checkpoint of it above the block: no batch
+    /// is reverted then. Batches from before the reorg threshold have none,
+    /// and must stay: no chain's progress is rewound to redo them. Checkpoint
+    /// ids only grow, so whatever else carries one, `envio_deliveries` or
+    /// ClickHouse, reverts from the same id on.
     pub(crate) async fn rollback_target_checkpoint(
         &self,
         chain_id: i64,
         block_number: i32,
     ) -> Result<Option<i64>> {
-        let target = self
-            .postgres
+        self.postgres
             .rollback_target_checkpoint(chain_id, block_number)
-            .await?;
-        if target.is_some() {
-            return Ok(target);
-        }
-        let chain_id = match self.schema.sequence {
-            Sequence::PerChain => Some(chain_id),
-            Sequence::SharedAcrossChains => None,
-        };
-        let kept_from = self.postgres.lowest_checkpoint(chain_id).await?;
-        match &self.clickhouse {
-            // No ClickHouse checkpoint below the kept ones: every batch
-            // ClickHouse holds is one the rollback replays, so all revert.
-            Some(clickhouse) => Ok(Some(
-                clickhouse
-                    .last_checkpoint_below(chain_id, kept_from)
-                    .await?
-                    .unwrap_or(0),
-            )),
-            // Checkpoint ids only grow, so every batch below the first kept
-            // checkpoint is at or below the one before it.
-            None => Ok(kept_from.map(|kept_from| kept_from - 1)),
-        }
+            .await
     }
 
     pub(crate) async fn rollback_progress_diff(

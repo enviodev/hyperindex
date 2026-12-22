@@ -7,7 +7,7 @@ use std::sync::Arc;
 use super::contract_register::{ContractRegisterRan, ContractRegisterRun, Registered};
 use super::host::{HostAnswer, HostRequest};
 use super::tasks::Outcome;
-use super::{Engine, Step, StepError};
+use super::{Engine, TaskResult};
 use crate::js_number::u64_to_js;
 
 /// Items one contractRegister run builds at most; a run ends at the first
@@ -20,8 +20,7 @@ impl Engine {
         self.launch(async move {
             let result = match engine.ask_to_register(&run).await {
                 Ok(registered) => Ok(registered),
-                Err(StepError::Stopped) => Err(None),
-                Err(StepError::Failed(error)) => Err(Some(format!("{error:#}"))),
+                Err(error) => Err(error.into_cause()),
             };
             engine.drive(Outcome::ContractRegisterRan(Box::new(
                 ContractRegisterRan { run, result },
@@ -29,7 +28,7 @@ impl Engine {
         });
     }
 
-    async fn ask_to_register(&self, run: &ContractRegisterRun) -> Step<Registered> {
+    async fn ask_to_register(&self, run: &ContractRegisterRun) -> TaskResult<Registered> {
         let chain = &self.chains[run.chain_index];
         let built = chain
             .chain_buffer
