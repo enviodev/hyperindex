@@ -87,10 +87,11 @@ context.Entity.deleteUnsafe(id);     // delete (sync, no await)
 ```ts
 context.chain.id           // number: current chain ID
 context.chain.isRealtime   // boolean: true when ALL chains have caught up to head
-context.isPreload      // boolean: true during preload phase
 context.log            // { debug, info, warn, error }
 context.effect(fn, input)  // external call via Effect API (see indexer-external-reads)
 ```
+
+Every handler runs twice: a preload pass that batches its reads, then the real pass. Read external data with a read effect (`indexer-external-reads`) and send webhooks or messages with a delivery effect (`indexer-durable-delivery`), and the double run needs no code. Keep counters and running values in an entity, not a module variable: both passes update a variable, and a restart loses it.
 
 ## Spread Operator for Updates
 

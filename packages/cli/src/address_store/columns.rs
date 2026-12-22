@@ -83,14 +83,6 @@ impl Entries {
     pub(crate) fn kill(&mut self, id: Id) {
         self.dead[id as usize / 64] |= 1 << (id % 64);
     }
-
-    pub(crate) fn heap_bytes(&self) -> usize {
-        self.key_bytes.capacity()
-            + self.key_ends.capacity() * size_of::<usize>()
-            + self.contract_idx.capacity() * 2
-            + self.registration_block.capacity() * 4
-            + self.dead.capacity() * 8
-    }
 }
 
 /// From an address key to the live registrations of it: an open-addressing
@@ -267,9 +259,5 @@ impl KeyIndex {
         self.slots[hole] = 0;
         self.tags[hole] = 0;
         self.keys -= 1;
-    }
-
-    pub(crate) fn heap_bytes(&self) -> usize {
-        self.slots.capacity() * 5 + self.next.capacity() * 16
     }
 }
