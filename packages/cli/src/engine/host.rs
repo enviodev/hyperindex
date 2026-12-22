@@ -151,6 +151,9 @@ pub enum HostRequest {
         written_blocks: Vec<ChainBlock>,
         rollback_bounds: Option<FrontierInput>,
     },
+    /// Another handler thread runs the chain from now on, and everything it
+    /// changed is written: forget its entities.
+    ForgetChain { chain_id: i64 },
     /// Exit: every chain is processed to its end block and written.
     Exit,
     /// Every chain is processed and written: send or give up every delivery.
@@ -202,7 +205,7 @@ struct Pending {
 }
 
 pub(crate) struct Host {
-    /// The chains whose handlers run on its thread.
+    /// The chains whose handlers run on its thread at the start.
     pub(crate) chain_ids: Vec<u64>,
     js_thread: Arc<JsThread>,
     clock: Arc<dyn Clock>,

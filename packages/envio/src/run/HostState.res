@@ -87,6 +87,8 @@ type t = {
   logger: Logger.t,
   clock: Clock.t,
   storage: Persistence.storage,
+  // Every chain of the indexer: this thread runs a share of them, which can
+  // change while they index.
   chains: dict<chain>,
   // Fetching, batching, rollback and the run's phases, in Rust. Asks what it
   // needs through `dispatch`, which RuntimeHost wires before `startRuntime`.
@@ -269,7 +271,9 @@ let makeFromDbState = (
   let chains = []
   let startChains = []
   let ownChains = indexer->Indexer.handlerThreadChains
-  ownChains->Array.forEach(({id: chainId}) => {
+  indexer
+  ->Indexer.chains
+  ->Array.forEach(({id: chainId}) => {
     let chainConfig = config.chainMap->ChainMap.get(Config.getChain(config, ~chainId))
     let logger = logger->Logger.withChainId(chainId)
     chains
@@ -285,13 +289,15 @@ let makeFromDbState = (
       onRollbackHandlers: registrations.onRollbackHandlers,
     })
     ->ignore
-    startChains
-    ->Array.push({
-      Runtime.chainId,
-      boundFieldsJson: logger.boundFieldsJson,
-      simulate: ?(simulateByChainId->Dict.get(chainId->ChainId.toString)),
-    })
-    ->ignore
+    if ownChains->Array.some(chain => chain.id === chainId) {
+      startChains
+      ->Array.push({
+        Runtime.chainId,
+        boundFieldsJson: logger.boundFieldsJson,
+        simulate: ?(simulateByChainId->Dict.get(chainId->ChainId.toString)),
+      })
+      ->ignore
+    }
   })
 
   let storedEffectCaches = indexer->Indexer.storedEffectCaches->Storage.effectCacheRecordsOf
@@ -387,8 +393,6 @@ let storage = (state: t) => state.storage
 let entities = (state: t) => state.entities
 let runtime = (state: t) => state.runtime
 let chains = (state: t) => state.chains
-let chainIds = (state: t) =>
-  state.chains->Dict.valuesToArray->Array.map(chain => chain.itemContext.chainId)
 
 // Every in-memory entity table across all scopes, cross-chain first. The size,
 // drop and flush passes walk the whole store this way instead of assuming a
@@ -638,6 +642,13 @@ let markCommitted = (state: t, ~frontier: Frontier.t, ~writtenBlocks: WrittenBlo
   state.committedFrontier = Frontier.mergeMax(state.committedFrontier, frontier)
   state.writtenBlocks = WrittenBlocks.mergeMax(state.writtenBlocks, writtenBlocks)
 }
+
+// Another handler thread runs the chain from now on. Everything this one
+// changed of it is written.
+let forgetChain = (state: t, ~chainId) =>
+  (state->getChain(~chainId)).entities = EntityTables.make(
+    state.config.userEntities->EntityTables.perChain,
+  )
 
 // Resets the in-memory tables for the rows a rollback restores, at the block
 // the rollback left each chain it moved on: what is written there stays

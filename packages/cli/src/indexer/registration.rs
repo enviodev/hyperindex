@@ -202,7 +202,7 @@ impl EventFilter {
 }
 
 /// An event registration of one chain.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 struct EventRegistrationEntry {
     contract_name: String,
     event_name: String,
@@ -259,7 +259,7 @@ impl EventRegistrationEntry {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 struct BlockRegistrationEntry {
     name: String,
     slot: u32,
@@ -269,7 +269,7 @@ struct BlockRegistrationEntry {
     block_field_mask: Option<f64>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 struct TransactionRegistrationEntry {
     name: String,
     slot: u32,
@@ -1451,7 +1451,7 @@ impl Registry {
         });
         CompiledRegistrations {
             config: self.config.clone(),
-            by_chain,
+            by_chain: Arc::new(by_chain),
             skipped_events_message,
         }
     }
@@ -1542,8 +1542,8 @@ fn default_fields(
     }
 }
 
-#[derive(Clone, Debug, Default)]
-struct CompiledChain {
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) struct CompiledChain {
     /// By registration index.
     events: Vec<EventRegistrationEntry>,
     blocks: Vec<BlockRegistrationEntry>,
@@ -1563,7 +1563,7 @@ pub(crate) struct ChainInputs {
 #[napi]
 pub struct CompiledRegistrations {
     config: Arc<RunConfig>,
-    by_chain: BTreeMap<i64, CompiledChain>,
+    pub(super) by_chain: Arc<BTreeMap<i64, CompiledChain>>,
     skipped_events_message: Option<String>,
 }
 
@@ -1999,8 +1999,7 @@ pub(crate) fn add_scripted_event(
     if registrations.ecosystem() != Ecosystem::Evm {
         return Err(reason("Scripted events are EVM only".to_string()));
     }
-    let chain = registrations
-        .by_chain
+    let chain = Arc::make_mut(&mut registrations.by_chain)
         .get_mut(&chain_id)
         .ok_or_else(|| reason(format!("No registrations for chain {chain_id}")))?;
     chain.events.push(EventRegistrationEntry {

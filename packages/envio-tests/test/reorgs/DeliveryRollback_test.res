@@ -700,6 +700,7 @@ describe("A reorg", () => {
         ~refetched=[],
         ~isDone=() =>
           !indexer.isResolvingReorg() &&
+          !indexer.isMoving() &&
           source.getBlockHashesCalls->Utils.Array.isEmpty &&
           !(source.pendingItemsQueries->Array.some(query => query.fromBlock <= 302)),
         ~message="the second rollback",

@@ -186,8 +186,19 @@ impl Indexer {
             js_thread: JsThread::of(env)?,
             dispatch: JsCallback::new(dispatch.create_ref()?),
             chains: chains_with_handlers(chains, registrations)?,
+            registered: registrations.by_chain.clone(),
         }];
-        threads.extend(self.handler_threads.lock().take_attached()?);
+        let sends_deliveries = {
+            let mut others = self.handler_threads.lock();
+            threads.extend(others.take_attached()?);
+            others.sends_deliveries
+        };
+        // An item names its handler by where the thread that built the chain
+        // registered it, so another can only run it if it registered the same.
+        let can_move_chains = !sends_deliveries
+            && threads
+                .iter()
+                .all(|thread| thread.registered == registrations.by_chain);
         let mut hosts = Vec::with_capacity(threads.len());
         let mut chains = Vec::new();
         for thread in threads {
@@ -295,6 +306,7 @@ impl Indexer {
                 keep_process_alive,
                 exit_after_first_event_block: config.exit_after_first_event_block,
                 target_buffer_size: config.target_buffer_size,
+                can_move_chains,
             },
             logger: logger.bind(Vec::new()),
             clock: clock.clone(),

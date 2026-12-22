@@ -154,6 +154,9 @@ type request =
   // A write committed: where it left each chain's checkpoints and blocks, and
   // the bounds of the rollback it carried.
   | Committed({frontier: frontier, writtenBlocks: array<chainBlock>, rollbackBounds?: frontier})
+  // Another handler thread runs the chain from now on, and everything this one
+  // changed of it is written: its entities are to be read from storage again.
+  | ForgetChain({chainId: ChainId.t})
   // Everything the thread's chains had to do is written. Answered `Done` once
   // their deliveries are sent or given up. Asked of every thread but the main
   // one, whose turn is `Exit`, after them.

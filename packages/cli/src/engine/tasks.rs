@@ -96,8 +96,14 @@ pub(crate) enum Task {
     Write(WriteAttempt),
     /// Prune stale history. Answered with `Pruned`.
     Prune(PruneRun),
-    /// Tell JavaScript a batch committed.
+    /// Tell a handler thread a write committed.
     TellCommitted(CommittedBatch),
+    /// Have a handler thread forget the entities it keeps of a chain another
+    /// one runs from now on.
+    TellChainMoved {
+        from_thread_index: usize,
+        chain_id: u64,
+    },
     /// Build a batch's items from the chains' buffers. Answered with
     /// `BatchBuilt`.
     BuildBatch {
@@ -316,6 +322,7 @@ pub(super) mod tests {
 
     pub(in crate::engine) fn settings() -> ProcessingSettings {
         ProcessingSettings {
+            can_move_chains: false,
             batch_size: 5_000,
             should_rollback_on_reorg: true,
             keep_process_alive: false,
@@ -380,6 +387,7 @@ pub(super) mod tests {
                 ),
                 Task::Prune(run) => format!("Prune {:?}", run.entities),
                 Task::TellCommitted(_) => "TellCommitted".to_string(),
+                Task::TellChainMoved { chain_id, .. } => format!("TellChainMoved {chain_id}"),
                 Task::BuildBatch { .. } => "BuildBatch".to_string(),
                 Task::RunBatch(_) => "RunBatch".to_string(),
                 Task::TellExit => "TellExit".to_string(),

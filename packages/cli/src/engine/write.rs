@@ -95,9 +95,10 @@ pub(crate) struct PruneRun {
     pub(crate) safe_checkpoints: Frontier,
 }
 
-/// What JavaScript is told of a committed batch, which drops what it kept for
-/// it.
+/// What a handler thread is told of a committed write, of its own chains: it
+/// drops what it kept for it.
 pub(crate) struct CommittedBatch {
+    pub(crate) thread_index: usize,
     pub(crate) committed: Frontier,
     pub(crate) written_blocks: std::collections::BTreeMap<u64, i64>,
     pub(crate) rollback_bounds: Option<Frontier>,
@@ -446,11 +447,12 @@ impl IndexerState {
                         .or_default()
                         .record(seconds + staging_seconds);
                 }
-                self.tasks.push(Task::TellCommitted(CommittedBatch {
-                    committed,
-                    written_blocks,
-                    rollback_bounds: rollback_floors.map(|floors| floors.checkpoints),
-                }));
+                self.tell_handler_threads_committed(
+                    lent,
+                    &committed,
+                    &written_blocks,
+                    rollback_floors.map(|floors| floors.checkpoints).as_ref(),
+                );
                 // Entities starved of the prune beside the write, eg written
                 // in every batch, are pruned here with no other write running.
                 let CommitKind::Batch {

@@ -13,7 +13,7 @@ vi.setConfig({ testTimeout: 120_000 });
 const PROJECT_DIR = path.join(import.meta.dirname, "../fixtures/handler_threads");
 const ENVIO_BIN = path.join(import.meta.dirname, "../../node_modules/envio/bin.mjs");
 
-const HEAD = 1_000;
+const HEAD = 10_000;
 const hex = (value: number, bytes?: number) =>
   "0x" + (bytes ? value.toString(16).padStart(bytes * 2, "0") : value.toString(16));
 
@@ -70,9 +70,9 @@ const freePort = (): Promise<number> =>
 
 type Run = { exitCode: number | null; output: string };
 
-const run = (env: Record<string, string>): Promise<Run> =>
+const run = (env: Record<string, string>, args: string[]): Promise<Run> =>
   new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [ENVIO_BIN, "start", "-r"], {
+    const child = spawn(process.execPath, [ENVIO_BIN, "start", "-r", ...args], {
       cwd: PROJECT_DIR,
       env: { ...process.env, LOG_STRATEGY: "ecs-console", ENVIO_TUI: "false", ENVIO_HASURA: "false", ...env },
       stdio: ["ignore", "pipe", "pipe"],
@@ -84,20 +84,33 @@ const run = (env: Record<string, string>): Promise<Run> =>
     child.on("exit", (exitCode) => resolve({ exitCode, output }));
   });
 
-// Runs the project on a schema of its own and reads what `read` selects.
-const runAndRead = async (env: Record<string, string>) => {
+type Row = { chain: string; blocks: string; process: number; thread: number };
+
+// Runs the project on a schema of its own, and reads which thread ran how many
+// blocks of each chain, and how many blocks each chain counted itself.
+const runAndRead = async (env: Record<string, string>, args: string[] = []) => {
   const { server, url } = await startRpc();
   const port = await freePort();
   const pgSchema = TestPgSchema.make();
   const sql = TestPgSchema.client(undefined, undefined, undefined, undefined, undefined);
   try {
-    const { exitCode, output } = await run({
-      ENVIO_PG_SCHEMA: pgSchema,
-      ENVIO_TEST_RPC_URL: url,
-      ENVIO_INDEXER_PORT: `${port}`,
-      ...env,
-    });
-    const rows: { chain: string; blocks: string; process: number; thread: number }[] =
+    const { exitCode, output } = await run(
+      {
+        ENVIO_PG_SCHEMA: pgSchema,
+        ENVIO_TEST_RPC_URL: url,
+        ENVIO_INDEXER_PORT: `${port}`,
+        ...env,
+      },
+      args,
+    );
+    const counts: { chain: string; blocks: number }[] =
+      exitCode === 0
+        ? await Sql.queryForTests(
+            sql,
+            `SELECT "chainId"::text AS chain, "blocks" FROM "${pgSchema}"."BlockCount" ORDER BY "chainId";`,
+          )
+        : [];
+    const rows: Row[] =
       exitCode === 0
         ? await Sql.queryForTests(
             sql,
@@ -105,7 +118,7 @@ const runAndRead = async (env: Record<string, string>) => {
              FROM "${pgSchema}"."HandledBlock" GROUP BY 1, 3, 4 ORDER BY 1;`,
           )
         : [];
-    return { exitCode, output, rows };
+    return { exitCode, output, rows, counts };
   } finally {
     await TestPgSchema.drop(sql, pgSchema);
     server.close();
@@ -113,7 +126,7 @@ const runAndRead = async (env: Record<string, string>) => {
 };
 
 // What of a finished run says where its handlers ran.
-const placement = (rows: { chain: string; blocks: string; process: number; thread: number }[]) => ({
+const placement = (rows: Row[]) => ({
   chains: rows.map(({ chain, blocks }) => [chain, blocks]),
   processes: new Set(rows.map((row) => row.process)).size,
   threads: new Set(rows.map((row) => row.thread)).size,
@@ -134,6 +147,27 @@ describe("Handlers of chains that share no entity", () => {
     assert.deepEqual(
       placement(rows),
       { chains: everyBlock, processes: 1, threads: availableParallelism() >= 4 ? 2 : 1 },
+      output,
+    );
+  });
+
+  it("move to a thread that ran out of chains, with the entities they had", async () => {
+    const { exitCode, rows, counts, output } = await runAndRead({ ENVIO_HANDLER_THREADS: "2" }, [
+      "--config",
+      "config.busy.yaml",
+    ]);
+    assert.equal(exitCode, 0, output);
+    const threadsOf = (chain: string) => rows.filter((row) => row.chain === chain).length;
+    assert.deepEqual(
+      { counts, movedChains: ["1", "10", "137"].filter((chain) => threadsOf(chain) > 1).length },
+      {
+        counts: [
+          { chain: "1", blocks: 20 },
+          { chain: "10", blocks: 5000 },
+          { chain: "137", blocks: 5000 },
+        ],
+        movedChains: 1,
+      },
       output,
     );
   });

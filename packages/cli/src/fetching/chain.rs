@@ -125,7 +125,7 @@ pub(crate) struct Chain {
 /// block when it's below that head. Matching `is_fetching_at_head`'s
 /// definition of the head is what lets a chain parked at its lagged head read
 /// 100% progress instead of looking behind against blocks it can't fetch.
-fn fetch_ceiling(fetch_state: &FetchState) -> i64 {
+pub(crate) fn fetch_ceiling(fetch_state: &FetchState) -> i64 {
     let head = 0.max(fetch_state.known_height - fetch_state.block_lag);
     match fetch_state.end_block {
         Some(end_block) => end_block.min(head),

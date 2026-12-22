@@ -22,4 +22,6 @@ indexer.onBlock({ name: "every block" }, async ({ block, context }) => {
     process: process.pid,
     thread: threadId,
   });
+  const count = await context.BlockCount.getOrCreate({ id: "handled", blocks: 0 });
+  context.BlockCount.set({ ...count, blocks: count.blocks + 1 });
 });

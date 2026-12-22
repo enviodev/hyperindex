@@ -3,7 +3,12 @@
 // one gets (`cli/src/indexer/handler_threads.rs`).
 
 type worker
-type workerOptions = {workerData: HandlerWorker.workerData, name: string}
+type resourceLimits = {maxYoungGenerationSizeMb: int}
+type workerOptions = {
+  workerData: HandlerWorker.workerData,
+  name: string,
+  resourceLimits: resourceLimits,
+}
 @new @module("node:worker_threads")
 external makeWorker: (NodeJs.Url.t, workerOptions) => worker = "Worker"
 @send external postMessage: (worker, array<string>) => unit = "postMessage"
@@ -50,7 +55,13 @@ let describe = chainIds =>
 let startWorker = (self: t, ~runId, ~threadIndex, ~chainIds) => {
   let worker = makeWorker(
     makeUrl("./HandlerWorker.res.mjs", importMetaUrl),
-    {workerData: {runId, threadIndex}, name: `envio handlers: ${chainIds->describe}`},
+    {
+      workerData: {runId, threadIndex},
+      name: `envio handlers: ${chainIds->describe}`,
+      // Twice Node's default. A batch's items outlive a small young generation,
+      // so collecting it copies them over and over.
+      resourceLimits: {maxYoungGenerationSizeMb: 96},
+    },
   )
   let loaded = Promise.make((resolve, _) => {
     worker->onMessage(message =>

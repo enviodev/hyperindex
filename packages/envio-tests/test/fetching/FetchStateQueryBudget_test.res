@@ -293,6 +293,42 @@ describe("FetchState query budget over the indexer loop", () => {
     },
   )
 
+  // The chain's density used to become 0 rather than unknown, and the first
+  // partition to ask then reserved about half the pool.
+  scenario->Scenario.it(
+    "probes from the cold slice again past a long stretch without events",
+    ~sources,
+    ~maxAddrInPartition=1,
+    ~targetBufferSize=100_000,
+    async (~t, ~indexer, ~source) => {
+      let mock = source(1)
+      mock.resolveGetHeightOrThrow(1_000_000)
+      let answerBoth = async (~fromBlock, ~toBlock, ~items=[]) => {
+        await mock.expectItemsQueries(
+          ["0", "1"]->Array.map(partitionId => {
+            ScriptedSource.partitionId,
+            fromBlock,
+            reply: Respond({
+              items: partitionId === "0" ? items : [],
+              latestFetchedBlockNumber: toBlock,
+            }),
+          }),
+        )
+        await indexer.waitUntilIdle()
+      }
+      await answerBoth(~fromBlock=1, ~toBlock=1000, ~items=itemsAt(~blockNumber=10, ~count=1))
+      await answerBoth(~fromBlock=1001, ~toBlock=2000)
+      await mock.respondUpTo(700_000)
+      await indexer.waitUntilIdle()
+      t.expect(
+        mock
+        ->takeNewQueries(~indexer, ~seen=[])
+        ->Array.filter(query => query.partitionId === "1")
+        ->Array.map(query => (query.fromBlock, query.reservedItems)),
+      ).toEqual([(700_001, Some(4_691))])
+    },
+  )
+
   twoChainScenario->Scenario.it(
     "frees an answered chunk's reservation while it waits behind an earlier chunk",
     ~sources=[{chain: 1}, {chain: 2}],

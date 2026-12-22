@@ -210,6 +210,7 @@ let start = (state: HostState.t) => {
       ))
     | Committed({frontier, writtenBlocks, ?rollbackBounds}) =>
       state->onCommitted(~frontier, ~writtenBlocks, ~rollbackBounds)
+    | ForgetChain({chainId}) => state->HostState.forgetChain(~chainId)
     | ReportMetrics({request, runtime}) =>
       state
       ->HostState.runtime

@@ -58,6 +58,7 @@ use self::state::{ChainState, IndexerState};
 use self::tasks::{Failure, Lent, Outcome, Task};
 use crate::clock::{self, Clock};
 use crate::fetching::chain::Chain;
+use crate::js_number::u64_to_js;
 use crate::logger::BoundLogger;
 use crate::task_thread::TaskThread;
 
@@ -102,6 +103,9 @@ pub(crate) struct ProcessingSettings {
     pub(crate) exit_after_first_event_block: bool,
     /// Indexer-wide fetch buffer pool (item count), shared across all chains.
     pub(crate) target_buffer_size: f64,
+    /// Whether a handler thread out of work may take a chain over from
+    /// another.
+    pub(crate) can_move_chains: bool,
 }
 
 pub(crate) struct Engine {
@@ -386,6 +390,12 @@ impl Engine {
             Task::Write(attempt) => self.write(attempt),
             Task::Prune(run) => self.prune(run),
             Task::TellCommitted(committed) => self.tell_committed(committed),
+            Task::TellChainMoved {
+                from_thread_index,
+                chain_id,
+            } => self.hosts[from_thread_index].tell(HostRequest::ForgetChain {
+                chain_id: u64_to_js(chain_id),
+            }),
             Task::BuildBatch {
                 thread_index,
                 chains,

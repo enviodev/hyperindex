@@ -3,3 +3,8 @@ type HandledBlock {
   process: Int!
   thread: Int!
 }
+
+type BlockCount {
+  id: ID!
+  blocks: Int!
+}

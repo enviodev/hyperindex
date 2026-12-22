@@ -9,7 +9,7 @@ use super::batch::Batch;
 use super::checkpoints::SafeCheckpointTracking;
 use super::commits::{CheckpointIds, Commit, CommitQueue, StagedPart};
 use super::host::RuntimeActivity;
-use super::process::{HandlerThread, RunStep};
+use super::process::{ChainMove, HandlerThread, RunStep};
 use super::prune::PruneSchedule;
 use super::rollback::RolledBack;
 use super::tasks::{Lent, Tasks};
@@ -315,6 +315,9 @@ pub(crate) struct IndexerState {
     pub(crate) commits: Commits,
     /// At least one, each with chains of its own.
     pub(crate) handler_threads: Vec<HandlerThread>,
+    /// One at a time, and dropped by a reorg.
+    pub(crate) chain_move: Option<ChainMove>,
+    pub(crate) last_chain_move_ms: f64,
     /// What the whole run does now, with every handler thread idle.
     pub(crate) run_step: Option<RunStep>,
     /// Set once on a fatal error or a stop: every loop stops at it.
@@ -358,6 +361,8 @@ impl IndexerState {
             reorg: Reorg::None,
             commits: Commits::new(checkpoint_ids),
             handler_threads,
+            chain_move: None,
+            last_chain_move_ms: 0.,
             run_step: None,
             stopped: false,
             fetch_epoch: 0,

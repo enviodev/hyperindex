@@ -17,7 +17,7 @@ use napi_derive::napi;
 use parking_lot::Mutex;
 
 use super::config::RunConfigHandle;
-use super::registration::{ChainInputs, CompiledRegistrations};
+use super::registration::{ChainInputs, CompiledChain, CompiledRegistrations};
 use super::runtime::{ChainProgress, StartChain};
 use super::{Indexer, SharedIndexer};
 use crate::engine::commits::Sequence;
@@ -70,6 +70,8 @@ pub(super) struct AttachedThread {
     pub js_thread: Arc<JsThread>,
     pub dispatch: JsCallback<HostRequest>,
     pub chains: Vec<(StartChain, ChainInputs)>,
+    /// What the handler files registered on this thread, for every chain.
+    pub registered: Arc<BTreeMap<i64, CompiledChain>>,
 }
 
 /// The threads of one indexer, by thread index.
@@ -78,6 +80,9 @@ pub(super) struct HandlerThreads {
     /// Emptied by the start. The main thread is never in it: it is the one
     /// that starts the run.
     attached: BTreeMap<usize, AttachedThread>,
+    /// An effect saves deliveries, which the thread that ran the handler keeps
+    /// sending.
+    pub sends_deliveries: bool,
 }
 
 impl HandlerThreads {
@@ -85,6 +90,7 @@ impl HandlerThreads {
         HandlerThreads {
             plan: vec![chain_ids],
             attached: BTreeMap::new(),
+            sends_deliveries: false,
         }
     }
 
@@ -134,7 +140,10 @@ impl Indexer {
     /// Gives every chain back to the main thread, when another couldn't start.
     #[napi]
     pub fn use_main_thread_only(&self) -> napi::Result<()> {
-        *self.handler_threads.lock() = HandlerThreads::main_only(self.chain_ids()?);
+        let chain_ids = self.chain_ids()?;
+        let mut threads = self.handler_threads.lock();
+        threads.plan = vec![chain_ids];
+        threads.attached.clear();
         Ok(())
     }
 
@@ -173,6 +182,7 @@ impl Indexer {
             js_thread: JsThread::of(env)?,
             dispatch: JsCallback::new(dispatch.create_ref()?),
             chains: chains_with_handlers(chains, registrations)?,
+            registered: registrations.by_chain.clone(),
         };
         self.handler_threads
             .lock()

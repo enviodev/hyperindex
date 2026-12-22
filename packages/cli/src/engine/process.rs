@@ -3,17 +3,21 @@
 //! and exiting). `batch_executor` builds a batch's items and runs its handlers
 //! in JavaScript.
 
+use std::collections::BTreeMap;
+
 use serde_json::json;
 
 use super::batch::{Batch, ChainBeforeBatch};
 use super::commits::{
-    BatchCommit, ChainProgress, Checkpoint, Commit, DiffCheckpoint, PendingRollback,
+    BatchCommit, ChainProgress, Checkpoint, Commit, DiffCheckpoint, Frontier, PendingRollback,
     RegisteredAddress,
 };
 use super::history::HistoryPolicy;
 use super::state::{ChainState, FetchStall, IndexerState, Phase, QueuedCommit, StagedRows};
 use super::tasks::{Failure, Lent, Task};
+use super::write::CommittedBatch;
 use crate::chain_buffer::HeldItems;
+use crate::fetching::chain::fetch_ceiling;
 use crate::js_number::u64_to_js;
 use crate::logger::Level;
 use crate::sources::simulate::undelivered_message;
@@ -73,6 +77,24 @@ impl HandlerThread {
     pub(crate) fn is_idle(&self) -> bool {
         self.next_batch == NextBatch::NotStarted && self.batches_in_javascript == 0
     }
+}
+
+/// Full batches a chain needs waiting for another thread to take it over: less
+/// is done sooner than the move.
+const BATCHES_WORTH_A_MOVE: u32 = 2;
+
+/// Between two moves of which the second evens nothing out: the entities a
+/// thread keeps of a chain are read from storage again on the next one.
+const UNEVEN_MOVE_INTERVAL_MS: f64 = 10_000.;
+
+/// A chain on its way to a handler thread that ran out of work. The thread it
+/// leaves builds nothing more of it, and the move ends once what that thread
+/// ran of it is written: the other one reads the chain's entities from
+/// storage.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct ChainMove {
+    pub(crate) chain_index: usize,
+    pub(crate) to_thread_index: usize,
 }
 
 /// A step the whole run takes at once, with every handler thread idle.
@@ -250,6 +272,7 @@ impl IndexerState {
         {
             return;
         }
+        self.offer_chain(lent, thread_index);
         let thread = &self.handler_threads[thread_index];
         let has_work = match thread.batches_in_javascript {
             0 => thread.processing_requested,
@@ -264,20 +287,191 @@ impl IndexerState {
     }
 
     fn is_full_batch_ready(&self, lent: &Lent, thread_index: usize) -> bool {
-        let ready_items: u32 = self.handler_threads[thread_index]
-            .chain_indexes
-            .iter()
-            .map(|&chain_index| {
-                let chain_state = &self.chains[chain_index];
-                lent.chains[chain_index]
-                    .chain_buffer
-                    .count_items_in_block_range(
-                        chain_state.processing_block_number + 1,
-                        chain_state.fetch.buffer_block_number(),
-                    )
-            })
+        let ready_items = self
+            .chains_to_build_from(thread_index)
+            .map(|chain_index| self.ready_item_count(lent, chain_index))
             .fold(0, u32::saturating_add);
         ready_items >= lent.settings.batch_size
+    }
+
+    fn ready_item_count(&self, lent: &Lent, chain_index: usize) -> u32 {
+        let chain_state = &self.chains[chain_index];
+        lent.chains[chain_index]
+            .chain_buffer
+            .count_items_in_block_range(
+                chain_state.processing_block_number + 1,
+                chain_state.fetch.buffer_block_number(),
+            )
+    }
+
+    /// The thread's chains but one that is leaving it.
+    fn chains_to_build_from(&self, thread_index: usize) -> impl Iterator<Item = usize> {
+        let leaving = self.chain_move.map(|chain_move| chain_move.chain_index);
+        self.handler_threads[thread_index]
+            .chain_indexes
+            .iter()
+            .copied()
+            .filter(move |&chain_index| Some(chain_index) != leaving)
+    }
+
+    /// The events the chain still has to index, as its density so far says.
+    fn events_left(&self, lent: &Lent, chain_index: usize) -> f64 {
+        let chain_state = &self.chains[chain_index];
+        let last_block = fetch_ceiling(&chain_state.fetch);
+        #[expect(clippy::cast_precision_loss, reason = "an estimate")]
+        let blocks_left = 0.max(last_block - chain_state.processing_block_number) as f64;
+        (blocks_left * chain_state.chain_density.unwrap_or(0.))
+            .max(f64::from(self.ready_item_count(lent, chain_index)))
+    }
+
+    /// Starts moving one of the thread's chains to a thread with nothing to
+    /// run, when several of them have batches waiting: chains are dealt before
+    /// anyone knows which are busy, and end at different times. Takes the one
+    /// that leaves both threads with about as much to do. A thread can also run
+    /// dry because its chains' sources are slow: then a move that evens nothing
+    /// out keeps both busy, once in a while.
+    fn offer_chain(&mut self, lent: &Lent, from_thread_index: usize) {
+        let from = &self.handler_threads[from_thread_index];
+        if !lent.settings.can_move_chains
+            || self.chain_move.is_some()
+            || from.chain_indexes.len() < 2
+            // Its next batch restores rows of the chains it runs now.
+            || from.pending_rollback.is_some()
+        {
+            return;
+        }
+        let Some(to_thread_index) = self
+            .handler_threads
+            .iter()
+            .position(|thread| self.has_nothing_to_run(lent, thread))
+        else {
+            return;
+        };
+        let batch_size = lent.settings.batch_size;
+        let busy_chains: Vec<(usize, u32)> = from
+            .chain_indexes
+            .iter()
+            .map(|&chain_index| (chain_index, self.ready_item_count(lent, chain_index)))
+            .filter(|&(_, ready_items)| ready_items >= batch_size)
+            .collect();
+        if busy_chains.len() < 2 {
+            return;
+        }
+        let events_left_on = |thread_index: usize| -> f64 {
+            self.handler_threads[thread_index]
+                .chain_indexes
+                .iter()
+                .map(|&chain_index| self.events_left(lent, chain_index))
+                .sum()
+        };
+        let difference = events_left_on(from_thread_index) - events_left_on(to_thread_index);
+        let Some((chain_index, difference_after)) = busy_chains
+            .into_iter()
+            .filter(|&(_, ready_items)| {
+                ready_items >= batch_size.saturating_mul(BATCHES_WORTH_A_MOVE)
+            })
+            .map(|(chain_index, _)| {
+                let moved = self.events_left(lent, chain_index);
+                (chain_index, (difference - 2. * moved).abs())
+            })
+            .min_by(|(_, one), (_, other)| one.total_cmp(other))
+        else {
+            return;
+        };
+        let evens_out = difference_after < difference;
+        if !evens_out && lent.now_ms < self.last_chain_move_ms + UNEVEN_MOVE_INTERVAL_MS {
+            return;
+        }
+        self.last_chain_move_ms = lent.now_ms;
+        self.chain_move = Some(ChainMove {
+            chain_index,
+            to_thread_index,
+        });
+        self.finish_chain_move(lent);
+    }
+
+    fn has_nothing_to_run(&self, lent: &Lent, thread: &HandlerThread) -> bool {
+        thread.is_idle()
+            && !thread.chain_indexes.iter().any(|&chain_index| {
+                self.chains[chain_index].has_ready_item(&lent.chains[chain_index])
+            })
+    }
+
+    /// Hands the leaving chain over once storage holds everything run of it.
+    fn finish_chain_move(&mut self, lent: &Lent) {
+        let Some(ChainMove {
+            chain_index,
+            to_thread_index,
+        }) = self.chain_move
+        else {
+            return;
+        };
+        let chain_id = lent.chains[chain_index].config.chain_id;
+        if self.commits.ids.has_unwritten(chain_id) {
+            return;
+        }
+        self.chain_move = None;
+        let from_thread_index = self.handler_thread_of(chain_index);
+        self.handler_threads[from_thread_index]
+            .chain_indexes
+            .retain(|&own| own != chain_index);
+        let to = &mut self.handler_threads[to_thread_index].chain_indexes;
+        to.push(chain_index);
+        to.sort_unstable();
+        self.tasks.push(Task::TellChainMoved {
+            from_thread_index,
+            chain_id,
+        });
+        // What is written of the chain, as the thread that takes it over
+        // tells a written change by it.
+        self.tasks.push(Task::TellCommitted(CommittedBatch {
+            thread_index: to_thread_index,
+            committed: Frontier::from([(chain_id, self.commits.ids.committed_position(chain_id))]),
+            written_blocks: BTreeMap::from([(
+                chain_id,
+                self.chains[chain_index].committed_progress_block_number,
+            )]),
+            rollback_bounds: None,
+        }));
+        lent.chains[chain_index].logger.log(
+            Level::DEBUG,
+            "Its handlers run on another thread from now on, which had nothing left to run.",
+            &json!({}),
+        );
+        self.kick_handler_thread(lent, to_thread_index);
+    }
+
+    /// Tells each handler thread what a write left of its own chains, and
+    /// nothing when it moved none of them.
+    pub(super) fn tell_handler_threads_committed(
+        &mut self,
+        lent: &Lent,
+        committed: &Frontier,
+        written_blocks: &BTreeMap<u64, i64>,
+        rollback_bounds: Option<&Frontier>,
+    ) {
+        let is_only_thread = self.handler_threads.len() == 1;
+        for thread_index in 0..self.handler_threads.len() {
+            let own = |by_chain: &BTreeMap<u64, i64>| -> BTreeMap<u64, i64> {
+                let mut own = by_chain.clone();
+                own.retain(|&chain_id, _| {
+                    lent.chain_index(chain_id).is_none_or(|chain_index| {
+                        self.handler_thread_of(chain_index) == thread_index
+                    })
+                });
+                own
+            };
+            let written_blocks = own(written_blocks);
+            let rollback_bounds = rollback_bounds.map(own).filter(|bounds| !bounds.is_empty());
+            if is_only_thread || !written_blocks.is_empty() || rollback_bounds.is_some() {
+                self.tasks.push(Task::TellCommitted(CommittedBatch {
+                    thread_index,
+                    committed: own(committed),
+                    written_blocks,
+                    rollback_bounds,
+                }));
+            }
+        }
     }
 
     /// Only a write can free the room the next batch needs, and with no batch
@@ -298,15 +492,14 @@ impl IndexerState {
             return;
         }
         thread.processing_requested = false;
-        let chain_indexes = thread.chain_indexes.clone();
         self.end_storage_wait(thread_index, lent.now_ms);
         self.handler_threads[thread_index].next_batch = NextBatch::Building {
             reorg_epoch: self.reorg_epoch,
         };
         // The transitions that follow advance the chains for the next round;
         // this batch is made and processed against them as they are now.
-        let chains: Vec<ChainBeforeBatch> = chain_indexes
-            .into_iter()
+        let chains: Vec<ChainBeforeBatch> = self
+            .chains_to_build_from(thread_index)
             .map(|chain_index| self.chains[chain_index].before_batch(&lent.chains[chain_index]))
             .collect();
         self.tasks.push(Task::BuildBatch {
@@ -544,6 +737,7 @@ impl IndexerState {
             }
             Some(RunStep::FinalizingBackfill | RunStep::WritingBeforeExit) => {}
             None => {
+                self.finish_chain_move(lent);
                 for thread_index in 0..self.handler_threads.len() {
                     if matches!(
                         self.handler_threads[thread_index].next_batch,

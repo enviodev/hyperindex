@@ -107,6 +107,11 @@ impl CheckpointIds {
         (diff, ids)
     }
 
+    /// Whether a batch of the chain is built and not written yet.
+    pub(crate) fn has_unwritten(&self, chain_id: u64) -> bool {
+        self.sequence.position(&self.allocated, chain_id) != self.committed_position(chain_id)
+    }
+
     /// Where storage stands for the chain, as a prune or a rollback with no
     /// stored target reads it.
     pub(crate) fn committed_position(&self, chain_id: u64) -> i64 {

@@ -104,6 +104,7 @@ impl IndexerState {
         };
         self.invalidate_inflight_fetches();
         self.reorg_epoch += 1;
+        self.chain_move = None;
         self.abandon_storage_waits(lent.now_ms);
         let thread = &self.handler_threads[self.handler_thread_of(chain_index)];
         if let Some(pending) = &thread.pending_rollback {

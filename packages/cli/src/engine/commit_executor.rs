@@ -157,40 +157,19 @@ impl Engine {
         });
     }
 
-    /// Each handler thread hears of its own chains, and nothing when the
-    /// write moved none of them.
-    pub(super) fn tell_committed(&self, committed: CommittedBatch) {
-        let CommittedBatch {
-            committed,
-            written_blocks,
-            rollback_bounds,
-        } = committed;
-        for host in &self.hosts {
-            let own = |frontier: &Frontier| -> Frontier {
-                let mut own = frontier.clone();
-                own.retain(|chain_id, _| host.chain_ids.contains(chain_id));
-                own
-            };
-            let written_blocks = own(&written_blocks);
-            let rollback_bounds = rollback_bounds
-                .as_ref()
-                .map(own)
-                .filter(|bounds| !bounds.is_empty());
-            if self.hosts.len() > 1 && written_blocks.is_empty() && rollback_bounds.is_none() {
-                continue;
-            }
-            host.tell(HostRequest::Committed {
-                frontier: frontier_to_js(&own(&committed)),
-                written_blocks: written_blocks
-                    .into_iter()
-                    .map(|(chain_id, block_number)| ChainBlock {
-                        chain_id: u64_to_js(chain_id),
-                        block_number,
-                    })
-                    .collect(),
-                rollback_bounds: rollback_bounds.as_ref().map(frontier_to_js),
-            });
-        }
+    pub(super) fn tell_committed(&self, batch: CommittedBatch) {
+        self.hosts[batch.thread_index].tell(HostRequest::Committed {
+            frontier: frontier_to_js(&batch.committed),
+            written_blocks: batch
+                .written_blocks
+                .into_iter()
+                .map(|(chain_id, block_number)| ChainBlock {
+                    chain_id: u64_to_js(chain_id),
+                    block_number,
+                })
+                .collect(),
+            rollback_bounds: batch.rollback_bounds.as_ref().map(frontier_to_js),
+        });
     }
 
     fn prepare(&self, commit: QueuedCommit) -> Result<PreparedWrite> {

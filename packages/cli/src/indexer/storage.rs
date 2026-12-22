@@ -825,6 +825,12 @@ impl Indexer {
         &self,
         effects: Vec<EffectRegistration>,
     ) -> napi::Result<Vec<i32>> {
+        if effects
+            .iter()
+            .any(|effect| effect.mode == EffectMode::DurableDeliveryAfterCommit)
+        {
+            self.handler_threads.lock().sends_deliveries = true;
+        }
         let known = &self.indexing()?.effects.effects;
         // One entry per name: the host lists the effects its registration
         // keeps by name.

@@ -63,11 +63,11 @@ struct Setup {
 
 fn setup() -> impl Strategy<Value = Setup> {
     (
-        prop::collection::vec(1u16..40, 1..=3),
-        any::<bool>(),
+        prop::collection::vec(1u16..60, 1..=4),
+        prop::bool::weighted(0.3),
         1u8..=3,
         1u8..8,
-        1u8..12,
+        1u8..8,
         1u8..20,
         prop::option::weighted(0.4, 5u16..60),
     )
@@ -383,6 +383,8 @@ struct Simulation {
     now_ms: f64,
     wake_at_ms: Option<f64>,
     exits: u32,
+    /// How often a chain moved to another handler thread.
+    moved_chains: u32,
     failures: u32,
     /// The next write is refused, which fails the run.
     refuses_writes: bool,
@@ -599,6 +601,7 @@ impl Simulation {
                 keep_process_alive: false,
                 exit_after_first_event_block: false,
                 target_buffer_size: 100.,
+                can_move_chains: true,
             },
             blockchains: setup.heights.iter().copied().map(Blockchain::new).collect(),
             state: IndexerState::new(
@@ -618,6 +621,7 @@ impl Simulation {
             now_ms: 0.,
             wake_at_ms: None,
             exits: 0,
+            moved_chains: 0,
             failures: 0,
             refuses_writes: false,
             has_refused_a_write: false,
@@ -696,6 +700,7 @@ impl Simulation {
             | Task::ReadRollback(_)
             | Task::LoadRollback(_)
             | Task::TellCommitted(_)
+            | Task::TellChainMoved { .. }
             | Task::WakeAt { .. }
             | Task::RunContractRegister(_) => {}
         }
@@ -746,6 +751,14 @@ impl Simulation {
                 scanned,
             },
             Task::TellRollbackStarted { .. } | Task::TellCommitted(_) => return,
+            Task::TellChainMoved { chain_id, .. } => {
+                assert_eq!(
+                    self.ran_to[&chain_id], self.storage.chains[&chain_id].progress_block,
+                    "chain {chain_id} moved with a block it ran not written"
+                );
+                self.moved_chains += 1;
+                return;
+            }
             Task::ReadRollback(read) => {
                 self.assert_none_out("storage read for a rollback", |task| {
                     matches!(
@@ -1209,6 +1222,44 @@ fn a_run_whose_write_fails_beside_its_last_batch_never_says_it_is_done() {
         ),
         (1, 0, false)
     );
+}
+
+#[test]
+fn a_handler_thread_out_of_work_takes_a_chain_over() {
+    let mut simulation = Simulation::new(Setup {
+        heights: vec![30, 1, 30],
+        shared_sequence: false,
+        handler_threads: 2,
+        max_reorg_depth: 1,
+        batch_size: 2,
+        in_memory_objects_target: 100,
+        end_block: None,
+    });
+    let dealt: Vec<Vec<usize>> = chains_by_thread(&simulation);
+    simulation.settle();
+    assert_eq!(
+        (
+            dealt,
+            simulation.moved_chains,
+            chains_by_thread(&simulation),
+            (0..3).map(|index| simulation.held(index).0).collect(),
+        ),
+        (
+            vec![vec![0, 2], vec![1]],
+            1,
+            vec![vec![2], vec![0, 1]],
+            vec![30, 1, 30],
+        )
+    );
+}
+
+fn chains_by_thread(simulation: &Simulation) -> Vec<Vec<usize>> {
+    simulation
+        .state
+        .handler_threads
+        .iter()
+        .map(|thread| thread.chain_indexes.clone())
+        .collect()
 }
 
 proptest! {
