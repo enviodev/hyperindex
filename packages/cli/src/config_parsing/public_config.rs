@@ -609,9 +609,9 @@ impl IndexerConfig {
                 let chain_contracts: BTreeMap<String, ChainContractConfig> = network
                     .contracts
                     .iter()
-                    .map(|nc| {
+                    .map(|(name, nc)| {
                         (
-                            nc.name.capitalize(),
+                            name.capitalize(),
                             ChainContractConfig {
                                 addresses: nc.addresses.clone(),
                                 start_block: nc.start_block,

@@ -56,6 +56,7 @@ type NetworkIdKey = u64;
 // Keeps config.yaml order: the run splits chains across workers in that order.
 type ChainMap = IndexMap<NetworkIdKey, Chain>;
 type ContractMap = BTreeMap<ContractNameKey, Contract>;
+type ChainContractMap = BTreeMap<ContractNameKey, ChainContract>;
 
 // Chains are inserted in the order config.yaml lists them, so map positions are
 // the YAML item positions.
@@ -74,6 +75,39 @@ fn insert_unique_chain(chains: &mut ChainMap, chain: Chain) -> Result<()> {
             Ok(())
         }
     }
+}
+
+/// A chain may list a contract in several entries, which together say where it
+/// is: all their addresses are indexed.
+fn merge_chain_contracts(
+    chain_id: u64,
+    entries: impl IntoIterator<Item = (ContractNameKey, ChainContract)>,
+) -> Result<ChainContractMap> {
+    let mut contracts = ChainContractMap::new();
+    for (name, entry) in entries {
+        match contracts.entry(name) {
+            std::collections::btree_map::Entry::Vacant(vacant) => {
+                vacant.insert(entry);
+            }
+            std::collections::btree_map::Entry::Occupied(mut listed) => {
+                if listed.get().start_block != entry.start_block {
+                    let shown = |start_block: Option<u64>| {
+                        start_block.map_or_else(|| "none".to_string(), |block| block.to_string())
+                    };
+                    return Err(anyhow!(
+                        "Contract \"{}\" is listed more than once on chain {chain_id} with \
+                         different start blocks: {} and {}. A contract has one start block per \
+                         chain, so give every entry the same start_block in config.yaml.",
+                        listed.key(),
+                        shown(listed.get().start_block),
+                        shown(entry.start_block),
+                    ));
+                }
+                listed.get_mut().addresses.extend(entry.addresses);
+            }
+        }
+    }
+    Ok(contracts)
 }
 
 #[derive(Debug, PartialEq)]
@@ -1090,7 +1124,7 @@ impl IndexerConfig {
 
                     let sync_source = DataSource::from_evm_network_config(network.clone())?;
 
-                    let contracts: Vec<ChainContract> = network
+                    let entries: Vec<(ContractNameKey, ChainContract)> = network
                         .contracts
                         .as_ref()
                         .unwrap_or(&vec![])
@@ -1105,13 +1139,16 @@ impl IndexerConfig {
                                         .ok_or_else(|| anyhow!("Invalid address {address:?}"))
                                 })
                                 .collect::<Result<_>>()?;
-                            Ok(ChainContract {
-                                name: c.name,
-                                addresses,
-                                start_block: c.start_block,
-                            })
+                            Ok((
+                                c.name,
+                                ChainContract {
+                                    addresses,
+                                    start_block: c.start_block,
+                                },
+                            ))
                         })
                         .collect::<Result<_>>()?;
+                    let contracts = merge_chain_contracts(network.id, entries)?;
 
                     let chain = Chain {
                         id: network.id,
@@ -1255,18 +1292,18 @@ impl IndexerConfig {
                         },
                     };
 
-                    let contracts: Vec<ChainContract> = network
-                        .contracts
-                        .as_ref()
-                        .unwrap_or(&vec![])
-                        .iter()
-                        .cloned()
-                        .map(|c| ChainContract {
-                            name: c.name,
-                            addresses: c.address.into(),
-                            start_block: c.start_block,
-                        })
-                        .collect();
+                    let contracts = merge_chain_contracts(
+                        network.id,
+                        network.contracts.iter().flatten().cloned().map(|c| {
+                            (
+                                c.name,
+                                ChainContract {
+                                    addresses: c.address.into(),
+                                    start_block: c.start_block,
+                                },
+                            )
+                        }),
+                    )?;
 
                     let chain = Chain {
                         id: network.id,
@@ -1309,7 +1346,7 @@ impl IndexerConfig {
 
                 let program_addresses = resolve_svm_program_addresses(svm_config)?;
 
-                let mut chain_contracts: HashMap<u64, Vec<ChainContract>> = HashMap::new();
+                let mut chain_contracts: HashMap<u64, ChainContractMap> = HashMap::new();
                 for program in &svm_config.programs {
                     let svm_abi = resolve_program_schema(program, source)
                         .with_context(|| format!("Program '{}'", program.name))?;
@@ -1343,14 +1380,14 @@ impl IndexerConfig {
                     contracts.insert(contract.name.clone(), contract);
 
                     for (chain_id, address) in &program_addresses[&program.name] {
-                        chain_contracts
-                            .entry(*chain_id)
-                            .or_default()
-                            .push(ChainContract {
-                                name: program.name.clone(),
+                        // Program names are unique, so none is replaced.
+                        chain_contracts.entry(*chain_id).or_default().insert(
+                            program.name.clone(),
+                            ChainContract {
                                 addresses: vec![address.clone()],
                                 start_block: None,
-                            });
+                            },
+                        );
                     }
                 }
 
@@ -1678,12 +1715,11 @@ pub(crate) struct Chain {
     pub max_reorg_depth: Option<u32>,
     pub block_lag: Option<u32>,
     pub block_throttle: Option<u32>,
-    pub contracts: Vec<ChainContract>,
+    pub contracts: ChainContractMap,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ChainContract {
-    pub name: ContractNameKey,
     pub addresses: Vec<String>,
     pub start_block: Option<u64>,
 }
@@ -4697,10 +4733,15 @@ type Foo {
             let chains: Vec<_> = config.chains.values().collect();
             assert_eq!(chains.len(), 1);
             let chain = chains[0];
-            assert_eq!(chain.contracts.len(), 1);
             assert_eq!(
-                chain.contracts[0].addresses,
-                vec!["metaqbxxUerdq28cj1RbAWkYQm3ybzjb6a8bt518x1s".to_string()],
+                chain
+                    .contracts
+                    .values()
+                    .map(|contract| &contract.addresses)
+                    .collect::<Vec<_>>(),
+                vec![&vec![
+                    "metaqbxxUerdq28cj1RbAWkYQm3ybzjb6a8bt518x1s".to_string()
+                ]],
             );
             assert!(matches!(
                 &chain.sync_source,
