@@ -316,10 +316,18 @@ let withFields = (logger: t, fields: 'a) => logger->withFieldsJson(fields->param
 // Every line about one chain names it, so the run's lines can be told apart.
 let withChainId = (logger: t, chainId: ChainId.t) => logger->withFields({"chainId": chainId})
 
-let logAt = (logger: t, level: level, message: string, ~params: option<'a>=?) =>
-  if levelSeverity(level) >= logger.minLevel {
-    let output = logger.output
-    let time = Date.now()
+let takes = (logger: t, level: level) => levelSeverity(level) >= logger.minLevel
+
+// A line as it is now, params and time included, and what writes it:
+// at once, or when it counts.
+let lineAt = (logger: t, level: level, message: string, ~params: option<'a>=?) => {
+  let output = logger.output
+  let time = Date.now()
+  let paramsJson = switch params {
+  | Some(params) => Null.Value(params->paramsToJson)
+  | None => Null.Null
+  }
+  () => {
     output->appendLine(
       ~handOver,
       ~setBytes,
@@ -327,10 +335,7 @@ let logAt = (logger: t, level: level, message: string, ~params: option<'a>=?) =>
       ~time,
       ~message,
       ~boundFieldsJson=logger.boundFieldsJson,
-      ~paramsJson=switch params {
-      | Some(params) => Null.Value(params->paramsToJson)
-      | None => Null.Null
-      },
+      ~paramsJson,
     )
     if output.lines >= maxPendingLines || time -. output.lastFlushTime >= maxPendingMs {
       output.lastFlushTime = time
@@ -343,6 +348,12 @@ let logAt = (logger: t, level: level, message: string, ~params: option<'a>=?) =>
         output->handOver
       })
     }
+  }
+}
+
+let logAt = (logger: t, level: level, message: string, ~params=?) =>
+  if logger->takes(level) {
+    (logger->lineAt(level, message, ~params?))()
   }
 
 let trace = (logger, message, ~params=?) => logger->logAt(#trace, message, ~params?)
@@ -371,9 +382,11 @@ let writeInMemoryLinesToFile = (logger: t, ~path) => {
 let asContextLog = (logger: t, ~holdLine: (unit => unit) => bool=_ => false): Envio.logger => {
   let logAt = (level, message, ~params=?) => {
     let message = message->(Utils.magic: string => unknown)->String.make
-    let write = () => logger->logAt(level, message, ~params?)
-    if !holdLine(write) {
-      write()
+    if logger->takes(level) {
+      let write = logger->lineAt(level, message, ~params?)
+      if !holdLine(write) {
+        write()
+      }
     }
   }
   {
@@ -480,12 +493,9 @@ let routeConsole = (
     consoleClass,
     writableClass,
     formatWithOptions,
-    level =>
-      levelSeverity(level) >= logger.minLevel
-        ? loggerFor(logger)->Nullable.fromOption
-        : Nullable.null,
+    level => logger->takes(level) ? loggerFor(logger)->Nullable.fromOption : Nullable.null,
     (logger, level, message, params) => {
-      let write = () => logger->logAt(level, message, ~params=?params->Nullable.toOption)
+      let write = logger->lineAt(level, message, ~params=?params->Nullable.toOption)
       if !holdLine(write) {
         write()
       }

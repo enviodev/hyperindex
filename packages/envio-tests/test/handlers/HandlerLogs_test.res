@@ -557,3 +557,63 @@ describe("console in a handler", () => {
     )
   })
 })
+
+// A handler's lines are held until its run is known to count. A held line still
+// says what it said when it was written, whatever became of its params since.
+let address = "0x2B2f78c5BF6D9C12Ee1225D5F374aa91204580c3"
+
+@module("viem") external toEventSelector: string => string = "toEventSelector"
+
+let heldLinesChain = ServedEvmChain.serveDuringSuite(
+  ~hyperSyncPort=18818,
+  ~rpcPort=18819,
+  ~height=1,
+  ~logs=[{blockNumber: 1, logIndex: 0, address, topics: [toEventSelector("event Transfer()")]}],
+)
+
+let heldLinesScenario = Scenario.make(
+  ~configYaml=`
+name: held-handler-logs
+contracts:
+  - name: Token
+    events:
+      - event: Transfer()
+chains:${heldLinesChain->ServedEvmChain.chainsYaml(
+      ~hyperSync=[],
+      ~rpc=[1],
+      ~contracts=`
+      - name: Token
+        address: "${address}"`,
+    )}
+`,
+  ~handlers=`
+import { indexer } from "envio";
+
+indexer.onEvent({ contract: "Token", event: "Transfer" }, async ({ context }) => {
+  const totals = { count: 1 };
+  context.log.info("context.log", totals);
+  console.info("console.info", totals);
+  totals.count = 2;
+});
+`,
+)
+
+describe("A held line of a handler", () => {
+  Async.it("keeps the params it was written with", async t => {
+    await heldLinesChain->ServedEvmChain.run(
+      heldLinesScenario,
+      async indexer =>
+        t.expect(
+          indexer.allLogsAsJson()->Array.filterMap(
+            line =>
+              line->Dict.get("level") == Some(String("uinfo"))
+                ? Some((line->Dict.get("msg"), line->Dict.get("count")))
+                : None,
+          ),
+        ).toEqual([
+          (Some(String("context.log")), Some(Number(1.))),
+          (Some(String("console.info")), Some(Number(1.))),
+        ]),
+    )
+  })
+})
