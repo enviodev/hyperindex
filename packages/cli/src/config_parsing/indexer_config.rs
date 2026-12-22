@@ -3454,14 +3454,12 @@ chains:
         );
     }
 
-    // --- validate_entity_storage: per-entity storage routing checks ---
-
     #[test]
     fn a_field_may_be_missing_from_a_response_exactly_when_its_type_is_optional() {
         // Requiring a field the chain leaves out disables the source, and
         // letting a required one through hands a handler an undefined its type
         // rules out.
-        use crate::config_parsing::indexer_config::{FieldSelection, SelectedField};
+        use super::{FieldSelection, SelectedField};
         use crate::ecosystems::evm::fields::{
             BlockField, TransactionField, block_field_missing, transaction_field_missing,
         };
@@ -3511,6 +3509,8 @@ chains:
             )
         );
     }
+
+    // --- validate_entity_storage: per-entity storage routing checks ---
 
     mod entity_storage_validation {
         use super::super::{Storage, validate_entity_storage, validate_relationship_storage};
