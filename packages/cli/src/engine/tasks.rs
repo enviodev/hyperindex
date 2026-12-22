@@ -488,6 +488,41 @@ pub(super) mod tests {
         );
     }
 
+    // Auto-exit sets its end block while queries past it are in flight, and
+    // one of those can still show a reorg.
+    #[test]
+    fn the_run_ends_once_its_last_write_lands_unless_a_reorg_was_found_meanwhile() {
+        let after_the_last_write = |reorg: Reorg| {
+            let mut state = state();
+            state.processing = Processing::Exiting { progressed: false };
+            state.commits.queue.stage_chain_meta(vec![chain_meta(10)]);
+            let writing = tasks_after_doing(&mut state, 0., |state, lent| {
+                state.write_commit(lent, Commit::ChainMeta(Vec::new()));
+            });
+            state.reorg = reorg;
+            let written = tasks_after(
+                &mut state,
+                Outcome::Wrote(Ok(Written {
+                    timings: Vec::new(),
+                    ready_at: None,
+                })),
+                0.,
+            );
+            (writing, written)
+        };
+        let writing = vec!["Write queued".to_string()];
+        assert_eq!(
+            (
+                after_the_last_write(Reorg::None),
+                after_the_last_write(Reorg::FindingDepth { chain_id: 1 }),
+            ),
+            (
+                (writing.clone(), vec!["TellExit".to_string()]),
+                (writing, Vec::new()),
+            )
+        );
+    }
+
     #[test]
     fn a_rollback_waits_for_the_batch_then_for_the_writes_owed_then_reads_storage() {
         let mut state = state();
