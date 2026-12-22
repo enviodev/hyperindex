@@ -80,10 +80,11 @@ describe("A query in flight when a rollback lands", () => {
 
       await indexer.advanceTime(5000)
       await indexer.waitUntilIdle()
+      // Block 101 is the second chain's last checkpoint the rollback keeps.
       t.expect(
         second.pendingItemsQueries->Array.map(({fromBlock, retryCount}) => (fromBlock, retryCount)),
         ~message="only the query planned after the rollback is left to fetch",
-      ).toEqual([(300, 0)])
+      ).toEqual([(102, 0)])
     },
   )
 })
