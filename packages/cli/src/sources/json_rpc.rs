@@ -1,3 +1,6 @@
+//! The JSON-RPC client behind every RPC source: it bounds, sends and times
+//! requests, and tells apart the ways one fails.
+
 use anyhow::{Context, Result};
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use serde::Deserialize;
@@ -8,8 +11,7 @@ use std::collections::HashMap;
 use std::time::Instant;
 use tokio::sync::{Semaphore, SemaphorePermit};
 
-use super::classify::is_rate_limited;
-use crate::ecosystems::evm::rpc_fields::parse_hex_u64;
+use crate::sources::evm_rpc::classify::is_rate_limited;
 use crate::sources::request_stats::{RequestStat, Stats};
 
 /// JSON-RPC level errors are kept separate from transport/parse failures:
@@ -296,11 +298,6 @@ impl JsonRpcClient {
                 ))
             })),
         }
-    }
-
-    pub(crate) async fn get_height(&self) -> Result<u64, RpcError> {
-        let result: String = self.request("eth_blockNumber", json!([])).await?;
-        parse_hex_u64(&result).map_err(RpcError::Other)
     }
 }
 

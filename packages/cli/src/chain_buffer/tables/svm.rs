@@ -244,8 +244,8 @@ pub(crate) const BLOCK_HASH_COLUMN: usize = SvmBlockField::Hash as usize;
 const BLOCK_TIME_COLUMN: usize = SvmBlockField::Time as usize;
 const SLOT_BIT: u64 = 1 << SvmBlockField::Slot as u32;
 
-/// How many transactions HyperSync stores for a slot, which leaves out votes,
-/// and how many of those failed.
+/// How many transactions besides votes, which HyperSync doesn't store, a slot
+/// holds, and how many of those failed.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct SvmTransactionCounts {
     pub total: u64,

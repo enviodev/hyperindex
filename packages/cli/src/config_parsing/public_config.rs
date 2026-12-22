@@ -603,7 +603,26 @@ impl IndexerConfig {
                     } => (Some(hypersync_endpoint_url.clone()), vec![]),
                     indexer_config::DataSource::Svm {
                         hypersync_endpoint_url,
-                    } => (Some(hypersync_endpoint_url.clone()), vec![]),
+                        rpcs,
+                    } => (
+                        Some(hypersync_endpoint_url.clone()),
+                        rpcs.iter()
+                            .map(|rpc| RpcConfig {
+                                url: rpc.url.clone(),
+                                source_for: "fallback",
+                                ws: None,
+                                headers: rpc.headers.clone(),
+                                initial_block_interval: None,
+                                backoff_multiplicative: None,
+                                acceleration_additive: None,
+                                interval_ceiling: None,
+                                backoff_millis: None,
+                                fallback_stall_timeout: None,
+                                query_timeout_millis: None,
+                                polling_interval: None,
+                            })
+                            .collect(),
+                    ),
                 };
 
                 let chain_contracts: BTreeMap<String, ChainContractConfig> = network

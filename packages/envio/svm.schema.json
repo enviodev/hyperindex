@@ -191,10 +191,14 @@
           ]
         },
         "rpc": {
-          "description": "RPC endpoint URL for the Svm cluster. Accepted but unused: instruction sync is served by HyperSync.",
-          "type": [
-            "string",
-            "null"
+          "description": "RPC endpoints to fall back to when HyperSync stalls or fails: a URL, a configuration, or a list of configurations. Every slot is read with a `getBlock` request, so HyperSync stays the main data-source.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RpcSelection"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "start_slot": {
@@ -265,6 +269,66 @@
       "enum": [
         "solana",
         "solana-devnet"
+      ]
+    },
+    "RpcSelection": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "$ref": "#/$defs/Rpc"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Rpc"
+          }
+        }
+      ]
+    },
+    "Rpc": {
+      "type": "object",
+      "properties": {
+        "url": {
+          "description": "The RPC endpoint URL. An entry whose url is empty, for example `${RPC_URL:-}` with the variable unset, is ignored.",
+          "type": "string"
+        },
+        "for": {
+          "description": "What the RPC is used for. Only \"fallback\", the default, is supported.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/For"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "headers": {
+          "description": "Optional HTTP headers sent with every request to this RPC endpoint, e.g. an Authorization bearer token for gated endpoints. Values support ${ENV_VAR} interpolation.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "url"
+      ]
+    },
+    "For": {
+      "description": "The only role an RPC takes: a request per slot is too slow for the main\ndata-source.",
+      "oneOf": [
+        {
+          "description": "Use RPC as a backup for HyperSync, when it stalls or fails.",
+          "type": "string",
+          "const": "fallback"
+        }
       ]
     },
     "StartBlock": {

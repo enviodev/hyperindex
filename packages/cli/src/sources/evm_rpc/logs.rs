@@ -9,11 +9,11 @@ use serde_json::{Value, json};
 
 use super::RawLog;
 use super::classify::is_result_cap_message;
-use super::client::{JsonRpcClient, RpcError};
 use crate::chain_buffer::selection::evm::{
     AddressFreeOrigin, BuiltLogSelection, Emitters, SelectionByAddress,
 };
 use crate::logger::{BoundLogger, Level};
+use crate::sources::json_rpc::{JsonRpcClient, RpcError};
 
 /// What one `eth_getLogs` asked for and the logs it got. A load-balanced
 /// provider serves each request from its own node, so the head checks judge

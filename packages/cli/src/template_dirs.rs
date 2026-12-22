@@ -499,19 +499,10 @@ mod test {
                 IndexerConfig::parse_yaml(&yaml, Some(&schema), &HashMap::new(), &HashMap::new())
                     .unwrap_or_else(|e| panic!("template '{name}' config.yaml must parse: {e:?}"));
 
-            let human: crate::config_parsing::human_config::svm::HumanConfig =
-                serde_yaml::from_str(&yaml).expect("svm human config");
-            for chain in &human.chains {
-                assert!(
-                    chain.rpc.is_none(),
-                    "template '{name}' sets `rpc`, which the runtime ignores. Drop it: the \
-                     chain syncs over HyperSync."
-                );
-            }
-
             for chain in config.chains.values() {
                 let DataSource::Svm {
                     hypersync_endpoint_url,
+                    rpcs: _,
                 } = &chain.sync_source
                 else {
                     panic!("template '{name}' must sync an Svm chain over HyperSync");

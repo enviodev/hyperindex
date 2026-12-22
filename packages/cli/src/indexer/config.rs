@@ -653,8 +653,7 @@ impl RunConfig {
                     ),
                     block_lag: chain.block_lag.map_or(0, i64::from),
                     block_throttle: chain.block_throttle.map_or(0, i64::from),
-                    // Fuel and SVM chains are only ever fetched from HyperSync.
-                    powered_by_hyper_sync: ecosystem != Ecosystem::Evm || chain.hypersync.is_some(),
+                    powered_by_hyper_sync: chain.hypersync.is_some(),
                     contracts: declared_names
                         .iter()
                         // An SVM program the config left off a chain has
@@ -1108,10 +1107,17 @@ pub(crate) mod tests {
                 ),
                 &[],
             ),
-            // SVM fetches from HyperSync only.
             sources_of(
                 &svm(
                     "  - id: solana\n    start_slot: 0\n    rpc: https://api.mainnet-beta.solana.com\n",
+                    PROGRAM,
+                ),
+                &[],
+            ),
+            sources_of(
+                &svm(
+                    "  - id: solana\n    start_slot: 0\n    rpc:\n      - url: ${ENVIO_RPC_URL:-}\n      \
+                     - url: https://rpc.example.test//\n        for: fallback\n",
                     PROGRAM,
                 ),
                 &[],
@@ -1150,7 +1156,24 @@ pub(crate) mod tests {
                     ),
                 ],
                 vec![(7565164, hyper_sync("https://custom.hypersync.test"), vec![])],
-                vec![(7565164, hyper_sync("https://solana.hypersync.xyz"), vec![])],
+                vec![(
+                    7565164,
+                    hyper_sync("https://solana.hypersync.xyz"),
+                    vec![(
+                        "https://api.mainnet-beta.solana.com".to_string(),
+                        SourceFor::Fallback,
+                        None
+                    )]
+                )],
+                vec![(
+                    7565164,
+                    hyper_sync("https://solana.hypersync.xyz"),
+                    vec![(
+                        "https://rpc.example.test".to_string(),
+                        SourceFor::Fallback,
+                        None
+                    )]
+                )],
             ]
         );
     }

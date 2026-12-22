@@ -4,8 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-mod classify;
-pub(crate) mod client;
+pub(super) mod classify;
 mod enrich;
 mod head_checks;
 mod inflight;
@@ -26,11 +25,11 @@ use crate::ecosystems::evm::fields::BlockField;
 use crate::ecosystems::evm::rpc_fields::{self, parse_hex_u64};
 use crate::logger::{BoundLogger, Level};
 use crate::sources::failure::{ClientError, SourceFailure, block_u32};
+use crate::sources::json_rpc::{JsonRpcClient, RpcError};
 use crate::sources::request_stats::RequestStat;
 use classify::{
     is_response_too_large_message, is_unsupported_request, suggested_block_interval_from_message,
 };
-use client::{JsonRpcClient, RpcError};
 use enrich::{
     BlockRead, EnrichError, EnrichRequest, Fetches, LogTimestampTrust, PageRefs, SelectedFields,
 };
@@ -459,7 +458,11 @@ impl EvmRpcClient {
     /// The chain's height. A poll that failed still cost a request, so its
     /// timing comes back either way.
     pub(crate) async fn get_height(&self) -> (Result<u64, ClientError>, Vec<RequestStat>) {
-        let result = self.inner.get_height().await;
+        let result: Result<u64, RpcError> = self
+            .inner
+            .request("eth_blockNumber", serde_json::json!([]))
+            .await
+            .and_then(|height: String| parse_hex_u64(&height).map_err(RpcError::Other));
         (
             result.map_err(|err| ClientError::Other(anyhow::anyhow!(err.to_string()))),
             self.inner.take_stats(),
