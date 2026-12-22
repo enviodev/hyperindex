@@ -9,7 +9,6 @@
 
 type t = {
   stat: option<HostState.handlerStat>,
-  reads: LearnedReads.t,
   // The batch the rest is for.
   mutable batch: int,
   mutable runsAhead: bool,
@@ -38,7 +37,6 @@ let maxBackoff = 64
 // for.
 let make = (~stat, ~runsAhead=true): t => {
   stat,
-  reads: LearnedReads.make(),
   batch: 0,
   runsAhead,
   inOrderSeconds: 0.,
@@ -67,7 +65,6 @@ let startBatch = (profile: t, ~batch) =>
     profile.inOrderSeconds = 0.
     profile.stalledSeconds = 0.
     profile.waits = 0
-    profile.reads->LearnedReads.startBatch
   }
 
 let noteWait = (profile: t) => profile.waits = profile.waits + 1

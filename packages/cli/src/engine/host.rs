@@ -75,6 +75,10 @@ pub struct BatchToRun {
     /// The chains whose rows keep history in this batch. A row of any other is
     /// staged once, as the batch leaves it.
     pub history_chain_ids: Vec<i64>,
+    /// The rows its handlers are known to read by id.
+    pub rows: Vec<RowsOfBatch>,
+    /// What storage was asked for them.
+    pub storage_reads: Vec<StorageRead>,
     /// Every chain is ready: what `context.chain` says.
     pub is_realtime: bool,
 }
@@ -122,6 +126,28 @@ pub struct FoundRows {
     /// The ids, by position, only storage can answer. An id neither here nor
     /// among the rows has none.
     pub unknown: Vec<u32>,
+}
+
+/// Rows of an entity within one chain scope a batch is handed over with.
+#[napi(object, object_from_js = false)]
+pub struct RowsOfBatch {
+    pub entity: u32,
+    /// The scope's chain, for a per-chain entity.
+    pub chain_id: Option<i64>,
+    pub rows: QueryResult,
+    /// The ids looked for that have no row.
+    pub absent: Vec<String>,
+}
+
+/// One read of an entity's rows by id, for its metrics.
+#[napi(object, object_from_js = false)]
+pub struct StorageRead {
+    pub entity: u32,
+    /// The scope's chain, for a per-chain entity.
+    pub chain_id: Option<i64>,
+    pub ids: u32,
+    pub rows: u32,
+    pub seconds: f64,
 }
 
 /// The rows of an entity within one chain scope a rollback changed.

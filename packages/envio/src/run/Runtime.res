@@ -113,6 +113,18 @@ type chainItems = {chainId: ChainId.t, items: ChainBuffer.builtItems}
 
 type diffCheckpoint = {chainId: ChainId.t, checkpointId: Internal.checkpointId}
 
+// Rows of an entity within one chain scope a batch comes with, and the ids
+// looked for that have none.
+type rowsOfBatch = {
+  entity: int,
+  chainId?: ChainId.t,
+  rows: StorageClient.queryResult,
+  absent: array<string>,
+}
+
+// One read of an entity's rows by id, for its metrics.
+type storageRead = {entity: int, chainId?: ChainId.t, ids: int, rows: int, seconds: float}
+
 // A batch to run: its items by chain in the order they run, and the blocks
 // they cover as columns, with the checkpoint each block's rows are staged at.
 type batch = {
@@ -127,6 +139,10 @@ type batch = {
   diffCheckpoints: array<diffCheckpoint>,
   // The chains whose rows keep history in this batch.
   historyChainIds: array<ChainId.t>,
+  // The rows its handlers are known to read by id.
+  rows: array<rowsOfBatch>,
+  // What storage was asked for them.
+  storageReads: array<storageRead>,
   // Every chain is ready: what `context.chain` says.
   isRealtime: bool,
 }
@@ -249,6 +265,9 @@ external findRows: (
   ~entity: int,
   ~chainId: option<ChainId.t>,
   ~ids: array<string>,
+  // The batch's items whose runs asked for each id, -1 for an onRollback's:
+  // what a handler asks for, the next batch comes with.
+  ~items: array<int>,
 ) => foundRows = "findRows"
 // Reads the rows a batch's handlers missed: the `Rows` request numbered
 // `read` hands them back.

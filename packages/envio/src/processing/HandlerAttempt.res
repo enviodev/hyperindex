@@ -26,8 +26,10 @@ type written = {
 }
 
 type rec t = {
-  // Its event's place in the batch.
+  // Its place among the runs the batch keeps.
   position: int,
+  // The batch's item it is for, None for an onRollback.
+  item: option<int>,
   isInOrder: bool,
   // How many runs the batch had kept when this one started.
   startedAt: int,
@@ -74,8 +76,9 @@ and rows = {
   noteWait: t => unit,
 }
 
-let make = (~position, ~isInOrder, ~startedAt, ~isPreload, ~rows): t => {
+let make = (~position, ~item, ~isInOrder, ~startedAt, ~isPreload, ~rows): t => {
   position,
+  item,
   isInOrder,
   startedAt,
   isPreload,

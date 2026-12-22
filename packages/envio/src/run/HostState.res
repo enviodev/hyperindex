@@ -626,6 +626,16 @@ let endStorageLoad = (state: t, timerRef, ~storage, ~operation, ~whereSize, ~siz
   stat.size = stat.size +. size->Int.toFloat
 }
 
+// A read Rust made ahead of a batch.
+let recordStorageLoad = (state: t, ~storage, ~operation, ~seconds, ~whereSize, ~size) => {
+  let stat = state->getStorageLoadStat(~storage, ~operation)
+  stat.seconds = stat.seconds +. seconds
+  stat.secondsTotal = stat.secondsTotal +. seconds
+  stat.count = stat.count +. 1.
+  stat.whereSize = stat.whereSize +. whereSize->Int.toFloat
+  stat.size = stat.size +. size->Int.toFloat
+}
+
 // --- Store domain operations. ---
 
 // Keeps the rollback for the next batch's onRollback handlers. A chain moved by

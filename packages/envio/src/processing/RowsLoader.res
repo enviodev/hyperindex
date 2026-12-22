@@ -1,14 +1,21 @@
-// Brings the rows a batch's runs miss into the batch's tables. Rust has most
-// of them at hand, written or read by an earlier batch, or knows there are
-// none, and hands them over at once. The rest are read from storage, every one
-// missed until the runs have nothing left to do in one go. A row or a filter
-// some read in flight brings is waited for, not read again.
+// Brings the rows a batch's runs miss into the batch's tables. The batch came
+// with those Rust knew its handlers read. Of the others, Rust has most at hand,
+// written or read by an earlier batch, or knows there are none, and hands them
+// over at once. The rest are read from storage, every one missed until the runs
+// have nothing left to do in one go. A row or a filter some read in flight
+// brings is waited for, not read again.
+
+type asked = {
+  miss: HandlerAttempt.miss,
+  // The batch's item whose run asked, None for an onRollback's.
+  item: option<int>,
+}
 
 type read = {
-  // Asked for by runs started ahead, or before any run: on rows an earlier
-  // event may be about to change, so what storage refuses of it is no error.
+  // Asked for by runs started ahead: on rows an earlier event may be about to
+  // change, so what storage refuses of it is no error.
   isAhead: bool,
-  misses: array<HandlerAttempt.miss>,
+  asked: array<asked>,
   // What it brings, as `inFlight` has it.
   keys: array<(InMemoryTable.Entity.t, string)>,
   // Settled once the rows are in the tables.
@@ -47,6 +54,9 @@ let scopeSuffix = (scope: Internal.chainScope) =>
   | Chain(chainId) => `.${chainId->ChainId.toString}`
   }
 
+let getOperation = (entityConfig: Internal.entityConfig, ~scope) =>
+  `${entityConfig.name}.get${scope->scopeSuffix}`
+
 let tableOf = (loader: t, miss: HandlerAttempt.miss) =>
   switch miss {
   | ById({entityConfig, scope}) | ByFilter({entityConfig, scope}) =>
@@ -83,6 +93,20 @@ let failWith = (loader: t, exn) => {
   throw(exn)
 }
 
+// Puts the rows of a table Rust handed over into it.
+let putRows = (hostState, ~table, ~entityConfig, rows) =>
+  hostState
+  ->HostState.runtime
+  ->Storage.readRowsOrThrow(~entityConfig, ~conditions=[], rows)
+  ->Array.forEach(entity =>
+    table->InMemoryTable.Entity.initValue(
+      ~entityId=entity.id->EntityId.unsafeOfString,
+      ~entity=Some(entity),
+    )
+  )
+
+type wanted = {entityId: EntityId.t, wantedBy: option<int>}
+
 // Puts what Rust knows of the ids into the table and returns the ids only
 // storage can answer.
 let find = (
@@ -90,54 +114,50 @@ let find = (
   ~table: InMemoryTable.Entity.t,
   ~entityConfig: Internal.entityConfig,
   ~scope: Internal.chainScope,
-  ids: array<EntityId.t>,
+  wanted: array<wanted>,
 ) => {
   let runtime = loader.hostState->HostState.runtime
   let {?rows, unknown} =
     runtime->Runtime.findRows(
       ~entity=entityConfig.index,
       ~chainId=scope->Internal.chainScopeChainId,
-      ~ids=ids->Array.map(id => id->LoadFilter.idTextOrThrow(~table=entityConfig.table)),
+      ~ids=wanted->Array.map(({entityId}) =>
+        entityId->LoadFilter.idTextOrThrow(~table=entityConfig.table)
+      ),
+      ~items=wanted->Array.map(({wantedBy}) => wantedBy->Option.getOr(-1)),
     )
   switch rows {
   | Some(rows) =>
-    switch runtime->Storage.readRowsOrThrow(~entityConfig, ~conditions=[], rows) {
-    | entities =>
-      entities->Array.forEach(entity =>
-        table->InMemoryTable.Entity.initValue(
-          ~entityId=entity.id->EntityId.unsafeOfString,
-          ~entity=Some(entity),
-        )
-      )
-    | exception exn => loader->failWith(exn)
+    try loader.hostState->putRows(~table, ~entityConfig, rows) catch {
+    | exn => loader->failWith(exn)
     }
   | None => ()
   }
   // Every id neither found, and so in the table by now, nor unknown has no row.
   let nextUnknown = ref(0)
-  ids->Array.forEachWithIndex((entityId, position) =>
+  wanted->Array.forEachWithIndex(({entityId}, position) =>
     if unknown->Array.get(nextUnknown.contents) === Some(position) {
       nextUnknown := nextUnknown.contents + 1
     } else {
       table->InMemoryTable.Entity.initValue(~entityId, ~entity=None)
     }
   )
-  unknown->Array.map(position => ids->Array.getUnsafe(position))
+  unknown->Array.map(position => (wanted->Array.getUnsafe(position)).entityId)
 }
 
 type idGroup = {
   entityConfig: Internal.entityConfig,
   scope: Internal.chainScope,
-  ids: array<EntityId.t>,
+  wanted: array<wanted>,
   seen: Utils.Set.t<string>,
 }
 
 // `find` for every miss of a row, all of an entity's at once: the misses only
 // storage can answer.
-let findAll = (loader: t, misses: array<HandlerAttempt.miss>) => {
+let findAll = (loader: t, asked: array<asked>) => {
   let groups: Map.t<InMemoryTable.Entity.t, idGroup> = Map.make()
   let unknown = []
-  misses->Array.forEach(miss =>
+  asked->Array.forEach(({miss, item}) =>
     switch miss {
     | ByFilter(_) => unknown->Array.push(miss)->ignore
     | ById({entityConfig, scope, entityId}) =>
@@ -147,20 +167,20 @@ let findAll = (loader: t, misses: array<HandlerAttempt.miss>) => {
         let group = switch groups->Map.get(table) {
         | Some(group) => group
         | None =>
-          let group = {entityConfig, scope, ids: [], seen: Utils.Set.make()}
+          let group = {entityConfig, scope, wanted: [], seen: Utils.Set.make()}
           groups->Map.set(table, group)
           group
         }
         if !(group.seen->Utils.Set.has(key)) {
           group.seen->Utils.Set.add(key)->ignore
-          group.ids->Array.push(entityId)->ignore
+          group.wanted->Array.push({entityId, wantedBy: item})->ignore
         }
       }
     }
   )
-  groups->Map.forEachWithKey(({entityConfig, scope, ids}, table) =>
+  groups->Map.forEachWithKey(({entityConfig, scope, wanted}, table) =>
     loader
-    ->find(~table, ~entityConfig, ~scope, ids)
+    ->find(~table, ~entityConfig, ~scope, wanted)
     ->Array.forEach(entityId =>
       unknown->Array.push(HandlerAttempt.ById({entityConfig, scope, entityId}))->ignore
     )
@@ -234,7 +254,7 @@ let load = async (loader: t, misses) => {
           entityConfig,
           scope,
           EntityFilter.byIds(ids->(Utils.magic: array<EntityId.t> => array<string>)),
-          `${entityConfig.name}.get${scope->scopeSuffix}`,
+          entityConfig->getOperation(~scope),
           ids->Array.length,
         )
       | Filter({entityConfig, scope, filter}) => (
@@ -308,11 +328,11 @@ let makeRead = (~isAhead): read => {
   })
   // Handled by whatever waits on it, which may be nothing by then.
   promise->Promise.catch(_ => Promise.resolve())->ignore
-  {isAhead, misses: [], keys: [], promise, resolve: resolveRef.contents, reject: rejectRef.contents}
+  {isAhead, asked: [], keys: [], promise, resolve: resolveRef.contents, reject: rejectRef.contents}
 }
 
-let addTo = (loader: t, read: read, ~table, ~key, miss) => {
-  read.misses->Array.push(miss)->ignore
+let addTo = (loader: t, read: read, ~table, ~key, asked) => {
+  read.asked->Array.push(asked)->ignore
   read.keys->Array.push((table, key))->ignore
   let reads = switch loader.inFlight->Map.get(table) {
   | Some(reads) => reads
@@ -344,7 +364,7 @@ let fail = (loader: t, read: read, exn) => {
     loader.failure = Some(exn)
   }
   loader->endRead(read)
-  read.misses->Array.forEach(miss =>
+  read.asked->Array.forEach(({miss}) =>
     switch miss {
     | ById(_) => ()
     | ByFilter({entityConfig, filter}) =>
@@ -372,7 +392,7 @@ let start = (loader: t, read: read) => {
   } else {
     loader.nextInOrder = None
   }
-  switch loader->findAll(read.misses) {
+  switch loader->findAll(read.asked) {
   | [] => loader->land(read)
   | misses => loader->loadInto(read, ~misses)
   | exception exn => loader->fail(read, exn)
@@ -390,7 +410,9 @@ let bring = (loader: t, attempt: HandlerAttempt.t, miss: HandlerAttempt.miss) =>
   | None =>
     let isUnknown = switch miss {
     | ById({entityConfig, scope, entityId}) if attempt.isInOrder =>
-      loader->find(~table, ~entityConfig, ~scope, [entityId])->Utils.Array.notEmpty
+      loader
+      ->find(~table, ~entityConfig, ~scope, [{entityId, wantedBy: attempt.item}])
+      ->Utils.Array.notEmpty
     | ById(_) | ByFilter(_) => true
     }
     if isUnknown {
@@ -406,7 +428,7 @@ let bring = (loader: t, attempt: HandlerAttempt.t, miss: HandlerAttempt.miss) =>
         setImmediate(() => loader->start(read))
         read
       }
-      loader->addTo(read, ~table, ~key, miss)
+      loader->addTo(read, ~table, ~key, {miss, item: attempt.item})
       read.promise->Null.make
     } else {
       Null.null
@@ -414,38 +436,36 @@ let bring = (loader: t, attempt: HandlerAttempt.t, miss: HandlerAttempt.miss) =>
   }
 }
 
-// Brings the rows the batch will need, before any run asks. Null when Rust
-// had them all.
-let bringAhead = (loader: t, misses: array<HandlerAttempt.miss>) => {
-  let pending: Set.t<promise<unit>> = Set.make()
-  let unknown = []
-  let read = makeRead(~isAhead=true)
-  loader
-  ->findAll(misses)
-  ->Array.forEach(miss => {
-    let table = loader->tableOf(miss)
-    let key = keyOf(~table, miss)
-    switch loader->inFlightOf(~table, ~key) {
-    | Some(read) => pending->Set.add(read.promise)
-    | None =>
-      unknown->Array.push(miss)->ignore
-      loader->addTo(read, ~table, ~key, miss)
-    }
+// Puts the rows the batch came with into its tables, before any run.
+let putBatchRows = (
+  hostState: HostState.t,
+  ~rows: array<Runtime.rowsOfBatch>,
+  ~storageReads: array<Runtime.storageRead>,
+) => {
+  let entityOf = index =>
+    (hostState->HostState.config).userEntities
+    ->Array.find(entityConfig => entityConfig.index === index)
+    ->Option.getOrThrow
+  rows->Array.forEach(({entity, ?chainId, rows, absent}) => {
+    let entityConfig = entity->entityOf
+    let table =
+      hostState->InMemoryStore.getInMemTable(~entityConfig, ~scope=chainId->Internal.chainScopeOf)
+    hostState->putRows(~table, ~entityConfig, rows)
+    absent->Array.forEach(entityId =>
+      table->InMemoryTable.Entity.initValue(
+        ~entityId=entityId->EntityId.unsafeOfString,
+        ~entity=None,
+      )
+    )
   })
-  if unknown->Utils.Array.notEmpty {
-    pending->Set.add(read.promise)
-    loader->loadInto(read, ~misses=unknown)
-  }
-  switch pending->Set.size {
-  | 0 => Null.null
-  | _ =>
-    pending
-    ->Set.values
-    ->Iterator.toArray
-    // The run that asks for what failed hears of it.
-    ->Array.map(promise => promise->Promise.catch(_ => Promise.resolve()))
-    ->Promise.all
-    ->Promise.thenResolve(_ => ())
-    ->Null.make
-  }
+  storageReads->Array.forEach(({entity, ?chainId, ids, rows, seconds}) => {
+    let entityConfig = entity->entityOf
+    hostState->HostState.recordStorageLoad(
+      ~storage=(hostState->HostState.storage).entityStoreName(entityConfig),
+      ~operation=entityConfig->getOperation(~scope=chainId->Internal.chainScopeOf),
+      ~seconds,
+      ~whereSize=ids,
+      ~size=rows,
+    )
+  })
 }

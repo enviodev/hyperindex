@@ -658,6 +658,12 @@ let chainScopeChainId = scope =>
   | Chain(chainId) => Some(chainId)
   }
 
+let chainScopeOf = chainId =>
+  switch chainId {
+  | None => CrossChain
+  | Some(chainId) => Chain(chainId)
+  }
+
 // A copy of the entity carrying the chain-id column a per-chain entity's row
 // needs. Never mutates the handler's object, which stays in the in-memory table.
 let stampChainId = (entity: entity, ~fieldName, ~chainId: ChainId.t): entity =>

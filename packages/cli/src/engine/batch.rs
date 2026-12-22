@@ -7,7 +7,9 @@ use std::collections::HashMap;
 use std::time::Instant;
 
 use anyhow::Result;
+use tokio::sync::oneshot;
 
+use super::batch_rows::ExpectedRows;
 use crate::chain_buffer::{ChainBuffer, HeldItems};
 use crate::js_number::u64_to_js;
 
@@ -114,7 +116,9 @@ pub(crate) struct Prebuilt {
     pub(crate) from_block: i64,
     pub(crate) max_block: i64,
     pub(crate) target_items: u32,
-    pub(crate) items: tokio::sync::oneshot::Receiver<Result<HeldItems>>,
+    pub(crate) items: oneshot::Receiver<Result<HeldItems>>,
+    /// The rows the items' handlers will read, once they are in memory.
+    pub(crate) expected_rows: oneshot::Receiver<ExpectedRows>,
 }
 
 /// Where a batch leaves a chain it moved.
@@ -138,6 +142,8 @@ pub(crate) struct ChainItems {
     pub(crate) items: HeldItems,
     /// Seconds spent building them.
     pub(crate) parse_seconds: f64,
+    /// The rows their handlers will read, for items built ahead.
+    pub(crate) expected_rows: Option<oneshot::Receiver<ExpectedRows>>,
 }
 
 pub(crate) struct Batch {
@@ -226,7 +232,10 @@ pub(crate) fn sort_for_batch(chains: &[ChainOrderInput], target_items: u32) -> V
     order
 }
 
-async fn build_items(chain: &mut ChainBeforeBatch, target_items: u32) -> Result<HeldItems> {
+async fn build_items(
+    chain: &mut ChainBeforeBatch,
+    target_items: u32,
+) -> Result<(HeldItems, Option<oneshot::Receiver<ExpectedRows>>)> {
     let from_block = chain.progress_block_number + 1;
     let max_block = chain.buffer_block_number;
     if let Some(prebuilt) = chain.prebuilt.take()
@@ -235,12 +244,13 @@ async fn build_items(chain: &mut ChainBeforeBatch, target_items: u32) -> Result<
         && prebuilt.target_items == target_items
         && let Ok(built) = prebuilt.items.await
     {
-        return built;
+        return Ok((built?, Some(prebuilt.expected_rows)));
     }
-    chain
+    let built = chain
         .buffer
         .build_handlers(from_block, max_block, target_items)
-        .await
+        .await?;
+    Ok((built, None))
 }
 
 /// Builds a batch from `chains`, by chain id. Within a chain, checkpoints
@@ -284,15 +294,17 @@ pub(crate) async fn make(
             (None, max_block)
         } else {
             let started = Instant::now();
-            let items = build_items(chain, target_items - total_batch_size).await?;
+            let (items, expected_rows) =
+                build_items(chain, target_items - total_batch_size).await?;
             let last_block = items.last_block().unwrap_or(max_block);
-            (Some((items, started.elapsed().as_secs_f64())), last_block)
+            let parse_seconds = started.elapsed().as_secs_f64();
+            (Some((items, expected_rows, parse_seconds)), last_block)
         };
 
         let mut previous_block = chain.progress_block_number;
         let mut batch_size = 0;
         let mut events_processed = 0;
-        if let Some((items, parse_seconds)) = items {
+        if let Some((items, expected_rows, parse_seconds)) = items {
             let mut previous_log = None;
             for meta in &items.meta {
                 let block_number = u64_to_js(meta.block_number);
@@ -332,6 +344,7 @@ pub(crate) async fn make(
                     chain_id,
                     items,
                     parse_seconds,
+                    expected_rows,
                 });
             }
         }

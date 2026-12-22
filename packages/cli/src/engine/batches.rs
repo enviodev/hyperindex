@@ -6,6 +6,7 @@ use std::sync::Arc;
 use anyhow::{Context as _, Result};
 
 use super::batch::{self, Batch, Prebuilt};
+use super::batch_rows::ExpectedRows;
 use napi::bindgen_prelude::BigInt;
 
 use super::commits::{
@@ -156,7 +157,18 @@ impl Engine {
                 state.reorg_epoch,
             )
         };
-        let batch = batch::make(chains, self.config.batch_size, is_realtime_before).await?;
+        let mut batch = batch::make(chains, self.config.batch_size, is_realtime_before).await?;
+        let mut expected = Vec::with_capacity(batch.chains.len());
+        for chain in &mut batch.chains {
+            expected.push(match chain.expected_rows.take() {
+                // Nothing when reading ahead failed: the handlers ask instead.
+                Some(expected_rows) => expected_rows.await.unwrap_or_default(),
+                None => {
+                    self.expected_rows(chain.chain_id, &chain.items.events)
+                        .await?
+                }
+            });
+        }
         {
             let mut state = self.state();
             for chain_items in &batch.chains {
@@ -172,13 +184,19 @@ impl Engine {
                 return Ok(());
             }
         }
-        self.process_built_batch(batch, is_in_reorg_threshold_before, is_realtime_before)
-            .await
+        self.process_built_batch(
+            batch,
+            expected,
+            is_in_reorg_threshold_before,
+            is_realtime_before,
+        )
+        .await
     }
 
     async fn process_built_batch(
         self: &Arc<Self>,
         batch: Batch,
+        expected: Vec<ExpectedRows>,
         is_in_reorg_threshold_before: bool,
         is_realtime_before: bool,
     ) -> Step {
@@ -233,7 +251,7 @@ impl Engine {
         // and the batch's progress only progress fields.
         self.report_processing(ProcessingEvent::MovedChains);
 
-        let batch = self.ask_to_run(batch).await?;
+        let batch = self.ask_to_run(batch, expected).await?;
         let should_finalize_indexes = {
             let mut state = self.state();
             state.processed_batches_count += 1;
@@ -284,13 +302,24 @@ impl Engine {
 
     /// Hands the batch to JavaScript, waits for its handlers to run and
     /// queues the write of what they staged. Returns what Rust keeps of it.
-    pub(super) async fn ask_to_run(self: &Arc<Self>, batch: Batch) -> Step<Batch> {
+    pub(super) async fn ask_to_run(
+        self: &Arc<Self>,
+        batch: Batch,
+        expected: Vec<ExpectedRows>,
+    ) -> Step<Batch> {
+        let rows = self.rows_of(expected)?;
+        let events = batch
+            .chains
+            .iter()
+            .map(|chain| (chain.chain_id, chain.items.events.clone()))
+            .collect();
         let addresses = self.drain_registered_addresses(&batch)?;
         // Numbered when it is handed over, with no await before: a batch
         // carries the rollback executed before it, whose diff takes the first
         // ids, and a reorg found later drains it before it reads storage.
-        let (rollback, diff_checkpoints, checkpoint_ids, is_realtime) = {
+        let (rollback, diff_checkpoints, checkpoint_ids, is_realtime, storage_reads) = {
             let mut state = self.state();
+            state.running = state.running.next(events);
             let rollback = state.commits.pending_rollback.take();
             let diff_blocks = rollback
                 .as_ref()
@@ -301,7 +330,13 @@ impl Engine {
                 .allocate(diff_blocks, &batch.checkpoints.chain_ids);
             // Every chain is ready: what `context.chain` says.
             let is_realtime = state.chains.iter().all(ChainState::is_ready);
-            (rollback, diff_checkpoints, checkpoint_ids, is_realtime)
+            (
+                rollback,
+                diff_checkpoints,
+                checkpoint_ids,
+                is_realtime,
+                std::mem::take(&mut state.storage_reads),
+            )
         };
         let Batch {
             total_batch_size,
@@ -348,6 +383,8 @@ impl Engine {
                 .filter(|&(_, &keeps)| keeps)
                 .map(|(&chain_id, _)| u64_to_js(chain_id))
                 .collect(),
+            rows: Vec::new(),
+            storage_reads,
             is_realtime,
         };
         // Handed over only once the request is made: a request a stopped host
@@ -363,6 +400,10 @@ impl Engine {
                             chain_id,
                             items: items.hand_over(),
                         })
+                        .collect(),
+                    rows: rows
+                        .into_iter()
+                        .map(|rows| rows.hand_over(&self.commit.staging))
                         .collect(),
                     ..to_run
                 },
@@ -413,6 +454,7 @@ impl Engine {
                     chain_id,
                     items: crate::chain_buffer::HeldItems::meta_only(meta),
                     parse_seconds: 0.,
+                    expected_rows: None,
                 })
                 .collect(),
             progressed_chains,
@@ -513,7 +555,7 @@ impl Engine {
     }
 
     /// Builds ahead the items of the chain the next batch starts with.
-    fn prebuild_next_batch(&self, state: &mut IndexerState) {
+    fn prebuild_next_batch(self: &Arc<Self>, state: &mut IndexerState) {
         let target_items = self.config.batch_size;
         let inputs: Vec<_> = self
             .chains
@@ -538,19 +580,28 @@ impl Engine {
             state.chains[first].prebuilt = None;
             return;
         }
-        let (sender, receiver) = tokio::sync::oneshot::channel();
+        let (sender, items) = tokio::sync::oneshot::channel();
+        let (rows_sender, expected_rows) = tokio::sync::oneshot::channel();
         state.chains[first].prebuilt = Some(Prebuilt {
             from_block,
             max_block,
             target_items,
-            items: receiver,
+            items,
+            expected_rows,
         });
+        let engine = self.clone();
+        let chain_id = self.chains[first].config.chain_id;
         self.clock.spawn(Box::pin(async move {
-            let _ = sender.send(
-                buffer
-                    .build_handlers(from_block, max_block, target_items)
-                    .await,
-            );
+            let built = buffer
+                .build_handlers(from_block, max_block, target_items)
+                .await;
+            let events = built.as_ref().ok().map(|items| items.events.clone());
+            let _ = sender.send(built);
+            if let Some(events) = events
+                && let Ok(expected) = engine.expected_rows(chain_id, &events).await
+            {
+                let _ = rows_sender.send(expected);
+            }
         }));
     }
 }

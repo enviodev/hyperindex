@@ -6,11 +6,13 @@
 use std::collections::BTreeMap;
 
 use super::batch::{Batch, Prebuilt};
+use super::batch_rows::RunningBatch;
 use super::checkpoints::SafeCheckpointTracking;
 use super::commits::{CheckpointIds, CommitQueue, PendingRollback};
 use super::entities::EntityRows;
 use super::entity_rows::StagedChanges;
-use super::host::RuntimeActivity;
+use super::host::{RuntimeActivity, StorageRead};
+use super::learned_reads::LearnedReads;
 use super::prune::PruneSchedule;
 use super::rollback::RolledBack;
 use super::tasks::Tasks;
@@ -347,6 +349,10 @@ pub(crate) struct IndexerState {
     pub(crate) chains: Vec<ChainState>,
     /// The entity rows handlers read, kept between batches.
     pub(crate) entities: EntityRows<StagedChanges>,
+    pub(crate) learned_reads: LearnedReads,
+    pub(super) running: RunningBatch,
+    /// What reading ahead for the next batch took, for its metrics.
+    pub(crate) storage_reads: Vec<StorageRead>,
     /// Queued by `handle`, handed out by `poll_task`.
     pub(super) tasks: Tasks,
 }
@@ -381,6 +387,9 @@ impl IndexerState {
             counters: RunCounters::default(),
             chains,
             entities,
+            learned_reads: LearnedReads::default(),
+            running: RunningBatch::default(),
+            storage_reads: Vec::new(),
             tasks: Tasks::default(),
         }
     }

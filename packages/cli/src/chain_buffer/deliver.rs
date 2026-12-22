@@ -329,8 +329,9 @@ fn seal(columns: &[ColumnRead], arena: &mut Arena) -> Result<ArenaShape> {
     Ok(shape)
 }
 
-/// Lays built items out as arenas and holds them for JavaScript.
-pub(crate) fn lay_out(built: Built, dispatch: &Dispatch) -> Result<BuiltItems> {
+/// Lays built items out as arenas and holds them for JavaScript. Hands the
+/// items back, for what Rust keeps of them.
+pub(crate) fn lay_out(built: Built, dispatch: &Dispatch) -> Result<(BuiltItems, Vec<Item>)> {
     let Built {
         items,
         links,
@@ -608,7 +609,7 @@ pub(crate) fn lay_out(built: Built, dispatch: &Dispatch) -> Result<BuiltItems> {
         }
         None => None,
     };
-    Ok(BuiltItems {
+    let laid_out = BuiltItems {
         handle: hold(arenas)?,
         items: items_shape,
         params: params_shapes,
@@ -619,7 +620,8 @@ pub(crate) fn lay_out(built: Built, dispatch: &Dispatch) -> Result<BuiltItems> {
         blocks,
         tapes,
         last_block: last_block.map(u64_to_js),
-    })
+    };
+    Ok((laid_out, items))
 }
 
 /// The item's callbacks' slots and, for an event, its place in the config;

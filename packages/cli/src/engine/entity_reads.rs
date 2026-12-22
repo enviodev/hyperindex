@@ -53,7 +53,7 @@ pub(super) fn shaped_entities(schema: &Schema) -> Result<Vec<(Arc<Entity>, Shape
 }
 
 impl Engine {
-    fn entity_of(&self, index: u32) -> Result<&(Arc<Entity>, Shape)> {
+    pub(super) fn entity_of(&self, index: u32) -> Result<&(Arc<Entity>, Shape)> {
         self.entities
             .get(index as usize)
             .with_context(|| format!("No entity is numbered {index}"))
@@ -67,7 +67,8 @@ impl Engine {
         &self,
         entity_index: u32,
         chain_id: Option<u64>,
-        ids: Vec<String>,
+        ids: &[String],
+        items: &[i32],
     ) -> Result<FoundRows> {
         let (entity, shape) = self.entity_of(entity_index)?;
         let table = Table {
@@ -77,7 +78,7 @@ impl Engine {
         let mut rows = Vec::with_capacity(ids.len());
         let mut unknown = Vec::new();
         let mut asked = Vec::with_capacity(ids.len());
-        let keys = (0u32..).zip(&ids).filter_map(|(position, id)| {
+        let keys = (0u32..).zip(ids).filter_map(|(position, id)| {
             let key = shape.key_of_text(id);
             // Text no id reads as is storage's to refuse.
             match key {
@@ -88,7 +89,15 @@ impl Engine {
         });
         let keys: Vec<_> = keys.collect();
         let mut asked = asked.into_iter();
-        self.state().entities.find(table, keys, |found| {
+        let mut state = self.state();
+        self.learn_reads(
+            &mut state,
+            entity_index,
+            ids.iter()
+                .zip(items)
+                .map(|(id, &item)| (id.as_str(), u32::try_from(item).ok())),
+        );
+        state.entities.find(table, keys, |found| {
             let position = asked.next();
             match found {
                 Found::Known(Some(row)) => rows.push(row),
@@ -96,6 +105,7 @@ impl Engine {
                 Found::Unknown => unknown.extend(position),
             }
         })?;
+        drop(state);
         unknown.sort_unstable();
         let rows = if rows.is_empty() {
             None
@@ -167,6 +177,22 @@ impl Engine {
             state.entities.push_batch(frontier, changes)?;
         }
         state.entities.evict()
+    }
+
+    /// Reads rows by id into memory. How many there are.
+    pub(super) async fn remember_ids(
+        &self,
+        table: Table,
+        conditions: Vec<Condition>,
+    ) -> Result<usize> {
+        let (entity, shape) = self.entity_of(table.entity)?;
+        let keys = Filter::compile(shape, &conditions)?
+            .ids(shape)
+            .context("A read ahead of a batch names no ids")?;
+        let rows = self
+            .read_by_ids(entity, shape, table, keys, conditions)
+            .await?;
+        Ok(rows.len())
     }
 
     /// The rows of `entity` within a chain scope that `conditions` name, as
@@ -331,21 +357,20 @@ impl Engine {
 
     /// The reads as the handlers wrote them, for a warning to name:
     /// `Pool.get` for a read by id, `Pool.getWhere` for one by filter.
-    fn operations_of(&self, reads: &[(u32, Option<u64>, Vec<Condition>)]) -> String {
-        let schema = self.commit.stores.schema();
+    pub(super) fn operations_of<'a>(
+        &self,
+        reads: impl Iterator<Item = (u32, &'a [Condition])>,
+    ) -> String {
         let mut operations: Vec<String> = reads
-            .iter()
-            .map(|(entity, _, conditions)| {
-                let name = schema
-                    .entity(*entity)
-                    .map_or("an entity", |entity| entity.name.as_str());
-                let by_id = self
-                    .entity_of(*entity)
-                    .and_then(|(_, shape)| {
-                        Filter::compile(shape, conditions).map(|filter| filter.ids(shape).is_some())
-                    })
-                    .unwrap_or(false);
-                format!("{name}.{}", if by_id { "get" } else { "getWhere" })
+            .filter_map(|(entity, conditions)| {
+                let (entity, shape) = self.entity_of(entity).ok()?;
+                let by_id = Filter::compile(shape, conditions)
+                    .is_ok_and(|filter| filter.ids(shape).is_some());
+                Some(format!(
+                    "{}.{}",
+                    entity.name,
+                    if by_id { "get" } else { "getWhere" }
+                ))
             })
             .collect();
         operations.sort();
@@ -391,29 +416,50 @@ impl Engine {
             })
             .collect::<napi::Result<_>>()
             .map_err(|error| anyhow::anyhow!("{}", error.reason))?;
-        let operation = self.operations_of(&reads);
+        let results = self
+            .until_reachable(
+                || {
+                    let named = reads
+                        .iter()
+                        .map(|(entity, _, conditions)| (*entity, conditions.as_slice()));
+                    self.operations_of(named)
+                },
+                |engine| {
+                    let reads = reads.clone();
+                    async move {
+                        futures_util::future::try_join_all(reads.into_iter().map(
+                            |(entity, chain_id, conditions)| {
+                                engine.read_entities(entity, chain_id, conditions)
+                            },
+                        ))
+                        .await
+                    }
+                },
+            )
+            .await?;
+        Ok(results
+            .into_iter()
+            .map(|result| self.commit.staging.hold(result))
+            .collect())
+    }
+
+    /// Reads storage off the JavaScript thread, again and again while the
+    /// connection to it is lost, as a write is. `operation` names the read for
+    /// the warning.
+    pub(super) async fn until_reachable<T, F>(
+        self: &Arc<Self>,
+        operation: impl Fn() -> String,
+        read: impl Fn(Arc<Self>) -> F,
+    ) -> Step<T>
+    where
+        T: Send + 'static,
+        F: Future<Output = Result<T>> + Send + 'static,
+    {
         let mut first_failed_at: Option<f64> = None;
         let mut attempt = 0u32;
         loop {
-            let engine = self.clone();
-            let round = reads.clone();
-            let read = self
-                .on_runtime(async move {
-                    futures_util::future::try_join_all(round.into_iter().map(
-                        |(entity, chain_id, conditions)| {
-                            engine.read_entities(entity, chain_id, conditions)
-                        },
-                    ))
-                    .await
-                })
-                .await;
-            let error = match read {
-                Ok(results) => {
-                    return Ok(results
-                        .into_iter()
-                        .map(|result| self.commit.staging.hold(result))
-                        .collect());
-                }
+            let error = match self.on_runtime(read(self.clone())).await {
+                Ok(answer) => return Ok(answer),
                 Err(_) if self.state().stopped => return Err(StepError::Stopped),
                 Err(error) => error,
             };
@@ -438,7 +484,7 @@ impl Engine {
                 Level::WARN,
                 LOST_CONNECTION_MESSAGE,
                 &json!({
-                    "operation": operation,
+                    "operation": operation(),
                     "err": message_of(&error),
                     "attempt": attempt + 1,
                     "retryInMillis": delay_ms,

@@ -88,6 +88,8 @@ let registerProcessEventBatchMetrics = (
 // What a handler is to run for, and the run it has.
 type entry = {
   subject: RunScope.handlerSubject,
+  // The batch's item it is for, None for an onRollback.
+  item: option<int>,
   profile: HandlerProfile.t,
   // Its latest run, and what it failed with if it did.
   mutable run: Null.t<RunScope.handlerRun>,
@@ -96,8 +98,9 @@ type entry = {
   mutable pending: Null.t<promise<unit>>,
 }
 
-let makeEntry = (subject, ~profile): entry => {
+let makeEntry = (subject, ~item=?, ~profile): entry => {
   subject,
+  item,
   profile,
   run: Null.null,
   error: None,
@@ -113,25 +116,6 @@ let invoke = (runtime: HandlerRuntime.t, subject: RunScope.handlerSubject) =>
 // Events started ahead when a run in order stalls, doubled when another
 // stalls soon after them.
 let minAhead = 16
-
-// How many of a batch's events have their rows brought at a time: what
-// storage has to read of one part is read while the parts before it run. The
-// first is small, for the batch to start soon, and each next one twice the
-// last.
-let minPartSize = 250
-let maxPartSize = 4000
-
-let partEnds = count => {
-  let ends = []
-  let size = ref(minPartSize)
-  let end = ref(0)
-  while end.contents < count {
-    end := Math.Int.min(count, end.contents + size.contents)
-    ends->Array.push(end.contents)->ignore
-    size := Math.Int.min(maxPartSize, size.contents * 2)
-  }
-  ends
-}
 
 let entryError = (runtime: HandlerRuntime.t, entry, exn) =>
   switch entry.subject {
@@ -151,10 +135,8 @@ let entryError = (runtime: HandlerRuntime.t, entry, exn) =>
 
 // Runs a handler for each entry and keeps one run of each, in order.
 //
-// The rows the handlers are known to read are brought first (LearnedReads).
-// Then every event runs in order, on what the ones before it left, except
-// those of handlers known to wait: these are started ahead, all at once
-// (HandlerProfile).
+// Every event runs in order, on what the ones before it left, except those of
+// handlers known to wait: these are started ahead, all at once (HandlerProfile).
 let runHandlers = async (
   runtime: HandlerRuntime.t,
   entries: array<entry>,
@@ -173,19 +155,9 @@ let runHandlers = async (
 
   let rows: HandlerAttempt.rows = {
     bring: (attempt, miss) => {
-      let {profile, subject} = entries->Array.getUnsafe(attempt.position)
       switch miss {
-      | ByFilter(_) if !attempt.isInOrder => profile->HandlerProfile.noteWait
-      | _ => ()
-      }
-      switch subject {
-      | Item(Event(_) as item) =>
-        profile.reads->LearnedReads.learn(
-          ~event=item->Ecosystem.getItemEvent(~ecosystem),
-          ~miss,
-          ~hostState,
-          ~chainId=item->Internal.getItemChainId,
-        )
+      | ByFilter(_) if !attempt.isInOrder =>
+        (entries->Array.getUnsafe(attempt.position)).profile->HandlerProfile.noteWait
       | _ => ()
       }
       loader->RowsLoader.bring(attempt, miss)
@@ -208,6 +180,7 @@ let runHandlers = async (
       subject: entry.subject,
       attempt: HandlerAttempt.make(
         ~position,
+        ~item=entry.item,
         ~isInOrder,
         ~startedAt=kept.contents,
         ~isPreload,
@@ -287,50 +260,10 @@ let runHandlers = async (
     }
   }
 
-  // Brings what the recipes name, a stage at a time, for the events that run
-  // in order, and starts the others.
-  let prepare = async (~from, ~until) => {
-    let inOrder = []
-    let stages = ref(0)
-    for position in from to until - 1 {
-      switch entries->Array.getUnsafe(position) {
-      | {subject: Item(Event(_) as item), profile: {runsAhead: false, reads}} =>
-        if reads.stages > 0 {
-          stages := Math.Int.max(stages.contents, reads.stages)
-          inOrder
-          ->Array.push((
-            reads,
-            item->Ecosystem.getItemEvent(~ecosystem),
-            item->Internal.getItemChainId,
-            [],
-          ))
-          ->ignore
-        }
-      | {profile: {runsAhead: false}} => ()
-      | _ => launchAhead(position)
-      }
+  entries->Array.forEachWithIndex(({profile}, position) =>
+    if profile.runsAhead {
+      launchAhead(position)
     }
-    for stage in 0 to stages.contents - 1 {
-      let misses = []
-      inOrder->Array.forEach(((reads, event, chainId, ids)) =>
-        reads->LearnedReads.predict(~stage, ~ids, ~event, ~hostState, ~chainId, ~misses)
-      )
-      if misses->Utils.Array.notEmpty {
-        switch loader->RowsLoader.bringAhead(misses)->Null.toOption {
-        | Some(pending) => await pending
-        | None => ()
-        }
-      }
-    }
-  }
-
-  // Settles with the read that failed, if one did: a later part's may fail
-  // once nothing waits on it any more.
-  let parts = partEnds(count)
-  let prepared = parts->Array.mapWithIndex((until, part) =>
-    prepare(~from=part === 0 ? 0 : parts->Array.getUnsafe(part - 1), ~until)
-    ->Promise.thenResolve(() => None)
-    ->Promise.catch(exn => Promise.resolve(Some(exn)))
   )
 
   // A failed read ends the batch, whatever the runs waiting on it made of it.
@@ -340,20 +273,11 @@ let runHandlers = async (
     | None => ()
     }
 
-  let part = ref(0)
   // When the last run in order ended: when the next one starts, with nothing
   // waited for between them.
   let clockAt = ref(None)
   while kept.contents < count {
     let position = kept.contents
-    if position === (part.contents === 0 ? 0 : parts->Array.getUnsafe(part.contents - 1)) {
-      switch await prepared->Array.getUnsafe(part.contents) {
-      | Some(exn) => throw(exn)
-      | None => ()
-      }
-      part := part.contents + 1
-      clockAt := None
-    }
     let entry = entries->Array.getUnsafe(position)
     switch entry.pending->Null.toOption {
     | Some(pending) =>
@@ -469,10 +393,12 @@ let processEventBatch = async (~batch: Batch.t, ~runtime: HandlerRuntime.t) => {
     }
 
     let entries = []
-    batch.items->Array.forEach(item =>
+    batch.items->Array.forEachWithIndex((item, index) =>
       if item->hasHandler {
         entries
-        ->Array.push(makeEntry(Item(item), ~profile=runtime->HandlerRuntime.profileOf(item)))
+        ->Array.push(
+          makeEntry(Item(item), ~item=index, ~profile=runtime->HandlerRuntime.profileOf(item)),
+        )
         ->ignore
       }
     )

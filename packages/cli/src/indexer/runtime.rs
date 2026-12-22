@@ -351,16 +351,19 @@ impl Indexer {
     }
 
     /// The rows of an entity by id that need no storage, answered at once.
+    /// `items` are the batch's items whose runs asked for each id, -1 for a run
+    /// of an onRollback: what a handler asks for, the next batch has.
     #[napi]
     pub fn find_rows(
         &self,
         entity: u32,
         chain_id: Option<i64>,
         ids: Vec<String>,
+        items: Vec<i32>,
     ) -> napi::Result<FoundRows> {
         let chain_id = chain_id.map(chain_id_from_js).transpose()?;
         self.engine()?
-            .find_rows(entity, chain_id, ids)
+            .find_rows(entity, chain_id, &ids, &items)
             .map_err(to_napi)
     }
 

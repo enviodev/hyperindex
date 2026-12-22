@@ -29,6 +29,7 @@ let toBatch = (state: HostState.t, batch: Runtime.batch): Batch.t => {
 let runBatch = async (state: HostState.t, ~handlerRuntime, ~batch: Runtime.batch) => {
   handlerRuntime->HandlerRuntime.refreshChains(~isRealtime=batch.isRealtime)
   state->InMemoryStore.startBatch(~historyChainIds=batch.historyChainIds)
+  state->RowsLoader.putBatchRows(~rows=batch.rows, ~storageReads=batch.storageReads)
   let batch = state->toBatch(batch)
   state->HostState.setRunningHandlers(true)
   let result = await EventProcessing.processEventBatch(~batch, ~runtime=handlerRuntime)
@@ -81,10 +82,7 @@ let loadRollback = (
       userEntities
       ->Array.find(entityConfig => entityConfig.index === entity)
       ->Option.getOrThrow
-    let scope = switch chainId {
-    | Some(chainId) => Internal.Chain(chainId)
-    | None => CrossChain
-    }
+    let scope = chainId->Internal.chainScopeOf
     state
     ->HostState.runtime
     ->Storage.rolledBackIds(~table=entityConfig.table, ids)

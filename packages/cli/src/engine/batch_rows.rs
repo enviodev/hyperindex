@@ -1,0 +1,437 @@
+//! The rows a batch arrives with: those its handlers will read by id, as
+//! `learned_reads` names them, found in memory or read from storage before
+//! JavaScript has the batch.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+
+use anyhow::Result;
+use indexmap::{IndexMap, IndexSet};
+
+use super::entities::filter::{Compare, Shape};
+use super::entities::value::Row;
+use super::entities::{EntityRows, Found, Held, Table};
+use super::entity_rows::{StagedChanges, held_result};
+use super::host::{RowsOfBatch, StorageRead};
+use super::learned_reads::{KnownRows, Recipe, predict, stages};
+use super::state::IndexerState;
+use super::{Engine, Step, StepError};
+use crate::chain_buffer::EventValues;
+use crate::entity_filter::{Condition, Operator, ValueKind};
+use crate::indexer::storage::Staging;
+use crate::js_number::{count_to_js, u64_to_js};
+use crate::storage::rows::ResultSet;
+use crate::storage::schema::Entity;
+
+/// A batch's events by chain, in the order its items run, none for an item
+/// that is no event with params.
+type BatchEvents = Vec<(u64, Arc<[Option<EventValues>]>)>;
+
+/// Ids looked up at a time: a batch is prepared while the handlers of the one
+/// before it run, and they wait for the state meanwhile.
+const IDS_PER_LOOK: usize = 512;
+
+/// The batch JavaScript runs now, for what its runs ask for to be learned from.
+#[derive(Default)]
+pub(crate) struct RunningBatch {
+    number: u64,
+    events: BatchEvents,
+}
+
+impl RunningBatch {
+    pub(super) fn next(&self, events: BatchEvents) -> RunningBatch {
+        RunningBatch {
+            number: self.number + 1,
+            events,
+        }
+    }
+
+    /// The event of the batch's item, with its chain.
+    fn event(&self, mut item: usize) -> Option<(u64, &EventValues)> {
+        for (chain_id, events) in &self.events {
+            match events.get(item) {
+                Some(event) => return event.as_ref().map(|event| (*chain_id, event)),
+                None => item -= events.len(),
+            }
+        }
+        None
+    }
+}
+
+/// The rows of a table the batch arrives with, not yet held for JavaScript: a
+/// batch a reorg made stale is dropped with them.
+pub(super) struct BroughtRows {
+    table: Table,
+    rows: ResultSet,
+    absent: Vec<String>,
+}
+
+impl BroughtRows {
+    pub(super) fn hand_over(self, staging: &Staging) -> RowsOfBatch {
+        RowsOfBatch {
+            entity: self.table.entity,
+            chain_id: self.table.chain_id.map(u64_to_js),
+            rows: staging.hold(self.rows),
+            absent: self.absent,
+        }
+    }
+}
+
+/// The ids of the rows a batch's handlers will read, each once.
+pub(super) type ExpectedRows = BTreeMap<Table, Vec<String>>;
+
+/// By id, with the row where some handler takes a field of it.
+type FoundRows = IndexMap<String, Option<Row>>;
+
+fn read_out(held: &Held<StagedChanges>) -> Option<Row> {
+    use super::entities::Changes as _;
+    match held {
+        Held::Staged { changes, index } => changes.row(*index).ok().flatten(),
+        Held::Read(row) => Some(row.clone()),
+    }
+}
+
+/// What a batch being prepared has found so far, for one chain's event.
+struct FoundSoFar<'a> {
+    engine: &'a Engine,
+    chain_id: u64,
+    found: &'a BTreeMap<Table, FoundRows>,
+}
+
+impl KnownRows for FoundSoFar<'_> {
+    fn row(&mut self, entity: u32, id: &str) -> Option<Row> {
+        let table = self.engine.table_of(entity, self.chain_id)?;
+        self.found.get(&table)?.get(id)?.clone()
+    }
+}
+
+/// What the run keeps between batches, for one chain's event.
+struct KeptRows<'a> {
+    engine: &'a Engine,
+    chain_id: u64,
+    entities: &'a mut EntityRows<StagedChanges>,
+}
+
+impl KnownRows for KeptRows<'_> {
+    fn row(&mut self, entity: u32, id: &str) -> Option<Row> {
+        let table = self.engine.table_of(entity, self.chain_id)?;
+        let shape = &self.engine.entities.get(entity as usize)?.1;
+        let mut row = None;
+        self.entities
+            .find(table, shape.key_of_text(id), |found| {
+                if let Found::Known(Some(held)) = found {
+                    row = read_out(&held);
+                }
+            })
+            .ok()?;
+        row
+    }
+}
+
+/// Only an id that is text is made of an event's text.
+fn has_text_id(shape: &Shape) -> bool {
+    let id = &shape.fields[shape.id];
+    id.compare == Compare::Text && !id.is_list
+}
+
+/// A read of the entity's rows by id within one chain scope.
+fn by_ids(entity: &Entity, shape: &Shape, table: Table, ids: &[String]) -> Vec<Condition> {
+    let by_id = Condition {
+        column: shape.fields[shape.id].column.clone(),
+        operator: Operator::In,
+        values: ids.iter().map(|id| vec![Some(id.clone())]).collect(),
+        kind: ValueKind::Text,
+        is_list: false,
+        enum_name: None,
+        is_chain_id: false,
+    };
+    let of_chain = entity
+        .chain_id
+        .as_ref()
+        .zip(table.chain_id)
+        .map(|(column, chain_id)| Condition {
+            column: column.pg_column.clone(),
+            operator: Operator::Eq,
+            values: vec![vec![Some(chain_id.to_string())]],
+            kind: ValueKind::Number,
+            is_list: false,
+            enum_name: None,
+            is_chain_id: true,
+        });
+    std::iter::once(by_id).chain(of_chain).collect()
+}
+
+impl Engine {
+    /// Where the rows of the entity an event of the chain reads are kept.
+    fn table_of(&self, entity: u32, chain_id: u64) -> Option<Table> {
+        let (of_entity, _) = self.entities.get(entity as usize)?;
+        Some(Table {
+            entity,
+            chain_id: of_entity.chain_id.is_some().then_some(chain_id),
+        })
+    }
+
+    /// Learns from the ids a batch's runs asked for, each with the item its
+    /// run was for: none for an onRollback's.
+    pub(super) fn learn_reads<'a>(
+        &self,
+        state: &mut IndexerState,
+        entity: u32,
+        asked: impl IntoIterator<Item = (&'a str, Option<u32>)>,
+    ) {
+        if !self
+            .entities
+            .get(entity as usize)
+            .is_some_and(|(_, shape)| has_text_id(shape))
+        {
+            return;
+        }
+        let IndexerState {
+            running,
+            learned_reads,
+            entities,
+            ..
+        } = state;
+        for (id, item) in asked {
+            let Some((item, (chain_id, event))) =
+                item.and_then(|item| Some((item, running.event(item as usize)?)))
+            else {
+                continue;
+            };
+            if learned_reads.may_learn(chain_id, event.registration(), running.number) {
+                let mut kept = KeptRows {
+                    engine: self,
+                    chain_id,
+                    entities,
+                };
+                let asked_by = (running.number, item);
+                learned_reads.learn(chain_id, event, asked_by, entity, id, &mut kept);
+            }
+        }
+    }
+
+    /// Looks the ids up in memory, each answered in turn.
+    fn look_up(
+        &self,
+        table: Table,
+        mut ids: Vec<String>,
+        mut each: impl FnMut(String, Found<StagedChanges>),
+    ) -> Result<()> {
+        let shape = &self.entities[table.entity as usize].1;
+        while !ids.is_empty() {
+            let rest = ids.split_off(ids.len().min(IDS_PER_LOOK));
+            let mut found = Vec::with_capacity(ids.len());
+            // Every text is the key of a text id, so each is answered.
+            let keys = ids.iter().filter_map(|id| shape.key_of_text(id));
+            self.state()
+                .entities
+                .find(table, keys, |answer| found.push(answer))?;
+            for (id, answer) in ids.into_iter().zip(found) {
+                each(id, answer);
+            }
+            ids = rest;
+        }
+        Ok(())
+    }
+
+    /// Reads ids from storage into memory. What storage refuses is left for
+    /// the handler that asks for it, if one does.
+    async fn read_ahead(
+        self: &Arc<Self>,
+        unknown: Vec<(Table, Vec<String>)>,
+    ) -> Step<Vec<StorageRead>> {
+        let reads: Vec<(Table, Vec<Condition>)> = unknown
+            .iter()
+            .map(|(table, ids)| {
+                let (entity, shape) = &self.entities[table.entity as usize];
+                (*table, by_ids(entity, shape, *table, ids))
+            })
+            .collect();
+        let started_ms = self.clock.now_ms();
+        let read = self
+            .until_reachable(
+                || {
+                    let named = reads
+                        .iter()
+                        .map(|(table, conditions)| (table.entity, conditions.as_slice()));
+                    self.operations_of(named)
+                },
+                |engine| {
+                    let reads = reads.clone();
+                    async move {
+                        futures_util::future::try_join_all(
+                            reads
+                                .into_iter()
+                                .map(|(table, conditions)| engine.remember_ids(table, conditions)),
+                        )
+                        .await
+                    }
+                },
+            )
+            .await;
+        let rows = match read {
+            Ok(rows) => rows,
+            Err(StepError::Stopped) => return Err(StepError::Stopped),
+            Err(StepError::Failed(_)) => return Ok(Vec::new()),
+        };
+        let seconds = (self.clock.now_ms() - started_ms) / 1000.;
+        Ok(unknown
+            .into_iter()
+            .zip(rows)
+            .map(|((table, ids), rows)| StorageRead {
+                entity: table.entity,
+                chain_id: table.chain_id.map(u64_to_js),
+                ids: count_to_js(ids.len()),
+                rows: count_to_js(rows),
+                seconds,
+            })
+            .collect())
+    }
+
+    /// The ids of the rows the events' handlers will read, stage by stage, with
+    /// what only storage has of them read into memory.
+    pub(super) async fn expected_rows(
+        self: &Arc<Self>,
+        chain_id: u64,
+        events: &[Option<EventValues>],
+    ) -> Step<ExpectedRows> {
+        let recipes: BTreeMap<u32, Arc<[Recipe]>> = {
+            let state = self.state();
+            let registrations: BTreeSet<u32> = events
+                .iter()
+                .flatten()
+                .map(EventValues::registration)
+                .collect();
+            registrations
+                .into_iter()
+                .filter_map(|registration| {
+                    let recipes = state.learned_reads.recipes(chain_id, registration)?;
+                    Some((registration, recipes))
+                })
+                .collect()
+        };
+        let mut predicted: Vec<_> = events
+            .iter()
+            .flatten()
+            .filter_map(|event| {
+                let recipes = recipes.get(&event.registration())?;
+                Some((event, &**recipes, Vec::new()))
+            })
+            .collect();
+        // The entities whose rows name others.
+        let taken_from: BTreeSet<u32> = recipes
+            .values()
+            .flat_map(|recipes| recipes.iter())
+            .filter(|recipe| recipe.is_taken_from)
+            .map(|recipe| recipe.entity)
+            .collect();
+        let row_of = |table: Table| {
+            let is_taken_from = taken_from.contains(&table.entity);
+            move |row: Option<Held<StagedChanges>>| {
+                row.filter(|_| is_taken_from).as_ref().and_then(read_out)
+            }
+        };
+        let mut found: BTreeMap<Table, FoundRows> = BTreeMap::new();
+        for stage in 0..recipes
+            .values()
+            .map(|recipes| stages(recipes))
+            .max()
+            .unwrap_or(0)
+        {
+            let mut new: BTreeMap<Table, IndexSet<String>> = BTreeMap::new();
+            for (event, recipes, named) in &mut predicted {
+                let mut so_far = FoundSoFar {
+                    engine: self,
+                    chain_id,
+                    found: &found,
+                };
+                predict(
+                    recipes,
+                    stage,
+                    named,
+                    event,
+                    chain_id,
+                    &mut so_far,
+                    |recipe, id| {
+                        let Some(table) = self.table_of(recipes[recipe].entity, chain_id) else {
+                            return;
+                        };
+                        let new = new.entry(table).or_default();
+                        let is_found = found
+                            .get(&table)
+                            .is_some_and(|found| found.contains_key(id));
+                        if !is_found && !new.contains(id) {
+                            new.insert(id.to_owned());
+                        }
+                    },
+                );
+            }
+            let mut unknown = Vec::new();
+            for (table, ids) in new {
+                let found = found.entry(table).or_default();
+                let row_of = row_of(table);
+                let mut ids_unknown = Vec::new();
+                self.look_up(
+                    table,
+                    ids.into_iter().collect(),
+                    |id, answer| match answer {
+                        Found::Known(row) => {
+                            found.insert(id, row_of(row));
+                        }
+                        Found::Unknown => ids_unknown.push(id),
+                    },
+                )?;
+                if !ids_unknown.is_empty() {
+                    unknown.push((table, ids_unknown));
+                }
+            }
+            if !unknown.is_empty() {
+                let storage_reads = self.read_ahead(unknown.clone()).await?;
+                self.state().storage_reads.extend(storage_reads);
+                for (table, ids) in unknown {
+                    let found = found.entry(table).or_default();
+                    let row_of = row_of(table);
+                    self.look_up(table, ids, |id, answer| {
+                        let row = match answer {
+                            Found::Known(row) => row_of(row),
+                            Found::Unknown => None,
+                        };
+                        found.insert(id, row);
+                    })?;
+                }
+            }
+        }
+        Ok(found
+            .into_iter()
+            .map(|(table, found)| (table, found.into_keys().collect()))
+            .collect())
+    }
+
+    /// The rows the ids have, as the batches before left them. An id memory no
+    /// longer answers for is left for the handler that asks for it, if one
+    /// does.
+    pub(super) fn rows_of(&self, expected: Vec<ExpectedRows>) -> Result<Vec<BroughtRows>> {
+        let mut ids: ExpectedRows = BTreeMap::new();
+        for (table, of_chain) in expected.into_iter().flatten() {
+            ids.entry(table).or_default().extend(of_chain);
+        }
+        let mode = self.commit.stores.schema().chain_id_mode;
+        ids.into_iter()
+            .map(|(table, ids)| {
+                let (entity, _) = &self.entities[table.entity as usize];
+                let mut rows = Vec::with_capacity(ids.len());
+                let mut absent = Vec::new();
+                self.look_up(table, ids, |id, found| match found {
+                    Found::Known(Some(row)) => rows.push(row),
+                    Found::Known(None) => absent.push(id),
+                    Found::Unknown => {}
+                })?;
+                Ok(BroughtRows {
+                    table,
+                    rows: held_result(entity, table.chain_id, mode, &rows)?,
+                    absent,
+                })
+            })
+            .collect()
+    }
+}

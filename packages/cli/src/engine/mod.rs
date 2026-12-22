@@ -25,8 +25,10 @@ pub(crate) mod commits;
 pub(crate) mod entities;
 pub(crate) mod history;
 pub(crate) mod host;
+pub(crate) mod learned_reads;
 pub(crate) mod state;
 
+mod batch_rows;
 mod batches;
 mod chain_meta;
 mod commit_executor;
