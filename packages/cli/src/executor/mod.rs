@@ -342,12 +342,14 @@ mod chain_selection_tests {
     /// What `envio start` with `flags` is refused with, if it is.
     fn refusal(config: &IndexerConfig, flags: &str) -> Option<String> {
         let args = format!("envio start {flags}");
-        match CommandLineArgs::parse_from(args.split_whitespace()).command {
-            CommandType::Start(start_args) => super::validate_chain_selection(config, &start_args)
-                .err()
-                .map(|error| error.to_string()),
-            _ => panic!("`{args}` is not a start"),
-        }
+        let CommandType::Start(start_args) =
+            CommandLineArgs::parse_from(args.split_whitespace()).command
+        else {
+            panic!("`{args}` is not a start");
+        };
+        super::validate_chain_selection(config, &start_args)
+            .err()
+            .map(|error| error.to_string())
     }
 
     const PER_CHAIN_SCHEMA: &str = r#"

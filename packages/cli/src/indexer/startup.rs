@@ -627,11 +627,13 @@ mod tests {
         };
         let (matching, renamed) = (storage("demo"), storage("old"));
         let options = options(Purpose::Index, true);
+        let accepted = refusal_of(&matching, &isolated, &options).await;
+        let refused = refusal_of(&renamed, &isolated, &options).await;
         assert_eq!(
             (
-                refusal_of(&matching, &isolated, &options).await,
+                accepted,
                 matching.reset.lock().clone(),
-                refusal_of(&renamed, &isolated, &options).await,
+                refused,
                 renamed.reset.lock().clone(),
                 (matching.initialized(), renamed.initialized()),
             ),
