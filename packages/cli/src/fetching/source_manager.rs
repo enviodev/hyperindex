@@ -1871,7 +1871,8 @@ impl StallCheck {
             {
                 self.wait.logger.log(
                     Level::DEBUG,
-                    "The indexer is synced and waiting for new blocks.",
+                    "No new blocks for a while, which can be normal on a quiet chain. The indexer \
+                     is synced and continues as soon as one arrives.",
                     &json!({ "waitedSeconds": self.wait.waited_seconds(&*manager.clock) }),
                 );
             }
@@ -2009,7 +2010,9 @@ impl Wait {
             {
                 self.logger.log(
                     Level::INFO,
-                    "Found newer blocks on the fallback data source. Indexing continues as normal.",
+                    "The main data source has had no new blocks for a while, but the fallback has \
+                     newer ones. Indexing continues with the help of the fallback until the main \
+                     source catches up.",
                     &without_nulls(json!({
                         "source": manager.name(source),
                         "sourceHeight": (source_height > 0).then_some(source_height),

@@ -524,7 +524,9 @@ describe("Height subscription", () => {
       await sync.expectNewHeightCalls(1)
       let fallbackLogs = () =>
         indexer.infoAndAboveLogs()
-        ->Array.filter(({msg}) => msg->String.startsWith("Found newer blocks on the fallback"))
+        ->Array.filter(
+          ({msg}) => msg->String.startsWith("The main data source has had no new blocks"),
+        )
         ->Array.length
       let logsAtAnswer = fallbackLogs()
       await indexer.advanceTime(200)

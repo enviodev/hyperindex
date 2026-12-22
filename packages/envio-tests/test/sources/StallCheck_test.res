@@ -36,9 +36,7 @@ open RealtimeChain
 let waitLogs = (indexer: IndexerRunner.t) =>
   indexer.allLogsAsJson()->Array.filterMap(line =>
     switch (line->Dict.get("level"), line->Dict.get("msg")) {
-    | (Some(String("info")), Some(String(msg)))
-      if !(msg->String.startsWith("Found newer blocks")) =>
-      None
+    | (Some(String("info")), Some(String(msg))) if !(msg->String.includes("newer")) => None
     | (Some(String("info" | "warn" | "error" | "fatal")), _) =>
       let line = line->Dict.copy
       line->Dict.delete("time")
@@ -56,7 +54,7 @@ let withFallback: array<Scenario.sourceMock> = [
 let fallbackAhead = dict{
   "level": JSON.String("info"),
   "msg": JSON.String(
-    "Found newer blocks on the fallback data source. Indexing continues as normal.",
+    "The main data source has had no new blocks for a while, but the fallback has newer ones. Indexing continues with the help of the fallback until the main source catches up.",
   ),
   "chainId": JSON.Number(1337.),
   "knownHeight": JSON.Number(101.),
@@ -86,7 +84,7 @@ let noNewBlock = dict{
   "waitedSeconds": JSON.Number(60.),
 }
 
-let synced = "The indexer is synced and waiting for new blocks."
+let synced = "No new blocks for a while, which can be normal on a quiet chain. The indexer is synced and continues as soon as one arrives."
 let syncedLogs = (indexer: IndexerRunner.t) =>
   indexer.allLogsAsJson()->Array.filterMap(line =>
     if line->Dict.get("msg") == Some(String(synced)) {
