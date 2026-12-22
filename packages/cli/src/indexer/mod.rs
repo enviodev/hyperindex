@@ -64,7 +64,8 @@ pub(crate) struct MakeOptions {
     /// Where a test points the storage instead of where the environment
     /// says.
     pub storage: Option<StorageOverrides>,
-    /// Wipes the storage first: `envio start -r`.
+    /// Wipes the storage first: `envio start -r`. An isolated config's run
+    /// wipes only its own chains: `envio start --chain <id> --reset`.
     pub reset: bool,
     /// How long a `latest` start block waits on a chain that won't answer.
     /// Defaults to `UntilItAnswers`, or `Once` for a migration.
@@ -950,12 +951,28 @@ impl StartupStorage for ServiceStartup {
     async fn upload_effect_cache(&self) -> Result<()> {
         let report = |event: CacheEvent| event.log(&self.logger, &self.cache_dir);
         self.storage
-            .upload_effect_cache(&self.cache_dir, &report)
+            .upload_effect_cache(&self.cache_dir, |_| true, &report)
             .await
     }
 
     async fn add_chain(&self, input: AddChain) -> Result<()> {
         self.storage.add_chain(input).await
+    }
+
+    async fn reset_chains(&self, inputs: Vec<AddChain>) -> Result<()> {
+        let chain_ids = inputs
+            .iter()
+            .map(|input| input.chain.id)
+            .collect::<Vec<_>>();
+        self.storage.reset_chains(&inputs).await?;
+        let report = |event: CacheEvent| event.log(&self.logger, &self.cache_dir);
+        self.storage
+            .upload_effect_cache(
+                &self.cache_dir,
+                |cache| cache.belongs_to(&chain_ids),
+                &report,
+            )
+            .await
     }
 
     async fn resume(&self, chain_ids: &[i64]) -> Result<Resumed> {

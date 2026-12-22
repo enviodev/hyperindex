@@ -1,7 +1,8 @@
 //! Makes the storage fit the config, then reads what the process starts from:
 //! builds the storage when there is none, refuses one the config can't
-//! continue, adds a chain the config only gained, and resolves a `latest`
-//! start block the one time a chain's row is written.
+//! continue, adds a chain the config only gained, starts the chains of a
+//! `--chain --reset` over, and resolves a `latest` start block the one time a
+//! chain's row is written.
 
 use anyhow::{Result, anyhow};
 use napi_derive::napi;
@@ -28,6 +29,9 @@ pub(crate) trait StartupStorage {
     /// Uploads the saved effect caches, once at initialize.
     async fn upload_effect_cache(&self) -> Result<()>;
     async fn add_chain(&self, input: AddChain) -> Result<()>;
+    /// Deletes what is stored of the chains and adds each again, with the
+    /// effect caches saved for them.
+    async fn reset_chains(&self, inputs: Vec<AddChain>) -> Result<()>;
     async fn resume(&self, chain_ids: &[i64]) -> Result<Resumed>;
     async fn take_over_clickhouse(&self, committed: Frontier) -> Result<()>;
     async fn read_chain_progress(&self, chain_ids: &[i64]) -> Result<Vec<ResumedChain>>;
@@ -72,7 +76,8 @@ impl From<anyhow::Error> for StartupError {
 
 pub(crate) struct Options {
     pub purpose: Purpose,
-    /// Wipes the storage first: `envio start -r`.
+    /// Wipes the storage first: `envio start -r`. An isolated process wipes
+    /// only the chains it drives: `envio start --chain <id> --reset`.
     pub reset: bool,
     /// Whether every entity belongs to one chain, which lets an existing
     /// schema take a chain in under its own `envio start --chain`.
@@ -156,7 +161,7 @@ pub(crate) async fn start(
     })
 }
 
-/// Whether it created the storage.
+/// Whether every chain starts from nothing, rather than resumes.
 async fn prepare(
     storage: &impl StartupStorage,
     heads: &impl Heads,
@@ -165,7 +170,7 @@ async fn prepare(
     commands: &Commands,
     logger: &BoundLogger,
 ) -> Result<bool, StartupError> {
-    let holding = if options.reset {
+    let holding = if options.reset && !config.isolated {
         Holding::Nothing
     } else {
         storage.holding().await?
@@ -247,6 +252,7 @@ async fn prepare(
                 &config.chains,
                 &config.contract_names,
                 config.isolated,
+                options.reset,
             ) {
                 Plan::Incompatible(changed_paths) => return Err(incompatible(changed_paths)),
                 // After Incompatible: a config change is reported first, since
@@ -264,18 +270,45 @@ async fn prepare(
                         "Adding the chain to the existing indexer storage...",
                         &json!({ "chainId": chain.id }),
                     );
-                    let start_block = resolved_start_block(heads, chain).await?;
                     storage
-                        .add_chain(AddChain {
-                            chain: chain_row(config, chain, start_block)?,
-                            addresses: config_address_rows(config, chain)?,
-                        })
+                        .add_chain(new_chain(heads, config, chain).await?)
                         .await?;
+                }
+                Plan::ResetChains => {
+                    // Every head first: one that never answers leaves the
+                    // stored chains as they were.
+                    let mut chains = Vec::with_capacity(config.chains.len());
+                    for chain in &config.chains {
+                        chains.push(new_chain(heads, config, chain).await?);
+                    }
+                    logger.log(
+                        Level::INFO,
+                        "Deleting the data of the chains named with --chain, to index them again \
+                         from their start block. The other chains keep theirs.",
+                        &json!({
+                            "chainIds": config.chains.iter().map(|chain| chain.id).collect::<Vec<_>>(),
+                        }),
+                    );
+                    storage.reset_chains(chains).await?;
+                    return Ok(true);
                 }
             }
             Ok(false)
         }
     }
+}
+
+/// A chain as it's first stored.
+async fn new_chain(
+    heads: &impl Heads,
+    config: &StartupConfig,
+    chain: &Chain,
+) -> Result<AddChain, StartupError> {
+    let start_block = resolved_start_block(heads, chain).await?;
+    Ok(AddChain {
+        chain: chain_row(config, chain, start_block)?,
+        addresses: config_address_rows(config, chain)?,
+    })
 }
 
 async fn resolved_start_block(heads: &impl Heads, chain: &Chain) -> Result<i64, StartupError> {
@@ -354,6 +387,7 @@ mod tests {
         stored_addresses: Addresses,
         initialized: Mutex<Vec<Vec<ChainConfig>>>,
         added: Mutex<Vec<ChainConfig>>,
+        reset: Mutex<Vec<ChainConfig>>,
         holding_calls: Mutex<usize>,
     }
 
@@ -378,6 +412,12 @@ mod tests {
         }
         async fn add_chain(&self, input: AddChain) -> Result<()> {
             self.added.lock().push(input.chain);
+            Ok(())
+        }
+        async fn reset_chains(&self, inputs: Vec<AddChain>) -> Result<()> {
+            self.reset
+                .lock()
+                .extend(inputs.into_iter().map(|input| input.chain));
             Ok(())
         }
         async fn resume(&self, chain_ids: &[i64]) -> Result<Resumed> {
@@ -569,6 +609,44 @@ mod tests {
                 ),
                 None,
                 vec![row(5, 500)],
+            )
+        );
+    }
+
+    #[tokio::test]
+    async fn an_isolated_reset_starts_its_chains_over_whatever_is_stored_of_them() {
+        // Chain 1 is stored from block 0, and chain 5 not at all.
+        let mut isolated = config(vec![
+            chain(1, StartBlock::Block(10)),
+            chain(5, StartBlock::Latest),
+        ]);
+        isolated.isolated = true;
+        let storage = |name: &str| FakeStorage {
+            stored: Some(stored(Some(json!({ "name": name })))),
+            ..FakeStorage::holding(&[Holding::Initialized])
+        };
+        let (matching, renamed) = (storage("demo"), storage("old"));
+        let options = options(Purpose::Index, true);
+        assert_eq!(
+            (
+                refusal_of(&matching, &isolated, &options).await,
+                matching.reset.lock().clone(),
+                refusal_of(&renamed, &isolated, &options).await,
+                renamed.reset.lock().clone(),
+                (matching.initialized(), renamed.initialized()),
+            ),
+            (
+                None,
+                vec![row(1, 10), row(5, 500)],
+                Some(incompatible_message(
+                    &["name".to_string()],
+                    "envio dev -r",
+                    Some("envio dev"),
+                    false,
+                    &[]
+                )),
+                vec![],
+                (vec![], vec![]),
             )
         );
     }

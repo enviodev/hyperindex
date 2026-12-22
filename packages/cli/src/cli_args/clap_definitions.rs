@@ -158,6 +158,16 @@ pub(crate) struct StartArgs {
     ///config.yaml after the migration joins the database when its process names only that chain.
     #[arg(long = "chain", value_name = "CHAIN_ID")]
     pub chains: Vec<u64>,
+
+    ///Delete the data of the chains named with `--chain` and index them again from their start
+    ///block. Every other chain keeps its data.
+    ///
+    ///First stop the process that indexes these chains, or it keeps writing over the new data.
+    ///`envio start --chain` processes of other chains can keep running. Changes to these chains
+    ///in config.yaml take effect. Leave it out of a command that restarts on its own: every
+    ///start with it deletes the data again.
+    #[arg(long)]
+    pub reset: bool,
 }
 
 #[derive(Debug, Args)]

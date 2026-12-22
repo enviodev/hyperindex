@@ -13,7 +13,10 @@ use futures_util::future::join_all;
 use tokio_postgres::Row;
 
 use super::client::{PgClient, Transaction};
-use super::ddl::{ColumnSpec, TableSpec, create_partition_query, create_table_query};
+use super::ddl::{
+    ColumnSpec, TableSpec, create_partition_query, create_table_query, delete_chains_query,
+    truncate_query,
+};
 use super::error::{is_connection_lost, sql_state, was_never_sent};
 use super::history::{CHANGE_TYPE, History};
 use super::index_definition::{BTREE, IndexColumn, IndexDefinition};
@@ -441,12 +444,18 @@ impl Storage {
         )
     }
 
-    /// One partition per chain of every per-chain entity Postgres keeps.
-    fn create_partitions(&self, chain_ids: &[i64]) -> Vec<String> {
+    /// The per-chain entities Postgres keeps.
+    fn partitioned_entities(&self) -> impl Iterator<Item = &Entity> {
         self.schema
             .entities
             .iter()
+            .map(Arc::as_ref)
             .filter(|entity| entity.postgres && entity.chain_id.is_some())
+    }
+
+    /// One partition per chain of every per-chain entity Postgres keeps.
+    fn create_partitions(&self, chain_ids: &[i64]) -> Vec<String> {
+        self.partitioned_entities()
             .flat_map(|entity| {
                 chain_ids.iter().map(|&chain_id| {
                     create_partition_query(
@@ -627,16 +636,69 @@ impl Storage {
     /// addresses and its row. Only one process ever adds a given chain.
     pub(crate) async fn add_chain(&self, input: &AddChain) -> Result<()> {
         let transaction = self.client.begin().await?;
+        let outcome = async { self.insert_chain(&transaction, input).await }.await;
+        finish(transaction, outcome).await
+    }
+
+    async fn insert_chain(&self, transaction: &Transaction, input: &AddChain) -> Result<()> {
+        for partition in self.create_partitions(&[input.chain.id]) {
+            transaction.batch(&partition).await?;
+        }
+        self.insert_addresses(transaction, &input.addresses).await?;
+        if let Some(insert) =
+            internal::insert_chains(self.schema(), std::slice::from_ref(&input.chain))
+        {
+            transaction.batch(&insert).await?;
+        }
+        Ok(())
+    }
+
+    /// Deletes every row and cached effect output of the chains and brings each
+    /// back as `add_chain` does, in one transaction. Sibling processes keep writing
+    /// their own chains meanwhile: it only locks these chains' rows and
+    /// partitions. A partition is truncated rather than dropped, which would
+    /// wait on every sibling's transaction to lock the parent table, and last,
+    /// so a query over every chain waits on that lock only briefly.
+    pub(crate) async fn reset_chains(&self, inputs: &[AddChain]) -> Result<()> {
+        let schema = self.schema();
+        let chain_ids = inputs
+            .iter()
+            .map(|input| input.chain.id)
+            .collect::<Vec<_>>();
+        let internal_tables = internal::tables(self.schema.sequence);
+        let entity_histories = self
+            .entities
+            .iter()
+            .flatten()
+            .filter_map(|table| table.entity.as_ref())
+            .map(|entity| &entity.spec);
+        let deletes = internal_tables
+            .iter()
+            .chain([&self.raw_events.spec, &self.deliveries.spec])
+            .chain(entity_histories)
+            .filter_map(|spec| delete_chains_query(spec, schema, &chain_ids))
+            .collect::<Vec<_>>();
+        let mut emptied = self
+            .partitioned_entities()
+            .flat_map(|entity| chain_ids.iter().map(|&id| entity.partition_table_name(id)))
+            .collect::<Vec<_>>();
+        emptied.extend(
+            self.effect_cache_names(|cache| cache.belongs_to(&chain_ids))
+                .await?
+                .iter()
+                .map(EffectCache::table_name),
+        );
+
+        let transaction = self.client.begin().await?;
         let outcome = async {
-            for partition in self.create_partitions(&[input.chain.id]) {
-                transaction.batch(&partition).await?;
+            for delete in &deletes {
+                transaction.batch(delete).await?;
             }
-            self.insert_addresses(&transaction, &input.addresses)
-                .await?;
-            if let Some(insert) =
-                internal::insert_chains(self.schema(), std::slice::from_ref(&input.chain))
-            {
-                transaction.batch(&insert).await?;
+            for input in inputs {
+                self.insert_chain(&transaction, input).await?;
+            }
+            if let Some(truncate) = truncate_query(schema, &emptied) {
+                transaction.batch(&truncate).await?;
             }
             anyhow::Ok(())
         }
@@ -1137,6 +1199,25 @@ impl Storage {
         )
     }
 
+    /// The effect caches the schema holds that `wanted` keeps.
+    async fn effect_cache_names(
+        &self,
+        wanted: impl Fn(&EffectCache) -> bool,
+    ) -> Result<Vec<EffectCache>> {
+        let (rows, _) = self
+            .client
+            .query(&internal::effect_cache_tables(self.schema()), &[])
+            .await?;
+        Ok(rows
+            .iter()
+            .map(|row| cell::<String>(row, 0))
+            .collect::<Result<Vec<_>>>()?
+            .iter()
+            .filter_map(|table_name| EffectCache::from_table_name(table_name))
+            .filter(|cache| wanted(cache))
+            .collect())
+    }
+
     /// The effect caches the schema holds that `wanted` keeps, each with its
     /// row count. Only those are counted: a count is a scan of the table.
     pub(crate) async fn effect_caches(
@@ -1144,18 +1225,7 @@ impl Storage {
         wanted: impl Fn(&EffectCache) -> bool,
     ) -> Result<Vec<StoredCache>> {
         let schema = self.schema();
-        let (rows, _) = self
-            .client
-            .query(&internal::effect_cache_tables(schema), &[])
-            .await?;
-        let caches = rows
-            .iter()
-            .map(|row| cell::<String>(row, 0))
-            .collect::<Result<Vec<_>>>()?
-            .iter()
-            .filter_map(|table_name| EffectCache::from_table_name(table_name))
-            .filter(|cache| wanted(cache))
-            .collect::<Vec<_>>();
+        let caches = self.effect_cache_names(wanted).await?;
         let counts_sql = caches
             .iter()
             .map(|cache| internal::count_rows(schema, &cache.table_name()))

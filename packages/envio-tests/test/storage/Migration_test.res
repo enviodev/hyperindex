@@ -1,9 +1,10 @@
 open Vitest
 
 // What a restart does with a config.yaml or schema edited since the database
-// was built. The one migration applied in place is a chain added under
-// `envio start --chain`; every other change to what the database holds is
-// refused and needs a resync. What config.yaml owns but the database doesn't
+// was built. The changes applied in place are a chain added under
+// `envio start --chain`, and those to a chain `envio start --chain --reset`
+// starts over; every other change to what the database holds is refused and
+// needs a resync. What config.yaml owns but the database doesn't
 // (sources, block lag, a contract's start block) is read on every start. A
 // migration the indexer learns to apply flips its case here from `Refused`.
 
@@ -289,6 +290,41 @@ describe("Changing the chains of a deployment", () => {
     ~edited=with137Moved,
     ~chains=[137],
     ~expected=Refused(["chains.137.startBlock"]),
+  )
+
+  Migration.it(
+    "Takes a chain's changed settings and addresses when --reset starts it over",
+    ~deployed=withChain137,
+    ~edited=deployment(
+      ~chains=[
+        chain(1),
+        chain(137, ~startBlock="2", ~endBlock=90, ~maxReorgDepth=10, ~addresses=[address(2)]),
+      ],
+    ),
+    ~chains=[137],
+    ~reset=true,
+    ~expected=Resumed([1, 137]),
+  )
+
+  Migration.it(
+    "Adds new chains that --reset names, several at once included",
+    ~deployed,
+    ~edited=deployment(~chains=[chain(1), chain(10), chain(137)]),
+    ~chains=[10, 137],
+    ~reset=true,
+    ~expected=Resumed([1, 10, 137]),
+  )
+
+  Migration.it(
+    "Refuses to start a chain over alongside a change every chain shares",
+    ~deployed=withChain137,
+    ~edited=deployment(
+      ~chains=[chain(1), chain(137)],
+      ~schema=schema ++ "\ntype Extra {\n  id: ID!\n}\n",
+    ),
+    ~chains=[137],
+    ~reset=true,
+    ~expected=Refused(["entities[1]"]),
   )
 })
 
