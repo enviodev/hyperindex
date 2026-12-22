@@ -1740,8 +1740,10 @@ impl FetchState {
     /// frontier, capped at the head, and below the lowest block whose
     /// contractRegister hasn't run. The head cap matters because a partition can sit
     /// past it, on a response that reported a block the chain hadn't heard of yet or
-    /// on a start block the chain hasn't reached. Before any height is known the
-    /// chain has nothing before its start block to hand out.
+    /// on a start block the chain hasn't reached. With no partition every item is a
+    /// block handler's run, generated without fetching: no query's range holds it to
+    /// the end block and the lagged head, so both are applied here. Before any height
+    /// is known the chain has nothing before its start block to hand out.
     pub(crate) fn buffer_block_number(&self) -> i64 {
         let head_cap = if self.known_height > 0 {
             self.known_height
@@ -1750,7 +1752,13 @@ impl FetchState {
         };
         match self.latest_fetched_and_registered_block() {
             Some(block) => head_cap.min(block),
-            None => head_cap,
+            None => {
+                let lagged_head = self.known_height - self.block_lag;
+                let last_block = self
+                    .end_block
+                    .map_or(lagged_head, |end_block| end_block.min(lagged_head));
+                head_cap.min(last_block).max(self.start_block - 1)
+            }
         }
     }
 
