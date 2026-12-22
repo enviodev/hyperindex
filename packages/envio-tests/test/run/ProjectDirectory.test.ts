@@ -186,3 +186,44 @@ describe("envio local db-migrate -d", () => {
     );
   });
 });
+
+describe("envio codegen --config", () => {
+  // https://github.com/enviodev/hyperindex/issues/1817
+  it("warns when it replaces the types generated from config.yaml", () => {
+    const project = mkdtempSync(path.join(tmpdir(), "envio-codegen-config-"));
+    cpSync(path.join(TESTS_DIR, "test/fixtures/handler_type_error"), project, {
+      recursive: true,
+    });
+    const config = readFileSync(path.join(project, "config.yaml"), "utf8");
+    writeFileSync(
+      path.join(project, "config.other.yaml"),
+      config.replace(/^( *- id: )\d+$/m, "$110"),
+    );
+    const warningsOfCodegen = (config: string) =>
+      spawnSync(process.execPath, [ENVIO_BIN, "codegen", "-d", project], {
+        cwd: TESTS_DIR,
+        env: { ...process.env, ENVIO_CONFIG: config },
+        encoding: "utf8",
+      })
+        .stderr.split("\n")
+        .filter((line) => line.startsWith("Warning:"))
+        .map((line) => line.replaceAll(project, "<project>"));
+    assert.deepEqual(
+      [
+        "config.yaml",
+        "config.other.yaml",
+        // The types are already this config's.
+        "config.other.yaml",
+        "config.yaml",
+      ].map(warningsOfCodegen),
+      [
+        [],
+        [
+          "Warning: The types in .envio/types.d.ts now come from config.other.yaml, so code written for config.yaml may no longer type-check. To restore them, run `envio codegen -d <project> --config config.yaml`.",
+        ],
+        [],
+        [],
+      ],
+    );
+  });
+});
