@@ -37,8 +37,8 @@ let backfill = async (~sync: ScriptedSource.t, ~head=100) => {
 let hasLog = (indexer: IndexerRunner.t, msg) =>
   indexer.allLogsAsJson()->Array.some(line => line->Dict.get("msg") == Some(String(msg)))
 
-let recruitedFallback = "No new blocks detected within 0s. Continuing polling with secondary RPC sources from the configuration."
-let slowedDown = "No new blocks detected within 0s. Polling will continue at a reduced rate. For better reliability, refer to our RPC fallback guide: https://docs.envio.dev/docs/HyperIndex/rpc-sync"
+let fallbackAhead = "The primary data source has had no new blocks for a while, but the fallback has newer ones. Indexing continues with the help of the fallback until the primary source catches up."
+let noNewBlock = "No new block for a while. This can be normal on a quiet chain, and indexing continues with the next block. To also check a second data source, add a fallback RPC: https://docs.envio.dev/docs/HyperIndex/rpc-sync"
 
 describe("Waiting for the first height", () => {
   scenario->Scenario.it(
@@ -166,7 +166,7 @@ describe("Waiting for the first height", () => {
   )
 
   scenario->Scenario.it(
-    "Recruits the fallback once the first height stalls, and slows every poll down",
+    "Asks the fallback once the first height stalls, takes its height, and slows every poll down",
     ~sources=[
       {chain: 1337, pollingInterval: 1},
       {chain: 1337, sourceFor: Fallback, pollingInterval: 1},
@@ -180,8 +180,9 @@ describe("Waiting for the first height", () => {
       await indexer.advanceTime(49)
       await sync.expectNewHeightCalls(49)
       await fallback.expectNewHeightCalls(0)
-      let recruitedEarly = indexer->hasLog(recruitedFallback)
+      let warnedEarly = indexer->hasLog(fallbackAhead)
 
+      // Sync is polled anyway, so the stall check asks only the fallback.
       await indexer.advanceTime(1)
       await sync.expectNewHeightCalls(1)
       await fallback.expectNewHeightCalls(1)
@@ -196,8 +197,8 @@ describe("Waiting for the first height", () => {
       await sync.expectNewHeightCalls(0)
       await fallback.expectNewHeightCalls(0)
       t.expect((
-        recruitedEarly,
-        indexer->hasLog(recruitedFallback),
+        warnedEarly,
+        indexer->hasLog(fallbackAhead),
         fallback.pendingItemsQueries,
       )).toEqual((false, true, []))
     },
@@ -213,7 +214,7 @@ describe("Waiting for the first height", () => {
       await sync.expectNewHeightCalls(1)
       await indexer.advanceTime(20)
       await sync.expectNewHeightCalls(20)
-      let warned = indexer->hasLog(slowedDown)
+      let warned = indexer->hasLog(noNewBlock)
       await indexer.advanceTime(5)
       await sync.expectNewHeightCalls(1)
       sync.setAutoHeight(101)
@@ -227,18 +228,19 @@ describe("Waiting for the first height", () => {
   scenario->Scenario.it(
     "Slows the only source down to the stalled interval past the stall",
     ~sources=[{chain: 1337, pollingInterval: 1}],
-    ~sourceTiming={newBlockStallTimeout: 20, stalledPollingInterval: 500},
+    ~sourceTiming={newBlockStallTimeout: 20, stalledPollingInterval: 15},
     async (~t, ~indexer, ~source) => {
       let sync = source(1337)
       sync.setAutoHeight(0)
       await sync.expectNewHeightCalls(1)
       await indexer.advanceTime(20)
       await sync.expectNewHeightCalls(20)
-      await indexer.advanceTime(499)
+      // Inside the next stall window, so no check stands before it.
+      await indexer.advanceTime(14)
       await sync.expectNewHeightCalls(0)
       await indexer.advanceTime(1)
       await sync.expectNewHeightCalls(1)
-      t.expect(indexer->hasLog(slowedDown)).toBe(true)
+      t.expect(indexer->hasLog(noNewBlock)).toBe(true)
     },
   )
 })
@@ -269,7 +271,7 @@ describe("Waiting for a new block during backfill", () => {
 
 describe("Waiting for a new block in realtime", () => {
   scenario->Scenario.it(
-    "Polls the live source alone, recruits the others once it stalls, and still queries live",
+    "Polls the live source alone, asks the others once it stalls, and still queries live",
     ~sources=[
       {chain: 1337, pollingInterval: 1},
       {chain: 1337, sourceFor: Realtime},
@@ -291,15 +293,17 @@ describe("Waiting for a new block in realtime", () => {
       await fallback.expectNewHeightCalls(0)
       live.resolveGetHeightOrThrow(100)
 
+      // Live is polled anyway, so the stall check asks the others once.
       await indexer.advanceTime(1)
       await sync.expectNewHeightCalls(1)
       await fallback.expectNewHeightCalls(1)
       fallback.resolveGetHeightOrThrow(101)
       // Live never failed a query, so it takes this one whoever found the block.
       await live.expectItemsQueries([{fromBlock: 101, reply: LeavePending}])
-      // Ending the wait wakes sync's loop, and the backfill's last wait, still
-      // waiting on sync for a block above 100, asks once more.
-      await sync.expectNewHeightCalls(1)
+      // Asked, not recruited: nothing is left polling sync or the fallback.
+      await indexer.advanceTime(0)
+      await sync.expectNewHeightCalls(0)
+      await fallback.expectNewHeightCalls(0)
       t.expect((sync.pendingItemsQueries, fallback.pendingItemsQueries)).toEqual(([], []))
     },
   )
@@ -415,7 +419,8 @@ describe("Waiting across a sibling's rollback", () => {
       {chain: 1, methods: [#getHeightOrThrow, #getItemsOrThrow, #getBlockHashes]},
       {chain: 137, methods: [#getHeightOrThrow, #getItemsOrThrow, #getBlockHashes]},
     ],
-    ~sourceTiming={reducedPollingInterval: 20},
+    // With no fallback, a stall warns once the longer window has passed too.
+    ~sourceTiming={reducedPollingInterval: 20, newBlockStallTimeout: 40},
     async (~t, ~indexer, ~source) => {
       let waiting = source(1)
       let sibling = source(137)
@@ -434,7 +439,7 @@ describe("Waiting across a sibling's rollback", () => {
           line =>
             line->Dict.get("chainId") == Some(Number(1.)) &&
               switch line->Dict.get("msg") {
-              | Some(String(msg)) => msg->String.startsWith("No new blocks detected")
+              | Some(String(msg)) => msg->String.startsWith("No new block for a while")
               | _ => false
               },
         ),

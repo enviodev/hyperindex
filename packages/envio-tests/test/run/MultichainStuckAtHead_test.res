@@ -8,8 +8,8 @@ open Vitest
 // only the stream raised the source's), so the stream re-emitting the head
 // advanced the wait only partially, and its REST fallback then short-circuited
 // forever: no getHeight request was ever made again. What has to hold is that a
-// stream still claiming to be connected but delivering nothing is distrusted
-// once the stall window passes, and polling takes over.
+// stream still claiming to be connected but delivering nothing is checked once
+// the stall window passes, and polling takes over when the source is past it.
 let scenario = Scenario.make(
   ~configYaml=`
 name: multichain-stuck-at-head
