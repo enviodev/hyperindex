@@ -35,8 +35,11 @@ if (!reachable && process.env.CI) {
   );
 }
 
-const exitCode = (child: ChildProcess) =>
-  new Promise<number | null>((resolve) => child.on("close", resolve));
+/** The exit code, or the signal that ended the process. */
+const ending = (child: ChildProcess) =>
+  new Promise<number | NodeJS.Signals | null>((resolve) =>
+    child.on("close", (code, signal) => resolve(signal ?? code))
+  );
 
 /**
  * Leaves no indexer behind when a test fails before its own shutdown: one that
@@ -44,7 +47,7 @@ const exitCode = (child: ChildProcess) =>
  */
 const stopIfRunning = async (indexer: ChildProcess) => {
   if (indexer.exitCode !== null || indexer.signalCode !== null) return;
-  const exited = exitCode(indexer);
+  const exited = ending(indexer);
   indexer.kill("SIGINT");
   const abandon = setTimeout(() => indexer.kill("SIGKILL"), 10_000);
   await exited;
@@ -88,11 +91,11 @@ describe.skipIf(!reachable)("E2E: an indexer on several handler threads", () => 
   it("Exits once every chain is done, with both chains' rows written", async () => {
     const indexer = start(["-r"]);
     try {
-      const exit = exitCode(indexer);
+      const ended = ending(indexer);
       await waitForOutput(indexer, "Handlers run on 2 threads", config.timeouts.indexerStartup);
 
       expect({
-        exitCode: await exit,
+        endedWith: await ended,
         rowsPerChain: await pgRows(
           `SELECT "chain_id", COUNT(*) > 0 FROM "${PG_SCHEMA}"."Transfer" GROUP BY "chain_id" ORDER BY "chain_id"`
         ),
@@ -100,7 +103,7 @@ describe.skipIf(!reachable)("E2E: an indexer on several handler threads", () => 
           `SELECT "id"::text, "ready_at" IS NOT NULL FROM "${PG_SCHEMA}"."envio_chains" ORDER BY "id"`
         ),
       }).toEqual({
-        exitCode: 0,
+        endedWith: 0,
         rowsPerChain: [
           [1, true],
           [8453, true],
@@ -120,7 +123,7 @@ describe.skipIf(!reachable)("E2E: an indexer on several handler threads", () => 
   it("Serves every thread's metrics, and stops on one interrupt", async () => {
     const indexer = start(["-r", "--config", "config.head.yaml"]);
     try {
-      const exit = exitCode(indexer);
+      const ended = ending(indexer);
       await waitForOutput(indexer, "Handlers run on 2 threads", config.timeouts.indexerStartup);
 
       const [runtime, metrics] = await Promise.all([
@@ -141,8 +144,8 @@ describe.skipIf(!reachable)("E2E: an indexer on several handler threads", () => 
       indexer.kill("SIGINT");
 
       expect({
-        exitCode: await exit,
-        // Threads are named by the chains whose handlers they run.
+        endedWith: await ended,
+        // Threads are named by the chains they started with.
         runtimeThreads: ["1", "8453"].map((worker) =>
           runtime.includes(`nodejs_heap_size_used_bytes{worker="${worker}"}`)
         ),
@@ -150,7 +153,7 @@ describe.skipIf(!reachable)("E2E: an indexer on several handler threads", () => 
           metrics.includes(`envio_progress_block{chainId="${chainId}"}`)
         ),
       }).toEqual({
-        exitCode: 0,
+        endedWith: "SIGINT",
         runtimeThreads: [true, true],
         metricsChains: [true, true],
       });

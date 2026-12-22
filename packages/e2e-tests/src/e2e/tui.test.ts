@@ -248,7 +248,7 @@ describe.skipIf(!reachable)("E2E: TUI", () => {
       frames: screen.lines.filter(isTitle).length,
       frame: frameOf(screen),
     }).toEqual({
-      exitCode: 0,
+      exitCode: 130,
       cursorVisible: true,
       frames: 1,
       frame: [
