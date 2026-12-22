@@ -62,7 +62,7 @@ impl Lent<'_> {
 /// What the engine asks for, started in the order queued.
 pub(crate) enum Task {
     /// Run a chain's fetch action against its sources. Answered with
-    /// `NewHeight`, `Fetched` or `FetchFailed`.
+    /// `NewHeight`, `Fetched` or `Failed`.
     Fetch {
         chain_index: usize,
         action: Action,

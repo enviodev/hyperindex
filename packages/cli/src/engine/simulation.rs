@@ -283,13 +283,18 @@ impl Storage {
         }
     }
 
+    /// Lands just before the reorged chain's first checkpoint above its fork.
+    /// The real query differs, and is wrong where it does: it takes the chain's
+    /// last checkpoint below the fork, or one below every chain's when that is
+    /// pruned. With checkpoint ids shared across chains, a reorg on a chain a
+    /// sibling's reorg just took back then lands below pruned history.
     fn read_rollback(&self, read: &RollbackRead) -> RollbackReadDone {
         let target = self.chains[&read.reorg_chain_id]
             .checkpoints
             .iter()
-            .filter(|&&(_, block, _)| block <= read.target_block_number)
-            .map(|&(id, ..)| id)
-            .max();
+            .filter(|&&(_, block, _)| block > read.target_block_number)
+            .map(|&(id, ..)| id - 1)
+            .min();
         let floors = read.floors(target);
         let progress_diffs = floors
             .checkpoints
@@ -379,6 +384,7 @@ struct Simulation {
     failures: u32,
     /// The next write is refused, which fails the run.
     refuses_writes: bool,
+    has_refused_a_write: bool,
     /// Runs the batch building, the one thing here that is really built.
     runtime: tokio::runtime::Runtime,
 }
@@ -501,7 +507,9 @@ fn make_chain(setup: &Setup, chain_index: usize) -> (Chain, ChainState) {
             max_reorg_depth,
             has_contract_register: false,
             contract_start_blocks: vec![],
-            reorg_threshold_ready_tolerance: 0,
+            // A run always has some: with none, a chain whose reorg window
+            // leaves only block 0 to fetch waits for one more block.
+            reorg_threshold_ready_tolerance: 1,
         },
         false,
         0.,
@@ -597,6 +605,7 @@ impl Simulation {
             exits: 0,
             failures: 0,
             refuses_writes: false,
+            has_refused_a_write: false,
             runtime: tokio::runtime::Builder::new_current_thread()
                 .build()
                 .unwrap(),
@@ -1025,6 +1034,7 @@ impl Simulation {
         how: How,
     ) -> Result<Written, WriteFailure> {
         if self.refuses_writes {
+            self.has_refused_a_write = true;
             self.writing = None;
             return Err(WriteFailure::failed("disk full".to_string()));
         }
@@ -1225,13 +1235,16 @@ proptest! {
             simulation.grow(chain_index, height);
         }
         simulation.settle();
+        // With its last write already in, the run ends instead.
+        let has_failed = simulation.has_refused_a_write;
         prop_assert_eq!(
             (
                 simulation.failures,
                 simulation.state.stopped,
+                has_failed || simulation.exits == 1,
                 is_busy(&simulation.state),
             ),
-            (1, true, false),
+            (u32::from(has_failed), has_failed, true, false),
         );
     }
 }
