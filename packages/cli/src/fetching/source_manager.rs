@@ -1418,16 +1418,14 @@ impl SourceManager {
             .filter(|index| self.sources[*index].feed.relies_on_stream())
             .collect();
         let (done, checked) = oneshot::channel();
-        let checked_count = main_checked.len() + fallback_sources.len();
         let round = Arc::new(StallCheck {
             wait: wait.clone(),
+            is_realtime,
             reduced_polling,
-            checked: checked_count,
-            answered: AtomicUsize::new(0),
-            remaining: AtomicUsize::new(checked_count),
+            remaining: AtomicUsize::new(main_checked.len() + fallback_sources.len()),
             done: Mutex::new(Some(done)),
         });
-        if checked_count == 0 {
+        if main_checked.is_empty() && fallback_sources.is_empty() {
             round.finish();
         }
         for (index, is_fallback) in main_checked
@@ -1848,19 +1846,14 @@ impl SourceManager {
 /// again while it still owes an answer.
 struct StallCheck {
     wait: Arc<Wait>,
+    is_realtime: bool,
     reduced_polling: bool,
-    checked: usize,
-    /// Sources that gave a height, not a failure or a timeout.
-    answered: AtomicUsize,
     remaining: AtomicUsize,
     done: Mutex<Option<oneshot::Sender<()>>>,
 }
 
 impl StallCheck {
     fn answer(&self, index: usize, is_fallback: bool, height: Option<u64>) {
-        if height.is_some() {
-            self.answered.fetch_add(1, Ordering::SeqCst);
-        }
         let manager = self.wait.manager.upgrade();
         if let Some(manager) = &manager
             && is_fallback
@@ -1871,17 +1864,15 @@ impl StallCheck {
             self.wait.watch(manager, index, false, self.reduced_polling);
         }
         if self.remaining.fetch_sub(1, Ordering::SeqCst) == 1 {
+            // Only in realtime has every chain caught up.
             if let Some(manager) = &manager
+                && self.is_realtime
                 && !self.wait.settled.load(Ordering::SeqCst)
             {
                 self.wait.logger.log(
                     Level::DEBUG,
-                    "Checked the data sources for new blocks and found none yet.",
-                    &json!({
-                        "waitedSeconds": self.wait.waited_seconds(&*manager.clock),
-                        "sourcesChecked": self.checked,
-                        "sourcesAnswered": self.answered.load(Ordering::SeqCst),
-                    }),
+                    "The indexer is synced and waiting for new blocks.",
+                    &json!({ "waitedSeconds": self.wait.waited_seconds(&*manager.clock) }),
                 );
             }
             self.finish();

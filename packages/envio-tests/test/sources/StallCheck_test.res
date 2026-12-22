@@ -86,10 +86,10 @@ let noNewBlock = dict{
   "waitedSeconds": JSON.Number(60.),
 }
 
-let checkedForBlocks = "Checked the data sources for new blocks and found none yet."
-let checkLogs = (indexer: IndexerRunner.t) =>
+let synced = "The indexer is synced and waiting for new blocks."
+let syncedLogs = (indexer: IndexerRunner.t) =>
   indexer.allLogsAsJson()->Array.filterMap(line =>
-    if line->Dict.get("msg") == Some(String(checkedForBlocks)) {
+    if line->Dict.get("msg") == Some(String(synced)) {
       let line = line->Dict.copy
       line->Dict.delete("time")
       Some(line)
@@ -97,16 +97,6 @@ let checkLogs = (indexer: IndexerRunner.t) =>
       None
     }
   )
-let foundNone = (~waitedSeconds, ~sourcesAnswered) =>
-  dict{
-    "level": JSON.String("debug"),
-    "msg": JSON.String(checkedForBlocks),
-    "chainId": JSON.Number(1337.),
-    "knownHeight": JSON.Number(101.),
-    "waitedSeconds": JSON.Number(waitedSeconds),
-    "sourcesChecked": JSON.Number(2.),
-    "sourcesAnswered": JSON.Number(sourcesAnswered),
-  }
 
 describe("Stall check on a live height stream", () => {
   scenario->Scenario.it(
@@ -135,34 +125,37 @@ describe("Stall check on a live height stream", () => {
       await fallback.expectNewHeightCalls(0)
       main.triggerHeightSubscription(102)
       await main.expectItemsQueries([{fromBlock: 102, reply: LeavePending}])
-      t.expect((indexer->waitLogs, indexer->checkLogs)).toEqual((
+      t.expect((indexer->waitLogs, indexer->syncedLogs)).toEqual((
         [],
-        [foundNone(~waitedSeconds=20., ~sourcesAnswered=2.)],
+        [
+          dict{
+            "level": JSON.String("debug"),
+            "msg": JSON.String(synced),
+            "chainId": JSON.Number(1337.),
+            "knownHeight": JSON.Number(101.),
+            "waitedSeconds": JSON.Number(20.),
+          },
+        ],
       ))
     },
   )
 
   scenario->Scenario.it(
-    "Tells a source that didn't answer the check from one with no new block",
-    ~sources=withFallback,
+    "Doesn't call the indexer synced before it knows the chain's height",
+    ~sources=[
+      {chain: 1337, pollingInterval: 10_000},
+      {chain: 1337, sourceFor: Fallback, pollingInterval: 10_000},
+    ],
     async (~t, ~indexer, ~source) => {
       let main = source(1337)
       let fallback = source(1337, ~index=1)
-      await reach(~sync=main)
-      await main->goLive(~indexer)
-      await indexer.advanceTime(20_000)
+      main.setAutoHeight(0)
+      fallback.setAutoHeight(0)
       await main.expectNewHeightCalls(1)
+      await indexer.advanceTime(60_000)
+      await main.expectNewHeightCalls(6)
       await fallback.expectNewHeightCalls(1)
-      main.resolveGetHeightOrThrow(101)
-
-      // The fallback's check gives up after its 60s request timeout.
-      await indexer.advanceTime(59_999)
-      let whileWaiting = indexer->checkLogs
-      await indexer.advanceTime(1)
-      t.expect((whileWaiting, indexer->checkLogs)).toEqual((
-        [],
-        [foundNone(~waitedSeconds=80., ~sourcesAnswered=1.)],
-      ))
+      t.expect(indexer->syncedLogs).toEqual([])
     },
   )
 
