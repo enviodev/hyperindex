@@ -28,5 +28,5 @@ const notifyGravatar = createEffect(
 indexer.onEvent({ contract: "Gravatar", event: "NewGravatar" }, async ({ event, context }) => {
   const id = event.params.id.toString();
   context.Gravatar.set({ id, owner: event.params.owner });
-  context.effect(notifyGravatar, { id, owner: event.params.owner });
+  await context.effect(notifyGravatar, { id, owner: event.params.owner });
 });

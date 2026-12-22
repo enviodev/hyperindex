@@ -60,7 +60,8 @@ export declare abstract class Effect<I, O> {
 }
 
 /** Calls an {@link Effect} with the given input and returns its output. A
- * delivery resolves at once with `undefined`. */
+ * delivery resolves at once with `undefined`, without waiting for the send.
+ * `await` every call, deliveries included. */
 export type EffectCaller = <I, O>(
   effect: Effect<I, O>,
   // This is a hack to make the call complain on undefined

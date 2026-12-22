@@ -50,7 +50,7 @@ const notifySwap = createEffect(
 );
 
 indexer.onEvent({ contract: "Pool", event: "Swap" }, async ({ event, context }) => {
-  context.effect(notifySwap, {
+  await context.effect(notifySwap, {
     id: `${event.chainId}_${event.block.number}_${event.logIndex}`,
     blockNumber: event.block.number,
     pool: event.srcAddress,
@@ -59,7 +59,7 @@ indexer.onEvent({ contract: "Pool", event: "Swap" }, async ({ event, context }) 
 });
 ```
 
-The call returns right away; don't `await` it. Create the effect at the top level of a handler file. Decide what to send with plain `if`s in the handler, and keep URLs, tokens and topics in the effect's body.
+`await` the call, like every `context.effect`: it resolves at once and never waits for the send. Create the effect at the top level of a handler file. Decide what to send with plain `if`s in the handler, and keep URLs, tokens and topics in the effect's body.
 
 ## Ordering and reorgs
 
@@ -91,7 +91,7 @@ const notifyReorg = createEffect(
 );
 
 indexer.onRollback(async ({ rollback, context }) => {
-  context.effect(notifyReorg, { keptUpToBlock: rollback.progressBlockAfter.number });
+  await context.effect(notifyReorg, { keptUpToBlock: rollback.progressBlockAfter.number });
 });
 ```
 
