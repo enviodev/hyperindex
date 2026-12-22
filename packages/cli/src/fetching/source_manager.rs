@@ -1418,13 +1418,16 @@ impl SourceManager {
             .filter(|index| self.sources[*index].feed.relies_on_stream())
             .collect();
         let (done, checked) = oneshot::channel();
+        let checked_count = main_checked.len() + fallback_sources.len();
         let round = Arc::new(StallCheck {
             wait: wait.clone(),
             reduced_polling,
-            remaining: AtomicUsize::new(main_checked.len() + fallback_sources.len()),
+            checked: checked_count,
+            answered: AtomicUsize::new(0),
+            remaining: AtomicUsize::new(checked_count),
             done: Mutex::new(Some(done)),
         });
-        if main_checked.is_empty() && fallback_sources.is_empty() {
+        if checked_count == 0 {
             round.finish();
         }
         for (index, is_fallback) in main_checked
@@ -1846,12 +1849,18 @@ impl SourceManager {
 struct StallCheck {
     wait: Arc<Wait>,
     reduced_polling: bool,
+    checked: usize,
+    /// Sources that gave a height, not a failure or a timeout.
+    answered: AtomicUsize,
     remaining: AtomicUsize,
     done: Mutex<Option<oneshot::Sender<()>>>,
 }
 
 impl StallCheck {
     fn answer(&self, index: usize, is_fallback: bool, height: Option<u64>) {
+        if height.is_some() {
+            self.answered.fetch_add(1, Ordering::SeqCst);
+        }
         let manager = self.wait.manager.upgrade();
         if let Some(manager) = &manager
             && is_fallback
@@ -1867,8 +1876,12 @@ impl StallCheck {
             {
                 self.wait.logger.log(
                     Level::DEBUG,
-                    "Waiting for the next block.",
-                    &json!({ "waitedSeconds": self.wait.waited_seconds(&*manager.clock) }),
+                    "Checked the data sources for new blocks and found none yet.",
+                    &json!({
+                        "waitedSeconds": self.wait.waited_seconds(&*manager.clock),
+                        "sourcesChecked": self.checked,
+                        "sourcesAnswered": self.answered.load(Ordering::SeqCst),
+                    }),
                 );
             }
             self.finish();

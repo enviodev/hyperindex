@@ -86,6 +86,28 @@ let noNewBlock = dict{
   "waitedSeconds": JSON.Number(60.),
 }
 
+let checkedForBlocks = "Checked the data sources for new blocks and found none yet."
+let checkLogs = (indexer: IndexerRunner.t) =>
+  indexer.allLogsAsJson()->Array.filterMap(line =>
+    if line->Dict.get("msg") == Some(String(checkedForBlocks)) {
+      let line = line->Dict.copy
+      line->Dict.delete("time")
+      Some(line)
+    } else {
+      None
+    }
+  )
+let foundNone = (~waitedSeconds, ~sourcesAnswered) =>
+  dict{
+    "level": JSON.String("debug"),
+    "msg": JSON.String(checkedForBlocks),
+    "chainId": JSON.Number(1337.),
+    "knownHeight": JSON.Number(101.),
+    "waitedSeconds": JSON.Number(waitedSeconds),
+    "sourcesChecked": JSON.Number(2.),
+    "sourcesAnswered": JSON.Number(sourcesAnswered),
+  }
+
 describe("Stall check on a live height stream", () => {
   scenario->Scenario.it(
     "Stays quiet through an empty slot, asking each source for its height once",
@@ -113,22 +135,33 @@ describe("Stall check on a live height stream", () => {
       await fallback.expectNewHeightCalls(0)
       main.triggerHeightSubscription(102)
       await main.expectItemsQueries([{fromBlock: 102, reply: LeavePending}])
-      let quietLines =
-        indexer.allLogsAsJson()->Array.filter(
-          line => line->Dict.get("msg") == Some(String("Waiting for the next block.")),
-        )
-      quietLines->Array.forEach(line => line->Dict.delete("time"))
-      t.expect((indexer->waitLogs, quietLines)).toEqual((
+      t.expect((indexer->waitLogs, indexer->checkLogs)).toEqual((
         [],
-        [
-          dict{
-            "level": JSON.String("debug"),
-            "msg": JSON.String("Waiting for the next block."),
-            "chainId": JSON.Number(1337.),
-            "knownHeight": JSON.Number(101.),
-            "waitedSeconds": JSON.Number(20.),
-          },
-        ],
+        [foundNone(~waitedSeconds=20., ~sourcesAnswered=2.)],
+      ))
+    },
+  )
+
+  scenario->Scenario.it(
+    "Tells a source that didn't answer the check from one with no new block",
+    ~sources=withFallback,
+    async (~t, ~indexer, ~source) => {
+      let main = source(1337)
+      let fallback = source(1337, ~index=1)
+      await reach(~sync=main)
+      await main->goLive(~indexer)
+      await indexer.advanceTime(20_000)
+      await main.expectNewHeightCalls(1)
+      await fallback.expectNewHeightCalls(1)
+      main.resolveGetHeightOrThrow(101)
+
+      // The fallback's check gives up after its 60s request timeout.
+      await indexer.advanceTime(59_999)
+      let whileWaiting = indexer->checkLogs
+      await indexer.advanceTime(1)
+      t.expect((whileWaiting, indexer->checkLogs)).toEqual((
+        [],
+        [foundNone(~waitedSeconds=80., ~sourcesAnswered=1.)],
       ))
     },
   )
