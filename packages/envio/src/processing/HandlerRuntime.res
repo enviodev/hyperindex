@@ -1,5 +1,5 @@
-// What user code of one indexer runs against: the handler context both passes
-// share and the contract register context, each built once. Created when the
+// What user code of one indexer runs against: the handler context every run
+// shares and the contract register context, each built once. Created when the
 // indexer starts and handed to the code that runs handlers and contract
 // registers.
 

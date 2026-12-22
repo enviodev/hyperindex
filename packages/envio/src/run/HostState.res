@@ -711,12 +711,7 @@ let beginRollback = (
 let stageDeliveries = (state: t, ~batch: Batch.t) => {
   let countByCheckpoint = Map.make()
   let staged = state.deliveries.queued->Array.map((queued): Persistence.delivery => {
-    let checkpointId =
-      batch->Batch.checkpointIdOf(
-        ~scope=Chain(queued.chainId),
-        ~chainId=queued.chainId,
-        ~block=queued.block,
-      )
+    let checkpointId = batch->Batch.checkpointIdOf(~chainId=queued.chainId, ~block=queued.block)
     let key = `${queued.chainId->ChainId.toString}.${checkpointId->BigInt.toString}`
     let index = countByCheckpoint->Map.get(key)->Option.getOr(0)
     countByCheckpoint->Map.set(key, index + 1)

@@ -151,7 +151,6 @@ describe("Change staging", () => {
   let stage = (arena, ~changes) =>
     arena->Storage.stageChangesOrThrow(~writers, ~changes, ~checkpointIdOf=change =>
       batch->Batch.checkpointIdOf(
-        ~scope=Chain(chainId),
         ~chainId=change->Change.getChainId,
         ~block=change->Change.getBlock,
       )

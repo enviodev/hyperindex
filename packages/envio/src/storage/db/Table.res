@@ -307,7 +307,8 @@ let makeRowsSchema = (table, ~rowFieldName, ~skipChainId=false) =>
   )
 
 // Rows a store returns are keyed by the possibly renamed Postgres column names,
-// ClickHouse's included: one schema then parses what either store holds.
+// ClickHouse's included: one schema then parses what either store holds. For
+// tests, which read both.
 let pgRowsSchema: table => S.t<array<unknown>> = Utils.WeakMap.memoize(table =>
   table->makeRowsSchema(~rowFieldName=getPgDbFieldName)
 )

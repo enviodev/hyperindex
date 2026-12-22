@@ -81,7 +81,7 @@ impl BroughtRows {
 pub(super) type ExpectedRows = BTreeMap<Table, Vec<String>>;
 
 /// By id, with the row where some handler takes a field of it.
-type FoundRows = IndexMap<String, Option<Row>>;
+type RowsById = IndexMap<String, Option<Row>>;
 
 fn read_out(held: &Held<StagedChanges>) -> Option<Row> {
     use super::entities::Changes as _;
@@ -95,7 +95,7 @@ fn read_out(held: &Held<StagedChanges>) -> Option<Row> {
 struct FoundSoFar<'a> {
     engine: &'a Engine,
     chain_id: u64,
-    found: &'a BTreeMap<Table, FoundRows>,
+    found: &'a BTreeMap<Table, RowsById>,
 }
 
 impl KnownRows for FoundSoFar<'_> {
@@ -331,7 +331,7 @@ impl Engine {
                 row.filter(|_| is_taken_from).as_ref().and_then(read_out)
             }
         };
-        let mut found: BTreeMap<Table, FoundRows> = BTreeMap::new();
+        let mut found: BTreeMap<Table, RowsById> = BTreeMap::new();
         for stage in 0..recipes
             .values()
             .map(|recipes| stages(recipes))
@@ -433,5 +433,38 @@ impl Engine {
                 })
             })
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config_parsing::indexer_config::ChainIdMode;
+    use crate::engine::entity_rows::shape_of;
+    use crate::storage::schema::test_support::{entity, id};
+    use pretty_assertions::assert_eq;
+
+    /// A partitioned table's chain has to be in the SQL's text, which
+    /// `is_chain_id` asks for.
+    #[test]
+    fn a_read_of_a_per_chain_entity_names_its_chain_as_one() {
+        let pool = entity("Pool", vec![id()], Some("chain_id"));
+        let table = Table {
+            entity: 0,
+            chain_id: Some(10),
+        };
+        let shape = shape_of(&pool, ChainIdMode::Int32).unwrap();
+        let conditions: Vec<_> = by_ids(&pool, &shape, table, &["a".to_owned()])
+            .into_iter()
+            .map(|condition| (condition.column, condition.values, condition.is_chain_id))
+            .collect();
+        let value = |text: &str| vec![vec![Some(text.to_owned())]];
+        assert_eq!(
+            conditions,
+            [
+                ("id".to_owned(), value("a"), false),
+                ("chain_id".to_owned(), value("10"), true),
+            ]
+        );
     }
 }

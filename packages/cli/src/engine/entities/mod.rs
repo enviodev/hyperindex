@@ -108,6 +108,8 @@ struct Indexed<C> {
     batch: u64,
     /// Asked for since it was written, or since eviction last spared it.
     is_asked: bool,
+    /// It has a place in [`EntityRows::read_order`].
+    is_queued: bool,
 }
 
 enum Uncommitted<C> {
@@ -160,9 +162,10 @@ pub(crate) struct EntityRows<C> {
     buffers: VecDeque<Buffer<C>>,
     buffer_bytes: usize,
     /// The rows read out of buffers, in the order eviction looks at them: the
-    /// table and hash of each, and of some long gone.
+    /// table and hash of each, and of some written or forgotten since.
     read_order: VecDeque<(Table, u64)>,
-    last_batch_rows: usize,
+    /// Rows kept since eviction last ran.
+    arrived: usize,
     /// There is no storage to read what is missing here from: the test
     /// indexer's. Nothing is evicted.
     is_complete: bool,
@@ -199,7 +202,7 @@ impl<C: Changes> EntityRows<C> {
             buffers: VecDeque::new(),
             buffer_bytes: 0,
             read_order: VecDeque::new(),
-            last_batch_rows: 0,
+            arrived: 0,
             is_complete,
             storage_starts_empty,
             hasher: RandomState::new(),
@@ -225,7 +228,6 @@ impl<C: Changes> EntityRows<C> {
         self.last_batch += 1;
         let batch = self.last_batch;
         self.batches.push_back((batch, Some(frontier)));
-        self.last_batch_rows = changes.iter().map(|(_, changes)| changes.len()).sum();
         for (table, changes) in changes {
             let bytes = changes.bytes();
             self.buffer_bytes += bytes;
@@ -260,6 +262,7 @@ impl<C: Changes> EntityRows<C> {
                     },
                     batch,
                     is_asked: false,
+                    is_queued: false,
                 },
             );
         }
@@ -267,6 +270,7 @@ impl<C: Changes> EntityRows<C> {
     }
 
     fn put(&mut self, table: Table, key: &KeyRef<'_>, row: Indexed<C>) {
+        self.arrived += 1;
         self.read_bytes += row.place.bytes();
         let rows = &mut self.table(table).rows;
         match rows.entry(
@@ -276,6 +280,7 @@ impl<C: Changes> EntityRows<C> {
         ) {
             Slot::Occupied(mut known) => {
                 let replaced = std::mem::replace(known.get_mut(), row);
+                known.get_mut().is_queued |= replaced.is_queued;
                 self.read_bytes -= replaced.place.bytes();
             }
             Slot::Vacant(slot) => {
@@ -325,7 +330,14 @@ impl<C: Changes> EntityRows<C> {
 
     fn put_read(&mut self, table: Table, batch: u64, key: Key, row: Option<Row>) {
         let hash = self.hasher.hash_one(key.as_ref());
-        self.read_order.push_back((table, hash));
+        let is_queued = self
+            .table(table)
+            .rows
+            .find(hash, |row| row.place.has_key(&key.as_ref()))
+            .is_some_and(|row| row.is_queued);
+        if !is_queued {
+            self.read_order.push_back((table, hash));
+        }
         self.put(
             table,
             &key.clone().as_ref(),
@@ -334,6 +346,7 @@ impl<C: Changes> EntityRows<C> {
                 place: Place::Read { key, row },
                 batch,
                 is_asked: false,
+                is_queued: true,
             },
         );
     }
@@ -515,8 +528,12 @@ impl<C: Changes> EntityRows<C> {
     fn bytes(&self) -> usize {
         // Hash tables run between half and seven eighths full.
         let index = self.count * size_of::<Indexed<C>>() * 3 / 2;
-        let read = self.read_bytes + self.read_order.len() * size_of::<(Table, u64)>();
-        index + self.buffer_bytes + read
+        index + self.buffer_bytes + self.read_out_bytes()
+    }
+
+    /// The memory of the rows read out of buffers, with their queue.
+    fn read_out_bytes(&self) -> usize {
+        self.read_bytes + self.read_order.len() * size_of::<(Table, u64)>()
     }
 
     /// Frees memory while the rows take their budget, a few rows at a time: the
@@ -524,17 +541,18 @@ impl<C: Changes> EntityRows<C> {
     /// or, once those spared take half the budget, the ones not asked for
     /// again. Only what storage has.
     pub(crate) fn evict(&mut self) -> Result<()> {
+        let arrived = std::mem::take(&mut self.arrived);
         if self.is_complete || self.bytes() < self.budget {
             return Ok(());
         }
         self.buffers
             .retain(|buffer| buffer.changes.strong_count() > 0);
         self.buffer_bytes = self.buffers.iter().map(|buffer| buffer.bytes).sum();
-        // More than a batch brings, or the rows would outgrow their budget.
-        let mut left = MIN_ROWS_PER_EVICTION.max(self.last_batch_rows * 4);
+        // More than came, or the rows would outgrow their budget.
+        let mut left = MIN_ROWS_PER_EVICTION.max(arrived * 4);
         while left > 0 && self.bytes() >= self.budget {
             let committed = self.last_committed;
-            let oldest = if self.read_bytes < self.budget / 2 || self.read_order.is_empty() {
+            let oldest = if self.read_out_bytes() < self.budget / 2 || self.read_order.is_empty() {
                 self.buffers
                     .pop_front_if(|buffer| buffer.batch <= committed)
             } else {
@@ -578,14 +596,18 @@ impl<C: Changes> EntityRows<C> {
                     row: changes.row(position)?,
                 };
                 let bytes = place.bytes();
+                let is_queued = row.get().is_queued;
                 *row.get_mut() = Indexed {
                     hash,
                     place,
                     batch: buffer.batch,
                     is_asked: false,
+                    is_queued: true,
                 };
                 self.read_bytes += bytes;
-                self.read_order.push_back((buffer.table, hash));
+                if !is_queued {
+                    self.read_order.push_back((buffer.table, hash));
+                }
             } else {
                 row.remove();
                 rows.forgot(buffer.batch);
@@ -605,12 +627,14 @@ impl<C: Changes> EntityRows<C> {
         let Some(rows) = self.tables.get_mut(&table) else {
             return;
         };
-        let Ok(mut row) = rows.rows.find_entry(hash, |row| {
-            row.hash == hash && matches!(row.place, Place::Read { .. })
-        }) else {
-            // A batch wrote it since.
+        let Ok(mut row) = rows.rows.find_entry(hash, |row| row.hash == hash) else {
             return;
         };
+        if matches!(row.get().place, Place::Staged { .. }) {
+            // Its batch's buffer is what holds it now.
+            row.get_mut().is_queued = false;
+            return;
+        }
         let batch = row.get().batch;
         if row.get().is_asked || batch > committed {
             row.get_mut().is_asked = false;
@@ -1023,7 +1047,7 @@ mod tests {
 
     #[test]
     fn eviction_frees_a_little_after_each_batch() {
-        let mut rows = Rows::new(0, false, false);
+        let mut rows = Rows::new(usize::MAX, false, false);
         look_up(&mut rows, &["a"]);
         let ids: Vec<String> = (0..MIN_ROWS_PER_EVICTION * 3)
             .map(|id| id.to_string())
@@ -1031,6 +1055,8 @@ mod tests {
         for id in &ids {
             rows.remember(POOL, 0, [(key(id), Some(row(id, 1.)))]);
         }
+        rows.evict().unwrap();
+        rows.budget = 0;
         let mut left = vec![rows.count];
         for _ in 0..3 {
             rows.evict().unwrap();
@@ -1040,6 +1066,51 @@ mod tests {
             left,
             [3, 2, 1, 0].map(|batches| batches * MIN_ROWS_PER_EVICTION)
         );
+    }
+
+    #[test]
+    fn rows_reads_bring_stay_within_the_budget_like_those_batches_write() {
+        let mut rows = Rows::new(4_000_000, false, false);
+        look_up(&mut rows, &["a"]);
+        let mut most = 0;
+        for batch in 0..100 {
+            let ids: Vec<String> = (0..MIN_ROWS_PER_EVICTION * 2)
+                .map(|id| format!("{batch}-{id}"))
+                .collect();
+            for id in &ids {
+                rows.remember(POOL, 0, [(key(id), None)]);
+            }
+            look_up(
+                &mut rows,
+                &ids.iter().map(String::as_str).collect::<Vec<_>>(),
+            );
+            rows.evict().unwrap();
+            most = most.max(rows.bytes());
+        }
+        assert!(most < 5_000_000, "{most} bytes");
+    }
+
+    #[test]
+    fn rows_written_again_and_again_leave_room_for_others() {
+        let mut rows = Rows::new(400_000, false, false);
+        look_up(&mut rows, &["a"]);
+        let ids: Vec<String> = (0..40).map(|id| id.to_string()).collect();
+        for batch in 1..20_000 {
+            // Each row is asked for before its buffer goes, and written again
+            // once it is read out of it.
+            let id = &ids[batch % ids.len()];
+            let batch = i64::try_from(batch).unwrap();
+            rows.push_batch(at(batch), changes(&[(id, Some(1.))]))
+                .unwrap();
+            rows.commit(&at(batch));
+            look_up(
+                &mut rows,
+                &ids.iter().map(String::as_str).collect::<Vec<_>>(),
+            );
+            rows.evict().unwrap();
+        }
+        let entries = rows.read_order.len() * size_of::<(Table, u64)>();
+        assert!(entries < 250_000, "{entries} bytes of entries");
     }
 
     #[test]

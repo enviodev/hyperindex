@@ -28,8 +28,8 @@ let handlerErrorMessage = (item: Internal.item) =>
     | Transaction({name}) => `"${name}" transaction`
     }} handler. Please handle the error to keep the indexer running smoothly.`
 
-// One `indexer.onRollback` call per handler of every chain the rollback moved,
-// in the order they were registered. A chain gets the ids of its own entities
+// One `indexer.onRollback` call per handler of each chain the rollback moved, in
+// the order they were registered. A chain gets the ids of its own entities
 // and of every cross-chain one: a cross-chain row belongs to no single chain.
 let rollbackSubjects = (
   runtime: HandlerRuntime.t,
@@ -38,7 +38,7 @@ let rollbackSubjects = (
   let hostState = runtime.params.hostState
   chains
   ->Dict.valuesToArray
-  ->Array.flatMap(({chainId, progressBlockBefore, progressBlockAfter}) => {
+  ->Array.map(({chainId, progressBlockBefore, progressBlockAfter}) => {
     let handlers = (hostState->HostState.getChain(~chainId)).onRollbackHandlers
     if handlers->Utils.Array.isEmpty {
       []
@@ -171,9 +171,8 @@ let runHandlers = async (
       },
   }
 
-  // Runs user code once. The promise never rejects: the entry keeps the
-  // error.
-  let start = (entry, ~position, ~isInOrder) => {
+  // Runs user code once. The entry keeps what it failed with.
+  let runOnce = async (entry, ~position, ~isInOrder) => {
     // The first run of an event, unless it goes in order and could not be
     // kept.
     let isPreload = entry.run === Null.null && !(isInOrder && entry.profile.readsIsPreload)
@@ -196,23 +195,17 @@ let runHandlers = async (
     }
     entry.run = run->Null.make
     entry.error = None
-    (run, RunScope.enter(Handler(run), invoke, runtime, entry.subject))
+    try await RunScope.enter(Handler(run), invoke, runtime, entry.subject) catch {
+    | exn => entry.error = Some(exn->Utils.prettifyExn)
+    }
+    run.isResolved = true
   }
 
   let startAhead = async (entry, ~position) => {
     isTracked := true
     let {stat} = entry.profile
     let timerRef = stat->Option.map(HostState.startPreloadHandler)
-    try {
-      let (_, running) = entry->start(~position, ~isInOrder=false)
-      await running
-    } catch {
-    | exn => entry.error = Some(exn->Utils.prettifyExn)
-    }
-    switch entry.run->Null.toOption {
-    | Some(run) => run.isResolved = true
-    | None => ()
-    }
+    await entry->runOnce(~position, ~isInOrder=false)
     switch (stat, timerRef) {
     | (Some(stat), Some(timerRef)) => stat->HostState.endPreloadHandler(timerRef)
     | _ => ()
@@ -330,21 +323,7 @@ let runHandlers = async (
           RowsLoader.setImmediate(onTurn)
         }
         isRunningInOrder := true
-        switch entry->start(~position, ~isInOrder=true) {
-        | (run, running) =>
-          try {
-            await running
-          } catch {
-          | exn => entry.error = Some(exn->Utils.prettifyExn)
-          }
-          run.isResolved = true
-        | exception exn =>
-          entry.error = Some(exn->Utils.prettifyExn)
-          switch entry.run->Null.toOption {
-          | Some(run) => run.isResolved = true
-          | None => ()
-          }
-        }
+        await entry->runOnce(~position, ~isInOrder=true)
         isRunningInOrder := false
         throwIfReadFailed()
         let endedAt = clock->Clock.readTimeRef
@@ -390,16 +369,21 @@ let processEventBatch = async (~batch: Batch.t, ~runtime: HandlerRuntime.t) => {
     runtime.batch = runtime.batch + 1
     // The first batch after a rollback reports it before its own handlers run.
     let loader = RowsLoader.make(~hostState)
-    let rollbackAheadSeconds = switch hostState->HostState.takeRollbackForHandlers {
+    switch hostState->HostState.takeRollbackForHandlers {
     | Some(rollback) =>
-      let entries =
-        runtime
-        ->rollbackSubjects(rollback)
-        ->Array.map(subject =>
-          makeEntry(subject, ~profile=HandlerProfile.make(~stat=None, ~runsAhead=false))
+      // Chains together, one waiting for nothing of another's.
+      let _ = await runtime
+      ->rollbackSubjects(rollback)
+      ->Array.map(subjects =>
+        runtime->runHandlers(
+          subjects->Array.map(subject =>
+            makeEntry(subject, ~profile=HandlerProfile.make(~stat=None, ~runsAhead=false))
+          ),
+          ~loader,
         )
-      await runtime->runHandlers(entries, ~loader)
-    | None => 0.
+      )
+      ->Promise.all
+    | None => ()
     }
 
     let entries = []
@@ -428,13 +412,12 @@ let processEventBatch = async (~batch: Batch.t, ~runtime: HandlerRuntime.t) => {
       )
     }
 
-    let loaderDuration = aheadSeconds +. rollbackAheadSeconds
-    let handlerDuration = elapsedTimeAfterProcessing -. loaderDuration
+    let handlerDuration = elapsedTimeAfterProcessing -. aheadSeconds
     registerProcessEventBatchMetrics(
       ~logger,
       ~batch,
       ~hostState,
-      ~loadDuration=loaderDuration,
+      ~loadDuration=aheadSeconds,
       ~handlerDuration,
     )
     Ok()

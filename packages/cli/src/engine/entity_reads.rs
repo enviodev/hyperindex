@@ -54,7 +54,7 @@ pub(super) fn shaped_entities(schema: &Schema) -> Result<Vec<(Arc<Entity>, Shape
 }
 
 /// What storage may not have yet of the tables a read asks for, as it starts.
-struct Uncommitted {
+struct UncommittedView {
     tables: BTreeMap<Table, Snapshot<StagedChanges>>,
     /// The last batch storage has.
     committed: u64,
@@ -205,10 +205,10 @@ impl Engine {
 
     /// Taken once for all a read asks for, so filters over one table share what
     /// it takes to find its newest changes.
-    fn uncommitted(&self, tables: impl Iterator<Item = Table>) -> Uncommitted {
+    fn uncommitted(&self, tables: impl Iterator<Item = Table>) -> UncommittedView {
         let tables: BTreeSet<Table> = tables.collect();
         let state = self.state();
-        Uncommitted {
+        UncommittedView {
             tables: tables
                 .into_iter()
                 .map(|table| (table, state.entities.snapshot(table)))
@@ -224,7 +224,7 @@ impl Engine {
         &self,
         table: Table,
         conditions: Vec<Condition>,
-        uncommitted: &Uncommitted,
+        uncommitted: &UncommittedView,
     ) -> Result<ResultSet> {
         let (entity, shape) = self.entity_of(table.entity)?;
         let mode = self.commit.stores.schema().chain_id_mode;
@@ -307,7 +307,7 @@ impl Engine {
         filter: &Filter,
         table: Table,
         conditions: Vec<Condition>,
-        uncommitted: &Uncommitted,
+        uncommitted: &UncommittedView,
     ) -> Result<Vec<Row>> {
         if let Stores::Memory(_) = &self.commit.stores {
             return self.state().entities.matching(table, shape, filter);

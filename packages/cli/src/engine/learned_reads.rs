@@ -89,8 +89,10 @@ const IDS_PER_BATCH: u32 = 256;
 const MAX_CANDIDATES: usize = 1024;
 /// A longer list names rows a handler reads only some of.
 const MAX_ELEMENTS: usize = 16;
-/// Longer literal text is one event's data, not part of a template.
+/// Longer literal text is one event's data, not part of a template, as is a
+/// longer run of digits: the day or hour of an event, which later ones have not.
 const MAX_LITERAL: usize = 24;
+const MAX_LITERAL_DIGITS: usize = 2;
 /// A shorter value is found in an id by chance.
 const MIN_VALUE: usize = 3;
 
@@ -304,6 +306,14 @@ fn template_of(id: &str, values: &[(Source, String)]) -> Option<Vec<Part>> {
     has_value.then_some(parts)
 }
 
+/// Whether literal text of an id is what one event had and others won't.
+fn is_one_events(text: &str) -> bool {
+    text.len() > MAX_LITERAL
+        || text
+            .split(|character: char| !character.is_ascii_digit())
+            .any(|digits| digits.len() > MAX_LITERAL_DIGITS)
+}
+
 /// What explains `id`, asked for the event: an element of a row's list, or
 /// text made of its values. None when it is one event's data.
 fn explain(
@@ -356,10 +366,10 @@ fn explain(
         Some(parts) => {
             let is_data = parts
                 .iter()
-                .any(|part| matches!(part, Part::Literal(text) if text.len() > MAX_LITERAL));
+                .any(|part| matches!(part, Part::Literal(text) if is_one_events(text)));
             (!is_data).then_some(Ids::Template(parts))
         }
-        None => (id.len() <= MAX_LITERAL).then(|| Ids::Template(vec![Part::Literal(id.into())])),
+        None => (!is_one_events(id)).then(|| Ids::Template(vec![Part::Literal(id.into())])),
     }
 }
 
@@ -515,6 +525,22 @@ mod tests {
                 (TOKEN, "1_0xT2".to_owned()),
                 (POOL, "route-d".to_owned()),
             ]
+        );
+    }
+
+    #[test]
+    fn an_id_naming_a_day_is_not_learned_as_every_events() {
+        let mut rows = Known(HashMap::new());
+        let mut learned = LearnedReads::default();
+        for (position, pool) in ["0xAb", "0xCd"].iter().enumerate() {
+            let asked_by = (1, u32::try_from(position).unwrap());
+            for id in [format!("{pool}-19700"), "19700".to_owned(), "1".to_owned()] {
+                learned.learn(1, &event(&[pool]), asked_by, POOL, &id, &mut rows);
+            }
+        }
+        assert_eq!(
+            named(&learned, &event(&["0xEf"]), &mut rows),
+            [(POOL, "1".to_owned())]
         );
     }
 

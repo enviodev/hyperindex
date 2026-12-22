@@ -358,8 +358,8 @@ describe("Handler runs", () => {
 
     const runs = await indexer.Runs.getAll();
     t.expect(
-      runs.filter((run) => Number(run.id) >= 100 && run.isPreload.length !== 1)
-    ).toEqual([]);
+      runs.filter((run) => Number(run.id) >= 100 && run.isPreload.length === 1).length
+    ).toEqual(200);
   });
 
   it("end with one where isPreload is false when the handler reads it", async (t) => {

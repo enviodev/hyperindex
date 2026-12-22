@@ -307,7 +307,7 @@ let metricValues = async (indexer: IndexerRunner.t, name) =>
 // without `mode`.
 let modes = [("read", "outerRead"), ("legacy", "outerLegacy")]
 
-let abortMessage = "Not a real error. Envio aborted this handler's preload run, and the handler still runs normally afterwards. Do not rely on catching this: `context` no longer works in the aborted run."
+let abortMessage = "Not a real error. Envio aborted a run of this handler it had started early, and the handler still runs normally afterwards. Do not rely on catching this: `context` no longer works in the aborted run."
 
 describe("context.cache", () => {
   // Pins today's behaviour: a failed call's context.cache does not carry over.

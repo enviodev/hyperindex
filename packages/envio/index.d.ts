@@ -745,8 +745,8 @@ type BaseHandlerContext<Config extends IndexerConfigTypes = GlobalConfig, ChainI
   readonly log: Logger;
   /** Call an Effect with the given input. */
   readonly effect: EffectCaller;
-  /** True in a handler's first run for an event, which may start before earlier events are handled.
-   * Advanced: reading it as true makes Envio discard the run and handle the event again with false,
+  /** Can be true in a handler's first run for an event, which may start before earlier events are
+   * handled. Advanced: reading it as true makes Envio discard the run and handle the event again with false,
    * so a handler that reads it is slower
    * (https://docs.envio.dev/docs/HyperIndex/preload-optimization). */
   readonly isPreload: boolean;
@@ -808,9 +808,8 @@ export type OnRollbackContext<Config extends IndexerConfigTypes = GlobalConfig> 
     readonly log: Logger;
     /** Call an Effect with the given input. */
     readonly effect: EffectCaller;
-    /** True in a handler's first run for an event, which may start before earlier events are handled.
-     * Advanced: reading it as true makes Envio discard the run and handle the event again with false,
-     * so a handler that reads it is slower
+    /** Can be true in a handler's first run. Advanced: reading it as true makes Envio run the handler
+     * again with false
      * (https://docs.envio.dev/docs/HyperIndex/preload-optimization). */
     readonly isPreload: boolean;
     /** The chain the rollback moved. */

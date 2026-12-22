@@ -357,7 +357,6 @@ let makeStager = (client: StorageClient.t): stager => {
             ~changes,
             ~checkpointIdOf=change =>
               batch->Batch.checkpointIdOf(
-                ~scope,
                 ~chainId=change->Change.getChainId,
                 ~block=change->Change.getBlock,
               ),

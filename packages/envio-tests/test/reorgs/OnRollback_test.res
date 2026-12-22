@@ -112,10 +112,14 @@ indexer.onEvent({ contract: "Registry", event: "Set" }, async ({ event, context 
   context.TokenPrice.set({ id: "ETH", value: event.params.value });
 });
 
+const running = new Set<number>();
 indexer.onRollback(async ({ rollback, context }) => {
   if (!context.isPreload) {
+    running.add(context.chain.id);
+    await new Promise((resolve) => setImmediate(resolve));
     log().push({
       chainId: context.chain.id,
+      runningTogether: [...running].sort(),
       progressBlockBefore: rollback.progressBlockBefore,
       progressBlockAfter: rollback.progressBlockAfter,
       changedEntityIds: rollback.changedEntityIds,
@@ -465,6 +469,8 @@ describe("indexer.onRollback", () => {
       let rolledBack = (~chainId, ~pool) =>
         {
           "chainId": chainId,
+          // One chain's handler waiting holds up no other's.
+          "runningTogether": [1, 10],
           "progressBlockBefore": {"number": 102},
           "progressBlockAfter": {"number": 101},
           "changedEntityIds": {"Pool": [pool], "TokenPrice": ["ETH"]},

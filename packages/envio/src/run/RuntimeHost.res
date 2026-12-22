@@ -1,6 +1,6 @@
 // What ReScript does for the runtime, which runs the indexer's loops in Rust
-// and asks for what only JavaScript can do: run handlers, read and write
-// storage, keep the in-memory store. Each request is answered, or reported to
+// and asks for what only JavaScript can do: run handlers, stage what
+// they changed, send deliveries. Each request is answered, or reported to
 // errorExit, which stops the runtime.
 
 // The batch as handlers run it and its changes are staged.

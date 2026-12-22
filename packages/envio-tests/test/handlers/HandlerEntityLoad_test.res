@@ -1,5 +1,5 @@
 // `context.<Entity>` inside a handler: getOrCreate / getOrThrow, and the
-// preload semantics that make a handler run twice per batch.
+// first run that reads context.isPreload, which makes the handler run again.
 let _ = InternalTestIndexer.fromUserApi(
   ~configYaml=`
 name: handler-entity-load
@@ -65,8 +65,7 @@ indexer.onEvent({ contract: "Gravatar", event: "FactoryEvent" }, async ({ event,
       }
       return;
     }
-    // A set during preload must not be visible to the preload run itself,
-    // only to the run that actually writes.
+    // Each run sees its own set, the first one included.
     case "loaderSet": {
       const before = await context.User.get("0");
       context.User.set(newUser);

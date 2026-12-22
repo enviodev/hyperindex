@@ -5,7 +5,7 @@
 %%raw(`
 class EnvioPreloadAbort extends Error {
   constructor() {
-    super("Not a real error. Envio aborted this handler's preload run, and the handler still runs normally afterwards. Do not rely on catching this: \`context\` no longer works in the aborted run.");
+    super("Not a real error. Envio aborted a run of this handler it had started early, and the handler still runs normally afterwards. Do not rely on catching this: \`context\` no longer works in the aborted run.");
     this.name = "EnvioPreloadAbort";
     // Every frame would be inside Envio.
     this.stack = this.name + ": " + this.message;
