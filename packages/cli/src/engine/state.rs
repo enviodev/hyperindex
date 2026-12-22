@@ -3,13 +3,18 @@
 //! work drop, and each chain's fetch and processing state. Fetching keeps
 //! none: it plans, executes and applies on what the engine lends it.
 
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
 use super::batch::{Batch, Prebuilt};
 use super::checkpoints::SafeCheckpointTracking;
+use super::commits::{CheckpointIds, CommitQueue, PendingRollback};
 use super::host::RuntimeActivity;
+use super::prune::PruneSchedule;
+use super::rollback::RolledBack;
+use super::tasks::Tasks;
 use crate::fetching::chain::{Chain, FetchCounters, ProcessingFacts};
 use crate::fetching::fetch_state::FetchState;
+use crate::storage::columnar::Arena;
 
 /// Where the run is. Only moves forward.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -23,36 +28,158 @@ pub(crate) enum Phase {
     Realtime,
 }
 
-/// A reorg being resolved: from its detection until its rollback is
-/// executed, fetching plans nothing and processing runs no batch.
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// A reorg being resolved: from its detection until JavaScript has loaded
+/// what its rollback restores, fetching plans nothing and processing runs no
+/// batch. `rollback.rs` moves it on.
+#[derive(Debug, PartialEq)]
 pub(crate) enum Reorg {
     None,
-    Detected {
+    /// The chain's sources are asked for the hashes below the reorg block.
+    FindingDepth {
         chain_id: u64,
-        block_number: i64,
     },
-    FindingDepth,
+    /// Waits for the batch in flight to end.
     FoundDepth {
         chain_id: u64,
         target_block_number: i64,
     },
-    /// Taken by the one pass that runs the rollback, so another pass the
-    /// same reorg scheduled finds it taken.
-    RollingBack,
+    /// Waits for the writes owed to land. `started_ms` is when the rollback
+    /// started, for its duration counter.
+    Draining {
+        chain_id: u64,
+        target_block_number: i64,
+        started_ms: f64,
+    },
+    /// Storage is read for where the rollback lands.
+    Reading {
+        chain_id: u64,
+        target_block_number: i64,
+        started_ms: f64,
+    },
+    /// The chains are rewound; JavaScript loads what the rollback restores.
+    Loading {
+        started_ms: f64,
+        rolled_back: Box<RolledBack>,
+    },
 }
 
 impl Reorg {
-    pub(crate) fn is_resolving(self) -> bool {
-        self != Reorg::None
+    pub(crate) fn is_resolving(&self) -> bool {
+        !matches!(self, Reorg::None)
     }
 }
 
-/// A rollback executed and not yet handed to a batch, whose write carries
-/// it: what it took from each chain's events counter, which a rollback redone
-/// before then gives back first.
-pub(crate) struct UnwrittenRollback {
-    pub(crate) events_processed_diff: HashMap<u64, f64>,
+/// When chain metadata last went to storage on its own, which it does at most
+/// once per interval, and when it goes next if it waits.
+#[derive(Default)]
+pub(crate) struct ChainMetaThrottle {
+    last_run_ms: Option<f64>,
+    due_ms: Option<f64>,
+}
+
+impl ChainMetaThrottle {
+    /// Whether to write now: at most once per interval, the first at once.
+    /// The wait counts from the last write, never from the latest call; a
+    /// call while one waits leaves it as it is.
+    pub(crate) fn should_run(&mut self, now_ms: f64, interval_ms: f64) -> bool {
+        if self.due_ms.is_some() {
+            return false;
+        }
+        let since_last_ms = self
+            .last_run_ms
+            .map_or(f64::INFINITY, |last_run_ms| now_ms - last_run_ms);
+        if since_last_ms >= interval_ms {
+            self.last_run_ms = Some(now_ms);
+            true
+        } else {
+            // Whole milliseconds, as a timer counts them.
+            self.due_ms = Some(now_ms + (interval_ms - since_last_ms).round());
+            false
+        }
+    }
+
+    pub(crate) fn due_ms(&self) -> Option<f64> {
+        self.due_ms
+    }
+
+    /// Whether the wait is over at `now_ms`, ending it if so.
+    pub(crate) fn take_due(&mut self, now_ms: f64) -> bool {
+        let is_due = self.due_ms.is_some_and(|due_ms| due_ms <= now_ms);
+        if is_due {
+            self.due_ms = None;
+        }
+        is_due
+    }
+}
+
+#[cfg(test)]
+mod chain_meta_throttle_tests {
+    use super::ChainMetaThrottle;
+
+    #[test]
+    fn runs_at_once_then_once_per_interval() {
+        let mut throttle = ChainMetaThrottle::default();
+        let mut steps = Vec::new();
+        for now_ms in [1_000., 1_050., 1_060.] {
+            steps.push((throttle.should_run(now_ms, 100.), throttle.due_ms()));
+        }
+        steps.push((throttle.take_due(1_099.), throttle.due_ms()));
+        steps.push((throttle.take_due(1_100.), throttle.due_ms()));
+        for now_ms in [1_100., 1_130.] {
+            steps.push((throttle.should_run(now_ms, 100.), throttle.due_ms()));
+        }
+        assert_eq!(
+            steps,
+            vec![
+                (true, None),
+                (false, Some(1_100.)),
+                (false, Some(1_100.)),
+                (false, Some(1_100.)),
+                (true, None),
+                (true, None),
+                (false, Some(1_200.)),
+            ]
+        );
+    }
+}
+
+/// What the engine owes storage and how it numbers it.
+pub(crate) struct Commits {
+    pub(crate) queue: CommitQueue<Arena>,
+    pub(crate) ids: CheckpointIds,
+    /// Read from storage, and carried by the next batch's write.
+    pub(crate) pending_rollback: Option<PendingRollback>,
+    pub(crate) prune: PruneSchedule,
+    /// A write loop is draining the queue.
+    pub(crate) is_writing: bool,
+    pub(crate) chain_meta_throttle: ChainMetaThrottle,
+}
+
+impl Commits {
+    pub(crate) fn new(ids: CheckpointIds) -> Commits {
+        Commits {
+            queue: CommitQueue::default(),
+            ids,
+            pending_rollback: None,
+            prune: PruneSchedule::default(),
+            is_writing: false,
+            chain_meta_throttle: ChainMetaThrottle::default(),
+        }
+    }
+}
+
+/// A store's cumulative write time and count.
+#[derive(Default, Clone, Copy)]
+pub(crate) struct Timed {
+    pub(crate) seconds: f64,
+    pub(crate) count: f64,
+}
+
+impl Timed {
+    pub(crate) fn record(&mut self, seconds: f64) {
+        self.seconds += seconds;
+        self.count += 1.;
+    }
 }
 
 /// The one processing loop.
@@ -102,6 +229,14 @@ impl FetchStall {
 #[derive(Default)]
 pub(crate) struct RunCounters {
     pub(crate) stalled_on_fetch: FetchStall,
+    pub(crate) stalled_on_storage_write_seconds: f64,
+    /// By store name.
+    pub(crate) storage_writes: BTreeMap<String, Timed>,
+    /// By store name: the staging time of batches not yet written, counted
+    /// with the store's next write.
+    pub(crate) unwritten_staging_seconds: BTreeMap<String, f64>,
+    /// By entity name.
+    pub(crate) history_prunes: BTreeMap<String, Timed>,
     pub(crate) rollback_seconds: f64,
     pub(crate) rollback_count: u32,
     pub(crate) rollback_events_count: f64,
@@ -184,8 +319,7 @@ impl ChainState {
 pub(crate) struct IndexerState {
     pub(crate) phase: Phase,
     pub(crate) reorg: Reorg,
-    /// Armed for the next write: see `UnwrittenRollback`.
-    pub(crate) unwritten_rollback: Option<UnwrittenRollback>,
+    pub(crate) commits: Commits,
     pub(crate) batch_loop: BatchLoop,
     /// Set once on a fatal error or a stop: every loop stops at it.
     pub(crate) stopped: bool,
@@ -209,13 +343,19 @@ pub(crate) struct IndexerState {
     pub(crate) counters: RunCounters,
     /// Same order as `Engine.chains`: by chain id.
     pub(crate) chains: Vec<ChainState>,
+    /// Queued by `handle`, handed out by `poll_task`.
+    pub(super) tasks: Tasks,
 }
 
 impl IndexerState {
     /// `ready_at` is durable: a run whose every chain once caught up resumes
     /// realtime, and the deferred indexes committed alongside that stamp are
     /// not owed again.
-    pub(crate) fn new(chains: Vec<ChainState>, hold_realtime: bool) -> IndexerState {
+    pub(crate) fn new(
+        chains: Vec<ChainState>,
+        hold_realtime: bool,
+        checkpoint_ids: CheckpointIds,
+    ) -> IndexerState {
         let is_realtime = !chains.is_empty() && chains.iter().all(ChainState::is_ready);
         IndexerState {
             phase: if is_realtime {
@@ -224,7 +364,7 @@ impl IndexerState {
                 Phase::Backfill
             },
             reorg: Reorg::None,
-            unwritten_rollback: None,
+            commits: Commits::new(checkpoint_ids),
             batch_loop: BatchLoop::Idle,
             stopped: false,
             hold_realtime,
@@ -235,6 +375,7 @@ impl IndexerState {
             has_exited: false,
             counters: RunCounters::default(),
             chains,
+            tasks: Tasks::default(),
         }
     }
 
@@ -324,6 +465,10 @@ impl IndexerState {
                 .any(|state| state.fetch.is_registering_contracts()),
             should_finalize_indexes: self.should_finalize_indexes(),
             processed_batches_count: self.processed_batches_count as f64,
+            // A stopped run's queue is never written, but a write already on
+            // its way still lands.
+            is_committing: self.commits.is_writing
+                || (!self.stopped && !self.commits.queue.is_empty()),
         }
     }
 
@@ -373,41 +518,13 @@ impl IndexerState {
         }
     }
 
-    /// A response's hash differs from the stored one at `block_number` on a
-    /// chain that rolls back: fetching pauses, nothing in flight lands, and
-    /// the batch and contractRegister work started on the state the rollback
-    /// changes is dropped. What an unwritten rollback took from each events
-    /// counter is given back first, before this one takes again.
-    pub(crate) fn detect_reorg(
-        &mut self,
-        chains: &[Chain],
-        chain_id: u64,
-        block_number: i64,
-        now_ms: f64,
-    ) {
-        self.reorg = Reorg::Detected {
-            chain_id,
-            block_number,
-        };
-        self.invalidate_inflight_fetches();
-        self.reorg_epoch += 1;
-        if let Some(unwritten) = self.unwritten_rollback.take() {
-            for (chain, state) in chains.iter().zip(&mut self.chains) {
-                let diff = unwritten.events_processed_diff.get(&chain.config.chain_id);
-                state.prepare_reorg(diff.copied());
-            }
+    /// The next batch's write carries the rollback, merged into one still
+    /// pending.
+    pub(crate) fn keep_pending_rollback(&mut self, rollback: PendingRollback) {
+        match &mut self.commits.pending_rollback {
+            Some(pending) => pending.merge(rollback),
+            None => self.commits.pending_rollback = Some(rollback),
         }
-        // Settled here, or the rollback would count as a stall on fetching.
-        self.counters.stalled_on_fetch.settle(now_ms);
-    }
-
-    /// The rollback is executed: fetching and processing resume, and its diff
-    /// is armed for the next write.
-    pub(crate) fn end_rollback(&mut self, events_processed_diff: HashMap<u64, f64>) {
-        self.reorg = Reorg::None;
-        self.unwritten_rollback = Some(UnwrittenRollback {
-            events_processed_diff,
-        });
     }
 
     /// Whether this call stopped the run, so only the first failure is

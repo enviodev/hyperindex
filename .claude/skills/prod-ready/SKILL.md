@@ -13,7 +13,7 @@ The maintainer ends most changes with the same ask: review the change, improve w
 ## 1. Review the diff against `main`
 
 - Read every line of `git diff origin/main...HEAD` and ask whether the change works without it. Delete what it doesn't need: a guard for a case something else rules out, an alias that adds nothing, dead code, unused types and externals, a new log or metric where an existing one would do.
-- Look for the simpler shape: logic that belongs in Rust, a smaller napi surface, a name that says what the thing does, text a user reads that still uses internal words.
+- Look for the simpler shape: logic that belongs in Rust, a smaller napi surface, a name that says what the thing does, text a user reads that still uses internal words, a user skill line that explains an error the error message should explain itself.
 - An improvement is worth doing when it makes the change smaller, clearer or more correct. Do those. List the ones you left, with why.
 - Repeat until a pass finds nothing.
 

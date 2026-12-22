@@ -7,8 +7,10 @@ use serde_json::json;
 
 use super::batch::Batch;
 use super::chain::{Finished, REORG_THRESHOLD_ENTRY_MESSAGE};
-use super::host::{ChainMeta, HostAnswer, HostRequest};
+use super::commits::{ChainMeta, Commit};
+use super::host::HostRequest;
 use super::state::{IndexerState, Phase};
+use super::tasks::ProcessingEvent;
 use super::{Engine, Step};
 use crate::fetching::chain::Chain;
 use crate::js_number::u64_to_js;
@@ -71,7 +73,7 @@ impl IndexerState {
     }
 
     /// Ends the FinalizingIndexes phase with the committed `ready_at`.
-    fn mark_ready(&mut self, chains: &[Chain], ready_at: f64) {
+    pub(super) fn mark_ready(&mut self, chains: &[Chain], ready_at: f64) {
         for (chain, state) in chains.iter().zip(&mut self.chains) {
             let was_ready = state.ready_at.is_some();
             state.ready_at.get_or_insert(ready_at);
@@ -109,16 +111,24 @@ impl IndexerState {
         }
     }
 
+    /// Stages the chains' metadata for the next write. Whether it changed
+    /// since it was last written: the throttle then writes it on its own,
+    /// unless a batch carries it sooner.
+    pub(super) fn stage_chain_meta_rows(&mut self, chains: &[Chain]) -> bool {
+        let meta = self.chain_meta(chains);
+        self.commits.queue.stage_chain_meta(meta)
+    }
+
     fn chain_meta(&self, chains: &[Chain]) -> Vec<ChainMeta> {
         chains
             .iter()
             .zip(&self.chains)
             .map(|(chain, state)| ChainMeta {
-                chain_id: u64_to_js(chain.config.chain_id),
-                first_event_block_number: state.fetch.first_event_block,
-                is_hyper_sync: chain.source_manager.active_source().powered_by_hyper_sync(),
-                latest_fetched_block_number: state.fetch.buffer_block_number(),
+                chain_id: chain.config.chain_id,
+                first_event_block: state.fetch.first_event_block,
+                buffer_block: state.fetch.buffer_block_number(),
                 ready_at: state.ready_at,
+                is_hyper_sync: chain.source_manager.active_source().powered_by_hyper_sync(),
             })
             .collect()
     }
@@ -137,7 +147,7 @@ impl Engine {
             switched
         };
         if switched {
-            self.schedule_fetch();
+            self.report_processing(ProcessingEvent::MovedChains);
         }
     }
 
@@ -157,43 +167,44 @@ impl Engine {
         }
     }
 
-    pub(super) fn stage_chain_meta(&self) {
-        let chains = self.state().chain_meta(&self.chains);
-        self.host.tell(HostRequest::StageChainMeta { chains });
+    /// Queues the chain metadata the throttle holds back for the next write
+    /// now: what a test stopping its run writes before the stop.
+    pub(crate) fn flush_chain_meta(self: &Arc<Self>) {
+        {
+            let mut state = self.state();
+            if state.stopped || !state.commits.queue.has_staged_chain_meta() {
+                return;
+            }
+            state.commits.queue.enqueue(Commit::ChainMeta(Vec::new()));
+        }
+        self.kick_commits();
     }
 
-    /// The FinalizingIndexes phase: processing is paused while JavaScript
-    /// builds every index the schema promises these chains and commits their
-    /// `ready_at`.
-    pub(super) async fn finalize_backfill(&self) -> Step {
+    /// The FinalizingIndexes phase: processing is paused while storage builds
+    /// every index the schema promises these chains and commits their
+    /// `ready_at`, once everything before it is written.
+    pub(super) async fn finalize_backfill(self: &Arc<Self>) -> Step {
         // Whatever brought the process here, its chains say where they
         // finished before it says what it does about that.
         self.state().report_finished(&self.chains);
-        let chain_ids: Vec<i64> = self
+        let chain_ids: Vec<u64> = self
             .chains
             .iter()
-            .map(|chain| u64_to_js(chain.config.chain_id))
+            .map(|chain| chain.config.chain_id)
             .collect();
         let message = "Building database indexes. Indexing is paused until they are ready, which can take a while on a large database.";
         let params = match chain_ids.as_slice() {
-            [chain_id] => json!({"chainId": chain_id}),
-            chain_ids => json!({"chainIds": chain_ids}),
+            [chain_id] => json!({"chainId": u64_to_js(*chain_id)}),
+            chain_ids => {
+                json!({"chainIds": chain_ids.iter().copied().map(u64_to_js).collect::<Vec<_>>()})
+            }
         };
         self.logger.log(Level::INFO, message, &params);
-        let HostAnswer::Finalized { ready_at } = self
-            .host
-            .ask(|request| HostRequest::FinalizeBackfill { request, chain_ids })
-            .await?
-        else {
-            return Err(anyhow::anyhow!("Expected the committed ready_at").into());
-        };
-        // Only after the commit: readiness never runs ahead of the
-        // `ready_at` a restart reads back.
-        self.state().mark_ready(&self.chains, ready_at);
-        Ok(())
+        self.enqueue_commit(Commit::Finalize { chain_ids });
+        self.drain_commits().await
     }
 
-    pub(super) async fn exit(&self) -> Step {
+    pub(super) async fn exit(self: &Arc<Self>) -> Step {
         if self.state().has_exited {
             return Ok(());
         }
@@ -211,14 +222,22 @@ impl Engine {
             self.fail(&message, None);
             return Ok(());
         }
-        self.stage_chain_meta();
-        self.host
-            .ask(|request| HostRequest::Flush { request })
-            .await?;
-        // A reorg found during the flush parks a rollback to recover instead.
+        // The last metadata goes out now, not after the throttle's interval.
+        {
+            let mut state = self.state();
+            let meta = state.chain_meta(&self.chains);
+            state.commits.queue.stage_chain_meta(meta);
+            state.commits.queue.enqueue(Commit::ChainMeta(Vec::new()));
+        }
+        self.drain_commits().await?;
+        // A reorg found while it drained parks a rollback to recover instead.
         let should_exit = {
             let mut state = self.state();
-            !state.reorg.is_resolving() && !std::mem::replace(&mut state.has_exited, true)
+            let should_exit = !state.reorg.is_resolving() && !state.has_exited;
+            if should_exit {
+                state.has_exited = true;
+            }
+            should_exit
         };
         if should_exit {
             self.host.tell(HostRequest::Exit);

@@ -52,9 +52,7 @@ let retryUntilReachable = async (state: HostState.t, ~operation, work) => {
             "stopsInSeconds": (leftMillis + 999) / 1000,
           },
         )
-        await state->HostState.waitForDatabase(
-          clock->Clock.delay(~label="Storage retry", delayMillis),
-        )
+        await clock->Clock.delay(~label="Storage retry", delayMillis)
         state->HostState.isStopped ? None : await attemptFrom(attempt + 1)
       }
     }

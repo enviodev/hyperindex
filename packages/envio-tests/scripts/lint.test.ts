@@ -603,7 +603,7 @@ test("the real clock in the source layer", () => {
     "on the clock the module was given: a virtual-time scenario only sees and moves time that goes through it.";
   const timeouts = `Use \`clock.setTimeout(~label, ...)\` and \`clock.clearTimeout\` ${onTheClock}`;
   const now = `Use \`clock.now()\` ${onTheClock}`;
-  const clocked = ["processing/LoadLayer.res", "processing/EffectState.res", "utils/Throttler.res"].map(
+  const clocked = ["processing/LoadLayer.res", "processing/EffectState.res"].map(
     (name) => `packages/envio/src/${name}`,
   );
   const bad = [
@@ -1155,7 +1155,7 @@ test("the lint command on a repo with one violation of every rule, then without"
     write(".gitignore", "build/");
     listedPaths.forEach(({ path }) => write(path, ""));
     write("build/Generated.res", "let cast = value => value->Utils.magic");
-    const renamed = "packages/envio/src/utils/Throttler.res";
+    const renamed = "packages/envio/src/processing/EffectState.res";
     const violations = [
       [
         "packages/envio-tests/test/Planted_test.res",
@@ -1203,7 +1203,7 @@ test("the lint command on a repo with one violation of every rule, then without"
             "::error file=packages/envio-tests/test/Planted_test.res,line=5,title=Console.log in a test",
             "::error file=packages/envio/src/Timed.res,line=2,title=Reads the environment in ReScript",
             "::error file=CLAUDE.md,line=1,title=`packages/envio/src/Gone.res` is not a path in the repo",
-            "::error file=packages/envio-tests/scripts/rules/sourceClock.ts,line=1,title=`packages/envio/src/utils/Throttler.res` is listed here and is not in the repo",
+            "::error file=packages/envio-tests/scripts/rules/sourceClock.ts,line=1,title=`packages/envio/src/processing/EffectState.res` is listed here and is not in the repo",
             "::error file=packages/cli/templates/static/Planted.md,line=1,title=An em dash",
             "",
           ],
@@ -1232,7 +1232,7 @@ test("the lint command on a repo with one violation of every rule, then without"
             "These name a path that isn't in the repo:",
             "",
             "CLAUDE.md:1: `packages/envio/src/Gone.res` is not a path in the repo",
-            "packages/envio-tests/scripts/rules/sourceClock.ts:1: `packages/envio/src/utils/Throttler.res` is listed here and is not in the repo",
+            "packages/envio-tests/scripts/rules/sourceClock.ts:1: `packages/envio/src/processing/EffectState.res` is listed here and is not in the repo",
             "",
             "These lines hold an em dash:",
             "",

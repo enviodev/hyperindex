@@ -10,18 +10,34 @@
 //! source manager, which calls them with its own lock released; everything
 //! below them is lent the state. Rust leads: JavaScript answers what `host` asks of it. Must not be
 //! imported by fetching.
+//!
+//! Decisions live in `tasks` and the modules it calls (`fetch`, `chain_meta`,
+//! `contract_register`, `rollback`), which do no I/O: `drive` hands them an
+//! outcome and starts the tasks they call for, each through its `*_executor`
+//! module. Processing (`batches`, `phases`) still decides inside its own async
+//! step, and writing is the commit queue's (`commits`), run by
+//! `commit_executor`.
 
 pub(crate) mod batch;
 pub(crate) mod chain;
 pub(crate) mod checkpoints;
+pub(crate) mod commits;
+pub(crate) mod history;
 pub(crate) mod host;
 pub(crate) mod state;
 
 mod batches;
+mod chain_meta;
+mod commit_executor;
 mod contract_register;
-mod fetch_tasks;
+mod contract_register_executor;
+mod fetch;
+mod fetch_executor;
 mod phases;
+mod prune;
 mod rollback;
+mod rollback_executor;
+mod tasks;
 
 use parking_lot::{Mutex, MutexGuard};
 use std::future::Future;
@@ -30,9 +46,12 @@ use std::sync::{Arc, Weak};
 
 use futures_util::FutureExt;
 
+pub(crate) use self::commit_executor::{CommitSettings, StorageHook};
+use self::commits::CheckpointIds;
 use self::host::{Host, HostRequest, RuntimeActivity, Stopped};
 use self::state::{ChainState, IndexerState};
-use crate::clock::{Clock, Task};
+use self::tasks::{Lent, Outcome, ProcessingEvent, Task};
+use crate::clock::{self, Clock};
 use crate::fetching::chain::Chain;
 use crate::js_thread::JsThread;
 use crate::logger::BoundLogger;
@@ -41,7 +60,7 @@ const UNEXPECTED_ERROR_MESSAGE: &str = "Indexer has failed with an unexpected er
 
 /// A panic in a step fails the indexer, which JavaScript reports and exits on,
 /// instead of unwinding into the JavaScript thread that polls it.
-fn failing_on_panic(me: Weak<Engine>, step: Task) -> Task {
+fn failing_on_panic(me: Weak<Engine>, step: clock::Task) -> clock::Task {
     Box::pin(async move {
         if let Err(panic) = AssertUnwindSafe(step).catch_unwind().await {
             let message = panic
@@ -62,6 +81,7 @@ fn failing_on_panic(me: Weak<Engine>, step: Task) -> Task {
                     indexer.host.tell(HostRequest::Failed {
                         message: UNEXPECTED_ERROR_MESSAGE.to_string(),
                         cause: Some(cause),
+                        refused_while: None,
                     });
                 }
             }
@@ -88,6 +108,9 @@ pub(crate) struct Engine {
     logger: BoundLogger,
     clock: Arc<dyn Clock>,
     js_thread: Arc<JsThread>,
+    commit: CommitSettings,
+    /// Woken after every commit, and when the run stops.
+    commit_progress: tokio::sync::Notify,
 }
 
 /// A step stops quietly once the indexer has, whatever it was waiting on.
@@ -118,6 +141,9 @@ pub(crate) struct EngineParts {
     pub(crate) clock: Arc<dyn Clock>,
     pub(crate) js_thread: Arc<JsThread>,
     pub(crate) host: Host,
+    pub(crate) commit: CommitSettings,
+    /// Numbered from each chain's committed checkpoint.
+    pub(crate) checkpoint_ids: CheckpointIds,
 }
 
 impl Engine {
@@ -130,10 +156,12 @@ impl Engine {
             clock,
             js_thread,
             host,
+            commit,
+            checkpoint_ids,
         } = parts;
         chains.sort_by_key(|(chain, _)| chain.config.chain_id);
         let (chains, chain_states): (Vec<Chain>, Vec<ChainState>) = chains.into_iter().unzip();
-        let mut state = IndexerState::new(chain_states, hold_realtime);
+        let mut state = IndexerState::new(chain_states, hold_realtime, checkpoint_ids);
         if state.is_realtime() {
             for chain in &chains {
                 chain.source_manager.start_in_realtime();
@@ -148,6 +176,8 @@ impl Engine {
             logger,
             clock,
             js_thread,
+            commit,
+            commit_progress: tokio::sync::Notify::new(),
         })
     }
 
@@ -164,18 +194,37 @@ impl Engine {
             .ok()
     }
 
-    fn launch(self: &Arc<Self>, step: impl Future<Output = ()> + Send + 'static) {
-        if !self.state().stopped {
+    /// False when the run has stopped, and the step never runs.
+    fn launch(self: &Arc<Self>, step: impl Future<Output = ()> + Send + 'static) -> bool {
+        let is_running = !self.state().stopped;
+        if is_running {
             self.js_thread.spawn(
                 self.clock.clone(),
                 failing_on_panic(Arc::downgrade(self), Box::pin(step)),
             );
         }
+        is_running
     }
 
     pub(crate) fn start(self: &Arc<Self>) {
-        self.schedule_fetch();
-        self.schedule_processing();
+        self.drive(Outcome::Started);
+        // Resuming already ready means the FinalizingIndexes phase is behind
+        // us and won't run again, so this is the only pass that can restore
+        // an index the database lost while the indexer was down. Not awaited:
+        // indexing is live and correct without it, only slower.
+        if self.is_realtime() {
+            let stores = self.commit.stores.clone();
+            let chain_ids: Vec<i64> = self
+                .chains
+                .iter()
+                .map(|chain| crate::js_number::u64_to_js(chain.config.chain_id))
+                .collect();
+            let network_call = self.clock.network_call();
+            self.clock.spawn(Box::pin(async move {
+                stores.ensure_schema_indexes(&chain_ids).await;
+                drop(network_call);
+            }));
+        }
     }
 
     /// What the loops are doing now, for a caller waiting on them to settle.
@@ -205,6 +254,7 @@ impl Engine {
                 chain.source_manager.stop();
             }
         }
+        self.commit_progress.notify_waiters();
         was_running
     }
 
@@ -217,10 +267,15 @@ impl Engine {
     /// The single fatal path: stops every loop before reporting, and only the
     /// first failure is reported.
     fn fail(&self, message: &str, cause: Option<String>) {
+        self.fail_with(message, cause, None);
+    }
+
+    fn fail_with(&self, message: &str, cause: Option<String>, refused_while: Option<String>) {
         if self.stop_run() {
             self.host.tell(HostRequest::Failed {
                 message: message.to_string(),
                 cause,
+                refused_while,
             });
             // A step already past its last check asks nothing after the
             // failure: JavaScript would run it against a stopped indexer.
@@ -231,6 +286,75 @@ impl Engine {
     fn fail_step(&self, message: &str, error: StepError) {
         if let StepError::Failed(error) = error {
             self.fail(message, Some(format!("{error:#}")));
+        }
+    }
+
+    /// Applies an outcome under the lock, then starts the tasks it calls for
+    /// in the order queued, with the lock released.
+    fn drive(self: &Arc<Self>, outcome: Outcome) {
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "an interval in milliseconds is far below 2^53"
+        )]
+        let chain_meta_interval_ms = self.commit.chain_meta_interval_ms as f64;
+        let tasks: Vec<Task> = {
+            let mut state = self.state();
+            let lent = Lent {
+                chains: &self.chains,
+                settings: &self.config,
+                sequence: self.commit.history_policy.sequence,
+                chain_meta_interval_ms,
+                logger: &self.logger,
+                now_ms: self.clock.now_ms(),
+            };
+            state.handle(&lent, outcome);
+            std::iter::from_fn(|| state.poll_task()).collect()
+        };
+        for task in tasks {
+            self.start_task(task);
+        }
+    }
+
+    /// What processing, which still decides inside its own step, tells the
+    /// rest of the engine.
+    fn report_processing(self: &Arc<Self>, event: ProcessingEvent) {
+        self.drive(Outcome::Processing(event));
+    }
+
+    fn start_task(self: &Arc<Self>, task: Task) {
+        match task {
+            Task::Fetch {
+                chain_index,
+                action,
+                fetch_epoch,
+            } => {
+                self.launch(self.clone().fetch_chain(chain_index, action, fetch_epoch));
+            }
+            Task::RunContractRegister(run) => self.run_contract_register(run),
+            Task::FindReorgDepth {
+                chain_index,
+                scanned,
+                is_realtime,
+            } => self.find_reorg_depth(chain_index, scanned, is_realtime),
+            Task::TellRollbackStarted { chain_id } => self.tell_rollback_started(chain_id),
+            Task::ReadRollback(read) => self.read_rollback(read),
+            Task::LoadRollback(load) => self.load_rollback(load),
+            Task::WriteCommits => self.kick_commits(),
+            Task::Process => self.schedule_processing(),
+            Task::WakeAt { at_ms, label } => {
+                let engine = self.clone();
+                #[expect(
+                    clippy::cast_possible_truncation,
+                    clippy::cast_sign_loss,
+                    reason = "whole, positive and below the deadline's interval"
+                )]
+                let delay_ms = (at_ms - self.clock.now_ms()).max(0.).ceil() as u64;
+                self.launch(async move {
+                    engine.clock.sleep(label, delay_ms).await;
+                    engine.drive(Outcome::Woke { at_ms });
+                });
+            }
+            Task::Fail { message, cause } => self.fail(&message, cause),
         }
     }
 

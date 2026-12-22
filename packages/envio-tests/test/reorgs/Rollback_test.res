@@ -1676,8 +1676,8 @@ describe("E2E rollback tests", () => {
       })
 
       // Clean up pending calls from before rollback
-      sourceMock100.drainPendingItemsQueries()
-      sourceMock1337.drainPendingItemsQueries()
+      await sourceMock100.drainPendingItemsQueries()
+      await sourceMock1337.drainPendingItemsQueries()
 
       await indexer.getRollbackReadyPromise()
 
@@ -2185,8 +2185,8 @@ describe("E2E rollback tests", () => {
       })
 
       // Clean up pending calls from before rollback
-      sourceMock100.drainPendingItemsQueries()
-      sourceMock1337.drainPendingItemsQueries()
+      await sourceMock100.drainPendingItemsQueries()
+      await sourceMock1337.drainPendingItemsQueries()
 
       await indexer.getRollbackReadyPromise()
 
@@ -2563,7 +2563,7 @@ describe("E2E rollback tests", () => {
       ))
 
       // Process batch after rollback
-      sourceMock.drainPendingItemsQueries()
+      await sourceMock.drainPendingItemsQueries()
       await indexer.getBatchWritePromise()
 
       t.expect(
@@ -2705,7 +2705,7 @@ describe("E2E rollback tests", () => {
       })
 
       // Clean up pending calls from before rollback
-      sourceMock100.drainPendingItemsQueries()
+      await sourceMock100.drainPendingItemsQueries()
 
       await indexer.getRollbackReadyPromise()
 
@@ -2852,7 +2852,7 @@ describe("E2E rollback tests", () => {
         blockNumbers: [102],
         reply: [{blockNumber: 102, blockHash: "0x102a", blockTimestamp: 102}],
       })
-      sourceMock100.drainPendingItemsQueries()
+      await sourceMock100.drainPendingItemsQueries()
       await indexer.getRollbackReadyPromise()
 
       // A batch that moves only chain 1337, held in its handler while the
@@ -2892,7 +2892,7 @@ describe("E2E rollback tests", () => {
         },
       ])
       await indexer.advanceTime(1000)
-      sourceMock100.drainPendingItemsQueries()
+      await sourceMock100.drainPendingItemsQueries()
       await indexer.getRollbackReadyPromise()
 
       t.expect(
@@ -3225,7 +3225,7 @@ describe("E2E rollback tests", () => {
       })
 
       // Clean up pending calls from before rollback
-      sourceMock.drainPendingItemsQueries()
+      await sourceMock.drainPendingItemsQueries()
 
       await indexer.getRollbackReadyPromise()
 
@@ -3338,7 +3338,7 @@ describe("E2E rollback tests", () => {
       })
 
       // Clean up pending calls from before rollback
-      sourceMock.drainPendingItemsQueries()
+      await sourceMock.drainPendingItemsQueries()
 
       await indexer.getRollbackReadyPromise()
 
@@ -3451,7 +3451,7 @@ describe("E2E rollback tests", () => {
       // Clean up chain 100's dangling pre-rollback query; its known density
       // caps the refetch reservation, so the budget reaches chain 1337 right
       // after.
-      sourceMock2.drainPendingItemsQueries()
+      await sourceMock2.drainPendingItemsQueries()
 
       // The reorg chain's fetch state rolls back even with no events processed.
       let refetch: ScriptedSource.expectedItemsQuery = {
@@ -3498,57 +3498,21 @@ describe("E2E rollback tests", () => {
     "Flushes in-flight batch write before computing rollback diffs (no silent data loss on non-reorg chain)",
     ~sources=[{chain: 100, methods, isWildcard: true}, {chain: 1337, methods}],
     ~reorgThresholdReadyTolerance=0,
-    ~mapStorage=storage => {
-      ...storage,
-      // Record an ordering violation instead of relying on timing alone:
-      // the rollback must not read checkpoints while a stalled batch
-      // write is still pending.
-      getRollbackTargetCheckpoint: (~reorgChainId, ~lastKnownValidBlockNumber) => {
+    // Record an ordering violation instead of relying on timing alone: the
+    // rollback must not read checkpoints while a stalled batch write is still
+    // pending.
+    ~interceptStorage=call =>
+      switch call {
+      | {operation: "getRollbackTargetCheckpoint" | "getRollbackProgressDiff", phase: #start} =>
         if stallWriteBatch.contents->Option.isSome {
           rollbackReadBeforeFlush := true
         }
-        storage.getRollbackTargetCheckpoint(~reorgChainId, ~lastKnownValidBlockNumber)
-      },
-      getRollbackProgressDiff: (~floors) => {
-        if stallWriteBatch.contents->Option.isSome {
-          rollbackReadBeforeFlush := true
-        }
-        storage.getRollbackProgressDiff(~floors)
-      },
-      writeBatch: (
-        ~batch,
-        ~rollback,
-        ~checkpoints,
-        ~config,
-        ~updatedEffectsCache,
-        ~updatedEntities,
-        ~registeredAddresses,
-        ~deliveries,
-        ~chainMetaData,
-        ~onWrite,
-      ) => {
+        Promise.resolve()
+      | {operation: "writeBatch", phase: #start} =>
         writeBatchCalls := writeBatchCalls.contents + 1
-        let run = async () => {
-          switch stallWriteBatch.contents {
-          | Some(gate) => await gate
-          | None => ()
-          }
-          await storage.writeBatch(
-            ~batch,
-            ~rollback,
-            ~checkpoints,
-            ~config,
-            ~updatedEffectsCache,
-            ~updatedEntities,
-            ~registeredAddresses,
-            ~deliveries,
-            ~chainMetaData,
-            ~onWrite,
-          )
-        }
-        run()
+        stallWriteBatch.contents->Option.getOr(Promise.resolve())
+      | _ => Promise.resolve()
       },
-    },
     async (~t, ~indexer, ~source) => {
       let sourceMock1337 = source(1337)
       let sourceMock100 = source(100)
@@ -3692,8 +3656,8 @@ describe("E2E rollback tests", () => {
       stallWriteBatch := None
 
       // Clean up pending calls from before rollback
-      sourceMock100.drainPendingItemsQueries()
-      sourceMock1337.drainPendingItemsQueries()
+      await sourceMock100.drainPendingItemsQueries()
+      await sourceMock1337.drainPendingItemsQueries()
 
       await indexer.getRollbackReadyPromise()
 

@@ -74,10 +74,10 @@ let firstQuery = (items): ScriptedSource.expectedItemsQuery => {
   reply: Respond({items, latestFetchedBlockNumber: 200}),
 }
 
-let withIndexer = (~mapStorage=?, body) =>
+let withIndexer = (~interceptStorage=?, body) =>
   scenario->Scenario.run(
     ~sources=[{chain: 1337, methods: [#getHeightOrThrow, #getItemsOrThrow, #getBlockHashes]}],
-    ~mapStorage?,
+    ~interceptStorage?,
     async (~indexer, ~source) => {
       let sourceMock = source(1337)
 
@@ -102,7 +102,7 @@ describe("Dynamic contract persistence", () => {
         await indexer.getBatchWritePromise()
         // Registering spawns a partition for the new address, and the chain can't
         // progress past the registering block until it has fetched.
-        sourceMock.drainPendingItemsQueries(~latestFetchedBlockNumber=200)
+        await sourceMock.drainPendingItemsQueries(~latestFetchedBlockNumber=200)
         await indexer.getBatchWritePromise()
 
         t.expect(
@@ -128,7 +128,7 @@ describe("Dynamic contract persistence", () => {
         await indexer.getBatchWritePromise()
         // Registering spawns a partition for the new address, and the chain can't
         // progress past the registering block until it has fetched.
-        sourceMock.drainPendingItemsQueries(~latestFetchedBlockNumber=200)
+        await sourceMock.drainPendingItemsQueries(~latestFetchedBlockNumber=200)
         await indexer.getBatchWritePromise()
 
         t.expect(
@@ -160,11 +160,11 @@ describe("Dynamic contract persistence", () => {
         // Let the new partition fetch only to block 50. Progress lands between the
         // two registration blocks, so the drain has to split the queue: block 10 is
         // covered, block 150 stays pending.
-        sourceMock.drainPendingItemsQueries(~latestFetchedBlockNumber=50)
+        await sourceMock.drainPendingItemsQueries(~latestFetchedBlockNumber=50)
         await indexer.getBatchWritePromise()
         let afterPartialDrain = await queryAddresses(indexer)
 
-        sourceMock.drainPendingItemsQueries(~latestFetchedBlockNumber=200)
+        await sourceMock.drainPendingItemsQueries(~latestFetchedBlockNumber=200)
         await indexer.getBatchWritePromise()
 
         t.expect(
@@ -181,42 +181,21 @@ describe("Dynamic contract persistence", () => {
 
   Async.it("writes the registrations of every batch one write takes in", async t => {
     // Batches processed while a write is in flight are written together by the
-    // next one, each with the addresses it registered.
+    // next one, with the addresses each registered.
     let stall = ref(None)
     let registeredAddressesPerWrite = []
-    let mapStorage = (storage: Persistence.storage) => {
-      ...storage,
-      writeBatch: async (
-        ~batch,
-        ~rollback,
-        ~checkpoints,
-        ~config,
-        ~updatedEffectsCache,
-        ~updatedEntities,
-        ~registeredAddresses,
-        ~deliveries,
-        ~chainMetaData,
-        ~onWrite,
-      ) => {
-        registeredAddressesPerWrite->Array.push(registeredAddresses->Array.length)
-        switch stall.contents {
-        | Some(gate) => await gate
-        | None => ()
-        }
-        await storage.writeBatch(
-          ~batch,
-          ~rollback,
-          ~checkpoints,
-          ~config,
-          ~updatedEffectsCache,
-          ~updatedEntities,
-          ~registeredAddresses,
-          ~deliveries,
-          ~chainMetaData,
-          ~onWrite,
+    let interceptStorage = (call: IndexerForTests.storageCall) =>
+      switch call {
+      | {operation: "writeBatch", phase: #start} =>
+        registeredAddressesPerWrite->Array.push(
+          switch call->IndexerForTests.storageCallDetail("registeredAddresses") {
+          | Some(Number(count)) => count->Float.toInt
+          | _ => JsError.throwWithMessage("A writeBatch call carries no registeredAddresses count")
+          },
         )
-      },
-    }
+        stall.contents->Option.getOr(Promise.resolve())
+      | _ => Promise.resolve()
+      }
     let handled = ref(0)
     let handledAt = (blockNumber): ScriptedSource.itemMock => {
       blockNumber,
@@ -225,7 +204,7 @@ describe("Dynamic contract persistence", () => {
     }
     let thirdDcAddress = "0x3333333333333333333333333333333333333333"->Address.unsafeFromString
     await withIndexer(
-      ~mapStorage,
+      ~interceptStorage,
       async (sourceMock, indexer) => {
         await sourceMock.expectItemsQueries([
           firstQuery([
@@ -243,14 +222,14 @@ describe("Dynamic contract persistence", () => {
         let writesBeforeStall = registeredAddressesPerWrite->Array.length
         // The new partitions fetch in steps, so each step is a batch registering
         // one address. The first one's write stalls, and the next two queue.
-        sourceMock.drainPendingItemsQueries(~latestFetchedBlockNumber=50)
+        await sourceMock.drainPendingItemsQueries(~latestFetchedBlockNumber=50)
         await Scenario.waitUntil(
           () => registeredAddressesPerWrite->Array.length > writesBeforeStall,
           ~message="the first registering batch's write to start",
         )
-        sourceMock.drainPendingItemsQueries(~latestFetchedBlockNumber=160)
+        await sourceMock.drainPendingItemsQueries(~latestFetchedBlockNumber=160)
         await Scenario.waitUntil(() => handled.contents === 1, ~message="the block 150 batch")
-        sourceMock.drainPendingItemsQueries(~latestFetchedBlockNumber=200)
+        await sourceMock.drainPendingItemsQueries(~latestFetchedBlockNumber=200)
         await Scenario.waitUntil(() => handled.contents === 2, ~message="the block 170 batch")
         releaseStall.contents()
         await indexer.getBatchWritePromise()

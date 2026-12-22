@@ -219,6 +219,32 @@ pub(crate) fn parse_event_signature_to_alloy(sig: &str) -> Result<AlloyEvent> {
     sig_parser::parse(sig)
 }
 
+/// Rewrites Solidity's type aliases `uint` and `int` to `uint256` and
+/// `int256` in every parameter, however deep. The selector is keccak256 of the
+/// type names as written, so an alias left in place hashes to a topic0 that no
+/// log carries.
+pub(crate) fn expand_type_aliases(mut event: AlloyEvent) -> AlloyEvent {
+    for input in &mut event.inputs {
+        expand_param_type_aliases(&mut input.ty, &mut input.components);
+    }
+    event
+}
+
+fn expand_param_type_aliases(ty: &mut String, components: &mut [AlloyParam]) {
+    let base_len = ty.find('[').unwrap_or(ty.len());
+    let canonical_base = match &ty[..base_len] {
+        "uint" => Some("uint256"),
+        "int" => Some("int256"),
+        _ => None,
+    };
+    if let Some(canonical_base) = canonical_base {
+        ty.replace_range(..base_len, canonical_base);
+    }
+    for component in components {
+        expand_param_type_aliases(&mut component.ty, &mut component.components);
+    }
+}
+
 /// Human-readable event signature parser.
 ///
 /// Grammar: `[event] Name(param,*)[ anonymous]` where each param is

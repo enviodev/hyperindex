@@ -6,7 +6,9 @@
 //! - the [`service`], which keeps every configured store in step: Postgres as
 //!   the store of record, ClickHouse beside it;
 //! - the stores themselves, [`postgres`] and [`clickhouse`], each
-//!   reading what it keeps off the same domain values.
+//!   reading what it keeps off the same domain values, and the test
+//!   indexer's [`memory`] in their place;
+//! - the [`stores`] a run commits to: the service, or that memory.
 //!
 //! JavaScript reaches all of it through the indexer (`indexer::storage`),
 //! which only converts.
@@ -17,10 +19,12 @@ pub(crate) mod clickhouse;
 pub(crate) mod columnar;
 pub(crate) mod effect_cache;
 pub(crate) mod handoff;
+pub(crate) mod memory;
 pub(crate) mod postgres;
 pub(crate) mod rows;
 pub(crate) mod schema;
 pub(crate) mod service;
+pub(crate) mod stores;
 pub(crate) mod types;
 
 #[cfg(test)]

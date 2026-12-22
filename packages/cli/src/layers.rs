@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-/// Which `crate::` paths files under each directory must not name, so that
+/// Which `crate::` paths files under each directory, or each file, must not name, so that
 /// imports point down: ecosystem modules, then the address store and the chain
 /// buffer, then the sources, then fetch planning, then the engine. None of
 /// them reads the environment: only `config_parsing` can, and the indexer
@@ -48,6 +48,31 @@ const FORBIDDEN_IMPORTS: &[(&str, &[&str])] = &[
         &["crate::engine", "crate::config_parsing::process_env"],
     ),
     ("engine/", &["crate::config_parsing::process_env"]),
+    // The commit queue and the prune selection decide what is written, and
+    // stay free of how: storage, JavaScript and the runtime are the
+    // executor's.
+    ("engine/commits.rs", &["crate::storage", "napi", "tokio"]),
+    ("engine/prune.rs", &["crate::storage", "napi", "tokio"]),
+    ("engine/history.rs", &["crate::storage", "napi", "tokio"]),
+    // The engine's decisions: time comes in as an argument, and I/O is their
+    // executors'.
+    ("engine/tasks.rs", DECISIONS_FORBID),
+    ("engine/fetch.rs", DECISIONS_FORBID),
+    ("engine/chain_meta.rs", DECISIONS_FORBID),
+    ("engine/contract_register.rs", DECISIONS_FORBID),
+    ("engine/rollback.rs", DECISIONS_FORBID),
+];
+
+/// What the engine's decisions must not name: they do no I/O, so they hold
+/// no storage, JavaScript, runtime or clock, and no `Engine` to reach them.
+const DECISIONS_FORBID: &[&str] = &[
+    "crate::storage",
+    "napi",
+    "tokio",
+    "crate::clock",
+    "std::time",
+    "host::",
+    "Engine",
 ];
 
 pub(crate) fn rust_files_under(directory: &Path) -> Vec<PathBuf> {
@@ -70,9 +95,12 @@ fn layer_imports_point_down() {
     let missing: Vec<&str> = FORBIDDEN_IMPORTS
         .iter()
         .map(|(directory, _)| *directory)
-        .filter(|directory| !source_root.join(directory).is_dir())
+        .filter(|directory| !source_root.join(directory).exists())
         .collect();
-    assert!(missing.is_empty(), "No such directories: {missing:?}");
+    assert!(
+        missing.is_empty(),
+        "No such directories or files: {missing:?}"
+    );
     let mut violations = Vec::new();
     for file in rust_files_under(&source_root) {
         let relative_path = file

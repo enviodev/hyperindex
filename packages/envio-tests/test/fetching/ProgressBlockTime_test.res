@@ -136,7 +136,7 @@ let traceThroughRollback = async (
     // The refetch is answered only once the trace holds the rolled-back
     // state, which would otherwise race the scrape that should see it.
     if hasRefetchToAnswer() && trace->Array.length > 1 {
-      mock.drainPendingItemsQueries(~latestFetchedBlockNumber=301)
+      await mock.drainPendingItemsQueries(~latestFetchedBlockNumber=301)
     }
     await takeSample()
     await Utils.delay(0)
