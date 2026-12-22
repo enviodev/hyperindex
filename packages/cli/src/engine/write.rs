@@ -15,7 +15,7 @@ use super::state::{IndexerState, QueuedCommit};
 use super::tasks::{Failure, Lent, Task};
 use crate::logger::Level;
 
-pub(super) const WRITE_FAILED_MESSAGE: &str = "Failed writing batch to the database";
+const WRITE_FAILED_MESSAGE: &str = "Failed writing batch to the database";
 
 const LOST_CONNECTION_MESSAGE: &str =
     "Lost the connection to the database. Retrying until it answers.";
@@ -70,15 +70,22 @@ pub(crate) enum WriteFailure {
         may_have_landed: bool,
         prepared: PreparedWrite,
     },
-    Failed(String),
+    /// The run can't go on.
+    Failed(Failure),
+}
+
+impl WriteFailure {
+    pub(crate) fn failed(cause: String) -> WriteFailure {
+        WriteFailure::Failed(Failure::new(WRITE_FAILED_MESSAGE, Some(cause)))
+    }
+
     /// Storage refused the write: what it was doing, and its own error.
-    Refused {
-        context: String,
-        cause: String,
-    },
-    Unexpected(String),
-    /// The run stopped before the attempt started.
-    Stopped,
+    pub(crate) fn refused(context: String, cause: String) -> WriteFailure {
+        WriteFailure::Failed(Failure {
+            refused_while: Some(context),
+            ..Failure::new(WRITE_FAILED_MESSAGE, Some(cause))
+        })
+    }
 }
 
 /// Prune one group of a batch's targets.
@@ -133,6 +140,14 @@ enum Kind {
 }
 
 impl Kind {
+    /// The chains a batch moves, with where it moves them.
+    fn moved(&self) -> Frontier {
+        match self {
+            Kind::Batch { moved, .. } => moved.clone(),
+            Kind::ChainMeta | Kind::Finalize => Frontier::new(),
+        }
+    }
+
     fn operation(&self) -> &'static str {
         match self {
             Kind::Batch { .. } => "batch write",
@@ -194,13 +209,9 @@ impl IndexerState {
             Commit::ChainMeta(_) => Kind::ChainMeta,
             Commit::Finalize { .. } => Kind::Finalize,
         };
-        let moved = match &kind {
-            Kind::Batch { moved, .. } => moved.clone(),
-            Kind::ChainMeta | Kind::Finalize => Frontier::new(),
-        };
         self.tasks.push(Task::Write(WriteAttempt {
             commit: WritePayload::Queued(commit),
-            moved,
+            moved: kind.moved(),
             may_have_landed: false,
         }));
         let mut writing = Writing {
@@ -228,9 +239,13 @@ impl IndexerState {
         self.commits.writer = Writer::Writing(Box::new(writing));
     }
 
-    /// Applies an attempt's answer.
-    pub(super) fn apply_write(&mut self, lent: &Lent, result: Result<Written, WriteFailure>) {
-        let stopped = self.stopped;
+    /// Applies an attempt's answer. `Err(None)`: the run stopped before the
+    /// attempt started.
+    pub(super) fn apply_write(
+        &mut self,
+        lent: &Lent,
+        result: Result<Written, Option<WriteFailure>>,
+    ) {
         let Writer::Writing(writing) = &mut self.commits.writer else {
             return;
         };
@@ -243,12 +258,12 @@ impl IndexerState {
             // A failure after another one stopped the run says nothing: a
             // warning that it is retrying would contradict the error before
             // it.
-            Err(_) if stopped => {
-                writing.attempt = Attempt::Abandoned;
-                self.finish_write(lent);
-                return;
-            }
-            Err(failure) => failure,
+            Err(failure) => failure.filter(|_| !self.stopped),
+        };
+        let Some(failure) = failure else {
+            writing.attempt = Attempt::Abandoned;
+            self.finish_write(lent);
+            return;
         };
         match failure {
             WriteFailure::Lost {
@@ -262,7 +277,8 @@ impl IndexerState {
                 let failed_at = *writing.first_lost_at_ms.get_or_insert(lent.now_ms);
                 let left_ms = RETRY_DEADLINE_MS - (lent.now_ms - failed_at).trunc();
                 if left_ms <= 0. {
-                    self.fail_write(lent, Failure::new(UNREACHABLE_MESSAGE, Some(message)));
+                    self.end_write(CommitOutcome::Failed);
+                    self.fail(lent, Failure::new(UNREACHABLE_MESSAGE, Some(message)));
                     return;
                 }
                 #[expect(
@@ -291,25 +307,9 @@ impl IndexerState {
                 let at_ms = lent.now_ms + delay_ms as f64;
                 writing.attempt = Attempt::WaitingRetry { at_ms, prepared };
             }
-            WriteFailure::Failed(cause) => {
-                self.fail_write(lent, Failure::new(WRITE_FAILED_MESSAGE, Some(cause)));
-            }
-            WriteFailure::Refused { context, cause } => {
-                self.fail_write(
-                    lent,
-                    Failure {
-                        message: WRITE_FAILED_MESSAGE.to_string(),
-                        cause: Some(cause),
-                        refused_while: Some(context),
-                    },
-                );
-            }
-            WriteFailure::Unexpected(cause) => {
-                self.fail_write(lent, Failure::unexpected(cause));
-            }
-            WriteFailure::Stopped => {
-                writing.attempt = Attempt::Abandoned;
-                self.finish_write(lent);
+            WriteFailure::Failed(failure) => {
+                self.end_write(CommitOutcome::Failed);
+                self.fail(lent, failure);
             }
         }
     }
@@ -345,13 +345,9 @@ impl IndexerState {
         else {
             unreachable!("matched above");
         };
-        let moved = match &writing.kind {
-            Kind::Batch { moved, .. } => moved.clone(),
-            Kind::ChainMeta | Kind::Finalize => Frontier::new(),
-        };
         self.tasks.push(Task::Write(WriteAttempt {
             commit: WritePayload::Prepared(prepared),
-            moved,
+            moved: writing.kind.moved(),
             may_have_landed: writing.may_have_landed,
         }));
     }
@@ -384,38 +380,39 @@ impl IndexerState {
     /// Once the write and the prunes beside it have ended, applies what it
     /// wrote, then starts the prune after it or the next commit.
     fn finish_write(&mut self, lent: &Lent) {
-        let Writer::Writing(writing) = &mut self.commits.writer else {
+        let Writer::Writing(mut writing) = std::mem::take(&mut self.commits.writer) else {
             return;
         };
-        if writing.prunes_running > 0 {
-            return;
-        }
-        match std::mem::replace(&mut writing.attempt, Attempt::Applied) {
-            Attempt::Written(written) => {
-                if self.apply_written(lent, written) {
+        if writing.prunes_running == 0 {
+            match std::mem::replace(&mut writing.attempt, Attempt::Applied) {
+                Attempt::Written(written) => {
+                    writing.prunes_running = self.apply_written(lent, written, &writing.kind);
+                }
+                Attempt::Applied => {}
+                Attempt::Abandoned => {
+                    self.end_write(CommitOutcome::Failed);
+                    return;
+                }
+                attempt @ (Attempt::Running | Attempt::WaitingRetry { .. }) => {
+                    writing.attempt = attempt;
+                    self.commits.writer = Writer::Writing(writing);
                     return;
                 }
             }
-            Attempt::Applied => {}
-            Attempt::Abandoned => {
-                self.end_write(CommitOutcome::Failed);
-                return;
-            }
-            attempt @ (Attempt::Running | Attempt::WaitingRetry { .. }) => {
-                writing.attempt = attempt;
-                return;
-            }
         }
-        self.commits.writer = Writer::Idle;
+        if writing.prunes_running > 0 {
+            self.commits.writer = Writer::Writing(writing);
+            return;
+        }
         self.write_next(lent);
-        if self.commits.writer.is_idle() {
+        if self.commits_idle() {
             self.advance_rollback(lent);
         }
         self.commits_moved(lent);
     }
 
-    /// Whether a prune after the write runs.
-    fn apply_written(&mut self, lent: &Lent, written: Written) -> bool {
+    /// Applies what a commit wrote: how many prunes start after it.
+    fn apply_written(&mut self, lent: &Lent, written: Written, kind: &Kind) -> u32 {
         let commits = &mut self.commits;
         match commits
             .queue
@@ -429,7 +426,7 @@ impl IndexerState {
             }) => {
                 let mut written_by_chain = vec![WrittenOnChain::default(); self.chains.len()];
                 for checkpoint in &checkpoints {
-                    if let Some(chain_index) = Self::chain_index_of(lent, checkpoint.chain_id) {
+                    if let Some(chain_index) = lent.chain_index(checkpoint.chain_id) {
                         written_by_chain[chain_index].push(checkpoint.id, checkpoint.block_number);
                     }
                 }
@@ -455,27 +452,21 @@ impl IndexerState {
                 }));
                 // Entities starved of the prune beside the write, eg written
                 // in every batch, are pruned here with no other write running.
-                let Writer::Writing(writing) = &self.commits.writer else {
-                    return false;
-                };
                 let Kind::Batch {
                     prune: Some(targets),
                     ..
-                } = &writing.kind
+                } = kind
                 else {
-                    return false;
+                    return 0;
                 };
-                let run = PruneRun {
-                    entities: targets.forced.clone(),
-                    checkpoints: targets.checkpoints && targets.is_rollback,
-                    safe_checkpoints: targets.safe_checkpoints.clone(),
-                };
-                let started = self.start_prune(lent, run);
-                let Writer::Writing(writing) = &mut self.commits.writer else {
-                    return false;
-                };
-                writing.prunes_running += started;
-                started > 0
+                self.start_prune(
+                    lent,
+                    PruneRun {
+                        entities: targets.forced.clone(),
+                        checkpoints: targets.checkpoints && targets.is_rollback,
+                        safe_checkpoints: targets.safe_checkpoints.clone(),
+                    },
+                )
             }
             Some(Done::Finalize) => {
                 // Only after the commit: readiness never runs ahead of the
@@ -484,9 +475,9 @@ impl IndexerState {
                     self.mark_ready(lent.chains, ready_at);
                     self.commits.queue.record_written_ready_at(ready_at);
                 }
-                false
+                0
             }
-            Some(Done::ChainMeta) | None => false,
+            Some(Done::ChainMeta) | None => 0,
         }
     }
 
@@ -507,11 +498,6 @@ impl IndexerState {
         }
         self.tasks.push(Task::Prune(run));
         1
-    }
-
-    fn fail_write(&mut self, lent: &Lent, failure: Failure) {
-        self.end_write(CommitOutcome::Failed);
-        self.fail(lent, failure);
     }
 
     fn end_write(&mut self, outcome: CommitOutcome) {
@@ -575,11 +561,11 @@ mod tests {
     use crate::engine::tasks::tests::{chain_meta, state, tasks_after};
 
     fn lost() -> Outcome {
-        Outcome::Wrote(Err(WriteFailure::Lost {
+        Outcome::Wrote(Err(Some(WriteFailure::Lost {
             message: "connection reset".to_string(),
             may_have_landed: false,
             prepared: PreparedWrite::Finalize(Arc::from([])),
-        }))
+        })))
     }
 
     #[test]

@@ -648,7 +648,7 @@ impl Simulation {
     /// What a stopped run's executors answer without starting the task.
     fn answer_stopped(&mut self, task: &Task) {
         match task {
-            Task::Write(_) => self.tell(Outcome::Wrote(Err(WriteFailure::Stopped))),
+            Task::Write(_) => self.tell(Outcome::Wrote(Err(None))),
             Task::Prune(_) => self.tell(Outcome::Pruned(Vec::new())),
             Task::TurnEventLoop => self.tell(Outcome::EventLoopTurned),
             Task::BuildBatch { .. } => self.tell(Outcome::BatchBuilt(Err(None))),
@@ -958,7 +958,10 @@ impl Simulation {
             Outstanding::Write {
                 moved,
                 may_have_landed,
-            } => Outcome::Wrote(self.answer_write(&moved, may_have_landed, how)),
+            } => Outcome::Wrote(
+                self.answer_write(&moved, may_have_landed, how)
+                    .map_err(Some),
+            ),
             Outstanding::Prune(run) => {
                 self.storage.prune(&run, self.state.commits.ids.sequence);
                 Outcome::Pruned(Vec::new())
@@ -1023,7 +1026,7 @@ impl Simulation {
     ) -> Result<Written, WriteFailure> {
         if self.refuses_writes {
             self.writing = None;
-            return Err(WriteFailure::Failed("disk full".to_string()));
+            return Err(WriteFailure::failed("disk full".to_string()));
         }
         let is_batch = matches!(self.writing, Some(Commit::Batch(_)));
         // A lost finalize fails the run, and only a batch looks for what

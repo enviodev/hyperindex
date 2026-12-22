@@ -1,16 +1,12 @@
 //! The run's phases, and what each chain reports on its way through them.
 //! `process` decides when a batch moves the run to the next one.
 
-use std::sync::Arc;
-
 use serde_json::json;
 
-use super::Engine;
 use super::batch::Batch;
 use super::chain::{Finished, REORG_THRESHOLD_ENTRY_MESSAGE};
 use super::commits::ChainMeta;
 use super::state::{IndexerState, Phase};
-use super::tasks::Outcome;
 use crate::fetching::chain::Chain;
 use crate::logger::Level;
 
@@ -128,13 +124,5 @@ impl IndexerState {
                 is_hyper_sync: chain.source_manager.active_source().powered_by_hyper_sync(),
             })
             .collect()
-    }
-}
-
-impl Engine {
-    /// Queues the chain metadata the throttle holds back for the next write
-    /// now: what a test stopping its run writes before the stop.
-    pub(crate) fn flush_chain_meta(self: &Arc<Self>) {
-        self.drive(Outcome::ChainMetaFlushed);
     }
 }

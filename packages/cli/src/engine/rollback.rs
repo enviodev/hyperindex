@@ -164,7 +164,7 @@ impl IndexerState {
             lent.logger
                 .with_fields(&rollback_fields(chain_id, target_block_number))
                 .log(Level::INFO, "Started rollback on reorg", &json!({}));
-            if let Some(chain_index) = Self::chain_index_of(lent, chain_id) {
+            if let Some(chain_index) = lent.chain_index(chain_id) {
                 self.chains[chain_index].counters.rollback_target_block = Some(target_block_number);
             }
             self.reorg = Reorg::Draining {

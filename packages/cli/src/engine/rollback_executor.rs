@@ -10,7 +10,7 @@ use serde_json::json;
 use super::commit_executor::{frontier_to_js, frontier_to_storage, storage_sequence};
 use super::host::{ChainBlock, HostAnswer, HostRequest, ProgressedChain};
 use super::rollback::{LoadRollback, ProgressDiff, RollbackRead, RollbackReadDone};
-use super::tasks::Outcome;
+use super::tasks::{Failure, Outcome};
 use super::{Engine, TaskResult};
 use crate::js_number::{chain_id_from_js, u64_to_js};
 use crate::storage::types::Bounds;
@@ -183,7 +183,7 @@ impl Engine {
             Ok(value) => self.drive(outcome(value)),
             Err(error) => {
                 if let Some(cause) = error.into_cause() {
-                    self.drive(Outcome::RollbackFailed { cause });
+                    self.drive(Outcome::Failed(Failure::unexpected(cause)));
                 }
             }
         }

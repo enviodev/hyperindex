@@ -253,7 +253,7 @@ impl IndexerState {
             }
         };
         for chain_items in &batch.chains {
-            if let Some(chain_index) = Self::chain_index_of(lent, chain_items.chain_id) {
+            if let Some(chain_index) = lent.chain_index(chain_items.chain_id) {
                 self.chains[chain_index].counters.parse_seconds += chain_items.parse_seconds;
             }
         }
@@ -312,6 +312,14 @@ impl IndexerState {
             .commits
             .ids
             .allocate(diff_blocks, &batch.checkpoints.chain_ids);
+        for chain_items in &batch.chains {
+            if let Some(delivery) = lent
+                .chain_index(chain_items.chain_id)
+                .and_then(|chain_index| lent.chains[chain_index].simulate_delivery.as_ref())
+            {
+                delivery.mark_delivered(&chain_items.items.meta);
+            }
+        }
         let is_realtime = self.chains.iter().all(ChainState::is_ready);
         self.processing = Processing::Running { is_realtime_before };
         self.tasks.push(Task::RunBatch(Box::new(BatchRun {
@@ -472,7 +480,7 @@ impl IndexerState {
             Processing::Exiting { progressed } if self.commits_idle() => {
                 // A reorg found while it drained parks a rollback to recover
                 // instead.
-                if !self.reorg.is_resolving() && !self.has_exited {
+                if !self.reorg.is_resolving() {
                     self.has_exited = true;
                     self.tasks.push(Task::TellExit);
                 }
@@ -512,7 +520,6 @@ impl IndexerState {
         );
         self.processing = Processing::Finalizing(after);
         self.write_commit(lent, Commit::Finalize { chain_ids });
-        self.commits_moved(lent);
     }
 
     fn start_exit(&mut self, lent: &Lent, progressed: bool) {
@@ -539,6 +546,7 @@ impl IndexerState {
         self.stage_chain_meta_rows(lent.chains);
         self.processing = Processing::Exiting { progressed };
         self.write_commit(lent, Commit::ChainMeta(Vec::new()));
+        // With no metadata changed there is nothing to wait for.
         self.commits_moved(lent);
     }
 
@@ -598,7 +606,7 @@ fn drain_registered_addresses(
 ) -> Result<Vec<RegisteredAddress>, String> {
     let mut registered = Vec::new();
     for after in &batch.progressed_chains {
-        let Some(chain_index) = IndexerState::chain_index_of(lent, after.chain_id) else {
+        let Some(chain_index) = lent.chain_index(after.chain_id) else {
             continue;
         };
         let address_store = &lent.chains[chain_index].address_store;

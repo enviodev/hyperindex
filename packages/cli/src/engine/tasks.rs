@@ -51,6 +51,14 @@ pub(crate) struct Lent<'a> {
     pub(crate) jitter: &'a dyn Fn(u64) -> u64,
 }
 
+impl Lent<'_> {
+    pub(super) fn chain_index(&self, chain_id: u64) -> Option<usize> {
+        self.chains
+            .binary_search_by_key(&chain_id, |chain| chain.config.chain_id)
+            .ok()
+    }
+}
+
 /// What the engine asks for, started in the order queued.
 pub(crate) enum Task {
     /// Run a chain's fetch action against its sources. Answered with
@@ -158,11 +166,6 @@ pub(crate) enum Outcome {
         response: Box<BlockRangeFetchResponse>,
         fetch_epoch: u64,
     },
-    /// A query no source can answer, already logged.
-    FetchFailed {
-        message: String,
-        cause: Option<String>,
-    },
     ContractRegisterRan(Box<super::contract_register::ContractRegisterRan>),
     /// The last block below the reorg whose hash still matches; `None` when
     /// none of the scanned blocks does.
@@ -175,16 +178,15 @@ pub(crate) enum Outcome {
     RollbackLoaded {
         cancelled_at: f64,
     },
-    /// A rollback task's I/O failed.
-    RollbackFailed {
-        cause: String,
-    },
-    Wrote(Result<Written, WriteFailure>),
+    /// `Err(None)`: the run stopped.
+    Wrote(Result<Written, Option<WriteFailure>>),
     /// A prune ended: its timings, by entity name.
     Pruned(Vec<(String, f64)>),
     Woke {
         at_ms: f64,
     },
+    /// A task could not do its work, and the run can't go on without it.
+    Failed(Failure),
 }
 
 /// The tasks queued, in order, and the deadline a wake-up is out for.
@@ -244,9 +246,6 @@ impl IndexerState {
                 response,
                 fetch_epoch,
             } => self.apply_query_response(lent, chain_index, &query, &response, fetch_epoch),
-            Outcome::FetchFailed { message, cause } => {
-                self.fail(lent, Failure::new(message, cause));
-            }
             Outcome::ContractRegisterRan(ran) => self.apply_contract_register(lent, *ran),
             Outcome::ReorgDepthFound {
                 chain_index,
@@ -254,7 +253,7 @@ impl IndexerState {
             } => self.found_reorg_depth(lent, chain_index, target_block_number),
             Outcome::RollbackRead(read) => self.apply_rollback_read(lent, *read),
             Outcome::RollbackLoaded { cancelled_at } => self.end_rollback(lent, cancelled_at),
-            Outcome::RollbackFailed { cause } => self.fail(lent, Failure::unexpected(cause)),
+            Outcome::Failed(failure) => self.fail(lent, failure),
             Outcome::Woke { at_ms } => {
                 if self.tasks.wake_at_ms == Some(at_ms) {
                     self.tasks.wake_at_ms = None;
@@ -295,13 +294,6 @@ impl IndexerState {
             .min_by(|(left, _), (right, _)| left.total_cmp(right))
     }
 
-    /// Who the chain id is, by its index in `Lent::chains`.
-    pub(super) fn chain_index_of(lent: &Lent, chain_id: u64) -> Option<usize> {
-        lent.chains
-            .binary_search_by_key(&chain_id, |chain| chain.config.chain_id)
-            .ok()
-    }
-
     /// Nothing is being written, and so nothing is queued: `write_commit`
     /// starts a commit unless one is being written, and the end of that one
     /// starts it. What reads storage next sees everything queued so far, and
@@ -313,7 +305,7 @@ impl IndexerState {
 
 #[cfg(test)]
 pub(super) mod tests {
-    use super::{Lent, Outcome, Task};
+    use super::{Failure, Lent, Outcome, Task};
     use crate::engine::ProcessingSettings;
     use crate::engine::commits::ChainMeta;
     use crate::engine::commits::Commit;
@@ -437,10 +429,10 @@ pub(super) mod tests {
         );
         let failed = tasks_after(
             &mut state,
-            Outcome::FetchFailed {
-                message: "No source answers".to_string(),
-                cause: Some("timeout".to_string()),
-            },
+            Outcome::Failed(Failure::new(
+                "No source answers".to_string(),
+                Some("timeout".to_string()),
+            )),
             0.,
         );
         assert_eq!(

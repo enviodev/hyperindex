@@ -132,8 +132,8 @@ impl CallError {
                 may_have_landed,
                 prepared,
             },
-            CallError::Failed(cause) => WriteFailure::Failed(cause),
-            CallError::Refused { context, cause } => WriteFailure::Refused { context, cause },
+            CallError::Failed(cause) => WriteFailure::failed(cause),
+            CallError::Refused { context, cause } => WriteFailure::refused(context, cause),
         }
     }
 }
@@ -145,24 +145,16 @@ fn describe(failure: &Failure) -> String {
 impl Engine {
     pub(super) fn write(self: &Arc<Self>, attempt: WriteAttempt) {
         let engine = self.clone();
-        let launched = self.launch(async move {
-            let result = engine.make_attempt(attempt).await;
-            engine.drive(TaskOutcome::Wrote(result));
+        self.launch_answered(TaskOutcome::Wrote(Err(None)), async move {
+            TaskOutcome::Wrote(engine.make_attempt(attempt).await.map_err(Some))
         });
-        if !launched {
-            self.drive(TaskOutcome::Wrote(Err(WriteFailure::Stopped)));
-        }
     }
 
     pub(super) fn prune(self: &Arc<Self>, run: PruneRun) {
         let engine = self.clone();
-        let launched = self.launch(async move {
-            let timings = engine.run_prune(run).await;
-            engine.drive(TaskOutcome::Pruned(timings));
+        self.launch_answered(TaskOutcome::Pruned(Vec::new()), async move {
+            TaskOutcome::Pruned(engine.run_prune(run).await)
         });
-        if !launched {
-            self.drive(TaskOutcome::Pruned(Vec::new()));
-        }
     }
 
     pub(super) fn tell_committed(&self, committed: CommittedBatch) {
@@ -206,7 +198,7 @@ impl Engine {
         let prepared = match attempt.commit {
             WritePayload::Queued(commit) => self
                 .prepare(commit)
-                .map_err(|error| WriteFailure::Failed(format!("{error:#}")))?,
+                .map_err(|error| WriteFailure::failed(format!("{error:#}")))?,
             WritePayload::Prepared(prepared) => prepared,
         };
         match &prepared {
@@ -257,7 +249,9 @@ impl Engine {
                     async move { stores.finalize_backfill(&finalized, ready_at).await },
                 )
                 .await
-                .map_err(|error| WriteFailure::Unexpected(message_of(&error)))?;
+                .map_err(|error| {
+                    WriteFailure::Failed(super::tasks::Failure::unexpected(message_of(&error)))
+                })?;
                 Ok(Written {
                     timings: Vec::new(),
                     ready_at: Some(ready_at),

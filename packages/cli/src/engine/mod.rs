@@ -76,9 +76,9 @@ fn failing_on_panic(me: Weak<Engine>, task: clock::Task) -> clock::Task {
                     "A step panicked: {message}. This is a bug in envio: report it at https://github.com/enviodev/hyperindex/issues with these logs."
                 );
                 let failed = std::panic::catch_unwind(AssertUnwindSafe(|| {
-                    indexer.fail(Failure::unexpected(cause.clone()))
+                    indexer.drive(Outcome::Failed(Failure::unexpected(cause.clone())));
                 }));
-                // `fail` panicked in turn: still report the failure, through
+                // That panicked in turn: still report the failure, through
                 // the one path that takes no lock.
                 if failed.is_err() {
                     indexer.host.tell(HostRequest::Failed {
@@ -208,13 +208,6 @@ impl Engine {
         self.state.lock()
     }
 
-    /// `chains` is sorted by id.
-    pub(crate) fn chain_index(&self, chain_id: u64) -> Option<usize> {
-        self.chains
-            .binary_search_by_key(&chain_id, |chain| chain.config.chain_id)
-            .ok()
-    }
-
     /// False when the run has stopped, and the task never runs.
     fn launch(self: &Arc<Self>, task: impl Future<Output = ()> + Send + 'static) -> bool {
         let is_running = !self.state().stopped;
@@ -225,6 +218,23 @@ impl Engine {
             );
         }
         is_running
+    }
+
+    /// Runs a task and hands back its outcome, or `if_stopped` when the run
+    /// has stopped and the task never runs: what waits for it still settles.
+    fn launch_answered(
+        self: &Arc<Self>,
+        if_stopped: Outcome,
+        task: impl Future<Output = Outcome> + Send + 'static,
+    ) {
+        let engine = self.clone();
+        let launched = self.launch(async move {
+            let outcome = task.await;
+            engine.drive(outcome);
+        });
+        if !launched {
+            self.drive(if_stopped);
+        }
     }
 
     pub(crate) fn start(self: &Arc<Self>) {
@@ -278,14 +288,6 @@ impl Engine {
     fn stop_sources(&self) {
         for chain in &self.chains {
             chain.source_manager.stop();
-        }
-    }
-
-    /// Fails the run from outside a decision. Only the first failure is
-    /// reported.
-    fn fail(&self, failure: Failure) {
-        if self.state().stop(self.clock.now_ms()) {
-            self.tell_failed(failure);
         }
     }
 
@@ -383,5 +385,11 @@ impl Engine {
 
     pub(crate) fn release_realtime(self: &Arc<Self>) {
         self.drive(Outcome::RealtimeReleased);
+    }
+
+    /// Queues the chain metadata the throttle holds back for the next write
+    /// now: what a test stopping its run writes before the stop.
+    pub(crate) fn flush_chain_meta(self: &Arc<Self>) {
+        self.drive(Outcome::ChainMetaFlushed);
     }
 }

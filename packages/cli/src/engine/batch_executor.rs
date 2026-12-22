@@ -22,40 +22,31 @@ use crate::js_number::{chain_id_from_js, u64_to_js};
 impl Engine {
     pub(super) fn turn_event_loop(self: &Arc<Self>) {
         let engine = self.clone();
-        let launched = self.launch(async move {
+        self.launch_answered(Outcome::EventLoopTurned, async move {
             engine.js_thread.event_loop_turn(engine.clock.busy()).await;
-            engine.drive(Outcome::EventLoopTurned);
+            Outcome::EventLoopTurned
         });
-        if !launched {
-            self.drive(Outcome::EventLoopTurned);
-        }
     }
 
     pub(super) fn build_batch(self: &Arc<Self>, chains: Vec<ChainBeforeBatch>, is_realtime: bool) {
-        let engine = self.clone();
-        let launched = self.launch(async move {
-            let built = batch::make(chains, engine.config.batch_size, is_realtime)
-                .await
-                .map_err(|error| Some(format!("{error:#}")));
-            engine.drive(Outcome::BatchBuilt(built));
+        let batch_size = self.config.batch_size;
+        self.launch_answered(Outcome::BatchBuilt(Err(None)), async move {
+            Outcome::BatchBuilt(
+                batch::make(chains, batch_size, is_realtime)
+                    .await
+                    .map_err(|error| Some(format!("{error:#}"))),
+            )
         });
-        if !launched {
-            self.drive(Outcome::BatchBuilt(Err(None)));
-        }
     }
 
     pub(super) fn run_batch(self: &Arc<Self>, run: BatchRun) {
         let engine = self.clone();
-        let launched = self.launch(async move {
-            let ran = match engine.ask_to_run(run).await {
+        self.launch_answered(Outcome::BatchRan(Err(None)), async move {
+            Outcome::BatchRan(match engine.ask_to_run(run).await {
                 Ok(ran) => Ok(Box::new(ran)),
                 Err(error) => Err(error.into_cause()),
-            };
-            engine.drive(Outcome::BatchRan(ran));
+            })
         });
-        if !launched {
-            self.drive(Outcome::BatchRan(Err(None)));
-        }
     }
 
     pub(super) fn prebuild(&self, prebuild: Prebuild) {
@@ -65,14 +56,6 @@ impl Engine {
     /// Hands the batch to JavaScript, waits for its handlers to run and
     /// takes what they staged. Returns what Rust keeps of it, and its write.
     async fn ask_to_run(&self, mut run: BatchRun) -> TaskResult<BatchRan> {
-        for chain_items in &run.batch.chains {
-            if let Some(delivery) = self
-                .chain_index(chain_items.chain_id)
-                .and_then(|chain_index| self.chains[chain_index].simulate_delivery.as_ref())
-            {
-                delivery.mark_delivered(&chain_items.items.meta);
-            }
-        }
         let held = run.take_items();
         let checkpoints = &run.batch.checkpoints;
         let to_run = BatchToRun {

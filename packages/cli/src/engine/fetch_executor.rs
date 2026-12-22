@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use super::Engine;
-use super::tasks::Outcome;
+use super::tasks::{Failure, Outcome};
 use crate::fetching::fetch_state::Query;
 use crate::fetching::query;
 use crate::fetching::source_manager::Fatal;
@@ -97,7 +97,10 @@ impl Engine {
                 fetch_epoch,
             }),
             Ok(None) => {}
-            Err(Fatal { message, cause }) => self.drive(Outcome::FetchFailed { message, cause }),
+            // Already logged.
+            Err(Fatal { message, cause }) => {
+                self.drive(Outcome::Failed(Failure::new(message, cause)));
+            }
         }
     }
 }
