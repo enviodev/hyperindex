@@ -9,7 +9,7 @@ chains:
       for: sync
     start_block: 0
     contracts:
-      - name: Vault
+      - name: vault
         address: "0x99C9fc46f92E8a1c0deC1b1747d010903E884bE1"
         events:
           - event: Shaped((address holder, uint256 amount) indexed share, uint256[] indexed ids, string indexed label, uint256[2] pair, (bytes32 salt, address who, uint8[3] steps) data, bytes4[2] tags, uint256 value)

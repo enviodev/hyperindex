@@ -28,7 +28,7 @@ expression: json
           }
         ],
         "contracts": {
-          "Contract1": {
+          "contract1": {
             "addresses": [
               "0x2E645469f354BB4F5c8a05B3b30A929361cf77eC"
             ]

@@ -23,9 +23,10 @@ pub(crate) mod links {
 }
 
 pub(crate) mod reserved_keywords {
-    /// Names a config or schema may not use. Every other identifier codegen
-    /// emits is capitalized first, which is why a keyword of the generated
-    /// languages is not on this list, only names that stay broken after that.
+    /// Names a config or schema may not use. Codegen quotes a contract's or an
+    /// event's name and capitalizes an entity's, which is why a keyword of the
+    /// generated languages is not on this list, only names that stay broken
+    /// after that.
     pub(crate) const RESERVED_NAMES: &[&str] = &[
         // Every own property of `Object.prototype`. Generated code indexes
         // plain objects by these names, and an object answers a prototype key

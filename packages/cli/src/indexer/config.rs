@@ -33,7 +33,6 @@ use crate::sources::source::{
     ChainSourcesConfig, HyperSyncOptions, RpcOptions, RpcSyncOptions, SourceFor,
 };
 use crate::storage::schema::Schema;
-use crate::utils::text::Capitalize;
 
 /// `start_block` as config.yaml gives it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -432,7 +431,7 @@ pub(crate) struct HostConfig {
     pub(crate) chain_id_mode: ChainIdMode,
     pub(crate) lowercase_addresses: bool,
     storage: HostStorage,
-    /// Every contract the project declares, by its capitalized name.
+    /// Every contract the project declares, by its name in config.yaml.
     pub(crate) contracts: Vec<HostContract>,
     /// In id order, from every configured chain, isolated or not: the ids
     /// address rows are stored by.
@@ -627,10 +626,7 @@ impl RunConfig {
             global_block_fields,
             global_transaction_fields,
         } = ecosystem_config;
-        let declared_names: Vec<String> = declared
-            .keys()
-            .map(|name| name.to_string().capitalize())
-            .collect();
+        let declared_names: Vec<String> = declared.keys().map(|name| name.to_string()).collect();
 
         let all_chains: Vec<Chain> = chain_configs
             .iter()
@@ -745,7 +741,7 @@ impl RunConfig {
             .into_iter()
             .map(|(name, contract)| {
                 Ok(HostContract {
-                    name: name.to_string().capitalize(),
+                    name: name.to_string(),
                     abi: serde_json::from_str(contract.abi.get())
                         .with_context(|| format!("Invalid ABI of contract {name}"))?,
                     handler: contract.handler,
