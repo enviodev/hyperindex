@@ -4,6 +4,7 @@
 //! using the alloy crates, while maintaining an API similar to the previous
 //! ethers-based implementation.
 
+use crate::ecosystems::evm::topic_encoding::is_hashed_when_indexed;
 use alloy_dyn_abi::DynSolType;
 use alloy_json_abi::{Event as AlloyEvent, EventParam as AlloyEventParam, Param as AlloyParam};
 use anyhow::{Context, Result, anyhow};
@@ -182,6 +183,22 @@ impl EventParam {
             indexed: param.indexed,
         })
     }
+
+    /// Whether the log carries, and the handler receives, the keccak256 hash
+    /// of this param's value rather than the value.
+    pub(crate) fn is_logged_as_hash(&self) -> bool {
+        self.indexed && is_hashed_when_indexed(&self.kind.to_dyn_sol_type())
+    }
+
+    /// The type the handler receives this param as: a hashed param arrives as
+    /// its 32-byte hash.
+    pub(crate) fn received_kind(&self) -> AbiType {
+        if self.is_logged_as_hash() {
+            AbiType::FixedBytes(32)
+        } else {
+            self.kind.clone()
+        }
+    }
 }
 
 /// Parse an event signature string (e.g., "event Transfer(address indexed from, address indexed to, uint256 value)")
@@ -200,6 +217,32 @@ pub(crate) fn parse_event(sig: &str) -> Result<Event> {
 /// downstream selector and ABI consumers see the named fields.
 pub(crate) fn parse_event_signature_to_alloy(sig: &str) -> Result<AlloyEvent> {
     sig_parser::parse(sig)
+}
+
+/// Rewrites Solidity's type aliases `uint` and `int` to `uint256` and
+/// `int256` in every parameter, however deep. The selector is keccak256 of the
+/// type names as written, so an alias left in place hashes to a topic0 that no
+/// log carries.
+pub(crate) fn expand_type_aliases(mut event: AlloyEvent) -> AlloyEvent {
+    for input in &mut event.inputs {
+        expand_param_type_aliases(&mut input.ty, &mut input.components);
+    }
+    event
+}
+
+fn expand_param_type_aliases(ty: &mut String, components: &mut [AlloyParam]) {
+    let base_len = ty.find('[').unwrap_or(ty.len());
+    let canonical_base = match &ty[..base_len] {
+        "uint" => Some("uint256"),
+        "int" => Some("int256"),
+        _ => None,
+    };
+    if let Some(canonical_base) = canonical_base {
+        ty.replace_range(..base_len, canonical_base);
+    }
+    for component in components {
+        expand_param_type_aliases(&mut component.ty, &mut component.components);
+    }
 }
 
 /// Human-readable event signature parser.

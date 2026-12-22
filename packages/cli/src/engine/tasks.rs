@@ -1,0 +1,426 @@
+//! What the engine asks for and what it hears back, and the decisions in
+//! between, with no I/O. An outcome goes in through `IndexerState::handle`,
+//! which applies it to the state and queues the tasks it calls for;
+//! `poll_task` hands them out in the order they were queued, then a wake-up
+//! for the next deadline. The driver (`drive` in `mod.rs`) starts each task with
+//! the lock released, and each executor reports back with an outcome.
+//!
+//! Fetching, contractRegister runs, rollbacks and the chain metadata throttle
+//! are decided here. Processing still decides inside its own async step:
+//! `Task::Process` starts it, and it reports what concerns the rest through
+//! `Outcome::Processing`. Writing is the commit queue's (`commits.rs`), run
+//! by `Task::WriteCommits`.
+//!
+//! The decisions' modules import no clock, runtime, storage or JavaScript:
+//! time comes in as `Lent::now_ms` (`layers.rs` checks the imports).
+
+use std::collections::VecDeque;
+
+use super::commits::Sequence;
+use super::contract_register::ContractRegisterRun;
+use super::rollback::{LoadRollback, RollbackRead};
+use super::state::IndexerState;
+use super::{ProcessingSettings, UNEXPECTED_ERROR_MESSAGE};
+use crate::fetching::chain::Chain;
+use crate::fetching::fetch_state::Query;
+use crate::fetching::source_manager::BlockRangeFetchResponse;
+use crate::fetching::tick::Action;
+use crate::logger::BoundLogger;
+
+/// What the engine lends its decisions for one outcome, besides the state.
+pub(crate) struct Lent<'a> {
+    /// By chain id, like `IndexerState.chains`.
+    pub(crate) chains: &'a [Chain],
+    pub(crate) settings: &'a ProcessingSettings,
+    pub(crate) sequence: Sequence,
+    /// Chain metadata goes out on its own at most once per interval.
+    pub(crate) chain_meta_interval_ms: f64,
+    pub(crate) logger: &'a BoundLogger,
+    pub(crate) now_ms: f64,
+}
+
+/// What the engine asks for, started in the order queued.
+pub(crate) enum Task {
+    /// Run a chain's fetch action against its sources. Answered with
+    /// `NewHeight`, `Fetched` or `FetchFailed`.
+    Fetch {
+        chain_index: usize,
+        action: Action,
+        fetch_epoch: u64,
+    },
+    /// Run contractRegister over the backlog blocks the run took. Answered
+    /// with `ContractRegisterRan`.
+    RunContractRegister(ContractRegisterRun),
+    /// Ask the reorged chain's sources for the hashes of the blocks it may
+    /// fork at. Answered with `ReorgDepthFound`.
+    FindReorgDepth {
+        chain_index: usize,
+        /// The blocks inside the reorg threshold below the reorg block.
+        scanned: Vec<i64>,
+        is_realtime: bool,
+    },
+    /// Tell JavaScript a rollback began: nothing more of the chains it may
+    /// take back is sent until its write commits.
+    TellRollbackStarted { chain_id: u64 },
+    /// Read from storage where the rollback lands. Answered with
+    /// `RollbackRead`.
+    ReadRollback(RollbackRead),
+    /// Hand JavaScript what the rollback restores. Answered with
+    /// `RollbackLoaded`.
+    LoadRollback(LoadRollback),
+    /// Write what the commit queue holds, unless a write loop runs. The loop
+    /// answers `CommitsMoved` when it ends.
+    WriteCommits,
+    /// Run batches while there is work.
+    Process,
+    /// Answer `Woke` at this time.
+    WakeAt { at_ms: f64, label: &'static str },
+    /// Stop every loop and report the failure.
+    Fail {
+        message: String,
+        cause: Option<String>,
+    },
+}
+
+/// What processing, which still decides inside its own async step, tells the
+/// rest of the engine.
+pub(crate) enum ProcessingEvent {
+    /// A batch moved its chains on or freed buffer room, or the run went
+    /// realtime: fetching may plan further.
+    MovedChains,
+    /// A batch changed the chains' metadata.
+    ChangedChainMeta,
+    /// The loop stopped running batches: a rollback found waiting runs now.
+    WentIdle,
+}
+
+/// What the engine hears about.
+pub(crate) enum Outcome {
+    /// The run started: fetching and processing begin.
+    Started,
+    Processing(ProcessingEvent),
+    /// A chain's sources saw a block above its known height.
+    NewHeight {
+        chain_index: usize,
+        known_height: i64,
+        fetch_epoch: u64,
+    },
+    /// A query's page.
+    Fetched {
+        chain_index: usize,
+        query: Query,
+        response: Box<BlockRangeFetchResponse>,
+        fetch_epoch: u64,
+    },
+    /// A query no source can answer, already logged.
+    FetchFailed {
+        message: String,
+        cause: Option<String>,
+    },
+    ContractRegisterRan(Box<super::contract_register::ContractRegisterRan>),
+    /// The last block below the reorg whose hash still matches; `None` when
+    /// none of the scanned blocks does.
+    ReorgDepthFound {
+        chain_index: usize,
+        target_block_number: Option<i64>,
+    },
+    RollbackRead(Box<super::rollback::RollbackReadDone>),
+    /// JavaScript loaded what the rollback restores, at this wall time.
+    RollbackLoaded {
+        cancelled_at: f64,
+    },
+    /// A rollback step's I/O failed.
+    RollbackFailed {
+        cause: String,
+    },
+    /// The write loop ended: the queue is empty, or the run stopped.
+    CommitsMoved,
+    Woke {
+        at_ms: f64,
+    },
+}
+
+/// The tasks queued, in order, and the deadline a wake-up is out for.
+#[derive(Default)]
+pub(crate) struct Tasks {
+    queued: VecDeque<Task>,
+    wake_at_ms: Option<f64>,
+}
+
+impl Tasks {
+    pub(super) fn push(&mut self, task: Task) {
+        self.queued.push_back(task);
+    }
+
+    pub(super) fn fail(&mut self, message: String) {
+        self.fail_with(message, None);
+    }
+
+    pub(super) fn fail_with(&mut self, message: String, cause: Option<String>) {
+        self.push(Task::Fail { message, cause });
+    }
+}
+
+impl IndexerState {
+    /// Applies what a task finished, and queues what it calls for.
+    pub(crate) fn handle(&mut self, lent: &Lent, outcome: Outcome) {
+        match outcome {
+            Outcome::Started => {
+                self.plan_fetch(lent);
+                self.tasks.push(Task::Process);
+            }
+            Outcome::Processing(ProcessingEvent::MovedChains) => self.plan_fetch(lent),
+            Outcome::Processing(ProcessingEvent::ChangedChainMeta) => self.stage_chain_meta(lent),
+            Outcome::Processing(ProcessingEvent::WentIdle) | Outcome::CommitsMoved => {
+                self.advance_rollback(lent);
+            }
+            Outcome::NewHeight {
+                chain_index,
+                known_height,
+                fetch_epoch,
+            } => self.apply_new_height(lent, chain_index, known_height, fetch_epoch),
+            Outcome::Fetched {
+                chain_index,
+                query,
+                response,
+                fetch_epoch,
+            } => self.apply_query_response(lent, chain_index, &query, &response, fetch_epoch),
+            Outcome::FetchFailed { message, cause } => self.tasks.fail_with(message, cause),
+            Outcome::ContractRegisterRan(ran) => self.apply_contract_register(lent, *ran),
+            Outcome::ReorgDepthFound {
+                chain_index,
+                target_block_number,
+            } => self.found_reorg_depth(lent, chain_index, target_block_number),
+            Outcome::RollbackRead(read) => self.apply_rollback_read(lent, *read),
+            Outcome::RollbackLoaded { cancelled_at } => self.end_rollback(lent, cancelled_at),
+            Outcome::RollbackFailed { cause } => self
+                .tasks
+                .fail_with(UNEXPECTED_ERROR_MESSAGE.to_string(), Some(cause)),
+            Outcome::Woke { at_ms } => {
+                if self.tasks.wake_at_ms == Some(at_ms) {
+                    self.tasks.wake_at_ms = None;
+                }
+                self.fire_chain_meta_timer(lent);
+            }
+        }
+    }
+
+    /// The next task to start: those queued, in order, then a wake-up for
+    /// the next deadline unless one is out for it already.
+    pub(crate) fn poll_task(&mut self) -> Option<Task> {
+        if let Some(task) = self.tasks.queued.pop_front() {
+            return Some(task);
+        }
+        let (at_ms, label) = self.next_deadline()?;
+        if self.stopped || self.tasks.wake_at_ms.is_some_and(|out| out <= at_ms) {
+            return None;
+        }
+        self.tasks.wake_at_ms = Some(at_ms);
+        Some(Task::WakeAt { at_ms, label })
+    }
+
+    /// When to wake if no outcome comes first, and what for.
+    pub(crate) fn next_deadline(&self) -> Option<(f64, &'static str)> {
+        self.commits
+            .chain_meta_throttle
+            .due_ms()
+            .map(|at_ms| (at_ms, "throttled write"))
+    }
+
+    /// Who the chain id is, by its index in `Lent::chains`.
+    pub(super) fn chain_index_of(lent: &Lent, chain_id: u64) -> Option<usize> {
+        lent.chains
+            .binary_search_by_key(&chain_id, |chain| chain.config.chain_id)
+            .ok()
+    }
+
+    /// The commit queue holds nothing and no write loop runs: what reads
+    /// storage next sees everything queued so far, and no prune racing it.
+    pub(super) fn commits_idle(&self) -> bool {
+        self.commits.queue.is_empty() && !self.commits.is_writing
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Lent, Outcome, Task};
+    use crate::engine::ProcessingSettings;
+    use crate::engine::commits::ChainMeta;
+    use crate::engine::commits::Commit;
+    use crate::engine::commits::{CheckpointIds, Frontier, Sequence};
+    use crate::engine::state::{BatchLoop, IndexerState, Reorg};
+    use crate::logger::Logger;
+
+    fn settings() -> ProcessingSettings {
+        ProcessingSettings {
+            batch_size: 5_000,
+            should_rollback_on_reorg: true,
+            keep_process_alive: false,
+            exit_after_first_event_block: false,
+            target_buffer_size: 300_000.,
+        }
+    }
+
+    /// The tasks an outcome queues at `now_ms`, named.
+    fn tasks_after(state: &mut IndexerState, outcome: Outcome, now_ms: f64) -> Vec<String> {
+        let settings = settings();
+        let logger = Logger::make_in_memory().bind(Vec::new());
+        let lent = Lent {
+            chains: &[],
+            settings: &settings,
+            sequence: Sequence::PerChain,
+            chain_meta_interval_ms: 500.,
+            logger: &logger,
+            now_ms,
+        };
+        state.handle(&lent, outcome);
+        std::iter::from_fn(|| state.poll_task())
+            .map(|task| match task {
+                Task::Fetch { chain_index, .. } => format!("Fetch {chain_index}"),
+                Task::RunContractRegister(run) => {
+                    format!("RunContractRegister {}", run.chain_index)
+                }
+                Task::FindReorgDepth { chain_index, .. } => format!("FindReorgDepth {chain_index}"),
+                Task::TellRollbackStarted { chain_id } => format!("TellRollbackStarted {chain_id}"),
+                Task::ReadRollback(_) => "ReadRollback".to_string(),
+                Task::LoadRollback(_) => "LoadRollback".to_string(),
+                Task::WriteCommits => "WriteCommits".to_string(),
+                Task::Process => "Process".to_string(),
+                Task::WakeAt { at_ms, label } => format!("WakeAt {at_ms} {label}"),
+                Task::Fail { message, cause } => format!("Fail {message} {cause:?}"),
+            })
+            .collect()
+    }
+
+    fn state() -> IndexerState {
+        IndexerState::new(
+            Vec::new(),
+            false,
+            CheckpointIds::new(Sequence::PerChain, Frontier::new()),
+        )
+    }
+
+    #[test]
+    fn stale_answers_and_kicks_during_a_reorg_start_nothing_and_a_failure_fails() {
+        let mut state = state();
+        state.invalidate_inflight_fetches();
+        let stale_height = tasks_after(
+            &mut state,
+            Outcome::NewHeight {
+                chain_index: 0,
+                known_height: 100,
+                fetch_epoch: 0,
+            },
+            0.,
+        );
+        state.reorg = Reorg::FindingDepth { chain_id: 1 };
+        let kicked_during_reorg = tasks_after(
+            &mut state,
+            Outcome::Processing(super::ProcessingEvent::MovedChains),
+            0.,
+        );
+        let failed = tasks_after(
+            &mut state,
+            Outcome::FetchFailed {
+                message: "No source answers".to_string(),
+                cause: Some("timeout".to_string()),
+            },
+            0.,
+        );
+        assert_eq!(
+            (stale_height, kicked_during_reorg, failed),
+            (
+                Vec::<String>::new(),
+                Vec::<String>::new(),
+                vec!["Fail No source answers Some(\"timeout\")".to_string()],
+            )
+        );
+    }
+
+    #[test]
+    fn chain_metadata_writes_at_once_then_wakes_once_per_interval() {
+        let mut state = state();
+        let mut steps = Vec::new();
+        for (buffer_block, now_ms, outcome) in [
+            (
+                10,
+                1_000.,
+                Outcome::Processing(super::ProcessingEvent::ChangedChainMeta),
+            ),
+            (
+                20,
+                1_100.,
+                Outcome::Processing(super::ProcessingEvent::ChangedChainMeta),
+            ),
+            (
+                30,
+                1_200.,
+                Outcome::Processing(super::ProcessingEvent::ChangedChainMeta),
+            ),
+            (30, 1_500., Outcome::Woke { at_ms: 1_500. }),
+        ] {
+            // What the chains would stage: the test has no chains of its own.
+            state.commits.queue.stage_chain_meta(vec![ChainMeta {
+                chain_id: 1,
+                first_event_block: None,
+                buffer_block,
+                ready_at: None,
+                is_hyper_sync: true,
+            }]);
+            steps.push(tasks_after(&mut state, outcome, now_ms));
+        }
+        assert_eq!(
+            steps,
+            vec![
+                vec!["WriteCommits".to_string()],
+                vec!["WakeAt 1500 throttled write".to_string()],
+                Vec::new(),
+                vec!["WriteCommits".to_string()],
+            ]
+        );
+    }
+
+    #[test]
+    fn a_rollback_waits_for_the_batch_then_for_the_writes_owed_then_reads_storage() {
+        let mut state = state();
+        state.batch_loop = BatchLoop::Running {
+            requested_again: false,
+        };
+        state.reorg = Reorg::FoundDepth {
+            chain_id: 1,
+            target_block_number: 10,
+        };
+        state.commits.queue.enqueue(Commit::ChainMeta(Vec::new()));
+        let mut steps = vec![tasks_after(
+            &mut state,
+            Outcome::Processing(super::ProcessingEvent::MovedChains),
+            0.,
+        )];
+        state.batch_loop = BatchLoop::Idle;
+        steps.push(tasks_after(
+            &mut state,
+            Outcome::Processing(super::ProcessingEvent::WentIdle),
+            0.,
+        ));
+        // The write loop took the queued write and is still writing.
+        let _taken = state.commits.queue.next_commit();
+        state.commits.is_writing = true;
+        steps.push(tasks_after(&mut state, Outcome::Woke { at_ms: 0. }, 0.));
+        state.commits.is_writing = false;
+        steps.push(tasks_after(&mut state, Outcome::CommitsMoved, 0.));
+        steps.push(tasks_after(&mut state, Outcome::CommitsMoved, 0.));
+        assert_eq!(
+            steps,
+            vec![
+                Vec::<String>::new(),
+                vec![
+                    "TellRollbackStarted 1".to_string(),
+                    "WriteCommits".to_string()
+                ],
+                Vec::new(),
+                vec!["ReadRollback".to_string()],
+                Vec::new(),
+            ]
+        );
+    }
+}
