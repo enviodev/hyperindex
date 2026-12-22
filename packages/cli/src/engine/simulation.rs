@@ -751,7 +751,16 @@ impl Simulation {
                 scanned,
             },
             Task::TellRollbackStarted { .. } | Task::TellCommitted(_) => return,
-            Task::TellChainMoved { chain_id, .. } => {
+            Task::TellChainMoved {
+                from_thread_index,
+                chain_id,
+            } => {
+                let from = &self.state.handler_threads[from_thread_index];
+                assert!(
+                    self.state.reorg == super::state::Reorg::None
+                        && from.pending_rollback.is_none(),
+                    "chain {chain_id} moved with a rollback of it not written"
+                );
                 assert_eq!(
                     self.ran_to[&chain_id], self.storage.chains[&chain_id].progress_block,
                     "chain {chain_id} moved with a block it ran not written"

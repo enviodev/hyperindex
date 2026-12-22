@@ -422,17 +422,6 @@ impl IndexerState {
             from_thread_index,
             chain_id,
         });
-        // What is written of the chain, as the thread that takes it over
-        // tells a written change by it.
-        self.tasks.push(Task::TellCommitted(CommittedBatch {
-            thread_index: to_thread_index,
-            committed: Frontier::from([(chain_id, self.commits.ids.committed_position(chain_id))]),
-            written_blocks: BTreeMap::from([(
-                chain_id,
-                self.chains[chain_index].committed_progress_block_number,
-            )]),
-            rollback_bounds: None,
-        }));
         lent.chains[chain_index].logger.log(
             Level::DEBUG,
             "Its handlers run on another thread from now on, which had nothing left to run.",
