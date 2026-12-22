@@ -42,6 +42,10 @@ pub(crate) struct HeightOutcome {
 /// only a JavaScript source can do.
 pub(crate) type HeightDone = Box<dyn FnOnce(Result<HeightOutcome, String>) + Send>;
 
+/// Where a height check's answer goes: the height, or `None` when the source
+/// failed or did not answer in time.
+pub(crate) type HeightCheckDone = Box<dyn FnOnce(Option<u64>) + Send>;
+
 /// What the feed asks of a source. Called with the feed's lock released, so a
 /// source may answer, or report on its stream, before it returns.
 pub(crate) trait HeightSource: Send + Sync + 'static {
@@ -137,11 +141,6 @@ struct Waiter {
     /// handle, so a wait that goes on to stall slows itself down without
     /// restarting anything.
     interval_millis: u64,
-    /// The wait this belongs to sat out a whole window hearing nothing from a
-    /// stream that says it is connected. Per waiter, because two waits can
-    /// overlap on one source after a rollback, and one giving up on the stream
-    /// is not the other doing so.
-    distrusts_stream: bool,
     /// Never takes a stream's word for it. For a waiter on a source whose
     /// stream is the very thing that may have stopped.
     polls_behind_stream: bool,
@@ -232,6 +231,11 @@ struct State {
     poll_retry: u64,
     connects: u32,
     disconnects: BTreeMap<DownReason, u32>,
+    /// A height check found the source past the head its connected stream
+    /// delivered: a transport that keeps its keep-alives flowing while its
+    /// heights stop, the one failure its own staleness detector cannot see.
+    /// Polling covers the stream until it delivers again.
+    stream_behind: bool,
     /// Whether an operator has been told once about a stream condition that
     /// never heals on its own.
     unreadable_warned: bool,
@@ -300,10 +304,8 @@ impl State {
                 Stream::NeverEnabled | Stream::Disconnected => true,
                 Stream::Connected { proven } => {
                     !proven
-                        || self
-                            .waiters
-                            .iter()
-                            .any(|waiter| waiter.distrusts_stream || waiter.polls_behind_stream)
+                        || self.stream_behind
+                        || self.waiters.iter().any(|waiter| waiter.polls_behind_stream)
                 }
             }
     }
@@ -317,12 +319,10 @@ impl State {
         }
     }
 
-    /// A verdict a wait reached about a connection says nothing about the next
-    /// one, nor about a stream that has just delivered.
+    /// A verdict reached about a connection says nothing about the next one,
+    /// nor about a stream that has just delivered.
     fn trust_stream_again(&mut self) {
-        for waiter in &mut self.waiters {
-            waiter.distrusts_stream = false;
-        }
+        self.stream_behind = false;
     }
 
     fn current_interval(&self, polling_interval_millis: u64) -> u64 {
@@ -384,6 +384,7 @@ impl Feed {
                 poll_retry: 0,
                 connects: 0,
                 disconnects: BTreeMap::new(),
+                stream_behind: false,
                 unreadable_warned: false,
                 subscribe_rejected_warned: false,
                 request_totals: BTreeMap::new(),
@@ -741,6 +742,14 @@ impl Feed {
         self.state().known_height
     }
 
+    /// Whether the source's height comes from a stream alone, with no polling
+    /// covering it: the one case where nothing but a height check would notice
+    /// the stream falling behind.
+    pub(crate) fn relies_on_stream(&self) -> bool {
+        let state = self.state();
+        matches!(state.stream, Stream::Connected { proven: true }) && !state.stream_behind
+    }
+
     /// None until this feed has asked for a stream, so a chain that only ever
     /// polls renders none of the stream families rather than a flat zero,
     /// which reads as a stream that cannot connect.
@@ -764,6 +773,78 @@ impl Feed {
     /// A height another part of the indexer observed for this source.
     pub(crate) fn record_height_observed(&self, height: u64) {
         self.change(|state, fired| Self::record_height(state, height, fired));
+    }
+
+    /// Asks the source for its height once, outside the polling loop, for a
+    /// wait that heard nothing for a whole stall window. The answer is recorded
+    /// like a poll's, so a height above a waiter's answers it. `done` gets the
+    /// height, or `None` when the request failed or took longer than
+    /// `timeout_millis`.
+    ///
+    /// A height above the head a connected stream delivered means the stream
+    /// fell behind its own source, and polling covers it until it delivers
+    /// again. More than one block behind is not the stream about to push the
+    /// block the request saw first, so an operator hears about it.
+    pub(crate) fn check_height(&self, timeout_millis: u64, done: HeightCheckDone) {
+        let done = Arc::new(Mutex::new(Some(done)));
+        let timed_out = done.clone();
+        let timeout = self.arm("height check timeout", timeout_millis, move |_| {
+            let done = timed_out.lock().take();
+            if let Some(done) = done {
+                done(None);
+            }
+        });
+        self.request(move |feed, outcome| {
+            drop(timeout);
+            let height = match outcome {
+                Ok(HeightOutcome {
+                    result: Ok(height),
+                    request_stats,
+                }) => {
+                    feed.change(|state, fired| {
+                        state.count_requests(request_stats);
+                        state.clear_backoff();
+                        feed.check_stream_behind(state, height);
+                        Self::record_height(state, height, fired);
+                    });
+                    Some(height)
+                }
+                Ok(HeightOutcome {
+                    result: Err(_),
+                    request_stats,
+                }) => {
+                    feed.change(|state, _| state.count_requests(request_stats));
+                    None
+                }
+                Err(_) => None,
+            };
+            let done = done.lock().take();
+            if let Some(done) = done {
+                done(height);
+            }
+        });
+    }
+
+    fn check_stream_behind(&self, state: &mut State, height: u64) {
+        let delivered = state.known_height;
+        if !matches!(state.stream, Stream::Connected { proven: true }) || height <= delivered {
+            return;
+        }
+        state.stream_behind = true;
+        Self::sync_polling(state);
+        if height - delivered == 1 {
+            return;
+        }
+        self.logger.log(
+            Level::INFO,
+            "Live updates from the data source stopped for a while, but it has newer blocks. \
+             Indexing continues by asking for them directly until live updates return.",
+            &json!({
+                "source": self.source.name(),
+                "previousHeight": delivered,
+                "newHeight": height,
+            }),
+        );
     }
 
     /// Fires `on_height` once, at the first height above `known_height`, from a
@@ -800,7 +881,6 @@ impl Feed {
                 known_height,
                 on_height,
                 interval_millis,
-                distrusts_stream: false,
                 polls_behind_stream,
             });
             Self::sync_polling(state);
@@ -900,8 +980,8 @@ impl Feed {
                 },
                 0.,
             )]);
-            // Either way it is the stream delivering, which is all the silence
-            // behind a distrusting wait ever claimed otherwise, and the source
+            // Either way it is the stream delivering, which is all a check
+            // that found it behind ever claimed otherwise, and the source
             // answering at all, which any backoff was waiting to find out. Only
             // a height that advances accounts for the gap a connect leaves.
             state.clear_backoff();
@@ -1017,22 +1097,6 @@ impl Feed {
         });
     }
 
-    fn distrust_stream(&self, id: u64) {
-        self.change(|state, _| {
-            if !matches!(state.stream, Stream::Connected { .. }) {
-                return;
-            }
-            // A waiter that has been answered is no longer in the list.
-            let Some(waiter) = state.waiters.iter_mut().find(|waiter| waiter.id == id) else {
-                return;
-            };
-            if !waiter.distrusts_stream {
-                waiter.distrusts_stream = true;
-                Self::sync_polling(state);
-            }
-        });
-    }
-
     /// Not through `change`: a new interval is read at the next sleep and sets
     /// off nothing now.
     fn set_waiter_interval(&self, id: u64, interval_millis: u64) {
@@ -1059,16 +1123,6 @@ impl WaiterHandle {
     pub(crate) fn unsubscribe(&self) {
         if let Some(feed) = self.feed.upgrade() {
             feed.remove_waiter(self.id);
-        }
-    }
-
-    /// Stop taking a connected stream's word for it and poll alongside it
-    /// until it delivers something. A transport that keeps its keep-alives
-    /// flowing while its heights stop is the one failure its own staleness
-    /// detector cannot see.
-    pub(crate) fn distrust_stream(&self) {
-        if let Some(feed) = self.feed.upgrade() {
-            feed.distrust_stream(self.id);
         }
     }
 
