@@ -5,9 +5,10 @@ open Vitest
 // tell that the chain had a reorg of its own. Every chain here ends up on a
 // fork the indexer has not been told about: what it stores at the end has to
 // come from that fork alone.
-let configYaml = (~name) =>
+let configYaml = (~name, ~startBlock=1, ~batchSize=5000) =>
   `
 name: ${name}
+full_batch_size: ${batchSize->Int.toString}
 contracts:
   - name: Token
     events:
@@ -17,7 +18,7 @@ chains:
     rpc:
       url: https://rpc100.example.test
       for: sync
-    start_block: 1
+    start_block: ${startBlock->Int.toString}
     max_reorg_depth: 199
     contracts:
       - name: Token
@@ -26,7 +27,7 @@ chains:
     rpc:
       url: https://rpc1337.example.test
       for: sync
-    start_block: 1
+    start_block: ${startBlock->Int.toString}
     max_reorg_depth: 199
     contracts:
       - name: Token
@@ -60,9 +61,13 @@ let scenario = Scenario.make(
 )
 
 // A block handler selecting no fields runs on blocks no source reads, so its
-// checkpoint, at block 130, has no hash.
+// checkpoint, at block 130, has no hash. Chain 100's page to block 150 arrives
+// while it runs, and a batch of one item makes that page the next batch: the
+// checkpoint without a hash is the last one chain 1337 writes before it.
+@val external globalThis: {..} = "globalThis"
+
 let blockHandlerScenario = Scenario.make(
-  ~configYaml=configYaml(~name="sibling-own-reorg-block-handler"),
+  ~configYaml=configYaml(~name="sibling-own-reorg-block-handler", ~batchSize=1),
   ~schema,
   ~handlers=onTransfer ++ `
 indexer.onBlock(
@@ -72,11 +77,19 @@ indexer.onBlock(
       chain.id === 1337 ? { block: { number: { _gte: 130, _lte: 130 } } } : false,
   },
   async ({ block, context }) => {
+    await (globalThis as any).duringBlockHandler();
     const runs = await context.Runs.getOrCreate({ id: "" + block.number, count: 0 });
     context.Runs.set({ ...runs, count: runs.count + 1 });
   },
 );
 `,
+)
+
+// Every block either chain reads can still reorg.
+let startsInWindowScenario = Scenario.make(
+  ~configYaml=configYaml(~name="sibling-own-reorg-starts-in-window", ~startBlock=120),
+  ~schema,
+  ~handlers=onTransfer,
 )
 
 type seen = {id: string, value: bigint}
@@ -137,14 +150,54 @@ let sources: array<Scenario.sourceMock> = [
   {chain: 1337, methods: [#getHeightOrThrow, #getItemsOrThrow, #getBlockHashes]},
 ]
 
+// A chain queries in parallel chunks once two pages told it the density of its
+// events, which a restart forgets.
+let withChunksAbove = (query: ScriptedSource.expectedItemsQuery, ~chunksAbove) =>
+  chunksAbove ? [query, {partitionId: "0", reply: LeavePending}] : [query]
+
+// Chain 100 turns out reorged above block 110, while chain 1337 silently moves
+// to `fork`.
+let reorgChain100 = async (
+  ~indexer: IndexerRunner.t,
+  ~source: (int, ~index: int=?) => ScriptedSource.t,
+  ~fork: served,
+  ~chunksAbove,
+) => {
+  let source100 = source(100)
+  let source1337 = source(1337)
+  // What chain 1337 asked for before the rollback is void.
+  source1337.dropPendingCalls()
+  let reorgsBefore = source100.reorgCallCount()
+  await source100.expectItemsQueries(
+    {
+      fromBlock: 151,
+      reply: Respond({
+        items: [],
+        prevRangeLastBlock: {blockNumber: 150, blockHash: "0x150a"},
+      }),
+    }->withChunksAbove(~chunksAbove),
+  )
+  await Scenario.waitUntil(
+    () => source100.reorgCallCount() > reorgsBefore,
+    ~message="chain 100's reorg to be detected",
+  )
+  let chain100 = {transfers: [transfer(110, 1n), transfer(150, 2n)], forkedFrom: 111}
+  await Scenario.answerUntilSettled(~indexer, ~source=source100, ~sibling=source1337, () => {
+    chain100->answerFrom(source100, ~head=300)
+    fork->answerFrom(source1337, ~head=300)
+  })
+  await indexer.waitUntilIdle()
+}
+
 // Both chains read blocks 101 to 110, then 111 to 150, each range ending on an
-// event, chain 1337 after chain 100. Chain 100 then turns out reorged above
-// block 110, while chain 1337 silently moves to `fork`: the rollback removes
-// chain 1337's block 150, written after the first block it removes of chain 100.
+// event. Chain 1337 writes its block 150 after chain 100 does, so the reorg of
+// chain 100 removes it, and keeps what chain 1337 wrote before.
 let reorgBothChains = async (
   ~indexer: IndexerRunner.t,
   ~source: (int, ~index: int=?) => ScriptedSource.t,
   ~fork: served,
+  ~chain100ReadsDuringBlockHandler=false,
+  ~restart=false,
 ) => {
   let source100 = source(100)
   let source1337 = source(1337)
@@ -153,40 +206,35 @@ let reorgBothChains = async (
     Scenario.enterReorgThreshold(~indexer, ~source=source1337),
   ))
   for index in 0 to 1 {
-    let (fromBlock, latestFetchedBlockNumber) = index === 0 ? (101, 110) : (111, 150)
-    let reply = ScriptedSource.Respond({
-      items: [transfer(latestFetchedBlockNumber, 1n)],
-      latestFetchedBlockNumber,
-    })
-    await source100.expectItemsQueries([{fromBlock, reply}])
-    await source1337.expectItemsQueries([{fromBlock, reply}])
-    await indexer.getBatchWritePromise()
+    let (fromBlock, toBlock) = index === 0 ? (101, 110) : (111, 150)
+    let query: ScriptedSource.expectedItemsQuery = {
+      fromBlock,
+      reply: Respond({items: [transfer(toBlock, 1n)], latestFetchedBlockNumber: toBlock}),
+    }
+    let chain100Reads = async () => await source100.expectItemsQueries([query])
+    if chain100ReadsDuringBlockHandler && fromBlock === 111 {
+      globalThis["duringBlockHandler"] = async () => {
+        globalThis["duringBlockHandler"] = () => ()
+        await chain100Reads()
+        // Asking for more, so the page is in its buffer.
+        await source100.expectItemsQueries([{fromBlock: 151, reply: LeavePending}])
+      }
+    } else {
+      await chain100Reads()
+    }
+    await source1337.expectItemsQueries([query])
+    await indexer.waitUntilIdle()
   }
 
-  let sibling = {transfers: [transfer(110, 1n), transfer(150, 2n)], forkedFrom: 111}
-  // What chain 1337 asked for before the rollback is void.
-  source1337.dropPendingCalls()
-  let reorgsBefore = source100.reorgCallCount()
-  await source100.expectItemsQueries([
-    {
-      fromBlock: 151,
-      reply: Respond({
-        items: [],
-        prevRangeLastBlock: {blockNumber: 150, blockHash: "0x150a"},
-      }),
-    },
-    // The ranges above, void once the reorg is found.
-    {partitionId: "0", reply: LeavePending},
-  ])
-  await Scenario.waitUntil(
-    () => source100.reorgCallCount() > reorgsBefore,
-    ~message="chain 100's reorg to be detected",
-  )
-  await Scenario.answerUntilSettled(~indexer, ~source=source100, ~sibling=source1337, () => {
-    sibling->answerFrom(source100, ~head=300)
-    fork->answerFrom(source1337, ~head=300)
-  })
-  await indexer.waitUntilIdle()
+  let indexer = if restart {
+    source100.setAutoHeight(300)
+    source1337.setAutoHeight(300)
+    await indexer.restart()
+  } else {
+    indexer
+  }
+  await reorgChain100(~indexer, ~source, ~fork, ~chunksAbove=!restart)
+  indexer
 }
 
 let seen = async (indexer: IndexerRunner.t): array<seen> =>
@@ -198,7 +246,7 @@ describe("A chain with its own reorg, rolled back by a sibling's", () => {
     ~sources,
     ~reorgThresholdReadyTolerance=0,
     async (~t, ~indexer, ~source) => {
-      await reorgBothChains(
+      let indexer = await reorgBothChains(
         ~indexer,
         ~source,
         ~fork={transfers: [transfer(120, 3n)], forkedFrom: 105},
@@ -216,7 +264,7 @@ describe("A chain with its own reorg, rolled back by a sibling's", () => {
     ~sources,
     ~reorgThresholdReadyTolerance=0,
     async (~t, ~indexer, ~source) => {
-      await reorgBothChains(
+      let indexer = await reorgBothChains(
         ~indexer,
         ~source,
         ~fork={transfers: [transfer(110, 1n), transfer(120, 3n)], forkedFrom: 111},
@@ -240,10 +288,11 @@ describe("A chain with its own reorg, rolled back by a sibling's", () => {
     ~sources,
     ~reorgThresholdReadyTolerance=0,
     async (~t, ~indexer, ~source) => {
-      await reorgBothChains(
+      let indexer = await reorgBothChains(
         ~indexer,
         ~source,
         ~fork={transfers: [transfer(120, 3n)], forkedFrom: 105},
+        ~chain100ReadsDuringBlockHandler=true,
       )
       t.expect(await runsAndSeen(indexer)).toEqual((
         [{id: "130", count: 1}],
@@ -257,10 +306,11 @@ describe("A chain with its own reorg, rolled back by a sibling's", () => {
     ~sources,
     ~reorgThresholdReadyTolerance=0,
     async (~t, ~indexer, ~source) => {
-      await reorgBothChains(
+      let indexer = await reorgBothChains(
         ~indexer,
         ~source,
         ~fork={transfers: [transfer(110, 1n), transfer(150, 1n)]},
+        ~chain100ReadsDuringBlockHandler=true,
       )
       t.expect(await runsAndSeen(indexer)).toEqual((
         [{id: "130", count: 1}],
@@ -270,6 +320,86 @@ describe("A chain with its own reorg, rolled back by a sibling's", () => {
           {id: "1337-110", value: 1n},
           {id: "1337-150", value: 1n},
         ],
+      ))
+    },
+  )
+
+  blockHandlerScenario->Scenario.it(
+    "runs a block handler once on a block a rollback after a restart kept",
+    ~sources,
+    ~reorgThresholdReadyTolerance=0,
+    async (~t, ~indexer, ~source) => {
+      let indexer = await reorgBothChains(
+        ~indexer,
+        ~source,
+        ~fork={transfers: [transfer(110, 1n), transfer(150, 1n)]},
+        ~chain100ReadsDuringBlockHandler=true,
+        ~restart=true,
+      )
+      t.expect(await runsAndSeen(indexer)).toEqual((
+        [{id: "130", count: 1}],
+        [
+          {id: "100-110", value: 1n},
+          {id: "100-150", value: 2n},
+          {id: "1337-110", value: 1n},
+          {id: "1337-150", value: 1n},
+        ],
+      ))
+    },
+  )
+
+  startsInWindowScenario->Scenario.it(
+    "goes back no further than the chains' start",
+    ~sources,
+    ~reorgThresholdReadyTolerance=0,
+    async (~t, ~indexer, ~source) => {
+      let source100 = source(100)
+      let source1337 = source(1337)
+      await Scenario.resolveInitialHeight(~source=source1337, ~head=300)
+      await Scenario.resolveInitialHeight(~source=source100, ~head=300)
+      let reply = ScriptedSource.Respond({
+        items: [transfer(150, 1n)],
+        latestFetchedBlockNumber: 150,
+      })
+      await source100.expectItemsQueries([{fromBlock: 120, reply}])
+      await source1337.expectItemsQueries([{fromBlock: 120, reply}])
+      await indexer.getBatchWritePromise()
+      source1337.dropPendingCalls()
+      await source100.expectItemsQueries([
+        {
+          fromBlock: 151,
+          reply: Respond({
+            items: [],
+            prevRangeLastBlock: {blockNumber: 150, blockHash: "0x150a"},
+          }),
+        },
+      ])
+      await source100.expectBlockHashLookup({
+        blockNumbers: [119],
+        reply: [{blockNumber: 119, blockHash: "0x119a", blockTimestamp: 119}],
+      })
+      source100.getBlockHashesCalls->Utils.Array.clearInPlace
+      await indexer.getRollbackReadyPromise()
+      let progress = await indexer.metric("envio_progress_block")
+      // Both sources hold an event at block 110, before the chains' start.
+      let served = {transfers: [transfer(110, 5n), transfer(150, 2n)], forkedFrom: 105}
+      await Scenario.answerUntilSettled(
+        ~indexer,
+        ~source=source100,
+        ~sibling=source1337,
+        () => {
+          served->answerFrom(source100, ~head=300)
+          served->answerFrom(source1337, ~head=300)
+        },
+      )
+      await indexer.waitUntilIdle()
+
+      t.expect((progress, await seen(indexer))).toEqual((
+        [
+          {value: "119", labels: dict{"chainId": "100"}},
+          {value: "119", labels: dict{"chainId": "1337"}},
+        ],
+        [{id: "100-150", value: 2n}, {id: "1337-150", value: 2n}],
       ))
     },
   )

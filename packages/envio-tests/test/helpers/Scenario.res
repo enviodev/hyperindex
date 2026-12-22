@@ -596,8 +596,9 @@ let captureRefusal = () => {
 }
 
 // Runs `answer` over what the source, and its `sibling` if given, has pending,
-// then settles the indexer, in waves until a settle leaves nothing to answer. Ends on the indexer's state
-// rather than after a number of turns, which slow storage outlasts.
+// then settles the indexer, in waves until a settle leaves nothing to answer.
+// Ends on the indexer's state rather than after a number of turns, which slow
+// storage outlasts.
 let answerUntilSettled = async (
   ~indexer: IndexerRunner.t,
   ~source: ScriptedSource.t,

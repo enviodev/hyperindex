@@ -61,12 +61,10 @@ impl RollbackRead {
     }
 }
 
-/// What the floors remove of a chain's committed checkpoints, and the block of
-/// the last one they keep, if any.
+/// A chain's committed progress as storage recomputes it below the floors.
 pub(crate) struct ProgressDiff {
     pub(crate) chain_id: u64,
-    pub(crate) first_removed_block: i64,
-    pub(crate) last_kept_block: Option<i64>,
+    pub(crate) progress_block: i64,
     pub(crate) events_processed: f64,
 }
 
@@ -247,7 +245,8 @@ impl IndexerState {
             let fork_block = floors.fork_blocks.get(&chain_id).copied();
             let rolled_back_to = match (diff, fork_block) {
                 (Some(diff), fork_block) => RolledBackTo::RecomputedProgress {
-                    block_number: chain_state.progress_below_removed(chain, diff, fork_block),
+                    block_number: fork_block
+                        .map_or(diff.progress_block, |fork| diff.progress_block.min(fork)),
                     events_processed: diff.events_processed,
                 },
                 (None, Some(fork_block)) => RolledBackTo::ForkBlock(fork_block),

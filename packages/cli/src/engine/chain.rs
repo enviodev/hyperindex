@@ -7,7 +7,6 @@ use serde_json::json;
 
 use super::batch::{Batch, ChainBeforeBatch, ScannedHashes};
 use super::checkpoints::WrittenOnChain;
-use super::rollback::ProgressDiff;
 use super::state::ChainState;
 use crate::fetching::chain::Chain;
 use crate::fetching::fetch_state::Notice;
@@ -96,8 +95,8 @@ pub(crate) enum Finished {
 
 /// How a rollback moves a chain.
 pub(crate) enum RolledBackTo {
-    /// Progress recomputed from the checkpoints left in the database (see
-    /// `ChainState::progress_below_removed`).
+    /// Checkpoints of the chain are removed: `block_number` is the highest
+    /// block below them all, and below the fork where the chain reorged itself.
     RecomputedProgress {
         block_number: i64,
         events_processed: f64,
@@ -353,61 +352,33 @@ impl ChainState {
         }
     }
 
-    /// Where a rollback removing `diff` leaves the chain's progress. The blocks
-    /// between the last checkpoint kept and the first one removed carried no
-    /// items on the chain as it was read, but nothing says that chain still
-    /// stands there: one a sibling's reorg takes back can have a reorg of its
-    /// own. So progress lands on the last block known to hold, the fork the
-    /// chain's own depth search found or else its last kept checkpoint, and
-    /// never below what can't reorg any more.
-    pub(crate) fn progress_below_removed(
-        &self,
-        chain: &Chain,
-        diff: &ProgressDiff,
-        fork_block: Option<i64>,
-    ) -> i64 {
-        let below_removed = diff.first_removed_block - 1;
-        match fork_block {
-            Some(fork_block) if fork_block <= below_removed => fork_block,
-            Some(_) | None => self
-                .last_final_block(chain)
-                .max(diff.last_kept_block.unwrap_or(0))
-                .min(below_removed),
-        }
-    }
-
-    /// The highest block that can't reorg any more, or the one before the
-    /// chain's start.
-    fn last_final_block(&self, chain: &Chain) -> i64 {
-        self.highest_block_below_threshold(chain)
-            .max(self.fetch.start_block - 1)
-    }
-
-    /// The highest block up to `block_number` the next page can be checked
-    /// against: one with a stored hash, or one that can't reorg any more. It is
-    /// below `block_number` where a block handler ran on a block no source
-    /// read, whose checkpoint has no hash.
+    /// The highest block up to `block_number` a refetch can be checked against:
+    /// one with a stored hash, or one that can't reorg any more.
     fn last_comparable_block(&self, chain: &Chain, block_number: i64) -> i64 {
-        let last_final_block = self.last_final_block(chain);
+        let last_final_block = self.highest_block_below_threshold(chain).min(block_number);
         chain
             .chain_buffer
             .get_block_hashes(last_final_block + 1, block_number + 1)
             .block_numbers
             .last()
             .copied()
-            .unwrap_or_else(|| last_final_block.min(block_number))
+            .unwrap_or(last_final_block)
     }
 
     /// Fetching goes back to a block the refetch is checked against, or a reorg
-    /// below the target would pass unseen. Items at or below the progress block
-    /// are not processed again.
+    /// of the chain below the target would pass unseen. That is below the target
+    /// where a block handler ran on a block no source read, whose checkpoint has
+    /// no hash; what is already processed is not processed again. A target can
+    /// also be below the chain's start, which only the hashes go back past.
     fn rollback_to(
         &mut self,
         chain: &Chain,
         target_block_number: i64,
     ) -> Result<Vec<RolledBackAddress>> {
         self.prebuilt = None;
-        let refetch_after = self.last_comparable_block(chain, target_block_number);
+        let refetch_after = self
+            .last_comparable_block(chain, target_block_number)
+            .max(self.fetch.start_block - 1);
         let rolled_back = self
             .fetch
             .rollback(&chain.address_store, refetch_after)
@@ -448,13 +419,21 @@ impl ChainState {
                 block_number,
                 events_processed,
             } => {
+                self.num_events_processed -= events_processed;
+                let last_kept_block = self.safe_checkpoint_tracking.as_mut().and_then(|tracking| {
+                    tracking.rollback(block_number);
+                    tracking.last_block()
+                });
+                // The blocks between the last checkpoint kept and the first one
+                // removed held no items when they were read, but the chain may
+                // have reorged there since, unseen: only the checkpoint is known.
                 // A rollback only takes a chain back: one an unwritten rollback
                 // already took below its checkpoints stays there.
-                let new_progress = block_number.min(self.committed_progress_block_number);
-                self.num_events_processed -= events_processed;
-                if let Some(tracking) = self.safe_checkpoint_tracking.as_mut() {
-                    tracking.rollback(new_progress);
-                }
+                let new_progress = last_kept_block
+                    .unwrap_or(0)
+                    .max(self.highest_block_below_threshold(chain))
+                    .min(block_number)
+                    .min(self.committed_progress_block_number);
                 let rolled_back = self.rollback_to(chain, new_progress)?;
                 self.rollback_committed_progress(chain, new_progress);
                 self.processing_block_number = new_progress;

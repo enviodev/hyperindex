@@ -582,9 +582,10 @@ fn build_chain(
     chain_buffer.seed_block_hashes(
         &reorg_checkpoints
             .iter()
+            .filter(|checkpoint| checkpoint.block_hash.is_some())
             .map(|checkpoint| ObservedBlock {
                 block_number: checkpoint.block_number.into(),
-                block_hash: Some(checkpoint.block_hash.clone()),
+                block_hash: checkpoint.block_hash.clone(),
                 block_timestamp: None,
             })
             .collect::<Vec<_>>(),
