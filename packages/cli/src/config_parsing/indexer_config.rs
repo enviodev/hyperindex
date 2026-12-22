@@ -39,7 +39,7 @@ use itertools::Itertools;
 use super::abi_compat::{EventParam, expand_type_aliases};
 use regex::Regex;
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, btree_map},
     env, fs,
     path::PathBuf,
 };
@@ -86,10 +86,10 @@ fn merge_chain_contracts(
     let mut contracts = ChainContractMap::new();
     for (name, entry) in entries {
         match contracts.entry(name) {
-            std::collections::btree_map::Entry::Vacant(vacant) => {
+            btree_map::Entry::Vacant(vacant) => {
                 vacant.insert(entry);
             }
-            std::collections::btree_map::Entry::Occupied(mut listed) => {
+            btree_map::Entry::Occupied(mut listed) => {
                 if listed.get().start_block != entry.start_block {
                     let shown = |start_block: Option<u64>| {
                         start_block.map_or_else(|| "none".to_string(), |block| block.to_string())

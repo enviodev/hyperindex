@@ -75,6 +75,35 @@ describe("A contract listed in two entries on one chain", () => {
 `,
 )
 
+Vitest.it("keeps the addresses of both on Fuel", t => {
+  let firstId = `0x${"1"->String.repeat(64)}`
+  let secondId = `0x${"2"->String.repeat(64)}`
+  let {config} = InternalTestIndexer.fromUserApi(
+    ~files=dict{"abis/greeter-abi.json": FuelAbiFixtures.greeter},
+    ~configYaml=`
+name: fuel-contract-listed-twice
+ecosystem: fuel
+chains:
+  - id: 0
+    start_block: 0
+    contracts:
+      - name: Greeter
+        address: ${firstId}
+        abi_file_path: abis/greeter-abi.json
+        events:
+          - name: Mint
+      - name: Greeter
+        address: ${secondId}
+`,
+  )
+  t.expect(
+    (config.chainMap->ChainMap.values->Array.getUnsafe(0)).contracts->Array.map(contract => (
+      contract.name,
+      contract.addresses,
+    )),
+  ).toEqual([("Greeter", [firstId, secondId]->(Utils.magic: array<string> => array<Address.t>))])
+})
+
 // A contract has one start block per chain, so two can't both be kept.
 Vitest.it("rejects entries that disagree on start_block", t => {
   let message = try {
