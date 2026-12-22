@@ -31,22 +31,22 @@ pub(crate) enum Processing {
     /// before it runs. Without it, batches built ahead ran back to back with
     /// no I/O callback between them, writes waited behind all of them and the
     /// in-memory store held every change meanwhile.
-    Turning,
+    WaitingForEventLoopTurn,
     /// Holding the next batch while the writes owed hold as many rows and
     /// items as the run keeps in memory.
-    WaitingForStorage { since_ms: f64 },
-    Building {
+    WaitingForStorageWrites { since_ms: f64 },
+    BuildingBatch {
         reorg_epoch: u64,
         is_in_reorg_threshold_before: bool,
         is_realtime_before: bool,
     },
     /// The batch's handlers run in JavaScript.
-    Running { is_realtime_before: bool },
+    RunningHandlers { is_realtime_before: bool },
     /// Paused while storage builds every index the schema promises and
     /// commits `ready_at`.
-    Finalizing(AfterFinalize),
+    FinalizingBackfill(AfterFinalize),
     /// The last metadata is being written before the process exits.
-    Exiting { progressed: bool },
+    WritingBeforeExit { progressed: bool },
 }
 
 impl Processing {
@@ -58,8 +58,8 @@ impl Processing {
 /// What a batch that led to finalizing goes on with once it is written.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum AfterFinalize {
-    Empty { is_realtime_before: bool },
-    Ran { is_realtime_before: bool },
+    EmptyBatch { is_realtime_before: bool },
+    BatchWithHandlers { is_realtime_before: bool },
 }
 
 /// A built batch, for JavaScript to run, numbered.
@@ -171,11 +171,11 @@ impl IndexerState {
         self.counters.stalled_on_fetch.settle(lent.now_ms);
         // The first batch always runs: it handles the caught-up exit even
         // with nothing to process.
-        self.turn_before_batch();
+        self.wait_for_event_loop_turn();
     }
 
-    fn turn_before_batch(&mut self) {
-        self.processing = Processing::Turning;
+    fn wait_for_event_loop_turn(&mut self) {
+        self.processing = Processing::WaitingForEventLoopTurn;
         self.tasks.push(Task::TurnEventLoop);
     }
 
@@ -184,7 +184,7 @@ impl IndexerState {
     }
 
     pub(super) fn turned_event_loop(&mut self, lent: &Lent) {
-        if self.processing == Processing::Turning {
+        if self.processing == Processing::WaitingForEventLoopTurn {
             self.build_if_room(lent);
         }
     }
@@ -199,8 +199,8 @@ impl IndexerState {
         }
         let queue = &self.commits.queue;
         if queue.has_queued_batch() && queue.staged_rows() >= lent.in_memory_objects_target {
-            if !matches!(self.processing, Processing::WaitingForStorage { .. }) {
-                self.processing = Processing::WaitingForStorage {
+            if !matches!(self.processing, Processing::WaitingForStorageWrites { .. }) {
+                self.processing = Processing::WaitingForStorageWrites {
                     since_ms: lent.now_ms,
                 };
             }
@@ -218,7 +218,7 @@ impl IndexerState {
             .zip(&mut self.chains)
             .map(|(chain, chain_state)| chain_state.before_batch(chain))
             .collect();
-        self.processing = Processing::Building {
+        self.processing = Processing::BuildingBatch {
             reorg_epoch: self.reorg_epoch,
             is_in_reorg_threshold_before,
             is_realtime_before,
@@ -230,14 +230,14 @@ impl IndexerState {
     }
 
     fn end_storage_wait(&mut self, now_ms: f64) {
-        if let Processing::WaitingForStorage { since_ms } = self.processing {
+        if let Processing::WaitingForStorageWrites { since_ms } = self.processing {
             self.counters.stalled_on_storage_write_seconds += (now_ms - since_ms) / 1000.;
         }
     }
 
     /// `Err(None)`: the run stopped while it was built.
     pub(super) fn built_batch(&mut self, lent: &Lent, built: Result<Batch, Option<String>>) {
-        let Processing::Building {
+        let Processing::BuildingBatch {
             reorg_epoch,
             is_in_reorg_threshold_before,
             is_realtime_before,
@@ -278,7 +278,7 @@ impl IndexerState {
             // resumes here, still owing the schema its deferred indexes.
             self.mark_caught_up_if_settled(lent.chains);
             if self.should_finalize_indexes() {
-                self.start_finalize(lent, AfterFinalize::Empty { is_realtime_before });
+                self.start_finalize(lent, AfterFinalize::EmptyBatch { is_realtime_before });
             } else {
                 self.after_empty_batch(lent, is_realtime_before);
             }
@@ -321,7 +321,7 @@ impl IndexerState {
             }
         }
         let is_realtime = self.chains.iter().all(ChainState::is_ready);
-        self.processing = Processing::Running { is_realtime_before };
+        self.processing = Processing::RunningHandlers { is_realtime_before };
         self.tasks.push(Task::RunBatch(Box::new(BatchRun {
             batch,
             addresses,
@@ -334,7 +334,7 @@ impl IndexerState {
 
     /// `Err(None)`: the run stopped while JavaScript ran it.
     pub(super) fn ran_batch(&mut self, lent: &Lent, ran: Result<Box<BatchRan>, Option<String>>) {
-        let Processing::Running { is_realtime_before } = self.processing else {
+        let Processing::RunningHandlers { is_realtime_before } = self.processing else {
             return;
         };
         let ran = match ran {
@@ -370,7 +370,10 @@ impl IndexerState {
         drop(batch);
         self.report_finished(lent.chains);
         if self.should_finalize_indexes() {
-            self.start_finalize(lent, AfterFinalize::Ran { is_realtime_before });
+            self.start_finalize(
+                lent,
+                AfterFinalize::BatchWithHandlers { is_realtime_before },
+            );
         } else {
             self.after_ran_batch(lent, is_realtime_before);
         }
@@ -431,7 +434,7 @@ impl IndexerState {
         if self.is_processing_paused() {
             self.go_idle(lent);
         } else if progressed || self.processing_requested {
-            self.turn_before_batch();
+            self.wait_for_event_loop_turn();
         } else {
             self.go_idle(lent);
         }
@@ -468,16 +471,16 @@ impl IndexerState {
     /// A write or a prune ended: a wait on writes may be over.
     pub(super) fn commits_moved(&mut self, lent: &Lent) {
         match self.processing {
-            Processing::WaitingForStorage { .. } => self.build_if_room(lent),
-            Processing::Finalizing(after) if self.commits_idle() => match after {
-                AfterFinalize::Empty { is_realtime_before } => {
+            Processing::WaitingForStorageWrites { .. } => self.build_if_room(lent),
+            Processing::FinalizingBackfill(after) if self.commits_idle() => match after {
+                AfterFinalize::EmptyBatch { is_realtime_before } => {
                     self.after_empty_batch(lent, is_realtime_before);
                 }
-                AfterFinalize::Ran { is_realtime_before } => {
+                AfterFinalize::BatchWithHandlers { is_realtime_before } => {
                     self.after_ran_batch(lent, is_realtime_before);
                 }
             },
-            Processing::Exiting { progressed } if self.commits_idle() => {
+            Processing::WritingBeforeExit { progressed } if self.commits_idle() => {
                 // A reorg found while it drained parks a rollback to recover
                 // instead.
                 if !self.reorg.is_resolving() {
@@ -487,11 +490,11 @@ impl IndexerState {
                 self.batch_ended(lent, progressed);
             }
             Processing::Idle
-            | Processing::Turning
-            | Processing::Building { .. }
-            | Processing::Running { .. }
-            | Processing::Finalizing(_)
-            | Processing::Exiting { .. } => {}
+            | Processing::WaitingForEventLoopTurn
+            | Processing::BuildingBatch { .. }
+            | Processing::RunningHandlers { .. }
+            | Processing::FinalizingBackfill(_)
+            | Processing::WritingBeforeExit { .. } => {}
         }
     }
 
@@ -518,7 +521,7 @@ impl IndexerState {
             "Building database indexes. Indexing is paused until they are ready, which can take a while on a large database.",
             &params,
         );
-        self.processing = Processing::Finalizing(after);
+        self.processing = Processing::FinalizingBackfill(after);
         self.write_commit(lent, Commit::Finalize { chain_ids });
     }
 
@@ -544,7 +547,7 @@ impl IndexerState {
         }
         // The last metadata goes out now, not after the throttle's interval.
         self.stage_chain_meta_rows(lent.chains);
-        self.processing = Processing::Exiting { progressed };
+        self.processing = Processing::WritingBeforeExit { progressed };
         self.write_commit(lent, Commit::ChainMeta(Vec::new()));
         // With no metadata changed there is nothing to wait for.
         self.commits_moved(lent);
@@ -554,9 +557,9 @@ impl IndexerState {
     pub(super) fn stop_processing(&mut self, now_ms: f64) {
         if matches!(
             self.processing,
-            Processing::WaitingForStorage { .. }
-                | Processing::Finalizing(_)
-                | Processing::Exiting { .. }
+            Processing::WaitingForStorageWrites { .. }
+                | Processing::FinalizingBackfill(_)
+                | Processing::WritingBeforeExit { .. }
         ) {
             self.end_storage_wait(now_ms);
             self.processing = Processing::Idle;

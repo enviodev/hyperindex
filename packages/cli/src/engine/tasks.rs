@@ -494,7 +494,7 @@ pub(super) mod tests {
     fn the_run_ends_once_its_last_write_lands_unless_a_reorg_was_found_meanwhile() {
         let after_the_last_write = |reorg: Reorg| {
             let mut state = state();
-            state.processing = Processing::Exiting { progressed: false };
+            state.processing = Processing::WritingBeforeExit { progressed: false };
             state.commits.queue.stage_chain_meta(vec![chain_meta(10)]);
             let writing = tasks_after_doing(&mut state, 0., |state, lent| {
                 state.write_commit(lent, Commit::ChainMeta(Vec::new()));
@@ -526,7 +526,7 @@ pub(super) mod tests {
     #[test]
     fn a_rollback_waits_for_the_batch_then_for_the_writes_owed_then_reads_storage() {
         let mut state = state();
-        state.processing = Processing::Running {
+        state.processing = Processing::RunningHandlers {
             is_realtime_before: false,
         };
         state.reorg = Reorg::FoundDepth {
