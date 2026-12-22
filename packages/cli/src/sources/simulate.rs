@@ -20,7 +20,9 @@ use super::source::{BlockHashesAnswer, ItemsAnswer, ItemsQuery, SourceFor};
 use crate::address_store::AddressSet;
 use crate::chain_buffer::page::{Page, PageData};
 use crate::chain_buffer::selection::fuel::RegistrationKind;
-use crate::chain_buffer::simulate_evm::{push_simulated_block, push_simulated_transaction};
+use crate::chain_buffer::simulate_evm::{
+    check_simulated_field, push_simulated_block, push_simulated_transaction,
+};
 use crate::chain_buffer::tables::evm::{LogRow, LogView, push_log_row};
 use crate::chain_buffer::tables::fuel::{ReceiptInput, ReceiptView, push_receipt};
 use crate::chain_buffer::tables::svm::SvmTransactionCounts;
@@ -489,7 +491,15 @@ fn evm_block_defaults(number: u64) -> [(&'static str, Value); 6] {
 fn rpc_object(fields: &Map<String, Value>, is_block: bool) -> ValueResult<Map<String, Value>> {
     let mut object = Map::new();
     for (key, value) in fields {
-        if let Some(value) = at_key(key, || rpc_value(key, value, is_block))? {
+        let value = at_key(key, || {
+            let value = rpc_value(key, value, is_block)?;
+            if let Some(value) = &value {
+                check_simulated_field(key, value, is_block)
+                    .map_err(|error| ValueError::new(error.root_cause().to_string()))?;
+            }
+            Ok(value)
+        })?;
+        if let Some(value) = value {
             object.insert(key.clone(), value);
         }
     }
