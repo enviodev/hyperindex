@@ -1042,7 +1042,7 @@ impl Simulation {
         // landed: the metadata is written over.
         let is_finalize = matches!(self.writing, Some(Commit::Finalize { .. }));
         let lost = |may_have_landed| {
-            Err(WriteFailure::Lost {
+            Err(WriteFailure::ConnectionLost {
                 message: "connection reset".to_string(),
                 may_have_landed,
                 prepared: PreparedWrite::Finalize(Arc::from([])),

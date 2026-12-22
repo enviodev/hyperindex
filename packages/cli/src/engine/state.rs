@@ -59,13 +59,13 @@ pub(crate) enum Reorg {
         started_ms: f64,
     },
     /// Storage is read for where the rollback lands.
-    Reading {
+    ReadingRollbackFromStorage {
         chain_id: u64,
         target_block_number: i64,
         started_ms: f64,
     },
     /// The chains are rewound; JavaScript loads what the rollback restores.
-    Loading {
+    LoadingRollbackInJavaScript {
         started_ms: f64,
         rolled_back: Box<RolledBack>,
     },

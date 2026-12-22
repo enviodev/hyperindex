@@ -127,7 +127,7 @@ impl CallError {
             CallError::Lost {
                 message,
                 may_have_landed,
-            } => WriteFailure::Lost {
+            } => WriteFailure::ConnectionLost {
                 message,
                 may_have_landed,
                 prepared,
@@ -250,7 +250,9 @@ impl Engine {
                 )
                 .await
                 .map_err(|error| {
-                    WriteFailure::Failed(super::tasks::Failure::unexpected(message_of(&error)))
+                    WriteFailure::Unrecoverable(super::tasks::Failure::unexpected(message_of(
+                        &error,
+                    )))
                 })?;
                 Ok(Written {
                     timings: Vec::new(),

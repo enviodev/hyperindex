@@ -187,7 +187,7 @@ impl IndexerState {
             if !self.commits_idle() {
                 return;
             }
-            self.reorg = Reorg::Reading {
+            self.reorg = Reorg::ReadingRollbackFromStorage {
                 chain_id,
                 target_block_number,
                 started_ms,
@@ -213,7 +213,7 @@ impl IndexerState {
 
     /// Rewinds every chain to where storage's diff and the floors put it.
     pub(super) fn apply_rollback_read(&mut self, lent: &Lent, read: RollbackReadDone) {
-        let Reorg::Reading {
+        let Reorg::ReadingRollbackFromStorage {
             chain_id: reorg_chain_id,
             target_block_number,
             started_ms,
@@ -310,7 +310,7 @@ impl IndexerState {
             committed_blocks,
             blocks_before,
         }));
-        self.reorg = Reorg::Loading {
+        self.reorg = Reorg::LoadingRollbackInJavaScript {
             started_ms,
             rolled_back: Box::new(RolledBack {
                 floors,
@@ -325,7 +325,7 @@ impl IndexerState {
     /// JavaScript loaded what the rollback restores: fetching and processing
     /// resume, and the next batch's write carries the rollback.
     pub(super) fn end_rollback(&mut self, lent: &Lent, cancelled_at: f64) {
-        let Reorg::Loading {
+        let Reorg::LoadingRollbackInJavaScript {
             started_ms,
             rolled_back,
         } = std::mem::replace(&mut self.reorg, Reorg::None)

@@ -64,24 +64,24 @@ pub(crate) struct Written {
 /// Why an attempt did not write.
 pub(crate) enum WriteFailure {
     /// The connection went: the attempt is safe to make again.
-    Lost {
+    ConnectionLost {
         message: String,
         /// The COMMIT may have reached storage.
         may_have_landed: bool,
         prepared: PreparedWrite,
     },
     /// The run can't go on.
-    Failed(Failure),
+    Unrecoverable(Failure),
 }
 
 impl WriteFailure {
     pub(crate) fn failed(cause: String) -> WriteFailure {
-        WriteFailure::Failed(Failure::new(WRITE_FAILED_MESSAGE, Some(cause)))
+        WriteFailure::Unrecoverable(Failure::new(WRITE_FAILED_MESSAGE, Some(cause)))
     }
 
     /// Storage refused the write: what it was doing, and its own error.
     pub(crate) fn refused(context: String, cause: String) -> WriteFailure {
-        WriteFailure::Failed(Failure {
+        WriteFailure::Unrecoverable(Failure {
             refused_while: Some(context),
             ..Failure::new(WRITE_FAILED_MESSAGE, Some(cause))
         })
@@ -118,7 +118,7 @@ impl Writer {
 }
 
 pub(crate) struct Writing {
-    kind: Kind,
+    kind: CommitKind,
     attempt: Attempt,
     /// Attempts that lost the connection so far.
     lost: u32,
@@ -130,7 +130,7 @@ pub(crate) struct Writing {
     prunes_running: u32,
 }
 
-enum Kind {
+enum CommitKind {
     Batch {
         moved: Frontier,
         prune: Option<Targets>,
@@ -139,35 +139,35 @@ enum Kind {
     Finalize,
 }
 
-impl Kind {
+impl CommitKind {
     /// The chains a batch moves, with where it moves them.
     fn moved(&self) -> Frontier {
         match self {
-            Kind::Batch { moved, .. } => moved.clone(),
-            Kind::ChainMeta | Kind::Finalize => Frontier::new(),
+            CommitKind::Batch { moved, .. } => moved.clone(),
+            CommitKind::ChainMeta | CommitKind::Finalize => Frontier::new(),
         }
     }
 
     fn operation(&self) -> &'static str {
         match self {
-            Kind::Batch { .. } => "batch write",
-            Kind::ChainMeta => "chain metadata write",
-            Kind::Finalize => "finalize",
+            CommitKind::Batch { .. } => "batch write",
+            CommitKind::ChainMeta => "chain metadata write",
+            CommitKind::Finalize => "finalize",
         }
     }
 }
 
 enum Attempt {
-    Running,
-    WaitingRetry {
+    WritingToStorage,
+    WaitingToRetry {
         at_ms: f64,
         prepared: PreparedWrite,
     },
-    Written(Written),
+    WrittenButNotApplied(Written),
     /// Its outcome applied; the prune after it runs.
-    Applied,
+    WaitingForPrunesAfterWrite,
     /// Ended without writing, once the run stopped.
-    Abandoned,
+    AbandonedWhenRunStopped,
 }
 
 impl IndexerState {
@@ -201,13 +201,13 @@ impl IndexerState {
                         committed.get(chain_id) != Some(checkpoint_id)
                     })
                     .collect();
-                Kind::Batch {
+                CommitKind::Batch {
                     moved,
                     prune: self.select_prune(lent, batch),
                 }
             }
-            Commit::ChainMeta(_) => Kind::ChainMeta,
-            Commit::Finalize { .. } => Kind::Finalize,
+            Commit::ChainMeta(_) => CommitKind::ChainMeta,
+            Commit::Finalize { .. } => CommitKind::Finalize,
         };
         self.tasks.push(Task::Write(WriteAttempt {
             commit: WritePayload::Queued(commit),
@@ -216,7 +216,7 @@ impl IndexerState {
         }));
         let mut writing = Writing {
             kind,
-            attempt: Attempt::Running,
+            attempt: Attempt::WritingToStorage,
             lost: 0,
             first_lost_at_ms: None,
             may_have_landed: false,
@@ -224,7 +224,7 @@ impl IndexerState {
         };
         // Beside the write, but only for entities absent from it, so they
         // never touch the same history table.
-        if let Kind::Batch {
+        if let CommitKind::Batch {
             prune: Some(targets),
             ..
         } = &writing.kind
@@ -251,7 +251,7 @@ impl IndexerState {
         };
         let failure = match result {
             Ok(written) => {
-                writing.attempt = Attempt::Written(written);
+                writing.attempt = Attempt::WrittenButNotApplied(written);
                 self.finish_write(lent);
                 return;
             }
@@ -261,12 +261,12 @@ impl IndexerState {
             Err(failure) => failure.filter(|_| !self.stopped),
         };
         let Some(failure) = failure else {
-            writing.attempt = Attempt::Abandoned;
+            writing.attempt = Attempt::AbandonedWhenRunStopped;
             self.finish_write(lent);
             return;
         };
         match failure {
-            WriteFailure::Lost {
+            WriteFailure::ConnectionLost {
                 message,
                 may_have_landed,
                 prepared,
@@ -305,9 +305,9 @@ impl IndexerState {
                     reason = "a delay in milliseconds, far below 2^53"
                 )]
                 let at_ms = lent.now_ms + delay_ms as f64;
-                writing.attempt = Attempt::WaitingRetry { at_ms, prepared };
+                writing.attempt = Attempt::WaitingToRetry { at_ms, prepared };
             }
-            WriteFailure::Failed(failure) => {
+            WriteFailure::Unrecoverable(failure) => {
                 self.end_write(CommitOutcome::Failed);
                 self.fail(lent, failure);
             }
@@ -334,14 +334,14 @@ impl IndexerState {
         let Writer::Writing(writing) = &mut self.commits.writer else {
             return;
         };
-        let Attempt::WaitingRetry { at_ms, .. } = writing.attempt else {
+        let Attempt::WaitingToRetry { at_ms, .. } = writing.attempt else {
             return;
         };
         if at_ms > lent.now_ms {
             return;
         }
-        let Attempt::WaitingRetry { prepared, .. } =
-            std::mem::replace(&mut writing.attempt, Attempt::Running)
+        let Attempt::WaitingToRetry { prepared, .. } =
+            std::mem::replace(&mut writing.attempt, Attempt::WritingToStorage)
         else {
             unreachable!("matched above");
         };
@@ -356,10 +356,11 @@ impl IndexerState {
     pub(super) fn write_retry_due_ms(&self) -> Option<f64> {
         match &self.commits.writer {
             Writer::Writing(writing) => match writing.attempt {
-                Attempt::WaitingRetry { at_ms, .. } => Some(at_ms),
-                Attempt::Running | Attempt::Written(_) | Attempt::Applied | Attempt::Abandoned => {
-                    None
-                }
+                Attempt::WaitingToRetry { at_ms, .. } => Some(at_ms),
+                Attempt::WritingToStorage
+                | Attempt::WrittenButNotApplied(_)
+                | Attempt::WaitingForPrunesAfterWrite
+                | Attempt::AbandonedWhenRunStopped => None,
             },
             Writer::Idle => None,
         }
@@ -368,9 +369,9 @@ impl IndexerState {
     /// The run stopped: a retry still waiting is never made.
     pub(super) fn abandon_write_retry(&mut self) {
         if let Writer::Writing(writing) = &mut self.commits.writer
-            && matches!(writing.attempt, Attempt::WaitingRetry { .. })
+            && matches!(writing.attempt, Attempt::WaitingToRetry { .. })
         {
-            writing.attempt = Attempt::Abandoned;
+            writing.attempt = Attempt::AbandonedWhenRunStopped;
             if writing.prunes_running == 0 {
                 self.end_write(CommitOutcome::Failed);
             }
@@ -384,16 +385,16 @@ impl IndexerState {
             return;
         };
         if writing.prunes_running == 0 {
-            match std::mem::replace(&mut writing.attempt, Attempt::Applied) {
-                Attempt::Written(written) => {
+            match std::mem::replace(&mut writing.attempt, Attempt::WaitingForPrunesAfterWrite) {
+                Attempt::WrittenButNotApplied(written) => {
                     writing.prunes_running = self.apply_written(lent, written, &writing.kind);
                 }
-                Attempt::Applied => {}
-                Attempt::Abandoned => {
+                Attempt::WaitingForPrunesAfterWrite => {}
+                Attempt::AbandonedWhenRunStopped => {
                     self.end_write(CommitOutcome::Failed);
                     return;
                 }
-                attempt @ (Attempt::Running | Attempt::WaitingRetry { .. }) => {
+                attempt @ (Attempt::WritingToStorage | Attempt::WaitingToRetry { .. }) => {
                     writing.attempt = attempt;
                     self.commits.writer = Writer::Writing(writing);
                     return;
@@ -412,7 +413,7 @@ impl IndexerState {
     }
 
     /// Applies what a commit wrote: how many prunes start after it.
-    fn apply_written(&mut self, lent: &Lent, written: Written, kind: &Kind) -> u32 {
+    fn apply_written(&mut self, lent: &Lent, written: Written, kind: &CommitKind) -> u32 {
         let commits = &mut self.commits;
         match commits
             .queue
@@ -452,7 +453,7 @@ impl IndexerState {
                 }));
                 // Entities starved of the prune beside the write, eg written
                 // in every batch, are pruned here with no other write running.
-                let Kind::Batch {
+                let CommitKind::Batch {
                     prune: Some(targets),
                     ..
                 } = kind
@@ -561,7 +562,7 @@ mod tests {
     use crate::engine::tasks::tests::{chain_meta, state, tasks_after};
 
     fn lost() -> Outcome {
-        Outcome::Wrote(Err(Some(WriteFailure::Lost {
+        Outcome::Wrote(Err(Some(WriteFailure::ConnectionLost {
             message: "connection reset".to_string(),
             may_have_landed: false,
             prepared: PreparedWrite::Finalize(Arc::from([])),
