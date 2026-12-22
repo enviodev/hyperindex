@@ -704,7 +704,11 @@ let run = async (
 
     let queryEntity = async (entityConfig: Internal.entityConfig) =>
       switch entityConfig.storage {
-      | {postgres: false} => parseRows(entityConfig, await clickHouseRows(entityConfig))
+      | {postgres: false} =>
+        // Progress is in Postgres, so a test that saw it move reads what
+        // ClickHouse publishes later in the same write.
+        await waitForCommits(~timeoutMillis=5000.)
+        parseRows(entityConfig, await clickHouseRows(entityConfig))
       | {clickhouse: false} => parseRows(entityConfig, await postgresRows(entityConfig))
       | _ => await postgresRowsClickHouseAgreesWith(entityConfig, ~rounds=100)
       }

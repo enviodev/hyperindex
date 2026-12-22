@@ -25,16 +25,18 @@ let log = (~blockNumber, ~signature, ~value): ServedEvmChain.log => {
   data: value->BigInt.fromInt->ServedEvmChain.uintTopic,
 }
 
-let logs = Array.concat(
-  [log(~blockNumber=seedBlock, ~signature="event Seed(uint256)", ~value=poolsCount)],
-  Array.fromInitializer(~length=poolsCount, index =>
-    log(
-      ~blockNumber=headAfterSeeding + 1 + index,
-      ~signature="event Swap(uint256)",
-      ~value=firstPool + index,
-    )
-  ),
-)
+let logsOf = (~swap) =>
+  Array.concat(
+    [log(~blockNumber=seedBlock, ~signature="event Seed(uint256)", ~value=poolsCount)],
+    Array.fromInitializer(~length=poolsCount, index =>
+      log(
+        ~blockNumber=headAfterSeeding + 1 + index,
+        ~signature=`event ${swap}(uint256)`,
+        ~value=firstPool + index,
+      )
+    ),
+  )
+let logs = ref([])
 
 let height = ref(headAfterSeeding)
 let server = ref(None)
@@ -42,7 +44,7 @@ Async.beforeAll(async () =>
   server :=
     Some(
       await MockRpcServer.makeWithParams(~port, ~getResult=(~method, ~params) =>
-        ServedEvmChain.rpcResult(~logs, ~height=height.contents, ~method, ~params)
+        ServedEvmChain.rpcResult(~logs=logs.contents, ~height=height.contents, ~method, ~params)
       ),
     )
 )
@@ -63,6 +65,7 @@ contracts:
     events:
       - event: "Seed(uint256 pools)"
       - event: "Swap(uint256 pool)"
+      - event: "PreloadedSwap(uint256 pool)"
 chains:
   - id: 1
     rpc:
@@ -92,6 +95,12 @@ type Swap {
   symbol: String!
   waited: Boolean!
 }
+
+type PreloadedSwap {
+  id: ID!
+  symbol: String!
+  runs: [String!]!
+}
 `,
   ~handlers=`
 import { indexer } from "envio";
@@ -115,6 +124,16 @@ indexer.onEvent({ contract: "Exchange", event: "Swap" }, async ({ event, context
   context.Swap.set({ id: String(event.params.pool), symbol: token.symbol, waited });
   context.Token.set({ ...token, swaps: token.swaps + 1 });
 });
+
+const runs: Record<string, string[]> = {};
+indexer.onEvent({ contract: "Exchange", event: "PreloadedSwap" }, async ({ event, context }) => {
+  const id = String(event.params.pool);
+  (runs[id] ??= []).push(context.isPreload ? "preload" : "in order");
+  const pool = await context.Pool.getOrThrow("pool-" + id);
+  const token = await context.Token.getOrThrow(pool.token.toLowerCase());
+  if (context.isPreload) return;
+  context.PreloadedSwap.set({ id, symbol: token.symbol, runs: [...runs[id]!] });
+});
 `,
 )
 
@@ -130,7 +149,8 @@ let waitForBlock = (indexer: IndexerRunner.t, blockNumber) =>
 
 // Indexes the pools and tokens, then the swaps in a run that knows none of the
 // rows the first one wrote.
-let indexSwaps = async (indexer: IndexerRunner.t) => {
+let indexSwaps = async (indexer: IndexerRunner.t, ~swap="Swap") => {
+  logs := logsOf(~swap)
   height := headAfterSeeding
   await indexer->waitForBlock(headAfterSeeding)
   let indexer = await indexer.restart()
@@ -140,6 +160,7 @@ let indexSwaps = async (indexer: IndexerRunner.t) => {
 }
 
 type token = {id: string, swaps: int}
+type preloadedSwap = {id: string, symbol: string, runs: array<string>}
 
 describe("Rows handlers read by id", () => {
   Async.it("come with the batch once earlier ones showed which", async t => {
@@ -171,6 +192,37 @@ describe("Rows handlers read by id", () => {
           ),
           [poolsCount->Int.toString],
         ))
+      },
+    )
+  })
+
+  Async.it("leave a handler that reads isPreload one run, in order", async t => {
+    await scenario->Scenario.run(
+      ~yamlSources=true,
+      // A real RPC source against a local server: its polls resolve on real I/O.
+      ~virtualTime=false,
+      async (~indexer, ~source as _) => {
+        let indexer = await indexer->indexSwaps(~swap="PreloadedSwap")
+        // Its events of the batches before may run twice: to show which rows
+        // they read, then to try whether those come with the batch.
+        let swaps: array<preloadedSwap> = await indexer.query("PreloadedSwap")
+        t.expect(
+          swaps
+          ->Array.toSorted((a, b) => String.compare(a.id, b.id))
+          ->Array.slice(~start=3 * batchSize),
+        ).toEqual(
+          Array.fromInitializer(
+            ~length=poolsCount - 3 * batchSize,
+            index => {
+              let pool = firstPool + 3 * batchSize + index
+              {
+                id: pool->Int.toString,
+                symbol: `T${mod(pool, tokensCount)->Int.toString}`,
+                runs: ["in order"],
+              }
+            },
+          ),
+        )
       },
     )
   })

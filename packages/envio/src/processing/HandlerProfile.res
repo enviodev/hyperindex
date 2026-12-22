@@ -30,7 +30,9 @@ type t = {
 
 // So few waits in a batch cost less than running its events twice.
 let maxWaits = 4
-let minBackoff = 4
+// Tried in order again after one batch: its rows may come with it by then, and
+// a handler that reads context.isPreload runs twice for as long as it's ahead.
+let minBackoff = 1
 let maxBackoff = 64
 
 // The first batch starts it ahead by default: nothing is known of what it waits
