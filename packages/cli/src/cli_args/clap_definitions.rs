@@ -164,8 +164,8 @@ pub(crate) struct StartArgs {
     ///
     ///First stop the process that indexes these chains, or it keeps writing over the new data.
     ///`envio start --chain` processes of other chains can keep running. Changes to these chains
-    ///in config.yaml take effect. Leave it out of a command that restarts on its own: every
-    ///start with it deletes the data again.
+    ///in config.yaml take effect. Durable deliveries of these chains are sent again. Leave it
+    ///out of a command that restarts on its own: every start with it deletes the data again.
     #[arg(long)]
     pub reset: bool,
 }
