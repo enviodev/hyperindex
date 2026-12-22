@@ -1,8 +1,9 @@
 // use super::chain_helpers;
 use super::human_config::svm::{ArgDef, ArgType};
 use super::human_config::{self, StartBlock, evm::HumanConfig};
-use crate::constants::reserved_keywords::RESERVED_NAMES;
+use crate::constants::reserved_keywords::{CHAIN_FIELD_NAMES, RESERVED_NAMES};
 use crate::storage::types::MAX_STORED_BLOCK;
+use crate::utils::text::Capitalize;
 use anyhow::{Context, anyhow};
 use regex::Regex;
 use std::sync::LazyLock;
@@ -55,12 +56,15 @@ fn defined_contract_names<'a, T: 'a>(
     global_names.chain(chain_names).collect()
 }
 
-fn validate_contract_names_unique(contract_names: &[String]) -> anyhow::Result<()> {
+fn validate_contract_names(contract_names: &[String]) -> anyhow::Result<()> {
     if !are_contract_names_unique(contract_names) {
         return Err(anyhow!(
             "Duplicate contract names detected. All contract names must be unique across all networks, and are case-insensitive. \
      For multichain indexing, consider using a global contract definition. More information is available at: https://docs.envio.dev/docs/HyperIndex/multichain-indexing",
         ));
+    }
+    for name in contract_names {
+        validate_name_is_not_a_chain_field(name, "contract")?;
     }
     Ok(())
 }
@@ -111,6 +115,20 @@ fn validate_names_are_not_reserved(
                 .map(|w| format!("\"{}\"", w))
                 .collect::<Vec<_>>()
                 .join(", "),
+        ));
+    }
+    Ok(())
+}
+
+/// Refuses a contract or program name that would stand on a chain field of
+/// `indexer.chains[<id>]`.
+fn validate_name_is_not_a_chain_field(name: &str, part_of_config: &str) -> anyhow::Result<()> {
+    if CHAIN_FIELD_NAMES.contains(&name) {
+        return Err(anyhow!(
+            "The {part_of_config} name {name:?} is taken: `indexer.chains[<id>].{name}` is a \
+             field of the chain itself. Rename the {part_of_config} in config.yaml, for example \
+             to {:?}.",
+            name.to_string().capitalize(),
         ));
     }
     Ok(())
@@ -236,7 +254,7 @@ pub(crate) fn validate_deserialized_fuel_config_yaml(
         )?;
         validate_addresses_listed_once(chain.id, chain.contracts.as_deref())?;
     }
-    validate_contract_names_unique(&defined_contract_names(
+    validate_contract_names(&defined_contract_names(
         fuel_config.contracts.as_ref(),
         fuel_config
             .chains
@@ -309,7 +327,7 @@ pub(crate) fn validate_deserialized_config_yaml(evm_config: &HumanConfig) -> any
             .iter()
             .map(|chain| chain.contracts.as_ref()),
     );
-    validate_contract_names_unique(&contract_names)?;
+    validate_contract_names(&contract_names)?;
     validate_names_are_identifiers(&contract_names, "contract".to_string())?;
 
     Ok(())
@@ -476,6 +494,7 @@ pub(crate) fn validate_deserialized_svm_config_yaml(
         // property would be looked up instead of what was stored. Arg, field
         // and variant names are not keys.
         validate_names_are_not_reserved(std::slice::from_ref(&program.name), "program")?;
+        validate_name_is_not_a_chain_field(&program.name, "program")?;
         validate_svm_name(&program.name, "a program name")?;
         // A per-chain mapping has one address per chain, so the chain key is
         // what tells the user which entry to go fix.

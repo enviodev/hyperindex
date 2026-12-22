@@ -198,6 +198,11 @@ fn write_if_changed(path: &std::path::Path, contents: &str) -> std::io::Result<(
     std::fs::write(path, contents)
 }
 
+/// Capitalized so that a contract named like a keyword still names a namespace.
+fn fuel_contract_namespace(contract_name: &str) -> String {
+    format!("FuelTypes.{}", contract_name.to_string().capitalize())
+}
+
 impl ProjectTemplate {
     /// The generated `.envio/types.d.ts` contents (the `declare module "envio"`
     /// augmentation binding this config's chains/contracts/entities/enums).
@@ -329,7 +334,7 @@ impl ProjectTemplate {
                 // Use `to_ts_type_string_with_namespace` so nested type
                 // parameters (e.g. `type4<type26>`) also get the namespace
                 // prefix recursively.
-                type_ident.to_ts_type_string_with_namespace(&format!("FuelTypes.{}", contract_name))
+                type_ident.to_ts_type_string_with_namespace(&fuel_contract_namespace(contract_name))
             }
             indexer_config::EventKind::Params(_) | indexer_config::EventKind::Svm(_) => {
                 "undefined".to_string()
@@ -644,7 +649,7 @@ readonly srcAddress: Address;
                     .filter_map(|contract| {
                         let name = &contract.name;
                         if let indexer_config::Abi::Fuel(fuel_abi) = &contract.abi {
-                            let ns = format!("FuelTypes.{}", name);
+                            let ns = fuel_contract_namespace(name);
                             let type_entries: Vec<String> = fuel_abi
                                 .to_type_decl_multi()
                                 .type_declarations()
@@ -656,7 +661,7 @@ readonly srcAddress: Address;
                             } else {
                                 Some(format!(
                                     "namespace {} {{\n{}\n}}",
-                                    name,
+                                    name.capitalize(),
                                     type_entries.join("\n")
                                 ))
                             }
