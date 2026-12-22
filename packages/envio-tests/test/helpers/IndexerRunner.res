@@ -928,10 +928,18 @@ let run = async (
       }
     }
 
-    // What /metrics serves the run now.
-    let scrapeMetrics = () => {
+    // What /metrics serves the run, once the engine has taken in what the test
+    // already answered: it runs on a thread of its own. A handler the test holds
+    // is not waited for.
+    let scrapeMetrics = async () => {
+      let quietTurns = ref(0)
+      let deadline = Date.now() +. realCallLimitMillis
+      while quietTurns.contents < 2 && Date.now() < deadline {
+        await Utils.delay(0)
+        quietTurns := (isClockBusy() ? 0 : quietTurns.contents + 1)
+      }
       let port = client->Indexer.httpPort->Nullable.toOption->Option.getOrThrow
-      scrape(`http://127.0.0.1:${port->Int.toString}/metrics`)
+      await scrape(`http://127.0.0.1:${port->Int.toString}/metrics`)
     }
 
     {
