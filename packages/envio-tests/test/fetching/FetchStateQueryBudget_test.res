@@ -305,14 +305,16 @@ describe("FetchState query budget over the indexer loop", () => {
       mock.resolveGetHeightOrThrow(1_000_000)
       let answerBoth = async (~fromBlock, ~toBlock, ~items=[]) => {
         await mock.expectItemsQueries(
-          ["0", "1"]->Array.map(partitionId => {
-            ScriptedSource.partitionId,
-            fromBlock,
-            reply: Respond({
-              items: partitionId === "0" ? items : [],
-              latestFetchedBlockNumber: toBlock,
-            }),
-          }),
+          ["0", "1"]->Array.map(
+            partitionId => {
+              ScriptedSource.partitionId,
+              fromBlock,
+              reply: Respond({
+                items: partitionId === "0" ? items : [],
+                latestFetchedBlockNumber: toBlock,
+              }),
+            },
+          ),
         )
         await indexer.waitUntilIdle()
       }
