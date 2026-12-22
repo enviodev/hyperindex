@@ -742,7 +742,9 @@ type BaseHandlerContext<Config extends IndexerConfigTypes = GlobalConfig, ChainI
   readonly log: Logger;
   /** Call an Effect with the given input. */
   readonly effect: EffectCaller;
-  /** True when running in preload mode (parallel pre-run for cache population). */
+  /** True in the preload pass. Advanced: use it only if you know how preload optimization works
+   * (https://docs.envio.dev/docs/HyperIndex/preload-optimization). A handler that branches on it
+   * can get slower after an upgrade. */
   readonly isPreload: boolean;
   /** Chain state for the current event's chain. */
   readonly chain: {
@@ -799,7 +801,9 @@ export type OnRollbackContext<Config extends IndexerConfigTypes = GlobalConfig> 
     readonly log: Logger;
     /** Call an Effect with the given input. */
     readonly effect: EffectCaller;
-    /** True when running in preload mode (parallel pre-run for cache population). */
+    /** True in the preload pass. Advanced: use it only if you know how preload optimization works
+     * (https://docs.envio.dev/docs/HyperIndex/preload-optimization). A handler that branches on it
+     * can get slower after an upgrade. */
     readonly isPreload: boolean;
     /** The chain the rollback moved. */
     readonly chain: {
@@ -2281,7 +2285,8 @@ export type IndexerFromConfig<Config extends IndexerConfigTypes = GlobalConfig> 
      * batch's onEvent handlers, and reads entities as the rollback left them. It can't change
      * entities. A throw stops the indexer like an onEvent handler error.
      *
-     * Like onEvent, it first runs with `context.isPreload` true: guard side effects with it.
+     * Like onEvent, it first runs in the preload pass: send messages through a delivery effect,
+     * which sends after the data is saved, not on each run.
      * If the indexer stops before the rollback is saved, the rollback and this handler can run again
      * after a restart. `createTestIndexer` never rolls back, so it never runs this handler.
      */
