@@ -525,7 +525,7 @@ describe("Height subscription", () => {
       let fallbackLogs = () =>
         indexer.infoAndAboveLogs()
         ->Array.filter(
-          ({msg}) => msg->String.startsWith("The main data source has had no new blocks"),
+          ({msg}) => msg->String.startsWith("The primary data source has had no new blocks"),
         )
         ->Array.length
       let logsAtAnswer = fallbackLogs()

@@ -2010,8 +2010,8 @@ impl Wait {
             {
                 self.logger.log(
                     Level::INFO,
-                    "The main data source has had no new blocks for a while, but the fallback has \
-                     newer ones. Indexing continues with the help of the fallback until the main \
+                    "The primary data source has had no new blocks for a while, but the fallback has \
+                     newer ones. Indexing continues with the help of the fallback until the primary \
                      source catches up.",
                     &without_nulls(json!({
                         "source": manager.name(source),

@@ -54,7 +54,7 @@ let withFallback: array<Scenario.sourceMock> = [
 let fallbackAhead = dict{
   "level": JSON.String("info"),
   "msg": JSON.String(
-    "The main data source has had no new blocks for a while, but the fallback has newer ones. Indexing continues with the help of the fallback until the main source catches up.",
+    "The primary data source has had no new blocks for a while, but the fallback has newer ones. Indexing continues with the help of the fallback until the primary source catches up.",
   ),
   "chainId": JSON.Number(1337.),
   "knownHeight": JSON.Number(101.),
@@ -67,7 +67,7 @@ let fallbackAhead = dict{
 let streamBehind = dict{
   "level": JSON.String("info"),
   "msg": JSON.String(
-    "Found newer blocks by asking the data source directly. Indexing continues as normal.",
+    "Live updates from the data source stopped for a while, but it has newer blocks. Indexing continues by asking for them directly until live updates return.",
   ),
   "chainId": JSON.Number(1337.),
   "source": JSON.String("ScriptedSource"),

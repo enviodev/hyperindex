@@ -837,7 +837,8 @@ impl Feed {
         }
         self.logger.log(
             Level::INFO,
-            "Found newer blocks by asking the data source directly. Indexing continues as normal.",
+            "Live updates from the data source stopped for a while, but it has newer blocks. \
+             Indexing continues by asking for them directly until live updates return.",
             &json!({
                 "source": self.source.name(),
                 "previousHeight": delivered,

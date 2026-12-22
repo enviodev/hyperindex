@@ -37,7 +37,7 @@ let backfill = async (~sync: ScriptedSource.t, ~head=100) => {
 let hasLog = (indexer: IndexerRunner.t, msg) =>
   indexer.allLogsAsJson()->Array.some(line => line->Dict.get("msg") == Some(String(msg)))
 
-let fallbackAhead = "The main data source has had no new blocks for a while, but the fallback has newer ones. Indexing continues with the help of the fallback until the main source catches up."
+let fallbackAhead = "The primary data source has had no new blocks for a while, but the fallback has newer ones. Indexing continues with the help of the fallback until the primary source catches up."
 let noNewBlock = "No new block for a while. This can be normal on a quiet chain, and indexing continues with the next block. To also check a second data source, add a fallback RPC: https://docs.envio.dev/docs/HyperIndex/rpc-sync"
 
 describe("Waiting for the first height", () => {
