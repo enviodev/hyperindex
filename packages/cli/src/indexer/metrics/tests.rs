@@ -248,8 +248,6 @@ fn renders_every_metric_family_from_a_fully_populated_snapshot() {
             concurrency: 2,
             partitions_count: 3,
             buffer_size: 42,
-            buffer_bytes: 0.,
-            address_store_bytes: 0.,
             idle_seconds: 1.5,
             waiting_for_new_block_seconds: 2.5,
             querying_seconds: 3.5,

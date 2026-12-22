@@ -575,13 +575,6 @@ impl AddressStore {
         })
     }
 
-    /// The bytes the store's registrations and their index hold.
-    pub(crate) fn heap_bytes(&self) -> f64 {
-        let store = self.read();
-        (store.entries.heap_bytes() + store.index.heap_bytes() + store.unwritten.capacity() * 4)
-            as f64
-    }
-
     /// Every live registration across every contract: the count the chain
     /// reports as `numAddresses`. An address registered for two contracts
     /// counts twice, once per registration.

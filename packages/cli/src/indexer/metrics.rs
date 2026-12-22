@@ -43,8 +43,6 @@ pub(crate) struct ChainMetrics {
     pub concurrency: u32,
     pub partitions_count: u32,
     pub buffer_size: u32,
-    pub buffer_bytes: f64,
-    pub address_store_bytes: f64,
     pub idle_seconds: f64,
     pub waiting_for_new_block_seconds: f64,
     pub querying_seconds: f64,
@@ -936,20 +934,6 @@ fn render_snapshot(b: &mut Builder, metrics: &Snapshot) {
         "gauge",
         &chains,
         |m| int(m.buffer_size),
-    );
-    b.series(
-        "envio_indexing_buffer_bytes",
-        "The memory the chain's buffer of fetched rows holds.",
-        "gauge",
-        &chains,
-        |m| m.buffer_bytes,
-    );
-    b.series(
-        "envio_indexing_address_store_bytes",
-        "The memory the chain's registered addresses and their index hold.",
-        "gauge",
-        &chains,
-        |m| m.address_store_bytes,
     );
     b.single(
         "envio_indexing_target_buffer_size",

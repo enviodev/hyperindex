@@ -26,12 +26,9 @@ chains:
 
 let chainLabels = dict{"chainId": "1"}
 
-let isPositive = (samples: array<IndexerRunner.metric>) =>
-  samples->Array.map(({value}) => value->Float.fromString->Option.getOr(0.) > 0.)
-
 describe("Chain metrics scrape", () => {
   scenario->Scenario.it(
-    "reads the in-flight queries, addresses and held bytes of a chain mid-fetch",
+    "reads the in-flight queries, addresses and buffered items of a chain mid-fetch",
     ~sources=[{chain: 1}],
     ~maxAddrInPartition=1,
     async (~t, ~indexer, ~source) => {
@@ -57,8 +54,6 @@ describe("Chain metrics scrape", () => {
         await indexer.metric("envio_indexing_concurrency"),
         await indexer.metric("envio_indexing_addresses"),
         await indexer.metric("envio_indexing_buffer_size"),
-        (await indexer.metric("envio_indexing_buffer_bytes"))->isPositive,
-        (await indexer.metric("envio_indexing_address_store_bytes"))->isPositive,
         (indexer.snapshot()->IndexerRunner.reported).chains->Array.map(
           chain => chain.poweredByHyperSync,
         ),
@@ -66,8 +61,6 @@ describe("Chain metrics scrape", () => {
         [{value: "2", labels: chainLabels}],
         [{value: "2", labels: chainLabels}],
         [{value: "2", labels: chainLabels}],
-        [true],
-        [true],
         [false],
       ))
     },
