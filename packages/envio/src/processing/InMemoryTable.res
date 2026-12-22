@@ -44,7 +44,7 @@ module Entity = {
     mutable prevEntityChanges: array<Change.t<Internal.entity>>,
     // Every index an entity currently belongs to, so a write can drop it from
     // the ones it stopped matching without consulting the others.
-    mutable indexesByEntityId: dict<Utils.Set.t<index>>,
+    indexesByEntityId: Utils.Map.t<string, Utils.Set.t<index>>,
     // Keyed by EntityFilter.toString, for lookups coming from the load manager.
     mutable indexesByKey: dict<index>,
     mutable eqBucketsByField: dict<eqBucket>,
@@ -63,9 +63,9 @@ module Entity = {
 
   let addToIndex = (self: t, ~index: index, ~entityId) => {
     index.ids->Utils.Set.add(entityId)->ignore
-    switch self.indexesByEntityId->Utils.Dict.dangerouslyGetNonOption(entityId) {
+    switch self.indexesByEntityId->Utils.Map.get(entityId) {
     | Some(indexes) => indexes->Utils.Set.add(index)->ignore
-    | None => self.indexesByEntityId->Dict.set(entityId, Utils.Set.fromArray([index]))
+    | None => self.indexesByEntityId->Utils.Map.set(entityId, Utils.Set.fromArray([index]))->ignore
     }
   }
 
@@ -77,7 +77,7 @@ module Entity = {
     unstagedIds: Utils.Set.make(),
     keepsEveryChange: true,
     prevEntityChanges: [],
-    indexesByEntityId: Dict.make(),
+    indexesByEntityId: Utils.Map.make(),
     indexesByKey: Dict.make(),
     eqBucketsByField: Dict.make(),
     scanIndexes: [],
@@ -100,7 +100,7 @@ module Entity = {
 
   let updateIndexes = (self: t, ~entityId: string, ~entity: Internal.entity) =>
     if self.hasIndexes {
-      switch self.indexesByEntityId->Utils.Dict.dangerouslyGetNonOption(entityId) {
+      switch self.indexesByEntityId->Utils.Map.get(entityId) {
       | None => ()
       | Some(indexes) =>
         indexes->Utils.Set.forEach(index =>
@@ -132,11 +132,11 @@ module Entity = {
     }
 
   let deleteEntityFromIndexes = (self: t, ~entityId: string) =>
-    switch self.indexesByEntityId->Utils.Dict.dangerouslyGetNonOption(entityId) {
+    switch self.indexesByEntityId->Utils.Map.get(entityId) {
     | None => ()
     | Some(indexes) =>
       indexes->Utils.Set.forEach(index => index.ids->Utils.Set.delete(entityId)->ignore)
-      self.indexesByEntityId->Utils.Dict.deleteInPlace(entityId)
+      self.indexesByEntityId->Utils.Map.delete(entityId)->ignore
     }
 
   let storeLatest = (inMemTable: t, ~entityKey, change: Change.t<Internal.entity>) => {

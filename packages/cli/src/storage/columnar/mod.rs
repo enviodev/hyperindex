@@ -192,7 +192,8 @@ impl Column {
     }
 
     fn bytes(&self) -> usize {
-        self.nulls.len()
+        size_of::<Column>()
+            + self.nulls.len()
             + match &self.storage {
                 Storage::Fixed(slots) => size_of_val(slots.as_slice()),
                 Storage::Variable { data, ends } => data.len() + size_of_val(ends.as_slice()),
@@ -473,7 +474,7 @@ impl Arena {
         })
     }
 
-    /// The memory its columns take, but for a few words each.
+    /// The memory its columns take.
     pub(crate) fn bytes(&self) -> usize {
         self.columns.iter().map(Column::bytes).sum()
     }

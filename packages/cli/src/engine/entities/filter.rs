@@ -268,32 +268,57 @@ impl Filter {
     }
 
     pub(crate) fn matches(&self, shape: &Shape, row: &Row) -> bool {
-        self.checks.iter().all(|check| match check {
-            Check::In { field, values } => values
+        self.checks
+            .iter()
+            .all(|check| check.matches(shape, &row[check.field()]))
+    }
+
+    /// Whether the row whose fields `value` reads matches, reading no field
+    /// past the first that doesn't.
+    pub(crate) fn matches_values(
+        &self,
+        shape: &Shape,
+        value: impl Fn(usize) -> Result<Value>,
+    ) -> Result<bool> {
+        for check in &self.checks {
+            if !check.matches(shape, &value(check.field())?) {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+}
+
+impl Check {
+    fn field(&self) -> usize {
+        match self {
+            Check::In { field, .. } | Check::Compare { field, .. } => *field,
+        }
+    }
+
+    fn matches(&self, shape: &Shape, value: &Value) -> bool {
+        let shape = &shape.fields[self.field()];
+        match self {
+            Check::In { values, .. } => values
                 .iter()
-                .any(|candidate| shape.fields[*field].equals(&row[*field], candidate)),
+                .any(|candidate| shape.equals(value, candidate)),
             Check::Compare {
-                field,
                 operator,
                 value: wanted,
-            } => {
-                let shape = &shape.fields[*field];
-                let value = &row[*field];
-                match operator {
-                    Operator::Eq | Operator::In => shape.equals(value, wanted),
-                    Operator::Gt => shape.is_ordered(value, wanted, Ordering::Greater),
-                    Operator::Lt => shape.is_ordered(value, wanted, Ordering::Less),
-                    Operator::Gte => {
-                        shape.equals(value, wanted)
-                            || shape.is_ordered(value, wanted, Ordering::Greater)
-                    }
-                    Operator::Lte => {
-                        shape.equals(value, wanted)
-                            || shape.is_ordered(value, wanted, Ordering::Less)
-                    }
+                ..
+            } => match operator {
+                Operator::Eq | Operator::In => shape.equals(value, wanted),
+                Operator::Gt => shape.is_ordered(value, wanted, Ordering::Greater),
+                Operator::Lt => shape.is_ordered(value, wanted, Ordering::Less),
+                Operator::Gte => {
+                    shape.equals(value, wanted)
+                        || shape.is_ordered(value, wanted, Ordering::Greater)
                 }
-            }
-        })
+                Operator::Lte => {
+                    shape.equals(value, wanted) || shape.is_ordered(value, wanted, Ordering::Less)
+                }
+            },
+        }
     }
 }
 

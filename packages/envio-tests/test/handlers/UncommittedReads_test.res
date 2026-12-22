@@ -209,6 +209,57 @@ describe("A handler reading rows earlier batches wrote", () => {
   )
 
   scenario->Scenario.it(
+    "sees them while their writes are held, with no memory to spare",
+    ~sources=[{chain: 1, methods}],
+    ~interceptStorage=holdWrites,
+    ~inMemoryObjectsTarget=0,
+    async (~t, ~indexer as _, ~source) => {
+      let source = source(1)
+      resetLog()
+      holdsWrites := true
+      heldWrites := 0
+      source.resolveGetHeightOrThrow(1000)
+      await source.expectItemsQueries([
+        {
+          fromBlock: 1,
+          reply: Respond({
+            items: [
+              // From here on the table is looked up in memory first.
+              read(~block=4, ~id="a", ~value=7n),
+              set(~block=5, ~id="a", ~value=2n),
+              set(~block=6, ~id="b", ~value=7n),
+            ],
+            latestFetchedBlockNumber: 100,
+          }),
+        },
+      ])
+      await Scenario.waitUntil(
+        () => heldWrites.contents === 1,
+        ~message="the first write to be held",
+      )
+      await source.expectItemsQueries([
+        {
+          fromBlock: 101,
+          reply: Respond({
+            items: [read(~block=110, ~id="a", ~value=7n)],
+            latestFetchedBlockNumber: 200,
+          }),
+        },
+      ])
+      await Scenario.waitUntil(
+        () => readLog()->Array.length === 2,
+        ~message="the second batch's read",
+      )
+      releaseWrites()
+
+      t.expect(readLog()->(Utils.magic: array<JSON.t> => array<unknown>)).toEqual([
+        ("a", Nullable.null, "7", [])->toUnknown,
+        ("a", Nullable.make("2"), "7", ["b"])->toUnknown,
+      ])
+    },
+  )
+
+  scenario->Scenario.it(
     "sees what a rollback restored before the batch carrying it is written",
     ~sources=[{chain: 1, methods}],
     async (~t, ~indexer, ~source) => {

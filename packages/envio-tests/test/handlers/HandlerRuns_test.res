@@ -84,6 +84,8 @@ chains:
           - event: "StaleEffect(uint256 index)"
           - event: "CaughtEffect(uint256 index)"
           - event: "LateWrite(uint256 index)"
+          - event: "BuiltInName(uint256 index)"
+          - event: "Unawaited(uint256 index)"
 `,
   ~schema=`
 type Row {
@@ -262,6 +264,39 @@ indexer.onEvent({ contract: "Counter", event: "StaleEffect" }, async ({ event, c
     context.Result.set({ id: "sum", seen: (await first) + (await second) });
   }
 });
+
+const refusesZeroAtOnce = createEffect(
+  { name: "refusesZeroAtOnce", input: S.number, output: S.number, rateLimit: false },
+  async ({ input }) => {
+    if (input === 0) throw new Error("refused");
+    return input;
+  }
+);
+
+// Started early, the effect fails before the read nobody awaits lands.
+indexer.onEvent({ contract: "Counter", event: "Unawaited" }, async ({ event, context }) => {
+  if (event.params.index === 0n) {
+    await pause(20);
+    context.Row.set({ id: "input", bucket: 0, value: 5, next: "" });
+  } else {
+    const input = await context.Row.get("input");
+    void context.Row.getOrCreate({ id: "unawaited", bucket: 0, value: 1, next: "" });
+    const seen = await context.effect(refusesZeroAtOnce, input?.value ?? 0);
+    await context.Row.get("unawaited");
+    context.Result.set({ id: event.params.index.toString(), seen });
+  }
+});
+
+// Ids that are names every JavaScript object has.
+indexer.onEvent({ contract: "Counter", event: "BuiltInName" }, async ({ event, context }) => {
+  await context.Row.getWhere({ bucket: { _eq: 1 } });
+  for (const id of ["constructor", "__proto__"]) {
+    if (event.params.index === 0n) context.Row.set({ id, bucket: 1, value: 0, next: "" });
+    else context.Row.deleteUnsafe(id);
+  }
+  const rows = await context.Row.getWhere({ bucket: { _eq: 1 } });
+  context.Result.set({ id: event.params.index.toString(), seen: rows.length });
+});
 `,
   ~test=`
 import { describe, it } from "vitest";
@@ -270,7 +305,7 @@ ${step}
 
 const process = (
   indexer: ReturnType<typeof createTestIndexer>,
-  event: "Step" | "Plain" | "Guarded" | "Late" | "Walk" | "BadId" | "BadFilter" | "StaleEffect" | "CaughtEffect" | "LateWrite",
+  event: "Step" | "Plain" | "Guarded" | "Late" | "Walk" | "BadId" | "BadFilter" | "StaleEffect" | "CaughtEffect" | "LateWrite" | "BuiltInName" | "Unawaited",
   count: number
 ) =>
   indexer.process({
@@ -391,6 +426,26 @@ describe("Handler runs", () => {
     await process(indexer, "CaughtEffect", 1);
 
     t.expect(await indexer.Result.getAll()).toEqual([{ id: "caught", seen: 3 }]);
+  });
+
+  it("started early never fail the indexer with a call nobody awaits", async (t) => {
+    const indexer = createTestIndexer();
+    await process(indexer, "Unawaited", 3);
+
+    t.expect(byId(await indexer.Result.getAll())).toEqual({
+      "1": { id: "1", seen: 5 },
+      "2": { id: "2", seen: 5 },
+    });
+  });
+
+  it("take any text for an id", async (t) => {
+    const indexer = createTestIndexer();
+    await process(indexer, "BuiltInName", 2);
+
+    t.expect(byId(await indexer.Result.getAll())).toEqual({
+      "0": { id: "0", seen: 2 },
+      "1": { id: "1", seen: 0 },
+    });
   });
 
   it("started early write nothing once they are over, and say so", async (t) => {

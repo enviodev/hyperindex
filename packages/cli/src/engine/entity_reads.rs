@@ -12,7 +12,7 @@ use serde_json::json;
 use super::commits::{DiffCheckpoint, StagedPart, StagedTable};
 use super::entities::filter::{Filter, Shape};
 use super::entities::value::{Key, Row};
-use super::entities::{Found, Frontier, Held, Restored, Table};
+use super::entities::{Found, Frontier, Held, Restored, Snapshot, Table};
 use super::entity_rows::{
     StagedChanges, held_result, ids_result, result_rows, rollback_changes, shape_of,
     staged_rollback,
@@ -51,6 +51,13 @@ pub(super) fn shaped_entities(schema: &Schema) -> Result<Vec<(Arc<Entity>, Shape
         .iter()
         .map(|entity| Ok((entity.clone(), shape_of(entity, schema.chain_id_mode)?)))
         .collect()
+}
+
+/// What storage may not have yet of the tables a read asks for, as it starts.
+struct Uncommitted {
+    tables: BTreeMap<Table, Snapshot<StagedChanges>>,
+    /// The last batch storage has.
+    committed: u64,
 }
 
 impl Engine {
@@ -196,22 +203,32 @@ impl Engine {
         Ok(rows.len())
     }
 
-    /// The rows of `entity` within a chain scope that `conditions` name, as
+    /// Taken once for all a read asks for, so filters over one table share what
+    /// it takes to find its newest changes.
+    fn uncommitted(&self, tables: impl Iterator<Item = Table>) -> Uncommitted {
+        let tables: BTreeSet<Table> = tables.collect();
+        let state = self.state();
+        Uncommitted {
+            tables: tables
+                .into_iter()
+                .map(|table| (table, state.entities.snapshot(table)))
+                .collect(),
+            committed: state.entities.last_committed(),
+        }
+    }
+
+    /// The rows of the table that `conditions` name, as
     /// the run's handlers see them: what earlier batches wrote, committed or
     /// not.
     async fn read_entities(
         &self,
-        entity_index: u32,
-        chain_id: Option<u64>,
+        table: Table,
         conditions: Vec<Condition>,
+        uncommitted: &Uncommitted,
     ) -> Result<ResultSet> {
-        let (entity, shape) = self.entity_of(entity_index)?;
+        let (entity, shape) = self.entity_of(table.entity)?;
         let mode = self.commit.stores.schema().chain_id_mode;
         let filter = Filter::compile(shape, &conditions)?;
-        let table = Table {
-            entity: entity_index,
-            chain_id,
-        };
         let rows = match filter.ids(shape) {
             Some(keys) => {
                 self.read_by_ids(entity, shape, table, keys, conditions)
@@ -219,12 +236,12 @@ impl Engine {
             }
             None => {
                 let rows = self
-                    .read_where(entity, shape, &filter, table, conditions)
+                    .read_where(entity, shape, &filter, table, conditions, uncommitted)
                     .await?;
                 rows.into_iter().map(Held::Read).collect()
             }
         };
-        held_result(entity, chain_id, mode, &rows)
+        held_result(entity, table.chain_id, mode, &rows)
     }
 
     async fn read_by_ids(
@@ -237,10 +254,10 @@ impl Engine {
     ) -> Result<Vec<Held<StagedChanges>>> {
         let mut rows = Vec::with_capacity(keys.len());
         let mut missing = BTreeSet::new();
-        let forgotten;
+        let committed;
         {
             let mut state = self.state();
-            forgotten = state.entities.forgotten(table);
+            committed = state.entities.last_committed();
             let mut asked = keys.iter();
             state
                 .entities
@@ -279,7 +296,7 @@ impl Engine {
                 *answer = Some(row);
             }
         }
-        self.state().entities.remember(table, forgotten, answered);
+        self.state().entities.remember(table, committed, answered);
         Ok(rows)
     }
 
@@ -290,33 +307,23 @@ impl Engine {
         filter: &Filter,
         table: Table,
         conditions: Vec<Condition>,
+        uncommitted: &Uncommitted,
     ) -> Result<Vec<Row>> {
-        let (snapshot, complete, forgotten) = {
-            let state = self.state();
-            let complete = match &self.commit.stores {
-                Stores::Memory(_) => Some(state.entities.matching(table, shape, filter)?),
-                Stores::Database(_) => None,
-            };
-            (
-                state.entities.snapshot(table),
-                complete,
-                state.entities.forgotten(table),
-            )
-        };
-        let stored = match complete {
-            Some(rows) => rows,
-            None => {
-                let stored = self.load_stored(entity, table.chain_id, conditions).await?;
-                self.state().entities.remember(
-                    table,
-                    forgotten,
-                    stored
-                        .iter()
-                        .map(|(key, row)| (key.clone(), Some(row.clone()))),
-                );
-                stored
-            }
-        };
+        if let Stores::Memory(_) = &self.commit.stores {
+            return self.state().entities.matching(table, shape, filter);
+        }
+        let stored = self.load_stored(entity, table.chain_id, conditions).await?;
+        self.state().entities.remember(
+            table,
+            uncommitted.committed,
+            stored
+                .iter()
+                .map(|(key, row)| (key.clone(), Some(row.clone()))),
+        );
+        let snapshot = uncommitted
+            .tables
+            .get(&table)
+            .context("A table was read with no view of its changes")?;
         snapshot.merge(shape, filter, stored)
     }
 
@@ -406,14 +413,14 @@ impl Engine {
     /// Storage is read off the JavaScript thread, and a lost connection is
     /// waited out as a write's is.
     async fn read_rows(self: &Arc<Self>, reads: Vec<RowsRead>) -> TaskResult<Vec<QueryResult>> {
-        let reads: Vec<(u32, Option<u64>, Vec<Condition>)> = reads
+        let reads: Vec<(Table, Vec<Condition>)> = reads
             .into_iter()
             .map(|read| {
-                Ok((
-                    read.entity,
-                    read.chain_id.map(chain_id_from_js).transpose()?,
-                    read.conditions,
-                ))
+                let table = Table {
+                    entity: read.entity,
+                    chain_id: read.chain_id.map(chain_id_from_js).transpose()?,
+                };
+                Ok((table, read.conditions))
             })
             .collect::<napi::Result<_>>()
             .map_err(|error| anyhow::anyhow!("{}", error.reason))?;
@@ -422,15 +429,17 @@ impl Engine {
                 || {
                     let named = reads
                         .iter()
-                        .map(|(entity, _, conditions)| (*entity, conditions.as_slice()));
+                        .map(|(table, conditions)| (table.entity, conditions.as_slice()));
                     self.operations_of(named)
                 },
                 |engine| {
                     let reads = reads.clone();
                     async move {
+                        let uncommitted =
+                            &engine.uncommitted(reads.iter().map(|(table, _)| *table));
                         futures_util::future::try_join_all(reads.into_iter().map(
-                            |(entity, chain_id, conditions)| {
-                                engine.read_entities(entity, chain_id, conditions)
+                            |(table, conditions)| {
+                                engine.read_entities(table, conditions, uncommitted)
                             },
                         ))
                         .await

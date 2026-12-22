@@ -405,15 +405,20 @@ let makeEntityContext = (params: params, ~entityConfig: Internal.entityConfig) =
         )
         ->asHandledIfAhead(~run)
       },
-      getOrCreate: entity =>
-        get(entity.id)->Promise.thenResolve(storageEntity =>
-          switch storageEntity {
-          | Some(entity) => entity
+      getOrCreate: entity => {
+        let run = RunScope.currentHandlerRunOrThrow(~prop)
+        run
+        ->loadById(entity.id->EntityId.unsafeOfString)
+        ->Promise.thenResolve(stored =>
+          switch stored {
+          | Some(stored) => stored
           | None =>
             set(entity)
             entity
           }
-        ),
+        )
+        ->asHandledIfAhead(~run)
+      },
       set,
       deleteUnsafe,
     }

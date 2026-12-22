@@ -233,6 +233,11 @@ impl Changes for StagedChanges {
         self.arena.columns()[self.entity.fields.len() + 1].f64_at(index) != 0.0
     }
 
+    fn value(&self, index: usize, field: usize) -> Result<Value> {
+        let column = &self.arena.columns()[field];
+        staged_cell(&self.entity.fields[field], column, index, self.mode).map(cell_value)
+    }
+
     fn row(&self, index: usize) -> Result<Option<Row>> {
         if self.is_delete(index) {
             return Ok(None);
