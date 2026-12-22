@@ -3,14 +3,6 @@ type metric = {
   labels: dict<string>,
 }
 
-// What a worker's metrics snapshot holds, as far as tests read it.
-type reportedChain = {chainId: ChainId.t, poweredByHyperSync: bool}
-type reportedHost = {effects: array<HostCounters.effectMetrics>}
-type reported = {rollbackCount: int, chains: array<reportedChain>, host: reportedHost}
-type workerReport = {snapshot: reported}
-let reported = (snapshot: string) =>
-  (snapshot->JSON.parseOrThrow->(Utils.magic: JSON.t => workerReport)).snapshot
-
 type response
 @val external fetch: string => promise<response> = "fetch"
 @send external text: response => promise<string> = "text"
@@ -150,6 +142,8 @@ type rec t = {
   // A contractRegister run is in flight: its handlers run off the clock, and
   // the registrations it makes reach fetching only once it ends.
   isRegisteringContracts: unit => bool,
+  // Rust work on the clock, or a contractRegister run, is still going.
+  isMoving: unit => bool,
   // A reorg rollback is under way: no chain dispatches a query until it ends.
   isResolvingReorg: unit => bool,
   // The host prepared a rollback and has not yet armed its diff for a write.
@@ -185,8 +179,8 @@ type rec t = {
   // Every name's samples, from one scrape: the run moves on while a scrape is
   // answered, so names read in separate scrapes can disagree.
   metrics: array<string> => promise<array<array<metric>>>,
-  // The snapshot a worker reports to its supervisor, opaque to both.
-  snapshot: unit => string,
+  // The rollbacks finished since the indexer started.
+  rollbackCount: unit => int,
   pgSchema: string,
   // A Postgres client on the run's schema, for a test to hold a lock with or
   // watch one from. Teardown closes it first, so a lock a failed test still
@@ -214,7 +208,7 @@ type rec t = {
   // `~reset` starts over on an emptied schema, the way `envio dev -r` does.
   restart: (~config: Config.t=?, ~chains: array<ChainId.t>=?, ~reset: bool=?, unit) => promise<t>,
   // Another process on the same schema, started while this one keeps running,
-  // the way the workers of a split run share one. The global initial state is
+  // as one `envio start --chain` per chain does. The global initial state is
   // the last one started's, so a handler can't tell siblings apart.
   sibling: (~chains: array<ChainId.t>) => promise<t>,
   // Writes the effect cache out to this run's own cache directory, where the
@@ -226,9 +220,6 @@ type rec t = {
   // Every line this run has logged so far, trace included, as the JSON objects
   // the logger wrote: `level` and `msg`, then the fields.
   allLogsAsJson: unit => array<dict<JSON.t>>,
-  // Stands in for the supervisor's go-ahead in a run started with
-  // `~holdRealtime`.
-  releaseRealtime: unit => unit,
 }
 
 // How long `advanceTime` waits on a database call or a source's request before
@@ -367,15 +358,11 @@ let run = async (
   // Uncommitted changes at which processing waits for writes. The default,
   // read from the environment, is more than any scenario makes.
   ~inMemoryObjectsTarget=?,
-  // Runs the indexer the way a supervised worker runs: it waits to be released
-  // before entering the reorg threshold or switching to realtime.
-  ~holdRealtime=false,
-  // Runs it behind the same barrier with a stand-in supervisor releasing it on
-  // the real predicate, so a scenario exercises the held path without a test
-  // having to drive it. A split run can't be simulated here (the sources a
-  // test drives are objects in this process, which a forked worker wouldn't
-  // have), but the hold, the predicate and the release are the production ones.
-  ~superviseRun=false,
+  // How many handler threads the engine deals the chains to. Their JavaScript
+  // sides all run on the test's own thread, where the test can reach the
+  // handlers: only their interleaving is not what Node workers' would be, which
+  // `HandlerThreads.test.ts` runs for real.
+  ~handlerThreads=1,
   ~onError=?,
   ~onExit=() => (),
   ~mapStorage: Persistence.storage => Persistence.storage=storage => storage,
@@ -472,7 +459,7 @@ let run = async (
     let config = config->Config.Testing.withOverrides({
       indexingMaxBufferSize: ?targetBufferSize,
       ?inMemoryObjectsTarget,
-      holdRealtime: holdRealtime || superviseRun,
+      handlerThreads,
     })
     let sql = TestPgSchema.client(~logger)
     clients->Array.push(sql)->ignore
@@ -506,12 +493,13 @@ let run = async (
       ~serve={port: 0, keepProcessAlive: false, drawsProgress: false},
     )
     let isDead = ref(false)
-    let storage =
+    let makeStorage = client =>
       Storage.make(~client, ~cacheDir)
       ->killable(~isDead)
       ->countStorageCalls(~inFlight=databaseCallsInFlight)
       ->mapStorage
       ->countStorageCalls(~inFlight=storageCallsInFlight)
+    let storage = client->makeStorage
     storages->Array.push(storage)
     // `CliHost.run` does this before handler modules load, so the exported
     // indexer can expose persisted state. Without it every `indexer.chains[N]`
@@ -531,44 +519,50 @@ let run = async (
       ~sources=baseConfig->ScriptedSource.sourcesOf,
     )
 
-    // Only when the test didn't ask for the hold itself: one that did is
-    // testing the barrier and owns its own release. The stand-in supervisor
-    // releases in the processing pass that arrives, as a real one would on the
-    // report that says so, but at a point in the indexer's progress instead of
-    // on a timer that can land between two of the test's steps. Off the pass's
-    // own stack, as a release arrives from outside it.
-    let stateRef = ref(None)
-    let onArrivedAtHead = if superviseRun && !holdRealtime {
-      Some(
-        () =>
-          Promise.resolve()
-          ->Promise.thenResolve(() =>
-            stateRef.contents->Option.forEach(state =>
-              state->HostState.runtime->IndexerForTests.releaseRealtime
-            )
+    // The storage of each further handler thread, on the same indexer.
+    let threads =
+      client
+      ->Indexer.planHandlerThreads(0.)
+      ->Array.slice(~start=1)
+      ->Array.mapWithIndex((_, index) => {
+        let shared =
+          Core.getAddon()->Indexer.openSharedRun(
+            client->Indexer.share(config.native, logger.output.native),
+            ~threadIndex=index + 1,
           )
-          ->ignore,
-      )
-    } else {
-      None
-    }
+        let indexer = shared->Indexer.sharedIndexer
+        (indexer, indexer->makeStorage)
+      })
+    client->Indexer.stopSharing
     let registeredEffects = await DeliveryLoop.registerEffects(~storage, ~effects=resolveEffects())
     // The test may have started its teardown while the effects registered.
     throwIfClosing()
-    let state = HostState.makeFromDbState(
-      ~scriptedSources=scriptedSources(sourceTiming),
-      ~config,
-      ~logger,
-      ~storage,
+    let makeState = (~indexer, ~storage, ~isMainThread, ~scriptedSources) =>
+      HostState.makeFromDbState(
+        ~scriptedSources,
+        ~config,
+        ~logger,
+        ~storage,
+        ~indexer,
+        ~registrations,
+        ~sourceTiming?,
+        ~isMainThread,
+        ~onError,
+        ~onExit,
+        ~registeredEffects,
+      )
+    let state = makeState(
       ~indexer=client,
-      ~registrations,
-      ~sourceTiming?,
-      ~onError,
-      ~onExit,
-      ~onArrivedAtHead?,
-      ~registeredEffects,
+      ~storage,
+      ~isMainThread=true,
+      ~scriptedSources=scriptedSources(sourceTiming),
     )
-    stateRef := Some(state)
+    let otherStates =
+      threads->Array.map(((indexer, storage)) =>
+        makeState(~indexer, ~storage, ~isMainThread=false, ~scriptedSources=[])
+      )
+    let states = [state]->Array.concat(otherStates)
+    let isRunningHandlers = () => states->Array.some(HostState.isRunningHandlers)
     // A call the hook holds is in flight, as a held JavaScript storage call
     // is: a call whose start the hook refuses never gets an end.
     interceptStorage->Option.forEach(hook =>
@@ -593,6 +587,7 @@ let run = async (
       })
     )
     Clock.refuseReal := clock->Option.isSome
+    otherStates->Array.forEach(RuntimeHost.start)
     state->RuntimeHost.start
     let activity = () => state->HostState.runtime->Runtime.activity
     // Bounded on the real clock: a write the test holds is the test's to
@@ -619,12 +614,12 @@ let run = async (
             // metadata older than this run's.
             client->IndexerForTests.flushChainMeta
             await waitForCommits(~timeoutMillis=30_000.)
-            state->HostState.stop
+            states->Array.forEach(HostState.stop)
             // Tests deliberately leave handlers that never resolve, which pins
             // `isRunningHandlers` for good, so that wait is short and giving up
             // on it is expected.
             let processingDeadline = Date.now() +. 2000.
-            while state->HostState.isRunningHandlers && Date.now() < processingDeadline {
+            while isRunningHandlers() && Date.now() < processingDeadline {
               await Utils.delay(1)
             }
             // A write is different: `run` drops the schema straight after, and
@@ -815,12 +810,14 @@ let run = async (
 
     // Nothing in the indexer's hands: no pass, no write, no storage call. Each
     // wait below adds what else it needs settled.
-    let isProcessing = () => activity().isProcessing || state->HostState.isRunningHandlers
+    let isProcessing = () => activity().isProcessing || isRunningHandlers()
+    let isClockBusy = () => clock->Option.mapOr(false, VirtualClock.isBusy)
     let isQuiet = () =>
       !isProcessing() &&
       !activity().isRegisteringContracts &&
       !activity().isCommitting &&
-      storageCallsInFlight.contents === 0
+      storageCallsInFlight.contents === 0 &&
+      !isClockBusy()
 
     // Not whether storage holds everything processed: a rollback's diff is
     // written only beside the next batch, so after a rollback it waits until
@@ -957,7 +954,9 @@ let run = async (
             if (
               before < activity().processedBatchesCount &&
               !activity().shouldFinalizeIndexes &&
-              !activity().isCommitting
+              !activity().isCommitting &&
+              // The engine may not have started the batch's write yet.
+              !isClockBusy()
             ) {
               ()
             } else if isIdle && idleChecks.contents >= 5 {
@@ -978,12 +977,15 @@ let run = async (
       },
       waitUntilIdle,
       isRegisteringContracts: () => activity().isRegisteringContracts,
+      isMoving: () => activity().isRegisteringContracts || isClockBusy(),
       isResolvingReorg: () => state->HostState.runtime->Runtime.isResolvingReorg,
       isPreparingRollback: () =>
-        switch (state->HostState.deliveries).state {
-        | Paused({isPreparingRollback}) => isPreparingRollback
-        | Idle | Sending => false
-        },
+        states->Array.some(state =>
+          switch (state->HostState.deliveries).state {
+          | Paused({isPreparingRollback}) => isPreparingRollback
+          | Idle | Sending => false
+          }
+        ),
       isWaitingOnStorage,
       advanceTime: millis =>
         switch clock {
@@ -1001,7 +1003,6 @@ let run = async (
             "indexer.delay waits on virtual time, and this run opted out of it.",
           )
         },
-      releaseRealtime: () => state->HostState.runtime->IndexerForTests.releaseRealtime,
       waitUntilReady: async () => {
         let isReady = () => state->HostState.runtime->Runtime.isRealtime
         let attempts = ref(0)
@@ -1135,7 +1136,7 @@ let run = async (
         ->Sql.queryForTests(loadAllQuery(~pgSchema, ~tableName))
         ->(Utils.magic: promise<array<unknown>> => promise<array<{"id": string, "output": JSON.t}>>)
       },
-      snapshot: () => state->IndexerForTests.metricsSnapshot,
+      rollbackCount: () => client->IndexerForTests.rollbackCount,
       metric: async name => (await scrapeMetrics())->samplesOf(name),
       metrics: async names => {
         let body = await scrapeMetrics()
@@ -1160,7 +1161,7 @@ let run = async (
       stop,
       crash: () => {
         isDead := true
-        state->HostState.stop
+        states->Array.forEach(HostState.stop)
         stopped := Some(Promise.resolve())
       },
       infoAndAboveLogs: () => logger->Logger.inMemoryLines->Array.filterMap(toInfoLogEntry),

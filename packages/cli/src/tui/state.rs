@@ -298,8 +298,7 @@ impl State {
         }
     }
 
-    /// A supervised run draws before any worker has reported, and a run with
-    /// nothing to report hasn't finished syncing.
+    /// A run with nothing to report hasn't finished syncing.
     pub(super) fn is_fully_synced(&self) -> bool {
         !self.chains.is_empty()
             && self

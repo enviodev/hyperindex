@@ -13,7 +13,7 @@
 
 use std::collections::VecDeque;
 
-use super::batch::{Batch, ChainBeforeBatch, Prebuild};
+use super::batch::{Batch, ChainBeforeBatch};
 use super::commits::Commit;
 use super::contract_register::ContractRegisterRun;
 use super::history::HistoryPolicy;
@@ -81,7 +81,11 @@ pub(crate) enum Task {
     },
     /// Tell JavaScript a rollback began: nothing more of the chains it may
     /// take back is sent until its write commits.
-    TellRollbackStarted { chain_id: u64 },
+    TellRollbackStarted {
+        /// The chain's handler thread.
+        thread_index: usize,
+        chain_id: u64,
+    },
     /// Read from storage where the rollback lands. Answered with
     /// `RollbackRead`.
     ReadRollback(RollbackRead),
@@ -94,21 +98,15 @@ pub(crate) enum Task {
     Prune(PruneRun),
     /// Tell JavaScript a batch committed.
     TellCommitted(CommittedBatch),
-    /// Let JavaScript's event loop turn once. Answered with
-    /// `EventLoopTurned`.
-    TurnEventLoop,
     /// Build a batch's items from the chains' buffers. Answered with
     /// `BatchBuilt`.
     BuildBatch {
+        thread_index: usize,
         chains: Vec<ChainBeforeBatch>,
         is_realtime: bool,
     },
     /// Run a batch's handlers in JavaScript. Answered with `BatchRan`.
     RunBatch(Box<BatchRun>),
-    /// Build the next batch's first items while this one's handlers run.
-    Prebuild(Prebuild),
-    /// Tell the supervisor this process arrived at the head.
-    TellArrivedAtHead,
     /// Tell JavaScript the run is over.
     TellExit,
     /// Answer `Woke` at this time.
@@ -144,15 +142,18 @@ impl Failure {
 pub(crate) enum Outcome {
     /// The run started: fetching and processing begin.
     Started,
-    /// A process holding realtime back may go on.
-    RealtimeReleased,
     /// Write the chain metadata the throttle holds back now.
     ChainMetaFlushed,
-    EventLoopTurned,
-    /// `Err(None)`: the run stopped.
-    BatchBuilt(Result<Batch, Option<String>>),
-    /// `Err(None)`: the run stopped.
-    BatchRan(Result<Box<BatchRan>, Option<String>>),
+    BatchBuilt {
+        thread_index: usize,
+        /// `Err(None)`: the run stopped.
+        built: Result<Batch, Option<String>>,
+    },
+    BatchRan {
+        thread_index: usize,
+        /// `Err(None)`: the run stopped.
+        ran: Result<Box<BatchRan>, Option<String>>,
+    },
     /// A chain's sources saw a block above its known height.
     NewHeight {
         chain_index: usize,
@@ -219,20 +220,16 @@ impl IndexerState {
                 self.plan_fetch(lent);
                 self.kick_processing(lent);
             }
-            Outcome::RealtimeReleased => {
-                self.hold_realtime = false;
-                // Every chain is parked at the head with no batch coming:
-                // only a pass through processing notices the hold is gone.
-                self.kick_processing(lent);
-            }
             Outcome::ChainMetaFlushed => {
                 if !self.stopped && self.commits.queue.has_staged_chain_meta() {
                     self.write_commit(lent, Commit::ChainMeta(Vec::new()));
                 }
             }
-            Outcome::EventLoopTurned => self.turned_event_loop(lent),
-            Outcome::BatchBuilt(built) => self.built_batch(lent, built),
-            Outcome::BatchRan(ran) => self.ran_batch(lent, ran),
+            Outcome::BatchBuilt {
+                thread_index,
+                built,
+            } => self.built_batch(lent, thread_index, built),
+            Outcome::BatchRan { thread_index, ran } => self.ran_batch(lent, thread_index, ran),
             Outcome::Wrote(result) => self.apply_write(lent, result),
             Outcome::Pruned(timings) => self.apply_prune(lent, timings),
             Outcome::NewHeight {
@@ -311,7 +308,7 @@ pub(super) mod tests {
     use crate::engine::commits::Commit;
     use crate::engine::commits::{CheckpointIds, Frontier, Sequence};
     use crate::engine::history::HistoryPolicy;
-    use crate::engine::process::Processing;
+    use crate::engine::process::{HandlerThread, RunStep};
     use crate::engine::state::{IndexerState, Reorg};
     use crate::engine::write::WritePayload;
     use crate::engine::write::Written;
@@ -369,7 +366,9 @@ pub(super) mod tests {
                     format!("RunContractRegister {}", run.chain_index)
                 }
                 Task::FindReorgDepth { chain_index, .. } => format!("FindReorgDepth {chain_index}"),
-                Task::TellRollbackStarted { chain_id } => format!("TellRollbackStarted {chain_id}"),
+                Task::TellRollbackStarted { chain_id, .. } => {
+                    format!("TellRollbackStarted {chain_id}")
+                }
                 Task::ReadRollback(_) => "ReadRollback".to_string(),
                 Task::LoadRollback(_) => "LoadRollback".to_string(),
                 Task::Write(attempt) => format!(
@@ -381,11 +380,8 @@ pub(super) mod tests {
                 ),
                 Task::Prune(run) => format!("Prune {:?}", run.entities),
                 Task::TellCommitted(_) => "TellCommitted".to_string(),
-                Task::TurnEventLoop => "TurnEventLoop".to_string(),
                 Task::BuildBatch { .. } => "BuildBatch".to_string(),
                 Task::RunBatch(_) => "RunBatch".to_string(),
-                Task::Prebuild(_) => "Prebuild".to_string(),
-                Task::TellArrivedAtHead => "TellArrivedAtHead".to_string(),
                 Task::TellExit => "TellExit".to_string(),
                 Task::WakeAt { at_ms, label } => format!("WakeAt {at_ms} {label}"),
                 Task::TellFailed(failure) => {
@@ -409,7 +405,7 @@ pub(super) mod tests {
     pub(in crate::engine) fn state() -> IndexerState {
         IndexerState::new(
             Vec::new(),
-            false,
+            vec![HandlerThread::new(Vec::new())],
             CheckpointIds::new(Sequence::PerChain, Frontier::new()),
         )
     }
@@ -494,7 +490,7 @@ pub(super) mod tests {
     fn the_run_ends_once_its_last_write_lands_unless_a_reorg_was_found_meanwhile() {
         let after_the_last_write = |reorg: Reorg| {
             let mut state = state();
-            state.processing = Processing::WritingBeforeExit { progressed: false };
+            state.run_step = Some(RunStep::WritingBeforeExit);
             state.commits.queue.stage_chain_meta(vec![chain_meta(10)]);
             let writing = tasks_after_doing(&mut state, 0., |state, lent| {
                 state.write_commit(lent, Commit::ChainMeta(Vec::new()));
@@ -526,9 +522,7 @@ pub(super) mod tests {
     #[test]
     fn a_rollback_waits_for_the_batch_then_for_the_writes_owed_then_reads_storage() {
         let mut state = state();
-        state.processing = Processing::RunningHandlers {
-            is_realtime_before: false,
-        };
+        state.handler_threads[0].batches_in_javascript = 1;
         state.reorg = Reorg::FoundDepth {
             chain_id: 1,
             target_block_number: 10,
@@ -539,7 +533,7 @@ pub(super) mod tests {
             state.advance_rollback(lent);
         })];
         steps.push(tasks_after_doing(&mut state, 0., |state, lent| {
-            state.processing = Processing::Idle;
+            state.handler_threads[0].batches_in_javascript = 0;
             state.advance_rollback(lent);
         }));
         // Nothing moves while the write is in flight.

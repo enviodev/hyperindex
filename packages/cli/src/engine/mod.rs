@@ -3,8 +3,9 @@
 //! sit beside it, each with its own. It builds batches from the chains'
 //! buffers, asks JavaScript to run their handlers and write them, rolls back
 //! on a reorg, runs contractRegister handlers, and plans, runs and applies
-//! fetches. Every task's I/O runs on the JavaScript thread, one at a time,
-//! between JavaScript's own steps (see `js_thread`). Only entry points take
+//! fetches. Its tasks run on a thread of their own, one at a time (see
+//! `task_thread`), and handlers on one JavaScript thread or several, each with
+//! chains of its own (see `process::HandlerThread`). Only entry points take
 //! the lock: task bodies, the napi methods of `indexer/runtime.rs`, the
 //! readings of `indexer/readings.rs`, and the closures a query hands its
 //! source manager, which calls them with its own lock released; everything
@@ -51,18 +52,19 @@ use futures_util::FutureExt;
 pub(crate) use self::commit_executor::{CommitSettings, StorageHook};
 use self::commits::CheckpointIds;
 use self::host::{Host, HostRequest, RuntimeActivity, Stopped};
+use self::process::HandlerThread;
 use self::prune::PrunableEntity;
 use self::state::{ChainState, IndexerState};
 use self::tasks::{Failure, Lent, Outcome, Task};
 use crate::clock::{self, Clock};
 use crate::fetching::chain::Chain;
-use crate::js_thread::JsThread;
 use crate::logger::BoundLogger;
+use crate::task_thread::TaskThread;
 
 const UNEXPECTED_ERROR_MESSAGE: &str = "Indexer has failed with an unexpected error";
 
 /// A panic in a task fails the indexer, which JavaScript reports and exits on,
-/// instead of unwinding into the JavaScript thread that polls it.
+/// instead of ending the thread that polls it.
 fn failing_on_panic(me: Weak<Engine>, task: clock::Task) -> clock::Task {
     Box::pin(async move {
         if let Err(panic) = AssertUnwindSafe(task).catch_unwind().await {
@@ -81,7 +83,7 @@ fn failing_on_panic(me: Weak<Engine>, task: clock::Task) -> clock::Task {
                 // That panicked in turn: still report the failure, through
                 // the one path that takes no lock.
                 if failed.is_err() {
-                    indexer.host.tell(HostRequest::Failed {
+                    indexer.main_host().tell(HostRequest::Failed {
                         message: UNEXPECTED_ERROR_MESSAGE.to_string(),
                         cause: Some(cause),
                         refused_while: None,
@@ -106,11 +108,14 @@ pub(crate) struct Engine {
     state: Mutex<IndexerState>,
     /// By chain id, ascending, like `IndexerState.chains`.
     pub(crate) chains: Vec<Chain>,
-    pub(crate) host: Host,
+    /// One per handler thread, like `IndexerState.handler_threads`. The first
+    /// is the main thread's, which the run reports to.
+    pub(crate) hosts: Vec<Host>,
     config: ProcessingSettings,
     logger: BoundLogger,
     clock: Arc<dyn Clock>,
-    js_thread: Arc<JsThread>,
+    /// Polls the engine's tasks.
+    task_thread: TaskThread,
     commit: CommitSettings,
     /// The schema's entities, by index, as pruning picks them.
     prunable_entities: Vec<PrunableEntity>,
@@ -150,32 +155,41 @@ type TaskResult<T = ()> = std::result::Result<T, TaskError>;
 pub(crate) struct EngineParts {
     pub(crate) chains: Vec<(Chain, ChainState)>,
     pub(crate) config: ProcessingSettings,
-    pub(crate) hold_realtime: bool,
     pub(crate) logger: BoundLogger,
     pub(crate) clock: Arc<dyn Clock>,
-    pub(crate) js_thread: Arc<JsThread>,
-    pub(crate) host: Host,
+    pub(crate) hosts: Vec<Host>,
     pub(crate) commit: CommitSettings,
     /// Numbered from each chain's committed checkpoint.
     pub(crate) checkpoint_ids: CheckpointIds,
 }
 
 impl Engine {
-    pub(crate) fn new(parts: EngineParts) -> Arc<Engine> {
+    pub(crate) fn new(parts: EngineParts) -> std::io::Result<Arc<Engine>> {
+        let task_thread = TaskThread::start("envio-engine")?;
         let EngineParts {
             mut chains,
             config,
-            hold_realtime,
             logger,
             clock,
-            js_thread,
-            host,
+            hosts,
             commit,
             checkpoint_ids,
         } = parts;
         chains.sort_by_key(|(chain, _)| chain.config.chain_id);
         let (chains, chain_states): (Vec<Chain>, Vec<ChainState>) = chains.into_iter().unzip();
-        let mut state = IndexerState::new(chain_states, hold_realtime, checkpoint_ids);
+        let handler_threads = hosts
+            .iter()
+            .map(|host| {
+                let chain_indexes = chains
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, chain)| host.chain_ids.contains(&chain.config.chain_id))
+                    .map(|(chain_index, _)| chain_index)
+                    .collect();
+                HandlerThread::new(chain_indexes)
+            })
+            .collect();
+        let mut state = IndexerState::new(chain_states, handler_threads, checkpoint_ids);
         if state.is_realtime() {
             for chain in &chains {
                 chain.source_manager.start_in_realtime();
@@ -189,17 +203,33 @@ impl Engine {
                 postgres: entity.postgres,
             })
             .collect();
-        Arc::new(Engine {
+        Ok(Arc::new(Engine {
             state: Mutex::new(state),
             chains,
-            host,
+            hosts,
             config,
             logger,
             clock,
-            js_thread,
+            task_thread,
             commit,
             prunable_entities,
-        })
+        }))
+    }
+
+    /// The main thread's, which starts the run and hears how it ends.
+    pub(crate) fn main_host(&self) -> &Host {
+        &self.hosts[0]
+    }
+
+    /// Runs no task from here on: the process is exiting.
+    pub(crate) fn abandon_tasks(&self) {
+        self.task_thread.abandon();
+    }
+
+    fn stop_hosts(&self) {
+        for host in &self.hosts {
+            host.stop();
+        }
     }
 
     /// The run's state. Taken only at entry points: the lock is not
@@ -212,7 +242,7 @@ impl Engine {
     fn launch(self: &Arc<Self>, task: impl Future<Output = ()> + Send + 'static) -> bool {
         let is_running = !self.state().stopped;
         if is_running {
-            self.js_thread.spawn(
+            self.task_thread.spawn(
                 self.clock.clone(),
                 failing_on_panic(Arc::downgrade(self), Box::pin(task)),
             );
@@ -271,16 +301,12 @@ impl Engine {
         self.state().reorg.is_resolving()
     }
 
-    pub(crate) fn has_arrived_at_head(&self) -> bool {
-        self.state().has_arrived_at_head(&self.chains)
-    }
-
     /// Stops every loop without reporting anything.
     pub(crate) fn stop(&self) {
         if self.state().stop(self.clock.now_ms()) {
             self.stop_sources();
         }
-        self.host.stop();
+        self.stop_hosts();
     }
 
     /// The chains' height streams close, and nothing more is asked of their
@@ -294,14 +320,14 @@ impl Engine {
     /// Reports the failure that stopped the run.
     fn tell_failed(&self, failure: Failure) {
         self.stop_sources();
-        self.host.tell(HostRequest::Failed {
+        self.main_host().tell(HostRequest::Failed {
             message: failure.message,
             cause: failure.cause,
             refused_while: failure.refused_while,
         });
         // A task already past its last check asks nothing after the
         // failure: JavaScript would run it against a stopped indexer.
-        self.host.stop();
+        self.stop_hosts();
     }
 
     /// Applies an outcome under the lock, then starts the tasks it calls for
@@ -351,21 +377,22 @@ impl Engine {
                 scanned,
                 is_realtime,
             } => self.find_reorg_depth(chain_index, scanned, is_realtime),
-            Task::TellRollbackStarted { chain_id } => self.tell_rollback_started(chain_id),
+            Task::TellRollbackStarted {
+                thread_index,
+                chain_id,
+            } => self.tell_rollback_started(thread_index, chain_id),
             Task::ReadRollback(read) => self.read_rollback(read),
             Task::LoadRollback(load) => self.load_rollback(load),
             Task::Write(attempt) => self.write(attempt),
             Task::Prune(run) => self.prune(run),
             Task::TellCommitted(committed) => self.tell_committed(committed),
-            Task::TurnEventLoop => self.turn_event_loop(),
             Task::BuildBatch {
+                thread_index,
                 chains,
                 is_realtime,
-            } => self.build_batch(chains, is_realtime),
+            } => self.build_batch(thread_index, chains, is_realtime),
             Task::RunBatch(run) => self.run_batch(*run),
-            Task::Prebuild(prebuild) => self.prebuild(prebuild),
-            Task::TellArrivedAtHead => self.host.tell(HostRequest::ArrivedAtHead),
-            Task::TellExit => self.host.tell(HostRequest::Exit),
+            Task::TellExit => self.tell_exit(),
             Task::WakeAt { at_ms, label } => {
                 let engine = self.clone();
                 #[expect(
@@ -383,8 +410,20 @@ impl Engine {
         }
     }
 
-    pub(crate) fn release_realtime(self: &Arc<Self>) {
-        self.drive(Outcome::RealtimeReleased);
+    /// The run is over once every other handler thread has sent its
+    /// deliveries or given them up; the main thread then sends its own and
+    /// ends the process.
+    fn tell_exit(self: &Arc<Self>) {
+        let engine = self.clone();
+        self.launch(async move {
+            let others = engine.hosts[1..]
+                .iter()
+                .map(|host| host.ask(|request| HostRequest::FinishDeliveries { request }));
+            let finished = futures_util::future::try_join_all(others).await;
+            if finished.is_ok() {
+                engine.main_host().tell(HostRequest::Exit);
+            }
+        });
     }
 
     /// Queues the chain metadata the throttle holds back for the next write

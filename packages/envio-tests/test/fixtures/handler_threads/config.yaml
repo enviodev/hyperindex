@@ -1,0 +1,17 @@
+# yaml-language-server: $schema=../../../../envio/evm.schema.json
+name: handler_threads
+description: Two chains whose rows say which thread ran their handlers
+disable_default_cross_chain: true
+chains:
+  - id: 1
+    rpc:
+      url: ${ENVIO_TEST_RPC_URL}
+      for: sync
+    start_block: 1
+    end_block: 20
+  - id: 137
+    rpc:
+      url: ${ENVIO_TEST_RPC_URL}
+      for: sync
+    start_block: 1
+    end_block: 20

@@ -5,9 +5,18 @@ let makeEffect = (~name, ~rateLimit=Envio.Disable): Internal.effect =>
     input
   )->(Utils.magic: Envio.effect<string, string> => Internal.effect)
 
+let makeEffectState = () =>
+  EffectState.make(
+    ~runtime=Indexer.inMemory(
+      ~config=TestConfig.default,
+      ~chains=[],
+      ~addresses={chainIds: [], addresses: [], contractIds: [], registrationBlocks: []},
+    ),
+  )
+
 describe("EffectState rollback", () => {
   it("clears the cache in place but keeps stats and the rate-limit window", t => {
-    let self = EffectState.make()
+    let self = makeEffectState()
     let effect = makeEffect(
       ~name="withRateLimit",
       ~rateLimit=Enable({calls: 5, per: Milliseconds(1000)}),
@@ -20,7 +29,7 @@ describe("EffectState rollback", () => {
     table.stats->EffectState.recordTimeout
     table->EffectState.recordInvalidation
     table->EffectState.commitCacheCount(~count=3)
-    (table.rateLimitState->Option.getOrThrow).availableCalls = 2
+    let grantedBefore = table->EffectState.takeRateLimitSlots(~wanted=3)
 
     // Cache-derived fields, all expected to reset.
     table.idsToStore = ["a"]
@@ -43,7 +52,7 @@ describe("EffectState rollback", () => {
       sameTable.changesCount,
       sameTable.invalidationsCount,
       sameTable.dict->Dict.keysToArray,
-      (sameTable.rateLimitState->Option.getOrThrow).availableCalls,
+      (grantedBefore, sameTable->EffectState.takeRateLimitSlots(~wanted=5)),
       self->EffectState.toMetrics,
     )).toEqual((
       true,
@@ -51,7 +60,7 @@ describe("EffectState rollback", () => {
       0.,
       0,
       [],
-      2,
+      (3, 2),
       [
         {
           HostCounters.effect: "withRateLimit",
@@ -91,7 +100,7 @@ describe("EffectState unregistered cache count", () => {
   }
 
   it("renders a cache-only metric until the effect's table takes over", t => {
-    let self = EffectState.make()
+    let self = makeEffectState()
     self->EffectState.setUnregisteredCacheCount(~effectName="a", ~scope=CrossChain, ~count=7)
 
     let beforeCreate = self->EffectState.toMetrics
@@ -110,7 +119,7 @@ describe("EffectState unregistered cache count", () => {
   })
 
   it("never double-counts: a registered effect drops its unregistered count", t => {
-    let self = EffectState.make()
+    let self = makeEffectState()
     self->EffectState.setUnregisteredCacheCount(
       ~effectName="registered",
       ~scope=CrossChain,

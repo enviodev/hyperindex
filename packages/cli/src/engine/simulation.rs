@@ -21,7 +21,7 @@ use super::batch::{self, ChainBeforeBatch};
 use super::commit_executor::PreparedWrite;
 use super::commits::{BatchCommit, ChainMeta, CheckpointIds, Commit, Frontier, Sequence};
 use super::history::HistoryPolicy;
-use super::process::BatchRun;
+use super::process::{BatchRun, HandlerThread};
 use super::prune::PrunableEntity;
 use super::rollback::{LoadRollback, ProgressDiff, RollbackRead, RollbackReadDone};
 use super::state::{ChainStart, ChainState, IndexerState, QueuedCommit};
@@ -51,6 +51,9 @@ struct Setup {
     /// Each chain's height at the start.
     heights: Vec<u16>,
     shared_sequence: bool,
+    /// How many handler threads the chains are dealt to, when no order
+    /// between the chains is there to keep: never more than one otherwise.
+    handler_threads: u8,
     max_reorg_depth: u8,
     batch_size: u8,
     in_memory_objects_target: u8,
@@ -60,8 +63,9 @@ struct Setup {
 
 fn setup() -> impl Strategy<Value = Setup> {
     (
-        prop::collection::vec(1u16..40, 1..=2),
+        prop::collection::vec(1u16..40, 1..=3),
         any::<bool>(),
+        1u8..=3,
         1u8..8,
         1u8..12,
         1u8..20,
@@ -71,6 +75,7 @@ fn setup() -> impl Strategy<Value = Setup> {
             |(
                 heights,
                 shared_sequence,
+                handler_threads,
                 max_reorg_depth,
                 batch_size,
                 in_memory_objects_target,
@@ -78,6 +83,7 @@ fn setup() -> impl Strategy<Value = Setup> {
             )| Setup {
                 heights,
                 shared_sequence,
+                handler_threads,
                 max_reorg_depth,
                 batch_size,
                 in_memory_objects_target,
@@ -354,8 +360,8 @@ enum Outstanding {
         may_have_landed: bool,
     },
     Prune(PruneRun),
-    TurnEventLoop,
     BuildBatch {
+        thread_index: usize,
         chains: Vec<ChainBeforeBatch>,
         is_realtime: bool,
     },
@@ -383,6 +389,10 @@ struct Simulation {
     has_refused_a_write: bool,
     /// Runs the batch building, the one thing here that is really built.
     runtime: tokio::runtime::Runtime,
+}
+
+fn is_batch_of(task: &Outstanding, thread_index: usize) -> bool {
+    matches!(task, Outstanding::RunBatch(run) if run.thread_index == thread_index)
 }
 
 struct NoSource;
@@ -563,6 +573,15 @@ impl Simulation {
         let (chains, chain_states): (Vec<_>, Vec<_>) = (0..setup.heights.len())
             .map(|chain_index| make_chain(&setup, chain_index))
             .unzip();
+        let thread_count = match sequence {
+            Sequence::SharedAcrossChains => 1,
+            Sequence::PerChain => usize::from(setup.handler_threads).min(chains.len()),
+        };
+        let handler_threads = (0..thread_count)
+            .map(|thread_index| {
+                HandlerThread::new((thread_index..chains.len()).step_by(thread_count).collect())
+            })
+            .collect();
         let mut storage = Storage::default();
         for chain in &chains {
             storage.chains.insert(
@@ -584,7 +603,7 @@ impl Simulation {
             blockchains: setup.heights.iter().copied().map(Blockchain::new).collect(),
             state: IndexerState::new(
                 chain_states,
-                false,
+                handler_threads,
                 CheckpointIds::new(sequence, Frontier::new()),
             ),
             storage,
@@ -655,9 +674,17 @@ impl Simulation {
         match task {
             Task::Write(_) => self.tell(Outcome::Wrote(Err(None))),
             Task::Prune(_) => self.tell(Outcome::Pruned(Vec::new())),
-            Task::TurnEventLoop => self.tell(Outcome::EventLoopTurned),
-            Task::BuildBatch { .. } => self.tell(Outcome::BatchBuilt(Err(None))),
-            Task::RunBatch(_) => self.tell(Outcome::BatchRan(Err(None))),
+            &Task::BuildBatch { thread_index, .. } => self.tell(Outcome::BatchBuilt {
+                thread_index,
+                built: Err(None),
+            }),
+            Task::RunBatch(run) => {
+                let thread_index = run.thread_index;
+                self.tell(Outcome::BatchRan {
+                    thread_index,
+                    ran: Err(None),
+                });
+            }
             Task::TellFailed(failure) => {
                 assert!(self.refuses_writes, "the run failed: {failure:?}");
                 self.failures += 1;
@@ -669,8 +696,6 @@ impl Simulation {
             | Task::ReadRollback(_)
             | Task::LoadRollback(_)
             | Task::TellCommitted(_)
-            | Task::Prebuild(_)
-            | Task::TellArrivedAtHead
             | Task::WakeAt { .. }
             | Task::RunContractRegister(_) => {}
         }
@@ -688,7 +713,7 @@ impl Simulation {
                 fetch_epoch,
             } => {
                 match action {
-                    Action::WaitingForNewBlock => {
+                    Action::WaitingForNewBlock { .. } => {
                         // A later wait takes an earlier one over.
                         self.outstanding.retain(|task| {
                             !matches!(task, Outstanding::WaitForBlock { chain_index: waiting, .. }
@@ -741,21 +766,18 @@ impl Simulation {
                 assert!(!is_rollback_out, "pruned beside a rollback's write");
                 Outstanding::Prune(run)
             }
-            Task::TurnEventLoop => Outstanding::TurnEventLoop,
             Task::BuildBatch {
+                thread_index,
                 chains,
                 is_realtime,
             } => Outstanding::BuildBatch {
+                thread_index,
                 chains,
                 is_realtime,
             },
             Task::RunBatch(run) => {
                 self.start_run(&run);
                 Outstanding::RunBatch(run)
-            }
-            Task::Prebuild(prebuild) => {
-                self.runtime.block_on(prebuild.run());
-                return;
             }
             Task::TellExit => {
                 assert!(
@@ -771,7 +793,6 @@ impl Simulation {
             }
             Task::TellFailed(_) => unreachable!("only a stopped run tells it failed"),
             Task::RunContractRegister(_) => unreachable!("nothing registers contracts"),
-            Task::TellArrivedAtHead => unreachable!("nothing holds realtime back"),
         };
         self.outstanding.push(started);
     }
@@ -809,17 +830,25 @@ impl Simulation {
         }
     }
 
-    /// JavaScript runs one batch at a time, every block once and in order.
+    /// A handler thread runs its chains' every block once and in order, and
+    /// holds at most one batch besides the one it runs.
     fn start_run(&mut self, run: &BatchRun) {
-        self.assert_none_out("a batch", |task| {
-            matches!(
-                task,
-                Outstanding::RunBatch(_)
-                    | Outstanding::BuildBatch { .. }
-                    | Outstanding::ReadRollback(_)
-                    | Outstanding::LoadRollback(_)
-            )
+        self.assert_none_out("a batch", |task| match task {
+            Outstanding::BuildBatch { thread_index, .. } => *thread_index == run.thread_index,
+            Outstanding::ReadRollback(_) | Outstanding::LoadRollback(_) => true,
+            Outstanding::WaitForBlock { .. }
+            | Outstanding::Query { .. }
+            | Outstanding::FindReorgDepth { .. }
+            | Outstanding::Write { .. }
+            | Outstanding::Prune(_)
+            | Outstanding::RunBatch(_) => false,
         });
+        let held = self
+            .outstanding
+            .iter()
+            .filter(|task| is_batch_of(task, run.thread_index))
+            .count();
+        assert!(held < 2, "handed a third batch to a thread");
         for chain_items in &run.batch.chains {
             let ran_to = self.ran_to.get_mut(&chain_items.chain_id).unwrap();
             for meta in &chain_items.items.meta {
@@ -904,6 +933,15 @@ impl Simulation {
     }
 
     fn answer(&mut self, task: usize, how: How) {
+        // A thread runs its batches in the order it got them.
+        let task = if let Outstanding::RunBatch(run) = &self.outstanding[task] {
+            self.outstanding
+                .iter()
+                .position(|task| is_batch_of(task, run.thread_index))
+                .unwrap()
+        } else {
+            task
+        };
         let outcome = match self.outstanding.remove(task) {
             Outstanding::WaitForBlock {
                 chain_index,
@@ -958,7 +996,7 @@ impl Simulation {
                 Outcome::RollbackRead(Box::new(self.storage.read_rollback(&read)))
             }
             Outstanding::LoadRollback(load) => {
-                self.ran_to = load.committed_blocks.into_iter().collect();
+                self.ran_to.extend(load.committed_blocks);
                 Outcome::RollbackLoaded {
                     cancelled_at: self.now_ms,
                 }
@@ -974,23 +1012,24 @@ impl Simulation {
                 self.storage.prune(&run, self.state.commits.ids.sequence);
                 Outcome::Pruned(Vec::new())
             }
-            Outstanding::TurnEventLoop => Outcome::EventLoopTurned,
             Outstanding::BuildBatch {
+                thread_index,
                 chains,
                 is_realtime,
-            } => Outcome::BatchBuilt(
-                self.runtime
+            } => Outcome::BatchBuilt {
+                thread_index,
+                built: self
+                    .runtime
                     .block_on(batch::make(chains, self.settings.batch_size, is_realtime))
                     .map_err(|error| Some(format!("{error:#}"))),
-            ),
+            },
             Outstanding::RunBatch(mut run) => {
                 drop(run.take_items());
                 let history_policy = self.history_policy();
-                Outcome::BatchRan(Ok(Box::new(run.ran(
-                    Vec::new(),
-                    Vec::new(),
-                    history_policy,
-                ))))
+                Outcome::BatchRan {
+                    thread_index: run.thread_index,
+                    ran: Ok(Box::new(run.ran(Vec::new(), Vec::new(), history_policy))),
+                }
             }
         };
         self.tell(outcome);
@@ -1143,6 +1182,7 @@ fn a_run_whose_write_fails_beside_its_last_batch_never_says_it_is_done() {
     let mut simulation = Simulation::new(Setup {
         heights: vec![5],
         shared_sequence: false,
+        handler_threads: 1,
         max_reorg_depth: 1,
         batch_size: 1,
         in_memory_objects_target: 100,

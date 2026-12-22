@@ -32,6 +32,8 @@ let reach = async (~sync: ScriptedSource.t, ~mock=sync, ~head=100) => {
     () => mock.heightSubscriptionCalls->Array.length > 0,
     ~message="the height subscription",
   )
+  // The wait subscribes first and takes the poll over right after.
+  await sync.expectNewHeightCalls(0)
 }
 
 // Takes a freshly subscribed source to a live stream that has delivered: the

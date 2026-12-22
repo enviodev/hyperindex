@@ -17,7 +17,7 @@ use super::rows::ResultSet;
 use super::schema::{Entity, Schema};
 use super::types::{
     Bounds, ChainMeta, DeliveryKey, DeliveryOutcomes, EffectMode, Frontier, ProgressDiff,
-    ResumedChain, StoredConfig, StoredDelivery,
+    StoredConfig, StoredDelivery,
 };
 use super::{AddChain, Holding, Initialize, Resume, Resumed, Store};
 use crate::entity_filter::Condition;
@@ -211,11 +211,6 @@ impl Storage {
             );
         }
         clickhouse.resume(&Resume { committed }).await
-    }
-
-    /// Postgres holds the chains' progress of record.
-    pub(crate) async fn read_chain_progress(&self, chain_ids: &[i64]) -> Result<Vec<ResumedChain>> {
-        self.postgres.read_chain_progress(chain_ids).await
     }
 
     /// Postgres holds the frontier of record; ClickHouse follows it.

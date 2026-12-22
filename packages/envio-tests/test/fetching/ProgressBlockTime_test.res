@@ -110,7 +110,7 @@ let traceThroughRollback = async (
   | Some(lookup) => mock.expectBlockHashLookup(lookup)
   | None => Promise.resolve()
   }
-  let rollbackCount = () => IndexerRunner.reported(indexer.snapshot()).rollbackCount
+  let rollbackCount = () => indexer.rollbackCount()
   let rollbacksBefore = rollbackCount()
   let trace = []
   // Both names from one scrape: the run moves on while a scrape is answered.
@@ -125,12 +125,14 @@ let traceThroughRollback = async (
   }
   let isRolledBack = () => rollbackCount() > rollbacksBefore && !indexer.isResolvingReorg()
   let hasRefetchToAnswer = () => answerRefetch && mock.pendingItemsQueries->Utils.Array.notEmpty
+  // The re-fetch may still be on its way once the rollback is over.
+  let awaitsRefetch = () => answerRefetch && (hasRefetchToAnswer() || indexer.isMoving())
   // Sampled on every turn, since each state in between is what is checked,
   // until the rollback has run and its re-fetch is answered.
   await takeSample()
   await reorg()
   let turns = ref(0)
-  while (!isRolledBack() || hasRefetchToAnswer()) && turns.contents < 5000 {
+  while (!isRolledBack() || awaitsRefetch()) && turns.contents < 5000 {
     turns := turns.contents + 1
 
     // The refetch is answered only once the trace holds the rolled-back

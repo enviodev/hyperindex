@@ -3,7 +3,6 @@
 //! progress. Read here, like everything else the environment sets, so no
 //! other module can read a variable of its own.
 
-use std::collections::HashMap;
 use std::ffi::OsString;
 use std::io::IsTerminal;
 
@@ -37,17 +36,6 @@ pub(crate) struct ProcessEnv {
     pub(crate) color: ColorEnv,
     /// Whether to draw a progress display rather than print plain lines.
     pub(crate) shows_progress_display: bool,
-    /// `ENVIO_INTERNAL_WORKER`: what a split run's supervisor told the process
-    /// it forked.
-    pub(crate) internal_worker: Option<String>,
-}
-
-/// What a process this one forks starts with: this process's environment,
-/// with `overrides` set over it.
-pub(crate) fn forked_environment(overrides: HashMap<String, String>) -> HashMap<String, String> {
-    let mut environment: HashMap<String, String> = env::vars().into_iter().collect();
-    environment.extend(overrides);
-    environment
 }
 
 impl ProcessEnv {
@@ -72,7 +60,6 @@ impl ProcessEnv {
                         .iter()
                         .any(|name| env::is_set(name)),
             },
-            internal_worker: env::var("ENVIO_INTERNAL_WORKER").filter(|value| !value.is_empty()),
             shows_progress_display: shows_progress_display(
                 env::var("ENVIO_TUI").as_deref().and_then(parse_bool),
                 &env::var,
@@ -81,22 +68,5 @@ impl ProcessEnv {
                 },
             ),
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_forked_process_inherits_the_environment_under_its_overrides() {
-        let inherited: HashMap<String, String> = env::vars().into_iter().collect();
-        let overrides = HashMap::from([
-            ("PATH".to_string(), "/worker/bin".to_string()),
-            ("ENVIO_PG_MAX_CONNECTIONS".to_string(), "3".to_string()),
-        ]);
-        let mut expected = inherited;
-        expected.extend(overrides.clone());
-        assert_eq!(forked_environment(overrides), expected);
     }
 }

@@ -40,7 +40,6 @@ contracts:
 `
 
 let scenario = Scenario.make(
-  ~supervised=false,
   ~configYaml=`
 name: schema-indexes${contractsYaml}chains:${chainYaml(
       1337,
@@ -53,7 +52,6 @@ name: schema-indexes${contractsYaml}chains:${chainYaml(
 // up once progress sits at the head, so the deferred indexes are owed then, not
 // at the unreachable end block.
 let unreachableEndBlockScenario = Scenario.make(
-  ~supervised=false,
   ~configYaml=`
 name: schema-indexes-unreachable-end${contractsYaml}chains:
   - id: 1337
@@ -72,7 +70,6 @@ name: schema-indexes-unreachable-end${contractsYaml}chains:
 // A `start_block` past the head: the chain is at its head from the first moment
 // and never has a batch to process, so nothing ever writes its progress row.
 let aheadOfHeadScenario = Scenario.make(
-  ~supervised=false,
   ~configYaml=`
 name: schema-indexes-ahead-of-head${contractsYaml}chains:
   - id: 1337
@@ -88,7 +85,6 @@ name: schema-indexes-ahead-of-head${contractsYaml}chains:
 )
 
 let multichainScenario = Scenario.make(
-  ~supervised=false,
   ~configYaml=`
 name: schema-indexes-multichain${contractsYaml}chains:${chainYaml(
       100,
@@ -480,7 +476,6 @@ describe("Deferred schema indexes", () => {
   // Postgres prints a predicate back rewritten, so a restart can only know
   // the partial index it built by the name it gave it.
   Scenario.make(
-    ~supervised=false,
     ~configYaml=`
 name: schema-indexes-partial${contractsYaml}chains:${chainYaml(
         1337,

@@ -10,7 +10,6 @@ let configAddresses = [
 ]
 
 let scenario = Scenario.make(
-  ~supervised=false,
   ~configYaml=`
 name: chain-at-registration
 chains:

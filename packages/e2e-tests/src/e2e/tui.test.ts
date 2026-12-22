@@ -232,15 +232,14 @@ describe.skipIf(!reachable)("E2E: TUI", () => {
     });
   });
 
-  it("draws for every worker of a split run from the supervisor", async () => {
+  it("draws one frame for chains whose handlers run on several threads", async () => {
     const { exitCode, screen } = await runToSyncedAndInterrupt(
-      "supervisor",
+      "threads",
       splitDir,
       2,
       {
         ENVIO_PG_SCHEMA: "e2e_tui_split",
-        // Two processes' worth, so the run splits.
-        ENVIO_PG_MAX_CONNECTIONS: "4",
+        ENVIO_HANDLER_THREADS: "2",
       },
     );
     expect({

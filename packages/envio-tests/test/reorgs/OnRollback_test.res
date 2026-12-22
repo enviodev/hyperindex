@@ -85,7 +85,6 @@ type Pool {
 
 // A cross-chain entity makes a reorg on one chain take every chain back.
 let twoChainScenario = Scenario.make(
-  ~supervised=false,
   ~configYaml=`
 name: on-rollback-two-chains
 rollback_on_reorg: true
@@ -307,7 +306,7 @@ describe("indexer.onRollback", () => {
       await indexer.waitUntilIdle()
 
       t.expect((
-        (indexer.snapshot()->IndexerRunner.reported).rollbackCount,
+        indexer.rollbackCount(),
         readLog()->(Utils.magic: array<JSON.t> => array<unknown>),
       )).toEqual((2, rolledBackTo101AndRefetched))
     },

@@ -25,6 +25,7 @@ mod fetching;
 )]
 mod indexer;
 mod js_thread;
+mod task_thread;
 pub(crate) use cli_args::clap_definitions;
 pub(crate) use cli_args::init_config;
 mod codegen;

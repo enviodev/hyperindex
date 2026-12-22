@@ -7,7 +7,7 @@ use super::Engine;
 use super::tasks::{Failure, Outcome};
 use crate::fetching::fetch_state::Query;
 use crate::fetching::query;
-use crate::fetching::source_manager::Fatal;
+use crate::fetching::source_manager::{Fatal, WaitedBy};
 use crate::fetching::tick::Action;
 
 impl Engine {
@@ -40,9 +40,20 @@ impl Engine {
             )
         };
         match action {
-            Action::WaitingForNewBlock => {
+            Action::WaitingForNewBlock {
+                known_height: planned_at,
+            } => {
+                // The block it would wait for is already here, and planning
+                // went on from there.
+                if known_height > planned_at {
+                    return;
+                }
+                let waited_by = WaitedBy {
+                    fetch_epoch,
+                    is_realtime,
+                };
                 if let Some(known_height) =
-                    query::wait_for_new_block(chain, known_height, fetch_epoch, is_realtime).await
+                    query::wait_for_new_block(chain, known_height, waited_by).await
                 {
                     self.drive(Outcome::NewHeight {
                         chain_index,

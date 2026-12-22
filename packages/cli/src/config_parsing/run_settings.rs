@@ -2,8 +2,7 @@
 //! environment variable the indexer runtime reads, parsed and validated in
 //! one pass, and what the command line decided. The runtime gets this as
 //! config and never reads the environment itself: what a run changes, such
-//! as its command, a worker's share of the budgets or `envio dev`'s
-//! ClickHouse, it sets on these values.
+//! as its command or `envio dev`'s ClickHouse, it sets on these values.
 
 use serde::{Deserialize, Serialize};
 
@@ -49,9 +48,9 @@ pub(crate) struct RunSettings {
     /// The operator's `-d` / `--config` flags, repeated in every command
     /// printed for them to run next.
     pub project_flags: String,
-    /// A split run's worker: waits for its supervisor before entering the
-    /// reorg threshold or switching to realtime.
-    pub hold_realtime: bool,
+    /// The JavaScript threads to run handlers on, `ENVIO_HANDLER_THREADS`: as
+    /// many as the machine has room for when None.
+    pub handler_threads: Option<u32>,
     pub indexing_max_buffer_size: u32,
     pub max_partition_size: u32,
     /// Per-contract registered-address count past which a contract switches to
@@ -115,17 +114,12 @@ pub(crate) struct DbSettings {
     pub database: String,
     pub schema: String,
     pub ssl_mode: &'static str,
-    /// The budget for the whole run, not for one process: a run that splits
-    /// across workers divides it among them, and each caps its own pool to its
-    /// share. Splitting takes two workers and a worker takes two connections, so
-    /// a budget under 4 (the default among them) keeps the run in one process.
+    /// The size of the run's one pool, whatever number of threads its handlers
+    /// run on.
     pub max_connections: u32,
 }
 
-/// Also what a supervisor hands its workers, since `envio dev` may have set it
-/// over the environment.
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub(crate) struct ClickHouseSettings {
     pub host: Option<String>,
     pub database: Option<String>,
@@ -521,7 +515,7 @@ impl RunSettings {
             command: RunCommand::Start,
             isolated_chains: None,
             project_flags: String::new(),
-            hold_realtime: false,
+            handler_threads: env.u32("ENVIO_HANDLER_THREADS"),
             indexing_max_buffer_size: env.u32("ENVIO_INDEXING_MAX_BUFFER_SIZE").unwrap_or(300_000),
             max_partition_size,
             client_filter_address_threshold: env
@@ -578,7 +572,7 @@ mod tests {
                 command: RunCommand::Start,
                 isolated_chains: None,
                 project_flags: String::new(),
-                hold_realtime: false,
+                handler_threads: None,
                 indexing_max_buffer_size: 300_000,
                 max_partition_size: 5_000,
                 client_filter_address_threshold: 100_000,

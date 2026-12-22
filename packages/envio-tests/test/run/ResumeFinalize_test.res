@@ -35,14 +35,12 @@ let gravatar1337 = "0x2B2f78c5BF6D9C12Ee1225D5F374aa91204580c3"
 let gravatar1 = "0x3B2f78c5BF6D9C12Ee1225D5F374aa91204580c3"
 
 let scenario = Scenario.make(
-  ~supervised=false,
   ~configYaml=`
 name: resume-finalize${contractsYaml}chains:${chainYaml(1337, gravatar1337, "")}`,
   ~schema,
 )
 
 let endBlockScenario = Scenario.make(
-  ~supervised=false,
   ~configYaml=`
 name: resume-finalize-end-block${contractsYaml}chains:${chainYaml(
       1337,
@@ -53,7 +51,6 @@ name: resume-finalize-end-block${contractsYaml}chains:${chainYaml(
 )
 
 let multichainScenario = Scenario.make(
-  ~supervised=false,
   ~configYaml=`
 name: resume-finalize-multichain${contractsYaml}chains:${chainYaml(1, gravatar1, "")}${chainYaml(
       1337,
@@ -602,7 +599,7 @@ describe("Resuming a backfill that never finalized", () => {
     | _ => Promise.resolve()
     }
   scenario->Scenario.it(
-    "Keeps fetching after the resume handoff discards an in-flight query",
+    "Keeps the query in flight over the resume handoff, asking for nothing twice",
     ~sources=[{chain: 1337, methods}],
     ~interceptStorage,
     // The simulated crash reaches the loop's error boundary; swallow it so it
@@ -639,27 +636,16 @@ describe("Resuming a backfill that never finalized", () => {
         ~message="A catch-up query is in flight while finalization is still open",
       ).toEqual((2, [{partitionId: "0", fromBlock: 101, toBlock: Unbounded, retryCount: 0}]))
 
-      // Hold the query itself: the handoff replaces it with one carrying an
-      // identical payload, and only this one's response is the discarded one.
-      let discarded = source.pendingItemsQueries->Array.getUnsafe(0)
-
       gate.release()
       await restarted.waitUntilReady()
-
-      // Issued under the old epoch, so the response is dropped before
-      // handleQueryResult can retire it. Blocks 101-150 are still owed; a
-      // partition left holding the discarded query would never ask for them again.
+      source.setAutoHeight(151)
       await source.expectItemsQueries([
-        {
-          where: query => query === discarded,
-          reply: Respond({items: [], latestFetchedBlockNumber: 150}),
-        },
-        {where: query => query !== discarded, fromBlock: 101, reply: LeavePending},
+        {fromBlock: 101, reply: Respond({items: [], latestFetchedBlockNumber: 150})},
       ])
-      t.expect(
-        source.pendingItemsQueries,
-        ~message="A discarded response must not leave the partition holding a pending query",
-      ).toEqual([{partitionId: "0", fromBlock: 101, toBlock: Unbounded, retryCount: 0}])
+      await source.expectItemsQueries([{fromBlock: 151, reply: LeavePending}])
+      t.expect(await persistedChains(restarted), ~message="Its response still counts").toEqual([
+        {id: 1337, progressBlock: 150, isReady: true},
+      ])
     },
   )
 

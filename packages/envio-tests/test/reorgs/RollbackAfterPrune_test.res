@@ -4,7 +4,6 @@ open Vitest
 // included: a prune still deleting history rows would race the rollback's
 // reads of them.
 let scenario = Scenario.make(
-  ~supervised=false,
   ~configYaml=`
 name: rollback-after-prune
 rollback_on_reorg: true

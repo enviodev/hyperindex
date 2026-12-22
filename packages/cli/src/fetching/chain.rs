@@ -148,14 +148,15 @@ fn ready_buffer_density(
 /// Density used for query sizing: the higher of the processing EMA and the
 /// ready-buffer density, so a stale-low EMA can't undersize queries while the
 /// buffer proves the range is dense. None means the chain is cold: no density
-/// signal at all.
+/// signal at all. An EMA that empty batches took down to zero is none either:
+/// it sizes no query, which would otherwise reserve the whole budget.
 fn effective_density(
     fetch_state: &FetchState,
     facts: &ProcessingFacts,
     ready_count: i64,
 ) -> Option<f64> {
     match (
-        facts.chain_density,
+        facts.chain_density.filter(|density| *density > 0.),
         ready_buffer_density(fetch_state, facts, ready_count),
     ) {
         (Some(ema), Some(buffer)) => Some(ema.max(buffer)),

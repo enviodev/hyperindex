@@ -36,8 +36,7 @@ impl Engine {
             .await?;
         let last_block = built.last_block();
         let items = built.meta.len();
-        let HostAnswer::Registrations { registrations } = self
-            .host
+        let HostAnswer::Registrations { registrations } = self.hosts[run.thread_index]
             .ask(|request| HostRequest::RunContractRegister {
                 request,
                 chain_id: u64_to_js(chain.config.chain_id),

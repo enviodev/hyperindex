@@ -4,7 +4,6 @@ open Vitest
 // build: the indexer says it is ready once, then rolls back, and what it keeps
 // is what a run over the canonical chain alone keeps.
 let scenario = Scenario.make(
-  ~supervised=false,
   ~unsupported=Scenario.noClickHouse("holds the index build with a Postgres table lock"),
   ~configYaml=`
 name: reorg-during-finalize

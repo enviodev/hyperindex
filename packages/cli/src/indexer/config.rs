@@ -139,6 +139,7 @@ pub(crate) struct RunConfig {
 
 /// The project's config, loaded once per process: what JavaScript reads it
 /// through, and what makes an indexer.
+#[derive(Clone)]
 #[napi(js_name = "RunConfig")]
 pub struct RunConfigHandle {
     pub(crate) inner: Arc<RunConfig>,
@@ -293,7 +294,7 @@ pub(crate) fn run_config_with_hasura(
 
 /// What a test sets that a user has no say over: the command, values that
 /// make a scenario reach a state that would otherwise take thousands of
-/// blocks or addresses, and a split run's worker without its supervisor.
+/// blocks or addresses.
 #[napi(object, namespace = "testing")]
 #[derive(Default)]
 pub(crate) struct TestOverrides {
@@ -301,12 +302,12 @@ pub(crate) struct TestOverrides {
     pub dev: Option<bool>,
     pub isolated_chains: Option<Vec<i64>>,
     pub project_flags: Option<String>,
-    pub hold_realtime: Option<bool>,
     pub indexing_max_buffer_size: Option<u32>,
     pub in_memory_objects_target: Option<u32>,
     pub max_partition_size: Option<u32>,
     pub client_filter_address_threshold: Option<u32>,
     pub reorg_threshold_ready_tolerance: Option<u32>,
+    pub handler_threads: Option<u32>,
 }
 
 impl TestOverrides {
@@ -315,13 +316,16 @@ impl TestOverrides {
             dev,
             isolated_chains,
             project_flags,
-            hold_realtime,
             indexing_max_buffer_size,
             in_memory_objects_target,
             max_partition_size,
             client_filter_address_threshold,
             reorg_threshold_ready_tolerance,
+            handler_threads,
         } = self;
+        if handler_threads.is_some() {
+            settings.handler_threads = handler_threads;
+        }
         if let Some(dev) = dev {
             settings.command = if dev {
                 RunCommand::Dev
@@ -335,7 +339,6 @@ impl TestOverrides {
         if let Some(project_flags) = project_flags {
             settings.project_flags = project_flags;
         }
-        settings.hold_realtime = hold_realtime.unwrap_or(settings.hold_realtime);
         let set = |value: &mut u32, to: Option<u32>| *value = to.unwrap_or(*value);
         set(
             &mut settings.indexing_max_buffer_size,

@@ -1,12 +1,10 @@
-//! What only tests call on an indexer: a run makes its own indexer in Rust,
-//! releases realtime and reads its worker snapshot there too.
+//! What only tests call on an indexer: a run makes its own indexer in Rust.
 
 use napi::Env;
 use napi::bindgen_prelude::{Function, Promise};
 use napi_derive::napi;
 
 use super::*;
-use crate::indexer::metrics::HostReport;
 
 /// The indexer of the chains `config` declares, kept in the stores the
 /// environment names: connects them, makes them fit the config, and resumes
@@ -32,11 +30,7 @@ pub(crate) fn make_indexer<'env>(
         logger.bind(bound_fields_json),
         clock,
     )?;
-    env.spawn_future_with_callback(started, |env, indexer| {
-        // A supervisor's run starts once it is made.
-        indexer.start_supervising(*env);
-        Ok(indexer)
-    })
+    env.spawn_future(started)
 }
 
 /// The indexer of `config`'s entities kept in the stores the environment
@@ -69,7 +63,9 @@ pub(crate) fn open_indexer(
     };
     let options = options.map_err(napi::Error::from_reason)?;
     let storage = StorageHandle::connect(options, schema, logger.bind(bound_fields_json))?;
-    Ok(Indexer {
+    Ok(Indexer::on_main_thread(SharedIndexer {
+        rate_limits: super::rate_limits::RateLimits::default(),
+        handler_threads: Mutex::new(HandlerThreads::main_only(vec![])),
         staging: Staging::new(storage.inner.schema.clone()),
         memory: None,
         storage_hook: Mutex::default(),
@@ -79,14 +75,7 @@ pub(crate) fn open_indexer(
         server: None,
         draws_progress: false,
         display_logger: Mutex::new(None),
-    })
-}
-
-/// The supervisor's go-ahead to `indexer`'s run: every chain reached the
-/// head.
-#[napi(namespace = "testing")]
-pub(crate) fn release_realtime(env: Env, indexer: &Indexer) -> napi::Result<()> {
-    indexer.release_realtime(env)
+    }))
 }
 
 /// Writes `indexer`'s chain metadata without waiting out its throttle, as a
@@ -97,11 +86,10 @@ pub(crate) fn flush_chain_meta(env: Env, indexer: &Indexer) -> napi::Result<()> 
     indexer.flush_chain_meta(env)
 }
 
-/// What a split run's worker would report to its supervisor: `indexer`'s
-/// snapshot with JavaScript's counters and runtime, `host`.
+/// The rollbacks finished since the run started.
 #[napi(namespace = "testing")]
-pub(crate) fn metrics_snapshot(indexer: &Indexer, host: HostReport) -> napi::Result<String> {
-    indexer.metrics_snapshot(host)
+pub(crate) fn rollback_count(indexer: &Indexer) -> u32 {
+    indexer.rollback_count()
 }
 
 /// Hands every storage call the engine makes to `hook`, before it runs and

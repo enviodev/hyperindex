@@ -1,17 +1,17 @@
 //! Processing, decided: when the next batch is built, what follows a batch,
-//! and the phases a batch leads the run to (finalizing the backfill into
-//! realtime, and exiting). `batch_executor` turns the event loop, builds a
-//! batch's items and runs its handlers in JavaScript.
+//! and the steps the whole run takes (finalizing the backfill into realtime,
+//! and exiting). `batch_executor` builds a batch's items and runs its handlers
+//! in JavaScript.
 
 use serde_json::json;
 
-use super::batch::{self, Batch, ChainBeforeBatch, Prebuild};
+use super::batch::{Batch, ChainBeforeBatch};
 use super::commits::{
     BatchCommit, ChainProgress, Checkpoint, Commit, DiffCheckpoint, PendingRollback,
     RegisteredAddress,
 };
 use super::history::HistoryPolicy;
-use super::state::{ChainState, IndexerState, QueuedCommit, StagedRows};
+use super::state::{ChainState, FetchStall, IndexerState, Phase, QueuedCommit, StagedRows};
 use super::tasks::{Failure, Lent, Task};
 use crate::chain_buffer::HeldItems;
 use crate::js_number::u64_to_js;
@@ -21,49 +21,74 @@ use crate::sources::simulate::undelivered_message;
 const NO_EVENTS_MESSAGE: &str =
     "No events found between startBlock and chain head. Cannot auto-detect endBlock.";
 
-/// Where the one processing loop is.
-#[derive(Clone, Copy, Debug, PartialEq, Default)]
-pub(crate) enum Processing {
-    #[default]
-    Idle,
-    /// An event loop turn before every batch: responses that landed join the
-    /// batch, and the previous batch's write commits, in an I/O callback,
-    /// before it runs. Without it, batches built ahead ran back to back with
-    /// no I/O callback between them, writes waited behind all of them and the
-    /// in-memory store held every change meanwhile.
-    WaitingForEventLoopTurn,
-    /// Holding the next batch while the writes owed hold as many rows and
-    /// items as the run keeps in memory.
-    WaitingForStorageWrites { since_ms: f64 },
-    BuildingBatch {
-        reorg_epoch: u64,
-        is_in_reorg_threshold_before: bool,
-        is_realtime_before: bool,
-    },
-    /// The batch's handlers run in JavaScript.
-    RunningHandlers { is_realtime_before: bool },
-    /// Paused while storage builds every index the schema promises and
-    /// commits `ready_at`.
-    FinalizingBackfill(AfterFinalize),
-    /// The last metadata is being written before the process exits.
-    WritingBeforeExit { progressed: bool },
+/// Batches of one handler thread JavaScript may hold at once: the one whose
+/// handlers run, and the next, so they start without a trip to the engine.
+const MAX_BATCHES_IN_JAVASCRIPT: usize = 2;
+
+/// One JavaScript thread that runs handlers, and where processing is on it.
+/// Its chains' batches are built and run in order, one loop per thread:
+/// threads only meet in the commit queue, and in the steps the whole run
+/// takes together.
+pub(crate) struct HandlerThread {
+    /// Indexes of the chains whose handlers it runs, ascending.
+    pub(crate) chain_indexes: Vec<usize>,
+    pub(crate) next_batch: NextBatch,
+    /// Batches handed to JavaScript, which runs them in that order.
+    pub(crate) batches_in_javascript: usize,
+    /// Processing was asked for while a batch ran, which was built before
+    /// whatever asked.
+    pub(crate) processing_requested: bool,
+    /// Rollbacks of its chains read from storage, and carried by the write of
+    /// its next batch.
+    pub(crate) pending_rollback: Option<PendingRollback>,
+    pub(crate) stalled_on_fetch: FetchStall,
 }
 
-impl Processing {
-    pub(crate) fn is_idle(self) -> bool {
-        self == Processing::Idle
+/// The batch a handler thread runs after those JavaScript already holds.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum NextBatch {
+    NotStarted,
+    /// Held while the writes owed hold as many rows and items as the run
+    /// keeps in memory.
+    WaitingForStorageWrites {
+        since_ms: f64,
+    },
+    Building {
+        reorg_epoch: u64,
+    },
+}
+
+impl HandlerThread {
+    pub(crate) fn new(chain_indexes: Vec<usize>) -> HandlerThread {
+        HandlerThread {
+            chain_indexes,
+            next_batch: NextBatch::NotStarted,
+            batches_in_javascript: 0,
+            processing_requested: false,
+            pending_rollback: None,
+            stalled_on_fetch: FetchStall::default(),
+        }
+    }
+
+    pub(crate) fn is_idle(&self) -> bool {
+        self.next_batch == NextBatch::NotStarted && self.batches_in_javascript == 0
     }
 }
 
-/// What a batch that led to finalizing goes on with once it is written.
+/// A step the whole run takes at once, with every handler thread idle.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum AfterFinalize {
-    EmptyBatch { is_realtime_before: bool },
-    BatchWithHandlers { is_realtime_before: bool },
+pub(crate) enum RunStep {
+    /// Storage builds every index the schema promises and commits
+    /// `ready_at`.
+    FinalizingBackfill,
+    /// The last metadata is being written before the process exits.
+    WritingBeforeExit,
 }
 
 /// A built batch, for JavaScript to run, numbered.
 pub(crate) struct BatchRun {
+    /// The handler thread it runs on.
+    pub(crate) thread_index: usize,
     pub(crate) batch: Batch,
     pub(crate) addresses: Vec<RegisteredAddress>,
     /// The rollback executed before it, which its write carries.
@@ -100,6 +125,7 @@ impl BatchRun {
         history_policy: HistoryPolicy,
     ) -> BatchRan {
         let BatchRun {
+            thread_index,
             mut batch,
             addresses,
             rollback,
@@ -109,6 +135,7 @@ impl BatchRun {
         } = self;
         let checkpoints = &mut batch.checkpoints;
         let commit = BatchCommit {
+            thread_index,
             checkpoints: checkpoint_ids
                 .into_iter()
                 .enumerate()
@@ -158,93 +185,157 @@ pub(crate) struct BatchRan {
 }
 
 impl IndexerState {
-    /// Runs batches while there is work. Asked while one runs, the loop goes
-    /// on after it: that batch was built before whatever asked.
-    pub(super) fn kick_processing(&mut self, lent: &Lent) {
-        if self.stopped {
-            return;
-        }
-        if !self.processing.is_idle() {
-            self.processing_requested = true;
-            return;
-        }
-        self.counters.stalled_on_fetch.settle(lent.now_ms);
-        // The first batch always runs: it handles the caught-up exit even
-        // with nothing to process.
-        self.wait_for_event_loop_turn();
+    /// Every handler thread is idle, and the run is taking no step of its own.
+    pub(crate) fn is_processing_idle(&self) -> bool {
+        self.run_step.is_none() && self.every_handler_thread_is_idle()
     }
 
-    fn wait_for_event_loop_turn(&mut self) {
-        self.processing = Processing::WaitingForEventLoopTurn;
-        self.tasks.push(Task::TurnEventLoop);
+    fn every_handler_thread_is_idle(&self) -> bool {
+        self.handler_threads.iter().all(HandlerThread::is_idle)
+    }
+
+    /// The index of the thread that runs the chain's handlers.
+    pub(crate) fn handler_thread_of(&self, chain_index: usize) -> usize {
+        self.handler_threads
+            .iter()
+            .position(|thread| thread.chain_indexes.contains(&chain_index))
+            .unwrap_or_default()
     }
 
     fn is_processing_paused(&self) -> bool {
         self.stopped || self.reorg.is_resolving()
     }
 
-    pub(super) fn turned_event_loop(&mut self, lent: &Lent) {
-        if self.processing == Processing::WaitingForEventLoopTurn {
-            self.build_if_room(lent);
+    /// The step the run owes once no batch is in flight.
+    fn owed_run_step(&self, lent: &Lent) -> Option<RunStep> {
+        if self.phase == Phase::CaughtUp {
+            Some(RunStep::FinalizingBackfill)
+        } else if self.all_processed_to_end_block()
+            && !lent.settings.keep_process_alive
+            && !self.has_exited
+        {
+            Some(RunStep::WritingBeforeExit)
+        } else {
+            None
         }
+    }
+
+    pub(super) fn kick_processing(&mut self, lent: &Lent) {
+        for thread_index in 0..self.handler_threads.len() {
+            self.kick_handler_thread(lent, thread_index);
+        }
+    }
+
+    /// Runs the thread's batches while there is work. Asked while one runs,
+    /// it goes on after it: that batch was built before whatever asked.
+    pub(super) fn kick_handler_thread(&mut self, lent: &Lent, thread_index: usize) {
+        if self.stopped {
+            return;
+        }
+        self.handler_threads[thread_index].processing_requested = true;
+        // The first batch always runs: it takes the steps a resumed run owes
+        // even with nothing to process.
+        if self.is_processing_idle() || self.owed_run_step(lent).is_none() {
+            self.continue_handler_thread(lent, thread_index);
+        }
+    }
+
+    /// Starts the thread's next batch if there is one to build. With a batch
+    /// in JavaScript already, the next is built ahead only once enough items
+    /// wait to fill it: at the head it takes what lands meanwhile instead.
+    fn continue_handler_thread(&mut self, lent: &Lent, thread_index: usize) {
+        if self.is_processing_paused()
+            || self.run_step.is_some()
+            || self.handler_threads[thread_index].next_batch != NextBatch::NotStarted
+        {
+            return;
+        }
+        let thread = &self.handler_threads[thread_index];
+        let has_work = match thread.batches_in_javascript {
+            0 => thread.processing_requested,
+            running if running < MAX_BATCHES_IN_JAVASCRIPT => {
+                self.is_full_batch_ready(lent, thread_index)
+            }
+            _ => false,
+        };
+        if has_work {
+            self.build_if_room(lent, thread_index);
+        }
+    }
+
+    fn is_full_batch_ready(&self, lent: &Lent, thread_index: usize) -> bool {
+        let ready_items: u32 = self.handler_threads[thread_index]
+            .chain_indexes
+            .iter()
+            .map(|&chain_index| {
+                let chain_state = &self.chains[chain_index];
+                lent.chains[chain_index]
+                    .chain_buffer
+                    .count_items_in_block_range(
+                        chain_state.processing_block_number + 1,
+                        chain_state.fetch.buffer_block_number(),
+                    )
+            })
+            .fold(0, u32::saturating_add);
+        ready_items >= lent.settings.batch_size
     }
 
     /// Only a write can free the room the next batch needs, and with no batch
     /// queued the next batch is what the next write takes. A reorg stops the
     /// wait: its rollback drains the queue.
-    fn build_if_room(&mut self, lent: &Lent) {
-        if self.is_processing_paused() {
-            self.go_idle(lent);
-            return;
-        }
+    fn build_if_room(&mut self, lent: &Lent, thread_index: usize) {
         let queue = &self.commits.queue;
-        if queue.has_queued_batch() && queue.staged_rows() >= lent.in_memory_objects_target {
-            if !matches!(self.processing, Processing::WaitingForStorageWrites { .. }) {
-                self.processing = Processing::WaitingForStorageWrites {
+        let has_room =
+            !queue.has_queued_batch() || queue.staged_rows() < lent.in_memory_objects_target;
+        let thread = &mut self.handler_threads[thread_index];
+        thread.stalled_on_fetch.settle(lent.now_ms);
+        if !has_room {
+            if thread.next_batch == NextBatch::NotStarted {
+                thread.next_batch = NextBatch::WaitingForStorageWrites {
                     since_ms: lent.now_ms,
                 };
             }
             return;
         }
-        self.end_storage_wait(lent.now_ms);
-        self.processing_requested = false;
-        let is_in_reorg_threshold_before = self.is_in_reorg_threshold();
-        let is_realtime_before = self.is_realtime();
-        // The transitions below advance the chains for the next round; this
-        // batch is made and processed against them as they are now.
-        let chains: Vec<ChainBeforeBatch> = lent
-            .chains
-            .iter()
-            .zip(&mut self.chains)
-            .map(|(chain, chain_state)| chain_state.before_batch(chain))
-            .collect();
-        self.processing = Processing::BuildingBatch {
+        thread.processing_requested = false;
+        let chain_indexes = thread.chain_indexes.clone();
+        self.end_storage_wait(thread_index, lent.now_ms);
+        self.handler_threads[thread_index].next_batch = NextBatch::Building {
             reorg_epoch: self.reorg_epoch,
-            is_in_reorg_threshold_before,
-            is_realtime_before,
         };
+        // The transitions that follow advance the chains for the next round;
+        // this batch is made and processed against them as they are now.
+        let chains: Vec<ChainBeforeBatch> = chain_indexes
+            .into_iter()
+            .map(|chain_index| self.chains[chain_index].before_batch(&lent.chains[chain_index]))
+            .collect();
         self.tasks.push(Task::BuildBatch {
+            thread_index,
             chains,
-            is_realtime: is_realtime_before,
+            is_realtime: self.is_realtime(),
         });
     }
 
-    fn end_storage_wait(&mut self, now_ms: f64) {
-        if let Processing::WaitingForStorageWrites { since_ms } = self.processing {
+    fn end_storage_wait(&mut self, thread_index: usize, now_ms: f64) {
+        let next_batch = &mut self.handler_threads[thread_index].next_batch;
+        if let NextBatch::WaitingForStorageWrites { since_ms } = *next_batch {
+            *next_batch = NextBatch::NotStarted;
             self.counters.stalled_on_storage_write_seconds += (now_ms - since_ms) / 1000.;
         }
     }
 
     /// `Err(None)`: the run stopped while it was built.
-    pub(super) fn built_batch(&mut self, lent: &Lent, built: Result<Batch, Option<String>>) {
-        let Processing::BuildingBatch {
-            reorg_epoch,
-            is_in_reorg_threshold_before,
-            is_realtime_before,
-        } = self.processing
+    pub(super) fn built_batch(
+        &mut self,
+        lent: &Lent,
+        thread_index: usize,
+        built: Result<Batch, Option<String>>,
+    ) {
+        let NextBatch::Building { reorg_epoch } = self.handler_threads[thread_index].next_batch
         else {
             return;
         };
+        self.handler_threads[thread_index].next_batch = NextBatch::NotStarted;
         let batch = match built {
             Ok(batch) => batch,
             Err(cause) => {
@@ -260,10 +351,10 @@ impl IndexerState {
         // A reorg that began, or a stop, while the items were built removed
         // or replaced what they were built from.
         if self.is_reorg_stale(reorg_epoch) {
-            self.batch_ended(lent, false);
+            self.batch_ended(lent, thread_index, false);
             return;
         }
-        let should_enter_reorg_threshold = !is_in_reorg_threshold_before
+        let should_enter_reorg_threshold = !self.is_in_reorg_threshold()
             && lent.settings.should_rollback_on_reorg
             && self.is_ready_to_enter_reorg_threshold(lent.chains, &batch);
         if should_enter_reorg_threshold {
@@ -277,19 +368,15 @@ impl IndexerState {
             // A backfill that reached the head and died before finalizing
             // resumes here, still owing the schema its deferred indexes.
             self.mark_caught_up_if_settled(lent.chains);
-            if self.should_finalize_indexes() {
-                self.start_finalize(lent, AfterFinalize::EmptyBatch { is_realtime_before });
-            } else {
-                self.after_empty_batch(lent, is_realtime_before);
-            }
+            self.batch_ended(lent, thread_index, false);
             return;
         }
 
-        for (chain, chain_state) in lent.chains.iter().zip(&mut self.chains) {
-            chain_state.advance_after_batch(chain, &batch);
+        for after in &batch.progressed_chains {
+            if let Some(chain_index) = lent.chain_index(after.chain_id) {
+                self.chains[chain_index].advance_after_batch(after);
+            }
         }
-        // The next batch's items build while this one's handlers run.
-        self.prebuild_next_batch(lent);
         // A response landing mid-batch commits only fetch-frontier fields,
         // and the batch's progress only progress fields.
         self.plan_fetch(lent);
@@ -304,7 +391,7 @@ impl IndexerState {
         // Numbered when it is handed over: a batch carries the rollback
         // executed before it, whose diff takes the first ids, and a reorg
         // found later drains it before it reads storage.
-        let rollback = self.commits.pending_rollback.take();
+        let rollback = self.handler_threads[thread_index].pending_rollback.take();
         let diff_blocks = rollback
             .as_ref()
             .map_or(&[][..], |rollback| rollback.diff_blocks.as_slice());
@@ -321,8 +408,9 @@ impl IndexerState {
             }
         }
         let is_realtime = self.chains.iter().all(ChainState::is_ready);
-        self.processing = Processing::RunningHandlers { is_realtime_before };
+        self.handler_threads[thread_index].batches_in_javascript += 1;
         self.tasks.push(Task::RunBatch(Box::new(BatchRun {
+            thread_index,
             batch,
             addresses,
             rollback,
@@ -330,13 +418,17 @@ impl IndexerState {
             checkpoint_ids,
             is_realtime,
         })));
+        self.continue_handler_thread(lent, thread_index);
     }
 
     /// `Err(None)`: the run stopped while JavaScript ran it.
-    pub(super) fn ran_batch(&mut self, lent: &Lent, ran: Result<Box<BatchRan>, Option<String>>) {
-        let Processing::RunningHandlers { is_realtime_before } = self.processing else {
-            return;
-        };
+    pub(super) fn ran_batch(
+        &mut self,
+        lent: &Lent,
+        thread_index: usize,
+        ran: Result<Box<BatchRan>, Option<String>>,
+    ) {
+        self.handler_threads[thread_index].batches_in_javascript -= 1;
         let ran = match ran {
             Ok(ran) => *ran,
             Err(cause) => {
@@ -359,152 +451,134 @@ impl IndexerState {
         self.write_commit(lent, commit);
         self.processed_batches_count += 1;
         // Progress applied during a reorg too, so the rollback diff is
-        // computed against it; the loop then hands off to the rollback. A
+        // computed against it; the thread then hands off to the rollback. A
         // stopped run writes nothing more, so it has nothing to finalize or
         // exit after.
         self.apply_batch_progress(lent, &batch);
-        if self.is_processing_paused() {
-            self.batch_ended(lent, true);
-            return;
-        }
-        drop(batch);
-        self.report_finished(lent.chains);
-        if self.should_finalize_indexes() {
-            self.start_finalize(
-                lent,
-                AfterFinalize::BatchWithHandlers { is_realtime_before },
-            );
-        } else {
-            self.after_ran_batch(lent, is_realtime_before);
-        }
+        self.batch_ended(lent, thread_index, true);
     }
 
     fn batch_failed(&mut self, lent: &Lent, cause: Option<String>) {
         if let Some(cause) = cause {
             self.fail(lent, Failure::unexpected(cause));
         }
-        self.processing = Processing::Idle;
     }
 
-    fn after_empty_batch(&mut self, lent: &Lent, is_realtime_before: bool) {
-        self.switch_to_realtime_source(lent, is_realtime_before);
-        // Resumed from storage, everything may already be processed.
-        self.report_finished(lent.chains);
-        if self.all_processed_to_end_block() && !self.may_stay_up(lent.settings.keep_process_alive)
-        {
-            self.start_exit(lent, false);
-        } else {
-            self.batch_ended(lent, false);
-        }
-    }
-
-    fn after_ran_batch(&mut self, lent: &Lent, is_realtime_before: bool) {
-        self.switch_to_realtime_source(lent, is_realtime_before);
-        let all_caught_up = self.all_processed_to_end_block();
-        if all_caught_up && !self.may_stay_up(lent.settings.keep_process_alive) {
-            self.start_exit(lent, true);
+    /// What follows a batch, or the build of one with nothing in it: the
+    /// step the run owes once every thread is idle, or the thread's next
+    /// batch. Another follows while the last one moved chains or the thread
+    /// was asked for again; otherwise it idles until a producer kicks it.
+    fn batch_ended(&mut self, lent: &Lent, thread_index: usize, progressed: bool) {
+        self.handler_threads[thread_index].processing_requested |= progressed;
+        if self.is_processing_paused() {
+            // A reorg detected mid-batch parks its rollback until processing
+            // is idle.
+            self.advance_rollback(lent);
             return;
         }
-        if !all_caught_up
-            && lent.settings.exit_after_first_event_block
+        // Resumed from storage, everything may already be processed.
+        self.report_finished(lent.chains);
+        match self.owed_run_step(lent) {
+            Some(step) => {
+                if self.is_processing_idle() {
+                    self.start_run_step(lent, step);
+                }
+            }
+            None => {
+                if self.has_found_no_events(lent) {
+                    self.fail(lent, Failure::new(NO_EVENTS_MESSAGE, None));
+                    return;
+                }
+                if progressed {
+                    self.stage_chain_meta(lent);
+                }
+                self.continue_handler_thread(lent, thread_index);
+                self.mark_stalled_on_fetch(lent, thread_index);
+            }
+        }
+    }
+
+    /// Auto-exit reached the head with no event to set its end block at.
+    fn has_found_no_events(&self, lent: &Lent) -> bool {
+        lent.settings.exit_after_first_event_block
             && self
                 .chains
                 .iter()
                 .all(ChainState::is_at_head_without_end_block)
-        {
-            self.fail(lent, Failure::new(NO_EVENTS_MESSAGE, None));
-        } else {
-            self.stage_chain_meta(lent);
-        }
-        self.batch_ended(lent, true);
     }
 
-    /// Catching up switches the active source (sync to live): the waiter
-    /// parked during backfill is bound to the old one.
-    fn switch_to_realtime_source(&mut self, lent: &Lent, is_realtime_before: bool) {
-        if !is_realtime_before && self.is_realtime() {
-            self.invalidate_inflight_fetches();
-            self.plan_fetch(lent);
-        }
-    }
-
-    /// Another batch follows while the last one moved chains or the loop was
-    /// asked for again; otherwise the loop idles until a producer kicks it.
-    fn batch_ended(&mut self, lent: &Lent, progressed: bool) {
-        if self.is_processing_paused() {
-            self.go_idle(lent);
-        } else if progressed || self.processing_requested {
-            self.wait_for_event_loop_turn();
-        } else {
-            self.go_idle(lent);
-        }
-    }
-
-    fn go_idle(&mut self, lent: &Lent) {
-        self.end_storage_wait(lent.now_ms);
-        self.processing = Processing::Idle;
-        if !self.reported_arrival_at_head
-            && self.hold_realtime
-            && self.has_arrived_at_head(lent.chains)
-        {
-            self.reported_arrival_at_head = true;
-            self.tasks.push(Task::TellArrivedAtHead);
-        }
-        let is_resolving_reorg = self.reorg.is_resolving();
-        // Only a stall on fetching while some chain still has blocks to
-        // bring in: otherwise it idles at the tip.
-        if !is_resolving_reorg
-            && !self.stopped
-            && !self
-                .chains
+    /// Only a stall on fetching while some chain of the thread still has
+    /// blocks to bring in: otherwise it idles at the tip.
+    fn mark_stalled_on_fetch(&mut self, lent: &Lent, thread_index: usize) {
+        let thread = &mut self.handler_threads[thread_index];
+        if thread.is_idle()
+            && !thread
+                .chain_indexes
                 .iter()
-                .all(|chain_state| chain_state.fetch.is_fetching_at_head())
+                .all(|&chain_index| self.chains[chain_index].fetch.is_fetching_at_head())
         {
-            self.counters.stalled_on_fetch.mark(lent.now_ms);
-        }
-        // A reorg detected mid-batch parks its rollback until the loop idles.
-        if is_resolving_reorg {
-            self.advance_rollback(lent);
+            thread.stalled_on_fetch.mark(lent.now_ms);
         }
     }
 
     /// A write or a prune ended: a wait on writes may be over.
     pub(super) fn commits_moved(&mut self, lent: &Lent) {
-        match self.processing {
-            Processing::WaitingForStorageWrites { .. } => self.build_if_room(lent),
-            Processing::FinalizingBackfill(after) if self.commits_idle() => match after {
-                AfterFinalize::EmptyBatch { is_realtime_before } => {
-                    self.after_empty_batch(lent, is_realtime_before);
-                }
-                AfterFinalize::BatchWithHandlers { is_realtime_before } => {
-                    self.after_ran_batch(lent, is_realtime_before);
-                }
-            },
-            Processing::WritingBeforeExit { progressed } if self.commits_idle() => {
+        match self.run_step {
+            Some(RunStep::FinalizingBackfill) if self.commits_idle() => {
+                self.run_step = None;
+                // Takes over the waits for a new block, which watch the
+                // backfill's sources.
+                self.plan_fetch(lent);
+                self.run_step_ended(lent);
+            }
+            Some(RunStep::WritingBeforeExit) if self.commits_idle() => {
+                self.run_step = None;
                 // A reorg found while it drained parks a rollback to recover
                 // instead.
-                if !self.reorg.is_resolving() {
+                if self.reorg.is_resolving() {
+                    self.advance_rollback(lent);
+                } else {
                     self.has_exited = true;
                     self.tasks.push(Task::TellExit);
                 }
-                self.batch_ended(lent, progressed);
             }
-            Processing::Idle
-            | Processing::WaitingForEventLoopTurn
-            | Processing::BuildingBatch { .. }
-            | Processing::RunningHandlers { .. }
-            | Processing::FinalizingBackfill(_)
-            | Processing::WritingBeforeExit { .. } => {}
+            Some(RunStep::FinalizingBackfill | RunStep::WritingBeforeExit) => {}
+            None => {
+                for thread_index in 0..self.handler_threads.len() {
+                    if matches!(
+                        self.handler_threads[thread_index].next_batch,
+                        NextBatch::WaitingForStorageWrites { .. }
+                    ) {
+                        self.build_if_room(lent, thread_index);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Every thread goes on with what was held for the step, or with the next
+    /// step owed.
+    fn run_step_ended(&mut self, lent: &Lent) {
+        for thread_index in 0..self.handler_threads.len() {
+            if self.is_processing_paused() || self.run_step.is_some() {
+                break;
+            }
+            self.batch_ended(lent, thread_index, true);
+        }
+        self.advance_rollback(lent);
+    }
+
+    fn start_run_step(&mut self, lent: &Lent, step: RunStep) {
+        match step {
+            RunStep::FinalizingBackfill => self.start_finalize(lent),
+            RunStep::WritingBeforeExit => self.start_exit(lent),
         }
     }
 
     /// The FinalizingIndexes phase: processing is paused while storage builds
     /// every index the schema promises these chains and commits their
     /// `ready_at`, once everything before it is written.
-    fn start_finalize(&mut self, lent: &Lent, after: AfterFinalize) {
-        // Whatever brought the process here, its chains say where they
-        // finished before it says what it does about that.
-        self.report_finished(lent.chains);
+    fn start_finalize(&mut self, lent: &Lent) {
         let chain_ids: Vec<u64> = lent
             .chains
             .iter()
@@ -521,15 +595,11 @@ impl IndexerState {
             "Building database indexes. Indexing is paused until they are ready, which can take a while on a large database.",
             &params,
         );
-        self.processing = Processing::FinalizingBackfill(after);
+        self.run_step = Some(RunStep::FinalizingBackfill);
         self.write_commit(lent, Commit::Finalize { chain_ids });
     }
 
-    fn start_exit(&mut self, lent: &Lent, progressed: bool) {
-        if self.has_exited {
-            self.batch_ended(lent, progressed);
-            return;
-        }
+    fn start_exit(&mut self, lent: &Lent) {
         // A test indexer run fails rather than succeed when an item it
         // simulated never reached a handler: dead test input.
         let undelivered: Vec<(u64, Vec<usize>)> = lent
@@ -542,63 +612,28 @@ impl IndexerState {
             .collect();
         if let Some(message) = undelivered_message(&undelivered) {
             self.fail(lent, Failure::new(message, None));
-            self.batch_ended(lent, progressed);
             return;
         }
         // The last metadata goes out now, not after the throttle's interval.
         self.stage_chain_meta_rows(lent.chains);
-        self.processing = Processing::WritingBeforeExit { progressed };
+        self.run_step = Some(RunStep::WritingBeforeExit);
         self.write_commit(lent, Commit::ChainMeta(Vec::new()));
         // With no metadata changed there is nothing to wait for.
         self.commits_moved(lent);
     }
 
-    /// The run stopped: a wait on writes is never answered.
-    pub(super) fn stop_processing(&mut self, now_ms: f64) {
-        if matches!(
-            self.processing,
-            Processing::WaitingForStorageWrites { .. }
-                | Processing::FinalizingBackfill(_)
-                | Processing::WritingBeforeExit { .. }
-        ) {
-            self.end_storage_wait(now_ms);
-            self.processing = Processing::Idle;
+    /// Nothing waits on a write while a reorg resolves or once the run
+    /// stopped: its rollback drains the queue, or nothing more is written.
+    pub(super) fn abandon_storage_waits(&mut self, now_ms: f64) {
+        for thread_index in 0..self.handler_threads.len() {
+            self.end_storage_wait(thread_index, now_ms);
         }
     }
 
-    /// Builds ahead the items of the chain the next batch starts with.
-    fn prebuild_next_batch(&mut self, lent: &Lent) {
-        let target_items = lent.settings.batch_size;
-        let inputs: Vec<_> = lent
-            .chains
-            .iter()
-            .zip(&self.chains)
-            .map(|(chain, chain_state)| batch::ChainOrderInput {
-                buffer: &chain.chain_buffer,
-                buffer_block_number: chain_state.fetch.buffer_block_number(),
-                progress_percentage: chain_state.progress_percentage(chain),
-                progress_block_number: chain_state.processing_block_number,
-            })
-            .collect();
-        let order = batch::sort_for_batch(&inputs, target_items);
-        let Some(&first) = order.first() else {
-            return;
-        };
-        let input = &inputs[first];
-        let from_block = input.progress_block_number + 1;
-        let max_block = input.buffer_block_number;
-        if input
-            .buffer
-            .count_items_in_block_range(from_block, max_block)
-            == 0
-        {
-            self.chains[first].prebuilt = None;
-            return;
-        }
-        let (prebuilt, prebuild) =
-            Prebuild::start(input.buffer.clone(), from_block, max_block, target_items);
-        self.chains[first].prebuilt = Some(prebuilt);
-        self.tasks.push(Task::Prebuild(prebuild));
+    /// The run stopped: a wait on writes is never answered.
+    pub(super) fn stop_processing(&mut self, now_ms: f64) {
+        self.abandon_storage_waits(now_ms);
+        self.run_step = None;
     }
 }
 

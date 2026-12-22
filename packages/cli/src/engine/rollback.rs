@@ -1,5 +1,5 @@
 //! Rolling back on a reorg, decided with no I/O: find how deep it goes, wait
-//! for the batch in flight, drain the writes owed, read where storage lands,
+//! for the batches in flight, drain the writes owed, read where storage lands,
 //! rewind every chain, then hand JavaScript what it restores. Its executor is
 //! `rollback_executor.rs`.
 
@@ -19,6 +19,8 @@ use crate::logger::Level;
 /// restores: then it becomes the pending rollback the next write carries.
 #[derive(Debug, PartialEq)]
 pub(crate) struct RolledBack {
+    /// The reorged chain's handler thread, whose next batch carries it.
+    thread_index: usize,
     floors: RollbackFloors,
     progress: Vec<ChainProgress>,
     removed_addresses: Vec<AddressKey>,
@@ -77,10 +79,12 @@ pub(crate) struct RollbackReadDone {
 /// What JavaScript reloads: the rows below `bounds`, and every chain's
 /// progress after the rollback.
 pub(crate) struct LoadRollback {
+    /// The reorged chain's handler thread.
+    pub(crate) thread_index: usize,
     pub(crate) bounds: Frontier,
     /// The chains whose committed progress moved, where it stands now.
     pub(crate) progressed: Vec<ChainProgress>,
-    /// By chain id: every chain's committed progress block, after and before.
+    /// By chain id: each of the thread's chains' committed progress block, after and before.
     pub(crate) committed_blocks: Vec<(u64, i64)>,
     pub(crate) blocks_before: Vec<(u64, i64)>,
 }
@@ -100,14 +104,16 @@ impl IndexerState {
         };
         self.invalidate_inflight_fetches();
         self.reorg_epoch += 1;
-        if let Some(pending) = &self.commits.pending_rollback {
+        self.abandon_storage_waits(lent.now_ms);
+        let thread = &self.handler_threads[self.handler_thread_of(chain_index)];
+        if let Some(pending) = &thread.pending_rollback {
             for (chain, chain_state) in lent.chains.iter().zip(&mut self.chains) {
                 let diff = pending.events_processed_diff.get(&chain.config.chain_id);
                 chain_state.prepare_reorg(diff.copied());
             }
         }
         // Settled here, or the rollback would count as a stall on fetching.
-        self.counters.stalled_on_fetch.settle(lent.now_ms);
+        self.settle_fetch_stalls(lent.now_ms);
         // The reorg block itself always rolls back: sources may disagree on
         // the head's hash.
         self.tasks.push(Task::FindReorgDepth {
@@ -136,7 +142,7 @@ impl IndexerState {
             chain_id,
             target_block_number,
         };
-        if !self.processing.is_idle() {
+        if !self.is_processing_idle() {
             lent.logger.log(
                 Level::TRACE,
                 "Waiting for batch to finish processing before executing rollback",
@@ -146,8 +152,13 @@ impl IndexerState {
         self.advance_rollback(lent);
     }
 
+    fn reorged_handler_thread(&self, lent: &Lent, chain_id: u64) -> usize {
+        lent.chain_index(chain_id)
+            .map_or(0, |chain_index| self.handler_thread_of(chain_index))
+    }
+
     /// Moves the reorg being resolved on as far as it goes without I/O: once
-    /// the batch in flight ends, the rollback starts; once the writes owed
+    /// the batches in flight end, the rollback starts; once the writes owed
     /// land, storage is read.
     pub(super) fn advance_rollback(&mut self, lent: &Lent) {
         if self.stopped {
@@ -158,7 +169,7 @@ impl IndexerState {
             target_block_number,
         } = self.reorg
         {
-            if !self.processing.is_idle() {
+            if !self.is_processing_idle() {
                 return;
             }
             lent.logger
@@ -176,7 +187,10 @@ impl IndexerState {
             // write commits. Everything queued before it lands first: the
             // target checkpoint, the progress diff and the restored rows are
             // read from one state of storage.
-            self.tasks.push(Task::TellRollbackStarted { chain_id });
+            self.tasks.push(Task::TellRollbackStarted {
+                thread_index: self.reorged_handler_thread(lent, chain_id),
+                chain_id,
+            });
         }
         if let Reorg::Draining {
             chain_id,
@@ -187,6 +201,11 @@ impl IndexerState {
             if !self.commits_idle() {
                 return;
             }
+            let thread = &self.handler_threads[self.reorged_handler_thread(lent, chain_id)];
+            let pending_floors = thread
+                .pending_rollback
+                .as_ref()
+                .map(|pending| pending.floors.clone());
             self.reorg = Reorg::ReadingRollbackFromStorage {
                 chain_id,
                 target_block_number,
@@ -202,11 +221,7 @@ impl IndexerState {
                     .map(|chain| chain.config.chain_id)
                     .collect(),
                 committed_position: self.commits.ids.committed_position(chain_id),
-                pending_floors: self
-                    .commits
-                    .pending_rollback
-                    .as_ref()
-                    .map(|pending| pending.floors.clone()),
+                pending_floors,
             }));
         }
     }
@@ -286,14 +301,16 @@ impl IndexerState {
                 );
             }
         }
-        let committed_blocks: Vec<(u64, i64)> = lent
-            .chains
+        // A rollback stays within the reorged chain's thread: one that can
+        // reach other chains' rows has every chain on one thread.
+        let thread_index = self.reorged_handler_thread(lent, reorg_chain_id);
+        let committed_blocks: Vec<(u64, i64)> = self.handler_threads[thread_index]
+            .chain_indexes
             .iter()
-            .zip(&self.chains)
-            .map(|(chain, chain_state)| {
+            .map(|&chain_index| {
                 (
-                    chain.config.chain_id,
-                    chain_state.committed_progress_block_number,
+                    lent.chains[chain_index].config.chain_id,
+                    self.chains[chain_index].committed_progress_block_number,
                 )
             })
             .collect();
@@ -305,6 +322,7 @@ impl IndexerState {
             .filter(|(chain_id, _)| floors.checkpoints.contains_key(chain_id))
             .collect();
         self.tasks.push(Task::LoadRollback(LoadRollback {
+            thread_index,
             bounds: floors.checkpoints.clone(),
             progressed: progress.clone(),
             committed_blocks,
@@ -313,6 +331,7 @@ impl IndexerState {
         self.reorg = Reorg::LoadingRollbackInJavaScript {
             started_ms,
             rolled_back: Box::new(RolledBack {
+                thread_index,
                 floors,
                 progress,
                 removed_addresses,
@@ -333,6 +352,7 @@ impl IndexerState {
             return;
         };
         let RolledBack {
+            thread_index,
             floors,
             progress,
             removed_addresses,
@@ -342,14 +362,19 @@ impl IndexerState {
         self.counters.rollback_seconds += (lent.now_ms - started_ms) / 1000.;
         self.counters.rollback_count += 1;
         self.counters.rollback_events_count += events_processed_diff.values().sum::<f64>();
-        self.keep_pending_rollback(PendingRollback {
+        let rollback = PendingRollback {
             floors,
             progress,
             removed_addresses,
             diff_blocks,
             cancelled_at,
             events_processed_diff,
-        });
+        };
+        let pending = &mut self.handler_threads[thread_index].pending_rollback;
+        match pending {
+            Some(pending) => pending.merge(rollback),
+            None => *pending = Some(rollback),
+        }
         self.plan_fetch(lent);
         self.kick_processing(lent);
         // A contractRegister run that ended during the rollback was dropped;

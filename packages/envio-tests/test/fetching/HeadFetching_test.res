@@ -293,9 +293,16 @@ describe("Fetching at the head with a config partition over the address cap", ()
     ~maxAddrInPartition=1,
     async (~t, ~indexer, ~source) => {
       let sourceMock = source(1337)
+      // Held so the chain learns of block 301 before it has processed anything:
+      // what it processed sizes the queries it sends side by side.
+      let holdProcessing = ScriptedSource.Gate.make()
+      let firstPair = {
+        ...pairCreatedAt(10, address(1)),
+        ScriptedSource.handler: _ => holdProcessing.wait(),
+      }
       sourceMock.resolveGetHeightOrThrow(300)
       await sourceMock.expectItemsQueries([
-        {fromBlock: 1, address: factory, reply: upTo(~items=[pairCreatedAt(10, address(1))], 300)},
+        {fromBlock: 1, address: factory, reply: upTo(~items=[firstPair], 300)},
         {fromBlock: 1, address: oracle, reply: upTo(300)},
         {fromBlock: 1, reply: upTo(300)},
       ])
@@ -325,6 +332,7 @@ describe("Fetching at the head with a config partition over the address cap", ()
         {fromBlock: 251, toBlock: Bounded(300), reply: LeavePending},
         {fromBlock: 251, address: address(1), reply: LeavePending},
       ])
+      holdProcessing.release()
       await indexer.getBatchWritePromise()
 
       t.expect(

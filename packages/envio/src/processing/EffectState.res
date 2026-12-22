@@ -1,18 +1,20 @@
 // Owns all per-(effect, scope) runtime state and its lifecycle. A single store
-// of tables holds the cache alongside the counters and rate-limit window that
-// must outlive a rollback; `resetForRollback` clears only the cache in place so
-// that survival is structural rather than remembered.
+// of tables holds the cache alongside the counters that must outlive a
+// rollback; `resetForRollback` clears only the cache in place so that survival
+// is structural rather than remembered.
 
-// Per-scope rate-limit window and queue. A chain-scoped effect gets one of
-// these per chain, so each chain's throughput is independent.
-type effectRateLimitState = {
+// An effect's rate limit in one scope. Rust counts the calls, so every handler
+// thread takes them from the same window. A chain-scoped effect gets a window
+// per chain, so each chain's throughput is independent.
+type effectRateLimit = {
   callsPerDuration: int,
   durationMs: int,
-  mutable availableCalls: int,
-  mutable windowStartTime: float,
+  // How long the current window stayed open when slots were last taken.
+  mutable windowEndsInMs: float,
   mutable nextWindowPromise: option<promise<unit>>,
   // The run's clock: a test on virtual time opens the next window by advancing.
   clock: Clock.t,
+  runtime: Runtime.t,
 }
 
 // Per-(effect, scope) counters rendered into the envio_effect_* metrics. Live
@@ -74,7 +76,7 @@ type effectCacheInMemTable = {
   // chain-scoped cache for the same effect stay isolated.
   scope: Internal.chainScope,
   table: Table.table,
-  rateLimitState: option<effectRateLimitState>,
+  rateLimit: option<effectRateLimit>,
   stats: effectStats,
 }
 
@@ -90,16 +92,18 @@ type unregisteredCacheCount = {
 
 type t = {
   // The single per-(effect, scope) store. Cache-derived fields are cleared on
-  // rollback; stats and the rate-limit window survive because the table does.
+  // rollback; stats survive because the table does.
   tables: dict<effectCacheInMemTable>,
   unregisteredCacheCounts: dict<unregisteredCacheCount>,
   clock: Clock.t,
+  runtime: Runtime.t,
 }
 
-let make = (~clock=Clock.real, ()): t => {
+let make = (~clock=Clock.real, ~runtime): t => {
   tables: Dict.make(),
   unregisteredCacheCounts: Dict.make(),
   clock,
+  runtime,
 }
 
 let setUnregisteredCacheCount = (self: t, ~effectName, ~scope, ~count) => {
@@ -262,16 +266,16 @@ let getTable = (self: t, ~effect: Internal.effect, ~scope: Internal.chainScope) 
       self.unregisteredCacheCounts->Utils.Dict.deleteInPlace(tableName)
     | None => ()
     }
-    let rateLimitState = switch effect.rateLimit {
+    let rateLimit = switch effect.rateLimit {
     | None => None
     | Some({callsPerDuration, durationMs}) =>
       Some({
         callsPerDuration,
         durationMs,
-        availableCalls: callsPerDuration,
-        windowStartTime: self.clock.now(),
+        windowEndsInMs: 0.,
         nextWindowPromise: None,
         clock: self.clock,
+        runtime: self.runtime,
       })
     }
     let inMemTable: effectCacheInMemTable = {
@@ -282,7 +286,7 @@ let getTable = (self: t, ~effect: Internal.effect, ~scope: Internal.chainScope) 
       effect,
       scope,
       table: Internal.makeCacheTable(~effectName=effect.name, ~scope),
-      rateLimitState,
+      rateLimit,
       stats,
     }
     self.tables->Dict.set(tableName, inMemTable)
@@ -294,40 +298,40 @@ let getTable = (self: t, ~effect: Internal.effect, ~scope: Internal.chainScope) 
 // new window once the last one ended. Returns how many it took: all of them
 // without a rate limit.
 let takeRateLimitSlots = (inMemTable: effectCacheInMemTable, ~wanted) =>
-  switch inMemTable.rateLimitState {
+  switch inMemTable.rateLimit {
   | None => wanted
-  | Some(state) =>
-    let now = state.clock.now()
-    if now >= state.windowStartTime +. state.durationMs->Int.toFloat {
-      state.availableCalls = state.callsPerDuration
-      state.windowStartTime = now
-      state.nextWindowPromise = None
-    }
-    let granted = Math.Int.min(state.availableCalls, wanted)
-    state.availableCalls = state.availableCalls - granted
+  | Some(rateLimit) =>
+    let {granted, windowEndsInMs} =
+      rateLimit.runtime->Runtime.takeRateLimitSlots(
+        rateLimit.clock.native(),
+        ~limit=inMemTable.table.tableName,
+        ~callsPerDuration=rateLimit.callsPerDuration,
+        ~durationMs=rateLimit.durationMs,
+        ~wanted,
+      )
+    rateLimit.windowEndsInMs = windowEndsInMs
     granted
   }
 
 // Resolves when the rate limit's next window opens: one timer per window,
-// whoever waits on it. Its wait counts once toward the queue-wait metric.
+// whoever waits on it. Its wait counts once toward the queue-wait metric. Asked
+// right after `takeRateLimitSlots` left calls without a slot.
 let nextRateLimitWindow = (inMemTable: effectCacheInMemTable) =>
-  switch inMemTable.rateLimitState {
+  switch inMemTable.rateLimit {
   | None => Promise.resolve()
-  | Some(state) =>
-    switch state.nextWindowPromise {
+  | Some(rateLimit) =>
+    switch rateLimit.nextWindowPromise {
     | Some(nextWindow) => nextWindow
     | None =>
-      let millisUntilReset =
-        (state.windowStartTime +. state.durationMs->Int.toFloat -. state.clock.now())->Float.toInt
+      let waitMs = rateLimit.windowEndsInMs->Math.ceil->Float.toInt
       let nextWindow =
-        state.clock
-        ->Clock.delay(~label="effect rate limit window", millisUntilReset)
-        ->Promise.thenResolve(() =>
-          if millisUntilReset > 0 {
-            inMemTable.stats->addQueueWaitSeconds(~seconds=millisUntilReset->Int.toFloat /. 1000.)
-          }
-        )
-      state.nextWindowPromise = Some(nextWindow)
+        rateLimit.clock
+        ->Clock.delay(~label="effect rate limit window", waitMs)
+        ->Promise.thenResolve(() => {
+          rateLimit.nextWindowPromise = None
+          inMemTable.stats->addQueueWaitSeconds(~seconds=waitMs->Int.toFloat /. 1000.)
+        })
+      rateLimit.nextWindowPromise = Some(nextWindow)
       nextWindow
     }
   }
@@ -335,8 +339,8 @@ let nextRateLimitWindow = (inMemTable: effectCacheInMemTable) =>
 let forEach = (self: t, fn) => self.tables->Utils.Dict.forEach(fn)
 
 // Clear the cache-derived fields on every table in place. The cache is
-// re-derivable from the db, but stats and the rate-limit window must survive a
-// reorg, so the table object (their owner) is kept and only its cache reset.
+// re-derivable from the db, but stats must survive a reorg, so the table object
+// (their owner) is kept and only its cache reset.
 let resetForRollback = (self: t) =>
   self.tables->Utils.Dict.forEach(t => {
     t.dict = Dict.make()

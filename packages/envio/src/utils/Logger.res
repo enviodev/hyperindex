@@ -187,6 +187,12 @@ let flush = (logger: t) => {
   logger.output.native->nativeFlush
 }
 
+// The same logger without the lines that report no error.
+let errorsOnly = (logger: t) => {
+  ...logger,
+  minLevel: Math.Int.max(logger.minLevel, levelSeverity(#error)),
+}
+
 let loggers: array<t> = []
 
 // Lines are written off the JS thread, so the ones still waiting when the

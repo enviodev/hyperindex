@@ -1,10 +1,8 @@
 open Vitest
 
 // https://github.com/enviodev/hyperindex/issues/1862
-// A process of a split run resumes only the chains it drives. Its supervisor
-// adds every worker's effect cache counts up, as each chain's cache belongs to
-// one worker alone: a worker that read its sibling's would have the sibling's
-// rows counted twice.
+// A process of `envio start --chain` resumes only the chains it drives: one that
+// read its sibling's effect caches would have their rows counted twice.
 
 let chainYaml = chainId =>
   `
@@ -18,7 +16,6 @@ let chainYaml = chainId =>
         address: "0x0000000000000000000000000000000000000001"`
 
 let scenario = Scenario.make(
-  ~supervised=false,
   ~configYaml=`
 name: isolated-resume-scope
 disable_default_cross_chain: true
@@ -49,10 +46,8 @@ indexer.onEvent({ contract: "Token", event: "Transfer" }, async ({ event, contex
 `,
 )
 
-// Every worker reads a cross-chain cache's rows when it starts: the supervisor
-// counts them once, and adds each worker's own writes on top.
+// Every process reads a cross-chain cache's rows when it starts.
 let crossChainScenario = Scenario.make(
-  ~supervised=false,
   ~configYaml=`
 name: isolated-resume-cross-chain-cache
 disable_default_cross_chain: true
@@ -130,7 +125,7 @@ describe("A process resuming part of a split run", () => {
   )
 
   crossChainScenario->Scenario.it(
-    "has its supervisor count a cross-chain cache's stored rows once",
+    "counts a cross-chain cache's stored rows, whichever chain wrote them",
     ~sources=[{chain: 1}, {chain: 137}],
     async (~t, ~indexer, ~source) => {
       let (source1, source137) = (source(1), source(137))
@@ -157,20 +152,10 @@ describe("A process resuming part of a split run", () => {
       ))
       await indexer.waitUntilIdle()
 
-      // Each worker reports the stored rows as held at its start, which is
-      // what the supervisor's merge counts once: Rust's merge tests cover that.
-      let effects = snapshot =>
-        (snapshot->IndexerRunner.reported).host.effects->Array.map(
-          effect => (effect.effect, effect.scope, effect.cacheCount, effect.cacheCountAtStart),
-        )
-      let worker1 = await indexer.restart(~chains=[ChainId.fromInt(1)], ())
-      let snapshot1 = worker1.snapshot()
-      let worker137 = await worker1.restart(~chains=[ChainId.fromInt(137)], ())
-
-      t.expect((snapshot1->effects, worker137.snapshot()->effects)).toEqual((
-        [("shared", "crossChain", Some(3), 3)],
-        [("shared", "crossChain", Some(3), 3)],
-      ))
+      let resumed = await indexer.restart(~chains=[ChainId.fromInt(1)], ())
+      t.expect(await resumed.metric("envio_effect_cache")).toEqual([
+        {value: "3", labels: dict{"effect": "shared", "scope": "crossChain"}},
+      ])
     },
   )
 })

@@ -212,7 +212,6 @@ fn renders_every_metric_family_from_a_fully_populated_snapshot() {
         elapsed_seconds: 123.456,
         target_buffer_size: 5000.,
         is_in_reorg_threshold: true,
-        has_arrived_at_head: true,
         rollback_enabled: true,
         max_batch_size: 5000,
         processing_stalled_on_fetch_seconds: 6.02,
@@ -346,15 +345,6 @@ fn renders_every_metric_family_from_a_fully_populated_snapshot() {
     );
 }
 
-fn run_reading() -> RunReading {
-    RunReading {
-        start_time: 1000.,
-        metric_time: 5000.,
-        elapsed_seconds: 9.,
-        target_buffer_size: 100.,
-    }
-}
-
 fn handler(event: &str, processing_count: f64) -> HandlerMetrics {
     HandlerMetrics {
         contract: "Token".to_string(),
@@ -397,107 +387,38 @@ fn with_effects(effects: Vec<EffectMetrics>) -> Snapshot {
 
 // https://github.com/enviodev/hyperindex/issues/1862
 #[test]
-fn counts_the_rows_workers_of_a_cross_chain_cache_started_from_once() {
-    let merged = merge(
-        &[
-            with_effects(vec![effect(Some(7.), 5.)]),
-            with_effects(vec![effect(Some(6.), 5.)]),
-        ],
-        &run_reading(),
-    );
+fn counts_the_rows_threads_of_a_cross_chain_cache_started_from_once() {
+    let with_effect = |cache_count| HostCounters {
+        effects: vec![effect(Some(cache_count), 5.)],
+        ..HostCounters::default()
+    };
+    let merged = merge_host_counters(vec![with_effect(7.), with_effect(6.)]);
     // 5 stored rows, then 2 and 1 written by each.
-    assert_eq!(merged.host.effects[0].cache_count, Some(8.));
+    assert_eq!(merged.effects[0].cache_count, Some(8.));
 }
 
 #[test]
-fn returns_one_workers_snapshot_unchanged_taking_the_clock_from_the_run() {
-    let only = Snapshot {
-        start_time: 777.,
-        metric_time: 888.,
-        elapsed_seconds: 42.,
-        max_batch_size: 5000,
-        chains: vec![chain(1, 400)],
-        host: HostCounters {
-            processing_seconds: 1.5,
-            handlers: vec![handler("Transfer", 4.)],
-            effects: vec![effect(Some(7.), 0.)],
-            ..HostCounters::default()
-        },
-        ..Snapshot::default()
+fn sums_what_the_handler_threads_count_under_the_same_name() {
+    let first = HostCounters {
+        processing_seconds: 1.5,
+        handlers: vec![handler("Transfer", 4.)],
+        effects: vec![effect(Some(7.), 0.)],
+        ..HostCounters::default()
+    };
+    let second = HostCounters {
+        processing_seconds: 0.5,
+        handlers: vec![handler("Transfer", 6.), handler("Approval", 1.)],
+        effects: vec![effect(None, 0.)],
+        ..HostCounters::default()
     };
     assert_eq!(
-        merge(std::slice::from_ref(&only), &run_reading()),
-        Snapshot {
-            start_time: 1000.,
-            metric_time: 5000.,
-            elapsed_seconds: 9.,
-            target_buffer_size: 100.,
-            ..only
-        }
-    );
-}
-
-#[test]
-fn concatenates_chain_series_sums_what_shares_a_key_and_folds_the_scalars() {
-    let first = Snapshot {
-        target_buffer_size: 100.,
-        max_batch_size: 5000,
-        is_in_reorg_threshold: false,
-        rollback_enabled: true,
-        rollback_count: 1,
-        chains: vec![chain(1, 400)],
-        host: HostCounters {
-            processing_seconds: 1.5,
-            handlers: vec![handler("Transfer", 4.)],
-            effects: vec![effect(Some(7.), 0.)],
-            ..HostCounters::default()
-        },
-        storage_writes: vec![StorageWriteMetrics {
-            storage: "Postgres".to_string(),
-            seconds: 2.,
-            count: 3.,
-        }],
-        ..Snapshot::default()
-    };
-    let second = Snapshot {
-        target_buffer_size: 50.,
-        max_batch_size: 1000,
-        is_in_reorg_threshold: true,
-        has_arrived_at_head: true,
-        rollback_enabled: true,
-        rollback_count: 2,
-        chains: vec![chain(137, 400)],
-        host: HostCounters {
-            processing_seconds: 0.5,
-            handlers: vec![handler("Transfer", 6.), handler("Approval", 1.)],
-            effects: vec![effect(None, 0.)],
-            ..HostCounters::default()
-        },
-        storage_writes: vec![StorageWriteMetrics {
-            storage: "Postgres".to_string(),
-            seconds: 1.,
-            count: 4.,
-        }],
-        ..Snapshot::default()
-    };
-    assert_eq!(
-        merge(&[first, second], &run_reading()),
-        Snapshot {
-            start_time: 1000.,
-            metric_time: 5000.,
-            elapsed_seconds: 9.,
-            // Every worker holds a pool of the run's target, so the targets
-            // are one number the run was configured with, not a total.
-            target_buffer_size: 100.,
-            max_batch_size: 5000,
-            // One worker still below the threshold speaks for the whole run,
-            // exactly as for arriving at the head.
-            is_in_reorg_threshold: false,
-            has_arrived_at_head: false,
-            rollback_enabled: true,
-            rollback_count: 3,
-            chains: vec![chain(1, 400), chain(137, 400)],
-            host: HostCounters {
+        (
+            merge_host_counters(vec![first.clone()]),
+            merge_host_counters(vec![first.clone(), second]),
+        ),
+        (
+            first,
+            HostCounters {
                 processing_seconds: 2.,
                 handlers: vec![
                     HandlerMetrics {
@@ -522,46 +443,9 @@ fn concatenates_chain_series_sums_what_shares_a_key_and_folds_the_scalars() {
                     ..effect(Some(7.), 0.)
                 }],
                 ..HostCounters::default()
-            },
-            storage_writes: vec![StorageWriteMetrics {
-                storage: "Postgres".to_string(),
-                seconds: 3.,
-                count: 7.,
-            }],
-            ..Snapshot::default()
-        }
+            }
+        )
     );
-}
-
-#[test]
-fn merges_no_worker_into_an_indexer_that_has_reported_nothing_yet() {
-    assert_eq!(
-        merge(&[], &run_reading()),
-        Snapshot {
-            start_time: 1000.,
-            metric_time: 5000.,
-            elapsed_seconds: 9.,
-            target_buffer_size: 100.,
-            ..Snapshot::default()
-        }
-    );
-}
-
-#[test]
-fn a_snapshot_crosses_to_the_supervisor_as_it_was_taken() {
-    let report = WorkerReport {
-        snapshot: Snapshot {
-            chains: vec![chain(1, 400)],
-            host: HostCounters {
-                effects: vec![effect(None, 0.)],
-                ..HostCounters::default()
-            },
-            ..Snapshot::default()
-        },
-        runtime: runtime_sample(50., vec![]),
-    };
-    let sent = serde_json::to_string(&report).unwrap();
-    assert_eq!(serde_json::from_str::<WorkerReport>(&sent).unwrap(), report);
 }
 
 fn runtime_sample(heap_used_bytes: f64, gc: Vec<GcPauses>) -> RuntimeSample {
@@ -606,7 +490,7 @@ fn runtime_samples(rendered: &str) -> Vec<String> {
 }
 
 #[test]
-fn renders_one_process_without_labels_and_a_runs_processes_under_a_worker_label() {
+fn renders_one_thread_without_labels_and_several_under_a_worker_label() {
     let one = runtime_sample(150., vec![]);
     let worker_1 = runtime_sample(50., vec![]);
     let worker_137 = runtime_sample(
@@ -653,16 +537,11 @@ fn renders_one_process_without_labels_and_a_runs_processes_under_a_worker_label(
             .map(String::from)
             .to_vec(),
             [
-                "process_cpu_user_seconds_total{worker=\"1\"} 1.5",
-                "process_cpu_user_seconds_total{worker=\"137\"} 1.5",
-                "process_cpu_system_seconds_total{worker=\"1\"} 0.5",
-                "process_cpu_system_seconds_total{worker=\"137\"} 0.5",
-                "process_cpu_seconds_total{worker=\"1\"} 2",
-                "process_cpu_seconds_total{worker=\"137\"} 2",
-                "process_start_time_seconds{worker=\"1\"} 1700000000",
-                "process_start_time_seconds{worker=\"137\"} 1700000000",
-                "process_resident_memory_bytes{worker=\"1\"} 300",
-                "process_resident_memory_bytes{worker=\"137\"} 300",
+                "process_cpu_user_seconds_total 1.5",
+                "process_cpu_system_seconds_total 0.5",
+                "process_cpu_seconds_total 2",
+                "process_start_time_seconds 1700000000",
+                "process_resident_memory_bytes 300",
                 "nodejs_heap_size_total_bytes{worker=\"1\"} 200",
                 "nodejs_heap_size_total_bytes{worker=\"137\"} 200",
                 "nodejs_heap_size_used_bytes{worker=\"1\"} 50",

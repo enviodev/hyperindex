@@ -61,7 +61,6 @@ type Counter {
 `
 
 let scenario = Scenario.make(
-  ~supervised=false,
   ~schema=perChainSchema,
   ~handlers=perChainHandlers,
   ~configYaml=makeConfigYaml(~name="isolated-rollback"),
@@ -71,7 +70,6 @@ let scenario = Scenario.make(
 // about the mode needs a sibling, and the chain-id column every per-chain entity
 // carries is what its bounds join against.
 let singleChainScenario = Scenario.make(
-  ~supervised=false,
   ~schema=perChainSchema,
   ~handlers=perChainHandlers,
   ~configYaml=`
@@ -90,7 +88,6 @@ chains:${chainYaml(100)}
 // wrote can be what chain 100 read and overwrote, so its reorg has to take
 // every chain back with it.
 let crossChainScenario = Scenario.make(
-  ~supervised=false,
   ~schema=perChainSchema ++ `
 type Total @crossChain {
   id: ID!
@@ -105,7 +102,6 @@ type Total @crossChain {
 // next batch carries, and its current-state view has to resolve to the rows the
 // rollback restored.
 let clickHouseScenario = Scenario.make(
-  ~supervised=false,
   ~schema=perChainSchema,
   ~handlers=perChainHandlers,
   ~configYaml=makeConfigYaml(~name="isolated-rollback-clickhouse"),
@@ -113,7 +109,6 @@ let clickHouseScenario = Scenario.make(
 )
 
 let fullHistoryScenario = Scenario.make(
-  ~supervised=false,
   ~schema=perChainSchema,
   ~handlers=perChainHandlers,
   ~configYaml=makeConfigYaml(
@@ -126,7 +121,6 @@ let fullHistoryScenario = Scenario.make(
 // same name the per-chain bounds relation gives its own, so the rollback
 // queries have to keep the two apart.
 let snakeCaseScenario = Scenario.make(
-  ~supervised=false,
   ~schema=perChainSchema,
   ~handlers=perChainHandlers,
   ~configYaml=makeConfigYaml(
@@ -374,21 +368,23 @@ let driveToDistantChain1337HashingBlock101 = async (
   ])
   await indexer.getBatchWritePromise()
 
-  await source100.expectItemsQueries([
-    {
-      fromBlock: 102,
-      reply: Respond({
-        items: [transfer(~block=102, ~count=1002n)],
-        latestFetchedBlockNumber: 151,
-      }),
-    },
-  ])
+  // First, so its checkpoint sits below chain 100's.
   await source1337.expectItemsQueries([
     {
       fromBlock: 102,
       reply: Respond({
         items: [transfer(~block=150, ~count=1337n)],
         latestFetchedBlockNumber: 150,
+      }),
+    },
+  ])
+  await indexer.getBatchWritePromise()
+  await source100.expectItemsQueries([
+    {
+      fromBlock: 102,
+      reply: Respond({
+        items: [transfer(~block=102, ~count=1002n)],
+        latestFetchedBlockNumber: 151,
       }),
     },
   ])
@@ -871,6 +867,8 @@ describe("Isolated multichain rollback", () => {
     "Persists the rolled-back progress when a sibling's batch carries the diff",
     ~sources=[{chain: 100, methods}, {chain: 1337, methods}],
     ~reorgThresholdReadyTolerance=0,
+    // Each thread carries its own chains' rollbacks.
+    ~onTwoHandlerThreads=false,
     async (~t, ~indexer, ~source) => {
       let source100 = source(100)
       let source1337 = source(1337)
@@ -950,6 +948,8 @@ describe("Isolated multichain rollback", () => {
     "Keeps a superseded diff's progress for a chain the new one leaves where it found it",
     ~sources=[{chain: 100, methods}, {chain: 1337, methods}],
     ~reorgThresholdReadyTolerance=0,
+    // Each thread carries its own chains' rollbacks.
+    ~onTwoHandlerThreads=false,
     async (~t, ~indexer, ~source) => {
       let source100 = source(100)
       let source1337 = source(1337)

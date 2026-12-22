@@ -1,6 +1,6 @@
 // What JavaScript does for a run the CLI starts (`indexer/host.rs`): it loads
 // the handlers and runs them on the indexer Rust made, and type-checks them.
-// Rust owns the rest: the config, the split, the indexer and the exit code.
+// Rust owns the rest: the config, the indexer and the exit code.
 //
 // Every function here logs its own failure and reports it as `false`, so Rust
 // only has to decide what the process exits with.
@@ -13,30 +13,10 @@ type t = {
   startIndexer: Indexer.t => promise<bool>,
 }
 
-// Logs the exception's own message and the user code it came from, such as the
-// line of a handler file that threw while loading. Wrapping it in an `err`
-// field buries the real cause under a nested `err: { type, message, stack,
-// ... }` block.
-let logFailure = (~logger, exn) => {
-  let message = switch exn->JsExn.anyToExnInternal {
-  | JsExn(e) => e->UserStack.summarize->Option.getOr("Failed at initialization")
-  | _ => "Failed at initialization"
-  }
-  logger->Logger.error(message)
-}
+let logFailure = (~logger, exn) => logger->Logger.error(exn->HandlerLoader.failureMessage)
 
-// Makes `native` the process's config, and gets the process ready to load
-// handler files: they log through `console` as they load and run, so routed,
-// their lines reach the run's log, its levels and the display like the
-// indexer's, and nothing in the process writes the terminal behind the
-// display's back.
 let load = (~logger, native) =>
-  switch {
-    Config.setLoaded(native)
-    let _: unit => unit = logger->Logger.routeConsole(~loggerFor=RunScope.loggerFor)
-    // An unsupported Node fails here, before the database is touched.
-    HandlerLoader.registerTsHooks()
-  } {
+  switch HandlerLoading.prepare(~logger, native) {
   | () => true
   | exception exn =>
     logFailure(~logger, exn)
@@ -66,36 +46,25 @@ let typeCheck = async (~logger) =>
     false
   }
 
-// Loads the user's handler files and runs them on `indexer`. Settles once the
-// run ends: true once it has finished, false once it failed, which is logged
-// with the chain it failed on.
+// Loads the user's handler files and runs them on `indexer`, on as many threads
+// as its chains and the machine are good for. Settles once the run ends: true
+// once it has finished, false once it failed, which is logged with the chain it
+// failed on.
 let run = async (~logger, ~indexer) => {
   let config = Config.load()
-  let storage = Storage.make(~client=indexer)
-  // Before handler files load: they may read the indexer's chains at module
-  // top level, which should show the database's state.
-  Main.setGlobalIndexer(Some(indexer))
-
-  // Loads user handler files, which register their calls into the global
-  // `HandlerRegister` as a side effect; this returns them compiled into
-  // per-chain registrations. `config` itself holds only event definitions.
+  let threads = HandlerThreads.start(~indexer, ~logger, ~config)
   let autoLoadFiles = await getAutoLoadFiles(~config)
-  let registrations = await HandlerLoader.registerAllHandlers(~config, ~logger, ~autoLoadFiles)
-  // After the handler files loaded, which create the effects. A delivery is
-  // saved under the id its effect is registered with.
-  let registeredEffects = await DeliveryLoop.registerEffects(
-    ~storage,
-    ~effects=HandlerRegister.activeEffects(),
-  )
+  let loaded = await HandlerLoading.load(~logger, ~indexer, ~autoLoadFiles)
+  await threads->HandlerThreads.loadHandlers(~autoLoadFiles)
 
   await Promise.make((resolve, _) => {
-    NodeRuntime.startCollectors()
-    let state = HostState.makeFromDbState(
-      ~config,
+    threads.onThreadEnd = code =>
+      code === 1 ? resolve(false) : NodeJs.process->NodeJs.exitWithRawCode(code)
+    // Draws the run's progress display too, when this process is the one to.
+    loaded->HandlerLoading.start(
       ~logger,
-      ~storage,
       ~indexer,
-      ~registrations,
+      ~isMainThread=true,
       // The run's one fatal-error handler, invoked once.
       ~onError=errHandler => {
         errHandler->ErrorHandling.log
@@ -105,10 +74,7 @@ let run = async (~logger, ~indexer) => {
         logger->Logger.info("Exiting with success")
         resolve(true)
       },
-      ~registeredEffects,
     )
-    // Draws the run's progress display too, when this process is the one to.
-    state->RuntimeHost.start
   })
 }
 

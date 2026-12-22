@@ -1,8 +1,7 @@
 /**
- * A plain `envio start` over a per-chain schema, with a connection budget that
- * affords two processes, splits the chains across forked workers and stays
- * one indexer to the operator: one metrics endpoint over every process, one
- * exit once every chain reaches its end block, one signal to stop it all.
+ * `envio start` over a per-chain schema runs the handlers of its chains on
+ * several threads and stays one indexer to the operator: one metrics endpoint,
+ * one exit once every chain reaches its end block, one signal to stop it.
  *
  * Needs Postgres but no Docker: it drives `envio start` with Hasura disabled.
  */
@@ -15,13 +14,13 @@ import { runCommand, startBackground, waitForOutput } from "../utils/process.js"
 import { pgRows, closePg, isPgReachable } from "../utils/pg-direct.js";
 
 const PROJECT_DIR = path.join(config.scenariosDir, "split_test");
-const PG_SCHEMA = "e2e_split_run";
+const PG_SCHEMA = "e2e_handler_threads";
 const PORT = 9897;
 
 const indexerEnv = {
   ENVIO_PG_SCHEMA: PG_SCHEMA,
-  // Two processes' worth: the split's own condition.
-  ENVIO_PG_MAX_CONNECTIONS: "4",
+  // Whatever machine runs the suite.
+  ENVIO_HANDLER_THREADS: "2",
   ENVIO_HASURA: "false",
   ENVIO_TUI: "false",
   ENVIO_INDEXER_PORT: String(PORT),
@@ -32,7 +31,7 @@ const reachable = await isPgReachable();
 
 if (!reachable && process.env.CI) {
   throw new Error(
-    "Postgres is unreachable, so the split-run suite cannot run. Refusing to skip it in CI."
+    "Postgres is unreachable, so the handler threads suite cannot run. Refusing to skip it in CI."
   );
 }
 
@@ -52,7 +51,7 @@ const stopIfRunning = async (indexer: ChildProcess) => {
   clearTimeout(abandon);
 };
 
-/** Polls an endpoint of the supervisor until its body satisfies `ready`. */
+/** Polls an endpoint until its body satisfies `ready`. */
 const scrapeUntil = async (route: string, ready: (body: string) => boolean) => {
   const deadline = Date.now() + config.timeouts.indexerStartup;
   let body = "";
@@ -72,7 +71,7 @@ const start = (args: string[]) =>
     env: indexerEnv,
   });
 
-describe.skipIf(!reachable)("E2E: a split run is one indexer", () => {
+describe.skipIf(!reachable)("E2E: an indexer on several handler threads", () => {
   beforeAll(async () => {
     const codegen = await runCommand(
       config.envioCommand,
@@ -90,16 +89,13 @@ describe.skipIf(!reachable)("E2E: a split run is one indexer", () => {
     const indexer = start(["-r"]);
     try {
       const exit = exitCode(indexer);
-      await waitForOutput(indexer, "Indexing will be split across multiple processes", config.timeouts.indexerStartup);
+      await waitForOutput(indexer, "Handlers run on 2 threads", config.timeouts.indexerStartup);
 
       expect({
         exitCode: await exit,
         rowsPerChain: await pgRows(
           `SELECT "chain_id", COUNT(*) > 0 FROM "${PG_SCHEMA}"."Transfer" GROUP BY "chain_id" ORDER BY "chain_id"`
         ),
-        // Reaching an end block doesn't make a worker done: it owes the schema
-        // the indexes its chains deferred, and until the run goes realtime it
-        // has no leave to commit them.
         readyPerChain: await pgRows(
           `SELECT "id"::text, "ready_at" IS NOT NULL FROM "${PG_SCHEMA}"."envio_chains" ORDER BY "id"`
         ),
@@ -121,14 +117,14 @@ describe.skipIf(!reachable)("E2E: a split run is one indexer", () => {
 
   // The same chains with no end block: a run that nothing but a stop ends, so
   // there is time to read what it serves.
-  it("Serves every process's metrics, and stops them all on one interrupt", async () => {
+  it("Serves every thread's metrics, and stops on one interrupt", async () => {
     const indexer = start(["-r", "--config", "config.head.yaml"]);
     try {
       const exit = exitCode(indexer);
-      await waitForOutput(indexer, "Indexing will be split across multiple processes", config.timeouts.indexerStartup);
+      await waitForOutput(indexer, "Handlers run on 2 threads", config.timeouts.indexerStartup);
 
       const [runtime, metrics] = await Promise.all([
-        // Each worker's readings, told apart by label.
+        // Each thread's readings, told apart by label.
         scrapeUntil(
           "/metrics/runtime",
           (body) =>
@@ -136,20 +132,18 @@ describe.skipIf(!reachable)("E2E: a split run is one indexer", () => {
               body.includes(`nodejs_heap_size_used_bytes{worker="${worker}"}`)
             )
         ),
-        // Both chains on one endpoint, whichever process drives each.
         scrapeUntil(
           "/metrics",
           (body) => body.includes('chainId="1"') && body.includes('chainId="8453"')
         ),
       ]);
 
-      // Only the supervisor is signalled, the way a process manager would.
       indexer.kill("SIGINT");
 
       expect({
         exitCode: await exit,
-        // Workers are named by the chains they drive.
-        runtimeWorkers: ["1", "8453"].map((worker) =>
+        // Threads are named by the chains whose handlers they run.
+        runtimeThreads: ["1", "8453"].map((worker) =>
           runtime.includes(`nodejs_heap_size_used_bytes{worker="${worker}"}`)
         ),
         metricsChains: [1, 8453].map((chainId) =>
@@ -157,7 +151,7 @@ describe.skipIf(!reachable)("E2E: a split run is one indexer", () => {
         ),
       }).toEqual({
         exitCode: 0,
-        runtimeWorkers: [true, true],
+        runtimeThreads: [true, true],
         metricsChains: [true, true],
       });
     } finally {

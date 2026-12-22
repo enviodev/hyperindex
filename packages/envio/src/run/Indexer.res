@@ -12,9 +12,30 @@ external inMemoryNative: (
   StorageClient.addresses,
 ) => t = "inMemory"
 
-// Where each chain starts, or where it stood for a supervisor. Empty for an
-// indexer that runs no chain.
+// Where each chain starts. Empty for an indexer that runs no chain.
 @send external chains: t => array<Runtime.chainProgress> = "chains"
+
+// --- The JavaScript threads its handlers run on (`cli/src/indexer/handler_threads.rs`). ---
+
+// Decides how many threads run the handlers and which chains each one gets,
+// the main thread's first.
+@send external planHandlerThreads: (t, float) => array<array<ChainId.t>> = "planHandlerThreads"
+// Gives every chain back to the main thread.
+@send external useMainThreadOnly: t => unit = "useMainThreadOnly"
+@send external handlerThreadCount: t => int = "handlerThreadCount"
+// The chains whose handlers run on this thread.
+@send external handlerThreadChains: t => array<Runtime.chainProgress> = "handlerThreadChains"
+
+// Lets another thread of the process open the run by the id this returns,
+// until `stopSharing`.
+@send external share: (t, Core.runConfig, Logger.native) => int = "share"
+@send external stopSharing: t => unit = "stopSharing"
+
+type sharedRun
+@send external openSharedRun: (Core.addon, int, ~threadIndex: int) => sharedRun = "openSharedRun"
+@send external sharedIndexer: sharedRun => t = "indexer"
+@send external sharedConfig: sharedRun => Core.runConfig = "config"
+@send external sharedLogger: sharedRun => Logger.native = "logger"
 
 // The port the indexer serves on: None for one that doesn't serve.
 @get external httpPort: t => Nullable.t<int> = "httpPort"
@@ -40,6 +61,9 @@ let inMemory = (~config: Config.t, ~chains, ~addresses) =>
 // the last call.
 @send external takeCommittedAddresses: t => array<AddressRows.row> = "takeCommittedAddresses"
 
-// Where each chain's checkpoint sequence stands in the storage.
+// Where the checkpoint sequence of each chain of this thread stands in the
+// storage.
 let committedFrontier = (indexer: t) =>
-  Frontier.fromEntries(indexer->chains->Array.map(chain => (chain.id, chain.checkpointId)))
+  Frontier.fromEntries(
+    indexer->handlerThreadChains->Array.map(chain => (chain.id, chain.checkpointId)),
+  )

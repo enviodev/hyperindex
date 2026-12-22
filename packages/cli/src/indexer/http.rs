@@ -1,7 +1,6 @@
 //! The indexer's HTTP surface: metrics for a scraper, health for an
 //! orchestrator, and the dev console's view of the run. What it serves comes
-//! from [`Readings`], so one process's run and a split run's merged workers
-//! are served the same way.
+//! from [`Readings`].
 
 use std::convert::Infallible;
 use std::future::Future;

@@ -7,10 +7,12 @@
 
 pub(crate) mod config;
 mod config_diff;
+mod handler_threads;
 pub(crate) mod host;
 mod http;
 mod latest_start_block;
 pub(crate) mod metrics;
+mod rate_limits;
 pub(crate) mod readings;
 pub(crate) mod registration;
 mod resume_plan;
@@ -18,9 +20,7 @@ pub(crate) mod run;
 pub(crate) mod runtime;
 mod startup;
 pub(crate) mod storage;
-pub(crate) mod supervisor;
 mod testing;
-pub(crate) mod worker;
 
 use parking_lot::{Mutex, MutexGuard};
 use std::collections::HashMap;
@@ -47,8 +47,9 @@ use crate::storage::types::{
     Addresses, Frontier, ReorgCheckpoint, ResumedChain, ResumedEffects, Sequence,
 };
 use crate::storage::{AddChain, Holding, Initialize, Resumed};
+use handler_threads::HandlerThreads;
 use latest_start_block::HeadRetry;
-use metrics::WorkerReport;
+use rate_limits::RateLimits;
 use readings::Readings;
 use resume_plan::{Stored, StoredChain};
 use runtime::ChainProgress;
@@ -91,8 +92,27 @@ pub(crate) struct ServeOptions {
     pub draws_progress: bool,
 }
 
+/// One JavaScript thread's handle on the indexer. A run on several handler
+/// threads has one per thread (see `handler_threads`).
 #[napi]
 pub struct Indexer {
+    shared: Arc<SharedIndexer>,
+    /// The handler thread this handle is on: 0 for the main thread.
+    thread_index: usize,
+}
+
+impl std::ops::Deref for Indexer {
+    type Target = SharedIndexer;
+
+    fn deref(&self) -> &SharedIndexer {
+        &self.shared
+    }
+}
+
+/// The indexer every handle is on.
+pub struct SharedIndexer {
+    handler_threads: Mutex<HandlerThreads>,
+    rate_limits: RateLimits,
     /// None when JavaScript keeps the entities in memory: the test indexer.
     storage: Option<StorageHandle>,
     /// What JavaScript stages each batch's rows in, for the engine to commit.
@@ -359,44 +379,10 @@ fn dump_on(
     })
 }
 
-/// Dumps the effect cache through a storage of its own, closed once done.
-fn dump_on_own_connection(
-    options: StorageOptions,
-    schema: Arc<crate::storage::schema::Schema>,
-    logger: BoundLogger,
-    cache_dir: PathBuf,
-) -> http::DumpEffectCache {
-    Arc::new(move || {
-        let connected = StorageHandle::connect(options.clone(), schema.clone(), logger.clone());
-        let logger = logger.clone();
-        let cache_dir = cache_dir.clone();
-        Box::pin(async move {
-            let storage = match connected {
-                Ok(storage) => storage,
-                Err(error) => {
-                    logger.log(
-                        Level::ERROR,
-                        "Failed to sync the effect cache",
-                        &json!({ "err": error.reason }),
-                    );
-                    return Err(error.reason.clone());
-                }
-            };
-            let report = |event: CacheEvent| event.log(&storage.logger, &cache_dir);
-            storage.inner.dump_effect_cache(&cache_dir, &report).await;
-            storage.inner.close();
-            Ok(())
-        })
-    })
-}
-
 /// What the indexer does with the config's chains.
 enum IndexerChains {
     /// Nothing: it was made only for its storage, or for a migration.
     None,
-    /// A split run's supervisor knows where each chain stood. Its workers run
-    /// them.
-    Supervising(ConfigChains),
     Indexing(Box<IndexingChains>),
 }
 
@@ -518,7 +504,10 @@ impl Indexer {
         addresses: AddressesInput,
     ) -> napi::Result<Indexer> {
         let config = config.inner.clone();
-        Ok(Indexer {
+        let chain_ids = chains.iter().map(|chain| chain.id).collect();
+        Ok(Indexer::on_main_thread(SharedIndexer {
+            handler_threads: Mutex::new(HandlerThreads::main_only(chain_ids)),
+            rate_limits: RateLimits::default(),
             storage: None,
             staging: Staging::new(config.schema.clone()),
             memory: Some(Arc::new(crate::storage::memory::MemoryStore::new(
@@ -539,7 +528,7 @@ impl Indexer {
             server: None,
             draws_progress: false,
             display_logger: Mutex::new(None),
-        })
+        }))
     }
 
     /// The test indexer's: the addresses its committed batches registered
@@ -567,11 +556,11 @@ impl Indexer {
             .collect()
     }
 
-    /// Where each chain starts, or where it stood for a supervisor.
+    /// Where each chain starts.
     #[napi]
     pub fn chains(&self) -> Vec<ChainProgress> {
-        self.config_chains()
-            .map(|chains| chains.progress.clone())
+        self.indexing()
+            .map(|indexing| indexing.chains.progress.clone())
             .unwrap_or_default()
     }
 
@@ -581,43 +570,33 @@ impl Indexer {
         self.server.as_ref().map(|server| u32::from(server.port))
     }
 
-    /// Keeps a split run's worker's latest snapshot, which the
-    /// supervisor's server and display then read. `workerId` labels the
-    /// worker's runtime samples.
-    pub(crate) fn add_worker_snapshot(
-        &self,
-        worker_id: String,
-        snapshot: String,
-    ) -> napi::Result<()> {
-        let report: WorkerReport = serde_json::from_str(&snapshot).map_err(|error| {
-            napi::Error::from_reason(format!(
-                "A worker sent an unreadable metrics snapshot: {error}"
-            ))
-        })?;
-        self.readings
-            .add_worker_report(worker_id, report)
-            .map_err(napi::Error::from_reason)
-    }
-
     /// The effect caches storage holds, as the indexer resumed them.
     #[napi]
     pub fn stored_effect_caches(&self) -> Vec<StoredEffectCache> {
         match &self.chains {
             IndexerChains::Indexing(indexing) => indexing.effect_caches.clone(),
-            IndexerChains::None | IndexerChains::Supervising(_) => vec![],
+            IndexerChains::None => vec![],
         }
     }
 
-    /// Every effect any run registered, the deliveries the chains still have
-    /// to send per effect and chain, and the pending ones called from
-    /// onRollback, as the indexer resumed them.
+    /// Every effect any run registered, the deliveries this thread's chains
+    /// still have to send per effect and chain, and the pending ones called
+    /// from onRollback, as the indexer resumed them.
     #[napi]
     pub fn resumed_effects(&self) -> ResumedEffectsOutput {
         match &self.chains {
-            IndexerChains::Indexing(indexing) => resumed_effects_output(&indexing.effects),
-            IndexerChains::None | IndexerChains::Supervising(_) => {
-                resumed_effects_output(&ResumedEffects::default())
+            IndexerChains::Indexing(indexing) => {
+                let own = self.own_chain_ids();
+                let mut resumed = resumed_effects_output(&indexing.effects);
+                resumed
+                    .pending
+                    .retain(|pending| own.contains(&pending.chain_id));
+                resumed
+                    .rollback_boundaries
+                    .retain(|delivery| own.contains(&delivery.chain_id));
+                resumed
             }
+            IndexerChains::None => resumed_effects_output(&ResumedEffects::default()),
         }
     }
 
@@ -682,16 +661,16 @@ impl IndexingChains {
 }
 
 impl Indexer {
-    /// What the run is read from, which outlives handing the indexer to
-    /// JavaScript.
-    pub(crate) fn readings(&self) -> Arc<Readings> {
-        self.readings.clone()
+    fn on_main_thread(shared: SharedIndexer) -> Indexer {
+        Indexer {
+            shared: Arc::new(shared),
+            thread_index: 0,
+        }
     }
 
     /// What making an indexer does before it connects, on the JavaScript
     /// thread, which serving needs. The future it returns connects the storage, makes it
-    /// fit the config and resumes where each chain starts; a supervisor's is
-    /// started with `start_supervising` once it is made.
+    /// fit the config and resumes where each chain starts.
     pub(crate) fn prepare(
         env: Env,
         config: Arc<config::RunConfig>,
@@ -708,69 +687,42 @@ impl Indexer {
         .map_err(napi::Error::from_reason)?;
         let purpose = options.purpose;
         let readings = Readings::new();
-        // The supervisor hands its connections to the workers, so a dump
-        // opens one of its own: only `envio dev` asks for one, and the
-        // alternative is pausing the indexing to free one.
-        let dump_storage = options
-            .serve
-            .as_ref()
-            .filter(|_| purpose == Purpose::Supervise)
-            .map(|_| StorageOptions {
-                postgres: storage::PostgresOptions {
-                    max_connections: 1,
-                    ..storage.postgres.clone()
-                },
-                clickhouse: storage.clickhouse.clone(),
-            });
         let storage = StorageHandle::connect(storage, config.schema.clone(), logger.clone())?;
         let display = options
             .serve
             .as_ref()
             .filter(|serve| serve.draws_progress && config.settings.tui)
             .map(|_| logger.clone());
-        let (server, target_buffer_size) = match options.serve {
+        let server = match options.serve {
             Some(serve) => {
                 let run_settings = &config.settings;
-                let dump_effect_cache = match dump_storage {
-                    Some(dump_storage) => dump_on_own_connection(
-                        dump_storage,
-                        config.schema.clone(),
-                        logger.clone(),
-                        PathBuf::from(&options.cache_dir),
-                    ),
-                    None => dump_on(
-                        storage.inner.clone(),
-                        storage.logger.clone(),
-                        PathBuf::from(&options.cache_dir),
-                    ),
-                };
-                let server = UnboundServer::new(
+                let dump_effect_cache = dump_on(
+                    storage.inner.clone(),
+                    storage.logger.clone(),
+                    PathBuf::from(&options.cache_dir),
+                );
+                Some(UnboundServer::new(
                     env,
                     serve,
                     run_settings,
                     readings.clone(),
                     dump_effect_cache,
                     logger.clone(),
-                )?;
-                (
-                    Some(server),
-                    f64::from(run_settings.indexing_max_buffer_size),
-                )
+                )?)
             }
-            None => (None, 0.),
+            None => None,
         };
         let heads = source_heads(
             &config,
             scripted_sources_by_chain,
             options.head_retry.unwrap_or(match purpose {
                 Purpose::Migrate => HeadRetry::Once,
-                Purpose::Index | Purpose::Supervise => HeadRetry::UntilItAnswers,
+                Purpose::Index => HeadRetry::UntilItAnswers,
             }),
             timing(options.source_timing),
             clock.clock(),
             &logger,
         );
-        let run_clock = clock.clock();
         let startup_options = Options {
             purpose,
             reset: options.reset,
@@ -789,25 +741,8 @@ impl Indexer {
             .await
             .map_err(napi::Error::from_reason)?;
             let server = server.map(UnboundServer::bind).transpose()?;
-            let indexer = Indexer::started(config, storage, started, readings, server, display)?;
-            if let IndexerChains::Supervising(chains) = &indexer.chains {
-                indexer.readings.start_supervising(
-                    &chains.config.startup,
-                    &chains.progress,
-                    run_clock,
-                    target_buffer_size,
-                );
-            }
-            Ok(indexer)
+            Indexer::started(config, storage, started, readings, server, display)
         })
-    }
-
-    /// Draws a supervisor's progress display, when it is to: its run starts
-    /// once it is made. Does nothing for any other indexer.
-    pub(crate) fn start_supervising(&self, env: Env) {
-        if let IndexerChains::Supervising(_) = &self.chains {
-            self.draw_progress(env);
-        }
     }
 
     /// Whether this process is to draw the run's progress display.
@@ -821,8 +756,13 @@ impl Indexer {
         let Some(logger) = self.display_logger.lock().take() else {
             return;
         };
-        if let Ok(chains) = self.config_chains() {
-            crate::tui::draw_until_exit(env, &chains.config, self.readings.clone(), &logger);
+        if let Ok(indexing) = self.indexing() {
+            crate::tui::draw_until_exit(
+                env,
+                &indexing.chains.config,
+                self.readings.clone(),
+                &logger,
+            );
         }
     }
 
@@ -842,7 +782,6 @@ impl Indexer {
         };
         let chains = match started {
             Started::Migrated => IndexerChains::None,
-            Started::Supervising(chains) => IndexerChains::Supervising(config_chains(chains)),
             Started::Indexing(resumed) => {
                 let Resumed {
                     chains,
@@ -859,7 +798,16 @@ impl Indexer {
                 )
             }
         };
-        Ok(Indexer {
+        let chain_ids = match &chains {
+            IndexerChains::Indexing(indexing) => {
+                let progress = &indexing.chains.progress;
+                progress.iter().map(|chain| chain.id).collect()
+            }
+            IndexerChains::None => vec![],
+        };
+        Ok(Indexer::on_main_thread(SharedIndexer {
+            handler_threads: Mutex::new(HandlerThreads::main_only(chain_ids)),
+            rate_limits: RateLimits::default(),
             staging: Staging::new(storage.inner.schema.clone()),
             memory: None,
             storage_hook: Mutex::default(),
@@ -869,31 +817,17 @@ impl Indexer {
             server,
             draws_progress: display.is_some(),
             display_logger: Mutex::new(display),
-        })
-    }
-
-    /// The config's chains, whether the indexer runs them or supervises them.
-    fn config_chains(&self) -> napi::Result<&ConfigChains> {
-        match &self.chains {
-            IndexerChains::Supervising(chains) => Ok(chains),
-            IndexerChains::Indexing(indexing) => Ok(&indexing.chains),
-            IndexerChains::None => Err(Self::runs_no_chain()),
-        }
+        }))
     }
 
     /// The chains the indexer runs.
     fn indexing(&self) -> napi::Result<&IndexingChains> {
         match &self.chains {
             IndexerChains::Indexing(indexing) => Ok(indexing),
-            IndexerChains::Supervising(_) => Err(napi::Error::from_reason(
-                "A split run's supervisor runs no chain: each worker runs its own.",
+            IndexerChains::None => Err(napi::Error::from_reason(
+                "The indexer was made only for its storage: it runs no chain.",
             )),
-            IndexerChains::None => Err(Self::runs_no_chain()),
         }
-    }
-
-    fn runs_no_chain() -> napi::Error {
-        napi::Error::from_reason("The indexer was made only for its storage: it runs no chain.")
     }
 
     fn storage(&self) -> napi::Result<&StorageHandle> {
@@ -965,10 +899,6 @@ impl StartupStorage for ServiceStartup {
     async fn take_over_clickhouse(&self, committed: Frontier) -> Result<()> {
         self.storage.take_over_clickhouse(committed).await
     }
-
-    async fn read_chain_progress(&self, chain_ids: &[i64]) -> Result<Vec<ResumedChain>> {
-        self.storage.read_chain_progress(chain_ids).await
-    }
 }
 
 #[cfg(test)]
@@ -1000,7 +930,9 @@ chains:
         ));
         let key = |byte: u8| vec![byte; 20];
         // Pool is contract 0 and Token contract 1: ids follow the names' order.
-        let indexer = Indexer {
+        let indexer = Indexer::on_main_thread(SharedIndexer {
+            handler_threads: Mutex::new(HandlerThreads::main_only(vec![1])),
+            rate_limits: RateLimits::default(),
             storage: None,
             staging: Staging::new(config.schema.clone()),
             memory: None,
@@ -1028,7 +960,7 @@ chains:
             server: None,
             draws_progress: false,
             display_logger: Mutex::new(None),
-        };
+        });
         assert_eq!(
             indexer.contract_addresses(1, "Token".to_string()).unwrap(),
             vec![

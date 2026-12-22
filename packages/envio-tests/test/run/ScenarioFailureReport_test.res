@@ -30,6 +30,25 @@ let rejectionOf: promise<unit> => promise<option<rejection>> = %raw(`promise =>
 let stripLogsLink = (rejection: option<rejection>) =>
   rejection->Option.map(rejection => rejection.message->Nullable.map(IndexerRunner.stripLogsLink))
 
+// The engine, the source it asks and the test note what they do from threads of
+// their own, so what happens at one moment is noted in no fixed order.
+let sortTimeline = message => {
+  let lines = message->String.split("\n")
+  let isMoment = line => line->String.startsWith("    t=")
+  let moments = lines->Array.filter(isMoment)->Array.toSorted(String.compare)
+  let next = ref(0)
+  lines
+  ->Array.map(line =>
+    if line->isMoment {
+      next := next.contents + 1
+      moments->Array.getUnsafe(next.contents - 1)
+    } else {
+      line
+    }
+  )
+  ->Array.join("\n")
+}
+
 let logsLinkOf = (rejection: option<rejection>) =>
   rejection
   ->Option.flatMap(rejection => rejection.message->Nullable.toOption)
@@ -174,9 +193,10 @@ Scripted source for chain 1 at the failure:
       ),
     )
     processEnv->Dict.delete("ENVIO_TEST_SEED")
-    t.expect(rejection->stripLogsLink).toEqual(
+    t.expect(rejection->stripLogsLink->Option.map(Nullable.map(_, sortTimeline))).toEqual(
       Some(
-        Nullable.make(`Height calls no expectation accounted for on source for chain 1: 1 (calls 2 to 2). Name each poll where the test causes it with \`expectNewHeightCalls(n)\`, so one nobody planned for fails at the step that caused it.
+        Nullable.make(
+          sortTimeline(`Height calls no expectation accounted for on source for chain 1: 1 (calls 2 to 2). Name each poll where the test causes it with \`expectNewHeightCalls(n)\`, so one nobody planned for fails at the step that caused it.
 
 Scripted source for chain 1 at the failure:
   pending item queries: none
@@ -212,6 +232,7 @@ Virtual time at the failure: t=0ms, seed 1 (ENVIO_TEST_SEED=1 replays it)
     t=0ms armed stall check for t=20000ms
     t=0ms armed no fallback warning for t=60000ms
   Nothing the indexer schedules runs until the test advances time: \`await indexer.advanceTime(500)\` fires the next timer (throttled write).`),
+        ),
       ),
     )
   })

@@ -5,7 +5,6 @@ open Vitest
 // resolving and asks for the rollback again: that pass waits for the running
 // one instead of rolling back a second time.
 let scenario = Scenario.make(
-  ~supervised=false,
   ~configYaml=`
 name: rollback-runs-once
 rollback_on_reorg: true

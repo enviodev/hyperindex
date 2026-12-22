@@ -53,7 +53,7 @@ use super::svm_idl::{self, ProgramIdl};
 
 type ContractNameKey = String;
 type NetworkIdKey = u64;
-// Keeps config.yaml order: the run splits chains across workers in that order.
+// Keeps config.yaml order: the run splits chains across handler threads in that order.
 type ChainMap = IndexMap<NetworkIdKey, Chain>;
 type ContractMap = BTreeMap<ContractNameKey, Contract>;
 

@@ -18,7 +18,6 @@ let chainYaml = chainId =>
 `
 
 let scenario = Scenario.make(
-  ~supervised=false,
   ~configYaml=`
 name: sibling-processes
 disable_default_cross_chain: true

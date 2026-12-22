@@ -1748,10 +1748,12 @@ impl FetchState {
         } else {
             self.start_block - 1
         };
-        match self.latest_fetched_and_registered_block() {
-            Some(block) => head_cap.min(block),
-            None => head_cap,
-        }
+        // A query may bring blocks past the end block, and a chain with only
+        // block handlers fetches none: neither runs handlers there.
+        [self.end_block, self.latest_fetched_and_registered_block()]
+            .into_iter()
+            .flatten()
+            .fold(head_cap, i64::min)
     }
 
     /// The lowest partition frontier, kept below the lowest block whose

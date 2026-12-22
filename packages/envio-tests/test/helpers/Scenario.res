@@ -21,11 +21,6 @@ type t = {
   handlers: option<string>,
   unsupported: array<unsupported>,
   site: string,
-  // Whether a multichain scenario also runs behind the barrier. Off for a
-  // scenario that stages its chains at different heights and drives the
-  // reorg-threshold transition itself: the hold deferring that transition is
-  // the premise such a body sets up being taken away.
-  supervised: bool,
   virtualTime: bool,
 }
 
@@ -80,7 +75,6 @@ let make = (
   ~overrides=?,
   ~handlers=?,
   ~unsupported=[],
-  ~supervised=true,
   ~virtualTime=true,
 ): t => {
   let isUnsupported =
@@ -111,7 +105,6 @@ let make = (
     handlers,
     unsupported,
     site,
-    supervised,
     virtualTime,
   }
 }
@@ -241,8 +234,7 @@ let run = async (
   ~maxAddrInPartition=?,
   ~clientFilterAddressThreshold=?,
   ~reorgThresholdReadyTolerance=?,
-  ~holdRealtime=?,
-  ~superviseRun=?,
+  ~handlerThreads=?,
   ~onError=?,
   ~onExit=?,
   ~mapStorage=?,
@@ -294,6 +286,7 @@ let run = async (
         ~autoHeight?,
         ~startupHeights?,
         ~label=?sharesChain ? Some(name) : None,
+        ~holdIndexerThisTurn=?clock->Option.map(clock => () => clock->VirtualClock.holdThisTurn),
         ~note=?clock->Option.map(clock => event => clock->VirtualClock.note(`${name}: ${event}`)),
         ~virtualTime,
       ),
@@ -350,8 +343,7 @@ let run = async (
     ~startBlockRetry?,
     ~targetBufferSize?,
     ~inMemoryObjectsTarget?,
-    ~holdRealtime?,
-    ~superviseRun?,
+    ~handlerThreads?,
     ~onError?,
     ~onExit?,
     ~mapStorage?,
@@ -368,7 +360,7 @@ let run = async (
       ->Array.forEach(((chain, mock)) =>
         mock.attachIndexer(
           ~waitUntilIdle=indexer.waitUntilIdle,
-          ~isRegisteringContracts=indexer.isRegisteringContracts,
+          ~isIndexerMoving=indexer.isMoving,
           ~progressBlock=async () =>
             (await indexer.metric("envio_progress_block"))
             ->Array.find(({labels}) => labels->Dict.get("chainId") === Some(chain->Int.toString))
@@ -425,11 +417,9 @@ let it = (
   ~maxAddrInPartition=?,
   ~clientFilterAddressThreshold=?,
   ~reorgThresholdReadyTolerance=?,
-  ~holdRealtime=?,
-  // Runs a multichain scenario a second time behind the barrier a supervised
-  // worker runs behind, so the scenario covers the held path as well as the
-  // plain one. `Scenario.make(~supervised=false)` opts a whole scenario out.
-  ~supervised=true,
+  // Runs a scenario whose chains share no entity a second time on two handler
+  // threads. Off for one that is about an order between the chains.
+  ~onTwoHandlerThreads=true,
   ~onError=?,
   ~onExit=?,
   ~mapStorage=?,
@@ -450,7 +440,7 @@ let it = (
       async _ => (),
     )
   | None =>
-    let runBody = (~superviseRun) =>
+    let runBody = (~handlerThreads) =>
       async (t: Vitest.testContext) =>
         await scenario->run(
           ~sources,
@@ -461,8 +451,7 @@ let it = (
           ~maxAddrInPartition?,
           ~clientFilterAddressThreshold?,
           ~reorgThresholdReadyTolerance?,
-          ~holdRealtime?,
-          ~superviseRun,
+          ~handlerThreads,
           ~onError?,
           ~onExit?,
           ~mapStorage?,
@@ -470,20 +459,20 @@ let it = (
           ~postgresPort?,
           (~indexer, ~source) => body(~t, ~indexer, ~source),
         )
-    let register = (name, ~superviseRun) =>
+    let register = (name, ~handlerThreads) =>
       switch retry {
-      | Some(retry) => Vitest.Async.itWithOptions(name, {retry, ?timeout}, runBody(~superviseRun))
-      | None => Vitest.Async.it(name, runBody(~superviseRun), ~timeout?)
+      | Some(retry) => Vitest.Async.itWithOptions(name, {retry, ?timeout}, runBody(~handlerThreads))
+      | None => Vitest.Async.it(name, runBody(~handlerThreads), ~timeout?)
       }
 
-    register(name, ~superviseRun=false)
+    register(name, ~handlerThreads=1)
 
-    // One chain is a run whose every chain is its own process's already, so the
-    // barrier has nothing to hold: only a multichain scenario says anything new.
     if (
-      supervised && scenario.supervised && scenario.config.chainMap->ChainMap.keys->Array.length > 1
+      onTwoHandlerThreads &&
+      scenario.config.chainMap->ChainMap.keys->Array.length > 1 &&
+      !(scenario.config.userEntities->Array.some(entity => entity.crossChain))
     ) {
-      register(`${name} [supervised]`, ~superviseRun=true)
+      register(`${name} [two handler threads]`, ~handlerThreads=2)
     }
   }
 }
@@ -633,7 +622,7 @@ let driveRollback = async (
   ~refetched=[],
 ) => {
   let isDue = (query: ScriptedSource.pendingItemsQuery) => query.fromBlock <= head
-  let rollbackCount = () => (indexer.snapshot()->IndexerRunner.reported).rollbackCount
+  let rollbackCount = () => indexer.rollbackCount()
   let rollbacksBefore = rollbackCount()
   let hasRolledBack = () => rollbackCount() > rollbacksBefore
   let isDone = ref(false)

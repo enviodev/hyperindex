@@ -1,15 +1,15 @@
 //! All of the run's state, in one value behind the engine's one lock: the
-//! phase, a reorg being resolved, where processing is, the epochs that make stale
+//! phase, a reorg being resolved, where each handler thread is, the epochs that make stale
 //! work drop, and each chain's fetch and processing state. Fetching keeps
 //! none: it plans, executes and applies on what the engine lends it.
 
 use std::collections::BTreeMap;
 
-use super::batch::{Batch, Prebuilt};
+use super::batch::Batch;
 use super::checkpoints::SafeCheckpointTracking;
-use super::commits::{CheckpointIds, Commit, CommitQueue, PendingRollback, StagedPart};
+use super::commits::{CheckpointIds, Commit, CommitQueue, StagedPart};
 use super::host::RuntimeActivity;
-use super::process::Processing;
+use super::process::{HandlerThread, RunStep};
 use super::prune::PruneSchedule;
 use super::rollback::RolledBack;
 use super::tasks::{Lent, Tasks};
@@ -46,7 +46,7 @@ pub(crate) enum Reorg {
     FindingDepth {
         chain_id: u64,
     },
-    /// Waits for the batch in flight to end.
+    /// Waits for the batches in flight to end.
     FoundDepth {
         chain_id: u64,
         target_block_number: i64,
@@ -155,8 +155,6 @@ mod chain_meta_throttle_tests {
 pub(crate) struct Commits {
     pub(crate) queue: CommitQueue<Arena>,
     pub(crate) ids: CheckpointIds,
-    /// Read from storage, and carried by the next batch's write.
-    pub(crate) pending_rollback: Option<PendingRollback>,
     pub(crate) prune: PruneSchedule,
     pub(crate) writer: Writer,
     pub(crate) chain_meta_throttle: ChainMetaThrottle,
@@ -167,7 +165,6 @@ impl Commits {
         Commits {
             queue: CommitQueue::default(),
             ids,
-            pending_rollback: None,
             prune: PruneSchedule::default(),
             writer: Writer::Idle,
             chain_meta_throttle: ChainMetaThrottle::default(),
@@ -223,7 +220,6 @@ impl FetchStall {
 /// The run's counters behind its metrics.
 #[derive(Default)]
 pub(crate) struct RunCounters {
-    pub(crate) stalled_on_fetch: FetchStall,
     pub(crate) stalled_on_storage_write_seconds: f64,
     /// By store name.
     pub(crate) storage_writes: BTreeMap<String, Timed>,
@@ -263,6 +259,9 @@ pub(crate) struct ChainState {
     /// The time of the committed progress block itself.
     pub(crate) committed_progress_block_time: Option<i64>,
     pub(crate) num_events_processed: f64,
+    /// The events processed once the batches in JavaScript are too: what the
+    /// next batch counts on from.
+    pub(crate) num_events_handed_over: f64,
     pub(crate) safe_checkpoint_tracking: Option<SafeCheckpointTracking>,
     /// Latched once a batch's progress met the head known when it was made.
     pub(crate) is_progress_at_head: bool,
@@ -270,7 +269,6 @@ pub(crate) struct ChainState {
     pub(crate) ready_at: Option<f64>,
     /// Being finished stays true for the rest of the run, and is said once.
     pub(crate) reported_finished: bool,
-    pub(crate) prebuilt: Option<Prebuilt>,
     pub(crate) counters: ChainCounters,
 }
 
@@ -292,11 +290,11 @@ impl ChainState {
             committed_progress_block_number: facts.processing_block_number,
             committed_progress_block_time: start.committed_progress_block_time,
             num_events_processed: start.num_events_processed,
+            num_events_handed_over: start.num_events_processed,
             safe_checkpoint_tracking: start.safe_checkpoint_tracking,
             is_progress_at_head: false,
             ready_at: start.ready_at,
             reported_finished: false,
-            prebuilt: None,
             counters: ChainCounters::default(),
         }
     }
@@ -315,15 +313,12 @@ pub(crate) struct IndexerState {
     pub(crate) phase: Phase,
     pub(crate) reorg: Reorg,
     pub(crate) commits: Commits,
-    pub(crate) processing: Processing,
-    /// Processing was asked for while a batch ran, which was built before
-    /// whatever asked.
-    pub(crate) processing_requested: bool,
+    /// At least one, each with chains of its own.
+    pub(crate) handler_threads: Vec<HandlerThread>,
+    /// What the whole run does now, with every handler thread idle.
+    pub(crate) run_step: Option<RunStep>,
     /// Set once on a fatal error or a stop: every loop stops at it.
     pub(crate) stopped: bool,
-    /// Set on a process driving part of a split run, until its supervisor
-    /// says every chain of the run has arrived.
-    pub(crate) hold_realtime: bool,
     /// In-flight fetches and new-block waits. Moves on a reorg and on the
     /// switch to the realtime source: a response or a wait carrying an older
     /// one is dropped.
@@ -333,7 +328,6 @@ pub(crate) struct IndexerState {
     /// read.
     pub(crate) reorg_epoch: u64,
     pub(crate) processed_batches_count: u64,
-    pub(crate) reported_arrival_at_head: bool,
     /// The run has told the host it is over, which it does once: a batch
     /// still in flight, or a step while the host waits for its deliveries to
     /// be sent, can find every chain done again.
@@ -351,7 +345,7 @@ impl IndexerState {
     /// not owed again.
     pub(crate) fn new(
         chains: Vec<ChainState>,
-        hold_realtime: bool,
+        handler_threads: Vec<HandlerThread>,
         checkpoint_ids: CheckpointIds,
     ) -> IndexerState {
         let is_realtime = !chains.is_empty() && chains.iter().all(ChainState::is_ready);
@@ -363,14 +357,12 @@ impl IndexerState {
             },
             reorg: Reorg::None,
             commits: Commits::new(checkpoint_ids),
-            processing: Processing::Idle,
-            processing_requested: false,
+            handler_threads,
+            run_step: None,
             stopped: false,
-            hold_realtime,
             fetch_epoch: 0,
             reorg_epoch: 0,
             processed_batches_count: 0,
-            reported_arrival_at_head: false,
             has_exited: false,
             counters: RunCounters::default(),
             chains,
@@ -406,25 +398,6 @@ impl IndexerState {
             .any(|(chain, state)| state.has_ready_item(chain))
     }
 
-    /// Whether this process got as far as it can without the run's leave:
-    /// caught up, resumed realtime, or every chain waiting to enter the reorg
-    /// threshold, which is as far as one fetches while the pre-threshold lag
-    /// holds it.
-    pub(crate) fn has_arrived_at_head(&self, chains: &[Chain]) -> bool {
-        if self.phase >= Phase::CaughtUp {
-            return true;
-        }
-        !self.chains.is_empty()
-            && chains.iter().zip(&self.chains).all(|(chain, state)| {
-                state.is_ready_to_enter_reorg_threshold(chain, state.processing_block_number)
-            })
-    }
-
-    /// The FinalizingIndexes phase, unless the run holds this process back.
-    pub(crate) fn should_finalize_indexes(&self) -> bool {
-        self.phase == Phase::CaughtUp && !self.hold_realtime
-    }
-
     /// Every chain buffered up to its head with nothing processable left.
     pub(crate) fn is_settled_at_head(&self, chains: &[Chain]) -> bool {
         self.next_item_is_none(chains)
@@ -440,29 +413,24 @@ impl IndexerState {
             .all(ChainState::has_processed_to_end_block)
     }
 
-    pub(crate) fn may_stay_up(&self, keep_process_alive: bool) -> bool {
-        keep_process_alive || self.hold_realtime
-    }
-
     /// What a caught-up chain waits on before its process can finalize.
     pub(crate) fn is_waiting_on_others(&self, chains: &[Chain], chain_index: usize) -> bool {
-        self.hold_realtime
-            || chains
-                .iter()
-                .zip(&self.chains)
-                .enumerate()
-                .any(|(index, (chain, state))| index != chain_index && !state.has_caught_up(chain))
+        chains
+            .iter()
+            .zip(&self.chains)
+            .enumerate()
+            .any(|(index, (chain, state))| index != chain_index && !state.has_caught_up(chain))
     }
 
     pub(crate) fn activity(&self) -> RuntimeActivity {
         #[expect(clippy::cast_precision_loss, reason = "a batch count, far below 2^53")]
         RuntimeActivity {
-            is_processing: !self.processing.is_idle(),
+            is_processing: !self.is_processing_idle(),
             is_registering_contracts: self
                 .chains
                 .iter()
                 .any(|state| state.fetch.is_registering_contracts()),
-            should_finalize_indexes: self.should_finalize_indexes(),
+            should_finalize_indexes: self.phase == Phase::CaughtUp,
             processed_batches_count: self.processed_batches_count as f64,
             is_committing: !self.commits_idle(),
         }
@@ -483,11 +451,7 @@ impl IndexerState {
         // A batch applied while a reorg resolves catches nothing up: the
         // rollback rewinds it, and finalizing then would enter realtime
         // before the rolled back blocks are indexed again.
-        if every_chain_caught_up
-            && self.next_item_is_none(chains)
-            && !self.reorg.is_resolving()
-            && !self.hold_realtime
-        {
+        if every_chain_caught_up && self.next_item_is_none(chains) && !self.reorg.is_resolving() {
             self.catch_up();
         }
     }
@@ -504,6 +468,13 @@ impl IndexerState {
         self.phase = Phase::Realtime;
     }
 
+    /// Processing stops waiting on fetching.
+    pub(crate) fn settle_fetch_stalls(&mut self, now_ms: f64) {
+        for thread in &mut self.handler_threads {
+            thread.stalled_on_fetch.settle(now_ms);
+        }
+    }
+
     /// Drops in-flight fetches and waiters, and the pending queries with
     /// them: a response carrying the old epoch is discarded before it can
     /// retire its query, and a partition that still holds one never asks for
@@ -515,19 +486,10 @@ impl IndexerState {
         }
     }
 
-    /// The next batch's write carries the rollback, merged into one still
-    /// pending.
-    pub(crate) fn keep_pending_rollback(&mut self, rollback: PendingRollback) {
-        match &mut self.commits.pending_rollback {
-            Some(pending) => pending.merge(rollback),
-            None => self.commits.pending_rollback = Some(rollback),
-        }
-    }
-
     /// Whether this call stopped the run, so only the first failure is
     /// reported.
     pub(crate) fn stop(&mut self, now_ms: f64) -> bool {
-        self.counters.stalled_on_fetch.settle(now_ms);
+        self.settle_fetch_stalls(now_ms);
         self.abandon_write_retry();
         self.stop_processing(now_ms);
         !std::mem::replace(&mut self.stopped, true)

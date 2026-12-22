@@ -54,14 +54,10 @@ describe("Chain metrics scrape", () => {
         await indexer.metric("envio_indexing_concurrency"),
         await indexer.metric("envio_indexing_addresses"),
         await indexer.metric("envio_indexing_buffer_size"),
-        (indexer.snapshot()->IndexerRunner.reported).chains->Array.map(
-          chain => chain.poweredByHyperSync,
-        ),
       )).toEqual((
         [{value: "2", labels: chainLabels}],
         [{value: "2", labels: chainLabels}],
         [{value: "2", labels: chainLabels}],
-        [false],
       ))
     },
   )

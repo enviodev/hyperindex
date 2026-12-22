@@ -1,13 +1,13 @@
-//! Makes the batches `process` decides: turns the event loop before each,
-//! builds its items from the chains' buffers, and hands it to JavaScript to
-//! run, taking back what its handlers staged.
+//! Makes the batches `process` decides: builds each one's items from its
+//! chains' buffers, and hands it to its JavaScript thread to run, taking back
+//! what its handlers staged.
 
 use std::sync::Arc;
 
 use anyhow::Result;
 use napi::bindgen_prelude::BigInt;
 
-use super::batch::{self, ChainBeforeBatch, Prebuild};
+use super::batch::{self, ChainBeforeBatch};
 use super::commits::{StagedPart, StagedTable};
 use super::host::{
     BatchToRun, ChainItems, DiffCheckpointToRun, HostAnswer, HostRequest, ProgressedChain,
@@ -20,18 +20,19 @@ use super::{Engine, TaskResult};
 use crate::js_number::{chain_id_from_js, u64_to_js};
 
 impl Engine {
-    pub(super) fn turn_event_loop(self: &Arc<Self>) {
-        let engine = self.clone();
-        self.launch_answered(Outcome::EventLoopTurned, async move {
-            engine.js_thread.event_loop_turn(engine.clock.busy()).await;
-            Outcome::EventLoopTurned
-        });
-    }
-
-    pub(super) fn build_batch(self: &Arc<Self>, chains: Vec<ChainBeforeBatch>, is_realtime: bool) {
+    pub(super) fn build_batch(
+        self: &Arc<Self>,
+        thread_index: usize,
+        chains: Vec<ChainBeforeBatch>,
+        is_realtime: bool,
+    ) {
         let batch_size = self.config.batch_size;
-        self.launch_answered(Outcome::BatchBuilt(Err(None)), async move {
-            Outcome::BatchBuilt(
+        let answer = move |built| Outcome::BatchBuilt {
+            thread_index,
+            built,
+        };
+        self.launch_answered(answer(Err(None)), async move {
+            answer(
                 batch::make(chains, batch_size, is_realtime)
                     .await
                     .map_err(|error| Some(format!("{error:#}"))),
@@ -41,16 +42,14 @@ impl Engine {
 
     pub(super) fn run_batch(self: &Arc<Self>, run: BatchRun) {
         let engine = self.clone();
-        self.launch_answered(Outcome::BatchRan(Err(None)), async move {
-            Outcome::BatchRan(match engine.ask_to_run(run).await {
+        let thread_index = run.thread_index;
+        let answer = move |ran| Outcome::BatchRan { thread_index, ran };
+        self.launch_answered(answer(Err(None)), async move {
+            answer(match engine.ask_to_run(run).await {
                 Ok(ran) => Ok(Box::new(ran)),
                 Err(error) => Err(error.into_cause()),
             })
         });
-    }
-
-    pub(super) fn prebuild(&self, prebuild: Prebuild) {
-        self.clock.spawn(Box::pin(prebuild.run()));
     }
 
     /// Hands the batch to JavaScript, waits for its handlers to run and
@@ -92,8 +91,7 @@ impl Engine {
         };
         // Handed over only once the request is made: a request a stopped host
         // never makes leaves the rows held, and dropping them frees them.
-        let HostAnswer::BatchDone { staged } = self
-            .host
+        let HostAnswer::BatchDone { staged } = self.hosts[run.thread_index]
             .ask(|request| HostRequest::RunBatch {
                 request,
                 batch: BatchToRun {

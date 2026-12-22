@@ -117,7 +117,7 @@ let onCommitted = (
 // Deliveries are still being sent when the run is over, and every one is sent
 // or given up before the exit: a pending one would otherwise wait for a run
 // that may never come.
-let exitOnceDelivered = async (state: HostState.t) => {
+let finishDeliveries = async (state: HostState.t) => {
   if !(state->HostState.isStopped || state->HostState.deliveries->DeliveryLoop.isDrained) {
     state
     ->HostState.logger
@@ -126,8 +126,27 @@ let exitOnceDelivered = async (state: HostState.t) => {
     )
   }
   await state->DeliveryLoop.whenDrained
+}
+
+let exitOnceDelivered = async (state: HostState.t) => {
+  await state->finishDeliveries
   if !(state->HostState.isStopped) {
     (state->HostState.onExit)()
+  }
+}
+
+// Rust hands a batch over while the one before it still runs, so the next one
+// starts without waiting for Rust. They run one at a time, with a turn of the
+// event loop in between for the timers and I/O of user code.
+let makeBatchQueue = () => {
+  let previous = ref(Promise.resolve())
+  (run: unit => promise<option<Runtime.answer>>) => {
+    let ran = previous.contents->Promise.then(run)
+    previous :=
+      ran
+      ->Promise.catch(_ => Promise.resolve(None))
+      ->Promise.then(_ => Promise.make((resolve, _) => NodeJs.setImmediate(() => resolve())))
+    ran
   }
 }
 
@@ -157,12 +176,19 @@ let start = (state: HostState.t) => {
     })
     ->Promise.ignore
 
+  let inBatchOrder = makeBatchQueue()
+
   // A throw here would otherwise land in the Rust turn that delivered the
   // request, with nothing to report it.
   state->HostState.bindDispatch((request: Runtime.request) =>
     try switch request {
     | RunBatch({request, batch}) =>
-      answerWith(request, () => runBatch(state, ~handlerRuntime, ~batch))
+      answerWith(request, () =>
+        inBatchOrder(
+          async () =>
+            state->HostState.isStopped ? None : await runBatch(state, ~handlerRuntime, ~batch),
+        )
+      )
     | RunContractRegister({request, chainId, items}) =>
       answerWith(request, () => runContractRegister(state, ~handlerRuntime, ~chainId, ~items))
     | RollbackStarted({reorgChainId}) => state->DeliveryLoop.pause(~reorgChainId)
@@ -203,11 +229,13 @@ let start = (state: HostState.t) => {
         Promise.resolve()
       })
       ->Promise.ignore
-    | ArrivedAtHead(_) =>
-      switch state->HostState.onArrivedAtHead {
-      | Some(onArrivedAtHead) => onArrivedAtHead()
-      | None => ()
-      }
+    | FinishDeliveries({request}) =>
+      answerWith(request, async () => {
+        await state->finishDeliveries
+        // The process may end before this thread writes its last lines.
+        state->HostState.logger->Logger.flush
+        Some(Runtime.Done())
+      })
     | Failed({message, ?cause, ?refusedWhile}) =>
       let error = JsError.make(cause->Option.getOr(message))->(Utils.magic: JsError.t => exn)
       state->HostState.errorExit(

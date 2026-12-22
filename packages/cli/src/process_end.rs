@@ -12,7 +12,7 @@ use std::cell::RefCell;
 /// The signals whose default action ends the process without an `exit`
 /// event.
 #[derive(Clone, Copy)]
-pub(crate) enum EndingSignal {
+enum EndingSignal {
     Hangup,
     Interrupt,
     Terminate,
@@ -87,28 +87,6 @@ pub(crate) fn finish_with(
                 end_on(*ctx.env, signal)
             })?;
         on.apply(process, (signal.name().to_string(), on_signal).into())?;
-    }
-    Ok(())
-}
-
-/// Calls `on_signal` whenever the process gets one of `signals`, which then no
-/// longer ends it: the process ends when the caller decides, and finishes on
-/// the `exit` that follows.
-pub(crate) fn handle_signals(
-    env: Env,
-    signals: &[EndingSignal],
-    on_signal: impl Fn() + Send + Sync + 'static,
-) -> napi::Result<()> {
-    let on_signal = std::sync::Arc::new(on_signal);
-    let process = process(&env)?;
-    let on: Subscribe = process.get_named_property("on")?;
-    for signal in signals {
-        let on_signal = on_signal.clone();
-        let listener = env.create_function_from_closure::<(), (), _>("onSignal", move |_| {
-            on_signal();
-            Ok(())
-        })?;
-        on.apply(process, (signal.name().to_string(), listener).into())?;
     }
     Ok(())
 }

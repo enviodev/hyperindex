@@ -1,0 +1,5 @@
+type HandledBlock {
+  id: ID!
+  process: Int!
+  thread: Int!
+}

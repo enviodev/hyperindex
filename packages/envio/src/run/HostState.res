@@ -120,11 +120,6 @@ type t = {
   // Invoked once when the indexer has finished: everything processed and
   // written. Whoever started the run decides what finishing means.
   onExit: unit => unit,
-  // Told, in the processing pass that gets it there, that a run holding its
-  // realtime transitions has gone as far as it can on its own. The test
-  // runner's stand-in supervisor releases from it, so the release lands at a
-  // point in the indexer's own progress rather than on a timer.
-  onArrivedAtHead: option<unit => unit>,
   // Set once on any fatal error, so a single failure quiesces the indexer.
   mutable isStopped: bool,
   // Whether a read effect's failed attempt in a handler's run is retried. Off
@@ -177,8 +172,8 @@ let make = (
   ~resumedEffects: StorageClient.resumedEffects={effects: [], pending: [], rollbackBoundaries: []},
   ~onError: ErrorHandling.t => unit,
   ~onExit,
-  ~onArrivedAtHead=?,
   ~clock=Clock.real,
+  ~isMainThread=true,
   ~effectRetries=true,
   ~effectCallRecorder=?,
   ~runsDeliveries=true,
@@ -191,16 +186,22 @@ let make = (
   chains->Array.forEach((chain: chain) => {
     chainsById->ChainId.Dict.set(chain.itemContext.chainId, chain)
   })
-  let startRuntime = () =>
-    indexer->Runtime.start(
-      ~sourceTiming,
-      ~registrations,
-      ~chains=startChains,
-      ~scriptedSources,
-      ~logger,
-      ~clock,
-      ~dispatch=request => dispatch.contents(request),
-    )
+  let startRuntime = () => {
+    let dispatch = request => dispatch.contents(request)
+    if isMainThread {
+      indexer->Runtime.start(
+        ~sourceTiming,
+        ~registrations,
+        ~chains=startChains,
+        ~scriptedSources,
+        ~logger,
+        ~clock,
+        ~dispatch,
+      )
+    } else {
+      indexer->Runtime.attachHandlerThread(registrations, startChains, dispatch)
+    }
+  }
   {
     config,
     logger,
@@ -211,7 +212,7 @@ let make = (
     dispatch,
     startRuntime: Some(startRuntime),
     entities: EntityTables.make(config.userEntities->EntityTables.crossChain),
-    effectState: EffectState.make(~clock, ()),
+    effectState: EffectState.make(~clock, ~runtime=indexer),
     storedEffectCaches,
     resumedEffects,
     stageBatch: Storage.makeStager(indexer),
@@ -221,7 +222,6 @@ let make = (
     loadManager: LoadManager.make(),
     onError,
     onExit,
-    onArrivedAtHead,
     isStopped: false,
     effectRetries,
     effectCallRecorder,
@@ -249,7 +249,9 @@ let makeFromDbState = (
   ~sourceTiming=?,
   ~onError,
   ~onExit,
-  ~onArrivedAtHead=?,
+  // Whether this thread starts the run, rather than hands its chains to the
+  // run the main thread starts.
+  ~isMainThread=?,
   ~effectRetries=?,
   ~effectCallRecorder=?,
   ~runsDeliveries=?,
@@ -266,9 +268,8 @@ let makeFromDbState = (
     sourceTiming->Option.flatMap((timing: Runtime.timing) => timing.clock)->Option.getOr(Clock.real)
   let chains = []
   let startChains = []
-  indexer
-  ->Indexer.chains
-  ->Array.forEach(({id: chainId}) => {
+  let ownChains = indexer->Indexer.handlerThreadChains
+  ownChains->Array.forEach(({id: chainId}) => {
     let chainConfig = config.chainMap->ChainMap.get(Config.getChain(config, ~chainId))
     let logger = logger->Logger.withChainId(chainId)
     chains
@@ -311,15 +312,14 @@ let makeFromDbState = (
     ~onStaged?,
     ~onCommitted?,
     ~committedFrontier=indexer->Indexer.committedFrontier,
-    ~writtenBlocks=indexer
-    ->Indexer.chains
+    ~writtenBlocks=ownChains
     ->Array.map(chain => (chain.id, chain.progressBlockNumber))
     ->WrittenBlocks.fromEntries,
     ~storedEffectCaches,
     ~resumedEffects=indexer->Indexer.resumedEffects,
     ~onError,
     ~onExit,
-    ~onArrivedAtHead?,
+    ~isMainThread?,
     ~clock,
   )
   storedEffectCaches->Utils.Dict.forEach(({effectName, count, scope}) => {
@@ -378,8 +378,11 @@ let loggerForScope = (state: t, scope: Internal.chainScope) =>
 let config = (state: t) => state.config
 let logger = (state: t) => state.logger
 let clock = (state: t) => state.clock
-// Committed entries are dropped once the store holds this many changes.
-let inMemoryObjectsTarget = (state: t) => state.config.inMemoryObjectsTarget->Int.toFloat
+// Committed entries are dropped once the store holds this many changes. The
+// handler threads share the process's memory, so each keeps its part.
+let inMemoryObjectsTarget = (state: t) =>
+  state.config.inMemoryObjectsTarget->Int.toFloat /.
+    state.runtime->Indexer.handlerThreadCount->Int.toFloat
 let storage = (state: t) => state.storage
 let entities = (state: t) => state.entities
 let runtime = (state: t) => state.runtime
@@ -436,7 +439,6 @@ let startRuntime = (state: t) =>
 
 let loadManager = (state: t) => state.loadManager
 let onExit = (state: t) => state.onExit
-let onArrivedAtHead = (state: t) => state.onArrivedAtHead
 let isStopped = (state: t) => state.isStopped
 let effectRetries = (state: t) => state.effectRetries
 let effectCallRecorder = (state: t) => state.effectCallRecorder
@@ -459,7 +461,7 @@ let onStaged = (state: t) => state.onStaged
 let onCommitted = (state: t) => state.onCommitted
 
 // What only JavaScript counts, cumulative since the process started: what it
-// answers when Rust asks for a scrape, or a worker reports to its supervisor.
+// answers when Rust asks for a scrape.
 let hostCounters = (state: t): HostCounters.t => {
   {
     preloadSeconds: state.preloadSeconds,

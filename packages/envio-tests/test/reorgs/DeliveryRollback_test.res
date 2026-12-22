@@ -141,7 +141,6 @@ contracts:${registryYaml}chains:${chainYaml(~id=1)}`,
 // No cross-chain entity, so each chain counts its own checkpoints and a reorg
 // on one leaves the other alone.
 let twoChainScenario = Scenario.make(
-  ~supervised=false,
   ~configYaml=`
 name: delivery-rollback-two-chains
 rollback_on_reorg: true
@@ -154,7 +153,6 @@ contracts:${registryYaml}chains:${chainYaml(~id=1)}${chainYaml(~id=10)}`,
 // A cross-chain entity, so both chains share one checkpoint sequence and a
 // reorg on one takes both back.
 let sharedTwoChainScenario = Scenario.make(
-  ~supervised=false,
   ~configYaml=`
 name: delivery-rollback-shared-two-chains
 rollback_on_reorg: true
@@ -1057,6 +1055,8 @@ describe("A reorg", () => {
     "of one chain leaves a sibling's deliveries flowing",
     ~sources=[{chain: 1, methods}, {chain: 10, methods}],
     ~reorgThresholdReadyTolerance=0,
+    // Chain 10's batch is what runs onRollback here.
+    ~onTwoHandlerThreads=false,
     async (~t, ~indexer, ~source) => {
       start(~hang=["rollback:100"])
       let source1 = source(1)

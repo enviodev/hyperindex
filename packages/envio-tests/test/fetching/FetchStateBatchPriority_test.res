@@ -108,12 +108,8 @@ describe("FetchState batch priority across chains", () => {
     ~sources,
     ~targetBufferSize=1000,
     async (~t, ~indexer, ~source) => {
-      let runs = await handlerOrder(
-        ~indexer,
-        ~source,
-        ~itemBlocksByChain=[(1, [80]), (2, [10]), (3, [50])],
-      )
-      t.expect(runs).toEqual([{id: "run", order: "2@10 3@50 1@80"}])
+      let runs = await handlerOrder(~indexer, ~source, ~itemBlocksByChain=[(1, [80]), (2, [10])])
+      t.expect(runs).toEqual([{id: "run", order: "2@10 1@80"}])
     },
   )
 

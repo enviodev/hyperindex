@@ -1,12 +1,4 @@
-type effectRateLimitState = {
-  callsPerDuration: int,
-  durationMs: int,
-  mutable availableCalls: int,
-  mutable windowStartTime: float,
-  mutable nextWindowPromise: option<promise<unit>>,
-  // The run's clock: a test on virtual time opens the next window by advancing.
-  clock: Clock.t,
-}
+type effectRateLimit
 
 // Per-(effect, scope) metric counters. Survive rollback so they stay monotonic.
 // Opaque: mutation goes through the metric operations below, reads through
@@ -27,16 +19,16 @@ type effectCacheInMemTable = {
   effect: Internal.effect,
   scope: Internal.chainScope,
   table: Table.table,
-  rateLimitState: option<effectRateLimitState>,
+  rateLimit: option<effectRateLimit>,
   stats: effectStats,
 }
 
 // Opaque store of all per-(effect, scope) runtime state.
 type t
 
-let make: (~clock: Clock.t=?, unit) => t
-// Get, or lazily create, the in-mem table for an (effect, scope). Reuses the
-// surviving rate-limit window when the table is recreated after a rollback.
+// `runtime` counts the calls every rate limit has left.
+let make: (~clock: Clock.t=?, ~runtime: Runtime.t) => t
+// Get, or lazily create, the in-mem table for an (effect, scope).
 let getTable: (t, ~effect: Internal.effect, ~scope: Internal.chainScope) => effectCacheInMemTable
 let forEach: (t, effectCacheInMemTable => unit) => unit
 // Takes up to `wanted` calls from the rate limit's current window. Returns how
@@ -45,7 +37,7 @@ let takeRateLimitSlots: (effectCacheInMemTable, ~wanted: int) => int
 // Resolves when the rate limit's next window opens: one timer per window,
 // whoever waits on it.
 let nextRateLimitWindow: effectCacheInMemTable => promise<unit>
-// Drop the cache tables but keep the rate-limit windows across a rollback.
+// Drops what the tables cached but keeps their counters across a rollback.
 let resetForRollback: t => unit
 
 let startCall: effectStats => Clock.timeRef

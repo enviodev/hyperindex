@@ -63,8 +63,8 @@ impl Engine {
             .find_latest_block_with_matching_hash(&page, scanned))
     }
 
-    pub(super) fn tell_rollback_started(&self, reorg_chain_id: u64) {
-        self.host.tell(HostRequest::RollbackStarted {
+    pub(super) fn tell_rollback_started(&self, thread_index: usize, reorg_chain_id: u64) {
+        self.hosts[thread_index].tell(HostRequest::RollbackStarted {
             reorg_chain_id: u64_to_js(reorg_chain_id),
         });
     }
@@ -157,8 +157,7 @@ impl Engine {
                 total_events_processed: progress.events_processed,
             })
             .collect();
-        let HostAnswer::Done = self
-            .host
+        let HostAnswer::Done = self.hosts[load.thread_index]
             .ask(|request| HostRequest::LoadRollback {
                 request,
                 bounds: frontier_to_js(&load.bounds),

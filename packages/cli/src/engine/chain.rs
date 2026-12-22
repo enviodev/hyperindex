@@ -5,7 +5,7 @@
 use anyhow::Result;
 use serde_json::json;
 
-use super::batch::{Batch, ChainBeforeBatch, ScannedHashes};
+use super::batch::{Batch, ChainAfterBatch, ChainBeforeBatch, ScannedHashes};
 use super::checkpoints::WrittenOnChain;
 use super::state::ChainState;
 use crate::fetching::chain::Chain;
@@ -240,7 +240,7 @@ impl ChainState {
 
     /// The chain as a batch begins: the frontier as it stood, while responses
     /// keep advancing the fetch state.
-    pub(crate) fn before_batch(&mut self, chain: &Chain) -> ChainBeforeBatch {
+    pub(crate) fn before_batch(&self, chain: &Chain) -> ChainBeforeBatch {
         let buffer_block_number = self.fetch.buffer_block_number();
         let known_height = self.fetch.known_height;
         let hashed = chain.chain_buffer.get_block_hashes(
@@ -260,18 +260,16 @@ impl ChainState {
             progress_block_number: self.processing_block_number,
             scanned_hashes,
             source_block_number: known_height,
-            total_events_processed: self.num_events_processed,
+            total_events_processed: self.num_events_handed_over,
             block_lag: chain.config.block_lag,
             should_save_history: self.should_save_history(chain),
-            prebuilt: self.prebuilt.take(),
         }
     }
 
     /// Moves the read position past the batch's items.
-    pub(crate) fn advance_after_batch(&mut self, chain: &Chain, batch: &Batch) {
-        if let Some(after) = batch.progressed(chain.config.chain_id) {
-            self.processing_block_number = after.progress_block_number;
-        }
+    pub(crate) fn advance_after_batch(&mut self, after: &ChainAfterBatch) {
+        self.processing_block_number = after.progress_block_number;
+        self.num_events_handed_over = after.total_events_processed;
     }
 
     /// Commits a processed batch's progress for this chain.
@@ -348,6 +346,7 @@ impl ChainState {
     pub(crate) fn prepare_reorg(&mut self, events_processed_diff: Option<f64>) {
         if let Some(diff) = events_processed_diff {
             self.num_events_processed += diff;
+            self.num_events_handed_over += diff;
         }
     }
 
@@ -356,7 +355,6 @@ impl ChainState {
         chain: &Chain,
         target_block_number: i64,
     ) -> Result<Vec<RolledBackAddress>> {
-        self.prebuilt = None;
         let rolled_back = self
             .fetch
             .rollback(&chain.address_store, target_block_number)
@@ -401,6 +399,7 @@ impl ChainState {
                 // already took below its checkpoints stays there.
                 let new_progress = block_number.min(self.committed_progress_block_number);
                 self.num_events_processed -= events_processed;
+                self.num_events_handed_over = self.num_events_processed;
                 if let Some(tracking) = self.safe_checkpoint_tracking.as_mut() {
                     tracking.rollback(new_progress);
                 }

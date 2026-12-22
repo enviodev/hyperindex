@@ -27,13 +27,6 @@ pub(crate) fn environment() -> napi::Result<serde_json::Value> {
 /// or the working directory.
 #[napi_derive::napi]
 pub(crate) fn load_project_dotenv(env: Env, args: Vec<String>) -> napi::Result<()> {
-    // A split run's worker inherits what its supervisor loaded.
-    if crate::config_parsing::process_env::ProcessEnv::read()
-        .internal_worker
-        .is_some()
-    {
-        return Ok(());
-    }
     let directory = CommandLineArgs::command()
         .try_get_matches_from(std::iter::once("envio".to_string()).chain(args))
         .ok()
@@ -100,23 +93,7 @@ pub(crate) fn run_cli<'env>(
     host: napi::bindgen_prelude::Object,
 ) -> napi::Result<napi::bindgen_prelude::PromiseRaw<'env, Option<i32>>> {
     let host = crate::indexer::host::Host::of(*env, &host)?;
-    let internal_worker = crate::config_parsing::process_env::ProcessEnv::read().internal_worker;
     env.spawn_future(async move {
-        // A split run's worker: its supervisor started it with no arguments.
-        // A copy of the variable left in a shell comes with no channel, and
-        // starts nothing.
-        if let Some(json) = internal_worker
-            && let Some(supervisor) = crate::indexer::worker::take_channel()
-        {
-            let settings = crate::indexer::supervisor::WorkerSettings::parse(&json).map_err(|error| {
-                napi::Error::from_reason(format!(
-                    "Invalid ENVIO_INTERNAL_WORKER, which `envio start` sets for the processes of a split run: {error}. Run `envio start` again; to run a command yourself, unset ENVIO_INTERNAL_WORKER."
-                ))
-            })?;
-            return crate::indexer::worker::run(settings, supervisor, host)
-                .await
-                .map(Some);
-        }
         let mut full_args = vec!["envio".to_string()];
         full_args.extend(args);
 

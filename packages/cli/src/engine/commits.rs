@@ -2,8 +2,8 @@
 //! commit queue. Pure: the executor (`commit_executor`) takes what
 //! `next_commit` hands out to storage and reports back through `on_outcome`.
 //!
-//! One commit is in flight at a time. Adjacent batches whose history policy is
-//! equal merge into one write, each staged table's rows appended in order, so
+//! One commit is in flight at a time. Adjacent batches whose history policies
+//! agree merge into one write, each staged table's rows appended in order, so
 //! a merged write lands exactly what writing them one after the other would.
 //! Checkpoint ids are handed out when a batch is built, the rollback diff's
 //! first, so a batch retried after a lost connection carries the same ones.
@@ -296,11 +296,13 @@ pub(crate) struct StagedPart<S> {
 /// A batch's write, built when its handlers have run.
 #[derive(Debug)]
 pub(crate) struct BatchCommit<S> {
+    /// The handler thread that ran it.
+    pub(crate) thread_index: usize,
     pub(crate) checkpoints: Vec<Checkpoint>,
     pub(crate) diff_checkpoints: Vec<DiffCheckpoint>,
     pub(crate) staged: Vec<StagedPart<S>>,
-    /// Whether each chain's rows keep history, as the history policy decided
-    /// it: batches merge only while it is the same.
+    /// Whether the rows of each chain of its thread keep history, as the
+    /// history policy decided it: batches merge only while they agree.
     pub(crate) history: BTreeMap<u64, bool>,
     /// Where the batch leaves each chain it moved. A merge keeps the last.
     pub(crate) progress: Vec<ChainProgress>,
@@ -339,10 +341,21 @@ impl<S: Staged> BatchCommit<S> {
             + self.items
     }
 
-    /// Whether `later` can join this write: the same history, and no rollback
-    /// of its own, which only ever comes first.
+    /// Whether `later` can join this write: no chain of both changed whether
+    /// it keeps history, and it has no rollback of its own, which only ever
+    /// comes first. Two threads can compute the same effect call, and one
+    /// write can't upsert a cache row twice.
     fn takes(&self, later: &BatchCommit<S>) -> bool {
-        self.history == later.history && later.rollback.is_none()
+        later.rollback.is_none()
+            && later
+                .history
+                .iter()
+                .all(|(chain_id, keeps)| self.history.get(chain_id).is_none_or(|own| own == keeps))
+            && (self.thread_index == later.thread_index
+                || !later.staged.iter().any(|part| {
+                    matches!(part.table, StagedTable::EffectCache { .. })
+                        && self.staged.iter().any(|own| own.table == part.table)
+                }))
     }
 
     /// `later`'s write after this one's, in one.
@@ -372,6 +385,7 @@ impl<S: Staged> BatchCommit<S> {
             }
         }
         self.addresses.extend(later.addresses);
+        self.history.extend(later.history);
         self.items += later.items;
         Ok(())
     }
@@ -771,6 +785,7 @@ mod tests {
                 has_rollback: rollback.is_some(),
             });
             self.queue.enqueue(Commit::Batch(Box::new(BatchCommit {
+                thread_index: 0,
                 checkpoints: chains
                     .iter()
                     .zip(&ids)

@@ -23,7 +23,6 @@ let shapesPostgresEntityTable: array<Scenario.unsupported> = [
 ]
 
 let scenario = Scenario.make(
-  ~supervised=false,
   ~configYaml,
   ~schema=`
 type A {
@@ -50,7 +49,6 @@ indexer.onEvent({ contract: "Gravatar", event: "TestEvent" }, async ({ context }
 // creates should ever be truncated by Postgres.
 let longName = `Entity${"x"->String.repeat(57)}`
 let longNameScenario = Scenario.make(
-  ~supervised=false,
   ~configYaml,
   ~schema=`
 type ${longName} {
@@ -61,7 +59,6 @@ type ${longName} {
 )
 
 let tripleScenario = Scenario.make(
-  ~supervised=false,
   ~unsupported=shapesPostgresEntityTable,
   ~configYaml,
   ~schema=`

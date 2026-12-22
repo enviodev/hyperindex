@@ -154,8 +154,11 @@ type request =
   // A write committed: where it left each chain's checkpoints and blocks, and
   // the bounds of the rollback it carried.
   | Committed({frontier: frontier, writtenBlocks: array<chainBlock>, rollbackBounds?: frontier})
+  // Everything the thread's chains had to do is written. Answered `Done` once
+  // their deliveries are sent or given up. Asked of every thread but the main
+  // one, whose turn is `Exit`, after them.
+  | FinishDeliveries({request: int})
   | Exit({})
-  | ArrivedAtHead({})
   // Report what only JavaScript counts, for a scrape. Answered `Metrics`,
   // with a runtime sample when `runtime`: taking one resets the event loop
   // histogram, so only a runtime scrape asks for it.
@@ -225,6 +228,29 @@ let start = (
   )
 
 @send external answer: (t, int, answer) => unit = "answer"
+// Starts the chains of a handler thread other than the main one, with the run
+// the main thread starts once every thread has done this.
+@send
+external attachHandlerThread: (
+  t,
+  Core.compiledRegistrations,
+  array<startChain>,
+  request => unit,
+) => unit = "attachHandlerThread"
+
+type rateLimitSlots = {granted: int, windowEndsInMs: float}
+// Takes up to `wanted` calls from the current window of the rate limit named
+// `limit`, which every handler thread takes from.
+@send
+external takeRateLimitSlots: (
+  t,
+  Clock.native,
+  ~limit: string,
+  ~callsPerDuration: int,
+  ~durationMs: int,
+  ~wanted: int,
+) => rateLimitSlots = "takeRateLimitSlots"
+
 // Stops every loop for good, dropping what waits for an answer.
 @send external stop: t => unit = "stop"
 @send external isRealtime: t => bool = "isRealtime"

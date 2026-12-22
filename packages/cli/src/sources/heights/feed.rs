@@ -804,8 +804,13 @@ impl Feed {
                     feed.change(|state, fired| {
                         state.count_requests(request_stats);
                         state.clear_backoff();
-                        feed.check_stream_behind(state, height);
+                        let is_behind = feed.is_stream_behind(state, height);
+                        state.stream_behind |= is_behind;
+                        // Before polling, which nobody it answers needs.
                         Self::record_height(state, height, fired);
+                        if is_behind {
+                            Self::sync_polling(state);
+                        }
                     });
                     Some(height)
                 }
@@ -825,15 +830,14 @@ impl Feed {
         });
     }
 
-    fn check_stream_behind(&self, state: &mut State, height: u64) {
+    /// Whether the source has a block its connected stream didn't deliver.
+    fn is_stream_behind(&self, state: &State, height: u64) -> bool {
         let delivered = state.known_height;
         if !matches!(state.stream, Stream::Connected { proven: true }) || height <= delivered {
-            return;
+            return false;
         }
-        state.stream_behind = true;
-        Self::sync_polling(state);
         if height - delivered == 1 {
-            return;
+            return true;
         }
         self.logger.log(
             Level::INFO,
@@ -845,6 +849,7 @@ impl Feed {
                 "newHeight": height,
             }),
         );
+        true
     }
 
     /// Fires `on_height` once, at the first height above `known_height`, from a
@@ -1092,8 +1097,11 @@ impl Feed {
     fn remove_waiter(&self, id: u64) {
         self.change(|state, _| {
             state.waiters.retain(|waiter| waiter.id != id);
-            // Polling's reason to run may have just left with it.
-            Self::wake_cadence(state);
+            // Polling's reason to run may have just left with it. While
+            // another waiter keeps it, the next poll is not due sooner.
+            if !state.should_poll() {
+                Self::wake_cadence(state);
+            }
         });
     }
 

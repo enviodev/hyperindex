@@ -1,0 +1,176 @@
+import { spawn } from "child_process";
+import { createServer, type Server } from "http";
+import { availableParallelism } from "os";
+import path from "path";
+import { strict as assert } from "assert";
+import { describe, it, vi } from "vitest";
+import * as Sql from "../../node_modules/envio/src/storage/db/Sql.res.mjs";
+import * as TestPgSchema from "../helpers/TestPgSchema.res.mjs";
+
+// Boots a fresh node process and runs a project to its end block.
+vi.setConfig({ testTimeout: 120_000 });
+
+const PROJECT_DIR = path.join(import.meta.dirname, "../fixtures/handler_threads");
+const ENVIO_BIN = path.join(import.meta.dirname, "../../node_modules/envio/bin.mjs");
+
+const HEAD = 1_000;
+const hex = (value: number, bytes?: number) =>
+  "0x" + (bytes ? value.toString(16).padStart(bytes * 2, "0") : value.toString(16));
+
+const answer = (method: string, params: unknown[]) => {
+  switch (method) {
+    case "eth_blockNumber":
+      return hex(HEAD);
+    case "eth_getLogs":
+      return [];
+    case "eth_getBlockByNumber": {
+      const block = params[0] === "latest" ? HEAD : Number(params[0]);
+      return {
+        number: hex(block),
+        hash: hex(block + 1, 32),
+        parentHash: hex(block, 32),
+        timestamp: hex(1_700_000_000 + block),
+        transactions: [],
+      };
+    }
+    default:
+      throw new Error(`No answer for ${method}`);
+  }
+};
+
+const startRpc = (): Promise<{ server: Server; url: string }> =>
+  new Promise((resolve) => {
+    const server = createServer((request, response) => {
+      let body = "";
+      request.on("data", (chunk) => (body += chunk));
+      request.on("end", () => {
+        const asked = JSON.parse(body);
+        const reply = (call: { id: number; method: string; params: unknown[] }) => ({
+          jsonrpc: "2.0",
+          id: call.id,
+          result: answer(call.method, call.params),
+        });
+        response.setHeader("content-type", "application/json");
+        response.end(JSON.stringify(Array.isArray(asked) ? asked.map(reply) : reply(asked)));
+      });
+    });
+    server.listen(0, "127.0.0.1", () => {
+      const { port } = server.address() as { port: number };
+      resolve({ server, url: `http://127.0.0.1:${port}` });
+    });
+  });
+
+const freePort = (): Promise<number> =>
+  new Promise((resolve) => {
+    const probe = createServer().listen(0, "127.0.0.1", () => {
+      const { port } = probe.address() as { port: number };
+      probe.close(() => resolve(port));
+    });
+  });
+
+type Run = { exitCode: number | null; output: string };
+
+const run = (env: Record<string, string>): Promise<Run> =>
+  new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [ENVIO_BIN, "start", "-r"], {
+      cwd: PROJECT_DIR,
+      env: { ...process.env, LOG_STRATEGY: "ecs-console", ENVIO_TUI: "false", ENVIO_HASURA: "false", ...env },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let output = "";
+    child.stdout.on("data", (chunk) => (output += chunk));
+    child.stderr.on("data", (chunk) => (output += chunk));
+    child.on("error", reject);
+    child.on("exit", (exitCode) => resolve({ exitCode, output }));
+  });
+
+// Runs the project on a schema of its own and reads what `read` selects.
+const runAndRead = async (env: Record<string, string>) => {
+  const { server, url } = await startRpc();
+  const port = await freePort();
+  const pgSchema = TestPgSchema.make();
+  const sql = TestPgSchema.client(undefined, undefined, undefined, undefined, undefined);
+  try {
+    const { exitCode, output } = await run({
+      ENVIO_PG_SCHEMA: pgSchema,
+      ENVIO_TEST_RPC_URL: url,
+      ENVIO_INDEXER_PORT: `${port}`,
+      ...env,
+    });
+    const rows: { chain: string; blocks: string; process: number; thread: number }[] =
+      exitCode === 0
+        ? await Sql.queryForTests(
+            sql,
+            `SELECT "chainId"::text AS chain, COUNT(*)::text AS blocks, "process", "thread"
+             FROM "${pgSchema}"."HandledBlock" GROUP BY 1, 3, 4 ORDER BY 1;`,
+          )
+        : [];
+    return { exitCode, output, rows };
+  } finally {
+    await TestPgSchema.drop(sql, pgSchema);
+    server.close();
+  }
+};
+
+// What of a finished run says where its handlers ran.
+const placement = (rows: { chain: string; blocks: string; process: number; thread: number }[]) => ({
+  chains: rows.map(({ chain, blocks }) => [chain, blocks]),
+  processes: new Set(rows.map((row) => row.process)).size,
+  threads: new Set(rows.map((row) => row.thread)).size,
+});
+
+const everyBlock = [["1", "20"], ["137", "20"]];
+
+describe("Handlers of chains that share no entity", () => {
+  it("run on a thread per chain, in one process", async () => {
+    const { exitCode, rows, output } = await runAndRead({ ENVIO_HANDLER_THREADS: "2" });
+    assert.equal(exitCode, 0, output);
+    assert.deepEqual(placement(rows), { chains: everyBlock, processes: 1, threads: 2 }, output);
+  });
+
+  it("run on several threads without being asked to, on a machine with the cores for it", async () => {
+    const { exitCode, rows, output } = await runAndRead({});
+    assert.equal(exitCode, 0, output);
+    assert.deepEqual(
+      placement(rows),
+      { chains: everyBlock, processes: 1, threads: availableParallelism() >= 4 ? 2 : 1 },
+      output,
+    );
+  });
+
+  it("all run on the main thread when asked to", async () => {
+    const { exitCode, rows, output } = await runAndRead({ ENVIO_HANDLER_THREADS: "1" });
+    assert.equal(exitCode, 0, output);
+    assert.deepEqual(placement(rows), { chains: everyBlock, processes: 1, threads: 1 }, output);
+  });
+
+  it("all run on the main thread, with a warning, when they only load there", async () => {
+    const { exitCode, rows, output } = await runAndRead({
+      ENVIO_HANDLER_THREADS: "2",
+      TEST_WORKER_FAILURE: "loading",
+    });
+    assert.equal(exitCode, 0, output);
+    assert.deepEqual(placement(rows), { chains: everyBlock, processes: 1, threads: 1 }, output);
+    assert.match(output, /Running all handlers on one thread.*this file loads on the main thread only/s);
+  });
+});
+
+describe("A handler on a thread beside the main one", () => {
+  it("stops the indexer when it throws, saying where", async () => {
+    const { exitCode, output } = await runAndRead({
+      ENVIO_HANDLER_THREADS: "2",
+      TEST_WORKER_FAILURE: "handler",
+    });
+    assert.equal(exitCode, 1, output);
+    assert.match(output, /block 5 is bad/);
+  });
+
+  it("ends the process with the code it exits with", async () => {
+    const { exitCode, output } = await runAndRead({
+      ENVIO_HANDLER_THREADS: "2",
+      TEST_WORKER_FAILURE: "exit",
+    });
+    assert.equal(exitCode, 3, output);
+    assert.match(output, /a handler of chain 137 called process\.exit\(3\)/);
+  });
+});

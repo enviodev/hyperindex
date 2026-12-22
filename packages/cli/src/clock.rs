@@ -27,7 +27,7 @@ use std::{
 };
 
 use napi_derive::napi;
-use parking_lot::{Mutex, MutexGuard};
+use parking_lot::{Condvar, Mutex, MutexGuard};
 
 pub(crate) type Sleep = Pin<Box<dyn Future<Output = ()> + Send>>;
 pub(crate) type Task = Pin<Box<dyn Future<Output = ()> + Send>>;
@@ -51,6 +51,9 @@ pub(crate) trait Clock: Send + Sync {
     /// answer leaves its task asleep, so [`Clock::busy`] can't show it; a test
     /// settling between timers waits on these apart, on the real clock.
     fn network_call(&self) -> Busy;
+    /// Called by the engine's thread before each task it polls. A virtual
+    /// clock blocks it here while a test holds it.
+    fn wait_until_released(&self) {}
 }
 
 /// See [`Clock::busy`]. Inert on the system clock.
@@ -279,6 +282,14 @@ pub(crate) struct VirtualClock {
     busy: Arc<AtomicUsize>,
     /// [`Clock::network_call`] guards held.
     network_calls: Arc<AtomicUsize>,
+    held: Arc<Held>,
+}
+
+/// Whether the engine's thread waits for the test.
+#[derive(Default)]
+struct Held {
+    is_held: Mutex<bool>,
+    released: Condvar,
 }
 
 impl VirtualClock {
@@ -294,7 +305,17 @@ impl VirtualClock {
             })),
             busy: Arc::new(AtomicUsize::new(0)),
             network_calls: Arc::new(AtomicUsize::new(0)),
+            held: Arc::default(),
         }
+    }
+
+    pub(crate) fn hold(&self) {
+        *self.held.is_held.lock() = true;
+    }
+
+    pub(crate) fn release(&self) {
+        *self.held.is_held.lock() = false;
+        self.held.released.notify_all();
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
@@ -463,6 +484,13 @@ impl Clock for VirtualClock {
 
     fn network_call(&self) -> Busy {
         Busy::on(&self.network_calls)
+    }
+
+    fn wait_until_released(&self) {
+        let mut is_held = self.held.is_held.lock();
+        while *is_held {
+            self.held.released.wait(&mut is_held);
+        }
     }
 }
 
@@ -653,6 +681,17 @@ impl VirtualClockHandle {
     #[napi]
     pub fn activity(&self) -> u32 {
         self.clock.activity()
+    }
+
+    /// Keeps the engine's thread from starting a task until `release`.
+    #[napi]
+    pub fn hold(&self) {
+        self.clock.hold();
+    }
+
+    #[napi]
+    pub fn release(&self) {
+        self.clock.release();
     }
 
     /// Rust work the clock can see running or queued to JavaScript. A test

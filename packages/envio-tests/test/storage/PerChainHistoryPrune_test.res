@@ -59,7 +59,6 @@ chains:${chainYaml(100, ~startBlock=110, ~maxReorgDepth=15)}${chainYaml(
 `
 
 let scenario = Scenario.make(
-  ~supervised=false,
   ~handlers,
   ~schema,
   ~configYaml=makeConfigYaml("per-chain-prune", ~laggingChainId=1337),
@@ -76,7 +75,6 @@ type Total @crossChain {
 // One cross-chain entity couples the chains: a reorg on the chain furthest
 // behind can reach a row any chain wrote, so none may prune past its safe point.
 let crossChainScenario = Scenario.make(
-  ~supervised=false,
   ~handlers,
   ~schema=crossChainSchema,
   ~configYaml=makeConfigYaml("per-chain-prune-cross-chain", ~laggingChainId=1337),
@@ -84,7 +82,6 @@ let crossChainScenario = Scenario.make(
 
 // The same, with the lagging chain visited first.
 let crossChainLaggingFirstScenario = Scenario.make(
-  ~supervised=false,
   ~handlers,
   ~schema=crossChainSchema,
   ~configYaml=makeConfigYaml("per-chain-prune-cross-chain-lagging-first", ~laggingChainId=5),
@@ -95,7 +92,6 @@ let crossChainLaggingFirstScenario = Scenario.make(
 // id is not the bound: an idle chain's would hold every other chain's prune
 // back for as long as it stays idle.
 let crossChainZeroDepthScenario = Scenario.make(
-  ~supervised=false,
   ~handlers,
   ~schema=crossChainSchema,
   ~configYaml=`
@@ -118,7 +114,6 @@ chains:${chainYaml(100, ~startBlock=110, ~maxReorgDepth=15)}${chainYaml(
 // per chain. Three of them rather than two: a pair of bounds can be crossed and
 // still look right, while three cannot.
 let manyBoundsScenario = Scenario.make(
-  ~supervised=false,
   ~handlers,
   ~schema,
   ~configYaml=`
@@ -141,7 +136,6 @@ chains:${chainYaml(100, ~startBlock=110, ~maxReorgDepth=15)}${chainYaml(
 // entity to let a sibling's rollback reach its rows, it has no history to keep
 // and everything it has committed is safe to prune.
 let zeroDepthScenario = Scenario.make(
-  ~supervised=false,
   ~handlers,
   ~schema,
   ~configYaml=`
@@ -184,13 +178,18 @@ let checkpointsByChain = async (indexer: IndexerRunner.t) =>
 // lagging chain's reorg depth reaches below its own head, so it never has a safe
 // checkpoint at all. Chain 100's head then runs on to 130, which leaves its
 // blocks 111 and 112 below its own safe block and its block 120 above it.
-let driveChain100Ahead = async (~indexer: IndexerRunner.t, ~source100, ~lagging) => {
+let driveChain100Ahead = async (
+  ~indexer: IndexerRunner.t,
+  ~source100,
+  ~lagging,
+  ~firstToLand=#any,
+) => {
   let _ = await Promise.all2((
     Scenario.resolveInitialHeight(~source=source100, ~head=120),
     Scenario.resolveInitialHeight(~source=lagging, ~head=110),
   ))
 
-  let _ = await Promise.all2((
+  let answer100 = () =>
     source100.ScriptedSource.expectItemsQueries([
       {
         fromBlock: 110,
@@ -199,15 +198,27 @@ let driveChain100Ahead = async (~indexer: IndexerRunner.t, ~source100, ~lagging)
           latestFetchedBlockNumber: 112,
         }),
       },
-    ]),
+    ])
+  let answerLagging = () =>
     lagging.ScriptedSource.expectItemsQueries([
       {
         fromBlock: 1,
         reply: Respond({items: [setCounter(~block=5, ~count=20n)], latestFetchedBlockNumber: 110}),
       },
-    ]),
-  ))
-  await indexer.getBatchWritePromise()
+    ])
+  switch firstToLand {
+  | #any =>
+    let _ = await Promise.all2((answer100(), answerLagging()))
+  | #chain100 =>
+    await answer100()
+    await indexer.waitUntilIdle()
+    await answerLagging()
+  | #lagging =>
+    await answerLagging()
+    await indexer.waitUntilIdle()
+    await answer100()
+  }
+  await indexer.waitUntilIdle()
 
   source100.setAutoHeight(130)
   await source100.expectItemsQueries([
@@ -261,7 +272,12 @@ describe("Per-chain history pruning", () => {
     ~sources=[{chain: 100, methods}, {chain: 1337, methods}],
     ~reorgThresholdReadyTolerance=0,
     async (~t, ~indexer, ~source) => {
-      await driveChain100Ahead(~indexer, ~source100=source(100), ~lagging=source(1337))
+      await driveChain100Ahead(
+        ~indexer,
+        ~source100=source(100),
+        ~lagging=source(1337),
+        ~firstToLand=#chain100,
+      )
 
       t.expect(
         await checkpointsByChain(indexer),
@@ -386,22 +402,22 @@ describe("Per-chain history pruning", () => {
       ))
       await indexer.usePostgresSql(
         async _ => {
+          // Not at which checkpoint: a chain that prunes in a write before its
+          // own has its anchor put back at checkpoint 0 by that next write.
           let history = (await counterHistory(indexer))->Array.map(
             change =>
               switch change {
-              | Set({checkpointId, entity}) => (checkpointId, entity.chainId, entity.count)
-              | Delete({checkpointId}) => (checkpointId, 0, 0n)
+              | Set({entity}) => (entity.chainId, entity.count)
+              | Delete(_) => (0, 0n)
               },
           )
           let historyOf = chain =>
-            history->Array.filterMap(
-              ((id, rowChain, count)) => rowChain === chain ? Some((id, count)) : None,
-            )
+            history->Array.filterMap(((rowChain, count)) => rowChain === chain ? Some(count) : None)
 
           t.expect(
             (historyOf(100), historyOf(200), historyOf(300)),
             ~message="Each chain kept its own anchor and dropped only what its own safe block put out of reach",
-          ).toEqual(([(2n, 2n), (3n, 3n)], [(3n, 13n), (4n, 14n)], [(1n, 21n), (2n, 22n)]))
+          ).toEqual(([2n, 3n], [13n, 14n], [21n, 22n]))
         },
       )
     },
@@ -471,7 +487,12 @@ describe("Per-chain history pruning", () => {
     ~sources=[{chain: 5, methods}, {chain: 100, methods}],
     ~reorgThresholdReadyTolerance=0,
     async (~t, ~indexer, ~source) => {
-      await driveChain100Ahead(~indexer, ~source100=source(100), ~lagging=source(5))
+      await driveChain100Ahead(
+        ~indexer,
+        ~source100=source(100),
+        ~lagging=source(5),
+        ~firstToLand=#lagging,
+      )
 
       t.expect(
         await checkpointsByChain(indexer),

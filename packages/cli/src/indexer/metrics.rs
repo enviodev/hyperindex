@@ -1,20 +1,18 @@
 //! The indexer's Prometheus metrics: what a scrape reads, how it renders, and
-//! how a split run folds its workers' readings into one. Rust keeps every
-//! number it can know itself; JavaScript reports the rest when asked
-//! ([`HostReport`]). The text is what dashboards were built on, so its
+//! how the handler threads' counters fold into one. Rust keeps every number it
+//! can know itself; JavaScript reports the rest when asked
+//! ([`HostCounters`]). The text is what dashboards were built on, so its
 //! families, labels and number formatting stay exactly as they were.
 
 use indexmap::IndexMap;
 use napi_derive::napi;
-use serde::{Deserialize, Serialize};
 
 use crate::config_parsing::indexer_config::VERSION;
 
 pub(crate) const CONTENT_TYPE: &str = "text/plain; version=0.0.4; charset=utf-8";
 
 /// One chain's readings, as Rust has them.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct ChainMetrics {
     pub chain_id: i64,
     pub powered_by_hyper_sync: bool,
@@ -91,8 +89,7 @@ impl ChainMetrics {
 }
 
 /// One method's requests on one source, summed.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct SourceRequestMetrics {
     pub source: String,
     pub chain_id: i64,
@@ -105,16 +102,14 @@ pub(crate) struct SourceRequestMetrics {
     pub empty_response_count: u32,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct SourceHeightMetrics {
     pub source: String,
     pub chain_id: i64,
     pub height: u64,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct SourceHeightStreamMetrics {
     pub source: String,
     pub chain_id: i64,
@@ -124,8 +119,7 @@ pub(crate) struct SourceHeightStreamMetrics {
 
 /// Per contract and event, summed over every chain.
 #[napi(object, object_to_js = false)]
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct HandlerMetrics {
     pub contract: String,
     pub event: String,
@@ -140,8 +134,7 @@ pub struct HandlerMetrics {
 }
 
 #[napi(object, object_to_js = false)]
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct EffectMetrics {
     pub effect: String,
     pub scope: String,
@@ -155,15 +148,14 @@ pub struct EffectMetrics {
     /// None for an effect that doesn't persist its cache.
     pub cache_count: Option<f64>,
     /// How many of `cache_count`'s rows the storage held when the process
-    /// started, so workers that read the same rows count them once.
+    /// started, so threads that read the same rows count them once.
     pub cache_count_at_start: f64,
     pub retry_count: f64,
     pub timeout_count: f64,
 }
 
 #[napi(object, object_to_js = false)]
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct StorageLoadMetrics {
     pub operation: String,
     pub storage: String,
@@ -175,16 +167,14 @@ pub struct StorageLoadMetrics {
     pub size: f64,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct StorageWriteMetrics {
     pub storage: String,
     pub seconds: f64,
     pub count: f64,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct HistoryPruneMetrics {
     pub entity: String,
     pub seconds: f64,
@@ -194,8 +184,7 @@ pub(crate) struct HistoryPruneMetrics {
 /// What JavaScript counts of a process's handlers, effects and storage loads.
 /// Each total is cumulative since the process started.
 #[napi(object, object_to_js = false)]
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct HostCounters {
     pub preload_seconds: f64,
     pub processing_seconds: f64,
@@ -205,8 +194,7 @@ pub struct HostCounters {
 }
 
 #[napi(object, object_to_js = false)]
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct HeapSpace {
     pub space: String,
     pub size: f64,
@@ -215,16 +203,14 @@ pub struct HeapSpace {
 }
 
 #[napi(object, object_to_js = false)]
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct ActiveResources {
     pub resource_type: String,
     pub count: f64,
 }
 
 #[napi(object, object_to_js = false)]
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct GcPauses {
     /// One of major, minor, incremental or weakcb.
     pub kind: String,
@@ -232,10 +218,10 @@ pub struct GcPauses {
     pub seconds: f64,
 }
 
-/// One Node process's runtime readings at one moment.
+/// One JavaScript thread's runtime readings at one moment. The CPU time, the
+/// start time and the resident memory are the whole process's.
 #[napi(object, object_to_js = false)]
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct RuntimeSample {
     pub cpu_user_seconds: f64,
     pub cpu_system_seconds: f64,
@@ -258,19 +244,8 @@ pub struct RuntimeSample {
     pub node_version: String,
 }
 
-/// JavaScript's answer when asked for its numbers.
-#[napi(object, object_to_js = false)]
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct HostReport {
-    pub counters: HostCounters,
-    pub runtime: RuntimeSample,
-}
-
-/// Every reading of a run at one moment: one process's, or a split run's
-/// workers' merged.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+/// Every reading of a run at one moment.
+#[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Snapshot {
     /// Milliseconds since the epoch.
     pub start_time: f64,
@@ -281,9 +256,6 @@ pub(crate) struct Snapshot {
     pub elapsed_seconds: f64,
     pub target_buffer_size: f64,
     pub is_in_reorg_threshold: bool,
-    /// The process has got as far as it can without the run's leave: what a
-    /// supervisor reads to decide a split run may go realtime as one.
-    pub has_arrived_at_head: bool,
     pub rollback_enabled: bool,
     pub max_batch_size: u32,
     pub processing_stalled_on_fetch_seconds: f64,
@@ -301,24 +273,6 @@ pub(crate) struct Snapshot {
     /// connected included.
     pub source_height_streams: Vec<SourceHeightStreamMetrics>,
     pub host: HostCounters,
-}
-
-/// What a worker sends its supervisor: its snapshot and its own runtime.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct WorkerReport {
-    pub snapshot: Snapshot,
-    pub runtime: RuntimeSample,
-}
-
-/// The clock and the buffer target of a merged snapshot: both belong to the
-/// run rather than to any of its workers, and the target is what the run was
-/// configured with rather than anything a worker could add up to.
-pub(crate) struct RunReading {
-    pub start_time: f64,
-    pub metric_time: f64,
-    pub elapsed_seconds: f64,
-    pub target_buffer_size: f64,
 }
 
 /// Folds items that share a key into one, keeping first-seen order so a
@@ -340,124 +294,72 @@ fn sum_by_key<T, K: std::hash::Hash + Eq>(
     by_key.into_values().collect()
 }
 
-/// Combines a split run's worker snapshots into the one an unsplit run would
-/// have produced. Series keyed by chain concatenate, since a chain belongs to
-/// exactly one worker; series keyed by name are summed, since every worker
-/// runs the same handlers and effects over its own chains.
-pub(crate) fn merge(snapshots: &[Snapshot], run: &RunReading) -> Snapshot {
-    let every = |read: fn(&Snapshot) -> bool| !snapshots.is_empty() && snapshots.iter().all(read);
-    let sum = |read: fn(&Snapshot) -> f64| snapshots.iter().map(read).sum::<f64>();
-    fn concat<T: Clone>(snapshots: &[Snapshot], read: fn(&Snapshot) -> &Vec<T>) -> Vec<T> {
-        snapshots
+/// The counters of every handler thread as one: a series is summed, since
+/// each thread runs the same handlers and effects over its own chains.
+pub(crate) fn merge_host_counters(threads: Vec<HostCounters>) -> HostCounters {
+    fn every<T>(threads: &[HostCounters], read: fn(&HostCounters) -> &Vec<T>) -> Vec<T>
+    where
+        T: Clone,
+    {
+        threads
             .iter()
-            .flat_map(|s| read(s).iter().cloned())
+            .flat_map(|thread| read(thread).iter().cloned())
             .collect()
     }
-    let hosts: Vec<&HostCounters> = snapshots.iter().map(|s| &s.host).collect();
-    fn concat_host<T: Clone>(
-        hosts: &[&HostCounters],
-        read: fn(&HostCounters) -> &Vec<T>,
-    ) -> Vec<T> {
-        hosts.iter().flat_map(|h| read(h).iter().cloned()).collect()
-    }
-    Snapshot {
-        start_time: run.start_time,
-        metric_time: run.metric_time,
-        elapsed_seconds: run.elapsed_seconds,
-        target_buffer_size: run.target_buffer_size,
-        // Chains cross into the threshold as one indexer, so a run is in it
-        // once every process is, the same reading as the arrival below.
-        is_in_reorg_threshold: every(|s| s.is_in_reorg_threshold),
-        // One process still backfilling speaks for the whole indexer.
-        has_arrived_at_head: every(|s| s.has_arrived_at_head),
-        rollback_enabled: snapshots.iter().any(|s| s.rollback_enabled),
-        max_batch_size: snapshots
-            .iter()
-            .map(|s| s.max_batch_size)
-            .max()
-            .unwrap_or(0),
-        processing_stalled_on_fetch_seconds: sum(|s| s.processing_stalled_on_fetch_seconds),
-        processing_stalled_on_storage_write_seconds: sum(|s| {
-            s.processing_stalled_on_storage_write_seconds
-        }),
-        storage_writes: sum_by_key(
-            concat(snapshots, |s| &s.storage_writes),
-            |w| w.storage.clone(),
+    HostCounters {
+        preload_seconds: threads.iter().map(|h| h.preload_seconds).sum(),
+        processing_seconds: threads.iter().map(|h| h.processing_seconds).sum(),
+        handlers: sum_by_key(
+            every(&threads, |h| &h.handlers),
+            |h| (h.contract.clone(), h.event.clone()),
             |a, b| {
-                a.seconds += b.seconds;
-                a.count += b.count;
+                a.processing_seconds += b.processing_seconds;
+                a.processing_count += b.processing_count;
+                a.preload_seconds += b.preload_seconds;
+                a.preload_count += b.preload_count;
+                a.preload_seconds_total += b.preload_seconds_total;
             },
         ),
-        history_prunes: sum_by_key(
-            concat(snapshots, |s| &s.history_prunes),
-            |p| p.entity.clone(),
+        effects: sum_by_key(
+            every(&threads, |h| &h.effects),
+            |e| (e.effect.clone(), e.scope.clone()),
             |a, b| {
-                a.seconds += b.seconds;
-                a.count += b.count;
+                // Every thread of a cross-chain cache starts from the rows
+                // it already held: those count once, and each thread's own
+                // writes on top. Absent unless some thread persists it.
+                a.cache_count = match (a.cache_count, b.cache_count) {
+                    (Some(x), Some(y)) => Some(
+                        a.cache_count_at_start.max(b.cache_count_at_start) + x
+                            - a.cache_count_at_start
+                            + y
+                            - b.cache_count_at_start,
+                    ),
+                    (Some(x), None) => Some(x),
+                    (None, y) => y,
+                };
+                a.cache_count_at_start = a.cache_count_at_start.max(b.cache_count_at_start);
+                a.call_seconds += b.call_seconds;
+                a.call_seconds_total += b.call_seconds_total;
+                a.call_count += b.call_count;
+                a.active_calls_count += b.active_calls_count;
+                a.queue_count += b.queue_count;
+                a.queue_wait_seconds += b.queue_wait_seconds;
+                a.invalidations_count += b.invalidations_count;
+                a.retry_count += b.retry_count;
+                a.timeout_count += b.timeout_count;
             },
         ),
-        rollback_seconds: sum(|s| s.rollback_seconds),
-        rollback_count: snapshots.iter().map(|s| s.rollback_count).sum(),
-        rollback_events_count: sum(|s| s.rollback_events_count),
-        chains: concat(snapshots, |s| &s.chains),
-        source_requests: concat(snapshots, |s| &s.source_requests),
-        source_heights: concat(snapshots, |s| &s.source_heights),
-        source_height_streams: concat(snapshots, |s| &s.source_height_streams),
-        host: HostCounters {
-            preload_seconds: hosts.iter().map(|h| h.preload_seconds).sum(),
-            processing_seconds: hosts.iter().map(|h| h.processing_seconds).sum(),
-            handlers: sum_by_key(
-                concat_host(&hosts, |h| &h.handlers),
-                |h| (h.contract.clone(), h.event.clone()),
-                |a, b| {
-                    a.processing_seconds += b.processing_seconds;
-                    a.processing_count += b.processing_count;
-                    a.preload_seconds += b.preload_seconds;
-                    a.preload_count += b.preload_count;
-                    a.preload_seconds_total += b.preload_seconds_total;
-                },
-            ),
-            effects: sum_by_key(
-                concat_host(&hosts, |h| &h.effects),
-                |e| (e.effect.clone(), e.scope.clone()),
-                |a, b| {
-                    // Every worker of a cross-chain cache starts from the rows
-                    // it already held: those count once, and each worker's own
-                    // writes on top. Absent unless some worker persists it.
-                    a.cache_count = match (a.cache_count, b.cache_count) {
-                        (Some(x), Some(y)) => Some(
-                            a.cache_count_at_start.max(b.cache_count_at_start) + x
-                                - a.cache_count_at_start
-                                + y
-                                - b.cache_count_at_start,
-                        ),
-                        (Some(x), None) => Some(x),
-                        (None, y) => y,
-                    };
-                    a.cache_count_at_start = a.cache_count_at_start.max(b.cache_count_at_start);
-                    a.call_seconds += b.call_seconds;
-                    a.call_seconds_total += b.call_seconds_total;
-                    a.call_count += b.call_count;
-                    a.active_calls_count += b.active_calls_count;
-                    a.queue_count += b.queue_count;
-                    a.queue_wait_seconds += b.queue_wait_seconds;
-                    a.invalidations_count += b.invalidations_count;
-                    a.retry_count += b.retry_count;
-                    a.timeout_count += b.timeout_count;
-                },
-            ),
-            storage_loads: sum_by_key(
-                concat_host(&hosts, |h| &h.storage_loads),
-                |l| (l.storage.clone(), l.operation.clone()),
-                |a, b| {
-                    a.seconds += b.seconds;
-                    a.seconds_total += b.seconds_total;
-                    a.count += b.count;
-                    a.where_size += b.where_size;
-                    a.size += b.size;
-                },
-            ),
-        },
+        storage_loads: sum_by_key(
+            every(&threads, |h| &h.storage_loads),
+            |l| (l.storage.clone(), l.operation.clone()),
+            |a, b| {
+                a.seconds += b.seconds;
+                a.seconds_total += b.seconds_total;
+                a.count += b.count;
+                a.where_size += b.where_size;
+                a.size += b.size;
+            },
+        ),
     }
 }
 
@@ -1303,8 +1205,9 @@ fn render_snapshot(b: &mut Builder, metrics: &Snapshot) {
 /// A runtime family: its name, its help and how a sample reads it.
 type Reading<T> = (&'static str, &'static str, fn(&T) -> f64);
 
-/// The `/metrics/runtime` body: every sample under the worker it came from
-/// (`worker="1;137"`), or None for a run that is one process. The names are
+/// The `/metrics/runtime` body: the process's own readings, and every sample of
+/// a JavaScript thread under a `worker` label naming the chains it runs
+/// (`worker="1;137"`), or None for a run on one thread. The names are
 /// the ones prom-client's default collectors exposed, so existing dashboards
 /// keep working.
 pub(crate) fn render_runtime(samples: &[(Option<&str>, &RuntimeSample)]) -> String {
@@ -1355,10 +1258,15 @@ pub(crate) fn render_runtime(samples: &[(Option<&str>, &RuntimeSample)]) -> Stri
             |s| s.cpu_user_seconds + s.cpu_system_seconds,
         ),
     ];
+    let process: Vec<(String, &RuntimeSample)> = samples
+        .first()
+        .map(|(_, sample)| (String::new(), *sample))
+        .into_iter()
+        .collect();
     for (name, help, value) in counters {
-        b.series(name, help, "counter", &scoped, |s| value(s));
+        b.series(name, help, "counter", &process, |s| value(s));
     }
-    let gauges: [Reading<RuntimeSample>; 13] = [
+    let process_gauges: [Reading<RuntimeSample>; 2] = [
         (
             "process_start_time_seconds",
             "Start time of the process since unix epoch in seconds.",
@@ -1369,6 +1277,11 @@ pub(crate) fn render_runtime(samples: &[(Option<&str>, &RuntimeSample)]) -> Stri
             "Resident memory size in bytes.",
             |s| s.resident_memory_bytes,
         ),
+    ];
+    for (name, help, value) in process_gauges {
+        b.series(name, help, "gauge", &process, |s| value(s));
+    }
+    let gauges: [Reading<RuntimeSample>; 11] = [
         (
             "nodejs_heap_size_total_bytes",
             "Process heap size from Node.js in bytes.",

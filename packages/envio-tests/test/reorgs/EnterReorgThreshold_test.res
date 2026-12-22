@@ -21,7 +21,6 @@ type Gravatar {
 // Two chains, each lagging one block more than maxReorgDepth (199) below head
 // before the threshold. Head starts at 1000, so the pre-threshold head is 800.
 let multichain = Scenario.make(
-  ~supervised=false,
   ~configYaml=`
 name: enter-reorg-threshold-multichain
 contracts:
@@ -54,7 +53,6 @@ chains:
 )
 
 let singleChain = Scenario.make(
-  ~supervised=false,
   ~configYaml=`
 name: enter-reorg-threshold-single
 chains:

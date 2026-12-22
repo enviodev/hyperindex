@@ -1,7 +1,6 @@
 open Vitest
 
 let scenario = Scenario.make(
-  ~supervised=false,
   ~configYaml=`
 name: stopped-indexer-write
 chains:

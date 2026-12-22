@@ -1,5 +1,6 @@
-//! The one way processing reaches JavaScript: a request it answers, or a
-//! message it only takes note of, each through one `dispatch` function.
+//! The one way processing reaches a JavaScript thread that runs handlers: a
+//! request it answers, or a message it only takes note of, each through that
+//! thread's one `dispatch` function.
 //! JavaScript runs handlers, stages the rows they change, reads storage and
 //! keeps the in-memory store; Rust decides what is written, and when.
 
@@ -152,8 +153,9 @@ pub enum HostRequest {
     },
     /// Exit: every chain is processed to its end block and written.
     Exit,
-    /// A run holding its realtime transitions has got as far as it can.
-    ArrivedAtHead,
+    /// Every chain is processed and written: send or give up every delivery.
+    /// Answered `Done`.
+    FinishDeliveries { request: u32 },
     /// Report what only JavaScript counts, for a scrape. Answered
     /// `Metrics`, with a runtime sample when `runtime`: taking one resets the
     /// event loop histogram, so only a runtime scrape asks for it.
@@ -200,6 +202,8 @@ struct Pending {
 }
 
 pub(crate) struct Host {
+    /// The chains whose handlers run on its thread.
+    pub(crate) chain_ids: Vec<u64>,
     js_thread: Arc<JsThread>,
     clock: Arc<dyn Clock>,
     dispatch: JsCallback<HostRequest>,
@@ -210,11 +214,13 @@ pub(crate) struct Host {
 
 impl Host {
     pub(crate) fn new(
+        chain_ids: Vec<u64>,
         js_thread: Arc<JsThread>,
         clock: Arc<dyn Clock>,
         dispatch: JsCallback<HostRequest>,
     ) -> Host {
         Host {
+            chain_ids,
             js_thread,
             clock,
             dispatch,

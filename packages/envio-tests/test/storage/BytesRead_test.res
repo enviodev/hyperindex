@@ -5,7 +5,6 @@ open Vitest
 // carried rather than everything that read had room for.
 
 let scenario = Scenario.make(
-  ~supervised=false,
   ~configYaml=`
 name: bytes-read
 bytes_type: uint8array

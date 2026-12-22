@@ -53,7 +53,6 @@ let upTo = (~knownHeight=?, toBlock) => ScriptedSource.Respond({
 // Leaves the chain fetched to 300, the head it knows.
 let fetchToHead = async (~indexer: IndexerRunner.t, ~source: ScriptedSource.t, ~knownHeight=?) => {
   await Scenario.enterReorgThreshold(~indexer, ~source)
-  source.resolveGetHeightOrThrow(300)
   await source.expectItemsQueries([{fromBlock: 101, reply: upTo(300, ~knownHeight?)}])
   await indexer.getBatchWritePromise()
 }

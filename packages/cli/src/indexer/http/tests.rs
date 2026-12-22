@@ -4,45 +4,7 @@ use pretty_assertions::assert_eq;
 use serde_json::json;
 
 use super::*;
-use crate::clock::SystemClock;
-use crate::indexer::config::StartupConfig;
-use crate::indexer::config::tests::startup_of;
-use crate::indexer::metrics::{RuntimeSample, Snapshot, WorkerReport};
-use crate::indexer::runtime::ChainProgress;
-
-fn config() -> StartupConfig {
-    startup_of(
-        r#"
-name: indexer
-contracts:
-  - name: Gravatar
-    events:
-      - event: NewGravatar()
-chains:
-  - id: 1
-    start_block: 100
-    end_block: 500
-    contracts:
-      - name: Gravatar
-"#,
-    )
-}
-
-fn resumed() -> ChainProgress {
-    ChainProgress {
-        id: 1,
-        start_block: 100,
-        end_block: Some(500),
-        max_reorg_depth: 200,
-        progress_block_number: 300,
-        progress_block_time: None,
-        num_events_processed: 42.,
-        first_event_block_number: Some(150),
-        ready_at: None,
-        source_block_number: 900,
-        checkpoint_id: napi::bindgen_prelude::BigInt::from(0u64),
-    }
-}
+use crate::indexer::metrics::Snapshot;
 
 struct Server {
     url: String,
@@ -191,26 +153,25 @@ async fn serves_the_console_state_in_the_shape_its_consumers_read() {
     let disabled = server(false);
     let dev = server(true);
     let initializing = get(&format!("{}/console/state", dev.url)).await.1;
-    dev.readings
-        .start_supervising(&config(), &[resumed()], Arc::new(SystemClock::new()), 100.);
-    let chain = dev.readings.displayed_chains().remove(0);
-    dev.readings
-        .add_worker_report(
-            "1".to_string(),
-            WorkerReport {
-                snapshot: Snapshot {
-                    chains: vec![ChainMetrics {
-                        ready_at: Some(1700000000123.),
-                        ..chain
-                    }],
-                    rollback_enabled: true,
-                    ..Snapshot::default()
-                },
-                runtime: RuntimeSample::default(),
-            },
-        )
-        .unwrap();
-    let start_time = dev.readings.start_time().unwrap();
+    let start_time = 1_700_000_000_000.;
+    dev.readings.show(Snapshot {
+        start_time,
+        chains: vec![ChainMetrics {
+            chain_id: 1,
+            powered_by_hyper_sync: true,
+            first_event_block_number: Some(150),
+            ready_at: Some(1700000000123.),
+            num_events_processed: 42.,
+            start_block: 100,
+            end_block: Some(500),
+            source_block_number: 900,
+            progress_block_number: 300,
+            buffer_block_number: 300,
+            ..ChainMetrics::default()
+        }],
+        rollback_enabled: true,
+        ..Snapshot::default()
+    });
     let active: serde_json::Value =
         serde_json::from_str(&get(&format!("{}/console/state", dev.url)).await.1).unwrap();
     assert_eq!(
@@ -239,11 +200,7 @@ async fn serves_the_console_state_in_the_shape_its_consumers_read() {
                     "endBlock": 500,
                     "numAddresses": 0,
                 }],
-                "indexerStartTime": chrono::DateTime::from_timestamp_millis(
-                    crate::js_number::exact_integer(start_time.trunc()).unwrap()
-                )
-                .unwrap()
-                .to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+                "indexerStartTime": "2023-11-14T22:13:20.000Z",
                 "isPreRegisteringDynamicContracts": false,
                 "rollbackOnReorg": true,
             }),
@@ -315,11 +272,8 @@ async fn lets_go_of_a_connection_that_never_finishes_its_header() {
 }
 
 #[tokio::test]
-async fn serves_only_the_indexer_info_before_any_worker_reports() {
+async fn serves_only_the_indexer_info_before_the_run_starts() {
     let server = server(false);
-    server
-        .readings
-        .start_supervising(&config(), &[resumed()], Arc::new(SystemClock::new()), 100.);
     let response = reqwest::get(format!("{}/metrics", server.url))
         .await
         .unwrap();

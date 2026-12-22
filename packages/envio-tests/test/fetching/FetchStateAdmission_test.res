@@ -18,7 +18,6 @@ let chainYaml = id =>
         address: "0x0000000000000000000000000000000000000001"`
 
 let scenario = Scenario.make(
-  ~supervised=false,
   ~configYaml=`
 name: fetch-state-admission
 rollback_on_reorg: false

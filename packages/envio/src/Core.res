@@ -54,7 +54,7 @@ type testOverrides = {
   maxPartitionSize?: int,
   clientFilterAddressThreshold?: int,
   reorgThresholdReadyTolerance?: int,
-  holdRealtime?: bool,
+  handlerThreads?: int,
 }
 
 type fromUserApiOptions = {

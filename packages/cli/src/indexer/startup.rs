@@ -17,7 +17,7 @@ use super::resume_plan::{
 };
 use crate::address_store::address_key;
 use crate::logger::{BoundLogger, Level};
-use crate::storage::types::{Addresses, ChainConfig, Frontier, ResumedChain};
+use crate::storage::types::{Addresses, ChainConfig, Frontier};
 use crate::storage::{AddChain, Holding, Initialize, Resumed};
 
 /// What a start needs of the storage.
@@ -30,7 +30,6 @@ pub(crate) trait StartupStorage {
     async fn add_chain(&self, input: AddChain) -> Result<()>;
     async fn resume(&self, chain_ids: &[i64]) -> Result<Resumed>;
     async fn take_over_clickhouse(&self, committed: Frontier) -> Result<()>;
-    async fn read_chain_progress(&self, chain_ids: &[i64]) -> Result<Vec<ResumedChain>>;
 }
 
 /// Where a `latest` start block reads the chain's head.
@@ -44,16 +43,12 @@ pub(crate) trait Heads {
 pub enum Purpose {
     /// A process about to index the config's chains.
     Index,
-    /// A split run's supervisor, which indexes none of them: each worker
-    /// resumes its own.
-    Supervise,
     /// `envio local db-migrate up/setup`.
     Migrate,
 }
 
 pub(crate) enum Started {
     Indexing(Box<Resumed>),
-    Supervising(Vec<ResumedChain>),
     Migrated,
 }
 
@@ -90,7 +85,7 @@ struct Commands {
 fn commands(config: &StartupConfig, options: &Options) -> Commands {
     let (reset, run) = match options.purpose {
         Purpose::Migrate => (config.command("envio local db-migrate setup"), None),
-        Purpose::Index | Purpose::Supervise => {
+        Purpose::Index => {
             let run = config.run_command.name();
             (
                 config.command(&format!("{run} -r")),
@@ -117,7 +112,6 @@ pub(crate) async fn start(
     let created = prepare(storage, heads, config, options, &commands, logger).await?;
     Ok(match options.purpose {
         Purpose::Migrate => Started::Migrated,
-        Purpose::Supervise => Started::Supervising(storage.read_chain_progress(&chain_ids).await?),
         Purpose::Index => {
             let resumed = storage.resume(&chain_ids).await?;
             let changed_paths = changed_config_address_paths(config, &resumed.addresses);
@@ -334,6 +328,7 @@ fn config_address_rows(config: &StartupConfig, chain: &Chain) -> Result<Addresse
 
 #[cfg(test)]
 mod tests {
+    use crate::storage::types::ResumedChain;
     use parking_lot::Mutex;
     use std::collections::VecDeque;
 
@@ -406,9 +401,6 @@ mod tests {
         }
         async fn take_over_clickhouse(&self, _: Frontier) -> Result<()> {
             Ok(())
-        }
-        async fn read_chain_progress(&self, _: &[i64]) -> Result<Vec<ResumedChain>> {
-            Ok(vec![])
         }
     }
 

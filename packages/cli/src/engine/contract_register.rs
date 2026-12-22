@@ -15,6 +15,8 @@ use crate::logger::Level;
 
 /// One run over the front of a chain's backlog.
 pub(crate) struct ContractRegisterRun {
+    /// The chain's handler thread.
+    pub(crate) thread_index: usize,
     pub(crate) chain_index: usize,
     pub(crate) block_numbers: Vec<i64>,
     /// A rollback since the run started drops what it registers.
@@ -40,6 +42,7 @@ impl IndexerState {
     /// Starts a run over the chain's backlog, unless one is in flight, the
     /// backlog is empty, the run stopped or a reorg is resolving.
     pub(super) fn start_contract_register(&mut self, chain_index: usize) {
+        let thread_index = self.handler_thread_of(chain_index);
         let fetch_state = &mut self.chains[chain_index].fetch;
         if self.stopped
             || self.reorg.is_resolving()
@@ -51,6 +54,7 @@ impl IndexerState {
         let block_numbers = fetch_state.begin_contract_register_run();
         self.tasks
             .push(Task::RunContractRegister(ContractRegisterRun {
+                thread_index,
                 chain_index,
                 block_numbers,
                 reorg_epoch: self.reorg_epoch,
@@ -109,7 +113,7 @@ impl IndexerState {
         }
         self.stage_chain_meta(lent);
         self.plan_fetch(lent);
-        self.kick_processing(lent);
+        self.kick_handler_thread(lent, self.handler_thread_of(chain_index));
         self.start_contract_register(chain_index);
     }
 }
