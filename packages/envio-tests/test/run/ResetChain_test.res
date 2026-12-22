@@ -287,6 +287,33 @@ describe("envio start --chain --reset", () => {
     },
   )
 
+  scenario->Scenario.it(
+    "doesn't wait for a write another chain's process is in the middle of",
+    ~sources=[{chain: 1}, {chain: 137}],
+    ~supervised=false,
+    async (~t, ~indexer, ~source) => {
+      await indexer->indexBothChains(~source)
+      let {pgSchema} = indexer
+      // One connection, so every statement is in the same transaction.
+      let sibling = indexer.postgresClient(~maxConnections=1, ())
+      let run = async statement => {
+        let _: array<unknown> = await sibling->Sql.queryForTests(statement)
+      }
+      await run("BEGIN")
+      await indexer.usePostgresSql(
+        _ => run(`INSERT INTO "${pgSchema}"."Token" ("id", "owner", "chainId") VALUES ('open', 'owner', 1)`),
+      )
+      await run(`UPDATE "${pgSchema}".envio_chains SET progress_block = 101 WHERE id = 1`)
+
+      let _ = await indexer.restart(~chains=chain137, ~reset=true, ())
+      await run("COMMIT")
+
+      t.expect(
+        (await indexer.queryChains())->Array.map(row => (row.id->ChainId.toInt, row.progressBlock)),
+      ).toEqual([(1, 101), (137, -1)])
+    },
+  )
+
   // As `envio start -r` does for every chain: the outputs saved in
   // `.envio/cache` are loaded again, and the rest are gone.
   scenario->Scenario.it(

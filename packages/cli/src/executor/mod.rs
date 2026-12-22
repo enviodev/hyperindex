@@ -254,13 +254,9 @@ async fn execute_command(
 /// Clap could reject the flags that don't go together, but its generic message
 /// wouldn't say what to run instead.
 fn validate_chain_selection(config: &IndexerConfig, args: &StartArgs) -> Result<()> {
-    let StartArgs {
-        restart,
-        ref chains,
-        reset,
-    } = *args;
+    let chains = &args.chains;
     if chains.is_empty() {
-        if reset {
+        if args.reset {
             anyhow::bail!(
                 "`--reset` starts single chains over, so it needs `--chain` to name them: `envio \
                  start --chain <CHAIN_ID> --reset`. To delete every chain's data and start over, \
@@ -270,7 +266,7 @@ fn validate_chain_selection(config: &IndexerConfig, args: &StartArgs) -> Result<
         return Ok(());
     }
 
-    if restart {
+    if args.restart {
         let named = chains
             .iter()
             .map(|chain| format!("--chain {chain}"))

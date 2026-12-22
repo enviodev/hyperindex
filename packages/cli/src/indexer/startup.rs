@@ -273,13 +273,19 @@ async fn prepare(
                     per_chain_commands.as_ref(),
                 ))
             };
+            // Nothing stored of a chain that starts over is kept, so only what
+            // every chain shares has to match.
+            let continued_chains = if options.reset {
+                &[]
+            } else {
+                &config.chains[..]
+            };
             match plan(
                 &stored,
                 &config.envio_info,
-                &config.chains,
+                continued_chains,
                 &config.contract_names,
                 config.isolated,
-                options.reset,
             ) {
                 Plan::Incompatible(changed_paths) => return Err(incompatible(changed_paths)),
                 // After Incompatible: a config change is reported first, since
@@ -290,7 +296,7 @@ async fn prepare(
                 _ if holding == Holding::Outdated => {
                     return Err(incompatible(vec![OLDER_ENVIO.to_string()]));
                 }
-                Plan::Resume => {}
+                Plan::Resume if !options.reset => {}
                 Plan::AddChain(chain) => {
                     logger.log(
                         Level::INFO,
@@ -301,7 +307,7 @@ async fn prepare(
                         .add_chain(new_chain(heads, config, chain).await?)
                         .await?;
                 }
-                Plan::ResetChains => {
+                Plan::Resume => {
                     // Every head first: one that never answers leaves the
                     // stored chains as they were.
                     let mut chains = Vec::with_capacity(config.chains.len());

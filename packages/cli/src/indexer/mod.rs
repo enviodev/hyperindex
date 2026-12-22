@@ -42,7 +42,7 @@ use crate::fetching::fetch_state::SeedRows;
 use crate::fetching::source_manager_js::{SourceTiming, timing};
 use crate::logger::{BoundLogger, Level, Logger};
 use crate::sources::testing::scripted_source::{ScriptedSource, scripted_sources_by_chain};
-use crate::storage::effect_cache::CacheEvent;
+use crate::storage::effect_cache::{CacheEvent, EffectCache};
 use crate::storage::types::{
     Addresses, Frontier, ReorgCheckpoint, ResumedChain, ResumedEffects, Sequence,
 };
@@ -911,6 +911,15 @@ struct ServiceStartup {
     logger: BoundLogger,
 }
 
+impl ServiceStartup {
+    async fn upload_saved_caches(&self, wanted: impl Fn(&EffectCache) -> bool) -> Result<()> {
+        let report = |event: CacheEvent| event.log(&self.logger, &self.cache_dir);
+        self.storage
+            .upload_effect_cache(&self.cache_dir, wanted, &report)
+            .await
+    }
+}
+
 impl StartupStorage for ServiceStartup {
     async fn holding(&self) -> Result<Holding> {
         self.storage.holding().await
@@ -949,10 +958,7 @@ impl StartupStorage for ServiceStartup {
     }
 
     async fn upload_effect_cache(&self) -> Result<()> {
-        let report = |event: CacheEvent| event.log(&self.logger, &self.cache_dir);
-        self.storage
-            .upload_effect_cache(&self.cache_dir, |_| true, &report)
-            .await
+        self.upload_saved_caches(|_| true).await
     }
 
     async fn add_chain(&self, input: AddChain) -> Result<()> {
@@ -965,13 +971,7 @@ impl StartupStorage for ServiceStartup {
             .map(|input| input.chain.id)
             .collect::<Vec<_>>();
         self.storage.reset_chains(&inputs).await?;
-        let report = |event: CacheEvent| event.log(&self.logger, &self.cache_dir);
-        self.storage
-            .upload_effect_cache(
-                &self.cache_dir,
-                |cache| cache.belongs_to(&chain_ids),
-                &report,
-            )
+        self.upload_saved_caches(|cache| cache.belongs_to(&chain_ids))
             .await
     }
 

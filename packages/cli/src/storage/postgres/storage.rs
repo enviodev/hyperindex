@@ -636,7 +636,7 @@ impl Storage {
     /// addresses and its row. Only one process ever adds a given chain.
     pub(crate) async fn add_chain(&self, input: &AddChain) -> Result<()> {
         let transaction = self.client.begin().await?;
-        let outcome = async { self.insert_chain(&transaction, input).await }.await;
+        let outcome = self.insert_chain(&transaction, input).await;
         finish(transaction, outcome).await
     }
 

@@ -38,9 +38,6 @@ pub(crate) enum Plan<'a> {
     /// Configured since the storage was built, and the only chain its
     /// `envio start --chain` process drives.
     AddChain(&'a Chain),
-    /// `envio start --chain --reset`: every chain the process drives is stored
-    /// afresh, so nothing stored of them has to match.
-    ResetChains,
     Incompatible(Vec<String>),
 }
 
@@ -80,30 +77,26 @@ fn with_chains(envio_info: &Value, chains: Vec<(i64, Value)>) -> Value {
 /// `envio_info` is the running config's, `chains` the chains this process
 /// drives. An isolated process answers for `envio_info` and its own chains
 /// only: the ones it leaves out are checked, and added, by the processes that
-/// drive them. `reset_chains` is set for an isolated process that starts its
-/// chains over.
+/// drive them.
 pub(crate) fn plan<'a>(
     stored: &Stored,
     envio_info: &Value,
     chains: &'a [Chain],
     contract_names: &[String],
     isolated: bool,
-    reset_chains: bool,
 ) -> Plan<'a> {
     let Some(stored_envio_info) = &stored.envio_info else {
         return Plan::Incompatible(vec![OLDER_ENVIO.to_string()]);
     };
     let stored_chain_of = |id: i64| stored.chains.iter().find(|chain| chain.id == id);
     let added = match chains {
-        [chain] if isolated && !reset_chains && stored_chain_of(chain.id).is_none() => Some(chain),
+        [chain] if isolated && stored_chain_of(chain.id).is_none() => Some(chain),
         _ => None,
     };
-    // The chains whose stored settings the config has to match.
-    let kept = if reset_chains { &[] } else { chains };
     let stored_entries = stored
         .chains
         .iter()
-        .filter(|stored_chain| !isolated || kept.iter().any(|chain| chain.id == stored_chain.id))
+        .filter(|stored_chain| !isolated || chains.iter().any(|chain| chain.id == stored_chain.id))
         .map(|stored_chain| {
             (
                 stored_chain.id,
@@ -115,7 +108,7 @@ pub(crate) fn plan<'a>(
             )
         })
         .collect();
-    let current_entries = kept
+    let current_entries = chains
         .iter()
         .filter(|chain| added.is_none_or(|added| added.id != chain.id))
         .map(|chain| {
@@ -139,7 +132,6 @@ pub(crate) fn plan<'a>(
         changed_paths.push("contracts".to_string());
     }
     match (changed_paths.is_empty(), added) {
-        (true, None) if reset_chains => Plan::ResetChains,
         (true, None) => Plan::Resume,
         (true, Some(chain)) => Plan::AddChain(chain),
         (false, _) => Plan::Incompatible(changed_paths),
@@ -174,7 +166,6 @@ pub(crate) fn new_chain_ids_when_only_change(
                 std::slice::from_ref(chain),
                 &config.contract_names,
                 true,
-                false,
             ),
             Plan::AddChain(_)
         )
@@ -225,8 +216,7 @@ pub(crate) fn chain_ids_to_reset_when_only_change(
         &[],
         &config.contract_names,
         true,
-        true,
-    ) == Plan::ResetChains;
+    ) == Plan::Resume;
     if keeps_a_chain && resets {
         chain_ids
     } else {
@@ -365,7 +355,6 @@ mod tests {
             &config.chains,
             &config.contract_names,
             config.isolated,
-            false,
         )
     }
 
