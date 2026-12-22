@@ -117,6 +117,51 @@ pub(crate) struct Prebuilt {
     pub(crate) items: tokio::sync::oneshot::Receiver<Result<HeldItems>>,
 }
 
+/// Builds a prebuilt's items: what it is waiting on.
+pub(crate) struct Prebuild {
+    buffer: ChainBuffer,
+    from_block: i64,
+    max_block: i64,
+    target_items: u32,
+    items: tokio::sync::oneshot::Sender<Result<HeldItems>>,
+}
+
+impl Prebuild {
+    /// The items to wait for, and the build that sends them.
+    pub(crate) fn start(
+        buffer: ChainBuffer,
+        from_block: i64,
+        max_block: i64,
+        target_items: u32,
+    ) -> (Prebuilt, Prebuild) {
+        let (sender, receiver) = tokio::sync::oneshot::channel();
+        (
+            Prebuilt {
+                from_block,
+                max_block,
+                target_items,
+                items: receiver,
+            },
+            Prebuild {
+                buffer,
+                from_block,
+                max_block,
+                target_items,
+                items: sender,
+            },
+        )
+    }
+
+    pub(crate) async fn run(self) {
+        let built = self
+            .buffer
+            .build_handlers(self.from_block, self.max_block, self.target_items)
+            .await;
+        // The batch it was for may have gone without it.
+        let _ = self.items.send(built);
+    }
+}
+
 /// Where a batch leaves a chain it moved.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct ChainAfterBatch {
