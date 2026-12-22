@@ -32,7 +32,11 @@ describe("WXTZ contract EnforcedOptionSet event tests", () => {
     // Creating the expected entity
     const expectedWXTZEnforcedOptionSet = {
       id: "1_0_0",
-      _enforcedOptions: [],
+      _enforcedOptions: event.params._enforcedOptions.map((item) => ({
+        0: item[0].toString(),
+        1: item[1].toString(),
+        2: item[2],
+      })),
       chainId: 1,
     };
     // Asserting that the entity in the mock database is the same as the expected entity
