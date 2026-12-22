@@ -102,7 +102,7 @@ describe("Dynamic contract persistence", () => {
         await indexer.getBatchWritePromise()
         // Registering spawns a partition for the new address, and the chain can't
         // progress past the registering block until it has fetched.
-        sourceMock.drainPendingItemsQueries(~latestFetchedBlockNumber=200)
+        await sourceMock.drainPendingItemsQueries(~latestFetchedBlockNumber=200)
         await indexer.getBatchWritePromise()
 
         t.expect(
@@ -128,7 +128,7 @@ describe("Dynamic contract persistence", () => {
         await indexer.getBatchWritePromise()
         // Registering spawns a partition for the new address, and the chain can't
         // progress past the registering block until it has fetched.
-        sourceMock.drainPendingItemsQueries(~latestFetchedBlockNumber=200)
+        await sourceMock.drainPendingItemsQueries(~latestFetchedBlockNumber=200)
         await indexer.getBatchWritePromise()
 
         t.expect(
@@ -160,11 +160,11 @@ describe("Dynamic contract persistence", () => {
         // Let the new partition fetch only to block 50. Progress lands between the
         // two registration blocks, so the drain has to split the queue: block 10 is
         // covered, block 150 stays pending.
-        sourceMock.drainPendingItemsQueries(~latestFetchedBlockNumber=50)
+        await sourceMock.drainPendingItemsQueries(~latestFetchedBlockNumber=50)
         await indexer.getBatchWritePromise()
         let afterPartialDrain = await queryAddresses(indexer)
 
-        sourceMock.drainPendingItemsQueries(~latestFetchedBlockNumber=200)
+        await sourceMock.drainPendingItemsQueries(~latestFetchedBlockNumber=200)
         await indexer.getBatchWritePromise()
 
         t.expect(
@@ -222,14 +222,14 @@ describe("Dynamic contract persistence", () => {
         let writesBeforeStall = registeredAddressesPerWrite->Array.length
         // The new partitions fetch in steps, so each step is a batch registering
         // one address. The first one's write stalls, and the next two queue.
-        sourceMock.drainPendingItemsQueries(~latestFetchedBlockNumber=50)
+        await sourceMock.drainPendingItemsQueries(~latestFetchedBlockNumber=50)
         await Scenario.waitUntil(
           () => registeredAddressesPerWrite->Array.length > writesBeforeStall,
           ~message="the first registering batch's write to start",
         )
-        sourceMock.drainPendingItemsQueries(~latestFetchedBlockNumber=160)
+        await sourceMock.drainPendingItemsQueries(~latestFetchedBlockNumber=160)
         await Scenario.waitUntil(() => handled.contents === 1, ~message="the block 150 batch")
-        sourceMock.drainPendingItemsQueries(~latestFetchedBlockNumber=200)
+        await sourceMock.drainPendingItemsQueries(~latestFetchedBlockNumber=200)
         await Scenario.waitUntil(() => handled.contents === 2, ~message="the block 170 batch")
         releaseStall.contents()
         await indexer.getBatchWritePromise()
