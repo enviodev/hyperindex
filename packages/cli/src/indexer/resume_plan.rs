@@ -188,6 +188,52 @@ pub(crate) fn new_chain_ids_when_only_change(
     }
 }
 
+/// The configured chains `changed_paths` are all about, when
+/// `envio start --chain --reset` naming them would start and another chain's
+/// data would outlive it. A chain new to the storage counts as changed: the
+/// same command stores it.
+pub(crate) fn chain_ids_to_reset_when_only_change(
+    changed_paths: &[String],
+    stored: &Stored,
+    config: &StartupConfig,
+) -> Vec<i64> {
+    let changed_chain = |path: &String| {
+        let chain_id = path.strip_prefix("chains.")?.split('.').next()?;
+        config
+            .chains
+            .iter()
+            .find(|chain| chain.id.to_string() == chain_id)
+    };
+    let Some(mut chains) = changed_paths
+        .iter()
+        .map(changed_chain)
+        .collect::<Option<Vec<&Chain>>>()
+    else {
+        return vec![];
+    };
+    chains.dedup_by_key(|chain| chain.id);
+    let chain_ids: Vec<i64> = chains.iter().map(|chain| chain.id).collect();
+    let keeps_a_chain = stored
+        .chains
+        .iter()
+        .any(|stored| !chain_ids.contains(&stored.id));
+    // `changed_paths` names only the first tier that differs, and a reset is
+    // refused for a change in any other.
+    let resets = plan(
+        stored,
+        &config.envio_info,
+        &[],
+        &config.contract_names,
+        true,
+        true,
+    ) == Plan::ResetChains;
+    if keeps_a_chain && resets {
+        chain_ids
+    } else {
+        vec![]
+    }
+}
+
 /// The paths of the config addresses each resumed chain gained or lost since
 /// it was stored, as config.yaml spells them:
 /// `chains.137.contracts.Token.addresses.0x…`. A chain's stored rows are read
@@ -394,6 +440,44 @@ mod tests {
                 new_chain_ids_when_only_change(&["chains.5".to_string()], &stored, &renamed),
             ),
             (vec![5], vec![])
+        );
+    }
+
+    #[test]
+    fn offers_resetting_chains_only_when_a_reset_would_start_and_keep_another_chain() {
+        let stored = stored(vec![stored_chain(1, 0), stored_chain(5, 0)]);
+        let moved = |ids: &[i64]| {
+            config(
+                [1, 5, 10]
+                    .into_iter()
+                    .map(|id| chain(id, StartBlock::Block(i64::from(ids.contains(&id)))))
+                    .collect(),
+                false,
+            )
+        };
+        let mut renamed = moved(&[5]);
+        renamed.envio_info = json!({"name": "b"});
+        let offered = |paths: &[&str], config: &StartupConfig| {
+            let paths: Vec<String> = paths.iter().map(ToString::to_string).collect();
+            chain_ids_to_reset_when_only_change(&paths, &stored, config)
+        };
+        let both_of_5 = ["chains.5.endBlock", "chains.5.startBlock"];
+        assert_eq!(
+            [
+                offered(&both_of_5, &moved(&[5])),
+                offered(&["chains.10", "chains.5.startBlock"], &moved(&[5])),
+                // Every stored chain changed, so nothing would be kept.
+                offered(
+                    &["chains.1.startBlock", "chains.5.startBlock"],
+                    &moved(&[1, 5])
+                ),
+                // Another change rides along, hidden or not.
+                offered(&both_of_5, &renamed),
+                offered(&["chains.5.startBlock", "contracts"], &moved(&[5])),
+                // A chain config.yaml no longer has.
+                offered(&["chains.7", "chains.5.startBlock"], &moved(&[5])),
+            ],
+            [vec![5], vec![10, 5], vec![], vec![], vec![], vec![]]
         );
     }
 

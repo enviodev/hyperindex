@@ -10,11 +10,12 @@ use serde_json::json;
 
 use super::config::{Chain, StartBlock, StartupConfig};
 use super::config_diff::{
-    SET_UP_MEANWHILE_MESSAGE, diverged_message, incompatible_message, stranded_message,
+    PerChainCommands, SET_UP_MEANWHILE_MESSAGE, diverged_message, incompatible_message,
+    stranded_message,
 };
 use super::resume_plan::{
-    CONFIG_REGISTRATION_BLOCK, OLDER_ENVIO, Plan, Stored, changed_config_address_paths,
-    new_chain_ids_when_only_change, plan,
+    CONFIG_REGISTRATION_BLOCK, OLDER_ENVIO, Plan, Stored, chain_ids_to_reset_when_only_change,
+    changed_config_address_paths, new_chain_ids_when_only_change, plan,
 };
 use crate::address_store::address_key;
 use crate::logger::{BoundLogger, Level};
@@ -87,9 +88,9 @@ pub(crate) struct Options {
 struct Commands {
     reset: String,
     run: Option<String>,
-    /// Only a per-chain schema can take a chain into an existing database,
-    /// under an `envio start --chain` naming it alone.
-    can_add_chain: bool,
+    /// Only a per-chain schema can add or reset some of a database's chains,
+    /// under an `envio start --chain` naming them.
+    can_run_chains_apart: bool,
 }
 
 fn commands(config: &StartupConfig, options: &Options) -> Commands {
@@ -106,8 +107,38 @@ fn commands(config: &StartupConfig, options: &Options) -> Commands {
     Commands {
         reset,
         run,
-        can_add_chain: options.is_per_chain,
+        can_run_chains_apart: options.is_per_chain,
     }
+}
+
+/// `None` when only starting every chain over applies the change.
+fn per_chain_commands(
+    changed_paths: &[String],
+    stored: &Stored,
+    config: &StartupConfig,
+    commands: &Commands,
+) -> Option<PerChainCommands> {
+    if !commands.can_run_chains_apart {
+        return None;
+    }
+    let new_chain_ids = new_chain_ids_when_only_change(changed_paths, stored, config);
+    if !new_chain_ids.is_empty() {
+        return Some(PerChainCommands::AddChains(
+            new_chain_ids
+                .into_iter()
+                .map(|chain_id| config.command(&format!("envio start --chain {chain_id}")))
+                .collect(),
+        ));
+    }
+    let reset_chain_ids = chain_ids_to_reset_when_only_change(changed_paths, stored, config);
+    (!reset_chain_ids.is_empty()).then(|| {
+        let named = reset_chain_ids
+            .into_iter()
+            .map(|chain_id| format!("--chain {chain_id}"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        PerChainCommands::ResetChains(config.command(&format!("envio start {named} --reset")))
+    })
 }
 
 pub(crate) async fn start(
@@ -127,12 +158,13 @@ pub(crate) async fn start(
             let resumed = storage.resume(&chain_ids).await?;
             let changed_paths = changed_config_address_paths(config, &resumed.addresses);
             if !changed_paths.is_empty() {
+                let stored = storage.read_stored_config().await?;
                 return Err(StartupError::Refused(incompatible_message(
                     &changed_paths,
                     &commands.reset,
                     commands.run.as_deref(),
                     config.has_clickhouse,
-                    &[],
+                    per_chain_commands(&changed_paths, &stored, config, &commands).as_ref(),
                 )));
             }
             storage
@@ -227,23 +259,18 @@ async fn prepare(
             let stored = storage.read_stored_config().await?;
             let incompatible = |changed_paths: Vec<String>| {
                 // An `envio start --chain` run meets the same storage, and is
-                // refused for it before it adds anything.
-                let add_chain_commands = if commands.can_add_chain
-                    && holding == Holding::Initialized
-                {
-                    new_chain_ids_when_only_change(&changed_paths, &stored, config)
-                        .into_iter()
-                        .map(|chain_id| config.command(&format!("envio start --chain {chain_id}")))
-                        .collect()
+                // refused for it before it adds or resets anything.
+                let per_chain_commands = if holding == Holding::Initialized {
+                    per_chain_commands(&changed_paths, &stored, config, commands)
                 } else {
-                    vec![]
+                    None
                 };
                 StartupError::Refused(incompatible_message(
                     &changed_paths,
                     &commands.reset,
                     commands.run.as_deref(),
                     config.has_clickhouse,
-                    &add_chain_commands,
+                    per_chain_commands.as_ref(),
                 ))
             };
             match plan(
@@ -645,7 +672,7 @@ mod tests {
                     "envio dev -r",
                     Some("envio dev"),
                     false,
-                    &[]
+                    None
                 )),
                 vec![],
                 (vec![], vec![]),
@@ -678,7 +705,7 @@ mod tests {
                     "envio dev -r",
                     Some("envio dev"),
                     false,
-                    &[]
+                    None
                 )),
                 Some(diverged_message("envio dev -r")),
                 Some(stranded_message("envio dev -r")),
@@ -730,7 +757,7 @@ mod tests {
                 "envio dev -r",
                 Some("envio dev"),
                 false,
-                &[]
+                None
             ))
         );
     }

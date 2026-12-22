@@ -156,6 +156,15 @@ fn pick_one_of(ways: &[Way]) -> String {
         .join("\n")
 }
 
+/// What a change confined to some chains can run instead of starting every
+/// chain over.
+pub(crate) enum PerChainCommands {
+    /// One `envio start --chain` per chain new to the storage.
+    AddChains(Vec<String>),
+    /// The `envio start --chain --reset` that names every changed chain.
+    ResetChains(String),
+}
+
 fn command(command: &str, effect: &str) -> Way {
     Way::Command(command.to_string(), effect.to_string())
 }
@@ -163,34 +172,45 @@ fn command(command: &str, effect: &str) -> Way {
 /// `run_command` adds the parallel indexer recipe; a migration leaves it out,
 /// since running a second indexer doesn't apply. `has_clickhouse` adds the line
 /// that points a second indexer at a ClickHouse database of its own.
-/// `add_chain_commands` is one `envio start --chain` per new chain, given only
-/// when adding those chains is the whole of the change.
 pub(crate) fn incompatible_message(
     changed_paths: &[String],
     reset_command: &str,
     run_command: Option<&str>,
     has_clickhouse: bool,
-    add_chain_commands: &[String],
+    per_chain_commands: Option<&PerChainCommands>,
 ) -> String {
     let bullets = changed_paths
         .iter()
         .map(|path| format!("    - {path}"))
         .collect::<Vec<_>>()
         .join("\n");
-    let mut ways = match add_chain_commands {
-        [] => vec![],
-        [add_chain] => vec![command(
-            add_chain,
-            "add the chain to this database, keeping what's already indexed",
-        )],
-        add_chains => vec![Way::Steps(
-            "Add the new chains to this database, keeping what's already indexed, one process \
-             per chain"
-                .to_string(),
-            add_chains.to_vec(),
-        )],
+    let revert = command("Revert the changes above", RESUME);
+    let mut ways = match per_chain_commands {
+        None => vec![revert],
+        Some(PerChainCommands::AddChains(add_chains)) => vec![
+            match add_chains.as_slice() {
+                [add_chain] => command(
+                    add_chain,
+                    "add the chain to this database, keeping what's already indexed",
+                ),
+                add_chains => Way::Steps(
+                    "Add the new chains to this database, keeping what's already indexed, one \
+                     process per chain"
+                        .to_string(),
+                    add_chains.to_vec(),
+                ),
+            },
+            revert,
+        ],
+        // After the way that deletes nothing.
+        Some(PerChainCommands::ResetChains(reset_chains)) => vec![
+            revert,
+            command(
+                reset_chains,
+                "delete the data of only the chains it names and index them again",
+            ),
+        ],
     };
-    ways.push(command("Revert the changes above", RESUME));
     ways.push(command(reset_command, START_OVER));
     if let Some(run_command) = run_command {
         let mut lines = vec!["ENVIO_PG_SCHEMA=<new_schema> \\".to_string()];
@@ -376,7 +396,9 @@ mod tests {
                 "envio start -r",
                 Some("envio start"),
                 true,
-                &["envio start --chain 137".to_string()],
+                Some(&PerChainCommands::AddChains(vec![
+                    "envio start --chain 137".to_string()
+                ])),
             ),
             "The following config changes are incompatible with the existing indexer data:\n\n    \
              - chains.137\n\nPick one:\n  1. envio start --chain 137   # add the chain to this \

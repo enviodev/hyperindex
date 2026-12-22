@@ -550,6 +550,67 @@ ${storageLines}
     },
   )
 
+  // https://github.com/enviodev/hyperindex/issues/2014
+  [
+    (
+      "Offers to reset the only chain whose settings changed",
+      [chain(1), chain(137, ~startBlock="2")],
+      ["chains.137.startBlock"],
+    ),
+    (
+      "Offers to reset the only chain whose addresses changed",
+      [chain(1), chain(137, ~addresses=[address(2)])],
+      [
+        `chains.137.contracts.Token.addresses.${address(1)}`,
+        `chains.137.contracts.Token.addresses.${address(2)}`,
+      ],
+    ),
+  ]->Array.forEach(((name, chains, changedPaths)) =>
+    deployment(~chains=[chain(1), chain(137)])->Scenario.it(
+      name,
+      ~sources=[{chain: 1}, {chain: 137}],
+      ~supervised=false,
+      async (~t, ~indexer, ~source) => {
+        let _ = await [1, 137]
+        ->Array.map(
+          async chain => {
+            source(chain).resolveGetHeightOrThrow(100)
+            await source(chain).respondUpTo(100)
+          },
+        )
+        ->Promise.all
+        await indexer.waitUntilReady()
+        await indexer.waitUntilIdle()
+        let config =
+          deployment(~chains).config->Scenario.withScriptedSources(
+            ~sources=[(1, source(1)), (137, source(137))],
+          )
+
+        let refusal = switch await indexer.restart(~config, ()) {
+        | _ => None
+        | exception JsExn(e) => e->JsExn.message
+        }
+
+        t.expect(refusal->Option.map(IndexerRunner.stripLogsLink)).toEqual(
+          Some(
+            `The following config changes are incompatible with the existing indexer data:
+
+${changedPaths->Array.map(path => `    - ${path}`)->Array.join("\n")}
+
+Pick one:
+  1. Revert the changes above         # resume indexing where it left off
+  2. envio start --chain 137 --reset  # delete the data of only the chains it names and index them again
+  3. envio dev -r                     # delete all indexed data and start over
+  4. Run a second indexer alongside this one to keep both datasets:
+${storageLines}
+       ENVIO_INDEXER_PORT=<new_port> \\
+       envio dev`,
+          ),
+        )
+      },
+    )
+  )
+
   // The entity change sits in a tier below the chains, so the refusal names
   // only the chain, yet an `envio start --chain 137` would be refused for it.
   deployed->Scenario.it(
