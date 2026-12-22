@@ -1377,9 +1377,9 @@ impl SourceManager {
                 wait.warned.store(true, Ordering::SeqCst);
                 wait.logger.log(
                     Level::WARN,
-                    "Still waiting for a new block. Indexing resumes automatically once it \
-                     arrives. To also check a second data source, add a fallback RPC: \
-                     https://docs.envio.dev/docs/HyperIndex/rpc-sync",
+                    "No new block for a while. This can be normal on a quiet chain, and indexing \
+                     continues with the next block. To also check a second data source, add a \
+                     fallback RPC: https://docs.envio.dev/docs/HyperIndex/rpc-sync",
                     &json!({ "waitedSeconds": wait.waited_seconds(&*self.clock) }),
                 );
             }
@@ -1867,7 +1867,7 @@ impl StallCheck {
             {
                 self.wait.logger.log(
                     Level::DEBUG,
-                    "No newer blocks found yet. Waiting for the next one.",
+                    "Waiting for the next block.",
                     &json!({ "waitedSeconds": self.wait.waited_seconds(&*manager.clock) }),
                 );
             }

@@ -38,7 +38,7 @@ let hasLog = (indexer: IndexerRunner.t, msg) =>
   indexer.allLogsAsJson()->Array.some(line => line->Dict.get("msg") == Some(String(msg)))
 
 let fallbackAhead = "Found newer blocks on the fallback data source. Indexing continues as normal."
-let stillWaiting = "Still waiting for a new block. Indexing resumes automatically once it arrives. To also check a second data source, add a fallback RPC: https://docs.envio.dev/docs/HyperIndex/rpc-sync"
+let noNewBlock = "No new block for a while. This can be normal on a quiet chain, and indexing continues with the next block. To also check a second data source, add a fallback RPC: https://docs.envio.dev/docs/HyperIndex/rpc-sync"
 
 describe("Waiting for the first height", () => {
   scenario->Scenario.it(
@@ -214,7 +214,7 @@ describe("Waiting for the first height", () => {
       await sync.expectNewHeightCalls(1)
       await indexer.advanceTime(20)
       await sync.expectNewHeightCalls(20)
-      let warned = indexer->hasLog(stillWaiting)
+      let warned = indexer->hasLog(noNewBlock)
       await indexer.advanceTime(5)
       await sync.expectNewHeightCalls(1)
       sync.setAutoHeight(101)
@@ -240,7 +240,7 @@ describe("Waiting for the first height", () => {
       await sync.expectNewHeightCalls(0)
       await indexer.advanceTime(1)
       await sync.expectNewHeightCalls(1)
-      t.expect(indexer->hasLog(stillWaiting)).toBe(true)
+      t.expect(indexer->hasLog(noNewBlock)).toBe(true)
     },
   )
 })
@@ -439,7 +439,7 @@ describe("Waiting across a sibling's rollback", () => {
           line =>
             line->Dict.get("chainId") == Some(Number(1.)) &&
               switch line->Dict.get("msg") {
-              | Some(String(msg)) => msg->String.startsWith("Still waiting for a new block")
+              | Some(String(msg)) => msg->String.startsWith("No new block for a while")
               | _ => false
               },
         ),

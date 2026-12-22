@@ -181,7 +181,7 @@ describe("E2E blockThrottle tests", () => {
 
       t.expect(
         indexer.infoAndAboveLogs()->Array.filter(
-          ({msg}) => msg->String.startsWith("Still waiting for a new block"),
+          ({msg}) => msg->String.startsWith("No new block for a while"),
         ),
       ).toEqual([])
     },

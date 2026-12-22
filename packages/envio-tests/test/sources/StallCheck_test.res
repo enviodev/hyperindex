@@ -76,10 +76,10 @@ let streamBehind = dict{
   "previousHeight": JSON.Number(101.),
   "newHeight": JSON.Number(103.),
 }
-let stillWaiting = dict{
+let noNewBlock = dict{
   "level": JSON.String("warn"),
   "msg": JSON.String(
-    "Still waiting for a new block. Indexing resumes automatically once it arrives. To also check a second data source, add a fallback RPC: https://docs.envio.dev/docs/HyperIndex/rpc-sync",
+    "No new block for a while. This can be normal on a quiet chain, and indexing continues with the next block. To also check a second data source, add a fallback RPC: https://docs.envio.dev/docs/HyperIndex/rpc-sync",
   ),
   "chainId": JSON.Number(1337.),
   "knownHeight": JSON.Number(101.),
@@ -113,7 +113,23 @@ describe("Stall check on a live height stream", () => {
       await fallback.expectNewHeightCalls(0)
       main.triggerHeightSubscription(102)
       await main.expectItemsQueries([{fromBlock: 102, reply: LeavePending}])
-      t.expect(indexer->waitLogs).toEqual([])
+      let quietLines =
+        indexer.allLogsAsJson()->Array.filter(
+          line => line->Dict.get("msg") == Some(String("Waiting for the next block.")),
+        )
+      quietLines->Array.forEach(line => line->Dict.delete("time"))
+      t.expect((indexer->waitLogs, quietLines)).toEqual((
+        [],
+        [
+          dict{
+            "level": JSON.String("debug"),
+            "msg": JSON.String("Waiting for the next block."),
+            "chainId": JSON.Number(1337.),
+            "knownHeight": JSON.Number(101.),
+            "waitedSeconds": JSON.Number(20.),
+          },
+        ],
+      ))
     },
   )
 
@@ -233,7 +249,7 @@ describe("Stall check on a live height stream", () => {
       await main.expectNewHeightCalls(1)
       main.resolveGetHeightOrThrow(101)
       await indexer.advanceTime(0)
-      t.expect((warnedEarly, indexer->waitLogs)).toEqual(([], [stillWaiting]))
+      t.expect((warnedEarly, indexer->waitLogs)).toEqual(([], [noNewBlock]))
     },
   )
 
@@ -250,7 +266,7 @@ describe("Stall check on a live height stream", () => {
       await indexer.advanceTime(39_999)
       let warnedEarly = indexer->waitLogs
       await indexer.advanceTime(1)
-      t.expect((warnedEarly, indexer->waitLogs)).toEqual(([], [stillWaiting]))
+      t.expect((warnedEarly, indexer->waitLogs)).toEqual(([], [noNewBlock]))
     },
   )
 })
