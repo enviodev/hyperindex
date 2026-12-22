@@ -133,7 +133,8 @@ let entryError = (runtime: HandlerRuntime.t, entry, exn) =>
     })
   }
 
-// Runs a handler for each entry and keeps one run of each, in order.
+// Runs a handler for each entry and keeps one run of each, in order. Returns
+// the seconds it spent on runs ahead of their order.
 //
 // Every event runs in order, on what the ones before it left, except those of
 // handlers known to wait: these are started ahead, all at once (HandlerProfile).
@@ -260,11 +261,16 @@ let runHandlers = async (
     }
   }
 
+  // Seconds spent on runs ahead of their order: starting those of handlers
+  // known to wait, and waiting for one whose turn came.
+  let aheadSeconds = ref(0.)
+  let startedAheadAt = clock->Clock.readTimeRef
   entries->Array.forEachWithIndex(({profile}, position) =>
     if profile.runsAhead {
       launchAhead(position)
     }
   )
+  aheadSeconds := clock->Clock.secondsSince(startedAheadAt)
 
   // A failed read ends the batch, whatever the runs waiting on it made of it.
   let throwIfReadFailed = () =>
@@ -282,7 +288,9 @@ let runHandlers = async (
     switch entry.pending->Null.toOption {
     | Some(pending) =>
       entry.pending = Null.null
+      let waitedFrom = clock->Clock.readTimeRef
       await pending
+      aheadSeconds := aheadSeconds.contents +. clock->Clock.secondsSince(waitedFrom)
       throwIfReadFailed()
       clockAt := None
     | None => ()
@@ -302,6 +310,7 @@ let runHandlers = async (
         | None => ()
         }
         attempt->HandlerAttempt.keep(~kept=position, ~isTracked=isTracked.contents)
+        entry.profile.stat->Option.forEach(HostState.countHandled)
         isKept := true
       | last =>
         switch last {
@@ -355,6 +364,7 @@ let runHandlers = async (
     }
     kept := position + 1
   }
+  aheadSeconds.contents
 }
 
 let processEventBatch = async (~batch: Batch.t, ~runtime: HandlerRuntime.t) => {
@@ -380,7 +390,7 @@ let processEventBatch = async (~batch: Batch.t, ~runtime: HandlerRuntime.t) => {
     runtime.batch = runtime.batch + 1
     // The first batch after a rollback reports it before its own handlers run.
     let loader = RowsLoader.make(~hostState)
-    switch hostState->HostState.takeRollbackForHandlers {
+    let rollbackAheadSeconds = switch hostState->HostState.takeRollbackForHandlers {
     | Some(rollback) =>
       let entries =
         runtime
@@ -389,7 +399,7 @@ let processEventBatch = async (~batch: Batch.t, ~runtime: HandlerRuntime.t) => {
           makeEntry(subject, ~profile=HandlerProfile.make(~stat=None, ~runsAhead=false))
         )
       await runtime->runHandlers(entries, ~loader)
-    | None => ()
+    | None => 0.
     }
 
     let entries = []
@@ -402,7 +412,7 @@ let processEventBatch = async (~batch: Batch.t, ~runtime: HandlerRuntime.t) => {
         ->ignore
       }
     )
-    await runtime->runHandlers(entries, ~loader)
+    let aheadSeconds = await runtime->runHandlers(entries, ~loader)
 
     let elapsedTimeAfterProcessing = clock->Clock.secondsSince(timeRef)
 
@@ -418,7 +428,7 @@ let processEventBatch = async (~batch: Batch.t, ~runtime: HandlerRuntime.t) => {
       )
     }
 
-    let loaderDuration = loader.seconds
+    let loaderDuration = aheadSeconds +. rollbackAheadSeconds
     let handlerDuration = elapsedTimeAfterProcessing -. loaderDuration
     registerProcessEventBatchMetrics(
       ~logger,

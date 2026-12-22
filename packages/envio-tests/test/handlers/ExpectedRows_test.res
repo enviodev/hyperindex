@@ -137,11 +137,14 @@ describe("Rows handlers read by id", () => {
         await indexer->waitForBlock(lastBlock)
 
         let swaps: array<swap> = await indexer.query("Swap")
-        t.expect(
+        let handled = await indexer.metric("envio_processing_handler_total")
+        t.expect((
           swaps
           ->Array.toSorted((a, b) => String.compare(a.id, b.id))
           ->Array.slice(~start=2 * batchSize),
-        ).toEqual(
+          // Each once, those of the first batch too, which run early.
+          handled->Array.map(({value}) => value),
+        )).toEqual((
           Array.fromInitializer(
             ~length=poolsCount - 2 * batchSize,
             index => {
@@ -149,7 +152,8 @@ describe("Rows handlers read by id", () => {
               {id: pool, symbol: "T" ++ pool, waited: false}
             },
           ),
-        )
+          [poolsCount->Int.toString],
+        ))
       },
     )
   })

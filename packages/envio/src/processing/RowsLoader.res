@@ -32,7 +32,6 @@ type t = {
   // the run in order apart: it must not fail with another's.
   mutable nextInOrder: option<read>,
   mutable nextAhead: option<read>,
-  mutable seconds: float,
   // The read of a run in order that failed, which ends the batch.
   mutable failure: option<exn>,
 }
@@ -42,7 +41,6 @@ let make = (~hostState): t => {
   inFlight: Map.make(),
   nextInOrder: None,
   nextAhead: None,
-  seconds: 0.,
   failure: None,
 }
 
@@ -320,10 +318,7 @@ let load = async (loader: t, misses) => {
       )
     })
   if reads->Utils.Array.notEmpty {
-    let clock = hostState->HostState.clock
-    let timeRef = clock->Clock.readTimeRef
     let results = await hostState->HostState.readRows(reads->Array.map(((read, _)) => read))
-    loader.seconds = loader.seconds +. clock->Clock.secondsSince(timeRef)
     reads->Array.forEachWithIndex(((_, land), index) => land(results->Array.getUnsafe(index)))
   }
 }

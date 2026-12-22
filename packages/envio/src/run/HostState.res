@@ -559,10 +559,11 @@ let handlerStatFor = (state: t, eventConfig: Internal.eventConfig) =>
     stat
   }
 
-let recordHandlerDuration = (stat: handlerStat, ~duration) => {
+let recordHandlerDuration = (stat: handlerStat, ~duration) =>
   stat.processingSeconds = stat.processingSeconds +. duration
-  stat.processingCount = stat.processingCount +. 1.
-}
+
+// Once per event, whichever of its runs was kept.
+let countHandled = (stat: handlerStat) => stat.processingCount = stat.processingCount +. 1.
 
 let startPreloadHandler = (stat: handlerStat) => {
   let timerRef = stat.clock->Clock.readTimeRef
