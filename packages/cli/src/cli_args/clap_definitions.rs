@@ -154,12 +154,8 @@ pub(crate) struct StartArgs {
     ///these chains in config.yaml take effect. Durable deliveries of these chains are sent again.
     ///Leave it out of a command that restarts on its own: every start with it deletes the data
     ///again.
-    #[arg(long)]
+    #[arg(short = 'r', long, action)]
     pub restart: bool,
-
-    ///Short for `--restart` of every chain. With `--chain`, write `--restart` out.
-    #[arg(short = 'r')]
-    pub restart_every_chain: bool,
 
     ///Index only this chain, leaving the others to their own `envio start --chain` processes.
     ///Repeat the flag for several chains.

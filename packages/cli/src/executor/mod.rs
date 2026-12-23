@@ -1,6 +1,6 @@
 use crate::{
     clap_definitions::{ConfigSubcommand, JsonSchema, MetricsSubcommand, Script, SkillsSubcommand},
-    cli_args::clap_definitions::{CommandLineArgs, CommandType, ProjectPaths, StartArgs},
+    cli_args::clap_definitions::{CommandLineArgs, CommandType, ProjectPaths},
     commands,
     config_parsing::{
         human_config,
@@ -180,7 +180,7 @@ async fn execute_command(
 
             // Before codegen, so a mistyped `--chain` fails in the moment rather
             // than after a full regeneration.
-            validate_chain_selection(&config, &start_args)?;
+            validate_chain_selection(&config, &start_args.chains)?;
 
             // Always regenerate so the runtime never boots against stale
             // codegen output (e.g. after an `envio` package upgrade).
@@ -192,7 +192,7 @@ async fn execute_command(
             // have their own services and env vars set up (e.g. via .env).
             Ok(Some(HostWork::Run(Box::new(StartRun {
                 config,
-                reset: start_args.restart || start_args.restart_every_chain,
+                reset: start_args.restart,
                 command: RunCommand::Start,
                 click_house: None,
                 chains: start_args.chains,
@@ -250,27 +250,9 @@ async fn execute_command(
 /// hold, and both are cheaper to reject here than to discover at runtime: every
 /// id has to name a configured chain, and no entity may be shared across chains,
 /// since separate processes each advance their own checkpoint sequence.
-///
-/// Clap could reject the flags that don't go together, but its generic message
-/// wouldn't say what to run instead.
-fn validate_chain_selection(config: &IndexerConfig, args: &StartArgs) -> Result<()> {
-    let chains = &args.chains;
+fn validate_chain_selection(config: &IndexerConfig, chains: &[u64]) -> Result<()> {
     if chains.is_empty() {
         return Ok(());
-    }
-
-    if args.restart_every_chain {
-        let named = chains
-            .iter()
-            .map(|chain| format!("--chain {chain}"))
-            .collect::<Vec<_>>()
-            .join(" ");
-        anyhow::bail!(
-            "`-r` deletes every chain's data, so it can't be used with `--chain`. \
-             To delete and index again only the named chains, run `envio start {named} --restart`. \
-             To start every chain over, stop every chain's process, run `envio local db-migrate \
-             setup` once with the full config, then start them again."
-        );
     }
 
     let mut shared: Vec<&str> = config
@@ -323,23 +305,9 @@ fn validate_chain_selection(config: &IndexerConfig, args: &StartArgs) -> Result<
 
 #[cfg(test)]
 mod chain_selection_tests {
-    use crate::cli_args::clap_definitions::{CommandLineArgs, CommandType};
+    use super::validate_chain_selection;
     use crate::config_parsing::indexer_config::IndexerConfig;
-    use clap::Parser;
     use std::collections::HashMap;
-
-    /// What `envio start` with `flags` is refused with, if it is.
-    fn refusal(config: &IndexerConfig, flags: &str) -> Option<String> {
-        let args = format!("envio start {flags}");
-        let CommandType::Start(start_args) =
-            CommandLineArgs::parse_from(args.split_whitespace()).command
-        else {
-            panic!("`{args}` is not a start");
-        };
-        super::validate_chain_selection(config, &start_args)
-            .err()
-            .map(|error| error.to_string())
-    }
 
     const PER_CHAIN_SCHEMA: &str = r#"
 type Counter {
@@ -390,59 +358,40 @@ chains:
     fn accepts_configured_chains_of_a_per_chain_schema() {
         let config = config(true);
         assert_eq!(
-            [
-                "--chain 137",
-                "--chain 1 --chain 137",
-                "--chain 137 --restart",
-                "--chain 1 --chain 137 --restart",
-            ]
-            .map(|flags| refusal(&config, flags)),
-            [None, None, None, None]
+            (
+                validate_chain_selection(&config, &[137]).is_ok(),
+                validate_chain_selection(&config, &[1, 137]).is_ok(),
+            ),
+            (true, true)
         );
     }
 
     #[test]
     fn accepts_a_run_without_the_flag_whatever_the_schema() {
-        assert_eq!(
-            ["", "-r", "--restart"].map(|flags| refusal(&config(false), flags)),
-            [None, None, None]
-        );
-    }
-
-    #[test]
-    fn rejects_the_short_flag_under_chain_and_says_what_to_run_instead() {
-        let expected = Some(
-            "`-r` deletes every chain's data, so it can't be used with `--chain`. \
-             To delete and index again only the named chains, run `envio start --chain 1 --chain \
-             137 --restart`. To start every chain over, stop every chain's process, run `envio local \
-             db-migrate setup` once with the full config, then start them again."
-                .to_string(),
-        );
-        assert_eq!(refusal(&config(true), "-r --chain 1 --chain 137"), expected);
+        assert!(validate_chain_selection(&config(false), &[]).is_ok());
     }
 
     #[test]
     fn rejects_a_chain_the_config_does_not_declare() {
+        let err = validate_chain_selection(&config(true), &[42])
+            .expect_err("an unconfigured chain should be rejected");
         assert_eq!(
-            refusal(&config(true), "--chain 42").as_deref(),
-            Some(
-                "Chain 42 is not configured, so `envio start --chain 42` has nothing to index. \
-                 Configured chains: 1, 137."
-            )
+            err.to_string(),
+            "Chain 42 is not configured, so `envio start --chain 42` has nothing to index. \
+             Configured chains: 1, 137."
         );
     }
 
     #[test]
     fn rejects_a_schema_that_shares_entities_across_chains() {
+        let err = validate_chain_selection(&config(false), &[1])
+            .expect_err("a cross-chain schema should be rejected");
         assert_eq!(
-            refusal(&config(false), "--chain 1 --restart").as_deref(),
-            Some(
-                "`envio start --chain` needs every entity to be per-chain, because chains indexed \
-                 in separate processes can't share a checkpoint sequence. Every entity in this \
-                 schema is cross-chain, because config.yaml doesn't set \
-                 `disable_default_cross_chain: true`. Set it, then run every chain in its own \
-                 process."
-            )
+            err.to_string(),
+            "`envio start --chain` needs every entity to be per-chain, because chains indexed in \
+             separate processes can't share a checkpoint sequence. Every entity in this schema is \
+             cross-chain, because config.yaml doesn't set `disable_default_cross_chain: true`. Set \
+             it, then run every chain in its own process."
         );
     }
 }
