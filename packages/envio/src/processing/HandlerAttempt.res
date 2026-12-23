@@ -30,6 +30,9 @@ type rec t = {
   // Its event may run once more after it, for what it waits for to be at hand
   // by then.
   mayRepeat: bool,
+  // The effect calls the runs of its event waited for. One still not at hand
+  // when asked for again failed or never ends: running again brings nothing.
+  mutable missedCalls: Null.t<Utils.Set.t<string>>,
   // How many runs the batch had kept when this one started.
   startedAt: int,
   // context.isPreload: true in the first run of an event.
@@ -63,13 +66,26 @@ type rec t = {
   // Started ahead, it went on using its `context` after it resolved: the run
   // in order is to say so.
   mutable hasLeaked: bool,
-  // What the run asked for and went on without for a while, not here yet. Of a
-  // run that may repeat only.
-  mutable overtakenWaits: int,
-  // It went on using its `context` meanwhile, as parallel branches do that wait
-  // a different number of times. Which came first was up to how long storage or
-  // an effect took, and with it what the run stores: it is run again, on what
-  // is at hand by then.
+  // Things a run asks for in one go, before any answer, are asked for by
+  // parallel branches, or read together.
+  mutable isAsking: bool,
+  // Of the latest go: how much was asked for, how much of it wasn't at hand,
+  // and how much of that came since.
+  mutable asked: int,
+  mutable waiting: int,
+  mutable ended: int,
+  // An earlier go asked for more than one thing, so branches may still be
+  // running side by side.
+  mutable hasBranches: bool,
+  // Waits of earlier goes not over yet.
+  mutable openWaits: int,
+  // The first of the latest go's waits just ended; whether the others end
+  // with it is known by the next microtask. Lines are held until then.
+  mutable isGathering: bool,
+  // How long storage or an effect took may have decided which of its branches
+  // went on first, and with it what the run stores: it is run again, on what is
+  // at hand by then. Where nothing waits, branches go on in the order they
+  // asked.
   mutable isOrderedByWaits: bool,
   // Set aside for a run again: nothing it does from then on counts.
   mutable isAbandoned: bool,
@@ -98,6 +114,7 @@ let make = (
   ~item,
   ~isInOrder,
   ~mayRepeat,
+  ~missedCalls,
   ~startedAt,
   ~isPreload,
   ~linesToSkip,
@@ -107,6 +124,7 @@ let make = (
   item,
   isInOrder,
   mayRepeat,
+  missedCalls,
   startedAt,
   isPreload,
   readIsPreload: false,
@@ -123,7 +141,13 @@ let make = (
   linesToSkip,
   isAborted: false,
   hasLeaked: false,
-  overtakenWaits: 0,
+  isAsking: false,
+  asked: 0,
+  waiting: 0,
+  ended: 0,
+  hasBranches: false,
+  openWaits: 0,
+  isGathering: false,
   isOrderedByWaits: false,
   isAbandoned: false,
   isKept: false,
@@ -152,35 +176,96 @@ let never = (): promise<'a> => Promise.make((_, _) => ())
 
 @send
 external onSettled: (promise<'a>, unit => unit, unit => unit) => promise<unit> = "then"
+@val external queueMicrotask: (unit => unit) => unit = "queueMicrotask"
 
-// Watches what the run waits for. Called before the run gets hold of it, to
-// hear that it settled first.
-let watchWait = (attempt: t, wait: promise<'a>) =>
-  if attempt.mayRepeat {
-    let isSettled = ref(false)
-    let isOvertaken = ref(false)
-    let settle = () => {
-      isSettled := true
-      if isOvertaken.contents {
-        attempt.overtakenWaits = attempt.overtakenWaits - 1
-      }
-    }
-    wait->onSettled(settle, settle)->ignore
-    // What the run asks for in one go is all asked for by then.
-    Promise.resolve()
-    ->Promise.thenResolve(() =>
-      if !isSettled.contents {
-        isOvertaken := true
-        attempt.overtakenWaits = attempt.overtakenWaits + 1
-      }
-    )
-    ->ignore
+// The run writes or asks for something.
+let noteStep = (attempt: t) =>
+  if attempt.openWaits > 0 {
+    attempt.isOrderedByWaits = true
   }
 
-// The run reads, writes or calls an effect.
-let noteStep = (attempt: t) =>
-  if attempt.overtakenWaits > 0 {
-    attempt.isOrderedByWaits = true
+// The run asks for something, at hand or not.
+let noteAsk = (attempt: t) =>
+  if attempt.mayRepeat && !attempt.isOrderedByWaits {
+    attempt->noteStep
+    if attempt.isAsking {
+      attempt.asked = attempt.asked + 1
+    } else {
+      if attempt.asked > 1 {
+        attempt.hasBranches = true
+      }
+      attempt.isAsking = true
+      attempt.asked = 1
+      attempt.waiting = 0
+      attempt.ended = 0
+      queueMicrotask(() => {
+        attempt.isAsking = false
+        if attempt.waiting > 0 {
+          attempt.openWaits = attempt.openWaits + attempt.waiting
+
+          // What is at hand goes on before what isn't.
+          if attempt.waiting !== attempt.asked {
+            attempt.isOrderedByWaits = true
+          }
+        }
+      })
+    }
+  }
+
+let printHeld = (attempt: t) => {
+  attempt.heldLines->forEach(print => {
+    attempt.printedLines = attempt.printedLines + 1
+    print()
+  })
+  attempt.heldLines = Null.null
+}
+
+// What the run just asked for isn't at hand. Called before the run gets hold of
+// `wait`, to hear that it is over first.
+let noteMiss = (attempt: t, wait: promise<'a>) =>
+  if attempt.mayRepeat && !attempt.isOrderedByWaits {
+    if attempt.hasBranches || !attempt.isAsking {
+      attempt.isOrderedByWaits = true
+    } else {
+      let place = attempt.waiting
+      attempt.waiting = place + 1
+      let onOver = () => {
+        attempt.openWaits = attempt.openWaits - 1
+        if place !== attempt.ended || (place > 0 && !attempt.isGathering) {
+          attempt.isOrderedByWaits = true
+        }
+        attempt.ended = attempt.ended + 1
+        if place === 0 && attempt.waiting > 1 {
+          // Those that end together do so one right after another.
+          attempt.isGathering = true
+          queueMicrotask(() => {
+            attempt.isGathering = false
+            if attempt.ended !== attempt.waiting {
+              attempt.isOrderedByWaits = true
+            } else if attempt.printsLines && !attempt.isOrderedByWaits {
+              attempt->printHeld
+            }
+          })
+        }
+      }
+      wait->onSettled(onOver, onOver)->ignore
+    }
+  }
+
+// The same for an effect call, told by its key.
+let noteMissedCall = (attempt: t, call: promise<'a>, ~key) =>
+  if attempt.mayRepeat {
+    let missedCalls = switch attempt.missedCalls->Null.toOption {
+    | Some(missedCalls) => missedCalls
+    | None =>
+      let missedCalls = Utils.Set.make()
+      attempt.missedCalls = missedCalls->Null.make
+      missedCalls
+    }
+    if !(missedCalls->Utils.Set.has(key)) {
+      missedCalls->Utils.Set.add(key)->ignore
+      attempt->noteMiss(call)
+    }
   }
 
 let read = (attempt: t, ~table, ~entityKey) =>
@@ -229,12 +314,15 @@ let onKeep = (attempt: t, apply: unit => unit) =>
 // has long enough to go for its lines to be of use now.
 let printLines = (attempt: t) => {
   attempt.printsLines = true
-  attempt.heldLines->forEach(print => {
-    attempt.printedLines = attempt.printedLines + 1
-    print()
-  })
-  attempt.heldLines = Null.null
+  attempt->printHeld
 }
+
+// The run in order waits for something. Up to the first wait that has it run
+// again, it goes as the next run will, so the lines printed are that one's too.
+let printLinesSoFar = (attempt: t) =>
+  if !attempt.readIsPreload && !attempt.isOrderedByWaits {
+    attempt->printLines
+  }
 
 // Takes a line of a run that may be set aside, to print it when the run is
 // not. False for one to print at once.
@@ -245,7 +333,7 @@ let holdLine = (attempt: t, print: unit => unit) =>
     attempt.linesToSkip = attempt.linesToSkip - 1
     attempt.printedLines = attempt.printedLines + 1
     true
-  } else if attempt.printsLines {
+  } else if attempt.printsLines && !attempt.isOrderedByWaits && !attempt.isGathering {
     attempt.printedLines = attempt.printedLines + 1
     false
   } else {

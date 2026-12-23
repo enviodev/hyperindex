@@ -194,7 +194,7 @@ and callRead = (
 
   // One started ahead waits for an output in memory too, with others' calls.
   if caller->Option.isNone && (isAhead || !isInMemory) {
-    run.attempt->HandlerAttempt.watchWait(call)
+    run.attempt->HandlerAttempt.noteMissedCall(call, ~key=`${effect.name} ${cacheKey}`)
   }
   if isAhead {
     let aborted = call->Promise.catch(_ => {
@@ -273,7 +273,7 @@ let makeEntityContext = (params: params, ~entityConfig: Internal.entityConfig) =
         switch attempt.rows.bring(attempt, ById({table, entityId}))->Null.toOption {
         | None => loadFromBatch(run, ~table, ~entityKey, entityId)
         | Some(pending) =>
-          attempt->HandlerAttempt.watchWait(pending)
+          attempt->HandlerAttempt.noteMiss(pending)
           pending->Promise.then(() => loadFromBatch(run, ~table, ~entityKey, entityId))
         | exception exn => Promise.reject(exn->Utils.prettifyExn)
         }
@@ -294,7 +294,7 @@ let makeEntityContext = (params: params, ~entityConfig: Internal.entityConfig) =
     }
   }
   let loadById = (run: RunScope.handlerRun, entityId: EntityId.t) => {
-    run.attempt->HandlerAttempt.noteStep
+    run.attempt->HandlerAttempt.noteAsk
 
     // No row has no id, and storage would only say so.
     if entityId->(Utils.magic: EntityId.t => unknown)->EntityFilter.nullish {
@@ -351,7 +351,7 @@ let makeEntityContext = (params: params, ~entityConfig: Internal.entityConfig) =
     }
   }
   and getWhereOnce = (run, pending, ~table, ~ownChanges, filter) => {
-    run.attempt->HandlerAttempt.watchWait(pending)
+    run.attempt->HandlerAttempt.noteMiss(pending)
     let ownChanges = ownChanges->Option.map(Utils.Map.copy)
     pending->Promise.then(() => getWhereWith(run, ~table, ~ownChanges, filter))
   }
@@ -359,7 +359,7 @@ let makeEntityContext = (params: params, ~entityConfig: Internal.entityConfig) =
     getWhereWith(run, ~table, ~ownChanges=run.attempt->HandlerAttempt.writtenIn(~table), filter)
   let getWhere = filter => {
     let run = RunScope.currentHandlerRunOrThrow(~prop)
-    run.attempt->HandlerAttempt.noteStep
+    run.attempt->HandlerAttempt.noteAsk
     // Rejecting rather than throwing keeps a bad filter failing only its own
     // call, even when the caller batches several with Promise.all.
     switch filter->EntityFilter.parseOrThrow(
@@ -385,9 +385,11 @@ let makeEntityContext = (params: params, ~entityConfig: Internal.entityConfig) =
 
   // Seen by the run's own reads at once, and written to the batch once the
   // batch keeps the run.
-  let write = ((run: RunScope.handlerRun, item), ~entityId: EntityId.t, ~entity) => {
+  let write = (~op, ~entityId: EntityId.t, ~entity: option<Internal.entity>) => {
+    let (run, item) = writingRunOrThrow(~op)
     let attempt = run.attempt
     if !attempt.isAbandoned {
+      attempt->HandlerAttempt.noteStep
       let table = run->tableOf
       let chainId = item->Internal.getItemChainId
       let block = ChangeBlock.Block(item->Internal.getItemBlockNumber)
@@ -402,17 +404,10 @@ let makeEntityContext = (params: params, ~entityConfig: Internal.entityConfig) =
     }
   }
 
-  let set = (entity: Internal.entity) => {
-    let (run, _) as writing = writingRunOrThrow(~op="set")
-    run.attempt->HandlerAttempt.noteStep
-    writing->write(~entityId=entity.id->EntityId.unsafeOfString, ~entity=Some(entity))
-  }
+  let set = (entity: Internal.entity) =>
+    write(~op="set", ~entityId=entity.id->EntityId.unsafeOfString, ~entity=Some(entity))
 
-  let deleteUnsafe = entityId => {
-    let (run, _) as writing = writingRunOrThrow(~op="deleteUnsafe")
-    run.attempt->HandlerAttempt.noteStep
-    writing->write(~entityId, ~entity=None)
-  }
+  let deleteUnsafe = entityId => write(~op="deleteUnsafe", ~entityId, ~entity=None)
 
   let entityContext: entityContext = if entityConfig->expiresUnread {
     {
@@ -454,11 +449,7 @@ let makeEntityContext = (params: params, ~entityConfig: Internal.entityConfig) =
           switch stored {
           | Some(stored) => stored
           | None =>
-            // Part of the call: no step of its own the handler took.
-            writingRunOrThrow(~op="set")->write(
-              ~entityId=entity.id->EntityId.unsafeOfString,
-              ~entity=Some(entity),
-            )
+            set(entity)
             entity
           }
         )
@@ -505,7 +496,7 @@ let makeHandlerContext = (params: params): Internal.handlerContext => {
   // batch keeps.
   let effect = (effect: Internal.effect, input) => {
     let run = RunScope.currentHandlerRunOrThrow(~prop="effect")
-    run.attempt->HandlerAttempt.noteStep
+    run.attempt->HandlerAttempt.noteAsk
     // Recorded before the call starts: building its cache key can throw.
     // createTestIndexer, the only recorder, never runs onRollback.
     switch (params.hostState->HostState.effectCallRecorder, run.subject) {

@@ -197,7 +197,7 @@ const handle = async (kind: string, event: any, context: any, pause: () => Promi
   if (kind === "Step") {
     for (let operation = random(7); operation >= 0; operation--) {
       const id = ids[random(ids.length)]!;
-      switch (random(15)) {
+      switch (random(16)) {
         case 0:
         case 1: {
           const row = await context.Row.get(id);
@@ -265,6 +265,27 @@ const handle = async (kind: string, event: any, context: any, pause: () => Promi
               if (row !== undefined) context.Row.set({ ...row, value: row.value + 1 });
             })
           );
+          break;
+        }
+        case 15: {
+          // Branches that go on without the context once their waits are over.
+          const deeper = async (work: Promise<any>) => await work;
+          const order: number[] = [];
+          const paths = [0, 1, 2].map(() => Array.from({ length: 1 + random(2) }, () => ids[random(ids.length)]!));
+          await Promise.all(
+            paths.map(async (path, at) => {
+              for (const step of path) await context.Row.get(step);
+              order.push(at);
+            })
+          );
+          const filters = [where(), where()];
+          await Promise.all([
+            ...filters.map((filter, at) => deeper(context.Row.getWhere(filter)).then(() => order.push(3 + at))),
+            deeper(context.Row.get(id)).then(() => order.push(5)),
+          ]);
+          const inputs = [seen % 50, (seen + 1) % 50];
+          await Promise.all(inputs.map((input, at) => context.effect(tripled, input).then(() => order.push(6 + at))));
+          mix(order.join());
           break;
         }
         case 13:

@@ -682,18 +682,85 @@ indexer.onEvent({ contract: "Token", event: "Transfer" }, async ({ event, contex
 `,
 )
 
+// Two branches wait for an effect each, the second for less long, and log what
+// they find of what the other did.
+let branchesScenario = Scenario.make(
+  ~configYaml=`
+name: branches-log
+full_batch_size: 1
+contracts:
+  - name: Token
+    events:
+      - event: Transfer()
+chains:${consoleStateChain->ServedEvmChain.chainsYaml(
+      ~hyperSync=[],
+      ~rpc=[1],
+      ~contracts=`
+      - name: Token
+        address: "${address}"`,
+    )}
+`,
+  ~schema=`
+type Order {
+  id: ID!
+  names: String!
+}
+`,
+  ~handlers=`
+import { indexer, createEffect, S } from "envio";
+
+const pause = (milliseconds: number) => new Promise((resolve) => setTimeout(resolve, milliseconds));
+const effectOf = (name: string, milliseconds: number) =>
+  createEffect({ name, input: S.number, output: S.string, rateLimit: false }, async () => {
+    await pause(milliseconds);
+    return name;
+  });
+const effects = [effectOf("slow", 60), effectOf("fast", 20)];
+
+indexer.onEvent({ contract: "Token", event: "Transfer" }, async ({ event, context }) => {
+  const id = event.block.number.toString();
+  context.log.info("start " + id);
+  await pause(10);
+  await Promise.all(
+    effects.map(async (effect) => {
+      const name = await context.effect(effect, event.block.number);
+      const names = (await context.Order.get(id))?.names ?? "";
+      context.log.info(name + " after [" + names + "]");
+      context.Order.set({ id, names: names + name });
+    }),
+  );
+});
+`,
+)
+
+let handlerMessages = (indexer: IndexerRunner.t) =>
+  indexer.allLogsAsJson()->Array.filterMap(line =>
+    switch (line->Dict.get("level"), line->Dict.get("msg")) {
+    | (Some(String("uinfo")), Some(String(message))) => Some(message)
+    | _ => None
+    }
+  )
+
+describe("The lines of a handler that runs again", () => {
+  Async.it("are of the run that counts", async t => {
+    await consoleStateChain->ServedEvmChain.run(
+      branchesScenario,
+      async indexer =>
+        t.expect(indexer->handlerMessages).toEqual(
+          [1, 2, 3]->Array.flatMap(
+            block => [`start ${block->Int.toString}`, "slow after []", "fast after []"],
+          ),
+        ),
+    )
+  })
+})
+
 describe("The console state of a held handler", () => {
   Async.it("is what it was as the handler made each call", async t => {
     await consoleStateChain->ServedEvmChain.run(
       consoleStateScenario,
       async indexer => {
-        let messages = indexer.allLogsAsJson()->Array.filterMap(
-          line =>
-            switch (line->Dict.get("level"), line->Dict.get("msg")) {
-            | (Some(String("uinfo")), Some(String(message))) => Some(message)
-            | _ => None
-            },
-        )
+        let messages = indexer->handlerMessages
         let isPauseTimed = message =>
           switch message->String.split(": ") {
           | ["pause", elapsed] =>

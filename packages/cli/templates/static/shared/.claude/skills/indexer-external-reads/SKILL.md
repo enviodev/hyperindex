@@ -13,7 +13,7 @@ metadata:
 
 # Reading external data (Effect API)
 
-A handler that waits on external I/O is started early, together with the ones after it. If an earlier event then changes a row it read, Envio discards that run and runs the handler again. All external reads (fetch, RPC, APIs) MUST go through `createEffect` + `context.effect()`, whose result the second run reuses, and sends through a delivery effect (`indexer-durable-delivery`). Otherwise they happen once per run.
+A handler that waits on external I/O is started early, together with the ones after it. If an earlier event then changes a row it read, or its parallel calls end in an order only their timing decided, Envio discards that run and runs the handler again. All external reads (fetch, RPC, APIs) MUST go through `createEffect` + `context.effect()`, whose result the second run reuses, and sends through a delivery effect (`indexer-durable-delivery`). Otherwise they happen once per run.
 
 ## Define and call
 

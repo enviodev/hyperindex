@@ -120,8 +120,8 @@ let invoke = (runtime: HandlerRuntime.t, subject: RunScope.handlerSubject) =>
 let minAhead = 16
 
 // How often an event runs again since what it waited for decided the order it
-// did things in. Each run has more at hand, so one is mostly enough; a handler
-// that leaves a call unawaited may never have it all.
+// did things in. Each run has more at hand, so one is mostly enough: more only
+// where the first read what an earlier event then changed.
 let maxRepeats = 3
 
 let entryError = (runtime: HandlerRuntime.t, entry, exn) =>
@@ -190,7 +190,12 @@ let runHandlers = async (
         ~position,
         ~item=entry.item,
         ~isInOrder,
-        ~mayRepeat=entry.runs < maxRepeats,
+        // An onRollback stores nothing the order could change.
+        ~mayRepeat=entry.runs < maxRepeats && entry.item !== None,
+        ~missedCalls=switch last {
+        | Some({attempt}) => attempt.missedCalls
+        | None => Null.null
+        },
         ~startedAt=kept.contents,
         ~isPreload,
         ~linesToSkip=switch last {
@@ -246,9 +251,8 @@ let runHandlers = async (
       stalledAt := Some(clock->Clock.readTimeRef)
       let {profile: stalled, run} = entries->Array.getUnsafe(kept.contents)
       switch run->Null.toOption {
-      // One that read isPreload as true runs again, and prints then.
-      | Some({attempt}) if !attempt.readIsPreload => attempt->HandlerAttempt.printLines
-      | _ => ()
+      | Some({attempt}) => attempt->HandlerAttempt.printLinesSoFar
+      | None => ()
       }
       ahead := if lastAhead.contents >= 0 && kept.contents - lastAhead.contents <= ahead.contents {
           ahead.contents * 2

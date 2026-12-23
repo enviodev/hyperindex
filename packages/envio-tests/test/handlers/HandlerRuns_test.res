@@ -92,6 +92,8 @@ chains:
           - event: "OddId(uint256 index)"
           - event: "CaughtRead(uint256 index)"
           - event: "Branches(uint256 index)"
+          - event: "Collected(uint256 index)"
+          - event: "NeverAwaited(uint256 index)"
 `,
   ~schema=`
 type Row {
@@ -267,6 +269,53 @@ indexer.onEvent({ contract: "Counter", event: "Branches" }, async ({ event, cont
   await Promise.all([add(1), add(2)]);
 });
 
+const slow = createEffect(
+  { name: "slow", input: S.string, output: S.string, rateLimit: false },
+  async ({ input }) => {
+    await pause(15);
+    return input;
+  }
+);
+const fast = createEffect(
+  { name: "fast", input: S.string, output: S.string, rateLimit: false },
+  async ({ input }) => input
+);
+
+// Branches that only push to a list once their one wait is over.
+indexer.onEvent({ contract: "Counter", event: "Collected" }, async ({ event, context }) => {
+  const id = event.params.index.toString();
+  const list: string[] = [];
+  await Promise.all([slow, fast].map(async (effect, at) => list.push(await context.effect(effect, at + "-" + id) && String(at))));
+  await Promise.all(
+    ["new" + id, "hot"].map(async (rowId) => {
+      await context.Row.get(rowId);
+      list.push(rowId.slice(0, 3));
+    }),
+  );
+  await Promise.all([
+    context.Row.getWhere({ value: { _eq: Number(id) } }).then(() => list.push("where")),
+    context.Row.get("hot").then(() => list.push("hot")),
+  ]);
+  context.Row.set({ id: "hot", bucket: 0, value: -1, next: "" });
+  context.Runs.set({ id, isPreload: list });
+});
+
+const never = createEffect(
+  { name: "never", input: S.string, output: S.string, rateLimit: false },
+  () => new Promise<string>(() => {})
+);
+
+const neverAwaitedRuns: Record<string, string[]> = {};
+
+// A call that is on its way for as long as the handler runs, however often.
+indexer.onEvent({ contract: "Counter", event: "NeverAwaited" }, async ({ event, context }) => {
+  const id = event.params.index.toString();
+  (neverAwaitedRuns[id] ??= []).push("run");
+  void context.effect(never, id);
+  await context.Row.get("new" + id);
+  context.Runs.set({ id, isPreload: [...neverAwaitedRuns[id]!] });
+});
+
 const refusesZero = createEffect(
   { name: "refusesZero", input: S.number, output: S.number, rateLimit: false },
   async ({ input }) => {
@@ -382,7 +431,7 @@ ${step}
 
 const process = (
   indexer: ReturnType<typeof createTestIndexer>,
-  event: "Step" | "Plain" | "Guarded" | "Late" | "Walk" | "BadId" | "BadFilter" | "StaleEffect" | "CaughtEffect" | "LateWrite" | "BuiltInName" | "Unawaited" | "LeftBehind" | "UnawaitedCreate" | "ReadThenSet" | "OddId" | "CaughtRead" | "Branches",
+  event: "Step" | "Plain" | "Guarded" | "Late" | "Walk" | "BadId" | "BadFilter" | "StaleEffect" | "CaughtEffect" | "LateWrite" | "BuiltInName" | "Unawaited" | "LeftBehind" | "UnawaitedCreate" | "ReadThenSet" | "OddId" | "CaughtRead" | "Branches" | "Collected" | "NeverAwaited",
   count: number
 ) =>
   indexer.process({
@@ -479,6 +528,24 @@ describe("Handler runs", () => {
     }
 
     t.expect(totals).toEqual([2, 4, 20, 600]);
+  });
+
+  it("go on after parallel waits in the order they asked, whichever ends first", async (t) => {
+    const indexer = createTestIndexer();
+    await process(indexer, "Collected", 300);
+
+    const orders = (await indexer.Runs.getAll()).map((run) => run.isPreload.join());
+    t.expect({ count: orders.length, orders: [...new Set(orders)] }).toEqual({
+      count: 300,
+      orders: ["0,1,new,hot,where,hot"],
+    });
+  });
+
+  it("happen at most twice beside a call that never ends", async (t) => {
+    const indexer = createTestIndexer();
+    await process(indexer, "NeverAwaited", 200);
+
+    t.expect((await indexer.Runs.getAll()).filter((run) => run.isPreload.length > 2)).toEqual([]);
   });
 
   it("find a row by an id storage spells another way, and refuse one it can't be", async (t) => {
