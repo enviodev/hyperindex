@@ -63,8 +63,8 @@ type rec t = {
   // again: this one starts with the same.
   mutable linesToSkip: int,
   rows: rows,
-  // Started ahead, it called an effect that failed: its `context` no longer
-  // works.
+  // Started ahead, an effect it called or a read it waited for failed: its
+  // `context` no longer works.
   mutable isAborted: bool,
   // Started ahead, it went on using its `context` after it resolved: the run
   // in order is to say so.

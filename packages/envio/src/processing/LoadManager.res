@@ -30,8 +30,7 @@ module Group = {
 }
 
 type t = {
-  // Batches of different operations by operation key
-  // Can be: Load by id, load by index, effect
+  // Batches of effect calls by the effect and its scope
   groups: dict<Group.t>,
   mutable isCollecting: bool,
 }
@@ -113,8 +112,6 @@ let schedule = async loadManager => {
   })
 }
 
-let noopHasher = input => input->(Utils.magic: 'input => string)
-
 let call = (
   loadManager,
   ~input,
@@ -130,8 +127,7 @@ let call = (
   ~hasInMemory,
   ~getUnsafeInMemory,
 ) => {
-  // This is a micro-optimization to avoid a function call
-  let inputKey = hasher === noopHasher ? input->(Utils.magic: 'input => string) : hasher(input)
+  let inputKey = hasher(input)
 
   // We group external calls by operation to:
   // 1. Reduce the IO by allowing batch requests

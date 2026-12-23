@@ -72,6 +72,13 @@ let inFlightOf = (loader: t, ~table, ~key) =>
   | None => None
   }
 
+// A failed read as the handler that made it gets it: a JavaScript error.
+let toHandlerError = exn =>
+  switch exn {
+  | Persistence.StorageError({reason}) => reason
+  | exn => exn
+  }->Utils.prettifyExn
+
 // Settled once the read is over. One started ahead may fail for what it asked,
 // which is nothing to the run in order: it asks again on its own. A run already
 // kept left the read unawaited, so nothing hears that the indexer stopped.
@@ -87,13 +94,7 @@ let settled = (loader: t, read: read, ~attempt: HandlerAttempt.t) =>
       if !attempt.isInOrder {
         attempt.isAborted = true
       }
-      // The handler gets a JavaScript error.
-      Promise.reject(
-        switch exn {
-        | Persistence.StorageError({reason}) => reason
-        | exn => exn
-        }->Utils.prettifyExn,
-      )
+      Promise.reject(exn->toHandlerError)
     }
   )
 

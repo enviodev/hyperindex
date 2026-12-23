@@ -52,7 +52,7 @@ let make = (~stat, ~runsAhead=true): t => {
 let startBatch = (profile: t, ~batch) =>
   if profile.batch !== batch {
     if profile.inOrderSeconds > 0. && !profile.runsAhead {
-      // Started ahead, an event runs at most once more and waits with the
+      // Started ahead, an event mostly runs at most once more and waits with the
       // others: worth it once waiting in turn takes longer than running.
       if profile.stalledSeconds *. 2. > profile.inOrderSeconds {
         profile.backoff = Math.Int.min(maxBackoff, Math.Int.max(minBackoff, profile.backoff * 2))

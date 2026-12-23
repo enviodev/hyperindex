@@ -279,7 +279,7 @@ let makeEntityContext = (params: params, ~entityConfig: Internal.entityConfig) =
         | Some(pending) =>
           attempt->HandlerAttempt.noteMissedRead(pending)
           pending->Promise.then(() => loadFromBatch(run, ~table, ~entityKey, entityId))
-        | exception exn => Promise.reject(exn->Utils.prettifyExn)
+        | exception exn => Promise.reject(exn->RowsLoader.toHandlerError)
         }
       }
     }

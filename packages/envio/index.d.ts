@@ -265,10 +265,10 @@ type EffectOptionsBase<Input> = {
 };
 
 /** Options of an effect that reads data for the handler that calls it:
- * `mode: "readWithSpeculativeInput"`. To load a whole batch at once, Envio
- * first runs the handlers ahead of time and calls the effect with the input
- * they ask for, which may differ from the final one. The handler then gets the
- * returned value, or calls the effect again if that early call failed. */
+ * `mode: "readWithSpeculativeInput"`. For the calls of a batch to wait together,
+ * Envio may start a handler before its event's turn and call the effect with the
+ * input it asks for then, which may differ from the final one. The handler gets
+ * the returned value, or calls the effect again if that early call failed. */
 export type ReadWithSpeculativeInputOptions<Input, Output> = EffectOptionsBase<Input> & {
   readonly mode: "readWithSpeculativeInput";
   /** The output schema of the effect. */
