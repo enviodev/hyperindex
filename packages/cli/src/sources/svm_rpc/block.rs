@@ -141,8 +141,8 @@ impl TransactionQuery {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
 /// One block's rows, of its transactions only the ones the query matches.
+#[derive(Clone, Debug, PartialEq)]
 pub(super) struct BlockRows {
     pub(super) block: simple::Block,
     pub(super) slot: u64,

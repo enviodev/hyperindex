@@ -1656,7 +1656,7 @@ impl DataSource {
                     } else {
                         return Err(anyhow!(
                             "The WebSocket URL \"{}\" is in incorrect format. \
-                                 Expected wss:// or ws:// protocol.",
+                             Expected wss:// or ws:// protocol.",
                             ws_url
                         ));
                     }
@@ -2947,9 +2947,9 @@ mod test {
             [
                 "Failed to deserialize config. Visit the docs for more information \
                  https://docs.envio.dev/docs/configuration-file\n\nCaused by:\n    chains[0]: `rpc` of \
-                 a Solana chain takes a url, or `url` with optional `headers` and `for: fallback`, \
-                 or a list of those. It only serves as a fallback to HyperSync, so remove any \
-                 other `for` and any block range option at line 4 column 5",
+                 a Solana chain takes a URL, an entry with a `url`, or a list of such entries \
+                 (`- url: https://...`). Beside `url` an entry takes only `headers` and `for: \
+                 fallback`, since the RPC is only a fallback to HyperSync at line 4 column 5",
                 "The RPC url \"rpc.example.test\" is incorrect format. The RPC url needs to start \
                  with either http:// or https://",
             ]

@@ -739,7 +739,7 @@ pub(crate) fn make_chain_sources(
         let host = url_host(&rpc.url).ok_or_else(|| {
             anyhow::anyhow!(
                 "The RPC url for chain {} is in incorrect format. The RPC url needs to start \
-                     with either http:// or https://",
+                 with either http:// or https://",
                 config.chain_id
             )
         })?;

@@ -142,8 +142,8 @@ chains:
     rpc: ${ENVIO_SOLANA_RPC_URL}  # or a list of `url` with optional `headers`
 ```
 
-It sends one `getBlock` per slot, about 2 MB each on mainnet, so use an endpoint
-with the quota for it. It can't be the main source: `for: sync` is refused.
+It is only a fallback: it sends one `getBlock` per slot, about 2 MB each on
+mainnet, so use an endpoint with the quota for it.
 
 ## Environment Variables
 

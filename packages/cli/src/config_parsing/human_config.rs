@@ -1227,9 +1227,9 @@ pub(crate) mod svm {
     #[derive(Debug, Serialize, Deserialize, Clone, PartialEq, JsonSchema)]
     #[serde(
         untagged,
-        expecting = "`rpc` of a Solana chain takes a url, or `url` with optional `headers` and \
-                     `for: fallback`, or a list of those. It only serves as a fallback to \
-                     HyperSync, so remove any other `for` and any block range option"
+        expecting = "`rpc` of a Solana chain takes a URL, an entry with a `url`, or a list of \
+                     such entries (`- url: https://...`). Beside `url` an entry takes only \
+                     `headers` and `for: fallback`, since the RPC is only a fallback to HyperSync"
     )]
     pub(crate) enum RpcSelection {
         Url(String),

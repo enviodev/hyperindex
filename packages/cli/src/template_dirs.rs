@@ -502,7 +502,7 @@ mod test {
             for chain in config.chains.values() {
                 let DataSource::Svm {
                     hypersync_endpoint_url,
-                    rpcs: _,
+                    ..
                 } = &chain.sync_source
                 else {
                     panic!("template '{name}' must sync an Svm chain over HyperSync");

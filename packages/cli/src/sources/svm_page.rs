@@ -43,13 +43,13 @@ pub(crate) struct ItemsResponse {
 
 type CallKey = (u64, u32, Vec<u32>);
 
-/// Builds a page from a source's rows: the instructions some registration matches now, the
-/// transactions they belong to with the accounts those touched, and the
-/// blocks of the range. A slot a kept instruction or a block handler reads
-/// keeps every field fetched; any other keeps slot, hash and time: the hash
-/// backs reorg detection, and the time tells a slot that produced a block
-/// from one the chain skipped. The program logs of a kept instruction ride
-/// on its row.
+/// Builds a page from a source's rows: the instructions some registration
+/// matches now, the transactions they belong to with the accounts those
+/// touched, and the blocks of the range. A slot a kept instruction or a block
+/// handler reads keeps every field fetched; any other keeps slot, hash and
+/// time: the hash backs reorg detection, and the time tells a slot that
+/// produced a block from one the chain skipped. The program logs of a kept
+/// instruction ride on its row.
 pub(crate) fn build_page(
     resp: &mut simple::SolanaResponse,
     built: &selection::BuiltSelection,

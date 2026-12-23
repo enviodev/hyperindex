@@ -255,13 +255,14 @@ impl SvmRpcClient {
     }
 
     /// Reads the slots of `[from_slot, to_slot]` in order until one fails or
-    /// time is up, keeping what came before it.
+    /// `asking_millis` have passed, keeping what came before it.
     async fn read_range(
         &self,
         from_slot: u64,
         to_slot: u64,
         known_height: u64,
         detail: Detail,
+        asking_millis: f64,
     ) -> LinkedBlocks {
         let mut linked = LinkedBlocks {
             from_slot,
@@ -276,7 +277,7 @@ impl SvmRpcClient {
             // Asking stops, and what was asked for is waited out: another
             // page would ask for it again.
             let is_time_up =
-                first_block_at.is_some_and(|first| self.clock.now_ms() - first > PAGE_MILLIS);
+                first_block_at.is_some_and(|first| self.clock.now_ms() - first > asking_millis);
             if !is_time_up {
                 // Twice the window, so one slow answer at the front doesn't
                 // hold up the ones behind it.
@@ -371,8 +372,15 @@ impl SvmRpcClient {
                 .map_err(|error| other(anyhow::anyhow!("getSlot failed: {error}")))?;
             // What was read before is what these are to be compared with.
             self.blocks.clear();
+            // A lookup cut short is refused and asked again from its start.
             let linked = self
-                .read_range(from_slot, to_slot, known_height, Detail::Header)
+                .read_range(
+                    from_slot,
+                    to_slot,
+                    known_height,
+                    Detail::Header,
+                    f64::INFINITY,
+                )
                 .await;
             if let Some(error) = linked.stopped_by {
                 return Err(error.to_failure());
@@ -446,7 +454,7 @@ impl SvmRpcClient {
             .map_or(page_end, |to_slot| to_slot.min(page_end));
 
         let linked = self
-            .read_range(from_slot, to_slot, known_height, detail)
+            .read_range(from_slot, to_slot, known_height, detail, PAGE_MILLIS)
             .await;
         if linked.read_until == from_slot
             && let Some(error) = linked.stopped_by

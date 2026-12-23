@@ -326,9 +326,10 @@ async fn pages_share_the_blocks_they_read_until_a_reorg() {
 }
 
 // Handlers wait for whole pages, so a provider too slow for a page's range gets
-// a shorter page, of everything it was asked for.
+// a shorter page, of everything it was asked for. A hash lookup cut short would
+// only be asked again from its start, so it takes the time it needs.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_slow_provider_shortens_the_page() {
+async fn a_slow_provider_shortens_a_page_but_no_hash_lookup() {
     let clock = VirtualClock::new(1);
     let slots = (10..=109)
         .map(|slot| {
@@ -343,7 +344,8 @@ async fn a_slow_provider_shortens_the_page() {
         })
         .collect();
     let provider = provider(slots);
-    let (result, _) = client_on(provider.url(), Arc::new(clock))
+    let client = client_on(provider.url(), Arc::new(clock));
+    let (result, _) = client
         .get_items(
             ItemsQuery {
                 from_slot: 10,
@@ -358,9 +360,14 @@ async fn a_slow_provider_shortens_the_page() {
         .unwrap();
     let next_slot = result.unwrap().0.next_slot;
     let requested = i64::try_from(provider.params_of("getBlock").len()).unwrap();
+    let (hashes, _) = client.get_block_hashes(&[10, 109]).await;
     assert_eq!(
-        (next_slot < 109, next_slot - 10 == requested),
-        (true, true),
+        (
+            next_slot < 109,
+            next_slot - 10 == requested,
+            hashes.unwrap().missing_hashes((10..=109).collect()),
+        ),
+        (true, true, vec![]),
         "covered up to {next_slot} with {requested} requests"
     );
 }
