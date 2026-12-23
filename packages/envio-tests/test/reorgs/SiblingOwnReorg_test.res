@@ -442,7 +442,11 @@ describe("A chain with its own reorg, rolled back by a sibling's", () => {
       )
       await restarted.waitUntilIdle()
 
-      t.expect(((await restarted.query("Runs"): array<runs>), await seen(restarted))).toEqual((
+      let runs =
+        (await restarted.query("Runs"): array<runs>)->Array.toSorted(
+          (a, b) => String.compare(a.id, b.id),
+        )
+      t.expect((runs, await seen(restarted))).toEqual((
         [{id: "130", count: 1}, {id: "180", count: 1}, {id: "230", count: 1}],
         [{id: "100-110", value: 1n}, {id: "100-150", value: 2n}],
       ))
