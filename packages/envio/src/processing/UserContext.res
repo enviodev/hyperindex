@@ -253,29 +253,40 @@ let makeEntityContext = (params: params, ~entityConfig: Internal.entityConfig) =
   // The row as the run sees it: its own write, else what the batch holds. A
   // row the batch doesn't hold yet is waited for. A read nobody awaits can
   // outlive its batch, and stays with the batch's own table.
-  let rec loadByIdIn = (run: RunScope.handlerRun, ~table: InMemoryTable.Entity.t, entityId) => {
+  let rec loadFromBatch = (
+    run: RunScope.handlerRun,
+    ~table: InMemoryTable.Entity.t,
+    ~entityKey,
+    entityId,
+  ) => {
     let attempt = run.attempt
     if attempt.isAbandoned {
       HandlerAttempt.never()
     } else {
-      let entityKey = table.entityIdToKey(entityId)
-      let ownChange = switch attempt->HandlerAttempt.writtenIn(~table) {
-      | Some(changes) => changes->Utils.Map.get(entityKey)
-      | None => None
-      }
-      switch ownChange {
+      attempt->HandlerAttempt.read(~table, ~entityKey)
+      switch table->InMemoryTable.Entity.latestChange(entityKey) {
       | Some(change) => Promise.resolve(change->InMemoryTable.Entity.mapChangeToEntity)
       | None =>
-        attempt->HandlerAttempt.read(~table, ~entityKey)
-        switch table.latestEntityChangeById->Utils.Map.get(entityKey) {
-        | Some(change) => Promise.resolve(change->InMemoryTable.Entity.mapChangeToEntity)
-        | None =>
-          switch attempt.rows.bring(attempt, ById({table, entityId}))->Null.toOption {
-          | None => loadByIdIn(run, ~table, entityId)
-          | Some(pending) => pending->Promise.then(() => loadByIdIn(run, ~table, entityId))
-          }
+        switch attempt.rows.bring(attempt, ById({table, entityId}))->Null.toOption {
+        | None => loadFromBatch(run, ~table, ~entityKey, entityId)
+        | Some(pending) =>
+          pending->Promise.then(() => loadFromBatch(run, ~table, ~entityKey, entityId))
+        | exception exn => Promise.reject(exn->Utils.prettifyExn)
         }
       }
+    }
+  }
+  // What the run wrote is looked at once, as it asks: what it writes while the
+  // row is waited for is not what it asked for.
+  let loadByIdIn = (run: RunScope.handlerRun, ~table: InMemoryTable.Entity.t, entityId) => {
+    let entityKey = table.entityIdToKey(entityId)
+    let ownChange = switch run.attempt->HandlerAttempt.writtenIn(~table) {
+    | Some(changes) if !run.attempt.isAbandoned => changes->Utils.Map.get(entityKey)
+    | _ => None
+    }
+    switch ownChange {
+    | Some(change) => Promise.resolve(change->InMemoryTable.Entity.mapChangeToEntity)
+    | None => loadFromBatch(run, ~table, ~entityKey, entityId)
     }
   }
   let loadById = (run, entityId: EntityId.t) =>
@@ -286,9 +297,11 @@ let makeEntityContext = (params: params, ~entityConfig: Internal.entityConfig) =
       loadByIdIn(run, ~table=run->tableOf, entityId)->asHandledIfAhead(~run)
     }
 
-  let rec getWhereParsed = (
+  // `ownChanges` is what the run had written to the table when it asked.
+  let rec getWhereWith = (
     run: RunScope.handlerRun,
     ~table: InMemoryTable.Entity.t,
+    ~ownChanges: option<Utils.Map.t<string, Change.t<Internal.entity>>>,
     filter: EntityFilter.t,
   ) => {
     let attempt = run.attempt
@@ -301,10 +314,10 @@ let makeEntityContext = (params: params, ~entityConfig: Internal.entityConfig) =
         table->InMemoryTable.Entity.tryIndexFromLoadedValues(~filter, ~table=entityConfig.table)
       }
       switch attempt.rows.filterPending(attempt, ~table, ~filterKey) {
-      | Some(pending) => pending->Promise.then(() => getWhereParsed(run, ~table, filter))
+      | Some(pending) => run->getWhereOnce(pending, ~table, ~ownChanges, filter)
       | None if (table->InMemoryTable.Entity.hasIndex)(filterKey) =>
         let held = (table->InMemoryTable.Entity.getUnsafeOnIndex)(filterKey)
-        switch attempt->HandlerAttempt.writtenIn(~table) {
+        switch ownChanges {
         // The run's own writes to the table replace what the batch holds of
         // the same rows.
         | Some(ownChanges) =>
@@ -324,12 +337,18 @@ let makeEntityContext = (params: params, ~entityConfig: Internal.entityConfig) =
         }
       | None =>
         switch attempt.rows.bring(attempt, ByFilter({table, filter}))->Null.toOption {
-        | None => getWhereParsed(run, ~table, filter)
-        | Some(pending) => pending->Promise.then(() => getWhereParsed(run, ~table, filter))
+        | None => getWhereWith(run, ~table, ~ownChanges, filter)
+        | Some(pending) => run->getWhereOnce(pending, ~table, ~ownChanges, filter)
         }
       }
     }
   }
+  and getWhereOnce = (run, pending, ~table, ~ownChanges, filter) => {
+    let ownChanges = ownChanges->Option.map(Utils.Map.copy)
+    pending->Promise.then(() => getWhereWith(run, ~table, ~ownChanges, filter))
+  }
+  let getWhereParsed = (run: RunScope.handlerRun, ~table, filter) =>
+    getWhereWith(run, ~table, ~ownChanges=run.attempt->HandlerAttempt.writtenIn(~table), filter)
   let getWhere = filter => {
     let run = RunScope.currentHandlerRunOrThrow(~prop)
     // Rejecting rather than throwing keeps a bad filter failing only its own

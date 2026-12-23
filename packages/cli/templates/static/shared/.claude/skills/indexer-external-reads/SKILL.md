@@ -58,7 +58,7 @@ indexer.onEvent(
 
 In a run started early a call makes one attempt. If it fails, Envio discards that run, and the handler's run in order calls the effect again.
 
-In the handler's real run a failed attempt (a throw, a rejection, or `timeout` passing) is retried with `retry.backoff` until an attempt returns, and indexing waits for it. A function that keeps throwing blocks indexing, with a warning at most once a minute naming the effect, the input and the error.
+In the run in order a failed attempt (a throw, a rejection, or `timeout` passing) is retried with `retry.backoff` until an attempt returns, and indexing waits for it. A function that keeps throwing blocks indexing, with a warning at most once a minute naming the effect, the input and the error.
 
 - `timeout` limits one attempt. A timed-out attempt's later result is ignored, but the function itself is not stopped.
 - `retry.backoff`: after the n-th failure the wait is `min(initial × factor^(n−1), max)`. Every attempt takes a `rateLimit` slot.

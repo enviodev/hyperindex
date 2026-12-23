@@ -88,6 +88,9 @@ chains:
           - event: "Unawaited(uint256 index)"
           - event: "LeftBehind(uint256 index)"
           - event: "UnawaitedCreate(uint256 index)"
+          - event: "ReadThenSet(uint256 index)"
+          - event: "OddId(uint256 index)"
+          - event: "CaughtRead(uint256 index)"
 `,
   ~schema=`
 type Row {
@@ -105,6 +108,10 @@ type Result {
 type Price {
   id: ID!
   value: BigDecimal!
+}
+
+type Numbered {
+  id: BigInt!
 }
 
 type Runs {
@@ -205,6 +212,46 @@ indexer.onEvent({ contract: "Counter", event: "BadFilter" }, async ({ event, con
     const value = new BigDecimal(Number((await context.Row.get("input"))?.value));
     const prices = await context.Price.getWhere({ value: { _eq: value } });
     context.Result.set({ id: "fives", seen: prices.length });
+  }
+});
+
+// Both reads come before the write, though the write may come before them.
+indexer.onEvent({ contract: "Counter", event: "ReadThenSet" }, async ({ event, context }) => {
+  const value = Number(event.params.index);
+  const id = "read-" + ((value * 7919) % 100003).toString(36);
+  const byId = context.Row.get(id);
+  const byFilter = context.Row.getWhere({ value: { _eq: value } });
+  context.Row.set({ id, bucket: 0, value, next: "" });
+  const seen = ((await byId) === undefined ? 0 : 1) + (await byFilter).length;
+  context.Result.set({ id: event.params.index.toString(), seen });
+});
+
+// Ids storage spells another way: a slice through an emoji, and a number.
+indexer.onEvent({ contract: "Counter", event: "OddId" }, async ({ event, context }) => {
+  for (const id of ["ab" + String.fromCharCode(0xd83d), 5 as unknown as string]) {
+    const row = await context.Row.get(id);
+    context.Row.set({ id, bucket: 0, value: (row?.value ?? 0) + 1, next: "" });
+  }
+  const refusal = await context.Numbered.get("nope" as unknown as bigint).then(
+    () => "",
+    (error) => error.message,
+  );
+  if (event.params.index === 0n) context.Runs.set({ id: "refusal", isPreload: [refusal] });
+});
+
+// Started early, the second reads by an id only right once the first wrote it,
+// together with what the third reads.
+indexer.onEvent({ contract: "Counter", event: "CaughtRead" }, async ({ event, context }) => {
+  if (event.params.index === 0n) {
+    await pause(20);
+    context.Runs.set({ id: "nine", isPreload: ["9"] });
+  } else if (event.params.index === 1n) {
+    const nine = (await context.Runs.get("nine"))?.isPreload[0] ?? "not written yet";
+    await context.Numbered.get(nine as unknown as bigint);
+  } else {
+    await context.Runs.get("nothing");
+    const seen = await context.Numbered.get(7n).then(() => 1, () => 0);
+    context.Result.set({ id: "caught", seen });
   }
 });
 
@@ -323,7 +370,7 @@ ${step}
 
 const process = (
   indexer: ReturnType<typeof createTestIndexer>,
-  event: "Step" | "Plain" | "Guarded" | "Late" | "Walk" | "BadId" | "BadFilter" | "StaleEffect" | "CaughtEffect" | "LateWrite" | "BuiltInName" | "Unawaited" | "LeftBehind" | "UnawaitedCreate",
+  event: "Step" | "Plain" | "Guarded" | "Late" | "Walk" | "BadId" | "BadFilter" | "StaleEffect" | "CaughtEffect" | "LateWrite" | "BuiltInName" | "Unawaited" | "LeftBehind" | "UnawaitedCreate" | "ReadThenSet" | "OddId" | "CaughtRead",
   count: number
 ) =>
   indexer.process({
@@ -401,6 +448,41 @@ describe("Handler runs", () => {
       value: 300,
       next: "",
     });
+  });
+
+  it("read what was there when they asked, not what they wrote since", async (t) => {
+    const indexer = createTestIndexer();
+    await process(indexer, "ReadThenSet", 300);
+
+    const results = await indexer.Result.getAll();
+    t.expect(results.filter((result) => result.seen !== 0)).toEqual([]);
+  });
+
+  it("find a row by an id storage spells another way, and refuse one it can't be", async (t) => {
+    const indexer = createTestIndexer();
+    await process(indexer, "OddId", 300);
+
+    t.expect({
+      values: (await indexer.Row.getAll()).map((row) => row.value),
+      refusal: await indexer.Runs.getAll(),
+    }).toEqual({
+      values: [300, 300],
+      refusal: [
+        {
+          id: "refusal",
+          isPreload: [
+            '"nope" cannot be the id of a Numbered: its id is a number in schema.graphql. Pass a number or a bigint.',
+          ],
+        },
+      ],
+    });
+  });
+
+  it("started early are not kept with an error of a read of another", async (t) => {
+    const indexer = createTestIndexer();
+    await process(indexer, "CaughtRead", 3);
+
+    t.expect(await indexer.Result.getAll()).toEqual([{ id: "caught", seen: 1 }]);
   });
 
   it("can each wait on a thousand reads and more", async (t) => {

@@ -38,7 +38,7 @@ let runBatch = async (state: HostState.t, ~handlerRuntime, ~batch: Runtime.batch
   | Error(errHandler) =>
     state->HostState.errorExit(errHandler)
     None
-  | Ok(staged) => Some(Runtime.BatchDone({staged: staged}))
+  | Ok((staged, unreadRows)) => Some(Runtime.BatchDone({staged, unreadRows}))
   }
 }
 
@@ -179,19 +179,14 @@ let start = (state: HostState.t) => {
     try switch request {
     | RunBatch({request, batch}) =>
       answerWith(request, () => runBatch(state, ~handlerRuntime, ~batch))
-    | Rows({read, rows, ?refusal}) =>
+    | RowsAnswer({read, rows, times, ?refusal}) =>
       switch state.awaitedRows->Map.get(read) {
       | Some({resolve, reject}) =>
         state.awaitedRows->Map.delete(read)->ignore
         switch refusal {
-        | None => resolve(rows)
-        | Some(refusal) =>
-          reject(
-            Persistence.StorageError({
-              message: "Failed loading entities from storage",
-              reason: Utils.Error.make(refusal),
-            }),
-          )
+        | None => resolve((rows, times))
+        | Some({message, reason}) =>
+          reject(Persistence.StorageError({message, reason: Utils.Error.make(reason)}))
         }
       // The stop that dropped the read already settled it.
       | None => ()

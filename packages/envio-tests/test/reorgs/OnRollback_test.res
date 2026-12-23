@@ -1,7 +1,7 @@
 open Vitest
 
 // `indexer.onRollback` runs once for each chain a rollback moved, first in the
-// batch that carries the rollback: after preload, before that batch's onEvent.
+// batch that carries the rollback, before that batch's onEvent.
 // Its reads see the rolled-back state although the rollback isn't written yet.
 
 let registryYaml = `
@@ -46,6 +46,8 @@ indexer.onEvent({ contract: "Registry", event: "Remove" }, async ({ event, conte
 });
 
 indexer.onRollback(async ({ rollback, context }) => {
+  context.log.info("rollback seen");
+  console.count("rollbacks");
   const poolIds = [...rollback.changedEntityIds.Pool].sort();
   const pools = await Promise.all(
     poolIds.map(async (poolId) => {
@@ -248,20 +250,20 @@ let indexToHead = async (~indexer: IndexerRunner.t, ~source: ScriptedSource.t) =
   await indexer.getBatchWritePromise()
 }
 
-// The preload and the run of the handler for the rollback from block 300 to
-// block 101, then the onEvent of the batch it ran in.
-let rolledBackTo101AndRefetched = {
-  let rolledBack = (~isPreload) =>
-    {
-      "chainId": 1,
-      "isPreload": isPreload,
-      "progressBlockBefore": {"number": 300},
-      "progressBlockAfter": {"number": 101},
-      "pools": [("a", Nullable.make("1")), ("b", Nullable.null), ("d", Nullable.make("1"))],
-      "poolsWithValueOne": ["a", "d"],
-    }->toUnknown
-  [rolledBack(~isPreload=true), rolledBack(~isPreload=false), "onEvent a=3 at block 150"->toUnknown]
-}
+// The run of the handler for the rollback from block 300 to block 101, then the
+// onEvent of the batch it ran in. The handler waits before it reads isPreload,
+// so its first run is the one that counts.
+let rolledBackTo101AndRefetched = [
+  {
+    "chainId": 1,
+    "isPreload": false,
+    "progressBlockBefore": {"number": 300},
+    "progressBlockAfter": {"number": 101},
+    "pools": [("a", Nullable.make("1")), ("b", Nullable.null), ("d", Nullable.make("1"))],
+    "poolsWithValueOne": ["a", "d"],
+  }->toUnknown,
+  "onEvent a=3 at block 150"->toUnknown,
+]
 
 describe("indexer.onRollback", () => {
   singleChainScenario->Scenario.it(
@@ -301,9 +303,21 @@ describe("indexer.onRollback", () => {
           ),
           ~scope=Chain(1->ChainId.fromInt),
         ),
+        // Written before the handler waits, and still once.
+        indexer.allLogsAsJson()
+        ->Array.filterMap(line => line->Dict.get("msg"))
+        ->Array.filter(
+          msg =>
+            [
+              JSON.String("rollback seen"),
+              String("rollbacks: 1"),
+              String("rollbacks: 2"),
+            ]->Array.includes(msg),
+        ),
       )).toEqual((
         rolledBackTo101AndRefetched->Array.concat(["onEvent c=1 at block 302"->toUnknown]),
         [{"id": `"101"`, "output": "rolled back to 101"->JSON.String}],
+        [JSON.String("rollback seen"), JSON.String("rollbacks: 1")],
       ))
     },
   )

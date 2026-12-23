@@ -153,11 +153,12 @@ let holdLine = (write: unit => unit) =>
   | _ => false
   }
 
-// The same for a console call that also moves a counter or a timer. A run in
-// order makes it at once, for a timer to tell the time.
+// The same for a console call that also moves a counter or a timer. A run that
+// is to be kept makes it at once, for a timer to tell the time.
 let holdCall = (call: unit => unit) =>
   switch storage->getStore->Nullable.toOption {
-  | Some(Handler({attempt})) if !attempt.isInOrder => attempt->HandlerAttempt.holdLine(call)
+  | Some(Handler({attempt})) if !attempt.isInOrder || attempt.isPreload =>
+    attempt->HandlerAttempt.holdLine(call)
   | _ => false
   }
 

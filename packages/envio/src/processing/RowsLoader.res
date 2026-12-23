@@ -82,6 +82,11 @@ let settled = (loader: t, read: read, ~attempt: HandlerAttempt.t) =>
     } else if attempt.isKept && loader.hostState->HostState.isStopped {
       HandlerAttempt.never()
     } else {
+      // What failed may be what another run asked for in the same read, so one
+      // started ahead that catches the error isn't to be kept.
+      if !attempt.isInOrder {
+        attempt.isAborted = true
+      }
       Promise.reject(exn)
     }
   )
@@ -97,15 +102,17 @@ let failWith = (loader: t, exn) => {
 }
 
 // Puts the rows of a table Rust handed over into it.
-let putRows = (hostState, ~table: InMemoryTable.Entity.t, rows) =>
+let putRows = (
+  hostState,
+  ~table: InMemoryTable.Entity.t,
+  ~put=InMemoryTable.Entity.initValue,
+  rows,
+) =>
   hostState
   ->HostState.runtime
   ->Storage.readRowsOrThrow(~entityConfig=table.entityConfig, ~conditions=[], rows)
   ->Array.forEach(entity =>
-    table->InMemoryTable.Entity.initValue(
-      ~entityId=entity.id->EntityId.unsafeOfString,
-      ~entity=Some(entity),
-    )
+    table->put(~entityId=entity.id->EntityId.unsafeOfString, ~entity=Some(entity))
   )
 
 type wanted = {entityId: EntityId.t, wantedBy: option<int>}
@@ -253,7 +260,7 @@ let load = async (loader: t, misses) => {
         )
       }
       let {entityConfig, scope} = table
-      let read: Runtime.rowsRead = {
+      let read: Runtime.rowsToRead = {
         entity: entityConfig.index,
         chainId: ?(scope->Internal.chainScopeChainId),
         conditions: LoadFilter.make(
@@ -263,10 +270,9 @@ let load = async (loader: t, misses) => {
         ),
       }
       let storage = storage.entityStoreName(entityConfig)
-      let timerRef = hostState->HostState.startStorageLoad(~storage, ~operation)
       (
         read,
-        result => {
+        (result, time) => {
           let rows =
             hostState
             ->HostState.runtime
@@ -287,10 +293,10 @@ let load = async (loader: t, misses) => {
           | Filter(_) =>
             table->InMemoryTable.Entity.recordLoadedValues(~filter, ~table=entityConfig.table)
           }
-          hostState->HostState.endStorageLoad(
-            timerRef,
+          hostState->HostState.recordStorageRead(
             ~storage,
             ~operation,
+            ~time,
             ~whereSize,
             ~size=rows->Array.length,
           )
@@ -298,8 +304,12 @@ let load = async (loader: t, misses) => {
       )
     })
   if reads->Utils.Array.notEmpty {
-    let results = await hostState->HostState.readRows(reads->Array.map(((read, _)) => read))
-    reads->Array.forEachWithIndex(((_, land), index) => land(results->Array.getUnsafe(index)))
+    let (results, times) = await hostState->HostState.readRows(
+      reads->Array.map(((read, _)) => read),
+    )
+    reads->Array.forEachWithIndex(((_, land), index) =>
+      land(results->Array.getUnsafe(index), times->Array.getUnsafe(index))
+    )
   }
 }
 
@@ -456,20 +466,17 @@ let putBatchRows = (
         ~entityConfig=entity->entityOf,
         ~scope=chainId->Internal.chainScopeOf,
       )
-    hostState->putRows(~table, rows)
+    hostState->putRows(~table, ~put=InMemoryTable.Entity.bring, rows)
     absent->Array.forEach(entityId =>
-      table->InMemoryTable.Entity.initValue(
-        ~entityId=entityId->EntityId.unsafeOfString,
-        ~entity=None,
-      )
+      table->InMemoryTable.Entity.bring(~entityId=entityId->EntityId.unsafeOfString, ~entity=None)
     )
   })
-  storageReads->Array.forEach(({entity, ?chainId, ids, rows, seconds}) => {
+  storageReads->Array.forEach(({entity, ?chainId, ids, rows, time}) => {
     let entityConfig = entity->entityOf
-    hostState->HostState.recordStorageLoad(
+    hostState->HostState.recordStorageRead(
       ~storage=(hostState->HostState.storage).entityStoreName(entityConfig),
       ~operation=entityConfig->getOperation(~scope=chainId->Internal.chainScopeOf),
-      ~seconds,
+      ~time,
       ~whereSize=ids,
       ~size=rows,
     )

@@ -747,7 +747,8 @@ type BaseHandlerContext<Config extends IndexerConfigTypes = GlobalConfig, ChainI
   readonly effect: EffectCaller;
   /** Can be true in a handler's first run for an event, which may start before earlier events are
    * handled. Advanced: reading it as true makes Envio discard the run and handle the event again with false.
-   * Once Envio has learned which entities the handler gets by id, its events run once, in order, with false.
+   * For EVM and Fuel event handlers, once Envio has learned which entities the handler gets by id, its events
+   * run once, in order, with false.
    * A handler that waits for an effect or getWhere keeps the first run
    * (https://docs.envio.dev/docs/HyperIndex/preload-optimization). */
   readonly isPreload: boolean;
@@ -804,7 +805,7 @@ export type OnRollbackContext<Config extends IndexerConfigTypes = GlobalConfig> 
   {
     /**
      * Access the logger instance. A run Envio discards and repeats logs nothing: a line can appear
-     * once the event's turn comes rather than when it's written.
+     * once the run counts rather than when it's written.
      */
     readonly log: Logger;
     /** Call an Effect with the given input. */

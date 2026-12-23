@@ -20,7 +20,7 @@ use crate::engine::chain::{is_progress_in_reorg_threshold, log_notice};
 use crate::engine::checkpoints::SafeCheckpointTracking;
 use crate::engine::commits::{CheckpointIds, Sequence};
 use crate::engine::history::HistoryPolicy;
-use crate::engine::host::{FoundRows, Host, HostAnswer, HostRequest, RowsRead, RuntimeActivity};
+use crate::engine::host::{FoundRows, Host, HostAnswer, HostRequest, RowsToRead, RuntimeActivity};
 use crate::engine::state::{ChainStart, ChainState};
 use crate::engine::{CommitSettings, Engine, EngineParts, ProcessingSettings};
 use crate::fetching::chain::Chain;
@@ -372,7 +372,7 @@ impl Indexer {
     /// request numbered `read`. Several can be in flight at once. The read
     /// starts on a turn of its own, not inside the handlers' step.
     #[napi]
-    pub fn read_rows(&self, read: u32, reads: Vec<RowsRead>) -> napi::Result<()> {
+    pub fn read_rows(&self, read: u32, reads: Vec<RowsToRead>) -> napi::Result<()> {
         self.engine()?.start_read(read, reads);
         Ok(())
     }

@@ -90,7 +90,7 @@ impl Engine {
     /// takes what they staged. Returns what Rust keeps of it, and its write.
     async fn ask_to_run(&self, mut run: BatchRun) -> TaskResult<BatchRan> {
         // As the batches before left them: nothing runs between them and this.
-        let rows = self.rows_of(std::mem::take(&mut run.batch.expected_rows))?;
+        let (rows, named_by) = self.rows_of(std::mem::take(&mut run.batch.expected_rows))?;
         let events = run
             .batch
             .chains
@@ -99,7 +99,7 @@ impl Engine {
             .collect();
         let storage_reads = {
             let mut state = self.state();
-            state.running = state.running.next(events);
+            state.running = state.running.next(events, named_by);
             std::mem::take(&mut state.storage_reads)
         };
         let held = run.take_items();
@@ -148,7 +148,10 @@ impl Engine {
         };
         // Handed over only once the request is made: a request a stopped host
         // never makes leaves the rows held, and dropping them frees them.
-        let HostAnswer::BatchDone { staged } = self
+        let HostAnswer::BatchDone {
+            staged,
+            unread_rows,
+        } = self
             .host
             .ask(|request| HostRequest::RunBatch {
                 request,
@@ -171,6 +174,7 @@ impl Engine {
         else {
             return Err(anyhow::anyhow!("Expected the batch's staged rows").into());
         };
+        self.judge_reads(unread_rows)?;
         let (staged, staging_seconds) = self.take_staged(staged)?;
         let mut ran = run.ran(staged, staging_seconds, self.commit.history_policy);
         if let Commit::Batch(commit) = &mut ran.commit {

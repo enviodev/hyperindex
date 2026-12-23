@@ -83,6 +83,16 @@ pub struct BatchToRun {
     pub is_realtime: bool,
 }
 
+/// Of the rows of an entity within one chain scope a batch was handed over
+/// with, the ids no handler read.
+#[napi(object, object_to_js = false)]
+pub struct UnreadRows {
+    pub entity: u32,
+    /// The scope's chain, for a per-chain entity.
+    pub chain_id: Option<i64>,
+    pub ids: Vec<String>,
+}
+
 /// One entity's changes within one chain scope, staged.
 #[napi(object, object_to_js = false)]
 pub struct StagedChanges {
@@ -139,6 +149,22 @@ pub struct RowsOfBatch {
     pub absent: Vec<String>,
 }
 
+/// When a read of storage ran.
+#[derive(Clone, Copy)]
+#[napi(object, object_from_js = false)]
+pub struct ReadTime {
+    pub started_ms: f64,
+    pub seconds: f64,
+}
+
+/// Why storage refused a read.
+#[napi(object, object_from_js = false)]
+pub struct Refusal {
+    /// The read it refused.
+    pub message: String,
+    pub reason: String,
+}
+
 /// One read of an entity's rows by id, for its metrics.
 #[napi(object, object_from_js = false)]
 pub struct StorageRead {
@@ -147,7 +173,7 @@ pub struct StorageRead {
     pub chain_id: Option<i64>,
     pub ids: u32,
     pub rows: u32,
-    pub seconds: f64,
+    pub time: ReadTime,
 }
 
 /// The rows of an entity within one chain scope a rollback changed.
@@ -163,7 +189,7 @@ pub struct RolledBackRows {
 /// Rows a batch's handlers read that the batch doesn't hold: an entity's
 /// rows within one chain scope, by id or by a getWhere filter.
 #[napi(object, object_to_js = false)]
-pub struct RowsRead {
+pub struct RowsToRead {
     pub entity: u32,
     /// The scope's chain, for a per-chain entity.
     pub chain_id: Option<i64>,
@@ -182,12 +208,13 @@ pub enum HostRequest {
     /// `BatchDone`.
     RunBatch { request: u32, batch: BatchToRun },
     /// The rows `readRows` asked for as `read`, one result per read, in its
-    /// order: what earlier batches wrote, committed or not. Or `refusal`, why
-    /// storage refused them. Not answered.
-    Rows {
+    /// order, with the time each took: what earlier batches wrote, committed
+    /// or not. Or `refusal`, why storage refused one of them. Not answered.
+    RowsAnswer {
         read: u32,
         rows: Vec<QueryResult>,
-        refusal: Option<String>,
+        times: Vec<ReadTime>,
+        refusal: Option<Refusal>,
     },
     /// Run the contractRegister handlers of these items. Answered
     /// `Registrations`.
@@ -240,14 +267,11 @@ pub enum HostRequest {
 
 /// JavaScript's answer to a request.
 #[napi(discriminant = "kind", object_to_js = false)]
-#[expect(
-    clippy::large_enum_variant,
-    reason = "made once per answer and consumed straight away"
-)]
 pub enum HostAnswer {
     Done,
     BatchDone {
         staged: StagedBatch,
+        unread_rows: Vec<UnreadRows>,
     },
     Registrations {
         registrations: Vec<AddressRegistration>,

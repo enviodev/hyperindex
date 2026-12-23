@@ -477,6 +477,77 @@ fn key_value(key: &Key) -> Value {
     }
 }
 
+/// A JSON document spelled as `Sql.canonicalDocument` spells it. Postgres
+/// spells it its own way, and ClickHouse compares documents as their text.
+fn canonical_document(text: &str) -> String {
+    // Of a depth serde refuses, it stays as it is: still the same document.
+    serde_json::from_str(text).map_or_else(
+        |_| text.to_owned(),
+        |document| {
+            let mut canonical = String::with_capacity(text.len());
+            push_canonical(&mut canonical, &document);
+            canonical
+        },
+    )
+}
+
+fn push_canonical(into: &mut String, document: &Json) {
+    match document {
+        Json::Null | Json::Bool(_) | Json::String(_) => into.push_str(&document.to_string()),
+        Json::Number(number) => push_js_number(into, number.as_f64().unwrap_or_default()),
+        Json::Array(elements) => {
+            into.push('[');
+            for (index, element) in elements.iter().enumerate() {
+                if index > 0 {
+                    into.push(',');
+                }
+                push_canonical(into, element);
+            }
+            into.push(']');
+        }
+        Json::Object(fields) => {
+            let mut fields: Vec<_> = fields.iter().collect();
+            // JavaScript puts the keys that are array indexes first, whatever
+            // order they were set in, and compares the others by UTF-16 unit.
+            fields.sort_by_cached_key(|(key, _)| {
+                let index = key
+                    .parse::<u32>()
+                    .ok()
+                    .filter(|index| *index != u32::MAX && index.to_string() == **key);
+                (
+                    index.is_none(),
+                    index,
+                    key.encode_utf16().collect::<Vec<_>>(),
+                )
+            });
+            into.push('{');
+            for (position, (key, value)) in fields.into_iter().enumerate() {
+                if position > 0 {
+                    into.push(',');
+                }
+                into.push_str(&Json::from(key.as_str()).to_string());
+                into.push(':');
+                push_canonical(into, value);
+            }
+            into.push('}');
+        }
+    }
+}
+
+/// A finite number as JavaScript writes it.
+fn push_js_number(into: &mut String, number: f64) {
+    let magnitude = number.abs();
+    into.push_str(&if number == 0. {
+        "0".to_owned()
+    } else if (1e-6..1e21).contains(&magnitude) {
+        number.to_string()
+    } else if magnitude >= 1e21 {
+        format!("{number:e}").replace('e', "e+")
+    } else {
+        format!("{number:e}")
+    });
+}
+
 /// A list element in the encoding staging gives it.
 fn staged_element(value: &Value, encoding: Encoding) -> Result<Json> {
     let number = |number: f64| -> Result<Json> {
@@ -500,6 +571,7 @@ fn staged_element(value: &Value, encoding: Encoding) -> Result<Json> {
             text.parse()
                 .with_context(|| format!("`{text}` is not a number"))?,
         )?,
+        (Value::Text(text), Encoding::Document) => Json::String(canonical_document(text)),
         (Value::Text(text), _) => Json::String(text.to_string()),
         (Value::Bytes(bytes), _) => {
             Json::Array(bytes.iter().map(|&byte| Json::from(byte)).collect())
@@ -535,6 +607,9 @@ fn stage_value(
             text.parse()
                 .with_context(|| format!("`{text}` is not a number for `{}`", field.name))?,
         ),
+        (Value::Text(text), Encoding::Document) => {
+            arena.set_bytes(column, row, canonical_document(text).as_bytes());
+        }
         (Value::Text(text), _) => arena.set_bytes(column, row, text.as_bytes()),
         (Value::Bytes(bytes), _) => arena.set_bytes(column, row, bytes),
     }
@@ -600,6 +675,16 @@ mod tests {
             ],
             None,
         ))
+    }
+
+    #[test]
+    fn a_document_is_spelled_as_javascript_spells_it() {
+        assert_eq!(
+            canonical_document(
+                r#"{"b": [1.50, -0, 1e21, 0.0000001, 0.1], "10": null, "9": true, "a\u00e9": "x\ny", "": {"d": 1, "c": 2}}"#
+            ),
+            r#"{"9":true,"10":null,"":{"c":2,"d":1},"aé":"x\ny","b":[1.5,0,1e+21,1e-7,0.1]}"#
+        );
     }
 
     #[test]

@@ -122,8 +122,12 @@ type rowsOfBatch = {
   absent: array<string>,
 }
 
+type readTime = {startedMs: float, seconds: float}
+
 // One read of an entity's rows by id, for its metrics.
-type storageRead = {entity: int, chainId?: ChainId.t, ids: int, rows: int, seconds: float}
+type storageRead = {entity: int, chainId?: ChainId.t, ids: int, rows: int, time: readTime}
+
+type refusal = {message: string, reason: string}
 
 // A batch to run: its items by chain in the order they run, and the blocks
 // they cover as columns, with the checkpoint each block's rows are staged at.
@@ -161,8 +165,13 @@ type rolledBackRows = {entity: int, chainId?: ChainId.t, ids: StorageClient.quer
 type request =
   | RunBatch({request: int, batch: batch})
   // The rows `readRows` asked for as `read`, one result per read, in its
-  // order, or why storage refused them. Not answered.
-  | Rows({read: int, rows: array<StorageClient.queryResult>, refusal?: string})
+  // order with the time each took, or why storage refused one. Not answered.
+  | RowsAnswer({
+      read: int,
+      rows: array<StorageClient.queryResult>,
+      times: array<readTime>,
+      refusal?: refusal,
+    })
   | RunContractRegister({request: int, chainId: ChainId.t, items: ChainBuffer.builtItems})
   // A reorg on `reorgChainId` is being rolled back: nothing more of the chains
   // it may take back is sent until its write commits.
@@ -205,16 +214,20 @@ type staged = {
   clickhouseStagingSeconds: float,
 }
 
+// Of the rows of an entity within one chain scope a batch came with, the ids no
+// handler read.
+type unreadRows = {entity: int, chainId?: ChainId.t, ids: array<string>}
+
 // Rows of an entity within one chain scope a batch's handlers read and the
 // batch doesn't hold.
-type rowsRead = {entity: int, chainId?: ChainId.t, conditions: array<LoadCondition.t>}
+type rowsToRead = {entity: int, chainId?: ChainId.t, conditions: array<LoadCondition.t>}
 
 // `HostAnswer`. `Done(unit)` keeps Done an object, as napi reads every answer
 // by its `kind`.
 @tag("kind")
 type answer =
   | Done(unit)
-  | BatchDone({staged: staged})
+  | BatchDone({staged: staged, unreadRows: array<unreadRows>})
   | Registrations({registrations: array<AddressStore.registration>})
   | Metrics({counters: HostCounters.t, runtime?: NodeRuntime.sample})
 
@@ -269,9 +282,9 @@ external findRows: (
   // what a handler asks for, the next batch comes with.
   ~items: array<int>,
 ) => foundRows = "findRows"
-// Reads the rows a batch's handlers missed: the `Rows` request numbered
-// `read` hands them back.
-@send external readRows: (t, int, array<rowsRead>) => unit = "readRows"
+// Reads the rows a batch's handlers missed: the `RowsAnswer` request
+// numbered `read` hands them back.
+@send external readRows: (t, int, array<rowsToRead>) => unit = "readRows"
 // Stops every loop for good, dropping what waits for an answer.
 @send external stop: t => unit = "stop"
 @send external isRealtime: t => bool = "isRealtime"

@@ -9,7 +9,10 @@
 //! fields of are there: in stages. Anything is learned once it explained two
 //! ids, or one id twice.
 //!
-//! Learning wrong costs a read nothing asked for, never a wrong row.
+//! Learning wrong costs a read nothing asked for, never a wrong row. What the
+//! rows a recipe names are read for is judged as it goes: one whose rows mostly
+//! go unread, a read only some events make, is dropped until it's asked for as
+//! much again.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -55,6 +58,33 @@ pub(crate) struct Recipe {
     pub(crate) stage: usize,
     /// Another recipe takes a field of its row.
     pub(crate) is_taken_from: bool,
+    /// Its rows mostly went unread, so it names none. It keeps its place, by
+    /// which others take from it.
+    is_dropped: bool,
+}
+
+impl Recipe {
+    fn is_constant(&self) -> bool {
+        match &self.ids {
+            Ids::Template(parts) => parts.iter().all(|part| matches!(part, Part::Literal(_))),
+            Ids::Elements { .. } => false,
+        }
+    }
+}
+
+/// A recipe of a chain's registration, by its place.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct RecipeId {
+    pub(crate) chain_id: u64,
+    pub(crate) registration: u32,
+    pub(crate) recipe: usize,
+}
+
+/// What became of the rows a recipe named.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Named {
+    pub(crate) rows: u32,
+    pub(crate) unread: u32,
 }
 
 /// The event an id was asked for: its batch, and its place in it.
@@ -69,12 +99,34 @@ pub(crate) trait KnownRows {
 struct HandlerReads {
     /// Shared with the batches being prepared, so learning goes on meanwhile.
     recipes: Arc<[Recipe]>,
+    /// By recipe, since it was last judged.
+    named: Vec<Named>,
+    /// By recipe, the ids it would have named that were asked for since it was
+    /// dropped.
+    missed: Vec<u32>,
     /// What explained one id so far: that id, and the event it was asked for.
     candidates: HashMap<(u32, Ids), (Box<str>, AskedBy)>,
     /// The ids it may still learn from in `batch`: a batch's first teach what
     /// the rest would.
     budget: u32,
+    /// The budget of the next batch: less after one that taught nothing.
+    allowance: u32,
+    has_learned: bool,
     batch: u64,
+}
+
+impl HandlerReads {
+    fn live(&self) -> impl Iterator<Item = &Recipe> {
+        self.recipes.iter().filter(|recipe| !recipe.is_dropped)
+    }
+
+    fn change_recipes(&mut self, change: impl FnOnce(&mut Vec<Recipe>)) {
+        let mut recipes = self.recipes.to_vec();
+        change(&mut recipes);
+        self.named.resize(recipes.len(), Named::default());
+        self.missed.resize(recipes.len(), 0);
+        self.recipes = recipes.into();
+    }
 }
 
 /// By chain and registration.
@@ -85,7 +137,17 @@ pub(crate) struct LearnedReads {
 
 /// Past this many recipes the ids are not templates.
 const MAX_RECIPES: usize = 32;
-const IDS_PER_BATCH: u32 = 256;
+/// Of them, the ones that name the same row for every event.
+const MAX_CONSTANTS: usize = 16;
+/// With those dropped.
+const MAX_RECIPES_EVER: usize = 128;
+const MAX_IDS_PER_BATCH: u32 = 256;
+const MIN_IDS_PER_BATCH: u32 = 16;
+/// The rows a recipe names before it is judged by how many were read, and the
+/// ids it takes to bring a dropped one back.
+const ROWS_TO_JUDGE: u32 = 256;
+/// Fewer rows read than one in this many isn't worth the others.
+const MIN_READ_ONE_IN: u32 = 8;
 const MAX_CANDIDATES: usize = 1024;
 /// A longer list names rows a handler reads only some of.
 const MAX_ELEMENTS: usize = 16;
@@ -139,7 +201,7 @@ impl Ids {
 }
 
 /// An event an id is predicted for, and what the recipes named so far.
-struct Named<'a, K> {
+struct EventRows<'a, K> {
     recipes: &'a [Recipe],
     ids: &'a [Option<String>],
     event: &'a EventValues,
@@ -147,7 +209,7 @@ struct Named<'a, K> {
     rows: &'a mut K,
 }
 
-impl<K: KnownRows> Named<'_, K> {
+impl<K: KnownRows> EventRows<'_, K> {
     fn row(&mut self, from: usize) -> Option<Row> {
         let id = self.ids.get(from)?.as_deref()?;
         self.rows.row(self.recipes[from].entity, id)
@@ -213,10 +275,10 @@ pub(crate) fn predict(
     let is_storable = |id: &str| !id.contains('\0');
     let mut id = String::new();
     for (index, recipe) in recipes.iter().enumerate() {
-        if recipe.stage != stage {
+        if recipe.stage != stage || recipe.is_dropped {
             continue;
         }
-        let mut before = Named {
+        let mut before = EventRows {
             recipes,
             ids: named,
             event,
@@ -378,17 +440,49 @@ impl LearnedReads {
         self.handlers
             .get(&(chain_id, registration))
             .map(|handler| handler.recipes.clone())
-            .filter(|recipes| !recipes.is_empty())
+            .filter(|recipes| recipes.iter().any(|recipe| !recipe.is_dropped))
     }
 
     /// Whether the handler of the event may still learn in `batch`.
     pub(crate) fn may_learn(&mut self, chain_id: u64, registration: u32, batch: u64) -> bool {
         let handler = self.handlers.entry((chain_id, registration)).or_default();
         if handler.batch != batch {
+            let was_spent = handler.batch > 0 && handler.budget == 0;
+            handler.allowance = if was_spent && !handler.has_learned {
+                (handler.allowance / 2).max(MIN_IDS_PER_BATCH)
+            } else {
+                MAX_IDS_PER_BATCH
+            };
             handler.batch = batch;
-            handler.budget = IDS_PER_BATCH;
+            handler.has_learned = false;
+            handler.budget = handler.allowance;
         }
-        handler.budget > 0 && handler.recipes.len() < MAX_RECIPES
+        handler.budget > 0
+            && handler.recipes.len() < MAX_RECIPES_EVER
+            && handler.live().count() < MAX_RECIPES
+    }
+
+    /// What became of the rows the recipe named for a batch. Drops it when too
+    /// few of its rows are read.
+    pub(crate) fn judge(&mut self, id: RecipeId, of_batch: Named) {
+        let Some(handler) = self.handlers.get_mut(&(id.chain_id, id.registration)) else {
+            return;
+        };
+        let Some(named) = handler.named.get_mut(id.recipe) else {
+            return;
+        };
+        named.rows += of_batch.rows;
+        named.unread += of_batch.unread;
+        if named.rows < ROWS_TO_JUDGE {
+            return;
+        }
+        let read = named.rows.saturating_sub(named.unread);
+        let is_worth_it = read >= named.rows / MIN_READ_ONE_IN;
+        *named = Named::default();
+        if !is_worth_it {
+            handler.missed[id.recipe] = 0;
+            handler.change_recipes(|recipes| recipes[id.recipe].is_dropped = true);
+        }
     }
 
     /// Learns from a row of `entity` a run asked for and its batch had not.
@@ -419,24 +513,41 @@ impl LearnedReads {
             Some((seen, seen_by)) if **seen == *id && *seen_by == asked_by => {}
             Some(_) => {
                 let (entity, ids) = candidate;
-                let is_known = handler
+                let known = handler
                     .recipes
                     .iter()
-                    .any(|recipe| recipe.entity == entity && recipe.ids == ids);
-                if !is_known {
-                    let mut recipes = handler.recipes.to_vec();
-                    let mut stage = 0;
-                    for from in ids.takes_from() {
-                        recipes[from].is_taken_from = true;
-                        stage = stage.max(recipes[from].stage + 1);
+                    .position(|recipe| recipe.entity == entity && recipe.ids == ids);
+                match known {
+                    Some(known) if handler.recipes[known].is_dropped => {
+                        handler.missed[known] += 1;
+                        if handler.missed[known] >= ROWS_TO_JUDGE {
+                            handler.has_learned = true;
+                            handler.change_recipes(|recipes| recipes[known].is_dropped = false);
+                        }
                     }
-                    recipes.push(Recipe {
-                        entity,
-                        ids,
-                        stage,
-                        is_taken_from: false,
-                    });
-                    handler.recipes = recipes.into();
+                    Some(_) => {}
+                    None => {
+                        let mut recipe = Recipe {
+                            entity,
+                            ids,
+                            stage: 0,
+                            is_taken_from: false,
+                            is_dropped: false,
+                        };
+                        let constants =
+                            handler.live().filter(|recipe| recipe.is_constant()).count();
+                        if recipe.is_constant() && constants >= MAX_CONSTANTS {
+                            return;
+                        }
+                        handler.has_learned = true;
+                        handler.change_recipes(|recipes| {
+                            for from in recipe.ids.takes_from() {
+                                recipes[from].is_taken_from = true;
+                                recipe.stage = recipe.stage.max(recipes[from].stage + 1);
+                            }
+                            recipes.push(recipe);
+                        });
+                    }
                 }
             }
         }
@@ -445,6 +556,8 @@ impl LearnedReads {
 
 #[cfg(test)]
 mod tests {
+    use std::ops::Range;
+
     use super::*;
     use pretty_assertions::assert_eq;
 
@@ -526,6 +639,74 @@ mod tests {
                 (POOL, "route-d".to_owned()),
             ]
         );
+    }
+
+    #[test]
+    fn a_recipe_few_rows_of_which_are_read_is_dropped_until_asked_for_as_much() {
+        let mut rows = Known(HashMap::new());
+        let mut learned = LearnedReads::default();
+        let ask = |learned: &mut LearnedReads, rows: &mut Known, asked: Range<u32>| {
+            for position in asked {
+                let id = format!("0xUser{position}");
+                learned.learn(1, &event(&[&id]), (1, position), POOL, &id, rows);
+            }
+        };
+        let of_next = |learned: &LearnedReads, rows: &mut Known| {
+            named(learned, &event(&["0xNext"]), rows).len()
+        };
+        let recipe = RecipeId {
+            chain_id: 1,
+            registration: 7,
+            recipe: 0,
+        };
+        let of_batch = |rows, unread| Named { rows, unread };
+        ask(&mut learned, &mut rows, 0..2);
+        let mut names = vec![of_next(&learned, &mut rows)];
+        for batch in [of_batch(255, 255), of_batch(256, 100), of_batch(256, 230)] {
+            learned.judge(recipe, batch);
+            names.push(of_next(&learned, &mut rows));
+        }
+        for asked in [2..ROWS_TO_JUDGE + 1, 0..1, 1..2] {
+            ask(&mut learned, &mut rows, asked);
+            names.push(of_next(&learned, &mut rows));
+        }
+        assert_eq!(names, [1, 1, 1, 0, 0, 0, 1]);
+    }
+
+    #[test]
+    fn constants_leave_room_for_templates() {
+        let mut rows = Known(HashMap::new());
+        let mut learned = LearnedReads::default();
+        for (position, pool) in ["0xAb", "0xCd"].iter().enumerate() {
+            let asked_by = (1, u32::try_from(position).unwrap());
+            let constants = (10..50).map(|tier| format!("tier-{tier}"));
+            for id in constants.chain([(*pool).to_owned()]) {
+                learned.learn(1, &event(&[pool]), asked_by, POOL, &id, &mut rows);
+            }
+        }
+        let names = named(&learned, &event(&["0xEf"]), &mut rows);
+        assert_eq!(
+            (names.len(), names.last()),
+            (MAX_CONSTANTS + 1, Some(&(POOL, "0xEf".to_owned())))
+        );
+    }
+
+    #[test]
+    fn a_handler_whose_ids_teach_nothing_is_learned_from_less() {
+        let mut rows = Known(HashMap::new());
+        let mut learned = LearnedReads::default();
+        let tried: Vec<u32> = (1..8)
+            .map(|batch| {
+                let mut tried = 0;
+                while learned.may_learn(1, 7, batch) {
+                    let id = format!("0xAb-{}", 19_700 + tried);
+                    learned.learn(1, &event(&["0xAb"]), (batch, tried), POOL, &id, &mut rows);
+                    tried += 1;
+                }
+                tried
+            })
+            .collect();
+        assert_eq!(tried, [256, 128, 64, 32, 16, 16, 16]);
     }
 
     #[test]

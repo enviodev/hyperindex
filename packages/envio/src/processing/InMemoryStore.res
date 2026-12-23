@@ -162,17 +162,29 @@ let takeUnstagedEffects = (state: HostState.t): array<Persistence.updatedEffectC
 }
 
 // Stages everything the batch's handlers changed for the runtime to commit.
-// The rows stay in Rust from here, so the batch's own are dropped.
-let stageBatch = (state: HostState.t, ~batch: Batch.t): Runtime.staged => {
+// The rows stay in Rust from here, so the batch's own are dropped. Returned with
+// the rows it came with that no handler read.
+let stageBatch = (state: HostState.t, ~batch: Batch.t): (
+  Runtime.staged,
+  array<Runtime.unreadRows>,
+) => {
   let config = state->HostState.config
   let updatedEntities = []
-  state->HostState.eachEntityTable(({entityConfig, scope} as table) =>
+  let unreadRows = []
+  state->HostState.eachEntityTable(({entityConfig, scope} as table) => {
+    if table.unread->Map.size > 0 {
+      unreadRows->Array.push({
+        Runtime.entity: entityConfig.index,
+        chainId: ?(scope->Internal.chainScopeChainId),
+        ids: table.unread->Map.keys->Iterator.toArray,
+      })
+    }
     switch table->InMemoryTable.Entity.takeUnstagedChanges {
     | [] => ()
     | changes =>
       updatedEntities->Array.push(({entityConfig, scope, changes}: Persistence.updatedEntity))
     }
-  )
+  })
   // A log `event_id` can't hold is warned about when its batch is processed.
   let rawEvents = if config.enableRawEvents {
     batch.items
@@ -193,7 +205,7 @@ let stageBatch = (state: HostState.t, ~batch: Batch.t): Runtime.staged => {
   | None => ()
   }
   state->HostState.resetEntityTables
-  staged
+  (staged, unreadRows)
 }
 
 let getEffectsCount = (state: HostState.t) => {

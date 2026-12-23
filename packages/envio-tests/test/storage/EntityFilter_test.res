@@ -152,28 +152,6 @@ describe("EntityFilter.parseOrThrow", () => {
   })
 })
 
-describe("EntityFilter.getParams", () => {
-  it("Reports one value per operator, in the order the query binds them", t => {
-    let v = i => i->(Utils.magic: int => unknown)
-    let params = filter => filter->parse(~table=abcTable)->EntityFilter.getParams
-    t.expect((
-      dict{"a": dict{"_eq": v(1)}}->params,
-      dict{"a": dict{"_gt": v(1)}}->params,
-      dict{"a": dict{"_in": [v(1), v(2)]->(Utils.magic: array<unknown> => unknown)}}->params,
-      dict{
-        "a": dict{"_gt": v(1)},
-        "b": dict{"_lt": v(2)},
-        "c": dict{"_in": [v(3), v(4)]->(Utils.magic: array<unknown> => unknown)},
-      }->params,
-    )).toEqual((
-      [v(1)],
-      [v(1)],
-      [[1, 2]->(Utils.magic: array<int> => unknown)],
-      [v(1), v(2), [3, 4]->(Utils.magic: array<int> => unknown)],
-    ))
-  })
-})
-
 describe("EntityFilter.merge", () => {
   it("Merges Eq and In batches into a single In, keeps the rest as is", t => {
     let v = i => i->(Utils.magic: int => unknown)

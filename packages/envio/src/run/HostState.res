@@ -29,6 +29,8 @@ type storageLoadStat = {
   mutable size: float,
   mutable pendingCount: int,
   mutable pendingTimerRef: Clock.timeRef,
+  // Where the reads Rust timed end, by its clock.
+  mutable readUntilMs: float,
 }
 
 // What JavaScript keeps of a chain: what turns built items back into what a
@@ -83,7 +85,7 @@ type effectCallRecorder = (
 ) => unit
 
 type awaitedRows = {
-  resolve: array<StorageClient.queryResult> => unit,
+  resolve: ((array<StorageClient.queryResult>, array<Runtime.readTime>)) => unit,
   reject: exn => unit,
 }
 
@@ -159,7 +161,7 @@ type t = {
   // work settles.
   mutable isRunningHandlers: bool,
   // The reads of rows a batch's handlers wait on, by number: settled by the
-  // `Rows` request that answers each, or by a stop.
+  // `RowsAnswer` request that answers each, or by a stop.
   awaitedRows: Map.t<int, awaitedRows>,
   mutable nextRead: int,
   // --- Metric counters, rendered by Rust at scrape time. ---
@@ -412,7 +414,7 @@ let loggerForScope = (state: t, scope: Internal.chainScope) =>
 let config = (state: t) => state.config
 let logger = (state: t) => state.logger
 let clock = (state: t) => state.clock
-// Committed entries are dropped once the store holds this many changes.
+// Committed effect outputs are dropped once memory holds this many.
 let inMemoryObjectsTarget = (state: t) => state.config.inMemoryObjectsTarget->Int.toFloat
 let storage = (state: t) => state.storage
 let runtime = (state: t) => state.runtime
@@ -597,6 +599,7 @@ let getStorageLoadStat = (state: t, ~storage, ~operation) => {
       size: 0.,
       pendingCount: 0,
       pendingTimerRef: %raw(`null`),
+      readUntilMs: 0.,
     }
     state.storageLoadStats->Dict.set(key, stat)
     stat
@@ -624,10 +627,20 @@ let endStorageLoad = (state: t, timerRef, ~storage, ~operation, ~whereSize, ~siz
   stat.size = stat.size +. size->Int.toFloat
 }
 
-// A read Rust made ahead of a batch.
-let recordStorageLoad = (state: t, ~storage, ~operation, ~seconds, ~whereSize, ~size) => {
+// A read of entity rows, which Rust makes and times.
+let recordStorageRead = (
+  state: t,
+  ~storage,
+  ~operation,
+  ~time as {startedMs, seconds}: Runtime.readTime,
+  ~whereSize,
+  ~size,
+) => {
   let stat = state->getStorageLoadStat(~storage, ~operation)
-  stat.seconds = stat.seconds +. seconds
+  let endedMs = startedMs +. seconds *. 1000.
+  stat.seconds =
+    stat.seconds +. Math.max(0., endedMs -. Math.max(startedMs, stat.readUntilMs)) /. 1000.
+  stat.readUntilMs = Math.max(stat.readUntilMs, endedMs)
   stat.secondsTotal = stat.secondsTotal +. seconds
   stat.count = stat.count +. 1.
   stat.whereSize = stat.whereSize +. whereSize->Int.toFloat

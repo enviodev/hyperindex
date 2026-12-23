@@ -271,17 +271,6 @@ let scoped = (filter: t, ~table: Table.table, ~scope: Internal.chainScope): t =>
   | _ => filter
   }
 
-// Values bound to the query's $N placeholders, in the order it binds them.
-let getParams = (filter: t) => {
-  let params = []
-  filter
-  ->entries
-  ->Utils.Dict.forEachWithKey((operators, _) =>
-    operators->Utils.Dict.forEachWithKey((fieldValue, _) => params->Array.push(fieldValue)->ignore)
-  )
-  params
-}
-
 // The one shape a value can key an index or a merged query by: a single field
 // under a single operator.
 let asSingleOperator = (filter: t) =>

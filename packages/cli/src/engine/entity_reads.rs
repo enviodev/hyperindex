@@ -17,7 +17,7 @@ use super::entity_rows::{
     StagedChanges, held_result, ids_result, result_rows, rollback_changes, shape_of,
     staged_rollback,
 };
-use super::host::{FoundRows, HostRequest, RolledBackRows, RowsRead};
+use super::host::{FoundRows, HostRequest, ReadTime, Refusal, RolledBackRows, RowsToRead};
 use super::tasks::{Failure, Outcome};
 use super::write::{
     LOST_CONNECTION_MESSAGE, RETRY_DEADLINE_MS, UNREACHABLE_MESSAGE, retry_delay_ms,
@@ -35,11 +35,38 @@ use crate::storage::schema::{Entity, Schema};
 use crate::storage::stores::Stores;
 use crate::storage::types::Bounds;
 
-/// The fields and operators a load filtered on, for an error to name.
+/// The values of a filter an error names.
+const MAX_VALUES_NAMED: usize = 3;
+
+/// What a load filtered on, for an error to name.
 fn describe(conditions: &[Condition]) -> String {
     conditions
         .iter()
-        .map(|condition| format!("\"{}\" {:?}", condition.column, condition.operator))
+        .filter(|condition| !condition.is_chain_id)
+        .map(|condition| {
+            let mut values: Vec<String> = condition
+                .values
+                .iter()
+                .take(MAX_VALUES_NAMED)
+                .map(|elements| {
+                    elements
+                        .iter()
+                        .map(|element| element.as_deref().unwrap_or("null"))
+                        .collect::<Vec<_>>()
+                        .join(",")
+                })
+                .collect();
+            let unnamed = condition.values.len() - values.len();
+            if unnamed > 0 {
+                values.push(format!("{unnamed} more"));
+            }
+            format!(
+                "\"{}\" {:?} {}",
+                condition.column,
+                condition.operator,
+                values.join(", ")
+            )
+        })
         .collect::<Vec<_>>()
         .join(", ")
 }
@@ -55,7 +82,7 @@ pub(super) fn shaped_entities(schema: &Schema) -> Result<Vec<(Arc<Entity>, Shape
 
 /// What storage may not have yet of the tables a read asks for, as it starts.
 struct UncommittedView {
-    tables: BTreeMap<Table, Snapshot<StagedChanges>>,
+    tables: BTreeMap<Table, Arc<Snapshot<StagedChanges>>>,
     /// The last batch storage has.
     committed: u64,
 }
@@ -207,7 +234,7 @@ impl Engine {
     /// it takes to find its newest changes.
     fn uncommitted(&self, tables: impl Iterator<Item = Table>) -> UncommittedView {
         let tables: BTreeSet<Table> = tables.collect();
-        let state = self.state();
+        let mut state = self.state();
         UncommittedView {
             tables: tables
                 .into_iter()
@@ -350,16 +377,7 @@ impl Engine {
         ) {
             building.await;
         }
-        let described = describe(&conditions);
-        let result = storage
-            .load_where(entity, conditions)
-            .await
-            .with_context(|| {
-                format!(
-                    "Failed loading \"{}\" from storage by {described}",
-                    entity.name
-                )
-            })?;
+        let result = storage.load_where(entity, conditions).await?;
         result_rows(entity, &result)
     }
 
@@ -386,24 +404,55 @@ impl Engine {
         operations.join(", ")
     }
 
+    /// What a read that failed was, for its error.
+    fn refused(&self, table: Table, described: &str) -> String {
+        let entity = self
+            .entity_of(table.entity)
+            .map_or("an entity", |(entity, _)| &entity.name);
+        let of_chain = table
+            .chain_id
+            .map_or_else(String::new, |chain_id| format!(" on chain {chain_id}"));
+        format!(
+            "Failed loading \"{entity}\" from storage by {described}{of_chain}. The error says why: \
+             check the value the handler reads by, then restart the indexer."
+        )
+    }
+
+    pub(super) fn read_since(&self, started_ms: f64) -> ReadTime {
+        ReadTime {
+            started_ms,
+            seconds: (self.clock.now_ms() - started_ms) / 1000.,
+        }
+    }
+
     /// Reads what a batch's handlers missed while they go on running, and
     /// tells JavaScript the rows as `read`, or what storage refused: a run
     /// started ahead of its order may ask for what the run in order never
     /// would. Several are in flight at once. A database that stays away stops
     /// the run, which JavaScript hears instead.
-    pub(crate) fn start_read(self: &Arc<Self>, read: u32, reads: Vec<RowsRead>) {
+    pub(crate) fn start_read(self: &Arc<Self>, read: u32, reads: Vec<RowsToRead>) {
         let engine = self.clone();
         // On the runtime, not the JavaScript thread: the read starts now,
         // while the handlers go on, rather than once they yield.
         self.clock.spawn(Box::pin(async move {
-            let (rows, refusal) = match engine.read_rows(reads).await {
-                Ok(rows) => (rows, None),
+            let (rows, times, refusal) = match engine.read_rows(reads).await {
+                Ok(read) => {
+                    let (rows, times) = read.into_iter().unzip();
+                    (rows, times, None)
+                }
                 Err(TaskError::Stopped) => return,
-                Err(TaskError::Failed(error)) => (Vec::new(), Some(format!("{error:#}"))),
+                Err(TaskError::Failed(error)) => {
+                    let refusal = Refusal {
+                        message: error.to_string(),
+                        reason: message_of(&error),
+                    };
+                    (Vec::new(), Vec::new(), Some(refusal))
+                }
             };
-            engine.host.tell(HostRequest::Rows {
+            engine.host.tell(HostRequest::RowsAnswer {
                 read,
                 rows,
+                times,
                 refusal,
             });
         }));
@@ -412,7 +461,10 @@ impl Engine {
     /// Each read answered from the rows kept and storage, merged.
     /// Storage is read off the JavaScript thread, and a lost connection is
     /// waited out as a write's is.
-    async fn read_rows(self: &Arc<Self>, reads: Vec<RowsRead>) -> TaskResult<Vec<QueryResult>> {
+    async fn read_rows(
+        self: &Arc<Self>,
+        reads: Vec<RowsToRead>,
+    ) -> TaskResult<Vec<(QueryResult, ReadTime)>> {
         let reads: Vec<(Table, Vec<Condition>)> = reads
             .into_iter()
             .map(|read| {
@@ -424,6 +476,7 @@ impl Engine {
             })
             .collect::<napi::Result<_>>()
             .map_err(|error| anyhow::anyhow!("{}", error.reason))?;
+        let started_ms = self.clock.now_ms();
         let results = self
             .until_reachable(
                 || {
@@ -435,11 +488,17 @@ impl Engine {
                 |engine| {
                     let reads = reads.clone();
                     async move {
+                        let engine = &engine;
                         let uncommitted =
                             &engine.uncommitted(reads.iter().map(|(table, _)| *table));
                         futures_util::future::try_join_all(reads.into_iter().map(
-                            |(table, conditions)| {
-                                engine.read_entities(table, conditions, uncommitted)
+                            async |(table, conditions)| {
+                                let described = describe(&conditions);
+                                let rows = engine
+                                    .read_entities(table, conditions, uncommitted)
+                                    .await
+                                    .with_context(|| engine.refused(table, &described))?;
+                                Ok((rows, engine.read_since(started_ms)))
                             },
                         ))
                         .await
@@ -449,7 +508,7 @@ impl Engine {
             .await?;
         Ok(results
             .into_iter()
-            .map(|result| self.commit.staging.hold(result))
+            .map(|(result, time)| (self.commit.staging.hold(result), time))
             .collect())
     }
 
@@ -517,18 +576,19 @@ impl Engine {
     /// write. Every entity row it changed, by table.
     pub(super) async fn restore_rows(&self, bounds: &Bounds) -> TaskResult<Vec<RolledBackRows>> {
         let schema = self.commit.stores.schema().clone();
-        let mut restored = Restored::new();
-        for entity in &schema.entities {
+        let read = futures_util::future::try_join_all(schema.entities.iter().map(|entity| {
             let stores = self.commit.stores.clone();
             let read = (entity.clone(), bounds.clone());
-            let Some((removed, rows)) = self
-                .storage_call(
-                    "getRollbackData",
-                    || json!({ "entity": entity.name }),
-                    async move { stores.rollback_data(&read.0, &read.1).await },
-                )
-                .await?
-            else {
+            self.storage_call(
+                "getRollbackData",
+                || json!({ "entity": entity.name }),
+                async move { stores.rollback_data(&read.0, &read.1).await },
+            )
+        }))
+        .await?;
+        let mut restored = Restored::new();
+        for (entity, changed) in schema.entities.iter().zip(read) {
+            let Some((removed, rows)) = changed else {
                 continue;
             };
             let entity_index = u32::try_from(entity.index).context("An entity index past u32")?;

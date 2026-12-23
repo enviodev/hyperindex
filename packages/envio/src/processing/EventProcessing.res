@@ -232,8 +232,9 @@ let runHandlers = async (
       stalledAt := Some(clock->Clock.readTimeRef)
       let {profile: stalled, run} = entries->Array.getUnsafe(kept.contents)
       switch run->Null.toOption {
-      | Some({attempt}) => attempt->HandlerAttempt.printLines
-      | None => ()
+      // One that read isPreload as true runs again, and prints then.
+      | Some({attempt}) if !attempt.readIsPreload => attempt->HandlerAttempt.printLines
+      | _ => ()
       }
       ahead := if lastAhead.contents >= 0 && kept.contents - lastAhead.contents <= ahead.contents {
           ahead.contents * 2

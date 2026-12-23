@@ -180,12 +180,13 @@ let holdLine = (attempt: t, print: unit => unit) =>
     true
   }
 
-// What context.isPreload reads in the run.
+// What context.isPreload reads in the run. False in a first run whose lines
+// are printed: running it again would print them twice, so it is to be kept.
 let readIsPreload = (attempt: t) => {
-  if attempt.isPreload {
+  if attempt.isPreload && !attempt.printsLines {
     attempt.readIsPreload = true
   }
-  attempt.isPreload
+  attempt.readIsPreload
 }
 
 // The batch can keep the run: it ran as a run in order would have, and no run

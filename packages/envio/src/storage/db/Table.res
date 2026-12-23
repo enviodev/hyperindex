@@ -159,7 +159,10 @@ type table = {
   entityIdToKey: EntityId.t => string,
 }
 
-let stringEntityIdToKey = (Utils.magic: EntityId.t => string)
+// The id as storage spells it, which is what a row read back is found by: half
+// of a surrogate pair is replaced there, and untyped handlers pass a number.
+let stringEntityIdToKey: EntityId.t => string = %raw(`id =>
+  typeof id === "string" && id.isWellFormed() ? id : String(id).toWellFormed()`)
 // Always a string, never the raw number: a Set tells 7 from "7".
 let numericEntityIdToKey = (String.make: EntityId.t => string)
 // Hex rather than `String`, which decodes a Buffer as UTF-8 and so collides

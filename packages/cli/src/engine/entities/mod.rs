@@ -132,6 +132,9 @@ struct TableRows<C> {
     rows: HashTable<Indexed<C>>,
     /// The changes storage may not have yet, by batch, oldest first.
     uncommitted: VecDeque<(u64, Uncommitted<C>)>,
+    /// `uncommitted` as reads see it, until it changes: finding the newest
+    /// change of each row takes a pass over all of them.
+    snapshot: Option<Arc<Snapshot<C>>>,
     /// Every row storage has is in `rows`, so a key that isn't has none: until
     /// one is forgotten, of a storage that held none before this run.
     has_all: bool,
@@ -161,6 +164,8 @@ pub(crate) struct EntityRows<C> {
     /// The buffers rows are still read from, oldest first.
     buffers: VecDeque<Buffer<C>>,
     buffer_bytes: usize,
+    /// Buffers kept since those nothing reads any more were last let go of.
+    buffers_since_sweep: usize,
     /// The rows read out of buffers, in the order eviction looks at them: the
     /// table and hash of each, and of some written or forgotten since.
     read_order: VecDeque<(Table, u64)>,
@@ -201,6 +206,7 @@ impl<C: Changes> EntityRows<C> {
             read_bytes: 0,
             buffers: VecDeque::new(),
             buffer_bytes: 0,
+            buffers_since_sweep: 0,
             read_order: VecDeque::new(),
             arrived: 0,
             is_complete,
@@ -214,6 +220,7 @@ impl<C: Changes> EntityRows<C> {
             is_read: self.is_complete,
             rows: HashTable::new(),
             uncommitted: VecDeque::new(),
+            snapshot: None,
             has_all: self.is_complete || self.storage_starts_empty,
             forgotten_batch: 0,
         })
@@ -231,6 +238,7 @@ impl<C: Changes> EntityRows<C> {
         for (table, changes) in changes {
             let bytes = changes.bytes();
             self.buffer_bytes += bytes;
+            self.buffers_since_sweep += 1;
             self.buffers.push_back(Buffer {
                 batch,
                 table,
@@ -238,6 +246,7 @@ impl<C: Changes> EntityRows<C> {
                 bytes,
             });
             let rows = self.table(table);
+            rows.snapshot = None;
             rows.uncommitted
                 .push_back((batch, Uncommitted::Staged(changes.clone())));
             if rows.is_read {
@@ -307,6 +316,7 @@ impl<C: Changes> EntityRows<C> {
         for rows in self.tables.values_mut() {
             rows.rows.clear();
             rows.uncommitted.clear();
+            rows.snapshot = None;
             // Storage has rows this no longer knows of.
             rows.has_all = false;
         }
@@ -383,6 +393,7 @@ impl<C: Changes> EntityRows<C> {
                 .uncommitted
                 .pop_front_if(|(batch, _)| *batch <= self.last_committed)
             {
+                rows.snapshot = None;
                 if !rows.is_read {
                     // Storage has rows this never looked at.
                     rows.has_all = false;
@@ -443,17 +454,21 @@ impl<C: Changes> EntityRows<C> {
 
     /// The changes storage may not have, for a read that asks storage
     /// meanwhile: commits landing during it leave its view of them alone.
-    pub(crate) fn snapshot(&self, table: Table) -> Snapshot<C> {
-        Snapshot {
-            uncommitted: self
-                .tables
-                .get(&table)
-                .into_iter()
-                .flat_map(|rows| rows.uncommitted.iter().rev())
-                .map(|(_, changes)| changes.clone())
-                .collect(),
-            newest: OnceLock::new(),
-        }
+    pub(crate) fn snapshot(&mut self, table: Table) -> Arc<Snapshot<C>> {
+        let rows = self.table(table);
+        rows.snapshot
+            .get_or_insert_with(|| {
+                Arc::new(Snapshot {
+                    uncommitted: rows
+                        .uncommitted
+                        .iter()
+                        .rev()
+                        .map(|(_, changes)| changes.clone())
+                        .collect(),
+                    newest: OnceLock::new(),
+                })
+            })
+            .clone()
     }
 
     /// The last batch storage has, taken before a read asks it: what the read
@@ -545,9 +560,13 @@ impl<C: Changes> EntityRows<C> {
         if self.is_complete || self.bytes() < self.budget {
             return Ok(());
         }
-        self.buffers
-            .retain(|buffer| buffer.changes.strong_count() > 0);
-        self.buffer_bytes = self.buffers.iter().map(|buffer| buffer.bytes).sum();
+        // A pass over every buffer, so only once enough came to be worth it.
+        if self.buffers_since_sweep * 8 >= self.buffers.len() {
+            self.buffers_since_sweep = 0;
+            self.buffers
+                .retain(|buffer| buffer.changes.strong_count() > 0);
+            self.buffer_bytes = self.buffers.iter().map(|buffer| buffer.bytes).sum();
+        }
         // More than came, or the rows would outgrow their budget.
         let mut left = MIN_ROWS_PER_EVICTION.max(arrived * 4);
         while left > 0 && self.bytes() >= self.budget {

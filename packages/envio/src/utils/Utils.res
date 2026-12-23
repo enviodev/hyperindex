@@ -426,6 +426,7 @@ module Map = {
   type t<'k, 'v> = Map.t<'k, 'v>
 
   @new external make: unit => t<'k, 'v> = "Map"
+  @new external copy: t<'k, 'v> => t<'k, 'v> = "Map"
 
   @send external get: (t<'k, 'v>, 'k) => option<'v> = "get"
   @send external has: (t<'k, 'v>, 'k) => bool = "has"

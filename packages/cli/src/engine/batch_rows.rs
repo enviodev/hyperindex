@@ -6,20 +6,20 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use anyhow::Result;
-use indexmap::{IndexMap, IndexSet};
+use indexmap::IndexMap;
 
 use super::entities::filter::{Compare, Shape};
 use super::entities::value::Row;
 use super::entities::{EntityRows, Found, Held, Table};
 use super::entity_rows::{StagedChanges, held_result};
-use super::host::{RowsOfBatch, StorageRead};
-use super::learned_reads::{KnownRows, Recipe, predict, stages};
+use super::host::{RowsOfBatch, StorageRead, UnreadRows};
+use super::learned_reads::{KnownRows, Named, Recipe, RecipeId, predict, stages};
 use super::state::IndexerState;
 use super::{Engine, TaskError, TaskResult};
 use crate::chain_buffer::EventValues;
 use crate::entity_filter::{Condition, Operator, ValueKind};
 use crate::indexer::storage::Staging;
-use crate::js_number::{count_to_js, u64_to_js};
+use crate::js_number::{chain_id_from_js, count_to_js, u64_to_js};
 use crate::storage::rows::ResultSet;
 use crate::storage::schema::Entity;
 
@@ -36,13 +36,18 @@ const IDS_PER_LOOK: usize = 512;
 pub(crate) struct RunningBatch {
     number: u64,
     events: BatchEvents,
+    /// What named each row it arrived with.
+    named_by: NamedBy,
 }
 
+type NamedBy = BTreeMap<Table, IndexMap<String, RecipeId>>;
+
 impl RunningBatch {
-    pub(super) fn next(&self, events: BatchEvents) -> RunningBatch {
+    pub(super) fn next(&self, events: BatchEvents, named_by: NamedBy) -> RunningBatch {
         RunningBatch {
             number: self.number + 1,
             events,
+            named_by,
         }
     }
 
@@ -77,11 +82,13 @@ impl BroughtRows {
     }
 }
 
-/// The ids of the rows a batch's handlers will read, each once.
-pub(super) type ExpectedRows = BTreeMap<Table, Vec<String>>;
+/// The ids of the rows a batch's handlers will read, each once, with the first
+/// recipe that named it.
+pub(super) type ExpectedRows = BTreeMap<Table, Vec<(String, RecipeId)>>;
 
-/// By id, with the row where some handler takes a field of it.
-type RowsById = IndexMap<String, Option<Row>>;
+/// By id, with what named it and, where some handler takes a field of it, the
+/// row.
+type RowsById = IndexMap<String, (RecipeId, Option<Row>)>;
 
 fn read_out(held: &Held<StagedChanges>) -> Option<Row> {
     use super::entities::Changes as _;
@@ -101,7 +108,7 @@ struct FoundSoFar<'a> {
 impl KnownRows for FoundSoFar<'_> {
     fn row(&mut self, entity: u32, id: &str) -> Option<Row> {
         let table = self.engine.table_of(entity, self.chain_id)?;
-        self.found.get(&table)?.get(id)?.clone()
+        self.found.get(&table)?.get(id)?.1.clone()
     }
 }
 
@@ -135,11 +142,16 @@ fn has_text_id(shape: &Shape) -> bool {
 }
 
 /// A read of the entity's rows by id within one chain scope.
-fn by_ids(entity: &Entity, shape: &Shape, table: Table, ids: &[String]) -> Vec<Condition> {
+fn by_ids<'a>(
+    entity: &Entity,
+    shape: &Shape,
+    table: Table,
+    ids: impl Iterator<Item = &'a String>,
+) -> Vec<Condition> {
     let by_id = Condition {
         column: shape.fields[shape.id].column.clone(),
         operator: Operator::In,
-        values: ids.iter().map(|id| vec![Some(id.clone())]).collect(),
+        values: ids.map(|id| vec![Some(id.clone())]).collect(),
         kind: ValueKind::Text,
         is_list: false,
         enum_name: None,
@@ -210,24 +222,59 @@ impl Engine {
         }
     }
 
+    /// Judges what named the rows the batch arrived with by the ones no handler
+    /// read.
+    pub(super) fn judge_reads(&self, unread: Vec<UnreadRows>) -> Result<()> {
+        let mut state = self.state();
+        let named_by = std::mem::take(&mut state.running.named_by);
+        let mut named: BTreeMap<RecipeId, Named> = BTreeMap::new();
+        for recipe in named_by.values().flat_map(IndexMap::values) {
+            named.entry(*recipe).or_default().rows += 1;
+        }
+        for UnreadRows {
+            entity,
+            chain_id,
+            ids,
+        } in unread
+        {
+            let table = Table {
+                entity,
+                chain_id: chain_id
+                    .map(chain_id_from_js)
+                    .transpose()
+                    .map_err(|error| anyhow::anyhow!("{}", error.reason))?,
+            };
+            let Some(of_table) = named_by.get(&table) else {
+                continue;
+            };
+            for recipe in ids.iter().filter_map(|id| of_table.get(id)) {
+                named.entry(*recipe).or_default().unread += 1;
+            }
+        }
+        for (recipe, of_batch) in named {
+            state.learned_reads.judge(recipe, of_batch);
+        }
+        Ok(())
+    }
+
     /// Looks the ids up in memory, each answered in turn.
     fn look_up(
         &self,
         table: Table,
-        mut ids: Vec<String>,
-        mut each: impl FnMut(String, Found<StagedChanges>),
+        mut ids: Vec<(String, RecipeId)>,
+        mut each: impl FnMut(String, RecipeId, Found<StagedChanges>),
     ) -> Result<()> {
         let shape = &self.entities[table.entity as usize].1;
         while !ids.is_empty() {
             let rest = ids.split_off(ids.len().min(IDS_PER_LOOK));
             let mut found = Vec::with_capacity(ids.len());
             // Every text is the key of a text id, so each is answered.
-            let keys = ids.iter().filter_map(|id| shape.key_of_text(id));
+            let keys = ids.iter().filter_map(|(id, _)| shape.key_of_text(id));
             self.state()
                 .entities
                 .find(table, keys, |answer| found.push(answer))?;
-            for (id, answer) in ids.into_iter().zip(found) {
-                each(id, answer);
+            for ((id, named_by), answer) in ids.into_iter().zip(found) {
+                each(id, named_by, answer);
             }
             ids = rest;
         }
@@ -238,12 +285,13 @@ impl Engine {
     /// the handler that asks for it, if one does.
     async fn read_ahead(
         self: &Arc<Self>,
-        unknown: Vec<(Table, Vec<String>)>,
+        unknown: &[(Table, Vec<(String, RecipeId)>)],
     ) -> TaskResult<Vec<StorageRead>> {
         let reads: Vec<(Table, Vec<Condition>)> = unknown
             .iter()
             .map(|(table, ids)| {
                 let (entity, shape) = &self.entities[table.entity as usize];
+                let ids = ids.iter().map(|(id, _)| id);
                 (*table, by_ids(entity, shape, *table, ids))
             })
             .collect();
@@ -259,11 +307,13 @@ impl Engine {
                 |engine| {
                     let reads = reads.clone();
                     async move {
-                        futures_util::future::try_join_all(
-                            reads
-                                .into_iter()
-                                .map(|(table, conditions)| engine.remember_ids(table, conditions)),
-                        )
+                        let engine = &engine;
+                        futures_util::future::try_join_all(reads.into_iter().map(
+                            async |(table, conditions)| {
+                                let rows = engine.remember_ids(table, conditions).await?;
+                                Ok((rows, engine.read_since(started_ms)))
+                            },
+                        ))
                         .await
                     }
                 },
@@ -274,16 +324,15 @@ impl Engine {
             Err(TaskError::Stopped) => return Err(TaskError::Stopped),
             Err(TaskError::Failed(_)) => return Ok(Vec::new()),
         };
-        let seconds = (self.clock.now_ms() - started_ms) / 1000.;
         Ok(unknown
-            .into_iter()
+            .iter()
             .zip(rows)
-            .map(|((table, ids), rows)| StorageRead {
+            .map(|((table, ids), (rows, time))| StorageRead {
                 entity: table.entity,
                 chain_id: table.chain_id.map(u64_to_js),
                 ids: count_to_js(ids.len()),
                 rows: count_to_js(rows),
-                seconds,
+                time,
             })
             .collect())
     }
@@ -338,7 +387,7 @@ impl Engine {
             .max()
             .unwrap_or(0)
         {
-            let mut new: BTreeMap<Table, IndexSet<String>> = BTreeMap::new();
+            let mut new: BTreeMap<Table, IndexMap<String, RecipeId>> = BTreeMap::new();
             for (event, recipes, named) in &mut predicted {
                 let mut so_far = FoundSoFar {
                     engine: self,
@@ -360,8 +409,13 @@ impl Engine {
                         let is_found = found
                             .get(&table)
                             .is_some_and(|found| found.contains_key(id));
-                        if !is_found && !new.contains(id) {
-                            new.insert(id.to_owned());
+                        if !is_found && !new.contains_key(id) {
+                            let named_by = RecipeId {
+                                chain_id,
+                                registration: event.registration(),
+                                recipe,
+                            };
+                            new.insert(id.to_owned(), named_by);
                         }
                     },
                 );
@@ -374,11 +428,11 @@ impl Engine {
                 self.look_up(
                     table,
                     ids.into_iter().collect(),
-                    |id, answer| match answer {
+                    |id, named_by, answer| match answer {
                         Found::Known(row) => {
-                            found.insert(id, row_of(row));
+                            found.insert(id, (named_by, row_of(row)));
                         }
-                        Found::Unknown => ids_unknown.push(id),
+                        Found::Unknown => ids_unknown.push((id, named_by)),
                     },
                 )?;
                 if !ids_unknown.is_empty() {
@@ -386,45 +440,57 @@ impl Engine {
                 }
             }
             if !unknown.is_empty() {
-                let storage_reads = self.read_ahead(unknown.clone()).await?;
+                let storage_reads = self.read_ahead(&unknown).await?;
                 self.state().storage_reads.extend(storage_reads);
                 for (table, ids) in unknown {
                     let found = found.entry(table).or_default();
                     let row_of = row_of(table);
-                    self.look_up(table, ids, |id, answer| {
+                    self.look_up(table, ids, |id, named_by, answer| {
                         let row = match answer {
                             Found::Known(row) => row_of(row),
                             Found::Unknown => None,
                         };
-                        found.insert(id, row);
+                        found.insert(id, (named_by, row));
                     })?;
                 }
             }
         }
         Ok(found
             .into_iter()
-            .map(|(table, found)| (table, found.into_keys().collect()))
+            .map(|(table, found)| {
+                let named = found.into_iter().map(|(id, (named_by, _))| (id, named_by));
+                (table, named.collect())
+            })
             .collect())
     }
 
     /// The rows the ids have, as the batches before left them. An id memory no
     /// longer answers for is left for the handler that asks for it, if one
     /// does.
-    pub(super) fn rows_of(&self, expected: Vec<ExpectedRows>) -> Result<Vec<BroughtRows>> {
+    pub(super) fn rows_of(
+        &self,
+        expected: Vec<ExpectedRows>,
+    ) -> Result<(Vec<BroughtRows>, NamedBy)> {
         let mut ids: ExpectedRows = BTreeMap::new();
         for (table, of_chain) in expected.into_iter().flatten() {
             ids.entry(table).or_default().extend(of_chain);
         }
         let mode = self.commit.stores.schema().chain_id_mode;
-        ids.into_iter()
+        let mut named = NamedBy::new();
+        let brought = ids
+            .into_iter()
             .map(|(table, ids)| {
+                let named = named.entry(table).or_default();
                 let (entity, _) = &self.entities[table.entity as usize];
                 let mut rows = Vec::with_capacity(ids.len());
                 let mut absent = Vec::new();
-                self.look_up(table, ids, |id, found| match found {
-                    Found::Known(Some(row)) => rows.push(row),
-                    Found::Known(None) => absent.push(id),
-                    Found::Unknown => {}
+                self.look_up(table, ids, |id, named_by, found| {
+                    match found {
+                        Found::Known(Some(row)) => rows.push(row),
+                        Found::Known(None) => absent.push(id.clone()),
+                        Found::Unknown => return,
+                    }
+                    named.insert(id, named_by);
                 })?;
                 Ok(BroughtRows {
                     table,
@@ -432,7 +498,8 @@ impl Engine {
                     absent,
                 })
             })
-            .collect()
+            .collect::<Result<_>>()?;
+        Ok((brought, named))
     }
 }
 
@@ -454,7 +521,7 @@ mod tests {
             chain_id: Some(10),
         };
         let shape = shape_of(&pool, ChainIdMode::Int32).unwrap();
-        let conditions: Vec<_> = by_ids(&pool, &shape, table, &["a".to_owned()])
+        let conditions: Vec<_> = by_ids(&pool, &shape, table, ["a".to_owned()].iter())
             .into_iter()
             .map(|condition| (condition.column, condition.values, condition.is_chain_id))
             .collect();

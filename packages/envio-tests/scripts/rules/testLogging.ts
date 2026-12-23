@@ -10,6 +10,8 @@ export const loggingAllowed: Record<string, string> = {
     "it is the program Logging.test.ts runs to check that console output and logger lines keep their order",
   "packages/envio-tests/test/handlers/HandlerLogs_test.res":
     "its handlers call console on purpose: what the indexer does with those calls is what it tests",
+  "packages/envio-tests/test/reorgs/OnRollback_test.res":
+    "its handler counts with console, which a run handled again must not count twice",
 };
 
 export const findLoggingInTests = (files: file[]): violation[] =>

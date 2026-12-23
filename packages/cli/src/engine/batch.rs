@@ -343,7 +343,7 @@ pub(crate) async fn make(
     let mut progress_after: HashMap<u64, (i64, u32, u32)> = HashMap::new();
 
     // Chain by chain, each built for what is left of the target, so the
-    // loaders see as many items of one chain together as possible.
+    // handlers see as many items of one chain together as possible.
     for index in order {
         if total_batch_size >= target_items {
             break;

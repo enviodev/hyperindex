@@ -135,13 +135,7 @@ let call = (
   // 2. By allowing parallel processing of events
   //    and make awaits run at the same time
   //
-  // In the handlers it's not as important to group
-  // calls, because usually we run a single handler at a time
-  // So have a quick exit when an entity is already in memory
-  //
-  // But since we're going to parallelize handlers per chain,
-  // keep the grouping logic when the data needs to be loaded
-  // It has a small additional runtime cost, but might reduce IO time
+  // A run in order is alone, so an output in memory is given to it at once.
   if !shouldGroup && hasInMemory(inputKey) {
     getUnsafeInMemory(inputKey)->Promise.resolve
   } else {

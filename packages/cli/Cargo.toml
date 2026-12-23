@@ -23,7 +23,7 @@ include_dir = "0.7.4"
 inquire = "0.6.1"
 pathdiff = "0.2.3"
 serde = { version = "1.0.228", features = ["derive"] }
-serde_json = { version = "1.0.149", features = ["raw_value"] }
+serde_json = { version = "1.0.149", features = ["float_roundtrip", "raw_value"] }
 serde_yaml = "0.9.19"
 regex = "1.12"
 tempfile = "3.26.0"
