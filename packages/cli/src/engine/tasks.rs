@@ -85,8 +85,8 @@ pub(crate) enum Task {
     /// Read from storage where the rollback lands. Answered with
     /// `RollbackRead`.
     ReadRollback(RollbackRead),
-    /// Hand JavaScript what the rollback restores. Answered with
-    /// `RollbackLoaded`.
+    /// Load the rows the rollback restores and tell JavaScript which changed.
+    /// Answered with `RollbackLoaded`.
     LoadRollback(LoadRollback),
     /// Make one attempt at a commit. Answered with `Wrote`.
     Write(WriteAttempt),
@@ -174,7 +174,8 @@ pub(crate) enum Outcome {
         target_block_number: Option<i64>,
     },
     RollbackRead(Box<super::rollback::RollbackReadDone>),
-    /// JavaScript loaded what the rollback restores, at this wall time.
+    /// The rows the rollback restores are loaded and JavaScript knows which
+    /// changed, at this wall time.
     RollbackLoaded {
         cancelled_at: f64,
     },

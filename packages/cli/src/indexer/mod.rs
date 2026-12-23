@@ -93,7 +93,7 @@ pub(crate) struct ServeOptions {
 
 #[napi]
 pub struct Indexer {
-    /// None when JavaScript keeps the entities in memory: the test indexer.
+    /// None for the test indexer, which has no database.
     storage: Option<StorageHandle>,
     /// What JavaScript stages each batch's rows in, for the engine to commit.
     staging: Arc<Staging>,
@@ -404,7 +404,7 @@ enum IndexerChains {
 struct ConfigChains {
     config: Arc<config::RunConfig>,
     progress: Vec<ChainProgress>,
-    /// The test indexer's chains, whose entities stay in JavaScript's memory.
+    /// The test indexer's chains, which no database keeps.
     is_test_indexer: bool,
 }
 
@@ -509,7 +509,7 @@ pub struct RegisteredAddressRow {
 
 #[napi]
 impl Indexer {
-    /// The test indexer's: its entities stay in JavaScript's memory, and its
+    /// The test indexer's: it has no database (`storage::memory`), and its
     /// chains start where the run's block range puts them, from `addresses`.
     #[napi(factory)]
     pub fn in_memory(

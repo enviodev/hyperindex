@@ -40,8 +40,8 @@ pub(crate) enum Phase {
     Realtime,
 }
 
-/// A reorg being resolved: from its detection until JavaScript has loaded
-/// what its rollback restores, fetching plans nothing and processing runs no
+/// A reorg being resolved: from its detection until the rows its rollback
+/// restores are loaded, fetching plans nothing and processing runs no
 /// batch. `rollback.rs` moves it on.
 #[derive(Debug, PartialEq)]
 pub(crate) enum Reorg {
@@ -68,8 +68,9 @@ pub(crate) enum Reorg {
         target_block_number: i64,
         started_ms: f64,
     },
-    /// The chains are rewound; JavaScript loads what the rollback restores.
-    LoadingRollbackInJavaScript {
+    /// The chains are rewound; the rows the rollback restores are read into
+    /// Rust, and JavaScript drops what it held of them.
+    LoadingRestoredRows {
         started_ms: f64,
         rolled_back: Box<RolledBack>,
     },

@@ -1,6 +1,6 @@
 //! Rollback's executor: asks the reorged chain's sources for block hashes,
-//! reads storage, and hands JavaScript what the rollback restores, for the
-//! decisions in `rollback.rs`.
+//! reads storage, loads the rows the rollback restores and tells JavaScript
+//! which changed, for the decisions in `rollback.rs`.
 
 use std::sync::Arc;
 
