@@ -182,6 +182,17 @@ let tableNames = rows => rows->Array.map(((name, _)) => name)
 
 let chain137 = [ChainId.fromInt(137)]
 
+// Every index of the Token table and its partitions, as "<table> btree (<columns>)".
+let tokenIndexes = async (indexer: IndexerRunner.t) => {
+  let rows: array<{
+    "name": string,
+  }> = await indexer.postgresClient()->Sql.queryForTests(
+    `SELECT tablename || ' ' || regexp_replace(indexdef, '.* USING ', '') AS "name" FROM pg_indexes
+     WHERE schemaname = '${indexer.pgSchema}' AND tablename IN ('Token', 'Token$1', 'Token$137') ORDER BY 1`,
+  )
+  rows->Array.map(row => row["name"])
+}
+
 describe("envio start --chain --restart", () => {
   scenario->Scenario.it(
     "deletes everything the chain stored and nothing of the other chain",
@@ -324,31 +335,16 @@ describe("envio start --chain --restart", () => {
     ~sources=[{chain: 1}, {chain: 137}],
     ~supervised=false,
     async (~t, ~indexer, ~source) => {
-      let indexes = async () => {
-        let rows: array<{
-          "name": string,
-        }> = await indexer.postgresClient()->Sql.queryForTests(
-          `SELECT tablename || ' ' || regexp_replace(indexdef, '.* USING ', '') AS "name" FROM pg_indexes
-           WHERE schemaname = '${indexer.pgSchema}' AND tablename IN ('Token', 'Token$1', 'Token$137') ORDER BY 1`,
-        )
-        rows->Array.map(row => row["name"])
-      }
-      // Each chain has its own process from the start, so its indexes are on its partition.
-      let one = await indexer.restart(~chains=[ChainId.fromInt(1)], ())
-      await source(1)->indexToHead(~blockNumber=5)
-      await one.waitUntilReady()
-      let other = await one.restart(~chains=chain137, ())
-      await source(137)->indexToHead(~blockNumber=5)
-      await other.waitUntilReady()
-      let before = await indexes()
+      await indexer->indexBothChains(~source)
+      let before = await indexer->tokenIndexes
 
-      let reset = await other.restart(~chains=chain137, ~reset=true, ())
-      let emptied = await indexes()
+      let reset = await indexer.restart(~chains=chain137, ~reset=true, ())
+      let emptied = await indexer->tokenIndexes
       await source(137)->indexToHead(~blockNumber=3)
       await reset.waitUntilReady()
 
       let withoutOwner = names => names->Array.filter(name => name !== "Token$137 btree (owner)")
-      t.expect((before, emptied, await indexes())).toEqual((
+      t.expect((before, emptied, await indexer->tokenIndexes)).toEqual((
         [
           "Token btree (id, \"chainId\")",
           "Token$1 btree (id, \"chainId\")",

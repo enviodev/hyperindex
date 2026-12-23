@@ -272,6 +272,8 @@ impl IndexEvent {
 pub(crate) struct Entry {
     pub name: String,
     pub table_name: String,
+    /// The table this one is a partition of.
+    pub partition_of: Option<String>,
     pub method: String,
     pub columns: Vec<IndexColumn>,
     /// The INCLUDE columns, sorted as a definition's are.
@@ -284,9 +286,6 @@ pub(crate) struct Entry {
     pub is_partial: bool,
     pub is_expression: bool,
     pub predicate: Option<String>,
-    /// The index and table this one was cascaded from, when Postgres built it
-    /// as a partition's share of an index on the partitioned parent.
-    pub cascaded_from: Option<(String, String)>,
 }
 
 fn columns_text(columns: &[IndexColumn]) -> String {
@@ -302,24 +301,11 @@ impl Entry {
     /// `= ANY (ARRAY[...])`, casts added), so its text can't be compared with
     /// the one the index was created with. The name can: it carries a hash of
     /// the whole identity, predicate included, so a partial index under a
-    /// definition's name was built for that predicate. A partition's share of
-    /// an index on its parent is named by Postgres instead, and is known by
-    /// the parent index it was cascaded from.
+    /// definition's name was built for that predicate.
     fn is_restricted_as(&self, definition: &IndexDefinition) -> bool {
         match &definition.predicate {
             None => !self.is_partial,
-            Some(_) => {
-                self.is_partial
-                    && (self.name == definition.name()
-                        || self.cascaded_from.as_ref().is_some_and(|(index, table)| {
-                            *index
-                                == IndexDefinition {
-                                    table_name: table.clone(),
-                                    ..definition.clone()
-                                }
-                                .name()
-                        }))
-            }
+            Some(_) => self.is_partial && self.name == definition.name(),
         }
     }
 
@@ -589,8 +575,7 @@ fn catalog_query(by_name: bool) -> String {
     array_agg(a.attname::text ORDER BY a.attname) FILTER (WHERE k.ord > ix.indnkeyatts),
     '{{}}'
   ),
-  pi.relname::text,
-  pt.relname::text
+  parent.relname::text
 FROM pg_index ix
 JOIN pg_class i ON i.oid = ix.indexrelid
 JOIN pg_class t ON t.oid = ix.indrelid
@@ -598,14 +583,12 @@ JOIN pg_namespace n ON n.oid = t.relnamespace
 JOIN pg_am am ON am.oid = i.relam
 JOIN LATERAL unnest(ix.indkey) WITH ORDINALITY AS k(attnum, ord) ON true
 LEFT JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = k.attnum
-LEFT JOIN pg_inherits inh ON inh.inhrelid = ix.indexrelid
-LEFT JOIN pg_index pix ON pix.indexrelid = inh.inhparent
-LEFT JOIN pg_class pi ON pi.oid = pix.indexrelid
-LEFT JOIN pg_class pt ON pt.oid = pix.indrelid
+LEFT JOIN pg_inherits inh ON inh.inhrelid = t.oid
+LEFT JOIN pg_class parent ON parent.oid = inh.inhparent
 WHERE n.nspname = $1{}
 GROUP BY t.relname, i.relname, am.amname, ix.indisvalid, ix.indisready,
          ix.indisunique, ix.indpred, ix.indrelid, ix.indexrelid, (ix.indexprs IS NOT NULL),
-         pi.relname, pt.relname;",
+         parent.relname;",
         if by_name { " AND i.relname = $2" } else { "" }
     )
 }
@@ -615,6 +598,7 @@ fn entry_from_row(row: &Row) -> Result<Entry> {
     let descending: Vec<bool> = row.try_get(9)?;
     Ok(Entry {
         table_name: row.try_get(0)?,
+        partition_of: row.try_get(11)?,
         name: row.try_get(1)?,
         method: row.try_get(2)?,
         is_valid: row.try_get(3)?,
@@ -622,9 +606,6 @@ fn entry_from_row(row: &Row) -> Result<Entry> {
         is_partial: row.try_get(5)?,
         is_expression: row.try_get(6)?,
         predicate: row.try_get(7)?,
-        cascaded_from: row
-            .try_get::<_, Option<String>>(11)?
-            .zip(row.try_get::<_, Option<String>>(12)?),
         include: row.try_get(10)?,
         columns: names
             .into_iter()
@@ -706,16 +687,20 @@ impl<D: Db> Indexes<D> {
         Ok(())
     }
 
-    /// Every column a btree index on the table stores, whatever declared it:
-    /// the schema, a getWhere filter or the primary key. An included column
-    /// counts as much as a key one: it sits in the same index entry, under the
-    /// same size limit.
+    /// Every column a btree index on the table or one of its partitions stores,
+    /// whatever declared it: the schema, a getWhere filter or the primary key.
+    /// An included column counts as much as a key one: it sits in the same
+    /// index entry, under the same size limit.
     pub(crate) fn btree_columns(&self, table_name: &str) -> HashSet<String> {
         self.catalog
             .lock()
             .by_name
             .values()
-            .filter(|entry| entry.table_name == table_name && entry.method == BTREE)
+            .filter(|entry| {
+                entry.method == BTREE
+                    && (entry.table_name == table_name
+                        || entry.partition_of.as_deref() == Some(table_name))
+            })
             .flat_map(|entry| {
                 entry
                     .columns
@@ -980,6 +965,7 @@ mod tests {
         Entry {
             name: name.to_string(),
             table_name: definition.table_name.clone(),
+            partition_of: None,
             method: definition.method.clone(),
             columns: definition.columns.clone(),
             include: definition.include.clone(),
@@ -988,7 +974,6 @@ mod tests {
             is_partial: false,
             is_expression: false,
             predicate: None,
-            cascaded_from: None,
         }
     }
 

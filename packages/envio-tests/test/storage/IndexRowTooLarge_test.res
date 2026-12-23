@@ -25,10 +25,11 @@ let incompressible = length => {
 
 let longName = incompressible(24000)
 
-let scenario = Scenario.make(
-  ~configYaml=`
-name: index-row-too-large
-chains:
+let makeScenario = (~name, ~settings="") =>
+  Scenario.make(
+    ~configYaml=`
+name: ${name}
+${settings}chains:
   - id: 1337
     rpc:
       url: https://rpc.example.test
@@ -40,65 +41,77 @@ chains:
         events:
           - event: "TestEvent()"
 `,
-  ~schema=`
+    ~schema=`
 type Domain {
   id: ID!
   name: String @index
 }
 `,
-  ~handlers=`
+    ~handlers=`
 import { indexer } from "envio";
 
 indexer.onEvent({ contract: "Gravatar", event: "TestEvent" }, async ({ context }) => {
   context.Domain.set({ id: "spam", name: "${longName}" });
 });
 `,
-  ~unsupported=[
-    {
-      backend: #clickhouse,
-      reason: "the refusal is a Postgres index's row limit, and ClickHouse keeps the entity with no such index",
-    },
-  ],
+    ~unsupported=[
+      {
+        backend: #clickhouse,
+        reason: "the refusal is a Postgres index's row limit, and ClickHouse keeps the entity with no such index",
+      },
+    ],
+  )
+
+let scenario = makeScenario(~name="index-row-too-large")
+// Its indexes are on each chain's partition rather than on the entity's table.
+let perChainScenario = makeScenario(
+  ~name="index-row-too-large-per-chain",
+  ~settings="disable_default_cross_chain: true\n",
 )
 
 describe("An indexed String field given a value too large to index", () => {
-  let refusal = Scenario.captureRefusal()
+  [
+    (scenario, "Names the field, the entity and what to change when the write is refused"),
+    (perChainScenario, "Names them for a per-chain entity too"),
+  ]->Array.forEach(((scenario, name)) => {
+    let refusal = Scenario.captureRefusal()
 
-  scenario->Scenario.it(
-    "Names the field, the entity and what to change when the write is refused",
-    ~sources=[{chain: 1337, autoHeight: 100}],
-    ~onError=refusal.onError,
-    async (~t, ~indexer, ~source) => {
-      let source = source(1337)
-      await source.expectItemsQueries([
-        {fromBlock: 1, reply: Respond({items: [], latestFetchedBlockNumber: 100})},
-      ])
-      await indexer.waitUntilReady()
+    scenario->Scenario.it(
+      name,
+      ~sources=[{chain: 1337, autoHeight: 100}],
+      ~onError=refusal.onError,
+      async (~t, ~indexer, ~source) => {
+        let source = source(1337)
+        await source.expectItemsQueries([
+          {fromBlock: 1, reply: Respond({items: [], latestFetchedBlockNumber: 100})},
+        ])
+        await indexer.waitUntilReady()
 
-      source.setAutoHeight(110)
-      // The next poll is the one that learns the new head.
-      await indexer.advanceTime(1000)
-      await source.expectItemsQueries([
-        {
-          fromBlock: 101,
-          reply: Respond({
-            items: [{event: "Gravatar.TestEvent", blockNumber: 105, logIndex: 0}],
-            latestFetchedBlockNumber: 110,
-          }),
-        },
-      ])
+        source.setAutoHeight(110)
+        // The next poll is the one that learns the new head.
+        await indexer.advanceTime(1000)
+        await source.expectItemsQueries([
+          {
+            fromBlock: 101,
+            reply: Respond({
+              items: [{event: "Gravatar.TestEvent", blockNumber: 105, logIndex: 0}],
+              latestFetchedBlockNumber: 110,
+            }),
+          },
+        ])
 
-      t.expect(await refusal.awaitStorageError()).toEqual(
-        Some((
-          `Failed to write Domain with id "spam": field "name" is 24000 bytes, over the 2704 bytes a PostgreSQL index can hold. The field is indexed by @index in schema.graphql or by a getWhere filter on it. Truncate the value in the handler, e.g. \`value.slice(0, 512)\`, or remove that index. Value: "${longName->String.slice(
-              ~start=0,
-              ~end=32,
-            )}…"`,
-          "index row requires 24016 bytes, maximum size is 8191",
-        )),
-      )
-    },
-  )
+        t.expect(await refusal.awaitStorageError()).toEqual(
+          Some((
+            `Failed to write Domain with id "spam": field "name" is 24000 bytes, over the 2704 bytes a PostgreSQL index can hold. The field is indexed by @index in schema.graphql or by a getWhere filter on it. Truncate the value in the handler, e.g. \`value.slice(0, 512)\`, or remove that index. Value: "${longName->String.slice(
+                ~start=0,
+                ~end=32,
+              )}…"`,
+            "index row requires 24016 bytes, maximum size is 8191",
+          )),
+        )
+      },
+    )
+  })
 
   let failure = ref(None)
 

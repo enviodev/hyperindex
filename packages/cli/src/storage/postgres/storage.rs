@@ -19,7 +19,7 @@ use super::ddl::{
 };
 use super::error::{is_connection_lost, sql_state, was_never_sent};
 use super::history::{CHANGE_TYPE, History};
-use super::index_definition::{BTREE, IndexColumn, IndexDefinition};
+use super::index_definition::IndexDefinition;
 use super::index_row;
 use super::indexes::{IndexEvent, Indexes, Report};
 use super::insert;
@@ -36,7 +36,6 @@ use crate::storage::changes::ChangeSet;
 use crate::storage::columnar::{Arena, Column, ColumnKind};
 use crate::storage::effect_cache::{CacheFile, EffectCache, StoredCache};
 use crate::storage::rows::{self, ResultSet};
-use crate::storage::schema::Direction;
 use crate::storage::schema::FieldType;
 use crate::storage::schema::{
     self, DELIVERIES_TABLE, Entity, Field, RAW_EVENTS_TABLE, Schema, delivery_fields,
@@ -69,10 +68,6 @@ pub(crate) struct Settings {
     /// Hasura cannot read a `numeric[]`, so a schema it tracks stores those as
     /// `text[]` (issue #788).
     pub numeric_array_as_text: bool,
-    /// An `envio start --chain` process: builds and looks for a per-chain
-    /// entity's indexes on its own chains' partitions, never on the parent
-    /// table, so no build reaches into the rows a sibling process drives.
-    pub isolated: bool,
 }
 
 impl ColumnSpec {
@@ -1081,39 +1076,7 @@ impl Storage {
 
     /// Every index the schema promises for the given chains.
     pub(crate) fn schema_indexes(&self, chain_ids: &[i64]) -> Vec<IndexDefinition> {
-        schema_indexes::schema_indexes(&self.schema, self.settings.isolated.then_some(chain_ids))
-    }
-
-    /// The single-column indexes a getWhere on `columns` of the entity wants,
-    /// on the table its query for `chain_id`'s scope is planned against: a
-    /// per-chain entity's query carries the chain, so it is planned against
-    /// that chain's partition, which an index on the parent covers by
-    /// cascading.
-    pub(crate) fn query_indexes(
-        &self,
-        entity: &Entity,
-        chain_id: Option<i64>,
-        columns: Vec<String>,
-    ) -> Vec<IndexDefinition> {
-        let table_name = match chain_id {
-            Some(chain_id) if self.settings.isolated => {
-                schema_indexes::index_tables(entity, Some(&[chain_id])).remove(0)
-            }
-            _ => entity.name.clone(),
-        };
-        columns
-            .into_iter()
-            .map(|name| IndexDefinition {
-                table_name: table_name.clone(),
-                columns: vec![IndexColumn {
-                    name,
-                    direction: Direction::Asc,
-                }],
-                include: Vec::new(),
-                predicate: None,
-                method: BTREE.to_string(),
-            })
-            .collect()
+        schema_indexes::schema_indexes(&self.schema, chain_ids)
     }
 
     pub(crate) async fn prune_checkpoints(&self, bounds: &Bounds) -> Result<()> {
@@ -1961,7 +1924,6 @@ mod tests {
                 pg_schema: "public".to_string(),
                 pg_user: "postgres".to_string(),
                 numeric_array_as_text: false,
-                isolated: false,
             },
             ChainIdMode::Int32,
         )
