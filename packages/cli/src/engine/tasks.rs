@@ -104,6 +104,8 @@ pub(crate) enum Task {
         from_thread_index: usize,
         chain_id: u64,
     },
+    /// End a handler thread that has no chain left.
+    EndHandlerThread { thread_index: usize },
     /// Build a batch's items from the chains' buffers. Answered with
     /// `BatchBuilt`.
     BuildBatch {
@@ -398,6 +400,9 @@ pub(super) mod tests {
                 Task::Prune(run) => format!("Prune {:?}", run.entities),
                 Task::TellCommitted(_) => "TellCommitted".to_string(),
                 Task::TellChainMoved { chain_id, .. } => format!("TellChainMoved {chain_id}"),
+                Task::EndHandlerThread { thread_index } => {
+                    format!("EndHandlerThread {thread_index}")
+                }
                 Task::BuildBatch { .. } => "BuildBatch".to_string(),
                 Task::RunBatch(_) => "RunBatch".to_string(),
                 Task::TellExit => "TellExit".to_string(),

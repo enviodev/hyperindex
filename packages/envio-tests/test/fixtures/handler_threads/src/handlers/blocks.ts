@@ -1,5 +1,5 @@
 import { isMainThread, threadId } from "node:worker_threads";
-import { indexer } from "envio";
+import { createEffect, indexer, S } from "envio";
 
 // What goes wrong on the threads beside the main one.
 const failure = isMainThread ? undefined : process.env.TEST_WORKER_FAILURE;
@@ -7,6 +7,11 @@ const failure = isMainThread ? undefined : process.env.TEST_WORKER_FAILURE;
 if (failure === "loading") {
   throw new Error("this file loads on the main thread only");
 }
+
+const countCall = createEffect(
+  { name: "countCall", input: S.number, output: S.number, rateLimit: false },
+  async ({ input }) => input,
+);
 
 indexer.onBlock({ name: "every block" }, async ({ block, context }) => {
   if (block.number === 5) {
@@ -17,6 +22,7 @@ indexer.onBlock({ name: "every block" }, async ({ block, context }) => {
       process.exit(3);
     }
   }
+  await context.effect(countCall, block.number);
   context.HandledBlock.set({
     id: `${block.number}`,
     process: process.pid,

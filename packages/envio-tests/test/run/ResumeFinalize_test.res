@@ -643,6 +643,7 @@ describe("Resuming a backfill that never finalized", () => {
         {fromBlock: 101, reply: Respond({items: [], latestFetchedBlockNumber: 150})},
       ])
       await source.expectItemsQueries([{fromBlock: 151, reply: LeavePending}])
+      await restarted.getBatchWritePromise()
       t.expect(await persistedChains(restarted), ~message="Its response still counts").toEqual([
         {id: 1337, progressBlock: 150, isReady: true},
       ])

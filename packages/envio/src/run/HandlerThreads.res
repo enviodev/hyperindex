@@ -1,6 +1,7 @@
 // The Node workers that run handlers beside the main thread, one per further
 // share of the chains. Rust decides how many there are, which chains each one
-// starts with (`cli/src/indexer/handler_threads.rs`), and which move later.
+// starts with (`cli/src/indexer/handler_threads.rs`), which move later, and when
+// the main thread runs them all.
 
 type worker
 type resourceLimits = {maxYoungGenerationSizeMb: int}
@@ -58,11 +59,13 @@ let startWorker = (self: t, ~runId, ~threadIndex) => {
       resourceLimits: {maxYoungGenerationSizeMb: 96},
     },
   )
+  let hasEnded = ref(false)
   let loaded = Promise.make((resolve, _) => {
     worker->onMessage(message =>
       switch message {
       | Ready(_) => resolve(None)
       | FailedToLoad({reason}) => resolve(Some(reason))
+      | Ended(_) => hasEnded := true
       }
     )
     worker->onError(exn => {
@@ -75,7 +78,7 @@ let startWorker = (self: t, ~runId, ~threadIndex) => {
       resolve(Some(exn->HandlerLoader.failureMessage))
     })
     worker->onExit(code => {
-      if self.isRunning {
+      if self.isRunning && !hasEnded.contents {
         // 1 is how a thread ends on a failure it logged itself.
         if code !== 1 {
           self.logger->Logger.warn(

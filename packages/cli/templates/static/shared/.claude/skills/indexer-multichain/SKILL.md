@@ -48,9 +48,9 @@ type GlobalCounter @crossChain {   # one row shared by every chain
 `@crossChain` is only valid when `disable_default_cross_chain: true`. Without
 the flag entities are already cross-chain.
 
-With no `@crossChain` entity left, `envio start` and `envio dev` also run handlers
-of different chains on several threads when the machine has the cores and memory,
-which indexes faster. Handler files load once per thread and a chain can move
+With no `@crossChain` entity left, `envio start` and `envio dev` also backfill
+different chains on several threads when the machine has the memory, which indexes
+faster, and go on with one once every chain has caught up. Handler files load once per thread and a chain can move
 between threads, so never count on a module-level variable to hold what an earlier
 handler left in it: keep state in entities.
 

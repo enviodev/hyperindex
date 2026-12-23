@@ -396,6 +396,10 @@ impl Engine {
             } => self.hosts[from_thread_index].tell(HostRequest::ForgetChain {
                 chain_id: u64_to_js(chain_id),
             }),
+            Task::EndHandlerThread { thread_index } => {
+                let engine = self.clone();
+                self.launch(async move { engine.hosts[thread_index].end().await });
+            }
             Task::BuildBatch {
                 thread_index,
                 chains,
@@ -428,6 +432,7 @@ impl Engine {
         self.launch(async move {
             let others = engine.hosts[1..]
                 .iter()
+                .filter(|host| host.counters_at_end().is_none())
                 .map(|host| host.ask(|request| HostRequest::FinishDeliveries { request }));
             let finished = futures_util::future::try_join_all(others).await;
             if finished.is_ok() {

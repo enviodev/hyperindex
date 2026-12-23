@@ -545,7 +545,7 @@ let run = async (
         ~sourceTiming?,
         ~isMainThread,
         ~onError,
-        ~onExit,
+        ~onExit=isMainThread ? onExit : () => (),
         ~registeredEffects,
       )
     let state = makeState(

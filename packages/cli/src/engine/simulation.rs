@@ -722,6 +722,7 @@ impl Simulation {
             | Task::LoadRollback(_)
             | Task::TellCommitted(_)
             | Task::TellChainMoved { .. }
+            | Task::EndHandlerThread { .. }
             | Task::WakeAt { .. }
             | Task::RunContractRegister(_) => {}
         }
@@ -790,6 +791,16 @@ impl Simulation {
                     "chain {chain_id} moved with a block it ran not written"
                 );
                 self.moved_chains += 1;
+                return;
+            }
+            Task::EndHandlerThread { thread_index } => {
+                assert!(
+                    !self
+                        .outstanding
+                        .iter()
+                        .any(|task| is_batch_of(task, thread_index)),
+                    "thread {thread_index} ended while it ran a batch"
+                );
                 return;
             }
             Task::ReadRollback(read) => {
@@ -933,6 +944,10 @@ impl Simulation {
             .filter(|task| is_batch_of(task, run.thread_index))
             .count();
         assert!(held < 2, "handed a third batch to a thread");
+        assert!(
+            !self.state.handler_threads[run.thread_index].has_ended,
+            "handed a batch to a thread that ended"
+        );
         for chain_items in &run.batch.chains {
             let ran_to = self.ran_to.get_mut(&chain_items.chain_id).unwrap();
             for meta in &chain_items.items.meta {
@@ -1225,21 +1240,30 @@ impl Simulation {
     /// The same, with the tasks held left unanswered.
     fn settle_but(&mut self, is_held: impl Fn(&Outstanding) -> bool) {
         for _ in 0..20_000 {
-            let answerable = self.outstanding.iter().position(|task| {
-                let is_waiting = matches!(task, Outstanding::WaitForBlock { chain_index, known_height, .. }
-                    if self.blockchains[*chain_index].height() <= *known_height);
-                !is_waiting && !is_held(task)
-            });
-            if let Some(task) = answerable {
-                self.answer(task, How::Fully);
-            } else if let Some(at_ms) = self.wake_at_ms {
-                self.now_ms = self.now_ms.max(at_ms);
-                self.run(Event::Advance { ms: 0 });
-            } else {
+            if !self.step(&is_held) {
                 return;
             }
         }
         panic!("the engine never settled");
+    }
+
+    /// Answers one task, or waits for the engine's next wake-up. False once
+    /// there is nothing to do.
+    fn step(&mut self, is_held: impl Fn(&Outstanding) -> bool) -> bool {
+        let answerable = self.outstanding.iter().position(|task| {
+            let is_waiting = matches!(task, Outstanding::WaitForBlock { chain_index, known_height, .. }
+                if self.blockchains[*chain_index].height() <= *known_height);
+            !is_waiting && !is_held(task)
+        });
+        if let Some(task) = answerable {
+            self.answer(task, How::Fully);
+        } else if let Some(at_ms) = self.wake_at_ms {
+            self.now_ms = self.now_ms.max(at_ms);
+            self.run(Event::Advance { ms: 0 });
+        } else {
+            return false;
+        }
+        true
     }
 
     /// The last block each chain is indexed to once settled.
@@ -1322,7 +1346,7 @@ fn a_run_whose_write_fails_beside_its_last_batch_never_says_it_is_done() {
 }
 
 #[test]
-fn a_handler_thread_out_of_work_takes_a_chain_over() {
+fn a_handler_thread_out_of_work_takes_a_chain_over_until_all_caught_up() {
     let mut simulation = Simulation::new(Setup {
         heights: vec![30, 1, 30],
         shared_sequence: false,
@@ -1333,18 +1357,22 @@ fn a_handler_thread_out_of_work_takes_a_chain_over() {
         end_block: None,
     });
     let dealt: Vec<Vec<usize>> = chains_by_thread(&simulation);
+    while simulation.moved_chains == 0 {
+        assert!(simulation.step(|_| false), "settled with no chain moved");
+    }
+    let evened_out = chains_by_thread(&simulation);
     simulation.settle();
     assert_eq!(
         (
             dealt,
-            simulation.moved_chains,
+            evened_out,
             chains_by_thread(&simulation),
             (0..3).map(|index| simulation.held(index).0).collect(),
         ),
         (
             vec![vec![0, 2], vec![1]],
-            1,
             vec![vec![2], vec![0, 1]],
+            vec![vec![0, 1, 2], vec![]],
             vec![30, 1, 30],
         )
     );

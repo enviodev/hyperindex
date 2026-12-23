@@ -13,7 +13,7 @@ use super::metrics::{
 };
 use crate::clock::Clock;
 use crate::engine::Engine;
-use crate::engine::host::{HostAnswer, HostRequest};
+use crate::engine::host::{Host, HostAnswer, HostRequest, Stopped};
 use crate::engine::state::{ChainState, IndexerState};
 use crate::fetching::chain::Chain;
 use crate::js_number::u64_to_js;
@@ -156,17 +156,16 @@ impl Readings {
     }
 
     /// The `/metrics/runtime` body: the Node runtime of the process, each
-    /// handler thread's under a `worker` label once there are several.
+    /// handler thread's under a `worker` label while there are several.
     pub(crate) async fn render_runtime_metrics(&self) -> String {
         let Phase::Indexing(indexing) = self.phase() else {
             return metrics::render_runtime(&[]);
         };
         let samples = indexing.runtime_samples().await.unwrap_or_default();
-        let hosts = &indexing.engine.hosts;
-        let workers: Vec<Option<String>> = hosts
+        let workers: Vec<Option<String>> = samples
             .iter()
-            .map(|host| {
-                (hosts.len() > 1).then(|| {
+            .map(|(host, _)| {
+                (samples.len() > 1).then(|| {
                     let chain_ids: Vec<String> =
                         host.chain_ids.iter().map(u64::to_string).collect();
                     chain_ids.join(";")
@@ -177,7 +176,7 @@ impl Readings {
             &workers
                 .iter()
                 .zip(&samples)
-                .map(|(worker, sample)| (worker.as_deref(), sample))
+                .map(|(worker, (_, sample))| (worker.as_deref(), sample))
                 .collect::<Vec<_>>(),
         )
     }
@@ -200,34 +199,40 @@ impl Indexing {
         ))
     }
 
-    /// Each handler thread's sample, the main thread's first. None once the
-    /// run has stopped.
-    async fn runtime_samples(&self) -> Option<Vec<RuntimeSample>> {
+    /// The sample of each handler thread that still runs, the main thread's
+    /// first. None once the run has stopped.
+    async fn runtime_samples(&self) -> Option<Vec<(&Host, RuntimeSample)>> {
         let answers = self.ask_hosts(true).await?;
-        Some(answers.into_iter().map(|(_, sample)| sample).collect())
+        Some(
+            self.engine
+                .hosts
+                .iter()
+                .zip(answers)
+                .filter_map(|(host, (_, sample))| Some((host, sample?)))
+                .collect(),
+        )
     }
 
     /// Sampling the runtime resets the event loop histogram, so only a
-    /// runtime scrape asks for it.
-    async fn ask_hosts(&self, runtime: bool) -> Option<Vec<(HostCounters, RuntimeSample)>> {
-        let asked = self
-            .engine
-            .hosts
-            .iter()
-            .map(|host| host.ask(|request| HostRequest::ReportMetrics { request, runtime }));
-        futures_util::future::try_join_all(asked)
+    /// runtime scrape asks for it. A thread that ended has no sample.
+    async fn ask_hosts(&self, runtime: bool) -> Option<Vec<(HostCounters, Option<RuntimeSample>)>> {
+        let asked = self.engine.hosts.iter().map(|host| async move {
+            let answer = host
+                .ask(|request| HostRequest::ReportMetrics { request, runtime })
+                .await;
+            match answer {
+                Ok(HostAnswer::Metrics { counters, runtime }) => Some((counters, runtime)),
+                Ok(
+                    HostAnswer::Done
+                    | HostAnswer::BatchDone { .. }
+                    | HostAnswer::Registrations { .. },
+                ) => None,
+                Err(Stopped) => host.counters_at_end().map(|counters| (counters, None)),
+            }
+        });
+        futures_util::future::join_all(asked)
             .await
-            .ok()?
             .into_iter()
-            .map(|answer| match answer {
-                HostAnswer::Metrics {
-                    counters,
-                    runtime: sample,
-                } => Some((counters, sample.unwrap_or_default())),
-                HostAnswer::Done
-                | HostAnswer::BatchDone { .. }
-                | HostAnswer::Registrations { .. } => None,
-            })
             .collect()
     }
 

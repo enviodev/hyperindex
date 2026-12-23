@@ -28,7 +28,7 @@ use crate::storage::types::Sequence as StoredSequence;
 use std::sync::Arc;
 
 /// More rarely pays: the threads share one engine and one database.
-const MAX_THREADS: u32 = 4;
+const MAX_THREADS: u32 = 3;
 
 /// What a thread's heap and buffers may take before another thread is worth
 /// starting.
@@ -55,15 +55,14 @@ fn deal(chain_ids: &[i64], thread_count: usize) -> Plan {
     plan
 }
 
-/// How many threads a machine runs `chain_count` chains on. A second pays as
-/// soon as there is a core for it. On three cores a third takes from the engine
-/// and the sources what it gives the handlers.
-fn default_thread_count(chain_count: usize, cores: usize, memory_bytes: f64) -> usize {
+/// How many threads backfill `chain_count` chains. Not by cores: a thread runs
+/// one batch at a time, so chains whose handlers wait on calls gain from more
+/// threads on a single core too, and others lose next to nothing.
+fn default_thread_count(chain_count: usize, memory_bytes: f64) -> usize {
     let by_memory = (1..=MAX_THREADS)
         .take_while(|&count| f64::from(count) * MEMORY_PER_THREAD_BYTES <= memory_bytes)
         .count();
-    let by_cores = if cores < 4 { cores.min(2) } else { cores };
-    chain_count.min(by_cores).min(by_memory).max(1)
+    chain_count.min(by_memory).max(1)
 }
 
 /// A thread that has loaded its handlers and waits for the run to start.
@@ -116,22 +115,20 @@ impl HandlerThreads {
 
 #[napi]
 impl Indexer {
-    /// Decides how many threads run the handlers, by what the machine has room
-    /// for, and deals them the chains. Called before the start.
+    /// Decides how many threads run the handlers, by what the machine's memory
+    /// has room for, and deals them the chains. Called before the start.
     #[napi]
     pub fn plan_handler_threads(&self, memory_bytes: f64) -> napi::Result<u32> {
         let config = &self.indexing()?.chains.config;
         let chain_ids: Vec<i64> = config.startup.chains.iter().map(|chain| chain.id).collect();
         let thread_count = match config.settings.handler_threads {
             _ if config.schema.sequence != StoredSequence::PerChain => 1,
+            // Several would drop to one as soon as they started.
+            _ if self.is_realtime() => 1,
             Some(by_test) => (by_test as usize).min(chain_ids.len()).max(1),
             // Whoever starts a process per `--chain` already splits the machine.
             None if config.startup.isolated => 1,
-            None => default_thread_count(
-                chain_ids.len(),
-                std::thread::available_parallelism().map_or(1, usize::from),
-                memory_bytes,
-            ),
+            None => default_thread_count(chain_ids.len(), memory_bytes),
         };
         self.handler_threads.lock().plan = deal(&chain_ids, thread_count);
         Ok(self.handler_thread_count())
@@ -315,20 +312,16 @@ mod tests {
     const GB: f64 = MEMORY_PER_THREAD_BYTES;
 
     #[test]
-    fn takes_as_many_threads_as_the_chains_the_cores_and_the_memory_allow() {
+    fn takes_as_many_threads_as_the_chains_and_the_memory_allow() {
         assert_eq!(
             [
-                default_thread_count(1, 16, 64. * GB),
-                default_thread_count(8, 1, 64. * GB),
-                default_thread_count(8, 2, 64. * GB),
-                default_thread_count(8, 3, 64. * GB),
-                default_thread_count(8, 4, 4. * GB),
-                default_thread_count(3, 8, 64. * GB),
-                default_thread_count(8, 64, 64. * GB),
-                default_thread_count(8, 64, 2.9 * GB),
-                default_thread_count(8, 64, 0.5 * GB),
+                default_thread_count(1, 64. * GB),
+                default_thread_count(2, 64. * GB),
+                default_thread_count(8, 64. * GB),
+                default_thread_count(8, 2.9 * GB),
+                default_thread_count(8, 0.5 * GB),
             ],
-            [1, 1, 2, 2, 4, 3, 4, 2, 1]
+            [1, 2, 3, 2, 1]
         );
     }
 

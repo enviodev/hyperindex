@@ -4,13 +4,15 @@
 // What the main thread starts it with.
 type workerData = {runId: int, threadIndex: int}
 
-// Told to the main thread, one of the two and once.
+// Told to the main thread.
 @tag("kind")
 type message =
   // Its handlers are loaded and its chains handed over to the run.
   | Ready({})
   // It can't run handlers. It stops after.
   | FailedToLoad({reason: string})
+  // The main thread runs its chains from now on. It stops after.
+  | Ended({})
 
 @module("node:worker_threads") external workerData: Nullable.t<workerData> = "workerData"
 
@@ -57,7 +59,11 @@ let run = async ({runId, threadIndex}) => {
         errHandler->ErrorHandling.log
         fail()
       },
-      ~onExit=() => (),
+      ~onExit=() => {
+        parentPort->postMessage(Ended({}))
+        logger->Logger.flush
+        NodeJs.process->NodeJs.exitWithCode(Success)
+      },
     )
   } {
   | () =>

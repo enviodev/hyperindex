@@ -154,7 +154,8 @@ pub enum HostRequest {
     /// Another handler thread runs the chain from now on, and everything it
     /// changed is written: forget its entities.
     ForgetChain { chain_id: i64 },
-    /// Exit: every chain is processed to its end block and written.
+    /// Exit: every chain is processed to its end block and written, or the
+    /// main thread runs them all from now on.
     Exit,
     /// Every chain is processed and written: send or give up every delivery.
     /// Answered `Done`.
@@ -202,6 +203,8 @@ struct Pending {
     next_request: u32,
     waiting: HashMap<u32, oneshot::Sender<HostAnswer>>,
     stopped: bool,
+    /// What JavaScript had counted when its thread ended, before the run did.
+    counters_at_end: Option<HostCounters>,
 }
 
 pub(crate) struct Host {
@@ -213,6 +216,8 @@ pub(crate) struct Host {
     pending: Mutex<Pending>,
     /// Whether `stop` has run, for whatever waits on it.
     stopped: watch::Sender<bool>,
+    /// How many requests wait for an answer.
+    waiting_count: watch::Sender<usize>,
 }
 
 impl Host {
@@ -229,6 +234,7 @@ impl Host {
             dispatch,
             pending: Mutex::default(),
             stopped: watch::channel(false).0,
+            waiting_count: watch::channel(0).0,
         }
     }
 
@@ -264,6 +270,7 @@ impl Host {
             let id = pending.next_request;
             pending.next_request = pending.next_request.wrapping_add(1);
             pending.waiting.insert(id, sender);
+            self.waiting_count.send_replace(pending.waiting.len());
             request(id)
         };
         self.tell(request);
@@ -272,10 +279,43 @@ impl Host {
 
     /// An answer to a request nothing waits for any more is dropped.
     pub(crate) fn answer(&self, request: u32, answer: HostAnswer) {
-        let sender = self.pending.lock().waiting.remove(&request);
+        let sender = {
+            let mut pending = self.pending.lock();
+            let sender = pending.waiting.remove(&request);
+            self.waiting_count.send_replace(pending.waiting.len());
+            sender
+        };
         if let Some(sender) = sender {
             let _ = sender.send(answer);
         }
+    }
+
+    /// Ends its thread before the run ends, once it has answered everything
+    /// asked of it. What it counted stays readable.
+    pub(crate) async fn end(&self) {
+        // Err is the host dropped, which ends the thread as well.
+        let _ = self
+            .waiting_count
+            .subscribe()
+            .wait_for(|count| *count == 0)
+            .await;
+        let Ok(HostAnswer::Metrics { counters, .. }) = self
+            .ask(|request| HostRequest::ReportMetrics {
+                request,
+                runtime: false,
+            })
+            .await
+        else {
+            return;
+        };
+        self.pending.lock().counters_at_end = Some(counters);
+        self.tell(HostRequest::Exit);
+        self.stop();
+    }
+
+    /// None for a thread that still runs.
+    pub(crate) fn counters_at_end(&self) -> Option<HostCounters> {
+        self.pending.lock().counters_at_end.clone()
     }
 
     /// Drops every waiting request, and releases `dispatch` once what was

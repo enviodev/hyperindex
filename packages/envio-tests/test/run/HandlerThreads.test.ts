@@ -1,6 +1,6 @@
 import { spawn } from "child_process";
 import { createServer, type Server } from "http";
-import { availableParallelism } from "os";
+import { totalmem } from "os";
 import path from "path";
 import { strict as assert } from "assert";
 import { describe, it, vi } from "vitest";
@@ -17,14 +17,14 @@ const HEAD = 10_000;
 const hex = (value: number, bytes?: number) =>
   "0x" + (bytes ? value.toString(16).padStart(bytes * 2, "0") : value.toString(16));
 
-const answer = (method: string, params: unknown[]) => {
+const answer = (head: number, method: string, params: unknown[]) => {
   switch (method) {
     case "eth_blockNumber":
-      return hex(HEAD);
+      return hex(head);
     case "eth_getLogs":
       return [];
     case "eth_getBlockByNumber": {
-      const block = params[0] === "latest" ? HEAD : Number(params[0]);
+      const block = params[0] === "latest" ? head : Number(params[0]);
       return {
         number: hex(block),
         hash: hex(block + 1, 32),
@@ -38,8 +38,11 @@ const answer = (method: string, params: unknown[]) => {
   }
 };
 
-const startRpc = (): Promise<{ server: Server; url: string }> =>
+type Rpc = { server: Server; url: string; setHead: (block: number) => void };
+
+const startRpc = (): Promise<Rpc> =>
   new Promise((resolve) => {
+    let head = HEAD;
     const server = createServer((request, response) => {
       let body = "";
       request.on("data", (chunk) => (body += chunk));
@@ -48,7 +51,7 @@ const startRpc = (): Promise<{ server: Server; url: string }> =>
         const reply = (call: { id: number; method: string; params: unknown[] }) => ({
           jsonrpc: "2.0",
           id: call.id,
-          result: answer(call.method, call.params),
+          result: answer(head, call.method, call.params),
         });
         response.setHeader("content-type", "application/json");
         response.end(JSON.stringify(Array.isArray(asked) ? asked.map(reply) : reply(asked)));
@@ -56,7 +59,11 @@ const startRpc = (): Promise<{ server: Server; url: string }> =>
     });
     server.listen(0, "127.0.0.1", () => {
       const { port } = server.address() as { port: number };
-      resolve({ server, url: `http://127.0.0.1:${port}` });
+      resolve({
+        server,
+        url: `http://127.0.0.1:${port}`,
+        setHead: (block) => (head = block),
+      });
     });
   });
 
@@ -70,13 +77,16 @@ const freePort = (): Promise<number> =>
 
 type Run = { exitCode: number | null; output: string };
 
+const start = (env: Record<string, string>, args: string[]) =>
+  spawn(process.execPath, [ENVIO_BIN, "start", ...args], {
+    cwd: PROJECT_DIR,
+    env: { ...process.env, LOG_STRATEGY: "ecs-console", ENVIO_TUI: "false", ENVIO_HASURA: "false", ...env },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+
 const run = (env: Record<string, string>, args: string[]): Promise<Run> =>
   new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [ENVIO_BIN, "start", "-r", ...args], {
-      cwd: PROJECT_DIR,
-      env: { ...process.env, LOG_STRATEGY: "ecs-console", ENVIO_TUI: "false", ENVIO_HASURA: "false", ...env },
-      stdio: ["ignore", "pipe", "pipe"],
-    });
+    const child = start(env, ["-r", ...args]);
     let output = "";
     child.stdout.on("data", (chunk) => (output += chunk));
     child.stderr.on("data", (chunk) => (output += chunk));
@@ -141,12 +151,12 @@ describe("Handlers of chains that share no entity", () => {
     assert.deepEqual(placement(rows), { chains: everyBlock, processes: 1, threads: 2 }, output);
   });
 
-  it("run on several threads without being asked to, on a machine with the cores for it", async () => {
+  it("run on several threads without being asked to, on a machine with the memory for it", async () => {
     const { exitCode, rows, output } = await runAndRead({});
     assert.equal(exitCode, 0, output);
     assert.deepEqual(
       placement(rows),
-      { chains: everyBlock, processes: 1, threads: availableParallelism() >= 2 ? 2 : 1 },
+      { chains: everyBlock, processes: 1, threads: totalmem() >= 2 * 1024 ** 3 ? 2 : 1 },
       output,
     );
   });
@@ -204,5 +214,111 @@ describe("A handler on a thread beside the main one", () => {
     });
     assert.equal(exitCode, 3, output);
     assert.match(output, /a handler called process\.exit\(3\)/);
+  });
+});
+
+describe("Handlers of chains that have all caught up", () => {
+  it("move to the main thread, and start on it after a restart", async () => {
+    const { server, url, setHead } = await startRpc();
+    const port = await freePort();
+    const pgSchema = TestPgSchema.make();
+    const sql = TestPgSchema.client(undefined, undefined, undefined, undefined, undefined);
+    const env = {
+      ENVIO_PG_SCHEMA: pgSchema,
+      ENVIO_TEST_RPC_URL: url,
+      ENVIO_INDEXER_PORT: `${port}`,
+      ENVIO_DEV_HANDLER_THREADS: "2",
+    };
+    let output = "";
+    const startAtHead = (args: string[]) => {
+      const child = start(env, ["--config", "config.head.yaml", ...args]);
+      child.stdout.on("data", (chunk) => (output += chunk));
+      child.stderr.on("data", (chunk) => (output += chunk));
+      return child;
+    };
+    // Which threads ran the blocks from one to another, and how many blocks
+    // each chain ran.
+    const handled = async (from: number, to: number) => {
+      const rows: { chain: string; blocks: string; mainThread: string; threads: string }[] =
+        await Sql.queryForTests(
+          sql,
+          `SELECT "chainId"::text AS chain, COUNT(*)::text AS blocks,
+                  COUNT(*) FILTER (WHERE "thread" = 0)::text AS "mainThread",
+                  COUNT(DISTINCT "thread")::text AS threads
+           FROM "${pgSchema}"."HandledBlock" WHERE id::int BETWEEN ${from} AND ${to}
+           GROUP BY 1 ORDER BY 1;`,
+        );
+      return rows;
+    };
+    const waitForBlocks = (from: number, to: number) =>
+      vi.waitFor(
+        async () =>
+          assert.deepEqual(
+            (await handled(from, to)).map(({ chain, blocks }) => [chain, Number(blocks)]),
+            [
+              ["1", to - from + 1],
+              ["137", to - from + 1],
+            ],
+            output,
+          ),
+        { timeout: 40_000, interval: 200 },
+      );
+    const stop = (child: ReturnType<typeof start>) =>
+      new Promise<void>((resolve) => {
+        child.on("exit", () => resolve());
+        child.kill("SIGINT");
+      });
+    const allOnMainThread = [
+      { chain: "1", blocks: "10", mainThread: "10", threads: "1" },
+      { chain: "137", blocks: "10", mainThread: "10", threads: "1" },
+    ];
+    let child = startAtHead(["-r"]);
+    try {
+      await waitForBlocks(9801, 10_000);
+      await vi.waitFor(() => assert.match(output, /Handlers run on one thread from now on/), {
+        timeout: 20_000,
+      });
+      setHead(10_010);
+      await waitForBlocks(10_001, 10_010);
+      const runtimeMetrics = await (
+        await fetch(`http://127.0.0.1:${port}/metrics/runtime`)
+      ).text();
+      const metrics = await (await fetch(`http://127.0.0.1:${port}/metrics`)).text();
+      const live = {
+        backfill: (await handled(9801, 10_000)).map((row) => row.mainThread),
+        head: await handled(10_001, 10_010),
+        hasWorkerLabel: /worker="/.test(runtimeMetrics),
+        // Of both threads, the one that ended included.
+        effectCalls: [...metrics.matchAll(/^envio_effect_call_total\{.*\} (\d+)$/gm)]
+          .map((match) => Number(match[1]))
+          .reduce((sum, calls) => sum + calls, 0),
+      };
+      await stop(child);
+
+      output = "";
+      child = startAtHead([]);
+      setHead(10_020);
+      await waitForBlocks(10_011, 10_020);
+      assert.deepEqual(
+        {
+          ...live,
+          afterRestart: await handled(10_011, 10_020),
+          startsThreads: /Handlers run on \d+ threads/.test(output),
+        },
+        {
+          backfill: ["200", "0"],
+          head: allOnMainThread,
+          hasWorkerLabel: false,
+          effectCalls: 420,
+          afterRestart: allOnMainThread,
+          startsThreads: false,
+        },
+        output,
+      );
+    } finally {
+      child.kill("SIGKILL");
+      await TestPgSchema.drop(sql, pgSchema);
+      server.close();
+    }
   });
 });

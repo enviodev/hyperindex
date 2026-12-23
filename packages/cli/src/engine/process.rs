@@ -46,6 +46,8 @@ pub(crate) struct HandlerThread {
     /// its next batch.
     pub(crate) pending_rollback: Option<PendingRollback>,
     pub(crate) stalled_on_fetch: FetchStall,
+    /// Every chain caught up, and the main thread runs them all.
+    pub(crate) has_ended: bool,
 }
 
 /// The batch a handler thread runs after those JavaScript already holds.
@@ -69,6 +71,7 @@ impl HandlerThread {
             processing_requested: false,
             pending_rollback: None,
             stalled_on_fetch: FetchStall::default(),
+            has_ended: false,
         }
     }
 
@@ -85,7 +88,8 @@ const BATCHES_WORTH_A_MOVE: u32 = 2;
 /// thread keeps of a chain are read from storage again on the next one.
 const UNEVEN_MOVE_INTERVAL_MS: f64 = 10_000.;
 
-/// A chain on its way to a handler thread that ran out of work. The thread it
+/// A chain on its way to a handler thread that ran out of work, or to the main
+/// one once every chain has caught up. The thread it
 /// leaves builds nothing more of it, and the move ends once what that thread
 /// ran of it is written: the other one reads the chain's entities from
 /// storage.
@@ -348,6 +352,7 @@ impl IndexerState {
     fn offer_chain(&mut self, lent: &Lent, from_thread_index: usize) {
         let from = &self.handler_threads[from_thread_index];
         if !lent.settings.can_move_chains
+            || self.is_realtime()
             || self.chain_move.is_some()
             || from.chain_indexes.len() < 2
             // Its next batch restores rows of the chains it runs now.
@@ -405,6 +410,61 @@ impl IndexerState {
         self.finish_chain_move(lent);
     }
 
+    /// A caught-up run handles a few events a second, which one thread does
+    /// for a fraction of the memory: moves every chain to the main thread, and
+    /// ends each thread that has none left.
+    fn move_chains_to_main_thread(&mut self, lent: &Lent) {
+        if self.handler_threads[1..]
+            .iter()
+            .all(|thread| thread.has_ended)
+            || !self.is_realtime()
+            || !lent.settings.can_move_chains
+            || self.stopped
+            || self.run_step.is_some()
+            // Whatever a rollback holds waits for its write, which asks again.
+            || self.is_held_by_rollback(0)
+            || self.handler_threads[0].pending_rollback.is_some()
+        {
+            return;
+        }
+        for chain_index in 0..self.chains.len() {
+            let thread_index = self.handler_thread_of(chain_index);
+            if thread_index == 0
+                || self.is_rolling_back(chain_index)
+                || self.handler_threads[thread_index]
+                    .pending_rollback
+                    .is_some()
+            {
+                continue;
+            }
+            self.chain_move = Some(ChainMove {
+                chain_index,
+                to_thread_index: 0,
+            });
+            self.finish_chain_move(lent);
+            if self.chain_move.is_some() {
+                return;
+            }
+        }
+        for thread_index in 1..self.handler_threads.len() {
+            let thread = &mut self.handler_threads[thread_index];
+            if thread.chain_indexes.is_empty() && thread.is_idle() && !thread.has_ended {
+                thread.has_ended = true;
+                self.tasks.push(Task::EndHandlerThread { thread_index });
+            }
+        }
+        if self.handler_threads[1..]
+            .iter()
+            .all(|thread| thread.has_ended)
+        {
+            lent.logger.log(
+                Level::INFO,
+                "Every chain has caught up. Handlers run on one thread from now on.",
+                &json!({}),
+            );
+        }
+    }
+
     fn has_nothing_to_run(&self, lent: &Lent, thread_index: usize) -> bool {
         let thread = &self.handler_threads[thread_index];
         thread.is_idle()
@@ -441,7 +501,7 @@ impl IndexerState {
         });
         lent.chains[chain_index].logger.log(
             Level::DEBUG,
-            "Its handlers run on another thread from now on, which had nothing left to run.",
+            "Its handlers run on another thread from now on.",
             &json!({}),
         );
         self.kick_handler_thread(lent, to_thread_index);
@@ -751,6 +811,7 @@ impl IndexerState {
             Some(RunStep::FinalizingBackfill | RunStep::WritingBeforeExit) => {}
             None => {
                 self.finish_chain_move(lent);
+                self.move_chains_to_main_thread(lent);
                 for thread_index in 0..self.handler_threads.len() {
                     if matches!(
                         self.handler_threads[thread_index].next_batch,
@@ -772,6 +833,7 @@ impl IndexerState {
             }
             self.batch_ended(lent, thread_index, true);
         }
+        self.move_chains_to_main_thread(lent);
     }
 
     fn start_run_step(&mut self, lent: &Lent, step: RunStep) {
