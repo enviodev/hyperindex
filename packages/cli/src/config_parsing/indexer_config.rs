@@ -3454,6 +3454,62 @@ chains:
         );
     }
 
+    #[test]
+    fn a_field_may_be_missing_from_a_response_exactly_when_its_type_is_optional() {
+        // Requiring a field the chain leaves out disables the source, and
+        // letting a required one through hands a handler an undefined its type
+        // rules out.
+        use super::{FieldSelection, SelectedField};
+        use crate::ecosystems::evm::fields::{
+            BlockField, TransactionField, block_field_missing, transaction_field_missing,
+        };
+        use crate::ecosystems::evm::rpc_fields::tx_field_column;
+        use crate::type_schema::TypeIdent;
+        use hypersync_client::simple_types::{Block, Transaction};
+        use itertools::Itertools;
+        use strum::VariantArray;
+
+        let optional_names = |fields: &[SelectedField]| -> Vec<String> {
+            fields
+                .iter()
+                .filter(|field| matches!(field.data_type, TypeIdent::Option(_)))
+                .map(|field| field.name.clone())
+                .sorted()
+                .collect()
+        };
+        let all = FieldSelection::all_evm();
+        let selectable = |fields: &[SelectedField], name: &str| {
+            fields.iter().any(|selected| selected.name == name)
+        };
+        let accepted_missing: (Vec<String>, Vec<String>) = (
+            BlockField::VARIANTS
+                .iter()
+                .filter(|field| block_field_missing(&Block::default(), **field).is_none())
+                .filter_map(|field| field.store_column())
+                .map(|column| column.name().to_string())
+                .filter(|name| selectable(&all.block_fields, name))
+                .sorted()
+                .collect(),
+            TransactionField::VARIANTS
+                .iter()
+                .filter(|field| {
+                    transaction_field_missing(&Transaction::default(), **field).is_none()
+                })
+                .filter_map(|field| tx_field_column(*field))
+                .map(|column| column.name().to_string())
+                .filter(|name| selectable(&all.transaction_fields, name))
+                .sorted()
+                .collect(),
+        );
+        assert_eq!(
+            accepted_missing,
+            (
+                optional_names(&all.block_fields),
+                optional_names(&all.transaction_fields),
+            )
+        );
+    }
+
     // --- validate_entity_storage: per-entity storage routing checks ---
 
     mod entity_storage_validation {
