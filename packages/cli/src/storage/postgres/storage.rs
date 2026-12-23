@@ -656,9 +656,10 @@ impl Storage {
     /// Deletes every row and cached effect output of the chains and brings each
     /// back as `add_chain` does, in one transaction. Sibling processes keep writing
     /// their own chains meanwhile: it only locks these chains' rows and
-    /// partitions. A partition is truncated rather than dropped, which would
-    /// wait on every sibling's transaction to lock the parent table, and last,
-    /// so a query over every chain waits on that lock only briefly.
+    /// partitions. Dropping a partition would wait on every sibling's
+    /// transaction to lock the parent table, so it is truncated and its own
+    /// indexes dropped, which leaves it as good as new for the backfill. Both
+    /// come last, so a query over every chain waits on their locks only briefly.
     pub(crate) async fn reset_chains(&self, inputs: &[AddChain]) -> Result<()> {
         let schema = self.schema();
         let chain_ids = inputs
@@ -678,10 +679,19 @@ impl Storage {
             .chain(entity_histories)
             .filter_map(|spec| delete_chains_query(spec, schema, &chain_ids))
             .collect::<Vec<_>>();
-        let mut emptied = self
+        let partitions = self
             .partitioned_entities()
             .flat_map(|entity| chain_ids.iter().map(|&id| entity.partition_table_name(id)))
             .collect::<Vec<_>>();
+        let (index_drops, _) = self
+            .client
+            .query(&internal::drop_partition_indexes(schema, &partitions), &[])
+            .await?;
+        let index_drops = index_drops
+            .iter()
+            .map(|row| cell::<String>(row, 0))
+            .collect::<Result<Vec<_>>>()?;
+        let mut emptied = partitions;
         emptied.extend(
             self.effect_cache_names(|cache| cache.belongs_to(&chain_ids))
                 .await?
@@ -699,6 +709,9 @@ impl Storage {
             }
             if let Some(truncate) = truncate_query(schema, &emptied) {
                 transaction.batch(&truncate).await?;
+            }
+            for index_drop in &index_drops {
+                transaction.batch(index_drop).await?;
             }
             anyhow::Ok(())
         }

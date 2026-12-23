@@ -317,6 +317,51 @@ describe("envio start --chain --reset", () => {
     },
   )
 
+  // Backfilling into a table that keeps its indexes is several times slower.
+  scenario->Scenario.it(
+    "drops the chain's indexes and builds them again once it has caught up",
+    ~unsupported=[{backend: #clickhouse, reason: "asserts against a Postgres entity table"}],
+    ~sources=[{chain: 1}, {chain: 137}],
+    ~supervised=false,
+    async (~t, ~indexer, ~source) => {
+      let indexes = async () => {
+        let rows: array<{
+          "name": string,
+        }> = await indexer.postgresClient()->Sql.queryForTests(
+          `SELECT tablename || ' ' || regexp_replace(indexdef, '.* USING ', '') AS "name" FROM pg_indexes
+           WHERE schemaname = '${indexer.pgSchema}' AND tablename IN ('Token', 'Token$1', 'Token$137') ORDER BY 1`,
+        )
+        rows->Array.map(row => row["name"])
+      }
+      // Each chain has its own process from the start, so its indexes are on its partition.
+      let one = await indexer.restart(~chains=[ChainId.fromInt(1)], ())
+      await source(1)->indexToHead(~blockNumber=5)
+      await one.waitUntilReady()
+      let other = await one.restart(~chains=chain137, ())
+      await source(137)->indexToHead(~blockNumber=5)
+      await other.waitUntilReady()
+      let before = await indexes()
+
+      let reset = await other.restart(~chains=chain137, ~reset=true, ())
+      let emptied = await indexes()
+      await source(137)->indexToHead(~blockNumber=3)
+      await reset.waitUntilReady()
+
+      let withoutOwner = names => names->Array.filter(name => name !== "Token$137 btree (owner)")
+      t.expect((before, emptied, await indexes())).toEqual((
+        [
+          "Token btree (id, \"chainId\")",
+          "Token$1 btree (id, \"chainId\")",
+          "Token$1 btree (owner)",
+          "Token$137 btree (id, \"chainId\")",
+          "Token$137 btree (owner)",
+        ],
+        before->withoutOwner,
+        before,
+      ))
+    },
+  )
+
   // As `envio start -r` does for every chain: the outputs saved in
   // `.envio/cache` are loaded again, and the rest are gone.
   scenario->Scenario.it(
