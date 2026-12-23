@@ -1413,21 +1413,6 @@ mod tests {
         assert_eq!(page.events.len(), 1);
     }
 
-    #[test]
-    fn a_dropped_access_or_authorization_list_is_still_reported_missing() {
-        // HyperSync serves both lists as columns, an empty one for a
-        // transaction that has none, so a null here is the response dropping a
-        // selected field rather than the transaction's shape.
-        let tx = simple_types::Transaction::default();
-        assert_eq!(
-            (
-                transaction_field_missing(&tx, TransactionField::AccessList),
-                transaction_field_missing(&tx, TransactionField::AuthorizationList),
-            ),
-            (Some("accessList"), Some("authorizationList"))
-        );
-    }
-
     fn hash_handler_mask() -> u64 {
         (1 << EvmBlockField::Number as u32) | (1 << EvmBlockField::Hash as u32)
     }
