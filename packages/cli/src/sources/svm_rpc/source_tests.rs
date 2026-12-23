@@ -12,7 +12,6 @@ use crate::chain_buffer::selection::svm::{
 };
 use crate::chain_buffer::tables::svm::SvmTransactionCounts;
 use crate::chain_buffer::{ChainBufferConfig, RegistrationsInput};
-use crate::clock::VirtualClock;
 use crate::sources::svm_hypersync::{SvmClientConfig, SvmHyperSyncClient};
 use crate::sources::testing::mock_rpc_server::{MockRpcServer, Reply, expect};
 
@@ -87,11 +86,8 @@ fn buffer() -> ChainBuffer {
 }
 
 fn client_at(url: String) -> SvmRpcClient {
-    client_on(url, Arc::new(crate::clock::SystemClock::new()))
-}
-
-fn client_on(url: String, clock: Arc<dyn Clock>) -> SvmRpcClient {
-    SvmRpcClient::new(SvmRpcClientConfig { url, headers: None }, &buffer(), clock).unwrap()
+    let clock = Arc::new(crate::clock::SystemClock::new());
+    SvmRpcClient::new(url, None, &buffer(), clock).unwrap()
 }
 
 /// A base58 32-byte value, a different one for each number.
@@ -145,8 +141,18 @@ fn once(first: Reply, then: Reply) -> Reply {
 /// skipped.
 fn provider(slots: Vec<(u64, Reply)>) -> MockRpcServer {
     let slots: BTreeMap<u64, Reply> = slots.into_iter().collect();
+    let with_block: Vec<u64> = slots.keys().copied().collect();
     MockRpcServer::new(vec![
         expect("getSlot", Reply::Result(json!(20))).times(1_000),
+        expect(
+            "getBlocksWithLimit",
+            Reply::dynamic(move |request| {
+                let from = request.params[0].as_u64().unwrap();
+                let next = with_block.iter().find(|slot| **slot >= from);
+                Reply::Result(json!(next.into_iter().collect::<Vec<_>>()))
+            }),
+        )
+        .times(1_000),
         expect(
             "getBlock",
             Reply::dynamic(move |request| {
@@ -165,20 +171,20 @@ fn provider(slots: Vec<(u64, Reply)>) -> MockRpcServer {
 /// it.
 async fn next_slot(slots: Vec<(u64, Reply)>, to_slot: i64) -> Result<i64, String> {
     let provider = provider(slots);
-    read_page(&client_at(provider.url()), to_slot).await
+    read_page(&client_at(provider.url()), 10, to_slot).await
 }
 
-async fn read_page(client: &SvmRpcClient, to_slot: i64) -> Result<i64, String> {
+async fn read_page(client: &SvmRpcClient, from_slot: i64, to_slot: i64) -> Result<i64, String> {
     let (result, _) = client
         .get_items(
             ItemsQuery {
-                from_slot: 10,
+                from_slot,
                 to_slot: Some(to_slot),
                 on_event_registration_indexes: vec![0],
                 on_block_registration_indexes: vec![],
                 reorgable_from: None,
             },
-            20,
+            200,
         )
         .await
         .unwrap();
@@ -244,6 +250,11 @@ async fn a_page_covers_the_slots_its_linked_blocks_prove() {
             vec![(10, block(10, 9)), (11, block_on(11, 10, 99))],
             12,
         ),
+        (
+            "a block midway was left by the chain",
+            vec![(10, block(10, 9)), (11, block(11, 10)), (12, block(12, 10))],
+            12,
+        ),
     ];
     let mut covered = Vec::new();
     for (name, slots, to_slot) in cases {
@@ -267,9 +278,17 @@ async fn a_page_covers_the_slots_its_linked_blocks_prove() {
             ("a request midway is throttled", Ok(11)),
             ("a request midway is throttled for a moment", Ok(13)),
             ("a block midway names a missing slot as its parent", Ok(11)),
-            ("a block midway is of another fork", Ok(11)),
+            ("a block midway is of another fork", Err(r#"Backoff { message: "The RPC provider answered with blocks of two forks: the block of slot 11 isn't built on the one before it", backoff_millis: None, cause: None }"#.to_string())),
+            ("a block midway was left by the chain", Ok(11)),
         ]
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_first_block_of_the_chain_is_its_own_parent() {
+    let provider = provider(vec![(0, block(0, 0)), (1, block(1, 0))]);
+    let next_slot = read_page(&client_at(provider.url()), 0, 1).await;
+    assert_eq!(next_slot, Ok(2));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -299,8 +318,8 @@ async fn a_first_slot_that_fails_says_what_to_do() {
             r#"WrongSourceForQuery { message: "The RPC provider no longer has the block of slot 10: Block 10 cleaned up. Use an RPC with the chain's full history to index old slots" }"#,
             r#"Unusable { message: "The RPC provider doesn't serve getBlock: Transaction history is not available. Use an RPC that does", block_number: Some(10) }"#,
             r#"WrongSourceForQuery { message: "The block of slot 10 has a transaction of a version newer than 1, the last one the RPC source reads. Update envio to index it from the RPC" }"#,
-            r#"Backoff { message: "getBlock of slot 10 failed with JSON-RPC error -32005: Node is unhealthy", backoff_millis: None, cause: None }"#,
-            r#"Backoff { message: "The RPC provider has no block for slot 10, though the block of slot 11 was built on it", backoff_millis: None, cause: None }"#,
+            r#"Backoff { message: "getBlock of slot 10 failed: JSON-RPC error -32005: Node is unhealthy", backoff_millis: None, cause: None }"#,
+            r#"BehindHead { block_number: 10 }"#,
             r#"BehindHead { block_number: 10 }"#,
         ]
     );
@@ -311,8 +330,8 @@ async fn pages_share_the_blocks_they_read_until_a_reorg() {
     let provider = provider(vec![(10, block(10, 9)), (11, block(11, 10))]);
     let client = client_at(provider.url());
     let read_twice = async || {
-        let pages = futures_util::join!(read_page(&client, 11), read_page(&client, 11));
-        let later = read_page(&client, 11).await;
+        let pages = futures_util::join!(read_page(&client, 10, 11), read_page(&client, 10, 11));
+        let later = read_page(&client, 10, 11).await;
         (pages, later, provider.params_of("getBlock").len())
     };
     let before = read_twice().await;
@@ -332,54 +351,30 @@ async fn a_block_of_another_fork_is_read_again() {
         (11, once(block_on(11, 10, 99), block(11, 10))),
     ]);
     let client = client_at(provider.url());
-    let pages = (read_page(&client, 11).await, read_page(&client, 11).await);
-    assert_eq!(pages, (Ok(11), Ok(12)));
+    let pages = (
+        read_page(&client, 10, 11).await,
+        read_page(&client, 10, 11).await,
+    );
+    assert_eq!((pages.0.is_err(), pages.1), (true, Ok(12)));
 }
 
-// Handlers wait for whole pages, so a provider too slow for a page's range gets
-// a shorter page, of everything it was asked for. A hash lookup cut short would
-// only be asked again from its start, so it takes the time it needs.
+// Handlers wait for whole pages, so one asks for what goes out in two rounds. A
+// hash lookup is only good whole.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_slow_provider_shortens_a_page_but_no_hash_lookup() {
-    let clock = VirtualClock::new(1);
-    let slots = (10..=109)
-        .map(|slot| {
-            let clock = clock.clone();
-            let answer = block(slot, slot - 1);
-            let reply = Reply::dynamic(move |_| {
-                let until = clock.begin_advance(1_000.);
-                clock.end_advance(until);
-                answer.clone()
-            });
-            (slot, reply)
-        })
-        .collect();
-    let provider = provider(slots);
-    let client = client_on(provider.url(), Arc::new(clock));
-    let (result, _) = client
-        .get_items(
-            ItemsQuery {
-                from_slot: 10,
-                to_slot: Some(109),
-                on_event_registration_indexes: vec![0],
-                on_block_registration_indexes: vec![],
-                reorgable_from: None,
-            },
-            200,
-        )
-        .await
-        .unwrap();
-    let next_slot = result.unwrap().0.next_slot;
-    let requested = i64::try_from(provider.params_of("getBlock").len()).unwrap();
+async fn a_page_is_as_long_as_the_provider_takes_requests_but_a_hash_lookup_whole() {
+    let slots = (10..=109).map(|slot| (slot, block(slot, slot - 1)));
+    let provider = provider(slots.collect());
+    let client = client_at(provider.url());
+    let first_page = read_page(&client, 10, 109).await;
+    let requested = provider.params_of("getBlock").len();
     let (hashes, _) = client.get_block_hashes(&[10, 109]).await;
     assert_eq!(
         (
-            next_slot < 109,
-            next_slot - 10 == requested,
+            first_page,
+            requested,
             hashes.unwrap().missing_hashes((10..=109).collect()),
         ),
-        (true, true, vec![]),
-        "covered up to {next_slot} with {requested} requests"
+        (Ok(30), 20, vec![]),
     );
 }
 
@@ -515,6 +510,9 @@ fn block_with_transactions() -> Value {
                         format!("Program {TOKEN_PROGRAM} success"),
                         format!("Program return: {} AQ==", hash(3)),
                         format!("Program {} success", hash(3)),
+                        "Log truncated",
+                        // Of a call whose `invoke` line was cut.
+                        "Program log: short enough to still fit",
                     ],
                     "preTokenBalances": [
                         {
@@ -575,16 +573,19 @@ fn a_block_becomes_the_rows_hypersync_answers_with() {
     .unwrap();
 
     let token_program: Address = TOKEN_PROGRAM.parse().unwrap();
-    let transfer = |path: &[u32], data: &[u8]| simple::InstructionCall {
-        slot: Some(10),
-        transaction_index: Some(1),
-        instruction_address: Some(path.to_vec()),
-        executing_account: Some(token_program),
-        account_arguments: Some(vec![address(1), address(2)]),
-        data: Some(data.to_vec()),
-        is_inner: Some(path.len() > 1),
-        tx_success: Some(true),
-        ..Default::default()
+    let transfer = |path: &[u32], data: &[u8]| block::SelectedCall {
+        call: simple::InstructionCall {
+            slot: Some(10),
+            transaction_index: Some(1),
+            instruction_address: Some(path.to_vec()),
+            executing_account: Some(token_program),
+            account_arguments: Some(vec![address(1), address(2)]),
+            data: Some(data.to_vec()),
+            is_inner: Some(path.len() > 1),
+            tx_success: Some(true),
+            ..Default::default()
+        },
+        registrations: vec![0],
     };
     let log = |path: &[u32], kind: LogKind, message: String| simple::Log {
         slot: Some(10),
@@ -743,7 +744,7 @@ async fn live_rpc_reads_the_rows_hypersync_has() {
     let mut rows = match rpc.blocks.read(slot, Detail::Transactions).await {
         Ok(Some(rows)) => BlockRows::clone(&rows),
         Ok(None) => panic!("slot {slot} was skipped, run it again"),
-        Err(error) => panic!("{:?}", error.to_failure()),
+        Err(failure) => panic!("{failure:?}"),
     };
     // Beside `include_all_blocks`, HyperSync answers with the accounts of every
     // transaction of the block, which no page keeps.
@@ -777,7 +778,11 @@ async fn live_rpc_reads_the_rows_hypersync_has() {
     let mut read = simple::SolanaResponse {
         blocks: vec![rows.block],
         transactions: rows.transactions,
-        instruction_calls: rows.instruction_calls,
+        instruction_calls: rows
+            .instruction_calls
+            .into_iter()
+            .map(|selected| selected.call)
+            .collect(),
         logs: rows.logs,
         account_activity: rows.account_activity,
         ..Default::default()

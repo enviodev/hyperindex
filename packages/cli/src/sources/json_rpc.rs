@@ -13,7 +13,7 @@ use std::collections::HashMap;
 use std::time::Instant;
 
 use crate::sources::evm_rpc::classify::is_rate_limited;
-use crate::sources::request_pacer::{Order, RequestPacer};
+use crate::sources::request_pacer::RequestPacer;
 use crate::sources::request_stats::{RequestStat, Stats};
 
 /// JSON-RPC level errors are kept separate from transport/parse failures:
@@ -83,20 +83,7 @@ struct JsonRpcResponse {
     error: Option<JsonRpcErrorObject>,
 }
 
-/// A response that answers, read in one pass: a full block is megabytes, and
-/// going over it twice doubles what it costs. Any other response fails to read
-/// as this, and is read again to tell what it is.
-#[derive(Deserialize)]
-#[serde(bound = "T: DeserializeOwned")]
-struct Answer<T> {
-    // Read this way, a missing result is no answer even where `T` takes null.
-    #[serde(deserialize_with = "T::deserialize")]
-    result: T,
-    #[serde(default)]
-    error: (),
-}
-
-/// A provider that ignores the header answers with the body as it is.
+/// A provider may ignore `Accept-Encoding` and send the body as it is.
 fn decompressed(body: bytes::Bytes, is_gzip: bool) -> std::io::Result<bytes::Bytes> {
     if !is_gzip {
         return Ok(body);
@@ -105,6 +92,10 @@ fn decompressed(body: bytes::Bytes, is_gzip: bool) -> std::io::Result<bytes::Byt
     flate2::read::MultiGzDecoder::new(&body[..]).read_to_end(&mut decompressed)?;
     Ok(decompressed.into())
 }
+
+/// High enough to keep a healthy provider's pipe full, low enough that what a
+/// page asks for stays a queue rather than a stampede.
+pub(crate) const MAX_CONCURRENT_REQUESTS: usize = 100;
 
 pub(crate) struct JsonRpcClient {
     http: reqwest::Client,
@@ -125,12 +116,6 @@ pub(crate) struct JsonRpcClient {
 }
 
 impl JsonRpcClient {
-    /// High enough to keep a healthy provider's pipe full, low enough that the
-    /// burst above stays a queue rather than a stampede.
-    pub(crate) const fn default_max_concurrent_requests() -> usize {
-        100
-    }
-
     pub(crate) fn new(
         url: String,
         request_timeout_millis: u64,
@@ -189,44 +174,13 @@ impl JsonRpcClient {
         method: &str,
         params: serde_json::Value,
     ) -> Result<T, RpcError> {
-        self.request_in_order(stat_method, method, params, 0, false)
-            .await
-    }
-
-    /// A read of one of many like it, such as every block of a range: the
-    /// lowest `order` waiting goes out first, and how long it takes tells the
-    /// pacer how loaded the provider is.
-    pub(crate) async fn bulk_request<T: DeserializeOwned>(
-        &self,
-        method: &str,
-        params: serde_json::Value,
-        order: Order,
-    ) -> Result<T, RpcError> {
-        self.request_in_order(method, method, params, order, true)
-            .await
-    }
-
-    /// How many requests this source has out at once.
-    pub(crate) fn window(&self) -> usize {
-        self.pacer.window()
-    }
-
-    async fn request_in_order<T: DeserializeOwned>(
-        &self,
-        stat_method: &str,
-        method: &str,
-        params: serde_json::Value,
-        order: Order,
-        is_bulk: bool,
-    ) -> Result<T, RpcError> {
         loop {
             // Queueing is not part of how long a request took, so the turn is
             // taken before the clock starts.
-            let turn = self.pacer.turn(order).await;
-            let started_at = self.pacer.now();
+            let turn = self.pacer.turn().await;
+            let narrowings = turn.narrowings;
             let started = Instant::now();
             let response = self.exchange(method, &params).await;
-            let latency = started.elapsed();
             // Decoding what came back is this process's work, not the
             // provider's, so the next queued request gets the turn before it
             // starts.
@@ -235,23 +189,26 @@ impl JsonRpcClient {
             self.stats
                 .record(stat_method, started.elapsed().as_secs_f64());
             match &result {
-                Ok(_) => self
-                    .pacer
-                    .answered(is_bulk.then_some(latency.as_secs_f64() * 1000.)),
+                Ok(_) => self.pacer.answered(),
                 Err(RpcError::RateLimited {
                     retry_after_millis, ..
                 }) => {
-                    if self.pacer.refused(started_at, *retry_after_millis) {
+                    if self.pacer.refused(narrowings, *retry_after_millis) {
                         continue;
                     }
                 }
-                Err(RpcError::Timeout(_)) => self.pacer.timed_out(started_at),
+                Err(RpcError::Timeout(_)) => self.pacer.timed_out(narrowings),
                 Err(
                     RpcError::JsonRpc { .. } | RpcError::MalformedResponse(_) | RpcError::Other(_),
                 ) => {}
             }
             return result;
         }
+    }
+
+    /// How many requests may be out at once now.
+    pub(crate) fn window(&self) -> usize {
+        self.pacer.window()
     }
 
     async fn exchange(
@@ -279,8 +236,10 @@ impl JsonRpcClient {
                         self.request_timeout_millis
                     ))
                 } else {
+                    // Its message names the URL, which can hold an API key.
                     RpcError::Other(
-                        anyhow::Error::new(err).context(format!("send {method} request")),
+                        anyhow::Error::new(err.without_url())
+                            .context(format!("send {method} request")),
                     )
                 }
             })?;
@@ -303,7 +262,8 @@ impl JsonRpcClient {
             .is_some_and(|encoding| encoding.as_bytes().eq_ignore_ascii_case(b"gzip"));
         let bytes = response.bytes().await.map_err(|err| {
             let timed_out = err.is_timeout();
-            let err = anyhow::Error::new(err).context(format!("read {method} response body"));
+            let err = anyhow::Error::new(err.without_url())
+                .context(format!("read {method} response body"));
             if timed_out {
                 RpcError::Timeout(err)
             } else {
@@ -341,9 +301,6 @@ impl Response {
                 anyhow::Error::new(err).context(format!("decompress {method} response body")),
             )
         })?;
-        if let Ok(Answer { result, error: () }) = serde_json::from_slice(&bytes) {
-            return Ok(result);
-        }
         // Providers report JSON-RPC errors under non-200 statuses too (e.g.
         // 429/400), so parse the body first and fall back to the HTTP status
         // only when there's no JSON-RPC envelope to read. A 429 is still
@@ -422,6 +379,24 @@ mod tests {
         assert_eq!(
             crate::test_tls::protocol_negotiated_by(http_client_builder()).await,
             Some(b"http/1.1".to_vec())
+        );
+    }
+
+    // Its error is logged, and many providers take the key in the URL.
+    #[tokio::test]
+    async fn a_request_that_fails_to_send_names_no_api_key() {
+        let client = JsonRpcClient::new(
+            "http://127.0.0.1:1/?api-key=secret".to_string(),
+            1_000,
+            RequestPacer::fixed(1),
+            None,
+        )
+        .unwrap();
+        let answer = client.request::<u64>("getSlot", json!([])).await;
+        let message = answer.unwrap_err().to_string();
+        assert!(
+            message.starts_with("send getSlot request: ") && !message.contains("secret"),
+            "{message}"
         );
     }
 

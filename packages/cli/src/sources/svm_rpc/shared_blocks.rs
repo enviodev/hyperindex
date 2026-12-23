@@ -12,8 +12,9 @@ use serde_json::json;
 use tokio::sync::oneshot;
 
 use super::block::{BlockRows, RpcBlock, TransactionQuery};
-use super::{MAX_TRANSACTION_VERSION, NO_BLOCK_CODES, ReadError};
+use super::{MAX_TRANSACTION_VERSION, NO_BLOCK_CODES, request_failure};
 use crate::clock::Clock;
+use crate::sources::failure::{SourceFailure, backoff};
 use crate::sources::inflight::Inflight;
 use crate::sources::json_rpc::{JsonRpcClient, RpcError};
 
@@ -30,7 +31,7 @@ pub(super) enum Detail {
 }
 
 /// `None` where the provider has no block for the slot.
-pub(super) type SlotRead = Result<Option<Arc<BlockRows>>, Arc<ReadError>>;
+pub(super) type SlotRead = Result<Option<Arc<BlockRows>>, SourceFailure>;
 
 #[derive(Default)]
 struct KeptBlocks {
@@ -132,10 +133,9 @@ impl SharedBlocks {
         }));
         async move {
             received.await.unwrap_or_else(|_| {
-                Err(Arc::new(ReadError::Undecodable {
-                    slot,
-                    error: anyhow::anyhow!("the read stopped before it answered"),
-                }))
+                Err(backoff(format!(
+                    "The read of slot {slot} stopped before it answered"
+                )))
             })
         }
     }
@@ -153,18 +153,13 @@ async fn request_block(
         "maxSupportedTransactionVersion": MAX_TRANSACTION_VERSION,
         "rewards": false,
     }]);
-    let answer = if query.is_some() {
-        rpc.bulk_request::<Option<RpcBlock>>("getBlock", params, slot)
-            .await
-    } else {
-        rpc.request("getBlock", params).await
-    };
-    match answer {
+    let method = "getBlock";
+    match rpc.request::<Option<RpcBlock>>(method, params).await {
         Ok(Some(block)) => BlockRows::read(slot, block, query)
             .map(|rows| Some(Arc::new(rows)))
-            .map_err(|error| Arc::new(ReadError::Undecodable { slot, error })),
+            .map_err(|error| backoff(format!("Can't read the block of slot {slot}: {error:#}"))),
         Ok(None) => Ok(None),
         Err(RpcError::JsonRpc { code, .. }) if NO_BLOCK_CODES.contains(&code) => Ok(None),
-        Err(error) => Err(Arc::new(ReadError::Request { slot, error })),
+        Err(error) => Err(request_failure(method, slot, &error)),
     }
 }

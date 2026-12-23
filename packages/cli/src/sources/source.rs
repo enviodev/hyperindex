@@ -15,7 +15,7 @@ use serde_json::json;
 use super::data_source::{DataSource, SourceBug};
 use super::evm_hypersync::{self, EvmHyperSyncClient, config::SerializationFormat};
 use super::evm_rpc::{EvmRpcClient, EvmRpcClientConfig, NextPageParams};
-use super::failure::{ClientError, SourceFailure, block_u32};
+use super::failure::{ClientError, SourceFailure, backoff, block_u32};
 use super::fuel_hypersync::{self, FuelHyperSyncClient};
 use super::heights::feed::{HeightDone, HeightOutcome, HeightSource, HeightStream, StreamHandle};
 use super::heights::hypersync_sse::HyperSyncSse;
@@ -24,7 +24,7 @@ use super::heights::stream::{self, StreamSink, Transport};
 use super::request_stats::RequestStat;
 use super::svm_hypersync::{self, SvmHyperSyncClient};
 use super::svm_page;
-use super::svm_rpc::{SvmRpcClient, SvmRpcClientConfig};
+use super::svm_rpc::SvmRpcClient;
 use crate::address_store::AddressSet;
 use crate::chain_buffer::page::Page;
 use crate::chain_buffer::{ChainBuffer, Ecosystem};
@@ -420,13 +420,13 @@ async fn fetch_block_hashes(
     {
         let (result, request_stats) = match &*client {
             SourceClient::EvmHyperSync(client) => {
-                described(client.get_block_hashes(&block_numbers).await)
+                with_source_failure(client.get_block_hashes(&block_numbers).await)
             }
             SourceClient::SvmHyperSync(client) => {
-                described(client.get_block_hashes(&block_numbers).await)
+                with_source_failure(client.get_block_hashes(&block_numbers).await)
             }
             SourceClient::EvmRpc(client) => {
-                described(client.get_block_hashes(&block_numbers).await)
+                with_source_failure(client.get_block_hashes(&block_numbers).await)
             }
             SourceClient::SvmRpc(client) => client.get_block_hashes(&block_numbers).await,
             SourceClient::FuelHyperSync(_) => (
@@ -449,8 +449,8 @@ async fn fetch_block_hashes(
     }
 }
 
-/// A client's answer with its error as what it means for the caller.
-fn described(
+/// The answer of a client that leaves its errors for the source to classify.
+fn with_source_failure(
     (result, request_stats): (Result<Page, ClientError>, Vec<RequestStat>),
 ) -> (Result<Page, SourceFailure>, Vec<RequestStat>) {
     (
@@ -628,15 +628,6 @@ impl HeightStream for HeightSubscriptionTarget {
     }
 }
 
-/// Retry an error nothing classified, with the caller's schedule.
-fn backoff(message: String) -> SourceFailure {
-    SourceFailure::Backoff {
-        message,
-        backoff_millis: None,
-        cause: None,
-    }
-}
-
 /// What a client error means for the caller. `other` describes an error the
 /// client couldn't classify, from its message.
 fn describe(error: ClientError, other: impl FnOnce(String) -> SourceFailure) -> SourceFailure {
@@ -762,10 +753,8 @@ pub(crate) fn make_chain_sources(
                 chain_logger.clone(),
             )?)),
             Ecosystem::Svm => SourceClient::SvmRpc(SvmRpcClient::new(
-                SvmRpcClientConfig {
-                    url: rpc.url,
-                    headers: rpc.headers,
-                },
+                rpc.url,
+                rpc.headers,
                 buffer,
                 clock.clone(),
             )?),

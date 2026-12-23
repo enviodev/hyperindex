@@ -5,13 +5,11 @@ use std::collections::{HashMap, HashSet};
 
 use anyhow::{Context, Result};
 use hypersync_client_solana::simple_types::{self as simple, Address, Hash, LogKind};
-use hypersync_solana_net_types::query::InstructionSelection;
 use serde::Deserialize;
 use serde::de::IgnoredAny;
 
 use crate::chain_buffer::selection::svm::BuiltSelection;
-use crate::chain_buffer::tables::svm::SvmTransactionCounts;
-use crate::hex::to_hex;
+use crate::chain_buffer::tables::svm::{InstructionView, SvmTransactionCounts};
 
 const VOTE_PROGRAM: &str = "Vote111111111111111111111111111111111111111";
 
@@ -131,14 +129,20 @@ impl TransactionQuery {
     pub(super) fn new(built: BuiltSelection) -> Self {
         TransactionQuery {
             programs: built
-                .instruction_selections
+                .instructions
                 .iter()
-                .flat_map(|selection| &selection.executing_account)
-                .map(|program| program.to_string())
+                .map(|selected| selected.instruction.program_id.clone())
                 .collect(),
             built,
         }
     }
+}
+
+/// A call and the registrations whose filters let it through, by index.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct SelectedCall {
+    pub(super) call: simple::InstructionCall,
+    pub(super) registrations: Vec<i64>,
 }
 
 /// One block's rows, of its transactions only the ones the query matches.
@@ -151,7 +155,7 @@ pub(super) struct BlockRows {
     pub(super) parent_hash: Hash,
     pub(super) counts: SvmTransactionCounts,
     pub(super) transactions: Vec<simple::Transaction>,
-    pub(super) instruction_calls: Vec<simple::InstructionCall>,
+    pub(super) instruction_calls: Vec<SelectedCall>,
     pub(super) logs: Vec<simple::Log>,
     pub(super) account_activity: Vec<simple::AccountActivity>,
 }
@@ -224,22 +228,15 @@ impl BlockRows {
             .unwrap_or(&no_loaded_addresses);
         // The list a transaction's account indexes address: its own keys, then
         // the lookup tables' writable and readonly ones.
-        let key_texts = || {
-            message
-                .account_keys
-                .iter()
-                .chain(&loaded.writable)
-                .chain(&loaded.readonly)
-        };
-        if !key_texts().any(|key| query.programs.contains(key)) {
+        let keys: Vec<&String> = message
+            .account_keys
+            .iter()
+            .chain(&loaded.writable)
+            .chain(&loaded.readonly)
+            .collect();
+        if !keys.iter().any(|key| query.programs.contains(*key)) {
             return Ok(());
         }
-        let keys = key_texts()
-            .map(|key| {
-                key.parse::<Address>()
-                    .map_err(|error| anyhow::anyhow!("account key {key:?}: {error}"))
-            })
-            .collect::<Result<Vec<_>>>()?;
         let key = |position: usize| {
             keys.get(position)
                 .copied()
@@ -250,51 +247,61 @@ impl BlockRows {
         let mut selected = Vec::new();
         for (path, instruction) in &calls {
             let program = key(instruction.program_id_index)?;
-            if !query
-                .built
-                .instruction_selections
-                .iter()
-                .any(|selection| selection.executing_account.contains(&program))
-            {
+            if !query.programs.contains(program) {
                 continue;
             }
-            let call = simple::InstructionCall {
-                slot: Some(self.slot),
-                transaction_index: Some(index),
-                instruction_address: Some(path.clone()),
-                executing_account: Some(program),
-                account_arguments: Some(
-                    instruction
-                        .accounts
-                        .iter()
-                        .map(|position| key(*position))
-                        .collect::<Result<_>>()?,
-                ),
-                data: Some(
-                    bs58::decode(&instruction.data)
-                        .into_vec()
-                        .context("instruction data")?,
-                ),
-                is_inner: Some(path.len() > 1),
-                tx_success: Some(true),
-                ..Default::default()
+            let data = bs58::decode(&instruction.data)
+                .into_vec()
+                .context("instruction data")?;
+            let view = InstructionView {
+                slot: self.slot,
+                transaction_index: index,
+                path: 0,
+                program_id: program,
+                accounts: instruction
+                    .accounts
+                    .iter()
+                    .map(|position| key(*position).cloned())
+                    .collect::<Result<_>>()?,
+                data: &data,
+                is_inner: path.len() > 1,
+                logs: None,
             };
-            if query
-                .built
-                .instruction_selections
-                .iter()
-                .any(|selection| selects(selection, &call))
-            {
-                selected.push(call);
+            let registrations = query.built.registrations_selecting(&view);
+            if registrations.is_empty() {
+                continue;
             }
+            selected.push(SelectedCall {
+                call: simple::InstructionCall {
+                    slot: Some(self.slot),
+                    transaction_index: Some(index),
+                    instruction_address: Some(path.clone()),
+                    executing_account: Some(address(program)?),
+                    account_arguments: Some(
+                        view.accounts
+                            .iter()
+                            .map(|account| address(account))
+                            .collect::<Result<_>>()?,
+                    ),
+                    is_inner: Some(view.is_inner),
+                    tx_success: Some(true),
+                    data: Some(data),
+                    ..Default::default()
+                },
+                registrations,
+            });
         }
         if selected.is_empty() {
             return Ok(());
         }
         self.instruction_calls.extend(selected);
+        let addresses = keys
+            .iter()
+            .map(|key| address(key))
+            .collect::<Result<Vec<_>>>()?;
 
         if !query.built.transaction_columns.is_empty() {
-            let (own_keys, loaded_keys) = keys.split_at(message.account_keys.len());
+            let (own_keys, loaded_keys) = addresses.split_at(message.account_keys.len());
             let (writable, readonly) = loaded_keys.split_at(loaded.writable.len());
             self.transactions.push(simple::Transaction {
                 slot: Some(self.slot),
@@ -320,7 +327,7 @@ impl BlockRows {
             let programs: Vec<(&[u32], &str)> = calls
                 .iter()
                 .filter_map(|(path, instruction)| {
-                    let program = key_texts().nth(instruction.program_id_index)?;
+                    let program = key(instruction.program_id_index).ok()?;
                     Some((path.as_slice(), program.as_str()))
                 })
                 .collect();
@@ -338,7 +345,7 @@ impl BlockRows {
                 ));
         }
         if !query.built.account_activity_columns.is_empty() {
-            let activity = account_activity(message, loaded, meta, &keys)?;
+            let activity = account_activity(message, loaded, meta, &addresses)?;
             self.account_activity
                 .extend(activity.into_iter().map(|row| simple::AccountActivity {
                     slot: Some(self.slot),
@@ -376,47 +383,9 @@ impl Message {
     }
 }
 
-/// The filter HyperSync applies on its side, down to the bytes and accounts
-/// the query can name.
-pub(super) fn selects(selection: &InstructionSelection, call: &simple::InstructionCall) -> bool {
-    let data = call.data.as_deref().unwrap_or_default();
-    let accounts = call.account_arguments.as_deref().unwrap_or_default();
-    let starts_with_one_of = |prefixes: &[String], length: usize| {
-        prefixes.is_empty()
-            || data
-                .get(..length)
-                .is_some_and(|prefix| prefixes.contains(&to_hex(prefix)))
-    };
-    let selection_accounts = [
-        &selection.a0,
-        &selection.a1,
-        &selection.a2,
-        &selection.a3,
-        &selection.a4,
-        &selection.a5,
-        &selection.a6,
-        &selection.a7,
-        &selection.a8,
-        &selection.a9,
-    ];
-    call.executing_account
-        .is_some_and(|program| selection.executing_account.contains(&program))
-        && starts_with_one_of(&selection.d1, 1)
-        && starts_with_one_of(&selection.d2, 2)
-        && starts_with_one_of(&selection.d4, 4)
-        && starts_with_one_of(&selection.d8, 8)
-        && selection
-            .is_inner
-            .is_none_or(|is_inner| Some(is_inner) == call.is_inner)
-        && selection_accounts
-            .iter()
-            .enumerate()
-            .all(|(position, wanted)| {
-                wanted.is_empty()
-                    || accounts
-                        .get(position)
-                        .is_some_and(|account| wanted.contains(account))
-            })
+fn address(text: &str) -> Result<Address> {
+    text.parse()
+        .map_err(|error| anyhow::anyhow!("account key {text:?}: {error}"))
 }
 
 /// Every call of a transaction beside its path in the call tree: the outer
@@ -470,6 +439,10 @@ fn attribute_logs<'a, 'b>(
             (LogKind::Log, message)
         } else if let Some(message) = line.strip_prefix("Program data: ") {
             (LogKind::Data, message)
+        } else if line == "Log truncated" {
+            // A line after it that still fit may be of a call whose `invoke`
+            // didn't.
+            break;
         } else {
             let mut words = line.split(' ');
             match (words.next(), words.next(), words.next()) {
@@ -512,7 +485,7 @@ fn account_activity(
     message: &Message,
     loaded: &LoadedAddresses,
     meta: &TransactionMeta,
-    keys: &[Address],
+    addresses: &[Address],
 ) -> Result<Vec<simple::AccountActivity>> {
     let pre_tokens = tokens_by_account(meta.pre_token_balances.as_deref());
     let post_tokens = tokens_by_account(meta.post_token_balances.as_deref());
@@ -527,7 +500,7 @@ fn account_activity(
             .transpose()
     };
     let mut rows = Vec::new();
-    for ((index, position), account) in (0u32..).zip(0usize..).zip(keys) {
+    for ((index, position), account) in (0u32..).zip(0usize..).zip(addresses) {
         let (Some(pre_balance), Some(post_balance)) = (
             meta.pre_balances.get(position),
             meta.post_balances.get(position),

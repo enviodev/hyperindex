@@ -1,8 +1,8 @@
 open Vitest
 
-// A Solana chain whose HyperSync is unreachable, with an RPC fallback served
-// by a local JSON-RPC server. Nothing listens on the HyperSync port, so every
-// row comes from the RPC's `getBlock`.
+// Solana chains whose HyperSync is unreachable, with an RPC fallback served by
+// a local JSON-RPC server. Nothing listens on the HyperSync port, so every row
+// comes from the RPC's `getBlock`.
 let hyperSyncPort = 18811
 let rpcPort = 18812
 
@@ -18,6 +18,11 @@ let slots = [
   (13, "DCKRkMLg7iWxWy8nN59Zw3MD3it3PKasv6WmBBPrvL33"),
   (14, "Aar2pvoLwXtJ6hG8E3Wk9Ln5rSgUY7EfamTTAzu4RBFR"),
 ]
+
+let beforeStart = [(9, "7Q9Emr4uHh4YbL2zSPKQSBKZWbTxPuZ1vQyaS6tYKd5m")]
+
+/// Every slot the RPC has a block for, and its hash.
+let chain = ref(beforeStart->Array.concat(slots))
 
 // `data` is base58: "A" is byte 9, the declared discriminator.
 let transaction: (~programId: string, ~failed: bool) => JSON.t = %raw(`
@@ -58,17 +63,17 @@ let transaction: (~programId: string, ~failed: bool) => JSON.t = %raw(`
 `)
 
 let blockAt = slot =>
-  slots
+  chain.contents
   ->Array.findIndexOpt(((produced, _)) => produced === slot)
   ->Option.map(index => {
-    let (_, blockhash) = slots->Array.getUnsafe(index)
+    let (_, blockhash) = chain.contents->Array.getUnsafe(index)
     let (parentSlot, previousBlockhash) =
-      slots->Array.get(index - 1)->Option.getOr((9, "11111111111111111111111111111111"))
+      chain.contents->Array.get(index - 1)->Option.getOr((8, "11111111111111111111111111111111"))
     {
       "blockhash": blockhash,
       "previousBlockhash": previousBlockhash,
       "parentSlot": parentSlot,
-      "blockHeight": 1000 + index,
+      "blockHeight": 999 + index,
       "blockTime": 1_700_000_000 + slot,
       // HyperSync stores no vote, and counts transaction indexes without them.
       "transactions": [
@@ -79,17 +84,29 @@ let blockAt = slot =>
     }
   })
 
-let reply = (~method, ~params) =>
+let reply = (~method, ~params) => {
+  let slotParam = () =>
+    params
+    ->JSON.Decode.array
+    ->Option.flatMap(params => params->Array.get(0))
+    ->Option.flatMap(JSON.Decode.float)
+    ->Option.getOrThrow
+    ->Float.toInt
   switch method {
-  | "getSlot" => ("result", JSON.Number(14.))
+  | "getSlot" =>
+    let (head, _) = chain.contents->Array.at(-1)->Option.getOrThrow
+    ("result", JSON.Number(head->Int.toFloat))
+  | "getBlocksWithLimit" =>
+    let from = slotParam()
+    (
+      "result",
+      chain.contents
+      ->Array.filterMap(((slot, _)) => slot >= from ? Some(JSON.Number(slot->Int.toFloat)) : None)
+      ->Array.slice(~start=0, ~end=1)
+      ->JSON.Array,
+    )
   | "getBlock" =>
-    let slot =
-      params
-      ->JSON.Decode.array
-      ->Option.flatMap(params => params->Array.get(0))
-      ->Option.flatMap(JSON.Decode.float)
-      ->Option.getOrThrow
-      ->Float.toInt
+    let slot = slotParam()
     switch blockAt(slot) {
     | Some(block) => ("result", block->(Utils.magic: _ => JSON.t))
     | None => (
@@ -105,6 +122,7 @@ let reply = (~method, ~params) =>
       {"code": -32601, "message": `Method not found: ${method}`}->(Utils.magic: _ => JSON.t),
     )
   }
+}
 
 let _ = RpcE2eChain.serveDuringSuite(() =>
   MockRpcServer.start(~port=rpcPort, ~handler=body => {
@@ -122,14 +140,15 @@ let _ = RpcE2eChain.serveDuringSuite(() =>
   })
 )
 
-let scenario = Scenario.make(
-  ~configYaml=`
+let scenario = (~endSlot) =>
+  Scenario.make(
+    ~configYaml=`
 name: svm-rpc-fallback
 ecosystem: svm
 chains:
   - id: solana
     start_slot: 10
-    end_slot: 14
+    ${endSlot->Option.mapOr("", slot => `end_slot: ${slot->Int.toString}`)}
     hypersync_config:
       url: ${ServedEvmChain.url(hyperSyncPort)}
     rpc: ${ServedEvmChain.url(rpcPort)}
@@ -141,13 +160,13 @@ programs:
         discriminator: "0x09"
         accounts: [payer]
 `,
-  ~schema=`
+    ~schema=`
 type Seen {
   id: ID!
   payload: String!
 }
 `,
-  ~handlers=`
+    ~handlers=`
 import { indexer } from "envio";
 
 indexer.onInstruction(
@@ -184,22 +203,27 @@ indexer.onInstruction(
   },
 );
 `,
-)
+  )
 
 type seen = {id: string, payload: string}
+
+let sourceTiming: Runtime.timing = {
+  newBlockStallTimeout: 1_000,
+  newBlockStallTimeoutRealtime: 1_000,
+  stalledPollingInterval: 500,
+  reducedPollingInterval: 1_000,
+  recoveryTimeout: 2_000.,
+}
+
+let ended = scenario(~endSlot=Some(14))
+let following = scenario(~endSlot=None)
 
 describe("A Solana chain whose HyperSync is unreachable", () => {
   Async.it("indexes every slot from the RPC fallback's getBlock", async t => {
     let exited = ref(false)
-    await scenario->Scenario.run(
+    await ended->Scenario.run(
       ~yamlSources=true,
-      ~sourceTiming={
-        newBlockStallTimeout: 1_000,
-        newBlockStallTimeoutRealtime: 1_000,
-        stalledPollingInterval: 500,
-        reducedPollingInterval: 1_000,
-        recoveryTimeout: 2_000.,
-      },
+      ~sourceTiming,
       ~onExit=() => exited := true,
       async (~indexer, ~source as _) => {
         let steps = ref(0)
@@ -233,6 +257,47 @@ describe("A Solana chain whose HyperSync is unreachable", () => {
             },
           ),
         ))
+      },
+    )
+  })
+
+  Async.it("rolls back a slot the chain replaced after its page was read", async t => {
+    await following->Scenario.run(
+      ~yamlSources=true,
+      ~sourceTiming,
+      async (~indexer, ~source as _) => {
+        let hashes = async () => {
+          let rows: array<seen> = await indexer.query("Seen")
+          rows
+          ->Array.map(({id, payload}) => `${id} ${payload->String.split("|")->Array.getUnsafe(0)}`)
+          ->Array.toSorted(String.compare)
+        }
+        let settleAt = async slot => {
+          let steps = ref(0)
+          let reached = ref(false)
+          while !reached.contents && steps.contents < 60 {
+            await indexer.advanceTime(500)
+            steps := steps.contents + 1
+            reached := (await hashes())->Array.some(row => row->String.startsWith(`${slot}-`))
+          }
+        }
+        await settleAt("14")
+        let before = await hashes()
+        let replaced = "7EYnhQoR9YM3N7UoaKRoA44Uy8JeaZV3qyouov87awMs"
+        let next = "5AfRoKPDzDtLgZ9oUnLhbqWXqTjkPSZdkBJ7ywrsSyhx"
+        let reorganized =
+          slots->Array.slice(~start=0, ~end=3)->Array.concat([(14, replaced), (15, next)])
+        chain := beforeStart->Array.concat(reorganized)
+        await settleAt("15")
+        let after = await hashes()
+        let rowsOf = blocks =>
+          blocks->Array.flatMap(
+            ((slot, hash)) => [
+              `${slot->Int.toString}-1-0 ${hash}`,
+              `${slot->Int.toString}-1-0.0 ${hash}`,
+            ],
+          )
+        t.expect((before, after)).toEqual((rowsOf(slots), rowsOf(reorganized)))
       },
     )
   })

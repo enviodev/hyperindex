@@ -24,7 +24,7 @@ use crate::ecosystems::evm::fields::BlockField;
 use crate::ecosystems::evm::rpc_fields::{self, parse_hex_u64};
 use crate::logger::{BoundLogger, Level};
 use crate::sources::failure::{ClientError, SourceFailure, block_u32};
-use crate::sources::json_rpc::{JsonRpcClient, RpcError};
+use crate::sources::json_rpc::{JsonRpcClient, MAX_CONCURRENT_REQUESTS, RpcError};
 use crate::sources::request_pacer::RequestPacer;
 use crate::sources::request_stats::RequestStat;
 use classify::{
@@ -359,7 +359,7 @@ impl EvmRpcClient {
         let inner = JsonRpcClient::new(
             cfg.url,
             request_timeout_millis,
-            RequestPacer::fixed(JsonRpcClient::default_max_concurrent_requests()),
+            RequestPacer::fixed(MAX_CONCURRENT_REQUESTS),
             cfg.headers,
         )?;
         let chain = buffer.shared();

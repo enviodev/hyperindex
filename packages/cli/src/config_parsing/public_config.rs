@@ -322,7 +322,7 @@ pub(crate) struct SvmConfig<'a> {
     pub(crate) programs: BTreeMap<&'a str, ContractConfig>,
 }
 
-#[derive(Serialize, Debug)]
+#[derive(Serialize, Debug, Default)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct RpcConfig {
     pub(crate) url: String,
@@ -610,16 +610,8 @@ impl IndexerConfig {
                             .map(|rpc| RpcConfig {
                                 url: rpc.url.clone(),
                                 source_for: "fallback",
-                                ws: None,
                                 headers: rpc.headers.clone(),
-                                initial_block_interval: None,
-                                backoff_multiplicative: None,
-                                acceleration_additive: None,
-                                interval_ceiling: None,
-                                backoff_millis: None,
-                                fallback_stall_timeout: None,
-                                query_timeout_millis: None,
-                                polling_interval: None,
+                                ..Default::default()
                             })
                             .collect(),
                     ),

@@ -256,8 +256,8 @@ fn present_bit(field: SvmBlockField, present: bool) -> u64 {
     if present { 1 << field as u32 } else { 0 }
 }
 
-/// Appends a HyperSync block, with its slot's transaction counts when the
-/// query tallied them. A block without its slot is dropped.
+/// Appends a block, with its slot's transaction counts when the query tallied
+/// them. A block without its slot is dropped.
 pub(crate) fn push_block(
     builder: &mut ChunkBuilder,
     block: &simple::Block,
