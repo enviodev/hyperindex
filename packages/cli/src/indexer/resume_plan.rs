@@ -180,7 +180,7 @@ pub(crate) fn new_chain_ids_when_only_change(
 }
 
 /// The configured chains `changed_paths` are all about, when
-/// `envio start --chain --reset` naming them would start and another chain's
+/// `envio start --chain --restart` naming them would start and another chain's
 /// data would outlive it. A chain new to the storage counts as changed: the
 /// same command stores it.
 pub(crate) fn chain_ids_to_reset_when_only_change(

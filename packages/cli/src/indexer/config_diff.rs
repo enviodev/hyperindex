@@ -161,7 +161,7 @@ fn pick_one_of(ways: &[Way]) -> String {
 pub(crate) enum PerChainCommands {
     /// One `envio start --chain` per chain new to the storage.
     AddChains(Vec<String>),
-    /// The `envio start --chain --reset` that names every changed chain.
+    /// The `envio start --chain --restart` that names every changed chain.
     ResetChains(String),
 }
 

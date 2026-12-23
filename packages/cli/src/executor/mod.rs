@@ -192,7 +192,7 @@ async fn execute_command(
             // have their own services and env vars set up (e.g. via .env).
             Ok(Some(HostWork::Run(Box::new(StartRun {
                 config,
-                reset: start_args.restart || start_args.reset,
+                reset: start_args.restart || start_args.restart_every_chain,
                 command: RunCommand::Start,
                 click_house: None,
                 chains: start_args.chains,
@@ -256,25 +256,18 @@ async fn execute_command(
 fn validate_chain_selection(config: &IndexerConfig, args: &StartArgs) -> Result<()> {
     let chains = &args.chains;
     if chains.is_empty() {
-        if args.reset {
-            anyhow::bail!(
-                "`--reset` starts single chains over, so it needs `--chain` to name them: `envio \
-                 start --chain <CHAIN_ID> --reset`. To delete every chain's data and start over, \
-                 run `envio start --restart`."
-            );
-        }
         return Ok(());
     }
 
-    if args.restart {
+    if args.restart_every_chain {
         let named = chains
             .iter()
             .map(|chain| format!("--chain {chain}"))
             .collect::<Vec<_>>()
             .join(" ");
         anyhow::bail!(
-            "`--restart` deletes every chain's data, so it can't be used with `--chain`. \
-             To delete and index again only the named chains, run `envio start {named} --reset`. \
+            "`-r` deletes every chain's data, so it can't be used with `--chain`. \
+             To delete and index again only the named chains, run `envio start {named} --restart`. \
              To start every chain over, stop every chain's process, run `envio local db-migrate \
              setup` once with the full config, then start them again."
         );
@@ -400,8 +393,8 @@ chains:
             [
                 "--chain 137",
                 "--chain 1 --chain 137",
-                "--chain 137 --reset",
-                "--chain 1 --chain 137 --reset",
+                "--chain 137 --restart",
+                "--chain 1 --chain 137 --restart",
             ]
             .map(|flags| refusal(&config, flags)),
             [None, None, None, None]
@@ -417,34 +410,15 @@ chains:
     }
 
     #[test]
-    fn rejects_restarting_every_chain_under_chain_and_says_what_to_run_instead() {
+    fn rejects_the_short_flag_under_chain_and_says_what_to_run_instead() {
         let expected = Some(
-            "`--restart` deletes every chain's data, so it can't be used with `--chain`. \
+            "`-r` deletes every chain's data, so it can't be used with `--chain`. \
              To delete and index again only the named chains, run `envio start --chain 1 --chain \
-             137 --reset`. To start every chain over, stop every chain's process, run `envio local \
+             137 --restart`. To start every chain over, stop every chain's process, run `envio local \
              db-migrate setup` once with the full config, then start them again."
                 .to_string(),
         );
-        assert_eq!(
-            [
-                "-r --chain 1 --chain 137",
-                "--restart --reset --chain 1 --chain 137",
-            ]
-            .map(|flags| refusal(&config(true), flags)),
-            [expected.clone(), expected]
-        );
-    }
-
-    #[test]
-    fn rejects_a_reset_that_names_no_chain() {
-        assert_eq!(
-            refusal(&config(true), "--reset").as_deref(),
-            Some(
-                "`--reset` starts single chains over, so it needs `--chain` to name them: `envio \
-                 start --chain <CHAIN_ID> --reset`. To delete every chain's data and start over, \
-                 run `envio start --restart`."
-            )
-        );
+        assert_eq!(refusal(&config(true), "-r --chain 1 --chain 137"), expected);
     }
 
     #[test]
@@ -461,7 +435,7 @@ chains:
     #[test]
     fn rejects_a_schema_that_shares_entities_across_chains() {
         assert_eq!(
-            refusal(&config(false), "--chain 1 --reset").as_deref(),
+            refusal(&config(false), "--chain 1 --restart").as_deref(),
             Some(
                 "`envio start --chain` needs every entity to be per-chain, because chains indexed \
                  in separate processes can't share a checkpoint sequence. Every entity in this \

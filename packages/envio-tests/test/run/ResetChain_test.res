@@ -1,6 +1,6 @@
 open Vitest
 
-// `envio start --chain <id> --reset` deletes what one chain indexed and indexes
+// `envio start --chain <id> --restart` deletes what one chain indexed and indexes
 // it again from its start block, in a database whose other chains keep their
 // data and may go on indexing meanwhile.
 // https://github.com/enviodev/hyperindex/issues/2014
@@ -182,7 +182,7 @@ let tableNames = rows => rows->Array.map(((name, _)) => name)
 
 let chain137 = [ChainId.fromInt(137)]
 
-describe("envio start --chain --reset", () => {
+describe("envio start --chain --restart", () => {
   scenario->Scenario.it(
     "deletes everything the chain stored and nothing of the other chain",
     ~sources=[{chain: 1}, {chain: 137}],
@@ -264,7 +264,7 @@ describe("envio start --chain --reset", () => {
       await other.stop()
 
       let logs = reset.infoAndAboveLogs()
-      // A later start without --reset continues from there.
+      // A later start without --restart continues from there.
       let whole = await reset.restart()
       t.expect((
         await whole->tokens,

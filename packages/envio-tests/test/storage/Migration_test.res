@@ -2,7 +2,7 @@ open Vitest
 
 // What a restart does with a config.yaml or schema edited since the database
 // was built. The changes applied in place are a chain added under
-// `envio start --chain`, and those to a chain `envio start --chain --reset`
+// `envio start --chain`, and those to a chain `envio start --chain --restart`
 // starts over; every other change to what the database holds is refused and
 // needs a resync. What config.yaml owns but the database doesn't
 // (sources, block lag, a contract's start block) is read on every start. A
@@ -293,7 +293,7 @@ describe("Changing the chains of a deployment", () => {
   )
 
   Migration.it(
-    "Takes a chain's changed settings and addresses when --reset starts it over",
+    "Takes a chain's changed settings and addresses when --restart starts it over",
     ~deployed=withChain137,
     ~edited=deployment(
       ~chains=[
@@ -307,7 +307,7 @@ describe("Changing the chains of a deployment", () => {
   )
 
   Migration.it(
-    "Adds new chains that --reset names, several at once included",
+    "Adds new chains that --restart names, several at once included",
     ~deployed,
     ~edited=deployment(~chains=[chain(1), chain(10), chain(137)]),
     ~chains=[10, 137],
@@ -598,9 +598,9 @@ ${storageLines}
 ${changedPaths->Array.map(path => `    - ${path}`)->Array.join("\n")}
 
 Pick one:
-  1. Revert the changes above         # resume indexing where it left off
-  2. envio start --chain 137 --reset  # delete the data of only the chains it names and index them again
-  3. envio dev --restart              # delete all indexed data and start over
+  1. Revert the changes above           # resume indexing where it left off
+  2. envio start --chain 137 --restart  # delete the data of only the chains it names and index them again
+  3. envio dev --restart                # delete all indexed data and start over
   4. Run a second indexer alongside this one to keep both datasets:
 ${storageLines}
        ENVIO_INDEXER_PORT=<new_port> \\

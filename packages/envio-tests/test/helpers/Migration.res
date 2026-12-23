@@ -28,7 +28,7 @@ let storedChainIds = async (indexer: IndexerRunner.t) =>
   (await indexer.queryChains())->Array.map(row => row.id->ChainId.toInt)
 
 // `~chains` restarts as `envio start --chain` naming those chains; without it,
-// as a plain `envio start`. `~reset` adds `--reset` to it.
+// as a plain `envio start`. `~reset` adds `--restart` to it.
 let it = (
   name,
   ~deployed: Scenario.t,

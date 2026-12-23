@@ -52,7 +52,7 @@ Outside a handler there is no chain in context, so the test indexer's
 chain-agnostic operations take one: `indexer.Counter.set({ id, count, chainId })`.
 
 To re-index one chain and keep the others' data, stop the process indexing it and
-run `envio start --chain 137 --reset` once. It needs every entity per-chain.
+run `envio start --chain 137 --restart` once. It needs every entity per-chain.
 
 ## Entity ID Namespacing
 

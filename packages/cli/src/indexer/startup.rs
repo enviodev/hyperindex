@@ -1,7 +1,7 @@
 //! Makes the storage fit the config, then reads what the process starts from:
 //! builds the storage when there is none, refuses one the config can't
 //! continue, adds a chain the config only gained, starts the chains of a
-//! `--chain --reset` over, and resolves a `latest` start block the one time a
+//! `--chain --restart` over, and resolves a `latest` start block the one time a
 //! chain's row is written.
 
 use anyhow::{Result, anyhow};
@@ -78,7 +78,7 @@ impl From<anyhow::Error> for StartupError {
 pub(crate) struct Options {
     pub purpose: Purpose,
     /// Wipes the storage first: `envio start --restart`. An isolated process wipes
-    /// only the chains it drives: `envio start --chain <id> --reset`.
+    /// only the chains it drives: `envio start --chain <id> --restart`.
     pub reset: bool,
     /// Whether every entity belongs to one chain, which lets an existing
     /// schema take a chain in under its own `envio start --chain`.
@@ -137,7 +137,7 @@ fn per_chain_commands(
             .map(|chain_id| format!("--chain {chain_id}"))
             .collect::<Vec<_>>()
             .join(" ");
-        PerChainCommands::ResetChains(config.command(&format!("envio start {named} --reset")))
+        PerChainCommands::ResetChains(config.command(&format!("envio start {named} --restart")))
     })
 }
 

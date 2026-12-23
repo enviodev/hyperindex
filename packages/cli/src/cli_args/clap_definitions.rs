@@ -146,9 +146,20 @@ pub(crate) struct DevArgs {
 
 #[derive(Debug, Args)]
 pub(crate) struct StartArgs {
-    ///Clear all indexed data and restart indexing from scratch
-    #[arg(short = 'r', long, action)]
+    ///Delete all indexed data and index it again from the start block. With `--chain`, only the
+    ///named chains: every other chain keeps its data.
+    ///
+    ///With `--chain`, first stop the process that indexes these chains, or it keeps writing over
+    ///the new data. `envio start --chain` processes of other chains can keep running. Changes to
+    ///these chains in config.yaml take effect. Durable deliveries of these chains are sent again.
+    ///Leave it out of a command that restarts on its own: every start with it deletes the data
+    ///again.
+    #[arg(long)]
     pub restart: bool,
+
+    ///Short for `--restart` of every chain. With `--chain`, write `--restart` out.
+    #[arg(short = 'r')]
+    pub restart_every_chain: bool,
 
     ///Index only this chain, leaving the others to their own `envio start --chain` processes.
     ///Repeat the flag for several chains.
@@ -158,16 +169,6 @@ pub(crate) struct StartArgs {
     ///config.yaml after the migration joins the database when its process names only that chain.
     #[arg(long = "chain", value_name = "CHAIN_ID")]
     pub chains: Vec<u64>,
-
-    ///Delete the data of the chains named with `--chain` and index them again from their start
-    ///block. Every other chain keeps its data.
-    ///
-    ///First stop the process that indexes these chains, or it keeps writing over the new data.
-    ///`envio start --chain` processes of other chains can keep running. Changes to these chains
-    ///in config.yaml take effect. Durable deliveries of these chains are sent again. Leave it
-    ///out of a command that restarts on its own: every start with it deletes the data again.
-    #[arg(long)]
-    pub reset: bool,
 }
 
 #[derive(Debug, Args)]

@@ -65,7 +65,7 @@ pub(crate) struct MakeOptions {
     /// says.
     pub storage: Option<StorageOverrides>,
     /// Wipes the storage first: `envio start --restart`. An isolated config's run
-    /// wipes only its own chains: `envio start --chain <id> --reset`.
+    /// wipes only its own chains: `envio start --chain <id> --restart`.
     pub reset: bool,
     /// How long a `latest` start block waits on a chain that won't answer.
     /// Defaults to `UntilItAnswers`, or `Once` for a migration.
