@@ -91,7 +91,7 @@ for it, and runs the handlers a fetched one would:
 - `srcAddress` defaults to the contract's first configured address. A handler
   runs only if that address is indexed for the contract at the item's block,
   or the handler is a wildcard.
-- `where` filters apply: params, SVM accounts, start blocks.
+- `where` filters apply: params, transaction and block fields, SVM accounts, start blocks. An item that leaves out a filtered field does not match.
 - Params are written as the handler reads them. An indexed `string`, `bytes`,
   array or tuple param is its keccak256 hash, as on chain, typed `Hex`.
 - An address may be a placeholder such as `"0xalice"`.

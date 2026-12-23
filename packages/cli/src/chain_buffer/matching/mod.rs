@@ -14,7 +14,9 @@ use std::sync::Arc;
 use anyhow::{Context, Result};
 
 use super::tables::evm::LogView;
+use super::tables::table::RowRef;
 use crate::address_store::{AddressStore, StoreInner};
+use crate::ecosystems::evm::joined_filter::{JoinedFilter, RowFilter};
 use crate::ecosystems::evm::log_filter::LogFilters;
 use crate::ecosystems::evm::registration::OnEventRegistrationInput;
 use crate::js_number::u64_to_js;
@@ -24,6 +26,7 @@ pub(crate) struct EvmRegistration {
     pub(crate) index: u32,
     topic_count: usize,
     filters: LogFilters,
+    joined: JoinedFilter,
     contract: u32,
     is_wildcard: bool,
     start_block: Option<i64>,
@@ -41,6 +44,41 @@ impl EvmRegistration {
             })
             && (self.is_wildcard || store.is_indexed_at(log.address, self.contract, block_number))
     }
+
+    /// Whether the rows a matched log joins are ones its `where` keeps. Each is
+    /// looked up only when the `where` asks for it.
+    pub(crate) fn matches_joined<'a>(
+        &self,
+        transaction_index: u32,
+        transaction: impl FnOnce() -> Option<RowRef<'a>>,
+        block: impl FnOnce() -> Option<RowRef<'a>>,
+    ) -> bool {
+        let JoinedFilter {
+            transaction_index: index_filter,
+            transaction: transaction_filter,
+            block: block_filter,
+        } = &self.joined;
+        index_filter
+            .as_ref()
+            .is_none_or(|filter| filter.matches_u64(u64::from(transaction_index)))
+            && row_matches(transaction_filter, |field| field as usize, transaction)
+            && row_matches(block_filter, |field| field as usize, block)
+    }
+}
+
+/// A row that is missing, or has no value for a field, matches no filter on it.
+fn row_matches<'a, F: Copy>(
+    filter: &RowFilter<F>,
+    column: impl Fn(F) -> usize,
+    row: impl FnOnce() -> Option<RowRef<'a>>,
+) -> bool {
+    filter.0.is_empty()
+        || row().is_some_and(|row| {
+            filter
+                .0
+                .iter()
+                .all(|(field, filter)| row.matches(column(*field), filter))
+        })
 }
 
 /// The registrations a topic0 can match, looked up by the topic's first eight
@@ -261,6 +299,7 @@ fn compile(input: &OnEventRegistrationInput, store: &StoreInner) -> Result<EvmRe
         index: u32::try_from(input.index).context("registration index is negative")?,
         topic_count,
         filters: input.log_filters.clone(),
+        joined: input.joined_filter.clone(),
         contract,
         is_wildcard: input.is_wildcard,
         start_block: input.start_block,
@@ -326,6 +365,7 @@ mod tests {
                 param("to", "address", true),
                 param("value", "uint256", false),
             ],
+            joined_filter: Default::default(),
             log_filters: filters.into(),
             block_fields: vec![],
             transaction_fields: vec![],

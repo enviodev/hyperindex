@@ -172,6 +172,7 @@ mod event_pages {
                 param("to", "address", true),
                 param("value", "uint256", false),
             ],
+            joined_filter: Default::default(),
             log_filters: [topic0(TRANSFER)].into(),
             block_fields: vec![],
             transaction_fields: vec![],
@@ -685,6 +686,7 @@ mod event_pages {
                     is_wildcard,
                     depends_on_addresses: !is_wildcard || topic1.is_none(),
                     params: vec![],
+                    joined_filter: Default::default(),
                     log_filters: [topics([
                         Some(vec![sighash(&format!("0{}", index + 1))]),
                         topic1,
@@ -780,6 +782,7 @@ mod field_selection {
             depends_on_addresses: true,
             start_block: None,
             params: vec![],
+            joined_filter: Default::default(),
             log_filters: [topic0(TRANSFER)].into(),
             block_fields,
             transaction_fields,
@@ -1144,6 +1147,7 @@ mod contract {
             depends_on_addresses: true,
             start_block: None,
             params: vec![],
+            joined_filter: Default::default(),
             log_filters: log_filters.into(),
             block_fields: vec![BlockField::Number],
             transaction_fields: vec![],
@@ -1599,6 +1603,7 @@ mod contract {
                     components: None,
                 },
             ],
+            joined_filter: Default::default(),
             log_filters: [
                 topics([
                     Some(vec![SIGHASH.to_string()]),

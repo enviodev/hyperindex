@@ -795,6 +795,38 @@ if (0) {
     },
     async () => {},
   );
+  indexer.onEvent(
+    {
+      contract: "Token",
+      event: "Transfer",
+      wildcard: true,
+      where: {
+        transaction: { from: [ZERO], gasPrice: { _lt: 10n }, status: 1, input: { _eq: "0x" } },
+        block: { number: { _gte: 1 }, timestamp: { _gt: 5 }, miner: ZERO, baseFeePerGas: { _lte: 10n } },
+      },
+    },
+    async () => {},
+  );
+  indexer.onEvent(
+    {
+      contract: "Token",
+      event: "Transfer",
+      wildcard: true,
+      // @ts-expect-error - an address has no order
+      where: { transaction: { to: { _gt: ZERO } } },
+    },
+    async () => {},
+  );
+  indexer.onEvent(
+    {
+      contract: "Token",
+      event: "Transfer",
+      wildcard: true,
+      // @ts-expect-error - a list can't be filtered by
+      where: { transaction: { accessList: [] } },
+    },
+    async () => {},
+  );
 }
 `)
   )

@@ -130,7 +130,11 @@ pub(crate) fn coerce_json_value(ty: &DynSolType, value: Value) -> Result<DynSolV
             .coerce_str(&value)
             .map_err(|_| anyhow::anyhow!("Could not parse `{value}` as {scalar_ty}")),
         (scalar_ty @ (DynSolType::Int(_) | DynSolType::Uint(_)), Value::Number(value)) => scalar_ty
-            .coerce_str(&value.to_string())
+            .coerce_str(&match value.as_f64() {
+                // JavaScript's integers past 32 bits cross as floats.
+                Some(float) if value.is_f64() && float.fract() == 0.0 => format!("{float:.0}"),
+                _ => value.to_string(),
+            })
             .map_err(|_| anyhow::anyhow!("Could not parse `{value}` as {scalar_ty}")),
         (expected, actual) => bail!(
             "Expected a value compatible with {expected}, received {}",

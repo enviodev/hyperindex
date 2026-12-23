@@ -39,27 +39,43 @@ const errorOf = (where: unknown, event: "Transfer" | "Burn" = "Transfer") => {
   }
 };
 
-const onlyGte = (reason: string, path = "root") =>
-  \`Invalid where configuration for ERC20. \\\`block\\\` filter is invalid: RescriptSchemaError: Failed parsing at \${path}. Reason: \${reason} Only \\\`_gte\\\` is supported on event filters. Use \\\`indexer.onBlock\\\` for \\\`_lte\\\` or \\\`_every\\\`.\`;
+const invalid = (message: string) =>
+  \`Invalid where configuration for the "Transfer" event on contract "ERC20". \${message}\`;
 
 describe("onEvent where errors", () => {
-  it("names each block-range key an event filter doesn't take", (t) => {
+  it("names each operator a block number doesn't take", (t) => {
     t.expect({
       lte: errorOf({ block: { number: { _gte: 10, _lte: 200 } } }),
       every: errorOf({ block: { number: { _gte: 10, _every: 5 } } }),
-      gt: errorOf({ block: { number: { _gt: 10 } } }),
-      numbre: errorOf({ block: { numbre: { _gte: 10 } } }),
+      bare: errorOf({ block: { number: 10 } }),
+      fraction: errorOf({ block: { number: { _gte: 1.5 } } }),
     }).toEqual({
-      lte: onlyGte('Encountered disallowed excess key "_lte" on an object.'),
-      every: onlyGte('Encountered disallowed excess key "_every" on an object.'),
-      gt: onlyGte('Encountered disallowed excess key "_gt" on an object.'),
-      numbre: onlyGte('Encountered disallowed excess key "numbre" on an object.', '["block"]'),
+      lte: invalid('\\\`block.number\\\` takes only \\\`_gte\\\`, the block the handler starts at, not "_lte". Compare the block in the handler instead, or use \\\`indexer.onBlock\\\`, which takes \\\`_lte\\\` and \\\`_every\\\`.'),
+      every: invalid('\\\`block.number\\\` takes only \\\`_gte\\\`, the block the handler starts at, not "_every". Compare the block in the handler instead, or use \\\`indexer.onBlock\\\`, which takes \\\`_lte\\\` and \\\`_every\\\`.'),
+      bare: invalid('\\\`block.number\\\` takes only \\\`_gte\\\`, the block the handler starts at, e.g. { block: { number: { _gte: 100 } } }.'),
+      fraction: invalid('\\\`block.number\\\` takes only \\\`_gte\\\`, the block the handler starts at, and it must be a whole number from 0.'),
     });
   });
 
-  it("names a top-level key that is neither params nor block", (t) => {
+  it("names a transaction or block field no filter can test, or that a filter misuses", (t) => {
+    t.expect({
+      typo: errorOf({ block: { numbre: { _gte: 10 } } }),
+      list: errorOf({ transaction: { accessList: [] } }),
+      noOrder: errorOf({ transaction: { from: { _gt: ZERO } } }),
+      neverMatches: errorOf({ transaction: { gasPrice: { _gt: 5n, _lt: 5n } } }),
+      notAnObject: errorOf({ transaction: ZERO }),
+    }).toEqual({
+      typo: invalid('A block has no field "numbre". The fields it can be filtered by: number, timestamp, hash, parentHash, nonce, sha3Uncles, logsBloom, transactionsRoot, stateRoot, receiptsRoot, miner, difficulty, totalDifficulty, extraData, size, gasLimit, gasUsed, baseFeePerGas, blobGasUsed, excessBlobGas, parentBeaconBlockRoot, withdrawalsRoot, l1BlockNumber, sendCount, sendRoot, mixHash.'),
+      list: invalid('The transaction field "accessList" can\\'t be filtered by. Check it in the handler instead.'),
+      noOrder: invalid('The filter of the transaction field "from" can\\'t be used: \\\`_gt\\\` compares integers, and its type is address. Use \\\`_eq\\\` or \\\`_in\\\`.'),
+      neverMatches: invalid('The filter of the transaction field "gasPrice" can\\'t be used: no value can match it, so the handler would never run. To skip a chain, return \\\`false\\\` from the \\\`where\\\` callback.'),
+      notAnObject: invalid("Expected \\\`transaction\\\` to be an object of the transaction's fields."),
+    });
+  });
+
+  it("names a top-level key that a where doesn't have", (t) => {
     t.expect(errorOf({ blocks: { number: { _gte: 10 } } })).toBe(
-      'Invalid where configuration. Unknown field "blocks". Parameter filters must be nested under \\\`params\\\` and block-range filters under \\\`block\\\`',
+      'Invalid where configuration. Unknown field "blocks". A filter by the event\\'s parameters goes under \\\`params\\\`, by its transaction\\'s fields under \\\`transaction\\\` and by its block\\'s under \\\`block\\\`',
     );
   });
 
@@ -81,7 +97,7 @@ describe("onEvent where errors", () => {
       missing:
         'Invalid where configuration. The event doesn\\'t have a parameter "to" and can\\'t use it for filtering. Its parameters: from, value.',
       noOrder:
-        'Invalid where configuration. The filter of the parameter "from" can\\'t be used: \\\`_gt\\\` compares integers, and the parameter\\'s type is address. Use \\\`_eq\\\` or \\\`_in\\\`.',
+        'Invalid where configuration. The filter of the parameter "from" can\\'t be used: \\\`_gt\\\` compares integers, and its type is address. Use \\\`_eq\\\` or \\\`_in\\\`.',
       addressesOfNotIndexed:
         'Invalid where configuration. The filter of the parameter "value" can\\'t be used: \\\`chain.<Contract>.addresses\\\` can only filter an indexed parameter.',
       ownProtoKey:

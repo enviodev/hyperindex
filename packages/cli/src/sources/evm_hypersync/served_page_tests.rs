@@ -123,6 +123,7 @@ fn transfer_registration() -> OnEventRegistrationInput {
         depends_on_addresses: true,
         start_block: None,
         params: vec![],
+        joined_filter: Default::default(),
         log_filters: [topic0(TRANSFER_TOPIC0)].into(),
         block_fields: vec![],
         transaction_fields: vec![],

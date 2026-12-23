@@ -42,6 +42,7 @@ fn pair_created() -> OnEventRegistrationInput {
             param("pair", "address", false),
             param("allPairs", "uint256", false),
         ],
+        joined_filter: Default::default(),
         log_filters: [topic0(PAIR_CREATED)].into(),
         block_fields: vec![BlockField::Number, BlockField::Hash],
         transaction_fields: vec![],

@@ -243,7 +243,9 @@ describe("SVM onInstruction where", () => {
         },
         async () => {},
       ),
-    ).toThrowError("Use \\\`indexer.onSlot\\\` for \\\`_lte\\\` or \\\`_every\\\`");
+    ).toThrowError(
+      \`Invalid where configuration for the "swap" instruction on program "Swapper". \\\`block.slot\\\` takes only \\\`_gte\\\`, the block the handler starts at, not "_every". Compare the block in the handler instead, or use \\\`indexer.onSlot\\\`, which takes \\\`_lte\\\` and \\\`_every\\\`.\`,
+    );
   });
 });
 `,

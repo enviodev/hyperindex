@@ -30,13 +30,12 @@ use crate::chain_buffer::{
     ChainHandlers, Dispatch, EventDispatch, EventPosition, RegistrationsInput,
 };
 use crate::ecosystems::evm::fields::{BlockField, EvmBlockField, EvmTxField, TransactionField};
-use crate::ecosystems::evm::log_filter::{
-    DataFilter, DataValueFilter, LogFilter, LogFilters, TopicFilter,
-};
+use crate::ecosystems::evm::joined_filter::{JoinedFilter, parse_start_block};
+use crate::ecosystems::evm::log_filter::{DataFilter, LogFilter, LogFilters, TopicFilter};
 use crate::ecosystems::evm::param_filter::{ParamFilter, data_words, parse_param_filter};
 use crate::ecosystems::evm::registration::{OnEventRegistrationInput, ParamMeta};
 use crate::ecosystems::svm::pubkey::is_svm_pubkey;
-use crate::ecosystems::word_filter::Word;
+use crate::ecosystems::word_filter::{ValueFilter, Word};
 use crate::fetching::fetch_state::{BlockRegistration, EventRegistration, TransactionRegistration};
 
 /// One chain's `where` of an `onEvent`, `onInstruction` or `contractRegister`
@@ -48,8 +47,6 @@ pub struct ChainWhere {
     /// A boolean or an object, with `chain.<Contract>.addresses` replaced by
     /// `{"$addressesOf": "<Contract>"}`.
     pub value: Value,
-    /// The `_gte` of its `block` filter, which JavaScript reads.
-    pub start_block: Option<i64>,
     /// The callback read `chain.<Contract>.addresses`.
     pub reads_addresses: bool,
 }
@@ -141,11 +138,12 @@ impl FieldSelection {
 /// What a `where` narrows one registration to on its chain.
 #[derive(Clone, Debug, PartialEq)]
 enum EventFilter {
-    Evm(LogFilters),
-    /// The `where` is `false` for the chain.
-    Fuel {
-        skipped: bool,
+    Evm {
+        logs: LogFilters,
+        joined: JoinedFilter,
     },
+    /// The `where` is `false` for the chain.
+    Fuel { skipped: bool },
     Svm {
         account_filters: Vec<Vec<SvmAccountFilterInput>>,
         is_inner: Option<bool>,
@@ -155,15 +153,13 @@ enum EventFilter {
     /// selects no logs. `position` is where ScriptedSource put the event in
     /// JavaScript's `Config.chain`, whose chain the registry's config may not
     /// have.
-    Scripted {
-        position: EventPosition,
-    },
+    Scripted { position: EventPosition },
 }
 
 impl EventFilter {
     fn filter_by_addresses(&self) -> bool {
         match self {
-            EventFilter::Evm(filters) => filters
+            EventFilter::Evm { logs, .. } => logs
                 .iter()
                 .any(|filter| filter.contract_address_positions() > 0),
             EventFilter::Fuel { .. } | EventFilter::Svm { .. } | EventFilter::Scripted { .. } => {
@@ -175,7 +171,7 @@ impl EventFilter {
     /// The `where` opts the registration out of the chain.
     fn is_dropped(&self) -> bool {
         match self {
-            EventFilter::Evm(filters) => filters.is_empty(),
+            EventFilter::Evm { logs, .. } => logs.is_empty(),
             EventFilter::Fuel { skipped } => *skipped,
             EventFilter::Svm { .. } | EventFilter::Scripted { .. } => false,
         }
@@ -223,7 +219,7 @@ impl EventRegistrationEntry {
     fn start_block_matters_equal(&self, other: &EventRegistrationEntry) -> bool {
         match self.filter {
             EventFilter::Svm { .. } => true,
-            EventFilter::Evm(_) | EventFilter::Fuel { .. } | EventFilter::Scripted { .. } => {
+            EventFilter::Evm { .. } | EventFilter::Fuel { .. } | EventFilter::Scripted { .. } => {
                 self.start_block == other.start_block
             }
         }
@@ -538,6 +534,68 @@ fn param_meta(param: &ParamJson) -> ParamMeta {
     }
 }
 
+fn invalid_where(ecosystem: Ecosystem, contract_name: &str, event_name: &str) -> String {
+    let nouns = nouns(ecosystem);
+    format!(
+        "Invalid where configuration for the \"{event_name}\" {} on {} \"{contract_name}\".",
+        nouns.event, nouns.contract
+    )
+}
+
+/// The block a `where` starts its event at. EVM also filters by a block's
+/// other fields, which `JoinedFilter::parse` checks.
+fn where_start_block(
+    ecosystem: Ecosystem,
+    contract_name: &str,
+    event_name: &str,
+    chain_where: &ChainWhere,
+) -> napi::Result<Option<i64>> {
+    let Some(block) = chain_where.value.get("block") else {
+        return Ok(None);
+    };
+    let invalid = |message: String| {
+        reason(format!(
+            "{} {message}.",
+            invalid_where(ecosystem, contract_name, event_name)
+        ))
+    };
+    let key = match ecosystem {
+        Ecosystem::Evm => "number",
+        Ecosystem::Fuel => "height",
+        Ecosystem::Svm => "slot",
+    };
+    if ecosystem != Ecosystem::Evm {
+        let block = block
+            .as_object()
+            .ok_or_else(|| invalid(format!("Expected `block` to be an object with `{key}`")))?;
+        if let Some(unknown) = block.keys().find(|given| *given != key) {
+            return Err(invalid(format!(
+                "`block` takes only `{key}`, not \"{unknown}\""
+            )));
+        }
+    }
+    parse_start_block(block, key, nouns(ecosystem).on_block_method)
+        .map_err(|error| invalid(format!("{error:#}")))
+}
+
+/// What an EVM `where` asks of the transaction and block a log is in.
+fn evm_joined_filter(
+    contract_name: &str,
+    event_name: &str,
+    chain_where: Option<&ChainWhere>,
+) -> napi::Result<JoinedFilter> {
+    let Some(chain_where) = chain_where.and_then(|chain_where| chain_where.value.as_object())
+    else {
+        return Ok(JoinedFilter::default());
+    };
+    JoinedFilter::parse(chain_where).map_err(|error| {
+        reason(format!(
+            "{} {error:#}.",
+            invalid_where(Ecosystem::Evm, contract_name, event_name)
+        ))
+    })
+}
+
 /// What an EVM `where` asks of a log on one chain.
 #[expect(
     clippy::wildcard_enum_match_arm,
@@ -587,9 +645,9 @@ fn evm_filters(
             if param.indexed {
                 topics.push(match filter {
                     ParamFilter::Any => TopicFilter::Any,
-                    ParamFilter::Word(filter) => TopicFilter::Word(filter),
+                    ParamFilter::Value(ValueFilter::Word(filter)) => TopicFilter::Word(filter),
                     ParamFilter::ContractAddresses => TopicFilter::ContractAddresses,
-                    ParamFilter::BytesOneOf(_) => {
+                    ParamFilter::Value(ValueFilter::BytesOneOf(_)) => {
                         unreachable!("an indexed param is one word")
                     }
                 });
@@ -597,8 +655,7 @@ fn evm_filters(
             }
             let value = match filter {
                 ParamFilter::Any => None,
-                ParamFilter::Word(filter) => Some(DataValueFilter::Word(filter)),
-                ParamFilter::BytesOneOf(values) => Some(DataValueFilter::BytesOneOf(values)),
+                ParamFilter::Value(filter) => Some(filter),
                 ParamFilter::ContractAddresses => {
                     unreachable!("only an indexed param filters by a contract's addresses")
                 }
@@ -620,9 +677,9 @@ fn evm_filters(
         Some(Value::Bool(false)) => vec![],
         Some(Value::Object(object)) => {
             for key in object.keys() {
-                if key != "params" && key != "block" {
+                if !["params", "transaction", "block"].contains(&key.as_str()) {
                     return Err(reason(format!(
-                        "Invalid where configuration. Unknown field \"{key}\". Parameter filters must be nested under `params` and block-range filters under `block`"
+                        "Invalid where configuration. Unknown field \"{key}\". A filter by the event's parameters goes under `params`, by its transaction's fields under `transaction` and by its block's under `block`"
                     )));
                 }
             }
@@ -656,7 +713,9 @@ fn evm_filters(
     };
 
     let filters: LogFilters = filters.into();
-    let filter_by_addresses = EventFilter::Evm(filters.clone()).filter_by_addresses();
+    let filter_by_addresses = filters
+        .iter()
+        .any(|filter| filter.contract_address_positions() > 0);
     if chain_where.is_some_and(|chain_where| chain_where.reads_addresses) && !filter_by_addresses {
         return Err(reason(format!(
             "Invalid where configuration for {contract_name}. The callback reads `chain.{contract_name}.addresses` but doesn't use it as an indexed-param filter value. Use it directly, e.g. {{ params: {{ to: chain.{contract_name}.addresses }} }}."
@@ -1067,12 +1126,10 @@ impl Registry {
                     .find(|chain_where| chain_where.chain_id == chain.id)
             });
             let filter = match self.ecosystem() {
-                Ecosystem::Evm => EventFilter::Evm(evm_filters(
-                    event,
-                    &call.contract_name,
-                    &call.event_name,
-                    chain_where,
-                )?),
+                Ecosystem::Evm => EventFilter::Evm {
+                    logs: evm_filters(event, &call.contract_name, &call.event_name, chain_where)?,
+                    joined: evm_joined_filter(&call.contract_name, &call.event_name, chain_where)?,
+                },
                 Ecosystem::Fuel => fuel_filter(&call.contract_name, chain_where)?,
                 Ecosystem::Svm => {
                     svm_filter(event, &call.contract_name, &call.event_name, chain_where)?
@@ -1080,7 +1137,16 @@ impl Registry {
             };
             // `where.block._gte` wins over config.yaml's start.
             let start_block = chain_where
-                .and_then(|chain_where| chain_where.start_block)
+                .map(|chain_where| {
+                    where_start_block(
+                        self.ecosystem(),
+                        &call.contract_name,
+                        &call.event_name,
+                        chain_where,
+                    )
+                })
+                .transpose()?
+                .flatten()
                 .or(chain_contract.start_block);
             resolved.push((
                 chain.id,
@@ -1404,10 +1470,11 @@ impl Registry {
                             is_wildcard: false,
                             start_block: chain_contract.start_block,
                             filter: match ecosystem {
-                                Ecosystem::Evm => EventFilter::Evm(
-                                    evm_filters(event, &contract.name, &event.name, None)
+                                Ecosystem::Evm => EventFilter::Evm {
+                                    logs: evm_filters(event, &contract.name, &event.name, None)
                                         .unwrap_or_default(),
-                                ),
+                                    joined: JoinedFilter::default(),
+                                },
                                 Ecosystem::Fuel => EventFilter::Fuel { skipped: false },
                                 Ecosystem::Svm => EventFilter::Svm {
                                     account_filters: vec![],
@@ -1598,6 +1665,18 @@ pub(crate) struct RegistrationNames {
     pub(crate) transactions: Vec<String>,
 }
 
+/// The fields a handler reads and those only its `where` does: a filter's
+/// field is fetched, and still reaches the handler only when it selects it.
+fn with_filter_fields<'a>(
+    selected: &'a [String],
+    filtered: impl Iterator<Item = &'a str>,
+) -> impl Iterator<Item = &'a str> {
+    selected
+        .iter()
+        .map(String::as_str)
+        .chain(filtered.filter(|field| !selected.iter().any(|selected| selected == field)))
+}
+
 /// The variant of `variants` that a camelCase field name stands for.
 fn variant_named<F: Copy + Debug>(variants: &[F], name: &str) -> Option<F> {
     let wanted = capitalize(name);
@@ -1672,6 +1751,7 @@ impl CompiledRegistrations {
                     start_block: entry.start_block,
                     params: vec![],
                     log_filters: LogFilters::default(),
+                    joined_filter: JoinedFilter::default(),
                     block_fields: vec![],
                     transaction_fields: vec![],
                 });
@@ -1689,7 +1769,7 @@ impl CompiledRegistrations {
                 EventFilter::Scripted { .. } => {
                     unreachable!("a scripted registration has no event to look up")
                 }
-                EventFilter::Evm(filters) => evm.push(OnEventRegistrationInput {
+                EventFilter::Evm { logs, joined } => evm.push(OnEventRegistrationInput {
                     index: i64::from(index),
                     sighash: event.sighash.clone(),
                     topic_count: i32::try_from(
@@ -1708,17 +1788,20 @@ impl CompiledRegistrations {
                     depends_on_addresses: entry.depends_on_addresses(),
                     start_block: entry.start_block,
                     params: event.params.iter().map(param_meta).collect(),
-                    log_filters: filters.clone(),
-                    block_fields: fields
-                        .block
-                        .iter()
-                        .filter_map(|name| variant_named(BlockField::VARIANTS, name))
-                        .collect(),
-                    transaction_fields: fields
-                        .transaction
-                        .iter()
-                        .filter_map(|name| variant_named(TransactionField::VARIANTS, name))
-                        .collect(),
+                    log_filters: logs.clone(),
+                    joined_filter: joined.clone(),
+                    block_fields: with_filter_fields(
+                        &fields.block,
+                        joined.block.0.iter().map(|(field, _)| field.name()),
+                    )
+                    .filter_map(|name| variant_named(BlockField::VARIANTS, name))
+                    .collect(),
+                    transaction_fields: with_filter_fields(
+                        &fields.transaction,
+                        joined.transaction.0.iter().map(|(field, _)| field.name()),
+                    )
+                    .filter_map(|name| variant_named(TransactionField::VARIANTS, name))
+                    .collect(),
                 }),
                 EventFilter::Fuel { .. } => {
                     let kind = event.kind.clone().unwrap_or_default();
@@ -2079,7 +2162,6 @@ chains:
         ChainWhere {
             chain_id,
             value,
-            start_block: None,
             reads_addresses: false,
         }
     }
@@ -2148,8 +2230,10 @@ chains:
                 false,
                 Some(vec![ChainWhere {
                     chain_id: 1,
-                    value: json!({"params": {"from": "0x01", "to": {ADDRESSES_OF: "Token"}}}),
-                    start_block: Some(10),
+                    value: json!({
+                        "params": {"from": "0x01", "to": {ADDRESSES_OF: "Token"}},
+                        "block": {"number": {"_gte": 10}}
+                    }),
                     reads_addresses: true,
                 }]),
             ))
@@ -2163,8 +2247,8 @@ chains:
                 entry.filter.filter_by_addresses()
             ),
             (
-                EventFilter::Evm(
-                    [topics([
+                EventFilter::Evm {
+                    logs: [topics([
                         Some(vec![
                             "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef"
                                 .to_string()
@@ -2176,8 +2260,9 @@ chains:
                         None,
                         Some(vec![]),
                     ])]
-                    .into()
-                ),
+                    .into(),
+                    joined: JoinedFilter::default(),
+                },
                 Some(10),
                 true
             )

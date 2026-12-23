@@ -71,6 +71,7 @@ fn registration(
             param(params[1].0, "address", params[1].1),
             param(params[2].0, "uint256", params[2].1),
         ],
+        joined_filter: Default::default(),
         log_filters: [topic0(sighash)].into(),
         block_fields,
         transaction_fields,

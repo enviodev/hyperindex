@@ -2,18 +2,18 @@
 name: indexer-filters
 description: >-
   Use when a handler only cares about some of an event's logs, before writing
-  an `if (...) return` in it. The `where` option filters by any event parameter
-  with operators, static or per chain, and supports
-  contract address filtering, and conditional enable/disable.
+  an `if (...) return` in it. The `where` option filters by any event parameter,
+  transaction field or block field with operators, static or per chain, and
+  supports contract address filtering, and conditional enable/disable.
 metadata:
   managed-by: envio
 ---
 
 # Event Filters (`where`)
 
-The `where` handler option filters events by their parameters and restricts the per-event block range. Works with or without `wildcard: true`.
+The `where` handler option filters events by their parameters, their transaction and their block. Works with or without `wildcard: true`.
 
-The filter value is a `{ params?, block? }` record. `params` can be a **single object** (AND-conjunction across parameters) or an **array** of objects (OR across multiple AND-conjunctions). `block.number._gte` (or `block.height._gte` on Fuel) promotes to the event's **startBlock** and overrides the contract-level `start_block` from `config.yaml`.
+The filter value is a `{ params?, transaction?, block? }` record, all of which must hold. `params` can be a **single object** (AND-conjunction across parameters) or an **array** of objects (OR across multiple AND-conjunctions). `block.number._gte` (or `block.height._gte` on Fuel) promotes to the event's **startBlock** and overrides the contract-level `start_block` from `config.yaml`.
 
 ## Single Object Form
 
@@ -52,6 +52,30 @@ indexer.onEvent(
 - `{ value: 1n }` is short for `{ value: { _eq: 1n } }`, and `{ to: [a, b] }` for `{ to: { _in: [a, b] } }`.
 - Values of an **indexed** parameter (not ranges) also narrow what is fetched, so filter by one when the event has it, above all with `wildcard: true`.
 - Non-indexed arrays and structs can't be filtered by.
+
+## Transaction and Block Fields
+
+```ts
+indexer.onEvent(
+  {
+    contract: "ERC20",
+    event: "Transfer",
+    where: {
+      params: { value: { _gte: 1_000_000n } },
+      transaction: { from: ROUTERS, gasPrice: { _lt: 50_000_000_000n } },
+      block: { timestamp: { _gte: 1_735_689_600 } },
+    },
+  },
+  async ({ event, context }) => {
+    /* ... */
+  },
+);
+```
+
+- EVM only. Takes the same operators as `params`, on every field but `uncles`, `accessList`, `authorizationList`, `blobVersionedHashes` and `l1FeeScalar`.
+- A field used only in `where` needs no entry in `fields` or `field_selection`. To read it in the handler too, select it.
+- A transaction without the field, such as `to` on a contract creation, matches no filter on it.
+- These don't narrow what is fetched. Over RPC each event's transaction is still requested, so filter by `params` too when you can.
 
 ## Array Form: Static Filters (OR)
 
@@ -205,6 +229,7 @@ indexer.onEvent(
 - Multiple entries in the `params` array → OR (match any)
 - Multiple fields in one entry → AND (match all)
 - Array value in a field → match any value in the array
+- `transaction` and `block` → AND with the whole `params` filter
 - `block.number._gte` (EVM) / `block.height._gte` (Fuel) → per-event startBlock, overrides contract `start_block`
 - `return false` → skip the chain entirely (no events processed for that chain)
 - `return true` → accept all events (no filtering, default topic0-only selection); not allowed for anonymous events

@@ -1,12 +1,12 @@
-//! The filter a `where` gives one event param, read from its JSON against the
-//! param's ABI type.
+//! The filter a `where` gives one event param, or one transaction or block
+//! field, read from its JSON against the value's ABI type.
 
 use alloy_dyn_abi::{DynSolType, DynSolValue};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Map, Value};
 
 use crate::ecosystems::evm::topic_encoding::{coerce_json_value, topic_of};
-use crate::ecosystems::word_filter::{Word, WordConditions, WordFilter, WordOrder};
+use crate::ecosystems::word_filter::{ValueFilter, Word, WordConditions, WordOrder};
 
 /// What stands for `chain.<Contract>.addresses` in a `where` JavaScript
 /// records: the key of a one-key object whose value is the contract's name.
@@ -20,10 +20,8 @@ const MATCHES_NOTHING: &str = "no value can match it, so the handler would never
 pub(crate) enum ParamFilter {
     /// An empty list, which filters nothing.
     Any,
-    /// The param's topic, or the word of the data holding it.
-    Word(WordFilter),
-    /// A non-indexed `string` or `bytes`, one of these.
-    BytesOneOf(Vec<Vec<u8>>),
+    /// Of the param's topic, or of its value in the data.
+    Value(ValueFilter),
     ContractAddresses,
 }
 
@@ -90,6 +88,18 @@ pub(crate) fn parse_param_filter(
         Some(operators) => param.operators(operators),
         None => param.shorthand(filter),
     }
+}
+
+/// The filter of a transaction or block field, `None` for one that matches
+/// anything.
+pub(crate) fn parse_field_filter(abi_type: &str, filter: &Value) -> Result<Option<ValueFilter>> {
+    Ok(match parse_param_filter(abi_type, false, filter)? {
+        ParamFilter::Any => None,
+        ParamFilter::Value(filter) => Some(filter),
+        ParamFilter::ContractAddresses => {
+            unreachable!("only an indexed param filters by a contract's addresses")
+        }
+    })
 }
 
 struct Param<'a> {
@@ -178,7 +188,7 @@ impl Param<'_> {
         }
         conditions
             .finish()
-            .map(ParamFilter::Word)
+            .map(|filter| ParamFilter::Value(ValueFilter::Word(filter)))
             .context(MATCHES_NOTHING)
     }
 
@@ -203,13 +213,13 @@ impl Param<'_> {
         }
         let kept = kept.unwrap_or_default();
         ensure!(!kept.is_empty(), MATCHES_NOTHING);
-        Ok(ParamFilter::BytesOneOf(kept))
+        Ok(ParamFilter::Value(ValueFilter::BytesOneOf(kept)))
     }
 
     fn ensure_ordered(&self, bound: Bound) -> Result<()> {
         ensure!(
             matches!(self.ty, DynSolType::Int(_) | DynSolType::Uint(_)),
-            "`{}` compares integers, and the parameter's type is {}. Use `_eq` or `_in`",
+            "`{}` compares integers, and its type is {}. Use `_eq` or `_in`",
             bound.name(),
             self.abi_type
         );
@@ -352,8 +362,8 @@ mod tests {
         assert_eq!(
             errors,
             [
-                "`_gt` compares integers, and the parameter's type is address. Use `_eq` or `_in`",
-                "`_lt` compares integers, and the parameter's type is string. Use `_eq` or `_in`",
+                "`_gt` compares integers, and its type is address. Use `_eq` or `_in`",
+                "`_lt` compares integers, and its type is string. Use `_eq` or `_in`",
                 "unknown operator \"_gtt\". Valid operators are _eq, _gt, _lt, _gte, _lte, _in",
                 "it names no operator. Valid operators are _eq, _gt, _lt, _gte, _lte, _in",
                 "`_in` takes a list of values",

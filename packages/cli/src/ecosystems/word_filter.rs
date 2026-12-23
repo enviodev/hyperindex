@@ -54,6 +54,35 @@ impl WordFilter {
     }
 }
 
+/// What a `where` asks of one value.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum ValueFilter {
+    Word(WordFilter),
+    /// A `string` or `bytes`, one of these.
+    BytesOneOf(Vec<Vec<u8>>),
+}
+
+/// `bytes` padded to a word, `None` when longer than one.
+fn word_of(bytes: &[u8]) -> Option<Word> {
+    let mut word = [0; 32];
+    word[32usize.checked_sub(bytes.len())?..].copy_from_slice(bytes);
+    Some(word)
+}
+
+impl ValueFilter {
+    /// `bytes` is the value itself: a number big-endian, of any width.
+    pub(crate) fn matches_bytes(&self, bytes: &[u8]) -> bool {
+        match self {
+            ValueFilter::Word(filter) => word_of(bytes).is_some_and(|word| filter.matches(&word)),
+            ValueFilter::BytesOneOf(values) => values.iter().any(|value| value == bytes),
+        }
+    }
+
+    pub(crate) fn matches_u64(&self, value: u64) -> bool {
+        self.matches_bytes(&value.to_be_bytes())
+    }
+}
+
 /// The operators a `where` applies to one value, all of which must hold.
 pub(crate) struct WordConditions {
     order: WordOrder,

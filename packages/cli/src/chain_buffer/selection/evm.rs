@@ -507,6 +507,7 @@ mod tests {
             depends_on_addresses,
             start_block: None,
             params: vec![],
+            joined_filter: Default::default(),
             log_filters: [topic_filter([
                 Some(vec![sighash.to_string()]),
                 topic1,

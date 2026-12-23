@@ -2,6 +2,7 @@ use alloy_dyn_abi::{DecodedEvent, DynSolValue};
 
 use std::sync::Arc;
 
+use crate::ecosystems::evm::joined_filter::JoinedFilter;
 use crate::ecosystems::evm::log_filter::LogFilters;
 use crate::hex::to_hex;
 use crate::js_value::JsTape;
@@ -40,10 +41,13 @@ pub struct OnEventRegistrationInput {
     /// The registration's resolved `where` in disjunctive normal form (outer
     /// array is OR), topic0 included. Empty means the event is never fetched.
     pub(crate) log_filters: LogFilters,
-    /// Block fields this event's handler reads (HyperSync field selection).
+    /// What its `where` asks of the log's transaction and block.
+    pub(crate) joined_filter: JoinedFilter,
+    /// Block fields fetched for this event: those its handler or its
+    /// `joined_filter` reads.
     pub block_fields: Vec<crate::ecosystems::evm::fields::BlockField>,
-    /// Transaction fields this event's handler reads (HyperSync field
-    /// selection).
+    /// Transaction fields fetched for this event: those its handler or its
+    /// `joined_filter` reads.
     pub transaction_fields: Vec<crate::ecosystems::evm::fields::TransactionField>,
 }
 

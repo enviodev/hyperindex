@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use alloy_primitives::hex;
 
-use crate::ecosystems::word_filter::{Word, WordFilter};
+use crate::ecosystems::word_filter::{ValueFilter, Word, WordFilter};
 
 /// A log's topics by position and its data.
 #[derive(Clone, Copy)]
@@ -73,20 +73,13 @@ impl TopicFilter {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) enum DataValueFilter {
-    Word(WordFilter),
-    /// The value of a `string` or `bytes`, one of these.
-    BytesOneOf(Vec<Vec<u8>>),
-}
-
 /// A non-indexed param's filter. No source filters by a log's data.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct DataFilter {
     /// The word of the data the param's value sits in, or for a `string` or
     /// `bytes` the one holding its offset.
     pub(crate) word_index: usize,
-    pub(crate) value: DataValueFilter,
+    pub(crate) value: ValueFilter,
 }
 
 impl DataFilter {
@@ -97,8 +90,8 @@ impl DataFilter {
             return false;
         };
         match &self.value {
-            DataValueFilter::Word(filter) => filter.matches(word),
-            DataValueFilter::BytesOneOf(values) => bytes_at(data, word)
+            ValueFilter::Word(filter) => filter.matches(word),
+            ValueFilter::BytesOneOf(values) => bytes_at(data, word)
                 .is_some_and(|bytes| values.iter().any(|value| value.as_slice() == bytes)),
         }
     }
@@ -253,7 +246,7 @@ mod tests {
     fn data_that_does_not_hold_the_param_matches_no_filter() {
         let bytes = |word_index| DataFilter {
             word_index,
-            value: DataValueFilter::BytesOneOf(vec![vec![0; 3]]),
+            value: ValueFilter::BytesOneOf(vec![vec![0; 3]]),
         };
         let mut huge_offset = data_of(&[0, 3]);
         huge_offset[..32].fill(0xff);

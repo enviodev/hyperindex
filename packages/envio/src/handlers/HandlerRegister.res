@@ -205,61 +205,6 @@ let isPlainObject = (value: unknown) =>
 
 // --- onEvent, onInstruction and contractRegister ---
 
-// `{_gte?}`, strict: `_lte` and `_every` are `onBlock` concepts.
-type eventBlockRange = {_gte: option<int>}
-let eventBlockRangeSchema: S.t<eventBlockRange> = S.object(s => {
-  _gte: s.field("_gte", S.option(S.int)),
-})->S.strict
-
-// The `_gte` of an EVM or Fuel `where`'s `block` filter.
-let extractStartBlock = (
-  where: unknown,
-  ~onEventBlockFilterSchema: S.t<option<unknown>>,
-  ~contractName: string,
-): option<int> =>
-  try {
-    switch where->S.parseOrThrow(onEventBlockFilterSchema) {
-    | None => None
-    | Some(inner) => (inner->S.parseOrThrow(eventBlockRangeSchema))._gte
-    }
-  } catch {
-  | S.Raised(exn) =>
-    JsError.throwWithMessage(
-      `Invalid where configuration for ${contractName}. \`block\` filter is invalid: ${exn
-        ->Utils.prettifyExn
-        ->(
-          Utils.magic: exn => string
-        )}. Only \`_gte\` is supported on event filters. Use \`indexer.onBlock\` for \`_lte\` or \`_every\`.`,
-    )
-  }
-
-// `{slot: {_gte?}}`, strict at both levels.
-type svmBlockFilter = {slot?: eventBlockRange}
-let svmBlockFilterSchema: S.t<svmBlockFilter> = S.object(s => {
-  slot: ?s.field("slot", S.option(eventBlockRangeSchema)),
-})->S.strict
-
-// The `_gte` of an `onInstruction` `where`'s `block` filter.
-let extractSvmStartBlock = (where: unknown, ~contractName, ~eventName): option<int> =>
-  switch where->(Utils.magic: unknown => dict<unknown>)->Dict.get("block") {
-  | None => None
-  | Some(block) =>
-    let filter = try block->S.parseOrThrow(svmBlockFilterSchema) catch {
-    | S.Raised(exn) =>
-      JsError.throwWithMessage(
-        `Invalid where configuration for the "${eventName}" instruction on program "${contractName}". The "block" filter is invalid: ${exn
-          ->Utils.prettifyExn
-          ->(
-            Utils.magic: exn => string
-          )}. Only \`_gte\` is supported on instruction filters. Use \`indexer.onSlot\` for \`_lte\` or \`_every\`.`,
-      )
-    }
-    switch filter.slot {
-    | Some({_gte}) => _gte
-    | None => None
-    }
-  }
-
 // What `chain.<Contract>.addresses` returns: a Proxy whose traps throw on any
 // access, so the only non-throwing use is passing it straight through as a
 // param filter value, where `whereDataWithAddresses` finds it by identity.
@@ -301,12 +246,7 @@ let whereDataWithAddresses = (value, ~probe, ~contractName) =>
 
 // Runs an EVM or Fuel `where` for one chain. A callback is handed the chain
 // with `chain.<Contract>.addresses`; a static value applies to every chain.
-let evaluateWhere = (
-  where: unknown,
-  ~config: Config.t,
-  ~contractName,
-  ~chainId,
-): Core.chainWhere => {
+let evaluateWhere = (where: unknown, ~contractName, ~chainId): Core.chainWhere => {
   let probe = makeAddressesProbe(~contractName)
   let readsAddresses = ref(false)
   let value = if typeof(where) === #function {
@@ -337,25 +277,14 @@ let evaluateWhere = (
   {
     chainId,
     value: value->whereDataWithAddresses(~probe, ~contractName),
-    startBlock: ?(
-      isPlainObject(value)
-        ? value->extractStartBlock(
-            ~onEventBlockFilterSchema=config.ecosystem.onEventBlockFilterSchema,
-            ~contractName,
-          )
-        : None
-    ),
     readsAddresses: readsAddresses.contents,
   }
 }
 
 // An `onInstruction` `where` is a static value.
-let svmChainWhere = (where: unknown, ~contractName, ~eventName, ~chainId): Core.chainWhere => {
+let svmChainWhere = (where: unknown, ~chainId): Core.chainWhere => {
   chainId,
   value: where->plainData,
-  startBlock: ?(
-    isPlainObject(where) ? where->extractSvmStartBlock(~contractName, ~eventName) : None
-  ),
   readsAddresses: false,
 }
 
@@ -386,8 +315,8 @@ let addOnEventRegistration = (
       ->Array.filter(declaresEvent(_, ~contractName, ~eventName))
       ->Array.map(chainConfig =>
         switch config.ecosystem.name {
-        | Svm => where->svmChainWhere(~contractName, ~eventName, ~chainId=chainConfig.id)
-        | Evm | Fuel => where->evaluateWhere(~config, ~contractName, ~chainId=chainConfig.id)
+        | Svm => where->svmChainWhere(~chainId=chainConfig.id)
+        | Evm | Fuel => where->evaluateWhere(~contractName, ~chainId=chainConfig.id)
         }
       )
     )

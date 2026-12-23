@@ -4,6 +4,7 @@
 //! Rows are matched and decoded here, on a worker thread; nothing about a
 //! match is stored.
 
+use std::cell::OnceCell;
 use std::iter::Peekable;
 
 use anyhow::Result;
@@ -578,8 +579,27 @@ impl Walker<'_> {
         let transaction_index = row.u32_at(log_column::TRANSACTION_INDEX).unwrap_or(0);
         let store = evm.matcher.read_store();
         let mut src_address = None;
+        // Shared by every registration of the log.
+        let (transaction, block) = (OnceCell::new(), OnceCell::new());
         evm.matcher.for_each_match(&log, &store, |registration| {
             if contract_register_only && !self.shared.has_contract_register(registration.index) {
+                return;
+            }
+            let is_kept = registration.matches_joined(
+                transaction_index,
+                || {
+                    *transaction.get_or_init(|| {
+                        let key = make_key(log.block_number, u64::from(transaction_index));
+                        self.snapshots.transactions.find(key, 0)
+                    })
+                },
+                || {
+                    *block.get_or_init(|| {
+                        self.snapshots.blocks.find(make_key(log.block_number, 0), 0)
+                    })
+                },
+            );
+            if !is_kept {
                 return;
             }
             let Some(params) = evm.decoder.decode(registration.index, &log.content) else {

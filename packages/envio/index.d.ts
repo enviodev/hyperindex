@@ -870,13 +870,14 @@ type EventLike = { readonly contractName: string; readonly eventName: string };
  * single topic or multiple alternatives (OR semantics). */
 export type SingleOrMultiple<T> = T | readonly T[];
 
-/** What an EVM `where` accepts for one event param: a value, a list of which
- * any may match, or operators that must all hold. Integers take every operator
- * of {@link GetWhereOperator}; other types only `_eq` and `_in`. An empty list
- * filters nothing, while an empty `_in` is rejected. */
+/** What an EVM `where` accepts for one event param, or one transaction or block
+ * field: a value, a list of which any may match, or operators that must all
+ * hold. Integers take every operator of {@link GetWhereOperator}; other types
+ * only `_eq` and `_in`. An empty list filters nothing, while an empty `_in` is
+ * rejected. */
 export type EventParamFilter<T> =
   | SingleOrMultiple<T>
-  | ([T] extends [bigint] ? GetWhereOperator<T> : Pick<GetWhereOperator<T>, "_eq" | "_in">);
+  | ([T] extends [bigint | number] ? GetWhereOperator<T> : Pick<GetWhereOperator<T>, "_eq" | "_in">);
 
 /** EVM event type resolved by contract and event name. Union of all events when no generics provided.
  * The mapped form distributes `K in C` so disjoint event sets across contracts survive. Using
@@ -908,21 +909,40 @@ export type EvmOnEventWhereArgs<ContractName extends string> = {
   readonly chain: EvmOnEventWhereChain<ContractName>;
 };
 
+/** The transaction fields an EVM event `where` filters by: every one but the
+ * lists and `l1FeeScalar`. A transaction without a value for a field, such as
+ * the `to` of a contract creation, matches no filter on it. A field is fetched
+ * for the filter without being listed in `fields`. */
+export type EvmTransactionWhereFilter = {
+  readonly [K in Exclude<
+    keyof EvmAllTransactionFields,
+    "accessList" | "authorizationList" | "blobVersionedHashes" | "l1FeeScalar"
+  >]?: EventParamFilter<NonNullable<EvmAllTransactionFields[K]>>;
+};
+
+/** The block fields an EVM event `where` filters by: every one but `uncles`.
+ * `number._gte` promotes to the event's startBlock and overrides the
+ * contract-level `start_block`; `number` takes no other operator. */
+export type EvmBlockWhereFilter = {
+  readonly [K in Exclude<keyof EvmAllBlockFields, "number" | "uncles">]?: EventParamFilter<
+    NonNullable<EvmAllBlockFields[K]>
+  >;
+} & {
+  readonly number?: {
+    readonly _gte?: number;
+  };
+};
+
 /** A single EVM `where` filter condition. `params` accepts either a single
  * AND-conjunction of parameter filters, or an array of them (OR semantics).
- * Logs a filter rejects never reach JavaScript. Values of an indexed parameter
- * are also filtered by the data source, so fewer logs are fetched.
- * `block.number._gte` promotes to the event's startBlock and overrides the
- * contract-level `start_block`. Use it to restrict per-event processing without
- * touching `config.yaml`. Only `_gte` is supported on event filters; use
- * `indexer.onBlock` for `_lte` / `_every`. */
+ * `transaction` and `block` filter by the transaction and the block the event
+ * is in, and must hold as well. Events a filter rejects never reach
+ * JavaScript. Values of an indexed parameter are also filtered by the data
+ * source, so fewer logs are fetched. */
 export type EvmOnEventWhereFilter<Params> = {
   readonly params?: Params | readonly Params[];
-  readonly block?: {
-    readonly number?: {
-      readonly _gte?: number;
-    };
-  };
+  readonly transaction?: EvmTransactionWhereFilter;
+  readonly block?: EvmBlockWhereFilter;
 };
 
 /** The `where` option value of `indexer.onEvent` / `indexer.contractRegister`
@@ -941,11 +961,8 @@ export type EvmOnEventWhere<Params, ContractName extends string> =
  * `Params`). An empty list is rejected when the handler registers. */
 export type EvmAnonymousOnEventWhereFilter<Params> = {
   readonly params: Params | readonly Params[];
-  readonly block?: {
-    readonly number?: {
-      readonly _gte?: number;
-    };
-  };
+  readonly transaction?: EvmTransactionWhereFilter;
+  readonly block?: EvmBlockWhereFilter;
 };
 
 /** The `where` option value of `indexer.onEvent` / `indexer.contractRegister`
