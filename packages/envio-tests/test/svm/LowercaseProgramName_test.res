@@ -1,5 +1,5 @@
-// A program is named in handlers, tests and types exactly as config.yaml spells
-// it, a lowercase first letter included.
+// A program named in lowercase in config.yaml is capitalized in handlers, tests
+// and types.
 let programId = "675kPX9MHTjS2zt1qfr1NYHuzeLXfQM9H24wFSUt1Mp8"
 
 let _ = InternalTestIndexer.fromUserApi(
@@ -27,7 +27,7 @@ type Seen {
   ~handlers=`
 import { indexer } from "envio";
 
-indexer.onInstruction({ program: "raydium_amm", instruction: "swap" }, async ({ instruction, context }) => {
+indexer.onInstruction({ program: "Raydium_amm", instruction: "swap" }, async ({ instruction, context }) => {
   context.Seen.set({ id: \`\${instruction.programName}-\${instruction.block.slot}\` });
 });
 `,
@@ -36,14 +36,14 @@ import { describe, it } from "vitest";
 import { createTestIndexer } from "envio";
 
 describe("A program whose name starts lowercase", () => {
-  it("is handled and simulated under that name", async (t) => {
+  it("is handled and simulated under the capitalized name", async (t) => {
     const indexer = createTestIndexer();
     await indexer.process({
       chains: {
-        7565164: { simulate: [{ program: "raydium_amm", instruction: "swap", slot: 1 }] },
+        7565164: { simulate: [{ program: "Raydium_amm", instruction: "swap", slot: 1 }] },
       },
     });
-    t.expect(await indexer.Seen.getAll()).toEqual([{ id: "raydium_amm-1" }]);
+    t.expect(await indexer.Seen.getAll()).toEqual([{ id: "Raydium_amm-1" }]);
   });
 });
 `,

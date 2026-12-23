@@ -1,6 +1,6 @@
-// Names that are keywords, like `module`, `lazy` and `type`: codegen quotes an
-// event's name and capitalizes an entity's, so the generated TypeScript accepts
-// them.
+// Names that are keywords, like `module`, `lazy` and `type`, reach codegen capitalized,
+// so they land in identifier positions as `Module`/`Lazy`/`Type` and the
+// generated TypeScript accepts them.
 let _ = InternalTestIndexer.fromUserApi(
   ~configYaml=`
 name: reserved-names

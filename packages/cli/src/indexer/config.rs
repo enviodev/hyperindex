@@ -431,7 +431,7 @@ pub(crate) struct HostConfig {
     pub(crate) chain_id_mode: ChainIdMode,
     pub(crate) lowercase_addresses: bool,
     storage: HostStorage,
-    /// Every contract the project declares, by its name in config.yaml.
+    /// Every contract the project declares, by its capitalized name.
     pub(crate) contracts: Vec<HostContract>,
     /// In id order, from every configured chain, isolated or not: the ids
     /// address rows are stored by.

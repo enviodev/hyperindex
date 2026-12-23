@@ -23,7 +23,7 @@ import type {
   Vault_Shaped,
 } from "envio";
 
-indexer.onEvent({ contract: "vault", event: "Shaped" }, async ({ event, context }) => {
+indexer.onEvent({ contract: "Vault", event: "Shaped" }, async ({ event, context }) => {
   const entity: Vault_Shaped = {
     id: `${event.chainId}_${event.block.number}_${event.logIndex}`,
     share: event.params.share,
@@ -53,7 +53,7 @@ describe("Vault contract Shaped event tests", () => {
 
     // Creating mock for Vault contract Shaped event
     const event = {
-      contract: "vault" as const,
+      contract: "Vault" as const,
       event: "Shaped" as const,
       params: {
         share: "0x0000000000000000000000000000000000000000000000000000000000000000" as const,

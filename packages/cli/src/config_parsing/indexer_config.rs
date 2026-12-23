@@ -29,7 +29,7 @@ use crate::{
     },
     project_paths::{ParsedProjectPaths, path_utils},
     type_schema::TypeIdent,
-    utils::unique_map,
+    utils::{text::Capitalize, unique_map},
 };
 use alloy_json_abi::{Event as AlloyEvent, JsonAbi};
 use anyhow::{Context, Result, anyhow};
@@ -51,11 +51,35 @@ use hypersync_client_solana::decode::{
 use super::svm_catalog::{ResolvedInstruction, instruction_catalog, warn_about_unindexable};
 use super::svm_idl::{self, ProgramIdl};
 
-type ContractNameKey = String;
 type NetworkIdKey = u64;
 // Keeps config.yaml order: the run splits chains across workers in that order.
 type ChainMap = IndexMap<NetworkIdKey, Chain>;
-type ContractMap = BTreeMap<ContractNameKey, Contract>;
+type ContractMap = BTreeMap<ContractName, Contract>;
+
+/// A contract's or SVM program's name as handlers, types and storage spell it:
+/// config.yaml's, with the first letter capitalized.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct ContractName(String);
+
+impl ContractName {
+    pub(crate) fn from_config(name: &str) -> Self {
+        Self(name.to_string().capitalize())
+    }
+}
+
+impl std::ops::Deref for ContractName {
+    type Target = String;
+
+    fn deref(&self) -> &String {
+        &self.0
+    }
+}
+
+impl std::fmt::Display for ContractName {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
 
 // Chains are inserted in the order config.yaml lists them, so map positions are
 // the YAML item positions.
@@ -1075,7 +1099,9 @@ impl IndexerConfig {
                             None => {
                                 //Validate that there is a global contract for the given contract if
                                 //there is no config
-                                if !contracts.contains_key(&contract.name) {
+                                if !contracts
+                                    .contains_key(&ContractName::from_config(&contract.name))
+                                {
                                     Err(anyhow!(
                                         "Failed to parse contract '{}' for the network '{}'. If \
                                          you use a global contract definition, please verify that \
@@ -1106,7 +1132,7 @@ impl IndexerConfig {
                                 })
                                 .collect::<Result<_>>()?;
                             Ok(ChainContract {
-                                name: c.name,
+                                name: ContractName::from_config(&c.name),
                                 addresses,
                                 start_block: c.start_block,
                             })
@@ -1226,7 +1252,9 @@ impl IndexerConfig {
                             None => {
                                 //Validate that there is a global contract for the given contract if
                                 //there is no local_contract_config
-                                if !contracts.contains_key(&contract.name) {
+                                if !contracts
+                                    .contains_key(&ContractName::from_config(&contract.name))
+                                {
                                     Err(anyhow!(
                                         "Failed to parse contract '{}' for the network '{}'. If \
                                          you use a global contract definition, please verify that \
@@ -1262,7 +1290,7 @@ impl IndexerConfig {
                         .iter()
                         .cloned()
                         .map(|c| ChainContract {
-                            name: c.name,
+                            name: ContractName::from_config(&c.name),
                             addresses: c.address.into(),
                             start_block: c.start_block,
                         })
@@ -1347,7 +1375,7 @@ impl IndexerConfig {
                             .entry(*chain_id)
                             .or_default()
                             .push(ChainContract {
-                                name: program.name.clone(),
+                                name: ContractName::from_config(&program.name),
                                 addresses: vec![address.clone()],
                                 start_block: None,
                             });
@@ -1683,7 +1711,7 @@ pub(crate) struct Chain {
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ChainContract {
-    pub name: ContractNameKey,
+    pub name: ContractName,
     pub addresses: Vec<String>,
     pub start_block: Option<u64>,
 }
@@ -2042,7 +2070,7 @@ impl Abi {
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Contract {
-    pub name: ContractNameKey,
+    pub name: ContractName,
     pub handler_path: Option<String>,
     pub abi: Abi,
     pub events: Vec<Event>,
@@ -2172,7 +2200,7 @@ impl Contract {
         }
 
         Ok(Self {
-            name,
+            name: ContractName::from_config(&name),
             events,
             handler_path,
             abi,
@@ -2708,6 +2736,7 @@ impl FieldSelection {
 mod test {
     use std::{collections::HashMap, path::PathBuf};
 
+    use super::ContractName;
     use super::IndexerConfig;
     use crate::{config_parsing::indexer_config::Event, project_paths::ParsedProjectPaths};
     use pretty_assertions::assert_eq;
@@ -2983,7 +3012,7 @@ chains:
         .expect("config");
 
         assert_eq!(
-            config.contracts["Token"]
+            config.contracts[&ContractName::from_config("Token")]
                 .events
                 .iter()
                 .map(|event| (event.sighash.clone(), event.event_signature.clone()))
@@ -3032,7 +3061,7 @@ chains:
         .expect("config");
 
         assert_eq!(
-            config.contracts["Comptroller"]
+            config.contracts[&ContractName::from_config("Comptroller")]
                 .events
                 .iter()
                 .map(|event| event.name.clone())
@@ -3070,7 +3099,7 @@ chains:
 
         let contract_name = "Contract1".to_string();
 
-        let contract_abi = match &config.contracts[&contract_name].abi {
+        let contract_abi = match &config.contracts[&ContractName::from_config(&contract_name)].abi {
             super::Abi::Evm(abi) => abi.typed.clone(),
             super::Abi::Fuel(_) => panic!("Fuel abi should not be parsed"),
             super::Abi::Svm(_) => panic!("Svm abi should not be parsed"),

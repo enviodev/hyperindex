@@ -23,9 +23,9 @@ pub(crate) mod links {
 }
 
 pub(crate) mod reserved_keywords {
-    /// Names a config or schema may not use. Codegen quotes or capitalizes
-    /// every other name, which is why a keyword of the generated languages is
-    /// not on this list, only names that stay broken after that.
+    /// Names a config or schema may not use. Every other identifier codegen
+    /// emits is capitalized first, which is why a keyword of the generated
+    /// languages is not on this list, only names that stay broken after that.
     pub(crate) const RESERVED_NAMES: &[&str] = &[
         // Every own property of `Object.prototype`. Generated code indexes
         // plain objects by these names, and an object answers a prototype key
@@ -49,11 +49,6 @@ pub(crate) mod reserved_keywords {
         "toString",
         "valueOf",
     ];
-
-    /// The fields of `indexer.chains[<id>]`, which also holds each contract and
-    /// program under its own name. A test compares the list with the object.
-    pub(crate) const CHAIN_FIELD_NAMES: &[&str] =
-        &["id", "name", "startBlock", "endBlock", "isRealtime"];
 
     /// The capitalized names `packages/envio/index.d.ts` exports. An entity
     /// alias is declared inside `declare module "envio"`, where a second

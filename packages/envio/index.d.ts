@@ -882,7 +882,7 @@ export type EvmOnEvent<
 }[C];
 
 /** The chain object passed into the EVM dynamic `where` callback form. Exposes
- * the chain `id` and the event's own contract under its name in `config.yaml`,
+ * the chain `id` and the event's own contract under its capitalized name,
  * with `addresses` listing the indexed contract addresses on this chain.
  *
  * Only the event's own contract is exposed. Multi-contract address

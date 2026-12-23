@@ -28,7 +28,7 @@ expression: json
           }
         ],
         "contracts": {
-          "contract1": {
+          "Contract1": {
             "addresses": [
               "0x2E645469f354BB4F5c8a05B3b30A929361cf77eC"
             ]
@@ -37,7 +37,7 @@ expression: json
       }
     ],
     "contracts": {
-      "contract1": {
+      "Contract1": {
         "abi": [{"type":"event","name":"NewGravatar","inputs":[{"name":"id","type":"uint256","indexed":false},{"name":"owner","type":"address","indexed":false},{"name":"displayName","type":"string","indexed":false},{"name":"imageUrl","type":"string","indexed":false}],"anonymous":false},{"type":"event","name":"UpdatedGravatar","inputs":[{"name":"id","type":"uint256","indexed":false},{"name":"owner","type":"address","indexed":false},{"name":"displayName","type":"string","indexed":false},{"name":"imageUrl","type":"string","indexed":false}],"anonymous":false}],
         "handler": "./src/EventHandler.js",
         "events": [

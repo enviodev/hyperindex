@@ -611,7 +611,7 @@ impl IndexerConfig {
                     .iter()
                     .map(|nc| {
                         (
-                            nc.name.clone(),
+                            nc.name.to_string(),
                             ChainContractConfig {
                                 addresses: nc.addresses.clone(),
                                 start_block: nc.start_block,

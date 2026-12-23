@@ -226,8 +226,6 @@ pub(crate) struct AutoSchemaHandlerTemplate {
 }
 
 pub(crate) struct Contract {
-    /// Handlers and tests name the contract as config.yaml does (`original`).
-    /// The generated entities start uppercase.
     name: CapitalizedOptions,
     imported_events: Vec<Event>,
 }
@@ -287,7 +285,7 @@ impl Contract {
             content.push_str(&format!(
                 "indexer.onEvent({{ contract: \"{}\", event: \"{}\" }}, async ({{ event, context \
                  }}) => {{\n",
-                self.name.original, event.name
+                self.name.capitalized, event.name
             ));
             content.push_str(&format!(
                 "  const entity: {}_{} = {{\n",
@@ -369,7 +367,7 @@ impl Contract {
             content.push_str("    const event = {\n");
             content.push_str(&format!(
                 "      contract: \"{}\" as const,\n",
-                self.name.original
+                contract_name
             ));
             content.push_str(&format!("      event: \"{}\" as const,\n", event_name));
             if !first_event.params.is_empty() {

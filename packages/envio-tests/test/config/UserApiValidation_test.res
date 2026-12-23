@@ -86,16 +86,16 @@ chains:
 })
 
 describe("EVM config YAML", () => {
-  ["greeter", "Greeter"]->Array.forEach(name => {
+  [("greeter", "Greeter"), ("Greeter", "Greeter")]->Array.forEach(((inputName, expectedName)) => {
     it(
-      `keeps contract name ${name} as config.yaml spells it`,
+      `normalizes contract name ${inputName}`,
       t => {
         let contract =
           parseAddressConfig(
-            ~contractName=name,
+            ~contractName=inputName,
             "0x0000000000000000000000000000000000000001",
           )->firstContract
-        t.expect(contract.name).toBe(name)
+        t.expect(contract.name).toBe(expectedName)
       },
     )
   })
@@ -203,8 +203,9 @@ chains:
     )
   })
 
-  // Codegen quotes a contract's and an event's name, so a keyword of the
-  // generated languages is only ever a keyword in the YAML.
+  // Codegen capitalizes every config name before it reaches an identifier
+  // position, so a keyword of the generated languages is only ever a keyword in
+  // the YAML.
   it("accepts contract and event names that are keywords of the generated languages", t => {
     let {config} = InternalTestIndexer.fromUserApi(
       ~configYaml=`
@@ -224,7 +225,7 @@ chains:
       (config.chainMap->ChainMap.values->Array.getUnsafe(0)).contracts->Array.map(
         contract => (contract.name, contract.events->Array.map(event => event.name)),
       ),
-    ).toEqual([("let", ["module", "switch"])])
+    ).toEqual([("Let", ["module", "switch"])])
   })
 
   it("rejects an address listed twice for one contract", t => {
@@ -1621,7 +1622,7 @@ programs:
     )
     let chain = config.chainMap->ChainMap.values->Array.getUnsafe(0)
     let contract = chain.contracts->Array.getUnsafe(0)
-    t.expect((contract.name, contract.events->Array.map(e => e.name))).toEqual(("type", ["switch"]))
+    t.expect((contract.name, contract.events->Array.map(e => e.name))).toEqual(("Type", ["switch"]))
   })
 
   it("rejects duplicate program names", t => {
