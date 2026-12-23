@@ -22,7 +22,7 @@ bytes_type: hex                # hex (default) | uint8array, see bytes_type
 strict_hex_type: true          # false (default) | true, see strict_hex_type
 
 contracts:
-  - name: MyContract
+  - name: MyContract                 # capitalized in handlers: `factory` is `Factory` there
     abi_file_path: ./abis/MyContract.json
     handler: ./src/EventHandlers.ts  # optional, auto-discovered from src/handlers/
     events:
