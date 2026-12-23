@@ -619,40 +619,29 @@ impl<'a> Reader<'a> {
             ),
         };
         let number = number.unwrap_or(self.current_block);
-        let empty = Map::new();
-        let given = block.unwrap_or(&empty);
+        let ecosystem = self.shared.ecosystem;
+        let held = self.blocks.entry(number).or_default();
         at_key("block", || {
-            // Read for its errors, which name the item only here.
-            match self.shared.ecosystem {
-                Ecosystem::Evm => {
-                    evm_block(number, given)?;
-                }
-                Ecosystem::Fuel => {
-                    fuel_block(given)?;
-                }
-                Ecosystem::Svm => {
-                    svm_block(number, given)?;
-                }
-            }
-            let held = self.blocks.entry(number).or_default();
-            for (key, value) in given {
+            for (key, value) in block.into_iter().flatten() {
                 if key == number_key || value.is_null() || value.as_str() == Some("") {
                     continue;
                 }
-                match held.get(key) {
-                    None => {
-                        held.insert(key.clone(), value.clone());
-                    }
-                    Some(kept) if is_same_block_value(kept, value) => {}
-                    Some(kept) => {
-                        return Err(ValueError::new(format!(
-                            "block {number} already has {}, got {}. Items on one block share its fields. Give this item its own block.{number_key} (left out, it is the previous item's) or the same {key}.",
-                            value::shown(kept),
-                            value::shown(value),
-                        ))
-                        .at_key(key));
-                    }
+                let mut merged = held.clone();
+                let kept = merged.insert(key.clone(), value.clone());
+                // Also reads a value none is held for, so a bad one names this
+                // item.
+                let is_same = is_same_block(ecosystem, number, held, &merged)?;
+                if let Some(kept) = kept
+                    && !is_same
+                {
+                    return Err(ValueError::new(format!(
+                        "the block at {number_key} {number} already has {}, got {}. Items on one block share its fields. Give this item its own block.{number_key} (left out, it is the previous item's) or the same {key}.",
+                        value::shown(&kept),
+                        value::shown(value),
+                    ))
+                    .at_key(key));
                 }
+                *held = merged;
             }
             Ok(())
         })?;
@@ -728,9 +717,7 @@ impl<'a> Reader<'a> {
                 None => {
                     held.insert(key, value);
                 }
-                // RPC values are hex, which reads the same in either case.
-                Some(kept)
-                    if kept.to_string().to_lowercase() == value.to_string().to_lowercase() => {}
+                Some(kept) if is_same_rpc_value(kept, &value) => {}
                 Some(_) => {
                     return Err(format!(
                         "block {block} already has a transaction at index {transaction_index} with another \"{key}\""
@@ -1310,11 +1297,27 @@ impl<'a> Reader<'a> {
     }
 }
 
-/// Whether two items gave a block's field the same value. Hex reads the same in
-/// either case, base58 doesn't.
-fn is_same_block_value(kept: &Value, given: &Value) -> bool {
-    let (kept, given) = (value::shown(kept), value::shown(given));
-    kept == given || (kept.starts_with("0x") && kept.eq_ignore_ascii_case(&given))
+/// RPC values are hex, which reads the same in either case.
+fn is_same_rpc_value(one: &Value, other: &Value) -> bool {
+    one.to_string().eq_ignore_ascii_case(&other.to_string())
+}
+
+/// Whether the fields given for a block read as the same block, however they
+/// are spelled: `7n` is `"0x7"`.
+fn is_same_block(
+    ecosystem: Ecosystem,
+    number: u64,
+    one: &Map<String, Value>,
+    other: &Map<String, Value>,
+) -> ValueResult<bool> {
+    Ok(match ecosystem {
+        Ecosystem::Evm => is_same_rpc_value(
+            &Value::Object(evm_block(number, one)?),
+            &Value::Object(evm_block(number, other)?),
+        ),
+        Ecosystem::Fuel => fuel_block(one)? == fuel_block(other)?,
+        Ecosystem::Svm => svm_block(number, one)? == svm_block(number, other)?,
+    })
 }
 
 /// A block as a JSON-RPC node returns it: the fields the items gave, and a
@@ -1330,12 +1333,12 @@ fn evm_block(number: u64, given: &Map<String, Value>) -> ValueResult<Map<String,
 
 /// A Fuel block's id, `None` for one no item gave, and its time.
 fn fuel_block(given: &Map<String, Value>) -> ValueResult<(Option<Vec<u8>>, u64)> {
-    let field = |key: &str| given.get(key).filter(|value| !value.is_null());
-    let id = field("id")
-        .filter(|id| id.as_str() != Some(""))
+    let id = given
+        .get("id")
         .map(|id| at_key("id", || value::fixed_bytes(id, 32)))
         .transpose()?;
-    let time = field("time")
+    let time = given
+        .get("time")
         .map(|time| at_key("time", || value::unsigned_u64(time)))
         .transpose()?
         .unwrap_or(0);
@@ -1348,20 +1351,20 @@ fn svm_block(
     slot: u64,
     given: &Map<String, Value>,
 ) -> ValueResult<(simple::Block, Option<SvmTransactionCounts>)> {
-    let field = |key: &str| given.get(key).filter(|value| !value.is_null());
     let number = |key: &str| {
-        field(key)
+        given
+            .get(key)
             .map(|given| at_key(key, || value::unsigned_u64(given)))
             .transpose()
     };
     let hash = |key: &str| {
-        field(key)
+        given
+            .get(key)
             .map(|given| at_key(key, || base58(value::text(given)?)))
             .transpose()
     };
     for key in given.keys() {
         if ![
-            "slot",
             "time",
             "hash",
             "height",

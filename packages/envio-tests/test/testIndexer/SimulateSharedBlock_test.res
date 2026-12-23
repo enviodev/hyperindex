@@ -63,6 +63,20 @@ describe("Simulate items on one block", () => {
     ]);
   });
 
+  it("agree on a value spelled two ways", async (t) => {
+    const indexer = createTestIndexer();
+    const block = { timestamp: 100, gasUsed: 7n, uncles: ["0x" + "ab".repeat(32)] };
+    const respelled = { timestamp: "0x64", gasUsed: "0x7", uncles: ["0x" + "AB".repeat(32)] };
+    await indexer.process({
+      chains: { 1: { simulate: [{ ...transfer, block }, { ...transfer, block: respelled as any }] } },
+    });
+
+    t.expect(await indexer.Transfer.getAll()).toEqual([
+      { id: "0_0", timestamp: 100, gasUsed: 7n },
+      { id: "0_1", timestamp: 100, gasUsed: 7n },
+    ]);
+  });
+
   it("refuse a second value for a field, from an event or a block on its own", async (t) => {
     const errorOf = (second: object) =>
       createTestIndexer()
@@ -74,7 +88,7 @@ describe("Simulate items on one block", () => {
           (error: Error) => error.message,
         );
     const message =
-      "chains.1.simulate[1].block.timestamp: block 0 already has 100, got 200. Items on one block share its fields. Give this item its own block.number (left out, it is the previous item's) or the same timestamp.";
+      "chains.1.simulate[1].block.timestamp: the block at number 0 already has 100, got 200. Items on one block share its fields. Give this item its own block.number (left out, it is the previous item's) or the same timestamp.";
 
     t.expect([
       await errorOf({ ...transfer, block: { timestamp: 200 } }),
