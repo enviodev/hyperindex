@@ -192,9 +192,9 @@ let runHandlers = async (
         ~isInOrder,
         // An onRollback stores nothing the order could change.
         ~mayRepeat=entry.runs < maxRepeats && entry.item !== None,
-        ~missedCalls=switch last {
-        | Some({attempt}) => attempt.missedCalls
-        | None => Null.null
+        ~callsMissedBefore=switch last {
+        | Some({attempt}) if attempt.isInOrder => attempt.missedCalls
+        | _ => Null.null
         },
         ~startedAt=kept.contents,
         ~isPreload,

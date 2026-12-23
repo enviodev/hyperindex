@@ -682,30 +682,37 @@ indexer.onEvent({ contract: "Token", event: "Transfer" }, async ({ event, contex
 `,
 )
 
-// Two branches wait for an effect each, the second for less long, and log what
-// they find of what the other did.
-let branchesScenario = Scenario.make(
-  ~configYaml=`
-name: branches-log
-full_batch_size: 1
+let branchesScenario = (~name, ~fullBatchSize, ~handlers) =>
+  Scenario.make(
+    ~configYaml=`
+name: ${name}
+full_batch_size: ${fullBatchSize->Int.toString}
 contracts:
   - name: Token
     events:
       - event: Transfer()
 chains:${consoleStateChain->ServedEvmChain.chainsYaml(
-      ~hyperSync=[],
-      ~rpc=[1],
-      ~contracts=`
+        ~hyperSync=[],
+        ~rpc=[1],
+        ~contracts=`
       - name: Token
         address: "${address}"`,
-    )}
+      )}
 `,
-  ~schema=`
+    ~schema=`
 type Order {
   id: ID!
   names: String!
 }
 `,
+    ~handlers,
+  )
+
+// Two branches wait for an effect each, the second for less long, and log what
+// they find of what the other did.
+let unevenBranches = branchesScenario(
+  ~name="uneven-branches-log",
+  ~fullBatchSize=1,
   ~handlers=`
 import { indexer, createEffect, S } from "envio";
 
@@ -733,6 +740,51 @@ indexer.onEvent({ contract: "Token", event: "Transfer" }, async ({ event, contex
 `,
 )
 
+// One branch waits for an effect that fails when called early, the other logs
+// after rows it has at hand and then waits for its own.
+let failingBranch = branchesScenario(
+  ~name="failing-branch-log",
+  ~fullBatchSize=100,
+  ~handlers=`
+import { indexer, createEffect, S } from "envio";
+
+const pause = (milliseconds: number) => new Promise((resolve) => setTimeout(resolve, milliseconds));
+const failed = new Set<number>();
+const price = createEffect(
+  { name: "price", input: S.number, output: S.number, rateLimit: false },
+  async ({ input }) => {
+    if (!failed.has(input)) {
+      failed.add(input);
+      throw new Error("not yet");
+    }
+    await pause(5);
+    return input;
+  },
+);
+const meta = createEffect(
+  { name: "meta", input: S.number, output: S.number, rateLimit: false },
+  async ({ input }) => {
+    await pause(20);
+    return input;
+  },
+);
+
+indexer.onEvent({ contract: "Token", event: "Transfer" }, async ({ event, context }) => {
+  const block = event.block.number;
+  await Promise.all([
+    context.effect(price, block).then(() => context.log.info("price " + block)),
+    (async () => {
+      for (let read = 0; read < 6; read++) await context.Order.get("order" + read);
+      context.log.info("token " + block);
+      await context.effect(meta, block);
+      context.log.info("meta " + block);
+    })(),
+  ]);
+  context.log.info("done " + block);
+});
+`,
+)
+
 let handlerMessages = (indexer: IndexerRunner.t) =>
   indexer.allLogsAsJson()->Array.filterMap(line =>
     switch (line->Dict.get("level"), line->Dict.get("msg")) {
@@ -744,11 +796,25 @@ let handlerMessages = (indexer: IndexerRunner.t) =>
 describe("The lines of a handler that runs again", () => {
   Async.it("are of the run that counts", async t => {
     await consoleStateChain->ServedEvmChain.run(
-      branchesScenario,
+      unevenBranches,
       async indexer =>
         t.expect(indexer->handlerMessages).toEqual(
           [1, 2, 3]->Array.flatMap(
             block => [`start ${block->Int.toString}`, "slow after []", "fast after []"],
+          ),
+        ),
+    )
+  })
+})
+
+describe("The lines of a handler beside an effect that fails at first", () => {
+  Async.it("each print once", async t => {
+    await consoleStateChain->ServedEvmChain.run(
+      failingBranch,
+      async indexer =>
+        t.expect(indexer->handlerMessages->Array.toSorted(String.compare)).toEqual(
+          ["done", "meta", "price", "token"]->Array.flatMap(
+            line => [1, 2, 3]->Array.map(block => `${line} ${block->Int.toString}`),
           ),
         ),
     )

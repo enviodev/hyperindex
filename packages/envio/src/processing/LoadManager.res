@@ -16,8 +16,9 @@ module Call = {
 
 module Group = {
   type t = {
-    // Unique calls by input as a key
-    calls: dict<Call.t>,
+    // Unique calls by input as a key, in the order asked: the order they end
+    // in. A dict would put keys that look like numbers first.
+    calls: Map.t<string, Call.t>,
     load: (
       array<Call.input>,
       ~onOutput: (~inputKey: string, ~output: Call.output) => unit,
@@ -59,7 +60,7 @@ let schedule = async loadManager => {
 
     let inputsToLoad = []
     let currentInputKeys = []
-    calls->Utils.Dict.forEachWithKey((call, inputKey) => {
+    calls->Map.forEachWithKey((call, inputKey) => {
       if !call.isLoading {
         call.isLoading = true
         currentInputKeys->Array.push(inputKey)->ignore
@@ -75,14 +76,16 @@ let schedule = async loadManager => {
       try {
         await group.load(
           inputsToLoad,
-          ~onOutput=(~inputKey, ~output) => (calls->Dict.getUnsafe(inputKey)).output = output,
-          ~onError=(~inputKey, ~exn) => (calls->Dict.getUnsafe(inputKey)).exn = Some(exn),
+          ~onOutput=(~inputKey, ~output) =>
+            (calls->Map.get(inputKey)->Option.getUnsafe).output = output,
+          ~onError=(~inputKey, ~exn) =>
+            (calls->Map.get(inputKey)->Option.getUnsafe).exn = Some(exn),
         )
       } catch {
       | exn => {
           let exn = exn->Utils.prettifyExn
           currentInputKeys->Array.forEach(inputKey => {
-            let call = calls->Dict.getUnsafe(inputKey)
+            let call = calls->Map.get(inputKey)->Option.getUnsafe
             call.exn = Some(exn)
           })
         }
@@ -91,8 +94,8 @@ let schedule = async loadManager => {
 
     if currentInputKeys->Utils.Array.isEmpty->not {
       currentInputKeys->Array.forEach(inputKey => {
-        let call = calls->Dict.getUnsafe(inputKey)
-        calls->Utils.Dict.deleteInPlace(inputKey)
+        let call = calls->Map.get(inputKey)->Option.getUnsafe
+        calls->Map.delete(inputKey)->ignore
         switch call.exn {
         | Some(exn) => call.reject(exn->Utils.prettifyExn)
         | None => call.resolve(call.output)
@@ -103,7 +106,7 @@ let schedule = async loadManager => {
       // provided load function which
       // might have an outdated function context
       let latestGroup = groups->Dict.getUnsafe(key)
-      if latestGroup.calls->Utils.Dict.isEmpty {
+      if latestGroup.calls->Map.size === 0 {
         groups->Utils.Dict.deleteInPlace(key)
       }
     }
@@ -143,7 +146,7 @@ let call = (
     | Some(group) => group
     | None => {
         let g: Group.t = {
-          calls: Dict.make(),
+          calls: Map.make(),
           load: load->(
             Utils.magic: (
               (
@@ -167,7 +170,7 @@ let call = (
       }
     }
 
-    switch group.calls->Utils.Dict.dangerouslyGetNonOption(inputKey) {
+    switch group.calls->Map.get(inputKey) {
     | Some(c) => c.promise
     | None => {
         let promise = Promise.make((resolve, reject) => {
@@ -180,11 +183,11 @@ let call = (
             output: %raw(`undefined`),
             isLoading: false,
           }
-          group.calls->Dict.set(inputKey, call)
+          group.calls->Map.set(inputKey, call)
         })
 
         // Don't use ref since it'll allocate an object to store .contents
-        (group.calls->Dict.getUnsafe(inputKey)).promise = promise
+        (group.calls->Map.get(inputKey)->Option.getUnsafe).promise = promise
 
         if !loadManager.isCollecting {
           let _: promise<unit> = loadManager->schedule

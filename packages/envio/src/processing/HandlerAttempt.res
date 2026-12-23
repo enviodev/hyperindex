@@ -30,9 +30,12 @@ type rec t = {
   // Its event may run once more after it, for what it waits for to be at hand
   // by then.
   mayRepeat: bool,
-  // The effect calls the runs of its event waited for. One still not at hand
-  // when asked for again failed or never ends: running again brings nothing.
+  // The effect calls it waited for, and those the run in order before it did.
+  // One still not at hand after that failed or never ends: running again brings
+  // nothing. One started ahead calls an effect once, where a run in order tries
+  // until there is an output, so what it waited for says nothing.
   mutable missedCalls: Null.t<Utils.Set.t<string>>,
+  callsMissedBefore: Null.t<Utils.Set.t<string>>,
   // How many runs the batch had kept when this one started.
   startedAt: int,
   // context.isPreload: true in the first run of an event.
@@ -74,9 +77,6 @@ type rec t = {
   mutable asked: int,
   mutable waiting: int,
   mutable ended: int,
-  // An earlier go asked for more than one thing, so branches may still be
-  // running side by side.
-  mutable hasBranches: bool,
   // Waits of earlier goes not over yet.
   mutable openWaits: int,
   // The first of the latest go's waits just ended; whether the others end
@@ -114,7 +114,7 @@ let make = (
   ~item,
   ~isInOrder,
   ~mayRepeat,
-  ~missedCalls,
+  ~callsMissedBefore,
   ~startedAt,
   ~isPreload,
   ~linesToSkip,
@@ -124,7 +124,8 @@ let make = (
   item,
   isInOrder,
   mayRepeat,
-  missedCalls,
+  missedCalls: Null.null,
+  callsMissedBefore,
   startedAt,
   isPreload,
   readIsPreload: false,
@@ -135,7 +136,6 @@ let make = (
   writes: Null.null,
   onKeep: Null.null,
   heldLines: Null.null,
-  // Nothing sets such a run aside.
   printsLines: isInOrder && !isPreload,
   printedLines: 0,
   linesToSkip,
@@ -145,7 +145,6 @@ let make = (
   asked: 0,
   waiting: 0,
   ended: 0,
-  hasBranches: false,
   openWaits: 0,
   isGathering: false,
   isOrderedByWaits: false,
@@ -176,7 +175,11 @@ let never = (): promise<'a> => Promise.make((_, _) => ())
 
 @send
 external onSettled: (promise<'a>, unit => unit, unit => unit) => promise<unit> = "then"
-@val external queueMicrotask: (unit => unit) => unit = "queueMicrotask"
+
+// Runs `f` once the microtasks queued by now have. Node's queueMicrotask does
+// the same but makes an async resource per call, which every read would pay.
+let resolved = Promise.resolve()
+let onNextMicrotask = (f: unit => unit) => resolved->Promise.thenResolve(f)->ignore
 
 // The run writes or asks for something.
 let noteStep = (attempt: t) =>
@@ -191,14 +194,11 @@ let noteAsk = (attempt: t) =>
     if attempt.isAsking {
       attempt.asked = attempt.asked + 1
     } else {
-      if attempt.asked > 1 {
-        attempt.hasBranches = true
-      }
       attempt.isAsking = true
       attempt.asked = 1
       attempt.waiting = 0
       attempt.ended = 0
-      queueMicrotask(() => {
+      onNextMicrotask(() => {
         attempt.isAsking = false
         if attempt.waiting > 0 {
           attempt.openWaits = attempt.openWaits + attempt.waiting
@@ -220,41 +220,57 @@ let printHeld = (attempt: t) => {
   attempt.heldLines = Null.null
 }
 
-// What the run just asked for isn't at hand. Called before the run gets hold of
-// `wait`, to hear that it is over first.
-let noteMiss = (attempt: t, wait: promise<'a>) =>
-  if attempt.mayRepeat && !attempt.isOrderedByWaits {
-    if attempt.hasBranches || !attempt.isAsking {
-      attempt.isOrderedByWaits = true
-    } else {
-      let place = attempt.waiting
-      attempt.waiting = place + 1
-      let onOver = () => {
-        attempt.openWaits = attempt.openWaits - 1
-        if place !== attempt.ended || (place > 0 && !attempt.isGathering) {
-          attempt.isOrderedByWaits = true
-        }
-        attempt.ended = attempt.ended + 1
-        if place === 0 && attempt.waiting > 1 {
-          // Those that end together do so one right after another.
-          attempt.isGathering = true
-          queueMicrotask(() => {
-            attempt.isGathering = false
-            if attempt.ended !== attempt.waiting {
-              attempt.isOrderedByWaits = true
-            } else if attempt.printsLines && !attempt.isOrderedByWaits {
-              attempt->printHeld
-            }
-          })
-        }
+// What the run just asked for isn't at hand. Returns what to call once the wait
+// is over, before the run goes on.
+let miss = (attempt: t): option<unit => unit> =>
+  if !attempt.mayRepeat || attempt.isOrderedByWaits {
+    None
+  } else if !attempt.isAsking {
+    attempt.isOrderedByWaits = true
+    None
+  } else {
+    let place = attempt.waiting
+    attempt.waiting = place + 1
+    let onOver = () => {
+      attempt.openWaits = attempt.openWaits - 1
+      if place !== attempt.ended || (place > 0 && !attempt.isGathering) {
+        attempt.isOrderedByWaits = true
       }
-      wait->onSettled(onOver, onOver)->ignore
+      attempt.ended = attempt.ended + 1
+      if place === 0 && attempt.waiting > 1 {
+        // Those that end together do so one right after another.
+        attempt.isGathering = true
+        onNextMicrotask(() => {
+          attempt.isGathering = false
+          if attempt.ended !== attempt.waiting {
+            attempt.isOrderedByWaits = true
+          } else if attempt.printsLines && !attempt.isOrderedByWaits {
+            attempt->printHeld
+          }
+        })
+      }
     }
+    Some(onOver)
   }
 
-// The same for an effect call, told by its key.
-let noteMissedCall = (attempt: t, call: promise<'a>, ~key) =>
-  if attempt.mayRepeat {
+// The same for a read, before the run gets hold of `wait`.
+let noteMissedRead = (attempt: t, wait: promise<unit>) =>
+  switch attempt->miss {
+  | Some(onOver) => wait->onSettled(onOver, onOver)->ignore
+  | None => ()
+  }
+
+// Listens to a call without handling its failure: one nobody awaits is still to
+// fail the indexer.
+let passOn: (promise<'a>, unit => unit) => promise<'a> = %raw(`(call, onOver) =>
+  call.then((output) => { onOver(); return output; }, (error) => { onOver(); throw error; })`)
+
+// The same for an effect call, told by its key. Returns the call to hand to the
+// run.
+let noteMissedCall = (attempt: t, call: promise<'a>, ~key): promise<'a> =>
+  if !attempt.mayRepeat {
+    call
+  } else {
     let missedCalls = switch attempt.missedCalls->Null.toOption {
     | Some(missedCalls) => missedCalls
     | None =>
@@ -262,9 +278,14 @@ let noteMissedCall = (attempt: t, call: promise<'a>, ~key) =>
       attempt.missedCalls = missedCalls->Null.make
       missedCalls
     }
-    if !(missedCalls->Utils.Set.has(key)) {
-      missedCalls->Utils.Set.add(key)->ignore
-      attempt->noteMiss(call)
+    missedCalls->Utils.Set.add(key)->ignore
+    let isMissedAgain = switch attempt.callsMissedBefore->Null.toOption {
+    | Some(calls) => calls->Utils.Set.has(key)
+    | None => false
+    }
+    switch isMissedAgain ? None : attempt->miss {
+    | Some(onOver) => call->passOn(onOver)
+    | None => call
     }
   }
 

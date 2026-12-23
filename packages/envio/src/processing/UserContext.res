@@ -133,6 +133,7 @@ let rec callEffect = (
     params->callRead(~run, ~caller, effect, input)
   }
 and callRead = (
+  ~isRetry=false,
   params: params,
   ~run: RunScope.handlerRun,
   ~caller: option<(Internal.effect, RunScope.effectRun)>,
@@ -191,24 +192,18 @@ and callRead = (
     ~hostState=params.hostState,
     ~shouldGroup=isAhead,
   )
-
-  // One started ahead waits for an output in memory too, with others' calls.
-  if caller->Option.isNone && (isAhead || !isInMemory) {
-    run.attempt->HandlerAttempt.noteMissedCall(call, ~key=`${effect.name} ${cacheKey}`)
-  }
-  if isAhead {
-    let aborted = call->Promise.catch(_ => {
+  let output = if isAhead {
+    call->Promise.catch(_ => {
       switch caller {
       | Some((_, callerRun)) => callerRun.sawAbort = true
       | None => run.attempt.isAborted = true
       }
       Promise.reject(PreloadAbort.error)
     })
-    aborted->asHandledIfAhead(~run)
   } else {
     call->Promise.catch(exn =>
       if exn->PreloadAbort.is {
-        params->callEffect(~run, ~caller, effect, input)
+        params->callRead(~isRetry=true, ~run, ~caller, effect, input)
       } else {
         // `Promise.catch` hands over a JavaScript error wrapped; the handler
         // must get the effect's own error.
@@ -216,6 +211,15 @@ and callRead = (
       }
     )
   }
+
+  // One started ahead waits for an output in memory too, with others' calls. A
+  // retry is part of the wait for the call before it.
+  let output = if !isRetry && caller->Option.isNone && (isAhead || !isInMemory) {
+    run.attempt->HandlerAttempt.noteMissedCall(output, ~key=`${effect.name} ${cacheKey}`)
+  } else {
+    output
+  }
+  output->asHandledIfAhead(~run)
 }
 
 // A TTL drops an entity's rows whenever ClickHouse merges them, so for one kept
@@ -273,7 +277,7 @@ let makeEntityContext = (params: params, ~entityConfig: Internal.entityConfig) =
         switch attempt.rows.bring(attempt, ById({table, entityId}))->Null.toOption {
         | None => loadFromBatch(run, ~table, ~entityKey, entityId)
         | Some(pending) =>
-          attempt->HandlerAttempt.noteMiss(pending)
+          attempt->HandlerAttempt.noteMissedRead(pending)
           pending->Promise.then(() => loadFromBatch(run, ~table, ~entityKey, entityId))
         | exception exn => Promise.reject(exn->Utils.prettifyExn)
         }
@@ -351,7 +355,7 @@ let makeEntityContext = (params: params, ~entityConfig: Internal.entityConfig) =
     }
   }
   and getWhereOnce = (run, pending, ~table, ~ownChanges, filter) => {
-    run.attempt->HandlerAttempt.noteMiss(pending)
+    run.attempt->HandlerAttempt.noteMissedRead(pending)
     let ownChanges = ownChanges->Option.map(Utils.Map.copy)
     pending->Promise.then(() => getWhereWith(run, ~table, ~ownChanges, filter))
   }

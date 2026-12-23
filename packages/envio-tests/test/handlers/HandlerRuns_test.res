@@ -94,6 +94,8 @@ chains:
           - event: "Branches(uint256 index)"
           - event: "Collected(uint256 index)"
           - event: "NeverAwaited(uint256 index)"
+          - event: "FailsFirst(uint256 index)"
+          - event: "WaitsTogether(uint256 index)"
 `,
   ~schema=`
 type Row {
@@ -305,6 +307,50 @@ const never = createEffect(
   () => new Promise<string>(() => {})
 );
 
+const failed = new Set<string>();
+const failsFirst = (name: string, milliseconds: number) =>
+  createEffect({ name, input: S.string, output: S.string, rateLimit: false }, async ({ input }) => {
+    if (!failed.has(name + input)) {
+      failed.add(name + input);
+      throw new Error("not yet");
+    }
+    await pause(milliseconds);
+    return input;
+  });
+const failingFirst = [failsFirst("failsFirstSlow", 6), failsFirst("failsFirstFast", 0)];
+
+// Started early, both calls fail; in order both have an output.
+indexer.onEvent({ contract: "Counter", event: "FailsFirst" }, async ({ event, context }) => {
+  const id = event.params.index.toString();
+  const list: string[] = [];
+  await Promise.all(
+    failingFirst.map(async (effect, at) => {
+      await context.effect(effect, id);
+      list.push(String(at));
+    }),
+  );
+  context.Runs.set({ id, isPreload: list });
+});
+
+const doubled = createEffect(
+  { name: "doubled", input: S.number, output: S.number, rateLimit: false },
+  async ({ input }) => input * 2
+);
+const waitsTogetherRuns: Record<string, string[]> = {};
+
+// Waits that end together, or come one after another: nothing for timing to decide.
+indexer.onEvent({ contract: "Counter", event: "WaitsTogether" }, async ({ event, context }) => {
+  const index = Number(event.params.index);
+  const id = event.params.index.toString();
+  (waitsTogetherRuns[id] ??= []).push("run");
+  await Promise.all([context.Row.get("one" + id), context.Row.get("two" + id)]);
+  if (index % 4 === 0) await context.Row.getWhere({ value: { _eq: index } });
+  if (index % 4 === 1) await context.effect(doubled, index);
+  if (index % 4 === 2) await Promise.all([context.effect(doubled, index), context.effect(doubled, index)]);
+  if (index % 4 === 3) await Promise.all([context.effect(doubled, 10000 + index), context.effect(doubled, 5000 + index)]);
+  context.Runs.set({ id, isPreload: [...waitsTogetherRuns[id]!] });
+});
+
 const neverAwaitedRuns: Record<string, string[]> = {};
 
 // A call that is on its way for as long as the handler runs, however often.
@@ -431,7 +477,7 @@ ${step}
 
 const process = (
   indexer: ReturnType<typeof createTestIndexer>,
-  event: "Step" | "Plain" | "Guarded" | "Late" | "Walk" | "BadId" | "BadFilter" | "StaleEffect" | "CaughtEffect" | "LateWrite" | "BuiltInName" | "Unawaited" | "LeftBehind" | "UnawaitedCreate" | "ReadThenSet" | "OddId" | "CaughtRead" | "Branches" | "Collected" | "NeverAwaited",
+  event: "Step" | "Plain" | "Guarded" | "Late" | "Walk" | "BadId" | "BadFilter" | "StaleEffect" | "CaughtEffect" | "LateWrite" | "BuiltInName" | "Unawaited" | "LeftBehind" | "UnawaitedCreate" | "ReadThenSet" | "OddId" | "CaughtRead" | "Branches" | "Collected" | "NeverAwaited" | "FailsFirst" | "WaitsTogether",
   count: number
 ) =>
   indexer.process({
@@ -541,11 +587,33 @@ describe("Handler runs", () => {
     });
   });
 
-  it("happen at most twice beside a call that never ends", async (t) => {
+  it("go on in that order when an effect fails at first", async (t) => {
+    const indexer = createTestIndexer();
+    await process(indexer, "FailsFirst", 300);
+
+    const orders = (await indexer.Runs.getAll()).map((run) => run.isPreload.join());
+    t.expect({ count: orders.length, orders: [...new Set(orders)] }).toEqual({
+      count: 300,
+      orders: ["0,1"],
+    });
+  });
+
+  it("happen once when their waits end together or follow each other", async (t) => {
+    const indexer = createTestIndexer();
+    await process(indexer, "WaitsTogether", 400);
+
+    const runsByKind = [0, 1, 2, 3].map(() => new Set<number>());
+    for (const run of await indexer.Runs.getAll()) {
+      runsByKind[Number(run.id) % 4]!.add(run.isPreload.length);
+    }
+    t.expect(runsByKind.map((runs) => [...runs])).toEqual([[1], [1], [1], [1]]);
+  });
+
+  it("happen at most three times beside a call that never ends", async (t) => {
     const indexer = createTestIndexer();
     await process(indexer, "NeverAwaited", 200);
 
-    t.expect((await indexer.Runs.getAll()).filter((run) => run.isPreload.length > 2)).toEqual([]);
+    t.expect((await indexer.Runs.getAll()).filter((run) => run.isPreload.length > 3)).toEqual([]);
   });
 
   it("find a row by an id storage spells another way, and refuse one it can't be", async (t) => {
