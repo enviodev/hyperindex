@@ -601,7 +601,7 @@ mod tests {
     // https://github.com/enviodev/hyperindex/issues/1869
     // Agents run the printed command with its placeholders filled in.
     #[test]
-    fn agentic_prompt_command_parses_with_a_chain_id() {
+    fn agentic_prompt_command_parses_with_a_chain_id_or_a_name() {
         let prompt = agentic_init_prompt(true);
         let command = prompt
             .split("\n\n")
@@ -610,13 +610,19 @@ mod tests {
             .replace("\\\n", " ")
             .replace("${indexer-name}", "my-indexer")
             .replace("${address}", "0xdAC17F958D2ee523a2206206994597C13D831ec7")
-            .replace("${chainId}", "1")
             .replace("${directory}", "my-indexer");
         assert_eq!(
-            CommandLineArgs::try_parse_from(command.split_whitespace().skip(1))
+            ["1", "ethereum-mainnet"].map(|chain| {
+                CommandLineArgs::try_parse_from(
+                    command
+                        .replace("${chainId}", chain)
+                        .split_whitespace()
+                        .skip(1),
+                )
                 .map(|_| ())
-                .map_err(|e| e.to_string()),
-            Ok(())
+                .map_err(|e| e.to_string())
+            }),
+            [Ok(()), Ok(())]
         );
     }
 }
