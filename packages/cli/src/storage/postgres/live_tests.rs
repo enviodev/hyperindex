@@ -1482,8 +1482,9 @@ async fn a_transaction_whose_connection_dies_gives_its_slot_back() {
 }
 
 /// A transaction keeps its connection to itself, so with a pool of one every
-/// other statement waits for it rather than joining it or failing: the small
-/// pool of a run makes it slower at worst, never stuck.
+/// other statement waits for it rather than joining it or failing. What the
+/// indexer relies on is the waiting: `ENVIO_PG_MAX_CONNECTIONS` set low is a
+/// slower indexer, not a stuck one.
 #[tokio::test]
 #[ignore = "needs a Postgres server"]
 async fn a_statement_waits_for_the_transaction_holding_the_only_connection() {

@@ -114,6 +114,9 @@ pub(crate) struct DbSettings {
     pub database: String,
     pub schema: String,
     pub ssl_mode: &'static str,
+    /// The size of the run's one pool, whatever number of threads its handlers
+    /// run on.
+    pub max_connections: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -441,6 +444,8 @@ impl RunSettings {
                     .or_else(|| env.raw("ENVIO_PG_PUBLIC_SCHEMA"))
                     .unwrap_or_else(|| "public".to_string()),
                 ssl_mode: env.dev_default("ENVIO_PG_SSL_MODE", ssl_mode, "false"),
+                // Enough for a write beside the handlers' reads.
+                max_connections: env.u32("ENVIO_PG_MAX_CONNECTIONS").unwrap_or(2),
             }
         };
 
@@ -599,6 +604,7 @@ mod tests {
                     database: "envio-dev".to_string(),
                     schema: "public".to_string(),
                     ssl_mode: "false",
+                    max_connections: 2,
                 },
                 click_house: ClickHouseSettings::default(),
                 hasura: HasuraSettings {
@@ -684,13 +690,13 @@ mod tests {
         assert_eq!(
             read(&[
                 ("MAX_PARTITION_SIZE", "1.5"),
-                ("ENVIO_INDEXING_MAX_BUFFER_SIZE", "-1")
+                ("ENVIO_PG_MAX_CONNECTIONS", "-1")
             ])
             .unwrap_err(),
             "========================================
 ❌ Invalid environment variables:
     MAX_PARTITION_SIZE: Expected a non-negative integer, received \"1.5\"
-    ENVIO_INDEXING_MAX_BUFFER_SIZE: Expected a non-negative integer, received \"-1\"
+    ENVIO_PG_MAX_CONNECTIONS: Expected a non-negative integer, received \"-1\"
 ========================================"
         );
     }
