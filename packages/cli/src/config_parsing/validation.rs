@@ -203,7 +203,7 @@ fn validate_contracts_and_addresses_listed_once<T>(
 ) -> anyhow::Result<()> {
     let mut contract_names = std::collections::HashSet::new();
     for contract in contracts.unwrap_or_default() {
-        if !contract_names.insert(&contract.name) {
+        if !contract_names.insert(contract.name.to_lowercase()) {
             return Err(anyhow!(
                 "Contract {} is listed more than once on chain {chain_id}. Keep one entry in \
                  config.yaml and list all its addresses there: `address: [<first>, <second>]`.",
@@ -229,6 +229,13 @@ fn validate_contracts_and_addresses_listed_once<T>(
 pub(crate) fn validate_deserialized_fuel_config_yaml(
     fuel_config: &human_config::fuel::HumanConfig,
 ) -> anyhow::Result<()> {
+    validate_contract_names_unique(&defined_contract_names(
+        fuel_config.contracts.as_ref(),
+        fuel_config
+            .chains
+            .iter()
+            .map(|chain| chain.contracts.as_ref()),
+    ))?;
     for chain in &fuel_config.chains {
         validate_blocks_fit_storage(
             &chain.id.to_string(),
@@ -244,13 +251,6 @@ pub(crate) fn validate_deserialized_fuel_config_yaml(
         )?;
         validate_contracts_and_addresses_listed_once(chain.id, chain.contracts.as_deref())?;
     }
-    validate_contract_names_unique(&defined_contract_names(
-        fuel_config.contracts.as_ref(),
-        fuel_config
-            .chains
-            .iter()
-            .map(|chain| chain.contracts.as_ref()),
-    ))?;
     Ok(())
 }
 
@@ -282,6 +282,15 @@ impl human_config::evm::Chain {
 }
 
 pub(crate) fn validate_deserialized_config_yaml(evm_config: &HumanConfig) -> anyhow::Result<()> {
+    let contract_names = defined_contract_names(
+        evm_config.contracts.as_ref(),
+        evm_config
+            .chains
+            .iter()
+            .map(|chain| chain.contracts.as_ref()),
+    );
+    validate_contract_names_unique(&contract_names)?;
+    validate_names_are_identifiers(&contract_names, "contract".to_string())?;
     for chain in &evm_config.chains {
         validate_blocks_fit_storage(
             &chain.id.to_string(),
@@ -310,15 +319,6 @@ pub(crate) fn validate_deserialized_config_yaml(evm_config: &HumanConfig) -> any
         }
         validate_contracts_and_addresses_listed_once(chain.id, chain.contracts.as_deref())?;
     }
-    let contract_names = defined_contract_names(
-        evm_config.contracts.as_ref(),
-        evm_config
-            .chains
-            .iter()
-            .map(|chain| chain.contracts.as_ref()),
-    );
-    validate_contract_names_unique(&contract_names)?;
-    validate_names_are_identifiers(&contract_names, "contract".to_string())?;
 
     Ok(())
 }

@@ -25,11 +25,11 @@ chains:
     contracts:
       - name: Token
         address: "0x1111111111111111111111111111111111111111"
-      - name: Token
+      - name: token
         address: "0x2222222222222222222222222222222222222222"
 `),
     ).toBe(
-      "Contract Token is listed more than once on chain 1. Keep one entry in config.yaml and list all its addresses there: `address: [<first>, <second>]`.",
+      "Contract token is listed more than once on chain 1. Keep one entry in config.yaml and list all its addresses there: `address: [<first>, <second>]`.",
     )
   )
 
