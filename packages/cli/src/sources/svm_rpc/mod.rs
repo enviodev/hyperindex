@@ -10,33 +10,43 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use anyhow::Context;
-use futures_util::{StreamExt, stream};
+use futures_util::StreamExt;
+use futures_util::stream::{self, FuturesOrdered};
 use hypersync_client_solana::simple_types as simple;
 use serde_json::json;
 
 mod block;
+mod shared_blocks;
 #[cfg(test)]
 mod source_tests;
 
 use crate::chain_buffer::page::{Page, PageData};
 use crate::chain_buffer::tables::svm::{SvmBlockField, push_block};
 use crate::chain_buffer::{ChainBuffer, Ecosystem, Shared, SvmRegistrations};
+use crate::clock::Clock;
 use crate::sources::failure::{ClientError, SourceFailure, block_u32};
 use crate::sources::json_rpc::{JsonRpcClient, RpcError};
+use crate::sources::request_pacer::RequestPacer;
 use crate::sources::request_stats::RequestStat;
 use crate::sources::svm_page::{ItemsQuery, ItemsResponse, build_page};
-use block::{BlockRows, RpcBlock, TransactionQuery};
+use block::{BlockRows, TransactionQuery, selects};
+use shared_blocks::{Detail, SharedBlocks};
 
 pub(crate) struct SvmRpcClientConfig {
     pub url: String,
     pub headers: Option<HashMap<String, String>>,
 }
 
-/// A mainnet block is a few megabytes of JSON, and public endpoints refuse a
-/// burst of requests for them.
-const MAX_CONCURRENT_REQUESTS: usize = 10;
+/// How many requests a provider that keeps up may have at once.
+const MAX_CONCURRENT_REQUESTS: usize = 100;
+/// How many header reads may be out for one page at once, each a fraction of
+/// what a block takes.
+const CONCURRENT_HEADER_READS: usize = 10;
 const REQUEST_TIMEOUT_MILLIS: u64 = 20_000;
 const MAX_SLOTS_PER_PAGE: u64 = 100;
+/// How long a page goes on asking for further blocks. Handlers wait for whole
+/// pages, and a slow provider takes a minute over one of the most slots.
+const PAGE_MILLIS: f64 = 3_000.;
 
 /// How far past a range to look for the block that shows its last slots were
 /// skipped. A cluster restart skips hundreds.
@@ -88,17 +98,17 @@ enum ReadError {
 }
 
 impl ReadError {
-    fn into_failure(self) -> SourceFailure {
+    fn to_failure(&self) -> SourceFailure {
         let backoff = |message: String, backoff_millis: Option<u64>| SourceFailure::Backoff {
             message,
-            backoff_millis: backoff_millis.map(block_u32),
+            backoff_millis: backoff_millis.map(|millis| u32::try_from(millis).unwrap_or(u32::MAX)),
             cause: None,
         };
         match self {
             ReadError::Request {
                 slot,
                 error: RpcError::JsonRpc { code, message },
-            } => match code {
+            } => match *code {
                 BLOCK_CLEANED_UP => SourceFailure::WrongSourceForQuery {
                     message: format!(
                         "The RPC provider no longer has the block of slot {slot}: {message}. Use \
@@ -116,7 +126,7 @@ impl ReadError {
                     message: format!(
                         "The RPC provider doesn't serve getBlock: {message}. Use an RPC that does"
                     ),
-                    block_number: Some(block_u32(slot)),
+                    block_number: Some(block_u32(*slot)),
                 },
                 _ => backoff(
                     format!("getBlock of slot {slot} failed with JSON-RPC error {code}: {message}"),
@@ -131,7 +141,7 @@ impl ReadError {
                     },
             } => backoff(
                 format!("getBlock of slot {slot} was {error}"),
-                retry_after_millis,
+                *retry_after_millis,
             ),
             ReadError::Request {
                 slot,
@@ -157,7 +167,7 @@ impl ReadError {
                 None,
             ),
             ReadError::NotReached { slot } => SourceFailure::BehindHead {
-                block_number: block_u32(slot),
+                block_number: block_u32(*slot),
             },
         }
     }
@@ -166,11 +176,11 @@ impl ReadError {
 /// The blocks of a range from its first slot on, each linked to the last.
 struct LinkedBlocks {
     from_slot: u64,
-    blocks: Vec<BlockRows>,
+    blocks: Vec<Arc<BlockRows>>,
     /// Exclusive. Every slot before it has its block here or was skipped.
     read_until: u64,
     /// What kept it from reading to the end of the range.
-    stopped_by: Option<ReadError>,
+    stopped_by: Option<Arc<ReadError>>,
 }
 
 impl LinkedBlocks {
@@ -190,25 +200,44 @@ impl LinkedBlocks {
 }
 
 pub(crate) struct SvmRpcClient {
-    rpc: JsonRpcClient,
+    rpc: Arc<JsonRpcClient>,
+    clock: Arc<dyn Clock>,
+    blocks: SharedBlocks,
     chain: Arc<Shared>,
     svm: Arc<SvmRegistrations>,
 }
 
 impl SvmRpcClient {
-    pub(crate) fn new(cfg: SvmRpcClientConfig, buffer: &ChainBuffer) -> anyhow::Result<Self> {
+    pub(crate) fn new(
+        cfg: SvmRpcClientConfig,
+        buffer: &ChainBuffer,
+        clock: Arc<dyn Clock>,
+    ) -> anyhow::Result<Self> {
         let chain = buffer.shared();
         let svm = chain.svm()?;
+        let rpc = Arc::new(JsonRpcClient::new(
+            cfg.url,
+            REQUEST_TIMEOUT_MILLIS,
+            RequestPacer::adaptive(MAX_CONCURRENT_REQUESTS, clock.clone()),
+            cfg.headers,
+        )?);
+        let whole_chain = svm.selection.build(&svm.selection.registration_indexes())?;
         Ok(SvmRpcClient {
-            rpc: JsonRpcClient::new(
-                cfg.url,
-                REQUEST_TIMEOUT_MILLIS,
-                MAX_CONCURRENT_REQUESTS,
-                cfg.headers,
-            )?,
+            blocks: SharedBlocks::new(
+                rpc.clone(),
+                clock.clone(),
+                TransactionQuery::new(whole_chain),
+            ),
+            rpc,
+            clock,
             chain,
             svm,
         })
+    }
+
+    /// The blocks read so far may be of a fork the chain left.
+    pub(crate) fn on_reorg(&self) {
+        self.blocks.clear();
     }
 
     async fn read_height(&self) -> Result<u64, RpcError> {
@@ -225,42 +254,14 @@ impl SvmRpcClient {
         (height, self.rpc.take_stats())
     }
 
-    /// `None` where the provider has no block for the slot.
-    async fn read_slot(
-        &self,
-        slot: u64,
-        query: Option<&TransactionQuery<'_>>,
-    ) -> Result<Option<BlockRows>, ReadError> {
-        let params = json!([slot, {
-            "commitment": "confirmed",
-            "encoding": "json",
-            "transactionDetails": if query.is_some() { "full" } else { "none" },
-            "maxSupportedTransactionVersion": MAX_TRANSACTION_VERSION,
-            "rewards": false,
-        }]);
-        match self
-            .rpc
-            .request::<Option<RpcBlock>>("getBlock", params)
-            .await
-        {
-            Ok(Some(block)) => tokio::task::block_in_place(|| BlockRows::read(slot, block, query))
-                .map(Some)
-                .map_err(|error| ReadError::Undecodable { slot, error }),
-            Ok(None) => Ok(None),
-            Err(RpcError::JsonRpc { code, .. }) if NO_BLOCK_CODES.contains(&code) => Ok(None),
-            Err(error) => Err(ReadError::Request { slot, error }),
-        }
-    }
-
-    /// Reads the slots of `[from_slot, to_slot]` in order until one fails,
-    /// keeping what came before it, so a page a provider throttles midway
-    /// still moves the chain on.
+    /// Reads the slots of `[from_slot, to_slot]` in order until one fails or
+    /// time is up, keeping what came before it.
     async fn read_range(
         &self,
         from_slot: u64,
         to_slot: u64,
         known_height: u64,
-        query: Option<&TransactionQuery<'_>>,
+        detail: Detail,
     ) -> LinkedBlocks {
         let mut linked = LinkedBlocks {
             from_slot,
@@ -268,34 +269,67 @@ impl SvmRpcClient {
             read_until: from_slot,
             stopped_by: None,
         };
-        let mut reads = stream::iter(from_slot..=to_slot)
-            .map(|slot| self.read_slot(slot, query))
-            .buffered(MAX_CONCURRENT_REQUESTS);
-        while let Some(read) = reads.next().await {
+        let mut reads = FuturesOrdered::new();
+        let mut unread = from_slot..=to_slot;
+        let mut first_block_at = None;
+        loop {
+            // Asking stops, and what was asked for is waited out: another
+            // page would ask for it again.
+            let is_time_up =
+                first_block_at.is_some_and(|first| self.clock.now_ms() - first > PAGE_MILLIS);
+            if !is_time_up {
+                // Twice the window, so one slow answer at the front doesn't
+                // hold up the ones behind it.
+                while reads.len() < 2 * self.rpc.window()
+                    && let Some(slot) = unread.next()
+                {
+                    reads.push_back(self.blocks.read(slot, detail));
+                }
+            }
+            let Some(read) = reads.next().await else {
+                break;
+            };
             let added = read.and_then(|block| match block {
-                Some(block) => linked.check_link(&block).map(|()| Some(block)),
+                Some(block) => linked
+                    .check_link(&block)
+                    .map(|()| Some(block))
+                    .map_err(Arc::new),
                 None => Ok(None),
             });
             match added {
                 Ok(Some(block)) => {
+                    first_block_at.get_or_insert_with(|| self.clock.now_ms());
                     linked.read_until = block.slot + 1;
                     linked.blocks.push(block);
                 }
                 Ok(None) => {}
                 Err(error) => {
+                    self.forget_forked(&error);
                     linked.stopped_by = Some(error);
                     return linked;
                 }
             }
         }
-        drop(reads);
-        if linked.read_until <= to_slot {
+        if unread.is_empty() && linked.read_until <= to_slot {
             match self.check_skipped_to(&linked, to_slot, known_height).await {
                 Ok(()) => linked.read_until = to_slot + 1,
-                Err(error) => linked.stopped_by = Some(error),
+                Err(error) => {
+                    self.forget_forked(&error);
+                    linked.stopped_by = Some(error);
+                }
             }
         }
         linked
+    }
+
+    /// Blocks that don't link are read again, not taken from the ones kept.
+    fn forget_forked(&self, error: &ReadError) {
+        if matches!(
+            error,
+            ReadError::Unlinked { .. } | ReadError::MissingParent { .. }
+        ) {
+            self.blocks.clear();
+        }
     }
 
     /// Whether the chain skipped every slot from the last block up to
@@ -305,19 +339,19 @@ impl SvmRpcClient {
         linked: &LinkedBlocks,
         to_slot: u64,
         known_height: u64,
-    ) -> Result<(), ReadError> {
+    ) -> Result<(), Arc<ReadError>> {
         let search_to = (to_slot + MAX_SKIPPED_SLOTS).min(known_height + SLOTS_PER_LEADER_TURN);
         let mut reads = stream::iter(to_slot + 1..=search_to)
-            .map(|slot| self.read_slot(slot, None))
-            .buffered(MAX_CONCURRENT_REQUESTS);
+            .map(|slot| self.blocks.read(slot, Detail::Header))
+            .buffered(CONCURRENT_HEADER_READS);
         while let Some(read) = reads.next().await {
             if let Some(next) = read? {
-                return linked.check_link(&next);
+                return linked.check_link(&next).map_err(Arc::new);
             }
         }
-        Err(ReadError::NotReached {
+        Err(Arc::new(ReadError::NotReached {
             slot: linked.read_until,
-        })
+        }))
     }
 
     /// The hashes of the blocks spanning `block_numbers`, with the slots
@@ -335,11 +369,13 @@ impl SvmRpcClient {
                 .read_height()
                 .await
                 .map_err(|error| other(anyhow::anyhow!("getSlot failed: {error}")))?;
+            // What was read before is what these are to be compared with.
+            self.blocks.clear();
             let linked = self
-                .read_range(from_slot, to_slot, known_height, None)
+                .read_range(from_slot, to_slot, known_height, Detail::Header)
                 .await;
             if let Some(error) = linked.stopped_by {
-                return Err(error.into_failure());
+                return Err(error.to_failure());
             }
             let mut rows = page.blocks.builder();
             for block in &linked.blocks {
@@ -398,7 +434,11 @@ impl SvmRpcClient {
         }
         let mask = block_query.selection.mask();
         let counts_transactions = mask & SvmBlockField::TRANSACTION_COUNTS_MASK != 0;
-        let query = TransactionQuery::new(&built, counts_transactions);
+        let detail = if counts_transactions || !built.instruction_selections.is_empty() {
+            Detail::Transactions
+        } else {
+            Detail::Header
+        };
         let from_slot = block_query.from_block;
         let page_end = from_slot + MAX_SLOTS_PER_PAGE - 1;
         let to_slot = block_query
@@ -406,12 +446,12 @@ impl SvmRpcClient {
             .map_or(page_end, |to_slot| to_slot.min(page_end));
 
         let linked = self
-            .read_range(from_slot, to_slot, known_height, query.as_ref())
+            .read_range(from_slot, to_slot, known_height, detail)
             .await;
         if linked.read_until == from_slot
             && let Some(error) = linked.stopped_by
         {
-            return Ok(Err(error.into_failure()));
+            return Ok(Err(error.to_failure()));
         }
         let counts = counts_transactions.then(|| {
             linked
@@ -423,13 +463,37 @@ impl SvmRpcClient {
         let include_all_blocks = block_query.include_all_blocks();
         let mut response = simple::SolanaResponse::default();
         for block in linked.blocks {
-            if include_all_blocks || !block.instruction_calls.is_empty() {
-                response.blocks.push(block.block);
+            let calls = response.instruction_calls.len();
+            // The block was read for every registration of the chain.
+            response.instruction_calls.extend(
+                block
+                    .instruction_calls
+                    .iter()
+                    .filter(|call| {
+                        built
+                            .instruction_selections
+                            .iter()
+                            .any(|selection| selects(selection, call))
+                    })
+                    .cloned(),
+            );
+            let has_calls = response.instruction_calls.len() > calls;
+            if include_all_blocks || has_calls {
+                response.blocks.push(block.block.clone());
             }
-            response.transactions.extend(block.transactions);
-            response.instruction_calls.extend(block.instruction_calls);
-            response.logs.extend(block.logs);
-            response.account_activity.extend(block.account_activity);
+            if has_calls {
+                if !built.transaction_columns.is_empty() {
+                    response.transactions.extend_from_slice(&block.transactions);
+                }
+                if !built.log_columns.is_empty() {
+                    response.logs.extend_from_slice(&block.logs);
+                }
+                if !built.account_activity_columns.is_empty() {
+                    response
+                        .account_activity
+                        .extend_from_slice(&block.account_activity);
+                }
+            }
         }
         let handler_slots = block_query
             .selection

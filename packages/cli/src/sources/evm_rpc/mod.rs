@@ -7,7 +7,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 pub(super) mod classify;
 mod enrich;
 mod head_checks;
-mod inflight;
 mod interval;
 mod logs;
 #[cfg(test)]
@@ -26,6 +25,7 @@ use crate::ecosystems::evm::rpc_fields::{self, parse_hex_u64};
 use crate::logger::{BoundLogger, Level};
 use crate::sources::failure::{ClientError, SourceFailure, block_u32};
 use crate::sources::json_rpc::{JsonRpcClient, RpcError};
+use crate::sources::request_pacer::RequestPacer;
 use crate::sources::request_stats::RequestStat;
 use classify::{
     is_response_too_large_message, is_unsupported_request, suggested_block_interval_from_message,
@@ -359,7 +359,7 @@ impl EvmRpcClient {
         let inner = JsonRpcClient::new(
             cfg.url,
             request_timeout_millis,
-            JsonRpcClient::default_max_concurrent_requests(),
+            RequestPacer::fixed(JsonRpcClient::default_max_concurrent_requests()),
             cfg.headers,
         )?;
         let chain = buffer.shared();

@@ -1,5 +1,6 @@
 use super::*;
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use hypersync_client_solana::simple_types::{Address, LogKind};
 use hypersync_solana_net_types::query::SolanaQuery;
@@ -11,6 +12,7 @@ use crate::chain_buffer::selection::svm::{
 };
 use crate::chain_buffer::tables::svm::SvmTransactionCounts;
 use crate::chain_buffer::{ChainBufferConfig, RegistrationsInput};
+use crate::clock::VirtualClock;
 use crate::sources::svm_hypersync::{SvmClientConfig, SvmHyperSyncClient};
 use crate::sources::testing::mock_rpc_server::{MockRpcServer, Reply, expect};
 
@@ -85,7 +87,11 @@ fn buffer() -> ChainBuffer {
 }
 
 fn client_at(url: String) -> SvmRpcClient {
-    SvmRpcClient::new(SvmRpcClientConfig { url, headers: None }, &buffer()).unwrap()
+    client_on(url, Arc::new(crate::clock::SystemClock::new()))
+}
+
+fn client_on(url: String, clock: Arc<dyn Clock>) -> SvmRpcClient {
+    SvmRpcClient::new(SvmRpcClientConfig { url, headers: None }, &buffer(), clock).unwrap()
 }
 
 /// A base58 32-byte value, a different one for each number.
@@ -110,12 +116,29 @@ fn block_on(slot: u64, parent_slot: u64, parent_hash: u64) -> Reply {
     }))
 }
 
+/// A refusal that asks for longer than the client waits.
 fn rate_limited() -> Reply {
+    refused_for(70)
+}
+
+fn refused_for(seconds: u64) -> Reply {
     Reply::Raw {
         status: 429,
-        headers: vec![("Retry-After".to_string(), "7".to_string())],
+        headers: vec![("Retry-After".to_string(), seconds.to_string())],
         body: "slow down".to_string(),
     }
+}
+
+/// `first` for the first request, `then` for the ones after it.
+fn once(first: Reply, then: Reply) -> Reply {
+    let is_first = AtomicBool::new(true);
+    Reply::dynamic(move |_| {
+        if is_first.swap(false, Ordering::SeqCst) {
+            first.clone()
+        } else {
+            then.clone()
+        }
+    })
 }
 
 /// A provider at slot 20 answering for `slots`, and for any other that it was
@@ -142,7 +165,11 @@ fn provider(slots: Vec<(u64, Reply)>) -> MockRpcServer {
 /// it.
 async fn next_slot(slots: Vec<(u64, Reply)>, to_slot: i64) -> Result<i64, String> {
     let provider = provider(slots);
-    let (result, _) = client_at(provider.url())
+    read_page(&client_at(provider.url()), to_slot).await
+}
+
+async fn read_page(client: &SvmRpcClient, to_slot: i64) -> Result<i64, String> {
+    let (result, _) = client
         .get_items(
             ItemsQuery {
                 from_slot: 10,
@@ -199,6 +226,15 @@ async fn a_page_covers_the_slots_its_linked_blocks_prove() {
             12,
         ),
         (
+            "a request midway is throttled for a moment",
+            vec![
+                (10, block(10, 9)),
+                (11, once(refused_for(1), block(11, 10))),
+                (12, block(12, 11)),
+            ],
+            12,
+        ),
+        (
             "a block midway names a missing slot as its parent",
             vec![(10, block(10, 9)), (12, block(12, 11))],
             12,
@@ -229,6 +265,7 @@ async fn a_page_covers_the_slots_its_linked_blocks_prove() {
                 Ok(11)
             ),
             ("a request midway is throttled", Ok(11)),
+            ("a request midway is throttled for a moment", Ok(13)),
             ("a block midway names a missing slot as its parent", Ok(11)),
             ("a block midway is of another fork", Ok(11)),
         ]
@@ -258,7 +295,7 @@ async fn a_first_slot_that_fails_says_what_to_do() {
     assert_eq!(
         failures,
         vec![
-            r#"Backoff { message: "getBlock of slot 10 was rate limited: HTTP 429 Too Many Requests for getBlock: slow down", backoff_millis: Some(7000), cause: None }"#,
+            r#"Backoff { message: "getBlock of slot 10 was rate limited: HTTP 429 Too Many Requests for getBlock: slow down", backoff_millis: Some(70000), cause: None }"#,
             r#"WrongSourceForQuery { message: "The RPC provider no longer has the block of slot 10: Block 10 cleaned up. Use an RPC with the chain's full history to index old slots" }"#,
             r#"Unusable { message: "The RPC provider doesn't serve getBlock: Transaction history is not available. Use an RPC that does", block_number: Some(10) }"#,
             r#"WrongSourceForQuery { message: "The block of slot 10 has a transaction of a version newer than 1, the last one the RPC source reads. Update envio to index it from the RPC" }"#,
@@ -266,6 +303,65 @@ async fn a_first_slot_that_fails_says_what_to_do() {
             r#"Backoff { message: "The RPC provider has no block for slot 10, though the block of slot 11 was built on it", backoff_millis: None, cause: None }"#,
             r#"BehindHead { block_number: 10 }"#,
         ]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn pages_share_the_blocks_they_read_until_a_reorg() {
+    let provider = provider(vec![(10, block(10, 9)), (11, block(11, 10))]);
+    let client = client_at(provider.url());
+    let read_twice = async || {
+        let pages = futures_util::join!(read_page(&client, 11), read_page(&client, 11));
+        let later = read_page(&client, 11).await;
+        (pages, later, provider.params_of("getBlock").len())
+    };
+    let before = read_twice().await;
+    client.on_reorg();
+    let after = read_twice().await;
+    let pages = ((Ok(12), Ok(12)), Ok(12));
+    assert_eq!(
+        (before, after),
+        ((pages.0.clone(), pages.1.clone(), 2), (pages.0, pages.1, 4))
+    );
+}
+
+// Handlers wait for whole pages, so a provider too slow for a page's range gets
+// a shorter page, of everything it was asked for.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_slow_provider_shortens_the_page() {
+    let clock = VirtualClock::new(1);
+    let slots = (10..=109)
+        .map(|slot| {
+            let clock = clock.clone();
+            let answer = block(slot, slot - 1);
+            let reply = Reply::dynamic(move |_| {
+                let until = clock.begin_advance(1_000.);
+                clock.end_advance(until);
+                answer.clone()
+            });
+            (slot, reply)
+        })
+        .collect();
+    let provider = provider(slots);
+    let (result, _) = client_on(provider.url(), Arc::new(clock))
+        .get_items(
+            ItemsQuery {
+                from_slot: 10,
+                to_slot: Some(109),
+                on_event_registration_indexes: vec![0],
+                on_block_registration_indexes: vec![],
+                reorgable_from: None,
+            },
+            200,
+        )
+        .await
+        .unwrap();
+    let next_slot = result.unwrap().0.next_slot;
+    let requested = i64::try_from(provider.params_of("getBlock").len()).unwrap();
+    assert_eq!(
+        (next_slot < 109, next_slot - 10 == requested),
+        (true, true),
+        "covered up to {next_slot} with {requested} requests"
     );
 }
 
@@ -440,7 +536,7 @@ fn a_block_becomes_the_rows_hypersync_answers_with() {
     let rows = BlockRows::read(
         10,
         serde_json::from_value(block_with_transactions()).unwrap(),
-        TransactionQuery::new(&built, false).as_ref(),
+        Some(&TransactionQuery::new(built)),
     )
     .unwrap();
 
@@ -597,13 +693,10 @@ async fn live_rpc_reads_the_rows_hypersync_has() {
     .unwrap();
     let mut expected = hyper_sync.run_query(&query).await.unwrap();
     let rpc = client_at("https://api.mainnet-beta.solana.com".to_string());
-    let mut rows = match rpc
-        .read_slot(slot, TransactionQuery::new(&built, false).as_ref())
-        .await
-    {
-        Ok(Some(rows)) => rows,
+    let mut rows = match rpc.blocks.read(slot, Detail::Transactions).await {
+        Ok(Some(rows)) => BlockRows::clone(&rows),
         Ok(None) => panic!("slot {slot} was skipped, run it again"),
-        Err(error) => panic!("{:?}", error.into_failure()),
+        Err(error) => panic!("{:?}", error.to_failure()),
     };
     // Beside `include_all_blocks`, HyperSync answers with the accounts of every
     // transaction of the block, which no page keeps.

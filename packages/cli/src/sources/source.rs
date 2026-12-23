@@ -481,8 +481,12 @@ impl DataSource for Source {
     }
 
     fn on_reorg(&self) {
-        if let SourceClient::EvmRpc(client) = &*self.client {
-            client.on_reorg();
+        match &*self.client {
+            SourceClient::EvmRpc(client) => client.on_reorg(),
+            SourceClient::SvmRpc(client) => client.on_reorg(),
+            SourceClient::EvmHyperSync(_)
+            | SourceClient::FuelHyperSync(_)
+            | SourceClient::SvmHyperSync(_) => {}
         }
     }
 
@@ -763,6 +767,7 @@ pub(crate) fn make_chain_sources(
                     headers: rpc.headers,
                 },
                 buffer,
+                clock.clone(),
             )?),
             // config.yaml gives a Fuel chain no RPC.
             Ecosystem::Fuel => continue,

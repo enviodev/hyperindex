@@ -120,29 +120,28 @@ struct LoadedAddresses {
     readonly: Vec<String>,
 }
 
-/// What a page wants of the transactions of its blocks.
-pub(super) struct TransactionQuery<'a> {
-    built: &'a BuiltSelection,
+/// The transactions of a block some registration may take.
+pub(super) struct TransactionQuery {
+    built: BuiltSelection,
     /// Base58, as a block spells them.
     programs: HashSet<String>,
 }
 
-impl<'a> TransactionQuery<'a> {
-    /// `None` when the page needs no transaction at all, and so only the
-    /// blocks' headers.
-    pub(super) fn new(built: &'a BuiltSelection, counts_transactions: bool) -> Option<Self> {
-        let programs: HashSet<String> = built
-            .instruction_selections
-            .iter()
-            .flat_map(|selection| &selection.executing_account)
-            .map(|program| program.to_string())
-            .collect();
-        (counts_transactions || !programs.is_empty())
-            .then_some(TransactionQuery { built, programs })
+impl TransactionQuery {
+    pub(super) fn new(built: BuiltSelection) -> Self {
+        TransactionQuery {
+            programs: built
+                .instruction_selections
+                .iter()
+                .flat_map(|selection| &selection.executing_account)
+                .map(|program| program.to_string())
+                .collect(),
+            built,
+        }
     }
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 /// One block's rows, of its transactions only the ones the query matches.
 pub(super) struct BlockRows {
     pub(super) block: simple::Block,
@@ -379,7 +378,7 @@ impl Message {
 
 /// The filter HyperSync applies on its side, down to the bytes and accounts
 /// the query can name.
-fn selects(selection: &InstructionSelection, call: &simple::InstructionCall) -> bool {
+pub(super) fn selects(selection: &InstructionSelection, call: &simple::InstructionCall) -> bool {
     let data = call.data.as_deref().unwrap_or_default();
     let accounts = call.account_arguments.as_deref().unwrap_or_default();
     let starts_with_one_of = |prefixes: &[String], length: usize| {

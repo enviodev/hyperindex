@@ -85,6 +85,8 @@ schemars = { version = "1.2", features = ["preserve_order"] }
 convert_case = "0.6.0"
 bollard = "0.20"
 futures-util = "0.3"
+# The features parquet already builds it with.
+flate2 = { version = "1.1", default-features = false, features = ["zlib-rs"] }
 tar = "0.4"
 tokio-postgres = "0.7"
 deadpool-postgres = "0.14"
