@@ -190,7 +190,7 @@ describe("envio local db-migrate -d", () => {
 describe("envio codegen --config", () => {
   // https://github.com/enviodev/hyperindex/issues/1817
   it("warns when it replaces the types generated from config.yaml", () => {
-    const project = mkdtempSync(path.join(tmpdir(), "envio-codegen-config-"));
+    const project = mkdtempSync(path.join(tmpdir(), "envio codegen config-"));
     cpSync(path.join(TESTS_DIR, "test/fixtures/handler_type_error"), project, {
       recursive: true,
     });
@@ -219,7 +219,7 @@ describe("envio codegen --config", () => {
       [
         [],
         [
-          "Warning: The types in .envio/types.d.ts now come from config.other.yaml, so code written for config.yaml may no longer type-check. To restore them, run `envio codegen -d <project> --config config.yaml`.",
+          "Warning: The types in .envio/types.d.ts now come from config.other.yaml, so code written for config.yaml may no longer type-check. To restore them, run `envio codegen -d '<project>' --config config.yaml`.",
         ],
         [],
         [],

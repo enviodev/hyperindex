@@ -14,7 +14,7 @@ use crate::{
     },
     project_paths::{ParsedProjectPaths, path_utils::normalize_path},
     type_schema::TypeIdent,
-    utils::text::{Capitalize, CapitalizedOptions, CaseOptions},
+    utils::text::{Capitalize, CapitalizedOptions, CaseOptions, shell_quote},
 };
 use anyhow::{Context, Result};
 use convert_case::{Case, Casing};
@@ -215,7 +215,10 @@ fn types_from_other_config_warning(project_paths: &ParsedProjectPaths) -> Option
     let directory_flag = if project_paths.project_root == Path::new(DEFAULT_PROJECT_ROOT_PATH) {
         String::new()
     } else {
-        format!(" -d {}", project_paths.project_root.display())
+        format!(
+            " -d {}",
+            shell_quote(&project_paths.project_root.display().to_string())
+        )
     };
     Some(format!(
         "The types in {ENVIO_DIR}/{ENVIO_TYPES_FILE} now come from {}, so code written for \
