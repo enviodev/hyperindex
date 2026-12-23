@@ -2,12 +2,12 @@
 //! is part of the log, so a page keeps every log that may still match and
 //! these are checked once the rows are joined, before the log is decoded.
 
-use anyhow::{Context, Result, bail, ensure};
-use serde_json::{Map, Value};
+use anyhow::{Context, Result, bail};
+use serde_json::Value;
 use strum::VariantArray;
 
 use crate::ecosystems::evm::fields::{EvmBlockField, EvmTxField};
-use crate::ecosystems::evm::param_filter::parse_field_filter;
+use crate::ecosystems::evm::param_filter::parse_value_filter;
 use crate::ecosystems::word_filter::ValueFilter;
 
 /// Fields of one row, all of which must match.
@@ -98,7 +98,7 @@ fn parse_row_filter<F: Copy>(
                 "The {row} field \"{key}\" can't be filtered by. Check it in the handler instead"
             );
         };
-        let filter = parse_field_filter(abi_type, value)
+        let filter = parse_value_filter(abi_type, value)
             .with_context(|| format!("The filter of the {row} field \"{key}\" can't be used"))?;
         filters.extend(filter.map(|filter| (field, filter)));
     }
@@ -106,8 +106,9 @@ fn parse_row_filter<F: Copy>(
 }
 
 impl JoinedFilter {
-    /// Reads the `transaction` and `block` of an EVM `where`.
-    pub(crate) fn parse(chain_where: &Map<String, Value>) -> Result<Self> {
+    /// Reads the `transaction` and `block` of an EVM `where`, skipping the
+    /// `block.number` its caller reads the start block from.
+    pub(crate) fn parse(chain_where: &Value) -> Result<Self> {
         let mut transaction = match chain_where.get("transaction") {
             None => RowFilter::default(),
             Some(given) => parse_row_filter(
@@ -147,42 +148,6 @@ impl JoinedFilter {
     }
 }
 
-/// Reads the block an event starts at from the `{ _gte }` a `where`'s `block`
-/// gives under `key`, the ecosystem's name for a block's number.
-pub(crate) fn parse_start_block(
-    block: &Value,
-    key: &str,
-    on_block_method: &str,
-) -> Result<Option<i64>> {
-    let Some(range) = block.get(key) else {
-        return Ok(None);
-    };
-    let takes = || format!("`block.{key}` takes only `_gte`, the block the handler starts at");
-    let range = range.as_object().with_context(|| {
-        format!(
-            "{}, e.g. {{ block: {{ {key}: {{ _gte: 100 }} }} }}",
-            takes()
-        )
-    })?;
-    if let Some(operator) = range.keys().find(|operator| *operator != "_gte") {
-        bail!(
-            "{}, not \"{operator}\". Compare the block in the handler instead, or use \
-             `indexer.{on_block_method}`, which takes `_lte` and `_every`",
-            takes()
-        );
-    }
-    let Some(start) = range.get("_gte") else {
-        return Ok(None);
-    };
-    let start = start.as_i64();
-    ensure!(
-        start.is_some_and(|start| start >= 0),
-        "{}, and it must be a whole number from 0",
-        takes()
-    );
-    Ok(start)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -193,8 +158,7 @@ mod tests {
     #[test]
     fn a_field_is_compared_as_the_value_its_handler_reads() {
         let matches = |transaction: Value, cell: &[u8]| {
-            let parsed =
-                JoinedFilter::parse(json!({ "transaction": transaction }).as_object().unwrap());
+            let parsed = JoinedFilter::parse(&json!({ "transaction": transaction }));
             parsed.unwrap().transaction.0[0].1.matches_bytes(cell)
         };
         assert_eq!(
@@ -227,7 +191,7 @@ mod tests {
             "transaction": {"transactionIndex": {"_lt": 3}, "from": [], "gas": 21000},
             "block": {"number": {"_gte": 5}},
         });
-        let filter = JoinedFilter::parse(given.as_object().unwrap()).unwrap();
+        let filter = JoinedFilter::parse(&given).unwrap();
         assert_eq!(
             (
                 filter

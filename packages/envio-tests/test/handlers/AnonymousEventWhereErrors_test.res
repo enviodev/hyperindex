@@ -39,7 +39,7 @@ const errorOf = (options: object) => {
 };
 
 const whereError =
-  'Invalid where configuration for the anonymous event "LogNote" on contract "Vat". An anonymous event has no signature topic to select its logs by, so every \`where\` filter must name values for its first indexed parameter "sig", e.g. { params: { sig: [...] } }.';
+  'Invalid where configuration for the "LogNote" event on contract "Vat". An anonymous event has no signature topic to select its logs by, so every \`where\` filter must name values for its first indexed parameter "sig", e.g. { params: { sig: [...] } }.';
 
 describe("anonymous event where errors", () => {
   it("requires every filter to name values for the first indexed param", (t) => {

@@ -367,15 +367,15 @@ readonly srcAddress: Address;
     }
 
     /// Build the `where` filter TS type for an event: a record of its params
-    /// wrapped in EventParamFilter, nested under a `params` key so future
-    /// filter dimensions (block, transaction, …) can be added as siblings.
-    /// Only EVM events have param filters; Fuel events produce an empty
-    /// record. A non-indexed array or struct is left out: it can't be filtered
-    /// by. Indexed-struct filters render as positional tuples: at runtime
-    /// they're delivered as keccak256 topic hashes anyway. An anonymous event
-    /// is marked `anonymous: true`, which makes `where` required, and its first
-    /// indexed param (its topic0) is required in every filter, by values
-    /// alone: they are what its logs are fetched by.
+    /// wrapped in EventParamFilter, nested under a `params` key. The
+    /// `transaction` and `block` filters are the same for every event, so
+    /// `index.d.ts` has them. Only EVM events have param filters; Fuel events
+    /// produce an empty record. A non-indexed array or struct is left out: it
+    /// can't be filtered by. Indexed-struct filters render as positional
+    /// tuples: at runtime they're delivered as keccak256 topic hashes anyway.
+    /// An anonymous event is marked `anonymous: true`, which makes `where`
+    /// required, and its first indexed param (its topic0) is required in every
+    /// filter, by values alone: they are what its logs are fetched by.
     fn generate_event_where_ts(event: &indexer_config::Event) -> String {
         let anonymous = event.sighash.is_none();
         let params_ts = match &event.kind {

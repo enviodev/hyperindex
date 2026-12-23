@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 use std::fmt::Debug;
 use std::sync::Arc;
 
+use anyhow::{Context, bail, ensure};
 use napi_derive::napi;
 use serde_json::{Map, Value};
 use strum::VariantArray;
@@ -30,12 +31,12 @@ use crate::chain_buffer::{
     ChainHandlers, Dispatch, EventDispatch, EventPosition, RegistrationsInput,
 };
 use crate::ecosystems::evm::fields::{BlockField, EvmBlockField, EvmTxField, TransactionField};
-use crate::ecosystems::evm::joined_filter::{JoinedFilter, parse_start_block};
+use crate::ecosystems::evm::joined_filter::JoinedFilter;
 use crate::ecosystems::evm::log_filter::{DataFilter, LogFilter, LogFilters, TopicFilter};
-use crate::ecosystems::evm::param_filter::{ParamFilter, data_words, parse_param_filter};
+use crate::ecosystems::evm::param_filter::{data_words, parse_topic_filter, parse_value_filter};
 use crate::ecosystems::evm::registration::{OnEventRegistrationInput, ParamMeta};
 use crate::ecosystems::svm::pubkey::is_svm_pubkey;
-use crate::ecosystems::word_filter::{ValueFilter, Word};
+use crate::ecosystems::word_filter::Word;
 use crate::fetching::fetch_state::{BlockRegistration, EventRegistration, TransactionRegistration};
 
 /// One chain's `where` of an `onEvent`, `onInstruction` or `contractRegister`
@@ -335,6 +336,14 @@ fn quoted_join<S: AsRef<str>>(names: &[S]) -> String {
         .join(", ")
 }
 
+fn list_or_none(names: &[&str]) -> String {
+    if names.is_empty() {
+        "none".to_string()
+    } else {
+        quoted_join(names)
+    }
+}
+
 fn capitalize(text: &str) -> String {
     let mut chars = text.chars();
     match chars.next() {
@@ -511,15 +520,11 @@ fn parse_evm_fields(
     Ok((with_field(block, "number"), transaction))
 }
 
-fn sighash_word(sighash: &str) -> napi::Result<Word> {
+fn sighash_word(sighash: &str) -> anyhow::Result<Word> {
     crate::hex::decode_prefixed(sighash, "event signature hash")
         .ok()
         .and_then(|bytes| bytes.try_into().ok())
-        .ok_or_else(|| {
-            reason(format!(
-                "The event signature hash {sighash} is not 32 bytes of hex"
-            ))
-        })
+        .with_context(|| format!("The event signature hash {sighash} is not 32 bytes of hex"))
 }
 
 fn param_meta(param: &ParamJson) -> ParamMeta {
@@ -534,193 +539,156 @@ fn param_meta(param: &ParamJson) -> ParamMeta {
     }
 }
 
-fn invalid_where(ecosystem: Ecosystem, contract_name: &str, event_name: &str) -> String {
-    let nouns = nouns(ecosystem);
-    format!(
-        "Invalid where configuration for the \"{event_name}\" {} on {} \"{contract_name}\".",
-        nouns.event, nouns.contract
-    )
-}
-
 /// The block a `where` starts its event at. EVM also filters by a block's
 /// other fields, which `JoinedFilter::parse` checks.
-fn where_start_block(
-    ecosystem: Ecosystem,
-    contract_name: &str,
-    event_name: &str,
-    chain_where: &ChainWhere,
-) -> napi::Result<Option<i64>> {
-    let Some(block) = chain_where.value.get("block") else {
+fn where_start_block(ecosystem: Ecosystem, chain_where: &Value) -> anyhow::Result<Option<i64>> {
+    let Some(block) = chain_where.get("block") else {
         return Ok(None);
-    };
-    let invalid = |message: String| {
-        reason(format!(
-            "{} {message}.",
-            invalid_where(ecosystem, contract_name, event_name)
-        ))
     };
     let key = match ecosystem {
         Ecosystem::Evm => "number",
         Ecosystem::Fuel => "height",
         Ecosystem::Svm => "slot",
     };
-    if ecosystem != Ecosystem::Evm {
-        let block = block
-            .as_object()
-            .ok_or_else(|| invalid(format!("Expected `block` to be an object with `{key}`")))?;
-        if let Some(unknown) = block.keys().find(|given| *given != key) {
-            return Err(invalid(format!(
-                "`block` takes only `{key}`, not \"{unknown}\""
-            )));
-        }
+    let fields = block.as_object().with_context(|| {
+        format!("Expected `block` to be an object, e.g. {{ {key}: {{ _gte: 100 }} }}")
+    })?;
+    if ecosystem != Ecosystem::Evm
+        && let Some(unknown) = fields.keys().find(|given| *given != key)
+    {
+        bail!("`block` takes only `{key}`, not \"{unknown}\"");
     }
-    parse_start_block(block, key, nouns(ecosystem).on_block_method)
-        .map_err(|error| invalid(format!("{error:#}")))
+    let Some(range) = fields.get(key) else {
+        return Ok(None);
+    };
+    let takes = format!("`block.{key}` takes only `_gte`, the block the handler starts at");
+    let range = range
+        .as_object()
+        .with_context(|| format!("{takes}, e.g. {{ block: {{ {key}: {{ _gte: 100 }} }} }}"))?;
+    if let Some(operator) = range.keys().find(|operator| *operator != "_gte") {
+        bail!(
+            "{takes}, not \"{operator}\". Compare the block in the handler instead, or use \
+             `indexer.{}`, which takes `_lte` and `_every`",
+            nouns(ecosystem).on_block_method
+        );
+    }
+    range
+        .get("_gte")
+        .map(|start| {
+            start
+                .as_i64()
+                .filter(|start| *start >= 0)
+                .with_context(|| format!("{takes}, and it must be a whole number from 0"))
+        })
+        .transpose()
 }
 
-/// What an EVM `where` asks of the transaction and block a log is in.
-fn evm_joined_filter(
-    contract_name: &str,
-    event_name: &str,
-    chain_where: Option<&ChainWhere>,
-) -> napi::Result<JoinedFilter> {
-    let Some(chain_where) = chain_where.and_then(|chain_where| chain_where.value.as_object())
-    else {
-        return Ok(JoinedFilter::default());
-    };
-    JoinedFilter::parse(chain_where).map_err(|error| {
-        reason(format!(
-            "{} {error:#}.",
-            invalid_where(Ecosystem::Evm, contract_name, event_name)
-        ))
+/// What one entry of an EVM `where`'s `params` asks of a log.
+fn evm_log_filter(event: &HostEvent, given: &Map<String, Value>) -> anyhow::Result<LogFilter> {
+    if let Some(key) = given
+        .keys()
+        .find(|key| !event.params.iter().any(|param| &param.name == *key))
+    {
+        let names: Vec<&str> = event
+            .params
+            .iter()
+            .map(|param| param.name.as_str())
+            .collect();
+        bail!(
+            "The event has no parameter \"{key}\" to filter by. Its parameters: {}",
+            list_or_none(&names)
+        );
+    }
+    let mut topics = Vec::new();
+    if let Some(sighash) = &event.sighash {
+        topics.push(TopicFilter::one_of([sighash_word(sighash)?]));
+    }
+    let mut data = Vec::new();
+    let mut word_index = 0;
+    for param in &event.params {
+        let given = given.get(&param.name);
+        let unusable = || {
+            format!(
+                "The filter of the parameter \"{}\" can't be used",
+                param.name
+            )
+        };
+        if param.indexed {
+            topics.push(match given {
+                None => TopicFilter::Any,
+                Some(given) => parse_topic_filter(&param.abi_type, given).with_context(unusable)?,
+            });
+            continue;
+        }
+        if let Some(given) = given {
+            let value = parse_value_filter(&param.abi_type, given).with_context(unusable)?;
+            data.extend(value.map(|value| DataFilter { word_index, value }));
+        }
+        word_index += data_words(&param.abi_type)?;
+    }
+    // Codegen rejects an event with more topics than a log holds.
+    let mut topics = topics.into_iter();
+    Ok(LogFilter {
+        topics: std::array::from_fn(|_| topics.next().unwrap_or(TopicFilter::Any)),
+        data,
     })
 }
 
 /// What an EVM `where` asks of a log on one chain.
-#[expect(
-    clippy::wildcard_enum_match_arm,
-    reason = "a JSON shape the `where` doesn't accept is an error, whatever the shape"
-)]
-fn evm_filters(
+fn evm_log_filters(
     event: &HostEvent,
     contract_name: &str,
-    event_name: &str,
     chain_where: Option<&ChainWhere>,
-) -> napi::Result<LogFilters> {
-    let sighash = event.sighash.as_deref().map(sighash_word).transpose()?;
-    let params_filter = |given: &Map<String, Value>| -> napi::Result<LogFilter> {
-        if let Some(key) = given
-            .keys()
-            .find(|key| !event.params.iter().any(|param| &param.name == *key))
-        {
-            let names: Vec<&str> = event
-                .params
-                .iter()
-                .map(|param| param.name.as_str())
-                .collect();
-            return Err(reason(format!(
-                "Invalid where configuration. The event doesn't have a parameter \"{key}\" and can't use it for filtering. Its parameters: {}.",
-                if names.is_empty() {
-                    "none".to_string()
-                } else {
-                    names.join(", ")
-                }
-            )));
-        }
-        let mut topics = Vec::with_capacity(4);
-        topics.extend(sighash.map(|sighash| TopicFilter::one_of([sighash])));
-        let mut data = Vec::new();
-        let mut word_index = 0;
-        for param in &event.params {
-            let filter = match given.get(&param.name) {
-                None => ParamFilter::Any,
-                Some(value) => parse_param_filter(&param.abi_type, param.indexed, value)
-                    .map_err(|error| {
-                        reason(format!(
-                            "Invalid where configuration. The filter of the parameter \"{}\" can't be used: {error:#}.",
-                            param.name
-                        ))
-                    })?,
-            };
-            if param.indexed {
-                topics.push(match filter {
-                    ParamFilter::Any => TopicFilter::Any,
-                    ParamFilter::Value(ValueFilter::Word(filter)) => TopicFilter::Word(filter),
-                    ParamFilter::ContractAddresses => TopicFilter::ContractAddresses,
-                    ParamFilter::Value(ValueFilter::BytesOneOf(_)) => {
-                        unreachable!("an indexed param is one word")
-                    }
-                });
-                continue;
-            }
-            let value = match filter {
-                ParamFilter::Any => None,
-                ParamFilter::Value(filter) => Some(filter),
-                ParamFilter::ContractAddresses => {
-                    unreachable!("only an indexed param filters by a contract's addresses")
-                }
-            };
-            data.extend(value.map(|value| DataFilter { word_index, value }));
-            word_index +=
-                data_words(&param.abi_type).map_err(|error| reason(format!("{error:#}")))?;
-        }
-        topics.resize(4, TopicFilter::Any);
-        Ok(LogFilter {
-            topics: topics.try_into().expect("four positions"),
-            data,
-        })
-    };
-    let default = || params_filter(&Map::new());
-
+) -> anyhow::Result<LogFilters> {
+    let default = || evm_log_filter(event, &Map::new());
     let filters = match chain_where.map(|chain_where| &chain_where.value) {
         None | Some(Value::Bool(true)) => vec![default()?],
         Some(Value::Bool(false)) => vec![],
-        Some(Value::Object(object)) => {
-            for key in object.keys() {
-                if !["params", "transaction", "block"].contains(&key.as_str()) {
-                    return Err(reason(format!(
-                        "Invalid where configuration. Unknown field \"{key}\". A filter by the event's parameters goes under `params`, by its transaction's fields under `transaction` and by its block's under `block`"
-                    )));
-                }
+        Some(chain_where) => {
+            let chain_where = chain_where.as_object().context("Expected an object")?;
+            if let Some(key) = chain_where
+                .keys()
+                .find(|key| !["params", "transaction", "block"].contains(&key.as_str()))
+            {
+                bail!(
+                    "Unknown field \"{key}\". A filter by the event's parameters goes under \
+                     `params`, by its transaction's fields under `transaction` and by its \
+                     block's under `block`"
+                );
             }
-            match object.get("params") {
+            match chain_where.get("params") {
                 None => vec![default()?],
-                Some(Value::Object(params)) => vec![params_filter(params)?],
-                Some(Value::Array(entries)) if entries.is_empty() => vec![default()?],
-                Some(Value::Array(entries)) => entries
-                    .iter()
-                    .map(|entry| match entry {
-                        Value::Object(params) => params_filter(params),
-                        _ => Err(reason(
-                            "Invalid where configuration. Each entry in `params` must be an object"
-                                .to_string(),
-                        )),
-                    })
-                    .collect::<napi::Result<_>>()?,
-                Some(_) => {
-                    return Err(reason(
-                        "Invalid where configuration. Expected `params` to be an object or an array of objects"
-                            .to_string(),
-                    ))
+                Some(Value::Object(params)) => vec![evm_log_filter(event, params)?],
+                Some(params) => {
+                    let entries = params
+                        .as_array()
+                        .context("Expected `params` to be an object or an array of objects")?;
+                    if entries.is_empty() {
+                        vec![default()?]
+                    } else {
+                        entries
+                            .iter()
+                            .map(|entry| {
+                                let params = entry
+                                    .as_object()
+                                    .context("Each entry in `params` must be an object")?;
+                                evm_log_filter(event, params)
+                            })
+                            .collect::<anyhow::Result<_>>()?
+                    }
                 }
             }
-        }
-        Some(_) => {
-            return Err(reason(
-                "Invalid where configuration. Expected an object".to_string(),
-            ));
         }
     };
-
-    let filters: LogFilters = filters.into();
-    let filter_by_addresses = filters
-        .iter()
-        .any(|filter| filter.contract_address_positions() > 0);
-    if chain_where.is_some_and(|chain_where| chain_where.reads_addresses) && !filter_by_addresses {
-        return Err(reason(format!(
-            "Invalid where configuration for {contract_name}. The callback reads `chain.{contract_name}.addresses` but doesn't use it as an indexed-param filter value. Use it directly, e.g. {{ params: {{ to: chain.{contract_name}.addresses }} }}."
-        )));
-    }
+    ensure!(
+        !chain_where.is_some_and(|chain_where| chain_where.reads_addresses)
+            || filters
+                .iter()
+                .any(|filter| filter.contract_address_positions() > 0),
+        "The callback reads `chain.{contract_name}.addresses` but doesn't use it as an \
+         indexed-param filter value. Use it directly, e.g. {{ params: {{ to: \
+         chain.{contract_name}.addresses }} }}"
+    );
     // Unlike a signature, an anonymous event's topic0 can't be left open: the
     // query would fetch every log of the contract, or of the chain for a
     // wildcard.
@@ -735,26 +703,24 @@ fn evm_filters(
             .find(|param| param.indexed)
             .map(|param| param.name.as_str())
             .unwrap_or_default();
-        return Err(reason(format!(
-            "Invalid where configuration for the anonymous event \"{event_name}\" on contract \"{contract_name}\". An anonymous event has no signature topic to select its logs by, so every `where` filter must name values for its first indexed parameter \"{first_param}\", e.g. {{ params: {{ {first_param}: [...] }} }}."
-        )));
+        bail!(
+            "An anonymous event has no signature topic to select its logs by, so every `where` \
+             filter must name values for its first indexed parameter \"{first_param}\", e.g. \
+             {{ params: {{ {first_param}: [...] }} }}"
+        );
     }
-    Ok(filters)
+    Ok(filters.into())
 }
 
-fn fuel_filter(contract_name: &str, chain_where: Option<&ChainWhere>) -> napi::Result<EventFilter> {
-    if let Some(Value::Object(object)) = chain_where.map(|chain_where| &chain_where.value)
+fn fuel_filter(chain_where: Option<&ChainWhere>) -> anyhow::Result<EventFilter> {
+    let chain_where = chain_where.map(|chain_where| &chain_where.value);
+    if let Some(Value::Object(object)) = chain_where
         && let Some(key) = object.keys().find(|key| *key != "block")
     {
-        return Err(reason(format!(
-            "Invalid where configuration for {contract_name}. Unknown field \"{key}\". Fuel events can only be filtered by `block`."
-        )));
+        bail!("Unknown field \"{key}\". Fuel events can only be filtered by `block`");
     }
     Ok(EventFilter::Fuel {
-        skipped: matches!(
-            chain_where.map(|chain_where| &chain_where.value),
-            Some(Value::Bool(false))
-        ),
+        skipped: matches!(chain_where, Some(Value::Bool(false))),
     })
 }
 
@@ -1063,13 +1029,6 @@ impl Registry {
             names.sort_unstable();
             names.dedup();
         }
-        let list_or_none = |names: &[&str]| {
-            if names.is_empty() {
-                "none".to_string()
-            } else {
-                quoted_join(names)
-            }
-        };
         let nouns = nouns(self.ecosystem());
         if event_names.is_empty() {
             reason(format!(
@@ -1125,27 +1084,34 @@ impl Registry {
                     .iter()
                     .find(|chain_where| chain_where.chain_id == chain.id)
             });
-            let filter = match self.ecosystem() {
+            let ecosystem = self.ecosystem();
+            let invalid = |error: anyhow::Error| {
+                let nouns = nouns(ecosystem);
+                reason(format!(
+                    "Invalid where configuration for the \"{}\" {} on {} \"{}\". {error:#}.",
+                    call.event_name, nouns.event, nouns.contract, call.contract_name
+                ))
+            };
+            let filter = match ecosystem {
                 Ecosystem::Evm => EventFilter::Evm {
-                    logs: evm_filters(event, &call.contract_name, &call.event_name, chain_where)?,
-                    joined: evm_joined_filter(&call.contract_name, &call.event_name, chain_where)?,
+                    logs: evm_log_filters(event, &call.contract_name, chain_where)
+                        .map_err(invalid)?,
+                    joined: chain_where
+                        .map(|chain_where| JoinedFilter::parse(&chain_where.value))
+                        .transpose()
+                        .map_err(invalid)?
+                        .unwrap_or_default(),
                 },
-                Ecosystem::Fuel => fuel_filter(&call.contract_name, chain_where)?,
+                Ecosystem::Fuel => fuel_filter(chain_where).map_err(invalid)?,
                 Ecosystem::Svm => {
                     svm_filter(event, &call.contract_name, &call.event_name, chain_where)?
                 }
             };
             // `where.block._gte` wins over config.yaml's start.
             let start_block = chain_where
-                .map(|chain_where| {
-                    where_start_block(
-                        self.ecosystem(),
-                        &call.contract_name,
-                        &call.event_name,
-                        chain_where,
-                    )
-                })
-                .transpose()?
+                .map(|chain_where| where_start_block(ecosystem, &chain_where.value))
+                .transpose()
+                .map_err(invalid)?
                 .flatten()
                 .or(chain_contract.start_block);
             resolved.push((
@@ -1471,7 +1437,7 @@ impl Registry {
                             start_block: chain_contract.start_block,
                             filter: match ecosystem {
                                 Ecosystem::Evm => EventFilter::Evm {
-                                    logs: evm_filters(event, &contract.name, &event.name, None)
+                                    logs: evm_log_filters(event, &contract.name, None)
                                         .unwrap_or_default(),
                                     joined: JoinedFilter::default(),
                                 },

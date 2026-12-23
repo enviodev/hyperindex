@@ -91,8 +91,9 @@ impl DataFilter {
         };
         match &self.value {
             ValueFilter::Word(filter) => filter.matches(word),
-            ValueFilter::BytesOneOf(values) => bytes_at(data, word)
-                .is_some_and(|bytes| values.iter().any(|value| value.as_slice() == bytes)),
+            ValueFilter::BytesOneOf(_) => {
+                bytes_at(data, word).is_some_and(|bytes| self.value.matches_bytes(bytes))
+            }
         }
     }
 }

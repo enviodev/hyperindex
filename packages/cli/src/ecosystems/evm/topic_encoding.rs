@@ -3,6 +3,8 @@ use alloy_primitives::keccak256;
 use anyhow::{Context, Result, bail};
 use serde_json::Value;
 
+use crate::ecosystems::word_filter::Word;
+
 /// Whether an indexed param of `ty` is logged, and reaches handlers, as the
 /// keccak256 hash of its value rather than the value itself.
 pub(crate) fn is_hashed_when_indexed(ty: &DynSolType) -> bool {
@@ -17,24 +19,24 @@ pub(crate) fn is_hashed_when_indexed(ty: &DynSolType) -> bool {
 }
 
 /// The topic an indexed param of type `ty` holding `value` carries.
-pub(crate) fn topic_of(ty: &DynSolType, value: DynSolValue, abi_type: &str) -> Result<Vec<u8>> {
+pub(crate) fn topic_of(ty: &DynSolType, value: DynSolValue, abi_type: &str) -> Result<Word> {
     Ok(match ty {
         DynSolType::String => {
             let DynSolValue::String(value) = value else {
                 unreachable!("value was coerced from the matching type")
             };
-            keccak256(value.as_bytes()).to_vec()
+            keccak256(value.as_bytes()).0
         }
         DynSolType::Bytes => {
             let DynSolValue::Bytes(value) = value else {
                 unreachable!("value was coerced from the matching type")
             };
-            keccak256(value).to_vec()
+            keccak256(value).0
         }
         DynSolType::Array(_) | DynSolType::FixedArray(_, _) | DynSolType::Tuple(_) => {
             let mut preimage = Vec::new();
             encode_topic_preimage(&value, &mut preimage)?;
-            keccak256(preimage).to_vec()
+            keccak256(preimage).0
         }
         DynSolType::Bool
         | DynSolType::Int(_)
@@ -43,14 +45,13 @@ pub(crate) fn topic_of(ty: &DynSolType, value: DynSolValue, abi_type: &str) -> R
         | DynSolType::Address
         | DynSolType::Function => {
             let encoded = value.abi_encode();
-            if encoded.len() != 32 {
-                bail!(
+            encoded.as_slice().try_into().with_context(|| {
+                format!(
                     "Expected indexed scalar ABI type `{abi_type}` to encode to one word, got {} \
                      bytes",
                     encoded.len()
-                );
-            }
-            encoded
+                )
+            })?
         }
     })
 }

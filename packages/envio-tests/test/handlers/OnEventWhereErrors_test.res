@@ -75,13 +75,13 @@ describe("onEvent where errors", () => {
 
   it("names a top-level key that a where doesn't have", (t) => {
     t.expect(errorOf({ blocks: { number: { _gte: 10 } } })).toBe(
-      'Invalid where configuration. Unknown field "blocks". A filter by the event\\'s parameters goes under \\\`params\\\`, by its transaction\\'s fields under \\\`transaction\\\` and by its block\\'s under \\\`block\\\`',
+      'Invalid where configuration for the "Transfer" event on contract "ERC20". Unknown field "blocks". A filter by the event\\'s parameters goes under \\\`params\\\`, by its transaction\\'s fields under \\\`transaction\\\` and by its block\\'s under \\\`block\\\`.',
     );
   });
 
   it("names params that is null rather than omitted", (t) => {
     t.expect(errorOf({ params: null })).toBe(
-      "Invalid where configuration. Expected \\\`params\\\` to be an object or an array of objects",
+      invalid("Expected \\\`params\\\` to be an object or an array of objects."),
     );
   });
 
@@ -95,13 +95,13 @@ describe("onEvent where errors", () => {
       ownProtoKey: errorOf({ params: JSON.parse('{"__proto__": "0x0"}') }),
     }).toEqual({
       missing:
-        'Invalid where configuration. The event doesn\\'t have a parameter "to" and can\\'t use it for filtering. Its parameters: from, value.',
+        'Invalid where configuration for the "Burn" event on contract "ERC20". The event has no parameter "to" to filter by. Its parameters: "from", "value".',
       noOrder:
-        'Invalid where configuration. The filter of the parameter "from" can\\'t be used: \\\`_gt\\\` compares integers, and its type is address. Use \\\`_eq\\\` or \\\`_in\\\`.',
+        'Invalid where configuration for the "Burn" event on contract "ERC20". The filter of the parameter "from" can\\'t be used: \\\`_gt\\\` compares integers, and its type is address. Use \\\`_eq\\\` or \\\`_in\\\`.',
       addressesOfNotIndexed:
-        'Invalid where configuration. The filter of the parameter "value" can\\'t be used: \\\`chain.<Contract>.addresses\\\` can only filter an indexed parameter.',
+        'Invalid where configuration for the "Transfer" event on contract "ERC20". The filter of the parameter "value" can\\'t be used: \\\`chain.<Contract>.addresses\\\` can only filter an indexed parameter.',
       ownProtoKey:
-        'Invalid where configuration. The event doesn\\'t have a parameter "__proto__" and can\\'t use it for filtering. Its parameters: from, to, value.',
+        'Invalid where configuration for the "Transfer" event on contract "ERC20". The event has no parameter "__proto__" to filter by. Its parameters: "from", "to", "value".',
     });
   });
 
@@ -129,7 +129,7 @@ describe("onEvent where errors", () => {
       spread:
         'Invalid where configuration for "ERC20": chain.ERC20.addresses must be passed directly as an indexed-param filter value (e.g. { params: { to: chain.ERC20.addresses } }). It cannot be spread, mapped, indexed, or otherwise transformed.',
       unused:
-        "Invalid where configuration for ERC20. The callback reads \\\`chain.ERC20.addresses\\\` but doesn't use it as an indexed-param filter value. Use it directly, e.g. { params: { to: chain.ERC20.addresses } }.",
+        invalid("The callback reads \\\`chain.ERC20.addresses\\\` but doesn't use it as an indexed-param filter value. Use it directly, e.g. { params: { to: chain.ERC20.addresses } }."),
     });
   });
 });

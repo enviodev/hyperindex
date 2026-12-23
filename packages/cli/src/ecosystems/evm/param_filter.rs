@@ -3,10 +3,11 @@
 
 use alloy_dyn_abi::{DynSolType, DynSolValue};
 use anyhow::{Context, Result, bail, ensure};
-use serde_json::{Map, Value};
+use serde_json::Value;
 
+use crate::ecosystems::evm::log_filter::TopicFilter;
 use crate::ecosystems::evm::topic_encoding::{coerce_json_value, topic_of};
-use crate::ecosystems::word_filter::{ValueFilter, Word, WordConditions, WordOrder};
+use crate::ecosystems::word_filter::{ValueFilter, Word, WordConditions, WordFilter, WordOrder};
 
 /// What stands for `chain.<Contract>.addresses` in a `where` JavaScript
 /// records: the key of a one-key object whose value is the contract's name.
@@ -16,50 +17,43 @@ const OPERATORS: &str = "_eq, _gt, _lt, _gte, _lte, _in";
 const MATCHES_NOTHING: &str = "no value can match it, so the handler would never run. To skip a \
                                chain, return `false` from the `where` callback";
 
-#[derive(Debug, PartialEq)]
-pub(crate) enum ParamFilter {
-    /// An empty list, which filters nothing.
-    Any,
-    /// Of the param's topic, or of its value in the data.
-    Value(ValueFilter),
-    ContractAddresses,
-}
-
-/// How a log carries a param that a filter can test.
-enum Carried {
-    /// As its value padded to a word.
-    Scalar(WordOrder),
-    /// Indexed, as the hash of its value.
-    Hash,
-    /// A non-indexed `string` or `bytes`.
-    Bytes,
-}
-
-impl Carried {
-    fn of(ty: &DynSolType, indexed: bool, abi_type: &str) -> Result<Self> {
-        Ok(match ty {
-            DynSolType::Int(_) => Carried::Scalar(WordOrder::TwosComplement),
-            DynSolType::Uint(_)
-            | DynSolType::Bool
-            | DynSolType::Address
-            | DynSolType::FixedBytes(_)
-            | DynSolType::Function => Carried::Scalar(WordOrder::Unsigned),
-            DynSolType::String | DynSolType::Bytes if !indexed => Carried::Bytes,
-            DynSolType::Array(_) | DynSolType::FixedArray(..) | DynSolType::Tuple(_)
-                if !indexed =>
-            {
-                bail!(
-                    "a non-indexed {abi_type} can't be filtered by. Check it in the handler \
-                     instead"
-                )
-            }
-            DynSolType::String
-            | DynSolType::Bytes
-            | DynSolType::Array(_)
-            | DynSolType::FixedArray(..)
-            | DynSolType::Tuple(_) => Carried::Hash,
-        })
+/// The filter of an indexed param, whose topic is its value, or the hash of
+/// it for a type longer than a word.
+pub(crate) fn parse_topic_filter(abi_type: &str, filter: &Value) -> Result<TopicFilter> {
+    if is_contract_addresses(filter) {
+        return Ok(TopicFilter::ContractAddresses);
     }
+    let compared = Compared::parse(abi_type)?;
+    Ok(match compared.operators(filter)? {
+        None => TopicFilter::Any,
+        Some(operators) => TopicFilter::Word(compared.word_filter(&operators)?),
+    })
+}
+
+/// The filter of a value stored whole: a non-indexed param, or a transaction or
+/// block field. `None` for one that matches anything.
+pub(crate) fn parse_value_filter(abi_type: &str, filter: &Value) -> Result<Option<ValueFilter>> {
+    let compared = Compared::parse(abi_type)?;
+    ensure!(
+        !matches!(
+            compared.ty,
+            DynSolType::Array(_) | DynSolType::FixedArray(..) | DynSolType::Tuple(_)
+        ),
+        "a non-indexed {abi_type} can't be filtered by. Check it in the handler instead"
+    );
+    ensure!(
+        !is_contract_addresses(filter),
+        "`chain.<Contract>.addresses` can only filter an indexed parameter"
+    );
+    let Some(operators) = compared.operators(filter)? else {
+        return Ok(None);
+    };
+    let is_bytes = matches!(compared.ty, DynSolType::String | DynSolType::Bytes);
+    Ok(Some(if is_bytes {
+        ValueFilter::BytesOneOf(compared.listed_bytes(&operators)?)
+    } else {
+        ValueFilter::Word(compared.word_filter(&operators)?)
+    }))
 }
 
 fn is_addresses_marker(value: &Value) -> bool {
@@ -68,101 +62,64 @@ fn is_addresses_marker(value: &Value) -> bool {
         .is_some_and(|object| object.len() == 1 && object.contains_key(ADDRESSES_OF))
 }
 
-pub(crate) fn parse_param_filter(
-    abi_type: &str,
-    indexed: bool,
-    filter: &Value,
-) -> Result<ParamFilter> {
-    let ty =
-        DynSolType::parse(abi_type).with_context(|| format!("unknown ABI type `{abi_type}`"))?;
-    let param = Param {
-        carried: Carried::of(&ty, indexed, abi_type)?,
-        ty,
-        abi_type,
-        indexed,
-    };
-    if is_addresses_marker(filter) {
-        return param.contract_addresses();
-    }
-    match filter.as_object() {
-        Some(operators) => param.operators(operators),
-        None => param.shorthand(filter),
-    }
+/// `chain.<Contract>.addresses`, given bare or to `_in`.
+fn is_contract_addresses(filter: &Value) -> bool {
+    is_addresses_marker(filter)
+        || filter.as_object().is_some_and(|operators| {
+            operators.len() == 1 && operators.get("_in").is_some_and(is_addresses_marker)
+        })
 }
 
-/// The filter of a transaction or block field, `None` for one that matches
-/// anything.
-pub(crate) fn parse_field_filter(abi_type: &str, filter: &Value) -> Result<Option<ValueFilter>> {
-    Ok(match parse_param_filter(abi_type, false, filter)? {
-        ParamFilter::Any => None,
-        ParamFilter::Value(filter) => Some(filter),
-        ParamFilter::ContractAddresses => {
-            unreachable!("only an indexed param filters by a contract's addresses")
-        }
-    })
-}
-
-struct Param<'a> {
+/// The type a filter's values are read as.
+struct Compared<'a> {
     ty: DynSolType,
     abi_type: &'a str,
-    indexed: bool,
-    carried: Carried,
 }
 
-impl Param<'_> {
-    fn contract_addresses(&self) -> Result<ParamFilter> {
-        ensure!(
-            self.indexed,
-            "`chain.<Contract>.addresses` can only filter an indexed parameter"
-        );
-        Ok(ParamFilter::ContractAddresses)
+impl<'a> Compared<'a> {
+    fn parse(abi_type: &'a str) -> Result<Self> {
+        Ok(Compared {
+            ty: DynSolType::parse(abi_type)
+                .with_context(|| format!("unknown ABI type `{abi_type}`"))?,
+            abi_type,
+        })
     }
 
-    /// A value, or a list of which any may match.
-    fn shorthand(&self, filter: &Value) -> Result<ParamFilter> {
-        // A tuple is itself an array, so one given directly looks like a list
-        // of values. A single tuple is the common case, so it is tried first.
-        if matches!(self.ty, DynSolType::Tuple(_))
-            && let Ok(filter) = self.one_of(std::slice::from_ref(filter))
-        {
-            return Ok(filter);
-        }
-        match filter.as_array() {
-            Some(values) if values.is_empty() => Ok(ParamFilter::Any),
-            Some(values) => self.one_of(values),
-            None => self.one_of(std::slice::from_ref(filter)),
-        }
-    }
-
-    fn one_of(&self, values: &[Value]) -> Result<ParamFilter> {
-        self.build(&[Operator::In(values)])
-    }
-
-    fn operators(&self, operators: &Map<String, Value>) -> Result<ParamFilter> {
-        ensure!(
-            !operators.is_empty(),
-            "it names no operator. Valid operators are {OPERATORS}"
-        );
-        if operators.values().any(is_addresses_marker) {
+    /// The operators that must all hold, `None` for an empty list, which
+    /// filters nothing.
+    fn operators<'f>(&self, filter: &'f Value) -> Result<Option<Vec<Operator<'f>>>> {
+        if let Some(operators) = filter.as_object() {
             ensure!(
-                operators.len() == 1 && operators.keys().all(|key| key == "_eq" || key == "_in"),
+                !operators.is_empty(),
+                "it names no operator. Valid operators are {OPERATORS}"
+            );
+            ensure!(
+                !operators.values().any(is_addresses_marker),
                 "`chain.<Contract>.addresses` can only be the one value of `_in`, with no other \
                  operator"
             );
-            return self.contract_addresses();
+            return operators
+                .iter()
+                .map(|(key, value)| Operator::parse(key, value))
+                .collect::<Result<_>>()
+                .map(Some);
         }
-        let operators = operators
-            .iter()
-            .map(|(key, value)| Operator::parse(key, value))
-            .collect::<Result<Vec<_>>>()?;
-        self.build(&operators)
+        // A tuple is itself an array, so one given directly looks like a list
+        // of values. A single tuple is the common case, so it is tried first.
+        let is_one_tuple = matches!(self.ty, DynSolType::Tuple(_)) && self.value(filter).is_ok();
+        Ok(match filter.as_array() {
+            Some(values) if !is_one_tuple => {
+                (!values.is_empty()).then(|| vec![Operator::In(values)])
+            }
+            _ => Some(vec![Operator::Eq(filter)]),
+        })
     }
 
-    fn build(&self, operators: &[Operator]) -> Result<ParamFilter> {
-        let order = match self.carried {
-            Carried::Bytes => return self.build_bytes(operators),
-            Carried::Scalar(order) => order,
-            Carried::Hash => WordOrder::Unsigned,
+    fn word_filter(&self, operators: &[Operator]) -> Result<WordFilter> {
+        let order = if matches!(self.ty, DynSolType::Int(_)) {
+            WordOrder::TwosComplement
+        } else {
+            WordOrder::Unsigned
         };
         let mut conditions = WordConditions::new(order);
         for operator in operators {
@@ -175,7 +132,9 @@ impl Param<'_> {
                         .collect::<Result<_>>()?,
                 ),
                 Operator::Bound(bound, value) => {
-                    self.ensure_ordered(*bound)?;
+                    if !matches!(self.ty, DynSolType::Int(_) | DynSolType::Uint(_)) {
+                        return Err(self.has_no_order(*bound));
+                    }
                     let word = self.word(value)?;
                     match bound {
                         Bound::Gt => conditions.above(word),
@@ -186,13 +145,11 @@ impl Param<'_> {
                 }
             }
         }
-        conditions
-            .finish()
-            .map(|filter| ParamFilter::Value(ValueFilter::Word(filter)))
-            .context(MATCHES_NOTHING)
+        conditions.finish().context(MATCHES_NOTHING)
     }
 
-    fn build_bytes(&self, operators: &[Operator]) -> Result<ParamFilter> {
+    /// The `string` or `bytes` values every operator lists.
+    fn listed_bytes(&self, operators: &[Operator]) -> Result<Vec<Vec<u8>>> {
         let mut kept: Option<Vec<Vec<u8>>> = None;
         for operator in operators {
             let mut listed = match operator {
@@ -201,29 +158,23 @@ impl Param<'_> {
                     .iter()
                     .map(|value| self.bytes(value))
                     .collect::<Result<_>>()?,
-                Operator::Bound(bound, _) => {
-                    self.ensure_ordered(*bound)?;
-                    unreachable!("only an integer is ordered")
-                }
+                Operator::Bound(bound, _) => return Err(self.has_no_order(*bound)),
             };
             if let Some(kept) = &kept {
                 listed.retain(|value| kept.contains(value));
             }
             kept = Some(listed);
         }
-        let kept = kept.unwrap_or_default();
-        ensure!(!kept.is_empty(), MATCHES_NOTHING);
-        Ok(ParamFilter::Value(ValueFilter::BytesOneOf(kept)))
+        kept.filter(|kept| !kept.is_empty())
+            .context(MATCHES_NOTHING)
     }
 
-    fn ensure_ordered(&self, bound: Bound) -> Result<()> {
-        ensure!(
-            matches!(self.ty, DynSolType::Int(_) | DynSolType::Uint(_)),
+    fn has_no_order(&self, bound: Bound) -> anyhow::Error {
+        anyhow::anyhow!(
             "`{}` compares integers, and its type is {}. Use `_eq` or `_in`",
             bound.name(),
             self.abi_type
-        );
-        Ok(())
+        )
     }
 
     fn value(&self, value: &Value) -> Result<DynSolValue> {
@@ -232,15 +183,13 @@ impl Param<'_> {
     }
 
     fn word(&self, value: &Value) -> Result<Word> {
-        topic_of(&self.ty, self.value(value)?, self.abi_type)?
-            .try_into()
-            .map_err(|_| anyhow::anyhow!("a {} doesn't encode to one word", self.abi_type))
+        topic_of(&self.ty, self.value(value)?, self.abi_type)
     }
 
     fn bytes(&self, value: &Value) -> Result<Vec<u8>> {
         #[expect(
             clippy::wildcard_enum_match_arm,
-            reason = "only a string or bytes is carried as bytes, and coerces to one"
+            reason = "only a string or bytes is listed as bytes, and coerces to one"
         )]
         match self.value(value)? {
             DynSolValue::String(text) => Ok(text.into_bytes()),
@@ -351,10 +300,12 @@ mod tests {
         ]
         .into_iter()
         .map(|(abi_type, indexed, filter)| {
-            format!(
-                "{:#}",
-                parse_param_filter(abi_type, indexed, &filter).unwrap_err()
-            )
+            let error = if indexed {
+                parse_topic_filter(abi_type, &filter).unwrap_err()
+            } else {
+                parse_value_filter(abi_type, &filter).unwrap_err()
+            };
+            format!("{error:#}")
         })
         .collect();
         let matches_nothing = "no value can match it, so the handler would never run. To skip a \
@@ -385,10 +336,10 @@ mod tests {
         let marker = json!({ADDRESSES_OF: "Token"});
         assert_eq!(
             [marker.clone(), json!({"_in": marker})]
-                .map(|filter| parse_param_filter("address", true, &filter).unwrap()),
+                .map(|filter| parse_topic_filter("address", &filter).unwrap()),
             [
-                ParamFilter::ContractAddresses,
-                ParamFilter::ContractAddresses
+                TopicFilter::ContractAddresses,
+                TopicFilter::ContractAddresses
             ]
         );
     }

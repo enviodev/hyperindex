@@ -104,8 +104,8 @@ describe("Fuel onEvent where", () => {
         ),
       ),
     ]).toEqual([
-      'Invalid where configuration for Greeter. Unknown field "params". Fuel events can only be filtered by \\\`block\\\`.',
-      'Invalid where configuration for Greeter. Unknown field "params". Fuel events can only be filtered by \\\`block\\\`.',
+      'Invalid where configuration for the "ClearGreeting" event on contract "Greeter". Unknown field "params". Fuel events can only be filtered by \\\`block\\\`.',
+      'Invalid where configuration for the "ClearGreeting" event on contract "Greeter". Unknown field "params". Fuel events can only be filtered by \\\`block\\\`.',
     ]);
   });
 
