@@ -96,6 +96,7 @@ chains:
           - event: "NeverAwaited(uint256 index)"
           - event: "FailsFirst(uint256 index)"
           - event: "WaitsTogether(uint256 index)"
+          - event: "CaughtRefusal(uint256 index)"
 `,
   ~schema=`
 type Row {
@@ -362,6 +363,17 @@ indexer.onEvent({ contract: "Counter", event: "NeverAwaited" }, async ({ event, 
   context.Runs.set({ id, isPreload: [...neverAwaitedRuns[id]!] });
 });
 
+const refusals = ((globalThis as unknown as { refusals: string[] }).refusals = []) as string[];
+
+// Storage refuses NaN, and the handler catches it.
+indexer.onEvent({ contract: "Counter", event: "CaughtRefusal" }, async ({ context }) => {
+  try {
+    await context.Price.getWhere({ value: { _eq: new BigDecimal(NaN) } });
+  } catch (error) {
+    if (!context.isPreload) refusals.push(String(error));
+  }
+});
+
 const refusesZero = createEffect(
   { name: "refusesZero", input: S.number, output: S.number, rateLimit: false },
   async ({ input }) => {
@@ -477,7 +489,7 @@ ${step}
 
 const process = (
   indexer: ReturnType<typeof createTestIndexer>,
-  event: "Step" | "Plain" | "Guarded" | "Late" | "Walk" | "BadId" | "BadFilter" | "StaleEffect" | "CaughtEffect" | "LateWrite" | "BuiltInName" | "Unawaited" | "LeftBehind" | "UnawaitedCreate" | "ReadThenSet" | "OddId" | "CaughtRead" | "Branches" | "Collected" | "NeverAwaited" | "FailsFirst" | "WaitsTogether",
+  event: "Step" | "Plain" | "Guarded" | "Late" | "Walk" | "BadId" | "BadFilter" | "StaleEffect" | "CaughtEffect" | "LateWrite" | "BuiltInName" | "Unawaited" | "LeftBehind" | "UnawaitedCreate" | "ReadThenSet" | "OddId" | "CaughtRead" | "Branches" | "Collected" | "NeverAwaited" | "FailsFirst" | "WaitsTogether" | "CaughtRefusal",
   count: number
 ) =>
   indexer.process({
@@ -634,6 +646,19 @@ describe("Handler runs", () => {
         },
       ],
     });
+  });
+
+  it("are told why storage refused a read, which still stops the indexer", async (t) => {
+    const indexer = createTestIndexer();
+    const reason = await process(indexer, "CaughtRefusal", 1).then(
+      () => "nothing",
+      (error) => error.message,
+    );
+
+    const { refusals } = globalThis as unknown as { refusals: string[] };
+    const message =
+      'Check the value the handler reads by, then restart the indexer. Failed loading "Price" from storage by "value" Eq NaN: \`NaN\` is not a number';
+    t.expect({ refusals, reason }).toEqual({ refusals: ["Error: " + message], reason: message });
   });
 
   it("started early are not kept with an error of a read of another", async (t) => {

@@ -404,7 +404,7 @@ impl Engine {
         operations.join(", ")
     }
 
-    /// What a read that failed was, for its error.
+    /// What a read that failed was, for its error, which says why after it.
     fn refused(&self, table: Table, described: &str) -> String {
         let entity = self
             .entity_of(table.entity)
@@ -413,8 +413,8 @@ impl Engine {
             .chain_id
             .map_or_else(String::new, |chain_id| format!(" on chain {chain_id}"));
         format!(
-            "Failed loading \"{entity}\" from storage by {described}{of_chain}. The error says why: \
-             check the value the handler reads by, then restart the indexer."
+            "Check the value the handler reads by, then restart the indexer. Failed loading \
+             \"{entity}\" from storage by {described}{of_chain}"
         )
     }
 

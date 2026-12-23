@@ -87,7 +87,13 @@ let settled = (loader: t, read: read, ~attempt: HandlerAttempt.t) =>
       if !attempt.isInOrder {
         attempt.isAborted = true
       }
-      Promise.reject(exn)
+      // The handler gets a JavaScript error.
+      Promise.reject(
+        switch exn {
+        | Persistence.StorageError({reason}) => reason
+        | exn => exn
+        }->Utils.prettifyExn,
+      )
     }
   )
 
