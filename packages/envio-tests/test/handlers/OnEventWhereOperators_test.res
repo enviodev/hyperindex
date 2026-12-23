@@ -103,7 +103,6 @@ let cases = [
   ("after a dynamic param", "{ fee: { _gt: 1000n } }", [2]),
   ("indexed and not", `{ sender: "${alice}", fee: { _lte: 100n } }`, [0]),
   ("either", `[{ sender: "${bob}" }, { amount: { _gt: 0n } }]`, [1, 2]),
-  ("empty list", "{ fee: [] }", [0, 1, 2]),
 ]
 
 let scenario = Scenario.make(

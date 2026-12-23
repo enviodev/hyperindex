@@ -1,6 +1,6 @@
 use alloy_dyn_abi::{DynSolType, DynSolValue};
 use alloy_primitives::keccak256;
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, bail, ensure};
 use serde_json::Value;
 
 use crate::ecosystems::word_filter::Word;
@@ -56,6 +56,12 @@ pub(crate) fn topic_of(ty: &DynSolType, value: DynSolValue, abi_type: &str) -> R
     })
 }
 
+pub(crate) fn is_address(text: &str) -> bool {
+    text.len() == 42
+        && text.starts_with("0x")
+        && text[2..].bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
 pub(crate) fn coerce_json_value(ty: &DynSolType, value: Value) -> Result<DynSolValue> {
     match (ty, value) {
         (DynSolType::Bool, Value::Bool(value)) => Ok(DynSolValue::Bool(value)),
@@ -64,22 +70,13 @@ pub(crate) fn coerce_json_value(ty: &DynSolType, value: Value) -> Result<DynSolV
             Ok(DynSolValue::Bytes(Vec::new()))
         }
         (DynSolType::Address, Value::String(value)) => {
-            // Preserve the handler API's existing `viem.pad` behavior for
-            // short hex values while still using Alloy for validation and
-            // word encoding. Generated types intentionally allow `0x${string}`.
-            let digits = value
-                .strip_prefix("0x")
-                .or_else(|| value.strip_prefix("0X"))
-                .unwrap_or(&value);
-            let normalized =
-                if digits.len() <= 40 && digits.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-                    format!("{digits:0>40}")
-                } else {
-                    value
-                };
+            ensure!(
+                is_address(&value),
+                "Expected 0x and 40 hex digits, received `{value}`"
+            );
             DynSolType::Address
-                .coerce_str(&normalized)
-                .with_context(|| format!("Could not parse `{normalized}` as address"))
+                .coerce_str(&value)
+                .with_context(|| format!("Could not parse `{value}` as address"))
         }
         (DynSolType::Array(element_ty), Value::Array(values)) => values
             .into_iter()
@@ -265,10 +262,6 @@ mod tests {
         assert_eq!(
             encode_indexed_topic_value("bytes4", json!("0x01020304")).unwrap(),
             "0x0102030400000000000000000000000000000000000000000000000000000000"
-        );
-        assert_eq!(
-            encode_indexed_topic_value("address", json!("0x000")).unwrap(),
-            "0x0000000000000000000000000000000000000000000000000000000000000000"
         );
     }
 

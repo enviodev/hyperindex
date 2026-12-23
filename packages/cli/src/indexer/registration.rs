@@ -35,6 +35,7 @@ use crate::ecosystems::evm::joined_filter::JoinedFilter;
 use crate::ecosystems::evm::log_filter::{DataFilter, LogFilter, LogFilters, TopicFilter};
 use crate::ecosystems::evm::param_filter::{data_words, parse_topic_filter, parse_value_filter};
 use crate::ecosystems::evm::registration::{OnEventRegistrationInput, ParamMeta};
+use crate::ecosystems::evm::topic_encoding::is_address;
 use crate::ecosystems::svm::pubkey::is_svm_pubkey;
 use crate::ecosystems::word_filter::Word;
 use crate::fetching::fetch_state::{BlockRegistration, EventRegistration, TransactionRegistration};
@@ -622,7 +623,7 @@ fn evm_log_filter(event: &HostEvent, given: &Map<String, Value>) -> anyhow::Resu
         }
         if let Some(given) = given {
             let value = parse_value_filter(&param.abi_type, given).with_context(unusable)?;
-            data.extend(value.map(|value| DataFilter { word_index, value }));
+            data.push(DataFilter { word_index, value });
         }
         word_index += data_words(&param.abi_type)?;
     }
@@ -663,19 +664,20 @@ fn evm_log_filters(
                     let entries = params
                         .as_array()
                         .context("Expected `params` to be an object or an array of objects")?;
-                    if entries.is_empty() {
-                        vec![default()?]
-                    } else {
-                        entries
-                            .iter()
-                            .map(|entry| {
-                                let params = entry
-                                    .as_object()
-                                    .context("Each entry in `params` must be an object")?;
-                                evm_log_filter(event, params)
-                            })
-                            .collect::<anyhow::Result<_>>()?
-                    }
+                    ensure!(
+                        !entries.is_empty(),
+                        "`params` lists no filter, so no event could match it. Leave it out to \
+                         match any, or return `false` from the `where` callback to skip a chain"
+                    );
+                    entries
+                        .iter()
+                        .map(|entry| {
+                            let params = entry
+                                .as_object()
+                                .context("Each entry in `params` must be an object")?;
+                            evm_log_filter(event, params)
+                        })
+                        .collect::<anyhow::Result<_>>()?
                 }
             }
         }
@@ -842,6 +844,12 @@ fn svm_filter(
     let groups: Vec<Vec<SvmAccountFilterInput>> = match object.get("accounts") {
         None => vec![],
         Some(Value::Object(group)) => vec![group_of(group)?],
+        Some(Value::Array(entries)) if entries.is_empty() => {
+            return Err(invalid(
+                "The \"accounts\" filter lists nothing, so no instruction could match it. Leave it out to match any."
+                    .to_string(),
+            ));
+        }
         Some(Value::Array(entries)) => entries
             .iter()
             .map(|entry| match entry {
@@ -1258,12 +1266,6 @@ fn transaction_filter(
         }
     };
     Ok((addresses("from")?, addresses("to")?, status))
-}
-
-fn is_address(text: &str) -> bool {
-    text.len() == 42
-        && text.starts_with("0x")
-        && text[2..].bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
 #[napi]
@@ -2197,7 +2199,10 @@ chains:
                 Some(vec![ChainWhere {
                     chain_id: 1,
                     value: json!({
-                        "params": {"from": "0x01", "to": {ADDRESSES_OF: "Token"}},
+                        "params": {
+                            "from": "0x0000000000000000000000000000000000000001",
+                            "to": {ADDRESSES_OF: "Token"},
+                        },
                         "block": {"number": {"_gte": 10}}
                     }),
                     reads_addresses: true,

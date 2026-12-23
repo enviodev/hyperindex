@@ -42,6 +42,9 @@ const errorOf = (where: unknown, event: "Transfer" | "Burn" = "Transfer") => {
 const invalid = (message: string) =>
   \`Invalid where configuration for the "Transfer" event on contract "ERC20". \${message}\`;
 
+const isUndefined = (path: string) =>
+  invalid(\`\\\`\${path}\\\` is undefined, which would filter nothing. Give it a value, or leave it out to match any.\`);
+
 describe("onEvent where errors", () => {
   it("names each operator a block number doesn't take", (t) => {
     t.expect({
@@ -60,7 +63,7 @@ describe("onEvent where errors", () => {
   it("names a transaction or block field no filter can test, or that a filter misuses", (t) => {
     t.expect({
       typo: errorOf({ block: { numbre: { _gte: 10 } } }),
-      list: errorOf({ transaction: { accessList: [] } }),
+      list: errorOf({ transaction: { accessList: [ZERO] } }),
       noOrder: errorOf({ transaction: { from: { _gt: ZERO } } }),
       neverMatches: errorOf({ transaction: { gasPrice: { _gt: 5n, _lt: 5n } } }),
       notAnObject: errorOf({ transaction: ZERO }),
@@ -68,8 +71,47 @@ describe("onEvent where errors", () => {
       typo: invalid('A block has no field "numbre". The fields it can be filtered by: number, timestamp, hash, parentHash, nonce, sha3Uncles, logsBloom, transactionsRoot, stateRoot, receiptsRoot, miner, difficulty, totalDifficulty, extraData, size, gasLimit, gasUsed, baseFeePerGas, blobGasUsed, excessBlobGas, parentBeaconBlockRoot, withdrawalsRoot, l1BlockNumber, sendCount, sendRoot, mixHash.'),
       list: invalid('The transaction field "accessList" can\\'t be filtered by. Check it in the handler instead.'),
       noOrder: invalid('The filter of the transaction field "from" can\\'t be used: \\\`_gt\\\` compares integers, and its type is address. Use \\\`_eq\\\` or \\\`_in\\\`.'),
-      neverMatches: invalid('The filter of the transaction field "gasPrice" can\\'t be used: no value can match it, so the handler would never run. To skip a chain, return \\\`false\\\` from the \\\`where\\\` callback.'),
+      neverMatches: invalid('The filter of the transaction field "gasPrice" can\\'t be used: no value can match it, so the handler would never run. Leave it out to match any value, or return \\\`false\\\` from the \\\`where\\\` callback to skip a chain.'),
       notAnObject: invalid("Expected \\\`transaction\\\` to be an object of the transaction's fields."),
+    });
+  });
+
+  it("names a value that would filter nothing or never match, wherever it is", (t) => {
+    const shortAddress = "0x123";
+    t.expect({
+      undefinedParam: errorOf({ params: { from: undefined } }),
+      undefinedInList: errorOf({ params: [{ to: ZERO }, { from: { _in: [ZERO, undefined] } }] }),
+      undefinedField: errorOf(() => ({ transaction: { from: undefined } })),
+      undefinedStart: errorOf({ block: { number: { _gte: undefined } } }),
+      undefinedSection: errorOf({ params: undefined }),
+      nullParam: errorOf({ params: { from: null } }),
+      nullInList: errorOf({ transaction: { from: [ZERO, null] } }),
+      emptyParam: errorOf({ params: { from: [] } }),
+      emptyNotIndexed: errorOf({ params: { value: [] } }),
+      emptyIn: errorOf({ params: { from: { _in: [] } } }),
+      emptyField: errorOf({ transaction: { from: [] } }),
+      emptyParams: errorOf({ params: [] }),
+      shortParam: errorOf({ params: { from: shortAddress } }),
+      shortField: errorOf({ transaction: { to: shortAddress } }),
+      shortHash: errorOf({ transaction: { hash: shortAddress } }),
+      oddBytes: errorOf({ transaction: { input: shortAddress } }),
+    }).toEqual({
+      undefinedParam: isUndefined("params.from"),
+      undefinedInList: isUndefined("params[1].from._in[1]"),
+      undefinedField: isUndefined("transaction.from"),
+      undefinedStart: isUndefined("block.number._gte"),
+      undefinedSection: isUndefined("params"),
+      nullParam: invalid('The filter of the parameter "from" can\\'t be used: invalid value for the type address: Expected a value compatible with address, received null.'),
+      nullInList: invalid('The filter of the transaction field "from" can\\'t be used: invalid value for the type address: Expected a value compatible with address, received null.'),
+      emptyParam: invalid('The filter of the parameter "from" can\\'t be used: no value can match it, so the handler would never run. Leave it out to match any value, or return \\\`false\\\` from the \\\`where\\\` callback to skip a chain.'),
+      emptyNotIndexed: invalid('The filter of the parameter "value" can\\'t be used: no value can match it, so the handler would never run. Leave it out to match any value, or return \\\`false\\\` from the \\\`where\\\` callback to skip a chain.'),
+      emptyIn: invalid('The filter of the parameter "from" can\\'t be used: no value can match it, so the handler would never run. Leave it out to match any value, or return \\\`false\\\` from the \\\`where\\\` callback to skip a chain.'),
+      emptyField: invalid('The filter of the transaction field "from" can\\'t be used: no value can match it, so the handler would never run. Leave it out to match any value, or return \\\`false\\\` from the \\\`where\\\` callback to skip a chain.'),
+      emptyParams: invalid("\\\`params\\\` lists no filter, so no event could match it. Leave it out to match any, or return \\\`false\\\` from the \\\`where\\\` callback to skip a chain."),
+      shortParam: invalid('The filter of the parameter "from" can\\'t be used: invalid value for the type address: Expected 0x and 40 hex digits, received \\\`0x123\\\`.'),
+      shortField: invalid('The filter of the transaction field "to" can\\'t be used: invalid value for the type address: Expected 0x and 40 hex digits, received \\\`0x123\\\`.'),
+      shortHash: invalid('The filter of the transaction field "hash" can\\'t be used: invalid value for the type bytes32: Could not parse \\\`0x123\\\` as bytes32.'),
+      oddBytes: invalid('The filter of the transaction field "input" can\\'t be used: invalid value for the type bytes: Could not parse \\\`0x123\\\` as bytes.'),
     });
   });
 

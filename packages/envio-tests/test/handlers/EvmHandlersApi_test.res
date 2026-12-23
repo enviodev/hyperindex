@@ -748,7 +748,7 @@ if (0) {
   it("narrows onEvent where.params by event params", _ =>
     check(`
 import { indexer } from "envio";
-import type { Address, EventParamFilter, EvmOnEventWhere } from "envio";
+import type { Address, FieldFilter, EvmOnEventWhere } from "envio";
 import { expectType } from "ts-expect";
 
 const ZERO: Address = "0x0000000000000000000000000000000000000000";
@@ -756,9 +756,9 @@ const ZERO: Address = "0x0000000000000000000000000000000000000000";
 // Each param accepts a single value, an array (OR semantics) or operators.
 type TransferWhere = EvmOnEventWhere<
   {
-    readonly from?: EventParamFilter<Address>;
-    readonly to?: EventParamFilter<Address>;
-    readonly value?: EventParamFilter<bigint>;
+    readonly from?: FieldFilter<Address>;
+    readonly to?: FieldFilter<Address>;
+    readonly value?: FieldFilter<bigint>;
   },
   "Token"
 >;

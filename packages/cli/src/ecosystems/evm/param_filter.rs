@@ -14,8 +14,9 @@ use crate::ecosystems::word_filter::{ValueFilter, Word, WordConditions, WordFilt
 pub(crate) const ADDRESSES_OF: &str = "$addressesOf";
 
 const OPERATORS: &str = "_eq, _gt, _lt, _gte, _lte, _in";
-const MATCHES_NOTHING: &str = "no value can match it, so the handler would never run. To skip a \
-                               chain, return `false` from the `where` callback";
+const MATCHES_NOTHING: &str = "no value can match it, so the handler would never run. Leave it out to \
+                               match any value, or return `false` from the `where` callback to skip \
+                               a chain";
 
 /// The filter of an indexed param, whose topic is its value, or the hash of
 /// it for a type longer than a word.
@@ -24,15 +25,13 @@ pub(crate) fn parse_topic_filter(abi_type: &str, filter: &Value) -> Result<Topic
         return Ok(TopicFilter::ContractAddresses);
     }
     let compared = Compared::parse(abi_type)?;
-    Ok(match compared.operators(filter)? {
-        None => TopicFilter::Any,
-        Some(operators) => TopicFilter::Word(compared.word_filter(&operators)?),
-    })
+    let operators = compared.operators(filter)?;
+    Ok(TopicFilter::Word(compared.word_filter(&operators)?))
 }
 
 /// The filter of a value stored whole: a non-indexed param, or a transaction or
-/// block field. `None` for one that matches anything.
-pub(crate) fn parse_value_filter(abi_type: &str, filter: &Value) -> Result<Option<ValueFilter>> {
+/// block field.
+pub(crate) fn parse_value_filter(abi_type: &str, filter: &Value) -> Result<ValueFilter> {
     let compared = Compared::parse(abi_type)?;
     ensure!(
         !matches!(
@@ -45,15 +44,13 @@ pub(crate) fn parse_value_filter(abi_type: &str, filter: &Value) -> Result<Optio
         !is_contract_addresses(filter),
         "`chain.<Contract>.addresses` can only filter an indexed parameter"
     );
-    let Some(operators) = compared.operators(filter)? else {
-        return Ok(None);
-    };
+    let operators = compared.operators(filter)?;
     let is_bytes = matches!(compared.ty, DynSolType::String | DynSolType::Bytes);
-    Ok(Some(if is_bytes {
+    Ok(if is_bytes {
         ValueFilter::BytesOneOf(compared.listed_bytes(&operators)?)
     } else {
         ValueFilter::Word(compared.word_filter(&operators)?)
-    }))
+    })
 }
 
 fn is_addresses_marker(value: &Value) -> bool {
@@ -85,9 +82,8 @@ impl<'a> Compared<'a> {
         })
     }
 
-    /// The operators that must all hold, `None` for an empty list, which
-    /// filters nothing.
-    fn operators<'f>(&self, filter: &'f Value) -> Result<Option<Vec<Operator<'f>>>> {
+    /// The operators that must all hold.
+    fn operators<'f>(&self, filter: &'f Value) -> Result<Vec<Operator<'f>>> {
         if let Some(operators) = filter.as_object() {
             ensure!(
                 !operators.is_empty(),
@@ -101,17 +97,14 @@ impl<'a> Compared<'a> {
             return operators
                 .iter()
                 .map(|(key, value)| Operator::parse(key, value))
-                .collect::<Result<_>>()
-                .map(Some);
+                .collect();
         }
         // A tuple is itself an array, so one given directly looks like a list
         // of values. A single tuple is the common case, so it is tried first.
         let is_one_tuple = matches!(self.ty, DynSolType::Tuple(_)) && self.value(filter).is_ok();
         Ok(match filter.as_array() {
-            Some(values) if !is_one_tuple => {
-                (!values.is_empty()).then(|| vec![Operator::In(values)])
-            }
-            _ => Some(vec![Operator::Eq(filter)]),
+            Some(values) if !is_one_tuple => vec![Operator::In(values)],
+            _ => vec![Operator::Eq(filter)],
         })
     }
 
@@ -308,8 +301,6 @@ mod tests {
             format!("{error:#}")
         })
         .collect();
-        let matches_nothing = "no value can match it, so the handler would never run. To skip a \
-                               chain, return `false` from the `where` callback";
         assert_eq!(
             errors,
             [
@@ -318,8 +309,8 @@ mod tests {
                 "unknown operator \"_gtt\". Valid operators are _eq, _gt, _lt, _gte, _lte, _in",
                 "it names no operator. Valid operators are _eq, _gt, _lt, _gte, _lte, _in",
                 "`_in` takes a list of values",
-                matches_nothing,
-                matches_nothing,
+                MATCHES_NOTHING,
+                MATCHES_NOTHING,
                 "invalid value for the type uint8: Could not parse `300` as uint8",
                 "invalid value for the type uint256: Expected a value compatible with uint256, \
                  received null",

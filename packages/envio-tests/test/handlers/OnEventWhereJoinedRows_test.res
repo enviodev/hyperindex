@@ -78,7 +78,6 @@ let (a, b0, b1, c, e, d) = ((2, 0), (4, 0), (4, 1), (4, 2), (5, 0), (6, 0))
 let cases = [
   ("address", `{ transaction: { from: "${alice}" } }`, [a, c, d]),
   ("address list", `{ transaction: { from: ["${alice}", "${bob}"] } }`, [a, b0, b1, c, e, d]),
-  ("empty list", `{ transaction: { from: [] } }`, [a, b0, b1, c, e, d]),
   // A contract creation has no `to` to compare, so no filter on it matches.
   ("nullable", `{ transaction: { to: { _in: ["${factory}", "${bob}"] } } }`, [a, b0, b1, c, e]),
   ("quantity range", `{ transaction: { value: { _gte: 5n, _lte: 300n } } }`, [a, b0, b1]),

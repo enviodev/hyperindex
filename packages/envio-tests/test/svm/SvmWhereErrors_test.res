@@ -122,6 +122,33 @@ describe("SVM onInstruction where", () => {
     );
   });
 
+  it("rejects a filter left undefined or listing nothing", (t) => {
+    const errorOf = (where: unknown) => {
+      try {
+        indexer.onInstruction(
+          { program: "Swapper", instruction: "swap", where: where as never },
+          async () => {},
+        );
+        return "no error";
+      } catch (error) {
+        return (error as Error).message;
+      }
+    };
+    const invalid = 'Invalid where configuration for the "swap" instruction on program "Swapper". ';
+    t.expect({
+      undefinedAccount: errorOf({ accounts: { a0: undefined } }),
+      undefinedIsInner: errorOf({ isInner: undefined }),
+      noAlternatives: errorOf({ accounts: [] }),
+    }).toEqual({
+      undefinedAccount:
+        invalid + "\`accounts.a0\` is undefined, which would filter nothing. Give it a value, or leave it out to match any.",
+      undefinedIsInner:
+        invalid + "\`isInner\` is undefined, which would filter nothing. Give it a value, or leave it out to match any.",
+      noAlternatives:
+        invalid + 'The "accounts" filter lists nothing, so no instruction could match it. Leave it out to match any.',
+    });
+  });
+
   it("rejects a non-object accounts filter", (t) => {
     t.expect(() =>
       indexer.onInstruction(

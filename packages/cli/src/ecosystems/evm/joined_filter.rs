@@ -68,7 +68,7 @@ fn block_field_type(field: EvmBlockField) -> Option<&'static str> {
     })
 }
 
-/// A row's filters by field, leaving out those that match anything.
+/// A row's filters by field.
 fn parse_row_filter<F: Copy>(
     row: &str,
     given: &Value,
@@ -100,7 +100,7 @@ fn parse_row_filter<F: Copy>(
         };
         let filter = parse_value_filter(abi_type, value)
             .with_context(|| format!("The filter of the {row} field \"{key}\" can't be used"))?;
-        filters.extend(filter.map(|filter| (field, filter)));
+        filters.push((field, filter));
     }
     Ok(RowFilter(filters))
 }
@@ -188,7 +188,7 @@ mod tests {
     #[test]
     fn a_filter_keeps_the_log_s_own_fields_from_being_fetched() {
         let given = json!({
-            "transaction": {"transactionIndex": {"_lt": 3}, "from": [], "gas": 21000},
+            "transaction": {"transactionIndex": {"_lt": 3}, "gas": 21000},
             "block": {"number": {"_gte": 5}},
         });
         let filter = JoinedFilter::parse(&given).unwrap();

@@ -89,7 +89,7 @@ describe("simulate params as the handler reads them", () => {
     ]);
   });
 
-  it("pads a short hex address to a real one, as the handler API's filters do", async (t) => {
+  it("pads a short hex address to a real one", async (t) => {
     const indexer = createTestIndexer();
     await indexer.process({
       chains: {
