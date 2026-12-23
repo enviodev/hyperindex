@@ -849,6 +849,8 @@ describe("Fetching through random replies, registrations, height changes and reo
     (5026, 3, 1000, {gravatar: 150, pool: 150, oracle: 132}),
     (5101, 3, 5, {gravatar: 150, pool: 150, oracle: 103}),
     (5223, 1, 5, {gravatar: 150, pool: 109, oracle: 150}),
+    // Oracle ends while its partition still awaits a reply for Gravatar.
+    (9040, 3, 3, {gravatar: 150, pool: 150, oracle: 23}),
   ]->Array.forEach(((seed, maxAddrInPartition, clientFilterAddressThreshold, lastBlocks)) =>
     makeScenario(~lastBlocks)->Scenario.it(
       `handles every registered address's logs once and reaches the head (seed ${seed->Int.toString})`,
