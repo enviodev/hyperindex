@@ -354,8 +354,6 @@ type chainWhere = {
   chainId: ChainId.t,
   // `chain.<Contract>.addresses` replaced by `{"$addressesOf": "<Contract>"}`.
   value: unknown,
-  // The `_gte` of its `block` filter.
-  startBlock?: int,
   readsAddresses: bool,
 }
 
