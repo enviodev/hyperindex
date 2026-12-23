@@ -353,14 +353,19 @@ impl ChainState {
         }
     }
 
+    /// Where a rollback to the block leaves the chain. The block can be below its
+    /// start, which only the hashes go back past.
+    fn not_before_start(&self, block_number: i64) -> i64 {
+        block_number.max(self.fetch.start_block - 1)
+    }
+
     fn rollback_to(
         &mut self,
         chain: &Chain,
         target_block_number: i64,
     ) -> Result<Vec<RolledBackAddress>> {
         self.prebuilt = None;
-        // A target can be below the chain's start, which only the hashes go back past.
-        let refetch_after = target_block_number.max(self.fetch.start_block - 1);
+        let refetch_after = self.not_before_start(target_block_number);
         let rolled_back = self
             .fetch
             .rollback(&chain.address_store, refetch_after)
@@ -411,12 +416,13 @@ impl ChainState {
                 // have reorged there since, unseen: only the checkpoint is known.
                 // A rollback only takes a chain back: one an unwritten rollback
                 // already took below its checkpoints stays there.
-                let new_progress = last_kept_block
+                let target = last_kept_block
                     .unwrap_or(0)
                     .max(self.highest_block_below_threshold(chain))
                     .min(block_number)
                     .min(self.committed_progress_block_number);
-                let rolled_back = self.rollback_to(chain, new_progress)?;
+                let rolled_back = self.rollback_to(chain, target)?;
+                let new_progress = self.not_before_start(target);
                 self.rollback_committed_progress(chain, new_progress);
                 self.processing_block_number = new_progress;
                 Ok(rolled_back)
@@ -425,9 +431,10 @@ impl ChainState {
                 // Rewinds the stores too: a stale hash would re-trigger the
                 // same reorg.
                 let rolled_back = self.rollback_to(chain, fork_block)?;
+                let last_kept_block = self.not_before_start(fork_block);
                 let committed = self.committed_progress_block_number;
-                self.rollback_committed_progress(chain, committed.min(fork_block));
-                self.processing_block_number = self.processing_block_number.min(fork_block);
+                self.rollback_committed_progress(chain, committed.min(last_kept_block));
+                self.processing_block_number = self.processing_block_number.min(last_kept_block);
                 Ok(rolled_back)
             }
             RolledBackTo::Untouched => Ok(Vec::new()),

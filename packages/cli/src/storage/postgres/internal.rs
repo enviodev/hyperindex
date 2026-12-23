@@ -588,8 +588,7 @@ pub(crate) fn read_reorg_checkpoints(pg_schema: &str) -> String {
          SELECT cp.\"id\"::int8, cp.\"chain_id\"::int8, cp.\"block_number\", cp.\"block_hash\"\n\
          FROM \"{pg_schema}\".\"{CHECKPOINTS}\" cp\n\
          INNER JOIN reorg_chains rc ON cp.\"chain_id\" = rc.id\n\
-         WHERE cp.\"block_hash\" IS NOT NULL\n  \
-         AND cp.\"block_number\" >= rc.safe_block\n\
+         WHERE cp.\"block_number\" >= rc.safe_block\n\
          ORDER BY cp.\"id\";"
     )
 }

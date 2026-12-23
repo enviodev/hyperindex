@@ -1750,7 +1750,8 @@ impl FetchState {
         };
         match self.latest_fetched_and_registered_block() {
             Some(block) => head_cap.min(block),
-            None => head_cap,
+            // Nothing is fetched, so no query holds the chain back by the lag.
+            None => head_cap.min((self.known_height - self.block_lag).max(self.start_block - 1)),
         }
     }
 

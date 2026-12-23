@@ -92,6 +92,48 @@ let startsInWindowScenario = Scenario.make(
   ~handlers=onTransfer,
 )
 
+// Chain 1337 has a block handler selecting no fields and nothing to fetch, so
+// none of its checkpoints has a hash.
+let blockHandlerOnlyScenario = Scenario.make(
+  ~configYaml=`
+name: sibling-own-reorg-block-handler-only
+contracts:
+  - name: Token
+    events:
+      - event: Transfer(uint256 value)
+chains:
+  - id: 100
+    rpc:
+      url: https://rpc100.example.test
+      for: sync
+    start_block: 1
+    max_reorg_depth: 199
+    contracts:
+      - name: Token
+        address: "0x0000000000000000000000000000000000000001"
+  - id: 1337
+    rpc:
+      url: https://rpc1337.example.test
+      for: sync
+    start_block: 1
+    max_reorg_depth: 199
+`,
+  ~schema,
+  ~handlers=onTransfer ++ `
+indexer.onBlock(
+  {
+    name: "runs",
+    where: ({ chain }) =>
+      chain.id === 1337 ? { block: { number: { _gte: 130, _every: 50 } } } : false,
+  },
+  async ({ block, context }) => {
+    const runs = await context.Runs.getOrCreate({ id: "" + block.number, count: 0 });
+    context.Runs.set({ ...runs, count: runs.count + 1 });
+  },
+);
+`,
+)
+
 type seen = {id: string, value: bigint}
 type runs = {id: string, count: int}
 
@@ -320,7 +362,6 @@ describe("A chain with its own reorg, rolled back by a sibling's", () => {
       })
       source100.getBlockHashesCalls->Utils.Array.clearInPlace
       await indexer.getRollbackReadyPromise()
-      let progress = await indexer.metric("envio_progress_block")
       // Both sources hold an event at block 110, before the chains' start.
       let served = {transfers: [transfer(110, 5n), transfer(150, 2n)], forkedFrom: 105}
       await Scenario.answerUntilSettled(
@@ -334,12 +375,76 @@ describe("A chain with its own reorg, rolled back by a sibling's", () => {
       )
       await indexer.waitUntilIdle()
 
-      t.expect((progress, await seen(indexer))).toEqual((
+      let rolledBackTo =
+        indexer.allLogsAsJson()
+        ->Array.filter(line => line->Dict.get("msg") == Some(JSON.String("Rollbacked")))
+        ->Array.map(line => (line->Dict.get("chainId"), line->Dict.get("toBlock")))
+      t.expect((rolledBackTo, await seen(indexer))).toEqual((
         [
-          {value: "119", labels: dict{"chainId": "100"}},
-          {value: "119", labels: dict{"chainId": "1337"}},
+          (Some(JSON.Number(100.)), Some(JSON.Number(119.))),
+          (Some(JSON.Number(1337.)), Some(JSON.Number(119.))),
         ],
         [{id: "100-150", value: 2n}, {id: "1337-150", value: 2n}],
+      ))
+    },
+  )
+
+  blockHandlerOnlyScenario->Scenario.it(
+    "runs a block handler once on a block without a hash that a rollback after a restart keeps",
+    ~sources,
+    ~reorgThresholdReadyTolerance=0,
+    async (~t, ~indexer, ~source) => {
+      let source100 = source(100)
+      let source1337 = source(1337)
+      await Scenario.resolveInitialHeight(~source=source1337, ~head=200)
+      await Scenario.enterReorgThreshold(~indexer, ~source=source100)
+      await indexer.waitUntilIdle()
+      await source100.expectItemsQueries([
+        {
+          fromBlock: 101,
+          reply: Respond({items: [transfer(110, 1n)], latestFetchedBlockNumber: 110}),
+        },
+      ])
+      await indexer.waitUntilIdle()
+      await source100.expectItemsQueries([
+        {
+          fromBlock: 111,
+          reply: Respond({items: [transfer(150, 1n)], latestFetchedBlockNumber: 150}),
+        },
+      ])
+      await indexer.waitUntilIdle()
+      // Runs the block handler on block 230, which the rollback removes. It keeps
+      // blocks 130 and 180, written before chain 100's block 150.
+      source1337.resolveGetHeightOrThrow(250)
+      await indexer.waitUntilIdle()
+
+      source100.setAutoHeight(300)
+      source1337.setAutoHeight(250)
+      let restarted = await indexer.restart()
+      await source100.expectItemsQueries([
+        {
+          fromBlock: 151,
+          reply: Respond({
+            items: [],
+            prevRangeLastBlock: {blockNumber: 150, blockHash: "0x150a"},
+          }),
+        },
+      ])
+      await Scenario.waitUntil(
+        () => source100.getBlockHashesCalls->Utils.Array.notEmpty,
+        ~message="chain 100's reorg to be detected",
+      )
+      let fork = {transfers: [transfer(110, 1n), transfer(150, 2n)], forkedFrom: 111}
+      await Scenario.answerUntilSettled(
+        ~indexer=restarted,
+        ~source=source100,
+        () => fork->answerFrom(source100, ~head=300),
+      )
+      await restarted.waitUntilIdle()
+
+      t.expect(((await restarted.query("Runs"): array<runs>), await seen(restarted))).toEqual((
+        [{id: "130", count: 1}, {id: "180", count: 1}, {id: "230", count: 1}],
+        [{id: "100-110", value: 1n}, {id: "100-150", value: 2n}],
       ))
     },
   )
