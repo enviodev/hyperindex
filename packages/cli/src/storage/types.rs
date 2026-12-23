@@ -171,8 +171,7 @@ pub(crate) struct ReorgCheckpoint {
     pub id: i64,
     pub chain_id: i64,
     pub block_number: i32,
-    /// None where a block handler ran on a block no source read.
-    pub block_hash: Option<String>,
+    pub block_hash: String,
 }
 
 pub(crate) struct ProgressDiff {

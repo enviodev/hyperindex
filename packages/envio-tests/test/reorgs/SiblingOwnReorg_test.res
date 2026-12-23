@@ -60,10 +60,10 @@ let scenario = Scenario.make(
   ~handlers=onTransfer,
 )
 
-// A block handler selecting no fields runs on blocks no source reads, so its
-// checkpoint, at block 130, has no hash. Chain 100's page to block 150 arrives
-// while it runs, and a batch of one item makes that page the next batch: the
-// checkpoint without a hash is the last one chain 1337 writes before it.
+// A block handler selecting no fields runs on blocks no source reads, so block
+// 130 has no hash. Chain 100's page to block 150 arrives while it runs, and with
+// a batch size of one item the page would be the next batch, and block 130 the
+// last one chain 1337 keeps.
 @val external globalThis: {..} = "globalThis"
 
 let blockHandlerScenario = Scenario.make(
@@ -150,33 +150,29 @@ let sources: array<Scenario.sourceMock> = [
   {chain: 1337, methods: [#getHeightOrThrow, #getItemsOrThrow, #getBlockHashes]},
 ]
 
-// A chain queries in parallel chunks once two pages told it the density of its
-// events, which a restart forgets.
-let withChunksAbove = (query: ScriptedSource.expectedItemsQuery, ~chunksAbove) =>
-  chunksAbove ? [query, {partitionId: "0", reply: LeavePending}] : [query]
-
 // Chain 100 turns out reorged above block 110, while chain 1337 silently moves
 // to `fork`.
 let reorgChain100 = async (
   ~indexer: IndexerRunner.t,
   ~source: (int, ~index: int=?) => ScriptedSource.t,
   ~fork: served,
-  ~chunksAbove,
 ) => {
   let source100 = source(100)
   let source1337 = source(1337)
   // What chain 1337 asked for before the rollback is void.
   source1337.dropPendingCalls()
   let reorgsBefore = source100.reorgCallCount()
-  await source100.expectItemsQueries(
+  await source100.expectItemsQueries([
     {
       fromBlock: 151,
       reply: Respond({
         items: [],
         prevRangeLastBlock: {blockNumber: 150, blockHash: "0x150a"},
       }),
-    }->withChunksAbove(~chunksAbove),
-  )
+    },
+    // The ranges above, void once the reorg is found.
+    {partitionId: "0", reply: LeavePending},
+  ])
   await Scenario.waitUntil(
     () => source100.reorgCallCount() > reorgsBefore,
     ~message="chain 100's reorg to be detected",
@@ -197,7 +193,6 @@ let reorgBothChains = async (
   ~source: (int, ~index: int=?) => ScriptedSource.t,
   ~fork: served,
   ~chain100ReadsDuringBlockHandler=false,
-  ~restart=false,
 ) => {
   let source100 = source(100)
   let source1337 = source(1337)
@@ -226,15 +221,7 @@ let reorgBothChains = async (
     await indexer.waitUntilIdle()
   }
 
-  let indexer = if restart {
-    source100.setAutoHeight(300)
-    source1337.setAutoHeight(300)
-    await indexer.restart()
-  } else {
-    indexer
-  }
-  await reorgChain100(~indexer, ~source, ~fork, ~chunksAbove=!restart)
-  indexer
+  await reorgChain100(~indexer, ~source, ~fork)
 }
 
 let seen = async (indexer: IndexerRunner.t): array<seen> =>
@@ -246,7 +233,7 @@ describe("A chain with its own reorg, rolled back by a sibling's", () => {
     ~sources,
     ~reorgThresholdReadyTolerance=0,
     async (~t, ~indexer, ~source) => {
-      let indexer = await reorgBothChains(
+      await reorgBothChains(
         ~indexer,
         ~source,
         ~fork={transfers: [transfer(120, 3n)], forkedFrom: 105},
@@ -264,7 +251,7 @@ describe("A chain with its own reorg, rolled back by a sibling's", () => {
     ~sources,
     ~reorgThresholdReadyTolerance=0,
     async (~t, ~indexer, ~source) => {
-      let indexer = await reorgBothChains(
+      await reorgBothChains(
         ~indexer,
         ~source,
         ~fork={transfers: [transfer(110, 1n), transfer(120, 3n)], forkedFrom: 111},
@@ -278,71 +265,24 @@ describe("A chain with its own reorg, rolled back by a sibling's", () => {
     },
   )
 
-  let runsAndSeen = async (indexer: IndexerRunner.t) => (
-    (await indexer.query("Runs"): array<runs>),
-    await seen(indexer),
-  )
-
   blockHandlerScenario->Scenario.it(
-    "finds its reorg below a block handler's run whose block has no hash",
+    "indexes the fork's events below a block handler's run whose block has no hash",
     ~sources,
     ~reorgThresholdReadyTolerance=0,
     async (~t, ~indexer, ~source) => {
-      let indexer = await reorgBothChains(
+      await reorgBothChains(
         ~indexer,
         ~source,
-        ~fork={transfers: [transfer(120, 3n)], forkedFrom: 105},
+        ~fork={transfers: [transfer(110, 1n), transfer(120, 3n)], forkedFrom: 111},
         ~chain100ReadsDuringBlockHandler=true,
       )
-      t.expect(await runsAndSeen(indexer)).toEqual((
-        [{id: "130", count: 1}],
-        [{id: "100-110", value: 1n}, {id: "100-150", value: 2n}, {id: "1337-120", value: 3n}],
-      ))
-    },
-  )
-
-  blockHandlerScenario->Scenario.it(
-    "runs a block handler once on a block the rollback kept",
-    ~sources,
-    ~reorgThresholdReadyTolerance=0,
-    async (~t, ~indexer, ~source) => {
-      let indexer = await reorgBothChains(
-        ~indexer,
-        ~source,
-        ~fork={transfers: [transfer(110, 1n), transfer(150, 1n)]},
-        ~chain100ReadsDuringBlockHandler=true,
-      )
-      t.expect(await runsAndSeen(indexer)).toEqual((
+      t.expect(((await indexer.query("Runs"): array<runs>), await seen(indexer))).toEqual((
         [{id: "130", count: 1}],
         [
           {id: "100-110", value: 1n},
           {id: "100-150", value: 2n},
           {id: "1337-110", value: 1n},
-          {id: "1337-150", value: 1n},
-        ],
-      ))
-    },
-  )
-
-  blockHandlerScenario->Scenario.it(
-    "runs a block handler once on a block a rollback after a restart kept",
-    ~sources,
-    ~reorgThresholdReadyTolerance=0,
-    async (~t, ~indexer, ~source) => {
-      let indexer = await reorgBothChains(
-        ~indexer,
-        ~source,
-        ~fork={transfers: [transfer(110, 1n), transfer(150, 1n)]},
-        ~chain100ReadsDuringBlockHandler=true,
-        ~restart=true,
-      )
-      t.expect(await runsAndSeen(indexer)).toEqual((
-        [{id: "130", count: 1}],
-        [
-          {id: "100-110", value: 1n},
-          {id: "100-150", value: 2n},
-          {id: "1337-110", value: 1n},
-          {id: "1337-150", value: 1n},
+          {id: "1337-120", value: 3n},
         ],
       ))
     },

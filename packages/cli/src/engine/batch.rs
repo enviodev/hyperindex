@@ -47,6 +47,8 @@ impl Checkpoints {
 /// The scanned block hashes still inside the reorg threshold, ascending,
 /// taken when the batch begins: a merge meanwhile can't shift them.
 pub(crate) struct ScannedHashes {
+    /// The lowest block that can still reorg.
+    pub(crate) from_block: i64,
     pub(crate) block_numbers: Vec<i64>,
     pub(crate) hashes: Vec<String>,
     /// Whether a scanned block with no items still gets a checkpoint: only
@@ -60,6 +62,23 @@ impl ScannedHashes {
             .binary_search(&block_number)
             .ok()
             .map(|index| self.hashes[index].clone())
+    }
+
+    /// The block a batch cut after `last_item_block` runs on to, where that
+    /// block has no hash. Another chain's checkpoints can follow the batch, and
+    /// a rollback of that chain takes this one back to the batch's end: with no
+    /// hash there, a reorg of its own since the last one would pass unseen.
+    fn next_hashed_block(&self, last_item_block: i64, batch_end: i64) -> Option<i64> {
+        if !self.checkpoint_every_block || last_item_block < self.from_block {
+            return None;
+        }
+        let index = self
+            .block_numbers
+            .partition_point(|block| *block < last_item_block);
+        self.block_numbers
+            .get(index)
+            .copied()
+            .filter(|next_hashed| *next_hashed > batch_end)
     }
 
     /// Adds a checkpoint for each scanned block in `(from_exclusive,
@@ -329,8 +348,20 @@ pub(crate) async fn make(
             (None, max_block)
         } else {
             let started = Instant::now();
-            let items = build_items(chain, target_items - total_batch_size).await?;
-            let last_block = items.last_block().unwrap_or(max_block);
+            let mut items = build_items(chain, target_items - total_batch_size).await?;
+            let mut last_block = items.last_block().unwrap_or(max_block);
+            let next_hashed_block = items.meta.last().and_then(|last_item| {
+                chain
+                    .scanned_hashes
+                    .next_hashed_block(u64_to_js(last_item.block_number), last_block)
+            });
+            if let Some(next_hashed_block) = next_hashed_block.filter(|block| *block <= max_block) {
+                items = chain
+                    .buffer
+                    .build_handlers(from_block, next_hashed_block, u32::MAX)
+                    .await?;
+                last_block = next_hashed_block;
+            }
             (Some((items, started.elapsed().as_secs_f64())), last_block)
         };
 
@@ -431,4 +462,38 @@ pub(crate) async fn make(
         checkpoints,
         history,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ScannedHashes;
+
+    // The head at 300 with 199 blocks that can reorg, scanned at 110 and 140.
+    #[test]
+    fn a_batch_runs_on_only_from_a_block_without_a_hash_that_can_still_reorg() {
+        let next_hashed_block = |checkpoint_every_block, last_item_block, batch_end| {
+            ScannedHashes {
+                from_block: 101,
+                block_numbers: vec![110, 140],
+                hashes: vec!["0x110".to_string(), "0x140".to_string()],
+                checkpoint_every_block,
+            }
+            .next_hashed_block(last_item_block, batch_end)
+        };
+        assert_eq!(
+            [
+                next_hashed_block(true, 130, 130),
+                // The batch ends on a block with a hash, or past one.
+                next_hashed_block(true, 110, 120),
+                next_hashed_block(true, 130, 145),
+                // Nothing above has a hash.
+                next_hashed_block(true, 145, 145),
+                // Block 90 can't reorg any more.
+                next_hashed_block(true, 90, 90),
+                // The chain never rolls back.
+                next_hashed_block(false, 130, 130),
+            ],
+            [Some(140), None, None, None, None, None]
+        );
+    }
 }

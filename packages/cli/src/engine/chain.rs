@@ -244,11 +244,12 @@ impl ChainState {
     pub(crate) fn before_batch(&mut self, chain: &Chain) -> ChainBeforeBatch {
         let buffer_block_number = self.fetch.buffer_block_number();
         let known_height = self.fetch.known_height;
-        let hashed = chain.chain_buffer.get_block_hashes(
-            0.max(known_height - chain.config.max_reorg_depth),
-            known_height + 1,
-        );
+        let from_block = 0.max(known_height - chain.config.max_reorg_depth);
+        let hashed = chain
+            .chain_buffer
+            .get_block_hashes(from_block, known_height + 1);
         let scanned_hashes = ScannedHashes {
+            from_block,
             block_numbers: hashed.block_numbers,
             hashes: hashed.hashes,
             checkpoint_every_block: chain.config.should_rollback_on_reorg,
@@ -352,33 +353,14 @@ impl ChainState {
         }
     }
 
-    /// The highest block up to `block_number` a refetch can be checked against:
-    /// one with a stored hash, or one that can't reorg any more.
-    fn last_comparable_block(&self, chain: &Chain, block_number: i64) -> i64 {
-        let last_final_block = self.highest_block_below_threshold(chain).min(block_number);
-        chain
-            .chain_buffer
-            .get_block_hashes(last_final_block + 1, block_number + 1)
-            .block_numbers
-            .last()
-            .copied()
-            .unwrap_or(last_final_block)
-    }
-
-    /// Fetching goes back to a block the refetch is checked against, or a reorg
-    /// of the chain below the target would pass unseen. That is below the target
-    /// where a block handler ran on a block no source read, whose checkpoint has
-    /// no hash; what is already processed is not processed again. A target can
-    /// also be below the chain's start, which only the hashes go back past.
     fn rollback_to(
         &mut self,
         chain: &Chain,
         target_block_number: i64,
     ) -> Result<Vec<RolledBackAddress>> {
         self.prebuilt = None;
-        let refetch_after = self
-            .last_comparable_block(chain, target_block_number)
-            .max(self.fetch.start_block - 1);
+        // A target can be below the chain's start, which only the hashes go back past.
+        let refetch_after = target_block_number.max(self.fetch.start_block - 1);
         let rolled_back = self
             .fetch
             .rollback(&chain.address_store, refetch_after)
