@@ -46,7 +46,7 @@ type testOverrides = {
   dev?: bool,
   // The chains an `envio start --chain` process drives.
   isolatedChains?: array<ChainId.t>,
-  // The operator's `-d` / `--config` flags, repeated in every command the
+  // The operator's `--directory` / `--config` flags, repeated in every command the
   // runtime prints for them to run next.
   projectFlags?: string,
   indexingMaxBufferSize?: int,

@@ -1,7 +1,8 @@
 //! Makes the storage fit the config, then reads what the process starts from:
 //! builds the storage when there is none, refuses one the config can't
-//! continue, adds a chain the config only gained, and resolves a `latest`
-//! start block the one time a chain's row is written.
+//! continue, adds a chain the config only gained, starts the chains of a
+//! `--chain --restart` over, and resolves a `latest` start block the one time a
+//! chain's row is written.
 
 use anyhow::{Result, anyhow};
 use napi_derive::napi;
@@ -9,11 +10,12 @@ use serde_json::json;
 
 use super::config::{Chain, StartBlock, StartupConfig};
 use super::config_diff::{
-    SET_UP_MEANWHILE_MESSAGE, diverged_message, incompatible_message, stranded_message,
+    PerChainCommands, SET_UP_MEANWHILE_MESSAGE, diverged_message, incompatible_message,
+    stranded_message,
 };
 use super::resume_plan::{
-    CONFIG_REGISTRATION_BLOCK, OLDER_ENVIO, Plan, Stored, changed_config_address_paths,
-    new_chain_ids_when_only_change, plan,
+    CONFIG_REGISTRATION_BLOCK, OLDER_ENVIO, Plan, Stored, chain_ids_to_reset_when_only_change,
+    changed_config_address_paths, new_chain_ids_when_only_change, plan,
 };
 use crate::address_store::address_key;
 use crate::logger::{BoundLogger, Level};
@@ -28,6 +30,9 @@ pub(crate) trait StartupStorage {
     /// Uploads the saved effect caches, once at initialize.
     async fn upload_effect_cache(&self) -> Result<()>;
     async fn add_chain(&self, input: AddChain) -> Result<()>;
+    /// Deletes what is stored of the chains and adds each again, with the
+    /// effect caches saved for them.
+    async fn reset_chains(&self, inputs: Vec<AddChain>) -> Result<()>;
     async fn resume(&self, chain_ids: &[i64]) -> Result<Resumed>;
     async fn take_over_clickhouse(&self, committed: Frontier) -> Result<()>;
     async fn read_chain_progress(&self, chain_ids: &[i64]) -> Result<Vec<ResumedChain>>;
@@ -72,7 +77,8 @@ impl From<anyhow::Error> for StartupError {
 
 pub(crate) struct Options {
     pub purpose: Purpose,
-    /// Wipes the storage first: `envio start -r`.
+    /// Wipes the storage first: `envio start --restart`. An isolated process wipes
+    /// only the chains it drives: `envio start --chain <id> --restart`.
     pub reset: bool,
     /// Whether every entity belongs to one chain, which lets an existing
     /// schema take a chain in under its own `envio start --chain`.
@@ -82,9 +88,9 @@ pub(crate) struct Options {
 struct Commands {
     reset: String,
     run: Option<String>,
-    /// Only a per-chain schema can take a chain into an existing database,
-    /// under an `envio start --chain` naming it alone.
-    can_add_chain: bool,
+    /// Only a per-chain schema can add or reset some of a database's chains,
+    /// under an `envio start --chain` naming them.
+    can_run_chains_apart: bool,
 }
 
 fn commands(config: &StartupConfig, options: &Options) -> Commands {
@@ -93,7 +99,7 @@ fn commands(config: &StartupConfig, options: &Options) -> Commands {
         Purpose::Index | Purpose::Supervise => {
             let run = config.run_command.name();
             (
-                config.command(&format!("{run} -r")),
+                config.command(&format!("{run} --restart")),
                 Some(config.command(run)),
             )
         }
@@ -101,8 +107,38 @@ fn commands(config: &StartupConfig, options: &Options) -> Commands {
     Commands {
         reset,
         run,
-        can_add_chain: options.is_per_chain,
+        can_run_chains_apart: options.is_per_chain,
     }
+}
+
+/// `None` when only starting every chain over applies the change.
+fn per_chain_commands(
+    changed_paths: &[String],
+    stored: &Stored,
+    config: &StartupConfig,
+    commands: &Commands,
+) -> Option<PerChainCommands> {
+    if !commands.can_run_chains_apart {
+        return None;
+    }
+    let new_chain_ids = new_chain_ids_when_only_change(changed_paths, stored, config);
+    if !new_chain_ids.is_empty() {
+        return Some(PerChainCommands::AddChains(
+            new_chain_ids
+                .into_iter()
+                .map(|chain_id| config.command(&format!("envio start --chain {chain_id}")))
+                .collect(),
+        ));
+    }
+    let reset_chain_ids = chain_ids_to_reset_when_only_change(changed_paths, stored, config);
+    (!reset_chain_ids.is_empty()).then(|| {
+        let named = reset_chain_ids
+            .into_iter()
+            .map(|chain_id| format!("--chain {chain_id}"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        PerChainCommands::ResetChains(config.command(&format!("envio start {named} --restart")))
+    })
 }
 
 pub(crate) async fn start(
@@ -122,12 +158,13 @@ pub(crate) async fn start(
             let resumed = storage.resume(&chain_ids).await?;
             let changed_paths = changed_config_address_paths(config, &resumed.addresses);
             if !changed_paths.is_empty() {
+                let stored = storage.read_stored_config().await?;
                 return Err(StartupError::Refused(incompatible_message(
                     &changed_paths,
                     &commands.reset,
                     commands.run.as_deref(),
                     config.has_clickhouse,
-                    &[],
+                    per_chain_commands(&changed_paths, &stored, config, &commands).as_ref(),
                 )));
             }
             storage
@@ -156,7 +193,7 @@ pub(crate) async fn start(
     })
 }
 
-/// Whether it created the storage.
+/// Whether every chain starts from nothing, rather than resumes.
 async fn prepare(
     storage: &impl StartupStorage,
     heads: &impl Heads,
@@ -165,7 +202,7 @@ async fn prepare(
     commands: &Commands,
     logger: &BoundLogger,
 ) -> Result<bool, StartupError> {
-    let holding = if options.reset {
+    let holding = if options.reset && !config.isolated {
         Holding::Nothing
     } else {
         storage.holding().await?
@@ -222,29 +259,31 @@ async fn prepare(
             let stored = storage.read_stored_config().await?;
             let incompatible = |changed_paths: Vec<String>| {
                 // An `envio start --chain` run meets the same storage, and is
-                // refused for it before it adds anything.
-                let add_chain_commands = if commands.can_add_chain
-                    && holding == Holding::Initialized
-                {
-                    new_chain_ids_when_only_change(&changed_paths, &stored, config)
-                        .into_iter()
-                        .map(|chain_id| config.command(&format!("envio start --chain {chain_id}")))
-                        .collect()
+                // refused for it before it adds or resets anything.
+                let per_chain_commands = if holding == Holding::Initialized {
+                    per_chain_commands(&changed_paths, &stored, config, commands)
                 } else {
-                    vec![]
+                    None
                 };
                 StartupError::Refused(incompatible_message(
                     &changed_paths,
                     &commands.reset,
                     commands.run.as_deref(),
                     config.has_clickhouse,
-                    &add_chain_commands,
+                    per_chain_commands.as_ref(),
                 ))
+            };
+            // Nothing stored of a chain that starts over is kept, so only what
+            // every chain shares has to match.
+            let continued_chains = if options.reset {
+                &[]
+            } else {
+                &config.chains[..]
             };
             match plan(
                 &stored,
                 &config.envio_info,
-                &config.chains,
+                continued_chains,
                 &config.contract_names,
                 config.isolated,
             ) {
@@ -257,25 +296,52 @@ async fn prepare(
                 _ if holding == Holding::Outdated => {
                     return Err(incompatible(vec![OLDER_ENVIO.to_string()]));
                 }
-                Plan::Resume => {}
                 Plan::AddChain(chain) => {
                     logger.log(
                         Level::INFO,
                         "Adding the chain to the existing indexer storage...",
                         &json!({ "chainId": chain.id }),
                     );
-                    let start_block = resolved_start_block(heads, chain).await?;
                     storage
-                        .add_chain(AddChain {
-                            chain: chain_row(config, chain, start_block)?,
-                            addresses: config_address_rows(config, chain)?,
-                        })
+                        .add_chain(new_chain(heads, config, chain).await?)
                         .await?;
                 }
+                Plan::Resume if options.reset => {
+                    // Every head first: one that never answers leaves the
+                    // stored chains as they were.
+                    let mut chains = Vec::with_capacity(config.chains.len());
+                    for chain in &config.chains {
+                        chains.push(new_chain(heads, config, chain).await?);
+                    }
+                    logger.log(
+                        Level::INFO,
+                        "Deleting the data of the chains named with --chain, to index them again \
+                         from their start block. The other chains keep theirs.",
+                        &json!({
+                            "chainIds": config.chains.iter().map(|chain| chain.id).collect::<Vec<_>>(),
+                        }),
+                    );
+                    storage.reset_chains(chains).await?;
+                    return Ok(true);
+                }
+                Plan::Resume => {}
             }
             Ok(false)
         }
     }
+}
+
+/// A chain as it's first stored.
+async fn new_chain(
+    heads: &impl Heads,
+    config: &StartupConfig,
+    chain: &Chain,
+) -> Result<AddChain, StartupError> {
+    let start_block = resolved_start_block(heads, chain).await?;
+    Ok(AddChain {
+        chain: chain_row(config, chain, start_block)?,
+        addresses: config_address_rows(config, chain)?,
+    })
 }
 
 async fn resolved_start_block(heads: &impl Heads, chain: &Chain) -> Result<i64, StartupError> {
@@ -354,6 +420,7 @@ mod tests {
         stored_addresses: Addresses,
         initialized: Mutex<Vec<Vec<ChainConfig>>>,
         added: Mutex<Vec<ChainConfig>>,
+        reset: Mutex<Vec<ChainConfig>>,
         holding_calls: Mutex<usize>,
     }
 
@@ -378,6 +445,12 @@ mod tests {
         }
         async fn add_chain(&self, input: AddChain) -> Result<()> {
             self.added.lock().push(input.chain);
+            Ok(())
+        }
+        async fn reset_chains(&self, inputs: Vec<AddChain>) -> Result<()> {
+            self.reset
+                .lock()
+                .extend(inputs.into_iter().map(|input| input.chain));
             Ok(())
         }
         async fn resume(&self, chain_ids: &[i64]) -> Result<Resumed> {
@@ -574,6 +647,28 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_isolated_reset_starts_its_chains_over_whatever_is_stored_of_them() {
+        // Chain 1 is stored from block 0, and chain 5 not at all.
+        let mut isolated = config(vec![
+            chain(1, StartBlock::Block(10)),
+            chain(5, StartBlock::Latest),
+        ]);
+        isolated.isolated = true;
+        let storage = FakeStorage {
+            stored: Some(stored(Some(json!({"name": "demo"})))),
+            ..FakeStorage::holding(&[Holding::Initialized])
+        };
+        assert_eq!(
+            (
+                refusal_of(&storage, &isolated, &options(Purpose::Index, true)).await,
+                storage.reset.lock().clone(),
+                storage.initialized(),
+            ),
+            (None, vec![row(1, 10), row(5, 500)], vec![])
+        );
+    }
+
+    #[tokio::test]
     async fn names_the_change_before_the_stores_disagreeing() {
         let renamed = FakeStorage {
             stored: Some(stored(Some(json!({"name": "old"})))),
@@ -595,13 +690,13 @@ mod tests {
             (
                 Some(incompatible_message(
                     &["name".to_string()],
-                    "envio dev -r",
+                    "envio dev --restart",
                     Some("envio dev"),
                     false,
-                    &[]
+                    None
                 )),
-                Some(diverged_message("envio dev -r")),
-                Some(stranded_message("envio dev -r")),
+                Some(diverged_message("envio dev --restart")),
+                Some(stranded_message("envio dev --restart")),
             )
         );
     }
@@ -647,10 +742,10 @@ mod tests {
             Some(incompatible_message(
                 // Storage holds no config address of the contract at all.
                 &["chains.1.contracts.Token".to_string()],
-                "envio dev -r",
+                "envio dev --restart",
                 Some("envio dev"),
                 false,
-                &[]
+                None
             ))
         );
     }
