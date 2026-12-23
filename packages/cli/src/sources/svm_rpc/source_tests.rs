@@ -325,6 +325,17 @@ async fn pages_share_the_blocks_they_read_until_a_reorg() {
     );
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_block_of_another_fork_is_read_again() {
+    let provider = provider(vec![
+        (10, block(10, 9)),
+        (11, once(block_on(11, 10, 99), block(11, 10))),
+    ]);
+    let client = client_at(provider.url());
+    let pages = (read_page(&client, 11).await, read_page(&client, 11).await);
+    assert_eq!(pages, (Ok(11), Ok(12)));
+}
+
 // Handlers wait for whole pages, so a provider too slow for a page's range gets
 // a shorter page, of everything it was asked for. A hash lookup cut short would
 // only be asked again from its start, so it takes the time it needs.
@@ -459,15 +470,16 @@ fn block_with_transactions() -> Value {
                 "transaction": {
                     "signatures": [signature(3)],
                     "message": {
-                        // Payer, a token account, the calling program, and
-                        // the token program from a lookup table.
-                        "accountKeys": [hash(1), hash(2), hash(3)],
+                        // Payer, a token account, one that is only read, the
+                        // calling program, and the token program from a lookup
+                        // table.
+                        "accountKeys": [hash(1), hash(2), hash(7), hash(3)],
                         "header": {
                             "numRequiredSignatures": 1,
                             "numReadonlySignedAccounts": 0,
-                            "numReadonlyUnsignedAccounts": 1,
+                            "numReadonlyUnsignedAccounts": 2,
                         },
-                        "instructions": [call(2, &[9], 1), call(4, &[3, 1], 1)],
+                        "instructions": [call(3, &[9], 1), call(5, &[3, 1], 1)],
                         "recentBlockhash": hash(5),
                     },
                 },
@@ -475,18 +487,19 @@ fn block_with_transactions() -> Value {
                     "err": null,
                     "fee": 5000,
                     "computeUnitsConsumed": 321,
-                    "preBalances": [100, 7, 1, 7, 1],
-                    "postBalances": [90, 7, 1, 7, 1],
+                    "preBalances": [100, 7, 7, 1, 7, 1],
+                    "postBalances": [90, 7, 7, 1, 7, 1],
                     "loadedAddresses": { "writable": [hash(4)], "readonly": [TOKEN_PROGRAM] },
                     "innerInstructions": [{
                         "index": 0,
                         "instructions": [
-                            call(4, &[3, 2], 2),
-                            call(2, &[9], 2),
-                            call(4, &[3, 3], 3),
+                            call(5, &[3, 2], 2),
+                            call(3, &[9], 2),
+                            call(5, &[3, 3], 3),
+                            call(5, &[3, 5], 3),
                             // Not a transfer, which the query doesn't select.
-                            call(4, &[4, 0], 2),
-                            call(4, &[3, 4], 2),
+                            call(5, &[4, 0], 2),
+                            call(5, &[3, 4], 2),
                         ],
                     }],
                     "logMessages": [
@@ -503,12 +516,20 @@ fn block_with_transactions() -> Value {
                         format!("Program return: {} AQ==", hash(3)),
                         format!("Program {} success", hash(3)),
                     ],
-                    "preTokenBalances": [{
-                        "accountIndex": 1,
-                        "mint": hash(6),
-                        "owner": hash(1),
-                        "uiTokenAmount": { "amount": "50", "decimals": 6 },
-                    }],
+                    "preTokenBalances": [
+                        {
+                            "accountIndex": 1,
+                            "mint": hash(6),
+                            "owner": hash(1),
+                            "uiTokenAmount": { "amount": "50", "decimals": 6 },
+                        },
+                        {
+                            "accountIndex": 2,
+                            "mint": hash(6),
+                            "owner": hash(2),
+                            "uiTokenAmount": { "amount": "8", "decimals": 6 },
+                        },
+                    ],
                     "postTokenBalances": [
                         {
                             "accountIndex": 1,
@@ -517,7 +538,13 @@ fn block_with_transactions() -> Value {
                             "uiTokenAmount": { "amount": "40", "decimals": 6 },
                         },
                         {
-                            "accountIndex": 3,
+                            "accountIndex": 2,
+                            "mint": hash(6),
+                            "owner": hash(2),
+                            "uiTokenAmount": { "amount": "8", "decimals": 6 },
+                        },
+                        {
+                            "accountIndex": 4,
                             "mint": hash(6),
                             "owner": hash(2),
                             "uiTokenAmount": { "amount": "10", "decimals": 6 },
@@ -603,7 +630,7 @@ fn a_block_becomes_the_rows_hypersync_answers_with() {
                 success: Some(true),
                 fee: Some(5_000),
                 compute_units_consumed: Some(321),
-                account_keys: Some(vec![address(1), address(2), address(3)]),
+                account_keys: Some(vec![address(1), address(2), address(7), address(3)]),
                 recent_blockhash: Some(hash(5).parse().unwrap()),
                 version: Some("0".to_string()),
                 loaded_addresses_writable: Some(vec![address(4)]),
@@ -613,6 +640,7 @@ fn a_block_becomes_the_rows_hypersync_answers_with() {
             instruction_calls: vec![
                 transfer(&[0, 0], &[3, 2]),
                 transfer(&[0, 1, 0], &[3, 3]),
+                transfer(&[0, 1, 1], &[3, 5]),
                 transfer(&[0, 3], &[3, 4]),
                 transfer(&[1], &[3, 1]),
             ],
@@ -647,7 +675,19 @@ fn a_block_becomes_the_rows_hypersync_answers_with() {
                     ..activity.clone()
                 },
                 simple::AccountActivity {
-                    account_index: Some(3),
+                    account_index: Some(2),
+                    account: Some(address(7)),
+                    mint: Some(address(6)),
+                    pre_owner: Some(address(2)),
+                    post_owner: Some(address(2)),
+                    token_decimals: Some(6),
+                    pre_token_balance: Some(8),
+                    post_token_balance: Some(8),
+                    is_writable: Some(false),
+                    ..activity.clone()
+                },
+                simple::AccountActivity {
+                    account_index: Some(4),
                     account: Some(address(4)),
                     mint: Some(address(6)),
                     post_owner: Some(address(2)),
