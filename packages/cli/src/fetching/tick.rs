@@ -1,7 +1,7 @@
 //! A fetch tick: the cross-chain budget one shared pool of buffered items
 //! hands out as queries. Pure over the chains and the fetch states the
 //! engine lends it: what it decides each chain does is carried out by the
-//! engine (`engine/fetch_tasks.rs`).
+//! engine (`engine/fetch_executor.rs`).
 
 use serde_json::{Map, Value, json};
 

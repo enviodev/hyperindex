@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use super::Engine;
-use super::tasks::Outcome;
+use super::tasks::{Failure, Outcome};
 use crate::fetching::fetch_state::Query;
 use crate::fetching::query;
 use crate::fetching::source_manager::Fatal;
@@ -19,8 +19,8 @@ impl Engine {
         fetch_epoch: u64,
     ) {
         let chain = &self.chains[chain_index];
-        // Read when the task starts rather than when it was planned: a step
-        // queued between the two can move them.
+        // Read when the task starts rather than when it was planned: an
+        // outcome handled between the two can move them.
         let (is_realtime, known_height, reorgable_from) = {
             let state = self.state();
             // A reorg or a stop since this was planned moved the epoch on.
@@ -97,7 +97,10 @@ impl Engine {
                 fetch_epoch,
             }),
             Ok(None) => {}
-            Err(Fatal { message, cause }) => self.drive(Outcome::FetchFailed { message, cause }),
+            // Already logged.
+            Err(Fatal { message, cause }) => {
+                self.drive(Outcome::Failed(Failure::new(message, cause)));
+            }
         }
     }
 }

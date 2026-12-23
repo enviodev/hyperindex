@@ -8,9 +8,9 @@
 use parking_lot::{Mutex, MutexGuard};
 use std::collections::HashSet;
 use std::future::Future;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Weak};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use futures_util::future::join_all;
 use indexmap::IndexMap;
@@ -19,7 +19,7 @@ use tokio::sync::{Notify, oneshot};
 
 use crate::address_store::AddressSet;
 use crate::chain_buffer::page::Page;
-use crate::clock::{Clock, jitter};
+use crate::clock::Clock;
 use crate::js_number::count_to_js;
 use crate::logger::{BoundLogger, Level};
 use crate::sources::data_source::DataSource;
@@ -1297,6 +1297,8 @@ impl SourceManager {
             main_sources: main_sources.clone(),
             settled: AtomicBool::new(false),
             stalled: AtomicBool::new(false),
+            warned: AtomicBool::new(false),
+            started: self.clock.now_ms(),
             watched: Mutex::new(Vec::new()),
             answer: Mutex::new(Some(answer)),
         });
@@ -1306,130 +1308,138 @@ impl SourceManager {
         }
 
         if !wait.settled.load(Ordering::SeqCst) {
-            // Spread across the window, and re-spread on every repeat: every
-            // indexer on one provider goes quiet in the same instant that
-            // provider does, and putting them all on one schedule is how a
-            // quiet chain becomes a stampede. Re-armed because distrusting a
-            // stream is a one-shot: the next height it delivers takes it back
-            // at its word, and the silence that earned it can come straight
-            // back.
-            let mut poke = self
-                .clock
-                .sleep("stall poke", jitter(self.clock.as_ref(), stall_timeout));
-            // Punctual, unlike the poke above: newBlockStallTimeout is a
-            // promise to the operator about when they hear about a quiet
-            // chain, and spreading that would report it early. Fires once: the
-            // warning is worth saying once per wait, and a fallback stays
-            // recruited.
-            let mut stall = Some(self.clock.sleep("stall timeout", stall_timeout));
+            // Neither spread nor re-armed while a check is out. A check is one
+            // height request per source, lighter than the query every indexer
+            // on the chain sends the moment a block arrives, so checking all
+            // at once costs a provider nothing. And on a chain whose slots are
+            // shorter than the window, a fixed time after the last block falls
+            // between blocks, where a random time can land in the moment a
+            // fallback has seen a block that the main stream is about to push.
+            // On its own timer, so a check that hangs until its timeout
+            // doesn't hold it back.
+            let warning = self.warn_without_fallback(&wait, is_realtime, stall_timeout);
+            tokio::pin!(warning);
             loop {
+                let check = self.clock.sleep("stall check", stall_timeout);
                 tokio::select! {
                     biased;
                     height = &mut answered => return height.unwrap_or(known_height),
                     () = self.stopped() => return known_height,
-                    // Ahead of the poke, which re-arms: a poke due at once
-                    // every time would otherwise keep the stall from firing.
-                    () = async { stall.as_mut().expect("the branch runs only while armed").await }, if stall.is_some() => {
-                        stall = None;
-                        if !wait.settled.load(Ordering::SeqCst) {
-                            self.on_stall(&wait, is_realtime, reduced_polling, stall_timeout);
-                        }
-                    }
-                    () = &mut poke => {
-                        // Settled: the answer is on its way, and a fired poke
-                        // must not be polled again.
-                        if wait.settled.load(Ordering::SeqCst) {
-                            break;
-                        }
-                        for waiter in wait.watched() {
-                            waiter.distrust_stream();
-                        }
-                        poke = self.clock.sleep(
-                            "stall poke",
-                            jitter(self.clock.as_ref(), stall_timeout),
-                        );
-                        // A zero stall window pokes at once every time: let
-                        // the answer it waits for in.
-                        tokio::task::yield_now().await;
-                    }
+                    () = &mut warning => {}
+                    () = check => {}
+                }
+                if wait.settled.load(Ordering::SeqCst) {
+                    break;
+                }
+                let checked = self.on_stall(&wait, is_realtime, reduced_polling);
+                tokio::select! {
+                    biased;
+                    height = &mut answered => return height.unwrap_or(known_height),
+                    () = self.stopped() => return known_height,
+                    () = &mut warning => {}
+                    _ = checked => {}
                 }
             }
         }
         answered.await.unwrap_or(known_height)
     }
 
+    /// Non-disabled sources not in the main ones with a valid role, even ones
+    /// failing or held.
+    fn fallback_sources(&self, wait: &Wait, is_realtime: bool) -> Vec<usize> {
+        let inner = self.inner();
+        (0..self.sources.len())
+            .filter(|index| {
+                !inner.states[*index].disabled
+                    && !wait.main_sources.contains(index)
+                    && get_source_role(
+                        self.sources[*index].source.source_for(),
+                        is_realtime,
+                        inner.has_realtime,
+                    )
+                    .is_some()
+            })
+            .collect()
+    }
+
+    /// Warns once the wait has been quiet for the longer window, if there is
+    /// no fallback, then never finishes. With nothing to compare against, a
+    /// quiet chain and a stalled source look the same, and there is nothing to
+    /// switch to: the window only decides when an operator hears about it, so
+    /// it is the longer one. A chain with a fallback arms no timer.
+    async fn warn_without_fallback(&self, wait: &Wait, is_realtime: bool, stall_timeout: u64) {
+        if self.fallback_sources(wait, is_realtime).is_empty() {
+            let warn_after = stall_timeout.max(self.timing.new_block_stall_timeout);
+            self.clock.sleep("no fallback warning", warn_after).await;
+            if self.fallback_sources(wait, is_realtime).is_empty()
+                && !wait.settled.load(Ordering::SeqCst)
+            {
+                wait.warned.store(true, Ordering::SeqCst);
+                wait.logger.log(
+                    Level::WARN,
+                    "No new block for a while. This can be normal on a quiet chain, and indexing \
+                     continues with the next block. To also check a second data source, add a \
+                     fallback RPC: https://docs.envio.dev/docs/HyperIndex/rpc-sync",
+                    &json!({ "waitedSeconds": wait.waited_seconds(&*self.clock) }),
+                );
+            }
+        }
+        std::future::pending::<()>().await;
+    }
+
+    /// Asks each fallback, and each main source that relies on its stream, for
+    /// its height once, and answers when they all have. The window is a guess
+    /// at how long a chain can stay quiet, and a 12s chain skipping a slot
+    /// outlasts any window short enough to catch a real stall: only a source
+    /// that has seen a newer block tells the two apart. Nothing polls between
+    /// checks: a fallback recruited to poll would see the next block before the
+    /// main stream pushes it, and read as the main source falling behind.
     fn on_stall(
         &self,
         wait: &Arc<Wait>,
         is_realtime: bool,
         reduced_polling: bool,
-        stall_timeout: u64,
-    ) {
-        wait.stalled.store(true, Ordering::SeqCst);
-
+    ) -> oneshot::Receiver<()> {
         // The sources already watching slow down from their next poll.
-        if !reduced_polling {
+        if !wait.stalled.swap(true, Ordering::SeqCst) && !reduced_polling {
             for waiter in wait.watched() {
                 waiter.set_interval(self.timing.stalled_polling_interval);
             }
         }
 
-        // Build fallback: non-disabled sources not in the main ones with a
-        // valid role, even ones failing or held.
-        let fallback_sources: Vec<usize> = {
-            let inner = self.inner();
-            (0..self.sources.len())
-                .filter(|index| {
-                    !inner.states[*index].disabled
-                        && !wait.main_sources.contains(index)
-                        && get_source_role(
-                            self.sources[*index].source.source_for(),
-                            is_realtime,
-                            inner.has_realtime,
-                        )
-                        .is_some()
-                })
-                .collect()
-        };
+        let fallback_sources = self.fallback_sources(wait, is_realtime);
 
-        if fallback_sources.is_empty() {
-            wait.logger.log(
-                Level::WARN,
-                &format!(
-                    "No new blocks detected within {}s. Polling will continue at a reduced rate. \
-                     For better reliability, refer to our RPC fallback guide: \
-                     https://docs.envio.dev/docs/HyperIndex/rpc-sync",
-                    stall_timeout / 1000
-                ),
-                &json!({}),
-            );
-        } else {
-            wait.logger.log(
-                Level::WARN,
-                &format!(
-                    "No new blocks detected within {}s. Continuing polling with secondary RPC \
-                     sources from the configuration.",
-                    stall_timeout / 1000
-                ),
-                &json!({}),
+        // A main source being polled is asked anyway; only one that relies on
+        // its stream needs asking.
+        let main_checked: Vec<usize> = wait
+            .main_sources
+            .iter()
+            .copied()
+            .filter(|index| self.sources[*index].feed.relies_on_stream())
+            .collect();
+        let (done, checked) = oneshot::channel();
+        let round = Arc::new(StallCheck {
+            wait: wait.clone(),
+            is_realtime,
+            reduced_polling,
+            remaining: AtomicUsize::new(main_checked.len() + fallback_sources.len()),
+            done: Mutex::new(Some(done)),
+        });
+        if main_checked.is_empty() && fallback_sources.is_empty() {
+            round.finish();
+        }
+        for (index, is_fallback) in main_checked
+            .iter()
+            .map(|index| (*index, false))
+            .chain(fallback_sources.iter().map(|index| (*index, true)))
+        {
+            let round = round.clone();
+            self.sources[index].feed.check_height(
+                self.timing.height_poll_timeout,
+                Box::new(move |height| round.answer(index, is_fallback, height)),
             );
         }
-
-        // Recruited to poll, not to stream: see `Wait::watch`.
-        for index in fallback_sources {
-            wait.watch(self, index, false, reduced_polling);
-        }
-
-        // A fallback recruited here can still be holding a stream from an
-        // earlier wait that made it a primary, and a live stream is not
-        // polled behind. It has to inherit the verdict the primaries already
-        // earned (this wait has heard nothing for a whole window) or it would
-        // sit silent behind that stream until the next spread poke.
-        // Distrusting a waiter that already does so is a no-op, so this
-        // reaches the new ones only.
-        for waiter in wait.watched() {
-            waiter.distrust_stream();
-        }
+        checked
     }
 
     /// A page for the query, from the best source that answers it. `None`
@@ -1828,6 +1838,56 @@ impl SourceManager {
     }
 }
 
+/// One round of a stalled wait asking every source for its height. The first
+/// fallback above the wait answers it: a single one proves the chain moved on,
+/// and waiting for the rest would let one that hangs hold the wait for the
+/// whole request timeout. Only a quiet chain takes every answer to tell. The
+/// next round waits for all of them too, so a hanging source is never asked
+/// again while it still owes an answer.
+struct StallCheck {
+    wait: Arc<Wait>,
+    is_realtime: bool,
+    reduced_polling: bool,
+    remaining: AtomicUsize,
+    done: Mutex<Option<oneshot::Sender<()>>>,
+}
+
+impl StallCheck {
+    fn answer(&self, index: usize, is_fallback: bool, height: Option<u64>) {
+        let manager = self.wait.manager.upgrade();
+        if let Some(manager) = &manager
+            && is_fallback
+            && height.is_some_and(|height| height > self.wait.known_height)
+        {
+            // Recruited to poll, not to stream: see `Wait::watch`. Its feed
+            // has the height already, so this answers the wait.
+            self.wait.watch(manager, index, false, self.reduced_polling);
+        }
+        if self.remaining.fetch_sub(1, Ordering::SeqCst) == 1 {
+            // Only in realtime has every chain caught up.
+            if let Some(manager) = &manager
+                && self.is_realtime
+                && !self.wait.settled.load(Ordering::SeqCst)
+            {
+                self.wait.logger.log(
+                    Level::DEBUG,
+                    "No new blocks for a while, which can be normal on a quiet chain. The indexer \
+                     is synced and continues as soon as one arrives.",
+                    &json!({ "waitedSeconds": self.wait.waited_seconds(&*manager.clock) }),
+                );
+            }
+            self.finish();
+        }
+    }
+
+    fn finish(&self) {
+        let done = self.done.lock().take();
+        if let Some(done) = done {
+            let _ = done.send(());
+        }
+    }
+}
+
 /// One wait for a new block: the waiters it holds on its sources, and the
 /// answer it owes.
 struct Wait {
@@ -1836,10 +1896,14 @@ struct Wait {
     logger: BoundLogger,
     main_sources: Vec<usize>,
     settled: AtomicBool,
-    /// Whether this wait has already run out its stall window. It only
-    /// changes the cadence the sources poll at and the level the closing line
-    /// is logged at.
+    /// Whether this wait has already run out its stall window. It changes the
+    /// cadence the sources poll at, and makes a fallback that answers it a
+    /// verdict on the main sources.
     stalled: AtomicBool,
+    /// Whether this wait warned an operator, so the line that closes it is
+    /// one they see too.
+    warned: AtomicBool,
+    started: f64,
     /// Every waiter this wait holds, on primaries and on any fallback
     /// recruited later, so a stall reaches all of them.
     watched: Mutex<Vec<WaiterHandle>>,
@@ -1847,6 +1911,10 @@ struct Wait {
 }
 
 impl Wait {
+    fn waited_seconds(&self, clock: &dyn Clock) -> u64 {
+        Duration::from_secs_f64((clock.now_ms() - self.started).max(0.) / 1000.).as_secs()
+    }
+
     /// A copy of the waiters, to act on with the lock released: acting on one
     /// can answer the wait, and settling takes the lock.
     fn watched(&self) -> Vec<WaiterHandle> {
@@ -1927,8 +1995,33 @@ impl Wait {
         // the chain moved on. One that ends more than a block behind has
         // stopped following its chain: a single block is too little to tell
         // that from a block it hasn't polled yet, and a source with no height
-        // has told us nothing either way.
+        // has told us nothing either way. A main source still answering its own
+        // check is judged by the height its feed has; if the check then finds
+        // it ahead, the hold taken here is released by the hold's own first
+        // poll.
         if stalled && !self.main_sources.contains(&answered_index) {
+            let furthest = self
+                .main_sources
+                .iter()
+                .map(|index| (*index, manager.sources[*index].feed.known_height()))
+                .max_by_key(|(_, height)| *height);
+            if let Some((source, source_height)) = furthest
+                && height.saturating_sub(source_height) > 1
+            {
+                self.logger.log(
+                    Level::INFO,
+                    "The primary data source has had no new blocks for a while, but the fallback has \
+                     newer ones. Indexing continues with the help of the fallback until the primary \
+                     source catches up.",
+                    &without_nulls(json!({
+                        "source": manager.name(source),
+                        "sourceHeight": (source_height > 0).then_some(source_height),
+                        "fallback": manager.name(answered_index),
+                        "fallbackHeight": height,
+                        "waitedSeconds": self.waited_seconds(&*manager.clock),
+                    })),
+                );
+            }
             for index in &self.main_sources {
                 let own_height = manager.sources[*index].feed.known_height();
                 if own_height > 0 && height.saturating_sub(own_height) > 1 {
@@ -1941,10 +2034,12 @@ impl Wait {
             inner.active_source = answered_index;
             inner.waiting_logged = false;
         }
-        // Show a higher level log if a warning was displayed after
-        // newBlockStallTimeout.
         self.logger.log(
-            if stalled { Level::INFO } else { Level::TRACE },
+            if self.warned.load(Ordering::SeqCst) {
+                Level::INFO
+            } else {
+                Level::TRACE
+            },
             "New blocks successfully found.",
             &json!({ "source": manager.name(answered_index), "newBlockHeight": height }),
         );
