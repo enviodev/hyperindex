@@ -8,7 +8,7 @@ use serde_json::json;
 
 use super::chain::log_notice;
 use super::state::{ChainState, IndexerState};
-use super::tasks::{Lent, Task};
+use super::tasks::{Failure, Lent, Task};
 use crate::address_store::AddressRegistration;
 use crate::fetching::chain::Chain;
 use crate::logger::Level;
@@ -67,8 +67,7 @@ impl IndexerState {
             Ok(registered) => registered,
             Err(None) => return,
             Err(Some(cause)) => {
-                self.tasks
-                    .fail_with(FAILED_MESSAGE.to_string(), Some(cause));
+                self.fail(lent, Failure::new(FAILED_MESSAGE, Some(cause)));
                 return;
             }
         };
@@ -101,14 +100,16 @@ impl IndexerState {
             if let Err(error) =
                 register_contracts(chain, chain_state, registered.registrations, &covered)
             {
-                self.tasks
-                    .fail_with(FAILED_MESSAGE.to_string(), Some(format!("{error:#}")));
+                self.fail(
+                    lent,
+                    Failure::new(FAILED_MESSAGE, Some(format!("{error:#}"))),
+                );
                 return;
             }
         }
         self.stage_chain_meta(lent);
         self.plan_fetch(lent);
-        self.tasks.push(Task::Process);
+        self.kick_processing(lent);
         self.start_contract_register(chain_index);
     }
 }

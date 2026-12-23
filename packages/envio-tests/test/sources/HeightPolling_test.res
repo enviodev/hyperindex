@@ -103,65 +103,70 @@ describe("Polling only for someone", () => {
 
 describe("Polling behind a stream", () => {
   scenario->Scenario.it(
-    "Stops polling behind a distrusted stream once a push proves it",
+    "Stops polling a stream found behind once it pushes again",
     ~sources=[{chain: 1337, methods: streaming, pollingInterval: 5}],
     ~sourceTiming={newBlockStallTimeoutRealtime: 200},
     async (~t as _, ~indexer, ~source) => {
       let mock = source(1337)
       await reach(~sync=mock)
       await mock->goLive(~indexer)
-      mock.setAutoHeight(101)
-      // The stall poke distrusts the quiet stream somewhere in the window's
-      // second half, and polling starts.
-      await indexer.advanceTime(199)
+      // The stall check finds the source two blocks past what its stream
+      // pushed, and polling starts.
+      mock.setAutoHeight(103)
+      await indexer.advanceTime(200)
+      await mock->answerQuery(~fromBlock=102, ~toBlock=103)
+      await indexer.advanceTime(10)
       await mock.expectNewHeightCallsAtLeast(1)
-      mock.triggerHeightSubscription(102)
-      await mock->answerQuery(~fromBlock=102, ~toBlock=102)
-      // Well short of the next wait's own stall poke.
+      mock.triggerHeightSubscription(104)
+      await mock->answerQuery(~fromBlock=104, ~toBlock=104)
+      // Well short of the next wait's own stall check.
       await indexer.advanceTime(50)
       await mock.expectNewHeightCalls(0)
     },
   )
 
   scenario->Scenario.it(
-    "Keeps polling a distrusted stream until it delivers, not until one poll is quiet",
+    "Keeps polling a stream found behind until it pushes, not until one poll is quiet",
     ~sources=[{chain: 1337, methods: streaming, pollingInterval: 5}],
     ~sourceTiming={newBlockStallTimeoutRealtime: 200},
     async (~t as _, ~indexer, ~source) => {
       let mock = source(1337)
       await reach(~sync=mock)
       await mock->goLive(~indexer)
-      await indexer.advanceTime(199)
-      await mock.expectNewHeightCalls(1)
+      mock.setAutoHeight(103)
+      await indexer.advanceTime(200)
+      await mock->answerQuery(~fromBlock=102, ~toBlock=103)
       // A poll that agrees the chain is quiet says nothing about whether the
-      // stream would have delivered, so the distrust stands.
-      mock.resolveGetHeightOrThrow(101)
+      // stream would have delivered, so the polling stands.
+      await indexer.advanceTime(50)
+      await mock.expectNewHeightCallsAtLeast(10)
+      mock.setAutoHeight(104)
       await indexer.advanceTime(5)
       await mock.expectNewHeightCalls(1)
-      mock.resolveGetHeightOrThrow(102)
-      await mock.expectItemsQueries([{fromBlock: 102, reply: LeavePending}])
+      await mock.expectItemsQueries([{fromBlock: 104, reply: LeavePending}])
     },
   )
 
   scenario->Scenario.it(
-    "Takes a distrust back on any push, even of a height it already knew",
+    "Trusts a stream found behind again on any push, even of a height it already knew",
     ~sources=[{chain: 1337, methods: streaming, pollingInterval: 5}],
     ~sourceTiming={newBlockStallTimeoutRealtime: 200},
     async (~t as _, ~indexer, ~source) => {
       let mock = source(1337)
       await reach(~sync=mock)
       await mock->goLive(~indexer)
-      await indexer.advanceTime(199)
-      await mock.expectNewHeightCalls(1)
+      mock.setAutoHeight(103)
+      await indexer.advanceTime(200)
+      await mock->answerQuery(~fromBlock=102, ~toBlock=103)
+      await indexer.advanceTime(0)
+      await mock.expectNewHeightCallsAtLeast(1)
       // The poll beat the stream to the head, so the stream pushes a height
       // already known. That is still it delivering.
-      mock.triggerHeightSubscription(101)
-      mock.resolveGetHeightOrThrow(101)
-      mock.setAutoHeight(101)
-      // Still distrusted, it would poll every 5ms. The one poll is the stall
-      // timeout landing at 200ms and distrusting it afresh.
+      mock.triggerHeightSubscription(103)
+      await indexer.advanceTime(0)
+      // Still behind, it would poll every 5ms.
       await indexer.advanceTime(30)
-      await mock.expectNewHeightCalls(1)
+      await mock.expectNewHeightCalls(0)
     },
   )
 
@@ -185,40 +190,6 @@ describe("Polling behind a stream", () => {
   )
 
   scenario->Scenario.it(
-    "Drops a distrust when the wait that made it is answered by another source",
-    ~sources=[
-      {chain: 1337, methods: streaming, pollingInterval: 5},
-      {chain: 1337, pollingInterval: 10},
-    ],
-    ~sourceTiming={newBlockStallTimeoutRealtime: 200},
-    async (~t as _, ~indexer, ~source) => {
-      let streamed = source(1337)
-      let polled = source(1337, ~index=1)
-      await reach(~sync=streamed)
-      await streamed->goLive(~indexer)
-      polled.setAutoHeight(101)
-      streamed.setAutoHeight(101)
-      await indexer.advanceTime(199)
-      await streamed.expectNewHeightCallsAtLeast(1)
-
-      // No push ever comes to take the distrust back: another source answers.
-      polled.setAutoHeight(102)
-      await indexer.advanceTime(10)
-      await polled->answerQuery(~fromBlock=102, ~toBlock=102)
-      // The next wait's first poll included: the height feed's work settles
-      // first.
-      await indexer.advanceTime(0)
-      await polled.expectNewHeightCallsAtLeast(1)
-      // The answer ended the wait, and with it the distrusted stream's polling.
-      await streamed.expectNewHeightCalls(0)
-      await indexer.advanceTime(50)
-      await streamed.expectNewHeightCalls(0)
-      // The source that answered goes on polling for the next block.
-      await polled.expectNewHeightCalls(5)
-    },
-  )
-
-  scenario->Scenario.it(
     "Polls straight away when a live connection drops while polling sleeps",
     ~sources=[{chain: 1337, methods: streaming, pollingInterval: 10_000}],
     ~sourceTiming={newBlockStallTimeoutRealtime: 200},
@@ -226,11 +197,13 @@ describe("Polling behind a stream", () => {
       let mock = source(1337)
       await reach(~sync=mock)
       await mock->goLive(~indexer)
-      // The stall poke's poll answers below the head and the polling settles in
-      // for an interval chosen while the connection still covered the source.
-      mock.setAutoHeight(101)
-      await indexer.advanceTime(199)
-      await mock.expectNewHeightCalls(1)
+      // The stall check finds the stream behind, and the polling it starts
+      // settles in for the source's long interval.
+      mock.setAutoHeight(103)
+      await indexer.advanceTime(200)
+      await mock->answerQuery(~fromBlock=102, ~toBlock=103)
+      await indexer.advanceTime(0)
+      await mock.expectNewHeightCallsAtLeast(1)
       mock.setHeightSubscriptionStatus(Down({reason: Closed}))
       await mock.expectNewHeightCalls(1)
     },
