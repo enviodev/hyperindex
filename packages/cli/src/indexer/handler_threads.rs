@@ -56,13 +56,13 @@ fn deal(chain_ids: &[i64], thread_count: usize) -> Plan {
 }
 
 /// How many threads a machine runs `chain_count` chains on. A second pays as
-/// soon as there is a core for it, and a further one only for every two cores:
-/// each keeps the engine, the sources and the database busy too.
+/// soon as there is a core for it. On three cores a third takes from the engine
+/// and the sources what it gives the handlers.
 fn default_thread_count(chain_count: usize, cores: usize, memory_bytes: f64) -> usize {
     let by_memory = (1..=MAX_THREADS)
         .take_while(|&count| f64::from(count) * MEMORY_PER_THREAD_BYTES <= memory_bytes)
         .count();
-    let by_cores = cores.min(2).max(cores / 2);
+    let by_cores = if cores < 4 { cores.min(2) } else { cores };
     chain_count.min(by_cores).min(by_memory).max(1)
 }
 
@@ -321,13 +321,14 @@ mod tests {
                 default_thread_count(1, 16, 64. * GB),
                 default_thread_count(8, 1, 64. * GB),
                 default_thread_count(8, 2, 64. * GB),
-                default_thread_count(8, 4, 64. * GB),
+                default_thread_count(8, 3, 64. * GB),
+                default_thread_count(8, 4, 4. * GB),
                 default_thread_count(3, 8, 64. * GB),
                 default_thread_count(8, 64, 64. * GB),
                 default_thread_count(8, 64, 2.9 * GB),
                 default_thread_count(8, 64, 0.5 * GB),
             ],
-            [1, 1, 2, 2, 3, 4, 2, 1]
+            [1, 1, 2, 2, 4, 3, 4, 2, 1]
         );
     }
 
