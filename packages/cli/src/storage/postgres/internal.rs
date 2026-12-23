@@ -638,6 +638,23 @@ pub(crate) fn rollback_progress_diff(
     ))
 }
 
+/// A statement per index built on one of the partitions itself, dropping it. A
+/// partition's copy of an index its parent declares, the primary key's
+/// included, is not one of them: Postgres drops it only with the parent's.
+pub(crate) fn drop_partition_indexes(pg_schema: &str, partitions: &[String]) -> String {
+    let partitions = partitions
+        .iter()
+        .map(|name| format!("'{name}'"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!(
+        "SELECT format('DROP INDEX %I.%I;', n.nspname, i.relname)\nFROM pg_index ix\nJOIN \
+         pg_class i ON i.oid = ix.indexrelid\nJOIN pg_class t ON t.oid = ix.indrelid\nJOIN \
+         pg_namespace n ON n.oid = t.relnamespace\nWHERE n.nspname = '{pg_schema}' AND t.relname \
+         = ANY(ARRAY[{partitions}]::text[]) AND NOT i.relispartition;"
+    )
+}
+
 /// The effect caches in the schema: tables named like one whose columns are
 /// exactly an `id` and an `output`, so a user entity matching the name pattern
 /// is never mistaken for a cache.

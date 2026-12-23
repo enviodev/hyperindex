@@ -61,7 +61,7 @@ A new indexer has no deployments until the next push (an empty commit works).
 ## Ship a commit
 
 1. Push to the indexer's branch. If you can't push there, ask the user to.
-2. Find the commit in `npx -y envio-cloud indexer commits <indexer> <org> -o json` and act on its `status`:
+2. Find the commit in `npx -y envio-cloud indexer commits <indexer> <org> --output json` and act on its `status`:
 
    | Status | Do |
    |---|---|
@@ -101,7 +101,7 @@ To change a running deployment's env vars, use `deployment env set|delete <index
 
 ## Scripting
 
-With `-o json`, check the exit code first: 0 ok, 1 user error, 2 server error, 124 a `--timeout` ran out.
+With `--output json`, check the exit code first: 0 ok, 1 user error, 2 server error, 124 a `--timeout` ran out.
 
 ## More
 

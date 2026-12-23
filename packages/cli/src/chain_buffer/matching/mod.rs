@@ -12,82 +12,21 @@ use parking_lot::{RwLock, RwLockReadGuard};
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
-use hypersync_client::format::{Hex, LogArgument};
 
 use super::tables::evm::LogView;
+use super::tables::table::RowRef;
 use crate::address_store::{AddressStore, StoreInner};
+use crate::ecosystems::evm::joined_filter::{JoinedFilter, RowFilter};
+use crate::ecosystems::evm::log_filter::LogFilters;
 use crate::ecosystems::evm::registration::OnEventRegistrationInput;
-use crate::ecosystems::evm::topic_filter::TopicFilterInput;
 use crate::js_number::u64_to_js;
 use crate::registration_start_block::has_started;
-
-enum TopicConstraint {
-    Any,
-    Values(Vec<[u8; 32]>),
-    /// The topic is the padded form of an address the store holds for the
-    /// registration's contract at the log's block.
-    ContractAddresses,
-}
-
-impl TopicConstraint {
-    fn parse(input: Option<&Vec<String>>) -> Result<Self> {
-        Ok(match input {
-            None => TopicConstraint::ContractAddresses,
-            Some(values) if values.is_empty() => TopicConstraint::Any,
-            Some(values) => TopicConstraint::Values(
-                values
-                    .iter()
-                    .map(|value| {
-                        LogArgument::decode_hex(value)
-                            .map(|argument| **argument)
-                            .with_context(|| format!("decode topic filter value {value}"))
-                    })
-                    .collect::<Result<_>>()?,
-            ),
-        })
-    }
-
-    fn matches(
-        &self,
-        topic: Option<&[u8]>,
-        contract: u32,
-        block_number: i64,
-        store: &StoreInner,
-    ) -> bool {
-        match (self, topic) {
-            (TopicConstraint::Any, _) => true,
-            (_, None) => false,
-            (TopicConstraint::Values(values), Some(topic)) => {
-                values.iter().any(|value| value.as_slice() == topic)
-            }
-            (TopicConstraint::ContractAddresses, Some(topic)) => {
-                topic.len() == 32
-                    && topic[..12].iter().all(|byte| *byte == 0)
-                    && store.is_indexed_at(&topic[12..], contract, block_number)
-            }
-        }
-    }
-}
-
-/// One alternative of a registration's `where`: a constraint per topic.
-struct TopicFilter([TopicConstraint; 4]);
-
-impl TopicFilter {
-    fn parse(input: &TopicFilterInput) -> Result<Self> {
-        Ok(TopicFilter([
-            TopicConstraint::parse(input.topic0.as_ref())?,
-            TopicConstraint::parse(input.topic1.as_ref())?,
-            TopicConstraint::parse(input.topic2.as_ref())?,
-            TopicConstraint::parse(input.topic3.as_ref())?,
-        ]))
-    }
-}
 
 pub(crate) struct EvmRegistration {
     pub(crate) index: u32,
     topic_count: usize,
-    /// In disjunctive normal form: an empty list matches nothing.
-    filters: Vec<TopicFilter>,
+    filters: LogFilters,
+    joined: JoinedFilter,
     contract: u32,
     is_wildcard: bool,
     start_block: Option<i64>,
@@ -99,12 +38,47 @@ impl EvmRegistration {
         log.topic_count() == self.topic_count
             && has_started(self.start_block, block_number)
             && self.filters.iter().any(|filter| {
-                filter.0.iter().zip(log.topics).all(|(constraint, topic)| {
-                    constraint.matches(topic, self.contract, block_number, store)
+                filter.matches(&log.content, |address| {
+                    store.is_indexed_at(address, self.contract, block_number)
                 })
             })
             && (self.is_wildcard || store.is_indexed_at(log.address, self.contract, block_number))
     }
+
+    /// Whether the rows a matched log joins are ones its `where` keeps. Each is
+    /// looked up only when the `where` asks for it.
+    pub(crate) fn matches_joined<'a>(
+        &self,
+        transaction_index: u32,
+        transaction: impl FnOnce() -> Option<RowRef<'a>>,
+        block: impl FnOnce() -> Option<RowRef<'a>>,
+    ) -> bool {
+        let JoinedFilter {
+            transaction_index: index_filter,
+            transaction: transaction_filter,
+            block: block_filter,
+        } = &self.joined;
+        index_filter
+            .as_ref()
+            .is_none_or(|filter| filter.matches_u64(u64::from(transaction_index)))
+            && row_matches(transaction_filter, |field| field as usize, transaction)
+            && row_matches(block_filter, |field| field as usize, block)
+    }
+}
+
+/// A row that is missing, or has no value for a field, matches no filter on it.
+fn row_matches<'a, F: Copy>(
+    filter: &RowFilter<F>,
+    column: impl Fn(F) -> usize,
+    row: impl FnOnce() -> Option<RowRef<'a>>,
+) -> bool {
+    filter.0.is_empty()
+        || row().is_some_and(|row| {
+            filter
+                .0
+                .iter()
+                .all(|(field, filter)| row.matches(column(*field), filter))
+        })
 }
 
 /// The registrations a topic0 can match, looked up by the topic's first eight
@@ -130,10 +104,10 @@ impl Topic0Index {
         for (position, registration) in (0u32..).zip(registrations) {
             let mut topics = Vec::new();
             let mut open = false;
-            for filter in &registration.filters {
-                match &filter.0[0] {
-                    TopicConstraint::Values(values) => topics.extend(values.iter().copied()),
-                    TopicConstraint::Any | TopicConstraint::ContractAddresses => open = true,
+            for filter in registration.filters.iter() {
+                match filter.topics[0].listed() {
+                    Some(listed) => topics.extend_from_slice(listed),
+                    None => open = true,
                 }
             }
             if open {
@@ -236,7 +210,7 @@ impl EvmMatcher {
         store: &StoreInner,
         mut f: impl FnMut(&EvmRegistration),
     ) {
-        let indexed = self.topic0.candidates(log.topics[0]);
+        let indexed = self.topic0.candidates(log.content.topics[0]);
         let unindexed = &self.topic0.unindexed;
         // Both lists hold positions in index order; walking them together
         // keeps the matches in that order.
@@ -315,22 +289,6 @@ fn compile(input: &OnEventRegistrationInput, store: &StoreInner) -> Result<EvmRe
         (1..=4).contains(&topic_count),
         "topic_count must be 1..=4, got {topic_count}"
     );
-    let filters = input
-        .topic_filters
-        .iter()
-        .map(TopicFilter::parse)
-        .collect::<Result<Vec<_>>>()
-        .with_context(|| format!("parse topic filters of {}", input.event_name))?;
-    anyhow::ensure!(
-        input.sighash.is_some()
-            || filters
-                .iter()
-                .all(|filter| matches!(filter.0[0], TopicConstraint::Values(_))),
-        "Registration {} of the anonymous event {} must filter topic0 by values in every \
-         alternative",
-        input.index,
-        input.event_name,
-    );
     let contract = store.contract_idx(&input.contract_name).with_context(|| {
         format!(
             "Contract {} is missing from the chain's address store",
@@ -340,7 +298,8 @@ fn compile(input: &OnEventRegistrationInput, store: &StoreInner) -> Result<EvmRe
     Ok(EvmRegistration {
         index: u32::try_from(input.index).context("registration index is negative")?,
         topic_count,
-        filters,
+        filters: input.log_filters.clone(),
+        joined: input.joined_filter.clone(),
         contract,
         is_wildcard: input.is_wildcard,
         start_block: input.start_block,
@@ -352,6 +311,7 @@ mod tests {
     use super::*;
     use crate::address_store::test_support::evm_store;
     use crate::chain_buffer::decode::evm::EvmDecoder;
+    use crate::ecosystems::evm::log_filter::{LogContent, LogFilter, test_support::topics};
     use crate::ecosystems::evm::registration::ParamMeta;
     use crate::js_value::test_value::JsValue;
     use alloy_dyn_abi::DynSolValue;
@@ -375,13 +335,13 @@ mod tests {
         format!("0x{}{}", "0".repeat(24), &address[2..])
     }
 
-    fn filter(topic1: Option<Vec<String>>) -> TopicFilterInput {
-        TopicFilterInput {
-            topic0: Some(vec![TRANSFER.into()]),
+    fn filter(topic1: Option<Vec<String>>) -> LogFilter {
+        topics([
+            Some(vec![TRANSFER.into()]),
             topic1,
-            topic2: Some(vec![]),
-            topic3: Some(vec![]),
-        }
+            Some(vec![]),
+            Some(vec![]),
+        ])
     }
 
     fn registration(
@@ -389,7 +349,7 @@ mod tests {
         contract: &str,
         is_wildcard: bool,
         start_block: Option<i64>,
-        filters: Vec<TopicFilterInput>,
+        filters: Vec<LogFilter>,
     ) -> OnEventRegistrationInput {
         OnEventRegistrationInput {
             index,
@@ -405,7 +365,8 @@ mod tests {
                 param("to", "address", true),
                 param("value", "uint256", false),
             ],
-            topic_filters: filters,
+            joined_filter: Default::default(),
+            log_filters: filters.into(),
             block_fields: vec![],
             transaction_fields: vec![],
         }
@@ -474,19 +435,20 @@ mod tests {
                 let view = LogView {
                     block_number: log.block_number,
                     address: &address,
-                    topics: [
-                        Some(log.topics[0].as_slice()),
-                        Some(log.topics[1].as_slice()),
-                        Some(log.topics[2].as_slice()),
-                        None,
-                    ],
+                    content: LogContent {
+                        topics: [
+                            Some(log.topics[0].as_slice()),
+                            Some(log.topics[1].as_slice()),
+                            Some(log.topics[2].as_slice()),
+                            None,
+                        ],
+                        data: &log.data,
+                    },
                 };
                 let mut matched = Vec::new();
                 let guard = matcher.read_store();
                 matcher.for_each_match(&view, &guard, |registration| {
-                    if let Some(params) =
-                        decoder.decode(registration.index, &view.topics, &log.data)
-                    {
+                    if let Some(params) = decoder.decode(registration.index, &view.content) {
                         matched.push((registration.index, JsValue::of(&params.to_tape())));
                     }
                 });

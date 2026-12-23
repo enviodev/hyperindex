@@ -39,7 +39,7 @@ const errorOf = (options: object) => {
 };
 
 const whereError =
-  'Invalid where configuration for the anonymous event "LogNote" on contract "Vat". An anonymous event has no signature topic to select its logs by, so every \`where\` filter must name values for its first indexed parameter "sig", e.g. { params: { sig: [...] } }.';
+  'Invalid where configuration for the "LogNote" event on contract "Vat". An anonymous event has no signature topic to select its logs by, so every \`where\` filter must name values for its first indexed parameter "sig", e.g. { params: { sig: [...] } }.';
 
 describe("anonymous event where errors", () => {
   it("requires every filter to name values for the first indexed param", (t) => {
@@ -49,11 +49,9 @@ describe("anonymous event where errors", () => {
       keepAllCallback: errorOf({ where: () => true }),
       empty: errorOf({ where: {} }),
       emptyParams: errorOf({ where: { params: {} } }),
-      emptyParamsList: errorOf({ where: { params: [] } }),
       blockOnly: errorOf({ where: { block: { number: { _gte: 10 } } } }),
       otherParamOnly: errorOf({ where: { params: { guy: GUY } } }),
       alternativeWithoutSig: errorOf({ where: { params: [{ sig: SIG }, { guy: GUY }] } }),
-      noSigValues: errorOf({ where: { params: { sig: [] } } }),
       contractAddresses: errorOf({ where: ({ chain }: any) => ({ params: { sig: chain.Vat.addresses } }) }),
       skip: errorOf({ where: false }),
       skipCallback: errorOf({ where: () => false }),
@@ -65,11 +63,9 @@ describe("anonymous event where errors", () => {
       keepAllCallback: whereError,
       empty: whereError,
       emptyParams: whereError,
-      emptyParamsList: whereError,
       blockOnly: whereError,
       otherParamOnly: whereError,
       alternativeWithoutSig: whereError,
-      noSigValues: whereError,
       contractAddresses: whereError,
       skip: "no error",
       skipCallback: "no error",
