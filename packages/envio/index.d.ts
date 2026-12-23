@@ -1158,16 +1158,15 @@ export type EvmTransaction<Fields extends EvmFieldsSelection> = SelectedFields<
   "transaction"
 > & { readonly block: EvmBlock<Fields> };
 
-/** True when `Fields` is what TypeScript infers for a `fields` option left out
- * of a project without `strictNullChecks`. `undefined` drops out of the type
- * parameter's constraint there, which leaves the whole `EvmFieldsSelection`. A
- * default type argument would say it directly, but stops editors completing the
- * option's keys. */
-type IsNonStrictOmittedFields<Fields> = [
-  undefined,
-  keyof EvmFieldsSelection,
-  EvmFieldsSelection,
-] extends [Fields, keyof Fields, Fields]
+/** Whether `Fields` is the whole `EvmFieldsSelection` rather than a selection
+ * from it: what TypeScript infers for a `fields` option left out of a project
+ * without `strictNullChecks`, where `undefined` drops out of the type
+ * parameter's constraint. A default type argument would say it directly, but
+ * stops editors completing the option's keys. */
+type IsWholeEvmFieldsSelection<Fields> = [keyof EvmFieldsSelection, EvmFieldsSelection] extends [
+  keyof Fields,
+  Fields,
+]
   ? true
   : false;
 
@@ -1175,7 +1174,7 @@ type IsNonStrictOmittedFields<Fields> = [
  * With no `fields` option the event type passes through, so the `config.yaml`
  * `field_selection` path is unaffected. */
 export type EvmEventWithFields<Event extends EventLike, Fields> = [Fields] extends [EvmFieldsSelection]
-  ? IsNonStrictOmittedFields<Fields> extends true
+  ? IsWholeEvmFieldsSelection<Fields> extends true
     ? Event
     : Omit<Event, "block" | "transaction"> & Pick<Event, keyof EventLike> & {
         readonly block: EvmBlock<Fields>;
