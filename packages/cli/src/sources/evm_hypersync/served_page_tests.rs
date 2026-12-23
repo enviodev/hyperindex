@@ -18,8 +18,8 @@ use crate::address_store::AddressSet;
 use crate::address_store::test_support::{evm_store, set_of};
 use crate::allocation_counter::{self, AllocationTotals};
 use crate::chain_buffer::{ChainBuffer, ChainBufferConfig, RegistrationsInput};
+use crate::ecosystems::evm::log_filter::test_support::topic0;
 use crate::ecosystems::evm::registration::OnEventRegistrationInput;
-use crate::ecosystems::evm::topic_filter::TopicFilterInput;
 use crate::sources::testing::mock_hypersync_server::MockHyperSyncServer;
 
 const TRANSFER_TOPIC0: &str = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
@@ -123,12 +123,8 @@ fn transfer_registration() -> OnEventRegistrationInput {
         depends_on_addresses: true,
         start_block: None,
         params: vec![],
-        topic_filters: vec![TopicFilterInput {
-            topic0: Some(vec![TRANSFER_TOPIC0.to_string()]),
-            topic1: Some(vec![]),
-            topic2: Some(vec![]),
-            topic3: Some(vec![]),
-        }],
+        joined_filter: Default::default(),
+        log_filters: [topic0(TRANSFER_TOPIC0)].into(),
         block_fields: vec![],
         transaction_fields: vec![],
     }
