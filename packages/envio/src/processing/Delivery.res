@@ -107,14 +107,18 @@ type state =
   // the calls.
   | Idle
   | Sending
-  // A rollback is on its way: nothing of `chains` starts until its write
-  // commits. `isPreparingRollback`: between its prepare and its commit,
-  // before it has a diff for a write to take.
-  | Paused({chains: array<ChainId.t>, isPreparingRollback: bool})
+
+// A chain a rollback is on its way for: nothing of it starts until the write
+// that carries the rollback commits.
+type paused =
+  // What the rollback restores isn't loaded, so no write carries it yet.
+  | PreparingRollback
+  | WaitingForRollbackWrite
 
 type t = {
   mutable queued: array<queued>,
   mutable state: state,
+  paused: Map.t<ChainId.t, paused>,
   // The effects with mode "durableDeliveryAfterCommit" this run created, with
   // their options, by the id storage gave them.
   deliveryEffects: Map.t<int, (Internal.effect, Internal.deliveryOptions)>,
@@ -133,6 +137,7 @@ let emptyOutcomes = () => {succeeded: [], failed: [], givenUp: []}
 let make = () => {
   queued: [],
   state: Idle,
+  paused: Map.make(),
   deliveryEffects: Map.make(),
   lanes: Map.make(),
   boundaries: Map.make(),

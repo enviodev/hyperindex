@@ -57,9 +57,7 @@ pub(crate) enum NextBatch {
     WaitingForStorageWrites {
         since_ms: f64,
     },
-    Building {
-        reorg_epoch: u64,
-    },
+    Building,
 }
 
 impl HandlerThread {
@@ -224,13 +222,12 @@ impl IndexerState {
             .unwrap_or_default()
     }
 
-    fn is_processing_paused(&self) -> bool {
-        self.stopped || self.reorg.is_resolving()
-    }
-
-    /// The step the run owes once no batch is in flight.
+    /// The step the run owes once no batch is in flight. None while a reorg
+    /// resolves: its chain is about to have blocks to process again.
     fn owed_run_step(&self, lent: &Lent) -> Option<RunStep> {
-        if self.phase == Phase::CaughtUp {
+        if self.is_resolving_reorg() {
+            None
+        } else if self.phase == Phase::CaughtUp {
             Some(RunStep::FinalizingBackfill)
         } else if self.all_processed_to_end_block()
             && !lent.settings.keep_process_alive
@@ -266,9 +263,10 @@ impl IndexerState {
     /// in JavaScript already, the next is built ahead only once enough items
     /// wait to fill it: at the head it takes what lands meanwhile instead.
     fn continue_handler_thread(&mut self, lent: &Lent, thread_index: usize) {
-        if self.is_processing_paused()
+        if self.stopped
             || self.run_step.is_some()
             || self.handler_threads[thread_index].next_batch != NextBatch::NotStarted
+            || !self.may_build(thread_index)
         {
             return;
         }
@@ -304,14 +302,31 @@ impl IndexerState {
             )
     }
 
-    /// The thread's chains but one that is leaving it.
+    /// Not while a rollback has the thread to itself, or takes back every
+    /// chain of it.
+    fn may_build(&self, thread_index: usize) -> bool {
+        !self.is_held_by_rollback(thread_index)
+            && self.chains_to_build_from(thread_index).next().is_some()
+    }
+
+    pub(super) fn is_held_by_rollback(&self, thread_index: usize) -> bool {
+        self.handler_threads[thread_index]
+            .chain_indexes
+            .iter()
+            .any(|&chain_index| self.chains[chain_index].reorg.holds_handler_thread())
+    }
+
+    /// The thread's chains but one that is leaving it and those a reorg takes
+    /// back.
     fn chains_to_build_from(&self, thread_index: usize) -> impl Iterator<Item = usize> {
         let leaving = self.chain_move.map(|chain_move| chain_move.chain_index);
         self.handler_threads[thread_index]
             .chain_indexes
             .iter()
             .copied()
-            .filter(move |&chain_index| Some(chain_index) != leaving)
+            .filter(move |&chain_index| {
+                Some(chain_index) != leaving && !self.is_rolling_back(chain_index)
+            })
     }
 
     /// The events the chain still has to index, as its density so far says.
@@ -340,10 +355,8 @@ impl IndexerState {
         {
             return;
         }
-        let Some(to_thread_index) = self
-            .handler_threads
-            .iter()
-            .position(|thread| self.has_nothing_to_run(lent, thread))
+        let Some(to_thread_index) = (0..self.handler_threads.len())
+            .position(|thread_index| self.has_nothing_to_run(lent, thread_index))
         else {
             return;
         };
@@ -352,7 +365,9 @@ impl IndexerState {
             .chain_indexes
             .iter()
             .map(|&chain_index| (chain_index, self.ready_item_count(lent, chain_index)))
-            .filter(|&(_, ready_items)| ready_items >= batch_size)
+            .filter(|&(chain_index, ready_items)| {
+                ready_items >= batch_size && !self.is_rolling_back(chain_index)
+            })
             .collect();
         if busy_chains.len() < 2 {
             return;
@@ -390,8 +405,10 @@ impl IndexerState {
         self.finish_chain_move(lent);
     }
 
-    fn has_nothing_to_run(&self, lent: &Lent, thread: &HandlerThread) -> bool {
+    fn has_nothing_to_run(&self, lent: &Lent, thread_index: usize) -> bool {
+        let thread = &self.handler_threads[thread_index];
         thread.is_idle()
+            && !self.is_held_by_rollback(thread_index)
             && !thread.chain_indexes.iter().any(|&chain_index| {
                 self.chains[chain_index].has_ready_item(&lent.chains[chain_index])
             })
@@ -464,9 +481,12 @@ impl IndexerState {
     }
 
     /// Only a write can free the room the next batch needs, and with no batch
-    /// queued the next batch is what the next write takes. A reorg stops the
-    /// wait: its rollback drains the queue.
+    /// queued the next batch is what the next write takes.
     fn build_if_room(&mut self, lent: &Lent, thread_index: usize) {
+        if !self.may_build(thread_index) {
+            self.end_storage_wait(thread_index, lent.now_ms);
+            return;
+        }
         let queue = &self.commits.queue;
         let has_room =
             !queue.has_queued_batch() || queue.staged_rows() < lent.in_memory_objects_target;
@@ -482,9 +502,7 @@ impl IndexerState {
         }
         thread.processing_requested = false;
         self.end_storage_wait(thread_index, lent.now_ms);
-        self.handler_threads[thread_index].next_batch = NextBatch::Building {
-            reorg_epoch: self.reorg_epoch,
-        };
+        self.handler_threads[thread_index].next_batch = NextBatch::Building;
         // The transitions that follow advance the chains for the next round;
         // this batch is made and processed against them as they are now.
         let chains: Vec<ChainBeforeBatch> = self
@@ -498,7 +516,7 @@ impl IndexerState {
         });
     }
 
-    fn end_storage_wait(&mut self, thread_index: usize, now_ms: f64) {
+    pub(super) fn end_storage_wait(&mut self, thread_index: usize, now_ms: f64) {
         let next_batch = &mut self.handler_threads[thread_index].next_batch;
         if let NextBatch::WaitingForStorageWrites { since_ms } = *next_batch {
             *next_batch = NextBatch::NotStarted;
@@ -513,10 +531,9 @@ impl IndexerState {
         thread_index: usize,
         built: Result<Batch, Option<String>>,
     ) {
-        let NextBatch::Building { reorg_epoch } = self.handler_threads[thread_index].next_batch
-        else {
+        if self.handler_threads[thread_index].next_batch != NextBatch::Building {
             return;
-        };
+        }
         self.handler_threads[thread_index].next_batch = NextBatch::NotStarted;
         let batch = match built {
             Ok(batch) => batch,
@@ -530,9 +547,18 @@ impl IndexerState {
                 self.chains[chain_index].counters.parse_seconds += chain_items.parse_seconds;
             }
         }
-        // A reorg that began, or a stop, while the items were built removed
-        // or replaced what they were built from.
-        if self.is_reorg_stale(reorg_epoch) {
+        if self.stopped {
+            return;
+        }
+        // A reorg found while it was built takes back blocks of it: built
+        // again from the thread's other chains. The rollback waits for the
+        // thread, so the reorg is still resolving.
+        let has_rolled_back_chain = batch.progressed_chains.iter().any(|after| {
+            lent.chain_index(after.chain_id)
+                .is_some_and(|chain_index| self.is_rolling_back(chain_index))
+        });
+        if has_rolled_back_chain {
+            self.handler_threads[thread_index].processing_requested = true;
             self.batch_ended(lent, thread_index, false);
             return;
         }
@@ -632,10 +658,9 @@ impl IndexerState {
         }
         self.write_commit(lent, commit);
         self.processed_batches_count += 1;
-        // Progress applied during a reorg too, so the rollback diff is
-        // computed against it; the thread then hands off to the rollback. A
-        // stopped run writes nothing more, so it has nothing to finalize or
-        // exit after.
+        // Progress applied to a chain a reorg takes back too, so the rollback
+        // diff is computed against it. A stopped run writes nothing more, so
+        // it has nothing to finalize or exit after.
         self.apply_batch_progress(lent, &batch);
         self.batch_ended(lent, thread_index, true);
     }
@@ -652,12 +677,11 @@ impl IndexerState {
     /// was asked for again; otherwise it idles until a producer kicks it.
     fn batch_ended(&mut self, lent: &Lent, thread_index: usize, progressed: bool) {
         self.handler_threads[thread_index].processing_requested |= progressed;
-        if self.is_processing_paused() {
-            // A reorg detected mid-batch parks its rollback until processing
-            // is idle.
-            self.advance_rollback(lent);
+        if self.stopped {
             return;
         }
+        // One may wait for this thread to end its batches.
+        self.advance_rollbacks(lent);
         // Resumed from storage, everything may already be processed.
         self.report_finished(lent.chains);
         match self.owed_run_step(lent) {
@@ -683,6 +707,7 @@ impl IndexerState {
     /// Auto-exit reached the head with no event to set its end block at.
     fn has_found_no_events(&self, lent: &Lent) -> bool {
         lent.settings.exit_after_first_event_block
+            && !self.is_resolving_reorg()
             && self
                 .chains
                 .iter()
@@ -690,15 +715,14 @@ impl IndexerState {
     }
 
     /// Only a stall on fetching while some chain of the thread still has
-    /// blocks to bring in: otherwise it idles at the tip.
+    /// blocks to bring in: otherwise it idles at the tip, or waits for a
+    /// rollback.
     fn mark_stalled_on_fetch(&mut self, lent: &Lent, thread_index: usize) {
+        let is_fetching = self
+            .chains_to_build_from(thread_index)
+            .any(|chain_index| !self.chains[chain_index].fetch.is_fetching_at_head());
         let thread = &mut self.handler_threads[thread_index];
-        if thread.is_idle()
-            && !thread
-                .chain_indexes
-                .iter()
-                .all(|&chain_index| self.chains[chain_index].fetch.is_fetching_at_head())
-        {
+        if thread.is_idle() && is_fetching {
             thread.stalled_on_fetch.mark(lent.now_ms);
         }
     }
@@ -717,8 +741,8 @@ impl IndexerState {
                 self.run_step = None;
                 // A reorg found while it drained parks a rollback to recover
                 // instead.
-                if self.reorg.is_resolving() {
-                    self.advance_rollback(lent);
+                if self.is_resolving_reorg() {
+                    self.advance_rollbacks(lent);
                 } else {
                     self.has_exited = true;
                     self.tasks.push(Task::TellExit);
@@ -743,12 +767,11 @@ impl IndexerState {
     /// step owed.
     fn run_step_ended(&mut self, lent: &Lent) {
         for thread_index in 0..self.handler_threads.len() {
-            if self.is_processing_paused() || self.run_step.is_some() {
+            if self.stopped || self.run_step.is_some() {
                 break;
             }
             self.batch_ended(lent, thread_index, true);
         }
-        self.advance_rollback(lent);
     }
 
     fn start_run_step(&mut self, lent: &Lent, step: RunStep) {
@@ -805,17 +828,11 @@ impl IndexerState {
         self.commits_moved(lent);
     }
 
-    /// Nothing waits on a write while a reorg resolves or once the run
-    /// stopped: its rollback drains the queue, or nothing more is written.
-    pub(super) fn abandon_storage_waits(&mut self, now_ms: f64) {
+    /// The run stopped: a wait on writes is never answered.
+    pub(super) fn stop_processing(&mut self, now_ms: f64) {
         for thread_index in 0..self.handler_threads.len() {
             self.end_storage_wait(thread_index, now_ms);
         }
-    }
-
-    /// The run stopped: a wait on writes is never answered.
-    pub(super) fn stop_processing(&mut self, now_ms: f64) {
-        self.abandon_storage_waits(now_ms);
         self.run_step = None;
     }
 }

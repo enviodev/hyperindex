@@ -13,8 +13,8 @@ type t<'entity> =
 
 @get
 external getEntityId: t<'entity> => EntityId.t = "entityId"
-// The chain of a `Block`. A marker belongs to no chain and carries `noChainId`,
-// which nothing reads.
+// The chain of a `Block`, or the one whose rollback made a `RollbackDiff`. A
+// `LoadedFromDb` row carries `noChainId`, which nothing reads.
 @get
 external getChainId: t<'entity> => ChainId.t = "chainId"
 @get

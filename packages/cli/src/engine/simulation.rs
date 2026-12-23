@@ -21,10 +21,10 @@ use super::batch::{self, ChainBeforeBatch};
 use super::commit_executor::PreparedWrite;
 use super::commits::{BatchCommit, ChainMeta, CheckpointIds, Commit, Frontier, Sequence};
 use super::history::HistoryPolicy;
-use super::process::{BatchRun, HandlerThread};
+use super::process::{BatchRun, HandlerThread, RunStep};
 use super::prune::PrunableEntity;
 use super::rollback::{LoadRollback, ProgressDiff, RollbackRead, RollbackReadDone};
-use super::state::{ChainStart, ChainState, IndexerState, QueuedCommit};
+use super::state::{ChainStart, ChainState, IndexerState, QueuedCommit, Reorg};
 use super::tasks::{Lent, Outcome, Task};
 use super::write::{PruneRun, WriteAttempt, WriteFailure, WritePayload, Written};
 use crate::address_store::AddressSet;
@@ -368,6 +368,22 @@ enum Outstanding {
     RunBatch(Box<BatchRun>),
 }
 
+impl Outstanding {
+    fn name(&self) -> &'static str {
+        match self {
+            Outstanding::WaitForBlock { .. } => "a wait for a block",
+            Outstanding::Query { .. } => "a query",
+            Outstanding::FindReorgDepth { .. } => "a reorg depth search",
+            Outstanding::ReadRollback(_) => "a storage read for a rollback",
+            Outstanding::LoadRollback(_) => "the load of a rollback",
+            Outstanding::Write { .. } => "a write",
+            Outstanding::Prune(_) => "a prune",
+            Outstanding::BuildBatch { .. } => "the build of a batch",
+            Outstanding::RunBatch(_) => "a batch",
+        }
+    }
+}
+
 struct Simulation {
     setup: Setup,
     settings: ProcessingSettings,
@@ -391,6 +407,11 @@ struct Simulation {
     has_refused_a_write: bool,
     /// Runs the batch building, the one thing here that is really built.
     runtime: tokio::runtime::Runtime,
+}
+
+fn is_fetch_of(task: &Outstanding, of_chain_index: usize) -> bool {
+    matches!(task, Outstanding::WaitForBlock { chain_index, .. } | Outstanding::Query { chain_index, .. }
+        if *chain_index == of_chain_index)
 }
 
 fn is_batch_of(task: &Outstanding, thread_index: usize) -> bool {
@@ -756,9 +777,12 @@ impl Simulation {
                 chain_id,
             } => {
                 let from = &self.state.handler_threads[from_thread_index];
+                let chain_index = self.chain_index(chain_id);
                 assert!(
-                    self.state.reorg == super::state::Reorg::None
-                        && from.pending_rollback.is_none(),
+                    !self.state.is_rolling_back(chain_index)
+                        && from.pending_rollback.as_ref().is_none_or(|pending| {
+                            !pending.floors.checkpoints.contains_key(&chain_id)
+                        }),
                     "chain {chain_id} moved with a rollback of it not written"
                 );
                 assert_eq!(
@@ -769,14 +793,23 @@ impl Simulation {
                 return;
             }
             Task::ReadRollback(read) => {
-                self.assert_none_out("storage read for a rollback", |task| {
-                    matches!(
-                        task,
-                        Outstanding::Write { .. }
-                            | Outstanding::Prune(_)
-                            | Outstanding::BuildBatch { .. }
-                            | Outstanding::RunBatch(_)
-                    )
+                let own_thread = self.state.handler_thread_of(read.chain_index);
+                self.assert_none_out("storage read for a rollback", |task| match task {
+                    Outstanding::Write { moved, .. } => self.is_any_taken_back_by(&read, moved),
+                    Outstanding::BuildBatch { thread_index, .. } => *thread_index == own_thread,
+                    Outstanding::RunBatch(run) => run.thread_index == own_thread,
+                    Outstanding::WaitForBlock { .. }
+                    | Outstanding::Query { .. }
+                    | Outstanding::FindReorgDepth { .. } => false,
+                    Outstanding::ReadRollback(other) => other
+                        .chain_ids
+                        .iter()
+                        .any(|chain_id| read.chain_ids.contains(chain_id)),
+                    Outstanding::LoadRollback(load) => load
+                        .committed_blocks
+                        .iter()
+                        .any(|(chain_id, _)| read.chain_ids.contains(chain_id)),
+                    Outstanding::Prune(_) => true,
                 });
                 Outstanding::ReadRollback(read)
             }
@@ -786,17 +819,32 @@ impl Simulation {
                 let is_rollback_out =
                     matches!(&self.writing, Some(Commit::Batch(batch)) if batch.rollback.is_some());
                 assert!(!is_rollback_out, "pruned beside a rollback's write");
+                self.assert_none_out("a prune", |task| {
+                    matches!(
+                        task,
+                        Outstanding::ReadRollback(_) | Outstanding::LoadRollback(_)
+                    )
+                });
                 Outstanding::Prune(run)
             }
             Task::BuildBatch {
                 thread_index,
                 chains,
                 is_realtime,
-            } => Outstanding::BuildBatch {
-                thread_index,
-                chains,
-                is_realtime,
-            },
+            } => {
+                for chain in &chains {
+                    assert!(
+                        !self.state.is_rolling_back(self.chain_index(chain.chain_id)),
+                        "built a batch of chain {}, which a reorg takes back",
+                        chain.chain_id
+                    );
+                }
+                Outstanding::BuildBatch {
+                    thread_index,
+                    chains,
+                    is_realtime,
+                }
+            }
             Task::RunBatch(run) => {
                 self.start_run(&run);
                 Outstanding::RunBatch(run)
@@ -819,22 +867,33 @@ impl Simulation {
         self.outstanding.push(started);
     }
 
+    fn chain_index(&self, chain_id: u64) -> usize {
+        self.chains
+            .iter()
+            .position(|chain| chain.config.chain_id == chain_id)
+            .unwrap()
+    }
+
+    fn is_any_taken_back_by(&self, read: &RollbackRead, moved: &Frontier) -> bool {
+        self.state
+            .chains_rolled_back_with(read.chain_index)
+            .any(|chain_index| moved.contains_key(&chain_id_at(chain_index)))
+    }
+
     fn assert_none_out(&self, doing: &str, is_conflict: impl Fn(&Outstanding) -> bool) {
-        assert!(
-            !self.outstanding.iter().any(is_conflict),
-            "{doing} beside work it conflicts with"
-        );
+        if let Some(conflicting) = self.outstanding.iter().find(|task| is_conflict(task)) {
+            panic!("{doing} beside {}", conflicting.name());
+        }
     }
 
     fn start_write(&mut self, attempt: WriteAttempt) -> Outstanding {
-        // The metadata is nothing a rollback reads.
-        let is_batch = matches!(attempt.commit, WritePayload::Queued(Commit::Batch(_)));
         // A retry goes on beside the prune its first attempt started with.
         let is_first_attempt = matches!(attempt.commit, WritePayload::Queued(_));
         self.assert_none_out("a write", |task| {
             matches!(task, Outstanding::Write { .. })
                 || (is_first_attempt && matches!(task, Outstanding::Prune(_)))
-                || (is_batch && matches!(task, Outstanding::ReadRollback(_)))
+                || matches!(task, Outstanding::ReadRollback(read)
+                    if self.is_any_taken_back_by(read, &attempt.moved))
         });
         match attempt.commit {
             WritePayload::Queued(commit) => {
@@ -857,7 +916,10 @@ impl Simulation {
     fn start_run(&mut self, run: &BatchRun) {
         self.assert_none_out("a batch", |task| match task {
             Outstanding::BuildBatch { thread_index, .. } => *thread_index == run.thread_index,
-            Outstanding::ReadRollback(_) | Outstanding::LoadRollback(_) => true,
+            Outstanding::ReadRollback(read) => {
+                self.state.handler_thread_of(read.chain_index) == run.thread_index
+            }
+            Outstanding::LoadRollback(load) => load.thread_index == run.thread_index,
             Outstanding::WaitForBlock { .. }
             | Outstanding::Query { .. }
             | Outstanding::FindReorgDepth { .. }
@@ -1014,12 +1076,14 @@ impl Simulation {
                         .find_latest_block_with_matching_hash(&page_of(&blocks), scanned),
                 }
             }
-            Outstanding::ReadRollback(read) => {
-                Outcome::RollbackRead(Box::new(self.storage.read_rollback(&read)))
-            }
+            Outstanding::ReadRollback(read) => Outcome::RollbackRead {
+                chain_index: read.chain_index,
+                done: Box::new(self.storage.read_rollback(&read)),
+            },
             Outstanding::LoadRollback(load) => {
                 self.ran_to.extend(load.committed_blocks);
                 Outcome::RollbackLoaded {
+                    chain_index: load.chain_index,
                     cancelled_at: self.now_ms,
                 }
             }
@@ -1135,12 +1199,36 @@ impl Simulation {
 
     /// The chains stand still and everything is answered, until nothing is
     /// left to do but wait for the next block.
+    /// Answers the chain's fetches until one shows its reorg.
+    fn answer_until_depth_search(&mut self, chain_index: usize) {
+        for _ in 0..100 {
+            let fetch = self
+                .outstanding
+                .iter()
+                .position(|task| is_fetch_of(task, chain_index));
+            self.answer(fetch.unwrap(), How::Fully);
+            if self
+                .outstanding
+                .iter()
+                .any(|task| matches!(task, Outstanding::FindReorgDepth { .. }))
+            {
+                return;
+            }
+        }
+        panic!("chain {chain_index} found no reorg");
+    }
+
     fn settle(&mut self) {
+        self.settle_but(|_| false);
+    }
+
+    /// The same, with the tasks held left unanswered.
+    fn settle_but(&mut self, is_held: impl Fn(&Outstanding) -> bool) {
         for _ in 0..20_000 {
             let answerable = self.outstanding.iter().position(|task| {
                 let is_waiting = matches!(task, Outstanding::WaitForBlock { chain_index, known_height, .. }
                     if self.blockchains[*chain_index].height() <= *known_height);
-                !is_waiting
+                !is_waiting && !is_held(task)
             });
             if let Some(task) = answerable {
                 self.answer(task, How::Fully);
@@ -1259,6 +1347,133 @@ fn a_handler_thread_out_of_work_takes_a_chain_over() {
             vec![vec![2], vec![0, 1]],
             vec![30, 1, 30],
         )
+    );
+}
+
+/// Where each chain got to while the first one's sources are asked how deep a
+/// reorg goes, and once they answered.
+fn around_a_depth_search(shared_sequence: bool, handler_threads: u8) -> (Vec<i64>, Vec<i64>) {
+    let mut simulation = Simulation::new(Setup {
+        heights: vec![10, 10],
+        shared_sequence,
+        handler_threads,
+        max_reorg_depth: 5,
+        batch_size: 2,
+        in_memory_objects_target: 100,
+        end_block: None,
+    });
+    simulation.settle();
+    let progress = |simulation: &Simulation| (0..2).map(|index| simulation.held(index).0).collect();
+    simulation.run(Event::Fork { chain: 0, depth: 2 });
+    simulation.grow(1, 20);
+    // The reorg first: under a shared sequence it stops the other chain.
+    simulation.answer_until_depth_search(0);
+    simulation.settle_but(|task| matches!(task, Outstanding::FindReorgDepth { .. }));
+    let while_searching = progress(&simulation);
+    simulation.settle();
+    (while_searching, progress(&simulation))
+}
+
+#[test]
+fn a_reorg_stops_only_the_chains_it_takes_back() {
+    let resolved = vec![11, 20];
+    assert_eq!(
+        (
+            around_a_depth_search(false, 1),
+            around_a_depth_search(false, 2),
+            around_a_depth_search(true, 1),
+        ),
+        (
+            (vec![10, 20], resolved.clone()),
+            (vec![10, 20], resolved.clone()),
+            (vec![10, 10], resolved),
+        )
+    );
+}
+
+// The chain has nothing unwritten when its second reorg is found, and then the
+// batch being built of the other chain takes its first rollback along.
+#[test]
+fn a_rollback_waits_for_the_write_that_carries_the_chain_s_earlier_one() {
+    let mut simulation = Simulation::new(Setup {
+        heights: vec![10, 10],
+        shared_sequence: false,
+        handler_threads: 1,
+        max_reorg_depth: 5,
+        batch_size: 2,
+        in_memory_objects_target: 100,
+        end_block: None,
+    });
+    simulation.settle();
+    let is_fetch = |task: &Outstanding| is_fetch_of(task, 0);
+    let is_build = |task: &Outstanding| matches!(task, Outstanding::BuildBatch { .. });
+    let is_write = |task: &Outstanding| matches!(task, Outstanding::Write { .. });
+
+    simulation.run(Event::Fork { chain: 0, depth: 2 });
+    simulation.answer_until_depth_search(0);
+    simulation.settle_but(is_fetch);
+    simulation.grow(1, 20);
+    simulation.settle_but(|task| is_fetch(task) || is_build(task));
+    // Asked for before the new blocks were fetched, so it comes out empty.
+    let empty_build = simulation.outstanding.iter().position(is_build);
+    simulation.answer(empty_build.unwrap(), How::Fully);
+    simulation.settle_but(|task| is_fetch(task) || is_build(task));
+
+    simulation.run(Event::Fork { chain: 0, depth: 4 });
+    simulation.answer_until_depth_search(0);
+    simulation.settle_but(is_build);
+    // Starting the read beside this write fails the simulation.
+    simulation.settle_but(is_write);
+    let carries_the_first =
+        matches!(&simulation.writing, Some(Commit::Batch(batch)) if batch.rollback.is_some());
+    let is_waiting = matches!(
+        simulation.state.chains[0].reorg,
+        Reorg::WaitingForHandlerThread { .. }
+    );
+    simulation.settle();
+    assert_eq!(
+        (
+            carries_the_first,
+            is_waiting,
+            simulation.state.counters.rollback_count
+        ),
+        (true, true, 2)
+    );
+}
+
+// Auto-exit sets its end block while queries past it are in flight, and one of
+// those can still show a reorg.
+#[test]
+fn the_run_ends_once_its_last_write_lands_unless_a_reorg_was_found_meanwhile() {
+    let exits_after_the_last_write = |reorg: Reorg| {
+        let mut simulation = Simulation::new(Setup {
+            heights: vec![5],
+            shared_sequence: false,
+            handler_threads: 1,
+            max_reorg_depth: 1,
+            batch_size: 10,
+            in_memory_objects_target: 100,
+            end_block: Some(5),
+        });
+        simulation.state.run_step = Some(RunStep::WritingBeforeExit);
+        simulation.decide(|state, lent| {
+            state.stage_chain_meta_rows(lent.chains);
+            state.write_commit(lent, Commit::ChainMeta(Vec::new()));
+        });
+        simulation.state.chains[0].reorg = reorg;
+        let write = simulation
+            .outstanding
+            .iter()
+            .position(|task| matches!(task, Outstanding::Write { .. }));
+        simulation.answer(write.unwrap(), How::Fully);
+        simulation.exits
+    };
+    assert_eq!(
+        (
+            exits_after_the_last_write(Reorg::None),
+            exits_after_the_last_write(Reorg::FindingDepth),
+        ),
+        (1, 0)
     );
 }
 

@@ -15,71 +15,74 @@ let makeEffectState = () =>
   )
 
 describe("EffectState rollback", () => {
-  it("clears the cache in place but keeps stats and the rate-limit window", t => {
-    let self = makeEffectState()
-    let effect = makeEffect(
-      ~name="withRateLimit",
-      ~rateLimit=Enable({calls: 5, per: Milliseconds(1000)}),
-    )
-    let table = self->EffectState.getTable(~effect, ~scope=CrossChain)
+  it(
+    "drops the rolled back chain's outputs in place but keeps stats and the rate-limit window",
+    t => {
+      let self = makeEffectState()
+      let effect = makeEffect(
+        ~name="withRateLimit",
+        ~rateLimit=Enable({calls: 5, per: Milliseconds(1000)}),
+      )
+      let table = self->EffectState.getTable(~effect, ~scope=CrossChain)
 
-    // Survivors: monotonic metric counters and the consumed rate-limit budget.
-    table.stats->EffectState.queueEnqueued(~count=4)
-    table.stats->EffectState.recordRetriedFailure->ignore
-    table.stats->EffectState.recordTimeout
-    table->EffectState.recordInvalidation
-    table->EffectState.commitCacheCount(~count=3)
-    let grantedBefore = table->EffectState.takeRateLimitSlots(~wanted=3)
+      // Survivors: monotonic metric counters and the consumed rate-limit budget.
+      table.stats->EffectState.queueEnqueued(~count=4)
+      table.stats->EffectState.recordRetriedFailure->ignore
+      table.stats->EffectState.recordTimeout
+      table->EffectState.recordInvalidation
+      table->EffectState.commitCacheCount(~count=3)
+      let grantedBefore = table->EffectState.takeRateLimitSlots(~wanted=3)
 
-    // Cache-derived fields, all expected to reset.
-    table.idsToStore = ["a"]
-    table.changesCount = 5.
-    table.dict->Dict.set(
-      "a",
-      {
-        output: "out"->(Utils.magic: string => Internal.effectOutput),
-        chainId: 1->ChainId.fromInt,
-        block: Block(0),
-      },
-    )
+      table.idsToStore = ["a", "b"]
+      table.changesCount = 2.
+      [("a", 1), ("b", 2)]->Array.forEach(
+        ((key, chainId)) =>
+          table.dict->Dict.set(
+            key,
+            {
+              output: "out"->(Utils.magic: string => Internal.effectOutput),
+              chainId: chainId->ChainId.fromInt,
+              block: Block(0),
+            },
+          ),
+      )
 
-    self->EffectState.resetForRollback
+      self->EffectState.forgetChains(~chainIds=[1->ChainId.fromInt])
 
-    let sameTable = self->EffectState.getTable(~effect, ~scope=CrossChain)
-    t.expect((
-      sameTable === table,
-      sameTable.idsToStore,
-      sameTable.changesCount,
-      sameTable.invalidationsCount,
-      sameTable.dict->Dict.keysToArray,
-      (grantedBefore, sameTable->EffectState.takeRateLimitSlots(~wanted=5)),
-      self->EffectState.toMetrics,
-    )).toEqual((
-      true,
-      [],
-      0.,
-      0,
-      [],
-      (3, 2),
-      [
-        {
-          HostCounters.effect: "withRateLimit",
-          scope: "crossChain",
-          callSeconds: 0.,
-          callSecondsTotal: 0.,
-          callCount: 0.,
-          activeCallsCount: 0,
-          queueCount: 4,
-          queueWaitSeconds: 0.,
-          invalidationsCount: 1.,
-          cacheCount: Some(3),
-          cacheCountAtStart: 0,
-          retryCount: 1.,
-          timeoutCount: 1.,
-        },
-      ],
-    ))
-  })
+      let sameTable = self->EffectState.getTable(~effect, ~scope=CrossChain)
+      t.expect((
+        sameTable === table,
+        sameTable.idsToStore,
+        sameTable.changesCount,
+        sameTable.dict->Dict.keysToArray,
+        (grantedBefore, sameTable->EffectState.takeRateLimitSlots(~wanted=5)),
+        self->EffectState.toMetrics,
+      )).toEqual((
+        true,
+        ["b"],
+        1.,
+        ["b"],
+        (3, 2),
+        [
+          {
+            HostCounters.effect: "withRateLimit",
+            scope: "crossChain",
+            callSeconds: 0.,
+            callSecondsTotal: 0.,
+            callCount: 0.,
+            activeCallsCount: 0,
+            queueCount: 4,
+            queueWaitSeconds: 0.,
+            invalidationsCount: 1.,
+            cacheCount: Some(3),
+            cacheCountAtStart: 0,
+            retryCount: 1.,
+            timeoutCount: 1.,
+          },
+        ],
+      ))
+    },
+  )
 })
 
 describe("EffectState unregistered cache count", () => {

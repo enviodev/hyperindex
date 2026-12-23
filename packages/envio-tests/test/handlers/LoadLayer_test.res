@@ -1039,10 +1039,7 @@ chains:
     let _ = await call(~scope=Chain(1->ChainId.fromInt), ~input="a")
 
     // A reorg wipes the effect in-mem tables (HostState.beginRollback).
-    hostState->HostState.beginRollback(
-      ~bounds={chainIds: [], checkpointIds: []},
-      ~committedProgress=[],
-    )
+    hostState.effectState->EffectState.forgetChains(~chainIds=config.chainMap->ChainMap.keys)
 
     // The window hasn't elapsed, so the budget must still be spent: the next
     // call is queued (not run) rather than getting a fresh budget from the reset.

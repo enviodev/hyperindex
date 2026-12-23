@@ -40,12 +40,14 @@ pub(crate) struct ContractRegisterRan {
 
 impl IndexerState {
     /// Starts a run over the chain's backlog, unless one is in flight, the
-    /// backlog is empty, the run stopped or a reorg is resolving.
+    /// backlog is empty, the run stopped or a reorg takes the chain back.
     pub(super) fn start_contract_register(&mut self, chain_index: usize) {
         let thread_index = self.handler_thread_of(chain_index);
-        let fetch_state = &mut self.chains[chain_index].fetch;
+        let is_rolling_back = self.is_rolling_back(chain_index);
+        let chain_state = &mut self.chains[chain_index];
+        let fetch_state = &mut chain_state.fetch;
         if self.stopped
-            || self.reorg.is_resolving()
+            || is_rolling_back
             || fetch_state.contract_register_backlog.is_empty()
             || fetch_state.is_registering_contracts()
         {
@@ -57,7 +59,7 @@ impl IndexerState {
                 thread_index,
                 chain_index,
                 block_numbers,
-                reorg_epoch: self.reorg_epoch,
+                reorg_epoch: chain_state.reorg_epoch,
             }));
     }
 
@@ -75,7 +77,7 @@ impl IndexerState {
                 return;
             }
         };
-        let stale = self.is_reorg_stale(run.reorg_epoch);
+        let stale = self.is_reorg_stale(chain_index, run.reorg_epoch);
         let chain = &lent.chains[chain_index];
         let chain_state = &mut self.chains[chain_index];
         chain.logger.log(

@@ -1,13 +1,14 @@
 //! All of the run's state, in one value behind the engine's one lock: the
-//! phase, a reorg being resolved, where each handler thread is, the epochs that make stale
-//! work drop, and each chain's fetch and processing state. Fetching keeps
+//! phase, where each handler thread is, and each chain's fetch and processing
+//! state, a reorg being resolved included. Fetching keeps
 //! none: it plans, executes and applies on what the engine lends it.
 
 use std::collections::BTreeMap;
+use std::ops::Range;
 
 use super::batch::Batch;
 use super::checkpoints::SafeCheckpointTracking;
-use super::commits::{CheckpointIds, Commit, CommitQueue, StagedPart};
+use super::commits::{CheckpointIds, Commit, CommitQueue, Sequence, StagedPart};
 use super::host::RuntimeActivity;
 use super::process::{ChainMove, HandlerThread, RunStep};
 use super::prune::PruneSchedule;
@@ -36,31 +37,27 @@ pub(crate) enum Phase {
     Realtime,
 }
 
-/// A reorg being resolved: from its detection until JavaScript has loaded
-/// what its rollback restores, fetching plans nothing and processing runs no
-/// batch. `rollback.rs` moves it on.
+/// A reorg of a chain being resolved: from its detection until JavaScript has
+/// loaded what its rollback restores, nothing is fetched and no batch is run
+/// of the chains it takes back. Every other chain goes on. `rollback.rs` moves
+/// it on.
 #[derive(Debug, PartialEq)]
 pub(crate) enum Reorg {
     None,
     /// The chain's sources are asked for the hashes below the reorg block.
-    FindingDepth {
-        chain_id: u64,
-    },
-    /// Waits for the batches in flight to end.
-    FoundDepth {
-        chain_id: u64,
+    FindingDepth,
+    /// Waits for the chain's batches built so far to run and be written.
+    WaitingForChainWrites {
         target_block_number: i64,
     },
-    /// Waits for the writes owed to land. `started_ms` is when the rollback
-    /// started, for its duration counter.
-    Draining {
-        chain_id: u64,
+    /// From here on the chain's handler thread starts no batch, and storage
+    /// no prune. Waits for those going on, of other chains, to end.
+    WaitingForHandlerThread {
         target_block_number: i64,
-        started_ms: f64,
     },
-    /// Storage is read for where the rollback lands.
+    /// Storage is read for where the rollback lands. `started_ms` is when the
+    /// rollback started, for its duration counter.
     ReadingRollbackFromStorage {
-        chain_id: u64,
         target_block_number: i64,
         started_ms: f64,
     },
@@ -74,6 +71,17 @@ pub(crate) enum Reorg {
 impl Reorg {
     pub(crate) fn is_resolving(&self) -> bool {
         !matches!(self, Reorg::None)
+    }
+
+    /// The rollback has the chain's handler thread to itself, or waits for
+    /// that. No prune starts meanwhile either.
+    pub(crate) fn holds_handler_thread(&self) -> bool {
+        match self {
+            Reorg::None | Reorg::FindingDepth | Reorg::WaitingForChainWrites { .. } => false,
+            Reorg::WaitingForHandlerThread { .. }
+            | Reorg::ReadingRollbackFromStorage { .. }
+            | Reorg::LoadingRollbackInJavaScript { .. } => true,
+        }
     }
 }
 
@@ -248,6 +256,15 @@ pub(crate) struct ChainCounters {
 /// what it has committed.
 pub(crate) struct ChainState {
     pub(crate) fetch: FetchState,
+    /// The reorg found on this chain. `IndexerState::is_rolling_back` says
+    /// whether another chain's takes this one back too.
+    pub(crate) reorg: Reorg,
+    /// The chain's in-flight fetches and new-block waits. A reorg moves it on:
+    /// a response or a wait carrying an older one is dropped.
+    pub(crate) fetch_epoch: u64,
+    /// The chain's contractRegister runs. A reorg moves it on: one started on
+    /// an older one drops its result, since the rollback changed what it read.
+    pub(crate) reorg_epoch: u64,
     /// Where builds read from: the last block a batch has taken.
     pub(crate) processing_block_number: i64,
     /// Chain-wide events/block, smoothed per batch. None until the chain has
@@ -284,6 +301,9 @@ impl ChainState {
     pub(crate) fn new(fetch: FetchState, facts: ProcessingFacts, start: ChainStart) -> ChainState {
         ChainState {
             fetch,
+            reorg: Reorg::None,
+            fetch_epoch: 0,
+            reorg_epoch: 0,
             processing_block_number: facts.processing_block_number,
             chain_density: facts.chain_density,
             is_in_reorg_threshold: facts.is_in_reorg_threshold,
@@ -307,29 +327,30 @@ impl ChainState {
             is_in_reorg_threshold: self.is_in_reorg_threshold,
         }
     }
+
+    /// Drops in-flight fetches and waiters, and the pending queries with
+    /// them: a response carrying the old epoch is discarded before it can
+    /// retire its query, and a partition that still holds one never asks for
+    /// another range. The contractRegister run in flight registers nothing.
+    pub(crate) fn invalidate_work_in_flight(&mut self) {
+        self.fetch_epoch += 1;
+        self.reorg_epoch += 1;
+        self.fetch.reset_pending_queries();
+    }
 }
 
 pub(crate) struct IndexerState {
     pub(crate) phase: Phase,
-    pub(crate) reorg: Reorg,
     pub(crate) commits: Commits,
     /// At least one, each running different chains.
     pub(crate) handler_threads: Vec<HandlerThread>,
-    /// One at a time, and dropped by a reorg.
+    /// One at a time, and dropped by a reorg of the chain.
     pub(crate) chain_move: Option<ChainMove>,
     pub(crate) last_chain_move_ms: f64,
     /// What the whole run does now, with every handler thread idle.
     pub(crate) run_step: Option<RunStep>,
     /// Set once on a fatal error or a stop: every loop stops at it.
     pub(crate) stopped: bool,
-    /// In-flight fetches and new-block waits. Moves on a reorg and on the
-    /// switch to the realtime source: a response or a wait carrying an older
-    /// one is dropped.
-    pub(crate) fetch_epoch: u64,
-    /// Batches and contractRegister runs. Moves on a reorg only: one started
-    /// on an older one drops its result, since the rollback changed what it
-    /// read.
-    pub(crate) reorg_epoch: u64,
     pub(crate) processed_batches_count: u64,
     /// The run has told the host it is over, which it does once: a batch
     /// still in flight, or a step while the host waits for its deliveries to
@@ -358,15 +379,12 @@ impl IndexerState {
             } else {
                 Phase::Backfill
             },
-            reorg: Reorg::None,
             commits: Commits::new(checkpoint_ids),
             handler_threads,
             chain_move: None,
             last_chain_move_ms: 0.,
             run_step: None,
             stopped: false,
-            fetch_epoch: 0,
-            reorg_epoch: 0,
             processed_batches_count: 0,
             has_exited: false,
             counters: RunCounters::default(),
@@ -380,15 +398,37 @@ impl IndexerState {
     }
 
     /// A fetch response or new-block wait is stale once the run stopped or a
-    /// reorg or the realtime switch moved the fetch epoch on.
-    pub(crate) fn is_fetch_stale(&self, fetch_epoch: u64) -> bool {
-        self.stopped || fetch_epoch != self.fetch_epoch
+    /// reorg took its chain back.
+    pub(crate) fn is_fetch_stale(&self, chain_index: usize, fetch_epoch: u64) -> bool {
+        self.stopped || fetch_epoch != self.chains[chain_index].fetch_epoch
     }
 
-    /// A batch or contractRegister run is stale once the run stopped or a
-    /// reorg began since it started.
-    pub(crate) fn is_reorg_stale(&self, reorg_epoch: u64) -> bool {
-        self.stopped || reorg_epoch != self.reorg_epoch
+    /// A contractRegister run is stale once the run stopped or a reorg took
+    /// its chain back since it started.
+    pub(crate) fn is_reorg_stale(&self, chain_index: usize, reorg_epoch: u64) -> bool {
+        self.stopped || reorg_epoch != self.chains[chain_index].reorg_epoch
+    }
+
+    /// The chains a reorg of this one takes back: itself, or every chain when
+    /// one's rows can be made from another's.
+    pub(crate) fn chains_rolled_back_with(&self, chain_index: usize) -> Range<usize> {
+        match self.commits.ids.sequence {
+            Sequence::PerChain => chain_index..chain_index + 1,
+            Sequence::SharedAcrossChains => 0..self.chains.len(),
+        }
+    }
+
+    /// Whether a reorg being resolved takes the chain back.
+    pub(crate) fn is_rolling_back(&self, chain_index: usize) -> bool {
+        self.chains[self.chains_rolled_back_with(chain_index)]
+            .iter()
+            .any(|chain| chain.reorg.is_resolving())
+    }
+
+    /// Whether any chain has a reorg being resolved. The steps the whole run
+    /// takes together wait for it.
+    pub(crate) fn is_resolving_reorg(&self) -> bool {
+        self.chains.iter().any(|chain| chain.reorg.is_resolving())
     }
 
     /// Chains enter the threshold together: the run-wide reading.
@@ -456,7 +496,7 @@ impl IndexerState {
         // A batch applied while a reorg resolves catches nothing up: the
         // rollback rewinds it, and finalizing then would enter realtime
         // before the rolled back blocks are indexed again.
-        if every_chain_caught_up && self.next_item_is_none(chains) && !self.reorg.is_resolving() {
+        if every_chain_caught_up && self.next_item_is_none(chains) && !self.is_resolving_reorg() {
             self.catch_up();
         }
     }
@@ -477,17 +517,6 @@ impl IndexerState {
     pub(crate) fn settle_fetch_stalls(&mut self, now_ms: f64) {
         for thread in &mut self.handler_threads {
             thread.stalled_on_fetch.settle(now_ms);
-        }
-    }
-
-    /// Drops in-flight fetches and waiters, and the pending queries with
-    /// them: a response carrying the old epoch is discarded before it can
-    /// retire its query, and a partition that still holds one never asks for
-    /// another range.
-    pub(crate) fn invalidate_inflight_fetches(&mut self) {
-        self.fetch_epoch += 1;
-        for state in &mut self.chains {
-            state.fetch.reset_pending_queries();
         }
     }
 

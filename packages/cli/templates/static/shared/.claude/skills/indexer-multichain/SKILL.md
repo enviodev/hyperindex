@@ -52,8 +52,7 @@ With no `@crossChain` entity left, `envio start` and `envio dev` also run handle
 of different chains on several threads when the machine has the cores and memory,
 which indexes faster. Handler files load once per thread and a chain can move
 between threads, so never count on a module-level variable to hold what an earlier
-handler left in it: keep state in entities. `ENVIO_HANDLER_THREADS=1` keeps every
-handler on one thread.
+handler left in it: keep state in entities.
 
 Outside a handler there is no chain in context, so the test indexer's
 chain-agnostic operations take one: `indexer.Counter.set({ id, count, chainId })`.

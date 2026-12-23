@@ -215,26 +215,11 @@ let driveBothChainsToBlock102 = async (
   await indexer.getBatchWritePromise()
 }
 
-// Reorgs `source` at `atBlock`: the range above it comes back reporting a
-// different hash, and the depth search re-fetches `scanned`: the blocks the
-// chain still has hashes for. A block listed as `#valid` answers with the hash
-// already stored and `#orphaned` with a different one, so the rollback targets
-// the highest valid block among them.
-//
-// A rollback that reaches `sibling` resets its in-flight queries, so those are
-// voided in the mock first. Otherwise its pre-rollback queries stay pending
-// there and the ones it re-issues can't be told apart from them. An isolated
-// rollback leaves the sibling indexing, and passes no `sibling` to void.
-let reorgAt = async (
-  ~indexer: IndexerRunner.t,
-  ~source: ScriptedSource.t,
-  ~sibling: option<ScriptedSource.t>=?,
-  ~atBlock,
-  ~scanned: array<(int, [#valid | #orphaned])>=[],
-  // The chunks above the reorged one, still in flight when the rollback voids them.
-  ~chunksAbove=true,
-) => {
-  sibling->Option.forEach(sibling => sibling.dropPendingCalls())
+// Shows `source` a reorg at `atBlock`: the range above it comes back reporting a
+// different hash. Returns once the depth search has started. With
+// `chunksAbove`, the chunks above the reorged one are still in flight when the
+// reorg voids them.
+let findReorgAt = async (~source: ScriptedSource.t, ~atBlock, ~chunksAbove) => {
   let reorgsBefore = source.reorgCallCount()
   let reorg: ScriptedSource.expectedItemsQuery = {
     coversBlock: atBlock + 1,
@@ -254,29 +239,53 @@ let reorgAt = async (
     () => source.reorgCallCount() > reorgsBefore,
     ~message="the reorg to be detected and the rollback's depth search to start",
   )
+}
+
+// Answers the depth search, which re-fetches `scanned`: the blocks the chain
+// still has hashes for. A block listed as `#valid` answers with the hash
+// already stored and `#orphaned` with a different one, so the rollback targets
+// the highest valid block among them.
+let answerDepthSearch = (~source: ScriptedSource.t, ~scanned) =>
+  source.expectBlockHashLookup({
+    blockNumbers: scanned->Array.map(((blockNumber, _)) => blockNumber),
+    reply: scanned->Array.map(((blockNumber, fate)): ScriptedSource.blockData => {
+      blockNumber,
+      blockHash: switch fate {
+      | #valid => `0x${blockNumber->Int.toString}`
+      | #orphaned => `0x${blockNumber->Int.toString}a`
+      },
+      blockTimestamp: blockNumber,
+    }),
+  })
+
+// Reorgs `source` at `atBlock` and drives its rollback to the end.
+//
+// A rollback that reaches `sibling` resets its in-flight queries, so those are
+// voided in the mock first. Otherwise its pre-rollback queries stay pending
+// there and the ones it re-issues can't be told apart from them. An isolated
+// rollback leaves the sibling indexing, and passes no `sibling` to void.
+let reorgAt = async (
+  ~indexer: IndexerRunner.t,
+  ~source: ScriptedSource.t,
+  ~sibling: option<ScriptedSource.t>=?,
+  ~atBlock,
+  ~scanned: array<(int, [#valid | #orphaned])>=[],
+  ~chunksAbove=true,
+) => {
+  sibling->Option.forEach(sibling => sibling.dropPendingCalls())
+  await findReorgAt(~source, ~atBlock, ~chunksAbove)
 
   // With nothing left hashed inside the threshold the search skips the lookup
   // and falls straight back to the threshold's lower edge, so an empty
   // `scanned` waits for no call.
   if scanned->Array.length > 0 {
-    // The rollback's depth search re-fetches the scanned block hashes.
-    await source.expectBlockHashLookup({
-      blockNumbers: scanned->Array.map(((blockNumber, _)) => blockNumber),
-      reply: scanned->Array.map(((blockNumber, fate)): ScriptedSource.blockData => {
-        blockNumber,
-        blockHash: switch fate {
-        | #valid => `0x${blockNumber->Int.toString}`
-        | #orphaned => `0x${blockNumber->Int.toString}a`
-        },
-        blockTimestamp: blockNumber,
-      }),
-    })
+    await answerDepthSearch(~source, ~scanned)
   }
   await indexer.getRollbackReadyPromise()
 }
 
-let reorgAtBlock102 = (~indexer, ~source, ~sibling) =>
-  reorgAt(~indexer, ~source, ~sibling, ~atBlock=102, ~scanned=[(101, #valid)])
+let reorgAtBlock102 = (~indexer, ~source, ~sibling=?) =>
+  reorgAt(~indexer, ~source, ~sibling?, ~atBlock=102, ~scanned=[(101, #valid)])
 
 // The rollback diff only reaches the database with the next batch, so the reorg
 // chain re-delivers block 102 to flush it.
@@ -421,7 +430,7 @@ describe("Isolated multichain rollback", () => {
       let source1337 = source(1337)
 
       await driveBothChainsToBlock102(~indexer, ~source100, ~source1337)
-      await reorgAtBlock102(~indexer, ~source=source1337, ~sibling=source100)
+      await reorgAtBlock102(~indexer, ~source=source1337)
       await reindexBlock102(~indexer, ~source=source1337, ~count=999n)
 
       t.expect(
@@ -540,7 +549,6 @@ describe("Isolated multichain rollback", () => {
       await reorgAt(
         ~indexer=restarted,
         ~source=source1337,
-        ~sibling=source100,
         ~atBlock=102,
         ~scanned=[(101, #valid)],
         ~chunksAbove=false,
@@ -553,6 +561,87 @@ describe("Isolated multichain rollback", () => {
       ).toEqual((
         [{id: "total", count: 1002n, chainId: 100}, {id: "total", count: 999n, chainId: 1337}],
         progress(~chain100="102", ~chain1337="102"),
+      ))
+    },
+  )
+
+  // Finding how deep a reorg goes takes as long as the chain's source does.
+  scenario->Scenario.it(
+    "Keeps indexing a sibling while the reorg chain's rollback is resolved",
+    ~sources=[{chain: 100, methods}, {chain: 1337, methods}],
+    ~reorgThresholdReadyTolerance=0,
+    async (~t, ~indexer, ~source) => {
+      let source100 = source(100)
+      let source1337 = source(1337)
+
+      await driveBothChainsToBlock102(~indexer, ~source100, ~source1337)
+      await findReorgAt(~source=source1337, ~atBlock=102, ~chunksAbove=true)
+
+      // Its query was in flight when the reorg was found.
+      await source100.expectItemsQueries([
+        {
+          coversBlock: 103,
+          reply: Respond({
+            items: [transfer(~block=103, ~count=1003n)],
+            latestFetchedBlockNumber: 103,
+          }),
+        },
+        {partitionId: "0", reply: LeavePending},
+      ])
+      await indexer.getBatchWritePromise()
+      let whileResolving = (
+        indexer.isResolvingReorg(),
+        await counters(indexer),
+        await progressByChain(indexer),
+      )
+
+      await answerDepthSearch(~source=source1337, ~scanned=[(101, #valid)])
+      await indexer.getRollbackReadyPromise()
+      await reindexBlock102(~indexer, ~source=source1337, ~count=999n)
+
+      t.expect((
+        whileResolving,
+        (await counters(indexer), await progressByChain(indexer), await eventsByChain(indexer)),
+      )).toEqual((
+        (
+          true,
+          [{id: "total", count: 1003n, chainId: 100}, {id: "total", count: 13372n, chainId: 1337}],
+          progress(~chain100="103", ~chain1337="102"),
+        ),
+        (
+          [{id: "total", count: 1003n, chainId: 100}, {id: "total", count: 999n, chainId: 1337}],
+          progress(~chain100="103", ~chain1337="102"),
+          progress(~chain100="3", ~chain1337="2"),
+        ),
+      ))
+    },
+  )
+
+  scenario->Scenario.it(
+    "Rolls back two chains whose reorgs are found at the same time",
+    ~sources=[{chain: 100, methods}, {chain: 1337, methods}],
+    ~reorgThresholdReadyTolerance=0,
+    async (~t, ~indexer, ~source) => {
+      let source100 = source(100)
+      let source1337 = source(1337)
+
+      await driveBothChainsToBlock102(~indexer, ~source100, ~source1337)
+      await findReorgAt(~source=source1337, ~atBlock=102, ~chunksAbove=true)
+      await findReorgAt(~source=source100, ~atBlock=102, ~chunksAbove=true)
+      await answerDepthSearch(~source=source100, ~scanned=[(101, #valid)])
+      await answerDepthSearch(~source=source1337, ~scanned=[(101, #valid)])
+      await indexer.getRollbackReadyPromise()
+      await reindexBlock102(~indexer, ~source=source100, ~count=888n)
+      await reindexBlock102(~indexer, ~source=source1337, ~count=999n)
+
+      t.expect((
+        await counters(indexer),
+        await progressByChain(indexer),
+        await eventsByChain(indexer),
+      )).toEqual((
+        [{id: "total", count: 888n, chainId: 100}, {id: "total", count: 999n, chainId: 1337}],
+        progress(~chain100="102", ~chain1337="102"),
+        progress(~chain100="2", ~chain1337="2"),
       ))
     },
   )
@@ -644,14 +733,13 @@ describe("Isolated multichain rollback", () => {
         progress(~chain100="102", ~chain1337="102"),
       ))
 
-      await reorgAtBlock102(~indexer, ~source=source1337, ~sibling=source100)
+      await reorgAtBlock102(~indexer, ~source=source1337)
 
       t.expect(
         (
           await progressByChain(indexer),
-          // The lowest block chain 100 is asked for once it re-issues the
-          // queries the rollback dropped: it kept block 102, so it never goes
-          // back below 103.
+          // The lowest block chain 100 is asked for: it kept block 102, so it
+          // never goes back below 103.
           await firstBlockAskedFor(source100),
         ),
         ~message="Only chain 1337 lost progress",
@@ -765,10 +853,10 @@ describe("Isolated multichain rollback", () => {
       let source1337 = source(1337)
 
       await driveBothChainsToBlock102(~indexer, ~source100, ~source1337)
-      await reorgAtBlock102(~indexer, ~source=source1337, ~sibling=source100)
+      await reorgAtBlock102(~indexer, ~source=source1337)
       await reindexBlock102(~indexer, ~source=source1337, ~count=999n)
 
-      await reorgAtBlock102(~indexer, ~source=source100, ~sibling=source1337)
+      await reorgAtBlock102(~indexer, ~source=source100)
       await reindexBlock102(~indexer, ~source=source100, ~count=1003n)
 
       t.expect(
@@ -817,8 +905,8 @@ describe("Isolated multichain rollback", () => {
 
       // No batch progresses in between, so the first diff is still unwritten
       // when the second reorg computes its own.
-      await reorgAtBlock102(~indexer, ~source=source1337, ~sibling=source100)
-      await reorgAtBlock102(~indexer, ~source=source100, ~sibling=source1337)
+      await reorgAtBlock102(~indexer, ~source=source1337)
+      await reorgAtBlock102(~indexer, ~source=source100)
 
       t.expect(
         (await progressByChain(indexer), await eventsByChain(indexer)),
@@ -874,7 +962,7 @@ describe("Isolated multichain rollback", () => {
       let source1337 = source(1337)
 
       await driveBothChainsToBlock102(~indexer, ~source100, ~source1337)
-      await reorgAtBlock102(~indexer, ~source=source1337, ~sibling=source100)
+      await reorgAtBlock102(~indexer, ~source=source1337)
 
       // Only chain 100 progresses, so its batch is what carries the diff.
       await source100.expectItemsQueries([
@@ -959,8 +1047,8 @@ describe("Isolated multichain rollback", () => {
       // Chain 100's rollback lands first and is still unwritten when chain
       // 1337's supersedes it, which recomputes chain 100 back onto the 101 the
       // first diff already took it to.
-      await reorgAtBlock102(~indexer, ~source=source100, ~sibling=source1337)
-      await reorgAtBlock102(~indexer, ~source=source1337, ~sibling=source100)
+      await reorgAtBlock102(~indexer, ~source=source100)
+      await reorgAtBlock102(~indexer, ~source=source1337)
 
       // Only chain 1337 re-indexes, so its batch is what carries the merged
       // diff, including chain 100's progress row, which this rollback had no
@@ -1061,13 +1149,7 @@ describe("Isolated multichain rollback", () => {
       // Chain 1337 has nothing hashed below block 150, so the rollback falls
       // back to block 100, the block below the reorg window, while the
       // recompute from the block-150 checkpoint it deletes would land on 149.
-      await reorgAt(
-        ~indexer,
-        ~source=source1337,
-        ~sibling=source100,
-        ~atBlock=150,
-        ~chunksAbove=false,
-      )
+      await reorgAt(~indexer, ~source=source1337, ~atBlock=150, ~chunksAbove=false)
 
       t.expect(
         (await progressByChain(indexer), await firstBlockAskedFor(source1337)),
@@ -1085,7 +1167,7 @@ describe("Isolated multichain rollback", () => {
       let source1337 = source(1337)
 
       await driveBothChainsToBlock102(~indexer, ~source100, ~source1337)
-      await reorgAtBlock102(~indexer, ~source=source1337, ~sibling=source100)
+      await reorgAtBlock102(~indexer, ~source=source1337)
       await reindexBlock102(~indexer, ~source=source1337, ~count=999n)
 
       source100.setAutoHeight(300)
@@ -1118,7 +1200,7 @@ describe("Isolated multichain rollback", () => {
       let source1337 = source(1337)
 
       await driveBothChainsToBlock102(~indexer, ~source100, ~source1337)
-      await reorgAtBlock102(~indexer, ~source=source1337, ~sibling=source100)
+      await reorgAtBlock102(~indexer, ~source=source1337)
       await reindexBlock102(~indexer, ~source=source1337, ~count=999n)
 
       await indexer.usePostgresSql(
@@ -1161,7 +1243,7 @@ describe("Isolated multichain rollback", () => {
       let source1337 = source(1337)
 
       await driveBothChainsToBlock102(~indexer, ~source100, ~source1337)
-      await reorgAtBlock102(~indexer, ~source=source1337, ~sibling=source100)
+      await reorgAtBlock102(~indexer, ~source=source1337)
 
       // Only chain 100 progresses, so its batch is what commits the rollback,
       // and it carries on past the id the diff gave chain 1337.
@@ -1261,7 +1343,6 @@ describe("Isolated multichain rollback", () => {
       await reorgAt(
         ~indexer,
         ~source=source1337,
-        ~sibling=source100,
         ~atBlock=103,
         ~scanned=[(101, #valid), (102, #valid)],
       )
@@ -1311,7 +1392,7 @@ describe("Isolated multichain rollback", () => {
       let source1337 = source(1337)
 
       await driveBothChainsToBlock102(~indexer, ~source100, ~source1337)
-      await reorgAtBlock102(~indexer, ~source=source1337, ~sibling=source100)
+      await reorgAtBlock102(~indexer, ~source=source1337)
       await reindexBlock102(~indexer, ~source=source1337, ~count=999n)
       await indexer.waitUntilIdle()
 

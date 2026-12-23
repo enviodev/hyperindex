@@ -38,6 +38,10 @@ use crate::storage::types::{
     ResumedEffects, StoredDelivery, StoredEffect,
 };
 
+/// The run's one pool, whatever number of threads its handlers run on: enough
+/// for a write beside the handlers' reads.
+const MAX_CONNECTIONS: u32 = 2;
+
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct PostgresOptions {
     pub host: String,
@@ -108,7 +112,7 @@ impl StorageOptions {
             password: db.password.clone(),
             database: db.database.clone(),
             ssl: db.ssl_mode.to_string(),
-            max_connections: overrides.max_connections.unwrap_or(db.max_connections),
+            max_connections: overrides.max_connections.unwrap_or(MAX_CONNECTIONS),
             application_name: format!("hyperindex/{VERSION}"),
             pg_schema: overrides.pg_schema.unwrap_or_else(|| db.schema.clone()),
             hasura: startup.map(|_| settings.hasura.clone()),

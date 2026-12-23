@@ -69,8 +69,7 @@ indexer.onEvent({ contract: "Pool", event: "Swap" }, async () => {});
 let scenario = Scenario.make(~configYaml=configYaml(~name="sibling-rollback"), ~schema, ~handlers)
 
 // The same incident with a per-chain schema, where the rollback stays isolated
-// to the reorg chain: the sibling keeps its progress, and must still carry on
-// fetching after its in-flight response is dropped.
+// to the reorg chain: the sibling keeps its progress and its in-flight query.
 let perChainScenario = Scenario.make(
   ~configYaml=configYaml(
     ~name="sibling-rollback-per-chain",
@@ -203,7 +202,8 @@ describe("Sibling-chain rollback with an in-flight query", () => {
       ~message="the sibling's reorg to be detected",
     )
     // The victim's in-flight response lands inside the rollback window,
-    // after the reorg was detected but before the rollback applied.
+    // after the reorg was detected but before the rollback applied. Only a
+    // global rollback drops it.
     await victim.expectItemsQueries([
       {
         partitionId: "2",
@@ -296,17 +296,18 @@ describe("Sibling-chain rollback with an in-flight query", () => {
           reply: Respond({items: [], latestFetchedBlockNumber: 302}),
         },
       ])
-      // Only the query the rollback dropped is re-issued.
+      // Its next height poll finds block 302.
+      await indexer.advanceTime(1)
       await victim.expectItemsQueries([
         {
-          partitionId: "2",
-          fromBlock: 301,
+          partitionId: "1",
+          fromBlock: 302,
           reply: Respond({items: [], latestFetchedBlockNumber: 302}),
         },
       ])
       await victim.expectItemsQueries([
         {
-          partitionId: "1",
+          partitionId: "2",
           fromBlock: 302,
           reply: Respond({items: [], latestFetchedBlockNumber: 302}),
         },
@@ -315,8 +316,8 @@ describe("Sibling-chain rollback with an in-flight query", () => {
 
       t.expect(
         (progressAfterRollback, await victimProgress(indexer)),
-        ~message="the victim chain keeps its progress and only re-issues the query the rollback dropped",
-      ).toEqual((Some("300"), Some("302")))
+        ~message="the victim chain indexes what landed while the sibling rolled back, and goes on",
+      ).toEqual((Some("301"), Some("302")))
     },
   )
 })
@@ -328,7 +329,6 @@ describe("Sibling-chain rollback with an in-flight query", () => {
 let retiredScenario = Scenario.make(
   ~configYaml=`
 name: sibling-rollback-retired
-disable_default_cross_chain: true
 contracts:
   - name: Token
     events:

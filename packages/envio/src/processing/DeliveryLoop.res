@@ -172,16 +172,12 @@ let contextOf = (logger, ~chainId) =>
   }->(Utils.magic: {..} => Internal.effectContext)
 
 // A rollback on its way may remove the chain's rows.
-let isPaused = (loop: Delivery.t, ~chainId) =>
-  switch loop.state {
-  | Paused({chains}) => chains->Array.includes(chainId)
-  | Idle | Sending => false
-  }
+let isPaused = (loop: Delivery.t, ~chainId) => loop.paused->Map.has(chainId)
 
 let isSending = (state: HostState.t, ~chainId) => {
   let loop = state->HostState.deliveries
   switch loop.state {
-  | Sending | Paused(_) => !(loop->isPaused(~chainId)) && !(state->HostState.isStopped)
+  | Sending => !(loop->isPaused(~chainId)) && !(state->HostState.isStopped)
   | Idle => false
   }
 }
@@ -718,28 +714,20 @@ let pause = (state: HostState.t, ~reorgChainId) => {
   | SharedAcrossChains => config.chainMap->ChainMap.keys
   | PerChain => [reorgChainId]
   }
-  switch loop.state {
-  | Idle => ()
-  | Sending => loop.state = Paused({chains, isPreparingRollback: true})
-  // A rollback prepared before this one's write still removes its rows.
-  | Paused({chains: paused}) =>
-    loop.state = Paused({
-      chains: paused->Array.concat(
-        chains->Array.filter(chainId => !(paused->Array.includes(chainId))),
-      ),
-      isPreparingRollback: true,
-    })
+  if loop.state !== Idle {
+    chains->Array.forEach(chainId => loop.paused->Map.set(chainId, PreparingRollback))
   }
 }
 
-// The rollback's diff is armed for the next write, whose commit resumes
-// sending.
-let rollbackArmed = (state: HostState.t) => {
+// The next write carries the rollback of these chains, and its commit resumes
+// their sending.
+let rollbackLoaded = (state: HostState.t, ~chainIds) => {
   let loop = state->HostState.deliveries
-  switch loop.state {
-  | Paused({chains}) => loop.state = Paused({chains, isPreparingRollback: false})
-  | Idle | Sending => ()
-  }
+  chainIds->Array.forEach(chainId =>
+    if loop.paused->Map.has(chainId) {
+      loop.paused->Map.set(chainId, WaitingForRollbackWrite)
+    }
+  )
 }
 
 // The write committed: the rows of the blocks its rollback removed leave their
@@ -837,12 +825,15 @@ let onWriteCommitted = (
     )
   }
 
-  // A rollback started while this write was on its way removes rows of its
-  // own, so sending waits for the write that carries it.
-  switch loop.state {
-  | Paused({isPreparingRollback: false}) if rollbackBounds->Option.isSome => loop.state = Sending
-  | Idle | Sending | Paused(_) => ()
-  }
+  // A rollback of the chain started while this write was on its way removes
+  // rows of its own, so sending waits for the write that carries it.
+  rollbackBounds->Option.forEach(bounds =>
+    loop.paused->Map.forEachWithKey((paused, chainId) =>
+      if paused === WaitingForRollbackWrite && bounds->Frontier.find(chainId)->Option.isSome {
+        loop.paused->Map.delete(chainId)->ignore
+      }
+    )
+  )
   state->pump
 }
 
@@ -853,7 +844,7 @@ let whenDrained = (state: HostState.t) => {
   let loop = state->HostState.deliveries
   switch loop.state {
   | Idle => Promise.resolve()
-  | Sending | Paused(_) =>
+  | Sending =>
     Promise.make((resolve, _) => {
       loop.drainWaiters->Array.push(resolve)->ignore
       state->wakeDrainWaiters

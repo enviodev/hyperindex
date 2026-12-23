@@ -239,7 +239,7 @@ describe.skipIf(!reachable)("E2E: TUI", () => {
       2,
       {
         ENVIO_PG_SCHEMA: "e2e_tui_split",
-        ENVIO_HANDLER_THREADS: "2",
+        ENVIO_DEV_HANDLER_THREADS: "2",
       },
     );
     expect({

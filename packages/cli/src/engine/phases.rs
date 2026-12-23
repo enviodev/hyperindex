@@ -44,7 +44,7 @@ impl IndexerState {
     /// Nothing is left to fetch or to process: a batch still in JavaScript
     /// ends before the run finalizes.
     pub(super) fn mark_caught_up_if_settled(&mut self, chains: &[Chain]) {
-        if self.is_settled_at_head(chains) {
+        if self.is_settled_at_head(chains) && !self.is_resolving_reorg() {
             self.catch_up();
         }
     }
@@ -78,9 +78,13 @@ impl IndexerState {
         self.enter_realtime();
     }
 
-    /// Each chain that has just finished indexing says so, once.
+    /// Each chain that has just finished indexing says so, once: not one a
+    /// reorg takes back.
     pub(super) fn report_finished(&mut self, chains: &[Chain]) {
         for chain_index in 0..chains.len() {
+            if self.is_rolling_back(chain_index) {
+                continue;
+            }
             let chain = &chains[chain_index];
             match self.chains[chain_index].take_finished(chain) {
                 Some(Finished::EndBlock(block)) => chain.logger.log(

@@ -986,10 +986,10 @@ let run = async (
       isResolvingReorg: () => state->HostState.runtime->Runtime.isResolvingReorg,
       isPreparingRollback: () =>
         states->Array.some(state =>
-          switch (state->HostState.deliveries).state {
-          | Paused({isPreparingRollback}) => isPreparingRollback
-          | Idle | Sending => false
-          }
+          (state->HostState.deliveries).paused
+          ->Map.values
+          ->Iterator.toArray
+          ->Array.includes(Delivery.PreparingRollback)
         ),
       isWaitingOnStorage,
       advanceTime: millis =>

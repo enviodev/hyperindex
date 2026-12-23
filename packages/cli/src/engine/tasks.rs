@@ -180,9 +180,15 @@ pub(crate) enum Outcome {
         chain_index: usize,
         target_block_number: Option<i64>,
     },
-    RollbackRead(Box<super::rollback::RollbackReadDone>),
+    RollbackRead {
+        /// The reorged chain.
+        chain_index: usize,
+        done: Box<super::rollback::RollbackReadDone>,
+    },
     /// JavaScript loaded what the rollback restores, at this wall time.
     RollbackLoaded {
+        /// The reorged chain.
+        chain_index: usize,
         cancelled_at: f64,
     },
     /// `Err(None)`: the run stopped.
@@ -254,8 +260,13 @@ impl IndexerState {
                 chain_index,
                 target_block_number,
             } => self.found_reorg_depth(lent, chain_index, target_block_number),
-            Outcome::RollbackRead(read) => self.apply_rollback_read(lent, *read),
-            Outcome::RollbackLoaded { cancelled_at } => self.end_rollback(lent, cancelled_at),
+            Outcome::RollbackRead { chain_index, done } => {
+                self.apply_rollback_read(lent, chain_index, *done);
+            }
+            Outcome::RollbackLoaded {
+                chain_index,
+                cancelled_at,
+            } => self.end_rollback(lent, chain_index, cancelled_at),
             Outcome::Failed(failure) => self.fail(lent, failure),
             Outcome::Woke { at_ms } => {
                 if self.tasks.wake_at_ms == Some(at_ms) {
@@ -311,11 +322,10 @@ pub(super) mod tests {
     use super::{Failure, Lent, Outcome, Task};
     use crate::engine::ProcessingSettings;
     use crate::engine::commits::ChainMeta;
-    use crate::engine::commits::Commit;
     use crate::engine::commits::{CheckpointIds, Frontier, Sequence};
     use crate::engine::history::HistoryPolicy;
-    use crate::engine::process::{HandlerThread, RunStep};
-    use crate::engine::state::{IndexerState, Reorg};
+    use crate::engine::process::HandlerThread;
+    use crate::engine::state::IndexerState;
     use crate::engine::write::WritePayload;
     use crate::engine::write::Written;
     use crate::logger::Logger;
@@ -419,18 +429,8 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn stale_answers_start_nothing_and_a_failure_fails() {
+    fn a_failed_task_fails_the_run() {
         let mut state = state();
-        state.invalidate_inflight_fetches();
-        let stale_height = tasks_after(
-            &mut state,
-            Outcome::NewHeight {
-                chain_index: 0,
-                known_height: 100,
-                fetch_epoch: 0,
-            },
-            0.,
-        );
         let failed = tasks_after(
             &mut state,
             Outcome::Failed(Failure::new(
@@ -440,11 +440,8 @@ pub(super) mod tests {
             0.,
         );
         assert_eq!(
-            (stale_height, failed),
-            (
-                Vec::<String>::new(),
-                vec!["TellFailed No source answers Some(\"timeout\")".to_string()],
-            )
+            failed,
+            vec!["TellFailed No source answers Some(\"timeout\")".to_string()]
         );
     }
 
@@ -488,82 +485,6 @@ pub(super) mod tests {
                 vec!["WakeAt 1500 throttled write".to_string()],
                 Vec::new(),
                 vec!["Write queued".to_string()],
-            ]
-        );
-    }
-
-    // Auto-exit sets its end block while queries past it are in flight, and
-    // one of those can still show a reorg.
-    #[test]
-    fn the_run_ends_once_its_last_write_lands_unless_a_reorg_was_found_meanwhile() {
-        let after_the_last_write = |reorg: Reorg| {
-            let mut state = state();
-            state.run_step = Some(RunStep::WritingBeforeExit);
-            state.commits.queue.stage_chain_meta(vec![chain_meta(10)]);
-            let writing = tasks_after_doing(&mut state, 0., |state, lent| {
-                state.write_commit(lent, Commit::ChainMeta(Vec::new()));
-            });
-            state.reorg = reorg;
-            let written = tasks_after(
-                &mut state,
-                Outcome::Wrote(Ok(Written {
-                    timings: Vec::new(),
-                    ready_at: None,
-                })),
-                0.,
-            );
-            (writing, written)
-        };
-        let writing = vec!["Write queued".to_string()];
-        assert_eq!(
-            (
-                after_the_last_write(Reorg::None),
-                after_the_last_write(Reorg::FindingDepth { chain_id: 1 }),
-            ),
-            (
-                (writing.clone(), vec!["TellExit".to_string()]),
-                (writing, Vec::new()),
-            )
-        );
-    }
-
-    #[test]
-    fn a_rollback_waits_for_the_batch_then_for_the_writes_owed_then_reads_storage() {
-        let mut state = state();
-        state.handler_threads[0].batches_in_javascript = 1;
-        state.reorg = Reorg::FoundDepth {
-            chain_id: 1,
-            target_block_number: 10,
-        };
-        state.commits.queue.stage_chain_meta(vec![chain_meta(10)]);
-        let mut steps = vec![tasks_after_doing(&mut state, 0., |state, lent| {
-            state.write_commit(lent, Commit::ChainMeta(Vec::new()));
-            state.advance_rollback(lent);
-        })];
-        steps.push(tasks_after_doing(&mut state, 0., |state, lent| {
-            state.handler_threads[0].batches_in_javascript = 0;
-            state.advance_rollback(lent);
-        }));
-        // Nothing moves while the write is in flight.
-        steps.push(tasks_after(&mut state, Outcome::Woke { at_ms: 0. }, 0.));
-        for _ in 0..2 {
-            steps.push(tasks_after(
-                &mut state,
-                Outcome::Wrote(Ok(Written {
-                    timings: Vec::new(),
-                    ready_at: None,
-                })),
-                0.,
-            ));
-        }
-        assert_eq!(
-            steps,
-            vec![
-                vec!["Write queued".to_string()],
-                vec!["TellRollbackStarted 1".to_string()],
-                Vec::new(),
-                vec!["ReadRollback".to_string()],
-                Vec::new(),
             ]
         );
     }

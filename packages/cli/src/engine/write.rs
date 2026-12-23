@@ -116,6 +116,10 @@ impl Writer {
     pub(crate) fn is_idle(&self) -> bool {
         matches!(self, Writer::Idle)
     }
+
+    pub(crate) fn is_pruning(&self) -> bool {
+        matches!(self, Writer::Writing(writing) if writing.prunes_running > 0)
+    }
 }
 
 pub(crate) struct Writing {
@@ -327,6 +331,7 @@ impl IndexerState {
         if let Writer::Writing(writing) = &mut self.commits.writer {
             writing.prunes_running -= 1;
             self.finish_write(lent);
+            self.advance_rollbacks(lent);
         }
     }
 
@@ -407,9 +412,7 @@ impl IndexerState {
             return;
         }
         self.write_next(lent);
-        if self.commits_idle() {
-            self.advance_rollback(lent);
-        }
+        self.advance_rollbacks(lent);
         self.commits_moved(lent);
     }
 
@@ -486,9 +489,14 @@ impl IndexerState {
 
     /// Queues the prune, if it has anything to prune: how many started.
     /// Recorded when it starts, so a failing prune retries on the same
-    /// interval instead of on every write.
+    /// interval instead of on every write. None starts beside a rollback,
+    /// which reads the history it deletes from: the next write picks it again.
     fn start_prune(&mut self, lent: &Lent, run: PruneRun) -> u32 {
-        if run.entities.is_empty() && !run.checkpoints {
+        let is_rollback_reading = self
+            .chains
+            .iter()
+            .any(|chain| chain.reorg.holds_handler_thread());
+        if is_rollback_reading || (run.entities.is_empty() && !run.checkpoints) {
             return 0;
         }
         if run.checkpoints {

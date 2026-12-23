@@ -117,20 +117,28 @@ let dropCommittedEffects = (
   inMemTable.changesCount = inMemTable.changesCount -. keysToDelete->Array.length->Int.toFloat
 }
 
-// Resets the store and loads what the rollback restores: the rows changed
-// above `bounds`, as each stood at its chain's bound. They are staged with
-// the batch that carries the rollback.
+// Resets what the store holds of the chains `bounds` names and loads what the
+// rollback restores: the rows changed above `bounds`, as each stood at its
+// chain's bound. They are staged with the batch that carries the rollback.
 let loadRollback = async (
   state: HostState.t,
   ~bounds: StorageClient.frontier,
   ~committedProgress,
 ) => {
-  state->HostState.beginRollback(~bounds, ~committedProgress)
+  state->HostState.beginRollback(~chainIds=bounds.chainIds, ~committedProgress)
   let storage = state->HostState.storage
 
   let deletedEntities = Dict.make()
   let setEntities = Dict.make()
   let changedEntityIds: array<HostState.changedEntityId> = []
+
+  // A cross-chain row is rolled back with every chain, so any of them says
+  // whether it is written.
+  let chainIdOf = (scope: Internal.chainScope) =>
+    switch scope {
+    | Chain(chainId) => chainId
+    | CrossChain => bounds.chainIds->Array.getUnsafe(0)
+    }
 
   let _ = await (state->HostState.config).userEntities
   ->Array.map(async entityConfig => {
@@ -143,7 +151,7 @@ let loadRollback = async (
       ->ignore
       state
       ->getInMemTable(~entityConfig, ~scope)
-      ->InMemoryTable.Entity.set(Delete({entityId, chainId: Change.noChainId, block: RollbackDiff}))
+      ->InMemoryTable.Entity.set(Delete({entityId, chainId: scope->chainIdOf, block: RollbackDiff}))
     })
 
     restoredEntities->Array.forEach((entity: Internal.entity) => {
@@ -162,7 +170,7 @@ let loadRollback = async (
         Set({
           entityId: entity.id->EntityId.unsafeOfString,
           entity,
-          chainId: Change.noChainId,
+          chainId: scope->chainIdOf,
           block: RollbackDiff,
         }),
       )

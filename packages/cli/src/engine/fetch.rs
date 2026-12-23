@@ -9,19 +9,28 @@ use crate::fetching::source_manager::BlockRangeFetchResponse;
 use crate::fetching::tick::{TickChain, plan_tick};
 
 impl IndexerState {
-    /// A fetch tick, unless the run stopped or a reorg is resolving: a query
-    /// planned then is never sent, and the rollback would find it in flight.
+    /// A fetch tick, unless the run stopped. A chain a reorg takes back is
+    /// left out: a query planned for it is never sent, and the rollback would
+    /// find it in flight.
     pub(super) fn plan_fetch(&mut self, lent: &Lent) {
-        if self.stopped || self.reorg.is_resolving() {
+        if self.stopped {
             return;
         }
         let is_realtime = self.is_realtime();
+        let is_planned: Vec<bool> = (0..self.chains.len())
+            .map(|chain_index| !self.is_rolling_back(chain_index))
+            .collect();
+        let planned_indexes: Vec<usize> = (0..self.chains.len())
+            .filter(|&chain_index| is_planned[chain_index])
+            .collect();
         let planned = {
             let mut tick_chains: Vec<TickChain> = lent
                 .chains
                 .iter()
                 .zip(&mut self.chains)
-                .map(|(chain, chain_state)| TickChain {
+                .zip(is_planned)
+                .filter(|(_, is_planned)| *is_planned)
+                .map(|((chain, chain_state), _)| TickChain {
                     chain,
                     facts: chain_state.processing_facts(),
                     fetch_state: &mut chain_state.fetch,
@@ -36,11 +45,12 @@ impl IndexerState {
         match planned {
             Err(message) => self.fail(lent, Failure::new(message, None)),
             Ok(actions) => {
-                for (chain_index, action) in actions {
+                for (planned_index, action) in actions {
+                    let chain_index = planned_indexes[planned_index];
                     self.tasks.push(Task::Fetch {
                         chain_index,
                         action,
-                        fetch_epoch: self.fetch_epoch,
+                        fetch_epoch: self.chains[chain_index].fetch_epoch,
                     });
                 }
             }
@@ -54,7 +64,7 @@ impl IndexerState {
         known_height: i64,
         fetch_epoch: u64,
     ) {
-        if self.is_fetch_stale(fetch_epoch) {
+        if self.is_fetch_stale(chain_index, fetch_epoch) {
             return;
         }
         let applied = query::apply_new_height(
@@ -78,7 +88,7 @@ impl IndexerState {
         response: &BlockRangeFetchResponse,
         fetch_epoch: u64,
     ) {
-        if self.is_fetch_stale(fetch_epoch) {
+        if self.is_fetch_stale(chain_index, fetch_epoch) {
             return;
         }
         let chain = &lent.chains[chain_index];

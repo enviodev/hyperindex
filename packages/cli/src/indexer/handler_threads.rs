@@ -55,14 +55,15 @@ fn deal(chain_ids: &[i64], thread_count: usize) -> Plan {
     plan
 }
 
-/// How many threads a machine runs `chain_count` chains on. Half the cores,
-/// because every thread keeps the engine, the sources and the database busy
-/// too.
+/// How many threads a machine runs `chain_count` chains on. A second pays as
+/// soon as there is a core for it, and a further one only for every two cores:
+/// each keeps the engine, the sources and the database busy too.
 fn default_thread_count(chain_count: usize, cores: usize, memory_bytes: f64) -> usize {
     let by_memory = (1..=MAX_THREADS)
         .take_while(|&count| f64::from(count) * MEMORY_PER_THREAD_BYTES <= memory_bytes)
         .count();
-    chain_count.min(cores / 2).min(by_memory).max(1)
+    let by_cores = cores.min(2).max(cores / 2);
+    chain_count.min(by_cores).min(by_memory).max(1)
 }
 
 /// A thread that has loaded its handlers and waits for the run to start.
@@ -115,16 +116,15 @@ impl HandlerThreads {
 
 #[napi]
 impl Indexer {
-    /// Decides how many threads run the handlers and deals them the chains:
-    /// `ENVIO_HANDLER_THREADS`, or what the machine has room for. Called before
-    /// the start.
+    /// Decides how many threads run the handlers, by what the machine has room
+    /// for, and deals them the chains. Called before the start.
     #[napi]
     pub fn plan_handler_threads(&self, memory_bytes: f64) -> napi::Result<u32> {
         let config = &self.indexing()?.chains.config;
         let chain_ids: Vec<i64> = config.startup.chains.iter().map(|chain| chain.id).collect();
         let thread_count = match config.settings.handler_threads {
             _ if config.schema.sequence != StoredSequence::PerChain => 1,
-            Some(asked) => (asked as usize).min(chain_ids.len()).max(1),
+            Some(by_test) => (by_test as usize).min(chain_ids.len()).max(1),
             // Whoever starts a process per `--chain` already splits the machine.
             None if config.startup.isolated => 1,
             None => default_thread_count(
@@ -327,7 +327,7 @@ mod tests {
                 default_thread_count(8, 64, 2.9 * GB),
                 default_thread_count(8, 64, 0.5 * GB),
             ],
-            [1, 1, 1, 2, 3, 4, 2, 1]
+            [1, 1, 2, 2, 3, 4, 2, 1]
         );
     }
 

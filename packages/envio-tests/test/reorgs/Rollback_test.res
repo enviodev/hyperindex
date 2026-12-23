@@ -752,7 +752,9 @@ describe("E2E rollback tests", () => {
         indexer.allLogsAsJson()->Array.some(
           line =>
             line->Dict.get("msg") ==
-              Some(String("Waiting for batch to finish processing before executing rollback")),
+              Some(
+                String("Waiting for the chain's batches to be written before executing rollback"),
+              ),
         )
       await Scenario.waitUntil(isParked, ~message="the rollback to park behind the batch")
       t.expect(

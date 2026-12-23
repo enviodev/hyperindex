@@ -20,7 +20,7 @@ const PORT = 9897;
 const indexerEnv = {
   ENVIO_PG_SCHEMA: PG_SCHEMA,
   // Whatever machine runs the suite.
-  ENVIO_HANDLER_THREADS: "2",
+  ENVIO_DEV_HANDLER_THREADS: "2",
   ENVIO_HASURA: "false",
   ENVIO_TUI: "false",
   ENVIO_INDEXER_PORT: String(PORT),

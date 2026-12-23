@@ -1,14 +1,14 @@
 // What storage holds: the last block of each chain whose changes are in it, and
-// whether the pending rollback's diff is. A chain it doesn't name has written
-// nothing.
+// the chains whose latest rollback's diff is. A chain it doesn't name has
+// written nothing.
 type t = {
   blockByChain: dict<int>,
-  isRollbackDiffWritten: bool,
+  rollbackDiffWrittenFor: array<ChainId.t>,
 }
 
 let nothingWritten = -1
 
-let make = (): t => {blockByChain: Dict.make(), isRollbackDiffWritten: false}
+let make = (): t => {blockByChain: Dict.make(), rollbackDiffWrittenFor: []}
 
 let fromEntries = (entries: array<(ChainId.t, int)>): t => {
   let writtenBlocks = make()
@@ -27,13 +27,17 @@ let get = (writtenBlocks: t, chainId): int =>
 let includes = (writtenBlocks: t, ~chainId, ~block: ChangeBlock.t) =>
   switch block {
   | LoadedFromDb => true
-  | RollbackDiff => writtenBlocks.isRollbackDiffWritten
+  | RollbackDiff => writtenBlocks.rollbackDiffWrittenFor->Array.includes(chainId)
   | Block(blockNumber) => blockNumber <= writtenBlocks->get(chainId)
   }
 
 let mergeMax = (a: t, b: t): t => {
   blockByChain: Utils.Dict.mergeWith(a.blockByChain, b.blockByChain, Pervasives.max),
-  isRollbackDiffWritten: a.isRollbackDiffWritten || b.isRollbackDiffWritten,
+  rollbackDiffWrittenFor: a.rollbackDiffWrittenFor->Array.concat(
+    b.rollbackDiffWrittenFor->Array.filter(chainId =>
+      !(a.rollbackDiffWrittenFor->Array.includes(chainId))
+    ),
+  ),
 }
 
 // A rollback moves a chain back to the block it left it on, and its diff is
@@ -43,5 +47,10 @@ let rollBack = (writtenBlocks: t, ~to: array<Runtime.chainBlock>): t => {
   to->Array.forEach(({chainId, blockNumber}) =>
     blockByChain->ChainId.Dict.set(chainId, blockNumber)
   )
-  {blockByChain, isRollbackDiffWritten: false}
+  {
+    blockByChain,
+    rollbackDiffWrittenFor: writtenBlocks.rollbackDiffWrittenFor->Array.filter(chainId =>
+      !(to->Array.some(rolledBack => rolledBack.chainId === chainId))
+    ),
+  }
 }

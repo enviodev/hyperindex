@@ -62,7 +62,8 @@ type rollbackForHandlers = {
   // By chain id.
   chains: dict<rolledBackChain>,
   // Everything the pending rollback diff changes, all the merged rollbacks
-  // included: each rollback recomputes the diff from the merged floors.
+  // included: a chain's later rollback recomputes the diff from the merged
+  // floors.
   changedEntityIds: array<changedEntityId>,
 }
 
@@ -608,13 +609,22 @@ let endStorageLoad = (state: t, timerRef, ~storage, ~operation, ~whereSize, ~siz
 // a rollback still waiting for its batch keeps where it was before that one.
 let recordRollbackForHandlers = (
   state: t,
+  ~rolledBackChainIds: array<ChainId.t>,
   ~progressBeforeRollback: array<Runtime.chainBlock>,
   ~progressedChains: array<Runtime.progressedChain>,
   ~changedEntityIds,
 ) => {
-  let chains = switch state.rollbackForHandlers {
-  | Some({chains}) => chains
-  | None => Dict.make()
+  let (chains, changedOnOtherChains) = switch state.rollbackForHandlers {
+  | Some({chains, changedEntityIds}) => (
+      chains,
+      changedEntityIds->Array.filter(({scope}) =>
+        switch scope {
+        | Chain(chainId) => !(rolledBackChainIds->Array.includes(chainId))
+        | CrossChain => false
+        }
+      ),
+    )
+  | None => (Dict.make(), [])
   }
   progressBeforeRollback->Array.forEach(({chainId, blockNumber}) => {
     let progressBlockAfter = (
@@ -626,7 +636,10 @@ let recordRollbackForHandlers = (
     }
     chains->ChainId.Dict.set(chainId, {chainId, progressBlockBefore, progressBlockAfter})
   })
-  state.rollbackForHandlers = Some({chains, changedEntityIds})
+  state.rollbackForHandlers = Some({
+    chains,
+    changedEntityIds: changedOnOtherChains->Array.concat(changedEntityIds),
+  })
 }
 
 let takeRollbackForHandlers = (state: t) => {
@@ -650,28 +663,28 @@ let forgetChain = (state: t, ~chainId) =>
     state.config.userEntities->EntityTables.perChain,
   )
 
-// Resets the in-memory tables for the rows a rollback restores, at the block
-// the rollback left each chain it moved on: what is written there stays
+// Resets the in-memory tables of the chains a rollback takes back for the rows
+// it restores, at the block it left each on: what is written there stays
 // written, and the restored rows are written with the batch that carries the
 // rollback.
 let beginRollback = (
   state: t,
-  ~bounds: StorageClient.frontier,
+  ~chainIds: array<ChainId.t>,
   ~committedProgress: array<Runtime.chainBlock>,
 ) => {
-  state.writtenBlocks =
-    state.writtenBlocks->WrittenBlocks.rollBack(
-      ~to=committedProgress->Array.filter(({chainId}) => bounds.chainIds->Array.includes(chainId)),
-    )
+  state.writtenBlocks = state.writtenBlocks->WrittenBlocks.rollBack(~to=committedProgress)
   let perChainEntities = state.config.userEntities->EntityTables.perChain
+
+  // Empty unless a rollback takes every chain back.
   state.entities = EntityTables.make(state.config.userEntities->EntityTables.crossChain)
-  // Rollback discards every uncommitted change, so each chain's partition is
-  // rebuilt from scratch alongside the cross-chain one.
-  state.chains->Utils.Dict.forEach(chain => chain.entities = EntityTables.make(perChainEntities))
-  state.effectState->EffectState.resetForRollback
+  chainIds->Array.forEach(chainId =>
+    (state->getChain(~chainId)).entities = EntityTables.make(perChainEntities)
+  )
+  state.effectState->EffectState.forgetChains(~chainIds)
 
   // Called by handlers whose changes the rollback discards.
-  state.deliveries.queued = []
+  state.deliveries.queued =
+    state.deliveries.queued->Array.filter(({chainId}) => !(chainIds->Array.includes(chainId)))
 }
 
 // The deliveries the handlers called, each under its block's checkpoint, at

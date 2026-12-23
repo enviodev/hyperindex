@@ -71,9 +71,13 @@ impl Engine {
 
     pub(super) fn read_rollback(self: &Arc<Self>, read: RollbackRead) {
         let engine = self.clone();
+        let chain_index = read.chain_index;
         self.launch(async move {
             let done = engine.read_rollback_from_storage(read).await;
-            engine.report_rollback(done, |done| Outcome::RollbackRead(Box::new(done)));
+            engine.report_rollback(done, |done| Outcome::RollbackRead {
+                chain_index,
+                done: Box::new(done),
+            });
         });
     }
 
@@ -128,10 +132,14 @@ impl Engine {
 
     pub(super) fn load_rollback(self: &Arc<Self>, load: LoadRollback) {
         let engine = self.clone();
+        let chain_index = load.chain_index;
         self.launch(async move {
             let loaded = engine.ask_to_load_rollback(load).await;
             let cancelled_at = engine.clock.wall_ms();
-            engine.report_rollback(loaded, |()| Outcome::RollbackLoaded { cancelled_at });
+            engine.report_rollback(loaded, |()| Outcome::RollbackLoaded {
+                chain_index,
+                cancelled_at,
+            });
         });
     }
 

@@ -24,7 +24,7 @@ impl Engine {
         let (is_realtime, known_height, reorgable_from) = {
             let state = self.state();
             // A reorg or a stop since this was planned moved the epoch on.
-            if state.is_fetch_stale(fetch_epoch) {
+            if state.is_fetch_stale(chain_index, fetch_epoch) {
                 return;
             }
             let chain_state = &state.chains[chain_index];
@@ -97,7 +97,7 @@ impl Engine {
             reorgable_from,
             is_realtime,
             || self.state().chains[chain_index].fetch.is_head_fetching,
-            || self.state().is_fetch_stale(fetch_epoch),
+            || self.state().is_fetch_stale(chain_index, fetch_epoch),
         )
         .await;
         match result {

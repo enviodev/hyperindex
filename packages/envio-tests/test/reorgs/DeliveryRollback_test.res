@@ -1083,7 +1083,6 @@ describe("A reorg", () => {
       ])
       await indexer.getBatchWritePromise()
       // Chain 1 reorgs back to block 100 and its onRollback delivery hangs.
-      source10.dropPendingCalls()
       let reorgsBefore = source1.reorgCallCount()
       await source1.expectItemsQueries([
         {

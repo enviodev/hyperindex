@@ -80,11 +80,12 @@ let loadRollback = async (
     ~params={"deleted": diff["deletedEntities"], "upserted": diff["setEntities"]},
   )
   state->HostState.recordRollbackForHandlers(
+    ~rolledBackChainIds=bounds.chainIds,
     ~progressBeforeRollback,
     ~progressedChains,
     ~changedEntityIds=diff["changedEntityIds"],
   )
-  state->DeliveryLoop.rollbackArmed
+  state->DeliveryLoop.rollbackLoaded(~chainIds=bounds.chainIds)
   Runtime.Done()
 }
 
@@ -101,7 +102,10 @@ let onCommitted = (
       ...writtenBlocks
       ->Array.map(({chainId, blockNumber}) => (chainId, blockNumber))
       ->WrittenBlocks.fromEntries,
-      isRollbackDiffWritten: rollbackBounds->Option.isSome,
+      rollbackDiffWrittenFor: switch rollbackBounds {
+      | Some({chainIds}) => chainIds
+      | None => []
+      },
     },
   )
   state->DeliveryLoop.onWriteCommitted(

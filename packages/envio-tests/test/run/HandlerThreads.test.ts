@@ -136,7 +136,7 @@ const everyBlock = [["1", "20"], ["137", "20"]];
 
 describe("Handlers of chains that share no entity", () => {
   it("run on a thread per chain, in one process", async () => {
-    const { exitCode, rows, output } = await runAndRead({ ENVIO_HANDLER_THREADS: "2" });
+    const { exitCode, rows, output } = await runAndRead({ ENVIO_DEV_HANDLER_THREADS: "2" });
     assert.equal(exitCode, 0, output);
     assert.deepEqual(placement(rows), { chains: everyBlock, processes: 1, threads: 2 }, output);
   });
@@ -146,41 +146,39 @@ describe("Handlers of chains that share no entity", () => {
     assert.equal(exitCode, 0, output);
     assert.deepEqual(
       placement(rows),
-      { chains: everyBlock, processes: 1, threads: availableParallelism() >= 4 ? 2 : 1 },
+      { chains: everyBlock, processes: 1, threads: availableParallelism() >= 2 ? 2 : 1 },
       output,
     );
   });
 
   it("move to a thread that ran out of chains, with the entities they had", async () => {
-    const { exitCode, rows, counts, output } = await runAndRead({ ENVIO_HANDLER_THREADS: "2" }, [
+    const { exitCode, rows, counts, output } = await runAndRead({ ENVIO_DEV_HANDLER_THREADS: "2" }, [
       "--config",
       "config.busy.yaml",
     ]);
     assert.equal(exitCode, 0, output);
-    const threadsOf = (chain: string) => rows.filter((row) => row.chain === chain).length;
+    // Both start on one thread, and one of them moves before or after its first
+    // batch.
+    const threadsOfLongChains = new Set(
+      rows.filter((row) => row.chain !== "1").map((row) => row.thread),
+    ).size;
     assert.deepEqual(
-      { counts, movedChains: ["1", "10", "137"].filter((chain) => threadsOf(chain) > 1).length },
+      { counts, threadsOfLongChains },
       {
         counts: [
           { chain: "1", blocks: 20 },
           { chain: "10", blocks: 5000 },
           { chain: "137", blocks: 5000 },
         ],
-        movedChains: 1,
+        threadsOfLongChains: 2,
       },
       output,
     );
   });
 
-  it("all run on the main thread when asked to", async () => {
-    const { exitCode, rows, output } = await runAndRead({ ENVIO_HANDLER_THREADS: "1" });
-    assert.equal(exitCode, 0, output);
-    assert.deepEqual(placement(rows), { chains: everyBlock, processes: 1, threads: 1 }, output);
-  });
-
   it("all run on the main thread, with a warning, when they only load there", async () => {
     const { exitCode, rows, output } = await runAndRead({
-      ENVIO_HANDLER_THREADS: "2",
+      ENVIO_DEV_HANDLER_THREADS: "2",
       TEST_WORKER_FAILURE: "loading",
     });
     assert.equal(exitCode, 0, output);
@@ -192,7 +190,7 @@ describe("Handlers of chains that share no entity", () => {
 describe("A handler on a thread beside the main one", () => {
   it("stops the indexer when it throws, saying where", async () => {
     const { exitCode, output } = await runAndRead({
-      ENVIO_HANDLER_THREADS: "2",
+      ENVIO_DEV_HANDLER_THREADS: "2",
       TEST_WORKER_FAILURE: "handler",
     });
     assert.equal(exitCode, 1, output);
@@ -201,7 +199,7 @@ describe("A handler on a thread beside the main one", () => {
 
   it("ends the process with the code it exits with", async () => {
     const { exitCode, output } = await runAndRead({
-      ENVIO_HANDLER_THREADS: "2",
+      ENVIO_DEV_HANDLER_THREADS: "2",
       TEST_WORKER_FAILURE: "exit",
     });
     assert.equal(exitCode, 3, output);

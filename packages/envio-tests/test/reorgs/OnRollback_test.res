@@ -83,25 +83,25 @@ type Pool {
   ~handlers,
 )
 
-// A cross-chain entity makes a reorg on one chain take every chain back.
-let twoChainScenario = Scenario.make(
-  ~configYaml=`
-name: on-rollback-two-chains
+let makeTwoChainScenario = (~name, ~tokenPriceDirective) =>
+  Scenario.make(
+    ~configYaml=`
+name: ${name}
 rollback_on_reorg: true
 disable_default_cross_chain: true
 contracts:${registryYaml}chains:${chainYaml(~id=1)}${chainYaml(~id=10)}`,
-  ~schema=`
+    ~schema=`
 type Pool {
   id: ID!
   value: BigInt!
 }
 
-type TokenPrice @crossChain {
+type TokenPrice${tokenPriceDirective} {
   id: ID!
   value: BigInt!
 }
 `,
-  ~handlers=`
+    ~handlers=`
 import { indexer } from "envio";
 
 const log = () => ((globalThis as unknown as { onRollbackLog: unknown[] }).onRollbackLog ??= []);
@@ -122,6 +122,17 @@ indexer.onRollback(async ({ rollback, context }) => {
   }
 });
 `,
+  )
+
+// A cross-chain entity makes a reorg on one chain take every chain back.
+let twoChainScenario = makeTwoChainScenario(
+  ~name="on-rollback-two-chains",
+  ~tokenPriceDirective=" @crossChain",
+)
+
+let independentChainsScenario = makeTwoChainScenario(
+  ~name="on-rollback-independent-chains",
+  ~tokenPriceDirective="",
 )
 
 let refusedWriteScenario = Scenario.make(
@@ -218,6 +229,98 @@ let rolledBackTo101AndRefetched = {
     }->toUnknown
   [rolledBack(~isPreload=true), rolledBack(~isPreload=false), "onEvent a=3 at block 150"->toUnknown]
 }
+
+// Both chains index `value` 1 at block 101 and 2 at block 102: `y` on chain 1
+// and `x` on chain 10.
+let indexBothTo102 = async (
+  ~indexer: IndexerRunner.t,
+  ~source1: ScriptedSource.t,
+  ~source10: ScriptedSource.t,
+) => {
+  let _ = await Promise.all2((
+    Scenario.enterReorgThreshold(~indexer, ~source=source1),
+    Scenario.enterReorgThreshold(~indexer, ~source=source10),
+  ))
+  // Chain 1 leads (the progress tie breaks by ascending chain id), so its
+  // query is the one holding the fetch budget.
+  await source1.expectItemsQueries([
+    {
+      fromBlock: 101,
+      reply: Respond({
+        items: [set(~block=101, ~id="y", ~value=1n)],
+        latestFetchedBlockNumber: 101,
+      }),
+    },
+  ])
+  await source10.expectItemsQueries([
+    {
+      fromBlock: 101,
+      reply: Respond({
+        items: [set(~block=101, ~id="x", ~value=1n)],
+        latestFetchedBlockNumber: 101,
+      }),
+    },
+  ])
+  await indexer.getBatchWritePromise()
+  await source10.expectItemsQueries([
+    {
+      fromBlock: 102,
+      reply: Respond({
+        items: [set(~block=102, ~id="x", ~value=2n)],
+        latestFetchedBlockNumber: 102,
+      }),
+    },
+  ])
+  await indexer.getBatchWritePromise()
+  await source1.expectItemsQueries([
+    {
+      fromBlock: 102,
+      reply: Respond({
+        items: [set(~block=102, ~id="y", ~value=2n)],
+        latestFetchedBlockNumber: 102,
+      }),
+    },
+  ])
+  await indexer.getBatchWritePromise()
+}
+
+// The chain reorgs above block 101, and its rollback takes it back there.
+let reorgAbove101 = async (~indexer: IndexerRunner.t, ~source: ScriptedSource.t) => {
+  let reorgsBefore = source.reorgCallCount()
+  await source.expectItemsQueries([
+    {
+      coversBlock: 103,
+      reply: Respond({
+        items: [],
+        prevRangeLastBlock: {blockNumber: 102, blockHash: "0x102a"},
+      }),
+    },
+    {partitionId: "0", reply: LeavePending},
+  ])
+  await Scenario.waitUntil(
+    () => source.reorgCallCount() > reorgsBefore,
+    ~message="the rollback's depth search to start",
+  )
+  await source.expectBlockHashLookup({
+    blockNumbers: [101],
+    reply: [{blockNumber: 101, blockHash: "0x101", blockTimestamp: 101}],
+  })
+  await indexer.getRollbackReadyPromise()
+}
+
+let logByChain = () =>
+  readLog()
+  ->(Utils.magic: array<JSON.t> => array<{"chainId": int}>)
+  ->Array.toSorted((a, b) => Int.compare(a["chainId"], b["chainId"]))
+  ->(Utils.magic: array<{"chainId": int}> => array<unknown>)
+
+let rolledBackTo101 = (~chainId, ~pool) =>
+  {
+    "chainId": chainId,
+    "progressBlockBefore": {"number": 102},
+    "progressBlockAfter": {"number": 101},
+    "changedEntityIds": {"Pool": [pool], "TokenPrice": ["ETH"]},
+  }->toUnknown
 
 describe("indexer.onRollback", () => {
   singleChainScenario->Scenario.it(
@@ -319,75 +422,12 @@ describe("indexer.onRollback", () => {
     async (~t, ~indexer, ~source) => {
       let source1 = source(1)
       let source10 = source(10)
-      let _ = await Promise.all2((
-        Scenario.enterReorgThreshold(~indexer, ~source=source1),
-        Scenario.enterReorgThreshold(~indexer, ~source=source10),
-      ))
-      // Chain 1 leads (the progress tie breaks by ascending chain id), so its
-      // query is the one holding the fetch budget.
-      await source1.expectItemsQueries([
-        {
-          fromBlock: 101,
-          reply: Respond({
-            items: [set(~block=101, ~id="y", ~value=1n)],
-            latestFetchedBlockNumber: 101,
-          }),
-        },
-      ])
-      await source10.expectItemsQueries([
-        {
-          fromBlock: 101,
-          reply: Respond({
-            items: [set(~block=101, ~id="x", ~value=1n)],
-            latestFetchedBlockNumber: 101,
-          }),
-        },
-      ])
-      await indexer.getBatchWritePromise()
-      await source10.expectItemsQueries([
-        {
-          fromBlock: 102,
-          reply: Respond({
-            items: [set(~block=102, ~id="x", ~value=2n)],
-            latestFetchedBlockNumber: 102,
-          }),
-        },
-      ])
-      await indexer.getBatchWritePromise()
-      await source1.expectItemsQueries([
-        {
-          fromBlock: 102,
-          reply: Respond({
-            items: [set(~block=102, ~id="y", ~value=2n)],
-            latestFetchedBlockNumber: 102,
-          }),
-        },
-      ])
-      await indexer.getBatchWritePromise()
+      await indexBothTo102(~indexer, ~source1, ~source10)
       resetLog()
 
       // Chain 10 reorgs above block 101; the rollback voids chain 1's queries.
       source1.dropPendingCalls()
-      let reorgsBefore = source10.reorgCallCount()
-      await source10.expectItemsQueries([
-        {
-          coversBlock: 103,
-          reply: Respond({
-            items: [],
-            prevRangeLastBlock: {blockNumber: 102, blockHash: "0x102a"},
-          }),
-        },
-        {partitionId: "0", reply: LeavePending},
-      ])
-      await Scenario.waitUntil(
-        () => source10.reorgCallCount() > reorgsBefore,
-        ~message="the rollback's depth search to start",
-      )
-      await source10.expectBlockHashLookup({
-        blockNumbers: [101],
-        reply: [{blockNumber: 101, blockHash: "0x101", blockTimestamp: 101}],
-      })
-      await indexer.getRollbackReadyPromise()
+      await reorgAbove101(~indexer, ~source=source10)
       await source1.expectItemsQueries([
         {
           coversBlock: 102,
@@ -396,19 +436,39 @@ describe("indexer.onRollback", () => {
       ])
       await indexer.getBatchWritePromise()
 
-      let rolledBack = (~chainId, ~pool) =>
+      t.expect(logByChain()).toEqual([
+        rolledBackTo101(~chainId=1, ~pool="y"),
+        rolledBackTo101(~chainId=10, ~pool="x"),
+      ])
+    },
+  )
+
+  independentChainsScenario->Scenario.it(
+    "runs for two chains rolled back one after the other, each with only its own changes",
+    ~sources=[{chain: 1, methods}, {chain: 10, methods}],
+    ~reorgThresholdReadyTolerance=0,
+    // Each thread carries its own chains' rollbacks.
+    ~onTwoHandlerThreads=false,
+    async (~t, ~indexer, ~source) => {
+      let source1 = source(1)
+      let source10 = source(10)
+      await indexBothTo102(~indexer, ~source1, ~source10)
+      resetLog()
+
+      await reorgAbove101(~indexer, ~source=source10)
+      await reorgAbove101(~indexer, ~source=source1)
+      await source1.expectItemsQueries([
         {
-          "chainId": chainId,
-          "progressBlockBefore": {"number": 102},
-          "progressBlockAfter": {"number": 101},
-          "changedEntityIds": {"Pool": [pool], "TokenPrice": ["ETH"]},
-        }->toUnknown
-      t.expect(
-        readLog()
-        ->(Utils.magic: array<JSON.t> => array<{"chainId": int}>)
-        ->Array.toSorted((a, b) => Int.compare(a["chainId"], b["chainId"]))
-        ->(Utils.magic: array<{"chainId": int}> => array<unknown>),
-      ).toEqual([rolledBack(~chainId=1, ~pool="y"), rolledBack(~chainId=10, ~pool="x")])
+          coversBlock: 102,
+          reply: Respond({items: [], latestFetchedBlockNumber: 102}),
+        },
+      ])
+      await indexer.getBatchWritePromise()
+
+      t.expect(logByChain()).toEqual([
+        rolledBackTo101(~chainId=1, ~pool="y"),
+        rolledBackTo101(~chainId=10, ~pool="x"),
+      ])
     },
   )
 

@@ -341,13 +341,11 @@ impl ChainState {
         }
     }
 
-    /// Restores the events-processed counter an uncommitted rollback took
-    /// from, before the next rollback takes from it again.
-    pub(crate) fn prepare_reorg(&mut self, events_processed_diff: Option<f64>) {
-        if let Some(diff) = events_processed_diff {
-            self.num_events_processed += diff;
-            self.num_events_handed_over += diff;
-        }
+    /// Restores what an uncommitted rollback took from the events-processed
+    /// counter, before the next rollback takes from it again.
+    pub(crate) fn give_back_rolled_back_events(&mut self, count: f64) {
+        self.num_events_processed += count;
+        self.num_events_handed_over += count;
     }
 
     fn rollback_to(

@@ -213,6 +213,16 @@ impl RollbackFloors {
         }
     }
 
+    /// The floors of the chains asked for.
+    pub(crate) fn of_chains(&self, chain_ids: &[u64]) -> RollbackFloors {
+        let mut own = self.clone();
+        own.checkpoints
+            .retain(|chain_id, _| chain_ids.contains(chain_id));
+        own.fork_blocks
+            .retain(|chain_id, _| chain_ids.contains(chain_id));
+        own
+    }
+
     /// Keeps the deeper of the two floors for every chain.
     pub(crate) fn merge(&mut self, later: &RollbackFloors) {
         merge_min(&mut self.checkpoints, &later.checkpoints);
@@ -245,7 +255,9 @@ pub(crate) struct PendingRollback {
 }
 
 impl PendingRollback {
-    /// `self` is the pending one, `later` the rollback that supersedes it.
+    /// `self` is the pending one. `later` supersedes it for the chains it
+    /// takes back, and was read against its floors for them; what `self` says
+    /// of other chains stays.
     pub(crate) fn merge(&mut self, later: PendingRollback) {
         self.floors.merge(&later.floors);
         for progress in later.progress {
@@ -259,10 +271,15 @@ impl PendingRollback {
             }
         }
         self.removed_addresses.extend(later.removed_addresses);
-        self.diff_blocks = later.diff_blocks;
+        let later_chains = &later.floors.checkpoints;
+        self.diff_blocks
+            .retain(|(chain_id, _)| !later_chains.contains_key(chain_id));
+        self.diff_blocks.extend(later.diff_blocks);
+        self.events_processed_diff
+            .retain(|chain_id, _| !later_chains.contains_key(chain_id));
+        self.events_processed_diff
+            .extend(later.events_processed_diff);
         self.cancelled_at = later.cancelled_at;
-        // Read from storage against the merged floors: it covers this one.
-        self.events_processed_diff = later.events_processed_diff;
     }
 }
 

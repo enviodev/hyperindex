@@ -302,7 +302,7 @@ impl Engine {
     }
 
     pub(crate) fn is_resolving_reorg(&self) -> bool {
-        self.state().reorg.is_resolving()
+        self.state().is_resolving_reorg()
     }
 
     /// Stops every loop without reporting anything.

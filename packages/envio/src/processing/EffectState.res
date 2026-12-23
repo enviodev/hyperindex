@@ -1,7 +1,7 @@
 // Owns all per-(effect, scope) runtime state and its lifecycle. A single store
 // of tables holds the cache alongside the counters that must outlive a
-// rollback; `resetForRollback` clears only the cache in place so that survival
-// is structural rather than remembered.
+// rollback; `forgetChains` clears only the cache in place so that survival is
+// structural rather than remembered.
 
 // An effect's rate limit in one scope. Rust counts the calls, so every handler
 // thread takes them from the same window. A chain-scoped effect gets a window
@@ -39,8 +39,8 @@ type effectStats = {
   // zero-valued gauge sample.
   mutable cacheCount: int,
   mutable hasCache: bool,
-  // The rows the storage held when this process started. Every worker of a
-  // split run starts from the same rows of a cross-chain cache.
+  // The rows the storage held when this process started. Every handler
+  // thread starts from the same rows of a cross-chain cache.
   mutable cacheCountAtStart: int,
   // Failed attempts in a handler's run that were retried.
   mutable retryCount: float,
@@ -338,13 +338,22 @@ let nextRateLimitWindow = (inMemTable: effectCacheInMemTable) =>
 
 let forEach = (self: t, fn) => self.tables->Utils.Dict.forEach(fn)
 
-// Clear the cache-derived fields on every table in place. The cache is
+// Drops the outputs the chains' handlers asked for, in place. They are
 // re-derivable from the db, but stats must survive a reorg, so the table object
-// (their owner) is kept and only its cache reset.
-let resetForRollback = (self: t) =>
+// (their owner) is kept. Nothing of theirs waits to be staged: a rollback runs
+// between batches.
+let forgetChains = (self: t, ~chainIds) =>
   self.tables->Utils.Dict.forEach(t => {
-    t.dict = Dict.make()
-    t.idsToStore = []
-    t.changesCount = 0.
-    t.invalidationsCount = 0
+    let forgotten = []
+    t.dict->Utils.Dict.forEachWithKey(({chainId}, key) =>
+      if chainIds->Array.includes(chainId) {
+        forgotten->Array.push(key)->ignore
+      }
+    )
+    forgotten->Array.forEach(key => t.dict->Utils.Dict.deleteInPlace(key))
+    t.idsToStore =
+      t.idsToStore->Array.filter(key =>
+        t.dict->Utils.Dict.dangerouslyGetNonOption(key)->Option.isSome
+      )
+    t.changesCount = t.changesCount -. forgotten->Array.length->Int.toFloat
   })

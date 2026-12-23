@@ -68,7 +68,7 @@ let startWorker = (self: t, ~runId, ~threadIndex) => {
     worker->onError(exn => {
       if self.isRunning {
         self.logger->Logger.errorWithExn(
-          `A thread running handlers crashed. If the handlers can't run on several threads, set ENVIO_HANDLER_THREADS=1.`,
+          `A thread running handlers crashed on an error that no handler caught. Fix the error below and start the indexer again.`,
           exn,
         )
       }
@@ -124,7 +124,7 @@ let loadHandlers = async (self: t, ~autoLoadFiles) => {
     }
   | Some(reason) =>
     self.logger->Logger.warn(
-      `Running all handlers on one thread, because they failed to load on a second one: ${reason}\nMake the handler files loadable on several threads for faster indexing, or set ENVIO_HANDLER_THREADS=1 to hide this warning.`,
+      `Running all handlers on one thread, because they failed to load on a second one: ${reason}\nMake the handler files loadable on several threads for faster indexing.`,
     )
     let _ = await self.threads->Array.map(({worker}) => worker->terminate)->Promise.all
     self.indexer->Indexer.useMainThreadOnly

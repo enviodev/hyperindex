@@ -48,8 +48,8 @@ pub(crate) struct RunSettings {
     /// The operator's `-d` / `--config` flags, repeated in every command
     /// printed for them to run next.
     pub project_flags: String,
-    /// The JavaScript threads to run handlers on, `ENVIO_HANDLER_THREADS`: as
-    /// many as the machine has room for when None.
+    /// How many JavaScript threads a test makes the handlers run on,
+    /// `ENVIO_DEV_HANDLER_THREADS`. A user's run decides itself (None).
     pub handler_threads: Option<u32>,
     pub indexing_max_buffer_size: u32,
     pub max_partition_size: u32,
@@ -114,9 +114,6 @@ pub(crate) struct DbSettings {
     pub database: String,
     pub schema: String,
     pub ssl_mode: &'static str,
-    /// The size of the run's one pool, whatever number of threads its handlers
-    /// run on.
-    pub max_connections: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -444,7 +441,6 @@ impl RunSettings {
                     .or_else(|| env.raw("ENVIO_PG_PUBLIC_SCHEMA"))
                     .unwrap_or_else(|| "public".to_string()),
                 ssl_mode: env.dev_default("ENVIO_PG_SSL_MODE", ssl_mode, "false"),
-                max_connections: env.u32("ENVIO_PG_MAX_CONNECTIONS").unwrap_or(2),
             }
         };
 
@@ -515,7 +511,7 @@ impl RunSettings {
             command: RunCommand::Start,
             isolated_chains: None,
             project_flags: String::new(),
-            handler_threads: env.u32("ENVIO_HANDLER_THREADS"),
+            handler_threads: env.u32("ENVIO_DEV_HANDLER_THREADS"),
             indexing_max_buffer_size: env.u32("ENVIO_INDEXING_MAX_BUFFER_SIZE").unwrap_or(300_000),
             max_partition_size,
             client_filter_address_threshold: env
@@ -603,7 +599,6 @@ mod tests {
                     database: "envio-dev".to_string(),
                     schema: "public".to_string(),
                     ssl_mode: "false",
-                    max_connections: 2,
                 },
                 click_house: ClickHouseSettings::default(),
                 hasura: HasuraSettings {
@@ -689,13 +684,13 @@ mod tests {
         assert_eq!(
             read(&[
                 ("MAX_PARTITION_SIZE", "1.5"),
-                ("ENVIO_PG_MAX_CONNECTIONS", "-1")
+                ("ENVIO_INDEXING_MAX_BUFFER_SIZE", "-1")
             ])
             .unwrap_err(),
             "========================================
 ❌ Invalid environment variables:
     MAX_PARTITION_SIZE: Expected a non-negative integer, received \"1.5\"
-    ENVIO_PG_MAX_CONNECTIONS: Expected a non-negative integer, received \"-1\"
+    ENVIO_INDEXING_MAX_BUFFER_SIZE: Expected a non-negative integer, received \"-1\"
 ========================================"
         );
     }
