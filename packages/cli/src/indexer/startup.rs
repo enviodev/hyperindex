@@ -77,7 +77,7 @@ impl From<anyhow::Error> for StartupError {
 
 pub(crate) struct Options {
     pub purpose: Purpose,
-    /// Wipes the storage first: `envio start -r`. An isolated process wipes
+    /// Wipes the storage first: `envio start --restart`. An isolated process wipes
     /// only the chains it drives: `envio start --chain <id> --reset`.
     pub reset: bool,
     /// Whether every entity belongs to one chain, which lets an existing
@@ -99,7 +99,7 @@ fn commands(config: &StartupConfig, options: &Options) -> Commands {
         Purpose::Index | Purpose::Supervise => {
             let run = config.run_command.name();
             (
-                config.command(&format!("{run} -r")),
+                config.command(&format!("{run} --restart")),
                 Some(config.command(run)),
             )
         }
@@ -690,13 +690,13 @@ mod tests {
             (
                 Some(incompatible_message(
                     &["name".to_string()],
-                    "envio dev -r",
+                    "envio dev --restart",
                     Some("envio dev"),
                     false,
                     None
                 )),
-                Some(diverged_message("envio dev -r")),
-                Some(stranded_message("envio dev -r")),
+                Some(diverged_message("envio dev --restart")),
+                Some(stranded_message("envio dev --restart")),
             )
         );
     }
@@ -742,7 +742,7 @@ mod tests {
             Some(incompatible_message(
                 // Storage holds no config address of the contract at all.
                 &["chains.1.contracts.Token".to_string()],
-                "envio dev -r",
+                "envio dev --restart",
                 Some("envio dev"),
                 false,
                 None

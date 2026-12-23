@@ -393,7 +393,7 @@ mod tests {
         assert_eq!(
             incompatible_message(
                 &["chains.137".to_string()],
-                "envio start -r",
+                "envio start --restart",
                 Some("envio start"),
                 true,
                 Some(&PerChainCommands::AddChains(vec![
@@ -403,7 +403,7 @@ mod tests {
             "The following config changes are incompatible with the existing indexer data:\n\n    \
              - chains.137\n\nPick one:\n  1. envio start --chain 137   # add the chain to this \
              database, keeping what's already indexed\n  2. Revert the changes above  # resume \
-             indexing where it left off\n  3. envio start -r            # delete all indexed \
+             indexing where it left off\n  3. envio start --restart     # delete all indexed \
              data and start over\n  4. Run a second indexer alongside this one to keep both \
              datasets:\n       ENVIO_PG_SCHEMA=<new_schema> \\\n       \
              ENVIO_CLICKHOUSE_DATABASE=<new_db> \\\n       ENVIO_INDEXER_PORT=<new_port> \\\n       \

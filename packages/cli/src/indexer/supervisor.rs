@@ -840,7 +840,7 @@ mod tests {
     fn runs_a_worker_under_the_command_and_chains_its_supervisor_ran() {
         let mut settings = crate::indexer::config::tests::test_settings();
         WorkerSettings::parse(
-            r#"{"chainIds":[1],"holdRealtime":true,"command":"dev","projectFlags":" -d indexer","configPath":"config.yaml","maxConnections":2,"indexingMaxBufferSize":10,"inMemoryObjectsTarget":10,"clickHouse":{}}"#,
+            r#"{"chainIds":[1],"holdRealtime":true,"command":"dev","projectFlags":" --directory indexer","configPath":"config.yaml","maxConnections":2,"indexingMaxBufferSize":10,"inMemoryObjectsTarget":10,"clickHouse":{}}"#,
         )
         .unwrap()
         .apply_to(&mut settings);
@@ -852,7 +852,13 @@ mod tests {
                 settings.isolated_chains,
                 settings.hold_realtime,
             ),
-            (RunCommand::Dev, true, " -d indexer", Some(vec![1]), true)
+            (
+                RunCommand::Dev,
+                true,
+                " --directory indexer",
+                Some(vec![1]),
+                true
+            )
         );
     }
 

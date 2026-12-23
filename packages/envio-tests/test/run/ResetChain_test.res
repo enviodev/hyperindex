@@ -362,7 +362,7 @@ describe("envio start --chain --reset", () => {
     },
   )
 
-  // As `envio start -r` does for every chain: the outputs saved in
+  // As `envio start --restart` does for every chain: the outputs saved in
   // `.envio/cache` are loaded again, and the rest are gone.
   scenario->Scenario.it(
     "loads the chain's saved effect cache again and leaves the caches chains share",

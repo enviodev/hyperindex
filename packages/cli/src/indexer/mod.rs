@@ -64,7 +64,7 @@ pub(crate) struct MakeOptions {
     /// Where a test points the storage instead of where the environment
     /// says.
     pub storage: Option<StorageOverrides>,
-    /// Wipes the storage first: `envio start -r`. An isolated config's run
+    /// Wipes the storage first: `envio start --restart`. An isolated config's run
     /// wipes only its own chains: `envio start --chain <id> --reset`.
     pub reset: bool,
     /// How long a `latest` start block waits on a chain that won't answer.

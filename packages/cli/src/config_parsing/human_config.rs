@@ -64,9 +64,9 @@ type ChainId = u64;
 /// stays unresolved here. It's resolved once at runtime, right before the
 /// indexer's first-ever persisted state is written, and never re-resolved
 /// on a normal resume.
-/// Note: this repo's `-r`/`--restart` CLI flag wipes the DB and re-deploys
+/// Note: this repo's `--restart` CLI flag wipes the DB and re-deploys
 /// from scratch, so it re-resolves "latest" too. "Resume" here means the
-/// opposite: recovering from a crash or process restart without `-r`.
+/// opposite: recovering from a crash or process restart without `--restart`.
 #[derive(Debug, Serialize, Clone, Copy, PartialEq, JsonSchema)]
 #[serde(untagged)]
 pub(crate) enum StartBlock {
@@ -880,7 +880,7 @@ pub(crate) mod evm {
                            indexer is first deployed. Once resolved, the concrete block is \
                            persisted and reused every time the indexer resumes normally (for \
                            example recovering from a crash), so downtime is backfilled instead \
-                           of skipped. Running `envio start`/`dev` with -r (--restart) resets \
+                           of skipped. Running `envio start`/`dev` with --restart resets \
                            this like any other config change: \"latest\" resolves again, \
                            against the head at that time."
         )]
@@ -1034,7 +1034,7 @@ pub(crate) mod fuel {
                            indexer is first deployed. Once resolved, the concrete block is \
                            persisted and reused every time the indexer resumes normally (for \
                            example recovering from a crash), so downtime is backfilled instead \
-                           of skipped. Running `envio start`/`dev` with -r (--restart) resets \
+                           of skipped. Running `envio start`/`dev` with --restart resets \
                            this like any other config change: \"latest\" resolves again, \
                            against the head at that time."
         )]
@@ -1220,7 +1220,7 @@ pub(crate) mod svm {
                            is first deployed. Once resolved, the concrete slot is persisted and \
                            reused every time the indexer resumes normally (for example \
                            recovering from a crash), so downtime is backfilled instead of \
-                           skipped. Running `envio start`/`dev` with -r (--restart) resets this \
+                           skipped. Running `envio start`/`dev` with --restart resets this \
                            like any other config change: \"latest\" resolves again, against the \
                            head at that time."
         )]

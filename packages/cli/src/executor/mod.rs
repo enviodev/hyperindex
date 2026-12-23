@@ -68,7 +68,7 @@ pub(crate) struct StartRun {
     pub(crate) click_house: Option<crate::docker_env::ClickHouseConnection>,
     /// `--chain`: the chains this process drives. Empty drives every chain.
     pub(crate) chains: Vec<u64>,
-    /// The operator's `-d` / `--config` flags, repeated in every command the
+    /// The operator's `--directory` / `--config` flags, repeated in every command the
     /// runtime prints for them to run next.
     pub(crate) project_flags: String,
 }
@@ -118,7 +118,7 @@ fn project_flags(project_paths: &ProjectPaths) -> String {
     let directory = project_paths
         .directory
         .iter()
-        .map(|directory| format!("-d {directory}"));
+        .map(|directory| format!("--directory {directory}"));
     let config = (project_paths.config != DEFAULT_CONFIG_PATH)
         .then(|| format!("--config {}", project_paths.config));
     directory.chain(config).collect::<Vec<_>>().join(" ")
@@ -273,7 +273,7 @@ fn validate_chain_selection(config: &IndexerConfig, args: &StartArgs) -> Result<
             .collect::<Vec<_>>()
             .join(" ");
         anyhow::bail!(
-            "`-r` (`--restart`) deletes every chain's data, so it can't be used with `--chain`. \
+            "`--restart` deletes every chain's data, so it can't be used with `--chain`. \
              To delete and index again only the named chains, run `envio start {named} --reset`. \
              To start every chain over, stop every chain's process, run `envio local db-migrate \
              setup` once with the full config, then start them again."
@@ -419,7 +419,7 @@ chains:
     #[test]
     fn rejects_restarting_every_chain_under_chain_and_says_what_to_run_instead() {
         let expected = Some(
-            "`-r` (`--restart`) deletes every chain's data, so it can't be used with `--chain`. \
+            "`--restart` deletes every chain's data, so it can't be used with `--chain`. \
              To delete and index again only the named chains, run `envio start --chain 1 --chain \
              137 --reset`. To start every chain over, stop every chain's process, run `envio local \
              db-migrate setup` once with the full config, then start them again."
@@ -502,8 +502,8 @@ mod project_flags_tests {
                 ]),
             ),
             (
-                serde_json::json!(format!("-d {directory}")),
-                serde_json::json!(format!("-d {directory} --config config.head.yaml")),
+                serde_json::json!(format!("--directory {directory}")),
+                serde_json::json!(format!("--directory {directory} --config config.head.yaml")),
             )
         );
     }
