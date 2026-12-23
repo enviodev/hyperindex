@@ -785,6 +785,40 @@ indexer.onEvent({ contract: "Token", event: "Transfer" }, async ({ event, contex
 `,
 )
 
+// The first event is started early, the others go in order.
+let linesAroundWaits = branchesScenario(
+  ~name="lines-around-waits",
+  ~fullBatchSize=1,
+  ~handlers=`
+import { indexer, createEffect, S } from "envio";
+
+const pause = (milliseconds: number) => new Promise((resolve) => setTimeout(resolve, milliseconds));
+const effectOf = (name: string, milliseconds: number) =>
+  createEffect({ name, input: S.number, output: S.string, rateLimit: false }, async ({ input, context }) => {
+    await pause(milliseconds);
+    context.log.info(name + " over " + input);
+    return name;
+  });
+const slow = effectOf("slow", 60);
+const fast = effectOf("fast", 20);
+
+indexer.onEvent({ contract: "Token", event: "Transfer" }, async ({ event, context }) => {
+  const block = event.block.number;
+  if (block === 2) {
+    for (const effect of [slow, fast]) {
+      void context.effect(effect, block).then((name) => console.log(name + " unawaited " + block));
+    }
+    context.log.info("handled " + block);
+  }
+  if (block === 3) {
+    context.log.info("asking " + block);
+    await Promise.all([context.Order.get("none"), context.effect(slow, block)]);
+    context.log.info("asked " + block);
+  }
+});
+`,
+)
+
 let handlerMessages = (indexer: IndexerRunner.t) =>
   indexer.allLogsAsJson()->Array.filterMap(line =>
     switch (line->Dict.get("level"), line->Dict.get("msg")) {
@@ -817,6 +851,25 @@ describe("The lines of a handler beside an effect that fails at first", () => {
             line => [1, 2, 3]->Array.map(block => `${line} ${block->Int.toString}`),
           ),
         ),
+    )
+  })
+})
+
+describe("The lines of a handler around its waits", () => {
+  Async.it("print as they come, before a wait and after its run is over", async t => {
+    await consoleStateChain->ServedEvmChain.run(
+      linesAroundWaits,
+      async indexer =>
+        t.expect(indexer->handlerMessages).toEqual([
+          "handled 2",
+          "asking 3",
+          "fast over 2",
+          "fast unawaited 2",
+          "slow over 2",
+          "slow unawaited 2",
+          "slow over 3",
+          "asked 3",
+        ]),
     )
   })
 })

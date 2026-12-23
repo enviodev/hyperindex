@@ -87,6 +87,9 @@ type rec t = {
   // at hand by then. Where nothing waits, branches go on in the order they
   // asked.
   mutable isOrderedByWaits: bool,
+  // How many of the held lines came before that: the next run starts with the
+  // same.
+  mutable linesInOrder: int,
   // Set aside for a run again: nothing it does from then on counts.
   mutable isAbandoned: bool,
   mutable isKept: bool,
@@ -148,6 +151,7 @@ let make = (
   openWaits: 0,
   isGathering: false,
   isOrderedByWaits: false,
+  linesInOrder: 0,
   isAbandoned: false,
   isKept: false,
   openCalls: 0,
@@ -181,10 +185,19 @@ external onSettled: (promise<'a>, unit => unit, unit => unit) => promise<unit> =
 let resolved = Promise.resolve()
 let onNextMicrotask = (f: unit => unit) => resolved->Promise.thenResolve(f)->ignore
 
+let setOrderedByWaits = (attempt: t) =>
+  if !attempt.isOrderedByWaits {
+    attempt.isOrderedByWaits = true
+    attempt.linesInOrder = switch attempt.heldLines->Null.toOption {
+    | Some(lines) => lines->Array.length
+    | None => 0
+    }
+  }
+
 // The run writes or asks for something.
 let noteStep = (attempt: t) =>
   if attempt.openWaits > 0 {
-    attempt.isOrderedByWaits = true
+    attempt->setOrderedByWaits
   }
 
 // The run asks for something, at hand or not.
@@ -205,7 +218,7 @@ let noteAsk = (attempt: t) =>
 
           // What is at hand goes on before what isn't.
           if attempt.waiting !== attempt.asked {
-            attempt.isOrderedByWaits = true
+            attempt->setOrderedByWaits
           }
         }
       })
@@ -226,7 +239,7 @@ let miss = (attempt: t): option<unit => unit> =>
   if !attempt.mayRepeat || attempt.isOrderedByWaits {
     None
   } else if !attempt.isAsking {
-    attempt.isOrderedByWaits = true
+    attempt->setOrderedByWaits
     None
   } else {
     let place = attempt.waiting
@@ -234,7 +247,7 @@ let miss = (attempt: t): option<unit => unit> =>
     let onOver = () => {
       attempt.openWaits = attempt.openWaits - 1
       if place !== attempt.ended || (place > 0 && !attempt.isGathering) {
-        attempt.isOrderedByWaits = true
+        attempt->setOrderedByWaits
       }
       attempt.ended = attempt.ended + 1
       if place === 0 && attempt.waiting > 1 {
@@ -243,7 +256,7 @@ let miss = (attempt: t): option<unit => unit> =>
         onNextMicrotask(() => {
           attempt.isGathering = false
           if attempt.ended !== attempt.waiting {
-            attempt.isOrderedByWaits = true
+            attempt->setOrderedByWaits
           } else if attempt.printsLines && !attempt.isOrderedByWaits {
             attempt->printHeld
           }
@@ -338,17 +351,32 @@ let printLines = (attempt: t) => {
   attempt->printHeld
 }
 
-// The run in order waits for something. Up to the first wait that has it run
-// again, it goes as the next run will, so the lines printed are that one's too.
+// The run in order waits for something. Up to the wait that has it run again,
+// it goes as the next run will, so the lines printed are that one's too.
 let printLinesSoFar = (attempt: t) =>
-  if !attempt.readIsPreload && !attempt.isOrderedByWaits {
+  if attempt.readIsPreload {
+    ()
+  } else if attempt.isOrderedByWaits {
+    switch attempt.heldLines->Null.toOption {
+    | Some(lines) =>
+      let inOrder = lines->Array.slice(~start=0, ~end=attempt.linesInOrder)
+      attempt.heldLines = lines->Array.slice(~start=attempt.linesInOrder)->Null.make
+      attempt.linesInOrder = 0
+      inOrder->Array.forEach(print => {
+        attempt.printedLines = attempt.printedLines + 1
+        print()
+      })
+    | None => ()
+    }
+  } else {
     attempt->printLines
   }
 
 // Takes a line of a run that may be set aside, to print it when the run is
-// not. False for one to print at once.
+// not. False for one to print at once, such as those of work a run that is over
+// left unawaited.
 let holdLine = (attempt: t, print: unit => unit) =>
-  if attempt.isAbandoned {
+  if attempt.isAbandoned || attempt.isKept {
     false
   } else if attempt.linesToSkip > 0 {
     attempt.linesToSkip = attempt.linesToSkip - 1

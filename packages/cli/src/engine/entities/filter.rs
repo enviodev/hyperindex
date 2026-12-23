@@ -87,9 +87,9 @@ impl Compare {
                     reason = "a JavaScript Date holds whole milliseconds within ±8.64e15"
                 )]
                 {
-                    chrono::DateTime::parse_from_rfc3339(text)
+                    timestamp_millis(text)
                         .with_context(|| format!("`{text}` is not an ISO 8601 timestamp"))?
-                        .timestamp_millis() as f64
+                        as f64
                 },
             ),
             Compare::Bytes => {
@@ -391,6 +391,27 @@ fn compare_decimals(a: &Decimal, b: &Decimal) -> Ordering {
     }
 }
 
+/// The milliseconds since 1970 of a date as JavaScript spells it. Past year 9999
+/// and before 0 that is a sign and six digits, up to years chrono has no date
+/// for: the calendar repeats every 400 years, so those are read within 2000 to
+/// 2399.
+fn timestamp_millis(text: &str) -> anyhow::Result<i64> {
+    const YEARS: i64 = 400;
+    const MILLIS: i64 = 146_097 * 24 * 60 * 60 * 1000;
+    let (cycles, text) = match text.split_at_checked(7) {
+        Some((year, rest)) if text.starts_with(['+', '-']) => {
+            let year: i64 = year.parse()?;
+            let within = 2000 + year.rem_euclid(YEARS);
+            (
+                year.div_euclid(YEARS) - 2000 / YEARS,
+                Cow::Owned(format!("{within}{rest}")),
+            )
+        }
+        _ => (0, Cow::Borrowed(text)),
+    };
+    Ok(chrono::DateTime::parse_from_rfc3339(&text)?.timestamp_millis() + cycles * MILLIS)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -458,6 +479,31 @@ mod tests {
             .filter(|row| filter.matches(&shape, row))
             .map(|row| format!("{:?}", row[0]))
             .collect()
+    }
+
+    #[test]
+    fn timestamps_take_every_date_javascript_has() {
+        let rows = [
+            row("last", "0", "ZETA", 8.64e15, &[]),
+            row("far", "0", "ZETA", 253_402_300_800_000., &[]),
+            row("epoch", "0", "ZETA", 0., &[]),
+            row("first", "0", "ZETA", -8.64e15, &[]),
+        ];
+        let at = |operator, text| matching(&[condition("at", operator, &[&[text]])], &rows);
+        assert_eq!(
+            (
+                at(Operator::Eq, "+010000-01-01T00:00:00.000Z"),
+                at(Operator::Eq, "+275760-09-13T00:00:00.000Z"),
+                at(Operator::Eq, "-271821-04-20T00:00:00.000Z"),
+                at(Operator::Eq, "1970-01-01T00:00:00.000Z"),
+            ),
+            (
+                ids(&["far"]),
+                ids(&["last"]),
+                ids(&["first"]),
+                ids(&["epoch"])
+            )
+        );
     }
 
     #[test]

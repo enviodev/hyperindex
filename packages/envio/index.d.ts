@@ -784,6 +784,7 @@ type EntityId<Entity> = Entity extends { readonly id: infer Id } ? Id : string;
 type EntityOperations<Entity> = {
   readonly get: (id: EntityId<Entity>) => Promise<Entity | undefined>;
   readonly getOrThrow: (id: EntityId<Entity>, message?: string) => Promise<Entity>;
+  /** Every entity the filter matches, in no order to rely on: sort them where it matters. */
   readonly getWhere: (filter: GetWhereFilter<Entity>) => Promise<Entity[]>;
   readonly getOrCreate: (entity: Entity) => Promise<Entity>;
   readonly set: (entity: Entity) => void;
