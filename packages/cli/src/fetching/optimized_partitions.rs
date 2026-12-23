@@ -7,8 +7,8 @@ use std::collections::BTreeMap;
 use indexmap::{IndexMap, IndexSet};
 
 use super::fetch_state::{
-    Partition, PartitionId, PartitionRole, PendingQuery, Query, floor_at_selection_start,
-    get_min_history_range, get_min_query_range, get_trusted_density, is_fetching,
+    Partition, PartitionId, PartitionRole, PendingQuery, Query, get_min_history_range,
+    get_min_query_range, get_trusted_density, is_fetching, skip_blocks_with_nothing_to_fetch,
 };
 
 /// Random number from my head
@@ -39,6 +39,12 @@ pub(crate) struct OptimizedPartitions {
 
 pub(crate) fn asc_sort_fn(a: &Partition, b: &Partition) -> Ordering {
     a.latest_fetched_block.cmp(&b.latest_fetched_block)
+}
+
+/// The order partitions are kept in: those with something left to fetch by
+/// frontier ascending, then the ended ones, which hold no frontier back.
+fn order_of(p: &Partition) -> (bool, i64) {
+    (p.has_ended, p.latest_fetched_block)
 }
 
 /// The chain's open-ended ChainWide partition, if it has one yet.
@@ -157,6 +163,7 @@ fn merge_partitions_at_block(
                 role: p1.role.clone(),
                 selection: p1.selection.clone(),
                 latest_fetched_block: potential_merge_block,
+                has_ended: false,
                 merge_block: None,
                 addresses: p1.addresses.clone(), // replaced below
                 mut_pending_queries: Vec::new(),
@@ -259,8 +266,7 @@ impl OptimizedPartitions {
         let partitions: Vec<Partition> = partitions
             .into_iter()
             .map(|mut p| {
-                p.latest_fetched_block =
-                    floor_at_selection_start(p.latest_fetched_block, &p.selection);
+                skip_blocks_with_nothing_to_fetch(&mut p);
                 p
             })
             .collect();
@@ -371,7 +377,10 @@ impl OptimizedPartitions {
                 .next()
                 .expect("a group is only kept with a partition under it");
             for (next_p_merge_block, next_p) in asc_partitions {
-                let is_too_far = current_p_merge_block + TOO_FAR_BLOCK_RANGE < next_p_merge_block;
+                // An ended partition has nothing left to catch up on, however far
+                // the next one is.
+                let is_too_far = !current_p.has_ended
+                    && current_p_merge_block + TOO_FAR_BLOCK_RANGE < next_p_merge_block;
                 if is_too_far {
                     new_partitions.push(current_p);
                     current_p = next_p;
@@ -425,8 +434,15 @@ impl OptimizedPartitions {
                 .collect(),
         };
 
-        // Sort partitions by latest_fetched_block ascending
-        final_partitions.sort_by(asc_sort_fn);
+        // Merging changed what a partition asks for. One that ended short of its
+        // merge block will never reach it, and the partition it merged into holds
+        // its addresses.
+        for p in &mut final_partitions {
+            skip_blocks_with_nothing_to_fetch(p);
+        }
+        final_partitions.retain(|p| !(p.has_ended && p.merge_block.is_some()));
+
+        final_partitions.sort_by_key(order_of);
 
         let mut ids_in_asc_order = Vec::with_capacity(final_partitions.len());
         let mut entities = BTreeMap::new();
@@ -551,11 +567,14 @@ impl OptimizedPartitions {
         let updated_latest_fetched_block =
             consume_fetched_queries(&mut p.mut_pending_queries, p.latest_fetched_block);
 
-        // Check if partition reached its merge_block and should be removed. A
-        // retired partition can hold several queries at once, so it goes only when
-        // the last of them has landed.
+        p.latest_fetched_block = updated_latest_fetched_block;
+        skip_blocks_with_nothing_to_fetch(p);
+
+        // Check if partition reached its merge_block and should be removed, or
+        // ended short of it. A retired partition can hold several queries at once,
+        // so it goes only when the last of them has landed.
         let partition_reached_merge_block = match p.merge_block {
-            Some(merge_block) => updated_latest_fetched_block >= merge_block,
+            Some(merge_block) => p.latest_fetched_block >= merge_block || p.has_ended,
             None => false,
         } && !is_fetching(p);
 
@@ -571,7 +590,6 @@ impl OptimizedPartitions {
                 std::mem::take(&mut self.client_filtered_contracts),
             );
         } else {
-            p.latest_fetched_block = updated_latest_fetched_block;
             p.source_range_capacity = updated_source_range_capacity;
             p.prev_source_range_capacity = updated_prev_source_range_capacity;
             p.event_density = updated_event_density;
@@ -579,13 +597,14 @@ impl OptimizedPartitions {
                 p.latest_source_range_capacity_update_block = latest_fetched_block;
             }
             let partition_id = p.id;
+            let order = order_of(p);
 
             if self.dynamic_contracts.is_empty() {
                 // Fast path: merging only ever applies to dynamic-contract partitions,
                 // so with none registered a full make() would just re-sort. The updated
-                // partition's frontier only advances (consume_fetched_queries never moves
-                // it back), so restoring ids_in_asc_order is a single rightward walk of
-                // its id, and usually a no-op.
+                // partition only moves later in the order (consume_fetched_queries never
+                // moves its frontier back), so restoring ids_in_asc_order is a single
+                // rightward walk of its id, and usually a no-op.
                 let ids = &self.ids_in_asc_order;
                 let idx = ids
                     .iter()
@@ -596,9 +615,7 @@ impl OptimizedPartitions {
                 let entities = &self.entities;
                 let passed = ids[idx + 1..]
                     .iter()
-                    .take_while(|id| {
-                        entities[id].latest_fetched_block < updated_latest_fetched_block
-                    })
+                    .take_while(|id| order_of(&entities[id]) < order)
                     .count();
                 self.ids_in_asc_order[idx..=idx + passed].rotate_left(1);
             } else {
@@ -615,9 +632,12 @@ impl OptimizedPartitions {
         Ok(())
     }
 
+    /// The lowest frontier of a partition with something left to fetch.
     pub(crate) fn get_latest_fully_fetched_block(&self) -> Option<i64> {
         self.ids_in_asc_order
             .first()
-            .map(|id| self.entities[id].latest_fetched_block)
+            .map(|id| &self.entities[id])
+            .filter(|p| !p.has_ended)
+            .map(|p| p.latest_fetched_block)
     }
 }

@@ -27,7 +27,7 @@ type Run {
 }
 `,
   ~handlers=`
-import { indexer } from "envio";
+import { indexer, type BlockRange } from "envio";
 
 type RunStore = {
   get: (id: string) => Promise<{ order: string } | undefined>;
@@ -43,7 +43,7 @@ indexer.onEvent({ contract: "Token", event: "Transfer" }, async ({ event, contex
   await record(context, \`Transfer@\${event.block.number}\`);
 });
 
-const onBlock = (name: string, number: { _every: number } | { _gte: number } | { _lte: number }) =>
+const onBlock = (name: string, number: BlockRange) =>
   indexer.onBlock({ name, where: () => ({ block: { number } }) }, async ({ block, context }) => {
     await record(context, \`\${name}@\${block.number}\`);
   });
@@ -52,6 +52,7 @@ onBlock("every2", { _every: 2 });
 onBlock("every3", { _every: 3 });
 onBlock("from5", { _gte: 5 });
 onBlock("until8", { _lte: 8 });
+onBlock("every4after1before10", { _gt: 1, _lt: 10, _every: 4 });
 `,
 )
 
@@ -79,11 +80,11 @@ describe("Block handlers", () => {
           order: [
             "every2@0 every3@0 until8@0",
             "until8@1",
-            "every2@2 until8@2",
+            "every2@2 until8@2 every4after1before10@2",
             "every3@3 until8@3",
             "every2@4 until8@4",
             "Transfer@5 from5@5 until8@5",
-            "every2@6 every3@6 from5@6 until8@6",
+            "every2@6 every3@6 from5@6 until8@6 every4after1before10@6",
             "from5@7 until8@7",
             "every2@8 from5@8 until8@8",
             "every3@9 from5@9",

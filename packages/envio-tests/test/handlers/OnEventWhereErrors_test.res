@@ -13,12 +13,18 @@ contracts:
       - event: Transfer(address indexed from, address indexed to, uint256 value)
       - event: Burn(address indexed from, uint256 value)
       - event: Rated(uint8 rating, int8 change)
+  - name: Late
+    events:
+      - event: Paused()
 chains:
   - id: 1
-    start_block: 0
+    start_block: 5
     contracts:
       - name: ERC20
         address: "0x1111111111111111111111111111111111111111"
+      - name: Late
+        address: "0x2222222222222222222222222222222222222222"
+        start_block: 50
 `,
   ~schema=`
 type Noop {
@@ -31,9 +37,10 @@ import { indexer } from "envio";
 
 const ZERO = "0x0000000000000000000000000000000000000000" as const;
 
-const errorOf = (where: unknown, event: "Transfer" | "Burn" | "Rated" = "Transfer") => {
+const errorOf = (where: unknown, event: "Transfer" | "Burn" | "Rated" | "Paused" = "Transfer") => {
   try {
-    indexer.onEvent({ contract: "ERC20", event, where: where as any }, async () => {});
+    const contract = event === "Paused" ? "Late" : "ERC20";
+    (indexer.onEvent as any)({ contract, event, where }, async () => {});
     return "no error";
   } catch (error) {
     return (error as Error).message;
@@ -47,17 +54,57 @@ const isUndefined = (path: string) =>
   invalid(\`\\\`\${path}\\\` is undefined, which would filter nothing. Give it a value, or leave it out to match any.\`);
 
 describe("onEvent where errors", () => {
-  it("names each operator a block number doesn't take", (t) => {
+  it("names a block range it can't read", (t) => {
+    const notWhole = (operator: string, value: string, from = 0) =>
+      invalid(\`\\\`block.number.\${operator}\\\` must be a whole number from \${from} to 2147483647, not \${value}.\`);
     t.expect({
-      lte: errorOf({ block: { number: { _gte: 10, _lte: 200 } } }),
-      every: errorOf({ block: { number: { _gte: 10, _every: 5 } } }),
+      eq: errorOf({ block: { number: { _eq: 10 } } }),
       bare: errorOf({ block: { number: 10 } }),
       fraction: errorOf({ block: { number: { _gte: 1.5 } } }),
+      negative: errorOf({ block: { number: { _gte: 10, _lt: -1 } } }),
+      missing: errorOf({ block: { number: { _lte: null } } }),
+      text: errorOf({ block: { number: { _gt: "10" } } }),
+      zero: errorOf({ block: { number: { _every: 0 } } }),
+      tooHigh: errorOf({ block: { number: { _lte: Number.MAX_SAFE_INTEGER } } }),
     }).toEqual({
-      lte: invalid('\\\`block.number\\\` takes only \\\`_gte\\\`, the block the handler starts at, not "_lte". Compare the block in the handler instead, or use \\\`indexer.onBlock\\\`, which takes \\\`_lte\\\` and \\\`_every\\\`.'),
-      every: invalid('\\\`block.number\\\` takes only \\\`_gte\\\`, the block the handler starts at, not "_every". Compare the block in the handler instead, or use \\\`indexer.onBlock\\\`, which takes \\\`_lte\\\` and \\\`_every\\\`.'),
-      bare: invalid('\\\`block.number\\\` takes only \\\`_gte\\\`, the block the handler starts at, e.g. { block: { number: { _gte: 100 } } }.'),
-      fraction: invalid('\\\`block.number\\\` takes only \\\`_gte\\\`, the block the handler starts at, and it must be a whole number from 0.'),
+      eq: invalid('\\\`block.number\\\` has no operator "_eq". It takes \\\`_gte\\\`, \\\`_gt\\\`, \\\`_lte\\\`, \\\`_lt\\\` and \\\`_every\\\`; for a single block, give \\\`_gte\\\` and \\\`_lte\\\` the same number.'),
+      bare: invalid('\\\`block.number\\\` takes a range of blocks, e.g. { _gte: 100, _lte: 200 }.'),
+      fraction: notWhole("_gte", "1.5"),
+      negative: notWhole("_lt", "-1"),
+      missing: notWhole("_lte", "null"),
+      text: notWhole("_gt", '"10"'),
+      zero: notWhole("_every", "0", 1),
+      tooHigh: notWhole("_lte", "9007199254740991"),
+    });
+  });
+
+  it("names a block range that holds no block", (t) => {
+    const fix = "Fix its bounds, or return \\\`false\\\` from the \\\`where\\\` callback to skip a chain.";
+    const range = (number: unknown, event: "Transfer" | "Paused" = "Transfer") =>
+      errorOf({ block: { number } }, event);
+    t.expect({
+      crossed: range({ _gte: 200, _lte: 100 }),
+      nothingBetween: range({ _gt: 10, _lt: 11 }),
+      beforeTheFirst: range({ _lt: 0 }),
+      pastTheLast: range({ _gt: 2147483647 }),
+      beforeTheChain: range({ _lte: 4 }),
+      beforeTheContract: range({ _lte: 49 }, "Paused"),
+      oneBlock: range({ _gt: 10, _lt: 12 }),
+      firstOfTheChain: range({ _lte: 5 }),
+      firstOfTheContract: range({ _lte: 50 }, "Paused"),
+      // A start of its own replaces the contract's.
+      ownStart: range({ _gte: 10, _lte: 49 }, "Paused"),
+    }).toEqual({
+      crossed: invalid(\`no block can be in \\\`block.number\\\`: it starts at block 200 and ends at block 100. \${fix}\`),
+      nothingBetween: invalid(\`no block can be in \\\`block.number\\\`: it starts at block 11 and ends at block 10. \${fix}\`),
+      beforeTheFirst: invalid(\`no block can be in \\\`block.number\\\`. \${fix}\`),
+      pastTheLast: invalid(\`no block can be in \\\`block.number\\\`. \${fix}\`),
+      beforeTheChain: invalid(\`The range ends at block 4, before the chain starts at block 5, so the handler would never run. \${fix}\`),
+      beforeTheContract: \`Invalid where configuration for the "Paused" event on contract "Late". The range ends at block 49, before the contract starts at block 50, so the handler would never run. \${fix}\`,
+      oneBlock: "no error",
+      firstOfTheChain: "no error",
+      firstOfTheContract: "no error",
+      ownStart: "no error",
     });
   });
 
@@ -84,6 +131,7 @@ describe("onEvent where errors", () => {
       undefinedInList: errorOf({ params: [{ to: ZERO }, { from: { _in: [ZERO, undefined] } }] }),
       undefinedField: errorOf(() => ({ transaction: { from: undefined } })),
       undefinedStart: errorOf({ block: { number: { _gte: undefined } } }),
+      undefinedEnd: errorOf({ block: { number: { _gte: 10, _lte: undefined } } }),
       undefinedSection: errorOf({ params: undefined }),
       nullParam: errorOf({ params: { from: null } }),
       nullInList: errorOf({ transaction: { from: [ZERO, null] } }),
@@ -101,6 +149,7 @@ describe("onEvent where errors", () => {
       undefinedInList: isUndefined("params[1].from._in[1]"),
       undefinedField: isUndefined("transaction.from"),
       undefinedStart: isUndefined("block.number._gte"),
+      undefinedEnd: isUndefined("block.number._lte"),
       undefinedSection: isUndefined("params"),
       nullParam: invalid('The filter of the parameter "from" can\\'t be used: invalid value for the type address: Expected a value compatible with address, received null.'),
       nullInList: invalid('The filter of the transaction field "from" can\\'t be used: invalid value for the type address: Expected a value compatible with address, received null.'),

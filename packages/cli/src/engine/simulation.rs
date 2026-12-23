@@ -492,6 +492,7 @@ fn make_chain(setup: &Setup, chain_index: usize) -> (Chain, ChainState) {
             on_block_registrations: vec![BlockRegistration {
                 index: 0,
                 start_block: None,
+                end_block: None,
                 is_fetched: true,
             }],
             on_transaction_registrations: vec![],

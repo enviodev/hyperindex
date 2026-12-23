@@ -584,7 +584,12 @@ import type {
   EvmOnBlockHandlerArgs,
   EvmOnBlockOptions,
   EvmOnBlockWhereArgs,
+  EvmOnBlockWhere,
+  EvmOnBlockWhereFilter,
   EvmOnBlockWhereResult,
+  BlockRange,
+  EvmBlockFilter,
+  EvmOnEventWhereFilter,
   EvmOnEventContext,
 } from "envio";
 import { expectType, type TypeEqual } from "ts-expect";
@@ -634,21 +639,33 @@ expectType<
 >(true);
 
 // The predicate result excludes void/undefined, so an implicit return fails.
-expectType<TypeEqual<EvmOnBlockWhereResult, boolean | EvmOnBlockFilter>>(true);
+expectType<
+  TypeEqual<EvmOnBlockWhere, (args: EvmOnBlockWhereArgs) => EvmOnBlockWhereFilter | boolean>
+>(true);
+expectType<TypeEqual<EvmOnBlockOptions["where"], EvmOnBlockWhere | undefined>>(true);
+// The names the types had before.
+expectType<TypeEqual<EvmOnBlockFilter, EvmOnBlockWhereFilter>>(true);
+expectType<TypeEqual<EvmOnBlockWhereResult, boolean | EvmOnBlockWhereFilter>>(true);
 type _Predicate = (args: {
   readonly chain: { readonly id: number };
-}) => EvmOnBlockWhereResult;
+}) => EvmOnBlockWhereFilter | boolean;
 // @ts-expect-error - implicit undefined return is not assignable
 const _missingReturn: _Predicate = ({ chain }) => {
   if (chain.id === 1) return true;
 };
 
-const _ok: EvmOnBlockFilter = {
-  block: { number: { _gte: 1, _lte: 10, _every: 2 } },
-};
-const _empty: EvmOnBlockFilter = {};
-expectType<EvmOnBlockFilter>(_ok);
-expectType<EvmOnBlockFilter>(_empty);
+const range: BlockRange = { _gte: 1, _gt: 1, _lte: 10, _lt: 10, _every: 2 };
+expectType<EvmOnBlockWhereFilter>({ block: { number: range } });
+expectType<EvmOnBlockWhereFilter>({ block: {} });
+expectType<EvmOnBlockWhereFilter>({});
+// @ts-expect-error - a block handler runs before any other field is fetched
+expectType<EvmOnBlockWhereFilter>({ block: { timestamp: { _gte: 1 } } });
+// @ts-expect-error - one block is a range too
+expectType<BlockRange>({ _eq: 1 });
+
+// An event's \`where\` takes the same range, next to the block's other fields.
+expectType<TypeEqual<EvmOnEventWhereFilter<{}>["block"], EvmBlockFilter | undefined>>(true);
+expectType<EvmBlockFilter>({ number: range, timestamp: { _gte: 1 }, miner: "0x00" });
 `)
   )
 
@@ -689,7 +706,7 @@ if (0) {
     },
   );
 
-  // where.block must stay on the EVM \`number\` filter with only \`_gte\`.
+  // where.block must stay on the EVM \`number\` filter.
   indexer.onEvent(
     {
       contract: "Token",
@@ -706,38 +723,6 @@ if (0) {
       wildcard: true,
       // @ts-expect-error - EVM keys block by \`number\`, not \`height\`.
       where: { block: { height: { _gte: 1 } } },
-    },
-    async () => {},
-  );
-  indexer.onEvent(
-    {
-      contract: "Token",
-      event: "Transfer",
-      wildcard: true,
-      where: {
-        block: {
-          number: {
-            // @ts-expect-error - Only \`_gte\` is supported on event filters.
-            _lte: 1,
-          },
-        },
-      },
-    },
-    async () => {},
-  );
-  indexer.onEvent(
-    {
-      contract: "Token",
-      event: "Transfer",
-      wildcard: true,
-      where: {
-        block: {
-          number: {
-            // @ts-expect-error - Only \`_gte\` is supported on event filters.
-            _every: 100,
-          },
-        },
-      },
     },
     async () => {},
   );

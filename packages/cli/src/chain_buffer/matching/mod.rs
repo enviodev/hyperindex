@@ -16,11 +16,11 @@ use anyhow::{Context, Result};
 use super::tables::evm::LogView;
 use super::tables::table::RowRef;
 use crate::address_store::{AddressStore, StoreInner};
+use crate::block_range::AcceptedBlocks;
 use crate::ecosystems::evm::joined_filter::{JoinedFilter, RowFilter};
 use crate::ecosystems::evm::log_filter::LogFilters;
 use crate::ecosystems::evm::registration::OnEventRegistrationInput;
 use crate::js_number::u64_to_js;
-use crate::registration_start_block::has_started;
 
 pub(crate) struct EvmRegistration {
     pub(crate) index: u32,
@@ -29,14 +29,14 @@ pub(crate) struct EvmRegistration {
     joined: JoinedFilter,
     contract: u32,
     is_wildcard: bool,
-    start_block: Option<i64>,
+    blocks: AcceptedBlocks,
 }
 
 impl EvmRegistration {
     fn matches(&self, log: &LogView, store: &StoreInner) -> bool {
         let block_number = u64_to_js(log.block_number);
         log.topic_count() == self.topic_count
-            && has_started(self.start_block, block_number)
+            && self.blocks.contain(block_number)
             && self.filters.iter().any(|filter| {
                 filter.matches(&log.content, |address| {
                     store.is_indexed_at(address, self.contract, block_number)
@@ -302,7 +302,7 @@ fn compile(input: &OnEventRegistrationInput, store: &StoreInner) -> Result<EvmRe
         joined: input.joined_filter.clone(),
         contract,
         is_wildcard: input.is_wildcard,
-        start_block: input.start_block,
+        blocks: input.blocks,
     })
 }
 
@@ -359,7 +359,10 @@ mod tests {
             contract_name: contract.into(),
             is_wildcard,
             depends_on_addresses: !is_wildcard,
-            start_block,
+            blocks: AcceptedBlocks {
+                start_block,
+                ..Default::default()
+            },
             params: vec![
                 param("from", "address", true),
                 param("to", "address", true),

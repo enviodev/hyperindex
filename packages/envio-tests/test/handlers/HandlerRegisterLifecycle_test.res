@@ -63,20 +63,6 @@ describe("HandlerRegister: onBlock validation at registration", () => {
     )
   })
 
-  it("throws when where returns a filter with unknown fields", t => {
-    t->toThrowErrorEqual(
-      () =>
-        HandlerRegister.registerOnBlock(
-          ~name="typoFilter",
-          ~where=%raw(`() => ({block: {number: {_gt: 10}}})`),
-          ~fields=%raw(`undefined`),
-          ~handler=noopBlockHandler,
-          ~getChainsObject,
-        ),
-      `\`indexer.onBlock("typoFilter")\` \`where\` returned an invalid filter: RescriptSchemaError: Failed parsing at root. Reason: Encountered disallowed excess key "_gt" on an object`,
-    )
-  })
-
   it("throws when startBlock is below the chain start block", t => {
     t->toThrowErrorEqual(
       () =>

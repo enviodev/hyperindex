@@ -377,18 +377,12 @@ type onEventCall = {
   callSite: callSite,
 }
 
-type chainBlockRange = {
-  chainId: ChainId.t,
-  chainStartBlock: int,
-  startBlock?: int,
-  endBlock?: int,
-  interval: int,
-}
+type chainBlockWhere = {chainId: ChainId.t, chainStartBlock: int, value: unknown}
 
 type onBlockCall = {
   name: string,
   fields?: unknown,
-  ranges: array<chainBlockRange>,
+  whereByChain: array<chainBlockWhere>,
   callSite: callSite,
 }
 

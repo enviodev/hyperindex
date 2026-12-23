@@ -139,7 +139,13 @@ describe("SVM onInstruction where", () => {
       undefinedAccount: errorOf({ accounts: { a0: undefined } }),
       undefinedIsInner: errorOf({ isInner: undefined }),
       noAlternatives: errorOf({ accounts: [] }),
+      noSlot: errorOf({ block: { slot: { _gte: 20, _lte: 10 } } }),
+      noOperator: errorOf({ block: { slot: { _eq: 20 } } }),
     }).toEqual({
+      noSlot:
+        invalid + "no block can be in \\\`block.slot\\\`: it starts at block 20 and ends at block 10. Fix its bounds, or remove the handler.",
+      noOperator:
+        invalid + '\\\`block.slot\\\` has no operator "_eq". It takes \\\`_gte\\\`, \\\`_gt\\\`, \\\`_lte\\\`, \\\`_lt\\\` and \\\`_every\\\`; for a single block, give \\\`_gte\\\` and \\\`_lte\\\` the same number.',
       undefinedAccount:
         invalid + "\`accounts.a0\` is undefined, which would filter nothing. Give it a value, or leave it out to match any.",
       undefinedIsInner:
@@ -257,21 +263,6 @@ describe("SVM onInstruction where", () => {
       ),
     ).toThrowError(
       \`Instruction "swep" is not configured on program "Swapper", so its handler would never run. Add it to your config, or remove the registration. Configured instructions on "Swapper": "bare", "swap", "wide".\`,
-    );
-  });
-
-  it("rejects a slot range that only onSlot supports", (t) => {
-    t.expect(() =>
-      indexer.onInstruction(
-        {
-          program: "Swapper",
-          instruction: "swap",
-          where: { block: { slot: { _every: 10 } } as never },
-        },
-        async () => {},
-      ),
-    ).toThrowError(
-      \`Invalid where configuration for the "swap" instruction on program "Swapper". \\\`block.slot\\\` takes only \\\`_gte\\\`, the block the handler starts at, not "_every". Compare the block in the handler instead, or use \\\`indexer.onSlot\\\`, which takes \\\`_lte\\\` and \\\`_every\\\`.\`,
     );
   });
 });

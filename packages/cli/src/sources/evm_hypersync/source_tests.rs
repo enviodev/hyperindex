@@ -65,7 +65,7 @@ fn registration(
         contract_name: "Token".to_string(),
         is_wildcard: false,
         depends_on_addresses: true,
-        start_block: None,
+        blocks: Default::default(),
         params: vec![
             param(params[0].0, "address", params[0].1),
             param(params[1].0, "address", params[1].1),

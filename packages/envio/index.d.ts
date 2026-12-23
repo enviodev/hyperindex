@@ -887,6 +887,26 @@ export type FieldFilter<T> =
   | SingleOrMultiple<T>
   | ([T] extends [bigint | number] ? GetWhereOperator<T> : Pick<GetWhereOperator<T>, "_eq" | "_in">);
 
+/** The blocks a handler's `where` keeps it to, in every ecosystem. Every operator
+ * given must hold. Omit a key to leave that side open: an `undefined`, a negative
+ * or fractional number, or a range that holds no block is rejected when the
+ * handler registers. */
+export type BlockRange = {
+  /** The first block, which the handler starts fetching at. */
+  readonly _gte?: number;
+  /** The block before the first one. */
+  readonly _gt?: number;
+  /** The last block, past which nothing more is fetched for the handler. */
+  readonly _lte?: number;
+  /** The block after the last one. */
+  readonly _lt?: number;
+  /** Every Nth block, counted from the lower bound, or from the chain's start
+   * block without one. On an event or instruction handler it keeps only those in
+   * every Nth block and drops the rest, which is rarely what you want: it is
+   * meant for `onBlock` and `onSlot`. */
+  readonly _every?: number;
+};
+
 /** EVM event type resolved by contract and event name. Union of all events when no generics provided.
  * The mapped form distributes `K in C` so disjoint event sets across contracts survive. Using
  * `EvmContracts<Config>[C][E]` directly would collapse to keys common to *all* contracts (often `never`). */
@@ -928,9 +948,9 @@ export type EvmTransactionFilter = {
   >]?: FieldFilter<NonNullable<EvmAllTransactionFields[K]>>;
 };
 
-/** The block fields a `where` filters by: every one but `uncles`, and `number`,
- * which each handler takes its own range of. */
-export type EvmBlockFilter = {
+/** The block fields a `where` filters by: every one but `uncles`, with a
+ * {@link BlockRange} of the block's `number`. */
+export type EvmBlockFilter = { readonly number?: BlockRange } & {
   readonly [K in Exclude<keyof EvmAllBlockFields, "number" | "uncles">]?: FieldFilter<
     NonNullable<EvmAllBlockFields[K]>
   >;
@@ -945,9 +965,8 @@ export type EvmBlockFilter = {
 export type EvmOnEventWhereFilter<Params> = {
   readonly params?: Params | readonly Params[];
   readonly transaction?: EvmTransactionFilter;
-  /** `number._gte` is the block the handler starts at. It overrides the
-   * contract's `start_block`; `number` takes no other operator. */
-  readonly block?: EvmBlockFilter & { readonly number?: { readonly _gte?: number } };
+  /** A lower bound of `number` overrides the contract's `start_block`. */
+  readonly block?: EvmBlockFilter;
 };
 
 /** The `where` option value of `indexer.onEvent` / `indexer.contractRegister`
@@ -997,9 +1016,8 @@ export type FuelOnEventWhereArgs<ContractName extends string> = EvmOnEventWhereA
  * `params` filter. */
 export type FuelOnEventWhereFilter = {
   readonly block?: {
-    readonly height?: {
-      readonly _gte?: number;
-    };
+    /** A lower bound overrides the contract's `start_block`. */
+    readonly height?: BlockRange;
   };
 };
 /** The `where` option value of `indexer.onEvent` / `indexer.contractRegister` in the Fuel ecosystem. */
@@ -1305,33 +1323,25 @@ export type FuelContractRegisterHandler<
 
 // ============== EVM onBlock types ==============
 
-/**
- * Structured filter object returned by an EVM `indexer.onBlock` `where`
- * predicate. `_every` alignment is relative to `_gte` (or the chain's
- * configured `startBlock` when `_gte` is omitted), preserving
- * `(blockNumber - startBlock) % _every === 0`.
- */
-export type EvmOnBlockFilter = {
-  readonly block?: {
-    readonly number?: {
-      /** Matches blocks whose number is greater than or equal to the given value. */
-      readonly _gte?: number;
-      /** Matches blocks whose number is less than or equal to the given value. */
-      readonly _lte?: number;
-      /** Match every Nth block. Alignment is relative to `_gte`. */
-      readonly _every?: number;
-    };
-  };
+/** The filter object an EVM `indexer.onBlock` `where` returns: a
+ * {@link BlockRange} of the block number. */
+export type EvmOnBlockWhereFilter = {
+  readonly block?: Pick<EvmBlockFilter, "number">;
 };
 
-/**
- * Return type of an EVM `indexer.onBlock` `where` predicate. The predicate
- * must explicitly return: an implicit `undefined` is not accepted.
- * - `false` → skip this chain entirely.
- * - `true` → register on the chain with no extra filter.
- * - {@link EvmOnBlockFilter} → register with the given range/stride.
- */
-export type EvmOnBlockWhereResult = boolean | EvmOnBlockFilter;
+/** The `where` option of `indexer.onBlock`, run once per configured chain
+ * when the handler registers. It returns `true` to run on every block,
+ * `false` to skip the chain, or an {@link EvmOnBlockWhereFilter}. */
+export type EvmOnBlockWhere<Config extends IndexerConfigTypes = GlobalConfig> = (
+  args: EvmOnBlockWhereArgs<Config>,
+) => EvmOnBlockWhereFilter | boolean;
+
+/** @deprecated Renamed to {@link EvmOnBlockWhereFilter}. */
+export type EvmOnBlockFilter = EvmOnBlockWhereFilter;
+
+/** @deprecated What {@link EvmOnBlockWhere} returns: {@link EvmOnBlockWhereFilter} or a
+ * boolean. */
+export type EvmOnBlockWhereResult = boolean | EvmOnBlockWhereFilter;
 
 /** Argument passed to an EVM `indexer.onBlock` `where` predicate. */
 export type EvmOnBlockWhereArgs<Config extends IndexerConfigTypes = GlobalConfig> = {
@@ -1365,7 +1375,7 @@ type EvmOnBlockOptionsFor<Fields extends EvmOnBlockFieldsSelection, Config exten
   /** Optional predicate evaluated once per configured chain at registration
       time. Return `false` to skip a chain, `true` to match every block, or
       a filter object to restrict by block number range and stride. */
-  readonly where?: (args: EvmOnBlockWhereArgs<Config>) => EvmOnBlockWhereResult;
+  readonly where?: EvmOnBlockWhere<Config>;
   /** Block fields this handler reads besides the number. Selecting any makes
       the indexer fetch every block the handler runs on. */
   readonly fields?: Fields & FieldsLiteralCheck<Fields>;
@@ -1479,33 +1489,25 @@ export type FuelTransaction<Fields extends FuelFieldsSelection> = { id: Hex };
 
 // ============== Fuel onBlock types ==============
 
-/**
- * Structured filter object returned by a Fuel `indexer.onBlock` `where`
- * predicate. `_every` alignment is relative to `_gte` (or the chain's
- * configured `startBlock` when `_gte` is omitted), preserving
- * `(blockNumber - startBlock) % _every === 0`.
- */
-export type FuelOnBlockFilter = {
-  readonly block?: {
-    readonly height?: {
-      /** Matches blocks whose height is greater than or equal to the given value. */
-      readonly _gte?: number;
-      /** Matches blocks whose height is less than or equal to the given value. */
-      readonly _lte?: number;
-      /** Match every Nth block. Alignment is relative to `_gte`. */
-      readonly _every?: number;
-    };
-  };
+/** The filter object a Fuel `indexer.onBlock` `where` returns: a
+ * {@link BlockRange} of the block height. */
+export type FuelOnBlockWhereFilter = {
+  readonly block?: { readonly height?: BlockRange };
 };
 
-/**
- * Return type of a Fuel `indexer.onBlock` `where` predicate. The predicate
- * must explicitly return: an implicit `undefined` is not accepted.
- * - `false` → skip this chain.
- * - `true` → register on the chain with no extra filter.
- * - {@link FuelOnBlockFilter} → register with the given range/stride.
- */
-export type FuelOnBlockWhereResult = boolean | FuelOnBlockFilter;
+/** The `where` option of `indexer.onBlock`, run once per configured chain
+ * when the handler registers. It returns `true` to run on every block,
+ * `false` to skip the chain, or a {@link FuelOnBlockWhereFilter}. */
+export type FuelOnBlockWhere<Config extends IndexerConfigTypes = GlobalConfig> = (
+  args: FuelOnBlockWhereArgs<Config>,
+) => FuelOnBlockWhereFilter | boolean;
+
+/** @deprecated Renamed to {@link FuelOnBlockWhereFilter}. */
+export type FuelOnBlockFilter = FuelOnBlockWhereFilter;
+
+/** @deprecated What {@link FuelOnBlockWhere} returns: {@link FuelOnBlockWhereFilter} or a
+ * boolean. */
+export type FuelOnBlockWhereResult = boolean | FuelOnBlockWhereFilter;
 
 /** Argument passed to a Fuel `indexer.onBlock` `where` predicate. */
 export type FuelOnBlockWhereArgs<Config extends IndexerConfigTypes = GlobalConfig> = {
@@ -1538,36 +1540,30 @@ export type FuelOnBlockOptions<Config extends IndexerConfigTypes = GlobalConfig>
   /** Optional predicate evaluated once per configured chain at registration
       time. Return `false` to skip a chain, `true` to match every block, or
       a filter object to restrict by block height range and stride. */
-  readonly where?: (args: FuelOnBlockWhereArgs<Config>) => FuelOnBlockWhereResult;
+  readonly where?: FuelOnBlockWhere<Config>;
 };
 
 // ============== SVM onSlot types ==============
 
-/**
- * Structured filter object returned by an SVM `indexer.onSlot` `where`
- * predicate. `_every` alignment is relative to `_gte` (or the chain's
- * configured `startBlock` when `_gte` is omitted), preserving
- * `(slot - startBlock) % _every === 0`.
- */
-export type SvmOnSlotFilter = {
-  readonly slot?: {
-    /** Matches slots whose number is greater than or equal to the given value. */
-    readonly _gte?: number;
-    /** Matches slots whose number is less than or equal to the given value. */
-    readonly _lte?: number;
-    /** Match every Nth slot. Alignment is relative to `_gte`. */
-    readonly _every?: number;
-  };
+/** The filter object an SVM `indexer.onSlot` `where` returns: a
+ * {@link BlockRange} of the slot. */
+export type SvmOnSlotWhereFilter = {
+  readonly slot?: BlockRange;
 };
 
-/**
- * Return type of an SVM `indexer.onSlot` `where` predicate. The predicate
- * must explicitly return: an implicit `undefined` is not accepted.
- * - `false` → skip this chain.
- * - `true` → register on the chain with no extra filter.
- * - {@link SvmOnSlotFilter} → register with the given range/stride.
- */
-export type SvmOnSlotWhereResult = boolean | SvmOnSlotFilter;
+/** The `where` option of `indexer.onSlot`, run once per configured chain
+ * when the handler registers. It returns `true` to run on every slot,
+ * `false` to skip the chain, or an {@link SvmOnSlotWhereFilter}. */
+export type SvmOnSlotWhere<Config extends IndexerConfigTypes = GlobalConfig> = (
+  args: SvmOnSlotWhereArgs<Config>,
+) => SvmOnSlotWhereFilter | boolean;
+
+/** @deprecated Renamed to {@link SvmOnSlotWhereFilter}. */
+export type SvmOnSlotFilter = SvmOnSlotWhereFilter;
+
+/** @deprecated What {@link SvmOnSlotWhere} returns: {@link SvmOnSlotWhereFilter} or a
+ * boolean. */
+export type SvmOnSlotWhereResult = boolean | SvmOnSlotWhereFilter;
 
 /** Argument passed to an SVM `indexer.onSlot` `where` predicate. */
 export type SvmOnSlotWhereArgs<Config extends IndexerConfigTypes = GlobalConfig> = {
@@ -1602,7 +1598,7 @@ type SvmOnSlotOptionsFor<Fields extends SvmOnSlotFieldsSelection, Config extends
   /** Optional predicate evaluated once per configured chain at registration
       time. Return `false` to skip a chain, `true` to match every slot, or
       a filter object to restrict by slot range and stride. */
-  readonly where?: (args: SvmOnSlotWhereArgs<Config>) => SvmOnSlotWhereResult;
+  readonly where?: SvmOnSlotWhere<Config>;
   /** Fields of the slot's block this handler reads. The handler still runs
       on a skipped slot, with no block. */
   readonly fields?: Fields & SvmFieldsLiteralCheck<Fields>;
@@ -1988,19 +1984,16 @@ export type SvmAccountsFilter<Accounts> = {
 /** The `where` option value of `indexer.onInstruction`.
  *
  * `accounts` accepts either a single AND-group of account narrowings, or an
- * array of them (OR semantics). `block.slot._gte` promotes to the
- * registration's startBlock and overrides the chain-level `start_block`. Use
- * it to restrict per-instruction processing without touching `config.yaml`.
- * Only `_gte` is supported here; use `indexer.onSlot` for `_lte` / `_every`. */
+ * array of them (OR semantics). `block.slot` keeps the handler to a
+ * {@link BlockRange} of slots, whose lower bound overrides the program's
+ * `start_block` in `config.yaml`. */
 export type SvmOnInstructionWhere<Accounts> = {
   /** Match only inner (CPI-invoked) or only outer instructions. Absent
    * matches both. */
   readonly isInner?: boolean;
   readonly accounts?: SvmAccountsFilter<Accounts> | readonly SvmAccountsFilter<Accounts>[];
   readonly block?: {
-    readonly slot?: {
-      readonly _gte?: number;
-    };
+    readonly slot?: BlockRange;
   };
 };
 
@@ -2074,7 +2067,7 @@ type EvmEcosystem<Config extends IndexerConfigTypes = GlobalConfig> =
             /**
              * Register a block handler. `where` is evaluated once per configured
              * chain at registration time; return `false` to skip a chain, `true`
-             * to match every block, or an {@link EvmOnBlockFilter} describing a
+             * to match every block, or an {@link EvmOnBlockWhereFilter} describing a
              * block-number range and stride. Always available regardless of
              * whether `contracts` are configured. Block handlers don't need
              * any contract context.
@@ -2229,7 +2222,7 @@ type SvmEcosystem<Config extends IndexerConfigTypes = GlobalConfig> =
             /**
              * Register a slot handler. `where` is evaluated once per configured
              * chain at registration time; return `false` to skip a chain, `true`
-             * to match every slot, or an {@link SvmOnSlotFilter} describing a
+             * to match every slot, or an {@link SvmOnSlotWhereFilter} describing a
              * slot range and stride.
              */
             readonly onSlot: <const F extends SvmOnSlotFieldsSelection = {}>(

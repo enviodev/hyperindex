@@ -166,6 +166,7 @@ type _accountOnCr = FuelContractRegisterContext["Account"];
     check(`
 import type {
   Address,
+  BlockRange,
   FuelChainId,
   FuelOnBlockContext,
   FuelOnBlockFilter,
@@ -173,6 +174,8 @@ import type {
   FuelOnBlockHandlerArgs,
   FuelOnBlockOptions,
   FuelOnBlockWhereArgs,
+  FuelOnBlockWhere,
+  FuelOnBlockWhereFilter,
   FuelOnBlockWhereResult,
   FuelOnEvent,
   FuelOnEventContext,
@@ -212,16 +215,20 @@ expectType<
   TypeEqual<FuelOnBlockHandler, (args: FuelOnBlockHandlerArgs) => Promise<void>>
 >(true);
 expectType<TypeEqual<FuelOnBlockWhereArgs["chain"]["id"], FuelChainId>>(true);
-expectType<TypeEqual<FuelOnBlockWhereResult, boolean | FuelOnBlockFilter>>(true);
+expectType<
+  TypeEqual<FuelOnBlockWhere, (args: FuelOnBlockWhereArgs) => FuelOnBlockWhereFilter | boolean>
+>(true);
+expectType<TypeEqual<FuelOnBlockOptions["where"], FuelOnBlockWhere | undefined>>(true);
+// The names the types had before.
+expectType<TypeEqual<FuelOnBlockFilter, FuelOnBlockWhereFilter>>(true);
+expectType<TypeEqual<FuelOnBlockWhereResult, boolean | FuelOnBlockWhereFilter>>(true);
 
-const _ok: FuelOnBlockFilter = {
-  block: { height: { _gte: 1, _lte: 10, _every: 2 } },
-};
-expectType<FuelOnBlockFilter>(_ok);
+const range: BlockRange = { _gte: 1, _gt: 1, _lte: 10, _lt: 10, _every: 2 };
+expectType<FuelOnBlockWhereFilter>({ block: { height: range } });
 
-// Fuel event filters narrow block.height with _gte only.
+// Fuel event filters narrow block.height alone.
 const _where: FuelOnEventWhere<"Greeter"> = {
-  block: { height: { _gte: 1 } },
+  block: { height: range },
 };
 expectType<FuelOnEventWhere<"Greeter">>(_where);
 

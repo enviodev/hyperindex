@@ -24,11 +24,6 @@ let make = (): Ecosystem.t => {
   name: Fuel,
   blockNumberName: "height",
   onBlockMethodName: "onBlock",
-  // Fuel filter shape: `{block: {height: {_gte?, _lte?, _every?}}}`.
-  // Inner range chunk parsed by `blockRangeSchema` in `HandlerRegister.res`.
-  onBlockFilterSchema: S.object(s =>
-    s.field("block", S.option(S.object(s2 => s2.field("height", S.unknown))))
-  ),
   toEvent: eventItem => eventItem.payload->(Utils.magic: Internal.eventPayload => Internal.event),
   withEventFields: (eventItem, ~logger) =>
     logger->Logger.withFieldsJson(

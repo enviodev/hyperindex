@@ -5,8 +5,8 @@ use hyperfuel_format::{Hash, Hex};
 use hyperfuel_net_types as net_types;
 
 use crate::address_store::{AddressSet, StoreInner};
+use crate::block_range::AcceptedBlocks;
 use crate::ecosystems::fuel::log_decoder::{LogDecoder, parse_abi};
-use crate::registration_start_block::has_started;
 use fuel_abi_types::abi::unified_program::UnifiedProgramABI;
 
 // FuelVM receipt type codes.
@@ -72,9 +72,7 @@ pub struct FuelOnEventRegistrationInput {
     pub event_name: String,
     pub contract_name: String,
     pub is_wildcard: bool,
-    /// Earliest block height this registration accepts; absent is unrestricted.
-    /// See `crate::registration_start_block`.
-    pub start_block: Option<i64>,
+    pub blocks: AcceptedBlocks,
     pub kind: FuelEventKind,
     /// The LogData `rb` value as a decimal string (u64). Required for
     /// `LogData`, ignored otherwise.
@@ -91,14 +89,13 @@ pub(crate) struct Registration {
     /// at construction so the per-receipt gate is an index compare.
     pub contract_idx: u32,
     pub is_wildcard: bool,
-    /// Earliest block height this registration accepts; `None` is unrestricted.
-    pub start_block: Option<i64>,
+    pub blocks: AcceptedBlocks,
     pub kind: RegistrationKind,
 }
 
 impl Registration {
     /// Whether a receipt belongs to this registration: matching receipt type
-    /// (and `rb` for LogData), at or after the registration's own start block,
+    /// (and `rb` for LogData), in the registration's own block range,
     /// and either wildcard or emitted by a contract the store holds for the
     /// registration's contract at the receipt's block.
     pub(crate) fn matches(
@@ -119,7 +116,7 @@ impl Registration {
             | RegistrationKind::Call) => kind.receipt_types().contains(&receipt_type),
         };
         kind_matches
-            && has_started(self.start_block, block)
+            && self.blocks.contain(block)
             && (self.is_wildcard || store.is_indexed_at(emitter, self.contract_idx, block))
     }
 }
@@ -198,7 +195,7 @@ pub(crate) fn parse_registrations(
             contract_name: reg.contract_name.clone(),
             contract_idx,
             is_wildcard: reg.is_wildcard,
-            start_block: reg.start_block,
+            blocks: reg.blocks,
             kind,
         });
     }
@@ -392,7 +389,7 @@ mod tests {
             event_name: format!("E{index}"),
             contract_name: contract_name.to_string(),
             is_wildcard,
-            start_block: None,
+            blocks: Default::default(),
             kind,
             log_id: log_id.map(str::to_string),
             abi: log_id.map(|id| crate::ecosystems::fuel::log_decoder::test_abi(id, "u8")),
@@ -725,7 +722,7 @@ mod tests {
         // starting at height 100. The address store's start block is
         // contract-wide, so only this per-registration gate separates them.
         let mut restricted = reg(1, "Owned", FuelEventKind::Mint, false, None);
-        restricted.start_block = Some(100);
+        restricted.blocks.start_block = Some(100);
         let store = fuel_store(&[("Owned", &[ADDR_1])]);
         let regs = parsed(
             &[

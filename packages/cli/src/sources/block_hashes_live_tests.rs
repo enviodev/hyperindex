@@ -35,7 +35,7 @@ fn pair_created() -> OnEventRegistrationInput {
         contract_name: "UniswapV2Factory".to_string(),
         is_wildcard: false,
         depends_on_addresses: true,
-        start_block: None,
+        blocks: Default::default(),
         params: vec![
             param("token0", "address", true),
             param("token1", "address", true),

@@ -750,7 +750,7 @@ mod tests {
         selection::SvmOnEventRegistrationInput {
             index,
             is_wildcard: true,
-            start_block: None,
+            blocks: Default::default(),
             is_inner: None,
             account_filters: vec![],
             transaction_fields: vec![],

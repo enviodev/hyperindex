@@ -53,7 +53,7 @@ indexer.onBlock(
 | Option | Type | Required | Description |
 |--------|------|----------|-------------|
 | `name` | `string` | yes | Handler name for logging |
-| `where` | `({ chain }) => boolean \| filter` | no | Predicate evaluated once per configured chain at registration. Return `false` to skip a chain, `true` / omit to match every block, or `{block: {number: {_gte?, _lte?, _every?}}}` to restrict range and stride. `_every` aligns relative to `_gte`, preserving `(blockNumber - _gte) % _every === 0`. |
+| `where` | `({ chain }) => boolean \| filter` | no | Predicate evaluated once per configured chain at registration. Return `false` to skip a chain, `true` / omit to match every block, or `{block: {number: {_gte?, _gt?, _lte?, _lt?, _every?}}}` to restrict range and stride. Bounds must all hold. `_every` counts from the lower bound, or from the chain's start block without one. No other block field can be filtered by. |
 | `fields` | `{ block?: BlockField[] }` | no | Block fields the handler reads besides the number, e.g. `{ block: ["timestamp", "hash"] }`. Selecting any makes the indexer fetch every block the handler runs on, so keep `_every` as large as the use case allows. Reading a field not listed is a type error. `config.yaml` `field_selection` does not apply to block handlers. |
 
 ## Block fields
@@ -72,7 +72,7 @@ In `createTestIndexer`, give the fields of a block as its own simulate item: `si
 ## Other ecosystems
 
 - **Fuel**: same `indexer.onBlock` API; filter is keyed by `block.height` instead of `block.number`. Fuel block handlers get the height alone.
-- **SVM**: use `indexer.onSlot`; filter shape is `{slot: {_gte?, _lte?, _every?}}` and the handler arg is `{slot: number, context}`. With `fields: { block: ["time", "hash", ...] }` it also gets `block`, which is `undefined` on a slot the chain skipped; the handler still runs on every matching slot. In `createTestIndexer` a slot has a block only when given a `{ block: { slot, ... } }` simulate item.
+- **SVM**: use `indexer.onSlot`; filter shape is `{slot: {_gte?, _gt?, _lte?, _lt?, _every?}}` and the handler arg is `{slot: number, context}`. With `fields: { block: ["time", "hash", ...] }` it also gets `block`, which is `undefined` on a slot the chain skipped; the handler still runs on every matching slot. In `createTestIndexer` a slot has a block only when given a `{ block: { slot, ... } }` simulate item.
 
 ## Notes
 
@@ -80,6 +80,6 @@ In `createTestIndexer`, give the fields of a block as its own simulate item: `si
 - No events or contract address required
 - The handler context has the same entity API as event handlers
 - With `disable_default_cross_chain: true` (the default for new indexers) a row is keyed by `(id, chainId)`, so a block number alone is a unique id. Without the flag, or on a `@crossChain` entity, prefix the id with `${context.chain.id}-` so two chains don't write the same row
-- For per-event startBlock (not stride), use `indexer.onEvent` with `where.block.number._gte` (see `indexer-filters`). There `number` takes `_gte` only; `_lte`/`_every` are reserved for `onBlock`.
+- `where.block.number` of `indexer.onEvent` takes the same range (see `indexer-filters`).
 
 > If something is unclear, use the `envio-docs` skill to search and read the latest documentation.

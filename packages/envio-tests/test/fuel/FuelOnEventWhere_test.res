@@ -1,5 +1,5 @@
-// A Fuel block is keyed by height, so `where.block` is too: `height._gte` is an
-// event's start block, and `number` is a key it doesn't take. Fuel events have
+// A Fuel block is keyed by height, so `where.block` is too: `height` is the
+// range of blocks an event is kept to, and `number` is a key it doesn't take. Fuel events have
 // no indexed params, so `where.params` is rejected.
 let _ = InternalTestIndexer.fromUserApi(
   ~files=dict{"abis/greeter-abi.json": FuelAbiFixtures.greeter},
@@ -26,9 +26,16 @@ type Greeted {
 import { indexer } from "envio";
 
 indexer.onEvent(
-  { contract: "Greeter", event: "NewGreeting", where: { block: { height: { _gte: 42 } } } },
+  { contract: "Greeter", event: "NewGreeting", where: { block: { height: { _gte: 42, _lt: 46, _every: 2 } } } },
   async ({ event, context }) => {
     context.Greeted.set({ id: String(event.block.height) });
+  },
+);
+
+indexer.onBlock(
+  { name: "Heights", where: () => ({ block: { height: { _gt: 9, _lte: 20, _every: 10 } } }) },
+  async ({ block, context }) => {
+    context.Greeted.set({ id: \`height-\${block.height}\` });
   },
 );
 
@@ -109,17 +116,23 @@ describe("Fuel onEvent where", () => {
     ]);
   });
 
-  // The contractRegister has no \`where\`, so it still sees block 41.
-  it("starts the event at block.height._gte", async (t) => {
+  // The contractRegister has no \`where\`, so it still sees the other blocks.
+  it("keeps the event to its block.height range", async (t) => {
     const testIndexer = createTestIndexer();
     t.expect(
       await testIndexer.process({
-        chains: { 0: { startBlock: 0, endBlock: 50, simulate: [greeting(41), greeting(42)] } },
+        chains: { 0: { startBlock: 0, endBlock: 50, simulate: [41, 42, 43, 44, 45, 46].map(greeting) } },
       }),
     ).toEqual({
       changes: [
+        { block: 10, chainId: 0, eventsProcessed: 1, Greeted: { sets: [{ id: "height-10" }] } },
+        { block: 20, chainId: 0, eventsProcessed: 1, Greeted: { sets: [{ id: "height-20" }] } },
         { block: 41, chainId: 0, eventsProcessed: 1, addresses: { sets: [{ address: user.bits, contract: "Greeter" }] } },
         { block: 42, chainId: 0, eventsProcessed: 1, Greeted: { sets: [{ id: "42" }] } },
+        { block: 43, chainId: 0, eventsProcessed: 1 },
+        { block: 44, chainId: 0, eventsProcessed: 1, Greeted: { sets: [{ id: "44" }] } },
+        { block: 45, chainId: 0, eventsProcessed: 1 },
+        { block: 46, chainId: 0, eventsProcessed: 1 },
       ],
     });
   });

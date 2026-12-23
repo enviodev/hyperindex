@@ -505,7 +505,7 @@ mod tests {
             contract_name: contract_name.to_string(),
             is_wildcard,
             depends_on_addresses,
-            start_block: None,
+            blocks: Default::default(),
             params: vec![],
             joined_filter: Default::default(),
             log_filters: [topic_filter([
