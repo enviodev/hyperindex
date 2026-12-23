@@ -2,6 +2,7 @@
 //! field, read from its JSON against the value's ABI type.
 
 use alloy_dyn_abi::{DynSolType, DynSolValue};
+use alloy_primitives::U256;
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::Value;
 
@@ -51,6 +52,21 @@ pub(crate) fn parse_value_filter(abi_type: &str, filter: &Value) -> Result<Value
     } else {
         ValueFilter::Word(compared.word_filter(&operators)?)
     })
+}
+
+/// The words of the lowest and the highest number an integer type holds.
+fn integer_bounds(ty: &DynSolType) -> Option<(Word, Word)> {
+    let highest_of = |bits: usize| U256::MAX >> (256 - bits);
+    let (lowest, highest) = if let DynSolType::Uint(bits) = ty {
+        (U256::ZERO, highest_of(*bits))
+    } else if let DynSolType::Int(bits) = ty {
+        let highest = highest_of(bits - 1);
+        // In two's complement -128 is every bit of 127 flipped.
+        (!highest, highest)
+    } else {
+        return None;
+    };
+    Some((lowest.to_be_bytes(), highest.to_be_bytes()))
 }
 
 fn is_addresses_marker(value: &Value) -> bool {
@@ -115,6 +131,10 @@ impl<'a> Compared<'a> {
             WordOrder::Unsigned
         };
         let mut conditions = WordConditions::new(order);
+        if let Some((lowest, highest)) = integer_bounds(&self.ty) {
+            conditions.at_least(lowest);
+            conditions.at_most(highest);
+        }
         for operator in operators {
             match operator {
                 Operator::Eq(value) => conditions.one_of(vec![self.word(value)?]),

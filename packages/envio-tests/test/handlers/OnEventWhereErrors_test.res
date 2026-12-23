@@ -12,6 +12,7 @@ contracts:
     events:
       - event: Transfer(address indexed from, address indexed to, uint256 value)
       - event: Burn(address indexed from, uint256 value)
+      - event: Rated(uint8 rating, int8 change)
 chains:
   - id: 1
     start_block: 0
@@ -30,7 +31,7 @@ import { indexer } from "envio";
 
 const ZERO = "0x0000000000000000000000000000000000000000" as const;
 
-const errorOf = (where: unknown, event: "Transfer" | "Burn" = "Transfer") => {
+const errorOf = (where: unknown, event: "Transfer" | "Burn" | "Rated" = "Transfer") => {
   try {
     indexer.onEvent({ contract: "ERC20", event, where: where as any }, async () => {});
     return "no error";
@@ -112,6 +113,26 @@ describe("onEvent where errors", () => {
       shortField: invalid('The filter of the transaction field "to" can\\'t be used: invalid value for the type address: Expected 0x and 40 hex digits, received \\\`0x123\\\`.'),
       shortHash: invalid('The filter of the transaction field "hash" can\\'t be used: invalid value for the type bytes32: Could not parse \\\`0x123\\\` as bytes32.'),
       oddBytes: invalid('The filter of the transaction field "input" can\\'t be used: invalid value for the type bytes: Could not parse \\\`0x123\\\` as bytes.'),
+    });
+  });
+
+  it("names a bound past what the parameter's integer type holds", (t) => {
+    const neverMatches = (param: string) =>
+      \`Invalid where configuration for the "Rated" event on contract "ERC20". The filter of the parameter "\${param}" can't be used: no value can match it, so the handler would never run. Leave it out to match any value, or return \\\`false\\\` from the \\\`where\\\` callback to skip a chain.\`;
+    t.expect({
+      aboveUint: errorOf({ params: { rating: { _gt: 255n } } }, "Rated"),
+      highestUint: errorOf({ params: { rating: { _gt: 254n } } }, "Rated"),
+      aboveInt: errorOf({ params: { change: { _gt: 127n } } }, "Rated"),
+      highestInt: errorOf({ params: { change: { _gt: 126n } } }, "Rated"),
+      belowInt: errorOf({ params: { change: { _lt: -128n } } }, "Rated"),
+      lowestInt: errorOf({ params: { change: { _lt: -127n } } }, "Rated"),
+    }).toEqual({
+      aboveUint: neverMatches("rating"),
+      highestUint: "no error",
+      aboveInt: neverMatches("change"),
+      highestInt: "no error",
+      belowInt: neverMatches("change"),
+      lowestInt: "no error",
     });
   });
 
