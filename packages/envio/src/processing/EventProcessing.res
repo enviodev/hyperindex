@@ -91,6 +91,7 @@ type entry = {
   // The batch's item it is for, None for an onRollback.
   item: option<int>,
   profile: HandlerProfile.t,
+  mutable runs: int,
   // Its latest run, and what it failed with if it did.
   mutable run: Null.t<RunScope.handlerRun>,
   mutable error: option<exn>,
@@ -102,6 +103,7 @@ let makeEntry = (subject, ~item=?, ~profile): entry => {
   subject,
   item,
   profile,
+  runs: 0,
   run: Null.null,
   error: None,
   pending: Null.null,
@@ -116,6 +118,11 @@ let invoke = (runtime: HandlerRuntime.t, subject: RunScope.handlerSubject) =>
 // Events started ahead when a run in order stalls, doubled when another
 // stalls soon after them.
 let minAhead = 16
+
+// How often an event runs again since what it waited for decided the order it
+// did things in. Each run has more at hand, so one is mostly enough; a handler
+// that leaves a call unawaited may never have it all.
+let maxRepeats = 3
 
 let entryError = (runtime: HandlerRuntime.t, entry, exn) =>
   switch entry.subject {
@@ -175,15 +182,21 @@ let runHandlers = async (
   let runOnce = async (entry, ~position, ~isInOrder) => {
     // The first run of an event, unless it goes in order and could not be
     // kept.
-    let isPreload = entry.run === Null.null && !(isInOrder && entry.profile.readsIsPreload)
+    let last = entry.run->Null.toOption
+    let isPreload = last->Option.isNone && !(isInOrder && entry.profile.readsIsPreload)
     let run: RunScope.handlerRun = {
       subject: entry.subject,
       attempt: HandlerAttempt.make(
         ~position,
         ~item=entry.item,
         ~isInOrder,
+        ~mayRepeat=entry.runs < maxRepeats,
         ~startedAt=kept.contents,
         ~isPreload,
+        ~linesToSkip=switch last {
+        | Some({attempt}) => attempt.printedLines
+        | None => 0
+        },
         ~rows,
       ),
       isResolved: false,
@@ -194,6 +207,7 @@ let runHandlers = async (
       ecosystem,
     }
     entry.run = run->Null.make
+    entry.runs = entry.runs + 1
     entry.error = None
     try await RunScope.enter(Handler(run), invoke, runtime, entry.subject) catch {
     | exn => entry.error = Some(exn->Utils.prettifyExn)

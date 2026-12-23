@@ -27,6 +27,9 @@ type rec t = {
   // The batch's item it is for, None for an onRollback.
   item: option<int>,
   isInOrder: bool,
+  // Its event may run once more after it, for what it waits for to be at hand
+  // by then.
+  mayRepeat: bool,
   // How many runs the batch had kept when this one started.
   startedAt: int,
   // context.isPreload: true in the first run of an event.
@@ -48,6 +51,11 @@ type rec t = {
   mutable heldLines: Null.t<array<unit => unit>>,
   // The run in order waits for something, so its lines are printed at once.
   mutable printsLines: bool,
+  // How many, those an earlier run of its event printed included.
+  mutable printedLines: int,
+  // What an earlier run of its event printed before it turned out to run
+  // again: this one starts with the same.
+  mutable linesToSkip: int,
   rows: rows,
   // Started ahead, it called an effect that failed: its `context` no longer
   // works.
@@ -55,6 +63,14 @@ type rec t = {
   // Started ahead, it went on using its `context` after it resolved: the run
   // in order is to say so.
   mutable hasLeaked: bool,
+  // What the run asked for and went on without for a while, not here yet. Of a
+  // run that may repeat only.
+  mutable overtakenWaits: int,
+  // It went on using its `context` meanwhile, as parallel branches do that wait
+  // a different number of times. Which came first was up to how long storage or
+  // an effect took, and with it what the run stores: it is run again, on what
+  // is at hand by then.
+  mutable isOrderedByWaits: bool,
   // Set aside for a run again: nothing it does from then on counts.
   mutable isAbandoned: bool,
   mutable isKept: bool,
@@ -77,10 +93,20 @@ and rows = {
   noteWait: t => unit,
 }
 
-let make = (~position, ~item, ~isInOrder, ~startedAt, ~isPreload, ~rows): t => {
+let make = (
+  ~position,
+  ~item,
+  ~isInOrder,
+  ~mayRepeat,
+  ~startedAt,
+  ~isPreload,
+  ~linesToSkip,
+  ~rows,
+): t => {
   position,
   item,
   isInOrder,
+  mayRepeat,
   startedAt,
   isPreload,
   readIsPreload: false,
@@ -93,8 +119,12 @@ let make = (~position, ~item, ~isInOrder, ~startedAt, ~isPreload, ~rows): t => {
   heldLines: Null.null,
   // Nothing sets such a run aside.
   printsLines: isInOrder && !isPreload,
+  printedLines: 0,
+  linesToSkip,
   isAborted: false,
   hasLeaked: false,
+  overtakenWaits: 0,
+  isOrderedByWaits: false,
   isAbandoned: false,
   isKept: false,
   openCalls: 0,
@@ -119,6 +149,39 @@ let forEach = (array: Null.t<array<'a>>, f) =>
 // read, so the run is garbage once nothing else holds it: one shared promise
 // would keep every such run waiting on it alive.
 let never = (): promise<'a> => Promise.make((_, _) => ())
+
+@send
+external onSettled: (promise<'a>, unit => unit, unit => unit) => promise<unit> = "then"
+
+// Watches what the run waits for. Called before the run gets hold of it, to
+// hear that it settled first.
+let watchWait = (attempt: t, wait: promise<'a>) =>
+  if attempt.mayRepeat {
+    let isSettled = ref(false)
+    let isOvertaken = ref(false)
+    let settle = () => {
+      isSettled := true
+      if isOvertaken.contents {
+        attempt.overtakenWaits = attempt.overtakenWaits - 1
+      }
+    }
+    wait->onSettled(settle, settle)->ignore
+    // What the run asks for in one go is all asked for by then.
+    Promise.resolve()
+    ->Promise.thenResolve(() =>
+      if !isSettled.contents {
+        isOvertaken := true
+        attempt.overtakenWaits = attempt.overtakenWaits + 1
+      }
+    )
+    ->ignore
+  }
+
+// The run reads, writes or calls an effect.
+let noteStep = (attempt: t) =>
+  if attempt.overtakenWaits > 0 {
+    attempt.isOrderedByWaits = true
+  }
 
 let read = (attempt: t, ~table, ~entityKey) =>
   if !attempt.isInOrder {
@@ -166,14 +229,24 @@ let onKeep = (attempt: t, apply: unit => unit) =>
 // has long enough to go for its lines to be of use now.
 let printLines = (attempt: t) => {
   attempt.printsLines = true
-  attempt.heldLines->forEach(print => print())
+  attempt.heldLines->forEach(print => {
+    attempt.printedLines = attempt.printedLines + 1
+    print()
+  })
   attempt.heldLines = Null.null
 }
 
 // Takes a line of a run that may be set aside, to print it when the run is
 // not. False for one to print at once.
 let holdLine = (attempt: t, print: unit => unit) =>
-  if attempt.printsLines || attempt.isAbandoned {
+  if attempt.isAbandoned {
+    false
+  } else if attempt.linesToSkip > 0 {
+    attempt.linesToSkip = attempt.linesToSkip - 1
+    attempt.printedLines = attempt.printedLines + 1
+    true
+  } else if attempt.printsLines {
+    attempt.printedLines = attempt.printedLines + 1
     false
   } else {
     attempt.heldLines = attempt.heldLines->push(print)
@@ -194,7 +267,11 @@ let readIsPreload = (attempt: t) => {
 let isValid = (attempt: t) => {
   let startedAt = attempt.startedAt
   let isValid = ref(
-    !attempt.readIsPreload && !attempt.isAborted && !attempt.hasLeaked && attempt.openCalls === 0,
+    !attempt.readIsPreload &&
+    !attempt.isOrderedByWaits &&
+    !attempt.isAborted &&
+    !attempt.hasLeaked &&
+    attempt.openCalls === 0,
   )
   switch (attempt.readTables->Null.toOption, attempt.readKeys->Null.toOption) {
   | (Some(tables), Some(keys)) =>

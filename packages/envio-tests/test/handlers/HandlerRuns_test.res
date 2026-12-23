@@ -91,6 +91,7 @@ chains:
           - event: "ReadThenSet(uint256 index)"
           - event: "OddId(uint256 index)"
           - event: "CaughtRead(uint256 index)"
+          - event: "Branches(uint256 index)"
 `,
   ~schema=`
 type Row {
@@ -255,6 +256,17 @@ indexer.onEvent({ contract: "Counter", event: "CaughtRead" }, async ({ event, co
   }
 });
 
+// Two branches add to one row after a different number of reads, so the second
+// finds what the first wrote.
+indexer.onEvent({ contract: "Counter", event: "Branches" }, async ({ event, context }) => {
+  const add = async (depth: number) => {
+    for (let i = 0; i < depth; i++) await context.Row.get("x" + event.params.index);
+    const total = await context.Row.get("total");
+    context.Row.set({ id: "total", bucket: 0, value: (total?.value ?? 0) + 1, next: "" });
+  };
+  await Promise.all([add(1), add(2)]);
+});
+
 const refusesZero = createEffect(
   { name: "refusesZero", input: S.number, output: S.number, rateLimit: false },
   async ({ input }) => {
@@ -370,7 +382,7 @@ ${step}
 
 const process = (
   indexer: ReturnType<typeof createTestIndexer>,
-  event: "Step" | "Plain" | "Guarded" | "Late" | "Walk" | "BadId" | "BadFilter" | "StaleEffect" | "CaughtEffect" | "LateWrite" | "BuiltInName" | "Unawaited" | "LeftBehind" | "UnawaitedCreate" | "ReadThenSet" | "OddId" | "CaughtRead",
+  event: "Step" | "Plain" | "Guarded" | "Late" | "Walk" | "BadId" | "BadFilter" | "StaleEffect" | "CaughtEffect" | "LateWrite" | "BuiltInName" | "Unawaited" | "LeftBehind" | "UnawaitedCreate" | "ReadThenSet" | "OddId" | "CaughtRead" | "Branches",
   count: number
 ) =>
   indexer.process({
@@ -456,6 +468,17 @@ describe("Handler runs", () => {
 
     const results = await indexer.Result.getAll();
     t.expect(results.filter((result) => result.seen !== 0)).toEqual([]);
+  });
+
+  it("store the same whether or not their rows were at hand", async (t) => {
+    const totals = [];
+    for (const count of [1, 2, 10, 300]) {
+      const indexer = createTestIndexer();
+      await process(indexer, "Branches", count);
+      totals.push((await indexer.Row.get("total"))?.value);
+    }
+
+    t.expect(totals).toEqual([2, 4, 20, 600]);
   });
 
   it("find a row by an id storage spells another way, and refuse one it can't be", async (t) => {

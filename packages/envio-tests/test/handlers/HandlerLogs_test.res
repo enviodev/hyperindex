@@ -617,3 +617,105 @@ describe("A held line of a handler", () => {
     )
   })
 })
+
+// What `console` prints beyond plain lines moves timers, counters and
+// indentation, and formats objects a handler may change later. The first
+// batch starts its handlers early; a later one runs them in order and prints a
+// slow one's lines before it ends, even if it then has to run again.
+let consoleStateChain = ServedEvmChain.serveDuringSuite(
+  ~hyperSyncPort=18820,
+  ~rpcPort=18821,
+  ~height=3,
+  ~logs=[1, 2, 3]->Array.map((blockNumber): ServedEvmChain.log => {
+    blockNumber,
+    logIndex: 0,
+    address,
+    topics: [toEventSelector("event Transfer()")],
+  }),
+)
+
+let consoleStateScenario = Scenario.make(
+  ~configYaml=`
+name: held-console-state
+full_batch_size: 1
+contracts:
+  - name: Token
+    events:
+      - event: Transfer()
+chains:${consoleStateChain->ServedEvmChain.chainsYaml(
+      ~hyperSync=[],
+      ~rpc=[1],
+      ~contracts=`
+      - name: Token
+        address: "${address}"`,
+    )}
+`,
+  ~handlers=`
+import { indexer, createEffect, S } from "envio";
+
+const pause = (milliseconds: number) => new Promise((resolve) => setTimeout(resolve, milliseconds));
+const slow = createEffect(
+  { name: "slow", input: S.number, output: S.number, rateLimit: false },
+  async ({ input }) => {
+    await pause(60);
+    return input;
+  },
+);
+
+indexer.onEvent({ contract: "Token", event: "Transfer" }, async ({ event, context }) => {
+  const state = { step: "before" };
+  console.count("events");
+  console.group("group", state);
+  console.dir(state);
+  console.groupEnd();
+  state.step = "after";
+  console.time("pause");
+  await pause(30);
+  console.timeEnd("pause");
+  const seen: string[] = [];
+  await Promise.all([
+    context.effect(slow, event.block.number).then(() => seen.push("effect")),
+    pause(1).then(() => context.log.info("chain " + context.chain.id)),
+    pause(1).then(() => void context.effect(slow, event.block.number)),
+  ]);
+});
+`,
+)
+
+describe("The console state of a held handler", () => {
+  Async.it("is what it was as the handler made each call", async t => {
+    await consoleStateChain->ServedEvmChain.run(
+      consoleStateScenario,
+      async indexer => {
+        let messages = indexer.allLogsAsJson()->Array.filterMap(
+          line =>
+            switch (line->Dict.get("level"), line->Dict.get("msg")) {
+            | (Some(String("uinfo")), Some(String(message))) => Some(message)
+            | _ => None
+            },
+        )
+        let isPauseTimed = message =>
+          switch message->String.split(": ") {
+          | ["pause", elapsed] =>
+            elapsed->String.endsWith("ms") &&
+            elapsed->Float.parseFloat >= 29. &&
+            elapsed->Float.parseFloat < 1000.
+          | _ => false
+          }
+        t.expect(
+          messages->Array.map(message => message->isPauseTimed ? "pause timed" : message),
+        ).toEqual(
+          [1, 2, 3]->Array.flatMap(
+            block => [
+              `events: ${block->Int.toString}`,
+              "group { step: 'before' }",
+              "  { step: 'before' }",
+              "pause timed",
+              "chain 1",
+            ],
+          ),
+        )
+      },
+    )
+  })
+})

@@ -272,7 +272,29 @@ let seedEntities = (state: testIndexerState, ~indexer: Indexer.t) =>
       }
     })
     byScope->Dict.forEach(((scope, entities)) =>
-      indexer->Storage.seedEntitiesOrThrow(~entityConfig, ~scope, ~entities)
+      try indexer->Storage.seedEntitiesOrThrow(~entityConfig, ~scope, ~entities) catch {
+      | exn =>
+        // Which one is refused isn't told, so each is tried alone.
+        entities->Array.forEach(
+          entity =>
+            try indexer->Storage.seedEntitiesOrThrow(
+              ~entityConfig,
+              ~scope,
+              ~entities=[entity],
+            ) catch {
+            | exn =>
+              JsError.throwWithMessage(
+                `indexer.${entityConfig.name}.set() was given the entity "${entity.id}", which can't be stored: ${exn
+                  ->Utils.prettifyExn
+                  ->Utils.exnMessage
+                  ->Option.getOr(
+                    "unknown reason",
+                  )} Set every field schema.graphql requires, each to a value of its type.`,
+              )
+            },
+        )
+        throw(exn)
+      }
     )
   })
 

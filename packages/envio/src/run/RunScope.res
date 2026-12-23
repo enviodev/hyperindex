@@ -144,21 +144,13 @@ let loggerFor = (root: Logger.t) =>
   | None => Some(root)
   }
 
-// Holds a line a handler run writes until its batch keeps the run, which it
-// doesn't for a run set aside. False where a line is written at once: outside
+// Holds a line a handler run writes, or a `console` call that moves a counter,
+// a timer or the indentation, until its batch keeps the run, which it doesn't
+// for a run set aside. False where it is made at once: outside
 // a handler run, and in an effect, which runs once for every run that calls it.
 let holdLine = (write: unit => unit) =>
   switch storage->getStore->Nullable.toOption {
   | Some(Handler({attempt})) => attempt->HandlerAttempt.holdLine(write)
-  | _ => false
-  }
-
-// The same for a console call that also moves a counter or a timer. A run that
-// is to be kept makes it at once, for a timer to tell the time.
-let holdCall = (call: unit => unit) =>
-  switch storage->getStore->Nullable.toOption {
-  | Some(Handler({attempt})) if !attempt.isInOrder || attempt.isPreload =>
-    attempt->HandlerAttempt.holdLine(call)
   | _ => false
   }
 

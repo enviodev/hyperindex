@@ -320,9 +320,14 @@ let takes = (logger: t, level: level) => levelSeverity(level) >= logger.minLevel
 
 // A line as it is now, params and time included, and what writes it:
 // at once, or when it counts.
-let lineAt = (logger: t, level: level, message: string, ~params: option<'a>=?) => {
+let lineAt = (
+  logger: t,
+  level: level,
+  message: string,
+  ~params: option<'a>=?,
+  ~time=Date.now(),
+) => {
   let output = logger.output
-  let time = Date.now()
   let paramsJson = switch params {
   | Some(params) => Null.Value(params->paramsToJson)
   | None => Null.Null
@@ -410,67 +415,123 @@ type formatWithOptions
 // The common methods skip formatting when no logger takes the line, and read a
 // message and one plain object (or an Error) as `context.log`'s message and
 // params; anything else is formatted into the message as Node's console would.
-// The rest write through a `Console` of their level's own, so they format as
-// Node's would; `console.group` indents only those.
+// The rest format through a `Console`, as Node's would; `console.group` indents
+// only those.
+//
+// A call may be held, to be made later or never, so all it is given is formatted
+// at once and what is held is the line, or the move of a counter, a timer or the
+// indentation. A timer keeps the time of its call, which Node's can't be told.
 let routeConsoleTo: (
   consoleClass,
   writableClass,
   formatWithOptions,
   level => Nullable.t<t>,
-  (t, level, string, Nullable.t<unknown>) => unit,
+  (t, level, string, Nullable.t<unknown>, float) => unit => unit,
   (unit => unit) => bool,
-) => unit => unit = %raw(`(Console, Writable, formatWithOptions, loggerFor, write, holdCall) => {
+) => unit => unit = %raw(`(Console, Writable, formatWithOptions, loggerFor, lineOf, hold) => {
   const isParams = (value) =>
     value instanceof Error ||
     (typeof value === "object" && value !== null &&
       (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null));
-  const direct = (level) => (...args) => {
-    const logger = loggerFor(level);
-    if (logger == null) return;
-    if (args.length === 2 && typeof args[0] === "string" && !args[0].includes("%") && isParams(args[1])) {
-      write(logger, level, args[0], args[1]);
-    } else {
-      write(logger, level, formatWithOptions({colors: false}, ...args), undefined);
-    }
-  };
-  const directByName = {log: "uinfo", info: "uinfo", debug: "udebug", warn: "uwarn", error: "uerror"};
-  const viaConsoleByLevel = {
-    uinfo: ["dir", "dirxml", "table", "count", "countReset", "group", "groupCollapsed", "groupEnd", "time", "timeEnd", "timeLog"],
-    udebug: ["trace"],
-    uwarn: ["assert"],
+  const format = (args) => formatWithOptions({colors: false}, ...args);
+  const emit = (call) => {
+    if (!hold(call)) call();
   };
   const original = [];
   const replace = (name, method) => {
     original.push([name, console[name]]);
     console[name] = method;
   };
-  for (const name of Object.keys(directByName)) replace(name, direct(directByName[name]));
-  // The logger of the scope a held call was made in, while it is made.
-  let heldFor;
-  for (const level of Object.keys(viaConsoleByLevel)) {
+  const direct = (name, level) => replace(name, (...args) => {
+    const logger = loggerFor(level);
+    if (logger == null) return;
+    const hasParams = args.length === 2 && typeof args[0] === "string" && !args[0].includes("%") && isParams(args[1]);
+    emit(lineOf(logger, level, hasParams ? args[0] : format(args), hasParams ? args[1] : undefined, Date.now()));
+  });
+  direct("log", "uinfo");
+  direct("info", "uinfo");
+  direct("debug", "udebug");
+  direct("warn", "uwarn");
+  direct("error", "uerror");
+
+  const consoleTo = (write) => {
     const stream = new Writable({
       decodeStrings: false,
       write(chunk, _encoding, callback) {
-        const logger = heldFor ?? loggerFor(level);
         // Each call ends its output with a newline, which a line doesn't need.
-        if (logger != null) write(logger, level, String(chunk).replace(/\n$/, ""), undefined);
+        write(String(chunk).replace(/\n$/, ""));
         callback();
       },
     });
-    const routed = new Console({stdout: stream, stderr: stream, colorMode: false});
-    // A line that would be dropped mustn't move a counter or a timer either,
-    // or an event run twice would count every call twice.
-    for (const name of viaConsoleByLevel[level]) {
-      replace(name, (...args) => {
-        const logger = loggerFor(level);
-        if (logger == null) return;
-        const call = () => {
-          heldFor = logger;
-          try { routed[name](...args); } finally { heldFor = undefined; }
-        };
-        if (!holdCall(call)) call();
-      });
-    }
+    return new Console({stdout: stream, stderr: stream, colorMode: false});
+  };
+  let formatted;
+  const formatter = consoleTo((text) => { formatted = text; });
+  // Holds the counters and the indentation. Each call writes as made where and
+  // when its handler made it.
+  let made;
+  const kept = consoleTo((text) => lineOf(made.logger, made.level, text, undefined, made.time)());
+  // A line that would be dropped mustn't move a counter or a timer either.
+  const viaKept = (name, level, prepare) => replace(name, (...args) => {
+    const logger = loggerFor(level);
+    if (logger == null) return;
+    const call = prepare(args);
+    if (call === undefined) return;
+    const at = {logger, level, time: Date.now()};
+    emit(() => {
+      made = at;
+      call();
+    });
+  });
+  const formatNow = (name, level) => viaKept(name, level, (args) => {
+    formatted = undefined;
+    formatter[name](...args);
+    const text = formatted;
+    return text === undefined ? undefined : () => kept.log(text);
+  });
+  for (const name of ["dir", "dirxml", "table"]) formatNow(name, "uinfo");
+  formatNow("trace", "udebug");
+  formatNow("assert", "uwarn");
+  for (const name of ["group", "groupCollapsed"]) {
+    viaKept(name, "uinfo", (args) => {
+      const label = args.length === 0 ? [] : [format(args)];
+      return () => kept.group(...label);
+    });
+  }
+  viaKept("groupEnd", "uinfo", () => () => kept.groupEnd());
+  for (const name of ["count", "countReset"]) {
+    viaKept(name, "uinfo", ([label = "default"]) => {
+      const text = String(label);
+      return () => kept[name](text);
+    });
+  }
+
+  const timers = new Map();
+  const elapsed = (milliseconds) =>
+    milliseconds >= 1000 ? (milliseconds / 1000).toFixed(3) + "s" : Number(milliseconds.toFixed(3)) + "ms";
+  viaKept("time", "uinfo", ([label = "default"]) => {
+    const name = String(label);
+    const now = performance.now();
+    return () => {
+      if (timers.has(name)) process.emitWarning("Label '" + name + "' already exists for console.time()");
+      else timers.set(name, now);
+    };
+  });
+  for (const method of ["timeLog", "timeEnd"]) {
+    viaKept(method, "uinfo", ([label = "default", ...data]) => {
+      const now = performance.now();
+      const name = String(label);
+      const rest = method === "timeEnd" || data.length === 0 ? "" : " " + format(data);
+      return () => {
+        const startedAt = timers.get(name);
+        if (startedAt === undefined) {
+          process.emitWarning("No such label '" + name + "' for console." + method + "()");
+          return;
+        }
+        if (method === "timeEnd") timers.delete(name);
+        kept.log(name + ": " + elapsed(now - startedAt) + rest);
+      };
+    });
   }
   // Clearing the screen would wipe the display and the lines above it.
   replace("clear", () => {});
@@ -480,25 +541,16 @@ let routeConsoleTo: (
 // A handler's `console` writes lines through `logger`, at the `u*` level its
 // method names, instead of writing stdout behind the logger's back.
 // `loggerFor` picks the logger in scope where the call is made, or `None` to
-// drop the line. `holdLine` and `holdCall` take a line, or a call that also
-// moves a counter or a timer, to make later or never, unless they return
-// false. Returns the function that puts the original methods back.
-let routeConsole = (
-  logger: t,
-  ~loggerFor: t => option<t>,
-  ~holdLine: (unit => unit) => bool,
-  ~holdCall: (unit => unit) => bool,
-) =>
+// drop the line. `holdLine` takes a line, or a call that moves a counter, a
+// timer or the indentation, to make later or never, unless it returns false.
+// Returns the function that puts the original methods back.
+let routeConsole = (logger: t, ~loggerFor: t => option<t>, ~holdLine: (unit => unit) => bool) =>
   routeConsoleTo(
     consoleClass,
     writableClass,
     formatWithOptions,
     level => logger->takes(level) ? loggerFor(logger)->Nullable.fromOption : Nullable.null,
-    (logger, level, message, params) => {
-      let write = logger->lineAt(level, message, ~params=?params->Nullable.toOption)
-      if !holdLine(write) {
-        write()
-      }
-    },
-    holdCall,
+    (logger, level, message, params, time) =>
+      logger->lineAt(level, message, ~params=?params->Nullable.toOption, ~time),
+    holdLine,
   )

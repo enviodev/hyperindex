@@ -117,6 +117,17 @@ describe("TestIndexer entity operations", () => {
     );
   });
 
+  it("process() names the entity set without a field it requires", async (t) => {
+    const indexer = createTestIndexer();
+    indexer.User.set(user);
+    indexer.Gravatar.set({ id: "whole", displayName: "Whole" });
+    indexer.Gravatar.set({ id: "partial" } as unknown as { id: string; displayName: string });
+
+    await t
+      .expect(indexer.process({ chains: { 1: { startBlock: 1, endBlock: 1 } } }))
+      .rejects.toThrow(/^indexer\\.Gravatar\\.set\\(\\) was given the entity "partial", which can.t be stored: .*displayName/);
+  });
+
   it("set throws while process() is running", (t) => {
     const indexer = createTestIndexer();
     indexer.process({ chains: { 1: { startBlock: 1, endBlock: 100 } } });

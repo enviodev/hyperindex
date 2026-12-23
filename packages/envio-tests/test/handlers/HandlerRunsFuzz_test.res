@@ -197,7 +197,7 @@ const handle = async (kind: string, event: any, context: any, pause: () => Promi
   if (kind === "Step") {
     for (let operation = random(7); operation >= 0; operation--) {
       const id = ids[random(ids.length)]!;
-      switch (random(14)) {
+      switch (random(15)) {
         case 0:
         case 1: {
           const row = await context.Row.get(id);
@@ -251,6 +251,22 @@ const handle = async (kind: string, event: any, context: any, pause: () => Promi
           if (random(3) === 0) await pause();
           else if (random(6) === 0 && context.isPreload) return;
           break;
+        case 14: {
+          // Branches over the same rows that wait a different number of times.
+          const branches = [0, 1, 2].map(() => ({
+            path: Array.from({ length: random(4) }, () => ids[random(ids.length)]!),
+            filter: random(3) === 0 ? where() : undefined,
+          }));
+          await Promise.all(
+            branches.map(async ({ path, filter }) => {
+              for (const step of path) see(await context.Row.get(step));
+              if (filter !== undefined) seeAll(await context.Row.getWhere(filter));
+              const row = await context.Row.get(id);
+              if (row !== undefined) context.Row.set({ ...row, value: row.value + 1 });
+            })
+          );
+          break;
+        }
         case 13:
           try {
             see(await context.Row.getOrThrow(id));

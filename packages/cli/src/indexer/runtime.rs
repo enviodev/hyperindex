@@ -368,8 +368,8 @@ impl Indexer {
     }
 
     /// Reads the rows a batch's handlers missed, answered from the rows
-    /// earlier batches left and storage, and hands them back as the `Rows`
-    /// request numbered `read`. Several can be in flight at once. The read
+    /// earlier batches left and storage, and hands them back as the
+    /// `RowsAnswer` request numbered `read`. Several can be in flight at once. The read
     /// starts on a turn of its own, not inside the handlers' step.
     #[napi]
     pub fn read_rows(&self, read: u32, reads: Vec<RowsToRead>) -> napi::Result<()> {
