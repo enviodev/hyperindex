@@ -208,22 +208,24 @@ describe("envio codegen --config", () => {
         .stderr.split("\n")
         .filter((line) => line.startsWith("Warning:"))
         .map((line) => line.replaceAll(project, "<project>"));
-    assert.deepEqual(
+    const warnings = [
+      "config.yaml",
+      "config.other.yaml",
+      // The types are already this config's.
+      "config.other.yaml",
+      "config.yaml",
+    ].map(warningsOfCodegen);
+    rmSync(path.join(project, "config.yaml"));
+    warnings.push(warningsOfCodegen("config.other.yaml"));
+    assert.deepEqual(warnings, [
+      [],
       [
-        "config.yaml",
-        "config.other.yaml",
-        // The types are already this config's.
-        "config.other.yaml",
-        "config.yaml",
-      ].map(warningsOfCodegen),
-      [
-        [],
-        [
-          "Warning: The types in .envio/types.d.ts now come from config.other.yaml, so code written for config.yaml may no longer type-check. To restore them, run `envio codegen -d '<project>' --config config.yaml`.",
-        ],
-        [],
-        [],
+        "Warning: The types in .envio/types.d.ts now come from config.other.yaml, so code written for config.yaml may no longer type-check. To restore them, run `envio codegen -d '<project>' --config config.yaml`.",
       ],
-    );
+      [],
+      [],
+      // No config.yaml to restore the types of.
+      [],
+    ]);
   });
 });
