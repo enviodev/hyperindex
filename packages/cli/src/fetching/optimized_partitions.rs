@@ -570,11 +570,11 @@ impl OptimizedPartitions {
         p.latest_fetched_block = updated_latest_fetched_block;
         skip_blocks_with_nothing_to_fetch(p);
 
-        // Check if partition reached its merge_block and should be removed, or
-        // ended short of it. A retired partition can hold several queries at once,
-        // so it goes only when the last of them has landed.
+        // Check if partition reached its merge_block and should be removed. A
+        // retired partition can hold several queries at once, so it goes only when
+        // the last of them has landed.
         let partition_reached_merge_block = match p.merge_block {
-            Some(merge_block) => p.latest_fetched_block >= merge_block || p.has_ended,
+            Some(merge_block) => p.latest_fetched_block >= merge_block,
             None => false,
         } && !is_fetching(p);
 

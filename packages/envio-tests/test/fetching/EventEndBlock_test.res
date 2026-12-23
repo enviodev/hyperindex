@@ -8,7 +8,7 @@ open Vitest
 let factory = "0x00000000000000000000000000000000000000ff"
 let address = n => `0x${n->Int.toString->String.padStart(40, "0")}`
 
-let scenario = (~handlers, ~chainOptions="", ~maxReorgDepth=0, ~pairAddress=?) =>
+let scenario = (~handlers, ~chainOptions="", ~maxReorgDepth=0, ~pairAddress=?, ~factoryAddress=?) =>
   Scenario.make(
     ~configYaml=`
 name: event-end-block
@@ -38,7 +38,9 @@ chains:
     contracts:
       - name: Token
       - name: Pair${pairAddress->Option.mapOr("", address => `\n        address: "${address}"`)}
-      - name: Factory
+      - name: Factory${factoryAddress->Option.mapOr("", address =>
+        `\n        address: "${address}"`
+      )}
 `,
     ~schema=`
 type Seen {
@@ -116,13 +118,20 @@ let answer = async (
       let {events} = query->ScriptedSource.selection
       let names = events->Array.map(event => `${event.contractName}.${event.eventName}`)
       let addresses = query->ScriptedSource.addresses->Array.map(Address.toString)
+      // Near the head a registered contract is asked for without its addresses.
+      let addressFree = (query->ScriptedSource.selection).clientFilteredContracts->Option.getOr([])
+      let isAskedFor = (log: ScriptedSource.itemMock) =>
+        switch log {
+        | {event, srcAddress} =>
+          names->Array.includes(event) &&
+            (addresses->Array.includes(srcAddress) ||
+              addressFree->Array.some(contract => event->String.startsWith(contract ++ ".")))
+        | {event} => names->Array.includes(event)
+        | _ => true
+        }
       (query->ScriptedSource.control).respond({
         items: logs->Array.filter(
-          log =>
-            log.blockNumber >= query.fromBlock &&
-            log.blockNumber <= last &&
-            log.event->Option.mapOr(true, event => names->Array.includes(event)) &&
-            log.srcAddress->Option.mapOr(true, address => addresses->Array.includes(address)),
+          log => log.blockNumber >= query.fromBlock && log.blockNumber <= last && log->isAskedFor,
         ),
         latestFetchedBlockNumber: last,
         knownHeight: head,
@@ -425,6 +434,70 @@ describe("An event handler's upper bound", () => {
       await progress(indexer),
     )).toEqual(([Bounded(100)], [ask(50_001, Unbounded, ["Swap"])], [("Swap@50001", 1)], ["50001"]))
   })
+
+  // Pair's partition folds away at the head, though it ended long before, and
+  // brings no block of its past back.
+  scenario(
+    ~handlers=onAny("Token.Transfer") ++ onListed("Pair.Swap", ~number="{ _lte: 100 }"),
+    ~factoryAddress=factory,
+  )->Scenario.it(
+    "reads nothing again when a contract that ended joins the query at the head",
+    ~sources=[{chain: 1337, scriptedEventContract: "Factory"}],
+    async (~t, ~indexer, ~source) => {
+      let source = source(1337)
+      source.setAutoHeight(50_000)
+      let logs = [creates(10, address(1)), log("Pair.Swap", 100, ~srcAddress=address(1))]
+      let _ = await answer(~indexer, ~source, ~head=50_000, ~logs)
+      await indexer.waitUntilIdle()
+      source.setAutoHeight(50_001)
+      await indexer.advanceTime(5_000)
+      let atHead = await answer(~indexer, ~source, ~head=50_001, ~logs)
+      await indexer.waitUntilIdle()
+      t.expect((atHead, await seen(indexer), await progress(indexer))).toEqual((
+        [ask(50_001, Unbounded, ["Transfer"])],
+        [("Swap@100", 1)],
+        ["50001"],
+      ))
+    },
+  )
+
+  scenario(
+    ~handlers=onListed("Pair.Swap", ~number="{ _lte: 995 }"),
+    ~factoryAddress=factory,
+    ~maxReorgDepth=200,
+  )->Scenario.it(
+    "asks again for a registered contract after a reorg at the head below it",
+    ~sources=[
+      {
+        chain: 1337,
+        methods: [#getHeightOrThrow, #getItemsOrThrow, #getBlockHashes],
+        scriptedEventContract: "Factory",
+      },
+    ],
+    async (~t, ~indexer, ~source) => {
+      let source = source(1337)
+      source.resolveGetHeightOrThrow(1000)
+      let _ = await answer(
+        ~indexer,
+        ~source,
+        ~head=1000,
+        ~logs=[creates(10, address(1)), log("Pair.Swap", 980, ~srcAddress=address(1))],
+      )
+      await indexer.waitUntilIdle()
+      source.resolveGetHeightOrThrow(1001)
+      let _ = await answer(~indexer, ~source, ~head=1001)
+      await indexer.waitUntilIdle()
+      let beforeReorg = await seen(indexer)
+      await Scenario.reorgAbove(
+        ~indexer,
+        ~source,
+        ~head=1001,
+        ~validUpTo=950,
+        ~refetched=[log("Pair.Swap", 990, ~srcAddress=address(1))],
+      )
+      t.expect((beforeReorg, await seen(indexer))).toEqual(([("Swap@980", 1)], [("Swap@990", 1)]))
+    },
+  )
 
   scenario(
     ~handlers=`
