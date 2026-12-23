@@ -7,7 +7,7 @@ use super::{
     },
     numeric::Precision,
 };
-use crate::{config_parsing::chain_helpers::Network, utils::text::Capitalize};
+use crate::config_parsing::chain_helpers::Network;
 use anyhow::{Result, anyhow};
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -611,7 +611,7 @@ impl IndexerConfig {
                     .iter()
                     .map(|nc| {
                         (
-                            nc.name.capitalize(),
+                            nc.name.to_string(),
                             ChainContractConfig {
                                 addresses: nc.addresses.clone(),
                                 start_block: nc.start_block,
