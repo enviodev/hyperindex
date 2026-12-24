@@ -9,8 +9,10 @@ type runtimeCollectors = {
   // Fixed at collector start; recomputing per scrape lets rounding/clock jitter
   // move it and read as a phantom restart.
   processStartTimeSeconds: float,
-  // The part of this thread's heap limit in use after its last full garbage
-  // collection. Before one it would count garbage, which fills a healthy heap.
+  // The part of the heap limit this thread started with in use after its last
+  // full garbage collection. Above 1 once the limit was raised
+  // (`cli/src/heap_guard.rs`). Before a collection it would count garbage,
+  // which fills a healthy heap.
   heapUse: ref<float>,
 }
 
@@ -43,6 +45,8 @@ let getRuntimeCollectors = () =>
     let _ = eventLoopDelay->NodeJs.PerfHooks.enable
     let gcStats = Dict.make()
     let heapUse = ref(0.)
+    let heapLimit =
+      NodeJs.V8.getHeapStatistics().heapSizeLimit -. maxYoungGenerationMb *. 1024. *. 1024.
     let observer = NodeJs.PerfHooks.makePerformanceObserver(list =>
       list
       ->NodeJs.PerfHooks.getEntries
@@ -56,8 +60,7 @@ let getRuntimeCollectors = () =>
           stat
         }
         if kind === "major" {
-          let {usedHeapSize, heapSizeLimit} = NodeJs.V8.getHeapStatistics()
-          heapUse := usedHeapSize /. (heapSizeLimit -. maxYoungGenerationMb *. 1024. *. 1024.)
+          heapUse := NodeJs.V8.getHeapStatistics().usedHeapSize /. heapLimit
         }
         stat.count = stat.count +. 1.
         stat.seconds = stat.seconds +. entry.duration /. 1000.

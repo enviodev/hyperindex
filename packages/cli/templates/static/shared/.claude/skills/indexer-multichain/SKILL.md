@@ -51,8 +51,10 @@ the flag entities are already cross-chain.
 With no `@crossChain` entity left, `envio start` and `envio dev` also backfill
 different chains on several threads, as many as the chains keep busy and the
 memory allows, and go on with one once every chain has caught up. Handler files
-load again on each thread that starts, and chains move between them, so never count on a module-level variable to hold what an earlier
-handler left in it: keep state in entities.
+load again on each thread that starts, and chains move between them. In any
+indexer, handlers that run out of memory go on on a new thread. So never count on
+a module-level variable to hold what an earlier handler left in it: keep state in
+entities.
 
 Outside a handler there is no chain in context, so the test indexer's
 chain-agnostic operations take one: `indexer.Counter.set({ id, count, chainId })`.

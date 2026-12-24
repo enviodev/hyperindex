@@ -33,6 +33,7 @@ mod contract_register_executor;
 mod fetch;
 mod fetch_executor;
 mod handler_threads;
+mod out_of_memory;
 mod phases;
 mod process;
 mod prune;
@@ -52,8 +53,8 @@ use futures_util::FutureExt;
 
 pub(crate) use self::commit_executor::{CommitSettings, StorageHook};
 use self::commits::CheckpointIds;
-use self::host::{Host, HostRequest, RuntimeActivity, Stopped};
-use self::process::HandlerThread;
+use self::host::{HandlersStopped, Host, HostRequest, RuntimeActivity, Stopped};
+use self::process::{HandlerThread, Unfinished};
 use self::prune::PrunableEntity;
 use self::state::{ChainState, IndexerState};
 use self::tasks::{Failure, Lent, Outcome, Task};
@@ -107,6 +108,8 @@ pub(crate) struct ProcessingSettings {
     pub(crate) target_buffer_size: f64,
     /// How many threads may run handlers at once, the main one included.
     pub(crate) max_handler_threads: usize,
+    /// Whether chains can go on on another thread than the one they are on.
+    pub(crate) can_move_chains: bool,
 }
 
 pub(crate) struct Engine {
@@ -131,6 +134,8 @@ pub(crate) struct Engine {
 /// has, whatever it was waiting on.
 enum TaskError {
     Stopped,
+    /// The thread it asked ran out of memory.
+    OutOfMemory,
     Failed(anyhow::Error),
 }
 
@@ -138,8 +143,16 @@ impl TaskError {
     /// What its outcome reports: nothing once the run stopped.
     fn into_cause(self) -> Option<String> {
         match self {
-            TaskError::Stopped => None,
+            TaskError::Stopped | TaskError::OutOfMemory => None,
             TaskError::Failed(error) => Some(format!("{error:#}")),
+        }
+    }
+
+    fn into_unfinished(self) -> Unfinished {
+        match self {
+            TaskError::Stopped => Unfinished::Stopped,
+            TaskError::OutOfMemory => Unfinished::OutOfMemory,
+            TaskError::Failed(error) => Unfinished::Failed(format!("{error:#}")),
         }
     }
 }
@@ -147,6 +160,15 @@ impl TaskError {
 impl From<Stopped> for TaskError {
     fn from(_: Stopped) -> Self {
         TaskError::Stopped
+    }
+}
+
+impl From<HandlersStopped> for TaskError {
+    fn from(stopped: HandlersStopped) -> Self {
+        match stopped {
+            HandlersStopped::WithIndexer => TaskError::Stopped,
+            HandlersStopped::OutOfMemory => TaskError::OutOfMemory,
+        }
     }
 }
 
@@ -200,6 +222,9 @@ impl Engine {
             }
         }
         state.mark_caught_up_on_resume(&chains);
+        if resources.has_memory_limit() {
+            state.resume_with_small_batches(&config);
+        }
         let prunable_entities = (0u32..)
             .zip(&commit.stores.schema().entities)
             .map(|(index, entity)| PrunableEntity {
@@ -247,6 +272,26 @@ impl Engine {
 
     pub(crate) fn refuse_handler_thread(self: &Arc<Self>) {
         self.drive(Outcome::HandlerThreadRefused);
+    }
+
+    /// The thread's handlers take all the memory they may. A thread other than
+    /// the main one ends after this. Called on it in the middle of an
+    /// allocation, so what follows is decided on the engine's own thread.
+    pub(crate) fn run_out_of_memory(self: &Arc<Self>, thread_index: usize) {
+        if thread_index > 0 {
+            self.host(thread_index).run_out_of_memory();
+        }
+        let engine = self.clone();
+        let decide = async move {
+            if thread_index > 0 {
+                engine.host(thread_index).stop();
+            }
+            engine.drive(Outcome::HandlerThreadOutOfMemory { thread_index });
+        };
+        self.task_thread.spawn(
+            self.clock.clone(),
+            failing_on_panic(Arc::downgrade(self), Box::pin(decide)),
+        );
     }
 
     /// Runs no task from here on: the process is exiting.
@@ -438,12 +483,14 @@ impl Engine {
                 let host = self.host(thread_index);
                 self.launch(async move { host.end().await });
             }
+            Task::AbandonHandlers => self.main_host().run_out_of_memory(),
             Task::BuildBatch {
                 thread_index,
                 chains,
+                batch_size,
                 is_realtime,
-            } => self.build_batch(thread_index, chains, is_realtime),
-            Task::RunBatch(run) => self.run_batch(*run),
+            } => self.build_batch(thread_index, chains, batch_size, is_realtime),
+            Task::RunBatch(run) => self.run_batch(run),
             Task::TellExit => self.tell_exit(),
             Task::WakeAt { at_ms, label } => {
                 let engine = self.clone();
@@ -470,7 +517,7 @@ impl Engine {
             let hosts = engine.hosts();
             let others = hosts[1..]
                 .iter()
-                .filter(|host| host.counters_at_end().is_none())
+                .filter(|host| !host.has_stopped())
                 .map(|host| host.ask(|request| HostRequest::FlushLogs { request }));
             let flushed = futures_util::future::try_join_all(others).await;
             if flushed.is_ok() {

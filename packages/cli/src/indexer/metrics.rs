@@ -20,6 +20,7 @@ pub(crate) struct ChainMetrics {
     /// When the chain caught up to its head or end block, in milliseconds
     /// since the epoch.
     pub ready_at: Option<f64>,
+    pub is_on_hold: bool,
     pub num_events_processed: f64,
     pub start_block: i64,
     pub end_block: Option<i64>,
@@ -699,6 +700,13 @@ fn render_snapshot(b: &mut Builder, metrics: &Snapshot) {
         "gauge",
         &chains,
         |m| if m.is_ready() { 1. } else { 0. },
+    );
+    b.series(
+        "envio_progress_on_hold",
+        "Whether the chain stopped at a block that needs more memory than there is, while the other chains go on. The log names the block.",
+        "gauge",
+        &chains,
+        |m| if m.is_on_hold { 1. } else { 0. },
     );
     // The legacy name, kept for the dashboards built on it.
     b.single(

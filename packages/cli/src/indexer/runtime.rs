@@ -181,17 +181,24 @@ impl Indexer {
         let config = StartConfig::of(&indexing.chains, &chains);
         let source_timing = timing(source_timing);
         let clock = clock.clock();
-        let mut hosts = vec![Host::new(
-            JsThread::of(env)?,
-            clock.clone(),
-            JsCallback::new(dispatch.create_ref()?),
-        )];
+        let mut hosts = vec![
+            Host::new(
+                JsThread::of(env)?,
+                clock.clone(),
+                JsCallback::new(dispatch.create_ref()?),
+            )
+            .with_abandoned_flag(self.handler_threads.lock().abandoned_flag.take()),
+        ];
         let mut chains = chains_with_handlers(chains, registrations)?;
-        let (max_handler_threads, memory_limit_bytes) = {
+        let (max_handler_threads, can_move_chains, memory_limit_bytes) = {
             let mut threads = self.handler_threads.lock();
             hosts.extend(threads.take_before_start());
             threads.registered = Some(registrations.by_chain.clone());
-            (threads.most.max(hosts.len()), threads.memory_limit_bytes)
+            (
+                threads.most.max(hosts.len()),
+                threads.can_move_chains,
+                threads.memory_limit_bytes,
+            )
         };
         // Config order: what a scrape and the display list them in.
         chains.sort_by_key(|(chain, _)| {
@@ -284,6 +291,7 @@ impl Indexer {
                 exit_after_first_event_block: config.exit_after_first_event_block,
                 target_buffer_size: config.target_buffer_size,
                 max_handler_threads,
+                can_move_chains,
             },
             logger: logger.bind(Vec::new()),
             clock: clock.clone(),
@@ -327,6 +335,7 @@ impl Indexer {
             max_batch_size: config.batch_size,
             target_buffer_size: config.target_buffer_size,
         });
+        self.guard_main_heap(logger);
         engine.start();
         // Once the run's readings have started: the display draws its first
         // frame from them at once.

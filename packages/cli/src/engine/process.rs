@@ -13,7 +13,7 @@ use super::commits::{
     RegisteredAddress,
 };
 use super::history::HistoryPolicy;
-use super::state::{ChainState, FetchStall, IndexerState, Phase, QueuedCommit, StagedRows};
+use super::state::{ChainState, FetchStall, IndexerState, Phase, QueuedBatch, StagedRows};
 use super::tasks::{Failure, Lent, Task};
 use super::write::CommittedBatch;
 use crate::chain_buffer::HeldItems;
@@ -51,6 +51,12 @@ pub(crate) struct HandlerThread {
     /// Whether it has something to run, and since when that hasn't changed.
     pub(crate) is_busy: bool,
     pub(crate) busy_or_idle_since_ms: f64,
+    /// It loads what `pending_rollback` restores, as the thread that had it ran
+    /// out of memory.
+    pub(crate) is_repeating_rollback: bool,
+    /// The first block of what was cut off as it ran out of memory, by chain
+    /// index.
+    pub(crate) lost_work: BTreeMap<usize, i64>,
     /// Whether it goes on.
     pub(crate) lifetime: Lifetime,
 }
@@ -60,6 +66,11 @@ pub(crate) enum Lifetime {
     Running,
     /// Its chains move to another thread, and it ends after.
     GivingUpChains,
+    /// What it ran was cut off, and its chains go back to their last finished
+    /// batch once nothing asked of it is left unanswered.
+    OutOfMemory,
+    /// Its chains are back there, and go on on another thread.
+    WaitingForReplacement,
     /// It runs no handlers anymore.
     Ended,
 }
@@ -88,6 +99,8 @@ impl HandlerThread {
             heap_use: 0.,
             is_busy: false,
             busy_or_idle_since_ms: now_ms,
+            is_repeating_rollback: false,
+            lost_work: BTreeMap::new(),
             lifetime: Lifetime::Running,
         }
     }
@@ -112,7 +125,6 @@ pub(crate) struct BatchRun {
     /// The handler thread it runs on.
     pub(crate) thread_index: usize,
     pub(crate) batch: Batch,
-    pub(crate) addresses: Vec<RegisteredAddress>,
     /// The rollback executed before it, which its write carries.
     pub(crate) rollback: Option<PendingRollback>,
     pub(crate) diff_checkpoints: Vec<DiffCheckpoint>,
@@ -140,17 +152,15 @@ impl BatchRun {
     }
 
     /// The batch once its handlers ran: its write, with the rows they staged.
-    pub(crate) fn ran(
-        self,
-        staged: Vec<StagedRows>,
-        staging_seconds: StagingSeconds,
-        heap_use: f64,
-        history_policy: HistoryPolicy,
-    ) -> BatchRan {
+    pub(crate) fn ran(self, ran: HandlersRan, history_policy: HistoryPolicy) -> BatchRan {
+        let HandlersRan {
+            staged,
+            staging_seconds,
+            heap_use,
+        } = ran;
         let BatchRun {
             thread_index,
             mut batch,
-            addresses,
             rollback,
             diff_checkpoints,
             checkpoint_ids,
@@ -184,14 +194,14 @@ impl BatchRun {
                     events_processed: after.total_events_processed,
                 })
                 .collect(),
-            addresses,
+            addresses: Vec::new(),
             chain_meta: Vec::new(),
             rollback,
             items: batch.total_batch_size as usize,
         };
         BatchRan {
             batch,
-            commit: Commit::Batch(Box::new(commit)),
+            commit: Box::new(commit),
             staging_seconds,
             heap_use,
         }
@@ -201,10 +211,34 @@ impl BatchRun {
 /// Time spent staging rows, by the store they are for.
 pub(crate) type StagingSeconds = Vec<(&'static str, f64)>;
 
+/// What JavaScript answered for a batch.
+pub(crate) struct HandlersRan {
+    pub(crate) staged: Vec<StagedRows>,
+    pub(crate) staging_seconds: StagingSeconds,
+    /// `HandlerThread.heap_use` after it.
+    pub(crate) heap_use: f64,
+}
+
+/// Why JavaScript didn't finish what it was asked to run.
+pub(crate) enum Unfinished {
+    /// The run stopped meanwhile.
+    Stopped,
+    /// Its thread ran out of memory.
+    OutOfMemory,
+    Failed(String),
+}
+
+pub(crate) enum RanBatch {
+    Finished(Box<BatchRan>),
+    /// Its thread ran out of memory: what it was given is taken back.
+    OutOfMemory(Box<BatchRun>),
+    Unfinished(Unfinished),
+}
+
 /// What JavaScript ran: what Rust keeps of the batch, and its write.
 pub(crate) struct BatchRan {
     pub(crate) batch: Batch,
-    pub(crate) commit: QueuedCommit,
+    pub(crate) commit: Box<QueuedBatch>,
     pub(crate) staging_seconds: StagingSeconds,
     /// `HandlerThread.heap_use` after it.
     pub(crate) heap_use: f64,
@@ -273,6 +307,8 @@ impl IndexerState {
             || self.run_step.is_some()
             || self.handler_threads[thread_index].next_batch != NextBatch::NotStarted
             || !self.may_build(thread_index)
+            || (self.runs_one_thing_at_a_time(thread_index)
+                && self.is_registering_contracts(thread_index))
         {
             return;
         }
@@ -280,6 +316,9 @@ impl IndexerState {
         let thread = &self.handler_threads[thread_index];
         let has_work = match thread.batches_in_javascript {
             0 => thread.processing_requested,
+            // While what fits is being found out: which one didn't shows with
+            // one at a time.
+            _ if self.batch_size(lent, thread_index) < lent.settings.batch_size => false,
             running if running < MAX_BATCHES_IN_JAVASCRIPT => {
                 self.is_full_batch_ready(lent, thread_index)
             }
@@ -288,6 +327,13 @@ impl IndexerState {
         if has_work {
             self.build_if_room(lent, thread_index);
         }
+    }
+
+    /// Items the thread's next batch takes: what fits for every chain in it.
+    fn batch_size(&self, lent: &Lent, thread_index: usize) -> u32 {
+        self.chains_to_build_from(thread_index)
+            .filter_map(|chain_index| self.chains[chain_index].item_limit)
+            .fold(lent.settings.batch_size, u32::min)
     }
 
     fn is_full_batch_ready(&self, lent: &Lent, thread_index: usize) -> bool {
@@ -316,28 +362,34 @@ impl IndexerState {
     }
 
     pub(super) fn is_held_by_rollback(&self, thread_index: usize) -> bool {
-        self.handler_threads[thread_index]
-            .chain_indexes
-            .iter()
-            .any(|&chain_index| self.chains[chain_index].reorg.holds_handler_thread())
+        let thread = &self.handler_threads[thread_index];
+        thread.is_repeating_rollback
+            || thread
+                .chain_indexes
+                .iter()
+                .any(|&chain_index| self.chains[chain_index].reorg.holds_handler_thread())
     }
 
-    /// The thread's chains but one that is leaving it and those a reorg takes
-    /// back. None while the thread gives them up, as a full one has no room for
-    /// another batch, but for the batch that writes a rollback.
+    /// The thread's chains but one that is leaving it, those a reorg takes back
+    /// and those on hold. None while the thread gives them up, as a full one has
+    /// no room for another batch, but for the batch that writes a rollback.
     fn chains_to_build_from(&self, thread_index: usize) -> impl Iterator<Item = usize> {
         let leaving = self
             .thread_plan
             .chain_move
             .map(|chain_move| chain_move.chain_index);
         let thread = &self.handler_threads[thread_index];
-        let takes_batches = thread.is_running() || thread.pending_rollback.is_some();
+        let takes_batches = match thread.lifetime {
+            Lifetime::Running => true,
+            Lifetime::GivingUpChains => thread.pending_rollback.is_some(),
+            Lifetime::OutOfMemory | Lifetime::WaitingForReplacement | Lifetime::Ended => false,
+        };
         thread
             .chain_indexes
             .iter()
             .copied()
             .filter(move |&chain_index| {
-                takes_batches && Some(chain_index) != leaving && !self.is_rolling_back(chain_index)
+                takes_batches && Some(chain_index) != leaving && !self.is_paused(chain_index)
             })
     }
 
@@ -406,6 +458,7 @@ impl IndexerState {
         self.tasks.push(Task::BuildBatch {
             thread_index,
             chains,
+            batch_size: self.batch_size(lent, thread_index),
             is_realtime: self.is_realtime(),
         });
     }
@@ -432,10 +485,16 @@ impl IndexerState {
         let batch = match built {
             Ok(batch) => batch,
             Err(cause) => {
-                self.batch_failed(lent, cause);
+                if let Some(cause) = cause {
+                    self.fail(lent, Failure::unexpected(cause));
+                }
                 return;
             }
         };
+        if self.handler_threads[thread_index].lifetime == Lifetime::OutOfMemory {
+            self.take_back_lost_work(lent, thread_index);
+            return;
+        }
         for chain_items in &batch.chains {
             if let Some(chain_index) = lent.chain_index(chain_items.chain_id) {
                 self.chains[chain_index].counters.parse_seconds += chain_items.parse_seconds;
@@ -483,13 +542,6 @@ impl IndexerState {
         // and the batch's progress only progress fields.
         self.plan_fetch(lent);
 
-        let addresses = match drain_registered_addresses(lent, &batch) {
-            Ok(addresses) => addresses,
-            Err(cause) => {
-                self.batch_failed(lent, Some(cause));
-                return;
-            }
-        };
         // Numbered when it is handed over: a batch carries the rollback
         // executed before it, whose diff takes the first ids, and a reorg
         // found later drains it before it reads storage.
@@ -514,7 +566,6 @@ impl IndexerState {
         self.tasks.push(Task::RunBatch(Box::new(BatchRun {
             thread_index,
             batch,
-            addresses,
             rollback,
             diff_checkpoints,
             checkpoint_ids,
@@ -523,27 +574,34 @@ impl IndexerState {
         self.continue_handler_thread(lent, thread_index);
     }
 
-    /// `Err(None)`: the run stopped while JavaScript ran it.
-    pub(super) fn ran_batch(
-        &mut self,
-        lent: &Lent,
-        thread_index: usize,
-        ran: Result<Box<BatchRan>, Option<String>>,
-    ) {
+    pub(super) fn ran_batch(&mut self, lent: &Lent, thread_index: usize, ran: RanBatch) {
         self.handler_threads[thread_index].batches_in_javascript -= 1;
-        let ran = match ran {
-            Ok(ran) => *ran,
+        let BatchRan {
+            batch,
+            mut commit,
+            staging_seconds,
+            heap_use,
+        } = match ran {
+            RanBatch::Finished(ran) => *ran,
+            RanBatch::OutOfMemory(run) => {
+                self.take_back_batch(lent, *run);
+                return;
+            }
+            RanBatch::Unfinished(Unfinished::Failed(cause)) => {
+                self.fail(lent, Failure::unexpected(cause));
+                return;
+            }
+            RanBatch::Unfinished(Unfinished::Stopped | Unfinished::OutOfMemory) => return,
+        };
+        // Those up to its last block: contractRegister runs are ahead of
+        // batches.
+        commit.addresses = match drain_registered_addresses(lent, &batch) {
+            Ok(addresses) => addresses,
             Err(cause) => {
-                self.batch_failed(lent, cause);
+                self.fail(lent, Failure::unexpected(cause));
                 return;
             }
         };
-        let BatchRan {
-            batch,
-            commit,
-            staging_seconds,
-            heap_use,
-        } = ran;
         self.handler_threads[thread_index].heap_use = heap_use;
         for (store, seconds) in staging_seconds {
             *self
@@ -552,19 +610,15 @@ impl IndexerState {
                 .entry(store.to_string())
                 .or_default() += seconds;
         }
-        self.write_commit(lent, commit);
+        self.write_commit(lent, Commit::Batch(commit));
         self.processed_batches_count += 1;
         // Progress applied to a chain a reorg takes back too, so the rollback
         // diff is computed against it. A stopped run writes nothing more, so
         // it has nothing to finalize or exit after.
         self.apply_batch_progress(lent, &batch);
+        self.grow_item_limits(lent, &batch);
+        self.take_back_lost_work(lent, thread_index);
         self.batch_ended(lent, thread_index, true);
-    }
-
-    fn batch_failed(&mut self, lent: &Lent, cause: Option<String>) {
-        if let Some(cause) = cause {
-            self.fail(lent, Failure::unexpected(cause));
-        }
     }
 
     /// What follows a batch, or the build of one with nothing in it: the
@@ -576,8 +630,9 @@ impl IndexerState {
         if self.stopped {
             return;
         }
-        // One may wait for this thread to end its batches.
+        // Either may wait for this thread to end its batches.
         self.advance_rollbacks(lent);
+        self.start_contract_registers(thread_index);
         // Resumed from storage, everything may already be processed.
         self.report_finished(lent.chains);
         match self.owed_run_step(lent) {

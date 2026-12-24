@@ -27,6 +27,7 @@ pub(crate) struct RolledBack {
     thread_index: usize,
     floors: RollbackFloors,
     progress: Vec<ChainProgress>,
+    blocks_before: Vec<(u64, i64)>,
     removed_addresses: Vec<AddressKey>,
     diff_blocks: Vec<(u64, i64)>,
     events_processed_diff: BTreeMap<u64, f64>,
@@ -96,6 +97,9 @@ pub(crate) struct LoadRollback {
     /// took back, after it and before it.
     pub(crate) committed_blocks: Vec<(u64, i64)>,
     pub(crate) blocks_before: Vec<(u64, i64)>,
+    /// The thread that had loaded it before ran out of memory. The rollback
+    /// itself is over.
+    pub(crate) is_repeated: bool,
 }
 
 impl IndexerState {
@@ -208,6 +212,8 @@ impl IndexerState {
             if self.commits.ids.has_unwritten(chain_id)
                 || self.run_step.is_some()
                 || !thread.is_idle()
+                || thread.has_run_out_of_memory()
+                || thread.is_repeating_rollback
                 || self.commits.writer.is_pruning()
             {
                 return;
@@ -341,7 +347,8 @@ impl IndexerState {
             bounds: floors.checkpoints.clone(),
             progressed: progress.clone(),
             committed_blocks: committed_blocks.clone(),
-            blocks_before,
+            blocks_before: blocks_before.clone(),
+            is_repeated: false,
         }));
         self.chains[reorg_chain_index].reorg = Reorg::LoadingRollbackInJavaScript {
             started_ms,
@@ -349,6 +356,7 @@ impl IndexerState {
                 thread_index,
                 floors,
                 progress,
+                blocks_before,
                 removed_addresses,
                 // The blocks its diff checkpoints record.
                 diff_blocks: committed_blocks,
@@ -371,6 +379,7 @@ impl IndexerState {
             thread_index,
             floors,
             progress,
+            blocks_before,
             removed_addresses,
             diff_blocks,
             events_processed_diff,
@@ -381,6 +390,7 @@ impl IndexerState {
         let rollback = PendingRollback {
             floors,
             progress,
+            blocks_before,
             removed_addresses,
             diff_blocks,
             cancelled_at,
@@ -393,11 +403,39 @@ impl IndexerState {
         }
         self.plan_fetch(lent);
         self.kick_processing(lent);
+        self.take_back_lost_work(lent, thread_index);
         // A contractRegister run that ended during the rollback was dropped;
         // the backlog the rollback kept still runs.
         for chain_index in self.chains_rolled_back_with(chain_index) {
             self.start_contract_register(chain_index);
         }
+    }
+}
+
+impl IndexerState {
+    /// Has the thread load again what a rollback restores, since the one that
+    /// had it ran out of memory before its write.
+    pub(super) fn repeat_rollback(&mut self, thread_index: usize, rollback: PendingRollback) {
+        self.tasks.push(Task::LoadRollback(LoadRollback {
+            // Which of them reorged has no part in it.
+            chain_index: 0,
+            thread_index,
+            bounds: rollback.floors.checkpoints.clone(),
+            progressed: rollback.progress.clone(),
+            committed_blocks: rollback.diff_blocks.clone(),
+            blocks_before: rollback.blocks_before.clone(),
+            is_repeated: true,
+        }));
+        let thread = &mut self.handler_threads[thread_index];
+        thread.pending_rollback = Some(rollback);
+        thread.is_repeating_rollback = true;
+    }
+
+    pub(super) fn repeated_rollback(&mut self, lent: &Lent, thread_index: usize) {
+        self.handler_threads[thread_index].is_repeating_rollback = false;
+        self.take_back_lost_work(lent, thread_index);
+        self.advance_rollbacks(lent);
+        self.kick_handler_thread(lent, thread_index);
     }
 }
 

@@ -234,6 +234,7 @@ fn renders_every_metric_family_from_a_fully_populated_snapshot() {
             powered_by_hyper_sync: true,
             first_event_block_number: Some(100),
             ready_at: Some(0.),
+            is_on_hold: false,
             num_events_processed: 12345.,
             start_block: 0,
             end_block: Some(1000),

@@ -333,6 +333,13 @@ impl ChainState {
         self.is_progress_at_head |= after.is_progress_at_head_when_batch_created;
     }
 
+    /// Forgets the batches that never finished: the next one starts after the
+    /// last that did, whose rows are the first the buffer still holds.
+    pub(crate) fn take_back_unfinished_batches(&mut self) {
+        self.processing_block_number = self.committed_progress_block_number;
+        self.num_events_handed_over = self.num_events_processed;
+    }
+
     /// Tracks the chain's checkpoints among those a write committed.
     pub(crate) fn record_written_checkpoints(&mut self, written: &WrittenOnChain) {
         let known_height = self.fetch.known_height;

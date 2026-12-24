@@ -23,9 +23,15 @@ type handlerThreadPlan = {countAtStart: int, heapBytes: float}
 
 // Lets the run ask for more threads than the main one, within the memory in
 // bytes the process may use. Called once the effects are registered.
-@send external allowHandlerThreads: (t, float) => handlerThreadPlan = "allowHandlerThreads"
+@send
+external allowHandlerThreads: (t, float, ~abandonedFlag: TypedArray.t<int>) => handlerThreadPlan =
+  "allowHandlerThreads"
 // Answers `StartHandlerThread` when the thread can't run handlers.
 @send external refuseHandlerThread: t => unit = "refuseHandlerThread"
+// Whether the thread ended because its memory ran out, and the run goes on
+// without it.
+@send
+external hasRunOutOfMemory: (t, ~threadIndex: int) => bool = "hasRunOutOfMemory"
 // How many changes this thread may keep in memory before it drops those
 // written.
 @send external inMemoryObjectsTarget: t => float = "inMemoryObjectsTarget"

@@ -35,6 +35,7 @@ mod constants;
 mod docker_env;
 mod engine;
 mod executor;
+mod heap_guard;
 mod hex;
 mod hypersync_http;
 mod js_number;

@@ -113,21 +113,18 @@ const runAndRead = async (env: Record<string, string>, args: string[] = []) => {
       },
       args,
     );
-    const counts: { chain: string; blocks: number }[] =
-      exitCode === 0
-        ? await Sql.queryForTests(
-            sql,
-            `SELECT "chainId"::text AS chain, "blocks" FROM "${pgSchema}"."BlockCount" ORDER BY "chainId";`,
-          )
-        : [];
-    const rows: Row[] =
-      exitCode === 0
-        ? await Sql.queryForTests(
-            sql,
-            `SELECT "chainId"::text AS chain, COUNT(*)::text AS blocks, "process", "thread"
-             FROM "${pgSchema}"."HandledBlock" GROUP BY 1, 3, 4 ORDER BY 1;`,
-          )
-        : [];
+    const counts: { chain: string | null; blocks: number }[] = await Sql.queryForTests(
+      sql,
+      // Null for a config with cross-chain entities, whose tables have no such
+      // column.
+      `SELECT to_jsonb(count)->>'chainId' AS chain, "blocks"
+       FROM "${pgSchema}"."BlockCount" AS count ORDER BY (to_jsonb(count)->>'chainId')::int;`,
+    );
+    const rows: Row[] = await Sql.queryForTests(
+      sql,
+      `SELECT to_jsonb(block)->>'chainId' AS chain, COUNT(*)::text AS blocks, "process", "thread"
+       FROM "${pgSchema}"."HandledBlock" AS block GROUP BY 1, 3, 4 ORDER BY 1;`,
+    );
     return { exitCode, output, rows, counts };
   } finally {
     await TestPgSchema.drop(sql, pgSchema);
@@ -217,7 +214,7 @@ describe("Handlers of chains that share no entity", () => {
   });
 
   // What the handlers keep takes more than the main thread's heap.
-  it("go on on another thread before the main one runs out of heap", async () => {
+  it("go on on another thread once the main one has no heap left for them", async () => {
     const { exitCode, counts, output } = await runAndRead(
       {
         ENVIO_DEV_HANDLER_THREADS: "2",
@@ -228,7 +225,15 @@ describe("Handlers of chains that share no entity", () => {
     );
     assert.equal(exitCode, 0, output);
     assert.deepEqual(
-      { counts, saysWhy: /A thread running handlers has filled its memory/.test(output) },
+      {
+        counts,
+        // Which one depends on whether the heap fills up between two batches
+        // or within one.
+        saysWhy:
+          /A thread running handlers has filled its memory|The handlers ran out of memory, so/.test(
+            output,
+          ),
+      },
       { counts: busyCounts, saysWhy: true },
       output,
     );
@@ -255,17 +260,6 @@ describe("A handler on a thread beside the main one", () => {
     assert.match(output, /block 5 is bad/);
   });
 
-  it("stops the indexer when it needs more than its share of the memory", async () => {
-    const { exitCode, output } = await runAndRead({
-      ENVIO_DEV_HANDLER_THREADS: "2",
-      TEST_WORKER_FAILURE: "memory",
-      ENVIO_DEV_MEMORY_LIMIT_MB: "1024",
-      NODE_OPTIONS: "--max-old-space-size=16384",
-    });
-    assert.equal(exitCode, 1, output);
-    assert.match(output, /A thread running handlers ran out of memory\. Give the indexer more memory/);
-  });
-
   it("ends the process with the code it exits with", async () => {
     const { exitCode, output } = await runAndRead({
       ENVIO_DEV_HANDLER_THREADS: "2",
@@ -273,6 +267,97 @@ describe("A handler on a thread beside the main one", () => {
     });
     assert.equal(exitCode, 3, output);
     assert.match(output, /a handler called process\.exit\(3\)/);
+  });
+});
+
+describe("Handlers that need more memory than their thread may use", () => {
+  const limits = { ENVIO_DEV_MEMORY_LIMIT_MB: "1024", NODE_OPTIONS: "--max-old-space-size=200" };
+  const runsAgain = /ran out of memory, so what they were on runs again on another thread/;
+
+  it("run again with fewer blocks at a time, on the only chain and with a cross-chain order to keep", async () => {
+    const [oneThread, crossChain] = await Promise.all(
+      ["config.greedy.yaml", "config.greedy_cross_chain.yaml"].map((config) =>
+        runAndRead({ ...limits, TEST_MEGABYTES_PER_BLOCK: "60" }, ["--config", config]),
+      ),
+    );
+    assert.deepEqual(
+      [oneThread, crossChain].map(({ exitCode, counts, output }) => ({
+        exitCode,
+        counts,
+        saysWhy: runsAgain.test(output),
+      })),
+      [
+        { exitCode: 0, counts: [{ chain: "1", blocks: 40 }], saysWhy: true },
+        { exitCode: 0, counts: [{ chain: null, blocks: 80 }], saysWhy: true },
+      ],
+      oneThread.output + crossChain.output,
+    );
+  });
+
+  it("put only the chain of a block that never fits on hold, and name the block", async () => {
+    const { exitCode, counts, output } = await runAndRead(
+      {
+        ...limits,
+        ENVIO_DEV_HANDLER_THREADS: "2",
+        TEST_GREEDY_BLOCK: "137:15",
+        // Keeps chain 10 busy until block 15 has failed on its own.
+        TEST_SLOW_CALLS: "yes",
+      },
+      ["--config", "config.busy.yaml"],
+    );
+    assert.deepEqual(
+      {
+        exitCode,
+        counts,
+        namesBlock: /Block 15 needs more memory than there is.*other chains go on/.test(output),
+      },
+      {
+        exitCode: 1,
+        counts: [
+          { chain: "1", blocks: 20 },
+          { chain: "10", blocks: 5000 },
+          { chain: "137", blocks: 14 },
+        ],
+        namesBlock: true,
+      },
+      output,
+    );
+  });
+
+  it("stop the indexer when it has no other chain", async () => {
+    const { exitCode, counts, output } = await runAndRead(
+      { ...limits, TEST_GREEDY_BLOCK: "1:15" },
+      ["--config", "config.greedy.yaml"],
+    );
+    assert.deepEqual(
+      { exitCode, counts, namesBlock: /Block 15 needs more memory than there is/.test(output) },
+      { exitCode: 1, counts: [{ chain: "1", blocks: 14 }], namesBlock: true },
+      output,
+    );
+  });
+});
+
+describe("Handlers that take all memory at once", () => {
+  it("end the process when on the main thread, and name the first block it may be", async () => {
+    const { exitCode, counts, output } = await runAndRead(
+      {
+        ENVIO_DEV_MEMORY_LIMIT_MB: "1024",
+        NODE_OPTIONS: "--max-old-space-size=200",
+        TEST_GREEDY_BLOCK: "1:15",
+        TEST_GREEDY_AT_ONCE: "yes",
+      },
+      ["--config", "config.greedy.yaml"],
+    );
+    assert.deepEqual(
+      {
+        exitCode,
+        counts,
+        namesBlock: /"fromBlockByChain":\{"1":1\}/.test(output),
+        saysWhatNext: /ran out of memory\. Start the indexer again/.test(output),
+      },
+      { exitCode: 1, counts: [], namesBlock: true, saysWhatNext: true },
+      output,
+    );
   });
 });
 

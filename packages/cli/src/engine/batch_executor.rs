@@ -13,10 +13,10 @@ use super::host::{
     BatchToRun, ChainItems, DiffCheckpointToRun, HostAnswer, HostRequest, ProgressedChain,
     StagedBatch,
 };
-use super::process::{BatchRan, BatchRun, StagingSeconds};
+use super::process::{BatchRun, HandlersRan, RanBatch, StagingSeconds, Unfinished};
 use super::state::StagedRows;
 use super::tasks::Outcome;
-use super::{Engine, TaskResult};
+use super::{Engine, TaskError, TaskResult};
 use crate::js_number::{chain_id_from_js, u64_to_js};
 
 impl Engine {
@@ -24,9 +24,9 @@ impl Engine {
         self: &Arc<Self>,
         thread_index: usize,
         chains: Vec<ChainBeforeBatch>,
+        batch_size: u32,
         is_realtime: bool,
     ) {
-        let batch_size = self.config.batch_size;
         let answer = move |built| Outcome::BatchBuilt {
             thread_index,
             built,
@@ -40,21 +40,27 @@ impl Engine {
         });
     }
 
-    pub(super) fn run_batch(self: &Arc<Self>, run: BatchRun) {
+    pub(super) fn run_batch(self: &Arc<Self>, mut run: Box<BatchRun>) {
         let engine = self.clone();
         let thread_index = run.thread_index;
         let answer = move |ran| Outcome::BatchRan { thread_index, ran };
-        self.launch_answered(answer(Err(None)), async move {
-            answer(match engine.ask_to_run(run).await {
-                Ok(ran) => Ok(Box::new(ran)),
-                Err(error) => Err(error.into_cause()),
-            })
-        });
+        self.launch_answered(
+            answer(RanBatch::Unfinished(Unfinished::Stopped)),
+            async move {
+                answer(match engine.ask_to_run(&mut run).await {
+                    Ok(ran) => {
+                        RanBatch::Finished(Box::new(run.ran(ran, engine.commit.history_policy)))
+                    }
+                    Err(TaskError::OutOfMemory) => RanBatch::OutOfMemory(run),
+                    Err(error) => RanBatch::Unfinished(error.into_unfinished()),
+                })
+            },
+        );
     }
 
     /// Hands the batch to JavaScript, waits for its handlers to run and
-    /// takes what they staged. Returns what Rust keeps of it, and its write.
-    async fn ask_to_run(&self, mut run: BatchRun) -> TaskResult<BatchRan> {
+    /// takes what they staged.
+    async fn ask_to_run(&self, run: &mut BatchRun) -> TaskResult<HandlersRan> {
         let held = run.take_items();
         let checkpoints = &run.batch.checkpoints;
         let to_run = BatchToRun {
@@ -93,7 +99,7 @@ impl Engine {
         // never makes leaves the rows held, and dropping them frees them.
         let HostAnswer::BatchDone { staged, heap_use } = self
             .host(run.thread_index)
-            .ask(|request| HostRequest::RunBatch {
+            .ask_handlers(|request| HostRequest::RunBatch {
                 request,
                 batch: BatchToRun {
                     chains: held
@@ -111,12 +117,11 @@ impl Engine {
             return Err(anyhow::anyhow!("Expected the batch's staged rows").into());
         };
         let (staged, staging_seconds) = self.take_staged(staged)?;
-        Ok(run.ran(
+        Ok(HandlersRan {
             staged,
             staging_seconds,
             heap_use,
-            self.commit.history_policy,
-        ))
+        })
     }
 
     /// What JavaScript staged for the batch, taken out of staging, and the

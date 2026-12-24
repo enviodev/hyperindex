@@ -8,7 +8,7 @@ use std::ops::Range;
 
 use super::batch::Batch;
 use super::checkpoints::SafeCheckpointTracking;
-use super::commits::{CheckpointIds, Commit, CommitQueue, Sequence, StagedPart};
+use super::commits::{BatchCommit, CheckpointIds, Commit, CommitQueue, Sequence, StagedPart};
 use super::handler_threads::ThreadPlan;
 use super::host::RuntimeActivity;
 use super::process::{HandlerThread, RunStep};
@@ -22,6 +22,8 @@ use crate::storage::columnar::Arena;
 
 /// A commit as processing queues it.
 pub(crate) type QueuedCommit = Commit<Arena>;
+/// A batch's commit, on its way to the queue.
+pub(crate) type QueuedBatch = BatchCommit<Arena>;
 
 /// One table's rows as JavaScript staged them for a batch.
 pub(crate) type StagedRows = StagedPart<Arena>;
@@ -285,6 +287,14 @@ pub(crate) struct ChainState {
     pub(crate) is_progress_at_head: bool,
     /// Milliseconds since the epoch of the committed `ready_at`.
     pub(crate) ready_at: Option<f64>,
+    /// Items one batch or contractRegister run takes at most: fewer as the run
+    /// resumes and once one ran out of memory, and more with each that fits.
+    /// None for the usual size.
+    pub(crate) item_limit: Option<u32>,
+    pub(crate) has_run_out_of_memory: bool,
+    /// The block that needs more memory than there is, even on its own. No
+    /// more of the chain is indexed, while the others go on.
+    pub(crate) on_hold_at_block: Option<i64>,
     /// Being finished stays true for the rest of the run, and is said once.
     pub(crate) reported_finished: bool,
     pub(crate) counters: ChainCounters,
@@ -315,6 +325,9 @@ impl ChainState {
             safe_checkpoint_tracking: start.safe_checkpoint_tracking,
             is_progress_at_head: false,
             ready_at: start.ready_at,
+            item_limit: None,
+            has_run_out_of_memory: false,
+            on_hold_at_block: None,
             reported_finished: false,
             counters: ChainCounters::default(),
         }
@@ -421,6 +434,11 @@ impl IndexerState {
         self.chains[self.chains_rolled_back_with(chain_index)]
             .iter()
             .any(|chain| chain.reorg.is_resolving())
+    }
+
+    /// Whether nothing is fetched or built of the chain for now.
+    pub(crate) fn is_paused(&self, chain_index: usize) -> bool {
+        self.chains[chain_index].on_hold_at_block.is_some() || self.is_rolling_back(chain_index)
     }
 
     /// Whether any chain has a reorg being resolved. The steps the whole run

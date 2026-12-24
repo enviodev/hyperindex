@@ -17,7 +17,7 @@ use super::batch::{Batch, ChainBeforeBatch};
 use super::commits::Commit;
 use super::contract_register::ContractRegisterRun;
 use super::history::HistoryPolicy;
-use super::process::{BatchRan, BatchRun};
+use super::process::{BatchRun, RanBatch};
 use super::prune::PrunableEntity;
 use super::rollback::{LoadRollback, RollbackRead};
 use super::state::IndexerState;
@@ -92,7 +92,7 @@ pub(crate) enum Task {
     /// `RollbackRead`.
     ReadRollback(RollbackRead),
     /// Hand JavaScript what the rollback restores. Answered with
-    /// `RollbackLoaded`.
+    /// `RollbackLoaded`, or `RollbackRepeated` for one loaded before.
     LoadRollback(LoadRollback),
     /// Make one attempt at a commit. Answered with `Wrote`.
     Write(WriteAttempt),
@@ -111,11 +111,16 @@ pub(crate) enum Task {
     StartHandlerThread { thread_index: usize },
     /// End a handler thread that has no chain left.
     EndHandlerThread { thread_index: usize },
+    /// Have the main thread stop what its handlers are doing, as they ran out
+    /// of memory. Any other thread ends by itself.
+    AbandonHandlers,
     /// Build a batch's items from the chains' buffers. Answered with
     /// `BatchBuilt`.
     BuildBatch {
         thread_index: usize,
         chains: Vec<ChainBeforeBatch>,
+        /// Items it takes at most, but for the rest of its last block.
+        batch_size: u32,
         is_realtime: bool,
     },
     /// Run a batch's handlers in JavaScript. Answered with `BatchRan`.
@@ -164,13 +169,17 @@ pub(crate) enum Outcome {
     },
     BatchRan {
         thread_index: usize,
-        /// `Err(None)`: the run stopped.
-        ran: Result<Box<BatchRan>, Option<String>>,
+        ran: RanBatch,
     },
     /// Another thread is ready to run handlers.
     HandlerThreadStarted,
     /// Handlers don't load on another thread.
     HandlerThreadRefused,
+    /// What a handler thread ran was cut off, as it took all the memory it
+    /// could get.
+    HandlerThreadOutOfMemory {
+        thread_index: usize,
+    },
     /// A chain's sources saw a block above its known height.
     NewHeight {
         chain_index: usize,
@@ -201,6 +210,10 @@ pub(crate) enum Outcome {
         /// The reorged chain.
         chain_index: usize,
         cancelled_at: f64,
+    },
+    /// A thread loaded what a rollback before restores again.
+    RollbackRepeated {
+        thread_index: usize,
     },
     /// `Err(None)`: the run stopped.
     Wrote(Result<Written, Option<WriteFailure>>),
@@ -255,6 +268,9 @@ impl IndexerState {
             Outcome::BatchRan { thread_index, ran } => self.ran_batch(lent, thread_index, ran),
             Outcome::HandlerThreadStarted => self.handler_thread_started(lent),
             Outcome::HandlerThreadRefused => self.handler_thread_refused(lent),
+            Outcome::HandlerThreadOutOfMemory { thread_index } => {
+                self.handler_thread_out_of_memory(lent, thread_index);
+            }
             Outcome::Wrote(result) => self.apply_write(lent, result),
             Outcome::Pruned(timings) => self.apply_prune(lent, timings),
             Outcome::NewHeight {
@@ -280,6 +296,9 @@ impl IndexerState {
                 chain_index,
                 cancelled_at,
             } => self.end_rollback(lent, chain_index, cancelled_at),
+            Outcome::RollbackRepeated { thread_index } => {
+                self.repeated_rollback(lent, thread_index);
+            }
             Outcome::Failed(failure) => self.fail(lent, failure),
             Outcome::Woke { at_ms } => {
                 if self.tasks.wake_at_ms == Some(at_ms) {
@@ -347,6 +366,7 @@ pub(super) mod tests {
     pub(in crate::engine) fn settings() -> ProcessingSettings {
         ProcessingSettings {
             max_handler_threads: 1,
+            can_move_chains: false,
             batch_size: 5_000,
             should_rollback_on_reorg: true,
             keep_process_alive: false,
@@ -419,6 +439,7 @@ pub(super) mod tests {
                 Task::EndHandlerThread { thread_index } => {
                     format!("EndHandlerThread {thread_index}")
                 }
+                Task::AbandonHandlers => "AbandonHandlers".to_string(),
                 Task::BuildBatch { .. } => "BuildBatch".to_string(),
                 Task::RunBatch(_) => "RunBatch".to_string(),
                 Task::TellExit => "TellExit".to_string(),

@@ -34,6 +34,10 @@ envio_processing_stalled_on_storage_write_seconds 1.33
 # TYPE envio_progress_ready gauge
 envio_progress_ready{chainId="1"} 1
 
+# HELP envio_progress_on_hold Whether the chain stopped at a block that needs more memory than there is, while the other chains go on. The log names the block.
+# TYPE envio_progress_on_hold gauge
+envio_progress_on_hold{chainId="1"} 0
+
 # HELP hyperindex_synced_to_head All chains fully synced
 # TYPE hyperindex_synced_to_head gauge
 hyperindex_synced_to_head 1

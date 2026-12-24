@@ -61,6 +61,7 @@ const FORBIDDEN_IMPORTS: &[(&str, &[&str])] = &[
     ("engine/chain_meta.rs", DECISIONS_FORBID),
     ("engine/contract_register.rs", DECISIONS_FORBID),
     ("engine/rollback.rs", DECISIONS_FORBID),
+    ("engine/out_of_memory.rs", DECISIONS_FORBID),
     ("engine/write.rs", DECISIONS_FORBID),
     ("engine/process.rs", DECISIONS_FORBID),
     ("engine/chain.rs", DECISIONS_FORBID),

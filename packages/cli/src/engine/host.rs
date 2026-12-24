@@ -8,8 +8,9 @@ use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::future::Future;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicI32, Ordering};
 
-use napi::bindgen_prelude::BigInt;
+use napi::bindgen_prelude::{BigInt, Int32Array};
 use napi_derive::napi;
 use tokio::sync::{oneshot, watch};
 
@@ -204,13 +205,42 @@ pub enum HostAnswer {
 #[derive(Debug)]
 pub(crate) struct Stopped;
 
+/// How the main thread's handlers are told to stop: a number JavaScript reads
+/// before it starts one and on each use of `context`, so it takes effect even
+/// while no request gets through.
+pub(crate) struct AbandonedFlag(Int32Array);
+
+impl AbandonedFlag {
+    pub(crate) fn new(flag: Int32Array) -> AbandonedFlag {
+        AbandonedFlag(flag)
+    }
+
+    fn set(&self) {
+        if let Some(number) = self.0.first() {
+            // SAFETY: aligned and alive for as long as the array this holds, and
+            // nothing else writes it.
+            unsafe { AtomicI32::from_ptr(std::ptr::from_ref(number).cast_mut()) }
+                .store(1, Ordering::Relaxed);
+        }
+    }
+}
+
+/// Why handlers gave no answer.
+#[derive(Debug)]
+pub(crate) enum HandlersStopped {
+    WithIndexer,
+    /// Their thread ran out of memory, and runs none from then on.
+    OutOfMemory,
+}
+
 #[derive(Default)]
 struct Pending {
     next_request: u32,
     waiting: HashMap<u32, oneshot::Sender<HostAnswer>>,
     stopped: bool,
-    /// What JavaScript had counted when its thread ended, before the run did.
-    counters_at_end: Option<HostCounters>,
+    /// What JavaScript had counted when it was last asked. A thread that ends
+    /// before the run is asked as it does.
+    last_counters: HostCounters,
 }
 
 pub(crate) struct Host {
@@ -222,6 +252,9 @@ pub(crate) struct Host {
     stopped: watch::Sender<bool>,
     /// How many requests wait for an answer.
     waiting_count: watch::Sender<usize>,
+    is_out_of_memory: watch::Sender<bool>,
+    /// Only the main thread has one: any other ends.
+    abandoned_flag: Option<AbandonedFlag>,
 }
 
 impl Host {
@@ -237,7 +270,14 @@ impl Host {
             pending: Mutex::default(),
             stopped: watch::channel(false).0,
             waiting_count: watch::channel(0).0,
+            is_out_of_memory: watch::channel(false).0,
+            abandoned_flag: None,
         }
+    }
+
+    pub(crate) fn with_abandoned_flag(mut self, flag: Option<AbandonedFlag>) -> Host {
+        self.abandoned_flag = flag;
+        self
     }
 
     /// Resolves once `stop` has run.
@@ -279,6 +319,20 @@ impl Host {
         receiver.await.map_err(|_| Stopped)
     }
 
+    /// Asks for what only runs with the thread's handlers and the entities it
+    /// keeps.
+    pub(crate) async fn ask_handlers(
+        &self,
+        request: impl FnOnce(u32) -> HostRequest,
+    ) -> Result<HostAnswer, HandlersStopped> {
+        let mut is_out_of_memory = self.is_out_of_memory.subscribe();
+        tokio::select! {
+            biased;
+            _ = is_out_of_memory.wait_for(|is_out| *is_out) => Err(HandlersStopped::OutOfMemory),
+            answer = self.ask(request) => answer.map_err(|Stopped| HandlersStopped::WithIndexer),
+        }
+    }
+
     /// An answer to a request nothing waits for any more is dropped.
     pub(crate) fn answer(&self, request: u32, answer: HostAnswer) {
         let sender = {
@@ -310,14 +364,35 @@ impl Host {
         else {
             return;
         };
-        self.pending.lock().counters_at_end = Some(counters);
+        self.keep_counters(&counters);
         self.tell(HostRequest::Exit);
         self.stop();
     }
 
-    /// None for a thread that still runs.
-    pub(crate) fn counters_at_end(&self) -> Option<HostCounters> {
-        self.pending.lock().counters_at_end.clone()
+    pub(crate) fn keep_counters(&self, counters: &HostCounters) {
+        self.pending.lock().last_counters.clone_from(counters);
+    }
+
+    /// What a thread that ended counted.
+    pub(crate) fn last_counters(&self) -> HostCounters {
+        self.pending.lock().last_counters.clone()
+    }
+
+    /// Its handlers answer nothing from here on.
+    pub(crate) fn run_out_of_memory(&self) {
+        self.is_out_of_memory.send_replace(true);
+        if let Some(flag) = &self.abandoned_flag {
+            flag.set();
+        }
+    }
+
+    pub(crate) fn is_out_of_memory(&self) -> bool {
+        *self.is_out_of_memory.borrow()
+    }
+
+    /// Whether it is asked nothing more.
+    pub(crate) fn has_stopped(&self) -> bool {
+        self.pending.lock().stopped
     }
 
     /// Drops every waiting request, and releases `dispatch` once what was

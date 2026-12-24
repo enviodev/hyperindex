@@ -521,7 +521,8 @@ let run = async (
 
     // The storage of each further handler thread, on the same indexer.
     let registeredEffects = await DeliveryLoop.registerEffects(~storage, ~effects=resolveEffects())
-    let {countAtStart} = client->Indexer.allowHandlerThreads(0.)
+    let {countAtStart} =
+      client->Indexer.allowHandlerThreads(0., ~abandonedFlag=RunScope.abandonedFlag)
     let threads = Array.fromInitializer(~length=countAtStart - 1, index => {
       let shared =
         Core.getAddon()->Indexer.openSharedRun(

@@ -210,20 +210,29 @@ impl Indexing {
     /// Sampling the runtime resets the event loop histogram, so only a
     /// runtime scrape asks for it. A thread that ended has no sample.
     async fn ask_hosts(&self, runtime: bool) -> Option<Vec<(HostCounters, Option<RuntimeSample>)>> {
-        let asked = self.engine.hosts().into_iter().map(|host| async move {
-            let answer = host
-                .ask(|request| HostRequest::ReportMetrics { request, runtime })
-                .await;
-            match answer {
-                Ok(HostAnswer::Metrics { counters, runtime }) => Some((counters, runtime)),
-                Ok(
-                    HostAnswer::Done
-                    | HostAnswer::BatchDone { .. }
-                    | HostAnswer::Registrations { .. },
-                ) => None,
-                Err(Stopped) => host.counters_at_end().map(|counters| (counters, None)),
-            }
-        });
+        let hosts = self.engine.hosts();
+        let asked = hosts
+            .into_iter()
+            .enumerate()
+            .map(|(index, host)| async move {
+                let answer = host
+                    .ask(|request| HostRequest::ReportMetrics { request, runtime })
+                    .await;
+                match answer {
+                    Ok(HostAnswer::Metrics { counters, runtime }) => {
+                        host.keep_counters(&counters);
+                        Some((counters, runtime))
+                    }
+                    Ok(
+                        HostAnswer::Done
+                        | HostAnswer::BatchDone { .. }
+                        | HostAnswer::Registrations { .. },
+                    ) => None,
+                    // The main thread stops with the run.
+                    Err(Stopped) if index == 0 => None,
+                    Err(Stopped) => Some((host.last_counters(), None)),
+                }
+            });
         futures_util::future::join_all(asked)
             .await
             .into_iter()
@@ -381,6 +390,7 @@ fn chain_metrics_of(chain: &Chain, state: &ChainState) -> ChainMetrics {
         powered_by_hyper_sync: source_manager.active_source().powered_by_hyper_sync(),
         first_event_block_number: fetch_state.first_event_block,
         ready_at: state.ready_at,
+        is_on_hold: state.on_hold_at_block.is_some(),
         num_events_processed: state.num_events_processed,
         start_block: fetch_state.start_block,
         end_block: fetch_state.end_block,

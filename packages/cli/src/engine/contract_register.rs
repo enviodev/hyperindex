@@ -7,6 +7,7 @@ use anyhow::Result;
 use serde_json::json;
 
 use super::chain::log_notice;
+use super::process::Unfinished;
 use super::state::{ChainState, IndexerState};
 use super::tasks::{Failure, Lent, Task};
 use crate::address_store::AddressRegistration;
@@ -19,6 +20,8 @@ pub(crate) struct ContractRegisterRun {
     pub(crate) thread_index: usize,
     pub(crate) chain_index: usize,
     pub(crate) block_numbers: Vec<i64>,
+    /// Items it builds at most: it ends at the first block boundary past it.
+    pub(crate) target_items: u32,
     /// A rollback since the run started drops what it registers.
     reorg_epoch: u64,
 }
@@ -34,20 +37,26 @@ pub(crate) struct Registered {
 
 pub(crate) struct ContractRegisterRan {
     pub(crate) run: ContractRegisterRun,
-    /// `Err(None)` when the run stopped meanwhile.
-    pub(crate) result: Result<Registered, Option<String>>,
+    pub(crate) result: Result<Registered, Unfinished>,
 }
+
+const TARGET_ITEMS: u32 = 5_000;
 
 impl IndexerState {
     /// Starts a run over the chain's backlog, unless one is in flight, the
-    /// backlog is empty, the run stopped or a reorg takes the chain back.
+    /// backlog is empty, the run stopped, a reorg takes the chain back or its
+    /// thread is out of memory.
     pub(super) fn start_contract_register(&mut self, chain_index: usize) {
         let thread_index = self.handler_thread_of(chain_index);
-        let is_rolling_back = self.is_rolling_back(chain_index);
+        let thread = &self.handler_threads[thread_index];
+        let is_paused = self.is_paused(chain_index)
+            || thread.has_run_out_of_memory()
+            || (self.runs_one_thing_at_a_time(thread_index)
+                && !(thread.is_idle() && !self.is_registering_contracts(thread_index)));
         let chain_state = &mut self.chains[chain_index];
         let fetch_state = &mut chain_state.fetch;
         if self.stopped
-            || is_rolling_back
+            || is_paused
             || fetch_state.contract_register_backlog.is_empty()
             || fetch_state.is_registering_contracts()
         {
@@ -59,8 +68,23 @@ impl IndexerState {
                 thread_index,
                 chain_index,
                 block_numbers,
+                target_items: chain_state.item_limit.unwrap_or(TARGET_ITEMS),
                 reorg_epoch: chain_state.reorg_epoch,
             }));
+    }
+
+    pub(super) fn start_contract_registers(&mut self, thread_index: usize) {
+        for chain_index in self.handler_threads[thread_index].chain_indexes.clone() {
+            self.start_contract_register(chain_index);
+        }
+    }
+
+    /// Whether a run of any of the thread's chains is in flight.
+    pub(super) fn is_registering_contracts(&self, thread_index: usize) -> bool {
+        self.handler_threads[thread_index]
+            .chain_indexes
+            .iter()
+            .any(|&chain_index| self.chains[chain_index].fetch.is_registering_contracts())
     }
 
     /// Registers what the run added, unless a rollback started meanwhile, and
@@ -71,8 +95,18 @@ impl IndexerState {
         let readded = self.chains[chain_index].fetch.end_contract_register_run();
         let registered = match result {
             Ok(registered) => registered,
-            Err(None) => return,
-            Err(Some(cause)) => {
+            Err(Unfinished::Stopped) => return,
+            Err(Unfinished::OutOfMemory) => {
+                if let Some(&block_number) = run.block_numbers.iter().min() {
+                    self.handler_threads[run.thread_index]
+                        .lost_work
+                        .entry(chain_index)
+                        .or_insert(block_number);
+                }
+                self.handler_thread_out_of_memory(lent, run.thread_index);
+                return;
+            }
+            Err(Unfinished::Failed(cause)) => {
                 self.fail(lent, Failure::new(FAILED_MESSAGE, Some(cause)));
                 return;
             }
@@ -115,8 +149,9 @@ impl IndexerState {
         }
         self.stage_chain_meta(lent);
         self.plan_fetch(lent);
-        self.kick_handler_thread(lent, self.handler_thread_of(chain_index));
-        self.start_contract_register(chain_index);
+        let thread_index = self.handler_thread_of(chain_index);
+        self.kick_handler_thread(lent, thread_index);
+        self.start_contract_registers(thread_index);
     }
 }
 

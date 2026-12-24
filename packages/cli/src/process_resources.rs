@@ -7,6 +7,9 @@ const MEMORY_INTERVAL_MS: f64 = 100.;
 /// Processor use is an average over at least this long.
 const PROCESSORS_INTERVAL_MS: f64 = 500.;
 
+/// From this part of the memory on, the process gives some back.
+pub(crate) const FULL_MEMORY: f64 = 0.85;
+
 /// Each as a part of what the process may use. 0 for one nothing is known of.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct ResourceUse {
@@ -44,8 +47,12 @@ impl ProcessResources {
         }
     }
 
+    pub(crate) fn has_memory_limit(&self) -> bool {
+        self.memory_limit_bytes > 0.
+    }
+
     pub(crate) fn read(&self, now_ms: f64) -> ResourceUse {
-        if self.memory_limit_bytes == 0. {
+        if !self.has_memory_limit() {
             return ResourceUse::default();
         }
         let mut last = self.last_read.lock();
@@ -65,6 +72,14 @@ impl ProcessResources {
         }
         last.used
     }
+}
+
+/// Whether the process still uses less than is full with this much more, of
+/// the memory it may use. False when what it uses can't be read.
+pub(crate) fn has_memory_for(more_bytes: usize, memory_bytes: f64) -> bool {
+    #[expect(clippy::cast_precision_loss, reason = "a few hundred megabytes")]
+    let more_bytes = more_bytes as f64;
+    used_memory_bytes().is_some_and(|used| used + more_bytes < FULL_MEMORY * memory_bytes)
 }
 
 /// The memory only this process holds: what counts against a container's

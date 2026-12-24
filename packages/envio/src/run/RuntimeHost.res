@@ -26,6 +26,13 @@ let toBatch = (state: HostState.t, batch: Runtime.batch): Batch.t => {
   )
 }
 
+// What this thread was running as its handlers were abandoned fails too, and the
+// run has given it to another thread.
+let failHandlers = (state: HostState.t, errHandler) =>
+  if !RunScope.areHandlersAbandoned() {
+    state->HostState.errorExit(errHandler)
+  }
+
 let runBatch = async (state: HostState.t, ~handlerRuntime, ~batch: Runtime.batch) => {
   handlerRuntime->HandlerRuntime.refreshChains(~isRealtime=batch.isRealtime)
   let batch = state->toBatch(batch)
@@ -34,7 +41,7 @@ let runBatch = async (state: HostState.t, ~handlerRuntime, ~batch: Runtime.batch
   state->HostState.setRunningHandlers(false)
   switch result {
   | Error(errHandler) =>
-    state->HostState.errorExit(errHandler)
+    state->failHandlers(errHandler)
     None
   | Ok(staged) => Some(Runtime.BatchDone({staged, heapUse: NodeRuntime.heapUse()}))
   }
@@ -55,7 +62,7 @@ let runContractRegister = async (
   ) {
   | registrations => Some(Runtime.Registrations({registrations: registrations}))
   | exception exn =>
-    state->HostState.errorExit(exn->ErrorHandling.make(~logger=chain.logger))
+    state->failHandlers(exn->ErrorHandling.make(~logger=chain.logger))
     None
   }
 }
@@ -157,7 +164,7 @@ let start = (state: HostState.t) => {
   let handlerRuntime = HandlerRuntime.make(state, ~isRealtime)
 
   let failUnexpectedly = exn =>
-    state->HostState.errorExit(
+    state->failHandlers(
       exn->ErrorHandling.make(~logger=state->HostState.logger, ~msg=HostState.unexpectedErrorMsg),
     )
 

@@ -8,6 +8,20 @@ if (failure === "loading") {
   throw new Error("this file loads on the main thread only");
 }
 
+// Takes memory until there is none left, whichever thread it is on: at once, or
+// with reads in between.
+const [greedyChain, greedyBlock] = (process.env.TEST_GREEDY_BLOCK ?? "").split(":").map(Number);
+
+const takeAllMemory = async (betweenSteps?: (step: number) => Promise<unknown>) => {
+  const taken: number[][] = [];
+  for (let step = 0; ; step++) {
+    taken.push(new Array(500_000).fill(Math.random()));
+    if (betweenSteps) await betweenSteps(step);
+  }
+};
+
+const megabytesPerBlock = Number(process.env.TEST_MEGABYTES_PER_BLOCK ?? 0);
+
 // A cache that never forgets, as a user's own may.
 const kept: number[][] = [];
 
@@ -25,11 +39,19 @@ indexer.onBlock({ name: "every block" }, async ({ block, context }) => {
       process.exit(3);
     }
     if (failure === "memory") {
-      const kept: number[][] = [];
-      for (;;) {
-        kept.push(new Array(100_000).fill(Math.random()));
-      }
+      await takeAllMemory();
     }
+  }
+  if (context.chain.id === greedyChain && block.number === greedyBlock) {
+    await takeAllMemory(
+      process.env.TEST_GREEDY_AT_ONCE ? undefined : (step) => context.BlockCount.get(`none ${step}`),
+    );
+  }
+  // Held at once by every block of a batch.
+  if (megabytesPerBlock > 0 && context.isPreload) {
+    const held = Array.from({ length: megabytesPerBlock }, () => new Array(131_072).fill(Math.random()));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    held.length = 0;
   }
   // Keeps a thread busy for seconds with a few thousand blocks.
   if (process.env.TEST_SLOW_CALLS && block.number % 5 === 0) {

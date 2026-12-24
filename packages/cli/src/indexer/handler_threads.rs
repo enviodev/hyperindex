@@ -12,9 +12,10 @@ use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use napi::Env;
-use napi::bindgen_prelude::Function;
+use napi::bindgen_prelude::{Function, Int32Array};
 use napi_derive::napi;
 use parking_lot::Mutex;
+use serde_json::json;
 
 use super::config::RunConfigHandle;
 use super::registration::{ChainInputs, CompiledChain, CompiledRegistrations};
@@ -22,9 +23,10 @@ use super::runtime::StartChain;
 use super::{Indexer, SharedIndexer};
 use crate::clock::ClockHandle;
 use crate::engine::commits::Sequence;
-use crate::engine::host::{Host, HostRequest};
+use crate::engine::host::{AbandonedFlag, Host, HostRequest};
+use crate::heap_guard::{WhenFull, guard_heap};
 use crate::js_thread::{JsCallback, JsThread};
-use crate::logger::Logger;
+use crate::logger::{Level, Logger};
 use crate::storage::types::Sequence as StoredSequence;
 use std::sync::Arc;
 
@@ -34,6 +36,8 @@ const MEMORY_PER_THREAD_BYTES: f64 = 1024. * 1024. * 1024.;
 /// Of the memory, what the threads' heaps may take together. The rest is for
 /// what Rust and Node keep outside them.
 const HEAPS_PART: f64 = 0.75;
+
+const MAIN_THREAD_OUT_OF_MEMORY_MESSAGE: &str = "The handlers ran out of memory. Start the indexer again: it goes on after the last blocks it saved, with fewer of them at a time. If this repeats, keep less in entities, effect results and variables of the handler files, or give the indexer more memory.";
 
 /// What the main thread starts others by.
 #[napi(object, object_from_js = false)]
@@ -79,6 +83,10 @@ pub(super) struct HandlerThreads {
     /// An effect saves deliveries, which the thread that ran the handler keeps
     /// sending: the chains stay on the main thread.
     pub sends_deliveries: bool,
+    /// Whether chains can go on on another thread than the one they are on.
+    pub can_move_chains: bool,
+    /// Taken by the start.
+    pub abandoned_flag: Option<AbandonedFlag>,
     /// On the main thread, once the run has started.
     pub registered: Option<Registered>,
 }
@@ -90,6 +98,8 @@ impl HandlerThreads {
             most: 1,
             memory_limit_bytes: 0.,
             sends_deliveries: false,
+            can_move_chains: false,
+            abandoned_flag: None,
             registered: None,
         }
     }
@@ -104,9 +114,15 @@ impl HandlerThreads {
 #[napi]
 impl Indexer {
     /// Lets the run use more threads than the main one, within the memory the
-    /// process may use. Called before the start.
+    /// process may use. `abandoned_flag` holds one number, 0 until the main
+    /// thread's handlers ran out of memory and are to stop. Called before the
+    /// start.
     #[napi]
-    pub fn allow_handler_threads(&self, memory_bytes: f64) -> napi::Result<HandlerThreadPlan> {
+    pub fn allow_handler_threads(
+        &self,
+        memory_bytes: f64,
+        abandoned_flag: Int32Array,
+    ) -> napi::Result<HandlerThreadPlan> {
         let config = &self.indexing()?.chains.config;
         let memory_bytes = config
             .settings
@@ -127,6 +143,8 @@ impl Indexer {
             None if config.startup.isolated => 1,
             None => most_threads(chain_count, memory_bytes),
         };
+        threads.can_move_chains = !threads.sends_deliveries;
+        threads.abandoned_flag = Some(AbandonedFlag::new(abandoned_flag));
         threads.memory_limit_bytes = memory_bytes;
         // Several would drop to one as soon as they started.
         let count_at_start = match by_test {
@@ -157,6 +175,8 @@ impl Indexer {
         let mut threads = self.handler_threads.lock();
         let Some(registered) = &threads.registered else {
             threads.before_start.push((self.thread_index, host));
+            drop(threads);
+            self.guard_worker_heap();
             return Ok(());
         };
         // An item names its handler by where the main thread registered it.
@@ -166,8 +186,17 @@ impl Indexer {
             ));
         }
         drop(threads);
+        self.guard_worker_heap();
         self.engine()?.add_handler_thread(host);
         Ok(())
+    }
+
+    /// Whether the thread ended because its memory ran out, and the run goes on
+    /// without it.
+    #[napi]
+    pub fn has_run_out_of_memory(&self, thread_index: u32) -> bool {
+        self.engine_if_started()
+            .is_some_and(|engine| engine.host(thread_index as usize).is_out_of_memory())
     }
 
     /// Another thread the run asked for can't run handlers.
@@ -199,6 +228,53 @@ impl Indexer {
             },
         );
         id
+    }
+}
+
+/// How the run survives a thread's heap filling up (`heap_guard`).
+impl Indexer {
+    pub(super) fn guard_main_heap(&self, logger: &Logger) {
+        let logger = logger.clone();
+        let end_process = Box::new(move || {
+            let bound = logger.bind(Vec::new());
+            bound.log(Level::ERROR, MAIN_THREAD_OUT_OF_MEMORY_MESSAGE, &json!({}));
+            logger.flush();
+            // SAFETY: ends the process without running any more of this thread,
+            // whose JavaScript has no memory to run in.
+            unsafe { libc::_exit(1) }
+        });
+        self.guard_heap(|give_up_handlers| WhenFull::MainThread {
+            abandon_handlers: give_up_handlers,
+            end_process,
+        });
+    }
+
+    fn guard_worker_heap(&self) {
+        self.guard_heap(WhenFull::EndThread);
+    }
+
+    fn guard_heap(&self, when_full: impl FnOnce(Box<dyn Fn()>) -> WhenFull) {
+        let memory_bytes = self.handler_threads.lock().memory_limit_bytes;
+        // A test's run has no limit to keep to.
+        if memory_bytes == 0. {
+            return;
+        }
+        // The indexer outlives its threads, and isn't to be kept by them.
+        let shared = Arc::downgrade(&self.shared);
+        let thread_index = self.thread_index;
+        let give_up_handlers = move || {
+            let Some(shared) = shared.upgrade() else {
+                return;
+            };
+            let indexer = Indexer {
+                shared,
+                thread_index,
+            };
+            if let Some(engine) = indexer.engine_if_started() {
+                engine.run_out_of_memory(thread_index);
+            }
+        };
+        guard_heap(memory_bytes, when_full(Box::new(give_up_handlers)));
     }
 }
 

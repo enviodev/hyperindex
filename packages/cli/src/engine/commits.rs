@@ -107,6 +107,18 @@ impl CheckpointIds {
         (diff, ids)
     }
 
+    /// Takes back ids handed out to a batch that never finished, and to those
+    /// after it.
+    pub(crate) fn take_back(&mut self, ids: impl IntoIterator<Item = (u64, i64)>) {
+        for (chain_id, id) in ids {
+            for (&allocated_to, allocated) in &mut self.allocated {
+                if self.sequence == Sequence::SharedAcrossChains || allocated_to == chain_id {
+                    *allocated = (*allocated).min(id - 1);
+                }
+            }
+        }
+    }
+
     /// Whether a batch of the chain is built and not written yet.
     pub(crate) fn has_unwritten(&self, chain_id: u64) -> bool {
         self.sequence.position(&self.allocated, chain_id) != self.committed_position(chain_id)
@@ -241,6 +253,9 @@ pub(crate) struct PendingRollback {
     /// Where the rollback left each chain it moved. A later rollback's row
     /// for a chain wins, being the later reading of the same chain state.
     pub(crate) progress: Vec<ChainProgress>,
+    /// The progress block of each chain it moved before the first of these
+    /// rollbacks.
+    pub(crate) blocks_before: Vec<(u64, i64)>,
     /// Every registration the rollbacks dropped: the address store reports
     /// each once, so a merge keeps the earlier ones.
     pub(crate) removed_addresses: Vec<AddressKey>,
@@ -268,6 +283,15 @@ impl PendingRollback {
             {
                 Some(pending) => *pending = progress,
                 None => self.progress.push(progress),
+            }
+        }
+        for (chain_id, block_number) in later.blocks_before {
+            if !self
+                .blocks_before
+                .iter()
+                .any(|&(pending, _)| pending == chain_id)
+            {
+                self.blocks_before.push((chain_id, block_number));
             }
         }
         self.removed_addresses.extend(later.removed_addresses);
@@ -936,6 +960,7 @@ mod tests {
                     let rollback = PendingRollback {
                         floors: RollbackFloors::new(self.ids.sequence, &CHAINS, 1, floor, floor),
                         progress: Vec::new(),
+                        blocks_before: Vec::new(),
                         removed_addresses: Vec::new(),
                         diff_blocks: vec![(1, floor)],
                         cancelled_at: 0.,
@@ -1127,6 +1152,7 @@ mod tests {
                 source_block: 300,
                 events_processed: 5.,
             }],
+            blocks_before: Vec::new(),
             removed_addresses: vec![AddressKey {
                 chain_id: 1,
                 address: vec![1],
@@ -1145,6 +1171,7 @@ mod tests {
                 source_block: 60,
                 events_processed: 2.,
             }],
+            blocks_before: Vec::new(),
             removed_addresses: vec![AddressKey {
                 chain_id: 137,
                 address: vec![2],

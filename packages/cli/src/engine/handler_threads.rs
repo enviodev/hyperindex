@@ -8,11 +8,13 @@
 
 use serde_json::json;
 
+use super::out_of_memory::CANNOT_MOVE_MESSAGE;
 use super::process::{HandlerThread, Lifetime, NextBatch};
 use super::state::IndexerState;
-use super::tasks::{Lent, Task};
+use super::tasks::{Failure, Lent, Task};
 use crate::fetching::chain::fetch_ceiling;
 use crate::logger::Level;
+use crate::process_resources::FULL_MEMORY;
 
 /// Full batches a chain needs waiting for another thread to take it over: less
 /// is done sooner than the move.
@@ -34,10 +36,13 @@ const START_AFTER_BUSY_MS: f64 = 1_000.;
 /// chains are done, or caught up while others aren't.
 const GIVE_UP_AFTER_IDLE_MS: f64 = 60_000.;
 
-const GIVE_UP_FROM_MEMORY: f64 = 0.85;
-/// The heap of a thread that runs into its limit ends the process as often as
-/// the thread alone.
+const GIVE_UP_FROM_MEMORY: f64 = FULL_MEMORY;
+/// Sooner than what it runs is cut off and has to run again.
 const GIVE_UP_FROM_HEAP: f64 = 0.75;
+/// Below this part of the memory, a heap at its limit gets a higher one
+/// (`heap_guard`), but for the main thread's: it keeps what the handlers left
+/// there, which a new thread needs room beside.
+const FULL_HEAPS_GROW_BELOW_MEMORY: f64 = 0.7;
 /// The memory of a thread is free some time after it is told to end.
 const GIVE_UP_INTERVAL_MS: f64 = 1_000.;
 /// After memory ran out, no thread starts for this long: what filled it is
@@ -86,6 +91,13 @@ impl HandlerThread {
     pub(super) fn is_running(&self) -> bool {
         self.lifetime == Lifetime::Running
     }
+
+    pub(super) fn has_run_out_of_memory(&self) -> bool {
+        matches!(
+            self.lifetime,
+            Lifetime::OutOfMemory | Lifetime::WaitingForReplacement
+        )
+    }
 }
 
 impl IndexerState {
@@ -103,10 +115,11 @@ impl IndexerState {
         }
         self.finish_chain_move(lent);
         self.watch_idle_threads(lent);
-        if lent.settings.max_handler_threads > 1 {
+        if lent.settings.can_move_chains {
             self.choose_threads_to_give_up(lent);
             self.empty_threads_given_up(lent);
         }
+        self.fail_if_only_held_chains_are_left(lent);
     }
 
     fn watch_idle_threads(&mut self, lent: &Lent) {
@@ -139,11 +152,32 @@ impl IndexerState {
     pub(super) fn handler_thread_refused(&mut self, lent: &Lent) {
         self.thread_plan.is_starting = false;
         self.thread_plan.cannot_start = true;
-        // A full thread goes on when no other can take its chains.
-        if self.running_handler_threads() == 0 {
-            self.handler_threads[0].lifetime = Lifetime::Running;
-            self.kick_handler_thread(lent, 0);
+        if self.running_handler_threads() > 0 {
+            return;
         }
+        // A full thread goes on when no other can take its chains.
+        match self
+            .handler_threads
+            .iter()
+            .position(|thread| thread.lifetime == Lifetime::GivingUpChains)
+        {
+            Some(full_index) => {
+                self.handler_threads[full_index].lifetime = Lifetime::Running;
+                self.kick_handler_thread(lent, full_index);
+            }
+            None => self.fail(lent, Failure::new(CANNOT_MOVE_MESSAGE, None)),
+        }
+    }
+
+    pub(super) fn can_go_on_without(&self, lent: &Lent, thread_index: usize) -> bool {
+        let has_other = (0..self.handler_threads.len())
+            .any(|other| other != thread_index && self.handler_threads[other].is_running());
+        lent.settings.can_move_chains && (has_other || !self.thread_plan.cannot_start)
+    }
+
+    /// Memory ran out: what filled it is likely still being indexed.
+    pub(super) fn start_no_more_threads_for_now(&mut self, lent: &Lent) {
+        self.thread_plan.no_start_before_ms = lent.now_ms + NO_START_AFTER_GIVE_UP_MS;
     }
 
     fn running_handler_threads(&self) -> usize {
@@ -195,7 +229,7 @@ impl IndexerState {
             .iter()
             .map(|&chain_index| (chain_index, self.ready_item_count(lent, chain_index)))
             .filter(|&(chain_index, ready_items)| {
-                ready_items >= batch_size && !self.is_rolling_back(chain_index)
+                ready_items >= batch_size && !self.is_paused(chain_index)
             })
             .collect();
         let is_worth_a_move =
@@ -259,18 +293,25 @@ impl IndexerState {
             && thread.is_idle()
             && !self.is_held_by_rollback(thread_index)
             && !thread.chain_indexes.iter().any(|&chain_index| {
-                self.chains[chain_index].has_ready_item(&lent.chains[chain_index])
+                let chain_state = &self.chains[chain_index];
+                chain_state.on_hold_at_block.is_none()
+                    && chain_state.has_ready_item(&lent.chains[chain_index])
             })
     }
 
     fn choose_threads_to_give_up(&mut self, lent: &Lent) {
         // A caught-up run handles a few events a second, which one thread does
         // for a fraction of the memory.
-        if self.is_realtime() {
+        if self.is_realtime() && self.running_handler_threads() > 1 {
             let running = self.handler_threads.iter_mut();
             for thread in running.filter(|thread| thread.is_running()).skip(1) {
                 thread.lifetime = Lifetime::GivingUpChains;
             }
+            lent.logger.log(
+                Level::INFO,
+                "Every chain has caught up. Handlers run on one thread from now on.",
+                &json!({}),
+            );
         }
         let is_any_given_up = self
             .handler_threads
@@ -284,7 +325,14 @@ impl IndexerState {
             && let Some(full) = self
                 .handler_threads
                 .iter_mut()
-                .find(|thread| thread.is_running() && thread.heap_use >= GIVE_UP_FROM_HEAP)
+                .enumerate()
+                .filter(|(_, thread)| thread.is_running())
+                .find(|&(index, ref thread)| {
+                    let can_grow =
+                        index > 0 && lent.resources.memory < FULL_HEAPS_GROW_BELOW_MEMORY;
+                    thread.heap_use >= GIVE_UP_FROM_HEAP && !can_grow
+                })
+                .map(|(_, thread)| thread)
         {
             full.lifetime = Lifetime::GivingUpChains;
             lent.logger.log(
@@ -315,7 +363,7 @@ impl IndexerState {
             };
             fullest.lifetime = Lifetime::GivingUpChains;
             self.thread_plan.last_given_up_ms = Some(lent.now_ms);
-            self.thread_plan.no_start_before_ms = lent.now_ms + NO_START_AFTER_GIVE_UP_MS;
+            self.start_no_more_threads_for_now(lent);
             lent.logger.log(
                 Level::WARN,
                 "Memory is running out, so handlers go on with one thread less, which is slower and uses less. Give the indexer more memory to keep it fast.",
@@ -340,75 +388,101 @@ impl IndexerState {
         }
     }
 
-    /// Moves every chain of the threads given up to one that goes on, and ends
-    /// each one that has none left.
+    /// Moves the chains of each thread given up to one that goes on, once
+    /// storage holds everything it changed, and ends it.
     fn empty_threads_given_up(&mut self, lent: &Lent) {
-        if let Some(chain_move) = self.thread_plan.chain_move
-            && !self.handler_threads[chain_move.to_thread_index].is_running()
+        if let Some(ChainMove {
+            chain_index,
+            to_thread_index,
+        }) = self.thread_plan.chain_move
+            && !(self.handler_threads[to_thread_index].is_running()
+                && self.handler_threads[self.handler_thread_of(chain_index)].is_running())
         {
             self.thread_plan.chain_move = None;
         }
-        let is_any_given_up = self
-            .handler_threads
-            .iter()
-            .any(|thread| thread.lifetime == Lifetime::GivingUpChains);
-        if !is_any_given_up {
-            return;
-        }
-        let Some(to_thread_index) = self
-            .handler_threads
-            .iter()
-            .position(HandlerThread::is_running)
-        else {
-            self.start_handler_thread();
-            return;
-        };
-        // Whatever a rollback holds waits for its write.
-        if self.is_held_by_rollback(to_thread_index)
-            || self.handler_threads[to_thread_index]
-                .pending_rollback
-                .is_some()
-        {
-            return;
-        }
-        for chain_index in 0..self.chains.len() {
-            let from = &self.handler_threads[self.handler_thread_of(chain_index)];
-            if from.lifetime != Lifetime::GivingUpChains
-                || from.pending_rollback.is_some()
-                || self.is_rolling_back(chain_index)
-            {
+        for from_thread_index in 0..self.handler_threads.len() {
+            if !self.can_be_emptied(lent, from_thread_index) {
                 continue;
             }
-            self.thread_plan.chain_move = Some(ChainMove {
-                chain_index,
-                to_thread_index,
-            });
-            self.finish_chain_move(lent);
-            if self.thread_plan.chain_move.is_some() {
+            let Some(to_thread_index) = self.thread_to_go_on_on(from_thread_index) else {
+                self.start_handler_thread();
+                return;
+            };
+            // Whatever a rollback holds there waits for its write.
+            if self.is_held_by_rollback(to_thread_index)
+                || self.handler_threads[to_thread_index]
+                    .pending_rollback
+                    .is_some()
+            {
                 return;
             }
+            self.empty_thread(lent, from_thread_index, to_thread_index);
         }
-        let mut has_ended_any = false;
-        for (thread_index, thread) in self.handler_threads.iter_mut().enumerate() {
-            if thread.lifetime == Lifetime::GivingUpChains
-                && thread.chain_indexes.is_empty()
-                && thread.is_idle()
-            {
-                thread.lifetime = Lifetime::Ended;
-                has_ended_any = true;
-                // The process ends with the main one.
-                if thread_index > 0 {
-                    self.tasks.push(Task::EndHandlerThread { thread_index });
-                }
+    }
+
+    fn can_be_emptied(&self, lent: &Lent, thread_index: usize) -> bool {
+        let thread = &self.handler_threads[thread_index];
+        let is_done = match thread.lifetime {
+            Lifetime::Running | Lifetime::OutOfMemory | Lifetime::Ended => false,
+            Lifetime::GivingUpChains => {
+                thread.is_idle()
+                    && thread.pending_rollback.is_none()
+                    && !thread
+                        .chain_indexes
+                        .iter()
+                        .any(|&chain_index| self.is_rolling_back(chain_index))
             }
+            Lifetime::WaitingForReplacement => true,
+        };
+        is_done
+            && !thread.chain_indexes.iter().any(|&chain_index| {
+                let chain_id = lent.chains[chain_index].config.chain_id;
+                self.commits.ids.has_unwritten(chain_id)
+            })
+    }
+
+    /// None while it has to be started. What ran out of memory gets one of its
+    /// own, not to take other chains along if it does again, but for realtime,
+    /// which keeps to one.
+    fn thread_to_go_on_on(&self, from_thread_index: usize) -> Option<usize> {
+        let find = |is_fit: fn(&HandlerThread) -> bool| {
+            self.handler_threads
+                .iter()
+                .position(|thread| thread.is_running() && is_fit(thread))
+        };
+        let needs_empty = self.handler_threads[from_thread_index].lifetime
+            == Lifetime::WaitingForReplacement
+            && !self.is_realtime()
+            && !self.thread_plan.cannot_start;
+        if needs_empty {
+            find(|thread| thread.chain_indexes.is_empty())
+        } else {
+            find(|_| true)
         }
-        if has_ended_any && self.is_realtime() && self.running_handler_threads() == 1 {
-            lent.logger.log(
-                Level::INFO,
-                "Every chain has caught up. Handlers run on one thread from now on.",
-                &json!({}),
-            );
+    }
+
+    fn empty_thread(&mut self, lent: &Lent, from_thread_index: usize, to_thread_index: usize) {
+        let from = &mut self.handler_threads[from_thread_index];
+        let is_out_of_memory = from.lifetime == Lifetime::WaitingForReplacement;
+        from.lifetime = Lifetime::Ended;
+        let chain_indexes = from.chain_indexes.clone();
+        let rollback = from.pending_rollback.take();
+        for chain_index in chain_indexes {
+            self.move_chain(lent, chain_index, to_thread_index);
         }
+        if let Some(rollback) = rollback {
+            self.repeat_rollback(to_thread_index, rollback);
+        }
+        // The process ends with the main one, and one out of memory is stopped
+        // already.
+        if from_thread_index > 0 && !is_out_of_memory {
+            self.tasks.push(Task::EndHandlerThread {
+                thread_index: from_thread_index,
+            });
+        }
+        self.start_contract_registers(to_thread_index);
+        self.advance_rollbacks(lent);
+        self.kick_handler_thread(lent, to_thread_index);
     }
 
     fn start_handler_thread(&mut self) {
@@ -438,6 +512,13 @@ impl IndexerState {
             return;
         }
         self.thread_plan.chain_move = None;
+        self.move_chain(lent, chain_index, to_thread_index);
+        self.kick_handler_thread(lent, to_thread_index);
+    }
+
+    fn move_chain(&mut self, lent: &Lent, chain_index: usize, to_thread_index: usize) {
+        let from_thread_index = self.handler_thread_of(chain_index);
+        let chain = &lent.chains[chain_index];
         self.handler_threads[from_thread_index]
             .chain_indexes
             .retain(|&own| own != chain_index);
@@ -446,14 +527,13 @@ impl IndexerState {
         to.sort_unstable();
         self.tasks.push(Task::TellChainMoved {
             from_thread_index,
-            chain_id,
+            chain_id: chain.config.chain_id,
         });
-        lent.chains[chain_index].logger.log(
+        chain.logger.log(
             Level::DEBUG,
             "Its handlers run on another thread from now on.",
             &json!({}),
         );
-        self.kick_handler_thread(lent, to_thread_index);
     }
 
     /// The part of what the run is configured to keep in memory that it keeps

@@ -89,7 +89,7 @@ let startWorker = (self: t, ~threadIndex) => {
       resolve(Some(exn->HandlerLoader.failureMessage))
     })
     worker->onExit(code => {
-      if isRunning.contents {
+      if isRunning.contents && !(self.indexer->Indexer.hasRunOutOfMemory(~threadIndex)) {
         // 1 is how a thread ends on a failure it logged itself.
         if code !== 1 {
           self.logger->Logger.warn(
@@ -118,7 +118,8 @@ let start = async (self: t, ~threadIndex) =>
 // Called once the main thread has loaded the handlers: what they do as they
 // load, such as listening on a port, is the main thread's first.
 let make = async (~indexer, ~logger, ~config, ~autoLoadFiles, ~onThreadEnd): t => {
-  let plan = indexer->Indexer.allowHandlerThreads(memoryLimit())
+  let plan =
+    indexer->Indexer.allowHandlerThreads(memoryLimit(), ~abandonedFlag=RunScope.abandonedFlag)
   let self = {indexer, logger, config, autoLoadFiles, plan, onThreadEnd}
   let _ = await Array.fromInitializer(~length=plan.countAtStart - 1, index =>
     self->start(~threadIndex=index + 1)
