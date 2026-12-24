@@ -62,6 +62,11 @@ indexer.onEvent({ contract: "Token", event: "Transfer", fields: {} }, async ({ e
   // @ts-expect-error - not listed in \`fields\`
   expectType<string>(event.transaction.hash);
 });
+const untypedFields: Record<string, unknown> = {};
+indexer.onEvent({ contract: "Token", event: "Transfer", fields: untypedFields }, async ({ event }) => {
+  // @ts-expect-error - not listed in \`fields\`
+  expectType<string>(event.transaction.hash);
+});
 `,
     )->ignore
   )

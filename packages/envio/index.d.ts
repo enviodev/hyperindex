@@ -1193,10 +1193,11 @@ export type EvmTransaction<Fields extends EvmFieldsSelection> = SelectedFields<
  * without `strictNullChecks`, where `undefined` drops out of the type
  * parameter's constraint. A default type argument would say it directly, but
  * stops editors completing the option's keys. */
-type IsWholeEvmFieldsSelection<Fields> = [keyof EvmFieldsSelection, EvmFieldsSelection] extends [
+type IsWholeEvmFieldsSelection<Fields> = [
+  keyof EvmFieldsSelection,
   keyof Fields,
-  Fields,
-]
+  EvmFieldsSelection,
+] extends [keyof Fields, keyof EvmFieldsSelection, Fields]
   ? true
   : false;
 
