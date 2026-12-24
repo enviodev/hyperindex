@@ -33,6 +33,7 @@ type Note {
 )
 
 type handlerContext = {
+  isPreload: bool,
   effect: 'input 'output. (Envio.effect<'input, 'output>, 'input) => promise<'output>,
 }
 
@@ -72,7 +73,11 @@ let runHandler = async (~source: ScriptedSource.t, ~block, ~asks) => {
               let _ = await (args->contextOf).effect(price, token)
             | None => ()
             }
-            hasRun := true
+
+            // The preload run comes before what a batch writes.
+            if !(args->contextOf).isPreload {
+              hasRun := true
+            }
           },
         },
       ],

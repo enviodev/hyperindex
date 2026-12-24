@@ -2256,6 +2256,31 @@ fn chains_go_on_fetching_beside_one_on_hold() {
     );
 }
 
+#[test]
+fn a_block_that_never_fits_ends_a_run_in_realtime_once_the_others_are_at_their_end() {
+    let mut simulation = Simulation::new(Setup {
+        end_block: Some(50),
+        ..three_chains().setup
+    });
+    simulation.settle();
+    let is_realtime = simulation.state.is_realtime();
+    simulation.never_fits = Some((1, 45));
+    simulation.expects_failure = true;
+    for chain_index in 0..3 {
+        simulation.grow(chain_index, 60);
+    }
+    simulation.settle();
+    assert_eq!(
+        (
+            is_realtime,
+            (0..3).map(|index| simulation.held(index).0).collect(),
+            simulation.failures,
+            simulation.exits,
+        ),
+        (true, vec![44, 50, 50], 1, 0)
+    );
+}
+
 // The one that goes on has a rollback to write, for which it needs blocks that
 // are not fetched while the other's fill what may be kept in memory.
 #[test]

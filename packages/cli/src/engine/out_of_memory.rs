@@ -223,7 +223,7 @@ impl IndexerState {
             && (0..self.chains.len()).any(|other| {
                 other != chain_index
                     && self.chains[other].on_hold_at_block.is_none()
-                    && (self.is_realtime() || !self.has_nothing_left_without_others(lent, other))
+                    && !self.has_nothing_left_without_others(lent, other)
             });
         if !can_others_go_on {
             self.fail_on_block(lent, chain_index, block_number);
@@ -256,19 +256,23 @@ impl IndexerState {
         );
     }
 
-    /// The chain is done, or the blocks left are inside its reorg window, which
-    /// the chains of a backfill enter together.
+    /// The chain is at its end block. In a backfill it can also be at its head,
+    /// or have only blocks left inside its reorg window, which the chains enter
+    /// together.
     fn has_nothing_left_without_others(&self, lent: &Lent, chain_index: usize) -> bool {
         let chain = &lent.chains[chain_index];
         let state = &self.chains[chain_index];
+        if self.is_realtime() {
+            return state.has_processed_to_end_block();
+        }
         state.has_caught_up(chain)
             || state.is_ready_to_enter_reorg_threshold(chain, state.committed_progress_block_number)
     }
 
-    /// A backfill is never over with a chain on hold. Once the others have
+    /// A run is never over with a chain on hold. Once the others have
     /// nothing left to index, and it is written, the run says so.
     pub(super) fn fail_if_only_held_chains_are_left(&mut self, lent: &Lent) {
-        if self.is_realtime() || !self.is_processing_idle() || !self.commits_idle() {
+        if !self.is_processing_idle() || !self.commits_idle() {
             return;
         }
         let mut held = None;

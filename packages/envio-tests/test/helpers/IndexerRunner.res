@@ -217,10 +217,10 @@ type rec t = {
   // What an operator sees by default: every line at info and above this run has
   // logged so far, in order: the run's own and its chains'.
   infoAndAboveLogs: unit => array<logEntry>,
+  // How many handler threads the test asked for.
+  handlerThreads: int,
   // Every line this run has logged so far, trace included, as the JSON objects
   // the logger wrote: `level` and `msg`, then the fields.
-  // How many handler threads the run started with.
-  handlerThreads: int,
   allLogsAsJson: unit => array<dict<JSON.t>>,
 }
 

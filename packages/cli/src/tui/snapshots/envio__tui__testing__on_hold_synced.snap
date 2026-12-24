@@ -1,0 +1,16 @@
+---
+source: packages/cli/src/tui/testing.rs
+expression: "emulator.screen_text().join(\"\\n\")"
+---
+  envio@2.32.0 ~/code/projects/envio/uniswap-indexer
+
+                                     ⢕⠕⠑⠑ ⢕⢕⠄ ⢕⠅⠐⢕  ⢔⠕⢐⢕ ⢀⠔⠕⠕⢔⠄
+                                     ⢕⠕⠔⠔ ⢕⠕⢕⢄⢕⠅ ⢑⢅⢐⠕ ⢐⢕ ⢕⠅  ⢐⢕
+                                     ⢕⢕⢔⢔⠄⢕⠅ ⠑⢕⠅  ⢕⢕⠁ ⢐⢕ ⠑⢕⢔⢔⠕⠁
+
+  Ethereum 1 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━  !  on hold at 18,456,122   1.2M events
+  Base 8453  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━  ✓  at head 24,118,903    903.4K events
+
+  ! on hold · the other chains are synced · 2,108,293 events · 10,000/s
+
+  GraphQL http://localhost:8080 (admin secret: testing)   Console https://envio.dev/console

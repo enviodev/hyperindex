@@ -149,6 +149,9 @@ const busyCounts = [
 
 const everyBlock = [["1", "20"], ["137", "20"]];
 
+// As the run reads it: the container's limit, or 0 without one.
+const memoryLimit = () => Math.min(process.constrainedMemory() || Infinity, totalmem());
+
 describe("Handlers of chains that share no entity", () => {
   it("run on a thread per chain, in one process", async () => {
     const { exitCode, rows, output } = await runAndRead({ ENVIO_DEV_HANDLER_THREADS: "2" });
@@ -164,7 +167,7 @@ describe("Handlers of chains that share no entity", () => {
     assert.equal(exitCode, 0, output);
     assert.deepEqual(
       { counts, threads: placement(rows).threads },
-      { counts: busyCounts, threads: totalmem() >= 2 * 1024 ** 3 ? 2 : 1 },
+      { counts: busyCounts, threads: memoryLimit() >= 2 * 1024 ** 3 ? 2 : 1 },
       output,
     );
   });
