@@ -135,7 +135,7 @@ mod tests {
                 for number in &canned.blocks {
                     crate::chain_buffer::tables::evm::push_block(&mut rows, &block(*number), 0);
                 }
-                data.add_blocks(rows.finish());
+                data.add_blocks(rows);
                 let page = HashPage {
                     next: canned.next,
                     last_returned: canned.blocks.last().copied(),

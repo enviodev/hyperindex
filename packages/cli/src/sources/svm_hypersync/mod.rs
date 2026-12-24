@@ -343,7 +343,7 @@ fn block_hash_page(response: simple::SolanaResponse) -> Result<(u64, Option<u64>
     for block in &response.blocks {
         push_block(&mut rows, block, None)?;
     }
-    page.add_blocks(rows.finish());
+    page.add_blocks(rows);
     Ok((next_slot, last_slot, page))
 }
 
@@ -543,7 +543,7 @@ fn build_page(
             push_block(&mut rows, &observed, None)?;
         }
     }
-    page.add_blocks(rows.finish());
+    page.add_blocks(rows);
     Ok(page)
 }
 
