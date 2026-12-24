@@ -24,6 +24,10 @@ let beforeStart = [(9, "7Q9Emr4uHh4YbL2zSPKQSBKZWbTxPuZ1vQyaS6tYKd5m")]
 /// Every slot the RPC has a block for, and its hash.
 let chain = ref(beforeStart->Array.concat(slots))
 
+/// The head the RPC reports, when it isn't its last block: a head the chain
+/// dropped since.
+let reportedHead: ref<option<int>> = ref(None)
+
 // `data` is base58: "A" is byte 9, the declared discriminator.
 let transaction: (~programId: string, ~failed: bool) => JSON.t = %raw(`
   (programId, failed) => ({
@@ -94,8 +98,8 @@ let reply = (~method, ~params) => {
     ->Float.toInt
   switch method {
   | "getSlot" =>
-    let (head, _) = chain.contents->Array.at(-1)->Option.getOrThrow
-    ("result", JSON.Number(head->Int.toFloat))
+    let (lastSlot, _) = chain.contents->Array.at(-1)->Option.getOrThrow
+    ("result", JSON.Number(reportedHead.contents->Option.getOr(lastSlot)->Int.toFloat))
   | "getBlocksWithLimit" =>
     let from = slotParam()
     (
@@ -241,7 +245,42 @@ let sourceTiming: Runtime.timing = {
 }
 
 let ended = scenario(~endSlot=Some(14), ~moreHandlers=countEverySecondSlot)
-let following = scenario(~endSlot=None)
+let following = scenario(~endSlot=None, ~moreHandlers=countEverySecondSlot)
+
+type indexed = {slots: array<string>, instructions: array<string>}
+
+/// Each stored row's id and block hash, once a row of `slot` is there.
+let indexedAt = async (indexer: IndexerRunner.t, slot) => {
+  let hashes = async table => {
+    let rows: array<seen> = await indexer.query(table)
+    rows
+    ->Array.map(({id, payload}) => `${id} ${payload->String.split("|")->Array.getUnsafe(0)}`)
+    ->Array.toSorted(String.compare)
+  }
+  let read = async () => {slots: await hashes("Slot"), instructions: await hashes("Seen")}
+  let indexed = ref({slots: [], instructions: []})
+  await Scenario.waitUntilAsync(async () => {
+    await indexer.advanceTime(500)
+    indexed := (await read())
+    let {slots, instructions} = indexed.contents
+    slots->Array.concat(instructions)->Array.some(row => row->String.startsWith(slot))
+  }, ~message=`a row of slot ${slot}`)
+  indexed.contents
+}
+
+/// What a chain of `blocks` is indexed to, up to `head`.
+let indexedFrom = (blocks, ~head) => {
+  slots: [10, 12, 14]->Array.map(slot => {
+    let hash = blocks->Array.find(((produced, _)) => produced === slot && slot <= head)
+    `${slot->Int.toString} ${hash->Option.mapOr("skipped", ((_, hash)) => hash)}`
+  }),
+  instructions: blocks
+  ->Array.filter(((slot, _)) => slot <= head)
+  ->Array.flatMap(((slot, hash)) => [
+    `${slot->Int.toString}-1-0 ${hash}`,
+    `${slot->Int.toString}-1-0.0 ${hash}`,
+  ]),
+}
 
 describe("A Solana chain whose HyperSync is unreachable", () => {
   Async.it("indexes every slot from the RPC fallback's getBlock", async t => {
@@ -293,44 +332,43 @@ describe("A Solana chain whose HyperSync is unreachable", () => {
     )
   })
 
-  Async.it("rolls back a slot the chain replaced after its page was read", async t => {
-    await following->Scenario.run(
-      ~yamlSources=true,
-      ~sourceTiming,
-      async (~indexer, ~source as _) => {
-        let hashes = async () => {
-          let rows: array<seen> = await indexer.query("Seen")
-          rows
-          ->Array.map(({id, payload}) => `${id} ${payload->String.split("|")->Array.getUnsafe(0)}`)
-          ->Array.toSorted(String.compare)
-        }
-        let settleAt = async slot => {
-          let steps = ref(0)
-          let reached = ref(false)
-          while !reached.contents && steps.contents < 60 {
-            await indexer.advanceTime(500)
-            steps := steps.contents + 1
-            reached := (await hashes())->Array.some(row => row->String.startsWith(`${slot}-`))
-          }
-        }
-        await settleAt("14")
-        let before = await hashes()
-        let replaced = "7EYnhQoR9YM3N7UoaKRoA44Uy8JeaZV3qyouov87awMs"
-        let next = "5AfRoKPDzDtLgZ9oUnLhbqWXqTjkPSZdkBJ7ywrsSyhx"
-        let reorganized =
-          slots->Array.slice(~start=0, ~end=3)->Array.concat([(14, replaced), (15, next)])
-        chain := beforeStart->Array.concat(reorganized)
-        await settleAt("15")
-        let after = await hashes()
-        let rowsOf = blocks =>
-          blocks->Array.flatMap(
-            ((slot, hash)) => [
-              `${slot->Int.toString}-1-0 ${hash}`,
-              `${slot->Int.toString}-1-0.0 ${hash}`,
-            ],
-          )
-        t.expect((before, after)).toEqual((rowsOf(slots), rowsOf(reorganized)))
-      },
+  let itFollows = (name, ~from, ~to_) =>
+    Async.it(name, async t =>
+      await following->Scenario.run(
+        ~yamlSources=true,
+        ~sourceTiming,
+        async (~indexer, ~source as _) => {
+          // Slot 14 is the head of the first page, with a block or without.
+          reportedHead := Some(14)
+          chain := beforeStart->Array.concat(from)
+          let before = await indexer->indexedAt("14")
+          reportedHead := None
+          chain := beforeStart->Array.concat(to_)
+          let after = await indexer->indexedAt("15")
+          t.expect((before, after)).toEqual((
+            indexedFrom(from, ~head=14),
+            indexedFrom(to_, ~head=15),
+          ))
+        },
+      )
     )
-  })
+
+  let upTo13 = slots->Array.slice(~start=0, ~end=3)
+  let replacement = (14, "7EYnhQoR9YM3N7UoaKRoA44Uy8JeaZV3qyouov87awMs")
+  let next = (15, "5AfRoKPDzDtLgZ9oUnLhbqWXqTjkPSZdkBJ7ywrsSyhx")
+  itFollows(
+    "rolls back a slot the chain replaced after its page was read",
+    ~from=slots,
+    ~to_=upTo13->Array.concat([replacement, next]),
+  )
+  itFollows(
+    "rolls back a slot the chain dropped after its page was read",
+    ~from=slots,
+    ~to_=upTo13->Array.concat([next]),
+  )
+  itFollows(
+    "reads a slot again that got a block after its page showed it skipped",
+    ~from=upTo13->Array.concat([(15, "9EqeJmPEV1CE3aEXKrYaCiHbYz8ENWJT5nqdLGEqAe1H")]),
+    ~to_=upTo13->Array.concat([replacement, next]),
+  )
 })

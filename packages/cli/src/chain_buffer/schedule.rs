@@ -255,7 +255,8 @@ pub(crate) struct BlockQuery {
     pub(crate) selection: BlockSelection,
     /// A query for blocks alone whose range holds no block it needs to read.
     reads_nothing: bool,
-    read_every_block: bool,
+    /// The range reaches blocks that can still be reorged.
+    pub(crate) read_every_block: bool,
     pub(crate) from_block: u64,
     /// Inclusive.
     pub(crate) to_block: Option<u64>,

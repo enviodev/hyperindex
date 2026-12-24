@@ -27,7 +27,9 @@ use crate::hypersync_http::HttpClient;
 use crate::sources::block_hash_pagination::{HashPage, paginate_block_hashes};
 use crate::sources::failure::ClientError;
 use crate::sources::request_stats::RequestStat;
-use crate::sources::svm_page::{ItemsQuery, ItemsResponse, SourceInstruction, build_page};
+use crate::sources::svm_page::{
+    ItemsQuery, ItemsResponse, SourceInstruction, add_parent_links, build_page,
+};
 pub(crate) use config::SvmClientConfig;
 use transport::{QueryOutcome, SvmResponse};
 
@@ -225,6 +227,11 @@ impl SvmHyperSyncClient {
         for column in fields::block_mask_columns(block_selection.mask())? {
             fields::push_unique(&mut block_columns, column);
         }
+        if block_query.read_every_block {
+            for column in ["parent_slot", "parent_blockhash"] {
+                fields::push_unique(&mut block_columns, column);
+            }
+        }
 
         let mut field_selection = SolanaFieldSelection {
             block: parse_columns(&block_columns)?,
@@ -306,7 +313,7 @@ impl SvmHyperSyncClient {
         }
 
         let handler_slots = block_selection.blocks_run_on(from_slot..resp.next_slot);
-        let page = tokio::task::block_in_place(|| {
+        let mut page = tokio::task::block_in_place(|| {
             let instructions = instruction_columns(&instructions)?;
             build_page(
                 &resp,
@@ -319,6 +326,9 @@ impl SvmHyperSyncClient {
                 transaction_counts.as_ref(),
             )
         })?;
+        if block_query.read_every_block {
+            add_parent_links(&mut page, &resp.blocks)?;
+        }
         let response = ItemsResponse {
             next_slot: i64::try_from(block_query.fetched_until(resp.next_slot))
                 .context("next_slot overflow")?,

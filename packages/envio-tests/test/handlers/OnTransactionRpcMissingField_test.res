@@ -94,7 +94,12 @@ describe("onTransaction over RPC on a transaction without a field", () => {
           }
         }
         let sent: array<{"id": string}> = await indexer.query("Sent")
-        t.expect((errors->Array.map(error => error["message"]), sent)).toEqual((["The indexer doesn't have data-sources which can continue fetching. The last one was disabled because the RPC response is missing the selected transaction field: value. Please double-check your RPC provider returns correct data."], []))
+        t.expect((errors->Array.map(error => error["message"]), sent)).toEqual((
+          [
+            "The indexer doesn't have data-sources which can continue fetching. The last one was disabled because the RPC response is missing the selected transaction field: value. Please double-check your RPC provider returns correct data.",
+          ],
+          [],
+        ))
       },
     )
   })

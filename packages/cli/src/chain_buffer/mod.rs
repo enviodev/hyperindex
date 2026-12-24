@@ -1024,7 +1024,7 @@ mod tests {
         HashMismatch {
             block_number,
             stored_hash: stored_hash.to_string(),
-            received_hash: received_hash.to_string(),
+            received_hash: Some(received_hash.to_string()),
         }
     }
 
@@ -1124,6 +1124,31 @@ mod tests {
                 false
             ),
             Some(mismatch(11, "0x11", "0x11-different"))
+        );
+    }
+
+    #[test]
+    fn a_stored_slot_the_page_saw_skipped_mismatches_from_the_threshold_on() {
+        let first_mismatch = |reorg_threshold| {
+            let page = page_of(&[(10, "0x10"), (14, "0x14")]);
+            page.data.lock().add_covered(10, 14);
+            buffer_of(&[(10, "0x10"), (11, "0x11"), (13, "0x13"), (14, "0x14-left")])
+                .merge_page(&page, reorg_threshold, false)
+                .mismatch
+        };
+        let skipped = |block_number, stored_hash| {
+            Some(HashMismatch {
+                received_hash: None,
+                ..mismatch(block_number, stored_hash, "")
+            })
+        };
+        assert_eq!(
+            [0, 12, 14].map(first_mismatch),
+            [
+                skipped(11, "0x11"),
+                skipped(13, "0x13"),
+                Some(mismatch(14, "0x14-left", "0x14")),
+            ]
         );
     }
 
