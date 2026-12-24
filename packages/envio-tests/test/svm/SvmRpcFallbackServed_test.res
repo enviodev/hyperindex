@@ -140,7 +140,7 @@ let _ = RpcE2eChain.serveDuringSuite(() =>
   })
 )
 
-let scenario = (~endSlot) =>
+let scenario = (~endSlot, ~moreHandlers="") =>
   Scenario.make(
     ~configYaml=`
 name: svm-rpc-fallback
@@ -162,6 +162,10 @@ programs:
 `,
     ~schema=`
 type Seen {
+  id: ID!
+  payload: String!
+}
+type Slot {
   id: ID!
   payload: String!
 }
@@ -202,8 +206,27 @@ indexer.onInstruction(
     });
   },
 );
-`,
+${moreHandlers}`,
   )
+
+// On a sparse range holding the skipped slot 12.
+let countEverySecondSlot = `
+indexer.onSlot(
+  {
+    name: "counts",
+    where: () => ({ slot: { _every: 2 } }),
+    fields: { block: ["hash", "parentSlot", "transactionCount", "failedTransactionCount"] },
+  },
+  async ({ slot, block, context }) => {
+    context.Slot.set({
+      id: \`\${slot}\`,
+      payload: block
+        ? [block.hash, block.parentSlot, block.transactionCount, block.failedTransactionCount].join("|")
+        : "skipped",
+    });
+  },
+);
+`
 
 type seen = {id: string, payload: string}
 
@@ -215,7 +238,7 @@ let sourceTiming: Runtime.timing = {
   recoveryTimeout: 2_000.,
 }
 
-let ended = scenario(~endSlot=Some(14))
+let ended = scenario(~endSlot=Some(14), ~moreHandlers=countEverySecondSlot)
 let following = scenario(~endSlot=None)
 
 describe("A Solana chain whose HyperSync is unreachable", () => {
@@ -231,14 +254,21 @@ describe("A Solana chain whose HyperSync is unreachable", () => {
           await indexer.advanceTime(500)
           steps := steps.contents + 1
         }
-        let rows: array<seen> = await indexer.query("Seen")
+        let sorted = rows =>
+          rows
+          ->Array.toSorted((a: seen, b: seen) => String.compare(a.id, b.id))
+          ->Array.map(({id, payload}) => (id, payload))
         t.expect((
           exited.contents,
-          rows
-          ->Array.toSorted((a, b) => String.compare(a.id, b.id))
-          ->Array.map(({id, payload}) => (id, payload)),
+          sorted(await indexer.query("Slot")),
+          sorted(await indexer.query("Seen")),
         )).toEqual((
           true,
+          [
+            ("10", "4sGjMW1sUnHzSxGspuhpqLDx6wiyjNtZAMdL4VZHirAn|9|2|1"),
+            ("12", "skipped"),
+            ("14", "Aar2pvoLwXtJ6hG8E3Wk9Ln5rSgUY7EfamTTAzu4RBFR|13|2|1"),
+          ],
           slots->Array.flatMapWithIndex(
             ((slot, hash), index) => {
               let payload = (~accounts, ~isInner, ~log) =>

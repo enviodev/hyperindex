@@ -311,6 +311,13 @@ async fn a_first_slot_that_fails_says_what_to_do() {
     ] {
         failures.push(next_slot(slots, 11).await.unwrap_err());
     }
+    // Close to the head at 200 the server may only be late with it.
+    let provider = provider(vec![(151, block(151, 150))]);
+    failures.push(
+        read_page(&client_at(provider.url()), 150, 151)
+            .await
+            .unwrap_err(),
+    );
     assert_eq!(
         failures,
         vec![
@@ -319,8 +326,9 @@ async fn a_first_slot_that_fails_says_what_to_do() {
             r#"Unusable { message: "The RPC provider doesn't serve getBlock: Transaction history is not available. Use an RPC that does", block_number: Some(10) }"#,
             r#"WrongSourceForQuery { message: "The block of slot 10 has a transaction of a version newer than 1, the last one the RPC source reads. Update envio to index it from the RPC" }"#,
             r#"Backoff { message: "getBlock of slot 10 failed: JSON-RPC error -32005: Node is unhealthy", backoff_millis: None, cause: None }"#,
+            r#"WrongSourceForQuery { message: "The RPC provider has no block of slot 10, though a later one is built on it. Use an RPC with the chain's full history" }"#,
             r#"BehindHead { block_number: 10 }"#,
-            r#"BehindHead { block_number: 10 }"#,
+            r#"BehindHead { block_number: 150 }"#,
         ]
     );
 }

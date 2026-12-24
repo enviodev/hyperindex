@@ -87,10 +87,9 @@ pub(crate) fn build_page(
         let store = matcher.read_store();
         for raw in &resp.instruction_calls {
             let call = selection::InstructionCall::try_from(raw)?;
-            // The query filters on `tx_success`, so a failed transaction's
-            // instructions shouldn't arrive at all; the guard keeps a store
-            // that ignores the predicate from leaking rolled-back state changes
-            // into a handler.
+            // A source leaves out a failed transaction's instructions; the
+            // guard keeps a store that ignores the query's `tx_success` from
+            // leaking rolled-back state changes into a handler.
             if !call.tx_success {
                 continue;
             }
@@ -198,7 +197,7 @@ pub(crate) fn build_page(
         types::required(block.blockhash.as_ref(), "block.blockhash")?;
         if referenced_slots.contains(&slot) {
             // A handler counting transactions reads the slot's tally; a block
-            // the response holds no transaction of stored none.
+            // the tally lacks held no transaction besides votes.
             let counts = transaction_counts
                 .filter(|_| handler_slots.binary_search(&slot).is_ok())
                 .map(|counts| counts.get(&slot).copied().unwrap_or_default());

@@ -34,6 +34,9 @@ use shared_blocks::{Detail, SharedBlocks};
 
 const REQUEST_TIMEOUT_MILLIS: u64 = 20_000;
 const MAX_SLOTS_PER_PAGE: u64 = 100;
+/// How far behind the others a server may be and still answer: a node calls
+/// itself unhealthy past it.
+const MAX_SLOTS_BEHIND_HEAD: u64 = 128;
 
 /// The newest transaction format `block` reads.
 const MAX_TRANSACTION_VERSION: u8 = 1;
@@ -100,15 +103,17 @@ fn request_failure(method: &str, slot: u64, error: &RpcError) -> SourceFailure {
 /// The blocks of a range from its first slot on, each linked to the last.
 struct LinkedBlocks {
     from_slot: u64,
+    head: u64,
     blocks: Vec<Arc<BlockRows>>,
     /// Exclusive. Every slot before it has its block here or was skipped.
     read_until: u64,
 }
 
 impl LinkedBlocks {
-    fn from(from_slot: u64) -> Self {
+    fn new(from_slot: u64, head: u64) -> Self {
         LinkedBlocks {
             from_slot,
+            head,
             blocks: Vec::new(),
             read_until: from_slot,
         }
@@ -127,9 +132,19 @@ impl LinkedBlocks {
             None => true,
         };
         if is_missing_parent {
-            // The server that answered for it hasn't got it yet.
-            return Err(SourceFailure::BehindHead {
-                block_number: block_u32(next.parent_slot),
+            let slot = next.parent_slot;
+            return Err(if slot + MAX_SLOTS_BEHIND_HEAD < self.head {
+                SourceFailure::WrongSourceForQuery {
+                    message: format!(
+                        "The RPC provider has no block of slot {slot}, though a later one is \
+                         built on it. Use an RPC with the chain's full history"
+                    ),
+                }
+            } else {
+                // The server that answered for it hasn't got it yet.
+                SourceFailure::BehindHead {
+                    block_number: block_u32(slot),
+                }
             });
         }
         // The last block may be the one the chain left.
@@ -203,7 +218,7 @@ impl SvmRpcClient {
             .collect();
         while let Some(read) = reads.next().await {
             if let Some(block) = read? {
-                self.check_link(linked, &block)?;
+                self.check_link_or_forget_blocks(linked, &block)?;
                 linked.read_until = block.slot + 1;
                 linked.blocks.push(block);
             }
@@ -216,7 +231,11 @@ impl SvmRpcClient {
     }
 
     /// Blocks that don't link are read again, not taken from the ones kept.
-    fn check_link(&self, linked: &mut LinkedBlocks, next: &BlockRows) -> Result<(), SourceFailure> {
+    fn check_link_or_forget_blocks(
+        &self,
+        linked: &mut LinkedBlocks,
+        next: &BlockRows,
+    ) -> Result<(), SourceFailure> {
         linked.check_link(next).inspect_err(|_| self.blocks.clear())
     }
 
@@ -239,7 +258,7 @@ impl SvmRpcClient {
         if let Some(&slot) = after.first()
             && let Some(next) = self.blocks.read(slot, Detail::Header).await?
         {
-            return self.check_link(linked, &next);
+            return self.check_link_or_forget_blocks(linked, &next);
         }
         Err(SourceFailure::BehindHead {
             block_number: block_u32(linked.read_until),
@@ -251,7 +270,7 @@ impl SvmRpcClient {
     async fn read_block_hashes(&self, block_numbers: &[u32]) -> Result<Page, SourceFailure> {
         let mut page = PageData::new(Ecosystem::Svm);
         if let (Some(&from), Some(&to)) = (block_numbers.iter().min(), block_numbers.iter().max()) {
-            let mut linked = LinkedBlocks::from(u64::from(from));
+            let mut linked = LinkedBlocks::new(u64::from(from), u64::from(to));
             self.read_range(&mut linked, u64::from(to), Detail::Header)
                 .await?;
             let mut rows = page.blocks.builder();
@@ -326,7 +345,7 @@ impl SvmRpcClient {
             .to_block
             .map_or(page_end, |to_slot| to_slot.min(page_end));
 
-        let mut linked = LinkedBlocks::from(from_slot);
+        let mut linked = LinkedBlocks::new(from_slot, known_height);
         if let Err(failure) = self.read_range(&mut linked, to_slot, detail).await
             && linked.read_until == from_slot
         {

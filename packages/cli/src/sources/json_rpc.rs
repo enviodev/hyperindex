@@ -296,11 +296,17 @@ impl Response {
             is_gzip,
             body,
         } = self;
-        let bytes = decompressed(body, is_gzip).map_err(|err| {
-            RpcError::MalformedResponse(
-                anyhow::Error::new(err).context(format!("decompress {method} response body")),
-            )
-        })?;
+        let bytes = match decompressed(body, is_gzip) {
+            Ok(bytes) => bytes,
+            // A gateway's error may be empty yet marked as compressed. Its
+            // status says what went wrong.
+            Err(_) if !status.is_success() => bytes::Bytes::new(),
+            Err(err) => {
+                return Err(RpcError::MalformedResponse(
+                    anyhow::Error::new(err).context(format!("decompress {method} response body")),
+                ));
+            }
+        };
         // Providers report JSON-RPC errors under non-200 statuses too (e.g.
         // 429/400), so parse the body first and fall back to the HTTP status
         // only when there's no JSON-RPC envelope to read. A 429 is still
@@ -402,9 +408,9 @@ mod tests {
 
     #[test]
     fn reads_an_answer_compressed_or_not_and_an_error_from_neither() {
-        let read = |body: &[u8], is_gzip: bool| {
+        let read_with_status = |status, body: &[u8], is_gzip: bool| {
             Response {
-                status: reqwest::StatusCode::OK,
+                status,
                 retry_after_millis: None,
                 is_gzip,
                 body: body.to_vec().into(),
@@ -412,6 +418,8 @@ mod tests {
             .read::<Option<u64>>("getBlock")
             .map_err(|error| error.to_string())
         };
+        let read =
+            |body: &[u8], is_gzip: bool| read_with_status(reqwest::StatusCode::OK, body, is_gzip);
         // Servers may compress a body in several parts.
         let gzipped: Vec<u8> = [&br#"{"jsonrpc":"2.0","#[..], br#""result":7}"#]
             .into_iter()
@@ -431,6 +439,7 @@ mod tests {
                     br#"{"result":7,"error":{"code":-32000,"message":"busy"}}"#,
                     false
                 ),
+                read_with_status(reqwest::StatusCode::TOO_MANY_REQUESTS, b"", true),
             ],
             [
                 Ok(Some(7)),
@@ -441,6 +450,7 @@ mod tests {
                         .to_string()
                 ),
                 Err("JSON-RPC error -32000: busy".to_string()),
+                Err("rate limited: HTTP 429 Too Many Requests for getBlock: ".to_string()),
             ]
         );
     }
