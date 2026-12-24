@@ -155,7 +155,7 @@ rpc:
   - url: ${ENVIO_RPC_URL:-${ENVIO_FALLBACK_RPC_URL}}  # nested: fall back to another var
 ```
 
-Works in any string value in config. Set via the project's `.env` file (the directory `-d` names, else the current one) or the shell environment, which wins; handlers read the same values from `process.env`. The default after `:-` (or `-`) may itself be a `${...}` expression and is only resolved when the default is actually used.
+Works in any string value in config. Set via the project's `.env` file (the directory `--directory` names, else the current one) or the shell environment, which wins; handlers read the same values from `process.env`. The default after `:-` (or `-`) may itself be a `${...}` expression and is only resolved when the default is actually used.
 
 **IMPORTANT:** All environment variables MUST use the `ENVIO_` prefix (e.g., `ENVIO_RPC_URL`, not `RPC_URL`). The hosted service requires the `ENVIO_` prefix. Variables without it will not be available at runtime.
 

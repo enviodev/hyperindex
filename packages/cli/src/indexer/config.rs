@@ -97,7 +97,7 @@ pub(crate) struct StartupConfig {
     pub envio_info: Value,
     pub lowercase_addresses: bool,
     pub has_clickhouse: bool,
-    /// The operator's `-d` / `--config` flags, repeated in every command
+    /// The operator's `--directory` / `--config` flags, repeated in every command
     /// printed for them to run next.
     pub project_flags: String,
 }
@@ -1210,7 +1210,7 @@ chains:
         let config = config_of(TWO_CHAINS, "type Counter { id: ID! }", |settings| {
             settings.isolated_chains = Some(vec![137]);
             settings.command = RunCommand::Dev;
-            settings.project_flags = "-d sub".to_string();
+            settings.project_flags = "--directory sub".to_string();
         });
         let startup = &config.startup;
         assert_eq!(
@@ -1226,7 +1226,7 @@ chains:
                 config.sources.keys().copied().collect::<Vec<_>>(),
             ),
             (
-                "envio start -d sub".to_string(),
+                "envio start --directory sub".to_string(),
                 Ecosystem::Evm,
                 vec![Chain {
                     id: 137,

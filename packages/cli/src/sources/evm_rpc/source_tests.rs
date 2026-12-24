@@ -9,8 +9,9 @@ use crate::address_store::{AddressSet, AddressStore};
 use crate::chain_buffer::page::Page;
 use crate::chain_buffer::walk::Item;
 use crate::ecosystems::evm::fields::BlockField;
+use crate::ecosystems::evm::log_filter::LogFilter;
+use crate::ecosystems::evm::log_filter::test_support::{topic0, topics};
 use crate::ecosystems::evm::registration::{OnEventRegistrationInput, ParamCell, ParamMeta};
-use crate::ecosystems::evm::topic_filter::TopicFilterInput;
 use crate::sources::failure::SourceFailure;
 use crate::sources::source::{ItemsQuery, RpcSyncOptions, Source};
 use crate::sources::testing::chain_sources::{
@@ -171,12 +172,8 @@ mod event_pages {
                 param("to", "address", true),
                 param("value", "uint256", false),
             ],
-            topic_filters: vec![TopicFilterInput {
-                topic0: Some(vec![TRANSFER.to_string()]),
-                topic1: Some(vec![]),
-                topic2: Some(vec![]),
-                topic3: Some(vec![]),
-            }],
+            joined_filter: Default::default(),
+            log_filters: [topic0(TRANSFER)].into(),
             block_fields: vec![],
             transaction_fields: vec![],
         }
@@ -688,12 +685,14 @@ mod event_pages {
                     is_wildcard,
                     depends_on_addresses: !is_wildcard || topic1.is_none(),
                     params: vec![],
-                    topic_filters: vec![TopicFilterInput {
-                        topic0: Some(vec![sighash(&format!("0{}", index + 1))]),
+                    joined_filter: Default::default(),
+                    log_filters: [topics([
+                        Some(vec![sighash(&format!("0{}", index + 1))]),
                         topic1,
-                        topic2: Some(vec![]),
-                        topic3: Some(vec![]),
-                    }],
+                        Some(vec![]),
+                        Some(vec![]),
+                    ])]
+                    .into(),
                     ..transfer()
                 }
             };
@@ -782,12 +781,8 @@ mod field_selection {
             depends_on_addresses: true,
             start_block: None,
             params: vec![],
-            topic_filters: vec![TopicFilterInput {
-                topic0: Some(vec![TRANSFER.to_string()]),
-                topic1: Some(vec![]),
-                topic2: Some(vec![]),
-                topic3: Some(vec![]),
-            }],
+            joined_filter: Default::default(),
+            log_filters: [topic0(TRANSFER)].into(),
             block_fields,
             transaction_fields,
         }
@@ -1139,7 +1134,7 @@ mod contract {
         index: u32,
         contract_name: &str,
         sighash: &str,
-        topic_filters: Vec<TopicFilterInput>,
+        log_filters: Vec<LogFilter>,
     ) -> OnEventRegistrationInput {
         OnEventRegistrationInput {
             index: index.into(),
@@ -1151,18 +1146,10 @@ mod contract {
             depends_on_addresses: true,
             start_block: None,
             params: vec![],
-            topic_filters,
+            joined_filter: Default::default(),
+            log_filters: log_filters.into(),
             block_fields: vec![BlockField::Number],
             transaction_fields: vec![],
-        }
-    }
-
-    fn topic0(sighash: &str) -> TopicFilterInput {
-        TopicFilterInput {
-            topic0: Some(vec![sighash.to_string()]),
-            topic1: Some(vec![]),
-            topic2: Some(vec![]),
-            topic3: Some(vec![]),
         }
     }
 
@@ -1615,16 +1602,22 @@ mod contract {
                     components: None,
                 },
             ],
-            topic_filters: vec![
-                TopicFilterInput {
-                    topic1: Some(vec![filter1.clone()]),
-                    ..topic0(SIGHASH)
-                },
-                TopicFilterInput {
-                    topic2: Some(vec![filter2.clone()]),
-                    ..topic0(SIGHASH)
-                },
-            ],
+            joined_filter: Default::default(),
+            log_filters: [
+                topics([
+                    Some(vec![SIGHASH.to_string()]),
+                    Some(vec![filter1.clone()]),
+                    Some(vec![]),
+                    Some(vec![]),
+                ]),
+                topics([
+                    Some(vec![SIGHASH.to_string()]),
+                    Some(vec![]),
+                    Some(vec![filter2.clone()]),
+                    Some(vec![]),
+                ]),
+            ]
+            .into(),
             ..event(0, "ERC20", SIGHASH, vec![])
         };
         let mut matching_both = log("0x2");

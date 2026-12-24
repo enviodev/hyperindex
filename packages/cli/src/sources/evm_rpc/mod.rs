@@ -21,6 +21,7 @@ use crate::chain_buffer::tables::evm::{LogView, log_column};
 use crate::chain_buffer::tables::table::make_key;
 use crate::chain_buffer::{ChainBuffer, Ecosystem, EvmRegistrations, Shared};
 use crate::ecosystems::evm::fields::BlockField;
+use crate::ecosystems::evm::log_filter::LogContent;
 use crate::ecosystems::evm::rpc_fields::{self, parse_hex_u64};
 use crate::logger::{BoundLogger, Level};
 use crate::sources::failure::{ClientError, SourceFailure, block_u32};
@@ -141,9 +142,12 @@ impl MatchedLog {
         LogView {
             block_number: self.block_number,
             address: &self.address,
-            topics: std::array::from_fn(|position| {
-                self.topics.get(position).map(|topic| topic.as_slice())
-            }),
+            content: LogContent {
+                topics: std::array::from_fn(|position| {
+                    self.topics.get(position).map(|topic| topic.as_slice())
+                }),
+                data: &self.data,
+            },
         }
     }
 }

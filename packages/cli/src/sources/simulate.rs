@@ -32,6 +32,7 @@ use crate::chain_buffer::{ChainBuffer, Ecosystem, RegistrationsInput, Shared};
 use crate::clock::Clock;
 use crate::ecosystems::evm::fields::EvmTxField;
 use crate::ecosystems::evm::log_encoder::encode_log;
+use crate::ecosystems::evm::log_filter::LogContent;
 use crate::ecosystems::simulated_value::{
     self as value, PlaceholderAddresses, ValueError, ValueResult, at_index, at_key,
 };
@@ -350,15 +351,19 @@ fn matched_registrations(shared: &Shared, row: &EventRow) -> anyhow::Result<Vec<
             block_number,
             address,
             topics,
+            data,
             ..
         } => {
             let evm = shared.evm()?;
             let view = LogView {
                 block_number: *block_number,
                 address,
-                topics: std::array::from_fn(|position| {
-                    topics.get(position).map(|topic| topic.as_slice())
-                }),
+                content: LogContent {
+                    topics: std::array::from_fn(|position| {
+                        topics.get(position).map(|topic| topic.as_slice())
+                    }),
+                    data,
+                },
             };
             let mut matched = Vec::new();
             evm.matcher
