@@ -529,12 +529,12 @@ describe("A reorg", () => {
         Some((Promise.make((resolve, _) => endRead := resolve), () => endRead.contents()))
       let resumed = await indexer.restart()
       source.resolveGetHeightOrThrow(301)
+      source.reorg(~fromBlock=102)
       await source.expectItemsQueries([
         {
           reply: Respond({
             items: [],
             latestFetchedBlockNumber: 301,
-            prevRangeLastBlock: {blockNumber: 300, blockHash: `0x300a`},
           }),
         },
       ])
@@ -545,22 +545,12 @@ describe("A reorg", () => {
         await Scenario.waitUntil(
           () =>
             rollbackLanded.contents->Option.isNone ||
-            source.getBlockHashesCalls->Utils.Array.notEmpty ||
+            source.hasPendingBlockHashLookups() ||
             source.pendingItemsQueries->Array.some(query => query.fromBlock <= 301),
           ~message="the rollback to ask the source or write",
         )
-        if source.getBlockHashesCalls->Utils.Array.notEmpty {
-          let requested = source.getBlockHashesCalls->Array.copy->Array.flat
-          source.getBlockHashesCalls->Utils.Array.clearInPlace
-          source.resolveGetBlockHashes(
-            requested->Array.map((blockNumber): ScriptedSource.blockData => {
-              blockNumber,
-              blockHash: blockNumber <= 101
-                ? `0x${blockNumber->Int.toString}`
-                : `0x${blockNumber->Int.toString}a`,
-              blockTimestamp: blockNumber,
-            }),
-          )
+        if source.hasPendingBlockHashLookups() {
+          source.answerBlockHashLookups()
         }
         source.pendingItemsQueries
         ->Array.filter(query => query.fromBlock <= 301)
@@ -615,28 +605,19 @@ describe("A reorg", () => {
       await indexer.advanceTime(0)
       let release = ref(() => ())
       firstRollbackWrite := Some(Promise.make((resolve, _) => release := resolve))
-      // Answers the source as a chain whose block hashes `hashOf` gives, until
-      // `isDone`. By hand: the held write keeps the run from looking idle,
+      // Answers from the source's chain until `isDone`. By hand: the held write keeps the run from looking idle,
       // which `Scenario.driveRollback` waits for.
-      let answer = async (~hashOf, ~head, ~refetched, ~isDone, ~message) =>
+      let answer = async (~head, ~refetched, ~isDone, ~message) =>
         while !isDone() {
           await Scenario.waitUntil(
             () =>
               isDone() ||
-              source.getBlockHashesCalls->Utils.Array.notEmpty ||
+              source.hasPendingBlockHashLookups() ||
               source.pendingItemsQueries->Array.some(query => query.fromBlock <= head),
             ~message,
           )
-          if source.getBlockHashesCalls->Utils.Array.notEmpty {
-            let requested = source.getBlockHashesCalls->Array.copy->Array.flat
-            source.getBlockHashesCalls->Utils.Array.clearInPlace
-            source.resolveGetBlockHashes(
-              requested->Array.map((blockNumber): ScriptedSource.blockData => {
-                blockNumber,
-                blockHash: `0x${blockNumber->Int.toString}${hashOf(blockNumber)}`,
-                blockTimestamp: blockNumber,
-              }),
-            )
+          if source.hasPendingBlockHashLookups() {
+            source.answerBlockHashLookups()
           }
           source.pendingItemsQueries
           ->Array.filter(query => query.fromBlock <= head)
@@ -656,37 +637,34 @@ describe("A reorg", () => {
         }
       // The first reorg replays block 150, whose delivery its write saves.
       source.resolveGetHeightOrThrow(301)
+      source.reorg(~fromBlock=102)
       await source.expectItemsQueries([
         {
           reply: Respond({
             items: [],
             latestFetchedBlockNumber: 301,
-            prevRangeLastBlock: {blockNumber: 300, blockHash: `0x300a`},
           }),
         },
       ])
       await answer(
-        ~hashOf=block => block <= 101 ? "" : "a",
         ~head=301,
         ~refetched=[set(~block=150, ~id="c", ~value=1n)],
         ~isDone=() => firstRollbackWriteHeld.contents,
         ~message="the first rollback's write",
       )
-      // A second reorg, past block 120, is found while that write is held. It
-      // rolls back to block 102, the nearest one the run kept a hash for.
+      // A second reorg, past block 120, is found while that write is held.
       source.resolveGetHeightOrThrow(302)
+      source.reorg(~fromBlock=121)
       await source.expectItemsQueries([
         {
           fromBlock: 302,
           reply: Respond({
             items: [],
             latestFetchedBlockNumber: 302,
-            prevRangeLastBlock: {blockNumber: 301, blockHash: `0x301b`},
           }),
         },
       ])
       await answer(
-        ~hashOf=block => block <= 120 ? "" : "b",
         ~head=302,
         ~refetched=[],
         ~isDone=() => indexer.isPreparingRollback(),
@@ -695,27 +673,26 @@ describe("A reorg", () => {
       // The second rollback waits for the held write.
       release.contents()
       await answer(
-        ~hashOf=block => block <= 120 ? "" : "b",
         ~head=302,
         ~refetched=[],
         ~isDone=() =>
           !indexer.isResolvingReorg() &&
           !indexer.isMoving() &&
-          source.getBlockHashesCalls->Utils.Array.isEmpty &&
+          !source.hasPendingBlockHashLookups() &&
           !(source.pendingItemsQueries->Array.some(query => query.fromBlock <= 302)),
         ~message="the second rollback",
       )
       await indexer.waitUntilIdle()
       await indexer.advanceTime(5000)
       t.expect((readState().attempts, await indexer->statuses)).toEqual((
-        ["notify:a@50", "notify:a@200", "notify:b@210", "rollback:101", "rollback:102"],
+        ["notify:a@50", "notify:a@200", "notify:b@210", "rollback:101", "rollback:120"],
         [
           notifyRow(~id="a", ~block=50, "succeeded"),
           notifyRow(~id="a", ~block=200, "succeeded"),
           notifyRow(~id="b", ~block=210, "succeeded"),
           rollbackRow(~toBlock=101, "succeeded"),
           notifyRow(~id="c", ~block=150, "rolled_back"),
-          rollbackRow(~toBlock=102, "succeeded"),
+          rollbackRow(~toBlock=120, "succeeded"),
         ],
       ))
     },
@@ -924,12 +901,12 @@ describe("A reorg", () => {
       await Scenario.reorgAbove(~indexer, ~source, ~head=301, ~validUpTo=101)
       await indexer.advanceTime(5000)
       t.expect((readState().sent, await indexer->statuses)).toEqual((
-        ["notify:a@50", "notify:a@200", "notify:b@210", "rollback:200", "rollback:102"],
+        ["notify:a@50", "notify:a@200", "notify:b@210", "rollback:205", "rollback:102"],
         [
           notifyRow(~id="a", ~block=50, "succeeded"),
           notifyRow(~id="a", ~block=200, "succeeded"),
           notifyRow(~id="b", ~block=210, "succeeded"),
-          rollbackRow(~toBlock=200, "succeeded"),
+          rollbackRow(~toBlock=205, "succeeded"),
           rollbackRow(~toBlock=102, "succeeded"),
         ],
       ))
@@ -977,20 +954,16 @@ describe("A reorg", () => {
       // Chain 10's delivery failed and backs off for a second. Chain 1 reorgs
       // back to block 100, and its rollback waits for a batch to carry it.
       source10.dropPendingCalls()
-      let reorgsBefore = source1.reorgCallCount()
+      source1.reorg(~fromBlock=101)
       await source1.expectItemsQueries([
         {
           coversBlock: 103,
           reply: Respond({
             items: [],
-            prevRangeLastBlock: {blockNumber: 102, blockHash: "0x102a"},
           }),
         },
       ])
-      await Scenario.waitUntil(
-        () => source1.reorgCallCount() > reorgsBefore,
-        ~message="the rollback's depth search to start",
-      )
+      await source1.expectBlockHashLookup({fromBlock: 101, toBlock: 101})
       await indexer.getRollbackReadyPromise()
       await indexer.advanceTime(1000)
       t.expect(readState().attempts).toEqual(["notify:a@102", "notify:x@102 on 10"])
@@ -1032,20 +1005,16 @@ describe("A reorg", () => {
       // Chain 10's delivery failed and backs off for a second. Chain 1 reorgs
       // back to block 100, and its rollback waits for a batch to carry it.
       source10.dropPendingCalls()
-      let reorgsBefore = source1.reorgCallCount()
+      source1.reorg(~fromBlock=101)
       await source1.expectItemsQueries([
         {
           coversBlock: 103,
           reply: Respond({
             items: [],
-            prevRangeLastBlock: {blockNumber: 102, blockHash: "0x102a"},
           }),
         },
       ])
-      await Scenario.waitUntil(
-        () => source1.reorgCallCount() > reorgsBefore,
-        ~message="the rollback's depth search to start",
-      )
+      await source1.expectBlockHashLookup({fromBlock: 101, toBlock: 101})
       await indexer.getRollbackReadyPromise()
       await indexer.advanceTime(1000)
       t.expect(readState().sent).toEqual(["notify:a@102", "notify:x@101 on 10"])
@@ -1083,22 +1052,16 @@ describe("A reorg", () => {
       ])
       await indexer.getBatchWritePromise()
       // Chain 1 reorgs back to block 100 and its onRollback delivery hangs.
-      let reorgsBefore = source1.reorgCallCount()
+      source1.reorg(~fromBlock=101)
       await source1.expectItemsQueries([
         {
           coversBlock: 103,
           reply: Respond({
             items: [],
-            prevRangeLastBlock: {blockNumber: 102, blockHash: "0x102a"},
           }),
         },
       ])
-      await Scenario.waitUntil(
-        () => source1.reorgCallCount() > reorgsBefore,
-        ~message="the rollback's depth search to start",
-      )
-      // Block 102 was the only one hashed, so the depth search falls back to
-      // the threshold's lower edge without a lookup.
+      await source1.expectBlockHashLookup({fromBlock: 101, toBlock: 101})
       await indexer.getRollbackReadyPromise()
       await source10.expectItemsQueries([
         {

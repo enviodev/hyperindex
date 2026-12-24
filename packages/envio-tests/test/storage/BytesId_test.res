@@ -145,7 +145,6 @@ let rollback = async (
       reply: Respond({
         items: [tokenItem(~block=101, async context => context.token.set({id: restored}))],
         latestFetchedBlockNumber: 101,
-        latestFetchedBlockHash: "0x0101",
       }),
     },
   ])
@@ -161,27 +160,23 @@ let rollback = async (
           }),
         ],
         latestFetchedBlockNumber: 102,
-        latestFetchedBlockHash: "0x0102",
       }),
     },
   ])
   await indexer.getBatchWritePromise()
   let beforeReorg: array<token<'id>> = await indexer.query("Token")
 
+  source.reorg(~fromBlock=102)
   await source.expectItemsQueries([
     {
       coversBlock: 103,
       reply: Respond({
         items: [],
-        prevRangeLastBlock: {blockNumber: 102, blockHash: "0x102a"},
       }),
     },
     {partitionId: "0", reply: LeavePending},
   ])
-  await source.expectBlockHashLookup({
-    blockNumbers: [101],
-    reply: [{blockNumber: 101, blockHash: "0x0101", blockTimestamp: 101}],
-  })
+  await source.expectBlockHashLookup({fromBlock: 101, toBlock: 101})
   await indexer.getRollbackReadyPromise()
   // The rollback diff is written with the next batch.
   await source.expectItemsQueries([
@@ -190,7 +185,6 @@ let rollback = async (
       reply: Respond({
         items: [],
         latestFetchedBlockNumber: 102,
-        latestFetchedBlockHash: "0x0102",
       }),
     },
   ])

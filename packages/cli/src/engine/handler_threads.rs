@@ -12,7 +12,6 @@ use super::out_of_memory::CANNOT_MOVE_MESSAGE;
 use super::process::{HandlerThread, Lifetime, NextBatch};
 use super::state::IndexerState;
 use super::tasks::{Failure, Lent, Task};
-use crate::fetching::chain::fetch_ceiling;
 use crate::logger::Level;
 use crate::process_resources::FULL_MEMORY;
 
@@ -281,7 +280,7 @@ impl IndexerState {
     /// The events the chain still has to index, as its density so far says.
     fn events_left(&self, lent: &Lent, chain_index: usize) -> f64 {
         let chain_state = &self.chains[chain_index];
-        let last_block = fetch_ceiling(&chain_state.fetch);
+        let last_block = chain_state.fetch.fetch_ceiling();
         #[expect(clippy::cast_precision_loss, reason = "an estimate")]
         let blocks_left = 0.max(last_block - chain_state.processing_block_number) as f64;
         (blocks_left * chain_state.chain_density.unwrap_or(0.))

@@ -42,7 +42,7 @@ use crate::fetching::fetch_state::SeedRows;
 use crate::fetching::source_manager_js::{SourceTiming, timing};
 use crate::logger::{BoundLogger, Level, Logger};
 use crate::sources::testing::scripted_source::{ScriptedSource, scripted_sources_by_chain};
-use crate::storage::effect_cache::CacheEvent;
+use crate::storage::effect_cache::{CacheEvent, EffectCache};
 use crate::storage::types::{
     Addresses, Frontier, ReorgCheckpoint, ResumedChain, ResumedEffects, Sequence,
 };
@@ -65,7 +65,8 @@ pub(crate) struct MakeOptions {
     /// Where a test points the storage instead of where the environment
     /// says.
     pub storage: Option<StorageOverrides>,
-    /// Wipes the storage first: `envio start -r`.
+    /// Wipes the storage first: `envio start --restart`. An isolated config's run
+    /// wipes only its own chains: `envio start --chain <id> --restart`.
     pub reset: bool,
     /// How long a `latest` start block waits on a chain that won't answer.
     /// Defaults to `UntilItAnswers`, or `Once` for a migration.
@@ -836,6 +837,15 @@ struct ServiceStartup {
     logger: BoundLogger,
 }
 
+impl ServiceStartup {
+    async fn upload_saved_caches(&self, wanted: impl Fn(&EffectCache) -> bool) -> Result<()> {
+        let report = |event: CacheEvent| event.log(&self.logger, &self.cache_dir);
+        self.storage
+            .upload_effect_cache(&self.cache_dir, wanted, &report)
+            .await
+    }
+}
+
 impl StartupStorage for ServiceStartup {
     async fn holding(&self) -> Result<Holding> {
         self.storage.holding().await
@@ -874,14 +884,21 @@ impl StartupStorage for ServiceStartup {
     }
 
     async fn upload_effect_cache(&self) -> Result<()> {
-        let report = |event: CacheEvent| event.log(&self.logger, &self.cache_dir);
-        self.storage
-            .upload_effect_cache(&self.cache_dir, &report)
-            .await
+        self.upload_saved_caches(|_| true).await
     }
 
     async fn add_chain(&self, input: AddChain) -> Result<()> {
         self.storage.add_chain(input).await
+    }
+
+    async fn reset_chains(&self, inputs: Vec<AddChain>) -> Result<()> {
+        let chain_ids = inputs
+            .iter()
+            .map(|input| input.chain.id)
+            .collect::<Vec<_>>();
+        self.storage.reset_chains(&inputs).await?;
+        self.upload_saved_caches(|cache| cache.belongs_to(&chain_ids))
+            .await
     }
 
     async fn resume(&self, chain_ids: &[i64]) -> Result<Resumed> {

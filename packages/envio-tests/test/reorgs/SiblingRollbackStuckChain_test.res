@@ -187,13 +187,13 @@ describe("Sibling-chain rollback with an in-flight query", () => {
     // Reorg on the sibling chain: block 300 comes back with a different hash.
     sibling.setAutoHeight(301)
     let reorgsBefore = sibling.reorgCallCount()
+    sibling.reorg(~fromBlock=201)
     await sibling.expectItemsQueries([
       {
         fromBlock: 301,
         reply: Respond({
           items: [],
           latestFetchedBlockNumber: 301,
-          prevRangeLastBlock: {blockNumber: 300, blockHash: "0x300a"},
         }),
       },
     ])
@@ -211,11 +211,8 @@ describe("Sibling-chain rollback with an in-flight query", () => {
         reply: Respond({items: [], latestFetchedBlockNumber: 301}),
       },
     ])
-    // The depth search asks about block 200, which the source still agrees with.
-    await sibling.expectBlockHashLookup({
-      blockNumbers: [200],
-      reply: [{blockNumber: 200, blockHash: "0x200", blockTimestamp: 200}],
-    })
+    // Blocks up to 200 are still on the source's chain.
+    await sibling.expectBlockHashLookup({fromBlock: 102, toBlock: 299})
     await indexer.getRollbackReadyPromise()
 
     let progressAfterRollback = await victimProgress(indexer)
@@ -425,13 +422,13 @@ describe("Sibling-chain rollback with a retired partition in flight", () => {
       let dropped = victim.pendingItemsQueries->Array.copy
       sibling.setAutoHeight(1001)
       let reorgsBefore = sibling.reorgCallCount()
+      sibling.reorg(~fromBlock=802)
       await sibling.expectItemsQueries([
         {
           fromBlock: 1001,
           reply: Respond({
             items: [],
             latestFetchedBlockNumber: 1001,
-            prevRangeLastBlock: {blockNumber: 1000, blockHash: "0x1000a"},
           }),
         },
       ])
@@ -439,6 +436,7 @@ describe("Sibling-chain rollback with a retired partition in flight", () => {
         () => sibling.reorgCallCount() > reorgsBefore,
         ~message="the sibling's reorg to be detected",
       )
+      await sibling.expectBlockHashLookup({fromBlock: 802, toBlock: 999})
       await indexer.getRollbackReadyPromise()
 
       victim.setAutoHeight(1002)

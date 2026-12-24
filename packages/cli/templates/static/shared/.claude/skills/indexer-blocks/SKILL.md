@@ -80,6 +80,6 @@ In `createTestIndexer`, give the fields of a block as its own simulate item: `si
 - No events or contract address required
 - The handler context has the same entity API as event handlers
 - With `disable_default_cross_chain: true` (the default for new indexers) a row is keyed by `(id, chainId)`, so a block number alone is a unique id. Without the flag, or on a `@crossChain` entity, prefix the id with `${context.chain.id}-` so two chains don't write the same row
-- For per-event startBlock (not stride), use `indexer.onEvent` with `where.block.number._gte` (see `indexer-filters`). Event filters accept `_gte` only; `_lte`/`_every` are reserved for `onBlock`.
+- For per-event startBlock (not stride), use `indexer.onEvent` with `where.block.number._gte` (see `indexer-filters`). There `number` takes `_gte` only; `_lte`/`_every` are reserved for `onBlock`.
 
 > If something is unclear, use the `envio-docs` skill to search and read the latest documentation.

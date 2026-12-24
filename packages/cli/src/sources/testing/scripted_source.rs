@@ -5,10 +5,12 @@
 //! arrives as a plain [`ScriptedQuery`]. The test answers with the items it
 //! scripts, and the source routes them to the chain's registrations as a real
 //! source would: by the event an item names, the partition's addresses and the
-//! client filter's gate. A production source never comes through here.
+//! client filter's gate. It reports the block hashes a real source does, all
+//! from one chain that only the test's `reorg` rewrites. A production source
+//! never comes through here.
 
 use parking_lot::Mutex;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, OnceLock};
 
@@ -19,10 +21,11 @@ use napi_derive::napi;
 use tokio::sync::oneshot;
 
 use crate::address_store::{AddressSet, AddressStore};
-use crate::chain_buffer::Shared;
 use crate::chain_buffer::decoded::DecodedEvent;
 use crate::chain_buffer::page::{ObservedBlock, Page, PageData};
+use crate::chain_buffer::schedule::reaches_reorgable_blocks;
 use crate::chain_buffer::simulate_evm::push_simulated_transaction;
+use crate::chain_buffer::{Ecosystem, Shared};
 use crate::clock::{Clock, ClockHandle};
 use crate::indexer::registration::RegistrationNames;
 use crate::js_thread::{Delivery, JsCallback, JsThread, run_woken};
@@ -107,10 +110,10 @@ pub struct ScriptedItemsReply {
     /// As a JSON-RPC node spells them.
     pub transactions: Vec<serde_json::Map<String, serde_json::Value>>,
     pub latest_fetched_block_number: u32,
+    /// Set only by a reply that contradicts the source's own chain.
     pub latest_fetched_block_hash: Option<String>,
-    /// The block before the range, which the store checks the range against.
-    /// Defaults to `from_block - 1` with its scripted hash.
-    pub prev_range_last_block: Option<ScriptedBlockHash>,
+    /// The first block each reorg of the source's chain replaced, oldest first.
+    pub reorged_from: Vec<u32>,
 }
 
 /// What the fetch loop asks of a scripted source. Each call but the last
@@ -292,8 +295,14 @@ pub(crate) fn scripted_block_hash(hash: &str) -> String {
     format!("0x{digits:0>64}")
 }
 
-fn number_hash(block_number: u32) -> String {
-    scripted_block_hash(&block_number.to_string())
+/// The hash of a block on a chain that `reorged_from` rewrote: its number, with
+/// a letter for the last reorg that replaced it, `a` for the first.
+pub(crate) fn block_hash_after_reorgs(block_number: u32, reorged_from: &[u32]) -> String {
+    let suffix = match reorged_from.iter().rposition(|from| *from <= block_number) {
+        Some(reorg) => ["a", "b", "c", "d", "e", "f"][reorg % 6].repeat(reorg / 6 + 1),
+        None => String::new(),
+    };
+    format!("0x{block_number}{suffix}")
 }
 
 /// Routes `reply`'s items to the chain's registrations and builds the page a
@@ -317,29 +326,37 @@ fn build_items_page(
         block_hash: Some(block_hash),
         block_timestamp: timestamp.map(i64::from),
     };
-    match &reply.prev_range_last_block {
-        Some(block) => observed.push(block_of(
-            block.block_number,
-            scripted_block_hash(&block.block_hash),
-            None,
-        )),
-        None if query.from_block > 0 => observed.push(block_of(
-            query.from_block - 1,
-            number_hash(query.from_block - 1),
-            None,
-        )),
-        None => {}
+    let hash_of = |block_number| {
+        scripted_block_hash(&block_hash_after_reorgs(block_number, &reply.reorged_from))
+    };
+    // Only an EVM response names the parent of the range it read.
+    if let Some(parent) = query.from_block.checked_sub(1)
+        && ecosystem == Ecosystem::Evm
+    {
+        observed.push(block_of(parent, hash_of(parent), None));
     }
     observed.push(block_of(
         latest,
         reply
             .latest_fetched_block_hash
             .as_deref()
-            .map_or_else(|| number_hash(latest), scripted_block_hash),
+            .map_or_else(|| hash_of(latest), scripted_block_hash),
         Some(latest),
     ));
     // A real source returns the header of every block a matched item came
-    // from, so reorg detection sees the blocks items landed on.
+    // from, and of every block of a range that can still be reorged. Fuel
+    // doesn't reorg, and its source reads no more blocks at the head.
+    let reads_every_block = ecosystem != Ecosystem::Fuel
+        && reaches_reorgable_blocks(
+            query.to_block.map(i64::from),
+            query.reorgable_from.map(i64::from),
+        );
+    let every_block = reads_every_block
+        .then_some(query.from_block..=latest)
+        .into_iter()
+        .flatten();
+    let mut observed_numbers: HashSet<i64> =
+        observed.iter().map(|block| block.block_number).collect();
     let transaction_blocks = reply
         .transactions
         .iter()
@@ -357,14 +374,12 @@ fn build_items_page(
         .map(|item| item.block_number)
         .chain(reply.blocks.iter().map(|block| block.block_number))
         .chain(transaction_blocks)
+        .chain(every_block)
     {
-        if !observed
-            .iter()
-            .any(|block| block.block_number == i64::from(block_number))
-        {
+        if observed_numbers.insert(i64::from(block_number)) {
             observed.push(block_of(
                 block_number,
-                number_hash(block_number),
+                hash_of(block_number),
                 Some(block_number),
             ));
         }

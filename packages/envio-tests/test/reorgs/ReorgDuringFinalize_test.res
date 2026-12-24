@@ -98,26 +98,22 @@ describe("A reorg detected while the indexes are built", () => {
 
       // Block 300 comes back with a different hash while the build waits.
       source.resolveGetHeightOrThrow(301)
+      source.reorg(~fromBlock=101)
       await source.expectItemsQueries([
         {
           fromBlock: 301,
           reply: Respond({
             items: [],
             latestFetchedBlockNumber: 301,
-            prevRangeLastBlock: {blockNumber: 300, blockHash: "0x300a"},
           }),
         },
       ])
-      await Scenario.waitUntil(
-        () => source.getBlockHashesCalls->Utils.Array.notEmpty,
-        ~message="the reorg depth lookup",
-      )
+      await Scenario.waitUntil(source.hasPendingBlockHashLookups, ~message="the reorg depth lookup")
 
       let _: array<unknown> = await lock->Sql.queryForTests("COMMIT;")
       await Scenario.driveRollback(
         ~indexer,
         ~source,
-        ~validUpTo=100,
         ~refetched=[setCounter(~block=250, ~count=5n)],
       )
 

@@ -7,7 +7,7 @@ use super::{
     },
     numeric::Precision,
 };
-use crate::{config_parsing::chain_helpers::Network, utils::text::Capitalize};
+use crate::config_parsing::chain_helpers::Network;
 use anyhow::{Result, anyhow};
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -322,7 +322,7 @@ pub(crate) struct SvmConfig<'a> {
     pub(crate) programs: BTreeMap<&'a str, ContractConfig>,
 }
 
-#[derive(Serialize, Debug)]
+#[derive(Serialize, Debug, Default)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct RpcConfig {
     pub(crate) url: String,
@@ -603,7 +603,20 @@ impl IndexerConfig {
                     } => (Some(hypersync_endpoint_url.clone()), vec![]),
                     indexer_config::DataSource::Svm {
                         hypersync_endpoint_url,
-                    } => (Some(hypersync_endpoint_url.clone()), vec![]),
+                        rpcs,
+                    } => (
+                        Some(hypersync_endpoint_url.clone()),
+                        rpcs.iter()
+                            .map(|rpc| RpcConfig {
+                                url: rpc.url.clone(),
+                                source_for: match rpc.source_for {
+                                    human_config::svm::For::Fallback => "fallback",
+                                },
+                                headers: rpc.headers.clone(),
+                                ..Default::default()
+                            })
+                            .collect(),
+                    ),
                 };
 
                 let chain_contracts: BTreeMap<String, ChainContractConfig> = network
@@ -611,7 +624,7 @@ impl IndexerConfig {
                     .iter()
                     .map(|nc| {
                         (
-                            nc.name.capitalize(),
+                            nc.name.to_string(),
                             ChainContractConfig {
                                 addresses: nc.addresses.clone(),
                                 start_block: nc.start_block,

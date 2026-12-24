@@ -7,7 +7,7 @@ The contributor guide, for people and agents. A rule that a tool checks is not w
 - The runtime is moving from ReScript (`packages/envio/src`) to Rust (`packages/cli/src`). New runtime logic goes in Rust. ReScript changes are bindings, wiring and deletion. Judge a design against the all-Rust end state.
 - Run state has one owner: the engine (`packages/cli/src/engine`) keeps it in one `IndexerState` behind one lock, taken only at entry points. Fetching keeps no state: it plans, executes and applies on what the engine lends it.
 - The napi boundary (`#[napi]` exports and `Core.addon`) is internal, not a published API. Change both sides for the better shape, and keep its surface small.
-- No in-place migrations: on a schema or config change the user resyncs from scratch. The one exception is a chain added to config.yaml, which `envio start --chain <id>` adds to an existing schema when it names only that chain (`packages/cli/src/indexer/resume_plan.rs`). `packages/envio-tests/test/storage/Migration_test.res` states what a restart does with each kind of config change.
+- No in-place migrations: on a schema or config change the user resyncs from scratch. The exceptions are per chain (`packages/cli/src/indexer/resume_plan.rs`): `envio start --chain <id>` adds a chain new to config.yaml to an existing schema when it names only that chain, and `envio start --chain <id> --restart` deletes the chain's data and indexes it again under its current config. `packages/envio-tests/test/storage/Migration_test.res` states what a restart does with each kind of config change.
 
 ## A change
 
@@ -16,7 +16,7 @@ The contributor guide, for people and agents. A rule that a tool checks is not w
 - Finishes in one pull request what it makes stale: docs, call sites, this file. A bug of the same class found in the same file is fixed with it and named in the description. Any other finding: ask once, with the list, whether to fix it here or later.
 - Fixes the class, not the instance: a bug fix brings the lint or the type that stops the next one. A flaky check is fixed, never re-run.
 - Names say what the thing does, spelled out, so a reader needs no other context: `entityIdToKey`, not `idKey`. Longer and clear beats short. A state or enum variant says what is happening or what it waits for: `WaitingForStorageWrites`, not `Waiting`; `RunningHandlers`, not `Running`. Types do the same: a domain type over a bare primitive, invalid states unrepresentable.
-- Text a user reads (an error, CLI help, a log line) uses the user's words and names the next action. An AI agent should be able to act on it.
+- Text a user reads (an error, CLI help, a log line) uses the user's words and names the next action. An AI agent should be able to act on it. Envio commands we print or document spell flags out: `--restart`, not `-r`.
 - A user-visible change updates `packages/envio/index.d.ts` and the user skills under `packages/cli/templates/static/shared/.claude/skills` in the same pull request.
 - A user skill holds what an agent needs before writing code. What a user learns only on hitting an error goes in the error message, which states the problem and the fix: never a skill. Steps for code the user must change, such as a migration a warning asks for, stay in the skill. Every skill line is context every user pays for.
 - A test checks the whole value with one assert. A comment is for what the code cannot show: a constraint, an invariant, a quirk of something we don't own.

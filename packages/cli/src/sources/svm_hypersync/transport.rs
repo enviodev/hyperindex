@@ -142,29 +142,26 @@ pub(super) mod test_support {
     /// A response framed the way Solana HyperSync frames one, every table's
     /// buffers ZSTD compressed.
     pub(crate) fn frame(next_slot: u64, tables: &[(&str, &RecordBatch)]) -> Vec<u8> {
-        let mut out = next_slot.to_le_bytes().to_vec();
-        out.extend(0u32.to_le_bytes());
-        out.extend(u32::try_from(tables.len()).unwrap().to_le_bytes());
-        for (name, batch) in tables {
-            let options = arrow::ipc::writer::IpcWriteOptions::default()
-                .try_with_compression(Some(arrow::ipc::CompressionType::ZSTD))
+        let tables: Vec<(&str, Vec<u8>)> = tables
+            .iter()
+            .map(|(name, batch)| {
+                let options = arrow::ipc::writer::IpcWriteOptions::default()
+                    .try_with_compression(Some(arrow::ipc::CompressionType::ZSTD))
+                    .unwrap();
+                let mut file = Vec::new();
+                let mut writer = arrow::ipc::writer::FileWriter::try_new_with_options(
+                    &mut file,
+                    &batch.schema(),
+                    options,
+                )
                 .unwrap();
-            let mut file = Vec::new();
-            let mut writer = arrow::ipc::writer::FileWriter::try_new_with_options(
-                &mut file,
-                &batch.schema(),
-                options,
-            )
-            .unwrap();
-            writer.write(batch).unwrap();
-            writer.finish().unwrap();
-            drop(writer);
-            out.extend(u32::try_from(name.len()).unwrap().to_le_bytes());
-            out.extend(name.as_bytes());
-            out.extend((file.len() as u64).to_le_bytes());
-            out.extend(file);
-        }
-        out
+                writer.write(batch).unwrap();
+                writer.finish().unwrap();
+                drop(writer);
+                (*name, file)
+            })
+            .collect();
+        crate::sources::testing::mock_hypersync_server::svm_frame(next_slot, &tables)
     }
 }
 

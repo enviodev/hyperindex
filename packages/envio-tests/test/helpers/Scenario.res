@@ -585,12 +585,19 @@ let captureRefusal = () => {
 }
 
 // Runs `answer` over what the source has pending, then settles the indexer, in
-// waves until a settle leaves nothing to answer. Ends on the indexer's state
+// waves until a settle leaves nothing to answer, on `sibling` too when given. Ends on the indexer's state
 // rather than after a number of turns, which slow storage outlasts.
-let answerUntilSettled = async (~indexer: IndexerRunner.t, ~source: ScriptedSource.t, answer) => {
+let answerUntilSettled = async (
+  ~indexer: IndexerRunner.t,
+  ~source: ScriptedSource.t,
+  ~sibling: option<ScriptedSource.t>=?,
+  answer,
+) => {
+  let sources = [Some(source), sibling]->Array.keepSome
   let hasPending = () =>
-    source.pendingItemsQueries->Utils.Array.notEmpty ||
-      source.getBlockHashesCalls->Utils.Array.notEmpty
+    sources->Array.some(source =>
+      source.pendingItemsQueries->Utils.Array.notEmpty || source.hasPendingBlockHashLookups()
+    )
   let waves = ref(0)
   let isDone = ref(false)
   while !isDone.contents && waves.contents < 1000 {
@@ -607,8 +614,8 @@ let answerUntilSettled = async (~indexer: IndexerRunner.t, ~source: ScriptedSour
 }
 
 // Answers whatever the reorg resolution asks for: block hashes for the depth
-// search (blocks past `validUpTo` come back re-orged), and, for every query up
-// to `head`, the `refetched` items of its range: what the new chain holds.
+// search, and, for every query up to `head`, the `refetched` items of its
+// range: what the chain holds after the `source.reorg` before this.
 // Driven in waves until the rollback has run and its refetch is answered,
 // rather than for a number of ticks: the rollback reads and writes the
 // database between lookups, so slow storage outlasts any fixed count, and a
@@ -617,7 +624,6 @@ let answerUntilSettled = async (~indexer: IndexerRunner.t, ~source: ScriptedSour
 let driveRollback = async (
   ~indexer: IndexerRunner.t,
   ~source: ScriptedSource.t,
-  ~validUpTo,
   ~head=301,
   ~refetched=[],
 ) => {
@@ -629,24 +635,10 @@ let driveRollback = async (
   let waves = ref(0)
   while !isDone.contents && waves.contents < 1000 {
     waves := waves.contents + 1
-    let answeredLookups = source.getBlockHashesCalls->Utils.Array.notEmpty
+    let answeredLookups = source.hasPendingBlockHashLookups()
     let answeredQueries = source.pendingItemsQueries->Array.some(isDue)
     if answeredLookups {
-      let requested = source.getBlockHashesCalls->Array.copy
-      source.resolveGetBlockHashes(
-        requested
-        ->Array.flat
-        ->Array.map((blockNumber): ScriptedSource.blockData => {
-          blockNumber,
-          // Past `validUpTo` the chain is orphaned, so the hash the source
-          // reports differs from the one the store recorded.
-          blockHash: blockNumber <= validUpTo
-            ? `0x${blockNumber->Int.toString}`
-            : `0x${blockNumber->Int.toString}a`,
-          blockTimestamp: blockNumber,
-        }),
-      )
-      source.getBlockHashesCalls->Utils.Array.clearInPlace
+      source.answerBlockHashLookups()
     }
     // Replied to one by one, so a query past `head` stays pending for the
     // caller rather than failing a match that doesn't list it.
@@ -670,7 +662,7 @@ let driveRollback = async (
       !answeredLookups &&
       !answeredQueries &&
       !indexer.isResolvingReorg() &&
-      source.getBlockHashesCalls->Utils.Array.isEmpty &&
+      !source.hasPendingBlockHashLookups() &&
       !(source.pendingItemsQueries->Array.some(isDue))
   }
   if !isDone.contents {
@@ -693,15 +685,15 @@ let reorgAbove = async (
   ~refetched=?,
 ) => {
   source.resolveGetHeightOrThrow(head + 1)
+  source.reorg(~fromBlock=validUpTo + 1)
   await source.expectItemsQueries([
     {
       reply: Respond({
         items: [],
         latestFetchedBlockNumber: head + 1,
-        prevRangeLastBlock: {blockNumber: head, blockHash: `0x${head->Int.toString}a`},
       }),
     },
   ])
-  await driveRollback(~indexer, ~source, ~validUpTo, ~head=head + 1, ~refetched?)
+  await driveRollback(~indexer, ~source, ~head=head + 1, ~refetched?)
   await indexer.waitUntilIdle()
 }

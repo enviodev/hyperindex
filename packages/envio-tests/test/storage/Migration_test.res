@@ -1,9 +1,10 @@
 open Vitest
 
 // What a restart does with a config.yaml or schema edited since the database
-// was built. The one migration applied in place is a chain added under
-// `envio start --chain`; every other change to what the database holds is
-// refused and needs a resync. What config.yaml owns but the database doesn't
+// was built. The changes applied in place are a chain added under
+// `envio start --chain`, and those to a chain `envio start --chain --restart`
+// starts over; every other change to what the database holds is refused and
+// needs a resync. What config.yaml owns but the database doesn't
 // (sources, block lag, a contract's start block) is read on every start. A
 // migration the indexer learns to apply flips its case here from `Refused`.
 
@@ -290,6 +291,41 @@ describe("Changing the chains of a deployment", () => {
     ~chains=[137],
     ~expected=Refused(["chains.137.startBlock"]),
   )
+
+  Migration.it(
+    "Takes a chain's changed settings and addresses when --restart starts it over",
+    ~deployed=withChain137,
+    ~edited=deployment(
+      ~chains=[
+        chain(1),
+        chain(137, ~startBlock="2", ~endBlock=90, ~maxReorgDepth=10, ~addresses=[address(2)]),
+      ],
+    ),
+    ~chains=[137],
+    ~reset=true,
+    ~expected=Resumed([1, 137]),
+  )
+
+  Migration.it(
+    "Adds new chains that --restart names, several at once included",
+    ~deployed,
+    ~edited=deployment(~chains=[chain(1), chain(10), chain(137)]),
+    ~chains=[10, 137],
+    ~reset=true,
+    ~expected=Resumed([1, 10, 137]),
+  )
+
+  Migration.it(
+    "Refuses to start a chain over alongside a change every chain shares",
+    ~deployed=withChain137,
+    ~edited=deployment(
+      ~chains=[chain(1), chain(137)],
+      ~schema=schema ++ "\ntype Extra {\n  id: ID!\n}\n",
+    ),
+    ~chains=[137],
+    ~reset=true,
+    ~expected=Refused(["entities[1]"]),
+  )
 })
 
 let refusalAfterLosing = async (~indexer: IndexerRunner.t, ~source: ScriptedSource.t, lose) => {
@@ -329,7 +365,7 @@ describe("Changing which stores keep the data", () => {
 
 Pick one:
   1. Point ENVIO_CLICKHOUSE_DATABASE at the database indexed alongside it  # resume indexing where it left off
-  2. envio dev -r                                                          # delete all indexed data and start over`),
+  2. envio dev --restart                                                   # delete all indexed data and start over`),
       )
     },
   )
@@ -356,7 +392,7 @@ Pick one:
 
 Pick one:
   1. Point ENVIO_PG_SCHEMA at the schema it was indexed alongside  # resume indexing where it left off
-  2. envio dev -r                                                  # delete what ClickHouse holds, whichever indexer wrote it, and start over
+  2. envio dev --restart                                           # delete what ClickHouse holds, whichever indexer wrote it, and start over
   3. Point ENVIO_CLICKHOUSE_DATABASE at a new database             # keep the existing data and index from scratch`),
     )
   })
@@ -407,7 +443,7 @@ describe("What a refused restart tells the operator", () => {
 
 Pick one:
   1. Revert the changes above  # resume indexing where it left off
-  2. envio dev -r              # delete all indexed data and start over
+  2. envio dev --restart       # delete all indexed data and start over
   3. Run a second indexer alongside this one to keep both datasets:
 ${storageLines}
        ENVIO_INDEXER_PORT=<new_port> \\
@@ -454,7 +490,7 @@ ${storageLines}
 Pick one:
   1. envio start --chain 137   # add the chain to this database, keeping what's already indexed
   2. Revert the changes above  # resume indexing where it left off
-  3. envio dev -r              # delete all indexed data and start over
+  3. envio dev --restart       # delete all indexed data and start over
   4. Run a second indexer alongside this one to keep both datasets:
 ${storageLines}
        ENVIO_INDEXER_PORT=<new_port> \\
@@ -499,7 +535,7 @@ Pick one:
        envio start --chain 10
        envio start --chain 137
   2. Revert the changes above  # resume indexing where it left off
-  3. envio dev -r              # delete all indexed data and start over
+  3. envio dev --restart       # delete all indexed data and start over
   4. Run a second indexer alongside this one to keep both datasets:
 ${storageLines}
        ENVIO_INDEXER_PORT=<new_port> \\
@@ -507,6 +543,66 @@ ${storageLines}
         ),
       )
     },
+  )
+
+  // https://github.com/enviodev/hyperindex/issues/2014
+  [
+    (
+      "Offers to reset the only chain whose settings changed",
+      [chain(1), chain(137, ~startBlock="2")],
+      ["chains.137.startBlock"],
+    ),
+    (
+      "Offers to reset the only chain whose addresses changed",
+      [chain(1), chain(137, ~addresses=[address(2)])],
+      [
+        `chains.137.contracts.Token.addresses.${address(1)}`,
+        `chains.137.contracts.Token.addresses.${address(2)}`,
+      ],
+    ),
+  ]->Array.forEach(((name, chains, changedPaths)) =>
+    deployment(~chains=[chain(1), chain(137)])->Scenario.it(
+      name,
+      ~sources=[{chain: 1}, {chain: 137}],
+      async (~t, ~indexer, ~source) => {
+        let _ = await [1, 137]
+        ->Array.map(
+          async chain => {
+            source(chain).resolveGetHeightOrThrow(100)
+            await source(chain).respondUpTo(100)
+          },
+        )
+        ->Promise.all
+        await indexer.waitUntilReady()
+        await indexer.waitUntilIdle()
+        let config =
+          deployment(~chains).config->Scenario.withScriptedSources(
+            ~sources=[(1, source(1)), (137, source(137))],
+          )
+
+        let refusal = switch await indexer.restart(~config, ()) {
+        | _ => None
+        | exception JsExn(e) => e->JsExn.message
+        }
+
+        t.expect(refusal->Option.map(IndexerRunner.stripLogsLink)).toEqual(
+          Some(
+            `The following config changes are incompatible with the existing indexer data:
+
+${changedPaths->Array.map(path => `    - ${path}`)->Array.join("\n")}
+
+Pick one:
+  1. Revert the changes above           # resume indexing where it left off
+  2. envio start --chain 137 --restart  # delete the data of only the chains it names and index them again
+  3. envio dev --restart                # delete all indexed data and start over
+  4. Run a second indexer alongside this one to keep both datasets:
+${storageLines}
+       ENVIO_INDEXER_PORT=<new_port> \\
+       envio dev`,
+          ),
+        )
+      },
+    )
   )
 
   // The entity change sits in a tier below the chains, so the refusal names
@@ -541,7 +637,7 @@ ${storageLines}
 
 Pick one:
   1. Revert the changes above  # resume indexing where it left off
-  2. envio dev -r              # delete all indexed data and start over
+  2. envio dev --restart       # delete all indexed data and start over
   3. Run a second indexer alongside this one to keep both datasets:
 ${storageLines}
        ENVIO_INDEXER_PORT=<new_port> \\
@@ -583,7 +679,7 @@ ${storageLines}
 
 Pick one:
   1. Revert the changes above  # resume indexing where it left off
-  2. envio dev -r              # delete all indexed data and start over
+  2. envio dev --restart       # delete all indexed data and start over
   3. Run a second indexer alongside this one to keep both datasets:
        ENVIO_PG_SCHEMA=<new_schema> \\
        ENVIO_CLICKHOUSE_DATABASE=<new_db> \\
@@ -593,7 +689,7 @@ Pick one:
     },
   )
 
-  // `projectFlags` is what the CLI hands over for `envio dev -d indexer
+  // `projectFlags` is what the CLI hands over for `envio dev --directory indexer
   // --config config.head.yaml`.
   deployed->Scenario.it(
     "Repeats the flags that found the project in every command it prints",
@@ -613,7 +709,7 @@ Pick one:
       let config =
         deployment(
           ~chains=[chain(1, ~endBlock=1000)],
-          ~overrides={dev: true, projectFlags: "-d indexer --config config.head.yaml"},
+          ~overrides={dev: true, projectFlags: "--directory indexer --config config.head.yaml"},
         ).config->Scenario.withScriptedSources(~sources=[(1, source)])
 
       let refusal = switch await indexer.restart(~config, ()) {
@@ -628,12 +724,12 @@ Pick one:
     - chains.1.endBlock
 
 Pick one:
-  1. Revert the changes above                           # resume indexing where it left off
-  2. envio dev -r -d indexer --config config.head.yaml  # delete all indexed data and start over
+  1. Revert the changes above                                           # resume indexing where it left off
+  2. envio dev --restart --directory indexer --config config.head.yaml  # delete all indexed data and start over
   3. Run a second indexer alongside this one to keep both datasets:
 ${storageLines}
        ENVIO_INDEXER_PORT=<new_port> \\
-       envio dev -d indexer --config config.head.yaml`,
+       envio dev --directory indexer --config config.head.yaml`,
         ),
       )
     },

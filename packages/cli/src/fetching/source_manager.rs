@@ -329,7 +329,7 @@ fn validate_response_page(
             method,
             block_number: Some(conflict.block_number),
             stored_hash: Some(conflict.stored_hash),
-            received_hash: Some(conflict.received_hash),
+            received_hash: conflict.received_hash,
             missing_block_numbers: Vec::new(),
         }),
         None => {

@@ -260,35 +260,56 @@ type transactionMock = {
 }
 
 // A block as reorg detection compares it: its number and the hash a source
-// reported for it. A short hash (`"0x200"`) is widened to 32 bytes, so a
-// block's scripted hash is `0x<blockNumber>` and anything else reads as
-// re-orged.
+// reported for it. A short hash (`"0x200"`) is widened to 32 bytes.
 type blockData = {
   blockHash: string,
   blockNumber: int,
   blockTimestamp?: int,
 }
 
+// Only what a real source could choose to return. The hashes come from the
+// source's own chain, which `reorg` rewrites.
 type itemsResponse = {
   items: array<itemMock>,
   blocks?: array<blockMock>,
   transactions?: array<transactionMock>,
   // Defaults to the query's toBlock, or its fromBlock when unbounded.
   latestFetchedBlockNumber?: int,
-  latestFetchedBlockHash?: string,
   knownHeight?: int,
-  prevRangeLastBlock?: blockData,
   requestStats?: array<Source.requestStat>,
+}
+
+type uncheckedResponse = {
+  ...itemsResponse,
+  // In place of the hash the source's chain has at the block.
+  latestFetchedBlockHash?: string,
+}
+let toUnchecked = (
+  {
+    items,
+    ?blocks,
+    ?transactions,
+    ?latestFetchedBlockNumber,
+    ?knownHeight,
+    ?requestStats,
+  }: itemsResponse,
+): uncheckedResponse => {
+  items,
+  ?blocks,
+  ?transactions,
+  ?latestFetchedBlockNumber,
+  ?knownHeight,
+  ?requestStats,
 }
 
 type reply =
   | Respond(itemsResponse)
   // For a response that depends on the query it matched, e.g. items at its fromBlock.
   | RespondWith(pendingItemsQuery => itemsResponse)
-  // A reply no real source gives: past the query's toBlock, or with items
-  // outside the range it reports. Only for testing the indexer's defence
-  // against one; `Respond` refuses it.
-  | RespondUnchecked(itemsResponse)
+  // A reply no source on one chain gives: past the query's toBlock, with items
+  // outside the range it reports, or contradicting its own hashes. Only for
+  // testing the indexer's defence against one; `Respond` refuses it.
+  | RespondUnchecked(uncheckedResponse)
   // A failure the source reports, as a real source does.
   | Fail(Source.failure)
   // The same, after the requests the failed call made.
@@ -310,13 +331,12 @@ type expectedItemsQuery = {
   reply: reply,
 }
 
-type expectedBlockHashLookup = {
-  blockNumbers: array<int>,
-  reply: array<blockData>,
-}
+// A lookup of every block from `fromBlock` to `toBlock`, both included.
+type expectedBlockHashLookup = {fromBlock: int, toBlock: int}
 
 type pendingItemsQueryControl = {
   respond: itemsResponse => unit,
+  respondUnchecked: uncheckedResponse => unit,
   fail: (Source.failure, ~requestStats: array<Source.requestStat>) => unit,
   throw: exn => unit,
 }
@@ -405,8 +425,19 @@ type t = {
   // to its own toBlock unless `~latestFetchedBlockNumber` says otherwise. Throws
   // with none.
   drainPendingItemsQueries: (~latestFetchedBlockNumber: int=?) => promise<unit>,
+  // Replaces the source's chain from `fromBlock` up: every hash it reports
+  // from now on, in a page, a lookup or a handler's block, is the new chain's.
+  // The indexer hears of it from the next answer, as it would from a real
+  // source. `blockHash` is the hash the chain has at a block now.
+  reorg: (~fromBlock: int) => unit,
+  blockHash: int => string,
   getBlockHashesCalls: array<array<int>>,
-  // Answers every block-hash lookup in flight, and throws when there is none.
+  hasPendingBlockHashLookups: unit => bool,
+  // Answers every block-hash lookup in flight from the source's chain, and
+  // throws when there is none.
+  answerBlockHashLookups: unit => unit,
+  // Answers every one with `blocks` in place of what the chain has, as a source
+  // that lost blocks or contradicts itself does.
   resolveGetBlockHashes: array<blockData> => unit,
   // Answers every block-hash lookup in flight with a failure the source
   // reported, and throws when there is none. `requestStats` are the requests
@@ -415,10 +446,10 @@ type t = {
   // Rejects every block-hash lookup in flight with an error thrown, as a source
   // with a bug does, and throws when there is none.
   throwGetBlockHashes: string => unit,
-  // Waits for the rollback's block-hash lookup of exactly `blockNumbers`, then
-  // replies with `reply`. A lookup of other blocks, or more than one pending,
-  // fails at once naming what was asked. A rollback only looks up hashes when
-  // the chain has a stored block between its threshold and the reorged block.
+  // Waits for the rollback's block-hash lookup of exactly the blocks given,
+  // then answers it from the source's chain. A lookup of other blocks, or more
+  // than one pending, fails at once naming what was asked. A rollback looks up
+  // every block of the reorg window it read below the reorged one.
   // `beforeReply` runs while the rollback still waits for the answer: the only
   // time to drain the queries from before it, since those it sends after may
   // arrive at once.
@@ -529,6 +560,9 @@ module Ledger = {
   @send
   external settleAllBlockHashLookups: (t, string) => array<int> = "settleAllBlockHashLookups"
   @send external matchBlockHashLookup: (t, array<int>) => lookupMatch = "matchBlockHashLookup"
+  @send external reorg: (t, int) => unit = "reorg"
+  @send external reorgedFrom: t => array<int> = "reorgedFrom"
+  @send external blockHash: (t, int) => string = "blockHash"
   @send external recordReorg: t => unit = "recordReorg"
   @send external reorgCallCount: t => int = "reorgCallCount"
   @send external describeState: t => string = "describeState"
@@ -592,7 +626,7 @@ module Native = {
     transactions: array<dict<JSON.t>>,
     latestFetchedBlockNumber: int,
     latestFetchedBlockHash?: string,
-    prevRangeLastBlock?: blockData,
+    reorgedFrom: array<int>,
   }
 
   @send
@@ -728,7 +762,11 @@ let make = (
   let getBlockHashesCalls = []
   let blockHashCallers: Map.t<
     int,
-    (Source.outcome<array<blockData>> => unit, JsError.t => unit),
+    {
+      "blockNumbers": array<int>,
+      "resolve": Source.outcome<array<blockData>> => unit,
+      "reject": JsError.t => unit,
+    },
   > = Map.make()
   let settleBlockHashLookups = (ids, settle) =>
     ids->Array.forEach(id =>
@@ -739,6 +777,17 @@ let make = (
       | None => ()
       }
     )
+  let answerFromChain = caller =>
+    caller["resolve"]({
+      Source.result: Ok(
+        caller["blockNumbers"]->Array.map(blockNumber => {
+          blockNumber,
+          blockHash: ledger->Ledger.blockHash(blockNumber),
+          blockTimestamp: blockNumber,
+        }),
+      ),
+      requestStats: [],
+    })
   // Height subscription state
   let heightSubscriptionCalls = []
   let heightSubscriptionCloseCalls = []
@@ -862,11 +911,7 @@ let make = (
 
   // The reply as the Rust source takes it: each item as its handler reads it,
   // which the source routes to the chain's registrations.
-  let toNativeReply = (
-    response: itemsResponse,
-    ~fromBlock as _,
-    ~latestFetchedBlockNumber,
-  ): Native.reply => {
+  let toNativeReply = (response: uncheckedResponse, ~latestFetchedBlockNumber): Native.reply => {
     // The store takes 32-byte hashes, so widen the decimal marker.
     let blockObject = (blockNumber, fields, ~hash) =>
       Dict.fromArray([
@@ -907,7 +952,7 @@ let make = (
             blockObject(
               item.blockNumber,
               item.blockFields,
-              ~hash=`0x${item.blockNumber->Int.toString}`,
+              ~hash=ledger->Ledger.blockHash(item.blockNumber),
             )->(Utils.magic: dict<unknown> => unknown),
           ),
         ])
@@ -958,7 +1003,7 @@ let make = (
             blockObject(
               blockNumber,
               blockFields,
-              ~hash=evmBlockHash(`0x${blockNumber->Int.toString}`),
+              ~hash=evmBlockHash(ledger->Ledger.blockHash(blockNumber)),
             )->(Utils.magic: dict<unknown> => unknown),
           ),
         ]),
@@ -970,7 +1015,7 @@ let make = (
       ),
       latestFetchedBlockNumber,
       latestFetchedBlockHash: ?response.latestFetchedBlockHash,
-      prevRangeLastBlock: ?response.prevRangeLastBlock,
+      reorgedFrom: ledger->Ledger.reorgedFrom,
     }
   }
 
@@ -1058,8 +1103,8 @@ let make = (
     let replies = assignment->Array.mapWithIndex((id, position) => {
       let query = queriesById->Map.get(id)->Option.getOrThrow
       switch (replying->Array.getUnsafe(position)).reply {
-      | Respond(response) => (query, Ok(response), true)
-      | RespondWith(respond) => (query, Ok(respond(query)), true)
+      | Respond(response) => (query, Ok(response->toUnchecked), true)
+      | RespondWith(respond) => (query, Ok(respond(query)->toUnchecked), true)
       | RespondUnchecked(response) => (query, Ok(response), false)
       | (Fail(_) | FailAfterRequests(_) | Throw(_)) as failure => (query, Error(failure), true)
       | LeavePending => JsError.throwWithMessage("A LeavePending entry never takes a reply")
@@ -1092,7 +1137,7 @@ let make = (
     }
     replies->Array.forEach(((query, reply, _)) => {
       switch reply {
-      | Ok(response) => (query->control).respond(response)
+      | Ok(response) => (query->control).respondUnchecked(response)
       | Error(Fail(failure)) => (query->control).fail(failure, ~requestStats=[])
       | Error(FailAfterRequests({failure, requestStats})) =>
         (query->control).fail(failure, ~requestStats)
@@ -1148,7 +1193,10 @@ let make = (
     getBlockHashesCalls->Array.push(blockNumbers)->ignore
     let id = ledger->Ledger.takeBlockHashLookup(blockNumbers)
     let promise = Promise.make((resolve, reject) =>
-      blockHashCallers->Map.set(id, (resolve, reject))
+      blockHashCallers->Map.set(
+        id,
+        {"blockNumbers": blockNumbers, "resolve": resolve, "reject": reject},
+      )
     )
     notifyArrival()
     promise
@@ -1219,34 +1267,33 @@ let make = (
         | index => pendingItemsQueries->Array.splice(~start=index, ~remove=1, ~insert=[])->ignore
         }
       }
-      let queryControl = {
-        respond: response => {
-          let latestFetchedBlockNumber =
-            response.latestFetchedBlockNumber->Option.getOr(toBlock->Option.getOr(fromBlock))
-          // Built first, so a reply that can't be built leaves the query
-          // pending. A query that only arrived, outside a run, builds nothing.
-          native->Option.forEach(
-            native =>
-              native
-              ->Native.buildItemsPage(
-                call,
-                response->toNativeReply(~fromBlock, ~latestFetchedBlockNumber),
-              )
-              ->Array.forEach(item => droppedItems->Array.push(item)->ignore),
-          )
-          settle()
-          resolve({
-            Source.result: Ok(
-              (
-                {
-                  latestFetchedBlockNumber,
-                  knownHeight: Some(response.knownHeight->Option.getOr(knownHeight)),
-                }: itemsAnswered
-              ),
+      let respondUnchecked = (response: uncheckedResponse) => {
+        let latestFetchedBlockNumber =
+          response.latestFetchedBlockNumber->Option.getOr(toBlock->Option.getOr(fromBlock))
+        // Built first, so a reply that can't be built leaves the query
+        // pending. A query that only arrived, outside a run, builds nothing.
+        native->Option.forEach(
+          native =>
+            native
+            ->Native.buildItemsPage(call, response->toNativeReply(~latestFetchedBlockNumber))
+            ->Array.forEach(item => droppedItems->Array.push(item)->ignore),
+        )
+        settle()
+        resolve({
+          Source.result: Ok(
+            (
+              {
+                latestFetchedBlockNumber,
+                knownHeight: Some(response.knownHeight->Option.getOr(knownHeight)),
+              }: itemsAnswered
             ),
-            requestStats: response.requestStats->Option.getOr([]),
-          })
-        },
+          ),
+          requestStats: response.requestStats->Option.getOr([]),
+        })
+      }
+      let queryControl = {
+        respond: response => respondUnchecked(response->toUnchecked),
+        respondUnchecked,
         fail: (failure, ~requestStats) => {
           settle()
           resolve({Source.result: Error(failure), requestStats})
@@ -1450,24 +1497,35 @@ let make = (
         )
       )
     },
+    reorg: (~fromBlock) => {
+      note(`test reorged the chain from block ${fromBlock->Int.toString}`)
+      ledger->Ledger.reorg(fromBlock)
+    },
+    blockHash: blockNumber => ledger->Ledger.blockHash(blockNumber),
     getBlockHashesCalls,
+    hasPendingBlockHashLookups: () => blockHashCallers->Map.size > 0,
+    answerBlockHashLookups: () =>
+      ledger
+      ->Ledger.settleAllBlockHashLookups("answerBlockHashLookups")
+      ->settleBlockHashLookups(answerFromChain),
     resolveGetBlockHashes: blockHashes =>
       ledger
       ->Ledger.settleAllBlockHashLookups("resolveGetBlockHashes")
-      ->settleBlockHashLookups(((resolve, _)) =>
-        resolve({Source.result: Ok(blockHashes), requestStats: []})
+      ->settleBlockHashLookups(caller =>
+        caller["resolve"]({Source.result: Ok(blockHashes), requestStats: []})
       ),
     failGetBlockHashes: (failure, ~requestStats=[]) =>
       ledger
       ->Ledger.settleAllBlockHashLookups("failGetBlockHashes")
-      ->settleBlockHashLookups(((resolve, _)) =>
-        resolve({Source.result: Error(failure), requestStats})
+      ->settleBlockHashLookups(caller =>
+        caller["resolve"]({Source.result: Error(failure), requestStats})
       ),
     throwGetBlockHashes: message =>
       ledger
       ->Ledger.settleAllBlockHashLookups("throwGetBlockHashes")
-      ->settleBlockHashLookups(((_, reject)) => reject(JsError.make(message))),
-    expectBlockHashLookup: async ({blockNumbers, reply}, ~beforeReply=?, ~within=2000.) => {
+      ->settleBlockHashLookups(caller => caller["reject"](JsError.make(message))),
+    expectBlockHashLookup: async ({fromBlock, toBlock}, ~beforeReply=?, ~within=2000.) => {
+      let blockNumbers = Array.fromInitializer(~length=toBlock - fromBlock + 1, i => fromBlock + i)
       let deadline = Date.now() +. within
       let rec awaitLookup = async () => {
         await awaitSettled(~deadline)
@@ -1489,9 +1547,7 @@ let make = (
       | Some(beforeReply) => await beforeReply()
       | None => ()
       }
-      [id]->settleBlockHashLookups(((resolve, _)) =>
-        resolve({Source.result: Ok(reply), requestStats: []})
-      )
+      [id]->settleBlockHashLookups(answerFromChain)
     },
     validateAnswersClaimed: () => {
       switch ledger->Ledger.unclaimedAnswersMessage->Nullable.toOption {

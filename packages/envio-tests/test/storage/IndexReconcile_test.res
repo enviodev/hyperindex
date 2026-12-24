@@ -311,12 +311,66 @@ describe("Indexes on a database that already holds some", () => {
     },
   )
 
+  // Each build needs a SHARE lock on the table, so a writer's lock holds every
+  // one the indexer starts, and the locks waited for count them.
+  tripleScenario->Scenario.it(
+    "are built two at a time, also on one table",
+    ~sources=[{chain: 1337}],
+    async (~t, ~indexer, ~source) => {
+      await indexer.usePostgresSql(
+        async sql => {
+          let pgSchema = indexer.pgSchema
+          await sql->shape(
+            ~pgSchema,
+            pgSchema =>
+              `CREATE FUNCTION "${pgSchema}".most_builds_at_once() RETURNS int LANGUAGE plpgsql AS $$
+             DECLARE
+               waiting int;
+               most int := 0;
+               left_to_look int := 1000;
+             BEGIN
+               LOCK TABLE "${pgSchema}"."Triple" IN ROW EXCLUSIVE MODE;
+               WHILE left_to_look > 0 LOOP
+                 PERFORM pg_sleep(0.01);
+                 SELECT count(*) INTO waiting FROM pg_locks
+                 WHERE relation = '"${pgSchema}"."Triple"'::regclass AND mode = 'ShareLock' AND NOT granted;
+                 -- Leaves another build half a second to join the ones waiting.
+                 IF waiting > most THEN
+                   most := waiting;
+                   left_to_look := 50;
+                 END IF;
+                 left_to_look := left_to_look - 1;
+               END LOOP;
+               RETURN most;
+             END $$;`,
+          )
+          let mostAtOnce: promise<array<{"most": int}>> =
+            sql->Sql.queryForTests(`SELECT "${pgSchema}".most_builds_at_once() AS most;`)
+          let restarted = await indexer->restartToReady(~source=source(1337))
+
+          t.expect((
+            await mostAtOnce,
+            (await sql->indexesOn(~pgSchema, ~tableName="Triple"))->Array.map(
+              index => (index.columns, index.isValid),
+            ),
+            await restarted->readyAt,
+          )).toEqual((
+            [{"most": 2}],
+            [(["first"], true), (["second"], true), (["third"], true)],
+            [true],
+          ))
+        },
+      )
+    },
+  )
+
   // A btree refuses a key past a third of a page, so one oversized value fails
-  // the second build for real. What was built before it stays, nothing is
-  // marked ready, and the next start owes only the rest.
+  // the second build for real. What was built beside it stays, nothing is
+  // marked ready, and the next start owes only the rest. Whether the third one
+  // starts before the second fails is a race, so it isn't looked at.
   let failure = ref(None)
   tripleScenario->Scenario.it(
-    "keep what they built when a later one fails, and finish on the next start",
+    "keep what they built when another one fails, and finish on the next start",
     ~sources=[{chain: 1337}],
     ~onError=errHandler => failure := Some(errHandler),
     async (~t, ~indexer, ~source) => {
@@ -337,7 +391,9 @@ describe("Indexes on a database that already holds some", () => {
           ~message="the second index build to fail",
         )
         let afterFailure = (
-          (await sql->indexesOn(~pgSchema, ~tableName="Triple"))->Array.map(index => index.columns),
+          (await sql->indexesOn(~pgSchema, ~tableName="Triple"))
+          ->Array.map(index => index.columns)
+          ->Array.filter(columns => columns != ["third"]),
           await restarted->readyAt,
         )
 

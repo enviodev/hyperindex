@@ -45,7 +45,7 @@ pub(crate) struct RunSettings {
     /// The chains an `envio start --chain` process drives. None drives every
     /// configured chain.
     pub isolated_chains: Option<Vec<i64>>,
-    /// The operator's `-d` / `--config` flags, repeated in every command
+    /// The operator's `--directory` / `--config` flags, repeated in every command
     /// printed for them to run next.
     pub project_flags: String,
     /// How many JavaScript threads a test makes the handlers run on,

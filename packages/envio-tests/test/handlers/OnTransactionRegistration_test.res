@@ -29,6 +29,7 @@ describe("onTransaction registration errors", () => {
       statusNotAList: errorOf(() => ({ transaction: { status: 1 } })),
       unknownStatus: errorOf(() => ({ transaction: { status: [2] } })),
       noStatus: errorOf(() => ({ transaction: { status: [] } })),
+      undefinedTo: errorOf(() => ({ transaction: { to: undefined } })),
       nullTo: errorOf(() => ({ transaction: { to: null } })),
       nullStatus: errorOf(() => ({ transaction: { status: null } })),
     }).toEqual({
@@ -38,6 +39,7 @@ describe("onTransaction registration errors", () => {
       statusNotAList: invalid("\\\`status\\\` must be an array of 0 (reverted) and 1 (succeeded)."),
       unknownStatus: invalid("\\\`status\\\` value 2 is not 0 (reverted) or 1 (succeeded)."),
       noStatus: invalid("\\\`status\\\` lists no value, so it would match no transaction."),
+      undefinedTo: invalid("\\\`transaction.to\\\` is undefined, which would filter nothing. Give it a value, or leave it out to match any."),
       nullTo: invalid("\\\`to\\\` must be an array of 20-byte hex addresses."),
       nullStatus: invalid("\\\`status\\\` must be an array of 0 (reverted) and 1 (succeeded)."),
     });

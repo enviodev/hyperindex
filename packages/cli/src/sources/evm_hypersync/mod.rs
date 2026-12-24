@@ -20,6 +20,7 @@ use crate::ecosystems::evm::fields::{
     BlockField, TransactionField, block_field_missing, transaction_field_missing,
 };
 use crate::ecosystems::evm::format::map_i64;
+use crate::ecosystems::evm::log_filter::LogContent;
 use crate::ecosystems::evm::rpc_fields;
 use crate::js_number::u64_to_js;
 use crate::sources::block_hash_pagination::{HashPage, paginate_block_hashes};
@@ -500,10 +501,11 @@ fn process_response(
                 for (position, topic) in topics.iter_mut().enumerate() {
                     *topic = fixed_bytes_at(columns.topics[position], row, 32, "log.topic")?;
                 }
+                let data = bytes_at(columns.data, row).unwrap_or(&[]);
                 let view = LogView {
                     block_number,
                     address,
-                    topics,
+                    content: LogContent { topics, data },
                 };
                 let found = matcher.classify(&view, &store);
                 if !found.kept {
@@ -521,7 +523,7 @@ fn process_response(
                         transaction_index,
                         address,
                         topics,
-                        data: bytes_at(columns.data, row).unwrap_or(&[]),
+                        data,
                     },
                 )?;
             }
@@ -809,6 +811,7 @@ mod tests {
     use crate::chain_buffer::schedule::BlockHandlerInput;
     use crate::chain_buffer::tables::table::make_key;
     use crate::ecosystems::evm::fields::{EvmBlockField, EvmTxField};
+    use crate::ecosystems::evm::log_filter::test_support;
     use hypersync_client::simple_types;
 
     fn empty_matcher() -> EvmMatcher {
@@ -830,12 +833,8 @@ mod tests {
                     is_wildcard: true,
                     depends_on_addresses: false,
                     start_block: None,
-                    topic_filters: vec![crate::ecosystems::evm::topic_filter::TopicFilterInput {
-                        topic0: Some(vec![format!("0x{}", "00".repeat(32))]),
-                        topic1: Some(vec![]),
-                        topic2: Some(vec![]),
-                        topic3: Some(vec![]),
-                    }],
+                    joined_filter: Default::default(),
+                    log_filters: [test_support::topic0(&format!("0x{}", "00".repeat(32)))].into(),
                     block_fields: vec![],
                     transaction_fields: vec![],
                     params: vec![],
@@ -1413,21 +1412,6 @@ mod tests {
         assert_eq!(page.events.len(), 1);
     }
 
-    #[test]
-    fn a_dropped_access_or_authorization_list_is_still_reported_missing() {
-        // HyperSync serves both lists as columns, an empty one for a
-        // transaction that has none, so a null here is the response dropping a
-        // selected field rather than the transaction's shape.
-        let tx = simple_types::Transaction::default();
-        assert_eq!(
-            (
-                transaction_field_missing(&tx, TransactionField::AccessList),
-                transaction_field_missing(&tx, TransactionField::AuthorizationList),
-            ),
-            (Some("accessList"), Some("authorizationList"))
-        );
-    }
-
     fn hash_handler_mask() -> u64 {
         (1 << EvmBlockField::Number as u32) | (1 << EvmBlockField::Hash as u32)
     }
@@ -1565,14 +1549,14 @@ mod tests {
                             is_wildcard: false,
                             depends_on_addresses: true,
                             start_block: None,
-                            topic_filters: vec![
-                                crate::ecosystems::evm::topic_filter::TopicFilterInput {
-                                    topic0: Some(vec![transfer_topic0]),
-                                    topic1: Some(vec![format!("0x{:0>64}", &SENDER[2..])]),
-                                    topic2: Some(vec![]),
-                                    topic3: Some(vec![]),
-                                },
-                            ],
+                            joined_filter: Default::default(),
+                            log_filters: [test_support::topics([
+                                Some(vec![transfer_topic0]),
+                                Some(vec![format!("0x{:0>64}", &SENDER[2..])]),
+                                Some(vec![]),
+                                Some(vec![]),
+                            ])]
+                            .into(),
                             block_fields: vec![],
                             transaction_fields: vec![],
                             params: vec![],

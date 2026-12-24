@@ -108,32 +108,17 @@ let reorgWhileCommitHeld = async (
   )
 
   source.resolveGetHeightOrThrow(301)
+  source.reorg(~fromBlock=validUpTo + 1)
   await source.expectItemsQueries([
     {
       fromBlock: 301,
       reply: Respond({
         items: [],
         latestFetchedBlockNumber: 301,
-        prevRangeLastBlock: {blockNumber: 300, blockHash: "0x300a"},
       }),
     },
   ])
-  await Scenario.waitUntil(
-    () => source.getBlockHashesCalls->Utils.Array.notEmpty,
-    ~message="the reorg depth lookup",
-  )
-  source.resolveGetBlockHashes(
-    source.getBlockHashesCalls
-    ->Array.flat
-    ->Array.map((blockNumber): ScriptedSource.blockData => {
-      blockNumber,
-      blockHash: blockNumber <= validUpTo
-        ? `0x${blockNumber->Int.toString}`
-        : `0x${blockNumber->Int.toString}a`,
-      blockTimestamp: blockNumber,
-    }),
-  )
-  source.getBlockHashesCalls->Utils.Array.clearInPlace
+  await source.expectBlockHashLookup({fromBlock: 102, toBlock: 299})
 
   let _: array<unknown> = await lock->Sql.queryForTests("COMMIT;")
 }
@@ -156,7 +141,6 @@ describe("A reorg detected while a batch commit is held", () => {
       await Scenario.driveRollback(
         ~indexer,
         ~source,
-        ~validUpTo=150,
         ~refetched=[setCounter(~block=250, ~count=5n)],
       )
 
@@ -180,20 +164,19 @@ describe("A reorg detected while a batch commit is held", () => {
 
       // The refetch after block 150 finds block 150 itself orphaned: a second
       // reorg before any batch has carried the first rollback's write.
+      source.reorg(~fromBlock=101)
       await source.expectItemsQueries([
         {
           fromBlock: 151,
           reply: Respond({
             items: [],
             latestFetchedBlockNumber: 301,
-            prevRangeLastBlock: {blockNumber: 150, blockHash: "0x150a"},
           }),
         },
       ])
       await Scenario.driveRollback(
         ~indexer,
         ~source,
-        ~validUpTo=100,
         ~refetched=[setCounter(~block=120, ~count=7n)],
       )
 

@@ -205,7 +205,7 @@ type rec t = {
   // `~chains` resumes the same schema driving only those chains, the way
   // `envio start --chain` does. The chains left out keep their stored state.
   // `~config` resumes under an edited config.yaml, and later restarts keep it.
-  // `~reset` starts over on an emptied schema, the way `envio dev -r` does.
+  // `~reset` starts over on an emptied schema, the way `envio dev --restart` does.
   restart: (~config: Config.t=?, ~chains: array<ChainId.t>=?, ~reset: bool=?, unit) => promise<t>,
   // Another process on the same schema, started while this one keeps running,
   // as one `envio start --chain` per chain does. The global initial state is

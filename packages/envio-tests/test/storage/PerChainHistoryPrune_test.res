@@ -169,9 +169,24 @@ let counterHistory = (indexer: IndexerRunner.t): promise<array<HistoryRow.t<coun
   indexer.queryHistory("Counter")
 
 // Checkpoints are pruned on the same bound as the history they anchor, so the
-// two are read together, as (id, chain) pairs, the only part a prune changes.
-let checkpointsByChain = async (indexer: IndexerRunner.t) =>
-  (await indexer.queryCheckpoints())->Array.map(({id, chainId}) => (id, chainId->ChainId.toInt))
+// two are read together. A block each makes for long lists, so they come as each
+// chain's runs of consecutive ids: (chain, first id, last id).
+let checkpointsByChain = async (indexer: IndexerRunner.t) => {
+  let runs = []
+  (await indexer.queryCheckpoints())
+  ->Array.map(({id, chainId}) => (chainId->ChainId.toInt, id))
+  ->Array.toSorted(((chainA, idA), (chainB, idB)) =>
+    chainA === chainB ? idA < idB ? -1. : 1. : Int.compare(chainA, chainB)
+  )
+  ->Array.forEach(((chain, id)) =>
+    switch runs->Array.last {
+    | Some((lastChain, firstId, lastId)) if lastChain === chain && lastId + 1n === id =>
+      runs->Array.setUnsafe(runs->Array.length - 1, (chain, firstId, id))
+    | _ => runs->Array.push((chain, id, id))
+    }
+  )
+  runs
+}
 
 // Both chains index inside their reorg threshold from the first block they
 // fetch, so neither starts with a checkpoint at the threshold boundary. The
@@ -248,17 +263,16 @@ describe("Per-chain history pruning", () => {
       t.expect(
         await checkpointsByChain(indexer),
         ~message="Chain 100 dropped the checkpoints its own safe block put out of reach, keeping the anchor; chain 1337 kept everything, having nothing safe yet",
-      ).toEqual([(1n, 1337), (2n, 100), (2n, 1337), (3n, 100), (4n, 100)])
+      ).toEqual([(100, 3n, 19n), (1337, 1n, 110n)])
       await indexer.usePostgresSql(
         async _ =>
           t.expect(
             await counterHistory(indexer),
             ~message="Chain 100 dropped what its own safe block put out of reach, keeping the anchor; chain 1337 kept everything, having nothing safe yet",
           ).toEqual([
-            counterSet(~checkpointId=1n, ~chain=1337, ~count=20n),
-            // The anchor: chain 100's last state at or below its own safe block.
-            counterSet(~checkpointId=2n, ~chain=100, ~count=2n),
-            counterSet(~checkpointId=3n, ~chain=100, ~count=3n),
+            counterSet(~checkpointId=3n, ~chain=100, ~count=2n),
+            counterSet(~checkpointId=5n, ~chain=1337, ~count=20n),
+            counterSet(~checkpointId=9n, ~chain=100, ~count=3n),
           ]),
       )
     },
@@ -282,17 +296,17 @@ describe("Per-chain history pruning", () => {
       t.expect(
         await checkpointsByChain(indexer),
         ~message="No checkpoint is pruned while chain 1337 has nothing safe yet",
-      ).toEqual([(1n, 100), (2n, 100), (3n, 1337), (4n, 1337), (5n, 100), (6n, 100)])
+      ).toEqual([(100, 1n, 3n), (100, 114n, 129n), (1337, 4n, 113n)])
       await indexer.usePostgresSql(
         async _ =>
           t.expect(
             await counterHistory(indexer),
             ~message="No history is pruned while chain 1337 has nothing safe yet",
           ).toEqual([
-            counterSet(~checkpointId=1n, ~chain=100, ~count=1n),
-            counterSet(~checkpointId=2n, ~chain=100, ~count=2n),
-            counterSet(~checkpointId=3n, ~chain=1337, ~count=20n),
-            counterSet(~checkpointId=5n, ~chain=100, ~count=3n),
+            counterSet(~checkpointId=2n, ~chain=100, ~count=1n),
+            counterSet(~checkpointId=3n, ~chain=100, ~count=2n),
+            counterSet(~checkpointId=8n, ~chain=1337, ~count=20n),
+            counterSet(~checkpointId=119n, ~chain=100, ~count=3n),
           ]),
       )
     },
@@ -308,15 +322,15 @@ describe("Per-chain history pruning", () => {
       t.expect(
         await checkpointsByChain(indexer),
         ~message="Chain 1337 holds nothing back, so every chain's checkpoints pruned to chain 100's safe checkpoint",
-      ).toEqual([(4n, 100), (5n, 100), (6n, 100)])
+      ).toEqual([(100, 5n, 21n)])
       await indexer.usePostgresSql(
         async _ =>
           t.expect(
             await counterHistory(indexer),
             ~message="Chain 1337 holds nothing back, so every chain pruned to chain 100's safe checkpoint, keeping its anchor",
           ).toEqual([
-            counterSet(~checkpointId=4n, ~chain=100, ~count=2n),
-            counterSet(~checkpointId=5n, ~chain=100, ~count=3n),
+            counterSet(~checkpointId=5n, ~chain=100, ~count=2n),
+            counterSet(~checkpointId=11n, ~chain=100, ~count=3n),
           ]),
       )
     },
@@ -385,21 +399,10 @@ describe("Per-chain history pruning", () => {
       await indexer.getBatchWritePromise()
       await indexer.waitUntilIdle()
 
-      let checkpoints = await checkpointsByChain(indexer)
-      let checkpointsOf = chain =>
-        checkpoints->Array.filterMap(((id, rowChain)) => rowChain === chain ? Some(id) : None)
-
       t.expect(
-        (checkpointsOf(100), checkpointsOf(200), checkpointsOf(300)),
+        await checkpointsByChain(indexer),
         ~message="Each chain kept its own anchor checkpoint and dropped only what its own safe block put out of reach",
-      ).toEqual((
-        // Two blocks below its safe block, so chain 100 is bounded at id 2.
-        [2n, 3n, 4n],
-        // Three, so chain 200 is bounded at 3.
-        [3n, 4n, 5n],
-        // One, so chain 300 is bounded at 1 and keeps everything it has.
-        [1n, 2n, 3n],
-      ))
+      ).toEqual([(100, 3n, 19n), (200, 4n, 20n), (300, 2n, 18n)])
       await indexer.usePostgresSql(
         async _ => {
           // Not at which checkpoint: a chain that prunes in a write before its
@@ -465,15 +468,15 @@ describe("Per-chain history pruning", () => {
       t.expect(
         await checkpointsByChain(restarted),
         ~message="Chain 1337 wrote no checkpoints; chain 100 pruned to its own safe checkpoint",
-      ).toEqual([(3n, 100), (4n, 100), (5n, 100), (6n, 100)])
+      ).toEqual([(100, 13n, 29n)])
       await restarted.usePostgresSql(
         async _ =>
           t.expect(
             await counterHistory(restarted),
             ~message="Chain 1337 wrote no history; chain 100 pruned to its own safe checkpoint",
           ).toEqual([
-            counterSet(~checkpointId=3n, ~chain=100, ~count=3n),
-            counterSet(~checkpointId=5n, ~chain=100, ~count=4n),
+            counterSet(~checkpointId=9n, ~chain=100, ~count=3n),
+            counterSet(~checkpointId=24n, ~chain=100, ~count=4n),
           ]),
       )
     },
@@ -497,17 +500,17 @@ describe("Per-chain history pruning", () => {
       t.expect(
         await checkpointsByChain(indexer),
         ~message="No checkpoint is pruned while chain 5 has nothing safe yet",
-      ).toEqual([(1n, 5), (2n, 5), (3n, 100), (4n, 100), (5n, 100), (6n, 100)])
+      ).toEqual([(5, 1n, 110n), (100, 111n, 129n)])
       await indexer.usePostgresSql(
         async _ =>
           t.expect(
             await counterHistory(indexer),
             ~message="No history is pruned while chain 5 has nothing safe yet",
           ).toEqual([
-            counterSet(~checkpointId=1n, ~chain=5, ~count=20n),
-            counterSet(~checkpointId=3n, ~chain=100, ~count=1n),
-            counterSet(~checkpointId=4n, ~chain=100, ~count=2n),
-            counterSet(~checkpointId=5n, ~chain=100, ~count=3n),
+            counterSet(~checkpointId=5n, ~chain=5, ~count=20n),
+            counterSet(~checkpointId=112n, ~chain=100, ~count=1n),
+            counterSet(~checkpointId=113n, ~chain=100, ~count=2n),
+            counterSet(~checkpointId=119n, ~chain=100, ~count=3n),
           ]),
       )
     },

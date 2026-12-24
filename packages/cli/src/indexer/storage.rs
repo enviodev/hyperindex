@@ -54,9 +54,6 @@ pub(crate) struct PostgresOptions {
     pub pg_schema: String,
     /// Tracks a schema the storage creates in Hasura, when it is enabled.
     pub hasura: Option<HasuraSettings>,
-    /// An `envio start --chain` process: builds and looks for a per-chain
-    /// entity's indexes on its own chains' partitions only.
-    pub isolated: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -112,7 +109,6 @@ impl StorageOptions {
             application_name: format!("hyperindex/{VERSION}"),
             pg_schema: overrides.pg_schema.unwrap_or_else(|| db.schema.clone()),
             hasura: startup.map(|_| settings.hasura.clone()),
-            isolated: startup.is_some_and(|startup| startup.isolated),
         };
         let clickhouse = startup
             .filter(|startup| startup.has_clickhouse && overrides.postgres_alone != Some(true))
@@ -490,7 +486,6 @@ impl StorageHandle {
                     pg_schema: pg.pg_schema.clone(),
                     pg_user: pg.user,
                     numeric_array_as_text: hasura.is_some(),
-                    isolated: pg.isolated,
                 },
                 schema.clone(),
                 Arc::new({
@@ -1193,7 +1188,6 @@ chains:
                     application_name: format!("hyperindex/{VERSION}"),
                     pg_schema: "envio_test".to_string(),
                     hasura: None,
-                    isolated: false,
                 },
                 clickhouse: None,
             })

@@ -33,7 +33,6 @@ use crate::sources::source::{
     ChainSourcesConfig, HyperSyncOptions, RpcOptions, RpcSyncOptions, SourceFor,
 };
 use crate::storage::schema::Schema;
-use crate::utils::text::Capitalize;
 
 /// `start_block` as config.yaml gives it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -98,7 +97,7 @@ pub(crate) struct StartupConfig {
     pub envio_info: Value,
     pub lowercase_addresses: bool,
     pub has_clickhouse: bool,
-    /// The operator's `-d` / `--config` flags, repeated in every command
+    /// The operator's `--directory` / `--config` flags, repeated in every command
     /// printed for them to run next.
     pub project_flags: String,
 }
@@ -630,10 +629,7 @@ impl RunConfig {
             global_block_fields,
             global_transaction_fields,
         } = ecosystem_config;
-        let declared_names: Vec<String> = declared
-            .keys()
-            .map(|name| name.to_string().capitalize())
-            .collect();
+        let declared_names: Vec<String> = declared.keys().map(|name| name.to_string()).collect();
 
         let all_chains: Vec<Chain> = chain_configs
             .iter()
@@ -656,8 +652,7 @@ impl RunConfig {
                     ),
                     block_lag: chain.block_lag.map_or(0, i64::from),
                     block_throttle: chain.block_throttle.map_or(0, i64::from),
-                    // Fuel and SVM chains are only ever fetched from HyperSync.
-                    powered_by_hyper_sync: ecosystem != Ecosystem::Evm || chain.hypersync.is_some(),
+                    powered_by_hyper_sync: chain.hypersync.is_some(),
                     contracts: declared_names
                         .iter()
                         // An SVM program the config left off a chain has
@@ -748,7 +743,7 @@ impl RunConfig {
             .into_iter()
             .map(|(name, contract)| {
                 Ok(HostContract {
-                    name: name.to_string().capitalize(),
+                    name: name.to_string(),
                     abi: serde_json::from_str(contract.abi.get())
                         .with_context(|| format!("Invalid ABI of contract {name}"))?,
                     handler: contract.handler,
@@ -1111,10 +1106,17 @@ pub(crate) mod tests {
                 ),
                 &[],
             ),
-            // SVM fetches from HyperSync only.
             sources_of(
                 &svm(
                     "  - id: solana\n    start_slot: 0\n    rpc: https://api.mainnet-beta.solana.com\n",
+                    PROGRAM,
+                ),
+                &[],
+            ),
+            sources_of(
+                &svm(
+                    "  - id: solana\n    start_slot: 0\n    rpc:\n      - url: ${ENVIO_RPC_URL:-}\n        \
+                     for: fallback\n      - url: https://rpc.example.test//\n        for: fallback\n",
                     PROGRAM,
                 ),
                 &[],
@@ -1153,7 +1155,24 @@ pub(crate) mod tests {
                     ),
                 ],
                 vec![(7565164, hyper_sync("https://custom.hypersync.test"), vec![])],
-                vec![(7565164, hyper_sync("https://solana.hypersync.xyz"), vec![])],
+                vec![(
+                    7565164,
+                    hyper_sync("https://solana.hypersync.xyz"),
+                    vec![(
+                        "https://api.mainnet-beta.solana.com".to_string(),
+                        SourceFor::Fallback,
+                        None
+                    )]
+                )],
+                vec![(
+                    7565164,
+                    hyper_sync("https://solana.hypersync.xyz"),
+                    vec![(
+                        "https://rpc.example.test".to_string(),
+                        SourceFor::Fallback,
+                        None
+                    )]
+                )],
             ]
         );
     }
@@ -1194,7 +1213,7 @@ chains:
         let config = config_of(TWO_CHAINS, "type Counter { id: ID! }", |settings| {
             settings.isolated_chains = Some(vec![137]);
             settings.command = RunCommand::Dev;
-            settings.project_flags = "-d sub".to_string();
+            settings.project_flags = "--directory sub".to_string();
         });
         let startup = &config.startup;
         assert_eq!(
@@ -1210,7 +1229,7 @@ chains:
                 config.sources.keys().copied().collect::<Vec<_>>(),
             ),
             (
-                "envio start -d sub".to_string(),
+                "envio start --directory sub".to_string(),
                 Ecosystem::Evm,
                 vec![Chain {
                     id: 137,

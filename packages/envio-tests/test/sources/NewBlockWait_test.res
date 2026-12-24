@@ -485,18 +485,19 @@ describe("Waiting across a sibling's rollback", () => {
 
       // The sibling finds block 300 re-orged and rolls back.
       sibling.setAutoHeight(301)
+      sibling.reorg(~fromBlock=102)
       await sibling.expectItemsQueries([
         {
           fromBlock: 301,
           reply: Respond({
             items: [],
             latestFetchedBlockNumber: 301,
-            prevRangeLastBlock: {blockNumber: 300, blockHash: "0x300a"},
           }),
         },
       ])
+      await sibling.expectBlockHashLookup({fromBlock: 102, toBlock: 299})
       await indexer.getRollbackReadyPromise()
-      // No stored block to look up, so it refetches from the threshold.
+      // Every block of the threshold is orphaned, so it refetches them all.
       await sibling.expectItemsQueries([{fromBlock: 102, reply: LeavePending}])
 
       waiting.setHeightSubscriptionStatus(Live)

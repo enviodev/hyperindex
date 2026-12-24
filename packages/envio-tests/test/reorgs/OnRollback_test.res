@@ -287,12 +287,12 @@ let indexBothTo102 = async (
 // The chain reorgs above block 101, and its rollback takes it back there.
 let reorgAbove101 = async (~indexer: IndexerRunner.t, ~source: ScriptedSource.t) => {
   let reorgsBefore = source.reorgCallCount()
+  source.reorg(~fromBlock=102)
   await source.expectItemsQueries([
     {
       coversBlock: 103,
       reply: Respond({
         items: [],
-        prevRangeLastBlock: {blockNumber: 102, blockHash: "0x102a"},
       }),
     },
     {partitionId: "0", reply: LeavePending},
@@ -301,10 +301,7 @@ let reorgAbove101 = async (~indexer: IndexerRunner.t, ~source: ScriptedSource.t)
     () => source.reorgCallCount() > reorgsBefore,
     ~message="the rollback's depth search to start",
   )
-  await source.expectBlockHashLookup({
-    blockNumbers: [101],
-    reply: [{blockNumber: 101, blockHash: "0x101", blockTimestamp: 101}],
-  })
+  await source.expectBlockHashLookup({fromBlock: 101, toBlock: 101})
   await indexer.getRollbackReadyPromise()
 }
 
@@ -378,32 +375,31 @@ describe("indexer.onRollback", () => {
       // The first rollback keeps block 220. Its refetch stays unanswered, so no
       // batch runs before the second.
       source.resolveGetHeightOrThrow(301)
+      source.reorg(~fromBlock=221)
       await source.expectItemsQueries([
         {
           reply: Respond({
             items: [],
             latestFetchedBlockNumber: 301,
-            prevRangeLastBlock: {blockNumber: 300, blockHash: "0x300a"},
           }),
         },
       ])
-      await Scenario.driveRollback(~indexer, ~source, ~validUpTo=220, ~head=220)
+      await Scenario.driveRollback(~indexer, ~source, ~head=220)
 
       // The refetch finds block 220 reorged too.
+      source.reorg(~fromBlock=102)
       await source.expectItemsQueries([
         {
           fromBlock: 221,
           reply: Respond({
             items: [],
             latestFetchedBlockNumber: 301,
-            prevRangeLastBlock: {blockNumber: 220, blockHash: "0x220a"},
           }),
         },
       ])
       await Scenario.driveRollback(
         ~indexer,
         ~source,
-        ~validUpTo=101,
         ~refetched=[set(~block=150, ~id="a", ~value=3n)],
       )
       await indexer.waitUntilIdle()

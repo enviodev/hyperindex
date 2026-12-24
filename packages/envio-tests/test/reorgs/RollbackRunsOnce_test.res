@@ -74,29 +74,17 @@ describe("A rollback", () => {
       await Scenario.waitUntil(() => registerStarted.contents, ~message="the contractRegister run")
 
       // The next range reports a different hash for block 150: a reorg.
+      mock.reorg(~fromBlock=150)
       await mock.expectItemsQueries([
         {
           fromBlock: 151,
           reply: Respond({
             items: [],
             latestFetchedBlockNumber: 151,
-            prevRangeLastBlock: {blockNumber: 150, blockHash: "0x150a"},
           }),
         },
       ])
-      await Scenario.waitUntil(
-        () => mock.getBlockHashesCalls->Utils.Array.notEmpty,
-        ~message="the reorg depth lookup",
-      )
-      mock.resolveGetBlockHashes(
-        mock.getBlockHashesCalls
-        ->Array.flat
-        ->Array.map((blockNumber): ScriptedSource.blockData => {
-          blockNumber,
-          blockHash: `0x${blockNumber->Int.toString}`,
-          blockTimestamp: blockNumber,
-        }),
-      )
+      await mock.expectBlockHashLookup({fromBlock: 101, toBlock: 149})
       await Scenario.waitUntil(
         () => progressDiffReads.contents > 0,
         ~message="the rollback to read its progress diff",
