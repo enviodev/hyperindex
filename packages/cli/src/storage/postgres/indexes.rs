@@ -8,9 +8,11 @@ use parking_lot::Mutex;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::future::Future;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use anyhow::{Result, anyhow, bail};
+use futures_util::stream::{self, StreamExt};
 use serde_json::{Value, json};
 use tokio::sync::watch;
 use tokio_postgres::Row;
@@ -110,6 +112,18 @@ fn seconds_text(seconds: f64) -> String {
     format!("{}", (seconds * 100.0).round() / 100.0)
 }
 
+/// An indexer on many chains owes over a thousand indexes, one per chain each,
+/// and the console prints a list one name per line.
+const NAMES_LOGGED: usize = 20;
+
+fn first_names(names: &[String]) -> Vec<String> {
+    let mut logged = names.iter().take(NAMES_LOGGED).cloned().collect::<Vec<_>>();
+    if names.len() > NAMES_LOGGED {
+        logged.push(format!("and {} more", names.len() - NAMES_LOGGED));
+    }
+    logged
+}
+
 fn failure(error: &str, code: Option<&str>) -> Value {
     match code {
         Some(code) => json!({"err": error, "code": code}),
@@ -166,7 +180,7 @@ impl IndexEvent {
                      Writes are paused until they are committed. {SLOW_ON_LARGE_DATABASE}",
                     missing.len()
                 ),
-                json!({"indexes": missing}),
+                json!({"indexes": first_names(missing)}),
             ),
             IndexEvent::Building {
                 purpose,
@@ -637,9 +651,9 @@ impl Db for PgClient {
 }
 
 /// How many indexes a finalization builds at once. One build keeps about one
-/// core of the server busy, and two is the default connection budget. A fixed
-/// number rather than the budget itself: nothing else runs meanwhile to hold
-/// it back, and each build adds its own sort memory and disk writes.
+/// core of the server busy, and two is the default connection budget. A budget
+/// set higher is sized for short statements: that many builds at once would each
+/// add their own sort memory and disk writes.
 const BUILDS_AT_ONCE: usize = 2;
 
 pub(crate) struct Indexes<D> {
@@ -860,31 +874,32 @@ impl<D: Db> Indexes<D> {
                     .collect(),
             });
         }
-        let not_started = Mutex::new(missing.iter());
-        let build_until_none_is_left = || async {
-            loop {
-                let next = not_started.lock().next();
-                let Some(prepared) = next else {
-                    return anyhow::Ok(());
-                };
-                if let Err(error) = self.build_or_accept_a_siblings(prepared).await {
-                    *not_started.lock() = [].iter();
-                    return Err(error);
+        let count = missing.len();
+        let has_failed = &AtomicBool::new(false);
+        stream::iter(missing)
+            .map(|prepared| async move {
+                if has_failed.load(Ordering::Relaxed) {
+                    return Ok(());
                 }
-            }
-        };
-        futures_util::future::join_all((0..BUILDS_AT_ONCE).map(|_| build_until_none_is_left()))
+                let outcome = self.build_unless_a_sibling_did(&prepared).await;
+                has_failed.fetch_or(outcome.is_err(), Ordering::Relaxed);
+                outcome
+            })
+            .buffer_unordered(BUILDS_AT_ONCE)
+            // Every outcome rather than stopping at the first failure, which
+            // would drop the build beside it before it is recorded.
+            .collect::<Vec<_>>()
             .await
             .into_iter()
             .collect::<Result<()>>()?;
-        Ok(missing.len())
+        Ok(count)
     }
 
     /// Whether the re-read left anything to do is what says if a failed build
     /// is a failure at all: a sibling building the same index leaves none, and
     /// stopping the backfill over it would stop an indexer for having been
     /// beaten to its own work.
-    async fn build_or_accept_a_siblings(&self, prepared: &Prepared) -> Result<()> {
+    async fn build_unless_a_sibling_did(&self, prepared: &Prepared) -> Result<()> {
         let Err(error) = self.build(prepared).await else {
             return Ok(());
         };
@@ -945,7 +960,7 @@ impl<D: Db> Indexes<D> {
 #[cfg(test)]
 mod tests {
     use std::collections::HashSet;
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::atomic::AtomicUsize;
 
     use futures_util::future::join;
 
@@ -1708,6 +1723,11 @@ mod tests {
                 missing: vec![],
                 rebuilt: vec![],
             },
+            IndexEvent::Planned {
+                declared: 1512,
+                missing: vec!["A_b".to_string(); 1512],
+                rebuilt: vec![],
+            },
             IndexEvent::Building {
                 purpose: Purpose::Query,
                 name: "A_b".to_string(),
@@ -1745,6 +1765,8 @@ mod tests {
             event.log(&bound, SCHEMA);
         }
         let slow = "This can take a long time on a large database.";
+        let mut first_of_many = vec!["A_b"; 20];
+        first_of_many.push("and 1492 more");
         assert_eq!(
             logger.in_memory_lines(),
             vec![
@@ -1752,6 +1774,7 @@ mod tests {
                 serde_json::json!({"level": "warn", "msg": "PostgreSQL reports 1 of the indexer's own indexes as invalid, so they can't serve queries. Rebuilding them.", "run": "a", "storage": "postgres", "indexes": ["A_c"]}),
                 serde_json::json!({"level": "info", "msg": format!("Creating the 1 remaining schema indexes before the indexer reports ready. Writes are paused until they are committed. {slow}"), "run": "a", "storage": "postgres", "indexes": ["A_b"]}),
                 serde_json::json!({"level": "info", "msg": "All 1 schema indexes are already in place. Marking the indexer ready.", "run": "a", "storage": "postgres"}),
+                serde_json::json!({"level": "info", "msg": format!("Creating the 1512 remaining schema indexes before the indexer reports ready. Writes are paused until they are committed. {slow}"), "run": "a", "storage": "postgres", "indexes": first_of_many}),
                 serde_json::json!({"level": "info", "msg": format!("Creating index \"A_b\" to serve a getWhere query on \"A\". Writes to the table are paused until it completes. {slow}"), "run": "a", "storage": "postgres"}),
                 serde_json::json!({"level": "info", "msg": format!("Rebuilding unusable index \"A_b\" the schema promises but the database no longer has. Writes to the table are paused until it completes. {slow}"), "run": "a", "storage": "postgres"}),
                 serde_json::json!({"level": "info", "msg": "Index \"A_b\" is ready after 1.23s. Resuming indexing.", "run": "a", "storage": "postgres"}),

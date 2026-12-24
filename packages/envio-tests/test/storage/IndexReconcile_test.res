@@ -347,7 +347,7 @@ describe("Indexes on a database that already holds some", () => {
                RETURN most;
              END $$;`,
           )
-          let mostAtOnce =
+          let mostAtOnce: promise<array<{"most": int}>> =
             sql->Sql.queryForTests(`SELECT "${pgSchema}".most_builds_at_once() AS most;`)
           let restarted = await indexer->restartToReady(~source=source(1337))
 
@@ -358,7 +358,7 @@ describe("Indexes on a database that already holds some", () => {
             ),
             await restarted->readyAt,
           )).toEqual((
-            [{"most": 2}]->(Utils.magic: array<{"most": int}> => 'rows),
+            [{"most": 2}],
             [(["first"], true), (["second"], true), (["third"], true)],
             [true],
           ))
