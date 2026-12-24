@@ -74,11 +74,11 @@ export const RIDE_NOTES: Record<ChapterId, { hall: number; note: Note }[]> = {
     note(8, "yellow", "PUBLIC KEY", "The half of your lock that everybody can see. It's meant to be out. It's just a picture of a lock."),
     note(14, "blue", "PRIVATE KEY", "A huge secret number. Whoever knows it IS you. They call it private because it's REALLY private."),
     note(22, "green", "SIGNATURE", "A sum that proves you have the key, without showing the key. No pen. No squiggle."),
-    note(30, "pink", "QUANTUM COMPUTER", "A very cold computer that could do one special sum backwards. Locks are made of that sum. Uh oh."),
+    note(30, "pink", "QUANTUM COMPUTER", "A very cold computer that could do one special sum backwards. Nobody's known to have one big enough."),
   ],
   head: [
     note(2, "yellow", "HEAD OF THE CHAIN", "The newest box. There's a newer one about every twelve seconds. So, not this one any more."),
-    note(7, "blue", "REORG", "Sometimes the newest box gets swapped, before the glue's dry. Good indexers notice and fix their answer."),
+    note(7, "blue", "REORG", "Sometimes the newest box gets swapped, before the glue's dry. So wait a minute before you believe it."),
     note(13, "pink", "MEMECOIN", "A coin that's a joke. People buy it because it's funny. Then it isn't, then it is."),
     note(18, "green", "RATE LIMIT", "\"You're asking too much, go away for a bit.\" My sister has one."),
     note(25, "blue", "LAYER TWO", "A quicker railway next door. It does the work there and posts the notes back here. Much cheaper."),
@@ -108,7 +108,7 @@ export const ROOM_NOTES: Record<string, Note> = {
   clock: { title: "TIMESTAMP", text: "Every box says what time it was made. This clock says ten past ten. It's not very good.", color: "blue" },
   coats: { title: "ANONYMOUS", text: "On there you're just a long number. But if people learn which number is you, they can read the lot.", color: "green" },
   board: { title: "EXPLOIT", text: "Somebody found a hole in the rules and climbed through. \"But the rules let me\" doesn't work on Mum.", color: "yellow" },
-  tin: { title: "COLD STORAGE", text: "Keeping your keys somewhere that isn't on the internet. Doesn't have to be cold. A tin's fine.", color: "blue" },
+  tin: { title: "COLD STORAGE", text: "Keeping your keys somewhere that isn't on the internet. A tin's fine. Don't lose the tin.", color: "blue" },
   lamp: { title: "TRANSPARENCY", text: "Anybody can look. That's only any good if somebody does. That's you. Hold it steady.", color: "green" },
 };
 

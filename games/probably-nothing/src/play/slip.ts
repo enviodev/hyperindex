@@ -10,7 +10,7 @@ import { board, Label, legible, PAINT, put, scrap, turned, Workbench } from "../
 const SIZE = { width: 0.42, height: 0.3 };
 const PIXELS = 2000;
 /** On the aerial of the radio, facing the driver, and further in where the picture is narrow. */
-const PEGGED = { at: new THREE.Vector3(-0.45, 1.225, -0.8), narrowX: -0.245, tilt: -0.24, lean: 0.035 };
+const PEGGED = { at: new THREE.Vector3(-0.45, 1.225, -0.8), narrow: new THREE.Vector3(-0.235, 1.255, -0.8), tilt: -0.24, lean: 0.035 };
 const FLIGHT_SECONDS = 0.55;
 const TICK_SECONDS = 0.35;
 /** Where the flag on the red lever is when it is up, from the foot of the lever. */
@@ -100,8 +100,7 @@ export class Slip {
     paper.visible = this.out > 0;
     const t = smoothstep(0, 1, this.out);
     // It leaves over the front, so that whoever has read it can see it go.
-    const peg = PEGGED.at.clone();
-    if (isNarrow) peg.x = PEGGED.narrowX;
+    const peg = isNarrow ? PEGGED.narrow : PEGGED.at;
     const start = this.isWanted ? this.from : new THREE.Vector3(peg.x - 0.2, peg.y - 0.5, peg.z);
     paper.position.lerpVectors(start, peg, t).y += Math.sin(t * Math.PI) * 0.16;
     paper.rotation.set(PEGGED.tilt + (1 - t) * 0.6, 0, PEGGED.lean + (1 - t) * 0.5 + Math.sin(this.time * 1.7) * 0.006);

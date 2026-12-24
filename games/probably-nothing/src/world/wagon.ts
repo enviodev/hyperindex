@@ -25,8 +25,8 @@ const ANCHORS = {
   /** Where a keepsake rides home. */
   shelf: [0.8, 0.875, -0.76],
   jar: [-0.42, SHELF, -0.74],
-  lever: [-0.67, RIM, -0.46],
-  brake: [0.67, RIM, -0.46],
+  lever: [-0.67, RIM, -0.58],
+  brake: [0.67, RIM, -0.58],
   whistle: [-0.72, 1.06, -1.02],
   /** On the front rim, side by side, to the left of the television. */
   plugOld: [-0.5, 0.87, -1.05],
@@ -37,7 +37,7 @@ const ANCHORS = {
 } satisfies Record<string, [number, number, number]>;
 export type AnchorId = keyof typeof ANCHORS;
 /** An upright picture is too narrow for the sides of the wagon, so the handles stand on its shelf and nobody is left without a brake. */
-const NARROW = { lever: [-0.33, RIM, -0.54], brake: [0.33, RIM, -0.54], whistle: [0.43, 1.06, -1.02] } satisfies Partial<Record<AnchorId, [number, number, number]>>;
+const NARROW = { lever: [-0.31, RIM, -0.48], brake: [0.31, RIM, -0.48], whistle: [0.43, 1.06, -1.02] } satisfies Partial<Record<AnchorId, [number, number, number]>>;
 type HandleId = keyof typeof NARROW;
 export const handlesAt = (isNarrow: boolean): Record<HandleId, readonly [number, number, number]> => (isNarrow ? NARROW : ANCHORS) as Record<HandleId, readonly [number, number, number]>;
 
@@ -362,7 +362,8 @@ export class Wagon {
       this.standing.push({ object: new THREE.Group().add(stick), at, above: 0 });
     }
     const toot = card("note", "TOOT");
-    toot.position.set(0.02, 0.1, 0.008);
+    // Clear of the cord.
+    toot.position.set(-0.07, 0.1, 0.008);
     toot.rotation.z = -0.05;
     const post = new THREE.Group().add(made.whistle.post, toot);
     this.standing.push({ object: post, at: "whistle", above: 0 }, { object: new THREE.Group().add(this.whistleCord), at: "whistle", above: 0.21 });

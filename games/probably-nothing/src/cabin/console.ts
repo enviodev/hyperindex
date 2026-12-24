@@ -188,7 +188,10 @@ export class Console {
   private button(context: CanvasRenderingContext2D, label: string, press: () => void, options: { hint?: string; x?: number; y?: number; width?: number; dim?: boolean; numbered?: boolean } = {}): void {
     const { hint, x = LEFT, width = RIGHT - LEFT, numbered = true } = options;
     const y = options.y ?? this.y;
-    const height = hint ? 92 : 62;
+    const inset = numbered ? 54 : 18;
+    context.font = '600 28px "IBM Plex Mono", monospace';
+    const lines = wrap(context, label, width - inset - 18);
+    const height = 28 + lines.length * 33 + (hint ? 29 : 0);
     const hovered = this.hovered === this.buttons.length;
     this.buttons.push({ x, y, width, height, press });
     if (hovered) {
@@ -199,10 +202,10 @@ export class Console {
     context.lineWidth = 2;
     context.strokeRect(x, y, width, height);
     const ink = hovered ? "#140c04" : options.dim ? PHOSPHOR_DIM : PHOSPHOR;
-    const number = numbered ? `${this.buttons.length} ` : "";
-    write(context, number + label, x + 18, y + 41, 30, ink, 600, width - 36);
-    if (hint) write(context, hint, x + 18 + (numbered ? 35 : 0), y + 75, 23, hovered ? "#3a230a" : PHOSPHOR_DIM, 500, width - 60);
-    if (options.y === undefined) this.y += height + 12;
+    if (numbered) write(context, String(this.buttons.length), x + 18, y + 40, 28, ink, 600);
+    for (const [i, line] of lines.entries()) write(context, line, x + inset, y + 40 + i * 33, 28, ink, 600, width - inset - 18);
+    if (hint) write(context, hint, x + inset, y + height - 15, 21, hovered ? "#3a230a" : PHOSPHOR_DIM, 500, width - inset - 18);
+    if (options.y === undefined) this.y += height + 10;
   }
   private footer(context: CanvasRenderingContext2D, label = "ESC  BACK"): void {
     this.button(context, label, () => this.back(), { y: HEIGHT - 104, x: LEFT, width: 330, numbered: false, dim: true });
@@ -211,9 +214,9 @@ export class Console {
   private explain(context: CanvasRenderingContext2D, word: keyof typeof TERMINAL_WORDS): void {
     const { plain, joke } = TERMINAL_WORDS[word];
     this.y -= 14;
-    this.text(context, plain, 25, PHOSPHOR, 1.22);
+    this.text(context, plain, 23, PHOSPHOR, 1.22);
     this.y -= 6;
-    this.text(context, joke, 22, PHOSPHOR_DIM, 1.22);
+    this.text(context, joke, 21, PHOSPHOR_DIM, 1.22);
   }
   private get blink(): string {
     return this.time % 1.1 < 0.55 ? "_" : " ";
@@ -243,24 +246,24 @@ export class Console {
     const question = chapter?.question;
     if (!chapter || !question) return this.open("menu");
     if (picks.contract === undefined) {
-      this.title(context, "WHICH CONTRACT?", "1 OF 3");
+      this.title(context, "WHICH MACHINE?", "1 OF 3: A \"CONTRACT\"");
       this.explain(context, "contract");
       this.text(context, question.question, 25, BRIGHT);
       this.y += 8;
-      for (const [i, contract] of question.contracts.entries()) this.button(context, contract.name, () => (this.picks.contract = i), { hint: contract.hint });
+      for (const [i, contract] of question.contracts.entries()) this.button(context, contract.hint, () => (this.picks.contract = i), { hint: contract.name });
       return this.footer(context);
     }
     const contract = question.contracts[picks.contract]!;
     if (picks.event === undefined) {
-      this.title(context, "WHICH EVENT?", "2 OF 3");
+      this.title(context, "WHICH OF ITS NOTES?", "2 OF 3: AN \"EVENT\"");
       this.explain(context, "event");
       this.text(context, question.question, 25, BRIGHT);
       this.y += 8;
-      for (const [i, event] of contract.events.entries()) this.button(context, eventName(event.signature), () => (this.picks.event = i), { hint: event.hint });
+      for (const [i, event] of contract.events.entries()) this.button(context, event.hint, () => (this.picks.event = i), { hint: eventName(event.signature) });
       return this.footer(context);
     }
     if (picks.measure === undefined) {
-      this.title(context, "AND DO WHAT WITH THEM?", "3 OF 3");
+      this.title(context, "COUNT THEM HOW?", "3 OF 3");
       this.text(context, question.question, 25, BRIGHT);
       this.y += 8;
       for (const [i, option] of question.measures.entries()) this.button(context, option.label, () => (this.picks.measure = i), { hint: TERMINAL_WORDS[option.measure.kind].plain });
