@@ -43,6 +43,11 @@ pub(crate) trait Changes: Send + Sync {
     /// The memory it takes.
     fn bytes(&self) -> usize;
     fn key(&self, index: usize) -> Result<KeyRef<'_>>;
+    /// Whether the change is of the row `key` names. Asked for every row a handler
+    /// reads.
+    fn has_key(&self, index: usize, key: &KeyRef<'_>) -> bool {
+        self.key(index).is_ok_and(|staged| staged == *key)
+    }
     /// The row the change set. None when it deleted it.
     fn row(&self, index: usize) -> Result<Option<Row>>;
     fn is_delete(&self, index: usize) -> bool;
@@ -83,9 +88,7 @@ impl<C: Changes> Place<C> {
     fn has_key(&self, key: &KeyRef<'_>) -> bool {
         match self {
             // Its key was read when it was indexed.
-            Place::Staged { changes, index } => {
-                changes.key(*index).is_ok_and(|staged| staged == *key)
-            }
+            Place::Staged { changes, index } => changes.has_key(*index, key),
             Place::Read { key: read, .. } => read.as_ref() == *key,
         }
     }

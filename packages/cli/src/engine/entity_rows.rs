@@ -265,6 +265,20 @@ impl Changes for StagedChanges {
         })
     }
 
+    fn has_key(&self, index: usize, key: &KeyRef<'_>) -> bool {
+        let column = &self.arena.columns()[self.id];
+        match (key, column.kind()) {
+            // The very bytes `key` reads, so text needs no check that it is UTF-8.
+            (KeyRef::Text(text), ColumnKind::Text) => {
+                !column.is_null(index) && column.bytes_at(index) == text.as_bytes()
+            }
+            (KeyRef::Bytes(bytes), ColumnKind::Bytes) => {
+                !column.is_null(index) && column.bytes_at(index) == bytes.as_ref()
+            }
+            _ => self.key(index).is_ok_and(|staged| staged == *key),
+        }
+    }
+
     fn is_delete(&self, index: usize) -> bool {
         self.arena.columns()[self.entity.fields.len() + 1].f64_at(index) != 0.0
     }
@@ -720,6 +734,40 @@ mod tests {
                 r#"{"b": [1.50, -0, 1e21, 0.0000001, 0.1], "10": null, "9": true, "a\u00e9": "x\ny", "": {"d": 1, "c": 2}}"#
             ),
             r#"{"9":true,"10":null,"":{"c":2,"d":1},"aé":"x\ny","b":[1.5,0,1e+21,1e-7,0.1]}"#
+        );
+    }
+
+    #[test]
+    fn a_change_is_of_the_row_its_key_names_whatever_the_ids_type() {
+        let ids = |field_type: FieldType, ids: [&'static str; 2]| {
+            let entity = Arc::new(entity(
+                "Pool",
+                vec![Field {
+                    field_type,
+                    ..crate::storage::schema::test_support::id()
+                }],
+                None,
+            ));
+            let changes = change_set(
+                entity.clone(),
+                None,
+                false,
+                &[Change::Set(&[Some(ids[0])], 1), Change::Delete(ids[1], 1)],
+            );
+            let staged = StagedChanges::copy(&entity, &changes.rows, ChainIdMode::Int32).unwrap();
+            let keys = [0, 1].map(|index| staged.key(index).unwrap().into_owned());
+            keys.each_ref()
+                .map(|key| [0, 1].map(|index| staged.has_key(index, &key.as_ref())))
+        };
+        let own_only = [[true, false], [false, true]];
+        assert_eq!(
+            [
+                ids(FieldType::String, ["a", "ab"]),
+                ids(FieldType::Int32, ["1", "12"]),
+                ids(FieldType::UInt52, ["1", "12"]),
+                ids(FieldType::Bytea, ["\x01", "\x01\x02"]),
+            ],
+            [own_only; 4]
         );
     }
 
