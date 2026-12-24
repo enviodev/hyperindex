@@ -129,24 +129,6 @@ strict_hex_type: true
 Off by default; `envio init` turns it on for new projects. Available on EVM and
 Fuel. Types only, so no resync is needed.
 
-## Solana RPC fallback
-
-A Solana chain syncs from HyperSync. Add `rpc` for the indexer to switch to when
-HyperSync stalls or fails:
-
-```yaml
-ecosystem: svm
-chains:
-  - id: solana
-    start_slot: 0
-    rpc: # or a list of these
-      url: ${ENVIO_SOLANA_RPC_URL}
-      for: fallback # required, the only value
-```
-
-It is only a fallback: it sends one `getBlock` per slot, about 2 MB each on
-mainnet, so use an endpoint with the quota for it.
-
 ## Environment Variables
 
 ```yaml

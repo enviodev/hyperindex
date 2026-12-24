@@ -1105,7 +1105,7 @@ pub(crate) mod tests {
             ),
             sources_of(
                 &svm(
-                    "  - id: solana\n    start_slot: 0\n    rpc:\n      url: https://api.mainnet-beta.solana.com\n      for: fallback\n",
+                    "  - id: solana\n    start_slot: 0\n    rpc: https://api.mainnet-beta.solana.com\n",
                     PROGRAM,
                 ),
                 &[],

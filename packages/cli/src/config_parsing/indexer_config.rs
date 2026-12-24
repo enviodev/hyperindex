@@ -2939,18 +2939,16 @@ mod test {
         };
         let not_a_fallback = "Failed to deserialize config. Visit the docs for more information \
              https://docs.envio.dev/docs/configuration-file\n\nCaused by:\n    chains[0]: `rpc` of a \
-             Solana chain takes an entry, or a list of entries, each with a `url`, `for: fallback` \
-             and optional `headers`. `for` is required, and `fallback` is its only value: the RPC \
-             steps in when HyperSync stalls or fails at line 4 column 5";
+             Solana chain takes a URL, an entry, or a list of entries. Each entry has a `url`, \
+             `for: fallback` and optional `headers`. `for` is required, and `fallback` is its only \
+             value: the RPC steps in when HyperSync stalls or fails at line 4 column 5";
         assert_eq!(
             [
-                error("https://rpc.example.test"),
                 error("url: https://rpc.example.test"),
                 error("url: https://rpc.example.test\n      for: sync"),
                 error("url: rpc.example.test\n      for: fallback"),
             ],
             [
-                not_a_fallback,
                 not_a_fallback,
                 not_a_fallback,
                 "The RPC url \"rpc.example.test\" is incorrect format. The RPC url needs to start \

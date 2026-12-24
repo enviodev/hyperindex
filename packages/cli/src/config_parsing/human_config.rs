@@ -1226,11 +1226,13 @@ pub(crate) mod svm {
     #[derive(Debug, Serialize, Deserialize, Clone, PartialEq, JsonSchema)]
     #[serde(
         untagged,
-        expecting = "`rpc` of a Solana chain takes an entry, or a list of entries, each with a \
-                     `url`, `for: fallback` and optional `headers`. `for` is required, and \
-                     `fallback` is its only value: the RPC steps in when HyperSync stalls or fails"
+        expecting = "`rpc` of a Solana chain takes a URL, an entry, or a list of entries. Each \
+                     entry has a `url`, `for: fallback` and optional `headers`. `for` is \
+                     required, and `fallback` is its only value: the RPC steps in when HyperSync \
+                     stalls or fails"
     )]
     pub(crate) enum RpcSelection {
+        Url(String),
         Single(Rpc),
         List(Vec<Rpc>),
     }
@@ -1238,6 +1240,11 @@ pub(crate) mod svm {
     impl RpcSelection {
         pub(crate) fn into_list(self) -> Vec<Rpc> {
             match self {
+                RpcSelection::Url(url) => vec![Rpc {
+                    url,
+                    source_for: For::Fallback,
+                    headers: None,
+                }],
                 RpcSelection::Single(rpc) => vec![rpc],
                 RpcSelection::List(rpcs) => rpcs,
             }
@@ -1262,8 +1269,8 @@ pub(crate) mod svm {
         pub skip: Option<bool>,
         #[serde(skip_serializing_if = "Option::is_none")]
         #[schemars(
-            description = "RPC endpoints to fall back to when HyperSync stalls or fails: a \
-                           configuration or a list of configurations. Every slot is read with a `getBlock` request, so HyperSync stays the main \
+            description = "RPC endpoints to fall back to when HyperSync stalls or fails: a URL, \
+                           a configuration, or a list of configurations. Every slot is read with a `getBlock` request, so HyperSync stays the main \
                            data-source."
         )]
         pub rpc: Option<RpcSelection>,

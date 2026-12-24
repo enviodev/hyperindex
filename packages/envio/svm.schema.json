@@ -191,7 +191,7 @@
           ]
         },
         "rpc": {
-          "description": "RPC endpoints to fall back to when HyperSync stalls or fails: a configuration or a list of configurations. Every slot is read with a `getBlock` request, so HyperSync stays the main data-source.",
+          "description": "RPC endpoints to fall back to when HyperSync stalls or fails: a URL, a configuration, or a list of configurations. Every slot is read with a `getBlock` request, so HyperSync stays the main data-source.",
           "anyOf": [
             {
               "$ref": "#/$defs/RpcSelection"
@@ -273,6 +273,9 @@
     },
     "RpcSelection": {
       "anyOf": [
+        {
+          "type": "string"
+        },
         {
           "$ref": "#/$defs/Rpc"
         },
