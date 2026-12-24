@@ -28,7 +28,7 @@ use crate::sources::failure::{ClientError, SourceFailure, backoff, block_u32};
 use crate::sources::json_rpc::{JsonRpcClient, MAX_CONCURRENT_REQUESTS, RpcError};
 use crate::sources::request_pacer::RequestPacer;
 use crate::sources::request_stats::RequestStat;
-use crate::sources::svm_page::{ItemsQuery, ItemsResponse, build_page};
+use crate::sources::svm_page::{ItemsQuery, ItemsResponse, add_parent_links, build_page};
 use block::{BlockRows, TransactionQuery};
 use shared_blocks::{Detail, SharedBlocks};
 
@@ -107,6 +107,9 @@ struct LinkedBlocks {
     blocks: Vec<Arc<BlockRows>>,
     /// Exclusive. Every slot before it has its block here or was skipped.
     read_until: u64,
+    /// The block after the range, when it is what shows that the chain skipped
+    /// the last slots.
+    block_after: Option<Arc<BlockRows>>,
 }
 
 impl LinkedBlocks {
@@ -116,6 +119,7 @@ impl LinkedBlocks {
             head,
             blocks: Vec::new(),
             read_until: from_slot,
+            block_after: None,
         }
     }
 
@@ -258,7 +262,9 @@ impl SvmRpcClient {
         if let Some(&slot) = after.first()
             && let Some(next) = self.blocks.read(slot, Detail::Header).await?
         {
-            return self.check_link_or_forget_blocks(linked, &next);
+            self.check_link_or_forget_blocks(linked, &next)?;
+            linked.block_after = Some(next);
+            return Ok(());
         }
         Err(SourceFailure::BehindHead {
             block_number: block_u32(linked.read_until),
@@ -360,18 +366,6 @@ impl SvmRpcClient {
         });
         let include_all_blocks = block_query.include_all_blocks();
         let mut response = simple::SolanaResponse::default();
-        if include_all_blocks
-            && let Some(first) = linked.blocks.first()
-            && first.slot > 0
-        {
-            // This page's view of the last block before it, which shows a fork
-            // the chain left between the two.
-            response.blocks.push(simple::Block {
-                slot: Some(first.parent_slot),
-                blockhash: Some(first.parent_hash),
-                ..Default::default()
-            });
-        }
         for block in linked.blocks {
             let calls = response.instruction_calls.len();
             // The block was read for every registration of the chain.
@@ -405,10 +399,17 @@ impl SvmRpcClient {
                 }
             }
         }
+        // Kept with the page, so a fork that gave one of the last slots a block
+        // shows as another hash here.
+        if block_query.read_every_block
+            && let Some(next) = &linked.block_after
+        {
+            response.blocks.push(next.block.clone());
+        }
         let handler_slots = block_query
             .selection
             .blocks_run_on(from_slot..linked.read_until);
-        let page = tokio::task::block_in_place(|| {
+        let mut page = tokio::task::block_in_place(|| {
             build_page(
                 &mut response,
                 &built,
@@ -417,6 +418,9 @@ impl SvmRpcClient {
                 counts.as_ref(),
             )
         })?;
+        if block_query.read_every_block {
+            add_parent_links(&mut page, &response.blocks)?;
+        }
         answer(block_query.fetched_until(linked.read_until), page).map(Ok)
     }
 
