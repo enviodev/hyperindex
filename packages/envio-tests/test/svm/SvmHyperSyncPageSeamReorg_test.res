@@ -58,22 +58,22 @@ chains:
       ~schema=`
 type SlotSeen {
   id: ID!
-  hash: String
+  hash: String!
 }
 `,
       ~handlers=`
 import { indexer } from "envio";
 
 indexer.onSlot({ name: "seen", fields: { block: ["hash"] } }, async ({ slot, block, context }) => {
-  context.SlotSeen.set({ id: String(slot), hash: block?.hash });
+  context.SlotSeen.set({ id: String(slot), hash: block ? block.hash : "skipped" });
 });
 `,
     ),
 )
 
-type slotSeen = {id: string, hash?: string}
+type slotSeen = {id: string, hash: string}
 
-type stored = array<(string, option<string>)>
+type stored = array<(string, string)>
 type outcome = {before: stored, after: stored, reorgs: array<dict<JSON.t>>}
 
 let headOf = slots => {
@@ -87,7 +87,7 @@ let indexAcross = async (~indexer: IndexerRunner.t, ~first, ~continued, ~restart
   let stored = async (indexer: IndexerRunner.t) => {
     let rows: array<slotSeen> = await indexer.query("SlotSeen")
     rows
-    ->Array.map(({id, ?hash}) => (id, hash))
+    ->Array.map(({id, hash}) => (id, hash))
     ->Array.toSorted(((a, _), (b, _)) => String.compare(a, b))
   }
   let storedUpTo = async (indexer: IndexerRunner.t, slot) => {
@@ -116,14 +116,15 @@ let indexAcross = async (~indexer: IndexerRunner.t, ~first, ~continued, ~restart
   {before, after, reorgs}
 }
 
-/// Every slot from the start to `head`, one without a hash when the chain
-/// skipped it.
+/// Every slot from the start to `head`, "skipped" where a handler gets no block.
 let rowsOf = (slots, ~head) =>
   Array.fromInitializer(~length=head - 9, index => {
     let slot = 10 + index
     (
       slot->Int.toString,
-      slots->Array.find(((produced, _)) => produced === slot)->Option.map(((_, hash)) => hash),
+      slots
+      ->Array.find(((produced, _)) => produced === slot)
+      ->Option.mapOr("skipped", ((_, hash)) => hash),
     )
   })
 

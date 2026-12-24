@@ -1,11 +1,10 @@
 //! A page joins the buffer: its block hashes are checked against the stored
 //! ones first, and on a mismatch nothing of it is merged.
 
-use super::block_ranges::BlockRanges;
 use super::matching::transactions::TransactionView;
 use super::page::PageData;
 use super::tables::table::{LAST_BLOCK, Table, make_key};
-use super::{Ecosystem, Shared, Tables};
+use super::{Ecosystem, SeenBlock, Shared, Tables};
 use crate::js_number::u64_to_js;
 
 /// The lowest block two reads of the chain disagree on.
@@ -18,70 +17,30 @@ pub(crate) struct HashMismatch {
     pub received_hash: Option<String>,
 }
 
-/// The lowest block at or above `from_block` both tables hold a hash for,
-/// where they differ.
+/// The lowest block at or above `from_block` that both tables have read and
+/// disagree on: its hash, or whether the chain skipped it.
 pub(crate) fn first_hash_mismatch(
     stored: &Table,
     incoming: &Table,
     from_block: u64,
     ecosystem: Ecosystem,
 ) -> Option<HashMismatch> {
-    let column = ecosystem.hash_column();
+    let hash_text = |seen| match seen {
+        SeenBlock::Hash(hash) => Some(ecosystem.hash_text(hash)),
+        SeenBlock::Skipped => None,
+    };
     incoming
         .rows_in_block_range(from_block, LAST_BLOCK)
         .find_map(|row| {
-            let received = row.bytes_at(column)?;
+            let received = ecosystem.seen_block(&row)?;
             let stored = stored.find(make_key(row.block_number(), 0), 0)?;
-            let stored = stored.bytes_at(column)?;
+            let stored = ecosystem.seen_block(&stored)?;
             (stored != received).then(|| HashMismatch {
                 block_number: u64_to_js(row.block_number()),
-                stored_hash: Some(ecosystem.hash_text(stored)),
-                received_hash: Some(ecosystem.hash_text(received)),
+                stored_hash: hash_text(stored),
+                received_hash: hash_text(received),
             })
         })
-}
-
-/// The lowest slot at or above `from_block` that both the store and the page
-/// have read, and only one of them with a block.
-fn first_slot_with_a_block_in_one(
-    stored: &Tables,
-    page: &PageData,
-    from_block: u64,
-) -> Option<HashMismatch> {
-    let ecosystem = page.ecosystem;
-    let column = ecosystem.hash_column();
-    let first_missing = |blocks: &Table, others: &Table, covered: &BlockRanges| {
-        covered
-            .iter()
-            .flat_map(|(from, to_exclusive)| {
-                blocks.rows_in_block_range(from.max(from_block), to_exclusive - 1)
-            })
-            .find(|row| others.find(row.key(), 0).is_none())
-            .and_then(|row| {
-                let hash = ecosystem.hash_text(row.bytes_at(column)?);
-                Some((u64_to_js(row.block_number()), hash))
-            })
-    };
-    let dropped =
-        first_missing(&stored.blocks, &page.blocks, &page.covered).map(|(block_number, hash)| {
-            HashMismatch {
-                block_number,
-                stored_hash: Some(hash),
-                received_hash: None,
-            }
-        });
-    let filled =
-        first_missing(&page.blocks, &stored.blocks, &stored.covered).map(|(block_number, hash)| {
-            HashMismatch {
-                block_number,
-                stored_hash: None,
-                received_hash: Some(hash),
-            }
-        });
-    [dropped, filled]
-        .into_iter()
-        .flatten()
-        .min_by_key(|mismatch| mismatch.block_number)
 }
 
 /// The page's transactions a transaction handler runs on that the store holds
@@ -138,18 +97,12 @@ pub(crate) fn merge_page(
     reorg_threshold: u64,
     report_only: bool,
 ) -> Merged {
-    let mismatch = [
-        first_hash_mismatch(
-            &tables.blocks,
-            &page.blocks,
-            reorg_threshold,
-            page.ecosystem,
-        ),
-        first_slot_with_a_block_in_one(tables, &page, reorg_threshold),
-    ]
-    .into_iter()
-    .flatten()
-    .min_by_key(|mismatch| mismatch.block_number);
+    let mismatch = first_hash_mismatch(
+        &tables.blocks,
+        &page.blocks,
+        reorg_threshold,
+        page.ecosystem,
+    );
     if mismatch.is_some() && !report_only {
         return Merged {
             mismatch,
@@ -165,7 +118,6 @@ pub(crate) fn merge_page(
         tables.blocks.remove_block_range(block_number, block_number);
     }
     tables.blocks.merge_table(&page.blocks);
-    tables.covered.add_all(&page.covered);
     let mut registering_blocks = std::mem::take(&mut page.registering_blocks);
     registering_blocks.extend(
         page.decoded

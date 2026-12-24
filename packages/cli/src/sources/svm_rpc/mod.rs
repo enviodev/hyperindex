@@ -28,7 +28,9 @@ use crate::sources::failure::{ClientError, SourceFailure, backoff, block_u32};
 use crate::sources::json_rpc::{JsonRpcClient, MAX_CONCURRENT_REQUESTS, RpcError};
 use crate::sources::request_pacer::RequestPacer;
 use crate::sources::request_stats::RequestStat;
-use crate::sources::svm_page::{ItemsQuery, ItemsResponse, add_covered_slots, build_page};
+use crate::sources::svm_page::{
+    ItemsQuery, ItemsResponse, add_skipped_slots_and_parent, build_page,
+};
 use block::{BlockRows, TransactionQuery};
 use shared_blocks::{Detail, SharedBlocks};
 
@@ -279,7 +281,7 @@ impl SvmRpcClient {
                     .map_err(|error| backoff(format!("{error:#}")))?;
             }
             page.add_blocks(rows.finish());
-            page.covered.add(linked.from_slot, linked.read_until);
+            page.add_skipped_slots(linked.from_slot..linked.read_until);
         }
         Ok(Page::from_data(page))
     }
@@ -406,7 +408,11 @@ impl SvmRpcClient {
             )
         })?;
         if block_query.read_every_block {
-            add_covered_slots(&mut page, &response.blocks, from_slot..linked.read_until)?;
+            add_skipped_slots_and_parent(
+                &mut page,
+                &response.blocks,
+                from_slot..linked.read_until,
+            )?;
         }
         answer(block_query.fetched_until(linked.read_until), page).map(Ok)
     }

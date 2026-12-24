@@ -4,7 +4,6 @@
 //! reads a range of it, matching and decoding as it walks. Must not import
 //! sources.
 
-pub(crate) mod block_ranges;
 pub(crate) mod decode;
 pub(crate) mod decoded;
 pub(crate) mod deliver;
@@ -21,7 +20,6 @@ use parking_lot::{Mutex, MutexGuard};
 use std::sync::{Arc, OnceLock};
 
 use anyhow::Result;
-use block_ranges::BlockRanges;
 use napi::Env;
 use napi::bindgen_prelude::ArrayBuffer;
 use napi_derive::napi;
@@ -99,6 +97,19 @@ impl Ecosystem {
         }
     }
 
+    /// What was read at the row's block number, unless its hash wasn't.
+    pub(crate) fn seen_block<'r>(self, row: &RowRef<'r>) -> Option<SeenBlock<'r>> {
+        match row.bytes_at(self.hash_column()) {
+            Some(hash) => Some(SeenBlock::Hash(hash)),
+            None => self.is_skipped_slot(row).then_some(SeenBlock::Skipped),
+        }
+    }
+
+    /// Whether the row stands for a slot the chain skipped, not for a block.
+    pub(crate) fn is_skipped_slot(self, row: &RowRef) -> bool {
+        self == Ecosystem::Svm && svm::is_skipped_slot(row)
+    }
+
     pub(crate) fn hash_text(self, bytes: &[u8]) -> String {
         match self {
             Ecosystem::Svm => svm::hash_text(bytes),
@@ -135,6 +146,14 @@ impl Ecosystem {
             Ecosystem::Evm => evm::block_timestamp(row),
         }
     }
+}
+
+/// What a read found at a block number.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SeenBlock<'r> {
+    Hash(&'r [u8]),
+    /// SVM: the chain skipped the slot.
+    Skipped,
 }
 
 pub(crate) struct EvmRegistrations {
@@ -325,9 +344,6 @@ pub(crate) struct Tables {
     pub(crate) transactions: Table,
     pub(crate) blocks: Table,
     pub(crate) decoded: DecodedEvents,
-    /// SVM: the slots pages have shown, where one with no block was skipped by
-    /// the chain. Kept for as long as their blocks are.
-    pub(crate) covered: BlockRanges,
 }
 
 /// A chain's event registrations, tagged by its ecosystem.
@@ -739,7 +755,6 @@ impl ChainBuffer {
                 transactions: Table::new(transactions),
                 blocks: Table::new(blocks),
                 decoded: DecodedEvents::default(),
-                covered: BlockRanges::default(),
             })),
         })
     }
@@ -785,8 +800,7 @@ impl ChainBuffer {
         };
         let mut data = PageData::of_observed_blocks(self.shared.ecosystem, blocks)?;
         if self.shared.ecosystem == Ecosystem::Svm {
-            data.covered
-                .add(block(last_block), block(progress_block) + 1);
+            data.add_skipped_slots(block(last_block) + 1..block(progress_block) + 1);
         }
         merge::merge_page(&self.shared, &mut self.tables(), data, block(0), false);
         Ok(())
@@ -803,12 +817,10 @@ impl ChainBuffer {
         tables.decoded.remove_block_range(from, to);
     }
 
-    /// Forgets the blocks of `[from_block, to_block]`, hashes included.
+    /// Removes block rows of `[from_block, to_block]`, hashes included.
     pub(crate) fn remove_blocks_in_block_range(&self, from_block: i64, to_block: i64) {
         let (from, to) = (block(from_block), block(to_block).min(LAST_BLOCK));
-        let mut tables = self.tables();
-        tables.blocks.remove_block_range(from, to);
-        tables.covered.remove(from, to);
+        self.tables().blocks.remove_block_range(from, to);
     }
 
     /// Rows and block handler runs of blocks `[from_block, to_block]`: what a
@@ -941,7 +953,9 @@ impl ChainBuffer {
         let number = u64::try_from(block_number).ok()?;
         let ecosystem = self.shared.ecosystem;
         let tables = self.tables();
-        if let Some(row) = tables.blocks.find(make_key(number, 0), 0) {
+        if let Some(row) = tables.blocks.find(make_key(number, 0), 0)
+            && !ecosystem.is_skipped_slot(&row)
+        {
             return ecosystem.block_timestamp(&row);
         }
         if ecosystem != Ecosystem::Svm || !allow_skipped_slot {
@@ -1152,7 +1166,7 @@ mod tests {
     /// Slots `[10, 15)` read, holding `blocks`.
     fn read_page(blocks: &[(i64, &str)]) -> Page {
         let page = page_of(blocks);
-        page.data.lock().covered.add(10, 15);
+        page.data.lock().add_skipped_slots(10..15);
         page
     }
 
@@ -1187,6 +1201,27 @@ mod tests {
                 Some(mismatch(14, "0x14", "0x14-other")),
                 None,
             ]
+        );
+    }
+
+    #[test]
+    fn a_skipped_slot_has_the_time_of_the_block_below_it_when_asked() {
+        let buffer = svm_buffer();
+        let page = PageData::of_observed_blocks(
+            Ecosystem::Svm,
+            &[ObservedBlock {
+                block_number: 11,
+                block_hash: Some("0x11".to_string()),
+                block_timestamp: Some(1_700_000_011),
+            }],
+        )
+        .unwrap();
+        let page = Page::from_data(page);
+        page.data.lock().add_skipped_slots(10..15);
+        buffer.merge_page(&page, 0, false);
+        assert_eq!(
+            [true, false].map(|allow| buffer.get_block_timestamp(14, allow)),
+            [Some(1_700_000_011), None]
         );
     }
 
