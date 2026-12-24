@@ -130,12 +130,12 @@ let indexEveryChainTo102 = async (~indexer: IndexerRunner.t, ~chains) => {
 // The chain's `block` turns out reorged.
 let findReorg = async (~source: ScriptedSource.t, ~block) => {
   let reorgsBefore = source.reorgCallCount()
+  source.reorg(~fromBlock=block)
   await answerQuery(
     ~source,
     ~block=block + 1,
     ~reply=Respond({
       items: [],
-      prevRangeLastBlock: {blockNumber: block, blockHash: `0x${block->Int.toString}a`},
     }),
   )
   await Scenario.waitUntil(
@@ -148,10 +148,7 @@ let findReorg = async (~source: ScriptedSource.t, ~block) => {
 // is loaded.
 let rollBackTo101 = async (~indexer: IndexerRunner.t, ~source: ScriptedSource.t) => {
   await findReorg(~source, ~block=102)
-  await source.expectBlockHashLookup({
-    blockNumbers: [101],
-    reply: [{blockNumber: 101, blockHash: "0x101", blockTimestamp: 101}],
-  })
+  await source.expectBlockHashLookup({fromBlock: 101, toBlock: 101})
   await indexer.getRollbackReadyPromise()
 }
 
