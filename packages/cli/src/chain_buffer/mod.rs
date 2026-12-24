@@ -1029,7 +1029,7 @@ mod tests {
         HashMismatch {
             block_number,
             stored_hash: stored_hash.to_string(),
-            received_hash: received_hash.to_string(),
+            received_hash: Some(received_hash.to_string()),
         }
     }
 

@@ -7,12 +7,14 @@ use super::tables::table::{LAST_BLOCK, Table, make_key};
 use super::{Ecosystem, Shared, Tables};
 use crate::js_number::u64_to_js;
 
-/// The lowest block whose received hash differs from the stored one.
+/// The lowest block the chain now holds another block at than the stored one,
+/// or none.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct HashMismatch {
     pub block_number: i64,
     pub stored_hash: String,
-    pub received_hash: String,
+    /// Absent for a slot the chain now skips.
+    pub received_hash: Option<String>,
 }
 
 /// The lowest block at or above `from_block` both tables hold a hash for,
@@ -33,9 +35,33 @@ pub(crate) fn first_hash_mismatch(
             (stored != received).then(|| HashMismatch {
                 block_number: u64_to_js(row.block_number()),
                 stored_hash: ecosystem.hash_text(stored),
-                received_hash: ecosystem.hash_text(received),
+                received_hash: Some(ecosystem.hash_text(received)),
             })
         })
+}
+
+/// The lowest slot at or above `from_block` stored with a block that the page
+/// saw the chain skip.
+fn first_skipped_stored_slot(
+    stored: &Table,
+    page: &PageData,
+    from_block: u64,
+) -> Option<HashMismatch> {
+    let ecosystem = page.ecosystem;
+    page.covered.iter().find_map(|&(from, to_exclusive)| {
+        stored
+            .rows_in_block_range(from.max(from_block), to_exclusive - 1)
+            .find_map(|row| {
+                let stored = row.bytes_at(ecosystem.hash_column())?;
+                page.hash(row.block_number())
+                    .is_none()
+                    .then(|| HashMismatch {
+                        block_number: u64_to_js(row.block_number()),
+                        stored_hash: ecosystem.hash_text(stored),
+                        received_hash: None,
+                    })
+            })
+    })
 }
 
 /// The page's transactions a transaction handler runs on that the store holds
@@ -82,7 +108,7 @@ pub(crate) struct Merged {
     pub(crate) registering_blocks: Vec<u64>,
 }
 
-/// Merges `page` into `tables` unless its hashes at or above
+/// Merges `page` into `tables` unless its blocks at or above
 /// `reorg_threshold` disagree with the stored ones; `report_only` merges it
 /// even then.
 pub(crate) fn merge_page(
@@ -92,12 +118,18 @@ pub(crate) fn merge_page(
     reorg_threshold: u64,
     report_only: bool,
 ) -> Merged {
-    let mismatch = first_hash_mismatch(
-        &tables.blocks,
-        &page.blocks,
-        reorg_threshold,
-        page.ecosystem,
-    );
+    let mismatch = [
+        first_hash_mismatch(
+            &tables.blocks,
+            &page.blocks,
+            reorg_threshold,
+            page.ecosystem,
+        ),
+        first_skipped_stored_slot(&tables.blocks, &page, reorg_threshold),
+    ]
+    .into_iter()
+    .flatten()
+    .min_by_key(|mismatch| mismatch.block_number);
     if mismatch.is_some() && !report_only {
         return Merged {
             mismatch,

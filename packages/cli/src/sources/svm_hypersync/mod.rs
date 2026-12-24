@@ -212,6 +212,11 @@ impl SvmHyperSyncClient {
         for column in fields::block_mask_columns(block_selection.mask())? {
             fields::push_unique(&mut block_columns, column);
         }
+        if block_query.read_every_block {
+            for column in ["parent_slot", "parent_blockhash"] {
+                fields::push_unique(&mut block_columns, column);
+            }
+        }
 
         let mut field_selection = SolanaFieldSelection {
             block: parse_columns(&block_columns)?,
@@ -289,7 +294,7 @@ impl SvmHyperSyncClient {
 
         let handler_slots = block_selection.blocks_run_on(from_slot..resp.next_slot);
         let matcher = &self.svm.matcher;
-        let page = tokio::task::block_in_place(|| {
+        let mut page = tokio::task::block_in_place(|| {
             build_page(
                 &mut resp,
                 &built,
@@ -298,6 +303,9 @@ impl SvmHyperSyncClient {
                 transaction_counts.as_ref(),
             )
         })?;
+        if block_query.read_every_block {
+            add_parent_links(&mut page, &resp.blocks)?;
+        }
         let response = ItemsResponse {
             next_slot: i64::try_from(block_query.fetched_until(resp.next_slot))
                 .context("next_slot overflow")?,
@@ -324,6 +332,36 @@ fn block_hash_query(from_slot: u64, to_slot_exclusive: u64) -> SolanaQuery {
         },
         ..Default::default()
     }
+}
+
+/// What the page's blocks say of the chain through the parents they name: the
+/// slots skipped before each, and the block the first was built on, which an
+/// earlier page read. They show a fork the chain left between two pages. The
+/// response's rollback guard can't: it describes the server's recent slots,
+/// whatever range was asked for.
+fn add_parent_links(page: &mut PageData, blocks: &[simple::Block]) -> Result<()> {
+    for block in blocks {
+        let slot = types::required(block.slot, "block.slot")?;
+        let parent_slot = types::required(block.parent_slot, "block.parent_slot")?;
+        page.add_covered(parent_slot + 1, slot);
+    }
+    if let Some(first) = blocks.iter().min_by_key(|block| block.slot)
+        // The chain's first block names itself as its parent.
+        && first.parent_slot != first.slot
+    {
+        let parent = simple::Block {
+            slot: first.parent_slot,
+            blockhash: Some(types::required(
+                first.parent_blockhash,
+                "block.parent_blockhash",
+            )?),
+            ..Default::default()
+        };
+        let mut rows = page.blocks.builder();
+        push_block(&mut rows, &parent, None)?;
+        page.add_blocks(rows.finish());
+    }
+    Ok(())
 }
 
 /// Convert only the values needed by the block-hash paginator: the advancing

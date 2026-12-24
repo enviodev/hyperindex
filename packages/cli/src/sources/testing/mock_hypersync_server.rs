@@ -11,7 +11,8 @@
 //! Responses are supplied as JSON row tables and encoded into the response wire
 //! format: a packed Cap'n Proto message carrying one Arrow IPC file per table.
 //!
-//! EVM only.
+//! A Solana chain is served from its blocks alone, in Solana HyperSync's own
+//! frame: see `serve_svm_blocks`.
 
 use parking_lot::Mutex;
 use std::collections::{HashMap, VecDeque};
@@ -21,7 +22,8 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result, bail};
 use arrow::array::{
-    ArrayRef, BinaryBuilder, BooleanBuilder, RecordBatch, UInt8Builder, UInt64Builder,
+    ArrayRef, BinaryBuilder, BooleanBuilder, Int64Builder, RecordBatch, StringBuilder,
+    UInt8Builder, UInt64Builder,
 };
 use arrow::datatypes::{DataType, Field, Schema};
 use arrow::ipc::writer::FileWriter;
@@ -29,6 +31,7 @@ use hypersync_net_types::Query;
 use hypersync_net_types::hypersync_net_types_capnp;
 use hypersync_net_types::request::{QueryId, Request as CapnpRequest};
 use hypersync_net_types::{BlockField, LogField, TransactionField};
+use hypersync_solana_net_types::field_selection::BlockField as SvmBlockField;
 use napi_derive::napi;
 use serde_json::Value;
 use tokio::io::AsyncWriteExt;
@@ -40,7 +43,7 @@ use crate::sources::testing::mock_http;
 
 const QUERY_PATH: &str = "/query/arrow-ipc";
 const CAPNP_QUERY_PATH: &str = "/query/arrow-ipc/capnp";
-/// Solana HyperSync's query path; only a fixed body answers it.
+/// Solana HyperSync's query path.
 const SVM_QUERY_PATH: &str = "/query/arrow";
 const HEIGHT_PATH: &str = "/height";
 const HEIGHT_SSE_PATH: &str = "/height/sse";
@@ -65,6 +68,8 @@ struct State {
     /// Rows the server holds the way HyperSync holds a chain: a query no queued
     /// response answers gets the rows its selection matches. See `chain_page`.
     chain: Option<Value>,
+    /// The blocks of the Solana chain the server holds, if it serves one.
+    svm_blocks: Option<Value>,
     /// One page, encoded ahead of time, answering every query. Serving it costs
     /// the server no encoding, so a benchmark measures only the client.
     fixed_page: Option<FixedPage>,
@@ -183,6 +188,17 @@ impl MockHyperSyncServer {
         Ok(())
     }
 
+    /// Serve a Solana chain of `blocks`, rows keyed by its HyperSync's field
+    /// names. A slot below the height without a row was skipped.
+    #[napi]
+    pub fn serve_svm_blocks(&self, blocks: String) -> napi::Result<()> {
+        let blocks: Value = serde_json::from_str(&blocks)
+            .context("parse mock hypersync Solana blocks")
+            .map_err(err)?;
+        self.state.lock().svm_blocks = Some(blocks);
+        Ok(())
+    }
+
     /// Drain the query bodies received so far, oldest first.
     #[napi]
     pub fn take_queries(&self) -> Vec<String> {
@@ -284,27 +300,26 @@ async fn handle_connection(
             ("GET", HEIGHT_PATH) => {
                 let (reply, height) = {
                     let mut state = state.lock();
-                    (state.height_replies.pop_front(), state.height)
+                    let height = state.height;
+                    let body = if state.svm_blocks.is_some() {
+                        height.to_string()
+                    } else {
+                        format!("{{\"height\":{height}}}")
+                    };
+                    (state.height_replies.pop_front(), body)
                 };
                 if let Some(raw) = reply {
                     write_raw_reply(&mut stream, &raw).await?;
                     continue;
                 }
-                write_response(
-                    &mut stream,
-                    200,
-                    "application/json",
-                    format!("{{\"height\":{height}}}").as_bytes(),
-                )
-                .await?;
+                write_response(&mut stream, 200, "application/json", height.as_bytes()).await?;
             }
             ("GET", HEIGHT_SSE_PATH) => {
                 stream_heights(&mut stream, state, shutdown).await?;
                 return Ok(());
             }
-            ("POST", QUERY_PATH | SVM_QUERY_PATH) => {
-                answer_query(&mut stream, &state, body, Wrap::Plain).await?
-            }
+            ("POST", QUERY_PATH) => answer_query(&mut stream, &state, body, Wrap::Plain).await?,
+            ("POST", SVM_QUERY_PATH) => answer_query(&mut stream, &state, body, Wrap::Svm).await?,
             ("POST", CAPNP_QUERY_PATH) => match CapnpRequest::from_capnp_bytes(&request.body) {
                 // The client asks by id first when it caches queries, and sends
                 // the full query once told the id isn't known. Like HyperSync,
@@ -371,19 +386,20 @@ async fn answer_query(
     let fixed_page = {
         let state = state.lock();
         state.fixed_page.as_ref().map(|page| match wrap {
-            Wrap::Plain => page.plain.clone(),
+            Wrap::Plain | Wrap::Svm => page.plain.clone(),
             Wrap::Cached => page.cached.clone(),
         })
     };
     if let Some(page) = fixed_page {
         return write_response(stream, 200, "application/octet-stream", &page).await;
     }
-    let (spec, chain, height) = {
+    let (spec, chain, svm_blocks, height) = {
         let mut state = state.lock();
         state.queries.push(body.clone());
         (
             state.responses.pop_front(),
             state.chain.clone(),
+            state.svm_blocks.clone(),
             state.height,
         )
     };
@@ -397,6 +413,10 @@ async fn answer_query(
     let page = serde_json::from_str(&body)
         .context("expected a JSON query body")
         .and_then(|query: Value| {
+            if let Wrap::Svm = wrap {
+                let blocks = svm_blocks.context("no Solana chain is served")?;
+                return svm_block_page(&blocks, &query, height);
+            }
             let spec = match (spec, chain) {
                 (None, Some(chain)) => Some(chain_page(&chain, &query, height)),
                 (spec, _) => spec,
@@ -504,36 +524,73 @@ fn chain_page(chain: &Value, query: &Value, height: u64) -> Value {
         .cloned()
         .collect();
 
-    let selected = |table: &str, rows: Vec<Value>| -> Vec<Value> {
-        let fields: Vec<&str> = query
-            .pointer(&format!("/field_selection/{table}"))
-            .and_then(Value::as_array)
-            .map(|fields| fields.iter().filter_map(Value::as_str).collect())
-            .unwrap_or_default();
-        if fields.is_empty() {
-            return Vec::new();
-        }
-        rows.into_iter()
-            .map(|row| {
-                Value::Object(
-                    fields
-                        .iter()
-                        .filter_map(|field| {
-                            row.get(*field)
-                                .map(|value| (field.to_string(), value.clone()))
-                        })
-                        .collect(),
-                )
-            })
-            .collect()
-    };
-
     serde_json::json!({
         "nextBlock": next_block,
-        "blocks": selected("block", blocks),
-        "transactions": selected("transaction", transactions),
-        "logs": selected("log", logs),
+        "blocks": selected_fields(query, "block", blocks),
+        "transactions": selected_fields(query, "transaction", transactions),
+        "logs": selected_fields(query, "log", logs),
     })
+}
+
+/// `rows` of `table` with only the fields the query selected for it.
+fn selected_fields(query: &Value, table: &str, rows: Vec<Value>) -> Vec<Value> {
+    let fields: Vec<&str> = query
+        .pointer(&format!("/field_selection/{table}"))
+        .and_then(Value::as_array)
+        .map(|fields| fields.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default();
+    if fields.is_empty() {
+        return Vec::new();
+    }
+    rows.into_iter()
+        .map(|row| {
+            Value::Object(
+                fields
+                    .iter()
+                    .filter_map(|field| {
+                        row.get(*field)
+                            .map(|value| (field.to_string(), value.clone()))
+                    })
+                    .collect(),
+            )
+        })
+        .collect()
+}
+
+/// The page Solana HyperSync serves a query for every block of
+/// `[from_slot, to_slot)`, up to the server's height.
+fn svm_block_page(blocks: &Value, query: &Value, height: u64) -> Result<Vec<u8>> {
+    let from_slot = field_u64(query, "from_slot")?;
+    let next_slot = query
+        .get("to_slot")
+        .and_then(Value::as_u64)
+        .unwrap_or(u64::MAX)
+        .min(height + 1);
+    let mut rows = Vec::new();
+    for block in blocks.as_array().context("expected an array of blocks")? {
+        if (from_slot..next_slot).contains(&field_u64(block, "slot")?) {
+            rows.push(block.clone());
+        }
+    }
+    let rows = Value::Array(selected_fields(query, "block", rows));
+    let table = encode_table(Some(&rows), svm_block_kind).context("encode blocks")?;
+    Ok(svm_frame(next_slot, &[("blocks", &table)]))
+}
+
+/// A response framed the way Solana HyperSync frames one, with no rollback
+/// guard. Each table is an Arrow IPC file.
+pub(crate) fn svm_frame(next_slot: u64, tables: &[(&str, &[u8])]) -> Vec<u8> {
+    let length = |length| u32::try_from(length).expect("a test's frame fits its lengths");
+    let mut out = next_slot.to_le_bytes().to_vec();
+    out.extend(0u32.to_le_bytes());
+    out.extend(length(tables.len()).to_le_bytes());
+    for (name, file) in tables {
+        out.extend(length(name.len()).to_le_bytes());
+        out.extend(name.as_bytes());
+        out.extend((file.len() as u64).to_le_bytes());
+        out.extend(*file);
+    }
+    out
 }
 
 /// HyperSync's transaction filter: every listed field must match one of its
@@ -724,6 +781,8 @@ async fn stream_heights(
 enum Wrap {
     Plain,
     Cached,
+    /// In Solana HyperSync's frame.
+    Svm,
 }
 
 fn build_page(spec: Option<&Value>, query: &Value, height: u64, wrap: Wrap) -> Result<Vec<u8>> {
@@ -752,7 +811,7 @@ fn build_page(spec: Option<&Value>, query: &Value, height: u64, wrap: Wrap) -> R
     let mut message = capnp::message::Builder::new_default();
     {
         let mut response = match wrap {
-            Wrap::Plain => {
+            Wrap::Plain | Wrap::Svm => {
                 message.init_root::<hypersync_net_types_capnp::query_response::Builder>()
             }
             Wrap::Cached => message
@@ -831,6 +890,18 @@ enum Kind {
     /// Big-endian integer with no leading zero bytes: the encoding the client
     /// requires of every numeric binary column.
     Quantity,
+    I64,
+    /// Base58, as Solana HyperSync spells hashes.
+    Text,
+}
+
+fn svm_block_kind(name: &str) -> Result<Kind> {
+    let field = SvmBlockField::from_str(name).map_err(|_| unknown_field("block", name))?;
+    Ok(match field {
+        SvmBlockField::Slot | SvmBlockField::ParentSlot | SvmBlockField::BlockHeight => Kind::U64,
+        SvmBlockField::BlockTime => Kind::I64,
+        SvmBlockField::Blockhash | SvmBlockField::ParentBlockhash => Kind::Text,
+    })
 }
 
 fn block_kind(name: &str) -> Result<Kind> {
@@ -1022,6 +1093,30 @@ fn build_column<'a>(
                 }
             }
             (DataType::Boolean, Arc::new(builder.finish()) as ArrayRef)
+        }
+        Kind::I64 => {
+            let mut builder = Int64Builder::new();
+            for value in values {
+                match value {
+                    None | Some(Value::Null) => builder.append_null(),
+                    Some(value) => {
+                        builder.append_value(value.as_i64().context("expected an integer")?)
+                    }
+                }
+            }
+            (DataType::Int64, Arc::new(builder.finish()) as ArrayRef)
+        }
+        Kind::Text => {
+            let mut builder = StringBuilder::new();
+            for value in values {
+                match value {
+                    None | Some(Value::Null) => builder.append_null(),
+                    Some(value) => {
+                        builder.append_value(value.as_str().context("expected a string")?)
+                    }
+                }
+            }
+            (DataType::Utf8, Arc::new(builder.finish()) as ArrayRef)
         }
         Kind::Bytes | Kind::Quantity => {
             let mut builder = BinaryBuilder::new();
