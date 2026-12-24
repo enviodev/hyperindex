@@ -2,7 +2,7 @@
 //! transactions they run in.
 
 use parking_lot::Mutex;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -329,6 +329,22 @@ pub(crate) struct Storage {
     deliveries: Table,
     /// An effect's cache is written and read before anything else names it.
     caches: Mutex<HashMap<String, Arc<Table>>>,
+    /// The effect caches the schema holds, by table name: those a run resumed,
+    /// and those it has written since.
+    stored_caches: Mutex<HashSet<String>>,
+}
+
+/// The rows to upsert out of an effect cache's: handler threads can make the
+/// same call each, and one statement can't upsert a row twice.
+fn last_of_each_id(rows: &Arena) -> Vec<usize> {
+    let ids = &rows.columns()[0];
+    let mut seen = HashSet::new();
+    let mut last_rows = (0..rows.rows())
+        .rev()
+        .filter(|&row| seen.insert(ids.bytes_at(row)))
+        .collect::<Vec<_>>();
+    last_rows.reverse();
+    last_rows
 }
 
 /// The failure worth reporting out of a transaction's: the first one that is
@@ -412,6 +428,7 @@ impl Storage {
             raw_events: Table::raw_events(),
             deliveries: Table::deliveries(),
             caches: Mutex::new(HashMap::new()),
+            stored_caches: Mutex::new(HashSet::new()),
         })
     }
 
@@ -1197,6 +1214,9 @@ impl Storage {
     ) -> Result<Vec<StoredCache>> {
         let schema = self.schema();
         let caches = self.effect_cache_names(wanted).await?;
+        self.stored_caches
+            .lock()
+            .extend(caches.iter().map(EffectCache::table_name));
         let counts_sql = caches
             .iter()
             .map(|cache| internal::count_rows(schema, &cache.table_name()))
@@ -1213,6 +1233,11 @@ impl Storage {
                 })
             })
             .collect()
+    }
+
+    /// Whether an effect's outputs can be read from its cache.
+    pub(crate) fn holds_effect_cache(&self, table: &str) -> bool {
+        self.stored_caches.lock().contains(table)
     }
 
     pub(crate) async fn upload_effect_cache(&self, files: &[CacheFile]) -> Result<()> {
@@ -1357,7 +1382,10 @@ impl Storage {
                     let create = self.create_table(&table.spec);
                     self.client.batch(&create).await.map_err(fail)?;
                 }
-                self.insert(None, &table, &write.rows).await
+                self.insert_rows(None, &table, &write.rows, &last_of_each_id(&write.rows))
+                    .await?;
+                self.stored_caches.lock().insert(write.table.clone());
+                Ok(())
             });
             settle(join_all(writes).await)
         };
@@ -1627,11 +1655,21 @@ impl Storage {
         rows: &Arena,
     ) -> std::result::Result<(), Failure> {
         let all = (0..rows.rows()).collect::<Vec<_>>();
+        self.insert_rows(transaction, table, rows, &all).await
+    }
+
+    async fn insert_rows(
+        &self,
+        transaction: Option<&Transaction>,
+        table: &Table,
+        rows: &Arena,
+        inserted: &[usize],
+    ) -> std::result::Result<(), Failure> {
         self.run_insert(
             transaction,
             &table.spec,
             table.sources(rows.columns()),
-            &all,
+            inserted,
             StagedRows {
                 table,
                 columns: rows.columns(),

@@ -144,3 +144,27 @@ describe("EffectState unregistered cache count", () => {
     ])
   })
 })
+
+describe("EffectState of a chain that moves to another handler thread", () => {
+  it("keeps the cross-chain outputs, which another chain may be about to read", t => {
+    let self = makeEffectState()
+    let effect = makeEffect(~name="shared")
+    let chainId = 1->ChainId.fromInt
+    let output = "out"->(Utils.magic: string => Internal.effectOutput)
+    let crossChain = self->EffectState.getTable(~effect, ~scope=CrossChain)
+    let perChain = self->EffectState.getTable(~effect, ~scope=Chain(chainId))
+    [crossChain, perChain]->Array.forEach(
+      table => {
+        table.dict->Dict.set("a", {output, chainId, block: Block(5)})
+        table.changesCount = 1.
+      },
+    )
+
+    self->EffectState.handOverChain(~chainId)
+
+    t.expect((
+      (crossChain.dict, crossChain.changesCount),
+      (perChain.dict, perChain.changesCount),
+    )).toEqual(((dict{"a": {output, chainId, block: LoadedFromDb}}, 1.), (Dict.make(), 0.)))
+  })
+})

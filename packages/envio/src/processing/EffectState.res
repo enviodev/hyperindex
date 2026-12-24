@@ -338,6 +338,26 @@ let nextRateLimitWindow = (inMemTable: effectCacheInMemTable) =>
 
 let forEach = (self: t, fn) => self.tables->Utils.Dict.forEach(fn)
 
+// Another handler thread runs the chain from now on. What only its handlers
+// ask for goes. A cross-chain output stays until the next batch may free it: a
+// handler of another chain can be about to read it.
+let handOverChain = (self: t, ~chainId) =>
+  self.tables->Utils.Dict.forEach(t =>
+    switch t.scope {
+    | Chain(ownChainId) =>
+      if ownChainId === chainId {
+        t.dict = Dict.make()
+        t.changesCount = 0.
+      }
+    | CrossChain =>
+      t.dict->Utils.Dict.forEachWithKey((entry, key) =>
+        if entry.chainId === chainId {
+          t.dict->Dict.set(key, {...entry, block: LoadedFromDb})
+        }
+      )
+    }
+  )
+
 // Drops the outputs the chains' handlers asked for, in place. They are
 // re-derivable from the db, but stats must survive a reorg, so the table object
 // (their owner) is kept. Nothing of theirs waits to be staged: a rollback runs

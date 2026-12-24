@@ -28,8 +28,12 @@ let run = async ({runId, autoLoadFiles}) => {
   let isReady = ref(false)
   // Ends this thread, which ends the run.
   let fail = () => NodeJs.process->NodeJs.exitWithCode(Failure)
-  let failToLoad = exn =>
+  // Exits, as what a handler file started can hold the thread open.
+  let failToLoad = exn => {
     parentPort->postMessage(FailedToLoad({reason: exn->HandlerLoader.failureMessage}))
+    logger->Logger.flush
+    NodeJs.process->NodeJs.exitWithCode(Failure)
+  }
   NodeJs.globalProcess->NodeJs.onUnhandledRejection(reason =>
     if isReady.contents {
       logger->Logger.errorWithExn("Unhandled promise rejection", reason)

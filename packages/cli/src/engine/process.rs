@@ -177,7 +177,7 @@ impl BatchRun {
             heap_use,
         } = ran;
         let BatchRun {
-            thread_index,
+            thread_index: _,
             mut batch,
             rollback,
             diff_checkpoints,
@@ -186,7 +186,6 @@ impl BatchRun {
         } = self;
         let checkpoints = &mut batch.checkpoints;
         let commit = BatchCommit {
-            thread_index,
             checkpoints: checkpoint_ids
                 .into_iter()
                 .enumerate()

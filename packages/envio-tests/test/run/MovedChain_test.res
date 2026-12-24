@@ -1,7 +1,7 @@
 open Vitest
 
 // A handler thread with nothing left to run takes a chain over from one with
-// several busy chains. Two threads start with chain 1, and with chains 2 and 3.
+// several busy chains. Two threads start with chains 1 and 3, and with chain 2.
 let chainYaml = id =>
   `
   - id: ${id->Int.toString}
@@ -96,21 +96,35 @@ describe("A chain moving between handler threads", () => {
     async (~t, ~indexer, ~source) => {
       [1, 2, 3]->Array.forEach(chain => source(chain).resolveGetHeightOrThrow(1000))
 
-      // Chain 2 moves to chain 1's thread, and back once chain 3 is done.
-      await runTogether(~held=source(2), ~sibling=source(3), ~fromBlock=1, ~upTo=100, ~indexer)
+      // Chain 1 moves to chain 2's thread, and back once chain 3 is done.
+      await runTogether(~held=source(1), ~sibling=source(3), ~fromBlock=1, ~upTo=100, ~indexer)
       await source(3).respondUpTo(1000)
-      await source(1).expectItemsQueries([
+      await source(2).expectItemsQueries([
         {fromBlock: 1, reply: Respond({items: [], latestFetchedBlockNumber: 100})},
       ])
       await indexer.waitUntilIdle()
-      await runTogether(~held=source(2), ~sibling=source(1), ~fromBlock=101, ~upTo=200, ~indexer)
+      await runTogether(~held=source(1), ~sibling=source(2), ~fromBlock=101, ~upTo=200, ~indexer)
 
       let counters: array<counter> = await indexer.query("Counter")
-      t.expect(counters->Array.toSorted((a, b) => Int.compare(a.chainId, b.chainId))).toEqual([
-        {id: "transfers", count: 3, chainId: 1},
-        {id: "transfers", count: 120, chainId: 2},
-        {id: "transfers", count: 3, chainId: 3},
-      ])
+      let movedChains =
+        indexer.allLogsAsJson()->Array.filterMap(
+          line =>
+            line->Dict.get("msg") ===
+              Some(JSON.String("Its handlers run on another thread from now on."))
+              ? line->Dict.get("chainId")
+              : None,
+        )
+      t.expect((
+        movedChains,
+        counters->Array.toSorted((a, b) => Int.compare(a.chainId, b.chainId)),
+      )).toEqual((
+        indexer.handlerThreads === 1 ? [] : [JSON.Number(1.), JSON.Number(1.)],
+        [
+          {id: "transfers", count: 120, chainId: 1},
+          {id: "transfers", count: 3, chainId: 2},
+          {id: "transfers", count: 3, chainId: 3},
+        ],
+      ))
     },
   )
 })

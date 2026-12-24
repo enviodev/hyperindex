@@ -579,6 +579,15 @@ impl Indexer {
         }
     }
 
+    /// Whether an effect's outputs can be read from its cache: any thread may
+    /// have written the first since the start.
+    #[napi]
+    pub fn holds_effect_cache(&self, table: String) -> bool {
+        self.storage
+            .as_ref()
+            .is_some_and(|storage| storage.inner.postgres.holds_effect_cache(&table))
+    }
+
     /// Every effect any run registered, the deliveries still
     /// to send per effect and chain, and the pending ones called
     /// from onRollback, as the indexer resumed them.

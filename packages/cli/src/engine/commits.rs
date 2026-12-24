@@ -345,8 +345,6 @@ pub(crate) struct StagedPart<S> {
 /// A batch's write, built when its handlers have run.
 #[derive(Debug)]
 pub(crate) struct BatchCommit<S> {
-    /// The handler thread that ran it.
-    pub(crate) thread_index: usize,
     pub(crate) checkpoints: Vec<Checkpoint>,
     pub(crate) diff_checkpoints: Vec<DiffCheckpoint>,
     pub(crate) staged: Vec<StagedPart<S>>,
@@ -392,19 +390,13 @@ impl<S: Staged> BatchCommit<S> {
 
     /// Whether `later` can join this write: no chain of both changed whether
     /// it keeps history, and it has no rollback of its own, which only ever
-    /// comes first. Two threads can compute the same effect call, and one
-    /// write can't upsert a cache row twice.
+    /// comes first.
     fn takes(&self, later: &BatchCommit<S>) -> bool {
         later.rollback.is_none()
             && later
                 .history
                 .iter()
                 .all(|(chain_id, keeps)| self.history.get(chain_id).is_none_or(|own| own == keeps))
-            && (self.thread_index == later.thread_index
-                || !later.staged.iter().any(|part| {
-                    matches!(part.table, StagedTable::EffectCache { .. })
-                        && self.staged.iter().any(|own| own.table == part.table)
-                }))
     }
 
     /// `later`'s write after this one's, in one.
@@ -834,7 +826,6 @@ mod tests {
                 has_rollback: rollback.is_some(),
             });
             self.queue.enqueue(Commit::Batch(Box::new(BatchCommit {
-                thread_index: 0,
                 checkpoints: chains
                     .iter()
                     .zip(&ids)

@@ -659,7 +659,7 @@ let forgetChain = (state: t, ~chainId) => {
   (state->getChain(~chainId)).entities = EntityTables.make(
     state.config.userEntities->EntityTables.perChain,
   )
-  state.effectState->EffectState.forgetChains(~chainIds=[chainId])
+  state.effectState->EffectState.handOverChain(~chainId)
   state.writtenBlocks =
     state.writtenBlocks->WrittenBlocks.rollBack(
       ~to=[{chainId, blockNumber: WrittenBlocks.nothingWritten}],

@@ -5,6 +5,8 @@ import { createEffect, indexer, S } from "envio";
 const failure = isMainThread ? undefined : process.env.TEST_WORKER_FAILURE;
 
 if (failure === "loading") {
+  // Holds the thread open.
+  setInterval(() => console.log("the thread that failed to load goes on"), 100);
   throw new Error("this file loads on the main thread only");
 }
 

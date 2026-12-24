@@ -254,6 +254,10 @@ external takeRateLimitSlots: (
   ~wanted: int,
 ) => rateLimitSlots = "takeRateLimitSlots"
 
+// Whether an effect's outputs can be read from the cache table: any handler
+// thread may have written the first since the start.
+@send external holdsEffectCache: (t, string) => bool = "holdsEffectCache"
+
 // Stops every loop for good, dropping what waits for an answer.
 @send external stop: t => unit = "stop"
 @send external isRealtime: t => bool = "isRealtime"

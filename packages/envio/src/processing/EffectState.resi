@@ -39,6 +39,7 @@ let takeRateLimitSlots: (effectCacheInMemTable, ~wanted: int) => int
 let nextRateLimitWindow: effectCacheInMemTable => promise<unit>
 // Drops what the tables cached of the chains a rollback takes back, but keeps
 // their counters.
+let handOverChain: (t, ~chainId: ChainId.t) => unit
 let forgetChains: (t, ~chainIds: array<ChainId.t>) => unit
 
 let startCall: effectStats => Clock.timeRef

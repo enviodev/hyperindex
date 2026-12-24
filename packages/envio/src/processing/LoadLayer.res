@@ -360,7 +360,7 @@ let loadEffect = (
     let idsToLoad = args->Array.map((arg: Internal.effectArgs) => arg.cacheKey)
     let idsFromCache = Utils.Set.make()
 
-    if hostState->HostState.storedEffectCaches->Dict.has(tableName) {
+    if hostState->HostState.runtime->Runtime.holdsEffectCache(tableName) {
       let storage = hostState->HostState.storage
       let timerRef = hostState->HostState.startStorageLoad(~storage=storage.name, ~operation=key)
       let {outputSchema} = effect.storageMeta

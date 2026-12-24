@@ -219,6 +219,8 @@ type rec t = {
   infoAndAboveLogs: unit => array<logEntry>,
   // Every line this run has logged so far, trace included, as the JSON objects
   // the logger wrote: `level` and `msg`, then the fields.
+  // How many handler threads the run started with.
+  handlerThreads: int,
   allLogsAsJson: unit => array<dict<JSON.t>>,
 }
 
@@ -1169,6 +1171,7 @@ let run = async (
         stopped := Some(Promise.resolve())
       },
       infoAndAboveLogs: () => logger->Logger.inMemoryLines->Array.filterMap(toInfoLogEntry),
+      handlerThreads,
       allLogsAsJson: () => logger->Logger.inMemoryLines,
       sibling: async (~chains) => {
         let indexer = await make(~reset=false, ~config=baseConfig, ~chains)

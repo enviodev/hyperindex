@@ -639,7 +639,6 @@ fn to_storage_batch(
 ) -> Result<Batch> {
     let frontier = commit.frontier();
     let BatchCommit {
-        thread_index: _,
         checkpoints,
         diff_checkpoints,
         staged,
