@@ -643,11 +643,6 @@ fn claimed_fetched_block(p: &Partition, known_height: i64) -> i64 {
 /// and for the contracts it asks by address, so coverage never depends on which
 /// partitions happened to be absorbed (a stripped contract may have no
 /// absorbable partition at all).
-///
-/// A partition whose registrations have all ended lost no range by being folded,
-/// however far back it stopped, so its frontier starts no backfill. Nor does an
-/// ended ChainWide partition resume from its own: it takes up the ranges of what
-/// folds into it.
 fn fold_into_chain_wide(
     partitions: Vec<Partition>,
     client_filtered_contracts: &IndexSet<String>,
@@ -665,9 +660,20 @@ fn fold_into_chain_wide(
     if client_filtered_contracts.is_empty() && !is_head_fetching {
         return partitions;
     }
+    // An ended partition has fetched all it ever will, so it counts as being as
+    // far as the furthest one. From the block it stopped at, it would have
+    // ChainWide read again everything since.
     let mut partitions = partitions;
+    let furthest = partitions
+        .iter()
+        .map(|p| claimed_fetched_block(p, known_height))
+        .chain(client_filtered_frontiers.iter().copied())
+        .max();
     for p in &mut partitions {
         skip_blocks_with_nothing_to_fetch(p);
+        if p.has_ended {
+            p.latest_fetched_block = furthest.unwrap_or(p.latest_fetched_block);
+        }
     }
     let mut kept: Vec<Partition> = Vec::new();
     let mut standing: Option<&Partition> = None;
@@ -741,9 +747,7 @@ fn fold_into_chain_wide(
                         kept.push(retire(p));
                     }
                 } else {
-                    if !p.has_ended {
-                        stripped_frontiers.push(p.latest_fetched_block);
-                    }
+                    stripped_frontiers.push(p.latest_fetched_block);
                     keep_or_fold(
                         with_addresses(p, p.addresses.filter_by_contracts(server_side_names)),
                         &mut kept,
@@ -761,7 +765,6 @@ fn fold_into_chain_wide(
     };
     absorbed_partitions
         .iter()
-        .filter(|p| !p.has_ended)
         .for_each(|p| consider_frontier(p.latest_fetched_block));
     backfills
         .iter()
@@ -773,35 +776,11 @@ fn fold_into_chain_wide(
         .iter()
         .for_each(|&b| consider_frontier(b));
 
-    let furthest_ended = |partitions: &mut dyn Iterator<Item = &Partition>| {
-        partitions
-            .filter(|p| p.has_ended)
-            .map(|p| p.latest_fetched_block)
-            .max()
-    };
-    let resumed_standing = standing.filter(|p| p.has_ended).map(|ended| Partition {
-        latest_fetched_block: foldable_config_partitions
-            .iter()
-            .filter(|p| !p.has_ended)
-            .map(|p| p.latest_fetched_block)
-            .chain(min_frontier)
-            .min()
-            .or_else(|| furthest_ended(&mut partitions.iter()))
-            .map_or(ended.latest_fetched_block, |frontier| {
-                frontier.max(ended.latest_fetched_block)
-            }),
-        ..ended.clone()
-    });
-    let standing = resumed_standing.as_ref().or(standing);
-
     // Where the open-ended ChainWide partition asks from after this call: its
-    // own frontier, or the min frontier it is created at. Absorbed partitions
-    // that all ended still need it, for a rollback to resume.
-    let created_frontier =
-        min_frontier.or_else(|| furthest_ended(&mut absorbed_partitions.iter().copied()));
+    // own frontier, or the min frontier it is created at.
     let chain_wide_frontier = match standing {
         Some(standing) => Some(standing.latest_fetched_block),
-        None => created_frontier,
+        None => min_frontier,
     };
 
     // The addresses ChainWide asks by: its own, less the contracts now
@@ -913,10 +892,10 @@ fn fold_into_chain_wide(
         client_filtered_list,
     ));
 
-    match (standing, created_frontier) {
+    match (standing, min_frontier) {
         // Nothing to fold into: no ChainWide partition, and none to create.
         (None, None) => kept,
-        (None, Some(created_frontier)) => {
+        (None, Some(min_frontier)) => {
             // First switch: no standing partition to preserve, so create it at
             // the min frontier directly: the whole range above is unfetched for
             // the client-filtered side anyway.
@@ -925,7 +904,7 @@ fn fold_into_chain_wide(
             kept.push(Partition {
                 id,
                 role: PartitionRole::ChainWide,
-                latest_fetched_block: created_frontier,
+                latest_fetched_block: min_frontier,
                 has_ended: false,
                 selection: new_selection,
                 addresses: chain_wide_addresses,
@@ -1144,7 +1123,7 @@ fn create_partitions(
 
     if !non_dynamic_partitions.is_empty() {
         // Sort non-dynamic partitions by latest_fetched_block ascending
-        non_dynamic_partitions.sort_by(optimized_partitions::asc_sort_fn);
+        non_dynamic_partitions.sort_by_key(|p| p.latest_fetched_block);
 
         let mut non_dynamic = non_dynamic_partitions.into_iter();
         let mut current_p = non_dynamic.next().expect("checked non-empty above");
@@ -1391,6 +1370,7 @@ fn walk_partition_pending<'a>(
     // The hard end of the partition's queries, whatever its registrations.
     partition_end_block: Option<i64>,
 ) -> Option<PartitionFillState<'a>> {
+    // A hole can span two earlier queries, and so the end one of them stopped at.
     let next_end_block = |from_block| {
         p.selection
             .remaining_blocks(&p.addresses, from_block)

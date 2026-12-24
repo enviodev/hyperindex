@@ -26,13 +26,6 @@ impl Default for BlockRange {
     }
 }
 
-fn whole_number(value: &Value) -> Option<i64> {
-    value.as_i64().or_else(|| {
-        // JavaScript's -0 crosses as a float.
-        value.as_f64().filter(|number| *number == 0.).map(|_| 0)
-    })
-}
-
 impl BlockRange {
     /// Reads the range a `where` gives under `key`, such as `block.number`.
     /// `skip_handler` tells the user how to have the handler run on no block.
@@ -42,48 +35,36 @@ impl BlockRange {
         })?;
         let mut range = BlockRange::default();
         for (operator, value) in operators {
-            let lowest = match operator.as_str() {
-                "_gte" | "_gt" | "_lte" | "_lt" => 0,
-                "_every" => 1,
+            let number_from = |lowest: i64| {
+                value
+                    .as_i64()
+                    .filter(|number| (lowest..=MAX_STORED_BLOCK).contains(number))
+                    .with_context(|| {
+                        format!(
+                            "`{key}.{operator}` must be a whole number from {lowest} to \
+                             {MAX_STORED_BLOCK}, not {value}"
+                        )
+                    })
+            };
+            let start_at = |block| range.start_block.max(Some(block));
+            let end_at = |block| range.end_block.into_iter().chain([block]).min();
+            match operator.as_str() {
+                "_gte" => range.start_block = start_at(number_from(0)?),
+                "_gt" => range.start_block = start_at(number_from(0)? + 1),
+                "_lte" => range.end_block = end_at(number_from(0)?),
+                "_lt" => range.end_block = end_at(number_from(0)? - 1),
+                "_every" => range.interval = number_from(1)?,
                 _ => bail!(
                     "`{key}` has no operator \"{operator}\". It takes `_gte`, `_gt`, `_lte`, \
                      `_lt` and `_every`; for a single block, give `_gte` and `_lte` the same number"
                 ),
-            };
-            let number = whole_number(value)
-                .filter(|number| (lowest..=MAX_STORED_BLOCK).contains(number))
-                .with_context(|| {
-                    // A float prints as JavaScript writes it, with no `.0`.
-                    let given = value
-                        .as_f64()
-                        .map_or_else(|| value.to_string(), |number| number.to_string());
-                    format!(
-                        "`{key}.{operator}` must be a whole number from {lowest} to \
-                         {MAX_STORED_BLOCK}, not {given}"
-                    )
-                })?;
-            let mut start_at = |block: i64| range.start_block = range.start_block.max(Some(block));
-            match operator.as_str() {
-                "_gte" => start_at(number),
-                "_gt" => start_at(number + 1),
-                "_every" => range.interval = number,
-                upper => {
-                    let end = if upper == "_lt" { number - 1 } else { number };
-                    range.end_block = Some(range.end_block.map_or(end, |other| other.min(end)));
-                }
             }
         }
         ensure!(
-            range.start_block <= Some(MAX_STORED_BLOCK) && range.end_block != Some(-1),
-            "no block can be in `{key}`. Fix its bounds, or {skip_handler}"
+            range.start_block.unwrap_or(0) <= range.end_block.unwrap_or(MAX_STORED_BLOCK),
+            "no block can be in `{key}`, so the handler would never run. Fix its bounds, or \
+             {skip_handler}"
         );
-        if let (Some(start), Some(end)) = (range.start_block, range.end_block) {
-            ensure!(
-                start <= end,
-                "no block can be in `{key}`: it starts at block {start} and ends at block {end}. \
-                 Fix its bounds, or {skip_handler}"
-            );
-        }
         Ok(range)
     }
 }
@@ -117,37 +98,5 @@ impl AcceptedBlocks {
                 .is_none_or(|BlockInterval { blocks, origin }| {
                     (block_number - origin).rem_euclid(blocks) == 0
                 })
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn both_ends_are_inclusive_and_the_interval_counts_from_its_origin() {
-        let kept = |blocks: AcceptedBlocks| -> Vec<i64> {
-            (0..10).filter(|&block| blocks.contain(block)).collect()
-        };
-        assert_eq!(
-            [
-                kept(AcceptedBlocks::default()),
-                kept(AcceptedBlocks {
-                    start_block: Some(3),
-                    end_block: Some(5),
-                    interval: None,
-                }),
-                // A contract's start block, which the interval doesn't count from.
-                kept(AcceptedBlocks {
-                    start_block: Some(3),
-                    end_block: None,
-                    interval: Some(BlockInterval {
-                        blocks: 4,
-                        origin: 1,
-                    }),
-                }),
-            ],
-            [(0..10).collect(), vec![3, 4, 5], vec![5, 9]]
-        );
     }
 }

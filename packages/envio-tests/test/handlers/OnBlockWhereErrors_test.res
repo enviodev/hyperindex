@@ -69,7 +69,7 @@ describe("onBlock where errors", () => {
       missing: invalid('\\\`block.number._gte\\\` must be a whole number from 0 to 2147483647, not null.'),
       zero: invalid('\\\`block.number._every\\\` must be a whole number from 1 to 2147483647, not 0.'),
       negative: invalid('\\\`block.number._every\\\` must be a whole number from 1 to 2147483647, not -1.'),
-      crossed: invalid(\`no block can be in \\\`block.number\\\`: it starts at block 20 and ends at block 19. \${fix}\`),
+      crossed: invalid(\`no block can be in \\\`block.number\\\`, so the handler would never run. \${fix}\`),
       beforeTheChain: invalid(\`The range ends at block 4, before the chain starts at block 5, so the handler would never run. \${fix}\`),
       bare: invalid("Expected an object like { block: { number: { _gte: 100 } } }."),
       otherField: invalid('"timestamp" can\\'t be filtered by, only \\\`block.number\\\`, e.g. { block: { number: { _gte: 100 } } }. Check anything else in the handler.'),

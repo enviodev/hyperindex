@@ -1,7 +1,6 @@
 //! A chain's partitions, kept sorted by frontier and merged where their
 //! dynamic contracts let them catch up to each other.
 
-use std::cmp::Ordering;
 use std::collections::BTreeMap;
 
 use indexmap::{IndexMap, IndexSet};
@@ -35,10 +34,6 @@ pub(crate) struct OptimizedPartitions {
     // by the single address-free partition, and new dynamic addresses get a
     // bounded backfill up to its frontier instead of a standing partition.
     pub(crate) client_filtered_contracts: IndexSet<String>,
-}
-
-pub(crate) fn asc_sort_fn(a: &Partition, b: &Partition) -> Ordering {
-    a.latest_fetched_block.cmp(&b.latest_fetched_block)
 }
 
 /// The order partitions are kept in: those with something left to fetch by

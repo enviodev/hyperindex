@@ -87,7 +87,6 @@ where: { block: { number: { _gte: 18_000_000, _lt: 19_000_000 } } }
 - Unlike the other block fields it bounds the download: nothing is fetched for the event outside the range.
 - The lower bound overrides the contract's `start_block` from `config.yaml`, even below it.
 - `_every: N` keeps only events in every Nth block, which is rarely what you want. For periodic work use `indexer.onBlock` (see `indexer-blocks`).
-- Leave a key out to leave that side open; `undefined` is rejected.
 
 ## Array Form: Static Filters (OR)
 
@@ -242,7 +241,7 @@ indexer.onEvent(
 - Multiple fields in one entry → AND (match all)
 - Array value in a field → match any value in the array
 - `transaction` and `block` → AND with the whole `params` filter
-- `block.number` (EVM) / `block.height` (Fuel) / `block.slot` (SVM `onInstruction`) → the blocks the event is fetched from; a lower bound overrides the contract's `start_block`
+- `block.number` (EVM) / `block.height` (Fuel) / `block.slot` (SVM `onInstruction`) → the blocks the event is fetched from
 - `return false` → skip the chain entirely (no events processed for that chain)
 - `return true` → accept all events (no filtering, default topic0-only selection); not allowed for anonymous events
 

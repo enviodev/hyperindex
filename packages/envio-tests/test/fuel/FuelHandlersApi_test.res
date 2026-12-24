@@ -226,6 +226,10 @@ expectType<TypeEqual<FuelOnBlockWhereResult, boolean | FuelOnBlockWhereFilter>>(
 const range: NumberRange = { _gte: 1, _gt: 1, _lte: 10, _lt: 10, _every: 2 };
 expectType<FuelOnBlockWhereFilter>({ block: { height: range } });
 
+expectType<
+  TypeEqual<NonNullable<FuelOnEventWhereFilter["block"]>["height"], NumberRange | undefined>
+>(true);
+
 // Fuel event filters narrow block.height alone.
 const _where: FuelOnEventWhere<"Greeter"> = {
   block: { height: range },

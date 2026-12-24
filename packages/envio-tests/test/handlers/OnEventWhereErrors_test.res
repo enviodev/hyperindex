@@ -74,7 +74,7 @@ describe("onEvent where errors", () => {
       missing: notWhole("_lte", "null"),
       text: notWhole("_gt", '"10"'),
       zero: notWhole("_every", "0", 1),
-      tooHigh: notWhole("_lte", "9007199254740991"),
+      tooHigh: notWhole("_lte", "9007199254740991.0"),
     });
   });
 
@@ -95,10 +95,10 @@ describe("onEvent where errors", () => {
       // A start of its own replaces the contract's.
       ownStart: range({ _gte: 10, _lte: 49 }, "Paused"),
     }).toEqual({
-      crossed: invalid(\`no block can be in \\\`block.number\\\`: it starts at block 200 and ends at block 100. \${fix}\`),
-      nothingBetween: invalid(\`no block can be in \\\`block.number\\\`: it starts at block 11 and ends at block 10. \${fix}\`),
-      beforeTheFirst: invalid(\`no block can be in \\\`block.number\\\`. \${fix}\`),
-      pastTheLast: invalid(\`no block can be in \\\`block.number\\\`. \${fix}\`),
+      crossed: invalid(\`no block can be in \\\`block.number\\\`, so the handler would never run. \${fix}\`),
+      nothingBetween: invalid(\`no block can be in \\\`block.number\\\`, so the handler would never run. \${fix}\`),
+      beforeTheFirst: invalid(\`no block can be in \\\`block.number\\\`, so the handler would never run. \${fix}\`),
+      pastTheLast: invalid(\`no block can be in \\\`block.number\\\`, so the handler would never run. \${fix}\`),
       beforeTheChain: invalid(\`The range ends at block 4, before the chain starts at block 5, so the handler would never run. \${fix}\`),
       beforeTheContract: \`Invalid where configuration for the "Paused" event on contract "Late". The range ends at block 49, before the contract starts at block 50, so the handler would never run. \${fix}\`,
       oneBlock: "no error",

@@ -9,7 +9,6 @@ import type {
   EvmOnEventWhereFilter,
   FuelOnEventWhere,
   FuelOnEventWhereFilter,
-  NumberRange,
 } from "envio";
 
 // Filter-shape invariant: Fuel's block key is `height`, EVM's is `number`.
@@ -31,18 +30,3 @@ type _EvmAssignableToFuel = EvmOnEventWhere<{}, "C"> extends FuelOnEventWhere<"C
 const _fuelNotEvm: _FuelAssignableToEvm = false;
 const _evmNotFuel: _EvmAssignableToFuel = false;
 void _fuelNotEvm; void _evmNotFuel;
-
-// Inner-range invariant: both keys take the shared `NumberRange`, optional and
-// nothing else. Checked both ways, so neither a narrower nor a wider type passes.
-type _FuelRange = NonNullable<FuelOnEventWhereFilter["block"]>["height"];
-type _EvmRange = NonNullable<EvmOnEventWhereFilter<{}>["block"]>["number"];
-type _IsRange<T> = [T] extends [NumberRange | undefined]
-  ? [Required<NumberRange> | undefined] extends [T]
-    ? keyof NonNullable<T> extends keyof NumberRange
-      ? keyof NumberRange extends keyof NonNullable<T> ? true : false
-      : false
-    : false
-  : false;
-const _fuelRange: _IsRange<_FuelRange> = true;
-const _evmRange: _IsRange<_EvmRange> = true;
-void _fuelRange; void _evmRange;

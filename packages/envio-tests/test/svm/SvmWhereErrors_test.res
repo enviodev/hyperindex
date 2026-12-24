@@ -143,7 +143,7 @@ describe("SVM onInstruction where", () => {
       noOperator: errorOf({ block: { slot: { _eq: 20 } } }),
     }).toEqual({
       noSlot:
-        invalid + "no block can be in \\\`block.slot\\\`: it starts at block 20 and ends at block 10. Fix its bounds, or remove the handler.",
+        invalid + "no block can be in \\\`block.slot\\\`, so the handler would never run. Fix its bounds, or remove the handler.",
       noOperator:
         invalid + '\\\`block.slot\\\` has no operator "_eq". It takes \\\`_gte\\\`, \\\`_gt\\\`, \\\`_lte\\\`, \\\`_lt\\\` and \\\`_every\\\`; for a single block, give \\\`_gte\\\` and \\\`_lte\\\` the same number.',
       undefinedAccount:
