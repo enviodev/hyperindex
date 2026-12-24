@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import type { GameAudio } from "../engine/audio.ts";
 import type { Input } from "../engine/input.ts";
 import { approach, clamp, smoothstep } from "../engine/math.ts";
@@ -10,6 +11,8 @@ export interface Socket {
   on: THREE.Object3D;
   /** Where the origin of the object ends up. */
   at: THREE.Vector3;
+  /** How it stands there. Upright if absent. */
+  turn?: THREE.Quaternion;
   accepts(grip: Grip): boolean;
 }
 interface Held {
@@ -65,6 +68,7 @@ const WIGGLE_SECONDS = 0.9;
 const STRETCH = 1.1;
 /** The arm gives up when the pull is this many metres longer. */
 const ELASTIC_BREAKS_AT = 3.4;
+const BREATH_SECONDS = 2.4;
 const GRAVITY = -9.8;
 const WIDE_CATCH = 0.7;
 
@@ -88,7 +92,7 @@ interface State {
   dipped: number;
 }
 type Motion =
-  | { kind: "socket"; grip: Carry; from: THREE.Vector3; velocity: THREE.Vector3; to: Socket; age: number; seconds: number; arc: number; byHelper: boolean }
+  | { kind: "socket"; grip: Carry; from: THREE.Vector3; fromTurn: THREE.Quaternion; velocity: THREE.Vector3; to: Socket; age: number; seconds: number; arc: number; byHelper: boolean }
   | { kind: "home"; grip: Carry; from: THREE.Vector3; fromTurn: THREE.Quaternion; age: number }
   | { kind: "twang"; grip: Carry; velocity: THREE.Vector3; age: number }
   | { kind: "pull"; grip: Pull; goal: number; rate: number; byHelper: boolean };
@@ -98,6 +102,13 @@ const STILL = new THREE.Quaternion();
 
 /** In line space: scene graphs are straight, and only shaders bend them. */
 export const socketPoint = ({ on, at }: Socket, into = new THREE.Vector3()) => on.localToWorld(into.copy(at));
+
+/** How a thing has to be turned, where it hangs now, to be turned as it will be there. */
+function turnFor(object: THREE.Object3D, { on, turn }: Socket): THREE.Quaternion {
+  const there = on.getWorldQuaternion(new THREE.Quaternion());
+  if (turn) there.multiply(turn);
+  return object.parent ? object.parent.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(there) : there;
+}
 
 /** Whichever socket a thing let go of here, at this speed, ends up in. */
 export function catches(from: THREE.Vector3, velocity: THREE.Vector3, sockets: { at: THREE.Vector3; id: string }[], radius: number): string | null {
@@ -119,6 +130,8 @@ export function catches(from: THREE.Vector3, velocity: THREE.Vector3, sockets: {
 export class Hands {
   held: Grip | null = null;
   hovered: Grip | null = null;
+  /** What to do next: their edges glow and fade by themselves, three at most. */
+  breathing: readonly Grip[] = [];
   /** How near to a socket is near enough, in metres. It doubles, for good, after two misses. */
   catchRadius = 0.35;
   /** Seconds since a thing was grabbed, came near a socket or moved along its path. */
@@ -136,6 +149,10 @@ export class Hands {
   private motions: Motion[] = [];
   private readonly caster = new THREE.Raycaster();
   private readonly rim: Rim;
+  private readonly breaths: readonly Rim[];
+  private readonly outline: Outline;
+  /** What is shown where it goes without being held, and for how many seconds more. */
+  private shown: { grip: Carry; to: Socket; left: number } | null = null;
   private readonly band: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
   /** Pressed on from too far away. It is lifted as soon as it can be reached. */
   claimed: Grip | null = null;
@@ -159,12 +176,17 @@ export class Hands {
     this.input = parts.input;
     this.audio = parts.audio;
     this.rim = new Rim(this.scene);
-    this.band = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 1, 8, 24), new THREE.MeshStandardMaterial({ color: "#d9483b", roughness: 0.6, emissive: "#d9483b", emissiveIntensity: 0.12 }));
+    this.breaths = [0, 1, 2].map(() => new Rim(this.scene));
+    this.outline = new Outline(this.scene);
+    this.band = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 1, 8, 24), new THREE.MeshStandardMaterial({ color: "#ff7a3c", roughness: 0.6, emissive: "#ff7a3c", emissiveIntensity: 0.3 }));
     this.band.visible = false;
     this.band.frustumCulled = false;
     this.scene.add(this.band);
   }
 
+  find(id: string): Grip | undefined {
+    return [...this.states.keys()].find((grip) => grip.id === id);
+  }
   add(grip: Grip): void {
     if (this.states.has(grip)) return;
     this.states.set(grip, { middle: null, home: null, t: 0, done: false, dipLeft: 0, wiggleLeft: 0, tilt: new THREE.Quaternion(), dipped: 0 });
@@ -179,10 +201,12 @@ export class Hands {
     if (this.held === grip) this.held = null;
     if (this.claimed === grip) this.claimed = null;
     if (this.hovered === grip) this.hovered = null;
+    if (this.shown?.grip === grip) this.shown = null;
   }
   dispose(): void {
     for (const grip of [...this.states.keys()]) this.remove(grip);
-    this.rim.dispose();
+    for (const rim of [this.rim, ...this.breaths]) rim.dispose();
+    this.outline.dispose();
     this.band.removeFromParent();
     this.band.geometry.dispose();
     this.band.material.dispose();
@@ -219,6 +243,10 @@ export class Hands {
   wiggle(grip: Grip): void {
     const state = this.states.get(grip);
     if (state) state.wiggleLeft = WIGGLE_SECONDS;
+  }
+  /** Draws the edge of a thing where it goes, for a moment, before anybody has picked it up. */
+  showPlace(task: Task, seconds: number): void {
+    if (task.do === "carry" && task.grip.verb === "carry") this.shown = { grip: task.grip, to: task.to, left: seconds };
   }
   /** Back to where it was last picked up, wherever it is now. */
   sendHome(grip: Grip): void {
@@ -294,7 +322,14 @@ export class Hands {
     this.hovered = canHover ? this.pick() : null;
 
     for (const [grip, state] of this.states) this.putOn(grip, state, dt);
-    this.rim.show(this.hovered ?? this.claimed, this.camera);
+    const lit = this.hovered ?? this.claimed;
+    this.rim.show(lit, this.camera);
+    const breath = 0.675 - 0.325 * Math.cos((this.time / BREATH_SECONDS) * Math.PI * 2);
+    for (const [i, rim] of this.breaths.entries()) {
+      const grip = this.breathing[i];
+      rim.show(grip && grip !== lit && grip !== this.held && grip.enabled ? grip : null, this.camera, breath);
+    }
+    this.showOutline(dt);
     this.showBand();
   }
 
@@ -376,7 +411,7 @@ export class Hands {
     this.heldFor += dt;
     caster.setFromCamera(new THREE.Vector2(input.aim.x, input.aim.y), camera);
     const { ray } = caster;
-    const middle = this.middleFromOrigin(grip);
+    let middle = this.middleFromOrigin(grip);
     const eyeZ = line.toLine(camera.position, this.eyeZ).z;
     // It goes along with whoever holds it.
     this.at.z += eyeZ - this.eyeZ;
@@ -385,6 +420,7 @@ export class Hands {
     // A pointer has no depth. Near a socket, that is the socket's.
     let depth = this.restDepth;
     let nearest = Infinity;
+    let goesTo: Socket | null = null;
     const place = new THREE.Vector3();
     for (const socket of grip.sockets) {
       if (!socket.accepts(grip)) continue;
@@ -393,9 +429,15 @@ export class Hands {
       const aside = ray.distanceToPoint(place);
       if (along < 0.5 || along > REACH + 1 || aside >= nearest) continue;
       nearest = aside;
+      goesTo = socket;
       depth = this.restDepth + (along - this.restDepth) * (1 - smoothstep(0.5, 1.5, aside));
     }
     this.depth = approach(this.depth, depth, 9, dt);
+    // It turns in the hand the way it will stand.
+    if (goesTo) {
+      grip.object.quaternion.slerp(turnFor(grip.object, goesTo), 1 - Math.exp(-8 * dt));
+      middle = this.middleFromOrigin(grip);
+    }
     const goal = line.toLine(ray.at(this.depth, place), this.at.z);
     goal.y = Math.max(goal.y, 0.05 + middle.y);
     goal.x = clamp(goal.x, -2.7, 2.7);
@@ -521,7 +563,7 @@ export class Hands {
   private fly(grip: Carry, to: Socket, velocity: THREE.Vector3, arc: number, byHelper: boolean): void {
     const from = grip.object.getWorldPosition(new THREE.Vector3());
     const distance = from.distanceTo(socketPoint(to));
-    this.motions.push({ kind: "socket", grip, from, velocity, to, age: 0, seconds: byHelper ? 0.9 : clamp(distance / 7, 0.08, 0.4), arc, byHelper });
+    this.motions.push({ kind: "socket", grip, from, fromTurn: grip.object.quaternion.clone(), velocity, to, age: 0, seconds: byHelper ? 0.9 : clamp(distance / 7, 0.08, 0.4), arc, byHelper });
   }
   private goHome(grip: Carry): void {
     const { object } = grip;
@@ -546,10 +588,12 @@ export class Hands {
       const point = from.clone().addScaledVector(velocity, Math.min(motion.age, seconds) * (1 - t));
       point.lerp(socketPoint(to), t * t * (3 - 2 * t));
       point.y += Math.sin(t * Math.PI) * 0.35 * arc;
+      object.quaternion.slerpQuaternions(motion.fromTurn, turnFor(object, to), t);
       this.setOrigin(object, point);
       if (t < 1) return false;
       to.on.attach(object);
       object.position.copy(to.at);
+      object.quaternion.copy(to.turn ?? STILL);
       object.updateMatrixWorld();
       this.audio.clunk(0.35);
       // Off the list first: what comes of landing may be another journey.
@@ -618,6 +662,23 @@ export class Hands {
     if (state.dipped || !state.tilt.equals(STILL)) object.updateMatrixWorld();
   }
 
+  /** It goes here: the nearest place for what is in the hand, or for what has just been asked for. */
+  private showOutline(dt: number): void {
+    const { held, outline } = this;
+    if (this.shown && (this.shown.left -= dt) <= 0) this.shown = null;
+    if (held?.verb !== "carry") return outline.show(this.shown?.grip ?? null, this.shown?.to ?? null, false);
+    const middle = this.middleFromOrigin(held);
+    let nearest: Socket | null = null;
+    let least = Infinity;
+    for (const socket of held.sockets) {
+      if (!socket.accepts(held)) continue;
+      const distance = socketPoint(socket).add(middle).distanceTo(this.at);
+      if (distance >= least) continue;
+      least = distance;
+      nearest = socket;
+    }
+    outline.show(held, nearest, least <= this.catchRadius);
+  }
   private showBand(): void {
     const { band } = this;
     const stretched = this.held?.verb === "carry" && this.held.elastic ? this.held : this.motions.find((motion) => motion.kind === "twang")?.grip;
@@ -629,14 +690,14 @@ export class Hands {
     const length = Math.max(1e-3, along.length());
     band.position.lerpVectors(from, to, 0.5);
     band.quaternion.setFromUnitVectors(UP, along.divideScalar(length));
-    const thick = 0.02 / (1 + length * 1.6);
+    const thick = 0.03 / (1 + length * 0.9);
     band.scale.set(thick, length, thick);
   }
 }
 
 const ORIGIN = new THREE.Vector3();
-/** The middle of everything drawn, local to the object. */
-function middleOf(object: THREE.Object3D): THREE.Vector3 | null {
+/** How big everything drawn is, local to the object. */
+function boxOf(object: THREE.Object3D): THREE.Box3 {
   const box = new THREE.Box3();
   const back = object.matrixWorld.clone().invert();
   object.updateMatrixWorld();
@@ -645,6 +706,10 @@ function middleOf(object: THREE.Object3D): THREE.Vector3 | null {
     if (!node.geometry.boundingBox) node.geometry.computeBoundingBox();
     box.union(node.geometry.boundingBox!.clone().applyMatrix4(back.clone().multiply(node.matrixWorld)));
   });
+  return box;
+}
+function middleOf(object: THREE.Object3D): THREE.Vector3 | null {
+  const box = boxOf(object);
   return box.isEmpty() ? null : box.getCenter(new THREE.Vector3());
 }
 
@@ -668,7 +733,7 @@ class Rim {
     this.shells.push(shell);
     return shell;
   }
-  show(grip: Grip | null, camera: THREE.Camera): void {
+  show(grip: Grip | null, camera: THREE.Camera, strength = 1): void {
     if (grip !== this.grip) {
       this.grip = grip;
       this.meshes = [];
@@ -681,8 +746,9 @@ class Rim {
     for (const [i, { matrixWorld }] of this.meshes.entries()) {
       const shell = this.shells[i]!;
       shell.matrixWorld.copy(matrixWorld);
+      shell.material.color.setRGB(2.1 * strength, 1 * strength, 0.3 * strength);
       const distance = line.toWorld(new THREE.Vector3().setFromMatrixPosition(matrixWorld)).distanceTo(camera.position);
-      shell.material.grow.value = clamp(distance * 0.0045, 0.004, 0.022) / matrixWorld.getMaxScaleOnAxis();
+      shell.material.grow.value = clamp(distance * 0.006, 0.004, Math.min(0.03, grip!.radius * 0.07)) / matrixWorld.getMaxScaleOnAxis();
     }
   }
   dispose(): void {
@@ -693,11 +759,72 @@ class Rim {
     this.none.dispose();
   }
 }
+/** Drawn as rods, since a line is one pixel wide however big the screen is. */
+const DASH = { long: 0.034, gap: 0.022, thick: 0.0075 };
+/** The hollow edge of a thing where it goes: dashed, and whole once it would be caught there. */
+class Outline {
+  private readonly material = follow(new THREE.MeshBasicMaterial({ color: new THREE.Color(1.9, 0.72, 0.14), transparent: true, depthWrite: false, fog: false }));
+  private readonly dashed: THREE.Mesh;
+  private readonly whole: THREE.Mesh;
+  private readonly made = new Map<Grip, { dashed: THREE.BufferGeometry; whole: THREE.BufferGeometry }>();
+  private readonly none = new THREE.BoxGeometry(0, 0, 0);
+  constructor(scene: THREE.Scene) {
+    [this.dashed, this.whole] = [new THREE.Mesh(this.none, this.material), new THREE.Mesh(this.none, this.material)];
+    for (const mesh of [this.dashed, this.whole]) {
+      mesh.visible = mesh.matrixAutoUpdate = mesh.matrixWorldAutoUpdate = false;
+      scene.add(mesh);
+    }
+  }
+  show(grip: Grip | null, to: Socket | null, isWithinReach: boolean): void {
+    this.dashed.visible = grip !== null && to !== null && !isWithinReach;
+    this.whole.visible = grip !== null && to !== null && isWithinReach;
+    if (!grip || !to) return;
+    let shapes = this.made.get(grip);
+    if (!shapes) {
+      const box = boxOf(grip.object);
+      shapes = { dashed: edgesOf(box, true), whole: edgesOf(box, false) };
+      this.made.set(grip, shapes);
+    }
+    [this.dashed.geometry, this.whole.geometry] = [shapes.dashed, shapes.whole];
+    to.on.updateWorldMatrix(true, false);
+    const pose = new THREE.Matrix4().compose(to.at, to.turn ?? STILL, grip.object.scale).premultiply(to.on.matrixWorld);
+    for (const mesh of [this.dashed, this.whole]) mesh.matrixWorld.copy(pose);
+  }
+  dispose(): void {
+    for (const mesh of [this.dashed, this.whole]) mesh.removeFromParent();
+    for (const { dashed, whole } of this.made.values()) [dashed, whole].forEach((geometry) => geometry.dispose());
+    this.none.dispose();
+    this.material.dispose();
+  }
+}
+/** The twelve edges of a box, as rods. */
+function edgesOf(box: THREE.Box3, isDashed: boolean): THREE.BufferGeometry {
+  const [middle, size] = [box.getCenter(new THREE.Vector3()), box.getSize(new THREE.Vector3())];
+  const rods: THREE.BufferGeometry[] = [];
+  for (const along of [0, 1, 2]) {
+    const [one, other] = [(along + 1) % 3, (along + 2) % 3];
+    const length = size.getComponent(along);
+    const count = isDashed ? Math.max(2, Math.round((length + DASH.gap) / (DASH.long + DASH.gap))) : 1;
+    const long = isDashed ? (length + DASH.gap) / count - DASH.gap : length;
+    for (const corner of [0, 1, 2, 3]) {
+      for (let i = 0; i < count; i++) {
+        const at = middle.clone();
+        at.setComponent(one, middle.getComponent(one) + (corner & 1 ? 0.5 : -0.5) * size.getComponent(one));
+        at.setComponent(other, middle.getComponent(other) + (corner & 2 ? 0.5 : -0.5) * size.getComponent(other));
+        at.setComponent(along, middle.getComponent(along) - length / 2 + long / 2 + i * (long + DASH.gap));
+        const shape = new THREE.Vector3().setScalar(DASH.thick).setComponent(along, long);
+        rods.push(new THREE.BoxGeometry(shape.x, shape.y, shape.z).translate(at.x, at.y, at.z));
+      }
+    }
+  }
+  return mergeGeometries(rods)!;
+}
+
 /** The inside of a slightly bigger copy: all that shows of it is its edge. Transparent, so that no ray takes it for a lamp. */
 class RimMaterial extends THREE.MeshBasicMaterial {
   readonly grow = { value: 0 };
   constructor() {
-    super({ color: new THREE.Color(2.6, 1.25, 0.38), side: THREE.BackSide, transparent: true, depthWrite: false, fog: false });
+    super({ color: new THREE.Color(2.2, 0.75, 0.12), side: THREE.BackSide, transparent: true, depthWrite: false, fog: false });
     this.onBeforeCompile = (shader) => {
       shader.uniforms["uGrow"] = this.grow;
       shader.vertexShader = `uniform float uGrow;\n${shader.vertexShader}`.replace("#include <begin_vertex>", "#include <begin_vertex>\ntransformed += normalize(normal) * uGrow;");

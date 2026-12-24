@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { canvasTexture } from "../engine/text.ts";
 import { Crowd } from "./assets.ts";
 import { litByHalls } from "./hall-light.ts";
-import { fromAtlas } from "./toys.ts";
+import { fromAtlas, readable } from "./toys.ts";
 
 interface CardSize {
   /** Pixels. */
@@ -35,7 +35,7 @@ export class Cards<Owner extends object> {
     this.owners = new Array<Owner | null>(layout.columns * layout.rows).fill(null);
     const material = new THREE.MeshStandardMaterial({ map: this.texture, roughness: 0.88, side: THREE.DoubleSide, envMapIntensity: 0.4 });
     litByHalls(material);
-    this.crowd = new Crowd({ parts: [{ geometry: new THREE.PlaneGeometry(...layout.size, 4, 1), material: fromAtlas(material) }] }, this.owners.length, true, 4);
+    this.crowd = new Crowd({ parts: [{ geometry: new THREE.PlaneGeometry(...layout.size, 4, 1), material: readable(fromAtlas(material)) }] }, this.owners.length, true, 4);
   }
   /** Says who will be added next, so that everybody else's place is free. */
   begin(owners: Iterable<Owner>): void {

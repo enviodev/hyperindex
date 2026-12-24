@@ -1,5 +1,8 @@
+import { TOGETHER } from "./together-lines.ts";
 import { CHAPTERS } from "../../shared/chapters.ts";
 import type { Speaker } from "./cast.ts";
+import { DUCK_LANDS, JOB_LINES } from "./job-lines.ts";
+import { PAGES } from "./pages.ts";
 import { BARKS, DOOR, ENVELOPES, FIRST_CALL, FIRST_SLIP, FORK, LOOK, MORNING, NONCE_ZERO, STORY, WAKE, type Line } from "./script.ts";
 
 /** What a recorded run of an indexer ended with, by its id. */
@@ -38,6 +41,7 @@ export function everyRecording(answers: Answers): Recording[] {
     if (/[\p{L}\p{N}]/u.test(text)) found.set(voiceKey(who, text), { reel, who, text });
   };
   for (const line of linesIn([WAKE, FIRST_CALL, FIRST_SLIP, LOOK, BARKS])) add("cabin", line);
+  for (const line of linesIn(Object.values(TOGETHER))) add("cabin", line);
   for (const [id, story] of Object.entries(STORY)) {
     for (const line of linesIn([story.debrief, story.briefing, story.ride])) add(id, line);
     const chapter = CHAPTERS.find((entry) => entry.id === id);
@@ -63,6 +67,9 @@ export function everyRecording(answers: Answers): Recording[] {
     }
   }
   for (const [id, { line }] of Object.entries(ENVELOPES)) add(id, line);
+  for (const [id, { slip }] of Object.entries(JOB_LINES)) add(id.split("-")[0]!, ["gm9", slip.what]);
+  for (const [id, { so }] of Object.entries(PAGES)) add(id, ["gm9", so]);
+  add("genesis", DUCK_LANDS);
   for (const line of linesIn(FORK)) add("dao", line);
   for (const line of linesIn(DOOR)) add("head", line);
   for (const line of linesIn(NONCE_ZERO)) add("zero", line);

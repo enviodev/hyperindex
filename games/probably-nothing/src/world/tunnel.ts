@@ -8,7 +8,7 @@ import { Crowd, loadModel, type Model } from "./assets.ts";
 import { setHallBounce } from "./bounce.ts";
 import { Cards } from "./cards.ts";
 import { hallLamps, HALL_LENGTH, LAMP_HEIGHT, litByHalls } from "./hall-light.ts";
-import { type Bay, BAYS, bayZ, HallPlan, type Opening, poseMatrix, SHELF_TOPS, SHELF_X } from "./hall-plan.ts";
+import { type Bay, BAYS, bayZ, HallPlan, isAmong, type Opening, poseMatrix, SHELF_TOPS, SHELF_X } from "./hall-plan.ts";
 import { STYLES, type Style, type StyleId, type Thing, THINGS } from "./looks.ts";
 import { fromAtlas, type LoadedPart, loadPart, loadToyModel, type PartId, type StickyNote, stickyNote } from "./toys.ts";
 
@@ -164,8 +164,9 @@ export class Tunnel {
     const random = new Random(`${data.hash}shelves`);
     const { style } = this;
     const hall: Hall = { data, index, records: [], readCount: 0, lit: false, powered: true, since: 0, level: 0, goal: 0, color: new THREE.Color(style.lamp), bright: 1, open: false, claimed: false };
-    const bays = random.shuffle(Array.from({ length: BAYS * 2 }, (_, slot): Bay => ({ side: slot % 2 ? 1 : -1, bay: slot >> 1 })).filter(({ bay }) => !style.clearBays.includes(bay)));
-    const targets = data.targets.slice(0, Math.min(MOST_RECORDS, bays.length - SPARE_BAYS));
+    const kept = style.keptBays(index);
+    const bays = random.shuffle(Array.from({ length: BAYS * 2 }, (_, slot): Bay => ({ side: slot % 2 ? 1 : -1, bay: slot >> 1 })).filter((bay) => !style.clearBays.includes(bay.bay) && !isAmong(kept, bay)));
+    const targets = data.targets.slice(0, Math.min(MOST_RECORDS, bays.length - (kept.length > 0 ? 1 : SPARE_BAYS)));
     for (const [i, target] of targets.entries()) hall.records.push(this.record(target, hall, bays[i]!, random));
     this.halls[index] = hall;
     this.changed = true;
@@ -207,7 +208,7 @@ export class Tunnel {
     const random = new Random(`${place.data.hash}note`);
     const isTaken = ({ bay, side }: Bay) => [...place.records, ...pinned].some((other) => other.bay.bay === bay && other.bay.side === side);
     // Not the first bay: the arch is in front of it.
-    const bays = [2, 3, 1, 4, 0].flatMap((bay) => random.shuffle<Bay>([{ side: -1, bay }, { side: 1, bay }])).filter(({ bay }) => !this.style.clearBays.includes(bay));
+    const bays = [2, 3, 1, 4, 0].flatMap((bay) => random.shuffle<Bay>([{ side: -1, bay }, { side: 1, bay }])).filter((bay) => !this.style.clearBays.includes(bay.bay) && !isAmong(this.style.keptBays(hall), bay));
     const bay = bays.find((candidate) => !isTaken(candidate));
     if (!bay) return;
     const mesh = stickyNote(note);
@@ -234,8 +235,7 @@ export class Tunnel {
     if (before?.key === key) return before.plan;
     const { style } = this;
     const taken = [...pinned.map(({ bay }) => bay), ...hall.records.filter(({ thing }) => !thing).map(({ bay }) => bay), ...style.clearBays.flatMap((bay): Bay[] => [{ side: -1, bay }, { side: 1, bay }])];
-    const plan = new HallPlan({ data: hall.data, index: hall.index, along: clamp(hall.index / Math.max(1, this.length - 1), 0, 1), open: hall.open, claimed: hall.claimed, shelved: hall.records.filter(({ thing }) => thing).map(({ bay }) => bay), taken }, style);
-    plan.flat.push(...taken);
+    const plan = new HallPlan({ data: hall.data, index: hall.index, along: clamp(hall.index / Math.max(1, this.length - 1), 0, 1), open: hall.open, quiet: hall.index >= style.quietFrom, claimed: hall.claimed, shelved: hall.records.filter(({ thing }) => thing).map(({ bay }) => bay), kept: style.keptBays(hall.index), taken }, style);
     style.build(plan);
     for (const { bay } of pinned) plan.put("lollyStick", bay.side * NOTE.x, 0, bayZ(bay.bay), { turn: -bay.side * NOTE.turn });
     this.built.set(hall, { plan, key });

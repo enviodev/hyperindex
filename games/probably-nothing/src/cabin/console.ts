@@ -1,12 +1,15 @@
 import * as THREE from "three";
-import { CHAPTERS, eventName, eventParams, specFor, type Chapter } from "../../shared/chapters.ts";
+import { CHAPTERS, eventName, specFor, type Chapter } from "../../shared/chapters.ts";
 import { generateIndexer } from "../../shared/generate.ts";
+import { PIECES } from "../../shared/pieces.ts";
 import { PRESETS, researchSpec } from "../../shared/presets.ts";
 import type { IndexerSpec } from "../../shared/types.ts";
 import type { IndexerRun, Research } from "../data/backend.ts";
 import type { Quality } from "../engine/gfx.ts";
 import type { Services } from "../services.ts";
 import { formatAnswer } from "../story/lines.ts";
+import { TERMINAL_WORDS } from "../story/notes.ts";
+import { sayRow } from "./rows.ts";
 import { clearScreen, PHOSPHOR, PHOSPHOR_DIM, wrap, write, type Screen } from "../world/screen.ts";
 
 const WIDTH = 1024;
@@ -14,6 +17,9 @@ const HEIGHT = 768;
 const LEFT = 62;
 const RIGHT = WIDTH - 62;
 const BRIGHT = "#ffe0ae";
+/** Screen pixels that a press may miss a button by. */
+const NEAR_ENOUGH = 22;
+const DAY = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric" });
 
 interface Button {
   x: number;
@@ -22,7 +28,7 @@ interface Button {
   height: number;
   press: () => void;
 }
-type Page = "menu" | "build" | "running" | "timetable" | "lookup" | "settings" | "erase" | "phrase" | "wall";
+type Page = "menu" | "build" | "running" | "piece" | "pencil" | "timetable" | "lookup" | "settings" | "erase" | "phrase" | "wall";
 /** What the console can bring about. */
 export interface ConsoleEvents {
   /** The right question got the right indexer, or didn't. */
@@ -33,6 +39,8 @@ export interface ConsoleEvents {
   goHome?(): void;
   erase?(): void;
   typePhrase?(): void;
+  /** The piece in the machine has found everything it was going to. */
+  pieceDone?(chapter: Chapter): void;
 }
 export interface Picks {
   contract: number;
@@ -55,6 +63,10 @@ export class Console {
   private picks: Partial<Picks> = {};
   private run: IndexerRun | null = null;
   private runIsRight = false;
+  /** The picks of the run on show. */
+  private ran: Picks | null = null;
+  /** Bricks of the toy chain, and those that never happened, on their way off the picture. */
+  private tower: { bricks: number[]; fallen: { n: number; at: number }[]; stop: () => void } | null = null;
   private problem = "";
   private address = "";
   private found: Research | null = null;
@@ -70,12 +82,15 @@ export class Console {
   }
 
   open(page: Page): void {
+    this.tower?.stop();
+    this.tower = null;
     this.page = page;
     this.problem = "";
     this.hovered = -1;
     this.drawIn = 0;
     if (page === "build") this.picks = {};
     if (page === "lookup") this.found = null;
+    if (page === "pencil") this.watchTower();
   }
   /** One step back, and out from the first page. */
   back(): void {
@@ -84,7 +99,7 @@ export class Console {
       else if (this.picks.event !== undefined) delete this.picks.event;
       else delete this.picks.contract;
       this.drawIn = 0;
-    } else if (this.page === "menu" || this.page === "phrase" || this.page === "wall" || (this.page === "settings" && this.events.goHome) || (this.page === "running" && this.runIsRight)) this.events.leave();
+    } else if (this.page === "menu" || this.page === "phrase" || this.page === "wall" || (this.page === "settings" && this.events.goHome) || (this.page === "running" && this.runIsRight) || this.page === "piece") this.events.leave();
     else if (this.page === "running") this.open("build");
     else this.open("menu");
   }
@@ -92,7 +107,12 @@ export class Console {
   /** Where the pointer is on the glass, 0 to 1 with y up, or null when it is off it. */
   point(uv: THREE.Vector2 | null): boolean {
     const [x, y] = uv ? [uv.x * WIDTH, (1 - uv.y) * HEIGHT] : [-1, -1];
-    const over = this.buttons.findIndex((button) => x >= button.x && x <= button.x + button.width && y >= button.y && y <= button.y + button.height);
+    let over = -1;
+    let least = NEAR_ENOUGH;
+    for (const [i, button] of this.buttons.entries()) {
+      const distance = Math.hypot(Math.max(button.x - x, 0, x - button.x - button.width), Math.max(button.y - y, 0, y - button.y - button.height));
+      if (distance < least) [least, over] = [distance, i];
+    }
     if (over !== this.hovered) {
       this.hovered = over;
       this.drawIn = 0;
@@ -109,9 +129,14 @@ export class Console {
     button.press();
     this.drawIn = 0;
   }
+  paste(text: string): void {
+    this.address = text.trim().slice(0, 42);
+    this.drawIn = 0;
+  }
   key(event: KeyboardEvent): void {
     if (this.page === "lookup" && !this.found) {
       if (event.key === "Backspace") this.address = this.address.slice(0, -1);
+      else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "v") return void navigator.clipboard?.readText().then((text) => this.paste(text), () => {});
       else if (event.key === "Enter") return void this.lookUp(1, this.address);
       else if (/^[0-9a-fA-FxX]$/.test(event.key) && this.address.length < 42) this.address += event.key;
       else return;
@@ -163,7 +188,7 @@ export class Console {
   private button(context: CanvasRenderingContext2D, label: string, press: () => void, options: { hint?: string; x?: number; y?: number; width?: number; dim?: boolean; numbered?: boolean } = {}): void {
     const { hint, x = LEFT, width = RIGHT - LEFT, numbered = true } = options;
     const y = options.y ?? this.y;
-    const height = hint ? 86 : 54;
+    const height = hint ? 92 : 62;
     const hovered = this.hovered === this.buttons.length;
     this.buttons.push({ x, y, width, height, press });
     if (hovered) {
@@ -175,12 +200,20 @@ export class Console {
     context.strokeRect(x, y, width, height);
     const ink = hovered ? "#140c04" : options.dim ? PHOSPHOR_DIM : PHOSPHOR;
     const number = numbered ? `${this.buttons.length} ` : "";
-    write(context, number + label, x + 18, y + 37, 29, ink, 600, width - 36);
-    if (hint) write(context, hint, x + 18 + (numbered ? 35 : 0), y + 69, 22, hovered ? "#3a230a" : PHOSPHOR_DIM, 500, width - 60);
+    write(context, number + label, x + 18, y + 41, 30, ink, 600, width - 36);
+    if (hint) write(context, hint, x + 18 + (numbered ? 35 : 0), y + 75, 23, hovered ? "#3a230a" : PHOSPHOR_DIM, 500, width - 60);
     if (options.y === undefined) this.y += height + 12;
   }
   private footer(context: CanvasRenderingContext2D, label = "ESC  BACK"): void {
-    this.button(context, label, () => this.back(), { y: HEIGHT - 104, x: LEFT, width: 300, numbered: false, dim: true });
+    this.button(context, label, () => this.back(), { y: HEIGHT - 104, x: LEFT, width: 330, numbered: false, dim: true });
+  }
+  /** What a long word means, for somebody who has never needed it. */
+  private explain(context: CanvasRenderingContext2D, word: keyof typeof TERMINAL_WORDS): void {
+    const { plain, joke } = TERMINAL_WORDS[word];
+    this.y -= 14;
+    this.text(context, plain, 25, PHOSPHOR, 1.22);
+    this.y -= 6;
+    this.text(context, joke, 22, PHOSPHOR_DIM, 1.22);
   }
   private get blink(): string {
     return this.time % 1.1 < 0.55 ? "_" : " ";
@@ -189,16 +222,19 @@ export class Console {
   // ---- Pages ----
 
   private menuPage(context: CanvasRenderingContext2D): void {
-    this.title(context, "PUBLIC LEDGER, READING ROOM", this.services.backend.live ? "LINE OPEN" : "FROM TAPE");
+    this.title(context, "ASK THE NOTEBOOK", this.services.backend.live ? "LIVE" : "FROM THE TAPE");
     const { chapter } = this;
     const { save } = this.services;
     if (chapter?.question) {
       this.text(context, chapter.question.question, 28, BRIGHT);
       this.button(context, "Build an indexer to find out", () => this.open("build"), { hint: "Three choices. It really runs." });
-    } else this.text(context, save.data.finished ? "No questions waiting. Ask your own." : "No question waiting. The cart is through the door.", 28, BRIGHT);
-    if (save.data.completed.length > 0) this.button(context, "Timetable", () => this.open("timetable"), { hint: "Ride any line again" });
+    } else this.text(context, save.data.finished ? "No questions waiting. Ask your own." : "No question waiting. The wagon is through the door.", 28, BRIGHT);
+    if (save.data.completed.length > 0) {
+      this.button(context, "Timetable", () => this.open("timetable"), { hint: "Ride any line again" });
+      this.button(context, "Why is it in pencil?", () => this.open("pencil"), { hint: "Watch a small chain change its mind" });
+    }
     this.button(context, "Look up any contract", () => this.open("lookup"), { hint: "Do your own research" });
-    this.button(context, "Settings", () => this.open("settings"));
+    this.button(context, "SETTINGS", () => this.open("settings"), { y: HEIGHT - 104, x: RIGHT - 330, width: 330, numbered: false, dim: true });
     this.footer(context, "ESC  STEP BACK");
   }
 
@@ -208,6 +244,7 @@ export class Console {
     if (!chapter || !question) return this.open("menu");
     if (picks.contract === undefined) {
       this.title(context, "WHICH CONTRACT?", "1 OF 3");
+      this.explain(context, "contract");
       this.text(context, question.question, 25, BRIGHT);
       this.y += 8;
       for (const [i, contract] of question.contracts.entries()) this.button(context, contract.name, () => (this.picks.contract = i), { hint: contract.hint });
@@ -216,6 +253,7 @@ export class Console {
     const contract = question.contracts[picks.contract]!;
     if (picks.event === undefined) {
       this.title(context, "WHICH EVENT?", "2 OF 3");
+      this.explain(context, "event");
       this.text(context, question.question, 25, BRIGHT);
       this.y += 8;
       for (const [i, event] of contract.events.entries()) this.button(context, eventName(event.signature), () => (this.picks.event = i), { hint: event.hint });
@@ -225,19 +263,16 @@ export class Console {
       this.title(context, "AND DO WHAT WITH THEM?", "3 OF 3");
       this.text(context, question.question, 25, BRIGHT);
       this.y += 8;
-      for (const [i, measure] of question.measures.entries()) this.button(context, measure.label, () => (this.picks.measure = i));
-      this.y += 12;
-      const params = eventParams(contract.events[picks.event]!.signature).map((param) => `${param.name}: ${param.type}`);
-      this.text(context, `${contract.name}.${eventName(contract.events[picks.event]!.signature)} carries`, 22, PHOSPHOR_DIM);
-      for (const param of params.slice(0, 5)) this.text(context, `  ${param}`, 22, PHOSPHOR_DIM, 1.2);
+      for (const [i, option] of question.measures.entries()) this.button(context, option.label, () => (this.picks.measure = i), { hint: TERMINAL_WORDS[option.measure.kind].plain });
       return this.footer(context);
     }
-    this.title(context, "THIS IS THE WHOLE THING", "config.yaml");
+    this.title(context, "THIS IS THE WHOLE MACHINE", "1. WHAT TO READ");
     const files = generateIndexer(specFor(chapter, picks as Picks));
-    this.code(context, files["config.yaml"], 19);
-    this.title(context, "", "src/handlers/handlers.ts");
+    this.code(context, files["config.yaml"], 16);
+    this.y += 34;
+    this.title(context, "", "2. WHAT TO DO WITH IT");
     this.code(context, files["src/handlers/handlers.ts"], 13);
-    this.button(context, "RUN IT", () => void this.build(chapter, picks as Picks), { y: HEIGHT - 104, x: RIGHT - 420, width: 420, numbered: false });
+    this.button(context, "GO AND READ IT", () => void this.build(chapter, picks as Picks), { y: HEIGHT - 104, x: RIGHT - 420, width: 420, numbered: false });
     this.footer(context);
     if (this.problem) write(context, this.problem, LEFT, HEIGHT - 124, 22, "#ff7a5c", 500, RIGHT - LEFT);
   }
@@ -257,6 +292,7 @@ export class Console {
     const run = await this.start(async () => specFor(chapter, picks, await this.services.backend.head()));
     if (!run) return;
     this.runIsRight = isRight;
+    this.ran = picks;
     this.page = "running";
     run.whenSettled(() => this.events.answered?.(chapter, run, isRight, picks));
   }
@@ -283,7 +319,8 @@ export class Console {
     const { run } = this;
     if (!run) return this.open("menu");
     const { progress, spec } = run;
-    this.title(context, `${spec.contract.name}.${eventName(spec.event)}`, { postgres: "POSTGRES", memory: "IN MEMORY", recorded: "FROM TAPE" }[progress.mode]);
+    this.title(context, `${spec.contract.name}: ${eventName(spec.event)}`, progress.feed === "live" ? "LIVE" : `TAPE OF ${progress.recordedAt ? DAY.format(new Date(progress.recordedAt)).toUpperCase() : "THE CHAIN"}`);
+    if (progress.lostLine) this.text(context, progress.lostLine, 21, "#ff9a6c");
     const share = Math.min(1, Math.max(0, (progress.block - progress.startBlock) / Math.max(1, progress.endBlock - progress.startBlock)));
     context.strokeStyle = PHOSPHOR_DIM;
     context.lineWidth = 2;
@@ -291,28 +328,139 @@ export class Console {
     context.fillStyle = PHOSPHOR;
     context.fillRect(LEFT + 5, this.y - 7, (RIGHT - LEFT - 10) * share, 18);
     this.y += 58;
-    write(context, `${progress.events.toLocaleString("en-US")} events`, LEFT, this.y, 28, PHOSPHOR);
+    write(context, `${progress.events.toLocaleString("en-US")} receipts read`, LEFT, this.y, 28, PHOSPHOR);
     context.textAlign = "right";
-    write(context, `${(progress.elapsed / 1000).toFixed(1)} s`, RIGHT, this.y, 28, PHOSPHOR);
+    write(context, `${(progress.elapsed / 1000).toFixed(1)} s, ${Math.round(progress.eventsPerSecond).toLocaleString("en-US")} a second`, RIGHT, this.y, 28, PHOSPHOR);
     context.textAlign = "left";
     this.y += 46;
-    for (const line of progress.log.slice(-8)) {
+    for (const line of progress.log.slice(-6)) {
       write(context, line, LEFT, this.y, 18, PHOSPHOR_DIM, 500, RIGHT - LEFT);
       this.y += 24;
     }
-    this.y = 470;
+    this.y = 440;
     const decimals = spec.measure.kind === "sum" ? spec.measure.decimals : 0;
     const settled = run.settled && progress.status !== "failed";
-    write(context, progress.status === "realtime" ? "UP TO DATE, AND STILL GOING" : settled ? "ANSWER" : progress.status === "failed" ? "IT STOPPED" : `READING${this.blink}`, LEFT, this.y, 24, PHOSPHOR_DIM);
+    write(context, progress.status === "realtime" ? "UP TO DATE, AND STILL GOING" : settled ? "ANSWER" : progress.status === "failed" ? "IT STOPPED. NOT YOUR FAULT." : `READING${this.blink}`, LEFT, this.y, 24, PHOSPHOR_DIM);
     this.y += 78;
     write(context, progress.status === "failed" ? (progress.error ?? "No reason given.") : formatAnswer(progress.answer, decimals), LEFT, this.y, progress.status === "failed" ? 26 : 84, settled ? BRIGHT : PHOSPHOR, 600, RIGHT - LEFT);
     if (!run.settled) return;
-    if (this.runIsRight && progress.status !== "failed") this.footer(context, "ESC  STEP BACK");
-    else this.button(context, "TRY SOMETHING ELSE", () => this.open(this.found ? "lookup" : "build"), { y: HEIGHT - 104, width: 440, numbered: false });
+    const half = { y: HEIGHT - 104, width: (RIGHT - LEFT - 20) / 2, numbered: false };
+    const right = { ...half, x: LEFT + half.width + 20 };
+    if (progress.status === "failed") {
+      const { chapter, ran } = this;
+      if (chapter && ran) this.button(context, "TRY AGAIN", () => void this.build(chapter, ran), half);
+      return this.button(context, "ASK SOMETHING ELSE", () => this.open(this.found ? "lookup" : "build"), { ...right, dim: true });
+    }
+    if (this.runIsRight || this.found) this.button(context, this.runIsRight ? "THE DOOR'S OPEN" : "STEP BACK", () => this.events.leave(), half);
+    else this.button(context, "PICK THAT AGAIN", () => this.pickAgain(), half);
+    this.button(context, "TAKE THE MACHINE HOME", () => this.takeHome(run), { ...right, dim: true });
+  }
+  /** Back to the first choice that was wrong, with the right ones kept. */
+  private pickAgain(): void {
+    const answer = this.chapter?.question?.answer;
+    const { ran } = this;
+    this.open("build");
+    if (!answer || !ran || ran.contract !== answer.contract) return;
+    this.picks.contract = ran.contract;
+    if (ran.event === answer.event) this.picks.event = ran.event;
+  }
+
+  private takeHome(run: IndexerRun): void {
+    this.services.backend.takeHome(run).save();
+    this.services.together.tookCrate();
+  }
+
+  // ---- The wooden piece ----
+
+  /** Clicks the chapter's piece into the machine that got it right, and starts it again. */
+  async addPiece(chapter: Chapter): Promise<void> {
+    this.found = null;
+    const run = await this.start(async () => specFor(chapter, chapter.question!.answer, await this.services.backend.head(), true));
+    if (!run) return;
+    this.runIsRight = true;
+    this.page = "piece";
+    run.whenSettled(() => this.events.pieceDone?.(chapter));
+  }
+  private piecePage(context: CanvasRenderingContext2D): void {
+    const { run } = this;
+    const piece = run?.spec.piece ? Object.values(PIECES).find(({ id }) => id === run.spec.piece) : undefined;
+    if (!run || !piece) return this.open("menu");
+    const { progress } = run;
+    this.title(context, piece.name.toUpperCase(), run.settled ? "DONE" : `READING${this.blink}`);
+    this.text(context, piece.plain, 26, BRIGHT);
+    context.fillStyle = "#1c120a";
+    const lines = piece.snippet.split("\n");
+    context.fillRect(LEFT, this.y - 8, RIGHT - LEFT, Math.min(lines.length, 7) * 23 + 20);
+    this.y += 14;
+    for (const line of lines.slice(0, 7)) {
+      write(context, line, LEFT + 14, this.y + 4, 18, PHOSPHOR, 500, RIGHT - LEFT - 28);
+      this.y += 23;
+    }
+    this.y += 34;
+    const room = Math.floor((HEIGHT - 170 - this.y) / 34);
+    for (const row of (progress.rows ?? []).slice(0, room)) {
+      const [about, says] = sayRow(piece.id, row);
+      write(context, about, LEFT, this.y, 24, PHOSPHOR, 600, 400);
+      write(context, says, LEFT + 420, this.y, 24, PHOSPHOR, 500, RIGHT - LEFT - 420);
+      this.y += 34;
+    }
+    if (progress.fact) {
+      this.y = HEIGHT - 146;
+      write(context, `${progress.fact.value} ${progress.fact.says}`, LEFT, this.y, 24, BRIGHT, 600, RIGHT - LEFT);
+    }
+    const half = { y: HEIGHT - 104, width: (RIGHT - LEFT - 20) / 2, numbered: false };
+    this.button(context, "STEP BACK", () => this.events.leave(), half);
+    this.button(context, "TAKE THE MACHINE HOME", () => this.takeHome(run), { ...half, x: LEFT + half.width + 20, dim: true });
+  }
+
+  // ---- The toy chain ----
+
+  private watchTower(): void {
+    const tower = { bricks: [] as number[], fallen: [] as { n: number; at: number }[], stop: () => {} };
+    this.tower = tower;
+    void this.services.backend.reorg((event) => {
+      if (event.kind === "brick") tower.bricks.push(event.n);
+      else {
+        tower.fallen = tower.bricks.filter((n) => n > event.to).map((n) => ({ n, at: this.time }));
+        tower.bricks = tower.bricks.filter((n) => n <= event.to);
+        this.services.audio.scrape();
+      }
+    }).then((demo) => {
+      if (this.tower === tower) tower.stop = () => demo.stop();
+      else demo.stop();
+    });
+  }
+  private pencilPage(context: CanvasRenderingContext2D): void {
+    const { tower } = this;
+    this.title(context, "WHY IS IT IN PENCIL?", "A SMALL CHAIN OF OUR OWN");
+    const hasFallen = (tower?.fallen.length ?? 0) > 0;
+    this.text(context, hasFallen ? "It changed its mind about the last few. The machine rubbed those out, and read the new ones. Nobody had to tell it." : "The newest few boxes are always in pencil. Give them a minute.", 27, BRIGHT);
+    const [size, gap, base] = [96, 12, 560];
+    const draw = (n: number, x: number, y: number, tilt: number, color: string) => {
+      context.save();
+      context.translate(x + size / 2, y + size / 2);
+      context.rotate(tilt);
+      context.strokeStyle = color;
+      context.lineWidth = 4;
+      context.strokeRect(-size / 2, -size / 2, size, size);
+      context.textAlign = "center";
+      write(context, `${n}`, 0, 12, 34, color, 600);
+      context.restore();
+      context.textAlign = "left";
+    };
+    const newest = tower?.bricks.at(-1) ?? 0;
+    const columns = 8;
+    const spot = (n: number) => ({ x: LEFT + ((n - 1) % columns) * (size + gap) + 20, y: base - Math.floor((n - 1) / columns) * (size + gap) - size });
+    for (const n of tower?.bricks ?? []) draw(n, spot(n).x, spot(n).y, 0, newest - n < 3 ? PHOSPHOR_DIM : PHOSPHOR);
+    for (const { n, at } of tower?.fallen ?? []) {
+      const age = this.time - at;
+      if (age < 1.4) draw(n, spot(n).x + age * 60 * (n % 2 ? 1 : -1), spot(n).y + 420 * age * age, age * 1.6 * (n % 2 ? 1 : -1), "#ff7a5c");
+    }
+    this.footer(context);
   }
 
   private timetablePage(context: CanvasRenderingContext2D): void {
-    this.title(context, "TIMETABLE", "ALL TRAINS ARE ON TIME, IT'S A CHAIN");
+    this.title(context, "TIMETABLE", "ALWAYS ON TIME. IT'S A CHAIN.");
     const { completed } = this.services.save.data;
     for (const [i, chapter] of CHAPTERS.entries()) {
       const column = i % 2;
@@ -339,11 +487,13 @@ export class Console {
       context.strokeStyle = PHOSPHOR_DIM;
       context.strokeRect(LEFT, this.y, RIGHT - LEFT, 56);
       write(context, (this.address || "0x") + this.blink, LEFT + 16, this.y + 38, 29, this.address ? PHOSPHOR : PHOSPHOR_DIM);
-      this.y += 80;
-      for (const preset of PRESETS) this.button(context, preset.label, () => void this.lookUp(preset.chainId, preset.address));
+      if (navigator.clipboard) this.button(context, "PASTE", () => void navigator.clipboard.readText().then((text) => this.paste(text), () => (this.problem = "The browser won't let me see what you copied. Type it, or pick one below.")), { x: LEFT, y: this.y + 70, width: 200, numbered: false });
+      this.button(context, "LOOK IT UP", () => void this.lookUp(1, this.address), { x: LEFT + 220, y: this.y + 70, width: 260, numbered: false, dim: !this.address });
+      this.y += 146;
+      for (const [i, preset] of PRESETS.entries()) this.button(context, preset.label, () => void this.lookUp(preset.chainId, preset.address), { x: LEFT + (i % 2) * 456, y: this.y + Math.floor(i / 2) * 72, width: 444, numbered: false });
     }
     if (this.problem) {
-      this.y = Math.max(this.y, 560);
+      this.y = 610;
       this.text(context, this.problem, 21, "#ff7a5c");
     }
     this.footer(context);
@@ -411,7 +561,7 @@ export class Console {
     this.y += 84;
     if (this.events.goHome) {
       this.button(context, "Off we go", () => this.events.leave(), { numbered: false });
-      this.button(context, "Back to the cabin", () => this.events.goHome!(), { numbered: false, dim: true });
+      this.button(context, "Back to the room", () => this.events.goHome!(), { numbered: false, dim: true });
       return;
     }
     if (this.events.erase && data.completed.length > 0) this.button(context, "Start again from the beginning", () => this.open("erase"), { numbered: false, dim: true });

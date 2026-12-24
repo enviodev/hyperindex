@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Every postcard, for whoever changes one</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>body { background: #3a2f27; margin: 24px; } canvas { width: min(100%, 900px); display: block; margin: 0 0 24px; }</style>
+</head>
+<body>
+<!-- Only `pnpm dev` serves this: http://localhost:2140/src/together/cards.html. The first one is saved as cover.jpg, by hand. -->
+<script type="module">
+import "@fontsource/barlow-condensed/600.css";
+import "@fontsource/courier-prime/400.css";
+import "@fontsource/patrick-hand/400.css";
+import { RIDES } from "./lamp-list.ts";
+import { drawCover, drawPostcard } from "./postcard.ts";
+import { wordsFor } from "./postcard-words.ts";
+
+const lamp = { color: 0, name: 0, serial: 1, keepsake: 0, ride: 0, answered: true, hands: 1 };
+document.body.append(await drawCover());
+for (const [i, ride] of RIDES.entries()) document.body.append(await drawPostcard({ words: wordsFor(ride), lamp: { ...lamp, color: i % 10, name: i * 4 }, others: [], address: "https://example.com/play/" }));
+document.body.dataset.ready = "true";
+</script>
+</body>
+</html>

@@ -81,6 +81,18 @@ class Crayon {
       left += g.measureText(letter).width;
     }
   }
+  /** From the front, sitting. */
+  bear(color: string, x: number, y: number, s: number, patches?: string): void {
+    this.fill(color, x - 60 * s, y - 50 * s, 105 * s, 100 * s, 20 * s);
+    this.circle(color, x, y, 80 * s, 20 * s);
+    for (const side of [-1, 1]) {
+      this.circle(patches ?? color, x + side * 62 * s, y - 70 * s, 26 * s, 24 * s);
+      if (patches) this.circle(patches, x + side * 30 * s, y - 10 * s, 14 * s, 26 * s);
+      this.circle(color === INK ? "#fff" : INK, x + side * 30 * s, y - 10 * s, 5 * s, 11 * s);
+    }
+    this.circle(patches ?? color, x, y + 175 * s, 100 * s, 22 * s);
+    this.line(color === INK ? "#fff" : INK, [[x - 18 * s, y + 34 * s], [x, y + 42 * s], [x + 18 * s, y + 34 * s]], 9 * s);
+  }
   person(color: string, x: number, y: number, s: number): void {
     this.circle(color, x, y, 55 * s);
     this.line(color, [[x, y + 55 * s], [x, y + 230 * s], [x - 60 * s, y + 340 * s], [x, y + 230 * s], [x + 60 * s, y + 340 * s]]);
@@ -88,7 +100,7 @@ class Crayon {
   }
 }
 const INK = "#3d3a44";
-const [RED, BLUE, GREEN, YELLOW, PURPLE] = ["#d13b2f", "#2f5fa8", "#3a9a55", "#e6b422", "#6b5bb5"];
+const [RED, BLUE, GREEN, YELLOW, PURPLE] = ["#d13b2f", "#2f5fa8", "#3a9a55", "#e6b422", "#6b5bb5"] as const;
 
 /** What a child has understood about the market. Each on a sheet 1024 wide and high. */
 const DRAWINGS = {
@@ -177,6 +189,84 @@ const DRAWINGS = {
     c.circle(YELLOW, 512, 640, 80);
     c.words("DOES WHAT IT SAYS", 512, 945, 114, BLUE);
   },
+  wizard(c: Crayon) {
+    c.line(BLUE, [[330, 420], [540, 70], [690, 420], [330, 420]], 22);
+    c.fill("#5f86c4", 440, 300, 170, 110);
+    c.circle(YELLOW, 520, 290, 26);
+    c.circle(INK, 510, 480, 80, 14);
+    c.fill("#eee8dc", 440, 550, 140, 190);
+    c.line(BLUE, [[400, 560], [300, 830], [730, 830], [620, 560]], 22);
+    c.line("#8a5a2c", [[770, 850], [800, 360]], 22);
+    c.circle(YELLOW, 803, 320, 34, 24);
+    for (const x of [480, 545]) c.circle(INK, x, 470, 6, 11);
+    c.words("MAGIC INTERNET MONEY", 512, 960, 102, RED);
+  },
+  bearNo(c: Crayon) {
+    c.line(INK, [[40, 700], [980, 700]]);
+    for (const [i, color] of [RED, GREEN, YELLOW, BLUE].entries()) {
+      c.person(color, 420 + i * 150, 350, 0.95);
+      c.line(INK, [[395 + i * 150, 365], [420 + i * 150, 385], [445 + i * 150, 362]], 9);
+    }
+    c.bear("#8a5a34", 170, 460, 0.85);
+    c.words("BEAR SAID", 512, 830, 120, INK);
+    c.words("NO THANK YOU", 512, 960, 120, INK);
+  },
+  bearBlanket(c: Crayon) {
+    c.fill("#6f86b8", 190, 560, 640, 230, 34);
+    c.bear("#8a5a34", 400, 340, 0.95);
+    for (const [x, color] of [[640, RED], [780, GREEN]] as const) c.circle(color, x, 470, 52);
+    c.fill("#8ea2cf", 200, 580, 620, 200, 30);
+    c.words("BEAR IS SHARING", 512, 880, 108, INK);
+    c.words("HIS BLANKET", 512, 985, 108, INK);
+  },
+  nearlyReady(c: Crayon) {
+    c.bear(INK, 320, 330, 1.1);
+    c.bear("#b9b3ac", 720, 330, 1.1);
+    c.line(INK, [[420, 520], [530, 560], [640, 520]], 26);
+    c.words("NEARLY READY", 512, 940, 140, BLUE);
+  },
+  panda(c: Crayon) {
+    c.bear("#e6e0d6", 512, 400, 1.7, INK);
+    c.circle(INK, 512, 495, 20, 14);
+    c.words("OH", 512, 985, 130, BLUE);
+  },
+  dinner(c: Crayon) {
+    c.line("#7a4b2a", [[120, 640], [900, 640], [830, 820]], 26);
+    c.line("#7a4b2a", [[190, 820], [120, 640]], 26);
+    for (const [x, color, to] of [[190, RED, 440], [350, GREEN, 460], [690, YELLOW, 570], [850, PURPLE, 590]] as const) {
+      c.circle(color, x, 400, 50);
+      c.line(color, [[x, 455], [x, 620]]);
+      c.line(color, [[x, 520], [to, 470]]);
+    }
+    c.circle(BLUE, 520, 330, 56);
+    c.line(BLUE, [[520, 390], [520, 620]]);
+    c.line(INK, [[470, 600], [480, 560], [560, 560], [600, 535]], 16);
+    c.words("SHOULD WE BUY SOME?", 512, 955, 108, INK);
+  },
+  sitStill(c: Crayon) {
+    for (const [i, color] of [RED, GREEN, BLUE, YELLOW].entries()) c.person(color, 170 + i * 220, 330, 0.95);
+    c.line(INK, [[540, 260], [700, 420], [530, 480], [710, 560], [540, 640], [690, 300], [560, 420]], 26);
+    c.words("EVERYBODY SIT STILL", 512, 930, 112, INK);
+  },
+  mole(c: Crayon) {
+    moleAtDesk(c, "#7fb0d8");
+  },
+  moleLater(c: Crayon) {
+    moleAtDesk(c, "#e08a6a");
+  },
+  needRailway(c: Crayon) {
+    c.words("DO YOU NEED", 512, 120, 100, INK);
+    c.words("A RAILWAY?", 512, 220, 100, INK);
+    c.circle(BLUE, 512, 400, 60);
+    c.words("?", 512, 440, 110, BLUE);
+    for (const [x, y] of [[150, 620], [380, 700], [640, 700]] as const) {
+      c.line(INK, [[512, 470], [x, y - 90]], 13);
+      c.line(RED, [[x - 110, y - 80], [x + 110, y - 80], [x + 110, y + 40], [x - 110, y + 40], [x - 110, y - 80]], 12);
+      c.words("A LIST", x, y + 10, 70, RED);
+    }
+    c.line(GREEN, [[560, 440], [800, 520], [700, 610], [900, 780], [870, 760], [900, 780], [915, 740]], 20);
+    c.words("YES", 880, 900, 130, GREEN);
+  },
   /** The front of a bank, for a cardboard box to pretend with. */
   front(c: Crayon) {
     c.line(INK, [[40, 330], [512, 60], [984, 330], [40, 330]], 20);
@@ -193,6 +283,20 @@ const DRAWINGS = {
 } satisfies Record<string, (c: Crayon) => void>;
 export type Drawing = keyof typeof DRAWINGS;
 
+function moleAtDesk(c: Crayon, curtains: string): void {
+  for (const x of [250, 640]) c.fill(curtains, x, 120, 120, 280, 26);
+  c.line(INK, [[230, 110], [780, 110]]);
+  c.circle("#5a4a48", 512, 470, 90, 22);
+  c.fill("#6d5b58", 445, 410, 120, 130);
+  c.circle(PINK, 512, 500, 18, 18);
+  for (const x of [480, 545]) c.circle("#fff", x, 455, 10, 8);
+  c.line("#7a4b2a", [[180, 640], [850, 640]], 30);
+  c.line(INK, [[640, 620], [640, 480], [820, 480], [820, 620]], 16);
+  c.words("99%", 730, 580, 80, GREEN);
+  c.words("NEARLY THERE", 512, 900, 130, BLUE);
+}
+const PINK = "#f0a0a8";
+
 const PRINTS = {
   up: ["THIS WAY UP", "(PLEASE)"],
   fragile: ["FRAGILE:", "YIELD"],
@@ -202,12 +306,63 @@ const PRINTS = {
   shake: ["DO NOT SHAKE", "THE MARKET"],
   vibes: ["CONTENTS:", "VIBES. 1 KG"],
   batteries: ["VALUE", "NOT INCLUDED"],
+  codeIsLaw: ["CODE IS LAW", "(TERMS APPLY)"],
+  openSlowly: ["OPEN SLOWLY", "NOBODY'S CHASING"],
+  sourceFrog: ["SOURCE:", "A FROG"],
+  toastMachine: ["TWO WEEKS", "(2012)"],
 } satisfies Record<string, [string, string]>;
 
 export const BOOK_TITLES = [
   "GOODNIGHT, LIQUIDITY", "MY FIRST LEVERAGE", "WHERE DID IT GO?", "THE LITTLE NODE THAT COULD", "ARE YOU MY VALIDATOR?", "CODE IS LAW (AND OTHER FAIRY TALES)",
   "THE VERY HUNGRY VALIDATOR", "THE TIGER WHO CAME TO THE DIP", "ROADMAPS FOR BEGINNERS", "GREEN CANDLES AND HAM", "THE BOY WHO CRIED MERGE", "WE'RE GOING ON A BANK RUN",
+  "EVERYBODY GO HOME: THE QUIET YEARS",
 ] as const;
+
+interface CardText {
+  lines: readonly string[];
+  small?: string;
+  paper?: string;
+  ink?: string;
+  /** How many times somebody has underlined it. */
+  underlined?: number;
+  ticked?: boolean;
+}
+const [KRAFT, BRASS, BLUSH, SKY] = ["#e2c08a", "#c9a24e", "#ffdcd8", "#dcecfb"];
+/** Notices somebody has put up. Each belongs in one hall: see `PLANTED` in looks.ts. */
+const CARDS = {
+  niceIdea: { lines: ["NICE IDEA.", "WON'T WORK."], small: "love, Grandad" },
+  fiveEach: { lines: ["FREE.", "FIVE EACH."], small: "hats don't count", paper: SKY },
+  pizza: { lines: ["2 PIZZAS", "10,000 COINS"], small: "is that too low?", paper: KRAFT },
+  dearAll: { lines: ["DEAR ALL.", "THE RULES SAID", "I COULD."], small: "yours, a member" },
+  marbles: { lines: ["ANY MEMBER", "MAY TAKE THEIR", "MARBLES OUT"], small: "ONCE!!", paper: KRAFT },
+  realOne: { lines: ["THE REAL ONE", "IS HERE"], paper: SKY },
+  lemonade: { lines: ["LEMONADE", "CHAIN"], small: "was £1, now £3", paper: "#fff09a" },
+  hodl: { lines: ["HODL"], small: "it's spelled wrong. he KNOWS", paper: BLUSH },
+  emptyBox: { lines: ["THIS BOX", "IS EMPTY"], small: "please queue", paper: KRAFT },
+  sorryYam: { lines: ["SORRY", "EVERYONE"], small: "it was only meant to be a yam" },
+  moreFish: { lines: ["SAME AS", "OPPOSITE.", "MORE FISH."], paper: SKY },
+  keysMinded: { lines: ["KEYS MINDED,", "FREE."], small: "WITH THANKS", paper: BRASS },
+  notTheSame: { lines: ["NOT THE SAME."], small: "(it is quite similar)" },
+  sorryLights: { lines: ["SORRY ABOUT", "THE LIGHTS"], small: "it does show demand", paper: BLUSH },
+  somebodysUp: { lines: ["SOMEBODY'S UP.", "COME AND SIT."], paper: "#ffd873" },
+  byHand: { lines: ["BY HAND.", "0.67 A DAY"], paper: KRAFT },
+  soon: { lines: ["SOON"], small: "(every page says it)" },
+  fine: { lines: ["EVERYTHING", "IS FINE"], underlined: 1 },
+  finer: { lines: ["EVERYTHING", "IS FINE"], underlined: 2 },
+  finest: { lines: ["EVERYTHING", "IS FINE"], underlined: 3 },
+  frog: { lines: ["AMOUNT:", "FROG"], small: "paid, with thanks", paper: "#d9efc4" },
+  refunds: { lines: ["ALWAYS OPEN"], small: "refunds: Monday" },
+  steady: { lines: ["STEADY"], small: "(ISH)", paper: KRAFT },
+  outLoud: { lines: ["PLEASE DO NOT", "SAY YOUR PLAN", "OUT LOUD"] },
+  outLoudTicked: { lines: ["PLEASE DO NOT", "SAY YOUR PLAN", "OUT LOUD"], ticked: true },
+  needDoor: { lines: ["I NEED", "A DOOR."] },
+  robbedThroughIt: { lines: ["I WAS ROBBED", "THROUGH IT."] },
+  tapGently: { lines: ["FEAR   GREED"], small: "tap gently. it might be stuck", paper: BRASS },
+  allFine: { lines: ["ALL LOCKS ARE FINE.", "PLEASE CHANGE", "ALL LOCKS."], paper: BLUSH },
+  weldIt: { lines: ["WELD IT"], paper: KRAFT },
+  leaveIt: { lines: ["LEAVE IT"], paper: KRAFT },
+  bitADay: { lines: ["A BIT A DAY"], paper: KRAFT },
+} satisfies Record<string, CardText>;
 
 /** Everything else, by the size of its place in the picture, in units of 128 pixels. */
 const STICKERS = {
@@ -229,13 +384,16 @@ const STICKERS = {
   wetPaint: { size: [3, 2], draw: (g) => notice(g, "WET", "PAINT", "do not lick") },
   arrow: { size: [3, 1], draw: (g) => new Crayon(g, "arrow").line(RED, [[30, 66], [330, 62], [270, 24], [335, 62], [280, 106]], 15) },
   tally: { size: [3, 1], draw: tally },
+  wagmi: { size: [6, 2], draw: stencil },
+  wagmiByHand: { size: [6, 2], draw: manyHands },
+  screwHoles: { size: [4, 3], draw: screwHoles },
 } satisfies Record<string, { size: readonly [number, number]; draw: (g: CanvasRenderingContext2D) => void }>;
-export type Decal = Drawing | keyof typeof PRINTS | keyof typeof STICKERS | `title${number}`;
+export type Decal = Drawing | keyof typeof PRINTS | keyof typeof CARDS | keyof typeof STICKERS | `title${number}`;
 
 /** Where in the picture something is: left, bottom, width, height, from 0 to 1. */
 export type Cell = readonly [number, number, number, number];
 const UNIT = 128;
-const [COLUMNS, ROWS] = [16, 24];
+const [COLUMNS, ROWS] = [32, 32];
 interface Print {
   /** In units. */
   size: readonly [width: number, height: number];
@@ -253,6 +411,7 @@ const ALL = new Map<Decal, Print>([
     },
   ]),
   ...Object.entries(PRINTS).map(([name, lines]): [Decal, Print] => [name as keyof typeof PRINTS, { size: [4, 2], draw: (g) => boxPrint(g, lines) }]),
+  ...Object.entries(CARDS).map(([name, text]): [Decal, Print] => [name as keyof typeof CARDS, { size: [4, 3], draw: (g) => card(g, text) }]),
   ...BOOK_TITLES.map((title, i): [Decal, Print] => [`title${i}`, { size: [8, 1], draw: (g) => bookTitle(g, title) }]),
   ...Object.entries(STICKERS).map(([name, sticker]): [Decal, Print] => [name as keyof typeof STICKERS, sticker as Print]),
 ]);
@@ -317,6 +476,64 @@ function boxPrint(g: CanvasRenderingContext2D, lines: readonly string[]): void {
     g.font = `600 ${i ? 58 : 62}px ${FONTS.sign}`;
     g.fillText(line, 256, 92 + i * 66, 330);
   }
+}
+function card(g: CanvasRenderingContext2D, { lines, small, paper = "#fbf1dc", ink = INK, underlined = 0, ticked = false }: CardText): void {
+  sheetOf(g, 512, 384, paper);
+  const [top, bottom] = [30, small ? 292 : 354];
+  g.textAlign = "center";
+  g.textBaseline = "middle";
+  g.fillStyle = ink;
+  const pitch = Math.min(130, (bottom - top) / lines.length);
+  const first = (top + bottom - pitch * (lines.length - 1)) / 2;
+  let widest = 0;
+  for (const [i, line] of lines.entries()) {
+    g.font = `400 ${pitch * 0.92}px ${FONTS.hand}`;
+    g.fillText(line, 256, first + i * pitch, 460);
+    widest = Math.min(460, g.measureText(line).width);
+  }
+  g.strokeStyle = RED;
+  g.lineWidth = 7;
+  for (let i = 0; i < underlined; i++) {
+    g.beginPath();
+    g.moveTo(256 - widest / 2, first + pitch * (lines.length - 0.5) + 4 + i * 15);
+    g.lineTo(256 + widest / 2, first + pitch * (lines.length - 0.5) - 3 + i * 15);
+    g.stroke();
+  }
+  if (ticked) new Crayon(g, "tick").line(GREEN, [[390, 300], [420, 345], [490, 230]], 18);
+  if (!small) return;
+  g.fillStyle = "#8a4a36";
+  g.font = `400 56px ${FONTS.hand}`;
+  g.fillText(small, 256, 334, 460);
+}
+/** Sprayed on a sheet through a plate, so its letters have bridges. */
+function stencil(g: CanvasRenderingContext2D): void {
+  const paper = "#fbf1dc";
+  sheetOf(g, 768, 256, paper);
+  g.fillStyle = "#2f7fd0";
+  g.textAlign = "center";
+  g.textBaseline = "middle";
+  g.font = `600 250px ${FONTS.sign}`;
+  g.fillText("WAGMI", 384, 136, 740);
+  g.fillStyle = paper;
+  for (let x = 60; x < 740; x += 74) g.fillRect(x, 0, 9, 256);
+}
+function manyHands(g: CanvasRenderingContext2D): void {
+  const crayon = new Crayon(g, "hands");
+  const words = ["we're", "all", "going", "to", "make", "it"];
+  const chalks = ["#ffb3a6", "#bfe0ff", "#c6efc0", "#fff0a8", "#ffd2a0", "#fff6e4"];
+  for (const [i, word] of words.entries()) crayon.words(word, [150, 380, 590, 140, 350, 580][i]!, i < 3 ? 105 : 220, 118, chalks[i]!);
+}
+function screwHoles(g: CanvasRenderingContext2D): void {
+  for (const [x, y] of [[70, 80], [442, 80], [70, 304], [442, 304]] as const) {
+    g.fillStyle = "#20140d";
+    g.beginPath();
+    g.arc(x, y, 15, 0, 7);
+    g.fill();
+  }
+  // Paint that hasn't seen the sun since.
+  g.strokeStyle = "rgba(255,244,220,.55)";
+  g.lineWidth = 9;
+  g.strokeRect(34, 44, 444, 296);
 }
 function bookTitle(g: CanvasRenderingContext2D, title: string): void {
   g.fillStyle = "#f7e6bd";
@@ -453,7 +670,7 @@ function notice(g: CanvasRenderingContext2D, first: string, second: string, smal
   sheetOf(g, 384, 256, "#fbf1dc");
   g.textAlign = "center";
   g.textBaseline = "middle";
-  g.fillStyle = RED!;
+  g.fillStyle = RED;
   g.font = `400 88px ${FONTS.hand}`;
   g.fillText(first, 192, 62, 340);
   g.fillText(second, 192, 136, 340);

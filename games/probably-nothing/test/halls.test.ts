@@ -1,13 +1,13 @@
 import { describe, expect, test } from "vitest";
 import type { LevelBlock } from "../shared/types.ts";
 import { HALL_LENGTH } from "../src/world/hall-light.ts";
-import { HallPlan, type HallSite } from "../src/world/hall-plan.ts";
+import { bayZ, HallPlan, type HallSite } from "../src/world/hall-plan.ts";
 import { STYLES, type StyleId } from "../src/world/looks.ts";
 
 const block = (number: number): LevelBlock => ({ number, hash: `0x${(number * 7919).toString(16)}`, time: 1438269973, fullness: 0.6, baseFee: 0, graffiti: "", transactions: 9, logs: 9, targets: [] });
 function build(styleId: StyleId, index: number, more: Partial<HallSite> = {}): HallPlan {
   const style = STYLES[styleId];
-  const plan = new HallPlan({ data: block(46147 + index), index, along: index / 40, open: false, claimed: false, shelved: [{ side: 1, bay: 0 }], taken: [], ...more }, style);
+  const plan = new HallPlan({ data: block(46147 + index), index, along: index / 40, open: false, quiet: false, claimed: false, shelved: [{ side: 1, bay: 0 }], kept: style.keptBays(index), taken: [], ...more }, style);
   style.build(plan);
   return plan;
 }
@@ -22,11 +22,18 @@ describe.each(styles)("%s", (style) => {
     const astray = halls.flat().filter(({ hall, z, width }) => z + width / 2 > -hall * HALL_LENGTH + 0.01 || z - width / 2 < -(hall + 1) * HALL_LENGTH - 0.01);
     expect({ enough: halls.filter((openings) => openings.length > 0).length >= 25, tooMany: halls.filter((openings) => openings.length > 4).length, astray }).toEqual({ enough: true, tooMany: 0, astray: [] });
   });
+  test("has room for whatever is planted, away from the shelves and the holes", () => {
+    const { keptBays } = STYLES[style];
+    const spoiled = Array.from({ length: 40 }, (_, index) => index)
+      .filter((index) => keptBays(index).length > 0)
+      .filter((index) => build(style, index).openings.some(({ side, z, y }) => y < 2.6 && keptBays(index).slice(0, 1).some((bay) => bay.side === side && Math.abs(-index * HALL_LENGTH - z - bayZ(bay.bay)) < 0.6)));
+    expect(spoiled).toEqual([]);
+  });
   test("leaves the floor beside the track to whoever claims the hall", () => {
     const floor = new Set(["floor", "rug", "feltFloor", "paperFloor", "runner", "denimRunner", "track", "yarnRails", "sleepers", "sticker"]);
     const inTheWay = Array.from({ length: 40 }, (_, index) => build(style, index, { claimed: true }).placed)
       .flat()
-      .filter(({ part, matrix }) => !floor.has(part) && Math.abs(matrix.elements[12]!) < 1.6 && matrix.elements[13]! < 2.6 && !/arch|paper\d/i.test(part))
+      .filter(({ part, matrix }) => !floor.has(part) && Math.abs(matrix.elements[12]!) < 1.6 && matrix.elements[13]! < 2.6 && !/arch|paper\d|knitBand/i.test(part))
       .map(({ part }) => part);
     expect(inTheWay).toEqual([]);
   });

@@ -4,8 +4,9 @@ import { TessellateModifier } from "three/addons/modifiers/TessellateModifier.js
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { Random } from "../engine/math.ts";
 import { canvasTexture, FONTS } from "../engine/text.ts";
-import { loadModel, loadSurfaceMaps, type Model, type ModelId, type SurfaceId } from "./assets.ts";
+import { loadModel, type Model, type ModelId } from "./assets.ts";
 import { FAIRY_LIGHTS } from "./bounce-plan.ts";
+import { drawnSurface, type SurfaceId } from "./drawn-surfaces.ts";
 import { HALL_LENGTH, litByHalls } from "./hall-light.ts";
 import { decalAtlas, GLYPH_SIDE, glyphAtlas } from "./prints.ts";
 import { wrap } from "./screen.ts";
@@ -29,26 +30,27 @@ export function patch<T extends THREE.Material>(material: T, name: string, chang
   return material;
 }
 
+/** Paper with writing on it never gets brighter than can be read, even with a torch on it. */
+export function readable<T extends THREE.Material>(material: T): T {
+  return patch(material, "readable", (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace("#include <opaque_fragment>", "outgoingLight *= min(1.0, 1.1 / max(max(outgoingLight.r, outgoingLight.g), max(outgoingLight.b, 0.001)));\n#include <opaque_fragment>");
+  });
+}
+
 export interface Look {
   color?: THREE.ColorRepresentation;
-  /** Above 1 brightens a surface that was photographed dark. */
-  light?: number | readonly [red: number, green: number, blue: number];
   rough?: number;
-  bump?: number;
   /** 0 to 1: how much light its hairs catch at the edges. */
   fuzz?: number;
 }
 /** A surface in a colour of its own. Parts that bring an `aOwn` colour keep it: see `painted`. */
-export async function toySurface(id: SurfaceId, { color = "#fff", light = 1, rough = 1, bump = 1, fuzz = 0 }: Look = {}): Promise<THREE.MeshStandardMaterial> {
-  const { map, normalMap, arm } = await loadSurfaceMaps(id);
-  const material = new THREE.MeshStandardMaterial({ map, normalMap, roughnessMap: arm, aoMap: arm, roughness: rough, color, envMapIntensity: 0.5 });
-  material.color.multiply(typeof light === "number" ? new THREE.Color().setScalar(light) : new THREE.Color(...light));
-  material.normalScale.setScalar(bump);
+export function toySurface(id: SurfaceId, { color = "#fff", rough = 0.9, fuzz = 0 }: Look = {}): THREE.MeshStandardMaterial {
+  const material = new THREE.MeshStandardMaterial({ map: drawnSurface(id), roughness: rough, color, envMapIntensity: 0.5 });
   litByHalls(material);
   keepOwnColor(material);
   if (fuzz > 0) {
     patch(material, `fuzz-${fuzz}`, (shader) => {
-      shader.fragmentShader = shader.fragmentShader.replace("#include <opaque_fragment>", `outgoingLight *= 1.0 + ${(fuzz * 1.6).toFixed(3)} * pow(1.0 - saturate(abs(dot(normal, normalize(vViewPosition)))), 2.5);\n#include <opaque_fragment>`);
+      shader.fragmentShader = shader.fragmentShader.replace("#include <opaque_fragment>", `outgoingLight *= 1.0 + ${(fuzz * 0.9).toFixed(3)} * smoothstep(0.5, 0.62, 1.0 - saturate(abs(dot(normal, normalize(vViewPosition)))));\n#include <opaque_fragment>`);
     });
   }
   return material;
@@ -98,38 +100,36 @@ function merged(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
   );
 }
 
+/** Where the edges of a block catch the light, its paint is paler. Children use the good brush for that. */
+export const PALE_EDGES = /* glsl */ `
+vec3 paleEdge(vec3 color, vec3 box, vec3 halfSize, float width) {
+  vec3 side = max(halfSize - abs(box), 0.0);
+  // How far the nearest edge is: the middle one of the three distances.
+  float edge = max(min(side.x, side.y), min(max(side.x, side.y), side.z));
+  return mix(color, mix(color, vec3(1.0, 0.95, 0.84), 0.42), smoothstep(width * 1.25, width, edge));
+}
+`;
 /**
- * Painted wood, worn off along the edges. `aExtra` is which letter is printed on it, or -1, and how
- * badly it has been treated, from 0 to 1.
+ * Painted wood, paler along the edges. `aExtra` is which letter is printed on it, or -1, and how
+ * badly it has been treated, from 0 to 1: that is how much of it is scratched.
  */
-async function paint(): Promise<THREE.MeshStandardMaterial> {
-  const [{ map, normalMap, arm }, wood] = await Promise.all([loadSurfaceMaps("PaintedWood008A"), loadSurfaceMaps("plywood")]);
-  const material = new THREE.MeshStandardMaterial({ map, normalMap, roughnessMap: arm, roughness: 0.6, envMapIntensity: 0.6 });
-  material.normalScale.setScalar(0.7);
+function paint(): THREE.MeshStandardMaterial {
+  const material = new THREE.MeshStandardMaterial({ map: drawnSurface("paint"), roughness: 0.75, envMapIntensity: 0.6 });
   litByHalls(material);
   return patch(material, "paint", (shader) => {
-    shader.uniforms["uWood"] = { value: wood.map };
     shader.uniforms["uGlyphs"] = { value: glyphAtlas() };
     shader.vertexShader = shader.vertexShader
       .replace("#include <common>", "#include <common>\nattribute vec2 aExtra; attribute vec3 aHalf; varying vec3 vBox, vBoxNormal; varying vec2 vMarks; flat varying vec3 vHalf;")
       .replace("#include <uv_vertex>", `#include <uv_vertex>
         // Every block is cut from another place in the plank.
-        vec2 shift = fract(instanceMatrix[3].xz * 0.37 + instanceMatrix[3].y * 0.71);
-        vMapUv += shift; vNormalMapUv += shift; vRoughnessMapUv += shift;
+        vMapUv += fract(instanceMatrix[3].xz * 0.37 + instanceMatrix[3].y * 0.71);
         vBox = position; vBoxNormal = normal; vMarks = aExtra; vHalf = aHalf;`);
     shader.fragmentShader = shader.fragmentShader
       .replace("#include <common>", `#include <common>
         varying vec3 vBox, vBoxNormal; varying vec2 vMarks; flat varying vec3 vHalf;
-        uniform sampler2D uWood, uGlyphs;
-        float bare;`)
+        uniform sampler2D uGlyphs;${PALE_EDGES}`)
       .replace("#include <color_fragment>", `#include <color_fragment>
-        vec3 side = max(vHalf - abs(vBox), 0.0);
-        // How far the nearest edge is: the middle one of the three distances.
-        float edge = max(min(side.x, side.y), min(max(side.x, side.y), side.z));
-        float grain = texture2D(map, vMapUv * 0.7 + 0.3).r * 0.6 + texture2D(map, vMapUv * 3.1).r * 0.5;
-        float hurt = vMarks.y;
-        bare = smoothstep(0.024, 0.01, edge + (grain - 0.72) * 0.14 - hurt * 0.022);
-        bare = max(bare, smoothstep(0.5 + hurt * 0.1, 0.42 + hurt * 0.1, grain) * (0.8 + hurt * 0.2));
+        diffuseColor.rgb = paleEdge(diffuseColor.rgb, vBox, vHalf, 0.03);
         if (vMarks.x > -0.5) {
           vec3 n = abs(vBoxNormal);
           vec2 face = n.x > n.y && n.x > n.z ? vec2(-vBox.z * sign(vBoxNormal.x), vBox.y) / vHalf.zy : n.y > n.z ? vec2(vBox.x, -vBox.z * sign(vBoxNormal.y)) / vHalf.xz : vec2(vBox.x * sign(vBoxNormal.z), vBox.y) / vHalf.xy;
@@ -137,23 +137,20 @@ async function paint(): Promise<THREE.MeshStandardMaterial> {
           vec4 ink = texture2D(uGlyphs, (cell + 0.5 + face * 0.5) / ${GLYPH_SIDE}.0);
           // Navy on pale paint, cream on the rest.
           vec3 inkColor = dot(vColor.rgb, vec3(0.3, 0.6, 0.1)) > 0.42 ? vec3(0.055, 0.1, 0.22) : vec3(1.0, 0.89, 0.72);
-          diffuseColor.rgb = mix(diffuseColor.rgb, inkColor * (0.5 + 0.6 * sampledDiffuseColor.rgb), max(ink.r, ink.g) * smoothstep(0.42, 0.55, grain - hurt * 0.08));
-        }
-        diffuseColor.rgb = mix(diffuseColor.rgb, texture2D(uWood, vMapUv).rgb * vec3(1.9, 1.75, 1.5), bare);`)
-      .replace("#include <roughnessmap_fragment>", "#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.85, bare);");
+          diffuseColor.rgb = mix(diffuseColor.rgb, inkColor, max(ink.r, ink.g));
+        }`);
   });
 }
 
 /** Quilt squares, each its own colour or print. The texture has eight by eight of them. */
-async function patchwork(colors: readonly string[]): Promise<THREE.MeshStandardMaterial> {
-  const [material, weave] = await Promise.all([toySurface("Fabric048", { fuzz: 0.4, bump: 1.6 }), loadSurfaceMaps("Fabric034")]);
+function patchwork(colors: readonly string[]): THREE.MeshStandardMaterial {
+  const material = toySurface("quilt", { fuzz: 0.4 });
   material.side = THREE.DoubleSide;
   return patch(material, `patchwork-${colors.length}`, (shader) => {
     shader.uniforms["uPatches"] = { value: colors.map((color) => new THREE.Color(color)) };
-    shader.uniforms["uWeave"] = { value: weave.map };
     shader.fragmentShader = shader.fragmentShader
       .replace("#include <common>", `#include <common>
-        uniform vec3 uPatches[${colors.length}]; uniform sampler2D uWeave;
+        uniform vec3 uPatches[${colors.length}];
         float patchHash(vec2 p) { return fract(sin(dot(p, vec2(41.7, 289.3))) * 9437.17); }`)
       .replace("#include <color_fragment>", `#include <color_fragment>
         vec2 at = vMapUv * 8.0 + 0.5; vec2 square = floor(at); vec2 inside = fract(at);
@@ -163,7 +160,7 @@ async function patchwork(colors: readonly string[]): Promise<THREE.MeshStandardM
         float kind = patchHash(square + 3.0);
         vec2 dots = fract(inside * 4.0) - 0.5; vec2 checks = step(0.5, fract(inside * 3.0));
         float pattern = kind < 0.2 ? smoothstep(0.24, 0.2, length(dots)) : kind < 0.36 ? step(0.5, fract(inside.x * 4.0)) * 0.8 : kind < 0.5 ? (checks.x + checks.y) * 0.4 : 0.0;
-        diffuseColor.rgb *= mix(cloth, second, pattern) * mix(0.8, 1.1, texture2D(uWeave, inside * 0.4 + pick).r);
+        diffuseColor.rgb *= mix(cloth, second, pattern);
         // Running stitches just inside each seam.
         vec2 rim = min(inside, 1.0 - inside);
         float stitch = step(abs(min(rim.x, rim.y) - 0.07), 0.009) * step(0.45, fract((rim.x < rim.y ? inside.y : inside.x) * 9.0));
@@ -183,40 +180,40 @@ async function stuckOn(): Promise<THREE.MeshStandardMaterial> {
   await document.fonts.load(`400 40px ${FONTS.hand}`);
   const material = new THREE.MeshStandardMaterial({ map: decalAtlas(), alphaTest: 0.4, roughness: 0.82, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, envMapIntensity: 0.4 });
   litByHalls(material);
-  return fromAtlas(material);
+  return readable(fromAtlas(material));
 }
 
 const QUILT = ["#d9574a", "#f0b84a", "#f5e6c8", "#6fa9c9", "#7fb58a", "#f2a9a0", "#4d6fa0", "#f5e6c8"];
 /** Each is loaded once, when something made of it first comes along. */
 const MATERIALS = {
   paint,
-  wood: () => toySurface("plywood", { light: 2.2, rough: 0.8 }),
-  card: () => toySurface("Cardboard004", { light: [1, 1.1, 1.5], bump: 1.6 }),
-  oak: () => toySurface("laminate_floor_02", { light: 1.7, rough: 0.75 }),
-  rug: () => toySurface("Carpet016", { fuzz: 0.5, bump: 1.5 }),
-  felt: () => toySurface("Fabric034", { fuzz: 0.7, bump: 1.7 }),
-  cloth: async () => doubleSided(await toySurface("Fabric034", { fuzz: 0.5, bump: 0.8 })),
-  knit: async () => doubleSided(await toySurface("Fabric085", { fuzz: 0.7, bump: 2.4 })),
-  plush: () => toySurface("curly_teddy_natural", { light: 1.15, fuzz: 0.9, bump: 1.8 }),
-  velvet: async () => doubleSided(await toySurface("velour_velvet", { light: 1.3, fuzz: 1, bump: 0.8 })),
-  gingham: async () => doubleSided(await toySurface("fabric_pattern_07", { light: 1.1, fuzz: 0.3 })),
-  tartan: async () => doubleSided(await toySurface("Fabric080", { fuzz: 0.4 })),
-  mint: async () => doubleSided(await toySurface("curly_teddy_checkered", { light: 1.1, fuzz: 0.8, bump: 1.4 })),
-  denim: async () => doubleSided(await toySurface("Fabric077", { light: 1.3, fuzz: 0.3 })),
-  paper: async () => doubleSided(await toySurface("Paper003", { light: 1.25, bump: 0.8 })),
+  wood: () => toySurface("wood"),
+  card: () => toySurface("card"),
+  oak: () => toySurface("oak"),
+  rug: () => toySurface("rug", { fuzz: 0.5 }),
+  felt: () => toySurface("felt", { fuzz: 0.7 }),
+  cloth: () => doubleSided(toySurface("felt", { fuzz: 0.5 })),
+  knit: () => doubleSided(toySurface("knit", { fuzz: 0.7 })),
+  plush: () => toySurface("plush", { fuzz: 0.9 }),
+  velvet: () => doubleSided(toySurface("velvet", { fuzz: 1 })),
+  gingham: () => doubleSided(toySurface("gingham", { fuzz: 0.3 })),
+  tartan: () => doubleSided(toySurface("tartan", { fuzz: 0.4 })),
+  mint: () => doubleSided(toySurface("mint", { fuzz: 0.8 })),
+  denim: () => doubleSided(toySurface("denim", { fuzz: 0.3 })),
+  paper: () => doubleSided(toySurface("paper")),
   quilt: () => patchwork(QUILT),
-  gloss: async () => plastic(0.36),
-  matt: async () => plastic(0.9),
-  gold: async () => plastic(0.3, 0.85),
+  gloss: () => plastic(0.36),
+  matt: () => plastic(0.9),
+  gold: () => plastic(0.3, 0.85),
   decals: stuckOn,
   /** Gives light and takes none. The instance's colour says how much. */
-  glow: async () => new THREE.MeshBasicMaterial({ fog: false }),
-} satisfies Record<string, () => Promise<THREE.Material>>;
+  glow: () => new THREE.MeshBasicMaterial({ fog: false }),
+} satisfies Record<string, () => THREE.Material | Promise<THREE.Material>>;
 export type MaterialId = keyof typeof MATERIALS;
 const loaded = new Map<MaterialId, Promise<THREE.Material>>();
 export function toyMaterial(id: MaterialId): Promise<THREE.Material> {
   let material = loaded.get(id);
-  if (!material) loaded.set(id, (material = MATERIALS[id]()));
+  if (!material) loaded.set(id, (material = Promise.resolve<THREE.Material>(MATERIALS[id]())));
   return material;
 }
 function doubleSided(material: THREE.MeshStandardMaterial): THREE.MeshStandardMaterial {
@@ -367,7 +364,7 @@ function panel(cut?: (shape: THREE.Shape) => void, seed = 1): THREE.BufferGeomet
   const { width, height } = PANEL;
   const shape = new THREE.Shape([[-width / 2, 0], [width / 2, 0], [width / 2, height], [-width / 2, height]].map(([x, y]) => new THREE.Vector2(x, y)));
   cut?.(shape);
-  const solid = new THREE.ExtrudeGeometry(shape, { depth: 0.09, bevelEnabled: false, curveSegments: 20 }).toNonIndexed();
+  const solid = new THREE.ExtrudeGeometry(shape, { depth: 0.09, bevelEnabled: false, curveSegments: 20 });
   const edges = solid.groups[1]!;
   solid.clearGroups();
   const [tint, edge] = [[0, 0, 0, 1], [...new THREE.Color("#8d6236").toArray(), 0]];
@@ -645,7 +642,12 @@ function looseYarn(): THREE.BufferGeometry {
   const points = Array.from({ length: 22 }, (_, i) => new THREE.Vector3(Math.sin(i * 0.9) * 0.05 * i * 0.3, -i * 0.075, Math.cos(i * 0.9) * 0.05 * i * 0.3));
   return new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points), 60, 0.022, 5);
 }
-/** Turns with the merge machine: a big tin key. */
+/** With tea in it, or not. */
+function mug(): THREE.BufferGeometry {
+  const profile = [[0, 0], [0.17, 0], [0.19, 0.03], [0.19, 0.4], [0.165, 0.4], [0.165, 0.06], [0, 0.05]].map(([x, y]) => new THREE.Vector2(x, y));
+  return merged([new THREE.LatheGeometry(profile, 24), new THREE.TorusGeometry(0.11, 0.028, 8, 18, Math.PI).rotateZ(-Math.PI / 2).translate(0.18, 0.21, 0)]);
+}
+/** For winding up something that has been lost since. */
 function tinKey(): THREE.BufferGeometry {
   return merged([cylinder(0.05, 0.05, 0.6, 12, 0, 0.3), ...[-1, 1].map((side) => new THREE.TorusGeometry(0.2, 0.05, 8, 24).translate(side * 0.22, 0.72, 0))]);
 }
@@ -768,6 +770,10 @@ const PARTS = {
   eyes: flat("gloss", googlyEyes),
   bunting: flat("matt", bunting),
   key: shaded("gold", tinKey),
+  doorKey: shaded("gold", () => merged([new THREE.TorusGeometry(0.06, 0.018, 8, 18), new THREE.BoxGeometry(0.03, 0.22, 0.02).translate(0, -0.17, 0), new THREE.BoxGeometry(0.07, 0.03, 0.02).translate(0.035, -0.25, 0), new THREE.BoxGeometry(0.055, 0.03, 0.02).translate(0.03, -0.2, 0)])),
+  /** Sticks out of a wall that it is on, along +z. */
+  hook: shaded("gold", () => merged([new THREE.CylinderGeometry(0.035, 0.035, 0.015, 12).rotateX(Math.PI / 2), new THREE.TorusGeometry(0.045, 0.01, 6, 12, Math.PI * 1.3).rotateY(Math.PI / 2).rotateX(Math.PI).translate(0, -0.01, 0.05)])),
+  mug: shaded("gloss", mug),
   // Lights
   lampshade: flat("gloss", lampshade),
   lampBulb: flat("glow", () => new THREE.SphereGeometry(0.15, 16, 12)),
@@ -872,6 +878,7 @@ export function stickyNote({ title, text, color }: StickyNote): THREE.Mesh<THREE
   const map = canvasTexture(canvas);
   const material = new THREE.MeshStandardMaterial({ map, roughness: 0.92, side: THREE.DoubleSide, emissive: "#fff", emissiveMap: map, emissiveIntensity: 0.12, envMapIntensity: 0.4 });
   litByHalls(material);
+  readable(material);
   const mesh = new THREE.Mesh(geometry, material);
   mesh.castShadow = mesh.receiveShadow = true;
   return mesh;

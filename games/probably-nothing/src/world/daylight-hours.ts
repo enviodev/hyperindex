@@ -44,25 +44,25 @@ export interface Hour extends Numbers, Colors {
 const hour = (options: { view: ViewId; exposure: number } & Partial<Numbers> & Pick<Numbers, "power" | "side" | "height"> & Record<keyof Colors, string>): Hour => {
   const { tint, curtain, room, sun, sky, exposure, ...numbers } = options;
   const [low, high] = [new THREE.Color(room), new THREE.Color(tint).multiplyScalar(exposure)];
-  return { bright: exposure, windows: 0, gardenLamps: 0, gateLamp: 0, smoke: 0, clouds: 0, skyPower: 0.8, haze: 1.1, fill: 0.13, ...numbers, tint: high, room: low, curtain: new THREE.Color(curtain), sun: new THREE.Color(sun), sky: new THREE.Color(sky) };
+  return { bright: exposure, windows: 0, gardenLamps: 0, gateLamp: 0, smoke: 0, clouds: 0, skyPower: 0.8, haze: 1.1, fill: 0.0364, ...numbers, tint: high, room: low, curtain: new THREE.Color(curtain), sun: new THREE.Color(sun), sky: new THREE.Color(sky) };
 };
 
 export const HOURS = {
-  afternoon: hour({ view: "golden", exposure: 1, tint: "#fff4e0", curtain: "#ffd9a0", room: "#6b3a1c", sun: "#ffc680", power: 13, side: 62, height: 33, sky: "#ffe0b0", skyPower: 1, haze: 1.45, fill: 0.16 }),
-  halfInCloud: hour({ view: "golden", exposure: 0.86, tint: "#fff0e4", curtain: "#ffd0a0", room: "#5e3522", sun: "#ffb46c", power: 12, side: 58, height: 28, clouds: 0.6, sky: "#ffdcc0", skyPower: 1, fill: 0.16 }),
-  lateGold: hour({ view: "golden", exposure: 1.3, tint: "#ffe9c4", curtain: "#ffcc80", room: "#74401a", sun: "#ffb24e", power: 17, side: 58, height: 27, sky: "#ffd490", skyPower: 1.1, haze: 1.2, fill: 0.18 }),
-  longShadows: hour({ view: "sunset", exposure: 1.1, tint: "#ffdcb8", curtain: "#ffae62", room: "#5e2c18", gardenLamps: 0.3, windows: 0.25, sun: "#ff9040", power: 14, side: 55, height: 22, sky: "#ffc090", skyPower: 0.9, haze: 1.2, fill: 0.15 }),
-  farTooRed: hour({ view: "sunset", exposure: 1.05, tint: "#ff9c86", curtain: "#ff7450", room: "#541c1c", gardenLamps: 0.85, windows: 0.5, sun: "#ff5a30", power: 13, side: 53, height: 21, sky: "#ff9090", skyPower: 0.9, haze: 1.25, fill: 0.14 }),
-  lastRed: hour({ view: "dusk", exposure: 0.95, tint: "#ffa8a8", curtain: "#ff7a78", room: "#451a30", gardenLamps: 1, windows: 0.75, sun: "#ff6a5c", power: 6, side: 52, height: 24, sky: "#ff94c0", haze: 1.25 }),
-  oneWindow: hour({ view: "blue", exposure: 1, tint: "#ffffff", curtain: "#8ea8ff", room: "#1c2450", windows: 0.125, sun: "#96b2ff", power: 3, side: 50, height: 33, sky: "#7fa0ff", haze: 1.3 }),
-  firstStars: hour({ view: "blue", exposure: 0.8, tint: "#e4ecff", curtain: "#86a4ff", room: "#1a2452", windows: 0.625, gardenLamps: 0.12, sun: "#a8c4ff", power: 3.6, side: 48, height: 37, sky: "#7a9cff", haze: 1.35 }),
-  cloudedMoon: hour({ view: "moon", exposure: 0.85, tint: "#e6e4ff", curtain: "#93a8f0", room: "#1c2248", windows: 0.125, sun: "#aebdf4", power: 3.8, side: 50, height: 36, clouds: 0.65, sky: "#8090ee", skyPower: 0.65, haze: 1.4 }),
-  greyBeforeDawn: hour({ view: "dawn", exposure: 0.52, tint: "#cfdcff", curtain: "#aebcde", room: "#2c3044", windows: 0.125, sun: "#b9c8ee", power: 3, side: -50, height: 32, sky: "#aab8e0", haze: 1.35 }),
-  coldMoon: hour({ view: "moon", exposure: 1, tint: "#e2f2ff", curtain: "#a4c8ff", room: "#152448", sun: "#bcdcff", power: 4.6, side: 44, height: 40, sky: "#7fb0ff", skyPower: 0.6, haze: 1.5 }),
-  windyNight: hour({ view: "moon", exposure: 0.62, tint: "#dcd8ff", curtain: "#8c98e0", room: "#1e2044", gateLamp: 1, windows: 0.125, sun: "#a4b2f0", power: 3, side: 50, height: 36, clouds: 0.4, sky: "#8c92e8", skyPower: 0.65, haze: 1.35 }),
-  beforeSunrise: hour({ view: "dawn", exposure: 0.78, tint: "#ffd6dc", curtain: "#ffb6b0", room: "#40283a", gardenLamps: 0.12, windows: 0.125, sun: "#ffb0a4", power: 4.4, side: -54, height: 26, sky: "#e0b8e8", skyPower: 0.8, haze: 1.3 }),
-  sunrise: hour({ view: "sunrise", exposure: 1.05, tint: "#ffecd8", curtain: "#ffc48a", room: "#5e3320", windows: 0.5, smoke: 0.8, sun: "#ffad5c", power: 13, side: -60, height: 25, sky: "#ffd0b0", skyPower: 1, haze: 1.25, fill: 0.16 }),
-  morning: hour({ view: "morning", exposure: 1.15, tint: "#fff8ea", curtain: "#fff0d0", room: "#7a5230", smoke: 1, sun: "#ffe0ac", power: 15, side: -62, height: 34, sky: "#fff0d8", skyPower: 1.2, haze: 1.05, fill: 0.2 }),
+  afternoon: hour({ view: "golden", exposure: 1, tint: "#fff4e0", curtain: "#ffd9a0", room: "#6b3a1c", sun: "#ffc680", power: 19.5, side: 62, height: 33, sky: "#ffe0b0", skyPower: 1, haze: 1.45, fill: 0.0448 }),
+  halfInCloud: hour({ view: "golden", exposure: 0.86, tint: "#fff0e4", curtain: "#ffd0a0", room: "#5e3522", sun: "#ffb46c", power: 18, side: 58, height: 28, clouds: 0.6, sky: "#ffdcc0", skyPower: 1, fill: 0.0448 }),
+  lateGold: hour({ view: "golden", exposure: 1.3, tint: "#ffe9c4", curtain: "#ffcc80", room: "#74401a", sun: "#ffb24e", power: 25.5, side: 58, height: 27, sky: "#ffd490", skyPower: 1.1, haze: 1.2, fill: 0.0504 }),
+  longShadows: hour({ view: "sunset", exposure: 1.1, tint: "#ffdcb8", curtain: "#ffae62", room: "#5e2c18", gardenLamps: 0.3, windows: 0.25, sun: "#ff9040", power: 21, side: 55, height: 22, sky: "#ffc090", skyPower: 0.9, haze: 1.2, fill: 0.042 }),
+  farTooRed: hour({ view: "sunset", exposure: 1.05, tint: "#ff9c86", curtain: "#ff7450", room: "#541c1c", gardenLamps: 0.85, windows: 0.5, sun: "#ff5a30", power: 14, side: 53, height: 21, sky: "#ff9090", skyPower: 0.9, haze: 1.25, fill: 0.0392 }),
+  lastRed: hour({ view: "dusk", exposure: 0.95, tint: "#ffa8a8", curtain: "#ff7a78", room: "#451a30", gardenLamps: 1, windows: 0.75, sun: "#ff6a5c", power: 9, side: 52, height: 24, sky: "#ff94c0", haze: 1.25 }),
+  oneWindow: hour({ view: "blue", exposure: 1.5, tint: "#ffffff", curtain: "#8ea8ff", room: "#1c2450", windows: 0.125, sun: "#96b2ff", power: 4.5, side: 50, height: 33, sky: "#7fa0ff", haze: 1.3 }),
+  firstStars: hour({ view: "blue", exposure: 1.2, tint: "#e4ecff", curtain: "#86a4ff", room: "#1a2452", windows: 0.625, gardenLamps: 0.12, sun: "#a8c4ff", power: 5.4, side: 48, height: 37, sky: "#7a9cff", haze: 1.35 }),
+  cloudedMoon: hour({ view: "moon", exposure: 1.2, tint: "#e6e4ff", curtain: "#93a8f0", room: "#1c2248", windows: 0.125, sun: "#aebdf4", power: 5.7, side: 50, height: 36, clouds: 0.65, sky: "#8090ee", skyPower: 0.65, haze: 1.4 }),
+  greyBeforeDawn: hour({ view: "dawn", exposure: 0.7, tint: "#cfdcff", curtain: "#aebcde", room: "#2c3044", windows: 0.125, sun: "#b9c8ee", power: 4.5, side: -50, height: 32, sky: "#aab8e0", haze: 1.35 }),
+  coldMoon: hour({ view: "moon", exposure: 1.3, tint: "#e2f2ff", curtain: "#a4c8ff", room: "#152448", sun: "#bcdcff", power: 6.9, side: 44, height: 40, sky: "#7fb0ff", skyPower: 0.6, haze: 1.5 }),
+  windyNight: hour({ view: "moon", exposure: 0.9, tint: "#dcd8ff", curtain: "#8c98e0", room: "#1e2044", gateLamp: 1, windows: 0.125, sun: "#a4b2f0", power: 4.5, side: 50, height: 36, clouds: 0.4, sky: "#8c92e8", skyPower: 0.65, haze: 0.95 }),
+  beforeSunrise: hour({ view: "dawn", exposure: 0.95, tint: "#ffd6dc", curtain: "#ffb6b0", room: "#40283a", gardenLamps: 0.12, windows: 0.125, sun: "#ffb0a4", power: 6.6, side: -54, height: 26, sky: "#e0b8e8", skyPower: 0.8, haze: 1 }),
+  sunrise: hour({ view: "sunrise", exposure: 1.05, tint: "#ffecd8", curtain: "#ffc48a", room: "#5e3320", windows: 0.5, smoke: 0.8, sun: "#ffad5c", power: 19.5, side: -60, height: 25, sky: "#ffd0b0", skyPower: 1, haze: 1.25, fill: 0.0448 }),
+  morning: hour({ view: "morning", exposure: 1.15, tint: "#fff8ea", curtain: "#fff0d0", room: "#7a5230", smoke: 1, sun: "#ffe0ac", power: 22.5, side: -62, height: 34, sky: "#fff0d8", skyPower: 1.2, haze: 1.05, fill: 0.056 }),
 } satisfies Record<string, Hour>;
 export type HourId = keyof typeof HOURS;
 

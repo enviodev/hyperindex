@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { GameAudio } from "../src/engine/audio.ts";
 import { Input } from "../src/engine/input.ts";
+import { approach } from "../src/engine/math.ts";
 import { catches, type Grip, Hands, type Socket } from "../src/play/hands.ts";
 import { type Act, helpFor, type Job, Quests, rollsOn, type Stage, type Step } from "../src/play/quest.ts";
 import type { Line } from "../src/story/script.ts";
@@ -42,14 +43,15 @@ class Bench {
     this.scene.add(this.cart);
     const silent = new Proxy({}, { get: () => () => {} }) as GameAudio;
     this.hands = new Hands({ scene: this.scene, camera: this.camera, input: this.input, audio: silent });
-    const talk = { busy: false, say: (lines: Line[]) => (this.said.push(...lines), Promise.resolve()), printer: { print: (_: string, text: string) => this.printed.push(text) } };
-    this.stage = { hands: this.hands, talk: talk as unknown as Talk, brakes: new Map() };
+    const talk = { busy: false, say: (lines: Line[]) => (this.said.push(...lines), Promise.resolve()), printer: null };
+    this.stage = { hands: this.hands, talk: talk as unknown as Talk, brakes: new Map(), slip: { print: ({ what }, ticks) => this.printed.push(`${what} ${ticks.join(" ")}`), tick: (index) => this.printed.push(`ticked ${index + 1}`), takeOff: (isProud) => this.printed.push(isProud ? "proud" : "gone") } };
     this.look();
   }
   look(): void {
     this.cart.position.z = this.z;
     this.eye.position.set(0, 1.72, this.z + 0.55);
-    this.eye.rotation.set(this.input.aim.y * 0.2 - 0.09, -this.input.aim.x * 0.42, 0, "YXZ");
+    const { x, y } = this.eye.rotation;
+    this.eye.rotation.set(approach(x, this.input.aim.y * 0.2 - 0.09, 5, DT), approach(y, -this.input.aim.x * 0.42, 5, DT), 0, "YXZ");
     this.eye.updateMatrixWorld();
     line.seeThrough(this.eye, this.camera);
     this.scene.updateMatrixWorld(true);
@@ -223,9 +225,9 @@ function threeThings(bench: Bench): Job {
   const steps = [0, 1, 2].map((i): Step => {
     const socket = bench.socket(0.4 + i * 0.3, 1.2, -13 - 3);
     const { grip, dropped } = bench.carried(bench.box(-1 + i * 0.3, 1.1, -13 - 3), [socket]);
-    return { id: `thing ${i}`, hint: ["gm9", `hint ${i}`], isDone: () => dropped.includes(socket.id), act: () => ({ do: "carry", grip, to: socket }) };
+    return { id: `thing ${i}`, tick: String(i + 1), isDone: () => dropped.includes(socket.id), act: () => ({ do: "carry", grip, to: socket }) };
   });
-  return { id: "three", claims: [0, 2], stopAt: -13, slip: "Put them away.", steps, ending: ["gm9", "The end."], load: () => Promise.resolve(), update: () => {}, dispose: () => {} };
+  return { id: "three", claims: [0, 2], stopAt: -13, slip: { what: "Put them away.", joke: "" }, steps, ending: ["gm9", "The end."], load: () => Promise.resolve(), leave: () => {}, update: () => {}, dispose: () => {} };
 }
 
 test("somebody who does nothing is told, then helped, and never kept for 45 seconds", () => {
@@ -243,8 +245,8 @@ test("somebody who does nothing is told, then helped, and never kept for 45 seco
     for (const [, text] of bench.said.slice(saidBefore)) log.push(`${Math.floor(bench.time)} ${text}`);
   }
   expect({ printed: bench.printed, log, byHand: [...quests.byHand] }).toEqual({
-    printed: ["Put them away."],
-    log: ["0 thing 0", "22 hint 0", "30 thing 1", "30 hint 1", "32 thing 2", "32 hint 2", "34 over", "34 The end."],
+    printed: ["Put them away. 1 2 3", "ticked 1", "ticked 2", "ticked 3", "proud"],
+    log: ["0 thing 0", "0 Put them away.", "22 Put them away.", "30 thing 1", "32 thing 2", "34 over", "34 The end."],
     byHand: [],
   });
 });
@@ -259,5 +261,39 @@ test("somebody who does it themselves gets the credit, and no hints", () => {
     bench.step(quests.current?.step.act() ?? { do: "wait" });
     quests.update(DT);
   }
-  expect({ finished, said: bench.said, current: quests.current }).toEqual({ finished: [["three", true]], said: [["gm9", "The end."]], current: null });
+  expect({ finished, said: bench.said, current: quests.current }).toEqual({ finished: [["three", true]], said: [["gm9", "Put them away."], ["gm9", "The end."]], current: null });
+});
+
+test("the duck hops onto what she does for somebody, and back to exactly where she sat", () => {
+  const bench = new Bench();
+  bench.z = -13;
+  const quests = new Quests({ stage: bench.stage, wagon: bench, jobs: [threeThings(bench)] });
+  const duck = new THREE.Object3D();
+  duck.position.set(0.1, 1.15, -0.9);
+  bench.cart.add(duck);
+  quests.helper = duck;
+  let furthest = 0;
+  for (let i = 0; i < 45 / DT; i++) {
+    bench.step();
+    quests.update(DT);
+    furthest = Math.max(furthest, duck.position.distanceTo(new THREE.Vector3(0.1, 1.15, -0.9)));
+  }
+  expect({ wentThere: furthest > 1.5, seat: duck.position.toArray(), current: quests.current }).toEqual({ wentThere: true, seat: [0.1, 1.15, -0.9], current: null });
+});
+
+test("the red lever goes on without it, the fast gear not by accident, and then everything stands as if it were done", () => {
+  const played = (leaves: (quests: Quests, stood: number) => void) => {
+    const bench = new Bench();
+    bench.z = -13;
+    const left: number[] = [];
+    const quests = new Quests({ stage: bench.stage, wagon: bench, jobs: [{ ...threeThings(bench), leave: () => left.push(Math.round(bench.time)) }] });
+    for (let i = 0; i < 10 / DT; i++) {
+      bench.step();
+      quests.update(DT);
+      leaves(quests, bench.time);
+    }
+    return { left, printed: bench.printed, said: bench.said.length, stopAt: quests.stopAt };
+  };
+  const gone = { printed: ["Put them away. 1 2 3", "gone"], said: 1, stopAt: null };
+  expect({ lever: played((quests, stood) => stood > 1 && quests.leave()), key: played((quests) => quests.leave(true)) }).toEqual({ lever: { left: [1], ...gone }, key: { left: [3], ...gone } });
 });

@@ -5,7 +5,7 @@ import { ACCUMULATE, COMBINE, FULLSCREEN_VERTEX, RADIANCE, SHRINK, SMOOTH, TRACE
 import { writeSurface } from "./raytrace-surface.ts";
 
 export interface RaytraceSettings {
-  /** Rays a pixel (of the half-size image) for light that bounces, and how many steps each may take. */
+  /** Rays a pixel (of the half-size image) for light that bounces, or 0 to draw the scene and its ink alone. And how many steps each may take. */
   rays: number;
   raySteps: number;
   /** Steps of the one ray that looks for a reflection. */
@@ -37,8 +37,10 @@ export class Raytrace {
   occlusion = 0.9;
   /** How much of the average light on the screen comes from where no ray can look. */
   elsewhere = 0.16;
-  /** For looking at one part of the result: 1 bounced light, 2 occlusion, 3 reflections, 4 normals, 5 paint. */
+  /** For looking at one part of the result: 1 bounced light, 2 occlusion, 4 normals, 5 paint. */
   show = 0;
+  /** How dark the lines round things are. */
+  ink = 0.85;
 
   private readonly settings: RaytraceSettings;
   private readonly drawn: THREE.WebGLRenderTarget;
@@ -108,8 +110,8 @@ export class Raytrace {
     this.combine = pass(COMBINE, {
       ...{ tColor: from(color), tDepth: from(this.drawn.depthTexture), tSurface: from(surface), tPaint: from(paint) },
       ...{ tHalfDepth: from(halfDepth), tHalfSurface: from(halfSurface), tBounced: from(), tMirrored: from() },
-      ...{ uFog: { value: new THREE.Vector3() }, uBounce: { value: 1 }, uMirror: { value: 1 }, uOcclusion: { value: 1 }, uShow: { value: 0 } },
-    });
+      ...{ uFog: { value: new THREE.Vector3() }, uBounce: { value: 1 }, uMirror: { value: 1 }, uOcclusion: { value: 1 }, uShow: { value: 0 }, uInk: { value: 1 } },
+    }, settings.rays > 0 ? { TRACED: 1 } : {});
     // WebGL only writes depth when it also tests it.
     this.combine.depthTest = this.combine.depthWrite = true;
     this.combine.depthFunc = THREE.AlwaysDepth;
@@ -121,6 +123,7 @@ export class Raytrace {
 
   setSize(width: number, height: number): void {
     this.drawn.setSize(width, height);
+    if (this.settings.rays === 0) return;
     const [halfWidth, halfHeight] = [Math.ceil(width / 2), Math.ceil(height / 2)];
     for (const target of [this.shrunk, this.radiance, this.traced, this.accumulated, this.accumulatedBefore, ...this.smoothed]) target.setSize(halfWidth, halfHeight);
     this.trace.uniforms["uLastMip"]!.value = Math.floor(Math.log2(Math.max(halfWidth, halfHeight)));
@@ -138,19 +141,21 @@ export class Raytrace {
     renderer.render(scene, camera);
 
     this.look(scene, camera);
-    this.draw(renderer, this.shrink, this.shrunk);
-    const times = this.historyIsGood ? 1 : FRAMES_AFTER_CUT;
-    let lit = this.accumulated;
-    for (let i = 0; i < times; i++) {
-      lit = this.traceOnce(renderer);
-      this.shared["uHistory"]!.value = 1;
+    const { uniforms } = this.combine;
+    if (this.settings.rays > 0) {
+      this.draw(renderer, this.shrink, this.shrunk);
+      const times = this.historyIsGood ? 1 : FRAMES_AFTER_CUT;
+      let lit = this.accumulated;
+      for (let i = 0; i < times; i++) {
+        lit = this.traceOnce(renderer);
+        this.shared["uHistory"]!.value = 1;
+      }
+      uniforms["tBounced"]!.value = lit.textures[0];
+      uniforms["tMirrored"]!.value = lit.textures[1];
     }
     this.remember(camera);
     this.historyIsGood = true;
-
-    const { uniforms } = this.combine;
-    uniforms["tBounced"]!.value = lit.textures[0];
-    uniforms["tMirrored"]!.value = lit.textures[1];
+    uniforms["uInk"]!.value = this.ink;
     uniforms["uBounce"]!.value = this.bounce;
     uniforms["uMirror"]!.value = this.mirror;
     uniforms["uOcclusion"]!.value = this.occlusion;

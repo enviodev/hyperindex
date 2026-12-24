@@ -1,0 +1,23 @@
+.front-door { position: fixed; inset: 0; display: grid; place-items: center; padding: 1rem; overflow: auto; background: #1b2436; color: #fff3dc; font: 1.25rem/1.4 "Patrick Hand", "Comic Sans MS", cursive; transition: opacity .5s; z-index: 2; }
+.front-door.is-open { opacity: 0; pointer-events: none; }
+.front-door > div { display: grid; justify-items: center; gap: .75rem; width: min(46rem, 100%, 130vh); text-align: center; }
+.front-door h1 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.front-door img { width: 100%; height: auto; border-radius: 4px; box-shadow: 0 10px 40px #0008; }
+.front-door p { margin: 0; text-wrap: balance; }
+.front-door button, .paper-note button { font: inherit; color: #fff8e8; background: #a93226; border: 0; border-radius: .5rem; padding: .55rem 1.6rem; min-height: 2.75rem; cursor: pointer; }
+.front-door button { font-size: 1.6rem; box-shadow: 0 4px 0 #6d1d15; }
+.front-door button:active { transform: translateY(3px); box-shadow: 0 1px 0 #6d1d15; }
+.front-door button:disabled { background: #7a5b3a; box-shadow: none; cursor: progress; }
+.front-door :focus-visible, .paper-note :focus-visible { outline: 3px solid #ffd08a; outline-offset: 3px; }
+@media (max-height: 420px) { .front-door > div { width: min(100%, 85vh); } .front-door .promise { display: none; } }
+@media (prefers-reduced-motion: reduce) { .front-door { transition: none; } }
+
+.paper-note { border: 0; padding: 1.25rem; max-width: min(32rem, 90vw); background: #f6ecd6; color: #2b2320; font: 1.1rem/1.3 "Patrick Hand", "Comic Sans MS", cursive; box-shadow: 0 10px 40px #000a; }
+.paper-note::backdrop { background: #000a; }
+.paper-note p { margin: 0 0 .5rem; }
+.paper-note input { width: 100%; font: 1rem "Courier Prime", monospace; padding: .5rem; margin-bottom: .75rem; border: 1px solid #b08a5a; background: #fffaf0; color: inherit; }
+.paper-note button + button { margin-left: .5rem; background: #6b4a2b; }
+.paper-note ol { margin: 0 0 .6rem; padding-left: 1.4rem; }
+.paper-note li { margin-bottom: .25rem; }
+.paper-note code { display: block; font: 1rem "Courier Prime", monospace; background: #fffaf0; border: 1px solid #d9c39b; padding: .15rem .5rem; user-select: all; }
+.paper-note a { color: #8a2318; overflow-wrap: anywhere; }

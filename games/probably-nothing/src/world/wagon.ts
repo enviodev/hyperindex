@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { approach, clamp, Random } from "../engine/math.ts";
 import { canvasTexture, FONTS } from "../engine/text.ts";
 import type { Grip } from "../play/hands.ts";
-import { place } from "./assets.ts";
+import { loadModel, place } from "./assets.ts";
 import { litByHalls } from "./hall-light.ts";
 import { Printer } from "./printer.ts";
 import { Screen } from "./screen.ts";
@@ -17,8 +17,8 @@ const WHEEL = { radius: 0.34, bottom: 0.17, x: 0.45, z: 1.42 };
 const RIM = 0.835;
 const SHELF = 0.82;
 
-export type PartId = "wheel" | "bumper" | "lamp";
-export type PartState = "fine" | "off" | "bun" | "croissant" | "lemon" | "perfect";
+export type PartId = "wheel" | "bumper";
+export type PartState = "fine" | "off" | "bun" | "croissant" | "perfect";
 const ANCHORS = {
   /** The seat of the duck. */
   perch: [0.09, 1.155, -0.88],
@@ -45,7 +45,7 @@ class Gauge {
   private readonly face: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
   private shown = 0;
   value = 0;
-  constructor(label: string, low: string, high: string) {
+  constructor(label: string) {
     const canvas = document.createElement("canvas");
     canvas.width = canvas.height = 256;
     const context = canvas.getContext("2d")!;
@@ -62,11 +62,8 @@ class Gauge {
     }
     context.fillStyle = "#33271d";
     context.textAlign = "center";
-    context.font = `400 50px ${FONTS.hand}`;
-    context.fillText(label, 0, 62);
-    context.font = `400 34px ${FONTS.hand}`;
-    context.fillText(low, -66, 94);
-    context.fillText(high, 66, 94);
+    context.font = `400 46px ${FONTS.hand}`;
+    context.fillText(label, 0, 86);
     const map = canvasTexture(canvas);
     const material = new THREE.MeshStandardMaterial({ map, roughness: 0.8, emissiveMap: map, emissive: "#fff", emissiveIntensity: 0.22 });
     litByHalls(material);
@@ -108,12 +105,61 @@ async function woodenWheel(perfect = false): Promise<THREE.Group> {
   return bench.glue();
 }
 
+/** Two buns, squashed back to back with a leaf between them. The model is three in a row, in one mesh. */
+async function bunWheel(): Promise<THREE.Group> {
+  const { parts } = await loadModel("hamburger_buns");
+  const { geometry, material } = parts[0]!;
+  const whole = geometry.toNonIndexed();
+  const position = whole.getAttribute("position");
+  const group = new THREE.Group();
+  // Photographed before it went in the oven.
+  const toasted = material.clone();
+  toasted.color.setRGB(1.12, 0.78, 0.46);
+  toasted.onBeforeCompile = material.onBeforeCompile;
+  toasted.customProgramCacheKey = material.customProgramCacheKey;
+  for (const side of [-1, 1]) {
+    const half = new THREE.BufferGeometry();
+    const picked: number[] = [];
+    for (let i = 0; i < position.count; i += 3) if (side < 0 ? position.getX(i) < -0.075 : Math.abs(position.getX(i)) < 0.075) picked.push(i, i + 1, i + 2);
+    for (const name of Object.keys(whole.attributes)) {
+      const from = whole.getAttribute(name);
+      const to = new Float32Array(picked.length * from.itemSize);
+      for (const [i, index] of picked.entries()) for (let j = 0; j < from.itemSize; j++) to[i * from.itemSize + j] = from.getComponent(index, j);
+      half.setAttribute(name, new THREE.BufferAttribute(to, from.itemSize));
+    }
+    half.computeBoundingBox();
+    const { min } = half.boundingBox!;
+    const middle = half.boundingBox!.getCenter(new THREE.Vector3());
+    const size = half.boundingBox!.getSize(new THREE.Vector3());
+    const wide = (WHEEL.radius * 2) / Math.max(size.x, size.z);
+    // Crust outwards.
+    half.translate(-middle.x, -min.y, -middle.z).scale(wide, 0.16 / size.y, wide).rotateZ((-side * Math.PI) / 2);
+    const mesh = new THREE.Mesh(half, toasted);
+    mesh.castShadow = mesh.receiveShadow = true;
+    group.add(mesh);
+  }
+  const leaf = new THREE.CylinderGeometry(WHEEL.radius * 1.04, WHEEL.radius * 1.04, 0.012, 48, 1);
+  const edge = leaf.getAttribute("position");
+  for (let i = 0; i < edge.count; i++) edge.setY(i, edge.getY(i) + Math.sin(Math.atan2(edge.getZ(i), edge.getX(i)) * 9) * 0.03 * (Math.hypot(edge.getX(i), edge.getZ(i)) / WHEEL.radius));
+  leaf.computeVertexNormals();
+  group.add(await new Workbench("leaf").add("felt", put(plain(leaf), 0, 0, 0, { lean: Math.PI / 2 }), "#79a94b").glue());
+  return group;
+}
+
 /** A strip of sticking plaster on y = 0, `length` along x. */
-export function stickingPlaster(bench: Workbench, x: number, y: number, z: number, turns: Parameters<typeof put>[4] = {}, length = 0.2): void {
+function stickingPlaster(bench: Workbench, x: number, y: number, z: number, turns: Parameters<typeof put>[4] = {}, length = 0.2): void {
   const strip = (width: number, high: number, deep: number, color: string) => bench.add("matt", put(plain(new THREE.ExtrudeGeometry(roundedShape(width, deep, deep * 0.45), { depth: high, bevelEnabled: false }).rotateX(-Math.PI / 2)), 0, 0, 0).applyMatrix4(new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(turns.tilt ?? 0, turns.turn ?? 0, turns.lean ?? 0, "YXZ")).setPosition(x, y, z)), color);
   strip(length, 0.005, length * 0.32, "#e3a884");
   strip(length * 0.34, 0.009, length * 0.26, "#f4d9bd");
 }
+async function crossedPlasters(): Promise<THREE.Group> {
+  const bench = new Workbench("plasters");
+  stickingPlaster(bench, 0, 0, 0, { turn: 0.5 }, 0.19);
+  stickingPlaster(bench, 0, 0.004, 0, { turn: -0.85 }, 0.19);
+  return bench.glue();
+}
+/** Beside what they hold together, where the driver sees them. */
+const PLASTERS: Record<PartId, { at: [number, number, number] }> = { wheel: { at: [-0.32, RIM + 0.004, -1.05] }, bumper: { at: [0.3, RIM + 0.004, -1.05] } };
 const TAPE = "#e9d9a6";
 
 async function chassis(): Promise<THREE.Group> {
@@ -137,7 +183,7 @@ async function chassis(): Promise<THREE.Group> {
     for (const side of [-1, 1]) bench.add("wood", put(turned(0.035, 0.035, 0.22, 14), side * 0.24, 0.57, end * 1.77, { tilt: Math.PI / 2 }));
   }
   // It has a face. Only others ever see it.
-  for (const side of [-1, 1]) bench.add("gloss", put(plain(new THREE.SphereGeometry(0.062, 18, 12).scale(1, 1, 0.45)), side * 0.13, 0.56, -1.705), "#fffaf0").add("gloss", put(plain(new THREE.SphereGeometry(0.033, 14, 10).scale(1, 1, 0.4)), side * 0.13 + 0.012, 0.548, -1.728), "#17120f");
+  for (const side of [-1, 1]) bench.add("gloss", put(plain(new THREE.SphereGeometry(0.062, 18, 12).scale(1, 1, 0.45)), side * 0.13, 0.715, -1.6), "#fffaf0").add("gloss", put(plain(new THREE.SphereGeometry(0.033, 14, 10).scale(1, 1, 0.4)), side * 0.13 + 0.012, 0.71, -1.623), "#17120f");
   // The shelf across the front that everything stands on, on two lolly sticks.
   for (let i = 0; i < 2; i++) bench.add("oak", put(board(1.26, 0.035, 0.225, 0.008), 0, SHELF - 0.018, -0.87 + i * 0.23, { turn: i * 0.004 }));
   for (const x of [-0.55, 0.55]) bench.add("wood", put(board(0.05, 0.012, 0.4, 0.006), x, 0.72, -0.8, { tilt: 0.45 }));
@@ -160,7 +206,7 @@ async function chassis(): Promise<THREE.Group> {
 }
 
 /** The television, with both dials beside its screen. Its front is at z = 0 and it stands on y = 0. */
-async function television(): Promise<THREE.Group> {
+export async function television(): Promise<THREE.Group> {
   const bench = new Workbench("television");
   bench.add("paint", put(board(0.46, 0.312, 0.19, 0.022), 0, 0.166, -0.1), PAINT.teal, 0.55);
   const frame = roundedShape(TUBE.width + 0.05, TUBE.height + 0.046, 0.034);
@@ -177,7 +223,7 @@ async function television(): Promise<THREE.Group> {
 }
 
 /** A radio made from one block, a yoghurt lid and two buttons. It stands on y = 0 and faces +z. */
-async function radio(): Promise<THREE.Group> {
+export async function radio(): Promise<THREE.Group> {
   const bench = new Workbench("radio");
   bench.add("paint", put(board(0.2, 0.225, 0.12, 0.018), 0, 0.114, 0), PAINT.orange, 0.7);
   bench.add("paint", put(plain(new THREE.TorusGeometry(0.062, 0.01, 10, 32)), 0, 0.135, 0.061), PAINT.cream);
@@ -208,14 +254,15 @@ export class Wagon {
   readonly bumper = new THREE.Group();
   readonly screen = new Screen(640, 480, { ...TUBE, bulge: 0.012 });
   readonly printer: Printer;
-  readonly charge = new Gauge("LAMP", "low", "full");
-  readonly speed = new Gauge("SPEED", "stop", "sync");
+  readonly charge = new Gauge("LAMP");
+  readonly speed = new Gauge("SPEED");
   readonly buttons: readonly THREE.Mesh[];
   private readonly lever: THREE.Object3D;
   private readonly brake: THREE.Object3D;
   private readonly whistleCord: THREE.Object3D;
   private readonly parts: Record<PartId, Partial<Record<PartState, THREE.Object3D>>>;
-  private readonly states: Record<PartId, PartState> = { wheel: "fine", bumper: "fine", lamp: "fine" };
+  private readonly states: Record<PartId, PartState> = { wheel: "fine", bumper: "fine" };
+  private readonly plasters: Record<PartId, THREE.Object3D>;
   private readonly labels: Label[] = [];
   private readonly glow: THREE.MeshBasicMaterial;
   private readonly seat: THREE.MeshStandardMaterial;
@@ -229,15 +276,15 @@ export class Wagon {
   static async load(): Promise<Wagon> {
     const pieces = {
       chassis: chassis(), television: television(), radio: radio(), wheel: woodenWheel(), perfect: woodenWheel(true),
-      bun: place("hamburger_buns", { scale: 1 }), croissant: place("croissant", { scale: 4.4 }), lemon: place("lemon", { scale: 1.25 }), torch: place("pastic_torch_6v", { scale: 1.72 }),
-      bumper: bumper(), levers: Promise.all([lever(PAINT.red), lever(PAINT.blue)]), whistle: whistle(), lamp: lampExtras(), jar: jar(), printerCase: printerCase(),
-      seat: toySurface("Fabric034", { fuzz: 0.7, bump: 1.7 }), printerPaint: toySurface("PaintedWood008A", { color: PAINT.green, rough: 0.7 }),
+      bun: bunWheel(), croissant: place("croissant", { scale: 4.4 }), torch: place("pastic_torch_6v", { scale: 1.72 }),
+      bumper: bumper(), levers: Promise.all([lever(PAINT.red), lever(PAINT.blue)]), whistle: whistle(), jar: jar(), printerCase: printerCase(), plasters: Promise.all([crossedPlasters(), crossedPlasters()]),
+      seat: toySurface("felt", { fuzz: 0.7 }), printerPaint: toySurface("paint", { color: PAINT.green, rough: 0.7 }),
     };
     const made = Object.fromEntries(await Promise.all(Object.entries(pieces).map(async ([id, piece]) => [id, await piece]))) as { [Id in keyof typeof pieces]: Awaited<(typeof pieces)[Id]> };
     return new Wagon(made);
   }
 
-  private constructor(made: { [Id in "chassis" | "television" | "radio" | "wheel" | "perfect" | "bun" | "croissant" | "lemon" | "torch" | "bumper"]: THREE.Group } & { levers: [THREE.Group, THREE.Group]; whistle: { post: THREE.Group; cord: THREE.Group }; lamp: Record<"dangling" | "lemonade", THREE.Group>; jar: { group: THREE.Group; buttons: THREE.Mesh[] }; printerCase: THREE.Group; seat: THREE.MeshStandardMaterial; printerPaint: THREE.MeshStandardMaterial }) {
+  private constructor(made: { [Id in "chassis" | "television" | "radio" | "wheel" | "perfect" | "bun" | "croissant" | "torch" | "bumper"]: THREE.Group } & { levers: [THREE.Group, THREE.Group]; whistle: { post: THREE.Group; cord: THREE.Group }; jar: { group: THREE.Group; buttons: THREE.Mesh[] }; printerCase: THREE.Group; plasters: THREE.Group[]; seat: THREE.MeshStandardMaterial; printerPaint: THREE.MeshStandardMaterial }) {
     const { body } = this;
     this.group.add(body);
     this.anchors = Object.fromEntries(Object.entries(ANCHORS).map(([id, at]) => {
@@ -255,7 +302,7 @@ export class Wagon {
     this.screen.mesh.position.set(-0.066, 0.19, 0.001);
     this.charge.group.position.set(0.163, 0.246, 0);
     this.speed.group.position.set(0.163, 0.128, 0);
-    const controls = this.label([{ text: "HOLD THE LIGHT ON A THING TO READ IT", size: 40 }, { text: "SPACE  FAST      ESC  BRAKE", size: 40 }], 0.42, 0.05, 0.25);
+    const controls = this.label([{ text: "HOLD THE LIGHT ON A THING TO READ IT", size: 20 }, { text: "SPACE  FAST      ESC  BRAKE", size: 20 }], 0.42, 0.05, 0.25);
     controls.mesh.position.set(-0.005, 0.034, 0.0045);
     controls.mesh.rotation.z = -0.012;
     set.add(made.television, this.screen.mesh, this.charge.group, this.speed.group, controls.mesh);
@@ -273,28 +320,36 @@ export class Wagon {
     made.jar.group.position.set(...ANCHORS.jar);
     body.add(made.jar.group);
     this.buttons = made.jar.buttons;
-    const jarLabel = this.label([{ text: "BUTTONS", size: 150, font: FONTS.hand, weight: 400 }], 0.074, 0.03, 0.15);
+    const jarLabel = this.label([{ text: "BUTTONS", size: 22, font: FONTS.hand, weight: 400 }], 0.074, 0.03, 0.15);
     jarLabel.mesh.position.set(0.012, 0.045, 0.0635);
     jarLabel.mesh.rotation.set(-0.02, 0.18, 0.05);
     made.jar.group.add(jarLabel.mesh);
 
-    const number = this.label([{ text: "ENVOY No. 9", size: 120, font: FONTS.hand, weight: 400 }], 0.3, 0.07, 0.1);
-    number.mesh.position.set(-0.22, 0.74, -1.0);
-    number.mesh.rotation.set(0, 0, 0.02);
-    body.add(number.mesh);
+    const maker = this.label([{ text: "ENVOY No. 9", size: 25, font: FONTS.hand, weight: 400 }], 0.16, 0.032, 0.1);
+    maker.mesh.position.set(-0.2, SHELF - 0.018, -0.5255);
+    body.add(maker.mesh);
+    for (const side of [-1, 1]) {
+      const name = this.label([{ text: "ENVOY No. 9", size: 104, font: FONTS.hand, weight: 400 }], 0.62, 0.115, 0.05);
+      name.mesh.position.set(side * 0.683, 0.585, 0.24);
+      name.mesh.rotation.y = (side * Math.PI) / 2;
+      body.add(name.mesh);
+    }
 
     [this.lever, this.brake] = made.levers;
     for (const [stick, at, text] of [[this.lever, ANCHORS.lever, "FAST"], [this.brake, ANCHORS.brake, "STOP"]] as const) {
-      stick.position.set(...at);
-      const label = this.label([{ text, size: 170, font: FONTS.hand, weight: 400 }], 0.09, 0.045, 0.15);
+      // In a holder, because hands move whatever is right on the wagon along with them.
+      const holder = new THREE.Group().add(stick);
+      holder.position.set(...at);
+      const label = this.label([{ text, size: 38, font: FONTS.hand, weight: 400 }], 0.09, 0.045, 0.15);
       label.mesh.position.set(at[0] - Math.sign(at[0]) * 0.02, RIM + 0.0015, at[2] + 0.13);
       label.mesh.rotation.set(-Math.PI / 2, 0, -Math.sign(at[0]) * 0.08);
-      body.add(stick, label.mesh);
+      body.add(holder, label.mesh);
     }
     body.add(made.whistle.post);
     this.whistleCord = made.whistle.cord;
-    this.whistleCord.position.set(ANCHORS.whistle[0], 1.27, ANCHORS.whistle[2]);
-    body.add(this.whistleCord);
+    const hook = new THREE.Group().add(this.whistleCord);
+    hook.position.set(ANCHORS.whistle[0], 1.27, ANCHORS.whistle[2]);
+    body.add(hook);
 
     this.seat = made.seat;
     this.seat.color.set(PAINT.pink);
@@ -304,15 +359,10 @@ export class Wagon {
     cushion.castShadow = cushion.receiveShadow = true;
     body.add(cushion);
 
-    // The bun is two halves, so one of them lies on its side for the axle to go through.
-    const bun = new THREE.Group();
-    bun.add(made.bun);
-    const loaf = new THREE.Box3().setFromObject(made.bun).getSize(new THREE.Vector3());
-    made.bun.scale.multiplyScalar(1 / loaf.x);
     this.wheels = [[-1, -1], [1, -1], [-1, 1], [1, 1]].map(([side, end]) => {
       const wheel = new THREE.Group();
       wheel.position.set(side! * WHEEL.x, WHEEL.bottom + WHEEL.radius, end! * WHEEL.z);
-      if (side === -1 && end === -1) wheel.add(made.wheel, made.perfect, bun);
+      if (side === -1 && end === -1) wheel.add(made.wheel, made.perfect, made.bun);
       else wheel.add(made.wheel.clone());
       wheel.rotation.x = side! + end!;
       this.group.add(wheel);
@@ -329,19 +379,22 @@ export class Wagon {
     made.torch.rotation.y = Math.PI;
     const glass = new THREE.Mesh(new THREE.CircleGeometry(0.088, 28).rotateY(Math.PI), this.lens);
     glass.position.set(0, 0.0, -0.176);
-    const { dangling, lemonade } = made.lamp;
-    made.lemon.position.set(0, 0.06, 0.12);
-    made.lemon.rotation.z = 1.5;
-    lemonade.add(made.lemon);
-    this.lamp.add(made.torch, glass, dangling, lemonade);
+    this.lamp.add(made.torch, glass);
     body.add(this.lamp);
-    this.parts = { wheel: { fine: made.wheel, bun, perfect: made.perfect }, bumper: { fine: made.bumper, croissant: made.croissant }, lamp: { off: dangling, lemon: lemonade } };
+    this.parts = { wheel: { fine: made.wheel, bun: made.bun, perfect: made.perfect }, bumper: { fine: made.bumper, croissant: made.croissant } };
+
+    const [wheel, bumper] = made.plasters as [THREE.Group, THREE.Group];
+    this.plasters = { wheel, bumper };
+    for (const [part, object] of Object.entries(this.plasters) as [PartId, THREE.Object3D][]) {
+      object.position.set(...PLASTERS[part].at);
+      body.add(object);
+    }
 
     this.glow = new THREE.MeshBasicMaterial({ color: "#000", transparent: true, blending: THREE.AdditiveBlending, depthWrite: false });
     const ring = new THREE.Mesh(new THREE.TorusGeometry(0.2, 0.02, 10, 40).rotateY(Math.PI / 2), this.glow);
     ring.position.set(...ANCHORS.wheel);
     body.add(ring);
-    for (const part of ["wheel", "bumper", "lamp"] as const) this.show(part, "fine");
+    for (const part of ["wheel", "bumper"] as const) this.show(part, "fine");
   }
 
   private label(lines: ConstructorParameters<typeof Label>[0], width: number, height: number, glow: number): Label {
@@ -354,6 +407,14 @@ export class Wagon {
   show(part: PartId, state: PartState): void {
     this.states[part] = state;
     for (const [id, object] of Object.entries(this.parts[part])) object.visible = id === state;
+    this.plaster(part, ["bun", "croissant"].includes(state) ? 1 : 0);
+  }
+  /** How far the sticking plaster over a mend is down, from 0 to 1. */
+  plaster(part: PartId, down: number): void {
+    const plaster = this.plasters[part];
+    plaster.visible = down > 0;
+    plaster.scale.setScalar(2 - down);
+    plaster.position.y = PLASTERS[part].at[1] + (1 - down) * 0.15;
   }
   state(part: PartId): PartState {
     return this.states[part];
@@ -368,16 +429,15 @@ export class Wagon {
 
   /** The lever, the brake and the whistle, for the driver's hands. */
   controls({ onLever, onBrake, onWhistle }: WagonControls): Grip[] {
-    const handle = (id: string, stick: THREE.Object3D, onDone: () => void): Grip => {
-      const at = (t: number) => new THREE.Vector3(0, 0.3, 0).applyAxisAngle(new THREE.Vector3(1, 0, 0), leverAngle(t)).add(stick.position);
+    const handle = (id: "lever" | "brake", stick: THREE.Object3D, onDone: () => void): Grip => {
+      const at = (t: number) => new THREE.Vector3(0, 0.3, 0).applyAxisAngle(new THREE.Vector3(1, 0, 0), leverAngle(t)).add(this.anchors[id].position);
       return { id, on: this.body, object: stick, radius: 0.09, enabled: true, verb: "pull", path: at, springsBack: true, onMove: (t) => (stick.rotation.x = leverAngle(t)), onDone };
     };
     const { x, y, z } = this.anchors.whistle.position;
-    const rope = this.whistleCord.position.y;
     return [
       handle("lever", this.lever, onLever),
       handle("brake", this.brake, onBrake),
-      { id: "whistle", on: this.body, object: this.whistleCord, radius: 0.08, enabled: true, verb: "pull", path: (t) => new THREE.Vector3(x, y - t * 0.13, z), springsBack: true, onMove: (t) => (this.whistleCord.position.y = rope - t * 0.13), onDone: onWhistle },
+      { id: "whistle", on: this.body, object: this.whistleCord, radius: 0.08, enabled: true, verb: "pull", path: (t) => new THREE.Vector3(x, y - t * 0.13, z), springsBack: true, onMove: (t) => (this.whistleCord.position.y = -t * 0.13), onDone: onWhistle },
     ];
   }
 
@@ -449,18 +509,6 @@ async function whistle(): Promise<{ post: THREE.Group; cord: THREE.Group }> {
   rope.add("paint", put(plain(new THREE.SphereGeometry(0.03, 18, 14)), 0, -0.21, 0.02), PAINT.yellow, 0.6);
   rope.add("knit", cord([[0, -0.235, 0.02], [0.006, -0.26, 0.022], [0.0, -0.285, 0.02]], 0.0085), PAINT.red);
   return { post: await stand.glue(), cord: await rope.glue() };
-}
-/** Its lead when it has come loose, and what holds a lemon on. */
-async function lampExtras(): Promise<Record<"dangling" | "lemonade", THREE.Group>> {
-  const loose = new Workbench("loose lamp");
-  loose.add("gloss", cord([[0, -0.02, 0.17], [0.03, -0.03, 0.26], [-0.02, -0.16, 0.27], [0.02, -0.24, 0.24]], 0.007), PAINT.red);
-  loose.add("gloss", cord([[0.02, -0.02, 0.17], [0.07, 0.02, 0.25], [0.08, -0.1, 0.3], [0.05, -0.2, 0.28]], 0.007), "#23262b");
-  const fixed = new Workbench("lemon lamp");
-  fixed.add("gloss", cord([[-0.02, -0.02, 0.17], [-0.07, 0.04, 0.2], [-0.075, 0.1, 0.15], [-0.045, 0.115, 0.12]], 0.006), PAINT.red);
-  fixed.add("gloss", cord([[0.02, -0.02, 0.17], [0.075, 0.04, 0.2], [0.08, 0.1, 0.15], [0.045, 0.115, 0.12]], 0.006), "#23262b");
-  for (const x of [-0.05, 0.05]) fixed.add("gold", put(turned(0.008, 0.008, 0.03, 10, 0.002), x, 0.108, 0.12, { lean: Math.PI / 2 }), "#d9d2c2");
-  fixed.add("matt", plain(new THREE.CylinderGeometry(0.0485, 0.0485, 0.03, 24, 1, true, 0, Math.PI * 1.5).rotateZ(Math.PI / 2).rotateX(0.7).translate(0, 0.105, 0.12)), TAPE);
-  return { dangling: await loose.glue(), lemonade: await fixed.glue() };
 }
 async function printerCase(): Promise<THREE.Group> {
   const bench = new Workbench("printer");

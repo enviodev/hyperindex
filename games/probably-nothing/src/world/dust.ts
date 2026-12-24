@@ -1,58 +1,147 @@
 import * as THREE from "three";
+import { Random } from "../engine/math.ts";
 import type { Cart } from "./cart.ts";
+import { daylightUniforms } from "./daylight.ts";
+import { LIGHT_IN_THE_AIR, NEAR_HOLES } from "./daylight-shaders.ts";
 
-const COUNT = 1400;
-const BOX = new THREE.Vector3(7, 4.4, 16);
+/** Specks a few metres off, and then the few that float right before the eye, far out of its focus. */
+const LAYERS = [
+  { count: 4200, box: new THREE.Vector3(7.4, 4.6, 17), near: 0 },
+  { count: 150, box: new THREE.Vector3(3.6, 2.6, 3.4), near: 1 },
+] as const;
 
-/** Motes that can only be seen where the light is. */
-export class Dust {
-  readonly points: THREE.Points<THREE.BufferGeometry, THREE.ShaderMaterial>;
-  constructor() {
-    const positions = new Float32Array(COUNT * 3);
-    for (let i = 0; i < COUNT; i++) positions.set([Math.random() * BOX.x, Math.random() * BOX.y, Math.random() * BOX.z], i * 3);
-    const geometry = new THREE.BufferGeometry().setAttribute("position", new THREE.BufferAttribute(positions, 3));
-    this.points = new THREE.Points(
-      geometry,
-      new THREE.ShaderMaterial({
-        transparent: true,
-        depthWrite: false,
-        blending: THREE.AdditiveBlending,
-        uniforms: { uTime: { value: 0 }, uEye: { value: new THREE.Vector3() }, uLamp: { value: new THREE.Vector3() }, uBeam: { value: new THREE.Vector3(0, 0, -1) }, uPower: { value: 1 }, uScale: { value: 700 }, uBox: { value: BOX } },
-        vertexShader: /* glsl */ `
-          uniform float uTime, uPower, uScale; uniform vec3 uEye, uLamp, uBeam, uBox; varying float vLight;
-          void main() {
-            vec3 seed = position;
-            vec3 p = seed + vec3(sin(uTime * 0.23 + seed.z * 3.0) * 0.3, uTime * -0.03 + sin(uTime * 0.31 + seed.x * 5.0) * 0.12, cos(uTime * 0.19 + seed.y * 4.0) * 0.3);
-            // The box of motes travels with the eye, and wraps.
-            vec3 corner = vec3(-uBox.x * 0.5, 0.0, uEye.z - uBox.z + 0.5);
-            p = corner + mod(p - corner, uBox);
-            vec3 fromLamp = p - uLamp; float reach = length(fromLamp);
-            float inside = smoothstep(0.965, 0.992, dot(fromLamp / reach, uBeam));
-            vLight = (inside * 9.0 / (1.0 + reach * reach * 0.35) * uPower + 0.004) * smoothstep(0.0, 0.7, distance(p, uEye) - 0.25);
-            vec4 view = viewMatrix * vec4(p, 1.0);
-            gl_Position = projectionMatrix * view;
-            gl_PointSize = clamp(uScale * (0.0035 + fract(seed.x * 91.7) * 0.004) / -view.z, 1.0, 7.0);
-          }
-        `,
-        fragmentShader: /* glsl */ `
-          varying float vLight;
-          void main() { float r = length(gl_PointCoord - 0.5) * 2.0; gl_FragColor = vec4(vec3(1.0, 0.92, 0.78) * vLight * max(0.0, 1.0 - r * r) * 0.5, 1.0); }
-        `,
-      }),
-    );
-    this.points.frustumCulled = false;
+const VERTEX = /* glsl */ `
+${LIGHT_IN_THE_AIR}
+#define HOLES ${NEAR_HOLES}
+uniform float uTime, uPower, uHeight, uNear, uStir;
+uniform vec3 uEye, uCart, uLampInWorld, uBeamInWorld, uBox;
+uniform int uHoleCount;
+uniform vec4 uHoles[HOLES], uHoleSizes[HOLES];
+uniform vec3 uHoleWays[HOLES], uHoleLights[HOLES];
+attribute vec4 aSeed;
+varying vec3 vLight;
+varying vec4 vShape;
+void main() {
+  vec3 seed = position;
+  vec3 p = seed + vec3(sin(uTime * 0.23 + seed.z * 3.0) * 0.3, uTime * -0.035 * (0.5 + aSeed.x) + sin(uTime * 0.31 + seed.x * 5.0) * 0.12, cos(uTime * 0.19 + seed.y * 4.0) * 0.3);
+  // The box of motes travels with the eye, and wraps.
+  vec3 corner = uNear > 0.5 ? uEye + vec3(-uBox.x * 0.5, -uBox.y * 0.5, -uBox.z - 0.12) : vec3(-uBox.x * 0.5, 0.0, uEye.z - uBox.z + 0.5);
+  p = corner + mod(p - corner, uBox);
+
+  // The wagon parts the air, and leaves it turning.
+  vec3 off = p - uCart;
+  float close = exp(-dot(off.xy, off.xy) * 0.35) * uStir;
+  float bow = close * exp(-pow(off.z + 1.5, 2.0) * 0.5), wake = close * smoothstep(-1.6, 0.4, off.z);
+  p.xy += normalize(off.xy + 1e-3) * bow * 0.5;
+  float swirl = uTime * (0.7 + aSeed.y) + aSeed.z * 6.28;
+  p += vec3(cos(swirl), sin(swirl) * 0.7, sin(swirl * 0.6)) * wake * 0.28;
+
+  vec3 world = bendPoint(p);
+  vec4 view = viewMatrix * vec4(world, 1.0);
+  vec3 fromLamp = world - uLampInWorld;
+  float reach = length(fromLamp);
+  float inside = smoothstep(0.965, 0.992, dot(fromLamp / reach, uBeamInWorld));
+  vec3 light = vec3(1.0, 0.92, 0.78) * (inside * 4.5 / (1.0 + reach * reach * 0.35) * uPower + 0.004);
+  // Outside the light they are as good as gone. That is what makes a shaft.
+  float sun = -1.0;
+  for (int i = 0; i < HOLES; i++) {
+    if (i >= uHoleCount) break;
+    vec4 size = uHoleSizes[i];
+    vec3 from = p - uHoles[i].xyz, way = uHoleWays[i];
+    float along = through(from, size.z) / through(way, size.z);
+    if (along < 0.0 || along > uHoles[i].w) continue;
+    vec3 crossed = from - way * along;
+    float lit = behindHole(across(crossed, size.z) / size.xy, size.xy, along);
+    if (lit < 0.01) continue;
+    if (size.w > 0.5) {
+      if (sun < 0.0) sun = sunReaches(world);
+      lit *= sun;
+    }
+    float towards = max(0.0, dot(normalize(world - cameraPosition), -bendDirection(way, p.z)));
+    light += uHoleLights[i] * lit * (0.45 + 1.2 * towards * towards + 1.8 * pow(towards, 8.0));
   }
+
+  float away = max(0.05, -view.z), fromEye = distance(p, uEye);
+  // They turn over as they go, once in a few seconds, and glint when they face the light.
+  float tumble = sin(uTime * (0.5 + aSeed.y * 0.9) + aSeed.z * 6.28);
+  float glint = 0.55 + 0.45 * tumble + 0.9 * pow(max(0.0, tumble), 12.0);
+  float isLint = step(0.88, aSeed.w);
+  float real = uHeight * (0.0022 + aSeed.x * aSeed.x * 0.0052) * (1.0 + isLint * 1.6) / away;
+  // As wide as a lens makes it that looks at something further away.
+  float blur = uNear > 0.5 ? uHeight * 0.0125 * (0.75 + aSeed.x * 0.5) * clamp(1.0 / away - 0.22, 0.0, 2.2) : uHeight * 0.0011 * clamp(3.0 / away, 0.0, 2.5);
+  float shown = max(real + blur, 1.8);
+  gl_PointSize = min(shown, uHeight * 0.07);
+  vShape = vec4(isLint * step(blur, real * 2.4), aSeed.z * 6.28 + uTime * (aSeed.y - 0.5) * 0.8, clamp(blur / shown, 0.0, 1.0), aSeed.y);
+  // The same light, spread over the circle it has become. Not quite: a wide one would vanish.
+  float spread = pow(clamp((real + 0.6) / shown, 0.0, 1.0), uNear > 0.5 ? 1.15 : 1.4);
+  vLight = light * glint * spread * mix(1.0, 0.62, uNear) * smoothstep(0.12, uNear > 0.5 ? 0.5 : 1.3, fromEye) * (1.0 - smoothstep(12.0, 16.5, away)) * 2.8;
+  gl_Position = projectionMatrix * view;
+  if (dot(vLight, vec3(1.0)) < 0.004) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+}
+`;
+const FRAGMENT = /* glsl */ `
+varying vec3 vLight;
+varying vec4 vShape;
+void main() {
+  vec2 p = gl_PointCoord * 2.0 - 1.0;
+  float r = length(p), speck = max(0.0, 1.0 - r * r);
+  // Out of focus: a disc with a bright edge, as wide open lenses draw them.
+  float disc = smoothstep(1.0, 0.86, r) * (0.72 + 0.55 * smoothstep(0.35, 0.9, r));
+  float shape = mix(speck, disc, smoothstep(0.55, 0.85, vShape.z));
+  if (vShape.x > 0.5) {
+    // Lint: a hair with a curl.
+    float c = cos(vShape.y), s = sin(vShape.y);
+    p = mat2(c, s, -s, c) * p;
+    float bend = p.y - (p.x * p.x - 0.35) * (vShape.w * 1.4 - 0.7);
+    shape = smoothstep(0.2, 0.04, abs(bend)) * smoothstep(0.92, 0.6, abs(p.x));
+  }
+  gl_FragColor = vec4(vLight * shape, 1.0);
+}
+`;
+
+/** Motes that can only be seen where the light is: the player's torch, and whatever comes in through the walls. */
+export class Dust {
+  readonly points = new THREE.Group();
+  private readonly shared = {
+    ...daylightUniforms,
+    ...{ uTime: { value: 0 }, uEye: { value: new THREE.Vector3() }, uCart: { value: new THREE.Vector3() }, uStir: { value: 0 } },
+    ...{ uLampInWorld: { value: new THREE.Vector3() }, uBeamInWorld: { value: new THREE.Vector3(0, 0, -1) }, uPower: { value: 1 }, uHeight: { value: 700 } },
+  };
+  private readonly layers: THREE.Points<THREE.BufferGeometry, THREE.ShaderMaterial>[];
+  private speed = 0;
+
+  constructor() {
+    const random = new Random("motes");
+    this.layers = LAYERS.map(({ count, box, near }) => {
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute("position", new THREE.BufferAttribute(Float32Array.from({ length: count * 3 }, (_, i) => random.next() * box.getComponent(i % 3)), 3));
+      geometry.setAttribute("aSeed", new THREE.BufferAttribute(Float32Array.from({ length: count * 4 }, () => random.next()), 4));
+      const points = new THREE.Points(geometry, new THREE.ShaderMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, uniforms: { ...this.shared, uBox: { value: box }, uNear: { value: near } }, vertexShader: VERTEX, fragmentShader: FRAGMENT }));
+      points.frustumCulled = false;
+      points.renderOrder = 30;
+      points.userData["unbent"] = true;
+      return points;
+    });
+    this.points.add(...this.layers);
+  }
+  /** `eye` is in line space. `height` is the picture's, in pixels. */
   update(dt: number, eye: THREE.Vector3, cart: Cart, height: number): void {
-    const uniforms = this.points.material.uniforms;
-    uniforms["uTime"]!.value += dt;
-    uniforms["uEye"]!.value.copy(eye);
-    uniforms["uLamp"]!.value.copy(cart.lampPosition);
-    uniforms["uBeam"]!.value.copy(cart.lampDirection);
-    uniforms["uPower"]!.value = cart.power;
-    uniforms["uScale"]!.value = height;
+    const { shared } = this;
+    shared.uTime.value += dt;
+    shared.uEye.value.copy(eye);
+    const moved = dt > 0 ? Math.abs(cart.group.position.z - shared.uCart.value.z) / dt : 0;
+    this.speed += (Math.min(moved, 14) - this.speed) * (1 - Math.exp(-2 * dt));
+    shared.uStir.value = Math.min(1.4, this.speed / 6);
+    shared.uCart.value.set(0, 1, cart.group.position.z);
+    shared.uLampInWorld.value.copy(cart.lampInWorld);
+    shared.uBeamInWorld.value.copy(cart.beamInWorld);
+    shared.uPower.value = cart.power;
+    shared.uHeight.value = height;
   }
   dispose(): void {
-    this.points.geometry.dispose();
-    this.points.material.dispose();
+    for (const { geometry, material } of this.layers) {
+      geometry.dispose();
+      material.dispose();
+    }
   }
 }

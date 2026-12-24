@@ -189,7 +189,7 @@ export const line = {
       for (const material of Array.isArray(root.material) ? root.material : [root.material]) follow(material);
       if (root.castShadow && !root.customDepthMaterial) {
         const material = Array.isArray(root.material) ? root.material[0]! : root.material;
-        [root.customDepthMaterial, root.customDistanceMaterial] = shadowMaterials(material);
+        [root.customDepthMaterial, root.customDistanceMaterial] = shadowMaterials(root, material);
       }
     }
     for (const child of root.children) line.bend(child);
@@ -291,11 +291,24 @@ export function follow<T extends THREE.Material>(material: T): T {
 
 type ShadowMaterials = [THREE.MeshDepthMaterial, THREE.MeshDistanceMaterial];
 const makeShadowMaterials = (): ShadowMaterials => [follow(new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking })), follow(new THREE.MeshDistanceMaterial())];
-let solid: ShadowMaterials | null = null;
+const solid = new Map<string, ShadowMaterials>();
 const cutOut = new WeakMap<THREE.Material, ShadowMaterials>();
-/** Three writes the picture of whatever is cut out onto its shadow material, so those can't share one. */
-function shadowMaterials(material: THREE.Material): ShadowMaterials {
-  if (material.alphaTest === 0) return (solid ??= makeShadowMaterials());
+/**
+ * Three writes the picture and the side of whatever casts a shadow onto its shadow material, and picks the shader
+ * by them, but only looks again when something else about it changes. So what shares one has to be alike, and a
+ * solid thing has no picture, or a shader is compiled on the way, at a different place every time.
+ */
+function shadowMaterials(mesh: THREE.Object3D, material: THREE.Material): ShadowMaterials {
+  if (material.alphaTest === 0) {
+    const kind = [material.side, mesh instanceof THREE.InstancedMesh, mesh instanceof THREE.InstancedMesh && mesh.instanceColor !== null].join();
+    let made = solid.get(kind);
+    if (!made) {
+      made = makeShadowMaterials();
+      for (const shadow of made) Object.defineProperty(shadow, "map", { get: () => null, set: () => {} });
+      solid.set(kind, made);
+    }
+    return made;
+  }
   if (!cutOut.has(material)) cutOut.set(material, makeShadowMaterials());
   return cutOut.get(material)!;
 }

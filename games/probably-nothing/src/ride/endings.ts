@@ -1,12 +1,13 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
-import type { Chapter } from "../../shared/chapters.ts";
+import type { Chapter, ChapterId } from "../../shared/chapters.ts";
 import { approach, clamp } from "../engine/math.ts";
 import { plateTexture } from "../engine/text.ts";
 import { DOOR } from "../story/script.ts";
-import { loadSurface } from "../world/assets.ts";
 import { beam, archPath, HALF_WIDTH } from "../world/surfaces.ts";
 import { Machine } from "./machine.ts";
+import { toySurface } from "../world/toys.ts";
+import { PAINT } from "../world/workshop.ts";
 import type { Ride } from "./ride.ts";
 import { Outside } from "./outside.ts";
 import { Spot } from "./spot.ts";
@@ -29,12 +30,11 @@ const solid = (geometry: THREE.BufferGeometry, material: THREE.Material) => {
   return mesh;
 };
 
-export async function loadEnding(look: string, chapter: Chapter): Promise<Ending> {
-  const [rock, metal, green, planks] = await Promise.all([loadSurface("dark_rock_02"), loadSurface("rusty_metal_04"), loadSurface("green_metal_rust"), loadSurface("weathered_planks")]);
-  const materials = { rock, metal, green, planks };
+export async function loadEnding(look: string, chapter: Chapter, kept: readonly ChapterId[]): Promise<Ending> {
+  const materials = { rock: toySurface("card"), metal: toySurface("paint", { color: PAINT.blue }), green: toySurface("paint", { color: PAINT.green }), planks: toySurface("wood") };
   if (look === "head") return new SteelDoor(materials);
   if (look === "locks") return new DeepGallery(materials);
-  if (look === "morning") return Outside.load();
+  if (look === "morning") return Outside.load(kept);
   return new BufferStop(materials, chapter.seedWords, look === "letters");
 }
 type Materials = Record<"rock" | "metal" | "green" | "planks", THREE.MeshStandardMaterial>;

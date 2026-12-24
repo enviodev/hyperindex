@@ -31,5 +31,5 @@ export const LINES: Record<string, Stretch[]> = {
   // Down, until help comes.
   locks: [lay(3), lay(3, 45, -2), lay(3, -60), lay(3, 60, -2), lay(3, -45, -2), lay(7), lay(6, 50, 2), lay(12)],
   // Uphill, into the sun.
-  morning: [lay(5, 0, 3), lay(4, 60, 2), lay(11, 0, 4)],
+  morning: [lay(5, 0, 3), lay(4, 60, 2), lay(6, 0, 4), lay(5)],
 };

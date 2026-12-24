@@ -29,10 +29,8 @@ export const FIRST_CALL: Line[] = [
   ["quorum", "Ah! You're up. Delegate Quorum, of the Foundation. We're decentralised. That means nobody's in charge, and there are three of us."],
   ["quorum", "It is the year 2140. The last bitcoin has been mined. Nobody can say why it felt like a Tuesday."],
   ["quorum", "Now. People once wrote down who paid whom in one enormous notebook. Everybody has a copy. Nobody can rub anything out. That's a blockchain. You may sit down."],
-  ["quorum", "It's all down that mine. Anybody's allowed to read it. In a hundred years, nobody has."],
-  ["quorum", "We put it to a vote, of course. Should somebody read it? We're still waiting on four billion signatures, and Greg."],
-  ["quorum", "So it's you. Ride down and read. And do bring back the twelve words our founder left there, on brass plates. They open the treasury."],
-  ["gm9", "The cart's through the door. You point the lamp at things. That's you fully trained."],
+  ["quorum", "It's all down that railway. Anybody's allowed to read it. In a hundred years, nobody has. So it's you."],
+  ["gm9", "The wagon's through the door. You point the lamp at things. That's you fully trained."],
 ];
 export const FIRST_SLIP: Line[] = [["gm9", "\"Did it arrive?\" That'll be about a parcel. Put it on the spike."]];
 
@@ -54,11 +52,12 @@ export const STORY: Record<ChapterId, ChapterStory> = {
     ride: [
       { hall: 0, lines: [["gm9", "August 2015. Every hall is a block. A block's a box of things people did."]] },
       { hall: 3, lines: [["gm9", "Hold the light on a thing until its little lamp comes on. That's it read. That's the whole job."]] },
-      { hall: 6, lines: [["gm9", "That suitcase is the first payment anybody ever made here. Thirty-one thousand, three hundred and thirty-seven of the smallest coin there is. Even the first one was a joke."]] },
+      { hall: 6, lines: [["gm9", "That suitcase is the first payment anybody ever made here."]] },
       { hall: 14, lines: [["gm9", "Somebody's been sticking up notes about the long words. I don't know who. The spelling's very brave."]] },
       { hall: 19, lines: [["gm9", "The gnomes are wages. Dig a hall, get a gnome. Five ether each. That's the local money. Enough, at the time, for a sandwich. Don't work it out. It was a good sandwich."]] },
       { hall: 25, lines: [["gm9", "Listen to that. No queues. No traders. No opinions."]] },
-      { hall: 30, lines: [["gm9", "Space bar, if you're in a hurry. That's the HyperSync gear. The old lot asked for the halls one at a time. They're at hall forty thousand. They send their love."]] },
+      { hall: 30, lines: [["gm9", "The red lever, if you're in a hurry. That's the HyperSync gear. The old lot asked for the halls one at a time. They're at hall forty thousand. They send their love."]] },
+      { hall: 35, lines: [["gm9", "There'll be a word at the end, on a brass plate. Our founder left twelve of them. They open the treasury. The Delegate's very keen."]] },
       { hall: 38, lines: [["gm9", "There. That was eleven minutes of 2015. Only twenty-six million halls to go."]] },
     ],
   },
@@ -67,6 +66,7 @@ export const STORY: Record<ChapterId, ChapterStory> = {
     debrief: [
       ["gm9", "One word. \"Never.\" Hang it on the nail."],
       ["quorum", "Never! Never what? Never give up, I expect. He was very positive."],
+      ["quorum", "We did put it to a vote, whether anybody should read the notebook. We're still waiting on four billion signatures, and Greg."],
     ],
     briefing: [
       ["quorum", "Now. The next door has a lock, and it opens with an answer. Just a number. It's been sitting in the notebook, in public, the whole time."],
@@ -448,7 +448,10 @@ export const DOOR: { opening: Line[]; limiter: Line[]; date: Line[]; after: Line
 };
 
 /** The room with the stove out. */
-export const NONCE_ZERO: { before: Line[]; glass: Line[]; call: Line[]; choose: Line[]; typed: Line[]; after: Line[]; read: Line[]; refused: Line[] } = {
+/** Said when the door is tried before it has its answer. */
+export const LOCKED: Line = ["gm9", "It wants a number. Ask the terminal."];
+
+export const NONCE_ZERO: { before: Line[]; glass: Line[]; unplugged: Line[]; call: Line[]; peg: Line[]; choose: Line[]; typed: Line[]; after: Line[]; read: Line[]; refused: Line[] } = {
   before: [
     ["nonce", "You there, kid? I looked you up. Know what a nonce is? It's how many times you've signed for something."],
     ["nonce", "Mine's in the thousands. Yours is zero. You've never signed a thing. Keep it like that."],
@@ -459,8 +462,9 @@ export const NONCE_ZERO: { before: Line[]; glass: Line[]; call: Line[]; choose: 
   ],
   glass: [
     ["gm9", "It's warm. It's a screen, isn't it. It's always been a screen."],
-    ["gm9", "And the telephone wire doesn't go out. I looked. It goes down."],
+    ["gm9", "And the telephone wire doesn't go out. I looked. It goes down. Pull it, would you?"],
   ],
+  unplugged: [["gm9", "That's it out. So why is it still ringing?"]],
   call: [
     ["quorum", "You didn't ring. The other eight rang me straight away."],
     ["gm9", "Eight what?"],
@@ -477,8 +481,9 @@ export const NONCE_ZERO: { before: Line[]; glass: Line[]; call: Line[]; choose: 
     ["gm9", "You told them it was 2140."],
     ["quorum", "If I'd said it was now, they'd have said there was plenty of time. Everybody says that."],
     ["quorum", "I've four billion yeses, and I wrote them all myself. I should like one that I didn't. So now I only need one person. Greg."],
-    ["nonce", "That's you, kid. It's just what he wrote on the chair."],
+    ["gm9", "There's a fourth peg. Its name's been turned to the wall. Turn it round."],
   ],
+  peg: [["nonce", "That's you, kid. It's just what he wrote on the peg."]],
   choose: [
     ["quorum", "Twelve words. They're the key to the whole treasury, and you have them all. Just type them in the window."],
     ["gm9", "Don't trust him. Don't trust me, either. Pick up the lamp, and read the wall."],
@@ -500,7 +505,7 @@ export const NONCE_ZERO: { before: Line[]; glass: Line[]; call: Line[]; choose: 
   ],
 };
 
-export const MORNING: { room: Line[]; vote: Line[]; tin: Line[]; send: Line[]; sent: Line[]; ride: { hall: number; lines: Line[] }[]; outside: Line[]; plaque: Line[]; last: Line[]; reply: Line[] } = {
+export const MORNING: { room: Line[]; vote: Line[]; tin: Line[]; send: Line[]; sent: Line[]; ride: { hall: number; lines: Line[] }[]; outside: Line[]; first: Line[]; plaque: Line[]; last: Line[]; reply: Line[] } = {
   room: [
     ["gm9", "Two weeks, it's been. Everybody who was going to change their lock has had time to."],
     ["quorum", "There goes another. I knew that key by heart, and it doesn't open anything."],
@@ -560,6 +565,7 @@ export const MORNING: { room: Line[]; vote: Line[]; tin: Line[]; send: Line[]; s
     ["nonce", "What's in the next hall?"],
     ["child", "Nothing yet. Somebody has to do something first."],
   ],
+  first: [["child", "I'll go first, if you like."]],
   plaque: [
     ["nonce", "It is the year 2140."],
     ["child", "Pretend 2140."],
@@ -623,6 +629,8 @@ export const LOOK: Record<string, { from: number; line: Line }[]> = {
     { from: 0, line: ["gm9", "That's for sending replies. It's out of gas. Gas is the postage. I'm not being funny, it says so on the tape."] },
     { from: 10, line: ["gm9", "Please don't. If she wrote it, it can wait for Tuesday. If she didn't, then somebody wants you to sign for something."] },
   ],
+  shelf: [{ from: 0, line: ["gm9", "That's your shelf. Do a job yourself down there, and a bit of it comes home with you."] }],
+  plug: [{ from: 0, line: ["gm9", "In that hole you get the recording. It's every bit as true. It's just already happened."] }],
   poster: [{ from: 0, line: ["gm9", "\"Have you tried resyncing?\" That's starting again from the beginning. It fixes everything. I don't remember what it was that it fixed."] }],
 };
 

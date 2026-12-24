@@ -6,6 +6,6 @@ import "@fontsource/ibm-plex-mono/500.css";
 import "@fontsource/ibm-plex-mono/600.css";
 import "@fontsource/patrick-hand/400.css";
 import "./ui/style.css";
-import { boot } from "./game.ts";
+import { frontDoor } from "./together/front-door.ts";
 
-void boot();
+void frontDoor(() => import("./game.ts"));

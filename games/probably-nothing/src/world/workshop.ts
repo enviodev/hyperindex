@@ -3,9 +3,9 @@ import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.j
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { Random } from "../engine/math.ts";
 import { plateTexture, type PlateLook, type TextLine } from "../engine/text.ts";
-import { loadSurfaceMaps } from "./assets.ts";
+import { drawnSurface } from "./drawn-surfaces.ts";
 import { litByHalls } from "./hall-light.ts";
-import { metreUv, patch, toyMaterial, type MaterialId } from "./toys.ts";
+import { metreUv, PALE_EDGES, patch, toyMaterial, type MaterialId } from "./toys.ts";
 
 // Where the wagon and the machines are made. Whatever moves as one is glued into one mesh for each
 // material it has, so a machine of eighty pieces is drawn in a few calls.
@@ -14,29 +14,18 @@ export const PAINT = { red: "#c93c2c", orange: "#e27a34", yellow: "#efb52f", gre
 
 type Glued = "paint" | Exclude<MaterialId, "paint" | "quilt" | "decals" | "glow">;
 
-/** Painted wood that is bare along its edges. Unlike the blocks of the walls, many boxes share one geometry. */
-let wornPaint: Promise<THREE.MeshStandardMaterial> | undefined;
-async function makeWornPaint(): Promise<THREE.MeshStandardMaterial> {
-  const [{ map, normalMap, arm }, wood] = await Promise.all([loadSurfaceMaps("PaintedWood008A"), loadSurfaceMaps("plywood")]);
-  const material = new THREE.MeshStandardMaterial({ map, normalMap, roughnessMap: arm, roughness: 0.58, vertexColors: true, envMapIntensity: 0.6 });
-  material.normalScale.setScalar(0.7);
+/** Painted wood that is paler along its edges. Unlike the blocks of the walls, many boxes share one geometry. */
+let edgedPaint: THREE.MeshStandardMaterial | undefined;
+function makeEdgedPaint(): THREE.MeshStandardMaterial {
+  const material = new THREE.MeshStandardMaterial({ map: drawnSurface("paint"), roughness: 0.75, vertexColors: true, envMapIntensity: 0.6 });
   litByHalls(material);
-  return patch(material, "worn-paint", (shader) => {
-    shader.uniforms["uWood"] = { value: wood.map };
+  return patch(material, "edged-paint", (shader) => {
     shader.vertexShader = shader.vertexShader
       .replace("#include <common>", "#include <common>\nattribute vec4 aBox; attribute vec3 aHalf; varying vec4 vBox; varying vec3 vHalf;")
       .replace("#include <uv_vertex>", "#include <uv_vertex>\nvBox = aBox; vHalf = aHalf;");
     shader.fragmentShader = shader.fragmentShader
-      .replace("#include <common>", "#include <common>\nvarying vec4 vBox; varying vec3 vHalf; uniform sampler2D uWood; float bare;")
-      .replace("#include <color_fragment>", `#include <color_fragment>
-        vec3 side = max(vHalf - abs(vBox.xyz), 0.0);
-        // How far the nearest edge is: the middle one of the three distances.
-        float edge = max(min(side.x, side.y), min(max(side.x, side.y), side.z));
-        float grain = texture2D(map, vMapUv * 0.7 + 0.3).r * 0.6 + texture2D(map, vMapUv * 3.1).r * 0.5;
-        bare = smoothstep(0.009, 0.003, edge + (grain - 0.9) * 0.09 - vBox.w * 0.009);
-        bare = max(bare, smoothstep(0.76 + vBox.w * 0.05, 0.7 + vBox.w * 0.05, grain));
-        diffuseColor.rgb = mix(diffuseColor.rgb, texture2D(uWood, vMapUv).rgb * vec3(1.9, 1.75, 1.5), bare);`)
-      .replace("#include <roughnessmap_fragment>", "#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.85, bare);");
+      .replace("#include <common>", `#include <common>\nvarying vec4 vBox; varying vec3 vHalf;${PALE_EDGES}`)
+      .replace("#include <color_fragment>", "#include <color_fragment>\ndiffuseColor.rgb = paleEdge(diffuseColor.rgb, vBox.xyz, vHalf, min(0.0055, min(vHalf.x, min(vHalf.y, vHalf.z)) * 0.3));");
   });
 }
 
@@ -143,7 +132,7 @@ export class Workbench {
   async glue(): Promise<THREE.Group> {
     const group = new THREE.Group();
     for (const [stuff, pieces] of this.pieces) {
-      const material = stuff === "paint" ? await (wornPaint ??= makeWornPaint()) : await toyMaterial(stuff);
+      const material = stuff === "paint" ? (edgedPaint ??= makeEdgedPaint()) : await toyMaterial(stuff);
       const mesh = new THREE.Mesh(mergeGeometries(pieces)!, material);
       mesh.castShadow = mesh.receiveShadow = true;
       group.add(mesh);
@@ -156,12 +145,12 @@ let glass: THREE.MeshStandardMaterial | undefined;
 /** Jam jars and marble runs. */
 export function glassMaterial(): THREE.MeshStandardMaterial {
   if (glass) return glass;
-  glass = new THREE.MeshStandardMaterial({ color: "#d6efe6", roughness: 0.08, transparent: true, opacity: 0.2, depthWrite: false, side: THREE.DoubleSide, envMapIntensity: 1.6 });
+  glass = new THREE.MeshStandardMaterial({ color: "#d6efe6", roughness: 0.08, transparent: true, opacity: 0.09, depthWrite: false, side: THREE.DoubleSide, envMapIntensity: 0.9 });
   litByHalls(glass);
   return glass;
 }
 
-/** Lettering on paper, card or tin, that faces +z. `glow` keeps it readable in the dark. */
+/** Lettering on paper, card or tin, that faces +z. Sizes are in thousandths of a metre. `glow` keeps it readable in the dark. */
 export class Label {
   readonly mesh: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshStandardMaterial>;
   private readonly width: number;
@@ -176,8 +165,8 @@ export class Label {
     this.mesh.receiveShadow = true;
   }
   private draw(lines: TextLine[]): THREE.Texture {
-    const scale = 512 / Math.max(this.width, this.height);
-    return plateTexture(lines, Math.round(this.width * scale), Math.round(this.height * scale), this.look, this.width * 31);
+    const scale = Math.min(2600, 1024 / Math.max(this.width, this.height));
+    return plateTexture(lines.map((line) => ({ ...line, size: (line.size * scale) / 1000 })), Math.round(this.width * scale), Math.round(this.height * scale), this.look, this.width * 31);
   }
   write(lines: TextLine[]): void {
     const { material } = this.mesh;

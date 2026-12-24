@@ -98,7 +98,7 @@ export class Cart {
 
     this.shownPower = approach(this.shownPower, this.power, 6, dt);
     // Turned down for things close by, the way a hand would do it.
-    const near = clamp((this.lampInWorld.distanceTo(line.toWorld(this.target)) / 11) ** 1.6, 0.14, 1.35);
+    const near = clamp((this.lampInWorld.distanceTo(line.toWorld(this.target)) / 11) ** 1.6, 0.06, 1.35);
     this.light.intensity = LAMP_BRIGHTNESS * this.shownPower * near;
     this.shaft.material.uniforms["uPower"]!.value = this.shownPower;
     this.shaft.material.uniforms["uTime"]!.value = this.time;
@@ -127,14 +127,6 @@ export class Cart {
     const distance = to.length();
     const angle = to.divideScalar(distance).angleTo(this.beamInWorld);
     return clamp(1 - angle / (HALF_ANGLE * 0.62 + 0.12 / distance), 0, 1);
-  }
-
-  /** The same in line space, for the dust, which tests its motes before they are bent. */
-  get lampPosition(): THREE.Vector3 {
-    return this.light.getWorldPosition(new THREE.Vector3());
-  }
-  get lampDirection(): THREE.Vector3 {
-    return this.target.clone().sub(this.lampPosition).normalize();
   }
 
   dispose(): void {

@@ -20,12 +20,19 @@ export interface SaveData {
   /** Words on the picture as well as on the paper. */
   captions: boolean;
   quality: Quality | null;
+  /** Metres from a socket that count as in it. */
+  catchRadius: number;
+  /** Jobs in which the player did something themselves. */
+  byHand: string[];
+  /** Chapters whose keepsake is on its shelf. */
+  keepsakes: string[];
 }
 
 const EMPTY: SaveData = {
   completed: [], answered: [], heard: [],
   read: 0, halls: 0, indexers: 0, eventsIndexed: 0,
   finished: false, music: 0.7, effects: 0.8, voices: 0.9, captions: false, quality: null,
+  catchRadius: 0.35, byHand: [], keepsakes: [],
 };
 
 /** Kept in this browser. Self-custody. */

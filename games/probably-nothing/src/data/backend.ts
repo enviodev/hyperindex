@@ -127,7 +127,7 @@ export class Backend {
   readonly postgres: boolean;
   private isPluggedIn = false;
   private serverAccess: Access;
-  private readonly hasServer: boolean;
+  readonly hasServer: boolean;
   /** Machines the server can run for real from a tape. */
   private readonly tapes: ReadonlySet<string>;
   private readonly accessListeners = new Set<(access: LiveAccess) => void>();

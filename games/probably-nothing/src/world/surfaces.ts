@@ -121,19 +121,6 @@ export function beam(width: number, height: number, depth: number, x = 0, y = 0,
   return geometry;
 }
 
-/** The frame between two halls: posts, a lintel and two braces. */
-export function portalGeometry(thickness: number): THREE.BufferGeometry {
-  const x = HALF_WIDTH - 0.12;
-  const parts = [beam(thickness, 3.2, thickness, -x, 1.6), beam(thickness, 3.2, thickness, x, 1.6), beam(x * 2 + thickness * 1.8, thickness * 1.15, thickness * 1.1, 0, 3.2 + thickness / 2)];
-  for (const side of [-1, 1]) {
-    const brace = beam(thickness * 0.7, 1.15, thickness * 0.6);
-    brace.rotateZ(side * 0.78);
-    brace.translate(side * (x - 0.46), 2.78, 0);
-    parts.push(brace);
-  }
-  return mergeGeometries(parts);
-}
-
 export function sleepersGeometry(): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = [];
   for (let z = 0.4; z < HALL_LENGTH; z += 0.65) parts.push(beam(1.5, 0.1, 0.2, Math.sin(z * 9) * 0.03, 0.05, -z));

@@ -45,6 +45,13 @@ export interface Opening {
   /** Up. In the roof: across the line. */
   height: number;
 }
+export interface Showpiece {
+  side: -1 | 1;
+  into: number;
+  y: number;
+  /** How tall something here may be. */
+  height: number;
+}
 interface Hole {
   side: -1 | 1;
   into: number;
@@ -88,10 +95,14 @@ export interface HallSite {
   along: number;
   /** The walls and the roof are somewhere else. */
   open: boolean;
+  /** No jokes from here on. */
+  quiet: boolean;
   /** Something is going to happen here, and needs the room beside the track. */
   claimed: boolean;
   /** Has something on its shelf. */
   shelved: readonly Bay[];
+  /** Kept for what has to be seen in this hall. */
+  kept: readonly Bay[];
   /** Has something in front of the wall, or belongs to somebody else. */
   taken: readonly Bay[];
 }
@@ -102,9 +113,12 @@ export const FLOOR_FROM = { usually: 1.06, claimed: 1.72 };
 const DOOR = { y: 1.3, width: 1.95, height: 2.6 };
 const LEAST_WEAR = 0.12;
 const isSame = (a: Bay, b: Bay) => a.bay === b.bay && a.side === b.side;
+export const isAmong = (bays: readonly Bay[], bay: Bay) => bays.some((other) => isSame(other, bay));
 export class HallPlan {
   readonly placed: Placed[] = [];
   readonly bulbs: Bulb[] = [];
+  /** How far the tops of the walls lean in, in metres. */
+  lean = 0;
   readonly random: Random;
   readonly site: HallSite;
   /** 0 to 1. A full block has had more feet through it. */
@@ -128,9 +142,10 @@ export class HallPlan {
     this.random = new Random(`${site.data.hash}hall`);
     this.damage = clamp(damage + site.data.fullness * 0.3 + this.random.range(-0.15, 0.15), 0, 1);
     this.start = -site.index * HALL_LENGTH;
-    this.flat.push(...site.shelved);
+    this.flat.push(...site.shelved, ...site.kept, ...site.taken);
+    this.unshown = [...site.kept];
     for (let bay = 0; bay < BAYS; bay++) {
-      for (const side of [-1, 1] as const) if (![...site.shelved, ...site.taken].some((other) => isSame(other, { side, bay }))) this.free.push({ side, bay });
+      for (const side of [-1, 1] as const) if (!isAmong([...site.shelved, ...site.kept, ...site.taken], { side, bay })) this.free.push({ side, bay });
     }
     this.random.shuffle(this.free);
   }
@@ -149,8 +164,12 @@ export class HallPlan {
     });
   }
   /** On the face of the wall. `layer` counts up from the wall, for things on top of things. */
+  /** How far the wall comes in at this height. */
+  leansIn(y: number): number {
+    return this.lean * clamp(y / 3.9, 0, 1) ** 1.6;
+  }
   stickOnWall(decal: Decal, side: number, y: number, into: number, height: number, { layer = 0, ...pose }: Sticking & { layer?: number } = {}): void {
-    this.stick(decal, side * (this.wall - 0.02 - layer * 0.012), y, into, height, { turn: (-side * Math.PI) / 2, ...pose });
+    this.stick(decal, side * (this.wall - 0.02 - layer * 0.012 - this.leansIn(y + height / 2)), y, into, height, { turn: (-side * Math.PI) / 2, ...pose });
   }
   stickOnFloor(decal: Decal, x: number, y: number, into: number, height: number, turn: number): void {
     this.stick(decal, x, y, into, height, { tilt: -Math.PI / 2, turn });
@@ -194,6 +213,21 @@ export class HallPlan {
       return into;
     }
     return null;
+  }
+  private readonly unshown: Bay[];
+  private readonly showpieces: Showpiece[] = [];
+  /** The next place that was kept for something to be seen, on the side that it has to be on if it matters. */
+  showpiece(side?: -1 | 1): Showpiece {
+    const i = this.unshown.findIndex((bay) => !side || bay.side === side);
+    const bay = this.unshown.splice(i, 1)[0];
+    if (i < 0 || !bay) throw new Error(`Hall ${this.site.index} has nowhere left to show anything.`);
+    const spot = { side: bay.side, into: bayZ(bay.bay), y: 1.85, height: 1.1 };
+    this.showpieces.push(spot);
+    return spot;
+  }
+  /** Whether there is something here that a hole would spoil. */
+  isShown(side: number, into: number): boolean {
+    return this.showpieces.some((spot) => spot.side === side && Math.abs(spot.into - into) < 1.6);
   }
   /** Whether a hole goes through the wall here, or within `margin` metres of here. */
   isHole(side: number, into: number, y: number, margin = 0): boolean {

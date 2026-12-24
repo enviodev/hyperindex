@@ -1,3 +1,5 @@
+import { INK } from "./cartoon.ts";
+
 /** Shared by every pass. `uLens` is what turns a direction into a place on the screen. */
 const COMMON = /* glsl */ `
 #define SKY 800.0
@@ -304,7 +306,7 @@ uniform vec2 uNearFar;
 uniform vec3 uFog;
 uniform float uBounce, uMirror, uOcclusion;
 uniform int uShow;
-${COMMON}
+${COMMON}${INK}
 void main() {
   ivec2 here = ivec2(gl_FragCoord.xy);
   vec4 color = texelFetch(tColor, here, 0);
@@ -318,9 +320,16 @@ void main() {
   paint.rgb *= paint.rgb;
   vec3 normal = decodeNormal(surface.xy);
 
+  float isDrawing = smoothstep(0.0, 0.004, max(max(paint.r, paint.g), paint.b));
+  // Fog has already been laid over the scene, so new light and ink have to come through as much of it.
+  float through = uFog.x > 0.0 ? exp(-pow(uFog.x * depth, 2.0)) : uFog.z > 0.0 ? 1.0 - smoothstep(uFog.y, uFog.z, depth) : 1.0;
+  float metalness = surface.w;
+  vec4 bounced = vec4(0.0, 0.0, 0.0, 1.0);
+  #ifdef TRACED
   ivec2 last = textureSize(tHalfDepth, 0) - 1;
   vec2 at = vUv * vec2(last + 1) - 0.5, part = fract(at);
-  vec4 bounced = vec4(0.0), mirrored = vec4(0.0);
+  bounced = vec4(0.0);
+  vec4 mirrored = vec4(0.0);
   float total = 0.0;
   for (int i = 0; i < 4; i++) {
     ivec2 corner = ivec2(i & 1, i >> 1), pixel = clamp(ivec2(floor(at)) + corner, ivec2(0), last);
@@ -335,14 +344,14 @@ void main() {
   mirrored /= total;
 
   vec3 eye = normalize(-viewPosition(vUv, 1.0));
-  float facing = clamp(dot(normal, eye), 0.0, 1.0), roughness = surface.z, metalness = surface.w;
+  float facing = clamp(dot(normal, eye), 0.0, 1.0), roughness = surface.z;
   // Karis' fit of how much light a rough surface sends back towards the eye.
   vec4 r = roughness * vec4(-1.0, -0.0275, -0.572, 0.022) + vec4(1.0, 0.0425, 1.04, -0.04);
   float a004 = min(r.x * r.x, exp2(-9.28 * facing)) * r.x + r.y;
   vec2 fit = vec2(-1.04, 1.04) * a004 + r.zw;
   vec3 shine = mix(vec3(0.04), paint.rgb, metalness) * fit.x + fit.y;
   // Black paint is a lamp, a screen or a hole. None of them reflect here.
-  shine *= smoothstep(0.0, 0.004, max(max(paint.r, paint.g), paint.b));
+  shine *= isDrawing;
 
   float open = mix(1.0, bounced.a, uOcclusion);
   // Lamps throw soft light round corners, so they too get darker in a crevice, only less.
@@ -350,15 +359,22 @@ void main() {
   color.rgb *= mix(mix(0.45, 1.0, contact), contact, ambientShareOf(paint.w));
   float rough = smoothstep(0.55, 0.8, roughness);
   vec3 light = paint.rgb * (1.0 - metalness) * bounced.rgb * uBounce + shine * mix(mirrored.rgb, bounced.rgb, rough) * uMirror;
-  // Fog has already been laid over the scene, so the new light has to come through as much of it.
-  float through = uFog.x > 0.0 ? exp(-pow(uFog.x * depth, 2.0)) : uFog.z > 0.0 ? 1.0 - smoothstep(uFog.y, uFog.z, depth) : 1.0;
   colorOut.rgb = color.rgb + light * through;
+  #endif
+  if (isDrawing > 0.5) {
+    // Shade is plum: a painter changes the colour there, and does not only add black.
+    float lit = luminanceOf(colorOut.rgb) / max(luminanceOf(paint.rgb), 0.02);
+    float shade = (1.0 - smoothstep(0.04, 0.42, lit)) * (1.0 - metalness) * through;
+    colorOut.rgb *= mix(vec3(1.0), vec3(1.04, 0.92, 1.42), shade);
+    // The ink is brown and never black: a darker crayon of the same colour.
+    float ink = inkAt(vUv, depth, normal, viewPosition(vUv, depth)) * uInk * mix(0.3, 1.0, through);
+    colorOut.rgb = mix(colorOut.rgb, colorOut.rgb * vec3(0.16, 0.1, 0.1) + vec3(0.0035, 0.0018, 0.0015), ink);
+  }
   // Film gives up on what is this bright, and unbounded it would drown the picture in bloom.
   float glare = max(luminanceOf(colorOut.rgb) - 1.5, 0.0);
   colorOut.rgb *= (luminanceOf(colorOut.rgb) - glare + glare / (1.0 + glare / 2.0)) / max(luminanceOf(colorOut.rgb), 1e-4);
   if (uShow == 1) colorOut.rgb = bounced.rgb;
   if (uShow == 2) colorOut.rgb = vec3(bounced.a);
-  if (uShow == 3) colorOut.rgb = mirrored.rgb;
   if (uShow == 4) colorOut.rgb = normal * 0.5 + 0.5;
   if (uShow == 5) colorOut.rgb = paint.rgb;
 }

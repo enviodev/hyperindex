@@ -6,6 +6,7 @@ import type { Input } from "./engine/input.ts";
 import type { Voices } from "./engine/voices.ts";
 import type { Save } from "./save.ts";
 import type { Talk } from "./story/talk.ts";
+import type { Together } from "./together/together.ts";
 
 /** What every place in the game shares. */
 export interface Services {
@@ -16,6 +17,8 @@ export interface Services {
   talk: Talk;
   backend: Backend;
   save: Save;
+  /** Other people: lamps in links, postcards and company on the line. */
+  together: Together;
   /** Something faint for metal to reflect. */
   environment: THREE.Texture;
 }

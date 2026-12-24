@@ -1,0 +1,190 @@
+import * as THREE from "three";
+import type { GameAudio } from "../engine/audio.ts";
+import { approach, clamp, smoothstep } from "../engine/math.ts";
+import { canvasTexture, FONTS } from "../engine/text.ts";
+import { litByHalls } from "../world/hall-light.ts";
+import { wrap } from "../world/screen.ts";
+import type { Wagon } from "../world/wagon.ts";
+import { board, Label, PAINT, put, scrap, turned, Workbench } from "../world/workshop.ts";
+
+const SIZE = { width: 0.42, height: 0.3 };
+const PIXELS = 2000;
+/** On the aerial of the radio, facing the driver, and further in where the picture is narrow. */
+const PEGGED = { at: new THREE.Vector3(-0.45, 1.225, -0.8), narrowX: -0.245, tilt: -0.24, lean: 0.035 };
+const FLIGHT_SECONDS = 0.55;
+const TICK_SECONDS = 0.35;
+/** Where the flag on the red lever is when it is up. */
+const FLAG = { x: -0.5, y: 1.06, z: -0.42 };
+
+/** What to do, on a piece of paper that is torn off the printer and pegged where the driver can read it. */
+export class Slip {
+  private readonly paper = new THREE.Group();
+  private readonly flag: THREE.Group;
+  private readonly label: Label;
+  private readonly canvas = document.createElement("canvas");
+  private readonly texture: THREE.CanvasTexture;
+  private readonly sheet: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
+  private readonly from: THREE.Vector3;
+  private readonly sounds: Pick<GameAudio, "bell" | "key" | "strike" | "plate">;
+  private words: { what: string; joke: string } = { what: "", joke: "" };
+  private ticks: { text: string; age: number }[] = [];
+  /** 0 is in the printer, 1 is on its peg. */
+  private out = 0;
+  private isWanted = false;
+  private flagUp = 0;
+  private time = 0;
+
+  static async load(wagon: Wagon, sounds: Slip["sounds"]): Promise<Slip> {
+    const peg = new Workbench("peg").add("wood", put(board(0.022, 0.075, 0.014, 0.004), -0.007, 0, 0.012, { lean: 0.04 })).add("wood", put(board(0.022, 0.075, 0.014, 0.004), 0.007, 0, -0.006, { lean: -0.03 })).add("gold", put(turned(0.007, 0.007, 0.03, 10), 0, 0.004, 0.004, { lean: Math.PI / 2 }), "#b9b2a2");
+    const stick = new Workbench("flag").add("wood", put(turned(0.006, 0.006, 0.3, 10), 0, 0.02, 0)).add("paint", put(turned(0.012, 0.012, 0.02, 12), 0, 0.17, 0), PAINT.yellow);
+    return new Slip(wagon, sounds, await peg.glue(), await stick.glue());
+  }
+  private constructor(wagon: Wagon, sounds: Slip["sounds"], peg: THREE.Group, flag: THREE.Group) {
+    this.sounds = sounds;
+    [this.canvas.width, this.canvas.height] = [SIZE.width * PIXELS, SIZE.height * PIXELS];
+    this.texture = canvasTexture(this.canvas);
+    const geometry = new THREE.PlaneGeometry(SIZE.width, SIZE.height, 6, 12);
+    const position = geometry.getAttribute("position");
+    // It remembers the roll it came off: its lower edge curls forward.
+    for (let i = 0; i < position.count; i++) position.setZ(i, 0.05 * clamp(0.5 - position.getY(i) / SIZE.height, 0, 1) ** 3);
+    geometry.computeVertexNormals();
+    const material = new THREE.MeshStandardMaterial({ map: this.texture, roughness: 0.95, side: THREE.DoubleSide, emissive: "#fff", emissiveMap: this.texture, emissiveIntensity: 0.34, envMapIntensity: 0.4 });
+    litByHalls(material);
+    this.sheet = new THREE.Mesh(geometry, material);
+    this.sheet.castShadow = this.sheet.receiveShadow = true;
+    peg.position.set(0, SIZE.height / 2 + 0.008, 0);
+    this.paper.add(this.sheet, peg);
+    this.paper.visible = false;
+    this.from = wagon.printer.group.position.clone().add(new THREE.Vector3(0, 0.12, 0));
+
+    this.flag = flag;
+    this.label = new Label([{ text: "OFF WE GO", size: 34, font: FONTS.hand, weight: 400 }], 0.17, 0.062, { background: PAINT.yellow, ink: "#2b211a" }, 0.3);
+    this.label.mesh.position.set(0.088, 0.125, 0.002);
+    this.label.mesh.material.side = THREE.DoubleSide;
+    flag.add(this.label.mesh);
+    flag.visible = false;
+    wagon.body.add(this.paper, flag);
+    this.draw();
+  }
+
+  /** Off the printer and onto the peg, with an empty box for each of `ticks`. */
+  print(words: { what: string; joke: string }, ticks: readonly string[], isQuiet: boolean): void {
+    this.words = words;
+    this.ticks = isQuiet ? [] : ticks.map((text) => ({ text, age: -1 }));
+    this.isWanted = true;
+    this.out = 0;
+    this.sounds.key();
+    if (!isQuiet) this.sounds.bell(0.35);
+    this.draw();
+  }
+  tick(index: number): void {
+    const box = this.ticks[index];
+    if (!box) return;
+    box.age = 0;
+    this.sounds.strike();
+  }
+  /** Off its peg. `isProud` is with a chord. */
+  takeOff(isProud: boolean): void {
+    this.isWanted = false;
+    if (isProud) this.sounds.plate();
+  }
+
+  /** The flag on the red lever says that it may be pulled, and waves when the wagon is about to go on by itself. */
+  update(dt: number, { mayLeave, rollsOnIn }: { mayLeave: boolean; rollsOnIn: number }, isNarrow: boolean): void {
+    this.time += dt;
+    this.out = clamp(this.out + (this.isWanted ? dt : -dt) / FLIGHT_SECONDS, 0, 1);
+    const { paper, flag } = this;
+    paper.visible = this.out > 0;
+    const t = smoothstep(0, 1, this.out);
+    // It leaves over the front, so that whoever has read it can see it go.
+    const peg = PEGGED.at.clone();
+    if (isNarrow) peg.x = PEGGED.narrowX;
+    const start = this.isWanted ? this.from : new THREE.Vector3(peg.x - 0.2, peg.y - 0.5, peg.z);
+    paper.position.lerpVectors(start, peg, t).y += Math.sin(t * Math.PI) * 0.16;
+    paper.rotation.set(PEGGED.tilt + (1 - t) * 0.6, 0, PEGGED.lean + (1 - t) * 0.5 + Math.sin(this.time * 1.7) * 0.006);
+    paper.scale.setScalar(0.3 + 0.7 * t);
+    let changed = false;
+    for (const box of this.ticks) {
+      if (box.age < 0 || box.age > TICK_SECONDS) continue;
+      box.age += dt;
+      changed = true;
+    }
+    if (changed) this.draw();
+
+    this.flagUp = approach(this.flagUp, mayLeave ? 1 : 0, 7, dt);
+    flag.visible = this.flagUp > 0.02;
+    flag.position.set(FLAG.x, FLAG.y - (1 - this.flagUp) * 0.34, FLAG.z);
+    flag.rotation.z = 0.05 + (rollsOnIn < 5 ? Math.sin(this.time * 9) * 0.22 : Math.sin(this.time * 1.4) * 0.02);
+  }
+
+  private draw(): void {
+    const { width, height } = this.canvas;
+    const context = this.canvas.getContext("2d")!;
+    context.fillStyle = "#f6ecd0";
+    context.fillRect(0, 0, width, height);
+    context.fillStyle = "rgba(150,115,60,.16)";
+    for (let y = 60; y < height; y += 52) context.fillRect(0, y, width, 3);
+    context.textAlign = "left";
+    context.textBaseline = "alphabetic";
+    const margin = 46;
+    const fits = (text: string, size: number) => {
+      context.font = `400 ${size}px ${FONTS.hand}`;
+      return wrap(context, text, width - margin * 2);
+    };
+    const hasTicks = this.ticks.length > 0;
+    const room = height - 82 - (hasTicks ? 150 : 20);
+    let size = 148;
+    let [what, joke] = [fits(this.words.what, size), fits(this.words.joke, 62)];
+    while (what.length * size * 0.98 + joke.length * 62 + 26 > room && size > 70) what = fits(this.words.what, (size -= 6));
+    let y = 74 + size * 0.72;
+    context.fillStyle = "#2a1d14";
+    context.font = `400 ${size}px ${FONTS.hand}`;
+    for (const line of what) {
+      context.fillText(line, margin, y);
+      y += size * 0.98;
+    }
+    y += 62 - size * 0.62;
+    joke = fits(this.words.joke, 62);
+    context.fillStyle = "#8b4a2c";
+    for (const line of joke) {
+      context.fillText(line, margin, y);
+      y += 62;
+    }
+    for (const [i, { text, age }] of this.ticks.entries()) this.box(context, margin + 8 + i * 176, height - 146, text, age);
+    this.texture.needsUpdate = true;
+  }
+  private box(context: CanvasRenderingContext2D, x: number, y: number, text: string, age: number): void {
+    const side = 104;
+    context.lineJoin = context.lineCap = "round";
+    context.strokeStyle = "#2a1d14";
+    context.lineWidth = 8;
+    context.strokeRect(x, y, side, side);
+    context.fillStyle = "rgba(42,29,20,.45)";
+    context.textAlign = "center";
+    context.font = `400 78px ${FONTS.hand}`;
+    context.fillText(text, x + side / 2, y + side * 0.78);
+    context.textAlign = "left";
+    if (age < 0) return;
+    // In crayon, and it doesn't stay inside.
+    const strokes = [[x + 18, y + 48], [x + 48, y + 90], [x + 124, y - 26]] as const;
+    const part = clamp(age / TICK_SECONDS, 0, 1);
+    context.strokeStyle = "#d1402f";
+    context.lineWidth = 22;
+    context.beginPath();
+    context.moveTo(...strokes[0]);
+    for (const [i, [from, to]] of [[0, 0.3], [0.3, 1]].entries()) {
+      const share = clamp((part - from!) / (to! - from!), 0, 1);
+      const [a, b] = [strokes[i]!, strokes[i + 1]!];
+      if (share > 0) context.lineTo(a[0] + (b[0] - a[0]) * share, a[1] + (b[1] - a[1]) * share);
+    }
+    context.stroke();
+  }
+
+  dispose(): void {
+    scrap(this.paper);
+    scrap(this.flag);
+    this.sheet.material.dispose();
+    this.texture.dispose();
+    this.label.dispose();
+  }
+}

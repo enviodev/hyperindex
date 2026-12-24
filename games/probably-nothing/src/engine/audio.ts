@@ -551,6 +551,13 @@ export class GameAudio {
     this.playToy(this.toys.toot, { volume: volume * 0.36 * (1 - far * 0.8), below });
     if (far) this.playToy(this.toys.toot, { volume: volume * far * 0.45, below, at: this.now + far * 0.09, to: this.hall });
   }
+  /** The wagon comes down on its axle. */
+  thump(): void {
+    this.playToy(this.toys.felt, { volume: 0.9, pitch: 0.62 });
+    this.playToy(this.toys.box, { volume: 0.7, pitch: 0.55, at: this.now + 0.006 });
+    // Everything on it jumps.
+    this.rattle(6, 0.35, "wood");
+  }
   /** Something lands: `mass` in kilograms, `speed` in metres a second. Heavy is low, and hard is bright. */
   impact(mass: number, speed: number, madeOf: toys.MadeOf = "wood", pan = 0): void {
     const volume = clamp(speed / 6, 0, 1) ** 1.3 * clamp((mass / 0.2) ** 0.25, 0.4, 1.4) * 0.6;

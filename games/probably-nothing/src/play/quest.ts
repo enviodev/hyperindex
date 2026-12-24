@@ -5,6 +5,7 @@ import type { Line } from "../story/script.ts";
 import type { Talk } from "../story/talk.ts";
 import { HALL_LENGTH } from "../world/hall-light.ts";
 import type { Hands, Task } from "./hands.ts";
+import type { Slip } from "./slip.ts";
 
 /** What there is to do next, for the duck and for a game that plays itself. Points are in line space. */
 export type Act =
@@ -14,8 +15,10 @@ export type Act =
   | { do: "wait" };
 export interface Step {
   id: string;
-  /** Said plainly to somebody who is stuck. */
-  hint: Line | null;
+  /** Said to somebody who is stuck, in place of what the slip says. Null: nothing is. */
+  hint?: Line | null;
+  /** What stands in its box on the slip. A step without one, such as watching what comes of it, has no box. */
+  tick?: string;
   isDone(): boolean;
   act(): Act;
   begin?(): void;
@@ -26,8 +29,11 @@ export interface Stage {
   talk: Talk;
   /** Multiplied with the speed of the wagon, by whoever is holding it back: 0 stops it. */
   brakes: Map<string, number>;
+  /** The piece of paper that says what to do. */
+  slip?: Pick<Slip, "print" | "tick" | "takeOff">;
 }
 export interface Job {
+  /** Its chapter first: `dao-lever`. */
   id: string;
   /** The halls that are kept clear for it, both included. */
   claims: [from: number, to: number];
@@ -35,10 +41,14 @@ export interface Job {
   stopAt: number | null;
   /** Halls whose lines may still be playing when it starts. */
   opening?: number[];
-  slip: string;
+  slip: { what: string; joke: string };
+  /** No bell, no ticks and no chord, for what isn't a game. */
+  isQuiet?: true;
   steps: Step[];
   ending: Line | null;
   load(ride: Ride): Promise<void>;
+  /** Somebody has gone on without doing it, or without finishing: everything stands as if it were done, in silence. */
+  leave(): void;
   /** Every frame, before it starts and after it ends too. */
   update(dt: number): void;
   dispose(): void;
@@ -59,6 +69,12 @@ const ROLL_ON_IDLE = 44;
 const ROLL_ON = 118;
 /** A slip waits this long for whoever is still talking. */
 const PATIENCE = 1.5;
+/** Seconds that the edge of a thing shows where it goes, as its turn comes. */
+const SHOWS_PLACE = 2;
+/** Seconds after the slip until it is said that nobody has to. */
+const MAY_LEAVE_AFTER = 2;
+/** The fast gear isn't a way out by accident: whoever held it down when the wagon stopped wants to see what this is. */
+const FAST_IGNORED = 3;
 const HOP_SECONDS = 0.4;
 
 /** What to do for somebody who has touched nothing for this long. */
@@ -82,7 +98,9 @@ export class Quests {
   private active: { job: Job; index: number; touchesBefore: number; touchesAtStep: number } | null = null;
   private stood = 0;
   private idle = 0;
-  private hasSlip = false;
+  /** Seconds since the slip was printed. Null before that. */
+  private slipAge: number | null = null;
+  private hasShownPlace = false;
   private hinted = false;
   private wiggleIn = 0;
   private helpIn = 0;
@@ -121,6 +139,32 @@ export class Quests {
     if (act?.do === "carry" && held.verb === "carry" && held.sockets.includes(act.to)) return act.to.on.localToWorld(act.to.at.clone());
     return new THREE.Vector3(0, 1.4, this.wagon.z - 3.5);
   }
+  /** What everybody looks at: what is held, or what comes next. Null: the job as a whole. */
+  get lookAt(): THREE.Vector3 | null {
+    const { hands } = this.stage;
+    if (hands.held) return hands.pointOf(hands.held);
+    const act = this.current?.step.act();
+    if (!act || act.do === "wait") return null;
+    return act.do === "shine" ? act.at : hands.pointOf(act.grip);
+  }
+  /** Whether the red lever says so: nobody has to do this. */
+  get mayLeave(): boolean {
+    return this.active !== null && this.active.job.stopAt !== null && (this.slipAge ?? 0) > MAY_LEAVE_AFTER;
+  }
+  /** Seconds until the wagon goes on by itself, as things are now. */
+  get rollsOnIn(): number {
+    if (!this.active || this.active.job.stopAt === null || this.stage.hands.held) return Infinity;
+    return Math.min(ROLL_ON_IDLE - this.idle, (this.wasTouched ? ROLL_ON : ROLL_ON_IDLE) - this.stood);
+  }
+  /** Goes on without it. With the fast gear, not at once. */
+  leave(byKey = false): void {
+    if (!this.active || (byKey && this.stood < FAST_IGNORED)) return;
+    this.stage.hands.letGo();
+    this.finish(false);
+  }
+  private get wasTouched(): boolean {
+    return this.active !== null && this.stage.hands.touches > this.active.touchesBefore;
+  }
   /** Whoever helps, from where she sits. Null: things move by themselves. */
   set helper(object: THREE.Object3D | null) {
     this.duck.sitsOn(object);
@@ -149,11 +193,11 @@ export class Quests {
     const { touches } = this.stage.hands;
     this.active = { job, index: 0, touchesBefore: touches, touchesAtStep: touches };
     this.stood = this.idle = 0;
-    this.hasSlip = false;
+    this.slipAge = null;
     this.beginStep();
   }
   private beginStep(): void {
-    this.hinted = false;
+    this.hinted = this.hasShownPlace = false;
     this.wiggleIn = 0;
     this.current?.step.begin?.();
   }
@@ -163,33 +207,55 @@ export class Quests {
       const { active } = this;
       if (hands.touches > active.touchesAtStep) this.byHand.add(active.job.id);
       active.touchesAtStep = hands.touches;
+      const { steps } = active.job;
+      if (this.slipAge !== null && steps[active.index]!.tick !== undefined) this.stage.slip?.tick(ticksIn(steps.slice(0, active.index)).length);
       if (++active.index >= active.job.steps.length) return this.finish(true);
       this.beginStep();
     }
   }
   private finish(says: boolean): void {
-    const { job } = this.active!;
+    const { job, index } = this.active!;
+    const { hands, slip } = this.stage;
+    const isDone = index >= job.steps.length;
+    if (!isDone) job.leave();
     this.active = null;
     this.next++;
+    hands.breathing = [];
+    slip?.takeOff(isDone && !job.isQuiet);
     this.onFinished?.(job, this.byHand.has(job.id));
     if (says && job.ending) void this.stage.talk.say([job.ending]);
   }
 
+  private printSlip(): void {
+    const { slip } = this.stage;
+    const { job, index } = this.active!;
+    slip?.print(job.slip, ticksIn(job.steps), job.isQuiet ?? false);
+    // Whoever is quick has done some of it before the wagon has quite stopped.
+    for (const done of ticksIn(job.steps.slice(0, index)).keys()) slip?.tick(done);
+  }
   /** Standing there, or rolling along with it. */
   private wait(dt: number): void {
     const { hands, talk } = this.stage;
     const { job, step } = this.current!;
     this.stood += dt;
-    if (!this.hasSlip) {
-      if (talk.busy && (job.opening || this.stood < PATIENCE)) return;
-      this.hasSlip = true;
-      talk.printer?.print("TO DO", job.slip);
+    const act = step.act();
+    if (this.slipAge === null) {
+      // It says what to do, so it waits until that can be done.
+      if (act.do === "wait" || (talk.busy && (job.opening || this.stood < PATIENCE))) return;
+      this.slipAge = 0;
+      void talk.say([instruction(job)]);
+      this.printSlip();
     }
+    this.slipAge += dt;
     this.idle = hands.untouchedFor === 0 || hands.held ? 0 : this.idle + dt;
-    const wasTouched = hands.touches > this.active!.touchesBefore;
+    const { wasTouched } = this;
     if (job.stopAt !== null && rollsOn({ idle: this.idle, stood: this.stood, wasTouched, isHolding: hands.held !== null })) return this.finish(true);
 
-    const act = step.act();
+    hands.breathing = "grip" in act ? [act.grip] : [];
+    if (act.do === "carry" && !this.hasShownPlace) {
+      this.hasShownPlace = true;
+      hands.showPlace(act, SHOWS_PLACE);
+    }
     const help = helpFor(this.idle, act.do);
     if (help !== "help") this.helpIn = 0;
     if (help === "nothing" || hands.held) return;
@@ -198,9 +264,10 @@ export class Quests {
       this.wiggleIn = 3;
       hands.wiggle(act.grip);
     }
-    if (help !== "wiggle" && !this.hinted) {
+    if (help === "hint" && !this.hinted) {
       this.hinted = true;
-      if (step.hint) void talk.say([step.hint]);
+      const hint = step.hint === undefined && act.do !== "wait" ? instruction(job) : step.hint;
+      if (hint) void talk.say([hint]);
     }
     if (help !== "help" || act.do === "wait") return;
     if (act.do === "shine") return hands.shineAt(act.at, dt);
@@ -210,6 +277,9 @@ export class Quests {
     hands.help(act);
   }
 }
+
+const ticksIn = (steps: Step[]): string[] => steps.flatMap(({ tick }) => tick ?? []);
+const instruction = ({ slip }: Job): Line => ["gm9", slip.what];
 
 /** Hops from where she sits onto whatever has to be done, and back. */
 class Helper {

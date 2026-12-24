@@ -23,12 +23,9 @@ export const RIDE_NOTES: Record<ChapterId, { hall: number; note: Note }[]> = {
     note(30, "green", "NOT FINANCIAL ADVICE", "What they say just before giving you some."),
   ],
   genesis: [
-    note(1, "yellow", "BLOCK", "A box of things people did. When it's ready they glue the lid on. Forever. Even the typos."),
-    note(6, "pink", "TRANSACTION", "One thing somebody did. Like \"I gave Sam two pounds.\" It has three sylables so it sounds like work."),
-    note(12, "blue", "WALLET", "Doesn't have money in it! It has your KEYS in it. The money stays in the big notebook. I know."),
+    note(5, "pink", "TRANSACTION", "One thing somebody did. Like \"I gave Sam two pounds.\" It has three sylables so it sounds like work."),
+    note(10, "yellow", "BLOCKCHAIN", "A block is a box of things people did. Each points at the one before."),
     note(18, "green", "MINER", "Makes the next block and gets paid for it. No digging. They just liked the hats."),
-    note(24, "yellow", "HASH", "A fingerprint for a box. Change one comma and it's a totally different fingerprint."),
-    note(33, "pink", "BLOCKCHAIN", "Every box has the last box's fingerprint inside. So you can't sneak back and swap one. That's the WHOLE trick."),
   ],
   dao: [
     note(2, "blue", "DAO", "A club with no boss. It means Decentralised Autonomous Organisation, which is a club with no boss."),
@@ -115,6 +112,7 @@ export const RIDE_NOTES: Record<ChapterId, { hall: number; note: Note }[]> = {
 
 /** Stuck on things in the room. Keyed by what they are stuck to. */
 export const ROOM_NOTES: Record<string, Note> = {
+  notebook: { title: "BLOCKCHAIN", text: "One notebook. Everybody has the same copy. You can't rub things out. Go on. Try.", color: "yellow" },
   terminal: { title: "TERMINAL", text: "Ask it a question about the notebook. You pick three things. You can't break it. I tried.", color: "yellow" },
   phone: { title: "TELEPHONE", text: "When it rings it's the man with the long words. He means well. I think.", color: "pink" },
   door: { title: "THE MINE", text: "Opens when you've got the answer. Then you ride and look at things. That's the game.", color: "green" },

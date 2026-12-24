@@ -27,11 +27,28 @@ const LENS_SHADER = {
     float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
     /** Hable's curve: a soft toe that keeps detail in the dark, and a long shoulder for lamps. */
     vec3 film(vec3 x) { return (x * (0.22 * x + 0.03) + 0.002) / (x * (0.22 * x + 0.3) + 0.06) - 0.0333; }
+    // Lines come from one depth a pixel, so they have stairs that multisampling cannot see. This is the
+    // short form of FXAA: where brightness jumps, blend along the edge and never across it.
+    float level(vec3 c) { return sqrt(min(dot(c, vec3(0.3, 0.59, 0.11)) * uExposure, 1.0)); }
+    vec3 withoutStairs(vec2 uv) {
+      vec2 pixel = 1.0 / vec2(textureSize(tDiffuse, 0));
+      vec3 middle = texture2D(tDiffuse, uv).rgb;
+      float nw = level(texture2D(tDiffuse, uv + vec2(-1.0, 1.0) * pixel).rgb), ne = level(texture2D(tDiffuse, uv + pixel).rgb);
+      float sw = level(texture2D(tDiffuse, uv - pixel).rgb), se = level(texture2D(tDiffuse, uv + vec2(1.0, -1.0) * pixel).rgb);
+      float here = level(middle), low = min(here, min(min(nw, ne), min(sw, se))), high = max(here, max(max(nw, ne), max(sw, se)));
+      if (high - low < max(0.04, high * 0.125)) return middle;
+      vec2 along = vec2(sw + se - nw - ne, nw + sw - ne - se);
+      float reduce = max((nw + ne + sw + se) * 0.03125, 0.0078125);
+      along = clamp(along / (min(abs(along.x), abs(along.y)) + reduce), -8.0, 8.0) * pixel;
+      vec3 close = 0.5 * (texture2D(tDiffuse, uv - along / 6.0).rgb + texture2D(tDiffuse, uv + along / 6.0).rgb);
+      vec3 wide = 0.5 * close + 0.25 * (texture2D(tDiffuse, uv - along * 0.5).rgb + texture2D(tDiffuse, uv + along * 0.5).rgb);
+      float wideLevel = level(wide);
+      return wideLevel < low || wideLevel > high ? close : wide;
+    }
     void main() {
       vec2 fromCenter = vUv - 0.5;
       float edge = dot(fromCenter, fromCenter);
-      vec2 shift = fromCenter * edge * 0.003;
-      vec3 color = vec3(texture2D(tDiffuse, vUv + shift).r, texture2D(tDiffuse, vUv).g, texture2D(tDiffuse, vUv - shift).b);
+      vec3 color = withoutStairs(vUv);
       color = min(color, 8.0) * uExposure * (1.0 - smoothstep(0.12, 0.6, edge) * uVignette);
 
       // Half by the brightness and half by channel: lamps go cream, and paint keeps its colour.
@@ -44,13 +61,13 @@ const LENS_SHADER = {
 
       color = mix(color * 12.92, 1.055 * pow(color, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, color));
       // Honey in the shadows and cream in the lights.
-      float level = dot(color, vec3(0.3, 0.59, 0.11));
-      color += vec3(0.022, 0.012, 0.010) * (1.0 - level) * (1.0 - level) * smoothstep(0.0, 0.08, level);
-      color *= mix(vec3(1.0), vec3(1.025, 1.0, 0.955), smoothstep(0.1, 0.8, level));
-      color = mix(vec3(level), color, 1.14);
-      color = mix(color, vec3(level) * vec3(0.93, 1.0, 0.98), uGrey);
+      float tone = dot(color, vec3(0.3, 0.59, 0.11));
+      color += vec3(0.022, 0.012, 0.010) * (1.0 - tone) * (1.0 - tone) * smoothstep(0.0, 0.08, tone);
+      color *= mix(vec3(1.0), vec3(1.025, 1.0, 0.955), smoothstep(0.1, 0.8, tone));
+      color = mix(vec3(tone), color, 1.14);
+      color = mix(color, vec3(tone) * vec3(0.93, 1.0, 0.98), uGrey);
       // Film grain sits in the shadows, but not in black.
-      color += (hash(vUv * 913.0 + fract(uTime)) - 0.5) * uGrain * (1.0 - level * 0.8) * smoothstep(0.0, 0.1, level + 0.02);
+      color += (hash(vUv * 913.0 + fract(uTime)) - 0.5) * uGrain * (1.0 - tone * 0.8) * smoothstep(0.0, 0.1, tone + 0.02);
       gl_FragColor = vec4(color * uFade, 1.0);
     }
   `,
@@ -60,15 +77,14 @@ export type Quality = "low" | "medium" | "high";
 interface Look {
   pixels: number;
   shadows: number;
-  /** Null draws the scene as it is. */
-  rays: RaytraceSettings | null;
+  rays: RaytraceSettings;
   /** Samples of the blur outside the focus. */
   focusTaps: number;
   bloom: boolean;
 }
 const LOOK: Record<Quality, Look> = {
-  low: { pixels: 0.75, shadows: 512, rays: null, focusTaps: 0, bloom: false },
-  medium: { pixels: 1, shadows: 1024, rays: { rays: 2, raySteps: 8, mirrorSteps: 10, smoothing: 3, samples: 2 }, focusTaps: 14, bloom: true },
+  low: { pixels: 1, shadows: 1024, rays: { rays: 0, raySteps: 0, mirrorSteps: 0, smoothing: 0, samples: 4 }, focusTaps: 8, bloom: false },
+  medium: { pixels: 1, shadows: 1024, rays: { rays: 2, raySteps: 8, mirrorSteps: 10, smoothing: 3, samples: 4 }, focusTaps: 14, bloom: true },
   high: { pixels: 1.5, shadows: 2048, rays: { rays: 4, raySteps: 10, mirrorSteps: 18, smoothing: 3, samples: 4 }, focusTaps: 24, bloom: true },
 };
 /** However sharp the screen, more pixels than this don't fit in a frame. A little over 1080p. */
@@ -80,8 +96,8 @@ export class Gfx {
   scene = new THREE.Scene();
   /** The finished picture in linear light, before the lens. */
   private readonly picture = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType });
-  private rays: Raytrace | null = null;
-  private blur: Focus | null = null;
+  private rays!: Raytrace;
+  private blur!: Focus;
   private bloom: UnrealBloomPass | null = null;
   private readonly lens = new THREE.ShaderMaterial({ ...LENS_SHADER, depthTest: false, depthWrite: false, toneMapped: false });
   private readonly screen = new FullScreenQuad(this.lens);
@@ -117,8 +133,8 @@ export class Gfx {
     this.rays?.dispose();
     this.blur?.dispose();
     this.bloom?.dispose();
-    this.rays = look.rays && new Raytrace(look.rays, this.renderer.extensions.has("EXT_color_buffer_float"));
-    this.blur = look.focusTaps > 0 ? new Focus(look.focusTaps) : null;
+    this.rays = new Raytrace(look.rays, this.renderer.extensions.has("EXT_color_buffer_float"));
+    this.blur = new Focus(look.focusTaps);
     this.bloom = look.bloom ? new UnrealBloomPass(new THREE.Vector2(256, 256), 0.13, 0.6, 0.9) : null;
     this.resize();
     this.onQuality?.(look.shadows);
@@ -141,26 +157,30 @@ export class Gfx {
     this.camera.updateProjectionMatrix();
   }
 
-  /** Has the shaders of a scene ready before anybody sees it. */
-  async compile(scene: THREE.Scene, camera: THREE.PerspectiveCamera): Promise<void> {
-    const { renderer } = this;
-    if (this.rays) return this.rays.compile(renderer, scene, camera);
-    renderer.setRenderTarget(this.picture);
-    const compiled = renderer.compileAsync(scene, camera);
-    renderer.setRenderTarget(null);
-    await compiled;
+  /** Has everything in a scene ready before anybody sees it: shaders, shadows, and textures on the graphics card. Call it while the picture is black. */
+  async prepare(scene: THREE.Scene): Promise<void> {
+    const { renderer, camera } = this;
+    await this.rays.compile(renderer, scene, camera);
+    // The rest is only made when a thing is drawn, so everything is drawn once, wherever it is.
+    const putBack = showEverything(scene);
+    const { scene: before } = this;
+    this.scene = scene;
+    this.draw();
+    this.scene = before;
+    putBack();
+    this.forget();
   }
 
   /** After a jump: the last picture says nothing about the next. */
   forget(): void {
     this.shownFocus = this.focus;
-    this.rays?.forget();
+    this.rays.forget();
   }
 
   setScene(scene: THREE.Scene, exposure = 1): void {
     this.scene = scene;
     this.exposure = exposure;
-    this.rays?.forget();
+    this.rays.forget();
   }
   set exposure(value: number) {
     this.lens.uniforms["uExposure"]!.value = value;
@@ -212,12 +232,8 @@ export class Gfx {
 
   private draw(): void {
     const { renderer, camera, picture } = this;
-    if (this.rays) this.rays.render(renderer, this.scene, camera, picture);
-    else {
-      renderer.setRenderTarget(picture);
-      renderer.render(this.scene, camera);
-    }
-    if (this.blur && this.rays && this.aperture > 0) this.blur.render(renderer, camera, picture, this.rays.depthTexture, this.shownFocus, this.aperture);
+    this.rays.render(renderer, this.scene, camera, picture);
+    if (this.aperture > 0) this.blur.render(renderer, camera, picture, this.rays.depthTexture, this.shownFocus, this.aperture);
     // It adds itself to the picture. Its other arguments belong to a composer.
     this.bloom?.render(renderer, picture, picture, 0, false);
     renderer.setRenderTarget(null);
@@ -233,4 +249,21 @@ export class Gfx {
     this.slowFor = -4;
     if (this.quality !== "low") this.setQuality(this.quality === "high" ? "medium" : "low", false);
   }
+}
+
+/** Makes hidden things and those out of sight count, all but lights: a light more or less, and every shader is another. Returns how to undo it. */
+function showEverything(scene: THREE.Scene): () => void {
+  const hidden: THREE.Object3D[] = [];
+  const culled: THREE.Object3D[] = [];
+  const isLamp = (root: THREE.Object3D): boolean => root instanceof THREE.Light || root.children.some(isLamp);
+  scene.traverse((object) => {
+    if (!object.visible && !isLamp(object)) hidden.push(object);
+    if (object.frustumCulled) culled.push(object);
+  });
+  for (const object of hidden) object.visible = true;
+  for (const object of culled) object.frustumCulled = false;
+  return () => {
+    for (const object of hidden) object.visible = false;
+    for (const object of culled) object.frustumCulled = true;
+  };
 }

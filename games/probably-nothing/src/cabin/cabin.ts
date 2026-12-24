@@ -1,32 +1,42 @@
 import * as THREE from "three";
-import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
+import type { ChapterId } from "../../shared/chapters.ts";
+import type { LiveAccess } from "../data/backend.ts";
 import { approach, clamp } from "../engine/math.ts";
-import { canvasTexture, FONTS, plateTexture, type PlateLook, type TextLine } from "../engine/text.ts";
-import { brassPlate } from "../ride/endings.ts";
+import { canvasTexture, FONTS, plateTexture } from "../engine/text.ts";
+import { Hands, type Grip, type Socket } from "../play/hands.ts";
 import type { Place, Services } from "../services.ts";
-import { loadSurface, place, type SurfaceId } from "../world/assets.ts";
-import { hallLamps } from "../world/hall-light.ts";
+import type { Corner } from "../together/together.ts";
+import { ROOM_NOTES } from "../story/notes.ts";
+import type { PageId } from "../story/pages.ts";
+import { place } from "../world/assets.ts";
+import { hubBounce } from "../world/bounce.ts";
+import { hallLamps, litByHalls } from "../world/hall-light.ts";
 import { Printer } from "../world/printer.ts";
 import { Screen } from "../world/screen.ts";
-import { beam } from "../world/surfaces.ts";
+import { NOTE_SIZE, stickyNote, toyMaterial, toySurface } from "../world/toys.ts";
+import { radio, television, TUBE as SMALL_TUBE } from "../world/wagon.ts";
+import { type Label, PAINT, plain, Workbench } from "../world/workshop.ts";
 import { Console, standBefore, type ConsoleEvents } from "./console.ts";
+import { BOOK_DISTANCE, ExerciseBook, isTall } from "./exercise-book.ts";
+import { growthChart } from "./growth-chart.ts";
+import { BACK, DESK, HALF } from "./floor-plan.ts";
+import { biscuitTin, coats, dashedBox, desk, doorBolt, doorFrame, doorPanel, KEEPSAKES, keepsakeShelf, miningRig, pieceBlock, plateClock, rug, sendButton, shell, slipSpike, socketBoard, telephone, toyChest, windowFrame, wordTile } from "./furniture.ts";
 
-export type ThingId = "terminal" | "phone" | "door" | "stove" | "coats" | "tin" | "board" | "window" | "wire" | "clock" | "spike" | "send" | "poster" | "lamp" | "plates";
+export type ThingId = "terminal" | "phone" | "door" | "stove" | "coats" | "tin" | "board" | "window" | "wire" | "clock" | "spike" | "send" | "poster" | "lamp" | "plates" | "plug" | "shelf" | "peg";
+/** Seconds that a thing which knows its own place lies about first, for anybody who would like to carry it there. */
+const HOP_AFTER = 2;
+const seconds = (many: number) => new Promise<void>((done) => setTimeout(done, many * 1000));
 type Mood = "ordinary" | "dark" | "morning";
 
-const HALF = 2.7;
-const BACK = -1.5;
-const FRONT = 2.3;
-const CEILING = 2.62;
-const DESK = 0.79;
 const EYE = new THREE.Vector3(0, 1.5, 0.95);
-const TELEVISION = 1.12;
-const TUBE = { width: 0.397 * TELEVISION, height: 0.298 * TELEVISION };
+/** The television is the wagon's, made for somebody with more room. */
+const TELEVISION = 1.7;
+const TUBE = { width: SMALL_TUBE.width * TELEVISION, height: SMALL_TUBE.height * TELEVISION };
+const WINDOW = { width: 0.92, height: 0.82, x: -1.83, y: 1.62 };
+const NOTE_WIDTH = 0.2;
+/** Seconds that a finger or a pointer may take to find the thing it was after, before the note goes back. */
+const NOTE_HOLD = { distance: 0.62, seconds: 0.35 };
 
-interface Touchable {
-  id: ThingId;
-  object: THREE.Object3D;
-}
 export interface CabinState {
   /** Chapters ridden. */
   progress: number;
@@ -34,9 +44,51 @@ export interface CabinState {
   words: string[];
   slips: number;
   mood: Mood;
+  /** Every ride has been ridden. */
+  isOver: boolean;
+  /** Chapters whose job the player did by hand, and whose keepsake is on the shelf already. */
+  kept: ReadonlySet<ChapterId>;
+  /** One that has just ridden home. */
+  fresh: ChapterId | null;
+  /** Rides with a page in the exercise book, and whether the last of them has only just come home. */
+  pages: readonly PageId[];
+  hasNewPage: boolean;
 }
 
-/** A warm room at the top of a mine. Everything the player can do between rides is a thing in it. */
+interface Note {
+  mesh: THREE.Mesh;
+  home: { position: THREE.Vector3; turn: THREE.Quaternion; scale: number };
+  /** 0 on its wall, 1 before the player's eyes. */
+  lifted: number;
+}
+
+/** What the room is furnished with. */
+async function furnish(state: CabinState) {
+  const embers = new THREE.MeshBasicMaterial({ color: "#000" });
+  const pieces = {
+    shell: shell(), rug: rug(), window: windowFrame(WINDOW.width, WINDOW.height), desk: desk(DESK), television: television(), radio: radio(), tin: biscuitTin(), telephone: telephone(), rig: miningRig(embers),
+    chest: toyChest(), clock: plateClock(), send: sendButton(state.progress < 11), spike: slipSpike(Math.min(16, 5 + state.slips)), coats: coats(), doorFrame: doorFrame(),
+    door: doorPanel(state.mood === "morning" ? state.isOver ? ["WHERE TO?", "ask the terminal"] : ["OUT", "mind the step"] : ["THE RAILWAY", "this way down"]), sockets: socketBoard(), shelf: keepsakeShelf(state.kept), fresh: state.fresh ? KEEPSAKES[state.fresh]!.make() : null,
+    tiles: Promise.all(state.words.map((word, i) => wordTile(word, i))), printerPaint: toySurface("paint", { color: PAINT.green, rough: 0.7 }), card: toyMaterial("card"),
+    lamp: place("desk_lamp_arm_01", { scale: 0.85 }), board: place("standing_chalkboard_01", { scale: 1.05 }), boots: place("rubber_boots", { scale: 0.95 }), stool: place("painted_wooden_stool", { height: 0.48 }),
+    torch: place("pastic_torch_6v", { scale: 1.72 }), book: ExerciseBook.load(), bolt: doorBolt(), duck: place("rubber_duck_toy", { height: 0.17 }), pillow: place("throw_pillows_01", { height: 0.2 }), hanging: hangingLamp(), shelfBrackets: phoneShelf(),
+  };
+  return { embers, ...(Object.fromEntries(await Promise.all(Object.entries(pieces).map(async ([id, piece]) => [id, await piece]))) as { [Id in keyof typeof pieces]: Awaited<(typeof pieces)[Id]> }) };
+}
+type Furniture = Awaited<ReturnType<typeof furnish>>;
+
+/** An enamel shade on a bit of flex. Its rim is at y = 0. */
+async function hangingLamp(): Promise<THREE.Group> {
+  const outline = [[0.03, 0.2], [0.05, 0.17], [0.075, 0.13], [0.17, 0.07], [0.235, 0.0], [0.24, -0.006], [0.23, 0], [0.165, 0.06], [0.07, 0.12], [0.03, 0.15]].map(([x, y]) => new THREE.Vector2(x, y));
+  const group = await new Workbench("hanging").add("gloss", plain(new THREE.LatheGeometry(outline, 44)), PAINT.red).add("matt", plain(new THREE.CylinderGeometry(0.007, 0.007, 0.5, 8).translate(0, 0.44, 0)), "#33271d").glue();
+  const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.05, 22, 16), new THREE.MeshBasicMaterial({ color: new THREE.Color(5, 3.6, 2.1) }));
+  bulb.position.y = 0.055;
+  bulb.name = "bulb";
+  return group.add(bulb);
+}
+const phoneShelf = () => new Workbench("phone-shelf").add("paint", plain(new THREE.BoxGeometry(0.92, 0.035, 0.36)), PAINT.yellow, 0.6).add("wood", plain(new THREE.BoxGeometry(0.035, 0.18, 0.26).translate(-0.34, -0.1, -0.05))).add("wood", plain(new THREE.BoxGeometry(0.035, 0.18, 0.26).translate(0.34, -0.1, -0.05))).glue();
+
+/** A warm room under a bed, at the end of a toy railway. Everything the player can do between rides is a thing in it. */
 export class Cabin implements Place {
   readonly scene = new THREE.Scene();
   readonly console: Console;
@@ -48,138 +100,129 @@ export class Cabin implements Place {
   private readonly services: Services;
   private readonly state: CabinState;
   private readonly screen: Screen;
-  private readonly touchables: Touchable[] = [];
+  private readonly hands: Hands;
+  private readonly furniture: Furniture;
+  private readonly notes: Note[] = [];
+  /** The one that is being read. */
+  private reading: Note | null = null;
   private readonly ray = new THREE.Raycaster();
-  private readonly look = { yaw: 0, pitch: -0.05 };
+  private readonly look = { yaw: 0, pitch: -0.13 };
   private turn = 0;
   /** At the terminal. */
   private seated = false;
   private lean = 0;
-  private readonly doorPanel = new THREE.Group();
+  private readonly doorHinge = new THREE.Group();
   private doorGoal = 0;
   private readonly doorLamp = new THREE.MeshBasicMaterial();
   private readonly doorLight = new THREE.PointLight("#ff4020", 0.5, 2.4, 2);
   private readonly phoneLamp = new THREE.MeshBasicMaterial({ color: "#200" });
-  private readonly fire = new THREE.PointLight("#ff7a2c", 5, 6.5, 2);
-  private readonly fireGlow = new THREE.MeshBasicMaterial({ color: "#000" });
-  private readonly overhead = new THREE.SpotLight("#ffd09a", 30, 9, 1.25, 0.85, 2);
-  private readonly deskLight = new THREE.SpotLight("#ffc98a", 16, 5, 0.75, 0.6, 2);
-  private readonly bounce = new THREE.HemisphereLight("#ffd9b0", "#5b3a22", 0.42);
-  private readonly tube = new THREE.PointLight("#ffb055", 0.6, 2.2, 2);
+  private readonly fire = new THREE.PointLight("#ff9a52", 2.6, 6.5, 2);
+  private readonly overhead = new THREE.SpotLight("#ffe9d2", 13, 9, 1.25, 0.85, 2);
+  private readonly deskLight = new THREE.SpotLight("#ffdcb4", 2.4, 5, 0.75, 0.6, 2);
+  private readonly bounce = new THREE.HemisphereLight("#ffe6c4", "#8a5b3a", 0.06);
+  private readonly tube = new THREE.PointLight("#ffb055", 0.3, 2.2, 2);
+  private readonly pane = new THREE.PointLight("#8fb0e8", 1.1, 2.6, 2);
   /** The portable one, for when the others are out. */
   private readonly torch = new THREE.SpotLight("#fff0d6", 0, 14, 0.24, 0.55, 2);
-  private readonly torchModel: THREE.Group;
   torchHeld = false;
   private readonly snow: THREE.ShaderMaterial;
-  private readonly plates: { mesh: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshStandardMaterial>; read: number }[] = [];
+  private readonly plates: { face: Label; group: THREE.Group; read: number }[] = [];
   onPlateRead: ((count: number) => void) | null = null;
-  private readonly radio: THREE.Group;
   private radioLift = 0;
-  private readonly sendKey: THREE.Mesh;
   private keyDip = 0;
+  private plugAt = 0;
+  private readonly grips = new Map<ThingId, Grip>();
+  /** What a touch sets swinging, and since when. */
+  private readonly swinging = new Map<THREE.Object3D, { turn: THREE.Euler; since: number }>();
+  private doorRattle = 0;
+  /** 0 on the hook, 1 lying beside the telephone with somebody talking out of it. */
+  private receiverOff = 0;
+  isAnswered = false;
+  private plateFlip = 0;
+  private onRubbed: (() => void) | null = null;
+  /** The keepsake or the block that hops where it belongs by itself, if nobody carries it. */
+  private readonly errands: { grip: Extract<Grip, { verb: "carry" }>; left: number }[] = [];
+  onKept: ((id: ChapterId) => void) | null = null;
+  /** A page has been turned to. */
+  onPage: ((id: PageId) => void) | null = null;
+  private isLeafing = false;
+  private stopWatching = () => {};
+  /** The lamps of other people, the postcard, and the parcel if one came. */
+  private readonly corner: Corner;
+  /** Nothing is being told any more: the player may go where they like. */
+  isTold = false;
   private time = 0;
   unlocked = false;
 
   static async load(services: Services, state: CabinState, events: ConsoleEvents): Promise<Cabin> {
-    const surfaces = {} as Record<"planks" | "floor" | "metal" | "green" | "concrete", THREE.MeshStandardMaterial>;
-    const wanted: [keyof typeof surfaces, SurfaceId][] = [["planks", "weathered_planks"], ["floor", "wooden_planks"], ["metal", "rusty_metal_04"], ["green", "green_metal_rust"], ["concrete", "concrete_wall_006"]];
-    const [models] = await Promise.all([
-      Promise.all([
-        place("metal_office_desk"), place("desk_lamp_arm_01", { scale: 0.85 }), place("barrel_stove", { scale: 1.15 }), place("korean_public_payphone_01", { scale: 0.92 }),
-        place("standing_chalkboard_01", { scale: 1.05 }), place("wall_clock", { scale: 1.15 }), place("Television_01", { scale: TELEVISION }),
-        place("vintage_radio_transceiver", { scale: 0.92, only: (material) => material === "vintage_radio_transceiver" }), place("hanging_industrial_lamp", { scale: 0.62 }),
-        place("rubber_boots", { scale: 0.95 }), place("binder_notebook", { scale: 0.8 }), place("portable_searchlight", { scale: 1.3 }), place("old_military_crate", { height: 0.45 }), place("GreenChair_01", { scale: 0.95 }),
-      ]),
-      ...wanted.map(async ([name, id]) => (surfaces[name] = await loadSurface(id))),
-      services.voices.prepare("cabin"),
-    ]);
-    const names = ["desk", "lamp", "stove", "phone", "board", "clock", "television", "radio", "hanging", "boots", "binder", "searchlight", "crate", "chair"] as const;
-    return new Cabin(services, state, events, surfaces, Object.fromEntries(names.map((name, i) => [name, models[i]!])) as Record<(typeof names)[number], THREE.Group>);
+    const [furniture] = await Promise.all([furnish(state), hubBounce.load(), services.voices.prepare("cabin")]);
+    return new Cabin(services, state, events, furniture);
   }
 
-  private constructor(
-    services: Services,
-    state: CabinState,
-    events: ConsoleEvents,
-    surfaces: Record<"planks" | "floor" | "metal" | "green" | "concrete", THREE.MeshStandardMaterial>,
-    models: Record<"desk" | "lamp" | "stove" | "phone" | "board" | "clock" | "television" | "radio" | "hanging" | "boots" | "binder" | "searchlight" | "crate" | "chair", THREE.Group>,
-  ) {
+  private constructor(services: Services, state: CabinState, events: ConsoleEvents, furniture: Furniture) {
     this.services = services;
     this.state = state;
+    this.furniture = furniture;
     const { scene } = this;
-    const { planks, floor, metal, green } = surfaces;
     hallLamps.on = false;
-    scene.background = new THREE.Color("#020202");
+    scene.background = new THREE.Color("#0b0806");
     scene.environment = services.environment;
-    scene.environmentIntensity = 0.1;
+    scene.environmentIntensity = 0.16;
     scene.add(this.bounce);
-    const brass = new THREE.MeshStandardMaterial({ color: "#b08a4a", metalness: 1, roughness: 0.34 });
-    const dark = new THREE.MeshStandardMaterial({ color: "#17130f", roughness: 0.6 });
-    const solid = (geometry: THREE.BufferGeometry, material: THREE.Material, parent: THREE.Object3D = scene) => {
-      const mesh = new THREE.Mesh(geometry, material);
-      mesh.castShadow = mesh.receiveShadow = true;
-      parent.add(mesh);
-      return mesh;
-    };
-    const touch = (id: ThingId, object: THREE.Object3D) => this.touchables.push({ id, object });
-    const set = (object: THREE.Object3D, x: number, y: number, z: number, turn = 0) => {
+    this.hands = new Hands({ scene, camera: services.gfx.camera, input: services.input, audio: services.audio });
+    const set = <T extends THREE.Object3D>(object: T, x: number, y: number, z: number, turn = 0): T => {
       object.position.set(x, y, z);
       object.rotation.y = turn;
       scene.add(object);
       return object;
     };
-
-    // ---- The room ----
-    const boards = (length: number, width: number, count: number, along: "x" | "z") =>
-      mergeGeometries(Array.from({ length: count }, (_, i) => {
-        const offset = (i + 0.5) * (width / count) - width / 2;
-        const jitter = Math.sin(i * 91.7) * 0.005;
-        return along === "x" ? beam(length, 0.03, width / count - 0.006, 0, jitter, offset, 1.4) : beam(width / count - 0.006, 0.03, length, offset, jitter, 0, 1.4);
-      }));
-    const depth = FRONT - BACK;
-    const middle = (FRONT + BACK) / 2;
-    solid(boards(depth, HALF * 2, 27, "z"), floor).position.set(0, -0.015, middle);
-    solid(boards(HALF * 2, depth, 15, "x"), planks).position.set(0, CEILING, middle);
-    const upright = (width: number, count: number) => boards(width, CEILING, count, "x").rotateX(Math.PI / 2);
-    solid(upright(HALF * 2, 15), planks).position.set(0, CEILING / 2, BACK - 0.015);
-    solid(upright(HALF * 2, 15), planks).position.set(0, CEILING / 2, FRONT + 0.015);
-    for (const side of [-1, 1]) solid(upright(depth, 15).rotateY(Math.PI / 2), planks).position.set(side * (HALF + 0.015), CEILING / 2, middle);
-    solid(mergeGeometries([-1.5, 0, 1.5].map((x) => beam(0.13, 0.17, depth, x, CEILING - 0.09, middle))), planks);
-    solid(mergeGeometries([beam(HALF * 2, 0.12, 0.03, 0, 0.06, BACK + 0.015), beam(0.03, 0.12, depth, -HALF + 0.015, 0.06, middle), beam(0.03, 0.12, depth, HALF - 0.015, 0.06, middle)]), green);
-
-    const lettering = (lines: TextLine[], width: number, height: number, look: PlateLook, seed = 3) => {
-      const map = plateTexture(lines, Math.round(width * 1500), Math.round(height * 1500), look, seed);
-      return solid(new THREE.PlaneGeometry(width, height), new THREE.MeshStandardMaterial({ map, roughness: 0.7 }));
+    /** Everything that does something shows a warm edge under the pointer, here as on the railway. */
+    const touch = (id: ThingId, object: THREE.Object3D, radius: number) => {
+      const grip: Grip = {
+        id, verb: "press", on: scene, object, radius, enabled: true,
+        onPress: () => {
+          this.swinging.set(object, { turn: this.swinging.get(object)?.turn ?? object.rotation.clone(), since: this.time });
+          this.onTouch?.(id);
+        },
+      };
+      this.hands.add(grip);
+      this.grips.set(id, grip);
     };
 
+    // ---- The room ----
+    scene.add(furniture.shell);
+    set(furniture.rug, 0.15, 0, 0.75);
+
     // ---- The desk ----
-    set(models.desk, 0, 0, -0.98);
-    set(models.television, -0.02, DESK, -1.06);
-    this.screen = new Screen(1024, 768, { ...TUBE, bulge: 0.03 });
-    this.screen.mesh.position.set(-0.02 - 0.0364 * TELEVISION, DESK + 0.259 * TELEVISION, -1.06 + 0.262 * TELEVISION);
-    scene.add(this.screen.mesh);
+    set(furniture.desk, 0, 0, -0.98);
+    const set1 = set(new THREE.Group(), 0.03, DESK, -0.98);
+    furniture.television.scale.setScalar(TELEVISION);
+    this.screen = new Screen(1024, 768, { ...TUBE, bulge: 0.02 });
+    this.screen.mesh.position.set(-0.066 * TELEVISION, 0.19 * TELEVISION, 0.003);
+    set1.add(furniture.television, this.screen.mesh);
+    const knobs = new THREE.Group();
+    for (const [i, y] of [0.246, 0.128].entries()) {
+      const knob = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.082, 0.03, 32).rotateX(Math.PI / 2), litMaterial([PAINT.yellow, PAINT.cream][i]!));
+      const mark = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.06, 0.008), litMaterial("#33271d"));
+      mark.position.set(0, 0.03, 0.016);
+      knob.add(mark);
+      knob.position.set(0.163 * TELEVISION, y * TELEVISION, 0.01);
+      knob.rotation.z = i ? 0.7 : -0.5;
+      knobs.add(knob);
+    }
+    set1.add(knobs);
     this.tube.position.set(-0.05, DESK + 0.3, -0.35);
     scene.add(this.tube);
     this.console = new Console(services, this.screen, { ...events, leave: () => this.stand() });
     this.console.words = state.words;
-    touch("terminal", models.television);
-    touch("terminal", this.screen.mesh);
+    touch("terminal", set1, 0.36);
 
-    // One radio, sitting on one biscuit tin.
-    const tin = new THREE.Group();
-    const tinSide = plateTexture([{ text: "GINGER BISCUITS", size: 58 }, { text: "KEEP IT SAFE", size: 34, weight: 500 }], 1024, 170, { background: "#7d1a17", ink: "#e8c987", border: "#e8c987", wear: 0.7 });
-    tinSide.wrapS = THREE.RepeatWrapping;
-    tinSide.repeat.x = 2;
-    solid(new THREE.CylinderGeometry(0.19, 0.19, 0.1, 48, 1, true), new THREE.MeshStandardMaterial({ map: tinSide, metalness: 0.4, roughness: 0.4 }), tin).position.y = 0.05;
-    solid(new THREE.CylinderGeometry(0.196, 0.196, 0.022, 48), new THREE.MeshStandardMaterial({ color: "#7d1a17", metalness: 0.45, roughness: 0.38 }), tin).position.y = 0.108;
-    tin.rotation.y = 2.2;
-    set(tin, -0.7, DESK, -1.02, 2.4);
-    this.radio = models.radio;
-    set(this.radio, -0.7, DESK + 0.12, -1.02, 0.42);
-    touch("tin", tin);
-    touch("tin", this.radio);
+    set(furniture.tin, -0.74, DESK, -1.04, 0.42);
+    furniture.radio.scale.setScalar(1.25);
+    set(furniture.radio, -0.74, DESK + 0.122, -1.04, 0.42);
+    touch("tin", furniture.radio, 0.18);
 
-    set(models.lamp, 0.45, DESK, -1.22, -0.35);
+    set(furniture.lamp, 0.53, DESK, -1.24, -0.35);
     this.deskLight.position.set(0.4, DESK + 0.62, -0.88);
     this.deskLight.target.position.set(0.42, DESK, -0.72);
     this.deskLight.castShadow = true;
@@ -188,174 +231,155 @@ export class Cabin implements Place {
     this.deskLight.shadow.normalBias = 0.01;
     scene.add(this.deskLight, this.deskLight.target);
 
-    this.printer = new Printer(green, 0.3);
-    set(this.printer.group, 0.68, DESK, -0.82, -0.32);
-
-    const spike = new THREE.Group();
-    solid(new THREE.CylinderGeometry(0.055, 0.06, 0.018, 28), brass, spike).position.y = 0.009;
-    solid(new THREE.CylinderGeometry(0.0022, 0.003, 0.2, 8), brass, spike).position.y = 0.1;
-    const slip = plateTexture([{ text: "did it arrive?", size: 60, font: FONTS.typed, weight: 400 }], 400, 130, { background: "#e4dabd", ink: "#1e1813" });
-    const slipMaterial = new THREE.MeshStandardMaterial({ map: slip, roughness: 0.95, side: THREE.DoubleSide });
-    for (let i = 0; i < Math.min(16, 5 + state.slips); i++) {
-      const paper = solid(new THREE.PlaneGeometry(0.15, 0.049).rotateX(-Math.PI / 2 + 0.06 * Math.sin(i * 4)), slipMaterial, spike);
-      paper.position.y = 0.024 + i * 0.0075;
-      paper.rotation.y = i * 2.4;
-    }
-    set(spike, 0.93, DESK, -0.62);
-    touch("spike", spike);
-
-    const send = new THREE.Group();
-    solid(new THREE.BoxGeometry(0.15, 0.03, 0.1), green, send).position.y = 0.015;
-    this.sendKey = solid(new THREE.CylinderGeometry(0.03, 0.032, 0.03, 28), new THREE.MeshStandardMaterial({ color: "#8d1f16", roughness: 0.35 }), send);
-    this.sendKey.position.y = 0.042;
-    const label = lettering([{ text: "SEND", size: 24 }], 0.07, 0.022, { background: "#ddd6c2", ink: "#1f1c18" });
-    label.rotation.x = -Math.PI / 2;
-    label.position.set(0, 0.0315, 0.038);
-    send.add(label);
-    if (state.progress < 11) {
-      const tape = lettering([{ text: "OUT OF GAS", size: 28, font: FONTS.typed, weight: 700 }], 0.13, 0.028, { background: "#d8c98a", ink: "#2b1c0c", wear: 0.3 });
-      tape.rotation.set(-Math.PI / 2, 0, 0.16);
-      tape.position.set(0, 0.06, 0);
-      send.add(tape);
-    }
-    set(send, 0.36, DESK, -0.6, -0.14);
-    touch("send", send);
-
-    set(models.binder, -0.52, DESK, -0.62, 0.35);
-    this.torchModel = models.searchlight;
-    set(this.torchModel, -0.86, DESK, -0.66, 2.7);
-    touch("lamp", this.torchModel);
+    this.printer = new Printer(furniture.printerPaint, 0.3);
+    set(this.printer.group, 0.72, DESK, -0.86, -0.32);
+    set(furniture.spike, 0.93, DESK, -0.6);
+    touch("spike", furniture.spike, 0.11);
+    set(furniture.send.group, 0.5, DESK, -0.6, -0.14);
+    touch("send", furniture.send.group, 0.1);
+    const { book } = furniture;
+    set(book.group, -0.41, DESK, -0.665, 0.16);
+    book.rest();
+    book.has(state.pages, state.pages.length - (state.hasNewPage ? 1 : 0));
+    book.onTurn = (id) => id && this.onPage?.(id);
+    this.hands.add({ id: "book", verb: "press", on: scene, object: book.group, radius: 0.15, enabled: true, onPress: () => this.openBook() });
+    set(book.rubber, -0.13, DESK, -0.6, 0.6);
+    this.hands.add({ id: "rubber", verb: "carry", on: scene, object: book.rubber, radius: 0.05, enabled: true, mass: 0.1, sockets: [], onDrop: () => {} });
+    furniture.torch.rotation.order = "YXZ";
+    set(furniture.torch, -0.86, DESK, -0.66, 2.5);
+    touch("lamp", furniture.torch, 0.15);
+    set(furniture.duck, 0.3, DESK, -0.68, 0.5);
 
     // ---- The wall behind it ----
-    for (let i = 0; i < 12; i++) {
+    for (const [i, { group, face }] of furniture.tiles.entries()) {
       const x = -1.02 + (i % 6) * 0.43;
-      const y = 2.02 - Math.floor(i / 6) * 0.26;
-      const word = state.words[i];
-      const nail = solid(new THREE.CylinderGeometry(0.004, 0.004, 0.05, 6).rotateX(Math.PI / 2), brass);
-      nail.position.set(x, y + 0.075, BACK + 0.02);
-      if (!word) continue;
-      const plate = brassPlate(word.toUpperCase(), 0.38, 0.15);
-      plate.position.set(x, y, BACK + 0.028);
-      plate.rotation.set(-0.05, 0, Math.sin(i * 5.3) * 0.03);
-      scene.add(plate);
-      this.plates.push({ mesh: plate, read: 0 });
-      touch("plates", plate);
+      const y = 2.02 - Math.floor(i / 6) * 0.22;
+      group.position.set(x, y, BACK + 0.03);
+      group.rotation.set(-0.05, 0, Math.sin(i * 5.3) * 0.04);
+      scene.add(group);
+      this.plates.push({ face, group, read: 0 });
     }
-    set(models.clock, 0.06, 2.24, BACK + 0.01);
-    touch("clock", models.clock);
+    set(furniture.clock, 0.06, 2.34, BACK + 0.02);
+    touch("clock", furniture.clock, 0.17);
+    set(furniture.sockets.group, 1.23, 1.3, BACK + 0.02);
+    touch("plug", furniture.sockets.group, 0.17);
+    set(furniture.sockets.jar, 2.14, 1.018, BACK + 0.16);
+    this.stopWatching = services.backend.onAccess((access) => this.showAccess(access));
 
     // The window. It is very even snow.
     this.snow = snowScreen();
-    const pane = new THREE.Mesh(new THREE.PlaneGeometry(0.92, 0.82), this.snow);
-    pane.position.set(-1.83, 1.62, BACK + 0.012);
+    const pane = new THREE.Mesh(new THREE.PlaneGeometry(WINDOW.width, WINDOW.height), this.snow);
+    pane.position.set(WINDOW.x, WINDOW.y, BACK + 0.012);
     scene.add(pane);
-    const frame = [beam(1.06, 0.07, 0.07, 0, 0.44, 0), beam(1.16, 0.05, 0.16, 0, -0.45, 0.04), beam(0.07, 0.9, 0.07, -0.49, 0, 0), beam(0.07, 0.9, 0.07, 0.49, 0, 0), beam(0.03, 0.84, 0.04, 0, 0, 0), beam(0.94, 0.03, 0.04, 0, 0.05, 0)];
-    solid(mergeGeometries(frame), planks).position.set(-1.83, 1.62, BACK + 0.035);
-    touch("window", pane);
-    if (state.mood !== "morning") {
-      const cold = new THREE.PointLight("#8fb0e8", 0.7, 2.6, 2);
-      cold.position.set(-1.8, 1.6, BACK + 0.45);
-      scene.add(cold);
+    set(furniture.window, WINDOW.x, WINDOW.y, BACK + 0.035);
+    touch("window", furniture.window, 0.45);
+    this.pane.position.set(-1.8, 1.6, -1.05);
+    if (state.mood === "morning") this.pane.intensity = 0;
+    scene.add(this.pane);
+
+    set(furniture.shelfBrackets, 1.78, 1, BACK + 0.18);
+    set(furniture.telephone.group, 1.82, 1.018, BACK + 0.2, -0.22);
+    const lampOnPhone = new THREE.Mesh(new THREE.SphereGeometry(0.02, 14, 10), this.phoneLamp);
+    lampOnPhone.position.set(0, 0.255, 0.012);
+    furniture.telephone.group.add(lampOnPhone);
+    touch("phone", furniture.telephone.group, 0.2);
+    const cable = new THREE.CatmullRomCurve3([[2.0, 1.04, -1.42], [2.14, 0.95, -1.47], [2.2, 0.7, -1.47], [2.22, 0.3, -1.47], [2.24, -0.05, -1.45]].map(([x, y, z]) => new THREE.Vector3(x, y, z)));
+    const wire = new THREE.Mesh(new THREE.TubeGeometry(cable, 30, 0.009, 8), litMaterial(PAINT.navy));
+    wire.castShadow = true;
+    scene.add(wire);
+    touch("wire", wire, 0.1);
+    if (state.mood === "dark") {
+      const ball = new THREE.Mesh(new THREE.SphereGeometry(0.045, 24, 18), litMaterial(PAINT.red));
+      scene.add(ball);
+      this.hands.add({
+        id: "wire-plug", verb: "pull", on: scene, object: ball, radius: 0.07, enabled: true, springsBack: false,
+        path: (t) => new THREE.Vector3(2.2 - t * 0.1, 0.42 + t * 0.04, -1.4 + t * 0.42),
+        onDone: () => {
+          wire.visible = false;
+          this.onTouch?.("wire");
+        },
+      });
     }
 
-    set(models.phone, 1.72, 1.02, BACK + 0.17);
-    solid(mergeGeometries([beam(0.52, 0.04, 0.36, 1.72, 1, BACK + 0.18), beam(0.04, 0.2, 0.28, 1.55, 0.9, BACK + 0.14), beam(0.04, 0.2, 0.28, 1.89, 0.9, BACK + 0.14)]), planks);
-    const lampOnPhone = new THREE.Mesh(new THREE.SphereGeometry(0.018, 14, 10), this.phoneLamp);
-    lampOnPhone.position.set(1.72, 1.79, BACK + 0.14);
-    scene.add(lampOnPhone);
-    touch("phone", models.phone);
-    const cable = new THREE.CatmullRomCurve3([[1.9, 1.2, -1.42], [2.12, 1.05, -1.47], [2.2, 0.75, -1.48], [2.22, 0.3, -1.48], [2.24, -0.05, -1.46]].map(([x, y, z]) => new THREE.Vector3(x, y, z)));
-    const wire = solid(new THREE.TubeGeometry(cable, 30, 0.008, 8), dark);
-    solid(new THREE.TorusGeometry(0.03, 0.012, 8, 20).rotateX(Math.PI / 2), metal).position.set(2.24, 0.01, -1.46);
-    touch("wire", wire);
-    const hitWire = new THREE.Mesh(new THREE.BoxGeometry(0.16, 1.2, 0.1), new THREE.MeshBasicMaterial({ visible: false }));
-    hitWire.position.set(2.19, 0.6, -1.45);
-    scene.add(hitWire);
-    touch("wire", hitWire);
-
-    // ---- The right wall: the door, and the pegs ----
-    const doorZ = 0.15;
+    // ---- The right wall: the door, the pegs, and what rode home ----
     const doorway = new THREE.Group();
-    doorway.position.set(HALF, 0, doorZ);
+    doorway.position.set(HALF, 0, 0.15);
     doorway.rotation.y = -Math.PI / 2;
     scene.add(doorway);
-    solid(mergeGeometries([beam(0.11, 2.16, 0.12, -0.55, 1.08, 0.03), beam(0.11, 2.16, 0.12, 0.55, 1.08, 0.03), beam(1.21, 0.12, 0.12, 0, 2.15, 0.03)]), green, doorway);
-    const beyond = new THREE.Mesh(new THREE.PlaneGeometry(1, 2.1), new THREE.MeshBasicMaterial({ color: "#000" }));
-    beyond.position.set(0, 1.05, 0.004);
+    doorway.add(furniture.doorFrame);
+    const beyond = new THREE.Mesh(new THREE.PlaneGeometry(1.02, 2.1), new THREE.MeshBasicMaterial({ color: "#050302" }));
+    beyond.position.set(0, 1.05, 0.008);
     doorway.add(beyond);
-    this.doorPanel.position.set(-0.49, 0, 0.03);
-    doorway.add(this.doorPanel);
-    solid(mergeGeometries([beam(0.98, 2.06, 0.05, 0.49, 1.03, 0), ...[0.3, 1.03, 1.8].map((y) => beam(0.94, 0.13, 0.03, 0.49, y, 0.035))]), planks, this.doorPanel);
-    solid(mergeGeometries([new THREE.CylinderGeometry(0.012, 0.012, 0.18, 10).translate(0.88, 1.03, 0.085), new THREE.BoxGeometry(0.02, 0.02, 0.06).translate(0.88, 1.1, 0.055), new THREE.BoxGeometry(0.02, 0.02, 0.06).translate(0.88, 0.96, 0.055)].map((part) => part.toNonIndexed())), brass, this.doorPanel);
-    const facing = state.mood === "morning" ? "OUT" : "TO THE LEDGER";
-    const sign = lettering([{ text: facing, size: 105 }, { text: state.mood === "morning" ? "MIND THE STEP" : "THIS WAY DOWN", size: 58, weight: 500 }], 0.52, 0.18, { background: "#17352c", ink: "#ece5cf", border: "#ece5cf", wear: 0.8 });
-    sign.position.set(0.49, 1.5, 0.056);
-    this.doorPanel.add(sign);
-    const stencil = lettering([{ text: "US-EAST-1", size: 84 }], 0.52, 0.09, { background: "#c9b88a", ink: "#2a1c10", wear: 1 }, 9);
-    stencil.position.set(0, 2.36, 0.012);
-    doorway.add(stencil);
-    const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.035, 18, 12), this.doorLamp);
-    bulb.position.set(0.42, 2.32, 0.06);
-    this.doorLight.position.set(0.42, 2.25, 0.25);
-    doorway.add(bulb, this.doorLight);
-    touch("door", this.doorPanel);
+    this.doorHinge.position.set(-0.49, 0, 0.045);
+    this.doorHinge.add(furniture.door);
+    doorway.add(this.doorHinge);
+    const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.045, 22, 16), this.doorLamp);
+    lamp.position.set(0, 2.3, 0.07);
+    this.doorLight.position.set(0, 2.2, 0.28);
+    doorway.add(lamp, this.doorLight);
+    furniture.bolt.position.set(0.44, 1.32, 0.115);
+    doorway.add(furniture.bolt);
+    touch("door", furniture.door, 0.62);
 
-    const pegs = new THREE.Group();
-    pegs.position.set(HALF, 1.72, -0.98);
-    pegs.rotation.y = -Math.PI / 2;
-    scene.add(pegs);
-    solid(beam(1, 0.11, 0.025, 0, 0, 0.015), planks, pegs);
-    for (const [i, name] of ["NONCE", "MAX", "SER", ""].entries()) {
-      const x = -0.37 + i * 0.245;
-      solid(new THREE.CylinderGeometry(0.011, 0.014, 0.09, 10).rotateX(Math.PI / 2 - 0.25).translate(x, 0, 0.06), brass, pegs);
-      const plate = name ? lettering([{ text: name, size: 38 }], 0.13, 0.035, { background: "#a98d57", ink: "#1b1409", wear: 0.5 }, i) : solid(new THREE.PlaneGeometry(0.13, 0.035), metal);
-      plate.position.set(x, 0.095, 0.006);
-      pegs.add(plate);
-      if (!name) continue;
-      // The last lot's coats.
-      const coat = solid(coatGeometry(i), new THREE.MeshStandardMaterial({ color: ["#8a6a1f", "#3f4438", "#5b2f27"][i]!, roughness: 0.72, side: THREE.DoubleSide }), pegs);
-      coat.position.set(x, -0.02, 0.085);
-      if (i !== 0) continue;
-      const helmet = solid(new THREE.SphereGeometry(0.1, 24, 12, 0, Math.PI * 2, 0, Math.PI / 2).scale(1, 0.8, 1.15), new THREE.MeshStandardMaterial({ color: "#b8860b", roughness: 0.4 }), pegs);
-      helmet.position.set(x, 0.005, 0.1);
-      solid(new THREE.CylinderGeometry(0.118, 0.122, 0.008, 28), helmet.material, pegs).position.set(x, 0.005, 0.105);
-    }
-    touch("coats", pegs);
-    set(models.boots, HALF - 0.32, 0, -1.02, -1.4);
+    set(growthChart(new Set(state.pages)), HALF - 0.008, 1.34, 0.86, -Math.PI / 2);
 
-    // ---- The left wall: the stove, the poster, the board ----
-    set(models.stove, -2.18, 0, -0.28, 0.95);
-    solid(new THREE.CylinderGeometry(0.07, 0.07, 1.7, 20), dark).position.set(-2.18, 0.95 + 0.85, -0.28);
+    set(furniture.coats.group, HALF, 1.72, -0.98, -Math.PI / 2);
+    touch("coats", furniture.coats.group, 0.36);
+    if (state.mood === "dark") touch("peg", furniture.coats.plate, 0.08);
+    set(furniture.boots, HALF - 0.32, 0, -1.02, -1.4);
+    set(furniture.shelf.group, HALF - 0.005, 0.98, 1.5, -Math.PI / 2);
+    touch("shelf", furniture.shelf.group, 0.5);
+    if (state.fresh && furniture.fresh) this.bringKeepsake(state.fresh, furniture.fresh);
+
+    this.corner = services.together.furnish({ print: (who, text) => this.printer.print(who, text), say: (lines) => void services.talk.say(lines) });
+    set(this.corner.shelf.group, HALF - 0.005, 1.93, 1.5, -Math.PI / 2);
+    if (this.corner.parcel) set(this.corner.parcel.group, 1.32, 0, -0.35, -0.5);
+    for (const grip of this.corner.grips(scene)) this.hands.add(grip);
+
+    // ---- The left wall: the rig, the poster, the board ----
+    set(furniture.rig.group, -2.18, 0, -0.28, 0.95);
     this.fire.position.set(-1.72, 0.45, 0.02);
     scene.add(this.fire);
-    const glow = new THREE.Mesh(new THREE.PlaneGeometry(0.17, 0.05), this.fireGlow);
-    glow.position.set(-1.935, 0.3, -0.105);
-    glow.rotation.y = 0.95;
-    scene.add(glow);
-    touch("stove", models.stove);
-    set(models.crate, -2.32, 0, 0.55, 1.5);
-    const poster = lettering(
-      [{ text: "HAVE YOU TRIED", size: 92 }, { text: "RESYNCING?", size: 150 }, { text: " ", size: 40 }, { text: "IT FIXES EVERYTHING", size: 54, weight: 500 }],
-      0.62, 0.44, { background: "#b8331f", ink: "#f0e2c0", border: "#f0e2c0", wear: 0.9 }, 5,
-    );
-    poster.position.set(-HALF + 0.008, 1.62, 0.52);
-    poster.rotation.set(0, Math.PI / 2, 0.02, "YXZ");
-    touch("poster", poster);
-    set(models.board, -1.98, 0, 1.45, 1.95);
+    touch("stove", furniture.rig.group, 0.42);
+    set(furniture.chest, -2.3, 0, 0.55, 1.5);
+    const poster = new THREE.Mesh(new THREE.PlaneGeometry(0.62, 0.46), litMaterial("#fff"));
+    poster.material.map = plateTexture([{ text: "HAVE YOU TRIED", size: 96, font: FONTS.hand, weight: 400 }, { text: "RESYNCING?", size: 170, font: FONTS.hand, weight: 400 }, { text: "it fixes everything", size: 76, font: FONTS.hand, weight: 400 }], 930, 690, { background: "#ffe27a", ink: "#b8331f", border: "#b8331f", wear: 0.2 }, 5);
+    poster.position.set(-HALF + 0.012, 1.62, 0.52);
+    poster.rotation.set(0, Math.PI / 2, 0.03, "YXZ");
+    scene.add(poster);
+    touch("poster", poster, 0.3);
+    set(furniture.board, -1.98, 0, 1.45, 1.95);
     const days = state.progress >= 6 ? "36,500" : String(Math.max(0, 3 - (state.progress % 4)));
     const chalk = chalkTexture(days);
-    const writing = new THREE.Mesh(new THREE.PlaneGeometry(0.74, 0.62), new THREE.MeshStandardMaterial({ map: chalk, transparent: true, roughness: 1, emissiveMap: chalk, emissive: "#ffffff", emissiveIntensity: 0.12, polygonOffset: true, polygonOffsetFactor: -4 }));
-    writing.position.set(0, 1.03, 0.09);
+    const writing = new THREE.Mesh(new THREE.PlaneGeometry(0.88, 0.74), new THREE.MeshStandardMaterial({ map: chalk, transparent: true, roughness: 1, emissiveMap: chalk, emissive: "#ffffff", emissiveIntensity: 0.12, polygonOffset: true, polygonOffsetFactor: -4 }));
+    writing.position.set(0, 1.0, 0.14);
     writing.rotation.x = -0.13;
-    models.board.add(writing);
-    touch("board", models.board);
-    set(models.chair, 1.5, 0, 1.55, -2.4);
+    furniture.board.add(writing);
+    touch("board", furniture.board, 0.5);
+    set(furniture.stool, 1.5, 0, 1.55, -2.4);
+    set(furniture.pillow, -0.95, 0, 1.6, 0.7);
+
+    // ---- The notes ----
+    const pinned: [keyof typeof ROOM_NOTES, number, number, number, number][] = [
+      ["terminal", -0.57, DESK + 0.5, BACK + 0.012, 0], ["phone", 2.02, 1.72, BACK + 0.012, 0], ["window", -1.17, 1.6, BACK + 0.012, 0], ["send", 0.4, DESK + 0.62, BACK + 0.012, 0], ["clock", 0.36, 2.52, BACK + 0.012, 0],
+      ["door", HALF - 0.012, 2.12, 0.86, -Math.PI / 2], ["coats", HALF - 0.012, 2.18, -0.98, -Math.PI / 2], ["stove", -HALF + 0.012, 1.5, -0.38, Math.PI / 2], ["board", -HALF + 0.012, 1.42, 1.02, Math.PI / 2],
+      ["tin", -0.86, 1.6, BACK + 0.012, 0], ["spike", 0.82, DESK + 0.66, BACK + 0.012, 0], ["notebook", -0.57, DESK + 0.74, BACK + 0.012, 0],
+    ];
+    if (state.words.length > 0) pinned.push(["plates", -1.17, 2.32, BACK + 0.012, 0]);
+    for (const [i, [id, x, y, z, turn]] of pinned.entries()) {
+      const mesh = stickyNote(ROOM_NOTES[id]!);
+      const scale = NOTE_WIDTH / NOTE_SIZE;
+      mesh.scale.setScalar(scale);
+      set(mesh, x, y, z, turn);
+      mesh.rotateZ(Math.sin(i * 5.7) * 0.09);
+      const note: Note = { mesh, home: { position: mesh.position.clone(), turn: mesh.quaternion.clone(), scale }, lifted: 0 };
+      this.notes.push(note);
+      this.hands.add({ id: `note-${id}`, verb: "press", on: scene, object: mesh, radius: 0.12, enabled: true, onPress: () => this.read(note) });
+    }
 
     // ---- The light ----
-    const top = new THREE.Box3().setFromObject(models.hanging).max.y;
-    models.hanging.position.set(0.15, CEILING - top - 0.05, 0.35);
-    scene.add(models.hanging);
-    this.overhead.position.set(0.15, CEILING - top * 0.82, 0.35);
+    set(furniture.hanging, 0.15, 1.96, 0.35);
+    this.overhead.position.set(0.15, 1.93, 0.35);
     this.overhead.target.position.set(0.1, 0, -0.1);
     this.overhead.castShadow = true;
     this.overhead.shadow.mapSize.setScalar(services.gfx.shadowSize);
@@ -371,9 +395,11 @@ export class Cabin implements Place {
       this.overhead.intensity = 0;
       this.deskLight.intensity = 0;
       this.fire.intensity = 0.1;
-      this.bounce.intensity = 0.05;
+      this.bounce.intensity = 0.03;
       scene.environmentIntensity = 0.02;
+      (furniture.hanging.getObjectByName("bulb") as THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>).material.color.set("#1a1512");
     }
+    hubBounce.on = true;
 
     const { audio, talk, gfx } = services;
     talk.printer = this.printer;
@@ -391,6 +417,125 @@ export class Cabin implements Place {
     audio.setWind(state.mood === "dark" ? 0.01 : 0.07);
     this.console.update(1);
     this.moveCamera(1);
+  }
+
+  /** The plug sits in the socket it is in, and the board says why. */
+  private showAccess({ live, canBeLive, reason, marbles }: LiveAccess): void {
+    const { sockets } = this.furniture;
+    this.plugAt = live ? 1 : 0;
+    sockets.bulb.color.setRGB(...((live ? [0.6, 3, 0.8] : canBeLive ? [1.6, 1, 0.25] : [0.03, 0.03, 0.02]) as [number, number, number]));
+    sockets.jar.visible = canBeLive;
+    for (const [i, marble] of sockets.marbles.entries()) marble.visible = i < marbles.left;
+    const text = live ? "today's chain" : canBeLive ? "from the tape" : (reason ?? "") && "tape only, here";
+    sockets.says.write([{ text, size: 27, font: FONTS.hand, weight: 400 }]);
+  }
+  // ---- What the story asks of it ----
+
+  private openBook(): void {
+    this.furniture.book.open();
+    this.services.audio.scrape();
+  }
+  /** Holds the exercise book up and turns to the page that has just come home. */
+  async showNewPage(): Promise<void> {
+    const { book } = this.furniture;
+    this.openBook();
+    await seconds(1.1);
+    book.turn(1);
+    this.services.audio.scrape();
+    await seconds(1);
+  }
+  get isReadingBook(): boolean {
+    return this.furniture.book.isOpen;
+  }
+  /** Puts the book down, unless somebody has started to read it. */
+  putBookDown(): void {
+    if (!this.isLeafing) this.furniture.book.close();
+  }
+
+  /** This is what to do next: its edge breathes, and the player's head turns to it, once. */
+  suggest(id: ThingId | "rubber" | "wire-plug" | null): void {
+    const grip = id && this.hands.find(id);
+    this.hands.breathing = grip ? [grip] : [];
+    if (!grip) return;
+    const at = this.hands.pointOf(grip);
+    this.turn = clamp(Math.atan2(-(at.x - EYE.x), -(at.z - EYE.z)), -1.55, 1.75);
+  }
+  get isRubbing(): boolean {
+    return this.hands.held?.id === "rubber";
+  }
+  /** Resolves once somebody has had a good go at rubbing something out, and seen it come back. */
+  whenRubbed(): Promise<void> {
+    return new Promise((done) => (this.onRubbed = done));
+  }
+  rattleDoor(): void {
+    this.doorRattle = 1;
+  }
+  flipPlate(): void {
+    this.plateFlip = 1;
+    this.services.audio.clunk(0.4);
+  }
+  private bringKeepsake(id: ChapterId, object: THREE.Object3D): void {
+    const spot = this.furniture.shelf.places.get(id)!;
+    const outline = spot.children[0]!;
+    object.position.set(0.16, DESK, -0.52);
+    this.scene.add(object);
+    const socket: Socket = { id: `shelf-${id}`, on: spot, at: new THREE.Vector3(), accepts: ({ id: held }) => held === `keepsake-${id}` };
+    this.sendOff({
+      id: `keepsake-${id}`, verb: "carry", on: this.scene, object, radius: 0.09, enabled: true, mass: 0.2, sockets: [socket],
+      onDrop: (landed) => {
+        if (!landed) return;
+        outline.visible = false;
+        this.services.audio.clunk(0.5);
+        this.onKept?.(id);
+      },
+    });
+  }
+  /** Drops the wooden block that a right answer earns, for the top of the television. */
+  async offerPiece(name: string, onIn: () => void): Promise<void> {
+    const block = await pieceBlock(name);
+    block.position.set(0.12, DESK, -0.55);
+    this.scene.add(block);
+    const slot = new THREE.Object3D();
+    slot.position.set(0.09, DESK + 0.547, -1.13);
+    this.scene.add(slot);
+    const outline = dashedBox(0.205, 0.105, 0.125);
+    outline.position.y = 0.0525;
+    slot.add(outline);
+    this.services.audio.clunk(0.8);
+    this.sendOff({
+      id: "piece", verb: "carry", on: this.scene, object: block, radius: 0.12, enabled: true, mass: 0.4, sockets: [{ id: "slot", on: slot, at: new THREE.Vector3(), accepts: ({ id }) => id === "piece" }],
+      onDrop: (landed) => {
+        if (!landed) return;
+        outline.visible = false;
+        this.services.audio.clunk(1);
+        onIn();
+      },
+    });
+  }
+  private sendOff(grip: Extract<Grip, { verb: "carry" }>): void {
+    this.hands.add(grip);
+    this.errands.push({ grip, left: HOP_AFTER });
+  }
+  private runErrands(dt: number): void {
+    if (this.isReadingBook) return;
+    for (const errand of this.errands) {
+      const { grip } = errand;
+      if (!grip.enabled || this.hands.held === grip) continue;
+      if (grip.object.parent !== this.scene) {
+        grip.enabled = false;
+        continue;
+      }
+      errand.left -= dt;
+      if (errand.left > 0 || this.hands.isHelping) continue;
+      errand.left = HOP_AFTER;
+      this.hands.help({ do: "carry", grip, to: grip.sockets[0]! });
+    }
+  }
+
+  /** Lifts a note off the wall, or puts back the one that is being read. */
+  private read(note: Note): void {
+    this.reading = this.reading === note ? null : note;
+    this.services.audio.key();
   }
 
   /** Sits down at the terminal. */
@@ -420,7 +565,7 @@ export class Cabin implements Place {
   }
   takeTorch(): void {
     this.torchHeld = true;
-    this.torchModel.visible = false;
+    this.furniture.torch.visible = false;
     this.services.audio.clunk(0.6);
   }
   /** The window goes dark, once everybody knows. */
@@ -428,19 +573,9 @@ export class Cabin implements Place {
     this.snow.uniforms["uOn"]!.value = 0;
   }
 
-  private under(): ThingId | null {
-    const hits = this.ray.intersectObjects(this.touchables.map(({ object }) => object), true);
-    for (const { object } of hits) {
-      for (let node: THREE.Object3D | null = object; node; node = node.parent) {
-        const found = this.touchables.find((entry) => entry.object === node);
-        if (found) return found.id;
-      }
-    }
-    return null;
-  }
-
   update(dt: number): void {
     const { input, audio, gfx, talk } = this.services;
+    const { furniture } = this;
     this.time += dt;
     this.moveCamera(dt);
     const canvas = gfx.renderer.domElement;
@@ -454,11 +589,23 @@ export class Cabin implements Place {
         else this.console.back();
       }
       if (input.justPressed("pause")) this.console.back();
-    } else {
-      const id = this.under();
-      if (id) pointer = "pointer";
-      if (id && this.lean < 0.4 && input.justPressed("press")) this.onTouch?.(id);
-      if (input.justPressed("skip") || (input.justPressed("press") && !id)) talk.skip();
+    } else if (this.reading) {
+      if (this.reading.lifted > 0.5 && (input.justPressed("press") || input.justPressed("pause") || input.justPressed("skip"))) this.reading = null;
+      pointer = "pointer";
+    } else if (furniture.book.isOpen) {
+      pointer = "pointer";
+      const isWayOut = input.justPressed("pause") || input.justPressed("skip");
+      if (isWayOut) furniture.book.close();
+      else if (furniture.book.lifted === 1 && input.justPressed("press")) {
+        this.isLeafing = true;
+        audio.scrape();
+        furniture.book.turn(input.aim.x < -0.1 ? -1 : 1, isTall(gfx.camera));
+      }
+    } else if (this.lean < 0.4) {
+      const { touches } = this.hands;
+      this.hands.update(dt);
+      if (this.hands.hovered) pointer = "pointer";
+      if (input.justPressed("skip") || (input.justPressed("press") && !this.hands.claimed && this.hands.touches === touches)) talk.skip();
       if (input.justPressed("pause") && this.lean < 0.2) {
         this.console.open("settings");
         this.sit();
@@ -467,32 +614,81 @@ export class Cabin implements Place {
     canvas.style.cursor = this.torchHeld ? "none" : pointer;
     this.console.update(dt);
     this.printer.update(dt);
+    this.moveNotes(dt);
+    this.corner.update(dt, this.isTold);
+    this.runErrands(dt);
+    if (this.isRubbing) furniture.book.rub();
+    else if (furniture.book.rubs > 8) this.onRubbed?.();
+    furniture.book.update(dt, gfx.camera);
+    if (!furniture.book.isOpen) this.isLeafing = false;
+    for (const [object, { turn, since }] of this.swinging) {
+      const age = this.time - since;
+      const swing = age > 1.2 ? 0 : Math.sin(age * 17) * 0.05 * (1 - age / 1.2) ** 2;
+      object.rotation.z = turn.z + swing;
+      if (age > 1.2) this.swinging.delete(object);
+    }
 
     // Embers. Slow, and never by much.
     const ember = 0.86 + 0.09 * Math.sin(this.time * 2.3) + 0.05 * Math.sin(this.time * 5.1 + 1);
     const lit = this.state.mood === "dark" ? 0.04 : 1;
-    this.fire.intensity = 5 * ember * lit;
-    this.fireGlow.color.setRGB(3.4 * ember * lit, 1.0 * ember * lit, 0.2 * ember * lit);
+    this.fire.intensity = 2.6 * ember * lit;
+    furniture.embers.color.setRGB(2.6 * ember * lit, 0.95 * ember * lit, 0.22 * ember * lit);
+    if (this.state.mood !== "dark") for (const [i, fan] of furniture.rig.fans.entries()) fan.rotation.z -= dt * (3.1 + i * 0.6);
     if (this.unlocked) this.doorLamp.color.setRGB(0.4, 2.6, 0.7);
     else this.doorLamp.color.setRGB(2, 0.16, 0.08);
     this.doorLight.color.set(this.unlocked ? "#58ff8c" : "#ff4020");
-    this.doorPanel.rotation.y = approach(this.doorPanel.rotation.y, -this.doorGoal, 2.4, dt);
+    this.doorRattle = Math.max(0, this.doorRattle - dt / 0.5);
+    this.doorHinge.rotation.y = approach(this.doorHinge.rotation.y, -this.doorGoal, 2.4, dt);
+    furniture.door.rotation.y = -0.012 * Math.abs(Math.sin(this.doorRattle * 14)) * this.doorRattle;
+    furniture.bolt.position.x = approach(furniture.bolt.position.x, this.unlocked ? 0.66 : 0.44, 6, dt);
+    furniture.coats.plate.rotation.y = approach(furniture.coats.plate.rotation.y, this.plateFlip * Math.PI, 5, dt);
     this.ringIn -= dt;
     if (this.ringing && this.ringIn <= 0) {
       this.ringIn = 3;
       audio.ring();
     }
-    const flash = this.ringing && this.ringIn > 1.7 ? 1 : 0;
-    this.phoneLamp.color.setRGB(0.1 + flash * 3.4, 0.02 + flash * 0.35, 0.02);
+    // It jumps on its hook for as long as it rings, so nobody has to find it by ear.
+    const isLoud = this.ringing && this.ringIn > 1.7;
+    this.phoneLamp.color.setRGB(isLoud ? 3.5 : 0.1, isLoud ? 0.37 : 0.02, 0.02);
+    const { receiver } = furniture.telephone;
+    this.receiverOff = approach(this.receiverOff, this.isAnswered ? 1 : 0, 6, dt);
+    const off = this.receiverOff;
+    receiver.position.set(-0.32 * off, 0.287 + (0.03 - 0.287) * off + Math.sin(off * Math.PI) * 0.12 + (isLoud ? Math.abs(Math.sin(this.time * 26)) * 0.014 : 0), -0.055 + 0.06 * off);
+    receiver.rotation.set(0, off * 1.1, isLoud ? Math.sin(this.time * 26) * 0.05 : 0);
     this.snow.uniforms["uTime"]!.value = this.time;
     this.keyDip = approach(this.keyDip, 0, 5, dt);
-    this.sendKey.position.y = 0.042 - this.keyDip * 0.014;
+    furniture.send.key.position.y = 0.085 - this.keyDip * 0.02;
+    const { plug } = furniture.sockets;
+    plug.position.set(approach(plug.position.x, -0.08 + this.plugAt * 0.16, 7, dt), 0.035, 0);
+    plug.position.z = Math.abs(plug.position.x + 0.08 - this.plugAt * 0.16) > 0.012 ? 0.06 : 0;
     if (this.radioLift) {
-      this.radio.position.x = approach(this.radio.position.x, -0.98, 2.5, dt);
-      this.radio.position.y = approach(this.radio.position.y, DESK, 2.5, dt);
-      this.radio.position.z = approach(this.radio.position.z, -1.12, 2.5, dt);
+      const { position } = furniture.radio;
+      position.x = approach(position.x, -1.0, 2.5, dt);
+      position.y = approach(position.y, DESK, 2.5, dt);
+      position.z = approach(position.z, -1.12, 2.5, dt);
     }
     this.shineTorch(dt);
+    hubBounce.follow({ overhead: this.overhead, desk: this.deskLight, stove: this.fire, window: this.pane, tube: this.tube });
+    gfx.focus = furniture.book.isOpen ? BOOK_DISTANCE : this.reading ? NOTE_HOLD.distance : this.seated ? 0.7 : 3;
+  }
+
+  private moveNotes(dt: number): void {
+    const { camera } = this.services.gfx;
+    for (const note of this.notes) {
+      const goal = note === this.reading ? 1 : 0;
+      if (note.lifted === goal) if (goal === 0) continue;
+      note.lifted = clamp(note.lifted + (goal ? dt : -dt) / NOTE_HOLD.seconds, 0, 1);
+      const t = note.lifted * note.lifted * (3 - 2 * note.lifted);
+      // As big as the view allows, on a wide screen and on a tall one.
+      const half = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * NOTE_HOLD.distance;
+      const width = Math.min(half * 1.35, half * camera.aspect * 1.7);
+      const held = new THREE.Vector3(0, width / 2, -NOTE_HOLD.distance).applyQuaternion(camera.quaternion).add(camera.position);
+      note.mesh.position.lerpVectors(note.home.position, held, t);
+      note.mesh.quaternion.slerpQuaternions(note.home.turn, camera.quaternion, t);
+      // The lamp is right above whoever is reading.
+      (note.mesh.material as THREE.MeshStandardMaterial).color.setScalar(1 - 0.72 * t);
+      note.mesh.scale.setScalar(note.home.scale + (width / NOTE_SIZE - note.home.scale) * t);
+    }
   }
 
   private shineTorch(dt: number): void {
@@ -503,10 +699,10 @@ export class Cabin implements Place {
     this.torch.target.position.copy(this.ray.ray.direction).multiplyScalar(3).add(this.ray.ray.origin);
     const direction = this.torch.target.position.clone().sub(this.torch.position).normalize();
     for (const plate of this.plates) {
-      const angle = plate.mesh.position.clone().sub(this.torch.position).normalize().angleTo(direction);
+      const angle = plate.group.position.clone().sub(this.torch.position).normalize().angleTo(direction);
       const before = plate.read;
       if (angle < 0.085 && !this.seated) plate.read = Math.min(1, plate.read + dt / 0.35);
-      plate.mesh.material.emissiveIntensity = 0.05 + plate.read * 0.5;
+      plate.face.mesh.material.emissiveIntensity = 0.05 + plate.read * 0.7;
       if (before < 1 && plate.read === 1) {
         this.services.audio.plate();
         this.onPlateRead?.(this.plates.filter(({ read }) => read === 1).length);
@@ -519,7 +715,7 @@ export class Cabin implements Place {
     const { camera } = gfx;
     // Looking towards an edge turns the head that way.
     const push = Math.sign(input.aim.x) * Math.max(0, Math.abs(input.aim.x) - 0.5) * 2;
-    const turning = this.seated || (input.usesTouch && !input.held.has("press")) ? 0 : push;
+    const turning = this.seated || this.reading || this.furniture.book.isOpen || (this.hands.hovered && !this.hands.held) || (input.usesTouch && !input.held.has("press")) ? 0 : push;
     this.turn = clamp(this.turn - turning * dt * 1.9, -1.55, 1.75);
     this.look.yaw = approach(this.look.yaw, this.turn - input.aim.x * 0.16, 6, dt);
     this.look.pitch = approach(this.look.pitch, input.aim.y * 0.34 - 0.13, 6, dt);
@@ -559,28 +755,21 @@ export class Cabin implements Place {
     gfx.onQuality = null;
     input.onKey = null;
     gfx.renderer.domElement.style.cursor = "";
+    this.stopWatching();
+    this.corner.dispose();
+    this.hands.dispose();
     this.screen.dispose();
     this.printer.dispose();
+    this.furniture.book.dispose();
+    hubBounce.on = false;
     for (const light of [this.overhead, this.deskLight, this.torch]) light.shadow.map?.dispose();
   }
 }
 
-/** Something waxed, hanging from one point. */
-function coatGeometry(seed: number): THREE.BufferGeometry {
-  const around = 40;
-  const down = 22;
-  const geometry = new THREE.PlaneGeometry(1, 1, around, down);
-  const position = geometry.getAttribute("position");
-  for (let i = 0; i < position.count; i++) {
-    const angle = (position.getX(i) + 0.5) * Math.PI * 2;
-    const t = 0.5 - position.getY(i);
-    const shoulders = Math.min(1, t * 6) ** 0.55;
-    const width = 0.02 + shoulders * (0.095 + t * 0.045);
-    const fold = 1 + 0.13 * Math.sin(angle * 7 + seed * 2) * t + 0.08 * Math.sin(angle * 3 + seed + t * 5) * t;
-    position.setXYZ(i, Math.cos(angle) * width * fold + Math.sin(t * 7 + seed) * 0.006, -t * (0.86 + seed * 0.07), Math.sin(angle) * width * 0.46 * fold);
-  }
-  geometry.computeVertexNormals();
-  return geometry;
+function litMaterial(color: THREE.ColorRepresentation): THREE.MeshStandardMaterial {
+  const material = new THREE.MeshStandardMaterial({ color, roughness: 0.65 });
+  litByHalls(material);
+  return material;
 }
 
 function chalkTexture(days: string): THREE.Texture {
@@ -590,7 +779,7 @@ function chalkTexture(days: string): THREE.Texture {
   const context = canvas.getContext("2d")!;
   context.textAlign = "center";
   const chalk = (text: string, y: number, size: number) => {
-    context.font = `500 ${size}px ${FONTS.sign}`;
+    context.font = `400 ${size}px ${FONTS.hand}`;
     for (let i = 0; i < 5; i++) {
       context.fillStyle = `rgba(236,232,218,${0.16 + i * 0.05})`;
       context.fillText(text, 370 + Math.sin(i * 9) * 1.8, y + Math.cos(i * 7) * 1.8);
