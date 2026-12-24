@@ -37,8 +37,10 @@ describe("Admission into the shared buffer pool", () => {
     async (~t, ~indexer, ~source) => {
       chainIds->Array.forEach(chain => source(chain).resolveGetHeightOrThrow(100_000))
       await indexer.waitUntilIdle()
+      // Not which chain goes without: the one whose height came in last.
       t.expect(
-        chainIds->Array.map(
+        chainIds
+        ->Array.map(
           chain =>
             source(chain).pendingItemsQueries->Array.map(
               query =>
@@ -48,7 +50,8 @@ describe("Admission into the shared buffer pool", () => {
                   ~fromBlock=query.fromBlock,
                 ),
             ),
-        ),
+        )
+        ->Array.toSorted((a, b) => Int.compare(b->Array.length, a->Array.length)),
       ).toEqual(chainIds->Array.map(chain => chain <= 10 ? [Some(10)] : []))
     },
   )
