@@ -217,7 +217,7 @@ fn types_from_other_config_warning(project_paths: &ParsedProjectPaths) -> Option
         String::new()
     } else {
         format!(
-            " -d {}",
+            " --directory {}",
             shell_quote(&project_paths.project_root.display().to_string())
         )
     };

@@ -220,7 +220,7 @@ describe("envio codegen --config", () => {
     assert.deepEqual(warnings, [
       [],
       [
-        "Warning: The types in .envio/types.d.ts now come from config.other.yaml, so code written for config.yaml may no longer type-check. To restore them, run `envio codegen -d '<project>' --config config.yaml`.",
+        "Warning: The types in .envio/types.d.ts now come from config.other.yaml, so code written for config.yaml may no longer type-check. To restore them, run `envio codegen --directory '<project>' --config config.yaml`.",
       ],
       [],
       [],
