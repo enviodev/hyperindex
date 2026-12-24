@@ -27,7 +27,7 @@ const CRATE = { x: -0.86, y: 0.1, z: 0.08 };
 const LOOSE = [[-0.95, CRATE.y + 0.08, 0.14], [-0.79, CRATE.y + 0.08, 0.02], [-0.86, CRATE.y + 0.178, 0.09]] as const;
 
 /** Seconds after a yam has landed on the pan. */
-const WHEN = { yamHops: 0.32, firstLemon: 0.95, nextLemon: 0.17 };
+const WHEN = { yamHops: 0.2, firstLemon: 0.76, nextLemon: 0.17 };
 const SHOW = { first: 0.5, next: 0.42, over: 2.6 };
 
 const heapX = (go: number) => HEAPS.x + go * HEAPS.apart;
@@ -205,6 +205,11 @@ export class LemonPool extends Machine {
         wait: WHEN.firstLemon + i * WHEN.nextLemon, seconds: 0.12, hop: 0,
         then: () => {
           this.sounds.pop(1.25 - i * 0.07);
+          // Whoever is quick needn't wait for the last one to land.
+          if (i === paid.length - 1 && this.goes < GOES) {
+            this.state = "waitingForYam";
+            this.offerYams();
+          }
           this.send(lemon, heapPlace(go, i), { seconds: 0.3, hop: 0.3 - i * 0.03, turn: askew(i + go), then: () => this.pay(lemon, go) });
         },
       });
@@ -230,9 +235,9 @@ export class LemonPool extends Machine {
     if (heap.length < BOUGHT[go]!) return;
     this.cards[go]!.isWanted = true;
     this.sounds.boing();
-    this.state = this.goes < GOES ? "waitingForYam" : "countingUp";
+    if (go < GOES - 1) return;
+    this.state = "countingUp";
     this.since = 0;
-    this.offerYams();
   }
 
   finish(): void {

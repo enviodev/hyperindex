@@ -6,10 +6,14 @@ import { canvasTexture, FONTS } from "../engine/text.ts";
 import { litByHalls } from "../world/hall-light.ts";
 import { cord, Label, PAINT, put, board, Workbench } from "../world/workshop.ts";
 
-/** How long a string is, and how big what hangs from it is. */
+/** Two strings, always. When there are more cards than they have room for, the cards get smaller. */
+const ROWS = 2;
 const LONG = 2.25;
 const ROW = 0.31;
-const CARD = { width: 0.37, height: (0.37 * 630) / 1200 };
+const PER_ROW = Math.max(6, Math.ceil(CARDS.length / ROWS));
+const CARD = { width: Math.min(0.37, (LONG / PER_ROW) * 0.97), height: (Math.min(0.37, (LONG / PER_ROW) * 0.97) * 630) / 1200 };
+/** Seconds that a card which has only just been hung up goes on swinging. */
+const NEW_FOR = 4;
 const SLIP = { width: 0.15, height: 0.1 };
 const PEGS = [PAINT.red, PAINT.yellow, PAINT.teal, PAINT.blue, PAINT.orange];
 
@@ -46,19 +50,17 @@ export interface Hanging {
 export class CardString {
   readonly group = new THREE.Group();
   readonly hanging: Hanging[] = [];
-  private readonly swings: { object: THREE.Object3D; seed: number }[] = [];
+  private readonly swings: { object: THREE.Object3D; seed: number; newFor: number }[] = [];
   private time = 0;
 
   static async load({ found, shown }: { found: readonly CardId[]; shown: ReadonlyMap<CardId, string> }): Promise<CardString> {
-    const rows = Math.max(1, Math.ceil(CARDS.length / 5));
-    const perRow = Math.ceil(CARDS.length / rows);
     const bench = new Workbench("card-string");
     const places = CARDS.map((card, i) => {
-      const [row, along] = [Math.floor(i / perRow), (i % perRow) + 0.5];
-      const x = (along / perRow - 0.5) * LONG;
+      const [row, along] = [Math.floor(i / PER_ROW), (i % PER_ROW) + 0.5];
+      const x = (along / PER_ROW - 0.5) * LONG;
       return { card, x, y: -row * ROW - sagAt(x) };
     });
-    for (let row = 0; row < rows; row++) {
+    for (let row = 0; row < ROWS; row++) {
       const points = Array.from({ length: 13 }, (_, i) => (i / 12 - 0.5) * (LONG + 0.2));
       bench.add("matt", cord(points.map((x) => [x, -row * ROW - sagAt(x), 0.012] as const), 0.0045, 40), "#e9dcc0");
       for (const side of [-1, 1]) bench.add("gloss", put(board(0.03, 0.03, 0.024, 0.008), (side * (LONG + 0.2)) / 2, -row * ROW, 0.008), PAINT.navy);
@@ -87,23 +89,31 @@ export class CardString {
       }
       this.group.add(object);
       this.hanging.push({ id, object, isEmpty: !isFound && !from, from });
-      this.swings.push({ object, seed: i * 1.9 });
+      this.swings.push({ object, seed: i * 1.9, newFor: 0 });
     }
   }
   private card(id: CardId): THREE.Mesh {
     const map = smallCard(id);
-    const material = new THREE.MeshStandardMaterial({ map, roughness: 0.95, emissive: "#fff", emissiveMap: map, emissiveIntensity: 0.1, side: THREE.DoubleSide });
+    const material = new THREE.MeshStandardMaterial({ map, roughness: 0.95, emissive: "#fff", emissiveMap: map, emissiveIntensity: 0.42, side: THREE.DoubleSide });
     litByHalls(material);
     return new THREE.Mesh(new THREE.PlaneGeometry(CARD.width, CARD.height), material);
   }
   private year(year: string): THREE.Mesh {
     return new Label([{ text: year, size: 62, font: FONTS.hand, weight: 400 }], SLIP.width, SLIP.height, { background: "#f4ead0", ink: "#8b8378" }, 0.05).mesh;
   }
+  /** Somebody has only just let go of it. */
+  swing(id: CardId): void {
+    this.swings[this.hanging.findIndex((hanging) => hanging.id === id)]!.newFor = NEW_FOR;
+  }
   /** A little air, from the door. */
   update(dt: number, isStill: boolean): void {
     if (isStill) return;
     this.time += dt;
-    for (const { object, seed } of this.swings) object.rotation.z = -0.012 + Math.sin(seed) * 0.02 + Math.sin(this.time * 0.9 + seed) * 0.012;
+    for (const swing of this.swings) {
+      const { object, seed } = swing;
+      swing.newFor = Math.max(0, swing.newFor - dt);
+      object.rotation.z = -0.012 + Math.sin(seed) * 0.02 + Math.sin(this.time * 0.9 + seed) * 0.012 + Math.sin((NEW_FOR - swing.newFor) * 5) * 0.3 * (swing.newFor / NEW_FOR) ** 2;
+    }
   }
   dispose(): void {
     this.group.traverse((node) => {

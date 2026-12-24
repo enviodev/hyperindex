@@ -33,6 +33,16 @@ function paperTooth(): Float32Array {
 const rgbOf = (color: string): [number, number, number] => [1, 3, 5].map((at) => parseInt(color.slice(at, at + 2), 16)) as [number, number, number];
 
 /**
+ * How far along each letter of a line starts, and where the line ends. Each letter is measured alone: measured together,
+ * "fi" may come out as one narrow sign, and then the next letter lands on the i.
+ */
+export function placesOf(text: string, widthOf: (letter: string) => number): number[] {
+  const places = [0];
+  for (const letter of text) places.push(places.at(-1)! + widthOf(letter));
+  return places;
+}
+
+/**
  * A sheet of paper and somebody small with a box of crayons. Wax takes on what stands up in the paper first, so
  * pressing lightly leaves speckles. A second colour goes over the first and lets a little of it through.
  * After Rudolf, Mould and Neufeld, "A Bidirectional Deposition Model of Wax Crayons".
@@ -215,10 +225,21 @@ export class Sheet {
     this.take(points, width + 6, WAX[color]);
     return this;
   }
-  /** Coloured in, and gone round. The line never quite ends where it began. */
-  shape(points: readonly Point[], color: Color, { edge = "black" as Color, width = 8, ...filling }: { edge?: Color; width?: number; press?: number; lean?: number; gap?: number } = {}): this {
-    this.fill(points, color, filling);
-    return this.line([...points, points[0]!, points[1]!].map(([x, y], i, all): Point => (i === all.length - 1 ? [(x + all[i - 1]![0]) / 2 + 2, (y + all[i - 1]![1]) / 2 + 2] : [x, y])), edge, width);
+  /** Coloured in, and gone round. The colouring slides off to one side, and the line either stops short of where it began or goes on past it. Now and then the colouring is forgotten. */
+  shape(points: readonly Point[], color: Color, { edge = "black" as Color, width = 8, isLoose = true, ...filling }: { edge?: Color; width?: number; /** Off for what has to be plain to see. */ isLoose?: boolean; press?: number; lean?: number; gap?: number } = {}): this {
+    const [left, right] = [Math.min(...points.map(([x]) => x)), Math.max(...points.map(([x]) => x))];
+    const size = right - left;
+    if (filling.press !== 0 && !(isLoose && this.random.next() < 0.12)) {
+      const slip = isLoose ? Math.min(7, size * 0.05) : 0;
+      const [dx, dy] = [this.off(slip), this.off(slip)];
+      this.fill(points.map(([x, y]) => [x + dx, y + dy]), color, filling);
+    }
+    if (!isLoose || size < 26) return this.line([...points, points[0]!, points[1]!].map(([x, y], i, all): Point => (i === all.length - 1 ? [(x + all[i - 1]![0]) / 2 + 2, (y + all[i - 1]![1]) / 2 + 2] : [x, y])), edge, width);
+    const [first, second, last] = [points[0]!, points[1]!, points.at(-1)!];
+    const between = (from: Point, to: Point, share: number): Point => [from[0] + (to[0] - from[0]) * share, from[1] + (to[1] - from[1]) * share];
+    const isShort = this.random.next() < 0.5;
+    const past = between(first, second, 0.7);
+    return this.line([...points, ...(isShort ? [between(last, first, 0.62)] : [between(first, last, 0.1), [past[0] + this.off(size * 0.05) + width * 0.7, past[1] + width * 0.9] as const])], edge, width);
   }
   /** Corners stay corners: each side is its own line. */
   sides(points: readonly Point[], color: Color, { edge = "black" as Color, width = 8, ...filling }: { edge?: Color; width?: number; press?: number; lean?: number; gap?: number } = {}): this {
@@ -247,8 +268,8 @@ export class Sheet {
   }
   /** A dot is made by turning the crayon on the spot. */
   dot(x: number, y: number, size: number, color: Color = "black"): this {
-    const way: Point[] = Array.from({ length: 9 }, (_, i) => [x + Math.cos(i * 1.5) * size * 0.42, y + Math.sin(i * 1.5) * size * 0.42]);
-    this.go(way, size * 1.15, 1);
+    const way: Point[] = Array.from({ length: 15 }, (_, i) => [x + Math.cos(i * 0.9) * size * 0.4, y + Math.sin(i * 0.9) * size * 0.4]);
+    this.go(way, size * 1.1, 1);
     this.take(way, size * 1.4, WAX[color]);
     return this;
   }
@@ -257,13 +278,13 @@ export class Sheet {
     const { scratch, scale, origin } = this;
     const wax = scale * origin.size;
     scratch.font = `400 ${size * wax}px ${FONTS.hand}`;
-    const width = scratch.measureText(text).width / wax;
+    const places = placesOf(text, (letter) => scratch.measureText(letter).width / wax);
+    const width = places.at(-1)!;
     const start = align === "center" ? -width / 2 : 0;
     scratch.fillStyle = scratch.strokeStyle = "#fff";
     scratch.lineWidth = Math.max(0.5, size * wax * 0.034);
-    let along = start;
     for (const [i, letter] of [...text].entries()) {
-      const next = scratch.measureText(text.slice(0, i + 1)).width / wax + start;
+      const along = places[i]! + start;
       if (letter !== " ") {
         scratch.save();
         scratch.translate((origin.x + (x + along * Math.cos(tilt)) * origin.size) * scale, (origin.y + (y + along * Math.sin(tilt)) * origin.size) * scale);
@@ -276,7 +297,6 @@ export class Sheet {
         scratch.strokeText(letter, 0, drop);
         scratch.restore();
       }
-      along = next;
     }
     this.take([[x + start, y - size], [x + start + Math.cos(tilt) * width, y + Math.sin(tilt) * width + size * 0.35]], size * 0.2, WAX[color]);
     return this;
@@ -284,7 +304,7 @@ export class Sheet {
   /** How wide that would be. */
   widthOf(text: string, size: number): number {
     this.scratch.font = `400 ${size}px ${FONTS.hand}`;
-    return this.scratch.measureText(text).width;
+    return placesOf(text, (letter) => this.scratch.measureText(letter).width).at(-1)!;
   }
   /** Rubbed out, by somebody who means it: grey smears, and a ghost of what was there. */
   rub(points: readonly Point[], { hard = 0.8, lean = -0.5 } = {}): this {

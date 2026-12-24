@@ -17,6 +17,7 @@ async function copy(text: string): Promise<boolean> {
   }
 }
 function copyByHand(text: string): boolean {
+  const before = document.activeElement;
   const field = document.createElement("textarea");
   field.value = text;
   field.style.cssText = "position:fixed;top:0;opacity:0";
@@ -28,6 +29,8 @@ function copyByHand(text: string): boolean {
     return false;
   } finally {
     field.remove();
+    // Whoever plays with keys stays where they were.
+    if (before instanceof HTMLElement) before.focus();
   }
 }
 

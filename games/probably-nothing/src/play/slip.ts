@@ -135,10 +135,11 @@ export class Slip {
       return wrap(context, text, width - margin * 2);
     };
     const hasTicks = this.ticks.length > 0;
-    const room = height - 82 - (hasTicks ? 150 : 20);
+    // Where the last line may stand: a tick begins a little above its box.
+    const lowest = height - (hasTicks ? 184 : 40);
     let size = 148;
     let [what, joke] = [fits(this.words.what, size), fits(this.words.joke, 62)];
-    while (what.length * size * 0.98 + joke.length * 62 + 26 > room && size > 70) what = fits(this.words.what, (size -= 6));
+    while (136 + size * (0.1 + what.length * 0.98) + (joke.length - 1) * 62 > lowest && size > 70) what = fits(this.words.what, (size -= 6));
     let y = 74 + size * 0.72;
     context.fillStyle = "#2a1d14";
     context.font = `400 ${size}px ${FONTS.hand}`;

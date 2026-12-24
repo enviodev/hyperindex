@@ -1,8 +1,8 @@
 import { describe, expect, test } from "vitest";
 import { CARDS } from "../src/collapse/cards.ts";
 import { deedsOf } from "../src/collapse/deeds.ts";
-import { wayBackTo } from "../src/collapse/forks.ts";
 import { scoreOf } from "../src/collapse/score.ts";
+import { placesOf } from "../src/collapse/wax.ts";
 import { decodeCard, encodeCard, type ShownCard } from "../src/together/lamp-code.ts";
 
 const shown = (card: ShownCard["card"]): ShownCard => ({ card, lamp: { name: 3, color: 5, keepsake: 2, ride: 4, hands: 1, answered: true, serial: 9 }, score: 64, cards: 3 });
@@ -37,8 +37,8 @@ describe("a card's code", () => {
   });
 });
 
-test("every way back starts shortly before the wrong thing", () => {
-  expect(CARDS.flatMap(({ id }) => ((way) => (way?.to === "ride" ? [[id, way.ride, way.hall]] : []))(wayBackTo(id)))).toEqual([
-    ["cats", "kitties", 22], ["yams", "defi", 11], ["twins", "merge", 21], ["doorman", "letters", 11], ["robot", "head", 27], ["snooze", "locks", 0],
-  ]);
+test("letters stand side by side, also those that a font would join", () => {
+  // "fi" comes out as one sign that is no wider than its i.
+  const widthOf = (text: string) => (text === "fi" ? 4 : [...text].length * 6);
+  expect(placesOf("fit", widthOf)).toEqual([0, 6, 12, 18]);
 });

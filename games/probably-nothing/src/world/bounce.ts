@@ -116,7 +116,12 @@ function reflectanceWeights(reflectance: number): number[] {
 let hallBake: Promise<Bake> | null = null;
 /** Gives the light that comes off walls and floor their colours. Takes about 10 ms, so once a ride, not once a frame. */
 export async function setHallBounce(walls: THREE.Color, floor: THREE.Color): Promise<void> {
-  const bake = await (hallBake ??= loadBake("hall.bin", HALL_QUARTER));
+  if (!hallBake) {
+    hallBake = loadBake("hall.bin", HALL_QUARTER);
+    // The line may be back the next time that somebody asks.
+    hallBake.catch(() => (hallBake = null));
+  }
+  const bake = await hallBake;
   const fromWalls = CHANNELS.map((channel) => reflectanceWeights(walls[channel]));
   const fromFloor = CHANNELS.map((channel) => reflectanceWeights(floor[channel]));
   const mixed = new Float32Array(probeCount(HALL_QUARTER) * 6);

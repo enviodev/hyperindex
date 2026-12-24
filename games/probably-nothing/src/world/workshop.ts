@@ -186,3 +186,12 @@ export function scrap(root: THREE.Object3D): void {
     if (node instanceof THREE.Mesh) node.geometry.dispose();
   });
 }
+/** The same, with every picture that was drawn for it. One that somebody else uses as well comes back by itself, too. */
+export function scrapWithPictures(root: THREE.Object3D): void {
+  scrap(root);
+  root.traverse((node) => {
+    if (node instanceof THREE.Light) node.dispose();
+    if (!(node instanceof THREE.Mesh)) return;
+    for (const { map, emissiveMap } of [node.material].flat() as Partial<THREE.MeshStandardMaterial>[]) for (const picture of [map, emissiveMap]) if (picture instanceof THREE.CanvasTexture) picture.dispose();
+  });
+}

@@ -15,7 +15,7 @@ class Envelope extends TrayJob<SixPlaces> {
   ];
 
   constructor() {
-    super({ id: "kitties-envelope", page: "kitties", hall: HALL, intoHall: 4.9, trayWords: "please don't push" });
+    super({ id: "kitties-envelope", page: "kitties", hall: HALL, intoHall: 5.35, trayWords: "please don't push" });
   }
   protected build({ services: { audio, gfx }, level }: Ride): Promise<SixPlaces> {
     return SixPlaces.load(audio, level.blocks[HALL]!.number, gfx.reducedMotion);

@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { FullScreenQuad } from "three/addons/postprocessing/Pass.js";
 import { line } from "../world/line.ts";
-import { ACCUMULATE, COMBINE, FULLSCREEN_VERTEX, RADIANCE, SHRINK, SMOOTH, TRACE } from "./raytrace-shaders.ts";
+import { ACCUMULATE, COMBINE, drawnUniforms, FULLSCREEN_VERTEX, RADIANCE, SHRINK, SMOOTH, TRACE } from "./raytrace-shaders.ts";
 import { writeSurface } from "./raytrace-surface.ts";
 
 export interface RaytraceSettings {
@@ -165,6 +165,13 @@ export class Raytrace {
     else uniforms["uFog"]!.value.set(0, fog?.near ?? 0, fog?.far ?? 0);
     this.draw(renderer, this.combine, target);
 
+    const [, surface, paint] = this.drawn.textures;
+    drawnUniforms.tDrawnDepth.value = this.depthTexture;
+    drawnUniforms.tDrawnSurface.value = surface!;
+    drawnUniforms.tDrawnPaint.value = paint!;
+    drawnUniforms.uLens.value.copy(this.shared["uLens"]!.value);
+    drawnUniforms.uNearFar.value.copy(this.shared["uNearFar"]!.value);
+    drawnUniforms.uFog.value.copy(uniforms["uFog"]!.value);
     this.drawSeeThrough(renderer, scene, camera, target);
   }
 

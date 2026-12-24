@@ -404,21 +404,22 @@ export const KNIT_HOLES = { wall: { y: 2.45, high: 0.75, along: 0.62 }, roof: { 
 function knitBand(dropped?: keyof typeof KNIT_HOLES): THREE.BufferGeometry {
   const { half, wall, apex, bands } = KNIT;
   const length = HALL_LENGTH / bands;
-  // Each goes a little way under the next.
-  const under = 0.1;
+  // Both ends go a little way behind the bands next to it, wherever those bulge, so that no seam lets anybody look out.
+  const under = 0.22;
   const arch = Math.PI * 0.5 * (half + apex - wall);
   const at = (s: number, v: number) => {
     const angle = Math.PI * (1 - (s - wall) / arch);
     const [x, y] = s < wall ? [-half, s] : s > wall + arch ? [half, wall * 2 + arch - s] : [Math.cos(angle) * half, wall + Math.sin(angle) * (apex - wall)];
-    const puff = 1 + 0.055 * Math.sin(Math.min(1, v / length) * Math.PI) + 0.012 * Math.sin(s * 2.1);
+    const past = Math.max(0, -v, v - length);
+    const puff = 1 + 0.055 * Math.abs(Math.sin((v / length) * Math.PI)) + Math.min(0.014, past * 0.2) + 0.012 * Math.cos((s - wall - arch / 2) * 2.1);
     return new THREE.Vector3(x * puff, y * puff, -v);
   };
-  const middle = (length + under) / 2;
+  const middle = length / 2 + under;
   const holes = {
     wall: { u: KNIT_HOLES.wall.y, v: middle, across: KNIT_HOLES.wall.high, along: KNIT_HOLES.wall.along },
     roof: { u: wall + arch / 2 + KNIT_HOLES.roof.x, v: middle, across: KNIT_HOLES.roof.across, along: KNIT_HOLES.roof.along },
   };
-  return cloth(at, [wall * 2 + arch, length + under], dropped ? [84, 12] : [44, 5], (s, v) => [v / 2, s / 2], dropped && holes[dropped]);
+  return cloth((s, v) => at(s, v - under), [wall * 2 + arch, length + under * 2], dropped ? [84, 14] : [44, 8], (s, v) => [v / 2, s / 2], dropped && holes[dropped]);
 }
 /** Two rails of red wool, each of three strands, and felt sleepers under them. */
 function yarnRails(): THREE.BufferGeometry {

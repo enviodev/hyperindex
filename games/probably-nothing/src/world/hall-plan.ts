@@ -135,6 +135,8 @@ export class HallPlan {
   hasTornRoof = false;
   /** Bays where the wall has to stay flat, because something is on it. */
   readonly flat: Bay[] = [];
+  /** How much of the day gets in. It goes round in fours, so a hall that blazes has calmer ones on both sides. */
+  readonly sunshine: "blazing" | "ordinary" | "calm";
   private readonly start: number;
   private readonly free: Bay[] = [];
   private readonly doorAt: (bay: number) => number | null;
@@ -146,6 +148,7 @@ export class HallPlan {
     this.doorAt = doorAt;
     this.random = new Random(`${site.data.hash}hall`);
     this.damage = clamp(damage + site.data.fullness * 0.3 + this.random.range(-0.15, 0.15), 0, 1);
+    this.sunshine = (["ordinary", "blazing", "ordinary", "calm"] as const)[site.index % 4]!;
     this.start = -site.index * HALL_LENGTH;
     this.flat.push(...site.shelved, ...site.kept, ...site.taken);
     this.unshown = [...site.kept];
@@ -192,7 +195,7 @@ export class HallPlan {
   }
   /** Which wall gets a hole. Those on the other side only show the garden. */
   sideForHole(): -1 | 1 {
-    return this.random.chance(0.75) ? this.site.sunny : this.site.sunny === 1 ? -1 : 1;
+    return this.random.chance(this.sunshine === "ordinary" ? 0.75 : 0.95) ? this.site.sunny : this.site.sunny === 1 ? -1 : 1;
   }
   cut({ side, into, y, width, height }: Hole): void {
     this.openings.push({ hall: this.site.index, side, x: side * this.wall, y, z: this.start - into, width, height });

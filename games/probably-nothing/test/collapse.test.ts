@@ -1,6 +1,10 @@
 import { beforeEach, expect, test, vi } from "vitest";
+import { type Been, wayBackTo } from "../src/collapse/forks.ts";
+import { CARDS } from "../src/collapse/cards.ts";
 import { Save } from "../src/save.ts";
+import { RIDES } from "../src/together/lamp-list.ts";
 
+const KEY = "probably-nothing-2";
 beforeEach(() => {
   const stored = new Map<string, string>();
   vi.stubGlobal("localStorage", { getItem: (key: string) => stored.get(key) ?? null, setItem: (key: string, value: string) => void stored.set(key, value) });
@@ -21,4 +25,58 @@ test("starting again forgets the story, and keeps the cards and everything that 
   Object.assign(save.data, { ...kept, completed: ["genesis", "dao"], answered: ["dao"], heard: ["wake", "first-card", "back-up"], finished: true, showing: { card: "tin", back: { to: "room", beside: "tin" } } });
   save.startAgain();
   expect([save.data, new Save().data]).toEqual([1, 2].map(() => ({ ...before, ...kept, heard: ["first-card", "back-up"] })));
+});
+
+test("a save that is broken, or that a newer version wrote, still opens, with whatever can be understood of it", () => {
+  const start = new Save().data;
+  const saves = [
+    { completed: ["genesis"], cards: ["tin", "nope"], showing: { card: "nope", back: { to: "room", beside: null } } },
+    { completed: ["genesis"], cards: null, heard: "wake", music: "loud", quality: "best" },
+    { completed: ["genesis"], showing: { card: "cats", back: { to: "ride", ride: "nope", hall: 3 } } },
+    { completed: ["genesis"], showing: { card: "cats" } },
+  ].map((stored) => JSON.stringify(stored));
+  const opened = [...saves, '{"completed":["gen', "null", "7"].map((stored) => {
+    localStorage.setItem(KEY, stored);
+    return new Save().data;
+  });
+  const begun = { ...start, completed: ["genesis"] };
+  expect(opened).toEqual([{ ...begun, cards: ["tin"] }, begun, begun, begun, start, start, start]);
+});
+
+test("two tabs keep each other's cards, a card from a newer version stays, and only erasing takes any away", () => {
+  localStorage.setItem(KEY, JSON.stringify({ completed: ["genesis"], cards: ["nope"] }));
+  const [first, second] = [new Save(), new Save()];
+  first.data.cards.push("tin");
+  first.write();
+  second.data.captions = true;
+  second.data.cards.push("cats");
+  second.write();
+  const kept = JSON.parse(localStorage.getItem(KEY)!);
+  first.startAgain();
+  second.write();
+  const restarted = new Save().data;
+  first.reset();
+  second.write();
+  const erased = new Save().data;
+  expect([kept.cards, kept.captions, restarted.cards, restarted.completed, erased.cards]).toEqual([["nope", "tin", "cats"], true, ["tin", "cats"], [], []]);
+});
+
+test("a friend's link alone hasn't started anybody's story", () => {
+  const started = [[], ["first-card", "back-up", "on-the-string"], ["first-card", "brief-genesis"]].map((heard) => {
+    const save = new Save();
+    save.data.heard = heard;
+    return save.started;
+  });
+  expect(started).toEqual([false, false, true]);
+});
+
+test("a card on the string leads back to a ride without counting as having ridden it, and gives nothing away", () => {
+  const been = { nobody: [], halfway: ["genesis", "dao", "kitties"], everywhere: [...RIDES] };
+  const ways = (who: Been) => Object.fromEntries(CARDS.map(({ id }) => [id, ((way) => way && [way.to === "room" ? way.beside : way.to === "ride" ? `${way.ride} ${way.hall}` : null, "isVisit" in way])(wayBackTo(id, who))]).filter(([, way]) => way));
+  const tempts = { nobody: new Set(["tin"] as const), halfway: new Set(["tin", "rubber"] as const) };
+  expect([ways({ completed: been.nobody, tempts: tempts.nobody }), ways({ completed: been.halfway, tempts: tempts.halfway }), ways({ completed: been.everywhere, tempts: new Set() })]).toEqual([
+    { tin: ["tin", false], cats: ["kitties 22", true], yams: ["defi 11", true], twins: ["merge 21", true], doorman: ["letters 11", true] },
+    { tin: ["tin", false], rubber: ["rubber", false], cats: ["kitties 22", false], yams: ["defi 11", true], twins: ["merge 21", true], doorman: ["letters 11", true] },
+    { cats: ["kitties 22", false], yams: ["defi 11", false], twins: ["merge 21", false], doorman: ["letters 11", false], robot: ["head 27", false], snooze: ["locks 0", false] },
+  ]);
 });

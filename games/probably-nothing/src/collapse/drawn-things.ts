@@ -3,14 +3,21 @@ import { Sheet, type Color, type Point } from "./wax.ts";
 // Whatever turns up in more than one drawing, the way the same child draws it every time.
 // Everything has a face, and what matters is drawn biggest.
 
-export type Mood = "pleased" | "worried" | "asleep" | "oh" | "smug";
+export type Mood = "pleased" | "worried" | "asleep" | "oh" | "smug" | "proud";
+
+/** A thing is gone round with its own crayon, or with the next one in the box where that wouldn't be seen. Black is for people, wheels and letters. */
+const ROUND: Partial<Record<Color, Color>> = { white: "pencil", yellow: "orange", tan: "brown", grey: "pencil", pink: "red", lime: "green", sky: "blue", ice: "sky", lilac: "purple", peach: "brown", orange: "brown", black: "black" };
+export const round = (color: Color): Color => ROUND[color] ?? color;
 
 /** Eyes and a mouth. `size` is how far the eyes are apart. */
 export function face(sheet: Sheet, x: number, y: number, size: number, mood: Mood = "pleased", { ink = "black" as Color, cheeks = false, look = 0 } = {}): void {
-  const eye = Math.max(2.6, size * 0.12);
-  const thick = Math.max(3, size * 0.1);
+  const small = Math.max(1.7, size * 0.12);
+  const thick = Math.max(2.4, size * 0.1);
+  // One eye always comes out bigger than the other.
+  const bigger = sheet.random.next() < 0.5 ? -1 : 1;
   for (const side of [-1, 1]) {
     const ex = x + (side * size) / 2;
+    const eye = small * (side === bigger ? 1.22 : 0.86);
     if (mood === "asleep") sheet.line([[ex - size * 0.17, y - size * 0.02], [ex, y + size * 0.1], [ex + size * 0.17, y - size * 0.02]], ink, thick, 0.95, 0.8);
     else if (mood === "oh" || mood === "worried") {
       sheet.ball(ex, y, eye * 2.1, eye * 2.3, "white", { width: thick * 0.8, press: 1, edge: ink }).dot(ex + look * eye, y + eye * 0.3, eye * 1.5, ink);
@@ -19,7 +26,15 @@ export function face(sheet: Sheet, x: number, y: number, size: number, mood: Moo
     if (cheeks) sheet.ball(ex + side * size * 0.22, y + size * 0.42, size * 0.16, size * 0.13, "pink", { edge: "pink", width: 3, press: 0.45 });
   }
   const my = y + size * 0.5;
-  if (mood === "oh") sheet.ball(x, my + size * 0.1, size * 0.13, size * 0.18, "red", { width: thick * 0.8, edge: ink });
+  if (mood === "proud") {
+    // A tooth at a time, until there is no more room.
+    let along = x - size * 0.5;
+    while (along < x + size * 0.46) {
+      const [wide, high] = [size * (0.15 + sheet.random.next() * 0.09), size * (0.24 + sheet.random.next() * 0.14)];
+      sheet.box(along, my, wide, high, "white", { width: thick * 0.62, press: 1, edge: ink });
+      along += wide;
+    }
+  } else if (mood === "oh") sheet.ball(x, my + size * 0.1, size * 0.13, size * 0.18, "red", { width: thick * 0.8, edge: ink });
   else if (mood === "worried") sheet.line([[x - size * 0.3, my + size * 0.1], [x - size * 0.15, my], [x, my + size * 0.1], [x + size * 0.15, my], [x + size * 0.3, my + size * 0.1]], ink, thick, 0.95, 0.6);
   else if (mood === "smug") sheet.line([[x - size * 0.28, my], [x, my + size * 0.12], [x + size * 0.34, my - size * 0.14]], ink, thick, 0.95, 0.6);
   else sheet.line([[x - size * 0.34, my - size * 0.1], [x, my + size * (mood === "asleep" ? 0.06 : 0.2)], [x + size * 0.34, my - size * 0.1]], ink, thick, 0.95, 0.6);
@@ -30,9 +45,9 @@ export function cat(sheet: Sheet, x: number, y: number, size: number, color: Col
   const w = size / 2;
   if (body) {
     sheet.line([[x + tail * w * 0.7, y + w * 2], [x + tail * w * 1.7, y + w * 1.9], [x + tail * w * 1.8, y + w * 1.1], [x + tail * w * 1.45, y + w * 0.7]], color, Math.max(6, size * 0.17), 0.9);
-    sheet.shape([[x - w * 0.6, y + w * 0.5], [x - w * 0.85, y + w * 1.6], [x - w * 0.7, y + w * 2.2], [x + w * 0.7, y + w * 2.2], [x + w * 0.85, y + w * 1.6], [x + w * 0.6, y + w * 0.5]], color, { width: Math.max(4, size * 0.07), press: 0.75 });
+    sheet.shape([[x - w * 0.6, y + w * 0.5], [x - w * 0.85, y + w * 1.6], [x - w * 0.7, y + w * 2.2], [x + w * 0.7, y + w * 2.2], [x + w * 0.85, y + w * 1.6], [x + w * 0.6, y + w * 0.5]], color, { edge: round(color), width: Math.max(4, size * 0.07), press: 0.75 });
   }
-  sheet.sides([[x - w, y + w * 0.15], [x - w * 0.92, y - w * 1.25], [x - w * 0.32, y - w * 0.78], [x + w * 0.32, y - w * 0.8], [x + w * 0.9, y - w * 1.3], [x + w, y + w * 0.12], [x + w * 0.6, y + w * 0.82], [x - w * 0.6, y + w * 0.82]], color, { width: Math.max(4, size * 0.07), press: 0.75 });
+  sheet.sides([[x - w, y + w * 0.15], [x - w * 0.92, y - w * 1.25], [x - w * 0.32, y - w * 0.78], [x + w * 0.32, y - w * 0.8], [x + w * 0.9, y - w * 1.3], [x + w, y + w * 0.12], [x + w * 0.6, y + w * 0.82], [x - w * 0.6, y + w * 0.82]], color, { edge: round(color), width: Math.max(4, size * 0.07), press: 0.75 });
   if (stripes) for (const dx of [-0.26, 0, 0.26]) sheet.line([[x + dx * w, y - w * 0.72], [x + dx * w * 0.9, y - w * 0.42]], "brown", Math.max(3, size * 0.06));
   face(sheet, x, y - w * 0.05, w * 0.95, mood);
   sheet.dot(x, y + w * 0.17, Math.max(3, size * 0.05), "pink");
@@ -42,9 +57,9 @@ export function cat(sheet: Sheet, x: number, y: number, size: number, color: Col
 /** Facing left, unless `way` is -1. `size` is half as long as it is. */
 export function duck(sheet: Sheet, x: number, y: number, size: number, { mood = "pleased" as Mood, way = 1 } = {}): void {
   const at = (dx: number, dy: number): Point => [x + dx * size * way, y + dy * size];
-  sheet.shape([at(-0.78, -0.12), at(-0.2, -0.2), at(0.5, -0.22), at(1.12, -0.62), at(1.02, 0.1), at(0.62, 0.55), at(-0.1, 0.66), at(-0.7, 0.46), at(-0.95, 0.14)], "yellow", { press: 0.85, width: Math.max(4, size * 0.07) });
+  sheet.shape([at(-0.78, -0.12), at(-0.2, -0.2), at(0.5, -0.22), at(1.12, -0.62), at(1.02, 0.1), at(0.62, 0.55), at(-0.1, 0.66), at(-0.7, 0.46), at(-0.95, 0.14)], "yellow", { edge: "orange", press: 0.85, width: Math.max(4, size * 0.07) });
   sheet.sides([at(-1.02, -0.78), at(-1.62, -0.6), at(-1.04, -0.42)], "orange", { edge: "red", width: Math.max(4, size * 0.06), press: 0.95 });
-  sheet.ball(...at(-0.62, -0.62), size * 0.52, size * 0.5, "yellow", { press: 0.85, width: Math.max(4, size * 0.07) });
+  sheet.ball(...at(-0.62, -0.62), size * 0.52, size * 0.5, "yellow", { edge: "orange", press: 0.85, width: Math.max(4, size * 0.07) });
   const eye = at(-0.76, -0.74);
   if (mood === "asleep") sheet.line([[eye[0] - size * 0.14, eye[1]], [eye[0], eye[1] + size * 0.09], [eye[0] + size * 0.14, eye[1]]], "black", size * 0.07, 1, 0.6);
   else if (mood === "worried" || mood === "oh") sheet.ball(eye[0], eye[1], size * 0.15, size * 0.17, "white", { press: 1, width: size * 0.05 }).dot(eye[0] + size * 0.05 * way, eye[1] + size * 0.02, size * 0.11);
@@ -78,8 +93,8 @@ export function person(sheet: Sheet, x: number, foot: number, size: number, { to
 }
 
 export function hamster(sheet: Sheet, x: number, y: number, size: number, color: Color, { mood = "pleased" as Mood } = {}): void {
-  for (const side of [-1, 1]) sheet.ball(x + side * size * 0.62, y - size * 0.68, size * 0.25, size * 0.25, "pink", { press: 0.8 });
-  sheet.ball(x, y, size, size * 0.92, color, { press: 0.8, width: 7 });
+  for (const side of [-1, 1]) sheet.ball(x + side * size * 0.62, y - size * 0.68, size * 0.25, size * 0.25, "pink", { edge: "red", press: 0.8 });
+  sheet.ball(x, y, size, size * 0.92, color, { edge: round(color), press: 0.8, width: 7 });
   sheet.ball(x, y + size * 0.42, size * 0.52, size * 0.42, "white", { edge: "white", press: 0.9, width: 3 });
   face(sheet, x, y - size * 0.2, size * 0.62, mood, { cheeks: true });
   // Two teeth. There are always two teeth.
@@ -98,8 +113,8 @@ export function bobbleHat(sheet: Sheet, x: number, y: number, size: number, colo
 export function house(sheet: Sheet, x: number, foot: number, size: number, { wall = "yellow" as Color, roof = "blue" as Color, mood = "pleased" as Mood, tilt = 0 } = {}): void {
   const [c, s] = [Math.cos(tilt), Math.sin(tilt)];
   const at = (dx: number, up: number): Point => [x + dx * size * c + up * size * s, foot - up * size * c + dx * size * s];
-  sheet.sides([at(-0.5, 0), at(-0.5, 0.66), at(0.5, 0.66), at(0.5, 0)], wall, { press: 0.75 });
-  sheet.sides([at(-0.64, 0.64), at(0, 1.16), at(0.64, 0.64)], roof, { press: 0.8 });
+  sheet.sides([at(-0.5, 0), at(-0.5, 0.66), at(0.5, 0.66), at(0.5, 0)], wall, { edge: round(wall), press: 0.75 });
+  sheet.sides([at(-0.64, 0.64), at(0, 1.16), at(0.64, 0.64)], roof, { edge: round(roof), press: 0.8 });
   // A chimney stands square on the roof, whichever way the roof goes.
   sheet.sides([at(0.24, 0.98), at(0.36, 1.16), at(0.5, 1.02), at(0.4, 0.84)], "red", { width: 6, press: 0.8 });
   sheet.sides([at(-0.12, 0), at(-0.12, 0.3), at(0.12, 0.3), at(0.12, 0)], "red", { width: 6, press: 0.8 });
@@ -144,4 +159,15 @@ export function wobbles(sheet: Sheet, x: number, y: number, size: number, way: 1
 
 export function drops(sheet: Sheet, points: readonly Point[], size = 9): void {
   for (const [x, y] of points) sheet.shape([[x, y - size * 1.5], [x + size * 0.75, y + size * 0.2], [x, y + size], [x - size * 0.75, y + size * 0.2]], "sky", { edge: "blue", width: 4, press: 0.8 });
+}
+
+/** Where something was: a line of dashes, all the way round it. */
+export function dashes(sheet: Sheet, points: readonly Point[], color: Color, { width = 6, long = 13, gap = 11 } = {}): void {
+  for (const [i, from] of points.entries()) {
+    const to = points[i + 1];
+    if (!to) break;
+    const length = Math.hypot(to[0] - from[0], to[1] - from[1]);
+    const at = (along: number): Point => [from[0] + ((to[0] - from[0]) * along) / length, from[1] + ((to[1] - from[1]) * along) / length];
+    for (let along = 0; along < length - 3; along += long + gap) sheet.line([at(along), at(Math.min(length, along + long))], color, width, 0.95, 1);
+  }
 }

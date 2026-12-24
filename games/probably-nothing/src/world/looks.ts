@@ -84,7 +84,7 @@ const blockWalls = ({ color, letters, cornice }: Blocks): Build => (hall) => {
   const { random, damage } = hall;
   for (const side of [-1, 1] as const) {
     const x = side * (hall.wall + CUBE / 2);
-    const isEmpty = (row: number, column: number) => column >= COLUMNS || hall.isHole(side, (column + 0.5) * CUBE, row * CUBE);
+    const isEmpty = (row: number, column: number) => column >= COLUMNS || hall.isHole(side, (column + 0.5) * CUBE, (row + 0.5) * CUBE);
     let gaps = 0;
     for (let row = 0; row < ROWS; row++) {
       const y = (row + 0.5) * CUBE;
@@ -130,8 +130,10 @@ const blocksOut = (roof: boolean): Build => (hall) => {
   for (let i = countHoles(hall, roof ? 0.5 : 0); i > 0; i--) {
     // Above the shelves there is always room. Lower down only where nobody has put any.
     const wall = hall.sideForHole();
-    const bay = random.chance(0.6) ? hall.takeBay(0, wall) : undefined;
-    const [wide, high] = [random.int(1, 3), random.int(1, 2)];
+    // Half a wall has gone where the sun is to blaze.
+    const isLong = hall.sunshine === "blazing" && !hall.openings.some(({ width }) => width > 3 * CUBE);
+    const bay = !isLong && random.chance(0.6) ? hall.takeBay(0, wall) : undefined;
+    const [wide, high] = isLong ? [random.int(4, 6), 2] : [random.int(1, 3), random.int(1, 2)];
     const row = bay ? random.int(1, 5 - high) : random.int(3, 5 - high);
     const column = bay ? Math.round(bayZ(bay.bay) / CUBE - wide / 2) : random.int(2, COLUMNS - 3 - wide);
     const side = bay?.side ?? wall;
@@ -142,15 +144,15 @@ const blocksOut = (roof: boolean): Build => (hall) => {
     for (let out = wide * high; out > 0; out--) if (random.chance(0.6)) hall.put("looseCube", side * random.range(1.9, 2.7), 0.33, into + random.range(-1, 1), { turn: random.range(0, 6), color: random.pick(PAINTBOX), glyph: random.pick(LETTERS) });
   }
 };
-/** Two to four a hall, with the doors, because nothing else lights it. Now and then none: a dark hall makes the next one brighter. The roof sometimes has one of them. */
+/** How many holes a hall still wants, with its doors. One hall in four blazes, and one is nearly dark: that is what makes the next one bright. The roof sometimes has one of them. */
 function countHoles(hall: HallPlan, roof: number): number {
-  const { random, openings, site } = hall;
-  if (openings.length === 0 && random.chance(0.06)) return 0;
-  const wanted = 2 + Number(random.chance(0.55)) + Number(random.chance(0.25 + site.data.fullness * 0.2));
-  hall.hasTornRoof = random.chance(roof);
+  const { random, openings, sunshine, site } = hall;
+  const wanted = { blazing: 4, ordinary: 2 + Number(random.chance(0.2 + site.data.fullness * 0.2)), calm: 1 }[sunshine];
+  hall.hasTornRoof = roof > 0 && (sunshine === "blazing" || (sunshine === "ordinary" && random.chance(roof)));
   return Math.max(0, wanted - openings.length - Number(hall.hasTornRoof));
 }
-const OUTSIDE_THE_WALL = "#241a26";
+/** Dark cloth, and never black: whoever looks into a gap sees that the wall has a back. */
+const OUTSIDE_THE_WALL = "#74504e";
 
 const layFloor = (part: PartId, color: string | ((hall: HallPlan) => THREE.ColorRepresentation) = "#fff", y = 0): Build => (hall) => hall.put(part, 0, y, 0, { color: typeof color === "string" ? color : color(hall) });
 /** Wooden track, not quite pushed together. */
@@ -416,7 +418,7 @@ const knitted = (colors: readonly string[]): Build => (hall) => {
   const { random, site } = hall;
   const length = HALL_LENGTH / KNIT.bands;
   const holes = new Map<number, -1 | 0 | 1>();
-  // Not under the arch, and not two next to each other.
+  // Not under the arch.
   for (let i = countHoles(hall, 0); i > 0; i--) holes.set(random.int(1, KNIT.bands - 2), random.chance(0.2) ? 0 : hall.sideForHole());
   for (let band = 0; band < KNIT.bands; band++) {
     const into = band * length;
@@ -484,7 +486,9 @@ const panelWalls = ({ whole, cut, color, out, roof }: Panels): Build => (hall) =
   const { random } = hall;
   const places = random.shuffle([0, 1, 2].flatMap((i) => [-1, 1].map((side) => ({ i, side: side as -1 | 1 })))).filter(({ i, side }) => !hall.doorNear(side, (i + 0.5) * PANEL_LENGTH) && !hall.isShown(side, (i + 0.5) * PANEL_LENGTH));
   // The first of them has the sun behind it.
-  const first = places.findIndex(({ side }) => side === hall.site.sunny);
+  const isSunny = ({ side }: { side: -1 | 1 }) => side === hall.site.sunny;
+  if (hall.sunshine === "blazing") places.sort((a, b) => Number(isSunny(b)) - Number(isSunny(a)));
+  const first = places.findIndex(isSunny);
   if (first > 0) places.unshift(...places.splice(first, 1));
   const holes = new Map(places.slice(0, countHoles(hall, roof)).map(({ i, side }) => [i * side + (side > 0 ? 10 : 0), random.pick(cut)]));
   for (const side of [-1, 1] as const) {
@@ -551,7 +555,7 @@ const curtains = (colors: readonly string[]): Build => (hall) => {
     if (bay) hall.cut({ side: bay.side, into: (Math.floor(bayZ(bay.bay) / 1.3) + 0.5) * 1.3 - bay.side * 0.22, y: 1.5, width: 0.92, height: 2 });
   }
   for (const side of [-1, 1] as const) {
-    hall.boardUp(side, hall.wall + 0.36, () => ROOF + 0.2, "#3a1220");
+    hall.boardUp(side, hall.wall + 0.36, () => ROOF + 0.2, "#74283c");
     for (let i = 0; i < 10; i++) {
       const into = 0.65 + i * 1.3;
       const isTied = hall.isHole(side, into, 1.5, 0.05);

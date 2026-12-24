@@ -1,3 +1,4 @@
+import { DRAWN } from "../engine/raytrace-shaders.ts";
 import { LINE_GLSL } from "./line.ts";
 
 /** Holes that light the dust. The nearest ones are enough: a mote further off can't be seen. */
@@ -44,9 +45,12 @@ attribute vec2 aSize;
 varying vec3 vOnLine, vWorld;
 flat varying vec4 vHole;
 flat varying vec2 vSize;
+/** The eye, from the middle of the hole and as if the line were straight from there. */
+flat varying vec3 vEye;
 void main() {
   vHole = aHole; vSize = aSize;
-  vec2 across = position.xy * 2.0 * (aSize + vec2(4.0, 1.6));
+  vEye = straightenDirection(cameraPosition - bendPoint(aHole.xyz), aHole.z);
+  vec2 across = position.xy * 2.0 * (aSize + vec2(abs(aHole.w) == 1.0 ? 9.0 : 4.0, 1.6));
   vec3 out_ = aHole.w == 0.0 ? vec3(0.0, 1.0, 0.0) : aHole.w == 2.0 ? vec3(0.0, 0.0, -1.0) : vec3(aHole.w, 0.0, 0.0);
   vOnLine = aHole.xyz + out_ * (aHole.w == 0.0 ? 0.9 : 1.15) + (aHole.w == 0.0 ? vec3(across.y, 0.0, across.x) : aHole.w == 2.0 ? vec3(across, 0.0) : vec3(0.0, across.y, across.x));
   vWorld = bendPoint(vOnLine);
@@ -62,6 +66,7 @@ ${LINE_GLSL}
 varying vec3 vOnLine, vWorld;
 flat varying vec4 vHole;
 flat varying vec2 vSize;
+flat varying vec3 vEye;
 uniform sampler2D uSky, uNextSky, uFar, uHouse, uShrubs, uNear, uWindowView, uLampView;
 uniform float uMix, uBright, uTime, uSunSide, uGardenLamps, uGateLamp, uSmoke, uLamps[WINDOWS], uIsWindow;
 /** What is straight ahead and level in the pictures, in degrees. */
@@ -152,8 +157,11 @@ vec3 look() {
   vec3 eye = isAhead ? vec3(vHole.z - uEye.z, uEye.x - vHole.x, uEye.y) : vec3((uEye.x - vHole.x) * side, vHole.z - uEye.z, uEye.y);
   float out_ = max(ray.x, 0.02);
   // Every hole has its own panel. What is seen through the next one is up to that.
-  vec2 crossed = (eye + ray * (-eye.x / out_)).yz - vec2(0.0, vHole.y);
-  if (any(greaterThan(abs(crossed), vSize + 0.35))) discard;
+  vec3 straight = straightenDirection(normalize(vWorld - cameraPosition), vHole.z);
+  vec3 through_ = isAhead ? vec3(-straight.z, straight.xy) : vec3(straight.x * side, straight.zy), before = isAhead ? vec3(-vEye.z, vEye.xy) : vec3(vEye.x * side, vEye.zy);
+  vec2 slope = through_.yz / max(through_.x, 0.02), crossed = before.yz - slope * before.x;
+  // Wool bulges, so its hole isn't quite where it was cut: somebody who looks along the wall sees through further on.
+  if (any(greaterThan(abs(crossed), vSize + 0.35 + 0.3 * min(abs(slope), vec2(6.0))))) discard;
 
   // A layer is seen in the direction it has from the middle of the hole. The house is drawn smaller than it is, so that a gap has all of it.
   float middle = isAhead ? uMiddle : side < 0.0 ? -33.0 : 46.0, faces = isAhead ? 0.0 : 48.0, turns = isAhead ? 1.0 : -side;
@@ -301,7 +309,13 @@ void main() {
   for (int i = 0; i < STEPS; i++) {
     float t = enters + (float(i) + jitter) * step2;
     vec3 here = low + by * t;
-    float light = behindHole(here.xy, vSize.xy, here.z);
+    #ifdef SEES_SHADOWS
+      float light = behindHole(here.xy, vSize.xy, here.z);
+    #else
+      // Nothing here knows the shape of the hole, so it has no corners and hardly an edge.
+      vec2 off = here.xy * here.xy;
+      float light = (1.0 - smoothstep(0.3, 1.1, dot(off, off))) * step(0.0, here.z);
+    #endif
     if (light < 0.004) continue;
     // Smoke of dust, drifting. Brightest where it comes in.
     light *= 0.5 + 1.1 * smoothstep(0.2, 0.9, texture(uNoise, (vOnLine + way * t) * vec3(0.11, 0.16, 0.09) + vec3(uTime * 0.006, -uTime * 0.005, 0.0)).r);
@@ -319,7 +333,14 @@ void main() {
   // Dust throws light on, more than back.
   float towards = max(0.0, dot(way, -vWay));
   float thrown = 0.45 + 0.75 * towards * towards + 1.1 * pow(towards, 8.0);
-  vec3 seen = vLight * sum * step2 * thrown * uHaze * 0.05 * exp(-fromEye * 0.028);
+  // The sun is what it lands on. What it does to the air always costs contrast, so there is just enough to see its way.
+  #ifdef SEES_SHADOWS
+    const float DUSTY = 0.033;
+  #else
+    // With nothing to cut pieces out of it a shaft is much more of a slab.
+    const float DUSTY = 0.026;
+  #endif
+  vec3 seen = vLight * sum * step2 * thrown * uHaze * DUSTY * exp(-fromEye * 0.028);
   #ifdef EYE_INSIDE
     // It is drawn over the wagon, too, which is before most of it.
     seen /= 1.0 + max(seen.r, max(seen.g, seen.b)) * mix(0.5, 2.2, uNear);
@@ -333,37 +354,82 @@ void main() {
 }
 `;
 
-/** Where a shaft lands: on the floor, or on the wall across from the hole. It brightens what is there, so the floor keeps its grain. */
-export const PATCH_VERTEX = /* glsl */ `
+/** The same way through a hole, for the light on whatever stands in it. It goes on behind the wall, to the sides of the hole, and a little under the floor. */
+export const SUNLIGHT_VERTEX = /* glsl */ `
 ${LIGHT_IN_THE_AIR}
 attribute vec4 aHole, aSize;
-attribute vec3 aWay, aLight;
-varying vec2 vFrom;
-flat varying vec4 vHole, vSize;
-flat varying vec3 vLight;
+attribute vec3 aWay;
+flat varying vec4 vHole, vSize, vBack;
+flat varying vec3 vWay, vMiddle, vToSun;
 void main() {
-  vHole = aHole; vSize = aSize; vLight = aLight;
-  vFrom = position.xy * 2.0 * (1.0 + 0.5 / aSize.xy);
-  vec3 p = aHole.xyz + fromAcross(vFrom * aSize.xy, aSize.z);
-  float reach = max(0.0, p.y - 0.015) / max(0.05, -aWay.y);
-  if (abs(aSize.z) == 1.0) reach = min(reach, (2.0 * abs(aHole.x) - 0.2) / max(0.05, abs(aWay.x)));
-  gl_Position = projectionMatrix * viewMatrix * vec4(bendPoint(p + aWay * reach), 1.0);
+  vHole = aHole; vSize = aSize; vWay = aWay; vMiddle = bendPoint(aHole.xyz);
+  // Light goes straight on where the line bends.
+  vec4 turn = uLineOn < 0.5 ? vec4(0.0, 0.0, 0.0, 1.0) : normalize(lineSample(aHole.z, 1));
+  vBack = turn * vec4(-1.0, -1.0, -1.0, 1.0);
+  vToSun = mat3(viewMatrix) * lineTurned(turn, -aWay);
+  // Through a left wall or a roof the box would come out as its mirror image, with its back where its front should be.
+  vec2 corner = position.xy * vec2(aSize.z == 0.0 || aSize.z == -1.0 ? -2.0 : 2.0, 2.0);
+  vec3 local = aWay * mix(-0.9, aHole.w + 0.6, position.z + 0.5) + fromAcross(corner * (aSize.xy + 0.5), aSize.z);
+  gl_Position = projectionMatrix * viewMatrix * vec4(vMiddle + lineTurned(turn, local), 1.0);
 }
 `;
-export const PATCH_FRAGMENT = /* glsl */ `
+/** Lights what has been drawn already, from its paint. Where the sun has a shadow map it is there by itself, and this is only what has come past the wood around the hole. */
+export const SUNLIGHT_FRAGMENT = /* glsl */ `
 precision highp sampler3D;
-${LIGHT_IN_THE_AIR}
-/** 1 where the sun itself has a shadow and is already there. */
-uniform float uGlowOnly;
+${DRAWN}${LIGHT_IN_THE_AIR}
+uniform vec3 uSunlight;
 uniform sampler3D uNoise;
-varying vec2 vFrom;
-flat varying vec4 vHole, vSize;
-flat varying vec3 vLight;
+flat varying vec4 vHole, vSize, vBack;
+flat varying vec3 vWay, vMiddle, vToSun;
+/** What the bars in one direction leave. \`x\` goes from -1 to 1 across a hole that is twice \`halfSize\` wide. */
+float betweenBars(float x, float count, float halfSize, float thick, float soft) {
+  if (count < 0.5) return 1.0;
+  float place = (x + 1.0) * 0.5 * (count + 1.0), off = abs(place - clamp(floor(place + 0.5), 1.0, count));
+  return smoothstep(thick - soft, thick + soft, off * 2.0 / (count + 1.0) * halfSize);
+}
+/** 0 where something that can be seen stands between a place and the sun. */
+float unshaded(vec3 from, float depth) {
+  float slack = 0.02 + depth * 0.006;
+  for (int i = 1; i <= 6; i++) {
+    float part = float(i) / 6.0;
+    vec3 at = from + vToSun * (0.04 + 1.1 * part * part);
+    float behind = -at.z - drawnMetres(screenOf(at));
+    if (behind > slack && behind < 0.16 + 0.4 * part) return 0.0;
+  }
+  return 1.0;
+}
 void main() {
+  ivec2 pixel = ivec2(gl_FragCoord.xy);
+  vec2 uv = gl_FragCoord.xy / vec2(textureSize(tDrawnDepth, 0));
+  float depth = drawnMetres(uv);
+  vec3 view = viewPosition(uv, depth);
+  mat3 toWorld = transpose(mat3(viewMatrix));
+  vec3 here = lineTurned(vBack, cameraPosition + toWorld * view - vMiddle);
+  float side = vSize.z, along = through(here, side) / through(vWay, side);
+  vec2 from = across(here - vWay * along, side), past = max(abs(from) - vSize.xy, 0.0);
+  // One read is all that a pixel costs that isn't in the light.
+  if (along < -0.8 || max(past.x, past.y) > 0.5) discard;
+  vec3 paint = texelFetch(tDrawnPaint, pixel, 0).rgb;
+  paint *= paint;
+  // Lamps, screens and the garden have none.
+  if (max(paint.r, max(paint.g, paint.b)) < 0.002) discard;
+  vec3 normal = decodeNormal(texelFetch(tDrawnSurface, pixel, 0).xy);
+  // In the steps of cartoon.ts.
+  float facing = dot(normal, vToSun), lit = 0.5 * smoothstep(0.0, 0.07, facing) + 0.4 * smoothstep(0.4, 0.5, facing);
   // Outside its edge a patch is golden: that light has come past the wood around the hole.
-  vec2 past = max(abs(vFrom) - 1.0, 0.0) * vSize.xy;
-  float glow = exp(-dot(past, past) * 26.0) * (1.0 - smoothstep(0.3, 0.5, max(past.x, past.y)));
-  float patch_ = behindHole(vFrom, vSize.xy, vHole.w) * betweenLeaves(uNoise, vFrom, vHole) * (1.0 - uGlowOnly);
-  gl_FragColor = vec4(vLight * (patch_ * 0.7 + glow * vec3(0.13, 0.07, 0.018)), 1.0);
+  vec3 light = exp(-dot(past, past) * 22.0) * (1.0 - smoothstep(0.3, 0.5, max(past.x, past.y))) * step(0.0, along) * vec3(0.1, 0.05, 0.012);
+  #ifndef SEES_SHADOWS
+    vec2 at = from / vSize.xy;
+    float sun = behindHole(at, vSize.xy, max(along, 0.0));
+    if (sun > 0.01 && lit > 0.0) {
+      float bars = vSize.w - 1.0, soft = 0.02 + max(along, 0.0) * 0.008, thick = 0.05 * min(vSize.x, vSize.y);
+      sun *= betweenBars(at.x, mod(bars, 8.0), vSize.x, thick, soft) * betweenBars(at.y, floor(bars / 8.0), vSize.y, thick, soft);
+      // Two leaves deep it is still brighter than anything in the shade.
+      float leaves = texture(uNoise, vec3(from * 0.11 + vHole.z * 0.37, vHole.y * 0.3)).r;
+      sun *= mix(1.0, 0.3 + 0.7 * smoothstep(0.4, 0.46, leaves), smoothstep(0.0, 1.0, along));
+      if (sun > 0.01) light += sun * unshaded(view + normal * 0.02, depth);
+    }
+  #endif
+  gl_FragColor = vec4(withoutGlare(paint * uSunlight * lit * light) * throughFog(depth), 1.0);
 }
 `;

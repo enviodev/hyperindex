@@ -281,7 +281,7 @@ const JARS: Record<Measure["kind"], Draw> = {
     }
   },
   sum: (sheet) => {
-    for (const [i, x] of [50, 126, 126, 202, 202, 202].entries()) coin(sheet, x, 70 - [0, 0, 22, 0, 22, 44][i]! * 0.9, 26, "");
+    for (const [i, x] of [50, 126, 126, 202, 202, 202].entries()) coin(sheet, x, 58 - [0, 0, 17, 0, 17, 34][i]!, 21, "");
     sheet.line([[258, 44], [306, 44]], "red", 14, 1).line([[282, 20], [282, 68]], "red", 14, 1);
   },
 };

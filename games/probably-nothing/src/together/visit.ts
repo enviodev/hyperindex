@@ -1,11 +1,9 @@
 import { type CardId, CARDS } from "../collapse/cards.ts";
-import { FORKS } from "../collapse/forks.ts";
+import { FORKS, spoils } from "../collapse/forks.ts";
 import { RIDES, type RideId } from "./lamp-list.ts";
 
 /** Halls before the job of a ride, for somebody who came for one ride: about a quarter of a minute, enough to learn the lamp. */
 const STARTS_AT: Record<RideId, number> = { genesis: 2, dao: 4, kitties: 16, defi: 5, jpegs: 32, peg: 16, merge: 11, halt: 0, weekend: 17, letters: 5, head: 12, locks: 11, morning: 0 };
-/** These would give the story away. They open once the player has been there. */
-const SPOILS: readonly RideId[] = ["head", "locks", "morning"];
 
 export interface Visit {
   ride: RideId;
@@ -40,9 +38,9 @@ export function visitFrom(search: string, completed: readonly string[], page = g
   const query = new URLSearchParams(search);
   const card = cardFrom(page);
   const fork = card && FORKS[card];
-  if (fork && "ride" in fork && !SPOILS.includes(fork.ride)) return { ride: fork.ride, hall: Math.max(0, fork.hall - HALLS_BEFORE_FORK) };
+  if (fork && "ride" in fork && !spoils(fork.ride, [])) return { ride: fork.ride, hall: Math.max(0, fork.hall - HALLS_BEFORE_FORK) };
   const ride = query.get("ride");
-  if (!isRide(ride) || (SPOILS.includes(ride) && !completed.includes(ride === "morning" ? "locks" : ride))) return null;
+  if (!isRide(ride) || spoils(ride, completed)) return null;
   const hall = query.get("hall");
   return { ride, hall: hall !== null && /^\d{1,2}$/.test(hall) ? Math.min(Number(hall), 38) : STARTS_AT[ride] };
 }

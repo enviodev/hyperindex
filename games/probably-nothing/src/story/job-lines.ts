@@ -28,7 +28,7 @@ export const JOB_LINES = {
     said: ["gm9", "It was like that before you looked. And believing a promise isn't doing anything wrong."],
   },
   "merge-plug": {
-    slip: { what: "Pull out the big plug.", joke: "Two hamsters would like a lie-down." },
+    slip: { what: "Pull out the big plug.", joke: "Two hamsters would like a nap." },
     said: ["nonce", "Pull the big plug, kid. I can't. It was mine."],
   },
 } satisfies Record<string, JobWords>;

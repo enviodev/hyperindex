@@ -32,7 +32,7 @@ class Cupboard extends TrayJob<PromiseCupboard> {
   ];
   private isSaying = false;
   private isSaid = false;
-  /** People with a suitcase, who go out through the hall's own door one by one. */
+  /** Customers with a suitcase, in bright coats, who go out through the hall's own door one by one. */
   private leavers: { actor: Actor; way: THREE.Vector3[] }[] = [];
   private seconds = 0;
 
@@ -46,7 +46,7 @@ class Cupboard extends TrayJob<PromiseCupboard> {
     const start = -HALL * HALL_LENGTH;
     const way = ride.tunnel.openings.find(({ hall, side, height }) => hall === HALL && side !== 0 && height > 2.5);
     this.leavers = [0, 1, 2].map((i) => {
-      const actor = ride.life.cast("porter", ["case"]);
+      const actor = ride.life.cast("queuer", ["case"]);
       actor.hold("case");
       const side = way?.side ?? 1;
       actor.put(new THREE.Vector3(side * LANE, 0, start - WAITING_AT - i * 0.9));

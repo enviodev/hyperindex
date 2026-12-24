@@ -1,3 +1,4 @@
+import * as THREE from "three";
 import { INK } from "./cartoon.ts";
 
 /** Shared by every pass. `uLens` is what turns a direction into a place on the screen. */
@@ -17,6 +18,33 @@ float luminanceOf(vec3 color) { return dot(color, vec3(0.2126, 0.7152, 0.0722));
 /** What raytrace-surface.ts packed into one byte: whether the thing moves by itself, and the ambient share. */
 bool movesByItself(float packed) { return packed > 0.496; }
 float ambientShareOf(float packed) { return (packed - (movesByItself(packed) ? 0.5 : 0.0)) / 0.49; }
+`;
+
+const FOG = /* glsl */ `
+/** How much of what is this far away the fog leaves. */
+float throughFog(float depth) { return uFog.x > 0.0 ? exp(-pow(uFog.x * depth, 2.0)) : uFog.z > 0.0 ? 1.0 - smoothstep(uFog.y, uFog.z, depth) : 1.0; }
+/** Film gives up on what is this bright, and unbounded it would drown the picture in bloom. */
+vec3 withoutGlare(vec3 color) {
+  float bright = luminanceOf(color), glare = max(bright - 1.5, 0.0);
+  return color * (bright - glare + glare / (1.0 + glare / 2.0)) / max(bright, 1e-4);
+}
+`;
+/** What is on the screen, for light that is laid over it afterwards and has to know what it falls on. raytrace.ts fills it in before that is drawn. */
+export const drawnUniforms = {
+  tDrawnDepth: { value: null as THREE.Texture | null },
+  tDrawnSurface: { value: null as THREE.Texture | null },
+  tDrawnPaint: { value: null as THREE.Texture | null },
+  uLens: { value: new THREE.Vector2() },
+  uNearFar: { value: new THREE.Vector2() },
+  uFog: { value: new THREE.Vector3() },
+};
+export const DRAWN = /* glsl */ `${COMMON}
+uniform highp sampler2D tDrawnDepth;
+uniform sampler2D tDrawnSurface, tDrawnPaint;
+uniform vec2 uNearFar;
+uniform vec3 uFog;
+float drawnMetres(vec2 uv) { return uNearFar.x * uNearFar.y / (uNearFar.y - texture(tDrawnDepth, uv).r * (uNearFar.y - uNearFar.x)); }
+${FOG}
 `;
 
 /** Where a point of this frame was on the screen in the last one. */
@@ -306,7 +334,7 @@ uniform vec2 uNearFar;
 uniform vec3 uFog;
 uniform float uBounce, uMirror, uOcclusion;
 uniform int uShow;
-${COMMON}${INK}
+${COMMON}${FOG}${INK}
 void main() {
   ivec2 here = ivec2(gl_FragCoord.xy);
   vec4 color = texelFetch(tColor, here, 0);
@@ -322,7 +350,7 @@ void main() {
 
   float isDrawing = smoothstep(0.0, 0.004, max(max(paint.r, paint.g), paint.b));
   // Fog has already been laid over the scene, so new light and ink have to come through as much of it.
-  float through = uFog.x > 0.0 ? exp(-pow(uFog.x * depth, 2.0)) : uFog.z > 0.0 ? 1.0 - smoothstep(uFog.y, uFog.z, depth) : 1.0;
+  float through = throughFog(depth);
   float metalness = surface.w;
   vec4 bounced = vec4(0.0, 0.0, 0.0, 1.0);
   #ifdef TRACED
@@ -369,10 +397,10 @@ void main() {
     // The ink is brown and never black: a darker crayon of the same colour.
     float ink = inkAt(vUv, depth, normal, viewPosition(vUv, depth)) * uInk * mix(0.3, 1.0, through);
     colorOut.rgb = mix(colorOut.rgb, colorOut.rgb * vec3(0.16, 0.1, 0.1) + vec3(0.0035, 0.0018, 0.0015), ink);
+    // Sunlight that is laid over this has to leave the ink dark.
+    colorOut.a = 1.0 - 0.88 * ink;
   }
-  // Film gives up on what is this bright, and unbounded it would drown the picture in bloom.
-  float glare = max(luminanceOf(colorOut.rgb) - 1.5, 0.0);
-  colorOut.rgb *= (luminanceOf(colorOut.rgb) - glare + glare / (1.0 + glare / 2.0)) / max(luminanceOf(colorOut.rgb), 1e-4);
+  colorOut.rgb = withoutGlare(colorOut.rgb);
   if (uShow == 1) colorOut.rgb = bounced.rgb;
   if (uShow == 2) colorOut.rgb = vec3(bounced.a);
   if (uShow == 4) colorOut.rgb = normal * 0.5 + 0.5;

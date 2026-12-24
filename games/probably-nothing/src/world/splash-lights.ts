@@ -4,10 +4,12 @@ import type { Daylight } from "./daylight.ts";
 
 /** Lamps to stand in for patches of sun. Each costs something in every pixel. */
 const LIGHTS = 3;
-/** Share of the sun on a patch that goes on from it. More than would be fair, so a room is lit by its patches. */
-const PASSED_ON = 0.24;
-/** However big a patch is, whoever stands beside it isn't blinded. Candela. */
-const MOST = 1.6;
+/**
+ * Share of the sun on a patch that goes on from it. More than would be fair, so a room is lit by its patches.
+ * And the most that is, in candela: however big a patch, whoever stands beside it isn't blinded. Where no rays
+ * are traced these lamps are all the light that is thrown back.
+ */
+const PASSED_ON = { traced: { share: 0.32, most: 2.2 }, untraced: { share: 0.8, most: 5 } } as const;
 /** Metres above the patch that its light seems to come from. */
 const ABOVE = 0.85;
 /** Nothing further off than this gets one: rays find what is on the screen. */
@@ -29,7 +31,8 @@ export class SplashLights {
     for (const light of this.lights) light.userData["unbent"] = true;
     this.group.add(...this.lights);
   }
-  update(dt: number, { splashes }: Pick<Daylight, "splashes">, eye: THREE.Vector3): void {
+  update(dt: number, { splashes, isTraced }: Pick<Daylight, "splashes" | "isTraced">, eye: THREE.Vector3): void {
+    const { share, most } = PASSED_ON[isTraced ? "traced" : "untraced"];
     const near = splashes.filter(({ position }) => position.distanceTo(eye) < FAR);
     const taken = new Set<number>();
     for (const light of this.lights) {
@@ -45,7 +48,7 @@ export class SplashLights {
         light.position.copy(splash.position).addScaledVector(splash.normal, ABOVE);
         light.color.copy(splash.color).multiply(this.surface);
       }
-      const goal = splash ? Math.min(MOST, (splash.power * PASSED_ON) / Math.PI) : 0;
+      const goal = splash ? Math.min(most, (splash.power * share) / Math.PI) : 0;
       light.intensity = this.isFirst ? goal : approach(light.intensity, goal, splash ? 3 : 7, dt);
     }
     this.isFirst = false;

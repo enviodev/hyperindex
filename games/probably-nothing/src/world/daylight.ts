@@ -1,8 +1,9 @@
 import * as THREE from "three";
 import type { Gfx, Quality } from "../engine/gfx.ts";
+import { drawnUniforms } from "../engine/raytrace-shaders.ts";
 import { approach, clamp, lerp, Random, smoothstep } from "../engine/math.ts";
 import { between, type DaylightChapter, frozen, type Hour, type HourId, HOURS, type Moment, momentAt, momentOf, PASSAGES, VIEWS, type ViewId } from "./daylight-hours.ts";
-import { NEAR_HOLES, OUTSIDE_FRAGMENT, OUTSIDE_VERTEX, PATCH_FRAGMENT, PATCH_VERTEX, SHAFT_FRAGMENT, SHAFT_VERTEX, WINDOWS } from "./daylight-shaders.ts";
+import { NEAR_HOLES, OUTSIDE_FRAGMENT, OUTSIDE_VERTEX, SHAFT_FRAGMENT, SHAFT_VERTEX, SUNLIGHT_FRAGMENT, SUNLIGHT_VERTEX, WINDOWS } from "./daylight-shaders.ts";
 import { HALL_LENGTH } from "./hall-light.ts";
 import type { Opening } from "./hall-plan.ts";
 import { line, lineUniforms } from "./line.ts";
@@ -28,6 +29,7 @@ export interface Splash {
   width: number;
   length: number;
 }
+const barsOf = ({ bars, width, height }: Gap) => bars ?? (width * height > 2 ? [1, 1] : [0, 0]);
 /** What the shaders call them. */
 const sideInShader = (side: Gap["side"]) => (side === "ahead" ? 2 : side);
 
@@ -66,7 +68,7 @@ export const daylightUniforms = {
   uHoleCount: { value: 0 },
   /** The middle of each hole, and how far its light goes. */
   uHoles: { value: Array.from({ length: NEAR_HOLES }, () => new THREE.Vector4()) },
-  /** Half its width, half its height, its side, and whether it is the sun that shines in. */
+  /** Half its width, half its height, its side, and 0 where only the sky shines in. For the sun it is 1, and one more for each bar that stands in the hole and eight for each that lies. */
   uHoleSizes: { value: Array.from({ length: NEAR_HOLES }, () => new THREE.Vector4()) },
   uHoleWays: { value: Array.from({ length: NEAR_HOLES }, () => new THREE.Vector3()) },
   uHoleLights: { value: Array.from({ length: NEAR_HOLES }, () => new THREE.Vector3()) },
@@ -85,6 +87,8 @@ function loadPicture(id: PictureId): Promise<THREE.Texture> {
       return texture;
     });
     pictures.set(id, picture);
+    // The line may be back the next time that somebody asks.
+    picture.catch(() => pictures.delete(id));
   }
   return picture;
 }
@@ -152,8 +156,12 @@ const perInstance = (size: number, count = MOST_SHAFTS) => new THREE.InstancedBu
 /** Holes with something in the way of the sun, and leaves for each. */
 const TWIGS = 10;
 const LEAVES_PER_TWIG = 34;
-const BARS = 48;
+const BARS = 84;
+/** Where the walls of a hall meet the floor and the roof, they are too thin to keep the sun out. Boards stand outside, each this long, and only their shadow is there. */
+const BOARD = 2.6;
 const MOST_SPLASHES = 8;
+/** The sun on a thing, for each of it in the air. A shaft that is as bright as what it lands on is fog. */
+const SUN_ON_THINGS = 1.8;
 /** In square metres. A hole that is larger than this counts as one of this size for what the light in it does to the air and the room. */
 const ROOMY = 5;
 /** Half the width between the walls of a hall, about. */
@@ -179,7 +187,7 @@ export class Daylight {
   private readonly fill = new THREE.HemisphereLight("#fff", "#fff", 0);
   private readonly noise = noiseTexture();
   private readonly shaftUniforms = { ...daylightUniforms, uNoise: { value: this.noise }, uTime: { value: 0 }, uHaze: { value: 1 }, uNear: { value: 1 }, uEye: { value: new THREE.Vector3() } };
-  private readonly patchUniforms = { ...daylightUniforms, uNoise: { value: this.noise }, uGlowOnly: { value: 0 } };
+  private readonly sunlightUniforms = { ...daylightUniforms, ...drawnUniforms, uNoise: { value: this.noise }, uSunlight: { value: new THREE.Color() } };
   private readonly viewUniforms = {
     ...lineUniforms,
     ...{ uSky: picture(), uNextSky: picture(), uFar: picture(), uHouse: picture(), uShrubs: picture(), uNear: picture(), uWindowView: picture(), uLampView: picture(), uMix: { value: 0 }, uTint: { value: new THREE.Color() }, uBright: { value: 1 } },
@@ -190,7 +198,7 @@ export class Daylight {
   private readonly outside = panels(this.viewUniforms);
   private readonly shafts: Shafts;
   private readonly shaftsAroundEye: Shafts;
-  private readonly patches: Shafts;
+  private readonly sunlight: Shafts;
   private readonly leaves = shadowsOf(new THREE.CircleGeometry(0.085, 6).scale(1, 0.55, 1), TWIGS * LEAVES_PER_TWIG);
   private readonly bars = shadowsOf(new THREE.BoxGeometry(1, 1, 1), BARS);
   /** Where the light lands near the cart, the strongest first. New each frame, and the objects in it are used again. */
@@ -247,8 +255,8 @@ export class Daylight {
     const shaft = { vertexShader: SHAFT_VERTEX, fragmentShader: SHAFT_FRAGMENT, uniforms: this.shaftUniforms };
     this.shafts = new Shafts(shape, { ...shaft, defines: {} }, 20);
     this.shaftsAroundEye = new Shafts(shape, { ...shaft, defines: { EYE_INSIDE: "" }, depthTest: false }, 21);
-    // It multiplies what is there, so the floor keeps its grain. With a real shadow map it is only the glow around a patch.
-    this.patches = new Shafts(new THREE.PlaneGeometry(1, 1, 10, 10), { vertexShader: PATCH_VERTEX, fragmentShader: PATCH_FRAGMENT, uniforms: this.patchUniforms, blending: THREE.CustomBlending, blendSrc: THREE.DstColorFactor, blendDst: THREE.OneFactor }, 5);
+    // From behind, so that it is there when the eye is in it, and only where something stands before its far side.
+    this.sunlight = new Shafts(shape, { vertexShader: SUNLIGHT_VERTEX, fragmentShader: SUNLIGHT_FRAGMENT, uniforms: this.sunlightUniforms, side: THREE.BackSide, depthFunc: THREE.GreaterDepth, defines: {}, blending: THREE.CustomBlending, blendSrc: THREE.DstAlphaFactor, blendDst: THREE.OneFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor }, -1);
     this.sun.userData["unbent"] = true;
     this.sun.shadow.normalBias = 0.05;
     this.sun.shadow.radius = 1.2;
@@ -289,7 +297,7 @@ export class Daylight {
   }
 
   addTo(scene: THREE.Scene): void {
-    scene.add(this.sun, this.sun.target, this.fill, this.outside, this.shafts.mesh, this.shaftsAroundEye.mesh, this.patches.mesh, this.leaves, this.bars);
+    scene.add(this.sun, this.sun.target, this.fill, this.outside, this.shafts.mesh, this.shaftsAroundEye.mesh, this.sunlight.mesh, this.leaves, this.bars);
   }
 
   /** `camera` is where the driver's eyes are in line space. Before anything is drawn, and after the cart has moved. */
@@ -305,7 +313,9 @@ export class Daylight {
     now.power *= 1 - now.clouds * smoothstep(0.1, 0.9, Math.sin(time * 0.23) * 0.7 + Math.sin(time * 0.141 + 2) * 0.5);
     shaftUniforms.uHaze.value = now.haze;
     sun.color.copy(now.sun);
-    sun.intensity = now.power;
+    // A room by itself is small, and its window is all of its light already.
+    sun.intensity = now.power * (this.staysInside ? 1 : SUN_ON_THINGS);
+    this.sunlightUniforms.uSunlight.value.copy(now.sun).multiplyScalar(sun.intensity / Math.PI);
     fill.color.copy(now.sky);
     fill.groundColor.copy(now.sun).lerp(WARM, 0.5);
     // A room by itself is lit by what lands in it, or it looks flat.
@@ -324,7 +334,7 @@ export class Daylight {
     this.shine(z, camera.position);
     if (this.tier!.shadow) {
       this.fitShadow(z);
-      this.hangTwigs();
+      this.hangTwigs(z);
     }
   }
 
@@ -395,8 +405,8 @@ export class Daylight {
 
   /** Works out where the light of every hole goes. */
   private shine(z: number, eye: THREE.Vector3): void {
-    const { now, shafts, shaftsAroundEye, patches } = this;
-    const all = [shafts, shaftsAroundEye, patches];
+    const { now, shafts, shaftsAroundEye, sunlight } = this;
+    const all = [shafts, shaftsAroundEye, sunlight];
     this.sunny.length = this.splashes.length = 0;
     for (const each of all) each.begin();
     let count = 0;
@@ -416,14 +426,15 @@ export class Daylight {
         this.splash(gap, way, room);
       }
       hole.set(x, y, at, isSun ? reach : reach * 0.8);
-      size.set(width / 2, height / 2, sideInShader(side), isSun ? 1 : 0);
+      const [standing, lying] = barsOf(gap);
+      size.set(width / 2, height / 2, sideInShader(side), isSun ? 1 + standing + 8 * lying : 0);
       if (isSun) light.set(now.sun.r, now.sun.g, now.sun.b).multiplyScalar(now.power * 0.38);
       else light.set(now.sky.r, now.sky.g, now.sky.b).multiplyScalar(now.skyPower * 0.6);
       // Where a whole roof is missing there would be light in all of the air, and nothing else to see.
       light.multiplyScalar(Math.min(1, ROOMY / (width * height)));
       if (isInside(shaft, eye)) shaftsAroundEye.add(shaft);
       else shafts.add(shaft);
-      if (isSun) patches.add(shaft);
+      if (isSun) sunlight.add(shaft);
       if (count === NEAR_HOLES || at > z + 5 || at < z - 24) continue;
       daylightUniforms.uHoles.value[count]!.copy(hole);
       daylightUniforms.uHoleSizes.value[count]!.copy(size);
@@ -490,16 +501,17 @@ export class Daylight {
   }
 
   /** Twigs before the holes next to the cart, and bars in the big ones. They sway in a wind that takes its time. */
-  private hangTwigs(): void {
+  private hangTwigs(z: number): void {
     const { leaves, bars, sunny } = this;
     const time = this.shaftUniforms.uTime.value;
     leaves.position.set(Math.sin(time * 0.5) * 0.05, Math.sin(time * 0.37 + 1) * 0.04, Math.sin(time * 0.43 + 2) * 0.07);
     const near = sunny.slice(0, TWIGS);
-    const hung = `${Math.round(this.now.side / 10)} ${near.map((gap) => gap.z.toFixed(1) + gap.side).join()}`;
+    const hung = `${Math.round(this.now.side / 10)} ${Math.round(z / BOARD)} ${near.map((gap) => gap.z.toFixed(1) + gap.side).join()}`;
     if (this.twigsHungFor === hung) return;
     this.twigsHungFor = hung;
     let [leaf, bar] = [0, 0];
-    for (const { side, x, y, z: at, width, height, bars: own } of near) {
+    for (const gap of near) {
+      const { side, x, y, z: at, width, height } = gap;
       const random = new Random(Math.round(at * 100) + sideInShader(side));
       const way = shaft.way.copy(sunWay).applyQuaternion(line.at(at, spot).turn.invert());
       // A place in the light on its way to a place in the hole: `u` across it and `v` up it, in halves of its size.
@@ -516,7 +528,7 @@ export class Daylight {
         const place = inTheWay(from + lean * down + random.range(-0.32, 0.32) / size, 1.25 - down * 1.3 + random.range(-0.16, 0.16), 0.75 + random.next() * 0.9);
         leaves.setMatrixAt(leaf++, leafMatrix.compose(place, leafTurn.setFromEuler(euler.set(random.range(0, 6), random.range(0, 6), random.range(0, 6))), scratch.setScalar(random.range(0.55, 1.5) * size)));
       }
-      const [standing, lying] = own ?? (area > 2 ? [1, 1] : [0, 0]);
+      const [standing, lying] = barsOf(gap);
       const thick = 0.05 * Math.min(width, height);
       for (let i = 0; i < standing + lying && bar < BARS; i++) {
         const stands = i < standing;
@@ -526,9 +538,25 @@ export class Daylight {
         bars.setMatrixAt(bar++, leafMatrix.compose(place, leafTurn.identity(), side === "ahead" ? scratch.set(long, tall, thick) : side === 0 ? scratch.set(tall, thick, long) : scratch.set(thick, tall, long)));
       }
     }
+    if (!this.staysInside) bar = this.boardEdges(Math.round(z / BOARD) * BOARD, bar);
     leaves.count = leaf;
     bars.count = bar;
     leaves.instanceMatrix.needsUpdate = bars.instanceMatrix.needsUpdate = true;
+  }
+
+  private boardEdges(from: number, bar: number): number {
+    const towardsSun = sunWay.x > 0 ? -1 : 1;
+    for (let at = from + BOARD * 2; at > from - AHEAD && bar < BARS - 1; at -= BOARD) {
+      const isFree = (side: Gap["side"], above: number) => !this.openings.some((gap) => gap.side === side && gap.y - gap.height / 2 < above && Math.abs(gap.z - at) < (gap.width + BOARD) / 2);
+      if (isFree(towardsSun, 0.6)) this.bars.setMatrixAt(bar++, leafMatrix.compose(corner.set(towardsSun * 3.9, 0, at), leafTurn.identity(), scratch.set(0.08, 1.5, BOARD * 1.05)));
+      if (isFree(0, Infinity)) this.bars.setMatrixAt(bar++, leafMatrix.compose(corner.set(-towardsSun * 3.2, 5, at), leafTurn.identity(), scratch.set(1.6, 0.08, BOARD * 1.05)));
+    }
+    return bar;
+  }
+
+  /** Whether rays carry the light on from where it lands. */
+  get isTraced(): boolean {
+    return this.gfx.quality !== "low";
   }
 
   private useTier(tier: Tier): void {
@@ -536,10 +564,9 @@ export class Daylight {
     this.tier = tier;
     const { shadow } = this.sun;
     this.sun.visible = this.sun.castShadow = this.leaves.visible = this.bars.visible = tier.shadow !== null;
-    this.patchUniforms.uGlowOnly.value = tier.shadow ? 1 : 0;
     if (tier.shadow) shadow.mapSize.set(...tier.shadow);
     daylightUniforms.uHasSunShadow.value = 0;
-    for (const { mesh } of [this.shafts, this.shaftsAroundEye]) {
+    for (const { mesh } of [this.shafts, this.shaftsAroundEye, this.sunlight]) {
       const { defines } = mesh.material;
       defines["STEPS"] = tier.steps;
       if (tier.shadow) defines["SEES_SHADOWS"] = "";
@@ -549,7 +576,7 @@ export class Daylight {
   }
 
   dispose(): void {
-    for (const shafts of [this.shafts, this.shaftsAroundEye, this.patches]) shafts.dispose();
+    for (const shafts of [this.shafts, this.shaftsAroundEye, this.sunlight]) shafts.dispose();
     for (const mesh of [this.outside, this.leaves, this.bars]) {
       mesh.geometry.dispose();
       (mesh.material as THREE.Material).dispose();

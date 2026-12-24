@@ -21,23 +21,25 @@ const HALLS = 8;
 const LOOKED_OVER = 350;
 /** In the first years most blocks were empty, so the eight are where something was going on, this close to noon. */
 const CLOSE_TO_NOON = 60;
-/** What a package of the smallest paid plan may ask, less a third: others use the same key. */
-const REQUESTS_A_MINUTE = 66;
+/** Less than a package of the smallest paid plan may ask: others use the same key. */
+const REQUESTS_A_MINUTE = 90;
 const AT_ONCE = 3;
 const MOST_REFUSALS = 5;
 
 const { values: options } = parseArgs({ options: { every: { type: "string", default: "1" }, pack: { type: "boolean", default: false } } });
 
-const TOPICS = [
-  "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef",
-  "0x8c5be1e5ebec7d5bd14f71427d1e84f3dd0314c0f7b2291e5b200ac8c7c3b925",
-  "0x17307eab39ab6107e8899845ad3d59bd9653f200f220920489ca2b5937696c31",
-  "0xd78ad95fa46c994b6551d0da85fc275fe613ce37657fb8d5e3d130840159d822",
-  "0xc42079f94a6350d7e6235f29174924f928cc2ac818eb64fed8004e115fbcca67",
-  "0x0a5311bd2a6608f08a180df2ee7c5946819a649b204b554bb8e39825b2c50ad5",
-  "0x649bbc62d0e31342afea4e5cd82d4049e7e1ee912fc0889aa790803be39038c5",
-  "0x29877766fa2bfe3b90008d6d92f965eca91cbc5757ed775740e460799fb92219",
-];
+/** The notes that toys are made from, by what is counted about them. */
+const TOPICS = {
+  transfer: "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef",
+  approval: "0x8c5be1e5ebec7d5bd14f71427d1e84f3dd0314c0f7b2291e5b200ac8c7c3b925",
+  approvalForAll: "0x17307eab39ab6107e8899845ad3d59bd9653f200f220920489ca2b5937696c31",
+  swapV2: "0xd78ad95fa46c994b6551d0da85fc275fe613ce37657fb8d5e3d130840159d822",
+  swapV3: "0xc42079f94a6350d7e6235f29174924f928cc2ac818eb64fed8004e115fbcca67",
+  kitty: "0x0a5311bd2a6608f08a180df2ee7c5946819a649b204b554bb8e39825b2c50ad5",
+  stake: "0x649bbc62d0e31342afea4e5cd82d4049e7e1ee912fc0889aa790803be39038c5",
+  letter: "0x29877766fa2bfe3b90008d6d92f965eca91cbc5757ed775740e460799fb92219",
+};
+const NOBODY = `0x${"0".repeat(64)}`;
 /** Only what a toy is made from: neither who sent it nor what was in it. */
 const FIELDS = {
   block: ["number", "hash", "timestamp", "gas_used", "gas_limit", "base_fee_per_gas", "miner", "extra_data"],
@@ -161,9 +163,9 @@ async function take(day: string, clock: Clock, height: number): Promise<DayTaken
     }
   }
   const from = pickRun(window, first);
-  const range = await askAll({ from_block: from, to_block: from + HALLS, include_all_blocks: true, transactions: [{}], logs: [{ topics: [TOPICS] }], field_selection: FIELDS });
+  const range = await askAll({ from_block: from, to_block: from + HALLS, include_all_blocks: true, transactions: [{}], logs: [{ topics: [Object.values(TOPICS)] }], field_selection: FIELDS });
   const level = buildLevel(range, { chapter: "day", chainId: 1, chainName: "Ethereum", source: "recorded" });
-  const indexOf = new Map(range.transactions.map(({ hash, transaction_index }) => [hash, transaction_index]));
+  const indexOf = new Map<string, number>(range.transactions.map(({ hash, transaction_index }) => [hash, transaction_index]));
   const doors = new Map<string, number>();
   let sent = 0;
   for (const { to, sighash, value } of range.transactions) {
@@ -172,6 +174,7 @@ async function take(day: string, clock: Clock, height: number): Promise<DayTaken
   }
   const fees = window.map(({ base_fee_per_gas }) => Number(base_fee_per_gas ?? 0) / 1e9).sort((a, b) => a - b);
   const middleOf = (sorted: number[]) => sorted[sorted.length >> 1]!;
+  const seen = (...topics: string[]) => range.logs.filter(({ topic0 = "0x" }) => topics.includes(topic0)).length;
   return {
     day,
     noonBlock: window[first]!.number,
@@ -184,7 +187,19 @@ async function take(day: string, clock: Clock, height: number): Promise<DayTaken
       baseFee: middleOf(fees),
     },
     sent,
-    failed: range.transactions.filter(({ status }) => status === 0).length,
+    counts: {
+      failed: range.transactions.filter(({ status }) => status === 0).length,
+      deploy: range.transactions.filter(({ contract_address }) => contract_address).length,
+      blob: range.transactions.filter(({ type }) => type === 3).length,
+      token: range.logs.filter(({ topic0, topic3 }) => topic0 === TOPICS.transfer && !topic3).length,
+      nft: range.logs.filter(({ topic0, topic3 }) => topic0 === TOPICS.transfer && topic3).length,
+      mint: range.logs.filter(({ topic0, topic1, topic3 }) => topic0 === TOPICS.transfer && topic3 && topic1 === NOBODY).length,
+      swap: seen(TOPICS.swapV2, TOPICS.swapV3),
+      approval: seen(TOPICS.approval, TOPICS.approvalForAll),
+      kitty: seen(TOPICS.kitty),
+      stake: seen(TOPICS.stake),
+      letter: seen(TOPICS.letter),
+    },
     doors: [...doors].sort((a, b) => b[1] - a[1]).slice(0, 5),
     blocks: level.blocks.map((block) => ({ ...block, targets: block.targets.map((target) => ({ ...target, at: indexOf.get(target.tx) ?? null })) })),
     whale: level.whale,

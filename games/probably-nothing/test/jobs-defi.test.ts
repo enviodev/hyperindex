@@ -43,23 +43,25 @@ test("nothing can be bought while it is paying, and it is over by itself", async
     log.push({ mayBuy: task !== null, whileItPays, seconds: Math.round(seconds) });
   }
   expect({ log, goes: pool.goes, isSettled: pool.isSettled }).toEqual({
-    log: [{ mayBuy: true, whileItPays: false, seconds: 2 }, { mayBuy: true, whileItPays: false, seconds: 2 }, { mayBuy: true, whileItPays: false, seconds: 4 }],
+    log: [{ mayBuy: true, whileItPays: false, seconds: 1 }, { mayBuy: true, whileItPays: false, seconds: 1 }, { mayBuy: true, whileItPays: false, seconds: 4 }],
     goes: 3,
     isSettled: true,
   });
 });
 
-test("whoever leaves halfway finds as many of each in every place as whoever stayed", async () => {
-  const [stayed, left] = [await LemonPool.load(silent, true), await LemonPool.load(silent, true)];
-  for (const pool of [stayed, left]) pool.open();
+test("whoever leaves halfway, and whoever doesn't wait for a lemon to land, finds as many of each in every place as whoever took their time", async () => {
+  const [patient, quick, left] = [await LemonPool.load(silent, true), await LemonPool.load(silent, true), await LemonPool.load(silent, true)];
+  for (const pool of [patient, quick, left]) pool.open();
   for (let go = 0; go < 3; go++) {
-    drop(stayed.next!.grip);
-    run(stayed, 5);
+    drop(patient.next!.grip);
+    run(patient, 5);
+    drop(quick.next!.grip);
+    while (!quick.next && !quick.isSettled) quick.update(DT);
   }
   drop(left.next!.grip);
   run(left, 1.2);
   left.finish();
   run(left, 3);
   const sorted = (pool: LemonPool) => placesOf(pool).map(String).sort();
-  expect(sorted(left)).toEqual(sorted(stayed));
+  expect([sorted(quick), sorted(left)]).toEqual([sorted(patient), sorted(patient)]);
 });

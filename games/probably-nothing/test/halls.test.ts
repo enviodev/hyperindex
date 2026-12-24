@@ -26,6 +26,14 @@ describe.each(styles)("%s", (style) => {
     const sunlit = Array.from({ length: 40 }, (_, index) => build(style, index).openings).filter((openings) => openings.some(({ side }) => side !== -1));
     expect(sunlit.length).toBeGreaterThanOrEqual(27);
   });
+  test("lets in more sun in the hall of every four that blazes, and less in the calm one", () => {
+    const areas = { calm: 0, ordinary: 0, blazing: 0 };
+    for (let index = 0; index < 160; index++) {
+      const { sunshine, openings } = build(style, index);
+      for (const { side, width, height } of openings) if (side !== -1) areas[sunshine] += (width * height) / (sunshine === "ordinary" ? 2 : 1);
+    }
+    expect(Object.entries(areas).sort(([, a], [, b]) => a - b).map(([sunshine]) => sunshine)).toEqual(["calm", "ordinary", "blazing"]);
+  });
   test("has room for whatever is planted, away from the shelves and the holes", () => {
     const { keptBays } = STYLES[style];
     const spoiled = Array.from({ length: 40 }, (_, index) => index)

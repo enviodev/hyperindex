@@ -107,7 +107,18 @@ A level is a range of blocks. `server/level.ts` turns it into halls and the thin
 
 `src/collapse/cards.ts` lists every ending. All but one are something that could have gone wrong: doing the wrong thing twice brings the railway down, a cloth falls over the player's eyes, and there is a crayon card under it. From there they go back to shortly before, show somebody, or start again. Cards and score stay.
 
-A ride brings itself down with `ride.onCollapse?.("cats")`, once its own fall has been seen. The way back is two halls before the hall it is in. A new card needs an entry in `cards.ts`, a drawing in `drawings.ts` and its place in `forks.ts`. `http://localhost:5199/src/collapse/gallery.html` shows all of them while `pnpm dev` runs, add `?tall` for the ones on phones.
+To add a card:
+
+1. `src/collapse/cards.ts`: its name in `CardId`, and an entry at the end of `CARDS`. Links hold a card's place in that list, so nothing moves. Clips, count and score follow by themselves.
+2. `src/collapse/drawings.ts`: what is drawn on it, in `DRAWINGS`, on paper of `PICTURE.width` by `PICTURE.height`. If it is made up, the free corner for PRETEND in `STAMPED`.
+3. `src/collapse/forks.ts`: where it is got, in `FORKS`, or null. A ride that would give the story away also goes into `SPOILS`.
+4. Look at it on `http://localhost:5199/src/collapse/gallery.html` while `pnpm dev` runs, with `?tall` for phones. Then run `pnpm draw:cards` for the pictures that links show.
+
+To let a ride come down:
+
+1. The first go does something small, and somebody says a line. Both lines go into `TEMPTED` in `src/story/collapse-lines.ts`.
+2. The second go: `ride.onFalling?.("cats")` when it starts to come down, so that whoever closes the page now still has the card. Then the ride's own fall, two or three seconds of it.
+3. `ride.onCollapse?.("cats")` once that has been seen. The cloth, the card, the save and the way back are done from there. The way back is two halls before the hall the ride is in, so the thing has to be there to be done again.
 
 ## How it is drawn
 

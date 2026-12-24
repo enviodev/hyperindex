@@ -4,6 +4,7 @@ import { FONTS } from "../engine/text.ts";
 import type { ChapterId } from "../../shared/chapters.ts";
 import { place } from "../world/assets.ts";
 import { toyMaterial } from "../world/toys.ts";
+import { ON_THE_TIN } from "../story/collapse-lines.ts";
 import { board, buttonShape, cord, cutOut, glassMaterial, Label, PAINT, plain, put, roundedShape, turned, Workbench } from "../world/workshop.ts";
 import { BACK, CEILING, FRONT, HALF, TEAR, WINDOW } from "./floor-plan.ts";
 
@@ -315,7 +316,10 @@ export async function biscuitTin(): Promise<THREE.Group> {
   const group = await bench.glue();
   const label = new Label([hand("BISCUITS", 40), hand("keep it safe", 26)], 0.2, 0.075, PAPER);
   label.mesh.position.set(0, 0.05, 0.2025);
-  group.add(label.mesh);
+  const tag = new Label([hand(ON_THE_TIN, 64)], 0.25, 0.085, { background: "#ffe27a", ink: "#b8331f" }, 0.16);
+  tag.mesh.position.set(0.17, 0.03, 0.225);
+  tag.mesh.rotation.set(-0.1, 0.12, -0.13);
+  group.add(label.mesh, tag.mesh);
   return group;
 }
 

@@ -135,6 +135,8 @@ export class Ride implements Place {
   onDone: ((result: RideResult) => void) | null = null;
   /** It has all come down, because of something the player did twice. Whatever tempts them calls this once its own fall has been seen: the cloth comes next. */
   onCollapse: ((card: CardId) => void) | null = null;
+  /** A fork has started to come down. Whoever closes the page now still keeps the card. */
+  onFalling: ((card: CardId) => void) | null = null;
   /** Back to the cabin without seeing the end of it. */
   onQuit: (() => void) | null = null;
   /** The settings, on the cart's own set, with the brake on. */

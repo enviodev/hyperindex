@@ -31,6 +31,8 @@ function once<T>(cache: Map<string, Promise<T>>, key: string, load: () => Promis
     loading.wanted++;
     entry = load().finally(() => loading.done++);
     cache.set(key, entry);
+    // The line may be back the next time that somebody asks.
+    entry.catch(() => cache.delete(key));
   }
   return entry;
 }

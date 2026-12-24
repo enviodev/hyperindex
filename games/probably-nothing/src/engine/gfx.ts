@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { FullScreenQuad } from "three/addons/postprocessing/Pass.js";
 import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
+import { Glow } from "./glow.ts";
 import { approach } from "./math.ts";
 import { Focus } from "./raytrace-focus.ts";
 import { Raytrace, type RaytraceSettings } from "./raytrace.ts";
@@ -9,6 +10,8 @@ import { Raytrace, type RaytraceSettings } from "./raytrace.ts";
 const LENS_SHADER = {
   uniforms: {
     tDiffuse: { value: null as THREE.Texture | null },
+    tGlow: { value: null as THREE.Texture | null },
+    uGlow: { value: 0 },
     uExposure: { value: 1 },
     uTime: { value: 0 },
     uFade: { value: 0 },
@@ -21,8 +24,8 @@ const LENS_SHADER = {
     void main() { vUv = uv; gl_Position = vec4(position.xy, 1.0, 1.0); }
   `,
   fragmentShader: /* glsl */ `
-    uniform sampler2D tDiffuse;
-    uniform float uExposure, uTime, uFade, uGrey, uGrain, uVignette;
+    uniform sampler2D tDiffuse, tGlow;
+    uniform float uGlow, uExposure, uTime, uFade, uGrey, uGrain, uVignette;
     varying vec2 vUv;
     float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
     /** Hable's curve: a soft toe that keeps detail in the dark, and a long shoulder for lamps. */
@@ -49,6 +52,7 @@ const LENS_SHADER = {
       vec2 fromCenter = vUv - 0.5;
       float edge = dot(fromCenter, fromCenter);
       vec3 color = withoutStairs(vUv);
+      if (uGlow > 0.0) color += texture2D(tGlow, vUv).rgb * uGlow;
       color = min(color, 8.0) * uExposure * (1.0 - smoothstep(0.12, 0.6, edge) * uVignette);
 
       // Half by the brightness and half by channel: lamps go cream, and paint keeps its colour.
@@ -80,12 +84,13 @@ interface Look {
   rays: RaytraceSettings;
   /** Samples of the blur outside the focus. */
   focusTaps: number;
-  bloom: boolean;
+  /** What spreads the light of what is very bright: a pyramid of blurs, or four small pictures. */
+  bloom: "wide" | "cheap";
 }
 const LOOK: Record<Quality, Look> = {
-  low: { pixels: 1, shadows: 1024, rays: { rays: 0, raySteps: 0, mirrorSteps: 0, smoothing: 0, samples: 4 }, focusTaps: 8, bloom: false },
-  medium: { pixels: 1, shadows: 1024, rays: { rays: 2, raySteps: 8, mirrorSteps: 10, smoothing: 3, samples: 4 }, focusTaps: 14, bloom: true },
-  high: { pixels: 1.5, shadows: 2048, rays: { rays: 4, raySteps: 10, mirrorSteps: 18, smoothing: 3, samples: 4 }, focusTaps: 24, bloom: true },
+  low: { pixels: 1, shadows: 1024, rays: { rays: 0, raySteps: 0, mirrorSteps: 0, smoothing: 0, samples: 4 }, focusTaps: 8, bloom: "cheap" },
+  medium: { pixels: 1, shadows: 1024, rays: { rays: 2, raySteps: 8, mirrorSteps: 10, smoothing: 3, samples: 4 }, focusTaps: 14, bloom: "wide" },
+  high: { pixels: 1.5, shadows: 2048, rays: { rays: 4, raySteps: 10, mirrorSteps: 18, smoothing: 3, samples: 4 }, focusTaps: 24, bloom: "wide" },
 };
 /** However sharp the screen, more pixels than this don't fit in a frame. A little over 1080p. */
 const MOST_PIXELS = 2.4e6;
@@ -99,6 +104,7 @@ export class Gfx {
   private rays!: Raytrace;
   private blur!: Focus;
   private bloom: UnrealBloomPass | null = null;
+  private glow: Glow | null = null;
   private readonly lens = new THREE.ShaderMaterial({ ...LENS_SHADER, depthTest: false, depthWrite: false, toneMapped: false });
   private readonly screen = new FullScreenQuad(this.lens);
   /** How far away things are sharp, in metres. It gets there in its own time. */
@@ -133,9 +139,12 @@ export class Gfx {
     this.rays?.dispose();
     this.blur?.dispose();
     this.bloom?.dispose();
+    this.glow?.dispose();
     this.rays = new Raytrace(look.rays, this.renderer.extensions.has("EXT_color_buffer_float"));
     this.blur = new Focus(look.focusTaps);
-    this.bloom = look.bloom ? new UnrealBloomPass(new THREE.Vector2(256, 256), 0.13, 0.6, 0.9) : null;
+    this.bloom = look.bloom === "wide" ? new UnrealBloomPass(new THREE.Vector2(256, 256), 0.13, 0.6, 0.9) : null;
+    this.glow = look.bloom === "cheap" ? new Glow(0.9) : null;
+    this.lens.uniforms["uGlow"]!.value = this.glow ? 0.16 : 0;
     this.resize();
     this.onQuality?.(look.shadows);
   }
@@ -152,7 +161,7 @@ export class Gfx {
     this.renderer.setPixelRatio(ratio);
     this.renderer.setSize(innerWidth, innerHeight, false);
     const { width, height } = this.renderer.domElement;
-    for (const part of [this.picture, this.rays, this.blur, this.bloom]) part?.setSize(width, height);
+    for (const part of [this.picture, this.rays, this.blur, this.bloom, this.glow]) part?.setSize(width, height);
     this.camera.aspect = innerWidth / innerHeight;
     this.camera.updateProjectionMatrix();
   }
@@ -236,6 +245,7 @@ export class Gfx {
     if (this.aperture > 0) this.blur.render(renderer, camera, picture, this.rays.depthTexture, this.shownFocus, this.aperture);
     // It adds itself to the picture. Its other arguments belong to a composer.
     this.bloom?.render(renderer, picture, picture, 0, false);
+    if (this.glow) this.lens.uniforms["tGlow"]!.value = this.glow.render(renderer, picture.texture, picture.width, picture.height);
     renderer.setRenderTarget(null);
     this.lens.uniforms["tDiffuse"]!.value = picture.texture;
     this.screen.render(renderer);

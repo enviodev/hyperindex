@@ -1,15 +1,15 @@
 import * as THREE from "three";
 import { approach, clamp, Random, smoothstep } from "../engine/math.ts";
-import { canvasTexture, FONTS } from "../engine/text.ts";
+import { canvasTexture, FONTS, plateTexture } from "../engine/text.ts";
 import { Hands } from "../play/hands.ts";
 import { type Loose, Physics } from "../play/physics.ts";
 import type { Place, Services } from "../services.ts";
 import { WAYS_BACK } from "../story/collapse-lines.ts";
 import { place } from "../world/assets.ts";
-import { hallLamps } from "../world/hall-light.ts";
+import { hallLamps, litByHalls } from "../world/hall-light.ts";
 import { line } from "../world/line.ts";
 import { metreUv, toyMaterial, toySurface } from "../world/toys.ts";
-import { board, Label, PAINT, put, scrap, Workbench } from "../world/workshop.ts";
+import { board, Label, PAINT, put, scrapWithPictures, Workbench } from "../world/workshop.ts";
 import { CardInHand, CARD_DISTANCE } from "./card-in-hand.ts";
 import type { CardId } from "./cards.ts";
 import type { Marked } from "./score.ts";
@@ -23,7 +23,12 @@ const CUBE = 0.3;
 const PEAKS: readonly [x: number, z: number, height: number, slope: number][] = [[0, 0.75, 1.32, 0.2], [-1.25, -1.35, 0.98, 0.5], [1.3, -1.0, 0.86, 0.5], [0.35, -2.2, 0.95, 0.55]];
 /** Seconds after the cloth has settled. */
 const TORCH_AT = 0.15;
-const CARD_AT = 0.5;
+/** First there is something to see: blocks, a duck, and the notebook, which is fine. */
+const CARD_AT = 1.5;
+/** Where the notebook lies. On a tall screen the card covers everything but the floor before it. */
+const BOOK_AT = { wide: new THREE.Vector3(0.62, 0, -0.62), tall: new THREE.Vector3(-0.04, 0, -0.2) };
+/** The last block to come to rest stays in sight as well. */
+const NEAR_BLOCK = { at: new THREE.Vector3(0.33, 0.15, -0.66), turn: 0.6 };
 
 const clothHeight = (x: number, z: number): number => {
   let sum = 0;
@@ -80,12 +85,18 @@ function cloth(isBack: boolean): THREE.BufferGeometry {
 
 async function toyBlock(letter: string, color: string): Promise<THREE.Group> {
   const block = await new Workbench(`fallen-${letter}`).add("paint", put(board(CUBE, CUBE, CUBE, 0.022, 0.9), 0, 0, 0), color, 1).glue();
+  // One picture and one piece of paper for every side of it.
+  const map = plateTexture([{ text: letter, size: 218, font: FONTS.hand, weight: 700 }], 256, 256, { background: "#f7e8c6", ink: "#4a2a1a", wear: 0.12 }, letter.charCodeAt(0));
+  const material = new THREE.MeshStandardMaterial({ map, roughness: 0.85, emissive: "#fff", emissiveMap: map, emissiveIntensity: 0.06, envMapIntensity: 0.4, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
+  litByHalls(material);
+  const paper = new THREE.PlaneGeometry(0.225, 0.225);
   for (const [turn, tilt] of [[0, 0], [Math.PI / 2, 0], [Math.PI, 0], [-Math.PI / 2, 0], [0, -Math.PI / 2]] as const) {
     const side = new THREE.Group();
-    const face = new Label([{ text: letter, size: 200, font: FONTS.hand, weight: 700 }], 0.225, 0.225, { background: "#f7e8c6", ink: "#4a2a1a", wear: 0.12 }, 0.06);
-    face.mesh.position.z = CUBE / 2 + 0.001;
+    const face = new THREE.Mesh(paper, material);
+    face.receiveShadow = true;
+    face.position.z = CUBE / 2 + 0.001;
     side.rotation.set(tilt, turn, 0);
-    side.add(face.mesh);
+    side.add(face);
     block.add(side);
   }
   block.userData["box"] = new THREE.Box3().setFromCenterAndSize(new THREE.Vector3(), new THREE.Vector3(CUBE, CUBE, CUBE));
@@ -96,15 +107,17 @@ async function toyBlock(letter: string, color: string): Promise<THREE.Group> {
 export interface Shown {
   card: CardId;
   score: Marked;
-  /** From a friend's link: their own story hasn't been touched, so there is nothing to give up. */
-  isVisitor: boolean;
+  /** They are only visiting, from a link or off the string: their own story hasn't been touched, so there is nothing to give up. What leads back to it is the biggest tag. */
+  home: string | null;
 }
+/** Back to shortly before, from the beginning, or on with their own story. */
+export type Way = "back" | "again" | "home";
 
 /** What is left when it has all come down: a cloth, blocks, a torch, and somebody who has drawn a card about it. */
 export class UnderCloth implements Place {
   readonly scene = new THREE.Scene();
-  readonly chosen: Promise<"back" | "again">;
-  private choose!: (way: "back" | "again") => void;
+  readonly chosen: Promise<Way>;
+  private choose!: (way: Way) => void;
   private readonly services: Services;
   private readonly hands: Hands;
   private readonly physics = new Physics({ floorY: 0, halfWidth: 2.1, limit: 24 });
@@ -112,13 +125,14 @@ export class UnderCloth implements Place {
   private readonly sun = new THREE.PointLight("#ff9b58", 0, 6, 2);
   private readonly look = { yaw: 0, pitch: 0 };
   private readonly isUp: boolean;
+  private readonly book: THREE.Object3D;
   private card!: CardInHand;
   private time = 0;
   /** The cloth over the eyes has been lifted, and the clock starts. */
   private isSeen = false;
   private readonly loose: Loose[] = [];
 
-  static async load(services: Services, { card, score, isVisitor }: Shown): Promise<UnderCloth> {
+  static async load(services: Services, { card, score, home }: Shown): Promise<UnderCloth> {
     line.off();
     const isUp = card === "stayed-up";
     const [oak, blocks, duck, book] = await Promise.all([
@@ -129,12 +143,10 @@ export class UnderCloth implements Place {
     ]);
     const under = new UnderCloth(services, isUp, { oak, blocks, duck, book });
     under.card = await CardInHand.make({
-      services, scene: under.scene, hands: under.hands, card, score,
-      tags: [
-        { text: isUp ? WAYS_BACK.backToTheRoom : WAYS_BACK.back, onPress: () => under.choose("back") },
-        "show",
-        isVisitor ? { text: WAYS_BACK.atTheBeginning, onPress: () => under.choose("again") } : { text: WAYS_BACK.again, asks: WAYS_BACK.areYouSure, onPress: () => under.choose("again") },
-      ],
+      services, scene: under.scene, hands: under.hands, card, score, settles: "fallen",
+      tags: home
+        ? [{ text: home, onPress: () => under.choose("home") }, "show", { text: WAYS_BACK.back, onPress: () => under.choose("back") }]
+        : [{ text: isUp ? WAYS_BACK.backToTheRoom : WAYS_BACK.back, onPress: () => under.choose("back") }, "show", { text: WAYS_BACK.again, asks: WAYS_BACK.areYouSure, onPress: () => under.choose("again") }],
     });
     return under;
   }
@@ -168,11 +180,17 @@ export class UnderCloth implements Place {
     this.torch.shadow.camera.near = 0.2;
     this.torch.shadow.normalBias = 0.012;
     this.sun.position.set(0.3, 0.9, -1.4);
-    this.lay(parts.blocks);
+    const isTall = gfx.camera.aspect < 0.8;
+    this.book = parts.book;
+    this.lay(parts.blocks, isTall);
     parts.duck.position.set(isUp ? 0.95 : -0.78, 0, isUp ? -1.25 : -0.95);
     parts.duck.rotation.set(0, isUp ? -0.5 : 0.7, 0);
-    parts.book.position.set(0.72, 0, -0.62);
-    parts.book.rotation.y = -0.35;
+    parts.book.position.copy(isTall ? BOOK_AT.tall : BOOK_AT.wide);
+    parts.book.rotation.y = isTall ? 0.12 : -0.35;
+    const title = new Label([{ text: "NOTEBOOK", size: 46, font: FONTS.hand, weight: 400 }], 0.21, 0.075, { background: "#f4ead0", ink: "#33271d", border: "#33271d" }, 0.08);
+    title.mesh.rotation.x = -Math.PI / 2;
+    title.mesh.position.set(0, 0.0425, 0.01);
+    parts.book.add(title.mesh);
     scene.add(parts.duck, parts.book);
     this.physics.onImpact = ({ object, body }, speed) => this.isSeen && audio.impact(body.mass, speed, object.userData["madeOf"], body.position.x / 2);
     talk.printer = null;
@@ -188,7 +206,7 @@ export class UnderCloth implements Place {
   }
 
   /** Standing up in a wall with a way through, or lying where they fell. */
-  private lay(blocks: THREE.Group[]): void {
+  private lay(blocks: THREE.Group[], isTall: boolean): void {
     const random = new Random("it fell down");
     for (const [i, block] of blocks.entries()) {
       this.scene.add(block);
@@ -204,12 +222,25 @@ export class UnderCloth implements Place {
       this.loose.push(this.physics.add(block, "box", 0.4, new THREE.Vector3(side * 0.6, -1, random.range(-0.4, 0.4))));
     }
     if (this.isUp) return;
+    if (isTall) {
+      const { object, body } = this.loose.at(-1)!;
+      object.position.copy(NEAR_BLOCK.at);
+      object.rotation.set(0, NEAR_BLOCK.turn, 0);
+      body.position.set(...NEAR_BLOCK.at.toArray());
+      body.quaternion.setFromEuler(0, NEAR_BLOCK.turn, 0);
+      body.velocity.setZero();
+      body.angularVelocity.setZero();
+    }
     // Most of the noise has been made by the time anybody can see. Where things shouldn't move, all of it.
     const seconds = this.services.gfx.reducedMotion ? 7 : 0.85;
     for (let t = 0; t < seconds; t += 1 / 60) this.physics.update(1 / 60, 50);
     if (this.services.gfx.reducedMotion) for (const loose of this.loose.splice(0)) this.physics.remove(loose);
   }
 
+  /** For tests: as if somebody had pressed the tag. */
+  goBack(): void {
+    if (this.card.isHere) this.choose("back");
+  }
   /** The cloth over the eyes is going: it can all begin. */
   open(): void {
     this.isSeen = true;
@@ -248,7 +279,9 @@ export class UnderCloth implements Place {
     // Held in the other hand, or the sun, when there is one.
     const [x, y, z] = this.isUp ? [-1.7, 2.6, 1.9] : [0.34, 0.95, 0.75];
     this.torch.position.set(x, y, z);
-    this.torch.target.position.set(input.aim.x * 0.25, 0.28 + input.aim.y * 0.15, -1.15);
+    // It rests on the notebook first.
+    const onBook = this.isUp ? 0 : 1 - smoothstep(CARD_AT + 0.4, CARD_AT + 1.4, this.time);
+    this.torch.target.position.set(input.aim.x * 0.25, 0.28 + input.aim.y * 0.15, -1.15).lerp(this.book.position, onBook * 0.75);
     this.torch.angle = this.isUp ? 0.9 : 0.62 + 0.1 * smoothstep(0, 2, this.time);
   }
 
@@ -258,7 +291,7 @@ export class UnderCloth implements Place {
     this.card.dispose();
     this.hands.dispose();
     this.torch.shadow.map?.dispose();
-    scrap(this.scene);
+    scrapWithPictures(this.scene);
     audio.setWind(0);
   }
 }

@@ -22,7 +22,8 @@ const CAT = 0.25;
 const BOX = { x: -0.14, z: -0.12, seat: 0.2, floor: 0.08, back: 0.76, depth: 0.25 };
 const WIDTH = PLACES * BOX.seat + 0.05;
 const seatX = (place: number) => (place - (PLACES - 1) / 2) * BOX.seat;
-const STAND = new THREE.Vector3(0.82, 0.15, -0.02);
+/** High, and its number to the left, to be seen past the whistle where the picture is narrow. */
+const STAND = new THREE.Vector3(0.82, 0.25, -0.02);
 /** In front, where there is room for whoever has just lost a place. */
 const FLOOR = new THREE.Vector3(0.46, 0.004, 0.17);
 /** A board on the left with two buttons on it, one above the other. It leans back, to be seen. */
@@ -118,7 +119,7 @@ export class SixPlaces extends Machine {
     this.name = label(`Box ${number.toLocaleString("en-US")}. Six places.`, 74, 0.94, 0.1, made.box, [0, BOX.back - 0.065, -BOX.depth / 2 + 0.013]);
     this.prices = {
       box: CATS.map((bid, place) => label(String(bid), PRICE, 0.13, 0.115, made.box, [seatX(place), 0.088, inFront])),
-      stand: label(String(FIRST_BID), PRICE, 0.13, 0.115, this.group, [STAND.x, STAND.y / 2 + 0.012, STAND.z + 0.137], PAINT.yellow),
+      stand: label(String(FIRST_BID), PRICE, 0.13, 0.115, this.group, [STAND.x - 0.066, STAND.y - 0.064, STAND.z + 0.137], PAINT.yellow),
     };
     this.box = this.moving(made.box, BOX.x, 0, BOX.z);
     this.cats = made.cats.map((cat, place) => {

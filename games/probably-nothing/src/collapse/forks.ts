@@ -27,8 +27,21 @@ export type WayBack =
 /** Enough to see the wrong thing coming. */
 const HALLS_BEFORE = 2;
 export const beforeHall = (hall: number): number => Math.max(0, hall - HALLS_BEFORE);
-export function wayBackTo(card: CardId): WayBack | null {
+
+/** These would give the story away. They open once the player has been there. */
+const SPOILS: readonly RideId[] = ["head", "locks", "morning"];
+export const spoils = (ride: RideId, completed: readonly string[]): boolean => SPOILS.includes(ride) && !completed.includes(ride === "morning" ? "locks" : ride);
+
+/** How far somebody has got: the rides they have ridden, and what can bring the room down now. */
+export interface Been {
+  completed: readonly string[];
+  tempts: ReadonlySet<CardId>;
+}
+/** Where a card on the string leads, or null when it can't lead anywhere yet. A ride that hasn't had its turn is only visited. */
+export function wayBackTo(card: CardId, { completed, tempts }: Been): WayBack | null {
   const fork = FORKS[card];
   if (!fork) return null;
-  return "room" in fork ? { to: "room", beside: fork.room } : { to: "ride", ride: fork.ride, hall: beforeHall(fork.hall) };
+  if ("room" in fork) return tempts.has(card) ? { to: "room", beside: fork.room } : null;
+  if (spoils(fork.ride, completed)) return null;
+  return { to: "ride", ride: fork.ride, hall: beforeHall(fork.hall), ...(!completed.includes(fork.ride) && { isVisit: true }) };
 }

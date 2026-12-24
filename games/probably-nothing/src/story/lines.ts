@@ -1,4 +1,4 @@
-import { BACK_UP, FELL, FIRST_CARD, TEMPTED } from "./collapse-lines.ts";
+import { BACK_UP, FELL, FIRST_CARD, ON_THE_STRING, TEMPTED } from "./collapse-lines.ts";
 import { TOGETHER } from "./together-lines.ts";
 import { CHAPTERS } from "../../shared/chapters.ts";
 import type { Speaker } from "./cast.ts";
@@ -76,7 +76,7 @@ export function everyRecording(answers: Answers): Recording[] {
   for (const line of linesIn(FORK)) add("dao", line);
   for (const line of linesIn(DOOR)) add("head", line);
   for (const line of linesIn(NONCE_ZERO)) add("zero", line);
-  for (const line of linesIn([FELL, FIRST_CARD, BACK_UP, Object.values(TEMPTED)])) add("collapse", line);
+  for (const line of linesIn([FELL, FIRST_CARD, BACK_UP, ON_THE_STRING, Object.values(TEMPTED)])) add("collapse", line);
   for (const line of linesIn(MORNING)) add("morning", line);
   return [...found.values()];
 }

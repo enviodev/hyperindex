@@ -222,8 +222,10 @@ const CONTENT_TYPES: Record<string, string> = {
 };
 
 function serveBuild(response: ServerResponse, pathname: string): void {
-  const file = resolve(DIST, `.${pathname === "/" ? "/index.html" : decodeURIComponent(pathname)}`);
-  if (!file.startsWith(DIST + sep) || !existsSync(file) || !statSync(file).isFile()) {
+  const asked = resolve(DIST, `.${pathname === "/" ? "/index.html" : decodeURIComponent(pathname)}`);
+  // A card is at /tin, and its page is tin.html.
+  const file = [asked, `${asked}.html`].find((path) => path.startsWith(DIST + sep) && existsSync(path) && statSync(path).isFile());
+  if (!file) {
     response.writeHead(404).end("404");
     return;
   }

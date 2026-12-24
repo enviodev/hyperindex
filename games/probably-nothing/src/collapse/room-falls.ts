@@ -34,7 +34,8 @@ export class TinFall implements RoomFall {
     const random = new Random("slats");
     for (const [i, slat] of slats.entries()) {
       slat.visible = false;
-      slat.position.set(random.range(-0.7, 0.7), CEILING + 0.1, 0.35 - (i % 4) * 0.28);
+      // Behind the radio first, and none of them right before the eyes.
+      slat.position.set(random.range(-0.5, 0.9), CEILING + 0.1, -0.95 + (i % 4) * 0.24);
       slat.rotation.set(0, random.range(-0.25, 0.25), 0);
       slat.userData["madeOf"] = "wood";
       scene.add(slat);

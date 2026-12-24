@@ -20,7 +20,7 @@ import { sharePicture, shareLink, type Outcome } from "./sharing.ts";
 import { LampShelf, readTag, type Thing } from "./shelf.ts";
 import { cardFrom, type Visit, visitFrom } from "./visit.ts";
 
-/** Built in with `VITE_PLAY_URL`, for a copy that sits in a frame: links then lead to the page around it. */
+/** Built in with `VITE_PLAY_URL`: where the game is, for the links it gives out. Without it they lead to wherever this page is. */
 const env = import.meta.env as Record<string, string | undefined>;
 const LAMP_TEXT = "I lit you a lamp. It's a toy railway through real things people did, and it's free.";
 const PARTY_TEXT = "Ride with me? No sign-in. My wagon's on the line.";
