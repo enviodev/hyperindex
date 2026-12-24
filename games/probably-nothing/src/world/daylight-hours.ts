@@ -112,6 +112,8 @@ export const PASSAGES: Record<ChapterId | "morning", Passage> = {
   dyor: { from: "afternoon", to: "lateGold" },
 };
 export type DaylightChapter = keyof typeof PASSAGES;
+/** The wall that the sun is behind: 1 is on the right. It stays behind it for a whole ride. */
+export const sunnySide = (chapter: DaylightChapter): -1 | 1 => (HOURS[PASSAGES[chapter].from].side > 0 ? 1 : -1);
 
 const NUMBERS = ["bright", "windows", "gardenLamps", "gateLamp", "smoke", "power", "side", "height", "clouds", "skyPower", "haze", "fill"] as const satisfies readonly (keyof Numbers)[];
 const COLORS = ["tint", "curtain", "room", "sun", "sky"] as const satisfies readonly (keyof Colors)[];

@@ -101,6 +101,8 @@ export interface HallSite {
   claimed: boolean;
   /** Somebody walks beside the track here. */
   walked: boolean;
+  /** The wall that the sun is behind. */
+  sunny: -1 | 1;
   /** Has something on its shelf. */
   shelved: readonly Bay[];
   /** Kept for what has to be seen in this hall. */
@@ -179,12 +181,18 @@ export class HallPlan {
   }
 
   /** An empty bay that nobody else will get. */
-  takeBay(from = 0): Bay | undefined {
-    const i = this.free.findIndex(({ bay }) => bay >= from);
+  takeBay(from = 0, side?: -1 | 1): Bay | undefined {
+    const isFree = ({ bay }: Bay) => bay >= from;
+    const there = this.free.findIndex((bay) => isFree(bay) && bay.side === side);
+    const i = there < 0 ? this.free.findIndex(isFree) : there;
     return i < 0 ? undefined : this.free.splice(i, 1)[0];
   }
   get freeBays(): readonly Bay[] {
     return this.free;
+  }
+  /** Which wall gets a hole. Those on the other side only show the garden. */
+  sideForHole(): -1 | 1 {
+    return this.random.chance(0.75) ? this.site.sunny : this.site.sunny === 1 ? -1 : 1;
   }
   cut({ side, into, y, width, height }: Hole): void {
     this.openings.push({ hall: this.site.index, side, x: side * this.wall, y, z: this.start - into, width, height });

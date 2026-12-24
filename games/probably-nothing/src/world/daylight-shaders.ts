@@ -309,7 +309,8 @@ void main() {
     light *= side == 0.0 ? smoothstep(0.0, 0.7, here.z) : mix(0.5, 1.0, smoothstep(0.0, 1.2, here.z));
     light *= mix(1.0, 0.42, smoothstep(0.0, vHole.w, here.z)) * smoothstep(0.4 * uNear, 4.6 * uNear, fromEye + t);
     #ifdef SEES_SHADOWS
-      if (vSize.w > 0.5) light *= sunReaches(vWorld + wayInWorld * t);
+      // In a room there are too few holes for the leaves before them to part the light.
+      if (vSize.w > 0.5) light *= sunReaches(vWorld + wayInWorld * t) * mix(1.25 * betweenLeaves(uNoise, here.xy, vHole), 1.0, uNear);
     #else
       if (vSize.w > 0.5) light *= mix(1.0, betweenLeaves(uNoise, here.xy, vHole), smoothstep(0.2, 1.4, here.z));
     #endif

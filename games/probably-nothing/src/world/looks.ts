@@ -129,11 +129,12 @@ const blocksOut = (roof: boolean): Build => (hall) => {
   const { random } = hall;
   for (let i = countHoles(hall, roof ? 0.5 : 0); i > 0; i--) {
     // Above the shelves there is always room. Lower down only where nobody has put any.
-    const bay = random.chance(0.6) ? hall.takeBay() : undefined;
+    const wall = hall.sideForHole();
+    const bay = random.chance(0.6) ? hall.takeBay(0, wall) : undefined;
     const [wide, high] = [random.int(1, 3), random.int(1, 2)];
     const row = bay ? random.int(1, 5 - high) : random.int(3, 5 - high);
     const column = bay ? Math.round(bayZ(bay.bay) / CUBE - wide / 2) : random.int(2, COLUMNS - 3 - wide);
-    const side = bay?.side ?? random.pick([-1, 1] as const);
+    const side = bay?.side ?? wall;
     const into = (column + wide / 2) * CUBE;
     if (hall.isHole(side, into, (row + high / 2) * CUBE, 1) || hall.isShown(side, into)) continue;
     hall.cut({ side, into, y: (row + high / 2) * CUBE, width: wide * CUBE, height: high * CUBE });
@@ -416,7 +417,7 @@ const knitted = (colors: readonly string[]): Build => (hall) => {
   const length = HALL_LENGTH / KNIT.bands;
   const holes = new Map<number, -1 | 0 | 1>();
   // Not under the arch, and not two next to each other.
-  for (let i = countHoles(hall, 0); i > 0; i--) holes.set(random.int(1, KNIT.bands - 2), random.pick([-1, 1, -1, 1, 0] as const));
+  for (let i = countHoles(hall, 0); i > 0; i--) holes.set(random.int(1, KNIT.bands - 2), random.chance(0.2) ? 0 : hall.sideForHole());
   for (let band = 0; band < KNIT.bands; band++) {
     const into = band * length;
     const wanted = holes.get(band);
@@ -482,6 +483,9 @@ interface Panels {
 const panelWalls = ({ whole, cut, color, out, roof }: Panels): Build => (hall) => {
   const { random } = hall;
   const places = random.shuffle([0, 1, 2].flatMap((i) => [-1, 1].map((side) => ({ i, side: side as -1 | 1 })))).filter(({ i, side }) => !hall.doorNear(side, (i + 0.5) * PANEL_LENGTH) && !hall.isShown(side, (i + 0.5) * PANEL_LENGTH));
+  // The first of them has the sun behind it.
+  const first = places.findIndex(({ side }) => side === hall.site.sunny);
+  if (first > 0) places.unshift(...places.splice(first, 1));
   const holes = new Map(places.slice(0, countHoles(hall, roof)).map(({ i, side }) => [i * side + (side > 0 ? 10 : 0), random.pick(cut)]));
   for (const side of [-1, 1] as const) {
     const x = side * (hall.wall + out);
@@ -543,7 +547,7 @@ const makeBelieveBank: Build = (hall) => {
 const curtains = (colors: readonly string[]): Build => (hall) => {
   const { random } = hall;
   for (let i = countHoles(hall, 0.2); i > 0; i--) {
-    const bay = hall.takeBay();
+    const bay = hall.takeBay(0, hall.sideForHole());
     if (bay) hall.cut({ side: bay.side, into: (Math.floor(bayZ(bay.bay) / 1.3) + 0.5) * 1.3 - bay.side * 0.22, y: 1.5, width: 0.92, height: 2 });
   }
   for (const side of [-1, 1] as const) {

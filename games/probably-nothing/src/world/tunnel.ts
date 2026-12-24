@@ -111,16 +111,18 @@ export class Tunnel {
   private time = 0;
   onLit: ((hall: Hall) => void) | null = null;
 
-  static async load(blocks: LevelBlock[], styleId: StyleId): Promise<Tunnel> {
+  static async load(blocks: LevelBlock[], styleId: StyleId, sunny: -1 | 1): Promise<Tunnel> {
     // Everything with writing on it is drawn once, so its letters have to be there.
     await document.fonts.load(`400 40px ${FONTS.hand}`);
-    const tunnel = new Tunnel(blocks, STYLES[styleId]);
+    const tunnel = new Tunnel(blocks, STYLES[styleId], sunny);
     const { walls, floor } = tunnel.style.bounce;
     await Promise.all([setHallBounce(new THREE.Color(walls), new THREE.Color(floor)), tunnel.loadAll()]);
     return tunnel;
   }
 
-  private constructor(blocks: LevelBlock[], style: Style) {
+  private readonly sunny: -1 | 1;
+  private constructor(blocks: LevelBlock[], style: Style, sunny: -1 | 1) {
+    this.sunny = sunny;
     this.style = style;
     this.length = blocks.length;
     for (const color of style.strings.colors) this.stringColor.add(new THREE.Color(color));
@@ -249,7 +251,7 @@ export class Tunnel {
     if (before?.key === key) return before.plan;
     const { style } = this;
     const taken = [...pinned.map(({ bay }) => bay), ...hall.records.filter(({ thing }) => !thing).map(({ bay }) => bay), ...style.clearBays.flatMap((bay): Bay[] => [{ side: -1, bay }, { side: 1, bay }])];
-    const plan = new HallPlan({ data: hall.data, index: hall.index, along: clamp(hall.index / Math.max(1, this.length - 1), 0, 1), open: hall.open, quiet: hall.index >= style.quietFrom, claimed: hall.claimed, walked: hall.walked, shelved: hall.records.filter(({ thing }) => thing).map(({ bay }) => bay), kept: style.keptBays(hall.index), taken }, style);
+    const plan = new HallPlan({ data: hall.data, index: hall.index, along: clamp(hall.index / Math.max(1, this.length - 1), 0, 1), open: hall.open, quiet: hall.index >= style.quietFrom, claimed: hall.claimed, walked: hall.walked, sunny: this.sunny, shelved: hall.records.filter(({ thing }) => thing).map(({ bay }) => bay), kept: style.keptBays(hall.index), taken }, style);
     style.build(plan);
     for (const { bay } of pinned) plan.put("lollyStick", bay.side * NOTE.x, 0, bayZ(bay.bay), { turn: -bay.side * NOTE.turn });
     this.built.set(hall, { plan, key });

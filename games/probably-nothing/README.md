@@ -128,6 +128,7 @@ Only after changing something. The results are committed.
 ## Credits
 
 - Scanned models: [Poly Haven](https://polyhaven.com), all CC0. `scripts/fetch-models.ts` lists every one by name.
+- The house, the garden and the skies outside: Fürstenstein, Garden Nook and the Qwantani skies from [Poly Haven](https://polyhaven.com), CC0.
 - Voices: synthetic, spoken by [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M) (Apache 2.0). No real person said any of this.
 - Fonts: Barlow Condensed, Courier Prime and IBM Plex Mono (SIL Open Font License), packaged by [Fontsource](https://fontsource.org).
 - 3D: [three.js](https://threejs.org) (MIT), and [cannon-es](https://github.com/pmndrs/cannon-es) (MIT) for what falls over.

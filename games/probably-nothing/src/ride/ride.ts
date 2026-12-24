@@ -22,6 +22,7 @@ import { RIDE_NOTES } from "../story/notes.ts";
 import { Console, standBefore } from "../cabin/console.ts";
 import { Cart, TUBE } from "../world/cart.ts";
 import { Daylight, type DaylightChapter } from "../world/daylight.ts";
+import { sunnySide } from "../world/daylight-hours.ts";
 import { SplashLights } from "../world/splash-lights.ts";
 import { Dust } from "../world/dust.ts";
 import { hallLamps, HALL_LENGTH } from "../world/hall-light.ts";
@@ -177,7 +178,7 @@ export class Ride implements Place {
     const block = envelope && !claimedBy(jobs, envelope.hall) && level.blocks[envelope.hall];
     if (block) block.targets = [{ kind: "envelope", label: "0xINES to 0xLUCIA  $140", tx: "did it arrive?" }, ...block.targets.slice(0, 7)];
     const [tunnel, cart, setPiece, ending, daylight] = await Promise.all([
-      Tunnel.load(level.blocks, style),
+      Tunnel.load(level.blocks, style, sunnySide(look as DaylightChapter)),
       Cart.load(services.gfx.shadowSize, services.input.usesTouch),
       loadSetPiece(look),
       loadEnding(look, chapter, services.save.data.keepsakes as ChapterId[]),

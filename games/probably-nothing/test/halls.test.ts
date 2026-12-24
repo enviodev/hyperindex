@@ -7,7 +7,7 @@ import { STYLES, type StyleId } from "../src/world/looks.ts";
 const block = (number: number): LevelBlock => ({ number, hash: `0x${(number * 7919).toString(16)}`, time: 1438269973, fullness: 0.6, baseFee: 0, graffiti: "", transactions: 9, logs: 9, targets: [] });
 function build(styleId: StyleId, index: number, more: Partial<HallSite> = {}): HallPlan {
   const style = STYLES[styleId];
-  const plan = new HallPlan({ data: block(46147 + index), index, along: index / 40, open: false, quiet: false, claimed: false, walked: false, shelved: [{ side: 1, bay: 0 }], kept: style.keptBays(index), taken: [], ...more }, style);
+  const plan = new HallPlan({ data: block(46147 + index), index, along: index / 40, open: false, quiet: false, claimed: false, walked: false, sunny: 1, shelved: [{ side: 1, bay: 0 }], kept: style.keptBays(index), taken: [], ...more }, style);
   style.build(plan);
   return plan;
 }
@@ -21,6 +21,10 @@ describe.each(styles)("%s", (style) => {
     const halls = Array.from({ length: 40 }, (_, index) => build(style, index).openings);
     const astray = halls.flat().filter(({ hall, z, width }) => z + width / 2 > -hall * HALL_LENGTH + 0.01 || z - width / 2 < -(hall + 1) * HALL_LENGTH - 0.01);
     expect({ enough: halls.filter((openings) => openings.length > 0).length >= 25, tooMany: halls.filter((openings) => openings.length > 8).length, astray }).toEqual({ enough: true, tooMany: 0, astray: [] });
+  });
+  test("lets the sun into two halls of three, or more", () => {
+    const sunlit = Array.from({ length: 40 }, (_, index) => build(style, index).openings).filter((openings) => openings.some(({ side }) => side !== -1));
+    expect(sunlit.length).toBeGreaterThanOrEqual(27);
   });
   test("has room for whatever is planted, away from the shelves and the holes", () => {
     const { keptBays } = STYLES[style];

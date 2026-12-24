@@ -5,6 +5,9 @@ import { Input } from "../src/engine/input.ts";
 import { approach } from "../src/engine/math.ts";
 import { catches, type Grip, Hands, type Socket } from "../src/play/hands.ts";
 import { type Act, helpFor, type Job, Quests, rollsOn, type Stage, type Step } from "../src/play/quest.ts";
+import { LastLight, Spot } from "../src/ride/spot.ts";
+import type { Ride } from "../src/ride/ride.ts";
+import { FIRST_TIMES, LIGHT_THE_PLATE } from "../src/story/job-lines.ts";
 import type { Line } from "../src/story/script.ts";
 import type { Talk } from "../src/story/talk.ts";
 import { line } from "../src/world/line.ts";
@@ -439,4 +442,34 @@ test("a job that never gets ready keeps nobody for 45 seconds either", () => {
     quests.update(DT);
   }
   expect({ left: Math.round(left), printed: bench.printed }).toEqual({ left: 44, printed: ["gone"] });
+});
+
+test("the first thing anybody ever carries is told how, and never again", () => {
+  const data = { catchRadius: 0.35, byHand: [], heard: [] as string[] };
+  const play = () => {
+    const bench = new Bench();
+    bench.z = -13;
+    const quests = new Quests({ stage: bench.stage, wagon: bench, jobs: [threeThings(bench)], remembers: { data, write: () => {} } });
+    for (let i = 0; i < 20 / DT; i++) {
+      bench.step(quests.current?.step.act());
+      quests.update(DT);
+    }
+    return bench.said.filter((said) => said === FIRST_TIMES.carry).length;
+  };
+  expect({ first: play(), second: play(), heard: data.heard }).toEqual({ first: 1, second: 0, heard: ["first-carry"] });
+});
+
+test("the end of the line asks for its light, and then lights itself", () => {
+  const spot = new Spot(new THREE.Vector3(0, 2, -5));
+  const asks = new LastLight([spot], LIGHT_THE_PLATE);
+  const log: string[] = [];
+  const once = (what: string, seconds: number) => log.some((entry) => entry.startsWith(what)) || log.push(`${what} ${Math.round(seconds)}`);
+  let time = 0;
+  const ride = { services: { talk: { say: ([said]: Line[]) => (once(said![1], time), Promise.resolve()) } }, hands: { shineAt: () => once("lamp", time) } } as unknown as Ride;
+  for (; time < 60; time += DT) {
+    asks.update(ride, DT);
+    if (asks.glint > 0) once("glint", time);
+    if (spot.read) once("lit", time);
+  }
+  expect(log).toEqual(["glint 12", `${LIGHT_THE_PLATE[1]} 22`, "lamp 40", "lit 47"]);
 });
