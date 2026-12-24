@@ -68,11 +68,17 @@ let storage = makeStorage()
 // and one that runs ends at its next use of `context`, which frees what it holds.
 let abandonedFlag = Int32Array.fromLength(1)
 let areHandlersAbandoned = () => abandonedFlag->TypedArray.get(0) === Some(1)
+let abandonedMessage = "Not a real error. The indexer ran out of memory, so Envio ended this handler's run, and runs the handler again on another thread. Do not rely on catching this: `context` no longer works in the ended run."
 let throwIfAbandoned = () =>
   if areHandlersAbandoned() {
-    JsError.throwWithMessage(
-      "Not a real error. The indexer ran out of memory, so Envio ended this handler's run, and runs the handler again on another thread. Do not rely on catching this: `context` no longer works in the ended run.",
-    )
+    JsError.throwWithMessage(abandonedMessage)
+  }
+// A handler that starts several calls and awaits them one by one leaves the
+// others rejected with nobody to catch them.
+let isAbandonedError = (thrown: 'thrown) =>
+  switch thrown->JsExn.anyToExnInternal {
+  | JsExn(error) => error->JsExn.message === Some(abandonedMessage)
+  | _ => false
   }
 
 let handlerChainId = (run: handlerRun) =>

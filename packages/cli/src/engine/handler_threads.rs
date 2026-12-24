@@ -490,7 +490,7 @@ impl IndexerState {
     /// Hands the leaving chain over once storage holds everything run of it. A
     /// thread given up or out of memory ends the move: its chains go on from
     /// where they are after what was cut off.
-    fn finish_chain_move(&mut self, lent: &Lent) {
+    pub(super) fn finish_chain_move(&mut self, lent: &Lent) {
         let Some(ChainMove {
             chain_index,
             to_thread_index,
@@ -509,10 +509,13 @@ impl IndexerState {
             self.kick_handler_thread(lent, from_thread_index);
             return;
         }
-        // A batch being built has no checkpoints yet, and may hold the chain.
+        let chain_state = &self.chains[chain_index];
+        // A batch being built has no checkpoints yet, and may hold the chain. One
+        // that runs has none of a chain it only moves over empty blocks.
         if self.handler_threads[from_thread_index].next_batch == NextBatch::Building
+            || chain_state.processing_block_number != chain_state.committed_progress_block_number
             || self.commits.ids.has_unwritten(chain_id)
-            || self.chains[chain_index].fetch.is_registering_contracts()
+            || chain_state.fetch.is_registering_contracts()
         {
             return;
         }

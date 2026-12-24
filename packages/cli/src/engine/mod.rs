@@ -519,10 +519,9 @@ impl Engine {
                 .iter()
                 .filter(|host| !host.has_stopped())
                 .map(|host| host.ask(|request| HostRequest::FlushLogs { request }));
-            let flushed = futures_util::future::try_join_all(others).await;
-            if flushed.is_ok() {
-                engine.main_host().tell(HostRequest::Exit);
-            }
+            // One that ends meanwhile answers nothing, and wrote its lines.
+            let _ = futures_util::future::join_all(others).await;
+            engine.main_host().tell(HostRequest::Exit);
         });
     }
 

@@ -50,6 +50,13 @@ indexer.onBlock({ name: "every block" }, async ({ block, context }) => {
     }
   }
   if (context.chain.id === greedyChain && block.number === greedyBlock) {
+    // Nobody catches it, as when a handler fails before it awaits every call.
+    void (async () => {
+      for (let step = 0; ; step++) {
+        await new Promise((resolve) => setTimeout(resolve, 1));
+        await context.BlockCount.get(`beside ${step}`);
+      }
+    })();
     await takeAllMemory(
       process.env.TEST_GREEDY_AT_ONCE ? undefined : (step) => context.BlockCount.get(`none ${step}`),
     );

@@ -103,14 +103,13 @@ let startWorker = (self: t, ~threadIndex) => {
   })
 }
 
-// Handlers that load on the main thread only all run there, as they'd do on a
-// smaller machine.
+// Handlers that load on the main thread only go on on the threads there are.
 let start = async (self: t, ~threadIndex) =>
   switch await self->startWorker(~threadIndex) {
   | None => ()
   | Some(reason) =>
     self.logger->Logger.warn(
-      `Running all handlers on one thread, because they failed to load on a second one: ${reason}\nMake the handler files loadable on several threads for faster indexing.`,
+      `The handler files failed to load on another thread, so handlers run on no more threads than now: ${reason}\nMake the handler files loadable on several threads for faster indexing, and for the indexer to go on when handlers run out of memory.`,
     )
     self.indexer->Indexer.refuseHandlerThread
   }

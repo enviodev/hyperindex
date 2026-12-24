@@ -125,7 +125,10 @@ impl IndexerState {
         self.handler_threads[thread_index]
             .chain_indexes
             .iter()
-            .any(|&chain_index| self.chains[chain_index].item_limit == Some(1))
+            .any(|&chain_index| {
+                let chain_state = &self.chains[chain_index];
+                chain_state.item_limit == Some(1) && chain_state.on_hold_at_block.is_none()
+            })
     }
 
     /// Whether everything the thread was asked is answered or given up.

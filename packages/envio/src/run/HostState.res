@@ -172,7 +172,6 @@ let make = (
   ~scriptedSources: array<Core.scriptedSource>=[],
   ~sourceTiming: Runtime.nativeTiming={},
   ~committedFrontier=Frontier.empty(),
-  ~writtenBlocks=WrittenBlocks.make(),
   ~storedEffectCaches=Dict.make(),
   ~resumedEffects: StorageClient.resumedEffects={effects: [], pending: [], rollbackBoundaries: []},
   ~onError: ErrorHandling.t => unit,
@@ -224,7 +223,7 @@ let make = (
     stageBatch: Storage.makeStager(indexer),
     rollbackForHandlers: None,
     committedFrontier,
-    writtenBlocks,
+    writtenBlocks: WrittenBlocks.make(),
     loadManager: LoadManager.make(),
     onError,
     onExit,
@@ -320,9 +319,6 @@ let makeFromDbState = (
     ~onStaged?,
     ~onCommitted?,
     ~committedFrontier=indexer->Indexer.committedFrontier,
-    ~writtenBlocks=storedChains
-    ->Array.map(chain => (chain.id, chain.progressBlockNumber))
-    ->WrittenBlocks.fromEntries,
     ~storedEffectCaches,
     ~resumedEffects=indexer->Indexer.resumedEffects,
     ~onError,
@@ -657,11 +653,18 @@ let markCommitted = (state: t, ~frontier: Frontier.t, ~writtenBlocks: WrittenBlo
 }
 
 // Another handler thread runs the chain from now on. Everything this one
-// changed of it is written.
-let forgetChain = (state: t, ~chainId) =>
+// changed of it is written. A reorg may take the chain back before this one
+// runs it again, so the block written doesn't stay either.
+let forgetChain = (state: t, ~chainId) => {
   (state->getChain(~chainId)).entities = EntityTables.make(
     state.config.userEntities->EntityTables.perChain,
   )
+  state.effectState->EffectState.forgetChains(~chainIds=[chainId])
+  state.writtenBlocks =
+    state.writtenBlocks->WrittenBlocks.rollBack(
+      ~to=[{chainId, blockNumber: WrittenBlocks.nothingWritten}],
+    )
+}
 
 // Resets the in-memory tables of the chains a rollback takes back for the rows
 // it restores, at the block it left each on: what is written there stays

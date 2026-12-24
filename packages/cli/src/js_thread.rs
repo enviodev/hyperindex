@@ -12,6 +12,7 @@ use parking_lot::{Mutex, MutexGuard};
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::future::Future;
+use std::mem::ManuallyDrop;
 use std::panic::AssertUnwindSafe;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock, Weak};
@@ -270,7 +271,23 @@ pub(crate) fn unless_ending(env: Env, called: napi::Result<()>) -> napi::Result<
 /// stopped: by a delivery of its own, which deletes it on the JavaScript
 /// thread after what was handed to JavaScript before. A call after that does
 /// nothing.
-pub(crate) struct JsCallback<Args: JsValuesTupleIntoVec>(Arc<Mutex<Option<FunctionRef<Args, ()>>>>);
+pub(crate) struct JsCallback<Args: JsValuesTupleIntoVec>(Arc<Mutex<Option<OwnReference<Args>>>>);
+
+/// Deleting a reference is for its own thread, while there is one. A thread that
+/// ended without its last deliveries left nothing to delete.
+struct OwnReference<Args: JsValuesTupleIntoVec> {
+    thread: ThreadId,
+    function: ManuallyDrop<FunctionRef<Args, ()>>,
+}
+
+impl<Args: JsValuesTupleIntoVec> Drop for OwnReference<Args> {
+    fn drop(&mut self) {
+        if thread::current().id() == self.thread {
+            // SAFETY: dropped here only, once.
+            unsafe { ManuallyDrop::drop(&mut self.function) };
+        }
+    }
+}
 
 impl<Args: JsValuesTupleIntoVec> Clone for JsCallback<Args> {
     fn clone(&self) -> Self {
@@ -280,13 +297,16 @@ impl<Args: JsValuesTupleIntoVec> Clone for JsCallback<Args> {
 
 impl<Args: JsValuesTupleIntoVec + Send + 'static> JsCallback<Args> {
     pub(crate) fn new(function: FunctionRef<Args, ()>) -> Self {
-        JsCallback(Arc::new(Mutex::new(Some(function))))
+        JsCallback(Arc::new(Mutex::new(Some(OwnReference {
+            thread: thread::current().id(),
+            function: ManuallyDrop::new(function),
+        }))))
     }
 
     /// An error is the function throwing.
     pub(crate) fn call(&self, env: Env, args: Args) -> napi::Result<()> {
         match self.0.lock().as_ref() {
-            Some(function) => function.borrow_back(&env)?.call(args),
+            Some(reference) => reference.function.borrow_back(&env)?.call(args),
             None => Ok(()),
         }
     }

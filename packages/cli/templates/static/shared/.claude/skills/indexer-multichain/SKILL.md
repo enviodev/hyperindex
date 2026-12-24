@@ -52,7 +52,7 @@ With no `@crossChain` entity left, `envio start` and `envio dev` also backfill
 different chains on several threads, as many as the chains keep busy and the
 memory allows, and go on with one once every chain has caught up. Handler files
 load again on each thread that starts, and chains move between them. In any
-indexer, handlers that run out of memory go on on a new thread. So never count on
+indexer, handlers that run out of memory may go on on a new thread. So never count on
 a module-level variable to hold what an earlier handler left in it: keep state in
 entities.
 

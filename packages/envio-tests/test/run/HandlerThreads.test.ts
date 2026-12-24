@@ -248,7 +248,7 @@ describe("Handlers of chains that share no entity", () => {
     });
     assert.equal(exitCode, 0, output);
     assert.deepEqual(placement(rows), { chains: everyBlock, processes: 1, threads: 1 }, output);
-    assert.match(output, /Running all handlers on one thread.*this file loads on the main thread only/s);
+    assert.match(output, /handlers run on no more threads than now.*this file loads on the main thread only/s);
   });
 });
 

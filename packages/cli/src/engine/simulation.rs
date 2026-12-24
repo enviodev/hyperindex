@@ -7,8 +7,8 @@
 //! runs every block once and in order. Once the world stands still the
 //! engine has to settle with storage holding what the chains hold.
 //!
-//! Every block has one item, a block handler's run, so nothing here
-//! loads entities, and what registers contracts registers no address.
+//! Each block a handler runs on has one item, a block handler's run, so nothing
+//! here loads entities, and what registers contracts registers no address.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -70,6 +70,11 @@ struct Setup {
     is_short_on_memory: bool,
     /// Every third block registers contracts.
     registers_contracts: bool,
+    /// The handler runs on each block this many after the last, from the first
+    /// on.
+    blocks_per_item: u8,
+    /// A source returns this many blocks at most.
+    blocks_per_page: u8,
 }
 
 fn setup() -> impl Strategy<Value = Setup> {
@@ -88,6 +93,8 @@ fn setup() -> impl Strategy<Value = Setup> {
             prop::bool::ANY,
             prop::bool::weighted(0.3),
             prop::bool::weighted(0.3),
+            prop_oneof![Just(1u8), 2u8..30],
+            prop_oneof![Just(255u8), 3u8..60],
         ),
     )
         .prop_map(
@@ -99,7 +106,13 @@ fn setup() -> impl Strategy<Value = Setup> {
                 batch_size,
                 in_memory_objects_target,
                 end_block,
-                (runs_out_of_memory, is_short_on_memory, registers_contracts),
+                (
+                    runs_out_of_memory,
+                    is_short_on_memory,
+                    registers_contracts,
+                    blocks_per_item,
+                    blocks_per_page,
+                ),
             )| Setup {
                 heights,
                 shared_sequence,
@@ -111,6 +124,8 @@ fn setup() -> impl Strategy<Value = Setup> {
                 runs_out_of_memory,
                 is_short_on_memory,
                 registers_contracts,
+                blocks_per_item,
+                blocks_per_page,
             },
         )
 }
@@ -244,6 +259,8 @@ struct StoredChain {
 
 #[derive(Default)]
 struct Storage {
+    /// `Setup.blocks_per_item`.
+    blocks_per_item: usize,
     chains: BTreeMap<u64, StoredChain>,
     frontier: Frontier,
 }
@@ -301,11 +318,10 @@ impl Storage {
         self.write_chain_meta(&batch.chain_meta);
         for (chain_id, chain) in &self.chains {
             let blocks: Vec<i64> = chain.rows.iter().map(|row| row.block).collect();
-            let every_block: Vec<i64> = (0..=chain.progress_block).collect();
-            assert_eq!(
-                blocks, every_block,
-                "the blocks storage holds of {chain_id}"
-            );
+            let with_items: Vec<i64> = (0..=chain.progress_block)
+                .step_by(self.blocks_per_item)
+                .collect();
+            assert_eq!(blocks, with_items, "the blocks storage holds of {chain_id}");
         }
     }
 
@@ -440,7 +456,7 @@ struct Simulation {
     storage: Storage,
     /// The commit being written, kept across the attempts at it.
     writing: Option<QueuedCommit>,
-    /// The last block of each chain JavaScript ran.
+    /// The last block of each chain JavaScript ran, or a rollback left it at.
     ran_to: BTreeMap<u64, i64>,
     /// Threads that answer nothing more.
     out_of_memory: BTreeSet<usize>,
@@ -599,7 +615,7 @@ fn make_chain(setup: &Setup, chain_index: usize) -> (Chain, ChainState) {
                 index: 0,
                 start_block: None,
                 end_block: None,
-                interval: 1,
+                interval: setup.blocks_per_item.into(),
                 block_field_mask,
             }],
             chain_start_block: 0,
@@ -702,7 +718,10 @@ impl Simulation {
             Sequence::PerChain => usize::from(setup.handler_threads).min(chains.len()),
         };
         let handler_threads = vec![HandlerThread::new((0..chains.len()).collect(), 0.)];
-        let mut storage = Storage::default();
+        let mut storage = Storage {
+            blocks_per_item: setup.blocks_per_item.into(),
+            ..Default::default()
+        };
         for chain in &chains {
             storage.chains.insert(
                 chain.config.chain_id,
@@ -912,7 +931,8 @@ impl Simulation {
                     "chain {chain_id} moved with a rollback of it not written"
                 );
                 assert_eq!(
-                    self.ran_to[&chain_id], self.storage.chains[&chain_id].progress_block,
+                    self.last_item_of(self.ran_to[&chain_id]),
+                    self.last_item_of(self.storage.chains[&chain_id].progress_block),
                     "chain {chain_id} moved with a block it ran not written"
                 );
                 return;
@@ -1069,7 +1089,13 @@ impl Simulation {
         }
     }
 
-    /// A handler thread runs its chains' every block once and in order, and
+    /// The last block with an item, up to this one.
+    fn last_item_of(&self, block: i64) -> i64 {
+        let blocks_per_item = i64::from(self.setup.blocks_per_item);
+        block.div_euclid(blocks_per_item) * blocks_per_item
+    }
+
+    /// A handler thread runs its chains' every item once and in order, and
     /// holds at most one batch besides the one it runs.
     fn start_run(&mut self, run: &BatchRun) {
         self.assert_none_out("a batch", |task| match task {
@@ -1134,7 +1160,9 @@ impl Simulation {
             let ran_to = self.ran_to.get_mut(&chain_items.chain_id).unwrap();
             for meta in &chain_items.items.meta {
                 let block = i64::try_from(meta.block_number).unwrap();
-                assert_eq!(block, *ran_to + 1, "chain {} ran", chain_items.chain_id);
+                let blocks_per_item = i64::from(self.setup.blocks_per_item);
+                let next = (ran_to.div_euclid(blocks_per_item) + 1) * blocks_per_item;
+                assert_eq!(block, next, "chain {} ran", chain_items.chain_id);
                 assert!(
                     !self.state.chains[chain_index]
                         .fetch
@@ -1474,7 +1502,8 @@ impl Simulation {
         let height = blockchain.height();
         let to_block = query
             .to_block
-            .map_or(height, |to_block| to_block.min(height));
+            .map_or(height, |to_block| to_block.min(height))
+            .min(query.from_block - 1 + i64::from(self.setup.blocks_per_page));
         let to_block = if how == How::Partly {
             query.from_block.midpoint(to_block)
         } else {
@@ -1663,6 +1692,8 @@ fn a_run_whose_write_fails_beside_its_last_batch_never_says_it_is_done() {
         runs_out_of_memory: true,
         is_short_on_memory: true,
         registers_contracts: false,
+        blocks_per_item: 1,
+        blocks_per_page: 255,
     });
     let is_write = |task: &Outstanding| matches!(task, Outstanding::Write { .. });
     while simulation.ran_to[&1] < 5 {
@@ -1700,6 +1731,8 @@ fn three_chains() -> Simulation {
         runs_out_of_memory: true,
         is_short_on_memory: true,
         registers_contracts: false,
+        blocks_per_item: 1,
+        blocks_per_page: 255,
     })
 }
 
@@ -1976,6 +2009,75 @@ fn a_chain_doesnt_move_past_the_blocks_cut_off_as_its_thread_ran_out_of_memory()
     simulation.step_until("block 20 of every chain", |simulation| {
         simulation.ran_to.values().all(|&block| block >= 20)
     });
+}
+
+// Such a batch gives the chain no checkpoint, so nothing of it counts as
+// unwritten.
+#[test]
+fn a_chain_doesnt_move_while_a_batch_with_none_of_its_items_runs() {
+    let mut simulation = three_chains();
+    simulation.settle();
+    simulation
+        .state
+        .handler_threads
+        .push(HandlerThread::new(vec![], 0.));
+    let to_thread_index = simulation.state.handler_threads.len() - 1;
+    simulation.state.thread_plan.chain_move = Some(ChainMove {
+        chain_index: 0,
+        to_thread_index,
+    });
+    let mut has_moved = |blocks_running: i64| -> bool {
+        let chain = &mut simulation.state.chains[0];
+        chain.processing_block_number = chain.committed_progress_block_number + blocks_running;
+        simulation.decide(IndexerState::finish_chain_move);
+        simulation.state.thread_plan.chain_move.is_none()
+    };
+    assert_eq!((has_moved(1), has_moved(0)), (false, true));
+}
+
+// A resumed chain starts with small batches, and one that is done never grows
+// out of them.
+#[test]
+fn a_chain_with_nothing_left_keeps_no_other_to_small_batches() {
+    let mut simulation = Simulation::new(Setup {
+        heights: vec![6, 400],
+        handler_threads: 1,
+        batch_size: 40,
+        ..three_chains().setup
+    });
+    let batch_sizes = |simulation: &Simulation| -> Vec<u32> {
+        let mut sizes = Vec::new();
+        for task in &simulation.outstanding {
+            if let Outstanding::RunBatch(run) = task {
+                sizes.push(run.batch.total_batch_size);
+            }
+        }
+        sizes
+    };
+    // The rest of it is in the window the chains enter together.
+    simulation.step_until("its last blocks for now", |simulation| {
+        simulation.ran_to[&1] >= 4
+    });
+    simulation.state.chains[0].item_limit = Some(2);
+    let is_batch = |task: &Outstanding| matches!(task, Outstanding::RunBatch(_));
+    simulation.settle_but(is_batch);
+    for _ in 0..2 {
+        let batch = simulation.outstanding.iter().position(is_batch);
+        simulation.answer(batch.unwrap(), How::Fully);
+        simulation.state.chains[0].item_limit = Some(2);
+        simulation.settle_but(is_batch);
+    }
+    assert_eq!(batch_sizes(&simulation), vec![40, 40]);
+}
+
+#[test]
+fn a_chain_on_hold_slows_no_other_down() {
+    let mut simulation = three_chains();
+    let runs_one_thing = |simulation: &Simulation| simulation.state.runs_one_thing_at_a_time(0);
+    simulation.state.chains[1].item_limit = Some(1);
+    let before = runs_one_thing(&simulation);
+    simulation.state.chains[1].on_hold_at_block = Some(10);
+    assert_eq!((before, runs_one_thing(&simulation)), (true, false));
 }
 
 // The move waits for the runs of the chain that are going, and with one after
@@ -2348,6 +2450,8 @@ fn around_a_depth_search(shared_sequence: bool, handler_threads: u8) -> (Vec<i64
         runs_out_of_memory: true,
         is_short_on_memory: true,
         registers_contracts: false,
+        blocks_per_item: 1,
+        blocks_per_page: 255,
     });
     simulation.settle();
     let progress = |simulation: &Simulation| (0..2).map(|index| simulation.held(index).0).collect();
@@ -2393,6 +2497,8 @@ fn a_rollback_waits_for_the_write_that_carries_the_chain_s_earlier_one() {
         runs_out_of_memory: true,
         is_short_on_memory: true,
         registers_contracts: false,
+        blocks_per_item: 1,
+        blocks_per_page: 255,
     });
     simulation.settle();
     let is_fetch = |task: &Outstanding| is_fetch_of(task, 0);
@@ -2447,6 +2553,8 @@ fn the_run_ends_once_its_last_write_lands_unless_a_reorg_was_found_meanwhile() {
             runs_out_of_memory: true,
             is_short_on_memory: true,
             registers_contracts: false,
+            blocks_per_item: 1,
+            blocks_per_page: 255,
         });
         simulation.state.run_step = Some(RunStep::WritingBeforeExit);
         simulation.decide(|state, lent| {
@@ -2503,7 +2611,7 @@ proptest! {
             .map(|index| {
                 let last_block = simulation.last_block(index);
                 #[expect(clippy::cast_precision_loss, reason = "a few hundred blocks")]
-                let events = (last_block + 1) as f64;
+                let events = (last_block / i64::from(simulation.setup.blocks_per_item) + 1) as f64;
                 (last_block, events, Vec::new(), Some(last_block))
             })
             .collect();
@@ -2527,7 +2635,9 @@ proptest! {
         events in prop::collection::vec(event(), 0..400),
     ) {
         let chain_index = chain % setup.heights.len();
-        let block = i64::from(block);
+        // One with an item: nothing else runs handlers.
+        let blocks_per_item = i64::from(setup.blocks_per_item);
+        let block = i64::from(block) / blocks_per_item * blocks_per_item;
         let mut simulation = Simulation::new(setup);
         simulation.never_fits = Some((chain_id_at(chain_index), block));
         simulation.expects_failure = true;
@@ -2557,11 +2667,12 @@ proptest! {
             let mut expected_on_hold = vec![None; chain_count];
             if expected[chain_index] >= block {
                 // What it registers may not fit, with blocks before it to run.
-                expected[chain_index] = if simulation.setup.registers_contracts {
-                    progress[chain_index].min(block - 1)
+                let lowest = if simulation.setup.registers_contracts {
+                    -1
                 } else {
-                    block - 1
+                    block - blocks_per_item
                 };
+                expected[chain_index] = progress[chain_index].clamp(lowest, block - 1);
                 expected_on_hold[chain_index] = Some(block);
             }
             prop_assert_eq!((progress, on_hold), (expected, expected_on_hold));

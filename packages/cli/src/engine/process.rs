@@ -354,6 +354,9 @@ impl IndexerState {
     /// Items the thread's next batch takes: what fits for every chain in it.
     fn batch_size(&self, lent: &Lent, thread_index: usize) -> u32 {
         self.chains_to_build_from(thread_index)
+            .filter(|&chain_index| {
+                self.chains[chain_index].has_ready_item(&lent.chains[chain_index])
+            })
             .filter_map(|chain_index| self.chains[chain_index].item_limit)
             .fold(lent.settings.batch_size, u32::min)
     }

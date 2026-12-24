@@ -1,6 +1,6 @@
-// What storage holds: the last block of each chain whose changes are in it, and
-// the chains whose latest rollback's diff is. A chain it doesn't name has
-// written nothing.
+// What storage holds of the changes this thread made: the last block of each
+// chain whose changes are in it, and the chains whose latest rollback's diff is.
+// Of a chain it doesn't name, nothing.
 type t = {
   blockByChain: dict<int>,
   rollbackDiffWrittenFor: array<ChainId.t>,
