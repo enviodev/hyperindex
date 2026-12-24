@@ -11,14 +11,22 @@ let creation = "0xf55659ae52319ec695a77f87d7f41f405e85debfa4eb1dab5a040aa46ce04a
 
 // Name, `where`, and the same condition on a row of the unfiltered handler.
 let transactionCases = [
-  ("value", `{ transaction: { value: { _gt: 10n ** 17n } } }`, `tx.status === 1 && tx.value > 10n ** 17n`),
+  (
+    "value",
+    `{ transaction: { value: { _gt: 10n ** 17n } } }`,
+    `tx.status === 1 && tx.value > 10n ** 17n`,
+  ),
   (
     "gas of any status",
     `{ transaction: { status: [0, 1], gasUsed: { _gte: 21_001n, _lt: 100_000n } } }`,
     `tx.gasUsed >= 21_001n && tx.gasUsed < 100_000n`,
   ),
   ("failed", `{ transaction: { status: 0, gasUsed: { _gt: 0n } } }`, `tx.status === 0`),
-  ("type", `{ transaction: { type: [0, 3] } }`, `tx.status === 1 && (tx.type === 0 || tx.type === 3)`),
+  (
+    "type",
+    `{ transaction: { type: [0, 3] } }`,
+    `tx.status === 1 && (tx.type === 0 || tx.type === 3)`,
+  ),
   (
     "to and nonce",
     `{ transaction: { to: "${usdc}", nonce: { _lt: 100n } } }`,
@@ -80,8 +88,8 @@ let recordExpected = (cases, ~row) =>
   `{
     const conditions: Record<string, boolean> = {
 ${cases
-  ->Array.map(((name, _, condition)) => `      "${name}": ${condition},`)
-  ->Array.join("\n")}
+    ->Array.map(((name, _, condition)) => `      "${name}": ${condition},`)
+    ->Array.join("\n")}
     };
     for (const [condition, holds] of Object.entries(conditions)) {
       if (holds) record(context, "expected " + condition, ${row});

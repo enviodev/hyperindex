@@ -13,7 +13,11 @@ let endSlot = 420650100
 // Name, `where`, and the same condition on an instruction of the unfiltered
 // handler.
 let cases = [
-  ("arg range", `{ args: { amountIn: { _gte: 1_000_000_000n } } }`, `args.amountIn >= 1_000_000_000n`),
+  (
+    "arg range",
+    `{ args: { amountIn: { _gte: 1_000_000_000n } } }`,
+    `args.amountIn >= 1_000_000_000n`,
+  ),
   (
     "two args",
     `{ args: { amountIn: { _lt: 100_000_000n }, minAmountOut: { _gt: 0n } } }`,
@@ -25,7 +29,11 @@ let cases = [
     `{ transaction: { computeUnitsConsumed: { _gt: 100_000n, _lte: 300_000n } } }`,
     `transaction.computeUnitsConsumed > 100_000n && transaction.computeUnitsConsumed <= 300_000n`,
   ),
-  ("block height", `{ block: { height: { _gte: MIDDLE_HEIGHT } } }`, `block.height >= MIDDLE_HEIGHT`),
+  (
+    "block height",
+    `{ block: { height: { _gte: MIDDLE_HEIGHT } } }`,
+    `block.height >= MIDDLE_HEIGHT`,
+  ),
   (
     "arg, transaction and isInner",
     `{ isInner: true, args: { amountIn: { _gte: 1_000_000n } }, transaction: { fee: { _gt: 5_000n } } }`,
@@ -80,8 +88,8 @@ indexer.onInstruction(
     const conditions: Record<string, boolean> = {
       all: true,
 ${cases
-  ->Array.map(((name, _, condition)) => `      "${name}": ${condition},`)
-  ->Array.join("\n")}
+    ->Array.map(((name, _, condition)) => `      "${name}": ${condition},`)
+    ->Array.join("\n")}
     };
     for (const [condition, holds] of Object.entries(conditions)) {
       if (!holds) continue;
@@ -91,8 +99,8 @@ ${cases
   },
 );
 ${cases
-  ->Array.map(((name, where, _)) =>
-    `
+    ->Array.map(((name, where, _)) =>
+      `
 indexer.onInstruction(
   {
     program: "Raydium",
@@ -105,8 +113,8 @@ indexer.onInstruction(
     context.Hit.set({ id: "filtered:${name}:" + id, condition: "${name}", instruction: id });
   },
 );`
-  )
-  ->Array.join("\n")}
+    )
+    ->Array.join("\n")}
 `,
   ~test=`
 import { describe, it } from "vitest";
@@ -123,9 +131,9 @@ describe("SVM onInstruction where operators (live)", () => {
         hits.filter((hit) => hit.condition === condition).map((hit) => hit.instruction).sort();
       const all = instructions("expected all").length;
       const names = ${cases
-  ->Array.map(((name, _, _)) => name)
-  ->JSON.stringifyAny
-  ->Option.getOrThrow};
+    ->Array.map(((name, _, _)) => name)
+    ->JSON.stringifyAny
+    ->Option.getOrThrow};
 
       t.expect(Object.fromEntries(names.map((name) => [name, instructions(name)]))).toEqual(
         Object.fromEntries(names.map((name) => [name, instructions("expected " + name)])),

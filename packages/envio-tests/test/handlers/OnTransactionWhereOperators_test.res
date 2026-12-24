@@ -139,21 +139,22 @@ describe("onTransaction where", () => {
           t.expect(await indexer->ServedEvmChain.readRouted).toEqual(
             [1, 2]
             ->Array.flatMap(
-              chainId => [
-                ServedEvmChain.routed(~chainId, ~blockNumber=2, "reads undefined undefined"),
-                ...cases->Array.flatMap(
-                  ((name, _, transactions)) =>
-                    transactions->Array.map(
-                      ((blockNumber, transactionIndex)) =>
-                        ServedEvmChain.routed(
-                          ~chainId,
-                          ~blockNumber,
-                          ~logIndex=transactionIndex,
-                          name,
-                        ),
-                    ),
-                ),
-              ],
+              chainId =>
+                [
+                  ServedEvmChain.routed(~chainId, ~blockNumber=2, "reads undefined undefined"),
+                  ...cases->Array.flatMap(
+                    ((name, _, transactions)) =>
+                      transactions->Array.map(
+                        ((blockNumber, transactionIndex)) =>
+                          ServedEvmChain.routed(
+                            ~chainId,
+                            ~blockNumber,
+                            ~logIndex=transactionIndex,
+                            name,
+                          ),
+                      ),
+                  ),
+                ],
             )
             ->ServedEvmChain.sorted,
           ),
