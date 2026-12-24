@@ -57,6 +57,8 @@ export class SixPlaces extends Machine {
   /** How many buttons are under the envelope. */
   bid = FIRST_BID;
   private sinceBid = 9;
+  /** How far the paper has risen from its buttons. */
+  private lift = 0;
 
   /** How far things shake, squash and swing: 0 for whoever asked for less of that. */
   private readonly sway: number;
@@ -251,12 +253,14 @@ export class SixPlaces extends Machine {
     box.visible = gone < 1;
     if (at(LEAVES.over)) this.begin("gone");
   }
-  /** The paper jumps when a button goes in under it, and hangs its head while it isn't enough. */
+  /** The paper makes room for a button that is on its way, jumps when it goes in, and hangs its head while it isn't enough. */
   private settlePaper(dt: number): void {
     const { paper, sinceBid } = this;
     const up = sinceBid < 0.32 ? Math.sin((sinceBid / 0.32) * Math.PI) * 0.07 : 0;
-    paper.position.y = this.bid * BUTTON.high + up;
-    const isSad = this.doing === "asking" && sinceBid > 1;
+    const isOffered = this.grips.some(({ enabled, object }) => enabled && object.position.x > GIFT.x + 0.1);
+    this.lift = approach(this.lift, isOffered ? 0.055 : 0, 14, dt);
+    paper.position.y = this.bid * BUTTON.high + Math.max(up, this.lift);
+    const isSad = this.doing === "asking" && sinceBid > 1 && !isOffered;
     paper.rotation.x = approach(paper.rotation.x, isSad ? 0.2 : -0.1, 6, dt);
     paper.rotation.z = this.doing === "leaving" && this.since < LEAVES.in ? Math.sin(this.time * 14) * 0.07 * this.sway : approach(paper.rotation.z, 0, 8, dt);
   }

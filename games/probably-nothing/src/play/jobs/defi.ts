@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import type { Actor } from "../../life/life.ts";
 import type { Ride } from "../../ride/ride.ts";
+import { scrap } from "../../world/workshop.ts";
 import { TRAY } from "../machines/tray.ts";
 import { LemonPool, yamShape } from "../machines.ts";
 import type { Job, Step } from "../quest.ts";
@@ -53,6 +54,10 @@ class ThreeYams extends TrayJob<LemonPool> {
     }
     this.time += dt;
     customer.yam.position.set(x, ON_HEAD + (customer.actor.isThere ? 0 : Math.abs(Math.sin(this.time * 8)) * 0.05), z);
+  }
+  override dispose(): void {
+    super.dispose();
+    scrap(this.customer.yam);
   }
 }
 

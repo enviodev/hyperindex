@@ -383,7 +383,8 @@ export class Forge {
 
   private onLine(run: Run, raw: string): void {
     const line = withoutColours(raw);
-    if (line.trim() === "") return;
+    // The game keeps its indexers out of its own type check, and `envio` says so every time.
+    if (line.trim() === "" || line.includes("Skipped the handler type check")) return;
     if (line.startsWith("@progress ")) {
       const update = JSON.parse(line.slice("@progress ".length)) as Partial<IndexerProgress>;
       if (update.events !== undefined) run.movedAt = Date.now();

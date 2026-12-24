@@ -148,7 +148,7 @@ export class MarbleMachine extends Machine {
       label([{ text: "Rule 1", size: 62, color: "#b3261c" }, { text: "Bell? Give", size: 88 }, { text: "one marble.", size: 88 }], 0.51, 0.29, [BELL.x, 0.62, -0.118]),
       label([{ text: "Rule 2", size: 62, color: "#b3261c" }, { text: "Write it down.", size: 80 }], 0.5, 0.2, [PAGE.x, 0.71, PAGE.z - 0.005]),
       label([{ text: `Owed  ${OWED}`, size: 130 }, { text: "Paid", size: 130 }], 0.46, 0.38, [PAGE.x, PAGE.y - 0.01, PAGE.z - 0.004], { align: "left" }),
-      label([{ text: "everybody's", size: 72 }], 0.4, 0.085, [0, BODY.bottom + BODY.height + 0.018, FACE + 0.115], { background: PAINT.yellow }),
+      label([{ text: "everybody's", size: 88 }], 0.44, 0.105, [0, BODY.bottom + BODY.height + 0.014, FACE + 0.115], { background: PAINT.yellow }),
     ];
     for (const { mesh } of this.labels) this.group.add(mesh);
     this.moveArm();

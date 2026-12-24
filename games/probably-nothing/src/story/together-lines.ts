@@ -49,6 +49,10 @@ export const DOOR = {
   play: "Play",
   playLamp: "Come in. Somebody lit you a lamp",
   playParty: "Come in. Your friend is on the line",
-  loading: "Lighting the lamps",
-  failed: "The door is stuck. Check your connection, then press Play again.",
+  /** From a card: whoever sent it pressed the wrong thing. */
+  playCard: "Come in. Don't touch anything.",
+  maker: "Made by Envio, who read blockchains for a living.",
+  loading: "Waking the radio. It's slow in the mornings.",
+  stillLoading: "Still coming. The hamsters are up.",
+  failed: "The door is stuck. Check your connection, then press the button again.",
 } as const;

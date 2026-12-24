@@ -1,0 +1,12 @@
+.waiting-wagon { --gone: 0; --travel: 15.5em; position: relative; width: 20em; height: 4em; font-size: min(1rem, 4.6vw); border-bottom: 3px solid #a9793f; }
+.waiting-wagon svg { display: block; width: 100%; height: 100%; }
+.waiting-wagon .far { position: absolute; right: 0; bottom: 0; width: 3.5em; height: 4em; }
+.waiting-wagon .wagon { position: absolute; left: 0; bottom: .2em; width: 4.5em; height: 3.6em; transform: translateX(calc(var(--gone) * var(--travel))); transition: transform 2.5s ease-out; will-change: transform; cursor: pointer; }
+/* Turned as far as its rim travels: 15.5em round a wheel of 1.15em. */
+.waiting-wagon i { position: absolute; bottom: -.2em; width: 1.15em; height: 1.15em; border-radius: 50%; border: .16em solid #2b2320; background: linear-gradient(#2b2320, #2b2320) 50% / .14em 100% no-repeat, #e9c48a; transform: rotate(calc(var(--gone) * 1545deg)); transition: transform 2.5s ease-out; will-change: transform; }
+.waiting-wagon i:nth-of-type(1) { left: .85em; }
+.waiting-wagon i:nth-of-type(2) { right: .85em; }
+/* It idles, so it never looks stuck. */
+.waiting-wagon .wagon svg { transform-origin: 50% 100%; animation: idling 1.4s ease-in-out infinite alternate; }
+@keyframes idling { to { transform: scaleY(.95); } }
+@media (prefers-reduced-motion: reduce) { .waiting-wagon .wagon, .waiting-wagon i { transition: none; } .waiting-wagon .wagon svg { animation: none; } }

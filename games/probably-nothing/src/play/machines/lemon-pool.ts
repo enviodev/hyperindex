@@ -22,8 +22,9 @@ const PAN = { x: -0.34, y: 0.2, z: 0.14, radius: 0.19 };
 const SPOUT = new THREE.Vector3(0.32, 0.3, -0.07);
 /** Where the lemons go that each yam has bought: one heap for each, side by side, so that they can be told apart from across the room. */
 const HEAPS = { x: 0.555, apart: 0.225, z: 0.02, bottom: 0.115 };
-const CRATE = { x: -0.86, z: 0.08 };
-const LOOSE = [[-0.95, 0.08, 0.14], [-0.79, 0.08, 0.02], [-0.86, 0.178, 0.09]] as const;
+/** On a box, or the slip would hide what is in it. */
+const CRATE = { x: -0.86, y: 0.1, z: 0.08 };
+const LOOSE = [[-0.95, CRATE.y + 0.08, 0.14], [-0.79, CRATE.y + 0.08, 0.02], [-0.86, CRATE.y + 0.178, 0.09]] as const;
 
 /** Seconds after a yam has landed on the pan. */
 const WHEN = { yamHops: 0.32, firstLemon: 0.95, nextLemon: 0.17 };
@@ -88,8 +89,8 @@ async function frameShape(): Promise<THREE.Group> {
   // The stalk of the pan stands in a pot.
   bench.add("paint", put(lathed(0.07, 0.085, 0.05, 26), PAN.x, 0.025, PAN.z), PAINT.navy, 0.4);
   // Whoever left these isn't here either.
-  for (const [w, d, x, dz] of [[0.52, 0.02, 0, 0.15], [0.52, 0.02, 0, -0.15], [0.02, 0.3, -0.25, 0], [0.02, 0.3, 0.25, 0]] as const) bench.add("wood", put(board(w, 0.05, d, 0.006), CRATE.x + x, 0.028, CRATE.z + dz));
-  bench.add("wood", put(board(0.5, 0.014, 0.3, 0.004), CRATE.x, 0.008, CRATE.z));
+  for (const [w, d, x, dz] of [[0.52, 0.02, 0, 0.15], [0.52, 0.02, 0, -0.15], [0.02, 0.3, -0.25, 0], [0.02, 0.3, 0.25, 0]] as const) bench.add("wood", put(board(w, 0.05, d, 0.006), CRATE.x + x, CRATE.y + 0.028, CRATE.z + dz));
+  bench.add("wood", put(board(0.5, 0.014, 0.3, 0.004), CRATE.x, CRATE.y + 0.008, CRATE.z)).add("paint", put(board(0.46, CRATE.y, 0.28, 0.012), CRATE.x, CRATE.y / 2, CRATE.z), PAINT.navy, 0.5);
   for (const side of [-1, 1]) bench.add("wood", put(lathed(0.011, 0.011, 0.16, 10, 0.002), -0.13 + side * 0.2, bottom + height + 0.075, z - 0.06));
   return bench.glue();
 }

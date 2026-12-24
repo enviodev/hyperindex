@@ -1,10 +1,13 @@
 import * as THREE from "three";
+import type { CardId } from "../collapse/cards.ts";
+import type { Marked } from "../collapse/score.ts";
+import type { IndexerSpec } from "../../shared/types.ts";
 import type { Grip } from "../play/hands.ts";
 import type { Line } from "../story/script.ts";
 import { SLIPS, TOGETHER } from "../story/together-lines.ts";
 import { HALL_LENGTH } from "../world/hall-light.ts";
 import { Companions, type Railway } from "./companions.ts";
-import { newPartyId, readFragment, type Fragment } from "./lamp-code.ts";
+import { encodeCard, newPartyId, readFragment, type Fragment } from "./lamp-code.ts";
 import { KEEPSAKES, keepsakeFrom, type RideId, RIDES } from "./lamp-list.ts";
 import { Lamps, type Parcel as Delivered } from "./lamps.ts";
 import { measure } from "./measure.ts";
@@ -15,7 +18,7 @@ import { drawPostcard } from "./postcard.ts";
 import { wordsFor } from "./postcard-words.ts";
 import { sharePicture, shareLink, type Outcome } from "./sharing.ts";
 import { LampShelf, readTag, type Thing } from "./shelf.ts";
-import { type Visit, visitFrom } from "./visit.ts";
+import { cardFrom, type Visit, visitFrom } from "./visit.ts";
 
 /** Built in with `VITE_PLAY_URL`, for a copy that sits in a frame: links then lead to the page around it. */
 const env = import.meta.env as Record<string, string | undefined>;
@@ -42,21 +45,34 @@ export class Together {
   private delivered: Delivered | null = null;
   private readonly relay: string | null;
   private readonly address: string;
+  private readonly hasCardPages: boolean;
   private sayInRoom: ((lines: Line[]) => void) | null = null;
   private hasTakenCrate = false;
+  /** How the player is doing, for the rack and for the links to their cards. */
+  mine: Marked | null = null;
+  /** The card that this page was opened from, and until somebody has been where it leads. */
+  arrivedFrom: CardId | null;
   private block: { number: number; time: number } | undefined;
 
   constructor({ hasOwnServer, lamps = Lamps.open(), page = location.href, relay = env["VITE_RELAY_URL"], address = env["VITE_PLAY_URL"] }: { hasOwnServer: boolean; lamps?: Lamps; page?: string; relay?: string; address?: string }) {
     this.lamps = lamps;
     const { origin, pathname, hash } = new URL(page);
+    this.hasCardPages = address !== undefined;
     this.address = address ?? `${origin}${pathname}`;
     this.relay = relayAddress({ configured: relay, hasOwnServer, page });
-    this.take(readFragment(hash));
+    const fragment = readFragment(hash);
+    this.arrivedFrom = cardFrom(pathname) ?? fragment.card?.card ?? null;
+    this.take(fragment);
     // Somebody already in the game pastes a link into the same tab: that loads nothing.
     addEventListener("hashchange", () => this.take(readFragment(location.hash)));
   }
 
-  private take({ lamps, party }: Fragment): void {
+  private take({ lamps, party, card }: Fragment): void {
+    if (card) {
+      this.lamps.receiveCard(card);
+      keepInAddress(party);
+      this.onDelivery?.();
+    }
     if (lamps) {
       this.delivered = this.lamps.receive(lamps) ?? this.delivered;
       keepInAddress(party);
@@ -82,7 +98,10 @@ export class Together {
   async firstVisit(completed: readonly string[], search = location.search): Promise<Visit | null> {
     // A friend who is riding says so within a moment. One who isn't is in their room, and so then is this player.
     for (let waited = 0; this.party && !this.party.isOver && !this.meeting && waited < 2500; waited += 100) await new Promise((done) => setTimeout(done, 100));
-    return this.meeting ?? visitFrom(search, completed);
+    if (this.meeting) return this.meeting;
+    const visit = visitFrom(search, completed, `/${this.arrivedFrom ?? ""}`);
+    if (visit) this.arrivedFrom = null;
+    return visit;
   }
 
   // ---- On the line ----
@@ -101,12 +120,24 @@ export class Together {
     measure({ what: "finished-ride", ride });
   }
 
+  // ---- Cards ----
+
+  /** Under a page of its own, if this copy has those, so that the picture of the link is the picture of the card. */
+  cardLink(card: CardId): string {
+    const code = encodeCard({ card, lamp: { ...this.lamps.own, hands: 1 }, score: this.mine?.score ?? 0, cards: this.mine?.cards ?? 0 });
+    return this.hasCardPages ? `${this.address.replace(/\/$/, "")}/${card}#card=${code}` : `${this.address}#card=${code}`;
+  }
+  /** As somebody would write it down: what is at the foot of a card. */
+  get addressToRead(): string {
+    return this.address.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "");
+  }
+
   // ---- In the room ----
 
   /** The player took a machine home. */
-  tookCrate(): void {
+  tookCrate(spec: IndexerSpec): void {
     measure({ what: "took-crate" });
-    showNextSteps();
+    showNextSteps(spec);
     if (!this.hasTakenCrate) this.sayInRoom?.(TOGETHER.crate);
     this.hasTakenCrate = true;
   }
@@ -123,7 +154,7 @@ export class Together {
     const shelf = new LampShelf({
       ...(wood && { wood }),
       own: lamps.own,
-      given: delivered ? lamps.given.slice(delivered.lamps.length) : lamps.given,
+      given: lamps.ranked(this.mine, delivered ? lamps.given.slice(delivered.lamps.length) : lamps.given),
       events: {
         light: () => {
           measure({ what: "lit-lamp" });
@@ -173,7 +204,7 @@ export class Together {
       things.push(parcel.thing);
       parcel.onOpened = () => {
         this.delivered = null;
-        shelf.setGiven(lamps.given);
+        shelf.setGiven(lamps.ranked(this.mine));
         drawCard();
         say(delivered.kind === "came-home" ? TOGETHER.cameHome : TOGETHER.opened);
         if (first) print("TAG", readTag(first));

@@ -12,7 +12,7 @@ import type { Job, Step } from "../quest.ts";
 const INTO_HALL = 3.4;
 /** The tray is on its way down before the wagon has stopped. */
 const COMES_DOWN_FROM = 13;
-const LAMP = { working: 1.6, done: 3 };
+const LAMP = { working: 1.6, done: 3, over: new THREE.Vector3(0, 1.1, 0.75) };
 
 /** Everything stands as if it were done, in silence. */
 type Finishes = Machine & { finish(): void };
@@ -44,6 +44,8 @@ export abstract class TrayJob<M extends Finishes> implements Job {
     this.ending = ["gm9", PAGES[page]!.so];
   }
   protected abstract build(ride: Ride): Promise<M>;
+  /** The tray begins to come down. */
+  protected arrive(): void {}
   /** The wagon stands, and the tray hangs still. Called every frame from then on. */
   protected abstract open(): void;
   /** Whether the lamp may be glad. */
@@ -67,9 +69,11 @@ export abstract class TrayJob<M extends Finishes> implements Job {
     if (!this.hasArrived && ride.z - stopAt < COMES_DOWN_FROM) {
       this.hasArrived = true;
       tray.arrive(stopAt);
+      this.arrive();
     }
     tray.update(dt);
-    machine.update(dt);
+    // Nothing on it moves while nobody can see it.
+    if (!tray.isAway) machine.update(dt);
     const isCurrent = ride.quests.current?.job === this;
     if (isCurrent && ride.isStanding && tray.isDown) this.open();
     if (this.hasArrived && !isCurrent && ride.z <= stopAt + 0.1 && !tray.isAway && !this.isLeaving) {
@@ -84,7 +88,7 @@ export abstract class TrayJob<M extends Finishes> implements Job {
     const [lamp] = this.ride.borrowedLights;
     lamp.color.set("#ffc27a");
     lamp.intensity = this.isLeaving && lamp.intensity < 0.01 ? 0 : approach(lamp.intensity, this.isLeaving ? 0 : this.lampLevel, 2.2, dt);
-    this.tray.top.getWorldPosition(lamp.position).add(new THREE.Vector3(0, 1.1, 0.75));
+    this.tray.top.getWorldPosition(lamp.position).add(LAMP.over);
   }
   dispose(): void {
     this.tray.dispose();

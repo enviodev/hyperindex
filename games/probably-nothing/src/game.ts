@@ -4,6 +4,12 @@ import { CHAPTERS, specFor, type Chapter, type ChapterId } from "../shared/chapt
 import type { LevelData } from "../shared/types.ts";
 import { PIECES } from "../shared/pieces.ts";
 import { Cabin, type ThingId } from "./cabin/cabin.ts";
+import type { CardId } from "./collapse/cards.ts";
+import { Curtain } from "./collapse/curtain.ts";
+import { deedsOf } from "./collapse/deeds.ts";
+import { beforeHall, FORKS, type WayBack } from "./collapse/forks.ts";
+import { type Marked, scoreOf } from "./collapse/score.ts";
+import { UnderCloth } from "./collapse/under-cloth.ts";
 import { KEEPSAKES } from "./cabin/furniture.ts";
 import type { Picks } from "./cabin/console.ts";
 import { Mouth } from "./cabin/mouth.ts";
@@ -21,8 +27,10 @@ import type { Place, Services } from "./services.ts";
 import { grownUpWord, PAGES, type PageId } from "./story/pages.ts";
 import { CAST } from "./story/cast.ts";
 import { fill, formatAnswer, wrongLine } from "./story/lines.ts";
+import { BACK_UP, FELL, FIRST_CARD, TEMPTED } from "./story/collapse-lines.ts";
 import { FIRST_CALL, FIRST_SLIP, LOCKED, LOOK, MORNING, NONCE_ZERO, STORY, WAKE, type Line } from "./story/script.ts";
 import { Talk } from "./story/talk.ts";
+import { measure } from "./together/measure.ts";
 import type { Visit } from "./together/visit.ts";
 import type { RideId } from "./together/lamp-list.ts";
 import { Together } from "./together/together.ts";
@@ -31,7 +39,15 @@ import { Together } from "./together/together.ts";
 type Touched = (id: ThingId, breathing?: Parameters<Cabin["suggest"]>[0]) => Promise<void>;
 /** Lines of the first call before the player is let loose on the notebook: "Nobody can rub anything out." */
 const RUBBER_AFTER = 3;
-type Destination = { chapter: Chapter; level: Promise<LevelData>; look: string; /** Only passing through: it starts here, and doesn't count as ridden. */ visitFromHall?: number };
+type Destination = { chapter: Chapter; level: Promise<LevelData>; look: string; fromHall?: number; /** Only passing through, from somebody's link: it doesn't count as ridden. */ isVisit?: boolean };
+/** What happens next, wherever that is. */
+type Next =
+  /** Through the way in, and into their own story from wherever it has got to. */
+  | { go: "in" }
+  | { go: "back"; way: WayBack }
+  | { go: "ride"; destination: Destination }
+  | { go: "down"; card: CardId; back: WayBack };
+const HOME: Next = { go: "back", way: { to: "room", beside: null } };
 
 const wait = (seconds: number) => new Promise<void>((done) => setTimeout(done, seconds * 1000));
 const query = new URLSearchParams(location.search);
@@ -47,9 +63,20 @@ class Game {
   private last = 0;
   /** An answer that came in while the player was somewhere else. */
   private lateAnswer: Line[] = [];
+  /** Hangs before the picture until there is one. */
+  private readonly curtain: Curtain;
+  /** Pictures of a new place that are still to be drawn behind it. */
+  private unseen = 0;
+  private onSeen: (() => void) | null = null;
+  private onFirstFrame: (() => void) | null;
+  /** Said once whoever is being sent back has got there. */
+  private welcome: Line[] = [];
 
-  constructor(services: Services) {
+  constructor(services: Services, { onFirstFrame }: { onFirstFrame: () => void }) {
     this.services = services;
+    this.onFirstFrame = onFirstFrame;
+    this.curtain = new Curtain({ isStill: services.gfx.reducedMotion });
+    this.curtain.onLanded = () => services.audio.thump();
     const { audio, talk, save } = services;
     const wake = () => void audio.context.resume();
     addEventListener("pointerdown", wake);
@@ -69,7 +96,12 @@ class Game {
     const dt = clamp((now - this.last) / 1000, 0, 0.05) * this.tempo;
     this.last = now;
     this.step(dt);
-    if (this.place) this.services.gfx.render(dt);
+    const { gfx } = this.services;
+    if (this.place && (!this.curtain.covers || this.unseen > 0)) {
+      gfx.render(dt);
+      if (this.unseen > 0 && --this.unseen === 0) this.onSeen?.();
+    }
+    this.curtain.render(gfx.renderer);
   };
   /** Moves the world on. Long steps are cut up, so a slow machine plays the same game. */
   step(dt: number): void {
@@ -80,6 +112,7 @@ class Game {
       if (this.autopilot) this.play(slice);
       input.steer(slice);
       gfx.advance(slice);
+      this.curtain.update(slice);
       if (!(this.place instanceof Ride && this.place.braked)) talk.update(slice);
       this.place?.update(slice);
       input.endFrame();
@@ -88,37 +121,110 @@ class Game {
     if (audio.context.state === "running") audio.update();
   }
 
+  /** From one place to another, behind a curtain that stays down until the new one has been drawn. */
   private async goTo<T extends Place>(load: () => Promise<T>): Promise<T> {
     const { gfx, talk } = this.services;
     talk.hush();
+    if (!this.curtain.covers) await this.curtain.close();
     this.place?.dispose();
     this.place = null;
     gfx.cut(0);
     const place = await load();
+    // A ride has done this by itself.
+    if (!(place instanceof Ride)) await gfx.prepare(place.scene);
+    // Getting ready draws onto the screen, in black.
+    this.curtain.render(gfx.renderer);
     this.place = place;
     gfx.setScene(place.scene, gfx.exposure);
-    void gfx.fadeTo(1, 1.4);
+    gfx.cut(1);
+    // The first picture may still be missing what is only made when it is needed.
+    this.unseen = 2;
+    await new Promise<void>((done) => (this.onSeen = done));
+    this.onFirstFrame?.();
+    this.onFirstFrame = null;
+    void this.curtain.open();
     return place;
   }
 
   // ---- The story ----
 
   async start(): Promise<void> {
+    let next = await this.beginning();
+    for (;;) next = await this.follow(next);
+  }
+  /** Where somebody comes in: to the card they were looking at, to where a link leads, or by the ordinary way. */
+  private async beginning(): Promise<Next> {
     const { together, save } = this.services;
+    const { showing } = save.data;
+    if (showing) return { go: "down", ...showing };
     const visit = await together.firstVisit(save.data.completed);
-    if (visit) await this.ride(this.visitTo(visit));
-    else if (!this.autopilot && !query.has("skip")) {
+    if (visit) return { go: "ride", destination: this.visitTo(visit) };
+    const fork = together.arrivedFrom && FORKS[together.arrivedFrom];
+    together.arrivedFrom = null;
+    if (fork && "room" in fork && !this.autopilot) return { go: "back", way: { to: "room", beside: fork.room, isVisit: true } };
+    return this.autopilot || query.has("skip") ? HOME : { go: "in" };
+  }
+  private async follow(next: Next): Promise<Next> {
+    if (next.go === "ride") return this.ride(next.destination);
+    if (next.go === "down") return this.fallDown(next);
+    if (next.go === "in") {
       const mouth = await this.goTo(() => Mouth.load(this.services));
       await mouth.enter();
+      return HOME;
     }
-    for (;;) {
-      const destination = await this.visitCabin();
-      await this.ride(destination);
+    const { way } = next;
+    return way.to === "ride" ? { go: "ride", destination: this.wayBackOnto(way) } : this.visitCabin(way);
+  }
+  private wayBackOnto({ ride, hall, isVisit }: Extract<WayBack, { to: "ride" }>): Destination {
+    const chapter = CHAPTERS.find(({ id }) => id === (ride === "morning" ? "head" : ride))!;
+    return { chapter, level: this.services.backend.level(chapter.id), look: ride, fromHall: hall, ...(isVisit && { isVisit }) };
+  }
+  private get marked(): Marked {
+    return scoreOf(deedsOf(this.services.save.data));
+  }
+
+  /** The cloth comes down, and there is a card under it. Every ending goes through here, the good one too. */
+  private async fallDown({ card, back }: Extract<Next, { go: "down" }>): Promise<Next> {
+    const { save, audio, talk, together } = this.services;
+    const { data } = save;
+    const isUp = card === "stayed-up";
+    const isVisitor = "isVisit" in back && back.isVisit === true;
+    const isFirst = data.cards.length === 0;
+    talk.hush();
+    if (!this.curtain.covers) {
+      if (isUp) await this.curtain.close();
+      else {
+        audio.creak(0.5);
+        await this.curtain.fall();
+      }
     }
+    if (!data.cards.includes(card)) data.cards.push(card);
+    data.showing = { card, back };
+    save.write();
+    measure({ what: "got-card", card });
+    const score = (together.mine = this.marked);
+    audio.play(isUp ? "bright" : "cabin");
+    audio.gateMusic(isUp ? 0.8 : 0.25, 1);
+    void this.services.voices.prepare("cabin", "collapse");
+    const under = await this.goTo(() => UnderCloth.load(this.services, { card, score, isVisitor }));
+    under.open();
+    const lines = isUp || card === "words" ? [] : [...FELL, ...(isFirst && !this.heard("first-card") ? FIRST_CARD : [])];
+    if (lines.length) this.remember("first-card");
+    void wait(1).then(() => (this.place === under ? talk.say(lines) : undefined));
+    const chosen = await under.chosen;
+    data.showing = null;
+    if (chosen === "again" && !isVisitor) save.startAgain();
+    save.write();
+    if (chosen === "again") return { go: "in" };
+    if (!isUp && back.to !== "wall" && !this.heard("back-up")) {
+      this.remember("back-up");
+      this.welcome = BACK_UP;
+    }
+    return { go: "back", way: back };
   }
   private visitTo({ ride, hall }: Visit): Destination {
     const chapter = CHAPTERS.find(({ id }) => id === (ride === "morning" ? "head" : ride))!;
-    return { chapter, level: this.services.backend.level(chapter.id), look: ride, visitFromHall: hall };
+    return { chapter, level: this.services.backend.level(chapter.id), look: ride, fromHall: hall, isVisit: true };
   }
   private get next(): Chapter | undefined {
     return CHAPTERS.find(({ id }) => !this.services.save.data.completed.includes(id));
@@ -156,24 +262,30 @@ class Game {
     this.services.save.write();
   }
 
-  private async visitCabin(): Promise<Destination> {
-    const { save, audio, talk, backend, voices } = this.services;
+  private async visitCabin(way: Exclude<WayBack, { to: "ride" }>): Promise<Next> {
+    const { save, audio, talk, backend, voices, together } = this.services;
     const { data } = save;
     const { next } = this;
     const progress = data.completed.length;
     const dark = next?.id === "locks" && !this.heard("zero");
     const morning = !next && !data.finished;
-    let leave!: (destination: Destination) => void;
-    const destination = new Promise<Destination>((done) => (leave = done));
-    const to = (chapter: Chapter, look: string = chapter.id) => leave({ chapter, level: backend.level(chapter.id), look });
+    const beside = way.to === "room" ? way.beside : null;
+    const isVisitor = way.to === "room" && way.isVisit === true;
+    /** What can bring the room down now. Never while something is being told, in the dark, or on the last morning. */
+    const tempts = new Set<CardId>(dark || morning ? [] : ["tin", ...(data.completed.includes("dao") ? ["rubber" as const] : [])]);
+    if (beside) tempts.add(beside);
+    let leave!: (next: Next) => void;
+    const destination = new Promise<Next>((done) => (leave = done));
+    const to = (chapter: Chapter, look: string = chapter.id) => leave({ go: "ride", destination: { chapter, level: backend.level(chapter.id), look } });
     let typed: (() => void) | null = null;
 
-    void voices.prepare("cabin", ...(next ? [next.id] : ["morning"]), ...(dark ? ["zero"] : []));
+    together.mine = this.marked;
+    void voices.prepare("cabin", "collapse", ...(next ? [next.id] : ["morning"]), ...(dark ? ["zero"] : []));
     const cabin = await this.goTo(() =>
-      Cabin.load(this.services, { progress, words: this.words, slips: progress, mood: dark ? "dark" : morning || data.finished ? "morning" : "ordinary", isOver: !next && data.finished, kept: new Set(data.keepsakes as ChapterId[]), fresh: this.freshKeepsake, pages: this.pages, hasNewPage: next !== undefined && !this.heard(`brief-${next.id}`) && progress > 0 }, {
+      Cabin.load(this.services, { progress, words: this.words, slips: progress, mood: dark ? "dark" : morning || data.finished ? "morning" : "ordinary", isOver: !next && data.finished, kept: new Set(data.keepsakes as ChapterId[]), fresh: this.freshKeepsake, pages: this.pages, hasNewPage: next !== undefined && !this.heard(`brief-${next.id}`) && progress > 0, cards: data.cards, tempts, score: this.marked }, {
         leave: () => {},
         ride: (chapter) => to(chapter),
-        rideResearch: (found, run) => leave(this.research(found, run)),
+        rideResearch: (found, run) => leave({ go: "ride", destination: this.research(found, run) }),
         erase: () => {
           save.reset();
           location.reload();
@@ -190,25 +302,35 @@ class Game {
     cabin.onPage = (id) => {
       if (!talk.busy) void talk.say([["gm9", PAGES[id]!.so]]);
     };
+    cabin.onWarned = (card) => {
+      talk.hush();
+      void talk.say([TEMPTED[card].once]);
+    };
+    cabin.onCollapse = (card) => leave({ go: "down", card, back: { to: "room", beside: card, ...(isVisitor && { isVisit: true }) } });
+    cabin.onGoBackTo = (fork) => leave({ go: "back", way: fork });
     audio.play(dark ? "uneasy" : progress >= 9 && next ? "uneasy" : "cabin");
     audio.gateMusic(dark ? 0 : 1, 2);
 
     /** What touching a thing does now, on top of what it always does. */
     const wanted = new Map<string, () => void>();
-    const touched = (id: ThingId, breathing: Parameters<Cabin["suggest"]>[0] = id) => new Promise<void>((done) => {
-      cabin.suggest(breathing);
-      wanted.set(id, () => {
-      cabin.suggest(null);
-      wanted.delete(id);
-      done();
-    });
-    });
+    const touched = (id: ThingId, breathing: Parameters<Cabin["suggest"]>[0] = id) =>
+      new Promise<void>((done) => {
+        cabin.suggest(breathing);
+        wanted.set(id, () => {
+          cabin.suggest(null);
+          wanted.delete(id);
+          done();
+        });
+      });
     cabin.onTouch = (id) => {
       const waiting = wanted.get(id);
       if (waiting) return waiting();
+      // Whoever is speaking speaks out of these two.
+      if ((id === "tin" || id === "phone") && talk.busy) return talk.skip();
+      if (isVisitor && (id === "door" || id === "phone" || id === "terminal")) return void cabin.openDoor().then(() => leave(save.started ? HOME : { go: "in" }));
       if (id === "door") {
-        const { meeting } = this.services.together;
-        if (meeting && cabin.isTold) return void cabin.openDoor().then(() => leave(this.visitTo(meeting)));
+        const { meeting } = together;
+        if (meeting && cabin.isTold) return void cabin.openDoor().then(() => leave({ go: "ride", destination: this.visitTo(meeting) }));
         if (!cabin.unlocked) {
           cabin.rattleDoor();
           audio.denied();
@@ -240,7 +362,16 @@ class Game {
     };
     this.autoCabin = { cabin, next: next ?? null, wanted };
 
-    if (dark) await this.nonceZero(cabin, touched, (resolver) => (typed = resolver));
+    if (isVisitor) {
+      cabin.unlocked = true;
+      cabin.suggest(beside === "rubber" ? "rubber" : "biscuits");
+      void wait(1.2).then(() => (this.place === cabin ? talk.say([beside === "rubber" ? TEMPTED.rubber.offer : TEMPTED.tin.once]) : undefined));
+      return this.leaving(destination);
+    }
+    if (dark && (await this.nonceZero(cabin, touched, (resolver) => (typed = resolver), way.to === "wall")) === "typed") {
+      this.autoCabin = null;
+      return { go: "down", card: "words", back: { to: "wall" } };
+    }
     if (morning) {
       await this.morning(cabin, touched);
       cabin.unlocked = true;
@@ -250,12 +381,13 @@ class Game {
       cabin.unlocked = true;
       cabin.suggest("terminal");
       audio.play("bright");
-      void talk.say(this.aboutLamps());
+      if (beside) cabin.lookAt(beside);
+      void talk.say([...this.takeWelcome(), ...this.aboutLamps()]);
       return this.leaving(destination);
     }
 
     const scene = `brief-${next.id}`;
-    if (this.heard(scene)) void talk.say(this.aboutLamps());
+    if (this.heard(scene)) void talk.say([...this.takeWelcome(), ...this.aboutLamps()]);
     else {
       await wait(1.2);
       if (progress > 0) {
@@ -274,7 +406,7 @@ class Game {
         cabin.putBookDown();
         while (cabin.isReadingBook) await wait(0.2);
       }
-      await talk.say(next.id === "genesis" ? WAKE : [...(next.id === "dao" ? FIRST_SLIP : []), ...STORY[next.id].debrief, ...this.aboutLamps()]);
+      await talk.say(next.id === "genesis" ? WAKE : [...(next.id === "dao" ? FIRST_SLIP : []), ...STORY[next.id].debrief, ...(next.id === "kitties" ? [TEMPTED.rubber.offer] : []), ...this.aboutLamps()]);
       const briefing = next.id === "genesis" ? FIRST_CALL : STORY[next.id].briefing;
       if (briefing.length > 0) {
         cabin.ringing = true;
@@ -300,14 +432,21 @@ class Game {
     cabin.console.chapter = this.isReady(next) ? null : next;
     if (this.isReady(next)) cabin.unlocked = true;
     cabin.suggest(cabin.unlocked ? "door" : "terminal");
+    if (beside) cabin.lookAt(beside);
     return this.leaving(destination);
   }
-  private async leaving(destination: Promise<Destination>): Promise<Destination> {
+  private takeWelcome(): Line[] {
+    const { welcome } = this;
+    this.welcome = [];
+    return welcome;
+  }
+  private async leaving(destination: Promise<Next>): Promise<Next> {
     if (this.place instanceof Cabin) this.place.isTold = true;
     const chosen = await destination;
     this.autoCabin = null;
     this.services.input.onKey = null;
-    await this.services.gfx.fadeTo(0, 0.6);
+    // A fall brings its own cloth.
+    if (chosen.go !== "down") await this.curtain.close(0.6);
     return chosen;
   }
 
@@ -348,6 +487,9 @@ class Game {
   }
 
   private research(found: Research, run: IndexerRun): Destination {
+    const { save } = this.services;
+    save.data.hasAsked = true;
+    save.write();
     const decimals = run.spec.measure.kind === "sum" ? run.spec.measure.decimals : 0;
     run.whenSettled(() => {
       this.lateAnswer = STORY.dyor.right.map((line) => fill(line, formatAnswer(run.progress.answer, decimals)));
@@ -359,8 +501,8 @@ class Game {
     return { chapter, level: Promise.resolve(found.level), look: "dyor" };
   }
 
-  private async ride({ chapter, level, look, visitFromHall }: Destination): Promise<void> {
-    const { save, gfx, talk, together } = this.services;
+  private async ride({ chapter, level, look, fromHall, isVisit = false }: Destination): Promise<Next> {
+    const { save, talk, together } = this.services;
     let source: LevelData;
     try {
       source = await level;
@@ -370,54 +512,64 @@ class Game {
     }
     if (look === "morning") source = { ...source, blocks: source.blocks.slice(-20) };
     const ride = await this.goTo(() => Ride.load(this.services, chapter, source, look));
-    if (visitFromHall) ride.skipTo(visitFromHall);
-    if (this.lateAnswer.length) {
-      void talk.say(this.lateAnswer);
-      this.lateAnswer = [];
-    }
-    const result = await new Promise<Ride["result"] | null>((done) => {
+    if (fromHall) ride.skipTo(fromHall);
+    const waiting = [...this.takeWelcome(), ...this.lateAnswer.splice(0)];
+    if (waiting.length) void talk.say(waiting);
+    const result = await new Promise<Ride["result"] | CardId | null>((done) => {
       ride.onDone = done;
       ride.onQuit = () => done(null);
+      ride.onCollapse = done;
     });
-    await gfx.fadeTo(0, 1.1);
-    if (!result) return;
+    if (typeof result === "string") return { go: "down", card: result, back: { to: "ride", ride: look, hall: beforeHall(ride.hallIndex), ...(isVisit && { isVisit }) } };
+    await this.curtain.close(1.1);
+    if (!result) return HOME;
     const { data } = save;
     data.read += result.read;
     data.halls += result.halls;
-    if (visitFromHall === undefined && look === chapter.id && chapter.id !== "dyor" && !data.completed.includes(chapter.id)) data.completed.push(chapter.id);
+    if (!isVisit && look === chapter.id && chapter.id !== "dyor" && !data.completed.includes(chapter.id)) data.completed.push(chapter.id);
     if (chapter.id !== "dyor") together.finished({ ride: look as RideId, byHand: this.earned.has(chapter.id), answered: chapter.question !== null && look !== "morning" && data.answered.includes(chapter.id), block: source.blocks.at(-1)! });
     save.write();
+    return look === "morning" && data.finished && !isVisit ? { go: "down", card: "stayed-up", back: { to: "room", beside: null } } : HOME;
   }
 
-  /** The room with the stove out. */
-  private async nonceZero(cabin: Cabin, touched: Touched, onTyped: (resolve: () => void) => void): Promise<void> {
+  /** The room with the stove out. `isAtTheWall`: somebody typed the words, has seen what comes of it, and is put back before they did. */
+  private async nonceZero(cabin: Cabin, touched: Touched, onTyped: (resolve: () => void) => void, isAtTheWall: boolean): Promise<"typed" | "read"> {
     const { talk, audio, gfx } = this.services;
     const words = this.words;
     await wait(1.5);
-    await talk.say(NONCE_ZERO.before);
-    await touched("window");
-    audio.key();
-    await talk.say(NONCE_ZERO.glass);
-    await touched("wire", "wire-plug");
-    audio.clunk(1);
-    await wait(1.4);
-    cabin.ringing = true;
-    await talk.say(NONCE_ZERO.unplugged);
-    await touched("phone");
-    cabin.ringing = false;
-    cabin.isAnswered = true;
-    audio.pickUp();
-    await wait(0.6);
-    await talk.say(NONCE_ZERO.call);
-    await touched("peg");
-    cabin.flipPlate();
-    await wait(1);
-    await talk.say(NONCE_ZERO.peg);
+    if (isAtTheWall) cabin.flipPlate();
+    else {
+      await talk.say(NONCE_ZERO.before);
+      await touched("window");
+      audio.key();
+      await talk.say(NONCE_ZERO.glass);
+      await touched("wire", "wire-plug");
+      audio.clunk(1);
+      await wait(1.4);
+      cabin.ringing = true;
+      await talk.say(NONCE_ZERO.unplugged);
+      await touched("phone");
+      cabin.ringing = false;
+      cabin.isAnswered = true;
+      audio.pickUp();
+      await wait(0.6);
+      await talk.say(NONCE_ZERO.call);
+      await touched("peg");
+      cabin.flipPlate();
+      await wait(1);
+      await talk.say(NONCE_ZERO.peg);
+    }
     cabin.console.words = words;
+    // Somebody in a hurry types them while they are still being told.
+    const typed = new Promise<"typed">((done) =>
+      onTyped(() => {
+        talk.hush();
+        done("typed");
+      }),
+    );
     cabin.console.open("phrase");
-    audio.denied();
-    await talk.say(NONCE_ZERO.choose);
-    const typed = new Promise<"typed">((done) => onTyped(() => done("typed")));
+    if (!isAtTheWall) audio.denied();
+    await talk.say(isAtTheWall ? NONCE_ZERO.after : NONCE_ZERO.choose);
     const read = new Promise<"read">((done) => {
       cabin.onPlateRead = (count) => count >= words.length && done("read");
       void touched("lamp").then(() => {
@@ -430,20 +582,13 @@ class Game {
       audio.powerDown();
       gfx.grey = 1;
       await talk.say(NONCE_ZERO.typed);
-      await gfx.fadeTo(0, 2);
-      await wait(1.5);
-      cabin.stand();
-      cabin.console.open("phrase");
-      gfx.grey = 0.35;
-      void gfx.fadeTo(1, 2);
-      await talk.say(NONCE_ZERO.after);
-      await read;
+      return "typed";
     }
     cabin.console.open("menu");
     await talk.say(NONCE_ZERO.read);
     await talk.say(NONCE_ZERO.refused);
     this.remember("zero");
-    void cabin;
+    return "read";
   }
 
   private async morning(cabin: Cabin, touched: Touched): Promise<void> {
@@ -536,7 +681,7 @@ class Game {
   readonly shared = () => this.services;
 }
 
-export async function boot(): Promise<void> {
+export async function boot({ onFirstFrame }: { onFirstFrame(): void }): Promise<void> {
   const canvas = document.querySelector<HTMLCanvasElement>("#game")!;
   // Lettering is drawn into textures, so the typefaces have to be here first. If they can't be, others do.
   await Promise.race([Promise.all([`600 40px ${FONTS.sign}`, `500 40px ${FONTS.sign}`, `700 40px ${FONTS.typed}`, `400 40px ${FONTS.typed}`, `500 40px ${FONTS.screen}`, `600 40px ${FONTS.screen}`, `400 40px ${FONTS.hand}`].map((font) => document.fonts.load(font))), wait(3)]).catch(() => {});
@@ -556,7 +701,7 @@ export async function boot(): Promise<void> {
   const quality = query.get("quality") ?? save.data.quality;
   if (quality === "low" || quality === "medium" || quality === "high") gfx.setQuality(quality, true);
   const backend = await Backend.connect();
-  const game = new Game({ gfx, input: new Input(canvas), audio, voices, talk: new Talk(voices), backend, together: new Together({ hasOwnServer: backend.hasServer }), save, environment });
+  const game = new Game({ gfx, input: new Input(canvas), audio, voices, talk: new Talk(voices), backend, together: new Together({ hasOwnServer: backend.hasServer }), save, environment }, { onFirstFrame });
   Object.assign(window, { game });
   requestAnimationFrame(game.frame);
   await game.start();

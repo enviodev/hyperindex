@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import type { CardId } from "../collapse/cards.ts";
 import type { Chapter, ChapterId } from "../../shared/chapters.ts";
 import type { LevelData } from "../../shared/types.ts";
 import type { SongId } from "../engine/audio.ts";
@@ -132,6 +133,8 @@ export class Ride implements Place {
   /** Things that aren't records and still answer to the lamp. */
   readonly spots: Spot[] = [];
   onDone: ((result: RideResult) => void) | null = null;
+  /** It has all come down, because of something the player did twice. Whatever tempts them calls this once its own fall has been seen: the cloth comes next. */
+  onCollapse: ((card: CardId) => void) | null = null;
   /** Back to the cabin without seeing the end of it. */
   onQuit: (() => void) | null = null;
   /** The settings, on the cart's own set, with the brake on. */
@@ -393,6 +396,9 @@ export class Ride implements Place {
     this.setPiece.onRead?.(this, record);
     if (record.data.kind === "envelope") {
       const { line } = ENVELOPES[this.chapter.id]!;
+      const { save } = this.services;
+      if (!save.data.stamps.includes(this.chapter.id)) save.data.stamps.push(this.chapter.id);
+      save.write();
       void this.services.talk.say([line]);
     } else if (record.data.kind === "approval" && record.data.label.startsWith("Approved unlimited")) this.bark("approval");
     else if (record.data.kind === "deploy") this.bark("deploy");

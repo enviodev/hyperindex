@@ -95,6 +95,8 @@ export class ExerciseBook {
   private turning: { to: number; way: 1 | -1; done: number } | null = null;
   private readonly home = { position: new THREE.Vector3(), turn: new THREE.Quaternion() };
   private smears: Smear[] = [];
+  /** What has been rubbed out for good, on the side that it was on. */
+  private out: { spread: number; smears: Smear[] } | null = null;
   private last = new THREE.Vector2();
   private time = 0;
   /** How often rubbing it out has been tried. */
@@ -222,6 +224,13 @@ export class ExerciseBook {
     this.rubber.scale.x = Math.max(0.45, this.rubber.scale.x * 0.997);
   }
 
+  /** Whatever is rubbed out by now stays out. That was never meant to happen twice. */
+  keepOut(): void {
+    this.out = { spread: this.spread, smears: this.smears };
+    this.smears = [];
+    this.draw();
+  }
+
   update(dt: number, camera: THREE.PerspectiveCamera): void {
     this.time += dt;
     if (this.turning) {
@@ -277,8 +286,8 @@ export class ExerciseBook {
     context.clearRect(0, 0, SHEET.width, SHEET.height);
     context.drawImage(this.ink.canvas, 0, 0);
     context.globalCompositeOperation = "destination-out";
-    for (const { x, y, at } of this.smears) {
-      const left = 1 - (this.time - at) / INK_SECONDS;
+    const gone = this.out?.spread === this.spread ? this.out.smears.map(({ x, y }) => ({ x, y, left: 1 })) : [];
+    for (const { x, y, left } of [...gone, ...this.smears.map(({ x, y, at }) => ({ x, y, left: 1 - (this.time - at) / INK_SECONDS }))]) {
       const spot = context.createRadialGradient(x, y, 8, x, y, 116);
       spot.addColorStop(0, `rgba(0,0,0,${Math.min(1, left * 1.6)})`);
       spot.addColorStop(1, "rgba(0,0,0,0)");

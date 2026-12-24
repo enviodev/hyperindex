@@ -3,7 +3,7 @@ import { canvasTexture, FONTS, type TextLine } from "../engine/text.ts";
 import { clamp } from "../engine/math.ts";
 import { SLIPS } from "../story/together-lines.ts";
 import type { Lamp } from "./lamp-code.ts";
-import { nameOf } from "./lamps.ts";
+import { nameOf, type Ranked } from "./lamps.ts";
 import { Lantern, paperTag, rewrite, tagLines, toyMaterial } from "./lantern.ts";
 import { POSTCARD_SIZE } from "./postcard.ts";
 
@@ -56,7 +56,7 @@ export class LampShelf {
   /** Seconds that the note still says something else. */
   private newsFor = 0;
 
-  constructor({ wood, own, given, events }: { wood?: THREE.Material; own: Lamp; given: readonly Lamp[]; events: ShelfEvents }) {
+  constructor({ wood, own, given, events }: { wood?: THREE.Material; own: Lamp; given: readonly Ranked[]; events: ShelfEvents }) {
     const planks = wood ?? toyMaterial({ color: "#a8703a", roughness: 0.8 });
     const solid = (geometry: THREE.BufferGeometry, x: number, y: number, z: number, material: THREE.Material = planks) => {
       const mesh = new THREE.Mesh(geometry, material);
@@ -122,15 +122,17 @@ export class LampShelf {
     this.own.paint(own);
     rewrite(this.ownTag, this.ownLines(own));
   }
-  setGiven(lamps: readonly Lamp[]): void {
+  setGiven(ranked: readonly Ranked[]): void {
     for (const lantern of this.given) lantern.dispose();
     this.rack.clear();
-    this.given = lamps.map((lamp, i) => {
+    const apart = Math.min(0.147, (WIDTH - 0.2) / Math.max(1, ranked.length - 1));
+    this.given = ranked.map(({ lamp, standing, isOwn }, i) => {
       const lantern = new Lantern(lamp);
-      const x = -WIDTH / 2 + 0.1 + i * 0.147;
+      const x = -WIDTH / 2 + 0.1 + i * apart;
       lantern.group.position.x = x;
-      lantern.group.scale.setScalar(0.8);
-      const tag = paperTag([{ text: nameOf(lamp), size: 130, ...hand }, { text: lamp.hands <= 1 ? "from its owner" : `${lamp.hands} pairs of hands`, size: 74, ...hand }], 0.135, 0.4);
+      lantern.group.scale.setScalar(isOwn ? 0.95 : 0.8);
+      const under = standing ? `${standing.score}, ${standing.cards} ${standing.cards === 1 ? "card" : "cards"}` : lamp.hands <= 1 ? "from its owner" : `${lamp.hands} pairs of hands`;
+      const tag = paperTag([{ text: isOwn ? `${nameOf(lamp)}, you` : nameOf(lamp), size: isOwn ? 110 : 130, ...hand }, { text: under, size: standing ? 96 : 74, ...hand }], 0.135, 0.4);
       tag.position.set(x, -0.03, 0.068);
       this.rack.add(lantern.group, tag);
       return lantern;

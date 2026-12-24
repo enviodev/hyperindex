@@ -105,8 +105,8 @@ async function playChapter(page: Page, chapter: string, play: Play): Promise<str
   page.on("pageerror", (error) => problems.push(error.stack ?? error.message));
   // Without this, the page starts again whenever somebody saves a file.
   await page.route("**/@vite/client", (route) => route.fulfill({ contentType: "text/javascript", body: VITE_CLIENT }));
-  // The game only moves when it is told to.
-  await page.addInitScript(() => (window.requestAnimationFrame = () => 0));
+  // Once it is being played, the game only moves when it is told to. Before that the curtain needs frames to open.
+  await page.addInitScript(() => (window.requestAnimationFrame = (draw) => ("playing" in window ? 0 : window.setTimeout(() => draw(performance.now()), 16))));
   await page.goto(`${url}?skip&quality=low&capture`);
   await page.waitForFunction(() => (window as any).game?.current, null, { timeout: 120_000, polling: 200 });
   await page.evaluate(

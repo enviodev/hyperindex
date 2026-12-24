@@ -45,6 +45,9 @@ export class GameAudio {
   /** After the music, so silencing it never touches the player's volume. */
   private readonly gate: GainNode;
   private readonly hush: GainNode;
+  /** Makes room for whoever is speaking. */
+  private readonly duck: GainNode;
+  private speaking = 0;
   private readonly effects: GainNode;
   private readonly voices: GainNode;
   private readonly hall: ConvolverNode;
@@ -87,7 +90,8 @@ export class GameAudio {
     this.master.connect(limiter).connect(context.destination);
     this.hush = gain(1, this.master);
     this.gate = gain(1, this.hush);
-    this.music = gain(0.5, this.gate);
+    this.duck = gain(1, this.gate);
+    this.music = gain(0.5, this.duck);
     this.effects = gain(0.8, this.master);
     this.voices = gain(1, this.master);
 
@@ -394,6 +398,12 @@ export class GameAudio {
     wet.gain.value = device === "intercom" ? 0.9 : device === "air" ? 0.25 : 0.16;
     panner.connect(wet).connect(this.hall);
     source.start(context.currentTime + 0.04, start, length + 0.12);
+    this.speaking++;
+    this.glide(this.duck.gain, 0.42, 0.25);
+    source.onended = () => {
+      this.speaking--;
+      if (this.speaking === 0) this.glide(this.duck.gain, 1, 1.2);
+    };
     let line: AudioBufferSourceNode | null = null;
     if (device === "telephone" || device === "radio") {
       line = context.createBufferSource();

@@ -9,7 +9,8 @@ export const ENVIO_VERSION = "3.21.0";
 /** The one row that holds the answer. */
 export const ANSWER_ID = "answer";
 
-export function generateIndexer(spec: IndexerSpec): IndexerFiles {
+/** `startsAtNewest`: from the newest block at the moment it is started, instead of the spec's own block. */
+export function generateIndexer(spec: IndexerSpec, { startsAtNewest = false } = {}): IndexerFiles {
   const { contract, measure } = spec;
   const event = eventName(spec.event);
   const piece = spec.piece ? pieceById(spec.piece) : undefined;
@@ -23,7 +24,7 @@ contracts:
       - event: "${spec.event}"
 ${more.map(({ name, event }) => `  - name: ${name}\n    events:\n      - event: "${event}"\n`).join("")}chains:
   - id: ${spec.chainId}
-    start_block: ${spec.startBlock}${spec.endBlock === undefined ? "" : `\n    end_block: ${spec.endBlock}`}
+    start_block: ${startsAtNewest ? "latest" : spec.startBlock}${spec.endBlock === undefined ? "" : `\n    end_block: ${spec.endBlock}`}
     contracts:
       - name: ${contract.name}
         address: "${contract.address}"

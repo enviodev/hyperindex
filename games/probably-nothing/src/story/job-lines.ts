@@ -12,7 +12,7 @@ export const JOB_LINES = {
     slip: { what: "Put the three blocks in the gap.", joke: "They're fussy about neighbours." },
   },
   "dao-bell": {
-    slip: { what: "Press the bell three times.", joke: "It owes you one marble. It writes things down later." },
+    slip: { what: "Press the bell three times.", joke: "It only owes you one marble." },
   },
   "kitties-envelope": {
     slip: { what: "Give the brown envelope two buttons.", joke: "The cats paid more. They would." },

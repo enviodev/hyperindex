@@ -13,7 +13,6 @@ class Envelope extends TrayJob<SixPlaces> {
     ...[2, 3].map((bid): Step => ({ id: `bid-${bid}`, tick: String(bid - 1), isDone: () => this.machine.bid >= bid, act: () => this.machine.next ?? { do: "wait" } })),
     { id: "see", hint: null, isDone: () => this.machine.isOver, act: () => ({ do: "wait" }) },
   ];
-  private hasSaidSo = false;
 
   constructor() {
     super({ id: "kitties-envelope", page: "kitties", hall: HALL, intoHall: 4.9, trayWords: "please don't push" });
@@ -21,11 +20,12 @@ class Envelope extends TrayJob<SixPlaces> {
   protected build({ services: { audio, gfx }, level }: Ride): Promise<SixPlaces> {
     return SixPlaces.load(audio, level.blocks[HALL]!.number, gfx.reducedMotion);
   }
+  /** While it is still rolling, or whoever stands there waits for the slip until he has finished. */
+  protected override arrive(): void {
+    void this.ride.services.talk.say([GM9_SEES_IT]);
+  }
   protected open(): void {
     this.machine.open();
-    if (this.hasSaidSo) return;
-    this.hasSaidSo = true;
-    void this.ride.services.talk.say([GM9_SEES_IT]);
   }
   protected get isDone(): boolean {
     return this.machine.isOver;

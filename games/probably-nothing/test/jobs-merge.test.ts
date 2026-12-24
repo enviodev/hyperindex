@@ -3,12 +3,11 @@ import { isPlugOut } from "../src/play/jobs/merge.ts";
 import { HamsterEngine } from "../src/play/machines/hamster-engine.ts";
 import type { MachineSounds } from "../src/play/machines/machine.ts";
 import type { Quests } from "../src/play/quest.ts";
+import { paperOnly } from "./paper-only.ts";
 
 const DT = 1 / 30;
 const silent = new Proxy({}, { get: () => () => {} }) as MachineSounds;
-/** A canvas on which nothing is seen. */
-const pen = new Proxy({}, { get: () => () => ({ width: 1 }), set: () => true });
-beforeEach(() => vi.stubGlobal("document", { fonts: { load: () => Promise.resolve() }, createElement: () => ({ getContext: () => pen }) }));
+beforeEach(paperOnly);
 afterEach(() => vi.unstubAllGlobals());
 const run = (engine: HamsterEngine, seconds: number) => {
   for (let time = 0; time < seconds; time += DT) engine.update(DT);

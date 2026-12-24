@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import type { Actor } from "../../life/life.ts";
 import type { Ride } from "../../ride/ride.ts";
+import { scrap } from "../../world/workshop.ts";
 import { PictureCopier } from "../machines.ts";
 import { TRAY } from "../machines/tray.ts";
 import type { Job, Step } from "../quest.ts";
@@ -67,6 +68,11 @@ class Copies extends TrayJob<PictureCopier> {
     const t = Math.min(1, Math.max(0, taken.seconds) / HANDOVER_SECONDS);
     if (t === 1 && taken.seconds - dt < HANDOVER_SECONDS) actor.go(new THREE.Vector3(BESIDE.x, 0, z - OFF), "trot");
     taken.picture.position.lerpVectors(taken.from, new THREE.Vector3(x, OVERHEAD, z), t).y += Math.sin(t * Math.PI) * 0.3 + (t === 1 && !actor.isThere ? Math.abs(Math.sin(taken.seconds * 8)) * 0.05 : 0);
+  }
+  override dispose(): void {
+    super.dispose();
+    // What somebody has walked off with isn't on the machine any more.
+    for (const { taken } of this.collectors) if (taken) scrap(taken.picture);
   }
 }
 

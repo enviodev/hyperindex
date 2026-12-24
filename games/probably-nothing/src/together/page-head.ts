@@ -1,41 +1,91 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Plugin } from "vite";
+import { type Card, CARDS } from "../collapse/cards.ts";
 
-const TITLE = "Probably Nothing";
-const DESCRIPTION = "A toy railway through things that people really did. Bring a lamp. Free, with no coins and no sign-in.";
-const PICTURE = "cover.jpg";
+const NAME = "Probably Nothing";
+const ABOUT = "A toy railway through real blocks. Try not to break it. Free, with no coins and no sign-in. Made by Envio.";
+const COVER = { picture: "cover.jpg", alt: "A crayon drawing: a duck in a toy wagon shines a lamp into a tunnel, at a wooden block on a shelf." };
+const PUBLIC = join(import.meta.dirname, "../../public");
+
+interface Page {
+  /** Under the address of the game. Empty for the front page. */
+  path: string;
+  /** On the tab, and in a search result. */
+  title: string;
+  /** Above the picture in a chat. */
+  headline: string;
+  description: string;
+  picture: string;
+  alt: string;
+}
+
+const FRONT: Page = { path: "", title: `${NAME}: learn how a blockchain works, by toy train`, headline: `${NAME}: learn how a blockchain works, by toy train`, description: ABOUT, ...COVER };
+
+const pictureOf = ({ id }: Card) => `cards/${id}.png`;
+const isDrawn = (card: Card) => existsSync(join(PUBLIC, pictureOf(card)));
+
+function pageOf(card: Card): Page {
+  const { id, joke, drawing } = card;
+  return { path: id, title: `${joke} ${NAME}`, headline: joke, description: `A card from ${NAME}. ${ABOUT}`, ...(isDrawn(card) ? { picture: pictureOf(card), alt: `A crayon drawing: ${drawing}` } : COVER) };
+}
+
+const escaped = (text: string) => text.replace(/[&<>"]/g, (character) => `&#${character.charCodeAt(0)};`);
+
+/** Discord and others read the HTML and run no scripts, so what they show has to be in it. */
+function write(html: string, page: Page, address: string | null): string {
+  // Many hosts send an address with a slash at its end on to the one without.
+  const url = address && `${address}${page.path}`.replace(/\/$/, "");
+  const named = { description: page.description, "twitter:card": "summary_large_image" };
+  const properties = {
+    "og:type": "website",
+    "og:site_name": NAME,
+    "og:title": page.headline,
+    "og:description": page.description,
+    // Whoever draws the preview needs the whole address.
+    "og:image": `${address ?? "./"}${page.picture}`,
+    "og:image:width": "1200",
+    "og:image:height": "630",
+    "og:image:alt": page.alt,
+    ...(url && { "og:url": url }),
+  };
+  const tags = [
+    ...Object.entries(named).map(([name, content]) => `<meta name="${name}" content="${escaped(content)}">`),
+    ...Object.entries(properties).map(([property, content]) => `<meta property="${property}" content="${escaped(content)}">`),
+    ...(url ? [`<link rel="canonical" href="${escaped(url)}">`] : []),
+  ];
+  return html.replace(/<title>[^<]*<\/title>/, () => `<title>${escaped(page.title)}</title>\n${tags.join("\n")}`);
+}
+
+function wholeAddress(address: string): string {
+  if (!/^https?:\/\/[^/]/.test(address)) throw new Error(`VITE_PLAY_URL is "${address}". Give the whole address of the game, such as VITE_PLAY_URL=https://envio.dev/play-blockchain`);
+  return address.replace(/[?#].*$/, "").replace(/\/*$/, "/");
+}
 
 /**
- * What a link to the game looks like in a chat or a search result. Those who draw it need whole addresses:
- * set `VITE_PLAY_URL` to where the game will be, such as https://envio.dev/play/, when you build.
+ * What a link to the game looks like in a chat or a search result, with a page for every card. Set `VITE_PLAY_URL`
+ * to where the game will be, such as https://envio.dev/play-blockchain, when you build.
  */
-export function pageHead(address = process.env["VITE_PLAY_URL"]): Plugin {
-  const base = address?.replace(/\/?$/, "/");
+export function pageHead(given = process.env["VITE_PLAY_URL"]): Plugin {
+  const address = given ? wholeAddress(given) : null;
   return {
     name: "page-head",
     apply: "build",
-    // Its name doesn't change from one build to the next: others keep the address for years.
-    generateBundle() {
-      this.emitFile({ type: "asset", fileName: PICTURE, source: readFileSync(join(import.meta.dirname, PICTURE)) });
-    },
-    transformIndexHtml: () => {
-      const named = { description: DESCRIPTION, "twitter:card": "summary_large_image" };
-      const properties = {
-        "og:type": "website",
-        "og:title": TITLE,
-        "og:description": DESCRIPTION,
-        "og:image": `${base ?? "./"}${PICTURE}`,
-        "og:image:width": "1200",
-        "og:image:height": "630",
-        "og:image:alt": "A crayon drawing: a duck in a toy wagon shines a lamp into a tunnel, at a wooden block on a shelf.",
-        ...(base && { "og:url": base }),
-      };
-      return [
-        ...Object.entries(named).map(([name, content]) => ({ tag: "meta", attrs: { name, content }, injectTo: "head" as const })),
-        ...Object.entries(properties).map(([property, content]) => ({ tag: "meta", attrs: { property, content }, injectTo: "head" as const })),
-        ...(base ? [{ tag: "link", attrs: { rel: "canonical", href: base }, injectTo: "head" as const }] : []),
-      ];
+    // With an address, files are found whether or not the page is asked for with a slash at the end. Without one, they are next to the page.
+    transformIndexHtml: () => (address ? [{ tag: "base", attrs: { href: new URL(address).pathname }, injectTo: "head-prepend" }] : []),
+    generateBundle: {
+      order: "post",
+      handler(_, bundle) {
+        // Its name doesn't change from one build to the next: others keep the address for years.
+        this.emitFile({ type: "asset", fileName: COVER.picture, source: readFileSync(join(import.meta.dirname, COVER.picture)) });
+        const front = bundle["index.html"];
+        if (front?.type !== "asset") return this.error("The build has no index.html to make the pages of the cards from.");
+        const html = String(front.source);
+        front.source = write(html, FRONT, address);
+        for (const page of CARDS.map(pageOf)) this.emitFile({ type: "asset", fileName: `${page.path}.html`, source: write(html, page, address) });
+        const undrawn = CARDS.filter((card) => !isDrawn(card)).map(pictureOf);
+        if (undrawn.length > 0) this.warn(`Links to some cards show the cover, because these aren't in public/: ${undrawn.join(", ")}. Draw them, and build again.`);
+      },
     },
   };
 }

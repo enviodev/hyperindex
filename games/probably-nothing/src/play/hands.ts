@@ -95,6 +95,8 @@ const WIGGLE_SECONDS = 0.9;
 const STRETCH = 1.1;
 /** The arm gives up when the pull is this many metres longer. */
 const ELASTIC_BREAKS_AT = 3.4;
+/** A thing under a mouse that nobody moves doesn't glow for longer: something else is going on. */
+const RIM_SECONDS = 3;
 const BREATH_SECONDS = 2.4;
 const GRAVITY = -9.8;
 const WIDE_CATCH = 0.7;
@@ -185,6 +187,8 @@ export class Hands {
   private motions: Motion[] = [];
   private readonly caster = new THREE.Raycaster();
   private readonly rim: Rim;
+  private readonly fingerWas = { x: 0, y: 0 };
+  private unmovedFor = 0;
   private readonly breaths: readonly Rim[];
   private readonly outline: Outline;
   /** What is shown where it goes without being held, and for how many seconds more. */
@@ -368,7 +372,9 @@ export class Hands {
 
     for (const [grip, state] of this.states) this.putOn(grip, state, dt);
     const lit = this.hovered ?? this.claimed;
-    this.rim.show(lit, this.camera);
+    this.unmovedFor = input.finger.x === this.fingerWas.x && input.finger.y === this.fingerWas.y ? this.unmovedFor + dt : 0;
+    Object.assign(this.fingerWas, input.finger);
+    this.rim.show(this.unmovedFor < RIM_SECONDS || lit === this.claimed ? lit : null, this.camera);
     const breath = 0.675 - 0.325 * Math.cos((this.time / BREATH_SECONDS) * Math.PI * 2);
     for (const [i, rim] of this.breaths.entries()) {
       const grip = this.breathing[i];

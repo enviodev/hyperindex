@@ -144,8 +144,9 @@ export class Outside implements Ending {
       label.mesh.rotation.y = turn;
       group.add(label.mesh);
     };
-    frame(2.2, 1.18, -2.75, 1.75, 0, 0.5, PAINT.navy);
-    pin(brass, -2.75, 1.75, 0, 0.5);
+    // Over the top of the blocks of the next hall, which stand in front of it.
+    frame(2.2, 1.18, -2.75, 2.16, 0, 0.5, PAINT.navy);
+    pin(brass, -2.75, 2.16, 0, 0.5);
     frame(3, 1.36, 3.05, 1.72, -0.3, -0.55, PAINT.green);
     for (const [i, lines] of NOTICES.entries()) pin(new Label(lines.map((line) => ({ ...line, size: line.size * 1.2 })), 0.86, 1.17, { background: "#fbf3df", ink: "#1f1a14", align: "left" }, 0.16), 3.05, 1.72, -0.3, -0.55, (i - 1) * 0.94);
     pin(new Label([{ text: "ONE DUCK. PAID IN FULL,", size: 74, font: FONTS.hand }, { text: "at the price on the day we filed.", size: 58, font: FONTS.hand, weight: 400 }], 1.05, 0.28, { background: "#ffd9cf", ink: "#33271d" }, 0.16), 3.05, 0.82, -0.3, -0.55, -0.4);

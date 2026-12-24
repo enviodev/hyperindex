@@ -16,9 +16,12 @@ const LOOKING = 1.1;
 const OUTSIDE = 4.4;
 /** Seconds between one and the next. The first is on his way before the tray is down, so that nobody thinks it was the door. */
 const NEXT_LEAVES = 4.5;
-const SETS_OFF = 11;
+/** Metres before the stop. */
+const COMING = 11;
+/** Metres into the hall, a little past its door. */
+const WAITING_AT = 11.8;
 /** Between the tray and the note, where they are seen. */
-const LANE = 1.5;
+const LANE = 1.85;
 
 /** A promise on the door of a cupboard, and hardly anything behind it. */
 class Cupboard extends TrayJob<PromiseCupboard> {
@@ -46,7 +49,7 @@ class Cupboard extends TrayJob<PromiseCupboard> {
       const actor = ride.life.cast("porter", ["case"]);
       actor.hold("case");
       const side = way?.side ?? 1;
-      actor.put(new THREE.Vector3(side * LANE, 0, start - SETS_OFF - i * 0.9));
+      actor.put(new THREE.Vector3(side * LANE, 0, start - WAITING_AT - i * 0.9));
       // Without a door they walk on, the way the line goes.
       return { actor, way: way ? [new THREE.Vector3(side * LANE, 0, way.z), new THREE.Vector3(side * OUTSIDE, 0, way.z)] : [new THREE.Vector3(side * LANE, 0, start - HALL_LENGTH * 3)] };
     });
@@ -63,7 +66,7 @@ class Cupboard extends TrayJob<PromiseCupboard> {
   }
   override update(dt: number): void {
     super.update(dt);
-    if (this.ride.z - this.stopAt < SETS_OFF) this.seconds += dt;
+    if (this.ride.z - this.stopAt < COMING) this.seconds += dt;
     for (const [i, { actor, way }] of this.leavers.entries()) {
       if (this.seconds < i * NEXT_LEAVES || !actor.isThere) continue;
       const next = way.shift();

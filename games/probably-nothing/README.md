@@ -95,13 +95,19 @@ They are a valid wallet phrase, and everybody who plays has them. **Never send a
 | --- | --- |
 | `shared/` | Used by the page and the server. `chapters.ts` has the chapters, their blocks and their questions. `generate.ts` writes the indexer project a player put together, and refuses anything that isn't one |
 | `server/` | One local process: serves the page, reads blocks from HyperSync (`hypersync.ts`, `level.ts`), looks up contracts (`dyor.ts`), keeps all of that within a budget (`gate.ts`) and runs indexers with the `envio` CLI (`forge.ts`) |
-| `src/` | The page, on three.js: `cabin/` and its terminal, `ride/`, `play/` for hands, jobs and the machines they work, `life/` for the toys that live there, `world/` for what things look like, `story/` for every word, `together/` for friends' lamps, `engine/` for picture, sound and input, `data/backend.ts` for where the data comes from |
+| `src/` | The page, on three.js: `cabin/` and its terminal, `collapse/` for the ways it all falls down and the crayon cards, `ride/`, `play/` for hands, jobs and the machines they work, `life/` for the toys that live there, `world/` for what things look like, `story/` for every word, `together/` for friends' lamps, `engine/` for picture, sound and input, `data/backend.ts` for where the data comes from |
 | `public/` | Models, light, voices, and the recordings in `public/data` |
 | `scripts/` | What fills `public/` |
 
 A level is a range of blocks. `server/level.ts` turns it into halls and the things to read in them. An indexer is a handful of choices, an `IndexerSpec`, that becomes a small project, runs, and reports its progress and its answer. The page asks `./api/status` once. With the plug in, it uses the server for both. If not, it reads the same shapes from `public/data`, which is why `dist/` also works on any static host.
 
 `pnpm dev` plays straight from source. `pnpm test` is fast and needs no network.
+
+## How it falls down
+
+`src/collapse/cards.ts` lists every ending. All but one are something that could have gone wrong: doing the wrong thing twice brings the railway down, a cloth falls over the player's eyes, and there is a crayon card under it. From there they go back to shortly before, show somebody, or start again. Cards and score stay.
+
+A ride brings itself down with `ride.onCollapse?.("cats")`, once its own fall has been seen. The way back is two halls before the hall it is in. A new card needs an entry in `cards.ts`, a drawing in `drawings.ts` and its place in `forks.ts`. `http://localhost:5199/src/collapse/gallery.html` shows all of them while `pnpm dev` runs, add `?tall` for the ones on phones.
 
 ## How it is drawn
 
@@ -122,6 +128,7 @@ Only after changing something. The results are committed.
 | `pnpm record:tapes [id...]` | One of the small indexers changed | A token and Postgres |
 | `pnpm record:dolls` | Never, probably | A token |
 | `pnpm record:voices <model> <voices>` | A line changed, or an answer somebody says out loud | Python, ffmpeg and the two files that `scripts/record-voices.py` names |
+| `pnpm draw:cards [address]` | A card, its words or its drawing changed. Draws the pictures that links show | `pnpm dev` in another window, and Chrome or `BROWSER` |
 | `pnpm fetch:models [name...]` | A model was added | |
 | `pnpm bake:light [hall\|hub]` | Something moved in `src/world/bounce-plan.ts` | A few minutes |
 

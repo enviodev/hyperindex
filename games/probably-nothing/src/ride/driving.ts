@@ -2,7 +2,8 @@ import { approach } from "../engine/math.ts";
 import { HALL_LENGTH } from "../world/hall-light.ts";
 import { line } from "../world/line.ts";
 
-const CRUISE = 6.4;
+/** Metres a second. */
+export const CRUISE = 6.4;
 const FAST = 13;
 /** Metres a second while the driver reaches for something beside the line. */
 const REACHING = 1.5;

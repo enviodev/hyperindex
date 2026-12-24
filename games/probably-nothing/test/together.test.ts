@@ -7,6 +7,8 @@ import { Relay, type RelayLimits } from "../server/together.ts";
 import { CHAPTERS } from "../shared/chapters.ts";
 import type { LevelData } from "../shared/types.ts";
 import type { RecordedRun } from "../shared/recording.ts";
+import { CARDS } from "../src/collapse/cards.ts";
+import { FORKS } from "../src/collapse/forks.ts";
 import { formatAnswer } from "../src/story/lines.ts";
 import { COPY_NOTE, DOOR, SLIPS, TOGETHER } from "../src/story/together-lines.ts";
 import { Companions, type Railway } from "../src/together/companions.ts";
@@ -16,7 +18,7 @@ import { chain, Lamps } from "../src/together/lamps.ts";
 import { Companion, Party } from "../src/together/party.ts";
 import { POSTCARDS } from "../src/together/postcard-words.ts";
 import { type FromRelay, readFromRelay, readToRelay, writeFromRelay, writeToRelay } from "../src/together/protocol.ts";
-import { visitFrom } from "../src/together/visit.ts";
+import { cardFrom, visitFrom } from "../src/together/visit.ts";
 
 const read = <T>(name: string): T => JSON.parse(readFileSync(new URL(`../public/data/${name}.json`, import.meta.url), "utf8"));
 const lamp = (changes: Partial<Lamp> = {}): Lamp => ({ color: 5, name: 0, serial: 142, keepsake: 4, ride: 3, answered: true, hands: 1, ...changes });
@@ -53,9 +55,9 @@ test("a code that is cut short, changed, forged or not a code at all brings noth
 test("the address is read for a lamp and a party, and nothing else in it matters", () => {
   const code = encodeLamps([lamp()]);
   const id = newPartyId();
-  const nothing = { lamps: null, party: null };
+  const nothing = { lamps: null, party: null, card: null };
   expect([`#lamp=${code}`, `#party=${id}&lamp=${code}&evil=1`, `#party=${id}x`, "#lamp", "#__proto__=1", "", `#lamp=${code}${"&".repeat(300)}`].map(readFragment)).toEqual([
-    { lamps: [lamp()], party: null }, { lamps: [lamp()], party: id }, nothing, nothing, nothing, nothing, nothing,
+    { ...nothing, lamps: [lamp()] }, { ...nothing, lamps: [lamp()], party: id }, nothing, nothing, nothing, nothing, nothing,
   ]);
 });
 
@@ -125,6 +127,18 @@ test("a link to a ride goes straight there, unless that would give the story awa
   expect([visits.map((search) => visitFrom(search, [])), visitFrom("?ride=locks", ["locks"])]).toEqual([
     [{ ride: "kitties", hall: 16 }, { ride: "kitties", hall: 0 }, { ride: "genesis", hall: 38 }, null, null, null, null, null],
     { ride: "locks", hall: 11 },
+  ]);
+});
+
+test("a link to a card starts shortly before the thing on it, unless that is in the room or gives the story away", () => {
+  const pages = [...CARDS.map(({ id }) => `/play-blockchain/${id}`), "/games/tin.html", "/play-blockchain/", "/play-blockchain/tins", "/tin/"];
+  expect(pages.map((page) => [page, cardFrom(page), visitFrom("", [], page)])).toEqual([
+    ...CARDS.map(({ id }) => {
+      const fork = FORKS[id];
+      const starts = fork && "ride" in fork && !["head", "locks"].includes(fork.ride) ? { ride: fork.ride, hall: Math.max(0, fork.hall - 8) } : null;
+      return [`/play-blockchain/${id}`, id, starts];
+    }),
+    ["/games/tin.html", "tin", null], ["/play-blockchain/", null, null], ["/play-blockchain/tins", null, null], ["/tin/", null, null],
   ]);
 });
 

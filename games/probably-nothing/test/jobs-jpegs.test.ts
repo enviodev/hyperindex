@@ -1,12 +1,11 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { MachineSounds } from "../src/play/machines/machine.ts";
 import { PictureCopier } from "../src/play/machines/picture-copier.ts";
+import { paperOnly } from "./paper-only.ts";
 
 const DT = 1 / 30;
 const silent = new Proxy({}, { get: () => () => {} }) as MachineSounds;
-/** A canvas on which nothing is seen. */
-const pen = new Proxy({}, { get: () => () => ({ width: 1 }), set: () => true });
-beforeEach(() => vi.stubGlobal("document", { fonts: { load: () => Promise.resolve() }, createElement: () => ({ getContext: () => pen }) }));
+beforeEach(paperOnly);
 afterEach(() => vi.unstubAllGlobals());
 
 const run = (copier: PictureCopier, seconds: number) => {

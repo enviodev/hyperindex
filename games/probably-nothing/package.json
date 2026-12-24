@@ -15,6 +15,7 @@
     "record:pieces": "node scripts/record-pieces.ts",
     "record:tapes": "node scripts/record-tapes.ts",
     "record:dolls": "node scripts/record-dolls.ts",
+    "draw:cards": "node scripts/draw-cards.ts",
     "record:voices": "python3 scripts/record-voices.py",
     "fetch:models": "node scripts/fetch-models.ts"
   },

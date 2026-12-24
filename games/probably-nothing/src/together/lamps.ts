@@ -1,4 +1,5 @@
-import { decodeLamps, encodeLamps, MOST_HANDS, MOST_LAMPS, type Lamp } from "./lamp-code.ts";
+import { type CardId, CARDS } from "../collapse/cards.ts";
+import { decodeLamps, encodeLamps, MOST_HANDS, MOST_LAMPS, type Lamp, type ShownCard } from "./lamp-code.ts";
 import { KEEPSAKES, LAMP_COLORS, LAMP_NAMES, RIDES, type Keepsake, type RideId } from "./lamp-list.ts";
 
 const KEY = "probably-nothing-lamps-1";
@@ -8,6 +9,23 @@ type Drawer = Pick<Storage, "getItem" | "setItem">;
 const isSame = (a: Lamp, b: Lamp): boolean => a.color === b.color && a.name === b.name && a.serial === b.serial;
 export const nameOf = (lamp: Pick<Lamp, "name">): string => LAMP_NAMES[lamp.name]!;
 export const colorOf = (lamp: Pick<Lamp, "color">): string => LAMP_COLORS[lamp.color]!;
+
+/** What somebody had when they last showed a card. */
+interface Standing extends Pick<Lamp, "color" | "name" | "serial"> {
+  score: number;
+  cards: number;
+  card: CardId;
+}
+export interface Ranked {
+  lamp: Lamp;
+  /** Null: they only ever sent a lamp. */
+  standing: { score: number; cards: number } | null;
+  isOwn: boolean;
+}
+const isStanding = (value: unknown): value is Standing => {
+  const { color, name, serial, score, cards, card } = (value ?? {}) as Partial<Record<keyof Standing, unknown>>;
+  return [color, name, serial, score, cards].every((number) => Number.isInteger(number) && (number as number) >= 0) && (score as number) <= 100 && CARDS.some(({ id }) => id === card);
+};
 
 export type Parcel =
   /** The first is from whoever sent the link. The rest were sent to them. */
@@ -34,17 +52,20 @@ export class Lamps {
   isPassedOn = false;
   /** Whether the lamp has been anywhere. */
   hasRidden = false;
+  /** Of the friends who showed a card, newest first. */
+  private standings: Standing[] = [];
   private readonly drawer: Drawer | null;
 
   constructor(drawer: Drawer | null) {
     this.drawer = drawer;
     this.own = newLamp();
     try {
-      const { own, given, isPassedOn, hasRidden } = JSON.parse(drawer?.getItem(KEY) ?? "null") ?? {};
+      const { own, given, isPassedOn, hasRidden, standings } = JSON.parse(drawer?.getItem(KEY) ?? "null") ?? {};
       // The codes check themselves, so whatever else is in the drawer does no harm.
       const mine = typeof own === "string" ? decodeLamps(own)?.[0] : undefined;
       if (mine) [this.own, this.isPassedOn, this.hasRidden] = [mine, isPassedOn === true, hasRidden === true];
       if (typeof given === "string") this.given = decodeLamps(given) ?? [];
+      if (Array.isArray(standings)) this.standings = standings.filter(isStanding).slice(0, MOST_LAMPS);
     } catch {
       // Private browsing, or somebody else's scribble. A new lamp, then.
     }
@@ -59,7 +80,7 @@ export class Lamps {
   }
   private write(): void {
     try {
-      this.drawer?.setItem(KEY, JSON.stringify({ own: encodeLamps([this.own]), given: this.given.length ? encodeLamps(this.given) : null, isPassedOn: this.isPassedOn, hasRidden: this.hasRidden }));
+      this.drawer?.setItem(KEY, JSON.stringify({ own: encodeLamps([this.own]), given: this.given.length ? encodeLamps(this.given) : null, isPassedOn: this.isPassedOn, hasRidden: this.hasRidden, standings: this.standings }));
     } catch {
       // As above.
     }
@@ -76,6 +97,24 @@ export class Lamps {
     // Their own link, opened by themselves, has been nowhere yet.
     if (mine && mine.hands > 1) return { kind: "came-home", lamps: others, hands: mine.hands };
     return isNew ? { kind: "lamps", lamps: others } : null;
+  }
+  /** A friend showed a card: their lamp goes on the rack, with how they are doing. */
+  receiveCard({ card, lamp, score, cards }: ShownCard): void {
+    if (isSame(lamp, this.own)) return;
+    const { color, name, serial } = lamp;
+    this.given = [lamp, ...this.given.filter((known) => !isSame(known, lamp))].slice(0, MOST_LAMPS);
+    this.standings = [{ color, name, serial, score, cards, card }, ...this.standings.filter((known) => !(known.color === color && known.name === name && known.serial === serial))].slice(0, MOST_LAMPS);
+    this.write();
+  }
+  /** Cards that friends have shown, and who. */
+  get shown(): ReadonlyMap<CardId, string> {
+    return new Map(this.standings.toReversed().map((standing) => [standing.card, nameOf(standing)]));
+  }
+  /** The best first, the player's own lamp among them. Whoever only sent a lamp comes after, and nobody is alone. */
+  ranked(mine: Ranked["standing"], given: readonly Lamp[] = this.given): Ranked[] {
+    const others = given.map((lamp): Ranked => ({ lamp, standing: this.standings.find((one) => one.color === lamp.color && one.name === lamp.name && one.serial === lamp.serial) ?? null, isOwn: false }));
+    if (!others.some(({ standing }) => standing)) return others;
+    return [{ lamp: this.own, standing: mine, isOwn: true }, ...others].toSorted((a, b) => (b.standing?.score ?? -1) - (a.standing?.score ?? -1));
   }
   /** Another name out of the hat, until somebody has been given this one. */
   rename(): void {

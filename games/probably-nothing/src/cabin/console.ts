@@ -10,6 +10,7 @@ import type { Services } from "../services.ts";
 import { formatAnswer } from "../story/lines.ts";
 import { TERMINAL_WORDS } from "../story/notes.ts";
 import { sayRow } from "./rows.ts";
+import { byWagon } from "./by-wagon.ts";
 import { clearScreen, PHOSPHOR, PHOSPHOR_DIM, wrap, write, type Screen } from "../world/screen.ts";
 
 const WIDTH = 1024;
@@ -63,6 +64,8 @@ export class Console {
   private picks: Partial<Picks> = {};
   private run: IndexerRun | null = null;
   private runIsRight = false;
+  /** How long the same blocks take by wagon, once the run has its answer. */
+  private comparison: string | null = null;
   /** The picks of the run on show. */
   private ran: Picks | null = null;
   /** Bricks of the toy chain, and those that never happened, on their way off the picture. */
@@ -167,12 +170,14 @@ export class Console {
   // ---- Pieces ----
 
   private title(context: CanvasRenderingContext2D, text: string, aside = ""): void {
-    write(context, text, LEFT, this.y + 18, 38, PHOSPHOR, 600);
+    let asideWidth = 0;
     if (aside) {
       context.textAlign = "right";
       write(context, aside, RIGHT, this.y + 18, 24, PHOSPHOR_DIM);
       context.textAlign = "left";
+      asideWidth = context.measureText(aside).width + 24;
     }
+    write(context, text, LEFT, this.y + 18, 38, PHOSPHOR, 600, RIGHT - LEFT - asideWidth);
     context.fillStyle = PHOSPHOR_DIM;
     context.fillRect(LEFT, this.y + 34, RIGHT - LEFT, 2);
     this.y += 76;
@@ -185,13 +190,13 @@ export class Console {
     }
     this.y += size * 0.35;
   }
-  private button(context: CanvasRenderingContext2D, label: string, press: () => void, options: { hint?: string; x?: number; y?: number; width?: number; dim?: boolean; numbered?: boolean } = {}): void {
-    const { hint, x = LEFT, width = RIGHT - LEFT, numbered = true } = options;
+  private button(context: CanvasRenderingContext2D, label: string, press: () => void, options: { hint?: string; x?: number; y?: number; width?: number; dim?: boolean; numbered?: boolean; isCompact?: boolean } = {}): void {
+    const { hint, x = LEFT, width = RIGHT - LEFT, numbered = true, isCompact = false } = options;
     const y = options.y ?? this.y;
     const inset = numbered ? 54 : 18;
     context.font = '600 28px "IBM Plex Mono", monospace';
-    const lines = wrap(context, label, width - inset - 18);
-    const height = 28 + lines.length * 33 + (hint ? 29 : 0);
+    const lines = isCompact ? [label] : wrap(context, label, width - inset - 18);
+    const height = isCompact ? 78 : 28 + lines.length * 33 + (hint ? 29 : 0);
     const hovered = this.hovered === this.buttons.length;
     this.buttons.push({ x, y, width, height, press });
     if (hovered) {
@@ -203,7 +208,7 @@ export class Console {
     context.strokeRect(x, y, width, height);
     const ink = hovered ? "#140c04" : options.dim ? PHOSPHOR_DIM : PHOSPHOR;
     if (numbered) write(context, String(this.buttons.length), x + 18, y + 40, 28, ink, 600);
-    for (const [i, line] of lines.entries()) write(context, line, x + inset, y + 40 + i * 33, 28, ink, 600, width - inset - 18);
+    for (const [i, line] of lines.entries()) write(context, line, x + inset, y + (isCompact ? 34 : 40) + i * 33, 28, ink, 600, width - inset - 18);
     if (hint) write(context, hint, x + inset, y + height - 15, 21, hovered ? "#3a230a" : PHOSPHOR_DIM, 500, width - inset - 18);
     if (options.y === undefined) this.y += height + 10;
   }
@@ -303,8 +308,12 @@ export class Console {
     if (this.busy) return null;
     this.busy = true;
     this.problem = "";
+    this.comparison = null;
     try {
       this.run = await this.services.backend.deploy(await makeSpec());
+      this.run.whenSettled((run) => {
+        if (run === this.run) this.comparison = byWagon(run);
+      });
       this.services.save.data.indexers++;
       this.services.save.write();
       this.services.audio.confirm();
@@ -347,6 +356,7 @@ export class Console {
     this.y += 78;
     write(context, progress.status === "failed" ? (progress.error ?? "No reason given.") : formatAnswer(progress.answer, decimals), LEFT, this.y, progress.status === "failed" ? 26 : 84, settled ? BRIGHT : PHOSPHOR, 600, RIGHT - LEFT);
     if (!run.settled) return;
+    if (this.comparison && progress.status !== "failed") write(context, this.comparison, LEFT, HEIGHT - 146, 24, PHOSPHOR, 500, RIGHT - LEFT);
     const half = { y: HEIGHT - 104, width: (RIGHT - LEFT - 20) / 2, numbered: false };
     const right = { ...half, x: LEFT + half.width + 20 };
     if (progress.status === "failed") {
@@ -370,7 +380,7 @@ export class Console {
 
   private takeHome(run: IndexerRun): void {
     this.services.backend.takeHome(run).save();
-    this.services.together.tookCrate();
+    this.services.together.tookCrate(run.spec);
   }
 
   // ---- The wooden piece ----
@@ -467,9 +477,9 @@ export class Console {
     const { completed } = this.services.save.data;
     for (const [i, chapter] of CHAPTERS.entries()) {
       const column = i % 2;
-      const y = this.y + Math.floor(i / 2) * 88;
+      const y = this.y + Math.floor(i / 2) * 84;
       const known = completed.includes(chapter.id);
-      if (known) this.button(context, chapter.title, () => this.events.ride?.(chapter), { hint: chapter.era, x: LEFT + column * 456, y, width: 444, numbered: false });
+      if (known) this.button(context, chapter.title, () => this.events.ride?.(chapter), { hint: chapter.era, x: LEFT + column * 456, y, width: 444, numbered: false, isCompact: true });
       else write(context, "NOT YET", LEFT + column * 456 + 18, y + 50, 26, "#4a3115");
     }
     this.footer(context);
