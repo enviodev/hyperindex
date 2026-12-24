@@ -900,7 +900,8 @@ export type EvmOnEvent<
 
 /** The chain object passed into the EVM dynamic `where` callback form. Exposes
  * the chain `id` and each contract under its capitalized name (for a
- * `contractRegister`, only the event's own), with `addresses` standing for the contract's addresses on this chain. */
+ * `contractRegister`, only the event's own), with `addresses` standing for the
+ * contract's addresses on this chain. */
 export type EvmOnEventWhereChain<ContractName extends string> = {
   readonly id: number;
 } & {

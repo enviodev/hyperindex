@@ -66,6 +66,11 @@ let cases = [
   ("own contract in data", `{ params: { spender: chain.Token.addresses } }`, [11]),
   (
     "two contracts",
+    `{ params: { owner: chain.Router.addresses }, transaction: { to: chain.Token.addresses } }`,
+    [8],
+  ),
+  (
+    "every address field",
     `{ params: { spender: chain.Token.addresses, owner: chain.Token.addresses }, transaction: { to: chain.Token.addresses } }`,
     [11],
   ),
