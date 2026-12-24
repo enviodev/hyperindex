@@ -1,0 +1,90 @@
+import * as THREE from "three";
+import { approach } from "../../engine/math.ts";
+import type { Ride } from "../../ride/ride.ts";
+import { JOB_LINES } from "../../story/job-lines.ts";
+import { type PageId, PAGES } from "../../story/pages.ts";
+import type { Line } from "../../story/script.ts";
+import { HALL_LENGTH } from "../../world/hall-light.ts";
+import { type Machine, Tray } from "../machines.ts";
+import type { Job, Step } from "../quest.ts";
+
+/** Far enough into its hall that the note stands beside the tray, and the lamp hangs over it. */
+const INTO_HALL = 3.4;
+/** The tray is on its way down before the wagon has stopped. */
+const COMES_DOWN_FROM = 13;
+const LAMP = { working: 1.6, done: 3 };
+
+/** Everything stands as if it were done, in silence. */
+type Finishes = Machine & { finish(): void };
+
+/** A job that is one machine on the tray: it comes down as the wagon stops, and goes up when the job is over. */
+export abstract class TrayJob<M extends Finishes> implements Job {
+  readonly id: keyof typeof JOB_LINES;
+  readonly claims: [number, number];
+  readonly stopAt: number;
+  readonly slip: Job["slip"];
+  readonly ending: Line;
+  abstract readonly steps: Step[];
+  protected readonly hall: number;
+  protected ride!: Ride;
+  protected machine!: M;
+  private readonly trayWords: string;
+  private tray!: Tray;
+  private hasArrived = false;
+  private isLeaving = false;
+
+  /** `intoHall` is for a note that has found its place further in. */
+  constructor({ id, page, hall, trayWords, intoHall = INTO_HALL }: { id: keyof typeof JOB_LINES; page: PageId; hall: number; trayWords: string; intoHall?: number }) {
+    this.id = id;
+    this.hall = hall;
+    this.trayWords = trayWords;
+    this.claims = [hall - 1, hall];
+    this.stopAt = -(hall * HALL_LENGTH + intoHall);
+    this.slip = JOB_LINES[id].slip;
+    this.ending = ["gm9", PAGES[page]!.so];
+  }
+  protected abstract build(ride: Ride): Promise<M>;
+  /** The wagon stands, and the tray hangs still. Called every frame from then on. */
+  protected abstract open(): void;
+  /** Whether the lamp may be glad. */
+  protected abstract get isDone(): boolean;
+
+  async load(ride: Ride): Promise<void> {
+    this.ride = ride;
+    [this.tray, this.machine] = await Promise.all([Tray.load(ride.services.audio, this.trayWords), this.build(ride)]);
+    this.tray.top.add(this.machine.group);
+    ride.scene.add(this.tray.group);
+    for (const grip of this.machine.grips) ride.hands.add(grip);
+  }
+  leave(): void {
+    this.machine.finish();
+  }
+  update(dt: number): void {
+    const { ride, tray, machine, stopAt } = this;
+    if (!this.hasArrived && ride.z - stopAt < COMES_DOWN_FROM) {
+      this.hasArrived = true;
+      tray.arrive(stopAt);
+    }
+    tray.update(dt);
+    machine.update(dt);
+    const isCurrent = ride.quests.current?.job === this;
+    if (isCurrent && ride.isStanding && tray.isDown) this.open();
+    if (this.hasArrived && !isCurrent && ride.z <= stopAt + 0.1 && !tray.isAway && !this.isLeaving) {
+      this.isLeaving = true;
+      tray.leave();
+    }
+    this.shine(dt);
+  }
+  /** One small warm lamp over the tray, which is glad once it is done. */
+  private shine(dt: number): void {
+    if (!this.hasArrived) return;
+    const [lamp] = this.ride.borrowedLights;
+    lamp.color.set("#ffc27a");
+    lamp.intensity = this.isLeaving && lamp.intensity < 0.01 ? 0 : approach(lamp.intensity, this.isLeaving ? 0 : this.isDone ? LAMP.done : LAMP.working, 2.2, dt);
+    this.tray.top.getWorldPosition(lamp.position).add(new THREE.Vector3(0, 1.1, 0.75));
+  }
+  dispose(): void {
+    this.tray.dispose();
+    this.machine.dispose();
+  }
+}

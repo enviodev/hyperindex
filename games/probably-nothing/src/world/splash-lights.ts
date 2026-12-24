@@ -6,6 +6,8 @@ import type { Daylight } from "./daylight.ts";
 const LIGHTS = 3;
 /** Share of the sun on a patch that goes on from it. More than would be fair, so a room is lit by its patches. */
 const PASSED_ON = 0.24;
+/** However big a patch is, whoever stands beside it isn't blinded. Candela. */
+const MOST = 1.6;
 /** Metres above the patch that its light seems to come from. */
 const ABOVE = 0.55;
 /** Nothing further off than this gets one: rays find what is on the screen. */
@@ -43,7 +45,7 @@ export class SplashLights {
         light.position.copy(splash.position).addScaledVector(splash.normal, ABOVE);
         light.color.copy(splash.color).multiply(this.surface);
       }
-      const goal = splash ? (splash.power * PASSED_ON) / Math.PI : 0;
+      const goal = splash ? Math.min(MOST, (splash.power * PASSED_ON) / Math.PI) : 0;
       light.intensity = this.isFirst ? goal : approach(light.intensity, goal, splash ? 3 : 7, dt);
     }
     this.isFirst = false;

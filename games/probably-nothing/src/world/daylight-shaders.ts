@@ -29,6 +29,10 @@ float behindHole(vec2 from, vec2 halfSize, float along) {
   vec2 inside = 1.0 - smoothstep(1.0 - soft, 1.0 + soft * 0.6, abs(from));
   return inside.x * inside.y * step(0.0, along);
 }
+/** Leaves in the way, for when nothing has a shadow. */
+float betweenLeaves(sampler3D noise, vec2 from, vec4 hole) {
+  return 0.25 + 0.75 * smoothstep(0.36, 0.56, texture(noise, vec3(from * 0.32 + hole.z * 0.37, hole.y * 0.3)).r);
+}
 `;
 
 /** What is behind the holes. One panel for each, wide enough for whoever looks in sideways. */
@@ -60,6 +64,8 @@ flat varying vec4 vHole;
 flat varying vec2 vSize;
 uniform sampler2D uSky, uNextSky, uFar, uHouse, uShrubs, uNear, uWindowView, uLampView;
 uniform float uMix, uBright, uTime, uSunSide, uGardenLamps, uGateLamp, uSmoke, uLamps[WINDOWS], uIsWindow;
+/** What is straight ahead in the pictures, in degrees. */
+uniform float uMiddle;
 /** Where the windows of the house are in its picture, in degrees. */
 uniform vec2 uWindows[WINDOWS];
 uniform vec3 uCurtain, uRoom, uSkyColor, uTint, uEye, uSunWay;
@@ -143,14 +149,14 @@ vec3 look() {
   bool isAhead = side == 2.0;
   // From here on: how far out, how far along the wall, and how high. The line runs the same way as \`along\` grows.
   vec3 ray = isAhead ? vec3(-way.z, way.x, way.y) : vec3(way.x * side, -way.z, way.y);
-  vec3 eye = isAhead ? vec3(uEye.z - vHole.z, uEye.x - vHole.x, uEye.y) : vec3((uEye.x - vHole.x) * side, vHole.z - uEye.z, uEye.y);
+  vec3 eye = isAhead ? vec3(vHole.z - uEye.z, uEye.x - vHole.x, uEye.y) : vec3((uEye.x - vHole.x) * side, vHole.z - uEye.z, uEye.y);
   float out_ = max(ray.x, 0.02);
   // Every hole has its own panel. What is seen through the next one is up to that.
   vec2 crossed = (eye + ray * (-eye.x / out_)).yz - vec2(0.0, vHole.y);
   if (any(greaterThan(abs(crossed), vSize + 0.35))) discard;
 
   // A layer is seen in the direction it has from the middle of the hole. The house is drawn smaller than it is, so that a gap has all of it.
-  float middle = isAhead ? -24.0 : side < 0.0 ? -33.0 : 46.0, faces = isAhead ? 0.0 : 48.0, turns = isAhead ? 1.0 : -side;
+  float middle = isAhead ? uMiddle : side < 0.0 ? -33.0 : 46.0, faces = isAhead ? 0.0 : 48.0, turns = isAhead ? 1.0 : -side;
   #define SEEN_AT(FAR) seenAt((eye + ray * ((FAR - eye.x) / out_)) - vec3(0.0, 0.0, 1.6), middle, faces, turns)
   vec2 atSky = seenAt(vec3(out_, ray.yz), middle, faces, turns), atFar = SEEN_AT(TO_FAR), atHouse = SEEN_AT(TO_HOUSE), atShrubs = SEEN_AT(TO_SHRUBS), atNear = SEEN_AT(TO_NEAR);
   vec3 seen = mix(developed(texture2D(uSky, inPicture(atSky)).rgb, 4.0), developed(texture2D(uNextSky, inPicture(atSky)).rgb, 4.0), uMix);
@@ -293,6 +299,8 @@ void main() {
     light *= mix(1.0, 0.42, smoothstep(0.0, vHole.w, here.z)) * smoothstep(0.15, 1.1, fromEye + t);
     #ifdef SEES_SHADOWS
       if (vSize.w > 0.5) light *= sunReaches(vWorld + wayInWorld * t);
+    #else
+      if (vSize.w > 0.5) light *= betweenLeaves(uNoise, here.xy, vHole);
     #endif
     sum += light;
   }
@@ -321,9 +329,11 @@ void main() {
 }
 `;
 export const PATCH_FRAGMENT = /* glsl */ `
+precision highp sampler3D;
 ${LIGHT_IN_THE_AIR}
 /** 1 where the sun itself has a shadow and is already there. */
 uniform float uGlowOnly;
+uniform sampler3D uNoise;
 varying vec2 vFrom;
 flat varying vec4 vHole, vSize;
 flat varying vec3 vLight;
@@ -331,7 +341,7 @@ void main() {
   // Outside its edge a patch is golden: that light has come past the wood around the hole.
   vec2 past = max(abs(vFrom) - 1.0, 0.0) * vSize.xy;
   float glow = exp(-dot(past, past) * 26.0) * (1.0 - smoothstep(0.3, 0.5, max(past.x, past.y)));
-  float patch_ = behindHole(vFrom, vSize.xy, vHole.w) * (1.0 - uGlowOnly);
+  float patch_ = behindHole(vFrom, vSize.xy, vHole.w) * betweenLeaves(uNoise, vFrom, vHole) * (1.0 - uGlowOnly);
   gl_FragColor = vec4(vLight * (patch_ * 0.7 + glow * vec3(0.13, 0.07, 0.018)), 1.0);
 }
 `;

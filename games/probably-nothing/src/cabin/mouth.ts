@@ -1,14 +1,17 @@
 import * as THREE from "three";
 import { approach, clamp, Random, smoothstep } from "../engine/math.ts";
-import { gradientSky } from "../engine/sky.ts";
-import { canvasTexture, FONTS } from "../engine/text.ts";
+import { FONTS } from "../engine/text.ts";
 import type { Place, Services } from "../services.ts";
 import { place } from "../world/assets.ts";
+import { Daylight, type Gap } from "../world/daylight.ts";
+import { BLOCK, blockwork, type Laid } from "../world/den.ts";
+import { Dust } from "../world/dust.ts";
 import { hallLamps } from "../world/hall-light.ts";
-import { placePart, toyMaterial } from "../world/toys.ts";
+import { line } from "../world/line.ts";
+import { SplashLights } from "../world/splash-lights.ts";
+import { metreUv, placePart, toyMaterial } from "../world/toys.ts";
 import { board, cord, Label, PAINT, plain, put, scrap, turned, Workbench } from "../world/workshop.ts";
 
-const FLAKES = 900;
 const PAPER = { background: "#fbf0d4", ink: "#33271d" } as const;
 const hand = (text: string, size: number) => ({ text, size, font: FONTS.hand, weight: 400 });
 const COLORS = [PAINT.red, PAINT.yellow, PAINT.teal, PAINT.cream, PAINT.orange, PAINT.blue, PAINT.pink, PAINT.green];
@@ -16,10 +19,27 @@ const COLORS = [PAINT.red, PAINT.yellow, PAINT.teal, PAINT.cream, PAINT.orange, 
 const [HOLE, SPRING] = [1.75, 1.35];
 const FAIRY = ["#ffb648", "#ff6a4a", "#7fd4ff", "#ffd98a", "#ff9ac0"];
 
-/** The hill of cushions that the railway goes into, with a blanket over it. */
-const hill = (x: number, z: number) => 5.15 + Math.sin(x * 0.5 + 0.8) * 0.42 + Math.sin(x * 1.35) * 0.12 + smoothstep(3.5, 13, Math.abs(x)) * 1.5 * (1 + 0.3 * Math.sin(x)) - smoothstep(14, 24, Math.abs(x)) * 2 + smoothstep(0, -9, z) * 1.6 + Math.sin(z * 0.8 + x) * 0.18;
-/** Cotton wool lies deeper away from the line. */
-const ground = (x: number, z: number) => 0.02 + smoothstep(1.35, 3.2, Math.abs(x)) * (0.34 + Math.sin(x * 1.1 + z * 0.4) * 0.13 + Math.sin(x * 0.37 - z * 0.9) * 0.16) + smoothstep(6, 20, Math.abs(x)) * 1.7;
+/** The den that the way in stands in, from its front wall at z = 0 to behind whoever looks at it. */
+const DEN = { half: 5.9, rows: 8, deep: 25 };
+const WALL = DEN.rows * BLOCK;
+/** How high the blankets hang. */
+const roof = (x: number, z: number) => WALL + 0.15 + 1.5 * Math.exp(-Math.hypot(x - 1.4, (z - 4.4) * 0.7) / 3.2) * smoothstep(0, 2.5, z) * smoothstep(DEN.half, DEN.half - 2, Math.abs(x)) + 0.07 * Math.sin(x * 1.9 + z * 0.8);
+/** Between the first blanket and the wall. It lights the name. */
+const SLIT = { x: -2.6, z: 1.95, along: 5.2, deep: 1 };
+/** Where the blocks ran out, on the left. The sun comes in there. */
+const LEFT_HOLE = { y: BLOCK * 6, z: 5.2, along: BLOCK * 4, high: BLOCK * 2 };
+/** Nobody hung a blanket here, and there is the house. */
+const HOUSE = { x: 4.35, y: 2.75, width: 1.7, height: 1.35 };
+const HOLES: Omit<Gap, "hall">[] = [
+  { side: 0, x: SLIT.x, y: WALL + 0.2, z: SLIT.z, width: SLIT.deep, height: SLIT.along, bars: [0, 0] },
+  { side: -1, x: -DEN.half, y: LEFT_HOLE.y, z: LEFT_HOLE.z, width: LEFT_HOLE.along, height: LEFT_HOLE.high, bars: [0, 0] },
+  { side: "ahead", x: HOUSE.x, y: HOUSE.y, z: -0.25, width: HOUSE.width, height: HOUSE.height, bars: [0, 0] },
+];
+const INSIDE = new THREE.Box3(new THREE.Vector3(-DEN.half, 0, 0), new THREE.Vector3(DEN.half, WALL + 1.6, DEN.deep));
+/** As far as the sun has to be kept out, which is to the end of what can be seen of the tunnel. */
+const SHADED = new THREE.Box3(new THREE.Vector3(-DEN.half, 0, -16), INSIDE.max);
+/** Degrees. From behind the left shoulder of whoever stands there, onto the name. */
+const SUN_SIDE = -114;
 
 function sheet(width: number, depth: number, columns: number, rows: number, at: (across: number, along: number) => readonly [number, number, number], metres: number): THREE.BufferGeometry {
   const geometry = new THREE.PlaneGeometry(width, depth, columns, rows);
@@ -32,80 +52,51 @@ function sheet(width: number, depth: number, columns: number, rows: number, at: 
   return geometry;
 }
 
-/** A night sky somebody has sewn: stars in wool, and a moon with a patch on it. */
-function sewnSky(): THREE.CanvasTexture {
-  const canvas = document.createElement("canvas");
-  [canvas.width, canvas.height] = [2048, 1024];
-  const context = canvas.getContext("2d")!;
-  const shade = context.createLinearGradient(0, 0, 0, 1024);
-  shade.addColorStop(0, "#1c2b5e");
-  shade.addColorStop(0.62, "#33498c");
-  shade.addColorStop(1, "#5b6bb0");
-  context.fillStyle = shade;
-  context.fillRect(0, 0, 2048, 1024);
-  const random = new Random("sewn-sky");
-  context.lineCap = "round";
-  for (let i = 0; i < 9000; i++) {
-    context.strokeStyle = `rgba(${random.next() < 0.5 ? "10,16,50" : "150,170,235"},0.07)`;
-    context.lineWidth = 1.5;
-    const [x, y] = [random.next() * 2048, random.next() * 1024];
-    context.beginPath();
-    context.moveTo(x, y);
-    context.lineTo(x + 7, y + (i % 2 ? 5 : -5));
-    context.stroke();
-  }
-  for (let i = 0; i < 120; i++) {
-    const [x, y, size] = [random.next() * 2048, random.next() * 760, 4 + random.next() ** 3 * 17];
-    const points = size > 11 ? 5 : 2;
-    context.strokeStyle = random.next() < 0.7 ? "#ffe9b0" : "#ffd0a0";
-    context.lineWidth = Math.max(2.2, size * 0.24);
-    const turn = random.next() * 3;
-    for (let k = 0; k < points; k++) {
-      const angle = turn + (k * Math.PI) / points;
-      context.beginPath();
-      context.moveTo(x - Math.cos(angle) * size, y - Math.sin(angle) * size);
-      context.lineTo(x + Math.cos(angle) * size, y + Math.sin(angle) * size);
-      context.stroke();
+/** Without the triangles that have all of their corners in a hole. */
+function tear(geometry: THREE.BufferGeometry, isInHole: (x: number, y: number, z: number) => boolean): THREE.BufferGeometry {
+  const position = geometry.getAttribute("position");
+  const corners = Array.from(geometry.getIndex()!.array);
+  const isOut = (corner: number) => isInHole(position.getX(corner), position.getY(corner), position.getZ(corner));
+  return geometry.setIndex(corners.filter((_, i) => !corners.slice(i - (i % 3), i - (i % 3) + 3).every(isOut)));
+}
+/** The walls beside whoever stands there. */
+function sideWalls(): Promise<THREE.InstancedMesh> {
+  const random = new Random("the first den");
+  const places: Laid[] = [];
+  for (let row = 0; row < DEN.rows; row++) {
+    const y = (row + 0.5) * BLOCK;
+    for (const side of [-1, 1]) for (let z = BLOCK * (1 + (row % 2)); z < DEN.deep; z += BLOCK * 2) {
+      const isInHole = side < 0 && Math.abs(z - LEFT_HOLE.z) < LEFT_HOLE.along / 2 + BLOCK * 0.6 && Math.abs(y - LEFT_HOLE.y) < LEFT_HOLE.high / 2;
+      if (!isInHole) places.push({ at: new THREE.Vector3(side * (DEN.half + 0.32 + random.range(-0.05, 0.03)), y, z), turn: 0 });
     }
   }
-  const [x, y, radius] = [1310, 250, 84];
-  context.fillStyle = "#ffe7ab";
-  context.beginPath();
-  context.arc(x, y, radius, 0, 7);
-  context.arc(x + 38, y - 22, radius * 0.86, 0, 7, true);
-  context.fill("evenodd");
-  context.fillStyle = shade;
-  context.beginPath();
-  context.arc(x + 40, y - 24, radius * 0.95, 0, 7);
-  context.fill();
-  context.setLineDash([11, 9]);
-  context.strokeStyle = "#c98f45";
-  context.lineWidth = 4;
-  context.beginPath();
-  context.arc(x, y, radius - 9, 0.95, 4.2);
-  context.stroke();
-  return canvasTexture(canvas);
+  return blockwork(places, random);
 }
 
 /** Where the game begins: a railway that goes in under a blanket, a lamp, and a name in blocks. */
 export class Mouth implements Place {
-  readonly scene = new THREE.Scene();
+  readonly scene: THREE.Scene;
   private readonly services: Services;
   private readonly lamp = new THREE.Group();
   private readonly sign: THREE.Mesh[];
-  private readonly flakes: THREE.Points<THREE.BufferGeometry, THREE.ShaderMaterial>;
+  private readonly daylight: Daylight;
+  private readonly splashes = new SplashLights("#e0a878");
+  private readonly dust = new Dust();
   private time = 0;
   private entering = 0;
   private readonly look = { yaw: 0, pitch: 0 };
   private entered: (() => void) | null = null;
 
   static async load(services: Services): Promise<Mouth> {
-    const [felt, plush, quilt, knit, track, shade, gnome, duck, blocks, arch, props, pressSign] = await Promise.all([
-      toyMaterial("felt"), toyMaterial("plush"), toyMaterial("quilt"), toyMaterial("knit"), placePart("track"), placePart("lampshade", PAINT.red),
+    const scene = new THREE.Scene();
+    line.off();
+    const [daylight, walls, felt, quilt, knit, tartan, mint, oak, track, shade, gnome, duck, blocks, arch, props, pressSign] = await Promise.all([
+      Daylight.forWindow(services.gfx, scene, HOLES, "afternoon", SHADED), sideWalls(), toyMaterial("felt"), toyMaterial("quilt"), toyMaterial("knit"), toyMaterial("tartan"), toyMaterial("mint"), toyMaterial("oak"), placePart("track"), placePart("lampshade", PAINT.red),
       place("garden_gnome", { height: 0.62 }), place("rubber_duck_toy", { height: 0.42 }),
       Mouth.nameInBlocks(), Mouth.arch(), Mouth.props(), Mouth.signs(),
     ]);
-    return new Mouth(services, { felt, plush, quilt, knit }, { track, shade, gnome, duck, blocks, arch, props, pressSign });
+    daylight.sunSide = SUN_SIDE;
+    return new Mouth(services, { scene, daylight }, { felt, quilt, knit, tartan, mint, oak }, { walls, track, shade, gnome, duck, blocks, arch, props, pressSign });
   }
 
   /** Sixteen letters, a cube each. Not one of them is quite straight. */
@@ -145,16 +136,16 @@ export class Mouth implements Place {
   }
   private static props(): Promise<THREE.Group> {
     const bench = new Workbench("by-the-line");
-    // Where they are, how high above the snow, and how big.
+    // Where they are, how high above the floor, and how big.
     const blocks: [number, number, number, number, number, string][] = [
       [3.55, 0, 1.7, 0.62, 0.4, PAINT.yellow], [4.25, 0, 1.15, 0.7, -0.3, PAINT.blue], [3.8, 0.64, 1.42, 0.55, 0.9, PAINT.red],
       [-4.5, 0, 0.7, 0.66, 0.5, PAINT.green], [-5.2, 0, 1.3, 0.6, -0.2, PAINT.orange], [-1.95, 0, 5.2, 0.4, 0.7, PAINT.pink], [2.5, 0, 4.7, 0.36, 0.2, PAINT.teal],
     ];
-    for (const [x, above, z, size, turn, color] of blocks) bench.add("paint", put(board(size, size, size, 0.04), x, ground(x, z) + above + size / 2 - 0.05, z, { turn }), color, 0.9);
-    bench.add("knit", put(plain(new THREE.SphereGeometry(0.36, 32, 24), 0.6), -3.6, ground(-3.6, 2.6) + 0.3, 2.6), PAINT.orange).add("knit", put(cord([[-3.35, 2.8], [-2.7, 3.3], [-2.2, 3.0], [-1.7, 3.7], [-1.2, 4.4]].map(([x, z]) => [x!, ground(x!, z!) + 0.02, z!] as const), 0.032, 60), 0, 0, 0), PAINT.orange);
-    for (const [x, z, size] of [[-6.4, -0.2, 1.5], [6.2, 0.4, 1.8], [7.9, -0.5, 1.3], [-8.2, 0.7, 1.2]] as const) {
+    for (const [x, above, z, size, turn, color] of blocks) bench.add("paint", put(board(size, size, size, 0.04), x, above + size / 2 - 0.05, z, { turn }), color, 0.9);
+    bench.add("knit", put(plain(new THREE.SphereGeometry(0.36, 32, 24), 0.6), -3.6, 0.3, 2.6), PAINT.orange).add("knit", put(cord([[-3.35, 2.8], [-2.7, 3.3], [-2.2, 3.0], [-1.7, 3.7], [-1.2, 4.4]].map(([x, z]) => [x!, 0.02, z!] as const), 0.032, 60), 0, 0, 0), PAINT.orange);
+    for (const [x, z, size] of [[-4.9, 0.9, 1.5], [5.2, 2.2, 1.1]] as const) {
       // Felt fir trees, three cones and a cotton reel.
-      const y = ground(x, z);
+      const y = 0;
       bench.add("wood", put(turned(0.13, 0.13, 0.5, 16), x, y + 0.2, z));
       for (let i = 0; i < 3; i++) bench.add("felt", put(plain(new THREE.ConeGeometry(size * (0.5 - i * 0.11), size * 0.62, 22, 3), 0.6), x, y + 0.55 + size * (0.26 + i * 0.36), z), ["#3f7c62", "#4b8d6c", "#5a9d78"][i]!);
       bench.add("gloss", put(plain(new THREE.SphereGeometry(0.07, 16, 12)), x, y + 0.58 + size * 1.28, z), PAINT.yellow);
@@ -181,46 +172,47 @@ export class Mouth implements Place {
 
   private constructor(
     services: Services,
-    cloth: Record<"felt" | "plush" | "quilt" | "knit", THREE.Material>,
-    parts: { track: THREE.InstancedMesh; shade: THREE.InstancedMesh; gnome: THREE.Group; duck: THREE.Group; blocks: THREE.Mesh[]; arch: THREE.Group; props: THREE.Group; pressSign: THREE.Group },
+    { scene, daylight }: { scene: THREE.Scene; daylight: Daylight },
+    cloth: Record<"felt" | "quilt" | "knit" | "tartan" | "mint" | "oak", THREE.Material>,
+    parts: { walls: THREE.InstancedMesh; track: THREE.InstancedMesh; shade: THREE.InstancedMesh; gnome: THREE.Group; duck: THREE.Group; blocks: THREE.Mesh[]; arch: THREE.Group; props: THREE.Group; pressSign: THREE.Group },
   ) {
     this.services = services;
     this.sign = parts.blocks;
-    const { scene } = this;
+    this.scene = scene;
+    this.daylight = daylight;
+    this.dust.room = INSIDE;
+    scene.add(this.dust.points, this.splashes.group, parts.walls);
     hallLamps.on = false;
-    scene.background = new THREE.Color("#1a2550");
-    scene.environment = gradientSky([[-1, "#5a4a66", 0.5], [0, "#6a78c0", 0.7], [1, "#22336e", 0.8]], { color: "#ffb870", power: 2.4, turn: 0.25, height: 0.1 });
-    scene.environmentIntensity = 0.42;
-    scene.fog = new THREE.FogExp2("#2a3870", 0.013);
+    scene.background = new THREE.Color("#120c14");
+    scene.environment = services.environment;
+    scene.environmentIntensity = 0.04;
     const solid = (geometry: THREE.BufferGeometry, material: THREE.Material) => {
       const mesh = new THREE.Mesh(geometry, material);
       mesh.castShadow = mesh.receiveShadow = true;
       scene.add(mesh);
       return mesh;
     };
-    const night = new THREE.DirectionalLight("#a9bcff", 0.95);
-    night.position.set(12, 16, 15);
-    night.castShadow = true;
-    night.shadow.mapSize.setScalar(services.gfx.shadowSize);
-    Object.assign(night.shadow.camera, { left: -14, right: 14, top: 13, bottom: -8, near: 1, far: 60 });
-    night.shadow.normalBias = 0.05;
-    scene.add(night);
-
-    const sky = new THREE.Mesh(new THREE.CylinderGeometry(34, 34, 34, 48, 1, true, Math.PI * 0.55, Math.PI * 0.9).scale(-1, 1, 1), new THREE.MeshBasicMaterial({ map: sewnSky(), color: new THREE.Color(0.62, 0.62, 0.7), fog: false, side: THREE.DoubleSide }));
-    sky.position.set(0, 9, 8);
-    scene.add(sky);
-
-    solid(sheet(60, 34, 120, 68, (x, y) => [x, ground(x, 14 - y) + Math.sin(x * 5.1) * Math.sin(y * 4.3) * 0.022, 14 - y], 1.6), cloth.plush);
-    // Over the arch, back up the hill, and down to the floor on both sides of the way in.
-    const front = sheet(44, 7, 150, 40, (x, y) => {
-      const top = hill(x, 0);
+    solid(metreUv(new THREE.PlaneGeometry(DEN.half * 2 + 1.4, DEN.deep).rotateX(-Math.PI / 2).translate(0, 0, DEN.deep / 2), 3.4), cloth.oak);
+    // A quilt over the arch, down to the floor on both sides of the way in. It has slipped on the right.
+    const front = sheet(DEN.half * 2 + 1.2, 7, 260, 110, (x, y) => {
       const outside = Math.abs(x) > HOLE + 0.2 ? 0 : SPRING + Math.sqrt(Math.max(0, (HOLE + 0.25) ** 2 - x * x));
       const t = y / 7 + 0.5;
-      return [x, outside + (top - outside) * t, 0.1 + Math.sin(x * 2.2 + t) * 0.1 * (1 - t) - t * t * 0.55];
+      return [x, outside + (WALL + 0.3 - outside) * t, 0.1 + Math.sin(x * 4.4 + t) * 0.09 * (1 - t * 0.6)];
     }, 6.2);
-    solid(front, cloth.quilt);
-    solid(sheet(44, 13, 120, 30, (x, y) => [x, hill(x, y - 6.5), y - 6.9], 6.2), cloth.quilt);
-    solid(sheet(44, 3, 200, 14, (x, y) => [x, hill(x, 0) + 0.05 + Math.sin((y / 3 + 0.5) * Math.PI) * 0.26 * (0.7 + 0.3 * Math.sin(x * 2.7)), y - 1.2 + Math.sin(x * 1.9) * 0.16], 1.6), cloth.plush);
+    solid(tear(front, (x, y) => ((x - HOUSE.x) / (HOUSE.width / 2)) ** 4 + ((y - HOUSE.y) / (HOUSE.height / 2)) ** 4 < 1), cloth.quilt);
+    const over = (near: number, far: number, layer: number, metres: number) => sheet(DEN.half * 2 + 1.6, far - near, 200, Math.round((far - near) * 18), (x, y) => [x, roof(x, y + (near + far) / 2) + layer * 0.06, y + (near + far) / 2], metres);
+    const isInSlit = (x: number, _: number, z: number) => Math.abs(x - SLIT.x) < SLIT.along / 2 && Math.abs(z - SLIT.z + 0.1 * Math.sin(x * 3)) < SLIT.deep / 2;
+    solid(tear(over(-0.3, 6.6, 0, 3.4), isInSlit), cloth.tartan);
+    solid(over(6, 14, 1, 3.6), cloth.mint);
+    solid(over(13.4, DEN.deep + 0.3, 0, 6), cloth.quilt);
+    // What nobody looks at only keeps the sun out.
+    const dark = new THREE.MeshStandardMaterial({ color: "#3a2433", roughness: 1, side: THREE.DoubleSide });
+    solid(new THREE.PlaneGeometry(DEN.half * 2 + 2, WALL + 1).translate(0, WALL / 2, DEN.deep), dark);
+    solid(new THREE.PlaneGeometry(DEN.deep, WALL).rotateY(-Math.PI / 2).translate(DEN.half + 0.7, WALL / 2, DEN.deep / 2), dark);
+    const left = new THREE.Shape([[0, 0], [DEN.deep, 0], [DEN.deep, WALL], [0, WALL]].map(([z, y]) => new THREE.Vector2(z, y)));
+    const [near, far, low, high] = [LEFT_HOLE.z - LEFT_HOLE.along / 2 - 0.1, LEFT_HOLE.z + LEFT_HOLE.along / 2 + 0.9, LEFT_HOLE.y - LEFT_HOLE.high / 2 - 0.1, LEFT_HOLE.y + LEFT_HOLE.high / 2 + 0.6];
+    left.holes.push(new THREE.Path([[near, low], [near, high], [far, high], [far, low]].map(([z, y]) => new THREE.Vector2(z, y))));
+    solid(new THREE.ShapeGeometry(left).rotateY(-Math.PI / 2).translate(-DEN.half - 0.7, 0, 0), dark);
     // Inside it is warm, and goes on for longer than it should.
     solid(new THREE.CylinderGeometry(HOLE + 0.3, HOLE + 0.3, 16, 40, 12, true, Math.PI / 2, Math.PI).rotateX(-Math.PI / 2).rotateZ(Math.PI).translate(0, SPRING + 0.1, -8), cloth.quilt);
     for (const side of [-1, 1]) solid(new THREE.PlaneGeometry(16, SPRING + 0.2).rotateY(-side * Math.PI / 2).translate(side * (HOLE + 0.3), SPRING / 2, -8), cloth.felt);
@@ -241,7 +233,7 @@ export class Mouth implements Place {
     scene.add(rails, parts.arch, parts.props, parts.pressSign, ...parts.blocks);
 
     for (const [i, z] of [-3, -7.5, -12].entries()) {
-      const glow = new THREE.PointLight(["#ffb45e", "#ff9a6a", "#ffcf80"][i]!, 5, 8, 1.8);
+      const glow = new THREE.PointLight(["#ffb45e", "#ff9a6a", "#ffcf80"][i]!, 2.4, 8, 1.8);
       glow.position.set(0, 2.5, z);
       const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.11, 18, 12), new THREE.MeshBasicMaterial({ color: new THREE.Color("#ffc983").multiplyScalar(3.4) }));
       bulb.position.copy(glow.position);
@@ -260,9 +252,9 @@ export class Mouth implements Place {
     scene.add(bulbs);
     solid(cord(string, 0.014, 160), new THREE.MeshStandardMaterial({ color: "#2f4a3a", roughness: 0.8 }));
 
-    parts.gnome.position.set(4.3, ground(4.25, 1.15) + 0.63, 1.15);
+    parts.gnome.position.set(4.3, 0.63, 1.15);
     parts.gnome.rotation.y = -0.4;
-    parts.duck.position.set(1.62, ground(1.62, 3) - 0.02, 3);
+    parts.duck.position.set(1.62, 0, 3);
     parts.duck.rotation.y = -0.7;
     scene.add(parts.gnome, parts.duck);
 
@@ -281,7 +273,7 @@ export class Mouth implements Place {
     const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.15, 22, 16), new THREE.MeshBasicMaterial({ color: new THREE.Color(5, 3.3, 1.7) }));
     const under = cover.position.y + box.min.y * size;
     bulb.position.y = under + 0.05;
-    const light = new THREE.SpotLight("#ffc27a", 62, 26, 1.22, 0.85, 2);
+    const light = new THREE.SpotLight("#ffc27a", 9, 26, 1.22, 0.85, 2);
     light.position.set(0, under + 0.02, 0.05);
     light.target.position.set(0, -5, 2.6);
     light.castShadow = true;
@@ -290,36 +282,7 @@ export class Mouth implements Place {
     light.shadow.normalBias = 0.03;
     this.lamp.add(flex, bulb, light, light.target);
     scene.add(this.lamp);
-    // What the snow sends back up, which is all that lights the name.
-    const spill = new THREE.PointLight("#ffd2a0", 30, 16, 1.6);
-    spill.position.set(-0.6, 3.6, 7);
-    scene.add(spill);
-
-    const seeds = new Float32Array(FLAKES * 3).map(() => Math.random());
-    this.flakes = new THREE.Points(
-      new THREE.BufferGeometry().setAttribute("position", new THREE.BufferAttribute(seeds, 3)),
-      new THREE.ShaderMaterial({
-        transparent: true,
-        depthWrite: false,
-        uniforms: { uTime: { value: 0 }, uScale: { value: 700 }, uLamp: { value: new THREE.Vector3(0, 2.8, 1.4) } },
-        vertexShader: /* glsl */ `
-          uniform float uTime, uScale; uniform vec3 uLamp; varying vec3 vLight;
-          void main() {
-            vec3 p = vec3((position.x - 0.5) * 24.0, 0.0, position.z * 11.0 + 1.1);
-            p.y = mod(position.y * 10.0 - uTime * (0.3 + position.x * 0.3), 10.0);
-            p.x += sin(uTime * 0.7 + position.z * 40.0) * 0.45;
-            vec4 view = viewMatrix * vec4(p, 1.0);
-            float d = distance(p, uLamp);
-            vLight = vec3(0.32, 0.37, 0.55) + vec3(1.0, 0.72, 0.42) * 5.0 / (1.0 + d * d);
-            gl_Position = projectionMatrix * view;
-            gl_PointSize = clamp(uScale * 0.05 / max(0.4, -view.z), 1.0, 16.0);
-          }
-        `,
-        fragmentShader: /* glsl */ `varying vec3 vLight; void main() { float r = length(gl_PointCoord - 0.5) * 2.0; gl_FragColor = vec4(vLight, smoothstep(1.0, 0.25, r) * 0.75); }`,
-      }),
-    );
-    this.flakes.frustumCulled = false;
-    scene.add(this.flakes);
+    services.gfx.exposure = 0.52;
     services.gfx.camera.fov = 44;
     services.gfx.camera.updateProjectionMatrix();
     services.gfx.focus = 9.5;
@@ -338,9 +301,6 @@ export class Mouth implements Place {
     this.lamp.rotation.set(Math.sin(this.time * 1.1) * 0.03, 0, Math.sin(this.time * 0.83 + 1) * 0.055);
     const last = this.sign.at(-1)!;
     last.rotation.z = -0.2 + Math.sin(this.time * 1.7) * 0.02 * Math.max(0, Math.sin(this.time * 0.4));
-    const uniforms = this.flakes.material.uniforms;
-    uniforms["uTime"]!.value = this.time;
-    uniforms["uScale"]!.value = gfx.renderer.domElement.height;
     if ((input.justPressed("press") || input.justPressed("fast") || input.justPressed("skip")) && this.entering === 0 && this.entered) {
       this.entering = 0.001;
       audio.confirm();
@@ -351,7 +311,7 @@ export class Mouth implements Place {
     this.look.yaw = approach(this.look.yaw, -input.aim.x * 0.1, 2, dt);
     this.look.pitch = approach(this.look.pitch, input.aim.y * 0.05, 2, dt);
     const { camera } = gfx;
-    const narrow = clamp(1.4 / camera.aspect, 1, 2.1);
+    const narrow = clamp(1.4 / camera.aspect, 1, 1.68);
     const step = gfx.reducedMotion ? 0 : Math.abs(Math.sin(this.entering * 4.6)) * 0.035 * (walk > 0 ? 1 : 0);
     // On a phone held upright the sign has to fit beside the way in.
     const aside = (narrow > 1.2 ? 0.35 : 1) * (1 - walk);
@@ -359,11 +319,13 @@ export class Mouth implements Place {
     camera.rotation.set(0.075 + this.look.pitch - walk * 0.06, 0.11 * aside * (narrow > 1.2 ? -0.6 : 1) + this.look.yaw, 0, "YXZ");
     camera.updateMatrixWorld();
     gfx.focus = Math.hypot(camera.position.x, camera.position.z - 0.8);
+    this.daylight.update(dt, 0, camera);
+    this.splashes.update(dt, this.daylight, camera.position);
+    this.dust.update(dt, camera.position, null, gfx.renderer.domElement.height);
   }
   dispose(): void {
     scrap(this.scene);
-    this.flakes.geometry.dispose();
-    this.flakes.material.dispose();
-    this.scene.environment?.dispose();
+    this.daylight.dispose();
+    this.splashes.dispose();
   }
 }

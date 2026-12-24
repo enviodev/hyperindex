@@ -129,7 +129,7 @@ const doorBetweenBlocks = (bay: number) => (Math.round((bayZ(bay) - 0.975) / CUB
 /** Blocks that somebody needed for something else, down to one, and up to six. */
 const blocksOut = (roof: boolean): Build => (hall) => {
   const { random } = hall;
-  for (let i = countHoles(hall, roof ? 0.3 : 0); i > 0; i--) {
+  for (let i = countHoles(hall, roof ? 0.5 : 0); i > 0; i--) {
     // Above the shelves there is always room. Lower down only where nobody has put any.
     const bay = random.chance(0.6) ? hall.takeBay() : undefined;
     const [wide, high] = [random.int(1, 3), random.int(1, 2)];

@@ -8,7 +8,8 @@ import { board, cord, PAINT, plain, put, turned, Workbench } from "./workshop.ts
 /** Half the width of the den between its walls, and how far back it goes. The line comes in at the origin and runs along -z. */
 const HALF = 6.6;
 export const DEN_LENGTH = 25;
-const BLOCK = 0.65;
+/** How big a block is, and half as long as it is. */
+export const BLOCK = 0.65;
 const ROWS = 7;
 const WALL = ROWS * BLOCK;
 /** Where blankets are held up from below. The first is what the line comes out next to. */
@@ -37,18 +38,28 @@ function blanket(left: number, right: number, near: number, far: number, layer: 
   return geometry;
 }
 
-/** All of the walls, block by block, as somebody small would lay them. */
-async function walls(random: Random): Promise<THREE.InstancedMesh> {
+export interface Laid {
+  at: THREE.Vector3;
+  turn: number;
+}
+/** Blocks where somebody small would lay them: most plain, some painted, hardly any quite straight. */
+export async function blockwork(places: readonly Laid[], random: Random): Promise<THREE.InstancedMesh> {
   const { parts } = await loadPart("brick");
-  const blocks: { matrix: THREE.Matrix4; color: THREE.Color; glyph: number }[] = [];
-  const lay = (x: number, y: number, z: number, turn: number) => {
-    const isPlain = random.chance(0.56);
-    blocks.push({
-      matrix: new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, turn + random.range(-0.025, 0.025), 0)), new THREE.Vector3(1, 1, 1)),
-      color: new THREE.Color(isPlain ? "#dcb98c" : random.pick([PAINT.red, PAINT.teal, PAINT.yellow, PAINT.cream, PAINT.blue, PAINT.cream])),
-      glyph: random.chance(0.3) ? glyphIndex(random.pick([..."ENVIOENVIOABGKMRSTUXYZ"])) : -1,
-    });
-  };
+  const mesh = new THREE.InstancedMesh(parts[0]!.geometry.clone(), parts[0]!.material, places.length);
+  const extra = new Float32Array(places.length * 2);
+  for (const [i, { at, turn }] of places.entries()) {
+    mesh.setMatrixAt(i, new THREE.Matrix4().makeRotationY(turn + random.range(-0.025, 0.025)).setPosition(at));
+    mesh.setColorAt(i, new THREE.Color(random.chance(0.56) ? "#dcb98c" : random.pick([PAINT.red, PAINT.teal, PAINT.yellow, PAINT.cream, PAINT.blue, PAINT.cream])));
+    extra.set([random.chance(0.3) ? glyphIndex(random.pick([..."ENVIOENVIOABGKMRSTUXYZ"])) : -1, 0.2], i * 2);
+  }
+  mesh.geometry.setAttribute("aExtra", new THREE.InstancedBufferAttribute(extra, 2));
+  mesh.castShadow = mesh.receiveShadow = true;
+  return mesh;
+}
+/** All of the walls. */
+function walls(random: Random): Promise<THREE.InstancedMesh> {
+  const places: Laid[] = [];
+  const lay = (x: number, y: number, z: number, turn: number) => places.push({ at: new THREE.Vector3(x, y, z), turn });
   for (let row = 0; row < ROWS; row++) {
     const y = (row + 0.5) * BLOCK;
     const stagger = row % 2 ? BLOCK : 0;
@@ -58,14 +69,7 @@ async function walls(random: Random): Promise<THREE.InstancedMesh> {
       if (!isInHole) lay(x, y, -DEN_LENGTH + random.range(-0.04, 0.05), Math.PI / 2);
     }
   }
-  const mesh = new THREE.InstancedMesh(parts[0]!.geometry.clone(), parts[0]!.material, blocks.length);
-  mesh.geometry.setAttribute("aExtra", new THREE.InstancedBufferAttribute(Float32Array.from(blocks.flatMap(({ glyph }) => [glyph, 0.2])), 2));
-  for (const [i, { matrix, color }] of blocks.entries()) {
-    mesh.setMatrixAt(i, matrix);
-    mesh.setColorAt(i, color);
-  }
-  mesh.castShadow = mesh.receiveShadow = true;
-  return mesh;
+  return blockwork(places, random);
 }
 
 /** Everything that lies about, because this is where they live when they can. */

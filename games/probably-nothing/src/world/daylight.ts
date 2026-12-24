@@ -52,6 +52,8 @@ const AHEAD = 7.5 * HALL_LENGTH;
 const SLACK = 0.26;
 /** Metres between the places where the line is measured for the shadow. */
 const SHADOW_STEP = 6;
+/** Where the house is in the pictures, in degrees. */
+const HOUSE_AT = -34;
 /** The windows of the house in its picture, in degrees, in the order they are lit in. The first is upstairs. */
 const WINDOWS_AT = [[-35.4, 18.5], [-42.3, 5.5], [-30, 5.6], [-38.4, 12.2], [-27.2, 5.6], [-22.5, 5.5], [-41, 17.5], [-24.1, 12.7]] as const satisfies { length: typeof WINDOWS };
 
@@ -152,6 +154,8 @@ const TWIGS = 10;
 const LEAVES_PER_TWIG = 34;
 const BARS = 48;
 const MOST_SPLASHES = 8;
+/** In square metres. A hole that is larger than this counts as one of this size for what the light in it does to the air and the room. */
+const ROOMY = 5;
 /** Half the width between the walls of a hall, about. */
 const HALF_HALL = 2.9;
 /** What nobody sees and the sun does: leaves and window bars, for the light on the floor to have a shape. */
@@ -175,13 +179,13 @@ export class Daylight {
   private readonly fill = new THREE.HemisphereLight("#fff", "#fff", 0);
   private readonly noise = noiseTexture();
   private readonly shaftUniforms = { ...daylightUniforms, uNoise: { value: this.noise }, uTime: { value: 0 }, uHaze: { value: 1 }, uEye: { value: new THREE.Vector3() } };
-  private readonly patchUniforms = { ...daylightUniforms, uGlowOnly: { value: 0 } };
+  private readonly patchUniforms = { ...daylightUniforms, uNoise: { value: this.noise }, uGlowOnly: { value: 0 } };
   private readonly viewUniforms = {
     ...lineUniforms,
     ...{ uSky: picture(), uNextSky: picture(), uFar: picture(), uHouse: picture(), uShrubs: picture(), uNear: picture(), uWindowView: picture(), uLampView: picture(), uMix: { value: 0 }, uTint: { value: new THREE.Color() }, uBright: { value: 1 } },
     ...{ uWindows: { value: WINDOWS_AT.map(([side, up]) => new THREE.Vector2(side, up)) }, uLamps: { value: new Float32Array(WINDOWS) }, uGardenLamps: { value: 0 }, uGateLamp: { value: 0 }, uSmoke: { value: 0 } },
     ...{ uContrast: { value: 1 }, uColor: { value: 1 }, uGlow: { value: 0 }, uGain: { value: new THREE.Color() }, uGlowColor: { value: new THREE.Color() }, uSunAt: { value: new THREE.Vector2() } },
-    ...{ uEye: this.shaftUniforms.uEye, uSunWay: { value: sunWay }, uIsWindow: { value: 0 }, uTime: this.shaftUniforms.uTime, uSunSide: { value: 60 }, uCurtain: { value: new THREE.Color() }, uRoom: { value: new THREE.Color() }, uSkyColor: { value: new THREE.Color() } },
+    ...{ uEye: this.shaftUniforms.uEye, uSunWay: { value: sunWay }, uIsWindow: { value: 0 }, uMiddle: { value: -24 }, uTime: this.shaftUniforms.uTime, uSunSide: { value: 60 }, uCurtain: { value: new THREE.Color() }, uRoom: { value: new THREE.Color() }, uSkyColor: { value: new THREE.Color() } },
   };
   private readonly outside = panels(this.viewUniforms);
   private readonly shafts: Shafts;
@@ -196,6 +200,7 @@ export class Daylight {
   private rooms: readonly THREE.Box3[] = [];
   /** There is no line, only `rooms`. */
   private staysInside = false;
+  private isAimed = false;
   private readonly gfx: Pick<Gfx, "quality" | "reducedMotion">;
   private readonly loaded = new Map<PictureId, THREE.Texture>();
   private openings: readonly Gap[] = [];
@@ -306,6 +311,13 @@ export class Daylight {
     fill.intensity = this.staysInside ? now.fill * 0.15 : now.fill;
 
     this.turnSun(dt, z);
+    const [window] = this.openings;
+    if (this.staysInside && window && !this.isAimed && dt > 0) {
+      // Whoever comes into a room sees the house in its window. After that it stays where it is.
+      const { x, z: far } = camera.position;
+      this.viewUniforms.uMiddle.value = HOUSE_AT - 2.2 * THREE.MathUtils.radToDeg(Math.atan2(window.x - x, far - window.z));
+      this.isAimed = true;
+    }
     this.showOutside(z);
     this.shine(z, camera.position);
     if (this.tier!.shadow) {
@@ -405,6 +417,8 @@ export class Daylight {
       size.set(width / 2, height / 2, sideInShader(side), isSun ? 1 : 0);
       if (isSun) light.set(now.sun.r, now.sun.g, now.sun.b).multiplyScalar(now.power * 0.38);
       else light.set(now.sky.r, now.sky.g, now.sky.b).multiplyScalar(now.skyPower * 0.6);
+      // Where a whole roof is missing there would be light in all of the air, and nothing else to see.
+      light.multiplyScalar(Math.min(1, ROOMY / (width * height)));
       if (isInside(shaft, eye)) shaftsAroundEye.add(shaft);
       else shafts.add(shaft);
       if (isSun) patches.add(shaft);
@@ -431,7 +445,7 @@ export class Daylight {
     line.toWorld(position, position);
     color.copy(this.now.sun);
     const through = Math.abs(side === "ahead" ? way.z : side === 0 ? way.y : way.x);
-    splash.power = this.now.power * width * height * through;
+    splash.power = this.now.power * Math.min(ROOMY, width * height) * through;
     splash.width = width;
     splash.length = (height * through) / Math.abs(isFloor ? way.y : way.x);
     this.splashes.push(splash);

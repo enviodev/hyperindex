@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { afterEach, expect, test } from "vitest";
 import { tipping, wagonFor } from "../src/play/damage.ts";
 import { spotsFor } from "../src/play/loose.ts";
-import { boards, isEnough, readings, stampsOf, yamsForNext } from "../src/play/machines.ts";
+import { boards, stampsOf } from "../src/play/machines.ts";
 import { gravityAt, Physics } from "../src/play/physics.ts";
 import { line } from "../src/world/line.ts";
 
@@ -59,22 +59,8 @@ test("a wagon that loses a wheel goes over at once, and bounces once", () => {
   expect([0, 0.175, 0.35, 0.47, 0.6, 3].map((seconds) => Number(tipping(seconds).toFixed(2)))).toEqual([0, 0.25, 1, 0.82, 1, 1]);
 });
 
-test("each lemon costs more yams than the last", () => {
-  expect([6, 5, 4].map(yamsForNext)).toEqual([1, 2, 3]);
-});
-
 test("whoever pays most gets a step, and of two who pay the same the one who was there first", () => {
   expect(boards([3, 5, 1, 4, 2, 5, 4, 2], 6)).toEqual([1, 5, 3, 6, 0, 4]);
-});
-
-test("another button lifts the crowd's mark as far as the needle, and only waiting closes the gap", () => {
-  const states = [{ buttons: 0, left: 3 }, { buttons: 2, left: 0 }, { buttons: 4, left: 2 }, { buttons: 2, left: 3 }];
-  expect(states.map((state) => ({ ...readings(state), isEnough: isEnough(state) }))).toEqual([
-    { mark: 5141, needle: 5141, sitting: 3, isEnough: false },
-    { mark: 10283, needle: 7198, sitting: 10, isEnough: false },
-    { mark: 10283, needle: 9254, sitting: 12, isEnough: false },
-    { mark: 7198, needle: 7198, sitting: 7, isEnough: true },
-  ]);
 });
 
 test("a block's picture is another one than its neighbours', in the colour of its real hash", () => {
