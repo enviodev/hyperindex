@@ -563,8 +563,7 @@ fn block_with_transactions() -> Value {
     })
 }
 
-#[test]
-fn a_block_becomes_the_rows_hypersync_answers_with() {
+fn read_rows(block: Value) -> BlockRows {
     let buffer = buffer();
     let built = buffer
         .shared()
@@ -573,12 +572,41 @@ fn a_block_becomes_the_rows_hypersync_answers_with() {
         .selection
         .build(&[0])
         .unwrap();
-    let rows = BlockRows::read(
+    BlockRows::read(
         10,
-        serde_json::from_value(block_with_transactions()).unwrap(),
+        serde_json::from_value(block).unwrap(),
         Some(&TransactionQuery::new(built)),
     )
-    .unwrap();
+    .unwrap()
+}
+
+/// Blocks of 2023 and before come without one.
+#[test]
+fn a_call_without_a_stack_height_is_as_deep_as_its_log_says() {
+    let mut block = block_with_transactions();
+    block["transactions"][2]["meta"]["logMessages"] = [
+        (hash(3), 1),
+        (TOKEN_PROGRAM.to_string(), 2),
+        (hash(3), 2),
+        (TOKEN_PROGRAM.to_string(), 3),
+        (TOKEN_PROGRAM.to_string(), 3),
+        (TOKEN_PROGRAM.to_string(), 2),
+        (TOKEN_PROGRAM.to_string(), 2),
+        (TOKEN_PROGRAM.to_string(), 1),
+    ]
+    .iter()
+    .map(|(program, depth)| format!("Program {program} invoke [{depth}]"))
+    .collect();
+    let without_heights = block.to_string().replace("stackHeight", "notServed");
+    assert_eq!(
+        read_rows(serde_json::from_str(&without_heights).unwrap()),
+        read_rows(block)
+    );
+}
+
+#[test]
+fn a_block_becomes_the_rows_hypersync_answers_with() {
+    let rows = read_rows(block_with_transactions());
 
     let token_program: Address = TOKEN_PROGRAM.parse().unwrap();
     let transfer = |path: &[u32], data: &[u8]| block::SelectedCall {

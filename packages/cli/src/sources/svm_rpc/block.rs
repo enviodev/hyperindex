@@ -243,7 +243,7 @@ impl BlockRows {
                 .with_context(|| format!("account index {position} is past the account keys"))
         };
 
-        let calls = calls_in_execution_order(message, meta);
+        let calls = calls_in_execution_order(message, meta, &keys);
         let mut selected = Vec::new();
         for (path, instruction) in &calls {
             let program = key(instruction.program_id_index)?;
@@ -394,8 +394,16 @@ fn address(text: &str) -> Result<Address> {
 fn calls_in_execution_order<'a>(
     message: &'a Message,
     meta: &'a TransactionMeta,
+    keys: &[&String],
 ) -> Vec<(Vec<u32>, &'a CompiledInstruction)> {
     let mut calls = Vec::new();
+    let mut inner_invocations = meta
+        .log_messages
+        .iter()
+        .flatten()
+        .take_while(|line| *line != LOG_TRUNCATED)
+        .filter_map(|line| invocation(line))
+        .filter(|(_, depth)| *depth > 1);
     for ((outer, position), instruction) in (0u32..).zip(0usize..).zip(&message.instructions) {
         calls.push((vec![outer], instruction));
         let inner = meta
@@ -406,7 +414,18 @@ fn calls_in_execution_order<'a>(
             .flat_map(|inner| &inner.instructions);
         let mut path = vec![outer];
         for instruction in inner {
-            let depth = instruction.stack_height.unwrap_or(2).max(2);
+            let depth = instruction
+                .stack_height
+                .or_else(|| {
+                    // Blocks of 2023 and before have no `stackHeight`, but the
+                    // log says how deep each call ran, in the same order.
+                    let program = keys.get(instruction.program_id_index)?;
+                    inner_invocations
+                        .find(|(invoked, _)| invoked == program)
+                        .map(|(_, depth)| depth)
+                })
+                .unwrap_or(2)
+                .max(2);
             // Back at a depth the last call ran at or below, this one is the
             // next sibling of the call there. Deeper, it is its caller's first.
             path.truncate(depth);
@@ -421,6 +440,16 @@ fn calls_in_execution_order<'a>(
         }
     }
     calls
+}
+
+/// What a provider ends a log with that it cut.
+const LOG_TRUNCATED: &str = "Log truncated";
+
+/// The program and the depth of the call that a `Program <id> invoke [<depth>]`
+/// line opens.
+fn invocation(line: &str) -> Option<(&str, usize)> {
+    let (program, depth) = line.strip_prefix("Program ")?.split_once(" invoke [")?;
+    Some((program, depth.strip_suffix(']')?.parse().ok()?))
 }
 
 /// The lines programs logged, each with the call that logged it. The runtime's
@@ -439,29 +468,24 @@ fn attribute_logs<'a, 'b>(
             (LogKind::Log, message)
         } else if let Some(message) = line.strip_prefix("Program data: ") {
             (LogKind::Data, message)
-        } else if line == "Log truncated" {
+        } else if line == LOG_TRUNCATED {
             // A line after it that still fit may be of a call whose `invoke`
             // didn't.
             break;
+        } else if let Some((program, depth)) = invocation(line) {
+            let before = remaining.clone();
+            let call = remaining
+                .find(|(path, invoked)| path.len() == depth && *invoked == program)
+                .map(|(path, _)| *path);
+            if call.is_none() {
+                remaining = before;
+            }
+            running.truncate(depth.saturating_sub(1));
+            running.push(call);
+            continue;
         } else {
             let mut words = line.split(' ');
             match (words.next(), words.next(), words.next()) {
-                (Some("Program"), Some(program), Some("invoke")) => {
-                    let depth = words
-                        .next()
-                        .and_then(|depth| depth.strip_prefix('[')?.strip_suffix(']')?.parse().ok())
-                        .unwrap_or(running.len() + 1);
-                    let before = remaining.clone();
-                    let call = remaining
-                        .find(|(path, invoked)| path.len() == depth && *invoked == program)
-                        .map(|(path, _)| *path);
-                    if call.is_none() {
-                        remaining = before;
-                    }
-                    running.truncate(depth.saturating_sub(1));
-                    running.push(call);
-                    continue;
-                }
                 (Some("Program"), Some(_), Some(outcome))
                     if outcome == "success" || outcome.starts_with("failed") =>
                 {

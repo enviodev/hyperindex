@@ -182,10 +182,11 @@ impl RequestPacer {
             |millis| millis as f64,
         );
         let is_worth_another = refused_for.max(pause) <= PATIENCE_MILLIS;
+        // Each `Retry-After` counts from the answer that named it.
+        if is_worth_another && (is_new || retry_after_millis.is_some()) {
+            adaptation.paused_until = adaptation.paused_until.max(now + pause);
+        }
         if is_new {
-            if is_worth_another {
-                adaptation.paused_until = now + pause;
-            }
             self.narrow(&mut state);
         }
         is_worth_another
@@ -302,6 +303,24 @@ mod tests {
                 ("a round answered again", 50),
             ]
         );
+    }
+
+    /// Two requests of one burst are refused half a second apart, each naming
+    /// how long to wait.
+    #[tokio::test]
+    async fn every_refusal_is_waited_out_but_a_burst_narrows_once() {
+        let clock = VirtualClock::new(1);
+        let pacer = RequestPacer::adaptive(100, Arc::new(clock.clone()));
+        let sent = pacer.turn().await.narrowings;
+        pacer.refused(sent, Some(1_000));
+        advance(&clock, 500.);
+        pacer.refused(sent, Some(2_000));
+        let mut free = Vec::new();
+        for millis in [500., 1_499., 1.] {
+            advance(&clock, millis);
+            free.push(free_turns(&pacer).len());
+        }
+        assert_eq!(free, vec![0, 0, 7]);
     }
 
     #[test]
