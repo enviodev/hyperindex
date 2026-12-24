@@ -67,7 +67,10 @@ export class MarbleMachine extends Machine {
   private sinceRing = 9;
   private sinceLanded = 0;
 
-  static async load(sounds: MachineSounds): Promise<MarbleMachine> {
+  /** How far things shake, squash and swing: 0 for whoever asked for less of that. */
+  private readonly sway: number;
+
+  static async load(sounds: MachineSounds, isCalm = false): Promise<MarbleMachine> {
     await document.fonts.load(`400 40px ${FONTS.hand}`);
     const still = new Workbench("marble machine");
     // A groove for what comes out, with a lip so that nothing rolls off.
@@ -104,14 +107,15 @@ export class MarbleMachine extends Machine {
     const digit = new Workbench("one").add("matt", put(board(0.03, DIGIT.high, 0.004, 0.0015), 0, -DIGIT.high / 2, 0), "#d1402f").add("matt", put(board(0.026, 0.05, 0.004, 0.0015), -0.019, -0.021, 0, { lean: -0.85 }), "#d1402f");
     const marble = (i: number) => new Workbench(`marble ${i}`).add("gloss", plain(new THREE.SphereGeometry(MARBLE, 28, 18)), COLORS[i % COLORS.length]).add("gloss", put(plain(new THREE.TorusGeometry(MARBLE - 0.004, 0.0075, 8, 30)), 0, 0, 0, { tilt: 0.5, turn: 0.4 }), "#fff6df").glue();
     const heaped = new Workbench("heaped marble").add("gloss", plain(new THREE.SphereGeometry(MARBLE, 18, 12)));
-    return new MarbleMachine(sounds, {
+    return new MarbleMachine(sounds, isCalm, {
       still: await still.glue(), body: await body.glue(), eyes: await eyes.glue(), pupils: await pupils.glue(), bell: await bell.glue(),
       upper: await limb("upper arm"), lower: await limb("lower arm"), hand: await hand.glue(), digit: await digit.glue(),
       marbles: await Promise.all(Array.from({ length: RINGS }, (_, i) => marble(i))), heaped: (await heaped.glue()).children[0] as THREE.Mesh,
     });
   }
-  private constructor(sounds: MachineSounds, made: Record<"still" | "body" | "eyes" | "pupils" | "bell" | "upper" | "lower" | "hand" | "digit", THREE.Group> & { marbles: THREE.Group[]; heaped: THREE.Mesh }) {
+  private constructor(sounds: MachineSounds, isCalm: boolean, made: Record<"still" | "body" | "eyes" | "pupils" | "bell" | "upper" | "lower" | "hand" | "digit", THREE.Group> & { marbles: THREE.Group[]; heaped: THREE.Mesh }) {
     super(sounds);
+    this.sway = isCalm ? 0 : 1;
     this.group.add(made.still);
     this.heap = new Heap(made.heaped);
     const glass = new THREE.Mesh(new THREE.SphereGeometry(GLOBE.radius, 40, 28), glassMaterial());
@@ -202,9 +206,9 @@ export class MarbleMachine extends Machine {
     if (this.marbles.every(({ hasLanded }) => hasLanded)) this.count(dt);
     this.heap.update(dt);
     const { bell, body, sinceRing } = this;
-    bell.rotation.z = Math.sin(sinceRing * 34) * 0.13 * Math.exp(-sinceRing * 6);
+    bell.rotation.z = Math.sin(sinceRing * 34) * 0.13 * this.sway * Math.exp(-sinceRing * 6);
     // It gulps, and is taller for a moment as the marble comes out.
-    const squash = -0.07 * hop(sinceRing, 0.16, 1) + 0.05 * hop(sinceRing - 0.16, 0.24, 1);
+    const squash = this.sway * (-0.07 * hop(sinceRing, 0.16, 1) + 0.05 * hop(sinceRing - 0.16, 0.24, 1));
     body.scale.set(1 - squash * 0.6, 1 + squash, 1 - squash * 0.6);
     this.look(dt);
     this.moveArm(dt);
@@ -275,7 +279,7 @@ export class MarbleMachine extends Machine {
     const to = isWriting ? HAND.page.clone().setY(HAND.page.y - DIGIT.high * smoothstep(COUNTS.writes, COUNTS.written, now)) : this.isWaitingForMore ? HAND.nearly : HAND.idle;
     const rate = isWriting ? 11 : this.isWaitingForMore ? 3 : 14;
     for (const axis of ["x", "y", "z"] as const) reach[axis] = approach(reach[axis], to[axis], rate, dt);
-    if (!isWriting && this.isWaitingForMore) reach.y += Math.sin(this.time * 9) * 0.0012;
+    if (!isWriting && this.isWaitingForMore) reach.y += Math.sin(this.time * 9) * 0.0012 * this.sway;
     arm.hand.position.copy(reach);
     const wrist = reach.clone().add(new THREE.Vector3(-0.03, 0.1, 0));
     const across = wrist.clone().sub(SHOULDER);

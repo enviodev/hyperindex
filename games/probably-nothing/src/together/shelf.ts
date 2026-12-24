@@ -79,7 +79,7 @@ export class LampShelf {
     this.card = new THREE.Mesh(new THREE.PlaneGeometry(0.4, (0.4 * POSTCARD_SIZE.height) / POSTCARD_SIZE.width), toyMaterial({ roughness: 0.9, side: THREE.DoubleSide, emissive: "#ffffff", emissiveIntensity: 0 }));
     this.card.position.set(0.12, 0.125, 0.09);
     this.card.rotation.set(-0.2, 0, -0.02);
-    this.card.castShadow = true;
+    this.card.castShadow = this.card.receiveShadow = true;
     this.cardNote = sign(SLIPS.postcard, 0.34);
     this.cardNote.position.set(0.09, -0.035, 0.204);
     this.card.visible = this.cardNote.visible = false;
@@ -105,7 +105,7 @@ export class LampShelf {
       mouth.position.set(0, 0.075, 0.02);
       const top = new THREE.Mesh(new THREE.SphereGeometry(0.026, 16, 10), brass);
       top.position.y = 0.162;
-      for (const part of [pipe, foot, top]) part.castShadow = true;
+      for (const part of [pipe, foot, mouth, top]) part.castShadow = part.receiveShadow = true;
       whistle.add(pipe, foot, mouth, top);
       whistle.position.set(0.46, 0.013, 0.1);
       const whistleNote = sign(SLIPS.whistle, 0.3);

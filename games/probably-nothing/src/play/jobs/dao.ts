@@ -15,8 +15,8 @@ class Bell extends TrayJob<MarbleMachine> {
   private get bell() {
     return this.machine.grips[0]!;
   }
-  protected build({ services }: Ride): Promise<MarbleMachine> {
-    return MarbleMachine.load(services.audio);
+  protected build({ services: { audio, gfx } }: Ride): Promise<MarbleMachine> {
+    return MarbleMachine.load(audio, gfx.reducedMotion);
   }
   protected open(): void {
     this.machine.open();

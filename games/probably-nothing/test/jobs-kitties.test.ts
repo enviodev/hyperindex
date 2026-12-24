@@ -1,6 +1,9 @@
 import * as THREE from "three";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { SixPlaces } from "../src/play/machines.ts";
+import type { Ride } from "../src/ride/ride.ts";
+import { Cats } from "../src/ride/set-pieces-early.ts";
+import { HALL_LENGTH } from "../src/world/hall-light.ts";
 import { paperOnly } from "./paper-only.ts";
 
 const DT = 1 / 30;
@@ -60,4 +63,23 @@ test("somebody who goes on without it leaves the box gone, whatever was in the a
   };
   const gone = { bid: 3, aboard: ["cat 5", "cat 4", "cat 4", "cat 3", "cat 3", "envelope 3"], canPay: false, isOver: true };
   expect([await left(0.4), await left(1.2), await left(3)]).toEqual([gone, gone, gone]);
+});
+
+test("a cat on the line gives way to a wagon whose lamp is not on it", () => {
+  const cats = new Cats({ parts: [] } as unknown as ConstructorParameters<typeof Cats>[0]);
+  const brakes = new Map<string, number>();
+  const audio = { read: () => {}, meow: () => {}, scrape: () => {} };
+  const ride = { z: 0, fast: false, scene: new THREE.Scene(), brakes, services: { audio }, cart: { lights: () => 0 }, isClaimed: () => false };
+  cats.start(ride as unknown as Ride);
+  let standing = 0;
+  let longest = 0;
+  const end = -30 * HALL_LENGTH;
+  for (let i = 0; i < 1200 / DT && ride.z > end; i++) {
+    cats.update(ride as unknown as Ride, DT);
+    const speed = 4 * brakes.get("cats")!;
+    ride.z -= speed * DT;
+    standing = speed === 0 ? standing + DT : 0;
+    longest = Math.max(longest, standing);
+  }
+  expect({ isThrough: ride.z <= end, standsUnderFiveSeconds: longest < 5 }).toEqual({ isThrough: true, standsUnderFiveSeconds: true });
 });

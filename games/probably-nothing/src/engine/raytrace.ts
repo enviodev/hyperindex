@@ -175,6 +175,7 @@ export class Raytrace {
   async compile(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera): Promise<void> {
     scene.traverse((object) => {
       const { material } = object as { material?: THREE.Material | THREE.Material[] };
+      object.receiveShadow = true;
       for (const one of material ? [material].flat() : []) if (!one.transparent) writeSurface(one);
     });
     // Which shader a material gets depends on where it is drawn.
@@ -221,6 +222,8 @@ export class Raytrace {
       if (object instanceof THREE.Light) object.layers.enable(SEE_THROUGH_LAYER);
       const { material } = object as { material?: THREE.Material | THREE.Material[] };
       if (!material) return;
+      // The sun is outside. Whatever took no shadow would have it through the wall.
+      object.receiveShadow = true;
       const materials = Array.isArray(material) ? material : [material];
       if (materials.some((one) => one.transparent)) {
         if (!object.layers.test(this.defaultLayers)) return;

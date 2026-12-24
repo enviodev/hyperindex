@@ -21,7 +21,8 @@ const EMPTY = { apart: 0.112, radius: 0.047 };
 const COIN_Z = FRONT + 0.008;
 const seat = (middle: number, i: number, { apart }: { apart: number } = LINE) => middle + (i - (OWNERS - 1) / 2) * apart;
 
-const SCAN_SECONDS = 0.42;
+/** However fast somebody presses, the light goes by at most twice a second. */
+const SCAN_SECONDS = 0.5;
 const POP_SECONDS = 0.5;
 /** Seconds after the last copy has come up. */
 const SHOW = { first: 0.45, next: 0.36, label: 1.95, over: 3.1 };

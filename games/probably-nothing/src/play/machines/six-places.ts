@@ -58,8 +58,11 @@ export class SixPlaces extends Machine {
   bid = FIRST_BID;
   private sinceBid = 9;
 
+  /** How far things shake, squash and swing: 0 for whoever asked for less of that. */
+  private readonly sway: number;
+
   /** `number` is that of the real block. */
-  static async load(sounds: MachineSounds, number: number): Promise<SixPlaces> {
+  static async load(sounds: MachineSounds, number: number, isCalm = false): Promise<SixPlaces> {
     await document.fonts.load(`400 40px ${FONTS.hand}`);
     const still = new Workbench("six places");
     // What the rope starts from.
@@ -88,7 +91,7 @@ export class SixPlaces extends Machine {
       return bench.glue();
     };
     const own = (i: number) => pile(1, new Workbench(`own button ${i}`), [PAINT.yellow]);
-    return new SixPlaces(sounds, number, {
+    return new SixPlaces(sounds, number, isCalm, {
       still: await still.glue(), box: await box.glue(), envelope: await envelopeOf(), first: await own(0),
       given: await Promise.all(Array.from({ length: GIVEN }, (_, i) => own(i + 1))),
       cats: await Promise.all(CATS.map(async (bid, i) => {
@@ -99,8 +102,9 @@ export class SixPlaces extends Machine {
       })),
     });
   }
-  private constructor(sounds: MachineSounds, number: number, made: Record<"still" | "box" | "envelope" | "first", THREE.Group> & { given: THREE.Group[]; cats: Rider[] }) {
+  private constructor(sounds: MachineSounds, number: number, isCalm: boolean, made: Record<"still" | "box" | "envelope" | "first", THREE.Group> & { given: THREE.Group[]; cats: Rider[] }) {
     super(sounds);
+    this.sway = isCalm ? 0 : 1;
     this.group.add(made.still);
     const label = (text: string, size: number, width: number, height: number, on: THREE.Object3D, [x, y, z]: readonly [number, number, number], background: string = "#f8efd6") => {
       const made = new Label([{ text, size, font: FONTS.hand, weight: 400 }], width, height, { background, ink: "#2e2018" }, 0.14);
@@ -243,7 +247,7 @@ export class SixPlaces extends Machine {
     const { box } = this;
     // Off the tray first, and then away down the line, swinging.
     box.position.set(BOX.x, 0.06 * smoothstep(0, 0.12, gone), BOX.z - gone ** 2.2 * (ROPE.metres - 1));
-    box.rotation.x = Math.sin(gone * 14) * 0.07 * smoothstep(0, 0.1, gone);
+    box.rotation.x = Math.sin(gone * 14) * 0.07 * this.sway * smoothstep(0, 0.1, gone);
     box.visible = gone < 1;
     if (at(LEAVES.over)) this.begin("gone");
   }
@@ -254,7 +258,7 @@ export class SixPlaces extends Machine {
     paper.position.y = this.bid * BUTTON.high + up;
     const isSad = this.doing === "asking" && sinceBid > 1;
     paper.rotation.x = approach(paper.rotation.x, isSad ? 0.2 : -0.1, 6, dt);
-    paper.rotation.z = this.doing === "leaving" && this.since < LEAVES.in ? Math.sin(this.time * 14) * 0.07 : approach(paper.rotation.z, 0, 8, dt);
+    paper.rotation.z = this.doing === "leaving" && this.since < LEAVES.in ? Math.sin(this.time * 14) * 0.07 * this.sway : approach(paper.rotation.z, 0, 8, dt);
   }
   private turnHead({ head }: Rider, i: number, dt: number): void {
     const isLast = i === LAST;

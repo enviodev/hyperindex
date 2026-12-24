@@ -27,6 +27,7 @@ export class Lantern {
       const mesh = new THREE.Mesh(geometry, material);
       mesh.position.y = y;
       mesh.castShadow = material === TIN;
+      mesh.receiveShadow = true;
       this.group.add(mesh);
     };
     this.glass = new THREE.MeshBasicMaterial();
@@ -94,7 +95,9 @@ export function tagLines(lamp: Lamp): TextLine[] {
 /** A paper tag. `width` is in metres. */
 export function paperTag(lines: TextLine[], width: number, ratio = 0.42): THREE.Mesh<THREE.PlaneGeometry, THREE.MeshStandardMaterial> {
   const map = plateTexture(lines, 640, Math.round(640 * ratio), { background: "#e9d6ab", ink: "#2b2320", border: "#c9a86a", wear: 0.15 }, lines.length);
-  return new THREE.Mesh(new THREE.PlaneGeometry(width, width * ratio), toyMaterial({ map, roughness: 0.9, side: THREE.DoubleSide, emissiveMap: map, emissive: "#ffe9c8", emissiveIntensity: 0.14 }));
+  const tag = new THREE.Mesh(new THREE.PlaneGeometry(width, width * ratio), toyMaterial({ map, roughness: 0.9, side: THREE.DoubleSide, emissiveMap: map, emissive: "#ffe9c8", emissiveIntensity: 0.14 }));
+  tag.receiveShadow = true;
+  return tag;
 }
 /** Writes something else on it. */
 export function rewrite(tag: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshStandardMaterial>, lines: TextLine[]): void {
