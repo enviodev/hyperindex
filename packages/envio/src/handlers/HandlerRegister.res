@@ -205,61 +205,6 @@ let isPlainObject = (value: unknown) =>
 
 // --- onEvent, onInstruction and contractRegister ---
 
-// `{_gte?}`, strict: `_lte` and `_every` are `onBlock` concepts.
-type eventBlockRange = {_gte: option<int>}
-let eventBlockRangeSchema: S.t<eventBlockRange> = S.object(s => {
-  _gte: s.field("_gte", S.option(S.int)),
-})->S.strict
-
-// The `_gte` of an EVM or Fuel `where`'s `block` filter.
-let extractStartBlock = (
-  where: unknown,
-  ~onEventBlockFilterSchema: S.t<option<unknown>>,
-  ~contractName: string,
-): option<int> =>
-  try {
-    switch where->S.parseOrThrow(onEventBlockFilterSchema) {
-    | None => None
-    | Some(inner) => (inner->S.parseOrThrow(eventBlockRangeSchema))._gte
-    }
-  } catch {
-  | S.Raised(exn) =>
-    JsError.throwWithMessage(
-      `Invalid where configuration for ${contractName}. \`block\` filter is invalid: ${exn
-        ->Utils.prettifyExn
-        ->(
-          Utils.magic: exn => string
-        )}. Only \`_gte\` is supported on event filters. Use \`indexer.onBlock\` for \`_lte\` or \`_every\`.`,
-    )
-  }
-
-// `{slot: {_gte?}}`, strict at both levels.
-type svmBlockFilter = {slot?: eventBlockRange}
-let svmBlockFilterSchema: S.t<svmBlockFilter> = S.object(s => {
-  slot: ?s.field("slot", S.option(eventBlockRangeSchema)),
-})->S.strict
-
-// The `_gte` of an `onInstruction` `where`'s `block` filter.
-let extractSvmStartBlock = (where: unknown, ~contractName, ~eventName): option<int> =>
-  switch where->(Utils.magic: unknown => dict<unknown>)->Dict.get("block") {
-  | None => None
-  | Some(block) =>
-    let filter = try block->S.parseOrThrow(svmBlockFilterSchema) catch {
-    | S.Raised(exn) =>
-      JsError.throwWithMessage(
-        `Invalid where configuration for the "${eventName}" instruction on program "${contractName}". The "block" filter is invalid: ${exn
-          ->Utils.prettifyExn
-          ->(
-            Utils.magic: exn => string
-          )}. Only \`_gte\` is supported on instruction filters. Use \`indexer.onSlot\` for \`_lte\` or \`_every\`.`,
-      )
-    }
-    switch filter.slot {
-    | Some({_gte}) => _gte
-    | None => None
-    }
-  }
-
 // What `chain.<Contract>.addresses` returns: a Proxy whose traps throw on any
 // access, so the only non-throwing use is passing it straight through as a
 // param filter value, where `whereDataWithAddresses` finds it by identity.
@@ -293,6 +238,32 @@ let toWhereData: (unknown, unknown, unknown) => unknown = %raw(`
   }
 `)
 
+// Throws on an undefined anywhere inside a `where`, usually a lookup that
+// missed: read as an absent key, it would let everything through. Only
+// JavaScript tells the two apart. `probe` throws when read, so it's skipped.
+let refuseUndefined: (unknown, ~invalid: string, ~probe: unknown) => unit = %raw(`
+  function (where, invalid, probe) {
+    function check(value, path) {
+      if (value === undefined) {
+        throw new Error(
+          invalid + "\`" + path + "\` is undefined, which would filter nothing. " +
+          "Give it a value, or leave it out to match any."
+        );
+      }
+      if (value === null || typeof value !== "object" || value === probe) return;
+      if (Array.isArray(value)) {
+        for (var i = 0; i < value.length; i++) check(value[i], path + "[" + i + "]");
+      } else {
+        Object.keys(value).forEach(function (key) {
+          check(value[key], path === "" ? key : path + "." + key);
+        });
+      }
+    }
+    // A callback that returned nothing has an error of its own.
+    if (where !== undefined) check(where, "");
+  }
+`)
+
 let plainData = value => toWhereData(value, %raw(`undefined`), %raw(`undefined`))
 
 // The addresses probe becomes `{"$addressesOf": "<Contract>"}`.
@@ -301,12 +272,7 @@ let whereDataWithAddresses = (value, ~probe, ~contractName) =>
 
 // Runs an EVM or Fuel `where` for one chain. A callback is handed the chain
 // with `chain.<Contract>.addresses`; a static value applies to every chain.
-let evaluateWhere = (
-  where: unknown,
-  ~config: Config.t,
-  ~contractName,
-  ~chainId,
-): Core.chainWhere => {
+let evaluateWhere = (where: unknown, ~contractName, ~eventName, ~chainId): Core.chainWhere => {
   let probe = makeAddressesProbe(~contractName)
   let readsAddresses = ref(false)
   let value = if typeof(where) === #function {
@@ -334,29 +300,24 @@ let evaluateWhere = (
   } else {
     where
   }
+  value->refuseUndefined(
+    ~invalid=`Invalid where configuration for the "${eventName}" event on contract "${contractName}". `,
+    ~probe,
+  )
   {
     chainId,
     value: value->whereDataWithAddresses(~probe, ~contractName),
-    startBlock: ?(
-      isPlainObject(value)
-        ? value->extractStartBlock(
-            ~onEventBlockFilterSchema=config.ecosystem.onEventBlockFilterSchema,
-            ~contractName,
-          )
-        : None
-    ),
     readsAddresses: readsAddresses.contents,
   }
 }
 
 // An `onInstruction` `where` is a static value.
 let svmChainWhere = (where: unknown, ~contractName, ~eventName, ~chainId): Core.chainWhere => {
-  chainId,
-  value: where->plainData,
-  startBlock: ?(
-    isPlainObject(where) ? where->extractSvmStartBlock(~contractName, ~eventName) : None
-  ),
-  readsAddresses: false,
+  where->refuseUndefined(
+    ~invalid=`Invalid where configuration for the "${eventName}" instruction on program "${contractName}". `,
+    ~probe=%raw(`undefined`),
+  )
+  {chainId, value: where->plainData, readsAddresses: false}
 }
 
 let declaresEvent = (chainConfig: Config.chain, ~contractName, ~eventName) =>
@@ -387,7 +348,7 @@ let addOnEventRegistration = (
       ->Array.map(chainConfig =>
         switch config.ecosystem.name {
         | Svm => where->svmChainWhere(~contractName, ~eventName, ~chainId=chainConfig.id)
-        | Evm | Fuel => where->evaluateWhere(~config, ~contractName, ~chainId=chainConfig.id)
+        | Evm | Fuel => where->evaluateWhere(~contractName, ~eventName, ~chainId=chainConfig.id)
         }
       )
     )
@@ -466,7 +427,9 @@ let blockRangeSchema: S.t<blockRange> = S.object(s => {
 
 let defaultBlockRange: blockRange = {_gte: None, _lte: None, _every: 1}
 
-let extractRange = (filter: unknown, ~name, ~ecosystem: Ecosystem.t): blockRange =>
+let extractRange = (filter: unknown, ~name, ~ecosystem: Ecosystem.t): blockRange => {
+  let invalid = `\`indexer.${ecosystem.onBlockMethodName}("${name}")\` \`where\` returned an invalid filter: `
+  filter->refuseUndefined(~invalid, ~probe=%raw(`undefined`))
   try {
     switch filter->S.parseOrThrow(ecosystem.onBlockFilterSchema) {
     | None => defaultBlockRange
@@ -474,12 +437,9 @@ let extractRange = (filter: unknown, ~name, ~ecosystem: Ecosystem.t): blockRange
     }
   } catch {
   | S.Raised(exn) =>
-    JsError.throwWithMessage(
-      `\`indexer.${ecosystem.onBlockMethodName}("${name}")\` \`where\` returned an invalid filter: ${exn
-        ->Utils.prettifyExn
-        ->(Utils.magic: exn => string)}`,
-    )
+    JsError.throwWithMessage(invalid ++ exn->Utils.prettifyExn->(Utils.magic: exn => string))
   }
+}
 
 // The argument of the `indexer.onBlock` / `onSlot` / `onTransaction` `where`.
 type onBlockWhereArgs = {chain: unknown}
@@ -661,6 +621,10 @@ let registerOnTransaction = (
         if result === %raw(`false`) {
           None
         } else if result === %raw(`true`) || isPlainObject(result) {
+          result->refuseUndefined(
+            ~invalid=`\`indexer.onTransaction("${name}")\` \`where\` returned an invalid filter for chain ${chainId->ChainId.toString}: `,
+            ~probe=%raw(`undefined`),
+          )
           Some(
             (
               {

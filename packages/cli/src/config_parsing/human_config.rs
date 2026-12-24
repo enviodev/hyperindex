@@ -64,9 +64,9 @@ type ChainId = u64;
 /// stays unresolved here. It's resolved once at runtime, right before the
 /// indexer's first-ever persisted state is written, and never re-resolved
 /// on a normal resume.
-/// Note: this repo's `-r`/`--restart` CLI flag wipes the DB and re-deploys
+/// Note: this repo's `--restart` CLI flag wipes the DB and re-deploys
 /// from scratch, so it re-resolves "latest" too. "Resume" here means the
-/// opposite: recovering from a crash or process restart without `-r`.
+/// opposite: recovering from a crash or process restart without `--restart`.
 #[derive(Debug, Serialize, Clone, Copy, PartialEq, JsonSchema)]
 #[serde(untagged)]
 pub(crate) enum StartBlock {
@@ -499,6 +499,16 @@ impl HumanConfig {
     }
 }
 
+// `url: ${RPC_URL:-}` with the variable unset leaves an empty YAML value,
+// which is null rather than an empty string. Accept it so the entry can be
+// dropped during resolution instead of failing to deserialize.
+fn deserialize_null_as_empty<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Option::<String>::deserialize(deserializer).map(Option::unwrap_or_default)
+}
+
 pub(crate) mod evm {
     use super::{ChainContract, ChainId, GlobalContract, StartBlock};
     use crate::config_parsing::human_config::{BaseConfig, BytesType};
@@ -749,16 +759,6 @@ pub(crate) mod evm {
         Realtime,
     }
 
-    // `url: ${RPC_URL:-}` with the variable unset leaves an empty YAML value,
-    // which is null rather than an empty string. Accept it so the entry can be
-    // dropped during resolution instead of failing to deserialize.
-    fn deserialize_null_as_empty<'de, D>(deserializer: D) -> Result<String, D::Error>
-    where
-        D: serde::Deserializer<'de>,
-    {
-        Option::<String>::deserialize(deserializer).map(Option::unwrap_or_default)
-    }
-
     #[derive(Debug, Serialize, Deserialize, Clone, PartialEq, JsonSchema)]
     #[serde(deny_unknown_fields)]
     pub(crate) struct Rpc {
@@ -766,7 +766,7 @@ pub(crate) mod evm {
             description = "The RPC endpoint URL. An entry whose url is empty, for example \
                            `${RPC_URL:-}` with the variable unset, is ignored."
         )]
-        #[serde(deserialize_with = "deserialize_null_as_empty")]
+        #[serde(deserialize_with = "super::deserialize_null_as_empty")]
         pub url: String,
         #[schemars(
             description = "Determines if this RPC is for historical sync, real-time chain \
@@ -880,7 +880,7 @@ pub(crate) mod evm {
                            indexer is first deployed. Once resolved, the concrete block is \
                            persisted and reused every time the indexer resumes normally (for \
                            example recovering from a crash), so downtime is backfilled instead \
-                           of skipped. Running `envio start`/`dev` with -r (--restart) resets \
+                           of skipped. Running `envio start`/`dev` with --restart resets \
                            this like any other config change: \"latest\" resolves again, \
                            against the head at that time."
         )]
@@ -1034,7 +1034,7 @@ pub(crate) mod fuel {
                            indexer is first deployed. Once resolved, the concrete block is \
                            persisted and reused every time the indexer resumes normally (for \
                            example recovering from a crash), so downtime is backfilled instead \
-                           of skipped. Running `envio start`/`dev` with -r (--restart) resets \
+                           of skipped. Running `envio start`/`dev` with --restart resets \
                            this like any other config change: \"latest\" resolves again, \
                            against the head at that time."
         )]
@@ -1193,6 +1193,65 @@ pub(crate) mod svm {
     }
 
     #[derive(Debug, Serialize, Deserialize, Clone, PartialEq, JsonSchema)]
+    #[serde(rename_all = "lowercase")]
+    pub(crate) enum For {
+        #[schemars(description = "Use RPC as a backup for HyperSync, when it stalls or fails.")]
+        Fallback,
+    }
+
+    #[derive(Debug, Serialize, Deserialize, Clone, PartialEq, JsonSchema)]
+    #[serde(deny_unknown_fields)]
+    pub(crate) struct Rpc {
+        #[schemars(
+            description = "The RPC endpoint URL. An entry whose url is empty, for example \
+                           `${RPC_URL:-}` with the variable unset, is ignored."
+        )]
+        #[serde(deserialize_with = "super::deserialize_null_as_empty")]
+        pub url: String,
+        #[serde(rename = "for")]
+        #[schemars(
+            description = "What the RPC is used for. Always \"fallback\": HyperSync stays the \
+                           main data-source."
+        )]
+        pub source_for: For,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[schemars(
+            description = "Optional HTTP headers sent with every request to this RPC endpoint, \
+                           e.g. an Authorization bearer token for gated endpoints. Values support \
+                           ${ENV_VAR} interpolation."
+        )]
+        pub headers: Option<std::collections::BTreeMap<String, String>>,
+    }
+
+    #[derive(Debug, Serialize, Deserialize, Clone, PartialEq, JsonSchema)]
+    #[serde(
+        untagged,
+        expecting = "`rpc` of a Solana chain takes a URL, an entry, or a list of entries. Each \
+                     entry has a `url`, `for: fallback` and optional `headers`. `for` is \
+                     required, and `fallback` is its only value: the RPC steps in when HyperSync \
+                     stalls or fails"
+    )]
+    pub(crate) enum RpcSelection {
+        Url(String),
+        Single(Rpc),
+        List(Vec<Rpc>),
+    }
+
+    impl RpcSelection {
+        pub(crate) fn into_list(self) -> Vec<Rpc> {
+            match self {
+                RpcSelection::Url(url) => vec![Rpc {
+                    url,
+                    source_for: For::Fallback,
+                    headers: None,
+                }],
+                RpcSelection::Single(rpc) => vec![rpc],
+                RpcSelection::List(rpcs) => rpcs,
+            }
+        }
+    }
+
+    #[derive(Debug, Serialize, Deserialize, Clone, PartialEq, JsonSchema)]
     #[serde(deny_unknown_fields)]
     pub(crate) struct Chain {
         #[schemars(
@@ -1210,17 +1269,18 @@ pub(crate) mod svm {
         pub skip: Option<bool>,
         #[serde(skip_serializing_if = "Option::is_none")]
         #[schemars(
-            description = "RPC endpoint URL for the Svm cluster. Accepted but unused: instruction \
-                           sync is served by HyperSync."
+            description = "RPC endpoints to fall back to when HyperSync stalls or fails: a URL, \
+                           a configuration, or a list of configurations. Every slot is read with a `getBlock` request, so HyperSync stays the main \
+                           data-source."
         )]
-        pub rpc: Option<String>,
+        pub rpc: Option<RpcSelection>,
         #[schemars(
             description = "The slot at which the indexer should start ingesting data, or \
                            \"latest\" to start from the chain's current slot when the indexer \
                            is first deployed. Once resolved, the concrete slot is persisted and \
                            reused every time the indexer resumes normally (for example \
                            recovering from a crash), so downtime is backfilled instead of \
-                           skipped. Running `envio start`/`dev` with -r (--restart) resets this \
+                           skipped. Running `envio start`/`dev` with --restart resets this \
                            like any other config change: \"latest\" resolves again, against the \
                            head at that time."
         )]

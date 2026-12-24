@@ -470,7 +470,7 @@
           "minimum": 0
         },
         "start_block": {
-          "description": "The block at which the indexer should start ingesting data, or \"latest\" to start from the chain's current head block when the indexer is first deployed. Once resolved, the concrete block is persisted and reused every time the indexer resumes normally (for example recovering from a crash), so downtime is backfilled instead of skipped. Running `envio start`/`dev` with -r (--restart) resets this like any other config change: \"latest\" resolves again, against the head at that time.",
+          "description": "The block at which the indexer should start ingesting data, or \"latest\" to start from the chain's current head block when the indexer is first deployed. Once resolved, the concrete block is persisted and reused every time the indexer resumes normally (for example recovering from a crash), so downtime is backfilled instead of skipped. Running `envio start`/`dev` with --restart resets this like any other config change: \"latest\" resolves again, against the head at that time.",
           "$ref": "#/$defs/StartBlock"
         },
         "end_block": {
@@ -660,7 +660,7 @@
       ]
     },
     "StartBlock": {
-      "description": "A chain's configured start block: either a concrete block number or the\nliteral \"latest\". Config parsing never touches the network, so `Latest`\nstays unresolved here. It's resolved once at runtime, right before the\nindexer's first-ever persisted state is written, and never re-resolved\non a normal resume.\nNote: this repo's `-r`/`--restart` CLI flag wipes the DB and re-deploys\nfrom scratch, so it re-resolves \"latest\" too. \"Resume\" here means the\nopposite: recovering from a crash or process restart without `-r`.",
+      "description": "A chain's configured start block: either a concrete block number or the\nliteral \"latest\". Config parsing never touches the network, so `Latest`\nstays unresolved here. It's resolved once at runtime, right before the\nindexer's first-ever persisted state is written, and never re-resolved\non a normal resume.\nNote: this repo's `--restart` CLI flag wipes the DB and re-deploys\nfrom scratch, so it re-resolves \"latest\" too. \"Resume\" here means the\nopposite: recovering from a crash or process restart without `--restart`.",
       "anyOf": [
         {
           "type": "integer",

@@ -180,7 +180,6 @@ describe("Chain-scoped rollback", () => {
           reply: Respond({
             items: [setEntities(~block=101, ~counter=137n)],
             latestFetchedBlockNumber: 101,
-            latestFetchedBlockHash: "0x0101",
           }),
         },
       ])
@@ -191,7 +190,6 @@ describe("Chain-scoped rollback", () => {
           reply: Respond({
             items: [setEntities(~block=101, ~counter=1n)],
             latestFetchedBlockNumber: 101,
-            latestFetchedBlockHash: "0x0101",
           }),
         },
       ])
@@ -205,28 +203,24 @@ describe("Chain-scoped rollback", () => {
           reply: Respond({
             items: [setEntities(~block=102, ~counter=2n)],
             latestFetchedBlockNumber: 102,
-            latestFetchedBlockHash: "0x0102",
           }),
         },
       ])
       await indexer.getBatchWritePromise()
 
       // Block 102 comes back with a different hash.
+      source1.reorg(~fromBlock=102)
       await source1.expectItemsQueries([
         {
           coversBlock: 103,
           reply: Respond({
             items: [setEntities(~block=103, ~counter=99n)],
-            prevRangeLastBlock: {blockNumber: 102, blockHash: "0x102a"},
           }),
         },
         {partitionId: "0", reply: LeavePending},
       ])
 
-      await source1.expectBlockHashLookup({
-        blockNumbers: [101],
-        reply: [{blockNumber: 101, blockHash: "0x0101", blockTimestamp: 101}],
-      })
+      await source1.expectBlockHashLookup({fromBlock: 101, toBlock: 101})
       await indexer.getRollbackReadyPromise()
 
       // The rollback diff is written with the next batch, so drive chain 1 once
@@ -237,7 +231,6 @@ describe("Chain-scoped rollback", () => {
           reply: Respond({
             items: [],
             latestFetchedBlockNumber: 102,
-            latestFetchedBlockHash: "0x0102",
           }),
         },
       ])
@@ -366,7 +359,6 @@ describe("Per-chain history and removal", () => {
           reply: Respond({
             items: [setEntities(~block=101, ~counter=137n, ~id="shared")],
             latestFetchedBlockNumber: 101,
-            latestFetchedBlockHash: "0x0101",
           }),
         },
       ])
@@ -377,7 +369,6 @@ describe("Per-chain history and removal", () => {
           reply: Respond({
             items: [setEntities(~block=101, ~counter=1n, ~id="shared")],
             latestFetchedBlockNumber: 101,
-            latestFetchedBlockHash: "0x0101",
           }),
         },
       ])
@@ -401,7 +392,6 @@ describe("Per-chain history and removal", () => {
               },
             ],
             latestFetchedBlockNumber: 102,
-            latestFetchedBlockHash: "0x0102",
           }),
         },
       ])
@@ -410,20 +400,17 @@ describe("Per-chain history and removal", () => {
       let afterDelete: array<counter> = await indexer.query("Counter")
 
       // Chain 1 reorgs back to block 101, taking both the delete and the new id.
+      source1.reorg(~fromBlock=102)
       await source1.expectItemsQueries([
         {
           coversBlock: 103,
           reply: Respond({
             items: [setEntities(~block=103, ~counter=99n, ~id="ignored")],
-            prevRangeLastBlock: {blockNumber: 102, blockHash: "0x102a"},
           }),
         },
         {partitionId: "0", reply: LeavePending},
       ])
-      await source1.expectBlockHashLookup({
-        blockNumbers: [101],
-        reply: [{blockNumber: 101, blockHash: "0x0101", blockTimestamp: 101}],
-      })
+      await source1.expectBlockHashLookup({fromBlock: 101, toBlock: 101})
       await indexer.getRollbackReadyPromise()
       await source1.expectItemsQueries([
         {
@@ -431,7 +418,6 @@ describe("Per-chain history and removal", () => {
           reply: Respond({
             items: [],
             latestFetchedBlockNumber: 102,
-            latestFetchedBlockHash: "0x0102",
           }),
         },
       ])

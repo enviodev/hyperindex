@@ -4,11 +4,9 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-mod classify;
-pub(crate) mod client;
+pub(super) mod classify;
 mod enrich;
 mod head_checks;
-mod inflight;
 mod interval;
 mod logs;
 #[cfg(test)]
@@ -23,14 +21,16 @@ use crate::chain_buffer::tables::evm::{LogView, log_column};
 use crate::chain_buffer::tables::table::make_key;
 use crate::chain_buffer::{ChainBuffer, Ecosystem, EvmRegistrations, Shared};
 use crate::ecosystems::evm::fields::BlockField;
+use crate::ecosystems::evm::log_filter::LogContent;
 use crate::ecosystems::evm::rpc_fields::{self, parse_hex_u64};
 use crate::logger::{BoundLogger, Level};
 use crate::sources::failure::{ClientError, SourceFailure, block_u32};
+use crate::sources::json_rpc::{JsonRpcClient, MAX_CONCURRENT_REQUESTS, RpcError};
+use crate::sources::request_pacer::RequestPacer;
 use crate::sources::request_stats::RequestStat;
 use classify::{
     is_response_too_large_message, is_unsupported_request, suggested_block_interval_from_message,
 };
-use client::{JsonRpcClient, RpcError};
 use enrich::{
     BlockRead, EnrichError, EnrichRequest, Fetches, LogTimestampTrust, PageRefs, SelectedFields,
 };
@@ -142,9 +142,12 @@ impl MatchedLog {
         LogView {
             block_number: self.block_number,
             address: &self.address,
-            topics: std::array::from_fn(|position| {
-                self.topics.get(position).map(|topic| topic.as_slice())
-            }),
+            content: LogContent {
+                topics: std::array::from_fn(|position| {
+                    self.topics.get(position).map(|topic| topic.as_slice())
+                }),
+                data: &self.data,
+            },
         }
     }
 }
@@ -360,7 +363,7 @@ impl EvmRpcClient {
         let inner = JsonRpcClient::new(
             cfg.url,
             request_timeout_millis,
-            JsonRpcClient::default_max_concurrent_requests(),
+            RequestPacer::fixed(MAX_CONCURRENT_REQUESTS),
             cfg.headers,
         )?;
         let chain = buffer.shared();
@@ -459,7 +462,11 @@ impl EvmRpcClient {
     /// The chain's height. A poll that failed still cost a request, so its
     /// timing comes back either way.
     pub(crate) async fn get_height(&self) -> (Result<u64, ClientError>, Vec<RequestStat>) {
-        let result = self.inner.get_height().await;
+        let result: Result<u64, RpcError> = self
+            .inner
+            .request("eth_blockNumber", serde_json::json!([]))
+            .await
+            .and_then(|height: String| parse_hex_u64(&height).map_err(RpcError::Other));
         (
             result.map_err(|err| ClientError::Other(anyhow::anyhow!(err.to_string()))),
             self.inner.take_stats(),

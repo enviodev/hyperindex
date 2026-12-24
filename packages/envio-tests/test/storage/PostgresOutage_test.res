@@ -163,6 +163,9 @@ let settleHeldCommitOnceRewriteBlocks = async (
   await indexer.waitUntilIdle()
 }
 
+// A checkpoint per block, all of them within the reorg depth.
+let blocksUpTo = last => Array.fromInitializer(~length=last, index => index + 1)
+
 describe("Postgres going away mid-run", () => {
   scenario->Scenario.it(
     "loads the entity again once it is back, without stopping",
@@ -507,7 +510,7 @@ describe("Postgres going away mid-run", () => {
           (await indexer.queryCheckpoints())->Array.map(({blockNumber}) => blockNumber),
           indexer->retriedOperations,
           commitErrors,
-        )).toEqual(([{id: "1", count: 1.}], [50], [1, 50], ["batch write"], []))
+        )).toEqual(([{id: "1", count: 1.}], [50], blocksUpTo(50), ["batch write"], []))
       },
     )
   })
@@ -538,7 +541,7 @@ describe("Postgres going away mid-run", () => {
         (await indexer.queryChains())->Array.map(chain => chain.progressBlock),
         (await indexer.queryCheckpoints())->Array.map(({blockNumber}) => blockNumber),
         lateCommitErrors,
-      )).toEqual(([{id: "1", count: 1.}], [50], [1, 50], []))
+      )).toEqual(([{id: "1", count: 1.}], [50], blocksUpTo(50), []))
     },
   )
 
@@ -567,7 +570,7 @@ describe("Postgres going away mid-run", () => {
         (await indexer.queryCheckpoints())->Array.map(({blockNumber}) => blockNumber),
         indexer->retriedOperations,
         droppedCommitErrors,
-      )).toEqual(([{id: "1", count: 1.}], [50], [1, 50], ["batch write"], []))
+      )).toEqual(([{id: "1", count: 1.}], [50], blocksUpTo(50), ["batch write"], []))
     },
   )
 
@@ -666,7 +669,7 @@ describe("Postgres going away mid-run", () => {
         (await indexer.queryChains())->Array.map(chain => chain.progressBlock),
         (await indexer.queryCheckpoints())->Array.map(({blockNumber}) => blockNumber),
         afterLateCommitErrors,
-      )).toEqual(([{id: "1", count: 2.}], [70], [1, 50, 60, 70], []))
+      )).toEqual(([{id: "1", count: 2.}], [70], blocksUpTo(70), []))
     },
   )
 })

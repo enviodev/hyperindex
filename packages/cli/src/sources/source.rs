@@ -15,7 +15,7 @@ use serde_json::json;
 use super::data_source::{DataSource, SourceBug};
 use super::evm_hypersync::{self, EvmHyperSyncClient, config::SerializationFormat};
 use super::evm_rpc::{EvmRpcClient, EvmRpcClientConfig, NextPageParams};
-use super::failure::{ClientError, SourceFailure, block_u32};
+use super::failure::{ClientError, SourceFailure, backoff, block_u32};
 use super::fuel_hypersync::{self, FuelHyperSyncClient};
 use super::heights::feed::{HeightDone, HeightOutcome, HeightSource, HeightStream, StreamHandle};
 use super::heights::hypersync_sse::HyperSyncSse;
@@ -23,6 +23,8 @@ use super::heights::rpc_ws::RpcWs;
 use super::heights::stream::{self, StreamSink, Transport};
 use super::request_stats::RequestStat;
 use super::svm_hypersync::{self, SvmHyperSyncClient};
+use super::svm_page;
+use super::svm_rpc::SvmRpcClient;
 use crate::address_store::AddressSet;
 use crate::chain_buffer::page::Page;
 use crate::chain_buffer::{ChainBuffer, Ecosystem};
@@ -185,6 +187,7 @@ enum SourceClient {
     EvmRpc(Box<EvmRpcClient>),
     FuelHyperSync(FuelHyperSyncClient),
     SvmHyperSync(SvmHyperSyncClient),
+    SvmRpc(SvmRpcClient),
 }
 
 #[derive(Clone)]
@@ -322,14 +325,7 @@ async fn fetch_items(
                 }
             }
             SourceClient::SvmHyperSync(client) => {
-                let params = svm_hypersync::ItemsQuery {
-                    from_slot: from_block,
-                    to_slot: query.to_block.map(i64::from),
-                    on_event_registration_indexes: indexes(&query.on_event_registration_indexes),
-                    on_block_registration_indexes: indexes(&query.on_block_registration_indexes),
-                    reorgable_from: query.reorgable_from.map(i64::from),
-                };
-                match client.get_items(params).await {
+                match client.get_items(svm_items_query(&query)).await {
                     Ok((response, page)) => ItemsAnswer::Fetched {
                         page,
                         latest_fetched_block_number: block_u32(response.next_slot - 1),
@@ -345,6 +341,24 @@ async fn fetch_items(
                             cause: Some(message),
                         }),
                         request_stats: vec![timed("getInstructions", started)],
+                    },
+                }
+            }
+            SourceClient::SvmRpc(client) => {
+                let (result, request_stats) = client
+                    .get_items(svm_items_query(&query), u64::from(query.known_height))
+                    .await
+                    .map_err(|error| format!("{error:#}"))?;
+                match result {
+                    Ok((response, page)) => ItemsAnswer::Fetched {
+                        page,
+                        latest_fetched_block_number: block_u32(response.next_slot - 1),
+                        known_height: None,
+                        request_stats,
+                    },
+                    Err(failure) => ItemsAnswer::Failed {
+                        failure,
+                        request_stats,
                     },
                 }
             }
@@ -389,19 +403,36 @@ async fn fetch_items(
     }
 }
 
+fn svm_items_query(query: &ItemsQuery) -> svm_page::ItemsQuery {
+    svm_page::ItemsQuery {
+        from_slot: i64::from(query.from_block),
+        to_slot: query.to_block.map(i64::from),
+        on_event_registration_indexes: indexes(&query.on_event_registration_indexes),
+        on_block_registration_indexes: indexes(&query.on_block_registration_indexes),
+        reorgable_from: query.reorgable_from.map(i64::from),
+    }
+}
+
 async fn fetch_block_hashes(
     client: Arc<SourceClient>,
     block_numbers: Vec<u32>,
 ) -> BlockHashesAnswer {
     {
         let (result, request_stats) = match &*client {
-            SourceClient::EvmHyperSync(client) => client.get_block_hashes(&block_numbers).await,
-            SourceClient::SvmHyperSync(client) => client.get_block_hashes(&block_numbers).await,
-            SourceClient::EvmRpc(client) => client.get_block_hashes(&block_numbers).await,
+            SourceClient::EvmHyperSync(client) => {
+                with_source_failure(client.get_block_hashes(&block_numbers).await)
+            }
+            SourceClient::SvmHyperSync(client) => {
+                with_source_failure(client.get_block_hashes(&block_numbers).await)
+            }
+            SourceClient::EvmRpc(client) => {
+                with_source_failure(client.get_block_hashes(&block_numbers).await)
+            }
+            SourceClient::SvmRpc(client) => client.get_block_hashes(&block_numbers).await,
             SourceClient::FuelHyperSync(_) => (
-                Err(ClientError::Other(anyhow::anyhow!(
-                    "HyperFuel does not support getting block hashes"
-                ))),
+                Err(backoff(
+                    "HyperFuel does not support getting block hashes".to_string(),
+                )),
                 Vec::new(),
             ),
         };
@@ -410,12 +441,22 @@ async fn fetch_block_hashes(
                 page,
                 request_stats,
             },
-            Err(error) => BlockHashesAnswer::Failed {
-                failure: describe(error, backoff),
+            Err(failure) => BlockHashesAnswer::Failed {
+                failure,
                 request_stats,
             },
         }
     }
+}
+
+/// The answer of a client that leaves its errors for the source to classify.
+fn with_source_failure(
+    (result, request_stats): (Result<Page, ClientError>, Vec<RequestStat>),
+) -> (Result<Page, SourceFailure>, Vec<RequestStat>) {
+    (
+        result.map_err(|error| describe(error, backoff)),
+        request_stats,
+    )
 }
 
 impl DataSource for Source {
@@ -428,7 +469,10 @@ impl DataSource for Source {
     }
 
     fn powered_by_hyper_sync(&self) -> bool {
-        !matches!(*self.client, SourceClient::EvmRpc(_))
+        !matches!(
+            *self.client,
+            SourceClient::EvmRpc(_) | SourceClient::SvmRpc(_)
+        )
     }
 
     /// HyperFuel can't read block hashes, and Fuel never rolls back.
@@ -437,8 +481,12 @@ impl DataSource for Source {
     }
 
     fn on_reorg(&self) {
-        if let SourceClient::EvmRpc(client) = &*self.client {
-            client.on_reorg();
+        match &*self.client {
+            SourceClient::EvmRpc(client) => client.on_reorg(),
+            SourceClient::SvmRpc(client) => client.on_reorg(),
+            SourceClient::EvmHyperSync(_)
+            | SourceClient::FuelHyperSync(_)
+            | SourceClient::SvmHyperSync(_) => {}
         }
     }
 
@@ -491,6 +539,7 @@ impl Source {
         let started = Instant::now();
         let (result, request_stats) = match &*self.client {
             SourceClient::EvmRpc(client) => client.get_height().await,
+            SourceClient::SvmRpc(client) => client.get_height().await,
             SourceClient::EvmHyperSync(client) => {
                 (client.get_height().await, vec![timed("getHeight", started)])
             }
@@ -516,7 +565,7 @@ impl Source {
             SourceClient::EvmHyperSync(_) | SourceClient::SvmHyperSync(_) => "HyperSync",
             // An RPC source never sends the ENVIO_API_TOKEN, so its 401 is about
             // the url's own credentials, which its error already reports.
-            SourceClient::EvmRpc(_) => return,
+            SourceClient::EvmRpc(_) | SourceClient::SvmRpc(_) => return,
         };
         let ClientError::Other(error) = error else {
             return;
@@ -576,15 +625,6 @@ impl HeightStream for HeightSubscriptionTarget {
             HeightSubscriptionTarget::RpcWs { url } => Arc::new(RpcWs::new(url)),
         };
         Box::new(stream::subscribe(clock, transport, sink))
-    }
-}
-
-/// Retry an error nothing classified, with the caller's schedule.
-fn backoff(message: String) -> SourceFailure {
-    SourceFailure::Backoff {
-        message,
-        backoff_millis: None,
-        cause: None,
     }
 }
 
@@ -686,18 +726,18 @@ pub(crate) fn make_chain_sources(
             clock: clock.clone(),
         });
     }
-    if ecosystem == Ecosystem::Evm {
-        for rpc in config.rpcs {
-            let host = url_host(&rpc.url).ok_or_else(|| {
-                anyhow::anyhow!(
-                    "The RPC url for chain {} is in incorrect format. The RPC url needs to start \
-                     with either http:// or https://",
-                    config.chain_id
-                )
-            })?;
-            let name = format!("RPC ({host})");
-            let sync = rpc.sync_config;
-            let client = EvmRpcClient::new(
+    for rpc in config.rpcs {
+        let host = url_host(&rpc.url).ok_or_else(|| {
+            anyhow::anyhow!(
+                "The RPC url for chain {} is in incorrect format. The RPC url needs to start \
+                 with either http:// or https://",
+                config.chain_id
+            )
+        })?;
+        let name = format!("RPC ({host})");
+        let sync = rpc.sync_config;
+        let client = match ecosystem {
+            Ecosystem::Evm => SourceClient::EvmRpc(Box::new(EvmRpcClient::new(
                 EvmRpcClientConfig {
                     url: rpc.url,
                     headers: rpc.headers,
@@ -711,19 +751,27 @@ pub(crate) fn make_chain_sources(
                 },
                 buffer,
                 chain_logger.clone(),
-            )?;
-            sources.push(Source {
-                client: Arc::new(SourceClient::EvmRpc(Box::new(client))),
-                source_for: rpc.source_for,
-                polling_interval: sync.polling_interval.unwrap_or(1_000),
-                height_subscription: rpc.ws.map(|url| HeightSubscriptionTarget::RpcWs { url }),
-                logger: bind(&name),
-                name,
-                warned_unauthorized: Arc::new(AtomicBool::new(false)),
-                buffer: buffer.clone(),
-                clock: clock.clone(),
-            });
-        }
+            )?)),
+            Ecosystem::Svm => SourceClient::SvmRpc(SvmRpcClient::new(
+                rpc.url,
+                rpc.headers,
+                buffer,
+                clock.clone(),
+            )?),
+            // config.yaml gives a Fuel chain no RPC.
+            Ecosystem::Fuel => continue,
+        };
+        sources.push(Source {
+            client: Arc::new(client),
+            source_for: rpc.source_for,
+            polling_interval: sync.polling_interval.unwrap_or(1_000),
+            height_subscription: rpc.ws.map(|url| HeightSubscriptionTarget::RpcWs { url }),
+            logger: bind(&name),
+            name,
+            warned_unauthorized: Arc::new(AtomicBool::new(false)),
+            buffer: buffer.clone(),
+            clock: clock.clone(),
+        });
     }
     Ok(sources)
 }
