@@ -142,7 +142,7 @@ pub(super) mod test_support {
     /// A response framed the way Solana HyperSync frames one, every table's
     /// buffers ZSTD compressed.
     pub(crate) fn frame(next_slot: u64, tables: &[(&str, &RecordBatch)]) -> Vec<u8> {
-        let files: Vec<(&str, Vec<u8>)> = tables
+        let tables: Vec<(&str, Vec<u8>)> = tables
             .iter()
             .map(|(name, batch)| {
                 let options = arrow::ipc::writer::IpcWriteOptions::default()
@@ -160,10 +160,6 @@ pub(super) mod test_support {
                 drop(writer);
                 (*name, file)
             })
-            .collect();
-        let tables: Vec<(&str, &[u8])> = files
-            .iter()
-            .map(|(name, file)| (*name, file.as_slice()))
             .collect();
         crate::sources::testing::mock_hypersync_server::svm_frame(next_slot, &tables)
     }

@@ -258,15 +258,13 @@ let indexedAt = async (indexer: IndexerRunner.t, slot) => {
     ->Array.toSorted(String.compare)
   }
   let read = async () => {slots: await hashes("Slot"), instructions: await hashes("Seen")}
-  let steps = ref(0)
-  let indexed = ref(await read())
-  let isThere = ({slots, instructions}) =>
-    slots->Array.concat(instructions)->Array.some(row => row->String.startsWith(slot))
-  while !(indexed.contents->isThere) && steps.contents < 60 {
+  let indexed = ref({slots: [], instructions: []})
+  await Scenario.waitUntilAsync(async () => {
     await indexer.advanceTime(500)
-    steps := steps.contents + 1
     indexed := (await read())
-  }
+    let {slots, instructions} = indexed.contents
+    slots->Array.concat(instructions)->Array.some(row => row->String.startsWith(slot))
+  }, ~message=`a row of slot ${slot}`)
   indexed.contents
 }
 

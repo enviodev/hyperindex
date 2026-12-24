@@ -7,8 +7,7 @@ use super::tables::table::{LAST_BLOCK, Table, make_key};
 use super::{Ecosystem, Shared, Tables};
 use crate::js_number::u64_to_js;
 
-/// The lowest block the chain now holds another block at than the stored one,
-/// or none.
+/// The lowest block two reads of the chain disagree on.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct HashMismatch {
     pub block_number: i64,

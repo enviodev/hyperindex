@@ -318,8 +318,9 @@ async fn handle_connection(
                 stream_heights(&mut stream, state, shutdown).await?;
                 return Ok(());
             }
-            ("POST", QUERY_PATH) => answer_query(&mut stream, &state, body, Wrap::Plain).await?,
-            ("POST", SVM_QUERY_PATH) => answer_query(&mut stream, &state, body, Wrap::Svm).await?,
+            ("POST", QUERY_PATH | SVM_QUERY_PATH) => {
+                answer_query(&mut stream, &state, body, Wrap::Plain).await?
+            }
             ("POST", CAPNP_QUERY_PATH) => match CapnpRequest::from_capnp_bytes(&request.body) {
                 // The client asks by id first when it caches queries, and sends
                 // the full query once told the id isn't known. Like HyperSync,
@@ -386,7 +387,7 @@ async fn answer_query(
     let fixed_page = {
         let state = state.lock();
         state.fixed_page.as_ref().map(|page| match wrap {
-            Wrap::Plain | Wrap::Svm => page.plain.clone(),
+            Wrap::Plain => page.plain.clone(),
             Wrap::Cached => page.cached.clone(),
         })
     };
@@ -413,8 +414,7 @@ async fn answer_query(
     let page = serde_json::from_str(&body)
         .context("expected a JSON query body")
         .and_then(|query: Value| {
-            if let Wrap::Svm = wrap {
-                let blocks = svm_blocks.context("no Solana chain is served")?;
+            if let Some(blocks) = svm_blocks {
                 return svm_block_page(&blocks, &query, height);
             }
             let spec = match (spec, chain) {
@@ -574,12 +574,12 @@ fn svm_block_page(blocks: &Value, query: &Value, height: u64) -> Result<Vec<u8>>
     }
     let rows = Value::Array(selected_fields(query, "block", rows));
     let table = encode_table(Some(&rows), svm_block_kind).context("encode blocks")?;
-    Ok(svm_frame(next_slot, &[("blocks", &table)]))
+    Ok(svm_frame(next_slot, &[("blocks", table)]))
 }
 
 /// A response framed the way Solana HyperSync frames one, with no rollback
 /// guard. Each table is an Arrow IPC file.
-pub(crate) fn svm_frame(next_slot: u64, tables: &[(&str, &[u8])]) -> Vec<u8> {
+pub(crate) fn svm_frame(next_slot: u64, tables: &[(&str, Vec<u8>)]) -> Vec<u8> {
     let length = |length| u32::try_from(length).expect("a test's frame fits its lengths");
     let mut out = next_slot.to_le_bytes().to_vec();
     out.extend(0u32.to_le_bytes());
@@ -588,7 +588,7 @@ pub(crate) fn svm_frame(next_slot: u64, tables: &[(&str, &[u8])]) -> Vec<u8> {
         out.extend(length(name.len()).to_le_bytes());
         out.extend(name.as_bytes());
         out.extend((file.len() as u64).to_le_bytes());
-        out.extend(*file);
+        out.extend(file);
     }
     out
 }
@@ -781,8 +781,6 @@ async fn stream_heights(
 enum Wrap {
     Plain,
     Cached,
-    /// In Solana HyperSync's frame.
-    Svm,
 }
 
 fn build_page(spec: Option<&Value>, query: &Value, height: u64, wrap: Wrap) -> Result<Vec<u8>> {
@@ -811,7 +809,7 @@ fn build_page(spec: Option<&Value>, query: &Value, height: u64, wrap: Wrap) -> R
     let mut message = capnp::message::Builder::new_default();
     {
         let mut response = match wrap {
-            Wrap::Plain | Wrap::Svm => {
+            Wrap::Plain => {
                 message.init_root::<hypersync_net_types_capnp::query_response::Builder>()
             }
             Wrap::Cached => message
