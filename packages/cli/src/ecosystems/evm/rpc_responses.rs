@@ -13,9 +13,9 @@ use hypersync_client::simple_types::{Block, Transaction};
 use serde_json::Value as Json;
 
 use super::fields::{
-    BlockField, EvmTxField, TransactionField, block_field_missing, transaction_field_missing,
+    EvmBlockField, EvmTransactionField, block_field_missing, transaction_field_missing,
 };
-use super::rpc_fields::{Carrier, set_block_field, set_tx_field, tx_carrier, tx_field_column};
+use super::rpc_fields::{Carrier, set_block_field, set_tx_field, tx_carrier};
 
 /// Why a response could not be turned into a row. The two are handled very
 /// differently (one stops the source, the other only delays it), so they are
@@ -50,12 +50,6 @@ fn present<'a>(response: &'a Json, key: &str) -> Option<&'a Json> {
     response.get(key).filter(|value| !value.is_null())
 }
 
-fn unsupported(kind: &str, field: impl std::fmt::Debug) -> ResponseError {
-    ResponseError::Unservable(anyhow!(
-        "the RPC source cannot supply the {kind} field {field:?}"
-    ))
-}
-
 /// Build a block row from an `eth_getBlockByNumber` response. `number` is
 /// always read: it keys the row, whether or not the user selected it, and it
 /// must be the block that was asked for: a row keyed by some other number
@@ -70,8 +64,8 @@ fn unsupported(kind: &str, field: impl std::fmt::Debug) -> ResponseError {
 pub(crate) fn build_block(
     response: &Json,
     requested: u64,
-    selection: &[BlockField],
-    selected: &[BlockField],
+    selection: &[EvmBlockField],
+    selected: &[EvmBlockField],
 ) -> Result<Block> {
     let mut block = Block::default();
     let number = present(response, "number")
@@ -87,10 +81,7 @@ pub(crate) fn build_block(
         )));
     }
 
-    for &requested in selection {
-        let field = requested
-            .store_column()
-            .ok_or_else(|| unsupported("block", requested))?;
+    for &field in selection {
         if let Some(raw) = present(response, field.name()) {
             set_block_field(&mut block, field, raw).map_err(ResponseError::Malformed)?;
         }
@@ -123,7 +114,7 @@ pub(crate) fn build_transaction(
     hash: &format::Hash,
     transaction: Option<&Json>,
     receipt: Option<&Json>,
-    selection: &[TransactionField],
+    selection: &[EvmTransactionField],
 ) -> Result<Transaction> {
     let mut tx = Transaction {
         block_number: Some(block_number.into()),
@@ -132,9 +123,7 @@ pub(crate) fn build_transaction(
         ..Default::default()
     };
 
-    for &requested in selection {
-        let field =
-            tx_field_column(requested).ok_or_else(|| unsupported("transaction", requested))?;
+    for &field in selection {
         // The log already supplied these two, and reading them back from a
         // response would only risk disagreeing with the log they are keyed by.
         let source = match tx_carrier(field) {
@@ -156,25 +145,29 @@ pub(crate) fn build_transaction(
 /// price, the same substitution HyperSync serves for those blocks. Only the
 /// chains that omit it pay for the extra request, and only once the receipt has
 /// come back without it.
-pub(crate) fn needs_effective_gas_price(tx: &Transaction, selection: &[TransactionField]) -> bool {
-    tx.effective_gas_price.is_none() && selection.contains(&TransactionField::EffectiveGasPrice)
+pub(crate) fn needs_effective_gas_price(
+    tx: &Transaction,
+    selection: &[EvmTransactionField],
+) -> bool {
+    tx.effective_gas_price.is_none() && selection.contains(&EvmTransactionField::EffectiveGasPrice)
 }
 
 pub(crate) fn fill_effective_gas_price(tx: &mut Transaction, transaction: &Json) -> Result<()> {
-    let gas_price = present(transaction, EvmTxField::GasPrice.name()).ok_or_else(|| {
-        ResponseError::Unservable(anyhow!(
-            "neither \"effectiveGasPrice\" nor \"gasPrice\" is present in the RPC response for \
+    let gas_price =
+        present(transaction, EvmTransactionField::GasPrice.name()).ok_or_else(|| {
+            ResponseError::Unservable(anyhow!(
+                "neither \"effectiveGasPrice\" nor \"gasPrice\" is present in the RPC response for \
              the transaction. Remove \"effectiveGasPrice\" from the field selection, or index \
              this chain via HyperSync."
-        ))
-    })?;
-    set_tx_field(tx, EvmTxField::EffectiveGasPrice, gas_price)
+            ))
+        })?;
+    set_tx_field(tx, EvmTransactionField::EffectiveGasPrice, gas_price)
         .context("filling effectiveGasPrice from gasPrice")
         .map_err(ResponseError::Malformed)
 }
 
 /// Report the selected transaction fields the responses did not supply.
-pub(crate) fn check_transaction(tx: &Transaction, selection: &[TransactionField]) -> Result<()> {
+pub(crate) fn check_transaction(tx: &Transaction, selection: &[EvmTransactionField]) -> Result<()> {
     let missing: Vec<&str> = selection
         .iter()
         .filter_map(|&requested| transaction_field_missing(tx, requested))
@@ -234,8 +227,8 @@ mod tests {
         let block = build_block(
             &response,
             16,
-            &[BlockField::Timestamp],
-            &[BlockField::Timestamp],
+            &[EvmBlockField::Timestamp],
+            &[EvmBlockField::Timestamp],
         )
         .unwrap();
         assert_eq!(
@@ -258,8 +251,8 @@ mod tests {
             build_block(
                 &response,
                 16,
-                &[BlockField::Timestamp],
-                &[BlockField::Timestamp],
+                &[EvmBlockField::Timestamp],
+                &[EvmBlockField::Timestamp],
             )
             .unwrap_err(),
         );
@@ -278,8 +271,8 @@ mod tests {
         let block = build_block(
             &response,
             16,
-            &[BlockField::BaseFeePerGas],
-            &[BlockField::BaseFeePerGas],
+            &[EvmBlockField::BaseFeePerGas],
+            &[EvmBlockField::BaseFeePerGas],
         )
         .unwrap();
         assert_eq!((block.number, block.base_fee_per_gas), (Some(16), None));
@@ -298,8 +291,8 @@ mod tests {
             build_block(
                 &response,
                 16,
-                &[BlockField::Timestamp],
-                &[BlockField::Timestamp],
+                &[EvmBlockField::Timestamp],
+                &[EvmBlockField::Timestamp],
             )
             .unwrap_err(),
         );
@@ -324,8 +317,8 @@ mod tests {
             build_block(
                 &response,
                 16,
-                &[BlockField::GasUsed, BlockField::Hash],
-                &[BlockField::GasUsed],
+                &[EvmBlockField::GasUsed, EvmBlockField::Hash],
+                &[EvmBlockField::GasUsed],
             )
             .unwrap_err(),
         );
@@ -343,8 +336,8 @@ mod tests {
             build_block(
                 &response,
                 16,
-                &[BlockField::GasUsed, BlockField::Hash],
-                &[BlockField::GasUsed],
+                &[EvmBlockField::GasUsed, EvmBlockField::Hash],
+                &[EvmBlockField::GasUsed],
             )
             .unwrap_err(),
         );
@@ -361,8 +354,8 @@ mod tests {
             build_block(
                 &json!({}),
                 16,
-                &[BlockField::Timestamp],
-                &[BlockField::Timestamp],
+                &[EvmBlockField::Timestamp],
+                &[EvmBlockField::Timestamp],
             )
             .unwrap_err(),
         );
@@ -385,7 +378,7 @@ mod tests {
                 &hash(1),
                 Some(&transaction),
                 None,
-                &[TransactionField::Gas],
+                &[EvmTransactionField::Gas],
             )
             .unwrap_err(),
         );
@@ -422,9 +415,9 @@ mod tests {
             Some(&transaction),
             Some(&receipt),
             &[
-                TransactionField::Gas,
-                TransactionField::GasUsed,
-                TransactionField::From,
+                EvmTransactionField::Gas,
+                EvmTransactionField::GasUsed,
+                EvmTransactionField::From,
             ],
         )
         .unwrap();
@@ -446,7 +439,7 @@ mod tests {
     #[test]
     fn a_receipt_without_effective_gas_price_falls_back_to_the_transactions_gas_price() {
         let receipt = json!({ "gasUsed": "0x2" });
-        let selection = [TransactionField::EffectiveGasPrice];
+        let selection = [EvmTransactionField::EffectiveGasPrice];
         let mut tx = build_transaction(1, 0, &hash(1), None, Some(&receipt), &selection).unwrap();
         assert!(needs_effective_gas_price(&tx, &selection));
 
@@ -473,7 +466,7 @@ mod tests {
     #[test]
     fn a_null_to_is_accepted_as_the_contract_creation_it_marks() {
         let transaction = json!({ "to": Json::Null, "gas": "0x1" });
-        let selection = [TransactionField::To, TransactionField::Gas];
+        let selection = [EvmTransactionField::To, EvmTransactionField::Gas];
         let tx = build_transaction(1, 0, &hash(1), Some(&transaction), None, &selection).unwrap();
         check_transaction(&tx, &selection).unwrap();
         assert_eq!((tx.to.is_some(), tx.gas.is_some()), (false, true));
@@ -492,12 +485,12 @@ mod tests {
             "type": "0x71",
         });
         let selection = [
-            TransactionField::V,
-            TransactionField::R,
-            TransactionField::S,
-            TransactionField::YParity,
-            TransactionField::Type,
-            TransactionField::Gas,
+            EvmTransactionField::V,
+            EvmTransactionField::R,
+            EvmTransactionField::S,
+            EvmTransactionField::YParity,
+            EvmTransactionField::Type,
+            EvmTransactionField::Gas,
         ];
         let tx = build_transaction(1, 0, &hash(1), Some(&transaction), None, &selection).unwrap();
         check_transaction(&tx, &selection).unwrap();
@@ -518,7 +511,7 @@ mod tests {
         // Only typed transactions carry one, so requiring it would fail on the
         // first legacy transaction a page touches, and a field-selection
         // failure disables the source.
-        let selection = [TransactionField::AccessList, TransactionField::Gas];
+        let selection = [EvmTransactionField::AccessList, EvmTransactionField::Gas];
         let tx = build_transaction(
             1,
             0,
@@ -534,7 +527,7 @@ mod tests {
 
     #[test]
     fn a_transaction_missing_a_selected_non_nullable_field_is_rejected() {
-        let selection = [TransactionField::Gas];
+        let selection = [EvmTransactionField::Gas];
         let tx = build_transaction(1, 0, &hash(1), Some(&json!({})), None, &selection).unwrap();
         let err = check_transaction(&tx, &selection).unwrap_err().to_string();
         assert!(err.contains("gas"), "{err}");

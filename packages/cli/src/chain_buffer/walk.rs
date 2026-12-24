@@ -4,18 +4,16 @@
 //! Rows are matched and decoded here, on a worker thread; nothing about a
 //! match is stored.
 
-use std::cell::OnceCell;
 use std::iter::Peekable;
 
 use anyhow::Result;
 
 use super::decoded::DecodedEvent;
 use super::deliver::{Columns, EMPTY_LINK};
-use super::matching::transactions::TransactionView;
 use super::tables::evm::{self, LogView, log_column};
 use super::tables::fuel::ReceiptView;
 use super::tables::svm::InstructionView;
-use super::tables::table::{RowRef, Snapshot, make_key};
+use super::tables::table::{RowCursor, RowRef, Snapshot, make_key};
 use super::{
     Ecosystem, EvmRegistrations, Registrations, Shared, SvmRegistrations, decode, matching,
 };
@@ -264,6 +262,8 @@ pub(crate) fn build(
     let mut walker = Walker {
         shared,
         snapshots,
+        joined_transactions: snapshots.transactions.cursor(),
+        joined_blocks: snapshots.blocks.cursor(),
         items: Vec::new(),
         decoded_at: 0,
     };
@@ -307,12 +307,14 @@ fn first_block_to_walk<'r>(
 struct Walker<'a> {
     shared: &'a Shared,
     snapshots: &'a Snapshots,
+    joined_transactions: RowCursor<'a>,
+    joined_blocks: RowCursor<'a>,
     items: Vec<Item>,
     /// The first decoded event not walked yet.
     decoded_at: usize,
 }
 
-impl Walker<'_> {
+impl<'a> Walker<'a> {
     fn walk_range(&mut self, from_block: u64, max_block: u64, target_items: usize) -> Option<u64> {
         if from_block > max_block {
             return None;
@@ -441,12 +443,8 @@ impl Walker<'_> {
         }
         // A slot the chain skipped has no block: a handler that fetched its
         // slots finds none there and runs without one.
-        let has_block = || {
-            self.snapshots
-                .blocks
-                .find(make_key(block_number, 0), 0)
-                .is_some()
-        };
+        let blocks = &mut self.joined_blocks;
+        let mut has_block = || blocks.seek(make_key(block_number, 0)).is_some();
         for handler in self.shared.schedule.handlers_on(block_number) {
             // A scripted source's block item stands in for the scheduled one,
             // carrying the block the test gave it.
@@ -476,15 +474,20 @@ impl Walker<'_> {
             return;
         };
         while let Some(row) = transactions.next_if(|row| row.position() <= through) {
-            let shared = self.shared;
-            let items = &mut self.items;
+            let Walker {
+                shared,
+                joined_blocks,
+                items,
+                ..
+            } = self;
             shared.transaction_matcher.for_each_match(
-                &TransactionView::of_row(row),
+                row,
+                || joined_blocks.seek(make_key(row.block_number(), 0)),
                 |registration| {
                     items.push(Item::Transaction {
                         block_number: row.block_number(),
                         transaction_index: row.position(),
-                        registration: registration.index,
+                        registration,
                     })
                 },
             );
@@ -527,15 +530,22 @@ impl Walker<'_> {
         let Some(call) = InstructionView::of_row(row) else {
             return;
         };
-        let store = svm.matcher.read_store();
-        let matched = svm.matcher.matches(&call, &store);
+        let Walker {
+            shared,
+            joined_transactions,
+            joined_blocks,
+            items,
+            ..
+        } = self;
         decode::svm::instruction_items(
+            row,
             &call,
-            &matched,
+            &svm.matcher,
             |registration| {
-                !contract_register_only || self.shared.has_contract_register(registration.index)
+                (!contract_register_only || shared.has_contract_register(registration.index))
+                    && registration.matches_joined_rows(&call, joined_transactions, joined_blocks)
             },
-            &mut self.items,
+            items,
         );
     }
 
@@ -579,36 +589,33 @@ impl Walker<'_> {
         let transaction_index = row.u32_at(log_column::TRANSACTION_INDEX).unwrap_or(0);
         let store = evm.matcher.read_store();
         let mut src_address = None;
-        // Shared by every registration of the log.
-        let (transaction, block) = (OnceCell::new(), OnceCell::new());
+        let Walker {
+            shared,
+            joined_transactions,
+            joined_blocks,
+            items,
+            ..
+        } = self;
         evm.matcher.for_each_match(&log, &store, |registration| {
-            if contract_register_only && !self.shared.has_contract_register(registration.index) {
+            if contract_register_only && !shared.has_contract_register(registration.index) {
                 return;
             }
-            let is_kept = registration.matches_joined(
+            if !registration.matches_rest(
+                &log,
                 transaction_index,
-                || {
-                    *transaction.get_or_init(|| {
-                        let key = make_key(log.block_number, u64::from(transaction_index));
-                        self.snapshots.transactions.find(key, 0)
-                    })
-                },
-                || {
-                    *block.get_or_init(|| {
-                        self.snapshots.blocks.find(make_key(log.block_number, 0), 0)
-                    })
-                },
-            );
-            if !is_kept {
+                &store,
+                joined_transactions,
+                joined_blocks,
+            ) {
                 return;
             }
             let Some(params) = evm.decoder.decode(registration.index, &log.content) else {
                 return;
             };
             let src_address = src_address
-                .get_or_insert_with(|| evm::address_text(log.address, self.shared.should_checksum))
+                .get_or_insert_with(|| evm::address_text(log.address, shared.should_checksum))
                 .clone();
-            self.items.push(Item::EvmLog {
+            items.push(Item::EvmLog {
                 block_number: log.block_number,
                 log_index: u64::from(row.position()),
                 transaction_index,
@@ -657,13 +664,10 @@ fn join(shared: &Shared, snapshots: &Snapshots, items: &[Item]) -> Result<Joined
         }
     }
     let transactions = if transaction_masks.iter().any(|mask| *mask != 0) {
+        let mut transactions = snapshots.transactions.cursor();
         let rows: Vec<Option<RowRef>> = transaction_keys
             .iter()
-            .map(|(block, index)| {
-                snapshots
-                    .transactions
-                    .find(make_key(*block, *index as u64), 0)
-            })
+            .map(|(block, index)| transactions.seek(make_key(*block, u64::from(*index))))
             .collect();
         let indexes: Vec<u32> = transaction_keys.iter().map(|(_, index)| *index).collect();
         Some(shared.transaction_columns(&rows, &indexes, &transaction_masks)?)
@@ -676,9 +680,10 @@ fn join(shared: &Shared, snapshots: &Snapshots, items: &[Item]) -> Result<Joined
         None
     };
     let blocks = if block_masks.iter().any(|mask| *mask != 0) {
+        let mut blocks = snapshots.blocks.cursor();
         let rows: Vec<Option<RowRef>> = block_numbers
             .iter()
-            .map(|number| snapshots.blocks.find(make_key(*number, 0), 0))
+            .map(|number| blocks.seek(make_key(*number, 0)))
             .collect();
         Some(shared.block_columns(&rows, &block_numbers, &block_masks)?)
     } else {
@@ -784,27 +789,17 @@ impl Shared {
 mod tests {
     use hypersync_client::format::{Address, Hex};
     use hypersync_client::simple_types::Transaction;
+    use serde_json::json;
 
     use super::*;
     use crate::address_store::test_support::evm_store;
-    use crate::chain_buffer::matching::transactions::OnTransactionRegistrationInput;
+    use crate::chain_buffer::matching::transactions::test_support::handler_with;
     use crate::chain_buffer::page::{Page, PageData};
     use crate::chain_buffer::tables::evm::push_transaction;
     use crate::chain_buffer::{ChainBuffer, ChainBufferConfig, RegistrationsInput};
-    use crate::ecosystems::evm::fields::EvmTxField;
+    use crate::ecosystems::evm::fields::EvmTransactionField;
 
     const SENDER: &str = "0x00000000000000000000000000000000000000aa";
-
-    fn registration(index: i64, from: Option<&str>) -> OnTransactionRegistrationInput {
-        OnTransactionRegistrationInput {
-            index,
-            from: from.map(|from| vec![from.to_string()]),
-            to: None,
-            status: None,
-            transaction_field_mask: 0.0,
-            block_field_mask: 0.0,
-        }
-    }
 
     fn transaction(block_number: u64, index: u64, from: Option<&str>) -> Transaction {
         Transaction {
@@ -829,8 +824,8 @@ mod tests {
                 transaction_masks: vec![],
                 event_block_masks: vec![],
                 transaction_registrations: vec![
-                    registration(0, Some(SENDER)),
-                    registration(1, None),
+                    handler_with(json!({"transaction": {"from": SENDER, "status": [0, 1]}})),
+                    handler_with(json!({"transaction": {"status": [0, 1]}})),
                 ],
                 dispatch: Default::default(),
             },
@@ -864,12 +859,12 @@ mod tests {
     #[test]
     fn transactions_run_their_handlers_in_order_and_a_row_without_the_filters_field_runs_none_of_its()
      {
-        let from_bit = 1 << EvmTxField::From as u64;
+        let from_bit = 1 << EvmTransactionField::From as u64;
         assert_eq!(
             walked(&[
                 (transaction(7, 2, Some(SENDER)), from_bit),
                 (transaction(7, 0, None), from_bit),
-                (transaction(9, 1, Some(SENDER)), 0),
+                (transaction(9, 1, None), 0),
             ]),
             vec![(7, 0, 1), (7, 2, 0), (7, 2, 1), (9, 1, 1)]
         );

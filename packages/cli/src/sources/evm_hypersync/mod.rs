@@ -1,7 +1,7 @@
 use std::sync::{Arc, Once};
 
 use anyhow::{Context, Result};
-use arrow::array::{BinaryArray, RecordBatch, UInt64Array};
+use arrow::array::{BinaryArray, RecordBatch, UInt8Array, UInt64Array};
 use hypersync_client::{
     format::{Address, LogArgument},
     net_types, simple_types,
@@ -11,17 +11,17 @@ use crate::address_store::AddressSet;
 use crate::chain_buffer::{
     self, ChainBuffer, Ecosystem, EvmRegistrations, Shared,
     matching::EvmMatcher,
-    matching::transactions::{TransactionMatcher, TransactionView},
+    matching::transactions::TransactionMatcher,
     page::{Page, PageData},
     selection::evm::BuiltLogSelection,
     tables::evm::{LogRow, LogView},
 };
 use crate::ecosystems::evm::fields::{
-    BlockField, TransactionField, block_field_missing, transaction_field_missing,
+    EvmBlockField, EvmTransactionField, block_field_missing, fields_in_mask,
+    transaction_field_missing,
 };
 use crate::ecosystems::evm::format::map_i64;
 use crate::ecosystems::evm::log_filter::LogContent;
-use crate::ecosystems::evm::rpc_fields;
 use crate::js_number::u64_to_js;
 use crate::sources::block_hash_pagination::{HashPage, paginate_block_hashes};
 use crate::sources::failure::ClientError;
@@ -38,7 +38,8 @@ mod source_tests;
 mod transaction_selection;
 mod transport;
 
-use crate::arrow_columns::{bytes_at, fixed_bytes_at, typed_column, u64_at};
+use crate::arrow_columns::{bytes_at, fixed_bytes_at, primitive_at, typed_column, u64_at};
+use crate::ecosystems::field_conditions::{AllowedValues, FieldConditions};
 pub(crate) use config::ClientConfig;
 use field_selection::field_selection;
 use net_types::LogField;
@@ -134,7 +135,7 @@ impl EvmHyperSyncClient {
                     to_block: Some(to_block_exclusive),
                     include_all_blocks: true,
                     field_selection: field_selection(
-                        &[BlockField::Number, BlockField::Hash],
+                        &[EvmBlockField::Number, EvmBlockField::Hash],
                         &[],
                         &[],
                     ),
@@ -167,12 +168,12 @@ impl EvmHyperSyncClient {
             );
         let selects_logs = !params.on_event_registration_indexes.is_empty();
         let transaction_registrations = if params.on_transaction_registration_indexes.is_empty() {
-            Vec::new()
+            &[]
         } else {
             self.chain.transaction_matcher.registrations()
         };
         let selects_transactions = !transaction_registrations.is_empty();
-        let built_transactions = transaction_selection::build(&transaction_registrations);
+        let built_transactions = transaction_selection::build(transaction_registrations);
         let built = self.evm.selection.build(
             &params.on_event_registration_indexes,
             address_set,
@@ -209,7 +210,7 @@ impl EvmHyperSyncClient {
         // set. Validating the forced fields (not just the selection's) is what
         // guarantees the consumer's unconditional number/timestamp/hash reads
         // (the presence check, not the request, is the guarantee).
-        for field in BlockField::in_store_mask(block_selection.mask())
+        for field in fields_in_mask::<EvmBlockField>(block_selection.mask())
             .into_iter()
             .chain(built_transactions.block_fields.iter().copied())
             .chain(REQUIRED_BLOCK_FIELDS.iter().copied())
@@ -219,22 +220,6 @@ impl EvmHyperSyncClient {
             }
         }
         let validated_block_fields = block_fields;
-
-        let mut transaction_fields = requested_transaction_fields.clone();
-        // Transactions are accumulated into the store keyed by
-        // (blockNumber, transactionIndex), so those keys must come back on each
-        // transaction row whenever any transaction field is requested, or a
-        // transaction handler runs on rows of none.
-        if !transaction_fields.is_empty() || selects_transactions {
-            for field in [
-                TransactionField::BlockNumber,
-                TransactionField::TransactionIndex,
-            ] {
-                if !transaction_fields.contains(&field) {
-                    transaction_fields.push(field);
-                }
-            }
-        }
 
         let logs = if selects_logs {
             built
@@ -246,6 +231,41 @@ impl EvmHyperSyncClient {
         } else {
             Vec::new()
         };
+        let mut field_selection = field_selection(
+            &validated_block_fields,
+            if selects_logs || selects_transactions {
+                &requested_transaction_fields
+            } else {
+                &[]
+            },
+            // Everything get_items reads off the log: decode inputs, the
+            // flattened item fields, and the transaction-store keys.
+            if selects_logs {
+                &[
+                    LogField::Address,
+                    LogField::Data,
+                    LogField::LogIndex,
+                    LogField::Topic0,
+                    LogField::Topic1,
+                    LogField::Topic2,
+                    LogField::Topic3,
+                    LogField::BlockNumber,
+                    LogField::TransactionIndex,
+                ]
+            } else {
+                &[]
+            },
+        );
+        // Transactions are accumulated into the store keyed by
+        // (blockNumber, transactionIndex), so those keys must come back on each
+        // transaction row whenever any transaction field is requested, or a
+        // transaction handler runs on rows of none.
+        if !field_selection.transaction.is_empty() || selects_transactions {
+            field_selection.transaction.extend([
+                net_types::TransactionField::BlockNumber,
+                net_types::TransactionField::TransactionIndex,
+            ]);
+        }
         let query = net_types::Query {
             from_block: block_query.from_block,
             to_block: block_query.to_block.map(|b| b + 1),
@@ -255,31 +275,7 @@ impl EvmHyperSyncClient {
             } else {
                 Vec::new()
             },
-            field_selection: field_selection(
-                &validated_block_fields,
-                if selects_logs || selects_transactions {
-                    &transaction_fields
-                } else {
-                    &[]
-                },
-                // Everything get_items reads off the log: decode inputs, the
-                // flattened item fields, and the transaction-store keys.
-                if selects_logs {
-                    &[
-                        LogField::Address,
-                        LogField::Data,
-                        LogField::LogIndex,
-                        LogField::Topic0,
-                        LogField::Topic1,
-                        LogField::Topic2,
-                        LogField::Topic3,
-                        LogField::BlockNumber,
-                        LogField::TransactionIndex,
-                    ]
-                } else {
-                    &[]
-                },
-            ),
+            field_selection,
             include_all_blocks: block_query.include_all_blocks(),
             ..Default::default()
         };
@@ -467,8 +463,8 @@ fn process_response(
     logs: &[RecordBatch],
     matcher: &EvmMatcher,
     transaction_matcher: Option<&TransactionMatcher>,
-    validated_block_fields: &[BlockField],
-    requested_transaction_fields: &[TransactionField],
+    validated_block_fields: &[EvmBlockField],
+    requested_transaction_fields: &[EvmTransactionField],
     handler_blocks: &[u64],
 ) -> std::result::Result<PageData, ClientError> {
     let mut missing: Vec<String> = Vec::new();
@@ -535,12 +531,19 @@ fn process_response(
     let referenced_transactions = sorted_set(referenced_transactions);
     let mut handled_transactions: Vec<(u64, u32)> = Vec::new();
     if !requested_transaction_fields.is_empty() || transaction_matcher.is_some() {
-        let fetched = rpc_fields::tx_mask(requested_transaction_fields);
+        let fetched = EvmTransactionField::mask_of(requested_transaction_fields);
         let mut kept = Vec::new();
         let mut rows = page.transactions.builder();
         for batch in transactions {
             let block_numbers = typed_column::<UInt64Array>(batch, "block_number")?;
             let transaction_indexes = typed_column::<UInt64Array>(batch, "transaction_index")?;
+            let filtered_columns = transaction_matcher
+                .map_or(&[][..], TransactionMatcher::registrations)
+                .iter()
+                .map(|registration| {
+                    FilteredTransactionColumns::of(batch, &registration.conditions.transaction)
+                })
+                .collect::<Result<Vec<_>>>()?;
             for row in 0..batch.num_rows() {
                 // A row without its key backs no log; if a kept log wanted it,
                 // the coverage check below reports the transaction missing. A
@@ -567,19 +570,19 @@ fn process_response(
                 })?;
                 let key = (block_number, transaction_index);
                 let referenced = referenced_transactions.binary_search(&key).is_ok();
-                // Only a row the page may keep is read whole.
+                // Checked in place: only a row the page keeps is read whole.
                 if !referenced && transaction_matcher.is_none() {
                     continue;
                 }
-                let tx = read_transaction(batch, row)?;
-                let handled = transaction_matcher.is_some_and(|transaction_matcher| {
-                    transaction_matcher.matches_any(&TransactionView::of_transaction(&tx, fetched))
-                });
+                let handled = filtered_columns
+                    .iter()
+                    .any(|columns| columns.match_row(row, transaction_index));
                 if handled {
                     handled_transactions.push(key);
                 } else if !referenced {
                     continue;
                 }
+                let tx = read_transaction(batch, row)?;
                 for &field in requested_transaction_fields {
                     if let Some(name) = transaction_field_missing(&tx, field) {
                         push_unique(&mut missing, format!("transaction.{}", name));
@@ -655,7 +658,7 @@ fn process_response(
         return Err(ClientError::MissingFields(missing));
     }
 
-    let fetched = BlockField::store_mask(validated_block_fields);
+    let fetched = EvmBlockField::mask_of(validated_block_fields);
     let mut rows = page.blocks.builder();
     for block in returned_blocks {
         match block {
@@ -725,6 +728,61 @@ impl<'a> ObservedBlockColumns<'a> {
     }
 }
 
+/// The columns one handler's conditions read, found once per batch.
+struct FilteredTransactionColumns<'a> {
+    conditions: Vec<(TransactionCells<'a>, &'a AllowedValues)>,
+}
+
+enum TransactionCells<'a> {
+    /// The row's own index, read by the caller.
+    TransactionIndex,
+    Bytes(&'a BinaryArray),
+    Byte(&'a UInt8Array),
+    /// The server serves the chain no such field.
+    Missing,
+}
+
+impl<'a> FilteredTransactionColumns<'a> {
+    fn of(
+        batch: &'a RecordBatch,
+        conditions: &'a FieldConditions<EvmTransactionField>,
+    ) -> Result<Self> {
+        let cells_of = |field: EvmTransactionField| -> Result<TransactionCells<'a>> {
+            use EvmTransactionField::{Status, TransactionIndex, Type};
+            if field == TransactionIndex {
+                return Ok(TransactionCells::TransactionIndex);
+            }
+            let column = net_types::TransactionField::from(field);
+            let cells = if matches!(field, Status | Type) {
+                typed_column(batch, column.as_ref())?.map(TransactionCells::Byte)
+            } else {
+                typed_column(batch, column.as_ref())?.map(TransactionCells::Bytes)
+            };
+            Ok(cells.unwrap_or(TransactionCells::Missing))
+        };
+        Ok(FilteredTransactionColumns {
+            conditions: conditions
+                .iter()
+                .map(|(field, allowed)| Ok((cells_of(field)?, allowed)))
+                .collect::<Result<_>>()?,
+        })
+    }
+
+    fn match_row(&self, row: usize, transaction_index: u32) -> bool {
+        self.conditions.iter().all(|(cells, allowed)| {
+            let allows = |bytes: &[u8]| allowed.allow_bytes(bytes, |_, _| false);
+            match cells {
+                TransactionCells::TransactionIndex => allows(&transaction_index.to_be_bytes()),
+                TransactionCells::Bytes(column) => bytes_at(Some(column), row).is_some_and(allows),
+                TransactionCells::Byte(column) => {
+                    primitive_at(Some(column), row).is_some_and(|value| allows(&[value]))
+                }
+                TransactionCells::Missing => false,
+            }
+        })
+    }
+}
+
 /// A block no kept row reads: what reorg detection and progress need of it.
 struct ObservedBlock<'a> {
     number: Option<u64>,
@@ -734,36 +792,35 @@ struct ObservedBlock<'a> {
 
 impl ObservedBlock<'_> {
     /// Only the required fields are demanded of a block nothing reads.
-    fn required_field_missing(&self, field: BlockField) -> Option<&'static str> {
+    fn required_field_missing(&self, field: EvmBlockField) -> Option<&'static str> {
         match field {
-            BlockField::Number => self.number.is_none().then_some("number"),
-            BlockField::Hash => self.hash.is_none().then_some("hash"),
-            BlockField::Timestamp => self.timestamp.is_none().then_some("timestamp"),
-            BlockField::ParentHash
-            | BlockField::Nonce
-            | BlockField::Sha3Uncles
-            | BlockField::LogsBloom
-            | BlockField::TransactionsRoot
-            | BlockField::StateRoot
-            | BlockField::ReceiptsRoot
-            | BlockField::Miner
-            | BlockField::Difficulty
-            | BlockField::TotalDifficulty
-            | BlockField::ExtraData
-            | BlockField::Size
-            | BlockField::GasLimit
-            | BlockField::GasUsed
-            | BlockField::Uncles
-            | BlockField::BaseFeePerGas
-            | BlockField::BlobGasUsed
-            | BlockField::ExcessBlobGas
-            | BlockField::ParentBeaconBlockRoot
-            | BlockField::WithdrawalsRoot
-            | BlockField::Withdrawals
-            | BlockField::L1BlockNumber
-            | BlockField::SendCount
-            | BlockField::SendRoot
-            | BlockField::MixHash => None,
+            EvmBlockField::Number => self.number.is_none().then_some("number"),
+            EvmBlockField::Hash => self.hash.is_none().then_some("hash"),
+            EvmBlockField::Timestamp => self.timestamp.is_none().then_some("timestamp"),
+            EvmBlockField::ParentHash
+            | EvmBlockField::Nonce
+            | EvmBlockField::Sha3Uncles
+            | EvmBlockField::LogsBloom
+            | EvmBlockField::TransactionsRoot
+            | EvmBlockField::StateRoot
+            | EvmBlockField::ReceiptsRoot
+            | EvmBlockField::Miner
+            | EvmBlockField::Difficulty
+            | EvmBlockField::TotalDifficulty
+            | EvmBlockField::ExtraData
+            | EvmBlockField::Size
+            | EvmBlockField::GasLimit
+            | EvmBlockField::GasUsed
+            | EvmBlockField::Uncles
+            | EvmBlockField::BaseFeePerGas
+            | EvmBlockField::BlobGasUsed
+            | EvmBlockField::ExcessBlobGas
+            | EvmBlockField::ParentBeaconBlockRoot
+            | EvmBlockField::WithdrawalsRoot
+            | EvmBlockField::L1BlockNumber
+            | EvmBlockField::SendCount
+            | EvmBlockField::SendRoot
+            | EvmBlockField::MixHash => None,
         }
     }
 }
@@ -800,8 +857,11 @@ fn read_transaction(batch: &RecordBatch, row: usize) -> Result<simple_types::Tra
 /// lets items reference them; the consumer reads `timestamp` and `hash` off
 /// every block unconditionally. Force-added to the query and validated for
 /// presence regardless of the user's selection.
-const REQUIRED_BLOCK_FIELDS: &[BlockField] =
-    &[BlockField::Number, BlockField::Timestamp, BlockField::Hash];
+const REQUIRED_BLOCK_FIELDS: &[EvmBlockField] = &[
+    EvmBlockField::Number,
+    EvmBlockField::Timestamp,
+    EvmBlockField::Hash,
+];
 
 #[cfg(test)]
 mod tests {
@@ -810,7 +870,7 @@ mod tests {
     use crate::chain_buffer::matching::ContractRegisters;
     use crate::chain_buffer::schedule::BlockHandlerInput;
     use crate::chain_buffer::tables::table::make_key;
-    use crate::ecosystems::evm::fields::{EvmBlockField, EvmTxField};
+    use crate::ecosystems::evm::fields::{EvmBlockField, EvmTransactionField};
     use crate::ecosystems::evm::log_filter::test_support;
     use hypersync_client::simple_types;
 
@@ -833,7 +893,8 @@ mod tests {
                     is_wildcard: true,
                     depends_on_addresses: false,
                     start_block: None,
-                    joined_filter: Default::default(),
+                    joined_row_conditions: Default::default(),
+                    referenced_contracts: Default::default(),
                     log_filters: [test_support::topic0(&format!("0x{}", "00".repeat(32)))].into(),
                     block_fields: vec![],
                     transaction_fields: vec![],
@@ -1027,8 +1088,8 @@ mod tests {
         logs: Vec<Vec<simple_types::Log>>,
         matcher: &EvmMatcher,
         transaction_matcher: Option<&TransactionMatcher>,
-        validated_block_fields: &[BlockField],
-        requested_transaction_fields: &[TransactionField],
+        validated_block_fields: &[EvmBlockField],
+        requested_transaction_fields: &[EvmTransactionField],
         handler_blocks: &[u64],
     ) -> std::result::Result<PageData, ClientError> {
         process_response(
@@ -1065,7 +1126,11 @@ mod tests {
             vec![vec![full_log(1)]],
             &zero_event_matcher(),
             None,
-            &[BlockField::Number, BlockField::Hash, BlockField::Timestamp],
+            &[
+                EvmBlockField::Number,
+                EvmBlockField::Hash,
+                EvmBlockField::Timestamp,
+            ],
             &[],
             &[],
         )
@@ -1092,7 +1157,11 @@ mod tests {
             vec![vec![full_log(1)]],
             &empty_matcher(),
             None,
-            &[BlockField::Number, BlockField::Hash, BlockField::Timestamp],
+            &[
+                EvmBlockField::Number,
+                EvmBlockField::Hash,
+                EvmBlockField::Timestamp,
+            ],
             &[],
             &[],
         )
@@ -1153,10 +1222,10 @@ mod tests {
             &zero_event_matcher(),
             None,
             &[
-                BlockField::Number,
-                BlockField::Hash,
-                BlockField::Timestamp,
-                BlockField::BaseFeePerGas,
+                EvmBlockField::Number,
+                EvmBlockField::Hash,
+                EvmBlockField::Timestamp,
+                EvmBlockField::BaseFeePerGas,
             ],
             &[],
             &[],
@@ -1186,8 +1255,12 @@ mod tests {
             vec![vec![full_log(1)]],
             &zero_event_matcher(),
             None,
-            &[BlockField::Number, BlockField::Hash, BlockField::Timestamp],
-            &[TransactionField::Hash],
+            &[
+                EvmBlockField::Number,
+                EvmBlockField::Hash,
+                EvmBlockField::Timestamp,
+            ],
+            &[EvmTransactionField::Hash],
             &[],
         )
         .err()
@@ -1215,8 +1288,12 @@ mod tests {
             vec![vec![full_log(1)]],
             &zero_event_matcher(),
             None,
-            &[BlockField::Number, BlockField::Hash, BlockField::Timestamp],
-            &[TransactionField::Hash],
+            &[
+                EvmBlockField::Number,
+                EvmBlockField::Hash,
+                EvmBlockField::Timestamp,
+            ],
+            &[EvmTransactionField::Hash],
             &[],
         )
         .err()
@@ -1252,8 +1329,12 @@ mod tests {
             vec![vec![full_log(7)]],
             &zero_event_matcher(),
             None,
-            &[BlockField::Number, BlockField::Hash, BlockField::Timestamp],
-            &[TransactionField::BlockNumber],
+            &[
+                EvmBlockField::Number,
+                EvmBlockField::Hash,
+                EvmBlockField::Timestamp,
+            ],
+            &[EvmTransactionField::TransactionIndex],
             &[],
         )
         .expect("expected success when block and transaction join");
@@ -1287,7 +1368,7 @@ mod tests {
             &zero_event_matcher(),
             None,
             REQUIRED_BLOCK_FIELDS,
-            &[TransactionField::Hash],
+            &[EvmTransactionField::Hash],
             &[],
         )
         .expect("expected success");
@@ -1295,7 +1376,10 @@ mod tests {
         let transaction_hash = |block_number: u64| {
             page.transactions
                 .find(make_key(block_number, 0), 0)
-                .and_then(|row| row.bytes_at(EvmTxField::Hash as usize).map(<[u8]>::len))
+                .and_then(|row| {
+                    row.bytes_at(EvmTransactionField::Hash as usize)
+                        .map(<[u8]>::len)
+                })
         };
         let block_hash = |block_number: u64| {
             page.blocks
@@ -1332,7 +1416,7 @@ mod tests {
             &zero_event_matcher(),
             None,
             REQUIRED_BLOCK_FIELDS,
-            &[TransactionField::Hash],
+            &[EvmTransactionField::Hash],
             &[],
         )
         .expect("an unmatched log's absent block and transaction are not missing fields");
@@ -1359,10 +1443,10 @@ mod tests {
             &zero_event_matcher(),
             None,
             &[
-                BlockField::Number,
-                BlockField::Hash,
-                BlockField::Timestamp,
-                BlockField::GasUsed,
+                EvmBlockField::Number,
+                EvmBlockField::Hash,
+                EvmBlockField::Timestamp,
+                EvmBlockField::GasUsed,
             ],
             &[],
             &[],
@@ -1404,7 +1488,7 @@ mod tests {
             &zero_event_matcher(),
             None,
             REQUIRED_BLOCK_FIELDS,
-            &[TransactionField::Hash],
+            &[EvmTransactionField::Hash],
             &[],
         )
         .expect("a keyless transaction's absent field is not a missing field");
@@ -1437,7 +1521,7 @@ mod tests {
             start_block: Some(10),
             end_block: None,
             interval: 10,
-            block_field_mask: Some(hash_handler_mask() as f64),
+            block_field_mask: Some(hash_handler_mask()),
         };
         let buffer = ChainBuffer::make(
             chain_buffer::ChainBufferConfig {
@@ -1549,7 +1633,8 @@ mod tests {
                             is_wildcard: false,
                             depends_on_addresses: true,
                             start_block: None,
-                            joined_filter: Default::default(),
+                            joined_row_conditions: Default::default(),
+                            referenced_contracts: Default::default(),
                             log_filters: [test_support::topics([
                                 Some(vec![transfer_topic0]),
                                 Some(vec![format!("0x{:0>64}", &SENDER[2..])]),
@@ -1570,19 +1655,17 @@ mod tests {
                     start_block: None,
                     end_block: None,
                     interval: 10,
-                    block_field_mask: Some(hash_handler_mask() as f64),
+                    block_field_mask: Some(hash_handler_mask()),
                 }],
                 chain_start_block: 0,
-                transaction_masks: vec![(1 << EvmTxField::Hash as u64) as f64],
-                event_block_masks: vec![0.0],
+                transaction_masks: vec![EvmTransactionField::Hash.bit()],
+                event_block_masks: vec![0],
                 transaction_registrations: vec![
-                    crate::chain_buffer::matching::transactions::OnTransactionRegistrationInput {
-                        index: 0,
-                        from: Some(vec![SENDER.to_string()]),
-                        to: None,
-                        status: Some(1),
-                        transaction_field_mask: (1 << EvmTxField::Hash as u64) as f64,
-                        block_field_mask: 0.0,
+                    crate::chain_buffer::matching::transactions::TransactionHandlerRegistration {
+                        transaction_fields_for_handler: EvmTransactionField::Hash.bit(),
+                        ..crate::chain_buffer::matching::transactions::test_support::handler_with(
+                            serde_json::json!({"transaction": {"from": SENDER}}),
+                        )
                     },
                 ],
                 dispatch: Default::default(),

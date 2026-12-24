@@ -40,36 +40,34 @@ impl SvmMatcher {
         self.store.read()
     }
 
-    /// Every (instruction, registration) the call belongs to, in registration
-    /// index order whatever instruction each registration hangs off: a
-    /// program-wide instruction alongside a keyed one, or a 1-byte family
-    /// alongside its 2-byte member, all receive the call.
+    /// The registrations the call may belong to, by the config instruction they
+    /// hang off, its joined rows aside. Several instructions can take one call:
+    /// a program-wide one alongside a keyed one, or a 1-byte family alongside its
+    /// 2-byte member.
     pub(crate) fn matches<'a>(
         &'a self,
-        call: &InstructionView,
-        store: &StoreInner,
-    ) -> Vec<(&'a Arc<Instruction>, &'a Arc<Registration>)> {
-        let mut matched: Vec<(&Arc<Instruction>, &Arc<Registration>)> = self
-            .instructions
+        call: &'a InstructionView,
+        store: &'a StoreInner,
+    ) -> impl Iterator<Item = (&'a Instruction, impl Iterator<Item = &'a Registration>)> {
+        self.instructions
             .iter()
             .filter(|selected| selected.instruction.matches(call))
-            .flat_map(|selected| {
-                selected
+            .map(move |selected| {
+                let instruction = &*selected.instruction;
+                let registrations = selected
                     .registrations
                     .iter()
-                    .filter(|registration| {
-                        registration.matches_scope(&selected.instruction, call, store)
-                    })
-                    .map(move |registration| (&selected.instruction, registration))
+                    .map(|registration| &**registration)
+                    .filter(move |registration| {
+                        registration.matches_scope(instruction, call, store)
+                    });
+                (instruction, registrations)
             })
-            .collect();
-        matched.sort_by_key(|(_, registration)| registration.index);
-        matched
     }
 
     pub(crate) fn classify(&self, call: &InstructionView, store: &StoreInner) -> RowMatch {
         let mut found = RowMatch::default();
-        for (_, registration) in self.matches(call, store) {
+        for registration in self.matches(call, store).flat_map(|(_, matched)| matched) {
             found.kept = true;
             found.registers |= self.contract_registers.has(registration.index);
         }

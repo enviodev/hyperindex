@@ -899,14 +899,14 @@ export type EvmOnEvent<
 }[C];
 
 /** The chain object passed into the EVM dynamic `where` callback form. Exposes
- * the chain `id` and the event's own contract under its capitalized name,
- * with `addresses` listing the indexed contract addresses on this chain.
- *
- * Only the event's own contract is exposed. Multi-contract address
- * filtering is not supported in this iteration. */
+ * the chain `id` and each contract under its capitalized name (for a
+ * `contractRegister`, only the event's own), with `addresses` standing for the contract's addresses on this chain. */
 export type EvmOnEventWhereChain<ContractName extends string> = {
   readonly id: number;
 } & {
+  /** Pass it as it is, as the value of an address field. It matches the
+   * addresses from config.yaml and those a `contractRegister` adds, each from
+   * the block it was registered at. */
   readonly [K in ContractName]: { readonly addresses: readonly Address[] };
 };
 
@@ -1397,24 +1397,20 @@ export type EvmOnTransactionContext<Config extends IndexerConfigTypes = GlobalCo
   EvmOnEventContext<Config>;
 
 /**
- * The filter an EVM `indexer.onTransaction` `where` returns for a chain.
- * Fields are ANDed and the values within a field are ORed; an absent `from` or
- * `to` matches any value.
+ * The filter an EVM `indexer.onTransaction` `where` returns for a chain. Every
+ * field given must match; one left out matches any value. HyperSync filters by
+ * the listed values of `from`, `to`, `contractAddress`, `hash`, `type` and
+ * `status` itself, so fewer transactions are fetched.
  */
 export type EvmOnTransactionWhereFilter = {
-  readonly transaction: {
-    /** Senders. */
-    readonly from?: readonly Address[];
-    /** Recipients. A contract creation has none, so it never matches. */
-    readonly to?: readonly Address[];
-    /** The outcomes to run on, as `transaction.status` reads them: `1`
-     * succeeded, `0` reverted. Absent is `[1]`: a reverted transaction emits
-     * no events, and runs a handler only when `[0]` or `[0, 1]` asks for it.
-     * HyperSync has a status for every transaction. An RPC node has none
-     * before Byzantium (mainnet block 4,370,000), so over RPC any other list
-     * stops the indexer with an error on those blocks. */
-    readonly status?: readonly (0 | 1)[];
-  };
+  /** Without a `status`, the handler runs on succeeded transactions only: a
+   * reverted one (`status` `0`) emits no events, so name it to run on it, as
+   * `status: 0` or `status: [0, 1]`. HyperSync has a status for every
+   * transaction. An RPC node has none before Byzantium (mainnet block
+   * 4,370,000), so over RPC any filter but `[0, 1]` stops the indexer with an
+   * error on those blocks. */
+  readonly transaction?: EvmTransactionFilter;
+  readonly block?: EvmBlockFilter;
 };
 
 /** Argument passed to an EVM `indexer.onTransaction` `where` predicate. Filter
@@ -1979,29 +1975,69 @@ export type SvmOnInstructionHandlerArgs<
 type SvmAccountsOf<Program extends string, Instruction extends string> =
   SvmConfiguredInstruction<Program, Instruction>["accounts"];
 
+/** The decoded args of a configured instruction. */
+type SvmArgsOf<Program extends string, Instruction extends string> =
+  SvmConfiguredInstruction<Program, Instruction>["args"];
+
 /** One AND-group of account narrowings: every named account must match one of
  * its listed pubkeys. Names are the instruction's own account names. */
 export type SvmAccountsFilter<Accounts> = {
-  readonly [K in keyof Accounts]?: string | readonly string[];
+  readonly [K in keyof Accounts]?: FieldFilter<string>;
 };
 
-/** The `where` option value of `indexer.onInstruction`.
- *
- * `accounts` accepts either a single AND-group of account narrowings, or an
- * array of them (OR semantics). `block.slot._gte` promotes to the
- * registration's startBlock and overrides the chain-level `start_block`. Use
- * it to restrict per-instruction processing without touching `config.yaml`.
- * Only `_gte` is supported here; use `indexer.onSlot` for `_lte` / `_every`. */
-export type SvmOnInstructionWhere<Accounts> = {
+// What a `where` takes for one decoded arg. `T` is the arg as a handler reads
+// it, where a `null` stands for an option's none.
+type SvmArgFilter<T> = [T] extends [string | boolean | bigint | number | Uint8Array]
+  ? FieldFilter<T>
+  : [T] extends [readonly unknown[]]
+    ? never
+    : [T] extends [object]
+      ? { readonly [K in keyof T]?: SvmArgFilter<NonNullable<T[K]>> }
+      : never;
+
+/** The decoded args a `where` filters by: integers, booleans, strings, pubkeys,
+ * bytes, enums whose variants have no fields, by name, and options of those. A
+ * struct's fields are named inside it. An option's `null` matches no filter.
+ * Floats, lists and enums with fields can't be filtered by: check them in the
+ * handler. */
+export type SvmArgsFilter<Args> = [unknown] extends [Args]
+  ? Readonly<Record<string, unknown>>
+  : { readonly [K in keyof Args]?: SvmArgFilter<NonNullable<Args[K]>> };
+
+/** The fields of an instruction's transaction a `where` filters by. `success`
+ * and `err` aren't among them, as only succeeded transactions are fetched, nor
+ * are the lists. A transaction without a value for a field matches no filter on
+ * it. A field is fetched for the filter without being listed in `fields`. */
+export type SvmTransactionFilter = {
+  readonly [K in Exclude<
+    keyof SvmAllTransactionFields,
+    "success" | "err" | "accountKeys" | "allSignatures"
+  >]?: FieldFilter<NonNullable<SvmAllTransactionFields[K]>>;
+};
+
+/** The block fields a `where` filters by: every one but `slot`, which each
+ * handler takes its own range of, and the transaction counts. */
+export type SvmBlockFilter = {
+  readonly [K in Exclude<
+    keyof SvmAllBlockFields,
+    "slot" | "transactionCount" | "failedTransactionCount"
+  >]?: FieldFilter<SvmAllBlockFields[K]>;
+};
+
+/** The `where` option value of `indexer.onInstruction`. Everything given must
+ * match. Instructions a filter rejects never reach JavaScript, and those
+ * `accounts` and `isInner` reject aren't fetched. */
+export type SvmOnInstructionWhere<Accounts, Args = unknown> = {
   /** Match only inner (CPI-invoked) or only outer instructions. Absent
    * matches both. */
   readonly isInner?: boolean;
+  /** One group of account narrowings, or several of which any may match. */
   readonly accounts?: SvmAccountsFilter<Accounts> | readonly SvmAccountsFilter<Accounts>[];
-  readonly block?: {
-    readonly slot?: {
-      readonly _gte?: number;
-    };
-  };
+  readonly args?: SvmArgsFilter<Args>;
+  readonly transaction?: SvmTransactionFilter;
+  /** `slot._gte` is the slot the handler starts at. It overrides the program's
+   * `start_block`; `slot` takes no other operator. */
+  readonly block?: SvmBlockFilter & { readonly slot?: { readonly _gte?: number } };
 };
 
 /** Options for an SVM `indexer.onInstruction` registration. */
@@ -2017,7 +2053,7 @@ export type SvmOnInstructionOptions<
    * `chains[].programs[].instructions[].name` when the layout is inline. */
   readonly instruction: I;
   readonly fields?: Fields & SvmFieldsLiteralCheck<Fields> & SvmSlotOnlyFieldsCheck<Fields>;
-  readonly where?: SvmOnInstructionWhere<SvmAccountsOf<P, I>>;
+  readonly where?: SvmOnInstructionWhere<SvmAccountsOf<P, I>, SvmArgsOf<P, I>>;
 };
 
 /** Handler function for an SVM `indexer.onInstruction` registration. Takes
@@ -2114,7 +2150,7 @@ type EvmEcosystem<Config extends IndexerConfigTypes = GlobalConfig> =
                     /** Block and transaction fields this handler reads. Replaces
                      * `field_selection` from `config.yaml` for this registration. */
                     readonly fields?: F & FieldsLiteralCheck<F>;
-                  } & EvmOnEventWhereOption<EvmEventFilter<Config, C, E>, C>,
+                  } & EvmOnEventWhereOption<EvmEventFilter<Config, C, E>, keyof Contracts & string>,
                   handler: EvmOnEventHandler<EvmEventWithFields<Contracts[C][E], F>, EvmOnEventContext<Config>>
                 ) => void;
                 /** Register a contract register handler for dynamic contract indexing. */

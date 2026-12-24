@@ -205,14 +205,14 @@ let isPlainObject = (value: unknown) =>
 
 // --- onEvent, onInstruction and contractRegister ---
 
-// What `chain.<Contract>.addresses` returns: a Proxy whose traps throw on any
-// access, so the only non-throwing use is passing it straight through as a
-// param filter value, where `whereDataWithAddresses` finds it by identity.
+// Stands for `chain.<Contract>.addresses` in a `where`: a Proxy whose traps
+// throw on any access, so the only non-throwing use is passing it straight
+// through as a filter value, where `toWhereData` finds it by identity.
 let makeAddressesProbe: (~contractName: string) => unknown = %raw(`function (contractName) {
   var trap = function () {
     throw new Error(
       'Invalid where configuration for "' + contractName +
-      '": chain.' + contractName + '.addresses must be passed directly as an indexed-param ' +
+      '": chain.' + contractName + '.addresses must be passed directly as a ' +
       'filter value (e.g. { params: { to: chain.' + contractName + '.addresses } }). ' +
       'It cannot be spread, mapped, indexed, or otherwise transformed.'
     );
@@ -220,17 +220,23 @@ let makeAddressesProbe: (~contractName: string) => unknown = %raw(`function (con
   return new Proxy([], {get: trap});
 }`)
 
-// A `where` or `fields` value as data: `probe` becomes `marker`, an absent
-// key is left out and a function becomes null.
-let toWhereData: (unknown, unknown, unknown) => unknown = %raw(`
-  function record(value, probe, marker) {
-    if (probe !== undefined && value === probe) return marker;
+// By probe: the data standing for it, `{"$addressesOf": "<Contract>"}`.
+type addressesProbes = Map.t<unknown, {"$addressesOf": string}>
+let noProbes: addressesProbes = Map.make()
+
+// A `where` or `fields` value as data: a probe becomes what stands for it, an
+// absent key is left out, a function becomes null and raw bytes become hex,
+// which a list of numbers can't be taken for.
+let toWhereData: (unknown, addressesProbes) => unknown = %raw(`
+  function record(value, probes) {
+    if (probes.has(value)) return probes.get(value);
     if (typeof value === "function" || value === undefined) return null;
-    if (Array.isArray(value)) return value.map(function (item) { return record(item, probe, marker); });
+    if (value instanceof Uint8Array) return "0x" + Buffer.from(value).toString("hex");
+    if (Array.isArray(value)) return value.map(function (item) { return record(item, probes); });
     if (value !== null && typeof value === "object") {
       var out = Object.create(null);
       Object.keys(value).forEach(function (key) {
-        if (value[key] !== undefined) out[key] = record(value[key], probe, marker);
+        if (value[key] !== undefined) out[key] = record(value[key], probes);
       });
       return out;
     }
@@ -240,9 +246,9 @@ let toWhereData: (unknown, unknown, unknown) => unknown = %raw(`
 
 // Throws on an undefined anywhere inside a `where`, usually a lookup that
 // missed: read as an absent key, it would let everything through. Only
-// JavaScript tells the two apart. `probe` throws when read, so it's skipped.
-let refuseUndefined: (unknown, ~invalid: string, ~probe: unknown) => unit = %raw(`
-  function (where, invalid, probe) {
+// JavaScript tells the two apart. A probe throws when read, so it's skipped.
+let refuseUndefined: (unknown, ~invalid: string, ~probes: addressesProbes) => unit = %raw(`
+  function (where, invalid, probes) {
     function check(value, path) {
       if (value === undefined) {
         throw new Error(
@@ -250,7 +256,7 @@ let refuseUndefined: (unknown, ~invalid: string, ~probe: unknown) => unit = %raw
           "Give it a value, or leave it out to match any."
         );
       }
-      if (value === null || typeof value !== "object" || value === probe) return;
+      if (value === null || typeof value !== "object" || probes.has(value)) return;
       if (Array.isArray(value)) {
         for (var i = 0; i < value.length; i++) check(value[i], path + "[" + i + "]");
       } else {
@@ -264,34 +270,38 @@ let refuseUndefined: (unknown, ~invalid: string, ~probe: unknown) => unit = %raw
   }
 `)
 
-let plainData = value => toWhereData(value, %raw(`undefined`), %raw(`undefined`))
-
-// The addresses probe becomes `{"$addressesOf": "<Contract>"}`.
-let whereDataWithAddresses = (value, ~probe, ~contractName) =>
-  toWhereData(value, probe, {"$addressesOf": contractName}->(Utils.magic: {..} => unknown))
+let plainData = value => value->toWhereData(noProbes)
 
 // Runs an EVM or Fuel `where` for one chain. A callback is handed the chain
-// with `chain.<Contract>.addresses`; a static value applies to every chain.
-let evaluateWhere = (where: unknown, ~contractName, ~eventName, ~chainId): Core.chainWhere => {
-  let probe = makeAddressesProbe(~contractName)
-  let readsAddresses = ref(false)
+// with the `addresses` of every contract, those config.yaml gives none on the
+// chain included; a static value applies to every chain.
+let evaluateWhere = (
+  where: unknown,
+  ~contractName,
+  ~eventName,
+  ~chainConfig: Config.chain,
+): Core.chainWhere => {
+  let probes: addressesProbes = Map.make()
   let value = if typeof(where) === #function {
-    let contractObj = Utils.Object.createNullObject()
-    contractObj
-    ->Utils.Object.defineProperty(
-      "addresses",
-      {
-        enumerable: true,
-        get: () => {
-          readsAddresses := true
-          probe
-        },
-      },
-    )
-    ->ignore
     let chain = Dict.make()
-    chain->Dict.set("id", chainId->(Utils.magic: ChainId.t => unknown))
-    chain->Dict.set(contractName, contractObj->(Utils.magic: {..} => unknown))
+    chain->Dict.set("id", chainConfig.id->(Utils.magic: ChainId.t => unknown))
+    chainConfig.contracts->Array.forEach(({name}) => {
+      let contractObj = Utils.Object.createNullObject()
+      contractObj
+      ->Utils.Object.defineProperty(
+        "addresses",
+        {
+          enumerable: true,
+          get: () => {
+            let probe = makeAddressesProbe(~contractName=name)
+            probes->Map.set(probe, {"$addressesOf": name})
+            probe
+          },
+        },
+      )
+      ->ignore
+      chain->Dict.set(name, contractObj->(Utils.magic: {..} => unknown))
+    })
     UserStack.runUserCode(() =>
       (where->(Utils.magic: unknown => Internal.onEventWhereArgs<dict<unknown>> => unknown))({
         chain: chain,
@@ -302,12 +312,12 @@ let evaluateWhere = (where: unknown, ~contractName, ~eventName, ~chainId): Core.
   }
   value->refuseUndefined(
     ~invalid=`Invalid where configuration for the "${eventName}" event on contract "${contractName}". `,
-    ~probe,
+    ~probes,
   )
   {
-    chainId,
-    value: value->whereDataWithAddresses(~probe, ~contractName),
-    readsAddresses: readsAddresses.contents,
+    chainId: chainConfig.id,
+    value: value->toWhereData(probes),
+    readsAddresses: probes->Map.size > 0,
   }
 }
 
@@ -315,7 +325,7 @@ let evaluateWhere = (where: unknown, ~contractName, ~eventName, ~chainId): Core.
 let svmChainWhere = (where: unknown, ~contractName, ~eventName, ~chainId): Core.chainWhere => {
   where->refuseUndefined(
     ~invalid=`Invalid where configuration for the "${eventName}" instruction on program "${contractName}". `,
-    ~probe=%raw(`undefined`),
+    ~probes=noProbes,
   )
   {chainId, value: where->plainData, readsAddresses: false}
 }
@@ -348,7 +358,7 @@ let addOnEventRegistration = (
       ->Array.map(chainConfig =>
         switch config.ecosystem.name {
         | Svm => where->svmChainWhere(~contractName, ~eventName, ~chainId=chainConfig.id)
-        | Evm | Fuel => where->evaluateWhere(~contractName, ~eventName, ~chainId=chainConfig.id)
+        | Evm | Fuel => where->evaluateWhere(~contractName, ~eventName, ~chainConfig)
         }
       )
     )
@@ -429,7 +439,7 @@ let defaultBlockRange: blockRange = {_gte: None, _lte: None, _every: 1}
 
 let extractRange = (filter: unknown, ~name, ~ecosystem: Ecosystem.t): blockRange => {
   let invalid = `\`indexer.${ecosystem.onBlockMethodName}("${name}")\` \`where\` returned an invalid filter: `
-  filter->refuseUndefined(~invalid, ~probe=%raw(`undefined`))
+  filter->refuseUndefined(~invalid, ~probes=noProbes)
   try {
     switch filter->S.parseOrThrow(ecosystem.onBlockFilterSchema) {
     | None => defaultBlockRange
@@ -623,7 +633,7 @@ let registerOnTransaction = (
         } else if result === %raw(`true`) || isPlainObject(result) {
           result->refuseUndefined(
             ~invalid=`\`indexer.onTransaction("${name}")\` \`where\` returned an invalid filter for chain ${chainId->ChainId.toString}: `,
-            ~probe=%raw(`undefined`),
+            ~probes=noProbes,
           )
           Some(
             (

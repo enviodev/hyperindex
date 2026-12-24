@@ -162,7 +162,7 @@ describe("onEvent where errors", () => {
       noOrder:
         'Invalid where configuration for the "Burn" event on contract "ERC20". The filter of the parameter "from" can\\'t be used: \\\`_gt\\\` compares integers, and its type is address. Use \\\`_eq\\\` or \\\`_in\\\`.',
       addressesOfNotIndexed:
-        'Invalid where configuration for the "Transfer" event on contract "ERC20". The filter of the parameter "value" can\\'t be used: \\\`chain.<Contract>.addresses\\\` can only filter an indexed parameter.',
+        'Invalid where configuration for the "Transfer" event on contract "ERC20". The filter of the parameter "value" can\\'t be used: \\\`chain.ERC20.addresses\\\` can only be compared with an address, and its type is uint256.',
       ownProtoKey:
         'Invalid where configuration for the "Transfer" event on contract "ERC20". The event has no parameter "__proto__" to filter by. Its parameters: "from", "to", "value".',
     });
@@ -181,7 +181,7 @@ describe("onEvent where errors", () => {
     t.expect(error?.stack?.split("\\n")[1]).toBe("    at JSON.parse (<anonymous>)");
   });
 
-  it("takes chain.<Contract>.addresses only as a param value, untransformed", (t) => {
+  it("takes chain.<Contract>.addresses only as a filter value, untransformed", (t) => {
     t.expect({
       spread: errorOf(({ chain }: any) => ({ params: { to: [...chain.ERC20.addresses] } })),
       unused: errorOf(({ chain }: any) => {
@@ -190,9 +190,9 @@ describe("onEvent where errors", () => {
       }),
     }).toEqual({
       spread:
-        'Invalid where configuration for "ERC20": chain.ERC20.addresses must be passed directly as an indexed-param filter value (e.g. { params: { to: chain.ERC20.addresses } }). It cannot be spread, mapped, indexed, or otherwise transformed.',
+        'Invalid where configuration for "ERC20": chain.ERC20.addresses must be passed directly as a filter value (e.g. { params: { to: chain.ERC20.addresses } }). It cannot be spread, mapped, indexed, or otherwise transformed.',
       unused:
-        invalid("The callback reads \\\`chain.ERC20.addresses\\\` but doesn't use it as an indexed-param filter value. Use it directly, e.g. { params: { to: chain.ERC20.addresses } }."),
+        invalid("The callback reads \\\`chain.<Contract>.addresses\\\` but doesn't use it as a filter value. Use it directly, e.g. { params: { to: chain.ERC20.addresses } }."),
     });
   });
 });

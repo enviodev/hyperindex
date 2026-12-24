@@ -8,7 +8,7 @@ use crate::address_store::test_support::{evm_store, set_of};
 use crate::address_store::{AddressSet, AddressStore};
 use crate::chain_buffer::page::Page;
 use crate::chain_buffer::walk::Item;
-use crate::ecosystems::evm::fields::BlockField;
+use crate::ecosystems::evm::fields::EvmBlockField;
 use crate::ecosystems::evm::log_filter::LogFilter;
 use crate::ecosystems::evm::log_filter::test_support::{topic0, topics};
 use crate::ecosystems::evm::registration::{OnEventRegistrationInput, ParamCell, ParamMeta};
@@ -172,7 +172,8 @@ mod event_pages {
                 param("to", "address", true),
                 param("value", "uint256", false),
             ],
-            joined_filter: Default::default(),
+            joined_row_conditions: Default::default(),
+            referenced_contracts: Default::default(),
             log_filters: [topic0(TRANSFER)].into(),
             block_fields: vec![],
             transaction_fields: vec![],
@@ -181,7 +182,7 @@ mod event_pages {
 
     fn transfer_reading_gas_used() -> OnEventRegistrationInput {
         OnEventRegistrationInput {
-            block_fields: vec![BlockField::GasUsed],
+            block_fields: vec![EvmBlockField::GasUsed],
             ..transfer()
         }
     }
@@ -686,7 +687,8 @@ mod event_pages {
                     is_wildcard,
                     depends_on_addresses: !is_wildcard || topic1.is_none(),
                     params: vec![],
-                    joined_filter: Default::default(),
+                    joined_row_conditions: Default::default(),
+                    referenced_contracts: Default::default(),
                     log_filters: [topics([
                         Some(vec![sighash(&format!("0{}", index + 1))]),
                         topic1,
@@ -758,7 +760,7 @@ mod event_pages {
 mod field_selection {
     use super::*;
     use crate::chain_buffer::ChainBuffer;
-    use crate::ecosystems::evm::fields::TransactionField;
+    use crate::ecosystems::evm::fields::EvmTransactionField;
     use crate::sources::testing::chain_sources::FetchedPage;
 
     const TRANSFER: &str = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
@@ -769,8 +771,8 @@ mod field_selection {
     }
 
     fn transfer(
-        block_fields: Vec<BlockField>,
-        transaction_fields: Vec<TransactionField>,
+        block_fields: Vec<EvmBlockField>,
+        transaction_fields: Vec<EvmTransactionField>,
     ) -> OnEventRegistrationInput {
         OnEventRegistrationInput {
             index: 0,
@@ -782,7 +784,8 @@ mod field_selection {
             depends_on_addresses: true,
             start_block: None,
             params: vec![],
-            joined_filter: Default::default(),
+            joined_row_conditions: Default::default(),
+            referenced_contracts: Default::default(),
             log_filters: [topic0(TRANSFER)].into(),
             block_fields,
             transaction_fields,
@@ -866,7 +869,7 @@ mod field_selection {
                     Reply::Result(json!({"hash": tx_hash()})),
                 ),
             ],
-            transfer(vec![], vec![TransactionField::EffectiveGasPrice]),
+            transfer(vec![], vec![EvmTransactionField::EffectiveGasPrice]),
         )
         .await;
         assert_eq!(
@@ -894,7 +897,7 @@ mod field_selection {
                     Reply::Result(json!({"hash": tx_hash()})),
                 ),
             ],
-            transfer(vec![], vec![TransactionField::Gas]),
+            transfer(vec![], vec![EvmTransactionField::Gas]),
         )
         .await;
         assert_eq!(
@@ -923,7 +926,7 @@ mod field_selection {
                     Reply::Result(json!({"hash": tx_hash(), "gas": "not-hex"})),
                 ),
             ],
-            transfer(vec![], vec![TransactionField::Gas]),
+            transfer(vec![], vec![EvmTransactionField::Gas]),
         )
         .await;
         assert_eq!(
@@ -954,7 +957,7 @@ mod field_selection {
             ),
         ]);
         let buffer = evm_buffer(
-            vec![transfer(vec![], vec![TransactionField::Gas])],
+            vec![transfer(vec![], vec![EvmTransactionField::Gas])],
             &evm_store(&[("ERC20", &[CONTRACT])]),
             false,
         );
@@ -988,7 +991,7 @@ mod field_selection {
                     Reply::Result(without(block(), "hash")),
                 ),
             ],
-            transfer(vec![BlockField::GasUsed], vec![]),
+            transfer(vec![EvmBlockField::GasUsed], vec![]),
         )
         .await;
         assert_eq!(
@@ -1016,7 +1019,7 @@ mod field_selection {
                     Reply::Result(without(block(), "gasUsed")),
                 ),
             ],
-            transfer(vec![BlockField::GasUsed], vec![]),
+            transfer(vec![EvmBlockField::GasUsed], vec![]),
         )
         .await;
         assert_eq!(
@@ -1041,7 +1044,7 @@ mod field_selection {
                 expect("eth_getLogs", logs()),
                 expect("eth_getBlockByNumber", Reply::Result(neighbour)),
             ],
-            transfer(vec![BlockField::Timestamp], vec![]),
+            transfer(vec![EvmBlockField::Timestamp], vec![]),
         )
         .await;
         assert_eq!(
@@ -1094,8 +1097,8 @@ mod field_selection {
     #[tokio::test(flavor = "multi_thread")]
     async fn does_not_re_read_a_block_or_transaction_the_buffer_already_covers() {
         let methods = second_partition_methods(transfer(
-            vec![BlockField::GasUsed],
-            vec![TransactionField::Gas],
+            vec![EvmBlockField::GasUsed],
+            vec![EvmTransactionField::Gas],
         ))
         .await;
         assert_eq!(methods, ["eth_getBlockByNumber", "eth_getLogs"]);
@@ -1105,7 +1108,8 @@ mod field_selection {
     // row would look unfetched and be requested again on every later page.
     #[tokio::test(flavor = "multi_thread")]
     async fn does_not_re_read_a_field_whose_value_came_back_null() {
-        let methods = second_partition_methods(transfer(vec![], vec![TransactionField::To])).await;
+        let methods =
+            second_partition_methods(transfer(vec![], vec![EvmTransactionField::To])).await;
         assert_eq!(methods, ["eth_getBlockByNumber", "eth_getLogs"]);
     }
 }
@@ -1117,7 +1121,7 @@ mod field_selection {
 mod contract {
     use super::*;
     use crate::chain_buffer::ChainBuffer;
-    use crate::ecosystems::evm::fields::TransactionField;
+    use crate::ecosystems::evm::fields::EvmTransactionField;
     use crate::sources::data_source::DataSource;
     use crate::sources::testing::chain_sources::fetch_block_hashes;
 
@@ -1147,9 +1151,10 @@ mod contract {
             depends_on_addresses: true,
             start_block: None,
             params: vec![],
-            joined_filter: Default::default(),
+            joined_row_conditions: Default::default(),
+            referenced_contracts: Default::default(),
             log_filters: log_filters.into(),
-            block_fields: vec![BlockField::Number],
+            block_fields: vec![EvmBlockField::Number],
             transaction_fields: vec![],
         }
     }
@@ -1159,20 +1164,20 @@ mod contract {
     fn enriched() -> OnEventRegistrationInput {
         OnEventRegistrationInput {
             block_fields: vec![
-                BlockField::Number,
-                BlockField::Timestamp,
-                BlockField::Hash,
-                BlockField::ParentHash,
-                BlockField::GasUsed,
-                BlockField::Miner,
+                EvmBlockField::Number,
+                EvmBlockField::Timestamp,
+                EvmBlockField::Hash,
+                EvmBlockField::ParentHash,
+                EvmBlockField::GasUsed,
+                EvmBlockField::Miner,
             ],
             transaction_fields: vec![
-                TransactionField::Hash,
-                TransactionField::TransactionIndex,
-                TransactionField::From,
-                TransactionField::Gas,
-                TransactionField::GasUsed,
-                TransactionField::Status,
+                EvmTransactionField::Hash,
+                EvmTransactionField::TransactionIndex,
+                EvmTransactionField::From,
+                EvmTransactionField::Gas,
+                EvmTransactionField::GasUsed,
+                EvmTransactionField::Status,
             ],
             ..event(0, "ERC20", SIGHASH, vec![topic0(SIGHASH)])
         }
@@ -1181,7 +1186,7 @@ mod contract {
     /// The event reading the receipt alone.
     fn receipt_only() -> OnEventRegistrationInput {
         OnEventRegistrationInput {
-            transaction_fields: vec![TransactionField::GasUsed],
+            transaction_fields: vec![EvmTransactionField::GasUsed],
             ..enriched()
         }
     }
@@ -1603,7 +1608,8 @@ mod contract {
                     components: None,
                 },
             ],
-            joined_filter: Default::default(),
+            joined_row_conditions: Default::default(),
+            referenced_contracts: Default::default(),
             log_filters: [
                 topics([
                     Some(vec![SIGHASH.to_string()]),

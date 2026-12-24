@@ -22,39 +22,48 @@ const invalid = (message: string) =>
 
 describe("onTransaction registration errors", () => {
   it("names a value that can't be matched", (t) => {
+    const never =
+      "no value can match it, so the handler would never run. Leave it out to match any value, or return \\\`false\\\` from the \\\`where\\\` callback to skip a chain.";
+    const unusable = (field: string, reason: string) =>
+      invalid(\`The filter of the transaction field "\${field}" can't be used: \${reason}\`);
     t.expect({
       shortAddress: errorOf(() => ({ transaction: { from: ["0x1234"] } })),
-      notAList: errorOf(() => ({ transaction: { to: "0x1111111111111111111111111111111111111111" } })),
       emptyList: errorOf(() => ({ transaction: { to: [] } })),
-      statusNotAList: errorOf(() => ({ transaction: { status: 1 } })),
       unknownStatus: errorOf(() => ({ transaction: { status: [2] } })),
       noStatus: errorOf(() => ({ transaction: { status: [] } })),
+      noOrder: errorOf(() => ({ transaction: { to: { _gt: "0x1111111111111111111111111111111111111111" } } })),
+      neverMatches: errorOf(() => ({ transaction: { value: { _lt: 0n } } })),
       undefinedTo: errorOf(() => ({ transaction: { to: undefined } })),
       nullTo: errorOf(() => ({ transaction: { to: null } })),
       nullStatus: errorOf(() => ({ transaction: { status: null } })),
+      list: errorOf(() => ({ transaction: { accessList: [] } })),
     }).toEqual({
-      shortAddress: invalid('\\\`from\\\` value "0x1234" is not a 20-byte hex address.'),
-      notAList: invalid("\\\`to\\\` must be an array of 20-byte hex addresses."),
-      emptyList: invalid("\\\`to\\\` lists no value, so it would match no transaction."),
-      statusNotAList: invalid("\\\`status\\\` must be an array of 0 (reverted) and 1 (succeeded)."),
-      unknownStatus: invalid("\\\`status\\\` value 2 is not 0 (reverted) or 1 (succeeded)."),
-      noStatus: invalid("\\\`status\\\` lists no value, so it would match no transaction."),
+      shortAddress: unusable("from", "invalid value for the type address: Expected 0x and 40 hex digits, received \\\`0x1234\\\`."),
+      emptyList: unusable("to", never),
+      unknownStatus: unusable("status", never),
+      noStatus: unusable("status", never),
+      noOrder: unusable("to", "\\\`_gt\\\` compares integers, and its type is address. Use \\\`_eq\\\` or \\\`_in\\\`."),
+      neverMatches: unusable("value", never),
       undefinedTo: invalid("\\\`transaction.to\\\` is undefined, which would filter nothing. Give it a value, or leave it out to match any."),
-      nullTo: invalid("\\\`to\\\` must be an array of 20-byte hex addresses."),
-      nullStatus: invalid("\\\`status\\\` must be an array of 0 (reverted) and 1 (succeeded)."),
+      nullTo: unusable("to", "invalid value for the type address: Expected a value compatible with address, received null."),
+      nullStatus: unusable("status", "invalid value for the type uint256: Expected a value compatible with uint256, received null."),
+      list: invalid('The transaction field "accessList" can\\'t be filtered by. Check it in the handler instead.'),
     });
   });
 
   it("names a filter of the wrong shape", (t) => {
-    const shape = "Expected \\\`true\\\`, \\\`false\\\` or { transaction: { from?, to?, status? } }.";
     t.expect({
       outer: errorOf(() => ({ from: ["0x1111111111111111111111111111111111111111"] })),
-      inner: errorOf(() => ({ transaction: { value: [1n] } })),
+      inner: errorOf(() => ({ transaction: { form: "0x1111111111111111111111111111111111111111" } })).split(". ")[0],
+      notAnObject: errorOf(() => ({ transaction: [] })),
+      blockNumber: errorOf(() => ({ block: { number: { _gte: 5 } } })),
       returned: errorOf(() => undefined),
       notAFunction: errorOf({ transaction: {} }),
     }).toEqual({
-      outer: invalid(shape),
-      inner: invalid(\`Unknown field \\\`value\\\`. \${shape}\`),
+      outer: invalid('Unknown field "from". A filter by the transaction\\'s fields goes under \\\`transaction\\\` and by its block\\'s under \\\`block\\\`.'),
+      inner: invalid('A transaction has no field "form"'),
+      notAnObject: invalid("Expected \\\`transaction\\\` to be an object of the transaction's fields."),
+      blockNumber: invalid("\\\`block.number\\\` can't limit a transaction handler yet. It runs from the chain's \\\`start_block\\\`, so set that, or compare the number in the handler."),
       returned:
         '\\\`indexer.onTransaction("bad")\\\` \\\`where\\\` returned an invalid value of type undefined. Expected \\\`true\\\`, \\\`false\\\` or a filter object.',
       notAFunction:
@@ -178,10 +187,22 @@ export const registerWithAddresses = () =>
     { name: "addresses", where: ({ chain }) => ({ transaction: { to: chain.Token.addresses } }) },
     async () => {},
   );
-export const registerWithOneStatus = () =>
+export const registerWithUnknownField = () =>
   indexer.onTransaction(
-    // @ts-expect-error - \`status\` lists the outcomes to run on
-    { name: "one-status", where: () => ({ transaction: { status: 1 } }) },
+    // @ts-expect-error - a transaction has no such field
+    { name: "unknown-field", where: () => ({ transaction: { sender: "0x" } }) },
+    async () => {},
+  );
+export const registerWithOrderedAddress = () =>
+  indexer.onTransaction(
+    // @ts-expect-error - an address has no order
+    { name: "ordered-address", where: () => ({ transaction: { to: { _gt: "0x" } } }) },
+    async () => {},
+  );
+export const registerWithBlockNumber = () =>
+  indexer.onTransaction(
+    // @ts-expect-error - a transaction handler takes no range of blocks yet
+    { name: "block-number", where: () => ({ block: { number: { _gte: 1 } } }) },
     async () => {},
   );
 export const registerWithBlockArgument = () =>

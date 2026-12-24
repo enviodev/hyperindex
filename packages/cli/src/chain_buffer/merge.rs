@@ -1,7 +1,6 @@
 //! A page joins the buffer: its block hashes are checked against the stored
 //! ones first, and on a mismatch nothing of it is merged.
 
-use super::matching::transactions::TransactionView;
 use super::page::PageData;
 use super::tables::table::{LAST_BLOCK, Table, make_key};
 use super::{Ecosystem, Shared, Tables};
@@ -49,10 +48,10 @@ fn count_newly_matched_transactions(shared: &Shared, stored: &Table, incoming: &
     incoming
         .rows_in_block_range(0, LAST_BLOCK)
         .filter(|row| {
-            matcher.matches_any(&TransactionView::of_row(row))
+            matcher.may_match_any(row)
                 && !stored
                     .find(row.key(), 0)
-                    .is_some_and(|stored| matcher.matches_any(&TransactionView::of_row(&stored)))
+                    .is_some_and(|stored| matcher.may_match_any(&stored))
         })
         .count()
 }

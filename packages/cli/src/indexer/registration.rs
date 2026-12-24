@@ -7,7 +7,6 @@
 //! buffer and JavaScript's item dispatch both read them.
 
 use std::collections::BTreeMap;
-use std::fmt::Debug;
 use std::sync::Arc;
 
 use anyhow::{Context, bail, ensure};
@@ -18,26 +17,39 @@ use strum::VariantArray;
 use super::config::{HostChain, HostContract, HostEvent, ParamJson, RunConfig, RunConfigHandle};
 use crate::chain_buffer::Ecosystem;
 use crate::chain_buffer::deliver::svm_field_bits;
-use crate::chain_buffer::matching::transactions::OnTransactionRegistrationInput;
+use crate::chain_buffer::matching::transactions::TransactionHandlerRegistration;
 use crate::chain_buffer::schedule::BlockHandlerInput;
 use crate::chain_buffer::selection::fuel::{FuelEventKind, FuelOnEventRegistrationInput};
 use crate::chain_buffer::selection::svm::{
-    SvmAccountFilterInput, SvmInstructionInput, SvmOnEventRegistrationInput, SvmProgramInput,
+    SvmInstructionInput, SvmOnEventRegistrationInput, SvmProgramInput,
 };
 use crate::chain_buffer::selection::svm_fields;
 use crate::chain_buffer::tables::fuel::FuelBlockField;
-use crate::chain_buffer::tables::svm::{SvmBlockField, SvmTxField};
+use crate::chain_buffer::tables::svm::{
+    SvmBlockField, SvmJoinedRowConditions, SvmTransactionField, parse_joined_row_conditions,
+};
 use crate::chain_buffer::{
     ChainHandlers, Dispatch, EventDispatch, EventPosition, RegistrationsInput,
 };
-use crate::ecosystems::evm::fields::{BlockField, EvmBlockField, EvmTxField, TransactionField};
-use crate::ecosystems::evm::joined_filter::JoinedFilter;
-use crate::ecosystems::evm::log_filter::{DataFilter, LogFilter, LogFilters, TopicFilter};
-use crate::ecosystems::evm::param_filter::{data_words, parse_topic_filter, parse_value_filter};
+use crate::config_parsing::human_config::svm::ArgType;
+use crate::ecosystems::evm::abi_value_type::{AbiValueType, data_words};
+use crate::ecosystems::evm::fields::{EvmBlockField, EvmTransactionField, fields_in_mask};
+use crate::ecosystems::evm::filterable_fields::{
+    EvmJoinedRowConditions, parse_event_conditions, parse_transaction_handler_conditions,
+};
+use crate::ecosystems::evm::log_filter::{
+    AddressParam, DataFilter, LogFilter, LogFilters, TopicFilter,
+};
 use crate::ecosystems::evm::registration::{OnEventRegistrationInput, ParamMeta};
-use crate::ecosystems::evm::topic_encoding::is_address;
-use crate::ecosystems::svm::pubkey::is_svm_pubkey;
-use crate::ecosystems::word_filter::Word;
+use crate::ecosystems::field_conditions::{
+    AllowedValues, ReferencedContracts, ValueType, contract_of_addresses,
+};
+use crate::ecosystems::svm::borsh_decoder::{ArgsSchema, defined_types_of};
+use crate::ecosystems::svm::instruction_conditions::{
+    AccountConditions, ArgumentConditions, InstructionConditions,
+};
+use crate::ecosystems::svm::types::discriminator_bytes;
+use crate::ecosystems::value_filter::{ValueFilter, Word};
 use crate::fetching::fetch_state::{BlockRegistration, EventRegistration, TransactionRegistration};
 
 /// One chain's `where` of an `onEvent`, `onInstruction` or `contractRegister`
@@ -142,13 +154,14 @@ impl FieldSelection {
 enum EventFilter {
     Evm {
         logs: LogFilters,
-        joined: JoinedFilter,
+        joined: EvmJoinedRowConditions,
+        referenced_contracts: ReferencedContracts,
     },
     /// The `where` is `false` for the chain.
     Fuel { skipped: bool },
     Svm {
-        account_filters: Vec<Vec<SvmAccountFilterInput>>,
-        is_inner: Option<bool>,
+        conditions: InstructionConditions,
+        joined: SvmJoinedRowConditions,
     },
     /// envio-tests' ScriptedSource delivers the items that name no event
     /// through a registration of an EVM event config.yaml doesn't declare. It
@@ -253,18 +266,14 @@ struct BlockRegistrationEntry {
     start_block: Option<i64>,
     end_block: Option<i64>,
     interval: i64,
-    block_field_mask: Option<f64>,
+    block_field_mask: Option<u64>,
 }
 
 #[derive(Clone, Debug)]
 struct TransactionRegistrationEntry {
     name: String,
     slot: u32,
-    from: Option<Vec<String>>,
-    to: Option<Vec<String>>,
-    status: Option<i64>,
-    transaction_field_mask: f64,
-    block_field_mask: f64,
+    registration: TransactionHandlerRegistration,
 }
 
 /// What one chain's calls registered, in call order.
@@ -383,7 +392,7 @@ fn evm_block_fields() -> Vec<&'static str> {
 }
 
 fn evm_transaction_fields() -> Vec<&'static str> {
-    field_names(EvmTxField::VARIANTS, EvmTxField::name)
+    field_names(EvmTransactionField::VARIANTS, EvmTransactionField::name)
 }
 
 fn svm_block_fields() -> Vec<&'static str> {
@@ -401,18 +410,17 @@ fn block_fields_of(ecosystem: Ecosystem) -> Vec<&'static str> {
 fn transaction_fields_of(ecosystem: Ecosystem) -> Vec<&'static str> {
     match ecosystem {
         Ecosystem::Evm => evm_transaction_fields(),
-        Ecosystem::Svm => field_names(SvmTxField::VARIANTS, SvmTxField::name),
+        Ecosystem::Svm => field_names(SvmTransactionField::VARIANTS, SvmTransactionField::name),
         Ecosystem::Fuel => vec![],
     }
 }
 
 /// A selection as the bitmask of a table whose columns are `ordered`.
-fn mask(fields: &[String], ordered: &[&str]) -> f64 {
-    let bits = fields
+fn mask(fields: &[String], ordered: &[&str]) -> u64 {
+    fields
         .iter()
         .filter_map(|field| ordered.iter().position(|known| known == field))
-        .fold(0u64, |mask, code| mask | 1 << code);
-    bits as f64
+        .fold(0, |mask, code| mask | 1 << code)
 }
 
 /// The fields of an SVM handler table a `fields` option can name.
@@ -424,9 +432,6 @@ fn svm_handler_fields(table: &[svm_fields::HandlerField]) -> Vec<&'static str> {
         .filter(|name| *name != "accountActivities")
         .collect()
 }
-
-/// The source query narrows accounts through `a0..a9`.
-const FILTERABLE_ACCOUNT_COUNT: usize = 10;
 
 /// A `fields` option, checked to be an object of the `valid_keys` tables.
 fn fields_object<'a>(
@@ -540,8 +545,8 @@ fn param_meta(param: &ParamJson) -> ParamMeta {
     }
 }
 
-/// The block a `where` starts its event at. EVM also filters by a block's
-/// other fields, which `JoinedFilter::parse` checks.
+/// The block a `where` starts its event at. EVM and SVM also filter by a
+/// block's other fields, which are read apart.
 fn where_start_block(ecosystem: Ecosystem, chain_where: &Value) -> anyhow::Result<Option<i64>> {
     let Some(block) = chain_where.get("block") else {
         return Ok(None);
@@ -554,7 +559,7 @@ fn where_start_block(ecosystem: Ecosystem, chain_where: &Value) -> anyhow::Resul
     let fields = block.as_object().with_context(|| {
         format!("Expected `block` to be an object, e.g. {{ {key}: {{ _gte: 100 }} }}")
     })?;
-    if ecosystem != Ecosystem::Evm
+    if ecosystem == Ecosystem::Fuel
         && let Some(unknown) = fields.keys().find(|given| *given != key)
     {
         bail!("`block` takes only `{key}`, not \"{unknown}\"");
@@ -584,8 +589,18 @@ fn where_start_block(ecosystem: Ecosystem, chain_where: &Value) -> anyhow::Resul
         .transpose()
 }
 
+/// What a registration's `where` compares `chain.<Contract>.addresses` with.
+struct AddressComparisons<'a> {
+    own_contract: &'a str,
+    contracts: &'a mut ReferencedContracts,
+}
+
 /// What one entry of an EVM `where`'s `params` asks of a log.
-fn evm_log_filter(event: &HostEvent, given: &Map<String, Value>) -> anyhow::Result<LogFilter> {
+fn evm_log_filter(
+    event: &HostEvent,
+    given: &Map<String, Value>,
+    addresses: &mut AddressComparisons,
+) -> anyhow::Result<LogFilter> {
     if let Some(key) = given
         .keys()
         .find(|key| !event.params.iter().any(|param| &param.name == *key))
@@ -605,6 +620,7 @@ fn evm_log_filter(event: &HostEvent, given: &Map<String, Value>) -> anyhow::Resu
         topics.push(TopicFilter::one_of([sighash_word(sighash)?]));
     }
     let mut data = Vec::new();
+    let mut address_params = Vec::new();
     let mut word_index = 0;
     for param in &event.params {
         let given = given.get(&param.name);
@@ -615,15 +631,45 @@ fn evm_log_filter(event: &HostEvent, given: &Map<String, Value>) -> anyhow::Resu
             )
         };
         if param.indexed {
-            topics.push(match given {
-                None => TopicFilter::Any,
-                Some(given) => parse_topic_filter(&param.abi_type, given).with_context(unusable)?,
+            let position = topics.len();
+            let Some(given) = given else {
+                topics.push(TopicFilter::Any);
+                continue;
+            };
+            let value_type = AbiValueType::of_topic(&param.abi_type)?;
+            // The query itself follows the contract's own addresses.
+            if value_type.is_address()
+                && contract_of_addresses(given) == Some(addresses.own_contract)
+            {
+                topics.push(TopicFilter::ContractAddresses);
+                continue;
+            }
+            let allowed = AllowedValues::parse(&value_type, given, addresses.contracts)
+                .with_context(unusable)?;
+            topics.push(match allowed {
+                AllowedValues::Listed(ValueFilter::Word(filter)) => TopicFilter::Word(filter),
+                AllowedValues::Listed(ValueFilter::BytesOneOf(_)) => {
+                    unreachable!("a topic is a word")
+                }
+                AllowedValues::AddressesOf(contract) => {
+                    address_params.push((AddressParam::Topic(position), contract));
+                    TopicFilter::Any
+                }
             });
             continue;
         }
         if let Some(given) = given {
-            let value = parse_value_filter(&param.abi_type, given).with_context(unusable)?;
-            data.push(DataFilter { word_index, value });
+            let parsed = AbiValueType::of_data(&param.abi_type)
+                .and_then(|value_type| {
+                    AllowedValues::parse(&value_type, given, addresses.contracts)
+                })
+                .with_context(unusable)?;
+            match parsed {
+                AllowedValues::Listed(value) => data.push(DataFilter { word_index, value }),
+                AllowedValues::AddressesOf(contract) => {
+                    address_params.push((AddressParam::DataWord(word_index), contract));
+                }
+            }
         }
         word_index += data_words(&param.abi_type)?;
     }
@@ -632,70 +678,99 @@ fn evm_log_filter(event: &HostEvent, given: &Map<String, Value>) -> anyhow::Resu
     Ok(LogFilter {
         topics: std::array::from_fn(|_| topics.next().unwrap_or(TopicFilter::Any)),
         data,
+        address_params,
     })
 }
 
-/// What an EVM `where` asks of a log on one chain.
-fn evm_log_filters(
+/// The filter of an event registered without a `where`.
+fn any_log_of(event: &HostEvent) -> anyhow::Result<LogFilters> {
+    let mut addresses = AddressComparisons {
+        own_contract: "",
+        contracts: &mut ReferencedContracts::default(),
+    };
+    Ok([evm_log_filter(event, &Map::new(), &mut addresses)?].into())
+}
+
+/// What an EVM `where` asks of a log, its transaction and its block on one
+/// chain.
+fn evm_filter(
     event: &HostEvent,
-    contract_name: &str,
+    call: &OnEventCall,
     chain_where: Option<&ChainWhere>,
-) -> anyhow::Result<LogFilters> {
-    let default = || evm_log_filter(event, &Map::new());
-    let filters = match chain_where.map(|chain_where| &chain_where.value) {
-        None | Some(Value::Bool(true)) => vec![default()?],
-        Some(Value::Bool(false)) => vec![],
-        Some(chain_where) => {
-            let chain_where = chain_where.as_object().context("Expected an object")?;
-            if let Some(key) = chain_where
-                .keys()
-                .find(|key| !["params", "transaction", "block"].contains(&key.as_str()))
-            {
-                bail!(
-                    "Unknown field \"{key}\". A filter by the event's parameters goes under \
-                     `params`, by its transaction's fields under `transaction` and by its \
-                     block's under `block`"
-                );
-            }
-            match chain_where.get("params") {
-                None => vec![default()?],
-                Some(Value::Object(params)) => vec![evm_log_filter(event, params)?],
-                Some(params) => {
-                    let entries = params
-                        .as_array()
-                        .context("Expected `params` to be an object or an array of objects")?;
-                    ensure!(
-                        !entries.is_empty(),
-                        "`params` lists no filter, so no event could match it. Leave it out to \
-                         match any, or return `false` from the `where` callback to skip a chain"
-                    );
-                    entries
-                        .iter()
-                        .map(|entry| {
-                            let params = entry
-                                .as_object()
-                                .context("Each entry in `params` must be an object")?;
-                            evm_log_filter(event, params)
-                        })
-                        .collect::<anyhow::Result<_>>()?
-                }
-            }
+) -> anyhow::Result<EventFilter> {
+    let mut contracts = ReferencedContracts::default();
+    let mut addresses = AddressComparisons {
+        own_contract: &call.contract_name,
+        contracts: &mut contracts,
+    };
+    let any_log = Map::new();
+    let given = match chain_where.map(|chain_where| &chain_where.value) {
+        None | Some(Value::Bool(true)) => &any_log,
+        Some(Value::Bool(false)) => {
+            return Ok(EventFilter::Evm {
+                logs: LogFilters::default(),
+                joined: EvmJoinedRowConditions::default(),
+                referenced_contracts: ReferencedContracts::default(),
+            });
         }
+        Some(given) => given.as_object().context("Expected an object")?,
+    };
+    if let Some(key) = given
+        .keys()
+        .find(|key| !["params", "transaction", "block"].contains(&key.as_str()))
+    {
+        bail!(
+            "Unknown field \"{key}\". A filter by the event's parameters goes under \
+             `params`, by its transaction's fields under `transaction` and by its \
+             block's under `block`"
+        );
+    }
+    let logs = match given.get("params") {
+        None => vec![evm_log_filter(event, &any_log, &mut addresses)?],
+        Some(Value::Object(params)) => vec![evm_log_filter(event, params, &mut addresses)?],
+        Some(params) => {
+            let entries = params
+                .as_array()
+                .context("Expected `params` to be an object or an array of objects")?;
+            ensure!(
+                !entries.is_empty(),
+                "`params` lists no filter, so no event could match it. Leave it out to \
+                 match any, or return `false` from the `where` callback to skip a chain"
+            );
+            entries
+                .iter()
+                .map(|entry| {
+                    let params = entry
+                        .as_object()
+                        .context("Each entry in `params` must be an object")?;
+                    evm_log_filter(event, params, &mut addresses)
+                })
+                .collect::<anyhow::Result<_>>()?
+        }
+    };
+    let joined = match chain_where {
+        Some(ChainWhere {
+            value: value @ Value::Object(_),
+            ..
+        }) => parse_event_conditions(value, &mut contracts)?,
+        _ => EvmJoinedRowConditions::default(),
     };
     ensure!(
         !chain_where.is_some_and(|chain_where| chain_where.reads_addresses)
-            || filters
+            || !contracts.names().is_empty()
+            || logs
                 .iter()
                 .any(|filter| filter.contract_address_positions() > 0),
-        "The callback reads `chain.{contract_name}.addresses` but doesn't use it as an \
-         indexed-param filter value. Use it directly, e.g. {{ params: {{ to: \
-         chain.{contract_name}.addresses }} }}"
+        "The callback reads `chain.<Contract>.addresses` but doesn't use it as a filter value. Use \
+         it directly, e.g. {{ params: {{ to: chain.{}.addresses }} }}",
+        call.contract_name
     );
+    check_referenced_contracts(&contracts, &logs, call)?;
     // Unlike a signature, an anonymous event's topic0 can't be left open: the
     // query would fetch every log of the contract, or of the chain for a
     // wildcard.
     if event.sighash.is_none()
-        && filters
+        && logs
             .iter()
             .any(|filter| filter.topics[0].listed().is_none())
     {
@@ -711,7 +786,43 @@ fn evm_log_filters(
              {{ params: {{ {first_param}: [...] }} }}"
         );
     }
-    Ok(filters.into())
+    Ok(EventFilter::Evm {
+        logs: logs.into(),
+        joined,
+        referenced_contracts: contracts,
+    })
+}
+
+/// Whether comparing with these contracts' addresses gives the answer the user
+/// expects, beyond the topics the query itself follows.
+fn check_referenced_contracts(
+    contracts: &ReferencedContracts,
+    logs: &[LogFilter],
+    call: &OnEventCall,
+) -> anyhow::Result<()> {
+    let Some(contract) = contracts.names().first() else {
+        return Ok(());
+    };
+    // It runs as soon as a log is fetched, when a contract registered in an
+    // earlier block may not be known yet, and never again on that log.
+    ensure!(
+        !call.is_contract_register,
+        "`chain.{contract}.addresses` can only filter a contractRegister by an indexed parameter, \
+         as the event's own contract. Compare the address in the handler instead"
+    );
+    // Nothing would narrow what is fetched, unlike the own contract's addresses.
+    ensure!(
+        !call.is_wildcard
+            || !logs.iter().any(|filter| filter
+                .address_params
+                .iter()
+                .any(|(param, _)| matches!(param, AddressParam::Topic(_)))),
+        "A wildcard event can filter an indexed parameter only by its own contract's addresses, \
+         `chain.{}.addresses`: with another contract's it would fetch the event from the whole \
+         chain. Remove `wildcard: true`, or compare the address in the handler",
+        call.contract_name
+    );
+    Ok(())
 }
 
 fn fuel_filter(chain_where: Option<&ChainWhere>) -> anyhow::Result<EventFilter> {
@@ -733,148 +844,60 @@ fn json_of(value: &impl serde::Serialize) -> napi::Result<String> {
     })
 }
 
-/// An SVM instruction's account slot names by position.
-fn svm_account_names(event: &HostEvent) -> Vec<Option<String>> {
-    event
-        .svm
-        .as_ref()
-        .map(|svm| svm.accounts.iter().map(|slot| slot.name.clone()).collect())
-        .unwrap_or_default()
-}
-
-#[expect(
-    clippy::wildcard_enum_match_arm,
-    reason = "a JSON shape the `where` doesn't accept is an error, whatever the shape"
-)]
 fn svm_filter(
     event: &HostEvent,
-    contract_name: &str,
-    event_name: &str,
+    defined_types: Option<&BTreeMap<String, ArgType>>,
     chain_where: Option<&ChainWhere>,
-) -> napi::Result<EventFilter> {
+) -> anyhow::Result<EventFilter> {
     let Some(chain_where) = chain_where else {
         return Ok(EventFilter::Svm {
-            account_filters: vec![],
-            is_inner: None,
+            conditions: InstructionConditions::default(),
+            joined: SvmJoinedRowConditions::default(),
         });
     };
-    let invalid = |message: String| {
-        reason(format!(
-            "Invalid where configuration for the \"{event_name}\" instruction on program \"{contract_name}\". {message}"
-        ))
-    };
-    let object = chain_where
+    let given = chain_where
         .value
         .as_object()
-        .ok_or_else(|| invalid("Expected an object.".to_string()))?;
-    let valid_keys = ["accounts", "isInner", "block"];
-    if let Some(key) = object
-        .keys()
-        .find(|key| !valid_keys.contains(&key.as_str()))
-    {
-        return Err(invalid(format!(
-            "Unknown field \"{key}\". Valid fields: {}.",
+        .context("Expected an object")?;
+    let valid_keys = ["accounts", "args", "isInner", "transaction", "block"];
+    if let Some(key) = given.keys().find(|key| !valid_keys.contains(&key.as_str())) {
+        bail!(
+            "Unknown field \"{key}\". Valid fields: {}",
             quoted_join(&valid_keys)
-        )));
+        );
     }
-    let is_inner = match object.get("isInner") {
-        None => None,
-        Some(Value::Bool(is_inner)) => Some(*is_inner),
-        Some(_) => {
-            return Err(invalid(
-                "The \"isInner\" filter must be a boolean.".to_string(),
-            ));
+    let svm = event.svm.as_ref();
+    let arguments = match given.get("args") {
+        None => ArgumentConditions::default(),
+        Some(given) => {
+            let args = svm.and_then(|svm| svm.args.as_ref()).context(
+                "The instruction attaches no args layout in config.yaml, so there is nothing to \
+                 filter by. Give it an `args` layout, or attach an IDL",
+            )?;
+            let prefix = discriminator_bytes(svm.and_then(|svm| svm.discriminator.as_deref()))?;
+            let defined_types = Arc::new(defined_types_of(defined_types)?);
+            ArgumentConditions::parse(given, &ArgsSchema::new(prefix.len(), args, defined_types)?)?
         }
     };
-    let accounts = svm_account_names(event);
-    let named: Vec<&str> = accounts.iter().flatten().map(String::as_str).collect();
-    let group_of = |group: &Map<String, Value>| -> napi::Result<Vec<SvmAccountFilterInput>> {
-        group
-            .iter()
-            .map(|(name, value)| {
-                let position = match accounts
-                    .iter()
-                    .position(|slot| slot.as_deref() == Some(name.as_str()))
-                {
-                    None if named.is_empty() => return Err(invalid(
-                        "The instruction has no named accounts to filter on. Add `accounts` to it in config.yaml, or attach an IDL."
-                            .to_string(),
-                    )),
-                    None => {
-                        return Err(invalid(format!(
-                            "The instruction has no account named \"{name}\" to filter on. Named accounts: {}.",
-                            quoted_join(&named)
-                        )))
-                    }
-                    Some(position) if position >= FILTERABLE_ACCOUNT_COUNT => {
-                        return Err(invalid(format!(
-                            "Account \"{name}\" is at position {position}, and only the first {FILTERABLE_ACCOUNT_COUNT} accounts of an instruction can be filtered."
-                        )))
-                    }
-                    Some(position) => position,
-                };
-                let values = match value {
-                    Value::Array(values) => values.clone(),
-                    value => vec![value.clone()],
-                };
-                if values.is_empty() {
-                    return Err(invalid(format!(
-                        "The \"{name}\" filter must list at least one pubkey."
-                    )));
-                }
-                let values = values
-                    .into_iter()
-                    .map(|value| match value {
-                        Value::String(pubkey) if is_svm_pubkey(&pubkey) => Ok(pubkey),
-                        Value::String(pubkey) => Err(invalid(format!(
-                            "The \"{name}\" filter value \"{pubkey}\" is not a base58 SVM pubkey."
-                        ))),
-                        _ => Err(invalid(format!(
-                            "The \"{name}\" filter must list base58 pubkeys as strings."
-                        ))),
-                    })
-                    .collect::<napi::Result<_>>()?;
-                Ok(SvmAccountFilterInput {
-                    position: i64::try_from(position).expect("a filterable position is under 10"),
-                    values,
-                })
-            })
-            .collect()
-    };
-    let groups: Vec<Vec<SvmAccountFilterInput>> = match object.get("accounts") {
-        None => vec![],
-        Some(Value::Object(group)) => vec![group_of(group)?],
-        Some(Value::Array(entries)) if entries.is_empty() => {
-            return Err(invalid(
-                "The \"accounts\" filter lists nothing, so no instruction could match it. Leave it out to match any."
-                    .to_string(),
-            ));
+    let accounts = match given.get("accounts") {
+        None => AccountConditions::default(),
+        Some(given) => {
+            let names: Vec<Option<String>> = svm
+                .map(|svm| svm.accounts.iter().map(|slot| slot.name.clone()).collect())
+                .unwrap_or_default();
+            AccountConditions::parse(given, &names)?
         }
-        Some(Value::Array(entries)) => entries
-            .iter()
-            .map(|entry| match entry {
-                Value::Object(group) => group_of(group),
-                _ => Err(invalid(
-                    "Each entry in \"accounts\" must be an object.".to_string(),
-                )),
-            })
-            .collect::<napi::Result<_>>()?,
-        Some(_) => {
-            return Err(invalid(
-                "Expected \"accounts\" to be an object or an array of objects.".to_string(),
-            ));
-        }
-    };
-    // An empty AND-group matches every instruction, so it makes the whole OR
-    // vacuous.
-    let account_filters = if groups.iter().any(Vec::is_empty) {
-        vec![]
-    } else {
-        groups
     };
     Ok(EventFilter::Svm {
-        account_filters,
-        is_inner,
+        conditions: InstructionConditions {
+            is_inner: given
+                .get("isInner")
+                .map(|given| given.as_bool().context("`isInner` must be a boolean"))
+                .transpose()?,
+            accounts,
+            arguments,
+        },
+        joined: parse_joined_row_conditions(&chain_where.value)?,
     })
 }
 
@@ -1101,18 +1124,13 @@ impl Registry {
                 ))
             };
             let filter = match ecosystem {
-                Ecosystem::Evm => EventFilter::Evm {
-                    logs: evm_log_filters(event, &call.contract_name, chain_where)
-                        .map_err(invalid)?,
-                    joined: chain_where
-                        .map(|chain_where| JoinedFilter::parse(&chain_where.value))
-                        .transpose()
-                        .map_err(invalid)?
-                        .unwrap_or_default(),
-                },
+                Ecosystem::Evm => evm_filter(event, call, chain_where).map_err(invalid)?,
                 Ecosystem::Fuel => fuel_filter(chain_where).map_err(invalid)?,
                 Ecosystem::Svm => {
-                    svm_filter(event, &call.contract_name, &call.event_name, chain_where)?
+                    let defined_types = self
+                        .contract(&call.contract_name)
+                        .and_then(|contract| contract.svm_defined_types.as_ref());
+                    svm_filter(event, defined_types, chain_where).map_err(invalid)?
                 }
             };
             // `where.block._gte` wins over config.yaml's start.
@@ -1142,7 +1160,7 @@ impl Registry {
         Ok(resolved)
     }
 
-    fn on_block_mask(&self, name: &str, fields: Option<&Value>) -> napi::Result<Option<f64>> {
+    fn on_block_mask(&self, name: &str, fields: Option<&Value>) -> napi::Result<Option<u64>> {
         let Some(fields) = fields else {
             return Ok(None);
         };
@@ -1168,104 +1186,6 @@ impl Registry {
         }
         Ok(Some(mask(&with_field(block, key_field), &valid)))
     }
-}
-
-/// A transaction `where`'s filter for one chain.
-/// An `onTransaction` filter's `from`, `to` and `status`.
-type TransactionFilterParts = (Option<Vec<String>>, Option<Vec<String>>, Option<i64>);
-
-#[expect(
-    clippy::wildcard_enum_match_arm,
-    reason = "a JSON shape the `where` doesn't accept is an error, whatever the shape"
-)]
-fn transaction_filter(
-    value: &Value,
-    name: &str,
-    chain_id: i64,
-) -> napi::Result<TransactionFilterParts> {
-    // A filter naming no `status` runs on succeeded transactions only, as a
-    // reverted transaction emits no events either.
-    const SUCCEEDED: Option<i64> = Some(1);
-    let fail = |message: String| {
-        reason(format!(
-            "`indexer.onTransaction(\"{name}\")` `where` returned an invalid filter for chain {chain_id}: {message}"
-        ))
-    };
-    let shape = "Expected `true`, `false` or { transaction: { from?, to?, status? } }.";
-    let outer = match value {
-        Value::Bool(true) => return Ok((None, None, SUCCEEDED)),
-        Value::Object(outer) => outer,
-        _ => return Err(fail(shape.to_string())),
-    };
-    if outer.len() != 1 || !outer.contains_key("transaction") {
-        return Err(fail(shape.to_string()));
-    }
-    let inner = outer["transaction"]
-        .as_object()
-        .ok_or_else(|| fail(shape.to_string()))?;
-    if let Some(key) = inner
-        .keys()
-        .find(|key| !["from", "to", "status"].contains(&key.as_str()))
-    {
-        return Err(fail(format!("Unknown field `{key}`. {shape}")));
-    }
-    let addresses = |key: &str| -> napi::Result<Option<Vec<String>>> {
-        let Some(value) = inner.get(key) else {
-            return Ok(None);
-        };
-        let values = value.as_array().ok_or_else(|| {
-            fail(format!(
-                "`{key}` must be an array of 20-byte hex addresses."
-            ))
-        })?;
-        if values.is_empty() {
-            return Err(fail(format!(
-                "`{key}` lists no value, so it would match no transaction."
-            )));
-        }
-        values
-            .iter()
-            .map(|value| match value {
-                Value::String(text) if is_address(text) => Ok(text.clone()),
-                value => Err(fail(format!(
-                    "`{key}` value {value} is not a 20-byte hex address."
-                ))),
-            })
-            .collect::<napi::Result<_>>()
-            .map(Some)
-    };
-    let status = match inner.get("status") {
-        None => SUCCEEDED,
-        Some(value) => {
-            let outcomes = value.as_array().ok_or_else(|| {
-                fail("`status` must be an array of 0 (reverted) and 1 (succeeded).".to_string())
-            })?;
-            if outcomes.is_empty() {
-                return Err(fail(
-                    "`status` lists no value, so it would match no transaction.".to_string(),
-                ));
-            }
-            if let Some(outcome) = outcomes
-                .iter()
-                .find(|outcome| outcome.as_i64() != Some(0) && outcome.as_i64() != Some(1))
-            {
-                return Err(fail(format!(
-                    "`status` value {outcome} is not 0 (reverted) or 1 (succeeded)."
-                )));
-            }
-            let has = |code: i64| {
-                outcomes
-                    .iter()
-                    .any(|outcome| outcome.as_i64() == Some(code))
-            };
-            match (has(0), has(1)) {
-                (true, true) => None,
-                (true, false) => Some(0),
-                _ => SUCCEEDED,
-            }
-        }
-    };
-    Ok((addresses("from")?, addresses("to")?, status))
 }
 
 #[napi]
@@ -1355,31 +1275,40 @@ impl Registry {
                 &format!("`indexer.onTransaction(\"{}\")`", call.name),
             )?,
         };
-        let transaction_field_mask = mask(&transaction, &evm_transaction_fields());
-        let block_field_mask = mask(&block, &evm_block_fields());
-        let filters = call
+        let transaction_fields_for_handler = mask(&transaction, &evm_transaction_fields());
+        let block_fields_for_handler = mask(&block, &evm_block_fields());
+        let registrations = call
             .where_by_chain
             .iter()
             .map(|chain_where| {
-                transaction_filter(&chain_where.value, &call.name, chain_where.chain_id)
-                    .map(|filter| (chain_where.chain_id, filter))
+                let conditions =
+                    parse_transaction_handler_conditions(&chain_where.value).map_err(|error| {
+                        reason(format!(
+                            "`indexer.onTransaction(\"{}\")` `where` returned an invalid filter for chain {}: {error:#}.",
+                            call.name, chain_where.chain_id
+                        ))
+                    })?;
+                Ok((
+                    chain_where.chain_id,
+                    TransactionHandlerRegistration {
+                        conditions,
+                        transaction_fields_for_handler,
+                        block_fields_for_handler,
+                    },
+                ))
             })
             .collect::<napi::Result<Vec<_>>>()?;
         if !self.record(CallOptions::Transaction(call.clone()), call_site) {
             return Ok(None);
         }
         let slot = self.take_slot();
-        for (chain_id, (from, to, status)) in filters {
+        for (chain_id, registration) in registrations {
             self.chain_calls(chain_id)
                 .transactions
                 .push(TransactionRegistrationEntry {
                     name: call.name.clone(),
                     slot,
-                    from,
-                    to,
-                    status,
-                    transaction_field_mask,
-                    block_field_mask,
+                    registration,
                 });
         }
         Ok(Some(slot))
@@ -1439,14 +1368,14 @@ impl Registry {
                             start_block: chain_contract.start_block,
                             filter: match ecosystem {
                                 Ecosystem::Evm => EventFilter::Evm {
-                                    logs: evm_log_filters(event, &contract.name, None)
-                                        .unwrap_or_default(),
-                                    joined: JoinedFilter::default(),
+                                    logs: any_log_of(event).unwrap_or_default(),
+                                    joined: EvmJoinedRowConditions::default(),
+                                    referenced_contracts: ReferencedContracts::default(),
                                 },
                                 Ecosystem::Fuel => EventFilter::Fuel { skipped: false },
                                 Ecosystem::Svm => EventFilter::Svm {
-                                    account_filters: vec![],
-                                    is_inner: None,
+                                    conditions: InstructionConditions::default(),
+                                    joined: SvmJoinedRowConditions::default(),
                                 },
                             },
                             inline_fields: None,
@@ -1633,27 +1562,6 @@ pub(crate) struct RegistrationNames {
     pub(crate) transactions: Vec<String>,
 }
 
-/// The fields a handler reads and those only its `where` does: a filter's
-/// field is fetched, and still reaches the handler only when it selects it.
-fn with_filter_fields<'a>(
-    selected: &'a [String],
-    filtered: impl Iterator<Item = &'a str>,
-) -> impl Iterator<Item = &'a str> {
-    selected
-        .iter()
-        .map(String::as_str)
-        .chain(filtered.filter(|field| !selected.iter().any(|selected| selected == field)))
-}
-
-/// The variant of `variants` that a camelCase field name stands for.
-fn variant_named<F: Copy + Debug>(variants: &[F], name: &str) -> Option<F> {
-    let wanted = capitalize(name);
-    variants
-        .iter()
-        .copied()
-        .find(|variant| format!("{variant:?}") == wanted)
-}
-
 impl CompiledRegistrations {
     fn ecosystem(&self) -> Ecosystem {
         self.config.startup.ecosystem
@@ -1670,7 +1578,7 @@ impl CompiledRegistrations {
         })
     }
 
-    fn masks_of(&self, fields: &FieldSelection) -> (f64, f64) {
+    fn masks_of(&self, fields: &FieldSelection) -> (u64, u64) {
         let ecosystem = self.ecosystem();
         (
             mask(&fields.block, &block_fields_of(ecosystem)),
@@ -1719,7 +1627,8 @@ impl CompiledRegistrations {
                     start_block: entry.start_block,
                     params: vec![],
                     log_filters: LogFilters::default(),
-                    joined_filter: JoinedFilter::default(),
+                    joined_row_conditions: EvmJoinedRowConditions::default(),
+                    referenced_contracts: ReferencedContracts::default(),
                     block_fields: vec![],
                     transaction_fields: vec![],
                 });
@@ -1737,7 +1646,11 @@ impl CompiledRegistrations {
                 EventFilter::Scripted { .. } => {
                     unreachable!("a scripted registration has no event to look up")
                 }
-                EventFilter::Evm { logs, joined } => evm.push(OnEventRegistrationInput {
+                EventFilter::Evm {
+                    logs,
+                    joined,
+                    referenced_contracts,
+                } => evm.push(OnEventRegistrationInput {
                     index: i64::from(index),
                     sighash: event.sighash.clone(),
                     topic_count: i32::try_from(
@@ -1757,19 +1670,24 @@ impl CompiledRegistrations {
                     start_block: entry.start_block,
                     params: event.params.iter().map(param_meta).collect(),
                     log_filters: logs.clone(),
-                    joined_filter: joined.clone(),
-                    block_fields: with_filter_fields(
-                        &fields.block,
-                        joined.block.0.iter().map(|(field, _)| field.name()),
-                    )
-                    .filter_map(|name| variant_named(BlockField::VARIANTS, name))
-                    .collect(),
-                    transaction_fields: with_filter_fields(
-                        &fields.transaction,
-                        joined.transaction.0.iter().map(|(field, _)| field.name()),
-                    )
-                    .filter_map(|name| variant_named(TransactionField::VARIANTS, name))
-                    .collect(),
+                    joined_row_conditions: joined.clone(),
+                    referenced_contracts: referenced_contracts.clone(),
+                    // Filtering reads fields without selecting them: a handler
+                    // sees only those it lists.
+                    block_fields: fields_in_mask(
+                        block_mask
+                            | joined
+                                .block
+                                .fields()
+                                .fold(0, |mask, field| mask | field.bit()),
+                    ),
+                    transaction_fields: fields_in_mask(
+                        transaction_mask
+                            | joined
+                                .transaction
+                                .fields()
+                                .fold(0, |mask, field| mask | field.bit()),
+                    ),
                 }),
                 EventFilter::Fuel { .. } => {
                     let kind = event.kind.clone().unwrap_or_default();
@@ -1791,10 +1709,7 @@ impl CompiledRegistrations {
                         abi: is_log_data.then(|| contract.abi.clone()),
                     })
                 }
-                EventFilter::Svm {
-                    account_filters,
-                    is_inner,
-                } => {
+                EventFilter::Svm { conditions, joined } => {
                     let program_index = match programs
                         .iter()
                         .position(|program| program.name == entry.contract_name)
@@ -1848,8 +1763,8 @@ impl CompiledRegistrations {
                             index: i64::from(index),
                             is_wildcard: entry.is_wildcard,
                             start_block: entry.start_block,
-                            is_inner: *is_inner,
-                            account_filters: account_filters.clone(),
+                            conditions: conditions.clone(),
+                            joined_row_conditions: joined.clone(),
                             transaction_fields: fields.transaction.clone(),
                             block_fields: fields.block.clone(),
                             account_activity_fields: fields.account_activity.clone(),
@@ -1886,16 +1801,10 @@ impl CompiledRegistrations {
                 .collect(),
             transaction_masks,
             event_block_masks,
-            transaction_registrations: (0u32..)
-                .zip(&chain.transactions)
-                .map(|(index, entry)| OnTransactionRegistrationInput {
-                    index: i64::from(index),
-                    from: entry.from.clone(),
-                    to: entry.to.clone(),
-                    status: entry.status,
-                    transaction_field_mask: entry.transaction_field_mask,
-                    block_field_mask: entry.block_field_mask,
-                })
+            transaction_registrations: chain
+                .transactions
+                .iter()
+                .map(|entry| entry.registration.clone())
                 .collect(),
             dispatch: Dispatch {
                 events: event_dispatch,
@@ -2068,7 +1977,7 @@ pub(crate) fn add_scripted_event(
 mod tests {
     use super::*;
     use crate::ecosystems::evm::log_filter::test_support::topics;
-    use crate::ecosystems::evm::param_filter::ADDRESSES_OF;
+    use crate::ecosystems::svm::instruction_conditions::AccountCondition;
     use crate::indexer::config::tests::config_of;
     use serde_json::json;
 
@@ -2201,7 +2110,7 @@ chains:
                     value: json!({
                         "params": {
                             "from": "0x0000000000000000000000000000000000000001",
-                            "to": {ADDRESSES_OF: "Token"},
+                            "to": {"$addressesOf": "Token"},
                         },
                         "block": {"number": {"_gte": 10}}
                     }),
@@ -2232,7 +2141,8 @@ chains:
                         Some(vec![]),
                     ])]
                     .into(),
-                    joined: JoinedFilter::default(),
+                    joined: EvmJoinedRowConditions::default(),
+                    referenced_contracts: ReferencedContracts::default(),
                 },
                 Some(10),
                 true
@@ -2372,32 +2282,39 @@ programs:
         let RegistrationsInput::Svm { programs } = handlers.registrations else {
             panic!("an SVM chain has SVM registrations");
         };
-        let resolved: Vec<Value> = programs[0].instructions[0]
+        let resolved: Vec<(Option<bool>, AccountConditions)> = programs[0].instructions[0]
             .registrations
             .iter()
             .map(|registration| {
-                let groups: Vec<Value> = registration
-                    .account_filters
-                    .iter()
-                    .map(|group| {
-                        group
-                            .iter()
-                            .map(|filter| json!([filter.position, filter.values]))
-                            .collect()
-                    })
-                    .collect();
-                json!({"isInner": registration.is_inner, "accountFilters": groups})
+                (
+                    registration.conditions.is_inner,
+                    registration.conditions.accounts.clone(),
+                )
             })
             .collect();
+        let account = |account_position, pubkeys: &[&str]| AccountCondition {
+            account_position,
+            allowed_pubkeys: pubkeys.iter().map(|pubkey| pubkey.to_string()).collect(),
+        };
+        use AccountConditions::{AnyAccounts, MatchingOneGroup};
         assert_eq!(
             resolved,
             [
-                json!({"isInner": null, "accountFilters": []}),
-                json!({"isInner": false, "accountFilters": [[[0, [source]], [1, [dest, source]]]]}),
-                json!({"isInner": null, "accountFilters": [[[0, [source]]], [[3, [dest]]]]}),
-                json!({"isInner": true, "accountFilters": []}),
+                (None, AnyAccounts),
+                (
+                    Some(false),
+                    MatchingOneGroup(vec![vec![
+                        account(0, &[source]),
+                        account(1, &[dest, source])
+                    ]])
+                ),
+                (
+                    None,
+                    MatchingOneGroup(vec![vec![account(0, &[source])], vec![account(3, &[dest])]])
+                ),
+                (Some(true), AnyAccounts),
                 // An empty group matches every instruction, so the OR is vacuous.
-                json!({"isInner": null, "accountFilters": []}),
+                (None, AnyAccounts),
             ]
         );
     }

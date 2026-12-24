@@ -22,9 +22,9 @@ use crate::chain_buffer::selection::evm::{BuiltLogSelection, fold_listed_selecti
 use crate::chain_buffer::tables::evm::{LogView, log_column};
 use crate::chain_buffer::tables::table::make_key;
 use crate::chain_buffer::{ChainBuffer, Ecosystem, EvmRegistrations, Shared};
-use crate::ecosystems::evm::fields::BlockField;
+use crate::ecosystems::evm::fields::{EvmBlockField, EvmTransactionField};
 use crate::ecosystems::evm::log_filter::LogContent;
-use crate::ecosystems::evm::rpc_fields::{self, parse_hex_u64};
+use crate::ecosystems::evm::rpc_fields::parse_hex_u64;
 use crate::logger::{BoundLogger, Level};
 use crate::sources::failure::{ClientError, SourceFailure, block_u32};
 use crate::sources::request_stats::RequestStat;
@@ -394,8 +394,8 @@ impl EvmRpcClient {
                 (
                     reg.index,
                     SelectedFields {
-                        block_mask: BlockField::store_mask(&reg.block_fields),
-                        tx_mask: rpc_fields::tx_mask(&reg.transaction_fields),
+                        block_mask: EvmBlockField::mask_of(&reg.block_fields),
+                        tx_mask: EvmTransactionField::mask_of(&reg.transaction_fields),
                     },
                 )
             })
@@ -502,7 +502,7 @@ impl EvmRpcClient {
         )?;
         let transaction_read =
             TransactionRead::new(if params.on_transaction_registration_indexes.is_empty() {
-                Vec::new()
+                &[]
             } else {
                 self.chain.transaction_matcher.registrations()
             });

@@ -9,7 +9,7 @@ use strum::VariantArray;
 
 use super::table::{ChunkBuilder, ColumnKind, MAX_POSITION, RowRef, Schema, make_key};
 use crate::chain_buffer::deliver::{Column, Columns, build_columns, cells, hex_quantity};
-use crate::ecosystems::evm::fields::{EvmBlockField, EvmTxField};
+use crate::ecosystems::evm::fields::{EvmBlockField, EvmTransactionField};
 use crate::ecosystems::evm::format::{
     AccessList as AccessListItem, Authorization as AuthorizationItem, encode_address, map_i64,
 };
@@ -381,9 +381,9 @@ pub(crate) fn block_columns(
     )
 }
 
-impl EvmTxField {
+impl EvmTransactionField {
     fn column_kind(self) -> ColumnKind {
-        use EvmTxField::*;
+        use EvmTransactionField::*;
         match self {
             TransactionIndex | Status | Type | L1FeeScalar => ColumnKind::U64,
             Hash | Root => ColumnKind::Fixed(32),
@@ -398,7 +398,7 @@ impl EvmTxField {
 
 pub(crate) fn transactions_schema() -> Schema {
     Schema {
-        columns: EvmTxField::VARIANTS
+        columns: EvmTransactionField::VARIANTS
             .iter()
             .map(|field| field.column_kind())
             .collect(),
@@ -407,7 +407,7 @@ pub(crate) fn transactions_schema() -> Schema {
     }
 }
 
-const TRANSACTION_INDEX_BIT: u64 = 1 << EvmTxField::TransactionIndex as u32;
+const TRANSACTION_INDEX_BIT: u64 = 1 << EvmTransactionField::TransactionIndex as u32;
 
 /// Appends a HyperSync transaction. A transaction without its key is
 /// dropped: nothing can join it.
@@ -416,7 +416,7 @@ pub(crate) fn push_transaction(
     transaction: &simple_types::Transaction,
     fetched: u64,
 ) -> Result<()> {
-    use EvmTxField::*;
+    use EvmTransactionField::*;
     let (Some(block_number), Some(index)) =
         (transaction.block_number, transaction.transaction_index)
     else {
@@ -428,7 +428,7 @@ pub(crate) fn push_transaction(
         fetched | TRANSACTION_INDEX_BIT,
     );
     let t = transaction;
-    let set = |builder: &mut ChunkBuilder, field: EvmTxField, value: Option<&[u8]>| {
+    let set = |builder: &mut ChunkBuilder, field: EvmTransactionField, value: Option<&[u8]>| {
         builder.set_optional_bytes(field as usize, value)
     };
     set(builder, Hash, t.hash.as_ref().map(|v| v.as_slice()));
@@ -522,13 +522,13 @@ pub(crate) fn push_transaction(
 }
 
 fn transaction_column(
-    field: EvmTxField,
+    field: EvmTransactionField,
     rows: &[Option<RowRef>],
     indexes: &[u32],
     masks: &[u64],
     should_checksum: bool,
 ) -> Result<Column> {
-    use EvmTxField::*;
+    use EvmTransactionField::*;
     let bit = 1u64 << field as u32;
     let column = field as usize;
     Ok(match field {
@@ -596,7 +596,7 @@ pub(crate) fn transaction_columns(
     should_checksum: bool,
 ) -> Result<Columns> {
     build_columns(
-        EvmTxField::VARIANTS,
+        EvmTransactionField::VARIANTS,
         masks,
         rows.len(),
         |field| field as u32,
