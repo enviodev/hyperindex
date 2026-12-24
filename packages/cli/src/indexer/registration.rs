@@ -1386,18 +1386,6 @@ impl Registry {
                     "The start block for onBlock handler \"{name}\" is less than the chain start block ({chain_start_block}). This is not supported yet."
                 )));
             }
-            let chain_end_block = self
-                .chains()
-                .iter()
-                .find(|chain| chain.id == chain_where.chain_id)
-                .and_then(|chain| chain.end_block);
-            if let Some(chain_end_block) = chain_end_block
-                && range.end_block.unwrap_or(chain_end_block) > chain_end_block
-            {
-                return Err(reason(format!(
-                    "The end block for onBlock handler \"{name}\" is greater than the chain end block ({chain_end_block}). This is not supported yet."
-                )));
-            }
             ranges.push((chain_where.chain_id, range));
         }
         if !self.record(CallOptions::Block(call.clone()), call_site) {

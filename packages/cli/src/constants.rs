@@ -58,7 +58,6 @@ pub(crate) mod reserved_keywords {
     pub(crate) const ENVIO_TYPE_EXPORTS: &[&str] = &[
         "Address",
         "BigDecimal",
-        "BlockRange",
         "DeliveryArgs",
         "DeliveryContext",
         "DeprecatedReadWithSpeculativeInputOptions",
@@ -155,6 +154,7 @@ pub(crate) mod reserved_keywords {
         "IndexerFromConfig",
         "JSON",
         "Logger",
+        "NumberRange",
         "OnRollbackArgs",
         "OnRollbackContext",
         "Prettify",

@@ -887,23 +887,21 @@ export type FieldFilter<T> =
   | SingleOrMultiple<T>
   | ([T] extends [bigint | number] ? GetWhereOperator<T> : Pick<GetWhereOperator<T>, "_eq" | "_in">);
 
-/** The blocks a handler's `where` keeps it to, in every ecosystem. Every operator
- * given must hold. Omit a key to leave that side open: an `undefined`, a negative
- * or fractional number, or a range that holds no block is rejected when the
- * handler registers. */
-export type BlockRange = {
-  /** The first block, which the handler starts fetching at. */
+/** A range of whole numbers, such as the blocks a handler's `where` keeps it to.
+ * Every operator given must hold. Omit a key to leave that side open: an
+ * `undefined`, a negative or fractional number, or a range that holds nothing is
+ * rejected when the handler registers.
+ *
+ * As a range of blocks, nothing outside its bounds is fetched for the handler. */
+export type NumberRange = {
   readonly _gte?: number;
-  /** The block before the first one. */
   readonly _gt?: number;
-  /** The last block, past which nothing more is fetched for the handler. */
   readonly _lte?: number;
-  /** The block after the last one. */
   readonly _lt?: number;
-  /** Every Nth block, counted from the lower bound, or from the chain's start
-   * block without one. On an event or instruction handler it keeps only those in
-   * every Nth block and drops the rest, which is rarely what you want: it is
-   * meant for `onBlock` and `onSlot`. */
+  /** Every Nth number, counted from the lower bound. Blocks without a lower bound
+   * count from the chain's start block. On an event or instruction handler it
+   * keeps only those in every Nth block and drops the rest, which is rarely what
+   * you want: it is meant for `onBlock` and `onSlot`. */
   readonly _every?: number;
 };
 
@@ -949,8 +947,8 @@ export type EvmTransactionFilter = {
 };
 
 /** The block fields a `where` filters by: every one but `uncles`, with a
- * {@link BlockRange} of the block's `number`. */
-export type EvmBlockFilter = { readonly number?: BlockRange } & {
+ * {@link NumberRange} of the block's `number`. */
+export type EvmBlockFilter = { readonly number?: NumberRange } & {
   readonly [K in Exclude<keyof EvmAllBlockFields, "number" | "uncles">]?: FieldFilter<
     NonNullable<EvmAllBlockFields[K]>
   >;
@@ -1017,7 +1015,7 @@ export type FuelOnEventWhereArgs<ContractName extends string> = EvmOnEventWhereA
 export type FuelOnEventWhereFilter = {
   readonly block?: {
     /** A lower bound overrides the contract's `start_block`. */
-    readonly height?: BlockRange;
+    readonly height?: NumberRange;
   };
 };
 /** The `where` option value of `indexer.onEvent` / `indexer.contractRegister` in the Fuel ecosystem. */
@@ -1324,7 +1322,7 @@ export type FuelContractRegisterHandler<
 // ============== EVM onBlock types ==============
 
 /** The filter object an EVM `indexer.onBlock` `where` returns: a
- * {@link BlockRange} of the block number. */
+ * {@link NumberRange} of the block number. */
 export type EvmOnBlockWhereFilter = {
   readonly block?: Pick<EvmBlockFilter, "number">;
 };
@@ -1490,9 +1488,9 @@ export type FuelTransaction<Fields extends FuelFieldsSelection> = { id: Hex };
 // ============== Fuel onBlock types ==============
 
 /** The filter object a Fuel `indexer.onBlock` `where` returns: a
- * {@link BlockRange} of the block height. */
+ * {@link NumberRange} of the block height. */
 export type FuelOnBlockWhereFilter = {
-  readonly block?: { readonly height?: BlockRange };
+  readonly block?: { readonly height?: NumberRange };
 };
 
 /** The `where` option of `indexer.onBlock`, run once per configured chain
@@ -1546,9 +1544,9 @@ export type FuelOnBlockOptions<Config extends IndexerConfigTypes = GlobalConfig>
 // ============== SVM onSlot types ==============
 
 /** The filter object an SVM `indexer.onSlot` `where` returns: a
- * {@link BlockRange} of the slot. */
+ * {@link NumberRange} of the slot. */
 export type SvmOnSlotWhereFilter = {
-  readonly slot?: BlockRange;
+  readonly slot?: NumberRange;
 };
 
 /** The `where` option of `indexer.onSlot`, run once per configured chain
@@ -1985,7 +1983,7 @@ export type SvmAccountsFilter<Accounts> = {
  *
  * `accounts` accepts either a single AND-group of account narrowings, or an
  * array of them (OR semantics). `block.slot` keeps the handler to a
- * {@link BlockRange} of slots, whose lower bound overrides the program's
+ * {@link NumberRange} of slots, whose lower bound overrides the program's
  * `start_block` in `config.yaml`. */
 export type SvmOnInstructionWhere<Accounts> = {
   /** Match only inner (CPI-invoked) or only outer instructions. Absent
@@ -1993,7 +1991,7 @@ export type SvmOnInstructionWhere<Accounts> = {
   readonly isInner?: boolean;
   readonly accounts?: SvmAccountsFilter<Accounts> | readonly SvmAccountsFilter<Accounts>[];
   readonly block?: {
-    readonly slot?: BlockRange;
+    readonly slot?: NumberRange;
   };
 };
 

@@ -1,7 +1,7 @@
 open Vitest
 
 // `where.block.number` of `indexer.onEvent` and `contractRegister` takes the
-// same `BlockRange` as `indexer.onBlock`: a start, an end and an interval.
+// same `NumberRange` as `indexer.onBlock`: a start, an end and an interval.
 // Chain 1 fetches over HyperSync and chain 2 over RPC, from the same served
 // logs. An event's upper bound also ends its download: no query past it asks
 // for the event.

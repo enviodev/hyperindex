@@ -587,7 +587,7 @@ import type {
   EvmOnBlockWhere,
   EvmOnBlockWhereFilter,
   EvmOnBlockWhereResult,
-  BlockRange,
+  NumberRange,
   EvmBlockFilter,
   EvmOnEventWhereFilter,
   EvmOnEventContext,
@@ -654,14 +654,14 @@ const _missingReturn: _Predicate = ({ chain }) => {
   if (chain.id === 1) return true;
 };
 
-const range: BlockRange = { _gte: 1, _gt: 1, _lte: 10, _lt: 10, _every: 2 };
+const range: NumberRange = { _gte: 1, _gt: 1, _lte: 10, _lt: 10, _every: 2 };
 expectType<EvmOnBlockWhereFilter>({ block: { number: range } });
 expectType<EvmOnBlockWhereFilter>({ block: {} });
 expectType<EvmOnBlockWhereFilter>({});
 // @ts-expect-error - a block handler runs before any other field is fetched
 expectType<EvmOnBlockWhereFilter>({ block: { timestamp: { _gte: 1 } } });
 // @ts-expect-error - one block is a range too
-expectType<BlockRange>({ _eq: 1 });
+expectType<NumberRange>({ _eq: 1 });
 
 // An event's \`where\` takes the same range, next to the block's other fields.
 expectType<TypeEqual<EvmOnEventWhereFilter<{}>["block"], EvmBlockFilter | undefined>>(true);

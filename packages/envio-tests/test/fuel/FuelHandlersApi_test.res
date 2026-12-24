@@ -166,7 +166,7 @@ type _accountOnCr = FuelContractRegisterContext["Account"];
     check(`
 import type {
   Address,
-  BlockRange,
+  NumberRange,
   FuelChainId,
   FuelOnBlockContext,
   FuelOnBlockFilter,
@@ -223,7 +223,7 @@ expectType<TypeEqual<FuelOnBlockOptions["where"], FuelOnBlockWhere | undefined>>
 expectType<TypeEqual<FuelOnBlockFilter, FuelOnBlockWhereFilter>>(true);
 expectType<TypeEqual<FuelOnBlockWhereResult, boolean | FuelOnBlockWhereFilter>>(true);
 
-const range: BlockRange = { _gte: 1, _gt: 1, _lte: 10, _lt: 10, _every: 2 };
+const range: NumberRange = { _gte: 1, _gt: 1, _lte: 10, _lt: 10, _every: 2 };
 expectType<FuelOnBlockWhereFilter>({ block: { height: range } });
 
 // Fuel event filters narrow block.height alone.

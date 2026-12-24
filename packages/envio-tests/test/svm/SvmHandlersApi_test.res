@@ -228,7 +228,7 @@ expectType<TypeEqual<SvmChainName, "7565164">>(true);
 import { indexer } from "envio";
 import type {
   Account,
-  BlockRange,
+  NumberRange,
   FieldNotSelected,
   SvmBlock,
   SvmChainId,
@@ -341,7 +341,7 @@ expectType<TypeEqual<SvmOnSlotOptions["where"], SvmOnSlotWhere | undefined>>(tru
 expectType<TypeEqual<SvmOnSlotFilter, SvmOnSlotWhereFilter>>(true);
 expectType<TypeEqual<SvmOnSlotWhereResult, boolean | SvmOnSlotWhereFilter>>(true);
 
-const range: BlockRange = { _gte: 1, _gt: 1, _lte: 10, _lt: 10, _every: 2 };
+const range: NumberRange = { _gte: 1, _gt: 1, _lte: 10, _lt: 10, _every: 2 };
 expectType<SvmOnSlotWhereFilter>({ slot: range });
 expectType<SvmOnSlotWhereFilter>({});
 expectType<SvmOnInstructionWhere<{}>>({ block: { slot: range } });
