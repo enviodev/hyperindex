@@ -1380,12 +1380,6 @@ impl Registry {
                     nouns(ecosystem).on_block_method
                 ))
             })?;
-            let chain_start_block = chain_where.chain_start_block;
-            if range.start_block.unwrap_or(chain_start_block) < chain_start_block {
-                return Err(reason(format!(
-                    "The start block for onBlock handler \"{name}\" is less than the chain start block ({chain_start_block}). This is not supported yet."
-                )));
-            }
             ranges.push((chain_where.chain_id, range));
         }
         if !self.record(CallOptions::Block(call.clone()), call_site) {

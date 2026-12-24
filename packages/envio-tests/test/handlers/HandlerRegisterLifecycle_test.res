@@ -62,18 +62,4 @@ describe("HandlerRegister: onBlock validation at registration", () => {
       `\`indexer.onBlock("badWhere")\` expected \`where\` to be a function or omitted, but got object.`,
     )
   })
-
-  it("throws when startBlock is below the chain start block", t => {
-    t->toThrowErrorEqual(
-      () =>
-        HandlerRegister.registerOnBlock(
-          ~name="tooEarly",
-          ~where=%raw(`({chain}) => chain.id === 137 ? {block: {number: {_gte: 0}}} : false`),
-          ~fields=%raw(`undefined`),
-          ~handler=noopBlockHandler,
-          ~getChainsObject,
-        ),
-      `The start block for onBlock handler "tooEarly" is less than the chain start block (1). This is not supported yet.`,
-    )
-  })
 })
