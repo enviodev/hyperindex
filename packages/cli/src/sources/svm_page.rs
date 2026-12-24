@@ -165,6 +165,16 @@ pub(crate) fn build_page<'a>(
         push_transaction(&mut rows, transaction, touched.as_deref())?;
     }
     kept.sort_unstable();
+    // Matching without it would drop the instruction silently.
+    if built.filters_by_transaction()
+        && let Some((slot, index)) = referenced_transactions
+            .iter()
+            .find(|key| kept.binary_search(key).is_err())
+    {
+        anyhow::bail!(
+            "The answer lacks transaction {index} of slot {slot}, which a `where` filters by"
+        );
+    }
     // Account activity of a transaction the query read no other field of
     // still needs a row to ride on.
     for of_transaction in activities.chunk_by(|a, b| a.0 == b.0) {
@@ -181,6 +191,16 @@ pub(crate) fn build_page<'a>(
     }
     page.add_transactions(rows.finish());
 
+    if built.filters_by_block() {
+        let mut slots: Vec<u64> = resp.blocks.iter().filter_map(|block| block.slot).collect();
+        slots.sort_unstable();
+        if let Some((slot, _)) = referenced_transactions
+            .iter()
+            .find(|(slot, _)| slots.binary_search(slot).is_err())
+        {
+            anyhow::bail!("The answer lacks the block of slot {slot}, which a `where` filters by");
+        }
+    }
     let mut referenced_slots: Vec<u64> = referenced_transactions
         .iter()
         .map(|(slot, _)| *slot)

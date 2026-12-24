@@ -332,6 +332,25 @@ pub(crate) struct BuiltSelection {
 }
 
 impl BuiltSelection {
+    fn joined_row_conditions(&self) -> impl Iterator<Item = &SvmJoinedRowConditions> {
+        self.instructions
+            .iter()
+            .flat_map(|selected| &selected.registrations)
+            .map(|registration| &registration.joined_row_conditions)
+    }
+
+    /// Whether a `where` compares what only the transaction's own row has.
+    pub(crate) fn filters_by_transaction(&self) -> bool {
+        self.joined_row_conditions()
+            .flat_map(|conditions| conditions.transaction.fields())
+            .any(|field| field != SvmTransactionField::TransactionIndex)
+    }
+
+    pub(crate) fn filters_by_block(&self) -> bool {
+        self.joined_row_conditions()
+            .any(|conditions| !conditions.block.is_empty())
+    }
+
     /// The selected registrations whose filters let `call` through, as a source
     /// filtering on its own side would. The address store has the last word.
     pub(crate) fn registrations_selecting(&self, call: &InstructionView) -> Vec<i64> {

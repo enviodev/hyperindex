@@ -805,23 +805,19 @@ mod tests {
         store: &AddressStore,
         programs: &[SvmProgramInput],
         response: &simple::SolanaResponse,
-    ) -> PageData {
-        let builder =
-            selection::SelectionBuilder::from_programs(programs, &store.handle().read()).unwrap();
-        let built = builder.build(&builder.registration_indexes()).unwrap();
-        let matcher = SvmMatcher::new(&builder, ContractRegisters::default(), store).unwrap();
+    ) -> Result<PageData> {
+        let builder = selection::SelectionBuilder::from_programs(programs, &store.handle().read())?;
+        let built = builder.build(&builder.registration_indexes())?;
+        let matcher = SvmMatcher::new(&builder, ContractRegisters::default(), store)?;
         let batch = instruction_batch(&response.instruction_calls);
         build_page(
             response,
-            InstructionColumns::of(&batch)
-                .unwrap()
-                .of_succeeded_transactions(),
+            InstructionColumns::of(&batch)?.of_succeeded_transactions(),
             &built,
             &matcher,
             &[],
             None,
         )
-        .unwrap()
     }
 
     /// The items a response builds once its page is in a chain's buffer.
@@ -836,7 +832,7 @@ mod tests {
             logs,
             ..Default::default()
         };
-        let page = page_of(&store, programs, &response);
+        let page = page_of(&store, programs, &response).unwrap();
         let buffer = ChainBuffer::make(
             ChainBufferConfig {
                 registrations: crate::chain_buffer::RegistrationsInput::Svm {
@@ -932,6 +928,60 @@ mod tests {
             ("kind", kind.map_or(JsValue::Undefined, JsValue::str)),
             ("message", message.map_or(JsValue::Undefined, JsValue::str)),
         ])
+    }
+
+    /// Matching nothing would drop the instruction without a word.
+    #[test]
+    fn a_row_a_filter_compares_is_reported_when_left_out() {
+        let answer = |given: serde_json::Value, transactions, blocks| {
+            let mut filtered = registration(0, false);
+            filtered.joined_row_conditions =
+                crate::chain_buffer::tables::svm::parse_joined_row_conditions(&given).unwrap();
+            let programs = [program(
+                "TokenMetadata",
+                vec![instruction("I", Some("0x21"), None, vec![filtered])],
+            )];
+            let response = simple::SolanaResponse {
+                instruction_calls: vec![committed_instruction(&[0x21])],
+                transactions,
+                blocks,
+                ..Default::default()
+            };
+            page_of(&store_of(&programs), &programs, &response)
+                .err()
+                .map(|error| error.to_string())
+        };
+        let transaction = simple::Transaction {
+            slot: Some(42),
+            transaction_index: Some(7),
+            ..Default::default()
+        };
+        let by_fee = serde_json::json!({"transaction": {"fee": 1}});
+        let by_time = serde_json::json!({"block": {"time": 1}});
+        assert_eq!(
+            [
+                answer(by_fee.clone(), vec![], vec![]),
+                answer(by_fee, vec![transaction], vec![]),
+                answer(by_time, vec![], vec![]),
+                // The instruction has it itself.
+                answer(
+                    serde_json::json!({"transaction": {"transactionIndex": 7}}),
+                    vec![],
+                    vec![]
+                ),
+            ],
+            [
+                Some(
+                    "The answer lacks transaction 7 of slot 42, which a `where` filters by"
+                        .to_string()
+                ),
+                None,
+                Some(
+                    "The answer lacks the block of slot 42, which a `where` filters by".to_string()
+                ),
+                None,
+            ]
+        );
     }
 
     #[test]
@@ -1279,7 +1329,7 @@ mod tests {
             blocks: vec![block(42, 4200), block(43, 4300)],
             ..Default::default()
         };
-        let page = page_of(&store, &programs, &response);
+        let page = page_of(&store, &programs, &response).unwrap();
 
         let transactions: Vec<_> = [42, 43]
             .iter()
