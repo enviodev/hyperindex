@@ -62,12 +62,9 @@ pub(crate) fn encode_log(
                 (None, _) => zero(&ty),
             };
             if param.indexed {
-                let topic = topic_of(&ty, value, &param.abi_type)
-                    .map_err(|error| ValueError::new(format!("{error:#}")))?;
                 topics.push(
-                    topic
-                        .try_into()
-                        .map_err(|_| ValueError::new("a topic is 32 bytes"))?,
+                    topic_of(&ty, value, &param.abi_type)
+                        .map_err(|error| ValueError::new(format!("{error:#}")))?,
                 );
             } else {
                 body.push(value);

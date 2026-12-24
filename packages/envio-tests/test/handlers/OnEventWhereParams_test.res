@@ -374,7 +374,7 @@ indexer.onEvent(
 const whereCalls: Record<number, number> = {};
 const countingWhere = ({ chain }: { chain: { id: number } }) => {
   whereCalls[chain.id] = (whereCalls[chain.id] ?? 0) + 1;
-  return { params: [] };
+  return { params: {} };
 };
 const unfiltered =
   (tag: string) =>

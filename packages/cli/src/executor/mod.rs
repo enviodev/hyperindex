@@ -58,8 +58,9 @@ pub(crate) enum MigrationAction {
 /// once the command's own part is done.
 pub(crate) struct StartRun {
     pub(crate) config: IndexerConfig,
-    /// Wipes the schema before the indexer's first init call; the runtime
-    /// makes the storage fit the config either way (see `indexer::startup`).
+    /// Wipes the schema before the indexer's first init call, or under
+    /// `--chain` only what it holds of those chains; the runtime makes the
+    /// storage fit the config either way (see `indexer::startup`).
     pub(crate) reset: bool,
     pub(crate) command: RunCommand,
     /// Where `envio dev` has the run reach ClickHouse, in place of the
@@ -67,7 +68,7 @@ pub(crate) struct StartRun {
     pub(crate) click_house: Option<crate::docker_env::ClickHouseConnection>,
     /// `--chain`: the chains this process drives. Empty drives every chain.
     pub(crate) chains: Vec<u64>,
-    /// The operator's `-d` / `--config` flags, repeated in every command the
+    /// The operator's `--directory` / `--config` flags, repeated in every command the
     /// runtime prints for them to run next.
     pub(crate) project_flags: String,
 }
@@ -117,7 +118,7 @@ fn project_flags(project_paths: &ProjectPaths) -> String {
     let directory = project_paths
         .directory
         .iter()
-        .map(|directory| format!("-d {directory}"));
+        .map(|directory| format!("--directory {directory}"));
     let config = (project_paths.config != DEFAULT_CONFIG_PATH)
         .then(|| format!("--config {}", project_paths.config));
     directory.chain(config).collect::<Vec<_>>().join(" ")
@@ -179,7 +180,7 @@ async fn execute_command(
 
             // Before codegen, so a mistyped `--chain` fails in the moment rather
             // than after a full regeneration.
-            validate_chain_selection(&config, &start_args.chains, start_args.restart)?;
+            validate_chain_selection(&config, &start_args.chains)?;
 
             // Always regenerate so the runtime never boots against stale
             // codegen output (e.g. after an `envio` package upgrade).
@@ -249,20 +250,9 @@ async fn execute_command(
 /// hold, and both are cheaper to reject here than to discover at runtime: every
 /// id has to name a configured chain, and no entity may be shared across chains,
 /// since separate processes each advance their own checkpoint sequence.
-fn validate_chain_selection(config: &IndexerConfig, chains: &[u64], restart: bool) -> Result<()> {
+fn validate_chain_selection(config: &IndexerConfig, chains: &[u64]) -> Result<()> {
     if chains.is_empty() {
         return Ok(());
-    }
-
-    // Clap could reject this as a conflict, but the generic message wouldn't say
-    // what to do instead, and a reset is the one thing a `--chain` process can't
-    // do for itself: it would wipe the chains other processes are driving.
-    if restart {
-        anyhow::bail!(
-            "`envio start --chain` can't restart from scratch, because the database it clears \
-             holds the chains other processes are driving. Stop every chain's process, run \
-             `envio local db-migrate setup` once with the full config, then start them again."
-        );
     }
 
     let mut shared: Vec<&str> = config
@@ -369,8 +359,8 @@ chains:
         let config = config(true);
         assert_eq!(
             (
-                validate_chain_selection(&config, &[137], false).is_ok(),
-                validate_chain_selection(&config, &[1, 137], false).is_ok(),
+                validate_chain_selection(&config, &[137]).is_ok(),
+                validate_chain_selection(&config, &[1, 137]).is_ok(),
             ),
             (true, true)
         );
@@ -378,24 +368,12 @@ chains:
 
     #[test]
     fn accepts_a_run_without_the_flag_whatever_the_schema() {
-        assert!(validate_chain_selection(&config(false), &[], false).is_ok());
-    }
-
-    #[test]
-    fn rejects_a_restart_and_says_what_to_do_instead() {
-        let err = validate_chain_selection(&config(true), &[1], true)
-            .expect_err("a restart under --chain should be rejected");
-        assert_eq!(
-            err.to_string(),
-            "`envio start --chain` can't restart from scratch, because the database it clears \
-             holds the chains other processes are driving. Stop every chain's process, run \
-             `envio local db-migrate setup` once with the full config, then start them again."
-        );
+        assert!(validate_chain_selection(&config(false), &[]).is_ok());
     }
 
     #[test]
     fn rejects_a_chain_the_config_does_not_declare() {
-        let err = validate_chain_selection(&config(true), &[42], false)
+        let err = validate_chain_selection(&config(true), &[42])
             .expect_err("an unconfigured chain should be rejected");
         assert_eq!(
             err.to_string(),
@@ -406,7 +384,7 @@ chains:
 
     #[test]
     fn rejects_a_schema_that_shares_entities_across_chains() {
-        let err = validate_chain_selection(&config(false), &[1], false)
+        let err = validate_chain_selection(&config(false), &[1])
             .expect_err("a cross-chain schema should be rejected");
         assert_eq!(
             err.to_string(),
@@ -447,8 +425,8 @@ mod project_flags_tests {
                 ]),
             ),
             (
-                serde_json::json!(format!("-d {directory}")),
-                serde_json::json!(format!("-d {directory} --config config.head.yaml")),
+                serde_json::json!(format!("--directory {directory}")),
+                serde_json::json!(format!("--directory {directory} --config config.head.yaml")),
             )
         );
     }

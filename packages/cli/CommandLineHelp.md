@@ -377,7 +377,9 @@ Start the indexer. Runs codegen automatically before launching so the on-disk ty
 
 ###### **Options:**
 
-* `-r`, `--restart`: Clear all indexed data and restart indexing from scratch
+* `-r`, `--restart`: Delete all indexed data and index it again from the start block. With `--chain`, only the named chains: every other chain keeps its data.
+
+   With `--chain`, first stop the process that indexes these chains, or it keeps writing over the new data. `envio start --chain` processes of other chains can keep running. Changes to these chains in config.yaml take effect. Durable deliveries of these chains are sent again. Leave it out of a command that restarts on its own: every start with it deletes the data again.
 * `--chain <CHAIN_ID>`: Index only this chain, leaving the others to their own `envio start --chain` processes. Repeat the flag for several chains.
 
    Only needed to place chains yourself. Requires a per-chain schema, migrated before any process starts, and a separate `ENVIO_INDEXER_PORT` per process. A chain added to config.yaml after the migration joins the database when its process names only that chain.

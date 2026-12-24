@@ -2,7 +2,7 @@
 //! a chain's row is written: when storage is built, or when an
 //! `envio start --chain` adds the chain. Every later resume reads
 //! `envio_chains.start_block` back verbatim, so a resolved `latest` stays fixed
-//! across downtime, and any gap gets backfilled rather than skipped. `-r`
+//! across downtime, and any gap gets backfilled rather than skipped. `--restart`
 //! wipes the storage and resolves again, as any fresh deploy does.
 
 use std::collections::HashMap;

@@ -23,7 +23,7 @@ pub(crate) fn environment() -> napi::Result<serde_json::Value> {
 
 /// Puts the project's `.env` into `process.env`, under what the environment
 /// already sets, as the process starts: the logger and the run's settings read
-/// it, and so do handlers. The project is the directory `-d` names in `args`,
+/// it, and so do handlers. The project is the directory `--directory` names in `args`,
 /// or the working directory.
 #[napi_derive::napi]
 pub(crate) fn load_project_dotenv(env: Env, args: Vec<String>) -> napi::Result<()> {
