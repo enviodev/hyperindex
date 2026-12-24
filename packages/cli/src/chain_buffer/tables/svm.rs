@@ -244,8 +244,8 @@ pub(crate) const BLOCK_HASH_COLUMN: usize = SvmBlockField::Hash as usize;
 const BLOCK_TIME_COLUMN: usize = SvmBlockField::Time as usize;
 const SLOT_BIT: u64 = 1 << SvmBlockField::Slot as u32;
 
-/// How many transactions HyperSync stores for a slot, which leaves out votes,
-/// and how many of those failed.
+/// How many transactions besides votes, which HyperSync doesn't store, a slot
+/// holds, and how many of those failed.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct SvmTransactionCounts {
     pub total: u64,
@@ -256,8 +256,8 @@ fn present_bit(field: SvmBlockField, present: bool) -> u64 {
     if present { 1 << field as u32 } else { 0 }
 }
 
-/// Appends a HyperSync block, with its slot's transaction counts when the
-/// query tallied them. A block without its slot is dropped.
+/// Appends a block, with its slot's transaction counts when the query tallied
+/// them. A block without its slot is dropped.
 pub(crate) fn push_block(
     builder: &mut ChunkBuilder,
     block: &simple::Block,

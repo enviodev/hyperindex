@@ -351,15 +351,22 @@ impl ChainState {
         }
     }
 
+    /// Where a rollback to the block leaves the chain. The block can be below its
+    /// start, which only the hashes go back past.
+    fn not_before_start(&self, block_number: i64) -> i64 {
+        block_number.max(self.fetch.start_block - 1)
+    }
+
     fn rollback_to(
         &mut self,
         chain: &Chain,
         target_block_number: i64,
     ) -> Result<Vec<RolledBackAddress>> {
         self.prebuilt = None;
+        let refetch_after = self.not_before_start(target_block_number);
         let rolled_back = self
             .fetch
-            .rollback(&chain.address_store, target_block_number)
+            .rollback(&chain.address_store, refetch_after)
             .map_err(anyhow::Error::msg)?;
         // Everything above the target is refetched: a hash kept of it would
         // compare the refetch against a fork the rollback disproved.
@@ -405,6 +412,7 @@ impl ChainState {
                     tracking.rollback(new_progress);
                 }
                 let rolled_back = self.rollback_to(chain, new_progress)?;
+                let new_progress = self.not_before_start(new_progress);
                 self.rollback_committed_progress(chain, new_progress);
                 self.processing_block_number = new_progress;
                 Ok(rolled_back)
@@ -413,9 +421,10 @@ impl ChainState {
                 // Rewinds the stores too: a stale hash would re-trigger the
                 // same reorg.
                 let rolled_back = self.rollback_to(chain, fork_block)?;
+                let last_kept_block = self.not_before_start(fork_block);
                 let committed = self.committed_progress_block_number;
-                self.rollback_committed_progress(chain, committed.min(fork_block));
-                self.processing_block_number = self.processing_block_number.min(fork_block);
+                self.rollback_committed_progress(chain, committed.min(last_kept_block));
+                self.processing_block_number = self.processing_block_number.min(last_kept_block);
                 Ok(rolled_back)
             }
             RolledBackTo::Untouched => Ok(Vec::new()),

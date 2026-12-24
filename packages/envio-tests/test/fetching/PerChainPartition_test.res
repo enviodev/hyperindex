@@ -4,9 +4,7 @@ open Vitest
 // limit, `$137` doesn't, so one entity exercises both naming branches.
 let longName = "CounterWith60CharacterName__________________________________"
 
-// `owner` is indexed so the schema's own index lands on a partitioned table:
-// Postgres cascades it to every partition, and only the parent's belongs to the
-// indexer.
+// `owner` is indexed so the schema's own index lands on a partitioned table.
 let schema = `
 type Counter {
   id: ID!
@@ -89,8 +87,6 @@ type relation = {
   @as("parent") parent: string,
 }
 
-let ownerIndexName = "Counter_owner_0nly2t9mp5"
-
 describe("Per-chain entity partitions against Postgres", () => {
   scenario->Scenario.it(
     "Creates the partitions, prunes a chain-filtered read to one, and round-trips rows",
@@ -144,14 +140,14 @@ describe("Per-chain entity partitions against Postgres", () => {
            ORDER BY c.relname`,
           )
 
-          // Postgres cascades a partitioned index down to every partition. The
-          // indexer declared its index on the parent, so that is what has to
-          // satisfy the declaration: a child's copy must never stand in for it.
           let catalog = await sql->PgCatalog.indexes(~pgSchema=indexer.pgSchema)
-          let ownerIndex =
+          // One per chain and none on the parent, so a chain's index can be
+          // built and dropped without the other chains' tables.
+          let ownerIndexTables =
             catalog
-            ->Array.find(index => index.tableName === "Counter" && index.columns == ["owner"])
-            ->Option.map(index => (index.tableName, index.name, index.isValid))
+            ->Array.filter(index => index.columns == ["owner"])
+            ->Array.map(index => index.tableName)
+            ->Array.toSorted(String.compare)
 
           let plan: array<{
             "QUERY PLAN": string,
@@ -161,7 +157,7 @@ describe("Per-chain entity partitions against Postgres", () => {
 
           t.expect((
             relations,
-            ownerIndex,
+            ownerIndexTables,
             // Nothing anywhere in the schema, partitions included, is unusable.
             catalog->Array.filterMap(index => index.isValid ? None : Some(index.name)),
             // Only chain 137's partition survives planning; the other is pruned.
@@ -180,7 +176,7 @@ describe("Per-chain entity partitions against Postgres", () => {
               {name: "Counter$137", kind: "r", parent: "Counter"},
               {name: "envio_history_Counter", kind: "r", parent: ""},
             ],
-            Some(("Counter", ownerIndexName, true)),
+            ["Counter$1", "Counter$137"],
             [],
             [`Counter$137`],
           ))

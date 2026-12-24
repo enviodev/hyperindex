@@ -75,7 +75,7 @@ let upTo = latestFetchedBlockNumber => ScriptedSource.Respond({items: [], latest
 // address, fetched to block 9810; partition "1" holds addresses 1 and 2,
 // registered at blocks 9801 and 9802 and caught up to 9810; partition "2"
 // holds address 3, registered at block 9802 and fetched to it.
-let reachTwoPartitions = async (~indexer: IndexerRunner.t, ~sync: ScriptedSource.t) => {
+let reachTwoPartitions = async (~indexer: IndexerRunner.t, ~sync: ScriptedSource.t, ~validUpTo) => {
   sync.resolveGetHeightOrThrow(10_000)
   await sync.expectItemsQueries([{partitionId: "0", toBlock: Bounded(9800), reply: upTo(9800)}])
   await indexer.getBatchWritePromise()
@@ -109,26 +109,18 @@ let reachTwoPartitions = async (~indexer: IndexerRunner.t, ~sync: ScriptedSource
     {partitionId: "1", reply: LeavePending},
   ])
   await indexer.getBatchWritePromise()
+  sync.reorg(~fromBlock=validUpTo + 1)
   await sync.expectItemsQueries([
     {
       partitionId: "0",
       reply: Respond({
         items: [],
         latestFetchedBlockNumber: 9820,
-        prevRangeLastBlock: {blockNumber: 9810, blockHash: "0x9810a"},
       }),
     },
     {partitionId: "1", reply: LeavePending},
     {partitionId: "2", reply: LeavePending},
   ])
-}
-
-let hashOf = (~blockNumber, ~validUpTo): ScriptedSource.blockData => {
-  blockNumber,
-  blockHash: blockNumber <= validUpTo
-    ? `0x${blockNumber->Int.toString}`
-    : `0x${blockNumber->Int.toString}a`,
-  blockTimestamp: blockNumber,
 }
 
 // Rolls back to `validUpTo` and returns the queries the indexer issues next,
@@ -138,12 +130,9 @@ let queriesAfterRollback = async (
   ~sync: ScriptedSource.t,
   ~validUpTo,
 ) => {
-  await reachTwoPartitions(~indexer, ~sync)
+  await reachTwoPartitions(~indexer, ~sync, ~validUpTo)
   let inFlightBeforeReorg = sync.pendingItemsQueries->Array.copy
-  await sync.expectBlockHashLookup({
-    blockNumbers: [9801, 9802],
-    reply: [hashOf(~blockNumber=9801, ~validUpTo), hashOf(~blockNumber=9802, ~validUpTo)],
-  })
+  await sync.expectBlockHashLookup({fromBlock: 9801, toBlock: 9809})
   await indexer.getRollbackReadyPromise()
   await sync.expectItemsQueries([{where: query => query.fromBlock <= 9803, reply: LeavePending}])
   await indexer.advanceTime(10)
@@ -275,22 +264,19 @@ indexer.contractRegister(
       ])
       let beforeReorg = sync->pendingShapes
       await indexer.getBatchWritePromise()
+      sync.reorg(~fromBlock=9802)
       await sync.expectItemsQueries([
         {
           partitionId: "0",
           reply: Respond({
             items: [],
             latestFetchedBlockNumber: 9820,
-            prevRangeLastBlock: {blockNumber: 9810, blockHash: "0x9810a"},
           }),
         },
         {partitionId: "1", reply: LeavePending},
       ])
       let inFlightBeforeReorg = sync.pendingItemsQueries->Array.copy
-      await sync.expectBlockHashLookup({
-        blockNumbers: [9802],
-        reply: [hashOf(~blockNumber=9802, ~validUpTo=9801)],
-      })
+      await sync.expectBlockHashLookup({fromBlock: 9801, toBlock: 9809})
       await indexer.getRollbackReadyPromise()
       await sync.expectItemsQueries([
         {where: query => query.fromBlock <= 9802, reply: LeavePending},
@@ -310,7 +296,7 @@ indexer.contractRegister(
           {partitionId: "0", fromBlock: 9811, toBlock: Unbounded, addresses: []},
           {partitionId: "1", fromBlock: 9802, toBlock: Unbounded, addresses: [address2]},
         ],
-        [{partitionId: "0", fromBlock: 9801, toBlock: Unbounded, addresses: []}],
+        [{partitionId: "0", fromBlock: 9802, toBlock: Unbounded, addresses: []}],
       ))
     },
   )
