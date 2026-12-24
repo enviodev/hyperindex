@@ -27,10 +27,10 @@ use napi_derive::napi;
 use crate::address_store::AddressStore;
 use crate::ecosystems::evm::registration::OnEventRegistrationInput;
 use crate::ecosystems::simulated_value::PlaceholderAddresses;
-use crate::js_number::{count_to_js, field_mask_from_js, u64_to_js};
+use crate::js_number::{count_to_js, u64_to_js};
 use decoded::DecodedEvents;
 use deliver::{BuiltItems, Columns};
-use matching::transactions::{OnTransactionRegistrationInput, TransactionMatcher};
+use matching::transactions::{TransactionHandlerRegistration, TransactionMatcher};
 use merge::HashMismatch;
 use page::{ObservedBlock, Page, PageData};
 use schedule::{BlockHandlerInput, Schedule};
@@ -280,7 +280,10 @@ impl Shared {
         self.transaction_matcher
             .registration(registration)
             .map_or((0, 0), |registration| {
-                (registration.transaction_mask, registration.block_mask)
+                (
+                    registration.transaction_fields_for_handler,
+                    registration.block_fields_for_handler,
+                )
             })
     }
 
@@ -345,11 +348,11 @@ pub struct ChainBufferConfig {
     /// Where a block handler without its own start counts its interval from.
     pub chain_start_block: i64,
     /// By event registration index: the transaction fields each selects.
-    pub transaction_masks: Vec<f64>,
+    pub transaction_masks: Vec<u64>,
     /// By event registration index: the block fields each selects.
-    pub event_block_masks: Vec<f64>,
+    pub event_block_masks: Vec<u64>,
     /// EVM only.
-    pub transaction_registrations: Vec<OnTransactionRegistrationInput>,
+    pub transaction_registrations: Vec<TransactionHandlerRegistration>,
     pub dispatch: Dispatch,
 }
 
@@ -390,11 +393,11 @@ pub(crate) struct ChainHandlers {
     pub contract_register_indexes: Vec<i64>,
     pub block_handlers: Vec<BlockHandlerInput>,
     /// By event registration index: the transaction fields each selects.
-    pub transaction_masks: Vec<f64>,
+    pub transaction_masks: Vec<u64>,
     /// By event registration index: the block fields each selects.
-    pub event_block_masks: Vec<f64>,
+    pub event_block_masks: Vec<u64>,
     /// EVM only.
-    pub transaction_registrations: Vec<OnTransactionRegistrationInput>,
+    pub transaction_registrations: Vec<TransactionHandlerRegistration>,
     pub dispatch: Dispatch,
 }
 
@@ -502,14 +505,6 @@ pub(crate) fn to_napi(error: anyhow::Error) -> napi::Error {
 
 fn block(number: i64) -> u64 {
     u64::try_from(number).unwrap_or(0)
-}
-
-fn field_masks_from_js(masks: &[f64]) -> napi::Result<Vec<u64>> {
-    masks
-        .iter()
-        .map(|mask| field_mask_from_js(*mask))
-        .collect::<Result<_>>()
-        .map_err(to_napi)
 }
 
 impl ChainBuffer {
@@ -721,10 +716,9 @@ impl ChainBuffer {
                 registrations,
                 schedule: Schedule::new(&config.block_handlers, config.chain_start_block)
                     .map_err(to_napi)?,
-                transaction_matcher: TransactionMatcher::new(&config.transaction_registrations)
-                    .map_err(to_napi)?,
-                transaction_masks: field_masks_from_js(&config.transaction_masks)?,
-                event_block_masks: field_masks_from_js(&config.event_block_masks)?,
+                transaction_matcher: TransactionMatcher::new(config.transaction_registrations),
+                transaction_masks: config.transaction_masks,
+                event_block_masks: config.event_block_masks,
                 contract_registers,
                 dispatch: config.dispatch,
                 placeholders: OnceLock::new(),
@@ -955,7 +949,8 @@ mod tests {
 
     use super::*;
     use crate::address_store::test_support::{evm_store, fuel_store, svm_store};
-    use crate::ecosystems::evm::fields::{EvmBlockField, EvmTxField};
+    use crate::chain_buffer::matching::transactions::test_support::handler_with;
+    use crate::ecosystems::evm::fields::{EvmBlockField, EvmTransactionField};
     use crate::js_value::JsTape;
     use decoded::DecodedEvent;
     use deliver::Column;
@@ -1236,7 +1231,7 @@ mod tests {
     /// items of blocks 0 to 10, the blocks of its first four rows, and its
     /// rows.
     fn transaction_row_sizes(
-        transaction_registrations: Vec<OnTransactionRegistrationInput>,
+        transaction_registrations: Vec<TransactionHandlerRegistration>,
     ) -> (u32, Vec<Option<i64>>, u32) {
         let buffer = ChainBuffer::make(
             ChainBufferConfig {
@@ -1264,7 +1259,12 @@ mod tests {
                 from: Some(Address::decode_hex(SENDER).unwrap()),
                 ..Default::default()
             };
-            evm::push_transaction(&mut rows, &transaction, 1 << EvmTxField::From as u64).unwrap();
+            evm::push_transaction(
+                &mut rows,
+                &transaction,
+                1 << EvmTransactionField::From as u64,
+            )
+            .unwrap();
         }
         page.add_transactions(rows.finish());
         buffer.merge_page(&Page::from_data(page), 0, false);
@@ -1314,7 +1314,7 @@ mod tests {
                 block_handlers: vec![],
                 chain_start_block: 0,
                 transaction_masks: vec![],
-                event_block_masks: vec![block_mask as f64],
+                event_block_masks: vec![block_mask],
                 transaction_registrations: vec![],
                 dispatch: Default::default(),
             },
@@ -1401,14 +1401,9 @@ mod tests {
 
     #[test]
     fn transaction_rows_count_as_rows_only_on_a_chain_with_transaction_handlers() {
-        let sends = OnTransactionRegistrationInput {
-            index: 0,
-            from: Some(vec![SENDER.to_string()]),
-            to: None,
-            status: None,
-            transaction_field_mask: 0.0,
-            block_field_mask: 0.0,
-        };
+        let sends = handler_with(serde_json::json!({
+            "transaction": {"from": SENDER, "status": [0, 1]}
+        }));
         assert_eq!(
             (
                 transaction_row_sizes(vec![sends]),
@@ -1428,14 +1423,9 @@ mod tests {
     /// brings a block's logs and transactions together.
     #[test]
     fn a_transaction_row_is_kept_once_however_many_pages_bring_it() {
-        let sends = OnTransactionRegistrationInput {
-            index: 0,
-            from: Some(vec![SENDER.to_string()]),
-            to: None,
-            status: None,
-            transaction_field_mask: 0.0,
-            block_field_mask: 0.0,
-        };
+        let sends = handler_with(serde_json::json!({
+            "transaction": {"from": SENDER, "status": [0, 1]}
+        }));
         let buffer = ChainBuffer::make(
             ChainBufferConfig {
                 registrations: RegistrationsInput::Evm {
@@ -1461,7 +1451,8 @@ mod tests {
             let transaction = Transaction {
                 block_number: Some(block_number.into()),
                 transaction_index: Some(0u64.into()),
-                from: Some(Address::decode_hex(SENDER).unwrap()),
+                from: (field_mask & EvmTransactionField::From.bit() != 0)
+                    .then(|| Address::decode_hex(SENDER).unwrap()),
                 ..Default::default()
             };
             evm::push_transaction(&mut rows, &transaction, field_mask).unwrap();
@@ -1470,7 +1461,7 @@ mod tests {
                 .merge_page(&Page::from_data(page), 0, false)
                 .rows_kept
         };
-        let with_from = 1 << EvmTxField::From as u64;
+        let with_from = 1 << EvmTransactionField::From as u64;
         assert_eq!(
             [
                 merge(5, with_from),

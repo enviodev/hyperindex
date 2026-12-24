@@ -22,12 +22,17 @@ use crate::js_value::JsTape;
 pub(crate) type DefinedTypes = BTreeMap<String, SvmFieldType>;
 
 pub(crate) fn parse_defined_types(json: Option<&str>) -> Result<DefinedTypes> {
-    let types: BTreeMap<String, ArgType> = match json {
-        Some(json) => serde_json::from_str(json).context("parse defined types")?,
-        None => BTreeMap::new(),
-    };
+    let types: Option<BTreeMap<String, ArgType>> = json
+        .map(serde_json::from_str)
+        .transpose()
+        .context("parse defined types")?;
+    defined_types_of(types.as_ref())
+}
+
+pub(crate) fn defined_types_of(types: Option<&BTreeMap<String, ArgType>>) -> Result<DefinedTypes> {
     types
-        .iter()
+        .into_iter()
+        .flatten()
         .map(|(name, ty)| {
             arg_type_to_field_type(ty)
                 .map(|ft| (name.clone(), ft))
@@ -77,10 +82,7 @@ impl ArgsSchema {
     /// the worker, so the caller drops the instruction for this layout only.
     pub(crate) fn decode(&self, data: &[u8]) -> Option<JsTape> {
         let buf = data.get(self.prefix_len..)?;
-        let mut input = Input {
-            buf,
-            zero_sized_budget: buf.len() + ZERO_SIZED_BUDGET_SLACK,
-        };
+        let mut input = Input::new(buf);
         let mut tape = JsTape::new();
         write_struct(&self.fields, &self.defined_types, &mut input, &mut tape)?;
         input.buf.is_empty().then_some(tape)
@@ -89,27 +91,34 @@ impl ArgsSchema {
 
 /// The data left to decode, and how many more values may be decoded without
 /// consuming any of it.
-struct Input<'a> {
+pub(super) struct Input<'a> {
     buf: &'a [u8],
     zero_sized_budget: usize,
 }
 
 impl<'a> Input<'a> {
-    fn take(&mut self, len: usize) -> Option<&'a [u8]> {
+    pub(super) fn new(buf: &'a [u8]) -> Self {
+        Input {
+            buf,
+            zero_sized_budget: buf.len() + ZERO_SIZED_BUDGET_SLACK,
+        }
+    }
+
+    pub(super) fn take(&mut self, len: usize) -> Option<&'a [u8]> {
         let (head, tail) = self.buf.split_at_checked(len)?;
         self.buf = tail;
         Some(head)
     }
 
-    fn array<const N: usize>(&mut self) -> Option<[u8; N]> {
+    pub(super) fn array<const N: usize>(&mut self) -> Option<[u8; N]> {
         self.take(N)?.try_into().ok()
     }
 
-    fn byte(&mut self) -> Option<u8> {
+    pub(super) fn byte(&mut self) -> Option<u8> {
         Some(self.take(1)?[0])
     }
 
-    fn len(&mut self) -> Option<usize> {
+    pub(super) fn len(&mut self) -> Option<usize> {
         usize::try_from(u32::from_le_bytes(self.array()?)).ok()
     }
 }

@@ -366,22 +366,11 @@ impl SvmRpcClient {
         });
         let include_all_blocks = block_query.include_all_blocks();
         let mut response = simple::SolanaResponse::default();
-        for block in linked.blocks {
-            let calls = response.instruction_calls.len();
-            // The block was read for every registration of the chain.
-            response.instruction_calls.extend(
-                block
-                    .instruction_calls
-                    .iter()
-                    .filter(|selected| {
-                        selected
-                            .registrations
-                            .iter()
-                            .any(|index| params.on_event_registration_indexes.contains(index))
-                    })
-                    .map(|selected| selected.call.clone()),
-            );
-            let has_calls = response.instruction_calls.len() > calls;
+        for block in &linked.blocks {
+            let has_calls = block
+                .instructions_for(&params.on_event_registration_indexes)
+                .next()
+                .is_some();
             if include_all_blocks || has_calls {
                 response.blocks.push(block.block.clone());
             }
@@ -411,7 +400,10 @@ impl SvmRpcClient {
             .blocks_run_on(from_slot..linked.read_until);
         let mut page = tokio::task::block_in_place(|| {
             build_page(
-                &mut response,
+                &response,
+                linked.blocks.iter().flat_map(|block| {
+                    block.instructions_for(&params.on_event_registration_indexes)
+                }),
                 &built,
                 &self.svm.matcher,
                 &handler_slots,

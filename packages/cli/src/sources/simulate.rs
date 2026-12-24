@@ -23,14 +23,16 @@ use crate::chain_buffer::selection::fuel::RegistrationKind;
 use crate::chain_buffer::simulate_evm::{push_simulated_block, push_simulated_transaction};
 use crate::chain_buffer::tables::evm::{LogRow, LogView, push_log_row};
 use crate::chain_buffer::tables::fuel::{ReceiptInput, ReceiptView, push_receipt};
-use crate::chain_buffer::tables::svm::SvmTransactionCounts;
-use crate::chain_buffer::tables::svm::{InstructionRow, InstructionView, push_instruction};
+use crate::chain_buffer::tables::svm::{
+    AccountArguments, InstructionRow, InstructionView, SvmTransactionCounts, encode_strings,
+    push_instruction,
+};
 use crate::chain_buffer::tables::table::{ChunkBuilder, LAST_BLOCK, Table, make_key};
 use crate::chain_buffer::tables::{fuel, svm};
 use crate::chain_buffer::walk::ItemMeta;
 use crate::chain_buffer::{ChainBuffer, Ecosystem, RegistrationsInput, Shared};
 use crate::clock::Clock;
-use crate::ecosystems::evm::fields::EvmTxField;
+use crate::ecosystems::evm::fields::EvmTransactionField;
 use crate::ecosystems::evm::log_encoder::encode_log;
 use crate::ecosystems::evm::log_filter::LogContent;
 use crate::ecosystems::simulated_value::{
@@ -230,7 +232,8 @@ enum EventRow {
         transaction_index: u32,
         path: Vec<u32>,
         program_id: String,
-        accounts: Vec<String>,
+        /// As `encode_strings` writes them.
+        accounts: Vec<u8>,
         data: Vec<u8>,
         is_inner: bool,
         logs: Option<Vec<(String, String)>>,
@@ -330,13 +333,15 @@ impl EventRow {
             } => push_instruction(
                 rows,
                 &InstructionRow {
-                    slot: *slot,
-                    transaction_index: *transaction_index,
+                    call: InstructionView {
+                        slot: *slot,
+                        transaction_index: *transaction_index,
+                        program_id,
+                        accounts: AccountArguments::Encoded(accounts),
+                        data,
+                        is_inner: *is_inner,
+                    },
                     path,
-                    program_id,
-                    accounts: Some(accounts),
-                    data,
-                    is_inner: *is_inner,
                     logs: logs.as_deref(),
                 },
             ),
@@ -416,18 +421,15 @@ fn matched_registrations(shared: &Shared, row: &EventRow) -> anyhow::Result<Vec<
             let view = InstructionView {
                 slot: *slot,
                 transaction_index: *transaction_index,
-                path: 0,
                 program_id,
-                accounts: accounts.clone(),
+                accounts: AccountArguments::Encoded(accounts),
                 data,
                 is_inner: *is_inner,
-                logs: None,
             };
             let store = svm.matcher.read_store();
             svm.matcher
                 .matches(&view, &store)
-                .into_iter()
-                .map(|(_, registration)| registration.index)
+                .flat_map(|(_, matched)| matched.map(|registration| registration.index))
                 .collect()
         }
     })
@@ -683,7 +685,10 @@ impl<'a> Reader<'a> {
         next_free: impl FnOnce() -> Result<u32, String>,
     ) -> Result<u32, String> {
         for key in fields.keys() {
-            if !EvmTxField::VARIANTS.iter().any(|field| field.name() == key) {
+            if !EvmTransactionField::VARIANTS
+                .iter()
+                .any(|field| field.name() == key)
+            {
                 return Err(format!("unknown transaction field \"{key}\""));
             }
         }
@@ -1215,7 +1220,7 @@ impl<'a> Reader<'a> {
             transaction_index,
             path,
             program_id,
-            accounts,
+            accounts: encode_strings(&accounts).map_err(|error| format!("simulate: {error:#}"))?,
             data,
             is_inner,
             logs,

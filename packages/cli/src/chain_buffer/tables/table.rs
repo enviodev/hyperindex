@@ -7,7 +7,7 @@ use std::cmp::Ordering;
 use std::collections::VecDeque;
 use std::sync::Arc;
 
-use crate::ecosystems::word_filter::ValueFilter;
+use crate::ecosystems::field_conditions::AllowedValues;
 
 /// Position bits of a key: the block number sits above them. An EVM log index
 /// is a u32, and a block number fits the 32 bits left above it.
@@ -644,18 +644,24 @@ impl<'a> RowRef<'a> {
         self.chunk.bytes_at(column, self.row)
     }
 
-    /// Whether the cell holds a value and `filter` keeps it.
-    pub(crate) fn matches(&self, column: usize, filter: &ValueFilter) -> bool {
+    /// Whether the cell holds a value and `allowed` lets it through.
+    /// `is_address_of` takes a contract's position, as `AllowedValues` holds it.
+    pub(crate) fn matches(
+        &self,
+        column: usize,
+        allowed: &AllowedValues,
+        is_address_of: impl Fn(usize, &[u8]) -> bool,
+    ) -> bool {
         match &self.chunk.columns[column].values {
             Values::U32(_) => self
                 .u32_at(column)
-                .is_some_and(|value| filter.matches_u64(u64::from(value))),
+                .is_some_and(|value| allowed.allow_bytes(&value.to_be_bytes(), is_address_of)),
             Values::U64(_) => self
                 .u64_at(column)
-                .is_some_and(|value| filter.matches_u64(value)),
+                .is_some_and(|value| allowed.allow_bytes(&value.to_be_bytes(), is_address_of)),
             Values::Fixed { .. } | Values::Var { .. } => self
                 .bytes_at(column)
-                .is_some_and(|bytes| filter.matches_bytes(bytes)),
+                .is_some_and(|bytes| allowed.allow_bytes(bytes, is_address_of)),
         }
     }
 }
@@ -693,15 +699,53 @@ impl Snapshot {
         })
     }
 
-    /// The row of exactly this key and tiebreak.
-    pub(crate) fn find(&self, key: u64, tiebreak: u64) -> Option<RowRef<'_>> {
-        let sort_key = (key, tiebreak);
-        let index = self.slices.partition_point(|slice| slice.last() < sort_key);
-        let slice = self.slices.get(index)?;
-        let row = slice.lower_bound_sort_key(sort_key);
-        (row < slice.end && slice.chunk.sort_key(row) == sort_key).then_some(RowRef {
+    /// Looks rows up by key, cheapest for keys that ascend.
+    pub(crate) fn cursor(&self) -> RowCursor<'_> {
+        RowCursor {
+            slices: &self.slices,
+            slice: 0,
+            row: self.slices.first().map_or(0, |slice| slice.start),
+        }
+    }
+}
+
+/// The last row looked up in a snapshot of a table without tiebreaks. A walk
+/// asks for the rows joined to its own in their order, so the next one is
+/// searched for from the last: a step or two away, not across the table.
+pub(crate) struct RowCursor<'a> {
+    slices: &'a [Slice],
+    slice: usize,
+    row: usize,
+}
+
+impl<'a> RowCursor<'a> {
+    pub(crate) fn seek(&mut self, key: u64) -> Option<RowRef<'a>> {
+        let is_behind = self
+            .slices
+            .get(self.slice)
+            .is_none_or(|slice| key < slice.chunk.key(self.row));
+        if is_behind {
+            *self = RowCursor {
+                slices: self.slices,
+                slice: 0,
+                row: self.slices.first()?.start,
+            };
+        }
+        if self.slices[self.slice].last().0 < key {
+            self.slice += self.slices[self.slice..].partition_point(|slice| slice.last().0 < key);
+            // Past the last row, where the next seek starts over.
+            self.row = self.slices.get(self.slice)?.start;
+        }
+        let slice = &self.slices[self.slice];
+        let keys = &slice.chunk.keys[self.row..slice.end];
+        let mut reach = 1;
+        while reach < keys.len() && keys[reach] < key {
+            reach *= 2;
+        }
+        self.row += keys[..keys.len().min(reach + 1)].partition_point(|found| *found < key);
+        (slice.chunk.key(self.row) == key).then_some(RowRef {
             chunk: &slice.chunk,
-            row,
+            row: self.row,
         })
     }
 }
@@ -1269,6 +1313,39 @@ mod tests {
             "{} bytes after merging {} rows into {stored_bytes}",
             table.heap_bytes(),
             980
+        );
+    }
+
+    #[test]
+    fn a_cursor_finds_what_a_search_does_whatever_the_order_of_the_keys() {
+        let mut table = Table::new(schema(false));
+        for keys in [vec![2, 3, 5], vec![9, 10, 11, 12, 40], vec![50]] {
+            let mut rows = table.builder();
+            for key in keys {
+                rows.push_row(key, 0, 0);
+            }
+            table.merge(rows.finish());
+        }
+        let snapshot = table.snapshot();
+        let ascending = 0..60;
+        let there_and_back = [40, 40, 41, 3, 60, 2, 50, 1, 11, 9, 12, 60, 61, 5];
+        let mut cursor = snapshot.cursor();
+        let mut found = |key: u64| cursor.seek(key).map(|row| row.key());
+        let keys: Vec<u64> = ascending.chain(there_and_back).collect();
+        let expected: Vec<Option<u64>> = keys
+            .iter()
+            .map(|key| table.find(*key, 0).map(|row| row.key()))
+            .collect();
+        assert_eq!(
+            (
+                keys.iter().map(|key| found(*key)).collect::<Vec<_>>(),
+                Table::new(schema(false))
+                    .snapshot()
+                    .cursor()
+                    .seek(1)
+                    .is_none(),
+            ),
+            (expected, true)
         );
     }
 }

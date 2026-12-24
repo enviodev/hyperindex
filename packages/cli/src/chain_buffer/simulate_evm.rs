@@ -9,8 +9,8 @@ use strum::VariantArray;
 
 use super::tables::evm::{push_block, push_transaction};
 use super::tables::table::ChunkBuilder;
-use crate::ecosystems::evm::fields::{BlockField, EvmBlockField, EvmTxField};
-use crate::ecosystems::evm::rpc_fields::{parse_hex_u64, tx_fields_in};
+use crate::ecosystems::evm::fields::{EvmBlockField, EvmTransactionField, fields_in_mask};
+use crate::ecosystems::evm::rpc_fields::parse_hex_u64;
 use crate::ecosystems::evm::rpc_responses;
 
 /// The mask of the fields `object` names; a field's ordinal is its position
@@ -61,7 +61,7 @@ pub(crate) fn push_simulated_block(
     let decoded = rpc_responses::build_block(
         &Value::Object(block.clone()),
         number,
-        &BlockField::in_store_mask(mask),
+        &fields_in_mask::<EvmBlockField>(mask),
         &[],
     )
     .map_err(|error| anyhow::anyhow!("block {number}: {error}"))?;
@@ -80,8 +80,8 @@ pub(crate) fn push_simulated_transaction(
     let hash = format::Hash::decode_hex(required_text(transaction, "hash")?).context("\"hash\"")?;
     let mask = named_mask(
         transaction,
-        EvmTxField::VARIANTS,
-        EvmTxField::name,
+        EvmTransactionField::VARIANTS,
+        EvmTransactionField::name,
         &["blockNumber"],
         "transaction",
     )?;
@@ -92,7 +92,7 @@ pub(crate) fn push_simulated_transaction(
         &hash,
         Some(&response),
         Some(&response),
-        &tx_fields_in(mask),
+        &fields_in_mask::<EvmTransactionField>(mask),
     )
     .map_err(|error| anyhow::anyhow!("transaction {block_number}/{index}: {error}"))?;
     push_transaction(builder, &decoded, mask)

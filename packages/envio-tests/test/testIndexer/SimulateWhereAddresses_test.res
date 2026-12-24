@@ -48,6 +48,16 @@ indexer.onEvent(
 );
 indexer.onEvent(
   {
+    contract: "Token",
+    event: "Transfer",
+    where: ({ chain }) => ({ transaction: { to: chain.Vat.addresses } }),
+  },
+  async ({ event, context }) => {
+    context.Seen.set({ id: "sent-to-vat-" + event.params.amount });
+  },
+);
+indexer.onEvent(
+  {
     contract: "Vat",
     event: "LogNote",
     where: ({ chain }) => ({
@@ -81,6 +91,7 @@ describe("simulate with where params filtering by contract addresses", () => {
             transfer("${bob}", "${token}", 2n),
             note("${fileSig}", "${carol}", 3n),
             note("${slipSig}", "${vat}", 4n),
+            { ...transfer("${bob}", "${carol}", 6n), transaction: { to: "${vat}" }, block: { number: 9 } },
           ],
         },
       },
@@ -88,7 +99,7 @@ describe("simulate with where params filtering by contract addresses", () => {
 
     t.expect(
       (await indexer.Seen.getAll()).map((seen) => seen.id).toSorted(),
-    ).toEqual(["note-3", "note-4", "transfer-1", "transfer-2"]);
+    ).toEqual(["note-3", "note-4", "sent-to-vat-6", "transfer-1", "transfer-2"]);
   });
 
   it("drops an item whose param isn't a registered address of the contract", async (t) => {

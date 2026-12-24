@@ -3,8 +3,9 @@ name: indexer-filters
 description: >-
   Use when a handler only cares about some of an event's logs, before writing
   an `if (...) return` in it. The `where` option filters by any event parameter,
-  transaction field or block field with operators, static or per chain, and
-  supports contract address filtering, and conditional enable/disable.
+  transaction field or block field, or by a Solana instruction's args and
+  accounts, with operators, static or per chain, and supports contract address
+  filtering, and conditional enable/disable.
 metadata:
   managed-by: envio
 ---
@@ -72,7 +73,7 @@ indexer.onEvent(
 );
 ```
 
-- EVM only. Takes the same operators as `params`, on every field but `uncles`, `accessList`, `authorizationList`, `blobVersionedHashes` and `l1FeeScalar`.
+- `indexer.onTransaction` takes these too. Takes the same operators as `params`, on every field but `uncles`, `accessList`, `authorizationList`, `blobVersionedHashes` and `l1FeeScalar`.
 - A field used only in `where` needs no entry in `fields` or `field_selection`. To read it in the handler too, select it.
 - A transaction without the field, such as `to` on a contract creation, matches no filter on it.
 - These don't narrow what is fetched. Over RPC each event's transaction is still requested, so filter by `params` too when you can.
@@ -99,7 +100,7 @@ Each entry in the `params` array is **OR'd** together. Within a single entry, fi
 
 ## Function Form: Dynamic Per-Chain
 
-Return a filter based on the current `chain`. The callback receives `{ chain }` where `chain.id` is the chain ID and `chain.<ContractName>.addresses` exposes the indexed addresses of the event's own contract on that chain. Return `false` to skip the chain entirely (no events processed), or `true` to allow all events. To filter, return a `{params: ...}` object where `params` is a single record or an array of records:
+Return a filter based on the current `chain`. The callback receives `{ chain }` where `chain.id` is the chain ID and `chain.<ContractName>.addresses` stands for a contract's indexed addresses on that chain. Return `false` to skip the chain entirely (no events processed), or `true` to allow all events. To filter, return a `{params: ...}` object where `params` is a single record or an array of records:
 
 ```ts
 const ZERO_ADDRESS = "0x0000000000000000000000000000000000000000";
@@ -131,7 +132,7 @@ indexer.onEvent(
 
 ## Function with `chain.<Contract>.addresses`: Filter by Registered Contracts
 
-For dynamically registered contracts, use `chain.<ContractName>.addresses` to filter by their addresses. Only the event's own contract is exposed:
+`chain.<ContractName>.addresses` matches the contract's addresses from `config.yaml` and those a `contractRegister` adds, each from the block it was registered at:
 
 ```ts
 indexer.onEvent(
@@ -154,6 +155,25 @@ indexer.onEvent(
   },
 );
 ```
+
+Any contract of the config works, in any `address` field: a parameter, indexed or not, `transaction.to`, `block.miner`.
+
+```ts
+indexer.onEvent(
+  {
+    contract: "ERC20",
+    event: "Transfer",
+    // Transfers of the token sent through one of the config's routers.
+    where: ({ chain }) => ({ transaction: { to: chain.Router.addresses } }),
+  },
+  async ({ event, context }) => {
+    /* ... */
+  },
+);
+```
+
+- Pass it as it is: `{ to: chain.ERC20.addresses }` or `{ to: { _in: chain.ERC20.addresses } }`, never spread or read.
+- Only the event's own contract in an indexed parameter narrows what is fetched. A `wildcard: true` event takes no other contract in an indexed parameter, and a `contractRegister` takes only its own, there.
 
 ## Per-Event `startBlock` via `block.number._gte`
 
@@ -195,7 +215,33 @@ indexer.onEvent(
 );
 ```
 
-On Fuel, key the block range on `block.height` instead of `block.number`. A Fuel event's params can't be filtered by, so a Fuel `where` takes only `block`. SVM has no event handlers.
+On Fuel, key the block range on `block.height` instead of `block.number`. A Fuel event's params can't be filtered by, so a Fuel `where` takes only `block`.
+
+## Solana Instructions
+
+`indexer.onInstruction` takes `{ isInner?, accounts?, args?, transaction?, block? }`, all of which must hold, with the operators above:
+
+```ts
+indexer.onInstruction(
+  {
+    program: "Raydium",
+    instruction: "swap",
+    where: {
+      accounts: { amm: POOLS },
+      args: { amountIn: { _gte: 1_000_000_000n }, route: { hops: { _lte: 2 } } },
+      transaction: { feePayer: TRADER },
+      block: { slot: { _gte: 420_650_000 } },
+    },
+  },
+  async ({ instruction, context }) => {
+    /* ... */
+  },
+);
+```
+
+- `args` are the ones the layout in `config.yaml` or the IDL names. Floats, lists and enums whose variants have fields can't be filtered by. An option's `null` matches no filter.
+- `accounts` and `isInner` narrow what is fetched, the rest doesn't. `accounts` takes only listed pubkeys, of the first 10 accounts.
+- `block.slot` takes only `_gte`, the slot the handler starts at.
 
 ## Anonymous Events
 

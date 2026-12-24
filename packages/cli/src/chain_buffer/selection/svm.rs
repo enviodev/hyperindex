@@ -2,71 +2,23 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
-use hypersync_client_solana::simple_types as simple;
 use hypersync_solana_net_types::query as net;
-use hypersync_solana_net_types::types::Address;
 
 use super::svm_fields as fields;
 use crate::address_store::StoreInner;
-use crate::chain_buffer::tables::svm::InstructionView;
+use crate::chain_buffer::tables::svm::{
+    InstructionView, SvmJoinedRowConditions, SvmTransactionField,
+};
+use crate::chain_buffer::tables::table::{RowCursor, make_key};
 use crate::config_parsing::human_config::svm::ArgDef;
 use crate::ecosystems::svm::borsh_decoder::{ArgsSchema, parse_defined_types};
-use crate::ecosystems::svm::types::{hex_to_bytes, parse_values, required};
+use crate::ecosystems::svm::instruction_conditions::{
+    AccountConditionGroup, AccountConditions, FILTERABLE_ACCOUNT_COUNT, InstructionConditions,
+};
+use crate::ecosystems::svm::types::discriminator_bytes;
 use crate::hex::to_hex;
 use crate::js_number::u64_to_js;
 use crate::registration_start_block::has_started;
-
-/// One instruction call with the fields matching and item building read, lifted
-/// out of the client's all-`Option` row once per instruction: base58 is
-/// rendered here rather than at every account comparison. Discriminator
-/// prefixes are sliced from `data` so the query does not fetch `d1`–`d8`.
-/// `account_arguments` is empty when that column was not selected.
-pub(crate) struct InstructionCall {
-    pub slot: u64,
-    pub transaction_index: u32,
-    pub instruction_address: Vec<u32>,
-    /// The invoked program's account, base58.
-    pub executing_account: String,
-    /// The instruction's account arguments, base58.
-    pub account_arguments: Vec<String>,
-    pub data: Vec<u8>,
-    pub is_inner: bool,
-    /// Success of the PARENT transaction, not of this invocation.
-    pub tx_success: bool,
-}
-
-impl TryFrom<&simple::InstructionCall> for InstructionCall {
-    type Error = anyhow::Error;
-
-    fn try_from(i: &simple::InstructionCall) -> Result<Self> {
-        Ok(Self {
-            slot: required(i.slot, "instruction.slot")?,
-            transaction_index: required(i.transaction_index, "instruction.transaction_index")?,
-            instruction_address: required(
-                i.instruction_address.clone(),
-                "instruction.instruction_address",
-            )?,
-            executing_account: required(i.executing_account, "instruction.executing_account")?
-                .to_string(),
-            account_arguments: i
-                .account_arguments
-                .as_ref()
-                .map(|accounts| accounts.iter().map(|account| account.to_string()).collect())
-                .unwrap_or_default(),
-            data: required(i.data.clone(), "instruction.data")?,
-            is_inner: required(i.is_inner, "instruction.is_inner")?,
-            tx_success: required(i.tx_success, "instruction.tx_success")?,
-        })
-    }
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct SvmAccountFilterInput {
-    /// Positional account index (`a0`..`a9` on the wire).
-    pub position: i64,
-    /// Base58 pubkeys; the account at `position` must be one of them.
-    pub values: Vec<String>,
-}
 
 /// One `onInstruction`/`contractRegister` binding of a config instruction on a
 /// chain: the handler-specific matching state and what the fetch state queries
@@ -80,10 +32,8 @@ pub struct SvmOnEventRegistrationInput {
     /// Earliest slot this registration accepts; absent is unrestricted. See
     /// `crate::registration_start_block`.
     pub start_block: Option<i64>,
-    /// `None` matches both outer and inner (CPI-invoked) instructions.
-    pub is_inner: Option<bool>,
-    /// Disjunctive normal form: outer array is OR of AND-groups.
-    pub account_filters: Vec<Vec<SvmAccountFilterInput>>,
+    pub(crate) conditions: InstructionConditions,
+    pub(crate) joined_row_conditions: SvmJoinedRowConditions,
     /// Selected transaction fields, camelCase (`Internal.svmTransactionField`).
     pub transaction_fields: Vec<String>,
     /// Selected block fields, camelCase (`fields::BLOCK`).
@@ -130,8 +80,8 @@ pub(crate) struct Registration {
     pub is_wildcard: bool,
     /// Earliest slot this registration accepts; `None` is unrestricted.
     pub start_block: Option<i64>,
-    pub is_inner: Option<bool>,
-    pub account_filters: Vec<Vec<(usize, Vec<String>)>>,
+    pub conditions: InstructionConditions,
+    pub joined_row_conditions: SvmJoinedRowConditions,
     pub transaction_columns: Vec<&'static str>,
     pub account_activity_columns: Vec<&'static str>,
     pub block_columns: Vec<&'static str>,
@@ -147,32 +97,30 @@ impl Registration {
         input: &SvmOnEventRegistrationInput,
         instruction: &SvmInstructionInput,
     ) -> Result<Self> {
-        let account_filters = input
-            .account_filters
-            .iter()
-            .map(|group| {
-                group
-                    .iter()
-                    .map(|filter| {
-                        let position = usize::try_from(filter.position)
-                            .ok()
-                            .filter(|p| *p <= 9)
-                            .with_context(|| {
-                                format!("account filter position {} out of a0..a9", filter.position)
-                            })?;
-                        Ok((position, filter.values.clone()))
-                    })
-                    .collect::<Result<Vec<_>>>()
-            })
-            .collect::<Result<Vec<_>>>()?;
-        let transaction_columns = fields::transaction_query_columns(&input.transaction_fields)?;
+        // Filtering reads fields without selecting them: a handler sees only
+        // those it lists.
+        let joined = &input.joined_row_conditions;
+        let transaction_columns = fields::transaction_query_columns(
+            input.transaction_fields.iter().map(String::as_str).chain(
+                joined
+                    .transaction
+                    .fields()
+                    .map(|field| -> &str { field.name() }),
+            ),
+        )?;
         let account_activity_columns =
             fields::account_activity_query_columns(&input.account_activity_fields)?;
-        let block_columns = fields::block_extra_columns(&input.block_fields)?;
+        let block_columns = fields::block_extra_columns(
+            input
+                .block_fields
+                .iter()
+                .map(String::as_str)
+                .chain(joined.block.fields().map(|field| -> &str { field.name() })),
+        )?;
         let log_columns = fields::log_query_columns(&input.log_fields)?;
         let instruction_columns = fields::instruction_query_columns(
             &input.instruction_fields,
-            !account_filters.is_empty(),
+            input.conditions.accounts != AccountConditions::AnyAccounts,
         )?;
         let selects_args = fields::selects(&input.instruction_fields, "args");
         if selects_args {
@@ -194,8 +142,8 @@ impl Registration {
             })?,
             is_wildcard: input.is_wildcard,
             start_block: input.start_block,
-            is_inner: input.is_inner,
-            account_filters,
+            conditions: input.conditions.clone(),
+            joined_row_conditions: joined.clone(),
             transaction_columns,
             account_activity_columns,
             block_columns,
@@ -206,9 +154,10 @@ impl Registration {
     }
 
     /// Whether an instruction of `instruction` belongs to this registration,
-    /// discriminator aside: at or after the registration's own start block,
-    /// an emitting program the store holds for the contract at that slot
-    /// (any program for a wildcard), and what `matches_filters` checks.
+    /// discriminator and joined rows aside: at or after the registration's own
+    /// start block, an emitting program the store holds for the contract at that
+    /// slot (any program for a wildcard), and what `matches_instruction`
+    /// checks.
     pub(crate) fn matches_scope(
         &self,
         instruction: &Instruction,
@@ -219,21 +168,45 @@ impl Registration {
         has_started(self.start_block, slot)
             && (self.is_wildcard
                 || store.is_indexed_at(call.program_id.as_bytes(), instruction.contract_idx, slot))
-            && self.matches_filters(call)
+            && self.matches_instruction(call)
     }
 
-    /// The `isInner` constraint and the account filters.
-    fn matches_filters(&self, call: &InstructionView) -> bool {
-        self.is_inner
-            .is_none_or(|is_inner| is_inner == call.is_inner)
-            && (self.account_filters.is_empty()
-                || self.account_filters.iter().any(|group| {
-                    group.iter().all(|(position, values)| {
-                        call.accounts
-                            .get(*position)
-                            .is_some_and(|account| values.contains(account))
-                    })
-                }))
+    /// What the `where` asks of the instruction itself.
+    fn matches_instruction(&self, call: &InstructionView) -> bool {
+        self.conditions.hold(
+            call.is_inner,
+            |position| call.accounts.at(position),
+            call.data,
+        )
+    }
+
+    /// What `matches_scope` leaves open, once the instruction's transaction and
+    /// block are known.
+    pub(crate) fn matches_joined_rows(
+        &self,
+        call: &InstructionView,
+        transactions: &mut RowCursor,
+        blocks: &mut RowCursor,
+    ) -> bool {
+        // An SVM `where` compares with no contract's addresses.
+        let is_address_of = |_: usize, _: &[u8]| false;
+        self.joined_row_conditions
+            .transaction
+            .all_hold(|field, allowed| {
+                // The instruction has it itself, so no transaction is fetched for it.
+                if field == SvmTransactionField::TransactionIndex {
+                    return allowed
+                        .allow_bytes(&call.transaction_index.to_be_bytes(), is_address_of);
+                }
+                transactions
+                    .seek(make_key(call.slot, u64::from(call.transaction_index)))
+                    .is_some_and(|row| row.matches(field as usize, allowed, is_address_of))
+            })
+            && self.joined_row_conditions.block.all_hold(|field, allowed| {
+                blocks
+                    .seek(make_key(call.slot, 0))
+                    .is_some_and(|row| row.matches(field as usize, allowed, is_address_of))
+            })
     }
 }
 
@@ -268,11 +241,6 @@ impl Instruction {
     }
 }
 
-/// Parse one position's account-filter values into the wire pubkey type.
-fn parse_accounts(values: Option<Vec<String>>, position: usize) -> Result<Vec<Address>> {
-    parse_values(values, &format!("a{position}"))
-}
-
 /// One instruction selection of a built query, before conversion to the wire
 /// type; `PartialEq` so identical selections from same-signature
 /// registrations are deduplicated.
@@ -281,7 +249,7 @@ struct BuiltInstructionSelection {
     program_id: String,
     /// 0, 1, 2, 4 or 8 bytes; see `Instruction::wire_prefix`.
     prefix: Vec<u8>,
-    accounts: [Option<Vec<String>>; 10],
+    accounts: [Vec<String>; FILTERABLE_ACCOUNT_COUNT],
     is_inner: Option<bool>,
 }
 
@@ -311,16 +279,27 @@ impl BuiltInstructionSelection {
             len => anyhow::bail!("wire prefix of {len} bytes"),
         }
         let [a0, a1, a2, a3, a4, a5, a6, a7, a8, a9] = self.accounts;
-        selection.a0 = parse_accounts(a0, 0)?;
-        selection.a1 = parse_accounts(a1, 1)?;
-        selection.a2 = parse_accounts(a2, 2)?;
-        selection.a3 = parse_accounts(a3, 3)?;
-        selection.a4 = parse_accounts(a4, 4)?;
-        selection.a5 = parse_accounts(a5, 5)?;
-        selection.a6 = parse_accounts(a6, 6)?;
-        selection.a7 = parse_accounts(a7, 7)?;
-        selection.a8 = parse_accounts(a8, 8)?;
-        selection.a9 = parse_accounts(a9, 9)?;
+        for (accounts, pubkeys) in [
+            (&mut selection.a0, a0),
+            (&mut selection.a1, a1),
+            (&mut selection.a2, a2),
+            (&mut selection.a3, a3),
+            (&mut selection.a4, a4),
+            (&mut selection.a5, a5),
+            (&mut selection.a6, a6),
+            (&mut selection.a7, a7),
+            (&mut selection.a8, a8),
+            (&mut selection.a9, a9),
+        ] {
+            *accounts = pubkeys
+                .iter()
+                .map(|pubkey| {
+                    pubkey
+                        .parse()
+                        .map_err(|error| anyhow::anyhow!("parse the pubkey {pubkey}: {error}"))
+                })
+                .collect::<Result<_>>()?;
+        }
         Ok(selection)
     }
 }
@@ -353,6 +332,25 @@ pub(crate) struct BuiltSelection {
 }
 
 impl BuiltSelection {
+    fn joined_row_conditions(&self) -> impl Iterator<Item = &SvmJoinedRowConditions> {
+        self.instructions
+            .iter()
+            .flat_map(|selected| &selected.registrations)
+            .map(|registration| &registration.joined_row_conditions)
+    }
+
+    /// Whether a `where` compares what only the transaction's own row has.
+    pub(crate) fn filters_by_transaction(&self) -> bool {
+        self.joined_row_conditions()
+            .flat_map(|conditions| conditions.transaction.fields())
+            .any(|field| field != SvmTransactionField::TransactionIndex)
+    }
+
+    pub(crate) fn filters_by_block(&self) -> bool {
+        self.joined_row_conditions()
+            .any(|conditions| !conditions.block.is_empty())
+    }
+
     /// The selected registrations whose filters let `call` through, as a source
     /// filtering on its own side would. The address store has the last word.
     pub(crate) fn registrations_selecting(&self, call: &InstructionView) -> Vec<i64> {
@@ -360,7 +358,7 @@ impl BuiltSelection {
             .iter()
             .filter(|selected| selected.instruction.matches(call))
             .flat_map(|selected| &selected.registrations)
-            .filter(|registration| registration.matches_filters(call))
+            .filter(|registration| registration.matches_instruction(call))
             .map(|registration| i64::from(registration.index))
             .collect()
     }
@@ -391,12 +389,7 @@ impl SelectionBuilder {
                     .with_context(|| format!("parse defined types for {}", program.name))?,
             );
             for input in &program.instructions {
-                let prefix = match input.discriminator.as_deref() {
-                    Some(hex) if !hex.is_empty() => {
-                        hex_to_bytes(hex).context("decode discriminator hex")?
-                    }
-                    _ => Vec::new(),
-                };
+                let prefix = discriminator_bytes(input.discriminator.as_deref())?;
                 let args = input
                     .args_json
                     .as_deref()
@@ -505,23 +498,23 @@ impl SelectionBuilder {
             if instruction.program_id.is_empty() {
                 continue;
             }
-            // Each AND-group becomes its own selection; groups sharing the
-            // same `(programId, dN)` are OR-ed by the wire protocol. An empty
-            // outer array emits one selection with no account filtering.
-            let groups: &[Vec<(usize, Vec<String>)>] = if reg.account_filters.is_empty() {
-                &[Vec::new()]
-            } else {
-                &reg.account_filters
+            // Each group becomes its own selection; those sharing the same
+            // `(programId, dN)` are OR-ed by the wire protocol.
+            let no_conditions = [Vec::new()];
+            let groups: &[AccountConditionGroup] = match &reg.conditions.accounts {
+                AccountConditions::AnyAccounts => &no_conditions,
+                AccountConditions::MatchingOneGroup(groups) => groups,
             };
             for group in groups {
                 let mut selection = BuiltInstructionSelection {
                     program_id: instruction.program_id.clone(),
                     prefix: instruction.wire_prefix().to_vec(),
-                    is_inner: reg.is_inner,
+                    is_inner: reg.conditions.is_inner,
                     ..Default::default()
                 };
-                for (position, values) in group {
-                    selection.accounts[*position] = Some(values.clone());
+                for condition in group {
+                    selection.accounts[condition.account_position]
+                        .clone_from(&condition.allowed_pubkeys);
                 }
                 if !selections.contains(&selection) {
                     selections.push(selection);
@@ -555,6 +548,9 @@ mod tests {
     use super::*;
     use crate::address_store::test_support::{set_of, svm_store};
     use crate::address_store::{AddressSet, AddressStore};
+    use crate::chain_buffer::tables::svm::{AccountArguments, encode_strings};
+    use crate::ecosystems::svm::instruction_conditions::AccountCondition;
+    use hypersync_solana_net_types::types::Address;
 
     const PROG_A: &str = "metaqbxxUerdq28cj1RbAWkYQm3ybzjb6a8bt518x1s";
     const PROG_B: &str = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
@@ -566,8 +562,8 @@ mod tests {
             index,
             is_wildcard,
             start_block: None,
-            is_inner: None,
-            account_filters: vec![],
+            conditions: Default::default(),
+            joined_row_conditions: Default::default(),
             transaction_fields: vec![],
             block_fields: vec![],
             account_activity_fields: vec![],
@@ -625,16 +621,23 @@ mod tests {
         )
     }
 
-    fn instruction(program_id: &str, data: &[u8]) -> InstructionCall {
-        InstructionCall {
+    struct TestInstruction {
+        slot: u64,
+        transaction_index: u32,
+        executing_account: String,
+        account_arguments: Vec<String>,
+        data: Vec<u8>,
+        is_inner: bool,
+    }
+
+    fn instruction(program_id: &str, data: &[u8]) -> TestInstruction {
+        TestInstruction {
             slot: 0,
             transaction_index: 0,
-            instruction_address: vec![0],
             executing_account: program_id.to_string(),
             account_arguments: vec![],
             data: data.to_vec(),
             is_inner: false,
-            tx_success: true,
         }
     }
 
@@ -675,19 +678,18 @@ mod tests {
         store: &AddressStore,
         _set: &AddressSet,
         built: &BuiltSelection,
-        instr: &InstructionCall,
+        instr: &TestInstruction,
     ) -> Vec<u32> {
         let address_store = store.handle();
         let address_store = address_store.read();
+        let accounts = encode_strings(&instr.account_arguments).unwrap();
         let view = InstructionView {
             slot: instr.slot,
             transaction_index: instr.transaction_index,
-            path: 0,
             program_id: &instr.executing_account,
-            accounts: instr.account_arguments.clone(),
+            accounts: AccountArguments::Encoded(&accounts),
             data: &instr.data,
             is_inner: instr.is_inner,
-            logs: None,
         };
         built
             .instructions
@@ -783,16 +785,16 @@ mod tests {
     #[test]
     fn account_filter_groups_fan_out_to_separate_selections() {
         let mut input = reg(0, false);
-        input.account_filters = vec![
-            vec![SvmAccountFilterInput {
-                position: 1,
-                values: vec![ACCOUNT_1.to_string()],
-            }],
-            vec![SvmAccountFilterInput {
-                position: 2,
-                values: vec![ACCOUNT_2.to_string()],
-            }],
-        ];
+        let requires = |account_position, pubkey: &str| {
+            vec![AccountCondition {
+                account_position,
+                allowed_pubkeys: vec![pubkey.to_string()],
+            }]
+        };
+        input.conditions.accounts = AccountConditions::MatchingOneGroup(vec![
+            requires(1, ACCOUNT_1),
+            requires(2, ACCOUNT_2),
+        ]);
         let (_store, _set, built) = build(
             &[program(PROG_A, vec![ix(Some("0x0c"), vec![input])])],
             &[0],
@@ -1106,10 +1108,11 @@ mod tests {
     #[test]
     fn account_filters_reapplied_in_routing() {
         let mut filtered = reg(0, true);
-        filtered.account_filters = vec![vec![SvmAccountFilterInput {
-            position: 1,
-            values: vec![ACCOUNT_1.to_string()],
-        }]];
+        filtered.conditions.accounts =
+            AccountConditions::MatchingOneGroup(vec![vec![AccountCondition {
+                account_position: 1,
+                allowed_pubkeys: vec![ACCOUNT_1.to_string()],
+            }]]);
         let (store, set, built) = build(
             &[program(PROG_A, vec![ix(Some("0x21"), vec![filtered])])],
             &[0],
@@ -1131,7 +1134,7 @@ mod tests {
     #[test]
     fn is_inner_constraint_reapplied_in_routing() {
         let mut outer_only = reg(0, true);
-        outer_only.is_inner = Some(false);
+        outer_only.conditions.is_inner = Some(false);
         let (store, set, built) = build(
             &[program(PROG_A, vec![ix(Some("0x21"), vec![outer_only])])],
             &[0],

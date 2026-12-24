@@ -63,7 +63,7 @@ pub(crate) fn block_handlers() -> Vec<BlockHandlerInput> {
                 .iter()
                 .fold(1u64 << EvmBlockField::Number as u32, |mask, field| {
                     mask | 1 << *field as u32
-                }) as f64,
+                }),
         )
     };
     vec![

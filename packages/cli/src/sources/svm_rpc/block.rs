@@ -9,7 +9,10 @@ use serde::Deserialize;
 use serde::de::IgnoredAny;
 
 use crate::chain_buffer::selection::svm::BuiltSelection;
-use crate::chain_buffer::tables::svm::{InstructionView, SvmTransactionCounts};
+use crate::chain_buffer::tables::svm::{
+    AccountArguments, InstructionView, SvmTransactionCounts, encode_strings,
+};
+use crate::sources::svm_page::SourceInstruction;
 
 const VOTE_PROGRAM: &str = "Vote111111111111111111111111111111111111111";
 
@@ -141,8 +144,26 @@ impl TransactionQuery {
 /// A call and the registrations whose filters let it through, by index.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct SelectedCall {
-    pub(super) call: simple::InstructionCall,
+    pub(super) transaction_index: u32,
+    pub(super) path: Vec<u32>,
+    pub(super) program_id: String,
+    /// As `encode_strings` writes them.
+    pub(super) accounts: Vec<u8>,
+    pub(super) data: Vec<u8>,
     pub(super) registrations: Vec<i64>,
+}
+
+impl SelectedCall {
+    fn view(&self, slot: u64) -> InstructionView<'_> {
+        InstructionView {
+            slot,
+            transaction_index: self.transaction_index,
+            program_id: &self.program_id,
+            accounts: AccountArguments::Encoded(&self.accounts),
+            data: &self.data,
+            is_inner: self.path.len() > 1,
+        }
+    }
 }
 
 /// One block's rows, of its transactions only the ones the query matches.
@@ -161,6 +182,22 @@ pub(super) struct BlockRows {
 }
 
 impl BlockRows {
+    /// The calls some of `registrations` may take: the block was read for every
+    /// registration of the chain.
+    pub(super) fn instructions_for(
+        &self,
+        registrations: &[i64],
+    ) -> impl Iterator<Item = SourceInstruction<'_>> {
+        self.instruction_calls
+            .iter()
+            .filter(|call| {
+                call.registrations
+                    .iter()
+                    .any(|index| registrations.contains(index))
+            })
+            .map(|call| (call.view(self.slot), call.path.as_slice()))
+    }
+
     pub(super) fn read(
         slot: u64,
         block: RpcBlock,
@@ -250,46 +287,25 @@ impl BlockRows {
             if !query.programs.contains(program) {
                 continue;
             }
-            let data = bs58::decode(&instruction.data)
-                .into_vec()
-                .context("instruction data")?;
-            let view = InstructionView {
-                slot: self.slot,
+            let accounts = instruction
+                .accounts
+                .iter()
+                .map(|position| key(*position))
+                .collect::<Result<Vec<_>>>()?;
+            let mut call = SelectedCall {
                 transaction_index: index,
-                path: 0,
-                program_id: program,
-                accounts: instruction
-                    .accounts
-                    .iter()
-                    .map(|position| key(*position).cloned())
-                    .collect::<Result<_>>()?,
-                data: &data,
-                is_inner: path.len() > 1,
-                logs: None,
+                path: path.clone(),
+                program_id: program.clone(),
+                accounts: encode_strings(&accounts)?,
+                data: bs58::decode(&instruction.data)
+                    .into_vec()
+                    .context("instruction data")?,
+                registrations: Vec::new(),
             };
-            let registrations = query.built.registrations_selecting(&view);
-            if registrations.is_empty() {
-                continue;
+            call.registrations = query.built.registrations_selecting(&call.view(self.slot));
+            if !call.registrations.is_empty() {
+                selected.push(call);
             }
-            selected.push(SelectedCall {
-                call: simple::InstructionCall {
-                    slot: Some(self.slot),
-                    transaction_index: Some(index),
-                    instruction_address: Some(path.clone()),
-                    executing_account: Some(address(program)?),
-                    account_arguments: Some(
-                        view.accounts
-                            .iter()
-                            .map(|account| address(account))
-                            .collect::<Result<_>>()?,
-                    ),
-                    is_inner: Some(view.is_inner),
-                    tx_success: Some(true),
-                    data: Some(data),
-                    ..Default::default()
-                },
-                registrations,
-            });
         }
         if selected.is_empty() {
             return Ok(());

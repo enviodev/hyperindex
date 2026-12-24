@@ -2,6 +2,9 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
+use arrow::array::{
+    Array, BinaryArray, BooleanArray, ListArray, RecordBatch, StringArray, UInt32Array, UInt64Array,
+};
 
 pub(crate) mod config;
 mod transaction_counts;
@@ -12,16 +15,21 @@ use hypersync_client_solana::simple_types as simple;
 use hypersync_solana_net_types::field_selection::{BlockField, SolanaFieldSelection};
 use hypersync_solana_net_types::query::SolanaQuery;
 
+use crate::arrow_columns::typed_column;
 use crate::chain_buffer::page::{Page, PageData};
 use crate::chain_buffer::selection::svm_fields as fields;
-use crate::chain_buffer::tables::svm::{SvmBlockField, SvmTransactionCounts, push_block};
+use crate::chain_buffer::tables::svm::{
+    AccountArguments, InstructionView, SvmBlockField, SvmTransactionCounts, push_block,
+};
 use crate::chain_buffer::{ChainBuffer, Ecosystem, Shared, SvmRegistrations};
 use crate::ecosystems::svm::types;
 use crate::hypersync_http::HttpClient;
 use crate::sources::block_hash_pagination::{HashPage, paginate_block_hashes};
 use crate::sources::failure::ClientError;
 use crate::sources::request_stats::RequestStat;
-use crate::sources::svm_page::{ItemsQuery, ItemsResponse, add_parent_links, build_page};
+use crate::sources::svm_page::{
+    ItemsQuery, ItemsResponse, SourceInstruction, add_parent_links, build_page,
+};
 pub(crate) use config::SvmClientConfig;
 use transport::{QueryOutcome, SvmResponse};
 
@@ -40,14 +48,6 @@ impl SvmHyperSyncClient {
                 reset_ms: info.suggested_wait_secs().unwrap_or(1) * 1000,
             }),
         }
-    }
-
-    pub(in crate::sources) async fn run_query(
-        &self,
-        query: &SolanaQuery,
-    ) -> Result<simple::SolanaResponse, ClientError> {
-        let response = self.run(query).await?;
-        Ok(decode_rows(&response)?)
     }
 
     /// Run a `transaction_counts::query`, tallying its transaction rows
@@ -80,7 +80,27 @@ impl SvmHyperSyncClient {
     }
 }
 
-/// The response's tables as the client's row types, batch by batch.
+#[cfg(test)]
+impl SvmHyperSyncClient {
+    /// Every table a query answers with as the client's row types.
+    pub(in crate::sources) async fn run_query(
+        &self,
+        query: &SolanaQuery,
+    ) -> Result<simple::SolanaResponse, ClientError> {
+        let response = self.run(query).await?;
+        let mut rows = decode_rows(&response)?;
+        for batch in response.table("instruction_calls") {
+            rows.instruction_calls.extend(
+                from_arrow::instruction_calls_from_arrow(batch)
+                    .context("decode instruction_calls")?,
+            );
+        }
+        Ok(rows)
+    }
+}
+
+/// The response's tables as the client's row types, batch by batch, but for
+/// the instructions, which are matched where they lie.
 fn decode_rows(response: &SvmResponse) -> Result<simple::SolanaResponse> {
     let mut rows = simple::SolanaResponse {
         next_slot: response.next_slot,
@@ -96,10 +116,6 @@ fn decode_rows(response: &SvmResponse) -> Result<simple::SolanaResponse> {
                     .extend(from_arrow::blocks_from_arrow(batch).context("decode blocks")?),
                 "transactions" => rows.transactions.extend(
                     from_arrow::transactions_from_arrow(batch).context("decode transactions")?,
-                ),
-                "instruction_calls" => rows.instruction_calls.extend(
-                    from_arrow::instruction_calls_from_arrow(batch)
-                        .context("decode instruction_calls")?,
                 ),
                 "logs" => rows
                     .logs
@@ -158,8 +174,8 @@ impl SvmHyperSyncClient {
             |request_from, to_slot_exclusive| {
                 async move {
                     let query = block_hash_query(request_from, to_slot_exclusive);
-                    let response = self.run_query(&query).await?;
-                    let (next, last_returned, mut page) = block_hash_page(response)?;
+                    let response = self.run(&query).await?;
+                    let (next, last_returned, mut page) = block_hash_page(decode_rows(&response)?)?;
                     // Each advancing cursor proves its half-open range was
                     // processed; block rows missing inside it are skipped slots.
                     // A cursor that didn't advance proves nothing: leave it to
@@ -253,7 +269,7 @@ impl SvmHyperSyncClient {
 
         let counts_transactions =
             block_selection.mask() & SvmBlockField::TRANSACTION_COUNTS_MASK != 0;
-        let (mut resp, transaction_counts) = if counts_transactions {
+        let (resp, instructions, transaction_counts) = if counts_transactions {
             // Selections of different tables intersect: beside instruction
             // selections, one matching every transaction would return only the
             // transactions those instructions are in and undercount the slot.
@@ -277,9 +293,14 @@ impl SvmHyperSyncClient {
                 blocks: counted.blocks,
                 ..Default::default()
             };
-            (resp, Some(counted.counts))
+            (resp, Vec::new(), Some(counted.counts))
         } else {
-            (self.run_query(&query).await?, None)
+            let response = self.run(&query).await?;
+            (
+                decode_rows(&response)?,
+                response.table("instruction_calls").to_vec(),
+                None,
+            )
         };
 
         // The replica serving this request has not reached the queried range,
@@ -292,12 +313,15 @@ impl SvmHyperSyncClient {
         }
 
         let handler_slots = block_selection.blocks_run_on(from_slot..resp.next_slot);
-        let matcher = &self.svm.matcher;
         let mut page = tokio::task::block_in_place(|| {
+            let instructions = instruction_columns(&instructions)?;
             build_page(
-                &mut resp,
+                &resp,
+                instructions
+                    .iter()
+                    .flat_map(InstructionColumns::of_succeeded_transactions),
                 &built,
-                matcher,
+                &self.svm.matcher,
                 &handler_slots,
                 transaction_counts.as_ref(),
             )
@@ -354,6 +378,101 @@ fn block_hash_page(response: simple::SolanaResponse) -> Result<(u64, Option<u64>
     Ok((next_slot, last_slot, page))
 }
 
+/// The columns matching and storing an instruction read.
+struct InstructionColumns<'a> {
+    slot: &'a UInt64Array,
+    transaction_index: &'a UInt32Array,
+    path: &'a ListArray,
+    path_steps: &'a UInt32Array,
+    program_id: &'a StringArray,
+    data: &'a BinaryArray,
+    is_inner: &'a BooleanArray,
+    transaction_success: &'a BooleanArray,
+    /// The accounts of every instruction and which are each one's; absent when
+    /// the query didn't ask for them.
+    accounts: Option<(&'a ListArray, &'a StringArray)>,
+}
+
+impl<'a> InstructionColumns<'a> {
+    fn of(batch: &'a RecordBatch) -> Result<Self> {
+        fn required<'a, T: Array + 'static>(batch: &'a RecordBatch, name: &str) -> Result<&'a T> {
+            let column = typed_column::<T>(batch, name)?
+                .with_context(|| format!("instruction.{name} missing from the response"))?;
+            anyhow::ensure!(
+                column.null_count() == 0,
+                "instruction.{name} missing from a row of the response"
+            );
+            Ok(column)
+        }
+        fn values<'a, T: Array + 'static>(list: &'a ListArray, name: &str) -> Result<&'a T> {
+            list.values()
+                .as_any()
+                .downcast_ref::<T>()
+                .with_context(|| format!("instruction.{name} lists {}", list.value_type()))
+        }
+        let path = required(batch, "instruction_address")?;
+        let accounts = typed_column::<ListArray>(batch, "account_arguments")?;
+        Ok(InstructionColumns {
+            slot: required(batch, "slot")?,
+            transaction_index: required(batch, "transaction_index")?,
+            path,
+            path_steps: values(path, "instruction_address")?,
+            program_id: required(batch, "executing_account")?,
+            data: required(batch, "data")?,
+            is_inner: required(batch, "is_inner")?,
+            transaction_success: required(batch, "tx_success")?,
+            accounts: accounts
+                .map(|list| Ok::<_, anyhow::Error>((list, values(list, "account_arguments")?)))
+                .transpose()?,
+        })
+    }
+
+    fn view(&self, row: usize) -> InstructionView<'a> {
+        InstructionView {
+            slot: self.slot.value(row),
+            transaction_index: self.transaction_index.value(row),
+            program_id: self.program_id.value(row),
+            accounts: match self.accounts {
+                Some((list, texts)) if list.is_valid(row) => {
+                    let (start, end) = list_bounds(list, row);
+                    AccountArguments::InResponse { texts, start, end }
+                }
+                _ => AccountArguments::NotRead,
+            },
+            data: self.data.value(row),
+            is_inner: self.is_inner.value(row),
+        }
+    }
+
+    /// The query filters on `tx_success`, so a failed transaction's instructions
+    /// shouldn't arrive at all; the guard keeps a store that ignores the
+    /// predicate from leaking rolled-back state changes into a handler.
+    fn of_succeeded_transactions(&self) -> impl Iterator<Item = SourceInstruction<'a>> {
+        (0..self.slot.len())
+            .filter(|row| self.transaction_success.value(*row))
+            .map(|row| (self.view(row), self.path(row)))
+    }
+
+    fn path(&self, row: usize) -> &'a [u32] {
+        let (start, end) = list_bounds(self.path, row);
+        &self.path_steps.values()[start..end]
+    }
+}
+
+fn instruction_columns(batches: &[RecordBatch]) -> Result<Vec<InstructionColumns<'_>>> {
+    batches
+        .iter()
+        .filter(|batch| batch.num_rows() > 0)
+        .map(InstructionColumns::of)
+        .collect()
+}
+
+#[expect(clippy::cast_sign_loss, reason = "a list's offsets count up from 0")]
+fn list_bounds(list: &ListArray, row: usize) -> (usize, usize) {
+    let offsets = list.value_offsets();
+    (offsets[row] as usize, offsets[row + 1] as usize)
+}
+
 fn parse_columns<F>(columns: &[&str]) -> Result<Vec<F>>
 where
     F: std::str::FromStr,
@@ -376,11 +495,14 @@ mod tests {
     use crate::chain_buffer::matching::ContractRegisters;
     use crate::chain_buffer::matching::svm::SvmMatcher;
     use crate::chain_buffer::selection::svm as selection;
-    use crate::chain_buffer::tables::svm::{SvmTxField, block_columns, transaction_columns};
+    use crate::chain_buffer::tables::svm::{
+        SvmTransactionField, block_columns, transaction_columns,
+    };
     use crate::chain_buffer::tables::table::make_key;
     use crate::chain_buffer::walk::Item;
     use crate::chain_buffer::{ChainBuffer, ChainBufferConfig};
     use crate::js_value::test_value::JsValue;
+    use arrow::array::{ArrayRef, ListBuilder, StringBuilder, UInt32Builder};
     use hypersync_solana_net_types::query::InstructionSelection;
     use selection::SvmProgramInput;
 
@@ -456,23 +578,16 @@ mod tests {
             ..Default::default()
         };
 
-        let resp = client.run_query(&q).await.expect("collect");
-        eprintln!(
-            "got {} instructions / next_slot={}",
-            resp.instruction_calls.len(),
-            resp.next_slot
-        );
-        assert!(
-            !resp.instruction_calls.is_empty(),
-            "expected at least one Token Metadata instruction"
-        );
-        for ix in resp.instruction_calls.iter().take(3) {
-            assert_eq!(
-                ix.executing_account.as_ref().map(ToString::to_string),
-                Some(TOKEN_METADATA_PROGRAM.to_string())
-            );
-            assert!(!ix.data.as_deref().unwrap_or_default().is_empty());
-        }
+        let resp = client.run(&q).await.expect("collect");
+        let instructions: usize = resp
+            .table("instruction_calls")
+            .iter()
+            .map(|batch| {
+                InstructionColumns::of(batch).expect("read in place");
+                batch.num_rows()
+            })
+            .sum();
+        assert!(instructions > 0, "expected at least one instruction");
     }
 
     #[test]
@@ -560,8 +675,8 @@ mod tests {
             index,
             is_wildcard: true,
             start_block: None,
-            is_inner: None,
-            account_filters: vec![],
+            conditions: Default::default(),
+            joined_row_conditions: Default::default(),
             transaction_fields: vec![],
             block_fields: vec![],
             account_activity_fields: vec![],
@@ -635,17 +750,74 @@ mod tests {
         svm_store(&entries)
     }
 
+    /// The instructions as the server's table lists them.
+    fn instruction_batch(instructions: &[simple::InstructionCall]) -> RecordBatch {
+        let mut paths = ListBuilder::new(UInt32Builder::new());
+        let mut accounts = ListBuilder::new(StringBuilder::new());
+        for instruction in instructions {
+            for step in instruction.instruction_address.iter().flatten() {
+                paths.values().append_value(*step);
+            }
+            paths.append(true);
+            for account in instruction.account_arguments.iter().flatten() {
+                accounts.values().append_value(account.to_string());
+            }
+            accounts.append(instruction.account_arguments.is_some());
+        }
+        fn column<A: Array + FromIterator<Option<T>> + 'static, T>(
+            instructions: &[simple::InstructionCall],
+            value: impl Fn(&simple::InstructionCall) -> Option<T>,
+        ) -> ArrayRef {
+            Arc::new(instructions.iter().map(value).collect::<A>())
+        }
+        RecordBatch::try_from_iter([
+            ("slot", column::<UInt64Array, _>(instructions, |it| it.slot)),
+            (
+                "transaction_index",
+                column::<UInt32Array, _>(instructions, |it| it.transaction_index),
+            ),
+            ("instruction_address", Arc::new(paths.finish()) as ArrayRef),
+            (
+                "executing_account",
+                column::<StringArray, _>(instructions, |it| {
+                    it.executing_account.map(|account| account.to_string())
+                }),
+            ),
+            (
+                "data",
+                column::<BinaryArray, _>(instructions, |it| it.data.clone()),
+            ),
+            (
+                "is_inner",
+                column::<BooleanArray, _>(instructions, |it| it.is_inner),
+            ),
+            (
+                "tx_success",
+                column::<BooleanArray, _>(instructions, |it| it.tx_success),
+            ),
+            ("account_arguments", Arc::new(accounts.finish())),
+        ])
+        .unwrap()
+    }
+
     /// The page a response becomes for a query selecting every registration.
     fn page_of(
         store: &AddressStore,
         programs: &[SvmProgramInput],
-        response: &mut simple::SolanaResponse,
-    ) -> PageData {
-        let builder =
-            selection::SelectionBuilder::from_programs(programs, &store.handle().read()).unwrap();
-        let built = builder.build(&builder.registration_indexes()).unwrap();
-        let matcher = SvmMatcher::new(&builder, ContractRegisters::default(), store).unwrap();
-        build_page(response, &built, &matcher, &[], None).unwrap()
+        response: &simple::SolanaResponse,
+    ) -> Result<PageData> {
+        let builder = selection::SelectionBuilder::from_programs(programs, &store.handle().read())?;
+        let built = builder.build(&builder.registration_indexes())?;
+        let matcher = SvmMatcher::new(&builder, ContractRegisters::default(), store)?;
+        let batch = instruction_batch(&response.instruction_calls);
+        build_page(
+            response,
+            InstructionColumns::of(&batch)?.of_succeeded_transactions(),
+            &built,
+            &matcher,
+            &[],
+            None,
+        )
     }
 
     /// The items a response builds once its page is in a chain's buffer.
@@ -655,12 +827,12 @@ mod tests {
         logs: Vec<simple::Log>,
     ) -> Vec<Item> {
         let store = store_of(programs);
-        let mut response = simple::SolanaResponse {
+        let response = simple::SolanaResponse {
             instruction_calls: instructions,
             logs,
             ..Default::default()
         };
-        let page = page_of(&store, programs, &mut response);
+        let page = page_of(&store, programs, &response).unwrap();
         let buffer = ChainBuffer::make(
             ChainBufferConfig {
                 registrations: crate::chain_buffer::RegistrationsInput::Svm {
@@ -756,6 +928,60 @@ mod tests {
             ("kind", kind.map_or(JsValue::Undefined, JsValue::str)),
             ("message", message.map_or(JsValue::Undefined, JsValue::str)),
         ])
+    }
+
+    /// Matching nothing would drop the instruction without a word.
+    #[test]
+    fn a_row_a_filter_compares_is_reported_when_left_out() {
+        let answer = |given: serde_json::Value, transactions, blocks| {
+            let mut filtered = registration(0, false);
+            filtered.joined_row_conditions =
+                crate::chain_buffer::tables::svm::parse_joined_row_conditions(&given).unwrap();
+            let programs = [program(
+                "TokenMetadata",
+                vec![instruction("I", Some("0x21"), None, vec![filtered])],
+            )];
+            let response = simple::SolanaResponse {
+                instruction_calls: vec![committed_instruction(&[0x21])],
+                transactions,
+                blocks,
+                ..Default::default()
+            };
+            page_of(&store_of(&programs), &programs, &response)
+                .err()
+                .map(|error| error.to_string())
+        };
+        let transaction = simple::Transaction {
+            slot: Some(42),
+            transaction_index: Some(7),
+            ..Default::default()
+        };
+        let by_fee = serde_json::json!({"transaction": {"fee": 1}});
+        let by_time = serde_json::json!({"block": {"time": 1}});
+        assert_eq!(
+            [
+                answer(by_fee.clone(), vec![], vec![]),
+                answer(by_fee, vec![transaction], vec![]),
+                answer(by_time, vec![], vec![]),
+                // The instruction has it itself.
+                answer(
+                    serde_json::json!({"transaction": {"transactionIndex": 7}}),
+                    vec![],
+                    vec![]
+                ),
+            ],
+            [
+                Some(
+                    "The answer lacks transaction 7 of slot 42, which a `where` filters by"
+                        .to_string()
+                ),
+                None,
+                Some(
+                    "The answer lacks the block of slot 42, which a `where` filters by".to_string()
+                ),
+                None,
+            ]
+        );
     }
 
     #[test]
@@ -1054,7 +1280,7 @@ mod tests {
         registration
     }
 
-    fn mask(fields: &[SvmTxField]) -> u64 {
+    fn mask(fields: &[SvmTransactionField]) -> u64 {
         fields
             .iter()
             .fold(0, |mask, field| mask | 1 << *field as u32)
@@ -1092,7 +1318,7 @@ mod tests {
         };
         // Only (42, 7) carries a matched instruction; (43, 7) and slot 43 came
         // back on the same response unreferenced.
-        let mut response = simple::SolanaResponse {
+        let response = simple::SolanaResponse {
             instruction_calls: vec![committed_instruction(&[0x21])],
             transactions: vec![transaction(42), transaction(43)],
             account_activity: vec![
@@ -1103,13 +1329,16 @@ mod tests {
             blocks: vec![block(42, 4200), block(43, 4300)],
             ..Default::default()
         };
-        let page = page_of(&store, &programs, &mut response);
+        let page = page_of(&store, &programs, &response).unwrap();
 
         let transactions: Vec<_> = [42, 43]
             .iter()
             .map(|slot| page.transactions.find(make_key(*slot, 7), 0))
             .collect();
-        let selected = mask(&[SvmTxField::FeePayer, SvmTxField::AccountActivities]);
+        let selected = mask(&[
+            SvmTransactionField::FeePayer,
+            SvmTransactionField::AccountActivities,
+        ]);
         let columns = transaction_columns(&transactions, &[7, 7], &[selected, selected]).unwrap();
         let described: Vec<String> = columns
             .columns
@@ -1209,7 +1438,7 @@ mod tests {
                     start_block: Some(10),
                     end_block: None,
                     interval: 1,
-                    block_field_mask: Some((1u64 << SvmBlockField::Hash as u32) as f64),
+                    block_field_mask: Some(1u64 << SvmBlockField::Hash as u32),
                 }],
                 chain_start_block: 0,
                 transaction_masks: vec![],

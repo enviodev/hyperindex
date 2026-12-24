@@ -14,10 +14,11 @@ use std::sync::Arc;
 use anyhow::{Context, Result};
 
 use super::tables::evm::LogView;
-use super::tables::table::RowRef;
+use super::tables::table::{RowCursor, make_key};
 use crate::address_store::{AddressStore, StoreInner};
-use crate::ecosystems::evm::joined_filter::{JoinedFilter, RowFilter};
-use crate::ecosystems::evm::log_filter::LogFilters;
+use crate::ecosystems::evm::fields::EvmTransactionField;
+use crate::ecosystems::evm::filterable_fields::EvmJoinedRowConditions;
+use crate::ecosystems::evm::log_filter::{LogFilter, LogFilters};
 use crate::ecosystems::evm::registration::OnEventRegistrationInput;
 use crate::js_number::u64_to_js;
 use crate::registration_start_block::has_started;
@@ -26,59 +27,73 @@ pub(crate) struct EvmRegistration {
     pub(crate) index: u32,
     topic_count: usize,
     filters: LogFilters,
-    joined: JoinedFilter,
+    joined_row_conditions: EvmJoinedRowConditions,
+    /// In the order of its `where`'s `ReferencedContracts`.
+    referenced_contracts: Vec<u32>,
     contract: u32,
     is_wildcard: bool,
     start_block: Option<i64>,
 }
 
 impl EvmRegistration {
-    fn matches(&self, log: &LogView, store: &StoreInner) -> bool {
+    /// Whether the log belongs to the registration, or may once its joined rows
+    /// and the addresses of referenced contracts are known.
+    fn may_match(&self, log: &LogView, store: &StoreInner) -> bool {
         let block_number = u64_to_js(log.block_number);
         log.topic_count() == self.topic_count
             && has_started(self.start_block, block_number)
-            && self.filters.iter().any(|filter| {
-                filter.matches(&log.content, |address| {
-                    store.is_indexed_at(address, self.contract, block_number)
-                })
-            })
+            && self
+                .filters
+                .iter()
+                .any(|filter| self.alternative_may_match(filter, log, store))
             && (self.is_wildcard || store.is_indexed_at(log.address, self.contract, block_number))
     }
 
-    /// Whether the rows a matched log joins are ones its `where` keeps. Each is
-    /// looked up only when the `where` asks for it.
-    pub(crate) fn matches_joined<'a>(
-        &self,
-        transaction_index: u32,
-        transaction: impl FnOnce() -> Option<RowRef<'a>>,
-        block: impl FnOnce() -> Option<RowRef<'a>>,
-    ) -> bool {
-        let JoinedFilter {
-            transaction_index: index_filter,
-            transaction: transaction_filter,
-            block: block_filter,
-        } = &self.joined;
-        index_filter
-            .as_ref()
-            .is_none_or(|filter| filter.matches_u64(u64::from(transaction_index)))
-            && row_matches(transaction_filter, |field| field as usize, transaction)
-            && row_matches(block_filter, |field| field as usize, block)
-    }
-}
-
-/// A row that is missing, or has no value for a field, matches no filter on it.
-fn row_matches<'a, F: Copy>(
-    filter: &RowFilter<F>,
-    column: impl Fn(F) -> usize,
-    row: impl FnOnce() -> Option<RowRef<'a>>,
-) -> bool {
-    filter.0.is_empty()
-        || row().is_some_and(|row| {
-            filter
-                .0
-                .iter()
-                .all(|(field, filter)| row.matches(column(*field), filter))
+    fn alternative_may_match(&self, filter: &LogFilter, log: &LogView, store: &StoreInner) -> bool {
+        filter.may_match(&log.content, |address| {
+            store.is_indexed_at(address, self.contract, u64_to_js(log.block_number))
         })
+    }
+
+    /// What `may_match` leaves open, decided as the log's block is built: by
+    /// then every contract registered up to it is in the store.
+    pub(crate) fn matches_rest(
+        &self,
+        log: &LogView,
+        transaction_index: u32,
+        store: &StoreInner,
+        transactions: &mut RowCursor,
+        blocks: &mut RowCursor,
+    ) -> bool {
+        let block_number = u64_to_js(log.block_number);
+        let is_address_of = |position: usize, address: &[u8]| {
+            store.is_registered_at(address, self.referenced_contracts[position], block_number)
+        };
+        let names_no_address_param = || self.filters.iter().all(|it| it.address_params.is_empty());
+        (names_no_address_param()
+            || self.filters.iter().any(|filter| {
+                self.alternative_may_match(filter, log, store)
+                    && filter.address_params_match(&log.content, is_address_of)
+            }))
+            && self
+                .joined_row_conditions
+                .transaction
+                .all_hold(|field, allowed| {
+                    // The log has it itself, so no transaction is fetched for it.
+                    if field == EvmTransactionField::TransactionIndex {
+                        return allowed
+                            .allow_bytes(&transaction_index.to_be_bytes(), is_address_of);
+                    }
+                    transactions
+                        .seek(make_key(log.block_number, u64::from(transaction_index)))
+                        .is_some_and(|row| row.matches(field as usize, allowed, is_address_of))
+                })
+            && self.joined_row_conditions.block.all_hold(|field, allowed| {
+                blocks
+                    .seek(make_key(log.block_number, 0))
+                    .is_some_and(|row| row.matches(field as usize, allowed, is_address_of))
+            })
+    }
 }
 
 /// The registrations a topic0 can match, looked up by the topic's first eight
@@ -203,7 +218,7 @@ impl EvmMatcher {
         self.store.read()
     }
 
-    /// Calls `f` with every registration the log belongs to, in index order.
+    /// Calls `f` with every registration the log may belong to, in index order.
     pub(crate) fn for_each_match(
         &self,
         log: &LogView,
@@ -236,7 +251,7 @@ impl EvmMatcher {
                 (None, None) => unreachable!(),
             };
             let registration = &self.registrations[position as usize];
-            if registration.matches(log, store) {
+            if registration.may_match(log, store) {
                 f(registration);
             }
         }
@@ -289,18 +304,23 @@ fn compile(input: &OnEventRegistrationInput, store: &StoreInner) -> Result<EvmRe
         (1..=4).contains(&topic_count),
         "topic_count must be 1..=4, got {topic_count}"
     );
-    let contract = store.contract_idx(&input.contract_name).with_context(|| {
-        format!(
-            "Contract {} is missing from the chain's address store",
-            input.contract_name
-        )
-    })?;
+    let contract_index = |name: &str| {
+        store
+            .contract_idx(name)
+            .with_context(|| format!("Contract {name} is missing from the chain's address store"))
+    };
     Ok(EvmRegistration {
         index: u32::try_from(input.index).context("registration index is negative")?,
         topic_count,
         filters: input.log_filters.clone(),
-        joined: input.joined_filter.clone(),
-        contract,
+        joined_row_conditions: input.joined_row_conditions.clone(),
+        referenced_contracts: input
+            .referenced_contracts
+            .names()
+            .iter()
+            .map(|name| contract_index(name))
+            .collect::<Result<_>>()?,
+        contract: contract_index(&input.contract_name)?,
         is_wildcard: input.is_wildcard,
         start_block: input.start_block,
     })
@@ -365,7 +385,8 @@ mod tests {
                 param("to", "address", true),
                 param("value", "uint256", false),
             ],
-            joined_filter: Default::default(),
+            joined_row_conditions: Default::default(),
+            referenced_contracts: Default::default(),
             log_filters: filters.into(),
             block_fields: vec![],
             transaction_fields: vec![],

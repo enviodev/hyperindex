@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use crate::address_store::test_support::{evm_store, set_of};
 use crate::address_store::{AddressSet, AddressStore};
 use crate::chain_buffer::ChainBuffer;
-use crate::ecosystems::evm::fields::{BlockField, TransactionField};
+use crate::ecosystems::evm::fields::{EvmBlockField, EvmTransactionField};
 use crate::ecosystems::evm::log_filter::test_support::topic0;
 use crate::ecosystems::evm::registration::{OnEventRegistrationInput, ParamMeta};
 use crate::sources::failure::SourceFailure;
@@ -54,8 +54,8 @@ fn registration(
     event_name: &str,
     sighash: &str,
     params: [(&str, bool); 3],
-    block_fields: Vec<BlockField>,
-    transaction_fields: Vec<TransactionField>,
+    block_fields: Vec<EvmBlockField>,
+    transaction_fields: Vec<EvmTransactionField>,
 ) -> OnEventRegistrationInput {
     OnEventRegistrationInput {
         index,
@@ -71,7 +71,8 @@ fn registration(
             param(params[1].0, "address", params[1].1),
             param(params[2].0, "uint256", params[2].1),
         ],
-        joined_filter: Default::default(),
+        joined_row_conditions: Default::default(),
+        referenced_contracts: Default::default(),
         log_filters: [topic0(sighash)].into(),
         block_fields,
         transaction_fields,
@@ -88,23 +89,23 @@ fn registrations() -> Vec<OnEventRegistrationInput> {
             "Transfer",
             TRANSFER,
             transfer_params,
-            vec![BlockField::ParentHash],
-            vec![TransactionField::To],
+            vec![EvmBlockField::ParentHash],
+            vec![EvmTransactionField::To],
         ),
         registration(
             1,
             "Transfer",
             TRANSFER,
             transfer_params,
-            vec![BlockField::Miner],
-            vec![TransactionField::Hash, TransactionField::GasUsed],
+            vec![EvmBlockField::Miner],
+            vec![EvmTransactionField::Hash, EvmTransactionField::GasUsed],
         ),
         registration(
             2,
             "Approval",
             APPROVAL,
             [("owner", true), ("spender", true), ("value", false)],
-            vec![BlockField::StateRoot],
+            vec![EvmBlockField::StateRoot],
             vec![],
         ),
     ]

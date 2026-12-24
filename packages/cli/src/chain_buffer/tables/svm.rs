@@ -3,8 +3,11 @@
 //! An instruction's program logs and a transaction's account activity ride on
 //! their rows as encoded cells, expanded when delivered.
 
+use std::borrow::Cow;
+
 use alloy_primitives::U256;
 use anyhow::{Context, Result};
+use arrow::array::StringArray;
 use hypersync_client_solana::simple_types as simple;
 use serde::{Deserialize, Serialize};
 use strum::VariantArray;
@@ -14,7 +17,11 @@ use crate::chain_buffer::deliver::{
     Column, Columns, SvmAccountActivityOut, SvmAccountTokenOut, SvmLamportsOut, build_columns,
     cells, utf8,
 };
+use crate::ecosystems::field_conditions::{
+    FieldDefinition, JoinedRowConditions, ReferencedContracts,
+};
 use crate::ecosystems::svm::types::bigint_u64;
+use crate::ecosystems::svm::value_type::{Base58Form, SvmValueType, U64};
 use crate::js_number::u64_to_js;
 
 pub(crate) mod instruction_column {
@@ -86,59 +93,110 @@ pub(crate) fn decode_path(mut word: u64) -> Vec<i64> {
     path
 }
 
+fn append_string(bytes: &mut Vec<u8>, value: &str) -> Result<()> {
+    let length = u32::try_from(value.len())
+        .with_context(|| format!("a {}-byte string is past 4 GiB", value.len()))?;
+    bytes.extend_from_slice(&length.to_le_bytes());
+    bytes.extend_from_slice(value.as_bytes());
+    Ok(())
+}
+
 pub(crate) fn encode_strings<S: AsRef<str>>(values: &[S]) -> Result<Vec<u8>> {
     let mut bytes = Vec::new();
     for value in values {
-        let value = value.as_ref().as_bytes();
-        let length = u32::try_from(value.len())
-            .with_context(|| format!("a {}-byte string is past 4 GiB", value.len()))?;
-        bytes.extend_from_slice(&length.to_le_bytes());
-        bytes.extend_from_slice(value);
+        append_string(&mut bytes, value.as_ref())?;
     }
     Ok(bytes)
 }
 
-pub(crate) fn decode_strings(mut bytes: &[u8]) -> Vec<String> {
-    let mut values = Vec::new();
-    while let Some((len, rest)) = bytes.split_first_chunk::<4>() {
-        let end = (u32::from_le_bytes(*len) as usize).min(rest.len());
-        values.push(utf8(&rest[..end]));
+/// The strings of `encode_strings`, read in place.
+fn encoded_strings(mut bytes: &[u8]) -> impl Iterator<Item = &[u8]> {
+    std::iter::from_fn(move || {
+        let (length, rest) = bytes.split_first_chunk::<4>()?;
+        let end = (u32::from_le_bytes(*length) as usize).min(rest.len());
+        let value = &rest[..end];
         bytes = &rest[end..];
+        Some(value)
+    })
+}
+
+pub(crate) fn decode_strings(bytes: &[u8]) -> Vec<String> {
+    encoded_strings(bytes).map(utf8).collect()
+}
+
+/// An instruction's account arguments, base58, read where they lie.
+#[derive(Clone, Copy)]
+pub(crate) enum AccountArguments<'a> {
+    /// The query didn't read them.
+    NotRead,
+    /// As a response lists them: a run of rows of its text column.
+    InResponse {
+        texts: &'a StringArray,
+        start: usize,
+        end: usize,
+    },
+    /// As `encode_strings` writes them, which is how the table keeps them.
+    Encoded(&'a [u8]),
+}
+
+impl<'a> AccountArguments<'a> {
+    pub(crate) fn at(self, position: usize) -> Option<&'a str> {
+        match self {
+            AccountArguments::NotRead => None,
+            AccountArguments::InResponse { texts, start, end } => {
+                (position < end - start).then(|| texts.value(start + position))
+            }
+            AccountArguments::Encoded(bytes) => encoded_strings(bytes)
+                .nth(position)
+                .and_then(|text| std::str::from_utf8(text).ok()),
+        }
     }
-    values
+
+    fn encode(self) -> Result<Option<Cow<'a, [u8]>>> {
+        Ok(match self {
+            AccountArguments::NotRead => None,
+            AccountArguments::Encoded(bytes) => Some(Cow::Borrowed(bytes)),
+            AccountArguments::InResponse { texts, start, end } => {
+                let mut bytes = Vec::new();
+                for row in start..end {
+                    append_string(&mut bytes, texts.value(row))?;
+                }
+                Some(Cow::Owned(bytes))
+            }
+        })
+    }
 }
 
 /// An instruction call as the buffer keeps it.
 pub(crate) struct InstructionRow<'a> {
-    pub(crate) slot: u64,
-    pub(crate) transaction_index: u32,
+    pub(crate) call: InstructionView<'a>,
     pub(crate) path: &'a [u32],
-    pub(crate) program_id: &'a str,
-    pub(crate) accounts: Option<&'a [String]>,
-    pub(crate) data: &'a [u8],
-    pub(crate) is_inner: bool,
     /// `(kind, message)` pairs.
     pub(crate) logs: Option<&'a [(String, String)]>,
 }
 
-pub(crate) fn push_instruction(builder: &mut ChunkBuilder, row: &InstructionRow) -> Result<()> {
+pub(crate) fn push_instruction(
+    builder: &mut ChunkBuilder,
+    InstructionRow { call, path, logs }: &InstructionRow,
+) -> Result<()> {
     anyhow::ensure!(
-        u64::from(row.transaction_index) <= MAX_POSITION,
+        u64::from(call.transaction_index) <= MAX_POSITION,
         "transaction index {} is past what the buffer keys hold",
-        row.transaction_index
+        call.transaction_index
     );
     builder.push_row(
-        make_key(row.slot, u64::from(row.transaction_index)),
-        encode_path(row.path)?,
+        make_key(call.slot, u64::from(call.transaction_index)),
+        encode_path(path)?,
         0,
     );
-    builder.set_bytes(instruction_column::PROGRAM_ID, row.program_id.as_bytes());
-    if let Some(accounts) = row.accounts {
-        builder.set_bytes(instruction_column::ACCOUNTS, &encode_strings(accounts)?);
-    }
-    builder.set_bytes(instruction_column::DATA, row.data);
-    builder.set_u64(instruction_column::IS_INNER, u64::from(row.is_inner));
-    if let Some(logs) = row.logs {
+    builder.set_bytes(instruction_column::PROGRAM_ID, call.program_id.as_bytes());
+    builder.set_optional_bytes(
+        instruction_column::ACCOUNTS,
+        call.accounts.encode()?.as_deref(),
+    );
+    builder.set_bytes(instruction_column::DATA, call.data);
+    builder.set_u64(instruction_column::IS_INNER, u64::from(call.is_inner));
+    if let Some(logs) = logs {
         let flat: Vec<&str> = logs
             .iter()
             .flat_map(|(kind, message)| [kind.as_str(), message.as_str()])
@@ -148,16 +206,15 @@ pub(crate) fn push_instruction(builder: &mut ChunkBuilder, row: &InstructionRow)
     Ok(())
 }
 
-/// An instruction row's fields as matching and decoding read them.
+/// An instruction call as matching and decoding read it, from a source's answer
+/// or from the row kept of it.
 pub(crate) struct InstructionView<'a> {
     pub(crate) slot: u64,
     pub(crate) transaction_index: u32,
-    pub(crate) path: u64,
     pub(crate) program_id: &'a str,
-    pub(crate) accounts: Vec<String>,
+    pub(crate) accounts: AccountArguments<'a>,
     pub(crate) data: &'a [u8],
     pub(crate) is_inner: bool,
-    pub(crate) logs: Option<Vec<(String, String)>>,
 }
 
 impl<'a> InstructionView<'a> {
@@ -166,22 +223,32 @@ impl<'a> InstructionView<'a> {
         Some(InstructionView {
             slot: row.block_number(),
             transaction_index: row.position(),
-            path: row.tiebreak(),
             program_id: std::str::from_utf8(row.bytes_at(instruction_column::PROGRAM_ID)?).ok()?,
             accounts: row
                 .bytes_at(instruction_column::ACCOUNTS)
-                .map(decode_strings)
-                .unwrap_or_default(),
+                .map_or(AccountArguments::NotRead, AccountArguments::Encoded),
             data: row.bytes_at(instruction_column::DATA).unwrap_or(&[]),
             is_inner: row.u64_at(instruction_column::IS_INNER) == Some(1),
-            logs: row.bytes_at(instruction_column::LOGS).map(|bytes| {
-                let flat = decode_strings(bytes);
-                flat.chunks(2)
-                    .map(|pair| (pair[0].clone(), pair.get(1).cloned().unwrap_or_default()))
-                    .collect()
-            }),
         })
     }
+}
+
+/// An instruction row's account arguments, for a handler.
+pub(crate) fn account_arguments(row: &RowRef) -> Vec<String> {
+    row.bytes_at(instruction_column::ACCOUNTS)
+        .map(decode_strings)
+        .unwrap_or_default()
+}
+
+/// The `(kind, message)` pairs of the logs an instruction row emitted.
+pub(crate) fn instruction_logs(row: &RowRef) -> Vec<(String, String)> {
+    let flat = row
+        .bytes_at(instruction_column::LOGS)
+        .map(decode_strings)
+        .unwrap_or_default();
+    flat.chunks(2)
+        .map(|pair| (pair[0].clone(), pair.get(1).cloned().unwrap_or_default()))
+        .collect()
 }
 
 /// Block field codes: the ordinal is the field's bit in a selection mask and its column in the blocks table.
@@ -384,7 +451,7 @@ pub(crate) fn block_columns(
 /// Transaction field codes: the ordinal is the field's bit in a selection mask and its column in the transactions table.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, VariantArray)]
 #[repr(i32)]
-pub(crate) enum SvmTxField {
+pub(crate) enum SvmTransactionField {
     TransactionIndex = 0,
     Signature = 1,
     FeePayer = 2,
@@ -399,9 +466,9 @@ pub(crate) enum SvmTxField {
     AccountActivities = 11,
 }
 
-impl SvmTxField {
+impl SvmTransactionField {
     pub(crate) fn name(self) -> &'static str {
-        use SvmTxField::*;
+        use SvmTransactionField::*;
         match self {
             TransactionIndex => "transactionIndex",
             Signature => "signature",
@@ -419,7 +486,7 @@ impl SvmTxField {
     }
 
     fn column_kind(self) -> ColumnKind {
-        use SvmTxField::*;
+        use SvmTransactionField::*;
         match self {
             TransactionIndex | Success | Fee | ComputeUnitsConsumed => ColumnKind::U64,
             Signature | FeePayer | Err | AccountKeys | RecentBlockhash | Version
@@ -430,7 +497,7 @@ impl SvmTxField {
 
 pub(crate) fn transactions_schema() -> Schema {
     Schema {
-        columns: SvmTxField::VARIANTS
+        columns: SvmTransactionField::VARIANTS
             .iter()
             .map(|field| field.column_kind())
             .collect(),
@@ -514,7 +581,7 @@ pub(crate) fn push_transaction(
     transaction: &simple::Transaction,
     activities: Option<&[&simple::AccountActivity]>,
 ) -> Result<()> {
-    use SvmTxField::*;
+    use SvmTransactionField::*;
     let (Some(slot), Some(index)) = (transaction.slot, transaction.transaction_index) else {
         return Ok(());
     };
@@ -557,7 +624,7 @@ pub(crate) fn push_transaction(
             serde_json::to_vec(&stored).context("encode account activity")
         })
         .transpose()?;
-    let bit = |field: SvmTxField, present: bool| present_tx_bit(field, present);
+    let bit = |field: SvmTransactionField, present: bool| present_tx_bit(field, present);
     let fetched = bit(TransactionIndex, true)
         | bit(Signature, signature.is_some())
         | bit(FeePayer, fee_payer.is_some())
@@ -592,17 +659,17 @@ pub(crate) fn push_transaction(
     Ok(())
 }
 
-fn present_tx_bit(field: SvmTxField, present: bool) -> u64 {
+fn present_tx_bit(field: SvmTransactionField, present: bool) -> u64 {
     if present { 1 << field as u32 } else { 0 }
 }
 
 fn transaction_column(
-    field: SvmTxField,
+    field: SvmTransactionField,
     rows: &[Option<RowRef>],
     indexes: &[u32],
     masks: &[u64],
 ) -> Result<Column> {
-    use SvmTxField::*;
+    use SvmTransactionField::*;
     let bit = 1u64 << field as u32;
     let column = field as usize;
     Ok(match field {
@@ -656,12 +723,70 @@ pub(crate) fn transaction_columns(
     masks: &[u64],
 ) -> Result<Columns> {
     build_columns(
-        SvmTxField::VARIANTS,
+        SvmTransactionField::VARIANTS,
         masks,
         rows.len(),
         |field| field as u32,
         |field| field.name(),
         |field| transaction_column(field, rows, indexes, masks),
+    )
+}
+
+/// What a `where` asks of the transaction and the block an instruction is in.
+pub(crate) type SvmJoinedRowConditions = JoinedRowConditions<SvmTransactionField, SvmBlockField>;
+
+fn transaction_value_type(field: SvmTransactionField) -> Option<SvmValueType> {
+    use SvmTransactionField::*;
+    Some(match field {
+        TransactionIndex | Fee | ComputeUnitsConsumed => U64,
+        Signature => SvmValueType::Hash { bytes: 64 },
+        RecentBlockhash => SvmValueType::Hash { bytes: 32 },
+        FeePayer => SvmValueType::Pubkey(Base58Form::Text),
+        Version => SvmValueType::Text,
+        // Only the instructions of a succeeded transaction are fetched.
+        Success | Err => return None,
+        AccountKeys | AllSignatures | AccountActivities => return None,
+    })
+}
+
+fn block_value_type(field: SvmBlockField) -> Option<SvmValueType> {
+    use SvmBlockField::*;
+    Some(match field {
+        Slot | Time | Height | ParentSlot => U64,
+        Hash | ParentHash => SvmValueType::Hash { bytes: 32 },
+        // Only a slot handler can have them fetched.
+        TransactionCount | FailedTransactionCount => return None,
+    })
+}
+
+/// The `transaction` and `block` of an instruction's `where`. Its caller reads
+/// the slot, as the one the handler starts at.
+pub(crate) fn parse_joined_row_conditions(
+    given: &serde_json::Value,
+) -> Result<SvmJoinedRowConditions> {
+    let transaction_fields: Vec<_> = SvmTransactionField::VARIANTS
+        .iter()
+        .map(|&field| FieldDefinition {
+            field,
+            name: field.name(),
+            value_type: transaction_value_type(field),
+        })
+        .collect();
+    let block_fields: Vec<_> = SvmBlockField::VARIANTS
+        .iter()
+        .map(|&field| FieldDefinition {
+            field,
+            name: field.name(),
+            value_type: block_value_type(field),
+        })
+        .collect();
+    JoinedRowConditions::parse(
+        given,
+        &transaction_fields,
+        &block_fields,
+        Some(SvmBlockField::Slot.name()),
+        // An SVM value type is never an address, so this stays empty.
+        &mut ReferencedContracts::default(),
     )
 }
 

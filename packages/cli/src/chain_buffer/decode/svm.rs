@@ -1,10 +1,12 @@
 //! Borsh decoding of an instruction under each registration it matched, and
 //! the logs each registration selected.
 
-use std::sync::Arc;
-
-use crate::chain_buffer::selection::svm::{Instruction, Registration};
-use crate::chain_buffer::tables::svm::{InstructionView, decode_path};
+use crate::chain_buffer::matching::svm::SvmMatcher;
+use crate::chain_buffer::selection::svm::Registration;
+use crate::chain_buffer::tables::svm::{
+    InstructionView, account_arguments, decode_path, instruction_logs,
+};
+use crate::chain_buffer::tables::table::RowRef;
 use crate::chain_buffer::walk::Item;
 use crate::js_value::JsTape;
 
@@ -33,50 +35,48 @@ fn logs_tape(logs: &[(String, String)], columns: &[&str]) -> JsTape {
     tape
 }
 
-/// One item per matched registration. An instruction whose declared layout
-/// rejects the call's data gives none of its registrations an item.
+/// One item per matched registration `accepts` keeps, in registration order. An
+/// instruction whose declared layout rejects the call's data gives none of its
+/// registrations an item.
 pub(crate) fn instruction_items(
+    row: &RowRef,
     call: &InstructionView,
-    matched: &[(&Arc<Instruction>, &Arc<Registration>)],
-    accepts: impl Fn(&Registration) -> bool,
+    matcher: &SvmMatcher,
+    mut accepts: impl FnMut(&Registration) -> bool,
     items: &mut Vec<Item>,
 ) {
-    let mut decoded: Vec<(*const Instruction, Option<Option<JsTape>>)> = Vec::new();
-    let path = decode_path(call.path);
-    for (instruction, registration) in matched {
-        if !accepts(registration) {
+    let store = matcher.read_store();
+    let mut accepted: Vec<(u32, Item)> = Vec::new();
+    for (instruction, matched) in matcher.matches(call, &store) {
+        let mut registrations = matched.filter(|it| accepts(it)).peekable();
+        if registrations.peek().is_none() {
             continue;
         }
-        let pointer = Arc::as_ptr(instruction);
-        let args = match decoded.iter().find(|(seen, _)| *seen == pointer) {
-            Some((_, args)) => args.clone(),
-            None => {
-                let args = match &instruction.args {
-                    None => Some(None),
-                    Some(schema) => schema.decode(call.data).map(Some),
-                };
-                decoded.push((pointer, args.clone()));
-                args
-            }
+        let args = match &instruction.args {
+            None => None,
+            Some(schema) => match schema.decode(call.data) {
+                None => continue,
+                args => args,
+            },
         };
-        let Some(args) = args else { continue };
-        let logs = (!registration.log_columns.is_empty()).then(|| {
-            logs_tape(
-                call.logs.as_deref().unwrap_or_default(),
-                &registration.log_columns,
-            )
-        });
-        items.push(Item::Svm {
-            slot: call.slot,
-            transaction_index: call.transaction_index,
-            path: path.clone(),
-            registration: registration.index,
-            program_id: call.program_id.to_string(),
-            accounts: call.accounts.clone(),
-            data: call.data.to_vec(),
-            is_inner: call.is_inner,
-            args: args.filter(|_| registration.selects_args),
-            logs,
-        });
+        for registration in registrations {
+            let logs = (!registration.log_columns.is_empty())
+                .then(|| logs_tape(&instruction_logs(row), &registration.log_columns));
+            let item = Item::Svm {
+                slot: call.slot,
+                transaction_index: call.transaction_index,
+                path: decode_path(row.tiebreak()),
+                registration: registration.index,
+                program_id: call.program_id.to_string(),
+                accounts: account_arguments(row),
+                data: call.data.to_vec(),
+                is_inner: call.is_inner,
+                args: args.clone().filter(|_| registration.selects_args),
+                logs,
+            };
+            accepted.push((registration.index, item));
+        }
     }
+    accepted.sort_unstable_by_key(|(registration, _)| *registration);
+    items.extend(accepted.into_iter().map(|(_, item)| item));
 }

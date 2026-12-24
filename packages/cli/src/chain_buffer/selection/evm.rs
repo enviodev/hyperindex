@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 use anyhow::{Context, Result};
 
 use crate::address_store::AddressSet;
-use crate::ecosystems::evm::fields::{BlockField, TransactionField};
+use crate::ecosystems::evm::fields::{EvmBlockField, EvmTransactionField};
 use crate::ecosystems::evm::log_filter::{LogFilter, LogFilters};
 
 /// One log selection of a built query: the emitters it reaches, and the
@@ -166,8 +166,8 @@ struct RegistrationSelection {
     is_wildcard: bool,
     depends_on_addresses: bool,
     log_filters: LogFilters,
-    block_fields: Vec<BlockField>,
-    transaction_fields: Vec<TransactionField>,
+    block_fields: Vec<EvmBlockField>,
+    transaction_fields: Vec<EvmTransactionField>,
 }
 
 /// Fold selections constraining topic0 alone into one selection combining
@@ -215,11 +215,11 @@ fn compress<Tag>(
 pub(crate) struct BuiltSelection {
     pub log_selections: Vec<BuiltLogSelection>,
     /// Union over the selection's registrations; unsorted, deduplicated.
-    pub block_fields: Vec<BlockField>,
+    pub block_fields: Vec<EvmBlockField>,
     /// Union over the selection's registrations; `TransactionIndex` excluded:
     /// it's read off the log (the store key), and requesting it alone would
     /// pull the whole transaction table for nothing.
-    pub transaction_fields: Vec<TransactionField>,
+    pub transaction_fields: Vec<EvmTransactionField>,
 }
 
 /// Builds per-query log selections from the registrations passed at client
@@ -285,8 +285,8 @@ impl SelectionBuilder {
         // First-appearance order of address-bound contracts, so the built
         // query is byte-stable across calls (query caching keys on it).
         let mut ordered_contracts: Vec<&str> = Vec::new();
-        let mut block_fields: Vec<BlockField> = Vec::new();
-        let mut transaction_fields: Vec<TransactionField> = Vec::new();
+        let mut block_fields: Vec<EvmBlockField> = Vec::new();
+        let mut transaction_fields: Vec<EvmTransactionField> = Vec::new();
 
         for &id in registration_indexes {
             let reg = self.registration(id)?;
@@ -296,7 +296,7 @@ impl SelectionBuilder {
                 }
             }
             for &field in &reg.transaction_fields {
-                if field != TransactionField::TransactionIndex
+                if field != EvmTransactionField::TransactionIndex
                     && !transaction_fields.contains(&field)
                 {
                     transaction_fields.push(field);
@@ -507,7 +507,8 @@ mod tests {
             depends_on_addresses,
             start_block: None,
             params: vec![],
-            joined_filter: Default::default(),
+            joined_row_conditions: Default::default(),
+            referenced_contracts: Default::default(),
             log_filters: [topic_filter([
                 Some(vec![sighash.to_string()]),
                 topic1,
@@ -1101,24 +1102,31 @@ mod tests {
     #[test]
     fn field_selection_unions_and_excludes_transaction_index() {
         let mut a = reg(0, SIGHASH_A, "C", true, false, Some(vec![]));
-        a.block_fields = vec![BlockField::Hash, BlockField::Number];
-        a.transaction_fields = vec![TransactionField::TransactionIndex, TransactionField::Hash];
+        a.block_fields = vec![EvmBlockField::Hash, EvmBlockField::Number];
+        a.transaction_fields = vec![
+            EvmTransactionField::TransactionIndex,
+            EvmTransactionField::Hash,
+        ];
         let mut b = reg(1, SIGHASH_B, "D", true, false, Some(vec![]));
-        b.block_fields = vec![BlockField::Number, BlockField::Nonce];
-        b.transaction_fields = vec![TransactionField::GasPrice];
+        b.block_fields = vec![EvmBlockField::Number, EvmBlockField::Nonce];
+        b.transaction_fields = vec![EvmTransactionField::GasPrice];
         let builder = SelectionBuilder::from_registrations(&[a, b]).unwrap();
         let built = builder
             .build(&[0, 1], &no_addresses().1, &Default::default())
             .unwrap();
         assert_eq!(
             built.block_fields,
-            vec![BlockField::Hash, BlockField::Number, BlockField::Nonce]
+            vec![
+                EvmBlockField::Hash,
+                EvmBlockField::Number,
+                EvmBlockField::Nonce
+            ]
         );
         // TransactionIndex is read off the log (the store key), so it's never
         // requested as a transaction column.
         assert_eq!(
             built.transaction_fields,
-            vec![TransactionField::Hash, TransactionField::GasPrice]
+            vec![EvmTransactionField::Hash, EvmTransactionField::GasPrice]
         );
     }
 

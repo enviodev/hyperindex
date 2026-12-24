@@ -1525,7 +1525,7 @@ mod test {
     fn svm_public_transaction_fields_match_materializer() {
         // Handler `fields.transaction` is typed from `SvmAllTransactionFields`;
         // `accountActivities` is implied by `fields.accountActivity`. Pin the
-        // pair to `SvmTxField` so a store column can't ship without a public name.
+        // pair to `SvmTransactionField` so a store column can't ship without a public name.
         use std::collections::BTreeSet;
         use strum::VariantArray;
         let dts =
@@ -1537,10 +1537,11 @@ mod test {
                 .map(|(name, _)| name)
                 .collect();
         names.insert("accountActivities".to_string());
-        let materializer: BTreeSet<String> = crate::chain_buffer::tables::svm::SvmTxField::VARIANTS
-            .iter()
-            .map(|f| f.name().to_string())
-            .collect();
+        let materializer: BTreeSet<String> =
+            crate::chain_buffer::tables::svm::SvmTransactionField::VARIANTS
+                .iter()
+                .map(|f| f.name().to_string())
+                .collect();
         assert_eq!(names, materializer);
     }
 

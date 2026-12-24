@@ -454,8 +454,7 @@ fn make_chain(setup: &Setup, chain_index: usize) -> (Chain, ChainState) {
     let address_store = svm_store(&[]);
     // Reads the block's time, so a source has to return the block.
     let time_mask = 1u64 << SvmBlockField::Time as u32;
-    #[expect(clippy::cast_precision_loss, reason = "one low bit")]
-    let block_field_mask = Some(time_mask as f64);
+    let block_field_mask = Some(time_mask);
     let chain_buffer = ChainBuffer::make(
         ChainBufferConfig {
             registrations: RegistrationsInput::Svm { programs: vec![] },
