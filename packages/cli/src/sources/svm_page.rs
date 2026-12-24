@@ -215,3 +215,33 @@ pub(crate) fn build_page(
     page.add_blocks(rows.finish());
     Ok(page)
 }
+
+/// What the page's blocks say of the chain through the parents they name: the
+/// slots skipped before each, and the block the first was built on, which an
+/// earlier page read. They show a fork the chain left between two pages.
+/// HyperSync's rollback guard can't: it describes the server's recent slots,
+/// whatever range was asked for.
+pub(crate) fn add_parent_links(page: &mut PageData, blocks: &[simple::Block]) -> Result<()> {
+    for block in blocks {
+        let slot = types::required(block.slot, "block.slot")?;
+        let parent_slot = types::required(block.parent_slot, "block.parent_slot")?;
+        page.add_covered(parent_slot + 1, slot);
+    }
+    if let Some(first) = blocks.iter().min_by_key(|block| block.slot)
+        // The chain's first block names itself as its parent.
+        && first.parent_slot != first.slot
+    {
+        let parent = simple::Block {
+            slot: first.parent_slot,
+            blockhash: Some(types::required(
+                first.parent_blockhash,
+                "block.parent_blockhash",
+            )?),
+            ..Default::default()
+        };
+        let mut rows = page.blocks.builder();
+        push_block(&mut rows, &parent, None)?;
+        page.add_blocks(rows.finish());
+    }
+    Ok(())
+}

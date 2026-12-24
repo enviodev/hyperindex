@@ -21,7 +21,7 @@ use crate::hypersync_http::HttpClient;
 use crate::sources::block_hash_pagination::{HashPage, paginate_block_hashes};
 use crate::sources::failure::ClientError;
 use crate::sources::request_stats::RequestStat;
-use crate::sources::svm_page::{ItemsQuery, ItemsResponse, build_page};
+use crate::sources::svm_page::{ItemsQuery, ItemsResponse, add_parent_links, build_page};
 pub(crate) use config::SvmClientConfig;
 use transport::{QueryOutcome, SvmResponse};
 
@@ -331,36 +331,6 @@ fn block_hash_query(from_slot: u64, to_slot_exclusive: u64) -> SolanaQuery {
         },
         ..Default::default()
     }
-}
-
-/// What the page's blocks say of the chain through the parents they name: the
-/// slots skipped before each, and the block the first was built on, which an
-/// earlier page read. They show a fork the chain left between two pages. The
-/// response's rollback guard can't: it describes the server's recent slots,
-/// whatever range was asked for.
-fn add_parent_links(page: &mut PageData, blocks: &[simple::Block]) -> Result<()> {
-    for block in blocks {
-        let slot = types::required(block.slot, "block.slot")?;
-        let parent_slot = types::required(block.parent_slot, "block.parent_slot")?;
-        page.add_covered(parent_slot + 1, slot);
-    }
-    if let Some(first) = blocks.iter().min_by_key(|block| block.slot)
-        // The chain's first block names itself as its parent.
-        && first.parent_slot != first.slot
-    {
-        let parent = simple::Block {
-            slot: first.parent_slot,
-            blockhash: Some(types::required(
-                first.parent_blockhash,
-                "block.parent_blockhash",
-            )?),
-            ..Default::default()
-        };
-        let mut rows = page.blocks.builder();
-        push_block(&mut rows, &parent, None)?;
-        page.add_blocks(rows.finish());
-    }
-    Ok(())
 }
 
 /// Convert only the values needed by the block-hash paginator: the advancing
