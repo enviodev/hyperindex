@@ -297,7 +297,7 @@ export class Tunnel {
     hall.goal = 0;
   }
 
-  update(dt: number, z: number, _camera?: THREE.Camera): void {
+  update(dt: number, z: number): void {
     this.time += dt;
     const first = Math.floor(-z / HALL_LENGTH) - BEHIND;
     for (const hall of this.halls) {
@@ -362,7 +362,7 @@ export class Tunnel {
       const candela = waiting + (strings.lit - waiting) * hall.level * (isCold ? 0.4 : 1);
       hallLamps.set(hall.index, hall.color, hall.level * brightness * LAMPLIGHT);
       hallLamps.setFairyLights(hall.index, isCold ? COLD : this.stringColor, candela * LAMPLIGHT);
-      for (const [i, bulb] of this.build(hall).bulbs.entries()) {
+      for (const [i, bulb] of (this.built.get(hall)?.plan ?? this.build(hall)).bulbs.entries()) {
         const flicker = 0.94 + 0.06 * Math.sin(this.time * (1.3 + (i % 5) * 0.4) + i * 2.4);
         bulbs?.add(lampMatrix.copy(bulb.matrix).setPosition(bulbAt.setFromMatrixPosition(bulb.matrix).setY(bulbAt.y + stringLift(bulbAt.z))), glow.copy(isCold ? COLD : bulb.color).multiplyScalar(0.04 + candela * BULB_GLOW * flicker));
       }
@@ -395,7 +395,9 @@ const lampMatrix = new THREE.Matrix4();
 function loadThing({ shape }: Thing): Promise<LoadedPart> {
   if ("part" in shape) return loadPart(shape.part);
   if ("model" in shape) return loadToyModel(shape.model, shape.madeOf, shape.only);
-  return Promise.resolve({ ...paperModel(shape.paper), shadow: true, extra: 0 });
+  const paper = papers.get(shape.paper) ?? paperModel(shape.paper);
+  papers.set(shape.paper, paper);
+  return Promise.resolve({ ...paper, shadow: true, extra: 0 });
 }
 
 const INK = "#3a2f28";
@@ -443,6 +445,8 @@ function drawDate(context: CanvasRenderingContext2D, { data, index }: Hall, widt
   context.fillText(data.graffiti ? `"${data.graffiti}"` : `${Math.round(data.fullness * 100)}% full`, width / 2, 184, width - 40);
 }
 
+/** Drawn once, however many rides have them. */
+const papers = new Map<"letter" | "envelope", Pick<Model, "parts">>();
 /** Paper that stands against the back of the shelf. */
 function paperModel(kind: "letter" | "envelope"): Pick<Model, "parts"> {
   const canvas = document.createElement("canvas");

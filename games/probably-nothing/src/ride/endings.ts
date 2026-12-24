@@ -112,7 +112,7 @@ class BufferStop implements Ending {
     this.asks?.update(ride, dt);
     const glint = (this.asks?.glint ?? 0) * 0.6;
     for (const entry of this.plates) {
-      entry.glow = approach(entry.glow, entry.spot.read ? 0.16 : entry.spot.share * 0.08 + glint * 0.4, entry.spot.read ? 4 : 9, dt);
+      entry.glow = approach(entry.glow, entry.spot.read ? 0.16 : entry.spot.share * 0.08 + glint * 0.7, entry.spot.read ? 4 : 9, dt);
       entry.plate.material.emissiveIntensity = entry.glow;
     }
     if (this.machine) {

@@ -5,7 +5,8 @@ import { canvasTexture, FONTS } from "../engine/text.ts";
 import { litByHalls } from "../world/hall-light.ts";
 import { wrap } from "../world/screen.ts";
 import type { Wagon } from "../world/wagon.ts";
-import { board, Label, legible, PAINT, put, scrap, turned, Workbench } from "../world/workshop.ts";
+import { readable } from "../world/toys.ts";
+import { board, Label, PAINT, put, scrap, turned, Workbench } from "../world/workshop.ts";
 
 const SIZE = { width: 0.42, height: 0.3 };
 const PIXELS = 2000;
@@ -51,7 +52,7 @@ export class Slip {
     geometry.computeVertexNormals();
     const material = new THREE.MeshStandardMaterial({ map: this.texture, roughness: 0.95, side: THREE.DoubleSide, emissive: "#fff", emissiveMap: this.texture, emissiveIntensity: 0.34, envMapIntensity: 0.4 });
     litByHalls(material);
-    legible(material);
+    readable(material);
     this.sheet = new THREE.Mesh(geometry, material);
     this.sheet.castShadow = this.sheet.receiveShadow = true;
     peg.position.set(0, SIZE.height / 2 + 0.008, 0);

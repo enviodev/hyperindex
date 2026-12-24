@@ -6,8 +6,8 @@ import { loadModel, place } from "./assets.ts";
 import { litByHalls } from "./hall-light.ts";
 import { Printer } from "./printer.ts";
 import { Screen } from "./screen.ts";
-import { toySurface } from "./toys.ts";
-import { board, buttonShape, cord, crumb, cutOut, glassMaterial, Label, legible, PAINT, plain, put, roundedShape, scrap, turned, Workbench } from "./workshop.ts";
+import { toySurface, readable } from "./toys.ts";
+import { board, buttonShape, cord, crumb, cutOut, glassMaterial, Label, PAINT, plain, put, roundedShape, scrap, turned, Workbench } from "./workshop.ts";
 
 /** The picture on its television. */
 export const TUBE = { width: 0.262, height: 0.197 };
@@ -511,7 +511,7 @@ class PictureCard {
     const map = canvasTexture(canvas);
     const material = new THREE.MeshStandardMaterial({ map, roughness: 0.9, emissive: "#fff", emissiveMap: map, emissiveIntensity: 0.2, envMapIntensity: 0.4, side: THREE.DoubleSide });
     litByHalls(material);
-    legible(material);
+    readable(material);
     this.mesh = new THREE.Mesh(new THREE.PlaneGeometry(0.105, 0.115), material);
     this.mesh.castShadow = this.mesh.receiveShadow = true;
   }

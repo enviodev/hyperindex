@@ -276,7 +276,7 @@ export class Ride implements Place {
     ending.start(this);
     this.props = scene.children.filter((object) => !before.has(object));
     this.moveCamera(1);
-    tunnel.update(0.01, this.z, this.camera);
+    tunnel.update(0.01, this.z);
     this.showLine();
   }
 
@@ -600,7 +600,7 @@ export class Ride implements Place {
     } else this.play(dt);
     // Also while the brake is on: the others are still riding.
     this.companions?.update(dt, this.aimPoint);
-    this.tunnel.update(dt, this.z, this.camera);
+    this.tunnel.update(dt, this.z);
     this.daylight.along = this.share;
     this.daylight.update(dt, this.z, this.camera);
     this.splashes.update(dt, this.daylight, this.services.gfx.camera.position);
