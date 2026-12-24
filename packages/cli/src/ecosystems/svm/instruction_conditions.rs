@@ -38,12 +38,19 @@ pub(crate) enum AccountConditions {
 #[derive(Clone, Debug, PartialEq)]
 enum ArgumentLocation {
     AtFixedOffset(usize),
-    /// Past these values, the first of which starts at `known_byte_offset`. Some
-    /// take a length the data itself says.
-    AfterVariableLengthValues {
+    /// Reached from `known_byte_offset` by these steps, as the data itself says
+    /// how far some of them go.
+    AfterSteps {
         known_byte_offset: usize,
-        values_to_skip: Vec<FieldType>,
+        steps: Vec<Step>,
     },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum Step {
+    Skip(FieldType),
+    /// To the value an option holds. A none holds nothing to find.
+    EnterOption,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -82,6 +89,8 @@ fn fixed_size(layout: &FieldType, defined_types: &DefinedTypes) -> Option<usize>
         FieldType::String | FieldType::Bytes | FieldType::Option(_) | FieldType::Vec(_) => {
             return None;
         }
+        // Whatever its type, it takes no bytes for a loop over many to end at.
+        FieldType::Array { len: 0, .. } => 0,
         FieldType::Array { ty, len } => fixed_size(ty, defined_types)?.checked_mul(*len)?,
         FieldType::Struct(fields) => fields.iter().try_fold(0usize, |size, field| {
             size.checked_add(fixed_size(&field.ty, defined_types)?)
@@ -243,16 +252,23 @@ fn allows_next(
 
 impl ArgumentCondition {
     fn holds(&self, data: &[u8], defined_types: &DefinedTypes) -> Option<bool> {
-        let (start, values_to_skip) = match &self.location {
+        let (start, steps) = match &self.location {
             ArgumentLocation::AtFixedOffset(byte_offset) => (*byte_offset, &[][..]),
-            ArgumentLocation::AfterVariableLengthValues {
+            ArgumentLocation::AfterSteps {
                 known_byte_offset,
-                values_to_skip,
-            } => (*known_byte_offset, &values_to_skip[..]),
+                steps,
+            } => (*known_byte_offset, &steps[..]),
         };
         let mut input = Input::new(data.get(start..)?);
-        for layout in values_to_skip {
-            skip(layout, defined_types, &mut input)?;
+        for step in steps {
+            match step {
+                Step::Skip(layout) => skip(layout, defined_types, &mut input)?,
+                Step::EnterOption => {
+                    if input.byte()? != 1 {
+                        return None;
+                    }
+                }
+            }
         }
         allows_next(
             &self.allowed_values,
@@ -295,28 +311,28 @@ impl ArgumentConditions {
 }
 
 impl ArgumentLocation {
+    fn then(self, step: Step) -> Self {
+        let (known_byte_offset, mut steps) = match self {
+            ArgumentLocation::AtFixedOffset(byte_offset) => (byte_offset, Vec::new()),
+            ArgumentLocation::AfterSteps {
+                known_byte_offset,
+                steps,
+            } => (known_byte_offset, steps),
+        };
+        steps.push(step);
+        ArgumentLocation::AfterSteps {
+            known_byte_offset,
+            steps,
+        }
+    }
+
     /// Where the value after one of `layout`, which starts here, starts.
     fn after(self, layout: &FieldType, defined_types: &DefinedTypes) -> Self {
-        match self {
-            ArgumentLocation::AtFixedOffset(byte_offset) => {
-                match fixed_size(layout, defined_types) {
-                    Some(size) => ArgumentLocation::AtFixedOffset(byte_offset + size),
-                    None => ArgumentLocation::AfterVariableLengthValues {
-                        known_byte_offset: byte_offset,
-                        values_to_skip: vec![layout.clone()],
-                    },
-                }
+        match (&self, fixed_size(layout, defined_types)) {
+            (ArgumentLocation::AtFixedOffset(byte_offset), Some(size)) => {
+                ArgumentLocation::AtFixedOffset(byte_offset + size)
             }
-            ArgumentLocation::AfterVariableLengthValues {
-                known_byte_offset,
-                mut values_to_skip,
-            } => {
-                values_to_skip.push(layout.clone());
-                ArgumentLocation::AfterVariableLengthValues {
-                    known_byte_offset,
-                    values_to_skip,
-                }
-            }
+            _ => self.then(Step::Skip(layout.clone())),
         }
     }
 }
@@ -348,11 +364,11 @@ fn parse_struct(
     for field in fields {
         if let Some(filter) = given.get(&field.name) {
             let path = format!("{path}.{}", field.name);
-            if let Some(nested) = struct_fields(&field.ty, defined_types) {
+            if let Some((start, nested)) = struct_fields(&field.ty, defined_types, location.clone())
+            {
                 let filter = filter.as_object().with_context(|| {
                     format!("`{path}` is a struct. Name its fields to filter by them")
                 })?;
-                let start = location.clone();
                 parse_struct(filter, nested, &path, start, schema, conditions)?;
             } else {
                 let value_type = value_type(&field.ty, defined_types).with_context(|| {
@@ -371,15 +387,21 @@ fn parse_struct(
     Ok(())
 }
 
+/// The fields of a struct, or of one an option holds, and where they start.
+/// `start` is where the value itself does.
 fn struct_fields<'a>(
     layout: &'a FieldType,
     defined_types: &'a DefinedTypes,
-) -> Option<&'a [NamedField]> {
+    start: ArgumentLocation,
+) -> Option<(ArgumentLocation, &'a [NamedField])> {
     if let FieldType::Struct(fields) = layout {
-        return Some(fields);
+        return Some((start, fields));
+    }
+    if let FieldType::Option(ty) = layout {
+        return struct_fields(ty, defined_types, start.then(Step::EnterOption));
     }
     if let FieldType::Defined(name) = layout {
-        return struct_fields(defined_types.get(name)?, defined_types);
+        return struct_fields(defined_types.get(name)?, defined_types, start);
     }
     None
 }
@@ -505,6 +527,7 @@ mod tests {
             {"name": "prices", "type": {"vec": "u64"}},
             {"name": "names", "type": {"vec": "string"}},
             {"name": "order", "type": {"defined": "Order"}},
+            {"name": "empties", "type": {"vec": {"array": [{"option": "u8"}, 0]}}},
             {"name": "last", "type": "u8"},
             {"name": "ratio", "type": "f64"},
         ]))
@@ -538,6 +561,8 @@ mod tests {
         data.push(1);
         data.extend(99u32.to_le_bytes());
         data.extend((-4i64).to_le_bytes());
+        // As many values of no bytes as a length can say.
+        data.extend(u32::MAX.to_le_bytes());
         data.push(3);
         data.extend(0.5f64.to_le_bytes());
         data
@@ -551,7 +576,7 @@ mod tests {
                 .all_hold(data)
         };
         let whole = data();
-        let cut = &whole[..whole.len() - 12];
+        let cut = &whole[..whole.len() - 16];
         let mut none = whole.clone();
         // `maybe` becomes a none, whose eight bytes go with it.
         none[9] = 0;
@@ -604,7 +629,7 @@ mod tests {
             [
                 "Expected `args` to be an object of the instruction's args",
                 "`args` has no \"frist\" to filter by. It has: first, memo, maybe, prices, names, \
-                 order, last, ratio",
+                 order, empties, last, ratio",
                 "`args.ratio` can't be filtered by. Check it in the handler instead",
                 "`args.prices` can't be filtered by. Check it in the handler instead",
                 "`args.order` is a struct. Name its fields to filter by them",

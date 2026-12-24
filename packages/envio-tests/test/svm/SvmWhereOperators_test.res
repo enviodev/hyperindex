@@ -20,6 +20,9 @@ let cases = [
   ("enum by name", `{ args: { side: "Ask" } }`, [2]),
   ("fixed bytes", `{ args: { tag: new Uint8Array([1, 2]) } }`, [1, 3]),
   ("in a struct", `{ args: { route: { hops: { _gt: 2 } } } }`, [3]),
+  // A none has no fields to compare either.
+  ("in an optional struct", `{ args: { referral: { share: { _gte: 0 } } } }`, [2, 3]),
+  ("one value in an optional struct", `{ args: { referral: { share: 9 } } }`, [3]),
   ("transaction", `{ transaction: { feePayer: "${wsol}", fee: { _gt: 5000n } } }`, [2]),
   ("block", `{ block: { time: { _gt: 100, _lte: 300 } } }`, [2, 3]),
   ("account and arg", `{ accounts: { payer: "${usdc}" }, args: { amountIn: { _gt: 5n } } }`, [2]),
@@ -62,6 +65,7 @@ programs:
           - { name: side, type: { enum: [{ name: Bid }, { name: Ask }] } }
           - { name: tag, type: { array: [u8, 2] } }
           - { name: route, type: { struct: [{ name: label, type: string }, { name: hops, type: u8 }] } }
+          - { name: referral, type: { option: { struct: [{ name: code, type: string }, { name: share, type: u8 }] } } }
           - { name: ratio, type: f64 }
 `,
   ~handlers=`
@@ -108,7 +112,7 @@ describe("SVM onInstruction where", () => {
               transaction: { feePayer: "${usdc}", fee: 1n },
               args: {
                 amountIn: 5n, liquidity: 1n, tick: -3, exact: true, mint: "${usdc}", memo: "hi", fee: 30,
-                limit: null, side: "Bid", tag: new Uint8Array([1, 2]), route: { label: "x", hops: 1 }, ratio: 0.5,
+                limit: null, side: "Bid", tag: new Uint8Array([1, 2]), route: { label: "x", hops: 1 }, referral: null, ratio: 0.5,
               },
             },
             {
@@ -119,7 +123,7 @@ describe("SVM onInstruction where", () => {
               transaction: { feePayer: "${wsol}", fee: 5001n },
               args: {
                 amountIn: 1_000_000n, liquidity: 2n ** 64n, tick: 0, exact: false, mint: "${usdc}", memo: "hi", fee: 31,
-                limit: 0n, side: "Ask", tag: new Uint8Array([2, 1]), route: { label: "longer", hops: 2 }, ratio: 0.5,
+                limit: 0n, side: "Ask", tag: new Uint8Array([2, 1]), route: { label: "longer", hops: 2 }, referral: { code: "abc", share: 8 }, ratio: 0.5,
               },
             },
             {
@@ -130,7 +134,7 @@ describe("SVM onInstruction where", () => {
               transaction: { feePayer: "${usdc}", fee: 9000n },
               args: {
                 amountIn: 2n ** 64n - 1n, liquidity: 2n ** 127n, tick: -2147483648, exact: true, mint: "${wsol}", memo: "", fee: 0,
-                limit: 7n, side: "Bid", tag: new Uint8Array([1, 2]), route: { label: "", hops: 3 }, ratio: 0.5,
+                limit: 7n, side: "Bid", tag: new Uint8Array([1, 2]), route: { label: "", hops: 3 }, referral: { code: "", share: 9 }, ratio: 0.5,
               },
             },
           ],

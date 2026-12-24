@@ -16,9 +16,9 @@ use crate::chain_buffer::matching::transactions::{
     TransactionHandlerRegistration, transaction_field_matches,
 };
 use crate::chain_buffer::page::PageData;
-use crate::chain_buffer::tables::evm::push_transaction;
+use crate::chain_buffer::tables::evm::{blocks_schema, push_block, push_transaction};
 use crate::chain_buffer::tables::table::{Chunk, ChunkBuilder, RowRef, Schema};
-use crate::ecosystems::evm::fields::{EvmTransactionField, fields_in_mask};
+use crate::ecosystems::evm::fields::{EvmBlockField, EvmTransactionField, fields_in_mask};
 use crate::ecosystems::evm::rpc_fields::{Carrier, parse_hex_u64, tx_carrier, tx_mask_of};
 use crate::ecosystems::evm::rpc_responses as responses;
 use crate::sources::json_rpc::JsonRpcClient;
@@ -56,11 +56,49 @@ impl<'a> TransactionRead<'a> {
         self.transaction_mask & !tx_mask_of(Carrier::Receipt)
     }
 
-    /// The registrations whose conditions the transaction's own response meets,
-    /// before its receipt is read.
-    fn matched_before_receipt(&self, row: &RowRef) -> Vec<&'a TransactionHandlerRegistration> {
-        self.registrations
+    /// The registrations that run on the block.
+    fn registrations_on(
+        &self,
+        block_number: u64,
+        response: &Json,
+    ) -> Result<Vec<&'a TransactionHandlerRegistration>, EnrichError> {
+        let compared = EvmBlockField::mask_of(
+            self.registrations
+                .iter()
+                .flat_map(|registration| registration.conditions.block.fields()),
+        );
+        if compared == 0 {
+            return Ok(self.registrations.iter().collect());
+        }
+        let fields = fields_in_mask::<EvmBlockField>(compared);
+        let block = responses::build_block(response, block_number, &fields, &fields)
+            .map_err(|error| EnrichError::from_response(block_number, error))?;
+        let mut row = ChunkBuilder::new(Arc::new(blocks_schema()));
+        push_block(&mut row, &block, compared);
+        let chunk = row.finish();
+        Ok(self
+            .registrations
             .iter()
+            .filter(|registration| {
+                registration.matches_block(|| {
+                    Some(RowRef {
+                        chunk: &chunk,
+                        row: 0,
+                    })
+                })
+            })
+            .collect())
+    }
+
+    /// The `registrations` whose conditions the transaction's own response
+    /// meets, before its receipt is read.
+    fn matched_before_receipt(
+        registrations: &[&'a TransactionHandlerRegistration],
+        row: &RowRef,
+    ) -> Vec<&'a TransactionHandlerRegistration> {
+        registrations
+            .iter()
+            .copied()
             .filter(|registration| {
                 registration
                     .conditions
@@ -171,6 +209,7 @@ pub(crate) async fn read(
     let mut block_numbers: Vec<&u64> = blocks.keys().collect();
     block_numbers.sort_unstable();
     for &block_number in block_numbers {
+        let registrations = read.registrations_on(block_number, &blocks[&block_number])?;
         for call in calls_of(block_number, &blocks[&block_number])? {
             let transaction = responses::build_transaction(
                 block_number,
@@ -181,11 +220,18 @@ pub(crate) async fn read(
                 &call_fields,
             )
             .map_err(|error| EnrichError::from_response(block_number, error))?;
+            // A field left out would match no filter on it, which would silently
+            // drop the transaction.
+            responses::check_transaction(&transaction, &call_fields)
+                .map_err(|error| EnrichError::from_response(block_number, error))?;
             let chunk = one_row_chunk(schema, &transaction, call_mask)?;
-            let matched = read.matched_before_receipt(&RowRef {
-                chunk: &chunk,
-                row: 0,
-            });
+            let matched = TransactionRead::matched_before_receipt(
+                &registrations,
+                &RowRef {
+                    chunk: &chunk,
+                    row: 0,
+                },
+            );
             if !matched.is_empty() {
                 let receipt_fields = read.receipt_fields(&matched);
                 candidates.push((block_number, call, matched, receipt_fields));

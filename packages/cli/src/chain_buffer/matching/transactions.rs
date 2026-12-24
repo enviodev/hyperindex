@@ -40,7 +40,7 @@ impl TransactionHandlerRegistration {
     }
 
     /// `block` is looked up only for a handler with a condition on it.
-    fn matches_block<'a>(&self, block: impl FnOnce() -> Option<RowRef<'a>>) -> bool {
+    pub(crate) fn matches_block<'a>(&self, block: impl FnOnce() -> Option<RowRef<'a>>) -> bool {
         let conditions = &self.conditions.block;
         conditions.is_empty()
             || block().is_some_and(|row| {

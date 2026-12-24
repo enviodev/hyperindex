@@ -45,15 +45,15 @@ indexer.onTransaction(
 filter:
 
 ```ts
-where: {
+where: () => ({
   transaction: { to: [USDC, USDT], value: { _gt: 0n }, gasPrice: { _lt: 50_000_000_000n } },
   block: { timestamp: { _gte: 1_735_689_600 } },
-}
+})
 ```
 
-- The operators, the filterable fields and the static or callback form are those
-  of an event's `transaction` and `block` filters: see the `indexer-filters`
-  skill.
+- The operators and the filterable fields are those of an event's `transaction`
+  and `block` filters: see the `indexer-filters` skill. Here `where` is always a
+  callback.
 - Listed values of `from`, `to`, `contractAddress`, `hash`, `type` and `status`
   narrow what HyperSync sends, so name one of the first five when you can.
 - To run on calls of one function, filter on `to` and check the calldata's

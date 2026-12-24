@@ -67,7 +67,7 @@ impl EvmRegistration {
     ) -> bool {
         let block_number = u64_to_js(log.block_number);
         let is_address_of = |position: usize, address: &[u8]| {
-            store.is_indexed_at(address, self.referenced_contracts[position], block_number)
+            store.is_registered_at(address, self.referenced_contracts[position], block_number)
         };
         let names_no_address_param = || self.filters.iter().all(|it| it.address_params.is_empty());
         (names_no_address_param()

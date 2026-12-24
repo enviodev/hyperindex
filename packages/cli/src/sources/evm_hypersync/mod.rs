@@ -1,7 +1,7 @@
 use std::sync::{Arc, Once};
 
 use anyhow::{Context, Result};
-use arrow::array::{BinaryArray, RecordBatch, UInt8Array, UInt64Array};
+use arrow::array::{Array, BinaryArray, RecordBatch, UInt8Array, UInt64Array};
 use hypersync_client::{
     format::{Address, LogArgument},
     net_types, simple_types,
@@ -541,7 +541,11 @@ fn process_response(
                 .map_or(&[][..], TransactionMatcher::registrations)
                 .iter()
                 .map(|registration| {
-                    FilteredTransactionColumns::of(batch, &registration.conditions.transaction)
+                    FilteredTransactionColumns::of(
+                        batch,
+                        &registration.conditions.transaction,
+                        &mut missing,
+                    )
                 })
                 .collect::<Result<Vec<_>>>()?;
             for row in 0..batch.num_rows() {
@@ -742,12 +746,24 @@ enum TransactionCells<'a> {
     Missing,
 }
 
+impl TransactionCells<'_> {
+    fn has_gaps(&self) -> bool {
+        match self {
+            TransactionCells::TransactionIndex => false,
+            TransactionCells::Bytes(column) => column.null_count() > 0,
+            TransactionCells::Byte(column) => column.null_count() > 0,
+            TransactionCells::Missing => true,
+        }
+    }
+}
+
 impl<'a> FilteredTransactionColumns<'a> {
     fn of(
         batch: &'a RecordBatch,
         conditions: &'a FieldConditions<EvmTransactionField>,
+        missing: &mut Vec<String>,
     ) -> Result<Self> {
-        let cells_of = |field: EvmTransactionField| -> Result<TransactionCells<'a>> {
+        let mut cells_of = |field: EvmTransactionField| -> Result<TransactionCells<'a>> {
             use EvmTransactionField::{Status, TransactionIndex, Type};
             if field == TransactionIndex {
                 return Ok(TransactionCells::TransactionIndex);
@@ -758,7 +774,15 @@ impl<'a> FilteredTransactionColumns<'a> {
             } else {
                 typed_column(batch, column.as_ref())?.map(TransactionCells::Bytes)
             };
-            Ok(cells.unwrap_or(TransactionCells::Missing))
+            let cells = cells.unwrap_or(TransactionCells::Missing);
+            // A cell every transaction has, left out, would match no filter on
+            // it, which would silently drop the transaction.
+            if let Some(name) = transaction_field_missing(&Default::default(), field)
+                && cells.has_gaps()
+            {
+                push_unique(missing, format!("transaction.{name}"));
+            }
+            Ok(cells)
         };
         Ok(FilteredTransactionColumns {
             conditions: conditions
@@ -1232,6 +1256,50 @@ mod tests {
         )
         .expect("expected success when only nullable fields are absent");
         assert_eq!(page.events.len(), 1);
+    }
+
+    /// Whether or not a log's transaction, which is checked on its own.
+    #[test]
+    fn a_filtered_field_every_transaction_has_is_reported_when_left_out() {
+        let transaction = |hash: Option<[u8; 32]>| simple_types::Transaction {
+            block_number: Some(1u64.into()),
+            transaction_index: Some(0u64.into()),
+            hash: hash.map(Into::into),
+            ..Default::default()
+        };
+        let missing_of = |filter: serde_json::Value, hash: Option<[u8; 32]>| {
+            let matcher = TransactionMatcher::new(vec![
+                crate::chain_buffer::matching::transactions::test_support::handler_with(filter),
+            ]);
+            let result = process_rows(
+                vec![],
+                vec![vec![transaction(hash)]],
+                vec![],
+                &zero_event_matcher(),
+                Some(&matcher),
+                &[],
+                &[],
+                &[],
+            );
+            match result {
+                Ok(_) => vec![],
+                Err(ClientError::MissingFields(fields)) => fields,
+                Err(error) => panic!("unexpected error: {error:?}"),
+            }
+        };
+        let by_hash = serde_json::json!({"transaction": {"hash": format!("0x{}", "07".repeat(32)), "status": [0, 1]}});
+        // A contract creation has none.
+        let by_recipient = serde_json::json!({
+            "transaction": {"to": SENDER, "status": [0, 1]}
+        });
+        assert_eq!(
+            [
+                missing_of(by_hash.clone(), None),
+                missing_of(by_hash, Some([8; 32])),
+                missing_of(by_recipient, None),
+            ],
+            [vec!["transaction.hash".to_string()], vec![], vec![]]
+        );
     }
 
     #[test]

@@ -123,7 +123,14 @@ indexer.onEvent(
 );
 `
   )
-  ->Array.join(""),
+  ->Array.join("") ++ `
+// Starts Router's own events past the last block. An address of Router still
+// counts from the block that registered it.
+indexer.onEvent(
+  { contract: "Router", event: "Unhandled", where: { block: { number: { _gte: 1000 } } } },
+  async () => {},
+);
+`,
 )
 
 describe("onEvent where a field is one of a contract's addresses", () => {
