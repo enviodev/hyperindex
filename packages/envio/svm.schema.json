@@ -294,17 +294,6 @@
           "description": "The RPC endpoint URL. An entry whose url is empty, for example `${RPC_URL:-}` with the variable unset, is ignored.",
           "type": "string"
         },
-        "for": {
-          "description": "What the RPC is used for. Only \"fallback\", the default, is supported.",
-          "anyOf": [
-            {
-              "$ref": "#/$defs/For"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
         "headers": {
           "description": "Optional HTTP headers sent with every request to this RPC endpoint, e.g. an Authorization bearer token for gated endpoints. Values support ${ENV_VAR} interpolation.",
           "type": [
@@ -319,16 +308,6 @@
       "additionalProperties": false,
       "required": [
         "url"
-      ]
-    },
-    "For": {
-      "description": "The only role an RPC takes: a request per slot is too slow for the main\ndata-source.",
-      "oneOf": [
-        {
-          "description": "Use RPC as a backup for HyperSync, when it stalls or fails.",
-          "type": "string",
-          "const": "fallback"
-        }
       ]
     },
     "StartBlock": {

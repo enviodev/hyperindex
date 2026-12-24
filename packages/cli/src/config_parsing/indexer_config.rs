@@ -2923,7 +2923,7 @@ mod test {
     }
 
     #[test]
-    fn refuses_a_solana_rpc_that_is_no_fallback() {
+    fn refuses_a_solana_rpc_with_a_role_or_without_http() {
         let error = |rpc: &str| {
             format!(
                 "{:?}",
@@ -2936,20 +2936,20 @@ mod test {
                     &HashMap::new(),
                     &HashMap::new(),
                 )
-                .expect_err("only a fallback over http should be taken")
+                .expect_err("only a url over http should be taken")
             )
         };
         assert_eq!(
             [
-                error("url: https://rpc.example.test\n      for: sync"),
+                error("url: https://rpc.example.test\n      for: fallback"),
                 error("url: rpc.example.test"),
             ],
             [
                 "Failed to deserialize config. Visit the docs for more information \
                  https://docs.envio.dev/docs/configuration-file\n\nCaused by:\n    chains[0]: `rpc` of \
                  a Solana chain takes a URL, an entry with a `url`, or a list of such entries \
-                 (`- url: https://...`). Beside `url` an entry takes only `headers` and `for: \
-                 fallback`, since the RPC is only a fallback to HyperSync at line 4 column 5",
+                 (`- url: https://...`). Beside `url` an entry takes only `headers`: remove \
+                 `for` and other options, since the RPC is always a fallback to HyperSync at line 4 column 5",
                 "The RPC url \"rpc.example.test\" is incorrect format. The RPC url needs to start \
                  with either http:// or https://",
             ]

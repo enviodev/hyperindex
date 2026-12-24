@@ -1113,7 +1113,7 @@ pub(crate) mod tests {
             sources_of(
                 &svm(
                     "  - id: solana\n    start_slot: 0\n    rpc:\n      - url: ${ENVIO_RPC_URL:-}\n      \
-                     - url: https://rpc.example.test//\n        for: fallback\n",
+                     - url: https://rpc.example.test//\n",
                     PROGRAM,
                 ),
                 &[],

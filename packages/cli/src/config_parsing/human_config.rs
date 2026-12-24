@@ -1192,15 +1192,6 @@ pub(crate) mod svm {
         }
     }
 
-    /// The only role an RPC takes: a request per slot is too slow for the main
-    /// data-source.
-    #[derive(Debug, Serialize, Deserialize, Clone, PartialEq, JsonSchema)]
-    #[serde(rename_all = "lowercase")]
-    pub(crate) enum For {
-        #[schemars(description = "Use RPC as a backup for HyperSync, when it stalls or fails.")]
-        Fallback,
-    }
-
     #[derive(Debug, Serialize, Deserialize, Clone, PartialEq, JsonSchema)]
     #[serde(deny_unknown_fields)]
     pub(crate) struct Rpc {
@@ -1210,11 +1201,6 @@ pub(crate) mod svm {
         )]
         #[serde(deserialize_with = "super::deserialize_null_as_empty")]
         pub url: String,
-        #[serde(rename = "for", skip_serializing_if = "Option::is_none")]
-        #[schemars(
-            description = "What the RPC is used for. Only \"fallback\", the default, is supported."
-        )]
-        pub source_for: Option<For>,
         #[serde(skip_serializing_if = "Option::is_none")]
         #[schemars(
             description = "Optional HTTP headers sent with every request to this RPC endpoint, \
@@ -1229,7 +1215,8 @@ pub(crate) mod svm {
         untagged,
         expecting = "`rpc` of a Solana chain takes a URL, an entry with a `url`, or a list of \
                      such entries (`- url: https://...`). Beside `url` an entry takes only \
-                     `headers` and `for: fallback`, since the RPC is only a fallback to HyperSync"
+                     `headers`: remove `for` and other options, since the RPC is always a \
+                     fallback to HyperSync"
     )]
     pub(crate) enum RpcSelection {
         Url(String),
@@ -1240,11 +1227,7 @@ pub(crate) mod svm {
     impl RpcSelection {
         pub(crate) fn into_list(self) -> Vec<Rpc> {
             match self {
-                RpcSelection::Url(url) => vec![Rpc {
-                    url,
-                    source_for: None,
-                    headers: None,
-                }],
+                RpcSelection::Url(url) => vec![Rpc { url, headers: None }],
                 RpcSelection::Single(rpc) => vec![rpc],
                 RpcSelection::List(rpcs) => rpcs,
             }

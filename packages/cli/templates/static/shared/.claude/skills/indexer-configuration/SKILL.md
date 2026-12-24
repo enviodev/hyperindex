@@ -143,8 +143,7 @@ chains:
 ```
 
 It is only a fallback: it sends one `getBlock` per slot, about 2 MB each on
-mainnet, so use an endpoint with the quota for it. Some endpoints cut a
-transaction's logs at 10 KB: `instruction.logs` then lacks the ones after it.
+mainnet, so use an endpoint with the quota for it.
 
 ## Environment Variables
 
