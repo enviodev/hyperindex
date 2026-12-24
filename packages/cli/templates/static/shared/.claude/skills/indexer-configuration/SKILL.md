@@ -139,7 +139,9 @@ ecosystem: svm
 chains:
   - id: solana
     start_slot: 0
-    rpc: ${ENVIO_SOLANA_RPC_URL}  # or a list of `url` with optional `headers`
+    rpc: # or a list of these
+      url: ${ENVIO_SOLANA_RPC_URL}
+      for: fallback # required, the only value
 ```
 
 It is only a fallback: it sends one `getBlock` per slot, about 2 MB each on

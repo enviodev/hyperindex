@@ -191,7 +191,7 @@
           ]
         },
         "rpc": {
-          "description": "RPC endpoints to fall back to when HyperSync stalls or fails: a URL, a configuration, or a list of configurations. Every slot is read with a `getBlock` request, so HyperSync stays the main data-source.",
+          "description": "RPC endpoints to fall back to when HyperSync stalls or fails: a configuration or a list of configurations. Every slot is read with a `getBlock` request, so HyperSync stays the main data-source.",
           "anyOf": [
             {
               "$ref": "#/$defs/RpcSelection"
@@ -274,9 +274,6 @@
     "RpcSelection": {
       "anyOf": [
         {
-          "type": "string"
-        },
-        {
           "$ref": "#/$defs/Rpc"
         },
         {
@@ -294,6 +291,10 @@
           "description": "The RPC endpoint URL. An entry whose url is empty, for example `${RPC_URL:-}` with the variable unset, is ignored.",
           "type": "string"
         },
+        "for": {
+          "description": "What the RPC is used for. Always \"fallback\": HyperSync stays the main data-source.",
+          "$ref": "#/$defs/For"
+        },
         "headers": {
           "description": "Optional HTTP headers sent with every request to this RPC endpoint, e.g. an Authorization bearer token for gated endpoints. Values support ${ENV_VAR} interpolation.",
           "type": [
@@ -307,7 +308,17 @@
       },
       "additionalProperties": false,
       "required": [
-        "url"
+        "url",
+        "for"
+      ]
+    },
+    "For": {
+      "oneOf": [
+        {
+          "description": "Use RPC as a backup for HyperSync, when it stalls or fails.",
+          "type": "string",
+          "const": "fallback"
+        }
       ]
     },
     "StartBlock": {

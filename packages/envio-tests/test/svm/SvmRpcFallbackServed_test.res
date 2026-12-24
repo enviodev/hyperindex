@@ -151,7 +151,9 @@ chains:
     ${endSlot->Option.mapOr("", slot => `end_slot: ${slot->Int.toString}`)}
     hypersync_config:
       url: ${ServedEvmChain.url(hyperSyncPort)}
-    rpc: ${ServedEvmChain.url(rpcPort)}
+    rpc:
+      url: ${ServedEvmChain.url(rpcPort)}
+      for: fallback
 programs:
   - name: Metadata
     program_id: ${program}

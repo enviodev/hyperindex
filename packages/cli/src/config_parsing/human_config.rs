@@ -1193,6 +1193,13 @@ pub(crate) mod svm {
     }
 
     #[derive(Debug, Serialize, Deserialize, Clone, PartialEq, JsonSchema)]
+    #[serde(rename_all = "lowercase")]
+    pub(crate) enum For {
+        #[schemars(description = "Use RPC as a backup for HyperSync, when it stalls or fails.")]
+        Fallback,
+    }
+
+    #[derive(Debug, Serialize, Deserialize, Clone, PartialEq, JsonSchema)]
     #[serde(deny_unknown_fields)]
     pub(crate) struct Rpc {
         #[schemars(
@@ -1201,6 +1208,12 @@ pub(crate) mod svm {
         )]
         #[serde(deserialize_with = "super::deserialize_null_as_empty")]
         pub url: String,
+        #[serde(rename = "for")]
+        #[schemars(
+            description = "What the RPC is used for. Always \"fallback\": HyperSync stays the \
+                           main data-source."
+        )]
+        pub source_for: For,
         #[serde(skip_serializing_if = "Option::is_none")]
         #[schemars(
             description = "Optional HTTP headers sent with every request to this RPC endpoint, \
@@ -1213,13 +1226,11 @@ pub(crate) mod svm {
     #[derive(Debug, Serialize, Deserialize, Clone, PartialEq, JsonSchema)]
     #[serde(
         untagged,
-        expecting = "`rpc` of a Solana chain takes a URL, an entry with a `url`, or a list of \
-                     such entries (`- url: https://...`). Beside `url` an entry takes only \
-                     `headers`: remove `for` and other options, since the RPC is always a \
-                     fallback to HyperSync"
+        expecting = "`rpc` of a Solana chain takes an entry, or a list of entries, each with a \
+                     `url`, `for: fallback` and optional `headers`. `for` is required, and \
+                     `fallback` is its only value: the RPC steps in when HyperSync stalls or fails"
     )]
     pub(crate) enum RpcSelection {
-        Url(String),
         Single(Rpc),
         List(Vec<Rpc>),
     }
@@ -1227,7 +1238,6 @@ pub(crate) mod svm {
     impl RpcSelection {
         pub(crate) fn into_list(self) -> Vec<Rpc> {
             match self {
-                RpcSelection::Url(url) => vec![Rpc { url, headers: None }],
                 RpcSelection::Single(rpc) => vec![rpc],
                 RpcSelection::List(rpcs) => rpcs,
             }
@@ -1252,9 +1262,8 @@ pub(crate) mod svm {
         pub skip: Option<bool>,
         #[serde(skip_serializing_if = "Option::is_none")]
         #[schemars(
-            description = "RPC endpoints to fall back to when HyperSync stalls or fails: a URL, a \
-                           configuration, or a list of configurations. Every slot is \
-                           read with a `getBlock` request, so HyperSync stays the main \
+            description = "RPC endpoints to fall back to when HyperSync stalls or fails: a \
+                           configuration or a list of configurations. Every slot is read with a `getBlock` request, so HyperSync stays the main \
                            data-source."
         )]
         pub rpc: Option<RpcSelection>,

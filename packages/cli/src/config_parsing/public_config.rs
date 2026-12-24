@@ -609,7 +609,9 @@ impl IndexerConfig {
                         rpcs.iter()
                             .map(|rpc| RpcConfig {
                                 url: rpc.url.clone(),
-                                source_for: "fallback",
+                                source_for: match rpc.source_for {
+                                    human_config::svm::For::Fallback => "fallback",
+                                },
                                 headers: rpc.headers.clone(),
                                 ..Default::default()
                             })

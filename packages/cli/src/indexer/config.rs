@@ -1105,15 +1105,15 @@ pub(crate) mod tests {
             ),
             sources_of(
                 &svm(
-                    "  - id: solana\n    start_slot: 0\n    rpc: https://api.mainnet-beta.solana.com\n",
+                    "  - id: solana\n    start_slot: 0\n    rpc:\n      url: https://api.mainnet-beta.solana.com\n      for: fallback\n",
                     PROGRAM,
                 ),
                 &[],
             ),
             sources_of(
                 &svm(
-                    "  - id: solana\n    start_slot: 0\n    rpc:\n      - url: ${ENVIO_RPC_URL:-}\n      \
-                     - url: https://rpc.example.test//\n",
+                    "  - id: solana\n    start_slot: 0\n    rpc:\n      - url: ${ENVIO_RPC_URL:-}\n        \
+                     for: fallback\n      - url: https://rpc.example.test//\n        for: fallback\n",
                     PROGRAM,
                 ),
                 &[],
