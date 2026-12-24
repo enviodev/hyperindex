@@ -1,7 +1,7 @@
 import { indexer } from "envio";
 
-// Minimum exercise of `indexer.onSlot` on SVM. The `{slot: {_every: 5}}`
-// filter hits the SVM-specific decoder branch in `Main.res::extractRange`.
+// Minimum exercise of `indexer.onSlot` on SVM, whose range is keyed
+// by `slot` with no `block` around it.
 indexer.onSlot(
   {
     name: "SlotSampler",

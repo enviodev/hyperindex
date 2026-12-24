@@ -9,6 +9,7 @@ import type {
   EvmOnEventWhereFilter,
   FuelOnEventWhere,
   FuelOnEventWhereFilter,
+  NumberRange,
 } from "envio";
 
 // Filter-shape invariant: Fuel's block key is `height`, EVM's is `number`.
@@ -31,16 +32,17 @@ const _fuelNotEvm: _FuelAssignableToEvm = false;
 const _evmNotFuel: _EvmAssignableToFuel = false;
 void _fuelNotEvm; void _evmNotFuel;
 
-// Inner-range invariant: only `_gte` is public; `_lte` and `_every`
-// would be caught by `S.strict` at runtime, but document the TS surface
-// too so handler authors see the same constraint at edit time.
-// Bidirectional equality check: `[never] extends ["_gte"]` is `true`
-// (never is the bottom type), so a one-way check would silently pass if
-// `_gte` were accidentally removed. `_ExactlyGte` requires the keyset
-// to be exactly `"_gte"`, rejecting both `never` and any wider union.
-type _FuelRangeKeys = keyof NonNullable<NonNullable<FuelOnEventWhereFilter["block"]>["height"]>;
-type _EvmRangeKeys = keyof NonNullable<NonNullable<EvmOnEventWhereFilter<{}>["block"]>["number"]>;
-type _ExactlyGte<T> = [T] extends ["_gte"] ? (["_gte"] extends [T] ? true : false) : false;
-const _fuelGteOnly: _ExactlyGte<_FuelRangeKeys> = true;
-const _evmGteOnly: _ExactlyGte<_EvmRangeKeys> = true;
-void _fuelGteOnly; void _evmGteOnly;
+// Inner-range invariant: both keys take the shared `NumberRange`, optional and
+// nothing else. Checked both ways, so neither a narrower nor a wider type passes.
+type _FuelRange = NonNullable<FuelOnEventWhereFilter["block"]>["height"];
+type _EvmRange = NonNullable<EvmOnEventWhereFilter<{}>["block"]>["number"];
+type _IsRange<T> = [T] extends [NumberRange | undefined]
+  ? [Required<NumberRange> | undefined] extends [T]
+    ? keyof NonNullable<T> extends keyof NumberRange
+      ? keyof NumberRange extends keyof NonNullable<T> ? true : false
+      : false
+    : false
+  : false;
+const _fuelRange: _IsRange<_FuelRange> = true;
+const _evmRange: _IsRange<_EvmRange> = true;
+void _fuelRange; void _evmRange;
