@@ -160,11 +160,11 @@ pub(crate) async fn read(
 ) -> Result<Vec<u64>, EnrichError> {
     let schema = &page.transactions.schema().clone();
     let mut candidates = Vec::new();
-    let conditions_mask = read
-        .registrations
-        .iter()
-        .flat_map(|registration| registration.conditions.transaction.fields())
-        .fold(0, |mask, field| mask | field.bit());
+    let conditions_mask = EvmTransactionField::mask_of(
+        read.registrations
+            .iter()
+            .flat_map(|registration| registration.conditions.transaction.fields()),
+    );
     let call_mask = conditions_mask & !tx_mask_of(Carrier::Receipt);
     let call_fields = fields_in_mask::<EvmTransactionField>(call_mask);
     #[expect(clippy::disallowed_methods, reason = "sorted on the next line")]

@@ -49,8 +49,8 @@ impl EvmBlockField {
         1 << self as u32
     }
 
-    pub(crate) fn mask_of(fields: &[Self]) -> u64 {
-        fields.iter().fold(0, |mask, field| mask | field.bit())
+    pub(crate) fn mask_of(fields: impl IntoIterator<Item = Self>) -> u64 {
+        fields.into_iter().fold(0, |mask, field| mask | field.bit())
     }
 
     pub(crate) fn name(self) -> &'static str {
@@ -131,8 +131,8 @@ impl EvmTransactionField {
         1 << self as u32
     }
 
-    pub(crate) fn mask_of(fields: &[Self]) -> u64 {
-        fields.iter().fold(0, |mask, field| mask | field.bit())
+    pub(crate) fn mask_of(fields: impl IntoIterator<Item = Self>) -> u64 {
+        fields.into_iter().fold(0, |mask, field| mask | field.bit())
     }
 
     pub(crate) fn name(self) -> &'static str {

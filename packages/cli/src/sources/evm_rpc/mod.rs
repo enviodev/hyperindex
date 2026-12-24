@@ -393,8 +393,10 @@ impl EvmRpcClient {
                 (
                     reg.index,
                     SelectedFields {
-                        block_mask: EvmBlockField::mask_of(&reg.block_fields),
-                        tx_mask: EvmTransactionField::mask_of(&reg.transaction_fields),
+                        block_mask: EvmBlockField::mask_of(reg.block_fields.iter().copied()),
+                        tx_mask: EvmTransactionField::mask_of(
+                            reg.transaction_fields.iter().copied(),
+                        ),
                     },
                 )
             })

@@ -431,3 +431,77 @@ impl<TransactionField: Copy + PartialEq, BlockField: Copy + PartialEq>
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ecosystems::svm::value_type::{SvmValueType, U64};
+    use serde_json::json;
+
+    /// A table no code names, such as one a user's schema describes: its fields
+    /// are positions, and their names and types come from data.
+    #[test]
+    fn a_table_described_at_run_time_is_filtered_as_a_built_in_one() {
+        let columns = [
+            ("amount".to_string(), Some(U64)),
+            ("label".to_string(), Some(SvmValueType::Text)),
+            ("history".to_string(), None),
+        ];
+        let definitions: Vec<_> = columns
+            .iter()
+            .enumerate()
+            .map(|(position, (name, value_type))| FieldDefinition {
+                field: position,
+                name,
+                value_type: value_type.clone(),
+            })
+            .collect();
+        let rows: [[Option<&[u8]>; 3]; 4] = [
+            [Some(&[5]), Some(b"kept"), None],
+            [Some(&[1, 0]), Some(b"kept"), None],
+            [Some(&[5]), Some(b"other"), None],
+            [None, Some(b"kept"), None],
+        ];
+        let matched = |given: Value| -> Result<Vec<usize>, String> {
+            let conditions = FieldConditions::parse(
+                "trade",
+                given.as_object().unwrap(),
+                &definitions,
+                &mut ReferencedContracts::default(),
+            )
+            .map_err(|error| format!("{error:#}"))?;
+            Ok((0..rows.len())
+                .filter(|row| {
+                    conditions.all_hold(|column, allowed| {
+                        rows[*row][column]
+                            .is_some_and(|cell| allowed.allow_bytes(cell, |_, _| false))
+                    })
+                })
+                .collect())
+        };
+        assert_eq!(
+            [
+                matched(json!({})),
+                matched(json!({"amount": {"_lt": 100}, "label": ["kept", "new"]})),
+                matched(json!({"amount": {"_gte": 5}})),
+                matched(json!({"history": 1})),
+                matched(json!({"price": 1})),
+            ],
+            [
+                Ok(vec![0, 1, 2, 3]),
+                Ok(vec![0]),
+                Ok(vec![0, 1, 2]),
+                Err(
+                    "The trade field \"history\" can't be filtered by. Check it in the handler \
+                     instead"
+                        .to_string()
+                ),
+                Err(
+                    "A trade has no field \"price\". The fields it can be filtered by: amount, \
+                     label"
+                        .to_string()
+                ),
+            ]
+        );
+    }
+}

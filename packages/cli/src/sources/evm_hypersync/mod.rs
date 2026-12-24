@@ -531,7 +531,7 @@ fn process_response(
     let referenced_transactions = sorted_set(referenced_transactions);
     let mut handled_transactions: Vec<(u64, u32)> = Vec::new();
     if !requested_transaction_fields.is_empty() || transaction_matcher.is_some() {
-        let fetched = EvmTransactionField::mask_of(requested_transaction_fields);
+        let fetched = EvmTransactionField::mask_of(requested_transaction_fields.iter().copied());
         let mut kept = Vec::new();
         let mut rows = page.transactions.builder();
         for batch in transactions {
@@ -658,7 +658,7 @@ fn process_response(
         return Err(ClientError::MissingFields(missing));
     }
 
-    let fetched = EvmBlockField::mask_of(validated_block_fields);
+    let fetched = EvmBlockField::mask_of(validated_block_fields.iter().copied());
     let mut rows = page.blocks.builder();
     for block in returned_blocks {
         match block {

@@ -1675,18 +1675,11 @@ impl CompiledRegistrations {
                     // Filtering reads fields without selecting them: a handler
                     // sees only those it lists.
                     block_fields: fields_in_mask(
-                        block_mask
-                            | joined
-                                .block
-                                .fields()
-                                .fold(0, |mask, field| mask | field.bit()),
+                        block_mask | EvmBlockField::mask_of(joined.block.fields()),
                     ),
                     transaction_fields: fields_in_mask(
                         transaction_mask
-                            | joined
-                                .transaction
-                                .fields()
-                                .fold(0, |mask, field| mask | field.bit()),
+                            | EvmTransactionField::mask_of(joined.transaction.fields()),
                     ),
                 }),
                 EventFilter::Fuel { .. } => {

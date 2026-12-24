@@ -61,7 +61,6 @@ fn block_value_type(field: EvmBlockField) -> Option<AbiValueType> {
         | MixHash => hash(),
         Miner => address(),
         LogsBloom | ExtraData => bytes(),
-
         Uncles => return None,
     })
 }

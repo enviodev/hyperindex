@@ -4,7 +4,7 @@
 //! fetched it.
 
 use crate::chain_buffer::tables::table::RowRef;
-use crate::ecosystems::evm::fields::EvmTransactionField;
+use crate::ecosystems::evm::fields::{EvmBlockField, EvmTransactionField};
 use crate::ecosystems::evm::filterable_fields::EvmJoinedRowConditions;
 use crate::ecosystems::field_conditions::AllowedValues;
 
@@ -22,20 +22,13 @@ pub struct TransactionHandlerRegistration {
 impl TransactionHandlerRegistration {
     /// The transaction fields a row needs, to be matched and handled.
     pub(crate) fn transaction_fields_to_fetch(&self) -> u64 {
-        let conditions = &self.conditions.transaction;
         self.transaction_fields_for_handler
-            | conditions
-                .fields()
-                .fold(0, |mask, field| mask | field.bit())
+            | EvmTransactionField::mask_of(self.conditions.transaction.fields())
     }
 
     /// The block fields a row needs, to be matched and handled.
     pub(crate) fn block_fields_to_fetch(&self) -> u64 {
-        let conditions = &self.conditions.block;
-        self.block_fields_for_handler
-            | conditions
-                .fields()
-                .fold(0, |mask, field| mask | field.bit())
+        self.block_fields_for_handler | EvmBlockField::mask_of(self.conditions.block.fields())
     }
 
     /// Whether a stored row's own fields match. Its block is checked apart,
