@@ -6,10 +6,11 @@
 
 use std::borrow::Cow;
 use std::cmp::Ordering;
+use std::collections::HashSet;
 
 use anyhow::{Context, Result, bail};
 
-use super::value::{Key, KeyRef, Row, Value};
+use super::value::{Key, KeyRef, Row, Value, number_bits};
 use crate::entity_filter::{Condition, Operator};
 
 /// How a field's values compare, which follows what they mean rather than the
@@ -48,7 +49,13 @@ pub(crate) struct Shape {
 #[derive(Debug)]
 enum Check {
     /// Any of the values, none matching nothing.
-    In { field: usize, values: Vec<Value> },
+    In {
+        field: usize,
+        values: Vec<Value>,
+        /// The values by [`FieldShape::equal_key`], for a row to be looked up among
+        /// thousands. None where that says nothing of them.
+        keys: Option<HashSet<KeyRef<'static>>>,
+    },
     Compare {
         field: usize,
         operator: Operator,
@@ -130,6 +137,47 @@ impl Compare {
 }
 
 impl FieldShape {
+    /// Whether [`FieldShape::equal_key`] tells which values are equal. Not of lists
+    /// and documents: those are compared one by one.
+    fn has_equal_keys(&self) -> bool {
+        !self.is_list && self.compare != Compare::Json
+    }
+
+    /// The same for two values exactly when they are equal. None for a value that
+    /// equals nothing, itself included.
+    fn equal_key<'a>(&self, value: &'a Value) -> Option<KeyRef<'a>> {
+        Some(match (&self.compare, value) {
+            (Compare::Float, Value::Number(number))
+            | (Compare::Timestamp, Value::Timestamp(number)) => {
+                if number.is_nan() {
+                    return None;
+                }
+                KeyRef::Number(number_bits(*number))
+            }
+            (Compare::Bool, Value::Bool(flag)) => KeyRef::Number(u64::from(*flag)),
+            (Compare::Text, Value::Text(text)) => KeyRef::Text(Cow::Borrowed(text)),
+            (Compare::Enum(variants), Value::Text(text)) => {
+                if !variants.iter().any(|variant| **variant == **text) {
+                    return None;
+                }
+                KeyRef::Text(Cow::Borrowed(text))
+            }
+            (Compare::Bytes, Value::Bytes(bytes)) => KeyRef::Bytes(Cow::Borrowed(bytes)),
+            (Compare::Decimal, Value::Text(text)) => {
+                // Parsed, a number is written in one way only.
+                let Decimal {
+                    is_negative,
+                    mut digits,
+                    point,
+                } = parse_decimal(text)?;
+                digits.push(u8::from(is_negative));
+                digits.extend(point.to_le_bytes());
+                KeyRef::Bytes(Cow::Owned(digits))
+            }
+            _ => return None,
+        })
+    }
+
     fn parse(&self, elements: &[Option<String>]) -> Result<Value> {
         let element = |text: &Option<String>| match text {
             Some(text) => self.compare.parse(text),
@@ -230,7 +278,7 @@ impl Filter {
                     .map(|elements| field_shape.parse(elements))
                     .collect::<Result<Vec<_>>>()?;
                 if condition.operator == Operator::In {
-                    return Ok(Check::In { field, values });
+                    return Ok(Check::one_of(field, field_shape, values));
                 }
                 match (values.pop(), values.is_empty()) {
                     (Some(value), true) => Ok(Check::Compare {
@@ -253,7 +301,7 @@ impl Filter {
     /// a get by id reads.
     pub(crate) fn ids(&self, shape: &Shape) -> Option<Vec<Key>> {
         match self.checks.as_slice() {
-            [Check::In { field, values }] if *field == shape.id => {
+            [Check::In { field, values, .. }] if *field == shape.id => {
                 values.iter().map(Key::of).collect()
             }
             [
@@ -290,6 +338,21 @@ impl Filter {
 }
 
 impl Check {
+    fn one_of(field: usize, shape: &FieldShape, values: Vec<Value>) -> Self {
+        let keys = shape.has_equal_keys().then(|| {
+            values
+                .iter()
+                .filter_map(|value| shape.equal_key(value))
+                .map(KeyRef::into_static)
+                .collect()
+        });
+        Check::In {
+            field,
+            values,
+            keys,
+        }
+    }
+
     fn field(&self) -> usize {
         match self {
             Check::In { field, .. } | Check::Compare { field, .. } => *field,
@@ -299,6 +362,11 @@ impl Check {
     fn matches(&self, shape: &Shape, value: &Value) -> bool {
         let shape = &shape.fields[self.field()];
         match self {
+            Check::In {
+                keys: Some(keys), ..
+            } => shape
+                .equal_key(value)
+                .is_some_and(|key| keys.contains(&key)),
             Check::In { values, .. } => values
                 .iter()
                 .any(|candidate| shape.equals(value, candidate)),
@@ -417,6 +485,7 @@ mod tests {
     use super::*;
     use crate::entity_filter::ValueKind;
     use pretty_assertions::assert_eq;
+    use proptest::prelude::*;
 
     fn shape() -> Shape {
         let field = |column: &str, compare: Compare, is_list: bool| FieldShape {
@@ -560,6 +629,99 @@ mod tests {
             ),
             ids(&["a"])
         );
+    }
+
+    /// Values of every kind, and lists of them, with those that are equal though
+    /// spelled differently and those that equal nothing.
+    fn values_of_every_kind() -> Vec<Value> {
+        let mut values = vec![
+            Value::Null,
+            Value::Bool(true),
+            Value::Bool(false),
+            Value::Bytes([].into()),
+            Value::Bytes([0].into()),
+            Value::Bytes([0, 1].into()),
+        ];
+        for number in [0., -0., 1., -1.5, 1e21, f64::NAN, f64::INFINITY] {
+            values.extend([Value::Number(number), Value::Timestamp(number)]);
+        }
+        values.extend(
+            [
+                "",
+                "a",
+                "A",
+                "\u{fc}",
+                "\u{ffff}",
+                "\u{1f600}",
+                "ZETA",
+                "ALPHA",
+                "zeta",
+                "0",
+                "-0",
+                "0.00",
+                "00",
+                "10",
+                "1e1",
+                "+10.0",
+                "1E+1",
+                "-10",
+                "0.1",
+                ".1",
+                "1e-1",
+                "100",
+                "1",
+                "-1.50",
+                "-1.5",
+                "1e",
+                ".",
+                "99999999999999999999999999",
+                "99999999999999999999999998",
+                "{\"a\":1}",
+                "{ \"a\": 1 }",
+                "[1]",
+                "null",
+            ]
+            .map(|text| Value::Text(text.into())),
+        );
+        let lists: Vec<Value> = values
+            .iter()
+            .map(|value| Value::List([value.clone()].into()))
+            .collect();
+        values.push(Value::List([].into()));
+        values.extend(lists);
+        values
+    }
+
+    proptest! {
+        /// Looking a value up among those of an `_in` says what comparing it with each
+        /// of them does.
+        #[test]
+        fn an_in_matches_what_equals_one_of_its_values(
+            is_list in any::<bool>(),
+            named in prop::collection::vec(prop::sample::select(values_of_every_kind()), 0..12),
+        ) {
+            for compare in [
+                Compare::Float,
+                Compare::Decimal,
+                Compare::Text,
+                Compare::Enum(vec!["ZETA".into(), "ALPHA".into()]),
+                Compare::Bool,
+                Compare::Timestamp,
+                Compare::Bytes,
+                Compare::Json,
+            ] {
+                let field = FieldShape { column: "field".into(), compare, is_list };
+                let check = Check::one_of(0, &field, named.clone());
+                let shape = Shape { fields: vec![field.clone()], id: 0 };
+                for value in values_of_every_kind() {
+                    prop_assert_eq!(
+                        check.matches(&shape, &value),
+                        named.iter().any(|candidate| field.equals(&value, candidate)),
+                        "{:?} by {:?}", value, field.compare
+                    );
+                }
+            }
+        }
     }
 
     #[test]

@@ -66,6 +66,14 @@ pub(crate) enum KeyRef<'a> {
 }
 
 impl KeyRef<'_> {
+    pub(crate) fn into_static(self) -> KeyRef<'static> {
+        match self {
+            KeyRef::Text(text) => KeyRef::Text(Cow::Owned(text.into_owned())),
+            KeyRef::Bytes(bytes) => KeyRef::Bytes(Cow::Owned(bytes.into_owned())),
+            KeyRef::Number(bits) => KeyRef::Number(bits),
+        }
+    }
+
     pub(crate) fn into_owned(self) -> Key {
         match self {
             KeyRef::Text(text) => Key::Text(text.into()),
