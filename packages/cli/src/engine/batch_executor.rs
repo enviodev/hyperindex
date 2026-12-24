@@ -7,7 +7,7 @@ use std::sync::Arc;
 use anyhow::Result;
 use napi::bindgen_prelude::BigInt;
 
-use super::batch::{self, Batch, ChainBeforeBatch, Prebuild};
+use super::batch::{self, ChainBeforeBatch, Prebuilding};
 use super::commits::{Commit, StagedPart, StagedTable};
 use super::host::{
     BatchToRun, ChainItems, DiffCheckpointToRun, HostAnswer, HostRequest, ProgressedChain,
@@ -18,6 +18,7 @@ use super::state::StagedRows;
 use super::tasks::Outcome;
 use super::{Engine, TaskError, TaskResult};
 use crate::js_number::{chain_id_from_js, u64_to_js};
+use crate::storage::stores::Stores;
 
 impl Engine {
     pub(super) fn turn_event_loop(self: &Arc<Self>) {
@@ -32,36 +33,11 @@ impl Engine {
         let engine = self.clone();
         self.launch_answered(Outcome::BatchBuilt(Err(None)), async move {
             Outcome::BatchBuilt(
-                engine
-                    .make_batch(chains, is_realtime)
+                batch::make(chains, engine.config.batch_size, is_realtime)
                     .await
-                    .map_err(TaskError::into_cause),
+                    .map_err(|error| TaskError::Failed(error).into_cause()),
             )
         });
-    }
-
-    /// Builds the batch, with what its handlers will read in memory.
-    async fn make_batch(
-        self: &Arc<Self>,
-        chains: Vec<ChainBeforeBatch>,
-        is_realtime: bool,
-    ) -> TaskResult<Batch> {
-        let mut batch = batch::make(chains, self.config.batch_size, is_realtime).await?;
-        // Together: with many chains near the head, each would wait for the
-        // reads of those before it.
-        batch.expected_rows =
-            futures_util::future::try_join_all(batch.chains.iter_mut().map(async |chain| {
-                match chain.expected_rows.take() {
-                    // Nothing when reading ahead failed: the handlers ask instead.
-                    Some(expected_rows) => Ok(expected_rows.await.unwrap_or_default()),
-                    None => {
-                        self.expected_rows(chain.chain_id, &chain.items.events)
-                            .await
-                    }
-                }
-            }))
-            .await?;
-        Ok(batch)
     }
 
     pub(super) fn run_batch(self: &Arc<Self>, run: BatchRun) {
@@ -74,35 +50,33 @@ impl Engine {
         });
     }
 
-    pub(super) fn prebuild(self: &Arc<Self>, prebuild: Prebuild) {
+    /// On the JavaScript thread, like the batch that waits for the items: what
+    /// it tells JavaScript is queued before that batch can name it.
+    pub(super) fn prebuild(self: &Arc<Self>, prebuild: Prebuilding) {
         let engine = self.clone();
-        self.clock.spawn(Box::pin(async move {
-            if let Some(rows) = prebuild.run().await
-                && let Ok(expected) = engine.expected_rows(rows.chain_id, &rows.events).await
-            {
-                // The batch they were for may have gone without them.
-                let _ = rows.expected_rows.send(expected);
-            }
-        }));
+        self.launch(async move {
+            prebuild
+                .run(|prebuild, items| {
+                    let is_wanted = matches!(engine.commit.stores, Stores::Database(_))
+                        && !engine.state().stopped;
+                    if is_wanted {
+                        engine.host.tell(HostRequest::HandOverAhead {
+                            chunk: prebuild.chunk,
+                            follows: prebuild.follows,
+                            chain_id: u64_to_js(prebuild.chain_id),
+                            items: items.hand_over(),
+                        });
+                    }
+                    is_wanted
+                })
+                .await;
+            engine.drive(Outcome::Prebuilt);
+        });
     }
 
     /// Hands the batch to JavaScript, waits for its handlers to run and
     /// takes what they staged. Returns what Rust keeps of it, and its write.
     async fn ask_to_run(&self, mut run: BatchRun) -> TaskResult<BatchRan> {
-        // As the batches before left them: nothing runs between them and this.
-        let (rows, named_by) = self.rows_of(std::mem::take(&mut run.batch.expected_rows))?;
-        let events = run
-            .batch
-            .chains
-            .iter()
-            .map(|chain| (chain.chain_id, chain.items.events.clone()))
-            .collect();
-        let storage_reads = {
-            let mut state = self.state();
-            state.running = state.running.next(events, named_by);
-            std::mem::take(&mut state.storage_reads)
-        };
-        let held = run.take_items();
         let checkpoints = &run.batch.checkpoints;
         let to_run = BatchToRun {
             chains: Vec::new(),
@@ -142,30 +116,28 @@ impl Engine {
                 .filter(|&(_, keeps)| keeps)
                 .map(|(chain_id, _)| u64_to_js(chain_id))
                 .collect(),
-            rows: Vec::new(),
-            storage_reads,
             is_realtime: run.is_realtime,
         };
         // Handed over only once the request is made: a request a stopped host
         // never makes leaves the rows held, and dropping them frees them.
-        let HostAnswer::BatchDone {
-            staged,
-            unread_rows,
-        } = self
+        let chains = &mut run.batch.chains;
+        let HostAnswer::BatchDone { staged } = self
             .host
             .ask(|request| HostRequest::RunBatch {
                 request,
                 batch: BatchToRun {
-                    chains: held
-                        .into_iter()
-                        .map(|(chain_id, items)| ChainItems {
-                            chain_id: u64_to_js(chain_id),
-                            items: items.hand_over(),
+                    chains: chains
+                        .iter_mut()
+                        .map(|chain| {
+                            let chain_id = u64_to_js(chain.chain_id);
+                            match chain.chunk {
+                                Some(chunk) => ChainItems::InChunk { chain_id, chunk },
+                                None => ChainItems::Built {
+                                    chain_id,
+                                    items: chain.items.hand_over(),
+                                },
+                            }
                         })
-                        .collect(),
-                    rows: rows
-                        .into_iter()
-                        .map(|rows| rows.hand_over(&self.commit.staging))
                         .collect(),
                     ..to_run
                 },
@@ -174,7 +146,6 @@ impl Engine {
         else {
             return Err(anyhow::anyhow!("Expected the batch's staged rows").into());
         };
-        self.judge_reads(unread_rows)?;
         let (staged, staging_seconds) = self.take_staged(staged)?;
         let mut ran = run.ran(staged, staging_seconds, self.commit.history_policy);
         if let Commit::Batch(commit) = &mut ran.commit {

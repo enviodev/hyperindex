@@ -241,6 +241,8 @@ impl IndexerState {
         let mut removed_addresses = Vec::new();
         for (chain, chain_state) in lent.chains.iter().zip(&mut self.chains) {
             let chain_id = chain.config.chain_id;
+            // JavaScript drops every chunk it was handed.
+            chain_state.prebuilt.clear();
             let from_block = chain_state.committed_progress_block_number;
             let diff = progress_diffs.iter().find(|diff| diff.chain_id == chain_id);
             let fork_block = floors.fork_blocks.get(&chain_id).copied();

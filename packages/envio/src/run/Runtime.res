@@ -109,25 +109,19 @@ type progressedChain = {
   totalEventsProcessed: float,
 }
 
-type chainItems = {chainId: ChainId.t, items: ChainBuffer.builtItems}
+@tag("kind")
+type chainItems =
+  | Built({chainId: ChainId.t, items: ChainBuffer.builtItems})
+  // Handed over ahead of the batch, as the chunk of `HandOverAhead`.
+  | InChunk({chainId: ChainId.t, chunk: int})
 
 type diffCheckpoint = {chainId: ChainId.t, checkpointId: Internal.checkpointId}
 
-// Rows of an entity within one chain scope a batch comes with, and the ids
-// looked for that have none.
-type rowsOfBatch = {
-  entity: int,
-  chainId?: ChainId.t,
-  rows: StorageClient.queryResult,
-  absent: array<string>,
-}
-
 type readTime = {startedMs: float, seconds: float}
 
-// One read of an entity's rows by id, for its metrics.
-type storageRead = {entity: int, chainId?: ChainId.t, ids: int, rows: int, time: readTime}
-
 type refusal = {message: string, reason: string}
+
+type broughtRows = {count: int, time: readTime}
 
 // A batch to run: its items by chain in the order they run, and the blocks
 // they cover as columns, with the checkpoint each block's rows are staged at.
@@ -143,10 +137,6 @@ type batch = {
   diffCheckpoints: array<diffCheckpoint>,
   // The chains whose rows keep history in this batch.
   historyChainIds: array<ChainId.t>,
-  // The rows its handlers are known to read by id.
-  rows: array<rowsOfBatch>,
-  // What storage was asked for them.
-  storageReads: array<storageRead>,
   // Every chain is ready: what `context.chain` says.
   isRealtime: bool,
 }
@@ -164,6 +154,10 @@ type rolledBackRows = {entity: int, chainId?: ChainId.t, ids: StorageClient.quer
 @tag("kind")
 type request =
   | RunBatch({request: int, batch: batch})
+  // The items of a batch of the chain to come, once those of the chunk `follows`
+  // ran, or next: a batch that runs them names them by `chunk`. What was handed
+  // over after `follows` before is not to run. Not answered.
+  | HandOverAhead({chunk: int, follows?: int, chainId: ChainId.t, items: ChainBuffer.builtItems})
   // The rows `readRows` asked for as `read`, one result per read, in its
   // order with the time each took, or why storage refused one. Not answered.
   | RowsAnswer({
@@ -171,6 +165,16 @@ type request =
       rows: array<StorageClient.queryResult>,
       times: array<readTime>,
       refusal?: refusal,
+    })
+  // The rows `bringRows` asked for as each of `reads` are in memory, all read by
+  // one query for `ids` rows of an entity. Storage refused them when `brought` is
+  // absent. Not answered.
+  | RowsBrought({
+      reads: array<int>,
+      entity: int,
+      chainId?: ChainId.t,
+      ids: int,
+      brought?: broughtRows,
     })
   | RunContractRegister({request: int, chainId: ChainId.t, items: ChainBuffer.builtItems})
   // A reorg on `reorgChainId` is being rolled back: nothing more of the chains
@@ -214,10 +218,6 @@ type staged = {
   clickhouseStagingSeconds: float,
 }
 
-// Of the rows of an entity within one chain scope a batch came with, the ids no
-// handler read.
-type unreadRows = {entity: int, chainId?: ChainId.t, ids: array<string>}
-
 // Rows of an entity within one chain scope a batch's handlers read and the
 // batch doesn't hold.
 type rowsToRead = {entity: int, chainId?: ChainId.t, conditions: array<LoadCondition.t>}
@@ -227,7 +227,7 @@ type rowsToRead = {entity: int, chainId?: ChainId.t, conditions: array<LoadCondi
 @tag("kind")
 type answer =
   | Done(unit)
-  | BatchDone({staged: staged, unreadRows: array<unreadRows>})
+  | BatchDone({staged: staged})
   | Registrations({registrations: array<AddressStore.registration>})
   | Metrics({counters: HostCounters.t, runtime?: NodeRuntime.sample})
 
@@ -269,22 +269,23 @@ let start = (
   )
 
 @send external answer: (t, int, answer) => unit = "answer"
-// What `findRows` found without storage: the rows of the ids that have one,
-// absent when none does, and the ids, by position, only storage can answer.
-type foundRows = {rows?: StorageClient.queryResult, unknown: array<int>}
+// The values of the row memory has by id, in field order: undefined where only
+// storage can say, null where there is no row.
 @send
-external findRows: (
+external findRow: (
   t,
   ~entity: int,
   ~chainId: option<ChainId.t>,
-  ~ids: array<string>,
-  // The batch's items whose runs asked for each id, -1 for an onRollback's:
-  // what a handler asks for, the next batch comes with.
-  ~items: array<int>,
-) => foundRows = "findRows"
+  ~id: string,
+) => Nullable.t<array<unknown>> = "findRow"
 // Reads the rows a batch's handlers missed: the `RowsAnswer` request
 // numbered `read` hands them back.
 @send external readRows: (t, int, array<rowsToRead>) => unit = "readRows"
+// Reads rows by id into memory, where `findRow` finds them once a `RowsBrought`
+// request names `read`. Those of a lower `position` go first.
+@send external bringRows: (t, int, ~position: float, rowsToRead) => unit = "bringRows"
+// The rows asked for up to `position` are waited for now.
+@send external hurryRows: (t, ~position: float) => unit = "hurryRows"
 // Stops every loop for good, dropping what waits for an answer.
 @send external stop: t => unit = "stop"
 @send external isRealtime: t => bool = "isRealtime"

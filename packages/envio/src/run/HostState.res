@@ -124,7 +124,10 @@ type t = {
   // Last block of each chain whose changes are in the db: what an in-memory
   // change is compared against to tell whether it is written.
   mutable writtenBlocks: WrittenBlocks.t,
-  loadManager: LoadManager.t,
+  // The effect calls in flight. Replaced by a rollback, so a call from before
+  // it is known by its manager: nothing after it joins the call, and its output
+  // is not kept.
+  mutable loadManager: LoadManager.t,
   // The single fatal-error handler.
   onError: ErrorHandling.t => unit,
   // Invoked once when the indexer has finished: everything processed and
@@ -163,6 +166,9 @@ type t = {
   // The reads of rows a batch's handlers wait on, by number: settled by the
   // `RowsAnswer` request that answers each, or by a stop.
   awaitedRows: Map.t<int, awaitedRows>,
+  // The reads bringing rows into Rust's memory, by number: settled with false
+  // when storage refused them, or by a stop.
+  awaitedBringing: Map.t<int, bool => unit>,
   mutable nextRead: int,
   // --- Metric counters, rendered by Rust at scrape time. ---
   mutable preloadSeconds: float,
@@ -248,6 +254,7 @@ let make = (
     onCommitted,
     isRunningHandlers: false,
     awaitedRows: Map.make(),
+    awaitedBringing: Map.make(),
     nextRead: 0,
     preloadSeconds: 0.,
     processingSeconds: 0.,
@@ -368,6 +375,9 @@ let stop = (state: t) => {
   let awaited = state.awaitedRows->Map.values->Iterator.toArray
   state.awaitedRows->Map.clear
   awaited->Array.forEach(({reject}) => reject(stoppedWhileReading()))
+  let bringing = state.awaitedBringing->Map.values->Iterator.toArray
+  state.awaitedBringing->Map.clear
+  bringing->Array.forEach(resolve => resolve(false))
 }
 
 // The rows of `reads`, read while the handlers go on.
@@ -382,6 +392,26 @@ let readRows = (state: t, reads) =>
       state.runtime->Runtime.readRows(read, reads)
     }
   })
+
+// Resolves once the rows are in Rust's memory, or with false when they can't be
+// brought there.
+let bringRows = (state: t, ~position, rows) =>
+  Promise.make((resolve, _) => {
+    if state.isStopped {
+      resolve(false)
+    } else {
+      let read = state.nextRead
+      state.nextRead = read + 1
+      state.awaitedBringing->Map.set(read, resolve)
+      state.runtime->Runtime.bringRows(read, ~position, rows)
+    }
+  })
+
+// The rows asked for by events up to `position` are waited for now.
+let hurryRows = (state: t, ~position) =>
+  if state.awaitedBringing->Map.size > 0 {
+    state.runtime->Runtime.hurryRows(~position)
+  }
 
 let getChain = (state: t, ~chainId: ChainId.t): chain =>
   switch state.chains->ChainId.Dict.dangerouslyGetNonOption(chainId) {
@@ -583,6 +613,13 @@ let endPreloadHandler = (stat: handlerStat, timerRef) => {
   stat.preloadCount = stat.preloadCount +. 1.
 }
 
+// A run at the front that wasn't kept. It is known for one only once it is over.
+let recordPreload = (stat: handlerStat, ~duration) => {
+  stat.preloadSeconds = stat.preloadSeconds +. duration
+  stat.preloadSecondsTotal = stat.preloadSecondsTotal +. duration
+  stat.preloadCount = stat.preloadCount +. 1.
+}
+
 let getStorageLoadStat = (state: t, ~storage, ~operation) => {
   // Length-prefixed so names containing the separator can't collide.
   let key = storage->String.length->Int.toString ++ ":" ++ storage ++ operation
@@ -717,6 +754,7 @@ let beginRollback = (
     )
   state->resetEntityTables
   state.effectState->EffectState.resetForRollback
+  state.loadManager = LoadManager.make()
 
   // Called by handlers whose changes the rollback discards.
   state.deliveries.queued = []

@@ -384,13 +384,12 @@ let writeInMemoryLinesToFile = (logger: t, ~path) => {
 // The handler's `context.log`, on the `u*` levels a user's log level filters
 // separately from the indexer's own. A plain-JS handler can pass a message
 // that isn't a string, which must not throw out of the handler.
-let asContextLog = (logger: t, ~holdLine: (unit => unit) => bool=_ => false): Envio.logger => {
+let asContextLog = (logger: t, ~dropsLine: unit => bool=() => false): Envio.logger => {
   let logAt = (level, message, ~params=?) => {
     let message = message->(Utils.magic: string => unknown)->String.make
     if logger->takes(level) {
-      let write = logger->lineAt(level, message, ~params?)
-      if !holdLine(write) {
-        write()
+      if !dropsLine() {
+        (logger->lineAt(level, message, ~params?))()
       }
     }
   }
@@ -418,24 +417,23 @@ type formatWithOptions
 // The rest format through a `Console`, as Node's would; `console.group` indents
 // only those.
 //
-// A call may be held, to be made later or never, so all it is given is formatted
-// at once and what is held is the line, or the move of a counter, a timer or the
-// indentation. A timer keeps the time of its call, which Node's can't be told.
+// What a call is given is formatted first, and only then is the line written, or
+// the counter, timer or indentation moved, unless the call is dropped.
 let routeConsoleTo: (
   consoleClass,
   writableClass,
   formatWithOptions,
   level => Nullable.t<t>,
   (t, level, string, Nullable.t<unknown>, float) => unit => unit,
-  (unit => unit) => bool,
-) => unit => unit = %raw(`(Console, Writable, formatWithOptions, loggerFor, lineOf, hold) => {
+  unit => bool,
+) => unit => unit = %raw(`(Console, Writable, formatWithOptions, loggerFor, lineOf, dropsLine) => {
   const isParams = (value) =>
     value instanceof Error ||
     (typeof value === "object" && value !== null &&
       (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null));
   const format = (args) => formatWithOptions({colors: false}, ...args);
   const emit = (call) => {
-    if (!hold(call)) call();
+    if (!dropsLine()) call();
   };
   const original = [];
   const replace = (name, method) => {
@@ -541,10 +539,10 @@ let routeConsoleTo: (
 // A handler's `console` writes lines through `logger`, at the `u*` level its
 // method names, instead of writing stdout behind the logger's back.
 // `loggerFor` picks the logger in scope where the call is made, or `None` to
-// drop the line. `holdLine` takes a line, or a call that moves a counter, a
-// timer or the indentation, to make later or never, unless it returns false.
+// drop the line. A line, or a call that moves a counter, a timer or the
+// indentation, is not made where `dropsLine`.
 // Returns the function that puts the original methods back.
-let routeConsole = (logger: t, ~loggerFor: t => option<t>, ~holdLine: (unit => unit) => bool) =>
+let routeConsole = (logger: t, ~loggerFor: t => option<t>, ~dropsLine: unit => bool) =>
   routeConsoleTo(
     consoleClass,
     writableClass,
@@ -552,5 +550,5 @@ let routeConsole = (logger: t, ~loggerFor: t => option<t>, ~holdLine: (unit => u
     level => logger->takes(level) ? loggerFor(logger)->Nullable.fromOption : Nullable.null,
     (logger, level, message, params, time) =>
       logger->lineAt(level, message, ~params=?params->Nullable.toOption, ~time),
-    holdLine,
+    dropsLine,
   )

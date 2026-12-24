@@ -3,9 +3,7 @@
 // to, work a run starts without awaiting still finds its own run however late
 // it finishes, and `console` lines inside user code name what they're about.
 
-// What a handler run handles: an item of the batch, or the rollback of a chain
-// for `indexer.onRollback`.
-type handlerSubject =
+type handlerSubject = HandlerEvent.subject =
   | Item(Internal.item)
   | Rollback({chainId: ChainId.t, handler: Internal.onRollbackHandler, rollback: Internal.rollback})
 
@@ -33,6 +31,9 @@ type contractRegisterRun = {
 type effectRun = {
   caller: handlerRun,
   effectName: string,
+  // The handler run's call it is of makes one attempt, and so do the calls the
+  // effect makes.
+  isForgiven: bool,
   // An effect this one called aborted during its attempt, so the attempt's
   // output is discarded even if the function caught the abort and returned.
   mutable sawAbort: bool,
@@ -103,19 +104,16 @@ let throwOutside = (~prop) =>
   )
 
 // The handler run a `context.${prop}` call belongs to. Work a run started
-// without awaiting it is caught here once the run has resolved; one started
-// ahead stays usable until it is kept, for the run in order to be what throws.
+// without awaiting it is caught here once the run has resolved, unless it isn't
+// kept: the one that is says so.
 let currentHandlerRunOrThrow = (~prop) =>
   switch storage->getStore->Nullable.toOption {
   | Some(Handler({attempt} as run)) =>
     if attempt.isAborted {
       throw(PreloadAbort.error)
     }
-    if run.isResolved {
-      if attempt.isInOrder || attempt.isKept {
-        throwResolved(~prop, ~runName="handler", ~logger=run->handlerLogger)
-      }
-      attempt.hasLeaked = true
+    if run.isResolved && (attempt.isKept || attempt->HandlerAttempt.mayCount) {
+      throwResolved(~prop, ~runName="handler", ~logger=run->handlerLogger)
     }
     run
   | Some(ContractRegister(_) | Effect(_) | Delivery(_)) | None => throwOutside(~prop)
@@ -136,7 +134,7 @@ let currentContractRegisterRunOrThrow = (~prop) =>
 // code once it finishes later.
 let loggerFor = (root: Logger.t) =>
   switch storage->getStore->Nullable.toOption {
-  | Some(Handler({attempt: {isAbandoned: true}})) => Some(root)
+  | Some(Handler({attempt: {isSetAside: true}})) => Some(root)
   | Some(Handler(run)) => Some(run->handlerLogger)
   | Some(ContractRegister(run)) => Some(run->contractRegisterLogger)
   | Some(Effect(run)) => Some(run->effectLogger)
@@ -144,13 +142,13 @@ let loggerFor = (root: Logger.t) =>
   | None => Some(root)
   }
 
-// Holds a line a handler run writes, or a `console` call that moves a counter,
-// a timer or the indentation, until its batch keeps the run, which it doesn't
-// for a run set aside. False where it is made at once: outside
-// a handler run, and in an effect, which runs once for every run that calls it.
-let holdLine = (write: unit => unit) =>
+// Whether a line a handler run writes, or a `console` call that moves a counter,
+// a timer or the indentation, is not to be made: another run of its event makes
+// it. Never outside a handler run, nor in an effect, which runs once for every
+// run that calls it.
+let dropsLine = () =>
   switch storage->getStore->Nullable.toOption {
-  | Some(Handler({attempt})) => attempt->HandlerAttempt.holdLine(write)
+  | Some(Handler({attempt})) => attempt->HandlerAttempt.dropsLine
   | _ => false
   }
 

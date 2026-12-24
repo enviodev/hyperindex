@@ -1,5 +1,4 @@
 let loadEffect: (
-  ~loadManager: LoadManager.t,
   ~effect: Internal.effect,
   ~effectArgs: Internal.effectArgs,
   ~scope: Internal.chainScope,

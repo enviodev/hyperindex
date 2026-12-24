@@ -57,6 +57,8 @@ type cacheEntry = {
   output: Internal.effectOutput,
   chainId: ChainId.t,
   block: ChangeBlock.t,
+  // Dropped after the outputs that have to be computed again.
+  isReadFromDb: bool,
 }
 
 type effectCacheInMemTable = {

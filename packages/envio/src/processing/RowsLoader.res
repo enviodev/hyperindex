@@ -1,70 +1,63 @@
-// Brings the rows a batch's runs miss into the batch's tables. The batch came
-// with those Rust knew its handlers read. Of the others, Rust has most at hand,
-// written or read by an earlier batch, or knows there are none, and hands them
-// over at once. The rest are read from storage, every one missed until the runs
-// have nothing left to do in one go. A row or a filter some read in flight
-// brings is waited for, not read again.
+// Brings the rows a batch's runs miss into its tables. A row a run at the front
+// asks for by id is mostly in Rust's memory, written or read by an earlier batch
+// or brought there for a run ahead, and is had at once. The rest are read from
+// storage: every one the front missed in one go, or every filter the runs ahead
+// missed until they have nothing left to do. What some read in flight brings is
+// waited for, not read again.
 
-type asked = {
-  miss: HandlerAttempt.miss,
-  // The batch's item whose run asked, None for an onRollback's.
-  item: option<int>,
-}
+// A row or the rows of a filter the batch doesn't hold.
+type miss =
+  | ById({table: InMemoryTable.Entity.t, entityId: EntityId.t})
+  | ByFilter({table: InMemoryTable.Entity.t, filter: EntityFilter.t})
 
 type read = {
-  // Asked for by runs started ahead: on rows an earlier event may be about to
-  // change, so what storage refuses of it is no error.
+  // Asked for by runs ahead: on rows an earlier event may be about to change, so
+  // what storage refuses of it is no error.
   isAhead: bool,
-  asked: array<asked>,
+  misses: array<miss>,
   // What it brings, as `inFlight` has it.
   keys: array<(InMemoryTable.Entity.t, string)>,
   // Settled once the rows are in the tables.
-  promise: promise<unit>,
+  landed: promise<unit>,
   resolve: unit => unit,
   reject: exn => unit,
 }
 
 type t = {
   hostState: HostState.t,
+  rowsAhead: RowsAhead.t,
+  // Tables of its own, for filters of no batch that runs.
+  ownTables: Map.t<Internal.entityConfig, Map.t<Internal.chainScope, InMemoryTable.Entity.t>>,
   // By table, then by row key or `?` and filter key: the read bringing it.
   inFlight: Map.t<InMemoryTable.Entity.t, Map.t<string, read>>,
-  // They take the misses made until the runs have nothing left to do, those of
-  // the run in order apart: it must not fail with another's.
-  mutable nextInOrder: option<read>,
+  // They take what runs miss until they are sent, those of the front apart: it
+  // must not fail with another's.
+  mutable nextFront: option<read>,
   mutable nextAhead: option<read>,
-  // The read of a run in order that failed, which ends the batch.
+  // The latest read of the front, until it is over.
+  mutable frontRead: option<read>,
+  // The read of the front that failed, which ends the batch.
   mutable failure: option<exn>,
 }
 
-let make = (~hostState): t => {
+let make = (~hostState, ~rowsAhead): t => {
   hostState,
+  rowsAhead,
+  ownTables: Map.make(),
   inFlight: Map.make(),
-  nextInOrder: None,
+  nextFront: None,
   nextAhead: None,
+  frontRead: None,
   failure: None,
 }
 
-@val external setImmediate: (unit => unit) => unit = "setImmediate"
-
-let scopeSuffix = (scope: Internal.chainScope) =>
-  switch scope {
-  | CrossChain => ""
-  | Chain(chainId) => `.${chainId->ChainId.toString}`
-  }
-
-let getOperation = (entityConfig: Internal.entityConfig, ~scope) =>
-  `${entityConfig.name}.get${scope->scopeSuffix}`
+// Runs `f` once the microtasks queued by now have. Node's queueMicrotask does
+// the same but makes an async resource per call, which every read would pay.
+let resolved = Promise.resolve()
+let onNextMicrotask = (f: unit => unit) => resolved->Promise.thenResolve(f)->ignore
 
 let filterKeyOf = (filter, ~table: InMemoryTable.Entity.t) =>
   filter->EntityFilter.toString(~table=table.entityConfig.table)
-
-// The table a miss is of, and what it lacks there: a row's key, or `?` and the
-// filter's.
-let placeOf = (miss: HandlerAttempt.miss) =>
-  switch miss {
-  | ById({table, entityId}) => (table, table.entityIdToKey(entityId))
-  | ByFilter({table, filter}) => (table, "?" ++ filter->filterKeyOf(~table))
-  }
 
 let inFlightOf = (loader: t, ~table, ~key) =>
   switch loader.inFlight->Map.get(table) {
@@ -72,127 +65,20 @@ let inFlightOf = (loader: t, ~table, ~key) =>
   | None => None
   }
 
-// A failed read as the handler that made it gets it: a JavaScript error.
-let toHandlerError = exn =>
-  switch exn {
-  | Persistence.StorageError({reason}) => reason
-  | exn => exn
-  }->Utils.prettifyExn
+// The read bringing every row a filter matches, while it is in flight: the
+// filter's index is not complete before.
+let filterInFlight = (loader: t, ~table, ~filterKey) =>
+  loader->inFlightOf(~table, ~key="?" ++ filterKey)
 
-// Settled once the read is over. One started ahead may fail for what it asked,
-// which is nothing to the run in order: it asks again on its own. A run already
-// kept left the read unawaited, so nothing hears that the indexer stopped.
-let settled = (loader: t, read: read, ~attempt: HandlerAttempt.t) =>
-  read.promise->Promise.catch(exn =>
-    if read.isAhead && attempt.isInOrder {
-      Promise.resolve()
-    } else if attempt.isKept && loader.hostState->HostState.isStopped {
-      HandlerAttempt.never()
-    } else {
-      // What failed may be what another run asked for in the same read, so one
-      // started ahead that catches the error isn't to be kept.
-      if !attempt.isInOrder {
-        attempt.isAborted = true
-      }
-      Promise.reject(exn->toHandlerError)
-    }
-  )
-
-let filterPending = (loader: t, attempt, ~table, ~filterKey) =>
-  loader
-  ->inFlightOf(~table, ~key="?" ++ filterKey)
-  ->Option.map(read => loader->settled(read, ~attempt))
-
-let failWith = (loader: t, exn) => {
-  loader.failure = Some(exn)
-  throw(exn)
-}
-
-// Puts the rows of a table Rust handed over into it.
-let putRows = (
-  hostState,
-  ~table: InMemoryTable.Entity.t,
-  ~put=InMemoryTable.Entity.initValue,
-  rows,
-) =>
-  hostState
-  ->HostState.runtime
-  ->Storage.readRowsOrThrow(~entityConfig=table.entityConfig, ~conditions=[], rows)
-  ->Array.forEach(entity =>
-    table->put(~entityId=entity.id->EntityId.unsafeOfString, ~entity=Some(entity))
-  )
-
-type wanted = {entityId: EntityId.t, wantedBy: option<int>}
-
-// Puts what Rust knows of the ids into the table and returns the ids only
-// storage can answer.
-let find = (loader: t, ~table: InMemoryTable.Entity.t, wanted: array<wanted>) => {
+// Puts the row into the table if Rust knows it, or that there is none.
+let findRow = (loader: t, ~table: InMemoryTable.Entity.t, entityId) => {
   let {entityConfig, scope} = table
-  let runtime = loader.hostState->HostState.runtime
-  let {?rows, unknown} =
-    runtime->Runtime.findRows(
-      ~entity=entityConfig.index,
-      ~chainId=scope->Internal.chainScopeChainId,
-      ~ids=wanted->Array.map(({entityId}) =>
-        entityId->LoadFilter.idTextOrThrow(~table=entityConfig.table)
-      ),
-      ~items=wanted->Array.map(({wantedBy}) => wantedBy->Option.getOr(-1)),
-    )
-  switch rows {
-  | Some(rows) =>
-    try loader.hostState->putRows(~table, rows) catch {
-    | exn => loader->failWith(exn)
-    }
-  | None => ()
+  switch loader.hostState->HostState.runtime->EntityRow.find(~entityConfig, ~scope, entityId) {
+  | Unknown => false
+  | Known(entity) =>
+    table->InMemoryTable.Entity.initValue(~entityId, ~entity)
+    true
   }
-  // Every id neither found, and so in the table by now, nor unknown has no row.
-  let nextUnknown = ref(0)
-  wanted->Array.forEachWithIndex(({entityId}, position) =>
-    if unknown->Array.get(nextUnknown.contents) === Some(position) {
-      nextUnknown := nextUnknown.contents + 1
-    } else {
-      table->InMemoryTable.Entity.initValue(~entityId, ~entity=None)
-    }
-  )
-  unknown->Array.map(position => (wanted->Array.getUnsafe(position)).entityId)
-}
-
-type idGroup = {
-  wanted: array<wanted>,
-  seen: Utils.Set.t<string>,
-}
-
-// `find` for every miss of a row, all of an entity's at once: the misses only
-// storage can answer.
-let findAll = (loader: t, asked: array<asked>) => {
-  let groups: Map.t<InMemoryTable.Entity.t, idGroup> = Map.make()
-  let unknown = []
-  asked->Array.forEach(({miss, item}) =>
-    switch miss {
-    | ByFilter(_) => unknown->Array.push(miss)->ignore
-    | ById({table, entityId}) =>
-      let key = table.entityIdToKey(entityId)
-      if !(table.latestEntityChangeById->Utils.Map.has(key)) {
-        let group = switch groups->Map.get(table) {
-        | Some(group) => group
-        | None =>
-          let group = {wanted: [], seen: Utils.Set.make()}
-          groups->Map.set(table, group)
-          group
-        }
-        if !(group.seen->Utils.Set.has(key)) {
-          group.seen->Utils.Set.add(key)->ignore
-          group.wanted->Array.push({entityId, wantedBy: item})->ignore
-        }
-      }
-    }
-  )
-  groups->Map.forEachWithKey(({wanted}, table) =>
-    loader
-    ->find(~table, wanted)
-    ->Array.forEach(entityId => unknown->Array.push(HandlerAttempt.ById({table, entityId}))->ignore)
-  )
-  unknown
 }
 
 // What a storage read asks for: one read per table for the ids, and one per
@@ -201,7 +87,7 @@ type action =
   | Ids({table: InMemoryTable.Entity.t, ids: array<EntityId.t>})
   | Filter({table: InMemoryTable.Entity.t, filter: EntityFilter.t})
 
-let actionsOf = (misses: array<HandlerAttempt.miss>) => {
+let actionsOf = (misses: array<miss>) => {
   let ids: Map.t<InMemoryTable.Entity.t, array<EntityId.t>> = Map.make()
   let filters: Map.t<InMemoryTable.Entity.t, dict<array<EntityFilter.t>>> = Map.make()
   misses->Array.forEach(miss =>
@@ -255,14 +141,14 @@ let load = async (loader: t, misses) => {
       | Ids({table, ids}) => (
           table,
           EntityFilter.byIds(ids->(Utils.magic: array<EntityId.t> => array<string>)),
-          table.entityConfig->getOperation(~scope=table.scope),
+          table.entityConfig->InMemoryStore.getByIdOperation(~scope=table.scope),
           ids->Array.length,
         )
       | Filter({table, filter}) => (
           table,
           filter,
           filter->EntityFilter.toOperationKey(~entityName=table.entityConfig.name) ++
-            table.scope->scopeSuffix,
+            table.scope->InMemoryStore.scopeSuffix,
           filter->EntityFilter.valuesCount,
         )
       }
@@ -323,41 +209,34 @@ let load = async (loader: t, misses) => {
 let makeRead = (~isAhead): read => {
   let resolveRef = ref(() => ())
   let rejectRef = ref(_ => ())
-  let promise = Promise.make((resolve, reject) => {
+  let landed = Promise.make((resolve, reject) => {
     resolveRef := resolve
     rejectRef := reject
   })
   // Handled by whatever waits on it, which may be nothing by then.
-  promise->Promise.catch(_ => Promise.resolve())->ignore
-  {isAhead, asked: [], keys: [], promise, resolve: resolveRef.contents, reject: rejectRef.contents}
-}
-
-let addTo = (loader: t, read: read, ~table, ~key, asked) => {
-  read.asked->Array.push(asked)->ignore
-  read.keys->Array.push((table, key))->ignore
-  let reads = switch loader.inFlight->Map.get(table) {
-  | Some(reads) => reads
-  | None =>
-    let reads = Map.make()
-    loader.inFlight->Map.set(table, reads)
-    reads
+  landed->Promise.catch(_ => Promise.resolve())->ignore
+  {
+    isAhead,
+    misses: [],
+    keys: [],
+    landed,
+    resolve: resolveRef.contents,
+    reject: rejectRef.contents,
   }
-  reads->Map.set(key, read)
 }
 
 // The read is over: what it was to bring is in the tables, or can be asked for
 // again.
-let endRead = (loader: t, read: read) =>
+let endRead = (loader: t, read: read) => {
+  if loader.frontRead === Some(read) {
+    loader.frontRead = None
+  }
   read.keys->Array.forEach(((table, key)) =>
     switch loader.inFlight->Map.get(table) {
     | Some(reads) => reads->Map.delete(key)->ignore
     | None => ()
     }
   )
-
-let land = (loader: t, read: read) => {
-  loader->endRead(read)
-  read.resolve()
 }
 
 let fail = (loader: t, read: read, exn) => {
@@ -365,7 +244,7 @@ let fail = (loader: t, read: read, exn) => {
     loader.failure = Some(exn)
   }
   loader->endRead(read)
-  read.asked->Array.forEach(({miss}) =>
+  read.misses->Array.forEach(miss =>
     switch miss {
     | ById(_) => ()
     | ByFilter({table, filter}) =>
@@ -375,117 +254,133 @@ let fail = (loader: t, read: read, exn) => {
   read.reject(exn)
 }
 
-let loadInto = (loader: t, read: read, ~misses) =>
-  loader
-  ->load(misses)
-  ->Promise.thenResolve(() => loader->land(read))
-  ->Promise.catch(exn => {
-    loader->fail(read, exn)
-    Promise.resolve()
-  })
-  ->ignore
-
-let start = (loader: t, read: read) => {
-  if read.isAhead {
-    loader.nextAhead = None
-  } else {
-    loader.nextInOrder = None
-  }
-  switch loader->findAll(read.asked) {
-  | [] => loader->land(read)
-  | misses => loader->loadInto(read, ~misses)
+let send = async (loader: t, read: read) =>
+  switch await loader->load(read.misses) {
+  | () =>
+    loader->endRead(read)
+    read.resolve()
   | exception exn => loader->fail(read, exn)
   }
-}
 
-// What a run waits for to have the row or rows it missed. Null when Rust had
-// them at hand, for a run in order: one started ahead has others missing rows
-// too, and waits to look for them together.
-let bringOnce = (loader: t, attempt: HandlerAttempt.t, miss: HandlerAttempt.miss) => {
-  let (table, key) = miss->placeOf
-  switch loader->inFlightOf(~table, ~key) {
-  | Some(read) => loader->settled(read, ~attempt)->Null.make
+// Sends what runs ahead missed so far.
+let sendAhead = (loader: t) =>
+  switch loader.nextAhead {
+  | Some(read) =>
+    loader.nextAhead = None
+    loader->send(read)->Promise.ignore
+  | None => ()
+  }
+
+// The read that takes what a run misses now. The run at the front is alone, so
+// what it asks for in one go is all there is to collect. Those ahead wait
+// together.
+let nextRead = (loader: t, ~isAhead) =>
+  switch isAhead ? loader.nextAhead : loader.nextFront {
+  | Some(read) => read
   | None =>
-    let isUnknown = switch miss {
-    | ById({entityId}) if attempt.isInOrder =>
-      loader
-      ->find(~table, [{entityId, wantedBy: attempt.item}])
-      ->Utils.Array.notEmpty
-    | ById(_) | ByFilter(_) => true
-    }
-    if isUnknown {
-      let read = switch attempt.isInOrder ? loader.nextInOrder : loader.nextAhead {
-      | Some(read) => read
-      | None =>
-        let read = makeRead(~isAhead=!attempt.isInOrder)
-        if attempt.isInOrder {
-          loader.nextInOrder = Some(read)
-        } else {
-          loader.nextAhead = Some(read)
-        }
-        setImmediate(() => loader->start(read))
-        read
-      }
-      loader->addTo(read, ~table, ~key, {miss, item: attempt.item})
-      loader->settled(read, ~attempt)->Null.make
+    let read = makeRead(~isAhead)
+    if isAhead {
+      loader.nextAhead = Some(read)
+      NodeJs.setImmediate(() => loader->sendAhead)
     } else {
-      Null.null
+      loader.nextFront = Some(read)
+      loader.frontRead = Some(read)
+      onNextMicrotask(() => {
+        loader.nextFront = None
+        loader->send(read)->Promise.ignore
+      })
     }
+    read
   }
+
+let addMiss = (loader: t, ~isAhead, ~table, ~key, miss) => {
+  let read = loader->nextRead(~isAhead)
+  read.misses->Array.push(miss)->ignore
+  read.keys->Array.push((table, key))->ignore
+  let reads = switch loader.inFlight->Map.get(table) {
+  | Some(reads) => reads
+  | None =>
+    let reads = Map.make()
+    loader.inFlight->Map.set(table, reads)
+    reads
+  }
+  reads->Map.set(key, read)
+  read
 }
 
-let bring = (loader: t, attempt: HandlerAttempt.t, miss) => {
-  let pending = loader->bringOnce(attempt, miss)
-  if pending !== Null.null {
-    attempt.lastRead = pending
-  }
-  pending
-}
+type missedRow =
+  // It is in the table now.
+  | AtHand
+  | InRead(read)
+  // A read for the runs ahead brings it into Rust's memory: settled once that is
+  // over.
+  | InReadAhead(promise<bool>)
 
-// Waits for the reads a run that is over left unawaited, for the run again to
-// find their rows.
-let rec landLeftReads = async (attempt: HandlerAttempt.t) =>
-  if attempt.openCalls > 0 {
-    switch attempt.lastRead->Null.toOption {
-    | Some(read) =>
-      attempt.lastRead = Null.null
-      try await read catch {
-      | _ => ()
+// Where the row the front missed comes from. `hasAwaitedAhead`: a read for the
+// runs ahead is over and the row is still unknown.
+let bringRow = (
+  loader: t,
+  ~table: InMemoryTable.Entity.t,
+  ~entityKey,
+  ~hasAwaitedAhead,
+  entityId,
+) =>
+  switch loader->inFlightOf(~table, ~key=entityKey) {
+  | Some(read) => InRead(read)
+  | None =>
+    if loader->findRow(~table, entityId) {
+      AtHand
+    } else {
+      let {entityConfig, scope} = table
+      switch hasAwaitedAhead
+        ? None
+        : loader.rowsAhead->RowsAhead.hurry(~entityConfig, ~scope, ~entityKey) {
+      | Some(landed) => InReadAhead(landed)
+      | None =>
+        InRead(loader->addMiss(~isAhead=false, ~table, ~key=entityKey, ById({table, entityId})))
       }
-      await attempt->landLeftReads
-    | None => ()
     }
   }
 
-// Puts the rows the batch came with into its tables, before any run.
-let putBatchRows = (
-  hostState: HostState.t,
-  ~rows: array<Runtime.rowsOfBatch>,
-  ~storageReads: array<Runtime.storageRead>,
-) => {
-  let entityOf = index =>
-    (hostState->HostState.config).userEntities
-    ->Array.find(entityConfig => entityConfig.index === index)
-    ->Option.getOrThrow
-  rows->Array.forEach(({entity, ?chainId, rows, absent}) => {
-    let table =
-      hostState->InMemoryStore.getInMemTable(
-        ~entityConfig=entity->entityOf,
-        ~scope=chainId->Internal.chainScopeOf,
-      )
-    hostState->putRows(~table, ~put=InMemoryTable.Entity.bring, rows)
-    absent->Array.forEach(entityId =>
-      table->InMemoryTable.Entity.bring(~entityId=entityId->EntityId.unsafeOfString, ~entity=None)
-    )
-  })
-  storageReads->Array.forEach(({entity, ?chainId, ids, rows, time}) => {
-    let entityConfig = entity->entityOf
-    hostState->HostState.recordStorageRead(
-      ~storage=(hostState->HostState.storage).entityStoreName(entityConfig),
-      ~operation=entityConfig->getOperation(~scope=chainId->Internal.chainScopeOf),
-      ~time,
-      ~whereSize=ids,
-      ~size=rows,
-    )
-  })
+let bringFilter = (loader: t, ~isAhead, ~table, ~filterKey, filter) =>
+  loader->addMiss(~isAhead, ~table, ~key="?" ++ filterKey, ByFilter({table, filter}))
+
+let ownTable = (loader: t, ~entityConfig, ~scope) => {
+  let byScope = switch loader.ownTables->Map.get(entityConfig) {
+  | Some(byScope) => byScope
+  | None =>
+    let byScope = Map.make()
+    loader.ownTables->Map.set(entityConfig, byScope)
+    byScope
+  }
+  switch byScope->Map.get(scope) {
+  | Some(table) => table
+  | None =>
+    let table = InMemoryTable.Entity.make(~entityConfig, ~scope, ~keepsEveryChange=false)
+    byScope->Map.set(scope, table)
+    table
+  }
 }
+
+// Has the rows of a filter in the table by the time the front asks for them.
+let bringFilterAhead = (loader: t, ~table: InMemoryTable.Entity.t, filter) => {
+  let filterKey = filter->filterKeyOf(~table)
+  if (
+    !(table->InMemoryTable.Entity.hasIndex)(filterKey) &&
+    loader->filterInFlight(~table, ~filterKey) === None
+  ) {
+    loader->bringFilter(~isAhead=true, ~table, ~filterKey, filter)->ignore
+  }
+}
+
+// Settled once the reads a run at the front left unawaited are over, for the
+// run after it to find their rows.
+let rec frontReadsLanded = async (loader: t) =>
+  switch loader.frontRead {
+  | Some({landed}) =>
+    try await landed catch {
+    | _ => ()
+    }
+    await loader->frontReadsLanded
+  | None => ()
+  }

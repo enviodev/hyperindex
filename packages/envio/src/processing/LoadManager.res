@@ -134,7 +134,7 @@ let call = (
   // 2. By allowing parallel processing of events
   //    and make awaits run at the same time
   //
-  // A run in order is alone, so an output in memory is given to it at once.
+  // The run at the front is alone, so an output in memory is given to it at once.
   if !shouldGroup && hasInMemory(inputKey) {
     getUnsafeInMemory(inputKey)->Promise.resolve
   } else {

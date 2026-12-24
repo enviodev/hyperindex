@@ -8,11 +8,6 @@ type t = {
   handlerContext: Internal.handlerContext,
   contractRegisterContext: Internal.contractRegisterContext,
   mutable isRealtime: bool,
-  // By what an item runs: its event config, or an onBlock or onTransaction
-  // handler.
-  profiles: Map.t<unknown, HandlerProfile.t>,
-  // Counts the batches run, from 1.
-  mutable batch: int,
 }
 
 let makeChains = (hostChains: dict<HostState.chain>, ~isRealtime): Internal.chains => {
@@ -28,7 +23,6 @@ let make = (hostState: HostState.t, ~isRealtime) => {
   let config = hostState->HostState.config
   let params: UserContext.params = {
     hostState,
-    loadManager: hostState->HostState.loadManager,
     config,
     chains: hostState->HostState.chains->makeChains(~isRealtime),
   }
@@ -37,33 +31,43 @@ let make = (hostState: HostState.t, ~isRealtime) => {
     handlerContext: UserContext.makeHandlerContext(params),
     contractRegisterContext: ContractRegisterContext.make(~config),
     isRealtime,
-    profiles: Map.make(),
-    batch: 0,
   }
 }
 
-let profileOf = (runtime: t, item: Internal.item) => {
-  let key = switch item {
-  | Event({eventConfig}) => eventConfig->(Utils.magic: Internal.eventConfig => unknown)
-  | Block({handler}) => handler->Obj.magic
-  | Transaction({handler}) => handler->Obj.magic
+let ecosystem = (runtime: t) => runtime.params.config.ecosystem
+
+// An event registered only for its contract register has no handler to run.
+let hasHandler = (item: Internal.item) =>
+  switch item {
+  | Block(_) | Transaction(_) => true
+  | Event(_) => (item->Internal.castUnsafeEventItem).handler !== None
   }
-  let profile = switch runtime.profiles->Map.get(key) {
-  | Some(profile) => profile
-  | None =>
-    let profile = HandlerProfile.make(
-      ~stat=switch item {
-      | Event({eventConfig}) =>
-        Some(runtime.params.hostState->HostState.handlerStatFor(eventConfig))
-      | Block(_) | Transaction(_) => None
-      },
-    )
-    runtime.profiles->Map.set(key, profile)
-    profile
+
+let invokeHandler = (runtime: t, item: Internal.item) => {
+  let context = runtime.handlerContext
+  let ecosystem = runtime->ecosystem
+  switch item {
+  | Block({handler, blockNumber, ?block}) =>
+    handler(Ecosystem.makeOnBlockArgs(~blockNumber, ~block, ~ecosystem, ~context))
+  | Transaction({handler, ?transaction}) =>
+    handler({transaction: transaction->Option.getUnsafe, context})
+  | Event(_) =>
+    let handler = (item->Internal.castUnsafeEventItem).handler->Option.getUnsafe
+    handler({event: item->Ecosystem.getItemEvent(~ecosystem), context})
   }
-  profile->HandlerProfile.startBatch(~batch=runtime.batch)
-  profile
 }
+
+let invoke = (runtime: t, subject: RunScope.handlerSubject) =>
+  switch subject {
+  | Item(item) => runtime->invokeHandler(item)
+  | Rollback({handler, rollback}) => handler({rollback, context: runtime.handlerContext})
+  }
+
+let statOf = (runtime: t, item: Internal.item) =>
+  switch item {
+  | Event({eventConfig}) => Some(runtime.params.hostState->HostState.handlerStatFor(eventConfig))
+  | Block(_) | Transaction(_) => None
+  }
 
 // `context.chain` as of the batch about to run. Only the realtime flag, shared
 // by every chain, can change, so the chain objects are rebuilt only when it
@@ -74,7 +78,19 @@ let refreshChains = (runtime: t, ~isRealtime) =>
     runtime.params.chains = runtime.params.hostState->HostState.chains->makeChains(~isRealtime)
   }
 
-let ecosystem = (runtime: t) => runtime.params.config.ecosystem
-
 let chainLoggerFor = (runtime: t, item: Internal.item) =>
   (runtime.params.hostState->HostState.getChain(~chainId=item->Internal.getItemChainId)).logger
+
+let makeRun = (runtime: t, attempt: HandlerAttempt.t): RunScope.handlerRun => {
+  let {subject} = attempt.event
+  {
+    subject,
+    attempt,
+    isResolved: false,
+    chainLogger: switch subject {
+    | Item(item) => runtime->chainLoggerFor(item)
+    | Rollback({chainId}) => (runtime.params.hostState->HostState.getChain(~chainId)).logger
+    },
+    ecosystem: runtime->ecosystem,
+  }
+}

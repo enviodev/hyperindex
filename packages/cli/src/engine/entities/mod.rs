@@ -409,6 +409,13 @@ impl<C: Changes> EntityRows<C> {
         self.index(table, 0, &rows)
     }
 
+    /// Looks one row of `table` up by key.
+    pub(crate) fn find_one(&mut self, table: Table, key: KeyRef<'_>) -> Result<Found<C>> {
+        let mut answer = Found::Unknown;
+        self.find(table, [key], |found| answer = found)?;
+        Ok(answer)
+    }
+
     /// Looks rows of `table` up by key.
     pub(crate) fn find<'k>(
         &mut self,

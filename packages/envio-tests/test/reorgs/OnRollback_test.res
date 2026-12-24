@@ -59,6 +59,7 @@ indexer.onRollback(async ({ rollback, context }) => {
     .map((pool) => pool.id)
     .sort();
   await context.effect(describeRollback, rollback.progressBlockAfter.number.toString());
+  if (context.isPreload) return;
   log().push({
     chainId: context.chain.id,
     isPreload: context.isPreload,
@@ -131,7 +132,7 @@ indexer.onRollback(async ({ rollback, context }) => {
 `,
 )
 
-// Neither handler reads isPreload, so each runs once where it can.
+// Neither handler waits, so each runs once.
 let orderScenario = Scenario.make(
   ~configYaml=`
 name: on-rollback-order
@@ -251,8 +252,8 @@ let indexToHead = async (~indexer: IndexerRunner.t, ~source: ScriptedSource.t) =
 }
 
 // The run of the handler for the rollback from block 300 to block 101, then the
-// onEvent of the batch it ran in. The handler waits before it reads isPreload,
-// so its first run is the one that counts.
+// onEvent of the batch it ran in. Its first runs, which
+// find out what it reads, log nothing.
 let rolledBackTo101AndRefetched = [
   {
     "chainId": 1,

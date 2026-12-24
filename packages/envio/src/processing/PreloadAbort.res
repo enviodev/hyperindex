@@ -1,4 +1,4 @@
-// Ends a run of a handler started ahead. One instance is thrown for every abort and
+// Ends a run of a handler that isn't kept, when something it waits for fails it. One instance is thrown for every abort and
 // recognised by identity, as React does with its SuspenseException, so it is not
 // exported: user code is not meant to test for it. Not frozen: test runners and
 // stack-trace tools assign properties to the errors they handle.

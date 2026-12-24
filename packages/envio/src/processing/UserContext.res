@@ -3,7 +3,6 @@
 // concurrent ones included.
 type params = {
   hostState: HostState.t,
-  loadManager: LoadManager.t,
   config: Config.t,
   // Refreshed by HandlerRuntime when a batch changes it.
   mutable chains: Internal.chains,
@@ -100,26 +99,14 @@ let callDelivery = (
   deliveryResult
 }
 
-// The indexer exits on an unhandled rejection. A run started ahead may fail
-// with a call it made and doesn't await, which is no reason to: the event runs
-// again in order.
-let asHandledIfAhead = (call: promise<'a>, ~run: RunScope.handlerRun) => {
-  let {attempt} = run
-  if !attempt.isInOrder {
-    let close = _ => attempt.openCalls = attempt.openCalls - 1
-    attempt.openCalls = attempt.openCalls + 1
-    call->Promise.thenResolve(close)->Promise.catch(exn => exn->close->Promise.resolve)->ignore
-  }
-  call
-}
-
 // A chain-scoped effect always resolves against the chain of the handler run
 // that triggered the call, even several effects deep.
 //
-// In a run started ahead, a failed call aborts its caller: the handler run,
-// whose later `context` accesses then throw, or the effect run, whose output
-// is then discarded. A run in order that joined a call a run ahead started and
-// that aborted calls again.
+// A failure in an event's first run is forgiven: that run is never the only one.
+// So its calls make one attempt, and a failure aborts what made the call: later
+// `context` accesses of the run throw, or an effect's output is discarded. The
+// run after it calls again, and retries. What a call fails with then is the
+// event's to keep: the next run is told at once.
 let rec callEffect = (
   params: params,
   ~run: RunScope.handlerRun,
@@ -133,7 +120,6 @@ let rec callEffect = (
     params->callRead(~run, ~caller, effect, input)
   }
 and callRead = (
-  ~isRetry=false,
   params: params,
   ~run: RunScope.handlerRun,
   ~caller: option<(Internal.effect, RunScope.effectRun)>,
@@ -153,73 +139,92 @@ and callRead = (
   | _ => ()
   }
 
-  let makeContext = () => {
-    let effectRun: RunScope.effectRun = {caller: run, effectName: effect.name, sawAbort: false}
-    let effectContext = makeEffectContext(
-      ~chainId=switch scope {
-      | Internal.Chain(chainId) => Some(chainId)
-      | Internal.CrossChain => None
-      },
-      ~effectName=effect.name,
-      ~defaultShouldCache=effect.defaultShouldCache,
-      ~callEffect=(child, input) =>
-        params->callEffect(~run, ~caller=Some((effect, effectRun)), child, input),
-    )
-    effectContext->RunScope.attachEffectRun(effectRun)
-    effectContext
-  }
+  let {attempt} = run
+  let {event} = attempt
   let cacheKey = input->S.reverseConvertOrThrow(effect.input)->Utils.Hash.makeOrThrow
-  let isInMemory =
-    params.hostState
-    ->InMemoryStore.getEffectInMemTable(~effect, ~scope)
-    ->InMemoryStore.hasEffectOutput(cacheKey)
-  if !isInMemory {
-    run.attempt.rows.noteWait(run.attempt)
+  let callKey = `${effect.name} ${cacheKey}`
+  let block = run->RunScope.handlerChangeBlock
+  let isAhead = switch attempt.kind {
+  | Ahead(_) => true
+  | Front(_) => false
   }
-  let isAhead = !run.attempt.isInOrder
-  let call = LoadLayer.loadEffect(
-    ~loadManager=params.loadManager,
-    ~effect,
-    ~effectArgs={
-      input,
-      makeContext,
-      cacheKey,
-      chainId: handlerChainId,
-      block: run->RunScope.handlerChangeBlock,
-      isAhead,
-    },
-    ~scope,
-    ~hostState=params.hostState,
-    ~shouldGroup=isAhead,
-  )
-  let output = if isAhead {
-    call->Promise.catch(_ => {
-      switch caller {
-      | Some((_, callerRun)) => callerRun.sawAbort = true
-      | None => run.attempt.isAborted = true
-      }
-      Promise.reject(PreloadAbort.error)
-    })
-  } else {
-    call->Promise.catch(exn =>
-      if exn->PreloadAbort.is {
-        params->callRead(~isRetry=true, ~run, ~caller, effect, input)
-      } else {
-        // `Promise.catch` hands over a JavaScript error wrapped; the handler
-        // must get the effect's own error.
-        Promise.reject(exn->Utils.prettifyExn)
-      }
-    )
+  let outputs = params.hostState->InMemoryStore.getEffectInMemTable(~effect, ~scope)
+  let isInMemory = outputs->InMemoryStore.hasEffectOutput(cacheKey)
+  if isAhead && isInMemory {
+    outputs->InMemoryStore.keepEffectOutputFor(~chainId=handlerChainId, ~block, cacheKey)
   }
+  let failed = switch caller {
+  | None if !isInMemory => event->HandlerEvent.failedCall(callKey)
+  | _ => None
+  }
+  switch (failed, attempt.kind) {
+  | (Some(exn), Front(_)) => attempt->HandlerAttempt.handled(Promise.reject(exn))
+  | _ =>
+    let isForgiven = switch (caller, attempt.kind) {
+    | (Some((_, {isForgiven})), _) => isForgiven
+    | (None, Ahead(_)) => true
+    | (None, Front({countsAnyway})) => attempt.isFirst && !countsAnyway
+    }
+    if !isInMemory {
+      attempt->HandlerAttempt.noteWait
+    }
+    let makeContext = () => {
+      let effectRun: RunScope.effectRun = {
+        caller: run,
+        effectName: effect.name,
+        isForgiven,
+        sawAbort: false,
+      }
+      let effectContext = makeEffectContext(
+        ~chainId=switch scope {
+        | Internal.Chain(chainId) => Some(chainId)
+        | Internal.CrossChain => None
+        },
+        ~effectName=effect.name,
+        ~defaultShouldCache=effect.defaultShouldCache,
+        ~callEffect=(child, input) =>
+          params->callEffect(~run, ~caller=Some((effect, effectRun)), child, input),
+      )
+      effectContext->RunScope.attachEffectRun(effectRun)
+      effectContext
+    }
 
-  // One started ahead waits for an output in memory too, with others' calls. A
-  // retry is part of the wait for the call before it.
-  let output = if !isRetry && caller->Option.isNone && (isAhead || !isInMemory) {
-    run.attempt->HandlerAttempt.noteMissedCall(output, ~key=`${effect.name} ${cacheKey}`)
-  } else {
-    output
+    let rec load = () =>
+      LoadLayer.loadEffect(
+        ~effect,
+        ~effectArgs={
+          input,
+          makeContext,
+          cacheKey,
+          chainId: handlerChainId,
+          block,
+          makesOneAttempt: isForgiven,
+        },
+        ~scope,
+        ~hostState=params.hostState,
+        ~shouldGroup=isAhead,
+      )->Promise.catch(exn =>
+        if isForgiven {
+          switch caller {
+          | Some((_, callerRun)) => callerRun.sawAbort = true
+          | None => attempt.isAborted = true
+          }
+          Promise.reject(PreloadAbort.error)
+        } else if exn->PreloadAbort.is {
+          // It joined the one attempt of another run.
+          load()
+        } else {
+          // `Promise.catch` hands over a JavaScript error wrapped; the handler
+          // must get the effect's own error.
+          let exn = exn->Utils.prettifyExn
+          if caller->Option.isNone {
+            event->HandlerEvent.noteFailedCall(callKey, exn)
+          }
+          Promise.reject(exn)
+        }
+      )
+    attempt->HandlerAttempt.handled(load())
   }
-  output->asHandledIfAhead(~run)
 }
 
 // A TTL drops an entity's rows whenever ClickHouse merges them, so for one kept
@@ -237,6 +242,17 @@ let throwExpiresUnread = (entityConfig: Internal.entityConfig, op: string) => {
   )
 }
 
+// A failed read as the handler that made it gets it: a JavaScript error.
+let toHandlerError = exn =>
+  switch exn {
+  | Persistence.StorageError({reason}) => reason
+  | exn => exn
+  }->Utils.prettifyExn
+
+// TEMPORARY, to measure: a run ahead isn't gone on with once what it asked for is
+// there.
+let dropsRunsAhead = NodeJs.Process.process.env->Dict.get("X_AHEAD_DROP")->Option.isSome
+
 type entityContext = {
   get: string => promise<option<Internal.entity>>,
   getWhere: dict<dict<unknown>> => promise<array<Internal.entity>>,
@@ -248,131 +264,229 @@ type entityContext = {
 
 let makeEntityContext = (params: params, ~entityConfig: Internal.entityConfig) => {
   let prop = entityConfig.name
+  let {table: schema} = entityConfig
   // The handler context is always chain-scoped, so a per-chain entity resolves
   // to the chain the handler runs on and a cross-chain one to the shared
   // partition.
+  let scopeOf = (run: RunScope.handlerRun) =>
+    entityConfig->InMemoryStore.entityScope(~chainId=run->RunScope.handlerChainId)
   let tableOf = (run: RunScope.handlerRun) =>
-    params.hostState->InMemoryStore.getInMemTable(
-      ~entityConfig,
-      ~scope=entityConfig->InMemoryStore.entityScope(~chainId=run->RunScope.handlerChainId),
+    params.hostState->InMemoryStore.getInMemTable(~entityConfig, ~scope=run->scopeOf)
+
+  // A read of a run ahead failed, or `dropsRunsAhead`.
+  let abort = (attempt: HandlerAttempt.t) => {
+    attempt.isAborted = true
+    Promise.reject(PreloadAbort.error)
+  }
+
+  // Settled once the read is over. One of the runs ahead may fail for what it
+  // asked, which is nothing to the front: it asks again on its own. A run that is
+  // over left the read unawaited: one that was kept hears nothing of the indexer
+  // stopping, and one set aside has nothing left to hear.
+  let landedFor = (attempt: HandlerAttempt.t, read: RowsLoader.read) =>
+    read.landed
+    ->Promise.then(() => attempt.isSetAside ? HandlerAttempt.never() : Promise.resolve())
+    ->Promise.catch(exn =>
+      if attempt.isSetAside {
+        HandlerAttempt.never()
+      } else {
+        switch attempt.kind {
+        | Ahead(_) => attempt->abort
+        | Front(_) if read.isAhead => Promise.resolve()
+        | Front(_) if attempt.isKept && params.hostState->HostState.isStopped =>
+          HandlerAttempt.never()
+        | Front(_) => Promise.reject(exn->toHandlerError)
+        }
+      }
     )
 
-  // The row as the run sees it: its own write, else what the batch holds. A
-  // row the batch doesn't hold yet is waited for. A read nobody awaits can
+  // A row the batch holds, or one that is waited for. A read nobody awaits can
   // outlive its batch, and stays with the batch's own table.
-  let rec loadFromBatch = (
-    run: RunScope.handlerRun,
+  let rec loadAtFront = (
+    attempt: HandlerAttempt.t,
+    ~loader: RowsLoader.t,
     ~table: InMemoryTable.Entity.t,
+    ~entityKey,
+    ~hasAwaitedAhead=false,
+    entityId,
+  ) =>
+    switch table->InMemoryTable.Entity.latestChange(entityKey) {
+    | Some(change) => Promise.resolve(change->InMemoryTable.Entity.mapChangeToEntity)
+    | None =>
+      switch loader->RowsLoader.bringRow(~table, ~entityKey, ~hasAwaitedAhead, entityId) {
+      | AtHand => attempt->loadAtFront(~loader, ~table, ~entityKey, entityId)
+      | InRead(read) =>
+        attempt->HandlerAttempt.noteWait
+        attempt
+        ->landedFor(read)
+        ->Promise.then(() => attempt->loadAtFront(~loader, ~table, ~entityKey, entityId))
+      | InReadAhead(landed) =>
+        attempt->HandlerAttempt.noteWait
+        landed->Promise.then(_ =>
+          attempt.isSetAside
+            ? HandlerAttempt.never()
+            : attempt->loadAtFront(~loader, ~table, ~entityKey, ~hasAwaitedAhead=true, entityId)
+        )
+      | exception exn => Promise.reject(exn->toHandlerError)
+      }
+    }
+
+  // The row as far as it is known now: only what the run asks for next depends on
+  // it, so one a batch is about to change will do. It is put in no table.
+  let loadAhead = (
+    {event} as attempt: HandlerAttempt.t,
+    ~ahead: HandlerAttempt.ahead,
+    ~scope,
     ~entityKey,
     entityId,
   ) => {
-    let attempt = run.attempt
-    if attempt.isAbandoned {
-      HandlerAttempt.never()
-    } else {
-      attempt->HandlerAttempt.read(~table, ~entityKey)
-      switch table->InMemoryTable.Entity.latestChange(entityKey) {
+    let {rows} = ahead
+    let {position} = event
+    let runtime = params.hostState->HostState.runtime
+    switch rows->RowsAhead.changed(~entityConfig, ~scope, ~entityKey, ~position) {
+    | Some({entity}) => Promise.resolve(entity)
+    | None =>
+      switch params.hostState
+      ->InMemoryStore.findInMemTable(~entityConfig, ~scope)
+      ->Option.flatMap(table => table->InMemoryTable.Entity.latestChange(entityKey)) {
       | Some(change) => Promise.resolve(change->InMemoryTable.Entity.mapChangeToEntity)
       | None =>
-        switch attempt.rows.bring(attempt, ById({table, entityId}))->Null.toOption {
-        | None => loadFromBatch(run, ~table, ~entityKey, entityId)
-        | Some(pending) =>
-          attempt->HandlerAttempt.noteMissedRead(pending)
-          pending->Promise.then(() => loadFromBatch(run, ~table, ~entityKey, entityId))
-        | exception exn => Promise.reject(exn->RowsLoader.toHandlerError)
+        switch runtime->EntityRow.find(~entityConfig, ~scope, entityId) {
+        | Known(entity) => Promise.resolve(entity)
+        | Unknown =>
+          rows
+          ->RowsAhead.bring(~entityConfig, ~scope, ~entityKey, ~position, entityId)
+          ->Promise.then(isBrought =>
+            if attempt.isSetAside {
+              HandlerAttempt.never()
+            } else if !isBrought || attempt.isAborted || dropsRunsAhead {
+              attempt->abort
+            } else {
+              switch runtime->EntityRow.find(~entityConfig, ~scope, entityId) {
+              | Known(entity) => Promise.resolve(entity)
+              | Unknown => Promise.resolve(None)
+              }
+            }
+          )
+        | exception exn => Promise.reject(exn->toHandlerError)
         }
       }
     }
   }
-  // What the run wrote is looked at once, as it asks: what it writes while the
-  // row is waited for is not what it asked for.
-  let loadByIdIn = (run: RunScope.handlerRun, ~table: InMemoryTable.Entity.t, entityId) => {
-    let entityKey = table.entityIdToKey(entityId)
-    let ownChange = switch run.attempt->HandlerAttempt.writtenIn(~table) {
-    | Some(changes) if !run.attempt.isAbandoned => changes->Utils.Map.get(entityKey)
-    | _ => None
-    }
-    switch ownChange {
-    | Some(change) => Promise.resolve(change->InMemoryTable.Entity.mapChangeToEntity)
-    | None => loadFromBatch(run, ~table, ~entityKey, entityId)
-    }
-  }
-  let loadById = (run: RunScope.handlerRun, entityId: EntityId.t) => {
-    run.attempt->HandlerAttempt.noteAsk
 
-    // No row has no id, and storage would only say so.
-    if entityId->(Utils.magic: EntityId.t => unknown)->EntityFilter.nullish {
+  // The row as the run sees it. What the run wrote is looked at once, as it
+  // asks: what it writes while the row is waited for is not what it asked for.
+  let loadById = ({attempt} as run: RunScope.handlerRun, entityId: EntityId.t) =>
+    if attempt.isSetAside {
+      HandlerAttempt.never()
+    } else if entityId->(Utils.magic: EntityId.t => unknown)->EntityFilter.nullish {
+      // No row has no id, and storage would only say so.
       Promise.resolve(None)
     } else {
-      loadByIdIn(run, ~table=run->tableOf, entityId)->asHandledIfAhead(~run)
+      let entityKey = schema.entityIdToKey(entityId)
+      switch attempt
+      ->HandlerAttempt.writtenOf(~entityConfig)
+      ->Option.flatMap(changes => changes->Utils.Map.get(entityKey)) {
+      | Some(change) => Promise.resolve(change->InMemoryTable.Entity.mapChangeToEntity)
+      | None =>
+        attempt->HandlerAttempt.handled(
+          switch attempt.kind {
+          | Front({loader}) =>
+            attempt->loadAtFront(~loader, ~table=run->tableOf, ~entityKey, entityId)
+          | Ahead(ahead) => attempt->loadAhead(~ahead, ~scope=run->scopeOf, ~entityKey, entityId)
+          },
+        )
+      }
     }
-  }
 
-  // `ownChanges` is what the run had written to the table when it asked.
+  // `ownChanges` is what the run had written of the entity when it asked.
   let rec getWhereWith = (
-    run: RunScope.handlerRun,
+    attempt: HandlerAttempt.t,
+    ~loader: RowsLoader.t,
     ~table: InMemoryTable.Entity.t,
     ~ownChanges: option<Utils.Map.t<string, Change.t<Internal.entity>>>,
     filter: EntityFilter.t,
   ) => {
-    let attempt = run.attempt
-    if attempt.isAbandoned {
-      HandlerAttempt.never()
-    } else {
-      attempt->HandlerAttempt.filtered(~table)
-      let filterKey = filter->EntityFilter.toString(~table=entityConfig.table)
-      if !(table->InMemoryTable.Entity.hasIndex)(filterKey) {
-        table->InMemoryTable.Entity.tryIndexFromLoadedValues(~filter, ~table=entityConfig.table)
-      }
-      switch attempt.rows.filterPending(attempt, ~table, ~filterKey) {
-      | Some(pending) => run->getWhereOnce(pending, ~table, ~ownChanges, filter)
-      | None if (table->InMemoryTable.Entity.hasIndex)(filterKey) =>
-        let held = (table->InMemoryTable.Entity.getUnsafeOnIndex)(filterKey)
-        switch ownChanges {
-        // The run's own writes to the table replace what the batch holds of
-        // the same rows.
-        | Some(ownChanges) =>
-          let matches = filter->EntityFilter.makeMatcher(~table=entityConfig.table)
-          let rows =
-            held->Array.filter(entity =>
-              !(ownChanges->Utils.Map.has(table->InMemoryTable.Entity.getEntityKeyUnsafe(entity)))
-            )
-          ownChanges->Utils.Map.forEach((change, _) =>
-            switch change->InMemoryTable.Entity.mapChangeToEntity {
-            | Some(entity) if matches(entity) => rows->Array.push(entity)->ignore
-            | _ => ()
-            }
+    let filterKey = filter->EntityFilter.toString(~table=schema)
+    if !(table->InMemoryTable.Entity.hasIndex)(filterKey) {
+      table->InMemoryTable.Entity.tryIndexFromLoadedValues(~filter, ~table=schema)
+    }
+    let wait = read => {
+      attempt->HandlerAttempt.noteWait
+      let ownChanges = ownChanges->Option.map(Utils.Map.copy)
+      attempt
+      ->landedFor(read)
+      ->Promise.then(() =>
+        switch attempt.kind {
+        | Ahead(_) if dropsRunsAhead => attempt->abort
+        | _ => attempt->getWhereWith(~loader, ~table, ~ownChanges, filter)
+        }
+      )
+    }
+    switch loader->RowsLoader.filterInFlight(~table, ~filterKey) {
+    | Some(read) => wait(read)
+    | None if (table->InMemoryTable.Entity.hasIndex)(filterKey) =>
+      let held = (table->InMemoryTable.Entity.getUnsafeOnIndex)(filterKey)
+      switch ownChanges {
+      // The run's own writes of the entity replace what the batch holds of
+      // the same rows.
+      | Some(ownChanges) =>
+        let matches = filter->EntityFilter.makeMatcher(~table=schema)
+        let rows =
+          held->Array.filter(entity =>
+            !(ownChanges->Utils.Map.has(table->InMemoryTable.Entity.getEntityKeyUnsafe(entity)))
           )
-          Promise.resolve(rows)
-        | None => Promise.resolve(held)
-        }
-      | None =>
-        switch attempt.rows.bring(attempt, ByFilter({table, filter}))->Null.toOption {
-        | None => getWhereWith(run, ~table, ~ownChanges, filter)
-        | Some(pending) => run->getWhereOnce(pending, ~table, ~ownChanges, filter)
-        }
+        ownChanges->Utils.Map.forEach((change, _) =>
+          switch change->InMemoryTable.Entity.mapChangeToEntity {
+          | Some(entity) if matches(entity) => rows->Array.push(entity)->ignore
+          | _ => ()
+          }
+        )
+        Promise.resolve(rows)
+      | None => Promise.resolve(held)
       }
+    | None =>
+      let isAhead = switch attempt.kind {
+      | Ahead(_) => true
+      | Front(_) => false
+      }
+      wait(loader->RowsLoader.bringFilter(~isAhead, ~table, ~filterKey, filter))
     }
   }
-  and getWhereOnce = (run, pending, ~table, ~ownChanges, filter) => {
-    run.attempt->HandlerAttempt.noteMissedRead(pending)
-    let ownChanges = ownChanges->Option.map(Utils.Map.copy)
-    pending->Promise.then(() => getWhereWith(run, ~table, ~ownChanges, filter))
-  }
-  let getWhereParsed = (run: RunScope.handlerRun, ~table, filter) =>
-    getWhereWith(run, ~table, ~ownChanges=run.attempt->HandlerAttempt.writtenIn(~table), filter)
+  let getWhereParsed = ({attempt} as run: RunScope.handlerRun, filter) =>
+    if attempt.isSetAside {
+      HandlerAttempt.never()
+    } else {
+      let ownChanges = attempt->HandlerAttempt.writtenOf(~entityConfig)
+      attempt->HandlerAttempt.handled(
+        switch attempt.kind {
+        | Front({loader}) =>
+          attempt->getWhereWith(~loader, ~table=run->tableOf, ~ownChanges, filter)
+        | Ahead({filters, isBatchRunning: true}) =>
+          attempt->getWhereWith(~loader=filters, ~table=run->tableOf, ~ownChanges, filter)
+        // There is no table of its batch yet, so the batch has the rows read once
+        // more as it starts: with every filter asked for by then, in few queries.
+        | Ahead({filters, isBatchRunning: false}) =>
+          let scope = run->scopeOf
+          attempt.event.askedFilters =
+            attempt.event.askedFilters->HandlerAttempt.push({
+              HandlerEvent.entityConfig,
+              scope,
+              filter,
+            })
+          let table = filters->RowsLoader.ownTable(~entityConfig, ~scope)
+          attempt->getWhereWith(~loader=filters, ~table, ~ownChanges, filter)
+        },
+      )
+    }
   let getWhere = filter => {
     let run = RunScope.currentHandlerRunOrThrow(~prop)
-    run.attempt->HandlerAttempt.noteAsk
     // Rejecting rather than throwing keeps a bad filter failing only its own
     // call, even when the caller batches several with Promise.all.
-    switch filter->EntityFilter.parseOrThrow(
-      ~entityName=entityConfig.name,
-      ~table=entityConfig.table,
-    ) {
-    | exception exn => Promise.reject(exn->Utils.prettifyExn)
-    | filter => getWhereParsed(run, ~table=run->tableOf, filter)
-    }->asHandledIfAhead(~run)
+    switch filter->EntityFilter.parseOrThrow(~entityName=entityConfig.name, ~table=schema) {
+    | exception exn => run.attempt->HandlerAttempt.handled(Promise.reject(exn->Utils.prettifyExn))
+    | filter => run->getWhereParsed(filter)
+    }
   }
 
   // An onRollback run only reads.
@@ -392,19 +506,29 @@ let makeEntityContext = (params: params, ~entityConfig: Internal.entityConfig) =
   let write = (~op, ~entityId: EntityId.t, ~entity: option<Internal.entity>) => {
     let (run, item) = writingRunOrThrow(~op)
     let attempt = run.attempt
-    if !attempt.isAbandoned {
-      attempt->HandlerAttempt.noteStep
-      let table = run->tableOf
+    if !attempt.isSetAside {
       let chainId = item->Internal.getItemChainId
       let block = ChangeBlock.Block(item->Internal.getItemBlockNumber)
+      let entityKey = schema.entityIdToKey(entityId)
       attempt->HandlerAttempt.write(
-        ~table,
-        ~entityKey=table.entityIdToKey(entityId),
+        ~entityConfig,
+        ~entityKey,
         switch entity {
         | Some(entity) => Set({entityId, entity, chainId, block})
         | None => Delete({entityId, chainId, block})
         },
       )
+      switch attempt.kind {
+      | Ahead({rows}) =>
+        rows->RowsAhead.change(
+          ~entityConfig,
+          ~scope=run->scopeOf,
+          ~entityKey,
+          ~position=attempt.event.position,
+          entity,
+        )
+      | Front(_) => ()
+      }
     }
   }
 
@@ -443,7 +567,7 @@ let makeEntityContext = (params: params, ~entityConfig: Internal.entityConfig) =
             )
           }
         )
-        ->asHandledIfAhead(~run)
+        ->(call => run.attempt->HandlerAttempt.handled(call))
       },
       getOrCreate: entity => {
         let run = RunScope.currentHandlerRunOrThrow(~prop)
@@ -457,7 +581,7 @@ let makeEntityContext = (params: params, ~entityConfig: Internal.entityConfig) =
             entity
           }
         )
-        ->asHandledIfAhead(~run)
+        ->(call => run.attempt->HandlerAttempt.handled(call))
       },
       set,
       deleteUnsafe,
@@ -488,11 +612,10 @@ let makeHandlerContext = (params: params): Internal.handlerContext => {
     )
     ->ignore
 
-  // Lines are held until the batch keeps the run.
   define("log", (run: RunScope.handlerRun) =>
     run
     ->RunScope.handlerLogger
-    ->Logger.asContextLog(~holdLine=RunScope.holdLine)
+    ->Logger.asContextLog(~dropsLine=RunScope.dropsLine)
     ->(Utils.magic: Envio.logger => unknown)
   )
   // Reads the run when called, so a kept `context.effect` is refused once its
@@ -500,7 +623,6 @@ let makeHandlerContext = (params: params): Internal.handlerContext => {
   // batch keeps.
   let effect = (effect: Internal.effect, input) => {
     let run = RunScope.currentHandlerRunOrThrow(~prop="effect")
-    run.attempt->HandlerAttempt.noteAsk
     // Recorded before the call starts: building its cache key can throw.
     // createTestIndexer, the only recorder, never runs onRollback.
     switch (params.hostState->HostState.effectCallRecorder, run.subject) {
@@ -524,7 +646,7 @@ let makeHandlerContext = (params: params): Internal.handlerContext => {
           call->HostState.setEffectCallOutput(output)
           output
         })
-        ->asHandledIfAhead(~run)
+        ->(call => run.attempt->HandlerAttempt.handled(call))
       }
     | _ => params->callEffect(~run, ~caller=None, effect, input)
     }

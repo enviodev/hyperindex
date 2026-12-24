@@ -27,6 +27,14 @@ impl Stores {
         }
     }
 
+    /// How many statements it runs at once.
+    pub(crate) fn connections(&self) -> usize {
+        match self {
+            Stores::Database(storage) => storage.postgres.client.connections(),
+            Stores::Memory(_) => 1,
+        }
+    }
+
     pub(crate) async fn write_batch(
         &self,
         batch: &Batch,

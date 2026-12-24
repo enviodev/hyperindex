@@ -14,6 +14,7 @@ use super::entities::filter::{Compare, FieldShape, Shape};
 use super::entities::value::{Key, KeyRef, Row, Value, number_bits};
 use super::entities::{Changes, Held};
 use crate::config_parsing::indexer_config::ChainIdMode;
+use crate::js_value::JsTape;
 use crate::storage::changes;
 use crate::storage::columnar::{Arena, Column, ColumnKind, ColumnSpec};
 use crate::storage::rows::{Cell, ColumnRead, ReadKind, ResultSet, lay_out};
@@ -57,6 +58,41 @@ fn column_of(field: &Field, mode: ChainIdMode) -> ColumnRead {
     } else {
         ColumnRead::scalar(&field.pg_column, kind)
     }
+}
+
+fn write_cell(tape: &mut JsTape, cell: &Cell<'_>) {
+    match cell {
+        Cell::Null => tape.null(),
+        Cell::Bool(flag) => tape.bool(*flag),
+        Cell::Num(number) | Cell::Timestamp(number) => tape.num(*number),
+        Cell::Str(text) => tape.str(text),
+        Cell::Bytes(bytes) => tape.bytes(bytes),
+        Cell::Arr(items) => {
+            tape.arr(items.len());
+            for item in items {
+                write_cell(tape, item);
+            }
+        }
+    }
+}
+
+/// The row's values, one per field, for JavaScript to build the entity from.
+pub(crate) fn write_row(tape: &mut JsTape, row: &Held<StagedChanges>) -> Result<()> {
+    match row {
+        Held::Staged { changes, index } => {
+            tape.arr(changes.entity.fields.len());
+            for cell in changes.cells(*index) {
+                write_cell(tape, &cell?);
+            }
+        }
+        Held::Read(row) => {
+            tape.arr(row.len());
+            for value in row.iter() {
+                write_cell(tape, &cell_of(value));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// What reads back for each column of the entity's rows: its fields, then the

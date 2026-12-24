@@ -20,9 +20,9 @@ use crate::engine::chain::{is_progress_in_reorg_threshold, log_notice};
 use crate::engine::checkpoints::SafeCheckpointTracking;
 use crate::engine::commits::{CheckpointIds, Sequence};
 use crate::engine::history::HistoryPolicy;
-use crate::engine::host::{FoundRows, Host, HostAnswer, HostRequest, RowsToRead, RuntimeActivity};
+use crate::engine::host::{Host, HostAnswer, HostRequest, RowsToRead, RuntimeActivity};
 use crate::engine::state::{ChainStart, ChainState};
-use crate::engine::{CommitSettings, Engine, EngineParts, ProcessingSettings};
+use crate::engine::{BATCHES_AHEAD, CommitSettings, Engine, EngineParts, ProcessingSettings};
 use crate::fetching::chain::Chain;
 use crate::fetching::chain_parts::{ChainFetchParams, ContractStartBlock, make_chain_parts};
 use crate::fetching::fetch_state::EventRegistration;
@@ -31,6 +31,7 @@ use crate::fetching::source_manager_js::{SourceTiming, timing};
 use crate::indexer::registration::{ChainInputs, CompiledRegistrations, RegistrationNames};
 use crate::js_number::{chain_id_from_js, checkpoint_id_from_js, u64_to_js};
 use crate::js_thread::{JsCallback, JsThread, run_woken};
+use crate::js_value::JsTape;
 use crate::logger::Logger;
 use crate::sources::data_source::DataSource;
 use crate::sources::simulate::{
@@ -278,6 +279,12 @@ impl Indexer {
                 keep_process_alive,
                 exit_after_first_event_block: config.exit_after_first_event_block,
                 target_buffer_size: config.target_buffer_size,
+                // JavaScript is handed none of a store that is memory: every row
+                // is at hand there, and running ahead gains nothing.
+                items_ahead: match &stores {
+                    Stores::Database(_) => config.batch_size.saturating_mul(BATCHES_AHEAD),
+                    Stores::Memory(_) => 1,
+                },
             },
             hold_realtime: config.hold_realtime,
             logger: logger.bind(Vec::new()),
@@ -350,20 +357,13 @@ impl Indexer {
             .map_err(to_napi)
     }
 
-    /// The rows of an entity by id that need no storage, answered at once.
-    /// `items` are the batch's items whose runs asked for each id, -1 for a run
-    /// of an onRollback: what a handler asks for, the next batch has.
-    #[napi]
-    pub fn find_rows(
-        &self,
-        entity: u32,
-        chain_id: Option<i64>,
-        ids: Vec<String>,
-        items: Vec<i32>,
-    ) -> napi::Result<FoundRows> {
+    /// The row by id where memory knows it: undefined where only storage can
+    /// say, null where there is none, its values in field order otherwise.
+    #[napi(ts_return_type = "undefined | null | unknown[]")]
+    pub fn find_row(&self, entity: u32, chain_id: Option<i64>, id: String) -> napi::Result<JsTape> {
         let chain_id = chain_id.map(chain_id_from_js).transpose()?;
         self.engine()?
-            .find_rows(entity, chain_id, &ids, &items)
+            .find_row(entity, chain_id, &id)
             .map_err(to_napi)
     }
 
@@ -374,6 +374,22 @@ impl Indexer {
     #[napi]
     pub fn read_rows(&self, read: u32, reads: Vec<RowsToRead>) -> napi::Result<()> {
         self.engine()?.start_read(read, reads);
+        Ok(())
+    }
+
+    /// Reads the rows by id that runs ahead of the front ask for into memory,
+    /// where `findRow` finds them once a `RowsBrought` request names `read`.
+    /// Several can be asked for at once, and those of a lower `position` go first.
+    #[napi]
+    pub fn bring_rows(&self, read: u32, position: i64, rows: RowsToRead) -> napi::Result<()> {
+        self.engine()?
+            .want_rows(read, position.cast_unsigned(), rows)
+    }
+
+    /// The front waits for the rows asked for up to `position`.
+    #[napi]
+    pub fn hurry_rows(&self, position: i64) -> napi::Result<()> {
+        self.engine()?.hurry_rows(position.cast_unsigned());
         Ok(())
     }
 

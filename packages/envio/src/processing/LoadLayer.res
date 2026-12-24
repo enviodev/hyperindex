@@ -163,15 +163,21 @@ let rec executeWithRateLimit = (
   promises->Promise.all->Utils.Promise.ignoreValue
 }
 
-// A call asked for by a run started ahead makes one attempt: its input may be
-// made of rows an earlier event is about to change, and never work. A failed
-// one aborts the runs ahead waiting on it. A run in order retries a read until
-// an attempt returns, waiting on the backoff and taking a rate-limit slot per
-// attempt.
+// Whether no rollback came since the call started. What one from before a
+// rollback returned may be about blocks that were taken back.
+let isCurrent = (loadManager: LoadManager.t, ~hostState) =>
+  hostState->HostState.loadManager === loadManager
+
+// The first call of an event for an input makes one attempt: its failure is
+// forgiven, and aborts the runs waiting on it. That of a run ahead of the front
+// may be made of rows an earlier event is about to change, and never work. A later
+// call retries a read until an attempt returns, waiting on the backoff and taking
+// a rate-limit slot per attempt.
 let rec runCall = (
   arg: Internal.effectArgs,
   ~effect: Internal.effect,
   ~inMemTable: EffectState.effectCacheInMemTable,
+  ~loadManager,
   ~hostState,
   ~onOutput,
   ~onError,
@@ -182,17 +188,19 @@ let rec runCall = (
   runAttempt(~effect, ~arg, ~inMemTable, ~clock)->Promise.then(outcome =>
     switch outcome {
     | Returned({output, shouldCache}) =>
-      inMemTable->InMemoryStore.setEffectOutput(
-        ~chainId=arg.chainId,
-        ~block=arg.block,
-        ~cacheKey=arg.cacheKey,
-        ~output,
-        ~shouldCache,
-      )
+      if loadManager->isCurrent(~hostState) {
+        inMemTable->InMemoryStore.setEffectOutput(
+          ~chainId=arg.chainId,
+          ~block=arg.block,
+          ~cacheKey=arg.cacheKey,
+          ~output,
+          ~shouldCache,
+        )
+      }
       onOutput(~inputKey=arg.cacheKey, ~output)
       Promise.resolve()
-    | Failed(_) if arg.isAhead =>
-      // The effect's own error is not kept: the run in order calls again and
+    | Failed(_) if arg.makesOneAttempt =>
+      // The effect's own error is not kept: the run after it calls again and
       // reports it if it fails there too.
       onError(~inputKey=arg.cacheKey, ~exn=PreloadAbort.error)
       Promise.resolve()
@@ -232,6 +240,7 @@ let rec runCall = (
                 arg->runCall(
                   ~effect,
                   ~inMemTable,
+                  ~loadManager,
                   ~hostState,
                   ~onOutput,
                   ~onError,
@@ -253,7 +262,6 @@ let rec runCall = (
 }
 
 let loadEffect = (
-  ~loadManager,
   ~effect: Internal.effect,
   ~effectArgs: Internal.effectArgs,
   ~scope: Internal.chainScope,
@@ -261,6 +269,7 @@ let loadEffect = (
   ~shouldGroup,
 ) => {
   let effectName = effect.name
+  let loadManager = hostState->HostState.loadManager
   let inMemTable = hostState->InMemoryStore.getEffectInMemTable(~effect, ~scope)
   let table = inMemTable.table
   let tableName = table.tableName
@@ -296,15 +305,21 @@ let loadEffect = (
         []
       }
 
+      let argByKey = Map.fromArray(args->Array.map(arg => (arg.cacheKey, arg)))
       dbEntities->Array.forEach(dbEntity => {
         try {
           let output = dbEntity.output->S.parseOrThrow(outputSchema)
           idsFromCache->Utils.Set.add(dbEntity.id)->ignore
-          inMemTable->InMemoryStore.initEffectOutputFromDb(
-            ~chainId=effectArgs.chainId,
-            ~cacheKey=dbEntity.id,
-            ~output,
-          )
+          if loadManager->isCurrent(~hostState) {
+            let {chainId, block, makesOneAttempt}: Internal.effectArgs =
+              argByKey->Map.get(dbEntity.id)->Option.getOr(effectArgs)
+            inMemTable->InMemoryStore.initEffectOutputFromDb(
+              ~chainId,
+              ~block=makesOneAttempt ? block : LoadedFromDb,
+              ~cacheKey=dbEntity.id,
+              ~output,
+            )
+          }
           onOutput(~inputKey=dbEntity.id, ~output)
         } catch {
         | S.Raised(error) =>
@@ -341,7 +356,8 @@ let loadEffect = (
         await executeWithRateLimit(
           ~effectArgs=argsToCall,
           ~inMemTable,
-          ~call=arg => arg->runCall(~effect, ~inMemTable, ~hostState, ~onOutput, ~onError),
+          ~call=arg =>
+            arg->runCall(~effect, ~inMemTable, ~loadManager, ~hostState, ~onOutput, ~onError),
           ~isFromQueue=false,
         )
       }

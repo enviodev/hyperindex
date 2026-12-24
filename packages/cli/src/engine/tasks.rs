@@ -13,7 +13,7 @@
 
 use std::collections::VecDeque;
 
-use super::batch::{Batch, ChainBeforeBatch, Prebuild};
+use super::batch::{Batch, ChainBeforeBatch, Prebuilding};
 use super::commits::Commit;
 use super::contract_register::ContractRegisterRun;
 use super::history::HistoryPolicy;
@@ -106,7 +106,9 @@ pub(crate) enum Task {
     /// Run a batch's handlers in JavaScript. Answered with `BatchRan`.
     RunBatch(Box<BatchRun>),
     /// Build the next batch's first items while this one's handlers run.
-    Prebuild(Prebuild),
+    /// Builds a batch's items ahead, to be handed to JavaScript ahead.
+    /// Answered `Prebuilt`.
+    Prebuild(Prebuilding),
     /// Tell the supervisor this process arrived at the head.
     TellArrivedAtHead,
     /// Tell JavaScript the run is over.
@@ -151,6 +153,7 @@ pub(crate) enum Outcome {
     EventLoopTurned,
     /// `Err(None)`: the run stopped.
     BatchBuilt(Result<Batch, Option<String>>),
+    Prebuilt,
     /// `Err(None)`: the run stopped.
     BatchRan(Result<Box<BatchRan>, Option<String>>),
     /// A chain's sources saw a block above its known height.
@@ -233,6 +236,7 @@ impl IndexerState {
             }
             Outcome::EventLoopTurned => self.turned_event_loop(lent),
             Outcome::BatchBuilt(built) => self.built_batch(lent, built),
+            Outcome::Prebuilt => self.prebuild(lent),
             Outcome::BatchRan(ran) => self.ran_batch(lent, ran),
             Outcome::Wrote(result) => self.apply_write(lent, result),
             Outcome::Pruned(timings) => self.apply_prune(lent, timings),
@@ -326,6 +330,7 @@ pub(super) mod tests {
             keep_process_alive: false,
             exit_after_first_event_block: false,
             target_buffer_size: 300_000.,
+            items_ahead: 1,
         }
     }
 
@@ -414,6 +419,7 @@ pub(super) mod tests {
             false,
             CheckpointIds::new(Sequence::PerChain, Frontier::new()),
             EntityRows::new(0, false, false),
+            1,
         )
     }
 

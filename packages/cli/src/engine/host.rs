@@ -45,10 +45,22 @@ pub struct ProgressedChain {
     pub total_events_processed: f64,
 }
 
-#[napi(object, object_from_js = false)]
-pub struct ChainItems {
-    pub chain_id: i64,
-    pub items: BuiltItems,
+/// A chain's items of a batch.
+#[napi(discriminant = "kind", object_from_js = false)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "made once per batch and moved straight into JavaScript"
+)]
+pub enum ChainItems {
+    Built {
+        chain_id: i64,
+        items: BuiltItems,
+    },
+    /// Handed over ahead of the batch, as the chunk of `HandOverAhead`.
+    InChunk {
+        chain_id: i64,
+        chunk: u32,
+    },
 }
 
 /// The checkpoint a rollback's restored rows are stamped with, for a chain
@@ -75,22 +87,8 @@ pub struct BatchToRun {
     /// The chains whose rows keep history in this batch. A row of any other is
     /// staged once, as the batch leaves it.
     pub history_chain_ids: Vec<i64>,
-    /// The rows its handlers are known to read by id.
-    pub rows: Vec<RowsOfBatch>,
-    /// What storage was asked for them.
-    pub storage_reads: Vec<StorageRead>,
     /// Every chain is ready: what `context.chain` says.
     pub is_realtime: bool,
-}
-
-/// Of the rows of an entity within one chain scope a batch was handed over
-/// with, the ids no handler read.
-#[napi(object, object_to_js = false)]
-pub struct UnreadRows {
-    pub entity: u32,
-    /// The scope's chain, for a per-chain entity.
-    pub chain_id: Option<i64>,
-    pub ids: Vec<String>,
 }
 
 /// One entity's changes within one chain scope, staged.
@@ -128,27 +126,6 @@ pub struct ChainBlock {
     pub block_number: i64,
 }
 
-/// What `findRows` found without storage.
-#[napi(object, object_from_js = false)]
-pub struct FoundRows {
-    /// The rows of the ids that have one. None when none does.
-    pub rows: Option<QueryResult>,
-    /// The ids, by position, only storage can answer. An id neither here nor
-    /// among the rows has none.
-    pub unknown: Vec<u32>,
-}
-
-/// Rows of an entity within one chain scope a batch is handed over with.
-#[napi(object, object_from_js = false)]
-pub struct RowsOfBatch {
-    pub entity: u32,
-    /// The scope's chain, for a per-chain entity.
-    pub chain_id: Option<i64>,
-    pub rows: QueryResult,
-    /// The ids looked for that have no row.
-    pub absent: Vec<String>,
-}
-
 /// When a read of storage ran.
 #[derive(Clone, Copy)]
 #[napi(object, object_from_js = false)]
@@ -157,23 +134,19 @@ pub struct ReadTime {
     pub seconds: f64,
 }
 
+/// The rows a read by id brought into memory.
+#[napi(object, object_from_js = false)]
+pub struct BroughtRows {
+    pub count: u32,
+    pub time: ReadTime,
+}
+
 /// Why storage refused a read.
 #[napi(object, object_from_js = false)]
 pub struct Refusal {
     /// The read it refused.
     pub message: String,
     pub reason: String,
-}
-
-/// One read of an entity's rows by id, for its metrics.
-#[napi(object, object_from_js = false)]
-pub struct StorageRead {
-    pub entity: u32,
-    /// The scope's chain, for a per-chain entity.
-    pub chain_id: Option<i64>,
-    pub ids: u32,
-    pub rows: u32,
-    pub time: ReadTime,
 }
 
 /// The rows of an entity within one chain scope a rollback changed.
@@ -199,14 +172,19 @@ pub struct RowsToRead {
 /// What processing asks of JavaScript. One with a `request` waits for
 /// `Runtime.answer` with it.
 #[napi(discriminant = "kind", object_from_js = false)]
-#[expect(
-    clippy::large_enum_variant,
-    reason = "made once per request and moved straight into JavaScript"
-)]
 pub enum HostRequest {
     /// Run the batch's handlers and stage what they changed. Answered
     /// `BatchDone`.
     RunBatch { request: u32, batch: BatchToRun },
+    /// The items of a batch of the chain to come, once those of the chunk
+    /// `follows` ran, or next: a batch that runs them names them by `chunk`.
+    /// What was handed over after `follows` before is not to run. Not answered.
+    HandOverAhead {
+        chunk: u32,
+        follows: Option<u32>,
+        chain_id: i64,
+        items: BuiltItems,
+    },
     /// The rows `readRows` asked for as `read`, one result per read, in its
     /// order, with the time each took: what earlier batches wrote, committed
     /// or not. Or `refusal`, why storage refused one of them. Not answered.
@@ -215,6 +193,16 @@ pub enum HostRequest {
         rows: Vec<QueryResult>,
         times: Vec<ReadTime>,
         refusal: Option<Refusal>,
+    },
+    /// The rows `bringRows` asked for as each of `reads` are in memory, all read
+    /// by one query for `ids` rows of an entity. Storage refused them when
+    /// `brought` is absent. Not answered.
+    RowsBrought {
+        reads: Vec<u32>,
+        entity: u32,
+        chain_id: Option<i64>,
+        ids: u32,
+        brought: Option<BroughtRows>,
     },
     /// Run the contractRegister handlers of these items. Answered
     /// `Registrations`.
@@ -267,11 +255,14 @@ pub enum HostRequest {
 
 /// JavaScript's answer to a request.
 #[napi(discriminant = "kind", object_to_js = false)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "made once per request and moved straight out of JavaScript"
+)]
 pub enum HostAnswer {
     Done,
     BatchDone {
         staged: StagedBatch,
-        unread_rows: Vec<UnreadRows>,
     },
     Registrations {
         registrations: Vec<AddressRegistration>,

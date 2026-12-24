@@ -3,19 +3,18 @@
 //! work drop, and each chain's fetch and processing state. Fetching keeps
 //! none: it plans, executes and applies on what the engine lends it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 
 use super::batch::{Batch, Prebuilt};
-use super::batch_rows::RunningBatch;
 use super::checkpoints::SafeCheckpointTracking;
 use super::commits::{CheckpointIds, Commit, CommitQueue, PendingRollback, StagedPart};
 use super::entities::EntityRows;
 use super::entity_rows::StagedChanges;
-use super::host::{RuntimeActivity, StorageRead};
-use super::learned_reads::LearnedReads;
+use super::host::RuntimeActivity;
 use super::process::Processing;
 use super::prune::PruneSchedule;
 use super::rollback::RolledBack;
+use super::row_loader::RowLoader;
 use super::tasks::{Lent, Tasks};
 use super::write::Writer;
 use crate::fetching::chain::{Chain, FetchCounters, ProcessingFacts};
@@ -275,7 +274,9 @@ pub(crate) struct ChainState {
     pub(crate) ready_at: Option<f64>,
     /// Being finished stays true for the rest of the run, and is said once.
     pub(crate) reported_finished: bool,
-    pub(crate) prebuilt: Option<Prebuilt>,
+    /// Items built ahead for the chain's next batches, each after the one
+    /// before.
+    pub(crate) prebuilt: VecDeque<Prebuilt>,
     pub(crate) counters: ChainCounters,
 }
 
@@ -301,7 +302,7 @@ impl ChainState {
             is_progress_at_head: false,
             ready_at: start.ready_at,
             reported_finished: false,
-            prebuilt: None,
+            prebuilt: VecDeque::new(),
             counters: ChainCounters::default(),
         }
     }
@@ -348,10 +349,10 @@ pub(crate) struct IndexerState {
     pub(crate) chains: Vec<ChainState>,
     /// The entity rows handlers read, kept between batches.
     pub(crate) entities: EntityRows<StagedChanges>,
-    pub(crate) learned_reads: LearnedReads,
-    pub(super) running: RunningBatch,
-    /// What reading ahead for the next batch took, for its metrics.
-    pub(crate) storage_reads: Vec<StorageRead>,
+    /// The rows runs ahead of the front ask for.
+    pub(super) row_loader: RowLoader,
+    /// Numbers the chunks of items handed to JavaScript ahead of their batch.
+    pub(super) next_chunk: u32,
     /// Queued by `handle`, handed out by `poll_task`.
     pub(super) tasks: Tasks,
 }
@@ -365,6 +366,7 @@ impl IndexerState {
         hold_realtime: bool,
         checkpoint_ids: CheckpointIds,
         entities: EntityRows<StagedChanges>,
+        connections: usize,
     ) -> IndexerState {
         let is_realtime = !chains.is_empty() && chains.iter().all(ChainState::is_ready);
         IndexerState {
@@ -387,9 +389,8 @@ impl IndexerState {
             counters: RunCounters::default(),
             chains,
             entities,
-            learned_reads: LearnedReads::default(),
-            running: RunningBatch::default(),
-            storage_reads: Vec::new(),
+            row_loader: RowLoader::new(connections),
+            next_chunk: 0,
             tasks: Tasks::default(),
         }
     }

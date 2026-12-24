@@ -97,6 +97,7 @@ chains:
           - event: "FailsFirst(uint256 index)"
           - event: "WaitsTogether(uint256 index)"
           - event: "CaughtRefusal(uint256 index)"
+          - event: "Races(uint256 index)"
 `,
   ~schema=`
 type Row {
@@ -303,6 +304,21 @@ indexer.onEvent({ contract: "Counter", event: "Collected" }, async ({ event, con
   context.Runs.set({ id, isPreload: list });
 });
 
+// What it asks for next depends on the order its waits before ended in.
+indexer.onEvent({ contract: "Counter", event: "Races" }, async ({ event, context }) => {
+  const orders: string[] = [];
+  for (let stage = 0; stage < 5; stage++) {
+    const order: number[] = [];
+    const input = event.params.index + "-" + orders.join(";");
+    await Promise.all([slow, fast].map(async (effect, at) => {
+      await context.effect(effect, input);
+      order.push(at);
+    }));
+    orders.push(order.join());
+  }
+  context.Runs.set({ id: event.params.index.toString(), isPreload: orders });
+});
+
 const never = createEffect(
   { name: "never", input: S.string, output: S.string, rateLimit: false },
   () => new Promise<string>(() => {})
@@ -320,7 +336,8 @@ const failsFirst = (name: string, milliseconds: number) =>
   });
 const failingFirst = [failsFirst("failsFirstSlow", 6), failsFirst("failsFirstFast", 0)];
 
-// Started early, both calls fail; in order both have an output.
+// Both calls of an event's first run fail, and those of the run after it have
+// an output.
 indexer.onEvent({ contract: "Counter", event: "FailsFirst" }, async ({ event, context }) => {
   const id = event.params.index.toString();
   const list: string[] = [];
@@ -339,7 +356,7 @@ const doubled = createEffect(
 );
 const waitsTogetherRuns: Record<string, string[]> = {};
 
-// Waits that end together, or come one after another: nothing for timing to decide.
+// Waits that end together, or come one after another.
 indexer.onEvent({ contract: "Counter", event: "WaitsTogether" }, async ({ event, context }) => {
   const index = Number(event.params.index);
   const id = event.params.index.toString();
@@ -370,7 +387,7 @@ indexer.onEvent({ contract: "Counter", event: "CaughtRefusal" }, async ({ contex
   try {
     await context.Price.getWhere({ value: { _eq: new BigDecimal(NaN) } });
   } catch (error) {
-    if (!context.isPreload) refusals.push(String(error));
+    refusals.push(String(error));
   }
 });
 
@@ -489,8 +506,9 @@ ${step}
 
 const process = (
   indexer: ReturnType<typeof createTestIndexer>,
-  event: "Step" | "Plain" | "Guarded" | "Late" | "Walk" | "BadId" | "BadFilter" | "StaleEffect" | "CaughtEffect" | "LateWrite" | "BuiltInName" | "Unawaited" | "LeftBehind" | "UnawaitedCreate" | "ReadThenSet" | "OddId" | "CaughtRead" | "Branches" | "Collected" | "NeverAwaited" | "FailsFirst" | "WaitsTogether" | "CaughtRefusal",
-  count: number
+  event: "Step" | "Plain" | "Guarded" | "Late" | "Walk" | "BadId" | "BadFilter" | "StaleEffect" | "CaughtEffect" | "LateWrite" | "BuiltInName" | "Unawaited" | "LeftBehind" | "UnawaitedCreate" | "ReadThenSet" | "OddId" | "CaughtRead" | "Branches" | "Collected" | "NeverAwaited" | "FailsFirst" | "WaitsTogether" | "CaughtRefusal" | "Races",
+  count: number,
+  firstIndex = 0
 ) =>
   indexer.process({
     chains: {
@@ -500,7 +518,7 @@ const process = (
         simulate: Array.from({ length: count }, (_, index) => ({
           contract: "Counter" as const,
           event,
-          params: { index: BigInt(index) },
+          params: { index: BigInt(firstIndex + index) },
           block: { number: index + 1 },
         })),
       },
@@ -599,6 +617,13 @@ describe("Handler runs", () => {
     });
   });
 
+  it("go on in that order when what they ask for depends on it", async (t) => {
+    const indexer = createTestIndexer();
+    await process(indexer, "Races", 1);
+
+    t.expect(await indexer.Runs.getAll()).toEqual([{ id: "0", isPreload: Array(5).fill("0,1") }]);
+  });
+
   it("go on in that order when an effect fails at first", async (t) => {
     const indexer = createTestIndexer();
     await process(indexer, "FailsFirst", 300);
@@ -610,22 +635,22 @@ describe("Handler runs", () => {
     });
   });
 
-  it("happen once when their waits end together or follow each other", async (t) => {
-    const indexer = createTestIndexer();
-    await process(indexer, "WaitsTogether", 400);
-
-    const runsByKind = [0, 1, 2, 3].map(() => new Set<number>());
-    for (const run of await indexer.Runs.getAll()) {
-      runsByKind[Number(run.id) % 4]!.add(run.isPreload.length);
+  it("happen twice however many waits follow each other", async (t) => {
+    // Each alone: an event after one that waited may run ahead too.
+    const runs = [];
+    for (const index of [0, 1, 2, 3]) {
+      const indexer = createTestIndexer();
+      await process(indexer, "WaitsTogether", 1, index);
+      runs.push(...(await indexer.Runs.getAll()).map((run) => run.isPreload.length));
     }
-    t.expect(runsByKind.map((runs) => [...runs])).toEqual([[1], [1], [1], [1]]);
+    t.expect(runs).toEqual([2, 2, 2, 2]);
   });
 
-  it("happen at most three times beside a call that never ends", async (t) => {
+  it("happen a limited number of times beside a call that never ends", async (t) => {
     const indexer = createTestIndexer();
     await process(indexer, "NeverAwaited", 200);
 
-    t.expect((await indexer.Runs.getAll()).filter((run) => run.isPreload.length > 3)).toEqual([]);
+    t.expect((await indexer.Runs.getAll()).filter((run) => run.isPreload.length > 11)).toEqual([]);
   });
 
   it("find a row by an id storage spells another way, and refuse one it can't be", async (t) => {

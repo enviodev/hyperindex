@@ -24,16 +24,8 @@ module Entity = {
   type t = {
     entityConfig: Internal.entityConfig,
     scope: Internal.chainScope,
-    // The position, among the runs its batch kept, of the last one that
-    // wrote each row: a run started before it that read the row is stale.
-    keptAt: Utils.Map.t<string, int>,
-    // The same for any row of the table, which a getWhere reads.
-    mutable tableKeptAt: int,
     // Keys every id dict and Set below; see Table.table.
     entityIdToKey: EntityId.t => string,
-    // The rows the batch came with, until a handler reads them by id: what is
-    // left tells Rust which it needn't have brought.
-    unread: Utils.Map.t<string, Change.t<Internal.entity>>,
     // The batch's rows: what it loaded and what its handlers set. Rust keeps
     // them past the batch. A Map, not a dict: the table takes a fresh id per
     // write, which keeps an object in dictionary mode, where inserting and
@@ -77,10 +69,7 @@ module Entity = {
   let make = (~entityConfig: Internal.entityConfig, ~scope, ~keepsEveryChange): t => {
     entityConfig,
     scope,
-    keptAt: Utils.Map.make(),
-    tableKeptAt: -1,
     entityIdToKey: entityConfig.table.entityIdToKey,
-    unread: Utils.Map.make(),
     latestEntityChangeById: Utils.Map.make(),
     unstagedIds: Utils.Set.make(),
     keepsEveryChange,
@@ -175,43 +164,26 @@ module Entity = {
     inMemTable.unstagedIds->Utils.Set.add(entityKey)->ignore
   }
 
-  // A row read is no change of the batch's, so it is neither history nor dirty.
-  let loadedChange = (~entityId, ~entity: option<Internal.entity>): Change.t<Internal.entity> => {
-    let chainId = Change.noChainId
-    switch entity {
-    | Some(entity) => Set({entityId, entity, chainId, block: LoadedFromDb})
-    | None => Delete({entityId, chainId, block: LoadedFromDb})
-    }
-  }
-
-  // Seeds an entity a read returned, unless the table already has it.
+  // Seeds an entity a read returned, unless the table already has it. A row read
+  // is no change of the batch's, so it is neither history nor dirty.
   let initValue = (inMemTable: t, ~entityId: EntityId.t, ~entity: option<Internal.entity>) => {
     let entityKey = inMemTable.entityIdToKey(entityId)
     if !(inMemTable.latestEntityChangeById->Utils.Map.has(entityKey)) {
-      inMemTable->storeLatest(~entityKey, loadedChange(~entityId, ~entity))
+      let chainId = Change.noChainId
+      inMemTable->storeLatest(
+        ~entityKey,
+        switch entity {
+        | Some(entity) => Set({entityId, entity, chainId, block: LoadedFromDb})
+        | None => Delete({entityId, chainId, block: LoadedFromDb})
+        },
+      )
     }
   }
-
-  // Seeds an entity the batch came with, before any run.
-  let bring = (inMemTable: t, ~entityId: EntityId.t, ~entity: option<Internal.entity>) =>
-    inMemTable.unread
-    ->Utils.Map.set(inMemTable.entityIdToKey(entityId), loadedChange(~entityId, ~entity))
-    ->ignore
 
   // The row as the batch has it. None when it has neither the row nor that
   // there is none.
   let latestChange = (inMemTable: t, entityKey) =>
-    switch inMemTable.latestEntityChangeById->Utils.Map.get(entityKey) {
-    | Some(_) as change => change
-    | None =>
-      switch inMemTable.unread->Utils.Map.get(entityKey) {
-      | Some(change) as brought =>
-        inMemTable.unread->Utils.Map.delete(entityKey)->ignore
-        inMemTable->storeLatest(~entityKey, change)
-        brought
-      | None => None
-      }
-    }
+    inMemTable.latestEntityChangeById->Utils.Map.get(entityKey)
 
   let mapChangeToEntity = (change: Change.t<Internal.entity>) =>
     switch change {

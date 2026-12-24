@@ -23,11 +23,9 @@ pub(crate) mod commits;
 pub(crate) mod entities;
 pub(crate) mod history;
 pub(crate) mod host;
-pub(crate) mod learned_reads;
 pub(crate) mod state;
 
 mod batch_executor;
-mod batch_rows;
 mod chain_meta;
 mod commit_executor;
 mod contract_register;
@@ -41,6 +39,7 @@ mod process;
 mod prune;
 mod rollback;
 mod rollback_executor;
+mod row_loader;
 #[cfg(test)]
 mod simulation;
 mod tasks;
@@ -108,7 +107,13 @@ pub(crate) struct ProcessingSettings {
     pub(crate) exit_after_first_event_block: bool,
     /// Indexer-wide fetch buffer pool (item count), shared across all chains.
     pub(crate) target_buffer_size: f64,
+    /// Items built ahead of their batches, before the next are left to wait.
+    pub(crate) items_ahead: u32,
 }
+
+/// Batches handed to JavaScript ahead of the one that runs, for its handlers to
+/// find out what they need while the front waits.
+pub(crate) const BATCHES_AHEAD: u32 = 3;
 
 /// What an object of the in-memory objects target is taken to weigh, for the
 /// entity rows, which are kept by the memory they take: most are far lighter
@@ -192,9 +197,14 @@ impl Engine {
         let (chains, chain_states): (Vec<Chain>, Vec<ChainState>) = chains.into_iter().unzip();
         let shaped_entities = entity_reads::shaped_entities(commit.stores.schema())?;
         let entities = EntityRows::new(
-            commit
-                .in_memory_objects_target
-                .saturating_mul(IN_MEMORY_OBJECT_BYTES),
+            std::env::var("X_ROWS_BUDGET")
+                .ok()
+                .and_then(|bytes| bytes.parse().ok())
+                .unwrap_or_else(|| {
+                    commit
+                        .in_memory_objects_target
+                        .saturating_mul(IN_MEMORY_OBJECT_BYTES)
+                }),
             matches!(commit.stores, crate::storage::stores::Stores::Memory(_)),
             // No chain committed a checkpoint: no batch wrote to storage.
             checkpoint_ids
@@ -202,7 +212,13 @@ impl Engine {
                 .values()
                 .all(|&checkpoint_id| checkpoint_id == 0),
         );
-        let mut state = IndexerState::new(chain_states, hold_realtime, checkpoint_ids, entities);
+        let mut state = IndexerState::new(
+            chain_states,
+            hold_realtime,
+            checkpoint_ids,
+            entities,
+            commit.stores.connections(),
+        );
         if state.is_realtime() {
             for chain in &chains {
                 chain.source_manager.start_in_realtime();

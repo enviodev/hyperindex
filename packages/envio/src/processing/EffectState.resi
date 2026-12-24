@@ -17,6 +17,7 @@ type cacheEntry = {
   output: Internal.effectOutput,
   chainId: ChainId.t,
   block: ChangeBlock.t,
+  isReadFromDb: bool,
 }
 
 type effectCacheInMemTable = {

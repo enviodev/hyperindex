@@ -6,6 +6,7 @@ let effectContextForTest = () => {
   context->RunScope.attachEffectRun({
     caller: %raw(`undefined`),
     effectName: "test",
+    isForgiven: false,
     sawAbort: false,
   })
   context
@@ -55,7 +56,6 @@ describe("LoadLayer effect cache", () => {
     "Returns None (not the Some(None) sentinel) on a cache hit for an optional output that resolved to None",
     async t => {
       let storageMock = MockStorage.make([#loadOrThrow])
-      let loadManager = LoadManager.make()
       let hostState = TestHostState.make(~storage=storageMock.storage, ~config)
 
       let callCount = ref(0)
@@ -75,11 +75,10 @@ describe("LoadLayer effect cache", () => {
 
       let callEffect = () =>
         LoadLayer.loadEffect(
-          ~loadManager,
           ~effect,
           ~effectArgs={
             input: "test"->(Utils.magic: string => Internal.effectInput),
-            isAhead: true,
+            makesOneAttempt: true,
             makeContext: effectContextForTest,
             cacheKey: "test",
             chainId: 1337->ChainId.fromInt,
@@ -101,14 +100,13 @@ describe("LoadLayer effect cache", () => {
 })
 
 describe("LoadLayer effect scope isolation", () => {
-  let makeCaller = (~effect, ~loadManager, ~hostState) =>
+  let makeCaller = (~effect, ~hostState) =>
     (~scope, ~input) =>
       LoadLayer.loadEffect(
-        ~loadManager,
         ~effect,
         ~effectArgs={
           input: input->(Utils.magic: string => Internal.effectInput),
-          isAhead: true,
+          makesOneAttempt: true,
           makeContext: effectContextForTest,
           cacheKey: input,
           chainId: 1337->ChainId.fromInt,
@@ -121,7 +119,6 @@ describe("LoadLayer effect scope isolation", () => {
 
   Async.it("Deduplicates the same input within a chain but re-runs it across chains", async t => {
     let storageMock = MockStorage.make([#loadOrThrow])
-    let loadManager = LoadManager.make()
     let hostState = TestHostState.make(~storage=storageMock.storage, ~config)
 
     let callCount = ref(0)
@@ -140,7 +137,7 @@ describe("LoadLayer effect scope isolation", () => {
       },
     )->(Utils.magic: Envio.effect<string, string> => Internal.effect)
 
-    let call = makeCaller(~effect, ~loadManager, ~hostState)
+    let call = makeCaller(~effect, ~hostState)
 
     // Two concurrent calls, same input, same chain -> handler runs once.
     let chain1 = await Promise.all([
@@ -162,7 +159,6 @@ describe("LoadLayer effect scope isolation", () => {
 
   Async.it("Shares one cache across chains for a cross-chain effect", async t => {
     let storageMock = MockStorage.make([#loadOrThrow])
-    let loadManager = LoadManager.make()
     let hostState = TestHostState.make(~storage=storageMock.storage, ~config)
 
     let callCount = ref(0)
@@ -180,7 +176,7 @@ describe("LoadLayer effect scope isolation", () => {
       },
     )->(Utils.magic: Envio.effect<string, string> => Internal.effect)
 
-    let call = makeCaller(~effect, ~loadManager, ~hostState)
+    let call = makeCaller(~effect, ~hostState)
 
     // A cross-chain effect always resolves to the CrossChain scope, so calls
     // from any chain hit the same cache and the handler runs once.
@@ -195,7 +191,6 @@ describe("LoadLayer effect scope isolation", () => {
 
   Async.it("Rate limits each chain independently for a chain-scoped effect", async t => {
     let storageMock = MockStorage.make([#loadOrThrow])
-    let loadManager = LoadManager.make()
     let hostState = TestHostState.make(~storage=storageMock.storage, ~config)
 
     let callCount = ref(0)
@@ -215,7 +210,7 @@ describe("LoadLayer effect scope isolation", () => {
       },
     )->(Utils.magic: Envio.effect<string, string> => Internal.effect)
 
-    let call = makeCaller(~effect, ~loadManager, ~hostState)
+    let call = makeCaller(~effect, ~hostState)
 
     let order = []
     let track = (p, label) =>
@@ -286,11 +281,10 @@ chains:
     )->(Utils.magic: Envio.effect<string, string> => Internal.effect)
 
     let _ = await LoadLayer.loadEffect(
-      ~loadManager=LoadManager.make(),
       ~effect,
       ~effectArgs={
         input: "a"->(Utils.magic: string => Internal.effectInput),
-        isAhead: true,
+        makesOneAttempt: true,
         makeContext: effectContextForTest,
         cacheKey: "a",
         chainId: 1337->ChainId.fromInt,
@@ -319,7 +313,6 @@ chains:
 
   Async.it("Keeps the rate-limit budget across a rollback reset", async t => {
     let storageMock = MockStorage.make([#loadOrThrow])
-    let loadManager = LoadManager.make()
     let hostState = TestHostState.make(~storage=storageMock.storage, ~config)
 
     let callCount = ref(0)
@@ -339,7 +332,7 @@ chains:
       },
     )->(Utils.magic: Envio.effect<string, string> => Internal.effect)
 
-    let call = makeCaller(~effect, ~loadManager, ~hostState)
+    let call = makeCaller(~effect, ~hostState)
 
     // Consume chain 1's single-call-per-window budget.
     let _ = await call(~scope=Chain(1->ChainId.fromInt), ~input="a")

@@ -1,4 +1,3 @@
-use alloy_primitives::U256;
 use napi::bindgen_prelude::{FromNapiValue, ToNapiValue};
 use napi::{check_status, sys};
 
@@ -136,23 +135,6 @@ impl JsTape {
     fn read(&self) -> Reader<'_> {
         Reader(&self.0)
     }
-
-    /// An object's own strings, numbers and bigints as JavaScript writes them
-    /// into text, in the order of its keys, none for any other value. Empty
-    /// for what is no object.
-    pub(crate) fn field_texts(&self) -> Vec<Option<String>> {
-        let mut reader = self.read();
-        let mut texts = Vec::new();
-        if let Ok(Token::Obj(len)) = reader.token() {
-            for _ in 0..len {
-                match reader.key().and_then(|_| reader.text()) {
-                    Ok(text) => texts.push(text),
-                    Err(_) => return Vec::new(),
-                }
-            }
-        }
-        texts
-    }
 }
 
 /// One value's or key's worth of tape.
@@ -236,34 +218,6 @@ impl<'a> Reader<'a> {
             ARR => Token::Arr(self.len()?),
             OBJ => Token::Obj(self.len()?),
             _ => return Err(corrupt()),
-        })
-    }
-
-    /// Reads one value whole.
-    fn text(&mut self) -> napi::Result<Option<String>> {
-        Ok(match self.token()? {
-            Token::Undefined | Token::Null | Token::Bool(_) | Token::Bytes(_) => None,
-            Token::Num(number) => Some(number.to_string()),
-            Token::BigInt {
-                negative, words, ..
-            } => {
-                let sign = if negative { "-" } else { "" };
-                Some(format!("{sign}{}", U256::from_limbs(words)))
-            }
-            Token::Str(text) => Some(String::from_utf8_lossy(text).into_owned()),
-            Token::Arr(len) => {
-                for _ in 0..len {
-                    self.text()?;
-                }
-                None
-            }
-            Token::Obj(len) => {
-                for _ in 0..len {
-                    self.key()?;
-                    self.text()?;
-                }
-                None
-            }
         })
     }
 

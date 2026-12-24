@@ -7,7 +7,6 @@
 pub(crate) mod decode;
 pub(crate) mod decoded;
 pub(crate) mod deliver;
-mod event_values;
 pub(crate) mod matching;
 pub(crate) mod merge;
 pub(crate) mod page;
@@ -31,7 +30,6 @@ use crate::ecosystems::simulated_value::PlaceholderAddresses;
 use crate::js_number::{count_to_js, field_mask_from_js, u64_to_js};
 use decoded::DecodedEvents;
 use deliver::{BuiltItems, Columns};
-pub(crate) use event_values::EventValues;
 use matching::transactions::{OnTransactionRegistrationInput, TransactionMatcher};
 use merge::HashMismatch;
 use page::{ObservedBlock, Page, PageData};
@@ -464,26 +462,13 @@ pub(crate) struct HashedBlocks {
 pub(crate) struct HeldItems {
     items: Option<BuiltItems>,
     pub(crate) meta: Vec<walk::ItemMeta>,
-    /// By item, none for one that is no event with params. Kept once the
-    /// items are handed over, for as long as their handlers run.
-    pub(crate) events: Arc<[Option<EventValues>]>,
+    /// The last block the items cover whole.
+    pub(crate) last_block: Option<i64>,
 }
 
 impl HeldItems {
-    /// What Rust keeps of items already handed over.
-    pub(crate) fn meta_only(meta: Vec<walk::ItemMeta>) -> HeldItems {
-        HeldItems {
-            items: None,
-            meta,
-            events: Arc::default(),
-        }
-    }
-
-    pub(crate) fn last_block(&self) -> Option<i64> {
-        self.items.as_ref().and_then(|items| items.last_block)
-    }
-
-    pub(crate) fn hand_over(mut self) -> BuiltItems {
+    /// The items, once. What processing reads of them stays.
+    pub(crate) fn hand_over(&mut self) -> BuiltItems {
         self.items.take().expect("held items are handed over once")
     }
 }
@@ -587,11 +572,11 @@ impl ChainBuffer {
                 built.restore_placeholders(placeholders);
             }
             let meta = built.items.iter().map(walk::Item::meta).collect();
-            let (laid_out, items) = deliver::lay_out(built, &shared.dispatch)?;
+            let items = deliver::lay_out(built, &shared.dispatch)?;
             Ok(HeldItems {
-                items: Some(laid_out),
+                last_block: items.last_block,
+                items: Some(items),
                 meta,
-                events: items.into_iter().map(EventValues::of).collect(),
             })
         })
         .await

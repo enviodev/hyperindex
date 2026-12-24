@@ -1,26 +1,5 @@
 exception ProcessingError({message: string, exn: exn, logger: Logger.t})
 
-// An event registered only for its contract register has no handler to run.
-let hasHandler = (item: Internal.item) =>
-  switch item {
-  | Block(_) | Transaction(_) => true
-  | Event(_) => (item->Internal.castUnsafeEventItem).handler !== None
-  }
-
-let invokeHandler = (runtime: HandlerRuntime.t, item: Internal.item) => {
-  let context = runtime.handlerContext
-  let ecosystem = runtime->HandlerRuntime.ecosystem
-  switch item {
-  | Block({handler, blockNumber, ?block}) =>
-    handler(Ecosystem.makeOnBlockArgs(~blockNumber, ~block, ~ecosystem, ~context))
-  | Transaction({handler, ?transaction}) =>
-    handler({transaction: transaction->Option.getUnsafe, context})
-  | Event(_) =>
-    let handler = (item->Internal.castUnsafeEventItem).handler->Option.getUnsafe
-    handler({event: item->Ecosystem.getItemEvent(~ecosystem), context})
-  }
-}
-
 let handlerErrorMessage = (item: Internal.item) =>
   `Unexpected error in the ${switch item {
     | Block(_) => "block"
@@ -85,47 +64,17 @@ let registerProcessEventBatchMetrics = (
   hostState->HostState.recordBatchDurations(~loadDuration, ~handlerDuration)
 }
 
-// What a handler is to run for, and the run it has.
-type entry = {
-  subject: RunScope.handlerSubject,
-  // The batch's item it is for, None for an onRollback.
-  item: option<int>,
-  profile: HandlerProfile.t,
-  mutable runs: int,
-  // Its latest run, and what it failed with if it did.
-  mutable run: Null.t<RunScope.handlerRun>,
-  mutable error: option<exn>,
-  // Settled once the run started ahead of its order is over.
-  mutable pending: Null.t<promise<unit>>,
-}
+// Runs at the front that wait for nothing never let the event loop turn, and
+// nothing arrives meanwhile: the rows the runs ahead wait for, the next batch's
+// items, a commit. It turns after this long.
+let maxSecondsWithoutTurn = 0.005
 
-let makeEntry = (subject, ~item=?, ~profile): entry => {
-  subject,
-  item,
-  profile,
-  runs: 0,
-  run: Null.null,
-  error: None,
-  pending: Null.null,
-}
+// An event that waited this often is asking for something new every time, such as
+// a row by a random id. Its next run is kept whatever it waits for.
+let maxRunsThatWait = 10
 
-let invoke = (runtime: HandlerRuntime.t, subject: RunScope.handlerSubject) =>
+let eventError = (runtime: HandlerRuntime.t, subject: RunScope.handlerSubject, exn) =>
   switch subject {
-  | Item(item) => runtime->invokeHandler(item)
-  | Rollback({handler, rollback}) => handler({rollback, context: runtime.handlerContext})
-  }
-
-// Events started ahead when a run in order stalls, doubled when another
-// stalls soon after them.
-let minAhead = 16
-
-// How often an event runs again since what it waited for decided the order it
-// did things in. Each run has more at hand, so one is mostly enough: more only
-// where the first read what an earlier event then changed.
-let maxRepeats = 3
-
-let entryError = (runtime: HandlerRuntime.t, entry, exn) =>
-  switch entry.subject {
   | Item(item) =>
     ProcessingError({
       message: item->handlerErrorMessage,
@@ -140,236 +89,146 @@ let entryError = (runtime: HandlerRuntime.t, entry, exn) =>
     })
   }
 
-// Runs a handler for each entry and keeps one run of each, in order. Returns
-// the seconds it spent on runs ahead of their order.
+let nextTurn = () => Promise.make((resolve, _) => NodeJs.setImmediate(() => resolve()))
+
+// Runs the handler of each event at the front, one after another, each on what
+// the ones before it left. Returns the seconds it spent on runs that weren't kept.
 //
-// Every event runs in order, on what the ones before it left, except those of
-// handlers known to wait: these are started ahead, all at once (HandlerProfile).
-let runHandlers = async (
-  runtime: HandlerRuntime.t,
-  entries: array<entry>,
+// A run that waited isn't kept (HandlerAttempt): it goes on to its end, to find
+// out all its event needs, and the event runs again with that at hand. Events
+// ahead run meanwhile, where `runsAhead`.
+let runFront = async (
+  window: RunAhead.t,
+  events: array<HandlerEvent.t>,
   ~loader: RowsLoader.t,
+  ~runsAhead,
 ) => {
+  let {runtime} = window
   let {hostState} = runtime.params
   let clock = hostState->HostState.clock
-  let ecosystem = runtime->HandlerRuntime.ecosystem
-  let count = entries->Array.length
-  // How many runs are kept, which is also the entry the loop below is at.
-  let kept = ref(0)
-  // Some run was started ahead, so rows keep who wrote them last.
-  let isTracked = ref(false)
-  // The loop waits on a run in order.
-  let isRunningInOrder = ref(false)
+  let count = events->Array.length
 
-  let rows: HandlerAttempt.rows = {
-    bring: (attempt, miss) => {
-      switch miss {
-      | ByFilter(_) if !attempt.isInOrder =>
-        (entries->Array.getUnsafe(attempt.position)).profile->HandlerProfile.noteWait
-      | _ => ()
-      }
-      loader->RowsLoader.bring(attempt, miss)
-    },
-    filterPending: (attempt, ~table, ~filterKey) =>
-      loader->RowsLoader.filterPending(attempt, ~table, ~filterKey),
-    noteWait: attempt =>
-      if !attempt.isInOrder {
-        (entries->Array.getUnsafe(attempt.position)).profile->HandlerProfile.noteWait
-      },
-  }
+  // The loop waits on a run.
+  let isRunning = ref(false)
+  // When the event loop last turned.
+  let turnedAt = ref(clock->Clock.readTimeRef)
 
-  // Runs user code once. The entry keeps what it failed with.
-  let runOnce = async (entry, ~position, ~isInOrder) => {
-    // The first run of an event, unless it goes in order and could not be
-    // kept.
-    let last = entry.run->Null.toOption
-    let isPreload = last->Option.isNone && !(isInOrder && entry.profile.readsIsPreload)
-    let run: RunScope.handlerRun = {
-      subject: entry.subject,
-      attempt: HandlerAttempt.make(
-        ~position,
-        ~item=entry.item,
-        ~isInOrder,
-        // An onRollback stores nothing the order could change.
-        ~mayRepeat=entry.runs < maxRepeats && entry.item !== None,
-        ~callsMissedBefore=switch last {
-        | Some({attempt}) if attempt.isInOrder => attempt.missedCalls
-        | _ => Null.null
-        },
-        ~startedAt=kept.contents,
-        ~isPreload,
-        ~linesToSkip=switch last {
-        | Some({attempt}) => attempt.printedLines
-        | None => 0
-        },
-        ~rows,
-      ),
-      isResolved: false,
-      chainLogger: switch entry.subject {
-      | Item(item) => runtime->HandlerRuntime.chainLoggerFor(item)
-      | Rollback({chainId}) => (hostState->HostState.getChain(~chainId)).logger
-      },
-      ecosystem,
-    }
-    entry.run = run->Null.make
-    entry.runs = entry.runs + 1
-    entry.error = None
-    try await RunScope.enter(Handler(run), invoke, runtime, entry.subject) catch {
-    | exn => entry.error = Some(exn->Utils.prettifyExn)
-    }
-    run.isResolved = true
-  }
-
-  let startAhead = async (entry, ~position) => {
-    isTracked := true
-    let {stat} = entry.profile
-    let timerRef = stat->Option.map(HostState.startPreloadHandler)
-    await entry->runOnce(~position, ~isInOrder=false)
-    switch (stat, timerRef) {
-    | (Some(stat), Some(timerRef)) => stat->HostState.endPreloadHandler(timerRef)
-    | _ => ()
-    }
-  }
-  let launchAhead = position => {
-    let entry = entries->Array.getUnsafe(position)
-    entry.pending = entry->startAhead(~position)->Null.make
-  }
-
-  // A run in order goes from one microtask to the next for as long as it waits
-  // for nothing, so an event loop turn that comes meanwhile is it waiting for
-  // something: storage, an effect, a request of its own. The events after it
-  // are likely to wait for the same, so the next ones of its handler start
-  // now.
-  let isWatching = ref(false)
-  let stalledAt = ref(None)
-  let ahead = ref(minAhead)
-  // The last event a stall started ahead.
-  let lastAhead = ref(-1)
+  // A run goes from one microtask to the next for as long as it waits for
+  // nothing, so an event loop turn that comes meanwhile is it waiting for
+  // something, of `context` or of its own.
+  let isTurnAsked = ref(false)
   let onTurn = () => {
-    isWatching := false
-    if isRunningInOrder.contents {
-      stalledAt := Some(clock->Clock.readTimeRef)
-      let {profile: stalled, run} = entries->Array.getUnsafe(kept.contents)
-      switch run->Null.toOption {
-      | Some({attempt}) => attempt->HandlerAttempt.printLinesSoFar
-      | None => ()
-      }
-      ahead := if lastAhead.contents >= 0 && kept.contents - lastAhead.contents <= ahead.contents {
-          ahead.contents * 2
-        } else {
-          minAhead
-        }
-      let left = ref(ahead.contents)
-      let position = ref(kept.contents + 1)
-      while left.contents > 0 && position.contents < count {
-        let entry = entries->Array.getUnsafe(position.contents)
-        if entry.profile === stalled && entry.run === Null.null {
-          launchAhead(position.contents)
-          lastAhead := position.contents
-          left := left.contents - 1
-        }
-        position := position.contents + 1
-      }
+    isTurnAsked := false
+    turnedAt := clock->Clock.readTimeRef
+    if runsAhead && isRunning.contents {
+      window.isFrontWaiting = true
+      window->RunAhead.runSlice
     }
   }
 
-  // Seconds spent on runs ahead of their order: starting those of handlers
-  // known to wait, and waiting for one whose turn came.
-  let aheadSeconds = ref(0.)
-  let startedAheadAt = clock->Clock.readTimeRef
-  entries->Array.forEachWithIndex(({profile}, position) =>
-    if profile.runsAhead {
-      launchAhead(position)
-    }
-  )
-  aheadSeconds := clock->Clock.secondsSince(startedAheadAt)
-
-  // A failed read ends the batch, whatever the runs waiting on it made of it.
+  // A failed read ends the batch, whatever the run waiting on it made of it.
   let throwIfReadFailed = () =>
     switch loader.failure {
     | Some(exn) => throw(exn)
     | None => ()
     }
 
-  // When the last run in order ended: when the next one starts, with nothing
-  // waited for between them.
-  let clockAt = ref(None)
-  while kept.contents < count {
-    let position = kept.contents
-    let entry = entries->Array.getUnsafe(position)
-    switch entry.pending->Null.toOption {
-    | Some(pending) =>
-      entry.pending = Null.null
-      let waitedFrom = clock->Clock.readTimeRef
-      await pending
-      switch entry.run->Null.toOption {
-      | Some({attempt}) if attempt.openCalls > 0 => await attempt->RowsLoader.landLeftReads
-      | _ => ()
-      }
-      aheadSeconds := aheadSeconds.contents +. clock->Clock.secondsSince(waitedFrom)
-      throwIfReadFailed()
-      clockAt := None
-    | None => ()
-    }
+  let secondsNotKept = ref(0.)
+  // When the last run ended: when the next one starts, with nothing waited for
+  // between them.
+  let clockAt = ref(clock->Clock.readTimeRef)
+  for index in 0 to count - 1 {
+    let event = events->Array.getUnsafe(index)
 
+    // A handler that tells preload runs apart may count on one being over.
+    switch (event.ahead->Null.toOption, window.runs->Map.get(event)) {
+    | (Some(over), Some({attempt: {hasReadIsPreload: true}})) =>
+      window.isFrontWaiting = true
+      window->RunAhead.askSlice
+      await over
+      window.isFrontWaiting = false
+      let at = clock->Clock.readTimeRef
+      secondsNotKept :=
+        secondsNotKept.contents +. Clock.secondsBetween(~from=clockAt.contents, ~to=at)
+      clockAt := at
+      turnedAt := at
+    | _ => ()
+    }
+    window->RunAhead.forget(event)
+
+    let runsThatWaited = ref(0)
     let isKept = ref(false)
     while !isKept.contents {
-      switch entry.run->Null.toOption {
-      // An error counts only from a run in order: one ahead may owe it to what
-      // it was ahead of.
-      | Some({attempt})
-        if attempt->HandlerAttempt.isValid && (attempt.isInOrder || entry.error->Option.isNone) =>
-        switch entry.error {
-        | Some(exn) =>
-          attempt->HandlerAttempt.printLines
-          throw(runtime->entryError(entry, exn))
+      if !isTurnAsked.contents {
+        isTurnAsked := true
+        NodeJs.setImmediate(onTurn)
+      }
+      let attempt = HandlerAttempt.make(
+        ~event,
+        ~kind=Front({loader, countsAnyway: runsThatWaited.contents >= maxRunsThatWait}),
+      )
+      let run = runtime->HandlerRuntime.makeRun(attempt)
+      isRunning := true
+      let error = try {
+        await RunScope.enter(Handler(run), HandlerRuntime.invoke, runtime, event.subject)
+        None
+      } catch {
+      | exn => Some(exn->Utils.prettifyExn)
+      }
+      run.isResolved = true
+      event.hasFinishedRun = true
+      isRunning := false
+      window.isFrontWaiting = false
+      throwIfReadFailed()
+      let at = clock->Clock.readTimeRef
+      let duration = Clock.secondsBetween(~from=clockAt.contents, ~to=at)
+      clockAt := at
+
+      if attempt->HandlerAttempt.mayCount {
+        switch event.stat {
+        | Some(stat) => stat->HostState.recordHandlerDuration(~duration)
         | None => ()
         }
-        attempt->HandlerAttempt.keep(~kept=position, ~isTracked=isTracked.contents)
-        entry.profile.stat->Option.forEach(HostState.countHandled)
+        switch error {
+        | Some(exn) => throw(runtime->eventError(event.subject, exn))
+        | None => ()
+        }
+        let chainId = switch event.subject {
+        | Item(item) => item->Internal.getItemChainId
+        | Rollback({chainId}) => chainId
+        }
+        attempt->HandlerAttempt.keep(~hostState, ~chainId)
+        event.stat->Option.forEach(HostState.countHandled)
         isKept := true
-      | last =>
-        switch last {
-        | Some({attempt}) =>
-          attempt.isAbandoned = true
-          if attempt.readIsPreload {
-            entry.profile.readsIsPreload = true
-          }
-        | None => ()
+      } else {
+        attempt->HandlerAttempt.setAside
+        secondsNotKept := secondsNotKept.contents +. duration
+        event.stat->Option.forEach(stat => stat->HostState.recordPreload(~duration))
+        if attempt.hasWaited {
+          runsThatWaited := runsThatWaited.contents + 1
         }
-        let startedAt = switch clockAt.contents {
-        | Some(at) => at
-        | None => clock->Clock.readTimeRef
+        if loader.frontRead !== None {
+          await loader->RowsLoader.frontReadsLanded
+          throwIfReadFailed()
         }
-        if !isWatching.contents {
-          isWatching := true
-          RowsLoader.setImmediate(onTurn)
-        }
-        isRunningInOrder := true
-        await entry->runOnce(~position, ~isInOrder=true)
-        isRunningInOrder := false
-        throwIfReadFailed()
-        let endedAt = clock->Clock.readTimeRef
-        clockAt := Some(endedAt)
-        let {profile} = entry
-        let duration = Clock.secondsBetween(~from=startedAt, ~to=endedAt)
-        profile.inOrderSeconds = profile.inOrderSeconds +. duration
-        switch stalledAt.contents {
-        | Some(at) =>
-          stalledAt := None
-          profile.stalledSeconds =
-            profile.stalledSeconds +. Clock.secondsBetween(~from=at, ~to=endedAt)
-        | None => ()
-        }
-        profile.stat->Option.forEach(stat => stat->HostState.recordHandlerDuration(~duration))
       }
     }
-    kept := position + 1
+
+    if (
+      index < count - 1 &&
+        Clock.secondsBetween(~from=turnedAt.contents, ~to=clockAt.contents) >= maxSecondsWithoutTurn
+    ) {
+      await nextTurn()
+      let at = clock->Clock.readTimeRef
+      turnedAt := at
+      clockAt := at
+    }
   }
-  aheadSeconds.contents
+  secondsNotKept.contents
 }
 
-let processEventBatch = async (~batch: Batch.t, ~runtime: HandlerRuntime.t) => {
+let processEventBatch = async (~batch: Batch.t, ~window: RunAhead.t, ~events) => {
+  let {runtime} = window
   let hostState = runtime.params.hostState
 
   let logger = hostState->HostState.logger
@@ -389,37 +248,26 @@ let processEventBatch = async (~batch: Batch.t, ~runtime: HandlerRuntime.t) => {
     let clock = hostState->HostState.clock
     let timeRef = clock->Clock.readTimeRef
 
-    runtime.batch = runtime.batch + 1
     // The first batch after a rollback reports it before its own handlers run.
-    let loader = RowsLoader.make(~hostState)
+    let loader = RowsLoader.make(~hostState, ~rowsAhead=window.rows)
     switch hostState->HostState.takeRollbackForHandlers {
     | Some(rollback) =>
       // Chains together, one waiting for nothing of another's.
       let _ = await runtime
       ->rollbackSubjects(rollback)
       ->Array.map(subjects =>
-        runtime->runHandlers(
-          subjects->Array.map(subject =>
-            makeEntry(subject, ~profile=HandlerProfile.make(~stat=None, ~runsAhead=false))
-          ),
+        window->runFront(
+          subjects->Array.map(subject => window->RunAhead.makeEvent(~subject, ~stat=None)),
           ~loader,
+          ~runsAhead=false,
         )
       )
       ->Promise.all
     | None => ()
     }
 
-    let entries = []
-    batch.items->Array.forEachWithIndex((item, index) =>
-      if item->hasHandler {
-        entries
-        ->Array.push(
-          makeEntry(Item(item), ~item=index, ~profile=runtime->HandlerRuntime.profileOf(item)),
-        )
-        ->ignore
-      }
-    )
-    let aheadSeconds = await runtime->runHandlers(entries, ~loader)
+    window->RunAhead.startBatch(events, ~loader)
+    let secondsNotKept = await window->runFront(events, ~loader, ~runsAhead=true)
 
     let elapsedTimeAfterProcessing = clock->Clock.secondsSince(timeRef)
 
@@ -435,12 +283,12 @@ let processEventBatch = async (~batch: Batch.t, ~runtime: HandlerRuntime.t) => {
       )
     }
 
-    let handlerDuration = elapsedTimeAfterProcessing -. aheadSeconds
+    let handlerDuration = elapsedTimeAfterProcessing -. secondsNotKept
     registerProcessEventBatchMetrics(
       ~logger,
       ~batch,
       ~hostState,
-      ~loadDuration=aheadSeconds,
+      ~loadDuration=secondsNotKept,
       ~handlerDuration,
     )
     Ok()

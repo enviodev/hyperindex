@@ -2,7 +2,7 @@ open Vitest
 
 @module("viem") external toEventSelector: string => string = "toEventSelector"
 
-// Handlers start early, run once where they can, and read rows Rust predicted,
+// Handlers start early, run once where they can, and read rows brought early,
 // cached, freed or restored after a reorg. None of it may show in what is
 // stored: the entities, and their history, are those of handling the events
 // that survived the reorgs strictly one after another, in the order the
@@ -357,8 +357,7 @@ indexer.onEvent({ contract: "Fuzz", event: "Drop" }, ({ event, context }) => han
 indexer.onEvent({ contract: "Fuzz", event: "Pair" }, ({ event, context }) => handle("Pair", event, context, pause));
 `
 
-// Two chains a real RPC source reads, so its events have what rows are predicted
-// by. The ports are this file's own: config.yaml names them before any hook runs.
+// Two chains a real RPC source reads, as in production. The ports are this file's own: config.yaml names them before any hook runs.
 let chainIds = [1, 137]
 let portOf = chainId => 18840 + chainId
 let contractAddress = "0x2b2f78c5bf6d9c12ee1225d5f374aa91204580c3"
@@ -627,7 +626,6 @@ let runSeed = async (
         kind: kinds[below(kinds->Array.length)]->Option.getOrThrow,
         logIndex: logIndex * 2,
         index: (seed * 100_000 + nextIndex.contents)->BigInt.fromInt,
-        // Long enough to be told apart in an id, for rows to be predicted by.
         a: (1000 + below(12))->BigInt.fromInt,
         b: (5000 + below(9))->BigInt.fromInt,
       }

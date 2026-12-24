@@ -2,8 +2,12 @@ let runWith = async (args, ~logger) => {
   // Crash on unhandled promise rejections with a readable error.
   // ReScript exceptions compile to plain objects, not Error instances, so Node.js prints "#<Object>".
   NodeJs.globalProcess->NodeJs.onUnhandledRejection(reason => {
-    logger->Logger.errorWithExn("Unhandled promise rejection", reason)
-    NodeJs.process->NodeJs.exitWithCode(Failure)
+    // A run ended with it counts for nothing, and may have left a promise of its
+    // own that nobody awaited yet.
+    if !(reason->PreloadAbort.is) {
+      logger->Logger.errorWithExn("Unhandled promise rejection", reason)
+      NodeJs.process->NodeJs.exitWithCode(Failure)
+    }
   })
   switch (await Core.runCli(args, ~host=CliHost.make(~logger)->CliHost.toCore))->Null.toOption {
   // A command that finishes in Rust: nothing keeps the process up after it.

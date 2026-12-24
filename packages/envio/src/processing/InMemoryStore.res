@@ -38,10 +38,24 @@ let getInMemTable = (
   }
 }
 
+// The running batch's table for the entity, if some run reached it.
+let findInMemTable = (state: HostState.t, ~entityConfig: Internal.entityConfig, ~scope) =>
+  state->HostState.entityTables(~scope)->Utils.Dict.dangerouslyGetNonOption(entityConfig.name)
+
 // The scope a given entity's rows live in when reached from a handler running
 // on `chainId`.
 let entityScope = (entityConfig: Internal.entityConfig, ~chainId): Internal.chainScope =>
   entityConfig.crossChain ? CrossChain : Chain(chainId)
+
+let scopeSuffix = (scope: Internal.chainScope) =>
+  switch scope {
+  | CrossChain => ""
+  | Chain(chainId) => `.${chainId->ChainId.toString}`
+  }
+
+// What the metrics call a read of the entity's rows by id.
+let getByIdOperation = (entityConfig: Internal.entityConfig, ~scope) =>
+  `${entityConfig.name}.get${scope->scopeSuffix}`
 
 let getEffectInMemTable = (
   state: HostState.t,
@@ -78,23 +92,41 @@ let setEffectOutput = (
   | Some(_) => ()
   | None => inMemTable.changesCount = inMemTable.changesCount +. 1.
   }
-  inMemTable.dict->Dict.set(cacheKey, {output, chainId, block})
+  inMemTable.dict->Dict.set(cacheKey, {output, chainId, block, isReadFromDb: false})
   if shouldCache {
     inMemTable.itemsToStore->Array.push({id: cacheKey, output})->ignore
   }
 }
 
-// Seeds an entry from a db read. Stamped as loaded from the db so it's always
-// droppable (re-readable from the db) and never re-persisted.
+// Seeds an entry from a db read, never re-persisted. `block` is LoadedFromDb,
+// always droppable as the db has it, or the block a run ahead of the front read
+// it for.
 let initEffectOutputFromDb = (
   inMemTable: EffectState.effectCacheInMemTable,
   ~chainId,
+  ~block: ChangeBlock.t,
   ~cacheKey,
   ~output,
 ) =>
   if inMemTable.dict->Utils.Dict.dangerouslyGetNonOption(cacheKey)->Option.isNone {
     inMemTable.changesCount = inMemTable.changesCount +. 1.
-    inMemTable.dict->Dict.set(cacheKey, {output, chainId, block: LoadedFromDb})
+    inMemTable.dict->Dict.set(cacheKey, {output, chainId, block, isReadFromDb: true})
+  }
+
+// A run ahead of the front found the output in memory, where the one at the front
+// is to find it too: it stays until that event's block is written. An entry of
+// another chain's block is left as it is.
+let keepEffectOutputFor = (
+  inMemTable: EffectState.effectCacheInMemTable,
+  ~chainId: ChainId.t,
+  ~block: ChangeBlock.t,
+  key,
+) =>
+  switch inMemTable.dict->Utils.Dict.dangerouslyGetNonOption(key) {
+  | Some(entry)
+    if entry.block === LoadedFromDb || (entry.chainId === chainId && entry.block < block) =>
+    inMemTable.dict->Dict.set(key, {...entry, chainId, block})
+  | _ => ()
   }
 
 // Frees committed entries (re-readable from the db, or re-runnable for
@@ -106,10 +138,9 @@ let dropCommittedEffects = (
   ~keepLoadedFromDb,
 ) => {
   let keysToDelete = []
-  inMemTable.dict->Utils.Dict.forEachWithKey(({chainId, block}, key) => {
+  inMemTable.dict->Utils.Dict.forEachWithKey(({chainId, block, isReadFromDb}, key) => {
     if (
-      writtenBlocks->WrittenBlocks.includes(~chainId, ~block) &&
-        !(keepLoadedFromDb && block === LoadedFromDb)
+      writtenBlocks->WrittenBlocks.includes(~chainId, ~block) && !(keepLoadedFromDb && isReadFromDb)
     ) {
       keysToDelete->Array.push(key)
     }
@@ -162,23 +193,11 @@ let takeUnstagedEffects = (state: HostState.t): array<Persistence.updatedEffectC
 }
 
 // Stages everything the batch's handlers changed for the runtime to commit.
-// The rows stay in Rust from here, so the batch's own are dropped. Returned with
-// the rows it came with that no handler read.
-let stageBatch = (state: HostState.t, ~batch: Batch.t): (
-  Runtime.staged,
-  array<Runtime.unreadRows>,
-) => {
+// The rows stay in Rust from here, so the batch's own are dropped.
+let stageBatch = (state: HostState.t, ~batch: Batch.t): Runtime.staged => {
   let config = state->HostState.config
   let updatedEntities = []
-  let unreadRows = []
   state->HostState.eachEntityTable(({entityConfig, scope} as table) => {
-    if table.unread->Map.size > 0 {
-      unreadRows->Array.push({
-        Runtime.entity: entityConfig.index,
-        chainId: ?(scope->Internal.chainScopeChainId),
-        ids: table.unread->Map.keys->Iterator.toArray,
-      })
-    }
     switch table->InMemoryTable.Entity.takeUnstagedChanges {
     | [] => ()
     | changes =>
@@ -205,7 +224,7 @@ let stageBatch = (state: HostState.t, ~batch: Batch.t): (
   | None => ()
   }
   state->HostState.resetEntityTables
-  (staged, unreadRows)
+  staged
 }
 
 let getEffectsCount = (state: HostState.t) => {

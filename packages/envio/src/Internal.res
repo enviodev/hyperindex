@@ -590,10 +590,10 @@ type effectArgs = {
   // diff); stamped on the in-memory cache entry so it's evicted once written.
   chainId: ChainId.t,
   block: ChangeBlock.t,
-  // Whether a handler run started ahead asked for this call. A call is shared
-  // by the runs that ask for the same input, and the first decides: one asked
-  // for ahead makes one attempt, one of a run in order retries.
-  isAhead: bool,
+  // Another run of the event follows if the call fails, so it makes one attempt.
+  // A call is shared by the runs that ask for the same input, and the first
+  // decides.
+  makesOneAttempt: bool,
 }
 type effectCacheItem = {id: string, output: effectOutput}
 type effectCacheStorageMeta = {

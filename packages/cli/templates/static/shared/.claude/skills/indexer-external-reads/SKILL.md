@@ -13,7 +13,7 @@ metadata:
 
 # Reading external data (Effect API)
 
-A handler that waits on external I/O is started early, together with the ones after it. If an earlier event then changes a row it read, or its parallel calls end in an order only their timing decided, Envio discards that run and runs the handler again. All external reads (fetch, RPC, APIs) MUST go through `createEffect` + `context.effect()`, whose result the second run reuses, and sends through a delivery effect (`indexer-durable-delivery`). Otherwise they happen once per run.
+A handler's run that waits for a row or an effect only finds out what the event needs: Envio discards it and runs the handler again with everything ready, while the events after it run ahead to find out theirs. So a handler can run several times per event, before earlier events are handled too, and only its last run counts. All external reads (fetch, RPC, APIs) MUST go through `createEffect` + `context.effect()`, whose result the second run reuses, and sends through a delivery effect (`indexer-durable-delivery`). Otherwise they happen once per run.
 
 ## Define and call
 
@@ -56,9 +56,9 @@ indexer.onEvent(
 
 ## Failures, retry and timeout
 
-In a run started early a call makes one attempt. If it fails, Envio discards that run, and the handler's run in order calls the effect again.
+In the first run for an event a call makes one attempt. If it fails, Envio discards that run, and the handler's next run calls the effect again.
 
-In the run in order a failed attempt (a throw, a rejection, or `timeout` passing) is retried with `retry.backoff` until an attempt returns, and indexing waits for it. A function that keeps throwing blocks indexing, with a warning at most once a minute naming the effect, the input and the error.
+In that run a failed attempt (a throw, a rejection, or `timeout` passing) is retried with `retry.backoff` until an attempt returns, and indexing waits for it. A function that keeps throwing blocks indexing, with a warning at most once a minute naming the effect, the input and the error.
 
 - `timeout` limits one attempt. A timed-out attempt's later result is ignored, but the function itself is not stopped.
 - `retry.backoff`: after the n-th failure the wait is `min(initial × factor^(n−1), max)`. Every attempt takes a `rateLimit` slot.
@@ -86,7 +86,7 @@ output: S.union([
 
 A returned failure is an output like any other, so `cache: true` stores it and the function is never called again for that input. Set `context.cache = false` before returning a failure, unless it is certain to stay the same.
 
-Never `try/catch` around `context.effect(...)` in a handler: branch on the returned value. In a run started early the error you would catch is Envio's own, and `context` stops working after it.
+Never `try/catch` around `context.effect(...)` in a handler: branch on the returned value. In an event's first run the error you would catch is Envio's own, and `context` stops working after it.
 
 ## Migrating an effect without `mode`
 

@@ -1,9 +1,8 @@
 open Vitest
 
-// A batch arrives with the rows its handlers read by id, once earlier batches
-// showed how the ids follow from an event: here from its param, and from a
-// field of the row that names. So handlers past the first batches wait for no
-// read, though only storage has the rows.
+// While a handler waits for its rows, the events after it run ahead, which brings
+// theirs into memory. So handlers past the first batches wait for no read, though
+// only storage has the rows.
 let port = 18817
 let address = "0x2B2f78c5BF6D9C12Ee1225D5F374aa91204580c3"
 
@@ -66,6 +65,8 @@ contracts:
       - event: "Seed(uint256 pools)"
       - event: "Swap(uint256 pool)"
       - event: "PreloadedSwap(uint256 pool)"
+      - event: "SlowSwap(uint256 pool)"
+      - event: "Link(uint256 pool)"
 chains:
   - id: 1
     rpc:
@@ -93,7 +94,19 @@ type Token {
 type Swap {
   id: ID!
   symbol: String!
-  waited: Boolean!
+  runs: Int!
+}
+
+type Link {
+  id: ID!
+  pool: String!
+  runs: Int!
+}
+
+type SlowSwap {
+  id: ID!
+  symbol: String!
+  ranAheadBy: Int!
 }
 
 type PreloadedSwap {
@@ -115,14 +128,49 @@ indexer.onEvent({ contract: "Exchange", event: "Seed" }, async ({ event, context
   }
 });
 
+// How often the handler ran for the event so far.
+const runsOf: Record<string, number> = {};
+const countRun = (key: string) => (runsOf[key] = (runsOf[key] ?? 0) + 1);
+// Real time: the first event is slow, for those after it to run ahead.
+const waitAtFirst = (pool: bigint) =>
+  pool === ${firstPool->Int.toString}n ? new Promise((resolve) => setTimeout(resolve, 200)) : undefined;
+
 indexer.onEvent({ contract: "Exchange", event: "Swap" }, async ({ event, context }) => {
-  let waited = false;
-  const turn = setImmediate(() => { waited = true; });
+  const runs = countRun("swap" + event.params.pool);
+  await waitAtFirst(event.params.pool);
   const pool = await context.Pool.getOrThrow("pool-" + event.params.pool);
   const token = await context.Token.getOrThrow(pool.token.toLowerCase());
-  clearImmediate(turn);
-  context.Swap.set({ id: String(event.params.pool), symbol: token.symbol, waited });
+  context.Swap.set({ id: String(event.params.pool), symbol: token.symbol, runs });
   context.Token.set({ ...token, swaps: token.swaps + 1 });
+});
+
+// Every other event creates the row that names the pool the next one reads.
+indexer.onEvent({ contract: "Exchange", event: "Link" }, async ({ event, context }) => {
+  const index = Number(event.params.pool) - ${firstPool->Int.toString};
+  const runs = countRun("link" + event.params.pool);
+  await waitAtFirst(event.params.pool);
+  const pairId = String(index - (index % 2));
+  if (index % 2 === 0) {
+    context.Link.set({ id: pairId, pool: "pool-" + event.params.pool, runs });
+    return;
+  }
+  const link = await context.Link.getOrThrow(pairId);
+  await context.Pool.getOrThrow(link.pool);
+  context.Link.set({ ...link, runs });
+});
+
+let handled = -1;
+const handledWhenRunAhead: Record<string, number> = {};
+indexer.onEvent({ contract: "Exchange", event: "SlowSwap" }, async ({ event, context }) => {
+  const id = String(event.params.pool);
+  if (context.isPreload) handledWhenRunAhead[id] = handled;
+  const pool = await context.Pool.getOrThrow("pool-" + id);
+  const token = await context.Token.getOrThrow(pool.token.toLowerCase());
+  if (context.isPreload) return;
+  // Real time: a slow handler, for the next batch's items to arrive while it runs.
+  await new Promise((resolve) => setTimeout(resolve, 2));
+  handled = Number(event.params.pool);
+  context.SlowSwap.set({ id, symbol: token.symbol, ranAheadBy: handledWhenRunAhead[id]! });
 });
 
 const runs: Record<string, string[]> = {};
@@ -137,7 +185,7 @@ indexer.onEvent({ contract: "Exchange", event: "PreloadedSwap" }, async ({ event
 `,
 )
 
-type swap = {id: string, symbol: string, waited: bool}
+type swap = {id: string, symbol: string, runs: int}
 
 let waitForBlock = (indexer: IndexerRunner.t, blockNumber) =>
   Scenario.waitUntilAsync(
@@ -160,10 +208,12 @@ let indexSwaps = async (indexer: IndexerRunner.t, ~swap="Swap") => {
 }
 
 type token = {id: string, swaps: int}
+type link = {id: string, runs: int}
+type slowSwap = {id: string, ranAheadBy: int}
 type preloadedSwap = {id: string, symbol: string, runs: array<string>}
 
 describe("Rows handlers read by id", () => {
-  Async.it("come with the batch once earlier ones showed which", async t => {
+  Async.it("are at hand for events that ran ahead, of the next batch too", async t => {
     await scenario->Scenario.run(
       ~yamlSources=true,
       // A real RPC source against a local server: its polls resolve on real I/O.
@@ -175,19 +225,20 @@ describe("Rows handlers read by id", () => {
         t.expect((
           swaps
           ->Array.toSorted((a, b) => String.compare(a.id, b.id))
-          ->Array.slice(~start=2 * batchSize),
-          // Each once, those of the first batch too, which run early.
+          ->Array.slice(~start=1, ~end=2 * batchSize),
           handled->Array.map(({value}) => value),
         )).toEqual((
           Array.fromInitializer(
-            ~length=poolsCount - 2 * batchSize,
+            ~length=2 * batchSize - 1,
             index => {
-              let pool = firstPool + 2 * batchSize + index
-              {
+              let pool = firstPool + 1 + index
+              let swap: swap = {
                 id: pool->Int.toString,
                 symbol: `T${mod(pool, tokensCount)->Int.toString}`,
-                waited: false,
+                // One ahead, and the one that is kept.
+                runs: 2,
               }
+              swap
             },
           ),
           [poolsCount->Int.toString],
@@ -196,33 +247,80 @@ describe("Rows handlers read by id", () => {
     )
   })
 
-  Async.it("leave a handler that reads isPreload one run, in order", async t => {
+  Async.it(
+    "are at hand in order for a handler that reads isPreload, after one preload run",
+    async t => {
+      await scenario->Scenario.run(
+        ~yamlSources=true,
+        // A real RPC source against a local server: its polls resolve on real I/O.
+        ~virtualTime=false,
+        async (~indexer, ~source as _) => {
+          let indexer = await indexer->indexSwaps(~swap="PreloadedSwap")
+          let swaps: array<preloadedSwap> = await indexer.query("PreloadedSwap")
+          t.expect(
+            swaps
+            ->Array.toSorted((a, b) => String.compare(a.id, b.id))
+            ->Array.slice(~start=3 * batchSize),
+          ).toEqual(
+            Array.fromInitializer(
+              ~length=poolsCount - 3 * batchSize,
+              index => {
+                let pool = firstPool + 3 * batchSize + index
+                {
+                  id: pool->Int.toString,
+                  symbol: `T${mod(pool, tokensCount)->Int.toString}`,
+                  runs: ["preload", "in order"],
+                }
+              },
+            ),
+          )
+        },
+      )
+    },
+  )
+
+  Async.it("are read for a batch while the handlers of the one before run", async t => {
     await scenario->Scenario.run(
       ~yamlSources=true,
       // A real RPC source against a local server: its polls resolve on real I/O.
       ~virtualTime=false,
       async (~indexer, ~source as _) => {
-        let indexer = await indexer->indexSwaps(~swap="PreloadedSwap")
-        // Its events of the batches before may run twice: to show which rows
-        // they read, then to try whether those come with the batch.
-        let swaps: array<preloadedSwap> = await indexer.query("PreloadedSwap")
+        let indexer = await indexer->indexSwaps(~swap="SlowSwap")
+        let swaps: array<slowSwap> = await indexer.query("SlowSwap")
+        // Run ahead only once the batch before was over: none, past the first
+        // batches, which show that the handler reads isPreload.
         t.expect(
           swaps
-          ->Array.toSorted((a, b) => String.compare(a.id, b.id))
-          ->Array.slice(~start=3 * batchSize),
-        ).toEqual(
-          Array.fromInitializer(
-            ~length=poolsCount - 3 * batchSize,
-            index => {
-              let pool = firstPool + 3 * batchSize + index
-              {
-                id: pool->Int.toString,
-                symbol: `T${mod(pool, tokensCount)->Int.toString}`,
-                runs: ["in order"],
-              }
+          ->Array.filter(
+            ({id, ranAheadBy}) => {
+              let index = id->Int.fromString->Option.getOrThrow - firstPool
+              let batchStart = firstPool + index / batchSize * batchSize
+              index >= 2 * batchSize && ranAheadBy >= batchStart - 1
+            },
+          )
+          ->Array.map(({id}) => id),
+        ).toEqual([])
+      },
+    )
+  })
+
+  Async.it("are found through rows an event ahead created", async t => {
+    await scenario->Scenario.run(
+      ~yamlSources=true,
+      // A real RPC source against a local server: its polls resolve on real I/O.
+      ~virtualTime=false,
+      async (~indexer, ~source as _) => {
+        let indexer = await indexer->indexSwaps(~swap="Link")
+        let links: array<link> = await indexer.query("Link")
+        t.expect(
+          links->Array.filter(
+            ({id, runs}) => {
+              // The first is of the event nothing ran ahead of.
+              let index = id->Int.fromString->Option.getOrThrow
+              index > 0 && index < 2 * batchSize && runs !== 2
             },
           ),
-        )
+        ).toEqual([])
       },
     )
   })

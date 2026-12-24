@@ -31,6 +31,7 @@ describe("EffectState rollback", () => {
         output: "out"->(Utils.magic: string => Internal.effectOutput),
         chainId: 1->ChainId.fromInt,
         block: Block(0),
+        isReadFromDb: false,
       },
     )
 

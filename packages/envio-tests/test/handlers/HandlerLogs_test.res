@@ -785,7 +785,6 @@ indexer.onEvent({ contract: "Token", event: "Transfer" }, async ({ event, contex
 `,
 )
 
-// The first event is started early, the others go in order.
 let linesAroundWaits = branchesScenario(
   ~name="lines-around-waits",
   ~fullBatchSize=1,
@@ -795,7 +794,8 @@ import { indexer, createEffect, S } from "envio";
 const pause = (milliseconds: number) => new Promise((resolve) => setTimeout(resolve, milliseconds));
 const effectOf = (name: string, milliseconds: number) =>
   createEffect({ name, input: S.number, output: S.string, rateLimit: false }, async ({ input, context }) => {
-    await pause(milliseconds);
+    // Block 3 may run while block 2 does: its call is to end after that one's.
+    await pause(input === 3 ? 2 * milliseconds : milliseconds);
     context.log.info(name + " over " + input);
     return name;
   });

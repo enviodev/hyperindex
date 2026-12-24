@@ -57,6 +57,7 @@ indexer.onEvent({ contract: "Gravatar", event: "FactoryEvent" }, async ({ event,
     // The first (preload) run's failures are swallowed so a batch isn't aborted
     // by an entity a sibling event was going to create. The second must abort.
     case "getOrThrow - ignores the first fail in loader": {
+      void context.isPreload;
       if (getOrThrowInLoaderCount === 0) {
         getOrThrowInLoaderCount++;
         await context.User.getOrThrow("0", "Silently ignored on the first loader run");
