@@ -3,13 +3,12 @@ import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import type { ChapterId } from "../../shared/chapters.ts";
 import { KEEPSAKES, dashedBox } from "../cabin/furniture.ts";
 import { approach, clamp, smoothstep } from "../engine/math.ts";
-import { gradientSky } from "../engine/sky.ts";
 import { FONTS, type TextLine } from "../engine/text.ts";
 import type { Grip, Socket } from "../play/hands.ts";
 import { MORNING } from "../story/script.ts";
 import { place } from "../world/assets.ts";
-import { type Bedroom, bedroom, BEDROOM_SCALE, UNDER_THE_BED } from "../world/bedroom.ts";
-import { hallLamps } from "../world/hall-light.ts";
+import { den, type Den } from "../world/den.ts";
+import { HALL_LENGTH } from "../world/hall-light.ts";
 import { archPath, beam } from "../world/surfaces.ts";
 import { placePart } from "../world/toys.ts";
 import { board, cutOut, Label, PAINT, put, turned, Workbench } from "../world/workshop.ts";
@@ -19,14 +18,10 @@ import type { Ride } from "./ride.ts";
 import { otherColor } from "./visitors.ts";
 
 const wait = (seconds: number) => new Promise<void>((done) => setTimeout(done, seconds * 1000));
-/** How far out into the room the line goes. */
-const OUT = 40;
+/** How far into the den the line goes. */
+const INTO = 27;
 /** Seconds until the child goes first. */
 const PATIENCE = 25;
-const FOG_INSIDE = new THREE.Color("#2a1c12");
-const FOG_OUTSIDE = new THREE.Color("#efe2c8");
-/** The way the light goes, from the window down to the rug. */
-const SUNLIGHT = new THREE.Vector3(-0.34, -0.6, 1).normalize();
 
 const typed = (text: string, size = 31, weight = 400): TextLine => ({ text, size, weight, font: FONTS.typed });
 /** Three sheets on a board by the line. */
@@ -49,7 +44,7 @@ const NOTICES: TextLine[][] = [
   [
     typed("WHAT WE MADE UP", 50, 700),
     typed(" "),
-    typed("The railway. The snow. The year."),
+    typed("The railway. The brooms. The year."),
     typed("GM-9. The rat. The elephant."),
     typed("Delegate Quorum. So far."),
     typed("Nobody has read those letters. Yet."),
@@ -80,46 +75,8 @@ const NOTICES: TextLine[][] = [
 ];
 
 
-/** Light that can be seen in the air: how much of it, is how far the eye looks through a window's worth of it. */
-function sunbeam(from: THREE.Vector3, width: number, height: number, reach: number): THREE.Mesh<THREE.BoxGeometry, THREE.ShaderMaterial> {
-  const across = new THREE.Matrix4().makeBasis(new THREE.Vector3(width, 0, 0), new THREE.Vector3(0, height, 0), SUNLIGHT.clone().multiplyScalar(reach)).setPosition(from);
-  const material = new THREE.ShaderMaterial({
-    transparent: true,
-    depthWrite: false,
-    side: THREE.BackSide,
-    blending: THREE.AdditiveBlending,
-    uniforms: { uEye: { value: new THREE.Vector3() }, uInto: { value: across.clone().invert() }, uAmount: { value: 0 }, uTime: { value: 0 } },
-    vertexShader: /* glsl */ `varying vec3 vPlace; void main() { vPlace = (modelMatrix * vec4(position, 1.0)).xyz; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
-    fragmentShader: /* glsl */ `
-      varying vec3 vPlace; uniform vec3 uEye; uniform mat4 uInto; uniform float uAmount, uTime;
-      void main() {
-        vec3 way = normalize(vPlace - uEye);
-        vec3 eye = (uInto * vec4(uEye, 1.0)).xyz;
-        vec3 ray = (uInto * vec4(way, 0.0)).xyz;
-        vec3 a = (vec3(-0.5, -0.5, 0.0) - eye) / ray;
-        vec3 b = (vec3(0.5, 0.5, 1.0) - eye) / ray;
-        vec3 low = min(a, b), high = max(a, b);
-        float enters = max(max(low.x, low.y), max(low.z, 0.0));
-        float leaves = min(min(high.x, high.y), high.z);
-        vec3 seen = eye + ray * (enters + leaves) * 0.5;
-        // The bars of the window, and air that isn't the same everywhere.
-        float bars = smoothstep(0.0, 0.05, abs(seen.x)) * smoothstep(0.0, 0.06, abs(seen.y));
-        float drifts = 0.82 + 0.18 * sin(seen.x * 21.0 + uTime * 0.11) * sin(seen.y * 17.0 - uTime * 0.07);
-        float soft = smoothstep(0.5, 0.36, abs(seen.x)) * smoothstep(0.5, 0.36, abs(seen.y));
-        float amount = (1.0 - exp(-max(0.0, leaves - enters) * 0.02)) * (0.6 + 0.4 * bars) * drifts * soft * (1.0 - 0.55 * clamp(seen.z, 0.0, 1.0));
-        gl_FragColor = vec4(vec3(1.0, 0.83, 0.56) * amount * uAmount, 1.0);
-      }`,
-  });
-  const mesh = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1).translate(0, 0, 0.5), material);
-  mesh.matrixAutoUpdate = false;
-  mesh.matrix.copy(across);
-  mesh.frustumCulled = false;
-  mesh.renderOrder = 29;
-  return mesh;
-}
-
 interface Made {
-  room: Bedroom;
+  room: Den;
   track: THREE.InstancedMesh;
   front: THREE.Group;
   boards: THREE.Group;
@@ -128,15 +85,13 @@ interface Made {
   toys: { id: ChapterId; object: THREE.Object3D }[];
 }
 
-/** The way out, some while after sunrise was due. It was a bed all along. */
+/** The end of the line, some while after sunrise was due. Somebody lives here when they can. */
 export class Outside implements Ending {
-  readonly stopShort = -(OUT - 13);
-  private readonly sun = new THREE.DirectionalLight("#ffe0ae", 0);
-  private readonly fill = new THREE.HemisphereLight("#dcecf6", "#d9b48c", 0);
-  private readonly air = gradientSky([[-1, "#b98d5e", 0.75], [-0.1, "#dfc9a4", 0.8], [0.25, "#b9d3e2", 0.9], [1, "#fff3dc", 0.85]], { color: "#fff0cf", power: 5, turn: 0.25, height: 0.3 });
+  readonly stopShort = -(INTO - 13);
+  private readonly lamp = new THREE.PointLight("#ffd9a0", 0, 26, 1.35);
+  private readonly glow = new THREE.HemisphereLight("#ffdfb8", "#c98a5c", 0);
   private readonly made: Made;
   private readonly machine = new Machine();
-  private readonly beam: THREE.Mesh<THREE.BoxGeometry, THREE.ShaderMaterial>;
   private readonly inside = new THREE.PointLight("#ffd08a", 0, 9, 1.8);
   private grips: Extract<Grip, { verb: "carry" }>[] = [];
   private socket: Socket | null = null;
@@ -151,18 +106,18 @@ export class Outside implements Ending {
     // Any of the player's own will do. A block is what everybody has.
     const ids = [...new Set<ChapterId>([...kept, "genesis"])].slice(0, 3);
     const [room, track, front, boards, nextHall, duck, toys] = await Promise.all([
-      bedroom(), placePart("track"), Outside.front(), Outside.boards(), Outside.nextHall(), place("rubber_duck_toy", { height: 0.62 }),
+      den(), placePart("track"), Outside.front(), Outside.boards(), Outside.nextHall(), place("rubber_duck_toy", { height: 0.62 }),
       Promise.all(ids.map(async (id) => ({ id, object: await KEEPSAKES[id]!.make() }))),
     ]);
     return new Outside({ room, track, front, boards, nextHall, duck, toys });
   }
   /** What the railway comes out of. It says what it is. */
   private static async front(): Promise<THREE.Group> {
-    const shape = new THREE.Shape([[-8.4, -0.4], [8.4, -0.4], [8.4, 7.4], [-8.4, 7.4]].map(([x, y]) => new THREE.Vector2(x, y)));
+    const shape = new THREE.Shape([[-7.5, -0.4], [7.5, -0.4], [7.5, 4.6], [-7.5, 4.6]].map(([x, y]) => new THREE.Vector2(x, y)));
     shape.holes.push(archPath(0, 0.97));
-    const group = await new Workbench("front").add("card", cutOut(shape, 0.12, 0.02)).add("card", put(board(1.9, 0.1, 7.4, 0.02, 2), -8.9, 3.7, 0.9, { turn: 0.9, tilt: Math.PI / 2 })).add("card", put(board(1.9, 0.1, 7.4, 0.02, 2), 8.9, 3.7, 0.9, { turn: -0.9, tilt: Math.PI / 2 })).glue();
-    const name = new Label([{ text: "MINE", size: 1250, font: FONTS.hand, weight: 400 }], 3.4, 1.5, { background: "#c39a67", ink: "#a8372a" }, 0.05);
-    name.mesh.position.set(-5.3, 5.2, 0.14);
+    const group = await new Workbench("front").add("card", cutOut(shape, 0.12, 0.02)).glue();
+    const name = new Label([{ text: "MINE", size: 1250, font: FONTS.hand, weight: 400 }], 2.4, 1.06, { background: "#c39a67", ink: "#a8372a" }, 0.05);
+    name.mesh.position.set(-5.2, 3.5, 0.14);
     name.mesh.rotation.z = 0.05;
     return group.add(name.mesh);
   }
@@ -215,44 +170,30 @@ export class Outside implements Ending {
 
   private constructor(made: Made) {
     this.made = made;
-    this.beam = sunbeam(new THREE.Vector3(), 1, 1, 1);
   }
 
   start(ride: Ride): void {
     const { scene, tunnel } = ride;
     const { room, track, front, boards, nextHall, duck, toys } = this.made;
     const mouth = tunnel.endZ;
-    const stop = mouth - OUT;
-    const origin = new THREE.Vector3(0, 0, mouth - UNDER_THE_BED);
-    room.group.position.copy(origin);
+    const stop = mouth - INTO;
+    room.group.position.z = mouth;
     front.position.z = mouth - 0.16;
     front.rotation.y = Math.PI;
+    ride.daylight.setOpenings([...tunnel.openings, room.gap(mouth, Math.round(-mouth / HALL_LENGTH) + 1)], [room.inside(mouth)]);
+    // It was a lampshade all along, so that is what it does.
     this.machine.awake = 0.35;
-    const shade = new THREE.Group().add(this.machine.group);
-    shade.scale.setScalar(0.12);
-    shade.position.y = 0.56;
-    room.lampstand.add(shade);
+    this.machine.group.scale.setScalar(0.42);
+    this.machine.group.position.copy(room.hook);
+    room.group.add(this.machine.group);
+    this.lamp.position.copy(room.hook).add(new THREE.Vector3(0, -1.6, 1.5));
+    this.lamp.castShadow = true;
+    this.lamp.shadow.mapSize.setScalar(1024);
+    this.lamp.shadow.radius = 2;
+    room.group.add(this.lamp);
+    scene.add(room.group, front, this.glow);
 
-    const target = new THREE.Vector3(0, 0, mouth - OUT + 14);
-    this.sun.position.copy(SUNLIGHT).multiplyScalar(-120).add(target);
-    this.sun.target.position.copy(target);
-    this.sun.castShadow = true;
-    this.sun.shadow.mapSize.setScalar(4096);
-    Object.assign(this.sun.shadow.camera, { left: -46, right: 46, top: 46, bottom: -40, near: 1, far: 220 });
-    this.sun.shadow.normalBias = 0.1;
-    const window = room.window.clone().multiplyScalar(BEDROOM_SCALE).add(origin);
-    const lit = sunbeam(window, 27, 22, 58);
-    this.beam.geometry.dispose();
-    this.beam.material.dispose();
-    this.beam.geometry = lit.geometry;
-    this.beam.material = lit.material;
-    this.beam.matrix.copy(lit.matrix);
-    this.beam.matrixAutoUpdate = false;
-    this.beam.frustumCulled = false;
-    this.beam.renderOrder = lit.renderOrder;
-    scene.add(room.group, front, this.sun, this.sun.target, this.fill, this.beam);
-
-    const rails = new THREE.InstancedMesh(track.geometry, track.material, Math.ceil(OUT / 3.25));
+    const rails = new THREE.InstancedMesh(track.geometry, track.material, Math.ceil(INTO / 3.25));
     for (let i = 0; i < rails.count; i++) {
       rails.setMatrixAt(i, new THREE.Matrix4().makeTranslation(0, 0, mouth - i * 3.25));
       rails.setColorAt(i, new THREE.Color("#fff"));
@@ -310,39 +251,18 @@ export class Outside implements Ending {
   }
 
   update(ride: Ride, dt: number): void {
-    const { gfx, audio, input } = ride.services;
-    const { scene } = ride;
+    const { audio, input } = ride.services;
     const { room } = this.made;
     this.time += dt;
     const after = ride.tunnel.endZ - ride.z;
-    const fromUnder = after - UNDER_THE_BED;
-    const out = smoothstep(-34, 6, fromUnder);
-    const isNear = after > -60;
-    for (const object of [room.group, this.beam]) object.visible = isNear;
-    room.behind.visible = after > 1;
-    this.sun.intensity = isNear ? 6.2 * smoothstep(-40, -2, fromUnder) : 0;
-    this.fill.intensity = 1.25 * smoothstep(-20, 6, fromUnder);
-    const fog = scene.fog as THREE.FogExp2;
-    const light = smoothstep(-12, 4, fromUnder);
-    fog.color.lerpColors(FOG_INSIDE, FOG_OUTSIDE, light);
-    fog.density = 0.012 - 0.0095 * light;
-    if (after > -6 && scene.environment !== this.air) scene.environment = this.air;
-    scene.environmentIntensity = after > -6 ? 0.55 * smoothstep(-6, 8, after) : 0.16 * (1 - smoothstep(-14, -6, after));
-    // Eyes take a moment, coming up.
-    gfx.exposure = 1 + 0.45 * smoothstep(-20, -2, fromUnder) * (1 - smoothstep(-2, 9, fromUnder));
-    audio.setSpace(1 - out);
-    audio.setWind(0.04);
-    ride.cart.power = approach(ride.cart.power, 1 - smoothstep(-6, 3, fromUnder), 8, dt);
-    ride.headroom = clamp(fromUnder / 8, 0, 1);
-
-    const { uniforms } = this.beam.material;
-    uniforms["uEye"]!.value.copy(ride.camera.position);
-    uniforms["uAmount"]!.value = 0.5 * smoothstep(-30, 6, fromUnder);
-    uniforms["uTime"]!.value = this.time;
+    const inside = smoothstep(-26, 3, after);
+    for (const object of [room.group, this.made.front]) object.visible = after > -60;
+    this.lamp.intensity = 3 * inside;
+    this.glow.intensity = 0.03 * inside;
+    audio.setSpace(1 - inside * 0.8);
+    ride.cart.power = approach(ride.cart.power, 1 - smoothstep(-4, 6, after), 8, dt);
+    ride.headroom = clamp(after / 8, 0, 1);
     this.machine.update(dt);
-    const still = gfx.reducedMotion ? 0 : 1;
-    room.mobile.rotation.y = Math.sin(this.time * 0.16) * 0.9 * still;
-    for (const [i, foot] of room.feet.entries()) foot.rotation.x = Math.sin(this.time * 1.5 + i * Math.PI) * 0.17 * still;
     this.filled = approach(this.filled, this.isFilled ? 1 : 0, 2, dt);
     this.inside.intensity = (this.outline?.visible ? 1.4 : 0) + this.filled * 7;
     if (this.home && input.justPressed("fast")) this.home();
@@ -350,23 +270,23 @@ export class Outside implements Ending {
 
   async arrive(ride: Ride): Promise<void> {
     const { talk, audio, save } = ride.services;
-    const origin = ride.tunnel.endZ - UNDER_THE_BED;
-    const at = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z).multiplyScalar(BEDROOM_SCALE).add(new THREE.Vector3(0, 0, origin));
+    const { room, nextHall } = this.made;
+    const at = (x: number, y: number, z: number) => room.group.localToWorld(new THREE.Vector3(x, y, z));
     const lines = MORNING.outside;
     while (talk.busy) await wait(0.2);
     await wait(2.2);
-    // Round, and up.
-    ride.glanceAt = at(0.35, 0.72, 0.1);
+    ride.glanceAt = at(0.6, 6.4, -20);
     await wait(2);
     await talk.say(lines.slice(0, 3));
     await talk.say(lines.slice(3, 8));
-    ride.glanceAt = at(1.5, 0.95, 0.62);
+    ride.glanceAt = at(room.hook.x, room.hook.y - 0.5, room.hook.z);
     await talk.say(lines.slice(8, 11));
-    const { nextHall } = this.made;
+    ride.glanceAt = at(0.65, 2.6, -25);
+    await talk.say(lines.slice(11, 13));
     ride.glanceAt = nextHall.localToWorld(new THREE.Vector3(1.1, 1.1, 0));
-    await talk.say(lines.slice(11));
+    await talk.say(lines.slice(13));
     await this.goFirst(ride);
-    ride.glanceAt = new THREE.Vector3(-2.75, 1.7, ride.tunnel.endZ - OUT + 7.2);
+    ride.glanceAt = new THREE.Vector3(-2.75, 1.7, ride.tunnel.endZ - INTO + 7.2);
     await wait(1);
     await talk.say(MORNING.plaque);
     ride.glanceAt = null;
@@ -376,7 +296,7 @@ export class Outside implements Ending {
     await talk.say(MORNING.reply);
     audio.confirm();
     await wait(2);
-    ride.glanceAt = new THREE.Vector3(3.05, 1.6, ride.tunnel.endZ - OUT + 6.9);
+    ride.glanceAt = new THREE.Vector3(3.05, 1.6, ride.tunnel.endZ - INTO + 6.9);
     await wait(4);
     ride.glanceAt = null;
     save.data.finished = true;
@@ -404,9 +324,6 @@ export class Outside implements Ending {
     await wait(1.2);
   }
   dispose(): void {
-    hallLamps.on = false;
-    this.air.dispose();
-    this.beam.geometry.dispose();
-    this.beam.material.dispose();
+    this.lamp.dispose();
   }
 }

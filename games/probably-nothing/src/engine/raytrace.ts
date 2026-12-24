@@ -32,11 +32,11 @@ const HALF_FLOAT = { type: THREE.HalfFloatType, depthBuffer: false, minFilter: T
  */
 export class Raytrace {
   /** How strong the bounced light, the reflections and the darkness of corners are. */
-  bounce = 2.2;
+  bounce = 3;
   mirror = 1.35;
   occlusion = 0.9;
   /** How much of the average light on the screen comes from where no ray can look. */
-  elsewhere = 0.16;
+  elsewhere = 0.1;
   /** For looking at one part of the result: 1 bounced light, 2 occlusion, 4 normals, 5 paint. */
   show = 0;
   /** How dark the lines round things are. */

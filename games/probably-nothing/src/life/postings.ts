@@ -77,7 +77,7 @@ const NURSERY: RideLife = {
     { kind: "mender", halls: [22, 22], count: 1, isLead: true, into: 7.6 },
     { kind: "elephant", halls: [33, 33], count: 1, isLead: true, into: 2.5 },
   ],
-  chains: { 8: "parcel", 28: "dominoes" },
+  chains: { 17: "parcel", 28: "dominoes" },
   calm: [[34, 43]],
   dark: [1, 2, 3, 4],
 };

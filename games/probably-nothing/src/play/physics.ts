@@ -132,4 +132,8 @@ export class Physics {
       }
     }
   }
+  /** Whether something that flies about hits this. */
+  strikes(at: THREE.Vector3, radius: number): boolean {
+    return this.loose.some(({ body }) => body.velocity.length() > 1.2 && Math.hypot(body.position.x - at.x, body.position.y - at.y, body.position.z - at.z) < radius + 0.15);
+  }
 }

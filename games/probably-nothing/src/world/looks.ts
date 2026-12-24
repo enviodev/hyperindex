@@ -2,7 +2,7 @@ import * as THREE from "three";
 import type { TargetKind } from "../../shared/types.ts";
 import type { ModelId } from "./assets.ts";
 import { HALL_LENGTH } from "./hall-light.ts";
-import { type Bay, bayZ, FLOOR_FROM, type HallPlan, SHELF_TOPS, SHELF_X } from "./hall-plan.ts";
+import { type Bay, bayZ, floorFrom, type HallPlan, SHELF_TOPS, SHELF_X } from "./hall-plan.ts";
 import { BOOK_TITLES, type Decal, decalShape } from "./prints.ts";
 import { ARCH, KNIT, KNIT_HOLES, type MaterialId, type PartId, ROOF_HOLE, TRACK } from "./toys.ts";
 
@@ -97,9 +97,11 @@ const blockWalls = ({ color, letters, cornice, rows }: Blocks): Build => (hall) 
         const paint = hall.shade(color(hall, row, column));
         const flat = hall.isFlat(side, into);
         const roll = random.next();
-        if (!flat && row > 0 && row < ROWS - 1 && gaps < 3 && roll < 0.006 + damage * 0.03) {
+        if (!flat && row > 0 && row < ROWS - 1 && gaps < 3 && !hall.isShown(side, into) && roll < 0.016 + damage * 0.03) {
           gaps++;
-          if (random.chance(0.5)) hall.put("eyes", x + side * 0.1, y, into, { turn: (-side * Math.PI) / 2 + random.range(-0.3, 0.3) });
+          // One block's worth of sun, or somebody who lives in there.
+          if (random.chance(0.6)) hall.cut({ side, into, y, width: CUBE, height: CUBE });
+          else hall.put("eyes", x + side * 0.1, y, into, { turn: (-side * Math.PI) / 2 + random.range(-0.3, 0.3) });
           continue;
         }
         const long = !isEmpty(row, column + 1) && random.chance(0.28);
@@ -141,11 +143,11 @@ const blocksOut = (roof: boolean): Build => (hall) => {
     for (let out = wide * high; out > 0; out--) if (random.chance(0.6)) hall.put("looseCube", side * random.range(1.9, 2.7), 0.33, into + random.range(-1, 1), { turn: random.range(0, 6), color: random.pick(PAINTBOX), glyph: random.pick(LETTERS) });
   }
 };
-/** One to three a hall, with the doors, or none: a dark hall makes the next one brighter. The roof sometimes has one of them. */
+/** Two to four a hall, with the doors, because nothing else lights it. Now and then none: a dark hall makes the next one brighter. The roof sometimes has one of them. */
 function countHoles(hall: HallPlan, roof: number): number {
   const { random, openings, site } = hall;
-  if (openings.length === 0 && random.chance(0.12)) return 0;
-  const wanted = 1 + Number(random.chance(0.55)) + Number(random.chance(0.25 + site.data.fullness * 0.2));
+  if (openings.length === 0 && random.chance(0.06)) return 0;
+  const wanted = 2 + Number(random.chance(0.55)) + Number(random.chance(0.25 + site.data.fullness * 0.2));
   hall.hasTornRoof = random.chance(roof);
   return Math.max(0, wanted - openings.length - Number(hall.hasTornRoof));
 }
@@ -269,7 +271,7 @@ const OWN_COLORS: Partial<Record<PartId, string>> = { crumb: "#d29a56", fluff: "
 /** On the floor, where a wheel won't find them. */
 const litter = (count: number, parts: readonly PartId[] = LOST): Build => (hall) => {
   const { random, damage, site } = hall;
-  const nearest = site.claimed ? FLOOR_FROM.claimed : FLOOR_FROM.usually;
+  const nearest = floorFrom(site);
   const side = () => random.pick([-1, 1]);
   for (let i = 0; i < count * (0.6 + damage); i++) {
     const part = random.pick(parts);
@@ -277,7 +279,7 @@ const litter = (count: number, parts: readonly PartId[] = LOST): Build => (hall)
     const color = OWN_COLORS[part] ?? random.pick(PAINTBOX);
     if (part === "domino" || part === "key") hall.put(part, x, 0.09, into, { tilt: Math.PI / 2, turn, color });
     else if (part === "looseCube") hall.put(part, x + Math.sign(x) * 0.2, 0.33, into, { turn, size: random.range(0.7, 0.95), color, glyph: random.pick(LETTERS) });
-    else if (part === "shortPencil") hall.put(part, Math.sign(x) * random.range(Math.max(1.5, nearest + 0.2), 2.2), 0.13, into, { turn: Math.PI / 2 + random.range(-0.4, 0.4), color });
+    else if (part === "shortPencil") hall.put(part, Math.sign(x) * random.range(Math.max(1.5, nearest + 0.2), 2.4), 0.13, into, { turn: Math.PI / 2 + random.range(-0.4, 0.4), color });
     else hall.put(part, x, part === "crumb" ? 0.06 : part === "fluff" || part === "paperBall" ? 0.16 : 0.04, into, { turn, size: part === "crumb" ? random.range(0.3, 0.9) : random.range(0.7, 1.1), color });
   }
   if (site.claimed) return;
@@ -572,7 +574,7 @@ const cutouts = (near: string, far: string): Build => (hall) => {
 const snowdrifts = (count: number): Build => (hall) => {
   const { random } = hall;
   for (let i = 0; i < count; i++) hall.put("drift", random.pick([-1, 1]) * random.range(2.2, 3.1), -0.02, random.range(0.3, 12.7), { size: random.range(0.6, 1.3), turn: random.range(0, 6), color: "#eef3ff" });
-  for (let i = 0; i < 6; i++) hall.put("paperBall", random.pick([-1, 1]) * random.range(hall.site.claimed ? FLOOR_FROM.claimed : 1.15, 2.4), 0.12, random.range(0.5, 12.5), { size: random.range(0.35, 0.9), turn: random.range(0, 6), color: "#f4f7ff" });
+  for (let i = 0; i < 6; i++) hall.put("paperBall", random.pick([-1, 1]) * random.range(Math.max(1.15, floorFrom(hall.site)), 2.4), 0.12, random.range(0.5, 12.5), { size: random.range(0.35, 0.9), turn: random.range(0, 6), color: "#f4f7ff" });
 };
 
 // ---- What is in one hall and no other ----

@@ -14,7 +14,7 @@ const VERTEX = /* glsl */ `
 ${LIGHT_IN_THE_AIR}
 #define HOLES ${NEAR_HOLES}
 uniform float uTime, uPower, uHeight, uNear, uStir;
-uniform vec3 uEye, uCart, uLampInWorld, uBeamInWorld, uBox;
+uniform vec3 uRoomMin, uRoomSize, uEye, uCart, uLampInWorld, uBeamInWorld, uBox;
 uniform int uHoleCount;
 uniform vec4 uHoles[HOLES], uHoleSizes[HOLES];
 uniform vec3 uHoleWays[HOLES], uHoleLights[HOLES];
@@ -22,11 +22,13 @@ attribute vec4 aSeed;
 varying vec3 vLight;
 varying vec4 vShape;
 void main() {
-  vec3 seed = position;
+  // In a room by itself they fill the room, or are all round the eye.
+  bool isRoom = uRoomSize.x > 0.0;
+  vec3 box = isRoom && uNear < 0.5 ? uRoomSize : uBox, seed = position * box;
   vec3 p = seed + vec3(sin(uTime * 0.23 + seed.z * 3.0) * 0.3, uTime * -0.035 * (0.5 + aSeed.x) + sin(uTime * 0.31 + seed.x * 5.0) * 0.12, cos(uTime * 0.19 + seed.y * 4.0) * 0.3);
   // The box of motes travels with the eye, and wraps.
-  vec3 corner = uNear > 0.5 ? uEye + vec3(-uBox.x * 0.5, -uBox.y * 0.5, -uBox.z - 0.12) : vec3(-uBox.x * 0.5, 0.0, uEye.z - uBox.z + 0.5);
-  p = corner + mod(p - corner, uBox);
+  vec3 corner = isRoom ? (uNear > 0.5 ? uEye - box * 0.5 : uRoomMin) : uNear > 0.5 ? uEye + vec3(-uBox.x * 0.5, -uBox.y * 0.5, -uBox.z - 0.12) : vec3(-uBox.x * 0.5, 0.0, uEye.z - uBox.z + 0.5);
+  p = corner + mod(p - corner, box);
 
   // The wagon parts the air, and leaves it turning.
   vec3 off = p - uCart;
@@ -104,6 +106,7 @@ export class Dust {
   readonly points = new THREE.Group();
   private readonly shared = {
     ...daylightUniforms,
+    ...{ uRoomMin: { value: new THREE.Vector3() }, uRoomSize: { value: new THREE.Vector3() } },
     ...{ uTime: { value: 0 }, uEye: { value: new THREE.Vector3() }, uCart: { value: new THREE.Vector3() }, uStir: { value: 0 } },
     ...{ uLampInWorld: { value: new THREE.Vector3() }, uBeamInWorld: { value: new THREE.Vector3(0, 0, -1) }, uPower: { value: 1 }, uHeight: { value: 700 } },
   };
@@ -114,7 +117,7 @@ export class Dust {
     const random = new Random("motes");
     this.layers = LAYERS.map(({ count, box, near }) => {
       const geometry = new THREE.BufferGeometry();
-      geometry.setAttribute("position", new THREE.BufferAttribute(Float32Array.from({ length: count * 3 }, (_, i) => random.next() * box.getComponent(i % 3)), 3));
+      geometry.setAttribute("position", new THREE.BufferAttribute(Float32Array.from({ length: count * 3 }, () => random.next()), 3));
       geometry.setAttribute("aSeed", new THREE.BufferAttribute(Float32Array.from({ length: count * 4 }, () => random.next()), 4));
       const points = new THREE.Points(geometry, new THREE.ShaderMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, uniforms: { ...this.shared, uBox: { value: box }, uNear: { value: near } }, vertexShader: VERTEX, fragmentShader: FRAGMENT }));
       points.frustumCulled = false;
@@ -124,19 +127,25 @@ export class Dust {
     });
     this.points.add(...this.layers);
   }
-  /** `eye` is in line space. `height` is the picture's, in pixels. */
-  update(dt: number, eye: THREE.Vector3, cart: Cart, height: number): void {
+  /** The inside of a room with no line through it. Without one the motes travel along the line. */
+  set room(room: THREE.Box3) {
+    this.shared.uRoomMin.value.copy(room.min);
+    room.getSize(this.shared.uRoomSize.value);
+  }
+  /** `eye` is in line space. `height` is the picture's, in pixels. A room needs no cart. */
+  update(dt: number, eye: THREE.Vector3, cart: Cart | null, height: number): void {
     const { shared } = this;
     shared.uTime.value += dt;
     shared.uEye.value.copy(eye);
+    shared.uHeight.value = height;
+    shared.uPower.value = cart?.power ?? 0;
+    if (!cart) return;
     const moved = dt > 0 ? Math.abs(cart.group.position.z - shared.uCart.value.z) / dt : 0;
     this.speed += (Math.min(moved, 14) - this.speed) * (1 - Math.exp(-2 * dt));
     shared.uStir.value = Math.min(1.4, this.speed / 6);
     shared.uCart.value.set(0, 1, cart.group.position.z);
     shared.uLampInWorld.value.copy(cart.lampInWorld);
     shared.uBeamInWorld.value.copy(cart.beamInWorld);
-    shared.uPower.value = cart.power;
-    shared.uHeight.value = height;
   }
   dispose(): void {
     for (const { geometry, material } of this.layers) {

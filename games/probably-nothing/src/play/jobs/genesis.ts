@@ -15,7 +15,7 @@ const BLOCKS = 5;
 const STOP_AT = -(HALL * HALL_LENGTH + 3.4);
 /** The tray is on its way down before the wagon has stopped. */
 const COMES_DOWN_FROM = 13;
-const GLOW = { train: 0.7, done: 1.3 };
+const GLOW = { train: 0.7, working: 1.6, done: 3 };
 
 /** Five blocks in a row, each with half of the picture that the next one finishes. Then a rat pulls at an old one. */
 class Blocks implements Job {
@@ -41,7 +41,6 @@ class Blocks implements Job {
   private chain!: StampChain;
   private hasArrived = false;
   private isLeaving = false;
-  private warmth = 0;
 
   async load(ride: Ride): Promise<void> {
     this.ride = ride;
@@ -74,16 +73,15 @@ class Blocks implements Job {
     this.shine(dt);
   }
 
-  /** The light that runs through the blocks, and a lamp that is glad of them. */
+  /** The light that runs through the blocks, and a lamp over the tray that is glad once they are in. */
   private shine(dt: number): void {
     const { chain, tray } = this;
     const [train, glad] = this.ride.borrowedLights;
     if (!this.hasArrived) return;
-    const isIn = chain.state !== "building" && !this.isLeaving;
-    this.warmth = approach(this.warmth, isIn ? 1 : 0, 2.2, dt);
+    const wanted = this.isLeaving ? 0 : chain.state === "building" ? GLOW.working : GLOW.done;
     train.color.set("#ffb65a");
     glad.color.set("#ffc27a");
-    glad.intensity = this.warmth < 0.01 ? 0 : this.warmth * GLOW.done;
+    glad.intensity = this.isLeaving && glad.intensity < 0.01 ? 0 : approach(glad.intensity, wanted, 2.2, dt);
     tray.top.getWorldPosition(glad.position).add(new THREE.Vector3(0, 1.1, 0.75));
     train.intensity = chain.light === null ? 0 : approach(train.intensity, GLOW.train, 12, dt);
     if (chain.light !== null) chain.group.localToWorld(chain.lightAt(train.position));

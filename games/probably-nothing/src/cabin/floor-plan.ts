@@ -4,3 +4,7 @@ export const BACK = -1.5;
 export const FRONT = 2.3;
 export const CEILING = 2.62;
 export const DESK = 0.79;
+/** The hole in the back wall that the sun comes in through, and most of the light with it. */
+export const WINDOW = { width: 0.92, height: 0.82, x: -1.83, y: 1.62 };
+/** A slat of the bed has gone, and there is a tear in the mattress above it. */
+export const TEAR = { x: -0.95, z: BACK + (1.5 * (FRONT - BACK)) / 11, along: 0.8, deep: 0.44 };

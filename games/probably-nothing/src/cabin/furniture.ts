@@ -1,10 +1,11 @@
 import * as THREE from "three";
+import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { FONTS } from "../engine/text.ts";
 import type { ChapterId } from "../../shared/chapters.ts";
 import { place } from "../world/assets.ts";
 import { toyMaterial } from "../world/toys.ts";
 import { board, buttonShape, cord, cutOut, glassMaterial, Label, PAINT, plain, put, roundedShape, turned, Workbench } from "../world/workshop.ts";
-import { BACK, CEILING, FRONT, HALF } from "./floor-plan.ts";
+import { BACK, CEILING, FRONT, HALF, TEAR, WINDOW } from "./floor-plan.ts";
 
 const PAPER = { background: "#fbf0d4", ink: "#33271d" } as const;
 const hand = (text: string, size: number) => ({ text, size, font: FONTS.hand, weight: 400 });
@@ -35,7 +36,20 @@ export async function shell(): Promise<THREE.Group> {
       const seed = i * 13 + w * 7;
       const dado = 0.93 + Math.sin(seed) * 0.012;
       bench.add("paint", put(board(width - 0.004, dado, 0.04, 0.008), x, dado / 2, z, { turn }), lower[seed % 3]!, -0.6);
-      bench.add("paint", put(board(width - 0.004, CEILING - 0.9, 0.034, 0.007), x, (CEILING + 0.9) / 2, z, { turn }), upper[(seed * 3) % 4]!, -0.8);
+      const plank = (from: number, to: number, low: number, high: number) => {
+        if (to - from > 0.01) bench.add("paint", put(board(to - from, high - low, 0.034, 0.007), w < 2 ? (from + to) / 2 : x, (low + high) / 2, z, { turn }), upper[(seed * 3) % 4]!, -0.8);
+      };
+      const [left, right] = w < 2 ? [x - width / 2 + 0.002, x + width / 2 - 0.002] : [0, width - 0.004];
+      const [from, to] = [Math.max(left, WINDOW.x - WINDOW.width / 2), Math.min(right, WINDOW.x + WINDOW.width / 2)];
+      if (w > 0 || from >= to) {
+        plank(left, right, 0.9, CEILING);
+        continue;
+      }
+      // Sawn round the window.
+      plank(left, from, 0.9, CEILING);
+      plank(to, right, 0.9, CEILING);
+      plank(from, to, 0.9, WINDOW.y - WINDOW.height / 2);
+      plank(from, to, WINDOW.y + WINDOW.height / 2, CEILING);
     }
     const [x, z] = at(0);
     const inward = w === 0 ? [0, 0.026] : w === 1 ? [0, -0.026] : w === 2 ? [0.026, 0] : [-0.026, 0];
@@ -43,16 +57,28 @@ export async function shell(): Promise<THREE.Group> {
     bench.add("paint", put(board(length, 0.12, 0.03, 0.01), x + inward[0]!, 0.06, z + inward[1]!, { turn }), PAINT.navy, 0.6);
   }
 
-  for (let i = 0; i < 11; i++) bench.add("wood", put(board(HALF * 2, 0.045, 0.24, 0.012, 1.1), 0, CEILING + 0.02, BACK + ((i + 0.5) * depth) / 11, { turn: Math.sin(i * 5) * 0.006 }));
+  const slat = (from: number, to: number, i: number, lean = 0) => bench.add("wood", put(board(to - from, 0.045, 0.24, 0.012, 1.1), (from + to) / 2, CEILING + 0.02, BACK + ((i + 0.5) * depth) / 11, { turn: Math.sin(i * 5) * 0.006, lean }));
+  for (let i = 0; i < 11; i++) {
+    if (i !== 1) {
+      slat(-HALF, HALF, i);
+      continue;
+    }
+    // Snapped, and what is left of it hangs down a little.
+    slat(-HALF, TEAR.x - TEAR.along / 2, i, -0.03);
+    slat(TEAR.x + TEAR.along / 2, HALF, i, 0.012);
+  }
   for (const x of [-1.6, 1.6]) bench.add("paint", put(board(0.14, 0.15, depth, 0.02), x, CEILING - 0.075, middle), PAINT.red, 0.7);
   const room = await bench.glue();
   const mattress = new THREE.PlaneGeometry(HALF * 2, depth, 30, 88).rotateX(Math.PI / 2);
   const position = mattress.getAttribute("position");
   for (let i = 0; i < position.count; i++) position.setY(i, -0.035 * Math.max(0, Math.cos(((position.getZ(i) + depth / 2) / depth) * 11 * Math.PI * 2)) + 0.01 * Math.sin(position.getX(i) * 4));
+  const corners = Array.from(mattress.getIndex()!.array);
+  const isTorn = (corner: number) => Math.abs(position.getX(corner) - TEAR.x) < TEAR.along / 2 + 0.02 && Math.abs(position.getZ(corner) + middle - TEAR.z) < TEAR.deep / 2;
+  mattress.setIndex(corners.filter((_, i) => !corners.slice(i - (i % 3), i - (i % 3) + 3).every(isTorn)));
   mattress.computeVertexNormals();
   const ticking = new THREE.Mesh(plain(mattress, 0.5), await toyMaterial("gingham"));
   ticking.position.set(0, CEILING + 0.085, middle);
-  ticking.receiveShadow = true;
+  ticking.castShadow = ticking.receiveShadow = true;
   room.add(ticking);
   return room;
 }
@@ -68,7 +94,29 @@ export async function rug(): Promise<THREE.Group> {
   return bench.glue();
 }
 
-/** The window. What is behind its glass belongs to the room. */
+/** What is behind the planks. They never meet quite, and without it the sun would come in between them. */
+export function lining(): THREE.Mesh {
+  const [thick, behind] = [0.03, 0.07];
+  const [wide, deep, middle] = [HALF * 2 + 0.6, FRONT - BACK + 0.6, (FRONT + BACK) / 2];
+  const hole = { left: WINDOW.x - WINDOW.width / 2 - 0.12, right: WINDOW.x + WINDOW.width / 2 + 0.05, low: WINDOW.y - WINDOW.height / 2 - 0.05, high: WINDOW.y + WINDOW.height / 2 + 0.12 };
+  const top = CEILING + 0.16;
+  const back = (left: number, right: number, low: number, high: number) => new THREE.BoxGeometry(right - left, high - low, thick).translate((left + right) / 2, (low + high) / 2, BACK - behind - thick / 2);
+  const roof = (left: number, right: number, far: number, near: number) => new THREE.BoxGeometry(right - left, thick, near - far).translate((left + right) / 2, top, (far + near) / 2);
+  const roofRound = (left: number, right: number, far: number, near: number) => [
+    roof(-wide / 2, left, middle - deep / 2, middle + deep / 2), roof(right, wide / 2, middle - deep / 2, middle + deep / 2), roof(left, right, middle - deep / 2, far), roof(left, right, near, middle + deep / 2),
+  ];
+  const parts = [
+    back(-wide / 2, hole.left, 0, top), back(hole.right, wide / 2, 0, top), back(hole.left, hole.right, 0, hole.low), back(hole.left, hole.right, hole.high, top),
+    new THREE.BoxGeometry(wide, top, thick).translate(0, top / 2, FRONT + behind + thick / 2),
+    ...[-1, 1].map((side) => new THREE.BoxGeometry(thick, top, deep).translate(side * (HALF + behind + thick / 2), top / 2, middle)),
+    ...roofRound(TEAR.x - TEAR.along / 2 - 0.1, TEAR.x + TEAR.along / 2 + 0.1, TEAR.z - TEAR.deep / 2 - 0.1, TEAR.z + TEAR.deep / 2 + 0.1),
+  ];
+  const mesh = new THREE.Mesh(mergeGeometries(parts), new THREE.MeshStandardMaterial({ color: "#3b2530", roughness: 1 }));
+  mesh.castShadow = true;
+  return mesh;
+}
+
+/** The window. What is behind its glass is the garden. */
 export async function windowFrame(width: number, height: number): Promise<THREE.Group> {
   const bench = new Workbench("window");
   const [w, h] = [width / 2, height / 2];

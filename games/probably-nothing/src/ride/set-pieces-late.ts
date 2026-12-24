@@ -248,6 +248,7 @@ export class Withdrawals implements SetPiece {
       this.strokes--;
       this.nextIn = this.spacing;
       ride.services.audio.bell(0.8);
+      ride.life.served();
     }
     this.suitcases.begin();
     for (const suitcase of this.rolling) {

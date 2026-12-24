@@ -99,6 +99,8 @@ export interface HallSite {
   quiet: boolean;
   /** Something is going to happen here, and needs the room beside the track. */
   claimed: boolean;
+  /** Somebody walks beside the track here. */
+  walked: boolean;
   /** Has something on its shelf. */
   shelved: readonly Bay[];
   /** Kept for what has to be seen in this hall. */
@@ -107,8 +109,9 @@ export interface HallSite {
   taken: readonly Bay[];
 }
 
-/** Where the floor beside the track starts, and how much of it a claimed hall leaves alone. */
-export const FLOOR_FROM = { usually: 1.06, claimed: 1.72 };
+/** Where the floor beside the track starts, and how much of it is left alone for a job, or for whoever walks there. */
+export const FLOOR_FROM = { usually: 1.06, claimed: 1.72, walked: 2.15 };
+export const floorFrom = ({ walked, claimed }: Pick<HallSite, "walked" | "claimed">): number => (walked ? FLOOR_FROM.walked : claimed ? FLOOR_FROM.claimed : FLOOR_FROM.usually);
 /** As high as a door has to be for a train of this size. */
 const DOOR = { y: 1.3, width: 1.95, height: 2.6 };
 const LEAST_WEAR = 0.12;

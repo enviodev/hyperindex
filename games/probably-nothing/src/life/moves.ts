@@ -66,6 +66,8 @@ export interface Pose {
   /** Sideways. */
   lean: number;
   turn: number;
+  /** Below 0 it is flatter, and as much wider. */
+  stretch: number;
   /** The head by itself: down, and to one side. */
   nod: number;
   tip: number;
@@ -78,13 +80,19 @@ export interface Pose {
   /** 0 to 1: how much of the head's turn towards the wagon is wanted. */
   attention: number;
 }
-export const atRest = (): Pose => ({ up: 0, tilt: 0, lean: 0, turn: 0, nod: 0, tip: 0, hatUp: 0, hatTilt: 0, propUp: 0, propOut: 0, propTilt: 0, propTurn: 0, attention: 0 });
+export const atRest = (): Pose => ({ up: 0, tilt: 0, lean: 0, turn: 0, stretch: 0, nod: 0, tip: 0, hatUp: 0, hatTilt: 0, propUp: 0, propOut: 0, propTilt: 0, propTurn: 0, attention: 0 });
 const REST = atRest();
 
 const wave = (time: number, hertz: number) => Math.sin(time * hertz * Math.PI * 2);
 /** Up quickly, a while there, and down again. */
 const held = (time: number, seconds: number, ease = 0.22) => smoothstep(0, ease, time) * (1 - smoothstep(seconds - ease, seconds, time));
 const hop = (time: number, height = HOP_HEIGHT) => Math.abs(Math.sin(time * HOPS_A_SECOND * Math.PI)) * height;
+
+/** Long while it is off the floor, and flat for a moment when it lands. That is all the weight a wooden toy has. */
+const springy = (time: number) => {
+  const part = (time * HOPS_A_SECOND) % 1;
+  return part < 0.16 ? -0.13 * (1 - part / 0.16) : 0.07 * Math.sin(((part - 0.16) / 0.84) * Math.PI);
+};
 
 const WORKING: Record<Work, (time: number, seconds: number, pose: Pose) => void> = {
   stand: (time, _, pose) => {
@@ -198,6 +206,7 @@ const WORKING: Record<Work, (time: number, seconds: number, pose: Pose) => void>
   dismay: (time, _, pose) => {
     const down = 1 - smoothstep(0.7, 0.95, time);
     pose.up = time < 0.385 ? hop(time, 0.14) : 0;
+    pose.stretch = time < 0.385 ? springy(time) : -0.13 * Math.exp(-(time - 0.385) * 14);
     pose.nod = 0.5 * down - 0.06;
     pose.tilt = 0.08 * down;
     pose.propTilt = -0.2;
@@ -218,10 +227,12 @@ export function pose(doing: Doing, beat: Beat, time: number, isMoving: boolean, 
     const down = smoothstep(0, 0.32, time) * (1 - smoothstep(1.15, 1.6, time));
     into.lean = down * 1.42 + Math.max(0, wave(time - 0.32, 1.5)) * 0.1 * down;
     into.up = time > 1.15 ? hop(time - 1.15, 0.12) : 0;
+    into.stretch = time > 1.15 && time < 1.535 ? springy(time - 1.15) : 0;
     return into;
   }
   if (isMoving) {
     into.up = hop(time);
+    into.stretch = springy(time);
     into.lean = Math.sin(time * HOPS_A_SECOND * Math.PI) * ROCK;
     into.tilt = 0.06;
     into.attention = doing === "aside" ? 0.7 : 0;

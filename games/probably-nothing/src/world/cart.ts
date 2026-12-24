@@ -8,7 +8,7 @@ import { TUBE, Wagon } from "./wagon.ts";
 export { TUBE };
 
 const LAMP_COLOR = new THREE.Color("#fff0d6");
-const LAMP_BRIGHTNESS = 900;
+const LAMP_BRIGHTNESS = 420;
 const HALF_ANGLE = 0.2;
 /** From the middle of the torch to its glass. */
 const LENS_AHEAD = 0.2;

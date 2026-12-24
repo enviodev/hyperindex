@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { flutter, stringLift } from "../life/air.ts";
 import type { LevelBlock, Target } from "../../shared/types.ts";
 import { ATLAS_SIDE, portraitAtlas } from "../engine/jpeg.ts";
 import { approach, clamp, Random } from "../engine/math.ts";
@@ -54,6 +55,8 @@ export interface Hall {
   open: boolean;
   /** Something is going to happen here: see `Tunnel.claim`. */
   claimed: boolean;
+  /** Somebody walks beside the track. */
+  walked: boolean;
 }
 /** What a hall is made of, until something about it changes. */
 interface Built {
@@ -78,6 +81,8 @@ const TAKEN = new THREE.Color(2.4, 2.8, 2.7);
 /** How bright a bulb of the strings looks, for each candela it gives. */
 const BULB_GLOW = 2.6;
 const LAMP_GLOW = 3.4;
+/** The sun lights the line. Lamps are what is warm in the dark between two holes, and no more than that. */
+const LAMPLIGHT = 0.13;
 
 /** Irregular, the way a cold lamp comes on. */
 function warmUp(since: number): number {
@@ -139,7 +144,8 @@ export class Tunnel {
   private load(kind: PartId | Thing): Promise<void> {
     let entry = this.loading.get(kind);
     if (!entry) {
-      entry = (typeof kind === "string" ? loadPart(kind) : loadThing(kind)).then((loaded) => {
+      entry = (typeof kind === "string" ? loadPart(kind) : loadThing(kind)).then((made) => {
+        const loaded = typeof kind === "string" ? flutter(kind, made) : made;
         const crowd = new Crowd(loaded, 32, loaded.shadow, loaded.extra);
         for (const mesh of crowd.meshes) mesh.receiveShadow = true;
         if (this.disposed) return crowd.dispose();
@@ -163,7 +169,7 @@ export class Tunnel {
   addHall(data: LevelBlock, index = this.halls.length): Hall {
     const random = new Random(`${data.hash}shelves`);
     const { style } = this;
-    const hall: Hall = { data, index, records: [], readCount: 0, lit: false, powered: true, since: 0, level: 0, goal: 0, color: new THREE.Color(style.lamp), bright: 1, open: false, claimed: false };
+    const hall: Hall = { data, index, records: [], readCount: 0, lit: false, powered: true, since: 0, level: 0, goal: 0, color: new THREE.Color(style.lamp), bright: 1, open: false, claimed: false, walked: false };
     const kept = style.keptBays(index);
     const bays = random.shuffle(Array.from({ length: BAYS * 2 }, (_, slot): Bay => ({ side: slot % 2 ? 1 : -1, bay: slot >> 1 })).filter((bay) => !style.clearBays.includes(bay.bay) && !isAmong(kept, bay)));
     const targets = data.targets.slice(0, Math.min(MOST_RECORDS, bays.length - (kept.length > 0 ? 1 : SPARE_BAYS)));
@@ -224,9 +230,17 @@ export class Tunnel {
   claim(from: number, to = from): void {
     for (const hall of this.halls.slice(from, to + 1)) hall.claimed = true;
   }
+  /** Keeps the floor of these halls clear, for whoever walks there. */
+  walk(halls: readonly number[]): void {
+    for (const index of halls) this.halls[index]!.walked = true;
+  }
+  /** Where notes stand beside the line in a hall. */
+  notesIn(hall: number): Bay[] {
+    return (this.pins.get(this.halls[hall]!) ?? []).map(({ bay }) => bay);
+  }
 
   private keyOf(hall: Hall): string {
-    return `${hall.open} ${hall.claimed} ${this.pins.get(hall)?.length ?? 0}`;
+    return `${hall.open} ${hall.claimed} ${hall.walked} ${this.pins.get(hall)?.length ?? 0}`;
   }
   private build(hall: Hall): HallPlan {
     const pinned = this.pins.get(hall) ?? [];
@@ -235,7 +249,7 @@ export class Tunnel {
     if (before?.key === key) return before.plan;
     const { style } = this;
     const taken = [...pinned.map(({ bay }) => bay), ...hall.records.filter(({ thing }) => !thing).map(({ bay }) => bay), ...style.clearBays.flatMap((bay): Bay[] => [{ side: -1, bay }, { side: 1, bay }])];
-    const plan = new HallPlan({ data: hall.data, index: hall.index, along: clamp(hall.index / Math.max(1, this.length - 1), 0, 1), open: hall.open, quiet: hall.index >= style.quietFrom, claimed: hall.claimed, shelved: hall.records.filter(({ thing }) => thing).map(({ bay }) => bay), kept: style.keptBays(hall.index), taken }, style);
+    const plan = new HallPlan({ data: hall.data, index: hall.index, along: clamp(hall.index / Math.max(1, this.length - 1), 0, 1), open: hall.open, quiet: hall.index >= style.quietFrom, claimed: hall.claimed, walked: hall.walked, shelved: hall.records.filter(({ thing }) => thing).map(({ bay }) => bay), kept: style.keptBays(hall.index), taken }, style);
     style.build(plan);
     for (const { bay } of pinned) plan.put("lollyStick", bay.side * NOTE.x, 0, bayZ(bay.bay), { turn: -bay.side * NOTE.turn });
     this.built.set(hall, { plan, key });
@@ -344,11 +358,11 @@ export class Tunnel {
       const isCold = hall.color.getHex() === COLD.getHex();
       const waiting = hall.powered ? strings.waiting : 0;
       const candela = waiting + (strings.lit - waiting) * hall.level * (isCold ? 0.4 : 1);
-      hallLamps.set(hall.index, hall.color, hall.level * brightness);
-      hallLamps.setFairyLights(hall.index, isCold ? COLD : this.stringColor, candela);
+      hallLamps.set(hall.index, hall.color, hall.level * brightness * LAMPLIGHT);
+      hallLamps.setFairyLights(hall.index, isCold ? COLD : this.stringColor, candela * LAMPLIGHT);
       for (const [i, bulb] of this.build(hall).bulbs.entries()) {
         const flicker = 0.94 + 0.06 * Math.sin(this.time * (1.3 + (i % 5) * 0.4) + i * 2.4);
-        bulbs?.add(bulb.matrix, glow.copy(isCold ? COLD : bulb.color).multiplyScalar(0.04 + candela * BULB_GLOW * flicker));
+        bulbs?.add(lampMatrix.copy(bulb.matrix).setPosition(bulbAt.setFromMatrixPosition(bulb.matrix).setY(bulbAt.y + stringLift(bulbAt.z))), glow.copy(isCold ? COLD : bulb.color).multiplyScalar(0.04 + candela * BULB_GLOW * flicker));
       }
       // The hall's light comes from here, whether or not somebody has bumped into the shade.
       lamps?.add(lampMatrix.makeTranslation(0, LAMP_HEIGHT - 0.01, -(hall.index + 0.5) * HALL_LENGTH), glow.copy(hall.color).multiplyScalar(0.05 + hall.level * LAMP_GLOW));
@@ -373,6 +387,7 @@ export class Tunnel {
 const NOTE = { x: 2.12, top: 2.4, turn: 0.42 };
 const NO_PRINT = [-1, 0.2] as const;
 const glow = new THREE.Color();
+const bulbAt = new THREE.Vector3();
 const lampMatrix = new THREE.Matrix4();
 
 function loadThing({ shape }: Thing): Promise<LoadedPart> {

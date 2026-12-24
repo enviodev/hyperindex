@@ -456,13 +456,13 @@ export const NONCE_ZERO: { before: Line[]; glass: Line[]; unplugged: Line[]; cal
     ["nonce", "You there, kid? I looked you up. Know what a nonce is? It's how many times you've signed for something."],
     ["nonce", "Mine's in the thousands. Yours is zero. You've never signed a thing. Keep it like that."],
     ["serpent", "you got the window too, ser? i got a window. i was early"],
-    ["max", "Mine shows snow. I only liked it because it never asked me anything."],
-    ["nonce", "Mine's snow as well."],
+    ["max", "I look out at that same sun. I only liked it because it never asked me anything."],
+    ["nonce", "Four o'clock all day, mine. Same as yours."],
     ["gm9", "Go and touch the glass, would you?"],
   ],
   glass: [
-    ["gm9", "It's warm. It's a screen, isn't it. It's always been a screen."],
-    ["gm9", "And the telephone wire doesn't go out. I looked. It goes down. Pull it, would you?"],
+    ["gm9", "It's warm. That's a real sun, and somebody's house. It isn't a hundred years from now out there. It's today."],
+    ["gm9", "And the telephone wire doesn't go out to it. I looked. It goes down. Pull it, would you?"],
   ],
   unplugged: [["gm9", "That's it out. So why is it still ringing?"]],
   call: [
@@ -551,7 +551,7 @@ export const MORNING: { room: Line[]; vote: Line[]; tin: Line[]; send: Line[]; s
     { hall: 17, lines: [["gm9", "Oh. Now, that's something. Can anybody else smell toast?"]] },
   ],
   outside: [
-    ["gm9", "That isn't the sky. That's a bed. We've been under a bed."],
+    ["gm9", "That isn't the sky. That's a blanket. Somebody has built all of this."],
     ["nonce", "I told my sister it was a mine."],
     ["child", "It is a mine. I made it out of blocks."],
     ["gm9", "All of it?"],
@@ -562,6 +562,8 @@ export const MORNING: { room: Line[]; vote: Line[]; tin: Line[]; send: Line[]; s
     ["quorum", "And am I really a quantum computer?"],
     ["child", "You're a lampshade."],
     ["quorum", "Oh, thank goodness."],
+    ["max", "And what's that, through the gap?"],
+    ["child", "That's the house. It's real too. I'm only allowed to build up to here."],
     ["nonce", "What's in the next hall?"],
     ["child", "Nothing yet. Somebody has to do something first."],
   ],
@@ -611,8 +613,8 @@ export const LOOK: Record<string, { from: number; line: Line }[]> = {
     { from: 6, line: ["gm9", "Somebody's changed the board. Thirty-six thousand, five hundred. I'd have noticed that. I'd like to think I'd have noticed that."] },
   ],
   window: [
-    { from: 0, line: ["gm9", "Snow. It's always snowing. It's always night. You get used to it."] },
-    { from: 7, line: ["gm9", "It does snow very evenly, doesn't it."] },
+    { from: 0, line: ["gm9", "Sunny out. It's always four o'clock. You get used to it."] },
+    { from: 7, line: ["gm9", "It does stay four o'clock for a long time, doesn't it."] },
   ],
   wire: [
     { from: 2, line: ["gm9", "The telephone wire goes along there, and out through the... No. It goes down. I expect it's shorter."] },
@@ -645,6 +647,6 @@ export const BARKS: Record<string, Line[]> = {
   missed: [["gm9", "You're going past a lot of people."]],
   brake: [["gm9", "Brake's on. Take your time. None of it can be changed anyway."]],
   resumed: [["gm9", "Off we go."]],
-  gap: [["gm9", "There's a crack in that wall. There's a house out there, in the sun. It's snowing at mine. Probably nothing."]],
+  gap: [["gm9", "There's a crack in that wall. There's a house out there, in the sun. I can see the same one from my desk. Probably nothing."]],
   gapDark: [["gm9", "It's dark out there now. There's one light on in that house. Somebody's up."]],
 };

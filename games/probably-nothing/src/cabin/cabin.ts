@@ -19,8 +19,12 @@ import { type Label, PAINT, plain, Workbench } from "../world/workshop.ts";
 import { Console, standBefore, type ConsoleEvents } from "./console.ts";
 import { BOOK_DISTANCE, ExerciseBook, isTall } from "./exercise-book.ts";
 import { growthChart } from "./growth-chart.ts";
-import { BACK, DESK, HALF } from "./floor-plan.ts";
-import { biscuitTin, coats, dashedBox, desk, doorBolt, doorFrame, doorPanel, KEEPSAKES, keepsakeShelf, miningRig, pieceBlock, plateClock, rug, sendButton, shell, slipSpike, socketBoard, telephone, toyChest, windowFrame, wordTile } from "./furniture.ts";
+import { Daylight, type HourId } from "../world/daylight.ts";
+import { Dust } from "../world/dust.ts";
+import { line } from "../world/line.ts";
+import { SplashLights } from "../world/splash-lights.ts";
+import { BACK, CEILING, DESK, FRONT, HALF, TEAR, WINDOW } from "./floor-plan.ts";
+import { biscuitTin, coats, dashedBox, desk, doorBolt, doorFrame, doorPanel, KEEPSAKES, keepsakeShelf, lining, miningRig, pieceBlock, plateClock, rug, sendButton, shell, slipSpike, socketBoard, telephone, toyChest, windowFrame, wordTile } from "./furniture.ts";
 
 export type ThingId = "terminal" | "phone" | "door" | "stove" | "coats" | "tin" | "board" | "window" | "wire" | "clock" | "spike" | "send" | "poster" | "lamp" | "plates" | "plug" | "shelf" | "peg";
 /** Seconds that a thing which knows its own place lies about first, for anybody who would like to carry it there. */
@@ -32,7 +36,6 @@ const EYE = new THREE.Vector3(0, 1.5, 0.95);
 /** The television is the wagon's, made for somebody with more room. */
 const TELEVISION = 1.7;
 const TUBE = { width: SMALL_TUBE.width * TELEVISION, height: SMALL_TUBE.height * TELEVISION };
-const WINDOW = { width: 0.92, height: 0.82, x: -1.83, y: 1.62 };
 const NOTE_WIDTH = 0.2;
 /** Seconds that a finger or a pointer may take to find the thing it was after, before the note goes back. */
 const NOTE_HOLD = { distance: 0.62, seconds: 0.35 };
@@ -88,9 +91,16 @@ async function hangingLamp(): Promise<THREE.Group> {
 }
 const phoneShelf = () => new Workbench("phone-shelf").add("paint", plain(new THREE.BoxGeometry(0.92, 0.035, 0.36)), PAINT.yellow, 0.6).add("wood", plain(new THREE.BoxGeometry(0.035, 0.18, 0.26).translate(-0.34, -0.1, -0.05))).add("wood", plain(new THREE.BoxGeometry(0.035, 0.18, 0.26).translate(0.34, -0.1, -0.05))).glue();
 
+const ROOM = new THREE.Box3(new THREE.Vector3(-HALF, 0, BACK), new THREE.Vector3(HALF, CEILING, FRONT));
+const OVER_THE_DESK = ROOM.clone();
+OVER_THE_DESK.min.y = DESK;
+const HOLES = [{ ...WINDOW, z: BACK, side: "ahead", bars: [0, 0] }, { x: TEAR.x, y: CEILING + 0.05, z: TEAR.z, width: TEAR.deep, height: TEAR.along, side: 0, bars: [0, 0] }] as const;
+/** What time it is outside. The story knows that it never is any other. */
+const HOUR = { ordinary: "afternoon", dark: "farTooRed", morning: "morning" } as const satisfies Record<CabinState["mood"], HourId>;
+
 /** A warm room under a bed, at the end of a toy railway. Everything the player can do between rides is a thing in it. */
 export class Cabin implements Place {
-  readonly scene = new THREE.Scene();
+  readonly scene: THREE.Scene;
   readonly console: Console;
   readonly printer: Printer;
   onTouch: ((id: ThingId) => void) | null = null;
@@ -116,16 +126,18 @@ export class Cabin implements Place {
   private readonly doorLamp = new THREE.MeshBasicMaterial();
   private readonly doorLight = new THREE.PointLight("#ff4020", 0.5, 2.4, 2);
   private readonly phoneLamp = new THREE.MeshBasicMaterial({ color: "#200" });
-  private readonly fire = new THREE.PointLight("#ff9a52", 2.6, 6.5, 2);
-  private readonly overhead = new THREE.SpotLight("#ffe9d2", 13, 9, 1.25, 0.85, 2);
-  private readonly deskLight = new THREE.SpotLight("#ffdcb4", 2.4, 5, 0.75, 0.6, 2);
-  private readonly bounce = new THREE.HemisphereLight("#ffe6c4", "#8a5b3a", 0.06);
+  private readonly fire = new THREE.PointLight("#ff9a52", 0.8, 6.5, 2);
+  private readonly overhead = new THREE.SpotLight("#ffe0b8", 0.35, 9, 1.05, 0.85, 2);
+  private readonly deskLight = new THREE.SpotLight("#ffdcb4", 0.6, 5, 0.75, 0.6, 2);
+  private readonly bounce = new THREE.HemisphereLight("#ffe6c4", "#8a5b3a", 0.012);
   private readonly tube = new THREE.PointLight("#ffb055", 0.3, 2.2, 2);
-  private readonly pane = new THREE.PointLight("#8fb0e8", 1.1, 2.6, 2);
+  private readonly pane = new THREE.PointLight("#ffe2b8", 0.12, 3.4, 2);
   /** The portable one, for when the others are out. */
   private readonly torch = new THREE.SpotLight("#fff0d6", 0, 14, 0.24, 0.55, 2);
   torchHeld = false;
-  private readonly snow: THREE.ShaderMaterial;
+  private readonly daylight: Daylight;
+  private readonly dust = new Dust();
+  private readonly splashes = new SplashLights("#d8a873");
   private readonly plates: { face: Label; group: THREE.Group; read: number }[] = [];
   onPlateRead: ((count: number) => void) | null = null;
   private radioLift = 0;
@@ -155,19 +167,26 @@ export class Cabin implements Place {
   unlocked = false;
 
   static async load(services: Services, state: CabinState, events: ConsoleEvents): Promise<Cabin> {
-    const [furniture] = await Promise.all([furnish(state), hubBounce.load(), services.voices.prepare("cabin")]);
-    return new Cabin(services, state, events, furniture);
+    const scene = new THREE.Scene();
+    line.off();
+    const [furniture, daylight] = await Promise.all([
+      furnish(state), Daylight.forWindow(services.gfx, scene, HOLES, HOUR[state.mood], OVER_THE_DESK), hubBounce.load(), services.voices.prepare("cabin"),
+    ]);
+    // From the left, over the desk and into the room.
+    daylight.sunSide = -51;
+    return new Cabin({ services, state, events, furniture, scene, daylight });
   }
 
-  private constructor(services: Services, state: CabinState, events: ConsoleEvents, furniture: Furniture) {
+  private constructor({ services, state, events, furniture, scene, daylight }: { services: Services; state: CabinState; events: ConsoleEvents; furniture: Furniture; scene: THREE.Scene; daylight: Daylight }) {
     this.services = services;
     this.state = state;
     this.furniture = furniture;
-    const { scene } = this;
+    this.scene = scene;
+    this.daylight = daylight;
     hallLamps.on = false;
     scene.background = new THREE.Color("#0b0806");
     scene.environment = services.environment;
-    scene.environmentIntensity = 0.16;
+    scene.environmentIntensity = 0.02;
     scene.add(this.bounce);
     this.hands = new Hands({ scene, camera: services.gfx.camera, input: services.input, audio: services.audio });
     const set = <T extends THREE.Object3D>(object: T, x: number, y: number, z: number, turn = 0): T => {
@@ -266,16 +285,11 @@ export class Cabin implements Place {
     set(furniture.sockets.jar, 2.14, 1.018, BACK + 0.16);
     this.stopWatching = services.backend.onAccess((access) => this.showAccess(access));
 
-    // The window. It is very even snow.
-    this.snow = snowScreen();
-    const pane = new THREE.Mesh(new THREE.PlaneGeometry(WINDOW.width, WINDOW.height), this.snow);
-    pane.position.set(WINDOW.x, WINDOW.y, BACK + 0.012);
-    scene.add(pane);
     set(furniture.window, WINDOW.x, WINDOW.y, BACK + 0.035);
     touch("window", furniture.window, 0.45);
     this.pane.position.set(-1.8, 1.6, -1.05);
-    if (state.mood === "morning") this.pane.intensity = 0;
-    scene.add(this.pane);
+    this.dust.room = ROOM;
+    scene.add(this.pane, this.dust.points, this.splashes.group, lining());
 
     set(furniture.shelfBrackets, 1.78, 1, BACK + 0.18);
     set(furniture.telephone.group, 1.82, 1.018, BACK + 0.2, -0.22);
@@ -412,7 +426,7 @@ export class Cabin implements Place {
       shadow.map = null;
     };
     gfx.grey = state.mood === "dark" ? 0.35 : 0;
-    gfx.exposure = state.mood === "morning" ? 1.15 : 1;
+    gfx.exposure = state.mood === "morning" ? 1.15 : 0.9;
     audio.setSpace(0.12);
     audio.setWind(state.mood === "dark" ? 0.01 : 0.07);
     this.console.update(1);
@@ -568,10 +582,6 @@ export class Cabin implements Place {
     this.furniture.torch.visible = false;
     this.services.audio.clunk(0.6);
   }
-  /** The window goes dark, once everybody knows. */
-  windowOff(): void {
-    this.snow.uniforms["uOn"]!.value = 0;
-  }
 
   update(dt: number): void {
     const { input, audio, gfx, talk } = this.services;
@@ -631,7 +641,7 @@ export class Cabin implements Place {
     // Embers. Slow, and never by much.
     const ember = 0.86 + 0.09 * Math.sin(this.time * 2.3) + 0.05 * Math.sin(this.time * 5.1 + 1);
     const lit = this.state.mood === "dark" ? 0.04 : 1;
-    this.fire.intensity = 2.6 * ember * lit;
+    this.fire.intensity = 0.8 * ember * lit;
     furniture.embers.color.setRGB(2.6 * ember * lit, 0.95 * ember * lit, 0.22 * ember * lit);
     if (this.state.mood !== "dark") for (const [i, fan] of furniture.rig.fans.entries()) fan.rotation.z -= dt * (3.1 + i * 0.6);
     if (this.unlocked) this.doorLamp.color.setRGB(0.4, 2.6, 0.7);
@@ -655,7 +665,6 @@ export class Cabin implements Place {
     const off = this.receiverOff;
     receiver.position.set(-0.32 * off, 0.287 + (0.03 - 0.287) * off + Math.sin(off * Math.PI) * 0.12 + (isLoud ? Math.abs(Math.sin(this.time * 26)) * 0.014 : 0), -0.055 + 0.06 * off);
     receiver.rotation.set(0, off * 1.1, isLoud ? Math.sin(this.time * 26) * 0.05 : 0);
-    this.snow.uniforms["uTime"]!.value = this.time;
     this.keyDip = approach(this.keyDip, 0, 5, dt);
     furniture.send.key.position.y = 0.085 - this.keyDip * 0.02;
     const { plug } = furniture.sockets;
@@ -667,8 +676,13 @@ export class Cabin implements Place {
       position.y = approach(position.y, DESK, 2.5, dt);
       position.z = approach(position.z, -1.12, 2.5, dt);
     }
+    this.daylight.update(dt, 0, gfx.camera);
+    this.splashes.update(dt, this.daylight, gfx.camera.position);
+    this.dust.update(dt, gfx.camera.position, null, gfx.renderer.domElement.height);
     this.shineTorch(dt);
     hubBounce.follow({ overhead: this.overhead, desk: this.deskLight, stove: this.fire, window: this.pane, tube: this.tube });
+    // A page that is held at an angle has to be sharp all over.
+    gfx.aperture = furniture.book.isOpen || this.reading ? 0.12 : 0.45;
     gfx.focus = furniture.book.isOpen ? BOOK_DISTANCE : this.reading ? NOTE_HOLD.distance : this.seated ? 0.7 : 3;
   }
 
@@ -757,6 +771,8 @@ export class Cabin implements Place {
     gfx.renderer.domElement.style.cursor = "";
     this.stopWatching();
     this.corner.dispose();
+    this.daylight.dispose();
+    this.splashes.dispose();
     this.hands.dispose();
     this.screen.dispose();
     this.printer.dispose();
@@ -804,26 +820,3 @@ function chalkTexture(days: string): THREE.Texture {
   return canvasTexture(canvas);
 }
 
-/** What the window shows. Snow, at night, and it never lands on anything. */
-function snowScreen(): THREE.ShaderMaterial {
-  return new THREE.ShaderMaterial({
-    uniforms: { uTime: { value: 0 }, uOn: { value: 1 } },
-    vertexShader: /* glsl */ `varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
-    fragmentShader: /* glsl */ `
-      uniform float uTime, uOn; varying vec2 vUv;
-      float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-      void main() {
-        vec3 color = mix(vec3(0.035, 0.05, 0.085), vec3(0.012, 0.02, 0.045), vUv.y);
-        color = mix(vec3(0.12, 0.14, 0.18), color, smoothstep(0.16, 0.2, vUv.y + sin(vUv.x * 7.0) * 0.015));
-        for (int layer = 0; layer < 4; layer++) {
-          float scale = 9.0 + float(layer) * 6.0;
-          vec2 p = vUv * scale + vec2(sin(uTime * 0.3 + float(layer)) * 0.4, uTime * (1.6 - float(layer) * 0.2));
-          vec2 cell = floor(p);
-          vec2 flake = fract(p) - 0.5 - (vec2(hash(cell + float(layer) * 17.0), hash(cell + 31.0)) - 0.5) * 0.7;
-          color += vec3(0.55, 0.6, 0.7) * smoothstep(0.12, 0.02, length(flake)) * (0.7 - float(layer) * 0.13);
-        }
-        gl_FragColor = vec4(color * uOn + vec3(0.004), 1.0);
-      }
-    `,
-  });
-}

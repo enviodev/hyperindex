@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { approach, clamp } from "../engine/math.ts";
+import { approach, clamp, smoothstep } from "../engine/math.ts";
 import { movingMaterial } from "../engine/raytrace-surface.ts";
 import { Crowd, type Model } from "../world/assets.ts";
 import { loadPart, loadToyModel, metreUv } from "../world/toys.ts";
@@ -220,18 +220,18 @@ async function carved(id: keyof typeof SHAPES): Promise<LoadedShape> {
   return { parts: (group.children as THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[]).map(({ geometry, material }) => ({ geometry, material })) };
 }
 
-/** Where something as wide as a metre keeps the light off the floor. */
+/** Where something as wide as a metre keeps the light off the floor. It has an edge, like every shadow here. */
 function contactShadow(): LoadedShape {
   const size = 64;
   const alpha = new Uint8Array(size * size * 4);
   for (let i = 0; i < size * size; i++) {
     const out = Math.hypot((i % size) + 0.5 - size / 2, Math.floor(i / size) + 0.5 - size / 2) / (size / 2);
-    alpha.set([0, 0, 0, 255 * clamp(1 - out, 0, 1) ** 1.6], i * 4);
+    alpha.set([0, 0, 0, 255 * smoothstep(0.86, 0.76, out)], i * 4);
   }
   const map = new THREE.DataTexture(alpha, size, size);
   map.magFilter = map.minFilter = THREE.LinearFilter;
   map.needsUpdate = true;
-  const material = new THREE.MeshBasicMaterial({ map, transparent: true, opacity: 0.75, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
+  const material = new THREE.MeshBasicMaterial({ map, transparent: true, opacity: 0.34, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
   return { parts: [{ geometry: new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), material: material as THREE.Material as THREE.MeshStandardMaterial }] };
 }
 let contact: LoadedShape | undefined;
@@ -380,7 +380,9 @@ export class Troupe {
     const { height, body } = toy.data;
     const tall = looks.size * height;
     const yaw = toy.yaw + now.turn;
-    posed(this.root, toy.x, toy.y + now.up * tall, toy.z, { tilt: now.tilt, turn: yaw, lean: now.lean, size: tall });
+    // As much of it as there was before.
+    const width = 1 / Math.sqrt(1 + now.stretch);
+    posed(this.root, toy.x, toy.y + now.up * tall, toy.z, { tilt: now.tilt, turn: yaw, lean: now.lean, size: [tall * width, tall * (1 + now.stretch), tall * width] });
     if (toy.perch === 0) this.addContact(toy.x, toy.z, (body === "elephant" ? 1.1 : body === "rat" ? 1.1 : 0.78) * tall * (1 - Math.min(0.5, now.up)));
     if (body !== "peg") {
       const { turn: offset, size: scale } = ANIMALS[body];

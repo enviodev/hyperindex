@@ -8,6 +8,7 @@ import { Duck } from "../play/duck.ts";
 import { Hands } from "../play/hands.ts";
 import { jobsFor } from "../play/jobs/index.ts";
 import { Souvenir } from "../play/keepsake.ts";
+import { Life } from "../life/life.ts";
 import { LooseToys } from "../play/loose.ts";
 import { Physics } from "../play/physics.ts";
 import { type Job, Quests } from "../play/quest.ts";
@@ -21,6 +22,7 @@ import { RIDE_NOTES } from "../story/notes.ts";
 import { Console, standBefore } from "../cabin/console.ts";
 import { Cart, TUBE } from "../world/cart.ts";
 import { Daylight, type DaylightChapter } from "../world/daylight.ts";
+import { SplashLights } from "../world/splash-lights.ts";
 import { Dust } from "../world/dust.ts";
 import { hallLamps, HALL_LENGTH } from "../world/hall-light.ts";
 import { line } from "../world/line.ts";
@@ -36,14 +38,14 @@ import type { Spot } from "./spot.ts";
 
 const REACH = 23;
 const DWELL_SECONDS = 0.2;
-/** Degrees from top to bottom of what is seen. Upright screens would lose the walls. */
-/** Degrees from top to bottom. `atWork` is while the wagon stands for a job. */
+/** Degrees from top to bottom of what is seen. Upright screens would lose the walls. `atWork` is while the wagon stands for a job. */
 const VIEW = { wide: 62, atWork: 53, upright: 78, fast: 72, leaningIn: 34 };
 /**
- * While the wagon stands for a job. The torch and the hall's lamp are both too bright for things that are
- * right in front of the driver, and whoever reaches for one end of the tray still wants to see the other.
+ * While the wagon stands for a job, and for some metres after it, since a tray hangs there until the wagon is
+ * under it. The torch would burn a hole in what is that close, and the hall's lamp only shines at a share of
+ * what it can. The head turns less, so that whoever reaches for one end of the tray still sees the other.
  */
-const AT_WORK = { torch: 0.5, lamp: 0.55, turn: 0.45, turnNarrow: 0.12 };
+const AT_WORK = { metres: 3.2, lamp: 0.75, turn: 0.45, turnNarrow: 0.12 };
 const ORDINARY_FOCUS = 5;
 
 const LOOKS: Record<DaylightChapter, { style: StyleId; song: SongId; fog: number; lamp?: number }> = {
@@ -137,14 +139,19 @@ export class Ride implements Place {
   readonly borrowedLights: readonly [THREE.PointLight, THREE.PointLight] = [new THREE.PointLight("#fff", 0, 6, 2), new THREE.PointLight("#fff", 0, 6, 2)];
   /** What shines in through the holes in the walls. A set piece may put lamps on in the house out there. */
   readonly daylight: Daylight;
+  private readonly splashes: SplashLights;
   private readonly jobs: Job[];
   private readonly chapterLook: string;
   private readonly shelves: Shelves;
   /** Other people's lamps. */
   private readonly companions: Companions | null;
   private readonly aboard: Aboard;
-  /** 1 while the wagon stands for a job. */
+  /** 1 while the wagon stands for a job, and until it is past it. */
   private atWork = 0;
+  /** Where that was, last. */
+  private workedAt = Infinity;
+  /** Whoever lives beside the line. */
+  life!: Life;
   /** For no reason at all. */
   private looseToys: LooseToys | null = null;
   /** Where the lamp waits while a hand is full, and how far it has got there. */
@@ -175,8 +182,10 @@ export class Ride implements Place {
     if (look === chapter.id) for (const { hall, note } of RIDE_NOTES[chapter.id]) tunnel.pin(note, hall);
     for (const { claims } of jobs) tunnel.claim(...claims);
     const ride = new Ride({ services, chapter, level, look, tunnel, cart, setPiece, ending, jobs, scene, hands, damage, daylight, aboard: { duck, slip, souvenir } });
+    ride.life = await Life.load(ride, style);
     const [looseToys] = await Promise.all([LooseToys.load({ scene, hands, physics: ride.physics, hashes: level.blocks.map(({ hash }) => hash), isClear: (hall) => !ride.isClaimed(hall) }), ...jobs.map((job) => job.load(ride))]);
     ride.looseToys = looseToys;
+    await ride.life.ready();
     // Everything the ride will ever show is in the scene by now, so that nothing has to be made ready on the way.
     line.bend(ride.scene);
     await gfx.prepare(scene);
@@ -204,7 +213,7 @@ export class Ride implements Place {
     scene.fog = new THREE.FogExp2("#2b1a2c", fog);
     scene.background = new THREE.Color("#020203");
     scene.environment = services.environment;
-    scene.environmentIntensity = 0.16;
+    scene.environmentIntensity = 0.05;
     scene.add(tunnel.group, this.dust.points, ...this.borrowedLights, new THREE.HemisphereLight("#8fa4c8", "#40342a", 0.06));
     cart.addTo(scene);
     hallLamps.clear();
@@ -228,6 +237,8 @@ export class Ride implements Place {
     line.bendLights(scene);
     daylight.setOpenings(tunnel.openings);
     daylight.addTo(scene);
+    this.splashes = new SplashLights(tunnel.style.bounce.floor);
+    scene.add(this.splashes.group);
     this.physics = new Physics({ floorY: 0, halfWidth: tunnel.style.wall, limit: gfx.quality === "low" || input.usesTouch ? 12 : 24 });
     this.physics.onImpact = ({ object, body }, speed) => audio.impact(body.mass, speed, object.userData["madeOf"], body.position.x / 4);
     this.shelves = new Shelves({ scene, tunnel, hands });
@@ -398,11 +409,14 @@ export class Ride implements Place {
     this.parked.share = approach(this.parked.share, lightAt ? 1 : 0, 10, dt);
     this.aimPoint.lerp(this.parked.at, this.parked.share);
   }
+  /** There is only the torch to work by here. */
+  private get staysDark(): boolean {
+    return this.chapterLook === "locks" || (this.chapterLook === "letters" && this.hallIndex === 40);
+  }
   /** Somebody has left a light on where there is work to do. */
   private lightTheJob(dt: number): void {
     const { hall } = this;
-    const staysDark = this.chapterLook === "locks" || (this.chapterLook === "letters" && hall.index === 40);
-    if (!this.isStanding || staysDark) return;
+    if (!this.isStanding || this.staysDark) return;
     if (!hall.lit) {
       hall.lit = hall.powered = true;
       // Past the flicker of a lamp that has just been switched on.
@@ -456,9 +470,9 @@ export class Ride implements Place {
     if (this.speed > 0.5 && !this.arrived && !this.isStanding) this.charge = Math.max(0, this.charge - dt * (this.fast ? 0.1 : 0.017));
     if (isFlat) this.bark("flat");
     this.cart.power = isFlat ? (this.chapterLook === "locks" ? 0.22 : 0.6) : 0.62 + 0.38 * Math.min(1, this.charge * 2.4);
-    // Slowly back up again: what it shone on is still there when the wagon starts to roll.
-    this.atWork = approach(this.atWork, isStanding ? 1 : 0, isStanding ? 4 : 0.8, dt);
-    this.cart.power *= 1 + (AT_WORK.torch - 1) * this.atWork;
+    if (isStanding) this.workedAt = this.z;
+    this.atWork = approach(this.atWork, this.workedAt - this.z < AT_WORK.metres ? 1 : 0, 4, dt);
+    if (!this.staysDark) this.cart.power *= 1 - this.atWork;
     this.cart.charge.value = this.charge;
     this.joint += this.speed * dt;
     if (this.joint > HALL_LENGTH / 2) {
@@ -476,6 +490,7 @@ export class Ride implements Place {
   private blowWhistle(): void {
     this.services.audio.toot();
     this.companions?.whistle();
+    this.life.whistle();
   }
   private finish(): void {
     if (this.left) return;
@@ -533,6 +548,7 @@ export class Ride implements Place {
     this.tunnel.update(dt, this.z, this.camera);
     this.daylight.along = this.share;
     this.daylight.update(dt, this.z, this.camera);
+    this.splashes.update(dt, this.daylight, this.services.gfx.camera.position);
     this.showLine();
   }
   /** Everything that waits while the brake is on. */
@@ -548,6 +564,7 @@ export class Ride implements Place {
     this.quests.update(dt);
     this.looseToys?.update(dt, this.z);
     this.physics.update(dt, this.z);
+    this.life.update(dt);
     this.damage.update(dt, this.speed);
     this.aboard.slip.update(dt, this.quests, this.isNarrow);
     this.aboard.souvenir?.update(dt);
@@ -613,8 +630,10 @@ export class Ride implements Place {
     gfx.renderer.domElement.style.cursor = "";
     this.services.input.onKey = null;
     for (const job of this.jobs) job.dispose();
+    this.life.dispose();
     this.looseToys?.dispose();
     this.daylight.dispose();
+    this.splashes.dispose();
     this.aboard.slip.dispose();
     this.aboard.souvenir?.dispose();
     this.shelves.dispose();

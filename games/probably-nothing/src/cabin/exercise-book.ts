@@ -253,7 +253,7 @@ export class ExerciseBook {
     this.group.quaternion.slerpQuaternions(this.home.turn, facing, t);
     this.group.scale.setScalar(1 + (scale - 1) * t);
     // The lamp is right above whoever is reading.
-    for (const paper of this.papers) paper.color.setScalar(1 - 0.66 * t);
+    for (const paper of this.papers) paper.color.setScalar(0.62 - 0.14 * t);
   }
 
   private write(context: CanvasRenderingContext2D, spread: number): void {
