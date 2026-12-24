@@ -11,6 +11,8 @@ type message =
   | Ready({})
   // It can't run handlers. It stops after.
   | FailedToLoad({reason: string})
+  // It has logged why it can't go on. It stops after.
+  | Failed({})
   // Other threads run its chains from now on. It stops after.
   | Ended({})
 
@@ -22,12 +24,19 @@ type port
 // Holds the thread open: nothing else does while its handlers wait for a batch.
 @send external holdOpen: port => unit = "ref"
 
+// What a handler file starts without awaiting it, such as a server on a port the
+// main thread already listens on, fails a moment after the file has loaded.
+let failsSoonAfterLoadingMs = 500
+
 let run = async ({runId, autoLoadFiles, loadTimeoutMs}) => {
   let shared = Core.getAddon()->Indexer.openSharedRun(runId)
   let logger = shared->Indexer.sharedLogger->Logger.flushedOnExit
   let isReady = ref(false)
   // Ends this thread, which ends the run.
-  let fail = () => NodeJs.process->NodeJs.exitWithCode(Failure)
+  let fail = () => {
+    parentPort->postMessage(Failed({}))
+    NodeJs.process->NodeJs.exitWithCode(Failure)
+  }
   // Exits, as what a handler file started can hold the thread open.
   let failToLoad = reason => {
     parentPort->postMessage(FailedToLoad({reason: reason}))
@@ -62,6 +71,7 @@ let run = async ({runId, autoLoadFiles, loadTimeoutMs}) => {
       ~autoLoadFiles,
     )
     clearTimeout(loadTimeout)
+    await Utils.delay(failsSoonAfterLoadingMs)
     loaded->HandlerLoading.start(
       ~logger,
       ~indexer,

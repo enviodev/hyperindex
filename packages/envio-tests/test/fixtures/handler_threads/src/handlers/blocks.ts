@@ -14,6 +14,12 @@ if (failure === "waiting") {
   setInterval(() => {}, 100);
   await new Promise(() => {});
 }
+if (failure === "after loading") {
+  // As a server does whose port the main thread already listens on.
+  setTimeout(() => {
+    throw new Error("the port is taken");
+  }, 100);
+}
 
 // Takes memory until there is none left, whichever thread it is on: at once, or
 // with reads in between.
@@ -49,8 +55,8 @@ indexer.onBlock({ name: "every block" }, async ({ block, context }) => {
     if (failure === "handler") {
       throw new Error("block 5 is bad");
     }
-    if (failure === "exit") {
-      process.exit(3);
+    if (failure?.startsWith("exit ")) {
+      process.exit(Number(failure.slice("exit ".length)));
     }
     if (failure === "memory") {
       await takeAllMemory();

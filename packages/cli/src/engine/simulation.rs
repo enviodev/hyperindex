@@ -76,9 +76,46 @@ struct Setup {
     blocks_per_item: u8,
     /// A source returns this many blocks at most.
     blocks_per_page: u8,
+    /// Most of the time something else is answered before a batch.
+    handlers_are_slow: bool,
 }
 
 fn setup() -> impl Strategy<Value = Setup> {
+    prop_oneof![3 => any_setup(), 1 => setup_with_chains_moving_over_empty_blocks()]
+}
+
+/// A chain moves to another thread most of the time, and pages that end before
+/// its next item leave batches that only move it over empty blocks. With
+/// handlers slower than its source, such a batch still runs when the chain has
+/// enough waiting to be moved.
+fn setup_with_chains_moving_over_empty_blocks() -> impl Strategy<Value = Setup> {
+    (
+        any_setup(),
+        prop::collection::vec(100u16..250, 2..=4),
+        2u8..=4,
+        3u8..10,
+        1u8..4,
+    )
+        .prop_map(
+            |(setup, heights, batch_size, blocks_per_item, blocks_per_page)| Setup {
+                heights,
+                shared_sequence: false,
+                handler_threads: 3,
+                batch_size,
+                in_memory_objects_target: 100,
+                end_block: None,
+                runs_out_of_memory: false,
+                is_short_on_memory: false,
+                registers_contracts: false,
+                blocks_per_item,
+                blocks_per_page,
+                handlers_are_slow: true,
+                ..setup
+            },
+        )
+}
+
+fn any_setup() -> impl Strategy<Value = Setup> {
     (
         // Long enough for some that a backfill has batches waiting while
         // threads start, fail and take chains over.
@@ -127,6 +164,7 @@ fn setup() -> impl Strategy<Value = Setup> {
                 registers_contracts,
                 blocks_per_item,
                 blocks_per_page,
+                handlers_are_slow: false,
             },
         )
 }
@@ -931,6 +969,14 @@ impl Simulation {
                         }),
                     "chain {chain_id} moved with a rollback of it not written"
                 );
+                assert!(
+                    !self.outstanding.iter().any(|task| {
+                        matches!(task, Outstanding::RunBatch(run)
+                            if run.thread_index == from_thread_index
+                                && run.batch.progressed(chain_id).is_some())
+                    }),
+                    "chain {chain_id} moved while a batch moves it on"
+                );
                 assert_eq!(
                     self.last_item_of(self.ran_to[&chain_id]),
                     self.last_item_of(self.storage.chains[&chain_id].progress_block),
@@ -1264,7 +1310,17 @@ impl Simulation {
             }
             Event::Answer { task, how } => {
                 if !self.outstanding.is_empty() {
-                    let task = task % self.outstanding.len();
+                    let turn = task / self.outstanding.len();
+                    let mut task = task % self.outstanding.len();
+                    let is_batch = |task: &Outstanding| matches!(task, Outstanding::RunBatch(_));
+                    if self.setup.handlers_are_slow
+                        && !turn.is_multiple_of(4)
+                        && is_batch(&self.outstanding[task])
+                        && let Some(other) =
+                            self.outstanding.iter().position(|task| !is_batch(task))
+                    {
+                        task = other;
+                    }
                     self.answer(task, how);
                 }
             }
@@ -1707,6 +1763,7 @@ fn a_run_whose_write_fails_beside_its_last_batch_never_says_it_is_done() {
         registers_contracts: false,
         blocks_per_item: 1,
         blocks_per_page: 255,
+        handlers_are_slow: false,
     });
     let is_write = |task: &Outstanding| matches!(task, Outstanding::Write { .. });
     while simulation.ran_to[&1] < 5 {
@@ -1746,6 +1803,7 @@ fn three_chains() -> Simulation {
         registers_contracts: false,
         blocks_per_item: 1,
         blocks_per_page: 255,
+        handlers_are_slow: false,
     })
 }
 
@@ -1910,6 +1968,26 @@ fn a_thread_full_right_after_its_start_is_not_replaced() {
             (0..3).map(|index| simulation.held(index).0).collect(),
         ),
         (vec![Lifetime::Running, Lifetime::Ended], vec![40, 40, 40])
+    );
+}
+
+// What the handler files hold alone takes most of the heap each new one gets.
+#[test]
+fn a_lone_thread_full_right_after_its_start_goes_on() {
+    let mut simulation = three_chains();
+    simulation.resources.memory = 0.75;
+    simulation.state.handler_threads[0].heap_use = 0.8;
+    simulation.step_until("the main thread without chains", |simulation| {
+        simulation.lifetimes()[0] == Lifetime::Ended
+    });
+    simulation.state.handler_threads[1].heap_use = 0.9;
+    simulation.settle();
+    assert_eq!(
+        (
+            simulation.lifetimes(),
+            (0..3).map(|index| simulation.held(index).0).collect(),
+        ),
+        (vec![Lifetime::Ended, Lifetime::Running], vec![40, 40, 40])
     );
 }
 
@@ -2642,6 +2720,7 @@ fn around_a_depth_search(shared_sequence: bool, handler_threads: u8) -> (Vec<i64
         registers_contracts: false,
         blocks_per_item: 1,
         blocks_per_page: 255,
+        handlers_are_slow: false,
     });
     simulation.settle();
     let progress = |simulation: &Simulation| (0..2).map(|index| simulation.held(index).0).collect();
@@ -2689,6 +2768,7 @@ fn a_rollback_waits_for_the_write_that_carries_the_chain_s_earlier_one() {
         registers_contracts: false,
         blocks_per_item: 1,
         blocks_per_page: 255,
+        handlers_are_slow: false,
     });
     simulation.settle();
     let is_fetch = |task: &Outstanding| is_fetch_of(task, 0);
@@ -2745,6 +2825,7 @@ fn the_run_ends_once_its_last_write_lands_unless_a_reorg_was_found_meanwhile() {
             registers_contracts: false,
             blocks_per_item: 1,
             blocks_per_page: 255,
+            handlers_are_slow: false,
         });
         simulation.state.run_step = Some(RunStep::WritingBeforeExit);
         simulation.decide(|state, lent| {

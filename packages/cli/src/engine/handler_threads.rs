@@ -344,7 +344,13 @@ impl IndexerState {
                 .enumerate()
                 .filter(|(_, thread)| thread.is_running())
                 .find(|&(index, ref thread)| {
-                    thread.heap_use >= GIVE_UP_FROM_HEAP && !can_heap_grow(lent, index)
+                    // One that takes over from it alone would fill up as fast.
+                    let is_replacement_as_full = !has_other
+                        && index > 0
+                        && lent.now_ms < thread.started_ms + FILLED_UP_SOON_MS;
+                    thread.heap_use >= GIVE_UP_FROM_HEAP
+                        && !can_heap_grow(lent, index)
+                        && !is_replacement_as_full
                 })
                 .map(|(_, thread)| thread)
         {

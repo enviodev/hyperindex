@@ -264,6 +264,16 @@ describe("Handlers of chains that share no entity", () => {
     assert.deepEqual(placement(rows), { chains: everyBlock, processes: 1, threads: 1 }, output);
     assert.match(output, /handlers run on no more threads than now.*still loading after \d+ seconds/s);
   });
+
+  it("all run on the main thread, with a warning, when what the files start fails on another", async () => {
+    const { exitCode, rows, output } = await runAndRead({
+      ENVIO_DEV_HANDLER_THREADS: "2",
+      TEST_WORKER_FAILURE: "after loading",
+    });
+    assert.equal(exitCode, 0, output);
+    assert.deepEqual(placement(rows), { chains: everyBlock, processes: 1, threads: 1 }, output);
+    assert.match(output, /handlers run on no more threads than now.*the port is taken/s);
+  });
 });
 
 describe("A handler on a thread beside the main one", () => {
@@ -276,13 +286,13 @@ describe("A handler on a thread beside the main one", () => {
     assert.match(output, /block 5 is bad/);
   });
 
-  it("ends the process with the code it exits with", async () => {
+  it.each([1, 3])("ends the process with the code %i it exits with, and says so", async (code) => {
     const { exitCode, output } = await runAndRead({
       ENVIO_DEV_HANDLER_THREADS: "2",
-      TEST_WORKER_FAILURE: "exit",
+      TEST_WORKER_FAILURE: `exit ${code}`,
     });
-    assert.equal(exitCode, 3, output);
-    assert.match(output, /a handler called process\.exit\(3\)/);
+    assert.equal(exitCode, code, output);
+    assert.ok(output.includes(`a handler called process.exit(${code})`), output);
   });
 });
 

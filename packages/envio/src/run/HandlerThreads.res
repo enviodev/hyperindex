@@ -70,6 +70,7 @@ let startWorker = (self: t, ~threadIndex) => {
     },
   )
   let isRunning = ref(false)
+  let hasLoggedWhy = ref(false)
   Promise.make((resolve, _) => {
     worker->onMessage(message =>
       switch message {
@@ -77,6 +78,7 @@ let startWorker = (self: t, ~threadIndex) => {
         isRunning := true
         resolve(None)
       | FailedToLoad({reason}) => resolve(Some(reason))
+      | Failed(_) => hasLoggedWhy := true
       | Ended(_) => isRunning := false
       }
     )
@@ -89,13 +91,13 @@ let startWorker = (self: t, ~threadIndex) => {
             : "A thread running handlers crashed on an error that no handler caught. Fix the error below and start the indexer again.",
           exn,
         )
+        hasLoggedWhy := true
       }
       resolve(Some(exn->HandlerLoader.failureMessage))
     })
     worker->onExit(code => {
       if isRunning.contents && !(self.indexer->Indexer.hasRunOutOfMemory(~threadIndex)) {
-        // 1 is how a thread ends on a failure it logged itself.
-        if code !== 1 {
+        if !hasLoggedWhy.contents {
           self.logger->Logger.warn(
             `Stopping the indexer: a handler called process.exit(${code->Int.toString}).`,
           )
