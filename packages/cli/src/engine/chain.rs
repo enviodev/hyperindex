@@ -95,8 +95,7 @@ pub(crate) enum Finished {
 
 /// How a rollback moves a chain.
 pub(crate) enum RolledBackTo {
-    /// Checkpoints of the chain are removed: `block_number` is the highest
-    /// block below them all, and below the fork where the chain reorged itself.
+    /// Progress recomputed from the checkpoints left in the database.
     RecomputedProgress {
         block_number: i64,
         events_processed: f64,
@@ -244,12 +243,11 @@ impl ChainState {
     pub(crate) fn before_batch(&mut self, chain: &Chain) -> ChainBeforeBatch {
         let buffer_block_number = self.fetch.buffer_block_number();
         let known_height = self.fetch.known_height;
-        let from_block = 0.max(known_height - chain.config.max_reorg_depth);
-        let hashed = chain
-            .chain_buffer
-            .get_block_hashes(from_block, known_height + 1);
+        let hashed = chain.chain_buffer.get_block_hashes(
+            0.max(known_height - chain.config.max_reorg_depth),
+            known_height + 1,
+        );
         let scanned_hashes = ScannedHashes {
-            from_block,
             block_numbers: hashed.block_numbers,
             hashes: hashed.hashes,
             checkpoint_every_block: chain.config.should_rollback_on_reorg,
@@ -406,23 +404,15 @@ impl ChainState {
                 block_number,
                 events_processed,
             } => {
-                self.num_events_processed -= events_processed;
-                let last_kept_block = self.safe_checkpoint_tracking.as_mut().and_then(|tracking| {
-                    tracking.rollback(block_number);
-                    tracking.last_block()
-                });
-                // The blocks between the last checkpoint kept and the first one
-                // removed held no items when they were read, but the chain may
-                // have reorged there since, unseen: only the checkpoint is known.
                 // A rollback only takes a chain back: one an unwritten rollback
                 // already took below its checkpoints stays there.
-                let target = last_kept_block
-                    .unwrap_or(0)
-                    .max(self.highest_block_below_threshold(chain))
-                    .min(block_number)
-                    .min(self.committed_progress_block_number);
-                let rolled_back = self.rollback_to(chain, target)?;
-                let new_progress = self.not_before_start(target);
+                let new_progress = block_number.min(self.committed_progress_block_number);
+                self.num_events_processed -= events_processed;
+                if let Some(tracking) = self.safe_checkpoint_tracking.as_mut() {
+                    tracking.rollback(new_progress);
+                }
+                let rolled_back = self.rollback_to(chain, new_progress)?;
+                let new_progress = self.not_before_start(new_progress);
                 self.rollback_committed_progress(chain, new_progress);
                 self.processing_block_number = new_progress;
                 Ok(rolled_back)
