@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use anyhow::{Context as _, Result};
 use parking_lot::MutexGuard;
+use tokio::sync::oneshot;
 
 use serde_json::json;
 
@@ -19,15 +20,15 @@ use super::entity_rows::{
     staged_rollback, write_row,
 };
 use super::host::{
-    BroughtRows, HostRequest, ReadTime, Refusal, RolledBackRows, RowsToRead, WantedRows,
+    BroughtRows, HostRequest, NewestRows, ReadTime, Refusal, RolledBackRows, RowsToRead, WantedRows,
 };
-use super::row_loader::{FrontRead, NamedRow, RowsQuery};
+use super::row_loader::{FrontRead, Landed, NamedRow, RowsQuery};
 use super::tasks::{Failure, Outcome};
 use super::write::{
     LOST_CONNECTION_MESSAGE, RETRY_DEADLINE_MS, UNREACHABLE_MESSAGE, retry_delay_ms,
 };
 use super::{Engine, TaskError, TaskResult};
-use crate::entity_filter::Condition;
+use crate::entity_filter::{Condition, Operator};
 use crate::indexer::storage::QueryResult;
 use crate::js_number::chain_id_from_js;
 use crate::js_number::{count_to_js, u64_to_js};
@@ -108,9 +109,56 @@ fn take_ids(conditions: &mut [Condition]) -> Vec<String> {
 
 fn name_ids(mut template: Vec<Condition>, ids: Vec<Vec<Option<String>>>) -> Vec<Condition> {
     if let Some(condition) = template.iter_mut().find(|condition| !condition.is_chain_id) {
+        // The front's may name one row only.
+        condition.operator = Operator::In;
         condition.values = ids;
     }
     template
+}
+
+/// A query of the row loader's, from when it is taken. However it ends, dropped half
+/// way included, what waited for it goes on, and what waited for a turn gets one.
+struct QueryUnderWay {
+    engine: Arc<Engine>,
+    query: RowsQuery,
+    has_landed: bool,
+}
+
+impl QueryUnderWay {
+    fn new(engine: &Arc<Engine>, query: RowsQuery) -> Self {
+        Self {
+            engine: engine.clone(),
+            query,
+            has_landed: false,
+        }
+    }
+
+    /// The query is over, and with it the last batch whose changes are known.
+    fn land(&mut self) -> (Landed<oneshot::Sender<()>>, u64) {
+        self.has_landed = true;
+        let mut state = self.engine.state();
+        let landed = state
+            .row_loader
+            .landed(self.query.number, self.engine.clock.now_ms());
+        (landed, state.entities.last_batch())
+    }
+
+    /// The query told nothing: others are to read what runs ahead want of it.
+    fn put_back(&mut self) {
+        self.has_landed = true;
+        self.engine.state().row_loader.put_back(self.query.number);
+    }
+}
+
+impl Drop for QueryUnderWay {
+    fn drop(&mut self) {
+        if !self.has_landed {
+            self.put_back();
+        }
+        if !self.engine.state().stopped {
+            self.engine.start_wanted();
+        }
+    }
 }
 
 impl Engine {
@@ -233,7 +281,7 @@ impl Engine {
     /// the run's handlers see them: what earlier batches wrote, committed or
     /// not.
     async fn read_entities(
-        &self,
+        self: &Arc<Self>,
         table: Table,
         conditions: Vec<Condition>,
         uncommitted: &UncommittedView,
@@ -259,7 +307,7 @@ impl Engine {
     /// The rows by id, what only storage has of them read beside what runs ahead
     /// want next.
     async fn read_at_front(
-        &self,
+        self: &Arc<Self>,
         entity: &Entity,
         shape: &Shape,
         table: Table,
@@ -286,8 +334,8 @@ impl Engine {
             self.clock.now_ms(),
             tokio::sync::oneshot::channel,
         );
-        if let Some(query) = query {
-            for (key, _) in &query.rows[..query.for_front] {
+        if let Some(query) = query.map(|query| QueryUnderWay::new(self, query)) {
+            for (key, _) in &query.query.rows[..query.query.for_front] {
                 waited.remove(key);
             }
             let read = self.read_rows_of(entity, query, template.clone()).await?;
@@ -339,50 +387,116 @@ impl Engine {
     /// Reads the query's rows into memory, and wakes who waits for them. The rows
     /// there are.
     async fn read_rows_of(
-        &self,
+        self: &Arc<Self>,
         entity: &Entity,
-        query: RowsQuery,
+        mut under_way: QueryUnderWay,
         template: Vec<Condition>,
     ) -> Result<Vec<(Key, Row)>> {
         let RowsQuery {
-            number,
-            table,
-            rows,
-            for_front,
-        } = query;
+            table, for_front, ..
+        } = under_way.query;
+        let rows = std::mem::take(&mut under_way.query.rows);
         let ahead = rows.len() - for_front;
         let started_ms = self.clock.now_ms();
         let committed = self.state().entities.last_committed();
+        let ids_text: Vec<String> = rows.iter().map(|(_, id)| id.clone()).collect();
         let ids = rows.into_iter().map(|(_, id)| vec![Some(id)]).collect();
-        let stored = self
-            .load_stored(entity, table.chain_id, name_ids(template, ids))
-            .await;
-        let by_key: HashMap<&Key, &Row> = stored
+        let conditions = name_ids(template, ids);
+        let answer = if for_front > 0 {
+            // The front waits a lost connection out, and asks again.
+            self.query_stored(entity, table.chain_id, conditions).await
+        } else {
+            let answer = self
+                .until_reachable(
+                    || format!("{}.get", entity.name),
+                    |engine| {
+                        let conditions = conditions.clone();
+                        async move {
+                            let (entity, _) = engine.entity_of(table.entity)?;
+                            engine
+                                .query_stored(entity, table.chain_id, conditions)
+                                .await
+                        }
+                    },
+                )
+                .await;
+            match answer {
+                Ok(answer) => Ok(answer),
+                Err(TaskError::Failed(error)) => Err(error),
+                Err(TaskError::Stopped) => return Ok(Vec::new()),
+            }
+        };
+        if let Err(error) = &answer
+            && is_connection_lost(error)
+        {
+            under_way.put_back();
+        }
+        let (result, stored) = match answer {
+            Ok(Some(result)) => {
+                let rows = result_rows(entity, &result);
+                (Some(result), rows)
+            }
+            Ok(None) => (None, Ok(Vec::new())),
+            Err(error) => (None, Err(error)),
+        };
+        let by_key: HashMap<&Key, usize> = stored
             .iter()
             .flatten()
-            .map(|(key, row)| (key, row))
+            .enumerate()
+            .map(|(place, (key, _))| (key, place))
             .collect();
-        let mut landed = self.state().row_loader.landed(number, self.clock.now_ms());
-        if stored.is_ok() {
-            let mut rows = std::mem::take(&mut landed.rows)
+        let (mut landed, batch) = under_way.land();
+        let mut newest = None;
+        if let Ok(stored_rows) = &stored {
+            let rows = std::mem::take(&mut landed.rows);
+            let places: Vec<Option<usize>> = rows
+                .iter()
+                .map(|(key, _)| by_key.get(key).copied())
+                .collect();
+            let mut kept = Vec::with_capacity(rows.len());
+            let mut rows = rows
                 .into_iter()
-                .map(|(key, until)| {
-                    let row = by_key.get(&key).copied().cloned();
+                .zip(&places)
+                .map(|((key, until), place)| {
+                    let row = place.map(|place| stored_rows[place].1.clone());
                     (key, row, until)
                 })
                 .peekable();
+            let mut is_last_batch = true;
             while rows.peek().is_some() {
                 let mut state = self.state();
-                state
-                    .entities
-                    .remember(table, committed, rows.by_ref().take(ROWS_PER_HOLD));
+                is_last_batch = state.entities.last_batch() == batch;
+                kept.extend(state.entities.remember(
+                    table,
+                    committed,
+                    rows.by_ref().take(ROWS_PER_HOLD),
+                ));
                 MutexGuard::unlock_fair(state);
+            }
+            if ahead > 0
+                && is_last_batch
+                && kept.contains(&true)
+                && kept.len() == ids_text.len()
+                && let Some(result) = result
+            {
+                let asked = || places.iter().zip(&kept);
+                let outdated = asked()
+                    .filter(|&(_, is_kept)| !is_kept)
+                    .filter_map(|(place, _)| place.map(count_to_js))
+                    .collect();
+                let missing = asked()
+                    .zip(ids_text)
+                    .filter(|((place, is_kept), _)| place.is_none() && **is_kept)
+                    .map(|(_, id)| id)
+                    .collect();
+                newest = Some(self.newest_rows(batch, result, outdated, missing));
             }
         }
         for waiting in landed.waiting {
             let _ = waiting.send(());
         }
-        if ahead > 0 {
+        // A run ahead may wait for a row the front asked for first.
+        if ahead > 0 || !landed.reads.is_empty() {
             self.host.tell(HostRequest::RowsBrought {
                 reads: landed.reads,
                 entity: table.entity,
@@ -393,10 +507,38 @@ impl Engine {
                 brought: stored.as_ref().ok().map(|rows| BroughtRows {
                     count: count_to_js(rows.len().saturating_sub(for_front)),
                     time: self.read_since(started_ms),
+                    newest,
                 }),
             });
         }
         stored
+    }
+
+    /// Rows for JavaScript to have at hand without looking each up.
+    fn newest_rows(
+        &self,
+        batch: u64,
+        rows: ResultSet,
+        outdated: Vec<u32>,
+        missing: Vec<String>,
+    ) -> NewestRows {
+        #[expect(clippy::cast_precision_loss, reason = "both are far below 2^53")]
+        let (batch, bytes) = (batch as f64, rows.arena.bytes() as f64);
+        NewestRows {
+            batch,
+            rows: self.commit.staging.hold(rows),
+            bytes,
+            outdated,
+            missing,
+        }
+    }
+
+    /// The last batch or rollback that changed rows, for JavaScript to tell which rows
+    /// it is handed are still the newest.
+    pub(crate) fn last_batch(&self) -> f64 {
+        #[expect(clippy::cast_precision_loss, reason = "batches are far below 2^53")]
+        let last = self.state().entities.last_batch() as f64;
+        last
     }
 
     async fn read_where(
@@ -432,8 +574,21 @@ impl Engine {
         chain_id: Option<u64>,
         conditions: Vec<Condition>,
     ) -> Result<Vec<(Key, Row)>> {
+        match self.query_stored(entity, chain_id, conditions).await? {
+            Some(result) => result_rows(entity, &result),
+            None => Ok(Vec::new()),
+        }
+    }
+
+    /// None when memory is all the storage there is.
+    async fn query_stored(
+        &self,
+        entity: &Entity,
+        chain_id: Option<u64>,
+        conditions: Vec<Condition>,
+    ) -> Result<Option<ResultSet>> {
         let Stores::Database(storage) = &self.commit.stores else {
-            return Ok(Vec::new());
+            return Ok(None);
         };
         // Any field can be filtered on, so the columns a getWhere reads are
         // indexed on demand before it runs rather than promised by the schema.
@@ -449,8 +604,7 @@ impl Engine {
         ) {
             building.await;
         }
-        let result = storage.load_where(entity, conditions).await?;
-        result_rows(entity, &result)
+        storage.load_where(entity, conditions).await.map(Some)
     }
 
     /// The reads as the handlers wrote them, for a warning to name:
@@ -531,31 +685,31 @@ impl Engine {
     }
 
     /// JavaScript is done with a slice of runs ahead of the front, which is at the
-    /// event at `front`: they want these rows in memory. Whether there is room for
-    /// more. `is_idle`: there are none to run until some row is there.
+    /// event at `front`: they want these rows in memory. `is_idle`: there are none to
+    /// run until some row is there.
     ///
     /// JavaScript hears once the rows of a named read are there. Nobody has to have
     /// them: what storage refuses is left to the run at the front that asks for it.
-    pub(crate) fn look_ahead(
-        self: &Arc<Self>,
-        front: u64,
-        is_idle: bool,
-        wanted: Vec<WantedRows>,
-    ) -> bool {
-        let has_room = {
-            let mut state = self.state();
-            state.entities.front_reached(front);
-            let has_room = state.entities.has_room(state.row_loader.rows_owed());
-            state
-                .row_loader
-                .front_reached(front, is_idle || !has_room, self.clock.now_ms());
-            has_room
-        };
-        for rows in wanted {
-            self.want_rows(rows);
-        }
-        self.start_wanted();
-        has_room
+    pub(crate) fn look_ahead(self: &Arc<Self>, front: u64, is_idle: bool, wanted: Vec<WantedRows>) {
+        let engine = self.clone();
+        // Off the JavaScript thread, which goes on running handlers.
+        self.clock.spawn(Box::pin(async move {
+            {
+                let mut state = engine.state();
+                state.entities.front_reached(front);
+                let has_room = state.entities.has_room(state.row_loader.rows_owed());
+                state
+                    .row_loader
+                    .front_reached(front, is_idle || !has_room, engine.clock.now_ms());
+                if std::mem::replace(&mut state.has_room_ahead, has_room) != has_room {
+                    engine.host.tell(HostRequest::RoomAhead { has_room });
+                }
+            }
+            for rows in wanted {
+                engine.want_rows(rows);
+            }
+            engine.start_wanted();
+        }));
     }
 
     fn want_rows(&self, wanted: WantedRows) {
@@ -569,7 +723,7 @@ impl Engine {
             ids,
         } = wanted;
         let wanted_until = wanted_until.cast_unsigned();
-        let (Ok((_, shape)), Ok(chain)) = (
+        let (Ok((entity_schema, shape)), Ok(chain)) = (
             self.entity_of(entity),
             chain_id.map(chain_id_from_js).transpose(),
         ) else {
@@ -579,35 +733,54 @@ impl Engine {
             entity,
             chain_id: chain,
         };
-        let is_owed = {
+        let mut held = Vec::new();
+        let mut absent = Vec::new();
+        let (is_owed, batch) = {
             let mut missing = Vec::new();
             let mut state = self.state();
-            for id in ids {
-                if let Some(key) = shape.key_of_text(&id)
-                    && !state.entities.want(table, &key, wanted_until)
-                {
-                    let key = key.into_owned();
-                    missing.push((key, id));
+            for id in ids.split('\0') {
+                let Some(key) = shape.key_of_text(id) else {
+                    continue;
+                };
+                match state.entities.want(table, &key, wanted_until) {
+                    Found::Known(Some(row)) => held.push(row),
+                    Found::Known(None) => absent.push(id.to_owned()),
+                    Found::Unknown => {
+                        let key = key.into_owned();
+                        missing.push((key, id.to_owned()));
+                    }
                 }
             }
             state.row_templates.entry(table).or_insert(conditions);
-            state
-                .row_loader
-                .want(table, missing, position.cast_unsigned(), wanted_until, read)
+            let is_owed =
+                state
+                    .row_loader
+                    .want(table, missing, position.cast_unsigned(), wanted_until, read);
+            (is_owed, state.entities.last_batch())
         };
-        if !is_owed && let Some(read) = read {
-            self.host.tell(HostRequest::RowsBrought {
-                reads: vec![read],
-                entity,
-                chain_id,
-                ids: 0,
-                queries: 0,
-                brought: Some(BroughtRows {
-                    count: 0,
-                    time: self.read_since(self.clock.now_ms()),
-                }),
-            });
+        let ready = read.filter(|_| !is_owed);
+        let has_known = !held.is_empty() || !absent.is_empty();
+        if ready.is_none() && !has_known {
+            return;
         }
+        let mode = self.commit.stores.schema().chain_id_mode;
+        // What fails here, the lookup of the run that needs the row reports.
+        let newest = has_known
+            .then(|| held_result(entity_schema, table.chain_id, mode, &held).ok())
+            .flatten()
+            .map(|rows| self.newest_rows(batch, rows, Vec::new(), absent));
+        self.host.tell(HostRequest::RowsBrought {
+            reads: ready.into_iter().collect(),
+            entity,
+            chain_id,
+            ids: 0,
+            queries: 0,
+            brought: Some(BroughtRows {
+                count: 0,
+                time: self.read_since(self.clock.now_ms()),
+                newest,
+            }),
+        });
     }
 
     fn start_wanted(self: &Arc<Self>) {
@@ -621,14 +794,14 @@ impl Engine {
                 (query, template.unwrap_or_default())
             };
             let engine = self.clone();
+            let query = QueryUnderWay::new(self, query);
             self.clock.spawn(Box::pin(async move {
-                let Ok((entity, _)) = engine.entity_of(query.table.entity) else {
+                let Ok((entity, _)) = engine.entity_of(query.query.table.entity) else {
                     return;
                 };
                 // A lost connection is waited out by whoever has to have rows: the
                 // front, or a write.
                 let _ = engine.read_rows_of(entity, query, template).await;
-                engine.start_wanted();
             }));
         }
     }

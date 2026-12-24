@@ -386,26 +386,31 @@ impl Indexer {
 
     /// Hands over what a slice of runs ahead of the front wants in memory, where
     /// `findRow` finds it once a `RowsBrought` request names its read. The front is
-    /// at the event at `front`. Whether there is room for more; with `is_idle`
-    /// there is nothing to run until some row is there.
+    /// at the event at `front`. With `is_idle` there is nothing to run until some row
+    /// is there. `RoomAhead` tells when memory has no room for more, and when it has
+    /// again.
     #[napi]
     pub fn look_ahead(
         &self,
         front: i64,
         is_idle: bool,
         wanted: Vec<WantedRows>,
-    ) -> napi::Result<bool> {
-        Ok(self
-            .engine()?
-            .look_ahead(front.cast_unsigned(), is_idle, wanted))
+    ) -> napi::Result<()> {
+        self.engine()?
+            .look_ahead(front.cast_unsigned(), is_idle, wanted);
+        Ok(())
     }
 
     /// Answers the request `request` names. An error JavaScript ran into
-    /// goes to its own error exit instead, which stops the runtime.
+    /// goes to its own error exit instead, which stops the runtime. The last batch or
+    /// rollback that changed rows, with what the answer led to: `NewestRows` of it are
+    /// the newest until the next answer.
     #[napi]
-    pub fn answer(&self, request: u32, answer: HostAnswer, env: Env) -> napi::Result<()> {
-        self.engine()?.host.answer(request, answer);
-        run_woken(env)
+    pub fn answer(&self, request: u32, answer: HostAnswer, env: Env) -> napi::Result<f64> {
+        let engine = self.engine()?;
+        engine.host.answer(request, answer);
+        run_woken(env)?;
+        Ok(engine.last_batch())
     }
 
     /// Stops every loop for good, dropping what waits for an answer. Does

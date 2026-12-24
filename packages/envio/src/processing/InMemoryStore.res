@@ -38,6 +38,13 @@ let getInMemTable = (
   }
 }
 
+// Has the running batch use a table made ahead of it.
+let useInMemTable = (state: HostState.t, table: InMemoryTable.Entity.t) => {
+  let {entityConfig, scope} = table
+  table.keepsEveryChange = state->keepsEveryChange(~entityConfig, ~scope)
+  state->HostState.entityTables(~scope)->Dict.set(entityConfig.name, table)
+}
+
 // The running batch's table for the entity, if some run reached it.
 let findInMemTable = (state: HostState.t, ~entityConfig: Internal.entityConfig, ~scope) =>
   state->HostState.entityTables(~scope)->Utils.Dict.dangerouslyGetNonOption(entityConfig.name)

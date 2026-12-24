@@ -98,6 +98,7 @@ chains:
           - event: "WaitsTogether(uint256 index)"
           - event: "CaughtRefusal(uint256 index)"
           - event: "Races(uint256 index)"
+          - event: "Documents(uint256 index)"
 `,
   ~schema=`
 type Row {
@@ -119,6 +120,12 @@ type Price {
 
 type Numbered {
   id: BigInt!
+}
+
+type Document {
+  id: ID!
+  parts: [Json!]!
+  reads: Int!
 }
 
 type Runs {
@@ -185,6 +192,12 @@ indexer.onEvent({ contract: "Counter", event: "Walk" }, async ({ event, context 
 });
 
 const pause = (milliseconds: number) => new Promise((resolve) => setTimeout(resolve, milliseconds));
+
+// Each saves again what the one before it saved.
+indexer.onEvent({ contract: "Counter", event: "Documents" }, async ({ context }) => {
+  const document = (await context.Document.get("d")) ?? { id: "d", parts: [{ a: 1 }, "text", 2], reads: 0 };
+  context.Document.set({ ...document, reads: document.reads + 1 });
+});
 
 // The first event creates the row whose field the second reads by. Started
 // early, the second reads by undefined, together with what the third reads.
@@ -506,7 +519,7 @@ ${step}
 
 const process = (
   indexer: ReturnType<typeof createTestIndexer>,
-  event: "Step" | "Plain" | "Guarded" | "Late" | "Walk" | "BadId" | "BadFilter" | "StaleEffect" | "CaughtEffect" | "LateWrite" | "BuiltInName" | "Unawaited" | "LeftBehind" | "UnawaitedCreate" | "ReadThenSet" | "OddId" | "CaughtRead" | "Branches" | "Collected" | "NeverAwaited" | "FailsFirst" | "WaitsTogether" | "CaughtRefusal" | "Races",
+  event: "Step" | "Plain" | "Guarded" | "Late" | "Walk" | "BadId" | "BadFilter" | "StaleEffect" | "CaughtEffect" | "LateWrite" | "BuiltInName" | "Unawaited" | "LeftBehind" | "UnawaitedCreate" | "ReadThenSet" | "OddId" | "CaughtRead" | "Branches" | "Collected" | "NeverAwaited" | "FailsFirst" | "WaitsTogether" | "CaughtRefusal" | "Races" | "Documents",
   count: number,
   firstIndex = 0
 ) =>
@@ -644,6 +657,13 @@ describe("Handler runs", () => {
       runs.push(...(await indexer.Runs.getAll()).map((run) => run.isPreload.length));
     }
     t.expect(runs).toEqual([2, 2, 2, 2]);
+  });
+
+  it("read a list of documents as it was saved, batch after batch", async (t) => {
+    const indexer = createTestIndexer();
+    await process(indexer, "Documents", 300);
+
+    t.expect(await indexer.Document.get("d")).toEqual({ id: "d", parts: [{ a: 1 }, "text", 2], reads: 300 });
   });
 
   it("happen a limited number of times beside a call that never ends", async (t) => {

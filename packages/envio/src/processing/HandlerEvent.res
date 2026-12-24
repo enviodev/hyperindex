@@ -20,7 +20,14 @@ type t<'run> = {
   // Its place among all the events JavaScript was handed. Events nearer the
   // front have lower ones, but for those of chains whose batches overtook.
   position: float,
-  mutable hasRun: bool,
+  // The go its furthest run ahead stops at, 0 when it was found to need none, -1
+  // when nobody asked yet.
+  mutable ranTo: int,
+  // The go its furthest run ahead did stop at, 0 when it needed none, -1 when there
+  // was no such run.
+  mutable stoppedAt: int,
+  // The front got to it.
+  mutable isAtFront: bool,
   // Some run of it is over.
   mutable hasFinishedRun: bool,
   // Its run ahead of the front until the front gets to it, unless that was to stop
@@ -31,7 +38,8 @@ type t<'run> = {
   // What effect calls of its handler failed with, by effect and input, but for
   // failures that were forgiven. A run told so waits for nothing.
   mutable failedCalls: Null.t<Map.t<string, exn>>,
-  // What it filtered on before its batch ran: read for it as the batch starts.
+  // What it filtered cross-chain entities on before its batch ran: the table it was
+  // read into may give way to another chain's.
   mutable askedFilters: Null.t<array<askedFilter>>,
   // How many of its log lines are printed: its next run starts with the same.
   mutable printedLines: int,
@@ -41,7 +49,9 @@ let make = (~subject, ~depth, ~position): t<'run> => {
   subject,
   depth,
   position,
-  hasRun: false,
+  ranTo: -1,
+  stoppedAt: -1,
+  isAtFront: false,
   hasFinishedRun: false,
   run: Null.null,
   ahead: Null.null,

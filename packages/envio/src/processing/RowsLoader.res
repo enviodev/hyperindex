@@ -23,28 +23,48 @@ type read = {
   reject: exn => unit,
 }
 
-type t = {
+// A loader fills the tables of one batch and no other's: a run that outlives its batch
+// reads into tables nobody looks at any more. They are made before the batch runs, for
+// the filters of its events to be read meanwhile.
+type stage =
+  // Its tables take the changes of the batches before its own, as they are made.
+  | AheadOfBatch
+  // Its tables are the running batch's.
+  | BatchRuns
+  | BatchIsOver
+
+type rec t = {
   hostState: HostState.t,
-  // Tables of its own, for filters of no batch that runs.
-  ownTables: Map.t<Internal.entityConfig, Map.t<Internal.chainScope, InMemoryTable.Entity.t>>,
+  mutable stage: stage,
+  // The one it joined: its batch has events of several chains.
+  mutable joined: option<t>,
+  tables: Map.t<Internal.entityConfig, Map.t<Internal.chainScope, InMemoryTable.Entity.t>>,
   // By table, then by row key or `?` and filter key: the read bringing it.
   inFlight: Map.t<InMemoryTable.Entity.t, Map.t<string, read>>,
   // They take what runs miss until they are sent, those of the front apart: it
   // must not fail with another's.
   mutable nextFront: option<read>,
   mutable nextAhead: option<read>,
+  // Those of the runs ahead that are under way.
+  mutable aheadInFlight: int,
+  // Called when runs ahead ask for the first of a read, and when one is over.
+  mutable onAhead: unit => unit,
   // The latest read of the front, until it is over.
   mutable frontRead: option<read>,
   // The read of the front that failed, which ends the batch.
   mutable failure: option<exn>,
 }
 
-let make = (~hostState): t => {
+let make = (~hostState, ~stage): t => {
   hostState,
-  ownTables: Map.make(),
+  stage,
+  joined: None,
+  tables: Map.make(),
   inFlight: Map.make(),
   nextFront: None,
   nextAhead: None,
+  aheadInFlight: 0,
+  onAhead: ignore,
   frontRead: None,
   failure: None,
 }
@@ -87,6 +107,7 @@ type action =
 
 let actionsOf = (misses: array<miss>) => {
   let ids: Map.t<InMemoryTable.Entity.t, array<EntityId.t>> = Map.make()
+  let toFill = Set.make()
   let filters: Map.t<InMemoryTable.Entity.t, dict<array<EntityFilter.t>>> = Map.make()
   misses->Array.forEach(miss =>
     switch miss {
@@ -100,6 +121,7 @@ let actionsOf = (misses: array<miss>) => {
         // Every filter gets its index before the rows land, so each row is
         // matched against all of them, whichever merged query brought it.
         table->InMemoryTable.Entity.addEmptyIndex(~filter, ~table=table.entityConfig.table)
+        toFill->Set.add(table)
         let byShape = switch filters->Map.get(table) {
         | Some(byShape) => byShape
         | None =>
@@ -115,6 +137,7 @@ let actionsOf = (misses: array<miss>) => {
       }
     }
   )
+  toFill->Set.forEach(InMemoryTable.Entity.fillIndexes)
   let actions = []
   ids->Map.forEachWithKey((ids, table) => actions->Array.push(Ids({table, ids}))->ignore)
   filters->Map.forEachWithKey((byShape, table) =>
@@ -265,7 +288,14 @@ let sendAhead = (loader: t) =>
   switch loader.nextAhead {
   | Some(read) =>
     loader.nextAhead = None
-    loader->send(read)->Promise.ignore
+    loader.aheadInFlight = loader.aheadInFlight + 1
+    loader
+    ->send(read)
+    ->Promise.thenResolve(() => {
+      loader.aheadInFlight = loader.aheadInFlight - 1
+      loader.onAhead()
+    })
+    ->ignore
   | None => ()
   }
 
@@ -279,7 +309,7 @@ let nextRead = (loader: t, ~isAhead) =>
     let read = makeRead(~isAhead)
     if isAhead {
       loader.nextAhead = Some(read)
-      NodeJs.setImmediate(() => loader->sendAhead)
+      loader.onAhead()
     } else {
       loader.nextFront = Some(read)
       loader.frontRead = Some(read)
@@ -291,17 +321,20 @@ let nextRead = (loader: t, ~isAhead) =>
     read
   }
 
-let addMiss = (loader: t, ~isAhead, ~table, ~key, miss) => {
-  let read = loader->nextRead(~isAhead)
-  read.misses->Array.push(miss)->ignore
-  read.keys->Array.push((table, key))->ignore
-  let reads = switch loader.inFlight->Map.get(table) {
+let readsInFlight = (loader: t, table) =>
+  switch loader.inFlight->Map.get(table) {
   | Some(reads) => reads
   | None =>
     let reads = Map.make()
     loader.inFlight->Map.set(table, reads)
     reads
   }
+
+let addMiss = (loader: t, ~isAhead, ~table, ~key, miss) => {
+  let read = loader->nextRead(~isAhead)
+  read.misses->Array.push(miss)->ignore
+  read.keys->Array.push((table, key))->ignore
+  let reads = loader->readsInFlight(table)
   reads->Map.set(key, read)
   read
 }
@@ -326,21 +359,83 @@ let bringRow = (loader: t, ~table: InMemoryTable.Entity.t, ~entityKey, entityId)
 let bringFilter = (loader: t, ~isAhead, ~table, ~filterKey, filter) =>
   loader->addMiss(~isAhead, ~table, ~key="?" ++ filterKey, ByFilter({table, filter}))
 
-let ownTable = (loader: t, ~entityConfig, ~scope) => {
-  let byScope = switch loader.ownTables->Map.get(entityConfig) {
-  | Some(byScope) => byScope
-  | None =>
-    let byScope = Map.make()
-    loader.ownTables->Map.set(entityConfig, byScope)
-    byScope
+let findTable = (loader: t, ~entityConfig, ~scope) =>
+  switch loader.tables->Map.get(entityConfig) {
+  | Some(byScope) => byScope->Map.get(scope)
+  | None => None
   }
-  switch byScope->Map.get(scope) {
+
+let setTable = (loader: t, table: InMemoryTable.Entity.t) => {
+  let {entityConfig, scope} = table
+  switch loader.tables->Map.get(entityConfig) {
+  | Some(byScope) => byScope->Map.set(scope, table)
+  | None => loader.tables->Map.set(entityConfig, Map.fromArray([(scope, table)]))
+  }
+}
+
+let tableOf = (loader: t, ~entityConfig, ~scope) =>
+  switch loader->findTable(~entityConfig, ~scope) {
   | Some(table) => table
   | None =>
-    let table = InMemoryTable.Entity.make(~entityConfig, ~scope, ~keepsEveryChange=false)
-    byScope->Map.set(scope, table)
+    let {hostState} = loader
+    let table = switch loader.stage {
+    | BatchRuns => hostState->InMemoryStore.getInMemTable(~entityConfig, ~scope)
+    | AheadOfBatch =>
+      let table = InMemoryTable.Entity.make(~entityConfig, ~scope, ~keepsEveryChange=false)
+      // Rust has what the batches before the running one changed.
+      switch hostState->InMemoryStore.findInMemTable(~entityConfig, ~scope) {
+      | Some(running) =>
+        running
+        ->InMemoryTable.Entity.changesSoFar
+        ->Array.forEach(change => table->InMemoryTable.Entity.takeOver(change))
+      | None => ()
+      }
+      table
+    | BatchIsOver => InMemoryTable.Entity.make(~entityConfig, ~scope, ~keepsEveryChange=false)
+    }
+    loader->setTable(table)
     table
   }
+
+// The loader that reads for the runs that were given this one.
+let rec current = (loader: t) =>
+  switch loader.joined {
+  | Some(loader) => loader->current
+  | None => loader
+  }
+
+// The batch of the events the loaders read for runs now: their tables are its own, and
+// the first loader reads for all of it. Of two tables for the same rows, which chains
+// only share of a cross-chain entity, the first's is taken: the filters of the others'
+// events are to be asked for again.
+let startBatch = (loaders: array<t>, ~hostState) => {
+  let batch = switch loaders->Array.get(0) {
+  | Some(first) => first
+  | None => make(~hostState, ~stage=BatchRuns)
+  }
+  batch.stage = BatchRuns
+  loaders->Array.forEach(loader => {
+    loader.tables->Map.forEach(byScope =>
+      byScope->Map.forEach(
+        table => {
+          let {entityConfig, scope} = table
+          if loader === batch {
+            hostState->InMemoryStore.useInMemTable(table)
+          } else if batch->findTable(~entityConfig, ~scope) === None {
+            hostState->InMemoryStore.useInMemTable(table)
+            batch->setTable(table)
+            batch.inFlight->Map.set(table, loader->readsInFlight(table))
+          }
+        },
+      )
+    )
+    loader->sendAhead
+    if loader !== batch {
+      loader.stage = BatchIsOver
+      loader.joined = Some(batch)
+    }
+  })
+  batch
 }
 
 // Has the rows of a filter in the table by the time the front asks for them.

@@ -91,7 +91,7 @@ context.log            // { debug, info, warn, error }
 context.effect(fn, input)  // external call via Effect API (see indexer-external-reads)
 ```
 
-A handler can run more than once for an event: early, ahead of the events before it, then again if one of them changed what it read, or if its own parallel calls ended in an order only their timing decided. Read external data with a read effect (`indexer-external-reads`) and send webhooks or messages with a delivery effect (`indexer-durable-delivery`), and running again needs no code. Keep counters and running values in an entity, not a module variable: every run updates a variable, and a restart loses it.
+A handler can run more than once for an event: early, ahead of the events before it, then again if one of them changed what it read, if it waited for a row or an effect, or if its own parallel calls ended in an order only their timing decided. Read external data with a read effect (`indexer-external-reads`) and send webhooks or messages with a delivery effect (`indexer-durable-delivery`), and running again needs no code. Keep counters and running values in an entity, not a module variable: every run updates a variable, and a restart loses it.
 
 ## Spread Operator for Updates
 

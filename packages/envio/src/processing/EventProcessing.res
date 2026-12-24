@@ -89,6 +89,8 @@ let eventError = (runtime: HandlerRuntime.t, subject: RunScope.handlerSubject, e
     })
   }
 
+let keptPromiseMessage = "The handler waits for a promise that another run of a handler made with `context`, and that run is over. Handlers start for many events before their turn, so don't keep such a promise outside the handler, for example in a map at the top of the file: keep the value once it is there, or put what is slow in an effect."
+
 let nextTurn = () => Promise.make((resolve, _) => NodeJs.setImmediate(() => resolve()))
 
 // Runs the handler of each event at the front, one after another, each on what
@@ -122,9 +124,6 @@ let runFront = async (
     turnedAt := clock->Clock.readTimeRef
     if runsAhead && isRunning.contents {
       window.isFrontWaiting = true
-      if !window.hasRoom {
-        window->RunAhead.frontMoved
-      }
       window->RunAhead.runSlice
     }
   }
@@ -159,6 +158,7 @@ let runFront = async (
     }
     window->RunAhead.forget(event)
     window.rows.front = event.position
+    event.isAtFront = true
     let stat = switch event.depth {
     | Some({stat}) => stat
     | None => None
@@ -173,7 +173,11 @@ let runFront = async (
       }
       let attempt = HandlerAttempt.make(
         ~event,
-        ~kind=Front({loader, countsAnyway: runsThatWaited.contents >= maxRunsThatWait}),
+        ~kind=Front({
+          loader,
+          rows: window.rows,
+          countsAnyway: runsThatWaited.contents >= maxRunsThatWait,
+        }),
       )
       let run = runtime->HandlerRuntime.makeRun(attempt)
       isRunning := true
@@ -192,20 +196,37 @@ let runFront = async (
       let duration = Clock.secondsBetween(~from=clockAt.contents, ~to=at)
       clockAt := at
 
+      switch (error, event.depth) {
+      | (Some(exn), Some(depth)) if exn->PreloadAbort.is && attempt->HandlerAttempt.mayCount =>
+        // It came by a promise another run made and that run ended early. Runs of the
+        // handler are to end for themselves from now on.
+        depth.sharesPromises = true
+        if runsThatWaited.contents < maxRunsThatWait {
+          attempt.hasWaited = true
+        }
+      | _ => ()
+      }
+
       if attempt->HandlerAttempt.mayCount {
         switch stat {
         | Some(stat) => stat->HostState.recordHandlerDuration(~duration)
         | None => ()
         }
         switch error {
-        | Some(exn) => throw(runtime->eventError(event.subject, exn))
+        | Some(exn) =>
+          throw(
+            runtime->eventError(
+              event.subject,
+              exn->PreloadAbort.is ? Utils.Error.make(keptPromiseMessage) : exn,
+            ),
+          )
         | None => ()
         }
         let chainId = switch event.subject {
         | Item(item) => item->Internal.getItemChainId
         | Rollback({chainId}) => chainId
         }
-        attempt->HandlerAttempt.keep(~hostState, ~chainId)
+        attempt->HandlerAttempt.keep(~hostState, ~chainId, ~rows=window.rows)
         stat->Option.forEach(HostState.countHandled)
         isKept := true
       } else {
@@ -238,7 +259,7 @@ let runFront = async (
   secondsNotKept.contents
 }
 
-let processEventBatch = async (~batch: Batch.t, ~window: RunAhead.t, ~events) => {
+let processEventBatch = async (~batch: Batch.t, ~window: RunAhead.t, ~events, ~loaders) => {
   let {runtime} = window
   let hostState = runtime.params.hostState
 
@@ -260,7 +281,7 @@ let processEventBatch = async (~batch: Batch.t, ~window: RunAhead.t, ~events) =>
     let timeRef = clock->Clock.readTimeRef
 
     // The first batch after a rollback reports it before its own handlers run.
-    let loader = RowsLoader.make(~hostState)
+    let loader = RowsLoader.make(~hostState, ~stage=BatchRuns)
     switch hostState->HostState.takeRollbackForHandlers {
     | Some(rollback) =>
       // Chains together, one waiting for nothing of another's.
@@ -277,7 +298,7 @@ let processEventBatch = async (~batch: Batch.t, ~window: RunAhead.t, ~events) =>
     | None => ()
     }
 
-    window->RunAhead.startBatch(events, ~loader)
+    let loader = window->RunAhead.startBatch(events, ~loaders)
     let secondsNotKept = await window->runFront(events, ~loader, ~runsAhead=true)
 
     let elapsedTimeAfterProcessing = clock->Clock.secondsSince(timeRef)

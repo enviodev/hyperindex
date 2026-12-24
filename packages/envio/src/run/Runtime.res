@@ -132,10 +132,22 @@ type wantedRows = {
   chainId?: ChainId.t,
   // A read by id in this scope, naming none.
   conditions: array<LoadCondition.t>,
-  ids: array<string>,
+  // Between NULs, which no id storage takes has: one string crosses faster than many.
+  ids: string,
 }
 
-type broughtRows = {count: int, time: readTime}
+// Rows as they are after every batch up to `batch`: the last one, or they are not to
+// be used. `outdated` are the places of those some batch changed since storage was
+// asked, and `missing` the ids it has no row of.
+type newestRows = {
+  batch: float,
+  rows: StorageClient.queryResult,
+  bytes: float,
+  outdated: array<int>,
+  missing: array<string>,
+}
+
+type broughtRows = {count: int, time: readTime, newest?: newestRows}
 
 // A batch to run: its items by chain in the order they run, and the blocks
 // they cover as columns, with the checkpoint each block's rows are staged at.
@@ -191,6 +203,9 @@ type request =
       queries: int,
       brought?: broughtRows,
     })
+  // Whether memory has room for the rows of more events ahead, when that changed. Not
+  // answered.
+  | RoomAhead({hasRoom: bool})
   | RunContractRegister({request: int, chainId: ChainId.t, items: ChainBuffer.builtItems})
   // A reorg on `reorgChainId` is being rolled back: nothing more of the chains
   // it may take back is sent until its write commits.
@@ -283,7 +298,9 @@ let start = (
     dispatch,
   )
 
-@send external answer: (t, int, answer) => unit = "answer"
+// Returns the last batch or rollback that changed rows: `newestRows` of it are the
+// newest until the next answer.
+@send external answer: (t, int, answer) => float = "answer"
 // The values of the row memory has by id, in field order: undefined where only
 // storage can say, null where there is no row.
 @send
@@ -299,10 +316,9 @@ external findRow: (
 // numbered `read` hands them back.
 @send external readRows: (t, int, array<rowsToRead>) => unit = "readRows"
 // Hands over what a slice of runs ahead of the front wants in memory, where
-// `findRow` finds it once a `RowsBrought` request names its read. Whether there is
-// room for more. `isIdle`: there is nothing to run until some row is there.
+// `findRow` finds it once a `RowsBrought` request names its read. `isIdle`: there is nothing to run until some row is there.
 @send
-external lookAhead: (t, ~front: float, ~isIdle: bool, array<wantedRows>) => bool = "lookAhead"
+external lookAhead: (t, ~front: float, ~isIdle: bool, array<wantedRows>) => unit = "lookAhead"
 // Stops every loop for good, dropping what waits for an answer.
 @send external stop: t => unit = "stop"
 @send external isRealtime: t => bool = "isRealtime"

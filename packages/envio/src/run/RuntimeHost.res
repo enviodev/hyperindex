@@ -3,19 +3,23 @@
 // they changed, send deliveries. Each request is answered, or reported to
 // errorExit, which stops the runtime.
 
-// The batch as handlers run it and its changes are staged, and its events.
+// The batch as handlers run it and its changes are staged, its events, and what reads
+// for those that ran ahead.
 let toBatch = (state: HostState.t, ~window, batch: Runtime.batch): (
   Batch.t,
   array<HandlerAttempt.event>,
+  array<RowsLoader.t>,
 ) => {
   let items = []
   let events = []
+  let loaders = []
   batch.chains->Array.forEach(ofChain =>
     switch ofChain {
     | InChunk({chainId, chunk}) =>
       let chunk = window->RunAhead.takeChunk(~chainId, ~number=chunk)
       items->Array.pushMany(chunk.items)
       events->Array.pushMany(chunk.events)
+      loaders->Array.push(chunk.loader)->ignore
     | Built({chainId, items: built}) =>
       window->RunAhead.dropChunksOf(~chainId)
       let built =
@@ -37,15 +41,15 @@ let toBatch = (state: HostState.t, ~window, batch: Runtime.batch): (
     ~checkpointEventsProcessed=batch.checkpointEventsProcessed,
     ~diffCheckpoints=batch.diffCheckpoints,
   )
-  (batch, events)
+  (batch, events, loaders)
 }
 
 let runBatch = async (state: HostState.t, ~window: RunAhead.t, ~batch: Runtime.batch) => {
   window.runtime->HandlerRuntime.refreshChains(~isRealtime=batch.isRealtime)
   state->HostState.startBatch(~historyChainIds=batch.historyChainIds)
-  let (batch, events) = state->toBatch(~window, batch)
+  let (batch, events, loaders) = state->toBatch(~window, batch)
   state->HostState.setRunningHandlers(true)
-  let result = await EventProcessing.processEventBatch(~batch, ~window, ~events)
+  let result = await EventProcessing.processEventBatch(~batch, ~window, ~events, ~loaders)
   window->RunAhead.endBatch
   state->HostState.setRunningHandlers(false)
   switch result {
@@ -178,7 +182,8 @@ let start = (state: HostState.t) => {
     work()
     ->Promise.thenResolve(answer =>
       switch answer {
-      | Some(answer) if !(state->HostState.isStopped) => runtime->Runtime.answer(request, answer)
+      | Some(answer) if !(state->HostState.isStopped) =>
+        window.rows.lastBatch = runtime->Runtime.answer(request, answer)
       | _ => ()
       }
     )
@@ -214,32 +219,45 @@ let start = (state: HostState.t) => {
       }
     | RowsBrought({reads, entity, ?chainId, ids, queries, ?brought}) =>
       switch brought {
-      | Some({count, time}) if ids > 0 =>
+      | Some({count, time, ?newest}) if ids > 0 || newest !== None =>
         let entityConfig =
           (state->HostState.config).userEntities
           ->Array.find(entityConfig => entityConfig.index === entity)
           ->Option.getOrThrow
-        state->HostState.recordStorageRead(
-          ~storage=(state->HostState.storage).entityStoreName(entityConfig),
-          ~operation=entityConfig->InMemoryStore.getByIdOperation(
-            ~scope=chainId->Internal.chainScopeOf,
-          ),
-          ~time,
-          ~whereSize=ids,
-          ~size=count,
-          ~queries,
+        let scope = chainId->Internal.chainScopeOf
+        newest->Option.forEach(newest =>
+          window.rows->RowsAhead.receive(
+            window.rows->RowsAhead.tableOf(~entityConfig, ~scope),
+            newest,
+          )
         )
+        if ids > 0 {
+          state->HostState.recordStorageRead(
+            ~storage=(state->HostState.storage).entityStoreName(entityConfig),
+            ~operation=entityConfig->InMemoryStore.getByIdOperation(~scope),
+            ~time,
+            ~whereSize=ids,
+            ~size=count,
+            ~queries,
+          )
+        }
       | Some(_) | None => ()
       }
       reads->Array.forEach(read =>
         switch state.awaitedBringing->Map.get(read) {
         | Some(resolve) =>
           state.awaitedBringing->Map.delete(read)->ignore
-          resolve(brought !== None)
+          resolve(
+            switch brought {
+            | None => Refused
+            | Some(_) => ids > 0 ? FromStorage : FromMemory
+            },
+          )
         // The stop that dropped the read already settled it.
         | None => ()
         }
       )
+    | RoomAhead({hasRoom}) => window->RunAhead.setRoom(hasRoom)
     | RunContractRegister({request, chainId, items}) =>
       answerWith(request, () => runContractRegister(state, ~handlerRuntime, ~chainId, ~items))
     | RollbackStarted({reorgChainId}) => state->DeliveryLoop.pause(~reorgChainId)
@@ -274,6 +292,7 @@ let start = (state: HostState.t) => {
           runtime: ?(runtime ? Some(NodeRuntime.sample()) : None),
         }),
       )
+      ->ignore
     // Everything is processed and written.
     | Exit(_) =>
       state

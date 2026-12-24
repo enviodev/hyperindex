@@ -20,14 +20,14 @@ const LEAD: f64 = 1.5;
 const LATEST: f64 = 0.2;
 
 /// Whether the front gets to an event `events_away` before a query sent now is
-/// sure to have landed.
+/// sure to have landed. As long as nobody knows, it may.
 fn is_due(events_away: u64, events_per_ms: f64, query_ms: f64) -> bool {
     #[expect(
         clippy::cast_precision_loss,
         reason = "events ahead are far below 2^53"
     )]
     let events_away = events_away as f64;
-    events_away <= events_per_ms * query_ms * LEAD
+    events_per_ms == 0. || query_ms == 0. || events_away <= events_per_ms * query_ms * LEAD
 }
 
 /// How fast the front goes and how long a query takes, lately.
@@ -65,6 +65,8 @@ pub(crate) struct FrontRead<R> {
 }
 
 struct Wanted {
+    /// The nearest event that wants it.
+    position: u64,
     /// Its place in the queue, None once a query for it is in flight.
     place: Option<(u64, u64)>,
     /// The query that reads it.
@@ -86,7 +88,7 @@ struct TableQueue {
 struct InFlight<W> {
     started_ms: f64,
     table: Table,
-    keys: Vec<Key>,
+    keys: Vec<NamedRow>,
     /// It takes one of the few turns runs ahead have.
     takes_turn: bool,
     waiting: Vec<W>,
@@ -177,6 +179,7 @@ impl<W> RowLoader<W> {
                 self.asked += 1;
                 queue.queued.insert(place, (key, text));
                 Wanted {
+                    position,
                     place: Some(place),
                     query: 0,
                     until: wanted_until,
@@ -209,8 +212,14 @@ impl<W> RowLoader<W> {
             .tables
             .iter()
             .filter_map(|(table, queue)| {
-                let (&place, _) = queue.queued.first_key_value()?;
+                let (&place, (key, _)) = queue.queued.first_key_value()?;
+                // The run that waits for it finds out what else its event needs.
+                let holds_a_run = queue
+                    .rows
+                    .get(key)
+                    .is_some_and(|wanted| !wanted.reads.is_empty());
                 let is_worth_it = has_nothing_else
+                    || holds_a_run
                     || queue.queued.len() >= MAX_IDS_PER_QUERY
                     || is_due(
                         place.0.saturating_sub(self.front),
@@ -262,6 +271,7 @@ impl<W> RowLoader<W> {
                     queue.rows.insert(
                         key.clone(),
                         Wanted {
+                            position: self.front,
                             place: None,
                             query: 0,
                             until: 0,
@@ -312,7 +322,7 @@ impl<W> RowLoader<W> {
             InFlight {
                 started_ms: now_ms,
                 table,
-                keys: rows.iter().map(|(key, _)| key.clone()).collect(),
+                keys: rows.clone(),
                 takes_turn,
                 waiting: Vec::new(),
             },
@@ -322,6 +332,39 @@ impl<W> RowLoader<W> {
             table,
             rows,
             for_front,
+        }
+    }
+
+    /// The query ended before storage answered. What runs ahead want of it is queued
+    /// again, and who waits at the front hears as its end goes.
+    pub(crate) fn put_back(&mut self, number: u64) {
+        let Some(InFlight {
+            table,
+            keys,
+            takes_turn,
+            ..
+        }) = self.in_flight.remove(&number)
+        else {
+            return;
+        };
+        if takes_turn {
+            self.turns_taken -= 1;
+        }
+        let Some(queue) = self.tables.get_mut(&table) else {
+            return;
+        };
+        for (key, text) in keys {
+            let Some(wanted) = queue.rows.get_mut(&key) else {
+                continue;
+            };
+            if wanted.until < self.front.max(1) && wanted.reads.is_empty() {
+                queue.rows.remove(&key);
+            } else {
+                let place = (wanted.position, self.asked);
+                self.asked += 1;
+                wanted.place = Some(place);
+                queue.queued.insert(place, (key, text));
+            }
         }
     }
 
@@ -350,7 +393,7 @@ impl<W> RowLoader<W> {
         let Some(queue) = self.tables.get_mut(&table) else {
             return landed;
         };
-        for key in keys {
+        for (key, _) in keys {
             let Some(wanted) = queue.rows.remove(&key) else {
                 continue;
             };
@@ -521,11 +564,44 @@ mod tests {
             [
                 is_due(75, 10., 5.),
                 is_due(76, 10., 5.),
-                // The front is there, or its speed isn't known.
-                is_due(0, 0., 0.),
-                is_due(1, 0., 5.),
+                // As long as nobody knows how fast the front goes.
+                is_due(1_000, 0., 5.),
             ],
-            [true, false, true, false]
+            [true, false, true]
+        );
+    }
+
+    #[test]
+    fn a_need_that_holds_a_run_goes_as_soon_as_there_is_a_turn() {
+        let mut loader = RowLoader::<()>::new(2);
+        loader.front_reached(100, false, 0.);
+        loader.front_reached(200, false, 100.);
+        loader.want(table(1), vec![row("first")], 200, 200, None);
+        let first = loader.next(100.).unwrap();
+        loader.landed(first.number, 105.);
+        loader.want(table(1), vec![row("wanted")], 9_000, 9_000, None);
+        let without = loader.next(105.);
+        loader.want(table(1), vec![row("waited for")], 8_000, 8_000, Some(7));
+        let with = loader.next(105.).unwrap();
+        assert_eq!((without, ids(&with)), (None, vec!["waited for", "wanted"]));
+    }
+
+    #[test]
+    fn what_runs_ahead_want_of_a_query_that_told_nothing_is_asked_for_again() {
+        let mut loader = RowLoader::<()>::new(2);
+        loader.want(table(1), vec![row("ahead")], 30, 39, Some(7));
+        let front = loader.read_at_front(table(1), vec![row("front")], 0., || ((), ()));
+        let asked = front.query.unwrap();
+        loader.put_back(asked.number);
+        let again = next(&mut loader).unwrap();
+        assert_eq!(
+            (
+                ids(&asked),
+                ids(&again),
+                loader.landed(again.number, 0.).reads,
+                loader.rows_owed()
+            ),
+            (vec!["front", "ahead"], vec!["ahead"], vec![7], 0)
         );
     }
 

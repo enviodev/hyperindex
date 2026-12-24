@@ -6,10 +6,11 @@ type t = array<unknown> => Internal.entity
 
 // How a value becomes a field's: written into the literal where it is one of
 // the common types, the field's schema otherwise.
-type conversion = AsIs | BigInt | BigDecimal | Date | Json | BySchema
+type conversion = AsIs | BigInt | BigDecimal | Date | Json | JsonList | BySchema
 
 let conversionOf = ({fieldType, isArray}: Table.field) =>
   switch fieldType {
+  | Json if isArray => JsonList
   | _ if isArray => BySchema
   | String | Enum(_) | Int32 | Number | Boolean | SmallInt | Uint32 => AsIs
   | BigInt(_) => BigInt
@@ -35,6 +36,7 @@ let compile: (array<compiledField>, string => BigDecimal.t) => t = %raw(`(fields
       : conversion === "BigDecimal" ? "toBigDecimal(" + value + ")"
       : conversion === "Date" ? "new Date(" + value + ")"
       : conversion === "Json" ? "JSON.parse(" + value + ")"
+      : conversion === "JsonList" ? value + ".map((document) => JSON.parse(document))"
       : "parse[" + at + "](" + value + ")";
     return isNullable && conversion !== "BySchema"
       ? "(" + value + " === null ? undefined : " + converted + ")"

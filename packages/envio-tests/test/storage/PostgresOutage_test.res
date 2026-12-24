@@ -49,6 +49,11 @@ type Tally {
   id: ID!
   count: Float!
 }
+
+type Score {
+  id: ID!
+  points: Float!
+}
 `,
   ~unsupported=Scenario.noClickHouse(
     "a batch that reached ClickHouse before Postgres lost its connection is resumed rather than written again",
@@ -57,7 +62,9 @@ type Tally {
 
 type tally = {id: string, count: float}
 type tallyOps = {get: string => promise<option<tally>>, set: tally => unit}
-type handlerContext = {@as("Tally") tally: tallyOps}
+type score = {id: string, points: float}
+type scoreOps = {get: string => promise<option<score>>}
+type handlerContext = {@as("Tally") tally: tallyOps, @as("Score") score: scoreOps}
 
 let contextOf = (args: Internal.handlerArgs) =>
   args.context->(Utils.magic: Internal.handlerContext => handlerContext)
@@ -207,6 +214,54 @@ describe("Postgres going away mid-run", () => {
         (await indexer.queryChains())->Array.map(chain => chain.progressBlock),
         indexer->retriedOperations,
       )).toEqual(([{id: "1", count: 1.}], [50], ["Tally.get"]))
+    },
+  )
+
+  scenario->Scenario.it(
+    "loads two entities asked for together again once it is back, without stopping",
+    ~sources=[{chain: 1337, methods: [#getHeightOrThrow, #getItemsOrThrow]}],
+    ~postgresPort=proxyPort,
+    async (~t, ~indexer, ~source) => {
+      let outage = outageWithDatabaseUp()
+      let source = source(1337)
+      let indexer = await indexer->resumeAtBlock2(~source)
+      let (handled, releaseHandler) = makeHeldHandler()
+      await source.expectItemsQueries([
+        {
+          fromBlock: 2,
+          toBlock: Unbounded,
+          reply: Respond({
+            items: [
+              {
+                blockNumber: 2,
+                logIndex: 0,
+                handler: async args => {
+                  await handled
+                  let {tally, score} = args->contextOf
+                  let _ = await Promise.all2((tally.get("1"), score.get("1")))
+                  tally.set({id: "1", count: 1.})
+                },
+              },
+            ],
+            latestFetchedBlockNumber: 50,
+            knownHeight: 100,
+          }),
+        },
+      ])
+      await indexer.advanceTime(1_000)
+
+      outage.goDown()
+      releaseHandler()
+      await indexer.advanceTime(0)
+      outage.comeBack()
+      await indexer.advanceTime(10_000)
+
+      let tallies: array<tally> = await indexer.query("Tally")
+      t.expect((
+        tallies,
+        (await indexer.queryChains())->Array.map(chain => chain.progressBlock),
+        indexer->retriedOperations,
+      )).toEqual(([{id: "1", count: 1.}], [50], ["Score.get, Tally.get"]))
     },
   )
 

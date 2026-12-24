@@ -15,8 +15,6 @@ class EnvioPreloadAbort extends Error {
 
 let error: exn = %raw(`new EnvioPreloadAbort()`)
 
-// What a run that is to end now gets for whatever it asks. One for all: it is
-// settled, so it keeps no run alive.
 let rejected: promise<'a> = Promise.reject(error)
 rejected->Promise.catch(_ => Promise.resolve())->ignore
 

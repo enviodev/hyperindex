@@ -114,13 +114,21 @@ let throwOutside = (~prop) =>
     `Impossible to access context.${prop} outside of the handler it was passed to.`,
   )
 
+// Answers what a run that stopped had asked for, to the run that waits for it now: with
+// what `read` gives that run, unless it is over as well.
+let answerCutRead = (read: handlerRun => promise<'a>) =>
+  switch storage->getStore->Nullable.toOption {
+  | Some(Handler({attempt} as run)) if !(attempt->HandlerAttempt.isStopped) => read(run)
+  | _ => PreloadAbort.rejected
+  }
+
 // The handler run a `context.${prop}` call belongs to. Work a run started
 // without awaiting it is caught here once the run has resolved, unless it isn't
 // kept: the one that is says so.
 let currentHandlerRunOrThrow = (~prop) =>
   switch storage->getStore->Nullable.toOption {
   | Some(Handler({attempt} as run)) =>
-    if attempt.isAborted {
+    if attempt->HandlerAttempt.isOver {
       throw(PreloadAbort.error)
     }
     if run.isResolved && (attempt.isKept || attempt->HandlerAttempt.mayCount) {
@@ -138,6 +146,13 @@ let currentContractRegisterRunOrThrow = (~prop) =>
     }
     run
   | Some(Handler(_) | Effect(_) | Delivery(_)) | None => throwOutside(~prop)
+  }
+
+// Whether what goes on is of a handler run that isn't kept.
+let isInRunNotKept = () =>
+  switch storage->getStore->Nullable.toOption {
+  | Some(Handler({attempt})) => !attempt.isKept && !(attempt->HandlerAttempt.mayCount)
+  | _ => false
   }
 
 // The logger a `console` line goes through: the scope's, or `root` outside any.

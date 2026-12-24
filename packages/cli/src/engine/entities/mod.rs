@@ -90,6 +90,18 @@ impl<C: Changes> Place<C> {
         }
     }
 
+    /// None for a row that is deleted, or that there is none of.
+    fn held(&self) -> Option<Held<C>> {
+        match self {
+            Place::Staged { changes, index } if !changes.is_delete(*index) => Some(Held::Staged {
+                changes: changes.clone(),
+                index: *index,
+            }),
+            Place::Read { row: Some(row), .. } => Some(Held::Read(row.clone())),
+            Place::Staged { .. } | Place::Read { row: None, .. } => None,
+        }
+    }
+
     /// The memory it takes of its own: a staged row is in its batch's buffers.
     fn bytes(&self) -> usize {
         match self {
@@ -395,18 +407,24 @@ impl<C: Changes> EntityRows<C> {
         self.is_complete || self.wanted_bytes + rows_owed * ROW_BYTES < self.budget / 2
     }
 
-    /// Whether the row, or that there is none, is known. It is kept until the
-    /// front got to `until` then.
-    pub(crate) fn want(&mut self, table: Table, key: &KeyRef<'_>, until: u64) -> bool {
+    /// The row where it is known. It is kept until the front got to `until` then,
+    /// and counts as asked for: the front may have it without asking.
+    pub(crate) fn want(&mut self, table: Table, key: &KeyRef<'_>, until: u64) -> Found<C> {
         if self.read_table(table).is_err() {
-            return false;
+            return Found::Unknown;
         }
         let hash = self.hasher.hash_one(key);
         let rows = self.table(table);
         let has_all = rows.has_all;
         let Some(row) = rows.rows.find_mut(hash, |row| row.place.has_key(key)) else {
-            return has_all;
+            return if has_all {
+                Found::Known(None)
+            } else {
+                Found::Unknown
+            };
         };
+        row.is_asked = true;
+        let held = row.place.held();
         let before = row.wanted_until;
         let after = until.max(before);
         row.wanted_until = after;
@@ -414,7 +432,7 @@ impl<C: Changes> EntityRows<C> {
         if after > before {
             self.is_wanted(before, after, bytes);
         }
-        true
+        Found::Known(held)
     }
 
     fn is_wanted(&mut self, before: u64, until: u64, bytes: usize) {
@@ -516,16 +534,7 @@ impl<C: Changes> EntityRows<C> {
                 match rows.rows.find_mut(hash, |row| row.place.has_key(&key)) {
                     Some(row) => {
                         row.is_asked = true;
-                        Found::Known(match &row.place {
-                            Place::Staged { changes, index } if !changes.is_delete(*index) => {
-                                Some(Held::Staged {
-                                    changes: changes.clone(),
-                                    index: *index,
-                                })
-                            }
-                            Place::Read { row: Some(row), .. } => Some(Held::Read(row.clone())),
-                            Place::Staged { .. } | Place::Read { row: None, .. } => None,
-                        })
+                        Found::Known(row.place.held())
                     }
                     None if rows.has_all => Found::Known(None),
                     None => Found::Unknown,
@@ -563,34 +572,42 @@ impl<C: Changes> EntityRows<C> {
     /// Keeps what storage answered for rows nothing has kept since: a batch's
     /// is newer. Keeps nothing when a change storage may not have had when the
     /// read started, with the batches up to `committed`, has come and gone. Each
-    /// comes with the last event it is wanted for.
+    /// comes with the last event it is wanted for. Whether each was kept, in order.
     pub(crate) fn remember(
         &mut self,
         table: Table,
         committed: u64,
         rows: impl IntoIterator<Item = (Key, Option<Row>, u64)>,
-    ) {
+    ) -> Vec<bool> {
         let TableRows {
             is_read,
             forgotten_batch,
             ..
         } = *self.table(table);
         if self.is_complete || !is_read || forgotten_batch.max(self.rolled_back_batch) > committed {
-            return;
+            return rows.into_iter().map(|_| false).collect();
         }
-        for (key, row, wanted_until) in rows {
-            let hash = self.hasher.hash_one(key.as_ref());
-            let known = &self.table(table).rows;
-            if known
-                .find(hash, |row| row.place.has_key(&key.as_ref()))
-                .is_none()
-            {
-                self.put_read(table, 0, key.clone(), row);
-                if wanted_until > self.front {
-                    self.want(table, &key.as_ref(), wanted_until);
+        rows.into_iter()
+            .map(|(key, row, wanted_until)| {
+                let hash = self.hasher.hash_one(key.as_ref());
+                let known = &self.table(table).rows;
+                let is_new = known
+                    .find(hash, |row| row.place.has_key(&key.as_ref()))
+                    .is_none();
+                if is_new {
+                    self.put_read(table, 0, key.clone(), row);
+                    if wanted_until > self.front {
+                        self.want(table, &key.as_ref(), wanted_until);
+                    }
                 }
-            }
-        }
+                is_new
+            })
+            .collect()
+    }
+
+    /// The last batch whose changes are here, or the last rollback.
+    pub(crate) fn last_batch(&self) -> u64 {
+        self.last_batch
     }
 
     /// Every row of `table` the filter matches, in the order of their keys:

@@ -148,7 +148,9 @@ pub struct WantedRows {
     pub chain_id: Option<i64>,
     /// A read by id in this scope, naming none.
     pub conditions: Vec<Condition>,
-    pub ids: Vec<String>,
+    /// Between NULs, which no id storage takes has: one string crosses faster than
+    /// many.
+    pub ids: String,
 }
 
 /// The rows a read by id brought into memory.
@@ -156,6 +158,20 @@ pub struct WantedRows {
 pub struct BroughtRows {
     pub count: u32,
     pub time: ReadTime,
+    pub newest: Option<NewestRows>,
+}
+
+/// Rows as they are after every batch up to `batch`: the last one, or they are not
+/// to be used.
+#[napi(object, object_from_js = false)]
+pub struct NewestRows {
+    pub batch: f64,
+    pub rows: QueryResult,
+    pub bytes: f64,
+    /// Those of `rows` some batch changed since storage was asked, by their place.
+    pub outdated: Vec<u32>,
+    /// The ids storage has no row of.
+    pub missing: Vec<String>,
 }
 
 /// Why storage refused a read.
@@ -223,6 +239,9 @@ pub enum HostRequest {
         queries: u32,
         brought: Option<BroughtRows>,
     },
+    /// Whether memory has room for the rows of more events ahead, when that changed.
+    /// Not answered.
+    RoomAhead { has_room: bool },
     /// Run the contractRegister handlers of these items. Answered
     /// `Registrations`.
     RunContractRegister {

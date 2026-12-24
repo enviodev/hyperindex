@@ -11,6 +11,7 @@ type chunk = {
   chainId: ChainId.t,
   items: array<Internal.item>,
   events: array<HandlerAttempt.event>,
+  loader: RowsLoader.t,
   // The events before it ran.
   mutable next: int,
 }
@@ -31,8 +32,7 @@ type t = {
   mutable isSliceAsked: bool,
   // Memory has room for the rows of more events.
   mutable hasRoom: bool,
-  // Where filters asked for ahead of their batch are read into.
-  mutable filters: RowsLoader.t,
+  mutable isSendAsked: bool,
   mutable nextPosition: float,
 }
 
@@ -40,10 +40,15 @@ type t = {
 let maxSliceSeconds = 0.001
 let maxRunsPerSlice = 64
 
+// Whether JavaScript has nothing to do at the front.
+let isIdle = (window: t) =>
+  (window.isFrontWaiting || window.batch === None) &&
+    !(window.runtime.params.hostState->HostState.isStopped)
+
 let make = (runtime: HandlerRuntime.t): t => {
   let hostState = runtime.params.hostState
   let rows = RowsAhead.make(~hostState)
-  {
+  let window = {
     runtime,
     rows,
     batch: None,
@@ -52,9 +57,15 @@ let make = (runtime: HandlerRuntime.t): t => {
     isFrontWaiting: false,
     isSliceAsked: false,
     hasRoom: true,
-    filters: RowsLoader.make(~hostState),
+    isSendAsked: false,
     nextPosition: 0.,
   }
+
+  // A slice is asked for, or the front runs: either it waits before its batch is
+  // over, or the batch ends, and a slice follows. That one hands over whatever it
+  // finds, when nothing else.
+  rows.goesOn = () => window.isSliceAsked || !(window->isIdle)
+  window
 }
 
 let makeEvent = (window: t, ~subject, ~depth) => {
@@ -76,7 +87,12 @@ let eventsOf = (window: t, items) => {
 }
 
 // Whatever fails the run is for the one at the front to meet, and report.
-let runToEnd = async (window: t, event: HandlerAttempt.event, run: RunScope.handlerRun, ahead) => {
+let runToEnd = async (
+  window: t,
+  event: HandlerAttempt.event,
+  run: RunScope.handlerRun,
+  ahead: HandlerAttempt.ahead,
+) => {
   let {stat} = event.depth->Option.getUnsafe
   let timerRef = stat->Option.map(HostState.startPreloadHandler)
   try await RunScope.enter(
@@ -91,8 +107,7 @@ let runToEnd = async (window: t, event: HandlerAttempt.event, run: RunScope.hand
   | (Some(stat), Some(timerRef)) => stat->HostState.endPreloadHandler(timerRef)
   | _ => ()
   }
-  run.attempt->HandlerAttempt.noteOwnWaits(ahead)
-  event.depth->Option.forEach(RunDepth.noteEnd)
+  event.depth->Option.forEach(depth => depth->RunDepth.noteEnd(~deepestMiss=ahead.deepestMiss))
   run.isResolved = true
   event.hasFinishedRun = true
   event.ahead = Null.null
@@ -100,15 +115,13 @@ let runToEnd = async (window: t, event: HandlerAttempt.event, run: RunScope.hand
 
 let makeAhead = (window: t, ~stopAt, ~isShared, ~loader): HandlerAttempt.ahead => {
   rows: window.rows,
-  filters: loader->Option.getOr(window.filters),
-  isBatchRunning: loader !== None,
+  loader,
   isShared,
   stopAt,
   go: 0,
-  isInGo: false,
+  tick: -1,
   isStopped: false,
-  openWaits: 0,
-  turn: window.rows.turn,
+  deepestMiss: 0,
 }
 
 // Whatever fails a run that is to stop is for the front to meet too.
@@ -133,21 +146,55 @@ let start = (window: t, event: HandlerAttempt.event, ~stopAt, ~loader) => {
   }
 }
 
-// Whether JavaScript has nothing to do at the front.
-let isIdle = (window: t) =>
-  (window.isFrontWaiting || window.batch === None) &&
-    !(window.runtime.params.hostState->HostState.isStopped)
-
 type shared = {
   run: RunScope.handlerRun,
   ahead: HandlerAttempt.ahead,
   next: int,
-  loader: option<RowsLoader.t>,
+  loader: RowsLoader.t,
 }
 
-let rec runSlice = (window: t) =>
+// Reads what runs ahead filter by. One read at a time for the running batch, whose
+// front may wait for it, and one for those to come, a whole chunk's at once: many
+// small ones would take the connections the front's need.
+let sendFilters = (window: t) => {
+  switch window.batch {
+  | Some({loader}) if loader.aheadInFlight === 0 => loader->RowsLoader.sendAhead
+  | _ => ()
+  }
+  if window.chunks->Array.every(({loader}) => loader.aheadInFlight === 0) {
+    switch window.chunks->Array.find(({loader}) => loader.nextAhead !== None) {
+    | Some({loader, next, events}) if next >= events->Array.length || !window.isSliceAsked =>
+      loader->RowsLoader.sendAhead
+    | _ => ()
+    }
+  }
+}
+
+let askSendFilters = (window: t) =>
+  if !window.isSendAsked {
+    window.isSendAsked = true
+    NodeJs.setImmediate(() => {
+      window.isSendAsked = false
+      window->sendFilters
+    })
+  }
+
+let rec runSlice = (window: t) => {
+  // Memory may have room again, as the front moved on. While it hasn't, the front may
+  // still wait for a run that started before.
+  if window->isIdle && !window.hasRoom {
+    window.rows->RowsAhead.handOver
+    window->sendFilters
+  }
   if window->isIdle && window.hasRoom {
-    window.rows.turn = window.rows.turn + 1
+    let {risen} = window.runtime
+    if risen.isRisen {
+      // Events that were passed over, or whose runs stopped too soon, are for runs
+      // to go further.
+      risen.isRisen = false
+      window.nextInBatch = 0
+      window.chunks->Array.forEach(chunk => chunk.next = 0)
+    }
     let clock = window.runtime.params.hostState->HostState.clock
     let startedAt = clock->Clock.readTimeRef
     let lastAt = ref(startedAt)
@@ -161,10 +208,16 @@ let rec runSlice = (window: t) =>
       while !isOver.contents && at.contents < events->Array.length {
         let event = events->Array.getUnsafe(at.contents)
         at := at.contents + 1
-        if !event.hasRun {
+        if !event.isAtFront {
           switch event.depth {
           | Some({stat} as depth) =>
-            let stopAt = depth->RunDepth.nextStop
+            let stopAt = depth->RunDepth.nextStop(~ranTo=event.ranTo)
+            if stopAt > event.ranTo {
+              event.ranTo = stopAt
+              if stopAt === 0 {
+                event.stoppedAt = 0
+              }
+            }
             if stopAt > 0 {
               if stopAt === 1 {
                 run.attempt->HandlerAttempt.startShared(ahead, event)
@@ -199,30 +252,28 @@ let rec runSlice = (window: t) =>
       switch events->Array.get(next) {
       | Some(event) =>
         let ahead = window->makeAhead(~stopAt=1, ~isShared=true, ~loader)
-        let hasRun = event.hasRun
         let attempt = HandlerAttempt.make(~event, ~kind=Ahead(ahead))
-        event.hasRun = hasRun
         let run = window.runtime->HandlerRuntime.makeRun(attempt)
         RunScope.enter(Handler(run), runFrom, {run, ahead, next, loader}, events)
       | None => next
       }
     switch window.batch {
     | Some({events, loader}) =>
-      window.nextInBatch = events->runEvents(~next=window.nextInBatch, ~loader=Some(loader))
-      loader->RowsLoader.sendAhead
+      window.nextInBatch = events->runEvents(~next=window.nextInBatch, ~loader)
     | None => ()
     }
     window.chunks->Array.forEach(chunk =>
       if !isOver.contents {
-        chunk.next = chunk.events->runEvents(~next=chunk.next, ~loader=None)
+        chunk.next = chunk.events->runEvents(~next=chunk.next, ~loader=chunk.loader)
       }
     )
-    window.filters->RowsLoader.sendAhead
-    window.hasRoom = window.rows->RowsAhead.handOver(~isIdle=!isOver.contents)
-    if isOver.contents && window.hasRoom {
+    window->sendFilters
+    if isOver.contents {
       window->askSlice
     }
+    window.rows->RowsAhead.handOver
   }
+}
 // On the event loop's next turn, once what landed meanwhile went on.
 and askSlice = (window: t) =>
   if !window.isSliceAsked {
@@ -257,25 +308,29 @@ let forget = (window: t, event: HandlerAttempt.event) =>
   | None => ()
   }
 
+let setChunks = (window: t, chunks) => {
+  window.chunks = chunks
+  window.rows.loadersAhead = chunks->Array.map(({loader}) => loader)
+}
+
 let drop = (window: t, isDropped: chunk => bool) => {
   let (dropped, kept) = window.chunks->Array.reduce(([], []), ((dropped, kept), chunk) => {
     (chunk->isDropped ? dropped : kept)->Array.push(chunk)->ignore
     (dropped, kept)
   })
-  window.chunks = kept
+  window->setChunks(kept)
   dropped->Array.forEach(chunk => {
     chunk.events->Array.forEach(event => {
-      switch event.run->Null.toOption {
-      | Some(attempt) => attempt.isAborted = true
-      | None => ()
-      }
       window->forget(event)
     })
   })
 }
 
 // Every item handed over may be of blocks a rollback took back.
-let dropChunks = (window: t) => window->drop(_ => true)
+let dropChunks = (window: t) => {
+  window->drop(_ => true)
+  window.rows->RowsAhead.forgetAllBrought
+}
 
 // The items of a batch of the chain to come, after those of the chunk `follows`
 // names: what JavaScript was handed after that one is not to be run any more, nor
@@ -295,9 +350,11 @@ let receiveChunk = (window: t, ~chainId, ~number, ~follows, items) => {
       | None => true
       }
   )
-  window.chunks
-  ->Array.push({number, chainId, items, events: window->eventsOf(items), next: 0})
-  ->ignore
+  let loader = RowsLoader.make(~hostState=window.runtime.params.hostState, ~stage=AheadOfBatch)
+  loader.onAhead = () => window->askSendFilters
+  window->setChunks(
+    [...window.chunks, {number, chainId, items, events: window->eventsOf(items), loader, next: 0}],
+  )
   window->askSlice
 }
 
@@ -309,7 +366,7 @@ let takeChunk = (window: t, ~chainId, ~number) => {
     let chunk = window.chunks->Array.getUnsafe(at)
     let before = window.chunks->Array.slice(~start=0, ~end=at)
     window->drop(other => other.chainId === chainId && before->Array.includes(other))
-    window.chunks = window.chunks->Array.filter(other => other !== chunk)
+    window->setChunks(window.chunks->Array.filter(other => other !== chunk))
     chunk
   | None =>
     JsError.throwWithMessage(
@@ -321,34 +378,40 @@ let takeChunk = (window: t, ~chainId, ~number) => {
 // The chain's batch comes with items of its own.
 let dropChunksOf = (window: t, ~chainId) => window->drop(chunk => chunk.chainId === chainId)
 
-// The batch runs now: from here on what ran ahead for it reads into its tables.
-// The filters asked for before are read into them once more, all together.
-let startBatch = (window: t, events, ~loader: RowsLoader.t) => {
-  let hostState = window.runtime.params.hostState
+// The batch runs now, with the tables the filters of its events are read into.
+let startBatch = (window: t, events, ~loaders: array<RowsLoader.t>) => {
+  let {hostState} = window.runtime.params
+  let loader = loaders->RowsLoader.startBatch(~hostState)
+  loader.onAhead = () => window->askSendFilters
   window.batch = Some({events, loader})
   window.nextInBatch = 0
-  window.filters = RowsLoader.make(~hostState)
-  events->Array.forEach(event => {
-    switch event.run->Null.toOption {
-    | Some({kind: Ahead(ahead)}) =>
-      ahead.filters = loader
-      ahead.isBatchRunning = true
-    | _ => ()
-    }
+  events->Array.forEach(event =>
     event.askedFilters->HandlerAttempt.forEach(({entityConfig, scope, filter}) =>
       loader->RowsLoader.bringFilterAhead(
-        ~table=hostState->InMemoryStore.getInMemTable(~entityConfig, ~scope),
+        ~table=loader->RowsLoader.tableOf(~entityConfig, ~scope),
         filter,
       )
     )
-  })
+  )
   loader->RowsLoader.sendAhead
+  loader
 }
 
 // The front moved on, which may make room.
-let frontMoved = (window: t) => window.hasRoom = window.rows->RowsAhead.handOver(~isIdle=false)
+let frontMoved = (window: t) => window.rows->RowsAhead.handOver
+
+let setRoom = (window: t, hasRoom) => {
+  window.hasRoom = hasRoom
+  if hasRoom {
+    window->askSlice
+  }
+}
 
 let endBatch = (window: t) => {
+  switch window.batch {
+  | Some({loader}) => loader.stage = BatchIsOver
+  | None => ()
+  }
   window.batch = None
   window->askSlice
 }

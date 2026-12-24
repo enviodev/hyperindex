@@ -18,10 +18,8 @@ type written = {
 
 type ahead = {
   rows: RowsAhead.t,
-  // Where a filter's rows are read into, with the tables: the batch's once it
-  // runs, ones of no batch before.
-  mutable filters: RowsLoader.t,
-  mutable isBatchRunning: bool,
+  // Reads the rows of its filters into the tables of its event's batch.
+  loader: RowsLoader.t,
   // The runs of a slice that stop at their first go share one attempt, one after
   // the other: each is over before the next starts, and what goes on of them after
   // the slice is a run that was stopped.
@@ -29,18 +27,17 @@ type ahead = {
   // The go it is to stop at, and the one it got to (RunDepth).
   stopAt: int,
   mutable go: int,
-  mutable isInGo: bool,
+  // The tick that go is of.
+  mutable tick: int,
   mutable isStopped: bool,
-  // What of `context` it waits for, and the event loop's turn it last had an
-  // answer in.
-  mutable openWaits: int,
-  mutable turn: int,
+  // The last go in which something wasn't at hand.
+  mutable deepestMiss: int,
 }
 
 type kind =
   // `countsAnyway`: its event ran so often, waiting every time, that this run is
   // kept whatever it waits for.
-  | Front({loader: RowsLoader.t, countsAnyway: bool})
+  | Front({loader: RowsLoader.t, rows: RowsAhead.t, countsAnyway: bool})
   | Ahead(ahead)
 
 type rec t = {
@@ -69,58 +66,42 @@ type rec t = {
 type event = HandlerEvent.t<t>
 
 let make = (~event: event, ~kind): t => {
-  let isFirst = !event.hasFinishedRun
-  event.hasRun = true
-  {
-    event,
-    kind,
-    isFirst,
-    hasReadIsPreload: false,
-    hasWaited: false,
-    writes: Null.null,
-    onKeep: Null.null,
-    linesToSkip: event.printedLines,
-    isAborted: false,
-    isSetAside: false,
-    isKept: false,
-  }
+  event,
+  kind,
+  isFirst: !event.hasFinishedRun,
+  hasReadIsPreload: false,
+  hasWaited: false,
+  writes: Null.null,
+  onKeep: Null.null,
+  linesToSkip: event.printedLines,
+  isAborted: false,
+  isSetAside: false,
+  isKept: false,
 }
 
 // Starts the next run that shares the attempt.
 let startShared = (attempt: t, ahead, event: event) => {
-  event.hasRun = true
   attempt.event = event
   attempt.isFirst = !event.hasFinishedRun
   attempt.writes = Null.null
   attempt.isAborted = false
   ahead.go = 0
+  ahead.tick = -1
   ahead.isStopped = false
-  ahead.turn = ahead.rows.turn
 }
-
-// The run ahead asks for something, or is over. If it waited for nothing of
-// `context` through a turn of the event loop, it waited for something of its own.
-let noteOwnWaits = ({event}, ahead) =>
-  if ahead.openWaits === 0 && ahead.turn !== ahead.rows.turn {
-    ahead.turn = ahead.rows.turn
-    switch event.depth {
-    | Some(depth) => depth.neverStops = true
-    | None => ()
-    }
-  }
 
 // The run ahead asks for something. Whether it is to stop here: what it asks for
 // is loaded, and it gets no answer.
-let stopsNow = (attempt: t, ahead) =>
+let stopsNow = ahead =>
   if ahead.isStopped {
     true
   } else {
-    attempt->noteOwnWaits(ahead)
-    if !ahead.isInGo && ahead.go < ahead.stopAt {
+    let {rows} = ahead
+    if ahead.tick !== rows.tick && ahead.go < ahead.stopAt {
       ahead.go = ahead.go + 1
-      if ahead.go < ahead.stopAt {
-        ahead.isInGo = true
-        RowsLoader.onNextMicrotask(() => ahead.isInGo = false)
+      ahead.tick = rows.tick
+      if !ahead.isShared {
+        rows->RowsAhead.askTick
       }
     }
     ahead.go >= ahead.stopAt
@@ -128,28 +109,46 @@ let stopsNow = (attempt: t, ahead) =>
 
 // Ends the run ahead once this go asked for all it wants.
 let stop = (attempt: t, ahead) => {
-  if !ahead.isStopped {
-    ahead.isStopped = true
-    if !ahead.isShared {
-      RowsLoader.onNextMicrotask(() => attempt.isAborted = true)
-    }
-  }
-  PreloadAbort.rejected
+  ahead.isStopped = true
+  attempt.event.stoppedAt = ahead.stopAt
 }
 
-// What the run ahead asked for isn't at hand, and it waits.
-let noteWaitAhead = ({event}, ahead) => {
-  ahead.openWaits = ahead.openWaits + 1
+// Whether the run asked for the last it was to ask for.
+let isStopped = (attempt: t) =>
+  attempt.isAborted ||
+  switch attempt.kind {
+  | Ahead({isStopped}) => isStopped
+  | Front(_) => false
+  }
+
+// Whether `context` no longer works in the run.
+let isOver = (attempt: t) =>
+  attempt.isAborted ||
+  switch attempt.kind {
+  // Those that share an attempt are over with the slice.
+  | Ahead({isStopped: true, isShared: false, tick, rows}) => tick !== rows.tick
+  | Ahead(_) | Front(_) => false
+  }
+
+// What the run ahead asked for in its `go`-th go wasn't at hand.
+let noteMissAhead = ({event}, ahead, ~go) => {
+  if go > ahead.deepestMiss {
+    ahead.deepestMiss = go
+  }
   switch event.depth {
-  | Some(depth) => depth->RunDepth.noteMiss(~go=ahead.go)
+  | Some(depth) => depth->RunDepth.noteMiss(~go)
   | None => ()
   }
 }
 
-let noteAnswerAhead = ahead => {
-  ahead.openWaits = ahead.openWaits - 1
-  ahead.turn = ahead.rows.turn
-}
+// The front waits for what no run ahead asked for. If that of its event stopped
+// before it could, others are to go further.
+let noteUnforeseen = ({event}: t) =>
+  switch event.depth {
+  | Some(depth) if event.stoppedAt >= 0 && event.ranTo < RunDepth.toEnd =>
+    depth->RunDepth.noteMiss(~go=event.stoppedAt + 1)
+  | _ => ()
+  }
 
 let push = (array: Null.t<array<'a>>, value: 'a) =>
   switch array->Null.toOption {
@@ -169,6 +168,14 @@ let forEach = (array: Null.t<array<'a>>, f) =>
 // read, so the run is garbage once nothing else holds it: one shared promise
 // would keep every such run waiting on it alive.
 let never = (): promise<'a> => Promise.make((_, _) => ())
+
+// Whether a run at the front is over and not kept: what it left unawaited has nothing
+// left to hear. One ahead goes to its end, for whoever shares what it waits for.
+let isUnheard = (attempt: t) =>
+  switch attempt.kind {
+  | Front(_) => attempt.isSetAside
+  | Ahead(_) => false
+  }
 
 // Whether the batch may still keep the run.
 let mayCount = (attempt: t) =>
@@ -190,15 +197,11 @@ external onSettled: (promise<'a>, unit => unit, unit => unit) => promise<unit> =
 // The indexer exits on an unhandled rejection. A run that isn't kept may fail
 // with a call it made and doesn't await, which is no reason to.
 let handled = (attempt: t, call: promise<'a>) => {
-  if call !== PreloadAbort.rejected && !(attempt->mayCount) {
+  if !(call->CutRead.is) && !(attempt->mayCount) {
     call->onSettled(() => (), () => ())->ignore
   }
   call
 }
-
-// What the run makes of an answer, if it gets one.
-let goOn = (call: promise<'a>, f: 'a => 'b): promise<'b> =>
-  call === PreloadAbort.rejected ? PreloadAbort.rejected : call->Promise.thenResolve(f)
 
 // What the run itself changed of the entity, which its own reads see.
 let writtenOf = (attempt: t, ~entityConfig: Internal.entityConfig) =>
@@ -253,7 +256,7 @@ let readIsPreload = (attempt: t) => {
   if attempt.isFirst {
     attempt.hasReadIsPreload = true
     switch attempt.event.depth {
-    | Some(depth) => depth.neverStops = true
+    | Some(depth) => depth.readsIsPreload = true
     | None => ()
     }
   }
@@ -261,15 +264,23 @@ let readIsPreload = (attempt: t) => {
 }
 
 // Keeps the run: what it changed is the batch's from now on.
-let keep = (attempt: t, ~hostState, ~chainId) => {
+let keep = (attempt: t, ~hostState, ~chainId, ~rows: RowsAhead.t) => {
   attempt.isKept = true
   attempt.writes->forEach(({entityConfig, changes}) => {
-    let table =
-      hostState->InMemoryStore.getInMemTable(
-        ~entityConfig,
-        ~scope=entityConfig->InMemoryStore.entityScope(~chainId),
-      )
-    changes->Utils.Map.forEach((change, _) => table->InMemoryTable.Entity.set(change))
+    let scope = entityConfig->InMemoryStore.entityScope(~chainId)
+    let table = hostState->InMemoryStore.getInMemTable(~entityConfig, ~scope)
+    let ahead = rows->RowsAhead.tableOf(~entityConfig, ~scope)
+    changes->Utils.Map.forEach((change, entityKey) => {
+      ahead->RowsAhead.forgetBrought(entityKey)
+      table->InMemoryTable.Entity.set(change)
+    })
+    rows.loadersAhead->Array.forEach(loader =>
+      switch loader->RowsLoader.findTable(~entityConfig, ~scope) {
+      | Some(table) =>
+        changes->Utils.Map.forEach((change, _) => table->InMemoryTable.Entity.takeOver(change))
+      | None => ()
+      }
+    )
   })
   attempt.onKeep->forEach(apply => apply())
   attempt.onKeep = Null.null

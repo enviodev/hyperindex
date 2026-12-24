@@ -46,6 +46,10 @@ type chain = {
   onRollbackHandlers: array<Internal.onRollbackHandler>,
 }
 
+// How rows of events ahead came: some from storage, all from Rust's memory, or not
+// at all, as storage refused them or the indexer stopped.
+type bringing = FromStorage | FromMemory | Refused
+
 type rolledBackChain = {
   chainId: ChainId.t,
   progressBlockBefore: int,
@@ -166,9 +170,8 @@ type t = {
   // The reads of rows a batch's handlers wait on, by number: settled by the
   // `RowsAnswer` request that answers each, or by a stop.
   awaitedRows: Map.t<int, awaitedRows>,
-  // The reads bringing rows into Rust's memory, by number: settled with false
-  // when storage refused them, or by a stop.
-  awaitedBringing: Map.t<int, bool => unit>,
+  // The reads bringing rows of events ahead, by number.
+  awaitedBringing: Map.t<int, bringing => unit>,
   mutable nextRead: int,
   // --- Metric counters, rendered by Rust at scrape time. ---
   mutable preloadSeconds: float,
@@ -377,7 +380,7 @@ let stop = (state: t) => {
   awaited->Array.forEach(({reject}) => reject(stoppedWhileReading()))
   let bringing = state.awaitedBringing->Map.values->Iterator.toArray
   state.awaitedBringing->Map.clear
-  bringing->Array.forEach(resolve => resolve(false))
+  bringing->Array.forEach(resolve => resolve(Refused))
 }
 
 // The rows of `reads`, read while the handlers go on.
@@ -393,8 +396,8 @@ let readRows = (state: t, reads) =>
     }
   })
 
-// The number that names a read of rows into Rust's memory. `onBrought` hears once
-// they are there, or false when they can't be brought.
+// The number that names a read of rows into Rust's memory. `onBrought` hears how
+// they came.
 let nextBringing = (state: t, onBrought) => {
   let read = state.nextRead
   state.nextRead = read + 1

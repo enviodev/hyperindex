@@ -133,35 +133,51 @@ let warnFailure = (
   )
 }
 
-// Runs each argument's call as soon as the rate limit has a slot for it.
+// Runs each argument's call as soon as the rate limit has a slot for it. Those still
+// queued when a rollback comes are for blocks it may have taken back, and take none:
+// `drop` hears of them.
 let rec executeWithRateLimit = (
   ~effectArgs: array<Internal.effectArgs>,
   ~inMemTable: EffectState.effectCacheInMemTable,
   ~call: Internal.effectArgs => promise<unit>,
+  ~isCurrent: unit => bool,
+  ~drop: Internal.effectArgs => unit,
   ~isFromQueue: bool,
-) => {
-  let granted = inMemTable->EffectState.takeRateLimitSlots(~wanted=effectArgs->Array.length)
-  let promises = effectArgs->Array.slice(~start=0, ~end=granted)->Array.map(call)
-  if granted > 0 && isFromQueue {
-    inMemTable.stats->EffectState.queueDequeued(~count=granted)
-  }
-  let queuedArgs = effectArgs->Array.slice(~start=granted)
-  if queuedArgs->Utils.Array.notEmpty {
-    if !isFromQueue {
-      inMemTable.stats->EffectState.queueEnqueued(~count=queuedArgs->Array.length)
+) =>
+  if isFromQueue && !isCurrent() {
+    inMemTable.stats->EffectState.queueDequeued(~count=effectArgs->Array.length)
+    effectArgs->Array.forEach(drop)
+    Promise.resolve()
+  } else {
+    let granted = inMemTable->EffectState.takeRateLimitSlots(~wanted=effectArgs->Array.length)
+    let promises = effectArgs->Array.slice(~start=0, ~end=granted)->Array.map(call)
+    if granted > 0 && isFromQueue {
+      inMemTable.stats->EffectState.queueDequeued(~count=granted)
     }
-    promises
-    ->Array.push(
-      inMemTable
-      ->EffectState.nextRateLimitWindow
-      ->Promise.then(() =>
-        executeWithRateLimit(~effectArgs=queuedArgs, ~inMemTable, ~call, ~isFromQueue=true)
-      ),
-    )
-    ->ignore
+    let queuedArgs = effectArgs->Array.slice(~start=granted)
+    if queuedArgs->Utils.Array.notEmpty {
+      if !isFromQueue {
+        inMemTable.stats->EffectState.queueEnqueued(~count=queuedArgs->Array.length)
+      }
+      promises
+      ->Array.push(
+        inMemTable
+        ->EffectState.nextRateLimitWindow
+        ->Promise.then(() =>
+          executeWithRateLimit(
+            ~effectArgs=queuedArgs,
+            ~inMemTable,
+            ~call,
+            ~isCurrent,
+            ~drop,
+            ~isFromQueue=true,
+          )
+        ),
+      )
+      ->ignore
+    }
+    promises->Promise.all->Utils.Promise.ignoreValue
   }
-  promises->Promise.all->Utils.Promise.ignoreValue
-}
 
 // Whether no rollback came since the call started. What one from before a
 // rollback returned may be about blocks that were taken back.
@@ -248,6 +264,8 @@ let rec runCall = (
                   ~firstFailureAt,
                 )
               },
+            ~isCurrent=() => loadManager->isCurrent(~hostState),
+            ~drop=arg => onError(~inputKey=arg.cacheKey, ~exn=PreloadAbort.error),
             ~isFromQueue=false,
           )
         })
@@ -358,6 +376,8 @@ let loadEffect = (
           ~inMemTable,
           ~call=arg =>
             arg->runCall(~effect, ~inMemTable, ~loadManager, ~hostState, ~onOutput, ~onError),
+          ~isCurrent=() => loadManager->isCurrent(~hostState),
+          ~drop=arg => onError(~inputKey=arg.cacheKey, ~exn=PreloadAbort.error),
           ~isFromQueue=false,
         )
       }

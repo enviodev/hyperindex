@@ -36,7 +36,7 @@ module Entity = {
     mutable unstagedIds: Utils.Set.t<string>,
     // Whether something wants every block's change of a row rather than the
     // batch's last: its history, a store of changes or the test indexer.
-    keepsEveryChange: bool,
+    mutable keepsEveryChange: bool,
     // Earlier changes of unstaged ids, where every change is kept.
     mutable prevEntityChanges: array<Change.t<Internal.entity>>,
     // Every index an entity currently belongs to, so a write can drop it from
@@ -164,6 +164,21 @@ module Entity = {
     inMemTable.unstagedIds->Utils.Set.add(entityKey)->ignore
   }
 
+  // A change of a batch that runs before the table's own: no change of its batch.
+  let takeOver = (inMemTable: t, change: Change.t<Internal.entity>) =>
+    inMemTable->storeLatest(~entityKey=inMemTable.entityIdToKey(change->Change.getEntityId), change)
+
+  let changesSoFar = (inMemTable: t) => {
+    let changes = []
+    inMemTable.unstagedIds->Utils.Set.forEach(id =>
+      switch inMemTable.latestEntityChangeById->Utils.Map.get(id) {
+      | Some(change) => changes->Array.push(change)->ignore
+      | None => ()
+      }
+    )
+    changes
+  }
+
   // Seeds an entity a read returned, unless the table already has it. A row read
   // is no change of the batch's, so it is neither history nor dirty.
   let initValue = (inMemTable: t, ~entityId: EntityId.t, ~entity: option<Internal.entity>) => {
@@ -235,6 +250,7 @@ module Entity = {
     | Some(_) | None => None
     }
 
+  // `fillIndexes` puts the rows there are into it.
   let addEmptyIndex = (inMemTable: t, ~filter: EntityFilter.t, ~table: Table.table) => {
     let filterKey = filter->EntityFilter.toString(~table)
     switch inMemTable.indexesByKey->Utils.Dict.dangerouslyGetNonOption(filterKey) {
@@ -256,18 +272,18 @@ module Entity = {
         })
       | None => inMemTable.scanIndexes->Array.push(index)->ignore
       }
-
-      inMemTable.latestEntityChangeById->Utils.Map.forEach((change, _) => {
-        switch change->mapChangeToEntity {
-        | Some(entity) =>
-          if index.matcher(entity) {
-            inMemTable->addToIndex(~index, ~entityId=inMemTable->getEntityKeyUnsafe(entity))
-          }
-        | None => ()
-        }
-      })
     }
   }
+
+  // Once for all the indexes added: a row finds those of its values, however many
+  // there are.
+  let fillIndexes = (inMemTable: t) =>
+    inMemTable.latestEntityChangeById->Utils.Map.forEach((change, entityId) =>
+      switch change->mapChangeToEntity {
+      | Some(entity) => inMemTable->updateIndexes(~entityId, ~entity)
+      | None => ()
+      }
+    )
 
   // For a filter whose rows never came: it is to be read, not answered from
   // an index that holds none of them.
@@ -304,5 +320,6 @@ module Entity = {
   let tryIndexFromLoadedValues = (inMemTable: t, ~filter: EntityFilter.t, ~table: Table.table) =>
     if inMemTable->isFullyLoaded(~filter) {
       inMemTable->addEmptyIndex(~filter, ~table)
+      inMemTable->fillIndexes
     }
 }

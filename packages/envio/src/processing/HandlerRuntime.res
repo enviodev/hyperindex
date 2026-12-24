@@ -11,6 +11,7 @@ type t = {
   // By what an item runs: its event config, or an onBlock or onTransaction
   // handler.
   depths: Map.t<unknown, RunDepth.t>,
+  risen: RunDepth.risen,
 }
 
 let makeChains = (hostChains: dict<HostState.chain>, ~isRealtime): Internal.chains => {
@@ -35,6 +36,7 @@ let make = (hostState: HostState.t, ~isRealtime) => {
     contractRegisterContext: ContractRegisterContext.make(~config),
     isRealtime,
     depths: Map.make(),
+    risen: {isRisen: false},
   }
 }
 
@@ -77,6 +79,7 @@ let depthOf = (runtime: t, item: Internal.item) => {
   | Some(depth) => depth
   | None =>
     let depth = RunDepth.make(
+      ~risen=runtime.risen,
       ~stat=switch item {
       | Event({eventConfig}) =>
         Some(runtime.params.hostState->HostState.handlerStatFor(eventConfig))
