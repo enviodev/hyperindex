@@ -39,7 +39,8 @@ indexer.onEvent({ contract: "Factory", event: "Created" }, async ({ event, conte
   await context.effect(price, id);
   await context.effect(symbol, id);
   context.effect(notify, id);
-  context.Token.set({ id, owner: "owner" });
+  await context.Token.getWhere({ symbol: { _eq: "TKN" } });
+  context.Token.set({ id, owner: "owner", symbol: "TKN" });
 });
 `
 
@@ -47,6 +48,7 @@ let schema = `
 type Token {
   id: ID!
   owner: String! @index
+  symbol: String!
 }
 `
 
@@ -314,7 +316,7 @@ describe("envio start --chain --restart", () => {
       await indexer.usePostgresSql(
         _ =>
           run(
-            `INSERT INTO "${pgSchema}"."Token" ("id", "owner", "chainId") VALUES ('open', 'owner', 1)`,
+            `INSERT INTO "${pgSchema}"."Token" ("id", "owner", "symbol", "chainId") VALUES ('open', 'owner', 'TKN', 1)`,
           ),
       )
       await run(`UPDATE "${pgSchema}".envio_chains SET progress_block = 101 WHERE id = 1`)
@@ -329,6 +331,7 @@ describe("envio start --chain --restart", () => {
   )
 
   // Backfilling into a table that keeps its indexes is several times slower.
+  // `owner` is indexed by the schema, `symbol` by the handler's getWhere.
   scenario->Scenario.it(
     "drops the chain's indexes and builds them again once it has caught up",
     ~unsupported=[{backend: #clickhouse, reason: "asserts against a Postgres entity table"}],
@@ -343,16 +346,23 @@ describe("envio start --chain --restart", () => {
       await source(137)->indexToHead(~blockNumber=3)
       await reset.waitUntilReady()
 
-      let withoutOwner = names => names->Array.filter(name => name !== "Token$137 btree (owner)")
       t.expect((before, emptied, await indexer->tokenIndexes)).toEqual((
         [
           "Token btree (id, \"chainId\")",
           "Token$1 btree (id, \"chainId\")",
           "Token$1 btree (owner)",
+          "Token$1 btree (symbol)",
           "Token$137 btree (id, \"chainId\")",
           "Token$137 btree (owner)",
+          "Token$137 btree (symbol)",
         ],
-        before->withoutOwner,
+        [
+          "Token btree (id, \"chainId\")",
+          "Token$1 btree (id, \"chainId\")",
+          "Token$1 btree (owner)",
+          "Token$1 btree (symbol)",
+          "Token$137 btree (id, \"chainId\")",
+        ],
         before,
       ))
     },
