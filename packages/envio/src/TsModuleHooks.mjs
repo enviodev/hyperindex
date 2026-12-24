@@ -103,8 +103,9 @@ export const register = (addon) => {
     resolve(specifier, context, nextResolve) {
       // Handlers are ES modules, so `require()` only comes from dependencies,
       // including the one Node makes to read a CommonJS module's named
-      // exports. It resolves as it would without the hooks.
-      if (specifier.startsWith("node:") || context.conditions?.includes("require")) {
+      // exports. It resolves as it would without the hooks. Its conditions are a
+      // Set on Node 22.15 to 22.18 and 24.0 to 24.4, an array on later versions.
+      if (specifier.startsWith("node:") || new Set(context.conditions).has("require")) {
         return nextResolve(specifier, context);
       }
       // The project's own `bignumber.js` is envio's BigDecimal, so values from
