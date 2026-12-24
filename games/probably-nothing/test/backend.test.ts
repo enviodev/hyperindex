@@ -1,0 +1,89 @@
+// The game without its server: everything comes from public/data.
+import { readFileSync } from "node:fs";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { CHAPTERS, chapterById, specFor } from "../shared/chapters.ts";
+import { PIECES, rowsOf } from "../shared/pieces.ts";
+import type { RecordedReorg } from "../shared/recording.ts";
+import type { Delivery, ReorgEvent } from "../shared/types.ts";
+import { Backend } from "../src/data/backend.ts";
+
+const publicFile = (url: string) => readFileSync(new URL(`../public/${url.replace("./", "")}`, import.meta.url), "utf8");
+const machine = (id: string, withPiece = false) => {
+  const chapter = chapterById(id)!;
+  return specFor(chapter, chapter.question!.answer, undefined, withPiece);
+};
+let backend: Backend;
+
+beforeEach(async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal("location", { search: "?recorded" });
+  vi.stubGlobal("fetch", async (url: string) => new Response(publicFile(url)));
+  backend = await Backend.connect();
+});
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+it("plays a run slowly enough to watch, and still says how long it really took", async () => {
+  const run = await backend.deploy(machine("defi", true));
+  await vi.advanceTimersByTimeAsync(5000);
+  const halfway = run.progress;
+  await vi.advanceTimersByTimeAsync(20_000);
+  const { progress } = run;
+  expect({
+    halfway: halfway.status,
+    status: progress.status,
+    answer: progress.answer,
+    tookLessThanItsPlayback: progress.elapsed < 10_000,
+    speed: progress.eventsPerSecond,
+    first: rowsOf(progress, "stalls")[0],
+    fact: progress.fact?.value,
+  }).toEqual({
+    halfway: "indexing",
+    status: "done",
+    answer: "16",
+    tookLessThanItsPlayback: true,
+    speed: Math.round((progress.events * 1000) / progress.elapsed),
+    first: { name: "YAMDelegator", customers: 46397, address: "0xC358…215e", openedAtBlock: 10640476 },
+    fact: "970",
+  });
+});
+
+it("has rows for every chapter with a piece, and the player's own once there are some", async () => {
+  const found = await Promise.all(CHAPTERS.map(async ({ id }) => [id, (await backend.lastRows(id))?.source ?? null]));
+  expect(Object.fromEntries(found)).toEqual(Object.fromEntries(CHAPTERS.map(({ id }) => [id, PIECES[id] ? "recorded" : null])));
+  await backend.deploy(machine("peg", true));
+  await vi.advanceTimersByTimeAsync(20_000);
+  expect((await backend.lastRows("peg"))?.source).toBe("yours");
+});
+
+it("the postman waits at a shut door, and the run with him", async () => {
+  const run = await backend.deploy(machine("letters", true));
+  const letters: Delivery[] = [];
+  run.shutDoor(true);
+  run.onDelivery((letter) => letters.push(letter));
+  await vi.advanceTimersByTimeAsync(60_000);
+  const whileShut = { letters: letters.length, status: run.progress.status };
+  run.shutDoor(false);
+  await vi.advanceTimersByTimeAsync(200);
+  expect({ whileShut, letters: letters.length, different: new Set(letters.map(({ id }) => id)).size, status: run.progress.status }).toEqual({
+    whileShut: { letters: 0, status: "indexing" }, letters: 258, different: 258, status: "done",
+  });
+});
+
+it("replays the toy chain changing its mind", async () => {
+  const events: ReorgEvent[] = [];
+  const demo = await backend.reorg((event) => events.push(event));
+  await vi.advanceTimersByTimeAsync(60_000);
+  await demo.finished;
+  const recording = JSON.parse(publicFile("data/reorg.json")) as RecordedReorg;
+  expect({ label: demo.label, source: demo.source, events }).toEqual({ label: "staged chain, real rollback", source: "recorded", events: recording.events.map(([, event]) => event) });
+});
+
+it("gives the machine to take home", async () => {
+  const run = await backend.deploy(machine("dao"));
+  const { fileName, blob, files } = backend.takeHome(run);
+  const start = new Uint8Array(await blob.arrayBuffer()).slice(0, 4);
+  expect({ fileName, start: [...start], hasReadme: "README.md" in files }).toEqual({ fileName: "dao-000.zip", start: [0x50, 0x4b, 3, 4], hasReadme: true });
+});

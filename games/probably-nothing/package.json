@@ -1,0 +1,45 @@
+{
+  "name": "probably-nothing",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node server/index.ts --dev",
+    "build": "tsc && vite build",
+    "start": "node server/index.ts",
+    "test": "vitest run",
+    "bake:light": "node scripts/bake-light.ts",
+    "record:levels": "node scripts/record-levels.ts",
+    "record:indexers": "node scripts/record-indexers.ts",
+    "record:pieces": "node scripts/record-pieces.ts",
+    "record:tapes": "node scripts/record-tapes.ts",
+    "record:dolls": "node scripts/record-dolls.ts",
+    "record:voices": "python3 scripts/record-voices.py",
+    "fetch:models": "node scripts/fetch-models.ts"
+  },
+  "dependencies": {
+    "@fontsource/barlow-condensed": "^5.3.1",
+    "@fontsource/courier-prime": "^5.3.1",
+    "@fontsource/ibm-plex-mono": "^5.3.2",
+    "@fontsource/patrick-hand": "^5.3.1",
+    "cannon-es": "^0.20.0",
+    "envio": "^3.21.0",
+    "postgres": "^4.3.0",
+    "three": "^0.188.0"
+  },
+  "devDependencies": {
+    "@gltf-transform/core": "^4.5.1",
+    "@gltf-transform/extensions": "^4.5.1",
+    "@gltf-transform/functions": "^4.5.1",
+    "@noble/hashes": "1.8.2",
+    "@types/node": "^26.6.12",
+    "@types/three": "^0.188.0",
+    "bip39": "^3.1.2",
+    "meshoptimizer": "^1.3.0",
+    "sharp": "^0.35.6",
+    "three-mesh-bvh": "^0.10.1",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6",
+    "vitest": "^5.1.2"
+  }
+}

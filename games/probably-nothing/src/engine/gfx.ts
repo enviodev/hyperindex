@@ -1,0 +1,221 @@
+import * as THREE from "three";
+import { FullScreenQuad } from "three/addons/postprocessing/Pass.js";
+import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
+import { approach } from "./math.ts";
+import { Focus } from "./raytrace-focus.ts";
+import { Raytrace, type RaytraceSettings } from "./raytrace.ts";
+
+/** What a lens, a film and a printer do to the light. The last pass, straight to the screen. */
+const LENS_SHADER = {
+  uniforms: {
+    tDiffuse: { value: null as THREE.Texture | null },
+    uExposure: { value: 1 },
+    uTime: { value: 0 },
+    uFade: { value: 0 },
+    uGrey: { value: 0 },
+    uGrain: { value: 0.022 },
+    uVignette: { value: 0.3 },
+  },
+  vertexShader: /* glsl */ `
+    varying vec2 vUv;
+    void main() { vUv = uv; gl_Position = vec4(position.xy, 1.0, 1.0); }
+  `,
+  fragmentShader: /* glsl */ `
+    uniform sampler2D tDiffuse;
+    uniform float uExposure, uTime, uFade, uGrey, uGrain, uVignette;
+    varying vec2 vUv;
+    float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+    /** Hable's curve: a soft toe that keeps detail in the dark, and a long shoulder for lamps. */
+    vec3 film(vec3 x) { return (x * (0.22 * x + 0.03) + 0.002) / (x * (0.22 * x + 0.3) + 0.06) - 0.0333; }
+    void main() {
+      vec2 fromCenter = vUv - 0.5;
+      float edge = dot(fromCenter, fromCenter);
+      vec2 shift = fromCenter * edge * 0.003;
+      vec3 color = vec3(texture2D(tDiffuse, vUv + shift).r, texture2D(tDiffuse, vUv).g, texture2D(tDiffuse, vUv - shift).b);
+      color = min(color, 8.0) * uExposure * (1.0 - smoothstep(0.12, 0.6, edge) * uVignette);
+
+      // Half by the brightness and half by channel: lamps go cream, and paint keeps its colour.
+      float bright = max(dot(color, vec3(0.3, 0.55, 0.15)), 1e-5);
+      const float WHITE = 7.0;
+      vec3 scale = 1.0 / film(vec3(WHITE));
+      vec3 byChannel = film(color * 2.5) * scale;
+      vec3 byBrightness = color / bright * film(vec3(bright * 2.5)) * scale;
+      color = clamp(mix(byChannel, min(byBrightness, vec3(1.0)), 0.4), 0.0, 1.0);
+
+      color = mix(color * 12.92, 1.055 * pow(color, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, color));
+      // Honey in the shadows and cream in the lights.
+      float level = dot(color, vec3(0.3, 0.59, 0.11));
+      color += vec3(0.022, 0.012, 0.010) * (1.0 - level) * (1.0 - level) * smoothstep(0.0, 0.08, level);
+      color *= mix(vec3(1.0), vec3(1.025, 1.0, 0.955), smoothstep(0.1, 0.8, level));
+      color = mix(vec3(level), color, 1.14);
+      color = mix(color, vec3(level) * vec3(0.93, 1.0, 0.98), uGrey);
+      // Film grain sits in the shadows, but not in black.
+      color += (hash(vUv * 913.0 + fract(uTime)) - 0.5) * uGrain * (1.0 - level * 0.8) * smoothstep(0.0, 0.1, level + 0.02);
+      gl_FragColor = vec4(color * uFade, 1.0);
+    }
+  `,
+};
+
+export type Quality = "low" | "medium" | "high";
+interface Look {
+  pixels: number;
+  shadows: number;
+  /** Null draws the scene as it is. */
+  rays: RaytraceSettings | null;
+  /** Samples of the blur outside the focus. */
+  focusTaps: number;
+  bloom: boolean;
+}
+const LOOK: Record<Quality, Look> = {
+  low: { pixels: 0.75, shadows: 512, rays: null, focusTaps: 0, bloom: false },
+  medium: { pixels: 1, shadows: 1024, rays: { rays: 2, raySteps: 8, mirrorSteps: 10, smoothing: 3, samples: 2 }, focusTaps: 14, bloom: true },
+  high: { pixels: 1.5, shadows: 2048, rays: { rays: 4, raySteps: 10, mirrorSteps: 18, smoothing: 3, samples: 4 }, focusTaps: 24, bloom: true },
+};
+/** However sharp the screen, more pixels than this don't fit in a frame. A little over 1080p. */
+const MOST_PIXELS = 2.4e6;
+
+export class Gfx {
+  readonly renderer: THREE.WebGLRenderer;
+  readonly camera = new THREE.PerspectiveCamera(62, 1, 0.03, 900);
+  scene = new THREE.Scene();
+  /** The finished picture in linear light, before the lens. */
+  private readonly picture = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType });
+  private rays: Raytrace | null = null;
+  private blur: Focus | null = null;
+  private bloom: UnrealBloomPass | null = null;
+  private readonly lens = new THREE.ShaderMaterial({ ...LENS_SHADER, depthTest: false, depthWrite: false, toneMapped: false });
+  private readonly screen = new FullScreenQuad(this.lens);
+  /** How far away things are sharp, in metres. It gets there in its own time. */
+  focus = 5;
+  private shownFocus = 5;
+  /** How soft the rest gets. 0 has everything sharp. */
+  aperture = 0.45;
+  private shake = 0;
+  private fadeGoal = 1;
+  private fadeRate = 2;
+  reducedMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  quality: Quality = "high";
+  private slowFor = 0;
+  private autoQuality = true;
+  /** Told when the shadow maps should change size. */
+  onQuality: ((shadowSize: number) => void) | null = null;
+
+  constructor(canvas: HTMLCanvasElement) {
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: "high-performance", preserveDrawingBuffer: location.search.includes("capture") });
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    this.build();
+    addEventListener("resize", () => this.resize());
+  }
+
+  get shadowSize(): number {
+    return LOOK[this.quality].shadows;
+  }
+
+  private build(): void {
+    const look = LOOK[this.quality];
+    this.rays?.dispose();
+    this.blur?.dispose();
+    this.bloom?.dispose();
+    this.rays = look.rays && new Raytrace(look.rays, this.renderer.extensions.has("EXT_color_buffer_float"));
+    this.blur = look.focusTaps > 0 ? new Focus(look.focusTaps) : null;
+    this.bloom = look.bloom ? new UnrealBloomPass(new THREE.Vector2(256, 256), 0.13, 0.6, 0.9) : null;
+    this.resize();
+    this.onQuality?.(look.shadows);
+  }
+
+  setQuality(quality: Quality, chosenByPlayer: boolean): void {
+    if (chosenByPlayer) this.autoQuality = false;
+    if (quality === this.quality) return;
+    this.quality = quality;
+    this.build();
+  }
+
+  resize(): void {
+    const ratio = Math.min(devicePixelRatio, LOOK[this.quality].pixels, Math.sqrt(MOST_PIXELS / Math.max(1, innerWidth * innerHeight)));
+    this.renderer.setPixelRatio(ratio);
+    this.renderer.setSize(innerWidth, innerHeight, false);
+    const { width, height } = this.renderer.domElement;
+    for (const part of [this.picture, this.rays, this.blur, this.bloom]) part?.setSize(width, height);
+    this.camera.aspect = innerWidth / innerHeight;
+    this.camera.updateProjectionMatrix();
+  }
+
+  setScene(scene: THREE.Scene, exposure = 1): void {
+    this.scene = scene;
+    this.exposure = exposure;
+    this.rays?.forget();
+  }
+  set exposure(value: number) {
+    this.lens.uniforms["uExposure"]!.value = value;
+  }
+  get exposure(): number {
+    return this.lens.uniforms["uExposure"]!.value;
+  }
+
+  addShake(amount: number): void {
+    if (!this.reducedMotion) this.shake = Math.min(1, this.shake + amount);
+  }
+  /** Eyes closing and opening. */
+  fadeTo(level: number, seconds: number): Promise<void> {
+    this.fadeGoal = level;
+    this.fadeRate = 1 / Math.max(0.01, seconds);
+    return new Promise((done) => setTimeout(done, seconds * 1000));
+  }
+  cut(level: number): void {
+    this.fadeGoal = level;
+    this.lens.uniforms["uFade"]!.value = level;
+    this.shownFocus = this.focus;
+    this.rays?.forget();
+  }
+  set grey(value: number) {
+    this.lens.uniforms["uGrey"]!.value = value;
+  }
+
+  /** Moves effects on. Not called while the game is paused. */
+  advance(dt: number): void {
+    const uniforms = this.lens.uniforms;
+    this.shake = approach(this.shake, 0, 4, dt);
+    uniforms["uTime"]!.value += dt;
+    this.shownFocus = approach(this.shownFocus, this.focus, 3, dt);
+    const fade = uniforms["uFade"]!;
+    const step = this.fadeRate * dt;
+    fade.value += Math.max(-step, Math.min(step, this.fadeGoal - fade.value));
+  }
+
+  render(dt: number): void {
+    const { position } = this.camera;
+    const x = (Math.random() - 0.5) * this.shake * 0.05;
+    const y = (Math.random() - 0.5) * this.shake * 0.05;
+    position.x += x;
+    position.y += y;
+    this.draw();
+    position.x -= x;
+    position.y -= y;
+    this.watchFrameRate(dt);
+  }
+
+  private draw(): void {
+    const { renderer, camera, picture } = this;
+    if (this.rays) this.rays.render(renderer, this.scene, camera, picture);
+    else {
+      renderer.setRenderTarget(picture);
+      renderer.render(this.scene, camera);
+    }
+    if (this.blur && this.rays && this.aperture > 0) this.blur.render(renderer, camera, picture, this.rays.depthTexture, this.shownFocus, this.aperture);
+    // It adds itself to the picture. Its other arguments belong to a composer.
+    this.bloom?.render(renderer, picture, picture, 0, false);
+    renderer.setRenderTarget(null);
+    this.lens.uniforms["tDiffuse"]!.value = picture.texture;
+    this.screen.render(renderer);
+  }
+
+  /** Steps quality down after two bad seconds. A slow machine should get a smooth game, not a pretty one. */
+  private watchFrameRate(dt: number): void {
+    if (!this.autoQuality || document.hidden) return;
+    this.slowFor = dt > 1 / 34 ? this.slowFor + dt : Math.max(0, this.slowFor - dt * 2);
+    if (this.slowFor < 2.5) return;
+    this.slowFor = -4;
+    if (this.quality !== "low") this.setQuality(this.quality === "high" ? "medium" : "low", false);
+  }
+}

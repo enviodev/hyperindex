@@ -1,0 +1,442 @@
+import * as THREE from "three";
+import type { LevelBlock, Target } from "../../shared/types.ts";
+import { ATLAS_SIDE, portraitAtlas } from "../engine/jpeg.ts";
+import { approach, clamp, Random } from "../engine/math.ts";
+import { canvasTexture, FONTS } from "../engine/text.ts";
+import { TAG_WORDS } from "../story/notes.ts";
+import { Crowd, loadModel, type Model } from "./assets.ts";
+import { setHallBounce } from "./bounce.ts";
+import { Cards } from "./cards.ts";
+import { hallLamps, HALL_LENGTH, LAMP_HEIGHT, litByHalls } from "./hall-light.ts";
+import { type Bay, BAYS, bayZ, HallPlan, poseMatrix, SHELF_TOPS, SHELF_X } from "./hall-plan.ts";
+import { STYLES, type Style, type StyleId, type Thing, THINGS } from "./looks.ts";
+import { fromAtlas, type LoadedPart, loadPart, loadToyModel, type PartId, type StickyNote, stickyNote } from "./toys.ts";
+
+export { bayZ } from "./hall-plan.ts";
+export type { StyleId } from "./looks.ts";
+
+export interface ThingRecord {
+  data: Target;
+  hall: number;
+  position: THREE.Vector3;
+  matrix: THREE.Matrix4;
+  /** Null for a picture: those hang in a frame. */
+  thing: Thing | null;
+  color: THREE.Color;
+  bay: Bay;
+  picture: number;
+  tag: THREE.Matrix4;
+  bulb: THREE.Matrix4;
+  /** 0 to 1, how far the lamp has got with it. */
+  progress: number;
+  read: boolean;
+  /** Taken by the other reader. */
+  cold: boolean;
+}
+export interface Hall {
+  data: LevelBlock;
+  index: number;
+  records: ThingRecord[];
+  readCount: number;
+  lit: boolean;
+  /** Its strings glow a little before anybody has lit the lamp. Not once it has been switched off. */
+  powered: boolean;
+  /** Seconds since its lamp was switched. */
+  since: number;
+  level: number;
+  /** What the lamp settles at. */
+  goal: number;
+  color: THREE.Color;
+  /** How bright its lamp can get. */
+  bright: number;
+  /** Its walls are somewhere else: a set piece has built its own. */
+  open: boolean;
+}
+/** What a hall is made of, until something about it changes. */
+interface Built {
+  plan: HallPlan;
+  open: boolean;
+  notes: number;
+}
+interface Pinned {
+  bay: Bay;
+  mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
+}
+
+const AHEAD = 7;
+const BEHIND = 2;
+/** The rest of a hall's bays are for holes, notes and pictures. */
+const MOST_RECORDS = 8;
+const SPARE_BAYS = 2;
+export const COLD = new THREE.Color("#aebbb8");
+const UNREAD = new THREE.Color(0.06, 0.03, 0.015);
+const READ = new THREE.Color(6, 2.6, 0.7);
+const TAKEN = new THREE.Color(2.4, 2.8, 2.7);
+/** How bright a bulb of the strings looks, for each candela it gives. */
+const BULB_GLOW = 2.6;
+const LAMP_GLOW = 3.4;
+
+/** Irregular, the way a cold lamp comes on. */
+function warmUp(since: number): number {
+  if (since > 1.1) return 1;
+  const t = since / 1.1;
+  return clamp(t * t + (Math.sin(since * 31) > 0.3 ? 0.35 : 0) * (1 - t), 0, 1);
+}
+
+/** The railway, as far as anybody can see. One hall a block. */
+export class Tunnel {
+  readonly group = new THREE.Group();
+  readonly halls: Hall[] = [];
+  readonly style: Style;
+  private readonly length: number;
+  private readonly built = new Map<Hall, Built>();
+  private readonly pins = new Map<Hall, Pinned[]>();
+  private readonly crowds = new Map<PartId | Thing, Crowd>();
+  private readonly loading = new Map<PartId | Thing, Promise<void>>();
+  private readonly frames = new Map<"frame" | "picture", Crowd>();
+  private readonly tags: Cards<ThingRecord>;
+  private readonly dates: Cards<Hall>;
+  private readonly stringColor = new THREE.Color(0, 0, 0);
+  private first = -99;
+  private changed = true;
+  private disposed = false;
+  private time = 0;
+  onLit: ((hall: Hall) => void) | null = null;
+
+  static async load(blocks: LevelBlock[], styleId: StyleId): Promise<Tunnel> {
+    // Everything with writing on it is drawn once, so its letters have to be there.
+    await document.fonts.load(`400 40px ${FONTS.hand}`);
+    const tunnel = new Tunnel(blocks, STYLES[styleId]);
+    const { walls, floor } = tunnel.style.bounce;
+    await Promise.all([setHallBounce(new THREE.Color(walls), new THREE.Color(floor)), tunnel.loadAll()]);
+    return tunnel;
+  }
+
+  private constructor(blocks: LevelBlock[], style: Style) {
+    this.style = style;
+    this.length = blocks.length;
+    for (const color of style.strings.colors) this.stringColor.add(new THREE.Color(color));
+    this.stringColor.multiplyScalar(1 / style.strings.colors.length);
+    this.tags = new Cards({ pixels: [340, 112], size: [0.6, 0.198], columns: 6, rows: 13 }, drawTag);
+    this.dates = new Cards({ pixels: [512, 224], size: [1.12, 0.49], columns: 2, rows: 6 }, drawDate);
+    this.group.add(this.tags.crowd.group, this.dates.crowd.group);
+    for (const [index, data] of blocks.entries()) this.addHall(data, index);
+  }
+
+  private async loadAll(): Promise<void> {
+    const parts = new Set<PartId>(["bulb", "lampBulb", "tagBulb", "lollyStick"]);
+    const things = new Set<Thing>();
+    for (const hall of this.halls) {
+      for (const { part } of this.build(hall).placed) parts.add(part);
+      for (const { thing } of hall.records) if (thing) things.add(thing);
+    }
+    const hasPictures = this.halls.some((hall) => hall.records.some(({ thing }) => !thing));
+    await Promise.all([...[...parts, ...things].map((kind) => this.load(kind)), hasPictures ? this.loadFrames() : null]);
+  }
+  private load(kind: PartId | Thing): Promise<void> {
+    let entry = this.loading.get(kind);
+    if (!entry) {
+      entry = (typeof kind === "string" ? loadPart(kind) : loadThing(kind)).then((loaded) => {
+        const crowd = new Crowd(loaded, 32, loaded.shadow, loaded.extra);
+        for (const mesh of crowd.meshes) mesh.receiveShadow = true;
+        if (this.disposed) return crowd.dispose();
+        this.crowds.set(kind, crowd);
+        this.group.add(crowd.group);
+        this.changed = true;
+      });
+      this.loading.set(kind, entry);
+    }
+    return entry;
+  }
+  private async loadFrames(): Promise<void> {
+    const frame = await loadModel("fancy_picture_frame_02", (material) => !material.endsWith("canvas"));
+    const material = new THREE.MeshStandardMaterial({ map: portraitAtlas(), roughness: 0.85 });
+    litByHalls(material);
+    this.frames.set("frame", new Crowd(frame, 32));
+    this.frames.set("picture", new Crowd({ parts: [{ geometry: new THREE.PlaneGeometry(0.42, 0.52), material: fromAtlas(material) }] }, 32, false, 4));
+    for (const crowd of this.frames.values()) this.group.add(crowd.group);
+  }
+
+  addHall(data: LevelBlock, index = this.halls.length): Hall {
+    const random = new Random(`${data.hash}shelves`);
+    const { style } = this;
+    const hall: Hall = { data, index, records: [], readCount: 0, lit: false, powered: true, since: 0, level: 0, goal: 0, color: new THREE.Color(style.lamp), bright: 1, open: false };
+    const bays = random.shuffle(Array.from({ length: BAYS * 2 }, (_, slot): Bay => ({ side: slot % 2 ? 1 : -1, bay: slot >> 1 })).filter(({ bay }) => !style.clearBays.includes(bay)));
+    const targets = data.targets.slice(0, Math.min(MOST_RECORDS, bays.length - SPARE_BAYS));
+    for (const [i, target] of targets.entries()) hall.records.push(this.record(target, hall, bays[i]!, random));
+    this.halls[index] = hall;
+    this.changed = true;
+    return hall;
+  }
+  private record(data: Target, hall: Hall, bay: Bay, random: Random): ThingRecord {
+    const { side } = bay;
+    const z = -(hall.index * HALL_LENGTH) - bayZ(bay.bay);
+    const facing = (-side * Math.PI) / 2;
+    const common = { data, hall: hall.index, bay, picture: random.int(0, ATLAS_SIDE ** 2 - 1), progress: 0, read: false, cold: false };
+    const tagAt = (x: number, y: number) => ({
+      tag: poseMatrix(x, y, z, { turn: -side * (Math.PI / 2 - 0.62), tilt: -0.18, lean: random.range(-0.06, 0.06) }),
+      bulb: poseMatrix(x - side * 0.02, y + 0.13, z + 0.22),
+    });
+    if (data.kind === "mint" || data.kind === "nft") {
+      const x = side * (this.style.wall - 0.03);
+      const y = 1.72 + random.range(-0.15, 0.15);
+      return { ...common, thing: null, color: new THREE.Color("#fff"), position: new THREE.Vector3(x, y, z), matrix: poseMatrix(x, y - 0.44, z, { turn: facing, size: 1.15, lean: random.range(-0.05, 0.05) }), ...tagAt(x - side * 0.08, y - 0.58) };
+    }
+    const thing = random.pick(this.style.things[data.kind] ?? THINGS[data.kind]);
+    const top = random.chance(0.6) ? SHELF_TOPS[1] : SHELF_TOPS[2];
+    const x = side * (SHELF_X - 0.06);
+    return {
+      ...common,
+      thing,
+      color: new THREE.Color(thing.colors ? random.pick(thing.colors) : "#fff"),
+      position: new THREE.Vector3(x, top + 0.12, z),
+      // Turned a little towards whoever is coming.
+      matrix: poseMatrix(x, top + 0.004, z, { turn: facing + side * (0.5 + (thing.turn ?? 0)), size: thing.scale }),
+      ...tagAt(side * (SHELF_X - 0.31), top - 0.1),
+    };
+  }
+
+  /** Puts a note up on a stick beside the line, where there is room. `hall` is counted from the first. */
+  pin(note: StickyNote, hall: number): void {
+    const place = this.halls[hall];
+    if (!place) return;
+    const pinned = this.pins.get(place) ?? [];
+    const random = new Random(`${place.data.hash}note`);
+    const isTaken = ({ bay, side }: Bay) => [...place.records, ...pinned].some((other) => other.bay.bay === bay && other.bay.side === side);
+    // Not the first bay: the arch is in front of it.
+    const bays = [2, 3, 1, 4, 0].flatMap((bay) => random.shuffle<Bay>([{ side: -1, bay }, { side: 1, bay }])).filter(({ bay }) => !this.style.clearBays.includes(bay));
+    const bay = bays.find((candidate) => !isTaken(candidate));
+    if (!bay) return;
+    const mesh = stickyNote(note);
+    mesh.position.set(bay.side * NOTE.x, NOTE.top, -(hall * HALL_LENGTH) - bayZ(bay.bay) + 0.04);
+    mesh.rotation.set(-0.05, -bay.side * NOTE.turn, random.range(-0.07, 0.07), "YXZ");
+    mesh.visible = false;
+    this.group.add(mesh);
+    this.pins.set(place, [...pinned, { bay, mesh }]);
+    this.changed = true;
+  }
+
+  private build(hall: Hall): HallPlan {
+    const pinned = this.pins.get(hall) ?? [];
+    const before = this.built.get(hall);
+    if (before && before.open === hall.open && before.notes === pinned.length) return before.plan;
+    const { style } = this;
+    const taken = [...pinned.map(({ bay }) => bay), ...hall.records.filter(({ thing }) => !thing).map(({ bay }) => bay), ...style.clearBays.flatMap((bay): Bay[] => [{ side: -1, bay }, { side: 1, bay }])];
+    const plan = new HallPlan({ data: hall.data, index: hall.index, along: clamp(hall.index / Math.max(1, this.length - 1), 0, 1), open: hall.open, shelved: hall.records.filter(({ thing }) => thing).map(({ bay }) => bay), taken }, style.wall, style.damage);
+    plan.flat.push(...taken);
+    style.build(plan);
+    for (const { bay } of pinned) plan.put("lollyStick", bay.side * NOTE.x, 0, bayZ(bay.bay), { turn: -bay.side * NOTE.turn });
+    this.built.set(hall, { plan, open: hall.open, notes: pinned.length });
+    return plan;
+  }
+
+  hallAt(z: number): Hall | undefined {
+    return this.halls[clamp(Math.floor(-z / HALL_LENGTH), 0, this.halls.length - 1)];
+  }
+  get endZ(): number {
+    return -this.halls.length * HALL_LENGTH;
+  }
+
+  /** Marks one thing as read. Returns true when that lights its hall. */
+  markRead(record: ThingRecord): boolean {
+    record.read = true;
+    record.cold = false;
+    const hall = this.halls[record.hall]!;
+    hall.readCount++;
+    if (hall.readCount < Math.max(1, Math.ceil(hall.records.length * 0.55))) return false;
+    if (hall.lit && hall.color.getHex() !== COLD.getHex()) return false;
+    this.switchOn(hall);
+    return true;
+  }
+  switchOn(hall: Hall, color: THREE.ColorRepresentation = this.style.lamp, goal = hall.bright): void {
+    hall.lit = hall.powered = true;
+    hall.since = 0;
+    hall.goal = goal;
+    hall.color.set(color);
+    this.onLit?.(hall);
+  }
+  /** The other reader has been here. */
+  chill(hall: Hall, records: ThingRecord[] = hall.records): void {
+    for (const record of records) if (!record.read) record.cold = true;
+    if (!hall.lit) this.switchOn(hall, COLD, 0.5);
+  }
+  switchOff(hall: Hall): void {
+    hall.lit = hall.powered = false;
+    hall.goal = 0;
+  }
+
+  update(dt: number, z: number, _camera?: THREE.Camera): void {
+    this.time += dt;
+    const first = Math.floor(-z / HALL_LENGTH) - BEHIND;
+    for (const hall of this.halls) {
+      hall.since += dt;
+      hall.level = approach(hall.level, hall.goal * (hall.lit ? warmUp(hall.since) : 1), hall.lit ? 22 : 5, dt);
+    }
+    if (first !== this.first || this.changed || this.visible.some((hall) => this.built.get(hall)?.open !== hall.open)) {
+      this.first = first;
+      this.changed = false;
+      this.arrange();
+    }
+    this.shine();
+  }
+
+  private get visible(): Hall[] {
+    return this.halls.slice(Math.max(0, this.first), Math.max(0, this.first + BEHIND + AHEAD + 1));
+  }
+
+  /** Puts everything where it belongs. Runs when a hall comes into sight. */
+  private arrange(): void {
+    const halls = this.visible;
+    const shown = new Set(halls);
+    for (const crowd of [...this.crowds.values(), ...this.frames.values()]) crowd.begin();
+    this.tags.begin(halls.flatMap((hall) => hall.records));
+    this.dates.begin(halls);
+    for (const [hall, pinned] of this.pins) for (const { mesh } of pinned) mesh.visible = shown.has(hall);
+    for (const hall of halls) {
+      for (const { part, matrix, color, extra } of this.build(hall).placed) {
+        const crowd = this.crowds.get(part);
+        if (crowd) crowd.add(matrix, color, extra);
+        else void this.load(part);
+      }
+      for (const record of hall.records) {
+        this.tags.add(record, record.tag);
+        if (record.thing) {
+          const crowd = this.crowds.get(record.thing);
+          if (crowd) crowd.add(record.matrix, record.color, NO_PRINT);
+          else void this.load(record.thing);
+          continue;
+        }
+        const { side } = record.bay;
+        const { x, y, z } = record.position;
+        this.frames.get("frame")?.add(record.matrix);
+        this.frames.get("picture")?.add(poseMatrix(x - side * 0.045, y, z, { turn: (-side * Math.PI) / 2, size: 1.1 }), undefined, [(record.picture % ATLAS_SIDE) / ATLAS_SIDE, Math.floor(record.picture / ATLAS_SIDE) / ATLAS_SIDE, 1 / ATLAS_SIDE, 1 / ATLAS_SIDE]);
+      }
+      const { dateSide, entranceDepth } = this.style;
+      this.dates.add(hall, poseMatrix(dateSide * 2.42, 2.74, -hall.index * HALL_LENGTH + entranceDepth + 0.02, { lean: ((hall.index * 7) % 5) * 0.03 - 0.06, turn: -dateSide * 0.12 }));
+    }
+    for (const crowd of [...this.crowds.values(), ...this.frames.values()]) crowd.end();
+    this.tags.end();
+    this.dates.end();
+  }
+
+  /** How bright everything that gives light is, every frame. */
+  private shine(): void {
+    const [bulbs, lamps, tagBulbs] = [this.crowds.get("bulb"), this.crowds.get("lampBulb"), this.crowds.get("tagBulb")];
+    const { strings, brightness } = this.style;
+    for (const crowd of [bulbs, lamps, tagBulbs]) crowd?.begin();
+    for (const hall of this.visible) {
+      const isCold = hall.color.getHex() === COLD.getHex();
+      const waiting = hall.powered ? strings.waiting : 0;
+      const candela = waiting + (strings.lit - waiting) * hall.level * (isCold ? 0.4 : 1);
+      hallLamps.set(hall.index, hall.color, hall.level * brightness);
+      hallLamps.setFairyLights(hall.index, isCold ? COLD : this.stringColor, candela);
+      for (const [i, bulb] of this.build(hall).bulbs.entries()) {
+        const flicker = 0.94 + 0.06 * Math.sin(this.time * (1.3 + (i % 5) * 0.4) + i * 2.4);
+        bulbs?.add(bulb.matrix, glow.copy(isCold ? COLD : bulb.color).multiplyScalar(0.04 + candela * BULB_GLOW * flicker));
+      }
+      // The hall's light comes from here, whether or not somebody has bumped into the shade.
+      lamps?.add(lampMatrix.makeTranslation(0, LAMP_HEIGHT - 0.01, -(hall.index + 0.5) * HALL_LENGTH), glow.copy(hall.color).multiplyScalar(0.05 + hall.level * LAMP_GLOW));
+      for (const { bulb, read, cold } of hall.records) tagBulbs?.add(bulb, read ? READ : cold ? TAKEN : UNREAD);
+    }
+    for (const crowd of [bulbs, lamps, tagBulbs]) crowd?.end();
+  }
+
+  dispose(): void {
+    this.disposed = true;
+    for (const crowd of [...this.crowds.values(), ...this.frames.values()]) crowd.dispose();
+    for (const { mesh } of [...this.pins.values()].flat()) {
+      mesh.geometry.dispose();
+      mesh.material.map?.dispose();
+      mesh.material.dispose();
+    }
+    this.tags.dispose();
+    this.dates.dispose();
+    hallLamps.clear();
+  }
+}
+const NOTE = { x: 2.12, top: 2.4, turn: 0.42 };
+const NO_PRINT = [-1, 0.2] as const;
+const glow = new THREE.Color();
+const lampMatrix = new THREE.Matrix4();
+
+function loadThing({ shape }: Thing): Promise<LoadedPart> {
+  if ("part" in shape) return loadPart(shape.part);
+  if ("model" in shape) return loadToyModel(shape.model, shape.madeOf, shape.only);
+  return Promise.resolve({ ...paperModel(shape.paper), shadow: true, extra: 0 });
+}
+
+const INK = "#3a2f28";
+/** On the shelf: the label it has once indexed, and what that means. */
+function drawTag(context: CanvasRenderingContext2D, { data }: ThingRecord, width: number, height: number): void {
+  context.fillStyle = "#fbf0d6";
+  context.fillRect(0, 0, width, height);
+  context.fillStyle = "#e0604f";
+  context.fillRect(0, 0, width, 9);
+  context.fillStyle = INK;
+  context.textAlign = "left";
+  context.textBaseline = "middle";
+  context.font = `400 41px ${FONTS.hand}`;
+  context.fillText(data.label, 14, 40, width - 28);
+  context.fillStyle = "#8a5a3c";
+  context.font = `400 30px ${FONTS.hand}`;
+  context.fillText(TAG_WORDS[data.kind], 14, 83, width - 28);
+}
+const CARD_PAPER = ["#fff3cf", "#ffe0dc", "#dff0ff", "#e3f3d3"] as const;
+/** On the entrance: when it was, and whatever its maker wrote in the margin. */
+function drawDate(context: CanvasRenderingContext2D, { data, index }: Hall, width: number, height: number): void {
+  const date = new Date(data.time * 1000);
+  context.fillStyle = CARD_PAPER[index % CARD_PAPER.length]!;
+  context.fillRect(0, 0, width, height);
+  context.fillStyle = "#dcb975";
+  context.fillRect(width / 2 - 62, 0, 124, 24);
+  context.textAlign = "center";
+  context.textBaseline = "middle";
+  context.fillStyle = "#31508a";
+  context.font = `400 72px ${FONTS.hand}`;
+  context.fillText(date.toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" }), width / 2, 72, width - 40);
+  context.fillStyle = INK;
+  context.font = `400 46px ${FONTS.hand}`;
+  context.fillText(`${date.toISOString().slice(11, 19)}   #${data.hash.slice(2, 8)}`, width / 2, 130, width - 40);
+  context.fillStyle = "#c4473a";
+  context.fillText(data.graffiti ? `"${data.graffiti}"` : `${Math.round(data.fullness * 100)}% full`, width / 2, 184, width - 40);
+}
+
+/** Paper that stands against the back of the shelf. */
+function paperModel(kind: "letter" | "envelope"): Pick<Model, "parts"> {
+  const canvas = document.createElement("canvas");
+  canvas.width = 512;
+  canvas.height = 340;
+  const context = canvas.getContext("2d")!;
+  context.fillStyle = kind === "envelope" ? "#d9a864" : "#fbefd9";
+  context.fillRect(0, 0, 512, 340);
+  context.strokeStyle = "rgba(70,45,20,.45)";
+  context.lineWidth = 4;
+  if (kind === "envelope") {
+    context.fillStyle = "#f2bd3c";
+    context.fillRect(400, 26, 82, 98);
+    context.fillStyle = "#7a5200";
+    context.font = `400 48px ${FONTS.hand}`;
+    context.fillText("140", 408, 92);
+    context.fillStyle = INK;
+    context.font = `400 62px ${FONTS.hand}`;
+    context.fillText("0xLUCIA", 140, 210);
+    context.font = `400 34px ${FONTS.hand}`;
+    context.fillText("from 0xINES", 30, 56);
+  } else {
+    context.beginPath();
+    context.moveTo(0, 0);
+    context.lineTo(256, 190);
+    context.lineTo(512, 0);
+    context.stroke();
+    // A heart, near enough, in crayon.
+    context.fillStyle = "#d9483b";
+    context.beginPath();
+    context.moveTo(256, 240);
+    context.bezierCurveTo(150, 170, 196, 110, 256, 158);
+    context.bezierCurveTo(316, 110, 362, 170, 256, 240);
+    context.fill();
+  }
+  const material = new THREE.MeshStandardMaterial({ map: canvasTexture(canvas), roughness: 0.92 });
+  litByHalls(material);
+  return { parts: [{ geometry: new THREE.BoxGeometry(0.42, 0.28, 0.012).rotateX(-0.22).translate(0, 0.14, 0), material }] };
+}

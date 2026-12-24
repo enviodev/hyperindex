@@ -1,0 +1,22 @@
+import * as THREE from "three";
+import { type Hall, type ThingRecord } from "../world/tunnel.ts";
+import type { Ride } from "./ride.ts";
+
+/** What happens in one chapter and nowhere else. */
+export interface SetPiece {
+  start?(ride: Ride): void;
+  /** The cart has come into a hall. */
+  enter?(ride: Ride, hall: Hall): void;
+  update?(ride: Ride, dt: number): void;
+  onRead?(ride: Ride, record: ThingRecord): void;
+  screen?(ride: Ride, context: CanvasRenderingContext2D): void;
+  dispose?(): void;
+}
+
+export const solid = (geometry: THREE.BufferGeometry, material: THREE.Material) => {
+  const mesh = new THREE.Mesh(geometry, material);
+  mesh.castShadow = mesh.receiveShadow = true;
+  return mesh;
+};
+export const at = (x: number, y: number, z: number, turn = 0, size = 1) =>
+  new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), turn), new THREE.Vector3(size, size, size));

@@ -1,0 +1,111 @@
+import * as THREE from "three";
+import { BOUNCE_DECLARATIONS, bounceUniforms, showHallBounce } from "./bounce.ts";
+import { LINE_GLSL, lineUniforms } from "./line.ts";
+
+/** Halls are this long, and the tunnel runs along -z from the origin. */
+export const HALL_LENGTH = 13;
+export const LAMP_HEIGHT = 3.05;
+const SLOTS = 128;
+
+/** The lamps in the first row, the fairy lights in the second. */
+const levels = new Float32Array(SLOTS * 4 * 2);
+const texture = new THREE.DataTexture(levels, SLOTS, 2, THREE.RGBAFormat, THREE.FloatType);
+texture.needsUpdate = true;
+/** Turned off outside the mine. */
+const uHallsOn = { value: 0 };
+
+function setLevel(row: number, hall: number, color: THREE.Color, level: number): void {
+  const at = (row * SLOTS + (((hall % SLOTS) + SLOTS) % SLOTS)) * 4;
+  levels[at] = color.r * level;
+  levels[at + 1] = color.g * level;
+  levels[at + 2] = color.b * level;
+  texture.needsUpdate = true;
+}
+
+/** Every hall has a lamp and two strings of fairy lights. This is how bright each one is, and its colour. */
+export const hallLamps = {
+  /** `level` is the lamp's, in candela. */
+  set(hall: number, color: THREE.Color, level: number): void {
+    setLevel(0, hall, color, level);
+  },
+  /** `level` is one bulb's, in candela. `color` is what the string's bulbs come to together. */
+  setFairyLights(hall: number, color: THREE.Color, level: number): void {
+    setLevel(1, hall, color, level);
+  },
+  clear(): void {
+    levels.fill(0);
+    texture.needsUpdate = true;
+  },
+  set on(value: boolean) {
+    uHallsOn.value = value ? 1 : 0;
+    if (value) showHallBounce();
+  },
+};
+
+/**
+ * Lights a surface with the lamps of its own hall and the two next to it, worked out from where it
+ * is. A mine of a thousand lamps costs the same as three. They throw no shadows: the player's does.
+ * It works in line space, where every hall is a straight box: src/world/line.ts bends it afterwards.
+ * What walls and floor pass on, here and in the hub, comes from the volumes of scripts/bake-light.ts.
+ */
+export function litByHalls(material: THREE.MeshStandardMaterial): void {
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms["uHalls"] = { value: texture };
+    shader.uniforms["uHallsOn"] = uHallsOn;
+    Object.assign(shader.uniforms, bounceUniforms, lineUniforms);
+    shader.vertexShader = shader.vertexShader
+      .replace("#include <common>", "#include <common>\nvarying vec3 vHallPosition;")
+      .replace(
+        "#include <project_vertex>",
+        /* glsl */ `#include <project_vertex>
+        vec4 hallPosition = vec4(transformed, 1.0);
+        #ifdef USE_INSTANCING
+          hallPosition = instanceMatrix * hallPosition;
+        #endif
+        vHallPosition = (modelMatrix * hallPosition).xyz;`,
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace("#include <common>", `#include <common>\n${LINE_GLSL}\nvarying vec3 vHallPosition;\nuniform sampler2D uHalls;\nuniform float uHallsOn;${BOUNCE_DECLARATIONS}`)
+      .replace(
+        "#include <lights_fragment_begin>",
+        /* glsl */ `#include <lights_fragment_begin>
+        vec3 roomNormal = straightenDirection(normalize((vec4(geometryNormal, 0.0) * viewMatrix).xyz), vHallPosition.z);
+        vec3 roomMirrored = straightenDirection(normalize((vec4(reflect(-geometryViewDir, geometryNormal), 0.0) * viewMatrix).xyz), vHallPosition.z);
+        if (uHubOn > 0.5) {
+          Bounce bounce = hubBounceAt(vHallPosition, roomNormal, roomMirrored);
+          irradiance += bounce.irradiance;
+          radiance += bounce.radiance;
+        }
+        if (uHallsOn > 0.5) {
+          float hall = floor(-vHallPosition.z / ${HALL_LENGTH.toFixed(1)});
+          for (int i = -1; i <= 1; i++) {
+            float index = hall + float(i);
+            int slot = int(mod(index, ${SLOTS}.0));
+            vec3 fromLamp = vHallPosition + vec3(0.0, 0.0, (index + 0.5) * ${HALL_LENGTH.toFixed(1)});
+            vec3 fairyLevel = texelFetch(uHalls, ivec2(slot, 1), 0).rgb;
+            if (fairyLevel.r + fairyLevel.g + fairyLevel.b > 0.001) {
+              Bounce bounce = hallBounceAt(fromLamp, roomNormal, roomMirrored, 1);
+              irradiance += fairyLevel * bounce.irradiance;
+              radiance += fairyLevel * bounce.radiance;
+            }
+            vec3 level = texelFetch(uHalls, ivec2(slot, 0), 0).rgb;
+            if (level.r + level.g + level.b < 0.001) continue;
+            vec3 toLamp = vec3(0.0, ${LAMP_HEIGHT.toFixed(2)}, 0.0) - fromLamp;
+            float reach = length(toLamp);
+            vec3 direction = toLamp / reach;
+            // The shade keeps it off the ceiling, all but a little. scripts/bake-light.ts has the same one.
+            float shade = mix(0.05, 1.0, smoothstep(0.02, 0.42, direction.y));
+            IncidentLight lamp;
+            lamp.direction = normalize((viewMatrix * vec4(bendDirection(direction, vHallPosition.z), 0.0)).xyz);
+            lamp.color = level * shade / max(reach * reach, 0.35);
+            lamp.visible = true;
+            RE_Direct(lamp, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight);
+            Bounce bounce = hallBounceAt(fromLamp, roomNormal, roomMirrored, 0);
+            irradiance += level * bounce.irradiance;
+            radiance += level * bounce.radiance;
+          }
+        }`,
+      );
+  };
+  material.customProgramCacheKey = () => "lit-by-halls";
+}

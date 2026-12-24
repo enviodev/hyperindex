@@ -1,0 +1,7 @@
+node_modules
+dist
+.env
+# What players forge
+indexers
+# What HyperSync answered, so it isn't asked twice
+.cache
