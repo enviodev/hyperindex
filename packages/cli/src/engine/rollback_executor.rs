@@ -136,8 +136,13 @@ impl Engine {
         let is_repeated = load.is_repeated;
         self.launch(async move {
             let loaded = match engine.ask_to_load_rollback(load).await {
-                // Loaded again on the thread that takes the chains over.
-                Err(TaskError::OutOfMemory) => Ok(()),
+                // Loaded again on the thread that takes the chains over. Told
+                // first, or the end of the rollback would hand this thread its
+                // next batch.
+                Err(TaskError::OutOfMemory) => {
+                    engine.drive(Outcome::HandlerThreadOutOfMemory { thread_index });
+                    Ok(())
+                }
                 loaded => loaded,
             };
             let cancelled_at = engine.clock.wall_ms();

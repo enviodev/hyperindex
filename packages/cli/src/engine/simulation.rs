@@ -8,7 +8,7 @@
 //! engine has to settle with storage holding what the chains hold.
 //!
 //! Every block has one item, a block handler's run, so nothing here
-//! registers addresses or loads entities: those tasks are never expected.
+//! loads entities, and what registers contracts registers no address.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -20,6 +20,7 @@ use super::ProcessingSettings;
 use super::batch::{self, ChainBeforeBatch};
 use super::commit_executor::PreparedWrite;
 use super::commits::{BatchCommit, ChainMeta, CheckpointIds, Commit, Frontier, Sequence};
+use super::contract_register::{ContractRegisterRan, ContractRegisterRun, Registered};
 use super::handler_threads::ChainMove;
 use super::history::HistoryPolicy;
 use super::process::{
@@ -63,17 +64,31 @@ struct Setup {
     in_memory_objects_target: u8,
     /// Every chain ends at this block, and the run with them.
     end_block: Option<u16>,
+    /// Whether these events happen. Each keeps further threads from starting
+    /// for long, so with all in every run hardly any has two threads.
+    runs_out_of_memory: bool,
+    is_short_on_memory: bool,
+    /// Every third block registers contracts.
+    registers_contracts: bool,
 }
 
 fn setup() -> impl Strategy<Value = Setup> {
     (
-        prop::collection::vec(1u16..60, 1..=4),
-        prop::bool::weighted(0.3),
-        1u8..=3,
+        // Long enough for some that a backfill has batches waiting while
+        // threads start, fail and take chains over.
+        prop::collection::vec(prop_oneof![1u16..60, 60u16..250], 1..=4),
+        prop::bool::weighted(0.2),
+        prop_oneof![1 => 1u8..=2, 3 => Just(3u8)],
         1u8..8,
         1u8..8,
-        1u8..20,
-        prop::option::weighted(0.4, 5u16..60),
+        // A second thread starts only with room for more rows.
+        prop_oneof![1u8..20, Just(100u8)],
+        prop::option::weighted(0.4, prop_oneof![5u16..60, 60u16..250]),
+        (
+            prop::bool::ANY,
+            prop::bool::weighted(0.3),
+            prop::bool::weighted(0.3),
+        ),
     )
         .prop_map(
             |(
@@ -84,6 +99,7 @@ fn setup() -> impl Strategy<Value = Setup> {
                 batch_size,
                 in_memory_objects_target,
                 end_block,
+                (runs_out_of_memory, is_short_on_memory, registers_contracts),
             )| Setup {
                 heights,
                 shared_sequence,
@@ -92,6 +108,9 @@ fn setup() -> impl Strategy<Value = Setup> {
                 batch_size,
                 in_memory_objects_target,
                 end_block,
+                runs_out_of_memory,
+                is_short_on_memory,
+                registers_contracts,
             },
         )
 }
@@ -141,7 +160,9 @@ fn event() -> impl Strategy<Value = Event> {
         1 => (0u8..100).prop_map(|percent| Event::UseMemory { percent }),
         1 => (0u8..100).prop_map(|percent| Event::FillHeap { percent }),
         1 => any::<usize>().prop_map(|thread| Event::RunOutOfMemory { thread }),
-        3 => (0u32..400).prop_map(|ms| Event::Advance { ms }),
+        3 => (0u32..2_000).prop_map(|ms| Event::Advance { ms }),
+        // Past the time no thread starts after memory ran out.
+        1 => (10_000u32..400_000).prop_map(|ms| Event::Advance { ms }),
     ]
 }
 
@@ -380,6 +401,7 @@ enum Outstanding {
         is_realtime: bool,
     },
     RunBatch(Box<BatchRun>),
+    RunContractRegister(ContractRegisterRun),
     StartHandlerThread,
     /// The engine is yet to hear of it.
     RanOutOfMemory {
@@ -399,6 +421,7 @@ impl Outstanding {
             Outstanding::Prune(_) => "a prune",
             Outstanding::BuildBatch { .. } => "the build of a batch",
             Outstanding::RunBatch(_) => "a batch",
+            Outstanding::RunContractRegister(_) => "a contractRegister run",
             Outstanding::StartHandlerThread => "the start of a handler thread",
             Outstanding::RanOutOfMemory { .. } => "a thread out of memory",
         }
@@ -406,6 +429,9 @@ impl Outstanding {
 }
 
 struct Simulation {
+    /// By chain id, a block that needs more memory than any thread has.
+    never_fits: Option<(u64, i64)>,
+    failure_message: String,
     setup: Setup,
     settings: ProcessingSettings,
     chains: Vec<Chain>,
@@ -445,6 +471,23 @@ fn is_fetch_of(task: &Outstanding, of_chain_index: usize) -> bool {
 
 fn is_batch_of(task: &Outstanding, thread_index: usize) -> bool {
     matches!(task, Outstanding::RunBatch(run) if run.thread_index == thread_index)
+}
+
+fn is_register_of(task: &Outstanding, thread_index: usize) -> bool {
+    matches!(task, Outstanding::RunContractRegister(run) if run.thread_index == thread_index)
+}
+
+/// The blocks a run gets to: with one item in each, as many as it has to build
+/// at most.
+fn blocks_registered(run: &ContractRegisterRun, how: How) -> &[i64] {
+    let count = usize::try_from(run.target_items)
+        .unwrap()
+        .min(run.block_numbers.len());
+    &run.block_numbers[..if how == How::Partly {
+        count.div_ceil(2)
+    } else {
+        count
+    }]
 }
 
 struct NoSource;
@@ -641,6 +684,8 @@ impl Simulation {
             );
         }
         let mut simulation = Simulation {
+            never_fits: None,
+            failure_message: String::new(),
             settings: ProcessingSettings {
                 batch_size: setup.batch_size.into(),
                 should_rollback_on_reorg: true,
@@ -753,6 +798,7 @@ impl Simulation {
                     "the run failed: {failure:?}"
                 );
                 self.failures += 1;
+                self.failure_message.clone_from(&failure.message);
             }
             Task::TellExit => panic!("told to exit after the run failed"),
             Task::Fetch { .. }
@@ -853,8 +899,9 @@ impl Simulation {
                     !self
                         .outstanding
                         .iter()
-                        .any(|task| is_batch_of(task, thread_index)),
-                    "thread {thread_index} ended while it ran a batch"
+                        .any(|task| is_batch_of(task, thread_index)
+                            || is_register_of(task, thread_index)),
+                    "thread {thread_index} ended while it ran handlers"
                 );
                 return;
             }
@@ -866,6 +913,7 @@ impl Simulation {
                     Outstanding::RunBatch(run) => run.thread_index == own_thread,
                     Outstanding::WaitForBlock { .. }
                     | Outstanding::Query { .. }
+                    | Outstanding::RunContractRegister(_)
                     | Outstanding::StartHandlerThread
                     | Outstanding::RanOutOfMemory { .. }
                     | Outstanding::FindReorgDepth { .. } => false,
@@ -881,7 +929,12 @@ impl Simulation {
                 });
                 Outstanding::ReadRollback(read)
             }
-            Task::LoadRollback(load) => Outstanding::LoadRollback(load),
+            Task::LoadRollback(load) => {
+                self.assert_none_out("the load of a rollback", |task| {
+                    matches!(task, Outstanding::Prune(_))
+                });
+                Outstanding::LoadRollback(load)
+            }
             Task::Write(attempt) => self.start_write(attempt),
             Task::Prune(run) => {
                 let is_rollback_out =
@@ -932,7 +985,7 @@ impl Simulation {
                 return;
             }
             Task::TellFailed(_) => unreachable!("only a stopped run tells it failed"),
-            Task::RunContractRegister(_) => unreachable!("nothing registers contracts"),
+            Task::RunContractRegister(run) => Outstanding::RunContractRegister(run),
         };
         self.outstanding.push(started);
     }
@@ -997,6 +1050,7 @@ impl Simulation {
             | Outstanding::Prune(_)
             | Outstanding::StartHandlerThread
             | Outstanding::RanOutOfMemory { .. }
+            | Outstanding::RunContractRegister(_)
             | Outstanding::RunBatch(_) => false,
         });
         let held = self
@@ -1005,6 +1059,10 @@ impl Simulation {
             .filter(|task| is_batch_of(task, run.thread_index))
             .count();
         assert!(held < 2, "handed a third batch to a thread");
+        assert!(
+            held == 0 || !self.state.runs_one_thing_at_a_time(run.thread_index),
+            "handed a batch to a thread beside a chain's last try"
+        );
         assert!(
             matches!(
                 self.state.handler_threads[run.thread_index].lifetime,
@@ -1023,10 +1081,18 @@ impl Simulation {
             );
         }
         for chain_items in &run.batch.chains {
+            let chain_index = self.chain_index(chain_items.chain_id);
             let ran_to = self.ran_to.get_mut(&chain_items.chain_id).unwrap();
             for meta in &chain_items.items.meta {
                 let block = i64::try_from(meta.block_number).unwrap();
                 assert_eq!(block, *ran_to + 1, "chain {} ran", chain_items.chain_id);
+                assert!(
+                    !self.state.chains[chain_index]
+                        .fetch
+                        .contract_register_backlog
+                        .contains(&block),
+                    "ran block {block} before the contracts it registers"
+                );
                 *ran_to = block;
             }
         }
@@ -1041,7 +1107,11 @@ impl Simulation {
             .handler_threads
             .iter()
             .enumerate()
-            .any(|(other, thread)| other != thread_index && thread.lifetime == Lifetime::Running);
+            .any(|(other, thread)| {
+                other != thread_index
+                    && thread.lifetime == Lifetime::Running
+                    && !self.out_of_memory.contains(&other)
+            });
         !self.state.stopped
             && !self.out_of_memory.contains(&thread_index)
             && thread.lifetime != Lifetime::Ended
@@ -1054,13 +1124,14 @@ impl Simulation {
 
     fn run_out_of_memory(&mut self, thread_index: usize) {
         self.out_of_memory.insert(thread_index);
-        self.loaded_rollbacks.remove(&thread_index);
         self.outstanding
             .push(Outstanding::RanOutOfMemory { thread_index });
     }
 
     fn run(&mut self, event: Event) {
         match event {
+            Event::RunOutOfMemory { .. } if !self.setup.runs_out_of_memory => {}
+            Event::UseMemory { .. } | Event::FillHeap { .. } if !self.setup.is_short_on_memory => {}
             Event::RunOutOfMemory { thread } => {
                 let thread_index = thread % self.state.handler_threads.len();
                 if self.can_run_out_of_memory(thread_index) {
@@ -1104,7 +1175,9 @@ impl Simulation {
             Event::UseMemory { percent } => self.resources.memory = f64::from(percent) / 100.,
             Event::FillHeap { percent } => self.heap_use = f64::from(percent) / 100.,
             Event::Advance { ms } => {
-                self.now_ms += f64::from(ms);
+                // Storage is given up on after a minute without a write.
+                let longest = if self.state.commits_idle() { ms } else { 400 };
+                self.now_ms += f64::from(ms.min(longest));
                 if let Some(at_ms) = self.wake_at_ms.filter(|&at_ms| at_ms <= self.now_ms) {
                     self.wake_at_ms = None;
                     self.tell(Outcome::Woke { at_ms });
@@ -1140,6 +1213,48 @@ impl Simulation {
         }
     }
 
+    /// The thread the task runs the block on, if it is a run of it.
+    fn thread_that_runs(&self, task: &Outstanding, chain_id: u64, block: i64) -> Option<usize> {
+        match task {
+            Outstanding::RunBatch(run) => run
+                .batch
+                .chains
+                .iter()
+                .filter(|items| items.chain_id == chain_id)
+                .flat_map(|items| &items.items.meta)
+                .any(|meta| i64::try_from(meta.block_number).unwrap() == block)
+                .then_some(run.thread_index),
+            Outstanding::RunContractRegister(run) => (chain_id_at(run.chain_index) == chain_id
+                && blocks_registered(run, How::Fully).contains(&block))
+            .then_some(run.thread_index),
+            _ => None,
+        }
+    }
+
+    /// The engine is asked first, whatever comes of the task: JavaScript cuts
+    /// off nothing on the main thread before the engine gives that one up,
+    /// which it doesn't with no thread to go on on.
+    fn tell_out_of_memory_first(&mut self, task: usize) {
+        let thread_index = match &self.outstanding[task] {
+            Outstanding::RunBatch(run) => run.thread_index,
+            Outstanding::RunContractRegister(run) => run.thread_index,
+            Outstanding::LoadRollback(load) => load.thread_index,
+            _ => return,
+        };
+        let is_untold = |simulation: &Simulation| {
+            matches!(
+                simulation.state.handler_threads[thread_index].lifetime,
+                Lifetime::Running | Lifetime::GivingUpChains
+            )
+        };
+        if self.out_of_memory.contains(&thread_index) && is_untold(self) {
+            self.tell(Outcome::HandlerThreadOutOfMemory { thread_index });
+            if is_untold(self) {
+                self.out_of_memory.remove(&thread_index);
+            }
+        }
+    }
+
     fn answer(&mut self, task: usize, how: How) {
         // A thread runs its batches in the order it got them.
         let task = if let Outstanding::RunBatch(run) = &self.outstanding[task]
@@ -1152,6 +1267,14 @@ impl Simulation {
         } else {
             task
         };
+        if let Some((chain_id, block)) = self.never_fits
+            && let Some(thread_index) =
+                self.thread_that_runs(&self.outstanding[task], chain_id, block)
+            && !self.out_of_memory.contains(&thread_index)
+        {
+            self.run_out_of_memory(thread_index);
+        }
+        self.tell_out_of_memory_first(task);
         let outcome = match self.outstanding.remove(task) {
             Outstanding::WaitForBlock {
                 chain_index,
@@ -1236,7 +1359,9 @@ impl Simulation {
                     .map_err(Some),
             ),
             Outstanding::StartHandlerThread => match how {
-                How::Lost | How::LostLanded if self.out_of_memory.is_empty() => {
+                How::Lost | How::LostLanded
+                    if self.out_of_memory.is_empty() && self.never_fits.is_none() =>
+                {
                     self.has_refused_a_thread = true;
                     Outcome::HandlerThreadRefused
                 }
@@ -1272,6 +1397,19 @@ impl Simulation {
                     thread_index: run.thread_index,
                     ran: RanBatch::OutOfMemory(run),
                 }
+            }
+            Outstanding::RunContractRegister(run) => {
+                let result = if self.out_of_memory.contains(&run.thread_index) {
+                    Err(Unfinished::OutOfMemory)
+                } else {
+                    let blocks = blocks_registered(&run, how);
+                    Ok(Registered {
+                        last_block: blocks.last().copied(),
+                        items: blocks.len(),
+                        registrations: Vec::new(),
+                    })
+                };
+                Outcome::ContractRegisterRan(Box::new(ContractRegisterRan { run, result }))
             }
             Outstanding::RunBatch(mut run) => {
                 drop(run.take_items());
@@ -1314,8 +1452,16 @@ impl Simulation {
         let blocks: Vec<_> = (0.max(query.from_block - 1)..=to_block)
             .map(|block| blockchain.observed(block))
             .collect();
+        let page = page_of(&blocks);
+        if self.setup.registers_contracts {
+            page.data.lock().add_registering_blocks(
+                (query.from_block..=to_block)
+                    .filter(|block| block % 3 == 0)
+                    .map(|block| u64::try_from(block).unwrap()),
+            );
+        }
         BlockRangeFetchResponse {
-            page: page_of(&blocks),
+            page,
             latest_fetched_block_number: u64::try_from(to_block).unwrap(),
             known_height: u64::try_from(blockchain.height()).unwrap(),
             total_time_elapsed: 0.,
@@ -1482,6 +1628,9 @@ fn a_run_whose_write_fails_beside_its_last_batch_never_says_it_is_done() {
         batch_size: 1,
         in_memory_objects_target: 100,
         end_block: Some(5),
+        runs_out_of_memory: true,
+        is_short_on_memory: true,
+        registers_contracts: false,
     });
     let is_write = |task: &Outstanding| matches!(task, Outstanding::Write { .. });
     while simulation.ran_to[&1] < 5 {
@@ -1516,6 +1665,9 @@ fn three_chains() -> Simulation {
         batch_size: 2,
         in_memory_objects_target: 100,
         end_block: None,
+        runs_out_of_memory: true,
+        is_short_on_memory: true,
+        registers_contracts: false,
     })
 }
 
@@ -1794,6 +1946,198 @@ fn a_chain_doesnt_move_past_the_blocks_cut_off_as_its_thread_ran_out_of_memory()
     });
 }
 
+// The move waits for the runs of the chain that are going, and with one after
+// another it would wait on.
+#[test]
+fn a_chain_that_waits_to_move_registers_nothing_more_where_it_is() {
+    let mut simulation = three_chains();
+    simulation.settle();
+    simulation.state.thread_plan.chain_move = Some(ChainMove {
+        chain_index: 0,
+        to_thread_index: 1,
+    });
+    let registers = [0, 1].map(|chain_index| {
+        let state = &mut simulation.state;
+        state.chains[chain_index].fetch.contract_register_backlog = vec![1];
+        state.start_contract_register(chain_index);
+        state.chains[chain_index].fetch.is_registering_contracts()
+    });
+    assert_eq!(registers, [false, true]);
+}
+
+#[test]
+fn a_chain_that_registers_contracts_as_it_moves_goes_on_registering() {
+    let mut simulation = Simulation::new(Setup {
+        handler_threads: 2,
+        registers_contracts: true,
+        ..three_chains().setup
+    });
+    let is_registering = |task: &Outstanding| is_register_of(task, 0);
+    simulation.step_until("a second thread beside a run", |simulation| {
+        simulation.state.handler_threads.len() == 2
+            && simulation.outstanding.iter().any(is_registering)
+    });
+    let position = simulation.outstanding.iter().position(is_registering);
+    let Some(Outstanding::RunContractRegister(run)) =
+        position.map(|position| &simulation.outstanding[position])
+    else {
+        unreachable!()
+    };
+    simulation.state.thread_plan.chain_move = Some(ChainMove {
+        chain_index: run.chain_index,
+        to_thread_index: 1,
+    });
+    simulation.settle_but(is_registering);
+    simulation.run_out_of_memory(0);
+    simulation.settle();
+    let progress: Vec<i64> = (0..3).map(|index| simulation.held(index).0).collect();
+    assert_eq!(progress, vec![40, 40, 40]);
+}
+
+// The rollback has to be written before the thread can give the chain up.
+#[test]
+fn a_full_thread_still_registers_what_the_batch_that_writes_a_rollback_waits_for() {
+    let mut simulation = Simulation::new(Setup {
+        heights: vec![41],
+        handler_threads: 1,
+        registers_contracts: true,
+        ..three_chains().setup
+    });
+    simulation.settle();
+    simulation.heap_use = 0.99;
+    simulation.run(Event::Grow {
+        chain: 0,
+        blocks: 1,
+    });
+    let is_write = |task: &Outstanding| matches!(task, Outstanding::Write { .. });
+    simulation.settle_but(is_write);
+    simulation.heap_use = 0.;
+    simulation.run(Event::Fork { chain: 0, depth: 1 });
+    simulation.settle_but(is_write);
+    assert_eq!(simulation.lifetimes(), vec![Lifetime::GivingUpChains]);
+    simulation.settle();
+    assert_eq!(simulation.held(0).0, 43);
+}
+
+// It reads the history a prune deletes from, as the rollback itself does.
+#[test]
+fn no_prune_starts_beside_a_rollback_loaded_again() {
+    let prunes_beside = |is_repeating_rollback: bool| -> bool {
+        let mut simulation = three_chains();
+        simulation.settle();
+        simulation.state.handler_threads[0].is_repeating_rollback = is_repeating_rollback;
+        simulation.decide(|state, lent| {
+            state.start_prune(
+                lent,
+                PruneRun {
+                    entities: vec![0],
+                    checkpoints: true,
+                    safe_checkpoints: Frontier::new(),
+                },
+            );
+        });
+        simulation
+            .outstanding
+            .iter()
+            .any(|task| matches!(task, Outstanding::Prune(_)))
+    };
+    assert_eq!((prunes_beside(false), prunes_beside(true)), (true, false));
+}
+
+// Its own thread leaves the chain out of its batches until the move is over.
+#[test]
+fn a_chain_goes_on_where_it_is_once_the_thread_it_moves_to_ran_out_of_memory() {
+    let mut simulation = Simulation::new(Setup {
+        handler_threads: 2,
+        in_memory_objects_target: 255,
+        ..three_chains().setup
+    });
+    simulation.step_until("two threads", |simulation| {
+        simulation.state.handler_threads.len() == 2
+    });
+    let chain_index = simulation.state.handler_threads[0].chain_indexes[0];
+    simulation.state.thread_plan.chain_move = Some(ChainMove {
+        chain_index,
+        to_thread_index: 1,
+    });
+    // The move waits for a write.
+    simulation.settle_but(|task| matches!(task, Outstanding::Write { .. }));
+    assert_eq!(
+        simulation.state.thread_plan.chain_move,
+        Some(ChainMove {
+            chain_index,
+            to_thread_index: 1,
+        })
+    );
+    simulation.run_out_of_memory(1);
+    simulation.settle();
+    let progress: Vec<i64> = (0..3).map(|index| simulation.held(index).0).collect();
+    assert_eq!(progress, vec![40, 40, 40]);
+}
+
+// What was fetched of the chain leaves the others no room until it is on hold.
+#[test]
+fn chains_go_on_fetching_beside_one_on_hold() {
+    let mut simulation = Simulation::new(Setup {
+        heights: vec![300, 300],
+        in_memory_objects_target: 1,
+        ..three_chains().setup
+    });
+    simulation.never_fits = Some((1, 0));
+    simulation.expects_failure = true;
+    simulation.settle();
+    assert_eq!(
+        (simulation.held(1).0, simulation.failures),
+        // The last block is inside the window the chains enter together.
+        (298, 1),
+        "{}",
+        simulation.failure_message
+    );
+}
+
+#[test]
+fn a_rollback_that_never_fits_fails_the_run() {
+    let mut simulation = three_chains();
+    simulation.settle();
+    simulation.expects_failure = true;
+    simulation.run(Event::Fork { chain: 0, depth: 1 });
+    for _ in 0..200 {
+        if simulation.state.stopped {
+            break;
+        }
+        let loading = |task: &Outstanding| match task {
+            Outstanding::LoadRollback(load) => Some(load.thread_index),
+            _ => None,
+        };
+        simulation.step_until("the load of a rollback", |simulation| {
+            simulation.state.stopped
+                || simulation
+                    .outstanding
+                    .iter()
+                    .any(|task| loading(task).is_some())
+        });
+        if let Some(thread_index) = simulation.outstanding.iter().find_map(loading) {
+            simulation.run_out_of_memory(thread_index);
+            simulation.settle_but(|task| {
+                matches!(task, Outstanding::LoadRollback(load) if load.thread_index != thread_index)
+            });
+        }
+    }
+    assert_eq!(
+        (
+            simulation.failures,
+            simulation.state.handler_threads.len(),
+            simulation.failure_message.as_str(),
+        ),
+        // The backfill had a second one, and the rollback two more.
+        (
+            1,
+            4,
+            "The rows a reorg brings back need more memory than there is. Give the indexer more memory, and start it again."
+        )
+    );
+}
+
 // The thread may have been full of something else, or full before it got to it.
 #[test]
 fn a_block_lost_on_its_own_once_gets_another_try() {
@@ -1915,6 +2259,9 @@ fn around_a_depth_search(shared_sequence: bool, handler_threads: u8) -> (Vec<i64
         batch_size: 2,
         in_memory_objects_target: 100,
         end_block: None,
+        runs_out_of_memory: true,
+        is_short_on_memory: true,
+        registers_contracts: false,
     });
     simulation.settle();
     let progress = |simulation: &Simulation| (0..2).map(|index| simulation.held(index).0).collect();
@@ -1957,6 +2304,9 @@ fn a_rollback_waits_for_the_write_that_carries_the_chain_s_earlier_one() {
         batch_size: 2,
         in_memory_objects_target: 100,
         end_block: None,
+        runs_out_of_memory: true,
+        is_short_on_memory: true,
+        registers_contracts: false,
     });
     simulation.settle();
     let is_fetch = |task: &Outstanding| is_fetch_of(task, 0);
@@ -2008,6 +2358,9 @@ fn the_run_ends_once_its_last_write_lands_unless_a_reorg_was_found_meanwhile() {
             batch_size: 10,
             in_memory_objects_target: 100,
             end_block: Some(5),
+            runs_out_of_memory: true,
+            is_short_on_memory: true,
+            registers_contracts: false,
         });
         simulation.state.run_step = Some(RunStep::WritingBeforeExit);
         simulation.decide(|state, lent| {
@@ -2078,6 +2431,55 @@ proptest! {
             (held, simulation.exits, simulation.state.is_realtime(), is_busy(&simulation.state)),
             (expected, u32::from(ends), true, false),
         );
+    }
+
+    #[test]
+    fn the_block_that_never_fits_is_the_one_blamed(
+        setup in setup(),
+        chain in any::<usize>(),
+        block in 0u16..40,
+        events in prop::collection::vec(event(), 0..400),
+    ) {
+        let chain_index = chain % setup.heights.len();
+        let block = i64::from(block);
+        let mut simulation = Simulation::new(setup);
+        simulation.never_fits = Some((chain_id_at(chain_index), block));
+        simulation.expects_failure = true;
+        for event in events {
+            simulation.run(event);
+        }
+        simulation.settle();
+        for chain_index in 0..simulation.chains.len() {
+            let height = simulation.blockchains[chain_index].height() + 1;
+            simulation.grow(chain_index, height);
+        }
+        simulation.settle();
+        let chain_count = simulation.chains.len();
+        let mut on_hold: Vec<Option<i64>> =
+            simulation.state.chains.iter().map(|chain| chain.on_hold_at_block).collect();
+        if simulation.failures > 0 {
+            let blamed = format!("Chain {}: Block {block} needs", chain_id_at(chain_index));
+            on_hold[chain_index] = None;
+            prop_assert_eq!(
+                (simulation.failure_message.get(..blamed.len()), on_hold),
+                (Some(blamed.as_str()), vec![None; chain_count]),
+            );
+        } else {
+            let progress: Vec<i64> = (0..chain_count).map(|index| simulation.held(index).0).collect();
+            let mut expected: Vec<i64> =
+                (0..chain_count).map(|index| simulation.last_block(index)).collect();
+            let mut expected_on_hold = vec![None; chain_count];
+            if expected[chain_index] >= block {
+                // What it registers may not fit, with blocks before it to run.
+                expected[chain_index] = if simulation.setup.registers_contracts {
+                    progress[chain_index].min(block - 1)
+                } else {
+                    block - 1
+                };
+                expected_on_hold[chain_index] = Some(block);
+            }
+            prop_assert_eq!((progress, on_hold), (expected, expected_on_hold));
+        }
     }
 
     #[test]

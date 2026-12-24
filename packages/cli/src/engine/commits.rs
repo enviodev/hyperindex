@@ -267,6 +267,8 @@ pub(crate) struct PendingRollback {
     /// What it took from each chain's events counter, which a rollback redone
     /// before it is written gives back first.
     pub(crate) events_processed_diff: BTreeMap<u64, f64>,
+    /// How many threads ran out of memory as they loaded it again.
+    pub(crate) repeats_out_of_memory: u32,
 }
 
 impl PendingRollback {
@@ -965,6 +967,7 @@ mod tests {
                         diff_blocks: vec![(1, floor)],
                         cancelled_at: 0.,
                         events_processed_diff: BTreeMap::new(),
+                        repeats_out_of_memory: 0,
                     };
                     match &mut self.pending {
                         Some(pending) => pending.merge(rollback),
@@ -1161,6 +1164,7 @@ mod tests {
             diff_blocks: vec![(1, 100), (137, 50)],
             cancelled_at: 1.,
             events_processed_diff: BTreeMap::from([(1, 5.)]),
+            repeats_out_of_memory: 0,
         };
         pending.merge(PendingRollback {
             floors: RollbackFloors::new(Sequence::SharedAcrossChains, &CHAINS, 137, 7, 40),
@@ -1180,6 +1184,7 @@ mod tests {
             diff_blocks: vec![(1, 100), (137, 40)],
             cancelled_at: 2.,
             events_processed_diff: BTreeMap::from([(1, 5.), (137, 2.)]),
+            repeats_out_of_memory: 0,
         });
         assert_eq!(
             (

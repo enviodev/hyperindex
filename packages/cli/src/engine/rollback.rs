@@ -395,6 +395,7 @@ impl IndexerState {
             diff_blocks,
             cancelled_at,
             events_processed_diff,
+            repeats_out_of_memory: 0,
         };
         let pending = &mut self.handler_threads[thread_index].pending_rollback;
         match pending {

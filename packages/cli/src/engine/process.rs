@@ -105,6 +105,16 @@ impl HandlerThread {
         }
     }
 
+    /// Not while it gives up its chains, as a full one has no room for more,
+    /// but for what leads to the batch that writes a rollback.
+    pub(super) fn takes_work(&self) -> bool {
+        match self.lifetime {
+            Lifetime::Running => true,
+            Lifetime::GivingUpChains => self.pending_rollback.is_some(),
+            Lifetime::OutOfMemory | Lifetime::WaitingForReplacement | Lifetime::Ended => false,
+        }
+    }
+
     pub(crate) fn is_idle(&self) -> bool {
         self.next_batch == NextBatch::NotStarted && self.batches_in_javascript == 0
     }
@@ -318,7 +328,11 @@ impl IndexerState {
             0 => thread.processing_requested,
             // While what fits is being found out: which one didn't shows with
             // one at a time.
-            _ if self.batch_size(lent, thread_index) < lent.settings.batch_size => false,
+            _ if self.runs_one_thing_at_a_time(thread_index)
+                || self.batch_size(lent, thread_index) < lent.settings.batch_size =>
+            {
+                false
+            }
             running if running < MAX_BATCHES_IN_JAVASCRIPT => {
                 self.is_full_batch_ready(lent, thread_index)
             }
@@ -371,25 +385,16 @@ impl IndexerState {
     }
 
     /// The thread's chains but one that is leaving it, those a reorg takes back
-    /// and those on hold. None while the thread gives them up, as a full one has
-    /// no room for another batch, but for the batch that writes a rollback.
+    /// and those on hold.
     fn chains_to_build_from(&self, thread_index: usize) -> impl Iterator<Item = usize> {
-        let leaving = self
-            .thread_plan
-            .chain_move
-            .map(|chain_move| chain_move.chain_index);
         let thread = &self.handler_threads[thread_index];
-        let takes_batches = match thread.lifetime {
-            Lifetime::Running => true,
-            Lifetime::GivingUpChains => thread.pending_rollback.is_some(),
-            Lifetime::OutOfMemory | Lifetime::WaitingForReplacement | Lifetime::Ended => false,
-        };
+        let takes_work = thread.takes_work();
         thread
             .chain_indexes
             .iter()
             .copied()
             .filter(move |&chain_index| {
-                takes_batches && Some(chain_index) != leaving && !self.is_paused(chain_index)
+                takes_work && !self.is_leaving(chain_index) && !self.is_paused(chain_index)
             })
     }
 

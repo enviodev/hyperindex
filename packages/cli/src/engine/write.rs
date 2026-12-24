@@ -491,11 +491,9 @@ impl IndexerState {
     /// Recorded when it starts, so a failing prune retries on the same
     /// interval instead of on every write. None starts beside a rollback,
     /// which reads the history it deletes from: the next write picks it again.
-    fn start_prune(&mut self, lent: &Lent, run: PruneRun) -> u32 {
-        let is_rollback_reading = self
-            .chains
-            .iter()
-            .any(|chain| chain.reorg.holds_handler_thread());
+    pub(super) fn start_prune(&mut self, lent: &Lent, run: PruneRun) -> u32 {
+        let is_rollback_reading = (0..self.handler_threads.len())
+            .any(|thread_index| self.is_held_by_rollback(thread_index));
         if is_rollback_reading || (run.entities.is_empty() && !run.checkpoints) {
             return 0;
         }

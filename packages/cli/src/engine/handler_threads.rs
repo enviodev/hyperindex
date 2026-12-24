@@ -163,6 +163,7 @@ impl IndexerState {
         {
             Some(full_index) => {
                 self.handler_threads[full_index].lifetime = Lifetime::Running;
+                self.start_contract_registers(full_index);
                 self.kick_handler_thread(lent, full_index);
             }
             None => self.fail(lent, Failure::new(CANNOT_MOVE_MESSAGE, None)),
@@ -404,6 +405,11 @@ impl IndexerState {
                 || self.handler_threads[to_thread_index]
                     .pending_rollback
                     .is_some()
+                // One to load again reads the history a prune deletes from.
+                || (self.handler_threads[from_thread_index]
+                    .pending_rollback
+                    .is_some()
+                    && self.commits.writer.is_pruning())
             {
                 return;
             }
@@ -418,6 +424,7 @@ impl IndexerState {
             Lifetime::GivingUpChains => {
                 thread.is_idle()
                     && thread.pending_rollback.is_none()
+                    && !self.is_registering_contracts(thread_index)
                     && !thread
                         .chain_indexes
                         .iter()
@@ -485,10 +492,9 @@ impl IndexerState {
         }
     }
 
-    /// Hands the leaving chain over once storage holds everything run of it.
-    /// Once the chain has nothing unwritten. A thread that is given up or ran
-    /// out of memory ends the move: all its chains go, from where they are
-    /// after what was cut off.
+    /// Hands the leaving chain over once storage holds everything run of it. A
+    /// thread given up or out of memory ends the move: its chains go on from
+    /// where they are after what was cut off.
     fn finish_chain_move(&mut self, lent: &Lent) {
         let Some(ChainMove {
             chain_index,
@@ -503,17 +509,29 @@ impl IndexerState {
             && self.handler_threads[to_thread_index].is_running())
         {
             self.thread_plan.chain_move = None;
+            // It left the chain out until now.
+            self.start_contract_register(chain_index);
+            self.kick_handler_thread(lent, from_thread_index);
             return;
         }
         // A batch being built has no checkpoints yet, and may hold the chain.
         if self.handler_threads[from_thread_index].next_batch == NextBatch::Building
             || self.commits.ids.has_unwritten(chain_id)
+            || self.chains[chain_index].fetch.is_registering_contracts()
         {
             return;
         }
         self.thread_plan.chain_move = None;
         self.move_chain(lent, chain_index, to_thread_index);
+        self.start_contract_register(chain_index);
         self.kick_handler_thread(lent, to_thread_index);
+    }
+
+    /// Its thread takes nothing more of it on.
+    pub(super) fn is_leaving(&self, chain_index: usize) -> bool {
+        self.thread_plan
+            .chain_move
+            .is_some_and(|chain_move| chain_move.chain_index == chain_index)
     }
 
     fn move_chain(&mut self, lent: &Lent, chain_index: usize, to_thread_index: usize) {

@@ -44,13 +44,14 @@ const TARGET_ITEMS: u32 = 5_000;
 
 impl IndexerState {
     /// Starts a run over the chain's backlog, unless one is in flight, the
-    /// backlog is empty, the run stopped, a reorg takes the chain back or its
-    /// thread is out of memory.
+    /// backlog is empty, the run stopped, a reorg takes the chain back, or it is
+    /// to leave its thread.
     pub(super) fn start_contract_register(&mut self, chain_index: usize) {
         let thread_index = self.handler_thread_of(chain_index);
         let thread = &self.handler_threads[thread_index];
         let is_paused = self.is_paused(chain_index)
-            || thread.has_run_out_of_memory()
+            || !thread.takes_work()
+            || self.is_leaving(chain_index)
             || (self.runs_one_thing_at_a_time(thread_index)
                 && !(thread.is_idle() && !self.is_registering_contracts(thread_index)));
         let chain_state = &mut self.chains[chain_index];

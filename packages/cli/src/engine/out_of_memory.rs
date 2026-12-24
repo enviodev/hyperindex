@@ -26,6 +26,11 @@ const GROWS_BY: u32 = 8;
 
 pub(super) const CANNOT_MOVE_MESSAGE: &str = "The handlers ran out of memory. Give the indexer more memory, or keep less in entities, effect results and variables of the handler files, and start it again.";
 
+const ROLLBACK_MESSAGE: &str = "The rows a reorg brings back need more memory than there is. Give the indexer more memory, and start it again.";
+/// How often loading a rollback again may run out of memory. It can't be done in
+/// smaller parts, but the first thread may have been full of something else.
+const ROLLBACK_REPEATS: u32 = 2;
+
 fn block_message(block_number: i64) -> String {
     format!(
         "Block {block_number} needs more memory than there is, even with no other block beside it. Keep less in memory in the handlers that run on it, or give the indexer more memory, and start it again."
@@ -59,6 +64,16 @@ impl IndexerState {
                     self.fail(lent, Failure::new(CANNOT_MOVE_MESSAGE, None));
                 }
                 return;
+            }
+            let thread = &mut self.handler_threads[thread_index];
+            if thread.is_repeating_rollback
+                && let Some(rollback) = &mut thread.pending_rollback
+            {
+                rollback.repeats_out_of_memory += 1;
+                if rollback.repeats_out_of_memory == ROLLBACK_REPEATS {
+                    self.fail(lent, Failure::new(ROLLBACK_MESSAGE, None));
+                    return;
+                }
             }
             if thread_index == 0 {
                 self.tasks.push(Task::AbandonHandlers);
@@ -220,6 +235,8 @@ impl IndexerState {
             ),
             &json!({}),
         );
+        // What was fetched of it may have left the others no room.
+        self.plan_fetch(lent);
     }
 
     fn fail_on_block(&mut self, lent: &Lent, chain_index: usize, block_number: i64) {
