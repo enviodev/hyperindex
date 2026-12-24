@@ -9,7 +9,9 @@ use serde_json::json;
 
 use super::commit_executor::{frontier_to_js, frontier_to_storage, storage_sequence};
 use super::host::{ChainBlock, HostAnswer, HostRequest, ProgressedChain};
-use super::rollback::{LoadRollback, ProgressDiff, RollbackRead, RollbackReadDone};
+use super::rollback::{
+    LoadRollback, ProgressDiff, RollbackLoadedFor, RollbackRead, RollbackReadDone,
+};
 use super::tasks::{Failure, Outcome};
 use super::{Engine, TaskError, TaskResult};
 use crate::js_number::{chain_id_from_js, u64_to_js};
@@ -132,8 +134,7 @@ impl Engine {
 
     pub(super) fn load_rollback(self: &Arc<Self>, load: LoadRollback) {
         let engine = self.clone();
-        let (chain_index, thread_index) = (load.chain_index, load.thread_index);
-        let is_repeated = load.is_repeated;
+        let (thread_index, loaded_for) = (load.thread_index, load.loaded_for);
         self.launch(async move {
             let loaded = match engine.ask_to_load_rollback(load).await {
                 // Loaded again on the thread that takes the chains over. Told
@@ -145,15 +146,12 @@ impl Engine {
                 }
                 loaded => loaded,
             };
-            let cancelled_at = engine.clock.wall_ms();
-            engine.report_rollback(loaded, |()| {
-                if is_repeated {
+            engine.report_rollback(loaded, |()| match loaded_for {
+                RollbackLoadedFor::ReorgOf { chain_index } => {
+                    Outcome::RollbackLoaded { chain_index }
+                }
+                RollbackLoadedFor::ThreadThatTakesItOver => {
                     Outcome::RollbackRepeated { thread_index }
-                } else {
-                    Outcome::RollbackLoaded {
-                        chain_index,
-                        cancelled_at,
-                    }
                 }
             });
         });

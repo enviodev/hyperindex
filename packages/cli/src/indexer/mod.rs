@@ -209,22 +209,20 @@ impl UnboundServer {
         let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
         let run_stopped = self.routes.readings.run_stopped();
         let (routes, logger) = (self.routes, self.logger);
-        napi::bindgen_prelude::within_runtime_if_available(|| {
-            tokio::spawn(async move {
-                let stopped = async {
-                    tokio::select! {
-                        _ = stopped => {}
-                        () = run_stopped => {}
-                    }
-                };
-                if let Err(error) = http::serve(listener, routes, stopped).await {
-                    logger.log(
-                        Level::ERROR,
-                        "The indexer server stopped serving.",
-                        &json!({ "err": error.to_string() }),
-                    );
+        crate::addon_runtime::handle().spawn(async move {
+            let stopped = async {
+                tokio::select! {
+                    _ = stopped => {}
+                    () = run_stopped => {}
                 }
-            })
+            };
+            if let Err(error) = http::serve(listener, routes, stopped).await {
+                logger.log(
+                    Level::ERROR,
+                    "The indexer server stopped serving.",
+                    &json!({ "err": error.to_string() }),
+                );
+            }
         });
         Ok(Server {
             port,

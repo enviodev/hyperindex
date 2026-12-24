@@ -8,12 +8,13 @@ use std::ops::Range;
 
 use super::batch::Batch;
 use super::checkpoints::SafeCheckpointTracking;
-use super::commits::{BatchCommit, CheckpointIds, Commit, CommitQueue, Sequence, StagedPart};
+use super::commits::{
+    BatchCommit, CheckpointIds, Commit, CommitQueue, PendingRollback, Sequence, StagedPart,
+};
 use super::handler_threads::ThreadPlan;
 use super::host::RuntimeActivity;
 use super::process::{HandlerThread, RunStep};
 use super::prune::PruneSchedule;
-use super::rollback::RolledBack;
 use super::tasks::{Lent, Tasks};
 use super::write::Writer;
 use crate::fetching::chain::{Chain, FetchCounters, ProcessingFacts};
@@ -67,7 +68,7 @@ pub(crate) enum Reorg {
     /// The chains are rewound; JavaScript loads what the rollback restores.
     LoadingRollbackInJavaScript {
         started_ms: f64,
-        rolled_back: Box<RolledBack>,
+        rollback: Box<PendingRollback>,
     },
 }
 

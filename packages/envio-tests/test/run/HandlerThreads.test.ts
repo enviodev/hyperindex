@@ -254,6 +254,16 @@ describe("Handlers of chains that share no entity", () => {
     assert.match(output, /handlers run on no more threads than now.*this file loads on the main thread only/s);
     assert.doesNotMatch(output, /the thread that failed to load goes on/);
   });
+
+  it("all run on the main thread, with a warning, when they never finish loading on another", async () => {
+    const { exitCode, rows, output } = await runAndRead({
+      ENVIO_DEV_HANDLER_THREADS: "2",
+      TEST_WORKER_FAILURE: "waiting",
+    });
+    assert.equal(exitCode, 0, output);
+    assert.deepEqual(placement(rows), { chains: everyBlock, processes: 1, threads: 1 }, output);
+    assert.match(output, /handlers run on no more threads than now.*still loading after \d+ seconds/s);
+  });
 });
 
 describe("A handler on a thread beside the main one", () => {

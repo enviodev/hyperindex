@@ -22,8 +22,6 @@ pub(crate) struct RollbackWrite {
 
 pub(crate) struct EffectCacheWrite {
     pub table: String,
-    /// The first write to a cache creates its table.
-    pub create: bool,
     pub rows: Arena,
 }
 

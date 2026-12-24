@@ -179,8 +179,8 @@ let recordInvalidation = (inMemTable: effectCacheInMemTable) => {
   inMemTable.stats.invalidationsCount = inMemTable.stats.invalidationsCount +. 1.
 }
 
-let commitCacheCount = (inMemTable: effectCacheInMemTable, ~count) => {
-  inMemTable.stats.cacheCount = count
+let addToCacheCount = (inMemTable: effectCacheInMemTable, ~rows) => {
+  inMemTable.stats.cacheCount = inMemTable.stats.cacheCount + rows
   inMemTable.stats.hasCache = true
 }
 
@@ -229,10 +229,8 @@ let toMetrics = (self: t): array<HostCounters.effectMetrics> => {
 }
 
 // Get, or lazily create, the in-mem table for an (effect, scope). On first
-// creation the rate-limit window is built from the effect config and any
-// matching unregistered cache count is consumed. A table recreated after a
-// rollback keeps its surviving stats and rate-limit window because the table
-// object itself survives: only its cache is cleared.
+// creation any matching unregistered cache count is consumed. A rollback only
+// clears a table's cache, so its stats go on.
 let getTable = (self: t, ~effect: Internal.effect, ~scope: Internal.chainScope) => {
   let tableName = Internal.EffectCache.toTableName(~effectName=effect.name, ~scope)
   switch self.tables->Utils.Dict.dangerouslyGetNonOption(tableName) {

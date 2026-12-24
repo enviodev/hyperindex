@@ -102,9 +102,6 @@ type t = {
   // per-chain ones.
   mutable entities: EntityTables.t,
   effectState: EffectState.t,
-  // The effect cache tables the storage holds, by table name, each with the
-  // row count read at startup plus what this process has written since.
-  storedEffectCaches: dict<Persistence.effectCacheRecord>,
   // The effects any run registered and what their deliveries start from, as
   // storage held them when the run started.
   resumedEffects: StorageClient.resumedEffects,
@@ -172,7 +169,6 @@ let make = (
   ~scriptedSources: array<Core.scriptedSource>=[],
   ~sourceTiming: Runtime.nativeTiming={},
   ~committedFrontier=Frontier.empty(),
-  ~storedEffectCaches=Dict.make(),
   ~resumedEffects: StorageClient.resumedEffects={effects: [], pending: [], rollbackBoundaries: []},
   ~onError: ErrorHandling.t => unit,
   ~onExit,
@@ -218,7 +214,6 @@ let make = (
     startRuntime: Some(startRuntime),
     entities: EntityTables.make(config.userEntities->EntityTables.crossChain),
     effectState: EffectState.make(~clock, ~runtime=indexer),
-    storedEffectCaches,
     resumedEffects,
     stageBatch: Storage.makeStager(indexer),
     rollbackForHandlers: None,
@@ -301,7 +296,6 @@ let makeFromDbState = (
     ->ignore
   })
 
-  let storedEffectCaches = indexer->Indexer.storedEffectCaches->Storage.effectCacheRecordsOf
   let state = make(
     ~config,
     ~logger,
@@ -319,7 +313,6 @@ let makeFromDbState = (
     ~onStaged?,
     ~onCommitted?,
     ~committedFrontier=indexer->Indexer.committedFrontier,
-    ~storedEffectCaches,
     ~resumedEffects=indexer->Indexer.resumedEffects,
     ~onError,
     ~onExit,
@@ -327,8 +320,14 @@ let makeFromDbState = (
     ~isMainThread?,
     ~clock,
   )
-  storedEffectCaches->Utils.Dict.forEach(({effectName, count, scope}) => {
-    state.effectState->EffectState.setUnregisteredCacheCount(~effectName, ~scope, ~count)
+  indexer
+  ->Indexer.storedEffectCaches
+  ->Array.forEach(({effectName, ?chainId, rows}) => {
+    let scope = switch chainId {
+    | Some(chainId) => Internal.Chain(chainId)
+    | None => CrossChain
+    }
+    state.effectState->EffectState.setUnregisteredCacheCount(~effectName, ~scope, ~count=rows)
   })
   state
 }
@@ -420,7 +419,6 @@ let eachEntityTable = (
   )
 }
 let effectState = (state: t) => state.effectState
-let storedEffectCaches = (state: t) => state.storedEffectCaches
 let committedFrontier = (state: t) => state.committedFrontier
 let startHandlerThread = (state: t, ~threadIndex) => state.startHandlerThread(~threadIndex)
 let writtenBlocks = (state: t) => state.writtenBlocks

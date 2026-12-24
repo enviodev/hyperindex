@@ -61,12 +61,13 @@ fn most_threads(chain_count: usize, memory_bytes: f64) -> usize {
     chain_count.min(by_memory).max(1)
 }
 
-/// What each of `thread_count` heaps may take. A test forces more threads
-/// than the memory is for, and they still need this much to run.
+/// What each of `thread_count` heaps may take to begin with: it grows past it
+/// while there is memory. A thread is there beside the main one's heap even
+/// when only one at a time runs handlers.
 fn heap_bytes(thread_count: usize, memory_bytes: f64) -> f64 {
     #[expect(clippy::cast_precision_loss, reason = "a handful of threads")]
-    let share = memory_bytes / thread_count as f64;
-    HEAPS_PART * share.max(MEMORY_PER_THREAD_BYTES)
+    let heap_count = thread_count.max(2) as f64;
+    HEAPS_PART * memory_bytes / heap_count
 }
 
 /// What the handler files registered on a thread, for every chain.
@@ -151,9 +152,14 @@ impl Indexer {
             Some(_) if !self.is_realtime() => threads.most,
             _ => 1,
         };
+        let heap_bytes = heap_bytes(threads.most, memory_bytes);
         Ok(HandlerThreadPlan {
             count_at_start: u32::try_from(count_at_start).unwrap_or(1),
-            heap_bytes: heap_bytes(threads.most, memory_bytes),
+            // A test forces more threads than the memory is for.
+            heap_bytes: match by_test {
+                Some(_) => heap_bytes.max(HEAPS_PART * MEMORY_PER_THREAD_BYTES),
+                None => heap_bytes,
+            },
         })
     }
 
@@ -373,9 +379,9 @@ mod tests {
                 heap_bytes(1, 4. * GB),
                 heap_bytes(3, 4. * GB),
                 heap_bytes(3, 24. * GB),
-                heap_bytes(2, 0.1 * GB),
+                heap_bytes(1, 0.5 * GB),
             ],
-            [3. * GB, GB, 6. * GB, 0.75 * GB]
+            [1.5 * GB, GB, 6. * GB, 0.1875 * GB]
         );
     }
 }

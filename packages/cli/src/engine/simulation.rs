@@ -17,17 +17,18 @@ use futures_util::future::BoxFuture;
 use proptest::prelude::*;
 
 use super::ProcessingSettings;
+use super::TaskError;
 use super::batch::{self, ChainBeforeBatch};
 use super::commit_executor::PreparedWrite;
 use super::commits::{BatchCommit, ChainMeta, CheckpointIds, Commit, Frontier, Sequence};
 use super::contract_register::{ContractRegisterRan, ContractRegisterRun, Registered};
 use super::handler_threads::ChainMove;
 use super::history::HistoryPolicy;
-use super::process::{
-    BatchRun, HandlerThread, HandlersRan, Lifetime, RanBatch, RunStep, Unfinished,
-};
+use super::process::{BatchRun, HandlerThread, HandlersRan, Lifetime, RanBatch, RunStep};
 use super::prune::PrunableEntity;
-use super::rollback::{LoadRollback, ProgressDiff, RollbackRead, RollbackReadDone};
+use super::rollback::{
+    LoadRollback, ProgressDiff, RollbackLoadedFor, RollbackRead, RollbackReadDone,
+};
 use super::state::{ChainStart, ChainState, IndexerState, QueuedCommit, Reorg};
 use super::tasks::{Lent, Outcome, Task};
 use super::write::{PruneRun, WriteAttempt, WriteFailure, WritePayload, Writer, Written};
@@ -837,7 +838,7 @@ impl Simulation {
                 let thread_index = run.thread_index;
                 self.tell(Outcome::BatchRan {
                     thread_index,
-                    ran: RanBatch::Unfinished(Unfinished::Stopped),
+                    ran: RanBatch::Stopped,
                 });
             }
             Task::TellFailed(failure) => {
@@ -981,6 +982,9 @@ impl Simulation {
             Task::LoadRollback(load) => {
                 self.assert_none_out("the load of a rollback", |task| {
                     matches!(task, Outstanding::Prune(_))
+                        || is_batch_of(task, load.thread_index)
+                        || matches!(task, Outstanding::BuildBatch { thread_index, .. }
+                            if *thread_index == load.thread_index)
                 });
                 Outstanding::LoadRollback(load)
             }
@@ -1037,7 +1041,7 @@ impl Simulation {
             Task::RunContractRegister(run) => {
                 self.assert_none_out("a contractRegister run", |task| {
                     matches!(task, Outstanding::LoadRollback(load)
-                        if load.is_repeated && load.thread_index == run.thread_index)
+                        if load.loaded_for == RollbackLoadedFor::ThreadThatTakesItOver && load.thread_index == run.thread_index)
                 });
                 Outstanding::RunContractRegister(run)
             }
@@ -1145,6 +1149,17 @@ impl Simulation {
             ),
             "handed a batch to a thread that ended"
         );
+        if let Some(rollback) = &run.rollback {
+            let decided: BTreeSet<u64> = run.batch.history.iter().map(|&(id, _)| id).collect();
+            assert!(
+                rollback
+                    .floors
+                    .checkpoints
+                    .keys()
+                    .all(|id| decided.contains(id)),
+                "a batch writes rows a rollback restored of a chain it decided no history for"
+            );
+        }
         if let Some(rollback) = &run.rollback
             && !self.out_of_memory.contains(&run.thread_index)
         {
@@ -1397,15 +1412,13 @@ impl Simulation {
                         .or_default()
                         .extend(load.bounds.keys());
                 }
-                if load.is_repeated {
-                    Outcome::RollbackRepeated {
+                match load.loaded_for {
+                    RollbackLoadedFor::ReorgOf { chain_index } => {
+                        Outcome::RollbackLoaded { chain_index }
+                    }
+                    RollbackLoadedFor::ThreadThatTakesItOver => Outcome::RollbackRepeated {
                         thread_index: load.thread_index,
-                    }
-                } else {
-                    Outcome::RollbackLoaded {
-                        chain_index: load.chain_index,
-                        cancelled_at: self.now_ms,
-                    }
+                    },
                 }
             }
             Outstanding::RanOutOfMemory { thread_index } => {
@@ -1460,7 +1473,7 @@ impl Simulation {
             }
             Outstanding::RunContractRegister(run) => {
                 let result = if self.out_of_memory.contains(&run.thread_index) {
-                    Err(Unfinished::OutOfMemory)
+                    Err(TaskError::OutOfMemory)
                 } else {
                     let blocks = blocks_registered(&run, how);
                     Ok(Registered {
@@ -1803,11 +1816,11 @@ fn starts_no_thread_without_memory_or_processors_to_spare() {
         [
             threads_with(ResourceUse {
                 memory: 0.6,
-                processors: 0.
+                ..ResourceUse::default()
             }),
             threads_with(ResourceUse {
-                memory: 0.,
-                processors: 0.95
+                processors: 0.95,
+                ..ResourceUse::default()
             }),
         ],
         [1, 1]
@@ -1855,6 +1868,8 @@ fn a_thread_that_filled_its_heap_makes_room_for_a_new_one() {
     simulation.step_until("two threads", |simulation| {
         simulation.state.handler_threads.len() == 2
     });
+    // Long enough ago that the next one is worth its start.
+    simulation.state.handler_threads[1].started_ms = -60_000.;
     simulation.state.handler_threads[1].heap_use = 0.8;
     simulation.resources.memory = 0.75;
     simulation.step_until("the full thread ended", |simulation| {
@@ -1873,6 +1888,46 @@ fn a_thread_that_filled_its_heap_makes_room_for_a_new_one() {
             .collect::<Vec<_>>(),
         [40, 40, 40]
     );
+}
+
+// Its handler files alone fill it, and those of the next one would too.
+#[test]
+fn a_thread_full_right_after_its_start_is_not_replaced() {
+    let mut simulation = three_chains();
+    simulation.step_until("two threads", |simulation| {
+        simulation.state.handler_threads.len() == 2
+    });
+    simulation.state.handler_threads[1].heap_use = 0.8;
+    simulation.resources.memory = 0.75;
+    simulation.step_until("the full thread ended", |simulation| {
+        simulation.lifetimes()[1] == Lifetime::Ended
+    });
+    simulation.resources.memory = 0.4;
+    simulation.settle();
+    assert_eq!(
+        (
+            simulation.lifetimes(),
+            (0..3).map(|index| simulation.held(index).0).collect(),
+        ),
+        (vec![Lifetime::Running, Lifetime::Ended], vec![40, 40, 40])
+    );
+}
+
+#[test]
+fn a_heap_that_may_still_grow_leaves_what_is_kept_as_it_is() {
+    let mut simulation = three_chains();
+    simulation.step_until("two threads", |simulation| {
+        simulation.state.handler_threads.len() == 2
+    });
+    simulation.state.handler_threads[1].heap_use = 0.95;
+    let mut kept_at = |memory: f64, heap_growth: f64| -> usize {
+        simulation.resources.memory = memory;
+        simulation.resources.heap_growth = heap_growth;
+        simulation.decide(IndexerState::review_handler_threads);
+        simulation.state.in_memory_objects_per_thread(1_000)
+    };
+    // A small container has no room for what a heap grows by.
+    assert_eq!((kept_at(0.4, 0.1), kept_at(0.4, 0.5)), (500, 100));
 }
 
 #[test]
@@ -2173,7 +2228,7 @@ fn a_rollback_is_loaded_again_once_no_prune_runs() {
         if is_pruning {
             simulation.state.commits.writer = Writer::pruning_after_write();
         }
-        let is_loaded_again = |task: &Outstanding| matches!(task, Outstanding::LoadRollback(load) if load.is_repeated);
+        let is_loaded_again = |task: &Outstanding| matches!(task, Outstanding::LoadRollback(load) if load.loaded_for == RollbackLoadedFor::ThreadThatTakesItOver);
         simulation.settle_but(|task| is_fetch_of(task, 0) || is_loaded_again(task));
         simulation.outstanding.iter().any(is_loaded_again)
     };
@@ -2278,6 +2333,116 @@ fn a_block_that_never_fits_ends_a_run_in_realtime_once_the_others_are_at_their_e
             simulation.exits,
         ),
         (true, vec![44, 50, 50], 1, 0)
+    );
+}
+
+// What the other thread ran cancelled the step the whole run was about to take,
+// and no more blocks arrive to wake the first.
+#[test]
+fn a_thread_held_for_a_step_goes_on_once_another_ran_out_of_memory() {
+    let mut simulation = Simulation::new(Setup {
+        heights: vec![40, 40],
+        handler_threads: 2,
+        end_block: Some(60),
+        ..three_chains().setup
+    });
+    simulation.step_until("a chain on each of two threads", |simulation| {
+        let threads = chains_by_thread(simulation);
+        threads.len() == 2 && threads.iter().all(|chains| chains.len() == 1)
+    });
+    let other_chain = simulation.state.handler_threads[1].chain_indexes[0];
+    let own_chain = 1 - other_chain;
+    let is_held = |task: &Outstanding| is_batch_of(task, 1);
+    simulation.step_until("the other chain's last batch", |simulation| {
+        let is_last = simulation.state.chains[other_chain].processing_block_number == 40;
+        is_last && simulation.outstanding.iter().any(is_held)
+    });
+    simulation.settle_but(is_held);
+    simulation.state.chains[other_chain].is_progress_at_head = true;
+    simulation.grow(own_chain, 41);
+    simulation.settle_but(is_held);
+    let phase = simulation.state.phase;
+    simulation.grow(own_chain, 60);
+    simulation.settle_but(is_held);
+    simulation.run_out_of_memory(1);
+    simulation.settle();
+    assert_eq!(
+        (
+            phase,
+            simulation.held(own_chain).0,
+            simulation.held(other_chain).0,
+        ),
+        (super::state::Phase::CaughtUp, 60, 40)
+    );
+}
+
+// The batch of the other chain takes the first rollback along.
+#[test]
+fn a_rollback_goes_with_another_chain_s_batch_while_its_chain_has_a_second_reorg() {
+    let mut simulation = Simulation::new(Setup {
+        heights: vec![10, 10],
+        handler_threads: 1,
+        max_reorg_depth: 5,
+        ..three_chains().setup
+    });
+    simulation.settle();
+    let is_fetch = |task: &Outstanding| is_fetch_of(task, 0);
+    simulation.run(Event::Fork { chain: 0, depth: 2 });
+    simulation.answer_until_depth_search(0);
+    simulation.settle_but(is_fetch);
+    simulation.run(Event::Fork { chain: 0, depth: 4 });
+    simulation.answer_until_depth_search(0);
+    simulation.grow(1, 20);
+    simulation.settle_but(|task| matches!(task, Outstanding::FindReorgDepth { .. }));
+    let before = (simulation.held(0).0, simulation.held(1).0);
+    simulation.settle();
+    assert_eq!((before.1, simulation.held(1).0), (20, 20));
+}
+
+// With no other thread to be had, the rollback goes to one that runs batches of
+// its own chains, whose rows would be staged with those it restores.
+#[test]
+fn a_rollback_is_loaded_again_once_the_thread_has_run_its_batches() {
+    let mut simulation = Simulation::new(Setup {
+        heights: vec![40, 40],
+        handler_threads: 2,
+        max_reorg_depth: 5,
+        ..three_chains().setup
+    });
+    simulation.step_until("a chain on each of two threads", |simulation| {
+        let threads = chains_by_thread(simulation);
+        threads.len() == 2 && threads.iter().all(|chains| chains.len() == 1)
+    });
+    let rolled_back = simulation.state.handler_threads[1].chain_indexes[0];
+    let other = 1 - rolled_back;
+    simulation.step_until("the reorg window", |simulation| {
+        simulation.state.is_in_reorg_threshold()
+    });
+    simulation.settle_but(|task| is_batch_of(task, 0));
+    simulation.run(Event::Fork {
+        chain: rolled_back,
+        depth: 1,
+    });
+    simulation.answer_until_depth_search(rolled_back);
+    simulation.settle_but(|task| is_batch_of(task, 0) || is_fetch_of(task, rolled_back));
+    let is_ready = (
+        simulation.state.handler_threads[1]
+            .pending_rollback
+            .is_some(),
+        simulation.state.handler_threads[0].is_idle(),
+    );
+    simulation.tell(Outcome::HandlerThreadRefused);
+    simulation.has_refused_a_thread = true;
+    simulation.run_out_of_memory(1);
+    simulation.settle_but(|task| is_batch_of(task, 0));
+    simulation.settle();
+    assert_eq!(
+        (
+            is_ready,
+            simulation.held(rolled_back).0,
+            simulation.held(other).0,
+        ),
+        ((true, false), 41, 40)
     );
 }
 

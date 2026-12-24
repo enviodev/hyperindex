@@ -15,6 +15,9 @@ pub(crate) const FULL_MEMORY: f64 = 0.85;
 pub(crate) struct ResourceUse {
     pub(crate) memory: f64,
     pub(crate) processors: f64,
+    /// What a full heap that gets more takes on top (`heap_guard`): infinite
+    /// when the memory in use can't be read, as then none gets more.
+    pub(crate) heap_growth: f64,
 }
 
 pub(crate) struct ProcessResources {
@@ -35,9 +38,7 @@ impl ProcessResources {
     pub(crate) fn new(memory_limit_bytes: f64) -> ProcessResources {
         ProcessResources {
             memory_limit_bytes,
-            // Knows a container's quota.
-            processors: std::thread::available_parallelism()
-                .map_or(1., |count| u32::try_from(count.get()).map_or(1., f64::from)),
+            processors: available_processors(),
             last_read: Mutex::new(LastRead {
                 used: ResourceUse::default(),
                 memory_at_ms: f64::NEG_INFINITY,
@@ -58,8 +59,12 @@ impl ProcessResources {
         let mut last = self.last_read.lock();
         if now_ms - last.memory_at_ms >= MEMORY_INTERVAL_MS {
             last.memory_at_ms = now_ms;
-            last.used.memory =
-                used_memory_bytes().map_or(0., |used| used / self.memory_limit_bytes);
+            let used_bytes = used_memory_bytes();
+            last.used.memory = used_bytes.map_or(0., |used| used / self.memory_limit_bytes);
+            last.used.heap_growth = match used_bytes {
+                Some(_) => heap_growth(self.memory_limit_bytes),
+                None => f64::INFINITY,
+            };
         }
         let elapsed_ms = now_ms - last.processors_at_ms;
         if elapsed_ms >= PROCESSORS_INTERVAL_MS {
@@ -74,12 +79,20 @@ impl ProcessResources {
     }
 }
 
-/// Whether the process still uses less than is full with this much more, of
-/// the memory it may use. False when what it uses can't be read.
-pub(crate) fn has_memory_for(more_bytes: usize, memory_bytes: f64) -> bool {
+/// What a heap at its limit gets more of at once.
+pub(crate) const HEAP_GROWTH_BYTES: usize = 256 * 1024 * 1024;
+
+fn heap_growth(memory_bytes: f64) -> f64 {
     #[expect(clippy::cast_precision_loss, reason = "a few hundred megabytes")]
-    let more_bytes = more_bytes as f64;
-    used_memory_bytes().is_some_and(|used| used + more_bytes < FULL_MEMORY * memory_bytes)
+    let growth_bytes = HEAP_GROWTH_BYTES as f64;
+    growth_bytes / memory_bytes
+}
+
+/// Whether the process still uses less than is full once a heap got more. False
+/// when what it uses can't be read.
+pub(crate) fn has_memory_for_heap_growth(memory_bytes: f64) -> bool {
+    used_memory_bytes()
+        .is_some_and(|used| used / memory_bytes + heap_growth(memory_bytes) < FULL_MEMORY)
 }
 
 /// The memory only this process holds: what counts against a container's
@@ -106,6 +119,47 @@ fn used_memory_bytes() -> Option<f64> {
     None
 }
 
+/// Unlike `available_parallelism`, which rounds a container's quota down to
+/// whole ones and up to one, so that half of one would never read as full.
+fn available_processors() -> f64 {
+    let read = |file: &str| std::fs::read_to_string(format!("/sys/fs/cgroup/{file}")).ok();
+    let quota = read("cpu.max")
+        .or_else(|| {
+            let quota = read("cpu/cpu.cfs_quota_us")?;
+            Some(format!("{quota} {}", read("cpu/cpu.cfs_period_us")?))
+        })
+        .and_then(|text| quota_in_processors(&text));
+    usable_processors().min(quota.unwrap_or(f64::INFINITY))
+}
+
+/// Those the process may run on, whatever its quota of their time.
+#[cfg(target_os = "linux")]
+fn usable_processors() -> f64 {
+    // SAFETY: a set of processors is bits, for which all zeroes is valid, and
+    // the call only fills the one it is given.
+    let count = unsafe {
+        let mut usable: libc::cpu_set_t = std::mem::zeroed();
+        libc::sched_getaffinity(0, size_of::<libc::cpu_set_t>(), &raw mut usable);
+        libc::CPU_COUNT(&usable)
+    };
+    f64::from(count.max(1))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn usable_processors() -> f64 {
+    std::thread::available_parallelism()
+        .map_or(1., |count| u32::try_from(count.get()).map_or(1., f64::from))
+}
+
+/// From the microseconds of processor time each period gives: `50000 100000`
+/// is half a processor. None without a limit (`max`, or -1 in cgroup v1).
+fn quota_in_processors(quota_and_period: &str) -> Option<f64> {
+    let mut numbers = quota_and_period.split_whitespace();
+    let quota: f64 = numbers.next()?.parse().ok()?;
+    let period: f64 = numbers.next()?.parse().ok()?;
+    (quota > 0. && period > 0.).then_some(quota / period)
+}
+
 #[cfg(unix)]
 fn used_processor_seconds() -> f64 {
     // SAFETY: getrusage only fills the struct it is given, for which all
@@ -123,4 +177,23 @@ fn used_processor_seconds() -> f64 {
 #[cfg(not(unix))]
 fn used_processor_seconds() -> f64 {
     0.
+}
+
+#[cfg(test)]
+mod tests {
+    use super::quota_in_processors;
+
+    #[test]
+    fn reads_parts_of_a_processor() {
+        assert_eq!(
+            [
+                "50000 100000\n",
+                "150000\n 100000\n",
+                "max 100000\n",
+                "-1\n 100000\n",
+            ]
+            .map(quota_in_processors),
+            [Some(0.5), Some(1.5), None, None]
+        );
+    }
 }

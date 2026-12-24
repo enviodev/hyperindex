@@ -2,7 +2,7 @@
 // runs the handlers of the chains it is given (`HandlerThreads.res`).
 
 // What the main thread starts it with.
-type workerData = {runId: int, autoLoadFiles: array<string>}
+type workerData = {runId: int, autoLoadFiles: array<string>, loadTimeoutMs: int}
 
 // Told to the main thread.
 @tag("kind")
@@ -22,15 +22,15 @@ type port
 // Holds the thread open: nothing else does while its handlers wait for a batch.
 @send external holdOpen: port => unit = "ref"
 
-let run = async ({runId, autoLoadFiles}) => {
+let run = async ({runId, autoLoadFiles, loadTimeoutMs}) => {
   let shared = Core.getAddon()->Indexer.openSharedRun(runId)
   let logger = shared->Indexer.sharedLogger->Logger.flushedOnExit
   let isReady = ref(false)
   // Ends this thread, which ends the run.
   let fail = () => NodeJs.process->NodeJs.exitWithCode(Failure)
   // Exits, as what a handler file started can hold the thread open.
-  let failToLoad = exn => {
-    parentPort->postMessage(FailedToLoad({reason: exn->HandlerLoader.failureMessage}))
+  let failToLoad = reason => {
+    parentPort->postMessage(FailedToLoad({reason: reason}))
     logger->Logger.flush
     NodeJs.process->NodeJs.exitWithCode(Failure)
   }
@@ -39,8 +39,18 @@ let run = async ({runId, autoLoadFiles}) => {
       logger->Logger.errorWithExn("Unhandled promise rejection", reason)
       fail()
     } else {
-      failToLoad(reason)
+      failToLoad(reason->HandlerLoader.failureMessage)
     }
+  )
+  // A file can wait forever for what the main thread's copy of it holds, such
+  // as a lock, and the run may wait for this thread.
+  let loadTimeout = setTimeout(
+    () =>
+      failToLoad(
+        `they were still loading after ${(loadTimeoutMs / 1000)
+            ->Int.toString} seconds. Look for an \`await\` outside of the handlers that waits for something only one thread can have, such as a lock or a port.`,
+      ),
+    loadTimeoutMs,
   )
   switch {
     HandlerLoading.prepare(~logger, shared->Indexer.sharedConfig)
@@ -51,6 +61,7 @@ let run = async ({runId, autoLoadFiles}) => {
       ~indexer,
       ~autoLoadFiles,
     )
+    clearTimeout(loadTimeout)
     loaded->HandlerLoading.start(
       ~logger,
       ~indexer,
@@ -70,7 +81,7 @@ let run = async ({runId, autoLoadFiles}) => {
     isReady := true
     parentPort->holdOpen
     parentPort->postMessage(Ready({}))
-  | exception exn => failToLoad(exn)
+  | exception exn => failToLoad(exn->HandlerLoader.failureMessage)
   }
 }
 

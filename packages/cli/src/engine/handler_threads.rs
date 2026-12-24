@@ -13,7 +13,7 @@ use super::process::{HandlerThread, Lifetime, NextBatch};
 use super::state::IndexerState;
 use super::tasks::{Failure, Lent, Task};
 use crate::logger::Level;
-use crate::process_resources::FULL_MEMORY;
+use crate::process_resources::{FULL_MEMORY, ResourceUse};
 
 /// Full batches a chain needs waiting for another thread to take it over: less
 /// is done sooner than the move.
@@ -38,6 +38,9 @@ const GIVE_UP_AFTER_IDLE_MS: f64 = 60_000.;
 const GIVE_UP_FROM_MEMORY: f64 = FULL_MEMORY;
 /// Sooner than what it runs is cut off and has to run again.
 const GIVE_UP_FROM_HEAP: f64 = 0.75;
+/// A thread this full so soon after its start is given up without another one
+/// started for a while.
+const FILLED_UP_SOON_MS: f64 = 60_000.;
 /// Below this part of the memory, a heap at its limit gets a higher one
 /// (`heap_guard`), but for the main thread's: it keeps what the handlers left
 /// there, which a new thread needs room beside.
@@ -86,6 +89,15 @@ fn percent(part: f64) -> i64 {
     percent
 }
 
+fn can_heap_grow(lent: &Lent, thread_index: usize) -> bool {
+    let ResourceUse {
+        memory,
+        heap_growth,
+        ..
+    } = lent.resources;
+    thread_index > 0 && memory < FULL_HEAPS_GROW_BELOW_MEMORY && memory + heap_growth < FULL_MEMORY
+}
+
 impl HandlerThread {
     pub(super) fn is_running(&self) -> bool {
         self.lifetime == Lifetime::Running
@@ -105,8 +117,11 @@ impl IndexerState {
         let fullest_heap = self
             .handler_threads
             .iter()
-            .filter(|thread| thread.lifetime != Lifetime::Ended)
-            .map(|thread| thread.heap_use)
+            .enumerate()
+            .filter(|(index, thread)| {
+                thread.lifetime != Lifetime::Ended && !can_heap_grow(lent, *index)
+            })
+            .map(|(_, thread)| thread.heap_use)
             .fold(0., f64::max);
         self.thread_plan.memory_use = lent.resources.memory.max(fullest_heap);
         if self.stopped || self.run_step.is_some() {
@@ -321,6 +336,7 @@ impl IndexerState {
             return;
         }
         let is_replaceable = !self.thread_plan.cannot_start || self.running_handler_threads() > 1;
+        let has_other = self.running_handler_threads() > 1;
         if is_replaceable
             && let Some(full) = self
                 .handler_threads
@@ -328,9 +344,7 @@ impl IndexerState {
                 .enumerate()
                 .filter(|(_, thread)| thread.is_running())
                 .find(|&(index, ref thread)| {
-                    let can_grow =
-                        index > 0 && lent.resources.memory < FULL_HEAPS_GROW_BELOW_MEMORY;
-                    thread.heap_use >= GIVE_UP_FROM_HEAP && !can_grow
+                    thread.heap_use >= GIVE_UP_FROM_HEAP && !can_heap_grow(lent, index)
                 })
                 .map(|(_, thread)| thread)
         {
@@ -340,6 +354,10 @@ impl IndexerState {
                 "A thread running handlers has filled its memory, so its chains continue on another one. If this repeats, keep less in variables of the handler files, or give the indexer more memory.",
                 &json!({ "threadMemoryUsedPercent": percent(full.heap_use) }),
             );
+            // The next one would fill up as fast.
+            if has_other && lent.now_ms < full.started_ms + FILLED_UP_SOON_MS {
+                self.start_no_more_threads_for_now(lent);
+            }
             return;
         }
         if self.running_handler_threads() < 2 {
@@ -399,17 +417,33 @@ impl IndexerState {
                 self.start_handler_thread();
                 return;
             };
+            // One to load again reads the history a prune deletes from, and a
+            // batch would stage the rows it restores.
+            let has_rollback = self.handler_threads[from_thread_index]
+                .pending_rollback
+                .is_some();
             if self.is_held_by_rollback(to_thread_index)
-                // One to load again reads the history a prune deletes from.
-                || (self.handler_threads[from_thread_index]
-                    .pending_rollback
-                    .is_some()
-                    && self.commits.writer.is_pruning())
+                || (has_rollback
+                    && (self.commits.writer.is_pruning()
+                        || !self.handler_threads[to_thread_index].is_idle()))
             {
                 return;
             }
             self.empty_thread(lent, from_thread_index, to_thread_index);
         }
+    }
+
+    /// It loads the rollback of one that ran out of memory once its own batches
+    /// are done.
+    pub(super) fn is_to_take_over_a_rollback(&self, thread_index: usize) -> bool {
+        self.handler_threads
+            .iter()
+            .enumerate()
+            .any(|(from_thread_index, from)| {
+                from.lifetime == Lifetime::WaitingForReplacement
+                    && from.pending_rollback.is_some()
+                    && self.thread_to_go_on_on(from_thread_index) == Some(thread_index)
+            })
     }
 
     fn can_be_emptied(&self, lent: &Lent, thread_index: usize) -> bool {

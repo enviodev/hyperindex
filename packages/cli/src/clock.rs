@@ -79,15 +79,6 @@ impl Drop for Busy {
     }
 }
 
-/// On the runtime the caller is already in, else on the addon's, which is
-/// where a call from JavaScript lands.
-fn spawn_on_runtime(task: Task) {
-    match tokio::runtime::Handle::try_current() {
-        Ok(handle) => drop(handle.spawn(task)),
-        Err(_) => drop(napi::bindgen_prelude::spawn(task)),
-    }
-}
-
 /// Real time, for production. Monotonic, like the ReScript `Clock.real`: every
 /// reading is only compared with another from the same side.
 pub(crate) struct SystemClock {
@@ -143,7 +134,7 @@ impl Clock for SystemClock {
     }
 
     fn spawn(&self, task: Task) {
-        spawn_on_runtime(task);
+        drop(crate::addon_runtime::handle().spawn(task));
     }
 
     fn busy(&self) -> Busy {
@@ -480,7 +471,7 @@ impl Clock for VirtualClock {
             busy: self.busy.clone(),
         });
         self.busy.fetch_add(1, Ordering::SeqCst);
-        spawn_on_runtime(Box::pin(Tracked { task, state }));
+        drop(crate::addon_runtime::handle().spawn(Tracked { task, state }));
     }
 
     fn busy(&self) -> Busy {

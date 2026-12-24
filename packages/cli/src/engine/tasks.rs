@@ -205,11 +205,10 @@ pub(crate) enum Outcome {
         chain_index: usize,
         done: Box<super::rollback::RollbackReadDone>,
     },
-    /// JavaScript loaded what the rollback restores, at this wall time.
+    /// JavaScript loaded what the rollback restores.
     RollbackLoaded {
         /// The reorged chain.
         chain_index: usize,
-        cancelled_at: f64,
     },
     /// A thread loaded what a rollback before restores again.
     RollbackRepeated {
@@ -292,10 +291,7 @@ impl IndexerState {
             Outcome::RollbackRead { chain_index, done } => {
                 self.apply_rollback_read(lent, chain_index, *done);
             }
-            Outcome::RollbackLoaded {
-                chain_index,
-                cancelled_at,
-            } => self.end_rollback(lent, chain_index, cancelled_at),
+            Outcome::RollbackLoaded { chain_index } => self.end_rollback(lent, chain_index),
             Outcome::RollbackRepeated { thread_index } => {
                 self.repeated_rollback(lent, thread_index);
             }

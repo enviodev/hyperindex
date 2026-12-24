@@ -7,17 +7,14 @@ use std::sync::Arc;
 use super::contract_register::{ContractRegisterRan, ContractRegisterRun, Registered};
 use super::host::{HostAnswer, HostRequest};
 use super::tasks::Outcome;
-use super::{Engine, TaskError, TaskResult};
+use super::{Engine, TaskResult};
 use crate::js_number::u64_to_js;
 
 impl Engine {
     pub(super) fn run_contract_register(self: &Arc<Self>, run: ContractRegisterRun) {
         let engine = self.clone();
         self.launch(async move {
-            let result = engine
-                .ask_to_register(&run)
-                .await
-                .map_err(TaskError::into_unfinished);
+            let result = engine.ask_to_register(&run).await;
             engine.drive(Outcome::ContractRegisterRan(Box::new(
                 ContractRegisterRan { run, result },
             )));

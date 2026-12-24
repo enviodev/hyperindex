@@ -53,13 +53,16 @@ let typeCheck = async (~logger) =>
 let run = async (~logger, ~indexer) => {
   let config = Config.load()
   let autoLoadFiles = await getAutoLoadFiles(~config)
+  let loadStartedAt = Clock.real->Clock.readTimeRef
   let loaded = await HandlerLoading.load(~logger, ~indexer, ~autoLoadFiles)
+  let loadedInMs = Clock.real->Clock.secondsSince(loadStartedAt) *. 1000.
   let end = Promise.withResolvers()
   let threads = await HandlerThreads.make(
     ~indexer,
     ~logger,
     ~config,
     ~autoLoadFiles,
+    ~loadedInMs,
     ~onThreadEnd=code =>
       code === 1 ? end.resolve(false) : NodeJs.process->NodeJs.exitWithRawCode(code),
   )

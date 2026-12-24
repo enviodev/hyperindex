@@ -285,3 +285,32 @@ fn promises_outlive_the_thread_they_were_made_on() {
         violations.join("\n")
     );
 }
+
+/// See `addon_runtime::handle`.
+#[test]
+fn only_one_place_asks_napi_for_its_runtime() {
+    let source_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let borrows = [
+        concat!("within_runtime_", "if_available"),
+        concat!("bindgen_prelude::", "spawn("),
+        concat!("bindgen_prelude::", "block_on("),
+        concat!("bindgen_prelude::", "spawn_blocking("),
+    ];
+    let mut violations = Vec::new();
+    for file in rust_files_under(&source_root) {
+        if file.ends_with("addon_runtime.rs") {
+            continue;
+        }
+        let text = std::fs::read_to_string(&file).unwrap();
+        for line in text.lines() {
+            if borrows.iter().any(|borrow| line.contains(borrow)) {
+                violations.push(format!("{}: {}", file.display(), line.trim()));
+            }
+        }
+    }
+    assert!(
+        violations.is_empty(),
+        "use `crate::addon_runtime::handle()`, which holds no lock of napi's:\n{}",
+        violations.join("\n")
+    );
+}

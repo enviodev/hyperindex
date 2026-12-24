@@ -1377,7 +1377,7 @@ impl Storage {
         let caches = async {
             let writes = batch.effect_caches.iter().map(|write| async move {
                 let table = self.effect_cache_table(&write.table);
-                if write.create {
+                if !self.holds_effect_cache(&write.table) {
                     let fail = |error| Failure::new(insert_context(table.name()), error);
                     let create = self.create_table(&table.spec);
                     self.client.batch(&create).await.map_err(fail)?;

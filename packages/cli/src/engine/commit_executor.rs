@@ -705,7 +705,6 @@ fn to_storage_batch(
             }
             StagedTable::EffectCache { table } => batch.effect_caches.push(EffectCacheWrite {
                 table,
-                create: part.creates,
                 rows: part.rows,
             }),
         }

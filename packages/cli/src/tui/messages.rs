@@ -36,7 +36,7 @@ struct Answer {
 impl Asker {
     /// Asks off the drawing thread and hands the display what it learned.
     pub(super) fn ask(self, display: mpsc::Sender<Command>) {
-        napi::bindgen_prelude::spawn(async move {
+        crate::addon_runtime::handle().spawn(async move {
             let _ = display.send(Command::Messages(self.messages().await));
         });
     }

@@ -53,8 +53,8 @@ use futures_util::FutureExt;
 
 pub(crate) use self::commit_executor::{CommitSettings, StorageHook};
 use self::commits::CheckpointIds;
-use self::host::{HandlersStopped, Host, HostRequest, RuntimeActivity, Stopped};
-use self::process::{HandlerThread, Unfinished};
+use self::host::{Host, HostRequest, RuntimeActivity, Stopped};
+use self::process::HandlerThread;
 use self::prune::PrunableEntity;
 use self::state::{ChainState, IndexerState};
 use self::tasks::{Failure, Lent, Outcome, Task};
@@ -132,7 +132,7 @@ pub(crate) struct Engine {
 
 /// Why a task's I/O gave no answer. A task stops quietly once the indexer
 /// has, whatever it was waiting on.
-enum TaskError {
+pub(crate) enum TaskError {
     Stopped,
     /// The thread it asked ran out of memory.
     OutOfMemory,
@@ -147,28 +147,11 @@ impl TaskError {
             TaskError::Failed(error) => Some(format!("{error:#}")),
         }
     }
-
-    fn into_unfinished(self) -> Unfinished {
-        match self {
-            TaskError::Stopped => Unfinished::Stopped,
-            TaskError::OutOfMemory => Unfinished::OutOfMemory,
-            TaskError::Failed(error) => Unfinished::Failed(format!("{error:#}")),
-        }
-    }
 }
 
 impl From<Stopped> for TaskError {
     fn from(_: Stopped) -> Self {
         TaskError::Stopped
-    }
-}
-
-impl From<HandlersStopped> for TaskError {
-    fn from(stopped: HandlersStopped) -> Self {
-        match stopped {
-            HandlersStopped::WithIndexer => TaskError::Stopped,
-            HandlersStopped::OutOfMemory => TaskError::OutOfMemory,
-        }
     }
 }
 

@@ -14,6 +14,7 @@ use napi::bindgen_prelude::{BigInt, Int32Array};
 use napi_derive::napi;
 use tokio::sync::{oneshot, watch};
 
+use super::{TaskError, TaskResult};
 use crate::address_store::AddressRegistration;
 use crate::chain_buffer::deliver::BuiltItems;
 use crate::clock::Clock;
@@ -89,8 +90,6 @@ pub struct StagedChanges {
 #[napi(object, object_to_js = false)]
 pub struct StagedEffectCache {
     pub table: String,
-    /// The first write to a cache creates its table.
-    pub create: bool,
     pub handle: u32,
 }
 
@@ -159,8 +158,8 @@ pub enum HostRequest {
     /// (`attachHandlerThread`), or say it can't be (`refuseHandlerThread`).
     /// Only the main thread is asked.
     StartHandlerThread { thread_index: u32 },
-    /// Exit: every chain is processed to its end block and written, or the
-    /// main thread runs them all from now on.
+    /// Exit: every chain is processed to its end block and written, or this
+    /// isn't the main thread and others run its chains from now on.
     Exit,
     /// Write the lines logged so far, as the process ends. Answered `Done`.
     FlushLogs { request: u32 },
@@ -223,14 +222,6 @@ impl AbandonedFlag {
                 .store(1, Ordering::Relaxed);
         }
     }
-}
-
-/// Why handlers gave no answer.
-#[derive(Debug)]
-pub(crate) enum HandlersStopped {
-    WithIndexer,
-    /// Their thread ran out of memory, and runs none from then on.
-    OutOfMemory,
 }
 
 #[derive(Default)]
@@ -320,16 +311,16 @@ impl Host {
     }
 
     /// Asks for what only runs with the thread's handlers and the entities it
-    /// keeps.
+    /// keeps. A thread that ran out of memory runs none from then on.
     pub(crate) async fn ask_handlers(
         &self,
         request: impl FnOnce(u32) -> HostRequest,
-    ) -> Result<HostAnswer, HandlersStopped> {
+    ) -> TaskResult<HostAnswer> {
         let mut is_out_of_memory = self.is_out_of_memory.subscribe();
         tokio::select! {
             biased;
-            _ = is_out_of_memory.wait_for(|is_out| *is_out) => Err(HandlersStopped::OutOfMemory),
-            answer = self.ask(request) => answer.map_err(|Stopped| HandlersStopped::WithIndexer),
+            _ = is_out_of_memory.wait_for(|is_out| *is_out) => Err(TaskError::OutOfMemory),
+            answer = self.ask(request) => answer.map_err(TaskError::from),
         }
     }
 

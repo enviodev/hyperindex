@@ -172,7 +172,7 @@ type request =
 // --- What ReScript answers. ---
 
 type stagedChanges = {entity: int, chainId?: ChainId.t, handle: int}
-type stagedEffectCache = {table: string, create: bool, handle: int}
+type stagedEffectCache = {table: string, handle: int}
 
 // What a batch's handlers left to write, staged for the runtime to commit.
 type staged = {

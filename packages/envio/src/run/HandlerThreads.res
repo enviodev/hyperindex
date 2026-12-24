@@ -34,12 +34,15 @@ let memoryLimit = () =>
   | limit => Math.min(limit, totalMemory())
   }
 
+let minLoadTimeoutMs = 10_000.
+
 type t = {
   indexer: Indexer.t,
   logger: Logger.t,
   config: Config.t,
   autoLoadFiles: array<string>,
   plan: Indexer.handlerThreadPlan,
+  loadTimeoutMs: int,
   // Called when a thread ends that the run still needs, after its reason is
   // logged, with its exit code.
   onThreadEnd: int => unit,
@@ -60,6 +63,7 @@ let startWorker = (self: t, ~threadIndex) => {
           ~threadIndex,
         ),
         autoLoadFiles: self.autoLoadFiles,
+        loadTimeoutMs: self.loadTimeoutMs,
       },
       name: `envio handlers ${(threadIndex + 1)->Int.toString}`,
       resourceLimits: {maxYoungGenerationSizeMb: NodeRuntime.maxYoungGenerationMb},
@@ -115,11 +119,14 @@ let start = async (self: t, ~threadIndex) =>
   }
 
 // Called once the main thread has loaded the handlers: what they do as they
-// load, such as listening on a port, is the main thread's first.
-let make = async (~indexer, ~logger, ~config, ~autoLoadFiles, ~onThreadEnd): t => {
+// load, such as listening on a port, is the main thread's first. `loadedInMs` is
+// how long that took it: another one, beside running handlers, gets ten times
+// as long.
+let make = async (~indexer, ~logger, ~config, ~autoLoadFiles, ~loadedInMs, ~onThreadEnd): t => {
   let plan =
     indexer->Indexer.allowHandlerThreads(memoryLimit(), ~abandonedFlag=RunScope.abandonedFlag)
-  let self = {indexer, logger, config, autoLoadFiles, plan, onThreadEnd}
+  let loadTimeoutMs = Math.max(minLoadTimeoutMs, 10. *. loadedInMs)->Float.toInt
+  let self = {indexer, logger, config, autoLoadFiles, plan, loadTimeoutMs, onThreadEnd}
   let _ = await Array.fromInitializer(~length=plan.countAtStart - 1, index =>
     self->start(~threadIndex=index + 1)
   )->Promise.all

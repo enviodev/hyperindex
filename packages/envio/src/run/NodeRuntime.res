@@ -19,9 +19,12 @@ type runtimeCollectors = {
 // The area for short-lived objects of a handler thread's heap: twice Node's
 // default, as a batch's items outlive a small one, so collecting it copies them
 // over and over. Node counts it in the heap limit, but a thread runs out of
-// memory once the rest is full. Smaller on the main thread, which makes that
-// one read a little fuller than it is.
+// memory once the rest is full.
 let maxYoungGenerationMb = 96.
+
+// Empty on the main thread, whose own area is small enough to leave in.
+@module("node:worker_threads")
+external resourceLimits: {"maxYoungGenerationSizeMb": option<float>} = "resourceLimits"
 
 // perf_hooks GC kind constants: NODE_PERFORMANCE_GC_{MINOR,MAJOR,INCREMENTAL,WEAKCB}.
 let gcKindName = kind =>
@@ -46,7 +49,8 @@ let getRuntimeCollectors = () =>
     let gcStats = Dict.make()
     let heapUse = ref(0.)
     let heapLimit =
-      NodeJs.V8.getHeapStatistics().heapSizeLimit -. maxYoungGenerationMb *. 1024. *. 1024.
+      NodeJs.V8.getHeapStatistics().heapSizeLimit -.
+      resourceLimits["maxYoungGenerationSizeMb"]->Option.getOr(0.) *. 1024. *. 1024.
     let observer = NodeJs.PerfHooks.makePerformanceObserver(list =>
       list
       ->NodeJs.PerfHooks.getEntries

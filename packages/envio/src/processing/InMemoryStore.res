@@ -188,12 +188,11 @@ let loadRollback = async (
 // The cache:true outputs set since the last batch was staged. The entries stay
 // warm, dropped once committed like an entity's.
 let takeUnstagedEffects = (state: HostState.t): array<Persistence.updatedEffectCache> => {
-  let cache = state->HostState.storedEffectCaches
   let acc = []
   state
   ->HostState.effectState
   ->EffectState.forEach(inMemTable => {
-    let {idsToStore, dict, effect, invalidationsCount, scope, table} = inMemTable
+    let {idsToStore, dict, effect, invalidationsCount, table} = inMemTable
     switch idsToStore {
     | [] => ()
     | ids =>
@@ -201,18 +200,7 @@ let takeUnstagedEffects = (state: HostState.t): array<Persistence.updatedEffectC
         id,
         output: (dict->Dict.getUnsafe(id)).output,
       })
-      let effectName = effect.name
-      let tableName = table.tableName
-      let effectCacheRecord = switch cache->Utils.Dict.dangerouslyGetNonOption(tableName) {
-      | Some(c) => c
-      | None =>
-        let c: Persistence.effectCacheRecord = {effectName, scope, tableName, count: 0}
-        cache->Dict.set(tableName, c)
-        c
-      }
-      let shouldInitialize = effectCacheRecord.count === 0
-      effectCacheRecord.count = effectCacheRecord.count + items->Array.length - invalidationsCount
-      inMemTable->EffectState.commitCacheCount(~count=effectCacheRecord.count)
+      inMemTable->EffectState.addToCacheCount(~rows=items->Array.length - invalidationsCount)
       acc
       ->Array.push(
         (
@@ -220,7 +208,6 @@ let takeUnstagedEffects = (state: HostState.t): array<Persistence.updatedEffectC
             table,
             itemSchema: effect.storageMeta.itemSchema,
             items,
-            shouldInitialize,
           }: Persistence.updatedEffectCache
         ),
       )

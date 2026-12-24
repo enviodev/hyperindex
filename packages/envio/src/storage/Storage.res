@@ -6,27 +6,6 @@ let storeName = (store: StorageClient.store) =>
 
 let postgresName = Postgres->storeName
 
-let effectCacheRecordsOf = (stored: array<StorageClient.storedEffectCache>) => {
-  let cache = Dict.make()
-  stored->Array.forEach(({effectName, ?chainId, tableName, rows}) =>
-    cache->Dict.set(
-      tableName,
-      (
-        {
-          effectName,
-          scope: switch chainId {
-          | Some(chainId) => Chain(chainId)
-          | None => CrossChain
-          },
-          tableName,
-          count: rows,
-        }: Persistence.effectCacheRecord
-      ),
-    )
-  )
-  cache
-}
-
 // Right at the project root.
 let defaultCacheDir = () => NodeJs.Path.resolve([".envio", "cache"])
 
@@ -476,10 +455,8 @@ let makeStager = (client: StorageClient.t): stager => {
         table,
         itemSchema,
         items,
-        shouldInitialize,
       }): Runtime.stagedEffectCache => {
         table: table.tableName,
-        create: shouldInitialize,
         handle: try stageRows(
           ~table=EffectCache,
           ~writers=effectCacheWriters,

@@ -87,7 +87,7 @@ let transfer = (~block, ~count: bigint): ScriptedSource.itemMock => {
   params: dict{"count": count->toUnknown},
 }
 
-describe("A process resuming part of a split run", () => {
+describe("A process of `envio start --chain`", () => {
   scenario->Scenario.it(
     "reports the effect caches of its own chains only",
     ~sources=[{chain: 1}, {chain: 137}],

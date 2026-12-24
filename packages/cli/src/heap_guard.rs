@@ -15,10 +15,8 @@ use std::cell::Cell;
 use std::convert::Infallible;
 use std::ffi::c_void;
 
-use crate::process_resources::has_memory_for;
+use crate::process_resources::{HEAP_GROWTH_BYTES, has_memory_for_heap_growth};
 
-/// How much a heap grows at a time while the process has memory left.
-const GROW_BYTES: usize = 256 * 1024 * 1024;
 /// What an ending thread may still take until its JavaScript has unwound. One
 /// allocation can be this large.
 const UNWIND_BYTES: usize = 512 * 1024 * 1024;
@@ -155,11 +153,11 @@ unsafe extern "C" fn near_heap_limit(
 ) -> usize {
     // SAFETY: what `guard_heap` passed, read on the thread it was made on.
     let guard = unsafe { &*guard.cast::<HeapGuard>() };
-    let can_grow = has_memory_for(GROW_BYTES, guard.memory_bytes);
+    let can_grow = has_memory_for_heap_growth(guard.memory_bytes);
     match &guard.when_full {
         WhenFull::EndThread(before_end) => {
             if can_grow && !guard.was_full.get() {
-                return limit_bytes + GROW_BYTES;
+                return limit_bytes + HEAP_GROWTH_BYTES;
             }
             if !guard.was_full.replace(true) {
                 before_end();
@@ -179,7 +177,7 @@ unsafe extern "C" fn near_heap_limit(
             } else if !can_grow {
                 end_process();
             }
-            limit_bytes + GROW_BYTES
+            limit_bytes + HEAP_GROWTH_BYTES
         }
     }
 }

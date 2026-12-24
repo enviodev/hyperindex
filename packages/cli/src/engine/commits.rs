@@ -337,8 +337,6 @@ pub(crate) enum StagedTable {
 #[derive(Debug)]
 pub(crate) struct StagedPart<S> {
     pub(crate) table: StagedTable,
-    /// The write that creates an effect cache's table. False for any other.
-    pub(crate) creates: bool,
     pub(crate) rows: S,
 }
 
@@ -409,7 +407,6 @@ impl<S: Staged> BatchCommit<S> {
                 .find(|staged| staged.table == part.table)
             {
                 Some(staged) => {
-                    staged.creates |= part.creates;
                     staged.rows.append(part.rows)?;
                 }
                 None => self.staged.push(part),
@@ -808,7 +805,6 @@ mod tests {
                             Some(part) => part.rows.0.push(label),
                             None => parts.push(StagedPart {
                                 table,
-                                creates: false,
                                 rows: Rows(vec![label]),
                             }),
                         }

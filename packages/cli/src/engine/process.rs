@@ -51,6 +51,7 @@ pub(crate) struct HandlerThread {
     /// Whether it has something to run, and since when that hasn't changed.
     pub(crate) is_busy: bool,
     pub(crate) busy_or_idle_since_ms: f64,
+    pub(crate) started_ms: f64,
     /// It loads what `pending_rollback` restores, as the thread that had it ran
     /// out of memory.
     pub(crate) is_repeating_rollback: bool,
@@ -99,6 +100,7 @@ impl HandlerThread {
             heap_use: 0.,
             is_busy: false,
             busy_or_idle_since_ms: now_ms,
+            started_ms: now_ms,
             is_repeating_rollback: false,
             lost_work: BTreeMap::new(),
             lifetime: Lifetime::Running,
@@ -236,20 +238,13 @@ pub(crate) struct HandlersRan {
     pub(crate) heap_use: f64,
 }
 
-/// Why JavaScript didn't finish what it was asked to run.
-pub(crate) enum Unfinished {
-    /// The run stopped meanwhile.
-    Stopped,
-    /// Its thread ran out of memory.
-    OutOfMemory,
-    Failed(String),
-}
-
 pub(crate) enum RanBatch {
     Finished(Box<BatchRan>),
     /// Its thread ran out of memory: what it was given is taken back.
     OutOfMemory(Box<BatchRun>),
-    Unfinished(Unfinished),
+    /// The run stopped meanwhile.
+    Stopped,
+    Failed(String),
 }
 
 /// What JavaScript ran: what Rust keeps of the batch, and its write.
@@ -382,6 +377,7 @@ impl IndexerState {
     /// chain of it.
     fn may_build(&self, thread_index: usize) -> bool {
         !self.is_held_by_rollback(thread_index)
+            && !self.is_to_take_over_a_rollback(thread_index)
             && self.chains_to_build_from(thread_index).next().is_some()
     }
 
@@ -497,7 +493,7 @@ impl IndexerState {
             return;
         }
         self.handler_threads[thread_index].next_batch = NextBatch::NotStarted;
-        let batch = match built {
+        let mut batch = match built {
             Ok(batch) => batch,
             Err(cause) => {
                 if let Some(cause) = cause {
@@ -567,6 +563,22 @@ impl IndexerState {
         // executed before it, whose diff takes the first ids, and a reorg
         // found later drains it before it reads storage.
         let rollback = self.handler_threads[thread_index].pending_rollback.take();
+        if let Some(rollback) = &rollback {
+            // Rows it restored are written with the batch, of a chain that has
+            // no part in it too.
+            for &chain_id in rollback.floors.checkpoints.keys() {
+                if batch
+                    .history
+                    .iter()
+                    .all(|&(decided, _)| decided != chain_id)
+                    && let Some(chain_index) = lent.chain_index(chain_id)
+                {
+                    let saves =
+                        self.chains[chain_index].should_save_history(&lent.chains[chain_index]);
+                    batch.history.push((chain_id, saves));
+                }
+            }
+        }
         let diff_blocks = rollback
             .as_ref()
             .map_or(&[][..], |rollback| rollback.diff_blocks.as_slice());
@@ -608,11 +620,11 @@ impl IndexerState {
                 self.take_back_batch(lent, *run);
                 return;
             }
-            RanBatch::Unfinished(Unfinished::Failed(cause)) => {
+            RanBatch::Failed(cause) => {
                 self.fail(lent, Failure::unexpected(cause));
                 return;
             }
-            RanBatch::Unfinished(Unfinished::Stopped | Unfinished::OutOfMemory) => return,
+            RanBatch::Stopped => return,
         };
         // Those up to its last block: contractRegister runs are ahead of
         // batches.

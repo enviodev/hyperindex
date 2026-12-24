@@ -70,7 +70,7 @@ pub(crate) fn spawn_future<'env, T: ToNapiValue + Send + 'static>(
         ));
     }
     js_thread.promise_made(*env);
-    napi::bindgen_prelude::spawn(async move {
+    crate::addon_runtime::handle().spawn(async move {
         let settled = AssertUnwindSafe(future)
             .catch_unwind()
             .await

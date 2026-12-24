@@ -164,6 +164,8 @@ impl IndexerState {
         // Decided with blocks counted in that have to run again.
         if self.phase == Phase::CaughtUp && self.run_step.is_none() {
             self.phase = Phase::Backfill;
+            // The other threads were held for the step that comes with it.
+            self.kick_processing(lent);
         }
         let from_blocks: BTreeMap<String, i64> = lost_work
             .iter()

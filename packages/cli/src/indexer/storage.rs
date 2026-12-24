@@ -376,7 +376,6 @@ pub struct AddressesInput {
 
 pub(crate) fn stored_effect_cache(stored: StoredCache) -> StoredEffectCache {
     StoredEffectCache {
-        table_name: stored.cache.table_name(),
         chain_id: match stored.cache.scope {
             Scope::CrossChain => None,
             Scope::Chain(chain_id) => Some(chain_id as f64),
@@ -398,7 +397,6 @@ pub struct StoredEffectCache {
     pub effect_name: String,
     /// The chain whose cache it is, for a per-chain one.
     pub chain_id: Option<f64>,
-    pub table_name: String,
     pub rows: i32,
 }
 

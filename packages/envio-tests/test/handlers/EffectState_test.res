@@ -30,7 +30,7 @@ describe("EffectState rollback", () => {
       table.stats->EffectState.recordRetriedFailure->ignore
       table.stats->EffectState.recordTimeout
       table->EffectState.recordInvalidation
-      table->EffectState.commitCacheCount(~count=3)
+      table->EffectState.addToCacheCount(~rows=3)
       let grantedBefore = table->EffectState.takeRateLimitSlots(~wanted=3)
 
       table.idsToStore = ["a", "b"]
@@ -111,7 +111,7 @@ describe("EffectState unregistered cache count", () => {
     let table = self->EffectState.getTable(~effect=makeEffect(~name="a"), ~scope=CrossChain)
     let afterCreate = self->EffectState.toMetrics
 
-    table->EffectState.commitCacheCount(~count=9)
+    table->EffectState.addToCacheCount(~rows=2)
     let afterCommit = self->EffectState.toMetrics
 
     t.expect((beforeCreate, afterCreate, afterCommit)).toEqual((

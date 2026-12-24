@@ -7,9 +7,9 @@ use anyhow::Result;
 use serde_json::json;
 
 use super::chain::log_notice;
-use super::process::Unfinished;
 use super::state::{ChainState, IndexerState};
 use super::tasks::{Failure, Lent, Task};
+use super::{TaskError, TaskResult};
 use crate::address_store::AddressRegistration;
 use crate::fetching::chain::Chain;
 use crate::logger::Level;
@@ -37,7 +37,7 @@ pub(crate) struct Registered {
 
 pub(crate) struct ContractRegisterRan {
     pub(crate) run: ContractRegisterRun,
-    pub(crate) result: Result<Registered, Unfinished>,
+    pub(crate) result: TaskResult<Registered>,
 }
 
 const TARGET_ITEMS: u32 = 5_000;
@@ -98,8 +98,8 @@ impl IndexerState {
         let readded = self.chains[chain_index].fetch.end_contract_register_run();
         let registered = match result {
             Ok(registered) => registered,
-            Err(Unfinished::Stopped) => return,
-            Err(Unfinished::OutOfMemory) => {
+            Err(TaskError::Stopped) => return,
+            Err(TaskError::OutOfMemory) => {
                 if let Some(&block_number) = run.block_numbers.iter().min() {
                     self.handler_threads[run.thread_index]
                         .lost_work
@@ -109,8 +109,11 @@ impl IndexerState {
                 self.handler_thread_out_of_memory(lent, run.thread_index);
                 return;
             }
-            Err(Unfinished::Failed(cause)) => {
-                self.fail(lent, Failure::new(FAILED_MESSAGE, Some(cause)));
+            Err(TaskError::Failed(error)) => {
+                self.fail(
+                    lent,
+                    Failure::new(FAILED_MESSAGE, Some(format!("{error:#}"))),
+                );
                 return;
             }
         };

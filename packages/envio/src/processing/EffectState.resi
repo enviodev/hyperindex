@@ -56,7 +56,7 @@ let addQueueWaitSeconds: (effectStats, ~seconds: float) => unit
 // Bumps both the per-write invalidation count (consumed by the cache
 // persistence math) and the monotonic metric counter.
 let recordInvalidation: effectCacheInMemTable => unit
-let commitCacheCount: (effectCacheInMemTable, ~count: int) => unit
+let addToCacheCount: (effectCacheInMemTable, ~rows: int) => unit
 // Record the db cache-row count for an effect not yet created in memory this
 // session (loaded on restart). Consumed when the effect's table is created.
 let setUnregisteredCacheCount: (

@@ -20,20 +20,6 @@ use super::state::{IndexerState, Reorg};
 use super::tasks::{Failure, Lent, Task};
 use crate::logger::Level;
 
-/// What a rollback has rewound, kept until JavaScript has loaded what it
-/// restores: then it becomes the pending rollback the next write carries.
-#[derive(Debug, PartialEq)]
-pub(crate) struct RolledBack {
-    /// The reorged chain's handler thread, whose next batch carries it.
-    thread_index: usize,
-    floors: RollbackFloors,
-    progress: Vec<ChainProgress>,
-    blocks_before: Vec<(u64, i64)>,
-    removed_addresses: Vec<AddressKey>,
-    diff_blocks: Vec<(u64, i64)>,
-    events_processed_diff: BTreeMap<u64, f64>,
-}
-
 /// Where storage keeps the rollback's target, and what it reads against.
 pub(crate) struct RollbackRead {
     /// The reorged chain.
@@ -87,10 +73,8 @@ pub(crate) struct RollbackReadDone {
 /// What JavaScript reloads: the rows below `bounds`, and the progress after
 /// the rollback of every chain it took back.
 pub(crate) struct LoadRollback {
-    /// The reorged chain.
-    pub(crate) chain_index: usize,
-    /// The reorged chain's handler thread.
     pub(crate) thread_index: usize,
+    pub(crate) loaded_for: RollbackLoadedFor,
     pub(crate) bounds: Frontier,
     /// The chains whose committed progress moved, where it stands now.
     pub(crate) progressed: Vec<ChainProgress>,
@@ -98,9 +82,32 @@ pub(crate) struct LoadRollback {
     /// took back, after it and before it.
     pub(crate) committed_blocks: Vec<(u64, i64)>,
     pub(crate) blocks_before: Vec<(u64, i64)>,
-    /// The thread that had loaded it before ran out of memory. The rollback
-    /// itself is over.
-    pub(crate) is_repeated: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum RollbackLoadedFor {
+    /// The rollback ends with it.
+    ReorgOf { chain_index: usize },
+    /// The rollback is over, but the thread that had loaded it ran out of
+    /// memory before its write.
+    ThreadThatTakesItOver,
+}
+
+impl LoadRollback {
+    fn new(
+        thread_index: usize,
+        loaded_for: RollbackLoadedFor,
+        rollback: &PendingRollback,
+    ) -> LoadRollback {
+        LoadRollback {
+            thread_index,
+            loaded_for,
+            bounds: rollback.floors.checkpoints.clone(),
+            progressed: rollback.progress.clone(),
+            committed_blocks: rollback.diff_blocks.clone(),
+            blocks_before: rollback.blocks_before.clone(),
+        }
+    }
 }
 
 impl IndexerState {
@@ -341,64 +348,45 @@ impl IndexerState {
                 );
             }
         }
-        let thread_index = self.handler_thread_of(reorg_chain_index);
-        self.tasks.push(Task::LoadRollback(LoadRollback {
-            chain_index: reorg_chain_index,
-            thread_index,
-            bounds: floors.checkpoints.clone(),
-            progressed: progress.clone(),
-            committed_blocks: committed_blocks.clone(),
-            blocks_before: blocks_before.clone(),
-            is_repeated: false,
-        }));
-        self.chains[reorg_chain_index].reorg = Reorg::LoadingRollbackInJavaScript {
-            started_ms,
-            rolled_back: Box::new(RolledBack {
-                thread_index,
-                floors,
-                progress,
-                blocks_before,
-                removed_addresses,
-                // The blocks its diff checkpoints record.
-                diff_blocks: committed_blocks,
-                events_processed_diff,
-            }),
-        };
-    }
-
-    /// JavaScript loaded what the rollback restores: the chains go on, and the
-    /// write of the thread's next batch carries the rollback.
-    pub(super) fn end_rollback(&mut self, lent: &Lent, chain_index: usize, cancelled_at: f64) {
-        let Reorg::LoadingRollbackInJavaScript {
-            started_ms,
-            rolled_back,
-        } = std::mem::replace(&mut self.chains[chain_index].reorg, Reorg::None)
-        else {
-            return;
-        };
-        let RolledBack {
-            thread_index,
-            floors,
-            progress,
-            blocks_before,
-            removed_addresses,
-            diff_blocks,
-            events_processed_diff,
-        } = *rolled_back;
-        self.counters.rollback_seconds += (lent.now_ms - started_ms) / 1000.;
-        self.counters.rollback_count += 1;
-        self.counters.rollback_events_count += events_processed_diff.values().sum::<f64>();
         let rollback = PendingRollback {
             floors,
             progress,
             blocks_before,
             removed_addresses,
-            diff_blocks,
-            cancelled_at,
+            // The blocks its diff checkpoints record.
+            diff_blocks: committed_blocks,
+            cancelled_at: lent.wall_ms,
             events_processed_diff,
             repeats_out_of_memory: 0,
         };
-        self.handler_threads[thread_index].keep_rollback(rollback);
+        self.tasks.push(Task::LoadRollback(LoadRollback::new(
+            self.handler_thread_of(reorg_chain_index),
+            RollbackLoadedFor::ReorgOf {
+                chain_index: reorg_chain_index,
+            },
+            &rollback,
+        )));
+        self.chains[reorg_chain_index].reorg = Reorg::LoadingRollbackInJavaScript {
+            started_ms,
+            rollback: Box::new(rollback),
+        };
+    }
+
+    /// JavaScript loaded what the rollback restores: the chains go on, and the
+    /// write of the thread's next batch carries the rollback.
+    pub(super) fn end_rollback(&mut self, lent: &Lent, chain_index: usize) {
+        let Reorg::LoadingRollbackInJavaScript {
+            started_ms,
+            rollback,
+        } = std::mem::replace(&mut self.chains[chain_index].reorg, Reorg::None)
+        else {
+            return;
+        };
+        self.counters.rollback_seconds += (lent.now_ms - started_ms) / 1000.;
+        self.counters.rollback_count += 1;
+        self.counters.rollback_events_count += rollback.events_processed_diff.values().sum::<f64>();
+        let thread_index = self.handler_thread_of(chain_index);
+        self.handler_threads[thread_index].keep_rollback(*rollback);
         self.plan_fetch(lent);
         self.kick_processing(lent);
         self.take_back_lost_work(lent, thread_index);
@@ -414,16 +402,11 @@ impl IndexerState {
     /// Has the thread load again what a rollback restores, since the one that
     /// had it ran out of memory before its write.
     pub(super) fn repeat_rollback(&mut self, thread_index: usize, rollback: PendingRollback) {
-        self.tasks.push(Task::LoadRollback(LoadRollback {
-            // Which of them reorged has no part in it.
-            chain_index: 0,
+        self.tasks.push(Task::LoadRollback(LoadRollback::new(
             thread_index,
-            bounds: rollback.floors.checkpoints.clone(),
-            progressed: rollback.progress.clone(),
-            committed_blocks: rollback.diff_blocks.clone(),
-            blocks_before: rollback.blocks_before.clone(),
-            is_repeated: true,
-        }));
+            RollbackLoadedFor::ThreadThatTakesItOver,
+            &rollback,
+        )));
         let thread = &mut self.handler_threads[thread_index];
         thread.is_repeating_rollback = true;
         thread.keep_rollback(rollback);

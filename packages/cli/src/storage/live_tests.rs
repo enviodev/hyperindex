@@ -315,7 +315,7 @@ async fn clickhouse_commits_what_postgres_committed_whatever_its_caches_do() {
     let account = live.storage.schema.entities[0].clone();
     let mut cached = Arena::new(1, &[ColumnKind::Text, ColumnKind::Text]).unwrap();
     cached.set_bytes(0, 0, b"k");
-    cached.set_bytes(1, 0, b"{}");
+    cached.set_bytes(1, 0, b"no JSON");
     cached
         .seal_unlent(&["id".to_string(), "output".to_string()])
         .unwrap();
@@ -335,10 +335,9 @@ async fn clickhouse_commits_what_postgres_committed_whatever_its_caches_do() {
                 &account,
                 &[("a", Some(("alice", "1")), 1)],
             ))],
-            // Never created, so the insert into it fails.
+            // Its row is no JSON, so the insert fails.
             effect_caches: vec![EffectCacheWrite {
                 table: "envio_effect_price".to_string(),
-                create: false,
                 rows: cached,
             }],
             ..Batch::default()

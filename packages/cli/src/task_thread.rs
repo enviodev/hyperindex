@@ -1,7 +1,7 @@
 //! A thread of its own for the engine's tasks: they run one at a time, in the
 //! order they woke, so a step's effects land before the next step starts, and
 //! no handler JavaScript runs can hold a step up. The I/O a task awaits runs on
-//! the tokio runtime, whose context each poll enters.
+//! the tokio runtime, whose context the thread is in.
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Weak};
@@ -42,9 +42,11 @@ impl TaskThread {
     pub(crate) fn start(name: &str) -> std::io::Result<TaskThread> {
         let queue = Arc::new(Queue::default());
         let polled = queue.clone();
+        let runtime = crate::addon_runtime::handle();
         std::thread::Builder::new()
             .name(name.to_string())
             .spawn(move || {
+                let _entered = runtime.enter();
                 while let Some(task) = polled.next() {
                     task.clock.wait_until_released();
                     let abandoned = polled.abandoned.lock();
@@ -105,10 +107,7 @@ impl QueuedTask {
         if let Some(future) = slot.as_mut() {
             let waker = Waker::from(self.clone());
             let mut context = Context::from_waker(&waker);
-            let is_ready = napi::bindgen_prelude::within_runtime_if_available(|| {
-                future.as_mut().poll(&mut context).is_ready()
-            });
-            if is_ready {
+            if future.as_mut().poll(&mut context).is_ready() {
                 *slot = None;
             }
         }
@@ -147,6 +146,28 @@ mod tests {
     use crate::clock::SystemClock;
     use std::sync::mpsc;
     use std::time::Duration;
+
+    // A thread that loads the addon takes napi's lock on its runtime to write,
+    // and a poll that asks for the runtime again would wait behind it.
+    #[test]
+    fn a_thread_loads_the_addon_while_a_task_is_polled() {
+        let thread = TaskThread::start("test-tasks").unwrap();
+        let (sender, was_loaded) = mpsc::channel();
+        thread.spawn(
+            Arc::new(SystemClock::new()),
+            Box::pin(async move {
+                let (loaded, loads) = mpsc::channel();
+                std::thread::spawn(move || {
+                    napi::bindgen_prelude::start_async_runtime();
+                    loaded.send(()).unwrap();
+                });
+                sender
+                    .send(loads.recv_timeout(Duration::from_secs(1)).is_ok())
+                    .unwrap();
+            }),
+        );
+        assert!(was_loaded.recv().unwrap());
+    }
 
     #[test]
     fn polls_nothing_once_abandoned() {

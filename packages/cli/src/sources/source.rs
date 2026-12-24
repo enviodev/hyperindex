@@ -526,7 +526,7 @@ fn on_runtime<T: Send + 'static>(
         drop(call);
         answer
     };
-    let running = napi::bindgen_prelude::within_runtime_if_available(|| tokio::spawn(request));
+    let running = crate::addon_runtime::handle().spawn(request);
     Box::pin(async move {
         running
             .await

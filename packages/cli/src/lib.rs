@@ -6,6 +6,7 @@
     )
 )]
 
+mod addon_runtime;
 mod address_store;
 #[cfg(test)]
 mod allocation_counter;

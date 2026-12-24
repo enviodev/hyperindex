@@ -9,6 +9,11 @@ if (failure === "loading") {
   setInterval(() => console.log("the thread that failed to load goes on"), 100);
   throw new Error("this file loads on the main thread only");
 }
+if (failure === "waiting") {
+  // Asks again and again for a lock that the main thread never lets go.
+  setInterval(() => {}, 100);
+  await new Promise(() => {});
+}
 
 // Takes memory until there is none left, whichever thread it is on: at once, or
 // with reads in between.

@@ -13,7 +13,7 @@ use super::host::{
     BatchToRun, ChainItems, DiffCheckpointToRun, HostAnswer, HostRequest, ProgressedChain,
     StagedBatch,
 };
-use super::process::{BatchRun, HandlersRan, RanBatch, StagingSeconds, Unfinished};
+use super::process::{BatchRun, HandlersRan, RanBatch, StagingSeconds};
 use super::state::StagedRows;
 use super::tasks::Outcome;
 use super::{Engine, TaskError, TaskResult};
@@ -44,18 +44,14 @@ impl Engine {
         let engine = self.clone();
         let thread_index = run.thread_index;
         let answer = move |ran| Outcome::BatchRan { thread_index, ran };
-        self.launch_answered(
-            answer(RanBatch::Unfinished(Unfinished::Stopped)),
-            async move {
-                answer(match engine.ask_to_run(&mut run).await {
-                    Ok(ran) => {
-                        RanBatch::Finished(Box::new(run.ran(ran, engine.commit.history_policy)))
-                    }
-                    Err(TaskError::OutOfMemory) => RanBatch::OutOfMemory(run),
-                    Err(error) => RanBatch::Unfinished(error.into_unfinished()),
-                })
-            },
-        );
+        self.launch_answered(answer(RanBatch::Stopped), async move {
+            answer(match engine.ask_to_run(&mut run).await {
+                Ok(ran) => RanBatch::Finished(Box::new(run.ran(ran, engine.commit.history_policy))),
+                Err(TaskError::OutOfMemory) => RanBatch::OutOfMemory(run),
+                Err(TaskError::Stopped) => RanBatch::Stopped,
+                Err(TaskError::Failed(error)) => RanBatch::Failed(format!("{error:#}")),
+            })
+        });
     }
 
     /// Hands the batch to JavaScript, waits for its handlers to run and
@@ -137,14 +133,12 @@ impl Engine {
         if let Some(handle) = staged.raw_events {
             parts.push(StagedPart {
                 table: StagedTable::RawEvents,
-                creates: false,
                 rows: take(handle)?,
             });
         }
         if let Some(handle) = staged.deliveries {
             parts.push(StagedPart {
                 table: StagedTable::Deliveries,
-                creates: false,
                 rows: take(handle)?,
             });
         }
@@ -158,14 +152,12 @@ impl Engine {
                         .transpose()
                         .map_err(|error| anyhow::anyhow!("{}", error.reason))?,
                 },
-                creates: false,
                 rows: take(changes.handle)?,
             });
         }
         for cache in staged.effect_caches {
             parts.push(StagedPart {
                 table: StagedTable::EffectCache { table: cache.table },
-                creates: cache.create,
                 rows: take(cache.handle)?,
             });
         }
