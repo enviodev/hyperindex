@@ -1413,6 +1413,7 @@ impl IndexerConfig {
                         block_throttle: network.block_throttle,
                         sync_source: DataSource::Svm {
                             hypersync_endpoint_url,
+                            rpcs: svm_rpcs(network.rpc.clone())?,
                         },
                         contracts: chain_contracts.remove(&chain_id).unwrap_or_default(),
                     };
@@ -1557,6 +1558,8 @@ pub(crate) enum DataSource {
     },
     Svm {
         hypersync_endpoint_url: ServerUrl,
+        /// Each a fallback to HyperSync.
+        rpcs: Vec<svm::Rpc>,
     },
 }
 
@@ -1569,6 +1572,32 @@ fn parse_url(url: &str) -> Option<String> {
     // Trim any trailing slashes from the URL
     let trimmed_url = url.trim_end_matches('/').to_string();
     Some(trimmed_url)
+}
+
+fn parse_rpc_url(url: &str) -> Result<String> {
+    parse_url(url).ok_or_else(|| {
+        anyhow!(
+            "The RPC url \"{url}\" is incorrect format. The RPC url needs to start with either \
+             http:// or https://"
+        )
+    })
+}
+
+/// The RPCs a Solana chain falls back to, without the ones whose url
+/// interpolated to nothing.
+fn svm_rpcs(selection: Option<svm::RpcSelection>) -> Result<Vec<svm::Rpc>> {
+    selection
+        .map(svm::RpcSelection::into_list)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|rpc| !rpc.url.is_empty())
+        .map(|rpc| {
+            Ok(svm::Rpc {
+                url: parse_rpc_url(&rpc.url)?,
+                ..rpc
+            })
+        })
+        .collect()
 }
 
 /// Returns the default `For` value for an RPC on a chain:
@@ -1619,35 +1648,26 @@ impl DataSource {
             if rpc.url.is_empty() {
                 continue;
             }
-            match parse_url(rpc.url.as_str()) {
-                None => {
-                    return Err(anyhow!(
-                        "The RPC url \"{}\" is incorrect format. The RPC url needs to start with either http:// or https://",
-                        rpc.url
-                    ));
+            let url = parse_rpc_url(&rpc.url)?;
+            let ws = match rpc.ws.as_deref().filter(|ws_url| !ws_url.is_empty()) {
+                Some(ws_url) => {
+                    if ws_url.starts_with("wss://") || ws_url.starts_with("ws://") {
+                        Some(ws_url.trim_end_matches('/').to_string())
+                    } else {
+                        return Err(anyhow!(
+                            "The WebSocket URL \"{}\" is in incorrect format. \
+                             Expected wss:// or ws:// protocol.",
+                            ws_url
+                        ));
+                    }
                 }
-                Some(url) => {
-                    let ws = match rpc.ws.as_deref().filter(|ws_url| !ws_url.is_empty()) {
-                        Some(ws_url) => {
-                            if ws_url.starts_with("wss://") || ws_url.starts_with("ws://") {
-                                Some(ws_url.trim_end_matches('/').to_string())
-                            } else {
-                                return Err(anyhow!(
-                                    "The WebSocket URL \"{}\" is in incorrect format. \
-                                 Expected wss:// or ws:// protocol.",
-                                    ws_url
-                                ));
-                            }
-                        }
-                        None => None,
-                    };
-                    rpcs.push(Rpc {
-                        url,
-                        ws,
-                        ..rpc.clone()
-                    })
-                }
-            }
+                None => None,
+            };
+            rpcs.push(Rpc {
+                url,
+                ws,
+                ..rpc.clone()
+            })
         }
 
         let rpc_for_sync = rpcs.iter().find(|rpc| rpc.source_for == Some(For::Sync));
@@ -2891,15 +2911,50 @@ mod test {
         let fuel = parse("name: x\necosystem: fuel\nchains:\n  - id: 0\n    start_block: latest\n");
         // svm names the field for what it indexes; `latest` means the same
         // thing on it.
-        let svm = parse(
-            "name: x\necosystem: svm\nchains:\n  - id: solana\n    rpc: \
-             https://api.mainnet-beta.solana.com\n    start_slot: latest\n",
-        );
+        let svm =
+            parse("name: x\necosystem: svm\nchains:\n  - id: solana\n    start_slot: latest\n");
 
         let latest = vec![super::human_config::StartBlock::Tag(
             super::human_config::StartBlockTag::Latest,
         )];
         assert_eq!((evm, fuel, svm), (latest.clone(), latest.clone(), latest));
+    }
+
+    #[test]
+    fn refuses_a_solana_rpc_not_marked_as_a_fallback_or_without_http() {
+        let error = |rpc: &str| {
+            format!(
+                "{:?}",
+                IndexerConfig::parse_yaml(
+                    &format!(
+                        "name: x\necosystem: svm\nchains:\n  - id: solana\n    start_slot: 0\n    \
+                         rpc:\n      {rpc}\n"
+                    ),
+                    Some("type A { id: ID! }"),
+                    &HashMap::new(),
+                    &HashMap::new(),
+                )
+                .expect_err("only a fallback over http should be taken")
+            )
+        };
+        let not_a_fallback = "Failed to deserialize config. Visit the docs for more information \
+             https://docs.envio.dev/docs/configuration-file\n\nCaused by:\n    chains[0]: `rpc` of a \
+             Solana chain takes a URL, an entry, or a list of entries. Each entry has a `url`, \
+             `for: fallback` and optional `headers`. `for` is required, and `fallback` is its only \
+             value: the RPC steps in when HyperSync stalls or fails at line 4 column 5";
+        assert_eq!(
+            [
+                error("url: https://rpc.example.test"),
+                error("url: https://rpc.example.test\n      for: sync"),
+                error("url: rpc.example.test\n      for: fallback"),
+            ],
+            [
+                not_a_fallback,
+                not_a_fallback,
+                "The RPC url \"rpc.example.test\" is incorrect format. The RPC url needs to start \
+                 with either http:// or https://",
+            ]
+        );
     }
 
     #[test]
@@ -2928,9 +2983,7 @@ mod test {
                 "name: x\necosystem: fuel\nchains:\n  - id: 0\n    start_block: 3000000000\n",
             ),
             parse_error(
-                "name: x\necosystem: svm\nchains:\n  - id: solana\n    rpc: \
-                 https://api.mainnet-beta.solana.com\n    start_slot: 0\n    end_slot: \
-                 3000000000\n",
+                "name: x\necosystem: svm\nchains:\n  - id: solana\n    start_slot: 0\n    end_slot: 3000000000\n",
             ),
         ];
 

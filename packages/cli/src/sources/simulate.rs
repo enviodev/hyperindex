@@ -333,13 +333,15 @@ impl EventRow {
             } => push_instruction(
                 rows,
                 &InstructionRow {
-                    slot: *slot,
-                    transaction_index: *transaction_index,
+                    call: InstructionView {
+                        slot: *slot,
+                        transaction_index: *transaction_index,
+                        program_id,
+                        accounts: AccountArguments::Encoded(accounts),
+                        data,
+                        is_inner: *is_inner,
+                    },
                     path,
-                    program_id,
-                    accounts: AccountArguments::Encoded(accounts),
-                    data,
-                    is_inner: *is_inner,
                     logs: logs.as_deref(),
                 },
             ),
@@ -419,7 +421,6 @@ fn matched_registrations(shared: &Shared, row: &EventRow) -> anyhow::Result<Vec<
             let view = InstructionView {
                 slot: *slot,
                 transaction_index: *transaction_index,
-                path: 0,
                 program_id,
                 accounts: AccountArguments::Encoded(accounts),
                 data,

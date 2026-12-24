@@ -176,7 +176,7 @@ impl Schedule {
         Ok(BlockSelection { registrations })
     }
 
-    /// How a HyperSync query over `[from_block, to_block]` reads the block
+    /// How a query over `[from_block, to_block]` reads the block
     /// table. A query selecting no other table starts at the first block a
     /// handler runs on that `holds` says the buffer lacks the selected fields
     /// of, and reads that block by itself when the next such block is over

@@ -66,7 +66,8 @@ describe("anonymous event where errors", () => {
       blockOnly: whereError,
       otherParamOnly: whereError,
       alternativeWithoutSig: whereError,
-      contractAddresses: whereError,
+      contractAddresses:
+        \`Invalid where configuration for the "LogNote" event on contract "Vat". The filter of the parameter "sig" can't be used: \\\`chain.Vat.addresses\\\` can only be compared with an address, and its type is bytes4.\`,
       skip: "no error",
       skipCallback: "no error",
       sig: "no error",

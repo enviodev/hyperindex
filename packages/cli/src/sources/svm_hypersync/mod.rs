@@ -16,13 +16,10 @@ use hypersync_solana_net_types::field_selection::{BlockField, SolanaFieldSelecti
 use hypersync_solana_net_types::query::SolanaQuery;
 
 use crate::arrow_columns::typed_column;
-use crate::chain_buffer::matching::svm::SvmMatcher;
 use crate::chain_buffer::page::{Page, PageData};
-use crate::chain_buffer::selection::svm as selection;
 use crate::chain_buffer::selection::svm_fields as fields;
 use crate::chain_buffer::tables::svm::{
-    AccountArguments, InstructionRow, InstructionView, SvmBlockField, SvmTransactionCounts,
-    encode_path, push_block, push_instruction, push_transaction,
+    AccountArguments, InstructionView, SvmBlockField, SvmTransactionCounts, push_block,
 };
 use crate::chain_buffer::{ChainBuffer, Ecosystem, Shared, SvmRegistrations};
 use crate::ecosystems::svm::types;
@@ -30,6 +27,7 @@ use crate::hypersync_http::HttpClient;
 use crate::sources::block_hash_pagination::{HashPage, paginate_block_hashes};
 use crate::sources::failure::ClientError;
 use crate::sources::request_stats::RequestStat;
+use crate::sources::svm_page::{ItemsQuery, ItemsResponse, SourceInstruction, build_page};
 pub(crate) use config::SvmClientConfig;
 use transport::{QueryOutcome, SvmResponse};
 
@@ -77,6 +75,25 @@ impl SvmHyperSyncClient {
             blocks,
             counts,
         })
+    }
+}
+
+#[cfg(test)]
+impl SvmHyperSyncClient {
+    /// Every table a query answers with as the client's row types.
+    pub(in crate::sources) async fn run_query(
+        &self,
+        query: &SolanaQuery,
+    ) -> Result<simple::SolanaResponse, ClientError> {
+        let response = self.run(query).await?;
+        let mut rows = decode_rows(&response)?;
+        for batch in response.table("instruction_calls") {
+            rows.instruction_calls.extend(
+                from_arrow::instruction_calls_from_arrow(batch)
+                    .context("decode instruction_calls")?,
+            );
+        }
+        Ok(rows)
     }
 }
 
@@ -289,13 +306,15 @@ impl SvmHyperSyncClient {
         }
 
         let handler_slots = block_selection.blocks_run_on(from_slot..resp.next_slot);
-        let matcher = &self.svm.matcher;
         let page = tokio::task::block_in_place(|| {
+            let instructions = instruction_columns(&instructions)?;
             build_page(
                 &resp,
-                &instructions,
+                instructions
+                    .iter()
+                    .flat_map(InstructionColumns::of_succeeded_transactions),
                 &built,
-                matcher,
+                &self.svm.matcher,
                 &handler_slots,
                 transaction_counts.as_ref(),
             )
@@ -349,37 +368,6 @@ fn block_hash_page(response: simple::SolanaResponse) -> Result<(u64, Option<u64>
     Ok((next_slot, last_slot, page))
 }
 
-/// The whole per-query input for `get_items`: the slot range and what it
-/// selects from each table. Instruction selections and field selection are
-/// derived internally from the registrations passed at construction.
-pub(crate) struct ItemsQuery {
-    pub from_slot: i64,
-    /// Inclusive; `None` queries to the end of available data.
-    pub to_slot: Option<i64>,
-    /// The instruction registrations selecting instructions, by index. Empty
-    /// selects no instructions.
-    pub on_event_registration_indexes: Vec<i64>,
-    /// The slot handlers selecting blocks, by index.
-    pub on_block_registration_indexes: Vec<i64>,
-    /// Slots at or above this one can still be reorged on the chain. A
-    /// page reaching them must link to the page before it for reorg
-    /// detection, so it reads every slot of its range. Absent when the whole
-    /// range is final.
-    pub reorgable_from: Option<i64>,
-}
-
-/// What a page covered. Its rows are in the `Page` returned beside it.
-pub(crate) struct ItemsResponse {
-    pub next_slot: i64,
-}
-
-/// Builds the page: the instructions some registration matches now, the
-/// transactions they belong to with the accounts those touched, and the
-/// blocks of the range. A slot a kept instruction or a block handler reads
-/// keeps every field fetched; any other keeps slot, hash and time: the hash
-/// backs reorg detection, and the time tells a slot that produced a block
-/// from one the chain skipped. The program logs of a kept instruction ride
-/// on its row.
 /// The columns matching and storing an instruction read.
 struct InstructionColumns<'a> {
     slot: &'a UInt64Array,
@@ -433,7 +421,6 @@ impl<'a> InstructionColumns<'a> {
         InstructionView {
             slot: self.slot.value(row),
             transaction_index: self.transaction_index.value(row),
-            path: 0,
             program_id: self.program_id.value(row),
             accounts: match self.accounts {
                 Some((list, texts)) if list.is_valid(row) => {
@@ -447,194 +434,33 @@ impl<'a> InstructionColumns<'a> {
         }
     }
 
+    /// The query filters on `tx_success`, so a failed transaction's instructions
+    /// shouldn't arrive at all; the guard keeps a store that ignores the
+    /// predicate from leaking rolled-back state changes into a handler.
+    fn of_succeeded_transactions(&self) -> impl Iterator<Item = SourceInstruction<'a>> {
+        (0..self.slot.len())
+            .filter(|row| self.transaction_success.value(*row))
+            .map(|row| (self.view(row), self.path(row)))
+    }
+
     fn path(&self, row: usize) -> &'a [u32] {
         let (start, end) = list_bounds(self.path, row);
         &self.path_steps.values()[start..end]
     }
 }
 
+fn instruction_columns(batches: &[RecordBatch]) -> Result<Vec<InstructionColumns<'_>>> {
+    batches
+        .iter()
+        .filter(|batch| batch.num_rows() > 0)
+        .map(InstructionColumns::of)
+        .collect()
+}
+
 #[expect(clippy::cast_sign_loss, reason = "a list's offsets count up from 0")]
 fn list_bounds(list: &ListArray, row: usize) -> (usize, usize) {
     let offsets = list.value_offsets();
     (offsets[row] as usize, offsets[row + 1] as usize)
-}
-
-/// The run of `rows`, sorted by key, that has `key`.
-fn rows_of<Key: Ord, Row>(rows: &[(Key, Row)], key: Key) -> &[(Key, Row)] {
-    let start = rows.partition_point(|(found, _)| *found < key);
-    let length = rows[start..].partition_point(|(found, _)| *found == key);
-    &rows[start..start + length]
-}
-
-/// A slot and a transaction's index in it.
-type TransactionKey = (u64, u32);
-
-fn build_page(
-    resp: &simple::SolanaResponse,
-    instructions: &[RecordBatch],
-    built: &selection::BuiltSelection,
-    matcher: &SvmMatcher,
-    handler_slots: &[u64],
-    transaction_counts: Option<&HashMap<u64, SvmTransactionCounts>>,
-) -> Result<PageData> {
-    let mut page = PageData::new(Ecosystem::Svm);
-    let reads_logs = !built.log_columns.is_empty();
-    // By the instruction that emitted them, each one's in the order it did.
-    let mut logs: Vec<((TransactionKey, u64), (String, String))> = Vec::new();
-    if reads_logs {
-        for log in &resp.logs {
-            // Logs without an instruction address attach to no instruction.
-            let (Some(slot), Some(transaction_index), Some(path)) =
-                (log.slot, log.transaction_index, &log.instruction_address)
-            else {
-                continue;
-            };
-            // Storing an instruction this deep fails on its own.
-            let Ok(path) = encode_path(path) else {
-                continue;
-            };
-            let kind = log.kind.as_ref().map(|kind| kind.as_str().to_string());
-            logs.push((
-                ((slot, transaction_index), path),
-                (
-                    kind.unwrap_or_default(),
-                    log.message.clone().unwrap_or_default(),
-                ),
-            ));
-        }
-        logs.sort_by_key(|(key, _)| *key);
-    }
-
-    let mut referenced_transactions: Vec<TransactionKey> = Vec::new();
-    let mut registering_slots = Vec::new();
-    let mut rows = page.events.builder();
-    {
-        let store = matcher.read_store();
-        for batch in instructions.iter().filter(|batch| batch.num_rows() > 0) {
-            let columns = InstructionColumns::of(batch)?;
-            for row in 0..batch.num_rows() {
-                // The query filters on `tx_success`, so a failed transaction's
-                // instructions shouldn't arrive at all; the guard keeps a store
-                // that ignores the predicate from leaking rolled-back state
-                // changes into a handler.
-                if !columns.transaction_success.value(row) {
-                    continue;
-                }
-                // Read in place: only a kept instruction is copied.
-                let call = columns.view(row);
-                let found = matcher.classify(&call, &store);
-                if !found.kept {
-                    continue;
-                }
-                if found.registers {
-                    registering_slots.push(call.slot);
-                }
-                let transaction = (call.slot, call.transaction_index);
-                referenced_transactions.push(transaction);
-                let path = columns.path(row);
-                let logs: Option<Vec<(String, String)>> = if reads_logs {
-                    let emitted = rows_of(&logs, (transaction, encode_path(path)?));
-                    Some(emitted.iter().map(|(_, log)| log.clone()).collect())
-                } else {
-                    None
-                };
-                push_instruction(
-                    &mut rows,
-                    &InstructionRow {
-                        slot: call.slot,
-                        transaction_index: call.transaction_index,
-                        path,
-                        program_id: call.program_id,
-                        accounts: call.accounts,
-                        data: call.data,
-                        is_inner: call.is_inner,
-                        logs: logs.as_deref(),
-                    },
-                )?;
-            }
-        }
-    }
-    page.add_events(rows.finish());
-    page.add_registering_blocks(registering_slots);
-    referenced_transactions.sort_unstable();
-    referenced_transactions.dedup();
-    let is_referenced = |key: &TransactionKey| referenced_transactions.binary_search(key).is_ok();
-
-    let reads_activity = !built.account_activity_columns.is_empty();
-    let mut activities: Vec<(TransactionKey, &simple::AccountActivity)> = resp
-        .account_activity
-        .iter()
-        .filter(|row| row.account.is_some())
-        .filter_map(|row| Some(((row.slot?, row.transaction_index?), row)))
-        .filter(|(key, _)| is_referenced(key))
-        .collect();
-    activities.sort_by_key(|(key, _)| *key);
-    let activities_of = |key: TransactionKey| -> Vec<&simple::AccountActivity> {
-        rows_of(&activities, key)
-            .iter()
-            .map(|(_, row)| *row)
-            .collect()
-    };
-    let mut kept: Vec<TransactionKey> = Vec::new();
-    let mut rows = page.transactions.builder();
-    for transaction in &resp.transactions {
-        let (Some(slot), Some(index)) = (transaction.slot, transaction.transaction_index) else {
-            continue;
-        };
-        let key = (slot, index);
-        if !is_referenced(&key) {
-            continue;
-        }
-        kept.push(key);
-        let touched = reads_activity.then(|| activities_of(key));
-        push_transaction(&mut rows, transaction, touched.as_deref())?;
-    }
-    kept.sort_unstable();
-    // Account activity of a transaction the query read no other field of
-    // still needs a row to ride on.
-    for of_transaction in activities.chunk_by(|a, b| a.0 == b.0) {
-        let key = of_transaction[0].0;
-        if kept.binary_search(&key).is_ok() {
-            continue;
-        }
-        let bare = simple::Transaction {
-            slot: Some(key.0),
-            transaction_index: Some(key.1),
-            ..Default::default()
-        };
-        push_transaction(&mut rows, &bare, Some(&activities_of(key)))?;
-    }
-    page.add_transactions(rows.finish());
-
-    let mut referenced_slots: Vec<u64> = referenced_transactions
-        .iter()
-        .map(|(slot, _)| *slot)
-        .chain(handler_slots.iter().copied())
-        .collect();
-    referenced_slots.sort_unstable();
-    let mut rows = page.blocks.builder();
-    for block in &resp.blocks {
-        let slot = types::required(block.slot, "block.slot")?;
-        types::required(block.blockhash.as_ref(), "block.blockhash")?;
-        if referenced_slots.binary_search(&slot).is_ok() {
-            // A handler counting transactions reads the slot's tally; a block
-            // the response holds no transaction of stored none.
-            let counts = transaction_counts
-                .filter(|_| handler_slots.binary_search(&slot).is_ok())
-                .map(|counts| counts.get(&slot).copied().unwrap_or_default());
-            push_block(&mut rows, block, counts)?;
-        } else {
-            let observed = simple::Block {
-                slot: block.slot,
-                blockhash: block.blockhash,
-                block_time: block.block_time,
-                ..Default::default()
-            };
-            push_block(&mut rows, &observed, None)?;
-        }
-    }
-    page.add_blocks(rows.finish());
-    Ok(page)
 }
 
 fn parse_columns<F>(columns: &[&str]) -> Result<Vec<F>>
@@ -657,6 +483,8 @@ mod tests {
     use crate::address_store::test_support::svm_store;
     use crate::chain_buffer::deliver::Column;
     use crate::chain_buffer::matching::ContractRegisters;
+    use crate::chain_buffer::matching::svm::SvmMatcher;
+    use crate::chain_buffer::selection::svm as selection;
     use crate::chain_buffer::tables::svm::{
         SvmTransactionField, block_columns, transaction_columns,
     };
@@ -972,9 +800,12 @@ mod tests {
             selection::SelectionBuilder::from_programs(programs, &store.handle().read()).unwrap();
         let built = builder.build(&builder.registration_indexes()).unwrap();
         let matcher = SvmMatcher::new(&builder, ContractRegisters::default(), store).unwrap();
+        let batch = instruction_batch(&response.instruction_calls);
         build_page(
             response,
-            &[instruction_batch(&response.instruction_calls)],
+            InstructionColumns::of(&batch)
+                .unwrap()
+                .of_succeeded_transactions(),
             &built,
             &matcher,
             &[],

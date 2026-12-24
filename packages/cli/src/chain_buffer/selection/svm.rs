@@ -156,8 +156,8 @@ impl Registration {
     /// Whether an instruction of `instruction` belongs to this registration,
     /// discriminator and joined rows aside: at or after the registration's own
     /// start block, an emitting program the store holds for the contract at that
-    /// slot (any program for a wildcard), and what its `where` asks of the
-    /// instruction itself.
+    /// slot (any program for a wildcard), and what `matches_instruction`
+    /// checks.
     pub(crate) fn matches_scope(
         &self,
         instruction: &Instruction,
@@ -168,11 +168,16 @@ impl Registration {
         has_started(self.start_block, slot)
             && (self.is_wildcard
                 || store.is_indexed_at(call.program_id.as_bytes(), instruction.contract_idx, slot))
-            && self.conditions.hold(
-                call.is_inner,
-                |position| call.accounts.at(position),
-                call.data,
-            )
+            && self.matches_instruction(call)
+    }
+
+    /// What the `where` asks of the instruction itself.
+    fn matches_instruction(&self, call: &InstructionView) -> bool {
+        self.conditions.hold(
+            call.is_inner,
+            |position| call.accounts.at(position),
+            call.data,
+        )
     }
 
     /// What `matches_scope` leaves open, once the instruction's transaction and
@@ -324,6 +329,20 @@ pub(crate) struct BuiltSelection {
     /// The instructions the selection's registrations belong to, each with
     /// those registrations, for matching.
     pub instructions: Vec<SelectedInstruction>,
+}
+
+impl BuiltSelection {
+    /// The selected registrations whose filters let `call` through, as a source
+    /// filtering on its own side would. The address store has the last word.
+    pub(crate) fn registrations_selecting(&self, call: &InstructionView) -> Vec<i64> {
+        self.instructions
+            .iter()
+            .filter(|selected| selected.instruction.matches(call))
+            .flat_map(|selected| &selected.registrations)
+            .filter(|registration| registration.matches_instruction(call))
+            .map(|registration| i64::from(registration.index))
+            .collect()
+    }
 }
 
 /// Builds per-query instruction selections and field unions from the programs
@@ -648,7 +667,6 @@ mod tests {
         let view = InstructionView {
             slot: instr.slot,
             transaction_index: instr.transaction_index,
-            path: 0,
             program_id: &instr.executing_account,
             accounts: AccountArguments::Encoded(&accounts),
             data: &instr.data,

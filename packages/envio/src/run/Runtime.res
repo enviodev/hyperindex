@@ -32,7 +32,7 @@ type chainProgress = {
 // --- A chain's sources. ---
 
 // Rust builds a chain's production sources from config.yaml at the start:
-// HyperSync for EVM, Fuel and SVM, and RPC for EVM.
+// HyperSync for EVM, Fuel and SVM, and RPC for EVM and SVM.
 
 // A test runs a chain on scripted sources instead (`Runtime.start`'s
 // `~scriptedSources`).

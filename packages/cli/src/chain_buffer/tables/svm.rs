@@ -169,36 +169,34 @@ impl<'a> AccountArguments<'a> {
 
 /// An instruction call as the buffer keeps it.
 pub(crate) struct InstructionRow<'a> {
-    pub(crate) slot: u64,
-    pub(crate) transaction_index: u32,
+    pub(crate) call: InstructionView<'a>,
     pub(crate) path: &'a [u32],
-    pub(crate) program_id: &'a str,
-    pub(crate) accounts: AccountArguments<'a>,
-    pub(crate) data: &'a [u8],
-    pub(crate) is_inner: bool,
     /// `(kind, message)` pairs.
     pub(crate) logs: Option<&'a [(String, String)]>,
 }
 
-pub(crate) fn push_instruction(builder: &mut ChunkBuilder, row: &InstructionRow) -> Result<()> {
+pub(crate) fn push_instruction(
+    builder: &mut ChunkBuilder,
+    InstructionRow { call, path, logs }: &InstructionRow,
+) -> Result<()> {
     anyhow::ensure!(
-        u64::from(row.transaction_index) <= MAX_POSITION,
+        u64::from(call.transaction_index) <= MAX_POSITION,
         "transaction index {} is past what the buffer keys hold",
-        row.transaction_index
+        call.transaction_index
     );
     builder.push_row(
-        make_key(row.slot, u64::from(row.transaction_index)),
-        encode_path(row.path)?,
+        make_key(call.slot, u64::from(call.transaction_index)),
+        encode_path(path)?,
         0,
     );
-    builder.set_bytes(instruction_column::PROGRAM_ID, row.program_id.as_bytes());
+    builder.set_bytes(instruction_column::PROGRAM_ID, call.program_id.as_bytes());
     builder.set_optional_bytes(
         instruction_column::ACCOUNTS,
-        row.accounts.encode()?.as_deref(),
+        call.accounts.encode()?.as_deref(),
     );
-    builder.set_bytes(instruction_column::DATA, row.data);
-    builder.set_u64(instruction_column::IS_INNER, u64::from(row.is_inner));
-    if let Some(logs) = row.logs {
+    builder.set_bytes(instruction_column::DATA, call.data);
+    builder.set_u64(instruction_column::IS_INNER, u64::from(call.is_inner));
+    if let Some(logs) = logs {
         let flat: Vec<&str> = logs
             .iter()
             .flat_map(|(kind, message)| [kind.as_str(), message.as_str()])
@@ -208,11 +206,11 @@ pub(crate) fn push_instruction(builder: &mut ChunkBuilder, row: &InstructionRow)
     Ok(())
 }
 
-/// An instruction row's fields as matching and decoding read them.
+/// An instruction call as matching and decoding read it, from a source's answer
+/// or from the row kept of it.
 pub(crate) struct InstructionView<'a> {
     pub(crate) slot: u64,
     pub(crate) transaction_index: u32,
-    pub(crate) path: u64,
     pub(crate) program_id: &'a str,
     pub(crate) accounts: AccountArguments<'a>,
     pub(crate) data: &'a [u8],
@@ -225,7 +223,6 @@ impl<'a> InstructionView<'a> {
         Some(InstructionView {
             slot: row.block_number(),
             transaction_index: row.position(),
-            path: row.tiebreak(),
             program_id: std::str::from_utf8(row.bytes_at(instruction_column::PROGRAM_ID)?).ok()?,
             accounts: row
                 .bytes_at(instruction_column::ACCOUNTS)
@@ -314,8 +311,8 @@ pub(crate) const BLOCK_HASH_COLUMN: usize = SvmBlockField::Hash as usize;
 const BLOCK_TIME_COLUMN: usize = SvmBlockField::Time as usize;
 const SLOT_BIT: u64 = 1 << SvmBlockField::Slot as u32;
 
-/// How many transactions HyperSync stores for a slot, which leaves out votes,
-/// and how many of those failed.
+/// How many transactions besides votes, which HyperSync doesn't store, a slot
+/// holds, and how many of those failed.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct SvmTransactionCounts {
     pub total: u64,
@@ -326,8 +323,8 @@ fn present_bit(field: SvmBlockField, present: bool) -> u64 {
     if present { 1 << field as u32 } else { 0 }
 }
 
-/// Appends a HyperSync block, with its slot's transaction counts when the
-/// query tallied them. A block without its slot is dropped.
+/// Appends a block, with its slot's transaction counts when the query tallied
+/// them. A block without its slot is dropped.
 pub(crate) fn push_block(
     builder: &mut ChunkBuilder,
     block: &simple::Block,

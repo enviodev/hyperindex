@@ -11,7 +11,6 @@ use hypersync_client::format::{self, Hex};
 use hypersync_client::simple_types::Transaction;
 use serde_json::Value as Json;
 
-use super::client::JsonRpcClient;
 use super::enrich::{EnrichError, FetchKey, Fetches, collect_worst, require};
 use crate::chain_buffer::matching::transactions::{
     TransactionHandlerRegistration, transaction_field_matches,
@@ -22,6 +21,7 @@ use crate::chain_buffer::tables::table::{Chunk, ChunkBuilder, RowRef, Schema};
 use crate::ecosystems::evm::fields::{EvmTransactionField, fields_in_mask};
 use crate::ecosystems::evm::rpc_fields::{Carrier, parse_hex_u64, tx_carrier, tx_mask_of};
 use crate::ecosystems::evm::rpc_responses as responses;
+use crate::sources::json_rpc::JsonRpcClient;
 
 /// The transaction registrations a page reads for.
 pub(crate) struct TransactionRead<'a> {

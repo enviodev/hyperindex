@@ -65,7 +65,7 @@ pub(crate) fn instruction_items(
             let item = Item::Svm {
                 slot: call.slot,
                 transaction_index: call.transaction_index,
-                path: decode_path(call.path),
+                path: decode_path(row.tiebreak()),
                 registration: registration.index,
                 program_id: call.program_id.to_string(),
                 accounts: account_arguments(row),
