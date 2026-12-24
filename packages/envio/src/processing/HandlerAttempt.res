@@ -2,10 +2,11 @@
 // held until the batch keeps it.
 //
 // A run is kept only if it went at the front, on what every event before its own
-// left, and waited for nothing of `context`. So whatever takes its time never
-// decides what is stored: parallel branches of a run that is kept go on in the
-// order they asked, every time. Any other run only finds out what its event
-// needs, and leaves it at hand for the run after it.
+// left, and waited for nothing of `context`. Any other run only finds out what its
+// event needs, and leaves it at hand for the run after it. The exception is a run
+// that counts whatever it waits for, which gets its answers in the order it asked
+// (inAskedOrder). So whatever takes its time never decides what is stored: parallel
+// branches of a run that is kept go on in the order they asked, every time.
 //
 // A handler runs at least once per event, so a run allocates only what it uses.
 
@@ -35,18 +36,42 @@ type ahead = {
 }
 
 type kind =
-  // `countsAnyway`: its event ran so often, waiting every time, that this run is
-  // kept whatever it waits for.
-  | Front({loader: RowsLoader.t, rows: RowsAhead.t, countsAnyway: bool})
+  | Front({loader: RowsLoader.t, rows: RowsAhead.t})
   | Ahead(ahead)
+
+// What a run waited for at once: all its branches did before any had an answer.
+type waitedTogether = {
+  // Some of its branches may still go on.
+  mutable mayGrow: bool,
+  mutable rowsToLand: int,
+  mutable effectsToLand: int,
+  // Its effects took too long for the rest to be held any longer.
+  mutable isOverdue: bool,
+  // Until then, once it can't grow.
+  mutable overdueTimer: Null.t<Clock.timer>,
+  // Its answers are given as they come.
+  mutable isAnswered: bool,
+  // Give the answers that came, in the order the run waited for them.
+  answers: array<unit => unit>,
+}
+
+// What the run asks of `context`.
+type asked = Rows | Effect
 
 type rec t = {
   mutable event: HandlerEvent.t<t>,
   kind: kind,
-  // No run of its event was over as it started, so context.isPreload is true in
-  // it. One at the front that reads it is not kept.
+  // No run of its event was over as it started, so context.isPreload is true in it.
   mutable isFirst: bool,
+  // It read context.isPreload as true, so it is not kept.
   mutable hasReadIsPreload: bool,
+  // It is kept whatever it waits for: it read context.isPreload as false, past which
+  // a handler does things once, or its event ran so often, waiting every time.
+  mutable countsAnyway: bool,
+  // What it waits for, while it may wait for more along with it.
+  mutable waitedTogether: Null.t<waitedTogether>,
+  // The rows it is to create if they turn out to be missing: it isn't over before.
+  mutable creations: Null.t<array<promise<unit>>>,
   // It waited for a row or an effect.
   mutable hasWaited: bool,
   mutable writes: Null.t<array<written>>,
@@ -65,11 +90,14 @@ type rec t = {
 
 type event = HandlerEvent.t<t>
 
-let make = (~event: event, ~kind): t => {
+let make = (~event: event, ~kind, ~countsAnyway=false): t => {
   event,
   kind,
   isFirst: !event.hasFinishedRun,
   hasReadIsPreload: false,
+  countsAnyway,
+  waitedTogether: Null.null,
+  creations: Null.null,
   hasWaited: false,
   writes: Null.null,
   onKeep: Null.null,
@@ -187,7 +215,7 @@ let mayCount = (attempt: t) =>
 // The run asked for something that isn't at hand.
 let noteWait = (attempt: t) =>
   switch attempt.kind {
-  | Front({countsAnyway: false}) => attempt.hasWaited = true
+  | Front(_) if !attempt.countsAnyway => attempt.hasWaited = true
   | Front(_) | Ahead(_) => ()
   }
 
@@ -197,7 +225,7 @@ external onSettled: (promise<'a>, unit => unit, unit => unit) => promise<unit> =
 // The indexer exits on an unhandled rejection. A run that isn't kept may fail
 // with a call it made and doesn't await, which is no reason to.
 let handled = (attempt: t, call: promise<'a>) => {
-  if !(call->CutRead.is) && !(attempt->mayCount) {
+  if !(call->LazyPromise.is) && !(attempt->mayCount) {
     call->onSettled(() => (), () => ())->ignore
   }
   call
@@ -233,6 +261,122 @@ let onKeep = (attempt: t, apply: unit => unit) =>
     attempt.onKeep = attempt.onKeep->push(apply)
   }
 
+// Runs `f` once no microtask is left, those `f` was called from included.
+@module("node:process") external onMicrotasksOver: (unit => unit) => unit = "nextTick"
+
+// How long an effect holds up the other answers of a run that counts whatever it waits
+// for. One may never end, and the run give up on it.
+let maxMillisHeldForEffects = 5_000
+
+let answerIfLanded = (waited: waitedTogether, ~clock: Clock.t) =>
+  if (
+    !waited.isAnswered &&
+    !waited.mayGrow &&
+    waited.rowsToLand === 0 &&
+    (waited.effectsToLand === 0 || waited.isOverdue)
+  ) {
+    waited.isAnswered = true
+    switch waited.overdueTimer->Null.toOption {
+    | Some(timer) => timer->clock.clearTimeout
+    | None => ()
+    }
+    waited.answers->Array.forEach(answer => answer())
+  }
+
+let waitedTogether = (attempt: t, ~clock: Clock.t) =>
+  switch attempt.waitedTogether->Null.toOption {
+  | Some(waited) => waited
+  | None =>
+    let waited = {
+      mayGrow: true,
+      rowsToLand: 0,
+      effectsToLand: 0,
+      isOverdue: false,
+      overdueTimer: Null.null,
+      isAnswered: false,
+      answers: [],
+    }
+    attempt.waitedTogether = waited->Null.make
+    onMicrotasksOver(() => {
+      waited.mayGrow = false
+      attempt.waitedTogether = Null.null
+      waited->answerIfLanded(~clock)
+      if !waited.isAnswered && waited.effectsToLand > 0 {
+        waited.overdueTimer =
+          clock.setTimeout(
+            ~label="effect that holds up a handler",
+            () => {
+              waited.isOverdue = true
+              waited->answerIfLanded(~clock)
+            },
+            maxMillisHeldForEffects,
+          )->Null.make
+      }
+    })
+    // What it left behind has nothing to decide.
+    attempt->onKeep(() => {
+      waited.mayGrow = false
+      waited.rowsToLand = 0
+      waited.effectsToLand = 0
+      waited->answerIfLanded(~clock)
+    })
+    waited
+  }
+
+let wait = (attempt: t, ~asked, ~clock, call: promise<'a>): promise<'a> =>
+  if attempt.isKept {
+    call
+  } else {
+    let waited = attempt->waitedTogether(~clock)
+    switch asked {
+    | Rows => waited.rowsToLand = waited.rowsToLand + 1
+    | Effect => waited.effectsToLand = waited.effectsToLand + 1
+    }
+    let index = waited.answers->Array.length
+    waited.answers->Array.push(ignore)->ignore
+    let land = answer =>
+      if waited.isAnswered {
+        answer()
+      } else {
+        waited.answers->Array.setUnsafe(index, answer)
+        switch asked {
+        | Rows => waited.rowsToLand = waited.rowsToLand - 1
+        | Effect => waited.effectsToLand = waited.effectsToLand - 1
+        }
+        waited->answerIfLanded(~clock)
+      }
+    Promise.make((resolve, reject) =>
+      call
+      ->Promise.thenResolve(value => land(() => resolve(value)))
+      ->Promise.catch(exn => {
+        land(() => reject(exn->Utils.prettifyExn))
+        Promise.resolve()
+      })
+      ->ignore
+    )
+  }
+
+// The answer to what the run asks of `context`, as the run is to get it. One that
+// counts though it waits can't run again with everything at hand, so it goes on as if
+// nothing was: once all its branches wait, whether for what is at hand or not, it gets
+// all they wait for, in the order they asked. What it waits for on its own time
+// meanwhile, such as after a timer, holds up nothing and is held up by nothing else.
+let inAskedOrder = (attempt: t, ~asked, ~clock, call: promise<'a>): promise<'a> =>
+  if attempt.countsAnyway && !attempt.isKept {
+    let waiting = ref(None)
+    LazyPromise.make(~ask=call, ~answer=call =>
+      switch waiting.contents {
+      | Some(answer) => answer
+      | None =>
+        let answer = attempt->wait(~asked, ~clock, call)
+        waiting := Some(answer)
+        answer
+      }
+    )
+  } else {
+    call
+  }
+
 // Whether a line of the run is not to be printed. One at the front goes as the
 // run after it will up to what it waits for, so its lines are printed as they
 // come, and that one skips as many. Those of any other run are never printed, but
@@ -251,16 +395,25 @@ let dropsLine = ({event} as attempt: t) =>
     false
   }
 
-// What context.isPreload reads in the run.
+// What context.isPreload reads in the run: false only in one that is kept. A run that
+// waited before it read it can't be.
 let readIsPreload = (attempt: t) => {
-  if attempt.isFirst {
-    attempt.hasReadIsPreload = true
-    switch attempt.event.depth {
-    | Some(depth) => depth.readsIsPreload = true
-    | None => ()
+  if !attempt.countsAnyway && !attempt.hasReadIsPreload {
+    let mayBeKept = switch attempt.kind {
+    | Front(_) => !attempt.isFirst && !attempt.hasWaited
+    | Ahead(_) => false
+    }
+    if mayBeKept {
+      attempt.countsAnyway = true
+    } else {
+      attempt.hasReadIsPreload = true
+      switch attempt.event.depth {
+      | Some(depth) => depth.readsIsPreload = true
+      | None => ()
+      }
     }
   }
-  attempt.isFirst
+  attempt.hasReadIsPreload
 }
 
 // Keeps the run: what it changed is the batch's from now on.

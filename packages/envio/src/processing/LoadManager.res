@@ -5,10 +5,6 @@ module Call = {
     input: input,
     resolve: output => unit,
     reject: exn => unit,
-    mutable exn: option<exn>,
-    // Kept from when it was loaded: memory may be freed of it before every
-    // call loaded with it is done.
-    mutable output: output,
     mutable promise: promise<output>,
     mutable isLoading: bool,
   }
@@ -16,8 +12,8 @@ module Call = {
 
 module Group = {
   type t = {
-    // Unique calls by input as a key, in the order asked: the order they end
-    // in. A dict would put keys that look like numbers first.
+    // Unique calls by input as a key, in the order asked: the order those in memory
+    // end in. A dict would put keys that look like numbers first.
     calls: Map.t<string, Call.t>,
     load: (
       array<Call.input>,
@@ -58,56 +54,58 @@ let schedule = async loadManager => {
     let calls = group.calls
 
     let inputsToLoad = []
-    let currentInputKeys = []
+    // Those of this load that are not over. A later call for the same input is another's.
+    let current: Map.t<string, Call.t> = Map.make()
+
+    // Each call ends as its output comes: one may take far longer than another.
+    let end = (inputKey, settle) =>
+      switch current->Map.get(inputKey) {
+      | Some(call) =>
+        current->Map.delete(inputKey)->ignore
+        calls->Map.delete(inputKey)->ignore
+        settle(call)
+      | None => ()
+      }
+    let endWithOutput = (~inputKey, ~output) =>
+      end(inputKey, (call: Call.t) => call.resolve(output))
+    let endWithError = (~inputKey, ~exn) =>
+      end(inputKey, (call: Call.t) => call.reject(exn->Utils.prettifyExn))
+
     calls->Map.forEachWithKey((call, inputKey) => {
       if !call.isLoading {
         call.isLoading = true
-        currentInputKeys->Array.push(inputKey)->ignore
-        if group.hasInMemory(inputKey) {
-          call.output = group.getUnsafeInMemory(inputKey)
-        } else {
+        current->Map.set(inputKey, call)
+        if !group.hasInMemory(inputKey) {
           inputsToLoad->Array.push(call.input)->ignore
         }
       }
     })
+    current
+    ->Map.keys
+    ->Array.fromIterator
+    ->Array.forEach(inputKey =>
+      if group.hasInMemory(inputKey) {
+        endWithOutput(~inputKey, ~output=group.getUnsafeInMemory(inputKey))
+      }
+    )
 
-    if inputsToLoad->Utils.Array.isEmpty->not {
+    if inputsToLoad->Utils.Array.notEmpty {
       try {
-        await group.load(
-          inputsToLoad,
-          ~onOutput=(~inputKey, ~output) =>
-            (calls->Map.get(inputKey)->Option.getUnsafe).output = output,
-          ~onError=(~inputKey, ~exn) =>
-            (calls->Map.get(inputKey)->Option.getUnsafe).exn = Some(exn),
-        )
+        await group.load(inputsToLoad, ~onOutput=endWithOutput, ~onError=endWithError)
       } catch {
-      | exn => {
-          let exn = exn->Utils.prettifyExn
-          currentInputKeys->Array.forEach(inputKey => {
-            let call = calls->Map.get(inputKey)->Option.getUnsafe
-            call.exn = Some(exn)
-          })
-        }
+      | exn =>
+        current
+        ->Map.keys
+        ->Array.fromIterator
+        ->Array.forEach(inputKey => endWithError(~inputKey, ~exn))
       }
     }
 
-    if currentInputKeys->Utils.Array.isEmpty->not {
-      currentInputKeys->Array.forEach(inputKey => {
-        let call = calls->Map.get(inputKey)->Option.getUnsafe
-        calls->Map.delete(inputKey)->ignore
-        switch call.exn {
-        | Some(exn) => call.reject(exn->Utils.prettifyExn)
-        | None => call.resolve(call.output)
-        }
-      })
-
-      // Clean up executed batch to reset
-      // provided load function which
-      // might have an outdated function context
-      let latestGroup = groups->Dict.getUnsafe(key)
-      if latestGroup.calls->Map.size === 0 {
-        groups->Utils.Dict.deleteInPlace(key)
-      }
+    // Clean up executed batch to reset
+    // provided load function which
+    // might have an outdated function context
+    if calls->Map.size === 0 && groups->Utils.Dict.dangerouslyGetNonOption(key) === Some(group) {
+      groups->Utils.Dict.deleteInPlace(key)
     }
   })
 }
@@ -175,8 +173,6 @@ let call = (
             resolve,
             reject,
             promise: %raw(`null`),
-            exn: None,
-            output: %raw(`undefined`),
             isLoading: false,
           }
           group.calls->Map.set(inputKey, call)

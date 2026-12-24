@@ -99,6 +99,10 @@ chains:
           - event: "CaughtRefusal(uint256 index)"
           - event: "Races(uint256 index)"
           - event: "Documents(uint256 index)"
+          - event: "InEarnest(uint256 index)"
+          - event: "RacesInEarnest(uint256 index)"
+          - event: "GivesUpInEarnest(uint256 index)"
+          - event: "CallsSideBySide(uint256 index)"
 `,
   ~schema=`
 type Row {
@@ -192,6 +196,22 @@ indexer.onEvent({ contract: "Counter", event: "Walk" }, async ({ event, context 
 });
 
 const pause = (milliseconds: number) => new Promise((resolve) => setTimeout(resolve, milliseconds));
+
+const inEarnest: Record<string, number> = {};
+
+// Asks for everything only past the guard, so the run that counts waits.
+indexer.onEvent({ contract: "Counter", event: "InEarnest" }, async ({ event, context }) => {
+  if (context.isPreload) return;
+  const index = Number(event.params.index);
+  const id = String(index);
+  inEarnest[id] = (inEarnest[id] ?? 0) + 1;
+  const last = await context.Row.getWhere({ value: { _eq: index - 1 } });
+  void context.Row.getOrCreate({ id: "made" + id, bucket: 0, value: -5, next: "" });
+  const [row, price] = await Promise.all([context.Row.get("earnest"), context.effect(tripled, 9000 + index)]);
+  context.Row.set({ id: "earnest", bucket: 0, value: index, next: String(last.length) });
+  void context.Row.getOrCreate({ id: "left" + id, bucket: 0, value: -5, next: "" });
+  context.Result.set({ id, seen: (inEarnest[id]! - 1) * 1_000_000 + price - 27000 - 3 * index + (index - 1 - (row?.value ?? -1)) + (index > 0 ? last.length - 1 : last.length) });
+});
 
 // Each saves again what the one before it saved.
 indexer.onEvent({ contract: "Counter", event: "Documents" }, async ({ context }) => {
@@ -336,6 +356,53 @@ const never = createEffect(
   { name: "never", input: S.string, output: S.string, rateLimit: false },
   () => new Promise<string>(() => {})
 );
+
+const reads: Record<string, number> = {};
+
+// Branches that wait for more or less, in a run that isn't made again.
+indexer.onEvent({ contract: "Counter", event: "RacesInEarnest" }, async ({ event, context }) => {
+  if (context.isPreload) return;
+  const id = event.params.index.toString();
+  reads[id] = (reads[id] ?? 0) + 1;
+  const order: string[] = ["run " + reads[id]];
+  await Promise.all([
+    context.effect(slow, "earnest" + id).then(() => order.push("slow")),
+    context.effect(fast, "earnest" + id).then(() => order.push("fast")),
+    context.Row.getWhere({ value: { _eq: Number(id) } }).then(() => order.push("rows")),
+    context.Row.get("none").then(() => order.push("row")),
+  ]);
+  context.Runs.set({ id, isPreload: order });
+});
+
+// Gives up on an effect beside a read.
+indexer.onEvent({ contract: "Counter", event: "GivesUpInEarnest" }, async ({ event, context }) => {
+  if (context.isPreload) return;
+  const [price, row] = await Promise.all([
+    Promise.race([context.effect(never, "earnest"), pause(10).then(() => "gave up")]),
+    context.Row.get("none"),
+  ]);
+  context.Runs.set({ id: event.params.index.toString(), isPreload: [price, String(row)] });
+});
+
+let noteFirstHandled = () => {};
+const firstHandled = new Promise<void>((resolve) => (noteFirstHandled = resolve));
+const endsAfterFirst = createEffect(
+  { name: "endsAfterFirst", input: S.number, output: S.number, rateLimit: false },
+  async ({ input }) => {
+    await (input === 1 ? pause(200) : firstHandled);
+    return input;
+  }
+);
+
+// Events 1 and on call while event 0 takes its time. All other calls wait for event 1 to
+// have its output.
+indexer.onEvent({ contract: "Counter", event: "CallsSideBySide" }, async ({ event, context }) => {
+  const index = Number(event.params.index);
+  if (index === 0) return pause(20) as Promise<void>;
+  const seen = await context.effect(endsAfterFirst, index);
+  context.Result.set({ id: String(index), seen });
+  if (index === 1) noteFirstHandled();
+});
 
 const failed = new Set<string>();
 const failsFirst = (name: string, milliseconds: number) =>
@@ -519,7 +586,7 @@ ${step}
 
 const process = (
   indexer: ReturnType<typeof createTestIndexer>,
-  event: "Step" | "Plain" | "Guarded" | "Late" | "Walk" | "BadId" | "BadFilter" | "StaleEffect" | "CaughtEffect" | "LateWrite" | "BuiltInName" | "Unawaited" | "LeftBehind" | "UnawaitedCreate" | "ReadThenSet" | "OddId" | "CaughtRead" | "Branches" | "Collected" | "NeverAwaited" | "FailsFirst" | "WaitsTogether" | "CaughtRefusal" | "Races" | "Documents",
+  event: "Step" | "Plain" | "Guarded" | "Late" | "Walk" | "BadId" | "BadFilter" | "StaleEffect" | "CaughtEffect" | "LateWrite" | "BuiltInName" | "Unawaited" | "LeftBehind" | "UnawaitedCreate" | "ReadThenSet" | "OddId" | "CaughtRead" | "Branches" | "Collected" | "NeverAwaited" | "FailsFirst" | "WaitsTogether" | "CaughtRefusal" | "Races" | "Documents" | "InEarnest" | "RacesInEarnest" | "GivesUpInEarnest" | "CallsSideBySide",
   count: number,
   firstIndex = 0
 ) =>
@@ -657,6 +724,44 @@ describe("Handler runs", () => {
       runs.push(...(await indexer.Runs.getAll()).map((run) => run.isPreload.length));
     }
     t.expect(runs).toEqual([2, 2, 2, 2]);
+  });
+
+  it("happen once past the guard on isPreload, with the right rows whatever they wait for", async (t) => {
+    const indexer = createTestIndexer();
+    await process(indexer, "InEarnest", 300);
+
+    // Whatever is off, or ran more than once, adds to seen.
+    const results = await indexer.Result.getAll();
+    t.expect({
+      count: results.length,
+      off: results.filter((result) => result.seen !== 0),
+      made: (await indexer.Row.getAll()).filter((row) => row.value === -5).length,
+    }).toEqual({ count: 300, off: [], made: 600 });
+  });
+
+  it("go on in the order their branches asked past the guard on isPreload, without another run", async (t) => {
+    const indexer = createTestIndexer();
+    await process(indexer, "RacesInEarnest", 100);
+
+    const orders = (await indexer.Runs.getAll()).map((run) => run.isPreload.join());
+    t.expect({ count: orders.length, orders: [...new Set(orders)] }).toEqual({
+      count: 100,
+      orders: ["run 1,slow,fast,rows,row"],
+    });
+  });
+
+  it("go on past the guard on isPreload beside an effect that never ends", async (t) => {
+    const indexer = createTestIndexer();
+    await process(indexer, "GivesUpInEarnest", 1);
+
+    t.expect(await indexer.Runs.getAll()).toEqual([{ id: "0", isPreload: ["gave up", "undefined"] }]);
+  });
+
+  it("get the output of a call beside one that takes longer", async (t) => {
+    const indexer = createTestIndexer();
+    await process(indexer, "CallsSideBySide", 10);
+
+    t.expect((await indexer.Result.getAll()).map((result) => result.seen).sort()).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
   });
 
   it("read a list of documents as it was saved, batch after batch", async (t) => {

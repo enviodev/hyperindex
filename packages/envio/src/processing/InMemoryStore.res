@@ -101,7 +101,7 @@ let setEffectOutput = (
   }
   inMemTable.dict->Dict.set(cacheKey, {output, chainId, block, isReadFromDb: false})
   if shouldCache {
-    inMemTable.itemsToStore->Array.push({id: cacheKey, output})->ignore
+    inMemTable.itemsToStore->Map.set(cacheKey, {id: cacheKey, output})
   }
 }
 
@@ -147,7 +147,10 @@ let dropCommittedEffects = (
   let keysToDelete = []
   inMemTable.dict->Utils.Dict.forEachWithKey(({chainId, block, isReadFromDb}, key) => {
     if (
-      writtenBlocks->WrittenBlocks.includes(~chainId, ~block) && !(keepLoadedFromDb && isReadFromDb)
+      writtenBlocks->WrittenBlocks.includes(~chainId, ~block) &&
+      !(keepLoadedFromDb && isReadFromDb) &&
+      // It landed after its block's batch was staged.
+      !(inMemTable.itemsToStore->Map.has(key))
     ) {
       keysToDelete->Array.push(key)
     }
@@ -165,9 +168,8 @@ let takeUnstagedEffects = (state: HostState.t): array<Persistence.updatedEffectC
   ->HostState.effectState
   ->EffectState.forEach(inMemTable => {
     let {itemsToStore, effect, invalidationsCount, scope, table} = inMemTable
-    switch itemsToStore {
-    | [] => ()
-    | items =>
+    if itemsToStore->Map.size > 0 {
+      let items = itemsToStore->Map.values->Array.fromIterator
       let effectName = effect.name
       let tableName = table.tableName
       let effectCacheRecord = switch cache->Utils.Dict.dangerouslyGetNonOption(tableName) {
@@ -193,7 +195,7 @@ let takeUnstagedEffects = (state: HostState.t): array<Persistence.updatedEffectC
       )
       ->ignore
     }
-    inMemTable.itemsToStore = []
+    inMemTable.itemsToStore = Map.make()
     inMemTable.invalidationsCount = 0
   })
   acc

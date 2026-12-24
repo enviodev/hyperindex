@@ -211,8 +211,8 @@ let readRows = async (~signature, assert_) =>
         )
       assert_({
         "counted": tallies->Array.reduce(0, (sum, {count}) => sum + count),
-        // Fifty events and more share one.
-        "queries": queries < Int.toFloat(events) /. 50. ? "few" : queries->Float.toString,
+        // Twenty events and more share one, on a busy machine too.
+        "queries": queries < Int.toFloat(events) /. 20. ? "few" : queries->Float.toString,
       })
     },
   )

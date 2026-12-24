@@ -679,8 +679,6 @@ describe("An effect without mode in the handler's run", () => {
         [
           ("EnvioPreloadAbort", abortMessage),
           ("EnvioPreloadAbort", abortMessage),
-          // The run that calls again, and the one after it that is kept.
-          ("Error", "legacy failed"),
           ("Error", "legacy failed"),
         ],
         // Preload, then the handler's run: one attempt each, and the accesses

@@ -114,11 +114,15 @@ let throwOutside = (~prop) =>
     `Impossible to access context.${prop} outside of the handler it was passed to.`,
   )
 
+let inAskedOrder = ({attempt, hostState}: handlerRun, ~asked, call) =>
+  attempt->HandlerAttempt.inAskedOrder(~asked, ~clock=hostState->HostState.clock, call)
+
 // Answers what a run that stopped had asked for, to the run that waits for it now: with
 // what `read` gives that run, unless it is over as well.
 let answerCutRead = (read: handlerRun => promise<'a>) =>
   switch storage->getStore->Nullable.toOption {
-  | Some(Handler({attempt} as run)) if !(attempt->HandlerAttempt.isStopped) => read(run)
+  | Some(Handler({attempt} as run)) if !(attempt->HandlerAttempt.isStopped) =>
+    run->inAskedOrder(~asked=Rows, read(run))
   | _ => PreloadAbort.rejected
   }
 

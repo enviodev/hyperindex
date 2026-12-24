@@ -21,7 +21,7 @@ type cacheEntry = {
 }
 
 type effectCacheInMemTable = {
-  mutable itemsToStore: array<Internal.effectCacheItem>,
+  mutable itemsToStore: Map.t<string, Internal.effectCacheItem>,
   mutable invalidationsCount: int,
   mutable dict: dict<cacheEntry>,
   mutable changesCount: float,

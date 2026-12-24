@@ -745,9 +745,11 @@ type BaseHandlerContext<Config extends IndexerConfigTypes = GlobalConfig, ChainI
   readonly log: Logger;
   /** Call an Effect with the given input. */
   readonly effect: EffectCaller;
-  /** True in a handler's first run for an event, which may start before earlier events are handled.
-   * Advanced: reading it as true makes Envio discard the run and handle the event again with false.
-   * A run that waits for a row or an effect is discarded too: the event runs again with them ready
+  /** True in a run that only finds out what the event needs, such as the first one, which may start
+   * before earlier events are handled. Envio discards that run and handles the event again.
+   * Advanced: once a run reads false here it counts, and what follows happens once per event. A run
+   * that never reads it is discarded too if it waits for a row or an effect, and the event runs
+   * again with them ready
    * (https://docs.envio.dev/docs/HyperIndex/preload-optimization). */
   readonly isPreload: boolean;
   /** Chain state for the current event's chain. */

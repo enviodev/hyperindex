@@ -164,7 +164,7 @@ and callRead = (
     let isForgiven = switch (caller, attempt.kind) {
     | (Some((_, {isForgiven})), _) => isForgiven
     | (None, Ahead(_)) => true
-    | (None, Front({countsAnyway})) => attempt.isFirst && !countsAnyway
+    | (None, Front(_)) => attempt.isFirst && !attempt.countsAnyway
     }
     switch attempt.kind {
     | Ahead(ahead) =>
@@ -403,7 +403,7 @@ let makeEntityContext = (params: params, ~entityConfig: Internal.entityConfig) =
     }
   }
 
-  let cut = read => CutRead.make(~read, ~answer=RunScope.answerCutRead)
+  let cut = read => LazyPromise.make(~ask=read, ~answer=RunScope.answerCutRead)
 
   let rec loadAhead = (
     {event: {position}} as attempt: HandlerAttempt.t,
@@ -599,10 +599,13 @@ let makeEntityContext = (params: params, ~entityConfig: Internal.entityConfig) =
     let run = RunScope.currentHandlerRunOrThrow(~prop)
     // Rejecting rather than throwing keeps a bad filter failing only its own
     // call, even when the caller batches several with Promise.all.
-    switch filter->EntityFilter.parseOrThrow(~entityName=entityConfig.name, ~table=schema) {
-    | exception exn => run.attempt->HandlerAttempt.handled(Promise.reject(exn->Utils.prettifyExn))
-    | filter => run->getWhereParsed(filter)
-    }
+    run->RunScope.inAskedOrder(
+      ~asked=Rows,
+      switch filter->EntityFilter.parseOrThrow(~entityName=entityConfig.name, ~table=schema) {
+      | exception exn => run.attempt->HandlerAttempt.handled(Promise.reject(exn->Utils.prettifyExn))
+      | filter => run->getWhereParsed(filter)
+      },
+    )
   }
 
   // An onRollback run only reads.
@@ -654,6 +657,13 @@ let makeEntityContext = (params: params, ~entityConfig: Internal.entityConfig) =
 
   let deleteUnsafe = entityId => write(~op="deleteUnsafe", ~entityId, ~entity=None)
 
+  // The row as the run itself left it, if it wrote it.
+  let ownRow = (attempt: HandlerAttempt.t, entityId) =>
+    attempt
+    ->HandlerAttempt.writtenOf(~entityConfig)
+    ->Option.flatMap(changes => changes->Utils.Map.get(schema.entityIdToKey(entityId)))
+    ->Option.flatMap(InMemoryTable.Entity.mapChangeToEntity)
+
   let rec getOrThrow = (run: RunScope.handlerRun, ~message, entityId) =>
     switch run->heldRow(entityId) {
     | Held(Some(entity)) => Promise.resolve(entity)
@@ -672,7 +682,8 @@ let makeEntityContext = (params: params, ~entityConfig: Internal.entityConfig) =
 
   let rec getOrCreate = (run: RunScope.handlerRun, entity: Internal.entity) => {
     let entityId = entity.id->EntityId.unsafeOfString
-    switch run->heldRow(entityId) {
+    let {attempt} = run
+    switch attempt.countsAnyway ? NotHeld : run->heldRow(entityId) {
     | Held(Some(stored)) => Promise.resolve(stored)
     | Held(None) =>
       set(entity)
@@ -680,16 +691,25 @@ let makeEntityContext = (params: params, ~entityConfig: Internal.entityConfig) =
     | RunIsOver => cut(run => run->getOrCreate(entity))
     | NotHeld =>
       run
-      ->loadById(entityId)
+      ->RunScope.inAskedOrder(~asked=Rows, run->loadById(entityId))
       ->Promise.thenResolve(stored =>
-        switch stored {
+        // The run may have made the row while this waited.
+        switch stored->Option.isSome ? stored : attempt->ownRow(entityId) {
         | Some(stored) => stored
         | None =>
           set(entity)
           entity
         }
       )
-      ->(call => run.attempt->HandlerAttempt.handled(call))
+      ->(
+        call => {
+          if attempt.countsAnyway {
+            attempt.creations =
+              attempt.creations->HandlerAttempt.push(call->HandlerAttempt.onSettled(ignore, ignore))
+          }
+          attempt->HandlerAttempt.handled(call)
+        }
+      )
     }
   }
 
@@ -703,18 +723,25 @@ let makeEntityContext = (params: params, ~entityConfig: Internal.entityConfig) =
       deleteUnsafe,
     }
   } else {
-    let get = entityId =>
-      RunScope.currentHandlerRunOrThrow(~prop)->loadById(entityId->EntityId.unsafeOfString)
+    let get = entityId => {
+      let run = RunScope.currentHandlerRunOrThrow(~prop)
+      run->RunScope.inAskedOrder(~asked=Rows, run->loadById(entityId->EntityId.unsafeOfString))
+    }
     {
       get,
       getWhere,
-      getOrThrow: (entityId, ~message=?) =>
-        RunScope.currentHandlerRunOrThrow(~prop)->getOrThrow(
-          ~message=message->Option.getOr(
-            `Entity '${entityConfig.name}' with ID '${entityId}' is expected to exist.`,
+      getOrThrow: (entityId, ~message=?) => {
+        let run = RunScope.currentHandlerRunOrThrow(~prop)
+        run->RunScope.inAskedOrder(
+          ~asked=Rows,
+          run->getOrThrow(
+            ~message=message->Option.getOr(
+              `Entity '${entityConfig.name}' with ID '${entityId}' is expected to exist.`,
+            ),
+            entityId->EntityId.unsafeOfString,
           ),
-          entityId->EntityId.unsafeOfString,
-        ),
+        )
+      },
       getOrCreate: entity => RunScope.currentHandlerRunOrThrow(~prop)->getOrCreate(entity),
       set,
       deleteUnsafe,
@@ -758,7 +785,7 @@ let makeHandlerContext = (params: params): Internal.handlerContext => {
     let run = RunScope.currentHandlerRunOrThrow(~prop="effect")
     // Recorded before the call starts: building its cache key can throw.
     // createTestIndexer, the only recorder, never runs onRollback.
-    switch (params.hostState->HostState.effectCallRecorder, run.subject) {
+    let output = switch (params.hostState->HostState.effectCallRecorder, run.subject) {
     | (Some(record), Item(item)) =>
       let call: HostState.effectCall = {input: input}
       run.attempt->HandlerAttempt.onKeep(() =>
@@ -783,6 +810,7 @@ let makeHandlerContext = (params: params): Internal.handlerContext => {
       }
     | _ => params->callEffect(~run, ~caller=None, effect, input)
     }
+    run->RunScope.inAskedOrder(~asked=Effect, output)
   }
   context
   ->Utils.Object.definePropertyWithValue(

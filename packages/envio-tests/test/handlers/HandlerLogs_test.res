@@ -799,8 +799,8 @@ const effectOf = (name: string, milliseconds: number) =>
     context.log.info(name + " over " + input);
     return name;
   });
-const slow = effectOf("slow", 60);
-const fast = effectOf("fast", 20);
+const slow = effectOf("slow", 400);
+const fast = effectOf("fast", 100);
 
 indexer.onEvent({ contract: "Token", event: "Transfer" }, async ({ event, context }) => {
   const block = event.block.number;

@@ -173,16 +173,18 @@ let runFront = async (
       }
       let attempt = HandlerAttempt.make(
         ~event,
-        ~kind=Front({
-          loader,
-          rows: window.rows,
-          countsAnyway: runsThatWaited.contents >= maxRunsThatWait,
-        }),
+        ~kind=Front({loader, rows: window.rows}),
+        ~countsAnyway=runsThatWaited.contents >= maxRunsThatWait,
       )
       let run = runtime->HandlerRuntime.makeRun(attempt)
       isRunning := true
       let error = try {
         await RunScope.enter(Handler(run), HandlerRuntime.invoke, runtime, event.subject)
+        switch attempt.creations->Null.toOption {
+        | Some(creations) =>
+          let _ = await creations->Promise.all
+        | None => ()
+        }
         None
       } catch {
       | exn => Some(exn->Utils.prettifyExn)
@@ -203,6 +205,7 @@ let runFront = async (
         depth.sharesPromises = true
         if runsThatWaited.contents < maxRunsThatWait {
           attempt.hasWaited = true
+          attempt->HandlerAttempt.setAside
         }
       | _ => ()
       }
