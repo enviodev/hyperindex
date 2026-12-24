@@ -22,8 +22,9 @@ pub(crate) struct PageData {
     pub(crate) registering_blocks: Vec<u64>,
     /// The lowest block this response reported two hashes for.
     pub(crate) conflict: Option<HashMismatch>,
-    /// SVM: half-open ranges the cursor fully processed, where a slot with no
-    /// block was skipped by the chain.
+    /// SVM: half-open ranges where a slot with no block here was skipped by the
+    /// chain, ascending: the cursor fully processed them, or a block's parent
+    /// is before them.
     pub(crate) covered: Vec<(u64, u64)>,
 }
 
