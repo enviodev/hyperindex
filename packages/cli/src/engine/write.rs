@@ -120,6 +120,19 @@ impl Writer {
     pub(crate) fn is_pruning(&self) -> bool {
         matches!(self, Writer::Writing(writing) if writing.prunes_running > 0)
     }
+
+    /// Done writing, with the prune after it still running.
+    #[cfg(test)]
+    pub(super) fn pruning_after_write() -> Writer {
+        Writer::Writing(Box::new(Writing {
+            kind: CommitKind::ChainMeta,
+            attempt: Attempt::WaitingForPrunesAfterWrite,
+            lost: 0,
+            first_lost_at_ms: None,
+            may_have_landed: false,
+            prunes_running: 1,
+        }))
+    }
 }
 
 pub(crate) struct Writing {

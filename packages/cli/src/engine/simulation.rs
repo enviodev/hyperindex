@@ -30,7 +30,7 @@ use super::prune::PrunableEntity;
 use super::rollback::{LoadRollback, ProgressDiff, RollbackRead, RollbackReadDone};
 use super::state::{ChainStart, ChainState, IndexerState, QueuedCommit, Reorg};
 use super::tasks::{Lent, Outcome, Task};
-use super::write::{PruneRun, WriteAttempt, WriteFailure, WritePayload, Written};
+use super::write::{PruneRun, WriteAttempt, WriteFailure, WritePayload, Writer, Written};
 use crate::address_store::AddressSet;
 use crate::address_store::test_support::svm_store;
 use crate::chain_buffer::page::{ObservedBlock, Page, PageData};
@@ -2049,6 +2049,33 @@ fn a_full_thread_still_registers_what_the_batch_that_writes_a_rollback_waits_for
     assert_eq!(simulation.lifetimes(), vec![Lifetime::GivingUpChains]);
     simulation.settle();
     assert_eq!(simulation.held(0).0, 43);
+}
+
+#[test]
+fn a_rollback_is_loaded_again_once_no_prune_runs() {
+    let loads_again = |is_pruning: bool| -> bool {
+        let mut simulation = Simulation::new(Setup {
+            handler_threads: 1,
+            ..three_chains().setup
+        });
+        simulation.settle();
+        simulation.run(Event::Fork { chain: 0, depth: 1 });
+        simulation.answer_until_depth_search(0);
+        simulation.settle_but(|task| is_fetch_of(task, 0));
+        assert!(
+            simulation.state.handler_threads[0]
+                .pending_rollback
+                .is_some()
+        );
+        simulation.run_out_of_memory(0);
+        if is_pruning {
+            simulation.state.commits.writer = Writer::pruning_after_write();
+        }
+        let is_loaded_again = |task: &Outstanding| matches!(task, Outstanding::LoadRollback(load) if load.is_repeated);
+        simulation.settle_but(|task| is_fetch_of(task, 0) || is_loaded_again(task));
+        simulation.outstanding.iter().any(is_loaded_again)
+    };
+    assert_eq!((loads_again(false), loads_again(true)), (true, false));
 }
 
 // It reads the history a prune deletes from, as the rollback itself does.

@@ -533,12 +533,7 @@ describe("Isolated multichain rollback", () => {
       source100.setAutoHeight(300)
       source1337.setAutoHeight(300)
       let restarted = await indexer.restart()
-      await reorgAt(
-        ~indexer=restarted,
-        ~source=source1337,
-        ~atBlock=102,
-        ~chunksAbove=false,
-      )
+      await reorgAt(~indexer=restarted, ~source=source1337, ~atBlock=102, ~chunksAbove=false)
       await reindexBlock102(~indexer=restarted, ~source=source1337, ~count=999n)
 
       t.expect(
@@ -1129,13 +1124,7 @@ describe("Isolated multichain rollback", () => {
       // Chain 1337 has nothing hashed below block 150, so the rollback falls
       // back to block 100, the block below the reorg window, while the
       // recompute from the block-150 checkpoint it deletes would land on 149.
-      await reorgAt(
-        ~indexer,
-        ~source=source1337,
-        ~atBlock=150,
-        ~forkedFrom=101,
-        ~chunksAbove=false,
-      )
+      await reorgAt(~indexer, ~source=source1337, ~atBlock=150, ~forkedFrom=101, ~chunksAbove=false)
 
       t.expect(
         (await progressByChain(indexer), await firstBlockAskedFor(source1337)),
