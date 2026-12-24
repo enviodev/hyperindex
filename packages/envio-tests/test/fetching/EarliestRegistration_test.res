@@ -460,18 +460,18 @@ describe("A rollback after an address moved to an earlier registration", () => {
       ],
     )
     let beforeReorg = (await pingedBlocks(indexer), await registeredChildren(indexer))
+    source.reorg(~fromBlock=validUpTo + 1)
     await source.expectItemsQueries([
       {
         where: asksAddressFree,
         reply: Respond({
           items: [],
           latestFetchedBlockNumber: 251,
-          prevRangeLastBlock: {blockNumber: 250, blockHash: "0x250a"},
         }),
       },
       {reply: LeavePending},
     ])
-    await Scenario.driveRollback(~indexer, ~source, ~validUpTo, ~head=251)
+    await Scenario.driveRollback(~indexer, ~source, ~head=251)
     await indexer.waitUntilIdle()
     await indexer.advanceTime(500)
     (beforeReorg, (await pingedBlocks(indexer), await registeredChildren(indexer)))
@@ -554,13 +554,13 @@ describe("An address registered twice below its contract's start block", () => {
         250,
         ~items=[born(~blockNumber=110, child), ping(~blockNumber=210, child)],
       )
+      source.reorg(~fromBlock=131)
       await source.expectItemsQueries([
         {
           where: asksAddressFree,
           reply: Respond({
             items: [],
             latestFetchedBlockNumber: 251,
-            prevRangeLastBlock: {blockNumber: 250, blockHash: "0x250a"},
           }),
         },
         {reply: LeavePending},
@@ -570,7 +570,6 @@ describe("An address registered twice below its contract's start block", () => {
       await Scenario.driveRollback(
         ~indexer,
         ~source,
-        ~validUpTo=130,
         ~head=251,
         ~refetched=[ping(~blockNumber=210, ~logIndex=2, child)],
       )

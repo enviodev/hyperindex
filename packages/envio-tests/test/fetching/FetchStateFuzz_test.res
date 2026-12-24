@@ -300,13 +300,11 @@ type fuzz = {
   fetchedByPartition: dict<array<(int, int)>>,
   // Registered by a handled log some reply carried, so a query may name them.
   servedRegistrations: Set.t<string>,
-  // Blocks a reply told the indexer the hash of, so a reorg can contradict one.
+  // Last blocks of the replies the indexer kept, whose hashes a reorg contradicts.
   observedBlocks: Set.t<int>,
-  // What lookups during a rollback report as still on the canonical chain.
-  mutable validUpTo: int,
   mutable reorgsSeen: int,
-  mutable reorgsInjected: int,
-  mutable injectedValidUpTo: option<int>,
+  // The last block before a reorg the indexer hasn't rolled back yet.
+  mutable validUpTo: option<int>,
 }
 
 let note = (fuzz, step) => {
@@ -428,7 +426,7 @@ let passesAddressStoreGate = (fuzz, log) =>
   fuzz.world->isHandled(log) &&
     (staticAddresses->Array.includes(log.address) || fuzz.servedRegistrations->Set.has(log.address))
 
-let respond = (fuzz, query: ScriptedSource.pendingItemsQuery, ~latest, ~prevRangeLastBlock=?) => {
+let respond = (fuzz, query: ScriptedSource.pendingItemsQuery, ~latest) => {
   let addresses =
     query
     ->ScriptedSource.addresses
@@ -455,19 +453,14 @@ let respond = (fuzz, query: ScriptedSource.pendingItemsQuery, ~latest, ~prevRang
     }),
     latestFetchedBlockNumber: latest,
     knownHeight: fuzz.height,
-    ?prevRangeLastBlock,
   })
-  // A reply carrying a reorg is recorded once it is known the indexer took it
-  // as an ordinary one.
-  let record = (~prevBlock) => {
+  if !(fuzz.stale->Set.has(query)) {
     served->Array.forEach(log => {
       if fuzz.world->isHandled(log) {
         log.registers->Array.forEach(address => fuzz.servedRegistrations->Set.add(address))
       }
-      fuzz.observedBlocks->Set.add(log.blockNumber)
     })
     fuzz.observedBlocks->Set.add(latest)
-    fuzz.observedBlocks->Set.add(prevBlock)
     let fetched = switch fuzz.fetchedByPartition->Dict.get(query.partitionId) {
     | Some(fetched) => fetched
     | None =>
@@ -477,32 +470,11 @@ let respond = (fuzz, query: ScriptedSource.pendingItemsQuery, ~latest, ~prevRang
     }
     fetched->Array.push((query.fromBlock, latest))
   }
-  switch (fuzz.stale->Set.has(query), prevRangeLastBlock) {
-  | (false, None) => record(~prevBlock=query.fromBlock - 1)
-  | _ => ()
-  }
-  record
 }
 
-// A block's hash on the fork the last injected reorg started, other than on
-// any earlier fork: a block forked twice must not look unchanged.
-let forkHash = (fuzz, blockNumber) =>
-  `0x${blockNumber->Int.toString}a${fuzz.reorgsInjected->Int.toString}`
-
 let answerBlockHashLookups = fuzz =>
-  if fuzz.source.getBlockHashesCalls->Array.length > 0 {
-    fuzz.source.resolveGetBlockHashes(
-      fuzz.source.getBlockHashesCalls
-      ->Array.flat
-      ->Array.map((blockNumber): ScriptedSource.blockData => {
-        blockNumber,
-        blockHash: blockNumber <= fuzz.validUpTo
-          ? `0x${blockNumber->Int.toString}`
-          : fuzz->forkHash(blockNumber),
-        blockTimestamp: blockNumber,
-      }),
-    )
-    fuzz.source.getBlockHashesCalls->Utils.Array.clearInPlace
+  if fuzz.source.hasPendingBlockHashLookups() {
+    fuzz.source.answerBlockHashLookups()
   }
 
 let logsWithMessage = (fuzz, matches) =>
@@ -569,15 +541,14 @@ let completeRollback = async (fuzz, ~seed) => {
   )
   fuzz.awaitedRetries->Utils.Array.clearInPlace
   let target = fuzz->lastRollbackTarget->Option.getOr(0)
-  switch fuzz.injectedValidUpTo {
+  switch fuzz.validUpTo {
   | Some(validUpTo) =>
     if target > validUpTo {
       fuzz->violate(
         `rolled back to ${target->Int.toString}, above ${validUpTo->Int.toString}, the last block the source still had`,
       )
     }
-    fuzz.world->regenerateAbove(~rng=fuzz.rng, ~keepUpTo=validUpTo)
-    fuzz.injectedValidUpTo = None
+    fuzz.validUpTo = None
   | None => ()
   }
   fuzz->note(`rolled back to ${target->Int.toString}`)
@@ -627,7 +598,7 @@ let respondRandomly = fuzz =>
     let upper = fuzz->upperBound(query)
     let latest = fuzz.rng() < 0.4 ? upper : randomInt(fuzz.rng, ~min=query.fromBlock, ~max=upper)
     fuzz->note(`reply ${query->describeQuery} up to ${latest->Int.toString}`)
-    fuzz->respond(query, ~latest)->ignore
+    fuzz->respond(query, ~latest)
   | _ => ()
   }
 
@@ -655,62 +626,35 @@ let failRandomly = fuzz =>
   | None => ()
   }
 
-// Replies with a hash for an already reported block that contradicts it, as a
-// source on a new fork would. Once the indexer acts on it, the chain above the
-// block the lookups still confirm is drawn afresh.
+// Forks the source's chain below a block some query follows, then answers that
+// query: its page contradicts the block before it, which the indexer has to
+// notice at once.
 let injectReorg = async (fuzz, ~seed) => {
-  let lowest = fuzz.height - maxReorgDepth + 1
+  let lowest = Math.Int.max(fuzz.height - maxReorgDepth + 1, 1)
   let candidates =
     fuzz
     ->liveQueries
-    ->Array.filterMap(query => {
-      let blocks =
-        fuzz.observedBlocks
-        ->Set.toArray
-        ->Array.filter(blockNumber =>
-          blockNumber > Math.Int.max(lowest, 1) && blockNumber < query.fromBlock
-        )
-      blocks->Array.length > 0 && fuzz->upperBound(query) >= query.fromBlock
-        ? Some((query, blocks))
-        : None
-    })
+    ->Array.filter(query =>
+      query.fromBlock - 1 > lowest &&
+      fuzz.observedBlocks->Set.has(query.fromBlock - 1) &&
+      fuzz->upperBound(query) >= query.fromBlock
+    )
   switch candidates {
   | [] => fuzz->respondRandomly
   | candidates =>
-    let (query, blocks) = pick(fuzz.rng, candidates)
-    let reorged = pick(fuzz.rng, blocks)
-    let validUpTo = randomInt(
-      fuzz.rng,
-      ~min=Math.Int.max(Math.Int.max(lowest, 1), reorged - 10),
-      ~max=reorged - 1,
-    )
-    fuzz->note(
-      `reorg at ${reorged->Int.toString} keeping ${validUpTo->Int.toString} via ${query->describeQuery}`,
-    )
-    fuzz.validUpTo = validUpTo
-    fuzz.injectedValidUpTo = Some(validUpTo)
-    fuzz.reorgsInjected = fuzz.reorgsInjected + 1
-    let before = fuzz->reorgsDetected
-    let record =
-      fuzz->respond(
-        query,
-        ~latest=query.fromBlock,
-        ~prevRangeLastBlock={blockNumber: reorged, blockHash: fuzz->forkHash(reorged)},
-      )
-    // The reply is checked against the block store before the indexer
-    // settles, so the settle tells a detected reorg from an unnoticed one.
-    await fuzz.indexer.advanceTime(0)
-
-    // Unnoticed, as for a block the indexer holds no hash of: the reply is
-    // merged as an ordinary one, its registrations included.
-    if fuzz->reorgsDetected === before {
-      fuzz.injectedValidUpTo = None
-      if !(fuzz.stale->Set.has(query)) {
-        record(~prevBlock=reorged)
-      }
-      fuzz->note("reorg went unnoticed")
-    }
+    let query = pick(fuzz.rng, candidates)
+    let reorged = query.fromBlock - 1
+    let validUpTo = randomInt(fuzz.rng, ~min=Math.Int.max(lowest, reorged - 10), ~max=reorged - 1)
+    fuzz->note(`reorg above ${validUpTo->Int.toString} found by ${query->describeQuery}`)
+    fuzz.source.reorg(~fromBlock=validUpTo + 1)
+    fuzz.world->regenerateAbove(~rng=fuzz.rng, ~keepUpTo=validUpTo)
+    fuzz.validUpTo = Some(validUpTo)
+    fuzz->respond(query, ~latest=query.fromBlock)
     await fuzz->settle(~seed)
+    if fuzz.validUpTo->Option.isSome {
+      fuzz->violate(`the reorg above ${validUpTo->Int.toString} went unnoticed`)
+      fuzz.validUpTo = None
+    }
   }
 }
 
@@ -758,7 +702,7 @@ let drainHonestly = async (fuzz, ~seed) => {
     rounds := rounds.contents + 1
     fuzz.source.pendingItemsQueries
     ->Array.copy
-    ->Array.forEach(query => fuzz->respond(query, ~latest=fuzz->upperBound(query))->ignore)
+    ->Array.forEach(query => fuzz->respond(query, ~latest=fuzz->upperBound(query)))
     await fuzz.indexer.advanceTime(1000)
     await fuzz->settle(~seed)
     reached := (await fuzz->reachedTheHead)
@@ -795,10 +739,8 @@ let fuzzSeed = async (
     fetchedByPartition: Dict.make(),
     servedRegistrations: Set.make(),
     observedBlocks: Set.make(),
-    validUpTo: worldEnd,
     reorgsSeen: 0,
-    reorgsInjected: 0,
-    injectedValidUpTo: None,
+    validUpTo: None,
   }
   source.setAutoHeight(fuzz.height)
   await fuzz->settle(~seed)
@@ -808,13 +750,6 @@ let fuzzSeed = async (
   await fuzz->drainHonestly(~seed)
   await indexer.waitUntilIdle()
 
-  // A conflict against a hash the store doesn't hold goes unnoticed, so not
-  // every injection rolls back; none rolling back means reorg detection is gone.
-  if fuzz.reorgsInjected > 0 && fuzz.reorgsSeen === 0 {
-    fuzz->violate(
-      `none of the ${fuzz.reorgsInjected->Int.toString} conflicting hashes injected triggered a rollback`,
-    )
-  }
   let handled =
     (await indexer.query("Handled"): array<handled>)->Array.toSorted((a, b) =>
       String.compare(a.id, b.id)
