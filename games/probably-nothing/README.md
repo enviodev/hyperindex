@@ -27,13 +27,19 @@ Progress is kept in your browser. The terminal in the cabin has the settings, ca
 
 ## With and without a token
 
-Without a token the game plays recordings: real blocks, and real runs of every indexer you can build in it.
+You don't need a token, an account or a single query. The whole game plays from tape: real blocks, and real runs of every indexer you can build in it. **Don't get a token for this.** A free one lasts 14 days and an organisation gets five, ever.
 
-With one, the levels come from the live chain, the head of the chain is the actual head, the lookup page takes any contract address on six chains, and the indexers you build run on your machine. Get a token at https://envio.dev/app/api-tokens, then:
+If you already have one, put it in a file called `.env` in this folder, before or while the game runs:
 
 ```sh
-ENVIO_API_TOKEN=<your token> pnpm start
+ENVIO_API_TOKEN=<your token>
 ```
+
+Then push the plug in, on the skirting board in the cabin. While it is in, the levels come from the live chain, the head of the chain is the actual head, the lookup page takes any contract address on six chains, and the indexers you build ask HyperSync. The token stays in the server on your computer. The page never asks for it and never sees it, and neither do the indexers.
+
+Everything live goes through one gate in that server (`server/gate.ts`). It asks at most 30 questions a minute, keeps the answers about old blocks in `.cache/`, and makes everybody wait when HyperSync says so. A big indexer, such as the kittens, then takes a few minutes. When the token goes stale, or the chain is silent for 20 seconds, the recording takes over.
+
+With Postgres and no token, the small indexers still run for real, on what HyperSync once answered them (`tapes/`).
 
 Indexers write to Postgres if there is one, and to memory if not. This one matches the defaults:
 
@@ -43,14 +49,15 @@ docker run -d -p 5433:5432 -e POSTGRES_PASSWORD=testing -e POSTGRES_DB=envio-dev
 
 | Variable | Default | |
 | --- | --- | --- |
-| `ENVIO_API_TOKEN` | none | Turns on live mode |
+| `ENVIO_API_TOKEN` | none | Makes live mode possible. The same as in `.env` |
+| `PROBABLY_NOTHING_REQUESTS_PER_MINUTE` | `30` | How much of your rate limit the game may use. Envio publishes no number for free tokens, so this is a careful guess. A third is kept for the levels and the head |
 | `PORT` | `2140` | |
 | `ENVIO_PG_HOST`, `ENVIO_PG_PORT` | `localhost`, `5433` | |
 | `ENVIO_PG_USER`, `ENVIO_PG_PASSWORD`, `ENVIO_PG_DATABASE` | `postgres`, `testing`, `envio-dev` | Each indexer gets a schema of its own, `pn_<id>` |
-| `PROBABLY_NOTHING_OFFLINE=1` | | Plays the recordings despite a token |
+| `PROBABLY_NOTHING_OFFLINE=1` | | No plug, whatever the token, and no heartbeat |
 | `PROBABLY_NOTHING_STORAGE=memory` | | Keeps indexers in memory despite Postgres |
 
-Adding `?recorded` to the address does the same as the offline switch, for one tab.
+Adding `?recorded` to the address plays without the server, for one tab.
 
 ## Take an indexer home
 
@@ -85,12 +92,12 @@ They are a valid wallet phrase, and everybody who plays has them. **Never send a
 | Folder | |
 | --- | --- |
 | `shared/` | Used by the page and the server. `chapters.ts` has the chapters, their blocks and their questions. `generate.ts` writes the indexer project a player put together, and refuses anything that isn't one |
-| `server/` | One local process: serves the page, reads blocks from HyperSync (`hypersync.ts`, `level.ts`), looks up contracts (`dyor.ts`) and runs indexers with the `envio` CLI (`forge.ts`) |
+| `server/` | One local process: serves the page, reads blocks from HyperSync (`hypersync.ts`, `level.ts`), looks up contracts (`dyor.ts`), keeps all of that within a budget (`gate.ts`) and runs indexers with the `envio` CLI (`forge.ts`) |
 | `src/` | The page, on three.js: `cabin/` and its terminal, `ride/`, `world/` for what things look like, `story/` for every word, `engine/` for picture, sound and input, `data/backend.ts` for where the data comes from |
 | `public/` | Models, light, voices, and the recordings in `public/data` |
 | `scripts/` | What fills `public/` |
 
-A level is a range of blocks. `server/level.ts` turns it into halls and the things to read in them. An indexer is a handful of choices, an `IndexerSpec`, that becomes four files, runs, and reports its progress and its answer. The page asks `./api/status` once. If a server with a token answers, it uses the server for both. If not, it reads the same shapes from `public/data`, which is why `dist/` also works on any static host.
+A level is a range of blocks. `server/level.ts` turns it into halls and the things to read in them. An indexer is a handful of choices, an `IndexerSpec`, that becomes a small project, runs, and reports its progress and its answer. The page asks `./api/status` once. With the plug in, it uses the server for both. If not, it reads the same shapes from `public/data`, which is why `dist/` also works on any static host.
 
 `pnpm dev` plays straight from source. `pnpm test` is fast and needs no network.
 
@@ -101,7 +108,10 @@ Only after changing something. The results are committed.
 | Command | When | Needs |
 | --- | --- | --- |
 | `pnpm record:levels [chapter...]` | A chapter's blocks or `server/level.ts` changed | A token |
-| `pnpm record:indexers [id...]` | A question changed. `dyor` looks up the listed contracts again | A token and Postgres |
+| `pnpm record:indexers [id...]` | A question changed. `dyor` records the listed contracts that have no recording yet | A token and Postgres |
+| `pnpm record:pieces [piece...]` | A piece in `shared/pieces.ts` changed. `reorg` is the toy chain, `new-choirs` the new look-ups | A token and Postgres |
+| `pnpm record:tapes [id...]` | One of the small indexers changed | A token and Postgres |
+| `pnpm record:dolls` | Never, probably | A token |
 | `pnpm record:voices <model> <voices>` | A line changed, or an answer somebody says out loud | Python, ffmpeg and the two files that `scripts/record-voices.py` names |
 | `pnpm fetch:models [name...]` | A model, surface or sky was added | |
 | `pnpm bake:light [hall\|hub]` | Something moved in `src/world/bounce-plan.ts` | A few minutes |

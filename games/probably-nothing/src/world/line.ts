@@ -34,6 +34,7 @@ const turns: THREE.Quaternion[] = Array.from({ length: SAMPLES }, () => new THRE
 
 const ease = (t: number) => t * t * (3 - 2 * t);
 const scratch = { position: new THREE.Vector3(), turn: new THREE.Quaternion() };
+const scratchAhead = { position: new THREE.Vector3(), turn: new THREE.Quaternion() };
 
 export const line = {
   get on(): boolean {
@@ -127,8 +128,29 @@ export const line = {
     for (let along = 0.5; ; along += 0.5) {
       line.toLine(ray.at(Math.min(along, reach), point), z, into);
       z = into.z;
-      if (along >= reach || stops(into)) return into;
+      if (stops(into)) {
+        // Back to the surface itself, or a lamp that isn't where the ray starts would light a place beside it.
+        let [before, after] = [along - 0.5, Math.min(along, reach)];
+        for (let i = 0; i < 5; i++) {
+          const middle = (before + after) / 2;
+          if (stops(line.toLine(ray.at(middle, point), z, into))) after = middle;
+          else before = middle;
+        }
+        return line.toLine(ray.at(after, point), z, into);
+      }
+      if (along >= reach) return into;
     }
+  },
+  /** Where everything near a place goes, as one matrix. It takes x, y and the metres along from that place. */
+  frame(z: number, into = new THREE.Matrix4()): THREE.Matrix4 {
+    const { position, turn } = line.at(z, scratch);
+    return into.makeRotationFromQuaternion(turn).setPosition(position);
+  },
+  /** The most the line turns within `ahead` metres of a place, in radians a metre. */
+  sharpest(z: number, ahead: number): number {
+    let most = 0;
+    for (let along = 0; along < ahead; along++) most = Math.max(most, line.at(z - along, scratch).turn.angleTo(line.at(z - along - 1, scratchAhead).turn));
+    return most;
   },
   /** Turns a ray in the world into the one that hits the same things nearby in line space. */
   rayToLine(ray: THREE.Ray, near: number): THREE.Ray {
@@ -206,9 +228,11 @@ const INSTANCED = (from: string) => /* glsl */ `
   onLine = modelMatrix * onLine;`;
 
 const followed = new WeakSet<THREE.Material>();
+/** The patches made here. A copy of a material keeps its patch, and must not get another. */
+const patches = new WeakSet<THREE.Material["onBeforeCompile"]>();
 /** Patches a material, on top of whatever else has patched it. */
 export function follow<T extends THREE.Material>(material: T): T {
-  if (followed.has(material)) return material;
+  if (followed.has(material) || patches.has(material.onBeforeCompile)) return material;
   followed.add(material);
   if (material instanceof THREE.ShaderMaterial) {
     Object.assign(material.uniforms, uniforms);
@@ -259,6 +283,7 @@ export function follow<T extends THREE.Material>(material: T): T {
           #endif`,
         );
   };
+  patches.add(material.onBeforeCompile);
   material.customProgramCacheKey = () => `${oldKey}|follows-the-line`;
   material.needsUpdate = true;
   return material;

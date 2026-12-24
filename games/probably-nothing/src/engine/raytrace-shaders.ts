@@ -12,17 +12,23 @@ vec3 decodeNormal(vec2 encoded) {
   return normalize(n);
 }
 float luminanceOf(vec3 color) { return dot(color, vec3(0.2126, 0.7152, 0.0722)); }
+/** What raytrace-surface.ts packed into one byte: whether the thing moves by itself, and the ambient share. */
+bool movesByItself(float packed) { return packed > 0.496; }
+float ambientShareOf(float packed) { return (packed - (movesByItself(packed) ? 0.5 : 0.0)) / 0.49; }
 `;
 
 /** Where a point of this frame was on the screen in the last one. */
 const REPROJECT = /* glsl */ `
 uniform mat4 uCameraWorld, uPreviousView;
 uniform vec2 uPreviousLens;
-uniform vec3 uMovingFrom, uMovingTo, uMovingBy;
+uniform vec3 uMovingFrom, uMovingTo;
+/** From the world to the moving box, and from the world now to where that part of it was. */
+uniform mat4 uMovingFrame, uMovingBack;
 /** xy: place on the last screen, z: how far away it was then. */
 vec3 lastFrame(vec3 view) {
   vec3 world = (uCameraWorld * vec4(view, 1.0)).xyz;
-  if (all(greaterThan(world, uMovingFrom)) && all(lessThan(world, uMovingTo))) world -= uMovingBy;
+  vec3 inFrame = (uMovingFrame * vec4(world, 1.0)).xyz;
+  if (all(greaterThan(inFrame, uMovingFrom)) && all(lessThan(inFrame, uMovingTo))) world = (uMovingBack * vec4(world, 1.0)).xyz;
   vec3 previous = (uPreviousView * vec4(world, 1.0)).xyz;
   return vec3(previous.xy / (uPreviousLens * max(-previous.z, 1e-4)) * 0.5 + 0.5, -previous.z);
 }
@@ -193,9 +199,15 @@ layout(location = 0) out vec4 bouncedOut;
 layout(location = 1) out vec4 mirroredOut;
 layout(location = 2) out vec4 memoryOut;
 in vec2 vUv;
-uniform sampler2D tDepth, tSurface, tBounced, tMirrored, tLastBounced, tLastMirrored, tLastMemory;
-uniform float uHistory, uLongest;
+uniform sampler2D tDepth, tSurface, tPaint, tBounced, tMirrored, tLastBounced, tLastMirrored, tLastMemory;
+uniform float uHistory, uLongest, uLongestMoving;
 ${COMMON}${REPROJECT}
+/** In any of the four pixels this one stands for. */
+bool isMover(ivec2 here) {
+  ivec2 end = textureSize(tPaint, 0) - 1;
+  for (int i = 0; i < 4; i++) if (movesByItself(texelFetch(tPaint, min(here * 2 + ivec2(i & 1, i >> 1), end), 0).w)) return true;
+  return false;
+}
 void main() {
   ivec2 here = ivec2(gl_FragCoord.xy), last = textureSize(tDepth, 0) - 1;
   float depth = texelFetch(tDepth, here, 0).r;
@@ -222,7 +234,7 @@ void main() {
     }
   }
   if (found < 0.02) { bouncedOut = bounced; mirroredOut = mirrored; memoryOut = vec4(depth, 1.0, 0.0, 1.0); return; }
-  oldBounced /= found; oldMirrored /= found; frames = min(frames / found + 1.0, uLongest);
+  oldBounced /= found; oldMirrored /= found; frames = min(frames / found + 1.0, isMover(here) ? uLongestMoving : uLongest);
 
   // Old light that none of the pixels around here can still see has moved on, and so must this.
   vec4 sum = vec4(0.0), squares = vec4(0.0), mirrorSum = vec4(0.0), mirrorSquares = vec4(0.0);
@@ -335,7 +347,7 @@ void main() {
   float open = mix(1.0, bounced.a, uOcclusion);
   // Lamps throw soft light round corners, so they too get darker in a crevice, only less.
   float contact = open * open;
-  color.rgb *= mix(mix(0.45, 1.0, contact), contact, paint.w);
+  color.rgb *= mix(mix(0.45, 1.0, contact), contact, ambientShareOf(paint.w));
   float rough = smoothstep(0.55, 0.8, roughness);
   vec3 light = paint.rgb * (1.0 - metalness) * bounced.rgb * uBounce + shine * mix(mirrored.rgb, bounced.rgb, rough) * uMirror;
   // Fog has already been laid over the scene, so the new light has to come through as much of it.

@@ -186,7 +186,7 @@ export const CHAPTERS: Chapter[] = [
     blocks: 44,
     seedWords: ["into", "any"],
     question: {
-      question: "People spent about 150 million dollars on fees in one evening, to buy land that didn't exist yet. How many different wallets received some?",
+      question: "People spent well over 150 million dollars on fees in one night, to buy land that didn't exist yet. How many different wallets received some?",
       chainId: 1,
       startBlock: 14672945,
       endBlock: 14690000,

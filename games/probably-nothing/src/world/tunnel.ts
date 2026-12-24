@@ -8,11 +8,12 @@ import { Crowd, loadModel, type Model } from "./assets.ts";
 import { setHallBounce } from "./bounce.ts";
 import { Cards } from "./cards.ts";
 import { hallLamps, HALL_LENGTH, LAMP_HEIGHT, litByHalls } from "./hall-light.ts";
-import { type Bay, BAYS, bayZ, HallPlan, poseMatrix, SHELF_TOPS, SHELF_X } from "./hall-plan.ts";
+import { type Bay, BAYS, bayZ, HallPlan, type Opening, poseMatrix, SHELF_TOPS, SHELF_X } from "./hall-plan.ts";
 import { STYLES, type Style, type StyleId, type Thing, THINGS } from "./looks.ts";
 import { fromAtlas, type LoadedPart, loadPart, loadToyModel, type PartId, type StickyNote, stickyNote } from "./toys.ts";
 
 export { bayZ } from "./hall-plan.ts";
+export type { Opening } from "./hall-plan.ts";
 export type { StyleId } from "./looks.ts";
 
 export interface ThingRecord {
@@ -51,12 +52,14 @@ export interface Hall {
   bright: number;
   /** Its walls are somewhere else: a set piece has built its own. */
   open: boolean;
+  /** Something is going to happen here: see `Tunnel.claim`. */
+  claimed: boolean;
 }
 /** What a hall is made of, until something about it changes. */
 interface Built {
   plan: HallPlan;
-  open: boolean;
-  notes: number;
+  /** What it was built for: `open`, `claimed` and its notes. */
+  key: string;
 }
 interface Pinned {
   bay: Bay;
@@ -160,7 +163,7 @@ export class Tunnel {
   addHall(data: LevelBlock, index = this.halls.length): Hall {
     const random = new Random(`${data.hash}shelves`);
     const { style } = this;
-    const hall: Hall = { data, index, records: [], readCount: 0, lit: false, powered: true, since: 0, level: 0, goal: 0, color: new THREE.Color(style.lamp), bright: 1, open: false };
+    const hall: Hall = { data, index, records: [], readCount: 0, lit: false, powered: true, since: 0, level: 0, goal: 0, color: new THREE.Color(style.lamp), bright: 1, open: false, claimed: false };
     const bays = random.shuffle(Array.from({ length: BAYS * 2 }, (_, slot): Bay => ({ side: slot % 2 ? 1 : -1, bay: slot >> 1 })).filter(({ bay }) => !style.clearBays.includes(bay)));
     const targets = data.targets.slice(0, Math.min(MOST_RECORDS, bays.length - SPARE_BAYS));
     for (const [i, target] of targets.entries()) hall.records.push(this.record(target, hall, bays[i]!, random));
@@ -216,20 +219,33 @@ export class Tunnel {
     this.changed = true;
   }
 
+  /** Keeps the floor beside the track clear, 1.6 m to either side, from one hall up to and including another. */
+  claim(from: number, to = from): void {
+    for (const hall of this.halls.slice(from, to + 1)) hall.claimed = true;
+  }
+
+  private keyOf(hall: Hall): string {
+    return `${hall.open} ${hall.claimed} ${this.pins.get(hall)?.length ?? 0}`;
+  }
   private build(hall: Hall): HallPlan {
     const pinned = this.pins.get(hall) ?? [];
+    const key = this.keyOf(hall);
     const before = this.built.get(hall);
-    if (before && before.open === hall.open && before.notes === pinned.length) return before.plan;
+    if (before?.key === key) return before.plan;
     const { style } = this;
     const taken = [...pinned.map(({ bay }) => bay), ...hall.records.filter(({ thing }) => !thing).map(({ bay }) => bay), ...style.clearBays.flatMap((bay): Bay[] => [{ side: -1, bay }, { side: 1, bay }])];
-    const plan = new HallPlan({ data: hall.data, index: hall.index, along: clamp(hall.index / Math.max(1, this.length - 1), 0, 1), open: hall.open, shelved: hall.records.filter(({ thing }) => thing).map(({ bay }) => bay), taken }, style.wall, style.damage);
+    const plan = new HallPlan({ data: hall.data, index: hall.index, along: clamp(hall.index / Math.max(1, this.length - 1), 0, 1), open: hall.open, claimed: hall.claimed, shelved: hall.records.filter(({ thing }) => thing).map(({ bay }) => bay), taken }, style);
     plan.flat.push(...taken);
     style.build(plan);
     for (const { bay } of pinned) plan.put("lollyStick", bay.side * NOTE.x, 0, bayZ(bay.bay), { turn: -bay.side * NOTE.turn });
-    this.built.set(hall, { plan, open: hall.open, notes: pinned.length });
+    this.built.set(hall, { plan, key });
     return plan;
   }
 
+  /** Every hole to the outside, for whatever shines in. */
+  get openings(): Opening[] {
+    return this.halls.flatMap((hall) => this.build(hall).openings);
+  }
   hallAt(z: number): Hall | undefined {
     return this.halls[clamp(Math.floor(-z / HALL_LENGTH), 0, this.halls.length - 1)];
   }
@@ -272,7 +288,7 @@ export class Tunnel {
       hall.since += dt;
       hall.level = approach(hall.level, hall.goal * (hall.lit ? warmUp(hall.since) : 1), hall.lit ? 22 : 5, dt);
     }
-    if (first !== this.first || this.changed || this.visible.some((hall) => this.built.get(hall)?.open !== hall.open)) {
+    if (first !== this.first || this.changed || this.visible.some((hall) => this.built.get(hall)?.key !== this.keyOf(hall))) {
       this.first = first;
       this.changed = false;
       this.arrange();

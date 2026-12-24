@@ -229,22 +229,57 @@ const STICKERS = {
   wetPaint: { size: [3, 2], draw: (g) => notice(g, "WET", "PAINT", "do not lick") },
   arrow: { size: [3, 1], draw: (g) => new Crayon(g, "arrow").line(RED, [[30, 66], [330, 62], [270, 24], [335, 62], [280, 106]], 15) },
   tally: { size: [3, 1], draw: tally },
-} satisfies Record<string, { size: [number, number]; draw: (g: CanvasRenderingContext2D) => void }>;
+} satisfies Record<string, { size: readonly [number, number]; draw: (g: CanvasRenderingContext2D) => void }>;
 export type Decal = Drawing | keyof typeof PRINTS | keyof typeof STICKERS | `title${number}`;
 
 /** Where in the picture something is: left, bottom, width, height, from 0 to 1. */
 export type Cell = readonly [number, number, number, number];
 const UNIT = 128;
 const [COLUMNS, ROWS] = [16, 24];
-const cells = new Map<Decal, Cell>();
+interface Print {
+  /** In units. */
+  size: readonly [width: number, height: number];
+  draw: (g: CanvasRenderingContext2D) => void;
+}
+const ALL = new Map<Decal, Print>([
+  ...Object.entries(DRAWINGS).map(([name, draw]): [Decal, Print] => [
+    name as Drawing,
+    {
+      size: [3, 3],
+      draw: (g) => {
+        g.scale(0.375, 0.375);
+        draw(new Crayon(g, name));
+      },
+    },
+  ]),
+  ...Object.entries(PRINTS).map(([name, lines]): [Decal, Print] => [name as keyof typeof PRINTS, { size: [4, 2], draw: (g) => boxPrint(g, lines) }]),
+  ...BOOK_TITLES.map((title, i): [Decal, Print] => [`title${i}`, { size: [8, 1], draw: (g) => bookTitle(g, title) }]),
+  ...Object.entries(STICKERS).map(([name, sticker]): [Decal, Print] => [name as keyof typeof STICKERS, sticker as Print]),
+]);
+/** Each in the first place it fits, in units from the top left. */
+const places = ((): Map<Decal, readonly [x: number, y: number]> => {
+  const taken = Array.from({ length: ROWS }, () => new Array<boolean>(COLUMNS).fill(false));
+  const placeFor = ([width, height]: Print["size"]): readonly [number, number] => {
+    for (let y = 0; y <= ROWS - height; y++) {
+      for (let x = 0; x <= COLUMNS - width; x++) {
+        const rows = taken.slice(y, y + height);
+        if (rows.some((row) => row.slice(x, x + width).includes(true))) continue;
+        for (const row of rows) row.fill(true, x, x + width);
+        return [x, y];
+      }
+    }
+    throw new Error("There is no room left in the picture of prints. Give it more ROWS.");
+  };
+  return new Map([...ALL].map(([name, { size }]) => [name, placeFor(size)]));
+})();
 export function decalCell(decal: Decal): Cell {
-  if (cells.size === 0) decalAtlas();
-  return cells.get(decal)!;
+  const [[x, y], { size }] = [places.get(decal)!, ALL.get(decal)!];
+  return [x / COLUMNS, 1 - (y + size[1]) / ROWS, size[0] / COLUMNS, size[1] / ROWS];
 }
 /** Width over height. */
 export function decalShape(decal: Decal): number {
-  const [, , width, height] = decalCell(decal);
-  return (width * COLUMNS) / (height * ROWS);
+  const { size } = ALL.get(decal)!;
+  return size[0] / size[1];
 }
 
 let decals: THREE.CanvasTexture | null = null;
@@ -254,33 +289,16 @@ export function decalAtlas(): THREE.CanvasTexture {
   canvas.width = COLUMNS * UNIT;
   canvas.height = ROWS * UNIT;
   const g = canvas.getContext("2d")!;
-  const taken = Array.from({ length: ROWS }, () => new Array<boolean>(COLUMNS).fill(false));
-  const put = (name: Decal, [width, height]: readonly [number, number], draw: () => void) => {
-    for (let y = 0; y <= ROWS - height; y++) {
-      for (let x = 0; x <= COLUMNS - width; x++) {
-        const rows = taken.slice(y, y + height);
-        if (rows.some((row) => row.slice(x, x + width).includes(true))) continue;
-        for (const row of rows) row.fill(true, x, x + width);
-        g.save();
-        g.translate(x * UNIT, y * UNIT);
-        g.beginPath();
-        g.rect(0, 0, width * UNIT, height * UNIT);
-        g.clip();
-        draw();
-        g.restore();
-        cells.set(name, [x / COLUMNS, 1 - (y + height) / ROWS, width / COLUMNS, height / ROWS]);
-        return;
-      }
-    }
-    throw new Error(`There is no room left in the picture for ${name}. Give it more rows.`);
-  };
-  for (const [name, draw] of Object.entries(DRAWINGS)) put(name as Drawing, [3, 3], () => {
-    g.scale(0.375, 0.375);
-    draw(new Crayon(g, name));
-  });
-  for (const [name, lines] of Object.entries(PRINTS)) put(name as Decal, [4, 2], () => boxPrint(g, lines));
-  for (const [i, title] of BOOK_TITLES.entries()) put(`title${i}`, [8, 1], () => bookTitle(g, title));
-  for (const [name, { size, draw }] of Object.entries(STICKERS)) put(name as Decal, size as [number, number], () => draw(g));
+  for (const [name, { size, draw }] of ALL) {
+    const [x, y] = places.get(name)!;
+    g.save();
+    g.translate(x * UNIT, y * UNIT);
+    g.beginPath();
+    g.rect(0, 0, size[0] * UNIT, size[1] * UNIT);
+    g.clip();
+    draw(g);
+    g.restore();
+  }
   decals = canvasTexture(canvas);
   return decals;
 }

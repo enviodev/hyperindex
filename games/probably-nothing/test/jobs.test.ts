@@ -1,0 +1,263 @@
+import * as THREE from "three";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import type { GameAudio } from "../src/engine/audio.ts";
+import { Input } from "../src/engine/input.ts";
+import { catches, type Grip, Hands, type Socket } from "../src/play/hands.ts";
+import { type Act, helpFor, type Job, Quests, rollsOn, type Stage, type Step } from "../src/play/quest.ts";
+import type { Line } from "../src/story/script.ts";
+import type { Talk } from "../src/story/talk.ts";
+import { line } from "../src/world/line.ts";
+
+const DT = 1 / 30;
+const SIZE = { width: 1280, height: 720 };
+
+let windowEvents: EventTarget;
+beforeEach(() => {
+  windowEvents = new EventTarget();
+  vi.stubGlobal("matchMedia", () => ({ matches: false }));
+  vi.stubGlobal("addEventListener", windowEvents.addEventListener.bind(windowEvents));
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
+  line.off();
+});
+
+/** A stage with nothing drawn and nothing heard: real hands, a real pointer, and a wagon that goes where it is told. */
+class Bench {
+  readonly scene = new THREE.Scene();
+  readonly cart = new THREE.Group();
+  readonly eye = new THREE.PerspectiveCamera(62, SIZE.width / SIZE.height, 0.03, 900);
+  readonly camera = this.eye.clone();
+  readonly canvas = Object.assign(new EventTarget(), { clientWidth: SIZE.width, clientHeight: SIZE.height, setPointerCapture: () => {}, getBoundingClientRect: () => ({ left: 0, top: 0, ...SIZE }) });
+  readonly input = new Input(this.canvas as unknown as HTMLCanvasElement);
+  readonly hands: Hands;
+  readonly said: Line[] = [];
+  readonly printed: string[] = [];
+  readonly stage: Stage;
+  z = 0;
+  speed = 0;
+  time = 0;
+
+  constructor() {
+    this.scene.add(this.cart);
+    const silent = new Proxy({}, { get: () => () => {} }) as GameAudio;
+    this.hands = new Hands({ scene: this.scene, camera: this.camera, input: this.input, audio: silent });
+    const talk = { busy: false, say: (lines: Line[]) => (this.said.push(...lines), Promise.resolve()), printer: { print: (_: string, text: string) => this.printed.push(text) } };
+    this.stage = { hands: this.hands, talk: talk as unknown as Talk, brakes: new Map() };
+    this.look();
+  }
+  look(): void {
+    this.cart.position.z = this.z;
+    this.eye.position.set(0, 1.72, this.z + 0.55);
+    this.eye.rotation.set(this.input.aim.y * 0.2 - 0.09, -this.input.aim.x * 0.42, 0, "YXZ");
+    this.eye.updateMatrixWorld();
+    line.seeThrough(this.eye, this.camera);
+    this.scene.updateMatrixWorld(true);
+  }
+  step(act?: Act): void {
+    this.time += DT;
+    if (act) this.input.perform(act, DT, this.hands);
+    this.z -= this.speed * DT;
+    this.look();
+    this.hands.update(DT);
+    this.input.endFrame();
+  }
+  pointAt(place: THREE.Vector3): void {
+    const { x, y } = line.toWorld(place).project(this.camera);
+    Object.assign(this.input.aim, { x, y });
+    Object.assign(this.input.finger, { x, y });
+  }
+  box(x: number, y: number, z: number): THREE.Mesh {
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.3, 0.3), new THREE.MeshStandardMaterial());
+    mesh.position.set(x, y, z);
+    this.scene.add(mesh);
+    return mesh;
+  }
+  socket(x: number, y: number, z: number, on: THREE.Object3D = this.scene): Socket {
+    return { id: `socket ${x}`, on, at: new THREE.Vector3(x, y, z), accepts: () => true };
+  }
+  carried(object: THREE.Object3D, sockets: Socket[], extra: { elastic?: boolean; falls?: boolean } = {}) {
+    const dropped: (string | null)[] = [];
+    const grip: Grip = { id: "thing", on: this.scene, object, radius: 0.2, enabled: true, verb: "carry", mass: 1, sockets, onDrop: (socket) => dropped.push(socket?.id ?? null), ...extra };
+    this.hands.add(grip);
+    return { grip, dropped };
+  }
+}
+const rounded = (value: THREE.Vector3) => value.toArray().map((number) => Math.round(number * 1000) / 1000);
+
+test("a thing let go near a socket, or thrown through it, is caught, and any other isn't", () => {
+  const sockets = [{ id: "near", at: new THREE.Vector3(0, 1, -3) }, { id: "far", at: new THREE.Vector3(0, 1, -5) }];
+  const from = (z: number, forward: number, up: number) => catches(new THREE.Vector3(0, 1, z), new THREE.Vector3(0, up, -forward), sockets, 0.35);
+  expect({ onIt: from(-3.2, 0, 0), short: from(-2.4, 0, 0), thrown: from(-3.9, 4, 1.3), over: from(-1, 9, 6) }).toEqual({ onIt: "near", short: null, thrown: "far", over: null });
+});
+
+test("help comes in steps, and never where none is wanted", () => {
+  const steps = (act: Act["do"]) => [11, 13, 23, 31].map((idle) => helpFor(idle, act));
+  expect({ carry: steps("carry"), wait: steps("wait") }).toEqual({ carry: ["nothing", "wiggle", "hint", "help"], wait: ["nothing", "nothing", "hint", "hint"] });
+});
+
+test("the wagon goes on after 45 seconds of nobody, or two minutes of anybody whose hands are empty", () => {
+  const cases = {
+    idle: { idle: 44.5, stood: 100, wasTouched: true, isHolding: false },
+    nobody: { idle: 38, stood: 44.5, wasTouched: false, isHolding: false },
+    busy: { idle: 3, stood: 80, wasTouched: true, isHolding: false },
+    slow: { idle: 3, stood: 119, wasTouched: true, isHolding: false },
+    holding: { idle: 0, stood: 300, wasTouched: true, isHolding: true },
+  };
+  expect(Object.fromEntries(Object.entries(cases).map(([name, state]) => [name, rollsOn(state)]))).toEqual({ idle: true, nobody: true, busy: false, slow: true, holding: false });
+});
+
+test("on a wagon that rolls through a bend, what is held stays under the pointer and within reach", () => {
+  line.lay([{ halls: 1 }, { halls: 3, turn: 60, climb: 3 }, { halls: 8 }]);
+  const bench = new Bench();
+  bench.z = -20;
+  bench.speed = 6.4;
+  bench.look();
+  const object = bench.box(0.6, 1.3, -23);
+  bench.carried(object, []);
+  bench.pointAt(object.position);
+  bench.input.press("press");
+  const strays: number[] = [];
+  const away: number[] = [];
+  for (let i = 0; i < 120; i++) {
+    bench.input.aim.x = Math.sin(i / 15) * 0.4;
+    bench.step();
+    if (i < 15) continue;
+    const world = line.toWorld(object.getWorldPosition(new THREE.Vector3()));
+    away.push(world.distanceTo(bench.camera.position));
+    const { x, y } = world.project(bench.camera);
+    strays.push(Math.hypot(((x - bench.input.aim.x) * SIZE.width) / 2, ((y - bench.input.aim.y) * SIZE.height) / 2));
+  }
+  expect({ furthestPixels: Math.max(...strays) < 40, wasCarriedOff: bench.z < -44, reach: Math.min(...away) > 2 && Math.max(...away) < 4.5 }).toEqual({ furthestPixels: true, wasCarriedOff: true, reach: true });
+});
+
+test("a game that plays itself carries, pulls and presses with nothing but the pointer", () => {
+  line.lay([{ halls: 1 }, { halls: 3, turn: 60 }, { halls: 8 }]);
+  const bench = new Bench();
+  bench.z = -30;
+  bench.look();
+  const done: string[] = [];
+  const socket = bench.socket(0.7, 1.2, -3.2, bench.cart);
+  const { grip: carried, dropped } = bench.carried(bench.box(-0.8, 1.1, -33.4), [socket]);
+  const lever: Grip = { id: "lever", on: bench.cart, object: new THREE.Object3D(), radius: 0.1, enabled: true, verb: "pull", path: (t) => new THREE.Vector3(-0.5, 1.6 - t * 0.6, -3), springsBack: true, onDone: () => done.push("pulled") };
+  const button: Grip = { id: "button", on: bench.scene, object: bench.box(0, 1.4, -33), radius: 0.1, enabled: true, verb: "press", onPress: () => done.push("pressed") };
+  bench.hands.add(lever);
+  bench.hands.add(button);
+  const play = (act: Act, isDone: () => boolean) => {
+    for (let i = 0; i < 300 && !isDone(); i++) bench.step(act);
+  };
+  play({ do: "carry", grip: carried, to: socket }, () => dropped.length > 0);
+  play({ do: "pull", grip: lever }, () => done.includes("pulled"));
+  play({ do: "press", grip: button }, () => done.includes("pressed"));
+  expect({ dropped, done, aboard: carried.object.parent === bench.cart, at: rounded(carried.object.position) }).toEqual({ dropped: [socket.id], done: ["pulled", "pressed"], aboard: true, at: [0.7, 1.2, -3.2] });
+});
+
+test("a thing on elastic comes only so far, and goes back exactly where it was", () => {
+  const bench = new Bench();
+  const object = bench.box(1.5, 1.2, -3);
+  const { dropped } = bench.carried(object, [], { elastic: true });
+  bench.pointAt(object.position);
+  bench.input.press("press");
+  let furthest = 0;
+  for (let i = 0; i < 40; i++) {
+    bench.input.aim.x = 0.5 - i / 40;
+    bench.step();
+    furthest = Math.max(furthest, object.position.distanceTo(new THREE.Vector3(1.5, 1.2, -3)));
+  }
+  bench.input.release("press");
+  for (let i = 0; i < 60; i++) bench.step();
+  expect({ stretched: furthest > 0.5 && furthest < 1.1, dropped, at: rounded(object.position), turn: object.quaternion.toArray() }).toEqual({ stretched: true, dropped: [null], at: [1.5, 1.2, -3], turn: [0, 0, 0, 1] });
+});
+
+test("two misses make every socket twice as wide, and what missed goes home", () => {
+  const bench = new Bench();
+  const object = bench.box(-1, 1.2, -3);
+  const { dropped } = bench.carried(object, [bench.socket(1.2, 1.2, -3)]);
+  const radii: number[] = [];
+  for (let miss = 0; miss < 3; miss++) {
+    bench.pointAt(object.position);
+    bench.input.press("press");
+    bench.step();
+    for (let i = 0; i < 20; i++) {
+      bench.pointAt(new THREE.Vector3(-0.2, 1.2, -3));
+      bench.step();
+    }
+    bench.input.release("press");
+    for (let i = 0; i < 30; i++) bench.step();
+    radii.push(bench.hands.catchRadius);
+  }
+  expect({ radii, dropped, at: rounded(object.position) }).toEqual({ radii: [0.35, 0.7, 0.7], dropped: [null, null, null], at: [-1, 1.2, -3] });
+});
+
+test("switching to another window puts back what is held, and drops nothing", () => {
+  const bench = new Bench();
+  const object = bench.box(-1, 1.2, -3);
+  const { dropped } = bench.carried(object, [bench.socket(1, 1.2, -3)]);
+  bench.pointAt(object.position);
+  bench.input.press("press");
+  for (let i = 0; i < 20; i++) {
+    bench.pointAt(new THREE.Vector3(1, 1.2, -3));
+    bench.step();
+  }
+  windowEvents.dispatchEvent(new Event("blur"));
+  for (let i = 0; i < 30; i++) bench.step();
+  expect({ held: bench.hands.held, dropped, at: rounded(object.position) }).toEqual({ held: null, dropped: [], at: [-1, 1.2, -3] });
+});
+
+test("a finger picks what it is on, and carries it above itself", () => {
+  const bench = new Bench();
+  const object = bench.box(0, 1.2, -3);
+  const { grip } = bench.carried(object, []);
+  const { x, y } = line.toWorld(object.position.clone()).project(bench.camera);
+  const touch = { pointerId: 1, isPrimary: true, button: 0, pointerType: "touch", clientX: ((x + 1) / 2) * SIZE.width, clientY: ((1 - y) / 2) * SIZE.height };
+  bench.canvas.dispatchEvent(Object.assign(new Event("pointerdown"), touch));
+  bench.step();
+  const picked = bench.hands.held === grip;
+  for (let i = 0; i < 40; i++) bench.step();
+  const shown = line.toWorld(object.position.clone()).project(bench.camera);
+  expect({ picked, above: shown.y - bench.input.finger.y > 0.15 }).toEqual({ picked: true, above: true });
+});
+
+/** Carry three things to three places, one after the other. */
+function threeThings(bench: Bench): Job {
+  const steps = [0, 1, 2].map((i): Step => {
+    const socket = bench.socket(0.4 + i * 0.3, 1.2, -13 - 3);
+    const { grip, dropped } = bench.carried(bench.box(-1 + i * 0.3, 1.1, -13 - 3), [socket]);
+    return { id: `thing ${i}`, hint: ["gm9", `hint ${i}`], isDone: () => dropped.includes(socket.id), act: () => ({ do: "carry", grip, to: socket }) };
+  });
+  return { id: "three", claims: [0, 2], stopAt: -13, slip: "Put them away.", steps, ending: ["gm9", "The end."], load: () => Promise.resolve(), update: () => {}, dispose: () => {} };
+}
+
+test("somebody who does nothing is told, then helped, and never kept for 45 seconds", () => {
+  const bench = new Bench();
+  bench.z = -13;
+  const quests = new Quests({ stage: bench.stage, wagon: bench, jobs: [threeThings(bench)] });
+  const log: string[] = [];
+  let step = "";
+  for (let i = 0; i < 60 / DT; i++) {
+    bench.step();
+    const saidBefore = bench.said.length;
+    quests.update(DT);
+    const now = quests.current?.step.id ?? "over";
+    if (now !== step) log.push(`${Math.floor(bench.time)} ${(step = now)}`);
+    for (const [, text] of bench.said.slice(saidBefore)) log.push(`${Math.floor(bench.time)} ${text}`);
+  }
+  expect({ printed: bench.printed, log, byHand: [...quests.byHand] }).toEqual({
+    printed: ["Put them away."],
+    log: ["0 thing 0", "22 hint 0", "30 thing 1", "30 hint 1", "32 thing 2", "32 hint 2", "34 over", "34 The end."],
+    byHand: [],
+  });
+});
+
+test("somebody who does it themselves gets the credit, and no hints", () => {
+  const bench = new Bench();
+  bench.z = -13;
+  const quests = new Quests({ stage: bench.stage, wagon: bench, jobs: [threeThings(bench)] });
+  const finished: [string, boolean][] = [];
+  quests.onFinished = ({ id }, byHand) => finished.push([id, byHand]);
+  for (let i = 0; i < 20 / DT; i++) {
+    bench.step(quests.current?.step.act() ?? { do: "wait" });
+    quests.update(DT);
+  }
+  expect({ finished, said: bench.said, current: quests.current }).toEqual({ finished: [["three", true]], said: [["gm9", "The end."]], current: null });
+});

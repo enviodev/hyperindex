@@ -5,7 +5,8 @@ import * as THREE from "three";
  * it: light that bounces onto a thing has to be multiplied by the paint of that thing.
  *
  * Texture 1: normal in view space (octahedral, xy), roughness (z), metalness (w).
- * Texture 2: base colour (square root, rgb), the share of the light on it that is ambient (w).
+ * Texture 2: base colour (square root, rgb). In w, as one byte is all there is: the share of the light
+ * on it that is ambient, below a half, and a half more if it moves by itself. raytrace-shaders.ts takes it apart.
  */
 const OUTPUTS = /* glsl */ `
 layout(location = 1) out highp vec4 surfaceOut;
@@ -25,7 +26,10 @@ const WRITE_SURFACE = /* glsl */ `
   #if defined(STANDARD) && defined(USE_AOMAP)
     paint *= mix(1.0, ambientOcclusion, 0.6);
   #endif
-  paintOut = vec4(sqrt(clamp(paint, 0.0, 1.0)), ambientShare);
+  paintOut = vec4(sqrt(clamp(paint, 0.0, 1.0)), ambientShare * 0.49);
+  #ifdef MOVES_BY_ITSELF
+    paintOut.w += 0.5;
+  #endif
   #ifdef STANDARD
     surfaceOut = vec4(facing.xy * 0.5 + 0.5, roughnessFactor, metalnessFactor);
   #else
@@ -54,4 +58,28 @@ export function writeSurface(material: THREE.Material): void {
   if (!(material instanceof THREE.ShaderMaterial) || material.fragmentShader.includes("opaque_fragment")) return;
   material.fragmentShader = asEmitter(material.fragmentShader);
   material.needsUpdate = true;
+}
+
+const movingCopies = new WeakMap<THREE.Material, THREE.Material>();
+/** The copy of a material for things that move by themselves: what is known about light on them is soon out of date. */
+export function movingMaterial<T extends THREE.Material>(material: T): T {
+  // Shaders of our own don't write what they are made of.
+  if (material instanceof THREE.ShaderMaterial || material.defines?.["MOVES_BY_ITSELF"] !== undefined) return material;
+  let copy = movingCopies.get(material);
+  if (!copy) {
+    copy = material.clone();
+    copy.defines = { ...material.defines, MOVES_BY_ITSELF: "" };
+    // Three leaves these behind when it copies.
+    copy.onBeforeCompile = material.onBeforeCompile;
+    if (Object.hasOwn(material, "customProgramCacheKey")) copy.customProgramCacheKey = material.customProgramCacheKey;
+    movingCopies.set(material, copy);
+  }
+  return copy as T;
+}
+/** For whatever isn't still and doesn't stand on the wagon. Call it once, when it is made. */
+export function markMoving(root: THREE.Object3D): void {
+  root.traverse((node) => {
+    if (!(node instanceof THREE.Mesh)) return;
+    node.material = Array.isArray(node.material) ? node.material.map(movingMaterial) : movingMaterial(node.material);
+  });
 }

@@ -3,6 +3,9 @@ import type { Chapter } from "../../shared/chapters.ts";
 import type { LevelData } from "../../shared/types.ts";
 import type { SongId } from "../engine/audio.ts";
 import { approach, clamp } from "../engine/math.ts";
+import { Hands } from "../play/hands.ts";
+import { jobsFor } from "../play/jobs/index.ts";
+import { type Job, Quests } from "../play/quest.ts";
 import type { Place, Services } from "../services.ts";
 import { BARKS, ENVELOPES, STORY, type Line } from "../story/script.ts";
 import { formatAnswer } from "../story/lines.ts";
@@ -11,6 +14,7 @@ import { Cart, TUBE } from "../world/cart.ts";
 import { Dust } from "../world/dust.ts";
 import { hallLamps, HALL_LENGTH } from "../world/hall-light.ts";
 import { line } from "../world/line.ts";
+import { drive } from "./driving.ts";
 import { LINES } from "./lines.ts";
 import { clearScreen, PHOSPHOR_DIM, write } from "../world/screen.ts";
 import { COLD, Tunnel, type Hall, type StyleId, type ThingRecord } from "../world/tunnel.ts";
@@ -20,12 +24,15 @@ import type { SetPiece } from "./set-piece.ts";
 import { loadSetPiece } from "./set-pieces.ts";
 import type { Spot } from "./spot.ts";
 
-const CRUISE = 6.4;
-const FAST = 13;
 const REACH = 23;
 const DWELL_SECONDS = 0.2;
-/** Metres of tunnel left when the cart starts to brake. */
-const BRAKING = 9;
+/** Where the lamp waits while the driver's hands are busy: ahead of the cart, over the tray. */
+const STAGE = new THREE.Vector3(0, 1.3, -3.4);
+/** The driver leans in after this long, or pressing a thing would jolt the picture. */
+const LEANS_IN_AFTER = 0.25;
+/** Degrees from top to bottom of what is seen. Upright screens would lose the walls. */
+const VIEW = { wide: 62, upright: 78, fast: 72, leaningIn: 34 };
+const ORDINARY_FOCUS = 5;
 
 const LOOKS: Record<string, { style: StyleId; song: SongId; fog: number; lamp?: number }> = {
   genesis: { style: "nursery", song: "bright", fog: 0.024 },
@@ -49,6 +56,8 @@ export interface RideResult {
   halls: number;
   records: number;
 }
+
+const claimedBy = (jobs: Job[], hall: number) => jobs.some(({ claims: [from, to] }) => hall >= from && hall <= to);
 
 /** Down the mine and as far as the chapter goes. */
 export class Ride implements Place {
@@ -81,8 +90,6 @@ export class Ride implements Place {
   charge = 1;
   fast = false;
   braked = false;
-  /** Set pieces hold the cart back with this: 0 stops it. */
-  hold = 1;
   /** 0 to 1: how far the driver can turn to look round. Out in the open, a lot further. */
   headroom = 0;
   /** Something the driver turns to by themselves. */
@@ -95,12 +102,25 @@ export class Ride implements Place {
   /** The settings, on the cart's own set, with the brake on. */
   private readonly console: Console;
   private lean = 0;
+  /** Set pieces and jobs hold the cart back with these: each is a share of its speed, and 0 stops it. */
+  readonly brakes = new Map<string, number>();
+  readonly hands: Hands;
+  readonly quests: Quests;
+  /** Jobs add no lights, or every shader would be made again. They take these, which cast no shadow, and put them back at 0. */
+  readonly borrowedLights: readonly [THREE.PointLight, THREE.PointLight] = [new THREE.PointLight("#fff", 0, 6, 2), new THREE.PointLight("#fff", 0, 6, 2)];
+  private readonly jobs: Job[];
+  private readonly chapterLook: string;
+  private readonly parked = { share: 0, at: new THREE.Vector3() };
+  /** Seconds left of going slowly after something has been let go. */
+  private reaching = 0;
+  private pressedFor = 0;
 
   static async load(services: Services, chapter: Chapter, source: LevelData, look: string = chapter.id): Promise<Ride> {
     const { style } = LOOKS[look]!;
     const level = structuredClone(source);
+    const jobs = jobsFor(look).map((make) => make());
     const envelope = look === chapter.id ? ENVELOPES[chapter.id] : undefined;
-    const block = envelope && level.blocks[envelope.hall];
+    const block = envelope && !claimedBy(jobs, envelope.hall) && level.blocks[envelope.hall];
     if (block) block.targets = [{ kind: "envelope", label: "0xINES to 0xLUCIA  $140", tx: "did it arrive?" }, ...block.targets.slice(0, 7)];
     const [tunnel, cart, setPiece, ending] = await Promise.all([
       Tunnel.load(level.blocks, style),
@@ -109,10 +129,15 @@ export class Ride implements Place {
       loadEnding(look, chapter),
       services.voices.prepare("cabin", look),
     ]);
-    return new Ride(services, chapter, level, look, tunnel, cart, setPiece, ending);
+    const ride = new Ride(services, chapter, level, look, tunnel, cart, setPiece, ending, jobs);
+    await Promise.all(jobs.map((job) => job.load(ride)));
+    // Everything the ride will ever show is in the scene by now, so that nothing has to be made ready on the way.
+    line.bend(ride.scene);
+    await services.gfx.compile(ride.scene, ride.camera);
+    return ride;
   }
 
-  private constructor(services: Services, chapter: Chapter, level: LevelData, look: string, tunnel: Tunnel, cart: Cart, setPiece: SetPiece, ending: Ending) {
+  private constructor(services: Services, chapter: Chapter, level: LevelData, look: string, tunnel: Tunnel, cart: Cart, setPiece: SetPiece, ending: Ending, jobs: Job[]) {
     this.services = services;
     this.chapter = chapter;
     this.level = level;
@@ -120,6 +145,8 @@ export class Ride implements Place {
     this.cart = cart;
     this.setPiece = setPiece;
     this.ending = ending;
+    this.jobs = jobs;
+    this.chapterLook = look;
     this.lines = look === chapter.id ? [...STORY[chapter.id].ride] : [];
     this.result.records = tunnel.halls.reduce((sum, hall) => sum + hall.records.length, 0);
     const { song, fog } = LOOKS[look]!;
@@ -128,7 +155,7 @@ export class Ride implements Place {
     scene.background = new THREE.Color("#020203");
     scene.environment = services.environment;
     scene.environmentIntensity = 0.16;
-    scene.add(tunnel.group, this.dust.points, new THREE.HemisphereLight("#8fa4c8", "#40342a", 0.06));
+    scene.add(tunnel.group, this.dust.points, ...this.borrowedLights, new THREE.HemisphereLight("#8fa4c8", "#40342a", 0.06));
     cart.addTo(scene);
     hallLamps.clear();
     hallLamps.on = true;
@@ -149,6 +176,9 @@ export class Ride implements Place {
     input.aim.y = 0.05;
     line.lay(LINES[look] ?? [], { banks: !gfx.reducedMotion });
     line.bendLights(scene);
+    // DAYLIGHT: what shines in through `tunnel.openings` is made here, now that the line is laid.
+    this.hands = new Hands({ scene, camera: gfx.camera, input, audio });
+    this.quests = new Quests();
     setPiece.start?.(this);
     ending.start(this);
     this.moveCamera(1);
@@ -162,6 +192,31 @@ export class Ride implements Place {
   get hall(): Hall {
     return this.tunnel.halls[this.hallIndex]!;
   }
+  /** Whether a job needs this hall for itself. Set pieces keep out of it. */
+  isClaimed(hall: number): boolean {
+    return claimedBy(this.jobs, hall);
+  }
+  /** Where the job in hand wants the cart to stand, if it does. */
+  private get stopAt(): number | null {
+    const stopAt = this.quests.current?.job.stopAt ?? null;
+    // Behind it already: somebody has skipped ahead.
+    return stopAt === null || this.z < stopAt - 0.5 ? null : stopAt;
+  }
+  /** The cart stands still for a job. */
+  get isStanding(): boolean {
+    const { stopAt } = this;
+    return stopAt !== null && this.z - stopAt < 0.05;
+  }
+  /** Goes straight to the start of a hall. For tests, and for jumping. */
+  skipTo(hall: number): void {
+    this.hands.letGo();
+    this.z = -clamp(hall, 0, this.tunnel.halls.length - 1) * HALL_LENGTH - 0.01;
+    while (this.lines[0] && this.lines[0].hall < hall) this.lines.shift();
+    this.lastHall = -1;
+    this.moveCamera(1);
+    this.showLine();
+    this.services.gfx.forget();
+  }
   /** Metres to the end of the tunnel. */
   get remaining(): number {
     return this.z - this.tunnel.endZ;
@@ -169,6 +224,8 @@ export class Ride implements Place {
 
   pause(): void {
     if (this.braked || this.arrived) return;
+    this.hands.letGo();
+    this.services.input.releaseAll();
     this.braked = true;
     this.fast = false;
     this.console.open("settings");
@@ -203,7 +260,7 @@ export class Ride implements Place {
   }
 
   bark(kind: keyof typeof BARKS, once = true): void {
-    if ((once && this.barked.has(kind)) || this.services.talk.busy) return;
+    if ((once && this.barked.has(kind)) || this.services.talk.busy || this.isStanding) return;
     this.barked.add(kind);
     const options = BARKS[kind]!;
     void this.services.talk.say([options[Math.floor(Math.random() * options.length)]!]);
@@ -259,6 +316,44 @@ export class Ride implements Place {
     }
     if (pick) this.aimPoint.lerp(pick, 0.8);
   }
+  /** While something is held the lamp shows where it goes, and the pointer is free to carry it there. */
+  private parkLight(dt: number): void {
+    const { held } = this.hands;
+    this.parked.share = approach(this.parked.share, held ? 1 : 0, 10, dt);
+    if (held) {
+      const act = this.quests.current?.step.act();
+      if (act?.do === "carry" && act.grip === held) act.to.on.localToWorld(this.parked.at.copy(act.to.at));
+      else this.parked.at.copy(STAGE).setZ(STAGE.z + this.z);
+    }
+    this.aimPoint.lerp(this.parked.at, this.parked.share);
+  }
+  private focus(): void {
+    const { gfx } = this.services;
+    const grip = this.hands.held ?? this.hands.hovered;
+    if (!grip) return void (gfx.focus = ORDINARY_FOCUS);
+    gfx.focus = Math.max(0.3, grip.object.getWorldPosition(new THREE.Vector3()).distanceTo(this.camera.position));
+  }
+  /** Reaching for something beside the line slows the cart. What is on the cart comes along anyway. */
+  private isReaching(dt: number): boolean {
+    let on: THREE.Object3D | null = this.hands.held?.on ?? null;
+    const isHeld = on !== null;
+    while (on && on !== this.cart.group) on = on.parent;
+    this.reaching = isHeld && !on ? 1 : Math.max(0, this.reaching - dt);
+    return this.reaching > 0;
+  }
+  /** Somebody has left a light on where there is work to do. */
+  private lightTheJob(dt: number): void {
+    const { hall } = this;
+    const staysDark = this.chapterLook === "locks" || (this.chapterLook === "letters" && hall.index === 40);
+    if (!this.isStanding || staysDark) return;
+    if (!hall.lit) {
+      hall.lit = hall.powered = true;
+      // Past the flicker of a lamp that has just been switched on.
+      hall.since = 9;
+      hall.goal = 0;
+    }
+    if (hall.goal < hall.bright) hall.goal = Math.min(hall.bright, hall.goal + dt * hall.bright * 0.7);
+  }
   private *targets(): Generator<ThingRecord> {
     for (let i = this.hallIndex; i <= this.hallIndex + 2; i++) yield* this.tunnel.halls[i]?.records ?? [];
   }
@@ -286,22 +381,20 @@ export class Ride implements Place {
         if (this.fast) audio.fastGear();
       } else audio.denied();
     }
-    if (this.fast && this.charge < 0.03) this.fast = false;
-    const remaining = this.remaining - this.ending.stopShort;
-    const slowing = clamp(remaining / BRAKING, 0, 1);
-    if (remaining < BRAKING) this.fast = false;
-    const wanted = this.braked ? 0 : (this.fast ? FAST : this.charge < 0.03 ? CRUISE * 0.6 : CRUISE) * this.hold * (remaining < BRAKING ? 0.12 + slowing * 0.88 : 1);
-    this.speed = remaining <= 0.02 ? 0 : approach(this.speed, wanted, this.braked || this.hold < 0.5 ? 3.2 : 1.1, dt);
-    this.z -= this.speed * dt;
-    if (!this.arrived && remaining <= 0.12) {
+    const isFlat = this.charge < 0.03;
+    const stopAt = Math.max(this.tunnel.endZ + this.ending.stopShort, this.stopAt ?? -Infinity);
+    const { braked, isStanding } = this;
+    Object.assign(this, drive({ z: this.z, speed: this.speed, fast: this.fast && !isFlat }, { stopAt, braked, isFlat, isReaching: this.isReaching(dt), brakes: this.brakes.values() }, dt));
+    if (!this.arrived && this.remaining - this.ending.stopShort <= 0.12) {
       this.arrived = true;
       this.speed = 0;
       audio.brake();
       void this.ending.arrive(this).then(() => this.finish());
     }
-    if (this.speed > 0.5 && !this.arrived) this.charge = Math.max(0, this.charge - dt * (this.fast ? 0.1 : 0.017));
-    if (this.charge < 0.03) this.bark("flat");
-    this.cart.power = this.charge < 0.03 ? 0.22 : 0.62 + 0.38 * Math.min(1, this.charge * 2.4);
+    if (this.isStanding && !isStanding) audio.creak(1.3);
+    if (this.speed > 0.5 && !this.arrived && !this.isStanding) this.charge = Math.max(0, this.charge - dt * (this.fast ? 0.1 : 0.017));
+    if (isFlat) this.bark("flat");
+    this.cart.power = isFlat ? (this.chapterLook === "locks" ? 0.22 : 0.6) : 0.62 + 0.38 * Math.min(1, this.charge * 2.4);
     this.cart.charge.value = this.charge;
     this.joint += this.speed * dt;
     if (this.joint > HALL_LENGTH / 2) {
@@ -334,8 +427,10 @@ export class Ride implements Place {
     const { eye, body } = this.cart;
     camera.position.set(eye.x, eye.y + body.position.y * still, eye.z + this.z);
     camera.rotation.set(this.look.pitch + body.rotation.x * still, this.look.yaw, body.rotation.z * still, "YXZ");
-    // Holding the button is leaning in for a closer look.
-    const wanted = input.held.has("press") ? 34 : this.fast && still === 1 ? 72 : 62;
+    // Holding the button on nothing is leaning in for a closer look.
+    this.pressedFor = input.held.has("press") && !this.hands.held ? this.pressedFor + dt : 0;
+    const ordinary = gfx.camera.aspect < 1 ? VIEW.upright : VIEW.wide;
+    const wanted = this.pressedFor > LEANS_IN_AFTER ? VIEW.leaningIn : this.fast && still === 1 ? Math.max(ordinary, VIEW.fast) : ordinary;
     camera.fov = approach(camera.fov, wanted, 4, dt);
     this.lean = approach(this.lean, this.braked ? 1 : 0, 5, dt);
     if (this.lean > 0.002) {
@@ -356,16 +451,26 @@ export class Ride implements Place {
   }
 
   update(dt: number): void {
-    const { audio, talk, input } = this.services;
-    this.sinceRead += dt;
     this.drive(dt);
     this.moveCamera(dt);
-    if (this.braked) this.useConsole(dt);
-    else {
-      this.aim();
-      if (input.justPressed("pause")) this.pause();
-    }
+    if (this.braked) {
+      this.useConsole(dt);
+      this.cart.update(dt, this.z, this.speed, this.aimPoint);
+    } else this.play(dt);
+    this.tunnel.update(dt, this.z, this.camera);
+    this.showLine();
+  }
+  /** Everything that waits while the brake is on. */
+  private play(dt: number): void {
+    const { audio, talk, input } = this.services;
+    this.sinceRead += dt;
+    this.aim();
+    this.parkLight(dt);
     this.cart.update(dt, this.z, this.speed, this.aimPoint);
+    this.quests.update(dt);
+    this.hands.update(dt);
+    this.focus();
+    this.lightTheJob(dt);
     this.readByLight(dt);
     const index = this.hallIndex;
     if (index !== this.lastHall) {
@@ -380,14 +485,13 @@ export class Ride implements Place {
     for (const spot of this.spots) spot.update(this, dt);
     this.setPiece.update?.(this, dt);
     this.ending.update(this, dt);
-    this.tunnel.update(dt, this.z, this.camera);
     this.dust.update(dt, this.camera.position, this.cart, this.services.gfx.renderer.domElement.height);
     this.screenIn -= dt;
-    if (this.screenIn <= 0 && !this.braked) {
+    if (this.screenIn <= 0) {
       this.screenIn = 0.25;
       this.drawScreen();
     }
-    this.showLine();
+    if (input.justPressed("pause")) this.pause();
   }
 
   private drawScreen(): void {
@@ -425,6 +529,7 @@ export class Ride implements Place {
     gfx.onQuality = null;
     gfx.renderer.domElement.style.cursor = "";
     this.services.input.onKey = null;
+    for (const job of this.jobs) job.dispose();
     this.setPiece.dispose?.();
     this.ending.dispose?.();
     this.tunnel.dispose();
@@ -432,6 +537,7 @@ export class Ride implements Place {
     this.dust.dispose();
     hallLamps.on = false;
     line.off();
-    for (const set of [audio.setCart, audio.setRigs, audio.setSteam, audio.cryo]) set.call(audio, 0);
+    gfx.focus = ORDINARY_FOCUS;
+    for (const set of [audio.setCart, audio.setRigs, audio.setSteam, audio.cryo, audio.hum, audio.musicBox]) set.call(audio, 0);
   }
 }

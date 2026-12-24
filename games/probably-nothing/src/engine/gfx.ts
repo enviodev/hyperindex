@@ -141,6 +141,22 @@ export class Gfx {
     this.camera.updateProjectionMatrix();
   }
 
+  /** Has the shaders of a scene ready before anybody sees it. */
+  async compile(scene: THREE.Scene, camera: THREE.PerspectiveCamera): Promise<void> {
+    const { renderer } = this;
+    if (this.rays) return this.rays.compile(renderer, scene, camera);
+    renderer.setRenderTarget(this.picture);
+    const compiled = renderer.compileAsync(scene, camera);
+    renderer.setRenderTarget(null);
+    await compiled;
+  }
+
+  /** After a jump: the last picture says nothing about the next. */
+  forget(): void {
+    this.shownFocus = this.focus;
+    this.rays?.forget();
+  }
+
   setScene(scene: THREE.Scene, exposure = 1): void {
     this.scene = scene;
     this.exposure = exposure;
@@ -165,8 +181,7 @@ export class Gfx {
   cut(level: number): void {
     this.fadeGoal = level;
     this.lens.uniforms["uFade"]!.value = level;
-    this.shownFocus = this.focus;
-    this.rays?.forget();
+    this.forget();
   }
   set grey(value: number) {
     this.lens.uniforms["uGrey"]!.value = value;

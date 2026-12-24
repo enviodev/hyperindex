@@ -80,7 +80,7 @@ export const RIDE_NOTES: Record<ChapterId, { hall: number; note: Note }[]> = {
     note(3, "blue", "EXCHANGE", "A shop where you swap coins. It'll mind yours for you. Then it's the shop that has them. You have a promise."),
     note(12, "yellow", "WITHDRAWAL", "Asking for your own money back. You shouldn't have to ask nicely."),
     note(20, "pink", "COLLATERAL", "Something you hand over to prove you'll pay. It's cheating if you drew it yourself."),
-    note(37, "green", "YOUR OWN WALLET", "No shop. You keep the keys, so nobody can say no. But don't lose them. There's no lost property."),
+    note(37, "green", "YOUR OWN WALLET", "No shop. You keep the keys, so nobody can say no. It's good advice. But NOT to somebody who's crying. Not today."),
   ],
   weekend: [
     note(2, "yellow", "USDC", "A digital dollar. A company keeps a real dollar's worth of stuff for every one. Some was in THAT bank."),

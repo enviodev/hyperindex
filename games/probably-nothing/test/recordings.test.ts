@@ -2,7 +2,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { CHAPTERS, specFor, type Chapter } from "../shared/chapters.ts";
-import { PRESETS, researchSpec } from "../shared/presets.ts";
+import { MORE_PRESETS, PRESETS, researchSpec } from "../shared/presets.ts";
 import type { IndexerSpec, LevelData } from "../shared/types.ts";
 import { PIECES } from "../shared/pieces.ts";
 import type { DaoDolls, RecordedReorg, RecordedRun } from "../shared/recording.ts";
@@ -88,7 +88,7 @@ describe("indexers", () => {
       contracts: researched.map(({ chainId, address }) => ({ chainId, address })),
       runs: specs.map(({ id }) => ({ id, status: lastFrame(id).status })),
     }).toEqual({
-      contracts: PRESETS.map(({ chainId, address }) => ({ chainId, address })),
+      contracts: [...PRESETS, ...MORE_PRESETS].map(({ chainId, address }) => ({ chainId, address })),
       runs: specs.map(({ id }) => ({ id, status: "done" })),
     });
   });

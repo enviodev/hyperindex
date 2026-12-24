@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { FullScreenQuad } from "three/addons/postprocessing/Pass.js";
+import { line } from "../world/line.ts";
 import { ACCUMULATE, COMBINE, FULLSCREEN_VERTEX, RADIANCE, SHRINK, SMOOTH, TRACE } from "./raytrace-shaders.ts";
 import { writeSurface } from "./raytrace-surface.ts";
 
@@ -85,7 +86,8 @@ export class Raytrace {
       uPreviousLens: { value: new THREE.Vector2() },
       uMovingFrom: { value: new THREE.Vector3() },
       uMovingTo: { value: new THREE.Vector3() },
-      uMovingBy: { value: new THREE.Vector3() },
+      uMovingFrame: { value: new THREE.Matrix4() },
+      uMovingBack: { value: new THREE.Matrix4() },
       uHistory: { value: 0 },
     };
     const pass = (fragmentShader: string, uniforms: Uniforms, defines: Record<string, number> = {}) =>
@@ -99,8 +101,8 @@ export class Raytrace {
       { RAYS: settings.rays, RAY_STEPS: settings.raySteps, MIRROR_STEPS: settings.mirrorSteps },
     );
     this.accumulate = pass(ACCUMULATE, {
-      ...{ tDepth: from(halfDepth), tSurface: from(halfSurface), tBounced: from(this.traced.textures[0]), tMirrored: from(this.traced.textures[1]) },
-      ...{ tLastBounced: from(), tLastMirrored: from(), tLastMemory: from(), uLongest: { value: 14 } },
+      ...{ tDepth: from(halfDepth), tSurface: from(halfSurface), tPaint: from(paint), tBounced: from(this.traced.textures[0]), tMirrored: from(this.traced.textures[1]) },
+      ...{ tLastBounced: from(), tLastMirrored: from(), tLastMemory: from(), uLongest: { value: 14 }, uLongestMoving: { value: 3 } },
     });
     this.smooth = pass(SMOOTH, { tDepth: from(halfDepth), tSurface: from(halfSurface), tBounced: from(), tMirrored: from(), uStride: { value: 1 } });
     this.combine = pass(COMBINE, {
@@ -159,6 +161,22 @@ export class Raytrace {
     this.draw(renderer, this.combine, target);
 
     this.drawSeeThrough(renderer, scene, camera, target);
+  }
+
+  /**
+   * Has every shader of a scene ready before it is first drawn, so that nothing stops the game in the
+   * middle of it. Things that are hidden count too.
+   */
+  async compile(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera): Promise<void> {
+    scene.traverse((object) => {
+      const { material } = object as { material?: THREE.Material | THREE.Material[] };
+      for (const one of material ? [material].flat() : []) if (!one.transparent) writeSurface(one);
+    });
+    // Which shader a material gets depends on where it is drawn.
+    renderer.setRenderTarget(this.drawn);
+    const compiled = renderer.compileAsync(scene, camera);
+    renderer.setRenderTarget(null);
+    await compiled;
   }
 
   private traceOnce(renderer: THREE.WebGLRenderer): THREE.WebGLRenderTarget {
@@ -237,7 +255,7 @@ export class Raytrace {
     this.findWhatMoves(scene, eye);
     if (!this.historyIsGood) {
       this.remember(camera);
-      shared["uMovingBy"]!.value.setScalar(0);
+      shared["uMovingBack"]!.value.identity();
     }
     shared["uHistory"]!.value = this.historyIsGood ? 1 : 0;
   }
@@ -248,10 +266,12 @@ export class Raytrace {
 
   /**
    * The cart fills the bottom of the picture and moves with the eye. Taken for a part of the mine, its
-   * light would trail behind it. One box around the nearest thing that moves is enough to tell.
+   * light would trail behind it. One box around the nearest thing that moves is enough to tell. The
+   * box goes along the bends with it: things are where they were modelled, and are drawn where the
+   * line takes them.
    */
   private findWhatMoves(scene: THREE.Scene, eye: THREE.Vector3): void {
-    const { uMovingFrom, uMovingTo, uMovingBy } = this.shared;
+    const { uMovingFrom, uMovingTo, uMovingFrame, uMovingBack } = this.shared;
     uMovingFrom!.value.setScalar(0);
     uMovingTo!.value.setScalar(0);
     let nearest = 12;
@@ -262,19 +282,22 @@ export class Raytrace {
         this.seen.set(object, { position, box: null });
         continue;
       }
-      const by = position.clone().sub(before.position);
+      const was = before.position.clone();
+      const moved = position.distanceTo(was);
       before.position.copy(position);
-      if (by.length() < 0.002 || by.length() > JUMP) continue;
+      if (moved < 0.002 || moved > JUMP) continue;
       before.box ??= solidBox(object).translate(position.clone().negate());
       if (before.box.isEmpty()) continue;
-      const box = before.box.clone().translate(position);
-      const distance = box.distanceToPoint(eye);
+      const frameAt = ({ x, y, z }: THREE.Vector3) => (object.userData["unbent"] ? new THREE.Matrix4().makeTranslation(x, y, z) : line.frame(z).multiply(new THREE.Matrix4().makeTranslation(x, y, 0)));
+      const toFrame = frameAt(position).invert();
+      const distance = before.box.distanceToPoint(eye.clone().applyMatrix4(toFrame));
       if (distance >= nearest) continue;
       nearest = distance;
-      uMovingBy!.value.copy(by);
+      uMovingFrame!.value.copy(toFrame);
+      uMovingBack!.value.multiplyMatrices(frameAt(was), toFrame);
       // Not what it stands on.
-      uMovingFrom!.value.copy(box.min).y += 0.04;
-      uMovingTo!.value.copy(box.max);
+      uMovingFrom!.value.copy(before.box.min).y += 0.04;
+      uMovingTo!.value.copy(before.box.max);
     }
   }
 

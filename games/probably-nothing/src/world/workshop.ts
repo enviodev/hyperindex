@@ -1,0 +1,199 @@
+import * as THREE from "three";
+import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
+import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
+import { Random } from "../engine/math.ts";
+import { plateTexture, type PlateLook, type TextLine } from "../engine/text.ts";
+import { loadSurfaceMaps } from "./assets.ts";
+import { litByHalls } from "./hall-light.ts";
+import { metreUv, patch, toyMaterial, type MaterialId } from "./toys.ts";
+
+// Where the wagon and the machines are made. Whatever moves as one is glued into one mesh for each
+// material it has, so a machine of eighty pieces is drawn in a few calls.
+
+export const PAINT = { red: "#c93c2c", orange: "#e27a34", yellow: "#efb52f", green: "#57995a", teal: "#2f8a8c", blue: "#4a82bd", navy: "#2f4a80", pink: "#e79aa2", cream: "#f3e2bf" } as const;
+
+type Glued = "paint" | Exclude<MaterialId, "paint" | "quilt" | "decals" | "glow">;
+
+/** Painted wood that is bare along its edges. Unlike the blocks of the walls, many boxes share one geometry. */
+let wornPaint: Promise<THREE.MeshStandardMaterial> | undefined;
+async function makeWornPaint(): Promise<THREE.MeshStandardMaterial> {
+  const [{ map, normalMap, arm }, wood] = await Promise.all([loadSurfaceMaps("PaintedWood008A"), loadSurfaceMaps("plywood")]);
+  const material = new THREE.MeshStandardMaterial({ map, normalMap, roughnessMap: arm, roughness: 0.58, vertexColors: true, envMapIntensity: 0.6 });
+  material.normalScale.setScalar(0.7);
+  litByHalls(material);
+  return patch(material, "worn-paint", (shader) => {
+    shader.uniforms["uWood"] = { value: wood.map };
+    shader.vertexShader = shader.vertexShader
+      .replace("#include <common>", "#include <common>\nattribute vec4 aBox; attribute vec3 aHalf; varying vec4 vBox; varying vec3 vHalf;")
+      .replace("#include <uv_vertex>", "#include <uv_vertex>\nvBox = aBox; vHalf = aHalf;");
+    shader.fragmentShader = shader.fragmentShader
+      .replace("#include <common>", "#include <common>\nvarying vec4 vBox; varying vec3 vHalf; uniform sampler2D uWood; float bare;")
+      .replace("#include <color_fragment>", `#include <color_fragment>
+        vec3 side = max(vHalf - abs(vBox.xyz), 0.0);
+        // How far the nearest edge is: the middle one of the three distances.
+        float edge = max(min(side.x, side.y), min(max(side.x, side.y), side.z));
+        float grain = texture2D(map, vMapUv * 0.7 + 0.3).r * 0.6 + texture2D(map, vMapUv * 3.1).r * 0.5;
+        bare = smoothstep(0.009, 0.003, edge + (grain - 0.9) * 0.09 - vBox.w * 0.009);
+        bare = max(bare, smoothstep(0.76 + vBox.w * 0.05, 0.7 + vBox.w * 0.05, grain));
+        diffuseColor.rgb = mix(diffuseColor.rgb, texture2D(uWood, vMapUv).rgb * vec3(1.9, 1.75, 1.5), bare);`)
+      .replace("#include <roughnessmap_fragment>", "#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.85, bare);");
+  });
+}
+
+/** Moves a piece to where it goes. Turns first, about x, then z, then y. */
+export function put(geometry: THREE.BufferGeometry, x: number, y: number, z: number, { tilt = 0, lean = 0, turn = 0 }: { tilt?: number; lean?: number; turn?: number } = {}): THREE.BufferGeometry {
+  return geometry.rotateX(tilt).rotateZ(lean).rotateY(turn).translate(x, y, z);
+}
+const constant = (geometry: THREE.BufferGeometry, name: string, value: readonly number[]) => {
+  const { count } = geometry.getAttribute("position");
+  const array = new Float32Array(count * value.length);
+  for (let i = 0; i < count; i++) array.set(value, i * value.length);
+  return geometry.setAttribute(name, new THREE.BufferAttribute(array, value.length));
+};
+/** Tells the paint where a piece has edges. `half` is how far they are from its middle. */
+function edged(geometry: THREE.BufferGeometry, half: readonly [number, number, number], at: (x: number, y: number, z: number) => readonly [number, number, number]): THREE.BufferGeometry {
+  const position = geometry.getAttribute("position");
+  const box = new Float32Array(position.count * 4);
+  for (let i = 0; i < position.count; i++) box.set([...at(position.getX(i), position.getY(i), position.getZ(i)), 0], i * 4);
+  return constant(geometry.setAttribute("aBox", new THREE.BufferAttribute(box, 4)), "aHalf", half);
+}
+
+/** A board or a block. */
+export function board(width: number, height: number, depth: number, bevel = 0.012, metres = 0.9): THREE.BufferGeometry {
+  const box = new RoundedBoxGeometry(width, height, depth, 2, Math.min(bevel, width / 2.01, height / 2.01, depth / 2.01));
+  box.clearGroups();
+  return edged(metreUv(box, metres, height > width && height > depth), [width / 2, height / 2, depth / 2], (x, y, z) => [x, y, z]);
+}
+/** Something round, turned on a lathe about y, with its middle at the origin. */
+export function turned(top: number, bottom: number, height: number, sides = 24, bevel = Math.min(top, bottom, height) * 0.18): THREE.BufferGeometry {
+  const outline = [[0, -height / 2], [bottom - bevel, -height / 2], [bottom, -height / 2 + bevel], [top, height / 2 - bevel], [top - bevel, height / 2], [0, height / 2]].map(([x, y]) => new THREE.Vector2(x, y));
+  const geometry = new THREE.LatheGeometry(outline, sides).toNonIndexed();
+  geometry.computeVertexNormals();
+  smoothRound(geometry);
+  return edged(metreUv(geometry, 0.7), [Math.max(top, bottom), height / 2, 99], (x, y, z) => [Math.hypot(x, z), y, 0]);
+}
+/** Round again where cutting it into triangles made it flat, but sharp where it is meant to be. */
+function smoothRound(geometry: THREE.BufferGeometry): void {
+  const [position, normal] = [geometry.getAttribute("position"), geometry.getAttribute("normal")];
+  for (let i = 0; i < position.count; i++) {
+    const [x, z] = [position.getX(i), position.getZ(i)];
+    const out = Math.hypot(normal.getX(i), normal.getZ(i));
+    const reach = Math.hypot(x, z);
+    if (reach > 1e-4 && out > 0.05) normal.setXYZ(i, (x / reach) * out, normal.getY(i), (z / reach) * out);
+  }
+}
+/** Any other shape. It only wears in patches. */
+export const plain = (source: THREE.BufferGeometry, metres = 0.7) => constant(constant(metreUv(source, metres), "aBox", [0, 0, 0, 0]), "aHalf", [99, 99, 99]);
+/** A flat outline cut out of a board, facing +z with its back at z = 0. */
+export const cutOut = (shape: THREE.Shape, depth: number, bevel = 0.006) => plain(new THREE.ExtrudeGeometry(shape, { depth: depth - bevel * 2, bevelSize: bevel, bevelThickness: bevel, bevelOffset: -bevel, bevelSegments: 2, curveSegments: 20 }).translate(0, 0, bevel));
+export function roundedShape(width: number, height: number, radius: number): THREE.Shape {
+  const [x, y] = [width / 2, height / 2];
+  return new THREE.Shape().moveTo(-x + radius, -y).lineTo(x - radius, -y).quadraticCurveTo(x, -y, x, -y + radius).lineTo(x, y - radius).quadraticCurveTo(x, y, x - radius, y).lineTo(-x + radius, y).quadraticCurveTo(-x, y, -x, y - radius).lineTo(-x, -y + radius).quadraticCurveTo(-x, -y, -x + radius, -y);
+}
+/** String, wire or wool through some points. */
+export const cord = (points: readonly (readonly [number, number, number])[], radius: number, segments = 24) => plain(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points.map((point) => new THREE.Vector3(...point))), segments, radius, 7), 0.3);
+/** Not quite round: a crumb, or a puff of cotton wool. */
+export function crumb(radius: number, seed: number): THREE.BufferGeometry {
+  const geometry = new THREE.IcosahedronGeometry(radius, 1);
+  const position = geometry.getAttribute("position");
+  for (let i = 0; i < position.count; i++) {
+    // The same point of two triangles has to move the same way.
+    const grow = 1 + (new Random([position.getX(i), position.getY(i), position.getZ(i)].map((value) => Math.round((value / radius) * 500)).join() + seed).next() - 0.5) * 0.6;
+    position.setXYZ(i, position.getX(i) * grow, position.getY(i) * grow, position.getZ(i) * grow);
+  }
+  geometry.computeVertexNormals();
+  return plain(geometry);
+}
+/** A coat button, lying flat, one unit across. */
+export function buttonShape(): THREE.BufferGeometry {
+  const face = new THREE.Shape().absarc(0, 0, 0.5, 0, Math.PI * 2, false) as THREE.Shape;
+  for (const [x, y] of [[-1, -1], [1, -1], [1, 1], [-1, 1]] as const) face.holes.push(new THREE.Path().absarc(x * 0.12, y * 0.12, 0.062, 0, Math.PI * 2, true) as THREE.Path);
+  return mergeGeometries([plain(new THREE.ExtrudeGeometry(face, { depth: 0.09, bevelEnabled: false, curveSegments: 14 }).rotateX(-Math.PI / 2)), plain(new THREE.TorusGeometry(0.43, 0.07, 7, 28).rotateX(Math.PI / 2).translate(0, 0.09, 0))])!;
+}
+
+/** Collects the pieces of one thing that moves together. */
+export class Workbench {
+  private readonly pieces = new Map<Glued, THREE.BufferGeometry[]>();
+  private readonly random: Random;
+  constructor(seed: string) {
+    this.random = new Random(seed);
+  }
+  /** `wear` is how badly paint has been treated, from 0 to 1. Without a colour, a surface keeps the one it was photographed in. */
+  add(stuff: Glued, geometry: THREE.BufferGeometry, color?: THREE.ColorRepresentation, wear = 0.3): this {
+    const piece = geometry.index ? geometry.toNonIndexed() : geometry;
+    const uv = piece.getAttribute("uv");
+    // Every piece is cut from another place in the plank.
+    const [u, v] = [this.random.next(), this.random.next()];
+    for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) + u, uv.getY(i) + v);
+    const { r, g, b } = new THREE.Color(color ?? "#fff");
+    if (stuff === "paint") {
+      constant(piece, "color", [r, g, b]);
+      const box = piece.getAttribute("aBox");
+      for (let i = 0; i < box.count; i++) box.setW(i, wear);
+    } else {
+      constant(piece, "aOwn", [r, g, b, color === undefined ? 1 : 0]);
+      for (const name of ["aBox", "aHalf"]) piece.deleteAttribute(name);
+    }
+    piece.clearGroups();
+    const pieces = this.pieces.get(stuff);
+    if (pieces) pieces.push(piece);
+    else this.pieces.set(stuff, [piece]);
+    return this;
+  }
+  async glue(): Promise<THREE.Group> {
+    const group = new THREE.Group();
+    for (const [stuff, pieces] of this.pieces) {
+      const material = stuff === "paint" ? await (wornPaint ??= makeWornPaint()) : await toyMaterial(stuff);
+      const mesh = new THREE.Mesh(mergeGeometries(pieces)!, material);
+      mesh.castShadow = mesh.receiveShadow = true;
+      group.add(mesh);
+    }
+    return group;
+  }
+}
+
+let glass: THREE.MeshStandardMaterial | undefined;
+/** Jam jars and marble runs. */
+export function glassMaterial(): THREE.MeshStandardMaterial {
+  if (glass) return glass;
+  glass = new THREE.MeshStandardMaterial({ color: "#d6efe6", roughness: 0.08, transparent: true, opacity: 0.2, depthWrite: false, side: THREE.DoubleSide, envMapIntensity: 1.6 });
+  litByHalls(glass);
+  return glass;
+}
+
+/** Lettering on paper, card or tin, that faces +z. `glow` keeps it readable in the dark. */
+export class Label {
+  readonly mesh: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshStandardMaterial>;
+  private readonly width: number;
+  private readonly height: number;
+  private readonly look: PlateLook;
+  constructor(lines: TextLine[], width: number, height: number, look: PlateLook, glow = 0.12) {
+    [this.width, this.height, this.look] = [width, height, look];
+    const map = this.draw(lines);
+    const material = new THREE.MeshStandardMaterial({ map, roughness: 0.85, emissive: "#fff", emissiveMap: map, emissiveIntensity: glow, envMapIntensity: 0.4, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
+    litByHalls(material);
+    this.mesh = new THREE.Mesh(new THREE.PlaneGeometry(width, height), material);
+    this.mesh.receiveShadow = true;
+  }
+  private draw(lines: TextLine[]): THREE.Texture {
+    const scale = 512 / Math.max(this.width, this.height);
+    return plateTexture(lines, Math.round(this.width * scale), Math.round(this.height * scale), this.look, this.width * 31);
+  }
+  write(lines: TextLine[]): void {
+    const { material } = this.mesh;
+    material.map!.dispose();
+    material.map = material.emissiveMap = this.draw(lines);
+  }
+  dispose(): void {
+    this.mesh.geometry.dispose();
+    this.mesh.material.map!.dispose();
+    this.mesh.material.dispose();
+  }
+}
+
+/** Frees the shapes a thing was made of. Its materials belong to everybody. So do the shapes of a model, but those come back by themselves when they are next drawn. */
+export function scrap(root: THREE.Object3D): void {
+  root.traverse((node) => {
+    if (node instanceof THREE.Mesh) node.geometry.dispose();
+  });
+}

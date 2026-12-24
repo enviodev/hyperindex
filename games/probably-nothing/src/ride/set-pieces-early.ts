@@ -115,7 +115,7 @@ export class Cats implements SetPiece {
   }
   start(ride: Ride): void {
     ride.scene.add(this.crowd.group);
-    for (let hall = 3; hall < 36; hall += 1) this.add(hall, this.random.range(-0.5, 0.5), -hall * HALL_LENGTH - this.random.range(2, 11));
+    for (let hall = 3; hall < 36; hall += 1) if (!ride.isClaimed(hall)) this.add(hall, this.random.range(-0.5, 0.5), -hall * HALL_LENGTH - this.random.range(2, 11));
     // The one that looks the other way.
     this.cats.push({ position: new THREE.Vector3(1.25, 0, -40 * HALL_LENGTH - 6), turn: Math.PI, hall: 40, watched: 0, counted: true });
   }
@@ -151,14 +151,14 @@ export class Cats implements SetPiece {
       }
       if (ahead > 0 && Math.abs(cat.position.x) < 0.75) blocked = Math.min(blocked, ahead);
     }
-    ride.hold = blocked < 2.3 ? 0 : blocked < 5 ? 0.4 : 1;
+    ride.brakes.set("cats", blocked < 2.3 ? 0 : blocked < 5 ? 0.4 : 1);
 
     this.breedIn -= dt;
     if (this.breedIn <= 0) {
       this.breedIn = 0.55;
       const parents = near.filter((cat) => !cat.counted && ride.z - cat.position.z > 5 && ride.cart.lights(cat.position.clone().setY(0.25)) < 0.02);
       const parent = parents[this.random.int(0, Math.max(0, parents.length - 1))];
-      if (parent && this.cats.filter((cat) => cat.hall === parent.hall).length < Cats.PER_HALL) {
+      if (parent && !ride.isClaimed(Math.floor(-parent.position.z / HALL_LENGTH)) && this.cats.filter((cat) => cat.hall === parent.hall).length < Cats.PER_HALL) {
         this.add(parent.hall, this.random.range(-1.7, 1.7), parent.position.z + this.random.range(-1.6, 1.6));
         audio.scrape();
       }

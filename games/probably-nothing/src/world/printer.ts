@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { canvasTexture, FONTS } from "../engine/text.ts";
 import { wrap } from "./screen.ts";
 import { litByHalls } from "./hall-light.ts";
+import { roundedBox } from "./toys.ts";
 
 const WIDTH = 640;
 const HEIGHT = 460;
@@ -41,7 +42,7 @@ export class Printer {
     this.paper = new THREE.Mesh(geometry, material);
     this.paper.position.set(0, 0.07, -0.01);
     this.paper.castShadow = this.paper.receiveShadow = true;
-    const body = new THREE.Mesh(new THREE.BoxGeometry(width * 1.22, 0.075, 0.15), metal);
+    const body = new THREE.Mesh(roundedBox(width * 1.22, 0.075, 0.15, 0.018, 1, 3), metal);
     body.position.y = 0.037;
     const roller = new THREE.Mesh(new THREE.CylinderGeometry(0.017, 0.017, width * 1.3, 16).rotateZ(Math.PI / 2), new THREE.MeshStandardMaterial({ color: "#14120f", roughness: 0.5 }));
     roller.position.set(0, 0.082, 0.012);

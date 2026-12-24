@@ -191,7 +191,7 @@ const QUILT = ["#d9574a", "#f0b84a", "#f5e6c8", "#6fa9c9", "#7fb58a", "#f2a9a0",
 const MATERIALS = {
   paint,
   wood: () => toySurface("plywood", { light: 2.2, rough: 0.8 }),
-  card: () => toySurface("Cardboard004", { light: [1.1, 1.2, 1.9], bump: 1.6 }),
+  card: () => toySurface("Cardboard004", { light: [1, 1.1, 1.5], bump: 1.6 }),
   oak: () => toySurface("laminate_floor_02", { light: 1.7, rough: 0.75 }),
   rug: () => toySurface("Carpet016", { fuzz: 0.5, bump: 1.5 }),
   felt: () => toySurface("Fabric034", { fuzz: 0.7, bump: 1.7 }),
@@ -211,8 +211,6 @@ const MATERIALS = {
   decals: stuckOn,
   /** Gives light and takes none. The instance's colour says how much. */
   glow: async () => new THREE.MeshBasicMaterial({ fog: false }),
-  /** Light standing in dusty air. */
-  haze: async () => new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, fog: false }),
 } satisfies Record<string, () => Promise<THREE.Material>>;
 export type MaterialId = keyof typeof MATERIALS;
 const loaded = new Map<MaterialId, Promise<THREE.Material>>();
@@ -275,20 +273,61 @@ function archGeometry({ half, height, radius, spring, depth }: ArchSize): THREE.
   return new THREE.ExtrudeGeometry(shape, { depth: depth - 0.07, bevelSize: 0.035, bevelThickness: 0.035, bevelSegments: 2, curveSegments: 28 }).translate(0, 0, 0.035 - depth / 2);
 }
 
+interface Hole {
+  /** The middle and the half-widths, in metres along the cloth. */
+  u: number;
+  v: number;
+  across: number;
+  along: number;
+}
+/** Cloth of this many metres each way, wherever `at` hangs it. A hole gets a hem, so it has an edge to look at. */
+function cloth(at: (u: number, v: number) => THREE.Vector3, size: readonly [u: number, v: number], cells: readonly [u: number, v: number], uvAt: (u: number, v: number) => readonly [number, number], hole?: Hole): THREE.BufferGeometry {
+  const [columns, rows] = cells;
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const inside: boolean[] = [];
+  for (let row = 0; row <= rows; row++) {
+    for (let column = 0; column <= columns; column++) {
+      let [u, v] = [(column / columns) * size[0], (row / rows) * size[1]];
+      if (hole) {
+        const [x, y] = [(u - hole.u) / hole.across, (v - hole.v) / hole.along];
+        const reach = Math.hypot(x, y);
+        inside.push(reach < 1);
+        // What is just inside moves out to the rim, so the hole is round however coarse the cloth.
+        if (reach < 1 && reach > 1e-3) [u, v] = [hole.u + (x / reach) * hole.across, hole.v + (y / reach) * hole.along];
+      } else inside.push(false);
+      positions.push(...at(u, v).toArray());
+      uvs.push(...uvAt(u, v));
+    }
+  }
+  const index: number[] = [];
+  for (let row = 0; row < rows; row++) {
+    for (let column = 0; column < columns; column++) {
+      const corner = row * (columns + 1) + column;
+      for (const triangle of [[corner, corner + columns + 1, corner + 1], [corner + 1, corner + columns + 1, corner + columns + 2]]) if (!triangle.every((point) => inside[point])) index.push(...triangle);
+    }
+  }
+  const geometry = new THREE.BufferGeometry().setAttribute("position", new THREE.Float32BufferAttribute(positions, 3)).setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2)).setIndex(index);
+  geometry.computeVertexNormals();
+  if (!hole) return geometry;
+  const rim = Array.from({ length: 30 }, (_, i) => at(hole.u + Math.cos((i / 30) * Math.PI * 2) * hole.across, hole.v + Math.sin((i / 30) * Math.PI * 2) * hole.along));
+  return merged([geometry, metreUv(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(rim, true), 48, 0.055, 6, true).toNonIndexed(), 1.5)]);
+}
+
+/** Where a sheet has its hole: this far to the right, and this far into the hall. */
+export const ROOF_HOLE = { x: 1.25, into: 8.67, across: 0.95, along: 0.8 };
 /** A sheet lying over beams, one hall long. It starts and ends hanging, so the next one can go on. */
-function drapedSheet(metres: number, sag: number, crumple: number): THREE.BufferGeometry {
+function drapedSheet(metres: number, sag: number, crumple: number, torn = false): THREE.BufferGeometry {
   const [width, length] = [9.2, HALL_LENGTH + 0.5];
-  const geometry = new THREE.PlaneGeometry(width, length, 34, 52).rotateX(Math.PI / 2).translate(0, 0, -HALL_LENGTH / 2);
-  const [position, uv] = [geometry.getAttribute("position"), geometry.getAttribute("uv")];
-  for (let i = 0; i < position.count; i++) {
-    const [x, z] = [position.getX(i), position.getZ(i)];
+  const at = (u: number, v: number) => {
+    const [x, z] = [u - width / 2, 0.25 - v];
     const between = Math.min(...BEAMS.map((beam) => Math.abs(z + beam)), 2.17) / 2.17;
     const hang = sag * (1 - (1 - between) ** 2) * (1 - Math.min(1, (x / 5) ** 2) * 0.7);
-    position.setY(i, 0.16 - hang + crumple * (Math.sin(x * 2.3 + z) + 0.6 * Math.sin(z * 5 + x * 3)));
-    uv.setXY(i, x / metres, z / metres);
-  }
-  geometry.computeVertexNormals();
-  return geometry;
+    const wounded = torn ? 0.22 * Math.exp(-(((x - ROOF_HOLE.x) / 1.3) ** 2) - ((z + ROOF_HOLE.into) / 1.1) ** 2) : 0;
+    return new THREE.Vector3(x, 0.16 - hang - wounded + crumple * (Math.sin(x * 2.3 + z) + 0.6 * Math.sin(z * 5 + x * 3)), z);
+  };
+  const hole = torn ? { u: ROOF_HOLE.x + width / 2, v: ROOF_HOLE.into + 0.25, across: ROOF_HOLE.across, along: ROOF_HOLE.along } : undefined;
+  return cloth(at, [width, length], [34, 52], (u, v) => [u / metres, v / metres], hole);
 }
 /** How far into a hall its three beams lie. */
 export const BEAMS = [2.17, 6.5, 10.83] as const;
@@ -322,8 +361,8 @@ function curtain(gathered: boolean): THREE.BufferGeometry {
   return geometry;
 }
 
-/** One side of a cardboard box, 4.3 by 4 m, seen from inside: it faces -z. `cut` makes holes in it. */
-const PANEL = { width: HALL_LENGTH / 3 - 0.03, height: 4 };
+/** One side of a cardboard box, 4.3 by 4.6 m, seen from inside: it faces -z. `cut` makes holes in it. */
+const PANEL = { width: HALL_LENGTH / 3 - 0.03, height: 4.6 };
 function panel(cut?: (shape: THREE.Shape) => void, seed = 1): THREE.BufferGeometry {
   const { width, height } = PANEL;
   const shape = new THREE.Shape([[-width / 2, 0], [width / 2, 0], [width / 2, height], [-width / 2, height]].map(([x, y]) => new THREE.Vector2(x, y)));
@@ -356,28 +395,33 @@ function panel(cut?: (shape: THREE.Shape) => void, seed = 1): THREE.BufferGeomet
   return metreUv(geometry, 3.25);
 }
 const holeOf = (points: (readonly [number, number])[]) => new THREE.Path(points.map(([x, y]) => new THREE.Vector2(x, y)));
+const starHole = (shape: THREE.Shape) => shape.holes.push(ringOf(0, 2.75, (i) => (i % 2 ? 0.24 : 0.55), 10));
+/** Four panes, cut with the kitchen scissors. */
+const paneHoles = (shape: THREE.Shape) => shape.holes.push(...[-0.88, 0.06].flatMap((x) => [2.05, 2.72].map((y) => holeOf([[x, y], [x + 0.8, y + 0.03], [x + 0.78, y + 0.58], [x + 0.02, y + 0.56]]))));
 const ringOf = (x: number, y: number, radius: (i: number) => number, count: number) => holeOf(Array.from({ length: count }, (_, i) => [x + Math.cos((i / count) * Math.PI * 2 + 1.57) * radius(i), y + Math.sin((i / count) * Math.PI * 2 + 1.57) * radius(i)]));
 
 /** A ring of a knitted tunnel, an eighth of a hall long, a little fatter in the middle. */
 export const KNIT = { half: 3.35, wall: 2.1, apex: 4.3, bands: 8 };
-function knitBand(): THREE.BufferGeometry {
+/** Where somebody dropped a stitch, on the left or in the roof. */
+export const KNIT_HOLES = { wall: { y: 2.45, high: 0.75, along: 0.62 }, roof: { x: 0.9, across: 0.85, along: 0.62 } } as const;
+function knitBand(dropped?: keyof typeof KNIT_HOLES): THREE.BufferGeometry {
   const { half, wall, apex, bands } = KNIT;
   const length = HALL_LENGTH / bands;
-  const [across, along] = [44, 5];
-  const geometry = new THREE.PlaneGeometry(1, 1, across, along);
-  const [position, uv] = [geometry.getAttribute("position"), geometry.getAttribute("uv")];
+  // Each goes a little way under the next.
+  const under = 0.1;
   const arch = Math.PI * 0.5 * (half + apex - wall);
-  const total = wall * 2 + arch;
-  for (let i = 0; i < position.count; i++) {
-    const [s, t] = [uv.getX(i) * total, 1 - uv.getY(i)];
+  const at = (s: number, v: number) => {
     const angle = Math.PI * (1 - (s - wall) / arch);
-    const [x, y] = s < wall ? [-half, s] : s > wall + arch ? [half, total - s] : [Math.cos(angle) * half, wall + Math.sin(angle) * (apex - wall)];
-    const puff = 1 + 0.05 * Math.sin(t * Math.PI) + 0.012 * Math.sin(s * 2.1);
-    position.setXYZ(i, x * puff, y * puff, -t * length);
-    uv.setXY(i, (t * length) / 2, s / 2);
-  }
-  geometry.computeVertexNormals();
-  return geometry;
+    const [x, y] = s < wall ? [-half, s] : s > wall + arch ? [half, wall * 2 + arch - s] : [Math.cos(angle) * half, wall + Math.sin(angle) * (apex - wall)];
+    const puff = 1 + 0.055 * Math.sin(Math.min(1, v / length) * Math.PI) + 0.012 * Math.sin(s * 2.1);
+    return new THREE.Vector3(x * puff, y * puff, -v);
+  };
+  const middle = (length + under) / 2;
+  const holes = {
+    wall: { u: KNIT_HOLES.wall.y, v: middle, across: KNIT_HOLES.wall.high, along: KNIT_HOLES.wall.along },
+    roof: { u: wall + arch / 2 + KNIT_HOLES.roof.x, v: middle, across: KNIT_HOLES.roof.across, along: KNIT_HOLES.roof.along },
+  };
+  return cloth(at, [wall * 2 + arch, length + under], dropped ? [84, 12] : [44, 5], (s, v) => [v / 2, s / 2], dropped && holes[dropped]);
 }
 /** Two rails of red wool, each of three strands, and felt sleepers under them. */
 function yarnRails(): THREE.BufferGeometry {
@@ -547,15 +591,6 @@ function sticker(peeled: boolean): THREE.BufferGeometry {
   geometry.computeVertexNormals();
   return geometry;
 }
-/** Sunlight standing in the dust between a gap in the wall, at the origin, and the floor along +y. */
-function sunbeam(): THREE.BufferGeometry {
-  const sheets = [0, 1, 2, 3].map((i) => new THREE.PlaneGeometry(1, 1, 1, 6).translate(0, 0.5, 0).rotateY((i / 4) * Math.PI));
-  const geometry = mergeGeometries(sheets);
-  const position = geometry.getAttribute("position");
-  const color = new Float32Array(position.count * 3);
-  for (let i = 0; i < position.count; i++) color.fill(0.05 * (1 - position.getY(i)) ** 1.5, i * 3, i * 3 + 3);
-  return geometry.setAttribute("color", new THREE.BufferAttribute(color, 3));
-}
 /** A sheet of paper with a tunnel cut out of it, as a child sees hills, waves, teeth and clouds. */
 function paperSheet(kind: number): THREE.BufferGeometry {
   const waves = [(a: number) => Math.abs(Math.sin(a * 11)) * 0.3, (a: number) => Math.sin(a * 5) * 0.2, (a: number) => Math.asin(Math.sin(a * 26)) * 0.08, (a: number) => Math.abs(Math.sin(a * 7 + 1)) * 0.36];
@@ -628,8 +663,8 @@ const flat = (material: MaterialId, shape: () => THREE.BufferGeometry): PartKind
 export const ARCH: ArchSize = { half: 3.1, height: 3.28, radius: 2.42, spring: 0.66, depth: 0.6 };
 const PARTS = {
   // Blocks. The numbers are in units of 0.65 m
-  cube: flat("paint", () => block(0.64, 0.64, 0.64)),
-  brick: flat("paint", () => block(0.64, 0.64, 1.29)),
+  cube: shaded("paint", () => block(0.64, 0.64, 0.64)),
+  brick: shaded("paint", () => block(0.64, 0.64, 1.29)),
   looseCube: shaded("paint", () => block(0.62, 0.62, 0.62)),
   slab: shaded("paint", () => block(1.29, 0.31, 0.64)),
   digit: shaded("paint", () => block(0.44, 0.44, 0.44, 0.03)),
@@ -639,6 +674,8 @@ const PARTS = {
   lintel: shaded("paint", () => block(6.6, 0.42, 0.62)),
   dowel: shaded("paint", () => lacquered(cylinder(0.055, 0.055, 1, 12, 0, 0.5))),
   box: shaded("paint", () => block(0.24, 0.26, 0.24, 0.02).translate(0, 0.13, 0)),
+  /** The dark behind a wall. It keeps the daylight out wherever there isn't a hole. */
+  board: shaded("matt", () => new THREE.BoxGeometry(0.04, 1, 1, 1, 1, 4)),
   // Wood
   track: flat("wood", trackPiece),
   shelf: shaded("wood", () => roundedBox(1.5, 0.075, 0.52, 0.02)),
@@ -653,30 +690,39 @@ const PARTS = {
   lollyStick: shaded("wood", () => roundedBox(0.2, 2.5, 0.05, 0.024).translate(0, 1.25, 0)),
   ruler: shaded("gloss", () => ruler(6.8)),
   // Cardboard
-  panel: flat("card", () => panel(undefined, 1)),
-  panelStar: flat("card", () => panel((shape) => shape.holes.push(ringOf(0, 2.75, (i) => (i % 2 ? 0.2 : 0.46), 10)), 2)),
-  panelHoles: flat("card", () => panel((shape) => shape.holes.push(ringOf(-0.9, 2.8, () => 0.24, 20), ringOf(0.7, 2.95, () => 0.3, 20)), 3)),
-  panelDoor: flat("card", () => panel((shape) => shape.holes.push(holeOf([[-0.95, 0.02], [0.95, 0.04], [0.92, 2.3], [-0.9, 2.42]])), 4)),
-  panelTorn: flat("card", () => panel((shape) => shape.holes.push(holeOf([[0.5, 3.95], [0.35, 3.2], [0.75, 2.9], [0.7, 2.4], [1.2, 2.7], [1.35, 2.2], [1.75, 2.75], [2.1, 3.95]])), 5)),
-  lid: flat("card", () => bendable(roundedBox(7, 0.09, PANEL.width, 0.01, 3.25))),
+  panel: shaded("card", () => panel(undefined, 1)),
+  panelStar: shaded("card", () => panel(starHole, 2)),
+  panelHoles: shaded("card", () => panel((shape) => shape.holes.push(ringOf(-0.9, 2.8, () => 0.24, 20), ringOf(0.7, 2.95, () => 0.3, 20)), 3)),
+  panelDoor: shaded("card", () => panel((shape) => shape.holes.push(holeOf([[-0.95, 0.02], [0.95, 0.04], [0.92, 2.3], [-0.9, 2.42]])), 4)),
+  panelTorn: shaded("card", () => panel((shape) => shape.holes.push(holeOf([[0.5, 3.95], [0.35, 3.2], [0.75, 2.9], [0.7, 2.4], [1.2, 2.7], [1.35, 2.25], [1.75, 2.75], [2.1, 3.9]])), 5)),
+  panelWindow: shaded("card", () => panel(paneHoles, 6)),
+  lid: shaded("card", () => bendable(roundedBox(7, 0.09, PANEL.width, 0.01, 3.25))),
   flap: shaded("card", () => metreUv(bendable(new THREE.BoxGeometry(1.9, 0.07, PANEL.width - 0.2).translate(-0.95, 0, 0)), 3.25)),
   doorFlap: shaded("card", () => metreUv(new THREE.BoxGeometry(1.82, 2.25, 0.07, 4, 4, 1).translate(0.91, 1.15, 0), 3.25)),
   parcel: shaded("card", () => roundedBox(0.32, 0.27, 0.32, 0.012, 1.4).translate(0, 0.135, 0)),
   bigParcel: shaded("card", () => roundedBox(0.85, 0.7, 0.75, 0.02, 2).translate(0, 0.35, 0)),
   // Cloth
-  quilt: flat("quilt", () => drapedSheet(6.5, 0.5, 0.05)),
-  mintBlanket: flat("mint", () => drapedSheet(3.4, 0.55, 0.04)),
-  tartanBlanket: flat("tartan", () => drapedSheet(3.6, 0.55, 0.05)),
-  denimSheet: flat("denim", () => drapedSheet(3, 0.4, 0.05)),
-  awning: flat("gingham", () => drapedSheet(2.4, 0.6, 0.03)),
-  plainSheet: flat("cloth", () => drapedSheet(2.6, 0.55, 0.06)),
+  quilt: shaded("quilt", () => drapedSheet(6.5, 0.5, 0.05)),
+  tornQuilt: shaded("quilt", () => drapedSheet(6.5, 0.5, 0.05, true)),
+  mintBlanket: shaded("mint", () => drapedSheet(3.4, 0.55, 0.04)),
+  tornMintBlanket: shaded("mint", () => drapedSheet(3.4, 0.55, 0.04, true)),
+  tartanBlanket: shaded("tartan", () => drapedSheet(3.6, 0.55, 0.05)),
+  tornTartanBlanket: shaded("tartan", () => drapedSheet(3.6, 0.55, 0.05, true)),
+  denimSheet: shaded("denim", () => drapedSheet(3, 0.4, 0.05)),
+  tornDenimSheet: shaded("denim", () => drapedSheet(3, 0.4, 0.05, true)),
+  awning: shaded("gingham", () => drapedSheet(2.4, 0.6, 0.03)),
+  tornAwning: shaded("gingham", () => drapedSheet(2.4, 0.6, 0.03, true)),
+  plainSheet: shaded("cloth", () => drapedSheet(2.6, 0.55, 0.06)),
+  tornPlainSheet: shaded("cloth", () => drapedSheet(2.6, 0.55, 0.06, true)),
   quiltCorner: flat("quilt", hangingCorner),
   mintCorner: flat("mint", hangingCorner),
   ginghamCorner: flat("gingham", hangingCorner),
   clothCorner: flat("cloth", hangingCorner),
-  curtain: flat("velvet", () => curtain(false)),
-  tiedCurtain: flat("velvet", () => curtain(true)),
-  knitBand: flat("knit", knitBand),
+  curtain: shaded("velvet", () => curtain(false)),
+  tiedCurtain: shaded("velvet", () => curtain(true)),
+  knitBand: shaded("knit", () => knitBand()),
+  knitBandWallHole: shaded("knit", () => knitBand("wall")),
+  knitBandRoofHole: shaded("knit", () => knitBand("roof")),
   plushArch: shaded("plush", () => merged([metreUv(new THREE.TorusGeometry(2.95, 0.3, 12, 36, Math.PI).toNonIndexed(), 1.4).translate(0, 0.75, 0), ...[-1, 1].map((side) => metreUv(cylinder(0.3, 0.34, 0.85, 14, side * 2.95, 0.37), 1.4))])),
   yarnRails: flat("knit", yarnRails),
   sleepers: flat("felt", feltSleepers),
@@ -690,6 +736,10 @@ const PARTS = {
   paper1: shaded("paper", () => paperSheet(1)),
   paper2: shaded("paper", () => paperSheet(2)),
   paper3: shaded("paper", () => paperSheet(3)),
+  paperPanel: shaded("paper", () => panel(undefined, 7)),
+  paperPanelStar: shaded("paper", () => panel(starHole, 8)),
+  paperPanelWindow: shaded("paper", () => panel(paneHoles, 9)),
+  paperLid: shaded("paper", () => bendable(roundedBox(9, 0.05, PANEL.width + 0.03, 0.01, 3))),
   cloud: shaded("paper", paperCloud),
   paperBall: shaded("paper", () => metreUv(lump(0.24, 2, 0.45, 4), 1)),
   drift: flat("paper", () => metreUv(new THREE.SphereGeometry(1, 18, 8, 0, Math.PI * 2, 0, Math.PI / 2).scale(1, 0.22, 0.8), 1.5)),
@@ -725,8 +775,6 @@ const PARTS = {
   bulb: flat("glow", bulb),
   /** Beside a tag. It lights when the thing has been read. */
   tagBulb: flat("glow", () => new THREE.SphereGeometry(0.028, 10, 8)),
-  window: flat("glow", () => bendable(new THREE.PlaneGeometry(1, 1))),
-  sunbeam: flat("haze", sunbeam),
   // Drawn, printed or stuck on
   sticker: flat("decals", () => sticker(false)),
   peeledSticker: flat("decals", () => sticker(true)),

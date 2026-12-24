@@ -32,6 +32,27 @@ export interface Bulb {
   color: THREE.Color;
 }
 
+/** A hole to the outside, in line space. Its middle is where the face of the wall is. */
+export interface Opening {
+  hall: number;
+  /** 0 is the roof. */
+  side: -1 | 0 | 1;
+  x: number;
+  y: number;
+  z: number;
+  /** Along the line. */
+  width: number;
+  /** Up. In the roof: across the line. */
+  height: number;
+}
+interface Hole {
+  side: -1 | 1;
+  into: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
 interface Pose {
   turn?: number;
   tilt?: number;
@@ -67,12 +88,18 @@ export interface HallSite {
   along: number;
   /** The walls and the roof are somewhere else. */
   open: boolean;
+  /** Something is going to happen here, and needs the room beside the track. */
+  claimed: boolean;
   /** Has something on its shelf. */
   shelved: readonly Bay[];
   /** Has something in front of the wall, or belongs to somebody else. */
   taken: readonly Bay[];
 }
 
+/** Where the floor beside the track starts, and how much of it a claimed hall leaves alone. */
+export const FLOOR_FROM = { usually: 1.06, claimed: 1.72 };
+/** As high as a door has to be for a train of this size. */
+const DOOR = { y: 1.3, width: 1.95, height: 2.6 };
 const LEAST_WEAR = 0.12;
 const isSame = (a: Bay, b: Bay) => a.bay === b.bay && a.side === b.side;
 export class HallPlan {
@@ -84,16 +111,20 @@ export class HallPlan {
   readonly damage: number;
   /** Where the face of the wall is. */
   readonly wall: number;
-  /** Bays with a hole in the wall. */
-  readonly holes: Bay[] = [];
+  readonly openings: Opening[] = [];
+  /** Its roof has the kind of hole that a roof like this gets. */
+  hasTornRoof = false;
   /** Bays where the wall has to stay flat, because something is on it. */
   readonly flat: Bay[] = [];
   private readonly start: number;
   private readonly free: Bay[] = [];
+  private readonly doorAt: (bay: number) => number | null;
 
-  constructor(site: HallSite, wall: number, damage: number) {
+  /** `doorAt` says where in a bay a wall like this can have a door, if it can. */
+  constructor(site: HallSite, { wall, damage, doorAt }: { wall: number; damage: number; doorAt: (bay: number) => number | null }) {
     this.site = site;
     this.wall = wall;
+    this.doorAt = doorAt;
     this.random = new Random(`${site.data.hash}hall`);
     this.damage = clamp(damage + site.data.fullness * 0.3 + this.random.range(-0.15, 0.15), 0, 1);
     this.start = -site.index * HALL_LENGTH;
@@ -130,22 +161,62 @@ export class HallPlan {
     const i = this.free.findIndex(({ bay }) => bay >= from);
     return i < 0 ? undefined : this.free.splice(i, 1)[0];
   }
-  /** Two of them, one across from the other. */
-  takeOpposite(): [Bay, Bay] | undefined {
-    for (const left of this.free) {
-      const right = this.free.find((other) => isSame(other, { bay: left.bay, side: 1 }));
-      if (left.side > 0 || !right) continue;
-      this.free.splice(this.free.indexOf(left), 1);
-      this.free.splice(this.free.indexOf(right), 1);
-      return [left, right];
-    }
-    return undefined;
-  }
   get freeBays(): readonly Bay[] {
     return this.free;
   }
-  isHole(side: number, into: number, y: number): boolean {
-    return y < 2.6 && this.holes.some((hole) => hole.side === side && Math.abs(bayZ(hole.bay) - into) < 0.98);
+  cut({ side, into, y, width, height }: Hole): void {
+    this.openings.push({ hall: this.site.index, side, x: side * this.wall, y, z: this.start - into, width, height });
+  }
+  cutRoof(x: number, y: number, into: number, along: number, across: number): void {
+    this.openings.push({ hall: this.site.index, side: 0, x, y, z: this.start - into, width: along, height: across });
+  }
+  /** Finds room for a door and cuts it. */
+  cutDoor(side?: -1 | 1): { side: -1 | 1; into: number } | null {
+    for (const bay of this.free) {
+      const into = this.doorAt(bay.bay);
+      if (into === null || (side && bay.side !== side)) continue;
+      this.free.splice(this.free.indexOf(bay), 1);
+      this.cut({ side: bay.side, into, ...DOOR });
+      return { side: bay.side, into };
+    }
+    return null;
+  }
+  /** Two doors, one across from the other. */
+  cutDoors(): number | null {
+    for (const left of this.free) {
+      const right = this.free.find((other) => isSame(other, { bay: left.bay, side: 1 }));
+      const into = this.doorAt(left.bay);
+      if (left.side > 0 || !right || into === null) continue;
+      for (const bay of [left, right]) {
+        this.free.splice(this.free.indexOf(bay), 1);
+        this.cut({ side: bay.side, into, ...DOOR });
+      }
+      return into;
+    }
+    return null;
+  }
+  /** Whether a hole goes through the wall here, or within `margin` metres of here. */
+  isHole(side: number, into: number, y: number, margin = 0): boolean {
+    return this.openings.some((hole) => hole.side === side && Math.abs(this.start - hole.z - into) < hole.width / 2 + margin && Math.abs(hole.y - y) < hole.height / 2 + margin);
+  }
+  doorNear(side: number, into: number): boolean {
+    return this.openings.some((hole) => hole.side === side && hole.height === DOOR.height && Math.abs(this.start - hole.z - into) < 0.95);
+  }
+  /** Keeps the daylight out behind a wall, apart from through its holes. `top` may differ along it. */
+  boardUp(side: -1 | 1, x: number, top: (into: number) => number, color: THREE.ColorRepresentation): void {
+    const holes = this.openings.filter((hole) => hole.side === side).map((hole) => ({ from: this.start - hole.z - hole.width / 2, to: this.start - hole.z + hole.width / 2, low: hole.y - hole.height / 2, high: hole.y + hole.height / 2 }));
+    const cuts = [...new Set([...Array.from({ length: 11 }, (_, i) => i * 1.3), ...holes.flatMap(({ from, to }) => [from, to])])].filter((into) => into >= 0 && into <= HALL_LENGTH + 0.01).sort((a, b) => a - b);
+    for (let i = 1; i < cuts.length; i++) {
+      const [from, to] = [cuts[i - 1]!, cuts[i]!];
+      if (to - from < 0.01) continue;
+      const middle = (from + to) / 2;
+      let floor = 0;
+      const across = holes.filter((hole) => hole.from < middle && hole.to > middle).sort((a, b) => a.low - b.low);
+      for (const { low, high } of [...across, { low: top(middle), high: 0 }]) {
+        if (low - floor > 0.02) this.put("board", side * x, (low + floor) / 2, middle, { size: [1, low - floor, to - from + 0.02], color });
+        floor = Math.max(floor, high);
+      }
+    }
   }
   isFlat(side: number, into: number): boolean {
     return this.flat.some((bay) => bay.side === side && Math.abs(bayZ(bay.bay) - into) < 1.1);

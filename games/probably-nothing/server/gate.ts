@@ -314,7 +314,8 @@ export class Gate extends EventEmitter<{ key: [reason: string]; access: [] }> {
     }
     if (!response.ok) return answerWith(response.status, answer);
     this.checkedAt = Date.now();
-    this.trouble = null;
+    // Not a stale key: this may be the answer to something asked before it went stale.
+    if (this.trouble === "unreachable") this.trouble = null;
     if (line) line.lastAnswerAt = Date.now();
     if (canKeep) this.cache!.write(name, answer);
     if (line?.options.recordTo) new DiskCache(line.options.recordTo).write(name, answer);
