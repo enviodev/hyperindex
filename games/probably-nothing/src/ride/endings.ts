@@ -68,7 +68,6 @@ class BufferStop implements Ending {
   private readonly plates: { spot: Spot; plate: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshStandardMaterial>; glow: number }[] = [];
   private readonly machine: Machine | null;
   private asks: LastLight | null = null;
-  private drawn: THREE.Texture | null = null;
   constructor(materials: Materials, words: string[], machineBehind: boolean) {
     this.materials = materials;
     this.words = words;
@@ -94,8 +93,7 @@ class BufferStop implements Ending {
       this.machine.group.scale.setScalar(1.15);
       scene.add(this.machine.group);
     } else {
-      this.drawn = canvasTexture(drawnTunnel());
-      const drawing = new THREE.Mesh(new THREE.PlaneGeometry(4.4, 3.74), new THREE.MeshStandardMaterial({ map: this.drawn, transparent: true, roughness: 1, depthWrite: false }));
+      const drawing = new THREE.Mesh(new THREE.PlaneGeometry(4.4, 3.74), new THREE.MeshStandardMaterial({ map: canvasTexture(drawnTunnel()), transparent: true, roughness: 1, depthWrite: false }));
       drawing.position.set(0, 1.9, z + 0.03);
       drawing.receiveShadow = true;
       scene.add(endWall(rock, z), drawing);
@@ -130,9 +128,6 @@ class BufferStop implements Ending {
     await Promise.all([talk.say([]), wait(this.words.length ? 1.6 : 2.5)]);
     while (talk.busy) await wait(0.2);
     await wait(0.6);
-  }
-  dispose(): void {
-    this.drawn?.dispose();
   }
 }
 

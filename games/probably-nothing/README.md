@@ -1,8 +1,8 @@
 # Probably Nothing
 
-It is the year 2140 and nobody has read the blockchain in a century. You ride a rail cart through an old mine where every hall is a real Ethereum block, and you read what people left there by holding a searchlight on it. Between rides you sit in a warm cabin and answer questions about it all by building real [Envio](https://envio.dev) indexers on an old terminal. They run while you ride.
+A toy railway through things that people really did. A child built it out of blocks, blankets and cardboard, in a room of a real house, and says it is the year 2140. Every hall is a real Ethereum block. You read what people left there by holding a torch on it, and in each ride you do one small job with your own hands that shows how something works: a fee, a vote, a price, a promise. Between rides you sit in a den under a bed and answer questions about it all by building real [Envio](https://envio.dev) indexers on a toy television. They run while you ride.
 
-Twelve chapters, from August 2015 to the block that was made a moment ago.
+Twelve rides, from August 2015 to the newest block there was, and one more in the morning. It starts as a joke, gets serious, then a little frightening, and ends well.
 
 ## Play
 
@@ -16,14 +16,15 @@ Then open http://localhost:2140 with sound on. It needs Node 22.18 or later and 
 
 | | |
 | --- | --- |
-| Mouse | Aims the lamp. Hold the light on something to read it |
-| Hold the mouse button | Lean in |
+| Mouse, or a finger | Aims the torch. Hold the light on something to read it |
+| Press on a thing and drag | Picks it up, pulls it, or turns it. What moves the story on has a light round it |
+| Hold the button on nothing | Lean in |
 | Space | Fast gear |
 | Esc or P | Brake |
 | Enter | Skip a line |
 | Arrows or WASD | Aim without a mouse |
 
-Progress is kept in your browser. The terminal in the cabin has the settings, captions included.
+Progress is kept in your browser. The terminal in the den has the settings, captions included. If your system asks for less motion, nothing sways or flickers.
 
 ## With and without a token
 
@@ -35,7 +36,7 @@ If you already have one, put it in a file called `.env` in this folder, before o
 ENVIO_API_TOKEN=<your token>
 ```
 
-Then push the plug in, on the skirting board in the cabin. While it is in, the levels come from the live chain, the head of the chain is the actual head, the lookup page takes any contract address on six chains, and the indexers you build ask HyperSync. The token stays in the server on your computer. The page never asks for it and never sees it, and neither do the indexers.
+Then push the plug in, on the wall by the desk. While it is in, the levels come from the live chain, the head of the chain is the actual head, the lookup page takes any contract address on six chains, and the indexers you build ask HyperSync. The token stays in the server on your computer. The page never asks for it and never sees it, and neither do the indexers.
 
 Everything live goes through one gate in that server (`server/gate.ts`). It asks at most 30 questions a minute, keeps the answers about old blocks in `.cache/`, and makes everybody wait when HyperSync says so. A big indexer, such as the kittens, then takes a few minutes. When the token goes stale, or the chain is silent for 20 seconds, the recording takes over.
 
@@ -77,10 +78,11 @@ ENVIO_API_TOKEN=<your token> pnpm dev
 - Every block, transaction, amount and miner's note. They are read from the chain with HyperSync, and everything you can read carries the hash of its transaction or block, to look up.
 - Every answer. An indexer counted it, and the test suite holds the recorded ones.
 - The history: the DAO, the kittens, the yam, the peg, the exchange, the weekend, the letters.
+- Everything on a shelf with REAL stamped on its tag.
 
 ## What is made up
 
-- The mine, the snow, the year and everyone who talks.
+- The railway, the year and everyone who talks.
 - Ines, Lucía and the envelopes. No transfer on the chain is theirs.
 
 ## The twelve words
@@ -93,13 +95,20 @@ They are a valid wallet phrase, and everybody who plays has them. **Never send a
 | --- | --- |
 | `shared/` | Used by the page and the server. `chapters.ts` has the chapters, their blocks and their questions. `generate.ts` writes the indexer project a player put together, and refuses anything that isn't one |
 | `server/` | One local process: serves the page, reads blocks from HyperSync (`hypersync.ts`, `level.ts`), looks up contracts (`dyor.ts`), keeps all of that within a budget (`gate.ts`) and runs indexers with the `envio` CLI (`forge.ts`) |
-| `src/` | The page, on three.js: `cabin/` and its terminal, `ride/`, `world/` for what things look like, `story/` for every word, `engine/` for picture, sound and input, `data/backend.ts` for where the data comes from |
+| `src/` | The page, on three.js: `cabin/` and its terminal, `ride/`, `play/` for hands, jobs and the machines they work, `life/` for the toys that live there, `world/` for what things look like, `story/` for every word, `together/` for friends' lamps, `engine/` for picture, sound and input, `data/backend.ts` for where the data comes from |
 | `public/` | Models, light, voices, and the recordings in `public/data` |
 | `scripts/` | What fills `public/` |
 
 A level is a range of blocks. `server/level.ts` turns it into halls and the things to read in them. An indexer is a handful of choices, an `IndexerSpec`, that becomes a small project, runs, and reports its progress and its answer. The page asks `./api/status` once. With the plug in, it uses the server for both. If not, it reads the same shapes from `public/data`, which is why `dist/` also works on any static host.
 
 `pnpm dev` plays straight from source. `pnpm test` is fast and needs no network.
+
+## How it is drawn
+
+- Everything the child made is a drawing: `engine/cartoon.ts` lights it in steps and `engine/raytrace-shaders.ts` puts ink round it. Only the house and garden outside are painted from life.
+- The sun does the lighting. `world/daylight.ts` lets it in through the holes a hall has (`world/looks.ts` cuts them), as shafts with dust in them and patches on what they hit, and `world/splash-lights.ts` passes some of that on to the room. Lamps are small and close.
+- The player is always indoors. A hall may have holes, never an open roof or a missing wall.
+- `pnpm play:jobs [ride]` plays the job of a ride in a browser: done well, not at all, badly, and left halfway.
 
 ## Record it again
 
@@ -121,5 +130,5 @@ Only after changing something. The results are committed.
 - Scanned models: [Poly Haven](https://polyhaven.com), all CC0. `scripts/fetch-models.ts` lists every one by name.
 - Voices: synthetic, spoken by [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M) (Apache 2.0). No real person said any of this.
 - Fonts: Barlow Condensed, Courier Prime and IBM Plex Mono (SIL Open Font License), packaged by [Fontsource](https://fontsource.org).
-- 3D: [three.js](https://threejs.org) (MIT), with [N8AO](https://github.com/N8python/n8ao) (CC0).
+- 3D: [three.js](https://threejs.org) (MIT), and [cannon-es](https://github.com/pmndrs/cannon-es) (MIT) for what falls over.
 - Contract sources: [Sourcify](https://sourcify.dev).

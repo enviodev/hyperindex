@@ -366,8 +366,8 @@ export class Cabin implements Place {
     const days = state.progress >= 6 ? "36,500" : String(Math.max(0, 3 - (state.progress % 4)));
     const chalk = chalkTexture(days);
     const writing = new THREE.Mesh(new THREE.PlaneGeometry(0.88, 0.74), new THREE.MeshStandardMaterial({ map: chalk, transparent: true, roughness: 1, emissiveMap: chalk, emissive: "#ffffff", emissiveIntensity: 0.12, polygonOffset: true, polygonOffsetFactor: -4 }));
-    writing.position.set(0, 1.0, 0.14);
-    writing.rotation.x = -0.13;
+    writing.position.set(0, 1.0, 0.16);
+    writing.rotation.x = -0.21;
     furniture.board.add(writing);
     touch("board", furniture.board, 0.5);
     set(furniture.stool, 1.5, 0, 1.55, -2.4);

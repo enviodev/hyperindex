@@ -259,6 +259,8 @@ precision highp sampler3D;
 ${LIGHT_IN_THE_AIR}
 uniform sampler3D uNoise;
 uniform float uTime, uHaze;
+/** How far a shaft stays off whoever looks at it: 1 on the wagon, and next to nothing in a room, which is only a few metres deep. */
+uniform float uNear;
 uniform vec3 uEye;
 varying vec3 vOnLine, vWorld;
 flat varying vec4 vHole, vSize;
@@ -305,7 +307,7 @@ void main() {
     light *= 0.5 + 1.1 * smoothstep(0.2, 0.9, texture(uNoise, (vOnLine + way * t) * vec3(0.11, 0.16, 0.09) + vec3(uTime * 0.006, -uTime * 0.005, 0.0)).r);
     // A quilt sags, so a hole in it has no edge to start from. And what is outside can be seen better this way.
     light *= side == 0.0 ? smoothstep(0.0, 0.7, here.z) : mix(0.5, 1.0, smoothstep(0.0, 1.2, here.z));
-    light *= mix(1.0, 0.42, smoothstep(0.0, vHole.w, here.z)) * smoothstep(0.3, 2.8, fromEye + t);
+    light *= mix(1.0, 0.42, smoothstep(0.0, vHole.w, here.z)) * smoothstep(0.4 * uNear, 4.6 * uNear, fromEye + t);
     #ifdef SEES_SHADOWS
       if (vSize.w > 0.5) light *= sunReaches(vWorld + wayInWorld * t);
     #else
@@ -319,10 +321,12 @@ void main() {
   vec3 seen = vLight * sum * step2 * thrown * uHaze * 0.05 * exp(-fromEye * 0.028);
   #ifdef EYE_INSIDE
     // It is drawn over the wagon, too, which is before most of it.
-    seen *= mix(1.0, 0.2, smoothstep(0.08, 0.42, -way.y));
-    seen /= 1.0 + max(seen.r, max(seen.g, seen.b)) * 2.2;
+    seen /= 1.0 + max(seen.r, max(seen.g, seen.b)) * mix(0.5, 2.2, uNear);
+    seen *= mix(1.0, mix(0.7, 0.1, smoothstep(0.0, 0.36, -way.y)), uNear);
   #else
-    seen /= 1.0 + max(seen.r, max(seen.g, seen.b)) * 1.1;
+    // Nor does it know what stands in it. Near things would lose all of their contrast.
+    seen /= 1.0 + max(seen.r, max(seen.g, seen.b)) * mix(0.5, 1.1, uNear);
+    seen *= 1.0 - 0.75 * uNear * smoothstep(0.05, 0.4, -way.y) * smoothstep(6.5, 3.0, fromEye);
   #endif
   gl_FragColor = vec4(seen, 1.0);
 }

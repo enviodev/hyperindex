@@ -178,7 +178,7 @@ export class Daylight {
   sunSide: number | null = null;
   private readonly fill = new THREE.HemisphereLight("#fff", "#fff", 0);
   private readonly noise = noiseTexture();
-  private readonly shaftUniforms = { ...daylightUniforms, uNoise: { value: this.noise }, uTime: { value: 0 }, uHaze: { value: 1 }, uEye: { value: new THREE.Vector3() } };
+  private readonly shaftUniforms = { ...daylightUniforms, uNoise: { value: this.noise }, uTime: { value: 0 }, uHaze: { value: 1 }, uNear: { value: 1 }, uEye: { value: new THREE.Vector3() } };
   private readonly patchUniforms = { ...daylightUniforms, uNoise: { value: this.noise }, uGlowOnly: { value: 0 } };
   private readonly viewUniforms = {
     ...lineUniforms,
@@ -233,6 +233,7 @@ export class Daylight {
     daylight.staysInside = true;
     // It is a window already.
     daylight.viewUniforms.uIsWindow.value = 1;
+    daylight.shaftUniforms.uNear.value = 0.08;
     // Things in a room are smaller than on the line.
     daylight.sun.shadow.normalBias = 0.015;
     daylight.setOpenings(holes.map((hole) => ({ hall: 0, ...hole })), [room]);

@@ -719,8 +719,7 @@ function scrapWithMaterials(root: THREE.Object3D): void {
     if (!(node instanceof THREE.Mesh)) return;
     node.geometry.dispose();
     for (const material of [node.material].flat() as THREE.MeshStandardMaterial[]) {
-      // Lettering glows, and was written for this one alone. Other pictures belong to everybody.
-      material.emissiveMap?.dispose();
+      for (const picture of [material.map, material.emissiveMap]) if (picture instanceof THREE.CanvasTexture) picture.dispose();
       material.dispose();
     }
   });
