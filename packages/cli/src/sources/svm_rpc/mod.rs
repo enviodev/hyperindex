@@ -25,7 +25,7 @@ use crate::chain_buffer::tables::svm::{SvmBlockField, push_block};
 use crate::chain_buffer::{ChainBuffer, Ecosystem, Shared, SvmRegistrations};
 use crate::clock::Clock;
 use crate::sources::failure::{ClientError, SourceFailure, backoff, block_u32};
-use crate::sources::json_rpc::{JsonRpcClient, MAX_CONCURRENT_REQUESTS, RpcError};
+use crate::sources::json_rpc::{AnswerSize, JsonRpcClient, MAX_CONCURRENT_REQUESTS, RpcError};
 use crate::sources::request_pacer::RequestPacer;
 use crate::sources::request_stats::RequestStat;
 use crate::sources::svm_page::{ItemsQuery, ItemsResponse, add_parent_links, build_page};
@@ -204,7 +204,11 @@ impl SvmRpcClient {
     pub(crate) async fn get_height(&self) -> (Result<u64, ClientError>, Vec<RequestStat>) {
         let height = self
             .rpc
-            .request("getSlot", json!([{ "commitment": "confirmed" }]))
+            .request(
+                "getSlot",
+                json!([{ "commitment": "confirmed" }]),
+                AnswerSize::OneItem,
+            )
             .await
             .map_err(|error| ClientError::Other(anyhow::anyhow!("{error}")));
         (height, self.rpc.take_stats())
@@ -256,6 +260,7 @@ impl SvmRpcClient {
             .request(
                 method,
                 json!([to_slot + 1, 1, { "commitment": "confirmed" }]),
+                AnswerSize::OneItem,
             )
             .await
             .map_err(|error| request_failure(method, to_slot + 1, &error))?;

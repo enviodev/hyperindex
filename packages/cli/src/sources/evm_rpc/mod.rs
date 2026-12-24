@@ -25,7 +25,7 @@ use crate::ecosystems::evm::log_filter::LogContent;
 use crate::ecosystems::evm::rpc_fields::{self, parse_hex_u64};
 use crate::logger::{BoundLogger, Level};
 use crate::sources::failure::{ClientError, SourceFailure, block_u32};
-use crate::sources::json_rpc::{JsonRpcClient, MAX_CONCURRENT_REQUESTS, RpcError};
+use crate::sources::json_rpc::{AnswerSize, JsonRpcClient, MAX_CONCURRENT_REQUESTS, RpcError};
 use crate::sources::request_pacer::RequestPacer;
 use crate::sources::request_stats::RequestStat;
 use classify::{
@@ -464,7 +464,11 @@ impl EvmRpcClient {
     pub(crate) async fn get_height(&self) -> (Result<u64, ClientError>, Vec<RequestStat>) {
         let result: Result<u64, RpcError> = self
             .inner
-            .request("eth_blockNumber", serde_json::json!([]))
+            .request(
+                "eth_blockNumber",
+                serde_json::json!([]),
+                AnswerSize::OneItem,
+            )
             .await
             .and_then(|height: String| parse_hex_u64(&height).map_err(RpcError::Other));
         (

@@ -13,7 +13,7 @@ use crate::chain_buffer::selection::evm::{
     AddressFreeOrigin, BuiltLogSelection, Emitters, SelectionByAddress,
 };
 use crate::logger::{BoundLogger, Level};
-use crate::sources::json_rpc::{JsonRpcClient, RpcError};
+use crate::sources::json_rpc::{AnswerSize, JsonRpcClient, RpcError};
 
 /// What one `eth_getLogs` asked for and the logs it got. A load-balanced
 /// provider serves each request from its own node, so the head checks judge
@@ -151,6 +151,7 @@ async fn request(
             blocks.stat_method(),
             "eth_getLogs",
             json!([log_filter(blocks, &selection.topics, selection.addresses())]),
+            AnswerSize::ManyItems,
         )
         .await
 }

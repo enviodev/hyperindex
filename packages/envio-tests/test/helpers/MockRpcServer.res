@@ -91,6 +91,8 @@ type t = {
   // Kept for compatibility and ad-hoc inspection. Scenario tests should use
   // `transcript`, whose entries are already parsed and matched.
   requests: array<string>,
+  // The headers of each of `requests`, at the same index.
+  requestHeaders: array<dict<headerValue>>,
   transcript: unit => array<transcriptEntry>,
   verify: unit => verification,
   verifyOrThrow: unit => unit,
@@ -256,6 +258,7 @@ let verificationMessage = (~name, {failures, pending}: verification) => {
 let startInternal = (~name, ~calls: array<expectedCall>, ~dynamicHandler=?, ~port=0) =>
   Promise.make((resolve, reject) => {
     let requests = []
+    let requestHeaders = []
     let transcript = []
     let failures = []
     let sequence = ref(0)
@@ -276,6 +279,7 @@ let startInternal = (~name, ~calls: array<expectedCall>, ~dynamicHandler=?, ~por
         () => {
           sequence := sequence.contents + 1
           requests->Array.push(data.contents)->ignore
+          requestHeaders->Array.push(req->reqHeaders)->ignore
 
           switch dynamicHandler {
           | Some(handler) => {
@@ -368,6 +372,7 @@ let startInternal = (~name, ~calls: array<expectedCall>, ~dynamicHandler=?, ~por
       resolve({
         url: `http://127.0.0.1:${(server->address).port->Int.toString}`,
         requests,
+        requestHeaders,
         transcript: () => transcript->Utils.Array.copy,
         verify,
         verifyOrThrow,

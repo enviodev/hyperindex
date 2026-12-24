@@ -16,7 +16,7 @@ use super::{MAX_TRANSACTION_VERSION, NO_BLOCK_CODES, request_failure};
 use crate::clock::Clock;
 use crate::sources::failure::{SourceFailure, backoff};
 use crate::sources::inflight::Inflight;
-use crate::sources::json_rpc::{JsonRpcClient, RpcError};
+use crate::sources::json_rpc::{AnswerSize, JsonRpcClient, RpcError};
 
 /// How many rows the blocks kept for another partition's page may hold
 /// together, a few hundred bytes each. Past it the lowest slots go first.
@@ -146,15 +146,23 @@ async fn request_block(
     slot: u64,
     query: Option<&TransactionQuery>,
 ) -> SlotRead {
+    let (transaction_details, answer_size) = if query.is_some() {
+        ("full", AnswerSize::ManyItems)
+    } else {
+        ("none", AnswerSize::OneItem)
+    };
     let params = json!([slot, {
         "commitment": "confirmed",
         "encoding": "json",
-        "transactionDetails": if query.is_some() { "full" } else { "none" },
+        "transactionDetails": transaction_details,
         "maxSupportedTransactionVersion": MAX_TRANSACTION_VERSION,
         "rewards": false,
     }]);
     let method = "getBlock";
-    match rpc.request::<Option<RpcBlock>>(method, params).await {
+    match rpc
+        .request::<Option<RpcBlock>>(method, params, answer_size)
+        .await
+    {
         Ok(Some(block)) => BlockRows::read(slot, block, query)
             .map(|rows| Some(Arc::new(rows)))
             .map_err(|error| backoff(format!("Can't read the block of slot {slot}: {error:#}"))),

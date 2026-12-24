@@ -83,6 +83,17 @@ struct JsonRpcResponse {
     error: Option<JsonRpcErrorObject>,
 }
 
+/// How large the answer to a request can grow, which decides whether to ask for
+/// it compressed. Unpacking takes about 50 µs for a block's header, which gzip
+/// only halves, and a backfill can read one per block.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AnswerSize {
+    /// One item of a few kilobytes: a header, a transaction, a receipt.
+    OneItem,
+    /// As many items as a block or a range holds, so up to megabytes.
+    ManyItems,
+}
+
 /// A provider may ignore `Accept-Encoding` and send the body as it is.
 fn decompressed(body: bytes::Bytes, is_gzip: bool) -> std::io::Result<bytes::Bytes> {
     if !is_gzip {
@@ -161,8 +172,10 @@ impl JsonRpcClient {
         &self,
         method: &str,
         params: serde_json::Value,
+        answer_size: AnswerSize,
     ) -> Result<T, RpcError> {
-        self.request_recorded_as(method, method, params).await
+        self.request_recorded_as(method, method, params, answer_size)
+            .await
     }
 
     /// A request whose timing is reported under `stat_method` rather than the
@@ -173,6 +186,7 @@ impl JsonRpcClient {
         stat_method: &str,
         method: &str,
         params: serde_json::Value,
+        answer_size: AnswerSize,
     ) -> Result<T, RpcError> {
         loop {
             // Queueing is not part of how long a request took, so the turn is
@@ -180,7 +194,7 @@ impl JsonRpcClient {
             let turn = self.pacer.turn().await;
             let narrowings = turn.narrowings;
             let started = Instant::now();
-            let response = self.exchange(method, &params).await;
+            let response = self.exchange(method, &params, answer_size).await;
             // Decoding what came back is this process's work, not the
             // provider's, so the next queued request gets the turn before it
             // starts.
@@ -215,6 +229,7 @@ impl JsonRpcClient {
         &self,
         method: &str,
         params: &serde_json::Value,
+        answer_size: AnswerSize,
     ) -> Result<Response, RpcError> {
         let body = json!({
             "method": method,
@@ -222,27 +237,23 @@ impl JsonRpcClient {
             "id": 1,
             "jsonrpc": "2.0",
         });
-        let response = self
-            .http
-            .post(&self.url)
-            .header(reqwest::header::ACCEPT_ENCODING, "gzip")
-            .json(&body)
-            .send()
-            .await
-            .map_err(|err| {
-                if err.is_timeout() {
-                    RpcError::Timeout(anyhow::anyhow!(
-                        "{method} took longer than {}ms",
-                        self.request_timeout_millis
-                    ))
-                } else {
-                    // Its message names the URL, which can hold an API key.
-                    RpcError::Other(
-                        anyhow::Error::new(err.without_url())
-                            .context(format!("send {method} request")),
-                    )
-                }
-            })?;
+        let mut request = self.http.post(&self.url).json(&body);
+        if answer_size == AnswerSize::ManyItems {
+            request = request.header(reqwest::header::ACCEPT_ENCODING, "gzip");
+        }
+        let response = request.send().await.map_err(|err| {
+            if err.is_timeout() {
+                RpcError::Timeout(anyhow::anyhow!(
+                    "{method} took longer than {}ms",
+                    self.request_timeout_millis
+                ))
+            } else {
+                // Its message names the URL, which can hold an API key.
+                RpcError::Other(
+                    anyhow::Error::new(err.without_url()).context(format!("send {method} request")),
+                )
+            }
+        })?;
 
         let status = response.status();
         // An HTTP-date `Retry-After` would need the wall clock, so only the
@@ -398,7 +409,9 @@ mod tests {
             None,
         )
         .unwrap();
-        let answer = client.request::<u64>("getSlot", json!([])).await;
+        let answer = client
+            .request::<u64>("getSlot", json!([]), AnswerSize::OneItem)
+            .await;
         let message = answer.unwrap_err().to_string();
         assert!(
             message.starts_with("send getSlot request: ") && !message.contains("secret"),
