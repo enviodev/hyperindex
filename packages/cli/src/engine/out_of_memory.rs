@@ -101,8 +101,8 @@ impl IndexerState {
             }
         }
         // The rollback goes with the chains, to a batch that finishes.
-        if run.rollback.is_some() {
-            thread.pending_rollback = run.rollback;
+        if let Some(rollback) = run.rollback {
+            thread.keep_rollback(rollback);
         }
         let diff_ids = run
             .diff_checkpoints

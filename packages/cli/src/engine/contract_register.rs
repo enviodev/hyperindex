@@ -45,12 +45,14 @@ const TARGET_ITEMS: u32 = 5_000;
 impl IndexerState {
     /// Starts a run over the chain's backlog, unless one is in flight, the
     /// backlog is empty, the run stopped, a reorg takes the chain back, or it is
-    /// to leave its thread.
+    /// to leave its thread. What doesn't fit beside a rollback loaded again would
+    /// be blamed on the rollback.
     pub(super) fn start_contract_register(&mut self, chain_index: usize) {
         let thread_index = self.handler_thread_of(chain_index);
         let thread = &self.handler_threads[thread_index];
         let is_paused = self.is_paused(chain_index)
             || !thread.takes_work()
+            || thread.is_repeating_rollback
             || self.is_leaving(chain_index)
             || (self.runs_one_thing_at_a_time(thread_index)
                 && !(thread.is_idle() && !self.is_registering_contracts(thread_index)));

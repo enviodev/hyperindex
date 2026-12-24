@@ -400,11 +400,7 @@ impl IndexerState {
                 self.start_handler_thread();
                 return;
             };
-            // Whatever a rollback holds there waits for its write.
             if self.is_held_by_rollback(to_thread_index)
-                || self.handler_threads[to_thread_index]
-                    .pending_rollback
-                    .is_some()
                 // One to load again reads the history a prune deletes from.
                 || (self.handler_threads[from_thread_index]
                     .pending_rollback

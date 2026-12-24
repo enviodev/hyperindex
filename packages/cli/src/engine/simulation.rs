@@ -473,6 +473,35 @@ fn is_batch_of(task: &Outstanding, thread_index: usize) -> bool {
     matches!(task, Outstanding::RunBatch(run) if run.thread_index == thread_index)
 }
 
+/// The thread the task runs handlers on, if it does.
+fn thread_running(task: &Outstanding) -> Option<usize> {
+    if let Outstanding::RunBatch(run) = task {
+        Some(run.thread_index)
+    } else if let Outstanding::RunContractRegister(run) = task {
+        Some(run.thread_index)
+    } else if let Outstanding::LoadRollback(load) = task {
+        Some(load.thread_index)
+    } else {
+        None
+    }
+}
+
+fn runs_block(task: &Outstanding, chain_id: u64, block: i64) -> bool {
+    if let Outstanding::RunBatch(run) = task {
+        run.batch
+            .chains
+            .iter()
+            .filter(|items| items.chain_id == chain_id)
+            .flat_map(|items| &items.items.meta)
+            .any(|meta| i64::try_from(meta.block_number).unwrap() == block)
+    } else if let Outstanding::RunContractRegister(run) = task {
+        chain_id_at(run.chain_index) == chain_id
+            && blocks_registered(run, How::Fully).contains(&block)
+    } else {
+        false
+    }
+}
+
 fn is_register_of(task: &Outstanding, thread_index: usize) -> bool {
     matches!(task, Outstanding::RunContractRegister(run) if run.thread_index == thread_index)
 }
@@ -985,7 +1014,13 @@ impl Simulation {
                 return;
             }
             Task::TellFailed(_) => unreachable!("only a stopped run tells it failed"),
-            Task::RunContractRegister(run) => Outstanding::RunContractRegister(run),
+            Task::RunContractRegister(run) => {
+                self.assert_none_out("a contractRegister run", |task| {
+                    matches!(task, Outstanding::LoadRollback(load)
+                        if load.is_repeated && load.thread_index == run.thread_index)
+                });
+                Outstanding::RunContractRegister(run)
+            }
         };
         self.outstanding.push(started);
     }
@@ -1053,14 +1088,28 @@ impl Simulation {
             | Outstanding::RunContractRegister(_)
             | Outstanding::RunBatch(_) => false,
         });
-        let held = self
+        let held: Vec<&BatchRun> = self
             .outstanding
             .iter()
-            .filter(|task| is_batch_of(task, run.thread_index))
-            .count();
-        assert!(held < 2, "handed a third batch to a thread");
+            .filter_map(|task| {
+                if let Outstanding::RunBatch(held) = task
+                    && held.thread_index == run.thread_index
+                {
+                    Some(&**held)
+                } else {
+                    None
+                }
+            })
+            .collect();
+        assert!(held.len() < 2, "handed a third batch to a thread");
+        let is_last_try = |run: &BatchRun| {
+            run.batch.chains.iter().any(|items| {
+                let chain_index = self.chain_index(items.chain_id);
+                self.state.chains[chain_index].item_limit == Some(1)
+            })
+        };
         assert!(
-            held == 0 || !self.state.runs_one_thing_at_a_time(run.thread_index),
+            held.is_empty() || !(is_last_try(run) || is_last_try(held[0])),
             "handed a batch to a thread beside a chain's last try"
         );
         assert!(
@@ -1098,8 +1147,8 @@ impl Simulation {
         }
     }
 
-    /// Not twice in a row for one chain, which would give its block up, nor with
-    /// no thread to go on on.
+    /// Not twice in a row for one chain or rollback, which would give it up, nor
+    /// with no thread to go on on.
     fn can_run_out_of_memory(&self, thread_index: usize) -> bool {
         let thread = &self.state.handler_threads[thread_index];
         let has_other = self
@@ -1116,6 +1165,10 @@ impl Simulation {
             && !self.out_of_memory.contains(&thread_index)
             && thread.lifetime != Lifetime::Ended
             && (has_other || !self.has_refused_a_thread)
+            && thread
+                .pending_rollback
+                .as_ref()
+                .is_none_or(|rollback| rollback.repeats_out_of_memory == 0)
             && !thread
                 .chain_indexes
                 .iter()
@@ -1213,33 +1266,12 @@ impl Simulation {
         }
     }
 
-    /// The thread the task runs the block on, if it is a run of it.
-    fn thread_that_runs(&self, task: &Outstanding, chain_id: u64, block: i64) -> Option<usize> {
-        match task {
-            Outstanding::RunBatch(run) => run
-                .batch
-                .chains
-                .iter()
-                .filter(|items| items.chain_id == chain_id)
-                .flat_map(|items| &items.items.meta)
-                .any(|meta| i64::try_from(meta.block_number).unwrap() == block)
-                .then_some(run.thread_index),
-            Outstanding::RunContractRegister(run) => (chain_id_at(run.chain_index) == chain_id
-                && blocks_registered(run, How::Fully).contains(&block))
-            .then_some(run.thread_index),
-            _ => None,
-        }
-    }
-
     /// The engine is asked first, whatever comes of the task: JavaScript cuts
     /// off nothing on the main thread before the engine gives that one up,
     /// which it doesn't with no thread to go on on.
     fn tell_out_of_memory_first(&mut self, task: usize) {
-        let thread_index = match &self.outstanding[task] {
-            Outstanding::RunBatch(run) => run.thread_index,
-            Outstanding::RunContractRegister(run) => run.thread_index,
-            Outstanding::LoadRollback(load) => load.thread_index,
-            _ => return,
+        let Some(thread_index) = thread_running(&self.outstanding[task]) else {
+            return;
         };
         let is_untold = |simulation: &Simulation| {
             matches!(
@@ -1268,8 +1300,8 @@ impl Simulation {
             task
         };
         if let Some((chain_id, block)) = self.never_fits
-            && let Some(thread_index) =
-                self.thread_that_runs(&self.outstanding[task], chain_id, block)
+            && runs_block(&self.outstanding[task], chain_id, block)
+            && let Some(thread_index) = thread_running(&self.outstanding[task])
             && !self.out_of_memory.contains(&thread_index)
         {
             self.run_out_of_memory(thread_index);
@@ -2095,6 +2127,30 @@ fn chains_go_on_fetching_beside_one_on_hold() {
     );
 }
 
+// The one that goes on has a rollback to write, for which it needs blocks that
+// are not fetched while the other's fill what may be kept in memory.
+#[test]
+fn a_thread_gives_its_chains_to_one_that_has_a_rollback_to_write() {
+    let mut simulation = Simulation::new(Setup {
+        handler_threads: 1,
+        ..three_chains().setup
+    });
+    simulation.settle();
+    simulation.run(Event::Fork { chain: 0, depth: 1 });
+    simulation.answer_until_depth_search(0);
+    simulation.settle_but(|task| is_fetch_of(task, 0));
+    let handler_threads = &mut simulation.state.handler_threads;
+    let has_rollback = handler_threads[0].pending_rollback.is_some();
+    let mut given_up = HandlerThread::new(handler_threads[0].chain_indexes.split_off(2), 0.);
+    given_up.lifetime = Lifetime::GivingUpChains;
+    handler_threads.push(given_up);
+    simulation.decide(IndexerState::review_handler_threads);
+    assert_eq!(
+        (has_rollback, chains_by_thread(&simulation)),
+        (true, vec![vec![0, 1, 2], vec![]])
+    );
+}
+
 #[test]
 fn a_rollback_that_never_fits_fails_the_run() {
     let mut simulation = three_chains();
@@ -2105,9 +2161,12 @@ fn a_rollback_that_never_fits_fails_the_run() {
         if simulation.state.stopped {
             break;
         }
-        let loading = |task: &Outstanding| match task {
-            Outstanding::LoadRollback(load) => Some(load.thread_index),
-            _ => None,
+        let loading = |task: &Outstanding| {
+            if let Outstanding::LoadRollback(load) = task {
+                Some(load.thread_index)
+            } else {
+                None
+            }
         };
         simulation.step_until("the load of a rollback", |simulation| {
             simulation.state.stopped

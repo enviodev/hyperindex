@@ -115,6 +115,14 @@ impl HandlerThread {
         }
     }
 
+    /// For the write of its next batch, with one it already has.
+    pub(super) fn keep_rollback(&mut self, rollback: PendingRollback) {
+        match &mut self.pending_rollback {
+            Some(pending) => pending.merge(rollback),
+            None => self.pending_rollback = Some(rollback),
+        }
+    }
+
     pub(crate) fn is_idle(&self) -> bool {
         self.next_batch == NextBatch::NotStarted && self.batches_in_javascript == 0
     }

@@ -267,7 +267,7 @@ pub(crate) struct PendingRollback {
     /// What it took from each chain's events counter, which a rollback redone
     /// before it is written gives back first.
     pub(crate) events_processed_diff: BTreeMap<u64, f64>,
-    /// How many threads ran out of memory as they loaded it again.
+    /// How many threads in a row ran out of memory as they loaded it again.
     pub(crate) repeats_out_of_memory: u32,
 }
 
@@ -276,6 +276,7 @@ impl PendingRollback {
     /// takes back, and was read against its floors for them; what `self` says
     /// of other chains stays.
     pub(crate) fn merge(&mut self, later: PendingRollback) {
+        self.repeats_out_of_memory = self.repeats_out_of_memory.max(later.repeats_out_of_memory);
         self.floors.merge(&later.floors);
         for progress in later.progress {
             match self

@@ -15,6 +15,7 @@ use super::chain::RolledBackTo;
 use super::commits::{
     AddressKey, ChainProgress, Frontier, PendingRollback, RollbackFloors, Sequence,
 };
+use super::process::Lifetime;
 use super::state::{IndexerState, Reorg};
 use super::tasks::{Failure, Lent, Task};
 use crate::logger::Level;
@@ -397,11 +398,7 @@ impl IndexerState {
             events_processed_diff,
             repeats_out_of_memory: 0,
         };
-        let pending = &mut self.handler_threads[thread_index].pending_rollback;
-        match pending {
-            Some(pending) => pending.merge(rollback),
-            None => *pending = Some(rollback),
-        }
+        self.handler_threads[thread_index].keep_rollback(rollback);
         self.plan_fetch(lent);
         self.kick_processing(lent);
         self.take_back_lost_work(lent, thread_index);
@@ -428,14 +425,21 @@ impl IndexerState {
             is_repeated: true,
         }));
         let thread = &mut self.handler_threads[thread_index];
-        thread.pending_rollback = Some(rollback);
         thread.is_repeating_rollback = true;
+        thread.keep_rollback(rollback);
     }
 
     pub(super) fn repeated_rollback(&mut self, lent: &Lent, thread_index: usize) {
-        self.handler_threads[thread_index].is_repeating_rollback = false;
+        let thread = &mut self.handler_threads[thread_index];
+        thread.is_repeating_rollback = false;
+        if let Some(rollback) = &mut thread.pending_rollback
+            && thread.lifetime == Lifetime::Running
+        {
+            rollback.repeats_out_of_memory = 0;
+        }
         self.take_back_lost_work(lent, thread_index);
         self.advance_rollbacks(lent);
+        self.start_contract_registers(thread_index);
         self.kick_handler_thread(lent, thread_index);
     }
 }
