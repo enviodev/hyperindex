@@ -81,15 +81,6 @@ let catchUp = (~partitionId, fromBlock, toBlock) => {
   clientFilteredContracts: None,
 }
 
-let hashes = (blockNumbers, ~validUpTo) =>
-  blockNumbers->Array.map((blockNumber): ScriptedSource.blockData => {
-    blockNumber,
-    blockHash: blockNumber <= validUpTo
-      ? `0x${blockNumber->Int.toString}`
-      : `0x${blockNumber->Int.toString}a`,
-    blockTimestamp: blockNumber,
-  })
-
 // Partition 0 registers two dynamic Gravatar addresses at block 3, crossing
 // the threshold of 1, so address-free partition 2 fetches Gravatar. Both reach
 // the reorg window at 500, where partition 2 fetches to 650 and registers
@@ -129,7 +120,6 @@ let registerInReorgWindow = async (sourceMock: ScriptedSource.t) => {
 let reorgAbove650 = ScriptedSource.Respond({
   items: [],
   latestFetchedBlockNumber: 700,
-  prevRangeLastBlock: {blockNumber: 650, blockHash: "0x650a"},
 })
 
 describe("FetchState client-side filtering across a rollback", () => {
@@ -141,14 +131,12 @@ describe("FetchState client-side filtering across a rollback", () => {
     async (~t, ~indexer, ~source) => {
       let sourceMock = source(1337)
       await sourceMock->registerInReorgWindow
+      sourceMock.reorg(~fromBlock=631)
       await sourceMock.expectItemsQueries([
         {partitionId: "3", fromBlock: 620, reply: LeavePending},
         {partitionId: "2", fromBlock: 651, reply: reorgAbove650},
       ])
-      await sourceMock.expectBlockHashLookup({
-        blockNumbers: [620, 630],
-        reply: [620, 630]->hashes(~validUpTo=630),
-      })
+      await sourceMock.expectBlockHashLookup({fromBlock: 500, toBlock: 649})
       await indexer.getRollbackReadyPromise()
       await sourceMock.expectItemsQueries([
         {partitionId: "2", fromBlock: 620, reply: LeavePending},
@@ -186,14 +174,12 @@ describe("FetchState client-side filtering across a rollback", () => {
         },
         {partitionId: "2", fromBlock: 651, reply: LeavePending},
       ])
+      sourceMock.reorg(~fromBlock=641)
       await sourceMock.expectItemsQueries([
         {partitionId: "3", fromBlock: 646, reply: LeavePending},
         {partitionId: "2", fromBlock: 651, reply: reorgAbove650},
       ])
-      await sourceMock.expectBlockHashLookup({
-        blockNumbers: [619, 620, 630, 640, 645],
-        reply: [619, 620, 630, 640, 645]->hashes(~validUpTo=640),
-      })
+      await sourceMock.expectBlockHashLookup({fromBlock: 500, toBlock: 649})
       await indexer.getRollbackReadyPromise()
       await sourceMock.expectItemsQueries([
         {partitionId: "1", fromBlock: 641, reply: LeavePending},

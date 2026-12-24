@@ -93,7 +93,6 @@ describe("A reorg on a chain its sibling's reorg already took back", () => {
         events: array<ScriptedSource.itemMock>,
         ~latest,
         ~head,
-        ~isPreviousBlockReorged=false,
       ) => {
         await indexer.advanceTime(0)
         let queries = source.pendingItemsQueries->Array.copy
@@ -110,14 +109,6 @@ describe("A reorg on a chain its sibling's reorg already took back", () => {
             ),
             latestFetchedBlockNumber: latest,
             knownHeight: head,
-            prevRangeLastBlock: ?(
-              isPreviousBlockReorged
-                ? Some({
-                    blockNumber: fromBlock - 1,
-                    blockHash: `0x${(fromBlock - 1)->Int.toString}a`,
-                  })
-                : None
-            ),
           }),
         }
         await source.expectItemsQueries(
@@ -146,7 +137,8 @@ describe("A reorg on a chain its sibling's reorg already took back", () => {
       await settle()
 
       // The first reorg: chain 1337's block 65, back to 64.
-      await source1337->answer(events1337, ~latest=66, ~head=80, ~isPreviousBlockReorged=true)
+      source1337.reorg(~fromBlock=65)
+      await source1337->answer(events1337, ~latest=66, ~head=80)
       source100.dropPendingCalls()
       source1337.dropPendingCalls()
       await indexer.getRollbackReadyPromise()
@@ -158,20 +150,12 @@ describe("A reorg on a chain its sibling's reorg already took back", () => {
       // fetched again from being processed.
       await source1337->answer(events1337, ~latest=67, ~head=80)
       await source100->answer(events100, ~latest=70, ~head=80)
-      await source100->answer(events100, ~latest=71, ~head=80, ~isPreviousBlockReorged=true)
+      source100.reorg(~fromBlock=70)
+      await source100->answer(events100, ~latest=71, ~head=80)
       source1337.dropPendingCalls()
       await indexer.advanceTime(0)
-      if source100.getBlockHashesCalls->Utils.Array.notEmpty {
-        source100.resolveGetBlockHashes(
-          source100.getBlockHashesCalls
-          ->Array.flat
-          ->Array.map(
-            (blockNumber): ScriptedSource.blockData => {
-              blockNumber,
-              blockHash: `0x${blockNumber->Int.toString}`,
-            },
-          ),
-        )
+      if source100.hasPendingBlockHashLookups() {
+        source100.answerBlockHashLookups()
       }
       finishSlowHandler()
       await indexer.getRollbackReadyPromise()
