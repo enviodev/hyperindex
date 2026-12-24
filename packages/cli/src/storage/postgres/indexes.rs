@@ -1,7 +1,8 @@
 //! Postgres stays authoritative: nothing counts as present until it has been
-//! read back from pg_catalog. Builds are serialised per table, so two never
-//! fight over the same one, and concurrent requests for one index share its
-//! build.
+//! read back from pg_catalog. Builds a running indexer asks for are serialised
+//! per table, so two never fight over the same one, and concurrent requests for
+//! one index share its build. A finalization, with indexing paused, builds a
+//! few at once on any tables.
 
 use parking_lot::Mutex;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -635,6 +636,12 @@ impl Db for PgClient {
     }
 }
 
+/// How many indexes a finalization builds at once. One build keeps about one
+/// core of the server busy, and two is the default connection budget. A fixed
+/// number rather than the budget itself: nothing else runs meanwhile to hold
+/// it back, and each build adds its own sort memory and disk writes.
+const BUILDS_AT_ONCE: usize = 2;
+
 pub(crate) struct Indexes<D> {
     db: D,
     pg_schema: String,
@@ -812,10 +819,14 @@ impl<D: Db> Indexes<D> {
         }
     }
 
-    /// Builds every declared index the catalog doesn't hold exactly, one
-    /// committed index at a time: whatever is built before a failure stays
-    /// built and recorded, so the retry owes only the rest. Returns how many it
-    /// built.
+    /// Builds every declared index the catalog doesn't hold exactly,
+    /// `BUILDS_AT_ONCE` at a time and each committed on its own. A failure
+    /// starts no further build, and one already running is waited for: whatever
+    /// got built stays built and recorded, so the retry owes only the rest.
+    /// Returns how many it built.
+    ///
+    /// Two may be on the same table, unlike in `ensure`: each missing index is
+    /// planned up front, and PostgreSQL lets plain creates share a table.
     ///
     /// Not serialised with `ensure`: it runs with processing paused, so no
     /// getWhere can be building alongside it. A sibling process driving other
@@ -849,24 +860,41 @@ impl<D: Db> Indexes<D> {
                     .collect(),
             });
         }
-        for prepared in &missing {
-            if let Err(error) = self.build(prepared).await {
-                self.resync(&prepared.name).await;
-                // Whether the re-read left anything to do is what says if this
-                // is a failure at all: a sibling building the same index leaves
-                // none, and stopping the backfill over it would stop an indexer
-                // for having been beaten to its own work.
-                if self
-                    .catalog
-                    .lock()
-                    .prepare(&prepared.definition, Coverage::Exact, &self.pg_schema)?
-                    .is_some()
-                {
+        let not_started = Mutex::new(missing.iter());
+        let build_until_none_is_left = || async {
+            loop {
+                let next = not_started.lock().next();
+                let Some(prepared) = next else {
+                    return anyhow::Ok(());
+                };
+                if let Err(error) = self.build_or_accept_a_siblings(prepared).await {
+                    *not_started.lock() = [].iter();
                     return Err(error);
                 }
             }
-        }
+        };
+        futures_util::future::join_all((0..BUILDS_AT_ONCE).map(|_| build_until_none_is_left()))
+            .await
+            .into_iter()
+            .collect::<Result<()>>()?;
         Ok(missing.len())
+    }
+
+    /// Whether the re-read left anything to do is what says if a failed build
+    /// is a failure at all: a sibling building the same index leaves none, and
+    /// stopping the backfill over it would stop an indexer for having been
+    /// beaten to its own work.
+    async fn build_or_accept_a_siblings(&self, prepared: &Prepared) -> Result<()> {
+        let Err(error) = self.build(prepared).await else {
+            return Ok(());
+        };
+        self.resync(&prepared.name).await;
+        let still_missing = self
+            .catalog
+            .lock()
+            .prepare(&prepared.definition, Coverage::Exact, &self.pg_schema)?
+            .is_some();
+        if still_missing { Err(error) } else { Ok(()) }
     }
 
     /// Runs the DDL and reads the index back before it counts as existing.
@@ -1606,8 +1634,21 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_finalization_keeps_what_it_built_and_retries_only_the_rest() {
+    async fn a_finalization_builds_two_at_once_on_one_table() {
         let declared = vec![owner(), minted(), single("Token", "burnt_at")];
+        let (indexes, _) = indexes(Fake::knowing(declared.clone(), vec![])).await;
+        let built = indexes.finalize(declared).await.unwrap();
+        assert_eq!(
+            (built, indexes.db.most_running.load(Ordering::SeqCst)),
+            (3, 2)
+        );
+    }
+
+    /// The build beside the failed one is waited for and recorded, and the one
+    /// after them never starts.
+    #[tokio::test]
+    async fn a_finalization_keeps_what_it_built_and_retries_only_the_rest() {
+        let declared = vec![minted(), owner(), single("Token", "burnt_at")];
         let fake = Fake::knowing(declared.clone(), vec![]);
         fake.refused.lock().insert(minted().name());
         let (indexes, _) = indexes(fake).await;
