@@ -5,6 +5,7 @@ use napi::bindgen_prelude::{Function, Promise};
 use napi_derive::napi;
 
 use super::*;
+use crate::js_thread::spawn_future;
 
 /// The indexer of the chains `config` declares, kept in the stores the
 /// environment names: connects them, makes them fit the config, and resumes
@@ -30,7 +31,7 @@ pub(crate) fn make_indexer<'env>(
         logger.bind(bound_fields_json),
         clock,
     )?;
-    env.spawn_future(started)
+    spawn_future(env, started)
 }
 
 /// The indexer of `config`'s entities kept in the stores the environment

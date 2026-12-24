@@ -60,6 +60,11 @@ pub(crate) trait Clock: Send + Sync {
 pub(crate) struct Busy(Option<Arc<AtomicUsize>>);
 
 impl Busy {
+    /// Work no virtual clock waits for.
+    pub(crate) fn untracked() -> Busy {
+        Busy(None)
+    }
+
     fn on(counter: &Arc<AtomicUsize>) -> Busy {
         counter.fetch_add(1, Ordering::SeqCst);
         Busy(Some(counter.clone()))

@@ -1,4 +1,5 @@
 use crate::clap_definitions::CommandLineArgs;
+use crate::js_thread::spawn_future;
 use anyhow::Context;
 use clap::{CommandFactory, FromArgMatches};
 use napi::Env;
@@ -93,7 +94,7 @@ pub(crate) fn run_cli<'env>(
     host: napi::bindgen_prelude::Object,
 ) -> napi::Result<napi::bindgen_prelude::PromiseRaw<'env, Option<i32>>> {
     let host = crate::indexer::host::Host::of(*env, &host)?;
-    env.spawn_future(async move {
+    spawn_future(env, async move {
         let mut full_args = vec!["envio".to_string()];
         full_args.extend(args);
 

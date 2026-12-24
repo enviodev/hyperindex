@@ -15,6 +15,7 @@ use crate::config_parsing::indexer_config::VERSION;
 use crate::config_parsing::run_settings::{ClickHouseSettings, HasuraSettings, RunSettings};
 use crate::entity_filter::Condition;
 use crate::js_number::{checkpoint_id_from_js, count_to_js};
+use crate::js_thread::spawn_future;
 use crate::logger::{BoundLogger, Level};
 use crate::storage::Store;
 use crate::storage::changes;
@@ -649,7 +650,7 @@ impl Indexer {
         params: Vec<Option<String>>,
     ) -> napi::Result<PromiseRaw<'env, QueryResult>> {
         let indexer = self.shared.clone();
-        env.spawn_future(async move {
+        spawn_future(env, async move {
             let storage = indexer.storage()?;
             let params = params
                 .into_iter()
@@ -675,7 +676,7 @@ impl Indexer {
         entity: u32,
     ) -> napi::Result<PromiseRaw<'env, QueryResult>> {
         let indexer = self.shared.clone();
-        env.spawn_future(async move {
+        spawn_future(env, async move {
             let storage = indexer.storage()?;
             let entity = storage.entity(entity)?;
             let result = storage
@@ -696,7 +697,7 @@ impl Indexer {
         entity: u32,
     ) -> napi::Result<PromiseRaw<'env, QueryResult>> {
         let indexer = self.shared.clone();
-        env.spawn_future(async move {
+        spawn_future(env, async move {
             let storage = indexer.storage()?;
             let entity = storage.entity(entity)?;
             let result = storage
@@ -716,7 +717,7 @@ impl Indexer {
         conditions: Vec<Condition>,
     ) -> napi::Result<PromiseRaw<'env, QueryResult>> {
         let indexer = self.shared.clone();
-        env.spawn_future(async move {
+        spawn_future(env, async move {
             let storage = indexer.storage()?;
             let entity = storage.entity(entity)?;
             let result = storage
@@ -736,7 +737,7 @@ impl Indexer {
         conditions: Vec<Condition>,
     ) -> napi::Result<PromiseRaw<'env, QueryResult>> {
         let indexer = self.shared.clone();
-        env.spawn_future(async move {
+        spawn_future(env, async move {
             let storage = indexer.storage()?;
             let result = storage
                 .inner
@@ -808,12 +809,11 @@ impl Indexer {
             .ensure_query_indexes(&entity, chain_id, columns)
         {
             None => Ok(None),
-            Some(building) => env
-                .spawn_future(async move {
-                    building.await;
-                    Ok(())
-                })
-                .map(Some),
+            Some(building) => spawn_future(env, async move {
+                building.await;
+                Ok(())
+            })
+            .map(Some),
         }
     }
 
@@ -825,7 +825,7 @@ impl Indexer {
         bounds: FrontierInput,
     ) -> napi::Result<PromiseRaw<'env, RollbackDataOutput>> {
         let indexer = self.shared.clone();
-        env.spawn_future(async move {
+        spawn_future(env, async move {
             let storage = indexer.storage()?;
             let entity = storage.entity(entity)?;
             let bounds = storage.bounds(bounds)?;
@@ -851,7 +851,7 @@ impl Indexer {
         effects: Vec<EffectRegistration>,
     ) -> napi::Result<PromiseRaw<'env, Vec<i32>>> {
         let indexer = self.shared.clone();
-        env.spawn_future(async move {
+        spawn_future(env, async move {
             if effects
                 .iter()
                 .any(|effect| effect.mode == EffectMode::DurableDeliveryAfterCommit)
@@ -916,7 +916,7 @@ impl Indexer {
         limit: u32,
     ) -> napi::Result<PromiseRaw<'env, Vec<DeliveryOutput>>> {
         let indexer = self.shared.clone();
-        env.spawn_future(async move {
+        spawn_future(env, async move {
             let after = delivery_key(after)?;
             Ok(indexer
                 .storage()?
@@ -942,7 +942,7 @@ impl Indexer {
         up_to: BigInt,
     ) -> napi::Result<PromiseRaw<'env, u32>> {
         let indexer = self.shared.clone();
-        env.spawn_future(async move {
+        spawn_future(env, async move {
             let after = delivery_key(after)?;
             let up_to = checkpoint_id_from_js(&up_to)?;
             Ok(count_to_js(
@@ -968,7 +968,7 @@ impl Indexer {
         given_up: Vec<DeliveryOutcomeInput>,
     ) -> napi::Result<PromiseRaw<'env, ()>> {
         let indexer = self.shared.clone();
-        env.spawn_future(async move {
+        spawn_future(env, async move {
             let outcomes = DeliveryOutcomes {
                 succeeded: delivery_outcomes(succeeded)?,
                 failed: delivery_outcomes(failed)?,
@@ -991,7 +991,7 @@ impl Indexer {
         cache_dir: String,
     ) -> napi::Result<PromiseRaw<'env, ()>> {
         let indexer = self.shared.clone();
-        env.spawn_future(async move {
+        spawn_future(env, async move {
             let storage = indexer.storage()?;
             let cache_dir = PathBuf::from(cache_dir);
             let report = |event: CacheEvent| event.log(&storage.logger, &cache_dir);
@@ -1003,13 +1003,15 @@ impl Indexer {
     #[napi]
     pub fn reset<'env>(&self, env: &'env Env) -> napi::Result<PromiseRaw<'env, ()>> {
         let indexer = self.shared.clone();
-        env.spawn_future(async move { indexer.storage()?.inner.reset().await.map_err(to_napi) })
+        spawn_future(env, async move {
+            indexer.storage()?.inner.reset().await.map_err(to_napi)
+        })
     }
 
     #[napi]
     pub fn close<'env>(&self, env: &'env Env) -> napi::Result<PromiseRaw<'env, ()>> {
         let indexer = self.shared.clone();
-        env.spawn_future(async move {
+        spawn_future(env, async move {
             if let Ok(storage) = indexer.storage() {
                 storage.inner.close();
             }

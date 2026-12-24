@@ -7,16 +7,21 @@
 //! from JavaScript hands over itself runs at the end of that call
 //! ([`run_woken`]), which holds no lock by then.
 
+use futures_util::FutureExt;
 use parking_lot::{Mutex, MutexGuard};
 use std::cell::RefCell;
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::future::Future;
+use std::panic::AssertUnwindSafe;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock, Weak};
 use std::thread::{self, ThreadId};
 
-use napi::bindgen_prelude::{FunctionRef, JsObjectValue, JsValuesTupleIntoVec};
+use napi::bindgen_prelude::{
+    FunctionRef, JsObjectValue, JsValuesTupleIntoVec, PromiseRaw, ToNapiValue,
+};
 use napi::threadsafe_function::{ThreadsafeFunction, ThreadsafeFunctionCallMode};
-use napi::{Env, Status};
+use napi::{Env, JsError, Status, sys};
 
 use crate::clock::Busy;
 
@@ -42,6 +47,77 @@ pub(crate) fn run_woken(env: Env) -> napi::Result<()> {
     }
 }
 
+/// Runs `future` on the addon's runtime, and settles the promise with what it
+/// ends with. The process stays open until then.
+///
+/// napi's own `Env::spawn_future` makes a channel to the thread for every
+/// promise, and calls it after Node has freed it when the thread ended first.
+/// A [`JsThread`] knows when its thread is gone, and the promise with it.
+pub(crate) fn spawn_future<'env, T: ToNapiValue + Send + 'static>(
+    env: &'env Env,
+    future: impl Future<Output = napi::Result<T>> + Send + 'static,
+) -> napi::Result<PromiseRaw<'env, T>> {
+    let js_thread = JsThread::of(*env)?;
+    let mut deferred = Deferred(std::ptr::null_mut());
+    let mut promise = std::ptr::null_mut();
+    // SAFETY: on the thread `env` belongs to, and both outlive the call.
+    let status = unsafe { sys::napi_create_promise(env.raw(), &mut deferred.0, &mut promise) };
+    if status != sys::Status::napi_ok {
+        return Err(napi::Error::new(
+            Status::from(status),
+            "Failed to create a promise",
+        ));
+    }
+    js_thread.promise_made(*env);
+    napi::bindgen_prelude::spawn(async move {
+        let settled = AssertUnwindSafe(future)
+            .catch_unwind()
+            .await
+            .unwrap_or_else(|panic| Err(napi::Error::from_reason(panic_message(&*panic))));
+        let settling_thread = js_thread.clone();
+        js_thread.deliver(
+            Busy::untracked(),
+            Box::new(move |env| {
+                settling_thread.promise_settled(env);
+                deferred.settle(env, settled);
+                Ok(())
+            }),
+        );
+    });
+    Ok(PromiseRaw::new(env.raw(), promise))
+}
+
+fn panic_message(panic: &(dyn std::any::Any + Send)) -> String {
+    let message = panic
+        .downcast_ref::<&str>()
+        .copied()
+        .or_else(|| panic.downcast_ref::<String>().map(String::as_str));
+    message.unwrap_or("Panic in a Rust call").to_string()
+}
+
+/// What settles a promise, once.
+struct Deferred(sys::napi_deferred);
+
+// SAFETY: only carried to the thread it was made on, where it is used.
+unsafe impl Send for Deferred {}
+
+impl Deferred {
+    fn settle<T: ToNapiValue>(self, env: Env, settled: napi::Result<T>) {
+        // SAFETY: a delivery runs on the thread the promise was made on. A call
+        // Node refuses is one of a thread that is ending, promise and all.
+        unsafe {
+            match settled.and_then(|value| T::to_napi_value(env.raw(), value)) {
+                Ok(value) => sys::napi_resolve_deferred(env.raw(), self.0, value),
+                Err(error) => sys::napi_reject_deferred(
+                    env.raw(),
+                    self.0,
+                    JsError::from(error).into_value(env.raw()),
+                ),
+            };
+        }
+    }
+}
+
 type Deliveries = VecDeque<(Delivery, Busy)>;
 
 pub(crate) struct JsThread {
@@ -55,6 +131,8 @@ pub(crate) struct JsThread {
     running: AtomicBool,
     /// A turn is asked for and hasn't started running the queues.
     turn_asked: AtomicBool,
+    /// Promises made and not settled: `turn` keeps the process open for them.
+    open_promises: AtomicUsize,
     turn: Turn,
 }
 
@@ -83,6 +161,7 @@ impl JsThread {
             elsewhere: Mutex::default(),
             running: AtomicBool::new(false),
             turn_asked: AtomicBool::new(false),
+            open_promises: AtomicUsize::new(0),
             turn,
         });
         let _ = me.set(Arc::downgrade(&js_thread));
@@ -102,6 +181,22 @@ impl JsThread {
     pub(crate) fn deliver_next_turn(&self, busy: Busy, delivery: Delivery) {
         self.elsewhere.lock().push_back((delivery, busy));
         self.ask_turn();
+    }
+
+    /// On the JavaScript thread, as `promise_settled` is.
+    fn promise_made(&self, env: Env) {
+        if self.open_promises.fetch_add(1, Ordering::SeqCst) == 0 {
+            // SAFETY: on the thread the function was made on, which is not
+            // ending: it is running JavaScript.
+            unsafe { sys::napi_ref_threadsafe_function(env.raw(), self.turn.raw()) };
+        }
+    }
+
+    fn promise_settled(&self, env: Env) {
+        if self.open_promises.fetch_sub(1, Ordering::SeqCst) == 1 {
+            // SAFETY: as above, in a turn of the function itself.
+            unsafe { sys::napi_unref_threadsafe_function(env.raw(), self.turn.raw()) };
+        }
     }
 
     fn deliveries(&self) -> MutexGuard<'_, Deliveries> {
