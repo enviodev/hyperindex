@@ -184,6 +184,9 @@ pub enum HostAnswer {
     Done,
     BatchDone {
         staged: StagedBatch,
+        /// The part of the thread's heap limit its last full garbage
+        /// collection left in use.
+        heap_use: f64,
     },
     Registrations {
         registrations: Vec<AddressRegistration>,

@@ -385,11 +385,8 @@ let loggerForScope = (state: t, scope: Internal.chainScope) =>
 let config = (state: t) => state.config
 let logger = (state: t) => state.logger
 let clock = (state: t) => state.clock
-// Committed entries are dropped once the store holds this many changes. The
-// handler threads share the process's memory, so each keeps its part.
-let inMemoryObjectsTarget = (state: t) =>
-  state.config.inMemoryObjectsTarget->Int.toFloat /.
-    state.runtime->Indexer.handlerThreadCount->Int.toFloat
+// Committed entries are dropped once the store holds this many changes.
+let inMemoryObjectsTarget = (state: t) => state.runtime->Indexer.inMemoryObjectsTarget
 let storage = (state: t) => state.storage
 let entities = (state: t) => state.entities
 let runtime = (state: t) => state.runtime

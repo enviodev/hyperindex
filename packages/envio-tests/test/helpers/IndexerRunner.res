@@ -520,7 +520,7 @@ let run = async (
     )
 
     // The storage of each further handler thread, on the same indexer.
-    let threadCount = client->Indexer.planHandlerThreads(0.)
+    let {threadCount} = client->Indexer.planHandlerThreads(0.)
     let threads = Array.fromInitializer(~length=threadCount - 1, index => {
       let shared =
         Core.getAddon()->Indexer.openSharedRun(

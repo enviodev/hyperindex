@@ -32,6 +32,7 @@ use crate::indexer::registration::{ChainInputs, CompiledRegistrations, Registrat
 use crate::js_number::{chain_id_from_js, checkpoint_id_from_js, u64_to_js};
 use crate::js_thread::{JsCallback, JsThread, run_woken};
 use crate::logger::Logger;
+use crate::process_memory::ProcessMemory;
 use crate::sources::data_source::DataSource;
 use crate::sources::simulate::{
     self, DeclaredContract, DeclaredEvent, SimulateChain, SimulateSource,
@@ -188,10 +189,10 @@ impl Indexer {
             chains: chains_with_handlers(chains, registrations)?,
             registered: registrations.by_chain.clone(),
         }];
-        let sends_deliveries = {
+        let (sends_deliveries, memory_limit_bytes) = {
             let mut others = self.handler_threads.lock();
             threads.extend(others.take_attached()?);
-            others.sends_deliveries
+            (others.sends_deliveries, others.memory_limit_bytes)
         };
         // An item names its handler by where the thread that built the chain
         // registered it, so another can only run it if it registered the same.
@@ -310,6 +311,7 @@ impl Indexer {
             },
             logger: logger.bind(Vec::new()),
             clock: clock.clone(),
+            memory: ProcessMemory::new(memory_limit_bytes, hosts.len()),
             hosts,
             commit: CommitSettings {
                 stores,
@@ -412,6 +414,13 @@ impl Indexer {
                 !progress.is_empty() && progress.iter().all(|chain| chain.ready_at.is_some())
             }),
         }
+    }
+
+    /// Changes this thread may keep in memory before it drops those written.
+    #[napi]
+    pub fn in_memory_objects_target(&self) -> napi::Result<f64> {
+        #[expect(clippy::cast_precision_loss, reason = "a count of rows in memory")]
+        Ok(self.engine()?.in_memory_objects_per_thread() as f64)
     }
 
     #[napi]

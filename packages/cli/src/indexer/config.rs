@@ -444,9 +444,9 @@ pub(crate) struct HostConfig {
     pub(crate) chains: Vec<HostChain>,
     pub(crate) enums: BTreeMap<String, Vec<String>>,
     pub(crate) entities: Vec<EntityJson>,
-    /// The run's settings that processing reads.
+    /// Read by the runtime alone, as the throttle is.
+    #[serde(skip)]
     pub(crate) in_memory_objects_target: u32,
-    /// Read by the runtime alone.
     #[serde(skip)]
     pub(crate) throttle: ThrottleSettings,
 }

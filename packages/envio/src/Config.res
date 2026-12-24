@@ -83,9 +83,6 @@ type t = {
   checkpointSequence: CheckpointSequence.t,
   // The config as Rust decoded it, which makes the indexer.
   native: Core.runConfig,
-  // Uncommitted entity/effect changes plus unwritten batch items the store
-  // holds before processing waits for the write cycle to catch up.
-  inMemoryObjectsTarget: int,
 }
 
 // For the paths that have no chain to read a head from - the test indexer and
@@ -198,7 +195,6 @@ type hostConfig = {
   chains: array<hostChain>,
   enums: dict<array<string>>,
   entities: array<entityJson>,
-  inMemoryObjectsTarget: int,
 }
 
 @send external hostOf: Core.runConfig => hostConfig = "host"
@@ -518,7 +514,6 @@ let fromNative = (native: Core.runConfig) => {
     allEnums,
     checkpointSequence: CheckpointSequence.fromEntities(userEntities),
     native,
-    inMemoryObjectsTarget: host.inMemoryObjectsTarget,
   }
 }
 
@@ -602,8 +597,8 @@ module Testing = {
   // The same config with what a test sets that a user has no say over: the
   // chains already built stay, so what a test set on them stays too.
   let withOverrides = (config: t, overrides: Core.Testing.overrides) => {
-    let native = config.native->Core.Testing.runConfigWithOverrides(overrides)
-    {...config, native, inMemoryObjectsTarget: (native->hostOf).inMemoryObjectsTarget}
+    ...config,
+    native: config.native->Core.Testing.runConfigWithOverrides(overrides),
   }
 
   // Makes `load` return `config`: what a test indexer runs.

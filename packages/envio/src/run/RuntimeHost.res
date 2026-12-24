@@ -36,7 +36,7 @@ let runBatch = async (state: HostState.t, ~handlerRuntime, ~batch: Runtime.batch
   | Error(errHandler) =>
     state->HostState.errorExit(errHandler)
     None
-  | Ok(staged) => Some(Runtime.BatchDone({staged: staged}))
+  | Ok(staged) => Some(Runtime.BatchDone({staged, heapUse: NodeRuntime.heapUse()}))
   }
 }
 

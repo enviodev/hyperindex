@@ -186,6 +186,35 @@ describe("Handlers of chains that share no entity", () => {
     );
   });
 
+  it("go on on the main thread once memory runs out", async () => {
+    const { exitCode, rows, counts, output } = await runAndRead(
+      { ENVIO_DEV_HANDLER_THREADS: "2", ENVIO_DEV_MEMORY_LIMIT_MB: "50" },
+      ["--config", "config.busy.yaml"],
+    );
+    assert.equal(exitCode, 0, output);
+    const blocksOnMainThread = rows
+      .filter((row) => row.thread === 0)
+      .reduce((sum, row) => sum + Number(row.blocks), 0);
+    assert.deepEqual(
+      {
+        counts,
+        // One already handed over may still run on its thread.
+        mostRanOnMainThread: blocksOnMainThread > 9900,
+        saysWhy: /Memory is running out, so handlers go on with one thread/.test(output),
+      },
+      {
+        counts: [
+          { chain: "1", blocks: 20 },
+          { chain: "10", blocks: 5000 },
+          { chain: "137", blocks: 5000 },
+        ],
+        mostRanOnMainThread: true,
+        saysWhy: true,
+      },
+      output,
+    );
+  });
+
   it("all run on the main thread, with a warning, when they only load there", async () => {
     const { exitCode, rows, output } = await runAndRead({
       ENVIO_DEV_HANDLER_THREADS: "2",
@@ -205,6 +234,17 @@ describe("A handler on a thread beside the main one", () => {
     });
     assert.equal(exitCode, 1, output);
     assert.match(output, /block 5 is bad/);
+  });
+
+  it("stops the indexer when it needs more than its share of the memory", async () => {
+    const { exitCode, output } = await runAndRead({
+      ENVIO_DEV_HANDLER_THREADS: "2",
+      TEST_WORKER_FAILURE: "memory",
+      ENVIO_DEV_MEMORY_LIMIT_MB: "1024",
+      NODE_OPTIONS: "--max-old-space-size=16384",
+    });
+    assert.equal(exitCode, 1, output);
+    assert.match(output, /A thread running handlers ran out of memory\. Give the indexer more memory/);
   });
 
   it("ends the process with the code it exits with", async () => {

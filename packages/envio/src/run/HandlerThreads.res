@@ -22,6 +22,11 @@ external makeWorker: (NodeJs.Url.t, workerOptions) => worker = "Worker"
 @val external importMetaUrl: string = "import.meta.url"
 // The container's limit, or 0 without one.
 @val @scope("process") external constrainedMemory: unit => float = "constrainedMemory"
+// Limits the heap of every worker started from then on. Unlike a worker's
+// `resourceLimits`, it also does with a limit in NODE_OPTIONS, which would
+// otherwise give each thread as much as was meant for the process. The main
+// thread keeps the limit it started with.
+@module("node:v8") external setV8Flags: string => unit = "setFlagsFromString"
 @module("node:os") external totalMemory: unit => float = "totalmem"
 
 // What the process may use, not what is free: free memory moves between
@@ -71,7 +76,10 @@ let startWorker = (self: t, ~runId, ~threadIndex) => {
     worker->onError(exn => {
       if self.isRunning {
         self.logger->Logger.errorWithExn(
-          `A thread running handlers crashed on an error that no handler caught. Fix the error below and start the indexer again.`,
+          (exn->(Utils.magic: exn => {"code": option<string>}))["code"] ===
+            Some("ERR_WORKER_OUT_OF_MEMORY")
+            ? "A thread running handlers ran out of memory. Give the indexer more memory, or keep less in entities, effect results and variables of the handler files, and start it again."
+            : "A thread running handlers crashed on an error that no handler caught. Fix the error below and start the indexer again.",
           exn,
         )
       }
@@ -97,9 +105,10 @@ let startWorker = (self: t, ~runId, ~threadIndex) => {
 // loads its own.
 let start = (~indexer, ~logger: Logger.t, ~config: Config.t): t => {
   let self = {indexer, logger, threads: [], isRunning: false, onThreadEnd: _ => ()}
-  let threadCount = indexer->Indexer.planHandlerThreads(memoryLimit())
+  let {threadCount, heapBytes} = indexer->Indexer.planHandlerThreads(memoryLimit())
   if threadCount > 1 {
     let runId = indexer->Indexer.share(config.native, logger.output.native)
+    setV8Flags(`--max-old-space-size=${(heapBytes /. 1024. /. 1024.)->Math.floor->Float.toString}`)
     for threadIndex in 1 to threadCount - 1 {
       self->startWorker(~runId, ~threadIndex)
     }

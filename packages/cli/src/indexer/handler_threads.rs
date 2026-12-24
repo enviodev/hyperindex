@@ -38,6 +38,27 @@ const MEMORY_PER_THREAD_BYTES: f64 = 1024. * 1024. * 1024.;
 /// to another thread later (`offer_chain` of `engine/process.rs`).
 type Plan = Vec<Vec<i64>>;
 
+/// Of the memory, what the threads' heaps may take together. The rest is for
+/// what Rust and Node keep outside them.
+const HEAPS_PART: f64 = 0.75;
+
+/// What the main thread starts the others by.
+#[napi(object, object_from_js = false)]
+pub struct HandlerThreadPlan {
+    /// How many threads run handlers, the main one included.
+    pub thread_count: u32,
+    /// Each one's share of the memory for heaps.
+    pub heap_bytes: f64,
+}
+
+/// What each of `thread_count` heaps may take. A test forces more threads
+/// than the memory is for, and they still need this much to run.
+fn heap_bytes(thread_count: usize, memory_bytes: f64) -> f64 {
+    #[expect(clippy::cast_precision_loss, reason = "a handful of threads")]
+    let share = memory_bytes / thread_count as f64;
+    HEAPS_PART * share.max(MEMORY_PER_THREAD_BYTES)
+}
+
 /// Deals `chain_ids` to `thread_count` threads, turning around at each end, so
 /// a config listing its busiest chains first doesn't put them all on one.
 fn deal(chain_ids: &[i64], thread_count: usize) -> Plan {
@@ -84,6 +105,8 @@ pub(super) struct HandlerThreads {
     /// An effect saves deliveries, which the thread that ran the handler keeps
     /// sending.
     pub sends_deliveries: bool,
+    /// What the process may use. 0 when nothing limits it.
+    pub memory_limit_bytes: f64,
 }
 
 impl HandlerThreads {
@@ -92,6 +115,7 @@ impl HandlerThreads {
             plan: vec![chain_ids],
             attached: BTreeMap::new(),
             sends_deliveries: false,
+            memory_limit_bytes: 0.,
         }
     }
 
@@ -118,8 +142,12 @@ impl Indexer {
     /// Decides how many threads run the handlers, by what the machine's memory
     /// has room for, and deals them the chains. Called before the start.
     #[napi]
-    pub fn plan_handler_threads(&self, memory_bytes: f64) -> napi::Result<u32> {
+    pub fn plan_handler_threads(&self, memory_bytes: f64) -> napi::Result<HandlerThreadPlan> {
         let config = &self.indexing()?.chains.config;
+        let memory_bytes = config
+            .settings
+            .memory_limit_mb
+            .map_or(memory_bytes, |by_test| f64::from(by_test) * 1024. * 1024.);
         let chain_ids: Vec<i64> = config.startup.chains.iter().map(|chain| chain.id).collect();
         let thread_count = match config.settings.handler_threads {
             _ if config.schema.sequence != StoredSequence::PerChain => 1,
@@ -130,8 +158,15 @@ impl Indexer {
             None if config.startup.isolated => 1,
             None => default_thread_count(chain_ids.len(), memory_bytes),
         };
-        self.handler_threads.lock().plan = deal(&chain_ids, thread_count);
-        Ok(self.handler_thread_count())
+        {
+            let mut threads = self.handler_threads.lock();
+            threads.plan = deal(&chain_ids, thread_count);
+            threads.memory_limit_bytes = memory_bytes;
+        }
+        Ok(HandlerThreadPlan {
+            thread_count: self.handler_thread_count(),
+            heap_bytes: heap_bytes(thread_count, memory_bytes),
+        })
     }
 
     /// Gives every chain back to the main thread, when another couldn't start.
@@ -144,9 +179,8 @@ impl Indexer {
         Ok(())
     }
 
-    /// The number of threads the handlers run on.
-    #[napi]
-    pub fn handler_thread_count(&self) -> u32 {
+    /// The number of threads the handlers start on.
+    pub(super) fn handler_thread_count(&self) -> u32 {
         u32::try_from(self.handler_threads.lock().count()).unwrap_or(u32::MAX)
     }
 
@@ -322,6 +356,19 @@ mod tests {
                 default_thread_count(8, 0.5 * GB),
             ],
             [1, 2, 3, 2, 1]
+        );
+    }
+
+    #[test]
+    fn threads_share_the_memory_for_heaps() {
+        assert_eq!(
+            [
+                heap_bytes(1, 4. * GB),
+                heap_bytes(3, 4. * GB),
+                heap_bytes(3, 24. * GB),
+                heap_bytes(2, 0.1 * GB),
+            ],
+            [3. * GB, GB, 6. * GB, 0.75 * GB]
         );
     }
 

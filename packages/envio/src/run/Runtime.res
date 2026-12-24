@@ -189,7 +189,7 @@ type staged = {
 @tag("kind")
 type answer =
   | Done(unit)
-  | BatchDone({staged: staged})
+  | BatchDone({staged: staged, heapUse: float})
   | Registrations({registrations: array<AddressStore.registration>})
   | Metrics({counters: HostCounters.t, runtime?: NodeRuntime.sample})
 

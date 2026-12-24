@@ -99,6 +99,12 @@ module V8 = {
   }
   @module("v8")
   external getHeapSpaceStatistics: unit => array<heapSpaceStatistics> = "getHeapSpaceStatistics"
+
+  type heapStatistics = {
+    @as("used_heap_size") usedHeapSize: float,
+    @as("heap_size_limit") heapSizeLimit: float,
+  }
+  @module("v8") external getHeapStatistics: unit => heapStatistics = "getHeapStatistics"
 }
 
 module PerfHooks = {

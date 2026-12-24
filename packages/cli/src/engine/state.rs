@@ -347,6 +347,11 @@ pub(crate) struct IndexerState {
     /// One at a time, and dropped by a reorg of the chain.
     pub(crate) chain_move: Option<ChainMove>,
     pub(crate) last_chain_move_ms: f64,
+    /// The process uses much of the memory it may use.
+    pub(super) keeps_less_in_memory: bool,
+    /// It once used nearly all of it: handlers run on the main thread from
+    /// then on.
+    pub(super) is_short_on_memory: bool,
     /// What the whole run does now, with every handler thread idle.
     pub(crate) run_step: Option<RunStep>,
     /// Set once on a fatal error or a stop: every loop stops at it.
@@ -383,6 +388,8 @@ impl IndexerState {
             handler_threads,
             chain_move: None,
             last_chain_move_ms: 0.,
+            keeps_less_in_memory: false,
+            is_short_on_memory: false,
             run_step: None,
             stopped: false,
             processed_batches_count: 0,

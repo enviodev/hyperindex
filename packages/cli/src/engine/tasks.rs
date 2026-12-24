@@ -28,6 +28,7 @@ use crate::fetching::fetch_state::Query;
 use crate::fetching::source_manager::BlockRangeFetchResponse;
 use crate::fetching::tick::Action;
 use crate::logger::BoundLogger;
+use crate::process_memory::MemoryUse;
 
 /// What the engine lends its decisions for one outcome, besides the state.
 pub(crate) struct Lent<'a> {
@@ -41,6 +42,7 @@ pub(crate) struct Lent<'a> {
     /// Rows and items the commit queue may hold before processing waits for
     /// writes.
     pub(crate) in_memory_objects_target: usize,
+    pub(crate) memory_use: MemoryUse,
     /// Chain metadata goes out on its own at most once per interval.
     pub(crate) chain_meta_interval_ms: f64,
     pub(crate) logger: &'a BoundLogger,
@@ -278,6 +280,9 @@ impl IndexerState {
                 self.fire_chain_meta_timer(lent);
             }
         }
+        self.watch_memory(lent);
+        self.finish_chain_move(lent);
+        self.move_chains_to_main_thread(lent);
     }
 
     /// The next task to start: those queued, in order, then a wake-up for
@@ -371,6 +376,7 @@ pub(super) mod tests {
             prunable_entities: &[],
             prune_interval_ms: 30_000.,
             in_memory_objects_target: 1_000,
+            memory_use: crate::process_memory::MemoryUse::default(),
             chain_meta_interval_ms: 500.,
             logger: &logger,
             now_ms,

@@ -51,6 +51,9 @@ pub(crate) struct RunSettings {
     /// How many JavaScript threads a test makes the handlers run on,
     /// `ENVIO_DEV_HANDLER_THREADS`. A user's run decides itself (None).
     pub handler_threads: Option<u32>,
+    /// The memory a test makes the run stay within, `ENVIO_DEV_MEMORY_LIMIT_MB`.
+    /// A user's run has what the machine or container gives it (None).
+    pub memory_limit_mb: Option<u32>,
     pub indexing_max_buffer_size: u32,
     pub max_partition_size: u32,
     /// Per-contract registered-address count past which a contract switches to
@@ -517,6 +520,7 @@ impl RunSettings {
             isolated_chains: None,
             project_flags: String::new(),
             handler_threads: env.u32("ENVIO_DEV_HANDLER_THREADS"),
+            memory_limit_mb: env.u32("ENVIO_DEV_MEMORY_LIMIT_MB"),
             indexing_max_buffer_size: env.u32("ENVIO_INDEXING_MAX_BUFFER_SIZE").unwrap_or(300_000),
             max_partition_size,
             client_filter_address_threshold: env
@@ -574,6 +578,7 @@ mod tests {
                 isolated_chains: None,
                 project_flags: String::new(),
                 handler_threads: None,
+                memory_limit_mb: None,
                 indexing_max_buffer_size: 300_000,
                 max_partition_size: 5_000,
                 client_filter_address_threshold: 100_000,

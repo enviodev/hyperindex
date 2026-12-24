@@ -41,6 +41,7 @@ use crate::fetching::fetch_state::{BlockRegistration, Query, SeedRows};
 use crate::fetching::source_manager::{BlockRangeFetchResponse, SourceManager, Timing};
 use crate::fetching::tick::Action;
 use crate::logger::Logger;
+use crate::process_memory::MemoryUse;
 use crate::sources::data_source::{DataSource, SourceBug};
 use crate::sources::heights::feed::{HeightDone, HeightSource, HeightStream};
 use crate::sources::source::{BlockHashesAnswer, ItemsAnswer, ItemsQuery, SourceFor};
@@ -100,6 +101,8 @@ enum Event {
     Fork { chain: usize, depth: u8 },
     /// The task at this index, among those not answered, is answered.
     Answer { task: usize, how: How },
+    /// The process uses this percentage of its memory from now on.
+    UseMemory { percent: u8 },
     /// Time passes; a wake-up due by then fires.
     Advance { ms: u32 },
 }
@@ -128,6 +131,7 @@ fn event() -> impl Strategy<Value = Event> {
         3 => (any::<usize>(), 1u8..6).prop_map(|(chain, blocks)| Event::Grow { chain, blocks }),
         2 => (any::<usize>(), 1u8..8).prop_map(|(chain, depth)| Event::Fork { chain, depth }),
         24 => (any::<usize>(), how).prop_map(|(task, how)| Event::Answer { task, how }),
+        1 => (0u8..100).prop_map(|percent| Event::UseMemory { percent }),
         3 => (0u32..400).prop_map(|ms| Event::Advance { ms }),
     ]
 }
@@ -397,6 +401,7 @@ struct Simulation {
     ran_to: BTreeMap<u64, i64>,
     outstanding: Vec<Outstanding>,
     now_ms: f64,
+    memory_use: MemoryUse,
     wake_at_ms: Option<f64>,
     exits: u32,
     /// How often a chain moved to another handler thread.
@@ -640,6 +645,7 @@ impl Simulation {
             setup,
             outstanding: Vec::new(),
             now_ms: 0.,
+            memory_use: MemoryUse::default(),
             wake_at_ms: None,
             exits: 0,
             moved_chains: 0,
@@ -681,6 +687,7 @@ impl Simulation {
                 }],
                 prune_interval_ms: 300.,
                 in_memory_objects_target: self.setup.in_memory_objects_target.into(),
+                memory_use: self.memory_use,
                 chain_meta_interval_ms: 500.,
                 logger: &logger,
                 now_ms: self.now_ms,
@@ -994,6 +1001,7 @@ impl Simulation {
                     self.answer(task, how);
                 }
             }
+            Event::UseMemory { percent } => self.memory_use.process = f64::from(percent) / 100.,
             Event::Advance { ms } => {
                 self.now_ms += f64::from(ms);
                 if let Some(at_ms) = self.wake_at_ms.filter(|&at_ms| at_ms <= self.now_ms) {
@@ -1342,6 +1350,37 @@ fn a_run_whose_write_fails_beside_its_last_batch_never_says_it_is_done() {
             is_busy(&simulation.state),
         ),
         (1, 0, false)
+    );
+}
+
+#[test]
+fn a_backfill_short_on_memory_goes_on_with_one_handler_thread() {
+    let mut simulation = Simulation::new(Setup {
+        heights: vec![30, 30, 30],
+        shared_sequence: false,
+        handler_threads: 3,
+        max_reorg_depth: 1,
+        batch_size: 2,
+        in_memory_objects_target: 100,
+        end_block: None,
+    });
+    while simulation.ran_to.values().any(|&block| block < 4) {
+        assert!(simulation.step(|_| false), "settled before block 4");
+    }
+    simulation.memory_use.process = 0.9;
+    while simulation.moved_chains < 2 {
+        assert!(simulation.step(|_| false), "settled with chains not moved");
+    }
+    let moved_in_backfill = !simulation.state.is_realtime();
+    let on_one_thread = chains_by_thread(&simulation);
+    simulation.settle();
+    assert_eq!(
+        (
+            moved_in_backfill,
+            on_one_thread,
+            (0..3).map(|index| simulation.held(index).0).collect(),
+        ),
+        (true, vec![vec![0, 1, 2], vec![], vec![]], vec![30, 30, 30])
     );
 }
 

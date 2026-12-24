@@ -32,6 +32,7 @@ mod contract_register;
 mod contract_register_executor;
 mod fetch;
 mod fetch_executor;
+mod memory;
 mod phases;
 mod process;
 mod prune;
@@ -60,6 +61,7 @@ use crate::clock::{self, Clock};
 use crate::fetching::chain::Chain;
 use crate::js_number::u64_to_js;
 use crate::logger::BoundLogger;
+use crate::process_memory::ProcessMemory;
 use crate::task_thread::TaskThread;
 
 const UNEXPECTED_ERROR_MESSAGE: &str = "Indexer has failed with an unexpected error";
@@ -121,6 +123,7 @@ pub(crate) struct Engine {
     /// Polls the engine's tasks.
     task_thread: TaskThread,
     commit: CommitSettings,
+    memory: ProcessMemory,
     /// The schema's entities, by index, as pruning picks them.
     prunable_entities: Vec<PrunableEntity>,
 }
@@ -163,6 +166,7 @@ pub(crate) struct EngineParts {
     pub(crate) clock: Arc<dyn Clock>,
     pub(crate) hosts: Vec<Host>,
     pub(crate) commit: CommitSettings,
+    pub(crate) memory: ProcessMemory,
     /// Numbered from each chain's committed checkpoint.
     pub(crate) checkpoint_ids: CheckpointIds,
 }
@@ -177,6 +181,7 @@ impl Engine {
             clock,
             hosts,
             commit,
+            memory,
             checkpoint_ids,
         } = parts;
         chains.sort_by_key(|(chain, _)| chain.config.chain_id);
@@ -216,6 +221,7 @@ impl Engine {
             clock,
             task_thread,
             commit,
+            memory,
             prunable_entities,
         }))
     }
@@ -297,6 +303,13 @@ impl Engine {
         self.state().activity()
     }
 
+    /// Changes each handler thread may keep in memory before it drops those
+    /// written.
+    pub(crate) fn in_memory_objects_per_thread(&self) -> usize {
+        self.state()
+            .in_memory_objects_per_thread(self.commit.in_memory_objects_target)
+    }
+
     pub(crate) fn is_realtime(&self) -> bool {
         self.state().is_realtime()
     }
@@ -345,6 +358,7 @@ impl Engine {
         let jitter = |delay_ms| clock::jitter(&*self.clock, delay_ms);
         let tasks: Vec<Task> = {
             let mut state = self.state();
+            let now_ms = self.clock.now_ms();
             let lent = Lent {
                 chains: &self.chains,
                 settings: &self.config,
@@ -352,9 +366,10 @@ impl Engine {
                 prunable_entities: &self.prunable_entities,
                 prune_interval_ms: self.commit.prune_interval_ms,
                 in_memory_objects_target: self.commit.in_memory_objects_target,
+                memory_use: self.memory.read(now_ms),
                 chain_meta_interval_ms,
                 logger: &self.logger,
-                now_ms: self.clock.now_ms(),
+                now_ms,
                 wall_ms: crate::indexer::readings::wall_clock_ms(),
                 jitter: &jitter,
             };

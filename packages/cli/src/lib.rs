@@ -58,6 +58,7 @@ mod napi;
     )
 )]
 mod process_end;
+mod process_memory;
 mod project_paths;
 mod registration_start_block;
 mod scripts;

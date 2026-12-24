@@ -21,6 +21,12 @@ indexer.onBlock({ name: "every block" }, async ({ block, context }) => {
     if (failure === "exit") {
       process.exit(3);
     }
+    if (failure === "memory") {
+      const kept: number[][] = [];
+      for (;;) {
+        kept.push(new Array(100_000).fill(Math.random()));
+      }
+    }
   }
   await context.effect(countCall, block.number);
   context.HandledBlock.set({

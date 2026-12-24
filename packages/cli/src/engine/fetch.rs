@@ -17,6 +17,7 @@ impl IndexerState {
             return;
         }
         let is_realtime = self.is_realtime();
+        let target_buffer_size = self.target_buffer_size(lent);
         let is_planned: Vec<bool> = (0..self.chains.len())
             .map(|chain_index| !self.is_rolling_back(chain_index))
             .collect();
@@ -36,11 +37,7 @@ impl IndexerState {
                     fetch_state: &mut chain_state.fetch,
                 })
                 .collect();
-            plan_tick(
-                &mut tick_chains,
-                lent.settings.target_buffer_size,
-                is_realtime,
-            )
+            plan_tick(&mut tick_chains, target_buffer_size, is_realtime)
         };
         match planned {
             Err(message) => self.fail(lent, Failure::new(message, None)),

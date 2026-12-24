@@ -295,10 +295,12 @@ let dropCommitted = (state: HostState.t, ~keepLoadedFromDb) => {
 // Frees what is committed once the store holds as many changes as the
 // in-memory objects target: the writes first, sparing entries a db read
 // seeded (explicitly requested, so likelier to be read again), then those too.
-let freeCommitted = (state: HostState.t) =>
-  if state->getChangesCount >= state->HostState.inMemoryObjectsTarget {
+let freeCommitted = (state: HostState.t) => {
+  let target = state->HostState.inMemoryObjectsTarget
+  if state->getChangesCount >= target {
     state->dropCommitted(~keepLoadedFromDb=true)
-    if state->getChangesCount >= state->HostState.inMemoryObjectsTarget {
+    if state->getChangesCount >= target {
       state->dropCommitted(~keepLoadedFromDb=false)
     }
   }
+}
