@@ -122,20 +122,16 @@ describe("Rollback with a ClickHouse-only entity", () => {
       })
 
       // Should trigger rollback
+      sourceMock.reorg(~fromBlock=101)
       await sourceMock.expectItemsQueries([
         {
           fromBlock: 103,
           toBlock: Unbounded,
-          reply: Respond({items: [], prevRangeLastBlock: {blockNumber: 102, blockHash: "0x102a"}}),
+          reply: Respond({items: []}),
         },
       ])
 
-      await sourceMock.expectBlockHashLookup({
-        blockNumbers: [101],
-        // 101 came back on a different hash, so it is part of the reorg and
-        // the rollback falls back to block 100, the one below the window.
-        reply: [{blockNumber: 101, blockHash: "0x101a", blockTimestamp: 101}],
-      })
+      await sourceMock.expectBlockHashLookup({fromBlock: 101, toBlock: 101})
 
       await indexer.getRollbackReadyPromise()->raiseOnIndexerError
 
@@ -148,7 +144,6 @@ describe("Rollback with a ClickHouse-only entity", () => {
           reply: Respond({
             items: [],
             latestFetchedBlockNumber: 102,
-            latestFetchedBlockHash: "0x102a",
           }),
         },
       ])

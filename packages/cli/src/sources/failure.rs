@@ -72,6 +72,15 @@ impl From<anyhow::Error> for ClientError {
     }
 }
 
+/// Retry an error nothing classified, with the caller's schedule.
+pub(super) fn backoff(message: String) -> SourceFailure {
+    SourceFailure::Backoff {
+        message,
+        backoff_millis: None,
+        cause: None,
+    }
+}
+
 /// Block numbers cross napi as u32, which the chain buffer's 32-bit block key
 /// already bounds them to.
 pub(super) fn block_u32(block: impl TryInto<u32>) -> u32 {

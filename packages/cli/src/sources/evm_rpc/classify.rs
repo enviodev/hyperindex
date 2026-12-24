@@ -52,7 +52,11 @@ static RATE_LIMITED: LazyLock<Regex> = LazyLock::new(|| {
 /// the request even under HTTP 429 or a throttling code: `-32005` is throttling
 /// on geth-based endpoints and a result cap on Infura, so neither the status
 /// nor the code alone can decide.
-pub(super) fn is_rate_limited(http_status: u16, code: Option<i64>, message: &str) -> bool {
+pub(in crate::sources) fn is_rate_limited(
+    http_status: u16,
+    code: Option<i64>,
+    message: &str,
+) -> bool {
     if suggested_block_interval_from_message(message).is_some()
         || is_response_too_large_message(message)
         || is_result_cap_message(message)

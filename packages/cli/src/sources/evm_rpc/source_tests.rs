@@ -560,8 +560,7 @@ mod event_pages {
         use std::sync::Arc;
         use std::sync::atomic::{AtomicUsize, Ordering};
 
-        const LIMIT: usize =
-            crate::sources::evm_rpc::client::JsonRpcClient::default_max_concurrent_requests();
+        const LIMIT: usize = crate::sources::json_rpc::MAX_CONCURRENT_REQUESTS;
         let block_count = LIMIT + 10;
         let in_flight = Arc::new(AtomicUsize::new(0));
         let peak = Arc::new(AtomicUsize::new(0));

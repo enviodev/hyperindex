@@ -99,31 +99,17 @@ describe("A rollback after a write that prunes", () => {
       ])
       await Scenario.waitUntil(() => isPruneHeld.contents, ~message="the prune to start")
 
+      source.reorg(~fromBlock=201)
       await source.expectItemsQueries([
         {
           fromBlock: 251,
           reply: Respond({
             items: [],
             latestFetchedBlockNumber: 260,
-            prevRangeLastBlock: {blockNumber: 250, blockHash: "0x250a"},
           }),
         },
       ])
-      await Scenario.waitUntil(
-        () => source.getBlockHashesCalls->Utils.Array.notEmpty,
-        ~message="the reorg depth lookup",
-      )
-      source.resolveGetBlockHashes(
-        source.getBlockHashesCalls
-        ->Array.flat
-        ->Array.map((blockNumber): ScriptedSource.blockData => {
-          blockNumber,
-          blockHash: blockNumber <= 200
-            ? `0x${blockNumber->Int.toString}`
-            : `0x${blockNumber->Int.toString}a`,
-          blockTimestamp: blockNumber,
-        }),
-      )
+      await source.expectBlockHashLookup({fromBlock: 101, toBlock: 249})
       await indexer.advanceTime(0)
       let readsWhileHeld = rollbackReadsWhilePruneHeld.contents
       isPruneHeld := false
