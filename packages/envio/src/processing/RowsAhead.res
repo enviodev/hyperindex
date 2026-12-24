@@ -165,9 +165,9 @@ let receive = (
 }
 
 let findBrought = (table: table, entityKey) =>
-  switch table.brought->Map.get(entityKey) {
+  switch table.brought->Map.size > 0 ? table.brought->Map.get(entityKey) : None {
   | Some(_) as found => found
-  | None => table.broughtBefore->Map.get(entityKey)
+  | None => table.broughtBefore->Map.size > 0 ? table.broughtBefore->Map.get(entityKey) : None
   }
 
 let forgetBrought = (table: table, entityKey) => {

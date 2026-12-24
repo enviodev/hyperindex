@@ -1,9 +1,11 @@
 open Vitest
 
 // Handlers run ahead of the event being handled, for the rows of many events to be
-// read in one query. After a restart only storage has the rows, so how many
-// queries read them tells whether every event waited for its own.
+// read in one query. After a restart only storage has the rows, so how often
+// the indexer has nothing left to do without them tells whether every event waited for
+// its own.
 let port = 18829
+let proxyPort = 18834
 let address = "0x2B2f78c5BF6D9C12Ee1225D5F374aa91204580c3"
 
 @module("viem") external toEventSelector: string => string = "toEventSelector"
@@ -46,6 +48,17 @@ Async.beforeAll(async () =>
 Async.afterAll(async () =>
   switch server.contents {
   | Some(server) => await server.closeAsync()
+  | None => ()
+  }
+)
+
+let proxy = ref(None)
+Async.beforeAll(async () =>
+  proxy := Some(await PostgresOutage.start(~port=proxyPort, ~upstreamPort=TestEnv.read().pgPort))
+)
+Async.afterAll(async () =>
+  switch proxy.contents {
+  | Some(proxy) => await proxy.close()
   | None => ()
   }
 )
@@ -188,13 +201,15 @@ let waitForBlock = (indexer: IndexerRunner.t, blockNumber) =>
 type tally = {id: string, count: int}
 
 // Creates the rows, restarts and handles the events. What the rows count then, and
-// in how many queries they were read.
-let readRows = async (~signature, assert_) =>
+// how often the indexer had nothing to do but wait for reads, where `countsRounds`.
+let readRows = async (~signature, ~countsRounds=false, assert_) => {
+  let proxy = proxy.contents->Option.getOrThrow
   await scenario->Scenario.run(
     ~yamlSources=true,
     // A real RPC source against a local server: its polls resolve on real I/O.
     ~virtualTime=false,
-    // Real time: a database some way off, for a query for every event to show.
+    ~postgresPort=proxyPort,
+    // Real time: commits that take a while, for batches to follow one not stored yet.
     ~interceptStorage=async _ =>
       await Promise.make((resolve, _) => setTimeout(() => resolve(), 5)->ignore),
     async (~indexer, ~source as _) => {
@@ -202,41 +217,45 @@ let readRows = async (~signature, assert_) =>
       height := 1
       await indexer->waitForBlock(1)
       let indexer = await indexer.restart()
+      if countsRounds {
+        proxy.answerReadsInRounds(~table="Tally")
+      }
       height := 1 + blocks
       await indexer->waitForBlock(1 + blocks)
+      let rounds = proxy.endRounds()
       let tallies: array<tally> = await indexer.query("Tally")
-      let queries =
-        (await indexer.metric("envio_storage_load_total"))->Array.reduce(0., (sum, {value}) =>
-          sum +. value->Float.parseFloat
-        )
       assert_({
         "counted": tallies->Array.reduce(0, (sum, {count}) => sum + count),
-        // Twenty events and more share one, on a busy machine too.
-        "queries": queries < Int.toFloat(events) /. 20. ? "few" : queries->Float.toString,
+        // Six to eleven, against seventy and more where events wait for their own.
+        "waits": rounds <= 20 ? "few" : `${rounds->Int.toString} times`,
       })
     },
   )
+}
 
 describe("The rows of many events", () => {
   Async.it("are read together when handlers ask for them last", async t =>
     await readRows(
       ~signature="AfterShared",
-      result => t.expect(result).toEqual({"counted": 2 * events, "queries": "few"}),
+      ~countsRounds=true,
+      result => t.expect(result).toEqual({"counted": 2 * events, "waits": "few"}),
     )
   )
 
   Async.it("are read together when few events ask for one", async t =>
     await readRows(
       ~signature="NowAndThen",
+      ~countsRounds=true,
       result =>
-        t.expect(result).toEqual({"counted": events + (events - 1) / 7 + 1, "queries": "few"}),
+        t.expect(result).toEqual({"counted": events + (events - 1) / 7 + 1, "waits": "few"}),
     )
   )
 
   Async.it("are read together when handlers filter by a value", async t =>
     await readRows(
       ~signature="ByOwner",
-      result => t.expect(result).toEqual({"counted": events, "queries": "few"}),
+      ~countsRounds=true,
+      result => t.expect(result).toEqual({"counted": events, "waits": "few"}),
     )
   )
 })

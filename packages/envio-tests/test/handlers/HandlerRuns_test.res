@@ -103,6 +103,7 @@ chains:
           - event: "RacesInEarnest(uint256 index)"
           - event: "GivesUpInEarnest(uint256 index)"
           - event: "CallsSideBySide(uint256 index)"
+          - event: "NeedsNothing(uint256 index)"
 `,
   ~schema=`
 type Row {
@@ -207,10 +208,11 @@ indexer.onEvent({ contract: "Counter", event: "InEarnest" }, async ({ event, con
   inEarnest[id] = (inEarnest[id] ?? 0) + 1;
   const last = await context.Row.getWhere({ value: { _eq: index - 1 } });
   void context.Row.getOrCreate({ id: "made" + id, bucket: 0, value: -5, next: "" });
+  const made = await context.Row.getOrThrow("made" + id);
   const [row, price] = await Promise.all([context.Row.get("earnest"), context.effect(tripled, 9000 + index)]);
   context.Row.set({ id: "earnest", bucket: 0, value: index, next: String(last.length) });
   void context.Row.getOrCreate({ id: "left" + id, bucket: 0, value: -5, next: "" });
-  context.Result.set({ id, seen: (inEarnest[id]! - 1) * 1_000_000 + price - 27000 - 3 * index + (index - 1 - (row?.value ?? -1)) + (index > 0 ? last.length - 1 : last.length) });
+  context.Result.set({ id, seen: made.value + 5 + (inEarnest[id]! - 1) * 1_000_000 + price - 27000 - 3 * index + (index - 1 - (row?.value ?? -1)) + (index > 0 ? last.length - 1 : last.length) });
 });
 
 // Each saves again what the one before it saved.
@@ -382,6 +384,17 @@ indexer.onEvent({ contract: "Counter", event: "GivesUpInEarnest" }, async ({ eve
     context.Row.get("none"),
   ]);
   context.Runs.set({ id: event.params.index.toString(), isPreload: [price, String(row)] });
+});
+
+const preloads: Record<string, string[]> = {};
+
+// Whatever it reads is at hand.
+indexer.onEvent({ contract: "Counter", event: "NeedsNothing" }, async ({ event, context }) => {
+  const id = event.params.index.toString();
+  await context.Row.get("same");
+  (preloads[id] ??= []).push(String(context.isPreload));
+  if (context.isPreload) return;
+  context.Runs.set({ id, isPreload: [...preloads[id]!] });
 });
 
 let noteFirstHandled = () => {};
@@ -586,7 +599,7 @@ ${step}
 
 const process = (
   indexer: ReturnType<typeof createTestIndexer>,
-  event: "Step" | "Plain" | "Guarded" | "Late" | "Walk" | "BadId" | "BadFilter" | "StaleEffect" | "CaughtEffect" | "LateWrite" | "BuiltInName" | "Unawaited" | "LeftBehind" | "UnawaitedCreate" | "ReadThenSet" | "OddId" | "CaughtRead" | "Branches" | "Collected" | "NeverAwaited" | "FailsFirst" | "WaitsTogether" | "CaughtRefusal" | "Races" | "Documents" | "InEarnest" | "RacesInEarnest" | "GivesUpInEarnest" | "CallsSideBySide",
+  event: "Step" | "Plain" | "Guarded" | "Late" | "Walk" | "BadId" | "BadFilter" | "StaleEffect" | "CaughtEffect" | "LateWrite" | "BuiltInName" | "Unawaited" | "LeftBehind" | "UnawaitedCreate" | "ReadThenSet" | "OddId" | "CaughtRead" | "Branches" | "Collected" | "NeverAwaited" | "FailsFirst" | "WaitsTogether" | "CaughtRefusal" | "Races" | "Documents" | "InEarnest" | "RacesInEarnest" | "GivesUpInEarnest" | "CallsSideBySide" | "NeedsNothing",
   count: number,
   firstIndex = 0
 ) =>
@@ -755,6 +768,17 @@ describe("Handler runs", () => {
     await process(indexer, "GivesUpInEarnest", 1);
 
     t.expect(await indexer.Runs.getAll()).toEqual([{ id: "0", isPreload: ["gave up", "undefined"] }]);
+  });
+
+  it("start with isPreload false once the handler was found to need nothing brought", async (t) => {
+    const indexer = createTestIndexer();
+    await process(indexer, "NeedsNothing", 400);
+
+    const runs = byId(await indexer.Runs.getAll());
+    t.expect({ first: runs["0"]!.isPreload, last: runs["399"]!.isPreload }).toEqual({
+      first: ["true", "false"],
+      last: ["false"],
+    });
   });
 
   it("get the output of a call beside one that takes longer", async (t) => {

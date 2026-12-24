@@ -39,8 +39,18 @@ type kind =
   | Front({loader: RowsLoader.t, rows: RowsAhead.t})
   | Ahead(ahead)
 
+// What the run asks of `context`.
+type asked = Rows | Effect
+
+// Something a run asked for that it may wait for.
+type wait = {
+  // Gives the run the answer. None as long as there is none, or nobody waits for it.
+  mutable answer: option<unit => unit>,
+}
+
 // What a run waited for at once: all its branches did before any had an answer.
 type waitedTogether = {
+  clock: Clock.t,
   // Some of its branches may still go on.
   mutable mayGrow: bool,
   mutable rowsToLand: int,
@@ -51,27 +61,36 @@ type waitedTogether = {
   mutable overdueTimer: Null.t<Clock.timer>,
   // Its answers are given as they come.
   mutable isAnswered: bool,
-  // Give the answers that came, in the order the run waited for them.
-  answers: array<unit => unit>,
+  // In the order the run asked for them.
+  waits: array<wait>,
 }
 
-// What the run asks of `context`.
-type asked = Rows | Effect
+type creation = {
+  entityConfig: Internal.entityConfig,
+  entityKey: string,
+  // The row that was there, or that it created.
+  row: promise<Internal.entity>,
+}
 
 type rec t = {
   mutable event: HandlerEvent.t<t>,
   kind: kind,
-  // No run of its event was over as it started, so context.isPreload is true in it.
+  // No run of its event was over as it started.
   mutable isFirst: bool,
   // It read context.isPreload as true, so it is not kept.
   mutable hasReadIsPreload: bool,
   // It is kept whatever it waits for: it read context.isPreload as false, past which
   // a handler does things once, or its event ran so often, waiting every time.
   mutable countsAnyway: bool,
+  // It counts anyway, and what it asked for just now isn't at hand.
+  mutable hasMissed: bool,
   // What it waits for, while it may wait for more along with it.
   mutable waitedTogether: Null.t<waitedTogether>,
-  // The rows it is to create if they turn out to be missing: it isn't over before.
-  mutable creations: Null.t<array<promise<unit>>>,
+  // What it was held up by at some time, for it to be no longer once it is over.
+  mutable heldUpBy: Null.t<array<waitedTogether>>,
+  // The rows it is to create if they turn out to be missing. It isn't over before, and
+  // what it asks of them meanwhile is the row it creates.
+  mutable creations: Null.t<array<creation>>,
   // It waited for a row or an effect.
   mutable hasWaited: bool,
   mutable writes: Null.t<array<written>>,
@@ -96,7 +115,9 @@ let make = (~event: event, ~kind, ~countsAnyway=false): t => {
   isFirst: !event.hasFinishedRun,
   hasReadIsPreload: false,
   countsAnyway,
+  hasMissed: false,
   waitedTogether: Null.null,
+  heldUpBy: Null.null,
   creations: Null.null,
   hasWaited: false,
   writes: Null.null,
@@ -178,6 +199,15 @@ let noteUnforeseen = ({event}: t) =>
   | _ => ()
   }
 
+// A run at the front, of an event that none ran ahead for, went as far as those that do
+// go: as long as nobody knows how far that has to be, it tells as well.
+let noteNeeds = ({event, hasReadIsPreload, hasWaited}: t) =>
+  switch event.depth {
+  | Some({isKnown: false} as depth) if hasReadIsPreload && event.ranTo < 0 =>
+    depth->RunDepth.noteEnd(~deepestMiss=hasWaited ? 1 : 0)
+  | _ => ()
+  }
+
 let push = (array: Null.t<array<'a>>, value: 'a) =>
   switch array->Null.toOption {
   | Some(array) =>
@@ -215,8 +245,9 @@ let mayCount = (attempt: t) =>
 // The run asked for something that isn't at hand.
 let noteWait = (attempt: t) =>
   switch attempt.kind {
-  | Front(_) if !attempt.countsAnyway => attempt.hasWaited = true
-  | Front(_) | Ahead(_) => ()
+  | Front(_) if attempt.countsAnyway => attempt.hasMissed = true
+  | Front(_) => attempt.hasWaited = true
+  | Ahead(_) => ()
   }
 
 @send
@@ -261,118 +292,148 @@ let onKeep = (attempt: t, apply: unit => unit) =>
     attempt.onKeep = attempt.onKeep->push(apply)
   }
 
-// Runs `f` once no microtask is left, those `f` was called from included.
-@module("node:process") external onMicrotasksOver: (unit => unit) => unit = "nextTick"
-
 // How long an effect holds up the other answers of a run that counts whatever it waits
 // for. One may never end, and the run give up on it.
 let maxMillisHeldForEffects = 5_000
 
-let answerIfLanded = (waited: waitedTogether, ~clock: Clock.t) =>
-  if (
-    !waited.isAnswered &&
-    !waited.mayGrow &&
-    waited.rowsToLand === 0 &&
-    (waited.effectsToLand === 0 || waited.isOverdue)
-  ) {
-    waited.isAnswered = true
-    switch waited.overdueTimer->Null.toOption {
-    | Some(timer) => timer->clock.clearTimeout
-    | None => ()
-    }
-    waited.answers->Array.forEach(answer => answer())
+let answerWait = (wait: wait) =>
+  switch wait.answer {
+  | Some(answer) => answer()
+  | None => ()
   }
 
-let waitedTogether = (attempt: t, ~clock: Clock.t) =>
+let answer = (waited: waitedTogether) =>
+  if !waited.isAnswered {
+    waited.isAnswered = true
+    switch waited.overdueTimer->Null.toOption {
+    | Some(timer) => timer->waited.clock.clearTimeout
+    | None => ()
+    }
+    waited.waits->Array.forEach(answerWait)
+  }
+
+let answerIfLanded = (waited: waitedTogether) =>
+  if (
+    !waited.mayGrow && waited.rowsToLand === 0 && (waited.effectsToLand === 0 || waited.isOverdue)
+  ) {
+    waited->answer
+  }
+
+// Calls `f` once no microtask is left, those it was asked from included.
+@module("node:process")
+external onMicrotasksOver: (t => unit, t) => unit = "nextTick"
+
+let stopGrowing = (attempt: t) =>
+  switch attempt.waitedTogether->Null.toOption {
+  | None => ()
+  | Some(waited) =>
+    attempt.waitedTogether = Null.null
+    waited.mayGrow = false
+    waited->answerIfLanded
+    if !waited.isAnswered {
+      attempt.heldUpBy = attempt.heldUpBy->push(waited)
+      if waited.effectsToLand > 0 {
+        waited.overdueTimer =
+          waited.clock.setTimeout(
+            ~label="effect that holds up a handler",
+            () => {
+              waited.isOverdue = true
+              waited->answerIfLanded
+            },
+            maxMillisHeldForEffects,
+          )->Null.make
+      }
+    }
+  }
+
+// What it left behind has nothing to decide.
+let stopHolding = (attempt: t) => {
+  switch attempt.waitedTogether->Null.toOption {
+  | Some(waited) =>
+    attempt.waitedTogether = Null.null
+    waited->answer
+  | None => ()
+  }
+  attempt.heldUpBy->forEach(answer)
+}
+
+let waitedTogether = (attempt: t, ~clock) =>
   switch attempt.waitedTogether->Null.toOption {
   | Some(waited) => waited
   | None =>
     let waited = {
+      clock,
       mayGrow: true,
       rowsToLand: 0,
       effectsToLand: 0,
       isOverdue: false,
       overdueTimer: Null.null,
       isAnswered: false,
-      answers: [],
+      waits: [],
     }
     attempt.waitedTogether = waited->Null.make
-    onMicrotasksOver(() => {
-      waited.mayGrow = false
-      attempt.waitedTogether = Null.null
-      waited->answerIfLanded(~clock)
-      if !waited.isAnswered && waited.effectsToLand > 0 {
-        waited.overdueTimer =
-          clock.setTimeout(
-            ~label="effect that holds up a handler",
-            () => {
-              waited.isOverdue = true
-              waited->answerIfLanded(~clock)
-            },
-            maxMillisHeldForEffects,
-          )->Null.make
-      }
-    })
-    // What it left behind has nothing to decide.
-    attempt->onKeep(() => {
-      waited.mayGrow = false
-      waited.rowsToLand = 0
-      waited.effectsToLand = 0
-      waited->answerIfLanded(~clock)
-    })
+    onMicrotasksOver(stopGrowing, attempt)
     waited
   }
 
-let wait = (attempt: t, ~asked, ~clock, call: promise<'a>): promise<'a> =>
-  if attempt.isKept {
-    call
-  } else {
-    let waited = attempt->waitedTogether(~clock)
-    switch asked {
-    | Rows => waited.rowsToLand = waited.rowsToLand + 1
-    | Effect => waited.effectsToLand = waited.effectsToLand + 1
-    }
-    let index = waited.answers->Array.length
-    waited.answers->Array.push(ignore)->ignore
+@send
+external onOutcome: (promise<'a>, 'a => unit, exn => unit) => unit = "then"
+
+// `call`, held up by what else the run waits for.
+let hold = (waited: waitedTogether, wait: wait, ~asked, call: promise<'a>): promise<'a> => {
+  switch asked {
+  | Rows => waited.rowsToLand = waited.rowsToLand + 1
+  | Effect => waited.effectsToLand = waited.effectsToLand + 1
+  }
+  Promise.make((resolve, reject) => {
     let land = answer =>
       if waited.isAnswered {
         answer()
       } else {
-        waited.answers->Array.setUnsafe(index, answer)
+        wait.answer = Some(answer)
         switch asked {
         | Rows => waited.rowsToLand = waited.rowsToLand - 1
         | Effect => waited.effectsToLand = waited.effectsToLand - 1
         }
-        waited->answerIfLanded(~clock)
+        waited->answerIfLanded
       }
-    Promise.make((resolve, reject) =>
-      call
-      ->Promise.thenResolve(value => land(() => resolve(value)))
-      ->Promise.catch(exn => {
-        land(() => reject(exn->Utils.prettifyExn))
-        Promise.resolve()
-      })
-      ->ignore
+    call->onOutcome(
+      value => land(() => resolve(value)),
+      exn => land(() => reject(exn->Utils.prettifyExn)),
     )
-  }
+  })
+}
+
+// Whether what the run asks for now has to wait, though it is at hand.
+let isHeldUp = (attempt: t) => attempt.waitedTogether !== Null.null
 
 // The answer to what the run asks of `context`, as the run is to get it. One that
-// counts though it waits can't run again with everything at hand, so it goes on as if
-// nothing was: once all its branches wait, whether for what is at hand or not, it gets
-// all they wait for, in the order they asked. What it waits for on its own time
-// meanwhile, such as after a timer, holds up nothing and is held up by nothing else.
+// counts though it waits can't run again with everything at hand. So once something it
+// asks for isn't, whatever its other branches ask for meanwhile is held up as well:
+// when all of them wait, they go on in the order they asked, as if everything had been
+// at hand. What it asks for on its own time, such as after a timer, holds up nothing
+// and is held up by nothing else.
 let inAskedOrder = (attempt: t, ~asked, ~clock, call: promise<'a>): promise<'a> =>
-  if attempt.countsAnyway && !attempt.isKept {
-    let waiting = ref(None)
-    LazyPromise.make(~ask=call, ~answer=call =>
-      switch waiting.contents {
-      | Some(answer) => answer
-      | None =>
-        let answer = attempt->wait(~asked, ~clock, call)
-        waiting := Some(answer)
-        answer
-      }
-    )
+  if attempt.hasMissed || attempt->isHeldUp {
+    attempt.hasMissed = false
+    let waited = attempt->waitedTogether(~clock)
+    let wait = {answer: None}
+    waited.waits->Array.push(wait)->ignore
+    switch asked {
+    | Rows => waited->hold(wait, ~asked, call)
+    // It may never end, so it holds up nothing unless the run waits for it.
+    | Effect =>
+      let held = ref(None)
+      LazyPromise.make(~ask=call, ~answer=call =>
+        switch held.contents {
+        | Some(held) => held
+        | None =>
+          let answer = waited.mayGrow ? waited->hold(wait, ~asked, call) : call
+          held := Some(answer)
+          answer
+        }
+      )
+    }
   } else {
     call
   }
@@ -395,12 +456,20 @@ let dropsLine = ({event} as attempt: t) =>
     false
   }
 
+// Whether a run that only finds out what its event needs is worth it: not where the
+// handler lately had it all at hand.
+let isPreloadUseful = ({event}: t) =>
+  switch event.depth {
+  | Some(depth) => depth->RunDepth.mayMiss
+  | None => true
+  }
+
 // What context.isPreload reads in the run: false only in one that is kept. A run that
 // waited before it read it can't be.
 let readIsPreload = (attempt: t) => {
   if !attempt.countsAnyway && !attempt.hasReadIsPreload {
     let mayBeKept = switch attempt.kind {
-    | Front(_) => !attempt.isFirst && !attempt.hasWaited
+    | Front(_) => !attempt.hasWaited && !(attempt.isFirst && attempt->isPreloadUseful)
     | Ahead(_) => false
     }
     if mayBeKept {
@@ -435,6 +504,7 @@ let keep = (attempt: t, ~hostState, ~chainId, ~rows: RowsAhead.t) => {
       }
     )
   })
+  attempt->stopHolding
   attempt.onKeep->forEach(apply => apply())
   attempt.onKeep = Null.null
 }

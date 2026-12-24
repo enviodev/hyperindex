@@ -160,6 +160,8 @@ and callRead = (
   }
   switch (failed, attempt.kind) {
   | (Some(exn), Front(_)) => attempt->HandlerAttempt.handled(Promise.reject(exn))
+  | (None, Front(_)) if isInMemory =>
+    outputs->InMemoryStore.getEffectOutputUnsafe(cacheKey)->Promise.resolve
   | _ =>
     let isForgiven = switch (caller, attempt.kind) {
     | (Some((_, {isForgiven})), _) => isForgiven
@@ -664,11 +666,30 @@ let makeEntityContext = (params: params, ~entityConfig: Internal.entityConfig) =
     ->Option.flatMap(changes => changes->Utils.Map.get(schema.entityIdToKey(entityId)))
     ->Option.flatMap(InMemoryTable.Entity.mapChangeToEntity)
 
+  // The row the run is to create if it turns out to be missing, while it isn't there
+  // yet: what the run asks of it meanwhile waits for that one.
+  let rowBeingCreated = ({attempt}: RunScope.handlerRun, entityId: EntityId.t) =>
+    switch attempt.creations->Null.toOption {
+    | None => None
+    | Some(creations) =>
+      let entityKey = schema.entityIdToKey(entityId)
+      switch attempt->HandlerAttempt.writtenOf(~entityConfig) {
+      | Some(changes) if changes->Utils.Map.has(entityKey) => None
+      | _ =>
+        creations
+        ->Array.find(creation =>
+          creation.entityConfig === entityConfig && creation.entityKey === entityKey
+        )
+        ->Option.map(({row}) => row)
+      }
+    }
+
   let rec getOrThrow = (run: RunScope.handlerRun, ~message, entityId) =>
     switch run->heldRow(entityId) {
     | Held(Some(entity)) => Promise.resolve(entity)
     | RunIsOver => cut(run => run->getOrThrow(~message, entityId))
-    | Held(None) | NotHeld =>
+    | Held(None) => run.attempt->HandlerAttempt.handled(Promise.reject(Utils.Error.make(message)))
+    | NotHeld =>
       run
       ->loadById(entityId)
       ->Promise.thenResolve(entity =>
@@ -683,33 +704,36 @@ let makeEntityContext = (params: params, ~entityConfig: Internal.entityConfig) =
   let rec getOrCreate = (run: RunScope.handlerRun, entity: Internal.entity) => {
     let entityId = entity.id->EntityId.unsafeOfString
     let {attempt} = run
-    switch attempt.countsAnyway ? NotHeld : run->heldRow(entityId) {
+    switch attempt->HandlerAttempt.isHeldUp ? NotHeld : run->heldRow(entityId) {
+    | NotHeld if run->rowBeingCreated(entityId) !== None =>
+      run->rowBeingCreated(entityId)->Option.getUnsafe
     | Held(Some(stored)) => Promise.resolve(stored)
     | Held(None) =>
       set(entity)
       Promise.resolve(entity)
     | RunIsOver => cut(run => run->getOrCreate(entity))
     | NotHeld =>
-      run
-      ->RunScope.inAskedOrder(~asked=Rows, run->loadById(entityId))
-      ->Promise.thenResolve(stored =>
-        // The run may have made the row while this waited.
-        switch stored->Option.isSome ? stored : attempt->ownRow(entityId) {
-        | Some(stored) => stored
-        | None =>
-          set(entity)
-          entity
-        }
-      )
-      ->(
-        call => {
-          if attempt.countsAnyway {
-            attempt.creations =
-              attempt.creations->HandlerAttempt.push(call->HandlerAttempt.onSettled(ignore, ignore))
+      let row =
+        run
+        ->RunScope.inAskedOrder(~asked=Rows, run->loadById(entityId))
+        ->Promise.thenResolve(stored =>
+          // The run may have made the row while this waited.
+          switch stored->Option.isSome ? stored : attempt->ownRow(entityId) {
+          | Some(stored) => stored
+          | None =>
+            set(entity)
+            entity
           }
-          attempt->HandlerAttempt.handled(call)
-        }
-      )
+        )
+      if attempt.countsAnyway {
+        attempt.creations =
+          attempt.creations->HandlerAttempt.push({
+            HandlerAttempt.entityConfig,
+            entityKey: schema.entityIdToKey(entityId),
+            row,
+          })
+      }
+      attempt->HandlerAttempt.handled(row)
     }
   }
 
@@ -725,22 +749,33 @@ let makeEntityContext = (params: params, ~entityConfig: Internal.entityConfig) =
   } else {
     let get = entityId => {
       let run = RunScope.currentHandlerRunOrThrow(~prop)
-      run->RunScope.inAskedOrder(~asked=Rows, run->loadById(entityId->EntityId.unsafeOfString))
+      let entityId = entityId->EntityId.unsafeOfString
+      switch run->rowBeingCreated(entityId) {
+      | Some(row) => row->Promise.thenResolve(row => Some(row))
+      | None => run->RunScope.inAskedOrder(~asked=Rows, run->loadById(entityId))
+      }
     }
     {
       get,
       getWhere,
       getOrThrow: (entityId, ~message=?) => {
         let run = RunScope.currentHandlerRunOrThrow(~prop)
-        run->RunScope.inAskedOrder(
-          ~asked=Rows,
-          run->getOrThrow(
-            ~message=message->Option.getOr(
-              `Entity '${entityConfig.name}' with ID '${entityId}' is expected to exist.`,
+        let entityId = entityId->EntityId.unsafeOfString
+        switch run->rowBeingCreated(entityId) {
+        | Some(row) => row
+        | None =>
+          run->RunScope.inAskedOrder(
+            ~asked=Rows,
+            run->getOrThrow(
+              ~message=message->Option.getOr(
+                `Entity '${entityConfig.name}' with ID '${entityId->(
+                    Utils.magic: EntityId.t => string
+                  )}' is expected to exist.`,
+              ),
+              entityId,
             ),
-            entityId->EntityId.unsafeOfString,
-          ),
-        )
+          )
+        }
       },
       getOrCreate: entity => RunScope.currentHandlerRunOrThrow(~prop)->getOrCreate(entity),
       set,

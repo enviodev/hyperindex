@@ -182,7 +182,9 @@ let runFront = async (
         await RunScope.enter(Handler(run), HandlerRuntime.invoke, runtime, event.subject)
         switch attempt.creations->Null.toOption {
         | Some(creations) =>
-          let _ = await creations->Promise.all
+          let _ = await creations
+          ->Array.map(({row}) => row->HandlerAttempt.onSettled(ignore, ignore))
+          ->Promise.all
         | None => ()
         }
         None
@@ -234,6 +236,7 @@ let runFront = async (
         isKept := true
       } else {
         attempt->HandlerAttempt.setAside
+        attempt->HandlerAttempt.noteNeeds
         secondsNotKept := secondsNotKept.contents +. duration
         stat->Option.forEach(stat => stat->HostState.recordPreload(~duration))
         if attempt.hasWaited {

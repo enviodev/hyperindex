@@ -67,6 +67,9 @@ let nextStop = (depth: t, ~ranTo) => {
   }
 }
 
+// Whether something a run of the handler asks for may not be at hand.
+let mayMiss = (depth: t) => !depth.isKnown || depth.deepest > 0
+
 // What a run asked for in its `go`-th go isn't at hand.
 let noteMiss = (depth: t, ~go) => {
   if go > depth.deepestLately {
