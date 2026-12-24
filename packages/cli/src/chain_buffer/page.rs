@@ -8,6 +8,7 @@ use super::to_napi;
 use crate::js_number::u64_to_js;
 
 use super::Ecosystem;
+use super::block_ranges::BlockRanges;
 use super::decoded::DecodedEvents;
 use super::merge::{HashMismatch, first_hash_mismatch};
 use super::tables::table::{Chunk, Table, block_of_key};
@@ -22,10 +23,9 @@ pub(crate) struct PageData {
     pub(crate) registering_blocks: Vec<u64>,
     /// The lowest block this response reported two hashes for.
     pub(crate) conflict: Option<HashMismatch>,
-    /// SVM: half-open ranges where a slot with no block here was skipped by the
-    /// chain, ascending: the cursor fully processed them, or a block's parent
-    /// is before them.
-    pub(crate) covered: Vec<(u64, u64)>,
+    /// SVM: the slots this response shows, where one with no block here was
+    /// skipped by the chain.
+    pub(crate) covered: BlockRanges,
 }
 
 impl PageData {
@@ -39,7 +39,7 @@ impl PageData {
             decoded: DecodedEvents::default(),
             registering_blocks: Vec::new(),
             conflict: None,
-            covered: Vec::new(),
+            covered: BlockRanges::default(),
         }
     }
 
@@ -107,28 +107,6 @@ impl PageData {
         self.registering_blocks.dedup();
     }
 
-    pub(crate) fn add_covered(&mut self, from: u64, to_exclusive: u64) {
-        if from >= to_exclusive {
-            return;
-        }
-        self.covered.push((from, to_exclusive));
-        self.covered.sort_unstable();
-        let mut merged: Vec<(u64, u64)> = Vec::new();
-        for (from, to) in self.covered.drain(..) {
-            match merged.last_mut() {
-                Some(last) if last.1 >= from => last.1 = last.1.max(to),
-                _ => merged.push((from, to)),
-            }
-        }
-        self.covered = merged;
-    }
-
-    fn is_covered(&self, block_number: u64) -> bool {
-        self.covered
-            .iter()
-            .any(|(from, to)| *from <= block_number && block_number < *to)
-    }
-
     /// Appends another response's page.
     pub(crate) fn append(&mut self, mut other: PageData) {
         if let Some(conflict) = other.conflict.take() {
@@ -143,9 +121,7 @@ impl PageData {
         self.add_block_table(blocks);
         self.decoded.merge(&other.decoded);
         self.add_registering_blocks(other.registering_blocks);
-        for (from, to) in other.covered {
-            self.add_covered(from, to);
-        }
+        self.covered.add_all(&other.covered);
     }
 
     pub(crate) fn first_row_block_number(&self) -> Option<u64> {
@@ -215,7 +191,7 @@ impl Page {
                     return true;
                 };
                 data.hash(block).is_none()
-                    && !(data.ecosystem == Ecosystem::Svm && data.is_covered(block))
+                    && !(data.ecosystem == Ecosystem::Svm && data.covered.contains(block))
             })
             .collect()
     }

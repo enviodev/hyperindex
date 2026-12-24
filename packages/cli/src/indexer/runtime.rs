@@ -588,6 +588,7 @@ fn build_chain(
                 block_timestamp: None,
             })
             .collect::<Vec<_>>(),
+        progress.progress_block_number,
     )?;
     let chain = Chain {
         config: fetch_config,

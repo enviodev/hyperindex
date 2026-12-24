@@ -3,6 +3,7 @@
 //! into them too and both sources build a page the same way.
 
 use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 
 use anyhow::Result;
 use hypersync_client_solana::simple_types as simple;
@@ -216,17 +217,25 @@ pub(crate) fn build_page(
     Ok(page)
 }
 
-/// What the page's blocks say of the chain through the parents they name: the
-/// slots skipped before each, and the block the first was built on, which an
-/// earlier page read. They show a fork the chain left between two pages.
-/// HyperSync's rollback guard can't: it describes the server's recent slots,
-/// whatever range was asked for.
-pub(crate) fn add_parent_links(page: &mut PageData, blocks: &[simple::Block]) -> Result<()> {
+/// Adds what `blocks`, read over all of `read`, show of the chain: the slots
+/// skipped before each, up to its parent, and after the last. Each page's first
+/// block was built on the last one read before it, so that parent is added too:
+/// a fork the chain left between two pages shows as another block there, or as
+/// a block in a slot read as skipped. HyperSync's rollback guard can't show it:
+/// it describes the server's recent slots, whatever range was asked for.
+pub(crate) fn add_covered_slots(
+    page: &mut PageData,
+    blocks: &[simple::Block],
+    read: Range<u64>,
+) -> Result<()> {
+    let mut after_last_block = read.start;
     for block in blocks {
         let slot = types::required(block.slot, "block.slot")?;
         let parent_slot = types::required(block.parent_slot, "block.parent_slot")?;
-        page.add_covered(parent_slot + 1, slot);
+        page.covered.add(parent_slot + 1, slot + 1);
+        after_last_block = after_last_block.max(slot + 1);
     }
+    page.covered.add(after_last_block, read.end);
     if let Some(first) = blocks.iter().min_by_key(|block| block.slot)
         // The chain's first block names itself as its parent.
         && first.parent_slot != first.slot

@@ -1,6 +1,7 @@
 //! A page joins the buffer: its block hashes are checked against the stored
 //! ones first, and on a mismatch nothing of it is merged.
 
+use super::block_ranges::BlockRanges;
 use super::matching::transactions::TransactionView;
 use super::page::PageData;
 use super::tables::table::{LAST_BLOCK, Table, make_key};
@@ -11,7 +12,8 @@ use crate::js_number::u64_to_js;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct HashMismatch {
     pub block_number: i64,
-    pub stored_hash: String,
+    /// Absent for a slot that was read as skipped.
+    pub stored_hash: Option<String>,
     /// Absent for a slot the chain now skips.
     pub received_hash: Option<String>,
 }
@@ -33,34 +35,53 @@ pub(crate) fn first_hash_mismatch(
             let stored = stored.bytes_at(column)?;
             (stored != received).then(|| HashMismatch {
                 block_number: u64_to_js(row.block_number()),
-                stored_hash: ecosystem.hash_text(stored),
+                stored_hash: Some(ecosystem.hash_text(stored)),
                 received_hash: Some(ecosystem.hash_text(received)),
             })
         })
 }
 
-/// The lowest slot at or above `from_block` stored with a block that the page
-/// saw the chain skip.
-fn first_skipped_stored_slot(
-    stored: &Table,
+/// The lowest slot at or above `from_block` that both the store and the page
+/// have read, and only one of them with a block.
+fn first_slot_with_a_block_in_one(
+    stored: &Tables,
     page: &PageData,
     from_block: u64,
 ) -> Option<HashMismatch> {
     let ecosystem = page.ecosystem;
-    page.covered.iter().find_map(|&(from, to_exclusive)| {
-        stored
-            .rows_in_block_range(from.max(from_block), to_exclusive - 1)
-            .find_map(|row| {
-                let stored = row.bytes_at(ecosystem.hash_column())?;
-                page.hash(row.block_number())
-                    .is_none()
-                    .then(|| HashMismatch {
-                        block_number: u64_to_js(row.block_number()),
-                        stored_hash: ecosystem.hash_text(stored),
-                        received_hash: None,
-                    })
+    let column = ecosystem.hash_column();
+    let first_missing = |blocks: &Table, others: &Table, covered: &BlockRanges| {
+        covered
+            .iter()
+            .flat_map(|(from, to_exclusive)| {
+                blocks.rows_in_block_range(from.max(from_block), to_exclusive - 1)
             })
-    })
+            .find(|row| others.find(row.key(), 0).is_none())
+            .and_then(|row| {
+                let hash = ecosystem.hash_text(row.bytes_at(column)?);
+                Some((u64_to_js(row.block_number()), hash))
+            })
+    };
+    let dropped =
+        first_missing(&stored.blocks, &page.blocks, &page.covered).map(|(block_number, hash)| {
+            HashMismatch {
+                block_number,
+                stored_hash: Some(hash),
+                received_hash: None,
+            }
+        });
+    let filled =
+        first_missing(&page.blocks, &stored.blocks, &stored.covered).map(|(block_number, hash)| {
+            HashMismatch {
+                block_number,
+                stored_hash: None,
+                received_hash: Some(hash),
+            }
+        });
+    [dropped, filled]
+        .into_iter()
+        .flatten()
+        .min_by_key(|mismatch| mismatch.block_number)
 }
 
 /// The page's transactions a transaction handler runs on that the store holds
@@ -124,7 +145,7 @@ pub(crate) fn merge_page(
             reorg_threshold,
             page.ecosystem,
         ),
-        first_skipped_stored_slot(&tables.blocks, &page, reorg_threshold),
+        first_slot_with_a_block_in_one(tables, &page, reorg_threshold),
     ]
     .into_iter()
     .flatten()
@@ -144,6 +165,7 @@ pub(crate) fn merge_page(
         tables.blocks.remove_block_range(block_number, block_number);
     }
     tables.blocks.merge_table(&page.blocks);
+    tables.covered.add_all(&page.covered);
     let mut registering_blocks = std::mem::take(&mut page.registering_blocks);
     registering_blocks.extend(
         page.decoded

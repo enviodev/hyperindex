@@ -4,6 +4,7 @@
 //! reads a range of it, matching and decoding as it walks. Must not import
 //! sources.
 
+pub(crate) mod block_ranges;
 pub(crate) mod decode;
 pub(crate) mod decoded;
 pub(crate) mod deliver;
@@ -20,6 +21,7 @@ use parking_lot::{Mutex, MutexGuard};
 use std::sync::{Arc, OnceLock};
 
 use anyhow::Result;
+use block_ranges::BlockRanges;
 use napi::Env;
 use napi::bindgen_prelude::ArrayBuffer;
 use napi_derive::napi;
@@ -323,6 +325,9 @@ pub(crate) struct Tables {
     pub(crate) transactions: Table,
     pub(crate) blocks: Table,
     pub(crate) decoded: DecodedEvents,
+    /// SVM: the slots pages have shown, where one with no block was skipped by
+    /// the chain. Kept for as long as their blocks are.
+    pub(crate) covered: BlockRanges,
 }
 
 /// A chain's event registrations, tagged by its ecosystem.
@@ -734,6 +739,7 @@ impl ChainBuffer {
                 transactions: Table::new(transactions),
                 blocks: Table::new(blocks),
                 decoded: DecodedEvents::default(),
+                covered: BlockRanges::default(),
             })),
         })
     }
@@ -767,12 +773,21 @@ impl ChainBuffer {
     }
 
     /// Holds the block hashes scanned before a restart, so reorg detection
-    /// resumes against them.
-    pub(crate) fn seed_block_hashes(&self, blocks: &[ObservedBlock]) -> napi::Result<()> {
-        if blocks.is_empty() {
+    /// resumes against them. Every slot between the last of them and
+    /// `progress_block` was read without a block.
+    pub(crate) fn seed_block_hashes(
+        &self,
+        blocks: &[ObservedBlock],
+        progress_block: i64,
+    ) -> napi::Result<()> {
+        let Some(last_block) = blocks.iter().map(|seen| seen.block_number).max() else {
             return Ok(());
+        };
+        let mut data = PageData::of_observed_blocks(self.shared.ecosystem, blocks)?;
+        if self.shared.ecosystem == Ecosystem::Svm {
+            data.covered
+                .add(block(last_block), block(progress_block) + 1);
         }
-        let data = PageData::of_observed_blocks(self.shared.ecosystem, blocks)?;
         merge::merge_page(&self.shared, &mut self.tables(), data, block(0), false);
         Ok(())
     }
@@ -788,10 +803,12 @@ impl ChainBuffer {
         tables.decoded.remove_block_range(from, to);
     }
 
-    /// Removes block rows of `[from_block, to_block]`, hashes included.
+    /// Forgets the blocks of `[from_block, to_block]`, hashes included.
     pub(crate) fn remove_blocks_in_block_range(&self, from_block: i64, to_block: i64) {
         let (from, to) = (block(from_block), block(to_block).min(LAST_BLOCK));
-        self.tables().blocks.remove_block_range(from, to);
+        let mut tables = self.tables();
+        tables.blocks.remove_block_range(from, to);
+        tables.covered.remove(from, to);
     }
 
     /// Rows and block handler runs of blocks `[from_block, to_block]`: what a
@@ -1028,7 +1045,7 @@ mod tests {
     fn mismatch(block_number: i64, stored_hash: &str, received_hash: &str) -> HashMismatch {
         HashMismatch {
             block_number,
-            stored_hash: stored_hash.to_string(),
+            stored_hash: Some(stored_hash.to_string()),
             received_hash: Some(received_hash.to_string()),
         }
     }
@@ -1132,28 +1149,59 @@ mod tests {
         );
     }
 
+    /// Slots `[10, 15)` read, holding `blocks`.
+    fn read_page(blocks: &[(i64, &str)]) -> Page {
+        let page = page_of(blocks);
+        page.data.lock().covered.add(10, 15);
+        page
+    }
+
     #[test]
-    fn a_stored_slot_the_page_saw_skipped_mismatches_from_the_threshold_on() {
+    fn a_slot_two_reads_disagree_on_having_a_block_mismatches_from_the_threshold_on() {
         let first_mismatch = |reorg_threshold| {
-            let page = page_of(&[(10, "0x10"), (14, "0x14")]);
-            page.data.lock().add_covered(10, 14);
-            buffer_of(&[(10, "0x10"), (11, "0x11"), (13, "0x13"), (14, "0x14-left")])
-                .merge_page(&page, reorg_threshold, false)
+            let buffer = svm_buffer();
+            buffer.merge_page(
+                &read_page(&[(10, "0x10"), (11, "0x11"), (14, "0x14")]),
+                0,
+                false,
+            );
+            buffer
+                .merge_page(
+                    &read_page(&[(10, "0x10"), (13, "0x13"), (14, "0x14-other")]),
+                    reorg_threshold,
+                    false,
+                )
                 .mismatch
         };
-        let skipped = |block_number, stored_hash| {
-            Some(HashMismatch {
-                received_hash: None,
-                ..mismatch(block_number, stored_hash, "")
-            })
-        };
         assert_eq!(
-            [0, 12, 14].map(first_mismatch),
+            [0, 12, 14, 15].map(first_mismatch),
             [
-                skipped(11, "0x11"),
-                skipped(13, "0x13"),
-                Some(mismatch(14, "0x14-left", "0x14")),
+                Some(HashMismatch {
+                    received_hash: None,
+                    ..mismatch(11, "0x11", "")
+                }),
+                Some(HashMismatch {
+                    stored_hash: None,
+                    ..mismatch(13, "", "0x13")
+                }),
+                Some(mismatch(14, "0x14", "0x14-other")),
+                None,
             ]
+        );
+    }
+
+    #[test]
+    fn a_slot_nobody_has_read_yet_does_not_mismatch() {
+        let unread = svm_buffer();
+        unread.merge_page(&page_of(&[(10, "0x10")]), 0, false);
+        let forgotten = svm_buffer();
+        forgotten.merge_page(&read_page(&[(10, "0x10")]), 0, false);
+        forgotten.remove_blocks_in_block_range(11, i64::MAX);
+        assert_eq!(
+            [unread, forgotten].map(|buffer| buffer
+                .merge_page(&read_page(&[(10, "0x10"), (13, "0x13")]), 0, false)
+                .mismatch),
+            [None, None]
         );
     }
 
