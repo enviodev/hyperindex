@@ -3,7 +3,7 @@ open Vitest
 // A chain with nothing but block handlers that select no fields: no query
 // bounds how far it goes, so its end block and its lag have to.
 
-let scenario = (~chainOptions, ~rollbackOnReorg=false) =>
+let scenario = (~chainOptions, ~startBlock=0, ~rollbackOnReorg=false) =>
   Scenario.make(
     ~configYaml=`
 name: on-block-only-chain
@@ -13,7 +13,7 @@ chains:
     rpc:
       url: https://rpc.example.test
       for: sync
-    start_block: 0
+    start_block: ${startBlock->Int.toString}
     max_reorg_depth: 20
     ${chainOptions}
 `,
@@ -86,6 +86,24 @@ describe("A chain with only onBlock handlers", () => {
       ["95"],
     ))
   })
+
+  // Nothing is fetched on the way in that would start its first batch.
+  scenario(
+    ~chainOptions="block_lag: 0",
+    ~startBlock=90,
+    ~rollbackOnReorg=true,
+  )->Scenario.it(
+    "runs the blocks up to the head when it starts inside the reorg window",
+    ~sources,
+    async (~t, ~indexer, ~source) => {
+      source(1).setAutoHeight(100)
+      await indexer.advanceTime(5000)
+      t.expect((await runs(indexer), await progress(indexer))).toEqual((
+        [(90, 1), (100, 1)],
+        ["100"],
+      ))
+    },
+  )
 
   scenario(
     ~chainOptions="block_lag: 30",

@@ -533,6 +533,12 @@ impl IndexerState {
             && self.is_ready_to_enter_reorg_threshold(lent.chains, &batch);
         if should_enter_reorg_threshold {
             self.enter_reorg_threshold(lent.chains);
+            // Every chain may go further now, and one with only block handlers
+            // fetches nothing that would say so.
+            self.handler_threads[thread_index].processing_requested = true;
+            for other in (0..self.handler_threads.len()).filter(|&other| other != thread_index) {
+                self.kick_handler_thread(lent, other);
+            }
         }
 
         if batch.progressed_chains.is_empty() {
