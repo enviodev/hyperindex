@@ -121,7 +121,7 @@ let onCommitted = (
 // Deliveries are still being sent when the run is over, and every one is sent
 // or given up before the exit: a pending one would otherwise wait for a run
 // that may never come.
-let finishDeliveries = async (state: HostState.t) => {
+let exitOnceDelivered = async (state: HostState.t) => {
   if !(state->HostState.isStopped || state->HostState.deliveries->DeliveryLoop.isDrained) {
     state
     ->HostState.logger
@@ -130,10 +130,6 @@ let finishDeliveries = async (state: HostState.t) => {
     )
   }
   await state->DeliveryLoop.whenDrained
-}
-
-let exitOnceDelivered = async (state: HostState.t) => {
-  await state->finishDeliveries
   if !(state->HostState.isStopped) {
     (state->HostState.onExit)()
   }
@@ -234,10 +230,9 @@ let start = (state: HostState.t) => {
         Promise.resolve()
       })
       ->Promise.ignore
-    | FinishDeliveries({request}) =>
+    | StartHandlerThread({threadIndex}) => state->HostState.startHandlerThread(~threadIndex)
+    | FlushLogs({request}) =>
       answerWith(request, async () => {
-        await state->finishDeliveries
-        // The process may end before this thread writes its last lines.
         state->HostState.logger->Logger.flush
         Some(Runtime.Done())
       })

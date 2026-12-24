@@ -52,30 +52,35 @@ let typeCheck = async (~logger) =>
 // failed on.
 let run = async (~logger, ~indexer) => {
   let config = Config.load()
-  let threads = HandlerThreads.start(~indexer, ~logger, ~config)
   let autoLoadFiles = await getAutoLoadFiles(~config)
   let loaded = await HandlerLoading.load(~logger, ~indexer, ~autoLoadFiles)
-  await threads->HandlerThreads.loadHandlers(~autoLoadFiles)
-
-  await Promise.make((resolve, _) => {
-    threads.onThreadEnd = code =>
-      code === 1 ? resolve(false) : NodeJs.process->NodeJs.exitWithRawCode(code)
-    // Draws the run's progress display too, when this process is the one to.
-    loaded->HandlerLoading.start(
-      ~logger,
-      ~indexer,
-      ~isMainThread=true,
-      // The run's one fatal-error handler, invoked once.
-      ~onError=errHandler => {
-        errHandler->ErrorHandling.log
-        resolve(false)
-      },
-      ~onExit=() => {
-        logger->Logger.info("Exiting with success")
-        resolve(true)
-      },
-    )
-  })
+  let end = Promise.withResolvers()
+  let threads = await HandlerThreads.make(
+    ~indexer,
+    ~logger,
+    ~config,
+    ~autoLoadFiles,
+    ~onThreadEnd=code =>
+      code === 1 ? end.resolve(false) : NodeJs.process->NodeJs.exitWithRawCode(code),
+  )
+  // Draws the run's progress display too, when this process is the one to.
+  loaded->HandlerLoading.start(
+    ~logger,
+    ~indexer,
+    ~startHandlerThread=(~threadIndex) =>
+      threads->HandlerThreads.start(~threadIndex)->Promise.ignore,
+    ~isMainThread=true,
+    // The run's one fatal-error handler, invoked once.
+    ~onError=errHandler => {
+      errHandler->ErrorHandling.log
+      end.resolve(false)
+    },
+    ~onExit=() => {
+      logger->Logger.info("Exiting with success")
+      end.resolve(true)
+    },
+  )
+  await end.promise
 }
 
 let startIndexer = async (~logger, indexer) =>

@@ -28,7 +28,7 @@ use crate::fetching::fetch_state::Query;
 use crate::fetching::source_manager::BlockRangeFetchResponse;
 use crate::fetching::tick::Action;
 use crate::logger::BoundLogger;
-use crate::process_memory::MemoryUse;
+use crate::process_resources::ResourceUse;
 
 /// What the engine lends its decisions for one outcome, besides the state.
 pub(crate) struct Lent<'a> {
@@ -42,7 +42,7 @@ pub(crate) struct Lent<'a> {
     /// Rows and items the commit queue may hold before processing waits for
     /// writes.
     pub(crate) in_memory_objects_target: usize,
-    pub(crate) memory_use: MemoryUse,
+    pub(crate) resources: ResourceUse,
     /// Chain metadata goes out on its own at most once per interval.
     pub(crate) chain_meta_interval_ms: f64,
     pub(crate) logger: &'a BoundLogger,
@@ -106,6 +106,9 @@ pub(crate) enum Task {
         from_thread_index: usize,
         chain_id: u64,
     },
+    /// Load the handlers on another thread. Answered with
+    /// `HandlerThreadStarted` or `HandlerThreadRefused`.
+    StartHandlerThread { thread_index: usize },
     /// End a handler thread that has no chain left.
     EndHandlerThread { thread_index: usize },
     /// Build a batch's items from the chains' buffers. Answered with
@@ -164,6 +167,10 @@ pub(crate) enum Outcome {
         /// `Err(None)`: the run stopped.
         ran: Result<Box<BatchRan>, Option<String>>,
     },
+    /// Another thread is ready to run handlers.
+    HandlerThreadStarted,
+    /// Handlers don't load on another thread.
+    HandlerThreadRefused,
     /// A chain's sources saw a block above its known height.
     NewHeight {
         chain_index: usize,
@@ -246,6 +253,8 @@ impl IndexerState {
                 built,
             } => self.built_batch(lent, thread_index, built),
             Outcome::BatchRan { thread_index, ran } => self.ran_batch(lent, thread_index, ran),
+            Outcome::HandlerThreadStarted => self.handler_thread_started(lent),
+            Outcome::HandlerThreadRefused => self.handler_thread_refused(lent),
             Outcome::Wrote(result) => self.apply_write(lent, result),
             Outcome::Pruned(timings) => self.apply_prune(lent, timings),
             Outcome::NewHeight {
@@ -280,9 +289,7 @@ impl IndexerState {
                 self.fire_chain_meta_timer(lent);
             }
         }
-        self.watch_memory(lent);
-        self.finish_chain_move(lent);
-        self.move_chains_to_main_thread(lent);
+        self.review_handler_threads(lent);
     }
 
     /// The next task to start: those queued, in order, then a wake-up for
@@ -339,7 +346,7 @@ pub(super) mod tests {
 
     pub(in crate::engine) fn settings() -> ProcessingSettings {
         ProcessingSettings {
-            can_move_chains: false,
+            max_handler_threads: 1,
             batch_size: 5_000,
             should_rollback_on_reorg: true,
             keep_process_alive: false,
@@ -376,7 +383,7 @@ pub(super) mod tests {
             prunable_entities: &[],
             prune_interval_ms: 30_000.,
             in_memory_objects_target: 1_000,
-            memory_use: crate::process_memory::MemoryUse::default(),
+            resources: crate::process_resources::ResourceUse::default(),
             chain_meta_interval_ms: 500.,
             logger: &logger,
             now_ms,
@@ -406,6 +413,9 @@ pub(super) mod tests {
                 Task::Prune(run) => format!("Prune {:?}", run.entities),
                 Task::TellCommitted(_) => "TellCommitted".to_string(),
                 Task::TellChainMoved { chain_id, .. } => format!("TellChainMoved {chain_id}"),
+                Task::StartHandlerThread { thread_index } => {
+                    format!("StartHandlerThread {thread_index}")
+                }
                 Task::EndHandlerThread { thread_index } => {
                     format!("EndHandlerThread {thread_index}")
                 }
@@ -434,7 +444,7 @@ pub(super) mod tests {
     pub(in crate::engine) fn state() -> IndexerState {
         IndexerState::new(
             Vec::new(),
-            vec![HandlerThread::new(Vec::new())],
+            vec![HandlerThread::new(Vec::new(), 0.)],
             CheckpointIds::new(Sequence::PerChain, Frontier::new()),
         )
     }

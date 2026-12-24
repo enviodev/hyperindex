@@ -14,6 +14,13 @@ type runtimeCollectors = {
   heapUse: ref<float>,
 }
 
+// The area for short-lived objects of a handler thread's heap: twice Node's
+// default, as a batch's items outlive a small one, so collecting it copies them
+// over and over. Node counts it in the heap limit, but a thread runs out of
+// memory once the rest is full. Smaller on the main thread, which makes that
+// one read a little fuller than it is.
+let maxYoungGenerationMb = 96.
+
 // perf_hooks GC kind constants: NODE_PERFORMANCE_GC_{MINOR,MAJOR,INCREMENTAL,WEAKCB}.
 let gcKindName = kind =>
   switch kind {
@@ -50,7 +57,7 @@ let getRuntimeCollectors = () =>
         }
         if kind === "major" {
           let {usedHeapSize, heapSizeLimit} = NodeJs.V8.getHeapStatistics()
-          heapUse := usedHeapSize /. heapSizeLimit
+          heapUse := usedHeapSize /. (heapSizeLimit -. maxYoungGenerationMb *. 1024. *. 1024.)
         }
         stat.count = stat.count +. 1.
         stat.seconds = stat.seconds +. entry.duration /. 1000.

@@ -1,8 +1,8 @@
 //! The JavaScript threads that run one indexer's handlers: the main thread,
-//! which starts the run, and a Node worker thread per further share of the
-//! chains. All of them are handles on the same indexer, so they share its
-//! engine, its storage and its connections; each keeps the in-memory entities
-//! of its own chains.
+//! which starts the run, and the Node worker threads the run asks for (the
+//! engine's `handler_threads.rs`). All of them are handles on the same indexer,
+//! so they share its engine, its storage and its connections; each keeps the
+//! in-memory entities of its own chains.
 //!
 //! Only an indexer without a cross-chain entity runs on several: no handler
 //! can then read what another chain's handler wrote, so no order between
@@ -18,37 +18,43 @@ use parking_lot::Mutex;
 
 use super::config::RunConfigHandle;
 use super::registration::{ChainInputs, CompiledChain, CompiledRegistrations};
-use super::runtime::{ChainProgress, StartChain};
+use super::runtime::StartChain;
 use super::{Indexer, SharedIndexer};
+use crate::clock::ClockHandle;
 use crate::engine::commits::Sequence;
-use crate::engine::host::HostRequest;
+use crate::engine::host::{Host, HostRequest};
 use crate::js_thread::{JsCallback, JsThread};
 use crate::logger::Logger;
 use crate::storage::types::Sequence as StoredSequence;
 use std::sync::Arc;
 
-/// More rarely pays: the threads share one engine and one database.
-const MAX_THREADS: u32 = 3;
-
-/// What a thread's heap and buffers may take before another thread is worth
-/// starting.
+/// The memory a thread needs to be worth starting.
 const MEMORY_PER_THREAD_BYTES: f64 = 1024. * 1024. * 1024.;
-
-/// The chains each thread starts with, the main thread's first. One may move
-/// to another thread later (`offer_chain` of `engine/process.rs`).
-type Plan = Vec<Vec<i64>>;
 
 /// Of the memory, what the threads' heaps may take together. The rest is for
 /// what Rust and Node keep outside them.
 const HEAPS_PART: f64 = 0.75;
 
-/// What the main thread starts the others by.
+/// What the main thread starts others by.
 #[napi(object, object_from_js = false)]
 pub struct HandlerThreadPlan {
-    /// How many threads run handlers, the main one included.
-    pub thread_count: u32,
-    /// Each one's share of the memory for heaps.
+    /// How many to have from the start, the main one included. The run asks
+    /// for more itself.
+    pub count_at_start: u32,
+    /// What the heap of each further one may take.
     pub heap_bytes: f64,
+}
+
+/// How many threads may run the handlers of `chain_count` chains: at most one
+/// per chain, and as many as the memory is for.
+fn most_threads(chain_count: usize, memory_bytes: f64) -> usize {
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "a positive number of gigabytes"
+    )]
+    let by_memory = (memory_bytes / MEMORY_PER_THREAD_BYTES) as usize;
+    chain_count.min(by_memory).max(1)
 }
 
 /// What each of `thread_count` heaps may take. A test forces more threads
@@ -59,208 +65,140 @@ fn heap_bytes(thread_count: usize, memory_bytes: f64) -> f64 {
     HEAPS_PART * share.max(MEMORY_PER_THREAD_BYTES)
 }
 
-/// Deals `chain_ids` to `thread_count` threads, turning around at each end, so
-/// a config listing its busiest chains first doesn't put them all on one.
-fn deal(chain_ids: &[i64], thread_count: usize) -> Plan {
-    let mut plan: Plan = vec![vec![]; thread_count];
-    for (dealt, &chain_id) in chain_ids.iter().enumerate() {
-        let position = dealt % thread_count;
-        let is_turned_around = (dealt / thread_count) % 2 == 1;
-        let thread_index = if is_turned_around {
-            thread_count - 1 - position
-        } else {
-            position
-        };
-        plan[thread_index].push(chain_id);
-    }
-    plan
-}
+/// What the handler files registered on a thread, for every chain.
+type Registered = Arc<BTreeMap<i64, CompiledChain>>;
 
-/// How many threads backfill `chain_count` chains. Not by cores: a thread runs
-/// one batch at a time, so chains whose handlers wait on calls gain from more
-/// threads on a single core too, and others lose next to nothing.
-fn default_thread_count(chain_count: usize, memory_bytes: f64) -> usize {
-    let by_memory = (1..=MAX_THREADS)
-        .take_while(|&count| f64::from(count) * MEMORY_PER_THREAD_BYTES <= memory_bytes)
-        .count();
-    chain_count.min(by_memory).max(1)
-}
-
-/// A thread that has loaded its handlers and waits for the run to start.
-pub(super) struct AttachedThread {
-    pub chain_ids: Vec<i64>,
-    pub js_thread: Arc<JsThread>,
-    pub dispatch: JsCallback<HostRequest>,
-    pub chains: Vec<(StartChain, ChainInputs)>,
-    /// What the handler files registered on this thread, for every chain.
-    pub registered: Arc<BTreeMap<i64, CompiledChain>>,
-}
-
-/// The threads of one indexer, by thread index.
+/// The threads of one indexer.
 pub(super) struct HandlerThreads {
-    plan: Plan,
-    /// Emptied by the start. The main thread is never in it: it is the one
-    /// that starts the run.
-    attached: BTreeMap<usize, AttachedThread>,
-    /// An effect saves deliveries, which the thread that ran the handler keeps
-    /// sending.
-    pub sends_deliveries: bool,
+    /// Those ready before the run starts, which take them.
+    before_start: Vec<(usize, Host)>,
+    /// How many may run at once, the main one included.
+    pub most: usize,
     /// What the process may use. 0 when nothing limits it.
     pub memory_limit_bytes: f64,
+    /// An effect saves deliveries, which the thread that ran the handler keeps
+    /// sending: the chains stay on the main thread.
+    pub sends_deliveries: bool,
+    /// On the main thread, once the run has started.
+    pub registered: Option<Registered>,
 }
 
 impl HandlerThreads {
-    pub(super) fn main_only(chain_ids: Vec<i64>) -> HandlerThreads {
+    pub(super) fn main_only() -> HandlerThreads {
         HandlerThreads {
-            plan: vec![chain_ids],
-            attached: BTreeMap::new(),
-            sends_deliveries: false,
+            before_start: Vec::new(),
+            most: 1,
             memory_limit_bytes: 0.,
+            sends_deliveries: false,
+            registered: None,
         }
     }
 
-    pub(super) fn count(&self) -> usize {
-        self.plan.len()
-    }
-
-    /// Every thread but the main one, once all of them have attached.
-    pub(super) fn take_attached(&mut self) -> napi::Result<Vec<AttachedThread>> {
-        if self.attached.len() + 1 != self.plan.len() {
-            return Err(napi::Error::from_reason(format!(
-                "Internal error: the indexer runs on {} threads, and {} of them have loaded their \
-                 handlers.",
-                self.plan.len(),
-                self.attached.len() + 1
-            )));
-        }
-        Ok(std::mem::take(&mut self.attached).into_values().collect())
+    pub(super) fn take_before_start(&mut self) -> Vec<Host> {
+        let mut threads = std::mem::take(&mut self.before_start);
+        threads.sort_by_key(|(thread_index, _)| *thread_index);
+        threads.into_iter().map(|(_, host)| host).collect()
     }
 }
 
 #[napi]
 impl Indexer {
-    /// Decides how many threads run the handlers, by what the machine's memory
-    /// has room for, and deals them the chains. Called before the start.
+    /// Lets the run use more threads than the main one, within the memory the
+    /// process may use. Called before the start.
     #[napi]
-    pub fn plan_handler_threads(&self, memory_bytes: f64) -> napi::Result<HandlerThreadPlan> {
+    pub fn allow_handler_threads(&self, memory_bytes: f64) -> napi::Result<HandlerThreadPlan> {
         let config = &self.indexing()?.chains.config;
         let memory_bytes = config
             .settings
             .memory_limit_mb
             .map_or(memory_bytes, |by_test| f64::from(by_test) * 1024. * 1024.);
-        let chain_ids: Vec<i64> = config.startup.chains.iter().map(|chain| chain.id).collect();
-        let thread_count = match config.settings.handler_threads {
-            _ if config.schema.sequence != StoredSequence::PerChain => 1,
-            // Several would drop to one as soon as they started.
-            _ if self.is_realtime() => 1,
-            Some(by_test) => (by_test as usize).min(chain_ids.len()).max(1),
+        let chain_count = config.startup.chains.len();
+        let mut threads = self.handler_threads.lock();
+        let can_split =
+            config.schema.sequence == StoredSequence::PerChain && !threads.sends_deliveries;
+        let by_test = config
+            .settings
+            .handler_threads
+            .map(|count| (count as usize).min(chain_count).max(1));
+        threads.most = match by_test {
+            _ if !can_split => 1,
+            Some(count) => count,
             // Whoever starts a process per `--chain` already splits the machine.
             None if config.startup.isolated => 1,
-            None => default_thread_count(chain_ids.len(), memory_bytes),
+            None => most_threads(chain_count, memory_bytes),
         };
-        {
-            let mut threads = self.handler_threads.lock();
-            threads.plan = deal(&chain_ids, thread_count);
-            threads.memory_limit_bytes = memory_bytes;
-        }
+        threads.memory_limit_bytes = memory_bytes;
+        // Several would drop to one as soon as they started.
+        let count_at_start = match by_test {
+            Some(_) if !self.is_realtime() => threads.most,
+            _ => 1,
+        };
         Ok(HandlerThreadPlan {
-            thread_count: self.handler_thread_count(),
-            heap_bytes: heap_bytes(thread_count, memory_bytes),
+            count_at_start: u32::try_from(count_at_start).unwrap_or(1),
+            heap_bytes: heap_bytes(threads.most, memory_bytes),
         })
     }
 
-    /// Gives every chain back to the main thread, when another couldn't start.
-    #[napi]
-    pub fn use_main_thread_only(&self) -> napi::Result<()> {
-        let chain_ids = self.chain_ids()?;
-        let mut threads = self.handler_threads.lock();
-        threads.plan = vec![chain_ids];
-        threads.attached.clear();
-        Ok(())
-    }
-
-    /// The number of threads the handlers start on.
-    pub(super) fn handler_thread_count(&self) -> u32 {
-        u32::try_from(self.handler_threads.lock().count()).unwrap_or(u32::MAX)
-    }
-
-    /// The chains whose handlers run on this thread at the start, from where
-    /// each starts.
-    #[napi]
-    pub fn handler_thread_chains(&self) -> napi::Result<Vec<ChainProgress>> {
-        let own = self.own_chain_ids();
-        Ok(self
-            .indexing()?
-            .chains
-            .progress
-            .iter()
-            .filter(|chain| own.contains(&chain.id))
-            .cloned()
-            .collect())
-    }
-
-    /// Hands this thread over to the run the main thread starts: its chains
-    /// with their handlers, and `dispatch` for what the loops ask of it.
+    /// Hands this thread, ready to run handlers, over to the run: `dispatch`
+    /// takes what the loops ask of it.
     #[napi]
     pub fn attach_handler_thread(
         &self,
         env: Env,
         registrations: &CompiledRegistrations,
-        chains: Vec<StartChain>,
         dispatch: Function<HostRequest, ()>,
+        clock: &ClockHandle,
     ) -> napi::Result<()> {
-        let attached = AttachedThread {
-            chain_ids: self.own_chain_ids(),
-            js_thread: JsThread::of(env)?,
-            dispatch: JsCallback::new(dispatch.create_ref()?),
-            chains: chains_with_handlers(chains, registrations)?,
-            registered: registrations.by_chain.clone(),
+        let host = Host::new(
+            JsThread::of(env)?,
+            clock.clock(),
+            JsCallback::new(dispatch.create_ref()?),
+        );
+        let mut threads = self.handler_threads.lock();
+        let Some(registered) = &threads.registered else {
+            threads.before_start.push((self.thread_index, host));
+            return Ok(());
         };
-        self.handler_threads
-            .lock()
-            .attached
-            .insert(self.thread_index, attached);
+        // An item names its handler by where the main thread registered it.
+        if *registered != registrations.by_chain {
+            return Err(napi::Error::from_reason(
+                "the handler files registered other handlers than on the first thread. Register the same ones each time they load.",
+            ));
+        }
+        drop(threads);
+        self.engine()?.add_handler_thread(host);
         Ok(())
     }
 
-    /// Lets another thread of the process open the indexer, by the id this
-    /// returns (`openSharedRun`), until the main thread stops sharing it.
+    /// Another thread the run asked for can't run handlers.
     #[napi]
-    pub fn share(&self, config: &RunConfigHandle, logger: &Logger) -> u32 {
+    pub fn refuse_handler_thread(&self) {
+        match self.engine_if_started() {
+            Some(engine) => engine.refuse_handler_thread(),
+            None => {
+                let mut threads = self.handler_threads.lock();
+                threads.most = 1;
+                threads.before_start.clear();
+            }
+        }
+    }
+
+    /// Lets handler thread `threadIndex` open the indexer, once, by the id this
+    /// returns (`openSharedRun`).
+    #[napi]
+    pub fn share(&self, config: &RunConfigHandle, logger: &Logger, thread_index: u32) -> u32 {
         static NEXT_ID: AtomicU32 = AtomicU32::new(0);
         let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
         SHARED_RUNS.lock().insert(
             id,
             SharedRun {
+                thread_index: thread_index as usize,
                 indexer: self.shared.clone(),
                 config: config.clone(),
                 logger: logger.clone(),
             },
         );
         id
-    }
-
-    #[napi]
-    pub fn stop_sharing(&self) {
-        SHARED_RUNS
-            .lock()
-            .retain(|_, run| !Arc::ptr_eq(&run.indexer, &self.shared));
-    }
-}
-
-impl Indexer {
-    fn chain_ids(&self) -> napi::Result<Vec<i64>> {
-        let chains = &self.indexing()?.chains;
-        Ok(chains.progress.iter().map(|chain| chain.id).collect())
-    }
-
-    pub(super) fn own_chain_ids(&self) -> Vec<i64> {
-        self.handler_threads
-            .lock()
-            .plan
-            .get(self.thread_index)
-            .cloned()
-            .unwrap_or_default()
     }
 }
 
@@ -280,8 +218,8 @@ pub(super) fn chains_with_handlers(
 /// What a thread needs to run handlers of an indexer the main thread made. A
 /// JavaScript object belongs to the thread it was made on, so what crosses is
 /// what Rust keeps behind each.
-#[derive(Clone)]
 struct SharedRun {
+    thread_index: usize,
     indexer: Arc<SharedIndexer>,
     config: RunConfigHandle,
     logger: Logger,
@@ -291,21 +229,15 @@ static SHARED_RUNS: Mutex<BTreeMap<u32, SharedRun>> = Mutex::new(BTreeMap::new()
 
 /// A run another thread shares, as this thread's own JavaScript objects.
 #[napi(js_name = "SharedRun")]
-pub struct SharedRunHandle {
-    run: SharedRun,
-    thread_index: usize,
-}
+pub struct SharedRunHandle(SharedRun);
 
-/// The run shared as `id`, for its handler thread `threadIndex`.
+/// The run shared as `id`.
 #[napi]
-pub(crate) fn open_shared_run(id: u32, thread_index: u32) -> napi::Result<SharedRunHandle> {
-    let run = SHARED_RUNS.lock().get(&id).cloned().ok_or_else(|| {
+pub(crate) fn open_shared_run(id: u32) -> napi::Result<SharedRunHandle> {
+    let run = SHARED_RUNS.lock().remove(&id).ok_or_else(|| {
         napi::Error::from_reason("Internal error: the indexer is no longer shared.")
     })?;
-    Ok(SharedRunHandle {
-        run,
-        thread_index: thread_index as usize,
-    })
+    Ok(SharedRunHandle(run))
 }
 
 #[napi]
@@ -313,19 +245,19 @@ impl SharedRunHandle {
     #[napi]
     pub fn indexer(&self) -> Indexer {
         Indexer {
-            shared: self.run.indexer.clone(),
-            thread_index: self.thread_index,
+            shared: self.0.indexer.clone(),
+            thread_index: self.0.thread_index,
         }
     }
 
     #[napi]
     pub fn config(&self) -> RunConfigHandle {
-        self.run.config.clone()
+        self.0.config.clone()
     }
 
     #[napi]
     pub fn logger(&self) -> Logger {
-        self.run.logger.clone()
+        self.0.logger.clone()
     }
 }
 
@@ -349,13 +281,12 @@ mod tests {
     fn takes_as_many_threads_as_the_chains_and_the_memory_allow() {
         assert_eq!(
             [
-                default_thread_count(1, 64. * GB),
-                default_thread_count(2, 64. * GB),
-                default_thread_count(8, 64. * GB),
-                default_thread_count(8, 2.9 * GB),
-                default_thread_count(8, 0.5 * GB),
+                most_threads(1, 64. * GB),
+                most_threads(8, 64. * GB),
+                most_threads(8, 2.9 * GB),
+                most_threads(8, 0.5 * GB),
             ],
-            [1, 2, 3, 2, 1]
+            [1, 8, 2, 1]
         );
     }
 
@@ -369,22 +300,6 @@ mod tests {
                 heap_bytes(2, 0.1 * GB),
             ],
             [3. * GB, GB, 6. * GB, 0.75 * GB]
-        );
-    }
-
-    #[test]
-    fn deals_every_chain_once_turning_around_at_each_end() {
-        assert_eq!(
-            [
-                deal(&[1, 2, 3, 4, 5], 1),
-                deal(&[1, 2, 3, 4, 5], 2),
-                deal(&[1, 2, 3], 3)
-            ],
-            [
-                vec![vec![1, 2, 3, 4, 5]],
-                vec![vec![1, 4, 5], vec![2, 3]],
-                vec![vec![1], vec![2], vec![3]],
-            ]
         );
     }
 }

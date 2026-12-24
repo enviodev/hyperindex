@@ -8,6 +8,9 @@ if (failure === "loading") {
   throw new Error("this file loads on the main thread only");
 }
 
+// A cache that never forgets, as a user's own may.
+const kept: number[][] = [];
+
 const countCall = createEffect(
   { name: "countCall", input: S.number, output: S.number, rateLimit: false },
   async ({ input }) => input,
@@ -27,6 +30,13 @@ indexer.onBlock({ name: "every block" }, async ({ block, context }) => {
         kept.push(new Array(100_000).fill(Math.random()));
       }
     }
+  }
+  // Keeps a thread busy for seconds with a few thousand blocks.
+  if (process.env.TEST_SLOW_CALLS && block.number % 5 === 0) {
+    await new Promise((resolve) => setTimeout(resolve, 2));
+  }
+  if (process.env.TEST_KEEPS_EVERYTHING) {
+    kept.push(new Array(4_000).fill(Math.random()));
   }
   await context.effect(countCall, block.number);
   context.HandledBlock.set({

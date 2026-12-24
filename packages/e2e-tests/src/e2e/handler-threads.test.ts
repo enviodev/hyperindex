@@ -10,7 +10,7 @@ import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { ChildProcess } from "child_process";
 import path from "path";
 import { config } from "../config.js";
-import { runCommand, startBackground, waitForOutput } from "../utils/process.js";
+import { runCommand, startBackground } from "../utils/process.js";
 import { pgRows, closePg, isPgReachable } from "../utils/pg-direct.js";
 
 const PROJECT_DIR = path.join(config.scenariosDir, "split_test");
@@ -92,8 +92,6 @@ describe.skipIf(!reachable)("E2E: an indexer on several handler threads", () => 
     const indexer = start(["-r"]);
     try {
       const ended = ending(indexer);
-      await waitForOutput(indexer, "Handlers run on 2 threads", config.timeouts.indexerStartup);
-
       expect({
         endedWith: await ended,
         rowsPerChain: await pgRows(
@@ -124,14 +122,12 @@ describe.skipIf(!reachable)("E2E: an indexer on several handler threads", () => 
     const indexer = start(["-r", "--config", "config.head.yaml"]);
     try {
       const ended = ending(indexer);
-      await waitForOutput(indexer, "Handlers run on 2 threads", config.timeouts.indexerStartup);
-
       const [runtime, metrics] = await Promise.all([
         // Each thread's readings, told apart by label.
         scrapeUntil(
           "/metrics/runtime",
           (body) =>
-            ["1", "8453"].every((worker) =>
+            ["1", "2"].every((worker) =>
               body.includes(`nodejs_heap_size_used_bytes{worker="${worker}"}`)
             )
         ),
@@ -145,8 +141,7 @@ describe.skipIf(!reachable)("E2E: an indexer on several handler threads", () => 
 
       expect({
         endedWith: await ended,
-        // Threads are named by the chains they started with.
-        runtimeThreads: ["1", "8453"].map((worker) =>
+        runtimeThreads: ["1", "2"].map((worker) =>
           runtime.includes(`nodejs_heap_size_used_bytes{worker="${worker}"}`)
         ),
         metricsChains: [1, 8453].map((chainId) =>

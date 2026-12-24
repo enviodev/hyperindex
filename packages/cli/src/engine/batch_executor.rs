@@ -91,7 +91,8 @@ impl Engine {
         };
         // Handed over only once the request is made: a request a stopped host
         // never makes leaves the rows held, and dropping them frees them.
-        let HostAnswer::BatchDone { staged, heap_use } = self.hosts[run.thread_index]
+        let HostAnswer::BatchDone { staged, heap_use } = self
+            .host(run.thread_index)
             .ask(|request| HostRequest::RunBatch {
                 request,
                 batch: BatchToRun {
@@ -109,9 +110,13 @@ impl Engine {
         else {
             return Err(anyhow::anyhow!("Expected the batch's staged rows").into());
         };
-        self.memory.record_heap(run.thread_index, heap_use);
         let (staged, staging_seconds) = self.take_staged(staged)?;
-        Ok(run.ran(staged, staging_seconds, self.commit.history_policy))
+        Ok(run.ran(
+            staged,
+            staging_seconds,
+            heap_use,
+            self.commit.history_policy,
+        ))
     }
 
     /// What JavaScript staged for the batch, taken out of staging, and the

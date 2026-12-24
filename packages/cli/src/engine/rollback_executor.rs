@@ -64,7 +64,7 @@ impl Engine {
     }
 
     pub(super) fn tell_rollback_started(&self, thread_index: usize, reorg_chain_id: u64) {
-        self.hosts[thread_index].tell(HostRequest::RollbackStarted {
+        self.host(thread_index).tell(HostRequest::RollbackStarted {
             reorg_chain_id: u64_to_js(reorg_chain_id),
         });
     }
@@ -165,7 +165,8 @@ impl Engine {
                 total_events_processed: progress.events_processed,
             })
             .collect();
-        let HostAnswer::Done = self.hosts[load.thread_index]
+        let HostAnswer::Done = self
+            .host(load.thread_index)
             .ask(|request| HostRequest::LoadRollback {
                 request,
                 bounds: frontier_to_js(&load.bounds),

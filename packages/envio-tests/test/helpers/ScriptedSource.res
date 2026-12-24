@@ -419,7 +419,14 @@ type t = {
   // replies with `reply`. A lookup of other blocks, or more than one pending,
   // fails at once naming what was asked. A rollback only looks up hashes when
   // the chain has a stored block between its threshold and the reorged block.
-  expectBlockHashLookup: (expectedBlockHashLookup, ~within: float=?) => promise<unit>,
+  // `beforeReply` runs while the rollback still waits for the answer: the only
+  // time to drain the queries from before it, since those it sends after may
+  // arrive at once.
+  expectBlockHashLookup: (
+    expectedBlockHashLookup,
+    ~beforeReply: unit => promise<unit>=?,
+    ~within: float=?,
+  ) => promise<unit>,
   // What the source has been asked and not answered, for a failure report.
   describeState: unit => string,
   // Throws if a height answer given before its call arrived is still waiting
@@ -1460,7 +1467,7 @@ let make = (
       ledger
       ->Ledger.settleAllBlockHashLookups("throwGetBlockHashes")
       ->settleBlockHashLookups(((_, reject)) => reject(JsError.make(message))),
-    expectBlockHashLookup: async ({blockNumbers, reply}, ~within=2000.) => {
+    expectBlockHashLookup: async ({blockNumbers, reply}, ~beforeReply=?, ~within=2000.) => {
       let deadline = Date.now() +. within
       let rec awaitLookup = async () => {
         await awaitSettled(~deadline)
@@ -1478,6 +1485,10 @@ let make = (
         }
       }
       let id = await awaitLookup()
+      switch beforeReply {
+      | Some(beforeReply) => await beforeReply()
+      | None => ()
+      }
       [id]->settleBlockHashLookups(((resolve, _)) =>
         resolve({Source.result: Ok(reply), requestStats: []})
       )

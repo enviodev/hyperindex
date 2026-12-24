@@ -157,10 +157,11 @@ type request =
   // Another handler thread runs the chain from now on, and everything this one
   // changed of it is written: its entities are to be read from storage again.
   | ForgetChain({chainId: ChainId.t})
-  // Everything the thread's chains had to do is written. Answered `Done` once
-  // their deliveries are sent or given up. Asked of every thread but the main
-  // one, whose turn is `Exit`, after them.
-  | FinishDeliveries({request: int})
+  // Load the handlers on another thread, which hands itself over with
+  // `attachHandlerThread`, or say it can't be with `refuseHandlerThread`.
+  | StartHandlerThread({threadIndex: int})
+  // Write the lines logged so far, as the process ends. Answered `Done`.
+  | FlushLogs({request: int})
   | Exit({})
   // Report what only JavaScript counts, for a scrape. Answered `Metrics`,
   // with a runtime sample when `runtime`: taking one resets the event loop
@@ -231,14 +232,13 @@ let start = (
   )
 
 @send external answer: (t, int, answer) => unit = "answer"
-// Starts the chains of a handler thread other than the main one, with the run
-// the main thread starts once every thread has done this.
+// Hands a thread other than the main one, ready to run handlers, to the run.
 @send
 external attachHandlerThread: (
   t,
   Core.compiledRegistrations,
-  array<startChain>,
   request => unit,
+  Clock.native,
 ) => unit = "attachHandlerThread"
 
 type rateLimitSlots = {granted: int, windowEndsInMs: float}

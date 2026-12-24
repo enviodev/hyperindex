@@ -154,12 +154,15 @@ pub enum HostRequest {
     /// Another handler thread runs the chain from now on, and everything it
     /// changed is written: forget its entities.
     ForgetChain { chain_id: i64 },
+    /// Load the handlers on another thread and hand it over
+    /// (`attachHandlerThread`), or say it can't be (`refuseHandlerThread`).
+    /// Only the main thread is asked.
+    StartHandlerThread { thread_index: u32 },
     /// Exit: every chain is processed to its end block and written, or the
     /// main thread runs them all from now on.
     Exit,
-    /// Every chain is processed and written: send or give up every delivery.
-    /// Answered `Done`.
-    FinishDeliveries { request: u32 },
+    /// Write the lines logged so far, as the process ends. Answered `Done`.
+    FlushLogs { request: u32 },
     /// Report what only JavaScript counts, for a scrape. Answered
     /// `Metrics`, with a runtime sample when `runtime`: taking one resets the
     /// event loop histogram, so only a runtime scrape asks for it.
@@ -211,8 +214,6 @@ struct Pending {
 }
 
 pub(crate) struct Host {
-    /// The chains whose handlers run on its thread at the start.
-    pub(crate) chain_ids: Vec<u64>,
     js_thread: Arc<JsThread>,
     clock: Arc<dyn Clock>,
     dispatch: JsCallback<HostRequest>,
@@ -225,13 +226,11 @@ pub(crate) struct Host {
 
 impl Host {
     pub(crate) fn new(
-        chain_ids: Vec<u64>,
         js_thread: Arc<JsThread>,
         clock: Arc<dyn Clock>,
         dispatch: JsCallback<HostRequest>,
     ) -> Host {
         Host {
-            chain_ids,
             js_thread,
             clock,
             dispatch,

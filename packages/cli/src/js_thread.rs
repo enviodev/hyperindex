@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock, Weak};
 use std::thread::{self, ThreadId};
 
-use napi::bindgen_prelude::{FunctionRef, JsValuesTupleIntoVec};
+use napi::bindgen_prelude::{FunctionRef, JsObjectValue, JsValuesTupleIntoVec};
 use napi::threadsafe_function::{ThreadsafeFunction, ThreadsafeFunctionCallMode};
 use napi::{Env, Status};
 
@@ -145,7 +145,7 @@ impl JsThread {
             let Some((delivery, busy)) = self.here.lock().pop_front() else {
                 return Ok(());
             };
-            let delivered = delivery(env);
+            let delivered = unless_ending(env, delivery(env));
             drop(busy);
             if delivered.is_err() {
                 self.ask_turn();
@@ -153,6 +153,21 @@ impl JsThread {
             }
         }
     }
+}
+
+/// What JavaScript threw, for the call it ran in to throw again. Nothing when
+/// the call was cut off by its thread ending, where a debug build of napi
+/// aborts the process if anything is thrown: Node refuses every call by then.
+pub(crate) fn unless_ending(env: Env, called: napi::Result<()>) -> napi::Result<()> {
+    let is_refused = || {
+        env.get_global()
+            .and_then(|global| global.has_named_property("process"))
+            .is_err()
+    };
+    if called.is_err() && is_refused() {
+        return Ok(());
+    }
+    called
 }
 
 /// A JavaScript function deliveries call. Its reference keeps the function,

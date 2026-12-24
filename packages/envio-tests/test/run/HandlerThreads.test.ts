@@ -142,6 +142,12 @@ const placement = (rows: Row[]) => ({
   threads: new Set(rows.map((row) => row.thread)).size,
 });
 
+const busyCounts = [
+  { chain: "1", blocks: 20 },
+  { chain: "10", blocks: 5000 },
+  { chain: "137", blocks: 5000 },
+];
+
 const everyBlock = [["1", "20"], ["137", "20"]];
 
 describe("Handlers of chains that share no entity", () => {
@@ -151,12 +157,15 @@ describe("Handlers of chains that share no entity", () => {
     assert.deepEqual(placement(rows), { chains: everyBlock, processes: 1, threads: 2 }, output);
   });
 
-  it("run on several threads without being asked to, on a machine with the memory for it", async () => {
-    const { exitCode, rows, output } = await runAndRead({});
+  it("get another thread as they index, without being asked to, on a machine with the memory for it", async () => {
+    const { exitCode, rows, counts, output } = await runAndRead({ TEST_SLOW_CALLS: "true" }, [
+      "--config",
+      "config.busy.yaml",
+    ]);
     assert.equal(exitCode, 0, output);
     assert.deepEqual(
-      placement(rows),
-      { chains: everyBlock, processes: 1, threads: totalmem() >= 2 * 1024 ** 3 ? 2 : 1 },
+      { counts, threads: placement(rows).threads },
+      { counts: busyCounts, threads: totalmem() >= 2 * 1024 ** 3 ? 2 : 1 },
       output,
     );
   });
@@ -175,11 +184,7 @@ describe("Handlers of chains that share no entity", () => {
     assert.deepEqual(
       { counts, threadsOfLongChains },
       {
-        counts: [
-          { chain: "1", blocks: 20 },
-          { chain: "10", blocks: 5000 },
-          { chain: "137", blocks: 5000 },
-        ],
+        counts: busyCounts,
         threadsOfLongChains: 2,
       },
       output,
@@ -200,17 +205,31 @@ describe("Handlers of chains that share no entity", () => {
         counts,
         // One already handed over may still run on its thread.
         mostRanOnMainThread: blocksOnMainThread > 9900,
-        saysWhy: /Memory is running out, so handlers go on with one thread/.test(output),
+        saysWhy: /Memory is running out, so handlers go on with one thread less/.test(output),
       },
       {
-        counts: [
-          { chain: "1", blocks: 20 },
-          { chain: "10", blocks: 5000 },
-          { chain: "137", blocks: 5000 },
-        ],
+        counts: busyCounts,
         mostRanOnMainThread: true,
         saysWhy: true,
       },
+      output,
+    );
+  });
+
+  // What the handlers keep takes more than the main thread's heap.
+  it("go on on another thread before the main one runs out of heap", async () => {
+    const { exitCode, counts, output } = await runAndRead(
+      {
+        ENVIO_DEV_HANDLER_THREADS: "2",
+        TEST_KEEPS_EVERYTHING: "true",
+        NODE_OPTIONS: "--max-old-space-size=200",
+      },
+      ["--config", "config.busy.yaml"],
+    );
+    assert.equal(exitCode, 0, output);
+    assert.deepEqual(
+      { counts, saysWhy: /A thread running handlers has filled its memory/.test(output) },
+      { counts: busyCounts, saysWhy: true },
       output,
     );
   });

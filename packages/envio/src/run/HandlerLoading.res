@@ -40,9 +40,17 @@ let load = async (~logger, ~indexer, ~autoLoadFiles) => {
   {config, storage, registrations, registeredEffects}
 }
 
-// Runs the handlers of this thread's chains. The main thread starts the run;
-// another one hands its chains to it.
-let start = (loaded, ~logger, ~indexer, ~isMainThread, ~onError, ~onExit) => {
+// Runs handlers on this thread. The main thread starts the run; another one
+// hands itself to it.
+let start = (
+  loaded,
+  ~logger,
+  ~indexer,
+  ~startHandlerThread=?,
+  ~isMainThread,
+  ~onError,
+  ~onExit,
+) => {
   NodeRuntime.startCollectors()
   HostState.makeFromDbState(
     ~config=loaded.config,
@@ -51,6 +59,7 @@ let start = (loaded, ~logger, ~indexer, ~isMainThread, ~onError, ~onExit) => {
     ~indexer,
     ~registrations=loaded.registrations,
     ~registeredEffects=loaded.registeredEffects,
+    ~startHandlerThread?,
     ~isMainThread,
     ~onError,
     ~onExit,

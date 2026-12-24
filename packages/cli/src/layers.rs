@@ -65,7 +65,7 @@ const FORBIDDEN_IMPORTS: &[(&str, &[&str])] = &[
     ("engine/process.rs", DECISIONS_FORBID),
     ("engine/chain.rs", DECISIONS_FORBID),
     ("engine/phases.rs", DECISIONS_FORBID),
-    ("engine/memory.rs", DECISIONS_FORBID),
+    ("engine/handler_threads.rs", DECISIONS_FORBID),
 ];
 
 /// What the engine's decisions must not name: they do no I/O, so they hold
@@ -143,6 +143,8 @@ fn layer_imports_point_down() {
 /// `None` allows every lock of the file.
 const ALLOWED_LOCKS: &[(&str, Option<(&str, &str)>)] = &[
     ("engine/mod.rs", Some(("Engine", "state"))),
+    // The threads' handles: one is added when a thread starts. Used outside the state lock.
+    ("engine/mod.rs", Some(("Engine", "hosts"))),
     ("engine/host.rs", Some(("Host", "pending"))),
     // The sources' own bookkeeping: what each source is asked and answers.
     ("fetching/source_manager.rs", None),

@@ -1,0 +1,498 @@
+//! How many threads run handlers, and which chains each one runs.
+//!
+//! A run starts on the main thread. It gets another when chains wait for a
+//! thread while the machine has processor and memory to spare, and gives one up
+//! when memory runs out, when that thread's own heap does (a new one starts
+//! empty), and once every chain has caught up. The main thread is given up only
+//! for its own heap: it stays to start and end the run, without handlers.
+
+use serde_json::json;
+
+use super::process::{HandlerThread, Lifetime, NextBatch};
+use super::state::IndexerState;
+use super::tasks::{Lent, Task};
+use crate::fetching::chain::fetch_ceiling;
+use crate::logger::Level;
+
+/// Full batches a chain needs waiting for another thread to take it over: less
+/// is done sooner than the move.
+const BATCHES_WORTH_A_MOVE: u32 = 2;
+
+/// Between two moves of which the second evens nothing out: the entities a
+/// thread keeps of a chain are read from storage again on the next one.
+const UNEVEN_MOVE_INTERVAL_MS: f64 = 10_000.;
+
+/// A thread starts only below these parts of the memory and the processors.
+const START_BELOW_MEMORY: f64 = 0.5;
+const START_BELOW_PROCESSORS: f64 = 0.9;
+
+/// Every thread has had something to run for this long before another starts.
+/// Threads that run out of events now and then have room for the chains.
+const START_AFTER_BUSY_MS: f64 = 1_000.;
+
+/// Once a thread had nothing to run for this long, there is one too many: its
+/// chains are done, or caught up while others aren't.
+const GIVE_UP_AFTER_IDLE_MS: f64 = 60_000.;
+
+const GIVE_UP_FROM_MEMORY: f64 = 0.85;
+/// The heap of a thread that runs into its limit ends the process as often as
+/// the thread alone.
+const GIVE_UP_FROM_HEAP: f64 = 0.75;
+/// The memory of a thread is free some time after it is told to end.
+const GIVE_UP_INTERVAL_MS: f64 = 1_000.;
+/// After memory ran out, no thread starts for this long: what filled it is
+/// likely still being indexed.
+const NO_START_AFTER_GIVE_UP_MS: f64 = 300_000.;
+
+/// What is kept in memory shrinks from the first of these parts of the memory
+/// on, down to `LEAST_KEPT` at the second.
+const KEEP_LESS_FROM: f64 = 0.6;
+const KEEP_LEAST_FROM: f64 = 0.9;
+const LEAST_KEPT: f64 = 0.1;
+
+/// A chain on its way to another handler thread. The thread it leaves builds
+/// nothing more of it, and the move ends once what that thread ran of it is
+/// written: the other one reads the chain's entities from storage.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct ChainMove {
+    pub(crate) chain_index: usize,
+    pub(crate) to_thread_index: usize,
+}
+
+/// What decides about threads remembers between outcomes.
+#[derive(Debug, Default)]
+pub(crate) struct ThreadPlan {
+    /// One at a time, and dropped by a reorg of the chain.
+    pub(crate) chain_move: Option<ChainMove>,
+    last_chain_move_ms: f64,
+    /// JavaScript is starting one.
+    is_starting: bool,
+    /// Handlers didn't load on another thread.
+    cannot_start: bool,
+    no_start_before_ms: f64,
+    last_given_up_ms: Option<f64>,
+    /// How full the memory or the fullest heap was, for what is asked outside
+    /// an outcome.
+    memory_use: f64,
+}
+
+fn percent(part: f64) -> i64 {
+    #[expect(clippy::cast_possible_truncation, reason = "a percentage")]
+    let percent = (part * 100.).round() as i64;
+    percent
+}
+
+impl HandlerThread {
+    pub(super) fn is_running(&self) -> bool {
+        self.lifetime == Lifetime::Running
+    }
+}
+
+impl IndexerState {
+    /// Asked after every outcome, as each may free what a thread waits for.
+    pub(super) fn review_handler_threads(&mut self, lent: &Lent) {
+        let fullest_heap = self
+            .handler_threads
+            .iter()
+            .filter(|thread| thread.lifetime != Lifetime::Ended)
+            .map(|thread| thread.heap_use)
+            .fold(0., f64::max);
+        self.thread_plan.memory_use = lent.resources.memory.max(fullest_heap);
+        if self.stopped || self.run_step.is_some() {
+            return;
+        }
+        self.finish_chain_move(lent);
+        self.watch_idle_threads(lent);
+        if lent.settings.max_handler_threads > 1 {
+            self.choose_threads_to_give_up(lent);
+            self.empty_threads_given_up(lent);
+        }
+    }
+
+    fn watch_idle_threads(&mut self, lent: &Lent) {
+        for thread_index in 0..self.handler_threads.len() {
+            let is_busy = !self.has_nothing_to_run(lent, thread_index);
+            let thread = &mut self.handler_threads[thread_index];
+            if thread.is_busy != is_busy {
+                thread.is_busy = is_busy;
+                thread.busy_or_idle_since_ms = lent.now_ms;
+            }
+        }
+    }
+
+    /// JavaScript loaded the handlers on another thread.
+    pub(super) fn handler_thread_started(&mut self, lent: &Lent) {
+        self.thread_plan.is_starting = false;
+        self.handler_threads
+            .push(HandlerThread::new(Vec::new(), lent.now_ms));
+        let thread_count = self.running_handler_threads();
+        // The only one replaces one given up, which was logged.
+        if thread_count > 1 {
+            lent.logger.log(
+                Level::INFO,
+                &format!("Handlers run on {thread_count} threads, each running different chains."),
+                &json!({}),
+            );
+        }
+    }
+
+    pub(super) fn handler_thread_refused(&mut self, lent: &Lent) {
+        self.thread_plan.is_starting = false;
+        self.thread_plan.cannot_start = true;
+        // A full thread goes on when no other can take its chains.
+        if self.running_handler_threads() == 0 {
+            self.handler_threads[0].lifetime = Lifetime::Running;
+            self.kick_handler_thread(lent, 0);
+        }
+    }
+
+    fn running_handler_threads(&self) -> usize {
+        self.handler_threads
+            .iter()
+            .filter(|thread| thread.is_running())
+            .count()
+    }
+
+    /// Writes keep up and there is room, so handlers are what a waiting chain
+    /// waits for.
+    fn is_another_thread_worth_starting(&self, lent: &Lent) -> bool {
+        let plan = &self.thread_plan;
+        lent.now_ms >= plan.no_start_before_ms
+            && self
+                .handler_threads
+                .iter()
+                .filter(|thread| thread.is_running())
+                .all(|thread| {
+                    thread.is_busy
+                        && lent.now_ms >= thread.busy_or_idle_since_ms + START_AFTER_BUSY_MS
+                })
+            && self.running_handler_threads() < lent.settings.max_handler_threads
+            && lent.resources.memory < START_BELOW_MEMORY
+            && lent.resources.processors < START_BELOW_PROCESSORS
+            && self.commits.queue.staged_rows() < self.in_memory_objects_target(lent) / 2
+    }
+
+    /// Has a thread with nothing to run take over one of this one's chains when
+    /// several of them have batches waiting, or starts a thread to. The chain is
+    /// the one that leaves both threads with about as much to do. A thread can
+    /// also run dry because its chains' sources are slow: then a move that evens
+    /// nothing out keeps both busy, once in a while.
+    pub(super) fn offer_chain(&mut self, lent: &Lent, from_thread_index: usize) {
+        let from = &self.handler_threads[from_thread_index];
+        if lent.settings.max_handler_threads < 2
+            || self.is_realtime()
+            || self.thread_plan.chain_move.is_some()
+            || !from.is_running()
+            || from.chain_indexes.len() < 2
+            // Its next batch restores rows of the chains it runs now.
+            || from.pending_rollback.is_some()
+        {
+            return;
+        }
+        let batch_size = lent.settings.batch_size;
+        let busy_chains: Vec<(usize, u32)> = from
+            .chain_indexes
+            .iter()
+            .map(|&chain_index| (chain_index, self.ready_item_count(lent, chain_index)))
+            .filter(|&(chain_index, ready_items)| {
+                ready_items >= batch_size && !self.is_rolling_back(chain_index)
+            })
+            .collect();
+        let is_worth_a_move =
+            |ready_items: u32| ready_items >= batch_size.saturating_mul(BATCHES_WORTH_A_MOVE);
+        if busy_chains.len() < 2 || !busy_chains.iter().any(|&(_, ready)| is_worth_a_move(ready)) {
+            return;
+        }
+        let Some(to_thread_index) = (0..self.handler_threads.len())
+            .position(|thread_index| self.has_nothing_to_run(lent, thread_index))
+        else {
+            if self.is_another_thread_worth_starting(lent) {
+                self.start_handler_thread();
+            }
+            return;
+        };
+        let events_left_on = |thread_index: usize| -> f64 {
+            self.handler_threads[thread_index]
+                .chain_indexes
+                .iter()
+                .map(|&chain_index| self.events_left(lent, chain_index))
+                .sum()
+        };
+        let difference = events_left_on(from_thread_index) - events_left_on(to_thread_index);
+        let Some((chain_index, difference_after)) = busy_chains
+            .into_iter()
+            .filter(|&(_, ready_items)| is_worth_a_move(ready_items))
+            .map(|(chain_index, _)| {
+                let moved = self.events_left(lent, chain_index);
+                (chain_index, (difference - 2. * moved).abs())
+            })
+            .min_by(|(_, one), (_, other)| one.total_cmp(other))
+        else {
+            return;
+        };
+        let evens_out = difference_after < difference;
+        if !evens_out && lent.now_ms < self.thread_plan.last_chain_move_ms + UNEVEN_MOVE_INTERVAL_MS
+        {
+            return;
+        }
+        self.thread_plan.last_chain_move_ms = lent.now_ms;
+        self.thread_plan.chain_move = Some(ChainMove {
+            chain_index,
+            to_thread_index,
+        });
+        self.finish_chain_move(lent);
+    }
+
+    /// The events the chain still has to index, as its density so far says.
+    fn events_left(&self, lent: &Lent, chain_index: usize) -> f64 {
+        let chain_state = &self.chains[chain_index];
+        let last_block = fetch_ceiling(&chain_state.fetch);
+        #[expect(clippy::cast_precision_loss, reason = "an estimate")]
+        let blocks_left = 0.max(last_block - chain_state.processing_block_number) as f64;
+        (blocks_left * chain_state.chain_density.unwrap_or(0.))
+            .max(f64::from(self.ready_item_count(lent, chain_index)))
+    }
+
+    fn has_nothing_to_run(&self, lent: &Lent, thread_index: usize) -> bool {
+        let thread = &self.handler_threads[thread_index];
+        thread.is_running()
+            && thread.is_idle()
+            && !self.is_held_by_rollback(thread_index)
+            && !thread.chain_indexes.iter().any(|&chain_index| {
+                self.chains[chain_index].has_ready_item(&lent.chains[chain_index])
+            })
+    }
+
+    fn choose_threads_to_give_up(&mut self, lent: &Lent) {
+        // A caught-up run handles a few events a second, which one thread does
+        // for a fraction of the memory.
+        if self.is_realtime() {
+            let running = self.handler_threads.iter_mut();
+            for thread in running.filter(|thread| thread.is_running()).skip(1) {
+                thread.lifetime = Lifetime::GivingUpChains;
+            }
+        }
+        let is_any_given_up = self
+            .handler_threads
+            .iter()
+            .any(|thread| thread.lifetime == Lifetime::GivingUpChains);
+        if is_any_given_up {
+            return;
+        }
+        let is_replaceable = !self.thread_plan.cannot_start || self.running_handler_threads() > 1;
+        if is_replaceable
+            && let Some(full) = self
+                .handler_threads
+                .iter_mut()
+                .find(|thread| thread.is_running() && thread.heap_use >= GIVE_UP_FROM_HEAP)
+        {
+            full.lifetime = Lifetime::GivingUpChains;
+            lent.logger.log(
+                Level::WARN,
+                "A thread running handlers has filled its memory, so its chains continue on another one. If this repeats, keep less in variables of the handler files, or give the indexer more memory.",
+                &json!({ "threadMemoryUsedPercent": percent(full.heap_use) }),
+            );
+            return;
+        }
+        if self.running_handler_threads() < 2 {
+            return;
+        }
+        // The main thread goes on after it gave up its chains, so that frees
+        // the least.
+        let further_threads = self.handler_threads[1..]
+            .iter_mut()
+            .filter(|thread| thread.is_running());
+        let memory = lent.resources.memory;
+        let gave_up_lately = self
+            .thread_plan
+            .last_given_up_ms
+            .is_some_and(|at_ms| lent.now_ms < at_ms + GIVE_UP_INTERVAL_MS);
+        if memory >= GIVE_UP_FROM_MEMORY && !gave_up_lately {
+            let Some(fullest) =
+                further_threads.max_by(|one, other| one.heap_use.total_cmp(&other.heap_use))
+            else {
+                return;
+            };
+            fullest.lifetime = Lifetime::GivingUpChains;
+            self.thread_plan.last_given_up_ms = Some(lent.now_ms);
+            self.thread_plan.no_start_before_ms = lent.now_ms + NO_START_AFTER_GIVE_UP_MS;
+            lent.logger.log(
+                Level::WARN,
+                "Memory is running out, so handlers go on with one thread less, which is slower and uses less. Give the indexer more memory to keep it fast.",
+                &json!({ "memoryUsedPercent": percent(memory) }),
+            );
+            return;
+        }
+        let is_idle_for_long = |thread: &HandlerThread| {
+            thread.is_running()
+                && !thread.is_busy
+                && lent.now_ms >= thread.busy_or_idle_since_ms + GIVE_UP_AFTER_IDLE_MS
+        };
+        if let Some(idle_index) = self.handler_threads.iter().position(is_idle_for_long)
+            // An idle main thread takes over what another one still has.
+            && let Some(unneeded) = self
+                .handler_threads
+                .iter_mut()
+                .skip(idle_index.max(1))
+                .find(|thread| thread.is_running())
+        {
+            unneeded.lifetime = Lifetime::GivingUpChains;
+        }
+    }
+
+    /// Moves every chain of the threads given up to one that goes on, and ends
+    /// each one that has none left.
+    fn empty_threads_given_up(&mut self, lent: &Lent) {
+        if let Some(chain_move) = self.thread_plan.chain_move
+            && !self.handler_threads[chain_move.to_thread_index].is_running()
+        {
+            self.thread_plan.chain_move = None;
+        }
+        let is_any_given_up = self
+            .handler_threads
+            .iter()
+            .any(|thread| thread.lifetime == Lifetime::GivingUpChains);
+        if !is_any_given_up {
+            return;
+        }
+        let Some(to_thread_index) = self
+            .handler_threads
+            .iter()
+            .position(HandlerThread::is_running)
+        else {
+            self.start_handler_thread();
+            return;
+        };
+        // Whatever a rollback holds waits for its write.
+        if self.is_held_by_rollback(to_thread_index)
+            || self.handler_threads[to_thread_index]
+                .pending_rollback
+                .is_some()
+        {
+            return;
+        }
+        for chain_index in 0..self.chains.len() {
+            let from = &self.handler_threads[self.handler_thread_of(chain_index)];
+            if from.lifetime != Lifetime::GivingUpChains
+                || from.pending_rollback.is_some()
+                || self.is_rolling_back(chain_index)
+            {
+                continue;
+            }
+            self.thread_plan.chain_move = Some(ChainMove {
+                chain_index,
+                to_thread_index,
+            });
+            self.finish_chain_move(lent);
+            if self.thread_plan.chain_move.is_some() {
+                return;
+            }
+        }
+        let mut has_ended_any = false;
+        for (thread_index, thread) in self.handler_threads.iter_mut().enumerate() {
+            if thread.lifetime == Lifetime::GivingUpChains
+                && thread.chain_indexes.is_empty()
+                && thread.is_idle()
+            {
+                thread.lifetime = Lifetime::Ended;
+                has_ended_any = true;
+                // The process ends with the main one.
+                if thread_index > 0 {
+                    self.tasks.push(Task::EndHandlerThread { thread_index });
+                }
+            }
+        }
+        if has_ended_any && self.is_realtime() && self.running_handler_threads() == 1 {
+            lent.logger.log(
+                Level::INFO,
+                "Every chain has caught up. Handlers run on one thread from now on.",
+                &json!({}),
+            );
+        }
+    }
+
+    fn start_handler_thread(&mut self) {
+        if !self.thread_plan.is_starting && !self.thread_plan.cannot_start {
+            self.thread_plan.is_starting = true;
+            self.tasks.push(Task::StartHandlerThread {
+                thread_index: self.handler_threads.len(),
+            });
+        }
+    }
+
+    /// Hands the leaving chain over once storage holds everything run of it.
+    fn finish_chain_move(&mut self, lent: &Lent) {
+        let Some(ChainMove {
+            chain_index,
+            to_thread_index,
+        }) = self.thread_plan.chain_move
+        else {
+            return;
+        };
+        let chain_id = lent.chains[chain_index].config.chain_id;
+        let from_thread_index = self.handler_thread_of(chain_index);
+        // A batch being built has no checkpoints yet, and may hold the chain.
+        if self.handler_threads[from_thread_index].next_batch == NextBatch::Building
+            || self.commits.ids.has_unwritten(chain_id)
+        {
+            return;
+        }
+        self.thread_plan.chain_move = None;
+        self.handler_threads[from_thread_index]
+            .chain_indexes
+            .retain(|&own| own != chain_index);
+        let to = &mut self.handler_threads[to_thread_index].chain_indexes;
+        to.push(chain_index);
+        to.sort_unstable();
+        self.tasks.push(Task::TellChainMoved {
+            from_thread_index,
+            chain_id,
+        });
+        lent.chains[chain_index].logger.log(
+            Level::DEBUG,
+            "Its handlers run on another thread from now on.",
+            &json!({}),
+        );
+        self.kick_handler_thread(lent, to_thread_index);
+    }
+
+    /// The part of what the run is configured to keep in memory that it keeps
+    /// now.
+    fn kept_part(&self) -> f64 {
+        ((KEEP_LEAST_FROM - self.thread_plan.memory_use) / (KEEP_LEAST_FROM - KEEP_LESS_FROM))
+            .clamp(LEAST_KEPT, 1.)
+    }
+
+    fn kept_part_of(&self, objects_target: usize) -> usize {
+        #[expect(
+            clippy::cast_precision_loss,
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "a part of a count"
+        )]
+        let kept = (objects_target as f64 * self.kept_part()) as usize;
+        kept.max(1)
+    }
+
+    /// Rows and items the commit queue may hold before processing waits for
+    /// writes.
+    pub(super) fn in_memory_objects_target(&self, lent: &Lent) -> usize {
+        self.kept_part_of(lent.in_memory_objects_target)
+    }
+
+    pub(super) fn target_buffer_size(&self, lent: &Lent) -> f64 {
+        lent.settings.target_buffer_size * self.kept_part()
+    }
+
+    /// Changes each handler thread may keep before it drops those written.
+    /// They share the process's memory, so each keeps its part.
+    pub(crate) fn in_memory_objects_per_thread(&self, objects_target: usize) -> usize {
+        // One that gives up its chains still keeps their changes.
+        let thread_count = self
+            .handler_threads
+            .iter()
+            .filter(|thread| thread.lifetime != Lifetime::Ended)
+            .count();
+        self.kept_part_of(objects_target) / thread_count
+    }
+}

@@ -65,7 +65,7 @@ pub(crate) fn open_indexer(
     let storage = StorageHandle::connect(options, schema, logger.bind(bound_fields_json))?;
     Ok(Indexer::on_main_thread(SharedIndexer {
         rate_limits: super::rate_limits::RateLimits::default(),
-        handler_threads: Mutex::new(HandlerThreads::main_only(vec![])),
+        handler_threads: Mutex::new(HandlerThreads::main_only()),
         staging: Staging::new(storage.inner.schema.clone()),
         memory: None,
         storage_hook: Mutex::default(),

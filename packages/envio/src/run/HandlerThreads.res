@@ -1,10 +1,9 @@
-// The Node workers that run handlers beside the main thread, one per further
-// share of the chains. Rust decides how many there are, which chains each one
-// starts with (`cli/src/indexer/handler_threads.rs`), which move later, and when
-// the main thread runs them all.
+// The Node workers that run handlers beside the main thread. The run decides
+// when to start and end one, and which chains it runs
+// (`cli/src/engine/handler_threads.rs`).
 
 type worker
-type resourceLimits = {maxYoungGenerationSizeMb: int}
+type resourceLimits = {maxYoungGenerationSizeMb: float}
 type workerOptions = {
   workerData: HandlerWorker.workerData,
   name: string,
@@ -12,11 +11,9 @@ type workerOptions = {
 }
 @new @module("node:worker_threads")
 external makeWorker: (NodeJs.Url.t, workerOptions) => worker = "Worker"
-@send external postMessage: (worker, array<string>) => unit = "postMessage"
 @send external onMessage: (worker, @as("message") _, HandlerWorker.message => unit) => unit = "on"
 @send external onError: (worker, @as("error") _, exn => unit) => unit = "on"
 @send external onExit: (worker, @as("exit") _, int => unit) => unit = "on"
-@send external terminate: worker => promise<int> = "terminate"
 
 @new external makeUrl: (string, string) => NodeJs.Url.t = "URL"
 @val external importMetaUrl: string = "import.meta.url"
@@ -37,44 +34,50 @@ let memoryLimit = () =>
   | limit => Math.min(limit, totalMemory())
   }
 
-type thread = {
-  worker: worker,
-  // Settles with None once the thread is ready, or with why it can't be.
-  loaded: promise<option<string>>,
-}
-
 type t = {
   indexer: Indexer.t,
   logger: Logger.t,
-  threads: array<thread>,
-  mutable isRunning: bool,
-  // Called once a thread of a started run ends, after its reason is logged,
-  // with its exit code.
-  mutable onThreadEnd: int => unit,
+  config: Config.t,
+  autoLoadFiles: array<string>,
+  plan: Indexer.handlerThreadPlan,
+  // Called when a thread ends that the run still needs, after its reason is
+  // logged, with its exit code.
+  onThreadEnd: int => unit,
 }
 
-let startWorker = (self: t, ~runId, ~threadIndex) => {
+// Settles with None once the thread is ready, or with why it can't be.
+let startWorker = (self: t, ~threadIndex) => {
+  setV8Flags(
+    `--max-old-space-size=${(self.plan.heapBytes /. 1024. /. 1024.)->Math.floor->Float.toString}`,
+  )
   let worker = makeWorker(
     makeUrl("./HandlerWorker.res.mjs", importMetaUrl),
     {
-      workerData: {runId, threadIndex},
+      workerData: {
+        runId: self.indexer->Indexer.share(
+          self.config.native,
+          self.logger.output.native,
+          ~threadIndex,
+        ),
+        autoLoadFiles: self.autoLoadFiles,
+      },
       name: `envio handlers ${(threadIndex + 1)->Int.toString}`,
-      // Twice Node's default. A batch's items outlive a small young generation,
-      // so collecting it copies them over and over.
-      resourceLimits: {maxYoungGenerationSizeMb: 96},
+      resourceLimits: {maxYoungGenerationSizeMb: NodeRuntime.maxYoungGenerationMb},
     },
   )
-  let hasEnded = ref(false)
-  let loaded = Promise.make((resolve, _) => {
+  let isRunning = ref(false)
+  Promise.make((resolve, _) => {
     worker->onMessage(message =>
       switch message {
-      | Ready(_) => resolve(None)
+      | Ready(_) =>
+        isRunning := true
+        resolve(None)
       | FailedToLoad({reason}) => resolve(Some(reason))
-      | Ended(_) => hasEnded := true
+      | Ended(_) => isRunning := false
       }
     )
     worker->onError(exn => {
-      if self.isRunning {
+      if isRunning.contents {
         self.logger->Logger.errorWithExn(
           (exn->(Utils.magic: exn => {"code": option<string>}))["code"] ===
             Some("ERR_WORKER_OUT_OF_MEMORY")
@@ -86,7 +89,7 @@ let startWorker = (self: t, ~runId, ~threadIndex) => {
       resolve(Some(exn->HandlerLoader.failureMessage))
     })
     worker->onExit(code => {
-      if self.isRunning && !hasEnded.contents {
+      if isRunning.contents {
         // 1 is how a thread ends on a failure it logged itself.
         if code !== 1 {
           self.logger->Logger.warn(
@@ -98,48 +101,27 @@ let startWorker = (self: t, ~runId, ~threadIndex) => {
       resolve(Some(`it exited with code ${code->Int.toString}`))
     })
   })
-  self.threads->Array.push({worker, loaded})->ignore
 }
 
-// Starts the workers, which get ready to load handlers while the main thread
-// loads its own.
-let start = (~indexer, ~logger: Logger.t, ~config: Config.t): t => {
-  let self = {indexer, logger, threads: [], isRunning: false, onThreadEnd: _ => ()}
-  let {threadCount, heapBytes} = indexer->Indexer.planHandlerThreads(memoryLimit())
-  if threadCount > 1 {
-    let runId = indexer->Indexer.share(config.native, logger.output.native)
-    setV8Flags(`--max-old-space-size=${(heapBytes /. 1024. /. 1024.)->Math.floor->Float.toString}`)
-    for threadIndex in 1 to threadCount - 1 {
-      self->startWorker(~runId, ~threadIndex)
-    }
-  }
-  self
-}
-
-// Has every worker load the handlers and hand its chains to the run. Handlers
-// one of them can't load all run on the main thread instead, as they'd do on a
+// Handlers that load on the main thread only all run there, as they'd do on a
 // smaller machine.
-let loadHandlers = async (self: t, ~autoLoadFiles) => {
-  self.threads->Array.forEach(({worker}) => worker->postMessage(autoLoadFiles))
-  let failures =
-    (await self.threads->Array.map(({loaded}) => loaded)->Promise.all)->Array.filterMap(failure =>
-      failure
-    )
-  switch failures[0] {
-  | None =>
-    self.isRunning = true
-    if self.threads->Array.length > 0 {
-      self.logger->Logger.info(
-        `Handlers run on ${(self.threads->Array.length + 1)
-            ->Int.toString} threads, each running different chains.`,
-      )
-    }
+let start = async (self: t, ~threadIndex) =>
+  switch await self->startWorker(~threadIndex) {
+  | None => ()
   | Some(reason) =>
     self.logger->Logger.warn(
       `Running all handlers on one thread, because they failed to load on a second one: ${reason}\nMake the handler files loadable on several threads for faster indexing.`,
     )
-    let _ = await self.threads->Array.map(({worker}) => worker->terminate)->Promise.all
-    self.indexer->Indexer.useMainThreadOnly
+    self.indexer->Indexer.refuseHandlerThread
   }
-  self.indexer->Indexer.stopSharing
+
+// Called once the main thread has loaded the handlers: what they do as they
+// load, such as listening on a port, is the main thread's first.
+let make = async (~indexer, ~logger, ~config, ~autoLoadFiles, ~onThreadEnd): t => {
+  let plan = indexer->Indexer.allowHandlerThreads(memoryLimit())
+  let self = {indexer, logger, config, autoLoadFiles, plan, onThreadEnd}
+  let _ = await Array.fromInitializer(~length=plan.countAtStart - 1, index =>
+    self->start(~threadIndex=index + 1)
+  )->Promise.all
+  self
 }

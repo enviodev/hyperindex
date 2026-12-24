@@ -32,7 +32,7 @@ mod contract_register;
 mod contract_register_executor;
 mod fetch;
 mod fetch_executor;
-mod memory;
+mod handler_threads;
 mod phases;
 mod process;
 mod prune;
@@ -43,7 +43,7 @@ mod simulation;
 mod tasks;
 mod write;
 
-use parking_lot::{Mutex, MutexGuard};
+use parking_lot::{Mutex, MutexGuard, RwLock};
 use std::future::Future;
 use std::panic::AssertUnwindSafe;
 use std::sync::{Arc, Weak};
@@ -61,7 +61,7 @@ use crate::clock::{self, Clock};
 use crate::fetching::chain::Chain;
 use crate::js_number::u64_to_js;
 use crate::logger::BoundLogger;
-use crate::process_memory::ProcessMemory;
+use crate::process_resources::ProcessResources;
 use crate::task_thread::TaskThread;
 
 const UNEXPECTED_ERROR_MESSAGE: &str = "Indexer has failed with an unexpected error";
@@ -105,9 +105,8 @@ pub(crate) struct ProcessingSettings {
     pub(crate) exit_after_first_event_block: bool,
     /// Indexer-wide fetch buffer pool (item count), shared across all chains.
     pub(crate) target_buffer_size: f64,
-    /// Whether a handler thread out of work may take a chain over from
-    /// another.
-    pub(crate) can_move_chains: bool,
+    /// How many threads may run handlers at once, the main one included.
+    pub(crate) max_handler_threads: usize,
 }
 
 pub(crate) struct Engine {
@@ -116,14 +115,14 @@ pub(crate) struct Engine {
     pub(crate) chains: Vec<Chain>,
     /// One per handler thread, like `IndexerState.handler_threads`. The first
     /// is the main thread's, which the run reports to.
-    pub(crate) hosts: Vec<Host>,
+    hosts: RwLock<Vec<Arc<Host>>>,
     config: ProcessingSettings,
     logger: BoundLogger,
     clock: Arc<dyn Clock>,
     /// Polls the engine's tasks.
     task_thread: TaskThread,
     commit: CommitSettings,
-    memory: ProcessMemory,
+    resources: ProcessResources,
     /// The schema's entities, by index, as pruning picks them.
     prunable_entities: Vec<PrunableEntity>,
 }
@@ -166,7 +165,7 @@ pub(crate) struct EngineParts {
     pub(crate) clock: Arc<dyn Clock>,
     pub(crate) hosts: Vec<Host>,
     pub(crate) commit: CommitSettings,
-    pub(crate) memory: ProcessMemory,
+    pub(crate) resources: ProcessResources,
     /// Numbered from each chain's committed checkpoint.
     pub(crate) checkpoint_ids: CheckpointIds,
 }
@@ -181,21 +180,17 @@ impl Engine {
             clock,
             hosts,
             commit,
-            memory,
+            resources,
             checkpoint_ids,
         } = parts;
         chains.sort_by_key(|(chain, _)| chain.config.chain_id);
         let (chains, chain_states): (Vec<Chain>, Vec<ChainState>) = chains.into_iter().unzip();
-        let handler_threads = hosts
-            .iter()
-            .map(|host| {
-                let chain_indexes = chains
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, chain)| host.chain_ids.contains(&chain.config.chain_id))
-                    .map(|(chain_index, _)| chain_index)
-                    .collect();
-                HandlerThread::new(chain_indexes)
+        let now_ms = clock.now_ms();
+        // One unless a test has more from the start.
+        let handler_threads = (0..hosts.len())
+            .map(|thread_index| {
+                let chain_indexes = (thread_index..chains.len()).step_by(hosts.len()).collect();
+                HandlerThread::new(chain_indexes, now_ms)
             })
             .collect();
         let mut state = IndexerState::new(chain_states, handler_threads, checkpoint_ids);
@@ -215,20 +210,43 @@ impl Engine {
         Ok(Arc::new(Engine {
             state: Mutex::new(state),
             chains,
-            hosts,
+            hosts: RwLock::new(hosts.into_iter().map(Arc::new).collect()),
             config,
             logger,
             clock,
             task_thread,
             commit,
-            memory,
+            resources,
             prunable_entities,
         }))
     }
 
     /// The main thread's, which starts the run and hears how it ends.
-    pub(crate) fn main_host(&self) -> &Host {
-        &self.hosts[0]
+    pub(crate) fn main_host(&self) -> Arc<Host> {
+        self.host(0)
+    }
+
+    pub(crate) fn host(&self, thread_index: usize) -> Arc<Host> {
+        self.hosts.read()[thread_index].clone()
+    }
+
+    pub(crate) fn hosts(&self) -> Vec<Arc<Host>> {
+        self.hosts.read().clone()
+    }
+
+    /// The thread `Task::StartHandlerThread` asked for.
+    pub(crate) fn add_handler_thread(self: &Arc<Self>, host: Host) {
+        let host = Arc::new(host);
+        self.hosts.write().push(host.clone());
+        self.drive(Outcome::HandlerThreadStarted);
+        // A stop before it was listed missed it.
+        if self.state().stopped {
+            host.stop();
+        }
+    }
+
+    pub(crate) fn refuse_handler_thread(self: &Arc<Self>) {
+        self.drive(Outcome::HandlerThreadRefused);
     }
 
     /// Runs no task from here on: the process is exiting.
@@ -237,7 +255,7 @@ impl Engine {
     }
 
     fn stop_hosts(&self) {
-        for host in &self.hosts {
+        for host in self.hosts() {
             host.stop();
         }
     }
@@ -366,7 +384,7 @@ impl Engine {
                 prunable_entities: &self.prunable_entities,
                 prune_interval_ms: self.commit.prune_interval_ms,
                 in_memory_objects_target: self.commit.in_memory_objects_target,
-                memory_use: self.memory.read(now_ms),
+                resources: self.resources.read(now_ms),
                 chain_meta_interval_ms,
                 logger: &self.logger,
                 now_ms,
@@ -408,12 +426,17 @@ impl Engine {
             Task::TellChainMoved {
                 from_thread_index,
                 chain_id,
-            } => self.hosts[from_thread_index].tell(HostRequest::ForgetChain {
+            } => self.host(from_thread_index).tell(HostRequest::ForgetChain {
                 chain_id: u64_to_js(chain_id),
             }),
+            Task::StartHandlerThread { thread_index } => {
+                self.main_host().tell(HostRequest::StartHandlerThread {
+                    thread_index: u32::try_from(thread_index).unwrap_or(u32::MAX),
+                });
+            }
             Task::EndHandlerThread { thread_index } => {
-                let engine = self.clone();
-                self.launch(async move { engine.hosts[thread_index].end().await });
+                let host = self.host(thread_index);
+                self.launch(async move { host.end().await });
             }
             Task::BuildBatch {
                 thread_index,
@@ -439,18 +462,18 @@ impl Engine {
         }
     }
 
-    /// The run is over once every other handler thread has sent its
-    /// deliveries or given them up; the main thread then sends its own and
-    /// ends the process.
+    /// The main thread ends the process, once the other ones have written what
+    /// they logged.
     fn tell_exit(self: &Arc<Self>) {
         let engine = self.clone();
         self.launch(async move {
-            let others = engine.hosts[1..]
+            let hosts = engine.hosts();
+            let others = hosts[1..]
                 .iter()
                 .filter(|host| host.counters_at_end().is_none())
-                .map(|host| host.ask(|request| HostRequest::FinishDeliveries { request }));
-            let finished = futures_util::future::try_join_all(others).await;
-            if finished.is_ok() {
+                .map(|host| host.ask(|request| HostRequest::FlushLogs { request }));
+            let flushed = futures_util::future::try_join_all(others).await;
+            if flushed.is_ok() {
                 engine.main_host().tell(HostRequest::Exit);
             }
         });

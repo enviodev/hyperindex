@@ -17,27 +17,24 @@ external inMemoryNative: (
 
 // --- The JavaScript threads its handlers run on (`cli/src/indexer/handler_threads.rs`). ---
 
-// How many threads run the handlers, and what each one's heap may take.
-type handlerThreadPlan = {threadCount: int, heapBytes: float}
+// How many threads to have from the start, the main one included, and what the
+// heap of each further one may take.
+type handlerThreadPlan = {countAtStart: int, heapBytes: float}
 
-// Decides it from the memory in bytes the process may use, and deals the
-// threads the chains.
-@send external planHandlerThreads: (t, float) => handlerThreadPlan = "planHandlerThreads"
-// Gives every chain back to the main thread.
-@send external useMainThreadOnly: t => unit = "useMainThreadOnly"
+// Lets the run ask for more threads than the main one, within the memory in
+// bytes the process may use. Called once the effects are registered.
+@send external allowHandlerThreads: (t, float) => handlerThreadPlan = "allowHandlerThreads"
+// Answers `StartHandlerThread` when the thread can't run handlers.
+@send external refuseHandlerThread: t => unit = "refuseHandlerThread"
 // How many changes this thread may keep in memory before it drops those
 // written.
 @send external inMemoryObjectsTarget: t => float = "inMemoryObjectsTarget"
-// The chains whose handlers run on this thread at the start.
-@send external handlerThreadChains: t => array<Runtime.chainProgress> = "handlerThreadChains"
 
-// Lets another thread of the process open the run by the id this returns,
-// until `stopSharing`.
-@send external share: (t, Core.runConfig, Logger.native) => int = "share"
-@send external stopSharing: t => unit = "stopSharing"
+// Lets a handler thread open the run, once, by the id this returns.
+@send external share: (t, Core.runConfig, Logger.native, ~threadIndex: int) => int = "share"
 
 type sharedRun
-@send external openSharedRun: (Core.addon, int, ~threadIndex: int) => sharedRun = "openSharedRun"
+@send external openSharedRun: (Core.addon, int) => sharedRun = "openSharedRun"
 @send external sharedIndexer: sharedRun => t = "indexer"
 @send external sharedConfig: sharedRun => Core.runConfig = "config"
 @send external sharedLogger: sharedRun => Logger.native = "logger"
@@ -48,7 +45,7 @@ type sharedRun
 @send
 external storedEffectCaches: t => array<StorageClient.storedEffectCache> = "storedEffectCaches"
 
-// Every effect any run registered, the deliveries the chains still have to
+// Every effect any run registered, the deliveries this thread still has to
 // send per effect and chain, and the pending ones called from onRollback.
 @send external resumedEffects: t => StorageClient.resumedEffects = "resumedEffects"
 
@@ -66,9 +63,7 @@ let inMemory = (~config: Config.t, ~chains, ~addresses) =>
 // the last call.
 @send external takeCommittedAddresses: t => array<AddressRows.row> = "takeCommittedAddresses"
 
-// Where the checkpoint sequence of each chain of this thread stands in the
+// Where the checkpoint sequence of each chain stands in the
 // storage.
 let committedFrontier = (indexer: t) =>
-  Frontier.fromEntries(
-    indexer->handlerThreadChains->Array.map(chain => (chain.id, chain.checkpointId)),
-  )
+  Frontier.fromEntries(indexer->chains->Array.map(chain => (chain.id, chain.checkpointId)))

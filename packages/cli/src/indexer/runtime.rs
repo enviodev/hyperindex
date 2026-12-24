@@ -9,7 +9,7 @@ use napi::bindgen_prelude::{BigInt, Function};
 use napi_derive::napi;
 
 use super::config::{Chain as ConfigChain, HostContract, StartupConfig};
-use super::handler_threads::{AttachedThread, chains_with_handlers};
+use super::handler_threads::chains_with_handlers;
 use super::readings::{Indexing, wall_clock_ms};
 use super::{ChainStartingRows, ConfigChains, Indexer, IndexerChains, StartingRows};
 use crate::address_store::{AddressStore, AddressStoreContract};
@@ -32,7 +32,7 @@ use crate::indexer::registration::{ChainInputs, CompiledRegistrations, Registrat
 use crate::js_number::{chain_id_from_js, checkpoint_id_from_js, u64_to_js};
 use crate::js_thread::{JsCallback, JsThread, run_woken};
 use crate::logger::Logger;
-use crate::process_memory::ProcessMemory;
+use crate::process_resources::ProcessResources;
 use crate::sources::data_source::DataSource;
 use crate::sources::simulate::{
     self, DeclaredContract, DeclaredEvent, SimulateChain, SimulateSource,
@@ -156,8 +156,7 @@ impl Indexer {
     /// Builds every chain from where it starts and starts fetching and
     /// processing. A chain fetches from the sources config.yaml names, or
     /// from a test's `scriptedSources` for it, in their place. Everything the
-    /// loops ask of this thread's chains goes to `dispatch`, of another's to
-    /// what that thread attached with.
+    /// loops ask of this thread goes to `dispatch`.
     #[napi]
     pub fn start(
         &self,
@@ -182,42 +181,19 @@ impl Indexer {
         let config = StartConfig::of(&indexing.chains, &chains);
         let source_timing = timing(source_timing);
         let clock = clock.clock();
-        let mut threads = vec![AttachedThread {
-            chain_ids: self.own_chain_ids(),
-            js_thread: JsThread::of(env)?,
-            dispatch: JsCallback::new(dispatch.create_ref()?),
-            chains: chains_with_handlers(chains, registrations)?,
-            registered: registrations.by_chain.clone(),
-        }];
-        let (sends_deliveries, memory_limit_bytes) = {
-            let mut others = self.handler_threads.lock();
-            threads.extend(others.take_attached()?);
-            (others.sends_deliveries, others.memory_limit_bytes)
+        let mut hosts = vec![Host::new(
+            JsThread::of(env)?,
+            clock.clone(),
+            JsCallback::new(dispatch.create_ref()?),
+        )];
+        let mut chains = chains_with_handlers(chains, registrations)?;
+        let (max_handler_threads, memory_limit_bytes) = {
+            let mut threads = self.handler_threads.lock();
+            hosts.extend(threads.take_before_start());
+            threads.registered = Some(registrations.by_chain.clone());
+            (threads.most.max(hosts.len()), threads.memory_limit_bytes)
         };
-        // An item names its handler by where the thread that built the chain
-        // registered it, so another can only run it if it registered the same.
-        let can_move_chains = !sends_deliveries
-            && threads
-                .iter()
-                .all(|thread| thread.registered == registrations.by_chain);
-        let mut hosts = Vec::with_capacity(threads.len());
-        let mut chains = Vec::new();
-        for thread in threads {
-            let chain_ids = thread
-                .chain_ids
-                .iter()
-                .map(|&chain_id| chain_id_from_js(chain_id))
-                .collect::<napi::Result<_>>()?;
-            hosts.push(Host::new(
-                chain_ids,
-                thread.js_thread,
-                clock.clone(),
-                thread.dispatch,
-            ));
-            chains.extend(thread.chains);
-        }
-        // Config order, whichever thread runs a chain: what a scrape and the
-        // display list them in.
+        // Config order: what a scrape and the display list them in.
         chains.sort_by_key(|(chain, _)| {
             progress
                 .iter()
@@ -307,11 +283,11 @@ impl Indexer {
                 keep_process_alive,
                 exit_after_first_event_block: config.exit_after_first_event_block,
                 target_buffer_size: config.target_buffer_size,
-                can_move_chains,
+                max_handler_threads,
             },
             logger: logger.bind(Vec::new()),
             clock: clock.clone(),
-            memory: ProcessMemory::new(memory_limit_bytes, hosts.len()),
+            resources: ProcessResources::new(memory_limit_bytes),
             hosts,
             commit: CommitSettings {
                 stores,
@@ -375,7 +351,9 @@ impl Indexer {
     /// goes to its own error exit instead, which stops the runtime.
     #[napi]
     pub fn answer(&self, request: u32, answer: HostAnswer, env: Env) -> napi::Result<()> {
-        self.engine()?.hosts[self.thread_index].answer(request, answer);
+        self.engine()?
+            .host(self.thread_index)
+            .answer(request, answer);
         run_woken(env)
     }
 
@@ -436,7 +414,7 @@ impl Indexer {
 }
 
 impl Indexer {
-    fn engine(&self) -> napi::Result<&Arc<Engine>> {
+    pub(super) fn engine(&self) -> napi::Result<&Arc<Engine>> {
         self.indexing()?
             .engine
             .get()
@@ -444,7 +422,7 @@ impl Indexer {
     }
 
     /// None before the indexer starts, and for one that runs no chain.
-    fn engine_if_started(&self) -> Option<&Arc<Engine>> {
+    pub(super) fn engine_if_started(&self) -> Option<&Arc<Engine>> {
         match &self.chains {
             IndexerChains::Indexing(indexing) => indexing.engine.get(),
             IndexerChains::None => None,

@@ -9,6 +9,8 @@ use napi::bindgen_prelude::{FnArgs, Function, JsObjectValue, Object, Unknown};
 use napi_derive::napi;
 use std::cell::RefCell;
 
+use crate::js_thread::unless_ending;
+
 /// The signals whose default action ends the process without an `exit`
 /// event.
 #[derive(Clone, Copy)]
@@ -103,7 +105,7 @@ fn finish_all(env: Env) -> napi::Result<()> {
         .with_borrow_mut(|finishers| finishers.as_mut().map(std::mem::take).unwrap_or_default());
     finishers
         .into_iter()
-        .map(|finish| finish(env))
+        .map(|finish| unless_ending(env, finish(env)))
         .fold(Ok(()), Result::and)
 }
 

@@ -504,9 +504,8 @@ impl Indexer {
         addresses: AddressesInput,
     ) -> napi::Result<Indexer> {
         let config = config.inner.clone();
-        let chain_ids = chains.iter().map(|chain| chain.id).collect();
         Ok(Indexer::on_main_thread(SharedIndexer {
-            handler_threads: Mutex::new(HandlerThreads::main_only(chain_ids)),
+            handler_threads: Mutex::new(HandlerThreads::main_only()),
             rate_limits: RateLimits::default(),
             storage: None,
             staging: Staging::new(config.schema.clone()),
@@ -579,21 +578,19 @@ impl Indexer {
         }
     }
 
-    /// Every effect any run registered, the deliveries this thread's chains
-    /// still have to send per effect and chain, and the pending ones called
+    /// Every effect any run registered, the deliveries still
+    /// to send per effect and chain, and the pending ones called
     /// from onRollback, as the indexer resumed them.
     #[napi]
     pub fn resumed_effects(&self) -> ResumedEffectsOutput {
         match &self.chains {
             IndexerChains::Indexing(indexing) => {
-                let own = self.own_chain_ids();
                 let mut resumed = resumed_effects_output(&indexing.effects);
-                resumed
-                    .pending
-                    .retain(|pending| own.contains(&pending.chain_id));
-                resumed
-                    .rollback_boundaries
-                    .retain(|delivery| own.contains(&delivery.chain_id));
+                // The main thread sends what a run before left to send.
+                if self.thread_index > 0 {
+                    resumed.pending.clear();
+                    resumed.rollback_boundaries.clear();
+                }
                 resumed
             }
             IndexerChains::None => resumed_effects_output(&ResumedEffects::default()),
@@ -798,15 +795,8 @@ impl Indexer {
                 )
             }
         };
-        let chain_ids = match &chains {
-            IndexerChains::Indexing(indexing) => {
-                let progress = &indexing.chains.progress;
-                progress.iter().map(|chain| chain.id).collect()
-            }
-            IndexerChains::None => vec![],
-        };
         Ok(Indexer::on_main_thread(SharedIndexer {
-            handler_threads: Mutex::new(HandlerThreads::main_only(chain_ids)),
+            handler_threads: Mutex::new(HandlerThreads::main_only()),
             rate_limits: RateLimits::default(),
             staging: Staging::new(storage.inner.schema.clone()),
             memory: None,
@@ -931,7 +921,7 @@ chains:
         let key = |byte: u8| vec![byte; 20];
         // Pool is contract 0 and Token contract 1: ids follow the names' order.
         let indexer = Indexer::on_main_thread(SharedIndexer {
-            handler_threads: Mutex::new(HandlerThreads::main_only(vec![1])),
+            handler_threads: Mutex::new(HandlerThreads::main_only()),
             rate_limits: RateLimits::default(),
             storage: None,
             staging: Staging::new(config.schema.clone()),

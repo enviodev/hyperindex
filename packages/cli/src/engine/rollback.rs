@@ -111,10 +111,11 @@ impl IndexerState {
             chain_state.invalidate_work_in_flight();
         }
         if self
+            .thread_plan
             .chain_move
             .is_some_and(|chain_move| rolled_back.contains(&chain_move.chain_index))
         {
-            self.chain_move = None;
+            self.thread_plan.chain_move = None;
         }
         // Settled here, or the rollback would count as a stall on fetching.
         let thread_index = self.handler_thread_of(chain_index);

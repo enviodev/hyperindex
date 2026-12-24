@@ -1206,8 +1206,8 @@ fn render_snapshot(b: &mut Builder, metrics: &Snapshot) {
 type Reading<T> = (&'static str, &'static str, fn(&T) -> f64);
 
 /// The `/metrics/runtime` body: the process's own readings, and every sample of
-/// a JavaScript thread under a `worker` label naming the chains it started with
-/// (`worker="1;137"`), or None for a run on one thread. The names are
+/// a JavaScript thread under a `worker` label with its number
+/// (`worker="2"`), or None for a run on one thread. The names are
 /// the ones prom-client's default collectors exposed, so existing dashboards
 /// keep working.
 pub(crate) fn render_runtime(samples: &[(Option<&str>, &RuntimeSample)]) -> String {

@@ -520,18 +520,16 @@ let run = async (
     )
 
     // The storage of each further handler thread, on the same indexer.
-    let {threadCount} = client->Indexer.planHandlerThreads(0.)
-    let threads = Array.fromInitializer(~length=threadCount - 1, index => {
+    let registeredEffects = await DeliveryLoop.registerEffects(~storage, ~effects=resolveEffects())
+    let {countAtStart} = client->Indexer.allowHandlerThreads(0.)
+    let threads = Array.fromInitializer(~length=countAtStart - 1, index => {
       let shared =
         Core.getAddon()->Indexer.openSharedRun(
-          client->Indexer.share(config.native, logger.output.native),
-          ~threadIndex=index + 1,
+          client->Indexer.share(config.native, logger.output.native, ~threadIndex=index + 1),
         )
       let indexer = shared->Indexer.sharedIndexer
       (indexer, indexer->makeStorage)
     })
-    client->Indexer.stopSharing
-    let registeredEffects = await DeliveryLoop.registerEffects(~storage, ~effects=resolveEffects())
     // The test may have started its teardown while the effects registered.
     throwIfClosing()
     let makeState = (~indexer, ~storage, ~isMainThread, ~scriptedSources) =>

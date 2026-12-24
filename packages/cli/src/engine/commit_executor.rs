@@ -158,7 +158,7 @@ impl Engine {
     }
 
     pub(super) fn tell_committed(&self, batch: CommittedBatch) {
-        self.hosts[batch.thread_index].tell(HostRequest::Committed {
+        self.host(batch.thread_index).tell(HostRequest::Committed {
             frontier: frontier_to_js(&batch.committed),
             written_blocks: batch
                 .written_blocks

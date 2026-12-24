@@ -1668,17 +1668,20 @@ describe("E2E rollback tests", () => {
         },
       ])
 
-      await sourceMock1337.expectBlockHashLookup({
-        blockNumbers: [103],
-        reply: [
-          // The block 103 is untouched so we can rollback to it
-          {blockNumber: 103, blockHash: "0x0103", blockTimestamp: 103},
-        ],
-      })
-
-      // Clean up pending calls from before rollback
-      await sourceMock100.drainPendingItemsQueries()
-      await sourceMock1337.drainPendingItemsQueries()
+      await sourceMock1337.expectBlockHashLookup(
+        {
+          blockNumbers: [103],
+          reply: [
+            // The block 103 is untouched so we can rollback to it
+            {blockNumber: 103, blockHash: "0x0103", blockTimestamp: 103},
+          ],
+        },
+        ~beforeReply=async () => {
+          // Clean up pending calls from before rollback
+          await sourceMock100.drainPendingItemsQueries()
+          await sourceMock1337.drainPendingItemsQueries()
+        },
+      )
 
       await indexer.getRollbackReadyPromise()
 
@@ -2177,17 +2180,20 @@ describe("E2E rollback tests", () => {
         },
       ])
 
-      await sourceMock1337.expectBlockHashLookup({
-        blockNumbers: [103],
-        reply: [
-          // The block 103 is untouched so we can rollback to it
-          {blockNumber: 103, blockHash: "0x0103", blockTimestamp: 103},
-        ],
-      })
-
-      // Clean up pending calls from before rollback
-      await sourceMock100.drainPendingItemsQueries()
-      await sourceMock1337.drainPendingItemsQueries()
+      await sourceMock1337.expectBlockHashLookup(
+        {
+          blockNumbers: [103],
+          reply: [
+            // The block 103 is untouched so we can rollback to it
+            {blockNumber: 103, blockHash: "0x0103", blockTimestamp: 103},
+          ],
+        },
+        ~beforeReply=async () => {
+          // Clean up pending calls from before rollback
+          await sourceMock100.drainPendingItemsQueries()
+          await sourceMock1337.drainPendingItemsQueries()
+        },
+      )
 
       await indexer.getRollbackReadyPromise()
 
@@ -2703,13 +2709,16 @@ describe("E2E rollback tests", () => {
       // getBlockHashes called with [102]: the only block stored in the
       // threshold below 103. It came back on the new fork, so the rollback
       // falls back to getHighestBlockBelowThreshold = 300 - 199 - 1 = 100.
-      await sourceMock1337.expectBlockHashLookup({
-        blockNumbers: [102],
-        reply: [{blockNumber: 102, blockHash: "0x102a", blockTimestamp: 102}],
-      })
-
-      // Clean up pending calls from before rollback
-      await sourceMock100.drainPendingItemsQueries()
+      await sourceMock1337.expectBlockHashLookup(
+        {
+          blockNumbers: [102],
+          reply: [{blockNumber: 102, blockHash: "0x102a", blockTimestamp: 102}],
+        },
+        ~beforeReply=async () => {
+          // Clean up pending calls from before rollback
+          await sourceMock100.drainPendingItemsQueries()
+        },
+      )
 
       await indexer.getRollbackReadyPromise()
 
@@ -2858,11 +2867,16 @@ describe("E2E rollback tests", () => {
           }),
         },
       ])
-      await sourceMock1337.expectBlockHashLookup({
-        blockNumbers: [102],
-        reply: [{blockNumber: 102, blockHash: "0x102a", blockTimestamp: 102}],
-      })
-      await sourceMock100.drainPendingItemsQueries()
+      await sourceMock1337.expectBlockHashLookup(
+        {
+          blockNumbers: [102],
+          reply: [{blockNumber: 102, blockHash: "0x102a", blockTimestamp: 102}],
+        },
+        ~beforeReply=async () => {
+          // Clean up pending calls from before rollback
+          await sourceMock100.drainPendingItemsQueries()
+        },
+      )
       await indexer.getRollbackReadyPromise()
 
       // A batch that moves only chain 1337, held in its handler while the
@@ -3224,19 +3238,22 @@ describe("E2E rollback tests", () => {
       ])
 
       // Rollback to block 112
-      await sourceMock.expectBlockHashLookup({
-        blockNumbers: [101, 103, 104, 106, 112],
-        reply: [
-          {blockNumber: 101, blockHash: "0x0101", blockTimestamp: 100},
-          {blockNumber: 103, blockHash: "0x0103", blockTimestamp: 100},
-          {blockNumber: 104, blockHash: "0x0104", blockTimestamp: 100},
-          {blockNumber: 106, blockHash: "0x0106", blockTimestamp: 100},
-          {blockNumber: 112, blockHash: "0x0112", blockTimestamp: 100},
-        ],
-      })
-
-      // Clean up pending calls from before rollback
-      await sourceMock.drainPendingItemsQueries()
+      await sourceMock.expectBlockHashLookup(
+        {
+          blockNumbers: [101, 103, 104, 106, 112],
+          reply: [
+            {blockNumber: 101, blockHash: "0x0101", blockTimestamp: 100},
+            {blockNumber: 103, blockHash: "0x0103", blockTimestamp: 100},
+            {blockNumber: 104, blockHash: "0x0104", blockTimestamp: 100},
+            {blockNumber: 106, blockHash: "0x0106", blockTimestamp: 100},
+            {blockNumber: 112, blockHash: "0x0112", blockTimestamp: 100},
+          ],
+        },
+        ~beforeReply=async () => {
+          // Clean up pending calls from before rollback
+          await sourceMock.drainPendingItemsQueries()
+        },
+      )
 
       await indexer.getRollbackReadyPromise()
 
@@ -3336,20 +3353,23 @@ describe("E2E rollback tests", () => {
 
       // Stored checkpoints below reorgBlockNumber(118): [103, 106, 112, 115]
       // All searched blocks are valid, so the reorg is shallow (only block 118).
-      await sourceMock.expectBlockHashLookup({
-        blockNumbers: [101, 103, 104, 106, 112, 115],
-        reply: [
-          {blockNumber: 101, blockHash: "0x0101", blockTimestamp: 100},
-          {blockNumber: 103, blockHash: "0x0103", blockTimestamp: 100},
-          {blockNumber: 104, blockHash: "0x0104", blockTimestamp: 100},
-          {blockNumber: 106, blockHash: "0x0106", blockTimestamp: 100},
-          {blockNumber: 112, blockHash: "0x0112", blockTimestamp: 100},
-          {blockNumber: 115, blockHash: "0x0115", blockTimestamp: 100},
-        ],
-      })
-
-      // Clean up pending calls from before rollback
-      await sourceMock.drainPendingItemsQueries()
+      await sourceMock.expectBlockHashLookup(
+        {
+          blockNumbers: [101, 103, 104, 106, 112, 115],
+          reply: [
+            {blockNumber: 101, blockHash: "0x0101", blockTimestamp: 100},
+            {blockNumber: 103, blockHash: "0x0103", blockTimestamp: 100},
+            {blockNumber: 104, blockHash: "0x0104", blockTimestamp: 100},
+            {blockNumber: 106, blockHash: "0x0106", blockTimestamp: 100},
+            {blockNumber: 112, blockHash: "0x0112", blockTimestamp: 100},
+            {blockNumber: 115, blockHash: "0x0115", blockTimestamp: 100},
+          ],
+        },
+        ~beforeReply=async () => {
+          // Clean up pending calls from before rollback
+          await sourceMock.drainPendingItemsQueries()
+        },
+      )
 
       await indexer.getRollbackReadyPromise()
 
@@ -3652,10 +3672,17 @@ describe("E2E rollback tests", () => {
         {partitionId: "0", reply: LeavePending},
       ])
 
-      await sourceMock1337.expectBlockHashLookup({
-        blockNumbers: [103],
-        reply: [{blockNumber: 103, blockHash: "0x0103", blockTimestamp: 103}],
-      })
+      await sourceMock1337.expectBlockHashLookup(
+        {
+          blockNumbers: [103],
+          reply: [{blockNumber: 103, blockHash: "0x0103", blockTimestamp: 103}],
+        },
+        ~beforeReply=async () => {
+          // Clean up pending calls from before rollback
+          await sourceMock100.drainPendingItemsQueries()
+          await sourceMock1337.drainPendingItemsQueries()
+        },
+      )
 
       // Let the rollback proceed to the flush of the stalled write, then
       // release it. If the rollback read the progress diff before flushing,
@@ -3665,10 +3692,6 @@ describe("E2E rollback tests", () => {
       await indexer.advanceTime(0)
       resolveStall.contents()
       stallWriteBatch := None
-
-      // Clean up pending calls from before rollback
-      await sourceMock100.drainPendingItemsQueries()
-      await sourceMock1337.drainPendingItemsQueries()
 
       await indexer.getRollbackReadyPromise()
 

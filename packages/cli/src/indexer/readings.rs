@@ -13,7 +13,7 @@ use super::metrics::{
 };
 use crate::clock::Clock;
 use crate::engine::Engine;
-use crate::engine::host::{Host, HostAnswer, HostRequest, Stopped};
+use crate::engine::host::{HostAnswer, HostRequest, Stopped};
 use crate::engine::state::{ChainState, IndexerState};
 use crate::fetching::chain::Chain;
 use crate::js_number::u64_to_js;
@@ -156,7 +156,8 @@ impl Readings {
     }
 
     /// The `/metrics/runtime` body: the Node runtime of the process, each
-    /// handler thread's under a `worker` label while there are several.
+    /// handler thread's under a `worker` label with its number while there are
+    /// several.
     pub(crate) async fn render_runtime_metrics(&self) -> String {
         let Phase::Indexing(indexing) = self.phase() else {
             return metrics::render_runtime(&[]);
@@ -164,13 +165,7 @@ impl Readings {
         let samples = indexing.runtime_samples().await.unwrap_or_default();
         let workers: Vec<Option<String>> = samples
             .iter()
-            .map(|(host, _)| {
-                (samples.len() > 1).then(|| {
-                    let chain_ids: Vec<String> =
-                        host.chain_ids.iter().map(u64::to_string).collect();
-                    chain_ids.join(";")
-                })
-            })
+            .map(|(thread_index, _)| (samples.len() > 1).then(|| (thread_index + 1).to_string()))
             .collect();
         metrics::render_runtime(
             &workers
@@ -201,14 +196,13 @@ impl Indexing {
 
     /// The sample of each handler thread that still runs, the main thread's
     /// first. None once the run has stopped.
-    async fn runtime_samples(&self) -> Option<Vec<(&Host, RuntimeSample)>> {
+    async fn runtime_samples(&self) -> Option<Vec<(usize, RuntimeSample)>> {
         let answers = self.ask_hosts(true).await?;
         Some(
-            self.engine
-                .hosts
-                .iter()
-                .zip(answers)
-                .filter_map(|(host, (_, sample))| Some((host, sample?)))
+            answers
+                .into_iter()
+                .enumerate()
+                .filter_map(|(thread_index, (_, sample))| Some((thread_index, sample?)))
                 .collect(),
         )
     }
@@ -216,7 +210,7 @@ impl Indexing {
     /// Sampling the runtime resets the event loop histogram, so only a
     /// runtime scrape asks for it. A thread that ended has no sample.
     async fn ask_hosts(&self, runtime: bool) -> Option<Vec<(HostCounters, Option<RuntimeSample>)>> {
-        let asked = self.engine.hosts.iter().map(|host| async move {
+        let asked = self.engine.hosts().into_iter().map(|host| async move {
             let answer = host
                 .ask(|request| HostRequest::ReportMetrics { request, runtime })
                 .await;
