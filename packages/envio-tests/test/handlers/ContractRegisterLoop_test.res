@@ -148,6 +148,7 @@ describe("contractRegister loop", () => {
       ])
       // Real time: the held contractRegister runs off the clock.
       await Scenario.waitUntil(() => gate.entered.contents > 0, ~message="the contractRegister")
+      sourceMock.reorg(~fromBlock=620)
       await sourceMock.expectItemsQueries([
         {
           partitionId: "0",
@@ -155,14 +156,10 @@ describe("contractRegister loop", () => {
           reply: Respond({
             items: [],
             latestFetchedBlockNumber: 700,
-            prevRangeLastBlock: {blockNumber: 650, blockHash: "0x650a"},
           }),
         },
       ])
-      await sourceMock.expectBlockHashLookup({
-        blockNumbers: [620],
-        reply: [{blockNumber: 620, blockHash: "0x620a", blockTimestamp: 620}],
-      })
+      await sourceMock.expectBlockHashLookup({fromBlock: 500, toBlock: 649})
       await indexer.getRollbackReadyPromise()
       gate.release()
       await sourceMock.drainPendingItemsQueries()
@@ -201,6 +198,7 @@ describe("contractRegister loop", () => {
       ])
       // Real time: the held contractRegister runs off the clock.
       await Scenario.waitUntil(() => gate.entered.contents > 1, ~message="the contractRegister")
+      sourceMock.reorg(~fromBlock=551)
       await sourceMock.expectItemsQueries([
         {
           partitionId: "0",
@@ -208,7 +206,6 @@ describe("contractRegister loop", () => {
           reply: Respond({
             items: [],
             latestFetchedBlockNumber: 700,
-            prevRangeLastBlock: {blockNumber: 650, blockHash: "0x650a"},
           }),
         },
       ])
@@ -220,13 +217,7 @@ describe("contractRegister loop", () => {
         () => !indexer.isRegisteringContracts(),
         ~message="the contractRegister run to end",
       )
-      await sourceMock.expectBlockHashLookup({
-        blockNumbers: [550, 620],
-        reply: [
-          {blockNumber: 550, blockHash: "0x550", blockTimestamp: 550},
-          {blockNumber: 620, blockHash: "0x620a", blockTimestamp: 620},
-        ],
-      })
+      await sourceMock.expectBlockHashLookup({fromBlock: 500, toBlock: 649})
       await indexer.getRollbackReadyPromise()
       await sourceMock.drainPendingItemsQueries()
       await sourceMock.expectItemsQueries([
@@ -426,6 +417,7 @@ describe("contractRegister loop", () => {
       ])
       // Real time: the held contractRegister runs off the clock.
       await Scenario.waitUntil(() => gate.entered.contents > 0, ~message="the contractRegister")
+      sourceMock.reorg(~fromBlock=651)
       await sourceMock.expectItemsQueries([
         {
           partitionId: "0",
@@ -433,7 +425,6 @@ describe("contractRegister loop", () => {
           reply: Respond({
             items: [],
             latestFetchedBlockNumber: 750,
-            prevRangeLastBlock: {blockNumber: 700, blockHash: "0x700a"},
           }),
         },
         {partitionId: "0", reply: LeavePending},
@@ -446,14 +437,7 @@ describe("contractRegister loop", () => {
         () => !indexer.isRegisteringContracts(),
         ~message="the contractRegister run to end",
       )
-      await sourceMock.expectBlockHashLookup({
-        blockNumbers: [550, 650, 660],
-        reply: [
-          {blockNumber: 550, blockHash: "0x550", blockTimestamp: 550},
-          {blockNumber: 650, blockHash: "0x650", blockTimestamp: 650},
-          {blockNumber: 660, blockHash: "0x660a", blockTimestamp: 660},
-        ],
-      })
+      await sourceMock.expectBlockHashLookup({fromBlock: 500, toBlock: 699})
       await indexer.getRollbackReadyPromise()
       await sourceMock.drainPendingItemsQueries()
       await sourceMock.expectItemsQueries([

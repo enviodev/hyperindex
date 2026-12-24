@@ -244,8 +244,8 @@ describe("A chain with no reorg depth keeps no history", () => {
 
       t.expect(
         await checkpointChains(indexer),
-        ~message="Only the chain a rollback can reach gets checkpoints",
-      ).toEqual([100, 100])
+        ~message="Only the chain a rollback can reach gets checkpoints: one per block, 101 to 300",
+      ).toEqual(Array.make(~length=200, 100))
     },
   )
 })
