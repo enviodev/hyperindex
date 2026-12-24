@@ -493,7 +493,7 @@ export class Console {
       if (navigator.clipboard) this.button(context, "PASTE", () => void navigator.clipboard.readText().then((text) => this.paste(text), () => (this.problem = "The browser won't let me see what you copied. Type it, or pick one below.")), { x: LEFT, y: this.y + 70, width: 200, numbered: false });
       this.button(context, "LOOK IT UP", () => void this.lookUp(1, this.address), { x: LEFT + 220, y: this.y + 70, width: 260, numbered: false, dim: !this.address });
       this.y += 146;
-      for (const [i, preset] of PRESETS.entries()) this.button(context, preset.label, () => void this.lookUp(preset.chainId, preset.address), { x: LEFT + (i % 2) * 456, y: this.y + Math.floor(i / 2) * 72, width: 444, numbered: false });
+      for (const [i, preset] of PRESETS.entries()) this.button(context, preset.label, () => void this.lookUp(preset.chainId, preset.address), { x: LEFT + (i % 3) * 303, y: this.y + Math.floor(i / 3) * 71, width: 294, numbered: false });
     }
     if (this.problem) {
       this.y = 610;

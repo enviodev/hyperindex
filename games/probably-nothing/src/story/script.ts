@@ -643,7 +643,7 @@ export const BARKS: Record<string, Line[]> = {
   whale: [["gm9", "That's a whale. Somebody moving a great deal of money. Don't make eye contact. Don't copy what it does."]],
   approval: [["gm9", "An unlimited approval. That's telling a machine to take as much as it likes. Somebody clicked that to save time."]],
   deploy: [["gm9", "A new contract. A little machine, fresh out of the box. Hopeful. Nobody's checked it yet."]],
-  missed: [["gm9", "You're going past a lot of people."]],
+  tug: [["gm9", "You can't take that. It's already happened."]],
   brake: [["gm9", "Brake's on. Take your time. None of it can be changed anyway."]],
   resumed: [["gm9", "Off we go."]],
   gap: [["gm9", "There's a crack in that wall. There's a house out there, in the sun. I can see the same one from my desk. Probably nothing."]],

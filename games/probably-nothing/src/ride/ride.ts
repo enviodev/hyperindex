@@ -254,6 +254,7 @@ export class Ride implements Place {
     this.physics = new Physics({ floorY: 0, halfWidth: tunnel.style.wall, limit: gfx.quality === "low" || input.usesTouch ? 12 : 24 });
     this.physics.onImpact = ({ object, body }, speed) => audio.impact(body.mass, speed, object.userData["madeOf"], body.position.x / 4);
     this.shelves = new Shelves({ scene, tunnel, hands });
+    this.shelves.onTug = () => this.bark("tug");
     this.quests = new Quests({ stage: { hands, talk, brakes: this.brakes, slip: aboard.slip }, wagon: this, jobs, remembers: services.save });
     const { onFinished } = this.quests;
     this.quests.onFinished = (job, byHand) => {
@@ -637,7 +638,6 @@ export class Ride implements Place {
       while (this.lines[0] && this.lines[0].hall <= index) void talk.say(this.lines.shift()!.lines);
       if (index >= DUCK_LANDS_IN) this.aboard.duck.land();
       this.setPiece.enter?.(this, this.hall);
-      if (index === 14 && this.result.read < 12 && this.result.records > 60) this.bark("missed");
     }
     for (const spot of this.spots) spot.update(this, dt);
     this.setPiece.update?.(this, dt);

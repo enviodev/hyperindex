@@ -9,7 +9,7 @@ import type { IndexerSpec } from "../shared/types.ts";
 import { Forge } from "../server/forge.ts";
 import { research, type Research } from "../server/dyor.ts";
 import { chainHeight } from "../server/hypersync.ts";
-import { MORE_PRESETS, PRESETS, researchSpec } from "../shared/presets.ts";
+import { PRESETS, researchSpec } from "../shared/presets.ts";
 import { recordRun } from "./recorder.ts";
 
 const FOLLOW_HEAD_MILLISECONDS = 150_000;
@@ -42,7 +42,7 @@ for (const chapter of CHAPTERS) {
 const RESEARCH_FILE = "public/data/research.json";
 const known: Research[] = existsSync(RESEARCH_FILE) ? JSON.parse(readFileSync(RESEARCH_FILE, "utf8")) : [];
 const found: Research[] = [];
-for (const preset of [...PRESETS, ...MORE_PRESETS]) {
+for (const preset of PRESETS) {
   const before = known.find(({ chainId, address }) => chainId === preset.chainId && address === preset.address);
   const looksAgain = only.size === 0 || (only.has("dyor") && !before);
   if (before || looksAgain) found.push(looksAgain ? await research(preset.chainId, preset.address) : before!);
