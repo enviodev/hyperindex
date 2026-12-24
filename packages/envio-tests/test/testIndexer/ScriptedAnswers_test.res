@@ -65,8 +65,7 @@ let reorgSources: array<Scenario.sourceMock> = [
   {chain: 1, methods: [#getHeightOrThrow, #getItemsOrThrow, #getBlockHashes]},
 ]
 
-// Stops at block 200 on the way to the head, so the rollback has a stored block
-// inside the reorg threshold to look up, then reports block 300 re-orged.
+// Reads up to the head, then finds block 300 reorged by the query above it.
 let reorgAtHead = async (~indexer: IndexerRunner.t, ~mock: ScriptedSource.t) => {
   mock.resolveGetHeightOrThrow(300)
   await mock.expectItemsQueries([
@@ -81,13 +80,13 @@ let reorgAtHead = async (~indexer: IndexerRunner.t, ~mock: ScriptedSource.t) => 
   ])
   await indexer.getBatchWritePromise()
   mock.resolveGetHeightOrThrow(301)
+  mock.reorg(~fromBlock=201)
   await mock.expectItemsQueries([
     {
       fromBlock: 301,
       reply: Respond({
         items: [],
         latestFetchedBlockNumber: 301,
-        prevRangeLastBlock: {blockNumber: 300, blockHash: "0x300a"},
       }),
     },
   ])
@@ -822,14 +821,14 @@ describe("ScriptedSource.expectNewHeightCalls", () => {
 
 describe("ScriptedSource.expectBlockHashLookup", () => {
   reorgScenario->Scenario.it(
-    "waits for the rollback's lookup and replies with the hashes it gives",
+    "waits for the rollback's lookup and replies with the hashes of the source's chain",
     ~sources=reorgSources,
     async (~t, ~indexer, ~source) => {
       let mock = source(1)
       await reorgAtHead(~indexer, ~mock)
       await mock.expectBlockHashLookup({
-        blockNumbers: [200],
-        reply: [{blockNumber: 200, blockHash: "0x200", blockTimestamp: 200}],
+        fromBlock: 102,
+        toBlock: 299,
       })
       await mock.expectItemsQueries([
         {
@@ -854,16 +853,16 @@ describe("ScriptedSource.expectBlockHashLookup", () => {
       t.expect(
         await failureOf(
           mock.expectBlockHashLookup({
-            blockNumbers: [100],
-            reply: [{blockNumber: 100, blockHash: "0x100", blockTimestamp: 100}],
+            fromBlock: 100,
+            toBlock: 100,
           }),
         ),
       ).toEqual(
-        Some(`expectBlockHashLookup expected a lookup of [100], but the pending lookup asks for [200]`),
+        Some(`expectBlockHashLookup expected a lookup of [100], but the pending lookup asks for [102..299]`),
       )
       await mock.expectBlockHashLookup({
-        blockNumbers: [200],
-        reply: [{blockNumber: 200, blockHash: "0x200", blockTimestamp: 200}],
+        fromBlock: 102,
+        toBlock: 299,
       })
       await mock.expectItemsQueries([
         {fromBlock: 201, reply: Respond({items: [], latestFetchedBlockNumber: 301})},
@@ -882,14 +881,14 @@ describe("ScriptedSource.expectBlockHashLookup", () => {
         await failureOf(
           mock.expectBlockHashLookup(
             {
-              blockNumbers: [200],
-              reply: [{blockNumber: 200, blockHash: "0x200", blockTimestamp: 200}],
+              fromBlock: 102,
+              toBlock: 299,
             },
             ~within=50.,
           ),
         ),
       ).toEqual(
-        Some(`expectBlockHashLookup timed out waiting for a lookup of [200]. No lookup is pending.`),
+        Some(`expectBlockHashLookup timed out waiting for a lookup of [102..299]. No lookup is pending.`),
       )
       await mock.respondUpTo(300)
       await indexer.getBatchWritePromise()
@@ -933,7 +932,7 @@ Give each query its own entry, told apart by partitionId:
     let mock = ScriptedSource.make([#getBlockHashes])
     let lookUp = mock.arrive.blockHashLookup
     lookUp([10])
-    let expectation = mock.expectBlockHashLookup({blockNumbers: [10], reply: []})
+    let expectation = mock.expectBlockHashLookup({fromBlock: 10, toBlock: 10})
     lookUp([20])
     t.expect(await failureOf(expectation)).toEqual(
       Some("expectBlockHashLookup can't tell which of 2 pending lookups to answer: [10], [20]"),

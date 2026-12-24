@@ -65,26 +65,25 @@ describe("A query in flight when a rollback lands", () => {
       await second.expectItemsQueries([{fromBlock: 301, retryCount: 0, reply: failWithBackoff}])
 
       first.resolveGetHeightOrThrow(301)
+      first.reorg(~fromBlock=101)
       await first.expectItemsQueries([
         {
           fromBlock: 301,
           reply: Respond({
             items: [],
             latestFetchedBlockNumber: 301,
-            prevRangeLastBlock: {blockNumber: 300, blockHash: "0x300a"},
           }),
         },
       ])
-      await Scenario.driveRollback(~indexer, ~source=first, ~validUpTo=100)
+      await Scenario.driveRollback(~indexer, ~source=first)
       await indexer.waitUntilIdle()
 
       await indexer.advanceTime(5000)
       await indexer.waitUntilIdle()
-      // Block 101 is the second chain's last checkpoint the rollback keeps.
       t.expect(
         second.pendingItemsQueries->Array.map(({fromBlock, retryCount}) => (fromBlock, retryCount)),
         ~message="only the query planned after the rollback is left to fetch",
-      ).toEqual([(102, 0)])
+      ).toEqual([(101, 0)])
     },
   )
 })

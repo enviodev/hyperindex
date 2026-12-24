@@ -1,7 +1,6 @@
 //! Where each chain's written checkpoints stand inside the reorg window. The
 //! write hands checkpoint ids out; processing only tracks the ones it
-//! committed, to tell a prune how far back it may go and a rollback where the
-//! chain stops.
+//! committed, to tell a prune how far back it may go.
 
 /// One chain's share of the checkpoints a write committed, as columns of the
 /// same length.
@@ -19,7 +18,8 @@ impl WrittenOnChain {
 }
 
 /// The checkpoints a chain still has inside the reorg window, tracked in
-/// memory: cheap here, while a database would have to scan for them.
+/// memory: cheap here, while a database would have to scan for them. It is
+/// what tells a prune how far back it may go.
 #[derive(Clone, Debug)]
 pub(crate) struct SafeCheckpointTracking {
     checkpoint_ids: Vec<i64>,
@@ -59,10 +59,6 @@ impl SafeCheckpointTracking {
             Some(offset) => Some(self.checkpoint_ids[offset]),
             None => self.checkpoint_ids.last().copied(),
         }
-    }
-
-    pub(crate) fn last_block(&self) -> Option<i64> {
-        self.checkpoint_block_numbers.last().copied()
     }
 
     /// Takes in the checkpoints a write committed for this chain, in id order,

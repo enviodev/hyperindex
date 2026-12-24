@@ -117,12 +117,12 @@ describe("Block number limit", () => {
       ])
       // Block 2147483500 is within the reorg depth of the reported height, so
       // its hash is compared.
+      sync.reorg(~fromBlock=2147483500)
       await sync.expectItemsQueries([
         {
           fromBlock: 2147483501,
           reply: Respond({
             items: [],
-            prevRangeLastBlock: {blockNumber: 2147483500, blockHash: "0x2147483500a"},
             knownHeight: 2147483648.->(Utils.magic: float => int),
           }),
         },
