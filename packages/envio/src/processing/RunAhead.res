@@ -10,23 +10,16 @@ type chunk = {
   number: int,
   chainId: ChainId.t,
   items: array<Internal.item>,
-  events: array<HandlerEvent.t>,
+  events: array<HandlerAttempt.event>,
   // The events before it ran.
   mutable next: int,
 }
 
-type batch = {events: array<HandlerEvent.t>, loader: RowsLoader.t}
-
-type running = {
-  attempt: HandlerAttempt.t,
-  ahead: HandlerAttempt.ahead,
-}
+type batch = {events: array<HandlerAttempt.event>, loader: RowsLoader.t}
 
 type t = {
   runtime: HandlerRuntime.t,
   rows: RowsAhead.t,
-  // Until the front gets to their events.
-  runs: Map.t<HandlerEvent.t, running>,
   // The running batch, None between two.
   mutable batch: option<batch>,
   // In the order they arrived. The chunks of a chain follow each other.
@@ -36,6 +29,8 @@ type t = {
   // The front waits.
   mutable isFrontWaiting: bool,
   mutable isSliceAsked: bool,
+  // Memory has room for the rows of more events.
+  mutable hasRoom: bool,
   // Where filters asked for ahead of their batch are read into.
   mutable filters: RowsLoader.t,
   mutable nextPosition: float,
@@ -51,36 +46,39 @@ let make = (runtime: HandlerRuntime.t): t => {
   {
     runtime,
     rows,
-    runs: Map.make(),
     batch: None,
     chunks: [],
     nextInBatch: 0,
     isFrontWaiting: false,
     isSliceAsked: false,
-    filters: RowsLoader.make(~hostState, ~rowsAhead=rows),
+    hasRoom: true,
+    filters: RowsLoader.make(~hostState),
     nextPosition: 0.,
   }
 }
 
-let makeEvent = (window: t, ~subject, ~stat) => {
+let makeEvent = (window: t, ~subject, ~depth) => {
   let position = window.nextPosition
   window.nextPosition = position +. 1.
-  HandlerEvent.make(~subject, ~stat, ~position)
+  HandlerEvent.make(~subject, ~depth, ~position)
 }
 
 // The events the items have handlers for.
-let eventsOf = (window: t, items) =>
-  items->Array.filterMap(item =>
-    item->HandlerRuntime.hasHandler
-      ? Some(
-          window->makeEvent(~subject=Item(item), ~stat=window.runtime->HandlerRuntime.statOf(item)),
-        )
-      : None
+let eventsOf = (window: t, items) => {
+  let events = []
+  items->Array.forEach(item =>
+    if item->HandlerRuntime.hasHandler {
+      let depth = window.runtime->HandlerRuntime.depthOf(item)
+      events->Array.push(window->makeEvent(~subject=Item(item), ~depth=Some(depth)))->ignore
+    }
   )
+  events
+}
 
-let run = async (window: t, event: HandlerEvent.t, run: RunScope.handlerRun) => {
-  let timerRef = event.stat->Option.map(HostState.startPreloadHandler)
-  // Whatever fails it is for the run at the front to meet, and report.
+// Whatever fails the run is for the one at the front to meet, and report.
+let runToEnd = async (window: t, event: HandlerAttempt.event, run: RunScope.handlerRun, ahead) => {
+  let {stat} = event.depth->Option.getUnsafe
+  let timerRef = stat->Option.map(HostState.startPreloadHandler)
   try await RunScope.enter(
     Handler(run),
     HandlerRuntime.invoke,
@@ -89,24 +87,50 @@ let run = async (window: t, event: HandlerEvent.t, run: RunScope.handlerRun) => 
   ) catch {
   | _ => ()
   }
-  switch (event.stat, timerRef) {
+  switch (stat, timerRef) {
   | (Some(stat), Some(timerRef)) => stat->HostState.endPreloadHandler(timerRef)
   | _ => ()
   }
+  run.attempt->HandlerAttempt.noteOwnWaits(ahead)
+  event.depth->Option.forEach(RunDepth.noteEnd)
   run.isResolved = true
   event.hasFinishedRun = true
   event.ahead = Null.null
 }
 
-let start = (window: t, event: HandlerEvent.t, ~loader) => {
-  let ahead: HandlerAttempt.ahead = {
-    rows: window.rows,
-    filters: loader->Option.getOr(window.filters),
-    isBatchRunning: loader !== None,
+let makeAhead = (window: t, ~stopAt, ~isShared, ~loader): HandlerAttempt.ahead => {
+  rows: window.rows,
+  filters: loader->Option.getOr(window.filters),
+  isBatchRunning: loader !== None,
+  isShared,
+  stopAt,
+  go: 0,
+  isInGo: false,
+  isStopped: false,
+  openWaits: 0,
+  turn: window.rows.turn,
+}
+
+// Whatever fails a run that is to stop is for the front to meet too.
+let invokeToStop = (runtime, subject) =>
+  try runtime
+  ->HandlerRuntime.invoke(subject)
+  ->HandlerAttempt.onSettled(ignore, ignore)
+  ->ignore catch {
+  | _ => ()
   }
+
+// Starts a run that goes further than its first go.
+let start = (window: t, event: HandlerAttempt.event, ~stopAt, ~loader) => {
+  let ahead = window->makeAhead(~stopAt, ~isShared=false, ~loader)
   let attempt = HandlerAttempt.make(~event, ~kind=Ahead(ahead))
-  window.runs->Map.set(event, {attempt, ahead})
-  event.ahead = window->run(event, window.runtime->HandlerRuntime.makeRun(attempt))->Null.make
+  let run = window.runtime->HandlerRuntime.makeRun(attempt)
+  if stopAt === RunDepth.toEnd {
+    event.run = attempt->Null.make
+    event.ahead = window->runToEnd(event, run, ahead)->Null.make
+  } else {
+    RunScope.enter(Handler(run), invokeToStop, window.runtime, event.subject)
+  }
 }
 
 // Whether JavaScript has nothing to do at the front.
@@ -114,41 +138,88 @@ let isIdle = (window: t) =>
   (window.isFrontWaiting || window.batch === None) &&
     !(window.runtime.params.hostState->HostState.isStopped)
 
+type shared = {
+  run: RunScope.handlerRun,
+  ahead: HandlerAttempt.ahead,
+  next: int,
+  loader: option<RowsLoader.t>,
+}
+
 let rec runSlice = (window: t) =>
-  if window->isIdle {
+  if window->isIdle && window.hasRoom {
+    window.rows.turn = window.rows.turn + 1
     let clock = window.runtime.params.hostState->HostState.clock
     let startedAt = clock->Clock.readTimeRef
+    let lastAt = ref(startedAt)
     let left = ref(maxRunsPerSlice)
     let isOver = ref(false)
     // Runs the events from `next` on until the slice is over, and returns where
-    // it got to.
-    let runFrom = (events: array<HandlerEvent.t>, ~next, ~loader) => {
-      let at = ref(next)
+    // it got to. Entered with the run that those that stop at their first go share.
+    let runFrom = (shared: shared, events: array<HandlerAttempt.event>) => {
+      let {run, ahead} = shared
+      let at = ref(shared.next)
       while !isOver.contents && at.contents < events->Array.length {
         let event = events->Array.getUnsafe(at.contents)
         at := at.contents + 1
         if !event.hasRun {
-          window->start(event, ~loader)
-          left := left.contents - 1
-          isOver := left.contents === 0 || clock->Clock.secondsSince(startedAt) >= maxSliceSeconds
+          switch event.depth {
+          | Some({stat} as depth) =>
+            let stopAt = depth->RunDepth.nextStop
+            if stopAt > 0 {
+              if stopAt === 1 {
+                run.attempt->HandlerAttempt.startShared(ahead, event)
+                run.subject = event.subject
+                invokeToStop(window.runtime, event.subject)
+              } else {
+                window->start(event, ~stopAt, ~loader=shared.loader)
+              }
+              let at = clock->Clock.readTimeRef
+              if stopAt !== RunDepth.toEnd {
+                stat->Option.forEach(stat =>
+                  stat->HostState.recordPreload(
+                    ~duration=Clock.secondsBetween(~from=lastAt.contents, ~to=at),
+                  )
+                )
+              }
+              lastAt := at
+              left := left.contents - 1
+              isOver :=
+                left.contents === 0 ||
+                  Clock.secondsBetween(~from=startedAt, ~to=at) >= maxSliceSeconds
+            }
+          | None => ()
+          }
         }
       }
+      ahead.isStopped = true
+      run.attempt.isAborted = true
       at.contents
     }
+    let runEvents = (events: array<HandlerAttempt.event>, ~next, ~loader) =>
+      switch events->Array.get(next) {
+      | Some(event) =>
+        let ahead = window->makeAhead(~stopAt=1, ~isShared=true, ~loader)
+        let hasRun = event.hasRun
+        let attempt = HandlerAttempt.make(~event, ~kind=Ahead(ahead))
+        event.hasRun = hasRun
+        let run = window.runtime->HandlerRuntime.makeRun(attempt)
+        RunScope.enter(Handler(run), runFrom, {run, ahead, next, loader}, events)
+      | None => next
+      }
     switch window.batch {
     | Some({events, loader}) =>
-      window.nextInBatch = events->runFrom(~next=window.nextInBatch, ~loader=Some(loader))
+      window.nextInBatch = events->runEvents(~next=window.nextInBatch, ~loader=Some(loader))
       loader->RowsLoader.sendAhead
     | None => ()
     }
     window.chunks->Array.forEach(chunk =>
       if !isOver.contents {
-        chunk.next = chunk.events->runFrom(~next=chunk.next, ~loader=None)
+        chunk.next = chunk.events->runEvents(~next=chunk.next, ~loader=None)
       }
     )
     window.filters->RowsLoader.sendAhead
-    window.rows->RowsAhead.sendCollected
-    if isOver.contents {
+    window.hasRoom = window.rows->RowsAhead.handOver(~isIdle=!isOver.contents)
+    if isOver.contents && window.hasRoom {
       window->askSlice
     }
   }
@@ -163,26 +234,26 @@ and askSlice = (window: t) =>
   }
 
 // The front got past the event's run ahead: none of it is of use any more.
-let forget = (window: t, event: HandlerEvent.t) =>
-  switch window.runs->Map.get(event) {
-  | Some({attempt}) =>
-    window.runs->Map.delete(event)->ignore
+let forget = (window: t, event: HandlerAttempt.event) =>
+  switch event.run->Null.toOption {
+  | Some(attempt) =>
+    event.run = Null.null
     attempt->HandlerAttempt.setAside
-    attempt.writes->HandlerAttempt.forEach(({entityConfig, changes}) =>
-      switch event.subject {
-      | Item(item) =>
-        let scope = entityConfig->InMemoryStore.entityScope(~chainId=item->Internal.getItemChainId)
-        changes->Utils.Map.forEach((_, entityKey) =>
-          window.rows->RowsAhead.forgetChange(
+    switch (attempt.writes->Null.toOption, event.subject) {
+    | (Some(writes), Item(item)) =>
+      let chainId = item->Internal.getItemChainId
+      writes->Array.forEach(({entityConfig, changes}) => {
+        let table =
+          window.rows->RowsAhead.tableOf(
             ~entityConfig,
-            ~scope,
-            ~entityKey,
-            ~position=event.position,
+            ~scope=entityConfig->InMemoryStore.entityScope(~chainId),
           )
+        changes->Utils.Map.forEach((_, entityKey) =>
+          table->RowsAhead.forgetChange(~entityKey, ~position=event.position)
         )
-      | Rollback(_) => ()
-      }
-    )
+      })
+    | _ => ()
+    }
   | None => ()
   }
 
@@ -194,8 +265,8 @@ let drop = (window: t, isDropped: chunk => bool) => {
   window.chunks = kept
   dropped->Array.forEach(chunk => {
     chunk.events->Array.forEach(event => {
-      switch window.runs->Map.get(event) {
-      | Some({attempt}) => attempt.isAborted = true
+      switch event.run->Null.toOption {
+      | Some(attempt) => attempt.isAborted = true
       | None => ()
       }
       window->forget(event)
@@ -256,25 +327,26 @@ let startBatch = (window: t, events, ~loader: RowsLoader.t) => {
   let hostState = window.runtime.params.hostState
   window.batch = Some({events, loader})
   window.nextInBatch = 0
-  window.filters = RowsLoader.make(~hostState, ~rowsAhead=window.rows)
-  if window.runs->Map.size > 0 {
-    events->Array.forEach(event =>
-      switch window.runs->Map.get(event) {
-      | Some({ahead}) =>
-        ahead.filters = loader
-        ahead.isBatchRunning = true
-        event.askedFilters->HandlerAttempt.forEach(({entityConfig, scope, filter}) =>
-          loader->RowsLoader.bringFilterAhead(
-            ~table=hostState->InMemoryStore.getInMemTable(~entityConfig, ~scope),
-            filter,
-          )
-        )
-      | None => ()
-      }
+  window.filters = RowsLoader.make(~hostState)
+  events->Array.forEach(event => {
+    switch event.run->Null.toOption {
+    | Some({kind: Ahead(ahead)}) =>
+      ahead.filters = loader
+      ahead.isBatchRunning = true
+    | _ => ()
+    }
+    event.askedFilters->HandlerAttempt.forEach(({entityConfig, scope, filter}) =>
+      loader->RowsLoader.bringFilterAhead(
+        ~table=hostState->InMemoryStore.getInMemTable(~entityConfig, ~scope),
+        filter,
+      )
     )
-    loader->RowsLoader.sendAhead
-  }
+  })
+  loader->RowsLoader.sendAhead
 }
+
+// The front moved on, which may make room.
+let frontMoved = (window: t) => window.hasRoom = window.rows->RowsAhead.handOver(~isIdle=false)
 
 let endBatch = (window: t) => {
   window.batch = None

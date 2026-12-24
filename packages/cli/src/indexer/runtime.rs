@@ -20,7 +20,7 @@ use crate::engine::chain::{is_progress_in_reorg_threshold, log_notice};
 use crate::engine::checkpoints::SafeCheckpointTracking;
 use crate::engine::commits::{CheckpointIds, Sequence};
 use crate::engine::history::HistoryPolicy;
-use crate::engine::host::{Host, HostAnswer, HostRequest, RowsToRead, RuntimeActivity};
+use crate::engine::host::{Host, HostAnswer, HostRequest, RowsToRead, RuntimeActivity, WantedRows};
 use crate::engine::state::{ChainStart, ChainState};
 use crate::engine::{BATCHES_AHEAD, CommitSettings, Engine, EngineParts, ProcessingSettings};
 use crate::fetching::chain::Chain;
@@ -358,12 +358,19 @@ impl Indexer {
     }
 
     /// The row by id where memory knows it: undefined where only storage can
-    /// say, null where there is none, its values in field order otherwise.
+    /// say, null where there is none, its values in field order otherwise. Kept
+    /// until the front got to the event at `wanted_until`.
     #[napi(ts_return_type = "undefined | null | unknown[]")]
-    pub fn find_row(&self, entity: u32, chain_id: Option<i64>, id: String) -> napi::Result<JsTape> {
+    pub fn find_row(
+        &self,
+        entity: u32,
+        chain_id: Option<i64>,
+        id: String,
+        wanted_until: i64,
+    ) -> napi::Result<JsTape> {
         let chain_id = chain_id.map(chain_id_from_js).transpose()?;
         self.engine()?
-            .find_row(entity, chain_id, &id)
+            .find_row(entity, chain_id, &id, wanted_until.cast_unsigned())
             .map_err(to_napi)
     }
 
@@ -377,20 +384,20 @@ impl Indexer {
         Ok(())
     }
 
-    /// Reads the rows by id that runs ahead of the front ask for into memory,
-    /// where `findRow` finds them once a `RowsBrought` request names `read`.
-    /// Several can be asked for at once, and those of a lower `position` go first.
+    /// Hands over what a slice of runs ahead of the front wants in memory, where
+    /// `findRow` finds it once a `RowsBrought` request names its read. The front is
+    /// at the event at `front`. Whether there is room for more; with `is_idle`
+    /// there is nothing to run until some row is there.
     #[napi]
-    pub fn bring_rows(&self, read: u32, position: i64, rows: RowsToRead) -> napi::Result<()> {
-        self.engine()?
-            .want_rows(read, position.cast_unsigned(), rows)
-    }
-
-    /// The front waits for the rows asked for up to `position`.
-    #[napi]
-    pub fn hurry_rows(&self, position: i64) -> napi::Result<()> {
-        self.engine()?.hurry_rows(position.cast_unsigned());
-        Ok(())
+    pub fn look_ahead(
+        &self,
+        front: i64,
+        is_idle: bool,
+        wanted: Vec<WantedRows>,
+    ) -> napi::Result<bool> {
+        Ok(self
+            .engine()?
+            .look_ahead(front.cast_unsigned(), is_idle, wanted))
     }
 
     /// Answers the request `request` names. An error JavaScript ran into

@@ -6,7 +6,7 @@
 // The batch as handlers run it and its changes are staged, and its events.
 let toBatch = (state: HostState.t, ~window, batch: Runtime.batch): (
   Batch.t,
-  array<HandlerEvent.t>,
+  array<HandlerAttempt.event>,
 ) => {
   let items = []
   let events = []
@@ -52,7 +52,7 @@ let runBatch = async (state: HostState.t, ~window: RunAhead.t, ~batch: Runtime.b
   | Error(errHandler) =>
     state->HostState.errorExit(errHandler)
     None
-  | Ok(staged) => Some(Runtime.BatchDone({staged: staged}))
+  | Ok(staged) => Some(Runtime.BatchDone({staged, front: window.rows.front}))
   }
 }
 
@@ -212,9 +212,9 @@ let start = (state: HostState.t) => {
       // The stop that dropped the read already settled it.
       | None => ()
       }
-    | RowsBrought({reads, entity, ?chainId, ids, ?brought}) =>
+    | RowsBrought({reads, entity, ?chainId, ids, queries, ?brought}) =>
       switch brought {
-      | Some({count, time}) =>
+      | Some({count, time}) if ids > 0 =>
         let entityConfig =
           (state->HostState.config).userEntities
           ->Array.find(entityConfig => entityConfig.index === entity)
@@ -227,8 +227,9 @@ let start = (state: HostState.t) => {
           ~time,
           ~whereSize=ids,
           ~size=count,
+          ~queries,
         )
-      | None => ()
+      | Some(_) | None => ()
       }
       reads->Array.forEach(read =>
         switch state.awaitedBringing->Map.get(read) {

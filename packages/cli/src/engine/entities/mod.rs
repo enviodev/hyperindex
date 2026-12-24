@@ -110,6 +110,8 @@ struct Indexed<C> {
     is_asked: bool,
     /// It has a place in [`EntityRows::read_order`].
     is_queued: bool,
+    /// The last event some run ahead of the front read it for.
+    wanted_until: u64,
 }
 
 enum Uncommitted<C> {
@@ -171,6 +173,11 @@ pub(crate) struct EntityRows<C> {
     read_order: VecDeque<(Table, u64)>,
     /// Rows kept since eviction last ran.
     arrived: usize,
+    /// The event the front got to: rows wanted for later ones are not evicted.
+    front: u64,
+    /// The memory the rows wanted for later events take, by the last of those.
+    wanted: BTreeMap<u64, usize>,
+    wanted_bytes: usize,
     /// There is no storage to read what is missing here from: the test
     /// indexer's. Nothing is evicted.
     is_complete: bool,
@@ -191,6 +198,9 @@ struct Buffer<C> {
 /// thread, so it frees a little after each batch rather than much at once.
 const MIN_ROWS_PER_EVICTION: usize = 5_000;
 
+/// What a row is taken to weigh before it is read, and at least after.
+const ROW_BYTES: usize = 200;
+
 impl<C: Changes> EntityRows<C> {
     /// `storage_starts_empty`: storage holds no row this run didn't write.
     pub(crate) fn new(budget: usize, is_complete: bool, storage_starts_empty: bool) -> Self {
@@ -209,6 +219,9 @@ impl<C: Changes> EntityRows<C> {
             buffers_since_sweep: 0,
             read_order: VecDeque::new(),
             arrived: 0,
+            front: 0,
+            wanted: BTreeMap::new(),
+            wanted_bytes: 0,
             is_complete,
             storage_starts_empty,
             hasher: RandomState::new(),
@@ -272,6 +285,7 @@ impl<C: Changes> EntityRows<C> {
                     batch,
                     is_asked: false,
                     is_queued: false,
+                    wanted_until: 0,
                 },
             );
         }
@@ -290,6 +304,7 @@ impl<C: Changes> EntityRows<C> {
             Slot::Occupied(mut known) => {
                 let replaced = std::mem::replace(known.get_mut(), row);
                 known.get_mut().is_queued |= replaced.is_queued;
+                known.get_mut().wanted_until = replaced.wanted_until.max(known.get().wanted_until);
                 self.read_bytes -= replaced.place.bytes();
             }
             Slot::Vacant(slot) => {
@@ -308,6 +323,8 @@ impl<C: Changes> EntityRows<C> {
         self.buffers.clear();
         self.buffer_bytes = 0;
         self.read_order.clear();
+        self.wanted.clear();
+        self.wanted_bytes = 0;
         // Every read that starts from here on counts as later than this one.
         self.rolled_back_batch = self.last_batch + 1;
         self.last_committed = self.rolled_back_batch;
@@ -357,8 +374,61 @@ impl<C: Changes> EntityRows<C> {
                 batch,
                 is_asked: false,
                 is_queued: true,
+                wanted_until: 0,
             },
         );
+    }
+
+    /// The front got to the event at `position`: what is wanted no further may go.
+    pub(crate) fn front_reached(&mut self, position: u64) {
+        self.front = self.front.max(position);
+        while let Some(wanted) = self.wanted.first_entry()
+            && *wanted.key() <= self.front
+        {
+            self.wanted_bytes = self.wanted_bytes.saturating_sub(wanted.remove());
+        }
+    }
+
+    /// Whether the rows wanted past the front, with `rows_owed` more on their way,
+    /// leave room for more.
+    pub(crate) fn has_room(&self, rows_owed: usize) -> bool {
+        self.is_complete || self.wanted_bytes + rows_owed * ROW_BYTES < self.budget / 2
+    }
+
+    /// Whether the row, or that there is none, is known. It is kept until the
+    /// front got to `until` then.
+    pub(crate) fn want(&mut self, table: Table, key: &KeyRef<'_>, until: u64) -> bool {
+        if self.read_table(table).is_err() {
+            return false;
+        }
+        let hash = self.hasher.hash_one(key);
+        let rows = self.table(table);
+        let has_all = rows.has_all;
+        let Some(row) = rows.rows.find_mut(hash, |row| row.place.has_key(key)) else {
+            return has_all;
+        };
+        let before = row.wanted_until;
+        let after = until.max(before);
+        row.wanted_until = after;
+        let bytes = size_of::<Indexed<C>>() + row.place.bytes().max(ROW_BYTES);
+        if after > before {
+            self.is_wanted(before, after, bytes);
+        }
+        true
+    }
+
+    fn is_wanted(&mut self, before: u64, until: u64, bytes: usize) {
+        if before > self.front
+            && let Some(wanted) = self.wanted.get_mut(&before)
+        {
+            let left = wanted.saturating_sub(bytes);
+            self.wanted_bytes = self.wanted_bytes.saturating_sub(*wanted - left);
+            *wanted = left;
+        }
+        if until > self.front {
+            *self.wanted.entry(until).or_default() += bytes;
+            self.wanted_bytes += bytes;
+        }
     }
 
     /// The rows a rollback restored and no batch has carried yet, which the
@@ -416,13 +486,8 @@ impl<C: Changes> EntityRows<C> {
         Ok(answer)
     }
 
-    /// Looks rows of `table` up by key.
-    pub(crate) fn find<'k>(
-        &mut self,
-        table: Table,
-        keys: impl IntoIterator<Item = KeyRef<'k>>,
-        mut each: impl FnMut(Found<C>),
-    ) -> Result<()> {
+    /// Some read asks for a row of it by key, so its rows are indexed from now on.
+    fn read_table(&mut self, table: Table) -> Result<()> {
         if !self.table(table).is_read {
             self.table(table).is_read = true;
             for (batch, changes) in self.table(table).uncommitted.clone() {
@@ -432,6 +497,17 @@ impl<C: Changes> EntityRows<C> {
                 }
             }
         }
+        Ok(())
+    }
+
+    /// Looks rows of `table` up by key.
+    pub(crate) fn find<'k>(
+        &mut self,
+        table: Table,
+        keys: impl IntoIterator<Item = KeyRef<'k>>,
+        mut each: impl FnMut(Found<C>),
+    ) -> Result<()> {
+        self.read_table(table)?;
         let hasher = self.hasher.clone();
         let rows = self.table(table);
         for key in keys {
@@ -486,12 +562,13 @@ impl<C: Changes> EntityRows<C> {
 
     /// Keeps what storage answered for rows nothing has kept since: a batch's
     /// is newer. Keeps nothing when a change storage may not have had when the
-    /// read started, with the batches up to `committed`, has come and gone.
+    /// read started, with the batches up to `committed`, has come and gone. Each
+    /// comes with the last event it is wanted for.
     pub(crate) fn remember(
         &mut self,
         table: Table,
         committed: u64,
-        rows: impl IntoIterator<Item = (Key, Option<Row>)>,
+        rows: impl IntoIterator<Item = (Key, Option<Row>, u64)>,
     ) {
         let TableRows {
             is_read,
@@ -501,14 +578,17 @@ impl<C: Changes> EntityRows<C> {
         if self.is_complete || !is_read || forgotten_batch.max(self.rolled_back_batch) > committed {
             return;
         }
-        for (key, row) in rows {
+        for (key, row, wanted_until) in rows {
             let hash = self.hasher.hash_one(key.as_ref());
             let known = &self.table(table).rows;
             if known
                 .find(hash, |row| row.place.has_key(&key.as_ref()))
                 .is_none()
             {
-                self.put_read(table, 0, key, row);
+                self.put_read(table, 0, key.clone(), row);
+                if wanted_until > self.front {
+                    self.want(table, &key.as_ref(), wanted_until);
+                }
             }
         }
     }
@@ -616,19 +696,21 @@ impl<C: Changes> EntityRows<C> {
             }) else {
                 continue;
             };
-            if row.get().is_asked {
+            if row.get().is_asked || row.get().wanted_until > self.front {
                 let place = Place::Read {
                     key: key.into_owned(),
                     row: changes.row(position)?,
                 };
                 let bytes = place.bytes();
                 let is_queued = row.get().is_queued;
+                let wanted_until = row.get().wanted_until;
                 *row.get_mut() = Indexed {
                     hash,
                     place,
                     batch: buffer.batch,
                     is_asked: false,
                     is_queued: true,
+                    wanted_until,
                 };
                 self.read_bytes += bytes;
                 if !is_queued {
@@ -662,7 +744,7 @@ impl<C: Changes> EntityRows<C> {
             return;
         }
         let batch = row.get().batch;
-        if row.get().is_asked || batch > committed {
+        if row.get().is_asked || batch > committed || row.get().wanted_until > self.front {
             row.get_mut().is_asked = false;
             self.read_order.push_back((table, hash));
             return;
@@ -912,8 +994,8 @@ mod tests {
             POOL,
             0,
             [
-                (key("a"), Some(row("a", 1.))),
-                (key("b"), Some(row("b", 1.))),
+                (key("a"), Some(row("a", 1.)), 0),
+                (key("b"), Some(row("b", 1.)), 0),
             ],
         );
         rows.push_batch(at(1), changes(&[("a", Some(2.))])).unwrap();
@@ -969,7 +1051,7 @@ mod tests {
         look_up(&mut rows, &["a"]);
         rows.push_batch(at(1), changes(&[("a", Some(2.))])).unwrap();
         rows.commit(&at(1));
-        rows.remember(POOL, 0, [(key("a"), Some(row("a", 1.)))]);
+        rows.remember(POOL, 0, [(key("a"), Some(row("a", 1.)), 0)]);
         assert_eq!(look_up(&mut rows, &["a"]), ["2"]);
     }
 
@@ -1012,7 +1094,7 @@ mod tests {
         let committed = rows.last_committed();
         rows.commit(&at(1));
         look_up(&mut rows, &["b"]);
-        rows.remember(POOL, committed, [(key("a"), Some(row("a", 1.)))]);
+        rows.remember(POOL, committed, [(key("a"), Some(row("a", 1.)), 0)]);
         assert_eq!(look_up(&mut rows, &["a"]), ["?"]);
     }
 
@@ -1028,12 +1110,12 @@ mod tests {
         let committed = rows.last_committed();
         rows.commit(&at(1));
         rows.evict().unwrap();
-        rows.remember(POOL, committed, [(key("b"), Some(row("b", 0.)))]);
+        rows.remember(POOL, committed, [(key("b"), Some(row("b", 0.)), 0)]);
         // One that asked after the batch was written saw it.
         rows.remember(
             POOL,
             rows.last_committed(),
-            [(key("a"), Some(row("a", 1.)))],
+            [(key("a"), Some(row("a", 1.)), 0)],
         );
         assert_eq!(
             look_up(&mut rows, &["a", "b", "waiting", "never written"]),
@@ -1063,12 +1145,47 @@ mod tests {
         let mut rows = Rows::new(1_000_000, false, false);
         look_up(&mut rows, &["a"]);
         for id in ["a", "b", "c"] {
-            rows.remember(POOL, 0, [(key(id), Some(row(id, 1.)))]);
+            rows.remember(POOL, 0, [(key(id), Some(row(id, 1.)), 0)]);
         }
         look_up(&mut rows, &["a"]);
         rows.budget = rows.bytes();
         rows.evict().unwrap();
         assert_eq!(look_up(&mut rows, &["a", "b", "c"]), ["1", "?", "1"]);
+    }
+
+    #[test]
+    fn eviction_spares_what_is_wanted_past_the_front() {
+        let mut rows = Rows::new(1_000_000, false, false);
+        look_up(&mut rows, &["a"]);
+        rows.remember(
+            POOL,
+            0,
+            [("a", 10), ("b", 20), ("c", 0)].map(|(id, until)| (key(id), Some(row(id, 1.)), until)),
+        );
+        // Asked for again, for an event further ahead.
+        rows.want(POOL, &key("a").as_ref(), 30);
+        let mut left = Vec::new();
+        rows.budget = 0;
+        for front in [5, 20, 30] {
+            rows.front_reached(front);
+            rows.evict().unwrap();
+            left.push(rows.count);
+        }
+        assert_eq!(left, [2, 1, 0]);
+    }
+
+    #[test]
+    fn there_is_room_ahead_until_what_is_wanted_takes_half_the_budget() {
+        let mut rows = Rows::new(ROW_BYTES * 20, false, false);
+        look_up(&mut rows, &["a"]);
+        let alone = [rows.has_room(9), rows.has_room(10)];
+        rows.remember(POOL, 0, (0..9).map(|id| (key(&id.to_string()), None, 10)));
+        let wanted = rows.has_room(0);
+        rows.front_reached(10);
+        assert_eq!(
+            (alone, wanted, rows.has_room(9)),
+            ([true, false], false, true)
+        );
     }
 
     #[test]
@@ -1079,7 +1196,7 @@ mod tests {
             .map(|id| id.to_string())
             .collect();
         for id in &ids {
-            rows.remember(POOL, 0, [(key(id), Some(row(id, 1.)))]);
+            rows.remember(POOL, 0, [(key(id), Some(row(id, 1.)), 0)]);
         }
         rows.evict().unwrap();
         rows.budget = 0;
@@ -1104,7 +1221,7 @@ mod tests {
                 .map(|id| format!("{batch}-{id}"))
                 .collect();
             for id in &ids {
-                rows.remember(POOL, 0, [(key(id), None)]);
+                rows.remember(POOL, 0, [(key(id), None, 0)]);
             }
             look_up(
                 &mut rows,

@@ -134,6 +134,23 @@ pub struct ReadTime {
     pub seconds: f64,
 }
 
+/// Rows of an entity within one chain scope, by id, that runs ahead of the front
+/// want.
+#[napi(object, object_to_js = false)]
+pub struct WantedRows {
+    /// What to tell once they are in memory. None when no run waits for them.
+    pub read: Option<u32>,
+    /// The nearest event that wants one, and the last.
+    pub position: i64,
+    pub wanted_until: i64,
+    pub entity: u32,
+    /// The scope's chain, for a per-chain entity.
+    pub chain_id: Option<i64>,
+    /// A read by id in this scope, naming none.
+    pub conditions: Vec<Condition>,
+    pub ids: Vec<String>,
+}
+
 /// The rows a read by id brought into memory.
 #[napi(object, object_from_js = false)]
 pub struct BroughtRows {
@@ -194,14 +211,16 @@ pub enum HostRequest {
         times: Vec<ReadTime>,
         refusal: Option<Refusal>,
     },
-    /// The rows `bringRows` asked for as each of `reads` are in memory, all read
-    /// by one query for `ids` rows of an entity. Storage refused them when
-    /// `brought` is absent. Not answered.
+    /// Rows `wantRows` asked for are in memory, `ids` of an entity, by a query of
+    /// their own or, with `queries` 0, one of another read. Every row of each of
+    /// `reads` is there now. Storage refused them when `brought` is absent. Not
+    /// answered.
     RowsBrought {
         reads: Vec<u32>,
         entity: u32,
         chain_id: Option<i64>,
         ids: u32,
+        queries: u32,
         brought: Option<BroughtRows>,
     },
     /// Run the contractRegister handlers of these items. Answered
@@ -263,6 +282,8 @@ pub enum HostAnswer {
     Done,
     BatchDone {
         staged: StagedBatch,
+        /// Where the front is.
+        front: i64,
     },
     Registrations {
         registrations: Vec<AddressRegistration>,

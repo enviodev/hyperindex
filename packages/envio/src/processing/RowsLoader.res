@@ -25,7 +25,6 @@ type read = {
 
 type t = {
   hostState: HostState.t,
-  rowsAhead: RowsAhead.t,
   // Tables of its own, for filters of no batch that runs.
   ownTables: Map.t<Internal.entityConfig, Map.t<Internal.chainScope, InMemoryTable.Entity.t>>,
   // By table, then by row key or `?` and filter key: the read bringing it.
@@ -40,9 +39,8 @@ type t = {
   mutable failure: option<exn>,
 }
 
-let make = (~hostState, ~rowsAhead): t => {
+let make = (~hostState): t => {
   hostState,
-  rowsAhead,
   ownTables: Map.make(),
   inFlight: Map.make(),
   nextFront: None,
@@ -312,33 +310,16 @@ type missedRow =
   // It is in the table now.
   | AtHand
   | InRead(read)
-  // A read for the runs ahead brings it into Rust's memory: settled once that is
-  // over.
-  | InReadAhead(promise<bool>)
 
-// Where the row the front missed comes from. `hasAwaitedAhead`: a read for the
-// runs ahead is over and the row is still unknown.
-let bringRow = (
-  loader: t,
-  ~table: InMemoryTable.Entity.t,
-  ~entityKey,
-  ~hasAwaitedAhead,
-  entityId,
-) =>
+// Where the row the front missed comes from.
+let bringRow = (loader: t, ~table: InMemoryTable.Entity.t, ~entityKey, entityId) =>
   switch loader->inFlightOf(~table, ~key=entityKey) {
   | Some(read) => InRead(read)
   | None =>
     if loader->findRow(~table, entityId) {
       AtHand
     } else {
-      let {entityConfig, scope} = table
-      switch hasAwaitedAhead
-        ? None
-        : loader.rowsAhead->RowsAhead.hurry(~entityConfig, ~scope, ~entityKey) {
-      | Some(landed) => InReadAhead(landed)
-      | None =>
-        InRead(loader->addMiss(~isAhead=false, ~table, ~key=entityKey, ById({table, entityId})))
-      }
+      InRead(loader->addMiss(~isAhead=false, ~table, ~key=entityKey, ById({table, entityId})))
     }
   }
 

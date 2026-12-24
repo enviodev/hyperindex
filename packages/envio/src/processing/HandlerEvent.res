@@ -12,16 +12,21 @@ type askedFilter = {
   filter: EntityFilter.t,
 }
 
-type t = {
+// `'run` is HandlerAttempt.t.
+type t<'run> = {
   subject: subject,
-  stat: option<HostState.handlerStat>,
+  // What earlier events showed of its handler. None for an onRollback.
+  depth: option<RunDepth.t>,
   // Its place among all the events JavaScript was handed. Events nearer the
   // front have lower ones, but for those of chains whose batches overtook.
   position: float,
   mutable hasRun: bool,
   // Some run of it is over.
   mutable hasFinishedRun: bool,
-  // Its run ahead of the front, until that is over.
+  // Its run ahead of the front until the front gets to it, unless that was to stop
+  // on the way.
+  mutable run: Null.t<'run>,
+  // The same, settled once it is over.
   mutable ahead: Null.t<promise<unit>>,
   // What effect calls of its handler failed with, by effect and input, but for
   // failures that were forgiven. A run told so waits for nothing.
@@ -32,25 +37,26 @@ type t = {
   mutable printedLines: int,
 }
 
-let make = (~subject, ~stat, ~position): t => {
+let make = (~subject, ~depth, ~position): t<'run> => {
   subject,
-  stat,
+  depth,
   position,
   hasRun: false,
   hasFinishedRun: false,
+  run: Null.null,
   ahead: Null.null,
   failedCalls: Null.null,
   askedFilters: Null.null,
   printedLines: 0,
 }
 
-let failedCall = (event: t, key) =>
+let failedCall = (event: t<'run>, key) =>
   switch event.failedCalls->Null.toOption {
   | Some(calls) => calls->Map.get(key)
   | None => None
   }
 
-let noteFailedCall = (event: t, key, exn) => {
+let noteFailedCall = (event: t<'run>, key, exn) => {
   let calls = switch event.failedCalls->Null.toOption {
   | Some(calls) => calls
   | None =>

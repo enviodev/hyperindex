@@ -121,7 +121,7 @@ impl Engine {
         // Handed over only once the request is made: a request a stopped host
         // never makes leaves the rows held, and dropping them frees them.
         let chains = &mut run.batch.chains;
-        let HostAnswer::BatchDone { staged } = self
+        let HostAnswer::BatchDone { staged, front } = self
             .host
             .ask(|request| HostRequest::RunBatch {
                 request,
@@ -150,6 +150,7 @@ impl Engine {
         let mut ran = run.ran(staged, staging_seconds, self.commit.history_policy);
         if let Commit::Batch(commit) = &mut ran.commit {
             let frontier = commit.frontier();
+            self.state().entities.front_reached(front.cast_unsigned());
             self.keep_batch(&mut commit.staged, frontier, &commit.diff_checkpoints)?;
         }
         Ok(ran)

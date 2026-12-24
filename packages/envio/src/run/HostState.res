@@ -393,25 +393,14 @@ let readRows = (state: t, reads) =>
     }
   })
 
-// Resolves once the rows are in Rust's memory, or with false when they can't be
-// brought there.
-let bringRows = (state: t, ~position, rows) =>
-  Promise.make((resolve, _) => {
-    if state.isStopped {
-      resolve(false)
-    } else {
-      let read = state.nextRead
-      state.nextRead = read + 1
-      state.awaitedBringing->Map.set(read, resolve)
-      state.runtime->Runtime.bringRows(read, ~position, rows)
-    }
-  })
-
-// The rows asked for by events up to `position` are waited for now.
-let hurryRows = (state: t, ~position) =>
-  if state.awaitedBringing->Map.size > 0 {
-    state.runtime->Runtime.hurryRows(~position)
-  }
+// The number that names a read of rows into Rust's memory. `onBrought` hears once
+// they are there, or false when they can't be brought.
+let nextBringing = (state: t, onBrought) => {
+  let read = state.nextRead
+  state.nextRead = read + 1
+  state.awaitedBringing->Map.set(read, onBrought)
+  read
+}
 
 let getChain = (state: t, ~chainId: ChainId.t): chain =>
   switch state.chains->ChainId.Dict.dangerouslyGetNonOption(chainId) {
@@ -672,6 +661,7 @@ let recordStorageRead = (
   ~time as {startedMs, seconds}: Runtime.readTime,
   ~whereSize,
   ~size,
+  ~queries=1,
 ) => {
   let stat = state->getStorageLoadStat(~storage, ~operation)
   let endedMs = startedMs +. seconds *. 1000.
@@ -679,7 +669,7 @@ let recordStorageRead = (
     stat.seconds +. Math.max(0., endedMs -. Math.max(startedMs, stat.readUntilMs)) /. 1000.
   stat.readUntilMs = Math.max(stat.readUntilMs, endedMs)
   stat.secondsTotal = stat.secondsTotal +. seconds
-  stat.count = stat.count +. 1.
+  stat.count = stat.count +. queries->Int.toFloat
   stat.whereSize = stat.whereSize +. whereSize->Int.toFloat
   stat.size = stat.size +. size->Int.toFloat
 }

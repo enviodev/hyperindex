@@ -1,238 +1,559 @@
-//! Which rows to read next, of those runs ahead of the front ask for: nearest
-//! events first, a few queries at a time. The front reads what it misses beside
-//! this, and waits for nothing here.
+//! The rows events ahead of the front need, and when to read them.
+//!
+//! A need waits for others to share its query, until one is worth sending: the
+//! front waits for a row of the table, a query is full, the front would get to the
+//! need before a query sent any later landed, or there is nothing else to do.
+//! Nearest events first, a few queries at a time.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use super::entities::Table;
-use crate::entity_filter::Condition;
+use super::entities::value::Key;
 
-/// Ids one query names at most. Those of one request stay together.
-const MAX_IDS_PER_QUERY: usize = 1_000;
+/// Ids one query names at most.
+pub(crate) const MAX_IDS_PER_QUERY: usize = 1_000;
 const MAX_QUERIES: usize = 4;
 
-/// Rows of a table by id, asked for as `read`.
-pub(crate) struct WantedRows {
-    pub(crate) read: u32,
-    pub(crate) table: Table,
-    /// The ids, and the chain of a per-chain entity.
-    pub(crate) conditions: Vec<Condition>,
+/// How much earlier than it takes a need is read.
+const LEAD: f64 = 1.5;
+/// The weight of the latest reading in a moving average.
+const LATEST: f64 = 0.2;
+
+/// Whether the front gets to an event `events_away` before a query sent now is
+/// sure to have landed.
+fn is_due(events_away: u64, events_per_ms: f64, query_ms: f64) -> bool {
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "events ahead are far below 2^53"
+    )]
+    let events_away = events_away as f64;
+    events_away <= events_per_ms * query_ms * LEAD
 }
 
-/// One query for the rows of every read in `reads`.
+/// How fast the front goes and how long a query takes, lately.
+#[derive(Default)]
+struct Pace {
+    events_per_ms: f64,
+    query_ms: f64,
+}
+
+fn moved(average: f64, latest: f64) -> f64 {
+    if average == 0. {
+        latest
+    } else {
+        average + (latest - average) * LATEST
+    }
+}
+
+/// A row by id, with the id as a condition spells it.
+pub(crate) type NamedRow = (Key, String);
+
+/// One query for rows of a table.
 #[derive(Debug, PartialEq)]
 pub(crate) struct RowsQuery {
-    pub(crate) reads: Vec<u32>,
+    pub(crate) number: u64,
     pub(crate) table: Table,
-    pub(crate) conditions: Vec<Condition>,
+    pub(crate) rows: Vec<NamedRow>,
+    /// The first rows, those the front asked for. The rest are for runs ahead.
+    pub(crate) for_front: usize,
 }
 
-impl RowsQuery {
-    pub(crate) fn ids_count(&self) -> usize {
-        ids_count(&self.conditions)
-    }
+/// What the front waits for: queries in flight already, and one of its own.
+pub(crate) struct FrontRead<R> {
+    pub(crate) waits: Vec<R>,
+    pub(crate) query: Option<RowsQuery>,
 }
 
-fn ids_count(conditions: &[Condition]) -> usize {
-    conditions
-        .iter()
-        .find(|condition| !condition.is_chain_id)
-        .map_or(0, |ids| ids.values.len())
+struct Wanted {
+    /// Its place in the queue, None once a query for it is in flight.
+    place: Option<(u64, u64)>,
+    /// The query that reads it.
+    query: u64,
+    /// The last event it is wanted for.
+    until: u64,
+    /// The reads it completes.
+    reads: Vec<u32>,
 }
 
-pub(crate) struct RowLoader {
-    /// By the position of the nearest event that wants them, then in the order
+#[derive(Default)]
+struct TableQueue {
+    /// By the position of the nearest event that wants the row, then in the order
     /// asked.
-    wanted: BTreeMap<(u64, u64), WantedRows>,
-    asked: u64,
-    in_flight: usize,
-    max_queries: usize,
+    queued: BTreeMap<(u64, u64), NamedRow>,
+    rows: HashMap<Key, Wanted>,
 }
 
-impl RowLoader {
+struct InFlight<W> {
+    started_ms: f64,
+    table: Table,
+    keys: Vec<Key>,
+    /// It takes one of the few turns runs ahead have.
+    takes_turn: bool,
+    waiting: Vec<W>,
+}
+
+/// What a query that is over completed.
+pub(crate) struct Landed<W> {
+    /// Its rows, each with the last event it is wanted for.
+    pub(crate) rows: Vec<(Key, u64)>,
+    pub(crate) reads: Vec<u32>,
+    /// Runs at the front that wait for it.
+    pub(crate) waiting: Vec<W>,
+}
+
+pub(crate) struct RowLoader<W> {
+    tables: BTreeMap<Table, TableQueue>,
+    in_flight: HashMap<u64, InFlight<W>>,
+    /// Rows each read still waits for.
+    reads: HashMap<u32, usize>,
+    asked: u64,
+    next_query: u64,
+    turns_taken: usize,
+    turns: usize,
+    pace: Pace,
+    /// The event at the front, and when it was the first time said to be.
+    front: u64,
+    front_at_ms: Option<f64>,
+    /// JavaScript has no event to run until some row landed.
+    is_idle: bool,
+}
+
+impl<W> RowLoader<W> {
     /// Leaves one of `connections` to the front and the writes.
-    pub(crate) fn new(connections: usize) -> RowLoader {
+    pub(crate) fn new(connections: usize) -> RowLoader<W> {
         RowLoader {
-            wanted: BTreeMap::new(),
+            tables: BTreeMap::new(),
+            in_flight: HashMap::new(),
+            reads: HashMap::new(),
             asked: 0,
-            in_flight: 0,
-            max_queries: connections.saturating_sub(1).clamp(1, MAX_QUERIES),
+            next_query: 0,
+            turns_taken: 0,
+            turns: connections.saturating_sub(1).clamp(1, MAX_QUERIES),
+            pace: Pace::default(),
+            front: 0,
+            front_at_ms: None,
+            is_idle: false,
         }
     }
 
-    pub(crate) fn want(&mut self, position: u64, rows: WantedRows) {
-        self.wanted.insert((position, self.asked), rows);
-        self.asked += 1;
+    /// Rows asked for and not there yet.
+    pub(crate) fn rows_owed(&self) -> usize {
+        self.tables.values().map(|table| table.rows.len()).sum()
     }
 
-    /// The query to start, if one more may be in flight.
-    pub(crate) fn next(&mut self) -> Option<RowsQuery> {
-        if self.in_flight >= self.max_queries {
+    /// The front is at the event at `position`, and JavaScript has events ahead of
+    /// it to run unless `is_idle`.
+    pub(crate) fn front_reached(&mut self, position: u64, is_idle: bool, now_ms: f64) {
+        self.is_idle = is_idle;
+        if position <= self.front {
+            return;
+        }
+        if let Some(at_ms) = self.front_at_ms
+            && now_ms > at_ms
+        {
+            #[expect(clippy::cast_precision_loss, reason = "events are far below 2^53")]
+            let events = (position - self.front) as f64;
+            self.pace.events_per_ms = moved(self.pace.events_per_ms, events / (now_ms - at_ms));
+        }
+        self.front = position;
+        self.front_at_ms = Some(now_ms);
+    }
+
+    /// Queues the rows for events from `position` to `wanted_until`. `read`, if
+    /// any, is complete once all of them landed: false when it already is.
+    pub(crate) fn want(
+        &mut self,
+        table: Table,
+        rows: Vec<NamedRow>,
+        position: u64,
+        wanted_until: u64,
+        read: Option<u32>,
+    ) -> bool {
+        let queue = self.tables.entry(table).or_default();
+        let mut owed = 0;
+        for (key, text) in rows {
+            let wanted = queue.rows.entry(key.clone()).or_insert_with(|| {
+                let place = (position, self.asked);
+                self.asked += 1;
+                queue.queued.insert(place, (key, text));
+                Wanted {
+                    place: Some(place),
+                    query: 0,
+                    until: wanted_until,
+                    reads: Vec::new(),
+                }
+            });
+            wanted.until = wanted.until.max(wanted_until);
+            if let Some(read) = read
+                && wanted.reads.last() != Some(&read)
+            {
+                wanted.reads.push(read);
+                owed += 1;
+            }
+        }
+        if let Some(read) = read
+            && owed > 0
+        {
+            self.reads.insert(read, owed);
+        }
+        owed > 0
+    }
+
+    /// The query to start, if one is worth it and there is a turn for it.
+    pub(crate) fn next(&mut self, now_ms: f64) -> Option<RowsQuery> {
+        if self.turns_taken >= self.turns {
             return None;
         }
-        self.take_nearest()
+        let has_nothing_else = self.is_idle && self.in_flight.is_empty();
+        let (&table, _) = self
+            .tables
+            .iter()
+            .filter_map(|(table, queue)| {
+                let (&place, _) = queue.queued.first_key_value()?;
+                let is_worth_it = has_nothing_else
+                    || queue.queued.len() >= MAX_IDS_PER_QUERY
+                    || is_due(
+                        place.0.saturating_sub(self.front),
+                        self.pace.events_per_ms,
+                        self.pace.query_ms,
+                    );
+                is_worth_it.then_some((table, place))
+            })
+            .min_by_key(|&(_, place)| place)?;
+        self.turns_taken += 1;
+        Some(self.start(table, Vec::new(), true, now_ms))
     }
 
-    /// The query to start for what events up to `position` want, however many
-    /// are in flight: the front got there.
-    pub(crate) fn next_up_to(&mut self, position: u64) -> Option<RowsQuery> {
-        let (&(nearest, _), _) = self.wanted.first_key_value()?;
-        if nearest > position {
-            return None;
+    /// The front asks for rows. Those no query reads yet go into one that starts
+    /// now. `waiter` makes what a query wakes once it landed, and what waits for
+    /// that.
+    pub(crate) fn read_at_front<R>(
+        &mut self,
+        table: Table,
+        rows: Vec<NamedRow>,
+        now_ms: f64,
+        mut waiter: impl FnMut() -> (W, R),
+    ) -> FrontRead<R> {
+        let queue = self.tables.entry(table).or_default();
+        let mut waits = Vec::new();
+        let mut waited: Vec<u64> = Vec::new();
+        let mut own = Vec::new();
+        for (key, text) in rows {
+            match queue.rows.get(&key) {
+                Some(Wanted {
+                    place: None, query, ..
+                }) => {
+                    if !waited.contains(query)
+                        && let Some(in_flight) = self.in_flight.get_mut(query)
+                    {
+                        waited.push(*query);
+                        let (woken, waits_for) = waiter();
+                        in_flight.waiting.push(woken);
+                        waits.push(waits_for);
+                    }
+                }
+                Some(Wanted {
+                    place: Some(place), ..
+                }) => {
+                    queue.queued.remove(place);
+                    own.push((key, text));
+                }
+                None => {
+                    queue.rows.insert(
+                        key.clone(),
+                        Wanted {
+                            place: None,
+                            query: 0,
+                            until: 0,
+                            reads: Vec::new(),
+                        },
+                    );
+                    own.push((key, text));
+                }
+            }
         }
-        self.take_nearest()
+        let query = (!own.is_empty()).then(|| self.start(table, own, false, now_ms));
+        FrontRead { waits, query }
     }
 
-    pub(crate) fn landed(&mut self) {
-        self.in_flight -= 1;
+    /// A query for `rows` and the nearest wanted ones of the table.
+    fn start(
+        &mut self,
+        table: Table,
+        mut rows: Vec<NamedRow>,
+        takes_turn: bool,
+        now_ms: f64,
+    ) -> RowsQuery {
+        let number = self.next_query;
+        self.next_query += 1;
+        let for_front = rows.len();
+        let queue = self.tables.entry(table).or_default();
+        while rows.len() < MAX_IDS_PER_QUERY
+            && let Some((_, row)) = queue.queued.pop_first()
+        {
+            let is_past = queue
+                .rows
+                .get(&row.0)
+                .is_some_and(|wanted| wanted.until < self.front && wanted.reads.is_empty());
+            if is_past {
+                queue.rows.remove(&row.0);
+            } else {
+                rows.push(row);
+            }
+        }
+        for (key, _) in &rows {
+            if let Some(wanted) = queue.rows.get_mut(key) {
+                wanted.place = None;
+                wanted.query = number;
+            }
+        }
+        self.in_flight.insert(
+            number,
+            InFlight {
+                started_ms: now_ms,
+                table,
+                keys: rows.iter().map(|(key, _)| key.clone()).collect(),
+                takes_turn,
+                waiting: Vec::new(),
+            },
+        );
+        RowsQuery {
+            number,
+            table,
+            rows,
+            for_front,
+        }
     }
 
-    /// What the nearest event wants, with what others want of the same table.
-    fn take_nearest(&mut self) -> Option<RowsQuery> {
-        let (_, nearest) = self.wanted.pop_first()?;
-        let mut query = RowsQuery {
-            reads: vec![nearest.read],
-            table: nearest.table,
-            conditions: nearest.conditions,
+    /// The query is over, whether or not it brought its rows.
+    pub(crate) fn landed(&mut self, number: u64, now_ms: f64) -> Landed<W> {
+        let mut landed = Landed {
+            rows: Vec::new(),
+            reads: Vec::new(),
+            waiting: Vec::new(),
         };
-        let mut left = MAX_IDS_PER_QUERY.saturating_sub(query.ids_count());
-        let mut merged = Vec::new();
-        for (&place, rows) in &self.wanted {
-            if left == 0 {
-                break;
-            }
-            let count = ids_count(&rows.conditions);
-            if rows.table == query.table && count <= left {
-                left -= count;
-                merged.push(place);
-            }
+        let Some(InFlight {
+            started_ms,
+            table,
+            keys,
+            takes_turn,
+            waiting,
+        }) = self.in_flight.remove(&number)
+        else {
+            return landed;
+        };
+        landed.waiting = waiting;
+        self.pace.query_ms = moved(self.pace.query_ms, now_ms - started_ms);
+        if takes_turn {
+            self.turns_taken -= 1;
         }
-        for place in merged {
-            let Some(rows) = self.wanted.remove(&place) else {
+        let Some(queue) = self.tables.get_mut(&table) else {
+            return landed;
+        };
+        for key in keys {
+            let Some(wanted) = queue.rows.remove(&key) else {
                 continue;
             };
-            query.reads.push(rows.read);
-            let ids = rows
-                .conditions
-                .into_iter()
-                .filter(|condition| !condition.is_chain_id)
-                .flat_map(|condition| condition.values);
-            if let Some(condition) = query
-                .conditions
-                .iter_mut()
-                .find(|condition| !condition.is_chain_id)
-            {
-                condition.values.extend(ids);
+            landed.rows.push((key, wanted.until));
+            for read in wanted.reads {
+                if let Some(owed) = self.reads.get_mut(&read) {
+                    *owed -= 1;
+                    if *owed == 0 {
+                        self.reads.remove(&read);
+                        landed.reads.push(read);
+                    }
+                }
             }
         }
-        self.in_flight += 1;
-        Some(query)
+        landed
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::entity_filter::{Operator, ValueKind};
     use pretty_assertions::assert_eq;
 
-    fn condition(column: &str, values: Vec<String>, is_chain_id: bool) -> Condition {
-        Condition {
-            column: column.to_owned(),
-            operator: if is_chain_id {
-                Operator::Eq
-            } else {
-                Operator::In
-            },
-            values: values.into_iter().map(|value| vec![Some(value)]).collect(),
-            kind: ValueKind::Text,
-            is_list: false,
-            enum_name: None,
-            is_chain_id,
-        }
+    /// The next query while the front is right behind every need.
+    fn next<W>(loader: &mut RowLoader<W>) -> Option<RowsQuery> {
+        loader.pace = Pace {
+            events_per_ms: 1_000.,
+            query_ms: 1_000.,
+        };
+        loader.next(0.)
     }
 
-    fn conditions(chain_id: u64, ids: Vec<String>) -> Vec<Condition> {
-        vec![
-            condition("id", ids, false),
-            condition("chain_id", vec![chain_id.to_string()], true),
-        ]
-    }
-
-    fn table(chain_id: u64) -> Table {
+    fn table(entity: u32) -> Table {
         Table {
-            entity: 0,
-            chain_id: Some(chain_id),
+            entity,
+            chain_id: None,
         }
     }
 
-    /// Wants `count` rows, named after the read.
-    fn want(loader: &mut RowLoader, position: u64, read: u32, chain_id: u64, count: usize) {
-        loader.want(
-            position,
-            WantedRows {
-                read,
-                table: table(chain_id),
-                conditions: conditions(chain_id, ids(read, count)),
-            },
-        );
+    fn row(id: &str) -> NamedRow {
+        (Key::Text(id.into()), id.to_owned())
     }
 
-    fn ids(read: u32, count: usize) -> Vec<String> {
-        (0..count).map(|index| format!("{read}-{index}")).collect()
+    fn numbered(from: usize, count: usize) -> Vec<NamedRow> {
+        (from..from + count)
+            .map(|index| row(&index.to_string()))
+            .collect()
+    }
+
+    fn untils(landed: Landed<()>) -> Vec<u64> {
+        landed.rows.into_iter().map(|(_, until)| until).collect()
+    }
+
+    fn ids(query: &RowsQuery) -> Vec<&str> {
+        query.rows.iter().map(|(_, id)| id.as_str()).collect()
     }
 
     #[test]
-    fn the_nearest_goes_first_with_what_others_want_of_its_table() {
-        let mut loader = RowLoader::new(10);
-        want(&mut loader, 30, 1, 1, 1);
-        want(&mut loader, 10, 2, 1, 2);
-        want(&mut loader, 20, 3, 2, 1);
+    fn the_nearest_go_first_each_once() {
+        let mut loader = RowLoader::<()>::new(10);
+        loader.want(table(1), vec![row("far"), row("shared")], 30, 39, None);
+        loader.want(table(1), vec![row("near"), row("shared")], 10, 19, None);
+        loader.want(table(2), vec![row("other")], 20, 29, None);
+        let first = next(&mut loader).unwrap();
+        let second = next(&mut loader).unwrap();
         assert_eq!(
-            [loader.next(), loader.next(), loader.next()],
-            [
-                Some(RowsQuery {
-                    reads: vec![2, 1],
-                    table: table(1),
-                    conditions: conditions(1, [ids(2, 2), ids(1, 1)].concat()),
-                }),
-                Some(RowsQuery {
-                    reads: vec![3],
-                    table: table(2),
-                    conditions: conditions(2, ids(3, 1)),
-                }),
+            (
+                (
+                    first.table,
+                    ids(&first),
+                    untils(loader.landed(first.number, 0.))
+                ),
+                (
+                    second.table,
+                    ids(&second),
+                    untils(loader.landed(second.number, 0.))
+                ),
+                next(&mut loader),
+            ),
+            (
+                (table(1), vec!["near", "far", "shared"], vec![19, 39, 39]),
+                (table(2), vec!["other"], vec![29]),
                 None,
-            ]
+            )
         );
     }
 
     #[test]
-    fn a_query_takes_no_more_ids_than_fit() {
-        let mut loader = RowLoader::new(10);
-        want(&mut loader, 1, 1, 1, 600);
-        want(&mut loader, 2, 2, 1, 600);
-        want(&mut loader, 3, 3, 1, 400);
-        let reads: Vec<_> = std::iter::from_fn(|| loader.next())
-            .map(|query| query.reads)
-            .collect();
-        assert_eq!(reads, [vec![1, 3], vec![2]]);
+    fn a_read_is_complete_once_every_row_of_it_landed() {
+        let mut loader = RowLoader::<()>::new(10);
+        let rows = MAX_IDS_PER_QUERY + 1;
+        loader.want(table(1), numbered(0, rows), 0, 0, None);
+        let is_owed = loader.want(
+            table(1),
+            vec![row("0"), row(&(rows - 1).to_string())],
+            1,
+            1,
+            Some(7),
+        );
+        let first = next(&mut loader).unwrap();
+        let second = next(&mut loader).unwrap();
+        assert_eq!(
+            (
+                is_owed,
+                [first.rows.len(), second.rows.len()],
+                loader.landed(first.number, 0.).reads,
+                loader.landed(second.number, 0.).reads,
+                loader.rows_owed(),
+                loader.want(table(1), Vec::new(), 2, 2, Some(8)),
+            ),
+            (true, [MAX_IDS_PER_QUERY, 1], vec![], vec![7], 0, false)
+        );
     }
 
     #[test]
-    fn a_few_are_in_flight_unless_the_front_waits() {
-        let mut started = Vec::new();
-        // One connection still reads ahead, and many read no more than a few.
-        for connections in [1, 3, 100] {
-            let mut loader = RowLoader::new(connections);
-            for read in 0..10 {
-                want(&mut loader, u64::from(read), read, u64::from(read), 1);
+    fn the_front_waits_for_no_turn_and_takes_the_nearest_along() {
+        // One turn, taken.
+        let mut loader = RowLoader::<u32>::new(1);
+        loader.want(table(1), vec![row("in flight")], 0, 0, None);
+        let ahead = next(&mut loader).unwrap();
+        loader.want(table(1), vec![row("queued"), row("next")], 1, 1, None);
+        let FrontRead { waits, query } = loader.read_at_front(
+            table(1),
+            vec![row("in flight"), row("queued"), row("unwanted")],
+            0.,
+            || (1, 2),
+        );
+        let query = query.unwrap();
+        assert_eq!(
+            (
+                waits,
+                loader.landed(ahead.number, 0.).waiting,
+                ids(&query),
+                query.for_front,
+                next(&mut loader),
+            ),
+            (
+                vec![2],
+                vec![1],
+                vec!["queued", "unwanted", "next"],
+                2,
+                None,
+            )
+        );
+    }
+
+    #[test]
+    fn runs_ahead_have_a_few_turns() {
+        let turns = [1, 3, 100].map(|connections| {
+            let mut loader = RowLoader::<()>::new(connections);
+            for entity in 0..10 {
+                loader.want(table(entity), vec![row("a")], 0, 0, None);
             }
-            let at_once = std::iter::from_fn(|| loader.next()).count();
-            loader.landed();
-            let after_one_landed = std::iter::from_fn(|| loader.next()).count();
-            let for_the_front = std::iter::from_fn(|| loader.next_up_to(6)).count();
-            started.push((at_once, after_one_landed, for_the_front));
-        }
-        assert_eq!(started, [(1, 1, 5), (2, 1, 4), (4, 1, 2)]);
+            let queries: Vec<_> = std::iter::from_fn(|| next(&mut loader)).collect();
+            loader.landed(queries[0].number, 0.);
+            (
+                queries.len(),
+                std::iter::from_fn(|| next(&mut loader)).count(),
+            )
+        });
+        assert_eq!(turns, [(1, 1), (2, 1), (4, 1)]);
+    }
+
+    #[test]
+    fn a_need_is_due_once_a_query_would_land_too_late() {
+        // 10 events a millisecond, 5 ms a query: 50 events pass meanwhile.
+        assert_eq!(
+            [
+                is_due(75, 10., 5.),
+                is_due(76, 10., 5.),
+                // The front is there, or its speed isn't known.
+                is_due(0, 0., 0.),
+                is_due(1, 0., 5.),
+            ],
+            [true, false, true, false]
+        );
+    }
+
+    #[test]
+    fn a_need_waits_for_others_until_a_query_is_worth_sending() {
+        let query_for = |needs: usize, front: u64, is_idle: bool| {
+            let mut loader = RowLoader::<()>::new(2);
+            // 1 event a millisecond.
+            loader.front_reached(100, false, 0.);
+            loader.front_reached(200, false, 100.);
+            loader.want(table(2), vec![row("first")], 200, 200, None);
+            let first = loader.next(100.).unwrap();
+            // 10 ms a query.
+            loader.landed(first.number, 110.);
+            loader.want(table(1), numbered(0, needs), 1_000, 1_000, None);
+            loader.front_reached(front, is_idle, 100. + (front - 200) as f64);
+            loader.next(1_000.).map(|query| query.rows.len())
+        };
+        assert_eq!(
+            [
+                query_for(10, 900, false),
+                query_for(10, 990, false),
+                query_for(10, 900, true),
+                query_for(1_500, 900, false),
+                // The front passed them.
+                query_for(10, 1_001, false),
+            ],
+            [None, Some(10), Some(10), Some(1_000), Some(0)]
+        );
     }
 }

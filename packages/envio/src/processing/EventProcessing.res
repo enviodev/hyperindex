@@ -99,7 +99,7 @@ let nextTurn = () => Promise.make((resolve, _) => NodeJs.setImmediate(() => reso
 // ahead run meanwhile, where `runsAhead`.
 let runFront = async (
   window: RunAhead.t,
-  events: array<HandlerEvent.t>,
+  events: array<HandlerAttempt.event>,
   ~loader: RowsLoader.t,
   ~runsAhead,
 ) => {
@@ -122,6 +122,9 @@ let runFront = async (
     turnedAt := clock->Clock.readTimeRef
     if runsAhead && isRunning.contents {
       window.isFrontWaiting = true
+      if !window.hasRoom {
+        window->RunAhead.frontMoved
+      }
       window->RunAhead.runSlice
     }
   }
@@ -141,8 +144,8 @@ let runFront = async (
     let event = events->Array.getUnsafe(index)
 
     // A handler that tells preload runs apart may count on one being over.
-    switch (event.ahead->Null.toOption, window.runs->Map.get(event)) {
-    | (Some(over), Some({attempt: {hasReadIsPreload: true}})) =>
+    switch (event.ahead->Null.toOption, event.run->Null.toOption) {
+    | (Some(over), Some({hasReadIsPreload: true})) =>
       window.isFrontWaiting = true
       window->RunAhead.askSlice
       await over
@@ -155,6 +158,11 @@ let runFront = async (
     | _ => ()
     }
     window->RunAhead.forget(event)
+    window.rows.front = event.position
+    let stat = switch event.depth {
+    | Some({stat}) => stat
+    | None => None
+    }
 
     let runsThatWaited = ref(0)
     let isKept = ref(false)
@@ -185,7 +193,7 @@ let runFront = async (
       clockAt := at
 
       if attempt->HandlerAttempt.mayCount {
-        switch event.stat {
+        switch stat {
         | Some(stat) => stat->HostState.recordHandlerDuration(~duration)
         | None => ()
         }
@@ -198,12 +206,12 @@ let runFront = async (
         | Rollback({chainId}) => chainId
         }
         attempt->HandlerAttempt.keep(~hostState, ~chainId)
-        event.stat->Option.forEach(HostState.countHandled)
+        stat->Option.forEach(HostState.countHandled)
         isKept := true
       } else {
         attempt->HandlerAttempt.setAside
         secondsNotKept := secondsNotKept.contents +. duration
-        event.stat->Option.forEach(stat => stat->HostState.recordPreload(~duration))
+        stat->Option.forEach(stat => stat->HostState.recordPreload(~duration))
         if attempt.hasWaited {
           runsThatWaited := runsThatWaited.contents + 1
         }
@@ -218,6 +226,9 @@ let runFront = async (
       index < count - 1 &&
         Clock.secondsBetween(~from=turnedAt.contents, ~to=clockAt.contents) >= maxSecondsWithoutTurn
     ) {
+      if runsAhead {
+        window->RunAhead.frontMoved
+      }
       await nextTurn()
       let at = clock->Clock.readTimeRef
       turnedAt := at
@@ -249,7 +260,7 @@ let processEventBatch = async (~batch: Batch.t, ~window: RunAhead.t, ~events) =>
     let timeRef = clock->Clock.readTimeRef
 
     // The first batch after a rollback reports it before its own handlers run.
-    let loader = RowsLoader.make(~hostState, ~rowsAhead=window.rows)
+    let loader = RowsLoader.make(~hostState)
     switch hostState->HostState.takeRollbackForHandlers {
     | Some(rollback) =>
       // Chains together, one waiting for nothing of another's.
@@ -257,7 +268,7 @@ let processEventBatch = async (~batch: Batch.t, ~window: RunAhead.t, ~events) =>
       ->rollbackSubjects(rollback)
       ->Array.map(subjects =>
         window->runFront(
-          subjects->Array.map(subject => window->RunAhead.makeEvent(~subject, ~stat=None)),
+          subjects->Array.map(subject => window->RunAhead.makeEvent(~subject, ~depth=None)),
           ~loader,
           ~runsAhead=false,
         )

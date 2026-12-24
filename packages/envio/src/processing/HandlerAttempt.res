@@ -22,6 +22,19 @@ type ahead = {
   // runs, ones of no batch before.
   mutable filters: RowsLoader.t,
   mutable isBatchRunning: bool,
+  // The runs of a slice that stop at their first go share one attempt, one after
+  // the other: each is over before the next starts, and what goes on of them after
+  // the slice is a run that was stopped.
+  isShared: bool,
+  // The go it is to stop at, and the one it got to (RunDepth).
+  stopAt: int,
+  mutable go: int,
+  mutable isInGo: bool,
+  mutable isStopped: bool,
+  // What of `context` it waits for, and the event loop's turn it last had an
+  // answer in.
+  mutable openWaits: int,
+  mutable turn: int,
 }
 
 type kind =
@@ -30,12 +43,12 @@ type kind =
   | Front({loader: RowsLoader.t, countsAnyway: bool})
   | Ahead(ahead)
 
-type t = {
-  event: HandlerEvent.t,
+type rec t = {
+  mutable event: HandlerEvent.t<t>,
   kind: kind,
   // No run of its event was over as it started, so context.isPreload is true in
   // it. One at the front that reads it is not kept.
-  isFirst: bool,
+  mutable isFirst: bool,
   mutable hasReadIsPreload: bool,
   // It waited for a row or an effect.
   mutable hasWaited: bool,
@@ -53,7 +66,9 @@ type t = {
   mutable isKept: bool,
 }
 
-let make = (~event: HandlerEvent.t, ~kind): t => {
+type event = HandlerEvent.t<t>
+
+let make = (~event: event, ~kind): t => {
   let isFirst = !event.hasFinishedRun
   event.hasRun = true
   {
@@ -69,6 +84,71 @@ let make = (~event: HandlerEvent.t, ~kind): t => {
     isSetAside: false,
     isKept: false,
   }
+}
+
+// Starts the next run that shares the attempt.
+let startShared = (attempt: t, ahead, event: event) => {
+  event.hasRun = true
+  attempt.event = event
+  attempt.isFirst = !event.hasFinishedRun
+  attempt.writes = Null.null
+  attempt.isAborted = false
+  ahead.go = 0
+  ahead.isStopped = false
+  ahead.turn = ahead.rows.turn
+}
+
+// The run ahead asks for something, or is over. If it waited for nothing of
+// `context` through a turn of the event loop, it waited for something of its own.
+let noteOwnWaits = ({event}, ahead) =>
+  if ahead.openWaits === 0 && ahead.turn !== ahead.rows.turn {
+    ahead.turn = ahead.rows.turn
+    switch event.depth {
+    | Some(depth) => depth.neverStops = true
+    | None => ()
+    }
+  }
+
+// The run ahead asks for something. Whether it is to stop here: what it asks for
+// is loaded, and it gets no answer.
+let stopsNow = (attempt: t, ahead) =>
+  if ahead.isStopped {
+    true
+  } else {
+    attempt->noteOwnWaits(ahead)
+    if !ahead.isInGo && ahead.go < ahead.stopAt {
+      ahead.go = ahead.go + 1
+      if ahead.go < ahead.stopAt {
+        ahead.isInGo = true
+        RowsLoader.onNextMicrotask(() => ahead.isInGo = false)
+      }
+    }
+    ahead.go >= ahead.stopAt
+  }
+
+// Ends the run ahead once this go asked for all it wants.
+let stop = (attempt: t, ahead) => {
+  if !ahead.isStopped {
+    ahead.isStopped = true
+    if !ahead.isShared {
+      RowsLoader.onNextMicrotask(() => attempt.isAborted = true)
+    }
+  }
+  PreloadAbort.rejected
+}
+
+// What the run ahead asked for isn't at hand, and it waits.
+let noteWaitAhead = ({event}, ahead) => {
+  ahead.openWaits = ahead.openWaits + 1
+  switch event.depth {
+  | Some(depth) => depth->RunDepth.noteMiss(~go=ahead.go)
+  | None => ()
+  }
+}
+
+let noteAnswerAhead = ahead => {
+  ahead.openWaits = ahead.openWaits - 1
+  ahead.turn = ahead.rows.turn
 }
 
 let push = (array: Null.t<array<'a>>, value: 'a) =>
@@ -110,11 +190,15 @@ external onSettled: (promise<'a>, unit => unit, unit => unit) => promise<unit> =
 // The indexer exits on an unhandled rejection. A run that isn't kept may fail
 // with a call it made and doesn't await, which is no reason to.
 let handled = (attempt: t, call: promise<'a>) => {
-  if !(attempt->mayCount) {
+  if call !== PreloadAbort.rejected && !(attempt->mayCount) {
     call->onSettled(() => (), () => ())->ignore
   }
   call
 }
+
+// What the run makes of an answer, if it gets one.
+let goOn = (call: promise<'a>, f: 'a => 'b): promise<'b> =>
+  call === PreloadAbort.rejected ? PreloadAbort.rejected : call->Promise.thenResolve(f)
 
 // What the run itself changed of the entity, which its own reads see.
 let writtenOf = (attempt: t, ~entityConfig: Internal.entityConfig) =>
@@ -168,6 +252,10 @@ let dropsLine = ({event} as attempt: t) =>
 let readIsPreload = (attempt: t) => {
   if attempt.isFirst {
     attempt.hasReadIsPreload = true
+    switch attempt.event.depth {
+    | Some(depth) => depth.neverStops = true
+    | None => ()
+    }
   }
   attempt.isFirst
 }

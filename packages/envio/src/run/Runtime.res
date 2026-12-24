@@ -121,6 +121,20 @@ type readTime = {startedMs: float, seconds: float}
 
 type refusal = {message: string, reason: string}
 
+// Rows of an entity within one chain scope, by id.
+type wantedRows = {
+  // What to tell once they are there. None when no run waits for them.
+  read?: int,
+  // Of the nearest event that wants one, and of the last.
+  position: float,
+  wantedUntil: float,
+  entity: int,
+  chainId?: ChainId.t,
+  // A read by id in this scope, naming none.
+  conditions: array<LoadCondition.t>,
+  ids: array<string>,
+}
+
 type broughtRows = {count: int, time: readTime}
 
 // A batch to run: its items by chain in the order they run, and the blocks
@@ -166,14 +180,15 @@ type request =
       times: array<readTime>,
       refusal?: refusal,
     })
-  // The rows `bringRows` asked for as each of `reads` are in memory, all read by
-  // one query for `ids` rows of an entity. Storage refused them when `brought` is
-  // absent. Not answered.
+  // `ids` rows `wantRows` asked for are in memory, by a query of their own or,
+  // with `queries` 0, one of another read. Every row of each of `reads` is there
+  // now. Storage refused them when `brought` is absent. Not answered.
   | RowsBrought({
       reads: array<int>,
       entity: int,
       chainId?: ChainId.t,
       ids: int,
+      queries: int,
       brought?: broughtRows,
     })
   | RunContractRegister({request: int, chainId: ChainId.t, items: ChainBuffer.builtItems})
@@ -227,7 +242,7 @@ type rowsToRead = {entity: int, chainId?: ChainId.t, conditions: array<LoadCondi
 @tag("kind")
 type answer =
   | Done(unit)
-  | BatchDone({staged: staged})
+  | BatchDone({staged: staged, front: float})
   | Registrations({registrations: array<AddressStore.registration>})
   | Metrics({counters: HostCounters.t, runtime?: NodeRuntime.sample})
 
@@ -277,15 +292,17 @@ external findRow: (
   ~entity: int,
   ~chainId: option<ChainId.t>,
   ~id: string,
+  // The position of the event it is kept for until the front gets there.
+  ~wantedUntil: float,
 ) => Nullable.t<array<unknown>> = "findRow"
 // Reads the rows a batch's handlers missed: the `RowsAnswer` request
 // numbered `read` hands them back.
 @send external readRows: (t, int, array<rowsToRead>) => unit = "readRows"
-// Reads rows by id into memory, where `findRow` finds them once a `RowsBrought`
-// request names `read`. Those of a lower `position` go first.
-@send external bringRows: (t, int, ~position: float, rowsToRead) => unit = "bringRows"
-// The rows asked for up to `position` are waited for now.
-@send external hurryRows: (t, ~position: float) => unit = "hurryRows"
+// Hands over what a slice of runs ahead of the front wants in memory, where
+// `findRow` finds it once a `RowsBrought` request names its read. Whether there is
+// room for more. `isIdle`: there is nothing to run until some row is there.
+@send
+external lookAhead: (t, ~front: float, ~isIdle: bool, array<wantedRows>) => bool = "lookAhead"
 // Stops every loop for good, dropping what waits for an answer.
 @send external stop: t => unit = "stop"
 @send external isRealtime: t => bool = "isRealtime"

@@ -8,12 +8,11 @@ type handlerSubject = HandlerEvent.subject =
   | Rollback({chainId: ChainId.t, handler: Internal.onRollbackHandler, rollback: Internal.rollback})
 
 type handlerRun = {
-  subject: handlerSubject,
+  mutable subject: handlerSubject,
   // What the run read and would change, held until its batch keeps it.
   attempt: HandlerAttempt.t,
   mutable isResolved: bool,
-  chainLogger: Logger.t,
-  ecosystem: Ecosystem.t,
+  hostState: HostState.t,
 }
 
 // Runs at fetch time, before its item's handlers. The addresses it adds go
@@ -59,6 +58,16 @@ type storage
 // Before that, using it at all makes every `await` in the process slower.
 let storage = makeStorage()
 
+// A run to go on with once the slice it started in is over (HandlerAttempt.ahead).
+let outlivingSlice = ({attempt} as run: handlerRun) =>
+  switch attempt.kind {
+  | Ahead({isShared: true} as ahead) => {
+      ...run,
+      attempt: {...attempt, kind: Ahead({...ahead, isShared: false})},
+    }
+  | Ahead(_) | Front(_) => run
+  }
+
 let handlerChainId = (run: handlerRun) =>
   switch run.subject {
   | Item(item) => item->Internal.getItemChainId
@@ -75,8 +84,11 @@ let handlerChangeBlock = (run: handlerRun): ChangeBlock.t =>
 
 let handlerLogger = (run: handlerRun) =>
   switch run.subject {
-  | Item(item) => item->Ecosystem.loggerForItem(~ecosystem=run.ecosystem, ~logger=run.chainLogger)
-  | Rollback(_) => run.chainLogger->Logger.withFields({"handler": "onRollback"})
+  | Item(item) => run.hostState->HostState.loggerForItem(item)
+  | Rollback({chainId}) =>
+    (run.hostState->HostState.getChain(~chainId)).logger->Logger.withFields({
+      "handler": "onRollback",
+    })
   }
 
 let contractRegisterLogger = (run: contractRegisterRun) =>
@@ -90,8 +102,7 @@ let effectLogger = (run: effectRun) =>
 // run; code that throws before its first await throws here, so the await must
 // enclose the call. `f` takes its arguments rather than closing over them, so a
 // caller passes a function made once instead of one per run.
-let enter = (scope, f: ('a, 'b) => promise<'r>, a: 'a, b: 'b) =>
-  storage->runInStorage2(scope, f, a, b)
+let enter = (scope, f: ('a, 'b) => 'r, a: 'a, b: 'b) => storage->runInStorage2(scope, f, a, b)
 
 let throwResolved = (~prop, ~runName, ~logger) =>
   Utils.Error.make(

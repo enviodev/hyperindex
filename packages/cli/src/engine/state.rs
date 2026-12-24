@@ -5,10 +5,12 @@
 
 use std::collections::{BTreeMap, VecDeque};
 
+use tokio::sync::oneshot;
+
 use super::batch::{Batch, Prebuilt};
 use super::checkpoints::SafeCheckpointTracking;
 use super::commits::{CheckpointIds, Commit, CommitQueue, PendingRollback, StagedPart};
-use super::entities::EntityRows;
+use super::entities::{EntityRows, Table};
 use super::entity_rows::StagedChanges;
 use super::host::RuntimeActivity;
 use super::process::Processing;
@@ -17,6 +19,7 @@ use super::rollback::RolledBack;
 use super::row_loader::RowLoader;
 use super::tasks::{Lent, Tasks};
 use super::write::Writer;
+use crate::entity_filter::Condition;
 use crate::fetching::chain::{Chain, FetchCounters, ProcessingFacts};
 use crate::fetching::fetch_state::FetchState;
 use crate::storage::columnar::Arena;
@@ -350,7 +353,9 @@ pub(crate) struct IndexerState {
     /// The entity rows handlers read, kept between batches.
     pub(crate) entities: EntityRows<StagedChanges>,
     /// The rows runs ahead of the front ask for.
-    pub(super) row_loader: RowLoader,
+    pub(super) row_loader: RowLoader<oneshot::Sender<()>>,
+    /// How a read by id of each table those are of is written.
+    pub(super) row_templates: BTreeMap<Table, Vec<Condition>>,
     /// Numbers the chunks of items handed to JavaScript ahead of their batch.
     pub(super) next_chunk: u32,
     /// Queued by `handle`, handed out by `poll_task`.
@@ -390,6 +395,7 @@ impl IndexerState {
             chains,
             entities,
             row_loader: RowLoader::new(connections),
+            row_templates: BTreeMap::new(),
             next_chunk: 0,
             tasks: Tasks::default(),
         }

@@ -2,184 +2,205 @@
 // and what they have read into Rust's memory, for the front to find there. None
 // of it ever reaches a run at the front.
 
+// A change of a run ahead, with its event's position.
+type change = {position: float, entity: option<Internal.entity>}
+
 type read = {
-  entityConfig: Internal.entityConfig,
-  scope: Internal.chainScope,
-  // Of the nearest event that asks for it.
-  mutable position: float,
-  keys: array<string>,
-  ids: array<EntityId.t>,
-  // Settled once it is over, with whether storage answered. Never rejects.
+  // Settled once its rows are there, with whether storage answered. Never rejects.
   landed: promise<bool>,
   resolve: bool => unit,
 }
 
-// A change of a run ahead, with its event's position.
-type change = {position: float, entity: option<Internal.entity>}
+// Rows of an entity within one chain scope.
+type table = {
+  entityConfig: Internal.entityConfig,
+  scope: Internal.chainScope,
+  // By row key.
+  changes: Map.t<string, change>,
+  // The ids asked for since they were last sent, for events from `first` to
+  // `last`. `read` when some run waits for them.
+  mutable wanted: array<string>,
+  mutable first: float,
+  mutable last: float,
+  mutable read: option<read>,
+  // The furthest event each row was asked for, by row key, for no row to be asked
+  // for again before the front got there. Those asked for longest ago are let go.
+  mutable askedFor: Map.t<string, float>,
+  mutable askedForBefore: Map.t<string, float>,
+  // A read by id in this scope, naming none.
+  conditions: array<LoadCondition.t>,
+}
 
 type t = {
   hostState: HostState.t,
-  // By entity, then by `keyOf`: the read bringing the row, collected or sent.
-  inFlight: Map.t<Internal.entityConfig, Map.t<string, read>>,
-  // Not sent yet, at most one per entity and scope.
-  mutable collected: array<read>,
+  tables: Map.t<Internal.entityConfig, Map.t<Internal.chainScope, table>>,
+  // Those with ids to send.
+  mutable asked: array<table>,
   mutable isSendAsked: bool,
-  // By entity, then by `keyOf`.
-  changes: Map.t<Internal.entityConfig, Map.t<string, change>>,
+  // There was no event left to run ahead.
+  mutable isIdle: bool,
+  // The position of the event at the front.
+  mutable front: float,
+  // Counts the event loop's turns the runs ahead were started or gone on with in.
+  mutable turn: int,
 }
-
-// More are split, for their queries to run beside each other.
-let maxIdsPerRead = 1000
 
 let make = (~hostState): t => {
   hostState,
-  inFlight: Map.make(),
-  collected: [],
+  tables: Map.make(),
+  asked: [],
   isSendAsked: false,
-  changes: Map.make(),
+  isIdle: false,
+  front: 0.,
+  turn: 0,
 }
 
-let keyOf = (~scope: Internal.chainScope, ~entityKey) =>
-  switch scope {
-  | CrossChain => entityKey
-  | Chain(chainId) => `${chainId->ChainId.toString}:${entityKey}`
-  }
-
-let ofEntity = (byEntity, entityConfig: Internal.entityConfig) =>
-  switch byEntity->Map.get(entityConfig) {
-  | Some(byKey) => byKey
+let tableOf = (rows: t, ~entityConfig: Internal.entityConfig, ~scope) => {
+  let byScope = switch rows.tables->Map.get(entityConfig) {
+  | Some(byScope) => byScope
   | None =>
-    let byKey = Map.make()
-    byEntity->Map.set(entityConfig, byKey)
-    byKey
+    let byScope = Map.make()
+    rows.tables->Map.set(entityConfig, byScope)
+    byScope
   }
-
-let change = (rows: t, ~entityConfig, ~scope, ~entityKey, ~position, entity) => {
-  let changes = rows.changes->ofEntity(entityConfig)
-  let key = keyOf(~scope, ~entityKey)
-  switch changes->Map.get(key) {
-  | Some({position: latest}) if latest > position => ()
-  | _ => changes->Map.set(key, {position, entity})
+  switch byScope->Map.get(scope) {
+  | Some(table) => table
+  | None =>
+    let table = {
+      entityConfig,
+      scope,
+      changes: Map.make(),
+      wanted: [],
+      first: 0.,
+      last: 0.,
+      read: None,
+      askedFor: Map.make(),
+      askedForBefore: Map.make(),
+      conditions: LoadFilter.make(
+        ~filter=EntityFilter.byIds([])->EntityFilter.scoped(~table=entityConfig.table, ~scope),
+        ~table=entityConfig.table,
+        ~column=field => field.pgDbFieldName,
+      ),
+    }
+    byScope->Map.set(scope, table)
+    table
   }
 }
+
+let change = (table: table, ~entityKey, ~position, entity) =>
+  switch table.changes->Map.get(entityKey) {
+  | Some({position: latest}) if latest > position => ()
+  | _ => table.changes->Map.set(entityKey, {position, entity})
+  }
 
 // What an event before the one at `position` changed the row to.
-let changed = (rows: t, ~entityConfig, ~scope, ~entityKey, ~position) =>
-  switch rows.changes->Map.get(entityConfig) {
-  | Some(changes) if changes->Map.size > 0 =>
-    switch changes->Map.get(keyOf(~scope, ~entityKey)) {
+let changed = (table: table, ~entityKey, ~position) =>
+  if table.changes->Map.size === 0 {
+    None
+  } else {
+    switch table.changes->Map.get(entityKey) {
     | Some(change) if change.position < position => Some(change)
     | _ => None
     }
-  | _ => None
   }
 
 // The front passed the event that made the change, or it is not to run.
-let forgetChange = (rows: t, ~entityConfig, ~scope, ~entityKey, ~position) =>
-  switch rows.changes->Map.get(entityConfig) {
-  | Some(changes) =>
-    let key = keyOf(~scope, ~entityKey)
-    switch changes->Map.get(key) {
-    | Some({position: latest}) if latest === position => changes->Map.delete(key)->ignore
-    | _ => ()
-    }
-  | None => ()
+let forgetChange = (table: table, ~entityKey, ~position) =>
+  switch table.changes->Map.get(entityKey) {
+  | Some({position: latest}) if latest === position => table.changes->Map.delete(entityKey)->ignore
+  | _ => ()
   }
 
-let send = async (rows: t, read: read) => {
-  let {hostState} = rows
-  let {entityConfig, scope, ids} = read
-  let {table} = entityConfig
-  let brought = try await hostState->HostState.bringRows(
-    ~position=read.position,
-    {
-      entity: entityConfig.index,
-      chainId: ?(scope->Internal.chainScopeChainId),
-      conditions: LoadFilter.make(
-        ~filter=EntityFilter.byIds(
-          ids->(Utils.magic: array<EntityId.t> => array<string>),
-        )->EntityFilter.scoped(~table, ~scope),
-        ~table,
-        ~column=field => field.pgDbFieldName,
-      ),
-    },
-  ) catch {
-  // A run at the front that asks for the same is told why.
-  | _ => false
+// Hands over what runs ahead asked for, and where the front is. Whether memory
+// has room for more. `isIdle`: there is no event left to run ahead for now.
+let handOver = (rows: t, ~isIdle) => {
+  rows.isIdle = isIdle
+  let {hostState, front, asked} = rows
+  rows.asked = []
+  if hostState->HostState.isStopped {
+    asked->Array.forEach(({read}) => read->Option.forEach(({resolve}) => resolve(false)))
+    false
+  } else {
+    let wanted = asked->Array.map((
+      {entityConfig, scope, wanted, first, last, read, conditions} as table,
+    ): Runtime.wantedRows => {
+      table.wanted = []
+      table.read = None
+      {
+        read: ?(read->Option.map(({resolve}) => hostState->HostState.nextBringing(resolve))),
+        position: first,
+        wantedUntil: last,
+        entity: entityConfig.index,
+        chainId: ?(scope->Internal.chainScopeChainId),
+        conditions,
+        ids: wanted,
+      }
+    })
+    hostState->HostState.runtime->Runtime.lookAhead(~front, ~isIdle, wanted)
   }
-  let reads = rows.inFlight->ofEntity(entityConfig)
-  read.keys->Array.forEach(key => reads->Map.delete(key)->ignore)
-  read.resolve(brought)
 }
 
-let sendCollected = (rows: t) =>
-  if rows.collected->Utils.Array.notEmpty {
-    let reads = rows.collected
-    rows.collected = []
-    reads->Array.forEach(read => rows->send(read)->Promise.ignore)
+let maxRowsAskedFor = 16_384
+
+let isPastFront = (asked, ~front) =>
+  switch asked {
+  | Some(position) => position > front
+  | None => false
   }
 
-let collectedRead = (rows: t, ~entityConfig, ~scope, ~position) =>
-  switch rows.collected->Array.find(read =>
-    read.entityConfig === entityConfig && read.scope === scope
+let ask = (rows: t, table: table, ~position, entityId) => {
+  if table.wanted->Array.length === 0 {
+    rows.asked->Array.push(table)->ignore
+    table.first = position
+    table.last = position
+  } else if position < table.first {
+    table.first = position
+  } else if position > table.last {
+    table.last = position
+  }
+  table.wanted
+  ->Array.push(entityId->LoadFilter.idTextOrThrow(~table=table.entityConfig.table))
+  ->ignore
+}
+
+// Has the row read into Rust's memory, where it stays until the front passed the
+// event at `position`: the one there finds it, and what it leaves of it stays at
+// hand. The caller hands over what it has runs ask for at once.
+let want = (rows: t, table: table, ~position, ~entityKey, entityId) => {
+  let {front} = rows
+  if (
+    !(table.askedFor->Map.get(entityKey)->isPastFront(~front)) &&
+    !(table.askedForBefore->Map.get(entityKey)->isPastFront(~front))
   ) {
-  | Some(read) =>
-    read.position = Math.min(read.position, position)
-    read
+    if table.askedFor->Map.size >= maxRowsAskedFor {
+      table.askedForBefore = table.askedFor
+      table.askedFor = Map.make()
+    }
+    table.askedFor->Map.set(entityKey, position)
+    rows->ask(table, ~position, entityId)
+  }
+}
+
+// The same for a run that waits for the row: settled once the read is over, with
+// whether storage answered. The row may still be unknown then: Rust keeps no row
+// a batch may have changed meanwhile.
+let bring = (rows: t, table: table, ~position, entityId) => {
+  rows->ask(table, ~position, entityId)
+  if !rows.isSendAsked {
+    rows.isSendAsked = true
+    NodeJs.setImmediate(() => {
+      rows.isSendAsked = false
+      if rows.asked->Utils.Array.notEmpty {
+        rows->handOver(~isIdle=rows.isIdle)->ignore
+      }
+    })
+  }
+  switch table.read {
+  | Some({landed}) => landed
   | None =>
     let resolveRef = ref(_ => ())
     let landed = Promise.make((resolve, _) => resolveRef := resolve)
-    let read = {
-      entityConfig,
-      scope,
-      position,
-      keys: [],
-      ids: [],
-      landed,
-      resolve: resolveRef.contents,
-    }
-    rows.collected->Array.push(read)->ignore
-    read
-  }
-
-// The front asks for the row: settled once the read that brings it is over, which
-// waits for no other from here on. None when there is no such read.
-let hurry = (rows: t, ~entityConfig, ~scope, ~entityKey) =>
-  switch rows.inFlight->Map.get(entityConfig) {
-  | Some(reads) if reads->Map.size > 0 =>
-    switch reads->Map.get(keyOf(~scope, ~entityKey)) {
-    | Some({position, landed}) =>
-      rows->sendCollected
-      rows.hostState->HostState.hurryRows(~position)
-      Some(landed)
-    | None => None
-    }
-  | _ => None
-  }
-
-// Has the row read into Rust's memory. Settled once that is over, with whether
-// storage answered. The row may still be unknown then: Rust keeps no row a
-// batch may have changed meanwhile.
-let bring = (rows: t, ~entityConfig, ~scope, ~entityKey, ~position, entityId) => {
-  let reads = rows.inFlight->ofEntity(entityConfig)
-  let key = keyOf(~scope, ~entityKey)
-  switch reads->Map.get(key) {
-  | Some({landed}) => landed
-  | None =>
-    let read = rows->collectedRead(~entityConfig, ~scope, ~position)
-    read.keys->Array.push(key)->ignore
-    read.ids->Array.push(entityId)->ignore
-    reads->Map.set(key, read)
-    if read.ids->Array.length >= maxIdsPerRead {
-      rows.collected = rows.collected->Array.filter(other => other !== read)
-      rows->send(read)->Promise.ignore
-    } else if !rows.isSendAsked {
-      rows.isSendAsked = true
-      NodeJs.setImmediate(() => {
-        rows.isSendAsked = false
-        rows->sendCollected
-      })
-    }
-    read.landed
+    table.read = Some({landed, resolve: resolveRef.contents})
+    landed
   }
 }
