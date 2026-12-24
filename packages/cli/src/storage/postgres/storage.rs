@@ -101,6 +101,16 @@ struct EntityHistory {
     spec: TableSpec,
 }
 
+/// The rows an insert takes, as staged for `table`.
+#[derive(Clone, Copy)]
+struct StagedRows<'a> {
+    table: &'a Table,
+    columns: &'a [Column],
+    /// The table whose indexes the rows go into: the chain's partition for a
+    /// per-chain entity.
+    stored_in: &'a str,
+}
+
 impl Table {
     fn internal(name: &str, fields: Vec<Field>, own: Vec<Field>, append_only: bool) -> Self {
         Self {
@@ -1519,6 +1529,12 @@ impl Storage {
         let table = self.entity_table_or_err(entity).map_err(insert_failure)?;
         let history = table.entity_history().map_err(insert_failure)?;
         let projection = changes.project(diff);
+        let stored_in = entity.table_name_in_scope(changes.chain_id);
+        let staged = StagedRows {
+            table,
+            columns: changes.fields(),
+            stored_in: &stored_in,
+        };
         let ids = |rows: &[usize]| -> Result<Param> {
             let id = Source::Staged {
                 column: changes.id_column(),
@@ -1576,8 +1592,7 @@ impl Storage {
                 &history.spec,
                 sources,
                 &projection.history_sets,
-                table,
-                changes.fields(),
+                staged,
             )));
         }
         if !projection.sets.is_empty() {
@@ -1588,8 +1603,7 @@ impl Storage {
                 &table.spec,
                 sources,
                 &projection.sets,
-                table,
-                changes.fields(),
+                staged,
             )));
         }
         if !projection.deletes.is_empty() {
@@ -1618,8 +1632,11 @@ impl Storage {
             &table.spec,
             table.sources(rows.columns()),
             &all,
-            table,
-            rows.columns(),
+            StagedRows {
+                table,
+                columns: rows.columns(),
+                stored_in: table.name(),
+            },
         )
         .await
     }
@@ -1630,8 +1647,7 @@ impl Storage {
         spec: &TableSpec,
         sources: Vec<Source<'_>>,
         rows: &[usize],
-        table: &Table,
-        staged: &[Column],
+        staged: StagedRows<'_>,
     ) -> std::result::Result<(), Failure> {
         let target = &spec.table_name;
         let fail = |error| Failure::new(insert_context(target), error);
@@ -1646,7 +1662,7 @@ impl Storage {
             &spec.table_name,
             columns,
             self.schema(),
-            table.append_only,
+            staged.table.append_only,
             self.settings.numeric_array_as_text,
             self.chain_id_mode(),
         );
@@ -1664,7 +1680,7 @@ impl Storage {
         while let Some((run, outcome)) = outcomes.next().await {
             outcome.map_err(|error| {
                 if sql_state(&error) == Some(index_row::PROGRAM_LIMIT_EXCEEDED) {
-                    let oversized = self.oversized_value(table, staged, run);
+                    let oversized = self.oversized_value(staged, run);
                     Failure::new(index_row::explain_insert(target, oversized), error)
                 } else {
                     fail(error)
@@ -1696,37 +1712,45 @@ impl Storage {
     /// The first indexed value among the rows over the btree limit.
     fn oversized_value(
         &self,
-        table: &Table,
-        staged: &[Column],
+        staged: StagedRows<'_>,
         rows: &[usize],
     ) -> Option<index_row::Oversized> {
-        let indexed = self.indexes.btree_columns(table.name());
+        let StagedRows {
+            table,
+            columns,
+            stored_in,
+        } = staged;
+        let indexed = self.indexes.btree_columns(stored_in);
         let id = table
             .fields
             .iter()
             .position(|field| field.name == schema::ID_FIELD)?;
         rows.iter().find_map(|&row| {
-            table.fields.iter().zip(staged).find_map(|(field, column)| {
-                // A fixed-width or null cell has no bytes to count.
-                let value = column.bytes_at(row);
-                (value.len() > index_row::BTREE_MAX_ITEM_BYTES
-                    && indexed.contains(&field.pg_column))
-                .then(|| index_row::Oversized {
-                    column: field.pg_column.clone(),
-                    id: String::from_utf8_lossy(staged[id].bytes_at(row)).into_owned(),
-                    value: match column.kind() {
-                        ColumnKind::Bytes => value
-                            .iter()
-                            .fold("0x".to_string(), |hex, byte| hex + &format!("{byte:02x}")),
-                        ColumnKind::F64
-                        | ColumnKind::U64
-                        | ColumnKind::I64
-                        | ColumnKind::Text
-                        | ColumnKind::List => String::from_utf8_lossy(value).into_owned(),
-                    },
-                    bytes: value.len(),
+            table
+                .fields
+                .iter()
+                .zip(columns)
+                .find_map(|(field, column)| {
+                    // A fixed-width or null cell has no bytes to count.
+                    let value = column.bytes_at(row);
+                    (value.len() > index_row::BTREE_MAX_ITEM_BYTES
+                        && indexed.contains(&field.pg_column))
+                    .then(|| index_row::Oversized {
+                        column: field.pg_column.clone(),
+                        id: String::from_utf8_lossy(columns[id].bytes_at(row)).into_owned(),
+                        value: match column.kind() {
+                            ColumnKind::Bytes => value
+                                .iter()
+                                .fold("0x".to_string(), |hex, byte| hex + &format!("{byte:02x}")),
+                            ColumnKind::F64
+                            | ColumnKind::U64
+                            | ColumnKind::I64
+                            | ColumnKind::Text
+                            | ColumnKind::List => String::from_utf8_lossy(value).into_owned(),
+                        },
+                        bytes: value.len(),
+                    })
                 })
-            })
         })
     }
 }

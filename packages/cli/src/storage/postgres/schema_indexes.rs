@@ -192,10 +192,7 @@ pub(crate) fn query_indexes(
     chain_id: Option<i64>,
     columns: &[String],
 ) -> Vec<IndexDefinition> {
-    let table_name = match chain_id {
-        Some(chain_id) if entity.chain_id.is_some() => entity.partition_table_name(chain_id),
-        _ => entity.name.clone(),
-    };
+    let table_name = entity.table_name_in_scope(chain_id);
     columns
         .iter()
         .map(|column| single(&table_name, column))
