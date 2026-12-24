@@ -88,7 +88,7 @@ describe("simulate with where params filtering by contract addresses", () => {
           endBlock: 10,
           simulate: [
             transfer("${alice}", "${carol}", 1n),
-            { ...transfer("${bob}", "${carol}", 6n), transaction: { to: "${vat}" }, block: { number: 5 } },
+            { ...transfer("${bob}", "${carol}", 6n), transaction: { to: "${vat}" }, block: { number: 9 } },
             transfer("${bob}", "${token}", 2n),
             note("${fileSig}", "${carol}", 3n),
             note("${slipSig}", "${vat}", 4n),
