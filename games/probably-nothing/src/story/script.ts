@@ -50,8 +50,8 @@ export const STORY: Record<ChapterId, ChapterStory> = {
   genesis: {
     ...NOTHING,
     ride: [
-      { hall: 0, lines: [["gm9", "August 2015. Every hall is a block. A block's a box of things people did."]] },
-      { hall: 3, lines: [["gm9", "Hold the light on a thing until its little lamp comes on. That's it read. That's the whole job."]] },
+      { hall: 0, lines: [["gm9", "Hold the light on a thing until its little lamp comes on. That's it read. That's the whole job."]] },
+      { hall: 2, lines: [["gm9", "August 2015. Every hall is a block. A block's a box of things people did."]] },
       { hall: 6, lines: [["gm9", "That suitcase is the first payment anybody ever made here."]] },
       { hall: 14, lines: [["gm9", "Somebody's been sticking up notes about the long words. I don't know who. The spelling's very brave."]] },
       { hall: 19, lines: [["gm9", "The gnomes are wages. Dig a hall, get a gnome. Five ether each. That's the local money. Enough, at the time, for a sandwich. Don't work it out. It was a good sandwich."]] },

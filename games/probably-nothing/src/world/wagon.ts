@@ -7,7 +7,7 @@ import { litByHalls } from "./hall-light.ts";
 import { Printer } from "./printer.ts";
 import { Screen } from "./screen.ts";
 import { toySurface } from "./toys.ts";
-import { board, buttonShape, cord, crumb, cutOut, glassMaterial, Label, PAINT, plain, put, roundedShape, scrap, turned, Workbench } from "./workshop.ts";
+import { board, buttonShape, cord, crumb, cutOut, glassMaterial, Label, legible, PAINT, plain, put, roundedShape, scrap, turned, Workbench } from "./workshop.ts";
 
 /** The picture on its television. */
 export const TUBE = { width: 0.262, height: 0.197 };
@@ -17,8 +17,8 @@ const WHEEL = { radius: 0.34, bottom: 0.17, x: 0.45, z: 1.42 };
 const RIM = 0.835;
 const SHELF = 0.82;
 
-export type PartId = "wheel" | "bumper";
-export type PartState = "fine" | "off" | "bun" | "croissant" | "perfect";
+/** The left front wheel. Nothing else ever breaks. */
+export type WheelState = "fine" | "off" | "bun" | "perfect";
 const ANCHORS = {
   /** The seat of the duck. */
   perch: [0.09, 1.155, -0.88],
@@ -33,10 +33,13 @@ const ANCHORS = {
   plugNew: [-0.3, 0.87, -1.05],
   /** What the parts are fixed to. */
   wheel: [-WHEEL.x, WHEEL.bottom + WHEEL.radius, -WHEEL.z],
-  bumper: [0, 0.6, -1.88],
   lamp: [0.7, 1.09, -1.13],
 } satisfies Record<string, [number, number, number]>;
 export type AnchorId = keyof typeof ANCHORS;
+/** An upright picture is too narrow for the sides of the wagon, so the handles stand on its shelf and nobody is left without a brake. */
+const NARROW = { lever: [-0.33, RIM, -0.54], brake: [0.33, RIM, -0.54], whistle: [0.43, 1.06, -1.02] } satisfies Partial<Record<AnchorId, [number, number, number]>>;
+type HandleId = keyof typeof NARROW;
+export const handlesAt = (isNarrow: boolean): Record<HandleId, readonly [number, number, number]> => (isNarrow ? NARROW : ANCHORS) as Record<HandleId, readonly [number, number, number]>;
 
 /** A dial with a needle, drawn by hand on card. */
 class Gauge {
@@ -158,8 +161,8 @@ async function crossedPlasters(): Promise<THREE.Group> {
   stickingPlaster(bench, 0, 0.004, 0, { turn: -0.85 }, 0.19);
   return bench.glue();
 }
-/** Beside what they hold together, where the driver sees them. */
-const PLASTERS: Record<PartId, { at: [number, number, number] }> = { wheel: { at: [-0.32, RIM + 0.004, -1.05] }, bumper: { at: [0.3, RIM + 0.004, -1.05] } };
+/** Beside the wheel, where the driver sees them. */
+const PLASTERS_AT = [-0.32, RIM + 0.004, -1.05] as const;
 const TAPE = "#e9d9a6";
 
 async function chassis(): Promise<THREE.Group> {
@@ -213,7 +216,7 @@ export async function television(): Promise<THREE.Group> {
   frame.holes.push(new THREE.Path(roundedShape(TUBE.width - 0.006, TUBE.height - 0.006, 0.026).getPoints(8).reverse()));
   bench.add("paint", put(cutOut(frame, 0.024, 0.005), -0.066, 0.19, -0.006), PAINT.cream, 0.5);
   bench.add("matt", put(plain(new THREE.PlaneGeometry(TUBE.width, TUBE.height)), -0.066, 0.19, -0.004), "#0a0806");
-  for (const y of [0.246, 0.128]) bench.add("paint", put(plain(new THREE.TorusGeometry(0.056, 0.0095, 10, 36)), 0.163, y, 0.001), PAINT.red);
+  for (const y of [0.246, 0.128]) bench.add("paint", put(plain(new THREE.TorusGeometry(0.056, 0.0095, 10, 36)), 0.163, y, 0.001), PAINT.cream);
   for (const x of [-0.17, 0.17]) bench.add("wood", put(turned(0.024, 0.02, 0.02, 14), x, 0.006, -0.1));
   // One ear is a pipe cleaner with a bead of wool on it. The other was lost.
   bench.add("felt", put(cord([[0, 0, 0], [-0.01, 0.05, 0], [-0.045, 0.1, -0.01], [-0.05, 0.16, -0.01]], 0.0065), -0.16, 0.32, -0.12), PAINT.pink);
@@ -230,7 +233,7 @@ export async function radio(): Promise<THREE.Group> {
   bench.add("knit", put(plain(new THREE.SphereGeometry(0.06, 20, 10).scale(1, 1, 0.24), 0.45), 0, 0.135, 0.058), "#7a4a2f");
   for (const [side, color] of [[-1, PAINT.navy], [1, PAINT.green]] as const) bench.add("gloss", put(buttonShape().scale(0.042, 0.06, 0.042), side * 0.05, 0.038, 0.06, { tilt: Math.PI / 2 }), color);
   bench.add("wood", put(board(0.014, 0.2, 0.004, 0.002), 0.075, 0.3, -0.03, { lean: -0.16 }));
-  bench.add("paint", put(turned(0.014, 0.014, 0.024, 12), 0.092, 0.4, -0.03), PAINT.red);
+  bench.add("paint", put(turned(0.014, 0.014, 0.024, 12), 0.092, 0.4, -0.03), PAINT.navy);
   return bench.glue();
 }
 
@@ -239,6 +242,11 @@ export interface WagonControls {
   onLever(): void;
   onBrake(): void;
   onWhistle(): void;
+  /** Whatever is talking has been pressed. */
+  onHush(): void;
+  /** Where the red lever goes back to, and how far it can be pulled now. */
+  leverRests(): number;
+  leverGoes(): number;
 }
 
 /** A painted wooden wagon, once somebody's best one. Mended by whoever was there. */
@@ -251,7 +259,6 @@ export class Wagon {
   readonly wheels: readonly THREE.Object3D[];
   /** The torch. It turns about its handle and shines along -z. */
   readonly lamp = new THREE.Group();
-  readonly bumper = new THREE.Group();
   readonly screen = new Screen(640, 480, { ...TUBE, bulge: 0.012 });
   readonly printer: Printer;
   readonly charge = new Gauge("LAMP");
@@ -260,31 +267,34 @@ export class Wagon {
   private readonly lever: THREE.Object3D;
   private readonly brake: THREE.Object3D;
   private readonly whistleCord: THREE.Object3D;
-  private readonly parts: Record<PartId, Partial<Record<PartState, THREE.Object3D>>>;
-  private readonly states: Record<PartId, PartState> = { wheel: "fine", bumper: "fine" };
-  private readonly plasters: Record<PartId, THREE.Object3D>;
-  private readonly labels: Label[] = [];
-  private readonly glow: THREE.MeshBasicMaterial;
+  private readonly wheelModels: Record<Exclude<WheelState, "off">, THREE.Object3D>;
+  private wheelState: WheelState = "fine";
+  private readonly plasters: THREE.Object3D;
+  private readonly labels: { dispose(): void }[] = [];
+  /** What stands at an anchor and goes along with it. */
+  private readonly standing: { object: THREE.Object3D; at: HandleId; above: number }[] = [];
+  private isNarrow = false;
+  /** Things that can talk. */
+  private readonly talkers: { id: string; object: THREE.Object3D }[];
   private readonly seat: THREE.MeshStandardMaterial;
   private readonly lens = new THREE.MeshBasicMaterial({ color: "#000" });
   private turnedBy = 0;
   private time = 0;
-  /** 0 to 1: how loudly the seat asks for the duck, and the ends of the axle for a wheel. */
+  /** 0 to 1: how loudly the seat asks for the duck. */
   seatGlow = 0;
-  axleGlow = 0;
 
-  static async load(): Promise<Wagon> {
+  static async load(usesTouch: boolean): Promise<Wagon> {
     const pieces = {
       chassis: chassis(), television: television(), radio: radio(), wheel: woodenWheel(), perfect: woodenWheel(true),
-      bun: bunWheel(), croissant: place("croissant", { scale: 4.4 }), torch: place("pastic_torch_6v", { scale: 1.72 }),
-      bumper: bumper(), levers: Promise.all([lever(PAINT.red), lever(PAINT.blue)]), whistle: whistle(), jar: jar(), printerCase: printerCase(), plasters: Promise.all([crossedPlasters(), crossedPlasters()]),
+      bun: bunWheel(), torch: place("pastic_torch_6v", { scale: 1.72 }),
+      bumper: bumper(), levers: Promise.all([lever(), lever()]), whistle: whistle(), jar: jar(), printerCase: printerCase(), plasters: crossedPlasters(),
       seat: toySurface("felt", { fuzz: 0.7 }), printerPaint: toySurface("paint", { color: PAINT.green, rough: 0.7 }),
     };
     const made = Object.fromEntries(await Promise.all(Object.entries(pieces).map(async ([id, piece]) => [id, await piece]))) as { [Id in keyof typeof pieces]: Awaited<(typeof pieces)[Id]> };
-    return new Wagon(made);
+    return new Wagon(made, usesTouch);
   }
 
-  private constructor(made: { [Id in "chassis" | "television" | "radio" | "wheel" | "perfect" | "bun" | "croissant" | "torch" | "bumper"]: THREE.Group } & { levers: [THREE.Group, THREE.Group]; whistle: { post: THREE.Group; cord: THREE.Group }; jar: { group: THREE.Group; buttons: THREE.Mesh[] }; printerCase: THREE.Group; plasters: THREE.Group[]; seat: THREE.MeshStandardMaterial; printerPaint: THREE.MeshStandardMaterial }) {
+  private constructor(made: { [Id in "chassis" | "television" | "radio" | "wheel" | "perfect" | "bun" | "torch" | "bumper" | "plasters"]: THREE.Group } & { levers: [THREE.Group, THREE.Group]; whistle: { post: THREE.Group; cord: THREE.Group }; jar: { group: THREE.Group; buttons: THREE.Mesh[] }; printerCase: THREE.Group; seat: THREE.MeshStandardMaterial; printerPaint: THREE.MeshStandardMaterial }, usesTouch: boolean) {
     const { body } = this;
     this.group.add(body);
     this.anchors = Object.fromEntries(Object.entries(ANCHORS).map(([id, at]) => {
@@ -302,7 +312,7 @@ export class Wagon {
     this.screen.mesh.position.set(-0.066, 0.19, 0.001);
     this.charge.group.position.set(0.163, 0.246, 0);
     this.speed.group.position.set(0.163, 0.128, 0);
-    const controls = this.label([{ text: "HOLD THE LIGHT ON A THING TO READ IT", size: 20 }, { text: "SPACE  FAST      ESC  BRAKE", size: 20 }], 0.42, 0.05, 0.25);
+    const controls = this.label([{ text: "HOLD THE LIGHT ON A THING TO READ IT", size: 20 }, { text: usesTouch ? "PULL A RED BALL DOWN" : "SPACE  FAST      ESC  STOP", size: 20 }], 0.42, 0.05, 0.25);
     controls.mesh.position.set(-0.005, 0.034, 0.0045);
     controls.mesh.rotation.z = -0.012;
     set.add(made.television, this.screen.mesh, this.charge.group, this.speed.group, controls.mesh);
@@ -316,6 +326,7 @@ export class Wagon {
     this.printer.group.rotation.y = -0.34;
     this.printer.group.add(made.printerCase);
     body.add(this.printer.group);
+    this.talkers = [{ id: "radio", object: made.radio }, { id: "printer", object: made.printerCase }];
 
     made.jar.group.position.set(...ANCHORS.jar);
     body.add(made.jar.group);
@@ -336,20 +347,27 @@ export class Wagon {
     }
 
     [this.lever, this.brake] = made.levers;
-    for (const [stick, at, text] of [[this.lever, ANCHORS.lever, "FAST"], [this.brake, ANCHORS.brake, "STOP"]] as const) {
-      // In a holder, because hands move whatever is right on the wagon along with them.
-      const holder = new THREE.Group().add(stick);
-      holder.position.set(...at);
-      const label = this.label([{ text, size: 38, font: FONTS.hand, weight: 400 }], 0.09, 0.045, 0.15);
-      label.mesh.position.set(at[0] - Math.sign(at[0]) * 0.02, RIM + 0.0015, at[2] + 0.13);
-      label.mesh.rotation.set(-Math.PI / 2, 0, -Math.sign(at[0]) * 0.08);
-      body.add(holder, label.mesh);
-    }
-    body.add(made.whistle.post);
     this.whistleCord = made.whistle.cord;
-    const hook = new THREE.Group().add(this.whistleCord);
-    hook.position.set(ANCHORS.whistle[0], 1.27, ANCHORS.whistle[2]);
-    body.add(hook);
+    const card = (picture: Picture, word: string): THREE.Mesh => {
+      const made = new PictureCard(picture, word);
+      this.labels.push(made);
+      return made.mesh;
+    };
+    for (const [stick, at, picture, word] of [[this.lever, "lever", "hare", "FAST"], [this.brake, "brake", "hand", "STOP"]] as const) {
+      const sign = card(picture, word);
+      sign.position.set(0, 0.175, 0.022);
+      sign.rotation.z = at === "lever" ? 0.05 : -0.04;
+      stick.add(sign);
+      // In a holder, because hands move whatever is right on the wagon along with them.
+      this.standing.push({ object: new THREE.Group().add(stick), at, above: 0 });
+    }
+    const toot = card("note", "TOOT");
+    toot.position.set(0.02, 0.1, 0.008);
+    toot.rotation.z = -0.05;
+    const post = new THREE.Group().add(made.whistle.post, toot);
+    this.standing.push({ object: post, at: "whistle", above: 0 }, { object: new THREE.Group().add(this.whistleCord), at: "whistle", above: 0.21 });
+    for (const { object } of this.standing) body.add(object);
+    this.stand();
 
     this.seat = made.seat;
     this.seat.color.set(PAINT.pink);
@@ -368,11 +386,9 @@ export class Wagon {
       this.group.add(wheel);
       return wheel;
     });
-    this.bumper.position.set(...ANCHORS.bumper);
-    made.croissant.position.set(0, -0.13, 0.03);
-    made.croissant.rotation.x = 0.35;
-    this.bumper.add(made.bumper, made.croissant);
-    body.add(this.bumper);
+    this.wheelModels = { fine: made.wheel, bun: made.bun, perfect: made.perfect };
+    made.bumper.position.set(0, 0.6, -1.88);
+    body.add(made.bumper);
 
     this.lamp.position.set(...ANCHORS.lamp);
     made.torch.position.y = -0.105;
@@ -381,20 +397,10 @@ export class Wagon {
     glass.position.set(0, 0.0, -0.176);
     this.lamp.add(made.torch, glass);
     body.add(this.lamp);
-    this.parts = { wheel: { fine: made.wheel, bun: made.bun, perfect: made.perfect }, bumper: { fine: made.bumper, croissant: made.croissant } };
-
-    const [wheel, bumper] = made.plasters as [THREE.Group, THREE.Group];
-    this.plasters = { wheel, bumper };
-    for (const [part, object] of Object.entries(this.plasters) as [PartId, THREE.Object3D][]) {
-      object.position.set(...PLASTERS[part].at);
-      body.add(object);
-    }
-
-    this.glow = new THREE.MeshBasicMaterial({ color: "#000", transparent: true, blending: THREE.AdditiveBlending, depthWrite: false });
-    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.2, 0.02, 10, 40).rotateY(Math.PI / 2), this.glow);
-    ring.position.set(...ANCHORS.wheel);
-    body.add(ring);
-    for (const part of ["wheel", "bumper"] as const) this.show(part, "fine");
+    this.plasters = made.plasters;
+    this.plasters.position.set(...PLASTERS_AT);
+    body.add(this.plasters);
+    this.wheel = "fine";
   }
 
   private label(lines: ConstructorParameters<typeof Label>[0], width: number, height: number, glow: number): Label {
@@ -403,41 +409,53 @@ export class Wagon {
     return label;
   }
 
-  /** What a part is now. `Damage` decides when it changes. */
-  show(part: PartId, state: PartState): void {
-    this.states[part] = state;
-    for (const [id, object] of Object.entries(this.parts[part])) object.visible = id === state;
-    this.plaster(part, ["bun", "croissant"].includes(state) ? 1 : 0);
+  /** What the left front wheel is now. `Damage` decides when it changes. */
+  get wheel(): WheelState {
+    return this.wheelState;
   }
-  /** How far the sticking plaster over a mend is down, from 0 to 1. */
-  plaster(part: PartId, down: number): void {
-    const plaster = this.plasters[part];
-    plaster.visible = down > 0;
-    plaster.scale.setScalar(2 - down);
-    plaster.position.y = PLASTERS[part].at[1] + (1 - down) * 0.15;
+  set wheel(state: WheelState) {
+    this.wheelState = state;
+    for (const [id, object] of Object.entries(this.wheelModels)) object.visible = id === state;
+    this.plaster(state === "bun" ? 1 : 0);
   }
-  state(part: PartId): PartState {
-    return this.states[part];
+  /** How far the sticking plaster over the mend is down, from 0 to 1. */
+  plaster(down: number): void {
+    const { plasters } = this;
+    plasters.visible = down > 0;
+    plasters.scale.setScalar(2 - down);
+    plasters.position.y = PLASTERS_AT[1] + (1 - down) * 0.15;
   }
-  /** What hangs on a part in some state, to copy it for something that rolls away. */
-  model(part: PartId, state: PartState): THREE.Object3D {
-    return this.parts[part][state]!;
+  /** To copy it for something that rolls away. */
+  wheelModel(state: Exclude<WheelState, "off">): THREE.Object3D {
+    return this.wheelModels[state];
+  }
+  /** Moves the handles to where an upright picture shows them. */
+  set narrow(isNarrow: boolean) {
+    if (isNarrow === this.isNarrow) return;
+    this.isNarrow = isNarrow;
+    this.stand();
+  }
+  private stand(): void {
+    const places = handlesAt(this.isNarrow);
+    for (const id of ["lever", "brake", "whistle"] as const) this.anchors[id].position.set(...places[id]);
+    for (const { object, at, above } of this.standing) object.position.copy(this.anchors[at].position).y += above;
   }
   set lensColor(color: THREE.Color) {
     this.lens.color.copy(color);
   }
 
-  /** The lever, the brake and the whistle, for the driver's hands. */
-  controls({ onLever, onBrake, onWhistle }: WagonControls): Grip[] {
-    const handle = (id: "lever" | "brake", stick: THREE.Object3D, onDone: () => void): Grip => {
-      const at = (t: number) => new THREE.Vector3(0, 0.3, 0).applyAxisAngle(new THREE.Vector3(1, 0, 0), leverAngle(t)).add(this.anchors[id].position);
-      return { id, on: this.body, object: stick, radius: 0.09, enabled: true, verb: "pull", path: at, springsBack: true, onMove: (t) => (stick.rotation.x = leverAngle(t)), onDone };
-    };
-    const { x, y, z } = this.anchors.whistle.position;
+  /** The lever, the brake and the whistle, for the driver's hands, and what can be told to be quiet. */
+  controls({ onLever, onBrake, onWhistle, onHush, leverRests, leverGoes }: WagonControls): Grip[] {
+    const handle = (id: "lever" | "brake", stick: THREE.Object3D, onDone: () => void): Extract<Grip, { verb: "pull" }> => ({
+      id, on: this.body, object: stick, radius: 0.09, enabled: true, owner: "wagon", verb: "pull", springsBack: true, onDone,
+      path: (t) => new THREE.Vector3(0, 0.3, 0).applyAxisAngle(ACROSS, leverAngle(t)).add(this.anchors[id].position),
+      onMove: (t) => (stick.rotation.x = leverAngle(t)),
+    });
     return [
-      handle("lever", this.lever, onLever),
+      { ...handle("lever", this.lever, onLever), rest: leverRests, most: leverGoes },
       handle("brake", this.brake, onBrake),
-      { id: "whistle", on: this.body, object: this.whistleCord, radius: 0.08, enabled: true, verb: "pull", path: (t) => new THREE.Vector3(x, y - t * 0.13, z), springsBack: true, onMove: (t) => (this.whistleCord.position.y = -t * 0.13), onDone: onWhistle },
+      { id: "whistle", on: this.body, object: this.whistleCord, radius: 0.08, enabled: true, owner: "wagon", verb: "pull", path: (t) => this.anchors.whistle.position.clone().add(new THREE.Vector3(0, -t * 0.13, 0)), springsBack: true, onMove: (t) => (this.whistleCord.position.y = -t * 0.13), onDone: onWhistle },
+      ...this.talkers.map(({ id, object }): Grip => ({ id, on: object.parent!, object, radius: 0.1, enabled: false, owner: "wagon", verb: "press", onPress: onHush })),
     ];
   }
 
@@ -449,7 +467,7 @@ export class Wagon {
     const run = clamp(speed / 6, 0, 1.5);
     const { body } = this;
     // Track joints, and a chassis that has seen better days. A bun is not quite round.
-    const limp = this.states.wheel === "bun" ? (0.5 - 0.5 * Math.cos(this.turnedBy * 2)) * Math.min(run, 1) : 0;
+    const limp = this.wheelState === "bun" ? (0.5 - 0.5 * Math.cos(this.turnedBy * 2)) * Math.min(run, 1) : 0;
     body.rotation.z = Math.sin(this.time * 2.1) * 0.0045 * run + limp * 0.007;
     body.rotation.x = Math.sin(this.time * 3.3) * 0.002 * run - limp * 0.003;
     body.position.y = Math.max(0, Math.sin(this.turnedBy * WHEEL.radius * 0.97)) ** 14 * 0.006 * run - limp * 0.006;
@@ -460,7 +478,6 @@ export class Wagon {
     this.speed.update(dt, 0.015 * run);
     const pulse = 0.65 + 0.35 * Math.sin(this.time * 4);
     this.seat.emissiveIntensity = this.seatGlow * pulse * 1.2;
-    this.glow.color.set("#ffb45e").multiplyScalar(this.axleGlow * pulse);
   }
 
   dispose(): void {
@@ -468,10 +485,76 @@ export class Wagon {
     this.screen.dispose();
     this.printer.dispose();
     for (const thing of [...this.labels, this.charge, this.speed]) thing.dispose();
-    for (const material of [this.lens, this.glow, this.seat]) material.dispose();
+    for (const material of [this.lens, this.seat]) material.dispose();
   }
 }
+const ACROSS = new THREE.Vector3(1, 0, 0);
 const leverAngle = (t: number) => -0.42 + t * 1.25;
+
+type Picture = "hare" | "hand" | "note";
+/** What a handle is for, drawn in crayon for whoever can't read yet, with the word under it. */
+class PictureCard {
+  readonly mesh: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshStandardMaterial>;
+  constructor(picture: Picture, word: string) {
+    const canvas = document.createElement("canvas");
+    [canvas.width, canvas.height] = [256, 280];
+    const context = canvas.getContext("2d")!;
+    context.fillStyle = "#fbf0d4";
+    context.fillRect(0, 0, 256, 280);
+    context.fillStyle = context.strokeStyle = "#33271d";
+    context.lineCap = context.lineJoin = "round";
+    DRAWINGS[picture](context);
+    context.textAlign = "center";
+    context.font = `400 92px ${FONTS.hand}`;
+    context.fillText(word, 128, 262);
+    const map = canvasTexture(canvas);
+    const material = new THREE.MeshStandardMaterial({ map, roughness: 0.9, emissive: "#fff", emissiveMap: map, emissiveIntensity: 0.2, envMapIntensity: 0.4, side: THREE.DoubleSide });
+    litByHalls(material);
+    legible(material);
+    this.mesh = new THREE.Mesh(new THREE.PlaneGeometry(0.105, 0.115), material);
+    this.mesh.castShadow = this.mesh.receiveShadow = true;
+  }
+  dispose(): void {
+    this.mesh.geometry.dispose();
+    this.mesh.material.map!.dispose();
+    this.mesh.material.dispose();
+  }
+}
+const blob = (context: CanvasRenderingContext2D, x: number, y: number, wide: number, high: number, turn = 0) => {
+  context.beginPath();
+  context.ellipse(x, y, wide, high, turn, 0, Math.PI * 2);
+  context.fill();
+};
+const stroke = (context: CanvasRenderingContext2D, width: number, ...points: [number, number][]) => {
+  context.lineWidth = width;
+  context.beginPath();
+  for (const point of points) context.lineTo(...point);
+  context.stroke();
+};
+/** Each in the upper part of its card, 256 wide and 180 high. */
+const DRAWINGS: Record<Picture, (context: CanvasRenderingContext2D) => void> = {
+  hare(context) {
+    // Flat out, with his ears behind him.
+    blob(context, 122, 112, 58, 28, -0.12);
+    blob(context, 188, 82, 25, 20, 0.2);
+    blob(context, 146, 52, 34, 9, 0.45);
+    blob(context, 154, 36, 32, 8, 0.75);
+    blob(context, 62, 104, 13, 12);
+    stroke(context, 13, [164, 124], [206, 140], [224, 132]);
+    stroke(context, 13, [84, 126], [46, 150], [26, 142]);
+  },
+  hand(context) {
+    blob(context, 130, 122, 42, 42);
+    for (const [x, y] of [[98, 48], [120, 32], [143, 34], [164, 54]] as const) stroke(context, 20, [130 + (x - 130) * 0.7, 112], [x, y]);
+    stroke(context, 20, [104, 136], [66, 100]);
+  },
+  note(context) {
+    blob(context, 88, 142, 25, 18, -0.35);
+    blob(context, 172, 124, 25, 18, -0.35);
+    stroke(context, 10, [110, 138], [110, 48], [194, 30], [194, 120]);
+    stroke(context, 20, [110, 54], [194, 36]);
+  },
+};
 
 async function bumper(): Promise<THREE.Group> {
   const bench = new Workbench("bumper");
@@ -484,29 +567,31 @@ async function bumper(): Promise<THREE.Group> {
   for (const x of [-0.42, -0.14, 0.14, 0.42]) bench.add("felt", put(plain(new THREE.TorusGeometry(0.088, 0.012, 8, 24).rotateY(Math.PI / 2)), x, 0, (x / 0.6) ** 2 * 0.09), PAINT.red);
   return bench.glue();
 }
-async function lever(color: string): Promise<THREE.Group> {
-  const bench = new Workbench(color);
+async function lever(): Promise<THREE.Group> {
+  const bench = new Workbench("lever");
   bench.add("wood", put(turned(0.016, 0.018, 0.3, 14, 0.003), 0, 0.15, 0));
-  bench.add("paint", put(plain(new THREE.SphereGeometry(0.046, 22, 16)), 0, 0.32, 0), color, 0.6);
+  bench.add("paint", put(plain(new THREE.SphereGeometry(0.046, 22, 16)), 0, 0.32, 0), PAINT.red, 0.6);
+  bench.add("paint", put(turned(0.03, 0.03, 0.022, 18), 0, 0.272, 0), PAINT.cream, 0.6);
   bench.add("paint", put(turned(0.05, 0.05, 0.06, 20), 0, 0, 0, { lean: Math.PI / 2 }), PAINT.cream, 0.6);
   const stick = await bench.glue();
   stick.rotation.x = leverAngle(0);
   return stick;
 }
 async function whistle(): Promise<{ post: THREE.Group; cord: THREE.Group }> {
-  const [x, , z] = ANCHORS.whistle;
+  // Its origin is where the ball on its cord hangs.
+  const y = -ANCHORS.whistle[1];
   const stand = new Workbench("whistle");
-  stand.add("paint", put(turned(0.02, 0.02, 0.5, 14, 0.004), x + 0.02, 1.06, z - 0.02), PAINT.cream, 0.8);
-  for (let i = 0; i < 3; i++) stand.add("paint", put(turned(0.0212, 0.0212, 0.05, 14, 0.002), x + 0.02, 0.95 + i * 0.12, z - 0.02), PAINT.red, 0.6);
+  stand.add("paint", put(turned(0.02, 0.02, 0.5, 14, 0.004), 0.02, 1.06 + y, -0.02), PAINT.cream, 0.8);
+  for (let i = 0; i < 3; i++) stand.add("paint", put(turned(0.0212, 0.0212, 0.05, 14, 0.002), 0.02, 0.95 + i * 0.12 + y, -0.02), PAINT.navy, 0.6);
   // Three pipes, like the one on a real engine, and none of them the same length.
   for (const [i, length] of [0.17, 0.14, 0.11].entries()) {
-    stand.add("paint", put(turned(0.021, 0.021, length, 16, 0.004), x + 0.02 + (i - 1) * 0.043, 1.3 + length / 2, z - 0.02), [PAINT.red, PAINT.yellow, PAINT.blue][i], 0.6);
-    stand.add("matt", put(board(0.022, 0.016, 0.01, 0.002), x + 0.02 + (i - 1) * 0.043, 1.335, z + 0.0), "#2b1d14");
+    stand.add("paint", put(turned(0.021, 0.021, length, 16, 0.004), 0.02 + (i - 1) * 0.043, 1.3 + length / 2 + y, -0.02), [PAINT.red, PAINT.yellow, PAINT.blue][i], 0.6);
+    stand.add("matt", put(board(0.022, 0.016, 0.01, 0.002), 0.02 + (i - 1) * 0.043, 1.335 + y, 0), "#2b1d14");
   }
-  stand.add("paint", put(board(0.15, 0.03, 0.055, 0.008), x + 0.02, 1.295, z - 0.02), PAINT.navy, 0.6);
+  stand.add("paint", put(board(0.15, 0.03, 0.055, 0.008), 0.02, 1.295 + y, -0.02), PAINT.navy, 0.6);
   const rope = new Workbench("cord");
   rope.add("knit", cord([[0, 0.01, 0.02], [0.004, -0.06, 0.03], [-0.004, -0.13, 0.026], [0, -0.21, 0.02]], 0.007), PAINT.red);
-  rope.add("paint", put(plain(new THREE.SphereGeometry(0.03, 18, 14)), 0, -0.21, 0.02), PAINT.yellow, 0.6);
+  rope.add("paint", put(plain(new THREE.SphereGeometry(0.03, 18, 14)), 0, -0.21, 0.02), PAINT.red, 0.6);
   rope.add("knit", cord([[0, -0.235, 0.02], [0.006, -0.26, 0.022], [0.0, -0.285, 0.02]], 0.0085), PAINT.red);
   return { post: await stand.glue(), cord: await rope.glue() };
 }
@@ -515,13 +600,13 @@ async function printerCase(): Promise<THREE.Group> {
   bench.add("paint", put(board(0.33, 0.05, 0.2, 0.014), 0, -0.004, 0.01), PAINT.green, 0.7);
   for (const side of [-1, 1]) {
     bench.add("paint", put(board(0.022, 0.115, 0.17, 0.008), side * 0.163, 0.05, 0), PAINT.cream, 0.7);
-    bench.add("paint", put(turned(0.03, 0.03, 0.024, 18), side * 0.187, 0.082, 0.012, { lean: Math.PI / 2 }), PAINT.red, 0.7);
+    bench.add("paint", put(turned(0.03, 0.03, 0.024, 18), side * 0.187, 0.082, 0.012, { lean: Math.PI / 2 }), PAINT.navy, 0.7);
   }
   // It eats till rolls.
   bench.add("paper", put(turned(0.045, 0.045, 0.24, 26, 0.004), 0, 0.075, -0.085, { lean: Math.PI / 2 }), "#fbf4e2");
   return bench.glue();
 }
-/** Twelve coat buttons, no two the same. Each is its own thing, to be picked out. */
+/** Twelve coat buttons, no two the same, under a lid. */
 async function jar(): Promise<{ group: THREE.Group; buttons: THREE.Mesh[] }> {
   const group = new THREE.Group();
   const outline = [[0, 0.004], [0.05, 0.004], [0.06, 0.014], [0.06, 0.098], [0.047, 0.116], [0.049, 0.134], [0.053, 0.136]].map(([x, y]) => new THREE.Vector2(x, y));
@@ -538,6 +623,7 @@ async function jar(): Promise<{ group: THREE.Group; buttons: THREE.Mesh[] }> {
     button.rotation.set(random.range(-0.45, 0.45), random.range(0, 6), random.range(-0.45, 0.45));
     buttons.push(button);
   }
-  group.add(bottle, ...buttons);
+  const lid = await new Workbench("lid").add("paint", put(turned(0.058, 0.058, 0.024, 24), 0, 0.142, 0), PAINT.cream, 0.7).glue();
+  group.add(bottle, lid, ...buttons);
   return { group, buttons };
 }

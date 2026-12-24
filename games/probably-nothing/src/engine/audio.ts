@@ -44,6 +44,7 @@ export class GameAudio {
   private readonly music: GainNode;
   /** After the music, so silencing it never touches the player's volume. */
   private readonly gate: GainNode;
+  private readonly hush: GainNode;
   private readonly effects: GainNode;
   private readonly voices: GainNode;
   private readonly hall: ConvolverNode;
@@ -84,7 +85,8 @@ export class GameAudio {
     limiter.attack.value = 0.004;
     limiter.release.value = 0.2;
     this.master.connect(limiter).connect(context.destination);
-    this.gate = gain(1, this.master);
+    this.hush = gain(1, this.master);
+    this.gate = gain(1, this.hush);
     this.music = gain(0.5, this.gate);
     this.effects = gain(0.8, this.master);
     this.voices = gain(1, this.master);
@@ -146,6 +148,15 @@ export class GameAudio {
     this.boxVolume = gain(0.5, this.master);
     this.box = gain(0, this.boxVolume);
     this.box.connect(gain(0.3, this.hall));
+
+    // No frame says that the wagon has stopped while nobody is looking, so everything stops.
+    let wasRunning = false;
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) {
+        wasRunning = context.state === "running";
+        if (wasRunning) void context.suspend();
+      } else if (wasRunning) void context.resume();
+    });
   }
 
   private loop(buffer: AudioBuffer): AudioBufferSourceNode {
@@ -223,9 +234,13 @@ export class GameAudio {
   stop(): void {
     this.songId = null;
   }
-  /** Fades the music out or in and leaves everything else. */
+  /** Fades the music out or in and leaves everything else. For the story. */
   gateMusic(level: number, seconds: number): void {
     this.glide(this.gate.gain, level, seconds);
+  }
+  /** Turns the music down while the brake is on, whatever the story has made of it. */
+  hushMusic(level: number, seconds: number): void {
+    this.glide(this.hush.gain, level, seconds);
   }
   /** Plays the tune on a musical box as well, and goes on when the music is silenced. 0 to 1. */
   musicBox(level: number): void {

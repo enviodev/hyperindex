@@ -7,16 +7,19 @@ import type { Grip, Task } from "../hands.ts";
 import { Machine, type MachineSounds, turned } from "./machine.ts";
 
 const COPIES = 3;
-const BOX = { height: 0.27, depth: 0.27, z: -0.07 };
+const BOX = { height: 0.32, depth: 0.27, z: -0.08 };
 const FRONT = BOX.z + BOX.depth / 2;
-const PICTURE = 0.36;
-const ORIGINAL = { x: -0.63, y: BOX.height + 0.31, z: -0.08 };
-const BUTTON = { x: -0.13, y: 0.085, z: 0.165, radius: 0.1 };
-const copyX = (i: number) => -0.08 + i * 0.44;
-const COPY_Y = BOX.height + 0.205;
+const PICTURE = 0.41;
+const ORIGINAL = { x: -0.75, y: BOX.height + 0.335, z: -0.09 };
+const BUTTON = { x: 0.02, y: 0.088, z: 0.185, radius: 0.115 };
+const copyX = (i: number) => -0.2 + i * 0.48;
+const COPY_Y = BOX.height + 0.23;
 /** Who had it, oldest first, in a row under each picture. Under a copy there is nobody. */
-const LINE = { y: 0.155, apart: 0.118, radius: 0.05 };
-const seat = (middle: number, i: number) => middle + (i - 1.5) * LINE.apart;
+const OWNERS = 4;
+const LINE = { y: 0.215, apart: 0.142, radius: 0.068 };
+const EMPTY = { apart: 0.112, radius: 0.047 };
+const COIN_Z = FRONT + 0.008;
+const seat = (middle: number, i: number, { apart }: { apart: number } = LINE) => middle + (i - (OWNERS - 1) / 2) * apart;
 
 const SCAN_SECONDS = 0.42;
 const POP_SECONDS = 0.5;
@@ -86,43 +89,44 @@ function drawDuck(): THREE.CanvasTexture {
 }
 
 /** Somebody on a wooden coin, that faces +z. */
-function owner(bench: Workbench, who: number, x: number): void {
-  const { y, radius } = LINE;
-  const at = (dx: number, dy: number, dz = 0.006) => [x + dx, y + dy, FRONT + 0.016 + dz] as const;
-  bench.add("paint", put(lathed(radius, radius, 0.02, 28, 0.004), x, y, FRONT + 0.008, { tilt: Math.PI / 2 }), [PAINT.cream, PAINT.pink, PAINT.blue, PAINT.yellow][who]!, 0.1);
-  const face = (color: string, wide = 0.027) => bench.add("paint", put(lathed(wide, wide, 0.012, 22, 0.003), ...at(0, -0.006, 0.004), { tilt: Math.PI / 2 }), color, 0);
+function owner(who: number): Promise<THREE.Group> {
+  const bench = new Workbench(`owner${who}`);
+  const { radius } = LINE;
+  const at = (x: number, y: number, z: number) => [x * 1.36, y * 1.36, 0.008 + z] as const;
+  bench.add("paint", put(lathed(radius, radius, 0.02, 28, 0.004), 0, 0, 0, { tilt: Math.PI / 2 }), [PAINT.cream, PAINT.pink, PAINT.blue, PAINT.yellow][who]!, 0.1);
+  const face = (color: string, wide = 0.037) => bench.add("paint", put(lathed(wide, wide, 0.012, 22, 0.003), ...at(0, -0.006, 0.004), { tilt: Math.PI / 2 }), color, 0);
   const triangle = (width: number, height: number) => cutOut(new THREE.Shape().moveTo(-width / 2, 0).lineTo(width / 2, 0).lineTo(0, height).lineTo(-width / 2, 0), 0.01, 0.002);
   if (who === 0) {
     face("#e8b48c");
-    bench.add("paint", put(triangle(0.056, 0.045), ...at(0, 0.004, 0.008)), PAINT.red, 0);
+    bench.add("paint", put(triangle(0.076, 0.061), ...at(0, 0.004, 0.008)), PAINT.red, 0);
   } else if (who === 1) {
-    for (const side of [-1, 1]) bench.add("paint", put(triangle(0.024, 0.028), ...at(side * 0.017, 0.01, 0.002), { lean: -side * 0.25 }), "#4d4a55", 0);
+    for (const side of [-1, 1]) bench.add("paint", put(triangle(0.033, 0.038), ...at(side * 0.017, 0.01, 0.002), { lean: -side * 0.25 }), "#4d4a55", 0);
     face("#4d4a55");
   } else if (who === 2) {
-    for (const side of [-1, 1]) bench.add("paint", put(lathed(0.016, 0.016, 0.01, 18, 0.002), ...at(side * 0.027, 0.004, 0.002), { tilt: Math.PI / 2 }), "#a7a9b5", 0);
-    face("#a7a9b5", 0.025);
-    bench.add("paint", put(board(0.011, 0.032, 0.012, 0.005), ...at(0, -0.022, 0.012)), "#a7a9b5", 0);
+    for (const side of [-1, 1]) bench.add("paint", put(lathed(0.022, 0.022, 0.01, 18, 0.002), ...at(side * 0.027, 0.004, 0.002), { tilt: Math.PI / 2 }), "#a7a9b5", 0);
+    face("#a7a9b5", 0.034);
+    bench.add("paint", put(board(0.015, 0.043, 0.012, 0.005), ...at(0, -0.022, 0.012)), "#a7a9b5", 0);
   }
-  if (who === 3) return;
-  for (const side of [-1, 1]) bench.add("gloss", put(plain(new THREE.SphereGeometry(0.0052, 10, 8)), ...at(side * 0.0115, -0.004, 0.0125)), who === 1 ? "#ffe07a" : "#1b1210");
+  if (who < OWNERS - 1) for (const side of [-1, 1]) bench.add("gloss", put(plain(new THREE.SphereGeometry(0.0072, 10, 8)), ...at(side * 0.0115, -0.004, 0.0125)), who === 1 ? "#ffe07a" : "#1b1210");
+  return bench.glue();
 }
 async function boxShape(): Promise<THREE.Group> {
   const bench = new Workbench("copier");
   const { height, depth, z } = BOX;
-  bench.add("paint", put(board(1.98, height - 0.03, depth, 0.02), 0, (height - 0.03) / 2, z), PAINT.teal, 0.5);
-  bench.add("paint", put(board(2.02, 0.032, depth + 0.03, 0.012), 0, height - 0.018, z), PAINT.cream, 0.4);
+  bench.add("paint", put(board(2.08, height - 0.03, depth, 0.02), 0, (height - 0.03) / 2, z), PAINT.teal, 0.5);
+  bench.add("paint", put(board(2.12, 0.032, depth + 0.03, 0.012), 0, height - 0.018, z), PAINT.cream, 0.4);
   // What copies come out of.
   for (let i = 0; i < COPIES; i++) {
     bench.add("matt", put(board(PICTURE + 0.05, 0.008, 0.05, 0.003), copyX(i), height, z), "#1f1a22");
-    bench.add("paint", put(cutOut(roundedShape(0.41, 0.075, 0.03), 0.008, 0.002), copyX(i), LINE.y + 0.055 - 0.055, FRONT), "#246d70", 0.1);
-    for (let who = 0; who < 3; who++) bench.add("matt", put(lathed(0.024, 0.024, 0.006, 20, 0.001), copyX(i) + (who - 1) * 0.11, LINE.y, FRONT + 0.009, { tilt: Math.PI / 2 }), "#17464a");
+    bench.add("paint", put(cutOut(roundedShape(0.455, 0.12, 0.05), 0.008, 0.002), copyX(i), LINE.y, FRONT), PAINT.cream, 0.1);
+    for (let who = 0; who < OWNERS; who++) bench.add("matt", put(lathed(EMPTY.radius, EMPTY.radius, 0.006, 24, 0.001), seat(copyX(i), who, EMPTY), LINE.y, FRONT + 0.009, { tilt: Math.PI / 2 }), "#8f8168");
   }
   // The line of whoever had the first one.
-  bench.add("paint", put(cutOut(roundedShape(0.53, 0.13, 0.05), 0.01, 0.003), ORIGINAL.x, LINE.y, FRONT), PAINT.navy, 0.1);
+  bench.add("paint", put(cutOut(roundedShape(0.586, 0.158, 0.07), 0.01, 0.003), ORIGINAL.x, LINE.y, FRONT), PAINT.navy, 0.1);
   // It stands on legs of its own.
   for (const side of [-1, 1]) bench.add("gold", put(lathed(0.014, 0.018, 0.09, 14), ORIGINAL.x + side * 0.16, height + 0.02, ORIGINAL.z), "#dba53f");
   // The ring round the button.
-  bench.add("paint", put(board(0.27, 0.05, 0.22, 0.02), BUTTON.x, 0.025, BUTTON.z), PAINT.navy, 0.4);
+  bench.add("paint", put(board(0.32, 0.05, 0.24, 0.02), BUTTON.x, 0.025, BUTTON.z), PAINT.navy, 0.4);
   bench.add("paint", put(lathed(BUTTON.radius + 0.012, BUTTON.radius + 0.022, 0.035, 34, 0.008), BUTTON.x, BUTTON.y - 0.028, BUTTON.z), PAINT.cream, 0.2);
   return bench.glue();
 }
@@ -167,12 +171,7 @@ export class PictureCopier extends Machine {
   static async load(sounds: MachineSounds, isGentle: boolean): Promise<PictureCopier> {
     await document.fonts.load(`400 40px ${FONTS.hand}`);
     const button = new Workbench("button").add("gloss", plain(new THREE.SphereGeometry(BUTTON.radius, 36, 14, 0, Math.PI * 2, 0, Math.PI / 2).scale(1, 0.62, 1)), "#d8402b").add("gloss", put(lathed(BUTTON.radius, BUTTON.radius, 0.03, 34, 0.004), 0, -0.012, 0), "#a82c1d");
-    const owners = [0, 1, 2, 3].map((who) => {
-      const bench = new Workbench(`owner${who}`);
-      owner(bench, who, seat(ORIGINAL.x, who));
-      return bench.glue();
-    });
-    const [box, frame, dome, copies, coins] = await Promise.all([boxShape(), frameShape(), button.glue(), Promise.all(Array.from({ length: COPIES }, (_, i) => copyShape(i))), Promise.all(owners)]);
+    const [box, frame, dome, copies, coins] = await Promise.all([boxShape(), frameShape(), button.glue(), Promise.all(Array.from({ length: COPIES }, (_, i) => copyShape(i))), Promise.all([0, 1, 2, 3].map(owner))]);
     return new PictureCopier(sounds, { box, frame, dome, copies, coins }, isGentle);
   }
   private constructor(sounds: MachineSounds, { box, frame, dome, copies, coins }: Record<"box" | "frame" | "dome", THREE.Group> & Record<"copies" | "coins", THREE.Group[]>, isGentle: boolean) {
@@ -191,12 +190,12 @@ export class PictureCopier extends Machine {
     };
     this.original = this.moving(frame.add(picture(0.006)), ORIGINAL.x, ORIGINAL.y, ORIGINAL.z);
     const label = (text: string, width: number, height: number, size: number, background: string) => new Label([{ text, size, font: FONTS.hand, weight: 400 }], width, height, { background, ink: "#3a2412" }, 0.2);
-    this.labels = { yours: label("YOURS", 0.21, 0.066, 62, "#f7cf52"), you: label("YOU", 0.066, 0.04, 34, PAINT.yellow) };
-    this.labels.yours.mesh.position.set(0, -PICTURE / 2 - 0.033, 0.0265);
+    this.labels = { yours: label("YOURS", 0.25, 0.08, 78, "#f7cf52"), you: label("YOU", 0.092, 0.054, 46, PAINT.yellow) };
+    this.labels.yours.mesh.position.set(0, -PICTURE / 2 - 0.036, 0.0285);
     this.original.add(this.labels.yours.mesh);
-    this.labels.you.mesh.position.set(seat(ORIGINAL.x, 3), LINE.y, FRONT + 0.0195);
+    this.labels.you.mesh.position.z = 0.0115;
     coins[3]!.add(this.labels.you.mesh);
-    this.owners = coins.map((object) => ({ object: this.moving(object), jump: 0 }));
+    this.owners = coins.map((object, i) => ({ object: this.moving(object, seat(ORIGINAL.x, i), LINE.y, COIN_Z), jump: 0 }));
     this.copies = copies.map((object, i) => {
       this.moving(object.add(picture(0.0085)), copyX(i), COPY_Y, BOX.z);
       object.visible = false;
@@ -206,7 +205,7 @@ export class PictureCopier extends Machine {
     this.beam.position.set(ORIGINAL.x, ORIGINAL.y, ORIGINAL.z + 0.02);
     this.beam.visible = false;
     this.moving(dome, BUTTON.x, BUTTON.y, BUTTON.z);
-    this.button = { id: "copy-button", on: this.group, object: dome, radius: 0.12, enabled: false, verb: "press", onPress: () => this.copy() };
+    this.button = { id: "copy-button", on: this.group, object: dome, radius: 0.13, enabled: false, verb: "press", onPress: () => this.copy() };
     this.grips.push(this.button);
   }
 
@@ -246,11 +245,16 @@ export class PictureCopier extends Machine {
     if (this.state === "copying") this.scan();
     if (this.state === "showingWhoHadIt") this.showWhoHadIt(at);
     for (const [i, copy] of this.copies.entries()) this.rise(copy, i, dt);
-    for (const { object, jump } of this.owners) object.position.z = jump * 0.035;
-    for (const owner of this.owners) owner.jump = approach(owner.jump, 0, 5, dt);
+    for (const owner of this.owners) {
+      owner.object.scale.setScalar(1 + owner.jump * 0.75);
+      owner.object.position.z = COIN_Z + owner.jump * 0.08;
+      owner.jump = approach(owner.jump, 0, 3.4, dt);
+    }
     const isGlad = this.state === "settled" || (this.state === "showingWhoHadIt" && this.since > SHOW.label);
     this.labelGlow = approach(this.labelGlow, isGlad ? 1 : 0, 4, dt);
-    this.labels.yours.mesh.material.emissiveIntensity = 0.2 + this.labelGlow * 0.6;
+    const { mesh } = this.labels.yours;
+    mesh.material.emissiveIntensity = 0.2 + this.labelGlow * 0.25;
+    mesh.scale.setScalar(1 + this.labelGlow * 0.3);
   }
   /** A bar of light goes over the picture, and only the picture. */
   private scan(): void {

@@ -17,6 +17,17 @@ const MASTS = [{ x: 2.7, z: -8.2, high: 8 }, { x: -3.1, z: -17.6, high: 7.2 }] a
 /** The biggest hole anybody left: the blocks ran out. */
 const HOLE = { x: 0.65, y: 2.275, width: 2.6, height: 1.95 } as const;
 
+/** A tear in the last blanket, and blocks that are missing on the left. The morning sun comes in through them, and lands on the rug. */
+const TEAR = { x: -4.9, z: -21.4, along: 2.5, deep: 1.5 } as const;
+const LEFT_HOLE = { y: 4 * 0.65, z: -12.2, along: 2.6, high: 1.3 } as const;
+
+/** Without the triangles that have all of their corners in a hole. */
+export function tear(geometry: THREE.BufferGeometry, isInHole: (x: number, y: number, z: number) => boolean): THREE.BufferGeometry {
+  const position = geometry.getAttribute("position");
+  const corners = Array.from(geometry.getIndex()!.array);
+  const isOut = (corner: number) => isInHole(position.getX(corner), position.getY(corner), position.getZ(corner));
+  return geometry.setIndex(corners.filter((_, i) => !corners.slice(i - (i % 3), i - (i % 3) + 3).every(isOut)));
+}
 /** How high the blankets hang. Whoever built this had two brooms and a lot of blankets. */
 function roofAt(x: number, z: number): number {
   let high = WALL + 0.12;
@@ -27,7 +38,7 @@ function roofAt(x: number, z: number): number {
 
 /** One blanket of the roof. Where two meet, the later one lies over the other. */
 function blanket(left: number, right: number, near: number, far: number, layer: number, metres: number): THREE.BufferGeometry {
-  const geometry = new THREE.PlaneGeometry(right - left, near - far, 36, 36).rotateX(-Math.PI / 2).translate((left + right) / 2, 0, (near + far) / 2);
+  const geometry = new THREE.PlaneGeometry(right - left, near - far, 130, 90).rotateX(-Math.PI / 2).translate((left + right) / 2, 0, (near + far) / 2);
   const [position, uv] = [geometry.getAttribute("position"), geometry.getAttribute("uv")];
   for (let i = 0; i < position.count; i++) {
     const [x, z] = [position.getX(i), position.getZ(i)];
@@ -63,7 +74,10 @@ function walls(random: Random): Promise<THREE.InstancedMesh> {
   for (let row = 0; row < ROWS; row++) {
     const y = (row + 0.5) * BLOCK;
     const stagger = row % 2 ? BLOCK : 0;
-    for (const side of [-1, 1]) for (let z = -BLOCK - stagger; z > -DEN_LENGTH; z -= BLOCK * 2) lay(side * (HALF + 0.32 + random.range(-0.05, 0.03)), y, z, 0);
+    for (const side of [-1, 1]) for (let z = -BLOCK - stagger; z > -DEN_LENGTH; z -= BLOCK * 2) {
+      const isInHole = side < 0 && Math.abs(z - LEFT_HOLE.z) < LEFT_HOLE.along / 2 + BLOCK * 0.6 && Math.abs(y - LEFT_HOLE.y) < LEFT_HOLE.high / 2;
+      if (!isInHole) lay(side * (HALF + 0.32 + random.range(-0.05, 0.03)), y, z, 0);
+    }
     for (let x = -HALF + stagger; x <= HALF; x += BLOCK * 2) {
       const isInHole = Math.abs(x - HOLE.x) < HOLE.width / 2 + BLOCK * 0.9 && Math.abs(y - HOLE.y) < HOLE.height / 2;
       if (!isInHole) lay(x, y, -DEN_LENGTH + random.range(-0.04, 0.05), Math.PI / 2);
@@ -122,8 +136,8 @@ export interface Den {
   group: THREE.Group;
   /** What hangs from the roof goes here. */
   hook: THREE.Vector3;
-  /** Where the outside can be seen, if the den's origin is at `z`. */
-  gap: (z: number, hall: number) => Gap;
+  /** Where the outside can be seen, and the sun comes in, if the den's origin is at `z`. */
+  gaps: (z: number, hall: number) => Gap[];
   /** What is between its walls, then. */
   inside: (z: number) => THREE.Box3;
 }
@@ -136,19 +150,30 @@ export async function den(): Promise<Den> {
   const [built, stuff, quilt, mint, tartan] = await Promise.all([walls(random), bench.glue(), toyMaterial("quilt"), toyMaterial("mint"), toyMaterial("tartan")]);
   const group = new THREE.Group().add(built, stuff, bulbs);
   for (const [geometry, material] of [
-    [blanket(-HALF - 0.8, HALF + 0.8, 0.3, -9, 1, 6.5), quilt], [blanket(-HALF - 0.8, HALF + 0.8, -8.2, -17.2, 0, 3.6), tartan], [blanket(-HALF - 0.8, HALF + 0.8, -16.4, -DEN_LENGTH - 0.6, 1, 3.4), mint],
+    [blanket(-HALF - 0.8, HALF + 0.8, 0.3, -9, 1, 6.5), quilt], [blanket(-HALF - 0.8, HALF + 0.8, -8.2, -17.2, 0, 3.6), tartan], [tear(blanket(-HALF - 0.8, HALF + 0.8, -16.4, -DEN_LENGTH - 0.6, 1, 3.4), (x, _, z) => Math.abs(x - TEAR.x) < TEAR.along / 2 && Math.abs(z - TEAR.z + 0.12 * Math.sin(x * 4)) < TEAR.deep / 2), mint],
   ] as const) group.add(cloth(geometry, material));
   // Blocks never meet quite, and it is day outside.
   const back = new THREE.Shape([[-HALF - 0.8, 0], [HALF + 0.8, 0], [HALF + 0.8, WALL], [-HALF - 0.8, WALL]].map(([x, y]) => new THREE.Vector2(x, y)));
   const [left, right, low, high] = [HOLE.x - HOLE.width / 2 - 0.85, HOLE.x + HOLE.width / 2 + 1.2, HOLE.y - HOLE.height / 2, HOLE.y + HOLE.height / 2];
   back.holes.push(new THREE.Path([[left, low], [left, high], [right, high], [right, low]].map(([x, y]) => new THREE.Vector2(x, y))));
   const lining = new Workbench("den-back").add("felt", plain(new THREE.ShapeGeometry(back)).translate(0, 0, -DEN_LENGTH - 0.34), "#3a2433");
-  for (const side of [-1, 1]) lining.add("felt", plain(new THREE.BoxGeometry(0.05, WALL, DEN_LENGTH)).translate(side * (HALF + 0.68), WALL / 2, -DEN_LENGTH / 2), "#3a2433");
+  const beside = (side: number, near: number, far: number, low: number, high: number) => lining.add("felt", plain(new THREE.BoxGeometry(0.05, high - low, near - far)).translate(side * (HALF + 0.68), (low + high) / 2, (near + far) / 2), "#3a2433");
+  // The sun comes in at a slant, so there is more room behind the hole on the side that it comes from.
+  const hole = { near: LEFT_HOLE.z + LEFT_HOLE.along / 2 + 0.1, far: LEFT_HOLE.z - LEFT_HOLE.along / 2 - 0.4, low: LEFT_HOLE.y - LEFT_HOLE.high / 2 - 0.1, high: LEFT_HOLE.y + LEFT_HOLE.high / 2 + 0.4 };
+  beside(1, 0, -DEN_LENGTH, 0, WALL);
+  beside(-1, 0, hole.near, 0, WALL);
+  beside(-1, hole.far, -DEN_LENGTH, 0, WALL);
+  beside(-1, hole.near, hole.far, 0, hole.low);
+  beside(-1, hole.near, hole.far, hole.high, WALL);
   group.add(await lining.glue());
   return {
     group,
     hook: new THREE.Vector3(0.9, roofAt(0.9, -17) - 0.25, -17),
-    gap: (z, hall) => ({ hall, side: "ahead", x: HOLE.x, y: HOLE.y, z: z - DEN_LENGTH, width: HOLE.width, height: HOLE.height }),
+    gaps: (z, hall) => [
+      { hall, side: "ahead", x: HOLE.x, y: HOLE.y, z: z - DEN_LENGTH, width: HOLE.width, height: HOLE.height },
+      { hall, side: 0, x: TEAR.x, y: roofAt(TEAR.x, TEAR.z), z: z + TEAR.z, width: TEAR.deep, height: TEAR.along },
+      { hall, side: -1, x: -HALF, y: LEFT_HOLE.y, z: z + LEFT_HOLE.z, width: LEFT_HOLE.along, height: LEFT_HOLE.high },
+    ],
     inside: (z) => new THREE.Box3(new THREE.Vector3(-HALF, 0, z - DEN_LENGTH), new THREE.Vector3(HALF, 8, z)),
   };
 }

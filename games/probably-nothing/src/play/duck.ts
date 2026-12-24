@@ -48,7 +48,7 @@ export class Duck {
     body.add(object);
     this.seat = { id: "perch", on: body, at: anchors.perch.position, turn: new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), FACING), accepts: ({ id }) => id === "duck" };
     this.grip = {
-      id: "duck", on: body, object, radius: 0.1, enabled: false, verb: "carry", mass: 0.1, sockets: [this.seat],
+      id: "duck", on: body, object, radius: 0.1, enabled: false, owner: "wagon", verb: "carry", mass: 0.1, sockets: [this.seat],
       onDrop: (socket) => {
         if (socket) this.sit();
       },
@@ -56,8 +56,9 @@ export class Duck {
     parts.hands.add(this.grip);
   }
 
-  /** On her seat, as if she had always been there. */
+  /** On her seat, as if she had always been there. Called again, nothing happens. */
   sit(): void {
+    if (this.state === "seated") return;
     const { hands, sounds, wagon } = this.parts;
     const { object, seat } = this;
     if (this.state !== "away") sounds.squeak();
@@ -69,6 +70,10 @@ export class Duck {
     wagon.seatGlow = 0;
     if (hands.breathing[0] === this.grip) hands.breathing = [];
     this.onSeated?.();
+  }
+  /** There is something else to do, so she sits down by herself, unless she is in somebody's hand. */
+  settle(): void {
+    if (this.parts.hands.held !== this.grip) this.sit();
   }
   /** Out of the air, onto the edge of the wagon. */
   land(): void {

@@ -9,7 +9,7 @@ const PASSED_ON = 0.24;
 /** However big a patch is, whoever stands beside it isn't blinded. Candela. */
 const MOST = 1.6;
 /** Metres above the patch that its light seems to come from. */
-const ABOVE = 0.55;
+const ABOVE = 0.85;
 /** Nothing further off than this gets one: rays find what is on the screen. */
 const FAR = 16;
 

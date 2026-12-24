@@ -30,6 +30,10 @@ export abstract class Machine {
     this.group.attach(object);
     this.movers.set(object, { from: object.position.clone(), fromTurn: object.quaternion.clone(), to: to.clone(), turn, seconds, hop, age: -wait, then });
   }
+  /** Leaves it where it is, wherever it was on its way to. */
+  protected stop(object: THREE.Object3D): void {
+    this.movers.delete(object);
+  }
   protected isMoving(object: THREE.Object3D): boolean {
     return this.movers.has(object);
   }

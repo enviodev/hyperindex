@@ -25,19 +25,17 @@ export interface Orders {
   stopAt: number;
   /** The brake is on. */
   braked: boolean;
-  /** The lamp's battery has run out, and it drives the wheels too. */
-  isFlat: boolean;
   isReaching: boolean;
   /** Everything that holds the cart back, each a share of its speed. */
   brakes: Iterable<number>;
 }
 
 /** Moves the cart on by one step. */
-export function drive({ z, speed, fast }: Driving, { stopAt, braked, isFlat, isReaching, brakes }: Orders, dt: number): Driving {
+export function drive({ z, speed, fast }: Driving, { stopAt, braked, isReaching, brakes }: Orders, dt: number): Driving {
   const left = z - stopAt;
   if (left <= 0.02) return { z: Math.min(z, stopAt), speed: 0, fast: false };
   const inFastGear = fast && !braked && left > FAST_GEAR_ENDS;
-  let wanted = inFastGear ? Math.min(FAST, MOST_TURN / line.sharpest(z, LOOKS_AHEAD)) : isFlat ? CRUISE * 0.6 : CRUISE;
+  let wanted = inFastGear ? Math.min(FAST, MOST_TURN / line.sharpest(z, LOOKS_AHEAD)) : CRUISE;
   let share = braked ? 0 : 1;
   for (const brake of brakes) share *= brake;
   const nearly = left < BRAKING.metres;

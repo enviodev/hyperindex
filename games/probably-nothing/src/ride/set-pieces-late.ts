@@ -2,6 +2,8 @@ import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { approach, clamp, Random } from "../engine/math.ts";
 import { FONTS, plateTexture } from "../engine/text.ts";
+import { isPlugOut } from "../play/jobs/merge.ts";
+import { LAMPS_BACK_AFTER } from "../play/machines/hamster-engine.ts";
 import { Crowd, type Model } from "../world/assets.ts";
 import { HALL_LENGTH, litByHalls } from "../world/hall-light.ts";
 import { write } from "../world/screen.ts";
@@ -146,15 +148,19 @@ export class Rigs implements SetPiece {
     this.arrange(ride);
   }
   enter(ride: Ride, hall: Hall): void {
-    if (hall.index === Rigs.QUIET && !this.off) {
-      this.off = true;
-      this.darkFor = 2.4;
-      ride.services.audio.powerDown();
-      ride.services.audio.setRigs(0, 2.6);
-      ride.services.audio.gateMusic(0, 1.5);
-      for (const other of ride.tunnel.halls) ride.tunnel.switchOff(other);
-    }
+    if (hall.index === Rigs.QUIET && !this.off) this.switchOff(ride);
     this.arrange(ride);
+  }
+  /** The roar goes, and the tune that was under it all the time goes on. */
+  private switchOff(ride: Ride): void {
+    this.off = true;
+    this.darkFor = LAMPS_BACK_AFTER;
+    ride.services.audio.powerDown();
+    ride.services.audio.setRigs(0, 1.6);
+    for (const hall of ride.tunnel.halls) {
+      hall.bright = 0;
+      ride.tunnel.switchOff(hall);
+    }
   }
   private arrange(ride: Ride): void {
     this.generators.begin();
@@ -180,6 +186,10 @@ export class Rigs implements SetPiece {
   }
   update(ride: Ride, dt: number): void {
     const { audio, gfx } = ride.services;
+    if (!this.off && isPlugOut(ride.quests)) {
+      this.switchOff(ride);
+      this.arrange(ride);
+    }
     if (!this.off) {
       audio.setRigs(0.3);
       if (Math.random() < dt * 5) gfx.addShake(0.05);
@@ -189,9 +199,12 @@ export class Rigs implements SetPiece {
       this.darkFor -= dt;
       if (this.darkFor > 0) return;
       // Every lamp back on, and it costs next to nothing.
-      for (const hall of ride.tunnel.halls) if (hall.index >= Rigs.QUIET - 2) ride.tunnel.switchOn(hall, "#fff0d8", 0.9);
+      for (const hall of ride.tunnel.halls) {
+        if (hall.index < Rigs.QUIET - 2) continue;
+        hall.bright = 0.9;
+        ride.tunnel.switchOn(hall, "#fff0d8");
+      }
       audio.play("bright");
-      audio.gateMusic(1, 4);
     }
     const near = ride.z + (Rigs.LEFT_ON + 0.6) * HALL_LENGTH;
     audio.setRigs(clamp(1 - Math.abs(near) / 45, 0, 1) * 0.13);

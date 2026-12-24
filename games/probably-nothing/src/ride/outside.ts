@@ -180,7 +180,7 @@ export class Outside implements Ending {
     room.group.position.z = mouth;
     front.position.z = mouth - 0.16;
     front.rotation.y = Math.PI;
-    ride.daylight.setOpenings([...tunnel.openings, room.gap(mouth, Math.round(-mouth / HALL_LENGTH) + 1)], [room.inside(mouth)]);
+    ride.daylight.setOpenings([...tunnel.openings, ...room.gaps(mouth, Math.round(-mouth / HALL_LENGTH) + 1)], [room.inside(mouth)]);
     // It was a lampshade all along, so that is what it does.
     this.machine.awake = 0.35;
     this.machine.group.scale.setScalar(0.42);

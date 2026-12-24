@@ -77,16 +77,14 @@ interface Blocks {
   letters: number;
   cornice: string;
   /** How many blocks high it is, if it isn't finished. */
-  rows?: (hall: HallPlan, side: number, into: number) => number;
 }
 const anyOf = (colors: readonly string[]) => (hall: HallPlan) => hall.random.pick(colors);
 
-const blockWalls = ({ color, letters, cornice, rows }: Blocks): Build => (hall) => {
+const blockWalls = ({ color, letters, cornice }: Blocks): Build => (hall) => {
   const { random, damage } = hall;
   for (const side of [-1, 1] as const) {
     const x = side * (hall.wall + CUBE / 2);
-    const heights = Array.from({ length: COLUMNS }, (_, column) => Math.round(rows?.(hall, side, (column + 0.5) * CUBE) ?? ROWS));
-    const isEmpty = (row: number, column: number) => row >= (heights[column] ?? 0) || hall.isHole(side, (column + 0.5) * CUBE, row * CUBE);
+    const isEmpty = (row: number, column: number) => column >= COLUMNS || hall.isHole(side, (column + 0.5) * CUBE, row * CUBE);
     let gaps = 0;
     for (let row = 0; row < ROWS; row++) {
       const y = (row + 0.5) * CUBE;
@@ -118,9 +116,9 @@ const blockWalls = ({ color, letters, cornice, rows }: Blocks): Build => (hall) 
         if (long) column++;
       }
     }
-    hall.boardUp(side, hall.wall + CUBE + 0.07, (into) => (heights[Math.min(COLUMNS - 1, Math.floor(into / CUBE))]! < ROWS ? heights[Math.min(COLUMNS - 1, Math.floor(into / CUBE))]! * CUBE : ROOF + 0.2), OUTSIDE_THE_WALL);
+    hall.boardUp(side, hall.wall + CUBE + 0.07, () => ROOF + 0.2, OUTSIDE_THE_WALL);
     for (let column = 0; column < COLUMNS; column += 2) {
-      if (Math.min(heights[column]!, heights[column + 1]!) < ROWS || random.chance(damage * 0.12)) continue;
+      if (random.chance(damage * 0.12)) continue;
       hall.put("slab", x - side * (hall.lean + 0.06), WALL_TOP + 0.155, (column + 1) * CUBE, { turn: Math.PI / 2 + random.range(-0.03, 0.03) * (1 + damage * 2), color: hall.shade(cornice) });
     }
   }
@@ -943,13 +941,8 @@ export const STYLES: Record<StyleId, Style> = {
     events: happens(rulerBridge, bookRamp, spill, crossing, flags, doorway),
     shelves: { colors: [WOOD, ORANGE], spare: 0.15, full: 0.6, junk: [...PARCELS, "crayon", "crayon"] },
     holes: blocksOut(true),
-    walls: blockWalls({ color: anyOf([...PAINTBOX, WOOD, WOOD, WOOD]), letters: 0.4, cornice: ORANGE, rows: (hall, side, into) => 5.6 - hall.site.along * 2 + Math.sin(into * 0.9 + side * 2 + hall.site.index * 1.7) * 1.3 }),
-    roof: (hall) => {
-      hall.layBeams(ROOF, PENCILS);
-      const cover = ([null, "denimSheet", "quilt"] as const)[hall.site.index % 3];
-      if (cover) hall.put(cover, 0, ROOF, 0);
-      else hall.cutRoof(0, ROOF, HALL_LENGTH / 2, HALL_LENGTH, 6);
-    },
+    walls: blockWalls({ color: anyOf([...PAINTBOX, WOOD, WOOD, WOOD]), letters: 0.4, cornice: ORANGE }),
+    roof: blanket(["mintBlanket", "denimSheet", "quilt"], PENCILS),
     entrance: woodenArch([ORANGE, GREEN, WOOD]),
     dressing: [pictures(0.25, ["wetPaint", "robot", "arrow", "sun", "tally"], 0.85), litter(18, ["looseCube", "looseCube", "looseCube", "crayon", "crayon", "shortPencil", "crumb", "button"])],
     lampshade: YELLOW,

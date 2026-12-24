@@ -17,7 +17,8 @@ const OUTSIDE = 4.4;
 /** Seconds between one and the next. The first is on his way before the tray is down, so that nobody thinks it was the door. */
 const NEXT_LEAVES = 4.5;
 const SETS_OFF = 11;
-const LANE = 1.95;
+/** Between the tray and the note, where they are seen. */
+const LANE = 1.5;
 
 /** A promise on the door of a cupboard, and hardly anything behind it. */
 class Cupboard extends TrayJob<PromiseCupboard> {

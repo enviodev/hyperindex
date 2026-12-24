@@ -1,10 +1,11 @@
 import * as THREE from "three";
 import { afterEach, expect, test } from "vitest";
-import { tipping, wagonFor } from "../src/play/damage.ts";
+import { tipping, wheelFor } from "../src/play/damage.ts";
 import { spotsFor } from "../src/play/loose.ts";
 import { boards, stampsOf } from "../src/play/machines.ts";
 import { gravityAt, Physics } from "../src/play/physics.ts";
 import { line } from "../src/world/line.ts";
+import { handlesAt } from "../src/world/wagon.ts";
 
 const toy = (x: number, y: number, z: number) => {
   const object = new THREE.Object3D();
@@ -45,14 +46,8 @@ test("where the line goes downhill, down is a little ahead", () => {
   expect([Number((Math.atan2(-z, -y) * (180 / Math.PI)).toFixed(1)), Number(Math.hypot(y, z).toFixed(2))]).toEqual([8.7, 9.82]);
 });
 
-test("the wagon carries its mends from ride to ride", () => {
-  expect((["dao", "kitties", "jpegs", "letters", "locks"] as const).map(wagonFor)).toEqual([
-    { wheel: "fine", bumper: "fine" },
-    { wheel: "fine", bumper: "croissant" },
-    { wheel: "bun", bumper: "croissant" },
-    { wheel: "perfect", bumper: "croissant" },
-    { wheel: "perfect", bumper: "croissant" },
-  ]);
+test("the wagon carries its mended wheel from ride to ride", () => {
+  expect((["dao", "defi", "jpegs", "weekend", "letters", "locks"] as const).map(wheelFor)).toEqual(["fine", "fine", "bun", "bun", "perfect", "perfect"]);
 });
 
 test("a wagon that loses a wheel goes over at once, and bounces once", () => {
@@ -73,4 +68,15 @@ test("toys lie beside the track, never in a claimed hall, and no toy is wanted t
   const spots = spotsFor(Array.from({ length: 60 }, (_, i) => `0x${i}`), (hall) => hall < 10 || hall > 12);
   const farApart = spots.every(({ toy, hall }, i) => spots.slice(i + 1).every((other) => other.toy !== toy || other.hall - hall > 5));
   expect({ halls: new Set(spots.map(({ hall }) => hall)).size > 30, claimed: spots.filter(({ hall }) => hall >= 10 && hall <= 12), offTrack: spots.every(({ x }) => Math.abs(x) > 0.9), farApart }).toEqual({ halls: true, claimed: [], offTrack: true, farApart: true });
+});
+
+test("on an upright phone the lever, the brake and the whistle are in the picture at a stop, wherever the finger is", () => {
+  const eye = new THREE.PerspectiveCamera(78, 390 / 844, 0.03, 900);
+  eye.position.set(0, 1.72, 0.55);
+  const furthest = [-1, 0, 1].flatMap((aim) => {
+    eye.rotation.set(-0.09, -aim * 0.42 * 0.12, 0, "YXZ");
+    eye.updateMatrixWorld();
+    return Object.values(handlesAt(true)).map(([x, y, z]) => Math.abs(new THREE.Vector3(x, y, z).project(eye).x));
+  });
+  expect(furthest.filter((x) => x > 0.95)).toEqual([]);
 });

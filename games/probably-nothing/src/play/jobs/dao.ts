@@ -10,7 +10,7 @@ class Bell extends TrayJob<MarbleMachine> {
     { id: "see", hint: null, isDone: () => this.machine.isOver, act: () => ({ do: "wait" }) },
   ];
   constructor() {
-    super({ id: "dao-bell", page: "dao", hall: 12, intoHall: 5.7, trayWords: "it only does what it says" });
+    super({ id: "dao-bell", page: "dao", hall: 12, intoHall: 7.2, trayWords: "it only does what it says" });
   }
   private get bell() {
     return this.machine.grips[0]!;

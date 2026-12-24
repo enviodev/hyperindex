@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { clamp } from "../engine/math.ts";
 import type { Ride } from "../ride/ride.ts";
+import { FIRST_TIMES } from "../story/job-lines.ts";
 import type { Line } from "../story/script.ts";
 import type { Talk } from "../story/talk.ts";
 import { HALL_LENGTH } from "../world/hall-light.ts";
@@ -55,7 +56,7 @@ export interface Job {
 }
 /** Kept between visits. */
 interface Remembers {
-  data: { catchRadius: number; byHand: string[] };
+  data: { catchRadius: number; byHand: string[]; heard: string[] };
   write(): void;
 }
 
@@ -94,6 +95,7 @@ export class Quests {
   private readonly wagon: { readonly z: number };
   private readonly jobs: Job[];
   private readonly duck: Helper;
+  private readonly remembers: Remembers | undefined;
   private next = 0;
   private active: { job: Job; index: number; touchesBefore: number; touchesAtStep: number } | null = null;
   private stood = 0;
@@ -110,6 +112,7 @@ export class Quests {
     this.wagon = wagon;
     this.jobs = jobs;
     this.duck = new Helper(stage.hands);
+    this.remembers = remembers;
     if (!remembers) return;
     const { data } = remembers;
     stage.hands.catchRadius = data.catchRadius;
@@ -220,12 +223,22 @@ export class Quests {
     if (!isDone) job.leave();
     this.active = null;
     this.next++;
+    hands.isWorking = false;
     hands.breathing = [];
     slip?.takeOff(isDone && !job.isQuiet);
     this.onFinished?.(job, this.byHand.has(job.id));
     if (says && job.ending) void this.stage.talk.say([job.ending]);
   }
 
+  /** What somebody has to be told the first time, and never again. */
+  private sayOnce(about: keyof typeof FIRST_TIMES): void {
+    const { remembers } = this;
+    const id = `first-${about}`;
+    if (!remembers || remembers.data.heard.includes(id)) return;
+    remembers.data.heard.push(id);
+    remembers.write();
+    void this.stage.talk.say([FIRST_TIMES[about]]);
+  }
   private printSlip(): void {
     const { slip } = this.stage;
     const { job, index } = this.active!;
@@ -238,8 +251,11 @@ export class Quests {
     const { hands, talk } = this.stage;
     const { job, step } = this.current!;
     this.stood += dt;
+    hands.isWorking = true;
     const act = step.act();
     if (this.slipAge === null) {
+      // However little comes of it, nobody is kept here.
+      if (job.stopAt !== null && rollsOn({ idle: 0, stood: this.stood, wasTouched: this.wasTouched, isHolding: hands.held !== null })) return this.finish(false);
       // It says what to do, so it waits until that can be done.
       if (act.do === "wait" || (talk.busy && (job.opening || this.stood < PATIENCE))) return;
       this.slipAge = 0;
@@ -247,6 +263,8 @@ export class Quests {
       this.printSlip();
     }
     this.slipAge += dt;
+    if (act.do === "pull") this.sayOnce("pull");
+    if (hands.held?.verb === "carry") this.sayOnce("carry");
     this.idle = hands.untouchedFor === 0 || hands.held ? 0 : this.idle + dt;
     const { wasTouched } = this;
     if (job.stopAt !== null && rollsOn({ idle: this.idle, stood: this.stood, wasTouched, isHolding: hands.held !== null })) return this.finish(true);

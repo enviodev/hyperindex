@@ -182,7 +182,8 @@ export class Input {
     }
     if (grip.verb !== "pull") return true;
     play.along = Math.min(1, play.along + dt * 1.1);
-    this.moveTowards(grip.on.localToWorld(grip.path(play.along).clone()), dt, hands.camera);
+    const { x, y } = hands.pointerAt(play.along);
+    this.pointTo(x, y);
     return false;
   }
   /** Returns how far it still is, in widths of half the picture. */

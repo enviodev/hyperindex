@@ -64,8 +64,8 @@ flat varying vec4 vHole;
 flat varying vec2 vSize;
 uniform sampler2D uSky, uNextSky, uFar, uHouse, uShrubs, uNear, uWindowView, uLampView;
 uniform float uMix, uBright, uTime, uSunSide, uGardenLamps, uGateLamp, uSmoke, uLamps[WINDOWS], uIsWindow;
-/** What is straight ahead in the pictures, in degrees. */
-uniform float uMiddle;
+/** What is straight ahead and level in the pictures, in degrees. */
+uniform float uMiddle, uLevel;
 /** Where the windows of the house are in its picture, in degrees. */
 uniform vec2 uWindows[WINDOWS];
 uniform vec3 uCurtain, uRoom, uSkyColor, uTint, uEye, uSunWay;
@@ -119,7 +119,7 @@ float furniture(float kind, vec2 p) {
 /** Which part of the pictures is in a direction. */
 vec2 seenAt(vec3 from, float middle, float faces, float turns) {
   float aside = degrees(atan(from.y, from.x)), up = degrees(atan(from.z, length(from.xy)));
-  return vec2((aside - faces) * turns * 2.2 + middle, up * 2.1 + 9.0);
+  return vec2((aside - faces) * turns * 2.2 + middle, up * 2.1 + uLevel);
 }
 /** The sky by itself, for a hole in the roof, with a frame across it. */
 vec3 upwards(vec3 way) {
@@ -171,7 +171,7 @@ vec3 look() {
     seen = mix(seen, vec3(1.5, 1.32, 1.2), plume * 0.5 * uSmoke);
   }
   vec4 house = texture2D(uHouse, inPicture(atHouse));
-  seen = mix(seen, atThisHour(house.rgb), house.a);
+  seen = mix(seen, atThisHour(house.rgb) * 0.68, house.a);
   // Each window has the light around it that is nearest to it.
   float weights = 1e-6, lit = 0.0;
   for (int i = 0; i < WINDOWS; i++) {
@@ -284,7 +284,16 @@ void main() {
   #else
     if (abs(enters) > abs(leaves)) discard;
   #endif
+  #ifdef EYE_INSIDE
+    // Past the floor there is nothing to be seen.
+    if (way.y < -0.001) leaves = min(leaves, enters + max(0.0, (vOnLine.y + way.y * enters) / -way.y));
+  #endif
+  #ifndef SEES_SHADOWS
+    // Everything in it is soft, so steps can't be seen. A pattern of dots could.
+    const float jitter = 0.5;
+  #else
   float jitter = 0.2 + 0.6 * fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+  #endif
   float sum = 0.0, step2 = (leaves - enters) / float(STEPS);
   float fromEye = distance(vOnLine, uEye);
   for (int i = 0; i < STEPS; i++) {
@@ -296,18 +305,26 @@ void main() {
     light *= 0.5 + 1.1 * smoothstep(0.2, 0.9, texture(uNoise, (vOnLine + way * t) * vec3(0.11, 0.16, 0.09) + vec3(uTime * 0.006, -uTime * 0.005, 0.0)).r);
     // A quilt sags, so a hole in it has no edge to start from. And what is outside can be seen better this way.
     light *= side == 0.0 ? smoothstep(0.0, 0.7, here.z) : mix(0.5, 1.0, smoothstep(0.0, 1.2, here.z));
-    light *= mix(1.0, 0.42, smoothstep(0.0, vHole.w, here.z)) * smoothstep(0.15, 1.1, fromEye + t);
+    light *= mix(1.0, 0.42, smoothstep(0.0, vHole.w, here.z)) * smoothstep(0.3, 2.8, fromEye + t);
     #ifdef SEES_SHADOWS
       if (vSize.w > 0.5) light *= sunReaches(vWorld + wayInWorld * t);
     #else
-      if (vSize.w > 0.5) light *= betweenLeaves(uNoise, here.xy, vHole);
+      if (vSize.w > 0.5) light *= mix(1.0, betweenLeaves(uNoise, here.xy, vHole), smoothstep(0.2, 1.4, here.z));
     #endif
     sum += light;
   }
   // Dust throws light on, more than back.
   float towards = max(0.0, dot(way, -vWay));
   float thrown = 0.45 + 0.75 * towards * towards + 1.1 * pow(towards, 8.0);
-  gl_FragColor = vec4(vLight * sum * step2 * thrown * uHaze * 0.05 * exp(-fromEye * 0.028), 1.0);
+  vec3 seen = vLight * sum * step2 * thrown * uHaze * 0.05 * exp(-fromEye * 0.028);
+  #ifdef EYE_INSIDE
+    // It is drawn over the wagon, too, which is before most of it.
+    seen *= mix(1.0, 0.2, smoothstep(0.08, 0.42, -way.y));
+    seen /= 1.0 + max(seen.r, max(seen.g, seen.b)) * 2.2;
+  #else
+    seen /= 1.0 + max(seen.r, max(seen.g, seen.b)) * 1.1;
+  #endif
+  gl_FragColor = vec4(seen, 1.0);
 }
 `;
 

@@ -25,6 +25,8 @@ export class Shelves {
   private readonly tunnel: Tunnel;
   private readonly hands: Hands;
   private readonly shelved = new Map<ThingRecord, Shelved>();
+  private near = new Set<ThingRecord>();
+  private nearHall = -1;
 
   constructor(parts: { scene: THREE.Scene; tunnel: Tunnel; hands: Hands }) {
     this.scene = parts.scene;
@@ -34,12 +36,19 @@ export class Shelves {
 
   /** Call it before `hands.update`, with the hall the wagon is in. */
   update(hallIndex: number): void {
-    const near = new Set([hallIndex, hallIndex + 1].flatMap((index) => this.tunnel.halls[index]?.records.filter(({ thing }) => thing) ?? []));
+    if (hallIndex !== this.nearHall) {
+      this.nearHall = hallIndex;
+      this.near = new Set([hallIndex, hallIndex + 1].flatMap((index) => this.tunnel.halls[index]?.records.filter(({ thing }) => thing) ?? []));
+    }
+    const { near } = this;
     for (const record of near) if (!this.shelved.has(record)) this.shelve(record);
     for (const [record, shelved] of this.shelved) {
       if (!near.has(record) && this.hands.held !== shelved.grip && !this.hasMoved(shelved)) this.unshelve(shelved);
       else this.follow(shelved);
     }
+  }
+  gripOf(record: ThingRecord): Grip | null {
+    return this.shelved.get(record)?.grip ?? null;
   }
   dispose(): void {
     for (const shelved of this.shelved.values()) this.unshelve(shelved);
@@ -61,7 +70,7 @@ export class Shelves {
     this.scene.add(object);
     const grip: Carry = {
       id: `shelf-${record.hall}-${record.bay.side}-${record.bay.bay}`, on: this.scene, object, radius: 0.22, enabled: true,
-      verb: "carry", mass: 1, sockets: [], elastic: true,
+      verb: "carry", mass: 1, sockets: [], elastic: true, owner: "nobody",
       onDrop: () => this.onTug?.(record),
     };
     this.hands.add(grip);

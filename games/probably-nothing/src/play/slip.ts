@@ -5,7 +5,7 @@ import { canvasTexture, FONTS } from "../engine/text.ts";
 import { litByHalls } from "../world/hall-light.ts";
 import { wrap } from "../world/screen.ts";
 import type { Wagon } from "../world/wagon.ts";
-import { board, Label, PAINT, put, scrap, turned, Workbench } from "../world/workshop.ts";
+import { board, Label, legible, PAINT, put, scrap, turned, Workbench } from "../world/workshop.ts";
 
 const SIZE = { width: 0.42, height: 0.3 };
 const PIXELS = 2000;
@@ -13,8 +13,8 @@ const PIXELS = 2000;
 const PEGGED = { at: new THREE.Vector3(-0.45, 1.225, -0.8), narrowX: -0.245, tilt: -0.24, lean: 0.035 };
 const FLIGHT_SECONDS = 0.55;
 const TICK_SECONDS = 0.35;
-/** Where the flag on the red lever is when it is up. */
-const FLAG = { x: -0.5, y: 1.06, z: -0.42 };
+/** Where the flag on the red lever is when it is up, from the foot of the lever. */
+const FLAG = { x: 0.17, narrowX: -0.1, y: 0.225, z: 0.04 };
 
 /** What to do, on a piece of paper that is torn off the printer and pegged where the driver can read it. */
 export class Slip {
@@ -25,6 +25,7 @@ export class Slip {
   private readonly texture: THREE.CanvasTexture;
   private readonly sheet: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
   private readonly from: THREE.Vector3;
+  private readonly lever: THREE.Object3D;
   private readonly sounds: Pick<GameAudio, "bell" | "key" | "strike" | "plate">;
   private words: { what: string; joke: string } = { what: "", joke: "" };
   private ticks: { text: string; age: number }[] = [];
@@ -50,6 +51,7 @@ export class Slip {
     geometry.computeVertexNormals();
     const material = new THREE.MeshStandardMaterial({ map: this.texture, roughness: 0.95, side: THREE.DoubleSide, emissive: "#fff", emissiveMap: this.texture, emissiveIntensity: 0.34, envMapIntensity: 0.4 });
     litByHalls(material);
+    legible(material);
     this.sheet = new THREE.Mesh(geometry, material);
     this.sheet.castShadow = this.sheet.receiveShadow = true;
     peg.position.set(0, SIZE.height / 2 + 0.008, 0);
@@ -58,6 +60,7 @@ export class Slip {
     this.from = wagon.printer.group.position.clone().add(new THREE.Vector3(0, 0.12, 0));
 
     this.flag = flag;
+    this.lever = wagon.anchors.lever;
     this.label = new Label([{ text: "OFF WE GO", size: 34, font: FONTS.hand, weight: 400 }], 0.17, 0.062, { background: PAINT.yellow, ink: "#2b211a" }, 0.3);
     this.label.mesh.position.set(0.088, 0.125, 0.002);
     this.label.mesh.material.side = THREE.DoubleSide;
@@ -113,7 +116,7 @@ export class Slip {
 
     this.flagUp = approach(this.flagUp, mayLeave ? 1 : 0, 7, dt);
     flag.visible = this.flagUp > 0.02;
-    flag.position.set(FLAG.x, FLAG.y - (1 - this.flagUp) * 0.34, FLAG.z);
+    flag.position.set(isNarrow ? FLAG.narrowX : FLAG.x, FLAG.y - (1 - this.flagUp) * 0.34, FLAG.z).add(this.lever.position);
     flag.rotation.z = 0.05 + (rollsOnIn < 5 ? Math.sin(this.time * 9) * 0.22 : Math.sin(this.time * 1.4) * 0.02);
   }
 

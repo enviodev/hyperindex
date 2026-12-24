@@ -43,7 +43,7 @@ function lemonShape(): Promise<THREE.Group> {
   return new Workbench("lemon").add("paint", put(plain(new THREE.LatheGeometry(new THREE.SplineCurve(outline).getPoints(26).map(({ x, y }) => new THREE.Vector2(Math.max(0, x), y)), 22)), 0, 0, 0, { lean: Math.PI / 2 }), "#f7cf2e", 0).glue();
 }
 /** Its long side is x, and it faces +z. It hasn't got much to say. */
-function yamShape(i: number): Promise<THREE.Group> {
+export function yamShape(i: number): Promise<THREE.Group> {
   const { across, long } = YAM;
   const body = new THREE.SphereGeometry(1, 26, 18);
   const position = body.getAttribute("position");

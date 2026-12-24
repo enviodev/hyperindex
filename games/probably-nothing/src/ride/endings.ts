@@ -2,15 +2,17 @@ import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import type { Chapter, ChapterId } from "../../shared/chapters.ts";
 import { approach, clamp } from "../engine/math.ts";
-import { plateTexture } from "../engine/text.ts";
+import { drawnTunnel } from "../cabin/crayon.ts";
+import { canvasTexture, FONTS, plateTexture } from "../engine/text.ts";
+import { LIGHT_THE_PLATE } from "../story/job-lines.ts";
 import { DOOR } from "../story/script.ts";
-import { beam, archPath, HALF_WIDTH } from "../world/surfaces.ts";
+import { beam, HALF_WIDTH } from "../world/surfaces.ts";
 import { Machine } from "./machine.ts";
 import { toySurface } from "../world/toys.ts";
-import { PAINT } from "../world/workshop.ts";
+import { Label, PAINT } from "../world/workshop.ts";
 import type { Ride } from "./ride.ts";
 import { Outside } from "./outside.ts";
-import { Spot } from "./spot.ts";
+import { LastLight, Spot } from "./spot.ts";
 
 /** What is at the end of the line. */
 export interface Ending {
@@ -39,8 +41,12 @@ export async function loadEnding(look: string, chapter: Chapter, kept: readonly 
 }
 type Materials = Record<"rock" | "metal" | "green" | "planks", THREE.MeshStandardMaterial>;
 
-function endWall(material: THREE.Material, z: number): THREE.Mesh {
-  const geometry = new THREE.ShapeGeometry(new THREE.Shape(archPath(0, 1.12).getPoints()));
+/** Shuts the line off from wall to wall, whatever the walls are like. */
+function endWall(material: THREE.Material, z: number, hole?: THREE.Path): THREE.Mesh {
+  const [half, high] = [HALF_WIDTH + 0.9, 6.2];
+  const shape = new THREE.Shape([[-half, 0], [half, 0], [half, high], [-half, high]].map(([x, y]) => new THREE.Vector2(x, y)));
+  if (hole) shape.holes.push(hole);
+  const geometry = new THREE.ShapeGeometry(shape);
   const uv = geometry.getAttribute("uv");
   for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) / 3.25, uv.getY(i) / 3.25);
   const wall = solid(geometry, material);
@@ -48,22 +54,20 @@ function endWall(material: THREE.Material, z: number): THREE.Mesh {
   return wall;
 }
 
-/** Engraved brass. */
-export function brassPlate(word: string, width: number, height: number): THREE.Mesh<THREE.PlaneGeometry, THREE.MeshStandardMaterial> {
-  const map = plateTexture([{ text: word, size: 150, weight: 600 }], 768, Math.round((768 * height) / width), { background: "#c49a52", ink: "#241806", border: "#3b290c", wear: 0.45 }, word.length);
-  const material = new THREE.MeshStandardMaterial({ map, metalness: 0.75, roughness: 0.34, emissiveMap: map, emissive: "#ffcf8a", emissiveIntensity: 0.05 });
-  const plate = new THREE.Mesh(new THREE.PlaneGeometry(width, height), material);
-  plate.castShadow = plate.receiveShadow = true;
-  return plate;
+/** One of the words, painted on a board, to be read from a moving wagon. */
+function wordSign(word: string): THREE.Mesh<THREE.PlaneGeometry, THREE.MeshStandardMaterial> {
+  return new Label([{ text: word, size: 450, font: FONTS.hand, weight: 700 }], SIGN.width, SIGN.height, { background: "#d9b67c", ink: "#2b1710", wear: 0.1 }, 0).mesh;
 }
+const SIGN = { width: 1.5, height: 0.56 };
 
-/** A timber stop, a rock wall, and most of the time a word on it. */
+/** A wooden stop, a cardboard wall, and most of the time a word on it. */
 class BufferStop implements Ending {
   readonly stopShort = 5.2;
   private readonly materials: Materials;
   private readonly words: string[];
   private readonly plates: { spot: Spot; plate: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshStandardMaterial>; glow: number }[] = [];
   private readonly machine: Machine | null;
+  private asks: LastLight | null = null;
   constructor(materials: Materials, words: string[], machineBehind: boolean) {
     this.materials = materials;
     this.words = words;
@@ -80,26 +84,35 @@ class BufferStop implements Ending {
     if (this.machine) {
       // Bars, and the dark, and something gold a good way down it.
       const bars: THREE.BufferGeometry[] = [];
-      for (let x = -HALF_WIDTH; x <= HALF_WIDTH; x += 0.34) bars.push(new THREE.CylinderGeometry(0.025, 0.025, 4.6, 8).translate(x, 2.3, z).toNonIndexed());
-      for (const y of [0.4, 1.9, 3.4]) bars.push(beam(HALF_WIDTH * 2, 0.07, 0.05, 0, y, z));
+      for (let x = -HALF_WIDTH; x <= HALF_WIDTH; x += 0.42) bars.push(new THREE.CylinderGeometry(0.045, 0.045, 4.6, 10).translate(x, 2.3, z).toNonIndexed());
+      for (const y of [0.4, 1.9, 3.4]) bars.push(beam(HALF_WIDTH * 2, 0.12, 0.08, 0, y, z));
       scene.add(solid(mergeGeometries(bars), metal), endWall(rock, z - 13));
+      const dark = toySurface("felt", { color: "#46304f" });
+      scene.add(solid(new THREE.BoxGeometry(HALF_WIDTH * 2 + 1.8, 6.2, 13).translate(0, 3.09, z - 6.5), Object.assign(dark, { side: THREE.BackSide })));
       this.machine.group.position.set(0.5, 3.75, z - 7.5);
       this.machine.group.scale.setScalar(1.15);
       scene.add(this.machine.group);
-    } else scene.add(endWall(rock, z));
+    } else {
+      const drawing = new THREE.Mesh(new THREE.PlaneGeometry(4.4, 3.74), new THREE.MeshStandardMaterial({ map: canvasTexture(drawnTunnel()), transparent: true, roughness: 1, depthWrite: false }));
+      drawing.position.set(0, 1.9, z + 0.03);
+      drawing.receiveShadow = true;
+      scene.add(endWall(rock, z), drawing);
+    }
     for (const [i, word] of this.words.entries()) {
-      const plate = brassPlate(word.toUpperCase(), 1.05, 0.36);
-      const x = (i - (this.words.length - 1) / 2) * 1.35;
+      const plate = wordSign(word);
+      const x = (i - (this.words.length - 1) / 2) * 1.8;
       plate.position.set(x, 1.95, z + (this.machine ? 0.07 : 0.34));
-      scene.add(solid(beam(1.15, 0.46, this.machine ? 0.03 : 0.3, x, 1.95, z + (this.machine ? 0.04 : 0.17)), planks), plate);
+      scene.add(solid(beam(SIGN.width + 0.12, SIGN.height + 0.12, this.machine ? 0.03 : 0.3, x, 1.95, z + (this.machine ? 0.04 : 0.17)), planks), plate);
       const spot = new Spot(plate.position.clone(), 0.7);
-      this.plates.push({ spot, plate, glow: 0.05 });
+      this.plates.push({ spot, plate, glow: 0 });
       ride.spots.push(spot);
     }
   }
-  update(_ride: Ride, dt: number): void {
+  update(ride: Ride, dt: number): void {
+    this.asks?.update(ride, dt);
+    const glint = (this.asks?.glint ?? 0) * 0.6;
     for (const entry of this.plates) {
-      entry.glow = approach(entry.glow, entry.spot.read ? 0.55 : 0.05 + entry.spot.share * 0.2, 4, dt);
+      entry.glow = approach(entry.glow, entry.spot.read ? 0.16 : entry.spot.share * 0.08 + glint * 0.4, entry.spot.read ? 4 : 9, dt);
       entry.plate.material.emissiveIntensity = entry.glow;
     }
     if (this.machine) {
@@ -109,6 +122,7 @@ class BufferStop implements Ending {
   }
   async arrive(ride: Ride): Promise<void> {
     const { audio, talk } = ride.services;
+    this.asks = new LastLight(this.plates.map(({ spot }) => spot), LIGHT_THE_PLATE);
     for (const { spot } of this.plates) void spot.lit().then(() => audio.plate());
     await Promise.all(this.plates.map(({ spot }) => spot.lit()));
     await Promise.all([talk.say([]), wait(this.words.length ? 1.6 : 2.5)]);
@@ -130,6 +144,7 @@ class SteelDoor implements Ending {
   private readonly hatch: Spot;
   private readonly date: Spot;
   private readonly plate: THREE.Mesh;
+  private asks: LastLight | null = null;
   private slide = 0;
   private opening = false;
 
@@ -154,14 +169,8 @@ class SteelDoor implements Ending {
     const z = ride.tunnel.endZ;
     const { rock, green, metal } = this.materials;
     const { scene } = ride;
-    const wall = new THREE.Shape(archPath(0, 1.12).getPoints());
-    wall.holes.push(new THREE.Path([new THREE.Vector2(-1.45, 0), new THREE.Vector2(-1.45, 3), new THREE.Vector2(1.45, 3), new THREE.Vector2(1.45, 0)]));
-    const geometry = new THREE.ShapeGeometry(wall);
-    const uv = geometry.getAttribute("uv");
-    for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) / 3.25, uv.getY(i) / 3.25);
-    const face = solid(geometry, rock);
-    face.position.z = z;
-    scene.add(face, endWall(rock, z - 12));
+    const doorway = new THREE.Path([[-1.45, 0], [-1.45, 3], [1.45, 3], [1.45, 0]].map(([x, y]) => new THREE.Vector2(x, y)));
+    scene.add(endWall(rock, z, doorway), endWall(rock, z - 12));
     scene.add(solid(mergeGeometries([beam(0.3, 3.3, 0.4, -1.55, 1.65, z), beam(0.3, 3.3, 0.4, 1.55, 1.65, z), beam(3.6, 0.32, 0.44, 0, 3.12, z)]), metal));
     const slabs = [beam(3, 3, 0.16, 0, 1.5, 0)];
     for (const x of [-1.2, -0.4, 0.4, 1.2]) slabs.push(beam(0.12, 2.9, 0.12, x, 1.5, 0.12));
@@ -192,6 +201,7 @@ class SteelDoor implements Ending {
     this.date.position.copy(this.plate.position);
   }
   update(ride: Ride, dt: number): void {
+    this.asks?.update(ride, dt);
     this.shown.lerp(this.goal, 1 - Math.exp(-2.5 * dt));
     this.bulb.color.copy(this.shown);
     this.lamp.color.copy(this.shown).multiplyScalar(0.25);
@@ -207,11 +217,13 @@ class SteelDoor implements Ending {
     audio.horn();
     await talk.say(DOOR.opening);
     ride.spots.push(this.hatch);
+    this.asks = new LastLight([this.hatch], null);
     await this.hatch.lit();
     this.goal.set(3, 1.5, 0.3);
     audio.clunk();
     await talk.say(DOOR.limiter);
     ride.spots.push(this.date);
+    this.asks = new LastLight([this.date], LIGHT_THE_PLATE);
     await this.date.lit();
     audio.plate();
     audio.gateMusic(0, 1);

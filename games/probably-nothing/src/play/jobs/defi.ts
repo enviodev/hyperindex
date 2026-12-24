@@ -2,12 +2,16 @@ import * as THREE from "three";
 import type { Actor } from "../../life/life.ts";
 import type { Ride } from "../../ride/ride.ts";
 import { TRAY } from "../machines/tray.ts";
-import { LemonPool } from "../machines.ts";
+import { LemonPool, yamShape } from "../machines.ts";
 import type { Job, Step } from "../quest.ts";
 import { TrayJob } from "./tray-job.ts";
 
-/** Where the lamp and the slip don't hide them. */
-const BESIDE = { x: 1.98, ahead: TRAY.ahead + 0.5 };
+/** Between the slip and the shelves. */
+const NEXT_IN_LINE = { x: -2, ahead: TRAY.ahead - 0.2 };
+/** How high a yam lies on his head. */
+const ON_HEAD = 1.1;
+/** How far off he goes. */
+const OFF = 9;
 
 /** The same yam three times, for fewer lemons every time. */
 class ThreeYams extends TrayJob<LemonPool> {
@@ -15,22 +19,21 @@ class ThreeYams extends TrayJob<LemonPool> {
     ...[1, 2, 3].map((count): Step => ({ id: `yam-${count}`, tick: String(count), isDone: () => this.machine.goes >= count, act: () => this.machine.next ?? { do: "wait" } })),
     { id: "see", hint: null, isDone: () => this.machine.isSettled, act: () => ({ do: "wait" }) },
   ];
-  /** One got here early. The other is next. */
-  private early!: Actor;
-  private late!: Actor;
+  /** He has one yam as well, and he can count. */
+  private customer!: { actor: Actor; yam: THREE.Object3D; hasSeenEnough: boolean };
+  private time = 0;
 
   constructor() {
     super({ id: "defi-yams", page: "defi", hall: 13, trayWords: "help yourself" });
   }
-  protected build(ride: Ride): Promise<LemonPool> {
+  protected async build(ride: Ride): Promise<LemonPool> {
     const { audio, gfx } = ride.services;
-    const place = (side: -1 | 1) => new THREE.Vector3(side * BESIDE.x, 0, this.stopAt - BESIDE.ahead);
-    [this.early, this.late] = [ride.life.cast("queuer", ["lemon"]), ride.life.cast("queuer", ["yam"])];
-    this.early.put(place(1));
-    this.early.hold("lemon");
-    this.early.do("show");
-    this.late.put(place(-1));
-    this.late.hold("yam");
+    const actor = ride.life.cast("queuer");
+    actor.put(new THREE.Vector3(NEXT_IN_LINE.x, 0, this.stopAt - NEXT_IN_LINE.ahead));
+    const yam = await yamShape(5);
+    yam.scale.setScalar(1.25);
+    ride.scene.add(yam);
+    this.customer = { actor, yam, hasSeenEnough: false };
     return LemonPool.load(audio, gfx.reducedMotion);
   }
   protected open(): void {
@@ -41,8 +44,15 @@ class ThreeYams extends TrayJob<LemonPool> {
   }
   override update(dt: number): void {
     super.update(dt);
-    // One yam buys next to nothing by now.
-    if (this.machine.isSettled) this.late.do("sit");
+    const { customer } = this;
+    const { x, z } = customer.actor.at;
+    // One yam buys next to nothing by now, so he keeps his.
+    if (this.machine.isSettled && !customer.hasSeenEnough) {
+      customer.hasSeenEnough = true;
+      customer.actor.go(new THREE.Vector3(NEXT_IN_LINE.x, 0, z - OFF), "trot");
+    }
+    this.time += dt;
+    customer.yam.position.set(x, ON_HEAD + (customer.actor.isThere ? 0 : Math.abs(Math.sin(this.time * 8)) * 0.05), z);
   }
 }
 

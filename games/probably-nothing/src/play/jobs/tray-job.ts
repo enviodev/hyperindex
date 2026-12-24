@@ -48,6 +48,9 @@ export abstract class TrayJob<M extends Finishes> implements Job {
   protected abstract open(): void;
   /** Whether the lamp may be glad. */
   protected abstract get isDone(): boolean;
+  protected get lampLevel(): number {
+    return this.isDone ? LAMP.done : LAMP.working;
+  }
 
   async load(ride: Ride): Promise<void> {
     this.ride = ride;
@@ -80,7 +83,7 @@ export abstract class TrayJob<M extends Finishes> implements Job {
     if (!this.hasArrived) return;
     const [lamp] = this.ride.borrowedLights;
     lamp.color.set("#ffc27a");
-    lamp.intensity = this.isLeaving && lamp.intensity < 0.01 ? 0 : approach(lamp.intensity, this.isLeaving ? 0 : this.isDone ? LAMP.done : LAMP.working, 2.2, dt);
+    lamp.intensity = this.isLeaving && lamp.intensity < 0.01 ? 0 : approach(lamp.intensity, this.isLeaving ? 0 : this.lampLevel, 2.2, dt);
     this.tray.top.getWorldPosition(lamp.position).add(new THREE.Vector3(0, 1.1, 0.75));
   }
   dispose(): void {

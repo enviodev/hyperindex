@@ -1,10 +1,11 @@
-export { BoxBelt, boards } from "./machines/box-belt.ts";
 export { Clasp } from "./machines/clasp.ts";
 export { Hatch, type HatchLook } from "./machines/hatch.ts";
+export { HamsterEngine } from "./machines/hamster-engine.ts";
 export { Machine, type MachineSounds, Purse } from "./machines/machine.ts";
-export { LemonPool, lemonsFor } from "./machines/lemon-pool.ts";
+export { LemonPool, lemonsFor, yamShape } from "./machines/lemon-pool.ts";
 export { MarbleMachine } from "./machines/marble-machine.ts";
 export { PromiseCupboard } from "./machines/promise-cupboard.ts";
+export { boards, SixPlaces } from "./machines/six-places.ts";
 export { type Stamp, StampChain, stampsOf } from "./machines/stamp-chain.ts";
 export { PictureCopier } from "./machines/picture-copier.ts";
 export { Tray, TRAY } from "./machines/tray.ts";

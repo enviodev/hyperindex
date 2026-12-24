@@ -3,9 +3,9 @@ import type { Chapter, ChapterId } from "../../shared/chapters.ts";
 import type { LevelData } from "../../shared/types.ts";
 import type { SongId } from "../engine/audio.ts";
 import { approach, clamp } from "../engine/math.ts";
-import { Damage, type PartId, wagonFor } from "../play/damage.ts";
+import { Damage, wheelFor } from "../play/damage.ts";
 import { Duck } from "../play/duck.ts";
-import { Hands } from "../play/hands.ts";
+import { type Grip, Hands, type Readable } from "../play/hands.ts";
 import { jobsFor } from "../play/jobs/index.ts";
 import { Souvenir } from "../play/keepsake.ts";
 import { Life } from "../life/life.ts";
@@ -29,7 +29,7 @@ import { line } from "../world/line.ts";
 import { drive } from "./driving.ts";
 import { LINES } from "./lines.ts";
 import { clearScreen, PHOSPHOR_DIM, write } from "../world/screen.ts";
-import { COLD, Tunnel, type Hall, type StyleId, type ThingRecord } from "../world/tunnel.ts";
+import { bayZ, COLD, Tunnel, type Hall, type StyleId, type ThingRecord } from "../world/tunnel.ts";
 import type { Ending } from "./endings.ts";
 import { loadEnding } from "./endings.ts";
 import type { SetPiece } from "./set-piece.ts";
@@ -79,6 +79,13 @@ interface Aboard {
 }
 /** The hall of the first ride in which the duck turns up. */
 const DUCK_LANDS_IN = 1;
+/** Until the first thing of all has been read, the wagon goes at this share of its speed, and no further than the first hall. */
+const FIRST_LIGHT = 0.3;
+/** The middle of a note beside the line, and what can be read on a tag. */
+const NOTE = { x: 2.12, y: 1.7, radius: 0.65 };
+const TAG_RADIUS = 0.16;
+/** The red lever sticks here when there is no fast gear to be had. */
+const LEVER_STICKS_AT = 0.4;
 
 const claimedBy = (jobs: Job[], hall: number) => jobs.some(({ claims: [from, to] }) => hall >= from && hall <= to);
 
@@ -108,6 +115,8 @@ export class Ride implements Place {
   private screenIn = 0;
   private arrived = false;
   private left = false;
+  /** The end has come while the brake was on. */
+  private isOver = false;
   z = 3;
   speed = 0;
   charge = 1;
@@ -142,6 +151,9 @@ export class Ride implements Place {
   private readonly splashes: SplashLights;
   private readonly jobs: Job[];
   private readonly chapterLook: string;
+  /** What the set piece and the ending have put in the scene. */
+  private readonly props: THREE.Object3D[];
+  private readonly talkers: Grip[];
   private readonly shelves: Shelves;
   /** Other people's lamps. */
   private readonly companions: Companions | null;
@@ -166,7 +178,7 @@ export class Ride implements Place {
     if (block) block.targets = [{ kind: "envelope", label: "0xINES to 0xLUCIA  $140", tx: "did it arrive?" }, ...block.targets.slice(0, 7)];
     const [tunnel, cart, setPiece, ending, daylight] = await Promise.all([
       Tunnel.load(level.blocks, style),
-      Cart.load(services.gfx.shadowSize),
+      Cart.load(services.gfx.shadowSize, services.input.usesTouch),
       loadSetPiece(look),
       loadEnding(look, chapter, services.save.data.keepsakes as ChapterId[]),
       Daylight.load(services.gfx, look as DaylightChapter),
@@ -175,8 +187,8 @@ export class Ride implements Place {
     const scene = new THREE.Scene();
     const { gfx, input, audio } = services;
     const hands = new Hands({ scene, camera: gfx.camera, input, audio });
-    const damage = await Damage.load({ cart, scene, sounds: audio, hands });
-    for (const [part, state] of Object.entries(wagonFor(chapter.id))) damage.set(part as PartId, state);
+    const damage = await Damage.load({ cart, scene, sounds: audio });
+    damage.set(wheelFor(chapter.id));
     const { wagon } = cart;
     const [duck, slip, souvenir] = await Promise.all([Duck.load({ wagon, hands, sounds: audio, say: (line) => services.talk.say([line]) }), Slip.load(wagon, audio), jobs.length ? Souvenir.load(chapter.id, wagon, audio) : null]);
     if (look === chapter.id) for (const { hall, note } of RIDE_NOTES[chapter.id]) tunnel.pin(note, hall);
@@ -252,11 +264,15 @@ export class Ride implements Place {
     // Before she has sat down there is nobody to help.
     duck.onSeated = () => (this.quests.helper = duck.object);
     if (look !== "genesis") duck.sit();
-    const controls = cart.wagon.controls({ onLever: () => this.changeGear(), onBrake: () => this.pause(), onWhistle: () => this.blowWhistle() });
+    const controls = cart.wagon.controls({ onLever: () => this.changeGear(), onBrake: () => this.pause(), onWhistle: () => this.blowWhistle(), onHush: () => talk.skip(), leverRests: () => (this.fast ? 1 : 0), leverGoes: () => (this.canChangeGear ? 1 : LEVER_STICKS_AT) });
     for (const grip of controls) hands.add(grip);
+    this.talkers = controls.filter(({ verb }) => verb === "press");
+    hands.readables = () => this.readables();
     this.companions = services.together.ride(this, look);
+    const before = new Set(scene.children);
     setPiece.start?.(this);
     ending.start(this);
+    this.props = scene.children.filter((object) => !before.has(object));
     this.moveCamera(1);
     tunnel.update(0.01, this.z, this.camera);
     this.showLine();
@@ -307,7 +323,7 @@ export class Ride implements Place {
   }
 
   pause(): void {
-    if (this.braked || this.arrived) return;
+    if (this.braked || this.left) return;
     this.hands.letGo();
     this.services.input.releaseAll();
     this.braked = true;
@@ -315,18 +331,20 @@ export class Ride implements Place {
     this.console.open("settings");
     this.services.input.onKey = (event) => this.console.key(event);
     this.services.audio.brake();
-    this.services.audio.gateMusic(0.25, 0.5);
+    this.services.audio.hushMusic(0.25, 0.5);
   }
   private resume(): void {
     this.braked = false;
     this.services.input.onKey = null;
     this.services.input.releaseAll();
     this.services.gfx.renderer.domElement.style.cursor = "";
-    this.services.audio.gateMusic(1, 1);
+    this.services.audio.hushMusic(1, 1);
+    if (this.isOver) this.finish();
   }
   private useConsole(dt: number): void {
     const { input, gfx } = this.services;
-    this.ray.setFromCamera(new THREE.Vector2(input.aim.x, input.aim.y), this.camera);
+    // The console is read and not lit, so a finger presses what it is on.
+    this.ray.setFromCamera(new THREE.Vector2(input.finger.x, input.finger.y), this.camera);
     const hit = this.ray.intersectObject(this.cart.screen.mesh)[0];
     gfx.renderer.domElement.style.cursor = this.console.point(hit?.uv ?? null) ? "pointer" : "default";
     if (this.lean > 0.7 && input.justPressed("press") && hit) this.console.press();
@@ -385,7 +403,8 @@ export class Ride implements Place {
     line.seeThrough(this.camera, gfx.camera);
     this.ray.setFromCamera(new THREE.Vector2(input.aim.x, input.aim.y), gfx.camera);
     const { origin, direction } = this.ray.ray;
-    line.march(this.ray.ray, this.z, 21, ({ x, y }) => Math.abs(x) > 2.7 || y < 0.1 || y > 3.7, this.aimPoint);
+    const wallAtTheEnd = this.ending.stopShort > 0 ? this.tunnel.endZ : -Infinity;
+    line.march(this.ray.ray, this.z, 21, ({ x, y, z }) => Math.abs(x) > 2.7 || y < 0.1 || y > 3.7 || z < wallAtTheEnd, this.aimPoint);
     let best = 0.075;
     let pick: THREE.Vector3 | null = null;
     const to = new THREE.Vector3();
@@ -425,6 +444,28 @@ export class Ride implements Place {
     }
     hall.goal = approach(hall.goal, hall.bright * AT_WORK.lamp, 1.6, dt);
   }
+  /** What there is to read with one's own eyes: notes, and the tags of things. */
+  private *readables(): Generator<Readable> {
+    for (let hall = this.hallIndex; hall <= this.hallIndex + 1; hall++) {
+      if (this.tunnel.halls[hall]) for (const { side, bay } of this.tunnel.notesIn(hall)) yield { at: new THREE.Vector3(side * NOTE.x, NOTE.y, -hall * HALL_LENGTH - bayZ(bay)), radius: NOTE.radius };
+    }
+    for (const { tag } of this.targets()) yield { at: new THREE.Vector3().setFromMatrixPosition(tag), radius: TAG_RADIUS };
+  }
+  /** Nobody knows yet what a lamp is for here: the first thing glows, and the wagon takes its time until it is lit. */
+  private teachTheLamp(): void {
+    if (this.chapterLook !== "genesis") return;
+    const isLesson = this.result.read === 0 && this.hallIndex === 0;
+    if (!isLesson && !this.brakes.has("first light")) return;
+    if (!isLesson) {
+      this.brakes.delete("first light");
+      this.hands.breathing = [];
+      return;
+    }
+    this.brakes.set("first light", FIRST_LIGHT);
+    const first = this.hall.records.find(({ position, thing }) => thing && this.z - position.z > 1);
+    const grip = first && this.shelves.gripOf(first);
+    this.hands.breathing = grip ? [grip] : [];
+  }
   private *targets(): Generator<ThingRecord> {
     for (let i = this.hallIndex; i <= this.hallIndex + 2; i++) yield* this.tunnel.halls[i]?.records ?? [];
   }
@@ -444,22 +485,27 @@ export class Ride implements Place {
     }
   }
 
+  /** The lever can be pulled all the way: for the fast gear, to go on without a job, or to go home. */
+  private get canChangeGear(): boolean {
+    return this.arrived || this.isStanding || this.fast || (this.charge > 0.12 && !this.damage.isBroken);
+  }
   private changeGear(byKey = false): void {
     const { audio } = this.services;
     if (this.arrived) return this.onLever?.();
     if (this.isStanding) return this.quests.leave(byKey);
-    if (this.charge <= 0.12) return audio.denied();
+    if (!this.canChangeGear) return audio.denied();
     this.fast = !this.fast;
     if (this.fast) audio.fastGear();
   }
 
   private drive(dt: number): void {
     const { input, audio, talk } = this.services;
-    if (input.justPressed("fast")) this.changeGear(true);
+    // With the brake on, the keys are the console's.
+    if (!this.braked && input.justPressed("fast")) this.changeGear(true);
     const isFlat = this.charge < 0.03;
     const stopAt = Math.max(this.tunnel.endZ + this.ending.stopShort, this.stopAt ?? -Infinity);
     const { braked, isStanding } = this;
-    Object.assign(this, drive({ z: this.z, speed: this.speed, fast: this.fast && !isFlat }, { stopAt, braked, isFlat, isReaching: this.hands.reaching, brakes: this.brakes.values() }, dt));
+    Object.assign(this, drive({ z: this.z, speed: this.speed, fast: this.fast && !isFlat }, { stopAt, braked, isReaching: this.hands.reaching, brakes: this.brakes.values() }, dt));
     if (!this.arrived && this.remaining - this.ending.stopShort <= 0.12) {
       this.arrived = true;
       this.speed = 0;
@@ -480,7 +526,7 @@ export class Ride implements Place {
       audio.railJoint(this.speed);
     }
     audio.setCart(this.speed);
-    if (talk.busy && input.justPressed("skip")) talk.skip();
+    if (!braked && talk.busy && input.justPressed("skip")) talk.skip();
   }
 
   /** How many other lamps are here, for whoever counts on them. */
@@ -494,6 +540,10 @@ export class Ride implements Place {
   }
   private finish(): void {
     if (this.left) return;
+    if (this.braked) {
+      this.isOver = true;
+      return;
+    }
     this.left = true;
     this.onDone?.(this.result);
   }
@@ -504,19 +554,21 @@ export class Ride implements Place {
     const still = gfx.reducedMotion ? 0.4 : 1;
     let yaw = -input.aim.x * (0.42 + this.headroom * 0.55) * (1 + ((this.isNarrow ? AT_WORK.turnNarrow : AT_WORK.turn) - 1) * this.atWork);
     let pitch = input.aim.y * 0.2 - 0.09;
-    if (this.glanceAt) {
-      const to = this.glanceAt.clone().sub(camera.position);
+    const { leaningTo } = this.hands;
+    const lookAt = leaningTo ?? this.glanceAt;
+    if (lookAt) {
+      const to = lookAt.clone().sub(camera.position);
       yaw = Math.atan2(-to.x, -to.z) + yaw * 0.12;
       pitch = Math.atan2(to.y, Math.hypot(to.x, to.z)) + pitch * 0.12;
     }
-    this.look.yaw = approach(this.look.yaw, yaw, this.glanceAt ? 1.6 : 5, dt);
-    this.look.pitch = approach(this.look.pitch, pitch, this.glanceAt ? 1.6 : 5, dt);
+    const rate = leaningTo ? 4 : lookAt ? 1.6 : 5;
+    this.look.yaw = approach(this.look.yaw, yaw, rate, dt);
+    this.look.pitch = approach(this.look.pitch, pitch, rate, dt);
     const { eye, body } = this.cart;
     camera.position.set(eye.x, eye.y + body.position.y * still, eye.z + this.z);
     camera.rotation.set(this.look.pitch + body.rotation.x * still, this.look.yaw, body.rotation.z * still, "YXZ");
-    // Holding the button on nothing is leaning in for a closer look.
     const ordinary = this.isNarrow ? VIEW.upright : this.isStanding ? VIEW.atWork : VIEW.wide;
-    const wanted = this.hands.leaning ? VIEW.leaningIn : this.fast && still === 1 ? Math.max(ordinary, VIEW.fast) : ordinary;
+    const wanted = leaningTo ? VIEW.leaningIn : this.fast && still === 1 ? Math.max(ordinary, VIEW.fast) : ordinary;
     camera.fov = approach(camera.fov, wanted, 4, dt);
     this.lean = approach(this.lean, this.braked ? 1 : 0, 5, dt);
     if (this.lean > 0.002) {
@@ -537,6 +589,7 @@ export class Ride implements Place {
   }
 
   update(dt: number): void {
+    this.cart.wagon.narrow = this.isNarrow;
     this.drive(dt);
     this.moveCamera(dt);
     if (this.braked) {
@@ -559,7 +612,11 @@ export class Ride implements Place {
     this.parkLight(dt);
     this.cart.update(dt, this.z, this.speed, this.aimPoint);
     this.shelves.update(this.hallIndex);
+    this.teachTheLamp();
+    // One thing at a time: she doesn't ask for anything once there is a job.
+    if (this.quests.current) this.aboard.duck.settle();
     this.aboard.duck.update(dt);
+    for (const grip of this.talkers) grip.enabled = talk.busy;
     this.hands.update(dt);
     this.quests.update(dt);
     this.looseToys?.update(dt, this.z);
@@ -603,7 +660,9 @@ export class Ride implements Place {
     write(context, this.level.chainName.toUpperCase(), 34, 52, 24, PHOSPHOR_DIM);
     write(context, new Date(data.time * 1000).toISOString().slice(0, 10), 330, 52, 24, PHOSPHOR_DIM);
     write(context, data.number.toLocaleString("en-US"), 32, 116, 58, undefined, 600);
-    write(context, `${this.result.read} read`, 34, 172, 32);
+    // It jumps when there is one more.
+    const isNews = this.sinceRead < 0.25 && this.result.read > 0;
+    write(context, `${this.result.read} read`, 34, isNews ? 176 : 172, isNews ? 46 : 32);
     const width = 444;
     context.strokeStyle = PHOSPHOR_DIM;
     context.lineWidth = 2;
@@ -642,6 +701,7 @@ export class Ride implements Place {
     this.hands.dispose();
     this.setPiece.dispose?.();
     this.ending.dispose?.();
+    for (const prop of this.props) scrapWithMaterials(prop);
     this.tunnel.dispose();
     this.cart.dispose();
     this.dust.dispose();
@@ -650,4 +710,18 @@ export class Ride implements Place {
     gfx.focus = ORDINARY_FOCUS;
     for (const set of [audio.setCart, audio.setRigs, audio.setSteam, audio.cryo, audio.hum, audio.musicBox]) set.call(audio, 0);
   }
+}
+
+/** Frees what was made for one ride only, and its materials. What they share with others comes back by itself when it is next drawn. */
+function scrapWithMaterials(root: THREE.Object3D): void {
+  root.traverse((node) => {
+    if (node instanceof THREE.Light) node.dispose();
+    if (!(node instanceof THREE.Mesh)) return;
+    node.geometry.dispose();
+    for (const material of [node.material].flat() as THREE.MeshStandardMaterial[]) {
+      // Lettering glows, and was written for this one alone. Other pictures belong to everybody.
+      material.emissiveMap?.dispose();
+      material.dispose();
+    }
+  });
 }

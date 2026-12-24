@@ -186,13 +186,16 @@ export const line = {
   bend(root: THREE.Object3D): void {
     if (root.userData["unbent"]) return;
     if (root instanceof THREE.Mesh || root instanceof THREE.Points || root instanceof THREE.Line) {
-      for (const material of Array.isArray(root.material) ? root.material : [root.material]) follow(material);
+      // Asked for everything in the scene, every frame.
+      if (Array.isArray(root.material)) root.material.forEach(follow);
+      else if (!followed.has(root.material)) follow(root.material);
       if (root.castShadow && !root.customDepthMaterial) {
         const material = Array.isArray(root.material) ? root.material[0]! : root.material;
         [root.customDepthMaterial, root.customDistanceMaterial] = shadowMaterials(root, material);
       }
     }
-    for (const child of root.children) line.bend(child);
+    const { children } = root;
+    for (let i = 0; i < children.length; i++) line.bend(children[i]!);
   },
 };
 

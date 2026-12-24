@@ -23,7 +23,7 @@ const GAP = 0.004;
 const RACK = { y: 0.17, z: -0.13 };
 const BULBS_PER_BLOCK = 2;
 const TRAIN_SCALE = 1.5;
-const RAT_SCALE = 3.8;
+const RAT_SCALE = 5.7;
 /** The street rat is nearly black, and here he has to be seen from three metres away. */
 const RAT_LIGHTER = 3.2;
 const LAMP = new THREE.Color("#ffb65a");
@@ -128,9 +128,9 @@ interface Block {
 }
 export type ChainState = "building" | "built" | "pulled" | "settled";
 /** When things happen after the rat turns up, in seconds. */
-const VISIT = { there: 0.9, pulls: 1.05, letsGo: 2.5, leaves: 2.85, gone: 3.6 };
+const VISIT = { there: 1, pulls: 1.4, letsGo: 2.9, leaves: 3.15, gone: 4 };
 /** Seconds the light takes to run from one end to the other. */
-const LIGHT_RUN = 2.3;
+const LIGHT_RUN = 1.9;
 /** The old one he picks: the first one the player put in. */
 const PULLED = 1;
 
@@ -317,17 +317,17 @@ export class StampChain extends Machine {
   }
   private visit(dt: number, at: (moment: number) => boolean): void {
     const { rat, since } = this;
-    // Along the top of them, where everybody can see him.
+    // Along the top of them, where everybody can see him, from the newest to the oldest.
     const top = RACK.y + SIZE.height;
-    const start = this.alongAt(0) - 0.32;
+    const start = this.alongAt(1) + 0.32;
     const stand = this.slot(PULLED - 1).x - 0.02;
     const [inward, outward] = [smoothstep(0, VISIT.there, since), smoothstep(VISIT.leaves, VISIT.gone, since)];
     const along = inward - outward;
     const isRunning = since < VISIT.there || since > VISIT.leaves;
-    // Onto the first one is a jump, and so is off it.
-    const jump = Math.sin(clamp(along / 0.4, 0, 1) * Math.PI) * 0.12 - (1 - smoothstep(0, 0.4, along)) * 0.3;
+    // Onto the last one is a jump, and so is off it.
+    const jump = Math.sin(clamp(along / 0.2, 0, 1) * Math.PI) * 0.12 - (1 - smoothstep(0, 0.2, along)) * 0.3;
     rat.position.set(start + (stand - start) * along, top + jump + (isRunning ? Math.abs(Math.sin(since * 24)) * 0.02 : 0), RACK.z);
-    rat.rotation.y = approach(rat.rotation.y, since < VISIT.leaves ? Math.PI / 2 : -Math.PI / 2, 14, dt);
+    rat.rotation.y = approach(rat.rotation.y, since < VISIT.there ? -Math.PI / 2 : Math.PI / 2, 14, dt);
 
     // He leans back, and it comes up as far as the width of a finger.
     const pull = smoothstep(VISIT.pulls, VISIT.pulls + 0.3, since) * (1 - smoothstep(VISIT.letsGo, VISIT.letsGo + 0.12, since));
@@ -337,6 +337,7 @@ export class StampChain extends Machine {
     object.rotation.z = tug * 0.07;
     rat.position.x -= tug * 0.05;
     rat.rotation.x = -tug * 0.35;
+    if (at(VISIT.there)) this.sounds.squeak(1.6);
     if (at(VISIT.pulls)) this.sounds.creak(1.4);
     for (let i = PULLED + 1; i < this.blocks.length; i++) if (at(this.hears(i))) this.sounds.rattle(5, 1, "wood");
     if (at(VISIT.letsGo + 0.1)) this.sounds.thump();

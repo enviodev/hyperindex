@@ -38,7 +38,7 @@ interface Tier {
   steps: number;
 }
 const TIERS: Record<Quality, Tier> = {
-  low: { shadow: null, steps: 3 },
+  low: { shadow: null, steps: 9 },
   medium: { shadow: [2048, 512], steps: 10 },
   high: { shadow: [4096, 1024], steps: 16 },
 };
@@ -53,7 +53,7 @@ const SLACK = 0.26;
 /** Metres between the places where the line is measured for the shadow. */
 const SHADOW_STEP = 6;
 /** Where the house is in the pictures, in degrees. */
-const HOUSE_AT = -34;
+const [HOUSE_AT, HOUSE_UP] = [-34, 13];
 /** The windows of the house in its picture, in degrees, in the order they are lit in. The first is upstairs. */
 const WINDOWS_AT = [[-35.4, 18.5], [-42.3, 5.5], [-30, 5.6], [-38.4, 12.2], [-27.2, 5.6], [-22.5, 5.5], [-41, 17.5], [-24.1, 12.7]] as const satisfies { length: typeof WINDOWS };
 
@@ -185,7 +185,7 @@ export class Daylight {
     ...{ uSky: picture(), uNextSky: picture(), uFar: picture(), uHouse: picture(), uShrubs: picture(), uNear: picture(), uWindowView: picture(), uLampView: picture(), uMix: { value: 0 }, uTint: { value: new THREE.Color() }, uBright: { value: 1 } },
     ...{ uWindows: { value: WINDOWS_AT.map(([side, up]) => new THREE.Vector2(side, up)) }, uLamps: { value: new Float32Array(WINDOWS) }, uGardenLamps: { value: 0 }, uGateLamp: { value: 0 }, uSmoke: { value: 0 } },
     ...{ uContrast: { value: 1 }, uColor: { value: 1 }, uGlow: { value: 0 }, uGain: { value: new THREE.Color() }, uGlowColor: { value: new THREE.Color() }, uSunAt: { value: new THREE.Vector2() } },
-    ...{ uEye: this.shaftUniforms.uEye, uSunWay: { value: sunWay }, uIsWindow: { value: 0 }, uMiddle: { value: -24 }, uTime: this.shaftUniforms.uTime, uSunSide: { value: 60 }, uCurtain: { value: new THREE.Color() }, uRoom: { value: new THREE.Color() }, uSkyColor: { value: new THREE.Color() } },
+    ...{ uEye: this.shaftUniforms.uEye, uSunWay: { value: sunWay }, uIsWindow: { value: 0 }, uMiddle: { value: -24 }, uLevel: { value: 9 }, uTime: this.shaftUniforms.uTime, uSunSide: { value: 60 }, uCurtain: { value: new THREE.Color() }, uRoom: { value: new THREE.Color() }, uSkyColor: { value: new THREE.Color() } },
   };
   private readonly outside = panels(this.viewUniforms);
   private readonly shafts: Shafts;
@@ -311,11 +311,12 @@ export class Daylight {
     fill.intensity = this.staysInside ? now.fill * 0.15 : now.fill;
 
     this.turnSun(dt, z);
-    const [window] = this.openings;
+    const window = this.openings.find(({ side }) => side === "ahead");
     if (this.staysInside && window && !this.isAimed && dt > 0) {
       // Whoever comes into a room sees the house in its window. After that it stays where it is.
-      const { x, z: far } = camera.position;
+      const { x, y, z: far } = camera.position;
       this.viewUniforms.uMiddle.value = HOUSE_AT - 2.2 * THREE.MathUtils.radToDeg(Math.atan2(window.x - x, far - window.z));
+      this.viewUniforms.uLevel.value = HOUSE_UP - 2.1 * THREE.MathUtils.radToDeg(Math.atan2(window.y - y, Math.hypot(window.x - x, far - window.z)));
       this.isAimed = true;
     }
     this.showOutside(z);

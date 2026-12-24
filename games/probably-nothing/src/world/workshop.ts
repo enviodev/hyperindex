@@ -150,6 +150,13 @@ export function glassMaterial(): THREE.MeshStandardMaterial {
   return glass;
 }
 
+/** Light on something with writing on it never takes the ink away: nothing gets brighter than a little over what it is drawn in. */
+export function legible<T extends THREE.Material>(material: T): T {
+  return patch(material, "legible", (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace("#include <opaque_fragment>", "outgoingLight = min(outgoingLight, diffuseColor.rgb * 1.1 + totalEmissiveRadiance);\n#include <opaque_fragment>");
+  });
+}
+
 /** Lettering on paper, card or tin, that faces +z. Sizes are in thousandths of a metre. `glow` keeps it readable in the dark. */
 export class Label {
   readonly mesh: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshStandardMaterial>;

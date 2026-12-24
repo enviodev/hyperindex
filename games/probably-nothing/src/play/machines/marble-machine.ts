@@ -30,6 +30,7 @@ const HAND = { idle: new THREE.Vector3(0.44, 0.66, 0.1), nearly: new THREE.Vecto
 const GIVES = { gulp: 0.1, tongue: 0.24, rolls: 0.42, apart: 0.34 };
 /** Seconds after the last marble has come to rest. It holds still, counts, holds still again, and only then writes. */
 const COUNTS = { from: 0.45, each: 0.42, page: 1.85, writes: 2.25, written: 2.65, proud: 2.95, over: 4 };
+const BLINKS = [1.71, 3.1, 3.35];
 
 /** Metres above the ground, for something that hops `high` once in `seconds`. */
 const hop = (since: number, seconds: number, high: number) => (since < 0 || since > seconds ? 0 : Math.sin((since / seconds) * Math.PI) * high);
@@ -100,7 +101,7 @@ export class MarbleMachine extends Machine {
     const hand = new Workbench("hand").add("paint", put(plain(new THREE.SphereGeometry(0.042, 20, 14)), -0.02, 0.1, 0.015), PAINT.cream);
     const along = { lean: 0.24 };
     hand.add("paint", put(lathed(0.014, 0.014, 0.17, 6, 0.002), -0.03, 0.125, 0, along), PAINT.blue, 0.3).add("matt", put(lathed(0.013, 0.002, 0.036, 12, 0.0005), -0.0045, 0.018, 0, along), "#e8c79a").add("felt", put(lathed(0.015, 0.015, 0.026, 12, 0.004), -0.053, 0.216, 0, along), PAINT.pink);
-    const digit = new Workbench("one").add("matt", put(board(0.03, DIGIT.high, 0.004, 0.0015), 0, -DIGIT.high / 2, 0), "#d1402f");
+    const digit = new Workbench("one").add("matt", put(board(0.03, DIGIT.high, 0.004, 0.0015), 0, -DIGIT.high / 2, 0), "#d1402f").add("matt", put(board(0.026, 0.05, 0.004, 0.0015), -0.019, -0.021, 0, { lean: -0.85 }), "#d1402f");
     const marble = (i: number) => new Workbench(`marble ${i}`).add("gloss", plain(new THREE.SphereGeometry(MARBLE, 28, 18)), COLORS[i % COLORS.length]).add("gloss", put(plain(new THREE.TorusGeometry(MARBLE - 0.004, 0.0075, 8, 30)), 0, 0, 0, { tilt: 0.5, turn: 0.4 }), "#fff6df").glue();
     const heaped = new Workbench("heaped marble").add("gloss", plain(new THREE.SphereGeometry(MARBLE, 18, 12)));
     return new MarbleMachine(sounds, {
@@ -154,6 +155,10 @@ export class MarbleMachine extends Machine {
     if (this.isOpen) return;
     this.isOpen = true;
     this.grips[0]!.enabled = true;
+  }
+  /** How many marbles have come out of its mouth. */
+  get out(): number {
+    return this.marbles.filter(({ object }) => object.visible).length;
   }
   /** It has given, counted and written, and sits there pleased with itself. */
   get isOver(): boolean {
@@ -259,9 +264,9 @@ export class MarbleMachine extends Machine {
     this.glance.set(approach(this.glance.x, x, 16, dt), approach(this.glance.y, y, 16, dt));
     this.pupils.position.set(this.glance.x * 0.026, this.glance.y * 0.03, 0.024);
     const { sinceLanded: now, time } = this;
-    // Blink, blink: that was right, as far as it knows.
-    const isPleased = (now > COUNTS.proud + 0.15 && now < COUNTS.proud + 0.27) || (now > COUNTS.proud + 0.4 && now < COUNTS.proud + 0.52);
-    this.eyes.scale.y = isPleased || time % 3.7 > 3.58 ? 0.12 : 1;
+    // Once before it turns to the page. And blink, blink: that was right, as far as it knows.
+    const isBlinking = BLINKS.some((from) => now > from && now < from + 0.12) || (now === 0 && time % 3.7 > 3.58);
+    this.eyes.scale.y = isBlinking ? 0.12 : 1;
   }
   /** It goes to write after every marble, and every bell calls it back. */
   private moveArm(dt = 9): void {

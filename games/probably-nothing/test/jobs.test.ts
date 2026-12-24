@@ -220,6 +220,136 @@ test("a finger picks what it is on, and carries it above itself", () => {
   expect({ picked, above: shown.y - bench.input.finger.y > 0.15 }).toEqual({ picked: true, above: true });
 });
 
+/** A finger that comes down on a place, goes this many pixels to the side, and lets go. */
+function finger(bench: Bench, place: THREE.Vector3, { pixels, seconds }: { pixels: number; seconds: number }, everyStep: () => void): void {
+  const { x, y } = line.toWorld(place.clone()).project(bench.camera);
+  const send = (type: string, aside: number) => bench.canvas.dispatchEvent(Object.assign(new Event(type), { pointerId: 1, isPrimary: true, button: 0, pointerType: "touch", clientX: ((x + 1) / 2) * SIZE.width + aside, clientY: ((1 - y) / 2) * SIZE.height }));
+  const steps = Math.round(seconds / DT);
+  send("pointerdown", 0);
+  for (let i = 1; i <= steps; i++) {
+    send("pointermove", (pixels * i) / steps);
+    bench.step();
+    everyStep();
+  }
+  send("pointerup", pixels);
+  bench.step();
+  everyStep();
+}
+
+test("a finger that only drags is the lamp's: it never grabs, leans in or slows the wagon, whatever it starts on", () => {
+  const played = (gesture: { pixels: number; seconds: number }) => {
+    const bench = new Bench();
+    const toy = bench.box(1.2, 1.2, -3);
+    const { grip } = bench.carried(toy, [], { elastic: true });
+    grip.owner = "nobody";
+    const note = { at: new THREE.Vector3(-1.2, 1.4, -3), radius: 0.5 };
+    bench.hands.readables = () => [note];
+    const seen = { held: false, leant: false, slowed: false, moved: 0 };
+    const look = () => {
+      seen.held ||= bench.hands.held !== null;
+      seen.leant ||= bench.hands.leaningTo !== null;
+      seen.slowed ||= bench.hands.reaching;
+      seen.moved = Math.max(seen.moved, toy.position.distanceTo(new THREE.Vector3(1.2, 1.2, -3)));
+    };
+    for (const place of [toy.position.clone(), note.at]) {
+      finger(bench, place, gesture, look);
+      for (let i = 0; i < 3 / DT; i++) {
+        bench.step();
+        look();
+      }
+    }
+    return { ...seen, moved: seen.moved > 0.1, over: [bench.hands.leaningTo, rounded(toy.position)] };
+  };
+  const over = [null, [1.2, 1.2, -3]];
+  expect({ drag: played({ pixels: 200, seconds: 0.6 }), tap: played({ pixels: 3, seconds: 0.1 }) }).toEqual({
+    drag: { held: false, leant: false, slowed: false, moved: false, over },
+    tap: { held: false, leant: true, slowed: true, moved: true, over },
+  });
+});
+
+test("only what is there for a job slows the wagon, is in focus, or can be had while there is work", () => {
+  const reached = (owner: Grip["owner"], z: number, isWorking: boolean) => {
+    const bench = new Bench();
+    const object = bench.box(0.3, 1.3, z);
+    const { grip } = bench.carried(object, []);
+    if (owner) grip.owner = owner;
+    bench.hands.isWorking = isWorking;
+    bench.pointAt(object.position);
+    bench.step();
+    const { hovered, focus } = bench.hands;
+    bench.input.press("press");
+    bench.step();
+    return { hovered: hovered !== null, focus: focus !== null, slows: bench.hands.reaching };
+  };
+  expect({
+    job: reached(undefined, -8, true),
+    wagon: reached("wagon", -2, true),
+    farToy: reached("nobody", -8, false),
+    nearToy: reached("nobody", -3, false),
+    toyAtWork: reached("nobody", -3, true),
+  }).toEqual({
+    job: { hovered: true, focus: true, slows: true },
+    wagon: { hovered: true, focus: false, slows: false },
+    farToy: { hovered: false, focus: false, slows: false },
+    nearToy: { hovered: true, focus: false, slows: false },
+    toyAtWork: { hovered: false, focus: false, slows: false },
+  });
+});
+
+/** A lever like the red one, whose ball goes up before it comes down. */
+function lever(bench: Bench, { rests = 0, goes = 1 }: { rests?: number; goes?: number } = {}) {
+  const state = { rests, pulls: 0 };
+  const path = (t: number) => new THREE.Vector3(-0.67, 0.835, -0.46).add(new THREE.Vector3(0, 0.3, 0).applyAxisAngle(new THREE.Vector3(1, 0, 0), -0.42 + t * 1.25));
+  const grip: Grip = { id: "lever", on: bench.cart, object: new THREE.Object3D(), radius: 0.09, enabled: true, owner: "wagon", verb: "pull", path, springsBack: true, rest: () => state.rests, most: () => goes, onDone: () => state.pulls++ };
+  bench.hands.add(grip);
+  bench.look();
+  /** Holds it, moves the pointer this many pixels down, and gives how far it came. */
+  const drag = (pixels: number, seconds = 0.5) => {
+    // The head turns after the pointer, so it takes a moment to be on it.
+    for (let i = 0; i < 1 / DT; i++) {
+      bench.pointAt(bench.hands.pointOf(grip));
+      bench.step();
+    }
+    bench.pointAt(bench.hands.pointOf(grip));
+    const { y } = bench.input.finger;
+    bench.input.press("press");
+    let furthest = bench.hands.pulled(grip);
+    for (let i = 0; i <= seconds / DT; i++) {
+      bench.input.finger.y = y - ((pixels * 2) / SIZE.height) * Math.min(1, (i * DT) / (seconds * 0.6));
+      bench.step();
+      if (Math.abs(bench.hands.pulled(grip) - state.rests) > Math.abs(furthest - state.rests)) furthest = bench.hands.pulled(grip);
+    }
+    bench.input.release("press");
+    for (let i = 0; i < 1.5 / DT; i++) {
+      bench.step();
+      if (Math.abs(bench.hands.pulled(grip) - state.rests) > Math.abs(furthest - state.rests)) furthest = bench.hands.pulled(grip);
+    }
+    return { furthest: Number(furthest.toFixed(1)), pulls: state.pulls, endsAt: Number(bench.hands.pulled(grip).toFixed(2)) };
+  };
+  return { drag, state };
+}
+
+test("60 pixels pull a handle, a tap dips it, and one that is stuck knocks and goes back", () => {
+  expect({ pulled: lever(new Bench()).drag(62), short: lever(new Bench()).drag(30), tapped: lever(new Bench()).drag(0, 0.1), stuck: lever(new Bench(), { goes: 0.4 }).drag(150) }).toEqual({
+    pulled: { furthest: 1, pulls: 1, endsAt: 0 },
+    short: { furthest: 0.4, pulls: 0, endsAt: 0 },
+    tapped: { furthest: 0.2, pulls: 0, endsAt: 0 },
+    stuck: { furthest: 0.4, pulls: 0, endsAt: 0 },
+  });
+});
+
+test("the red lever stays down as long as what it did lasts, and can be pushed up again", () => {
+  const bench = new Bench();
+  const { drag, state } = lever(bench, { rests: 1 });
+  for (let i = 0; i < 1 / DT; i++) bench.step();
+  const down = bench.hands.pulled(bench.hands.find("lever")!);
+  const furtherDown = drag(80);
+  const up = drag(-70);
+  state.rests = 0;
+  for (let i = 0; i < 1 / DT; i++) bench.step();
+  expect({ down, furtherDown, up, over: bench.hands.pulled(bench.hands.find("lever")!) }).toEqual({ down: 1, furtherDown: { furthest: 1, pulls: 0, endsAt: 1 }, up: { furthest: 0, pulls: 1, endsAt: 1 }, over: 0 });
+});
+
 /** Carry three things to three places, one after the other. */
 function threeThings(bench: Bench): Job {
   const steps = [0, 1, 2].map((i): Step => {
@@ -296,4 +426,17 @@ test("the red lever goes on without it, the fast gear not by accident, and then 
   };
   const gone = { printed: ["Put them away. 1 2 3", "gone"], said: 1, stopAt: null };
   expect({ lever: played((quests, stood) => stood > 1 && quests.leave()), key: played((quests) => quests.leave(true)) }).toEqual({ lever: { left: [1], ...gone }, key: { left: [3], ...gone } });
+});
+
+test("a job that never gets ready keeps nobody for 45 seconds either", () => {
+  const bench = new Bench();
+  bench.z = -13;
+  const never: Job = { ...threeThings(bench), steps: [{ id: "never", isDone: () => false, act: () => ({ do: "wait" }) }] };
+  const quests = new Quests({ stage: bench.stage, wagon: bench, jobs: [never] });
+  let left = 0;
+  for (; left < 60 && (quests.current || left === 0); left += DT) {
+    bench.step();
+    quests.update(DT);
+  }
+  expect({ left: Math.round(left), printed: bench.printed }).toEqual({ left: 44, printed: ["gone"] });
 });

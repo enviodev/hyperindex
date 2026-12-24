@@ -291,3 +291,23 @@ export function drawPicture(id: PageId, context: CanvasRenderingContext2D): void
   crayon.grain(680, 980);
   context.drawImage(picture, 0, 0);
 }
+
+/** The end of the line, with a line on it that goes on. 1000 by 850, and see-through where nobody has drawn. */
+export function drawnTunnel(): HTMLCanvasElement {
+  const canvas = document.createElement("canvas");
+  [canvas.width, canvas.height] = [1000, 850];
+  const crayon = new Crayon(canvas.getContext("2d")!, 77);
+  const arch = (half: number, top: number, bottom: number): Point[] => [[500 - half, bottom], ...Array.from({ length: 15 }, (_, i) => [500 - Math.cos((i / 14) * Math.PI) * half, top + half - Math.sin((i / 14) * Math.PI) * half] as const), [500 + half, bottom]];
+  crayon.shape(arch(330, 150, 800), "blue", "black", 13).fill(arch(210, 290, 620), "purple", 0.6).fill(arch(110, 400, 540), "yellow", 0.9);
+  crayon.shape([[455, 540], [545, 540], [700, 800], [300, 800]], "brown", "black", 9);
+  for (const [y, half] of [[770, 215], [715, 185], [665, 155], [622, 126], [585, 100], [556, 78]] as const) crayon.line([[500 - half, y], [500 + half, y]], "tan", 13);
+  crayon.line([[470, 545], [365, 800]], "grey", 12).line([[530, 545], [635, 800]], "grey", 12);
+  // The bricks round it, as far as whoever drew it felt like.
+  for (let i = 0; i < 11; i++) {
+    const angle = (i / 11) * Math.PI;
+    crayon.line([[500 - Math.cos(angle) * 338, 480 - Math.sin(angle) * 338], [500 - Math.cos(angle) * 395, 480 - Math.sin(angle) * 395]], "red", 11);
+  }
+  crayon.line(arch(400, 82, 800), "red", 12).write("not a real tunnel", 210, 60, 52, "black", -0.05).line([[250, 78], [330, 130], [345, 175]], "black", 6).line([[318, 160], [346, 178], [360, 148]], "black", 6);
+  crayon.grain(1000, 850);
+  return canvas;
+}

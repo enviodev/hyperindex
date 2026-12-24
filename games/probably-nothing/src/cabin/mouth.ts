@@ -4,7 +4,7 @@ import { FONTS } from "../engine/text.ts";
 import type { Place, Services } from "../services.ts";
 import { place } from "../world/assets.ts";
 import { Daylight, type Gap } from "../world/daylight.ts";
-import { BLOCK, blockwork, type Laid } from "../world/den.ts";
+import { BLOCK, blockwork, type Laid, tear } from "../world/den.ts";
 import { Dust } from "../world/dust.ts";
 import { hallLamps } from "../world/hall-light.ts";
 import { line } from "../world/line.ts";
@@ -52,13 +52,6 @@ function sheet(width: number, depth: number, columns: number, rows: number, at: 
   return geometry;
 }
 
-/** Without the triangles that have all of their corners in a hole. */
-function tear(geometry: THREE.BufferGeometry, isInHole: (x: number, y: number, z: number) => boolean): THREE.BufferGeometry {
-  const position = geometry.getAttribute("position");
-  const corners = Array.from(geometry.getIndex()!.array);
-  const isOut = (corner: number) => isInHole(position.getX(corner), position.getY(corner), position.getZ(corner));
-  return geometry.setIndex(corners.filter((_, i) => !corners.slice(i - (i % 3), i - (i % 3) + 3).every(isOut)));
-}
 /** The walls beside whoever stands there. */
 function sideWalls(): Promise<THREE.InstancedMesh> {
   const random = new Random("the first den");

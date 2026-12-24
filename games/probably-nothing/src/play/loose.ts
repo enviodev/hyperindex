@@ -50,7 +50,6 @@ interface Toy {
 
 /** Toys to pick up and throw, or to flick with a tap, for no reason at all. */
 export class LooseToys {
-  // The wagon only slows down for what is right in the scene.
   private readonly floor = new THREE.Group();
   private readonly toys: Toy[];
   private readonly spots: Spot[];
@@ -74,7 +73,7 @@ export class LooseToys {
       this.floor.add(object);
       const toy: Toy = {
         object, shape, mass, spot: -1, loose: null,
-        grip: { id: `toy-${i}`, on: this.floor, object, radius: 0.17, enabled: true, verb: "carry", mass, sockets: [], falls: true, onDrop: (_, velocity) => this.letGo(toy, velocity) },
+        grip: { id: `toy-${i}`, on: this.floor, object, radius: 0.17, enabled: true, verb: "carry", mass, sockets: [], falls: true, owner: "nobody", onDrop: (_, velocity) => this.letGo(toy, velocity) },
       };
       return toy;
     });
@@ -113,7 +112,7 @@ export class LooseToys {
       if (toy.spot !== index && held !== toy.grip) this.lieDown(toy, index);
     }
     const inHand = this.toys.find(({ grip }) => grip === held) ?? null;
-    if (inHand) this.heldFor = inHand === this.inHand ? this.heldFor + dt : 0;
+    this.heldFor = inHand && inHand === this.inHand ? this.heldFor + dt : 0;
     this.inHand = inHand;
     for (const toy of this.toys) {
       if (toy === inHand) {

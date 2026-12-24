@@ -14,7 +14,7 @@ import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { MeshBVH } from "three-mesh-bvh";
 import { FAIRY_LIGHTS, HALL_QUARTER, HUB, HUB_GRID, HUB_LIGHTS, probeCount, REFLECTANCES, type ProbeGrid } from "../src/world/bounce-plan.ts";
 import { HALL_LENGTH, LAMP_HEIGHT } from "../src/world/hall-light.ts";
-import { floorGeometry, hallGeometry, portalGeometry, sleepersGeometry } from "../src/world/surfaces.ts";
+import { floorGeometry, hallGeometry, sleepersGeometry } from "../src/world/surfaces.ts";
 
 const FOLDER = new URL("../public/assets/light/", import.meta.url);
 const MOST_BOUNCES = 24;
@@ -53,7 +53,7 @@ function hallRoom(): Room {
   const same = (shade: number) => pairs.map(() => shade);
   const shell = hallGeometry(0.05);
   const ground = floorGeometry(0.03);
-  const portal = portalGeometry(0.2);
+  const doorway = [box([1.2, 4, 0.2], [-2.55, 2, 0]), box([1.2, 4, 0.2], [2.55, 2, 0]), box([3.9, 1.4, 0.2], [0, 3.3, 0])];
   const sleepers = sleepersGeometry();
   const solids: Solid[] = [];
   let seed = 1;
@@ -62,7 +62,7 @@ function hallRoom(): Room {
     const put = (geometry: THREE.BufferGeometry, shades: readonly number[]) => solids.push({ geometry: geometry.clone().translate(0, 0, (hall + 0.5) * HALL_LENGTH), shades });
     put(shell, wallShades);
     put(ground, floorShades);
-    put(portal, same(0.35));
+    for (const part of doorway) put(part, same(0.35));
     put(sleepers, same(0.35));
     // Shelves, with a box on most of them, as Tunnel.arrange has them.
     for (let bay = 0; bay < 5; bay++) {

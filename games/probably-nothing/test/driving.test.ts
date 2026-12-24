@@ -7,7 +7,7 @@ import { line } from "../src/world/line.ts";
 afterEach(() => line.off());
 
 const STEP = 1 / 30;
-const ORDERS: Orders = { stopAt: -500, braked: false, isFlat: false, isReaching: false, brakes: [] };
+const ORDERS: Orders = { stopAt: -500, braked: false, isReaching: false, brakes: [] };
 /** Drives until `seconds` are over, and gives every step. */
 function journey(from: Driving, orders: Partial<Orders>, seconds: number): Driving[] {
   const steps = [from];
@@ -49,7 +49,6 @@ test("every brake counts, and reaching for a thing is slower than any of them", 
     halvedTwice: settled({ brakes: [0.5, 0.5] }),
     stopped: settled({ brakes: [0.5, 0] }),
     reaching: settled({ isReaching: true }),
-    flat: settled({ isFlat: true }),
     braked: settled({ braked: true }),
-  }).toEqual({ none: 6.4, halved: 3.2, halvedTwice: 1.6, stopped: 0, reaching: 1.5, flat: 3.84, braked: 0 });
+  }).toEqual({ none: 6.4, halved: 3.2, halvedTwice: 1.6, stopped: 0, reaching: 1.5, braked: 0 });
 });

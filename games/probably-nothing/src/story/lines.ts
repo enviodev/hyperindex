@@ -1,7 +1,7 @@
 import { TOGETHER } from "./together-lines.ts";
 import { CHAPTERS } from "../../shared/chapters.ts";
 import type { Speaker } from "./cast.ts";
-import { DUCK_LANDS, JOB_LINES } from "./job-lines.ts";
+import { DUCK_LANDS, FIRST_TIMES, JOB_LINES, type JobWords, LIGHT_THE_PLATE } from "./job-lines.ts";
 import { PAGES } from "./pages.ts";
 import { BARKS, DOOR, ENVELOPES, FIRST_CALL, FIRST_SLIP, FORK, LOOK, MORNING, NONCE_ZERO, STORY, WAKE, type Line } from "./script.ts";
 
@@ -67,9 +67,11 @@ export function everyRecording(answers: Answers): Recording[] {
     }
   }
   for (const [id, { line }] of Object.entries(ENVELOPES)) add(id, line);
-  for (const [id, { slip }] of Object.entries(JOB_LINES)) add(id.split("-")[0]!, ["gm9", slip.what]);
+  for (const [id, { slip, said }] of Object.entries<JobWords>(JOB_LINES)) for (const line of [["gm9", slip.what] satisfies Line, ...(said ? [said] : [])]) add(id.split("-")[0]!, line);
   for (const [id, { so }] of Object.entries(PAGES)) add(id, ["gm9", so]);
   add("genesis", DUCK_LANDS);
+  // These can come up in any ride.
+  for (const line of [...Object.values(FIRST_TIMES), LIGHT_THE_PLATE]) add("cabin", line);
   for (const line of linesIn(FORK)) add("dao", line);
   for (const line of linesIn(DOOR)) add("head", line);
   for (const line of linesIn(NONCE_ZERO)) add("zero", line);

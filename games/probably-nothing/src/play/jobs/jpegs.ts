@@ -6,7 +6,8 @@ import { TRAY } from "../machines/tray.ts";
 import type { Job, Step } from "../quest.ts";
 import { TrayJob } from "./tray-job.ts";
 
-const BESIDE = { x: 1.62, ahead: TRAY.ahead + 0.25, apart: 0.8 };
+/** Where the lamp and the slip don't hide them. */
+const BESIDE = { x: 1.98, ahead: TRAY.ahead + 0.5, apart: 0.8 };
 /** How high the middle of a picture is that somebody carries over their head. */
 const OVERHEAD = 1.27;
 /** How far off with it they go. */
