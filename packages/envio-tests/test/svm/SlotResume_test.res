@@ -9,7 +9,6 @@ name: svm-onslot
 ecosystem: svm
 chains:
   - id: solana
-    rpc: https://api.mainnet-beta.solana.com
     start_slot: 0
 `,
   ~schema=`
