@@ -20,6 +20,7 @@ use super::ProcessingSettings;
 use super::batch::{self, ChainBeforeBatch};
 use super::commit_executor::PreparedWrite;
 use super::commits::{BatchCommit, ChainMeta, CheckpointIds, Commit, Frontier, Sequence};
+use super::handler_threads::ChainMove;
 use super::history::HistoryPolicy;
 use super::process::{
     BatchRun, HandlerThread, HandlersRan, Lifetime, RanBatch, RunStep, Unfinished,
@@ -1755,6 +1756,79 @@ fn a_block_that_never_fits_fails_the_run_of_chains_that_read_each_other() {
             simulation.exits,
         ),
         (None, 1, 0)
+    );
+}
+
+// What was cut off leaves nothing unwritten, which a move waits for, while the
+// chain only goes back once the thread's other batch is given up too.
+#[test]
+fn a_chain_doesnt_move_past_the_blocks_cut_off_as_its_thread_ran_out_of_memory() {
+    let mut simulation = Simulation::new(Setup {
+        heights: vec![400, 400, 400],
+        handler_threads: 2,
+        ..three_chains().setup
+    });
+    simulation.step_until("two threads", |simulation| {
+        simulation.state.handler_threads.len() == 2
+    });
+    simulation.settle_but(|task| is_batch_of(task, 0));
+    let batches: Vec<usize> = (0..simulation.outstanding.len())
+        .filter(|&position| is_batch_of(&simulation.outstanding[position], 0))
+        .collect();
+    let [position, _] = batches[..] else {
+        panic!("the main thread has {} batches", batches.len());
+    };
+    let Outstanding::RunBatch(run) = &simulation.outstanding[position] else {
+        unreachable!()
+    };
+    let chain_index = simulation.chain_index(run.batch.chains[0].chain_id);
+    simulation.state.thread_plan.chain_move = Some(ChainMove {
+        chain_index,
+        to_thread_index: 1,
+    });
+    simulation.run_out_of_memory(0);
+    simulation.answer(position, How::Fully);
+    // Each block has to run in order, which the simulation checks.
+    simulation.step_until("block 20 of every chain", |simulation| {
+        simulation.ran_to.values().all(|&block| block >= 20)
+    });
+}
+
+// The thread may have been full of something else, or full before it got to it.
+#[test]
+fn a_block_lost_on_its_own_once_gets_another_try() {
+    let mut simulation = three_chains();
+    simulation.settle_but(|task| is_batch_of(task, 0));
+    for chain in &mut simulation.state.chains {
+        chain.item_limit = Some(1);
+    }
+    simulation.run_out_of_memory(0);
+    simulation.settle();
+    assert_eq!(
+        (0..3)
+            .map(|index| simulation.held(index).0)
+            .collect::<Vec<_>>(),
+        vec![40, 40, 40]
+    );
+}
+
+#[test]
+fn only_a_resumed_chain_starts_with_small_batches() {
+    let mut simulation = Simulation::new(three_chains().setup);
+    simulation.state.chains[1].num_events_processed = 1.;
+    let batch_size = simulation.settings.batch_size;
+    simulation
+        .state
+        .resume_with_small_batches(&simulation.settings);
+    let item_limits: Vec<Option<u32>> = simulation
+        .state
+        .chains
+        .iter()
+        .map(|chain| chain.item_limit)
+        .collect();
+    assert_eq!(
+        item_limits,
+        vec![None, Some((batch_size / 16).max(1)), None]
     );
 }
 

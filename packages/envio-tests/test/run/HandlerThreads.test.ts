@@ -91,7 +91,9 @@ const run = (env: Record<string, string>, args: string[]): Promise<Run> =>
     child.stdout.on("data", (chunk) => (output += chunk));
     child.stderr.on("data", (chunk) => (output += chunk));
     child.on("error", reject);
-    child.on("exit", (exitCode) => resolve({ exitCode, output }));
+    child.on("exit", (exitCode, signal) =>
+      resolve({ exitCode, output: signal ? `${output}\nEnded by ${signal}` : output }),
+    );
   });
 
 type Row = { chain: string; blocks: string; process: number; thread: number };
@@ -300,8 +302,8 @@ describe("Handlers that need more memory than their thread may use", () => {
         ...limits,
         ENVIO_DEV_HANDLER_THREADS: "2",
         TEST_GREEDY_BLOCK: "137:15",
-        // Keeps chain 10 busy until block 15 has failed on its own.
-        TEST_SLOW_CALLS: "yes",
+        // Keeps the run from having nothing else left.
+        TEST_WAITS_FOR_HOLD_AT: "10:4000",
       },
       ["--config", "config.busy.yaml"],
     );

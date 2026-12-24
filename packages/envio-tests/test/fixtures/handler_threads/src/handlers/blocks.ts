@@ -20,6 +20,13 @@ const takeAllMemory = async (betweenSteps?: (step: number) => Promise<unknown>) 
   }
 };
 
+const [waitingChain, waitingBlock] = (process.env.TEST_WAITS_FOR_HOLD_AT ?? "").split(":").map(Number);
+
+const isAnyChainOnHold = async () => {
+  const response = await fetch(`http://127.0.0.1:${process.env.ENVIO_INDEXER_PORT}/metrics`);
+  return /^envio_progress_on_hold\{.*\} 1$/m.test(await response.text());
+};
+
 const megabytesPerBlock = Number(process.env.TEST_MEGABYTES_PER_BLOCK ?? 0);
 
 // A cache that never forgets, as a user's own may.
@@ -46,6 +53,11 @@ indexer.onBlock({ name: "every block" }, async ({ block, context }) => {
     await takeAllMemory(
       process.env.TEST_GREEDY_AT_ONCE ? undefined : (step) => context.BlockCount.get(`none ${step}`),
     );
+  }
+  if (context.chain.id === waitingChain && block.number === waitingBlock) {
+    while (!(await isAnyChainOnHold())) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
   }
   // Held at once by every block of a batch.
   if (megabytesPerBlock > 0 && context.isPreload) {

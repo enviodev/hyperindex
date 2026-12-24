@@ -251,3 +251,37 @@ fn state_lives_in_one_lock() {
         unlisted.join("\n")
     );
 }
+
+/// napi runs an `async fn(&self)` on a borrow of what JavaScript holds, which is
+/// freed under it when its thread ends. `env.spawn_future` takes only what it
+/// owns.
+#[test]
+fn no_async_method_borrows_what_javascript_holds() {
+    let source_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut violations = Vec::new();
+    for file in rust_files_under(&source_root) {
+        let text = std::fs::read_to_string(&file).unwrap();
+        let mut is_exported = false;
+        let mut lines = text.lines().map(str::trim).peekable();
+        while let Some(line) = lines.next() {
+            if line.starts_with("#[napi") {
+                is_exported = true;
+                continue;
+            }
+            if line.starts_with("#[") || line.starts_with("//") {
+                continue;
+            }
+            let is_method =
+                line.contains("&self") || lines.peek().is_some_and(|next| next.contains("&self"));
+            if is_exported && line.contains("async fn ") && is_method {
+                violations.push(format!("{}: {line}", file.display()));
+            }
+            is_exported = false;
+        }
+    }
+    assert!(
+        violations.is_empty(),
+        "take `env: &Env`, clone what the call needs, and return `env.spawn_future(async move {{ .. }})`:\n{}",
+        violations.join("\n")
+    );
+}

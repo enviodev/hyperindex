@@ -809,7 +809,9 @@ impl Indexer {
             display_logger: Mutex::new(display),
         }))
     }
+}
 
+impl SharedIndexer {
     /// The chains the indexer runs.
     fn indexing(&self) -> napi::Result<&IndexingChains> {
         match &self.chains {

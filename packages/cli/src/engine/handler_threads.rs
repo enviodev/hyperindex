@@ -113,10 +113,10 @@ impl IndexerState {
         if self.stopped || self.run_step.is_some() {
             return;
         }
-        self.finish_chain_move(lent);
         self.watch_idle_threads(lent);
         if lent.settings.can_move_chains {
             self.choose_threads_to_give_up(lent);
+            self.finish_chain_move(lent);
             self.empty_threads_given_up(lent);
         }
         self.fail_if_only_held_chains_are_left(lent);
@@ -391,15 +391,6 @@ impl IndexerState {
     /// Moves the chains of each thread given up to one that goes on, once
     /// storage holds everything it changed, and ends it.
     fn empty_threads_given_up(&mut self, lent: &Lent) {
-        if let Some(ChainMove {
-            chain_index,
-            to_thread_index,
-        }) = self.thread_plan.chain_move
-            && !(self.handler_threads[to_thread_index].is_running()
-                && self.handler_threads[self.handler_thread_of(chain_index)].is_running())
-        {
-            self.thread_plan.chain_move = None;
-        }
         for from_thread_index in 0..self.handler_threads.len() {
             if !self.can_be_emptied(lent, from_thread_index) {
                 continue;
@@ -495,6 +486,9 @@ impl IndexerState {
     }
 
     /// Hands the leaving chain over once storage holds everything run of it.
+    /// Once the chain has nothing unwritten. A thread that is given up or ran
+    /// out of memory ends the move: all its chains go, from where they are
+    /// after what was cut off.
     fn finish_chain_move(&mut self, lent: &Lent) {
         let Some(ChainMove {
             chain_index,
@@ -505,6 +499,12 @@ impl IndexerState {
         };
         let chain_id = lent.chains[chain_index].config.chain_id;
         let from_thread_index = self.handler_thread_of(chain_index);
+        if !(self.handler_threads[from_thread_index].is_running()
+            && self.handler_threads[to_thread_index].is_running())
+        {
+            self.thread_plan.chain_move = None;
+            return;
+        }
         // A batch being built has no checkpoints yet, and may hold the chain.
         if self.handler_threads[from_thread_index].next_batch == NextBatch::Building
             || self.commits.ids.has_unwritten(chain_id)

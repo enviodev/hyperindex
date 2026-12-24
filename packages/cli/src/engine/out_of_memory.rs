@@ -1,8 +1,9 @@
 //! What follows a handler thread running out of memory. What it ran is cut off
 //! (`heap_guard`), so its chains go back to their last finished batch, whose
 //! next rows the buffer still holds, and go on on another thread with fewer
-//! items at a time. A chain whose block doesn't fit even on its own is put on
-//! hold while others have something left to index, and fails the run otherwise.
+//! items at a time. A chain whose block doesn't fit even on its own, twice, is
+//! put on hold while others have something left to index, and fails the run
+//! otherwise.
 
 use std::collections::BTreeMap;
 
@@ -165,7 +166,10 @@ impl IndexerState {
             chain_state.has_run_out_of_memory = true;
             let item_limit = &mut chain_state.item_limit;
             if *item_limit == Some(1) {
-                self.give_up_block(lent, chain_index, block_number);
+                let lost_before = chain_state.block_lost_on_its_own.replace(block_number);
+                if lost_before == Some(block_number) {
+                    self.give_up_block(lent, chain_index, block_number);
+                }
             } else {
                 let size = item_limit.unwrap_or(lent.settings.batch_size);
                 *item_limit = Some((size / SMALLER_BY).max(1));
@@ -180,6 +184,7 @@ impl IndexerState {
             };
             let chain_state = &mut self.chains[chain_index];
             let is_cautious = chain_state.has_run_out_of_memory;
+            chain_state.block_lost_on_its_own = None;
             chain_state.item_limit = chain_state
                 .item_limit
                 .map(|size| {
@@ -193,7 +198,7 @@ impl IndexerState {
         }
     }
 
-    /// The block doesn't fit in the memory of a thread with nothing else on it.
+    /// The block fit neither thread that ran it on its own.
     fn give_up_block(&mut self, lent: &Lent, chain_index: usize, block_number: i64) {
         // No chain goes on without one whose entities it may read.
         let can_others_go_on = self.commits.ids.sequence == Sequence::PerChain

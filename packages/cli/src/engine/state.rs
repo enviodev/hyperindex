@@ -292,6 +292,9 @@ pub(crate) struct ChainState {
     /// None for the usual size.
     pub(crate) item_limit: Option<u32>,
     pub(crate) has_run_out_of_memory: bool,
+    /// The block that ran out of memory with no other beside it. The thread may
+    /// have been full of something else, so it gets one more try on another.
+    pub(crate) block_lost_on_its_own: Option<i64>,
     /// The block that needs more memory than there is, even on its own. No
     /// more of the chain is indexed, while the others go on.
     pub(crate) on_hold_at_block: Option<i64>,
@@ -327,6 +330,7 @@ impl ChainState {
             ready_at: start.ready_at,
             item_limit: None,
             has_run_out_of_memory: false,
+            block_lost_on_its_own: None,
             on_hold_at_block: None,
             reported_finished: false,
             counters: ChainCounters::default(),

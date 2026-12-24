@@ -544,10 +544,9 @@ impl StorageHandle {
 
 /// The storage calls. An indexer whose entities JavaScript keeps in memory
 /// has no stores, and refuses them.
-#[expect(
-    clippy::unused_async,
-    reason = "JavaScript awaits `close` as a promise, as it does every storage call"
-)]
+///
+/// Each works on the shared indexer, never on `self`: a thread that ends
+/// meanwhile, as one out of memory does, frees what JavaScript held of it.
 #[napi]
 impl Indexer {
     /// How every batch JavaScript stages is laid out.
@@ -648,83 +647,109 @@ impl Indexer {
     /// and read it back. The indexer itself only ever calls the operations
     /// below.
     #[napi]
-    pub async fn query_for_tests(
+    pub fn query_for_tests<'env>(
         &self,
+        env: &'env Env,
         sql: String,
         params: Vec<Option<String>>,
-    ) -> napi::Result<QueryResult> {
-        let storage = self.storage()?;
-        let params = params
-            .into_iter()
-            .map(|param| param.map_or(Param::Null, Param::Text))
-            .collect::<Vec<_>>();
-        let (rows, columns) = storage
-            .inner
-            .postgres
-            .client
-            .query(&sql, &params)
-            .await
-            .map_err(to_napi)?;
-        Ok(storage.hold(postgres::rows::into_result(&rows, &columns).map_err(to_napi)?))
+    ) -> napi::Result<PromiseRaw<'env, QueryResult>> {
+        let indexer = self.shared.clone();
+        env.spawn_future(async move {
+            let storage = indexer.storage()?;
+            let params = params
+                .into_iter()
+                .map(|param| param.map_or(Param::Null, Param::Text))
+                .collect::<Vec<_>>();
+            let (rows, columns) = storage
+                .inner
+                .postgres
+                .client
+                .query(&sql, &params)
+                .await
+                .map_err(to_napi)?;
+            Ok(storage.hold(postgres::rows::into_result(&rows, &columns).map_err(to_napi)?))
+        })
     }
 
     /// Every committed history row of an entity ClickHouse keeps, for tests to
     /// read back.
     #[napi]
-    pub async fn history_for_tests(&self, entity: u32) -> napi::Result<QueryResult> {
-        let storage = self.storage()?;
-        let entity = storage.entity(entity)?;
-        let result = storage
-            .inner
-            .clickhouse_history(&entity)
-            .await
-            .map_err(to_napi)?;
-        Ok(storage.hold(result))
+    pub fn history_for_tests<'env>(
+        &self,
+        env: &'env Env,
+        entity: u32,
+    ) -> napi::Result<PromiseRaw<'env, QueryResult>> {
+        let indexer = self.shared.clone();
+        env.spawn_future(async move {
+            let storage = indexer.storage()?;
+            let entity = storage.entity(entity)?;
+            let result = storage
+                .inner
+                .clickhouse_history(&entity)
+                .await
+                .map_err(to_napi)?;
+            Ok(storage.hold(result))
+        })
     }
 
     /// Every current row of an entity's ClickHouse copy, wherever it is read
     /// from, for tests to hold it to Postgres's.
     #[napi]
-    pub async fn clickhouse_rows_for_tests(&self, entity: u32) -> napi::Result<QueryResult> {
-        let storage = self.storage()?;
-        let entity = storage.entity(entity)?;
-        let result = storage
-            .inner
-            .clickhouse_rows(&entity)
-            .await
-            .map_err(to_napi)?;
-        Ok(storage.hold(result))
+    pub fn clickhouse_rows_for_tests<'env>(
+        &self,
+        env: &'env Env,
+        entity: u32,
+    ) -> napi::Result<PromiseRaw<'env, QueryResult>> {
+        let indexer = self.shared.clone();
+        env.spawn_future(async move {
+            let storage = indexer.storage()?;
+            let entity = storage.entity(entity)?;
+            let result = storage
+                .inner
+                .clickhouse_rows(&entity)
+                .await
+                .map_err(to_napi)?;
+            Ok(storage.hold(result))
+        })
     }
 
     #[napi]
-    pub async fn load_where(
+    pub fn load_where<'env>(
         &self,
+        env: &'env Env,
         entity: u32,
         conditions: Vec<Condition>,
-    ) -> napi::Result<QueryResult> {
-        let storage = self.storage()?;
-        let entity = storage.entity(entity)?;
-        let result = storage
-            .inner
-            .load_where(&entity, conditions)
-            .await
-            .map_err(to_napi)?;
-        Ok(storage.hold(result))
+    ) -> napi::Result<PromiseRaw<'env, QueryResult>> {
+        let indexer = self.shared.clone();
+        env.spawn_future(async move {
+            let storage = indexer.storage()?;
+            let entity = storage.entity(entity)?;
+            let result = storage
+                .inner
+                .load_where(&entity, conditions)
+                .await
+                .map_err(to_napi)?;
+            Ok(storage.hold(result))
+        })
     }
 
     #[napi]
-    pub async fn load_effect_cache(
+    pub fn load_effect_cache<'env>(
         &self,
+        env: &'env Env,
         table: String,
         conditions: Vec<Condition>,
-    ) -> napi::Result<QueryResult> {
-        let storage = self.storage()?;
-        let result = storage
-            .inner
-            .load_effect_cache(&table, conditions)
-            .await
-            .map_err(to_napi)?;
-        Ok(storage.hold(result))
+    ) -> napi::Result<PromiseRaw<'env, QueryResult>> {
+        let indexer = self.shared.clone();
+        env.spawn_future(async move {
+            let storage = indexer.storage()?;
+            let result = storage
+                .inner
+                .load_effect_cache(&table, conditions)
+                .await
+                .map_err(to_napi)?;
+            Ok(storage.hold(result))
+        })
     }
 
     /// The buffers a result's columns live in. They stay valid until
@@ -798,22 +823,26 @@ impl Indexer {
     }
 
     #[napi]
-    pub async fn rollback_data(
+    pub fn rollback_data<'env>(
         &self,
+        env: &'env Env,
         entity: u32,
         bounds: FrontierInput,
-    ) -> napi::Result<RollbackDataOutput> {
-        let storage = self.storage()?;
-        let entity = storage.entity(entity)?;
-        let bounds = storage.bounds(bounds)?;
-        let (removed, restored) = storage
-            .inner
-            .rollback_data(&entity, &bounds)
-            .await
-            .map_err(to_napi)?;
-        Ok(RollbackDataOutput {
-            removed: storage.hold(removed),
-            restored: storage.hold(restored),
+    ) -> napi::Result<PromiseRaw<'env, RollbackDataOutput>> {
+        let indexer = self.shared.clone();
+        env.spawn_future(async move {
+            let storage = indexer.storage()?;
+            let entity = storage.entity(entity)?;
+            let bounds = storage.bounds(bounds)?;
+            let (removed, restored) = storage
+                .inner
+                .rollback_data(&entity, &bounds)
+                .await
+                .map_err(to_napi)?;
+            Ok(RollbackDataOutput {
+                removed: storage.hold(removed),
+                restored: storage.hold(restored),
+            })
         })
     }
 
@@ -821,145 +850,176 @@ impl Indexer {
     /// their order. Storage is written only for an effect no run registered,
     /// or one whose mode changed: the start read the rest.
     #[napi]
-    pub async fn register_effects(
+    pub fn register_effects<'env>(
         &self,
+        env: &'env Env,
         effects: Vec<EffectRegistration>,
-    ) -> napi::Result<Vec<i32>> {
-        if effects
-            .iter()
-            .any(|effect| effect.mode == EffectMode::DurableDeliveryAfterCommit)
-        {
-            self.handler_threads.lock().sends_deliveries = true;
-        }
-        let known = &self.indexing()?.effects.effects;
-        // One entry per name: the host lists the effects its registration
-        // keeps by name.
-        let new_or_changed: Vec<(String, EffectMode)> = effects
-            .iter()
-            .filter(|effect| {
-                !known
-                    .iter()
-                    .any(|stored| stored.name == effect.name && stored.mode == effect.mode)
-            })
-            .map(|effect| (effect.name.clone(), effect.mode))
-            .collect();
-        let registered = if new_or_changed.is_empty() {
-            vec![]
-        } else {
-            self.storage()?
-                .inner
-                .register_effects(&new_or_changed)
-                .await
-                .map_err(to_napi)?
-        };
-        effects
-            .iter()
-            .map(|effect| {
-                registered
-                    .iter()
-                    .find(|(name, _)| *name == effect.name)
-                    .map(|(_, id)| *id)
-                    .or_else(|| {
-                        known
-                            .iter()
-                            .find(|stored| stored.name == effect.name)
-                            .map(|stored| stored.id)
-                    })
-                    .ok_or_else(|| {
-                        napi::Error::from_reason(format!(
-                            "Internal error: the effect \"{}\" got no id from storage.",
-                            effect.name
-                        ))
-                    })
-            })
-            .collect()
+    ) -> napi::Result<PromiseRaw<'env, Vec<i32>>> {
+        let indexer = self.shared.clone();
+        env.spawn_future(async move {
+            if effects
+                .iter()
+                .any(|effect| effect.mode == EffectMode::DurableDeliveryAfterCommit)
+            {
+                indexer.handler_threads.lock().sends_deliveries = true;
+            }
+            let known = &indexer.indexing()?.effects.effects;
+            // One entry per name: the host lists the effects its registration
+            // keeps by name.
+            let new_or_changed: Vec<(String, EffectMode)> = effects
+                .iter()
+                .filter(|effect| {
+                    !known
+                        .iter()
+                        .any(|stored| stored.name == effect.name && stored.mode == effect.mode)
+                })
+                .map(|effect| (effect.name.clone(), effect.mode))
+                .collect();
+            let registered = if new_or_changed.is_empty() {
+                vec![]
+            } else {
+                indexer
+                    .storage()?
+                    .inner
+                    .register_effects(&new_or_changed)
+                    .await
+                    .map_err(to_napi)?
+            };
+            effects
+                .iter()
+                .map(|effect| {
+                    registered
+                        .iter()
+                        .find(|(name, _)| *name == effect.name)
+                        .map(|(_, id)| *id)
+                        .or_else(|| {
+                            known
+                                .iter()
+                                .find(|stored| stored.name == effect.name)
+                                .map(|stored| stored.id)
+                        })
+                        .ok_or_else(|| {
+                            napi::Error::from_reason(format!(
+                                "Internal error: the effect \"{}\" got no id from storage.",
+                                effect.name
+                            ))
+                        })
+                })
+                .collect()
+        })
     }
 
     /// Up to `limit` of an effect's pending deliveries on a chain, in the
     /// order they were called, after `after` when given.
     #[napi]
-    pub async fn read_pending_deliveries(
+    pub fn read_pending_deliveries<'env>(
         &self,
+        env: &'env Env,
         effect_id: i32,
         chain_id: i64,
         after: Option<DeliveryKeyInput>,
         limit: u32,
-    ) -> napi::Result<Vec<DeliveryOutput>> {
-        let after = delivery_key(after)?;
-        Ok(self
-            .storage()?
-            .inner
-            .read_pending_deliveries(effect_id, chain_id, after, limit)
-            .await
-            .map_err(to_napi)?
-            .into_iter()
-            .map(delivery_output)
-            .collect())
+    ) -> napi::Result<PromiseRaw<'env, Vec<DeliveryOutput>>> {
+        let indexer = self.shared.clone();
+        env.spawn_future(async move {
+            let after = delivery_key(after)?;
+            Ok(indexer
+                .storage()?
+                .inner
+                .read_pending_deliveries(effect_id, chain_id, after, limit)
+                .await
+                .map_err(to_napi)?
+                .into_iter()
+                .map(delivery_output)
+                .collect())
+        })
     }
 
     /// How many of an effect's pending deliveries on a chain storage holds in
     /// call order after `after` when given, up to checkpoint `up_to`.
     #[napi]
-    pub async fn count_pending_deliveries(
+    pub fn count_pending_deliveries<'env>(
         &self,
+        env: &'env Env,
         effect_id: i32,
         chain_id: i64,
         after: Option<DeliveryKeyInput>,
         up_to: BigInt,
-    ) -> napi::Result<u32> {
-        let after = delivery_key(after)?;
-        let up_to = checkpoint_id_from_js(&up_to)?;
-        Ok(count_to_js(
-            self.storage()?
-                .inner
-                .count_pending_deliveries(effect_id, chain_id, after, up_to)
-                .await
-                .map_err(to_napi)?,
-        ))
+    ) -> napi::Result<PromiseRaw<'env, u32>> {
+        let indexer = self.shared.clone();
+        env.spawn_future(async move {
+            let after = delivery_key(after)?;
+            let up_to = checkpoint_id_from_js(&up_to)?;
+            Ok(count_to_js(
+                indexer
+                    .storage()?
+                    .inner
+                    .count_pending_deliveries(effect_id, chain_id, after, up_to)
+                    .await
+                    .map_err(to_napi)?,
+            ))
+        })
     }
 
     /// Records where deliveries' attempts got to, in one transaction: sent,
     /// failed and retried, given up. A sent or given-up one is finished at its
     /// `attempt_ended_at`.
     #[napi]
-    pub async fn record_delivery_outcomes(
+    pub fn record_delivery_outcomes<'env>(
         &self,
+        env: &'env Env,
         succeeded: Vec<DeliveryOutcomeInput>,
         failed: Vec<DeliveryOutcomeInput>,
         given_up: Vec<DeliveryOutcomeInput>,
-    ) -> napi::Result<()> {
-        let outcomes = DeliveryOutcomes {
-            succeeded: delivery_outcomes(succeeded)?,
-            failed: delivery_outcomes(failed)?,
-            given_up: delivery_outcomes(given_up)?,
-        };
-        self.storage()?
-            .inner
-            .record_delivery_outcomes(&outcomes)
-            .await
-            .map_err(to_napi)
+    ) -> napi::Result<PromiseRaw<'env, ()>> {
+        let indexer = self.shared.clone();
+        env.spawn_future(async move {
+            let outcomes = DeliveryOutcomes {
+                succeeded: delivery_outcomes(succeeded)?,
+                failed: delivery_outcomes(failed)?,
+                given_up: delivery_outcomes(given_up)?,
+            };
+            indexer
+                .storage()?
+                .inner
+                .record_delivery_outcomes(&outcomes)
+                .await
+                .map_err(to_napi)
+        })
     }
 
     /// Rejects only without stores: a dump that doesn't finish is logged.
     #[napi]
-    pub async fn dump_effect_cache(&self, cache_dir: String) -> napi::Result<()> {
-        let storage = self.storage()?;
-        let cache_dir = PathBuf::from(cache_dir);
-        let report = |event: CacheEvent| event.log(&storage.logger, &cache_dir);
-        storage.inner.dump_effect_cache(&cache_dir, &report).await;
-        Ok(())
+    pub fn dump_effect_cache<'env>(
+        &self,
+        env: &'env Env,
+        cache_dir: String,
+    ) -> napi::Result<PromiseRaw<'env, ()>> {
+        let indexer = self.shared.clone();
+        env.spawn_future(async move {
+            let storage = indexer.storage()?;
+            let cache_dir = PathBuf::from(cache_dir);
+            let report = |event: CacheEvent| event.log(&storage.logger, &cache_dir);
+            storage.inner.dump_effect_cache(&cache_dir, &report).await;
+            Ok(())
+        })
     }
 
     #[napi]
-    pub async fn reset(&self) -> napi::Result<()> {
-        self.storage()?.inner.reset().await.map_err(to_napi)
+    pub fn reset<'env>(&self, env: &'env Env) -> napi::Result<PromiseRaw<'env, ()>> {
+        let indexer = self.shared.clone();
+        env.spawn_future(async move { indexer.storage()?.inner.reset().await.map_err(to_napi) })
     }
 
     #[napi]
-    pub async fn close(&self) {
-        if let Ok(storage) = self.storage() {
-            storage.inner.close();
-        }
+    pub fn close<'env>(&self, env: &'env Env) -> napi::Result<PromiseRaw<'env, ()>> {
+        let indexer = self.shared.clone();
+        env.spawn_future(async move {
+            if let Ok(storage) = indexer.storage() {
+                storage.inner.close();
+            }
+            Ok(())
+        })
     }
 }
 
