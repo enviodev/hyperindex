@@ -25,7 +25,8 @@ let logIndexFitsEventId = (eventItem: Internal.eventItem) => eventItem.logIndex 
 
 // A single on-chain log fans out to one item per matching registration;
 // `raw_events` records the log itself, so this keeps one item per coordinate
-// (chain, block, logIndex) among the event items `keep` accepts.
+// (chain, block, transactionIndex, logIndex) among the event items `keep`
+// accepts: some chains count logIndex from 0 in every transaction.
 let eventItemsOnePerLog = (items: array<Internal.item>, ~keep: Internal.eventItem => bool) => {
   let seenLogCoordinates = Utils.Set.make()
   items->Array.filterMap(item =>
@@ -33,7 +34,7 @@ let eventItemsOnePerLog = (items: array<Internal.item>, ~keep: Internal.eventIte
     | Internal.Event(_) =>
       let eventItem = item->Internal.castUnsafeEventItem
       if keep(eventItem) {
-        let coordinate = `${eventItem.chainId->ChainId.toString}-${eventItem.blockNumber->Int.toString}-${eventItem.logIndex->Int.toString}`
+        let coordinate = `${eventItem.chainId->ChainId.toString}-${eventItem.blockNumber->Int.toString}-${eventItem.transactionIndex->Int.toString}-${eventItem.logIndex->Int.toString}`
         if seenLogCoordinates->Utils.Set.has(coordinate) {
           None
         } else {

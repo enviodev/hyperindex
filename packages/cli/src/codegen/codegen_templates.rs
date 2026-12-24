@@ -351,7 +351,7 @@ readonly params: {};
 readonly block: {};
 /** The transaction that triggered this event. Select its fields with the handler's `fields` option or `field_selection` in config.yaml. */
 readonly transaction: {};
-/** The index of this event's log within the block. */
+/** The index of this event's log within the block, or within its transaction on a few EVM chains such as Aurora. */
 readonly logIndex: number;
 /** The address of the contract that emitted this event. */
 readonly srcAddress: Address;

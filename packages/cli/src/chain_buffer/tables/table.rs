@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use crate::ecosystems::word_filter::ValueFilter;
 
-/// Position bits of a key: the block number sits above them. An EVM log index
+/// Position bits of a key: the block number sits above them. A transaction index
 /// is a u32, and a block number fits the 32 bits left above it.
 pub(crate) const POSITION_BITS: u32 = 32;
 pub(crate) const MAX_POSITION: u64 = (1 << POSITION_BITS) - 1;
@@ -198,6 +198,19 @@ impl ColumnData {
         }
     }
 
+    /// Whether both cells hold a value and the two values differ.
+    fn differs_from(&self, row: usize, other: &ColumnData, other_row: usize) -> bool {
+        if !self.presence.get(row) || !other.presence.get(other_row) {
+            return false;
+        }
+        match &self.values {
+            Values::U32(_) | Values::U64(_) => self.u64_at(row) != other.u64_at(other_row),
+            Values::Fixed { .. } | Values::Var { .. } => {
+                self.bytes_at(row) != other.bytes_at(other_row)
+            }
+        }
+    }
+
     fn u32_at(&self, row: usize) -> Option<u32> {
         if !self.presence.get(row) {
             return None;
@@ -277,7 +290,11 @@ pub(crate) struct Chunk {
     tiebreaks: Vec<u64>,
     fetched: Vec<u64>,
     columns: Vec<ColumnData>,
+    first_dropped: Option<SortKey>,
 }
+
+/// A row's key and tiebreak.
+pub(crate) type SortKey = (u64, u64);
 
 impl Chunk {
     pub(crate) fn len(&self) -> usize {
@@ -437,6 +454,7 @@ impl ChunkBuilder {
             columns: self.columns,
             has_tiebreak: self.schema.has_tiebreak,
             has_fetched: self.schema.has_fetched,
+            first_dropped: None,
         };
         if sorted {
             return raw.finish();
@@ -446,6 +464,7 @@ impl ChunkBuilder {
             tiebreaks: raw.tiebreaks,
             fetched: raw.fetched,
             columns: raw.columns,
+            first_dropped: None,
         };
         let mut order: Vec<usize> = (0..raw.len()).collect();
         order.sort_by_key(|&row| raw.sort_key(row));
@@ -473,6 +492,7 @@ struct OutChunk {
     columns: Vec<ColumnData>,
     has_tiebreak: bool,
     has_fetched: bool,
+    first_dropped: Option<SortKey>,
 }
 
 impl OutChunk {
@@ -488,6 +508,7 @@ impl OutChunk {
                 .collect(),
             has_tiebreak: schema.has_tiebreak,
             has_fetched: schema.has_fetched,
+            first_dropped: None,
         }
     }
 
@@ -500,6 +521,16 @@ impl OutChunk {
     fn push_folded(&mut self, rows: &[(&Chunk, usize)]) {
         let to = self.keys.len();
         let (first, first_row) = rows[0];
+        if self.first_dropped.is_none()
+            && rows[1..].iter().any(|(chunk, row)| {
+                let columns = first.columns.iter().zip(&chunk.columns);
+                columns
+                    .into_iter()
+                    .any(|(kept, other)| kept.differs_from(first_row, other, *row))
+            })
+        {
+            self.first_dropped = Some(first.sort_key(first_row));
+        }
         self.keys.push(first.key(first_row));
         if self.has_tiebreak {
             self.tiebreaks.push(first.tiebreak(first_row));
@@ -532,6 +563,7 @@ impl OutChunk {
             tiebreaks: self.tiebreaks,
             fetched: self.fetched,
             columns: self.columns,
+            first_dropped: self.first_dropped,
         }
     }
 }
@@ -710,6 +742,7 @@ pub(crate) struct Table {
     schema: Arc<Schema>,
     slices: VecDeque<Slice>,
     rows: usize,
+    first_dropped: Option<SortKey>,
 }
 
 impl Table {
@@ -718,7 +751,14 @@ impl Table {
             schema: Arc::new(schema),
             slices: VecDeque::new(),
             rows: 0,
+            first_dropped: None,
         }
+    }
+
+    /// The first row ever dropped here because a row with other cells already
+    /// had its key: two different rows the key can't tell apart.
+    pub(crate) fn first_dropped(&self) -> Option<SortKey> {
+        self.first_dropped
     }
 
     pub(crate) fn schema(&self) -> &Arc<Schema> {
@@ -743,6 +783,7 @@ impl Table {
     /// a key already stored keeps the stored cells, filled in from the
     /// incoming row where the stored one has none.
     pub(crate) fn merge(&mut self, incoming: Chunk) -> usize {
+        self.first_dropped = self.first_dropped.or(incoming.first_dropped);
         self.merge_slice(Slice {
             end: incoming.len(),
             chunk: Arc::new(incoming),
@@ -752,6 +793,7 @@ impl Table {
 
     /// Merges every row of another table in, returning how many were new.
     pub(crate) fn merge_table(&mut self, other: &Table) -> usize {
+        self.first_dropped = self.first_dropped.or(other.first_dropped);
         other
             .slices
             .iter()
@@ -840,6 +882,7 @@ impl Table {
             }
         }
         let merged = out.finish();
+        self.first_dropped = self.first_dropped.or(merged.first_dropped);
         replacement.push(Slice {
             end: merged.len(),
             chunk: Arc::new(merged),
@@ -1219,7 +1262,14 @@ mod tests {
             .rows_in_block_range(0, 5)
             .map(|row| (row.tiebreak(), row.u64_at(0).unwrap()))
             .collect();
-        assert_eq!((added, read), (0, vec![(1, 10), (2, 20), (3, 30)]));
+        assert_eq!(
+            (added, read, table.first_dropped()),
+            (
+                0,
+                vec![(1, 10), (2, 20), (3, 30)],
+                Some((make_key(1, 0), 2))
+            )
+        );
     }
 
     #[test]

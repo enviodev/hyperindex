@@ -90,6 +90,33 @@ describe("events processed dedup", () => {
 
     t.expect(result.changes.map((change) => change.eventsProcessed)).toEqual([2]);
   });
+
+  // Aurora counts logIndex from 0 in every transaction.
+  it("counts two transactions' logs of one logIndex as two", async (t) => {
+    const indexer = createTestIndexer();
+    const result = await indexer.process({
+      chains: {
+        1: {
+          startBlock: 1,
+          endBlock: 100,
+          simulate: [
+            {
+              ...transfer({ from, to, value: 5n }),
+              logIndex: 0,
+              transaction: { transactionIndex: 0 },
+            },
+            {
+              ...transfer({ from, to: other, value: 7n }),
+              logIndex: 0,
+              transaction: { transactionIndex: 1 },
+            },
+          ],
+        },
+      },
+    });
+
+    t.expect(result.changes.map((change) => change.eventsProcessed)).toEqual([2]);
+  });
 });
 `,
 )

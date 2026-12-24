@@ -128,6 +128,8 @@ const id = `${event.block.number}_${event.logIndex}`;
 ```
 Without the flag, or on an entity marked `@crossChain`, the id is the whole key, so prefix it with `${event.chainId}_` to keep chains apart.
 
+On Aurora (1313161554), Zeta (7000) and Polygon zkEVM (1101), `logIndex` restarts at 0 in every transaction: select `fields: { transaction: ["transactionIndex"] }` and use `${event.block.number}_${event.transaction.transactionIndex}_${event.logIndex}`.
+
 **Entity relationships**: schema uses the entity reference (`token0: Token!`); handlers use the `_id` suffix codegen adds (`token0_id: token0.id`), typed as the referenced entity's id. Never write the bare name (`token0`) in the handler, and never put `_id` in the schema.
 
 **Optionals**: `string | undefined`, not `string | null`

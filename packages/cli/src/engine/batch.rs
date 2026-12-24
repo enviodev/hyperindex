@@ -338,14 +338,14 @@ pub(crate) async fn make(
         let mut batch_size = 0;
         let mut events_processed = 0;
         if let Some((items, parse_seconds)) = items {
-            let mut previous_log = None;
+            let mut previous_event = None;
             for meta in &items.meta {
                 let block_number = u64_to_js(meta.block_number);
                 // Items are built in order, so a log's items are consecutive:
                 // the first of them is the only one that counts as an event.
-                let is_new_event = match (previous_log, &meta.log) {
-                    (Some(previous), Some(log)) => {
-                        previous_block != block_number || !log.is_same_log(previous)
+                let is_new_event = match (previous_event, &meta.event) {
+                    (Some(previous), Some(event)) => {
+                        previous_block != block_number || event != previous
                     }
                     _ => true,
                 };
@@ -368,7 +368,7 @@ pub(crate) async fn make(
                 if is_new_event {
                     checkpoints.events_processed[last] += 1;
                 }
-                previous_log = meta.log.as_ref();
+                previous_event = meta.event.as_ref();
             }
             batch_size = u32::try_from(items.meta.len()).unwrap_or(u32::MAX);
             total_batch_size = total_batch_size.saturating_add(batch_size);

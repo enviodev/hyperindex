@@ -446,11 +446,9 @@ type item =
       chainId: ChainId.t,
       blockNumber: int,
       logIndex: int,
-      // Ordering tiebreak for ecosystems whose within-block order isn't a
-      // scalar. SVM keys an instruction by `(transactionIndex, path)`: the
-      // logIndex above is the transaction, this is its position in that
-      // transaction's CPI tree. Absent on EVM and Fuel, whose log/receipt
-      // index already totally orders a block.
+      // SVM keys an instruction by `(transactionIndex, path)`: the logIndex
+      // above is the transaction, this is its position in that transaction's
+      // CPI tree. Absent on EVM and Fuel.
       orderPath?: array<int>,
       transactionIndex: int,
       payload: eventPayload,

@@ -148,6 +148,18 @@ pub(crate) fn apply_query_response(
         reorg_block_number = Some(reorg.block_number);
     }
 
+    if let Some(lost) = &merged.first_lost_log {
+        chain.logger.log(
+            Level::ERROR,
+            "Lost an event: the source returned two different logs with the same block, transactionIndex and logIndex, and only the first is indexed. Other blocks of this chain can be affected too, and this is reported once. Try another source for the chain in config.yaml, and report it at https://github.com/enviodev/hyperindex/issues",
+            &json!({
+                "blockNumber": lost.block_number,
+                "transactionIndex": lost.transaction_index,
+                "logIndex": lost.log_index,
+            }),
+        );
+    }
+
     chain.handle_query_result(
         fetch_state,
         query,

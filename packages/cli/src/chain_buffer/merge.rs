@@ -3,7 +3,7 @@
 
 use super::matching::transactions::TransactionView;
 use super::page::PageData;
-use super::tables::table::{LAST_BLOCK, Table, make_key};
+use super::tables::table::{LAST_BLOCK, SortKey, Table, block_of_key, make_key, position_of_key};
 use super::{Ecosystem, Shared, Tables};
 use crate::js_number::u64_to_js;
 
@@ -101,9 +101,30 @@ fn blocks_with_other_hash(stored: &Table, incoming: &Table, ecosystem: Ecosystem
         .collect()
 }
 
+/// A log dropped because the source gave a different one the same block,
+/// transactionIndex and logIndex.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct LostLog {
+    pub(crate) block_number: u64,
+    pub(crate) transaction_index: u32,
+    pub(crate) log_index: u64,
+}
+
+impl LostLog {
+    fn of_sort_key((key, log_index): SortKey) -> LostLog {
+        LostLog {
+            block_number: block_of_key(key),
+            transaction_index: position_of_key(key),
+            log_index,
+        }
+    }
+}
+
 pub(crate) struct Merged {
     pub(crate) mismatch: Option<HashMismatch>,
     pub(crate) rows_kept: usize,
+    /// Set by the one page that brought the chain's first such log.
+    pub(crate) first_lost_log: Option<LostLog>,
     pub(crate) registering_blocks: Vec<u64>,
 }
 
@@ -133,9 +154,11 @@ pub(crate) fn merge_page(
         return Merged {
             mismatch,
             rows_kept: 0,
+            first_lost_log: None,
             registering_blocks: Vec::new(),
         };
     }
+    let had_lost_log = tables.events.first_dropped().is_some();
     let rows_kept = tables.events.merge_table(&page.events)
         + tables.decoded.merge(&page.decoded)
         + count_newly_matched_transactions(shared, &tables.transactions, &page.transactions);
@@ -152,8 +175,12 @@ pub(crate) fn merge_page(
     registering_blocks.sort_unstable();
     registering_blocks.dedup();
     Merged {
-        mismatch,
         rows_kept,
+        // After a reorg the same key holds another log, and nothing is lost.
+        first_lost_log: (page.ecosystem == Ecosystem::Evm && !had_lost_log && mismatch.is_none())
+            .then(|| tables.events.first_dropped().map(LostLog::of_sort_key))
+            .flatten(),
+        mismatch,
         registering_blocks,
     }
 }

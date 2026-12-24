@@ -519,13 +519,14 @@ fn process_response(
                     &mut log_rows,
                     &LogRow {
                         block_number,
-                        log_index: u64_at(columns.log_index, row),
+                        log_index: u64_at(columns.log_index, row)
+                            .context("log.logIndex missing")?,
                         transaction_index,
                         address,
                         topics,
                         data,
                     },
-                )?;
+                );
             }
         }
     }

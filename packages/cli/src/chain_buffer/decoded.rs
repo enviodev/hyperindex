@@ -11,22 +11,21 @@ pub(crate) struct DecodedEvent {
     pub(crate) block_number: u64,
     pub(crate) is_block: bool,
     pub(crate) log_index: u64,
-    pub(crate) order_path: Vec<i64>,
     pub(crate) registration: u32,
     pub(crate) tape: JsTape,
     pub(crate) transaction_index: Option<u32>,
     pub(crate) block_from_store: bool,
 }
 
-type Key = (u64, bool, u64, Vec<i64>, u32);
+type Key = (u64, bool, Option<u32>, u64, u32);
 
 impl DecodedEvent {
     fn key(&self) -> Key {
         (
             self.block_number,
             self.is_block,
+            self.transaction_index,
             self.log_index,
-            self.order_path.clone(),
             self.registration,
         )
     }
@@ -63,7 +62,7 @@ impl DecodedEvents {
 
     fn range(&self, from_block: u64, to_block: u64) -> impl Iterator<Item = &DecodedEvent> {
         self.events
-            .range((from_block, false, 0, Vec::new(), 0)..)
+            .range((from_block, false, None, 0, 0)..)
             .take_while(move |(key, _)| key.0 <= to_block)
             .map(|(_, event)| event)
     }

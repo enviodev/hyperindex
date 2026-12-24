@@ -31,7 +31,7 @@ use crate::js_number::{count_to_js, field_mask_from_js, u64_to_js};
 use decoded::DecodedEvents;
 use deliver::{BuiltItems, Columns};
 use matching::transactions::{OnTransactionRegistrationInput, TransactionMatcher};
-use merge::HashMismatch;
+use merge::{HashMismatch, LostLog};
 use page::{ObservedBlock, Page, PageData};
 use schedule::{BlockHandlerInput, Schedule};
 use selection::evm as evm_selection;
@@ -448,6 +448,7 @@ pub(crate) struct MergedPage {
     /// merge only reports, nothing was merged.
     pub mismatch: Option<HashMismatch>,
     pub rows_kept: u32,
+    pub first_lost_log: Option<LostLog>,
     /// Blocks holding an event a `contractRegister` runs on, ascending.
     pub registering_block_numbers: Vec<i64>,
 }
@@ -758,6 +759,7 @@ impl ChainBuffer {
         MergedPage {
             mismatch: merged.mismatch,
             rows_kept: count_to_js(merged.rows_kept),
+            first_lost_log: merged.first_lost_log,
             registering_block_numbers: merged
                 .registering_blocks
                 .into_iter()
@@ -1328,7 +1330,6 @@ mod tests {
                 block_number: u64::try_from(*block_number).unwrap(),
                 is_block: false,
                 log_index,
-                order_path: Vec::new(),
                 registration: 0,
                 tape,
                 transaction_index: None,
