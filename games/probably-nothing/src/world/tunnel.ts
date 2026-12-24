@@ -410,7 +410,16 @@ function drawTag(context: CanvasRenderingContext2D, { data }: ThingRecord, width
   context.fillText(data.label, 14, 40, width - 28);
   context.fillStyle = "#8a5a3c";
   context.font = `400 30px ${FONTS.hand}`;
-  context.fillText(TAG_WORDS[data.kind], 14, 83, width - 28);
+  context.fillText(TAG_WORDS[data.kind], 14, 83, width - 28 - (data.kind === "envelope" ? 0 : 84));
+  // Everything on these shelves happened, except the envelopes from Ines, who we made up.
+  if (data.kind === "envelope") return;
+  context.translate(width - 48, 78);
+  context.rotate(-0.12);
+  context.strokeStyle = context.fillStyle = "#2f7d4f";
+  context.lineWidth = 4;
+  context.strokeRect(-38, -18, 76, 36);
+  context.textAlign = "center";
+  context.fillText("REAL", 0, 1);
 }
 const CARD_PAPER = ["#fff3cf", "#ffe0dc", "#dff0ff", "#e3f3d3"] as const;
 /** On the entrance: when it was, and whatever its maker wrote in the margin. */

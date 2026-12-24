@@ -99,7 +99,14 @@ interface Cat {
   hall: number;
   watched: number;
   counted: boolean;
+  /** Where beside the track it trots to, once it has been seen on it. */
+  goesTo?: number;
 }
+/** How fast a cat that has been seen leaves, in metres a second, and how high it bounds. */
+const TROT = { speed: 2.4, high: 0.09 };
+/** Where the wagon stops for a cat, in metres. Nose to nose, it gives way by itself, this many times slower than in the light. */
+const STANDS_AT = 2.3;
+const STARING = 0.1;
 /** December 2017. They multiply while nobody is looking, and they sit on the line. */
 export class Cats implements SetPiece {
   private static readonly LIMIT = 90;
@@ -132,26 +139,21 @@ export class Cats implements SetPiece {
       const ahead = ride.z - cat.position.z;
       const eye = cat.position.clone().setY(0.25);
       const watched = ahead > 0.5 && ahead < 24 && (ride.cart.lights(eye) > 0.05 || (ride.fast && ahead < 9));
-      if (watched) {
-        cat.watched += dt;
+      const isStaring = ahead > 0 && ahead < STANDS_AT && Math.abs(cat.position.x) < 0.75;
+      if (watched || isStaring) {
+        cat.watched += watched ? dt : dt * STARING;
         if (cat.watched > 0.35 && !cat.counted) {
           cat.counted = true;
           audio.read(cat.hall);
           audio.meow();
+          // It has somewhere else to be, whether or not anybody goes on looking.
+          if (Math.abs(cat.position.x) < 0.9) cat.goesTo = (cat.position.x < 0 ? -1 : 1) * this.random.range(1.15, 1.7);
         }
-      } else {
-        // Counted, and nobody looking: it has somewhere else to be.
-        if (cat.counted && Math.abs(cat.position.x) < 0.9 && cat.watched > 0) {
-          cat.position.x = (cat.position.x < 0 ? -1 : 1) * this.random.range(1.15, 1.7);
-          cat.position.y = 0.02;
-          audio.scrape();
-          this.changed = true;
-        }
-        if (!cat.counted) cat.watched = Math.max(0, cat.watched - dt);
-      }
+      } else if (!cat.counted) cat.watched = Math.max(0, cat.watched - dt);
+      if (cat.goesTo !== undefined) this.trot(cat, cat.goesTo, dt);
       if (ahead > 0 && Math.abs(cat.position.x) < 0.75) blocked = Math.min(blocked, ahead);
     }
-    ride.brakes.set("cats", blocked < 2.3 ? 0 : blocked < 5 ? 0.4 : 1);
+    ride.brakes.set("cats", blocked < STANDS_AT ? 0 : blocked < 5 ? 0.4 : 1);
 
     this.breedIn -= dt;
     if (this.breedIn <= 0) {
@@ -172,6 +174,16 @@ export class Cats implements SetPiece {
     }
     this.crowd.end();
     this.changed = false;
+  }
+  private trot(cat: Cat, to: number, dt: number): void {
+    const { position } = cat;
+    const left = to - position.x;
+    const step = TROT.speed * dt;
+    position.x = Math.abs(left) <= step ? to : position.x + Math.sign(left) * step;
+    position.y = 0.02 + Math.abs(Math.sin(left * 9)) * TROT.high;
+    if (position.x !== to) return;
+    position.y = 0.02;
+    delete cat.goesTo;
   }
   screen(_ride: Ride, context: CanvasRenderingContext2D): void {
     write(context, `cats ${this.born}`, 330, 172, 28, PHOSPHOR_DIM);

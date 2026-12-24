@@ -113,12 +113,12 @@ Only after changing something. The results are committed.
 | `pnpm record:tapes [id...]` | One of the small indexers changed | A token and Postgres |
 | `pnpm record:dolls` | Never, probably | A token |
 | `pnpm record:voices <model> <voices>` | A line changed, or an answer somebody says out loud | Python, ffmpeg and the two files that `scripts/record-voices.py` names |
-| `pnpm fetch:models [name...]` | A model, surface or sky was added | |
+| `pnpm fetch:models [name...]` | A model was added | |
 | `pnpm bake:light [hall\|hub]` | Something moved in `src/world/bounce-plan.ts` | A few minutes |
 
 ## Credits
 
-- Models, surfaces and skies: [Poly Haven](https://polyhaven.com) and [ambientCG](https://ambientcg.com), all CC0. `scripts/fetch-models.ts` lists every one by name.
+- Scanned models: [Poly Haven](https://polyhaven.com), all CC0. `scripts/fetch-models.ts` lists every one by name.
 - Voices: synthetic, spoken by [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M) (Apache 2.0). No real person said any of this.
 - Fonts: Barlow Condensed, Courier Prime and IBM Plex Mono (SIL Open Font License), packaged by [Fontsource](https://fontsource.org).
 - 3D: [three.js](https://threejs.org) (MIT), with [N8AO](https://github.com/N8python/n8ao) (CC0).

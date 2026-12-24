@@ -1,22 +1,13 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
-import { HDRLoader } from "three/addons/loaders/HDRLoader.js";
 import { MeshoptDecoder } from "../engine/meshopt-decoder.js";
 import { litByHalls } from "./hall-light.ts";
 
 export type ModelId =
-  | "portable_searchlight" | "vintage_radio_transceiver" | "Television_01"
-  | "hanging_industrial_lamp" | "steel_frame_shelves_01" | "worn_metal_rack" | "cardboard_box_01" | "wooden_crate_01"
-  | "old_military_crate" | "vintage_wooden_drawer_01" | "power_box_01" | "modular_industrial_pipes_01" | "exterior_aircon_unit" | "portable_generator"
-  | "book_encyclopedia_set_01" | "concrete_cat_statue" | "bronze_whale_statue" | "fancy_picture_frame_02" | "sweet_potato" | "lemon" | "croissant"
-  | "bananas" | "hamburger_buns" | "CashRegister_01" | "vintage_suitcase" | "mantel_clock_01" | "classic_laptop" | "garden_gnome" | "rubber_duck_toy"
-  | "street_rat" | "WetFloorSign_01" | "metal_toolbox"
-  | "metal_office_desk" | "desk_lamp_arm_01" | "barrel_stove" | "korean_public_payphone_01" | "standing_chalkboard_01" | "wall_clock" | "GreenChair_01"
-  | "rubber_boots" | "binder_notebook"
-  | "pastic_torch_6v" | "stationery_supplies" | "alarm_clock_01" | "modern_ceiling_lamp_01" | "lightbulb_01" | "baseball_01" | "plastic_crate_03"
-  | "carved_wooden_elephant" | "horse_statue_01" | "chess_set" | "tea_set_01" | "wicker_basket_01" | "gamepad" | "Ukulele_01" | "cassette_player"
-  | "vintage_day_bed" | "throw_pillows_01" | "painted_wooden_nightstand" | "painted_wooden_stool" | "wooden_display_shelves_01";
-export type SkyId = "qwantani_moonrise_puresky" | "snowy_hillside";
+  | "alarm_clock_01" | "bananas" | "baseball_01" | "bronze_whale_statue" | "carved_wooden_elephant" | "CashRegister_01" | "classic_laptop"
+  | "concrete_cat_statue" | "croissant" | "desk_lamp_arm_01" | "exterior_aircon_unit" | "fancy_picture_frame_02" | "garden_gnome" | "hamburger_buns"
+  | "horse_statue_01" | "lemon" | "painted_wooden_stool" | "pastic_torch_6v" | "portable_generator" | "rubber_boots" | "rubber_duck_toy"
+  | "standing_chalkboard_01" | "street_rat" | "sweet_potato" | "throw_pillows_01" | "vintage_suitcase" | "WetFloorSign_01";
 
 /** One drawable piece of a model. */
 export interface Part {
@@ -31,7 +22,6 @@ export interface Model {
 
 const gltf = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
 const models = new Map<string, Promise<Model>>();
-const skies = new Map<string, Promise<THREE.DataTexture>>();
 /** Tells the loading screen how it's going. */
 export const loading = { wanted: 0, done: 0 };
 
@@ -181,12 +171,4 @@ export class Crowd {
       if (this.extra) mesh.geometry.dispose();
     }
   }
-}
-
-export function loadSky(id: SkyId): Promise<THREE.DataTexture> {
-  return once(skies, id, async () => {
-    const texture = await new HDRLoader().loadAsync(`./assets/skies/${id}.hdr`);
-    texture.mapping = THREE.EquirectangularReflectionMapping;
-    return texture;
-  });
 }

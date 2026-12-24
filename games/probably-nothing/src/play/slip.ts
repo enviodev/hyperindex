@@ -14,7 +14,7 @@ const PEGGED = { at: new THREE.Vector3(-0.45, 1.225, -0.8), narrow: new THREE.Ve
 const FLIGHT_SECONDS = 0.55;
 const TICK_SECONDS = 0.35;
 /** Where the flag on the red lever is when it is up, from the foot of the lever. */
-const FLAG = { x: 0.17, narrowX: -0.1, y: 0.225, z: 0.04 };
+const FLAG = { x: 0.17, y: 0.13, narrowX: -0.055, narrowY: 0.225, z: 0.04 };
 
 /** What to do, on a piece of paper that is torn off the printer and pegged where the driver can read it. */
 export class Slip {
@@ -115,7 +115,7 @@ export class Slip {
 
     this.flagUp = approach(this.flagUp, mayLeave ? 1 : 0, 7, dt);
     flag.visible = this.flagUp > 0.02;
-    flag.position.set(isNarrow ? FLAG.narrowX : FLAG.x, FLAG.y - (1 - this.flagUp) * 0.34, FLAG.z).add(this.lever.position);
+    flag.position.set(isNarrow ? FLAG.narrowX : FLAG.x, (isNarrow ? FLAG.narrowY : FLAG.y) - (1 - this.flagUp) * 0.34, FLAG.z).add(this.lever.position);
     flag.rotation.z = 0.05 + (rollsOnIn < 5 ? Math.sin(this.time * 9) * 0.22 : Math.sin(this.time * 1.4) * 0.02);
   }
 
