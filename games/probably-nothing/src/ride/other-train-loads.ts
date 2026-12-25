@@ -10,7 +10,7 @@ export interface Load extends Plaything<LoadId> {
 }
 
 const CHECKED = "2026-12-25";
-const company = (who: Official, sources: readonly string[]) => ({ kind: "company", official: who, isTagged: true, sources, checked: CHECKED, yes: null }) as const;
+const company = (who: Official, sources: readonly string[]) => ({ kind: "company", official: who, isTagged: true, sources, checked: CHECKED }) as const;
 
 /** From the engine back. */
 export const LOADS: readonly Load[] = [

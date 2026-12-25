@@ -50,7 +50,10 @@ import { roomSurprises } from "./room-surprises.ts";
 import type { WoodenIndexer } from "./wooden-indexer.ts";
 import { biscuitTin, ceiling, coats, desk, doorBolt, doorFrame, doorPanel, KEEPSAKES, keepsakeShelf, lining, miningRig, pieceBlock, plateClock, rug, sendButton, shell, slipSpike, SOCK_DRAWER_AT, socketBoard, telephone, toyChest, windowFrame, wordTile } from "./furniture.ts";
 
-export type ThingId = "terminal" | "toy" | "today" | "blanket" | "phone" | "door" | "stove" | "coats" | "tin" | "board" | "window" | "wire" | "clock" | "spike" | "send" | "poster" | "lamp" | "plates" | "plug" | "shelf" | "peg" | DarkThing | InTheTin;
+type RoomThing = "terminal" | "toy" | "today" | "days" | "phone" | "door" | "stove" | "coats" | "tin" | "board" | "window" | "wire" | "clock" | "spike" | "send" | "poster" | "lamp" | "plates" | "plug" | "shelf" | "peg";
+/** Never, if a name is in both: one of the two would answer to a press on the other, and the story would wait for ever. */
+type Apart<One extends string, Other extends string> = [One & Other] extends [never] ? One | Other : never;
+export type ThingId = Apart<RoomThing, DarkThing | InTheTin>;
 /** Seconds that a thing which knows its own place lies about first, for anybody who would like to carry it there. */
 const HOP_AFTER = 2;
 const seconds = (many: number) => new Promise<void>((done) => setTimeout(done, many * 1000));
@@ -520,11 +523,11 @@ export class Cabin implements Place {
       blanket.onLeft = () => this.onBackInRoom?.();
       const isTold = () => this.isTold;
       this.hands.add({
-        id: "blanket", verb: "press", on: scene, object: blanket.face, radius: 0.6, isWhole: true,
+        id: "days", verb: "press", on: scene, object: blanket.face, radius: 0.6, isWhole: true,
         get enabled() {
           return isTold();
         },
-        onPress: () => this.onTouch?.("blanket"),
+        onPress: () => this.onTouch?.("days"),
       });
     }
     const { book } = furniture;

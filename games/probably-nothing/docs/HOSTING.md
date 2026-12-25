@@ -20,15 +20,13 @@ A build with `VITE_PLAY_URL` works only at that path: the pages say `<base href=
 
 ## Before it goes public
 
-Some of the toys along the line and the masks in the dressing-up corner nod to a person or a company, and a preview shows them before everybody has been asked. Run this first:
+The toys along the line and the masks nod to companies and people. Every one is our own drawing, never a logo, and every card says who made it. Run this first:
 
 ```bash
 pnpm check:release
 ```
 
-It lists every toy and mask that still waits for a yes, with what to know before asking, and exits with 1 while there is one. For each, write who said yes and when into `nod.yes` in `src/toys/toys.ts` or `src/toys/masks.ts`, or set its `isOn` to `false`: the game is complete without it. The sock has another story that names nobody, for `SOCK_STANDS_IN`.
-
-It also lists every website that a card links to and every account that a ready-made post on X names. Press each one before a release. They are all in `src/toys/official.ts`. If a company would rather not be named in posts, set `isTagged` to `false` on its toy the same day; the link on the card stays.
+It lists every website that a card links to and every account that a ready-made post on X names, with what of theirs is never copied. Press each link once. They are all in `src/toys/official.ts`. It exits with 1 while a living person is named who has not said yes: write who said yes and when into `nod.yes` in `src/toys/toys.ts`, or show the sock's other story, which names nobody, with `SOCK_STANDS_IN`. If a company would rather not be named in posts, set `isTagged` to `false` on its toy the same day; the link on the card stays.
 
 ## Addresses
 

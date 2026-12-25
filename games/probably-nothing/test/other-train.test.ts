@@ -16,7 +16,6 @@ import { LOAD_SIZE, makeDriver, makeEngine, makeLoad, makeTrack, makeWagon } fro
 import { LINE_LENGTH, OTHER_LINE, OtherTrain } from "../src/ride/other-train.ts";
 import type { Ride } from "../src/ride/ride.ts";
 import { STORY } from "../src/story/script.ts";
-import { waitsForYes } from "../src/toys/plaything.ts";
 import { postOnX } from "../src/toys/post.ts";
 import { TOYS } from "../src/toys/toys.ts";
 import { HALL_LENGTH } from "../src/world/hall-light.ts";
@@ -39,16 +38,16 @@ test("a story has at most 35 words, what is typed fits in three lines, and each 
   expect([wrong, sentences.filter((sentence, at) => sentences.indexOf(sentence) !== at)]).toEqual([[], []]);
 });
 
-test("every load names one company, waits for its yes, has sources that can be opened, and says that nobody asked for it", () => {
+test("every load names one company, has sources that can be opened, and says that nobody asked for it", () => {
   const isAddress = (source: string) => URL.canParse(source) && new URL(source).protocol === "https:";
-  expect(LOADS.map((load) => [load.id, waitsForYes(load), load.nod.kind === "company" && load.nod.official.account, load.nod.sources.length > 0 && load.nod.sources.every(isAddress), theyDidntAsk(load)])).toEqual([
-    ["sushi", true, "@katana", true, "They use Envio. They didn't ask for this, and didn't pay for it."],
-    ["judge", true, "@kleros_io", true, "They use Envio. They didn't ask for this, and didn't pay for it."],
-    ["passenger", true, "@pimlicoHQ", true, "They use Envio. They didn't ask for this, and didn't pay for it."],
-    ["pieces", true, "@blocksquare_io", true, "They use Envio. They didn't ask for this, and didn't pay for it."],
-    ["plane", true, "@aeroxyz", true, "They didn't ask for this, and didn't pay for it."],
-    ["owl", true, "@gnosis_", true, "They didn't ask for this, and didn't pay for it."],
-    ["curtain", true, "@zkPass", true, "They use Envio. They didn't ask for this, and didn't pay for it."],
+  expect(LOADS.map((load) => [load.id, load.nod.kind === "company" && load.nod.official.account, load.nod.sources.length > 0 && load.nod.sources.every(isAddress), theyDidntAsk(load)])).toEqual([
+    ["sushi", "@katana", true, "They use Envio. They didn't ask for this, and didn't pay for it."],
+    ["judge", "@kleros_io", true, "They use Envio. They didn't ask for this, and didn't pay for it."],
+    ["passenger", "@pimlicoHQ", true, "They use Envio. They didn't ask for this, and didn't pay for it."],
+    ["pieces", "@blocksquare_io", true, "They use Envio. They didn't ask for this, and didn't pay for it."],
+    ["plane", "@aeroxyz", true, "They didn't ask for this, and didn't pay for it."],
+    ["owl", "@gnosis_", true, "They didn't ask for this, and didn't pay for it."],
+    ["curtain", "@zkPass", true, "They use Envio. They didn't ask for this, and didn't pay for it."],
   ]);
 });
 

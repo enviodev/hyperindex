@@ -677,8 +677,10 @@ export class Ride implements Place {
     const { input, gfx } = this.services;
     const { camera } = this;
     const still = gfx.reducedMotion ? 0.4 : 1;
-    let yaw = -input.aim.x * (0.42 + this.headroom * 0.55) * (1 + ((this.isNarrow ? AT_WORK.turnNarrow : AT_WORK.turn) - 1) * this.atWork);
-    let pitch = input.aim.y * 0.2 - 0.09;
+    // What is to be pressed stays where it is while the hand goes there.
+    const follows = this.isHolding ? 0.12 : 1;
+    let yaw = -input.aim.x * follows * (0.42 + this.headroom * 0.55) * (1 + ((this.isNarrow ? AT_WORK.turnNarrow : AT_WORK.turn) - 1) * this.atWork);
+    let pitch = input.aim.y * follows * 0.2 - 0.09;
     const { leaningTo } = this.hands;
     const lookAt = leaningTo ?? this.glanceAt;
     if (lookAt) {

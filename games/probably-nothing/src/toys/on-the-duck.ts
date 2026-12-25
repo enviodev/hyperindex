@@ -9,26 +9,26 @@ const LARGER = 1.3;
 /** How far out the thinnest masks are where a mouth would be, on your head. */
 const FLAT_FRONT = 0.083;
 
-/** How high she is, where she stands, and how far her beak is out in front of that, in the space of whatever she stands in. */
-function stature(duck: THREE.Object3D): { foot: THREE.Vector3; tall: number; beak: number } {
-  duck.updateMatrix();
+/** Where she stands, how high she is, and how far her beak is out in front, in her own space, in which she looks along +z. */
+function stature(duck: THREE.Object3D): { foot: number; tall: number; beak: number } {
+  duck.updateWorldMatrix(true, true);
+  const toHers = duck.matrixWorld.clone().invert();
   const points: THREE.Vector3[] = [];
-  for (const part of duck.children) {
-    if (!(part instanceof THREE.Mesh)) continue;
+  duck.traverse((part) => {
+    if (!(part instanceof THREE.Mesh)) return;
     const position = part.geometry.getAttribute("position");
-    for (let i = 0; i < position.count; i += 3) points.push(new THREE.Vector3().fromBufferAttribute(position, i).applyMatrix4(duck.matrix).sub(duck.position));
-  }
+    const place = toHers.clone().multiply(part.matrixWorld);
+    for (let i = 0; i < position.count; i += 3) points.push(new THREE.Vector3().fromBufferAttribute(position, i).applyMatrix4(place));
+  });
   const { min, max } = new THREE.Box3().setFromPoints(points);
   const tall = max.y - min.y;
-  // Turned back to where she looks.
-  const ahead = new THREE.Vector3(0, 0, 1).applyQuaternion(duck.quaternion);
-  const beak = points.reduce((most, point) => (point.y > min.y + tall * 0.6 ? Math.max(most, point.dot(ahead)) : most), 0);
-  return { foot: duck.position.clone().setY(duck.position.y + min.y), tall, beak };
+  const beak = points.reduce((most, { y, z }) => (y > min.y + tall * 0.6 ? Math.max(most, z) : most), 0);
+  return { foot: min.y, tall, beak };
 }
 
 /**
- * The same mask on her, over her face, with the rest of the duck to be seen. `duck` is what `place` made.
- * It is a copy that shares its shapes with the first, and goes into whatever she stands in. Glasses sit on the beak,
+ * The same mask on her, over her face, with the rest of the duck to be seen. Add it to `duck`, and it goes where she goes.
+ * It is a copy that shares its shapes with the first. Glasses sit on the beak,
  * and anything else is over it: a beak that sticks out of a ghost is a mouth.
  */
 export function wearOnDuck(duck: THREE.Object3D, mask: THREE.Object3D, isGlasses: boolean): THREE.Object3D {
@@ -38,7 +38,7 @@ export function wearOnDuck(duck: THREE.Object3D, mask: THREE.Object3D, isGlasses
   hers.scale.setScalar(size);
   hers.rotation.set(0, 0, 0);
   const back = isGlasses ? tall * HER_HEAD.forward - HEAD.radius * size * (1 - 1 / LARGER) : beak - FLAT_FRONT * size;
-  hers.position.set(foot.x, foot.y + (isGlasses ? tall * HER_HEAD.eyes - MASK_EYES.y * size : tall * HER_HEAD.up - HEAD.y * size), foot.z + back);
+  hers.position.set(0, foot + (isGlasses ? tall * HER_HEAD.eyes - MASK_EYES.y * size : tall * HER_HEAD.up - HEAD.y * size), back);
   hers.userData = { at: hers.position.clone() };
   hers.visible = true;
   return hers;

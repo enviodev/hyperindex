@@ -188,7 +188,7 @@ export class Mirror {
   }
   private dressHer(id: MaskId, model: THREE.Object3D): void {
     this.takeOffHers();
-    this.hers = wearOnDuck(this.duck.children[0]!, model, id === "glasses");
+    this.hers = wearOnDuck(this.duck, model, id === "glasses");
     this.duck.add(this.hers);
   }
   /** She doesn't know that face. She comes so near that there is only duck. */

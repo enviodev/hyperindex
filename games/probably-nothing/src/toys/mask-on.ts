@@ -26,7 +26,7 @@ interface Parts {
   holding: Holding;
   /** What was worn when the page was last open, or null for whoever hasn't been at the mirror yet. */
   worn: MaskId | null;
-  /** The one that rides along, as `place` made it. */
+  /** The one that rides along. */
   duck: THREE.Object3D | null;
 }
 
@@ -74,7 +74,7 @@ export class MaskOn {
     this.undressDuck();
     if (!model) return;
     const copy = wearOnDuck(duck, model.group, id === "glasses");
-    duck.parent!.add(copy);
+    duck.add(copy);
     this.hers = { model, copy };
   }
   private undressDuck(): void {

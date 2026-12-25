@@ -543,7 +543,7 @@ class Game {
     cabin.onTouch = (id) => {
       if (id === "toy") return cabin.holdToy();
       if (id === "today") return void cabin.holdToday();
-      if (id === "blanket") {
+      if (id === "days") {
         cabin.openBlanket();
         if (this.heard("blanket")) return;
         this.remember("blanket");

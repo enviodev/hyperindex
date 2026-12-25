@@ -1,8 +1,10 @@
+import * as THREE from "three";
 import { describe, expect, it } from "vitest";
 import { edgeFor } from "../src/toys/mask-on.ts";
 import { type StopLayout, STOPS_BEFORE, stopLayout } from "../src/toys/mask-stop.ts";
 import { type Pencil, VIEWS } from "../src/toys/mask-views.ts";
 import { MASKS } from "../src/toys/masks.ts";
+import { wearOnDuck } from "../src/toys/on-the-duck.ts";
 import { AT_THE_STOP, inTheMirror } from "../src/toys/stop-words.ts";
 
 /** A metre on the board, in pixels, where the wagon stops. */
@@ -22,6 +24,17 @@ describe("the dressing-up corner", () => {
       isAsWideAsAFinger: closest(layout) * metre >= 44,
       isOnTheBoard: layout.pegs.every(({ x, y }) => Math.abs(x) < layout.width / 2 && Math.abs(y) < layout.height / 2),
     }).toEqual({ hooks: 8, fits: true, isAsWideAsAFinger: true, isOnTheBoard: true });
+  });
+
+  it("sits on the same place of the duck however she is made, turned, carried or as large", () => {
+    const body = () => new THREE.Mesh(new THREE.BoxGeometry(0.6, 1, 0.8).translate(0, 0.5, 0));
+    const carried = new THREE.Group().add(new THREE.Group().add(body()));
+    carried.position.set(3, 1, -2);
+    carried.rotation.y = 0.35;
+    carried.scale.setScalar(0.16);
+    const worn = [new THREE.Group().add(body()), carried].map((duck) => wearOnDuck(duck, new THREE.Group(), false));
+    const place = (mask: THREE.Object3D) => [...mask.position.toArray(), mask.scale.x].map((metres) => Number(metres.toFixed(3)));
+    expect([place(worn[1]!), place(worn[0]!).every(Number.isFinite)]).toEqual([place(worn[0]!), true]);
   });
 
   it("tells whoever can't see the mirror what is in it, without a long dash", () => {

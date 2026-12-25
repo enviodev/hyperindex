@@ -1,6 +1,6 @@
-/** Before the game goes public: lists every toy, mask and load of the other train that is shown and still waits for a yes, and exits with 1 if there is one. */
+/** Before the game goes public: what to look at once by hand. Exits with 1 while a living person is named who hasn't said yes. */
 import { type LoadId, LOADS } from "../src/ride/other-train-loads.ts";
-import { BEFORE_ASKING, BEFORE_ASKING_FOR_LOADS } from "../src/toys/before-asking.ts";
+import { BEFORE_RELEASE, BEFORE_RELEASE_FOR_LOADS } from "../src/toys/before-release.ts";
 import { MASKS, type PlaythingId } from "../src/toys/masks.ts";
 import { type Plaything, waitsForYes } from "../src/toys/plaything.ts";
 import { TOYS } from "../src/toys/toys.ts";
@@ -14,16 +14,18 @@ console.log("Press each of these once. A website can be sold and an account can 
 const visited = new Set(shown.flatMap(({ nod }) => (nod.kind === "company" ? [nod.official] : [])));
 for (const { name, website, account } of visited) console.log(`  ${name.padEnd(24)} ${website.padEnd(34)} ${account ? `https://x.com/${account.slice(1)}` : "(names no account)"}`);
 
-if (waiting.length === 0) console.log("\nEvery toy, mask and load that is shown may be shown.");
-else {
-  console.error(`\n${waiting.length} of ${shown.length} toys, masks and loads still wait for a yes. Don't publish the game with them:\n`);
-  for (const plaything of waiting) {
-    const { id, name, nod } = plaything;
-    console.error(`  ${id.padEnd(10)} ${name}: ask ${nod.kind === "company" ? nod.official.name : nod.to}`);
-    const { keepClearOf, caution = nod.caution } = (toysAndMasks.get(id) === plaything ? BEFORE_ASKING[id as PlaythingId] : BEFORE_ASKING_FOR_LOADS[id as LoadId]) ?? {};
-    if (keepClearOf) console.error(`  ${"".padEnd(10)} Must not look like: ${keepClearOf}`);
-    if (caution) console.error(`  ${"".padEnd(10)} ${caution}`);
-  }
-  console.error("\nIn src/toys/toys.ts, src/toys/masks.ts or src/ride/other-train-loads.ts, write who said yes and when into nod.yes, or set isOn to false. The sock's other story names nobody: SOCK_STANDS_IN.");
+console.log("\nEverything is our own drawing. If somebody changed one, look at it again:\n");
+for (const plaything of shown) {
+  const { id, name } = plaything;
+  const { keepClearOf, caution } = (toysAndMasks.get(id) === plaything ? BEFORE_RELEASE[id as PlaythingId] : BEFORE_RELEASE_FOR_LOADS[id as LoadId]) ?? {};
+  if (keepClearOf || caution) console.log(`  ${id.padEnd(10)} ${name}`);
+  if (keepClearOf) console.log(`  ${"".padEnd(10)} Keep clear of: ${keepClearOf}`);
+  if (caution) console.log(`  ${"".padEnd(10)} ${caution}`);
+}
+
+if (waiting.length > 0) {
+  console.error("\nThese name a living person who hasn't said yes:\n");
+  for (const { id, name, nod } of waiting) if (nod.kind !== "company") console.error(`  ${id.padEnd(10)} ${name}: ask ${nod.to}`);
+  console.error("\nIn src/toys/toys.ts, write who said yes and when into nod.yes, or show the sock's other story, which names nobody: SOCK_STANDS_IN.");
   process.exitCode = 1;
 }
