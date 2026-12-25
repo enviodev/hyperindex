@@ -1,17 +1,16 @@
 import * as THREE from "three";
 import { ConvexGeometry } from "three/addons/geometries/ConvexGeometry.js";
 import { roundedBox } from "../world/toys.ts";
-import { cord, crumb, PAINT, plain, put, turned, Workbench } from "../world/workshop.ts";
-import type { LoadId } from "./other-train-loads.ts";
+import { cord, PAINT, plain, put, turned, Workbench } from "../world/workshop.ts";
+import type { WareId } from "./street-shops.ts";
 
-// Each load is what its name says, in its own colours, on a board with that name in front. Only animals have faces.
-// Whatever moves as one is one mesh, so letters are little sticks and not pictures. Measured in metres. A load
+// Each ware is what its name says, in its own colours, on a board with that name in front. Only animals have faces.
+// Whatever moves as one is one mesh, so letters are little sticks and not pictures. Measured in metres. A ware
 // stands on y = 0 and faces +z.
 
-/** Each way, of a load. */
-export const LOAD_SIZE = 0.56;
+/** Each way, of a ware. */
+export const WARE_SIZE = 0.56;
 const INK = "#17110d";
-const WHITE = "#fbf6ea";
 const DUCK = "#f4c02f";
 const BEAK = "#ea7a26";
 
@@ -147,7 +146,7 @@ const STICKS: Readonly<Record<string, readonly (readonly number[])[]>> = {
 const CLEAN = new THREE.Color(1, 1.14, 1.4);
 const FLOOR = 0.05;
 
-const MAKERS: Record<LoadId, (bench: Bench) => void> = {
+const MAKERS: Record<WareId, (bench: Bench) => void> = {
   sushi: (bench) => {
     bench.named("KATANA", "#b77a45", "#fff3d2");
     // A wooden sword on its stand.
@@ -304,74 +303,42 @@ async function meshOf(bench: Bench): Promise<THREE.Mesh> {
   const [mesh] = group.children as THREE.Mesh[];
   return mesh!;
 }
-export function makeLoad(id: LoadId): Promise<THREE.Mesh> {
+export function makeWare(id: WareId): Promise<THREE.Mesh> {
   const bench = new Bench(id, id === "owl" ? "knit" : "paint");
   MAKERS[id](bench);
   return meshOf(bench);
 }
 
-/** From the middle of one wagon to the middle of the next, and to that of the first from the engine's. */
-export const PITCH = 1.5;
-/** From the rails to where a load stands. */
-export const DECK = 0.225;
-const RAILS = 0.32;
-/** Its wheels stand on y = 0. White, so that each can be dipped in another colour. */
-export function makeWagon(): Promise<THREE.Mesh> {
-  const bench = new Bench("goods-wagon").slab([0.44, 0.055, 0.68], "#fff", [0, 0.155, 0], {}, 0.02).disc(0.2, 0.034, "#f7e6bd", [0, 0.206, 0], { sides: 13 });
-  for (const z of [-0.2, 0.2]) {
-    for (const side of [-1, 1]) bench.disc(0.082, 0.04, "#5b4636", [side * (RAILS / 2 + 0.012), 0.082, z], { lean: Math.PI / 2, sides: 10 }).disc(0.03, 0.05, "#fff", [side * (RAILS / 2 + 0.014), 0.082, z], { lean: Math.PI / 2, sides: 5 });
-  }
-  for (const end of [-1, 1]) bench.chip([0.045, 0.045, 0.045], "#5b4636", [0, 0.155, end * 0.35]);
-  // The string to whatever is in front.
-  const front = PITCH - 0.352;
-  bench.string([[0, 0.155, 0.352], [0, 0.1, 0.352 + (front - 0.352) * 0.3], [0, 0.085, (front + 0.352) / 2], [0, 0.1, front - (front - 0.352) * 0.3], [0, 0.155, front]], 0.011, "#e9d3a4", 4);
+/** Of a shop front: how wide it is, where the things in it stand, and how much larger than in the hand they are. */
+export const SHOP = { wide: 1.7, sill: 0.82, back: 0.02, larger: 1.75 };
+const [WALL_HIGH, WINDOW_WIDE, WINDOW_HIGH, TOP] = [2.3, 1.36, 1.06, SHOP.sill + 1.06];
+const STRIPES = { count: 7, wide: (SHOP.wide + 0.12) / 7 };
+/** One stripe of the awning, with its round end hanging down. */
+function stripe(bench: Bench, i: number, color: Color): void {
+  const x = ((i + 0.5) / STRIPES.count - 0.5) * STRIPES.wide * STRIPES.count;
+  bench.slab([STRIPES.wide, 0.04, 0.5], color, [x, TOP - 0.03, 0.62], { tilt: 0.45 }).disc(STRIPES.wide / 2, 0.04, color, [x, TOP - 0.13, 0.845], { tilt: Math.PI / 2, sides: 9 });
+}
+/** Open, with an awning. White, so that each can have its own colour. Its back is at z = -0.4. */
+export function makeShopFront(): Promise<THREE.Mesh> {
+  const { wide, sill } = SHOP;
+  const side = (wide - WINDOW_WIDE) / 2;
+  const bench = new Bench("shop-front").slab([wide, sill - 0.06, 0.3], "#fff", [0, (sill - 0.06) / 2, 0.26], {}, 0.02).slab([wide, WALL_HIGH - TOP + 0.02, 0.3], "#fff", [0, (WALL_HIGH + TOP) / 2, 0.26], {}, 0.02);
+  for (const x of [-1, 1]) bench.slab([side, WALL_HIGH - sill, 0.3], "#fff", [x * (wide - side) / 2, (WALL_HIGH + sill) / 2 - 0.04, 0.26], {}, 0.02);
+  for (let i = 0; i < STRIPES.count; i += 2) stripe(bench, i, "#fff");
   return meshOf(bench);
 }
-/** A kettle. The driver stands at `DRIVER`. */
-export function makeEngine(): Promise<THREE.Mesh> {
-  const red = "#d5402f";
-  const bench = new Bench("kettle-engine").slab([0.44, 0.06, 0.8], PAINT.navy, [0, 0.165, -0.05], {}, 0.02);
-  for (const [z, r] of [[0.2, 0.115], [-0.06, 0.115], [-0.32, 0.085]] as const) for (const side of [-1, 1]) bench.disc(r, 0.045, PAINT.yellow, [side * 0.185, r, z], { lean: Math.PI / 2, sides: 12 }).disc(r * 0.4, 0.06, red, [side * 0.185, r, z], { lean: Math.PI / 2, sides: 8 });
-  bench.ball([0.2, 0.185, 0.205], red, [0, 0.355, 0.1], { around: 15 }).disc(0.18, 0.05, "#8c2a20", [0, 0.215, 0.1], { sides: 16 }).disc(0.115, 0.03, "#f7e6bd", [0, 0.525, 0.1], { sides: 14 }).ball(0.036, PAINT.yellow, [0, 0.565, 0.1], { around: 9 });
-  for (const x of [-0.13, -0.045, 0.045, 0.13]) bench.ball([0.022, 0.022, 0.012], "#fff", [x, 0.37 + (Math.abs(x) < 0.1 ? 0.018 : 0), 0.1 + Math.sqrt(1 - (x / 0.2) ** 2) * 0.2], { turn: x * 6, around: 7 });
-  // The spout, and what comes out of it: cotton wool on a wire.
-  bench.string([[0, 0.31, 0.26], [0, 0.36, 0.37], [0, 0.47, 0.41], [0, 0.55, 0.47]], 0.036, red, 7).disc(0.048, 0.03, PAINT.yellow, [0, 0.555, 0.472], { tilt: 0.6, sides: 12 });
-  bench.string([[0, 0.56, 0.47], [0.02, 0.66, 0.45], [0.03, 0.78, 0.36]], 0.005, "#5b4636", 6);
-  for (const [i, [x, y, z, r]] of ([[0.02, 0.68, 0.45, 0.05], [0.035, 0.76, 0.41, 0.07], [-0.02, 0.83, 0.33, 0.085]] as const).entries()) bench.add(crumb(r, i), "#fffdf6", [x, y, z]);
-  bench.add(plain(new THREE.TorusGeometry(0.17, 0.02, 5, 12, Math.PI).rotateY(Math.PI / 2)), "#3b2a20", [0, 0.5, 0.1]);
-  // A lemon for a lamp. There was one left.
-  bench.ball([0.062, 0.05, 0.05], "#ffd93b", [0, 0.25, 0.35], { around: 12 }).ball(0.017, "#ffd93b", [0.064, 0.25, 0.35], { around: 6 }).slab([0.34, 0.06, 0.035], red, [0, 0.165, 0.365], {}, 0.016);
-  for (const side of [-1, 1]) bench.slab([0.03, 0.13, 0.26], PAINT.teal, [side * 0.2, 0.25, -0.31], {}, 0.012);
-  return meshOf(bench.slab([0.41, 0.13, 0.03], PAINT.teal, [0, 0.25, -0.44], {}, 0.012));
-}
-export const DRIVER: Where = [0, 0.19, -0.29];
-/** A goose who takes it very seriously. Its eyes are at `GOOSE_EYES`. */
-export function makeDriver(): Promise<THREE.Mesh> {
-  return meshOf(new Bench("goose").ball([0.115, 0.125, 0.125], WHITE, [0, 0.12, 0], { around: 11 }).string([[0, 0.17, 0.05], [0, 0.29, 0.085], [0, 0.4, 0.06], [0, 0.5, 0.07]], 0.036, WHITE, 6)
-    .ball([0.074, 0.068, 0.082], WHITE, [0, GOOSE_EYES, 0.075], { around: 12 }).ball([0.036, 0.022, 0.06], BEAK, [0, GOOSE_EYES - 0.024, 0.165], { around: 10 })
-    .eyes([0, GOOSE_EYES + 0.004, 0.142], 0.082, 0.0135)
-    // Eyebrows, and a cap for a bigger goose.
-    .chip([0.034, 0.009, 0.01], INK, [-0.042, GOOSE_EYES + 0.03, 0.146], { lean: -0.35 }).chip([0.034, 0.009, 0.01], INK, [0.042, GOOSE_EYES + 0.03, 0.146], { lean: 0.35 })
-    .drum(0.092, 0.076, 0.06, PAINT.navy, [0, GOOSE_EYES + 0.075, 0.062], { tilt: -0.08, sides: 16 }).slab([0.12, 0.014, 0.075], "#1c2c4d", [0, GOOSE_EYES + 0.048, 0.142], { tilt: 0.16 }, 0.006).ball(0.017, PAINT.yellow, [0, GOOSE_EYES + 0.078, 0.142], { around: 8 })
-    .add(plain(new THREE.TorusGeometry(0.047, 0.02, 5, 10).rotateX(Math.PI / 2)), PAINT.red, [0, 0.31, 0.078]).slab([0.036, 0.12, 0.018], PAINT.red, [0.045, 0.255, 0.118], { lean: 0.2, tilt: 0.2 }, 0.007));
-}
-export const GOOSE_EYES = 0.55;
-
-/** Where a wheel stands: on blocks and books, so that whoever passes looks them in the face. */
-export const TRACK_TOP = 0.6;
-const PIERS = 2;
-/** Rails from z = 0 to `-length`, on whatever was in the box. */
-export function makeTrack(length: number): Promise<THREE.Mesh> {
-  const bench = new Bench("other-line");
-  const colors = [PAINT.red, PAINT.yellow, PAINT.blue, PAINT.green, PAINT.cream, PAINT.orange, PAINT.pink, PAINT.teal];
-  // Short enough to follow a bend.
-  for (let z = 0.7; z < length; z += 1.4) for (const side of [-1, 1]) bench.chip([0.034, 0.036, 1.402], "#d9a566", [side * (RAILS / 2), TRACK_TOP - 0.018, -z]);
-  for (let z = 0.6; z < length; z += 1.2) bench.chip([0.5, 0.03, 0.12], "#a9713f", [0, TRACK_TOP - 0.05, -z], { turn: Math.sin(z * 5) * 0.06 });
-  for (let i = 0; i * PIERS + 0.25 < length; i++) {
-    const heights = i % 3 ? [0.2, 0.17, 0.165] : [0.3, 0.05, 0.185];
-    let y = 0;
-    for (const [j, height] of heights.entries()) bench.chip([0.28 + ((i + j) % 3) * 0.05, height, 0.2 + ((i * 2 + j) % 3) * 0.04], colors[(i * 3 + j * 2) % colors.length]!, [Math.sin(i * 7 + j) * 0.015, (y += height) - height / 2, -i * PIERS - 0.25], { turn: Math.sin(i * 3 + j * 5) * 0.16 });
-  }
-  for (const z of [0.06, length - 0.06]) bench.slab([0.4, 0.2, 0.1], PAINT.red, [0, TRACK_TOP + 0.09, -z]);
+/** In one piece for all the shops: the boards over their windows, and what is cream or grey at each of them. */
+export function makeShopTrim(shops: readonly { name: string; x: number; z: number; turn: number }[]): Promise<THREE.Mesh> {
+  const { wide, sill } = SHOP;
+  const cream = "#fff3dc";
+  const bench = new Bench("shop-trim");
+  for (const { name, x, z, turn } of shops) bench.apart([x, 0, z], { turn }, () => {
+    bench.slab([wide + 0.08, 0.34, 0.06], cream, [0, WALL_HIGH - 0.04, 0.46]).word(name, Math.min(0.19, 1.7 / name.length), "#4a3a6a", [0, WALL_HIGH - 0.04, 0.496]);
+    bench.chip([wide - 0.24, sill - 0.32, 0.02], cream, [0, sill / 2 - 0.02, 0.415]).slab([wide + 0.06, 0.07, 0.98], cream, [0, sill - 0.035, 0.05]);
+    // The wall behind is light enough to see what stands before it.
+    bench.chip([wide - 0.1, WINDOW_HIGH + 0.1, 0.03], "#a9bcd2", [0, sill + WINDOW_HIGH / 2, -0.38]);
+    for (const side of [-1, 1]) bench.chip([0.03, WINDOW_HIGH + 0.1, 0.5], "#8fa3bd", [side * (wide / 2 - 0.1), sill + WINDOW_HIGH / 2, -0.14]);
+    for (let i = 1; i < STRIPES.count; i += 2) stripe(bench, i, cream);
+  });
   return meshOf(bench);
 }

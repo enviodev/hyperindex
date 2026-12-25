@@ -1,4 +1,3 @@
-import * as THREE from "three";
 import { smoothstep } from "../../engine/math.ts";
 import type { Person } from "../rooms/people.ts";
 import { put, turned, Workbench } from "../../world/workshop.ts";
@@ -31,12 +30,12 @@ export const breadForABlueCoin = scene({
     const { side } = stage;
     lay(shop, [0, 0, -0.62]);
     lay(loaves, [side * 0.34, SHELF, -0.4]);
-    lay(blue, [-side * 0.12, SHELF + 0.17, -0.24], { tilt: -0.12, turn: -side * 0.1 });
+    lay(blue, [-side * 0.36, SHELF + 0.17, -0.22], { tilt: -0.12, turn: -side * 0.1 });
     // Both heads follow the same thing, which goes past out here, behind whoever rides by.
     const part = time % CAR;
     const goes = smoothstep(0.4, 2.6, part) - smoothstep(3.4, 4.8, part);
     const looks = -side * (0.75 - goes * 0.6);
-    const baker: Person = { x: side * 0.02, y: 0.72, z: -0.52, size: 1.0, turn: -side * 0.1, looks, nods: -0.08, color: COATS.cream, wood: BROWN_WOOD, arms: [{ fore: 0.95, out: 0.1 }, { fore: 0.95, out: 0.1 }] };
+    const baker: Person = { x: -side * 0.04, y: 0.66, z: -0.5, size: 1.0, turn: -side * 0.1, looks, nods: -0.08, color: COATS.cream, wood: BROWN_WOOD, arms: [{ fore: 0.95, out: 0.1 }, { fore: 0.95, out: 0.1 }] };
     const buyer: Person = { x: side * 0.7, z: 0.34, size: 1.35, turn: -side * 0.75, looks: looks + side * 0.65, nods: -0.08, color: COATS.green, wood: HONEY_WOOD, arms: side > 0 ? [{ out: 0.1 }, { fore: 0.7, out: 0.35 }] : [{ fore: 0.7, out: 0.35 }, { out: 0.1 }] };
     for (const person of [baker, buyer]) stage.person(person);
     stage.pin(white, baker, [0, 0.52, 0], { turn: looks });

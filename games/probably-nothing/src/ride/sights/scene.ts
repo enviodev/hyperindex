@@ -80,7 +80,8 @@ class Scene<Parts extends Record<string, THREE.Object3D>> extends Sight {
     this.group.scale.setScalar(size);
     this.point.y = looksAt * size;
     this.stage = new Stage(host, spot.side, this.group);
-    this.show(...Object.values(parts));
+    // What hangs on another part goes where that goes.
+    this.show(...Object.values(parts).filter(({ parent }) => parent === null));
   }
   protected pose(time: number): void {
     this.plan.pose(this.stage, this.parts, time);

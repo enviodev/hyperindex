@@ -79,7 +79,7 @@ check("the wooden machine in somebody else's page is played with the keys, and l
   for (let waited = 0; waited < 60 && (await page.locator("#way.waits").count()); waited++) await game.step(1);
   const link = page.getByRole("link", { name: /railway behind this/ });
   expect({ asks: /kitten/i.test(question), leads: await link.getAttribute("href"), isOpen: await page.locator("#way.waits").count() }).toEqual({ asks: true, leads: "./", isOpen: 0 });
-}, { address: "machine.html", hands: ["mouse"] });
+}, { address: "machine.html", hands: ["mouse"], size: { width: 320, height: 180 }, pictureSeconds: 0.1 });
 
 check("a short visit: a quest done, the brake, and the first words", async (game) => {
   const player = new Player(game);

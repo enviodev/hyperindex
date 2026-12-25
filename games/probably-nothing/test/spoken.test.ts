@@ -26,6 +26,17 @@ test("nothing that anybody says is too long for the card, and no word of it is l
   });
 });
 
+/** The child built a train, somebody missed whoever rides it, and a duck shop gives tickets. */
+test("only three lines speak of the line, and the rest of what stands beside it", () => {
+  const spoken = everyRecording(answers).map(({ text }) => text);
+  const aboutTheLine = spoken.filter((text) => /\b(railways?|stations?|engines?|signals?|timetables?|platforms?|conductors?|trains?|tickets?)\b/i.test(text));
+  expect(aboutTheLine).toEqual([
+    "Years later, another shop. You give them your duck. You get a ticket.",
+    "I never saw you on the train.",
+    "So I made a train. Then somebody would come and look. And you did.",
+  ]);
+});
+
 test("the card shows one part at a time, as it is said, and goes once it is quiet", async () => {
   const talk = new Talk({ say: async () => ({ seconds: 4, stop() {} }) } as unknown as Voices);
   const written: [number, string | null][] = [];

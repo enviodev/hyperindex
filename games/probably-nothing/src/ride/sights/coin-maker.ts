@@ -4,7 +4,7 @@ import type { Grip } from "../../play/hands.ts";
 import { board, Label, PAINT, plain, put, turned, Workbench } from "../../world/workshop.ts";
 import { springs } from "../rooms/people.ts";
 import { coin, type Stamp } from "./coins.ts";
-import { ball, cutTorus, framedDog, sittingCat } from "./shapes.ts";
+import { ball, cutTorus } from "./shapes.ts";
 import { comesRound, Sight, type SightHost, type Spot } from "./sight.ts";
 
 /** Seconds from one coin to the next, and from the start of a round until it drops out. */
@@ -151,46 +151,21 @@ const madeFor = async (stamps: readonly Stamp[]): Promise<Made> => {
   return { press: machine, yours, coins };
 };
 
-/** It has made a coin of the cat. The cat has seen better coins. */
-export class CatCoin extends CoinMaker {
-  private readonly head: THREE.Group;
-  private readonly side: number;
-  static async load(host: SightHost, spot: Spot): Promise<Sight> {
-    const { body, head } = sittingCat();
-    return new CatCoin(host, spot, await madeFor(["cat"]), await body, await head);
-  }
-  private constructor(host: SightHost, spot: Spot, made: Made, body: THREE.Group, head: THREE.Group) {
-    super(host, { ...spot, x: 1.85 }, made);
-    [this.head, this.side] = [head, spot.side];
-    const cat = new THREE.Group();
-    head.position.y = 0.3;
-    cat.add(body, head);
-    cat.position.set(-spot.side * 0.78, 0, 0.75);
-    cat.scale.setScalar(1.35);
-    this.show(cat);
-  }
-  protected others(_round: number, part: number): void {
-    // It looks once, and then very much at something else.
-    const looks = smoothstep(OUT + 0.1, OUT + 0.3, part) * (1 - smoothstep(OUT + 0.6, OUT + 0.85, part));
-    const turnsAway = smoothstep(OUT + 0.6, OUT + 0.85, part) * (1 - smoothstep(EVERY - 0.25, EVERY, part));
-    this.head.rotation.set(-0.35 * turnsAway + 0.2 * looks, this.side * (0.7 * looks - 0.9 * turnsAway), 0);
-  }
-}
-
 /** Three steps, so that one doesn't stand before another. */
 const STEPS = [0.14, 0.42, 0.7] as const;
-/** Food coins: whatever is on the table gets one. */
+/** The very next day: whatever else is in the kitchen gets a coin, and the noodles are first. */
 export class FoodCoins extends CoinMaker {
   private readonly foods: readonly THREE.Group[];
   static async load(host: SightHost, spot: Spot): Promise<Sight> {
     const yam = new Workbench("yam for a coin").add("felt", ball(0.13, 0, 0.12, 0, [1.55, 0.95, 0.95], 20), "#ee7f4c").add("felt", ball(0.04, 0.2, 0.14, 0), "#c25a35");
     const lemon = new Workbench("lemon for a coin").add("felt", ball(0.13, 0, 0.13, 0, [1.25, 1, 1], 20), "#ffe04d").add("felt", ball(0.045, 0.165, 0.13, 0), "#ffe04d").add("felt", ball(0.045, -0.165, 0.13, 0), "#ffe04d").add("felt", ball(0.06, 0.05, 0.28, 0, [1.3, 0.35, 0.7]), "#5fa364");
-    const loaf = new Workbench("loaf for a coin").add("felt", ball(0.13, 0, 0.11, 0, [1.55, 0.95, 1], 20), "#d98d4a");
-    for (const x of [-0.09, 0, 0.09]) loaf.add("felt", put(board(0.03, 0.03, 0.2, 0.012), x, 0.225 - Math.abs(x) * 0.2, 0.01, { turn: 0.4 }), PAINT.cream);
+    const noodles = new Workbench("noodles for a coin").add("gloss", put(turned(0.2, 0.09, 0.15, 24, 0.02), 0, 0.08, 0), "#e2523f").add("felt", ball(0.175, 0, 0.15, 0, [1, 0.3, 1], 18), "#ffe7a8");
+    for (let i = 0; i < 5; i++) noodles.add("felt", cutTorus(0.05 + (i % 3) * 0.025, 0.014, Math.PI * 2).rotateX(Math.PI / 2 + Math.sin(i * 2) * 0.4).translate(Math.sin(i * 2.4) * 0.07, 0.2, Math.cos(i * 2.4) * 0.07), "#fff3c9");
+    for (const x of [0.02, 0.07]) noodles.add("wood", put(turned(0.012, 0.012, 0.4, 8, 0.004), x, 0.33, -0.02, { lean: -0.5 }));
     const table = new Workbench("table for food");
     for (const [i, high] of STEPS.entries()) table.add("wood", put(board(0.5, high - 0.03, 0.36, 0.05), 0, high / 2 - 0.01, (1 - i) * 0.35)).add("cloth", put(board(0.54, 0.04, 0.37, 0.018), 0, high - 0.02, (1 - i) * 0.35), "#fff3df");
-    const [stand, ...foods] = await Promise.all([table, yam, lemon, loaf].map((bench) => bench.glue()));
-    return new FoodCoins(host, spot, await madeFor(["yam", "lemon", "loaf"]), stand!, foods);
+    const [stand, ...foods] = await Promise.all([table, noodles, lemon, yam].map((bench) => bench.glue()));
+    return new FoodCoins(host, spot, await madeFor(["noodle", "lemon", "yam"]), stand!, foods);
   }
   private constructor(host: SightHost, spot: Spot, made: Made, stand: THREE.Group, foods: THREE.Group[]) {
     super(host, { ...spot, x: 1.9 }, made);
@@ -207,30 +182,6 @@ export class FoodCoins extends CoinMaker {
       const jumps = round % LYING % 3 === i ? Math.sin(clamp((part - OUT - 0.1) / 0.5, 0, 1) * Math.PI) : 0;
       food.position.y = STEPS[i]! + jumps * 0.24;
       food.scale.set(1 - jumps * 0.08, 1 + jumps * 0.12, 1 - jumps * 0.08);
-    }
-  }
-}
-
-/** Three famous pictures of a dog wait for theirs. The last has kept its hat on. */
-export class DogCoins extends CoinMaker {
-  private readonly dogs: readonly THREE.Group[];
-  static async load(host: SightHost, spot: Spot): Promise<Sight> {
-    const [made, ...dogs] = await Promise.all([madeFor(["dog", "dog", "dogInAHat"]), framedDog("#f7cf7a"), framedDog("#8fd6b0"), framedDog("#8dbdf5", "#ff9fc0")]);
-    return new DogCoins(host, spot, made, dogs);
-  }
-  private constructor(host: SightHost, spot: Spot, made: Made, dogs: THREE.Group[]) {
-    super(host, { ...spot, x: 1.4, into: 8.6 }, made);
-    this.dogs = dogs;
-    for (const [i, dog] of dogs.entries()) dog.position.set(spot.side * (0.62 + i * 0.36), 0, 1.1 + i * 1.05);
-    for (const dog of dogs) dog.scale.setScalar(0.86);
-    this.show(...dogs);
-  }
-  protected others(round: number, part: number): void {
-    for (const [i, dog] of this.dogs.entries()) {
-      const isServed = round % LYING % 3 === i;
-      const hops = Math.abs(Math.sin(clamp((part - OUT - (isServed ? 0.1 : 0.9 + i * 0.12)) / (isServed ? 0.9 : 0.35), 0, 1) * Math.PI * (isServed ? 2 : 1)));
-      dog.position.y = hops * (isServed ? 0.2 : 0.07);
-      dog.rotation.z = Math.sin(clamp((part - OUT) / 1.2, 0, 1) * Math.PI * 2) * (isServed ? 0.08 : 0.03);
     }
   }
 }

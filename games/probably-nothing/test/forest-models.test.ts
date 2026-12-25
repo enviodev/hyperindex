@@ -101,6 +101,24 @@ describe("the forest outside", { timeout: 120_000 }, () => {
     expect({ standsClose: mean("model") > 0.5, seldomFar: mean("haze") < 0.45 }).toEqual({ standsClose: true, seldomFar: true });
   });
 
+  test("leaves no place where every hole looks far away, whatever the place is built of", () => {
+    /** The most that was measured: 0.52 for all holes of a place, in the cut-outs, and 0.84 for one hole, in the bank. */
+    const FAR = { place: 0.55, hole: 0.87 };
+    const tooFar = (Object.keys(STYLES) as StyleId[]).flatMap((style) => {
+      const gardens = plantAll(holesOf(style, 6));
+      const far = [...gardens.keys()].filter(({ side }) => side === 1 || side === -1).map((hole) => {
+        const reached = looksThrough(hole, gardens);
+        return { hole, share: reached.filter((one) => one === "haze").length / reached.length };
+      });
+      const mean = far.reduce((sum, { share }) => sum + share, 0) / far.length;
+      return [
+        ...(mean > FAR.place ? [`${style}: ${Math.round(mean * 100)}% of the looks out go on into the haze`] : []),
+        ...far.filter(({ share }) => share > FAR.hole).map(({ hole, share }) => `${style}: ${Math.round(share * 100)}% of the looks through the hole at ${hole.x.toFixed(1)}, ${hole.y.toFixed(1)}, ${hole.z.toFixed(1)}`),
+      ];
+    });
+    expect(tooFar).toEqual([]);
+  });
+
   test("leaves the middle of the light free", () => {
     const blocked = STYLES_SEEN.flatMap((style) => {
       const gardens = plantAll(holesOf(style, 6));

@@ -76,7 +76,7 @@ async function rideOf(look: "merge" | "letters" | "kitties" | "defi" | "head" | 
   return { ride, said, told, seen, grips, toIt, roll, go };
 }
 
-test.each([["merge", 22, "twins"], ["letters", 11, "doorman"], ["kitties", 27, "cats"], ["defi", 16, "yams"], ["head", 15, "robot"], ["locks", 2, "snooze"]] as const)("in %s the first go is answered with a warning, and only the second brings it down", async (look, hall, card) => {
+test.each([["merge", 22, "twins"], ["letters", 11, "doorman"], ["kitties", 27, "cats"], ["defi", 31, "yams"], ["head", 15, "robot"], ["locks", 2, "snooze"]] as const)("in %s the first go is answered with a warning, and only the second brings it down", async (look, hall, card) => {
   const { ride, said, seen, roll, go } = await rideOf(look, hall);
   while (ride.z > -(hall + 0.1) * HALL_LENGTH) await roll(DT);
   const states: object[] = [];
@@ -105,7 +105,7 @@ test.each([["merge", 22, "twins"], ["letters", 11, "doorman"], ["kitties", 27, "
   });
 });
 
-test.each([["merge", 22], ["letters", 11], ["kitties", 27], ["defi", 16], ["head", 15], ["locks", 2]] as const)("whoever leaves it alone rolls past in %s, and whoever stops at one is let go again", async (look, hall) => {
+test.each([["merge", 22], ["letters", 11], ["kitties", 27], ["defi", 31], ["head", 15], ["locks", 2]] as const)("whoever leaves it alone rolls past in %s, and whoever stops at one is let go again", async (look, hall) => {
   const [kind, curious] = [await rideOf(look, hall), await rideOf(look, hall)];
   await kind.roll(16);
   while (curious.ride.z > -(hall + 0.1) * HALL_LENGTH) await curious.roll(DT);
@@ -116,19 +116,19 @@ test.each([["merge", 22], ["letters", 11], ["kitties", 27], ["defi", 16], ["head
   expect([end(kind), end(curious)]).toEqual([untouched, untouched]);
 });
 
-test.each([["merge", 22], ["letters", 11], ["kitties", 27], ["defi", 16], ["head", 15], ["locks", 2]] as const)("in %s nobody can begin once they are nearly past it, or it would come down behind them", async (look, hall) => {
+test.each([["merge", 22], ["letters", 11], ["kitties", 27], ["defi", 31], ["head", 15], ["locks", 2]] as const)("in %s nobody can begin once they are nearly past it, or it would come down behind them", async (look, hall) => {
   const { seen, toIt, roll, go } = await rideOf(look, hall);
   while (toIt() > 1.4) await roll(DT);
   expect([await go(), seen]).toEqual([false, { falling: [], down: [] }]);
 });
 
-test.each([["kitties", 27], ["defi", 16]] as const)("in %s it is offered once it can be made out, and then moves a little by itself, once", async (look, hall) => {
+test.each([["kitties", 27], ["defi", 31]] as const)("in %s it is offered once it can be made out, and then moves a little by itself, once", async (look, hall) => {
   const { told, roll } = await rideOf(look, hall);
   await roll(16);
   expect(told).toEqual([{ says: 31 }, { stirs: 14 }]);
 });
 
-test.each([["merge", 22], ["letters", 11], ["kitties", 27], ["defi", 16], ["head", 15], ["locks", 2]] as const)("nothing that falls in %s switches a light on or off, or every shader would be compiled again", async (look, hall) => {
+test.each([["merge", 22], ["letters", 11], ["kitties", 27], ["defi", 31], ["head", 15], ["locks", 2]] as const)("nothing that falls in %s switches a light on or off, or every shader would be compiled again", async (look, hall) => {
   const { ride, seen, roll, go } = await rideOf(look, hall);
   const counts = new Set<number>();
   const count = () => {

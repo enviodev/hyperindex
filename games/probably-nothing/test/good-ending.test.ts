@@ -6,6 +6,7 @@ import { PEOPLE } from "../src/ride/den-people.ts";
 import { goOf, shotAt } from "../src/ride/good-ending/film.ts";
 import { KnockItDown } from "../src/ride/good-ending/knock-it-down.ts";
 import { BLOCK, BLOCKS, placeBlock, TOWERS } from "../src/ride/good-ending/nine-towers.ts";
+import { TorchGoesOver } from "../src/ride/good-ending/torch-goes-over.ts";
 import type { Ride } from "../src/ride/ride.ts";
 import { MORNING } from "../src/story/script.ts";
 import { paperOnly } from "./paper-only.ts";
@@ -91,3 +92,36 @@ test("it comes down as often as somebody lets go of the ball, the row of boxes s
     still: { said: FIRST, goes: 1, seconds: 21, hasLeant: false, stands: true },
   });
 }, 60_000);
+
+/** What is said once a hand is held out, and whether the light is in it by then. */
+async function handedOver({ gives, lever = Infinity }: { gives: boolean; lever?: number }) {
+  vi.useFakeTimers();
+  const torch = await TorchGoesOver.load(false);
+  const said: string[] = [];
+  const grips: Extract<Grip, { verb: "press" }>[] = [];
+  let share = 0;
+  const cart = { aimsAt: null, handTo: (_: THREE.Object3D, part: number) => void (share = part), wagon: { body: new THREE.Group(), lamp: new THREE.Group() } };
+  const talk = { hush: () => {}, say: async (lines: readonly (readonly [string, string])[]) => void said.push(...lines.map(([, text]) => text)) };
+  const audio = new Proxy({}, { get: () => () => {} });
+  const ride = { scene: new THREE.Scene(), cart, hands: { add: (grip: (typeof grips)[number]) => grips.push(grip), breathing: [] as Grip[] }, onLever: null as (() => void) | null, glanceAt: null, services: { audio, talk } };
+  torch.addTo(ride as unknown as Ride, 0);
+  let [isOver, seconds] = [false, 0];
+  void torch.play(ride as unknown as Ride).then(() => (isOver = true));
+  for (; !isOver && seconds < 100; seconds += DT) {
+    if (seconds >= lever) ride.onLever?.();
+    if (gives && grips[0]!.enabled) grips[0]!.onPress();
+    torch.update(ride as unknown as Ride, DT);
+    await vi.advanceTimersByTimeAsync(DT * 1000);
+  }
+  torch.dispose();
+  vi.useRealTimers();
+  return { said, share, seconds: Math.round(seconds), isLeftAlone: ride.onLever === null && ride.hands.breathing.length === 0 && !grips[0]!.enabled };
+}
+test("somebody tall takes the torch, or has one on their phone, and the last words are the same", async () => {
+  const text = (id: keyof typeof MORNING.torch) => MORNING.torch[id].map(([, line]) => line);
+  expect({ given: await handedOver({ gives: true }), kept: await handedOver({ gives: false }), lever: await handedOver({ gives: false, lever: 4 }) }).toEqual({
+    given: { said: [...text("came"), ...text("duck"), ...text("last")], share: 1, seconds: 7, isLeftAlone: true },
+    kept: { said: [...text("came"), ...text("keep"), ...text("last")], share: 0, seconds: 13, isLeftAlone: true },
+    lever: { said: [...text("came")], share: 0, seconds: 4, isLeftAlone: true },
+  });
+});

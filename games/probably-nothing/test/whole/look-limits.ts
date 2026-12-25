@@ -9,8 +9,8 @@ export const LOOK_LIMITS = {
   /** How sharp the pictures are that show a fault. */
   proofs: 0.5,
   words: {
-    /** Pixels that the largest letters on a sign have when it is seen best. The browser's own text is 16. */
-    sign: 16,
+    /** Pixels that the largest letters on a sign have when it is seen best. The browser's own text is 16, and the smallest of 60 history tags that could be read had 14.8. */
+    sign: 14,
     /** Pixels of the letters of what is being said: 46 of 1080, as the Game Accessibility Guidelines ask, or 25 on a phone. Half a pixel is lost in counting. */
     spoken: { mouse: 30, touch: 24.5 } satisfies Record<Hand, number>,
     /** The share of a sign that something may hang over, a leaf for instance, where it is seen best. */
@@ -35,8 +35,9 @@ export const LOOK_LIMITS = {
 };
 
 /** What is where it is on purpose. `why` is for whoever asks. */
-export const ON_PURPOSE: readonly { what: Misplaced["what"]; thing: RegExp; why: string }[] = [
+export const ON_PURPOSE: readonly { what: Misplaced["what"]; thing: RegExp; /** The only places where it is, as "genesis 7": in others it is a fault. */ halls?: readonly string[]; why: string }[] = [
   { what: "floats", thing: /^lampBulb$/, why: "Hangs inside of its shade, which hides the wire." },
+  { what: "floats", thing: /ride's sights/, halls: ["genesis 7", "dao 21", "dao 23"], why: "A pencil that writes by itself." },
   { what: "floats", thing: /^date card$/, why: "Stands a hand's breadth before the arch, or its turned end would be in the wood. Nobody sees it from the side." },
 ];
 

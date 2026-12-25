@@ -20,6 +20,8 @@ export interface Opening {
   seed?: number;
   /** One picture of so many is really drawn. Without a graphics card, drawing is nearly all the time that a check takes. */
   drawOneOf?: number;
+  /** Seconds of the game from one picture to the next. More for a page without the probe, which draws every one of them. */
+  pictureSeconds?: number;
 }
 /** Something wrong, in words for somebody who hasn't read the check. */
 export interface Finding {
@@ -80,6 +82,7 @@ export class WholeGame {
   private readonly folder: string;
   private readonly asked = new Set<object>();
   private readonly drawOneOf: number;
+  private readonly pictureSeconds: number;
   private pictures = 0;
   private pointer: Spot = { x: 0, y: 0 };
   private spoken = 0;
@@ -89,21 +92,25 @@ export class WholeGame {
 
   static async open(browser: Browser, { origin, folder, hand, opening = {} }: { origin: string; folder: string; hand: Hand; opening?: Opening }): Promise<WholeGame> {
     await waitForMemory();
-    const { address = "", save, size = SIZES[hand], sharpness = 0.5, seed = 1, drawOneOf = 10 } = opening;
+    const { address = "", save, size = SIZES[hand], sharpness = 0.5, seed = 1, drawOneOf = 10, pictureSeconds = PICTURE } = opening;
     mkdirSync(folder, { recursive: true });
     writeFileSync(join(folder, "log.txt"), "");
     const context = await browser.newContext({ viewport: size, deviceScaleFactor: sharpness, hasTouch: hand === "touch", isMobile: hand === "touch" });
     const page = await context.newPage();
-    const game = new WholeGame({ origin, page, context, touchscreen: await context.newCDPSession(page), folder, hand, size, drawOneOf });
+    const game = new WholeGame({ origin, page, context, touchscreen: await context.newCDPSession(page), folder, hand, size, drawOneOf, pictureSeconds });
     game.watch(origin);
     await page.addInitScript(takeOverTheClock, { seed, startsAt: STARTS_AT });
     await page.addInitScript(rememberLettering);
-    if (save) await page.addInitScript(({ key, save }) => void (localStorage.getItem(key) ?? localStorage.setItem(key, save)), { key: SAVE_KEY, save: JSON.stringify(save) });
+    // The empty page before the first one has no storage at all.
+    if (save) await page.addInitScript(({ key, save }) => {
+      if (origin !== "null" && localStorage.getItem(key) === null) localStorage.setItem(key, save);
+    }, { key: SAVE_KEY, save: JSON.stringify(save) });
     await game.goTo(address);
     return game;
   }
-  private constructor({ origin, page, context, touchscreen, folder, hand, size, drawOneOf }: { origin: string; page: Page; context: BrowserContext; touchscreen: CDPSession; folder: string; hand: Hand; size: { width: number; height: number }; drawOneOf: number }) {
+  private constructor({ origin, page, context, touchscreen, folder, hand, size, drawOneOf, pictureSeconds }: { origin: string; page: Page; context: BrowserContext; touchscreen: CDPSession; folder: string; hand: Hand; size: { width: number; height: number }; drawOneOf: number; pictureSeconds: number }) {
     this.origin = origin;
+    this.pictureSeconds = pictureSeconds;
     [this.page, this.context, this.touchscreen, this.folder, this.hand, this.size, this.drawOneOf] = [page, context, touchscreen, folder, hand, size, drawOneOf];
   }
   /** Another address of the game, or the same one again. What the browser keeps, it still has. */
@@ -128,6 +135,8 @@ export class WholeGame {
   private watch(origin: string): void {
     const { page, asked } = this;
     const report = (wrong: string) => {
+      // What breaks in every picture is told once.
+      if (this.findings.some((before) => before.wrong === wrong)) return;
       this.log(`WRONG ${wrong}`);
       this.findings.push({ wrong, where: this.lastSeen, second: this.lastSecond, picture: null });
     };
@@ -176,14 +185,14 @@ export class WholeGame {
   }
   /** The game goes on by so many seconds of its own. */
   async step(seconds: number): Promise<void> {
-    for (let left = Math.max(1, Math.round(seconds / PICTURE)); left > 0; ) {
+    for (let left = Math.max(1, Math.round(seconds / this.pictureSeconds)); left > 0; ) {
       await this.arrived();
       // What the page fetches as code can't be waited for in there, so not much happens between two looks at that.
       const pictures = Math.min(left, 5);
       await this.page.evaluate(async ({ pictures, seconds, every }) => {
         window.wholeProbe?.drawOneOf(every);
         await window.wholeClock.step(pictures, seconds);
-      }, { pictures, seconds: PICTURE, every: this.drawOneOf });
+      }, { pictures, seconds: this.pictureSeconds, every: this.drawOneOf });
       left -= pictures;
     }
     await this.arrived();
@@ -310,12 +319,16 @@ export class WholeGame {
   }
   /** Presses what is a button of the page, on the first screen or on a card, once it can be pressed. */
   async pressButton(name: string | RegExp): Promise<void> {
-    const button = this.page.getByRole("button", { name });
+    const whole = this.page.getByRole("button", { name, exact: true });
+    const part = this.page.getByRole("button", { name });
     let box: Awaited<ReturnType<Locator["boundingBox"]>> = null;
+    let button = whole;
     for (let waited = 0; ; waited += 0.2) {
+      // "Back" is also in "Welcome back".
+      button = (await whole.count()) === 1 ? whole : part;
       box = (await button.count()) === 1 && (await button.isEnabled()) ? await button.boundingBox() : null;
       if (box) break;
-      if (waited >= PATIENCE.until) throw new Error(`In ${PATIENCE.until} s there was no button "${name}" to press. There are: ${(await this.page.getByRole("button").allTextContents()).join(", ") || "none"}.`);
+      if (waited >= PATIENCE.until) throw new Error(`In ${PATIENCE.until} s there was no button "${name}" to press. There are: ${(await this.page.getByRole("button").evaluateAll((buttons) => buttons.map((one) => one.getAttribute("aria-label") ?? one.textContent))).join(", ") || "none"}.`);
       await this.step(0.2);
     }
     const middle = { x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height / 2) };

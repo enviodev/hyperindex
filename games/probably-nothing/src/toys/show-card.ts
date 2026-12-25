@@ -31,7 +31,7 @@ const LAYOUT = {
 } as const satisfies Record<CardShape, object>;
 const LINE = 0.94;
 
-/** The card of a load of the other train, with whatever is said of it in small print. */
+/** The card of something in a shop window, with whatever is said of it in small print. */
 export async function showCardOf({ id, card, nod }: Plaything, { shape, address, draw, smallPrint }: { shape: CardShape; address: string; draw: (sheet: Sheet) => void; smallPrint: string }): Promise<ShownCard> {
   // The straight ones are so thin that the grain of the paper eats them.
   const [heading, told] = [card.title, card.story].map((words) => words.replaceAll("'", "’")) as [string, string];

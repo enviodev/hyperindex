@@ -40,19 +40,19 @@ check("a forgotten toy is taken, looked at, put back, taken again and kept", asy
   await player.pressDrawn("Keep it");
   const kept = await player.until("the wagon going on", ({ wagon, buttons }) => buttons.length === 0 && (wagon?.speed ?? 0) > 1, there);
   expect({ stoodMeanwhile: held.wagon!.speed, unreadable, whenPutBack: back.saved.toys, whenKept: kept.saved.toys, isStillThere: kept.things.some(({ id }) => id === "lying-sock") }).toEqual({ stoodMeanwhile: 0, unreadable: [], whenPutBack: [], whenKept: ["sock"], isStillThere: false });
-}, { save: savedAtHall("genesis", 13), drawOneOf: 60 });
+}, { save: savedAtHall("locks", 12), drawOneOf: 60 });
 
-check("something is taken off the other train and put back", async (game) => {
+check("something is taken out of a shop window and put back", async (game) => {
   const player = new Player(game);
   await player.start();
-  const passing = await player.until("the other train beside the line", ({ things }) => things.some(({ id, isInPicture }) => id.startsWith("load-") && isInPicture), { seconds: 60 });
-  const { id } = passing.things.find(({ id, isInPicture }) => id.startsWith("load-") && isInPicture)!;
+  const passing = await player.until("a shop beside the line", ({ things }) => things.some(({ id, isInPicture }) => id.startsWith("shop-") && isInPicture), { seconds: 60 });
+  const { id } = passing.things.find(({ id, isInPicture }) => id.startsWith("shop-") && isInPicture)!;
   await game.press(id);
-  const inHand = await player.until("the tags beside what was taken", ({ things }) => things.some(({ id }) => id === "load-tag-0"));
-  await game.picture("off the other train");
-  await game.press("load-tag-0");
-  await player.until("it back on its wagon", ({ things, wagon }) => !things.some(({ id }) => id.startsWith("load-tag")) && (wagon?.speed ?? 0) > 0.5);
-  const past = await player.until("the hall behind the other train", ({ hall }) => hall! >= 12, { seconds: 90 });
+  const inHand = await player.until("the tags beside what was taken", ({ things }) => things.some(({ id }) => id === "shop-tag-0"));
+  await game.picture("out of the shop window");
+  await game.press("shop-tag-0");
+  await player.until("it back in its window", ({ things, wagon }) => !things.some(({ id }) => id.startsWith("shop-tag")) && (wagon?.speed ?? 0) > 0.5);
+  const past = await player.until("the hall behind the street", ({ hall }) => hall! >= 12, { seconds: 90 });
   expect({ firstSeenIn: passing.hall! >= 6 && passing.hall! <= 10, stoodMeanwhile: inHand.wagon!.speed < 0.3, ride: past.ride }).toEqual({ firstSeenIn: true, stoodMeanwhile: true, ride: "head" });
 }, { save: savedAtHall("head", 8), drawOneOf: 60 });
 

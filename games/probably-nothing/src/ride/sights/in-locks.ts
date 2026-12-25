@@ -1,4 +1,4 @@
 import type { SightList } from "./list.ts";
-import { LITTLE_RAILWAY_HALLS, LittleRailway } from "./little-railway.ts";
+import { twelveWords } from "./twelve-words.ts";
 
-export const locks: SightList = { sights: [{ hall: 5, side: 1, load: LittleRailway.load, halls: LITTLE_RAILWAY_HALLS }] };
+export const locks: SightList = { sights: [{ hall: 10, side: -1, load: twelveWords }] };

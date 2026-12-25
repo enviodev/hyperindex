@@ -5,7 +5,7 @@ import { FORKS } from "../src/collapse/forks.ts";
 import type { Grip } from "../src/play/hands.ts";
 import { jobsFor } from "../src/play/jobs/index.ts";
 import { type LittleHost, littleHall, loadLittleThing } from "../src/play/little-things.ts";
-import { OTHER_LINE } from "../src/ride/other-train.ts";
+import { STREET } from "../src/ride/street.ts";
 import { roomHalls } from "../src/ride/rooms/index.ts";
 import { TOYS } from "../src/toys/toys.ts";
 import { STORY } from "../src/story/script.ts";
@@ -13,7 +13,7 @@ import { HALL_LENGTH } from "../src/world/hall-light.ts";
 import { STYLES } from "../src/world/looks.ts";
 import { paperOnly } from "./paper-only.ts";
 
-const RIDES = { genesis: STYLES.nursery, kitties: STYLES.wool, jpegs: STYLES.theatre, merge: STYLES.winter, head: STYLES.unfinished } as const;
+const RIDES = { genesis: STYLES.nursery, kitties: STYLES.wool, merge: STYLES.winter, head: STYLES.unfinished } as const;
 type Look = keyof typeof RIDES;
 const LOOKS = Object.keys(RIDES) as Look[];
 beforeEach(paperOnly);
@@ -57,7 +57,7 @@ test("each has a hall that nobody else wants", () => {
     ...TOYS.flatMap(({ at }) => ("ride" in at && at.ride === look && at.hall === hall ? ["toy"] : [])),
     ...STORY[look].ride.flatMap((said) => (said.hall === hall ? ["line"] : [])),
     ...(roomHalls(look).includes(hall) ? ["room"] : []),
-    ...(look === "head" && hall >= OTHER_LINE[0] && hall <= OTHER_LINE[1] ? ["the other train"] : []),
+    ...(look === "head" && hall >= STREET[0] && hall <= STREET[1] ? ["the street"] : []),
     ...RIDES[look].keptBays(hall).map(() => "sign"),
   ];
   expect({ wanted: LOOKS.flatMap((look) => wanted(look, littleHall(look)!)), quiet: ["peg", "halt", "weekend"].map(littleHall) }).toEqual({ wanted: [], quiet: [null, null, null] });

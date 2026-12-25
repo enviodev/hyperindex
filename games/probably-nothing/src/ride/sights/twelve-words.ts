@@ -1,4 +1,3 @@
-import * as THREE from "three";
 import { smoothstep } from "../../engine/math.ts";
 import { FONTS } from "../../engine/text.ts";
 import type { Person } from "../rooms/people.ts";
@@ -48,10 +47,10 @@ export const twelveWords = scene({
     lay(bird, [0.5, jolt, 0.12], { turn: -0.75 + shut * 0.75, tilt: says * 0.04 }, PIGEON);
     lay(head, [0, PIGEON_NECK, says * 0.03], { lean: 0.12 + says * 0.08, turn: 0.1 });
     lay(wing, [-0.3, 0.52, 0.02], { lean: -1.15 - says * 0.12, tilt: -0.2 });
-    lay(sign, [0.86, 0.38 + jolt, 0.3], { turn: -0.12, lean: -0.08 + says * 0.03 }, 1.0);
-    lay(gift, [0.02, 0.5 + jolt * 1.3 + says * 0.015, 0.38], { turn: 0.15 });
+    lay(sign, [0.98, 0.3 + jolt, 0.22], { turn: -0.12, lean: -0.08 + says * 0.03 }, 1.0);
+    lay(gift, [0.0, 0.42 + jolt * 1.3 + says * 0.015, 0.38], { turn: 0.15 });
   },
   sounds: (audio, before, time) => {
-    if (comesRound(before, time, SHUTS + 0.2, ASKS)) audio.tock(0.6);
+    if (comesRound(before, time, SHUTS + 0.2, ASKS)) audio.tock(0, 0.6);
   },
 });

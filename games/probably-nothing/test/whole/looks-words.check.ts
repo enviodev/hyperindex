@@ -8,6 +8,8 @@ import type { Sign } from "./look-probe.ts";
 const { words } = LOOK_LIMITS;
 /** Shares of the picture where the pointer is, and so the way that the head turns. */
 const LOOKS = [0.5, 0.03, 0.97];
+/** Words that are a pattern, as on a tape. */
+const PATTERN = /^(.{4,}?)( \1){2}/;
 /** Seen well is all of it, uncovered and large. The better of two views of a sign is the one with more of that. */
 const howWell = ({ largest, leans, outside, covered }: Sign): number => (outside === 0 ? 1 : 0.4 * (1 - outside)) * (1 - covered) * Math.min(1, (largest * leans) / words.sign);
 
@@ -15,6 +17,7 @@ for (const ride of LOOKED_AT) {
   check(`what is written can be read in the ride ${ride}`, async (game) => {
     const { width, height } = game.size;
     const halls = await boardRide(game);
+    /** By its text: a book that stands on forty shelves has to be readable on one of them. */
     const best = new Map<string, { sign: Sign; from: number; look: number }>();
     const told = new Set<string>();
     const fingers = new Fingers(game);
@@ -29,8 +32,10 @@ for (const ride of LOOKED_AT) {
         for (const wrong of fingers.look(seen)) await game.found(wrong.words, wrong.at);
         const signs = await game.page.evaluate((least) => window.wholeLooks!.signs(least), words.sign);
         for (const sign of signs.filter(({ isAboard }) => !isAboard)) {
-          const before = best.get(sign.id);
-          if (!before || howWell(sign) > howWell(before.sign)) best.set(sign.id, { sign, from, look });
+          // Never in the picture at all is what only a story brings there.
+          if (sign.outside === 1 || PATTERN.test(sign.text)) continue;
+          const before = best.get(sign.text);
+          if (!before || howWell(sign) > howWell(before.sign)) best.set(sign.text, { sign, from, look });
         }
         const card = saying && signs.find(({ isSpoken }) => isSpoken);
         if (!card || told.has(card.text)) continue;

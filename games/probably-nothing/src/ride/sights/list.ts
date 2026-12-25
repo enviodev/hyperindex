@@ -5,6 +5,5 @@ import type { Sight, SightHost, Spot } from "./sight.ts";
 export interface SightList {
   /** What its people have on or in their hands, besides themselves. */
   wears?: readonly BodyId[];
-  /** `halls` is how many it needs, if more than one. */
-  sights: readonly (Spot & { load: (host: SightHost, spot: Spot) => Promise<Sight>; halls?: number })[];
+  sights: readonly (Spot & { load: (host: SightHost, spot: Spot) => Promise<Sight> })[];
 }

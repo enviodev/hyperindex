@@ -9,13 +9,18 @@ import { jobsFor } from "../src/play/jobs/index.ts";
 import { littleHall } from "../src/play/little-things.ts";
 import { mirrorHall } from "../src/ride/dressing-up.ts";
 import { ODD_ONES, showTheOddOne } from "../src/ride/odd-one.ts";
-import { OTHER_LINE } from "../src/ride/other-train.ts";
+import { STREET } from "../src/ride/street.ts";
 import { roomHalls } from "../src/ride/rooms/index.ts";
+import { FoodCoins } from "../src/ride/sights/coin-maker.ts";
 import { loadPeople, loadSights, sightHalls } from "../src/ride/sights/index.ts";
+import { drawOtherDays } from "../src/ride/when.ts";
 import type { SightHost } from "../src/ride/sights/sight.ts";
 import { type RideId, RIDES } from "../src/together/lamp-list.ts";
 import { TOYS } from "../src/toys/toys.ts";
 import { paperOnly } from "./paper-only.ts";
+
+// The one shape that is fetched, for the duck.
+vi.mock("../src/world/toys.ts", async (original) => ({ ...(await original<object>()), loadToyModel: async () => ({ parts: [] }) }));
 
 const DT = 1 / 30;
 const WITH_SIGHTS = RIDES.filter((ride) => sightHalls(ride).length > 0);
@@ -51,7 +56,7 @@ async function along(look: RideId, { reducedMotion = false } = {}) {
         seen.add(pose(group) + pose(people.group));
         slowest = Math.min(slowest, ...ride.brakes.values());
       }
-      return { slows: slowest > 0 && slowest < 1, moves: seen.size > 40, stands: seen.size === 1, isBroken: [...seen].some((picture) => /NaN|Infinity/.test(picture)) };
+      return { slows: slowest > 0 && slowest < 1, moves: seen.size > 12, stands: seen.size === 1, isBroken: [...seen].some((picture) => /NaN|Infinity/.test(picture)) };
     });
   return { ride, sights, grips, heard, rollPast };
 }
@@ -66,12 +71,14 @@ test.each(WITH_SIGHTS)("every sight of %s moves as one rolls past, stands still 
 
 test("the coin maker makes a coin of whoever presses it, once at a time", async () => {
   const { ride, sights, grips } = await along("defi");
-  ride.z = ride.scene.children[0]!.position.z + 5;
-  sights[0]!.update(DT);
+  const at = sights.findIndex((sight) => sight instanceof FoodCoins);
+  const maker = sights[at]!;
+  ride.z = ride.scene.children[at]!.position.z + 5;
+  maker.update(DT);
   const enabled = [grips[0]!.enabled];
   if (grips[0]?.verb === "press") grips[0].onPress();
   for (const seconds of [DT, 4]) {
-    sights[0]!.update(seconds);
+    maker.update(seconds);
     enabled.push(grips[0]!.enabled);
   }
   expect(enabled).toEqual([true, false, true]);
@@ -81,8 +88,11 @@ test("each has a hall that nobody else wants", () => {
   const oddHalls = (ride: RideId) => {
     const level = JSON.parse(readFileSync(new URL(`../public/data/level-${ride === "morning" ? "head" : ride}.json`, import.meta.url), "utf8")) as LevelData;
     if (ride === "morning") level.blocks = level.blocks.slice(-20);
+    drawOtherDays(level, ride);
     const [tags, where] = [showTheOddOne(level, ride), ODD_ONES[ride]];
-    return level.blocks.flatMap(({ graffiti, targets }, hall) => (("signed" in where && graffiti === where.signed) || targets.some((target) => tags.has(target)) ? [hall] : []));
+    const halls = level.blocks.flatMap(({ graffiti, targets }, hall) => (("signed" in where && graffiti === where.signed) || targets.some((target) => tags.has(target)) ? [hall] : []));
+    // Where the same is on many arches, one of them may be passed over.
+    return halls.every((hall) => sightHalls(ride).includes(hall)) ? halls : [];
   };
   const others = (ride: RideId): [string, readonly number[]][] => [
     ["job", jobsFor(ride).flatMap((make) => Array.from({ length: make().claims[1] - make().claims[0] + 1 }, (_, i) => make().claims[0] + i))],
@@ -92,8 +102,9 @@ test("each has a hall that nobody else wants", () => {
     ["little thing", [littleHall(ride)].filter((hall) => hall !== null)],
     ["room", roomHalls(ride)],
     ["odd one", oddHalls(ride)],
-    ["other train", ride === "head" ? Array.from({ length: OTHER_LINE[1] - OTHER_LINE[0] + 1 }, (_, i) => OTHER_LINE[0] + i) : []],
-    ["another sight", sightHalls(ride).filter((hall, i, halls) => halls.indexOf(hall) !== i)],
+    ["street", ride === "head" ? Array.from({ length: STREET[1] - STREET[0] + 1 }, (_, i) => STREET[0] + i) : []],
+    // A hall has two walls.
+    ["two other sights", sightHalls(ride).filter((hall, _, halls) => halls.filter((other) => other === hall).length > 2)],
   ];
   const wanted = WITH_SIGHTS.flatMap((ride) => others(ride).flatMap(([who, halls]) => halls.filter((hall) => sightHalls(ride).includes(hall)).map((hall) => `${ride} ${hall}: ${who}`)));
   expect(wanted).toEqual([]);

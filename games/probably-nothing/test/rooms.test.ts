@@ -69,29 +69,29 @@ test("a paint covers a hall slowly, and one colour never turns into another with
 });
 
 test.each([["at its own pace", {}], ["in the fast gear", { fast: true }], ["while somebody talks", { talks: true }], ["without any motion", { reducedMotion: true }]] as const)("%s, the market is red and then green, and nothing is left of it a little later", async (_, how) => {
-  const { rollTo, left } = await rideOf("defi", 19, how);
-  const { isSlow, full } = rollTo(27);
-  expect({ isSlow, red: full[23], green: full[24]?.slice(-7), left: left() }).toEqual({ isSlow: true, red: "#e0423a", green: "#66dc7e", left: { painted: [], brakes: 0, music: "music 1" } });
+  const { rollTo, left } = await rideOf("defi", 5, how);
+  const { isSlow, full } = rollTo(13);
+  expect({ isSlow, red: full[9], green: full[10]?.slice(-7), left: left() }).toEqual({ isSlow: true, red: "#e0423a", green: "#66dc7e", left: { painted: [], brakes: 0, music: "music 1" } });
 });
 
 test.each([["at its own pace", {}], ["in the fast gear", { fast: true }], ["without any motion", { reducedMotion: true }]] as const)("%s, one toy and one gardener are ahead, the same two in both halls and never four of them", async (_, how) => {
-  const { ride, rollTo } = await rideOf("defi", 23, how);
+  const { ride, rollTo } = await rideOf("defi", 9, how);
   const draw = vi.spyOn(People.prototype, "draw");
   const seen = new Set<string>();
-  for (let hall = 23.05; hall < 24.6; hall += 0.05) {
+  for (let hall = 9.05; hall < 10.6; hall += 0.05) {
     draw.mockClear();
     rollTo(hall);
     const last = draw.mock.calls.slice(-4).map(([person]) => person).filter(({ z }) => z < ride.z);
     seen.add([...new Set(last.map(({ x, z }) => `${x < 0 ? "gardener" : "toy"} ${Math.floor(-z / HALL_LENGTH)}`))].sort().join(", "));
   }
-  expect([...seen]).toEqual(["gardener 23, toy 23", "gardener 24, toy 24"]);
+  expect([...seen]).toEqual(["gardener 9, toy 9", "gardener 10, toy 10"]);
 });
 
 test("whoever skips ahead leaves no brake, no silence and no paint behind", async () => {
-  const { ride, rollTo, left } = await rideOf("defi", 22);
-  rollTo(23.6);
-  ride.z = -30 * HALL_LENGTH;
-  rollTo(31);
+  const { ride, rollTo, left } = await rideOf("defi", 8);
+  rollTo(9.6);
+  ride.z = -16 * HALL_LENGTH;
+  rollTo(17);
   expect(left()).toEqual({ painted: [], brakes: 0, music: "music 1" });
 });
 
@@ -103,7 +103,7 @@ test("there are two rooms, each in a hall that nobody else has", () => {
     ...STYLES.market.keptBays(hall).map(() => "sign"),
   ];
   expect(Object.keys(ROOMS).flatMap((look) => roomHalls(look).map((hall) => ({ look, hall, wanted: wanted(look, hall) })))).toEqual([
-    { look: "defi", hall: 23, wanted: [] },
-    { look: "defi", hall: 24, wanted: [] },
+    { look: "defi", hall: 9, wanted: [] },
+    { look: "defi", hall: 10, wanted: [] },
   ]);
 });

@@ -1,10 +1,10 @@
 import { OFFICIAL, type Official } from "../toys/official.ts";
 import type { Plaything } from "../toys/plaything.ts";
 
-// What the other train carries: one wagon for each company, with its name in front. The scripts read this list without a page, so nothing here may load a picture or a shape.
+// What is for sale in the street: one shop for each company, with its name over the window. The scripts read this list without a page, so nothing here may load a picture or a shape.
 
-export type LoadId = "sushi" | "judge" | "passenger" | "pieces" | "plane" | "owl" | "curtain";
-export interface Load extends Plaything<LoadId> {
+export type WareId = "sushi" | "judge" | "passenger" | "pieces" | "plane" | "owl" | "curtain";
+export interface Ware extends Plaything<WareId> {
   /** Their own pages, or Envio's about them, say so. Where only a logo does, the card doesn't. */
   usesEnvio: boolean;
 }
@@ -12,8 +12,8 @@ export interface Load extends Plaything<LoadId> {
 const CHECKED = "2026-12-25";
 const company = (who: Official, sources: readonly string[]) => ({ kind: "company", official: who, isTagged: true, sources, checked: CHECKED }) as const;
 
-/** From the engine back. */
-export const LOADS: readonly Load[] = [
+/** In the order in which one rides past them. */
+export const WARES: readonly Ware[] = [
   {
     id: "sushi",
     name: "Katana",
@@ -27,7 +27,7 @@ export const LOADS: readonly Load[] = [
     },
     share: [
       "A toy sword cut the sushi. Every piece is the same size.",
-      "I saw a sword go past on a train. It was cutting sushi.",
+      "I saw a sword in a shop window. It was cutting sushi.",
       "Three pieces of sushi and one sword. Nobody was hurt.",
       "Snip. The sushi roll is two sushi rolls now.",
     ],
@@ -110,9 +110,9 @@ export const LOADS: readonly Load[] = [
       drawing: "A round toy plane with a red and a blue stripe. Two ducks fly it together.",
     },
     share: [
-      "Two pilots, one plane, and it's on a train.",
+      "Two pilots, one plane, and it's in a shop window.",
       "Two planes became one. Now it has two pilots.",
-      "I saw a plane go past on a train. Two ducks flew it.",
+      "I saw a plane in a shop window. Two ducks fly it.",
       "One duck flies. The other one waits for its turn.",
     ],
     nod: company(OFFICIAL.aero, ["https://aero.xyz/"]),
@@ -132,7 +132,7 @@ export const LOADS: readonly Load[] = [
     },
     share: [
       "I looked at an owl. She looked longer.",
-      "The owl went past me on a train. She didn't blink.",
+      "The owl in the shop window saw me. She didn't blink.",
       "I tried to out-stare an owl. I lost.",
       "A dark blue owl is watching. She's very good at it.",
     ],
@@ -163,11 +163,11 @@ export const LOADS: readonly Load[] = [
   },
 ];
 
-export const loadsOnTheTrain = (loads = LOADS): readonly Load[] => {
-  const on = loads.filter(({ isOn }) => isOn);
-  // With fewer it isn't a train.
+export const openShops = (wares = WARES): readonly Ware[] => {
+  const on = wares.filter(({ isOn }) => isOn);
+  // With fewer it is no street.
   return on.length < 3 ? [] : on;
 };
 
 /** The small print of their cards. */
-export const theyDidntAsk = ({ usesEnvio }: Load): string => `${usesEnvio ? "They use Envio. " : ""}They didn't ask for this, and didn't pay for it.`;
+export const theyDidntAsk = ({ usesEnvio }: Ware): string => `${usesEnvio ? "They use Envio. " : ""}They didn't ask for this, and didn't pay for it.`;

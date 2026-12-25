@@ -55,7 +55,7 @@ import { OddOne, showTheOddOne } from "./odd-one.ts";
 import { loadRooms, roomHalls } from "./rooms/index.ts";
 import type { Room } from "./rooms/room.ts";
 import type { People } from "./rooms/people.ts";
-import { loadPeople, loadSights, sightHalls } from "./sights/index.ts";
+import { loadPeople, loadSights, sightHalls, sightSides } from "./sights/index.ts";
 import type { Sight } from "./sights/sight.ts";
 import type { Spot } from "./spot.ts";
 import { mayTell, rememberTold, type Sighting, ToldWhenSeen } from "./told-when-seen.ts";
@@ -274,7 +274,7 @@ export class Ride implements Place {
     const block = envelope && !claimedBy(jobs, envelope.hall) && level.blocks[envelope.hall];
     if (block) block.targets = [{ kind: "envelope", label: "Ines to Lucía  $140", tx: "did it arrive?" }, ...block.targets.slice(0, 7)];
     const [tunnel, cart, setPiece, ending, daylight] = await Promise.all([
-      Tunnel.load(level.blocks, style, sunnySide(sun)),
+      Tunnel.load(level.blocks, style, sunnySide(sun), trip ? undefined : sightSides(look)),
       Cart.load(services.gfx.shadowSize, services.input.usesTouch),
       loadSetPiece(look),
       trip?.ending ?? loadEnding(look, chapter, { found: services.save.data.cards, isStill: services.gfx.reducedMotion }),
@@ -610,7 +610,7 @@ export class Ride implements Place {
       const lit = [...this.targets()].find(({ position, data }) => data.kind === about && position === this.aimedAt.thing);
       return lit && this.z - lit.position.z < LOOKED_AT.reach ? { is: "lookedAt", at: lit.position } : { is: "ahead" };
     }
-    const at = about === "scene" ? this.sights.find((sight) => sight.hall === hall)?.point : new THREE.Vector3(about[0], about[1], -hall * HALL_LENGTH - about[2]);
+    const at = about === "scene" ? this.sights.map((sight) => sight.pointIn(hall)).find((point) => point !== null) : new THREE.Vector3(about[0], about[1], -hall * HALL_LENGTH - about[2]);
     if (!at || at.z > this.z) return { is: "past" };
     return !this.fast && this.looksAt(at) ? { is: "lookedAt", at } : { is: "ahead" };
   }
@@ -938,7 +938,7 @@ export class Ride implements Place {
     const isFirst = this.brakes.has("years");
     if (!this.arrived) years.runTo(yearOf(this.hall.data), isFirst ? YEARS_RUN.far : YEARS_RUN.near);
     const heard = years.update(dt);
-    if (heard === "tick") audio.tock(1.2, 0.25);
+    if (heard === "tick") audio.tock(1, 0.25);
     if (heard === "lands") audio.plate();
     if (years.isRunning || heard) this.screenIn = Math.min(this.screenIn, 0);
     if (isFirst && !years.isRunning) brakes.delete("years");

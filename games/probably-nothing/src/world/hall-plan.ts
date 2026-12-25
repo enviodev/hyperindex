@@ -105,6 +105,8 @@ export interface HallSite {
   claimed: boolean;
   /** Somebody walks beside the track here. */
   walked: boolean;
+  /** Where something is played, which has the floor to itself. */
+  scenes?: readonly (-1 | 1)[];
   /** The wall that the sun is behind. */
   sunny: -1 | 1;
   /** Has something on its shelf. */

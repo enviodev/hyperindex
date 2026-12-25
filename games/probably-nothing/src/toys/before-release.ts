@@ -1,4 +1,4 @@
-import type { LoadId } from "../ride/other-train-loads.ts";
+import type { WareId } from "../ride/street-shops.ts";
 import type { PlaythingId } from "./masks.ts";
 
 // For whoever draws or publishes. Only scripts/check-release.ts reads it, so none of it is in the game that players download.
@@ -50,8 +50,8 @@ export const BEFORE_RELEASE: Partial<Record<PlaythingId, BeforeRelease>> = {
   },
 };
 
-/** The same for what the other train carries. */
-export const BEFORE_RELEASE_FOR_LOADS: Record<LoadId, BeforeRelease> = {
+/** The same for what is in the shop windows. */
+export const BEFORE_RELEASE_FOR_WARES: Record<WareId, BeforeRelease> = {
   sushi: {
     keepClearOf: "Their sword and their K, and the pink and blue roll of the sushi shop.",
   },

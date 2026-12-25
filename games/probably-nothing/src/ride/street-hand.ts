@@ -12,13 +12,13 @@ import { cueCardLayout } from "../world/cue-card.ts";
 import { litByHalls } from "../world/hall-light.ts";
 import { readable } from "../world/toys.ts";
 import { Label } from "../world/workshop.ts";
-import { LOAD_DRAWINGS } from "./other-train-drawings.ts";
-import { type Load, theyDidntAsk } from "./other-train-loads.ts";
-import { LOAD_SIZE } from "./other-train-models.ts";
+import { WARE_DRAWINGS } from "./street-drawings.ts";
+import { type Ware, theyDidntAsk } from "./street-shops.ts";
+import { WARE_SIZE } from "./street-models.ts";
 
 /** Metres from the eyes. Nothing on the wagon comes as near. */
 const ARM = 0.72;
-const SECONDS = { comes: 0.65, looksAtIt: 1.7, card: 0.55, goes: 0.7, trick: 1.5 };
+export const SECONDS = { comes: 0.65, looksAtIt: 1.7, card: 0.55, goes: 0.7, trick: 1.5 };
 const PAPER = { background: "#f6e6bf", ink: "#33271d", border: "#b98a52" } as const;
 /** Beside the card it would look past whoever holds it. */
 const LOOKS_AT_YOU = 0.5;
@@ -30,7 +30,7 @@ const TAP = { seconds: 0.35, across: 0.03 };
 /** Around the middle of the picture, in heights of it. The tags are in widths of the card. */
 interface Layout {
   shape: CardShape;
-  load: { x: number; y: number; size: number };
+  ware: { x: number; y: number; size: number };
   card: { x: number; y: number; width: number };
   tags: readonly { x: number; y: number; width: number; height: number; letters: number }[];
 }
@@ -43,7 +43,7 @@ export function layoutFor(aspect: number): Layout {
     const below = -long / 2;
     return {
       shape: "tall",
-      load: { x: 0, y: 0.5 - 0.105, size: 0.18 },
+      ware: { x: 0, y: 0.5 - 0.105, size: 0.18 },
       card: { x: 0, y, width },
       tags: [{ x: 0, y: below - 0.095, width: 0.9, height: 0.15, letters: 100 }, { x: -0.235, y: below - 0.255, width: 0.45, height: 0.13, letters: 56 }, { x: 0.235, y: below - 0.255, width: 0.45, height: 0.13, letters: 56 }],
     };
@@ -53,15 +53,23 @@ export function layoutFor(aspect: number): Layout {
   const below = -high / width / 2;
   return {
     shape: "wide",
-    load: { x: -aspect / 2 + (aspect - width) * 0.47, y: 0.02, size: Math.min((aspect - width) * 0.68, 0.62) },
+    ware: { x: -aspect / 2 + (aspect - width) * 0.47, y: 0.02, size: Math.min((aspect - width) * 0.68, 0.62) },
     card: { x: aspect / 2 - width / 2 - 0.03, y: 0.06, width },
     tags: [{ x: -0.32, y: below - 0.062, width: 0.32, height: 0.088, letters: 58 }, { x: 0.02, y: below - 0.062, width: 0.32, height: 0.08, letters: 46 }, { x: 0.345, y: below - 0.062, width: 0.29, height: 0.07, letters: 36 }],
   };
 }
 
-/** What a load does when it is pressed, from 0 to 1. It ends as it began. */
+/** What a ware does when it is pressed, from 0 to 1. It ends as it began. */
 const swing = (t: number, times: number): number => Math.sin(t * Math.PI * 2 * times) * (1 - t);
-const TRICKS: Record<Load["id"], (t: number, pose: { up: number; turn: number; tilt: number; lean: number; wide: number; tall: number }) => void> = {
+interface Trick {
+  up: number;
+  turn: number;
+  tilt: number;
+  lean: number;
+  wide: number;
+  tall: number;
+}
+const TRICKS: Record<Ware["id"], (t: number, pose: Trick) => void> = {
   sushi: (t, pose) => (pose.up = Math.abs(Math.sin(t * Math.PI * 3)) * 0.16 * (1 - t)),
   judge: (t, pose) => (pose.tilt = Math.sin(t * Math.PI) ** 2 * 0.5),
   passenger: (t, pose) => (pose.tilt = -(Math.sin(t * Math.PI) ** 2) * 0.45),
@@ -70,10 +78,16 @@ const TRICKS: Record<Load["id"], (t: number, pose: { up: number; turn: number; t
   owl: (t, pose) => (pose.wide = pose.tall = 1 + Math.sin(t * Math.PI) ** 2 * 0.18),
   curtain: (t, pose) => (pose.lean = swing(t, 4) * 0.07),
 };
+/** Null is at rest. */
+export function trickAt(id: Ware["id"], t: number | null): Trick {
+  const pose = { up: 0, turn: 0, tilt: 0, lean: 0, wide: 1, tall: 1 };
+  if (t !== null) TRICKS[id](t, pose);
+  return pose;
+}
 
-/** A load off the other train, held up to be looked at, with its card. Whoever took it says where it lives. */
-export class LoadInHand {
-  readonly load: Load;
+/** Something out of a shop window, held up to be looked at, with its card. Whoever took it says where it lives. */
+export class WareInHand {
+  readonly ware: Ware;
   private readonly services: Services;
   private readonly hands: Hands;
   /** What the driver looks with, in line space. */
@@ -99,8 +113,8 @@ export class LoadInHand {
   private readonly turned = { yaw: 0, tilt: 0 };
   private drag: { x: number; y: number; seconds: number; across: number } | null = null;
 
-  constructor({ load, services, hands, scene, eyes, fov, mesh, home }: { load: Load; services: Services; hands: Hands; scene: THREE.Scene; eyes: THREE.Object3D; /** Degrees. */ fov: () => number; mesh: THREE.Mesh; home: () => THREE.Matrix4 }) {
-    [this.load, this.services, this.hands, this.scene, this.eyes, this.fov, this.mesh, this.home] = [load, services, hands, scene, eyes, fov, mesh, home];
+  constructor({ ware, services, hands, scene, eyes, fov, mesh, home }: { ware: Ware; services: Services; hands: Hands; scene: THREE.Scene; eyes: THREE.Object3D; /** Degrees. */ fov: () => number; mesh: THREE.Mesh; home: () => THREE.Matrix4 }) {
+    [this.ware, this.services, this.hands, this.scene, this.eyes, this.fov, this.mesh, this.home] = [ware, services, hands, scene, eyes, fov, mesh, home];
     this.layout = layoutFor(services.gfx.camera.aspect);
     this.cardGroup.visible = false;
     scene.add(this.cardGroup);
@@ -110,16 +124,16 @@ export class LoadInHand {
   }
 
   private async drawTheCard(): Promise<void> {
-    const { load, services, layout: { shape } } = this;
-    // It takes the better part of a second, so not while the load is on its way.
+    const { ware, services, layout: { shape } } = this;
+    // It takes the better part of a second, so not while the ware is on its way.
     await new Promise((done) => setTimeout(done, SECONDS.comes * 1000 + 100));
     if (this.isDisposed) return;
-    const card = await showCardOf(load, { shape, address: services.together.addressToRead, draw: LOAD_DRAWINGS[load.id], smallPrint: theyDidntAsk(load) });
+    const card = await showCardOf(ware, { shape, address: services.together.addressToRead, draw: WARE_DRAWINGS[ware.id], smallPrint: theyDidntAsk(ware) });
     if (!this.isDisposed) this.hang(card);
   }
   private hang({ picture, says, whoIsThisAbout }: ShownCard): void {
-    const { load, hands, scene, layout, cardGroup } = this;
-    picture.toBlob((blob) => blob && (this.file = new File([blob], `probably-nothing-${load.id}.png`, { type: "image/png" })), "image/png");
+    const { ware, hands, scene, layout, cardGroup } = this;
+    picture.toBlob((blob) => blob && (this.file = new File([blob], `probably-nothing-${ware.id}.png`, { type: "image/png" })), "image/png");
     const map = canvasTexture(picture);
     const material = new THREE.MeshStandardMaterial({ map, roughness: 0.95, emissive: "#fff", emissiveMap: map, emissiveIntensity: 0.42, envMapIntensity: 0.2, color: "#c0c0c0" });
     litByHalls(material);
@@ -138,7 +152,7 @@ export class LoadInHand {
       label.mesh.position.set(place.x, place.y, 0.004);
       label.mesh.rotation.z = [0.012, -0.018, 0.02][i]!;
       cardGroup.add(label.mesh);
-      const grip: Grip = { id: `load-tag-${i}`, verb: "press", on: scene, object: label.mesh, radius: 0.1, enabled: false, onPress: press };
+      const grip: Grip = { id: `shop-tag-${i}`, verb: "press", on: scene, object: label.mesh, radius: 0.1, enabled: false, onPress: press };
       hands.add(grip);
       element.classList.add("for-screen-readers");
       if (element instanceof HTMLButtonElement) {
@@ -153,20 +167,20 @@ export class LoadInHand {
       this.tags.push({ label, grip, button: element });
     }
     this.spoken = document.createElement("p");
-    this.spoken.textContent = `${load.looks} ${says}`;
+    this.spoken.textContent = `${ware.looks} ${says}`;
     document.querySelector("#spoken")?.append(this.spoken);
   }
 
   /** On a phone, the picture and a sentence for wherever they like. On a computer, a post to change before it is sent. */
   private show(): void {
-    const { load, file, services } = this;
+    const { ware, file, services } = this;
     const url = new URL(`https://${services.together.addressToRead}`).href;
     const turn = Math.floor(Math.random() * 4);
     const say = (text: string) => this.tags[1]?.label.write([{ text, size: this.layout.tags[1]!.letters * 0.8, font: FONTS.hand, weight: 400 }]);
-    if (services.input.usesTouch && file) void sharePicture({ file, url, text: sentenceAbout(load, turn) }).then((outcome) => !this.isDisposed && say(outcome === "saved" ? WAYS_BACK.saved : outcome === "shared" ? WAYS_BACK.gone : WAYS_BACK.show));
-    else window.open(postOnX(load, url, turn), "_blank", "noopener,noreferrer");
+    if (services.input.usesTouch && file) void sharePicture({ file, url, text: sentenceAbout(ware, turn) }).then((outcome) => !this.isDisposed && say(outcome === "saved" ? WAYS_BACK.saved : outcome === "shared" ? WAYS_BACK.gone : WAYS_BACK.show));
+    else window.open(postOnX(ware, url, turn), "_blank", "noopener,noreferrer");
   }
-  /** Back onto its wagon. Again before it is there does no harm. */
+  /** Back into its window. Again before it is there does no harm. */
   putBack(): void {
     if (this.goingFor !== null) return;
     this.goingFor = 0;
@@ -222,7 +236,7 @@ export class LoadInHand {
     const lifted = (metre - high) / 2;
     const place = (object: THREE.Object3D, x: number, y: number, z: number) => object.position.set(x, y, z).applyQuaternion(eyes.quaternion).add(eyes.position);
 
-    const { card, load: beside } = layout;
+    const { card, ware: beside } = layout;
     cardGroup.visible = shown > 0;
     cardGroup.scale.setScalar(card.width * metre);
     place(cardGroup, card.x * metre, card.y * metre + lifted - (1 - shown) * high * 1.2, -ARM);
@@ -234,17 +248,13 @@ export class LoadInHand {
       label.mesh.material.emissiveIntensity = approach(label.mesh.material.emissiveIntensity, isUnder ? 0.62 : 0.4, 12, dt);
     }
 
-    const pose = { up: 0, turn: 0, tilt: 0, lean: 0, wide: 1, tall: 1 };
-    if (this.trickFor !== null) {
-      this.trickFor += dt;
-      if (this.trickFor >= SECONDS.trick) this.trickFor = null;
-      else TRICKS[this.load.id](this.trickFor / SECONDS.trick, pose);
-    }
+    if (this.trickFor !== null && (this.trickFor += dt) >= SECONDS.trick) this.trickFor = null;
+    const pose = trickAt(this.ware.id, this.trickFor === null ? null : this.trickFor / SECONDS.trick);
     // First big and in the middle, and then beside its card.
     const size = THREE.MathUtils.lerp(Math.min(0.62, gfx.camera.aspect * 0.86), beside.size, shown) * metre;
-    const scale = size / LOAD_SIZE;
+    const scale = size / WARE_SIZE;
     const turn = new THREE.Quaternion().setFromEuler(new THREE.Euler(0.16 + (layout.shape === "tall" ? LOOKS_DOWN * shown : 0) + this.turned.tilt + pose.tilt, this.turned.yaw + pose.turn + LOOKS_AT_YOU * Number(layout.shape === "wide") * shown + (isStill ? 0 : Math.sin(this.age * 0.8) * 0.12), pose.lean));
-    const middle = new THREE.Vector3(0, LOAD_SIZE / 2, 0).multiplyScalar(scale).applyQuaternion(turn);
+    const middle = new THREE.Vector3(0, WARE_SIZE / 2, 0).multiplyScalar(scale).applyQuaternion(turn);
     const inHand = new THREE.Object3D();
     place(inHand, beside.x * shown * metre - middle.x, (beside.y * shown + pose.up) * metre + lifted - middle.y, -ARM - 0.02 - middle.z);
     inHand.quaternion.copy(eyes.quaternion).multiply(turn);

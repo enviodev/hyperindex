@@ -1,12 +1,13 @@
 import { firstLine } from "./first-line.ts";
-import { HomeComputer } from "./home-computer.ts";
+import { friesEggs, noisyShed } from "./home-computer.ts";
 import type { SightList } from "./list.ts";
 import { twoPizzas } from "./two-pizzas.ts";
 
 export const genesis: SightList = {
   sights: [
     { hall: 3, side: 1, x: 2.05, turn: 0.22, load: twoPizzas },
-    { hall: 5, side: -1, load: HomeComputer.loadWithMiner },
+    { hall: 5, side: -1, x: 2.05, turn: 0.25, load: friesEggs },
     { hall: 7, side: 1, x: 2.05, turn: 0.3, load: firstLine },
+    { hall: 27, side: 1, x: 2.05, turn: 0.2, load: noisyShed },
   ],
 };

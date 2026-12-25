@@ -17,7 +17,7 @@ const HIDES = { from: 1.7, takes: 0.4 };
 /** Seconds: not before there is something to say it about. And where: a narrow window has no room at its sides, but above. */
 const SIGN = { from: 2.3, takes: 0.7, wide: [-1.7, 2.3], narrow: [-0.75, 2.72] } as const;
 /** Every so often he looks whether it is over. */
-const PEEKS = { from: 3, every: 3.4, takes: 1.5 };
+const PEEKS = { from: 3.2, every: 3.4, takes: 1.4 };
 /** For whoever wants no motion: a crack to look out of. */
 const STILL_PEEK = 0.8;
 
@@ -31,12 +31,12 @@ function peek(since: number): number {
  * `opens` how far he has got up again to look out from under it.
  */
 export function hide(market: Market, z: number, { trembles, crouch, opens }: { trembles: number; crouch: number; opens: number }): void {
-  const small = 1 - 0.36 * crouch * (1 - 0.9 * opens);
-  const holds = { out: 0.4 + opens * 1.9 };
+  const small = 1 - 0.36 * crouch * (1 - 0.45 * opens);
+  const holds = { out: 0.4 + opens * 1.8, fore: opens * 0.4 };
   market.toy({ x: TOY_X, z, turn: -0.15, lean: trembles, stretch: small - 1, arms: [holds, holds] });
   // It stands on his head, however low that is.
-  const rim = small * (NECK + HEAD_TALL) - BUCKET.tall + 0.02 + opens * 0.25;
-  market.bucket(posed(new THREE.Matrix4(), TOY_X, rim * TOY_SIZE, z - opens * 0.12, { turn: -0.15, tilt: -opens * 0.34, lean: trembles, size: TOY_SIZE }));
+  const rim = small * (NECK + HEAD_TALL) - BUCKET.tall + 0.02 + opens * 0.16;
+  market.bucket(posed(new THREE.Matrix4(), TOY_X, rim * TOY_SIZE, z - opens * 0.06, { turn: -0.15, tilt: -opens * 0.34, lean: trembles, size: TOY_SIZE }));
 }
 
 /** The day when everything is red: the walls, the lamps, the duck. One of them hides under his bucket, and the other has a plant to water. */

@@ -3,6 +3,7 @@ import { FullScreenQuad } from "three/addons/postprocessing/Pass.js";
 import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
 import { Glow } from "./glow.ts";
 import { Gaze, type Look } from "./gaze.ts";
+import { KeepingUp } from "./keeping-up.ts";
 import { approach } from "./math.ts";
 import { Focus, type FocusSettings, type Kept } from "./raytrace-focus.ts";
 import { Raytrace, type RaytraceSettings } from "./raytrace.ts";
@@ -96,6 +97,8 @@ const LOOK: Record<Quality, Settings> = {
 /** However sharp the screen, more pixels than this don't fit in a frame. A little over 1080p. */
 const MOST_PIXELS = 2.4e6;
 
+const mostPixels = () => Math.min(devicePixelRatio, Math.sqrt(MOST_PIXELS / Math.max(1, innerWidth * innerHeight)));
+
 /** Something huge has come down: how far the view goes with it, in metres and radians, and the seconds until it is as low as it gets. */
 const DIP = { down: 0.04, nod: 0.0085, lowest: 0.12 };
 /** 0 to 1, `seconds` after it. Down and up again once, and never past where it was: what goes to and fro makes people ill. */
@@ -130,7 +133,7 @@ export class Gfx {
   /** Off for whoever wants everything sharp. */
   hasSoftBackground = true;
   quality: Quality = "high";
-  private slowFor = 0;
+  private keepingUp = new KeepingUp();
   private autoQuality = true;
   /** Told when the graphics card has been taken away, with everything on it. */
   onGone: (() => void) | null = null;
@@ -179,8 +182,11 @@ export class Gfx {
   }
 
   setQuality(quality: Quality, chosenByPlayer: boolean): void {
-    if (chosenByPlayer) this.autoQuality = false;
-    if (quality === this.quality) return;
+    if (chosenByPlayer) {
+      this.autoQuality = false;
+      this.keepingUp = new KeepingUp();
+    }
+    if (quality === this.quality) return this.sizePicture();
     this.quality = quality;
     this.build();
   }
@@ -194,15 +200,20 @@ export class Gfx {
   resize(): void {
     // A frame that isn't shown has no size, and its shape would be no number.
     if (innerWidth === 0 || innerHeight === 0) return;
-    const { pixels, shown } = LOOK[this.quality], most = Math.min(devicePixelRatio, Math.sqrt(MOST_PIXELS / Math.max(1, innerWidth * innerHeight)));
-    this.renderer.setPixelRatio(Math.min(most, shown));
+    this.renderer.setPixelRatio(Math.min(mostPixels(), LOOK[this.quality].shown));
     this.renderer.setSize(innerWidth, innerHeight, false);
-    const ratio = Math.min(most, pixels), width = Math.max(1, Math.floor(innerWidth * ratio)), height = Math.max(1, Math.floor(innerHeight * ratio));
+    this.sizePicture();
+    this.camera.aspect = innerWidth / innerHeight;
+    this.camera.updateProjectionMatrix();
+  }
+  /** Leaves the canvas as it is, which would go black for a frame. */
+  private sizePicture(): void {
+    if (innerWidth === 0 || innerHeight === 0) return;
+    const { pixels, shown } = LOOK[this.quality], most = mostPixels();
+    const ratio = Math.min(most, pixels) * this.keepingUp.size, width = Math.max(1, Math.floor(innerWidth * ratio)), height = Math.max(1, Math.floor(innerHeight * ratio));
     this.lens.defines = shown > ratio && most > ratio ? { LARGER: 1 } : {};
     this.lens.needsUpdate = true;
     for (const part of [this.picture, this.rays, this.blur, this.bloom, this.glow]) part?.setSize(width, height);
-    this.camera.aspect = innerWidth / innerHeight;
-    this.camera.updateProjectionMatrix();
   }
 
   /** Has everything in a scene ready before anybody sees it: shaders, shadows, and textures on the graphics card. Call it while the picture is black. */
@@ -283,6 +294,8 @@ export class Gfx {
   }
 
   render(dt: number): void {
+    // Before it is drawn: a canvas that changes its size is empty.
+    this.keepUp(dt);
     const { position, quaternion } = this.camera;
     const down = this.dipped.amount * dipAt(this.dipped.seconds);
     const facing = quaternion.clone();
@@ -295,7 +308,6 @@ export class Gfx {
     position.x -= x;
     position.y -= y;
     quaternion.copy(facing);
-    this.watchFrameRate(dt);
   }
 
   private draw(): void {
@@ -310,13 +322,12 @@ export class Gfx {
     this.screen.render(renderer);
   }
 
-  /** Steps quality down after two bad seconds. A slow machine should get a smooth game, not a pretty one. */
-  private watchFrameRate(dt: number): void {
+  /** A slow machine should get a smooth game, not a pretty one. */
+  private keepUp(dt: number): void {
     if (!this.autoQuality || document.hidden) return;
-    this.slowFor = dt > 1 / 34 ? this.slowFor + dt : Math.max(0, this.slowFor - dt * 2);
-    if (this.slowFor < 2.5) return;
-    this.slowFor = -4;
-    if (this.quality !== "low") this.setQuality(this.quality === "high" ? "medium" : "low", false);
+    const change = this.keepingUp.add(dt, this.quality !== "low");
+    if (change === "sized") this.sizePicture();
+    if (change === "plainer") this.setQuality(this.quality === "high" ? "medium" : "low", false);
   }
 }
 

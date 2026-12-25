@@ -12,7 +12,6 @@ const WHO: Record<string, readonly string[]> = {
   "src/life/bodies.ts": ["a person of pegs", "a rat", "an elephant"],
   "src/play/little-things.ts": ["a chick, awake", "a chick, asleep", "a frog"],
   "src/play/machines/jack-in-the-box.ts": ["a reader", "somebody who asks"],
-  "src/play/machines/magnet-train.ts": ["a pig"],
   "src/ride/sights/pigeon.ts": ["a pigeon"],
   "src/ride/sights/shapes.ts": ["a cat"],
   "src/toys/drawings.ts": ["you, in the mirror"],

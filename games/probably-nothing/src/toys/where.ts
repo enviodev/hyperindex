@@ -10,7 +10,7 @@ export const MASK_STOP = { ride: "jpegs", hall: 24 } as const;
 export const MASK_IDS = ["me", "fox", "glasses", "nobody", "squares", "ghost", "toad", "cow"] as const;
 
 export const WHERE = {
-  sock: { ride: "locks", hall: 7, on: "floor" },
+  sock: { ride: "locks", hall: 11, on: "floor" },
   fox: { ride: "dao", hall: 5, on: "nail" },
   kitten: { ride: "kitties", hall: 19, on: "floor" },
   horse: { ride: "defi", hall: 7, on: "crate" },
@@ -19,7 +19,7 @@ export const WHERE = {
   mug: { ride: "morning", hall: 14, on: "shelf" },
   nobody: { room: "door", after: "dao" },
   drive: { room: "cushion", after: "genesis" },
-  keeper: { room: "chest", after: "halt" },
+  keeper: { room: "chest", after: "kitties" },
   cube: { room: "rug", after: "merge" },
   cap: { room: "television", after: "jpegs" },
 } as const satisfies Record<string, Lies>;

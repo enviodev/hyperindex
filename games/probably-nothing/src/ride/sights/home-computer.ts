@@ -1,20 +1,19 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { clamp, smoothstep } from "../../engine/math.ts";
-import { posed } from "../../life/bodies.ts";
 import { board, cord, PAINT, plain, put, turned, Workbench } from "../../world/workshop.ts";
-import { colors, People, springs } from "../rooms/people.ts";
+import { colors, type Person, springs } from "../rooms/people.ts";
 import { coin } from "./coins.ts";
+import { shine } from "./glow.ts";
+import { lay, scene } from "./scene.ts";
 import { ball, cutTorus } from "./shapes.ts";
-import { nightcap } from "./sleeping-coin.ts";
 import { comesRound, Sight, type SightHost, type Spot, sway } from "./sight.ts";
+import { HOUSE, yellowDoor } from "./yellow-door.ts";
 
 /** Seconds from one coin that it has worked for to the next. */
 const EVERY = 3.4;
 const OUT = 1.2;
 const RADIUS = 0.14;
-const LINE = { y: 1.42, from: 0.05, to: 1.02 };
-const SOCKS = ["#ee8a7a", "#8fd0bd", "#f7cf7a"] as const;
 const [COAT, FACE] = colors(["#ee8a7a", "#ffe2bd"]) as [THREE.Color, THREE.Color];
 const CREAM = "#fbecd0";
 const PEACH = "#f7b48c";
@@ -45,103 +44,80 @@ export async function oneOfMany(isOff: boolean): Promise<{ parts: { geometry: TH
   const [front, blades] = [body.children[0], fan.children[0]] as [THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>, THREE.Mesh];
   return { parts: [{ geometry: mergeGeometries([front.geometry, blades.geometry.clone().translate(...fan.position.toArray())]), material: front.material }] };
 }
-function sock(color: string): Promise<THREE.Group> {
-  const bench = new Workbench(`sock ${color}`);
-  bench.add("knit", put(board(0.13, 0.27, 0.075, 0.035), 0, -0.14, 0), color).add("knit", ball(0.085, 0.06, -0.28, 0, [1.5, 0.85, 0.5]), color);
-  bench.add("knit", put(board(0.15, 0.07, 0.09, 0.03), 0, -0.04, 0), "#fff6e8");
-  return bench.add("wood", put(board(0.035, 0.11, 0.05, 0.012), 0, 0.01, 0.02)).glue();
-}
-
-/** It works for coins at home, and gets so warm that the washing dries over it. Sometimes somebody has to fan it. */
-export class HomeComputer extends Sight {
-  protected readonly still = OUT + 1.5;
-  private readonly fan: THREE.Group;
-  private readonly socks: readonly THREE.Group[];
-  private readonly coin: THREE.Group;
-  private readonly people: People | null;
-  private readonly paperFan: THREE.Group | null;
-  private readonly side: number;
-  private readonly at = new THREE.Matrix4();
-
-  static load(host: SightHost, spot: Spot): Promise<Sight> {
-    return HomeComputer.make(host, spot, false);
-  }
-  /** Somebody was called out of bed for it, and has put a hard hat on over the nightcap. */
-  static loadWithMiner(host: SightHost, spot: Spot): Promise<Sight> {
-    return HomeComputer.make(host, spot, true);
-  }
-  private static async make(host: SightHost, spot: Spot, hasMiner: boolean): Promise<Sight> {
-    const [{ body, fan }, stand, earned, ...socks] = await Promise.all([computer(false), washingLine(spot.side), coin("bitcoin", RADIUS), ...SOCKS.map(sock)]);
-    const people = hasMiner ? await People.load(["hardHat", "nightcap"], { isPlain: host.services.gfx.quality === "low" }) : null;
-    return new HomeComputer(host, spot, { body, fan, stand, earned, socks, people, paperFan: hasMiner ? await foldedFan() : null });
-  }
-  private constructor(host: SightHost, spot: Spot, { body, fan, stand, earned, socks, people, paperFan }: { body: THREE.Group; fan: THREE.Group; stand: THREE.Group; earned: THREE.Group; socks: THREE.Group[]; people: People | null; paperFan: THREE.Group | null }) {
-    super(host, { ...spot, x: 1.72, turn: 0.3 });
-    [this.fan, this.socks, this.coin, this.people, this.paperFan, this.side] = [fan, socks, earned, people, paperFan, spot.side];
-    const machine = new THREE.Group();
-    machine.add(body, fan);
-    this.show(machine, stand, earned, ...socks);
-    if (people) this.group.add(people.group);
-    if (paperFan) this.show(paperFan);
-  }
-  protected pose(time: number): void {
-    const { side } = this;
-    this.fan.rotation.z = -time * 2.4;
-    for (const [i, each] of this.socks.entries()) {
-      const share = (i + 0.75) / (this.socks.length + 0.5);
-      const sag = 0.07 * Math.sin(share * Math.PI);
-      each.position.set(side * (LINE.from + (LINE.to - LINE.from) * share), LINE.y - sag, 0.1);
-      // Warm air comes up from under them.
-      each.rotation.set(-0.25 - 0.3 * sway(time + i * 0.4, 2.3), 0, side * (0.06 + 0.1 * Math.sin(time * 1.7 + i)));
-    }
-    const part = time % EVERY;
-    const age = part - OUT;
+const EGG = { every: 2.3, high: 0.16 };
+/** It works for coins at home. It gets so warm that somebody has breakfast off it. */
+export const friesEggs = scene({
+  still: OUT + 1.5,
+  make: async () => {
+    const pan = new Workbench("pan on a computer").add("gloss", put(turned(0.27, 0.23, 0.09, 32, 0.025), 0, 0.045, 0), "#584a72").add("gloss", put(turned(0.23, 0.23, 0.012, 30, 0.004), 0, 0.088, 0), "#6f628c").add("wood", put(board(0.42, 0.05, 0.07, 0.022), -0.45, 0.07, 0));
+    const egg = new Workbench("egg on a computer").add("felt", ball(0.17, 0, 0, 0, [1.1, 0.12, 0.95], 20), "#ffffff").add("felt", ball(0.09, -0.1, 0.004, 0.07, [1.1, 0.16, 1], 14), "#ffffff").add("gloss", ball(0.078, 0.02, 0.022, 0, [1, 0.6, 1], 16), "#ffb52e");
+    const table = new Workbench("table for a computer").add("wood", put(board(1.05, 0.06, 0.8, 0.025), 0.1, 0.33, 0.05));
+    for (const x of [-0.34, 0.54]) for (const z of [-0.24, 0.34]) table.add("wood", put(turned(0.04, 0.035, 0.3, 12, 0.01), x, 0.15, z));
+    const [{ body, fan }, under, frying, breakfast, earned] = await Promise.all([computer(false), table.glue(), pan.glue(), egg.glue(), coin("bitcoin", RADIUS)]);
+    return { body, fan, under, frying, breakfast, earned };
+  },
+  pose(stage, { body, fan, under, frying, breakfast, earned }, time) {
+    const x = 0.15;
+    lay(under, [0, 0, 0]);
+    lay(body, [x, 0.36, 0]);
+    lay(fan, [x - 0.08, 0.73, 0.325], { lean: -time * 2.4 });
+    const hop = Math.sin(clamp((time % EGG.every) / 0.55, 0, 1) * Math.PI);
+    const top = 0.36 + 1.27;
+    const shakes = Math.sin(time * 14) * 0.012 * (1 - hop);
+    lay(frying, [x + shakes, top, 0], { turn: -0.35, lean: -hop * 0.06 });
+    lay(breakfast, [x + shakes, top + 0.1 + hop * EGG.high, 0], { turn: -0.35 }, 1.05);
+    const cook: Person = { x: -0.58, y: 0, z: 0.2, size: 1.5, turn: 0.75, nods: -0.2 - hop * 0.08, arms: [{ out: 0.1, fore: 0.3 }, { out: 0.3, fore: 2.25 + hop * 0.12 }], color: COAT, wood: FACE };
+    stage.person(cook);
+    const age = (time % EVERY) - OUT;
     const flies = clamp(age / 0.4, 0, 1);
-    this.coin.visible = age > 0 && part < EVERY - 0.05;
     const stands = springs(clamp((age - 0.4) / 0.5, 0, 1));
-    this.coin.position.set(0.26, 0.42 * (1 - flies ** 2) + (RADIUS + 0.02) * flies ** 2 + Math.sin(flies * Math.PI) * 0.12, 0.3 + flies * 0.32);
-    this.coin.rotation.set(0, (1 - flies) * 1.4, (1 - stands) * 0.5 * flies);
-    this.coin.scale.setScalar(smoothstep(-0.02, 0.1, age) * (1 - smoothstep(EVERY - OUT - 0.4, EVERY - OUT - 0.1, age)) + 0.001);
-    if (this.people && this.paperFan) this.miner(this.people, this.paperFan, time);
-  }
-  private miner(people: People, paperFan: THREE.Group, time: number): void {
-    // Two strokes up and down, and a rest for his arm.
-    const fans = Math.sin(time * 5) * smoothstep(0, 0.4, time % 4) * (1 - smoothstep(2.6, 3, time % 4));
-    const x = -this.side * 0.2;
-    people.begin();
-    const head = people.draw({ x: -this.side * 0.62, z: 0.62, size: 0.92, turn: this.side * 2.2, tilt: 0, looks: -this.side * 0.9 * smoothstep(3, 3.3, time % 4), nods: 0.05 + fans * 0.04, color: COAT, wood: FACE }).clone();
-    people.wear("nightcap", head, NIGHTCAP);
-    people.wear("hardHat", head.multiply(posed(this.at, 0, 0.09, 0)));
-    people.end();
-    paperFan.position.set(x - this.side * 0.12, 0.42, 0.62);
-    paperFan.rotation.set(0.3, this.side * 0.9, -this.side * (0.5 + fans * 0.45));
-  }
-  protected override sounds(before: number, time: number): void {
-    if (comesRound(before, time, OUT + 0.4, EVERY)) this.host.services.audio.pop(1.5, 0.35);
-  }
-  override dispose(): void {
-    // Its shapes are everybody's.
-    this.people?.group.removeFromParent();
-    this.people?.dispose();
-    super.dispose();
-  }
-}
-const [NIGHTCAP] = colors(["#7f9fe0"]) as [THREE.Color];
+    earned.visible = age > 0;
+    lay(earned, [x + 0.26, 0.36 + 0.42 * (1 - flies ** 2) + (RADIUS + 0.02) * flies ** 2 + Math.sin(flies * Math.PI) * 0.12, 0.3 + flies * 0.12], { turn: (1 - flies) * 1.4, lean: (1 - stands) * 0.5 * flies }, smoothstep(-0.02, 0.1, age) * (1 - smoothstep(EVERY - OUT - 0.4, EVERY - OUT - 0.1, age)));
+  },
+  sounds(audio, before, time) {
+    if (comesRound(before, time, OUT + 0.4, EVERY)) audio.pop(1.5, 0.35);
+  },
+});
 
-/** From the top of the computer to a post, on the side of the wall. */
-function washingLine(side: number): Promise<THREE.Group> {
-  const bench = new Workbench("washing line");
-  bench.add("wood", put(turned(0.045, 0.05, 1.5, 14, 0.02), side * 1.05, 0.75, 0.1)).add("paint", ball(0.08, side * 1.05, 1.52, 0.1), PAINT.red, 0).add("wood", put(turned(0.17, 0.2, 0.08, 20, 0.03), side * 1.05, 0.04, 0.1));
-  bench.add("wood", put(turned(0.04, 0.04, 0.3, 12, 0.015), side * -0.02, 1.36, 0.1)).add("paint", ball(0.06, side * -0.02, 1.52, 0.1), PAINT.red, 0);
-  const middle = (LINE.from + LINE.to) / 2;
-  return bench.add("felt", cord([[side * -0.02, 1.44, 0.1], [side * middle, LINE.y - 0.05, 0.1], [side * 1.05, 1.44, 0.1]], 0.014, 16), "#fff6e8").glue();
-}
-/** Out of folded paper, for waving. Its handle is at the origin. */
-function foldedFan(): Promise<THREE.Group> {
-  const bench = new Workbench("folded fan");
-  for (let i = 0; i < 7; i++) bench.add("paper", put(board(0.1, 0.36, 0.012, 0.004), 0, 0.23, (i % 2) * 0.014).rotateZ((i - 3) * 0.23), i % 2 ? "#ffd3dc" : "#fff6e8");
-  return bench.add("wood", put(board(0.05, 0.14, 0.04, 0.015), 0, 0, 0)).glue();
-}
+/** Three of them have moved into a shed. Whenever they try harder, the lamp in the house beside it goes dim. */
+export const noisyShed = scene({
+  still: 1.4,
+  looksAt: 1.05,
+  make: async () => {
+    const shed = new Workbench("shed full of computers").add("wood", put(board(1.32, 0.07, 0.8, 0.02), 0, 0.03, 0)).add("wood", put(board(1.32, 1.55, 0.06, 0.02), 0, 0.8, -0.38));
+    for (const side of [-1, 1]) shed.add("wood", put(board(0.07, 1.5, 0.78, 0.02), side * 0.64, 0.78, 0)).add("felt", put(board(0.92, 0.08, 1, 0.03), side * 0.38, 1.76, 0.02, { lean: -side * 0.5 }), "#5fa3b8");
+    shed.add("wood", put(board(1.24, 0.06, 0.62, 0.02), 0, 0.84, -0.05));
+    // Its cable goes to the house.
+    const cable = new Workbench("cable from a shed").add("felt", cord([[-0.42, 1.52, 0.05], [0.05, 1.28, 0.22], [0.5, 1.62, 0.1]], 0.022, 20), "#4a3a6a");
+    const [house, walls, line, one, two, three] = await Promise.all([yellowDoor(), shed.glue(), cable.glue(), computer(false), computer(false), computer(false)]);
+    return { front: house.front, pane: house.window, leaf: house.door, walls, line, body0: one.body, body1: two.body, body2: three.body, fan0: one.fan, fan1: two.fan, fan2: three.fan };
+  },
+  pose(_stage, { front, pane, leaf, walls, line, ...rest }, time) {
+    const tries = triesHard(time);
+    const [left, right] = [-0.42, 0.85];
+    const small = 0.74;
+    for (const part of [front, pane]) lay(part, [right, 0, -0.62], {}, small);
+    lay(leaf, [right + (HOUSE.door.x - HOUSE.door.wide / 2) * small, 0.06 * small, -0.62 + 0.35 * small], {}, small);
+    shine(pane, 1.25 - tries * 1.15 - tries * Math.abs(Math.sin(time * 17)) * 0.1);
+    pane.material.color.set("#ffd98a").multiplyScalar(1 - tries * 0.6);
+    lay(walls, [left, 0, 0.1]);
+    lay(line, [0.1, 0, 0], {});
+    // The more they work, the more they shake.
+    for (const [i, [x, y]] of ([[-0.3, 0.07], [0.3, 0.07], [0, 0.88]] as const).entries()) {
+      const shakes = Math.sin(time * 31 + i * 2) * 0.014 * tries;
+      const at = [left + x + shakes, y + Math.abs(shakes), 0.12] as const;
+      lay(rest[`body${i as 0 | 1 | 2}`], at, {}, 0.56);
+      lay(rest[`fan${i as 0 | 1 | 2}`], [at[0] - 0.08 * 0.56, at[1] + 0.37 * 0.56, at[2] + 0.325 * 0.56], { lean: -time * 2 - triedSoFar(time) * 14 }, 0.56);
+    }
+  },
+  sounds(audio, before, time) {
+    if (comesRound(before, time, TRIES.from, TRIES.every)) audio.creak(0.9, 0.5);
+  },
+});
+const TRIES = { every: 3.4, from: 0.8, to: 2.2 };
+const triesHard = (time: number): number => smoothstep(TRIES.from, TRIES.from + 0.4, time % TRIES.every) * (1 - smoothstep(TRIES.to, TRIES.to + 0.5, time % TRIES.every));
+/** About how many seconds they have tried hard for since the beginning. */
+const triedSoFar = (time: number): number => Math.floor(time / TRIES.every) * (TRIES.to - TRIES.from) + clamp((time % TRIES.every) - TRIES.from, 0, TRIES.to - TRIES.from);
 
 /** The same computer, years later. There is nothing left for it to do, and it is fast asleep. */
 export class ComputerAsleep extends Sight {
@@ -192,4 +168,10 @@ function tuckedBlanket(): Promise<THREE.Group> {
   cloth.computeVertexNormals();
   bench.add("felt", plain(cloth, 0.5), "#7fb0e8");
   return bench.add("knit", plain(new THREE.TorusGeometry(0.42, 0.055, 8, 36).rotateX(Math.PI / 2).scale(1, 1, 0.92).translate(0, 0.75, 0)), "#fff6e8").glue();
+}
+/** It sits on the edge of a computer, and its end hangs over the side. */
+function nightcap(): Promise<THREE.Group> {
+  const bench = new Workbench("nightcap for a computer");
+  bench.add("felt", plain(new THREE.ConeGeometry(0.2, 0.34, 18).translate(0, 0.2, 0)), "#7f9fe0").add("felt", put(turned(0.215, 0.215, 0.09, 20, 0.04), 0, 0.05, 0), "#fff6e8");
+  return bench.add("felt", cord([[0, 0.3, 0], [0.1, 0.38, 0], [0.22, 0.32, 0.02], [0.27, 0.2, 0.03]], 0.055, 12), "#7f9fe0").add("felt", ball(0.075, 0.28, 0.13, 0.03), "#fff6e8").glue();
 }

@@ -12,8 +12,8 @@ import { atRest, pose, type Point, type Pose, type Toy } from "./moves.ts";
 // at once. A toy a metre tall stands on the origin and faces +z.
 
 /** What isn't somebody, or held by somebody. */
-export type SceneryId = "duck" | "duckCart" | "string" | "stall" | "crumbs" | "snow" | "domino" | "switch" | "marble" | "sheet" | "bigParcel" | "puff" | "flame";
-export type BodyId = "body" | "bodyNoArms" | "arm" | "head" | "headAsleep" | "rat" | "elephant" | HatId | PropId | SceneryId | "contact";
+export type SceneryId = "duck" | "string" | "stall" | "domino" | "marble" | "sheet" | "bigParcel" | "puff" | "flame";
+export type BodyId = "body" | "bodyNoArms" | "arm" | "head" | "rat" | "elephant" | HatId | PropId | SceneryId | "contact";
 
 const WOOD = "#e2b684";
 const INK = "#1b1512";
@@ -21,7 +21,6 @@ const CREAM = "#f3e2bf";
 const RED = "#c93c2c";
 const YELLOW = "#efb52f";
 const BRASS = "#d8a848";
-const DARK = "#6a5a86";
 const PLUM = "#6a5a86";
 const CORAL = "#ee8a78";
 const HONEY = "#c98d5c";
@@ -75,11 +74,10 @@ const SHAPES = {
     bench.add("paint", egg([0.062, 0.15, 0.064], 0, -0.12, 0, 10, 8), "#ffffff", 0);
   },
   // A bare ball with a face. It sits on the body without a neck.
-  head: (bench: Workbench, isAsleep = false) => {
+  head: (bench) => {
     bench.add("wood", plain(new THREE.SphereGeometry(HEAD.radius, 22, 15).translate(0, HEAD.y, 0), 0.5));
-    face(bench, "wood", { at: [0, HEAD.y, 0], width: HEAD.radius * 2, front: eggFront(HEAD.radius, HEAD.radius, HEAD.radius), isAsleep, isPlain: true });
+    face(bench, "wood", { at: [0, HEAD.y, 0], width: HEAD.radius * 2, front: eggFront(HEAD.radius, HEAD.radius, HEAD.radius), isPlain: true });
   },
-  headAsleep: (bench) => SHAPES.head(bench, true),
   /** Without a colour, everybody can wear it in their own. */
   cap: (bench: Workbench, color?: string) => {
     bench.add("felt", onHead(plain(new THREE.SphereGeometry(0.213, 14, 5, 0, Math.PI * 2, 0, Math.PI * 0.42).scale(0.97, 0.8, 0.97).translate(0, 0.215, -0.012), 0.8)), color);
@@ -117,24 +115,7 @@ const SHAPES = {
     bench.add("paint", plain(new THREE.TorusGeometry(0.07, 0.016, 5, 10, Math.PI).rotateY(Math.PI / 2).translate(0, -0.06, 0)), PLUM, 0);
     bench.add("paint", fist(0, 0.01, 0), WOOD, 0.8);
   },
-  broom: (bench) => {
-    bench.add("paint", rod(0.045, 1.06, 0.12), RED, 0.5);
-    bench.add("paint", put(board(0.54, 0.1, 0.13, 0.02), 0, -0.4, 0), RED, 0.5);
-    bench.add("paint", put(board(0.52, 0.2, 0.12, 0.02), 0, -0.54, 0), "#f0d58c", 0);
-    bench.add("paint", put(board(0.526, 0.024, 0.126, 0.004), 0, -0.49, 0), DARK, 0);
-    for (const [x, y] of [[0, 0], [0, 0.24]] as const) bench.add("paint", fist(x, y, -0.02), WOOD, 0.8);
-  },
-  pole: (bench) => {
-    bench.add("paint", rod(0.045, 2.3, 0.62), CREAM, 0.3);
-    for (const y of [-0.3, 0.12, 0.54, 0.96, 1.38]) bench.add("paint", put(turned(0.048, 0.048, 0.12, 8, 0.008), 0, y, 0), RED, 0.3);
-    bench.add("paint", put(turned(0.09, 0.055, 0.1, 10, 0.014), 0, 1.8, 0), BRASS, 0);
-    bench.add("paint", fist(0, 0, -0.02), WOOD, 0.8);
-  },
   // On its own, leaning on whatever it has to reach.
-  ladder: (bench) => {
-    for (const side of [-1, 1]) bench.add("paint", put(board(0.09, 2.7, 0.09, 0.03), side * 0.24, 1.35, 0), YELLOW, 0.9);
-    for (let i = 0; i < 8; i++) bench.add("paint", put(turned(0.045, 0.045, 0.46, 8), 0, 0.28 + i * 0.31, 0, { lean: Math.PI / 2 }), RED, 0.9);
-  },
   bulb: (bench) => {
     bench.add("gloss", plain(new THREE.SphereGeometry(0.15, 14, 10).scale(1, 1.12, 1).translate(0, 0.24, 0)), "#fff0b8");
     bench.add("gloss", put(turned(0.085, 0.062, 0.13, 12, 0.012), 0, 0.05, 0), BRASS);
@@ -160,17 +141,6 @@ const SHAPES = {
     for (const y of [0, 0.3]) bench.add("paint", fist(0, y, -0.02), WOOD, 0.8);
   },
   // Lies over two laps, and reaches the carpet.
-  blanket: (bench) => {
-    const over = new THREE.SphereGeometry(1, 26, 8, 0, Math.PI * 2, 0, Math.PI / 2).toNonIndexed();
-    const position = over.getAttribute("position");
-    for (let i = 0; i < position.count; i++) {
-      const [x, y, z] = [position.getX(i), position.getY(i), position.getZ(i)];
-      const fold = 1 + 0.055 * Math.sin(Math.atan2(z, x) * 9) * (1 - y) + 0.05 * (1 - y) ** 3;
-      position.setXYZ(i, Math.sign(x) * Math.abs(x) ** 0.7 * 0.56 * fold, y ** 0.7 * 0.4, Math.sign(z) * Math.abs(z) ** 0.8 * 0.4 * fold);
-    }
-    over.computeVertexNormals();
-    bench.add("knit", metreUv(over, 0.7));
-  },
   mug: (bench) => {
     bench.add("gloss", plain(new THREE.LatheGeometry([[0, -0.13], [0.11, -0.13], [0.125, -0.11], [0.125, 0.13], [0.105, 0.13], [0.105, 0.08], [0, 0.08]].map(([x, y]) => new THREE.Vector2(x, y)), 16)));
     bench.add("gloss", plain(new THREE.TorusGeometry(0.07, 0.02, 6, 12, Math.PI).rotateZ(-Math.PI / 2).translate(0.12, 0, 0)));
@@ -185,9 +155,6 @@ const SHAPES = {
     bench.add("paint", fist(0, 0.01, 0), WOOD, 0.8);
   },
   // A great heap of it, taller than he can see over. The top ones stick out.
-  paper: (bench) => {
-    for (let i = 0; i < 9; i++) bench.add("paper", put(board(0.44, 0.07, 0.34, 0.006, 1), Math.sin(i * 2.3) * 0.02, i * 0.078, Math.cos(i * 1.7) * 0.018, { turn: Math.sin(i * 1.9) * (0.05 + i * 0.012) }), i % 3 === 1 ? "#cfc09f" : "#e2d8c0");
-  },
   sheet: (bench) => {
     const page = new THREE.PlaneGeometry(0.44, 0.34, 6, 4).toNonIndexed();
     const position = page.getAttribute("position");
@@ -215,11 +182,6 @@ const SHAPES = {
     bench.add("gold", plain(new THREE.TorusGeometry(0.13, 0.036, 8, 18).translate(0, 0.42, 0)), BRASS);
     bench.add("gold", rod(0.036, 0.52, 0.04), BRASS);
     for (const [y, width] of [[-0.13, 0.16], [-0.03, 0.11]] as const) bench.add("gold", put(board(width, 0.06, 0.04, 0.008), width / 2, y, 0), BRASS);
-  },
-  coin: (bench) => {
-    bench.add("gloss", put(turned(0.2, 0.2, 0.075, 26, 0.026), 0, 0.2, 0, { tilt: Math.PI / 2 }), "#f5a13c");
-    bench.add("gloss", plain(new THREE.TorusGeometry(0.168, 0.02, 6, 26).translate(0, 0.2, 0.034)), "#ffc46a");
-    bench.add("gloss", put(board(0.04, 0.17, 0.02, 0.006), 0, 0.2, 0.04), "#ffc46a").add("gloss", put(board(0.06, 0.036, 0.02, 0.006), -0.028, 0.262, 0.04, { lean: 0.6 }), "#ffc46a");
   },
   /** A very small paper on a very large cushion. */
   bond: (bench) => {
@@ -267,13 +229,6 @@ const SHAPES = {
     bench.add("felt", tapered([[0, 0.45, -0.44], [0, 0.42, -0.5], [0, 0.4, TAIL]], 0.028, 0.02, { along: 6, sides: 6 }), SKY).add("felt", ball(0.036, 0, 0.4, TAIL, 8, 6), PLUM);
   },
 
-  duckCart: (bench) => {
-    bench.add("paint", put(board(0.3, 0.05, 0.42, 0.018), 0, 0.12, 0), RED, 0.6);
-    for (const [x, z] of [[1, 1], [1, -1], [-1, 1], [-1, -1]] as const) {
-      bench.add("paint", put(turned(0.085, 0.085, 0.045, 14, 0.01), x * 0.185, 0.085, z * 0.14, { lean: Math.PI / 2 }), YELLOW, 0.5);
-      bench.add("paint", put(turned(0.022, 0.022, 0.06, 8, 0.005), x * 0.19, 0.085, z * 0.14, { lean: Math.PI / 2 }), CREAM, 0);
-    }
-  },
   /** A metre long, along z. */
   string: (bench) => {
     bench.add("paint", plain(new THREE.CylinderGeometry(0.014, 0.014, 1, 6, 4).rotateX(Math.PI / 2).translate(0, 0, 0.5)), CREAM, 0);
@@ -284,22 +239,7 @@ const SHAPES = {
     bench.add("paint", put(board(1.12, 0.07, 0.52, 0.02), 0, 0.5, 0), WOOD, 0.8);
     for (const side of [-1, 1]) bench.add("paint", put(board(0.05, 0.46, 0.44, 0.012), side * 0.48, 0.24, 0), RED, 0.5);
   },
-  crumbs: (bench) => {
-    for (let i = 0; i < 15; i++) {
-      const [angle, out] = [i * 2.4, 0.055 * Math.sqrt(i) + 0.02];
-      const size = 0.07 + ((i * 7) % 5) * 0.012;
-      bench.add("matt", crumb(size, i).translate(Math.cos(angle) * out * 1.15, Math.max(0.03, 0.24 - out * 0.95), Math.sin(angle) * out * 1.15), i % 3 ? "#f3d3a0" : "#d9a478");
-    }
-  },
-  snow: (bench) => {
-    for (let i = 0; i < 6; i++) bench.add("matt", crumb(0.24 - i * 0.02, i + 40).scale(1, 0.75, 1).translate(Math.cos(i * 2.1) * 0.17, 0.09 + (i > 3 ? 0.12 : 0), Math.sin(i * 2.1) * 0.17), "#eef3ff");
-  },
   // At the end of a row of dominoes. The last of them falls on the red one.
-  switch: (bench) => {
-    bench.add("paint", put(board(0.36, 0.14, 0.36, 0.03), 0, 0.07, 0), CREAM, 0.6);
-    bench.add("paint", rod(0.045, 0.42, 0.33), PLUM, 0);
-    bench.add("paint", ball(0.085, 0, 0.56, 0), RED, 0.2);
-  },
   puff: (bench) => {
     bench.add("matt", crumb(0.1, 5), "#d9cbb4");
   },
@@ -362,7 +302,7 @@ function load(id: BodyId): Promise<LoadedShape> {
   }
 }
 /** What throws a shadow in the lamp. Each costs another draw. */
-const SHADOWED: ReadonlySet<BodyId> = new Set(["body", "bodyNoArms", "head", "headAsleep", "elephant", "rat", "parcel", "domino", "stall"]);
+const SHADOWED: ReadonlySet<BodyId> = new Set(["body", "bodyNoArms", "head", "elephant", "rat", "parcel", "domino", "stall"]);
 
 // ---- How things are held ----
 
@@ -379,23 +319,17 @@ interface Grip {
 const GRIPS: Record<PropId, Grip> = {
   parcel: { at: [0, NECK + HEAD_TALL - 0.005, 0], isOnHead: true },
   case: { at: [0.4, 0.46, 0.05], size: 1.05 },
-  broom: { at: [0.34, 0.53, 0.3], tilt: -0.36, turn: 0.2, lean: -0.22, size: 0.85 },
-  pole: { at: [0.35, 0.51, 0.11] },
-  ladder: { at: [0, 0, 0.3] },
   bulb: { at: [0.24, 0.34, 0.32], size: 0.85 },
   lemon: { at: [0.16, 0.36, 0.36], size: 4, turn: 0.3 },
   yam: { at: [0.14, 0.36, 0.36], size: 3.6, turn: 0.3 },
   envelope: { at: [0, 0.27, 0.33], tilt: -0.12 },
   satchel: { at: [-0.29, 0.24, 0.02], size: 0.85 },
   shovel: { at: [0.35, 0.57, 0.35], tilt: -0.42, turn: 0.1 },
-  blanket: { at: [0, 0.1, 0.23] },
   mug: { at: [0.05, 0.28, 0.35], turn: 0.5 },
   lamp: { at: [0.36, 0.45, 0.16] },
-  paper: { at: [0, 0.2, 0.42] },
   frame: { at: [0, 0.29, 0.34], tilt: -0.1, size: 0.78 },
   tin: { at: [-0.39, 0.42, 0.05], size: 1.1 },
   key: { at: [0.3, 0.33, 0.24], lean: -0.2 },
-  coin: { at: [0.1, 0.12, 0.38], turn: 0.2 },
   bond: { at: [0, 0.27, 0.42] },
 };
 
@@ -413,7 +347,6 @@ export interface Looks {
 
 const WHITE = new THREE.Color("#fff");
 /** Under an entrance it has to be lowered. */
-const POLE_LOWERED = 0.55;
 const FLAME = new THREE.Color(5.2, 3.1, 1.1);
 const euler = new THREE.Euler(0, 0, 0, "YXZ");
 const turn = new THREE.Quaternion();
@@ -494,7 +427,6 @@ export class Troupe {
     this.head.multiplyMatrices(this.root, posed(spare, 0, NECK, 0, { tilt: now.nod + gaze.nod, turn: gaze.turn, lean: now.tip }));
     this.add("head", this.head, looks.wood);
     if (looks.hat) this.add(looks.hat, this.part.multiplyMatrices(this.head, posed(spare, 0, now.hatUp, now.hatUp * 0.7, { tilt: now.hatTilt })), looks.hatColor);
-    if (toy.prop === "pole" && toy.isMoving) now.propTilt += POLE_LOWERED;
     if (toy.prop) this.drawProp(toy.prop, looks, toy.side);
     if (toy.extra) this.drawProp(toy.extra, looks, toy.side);
   }
@@ -506,7 +438,7 @@ export class Troupe {
     posed(spare, x * hand + (isOnHead ? 0 : Math.sin(now.propTurn) * z * 0.6), y + now.propUp, z + now.propOut, { tilt: tilt + now.propTilt, turn: yaw * hand + now.propTurn, lean: lean * hand, size: scale });
     this.part.multiplyMatrices(this.root, spare);
     this.add(prop, this.part, looks.propColor);
-    if (prop === "pole" || prop === "lamp") this.add("flame", this.part.multiply(prop === "pole" ? POLE_FLAME : LAMP_FLAME), FLAME);
+    if (prop === "lamp") this.add("flame", this.part.multiply(LAMP_FLAME), FLAME);
   }
   dispose(): void {
     for (const crowd of this.crowds.values()) crowd.dispose();
@@ -515,5 +447,4 @@ export class Troupe {
 const WAVING = { do: "work", as: "wave", seconds: Infinity } as const;
 const CHEER_SECONDS = 0.45;
 const spare = new THREE.Matrix4();
-const POLE_FLAME = new THREE.Matrix4().makeScale(0.62, 0.74, 0.62).setPosition(0, 1.93, 0);
 const LAMP_FLAME = new THREE.Matrix4().makeScale(0.42, 0.55, 0.42).setPosition(0, -0.24, 0);

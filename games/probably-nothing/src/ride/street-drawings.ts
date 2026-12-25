@@ -1,6 +1,6 @@
 import { duck, ground, person } from "../collapse/drawn-things.ts";
 import { type Color, type Point, Sheet } from "../collapse/wax.ts";
-import type { LoadId } from "./other-train-loads.ts";
+import type { WareId } from "./street-shops.ts";
 
 /** Round what is drawn, and plain to see. */
 const solid = (edge: Color, width = 9) => ({ edge, width, press: 1, isLoose: false });
@@ -22,7 +22,7 @@ function car(sheet: Sheet, x: number, y: number, size: number): void {
 }
 
 /** On paper of `PICTURE.width` by `PICTURE.height`: 680 by 510. */
-export const LOAD_DRAWINGS: Record<LoadId, (sheet: Sheet) => void> = {
+export const WARE_DRAWINGS: Record<WareId, (sheet: Sheet) => void> = {
   sushi: (sheet) => {
     sheet.box(56, 352, 568, 60, "tan", { edge: "brown", press: 0.95, width: 10 }).box(110, 412, 44, 34, "brown", { press: 0.9 }).box(526, 412, 44, 34, "brown", { press: 0.9 });
     // What is left of it, and what is cut already.

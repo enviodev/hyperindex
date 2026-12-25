@@ -294,6 +294,7 @@ const litter = (count: number, parts: readonly PartId[] = LOST): Build => (hall)
   for (let i = 0; i < count * (0.6 + damage); i++) {
     const part = random.pick(parts);
     const [x, into, turn] = [side() * random.range(nearest, 2.28), random.range(0.5, HALL_LENGTH - 0.4), random.range(0, 6.28)];
+    if (site.scenes?.includes(x < 0 ? -1 : 1)) continue;
     const color = OWN_COLORS[part] ?? random.pick(PAINTBOX);
     if (part === "domino" || part === "key") hall.put(part, x, 0.09, into, { tilt: Math.PI / 2, turn, color });
     else if (part === "looseCube") hall.put(part, x + Math.sign(x) * 0.2, 0.33, into, { turn, size: random.range(0.7, 0.95), color, glyph: random.pick(LETTERS) });

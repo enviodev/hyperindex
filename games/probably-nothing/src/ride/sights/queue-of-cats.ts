@@ -100,7 +100,7 @@ export const twoCats = scene({
   pose(stage, { bed, one, oneHead, two, twoHead }, time) {
     lay(bed, [0.32, 0, 0.3]);
     const tilt = Math.sin((time / SMILES) * Math.PI * 2);
-    for (const [body, head, x, turn, way] of [[one, oneHead, 0.08, 0.15, 1], [two, twoHead, 0.55, -0.3, -1]] as const) {
+    for (const [body, head, x, turn, way] of [[one, oneHead, 0.04, 0.2, 1], [two, twoHead, 0.6, -0.35, -1]] as const) {
       lay(body, [x, 0.6, 0.3], { turn }, 1.25);
       // They put their heads together.
       lay(head, [x + way * 0.02 * tilt, 0.6 + 0.31 * 1.25, 0.3], { turn, lean: -way * (0.1 + 0.1 * tilt) }, 1.25);

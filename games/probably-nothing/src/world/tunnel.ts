@@ -90,6 +90,8 @@ const CLEAR_OF_ENTRANCE = 0.12;
 /** The rest of a hall's bays are for holes, notes and pictures. */
 const MOST_RECORDS = 8;
 const SPARE_BAYS = 2;
+/** What a scene in the middle of a hall is in front of, and what would be in front of the scene. */
+const SCENE_BAYS = [1, 2, 3];
 export const COLD = new THREE.Color("#cfd0ff");
 const UNREAD = new THREE.Color(0.06, 0.03, 0.015);
 const READ = new THREE.Color(6, 2.6, 0.7);
@@ -136,18 +138,21 @@ export class Tunnel {
   /** What is written on every tag and every date, in place of what they say. */
   private everySign: string | null = null;
 
-  static async load(blocks: LevelBlock[], styleId: StyleId, sunny: -1 | 1): Promise<Tunnel> {
+  /** `scenes`: on which sides of a hall something is played. No shelf, picture or note stands in front of it. */
+  static async load(blocks: LevelBlock[], styleId: StyleId, sunny: -1 | 1, scenes: ReadonlyMap<number, readonly (-1 | 1)[]> = new Map()): Promise<Tunnel> {
     // Everything with writing on it is drawn once, so its letters have to be there.
     await document.fonts.load(`400 40px ${FONTS.hand}`);
-    const tunnel = new Tunnel(blocks, STYLES[styleId], sunny);
+    const tunnel = new Tunnel(blocks, STYLES[styleId], sunny, scenes);
     const { walls, floor } = tunnel.style.bounce;
     await Promise.all([setHallBounce(new THREE.Color(walls), new THREE.Color(floor)), tunnel.loadAll()]);
     return tunnel;
   }
 
   private readonly sunny: -1 | 1;
-  private constructor(blocks: LevelBlock[], style: Style, sunny: -1 | 1) {
+  private readonly scenes: ReadonlyMap<number, readonly (-1 | 1)[]>;
+  private constructor(blocks: LevelBlock[], style: Style, sunny: -1 | 1, scenes: ReadonlyMap<number, readonly (-1 | 1)[]>) {
     this.sunny = sunny;
+    this.scenes = scenes;
     this.style = style;
     this.length = blocks.length;
     for (const color of style.strings.colors) this.stringColor.add(new THREE.Color(color));
@@ -200,12 +205,17 @@ export class Tunnel {
     const { style } = this;
     const hall: Hall = { data, index, records: [], readCount: 0, lit: false, powered: true, since: 0, level: 0, goal: 0, color: new THREE.Color(style.lamp), bright: 1, paint: new HallPaint(), open: false, claimed: false, walked: false };
     const kept = style.keptBays(index);
-    const bays = random.shuffle(Array.from({ length: BAYS * 2 }, (_, slot): Bay => ({ side: slot % 2 ? 1 : -1, bay: slot >> 1 })).filter((bay) => !style.clearBays.includes(bay.bay) && !isAmong(kept, bay)));
-    const targets = data.targets.slice(0, Math.min(MOST_RECORDS, bays.length - (kept.length > 0 ? 1 : SPARE_BAYS)));
+    const cleared = this.clearedIn(index);
+    const bays = random.shuffle(Array.from({ length: BAYS * 2 }, (_, slot): Bay => ({ side: slot % 2 ? 1 : -1, bay: slot >> 1 })).filter((bay) => !isAmong([...cleared, ...kept], bay)));
+    const targets = data.targets.slice(0, Math.min(MOST_RECORDS, bays.length - (kept.length > 0 || this.scenes.has(index) ? 1 : SPARE_BAYS)));
     for (const [i, target] of targets.entries()) hall.records.push(this.record(target, hall, bays[i]!, random));
     this.halls[index] = hall;
     this.changed = true;
     return hall;
+  }
+  /** Where a hall gets no shelf, picture or note. */
+  private clearedIn(hall: number): Bay[] {
+    return [...this.style.clearBays.flatMap((bay): Bay[] => [{ side: -1, bay }, { side: 1, bay }]), ...(this.scenes.get(hall) ?? []).flatMap((side) => SCENE_BAYS.map((bay): Bay => ({ side, bay })))];
   }
   private record(data: Target, hall: Hall, bay: Bay, random: Random): ThingRecord {
     const { side } = bay;
@@ -243,7 +253,7 @@ export class Tunnel {
     const random = new Random(`${place.data.hash}note`);
     const isTaken = ({ bay, side }: Bay) => [...place.records, ...pinned].some((other) => other.bay.bay === bay && other.bay.side === side);
     // Not the first bay: the arch is in front of it.
-    const bays = [2, 3, 1, 4, 0].flatMap((bay) => random.shuffle<Bay>([{ side: -1, bay }, { side: 1, bay }])).filter((bay) => !this.style.clearBays.includes(bay.bay) && !isAmong(this.style.keptBays(hall), bay));
+    const bays = [2, 3, 1, 4, 0].flatMap((bay) => random.shuffle<Bay>([{ side: -1, bay }, { side: 1, bay }])).filter((bay) => !isAmong([...this.clearedIn(hall), ...this.style.keptBays(hall)], bay));
     const bay = bays.find((candidate) => !isTaken(candidate));
     if (!bay) return;
     const mesh = stickyNote(note);
@@ -277,8 +287,8 @@ export class Tunnel {
     const before = this.built.get(hall);
     if (before?.key === key) return before.plan;
     const { style } = this;
-    const taken = [...pinned.map(({ bay }) => bay), ...hall.records.filter(({ thing }) => !thing).map(({ bay }) => bay), ...style.clearBays.flatMap((bay): Bay[] => [{ side: -1, bay }, { side: 1, bay }])];
-    const plan = new HallPlan({ data: hall.data, index: hall.index, along: clamp(hall.index / Math.max(1, this.length - 1), 0, 1), open: hall.open, quiet: hall.index >= style.quietFrom, claimed: hall.claimed, walked: hall.walked, sunny: this.sunny, shelved: hall.records.filter(({ thing }) => thing).map(({ bay }) => bay), kept: style.keptBays(hall.index), taken }, style);
+    const taken = [...pinned.map(({ bay }) => bay), ...hall.records.filter(({ thing }) => !thing).map(({ bay }) => bay), ...this.clearedIn(hall.index)];
+    const plan = new HallPlan({ data: hall.data, index: hall.index, along: clamp(hall.index / Math.max(1, this.length - 1), 0, 1), open: hall.open, quiet: hall.index >= style.quietFrom, claimed: hall.claimed, walked: hall.walked, scenes: this.scenes.get(hall.index) ?? [], sunny: this.sunny, shelved: hall.records.filter(({ thing }) => thing).map(({ bay }) => bay), kept: style.keptBays(hall.index), taken }, style);
     style.build(plan);
     for (const { bay } of pinned) plan.put("lollyStick", bay.side * NOTE.x, 0, bayZ(bay.bay), { turn: -bay.side * NOTE.turn });
     this.built.set(hall, { plan, key });

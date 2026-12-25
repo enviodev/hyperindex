@@ -28,7 +28,7 @@ export const OFFICIAL = {
   cryptoadz: { name: "CrypToadz", website: "https://www.cryptoadz.io/", account: null },
   cowSwap: { name: "CoW Swap", website: "https://cow.fi/", account: "@CoWSwap" },
   gnosis: { name: "Gnosis", website: "https://www.gnosis.io/", account: "@gnosis_" },
-  // Whose loads are on the other train.
+  // Whose shops are in the street.
   katana: { name: "Katana", website: "https://katana.network/", account: "@katana" },
   kleros: { name: "Kleros", website: "https://kleros.io/", account: "@kleros_io" },
   pimlico: { name: "Pimlico", website: "https://www.pimlico.io/", account: "@pimlicoHQ" },

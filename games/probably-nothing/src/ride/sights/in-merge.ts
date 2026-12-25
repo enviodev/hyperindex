@@ -1,4 +1,11 @@
 import { ComputerAsleep } from "./home-computer.ts";
 import type { SightList } from "./list.ts";
+import { heldBreath, theyCheer } from "./merge-party.ts";
 
-export const merge: SightList = { sights: [{ hall: 36, side: -1, load: ComputerAsleep.load }] };
+export const merge: SightList = {
+  sights: [
+    { hall: 27, side: 1, x: 1.85, load: heldBreath },
+    { hall: 36, side: -1, load: ComputerAsleep.load },
+    { hall: 40, side: -1, x: 1.85, load: theyCheer },
+  ],
+};

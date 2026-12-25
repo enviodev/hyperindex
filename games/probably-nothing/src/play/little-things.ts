@@ -164,55 +164,6 @@ class SmallerBox extends LittleThing {
   }
 }
 
-/** One picture hangs crooked. Put it straight, and the others let go. */
-class CrookedPicture extends LittleThing {
-  private static readonly crooked = 0.38;
-  private readonly pictures: readonly THREE.Group[];
-  static async load(ride: LittleHost): Promise<LittleThing> {
-    const wall = new Workbench("a wall for four pictures").add("paint", put(board(1.36, 1.5, 0.06), 0, 0.85, -0.05), PAINT.navy, 0.1);
-    for (const side of [-1, 1]) wall.add("wood", put(board(0.1, 0.1, 0.5), side * 0.5, 0.05, -0.05));
-    const picture = (seed: string, sky: string, draw: (bench: Workbench) => Workbench) => {
-      const bench = new Workbench(seed).add("paint", put(board(0.5, 0.42, 0.04), 0, -0.21, 0.02), PAINT.yellow, 0.1).add("paint", put(board(0.4, 0.32, 0.02), 0, -0.21, 0.036), sky, 0);
-      return draw(bench).add("paint", put(turned(0.016, 0.016, 0.05, 10), 0, -0.02, 0.05, { tilt: Math.PI / 2 }), PAINT.cream, 0).glue();
-    };
-    const flat = (radius: number, x: number, y: number) => put(turned(radius, radius, 0.012, 28), x, y, 0.052, { tilt: Math.PI / 2 });
-    const [board_, ...pictures] = await Promise.all([
-      wall.glue(),
-      picture("a sun", "#8fc4e8", (bench) => bench.add("paint", flat(0.09, 0, -0.21), PAINT.yellow, 0)),
-      picture("a house", "#bfe0c0", (bench) => bench.add("paint", put(board(0.16, 0.14, 0.012), 0, -0.26, 0.052), PAINT.red, 0).add("paint", put(plain(new THREE.CylinderGeometry(0.12, 0.12, 0.012, 3)), 0, -0.16, 0.052, { tilt: Math.PI / 2, lean: Math.PI }), "#7a4a35", 0)),
-      picture("a fish", "#4a82bd", (bench) => bench.add("paint", put(plain(new THREE.SphereGeometry(0.09, 20, 12).scale(1.2, 0.7, 0.12)), 0.02, -0.21, 0.05), PAINT.orange, 0).add("paint", put(plain(new THREE.CylinderGeometry(0.06, 0.06, 0.012, 3)), -0.11, -0.21, 0.052, { tilt: Math.PI / 2, lean: -Math.PI / 2 }), PAINT.orange, 0)),
-      picture("an apple", "#f3e2bf", (bench) => bench.add("paint", flat(0.085, 0, -0.22), PAINT.red, 0).add("paint", put(board(0.02, 0.07, 0.012), 0.01, -0.12, 0.052, { lean: -0.3 }), PAINT.green, 0)),
-    ]);
-    return new CrookedPicture(ride, board_, pictures);
-  }
-  private constructor(ride: LittleHost, wall: THREE.Group, pictures: THREE.Group[]) {
-    super(ride, { hall: PLACES.jpegs, side: 1, x: 1.95, touched: pictures[0]!, radius: 0.3 });
-    this.pictures = pictures;
-    this.group.add(wall, ...pictures);
-    for (const [i, picture] of pictures.entries()) {
-      picture.position.set(i % 2 ? 0.33 : -0.33, i < 2 ? 1.5 : 0.92, 0);
-      markMoving(picture);
-    }
-  }
-  protected answer(): void {
-    this.ride.services.audio.tock();
-  }
-  protected show(before: number): void {
-    const { crooked } = CrookedPicture;
-    for (const [i, picture] of this.pictures.entries()) {
-      // The first goes at once. Then nothing, for just long enough to be pleased with it.
-      const starts = i === 0 ? 0 : 0.55 + i * 0.22;
-      const age = this.since - starts;
-      if (i > 0 && this.touches > 0 && before < starts && age >= 0) this.ride.services.audio.squeak(1.2 - i * 0.15);
-      const way = i % 2 ? -1 : 1;
-      const isCrookedAfter = (i === 0) === (this.touches % 2 === 0);
-      const [from, to] = isCrookedAfter ? [0, crooked * way] : [crooked * way, 0];
-      const swing = this.isStill || age < 0 ? 0 : Math.sin(age * 13) * Math.exp(-age * 4) * 0.16;
-      picture.rotation.z = from + (to - from) * smoothstep(0, 0.2, age) + swing;
-    }
-  }
-}
-
 /** Five of them asleep in a row. One wakes up, and that wakes the next. */
 class HamsterWave extends LittleThing {
   private static readonly later = 0.32;
@@ -309,8 +260,8 @@ class ProudFrogs extends LittleThing {
 }
 
 /** One in a ride, in a hall that nobody else needs. The quiet rides have none. */
-const PLACES = { genesis: 21, kitties: 12, jpegs: 14, merge: 11, head: 24 } as const;
-const LOADS: Record<keyof typeof PLACES, (ride: LittleHost) => Promise<LittleThing>> = { genesis: SleepingChick.load, kitties: SmallerBox.load, jpegs: CrookedPicture.load, merge: HamsterWave.load, head: ProudFrogs.load };
+const PLACES = { genesis: 21, kitties: 12, merge: 11, head: 24 } as const;
+const LOADS: Record<keyof typeof PLACES, (ride: LittleHost) => Promise<LittleThing>> = { genesis: SleepingChick.load, kitties: SmallerBox.load, merge: HamsterWave.load, head: ProudFrogs.load };
 const has = (look: string): look is keyof typeof PLACES => look in PLACES;
 
 export const littleHall = (look: string): number | null => (has(look) ? PLACES[look] : null);

@@ -8,7 +8,7 @@ export const FORKS = {
   tin: { room: "tin" },
   rubber: { room: "rubber" },
   cats: { ride: "kitties", hall: 27 },
-  yams: { ride: "defi", hall: 16 },
+  yams: { ride: "defi", hall: 31 },
   twins: { ride: "merge", hall: 22 },
   doorman: { ride: "letters", hall: 11 },
   robot: { ride: "head", hall: 15 },

@@ -1,10 +1,17 @@
-import { DogCoins } from "./coin-maker.ts";
-import { Land } from "./land.ts";
+import { doorToLand } from "./door-to-land.ts";
+import { forHospitals, halfTheDogs } from "./half-the-dogs.ts";
+import { land } from "./land.ts";
 import type { SightList } from "./list.ts";
+import { moneyBack } from "./money-back.ts";
+import { monkeysOnTheWall } from "./pictures-of-monkeys.ts";
 
 export const jpegs: SightList = {
   sights: [
-    { hall: 10, side: -1, load: Land.load },
-    { hall: 36, side: 1, load: DogCoins.load },
+    { hall: 2, side: 1, x: 2.05, turn: 0.25, load: halfTheDogs },
+    { hall: 4, side: 1, x: 2.05, turn: 0.25, load: forHospitals },
+    { hall: 6, side: 1, x: 2.05, turn: 0.25, load: monkeysOnTheWall },
+    { hall: 9, side: 1, x: 2.05, turn: 0.2, load: doorToLand },
+    { hall: 30, side: -1, x: 2.05, turn: 0.25, load: land },
+    { hall: 36, side: 1, x: 2.05, turn: 0.25, load: moneyBack },
   ],
 };

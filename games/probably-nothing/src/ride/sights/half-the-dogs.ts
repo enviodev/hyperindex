@@ -87,15 +87,15 @@ export const forHospitals = scene({
   pose(stage, { shop, cart, load, air, feet }, time) {
     const part = time % TIPS.every;
     const tips = smoothstep(TIPS.up, TIPS.over, part) * (1 - smoothstep(TIPS.back, TIPS.back + 0.7, part));
-    lay(shop, [0.12, 0, -0.75]);
-    lay(cart, [-0.52, tips * 0.2, 0.35], { turn: 2.65, tilt: tips * 0.6 });
+    lay(shop, [0.16, 0, -0.75]);
+    lay(cart, [0, tips * 0.2, 0.16], { turn: 2.1, tilt: tips * 0.6 });
     // Over the edge of it, and up into the hatch, as dogs do.
     const goes = smoothstep(TIPS.over - 0.35, TIPS.gives, part);
-    lay(load, [-0.5 + goes * 0.45, 0.38 + goes * (HATCH.hole.bottom - 0.3) + Math.sin(goes * Math.PI) * 0.3, 0.3 - goes * 0.85], {}, goes >= 1 ? 0 : 1 - smoothstep(TIPS.every - 0.01, TIPS.every, part));
-    if (part > TIPS.back + 0.7) lay(load, [-0.5, 0.38, 0.3], {}, smoothstep(TIPS.back + 0.7, TIPS.every, part));
+    lay(load, [0.02 + goes * 0.1, 0.38 + goes * (HATCH.hole.bottom - 0.3) + Math.sin(goes * Math.PI) * 0.3, 0.13 - goes * 0.8], {}, goes >= 1 ? 0 : 1 - smoothstep(TIPS.every - 0.01, TIPS.every, part));
+    if (part > TIPS.back + 0.7) lay(load, [0.02, 0.38, 0.13], {}, smoothstep(TIPS.back + 0.7, TIPS.every, part));
     const gives = smoothstep(TIPS.gives, TIPS.given, part);
-    lay(air, [0.4, HATCH.hole.bottom + 0.02, -0.66 + gives * 0.3], { lean: Math.sin(clamp((part - TIPS.given) / 0.6, 0, 1) * Math.PI * 3) * 0.08 * (1 - clamp((part - TIPS.given) / 0.6, 0, 1)) }, gives * (1 - smoothstep(TIPS.every - 0.4, TIPS.every, part)));
-    const man: Person = { ...AT_HOME, x: -0.78, z: 1.05, turn: 2.75, tilt: tips * 0.12, looks: -0.9 * gives, nods: 0.1, arms: [{ out: 0.05, fore: 0.7 + tips * 0.9 }, { out: 0.05, fore: 0.7 + tips * 0.9 }] };
+    lay(air, [0.44, HATCH.hole.bottom + 0.02, -0.66 + gives * 0.3], { lean: Math.sin(clamp((part - TIPS.given) / 0.6, 0, 1) * Math.PI * 3) * 0.08 * (1 - clamp((part - TIPS.given) / 0.6, 0, 1)) }, gives * (1 - smoothstep(TIPS.every - 0.4, TIPS.every, part)));
+    const man: Person = { ...AT_HOME, x: -0.52, z: 0.5, turn: 2.05, tilt: tips * 0.12, looks: -0.7 * gives, nods: 0.1, arms: [{ out: 0.05, fore: 0.7 + tips * 0.9 }, { out: 0.05, fore: 0.7 + tips * 0.9 }] };
     stage.person(man);
     stage.pin(feet, man, [0, 0, 0]);
   },

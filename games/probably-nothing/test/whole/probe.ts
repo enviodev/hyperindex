@@ -5,13 +5,20 @@ import { Cabin } from "../../src/cabin/cabin.ts";
 import type { FoldedNote } from "../../src/collapse/note.ts";
 import type { Curtain } from "../../src/collapse/curtain.ts";
 import { type Grip, Hands } from "../../src/play/hands.ts";
+import type { LevelBlock } from "../../shared/types.ts";
 import { Ride } from "../../src/ride/ride.ts";
+import type { Sight } from "../../src/ride/sights/sight.ts";
+import type { YearCounter } from "../../src/ride/year-counter.ts";
 import type { Place, Services } from "../../src/services.ts";
 import type { Saying } from "../../src/story/talk.ts";
 import { MaskStop } from "../../src/toys/mask-stop.ts";
 import { type PaperTag, PaperTags } from "../../src/toys/paper-tags.ts";
 import { line } from "../../src/world/line.ts";
+import { yearOf } from "../../src/world/year.ts";
 import { openLooks } from "./look-probe.ts";
+
+/** Metres ahead at which a scene can be made out. */
+const SCENE_WITHIN = 14;
 
 /** In pixels of the window, from its top left corner. */
 export interface Spot {
@@ -50,6 +57,12 @@ export interface WagonState {
   step: string | null;
   /** What the lamp has to be held on, and hasn't been. */
   toLight: Spot[];
+  /** On its screen, and on the arch of this hall. The screen runs from one to the next. */
+  year: { onScreen: number; isRunning: boolean; ofHall: number };
+  /** The nearest scene ahead, near enough to be looked at. */
+  scene: (Spot & { isInPicture: boolean }) | null;
+  /** Whether what is spoken of is in the picture. Null while nobody speaks of a thing. */
+  isSpokenOfInPicture: boolean | null;
 }
 export interface GameState {
   place: "first screen" | "behind the curtain" | "room" | "ride" | "card";
@@ -213,6 +226,17 @@ export function openProbe(game: unknown, services: Services): void {
       ...(phoneBook?.isOpen && phoneBook.lifted === 1 ? buttonsOn(phoneBook.sheet, phoneBook.page) : []),
     ];
   };
+  const sceneAhead = (ride: Ride): WagonState["scene"] => {
+    const { sights } = ride as unknown as { sights: Sight[] };
+    const ahead = sights.map((sight) => sight.pointIn(sight.hall)!).filter(({ z }) => z < ride.z - 1 && z > ride.z - SCENE_WITHIN).sort((one, other) => other.z - one.z);
+    if (!ahead[0]) return null;
+    const { x, y, isInPicture } = spotOf(ahead[0]);
+    return { x, y, isInPicture };
+  };
+  const yearsOf = (ride: Ride): WagonState["year"] => {
+    const { years, hall } = ride as unknown as { years: YearCounter; hall: { data: LevelBlock } };
+    return { onScreen: years.year, isRunning: years.isRunning, ofHall: yearOf(hall.data) };
+  };
   const wagonOf = (ride: Ride): WagonState => ({
     speed: Math.round(ride.speed * 100) / 100,
     toGo: Math.round(ride.remaining * 10) / 10,
@@ -221,6 +245,9 @@ export function openProbe(game: unknown, services: Services): void {
     quest: ride.quests.current?.job.id ?? null,
     step: ride.quests.current?.step.id ?? null,
     toLight: ride.spots.filter(({ read }) => !read).map(({ position }) => justSpot(spotOf(position))),
+    year: yearsOf(ride),
+    scene: sceneAhead(ride),
+    isSpokenOfInPicture: ride.speaksOf && spotOf(ride.speaksOf).isInPicture,
   });
   const justSpot = ({ x, y }: Spot): Spot => ({ x, y });
   /** Whoever holds up the wooden machine has other hands for it. */

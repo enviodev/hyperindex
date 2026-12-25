@@ -72,9 +72,9 @@ test("a card on the string leads back to a ride without counting as having ridde
   const ways = (who: Been) => Object.fromEntries(CARDS.map(({ id }) => [id, ((way) => way && [way.to === "room" ? way.beside : way.to === "ride" ? `${way.ride} ${way.hall}` : null, "isVisit" in way])(wayBackTo(id, who))]).filter(([, way]) => way));
   const tempts = { nobody: new Set(["tin"] as const), halfway: new Set(["tin", "rubber"] as const) };
   expect([ways({ completed: been.nobody, tempts: tempts.nobody }), ways({ completed: been.halfway, tempts: tempts.halfway }), ways({ completed: been.everywhere, tempts: new Set() })]).toEqual([
-    { tin: ["tin", false], cats: ["kitties 25", true], yams: ["defi 14", true], twins: ["merge 20", true], doorman: ["letters 9", true] },
-    { tin: ["tin", false], rubber: ["rubber", false], cats: ["kitties 25", false], yams: ["defi 14", true], twins: ["merge 20", true], doorman: ["letters 9", true] },
-    { cats: ["kitties 25", false], yams: ["defi 14", false], twins: ["merge 20", false], doorman: ["letters 9", false], robot: ["head 13", false], snooze: ["locks 0", false], "stayed-up": ["morning 18", false] },
+    { tin: ["tin", false], cats: ["kitties 25", true], yams: ["defi 29", true], twins: ["merge 20", true], doorman: ["letters 9", true] },
+    { tin: ["tin", false], rubber: ["rubber", false], cats: ["kitties 25", false], yams: ["defi 29", true], twins: ["merge 20", true], doorman: ["letters 9", true] },
+    { cats: ["kitties 25", false], yams: ["defi 29", false], twins: ["merge 20", false], doorman: ["letters 9", false], robot: ["head 13", false], snooze: ["locks 0", false], "stayed-up": ["morning 18", false] },
   ]);
 });
 

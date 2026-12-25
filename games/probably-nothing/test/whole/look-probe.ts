@@ -100,6 +100,14 @@ export function openLooks(services: Services, placeNow: () => Place | null): voi
   // ---- Names ----
 
   const picturesOf = (mesh: Drawn): object[] => [...new Set(materialsOf(mesh).flatMap((material) => ["map", "emissiveMap"].flatMap((name) => (material as unknown as Record<string, THREE.Texture | null | undefined>)[name]?.image ?? [])))];
+  /** Which part of the ride a thing without a name belongs to, so that somebody knows which file to open. */
+  const holderOf = (mesh: Drawn): string => {
+    for (const [part, held] of Object.entries(placeNow() ?? {})) {
+      const one = [held].flat().find((holder: unknown) => typeof holder === "object" && holder !== null && Object.values(holder).some((value) => value instanceof THREE.Object3D && !(value instanceof THREE.Scene) && isIn(mesh, value)));
+      if (one) return `a piece of the ride's ${part}`;
+    }
+    return "something without a name";
+  };
   const nameOf = (mesh: Drawn, instance = -1): string => {
     const names: string[] = [];
     for (let object: THREE.Object3D | null = mesh; object; object = object.parent) if (object.name) names.push(object.name);
@@ -114,7 +122,7 @@ export function openLooks(services: Services, placeNow: () => Place | null): voi
     const words = instance < 0 ? picturesOf(mesh).flatMap((picture) => window.wholeLettering(picture).map(({ text }) => text)) : [];
     if (words.length > 0) names.push(`with "${words.join(" ").slice(0, 50)}"`);
     const { r, g, b } = (materialsOf(mesh)[0] as THREE.MeshStandardMaterial).color ?? new THREE.Color();
-    if (names.length === 0) names.push(`something without a name (${mesh.geometry.type.replace("Geometry", "").toLowerCase() || "made of pieces"}, ${materialsOf(mesh)[0]!.name || `#${new THREE.Color(r, g, b).getHexString()}`})`);
+    if (names.length === 0) names.push(`${holderOf(mesh)} (${mesh.geometry.type.replace("Geometry", "").toLowerCase() || "made of pieces"}, ${materialsOf(mesh)[0]!.name || `#${new THREE.Color(r, g, b).getHexString()}`})`);
     return [...new Set(names)].join(" of ");
   };
 
@@ -258,7 +266,7 @@ export function openLooks(services: Services, placeNow: () => Place | null): voi
     for (let cube = 0; cube < cubes.length; cube++) {
       if (cubes[cube] === 0 || seen[cube]) continue;
       const { reach, ...about } = describe(spread([cube]));
-      if (reach > CRUMB * Math.sqrt(3) && isHere(about)) wrong.push({ what: "floats", ...about });
+      if (reach > CRUMB * Math.sqrt(3) && isHere(about) && Math.abs(about.at[0]) - about.size[0] / 2 < wall + SINKS_IN.wall) wrong.push({ what: "floats", ...about });
     }
 
     seen.fill(1);

@@ -10,7 +10,7 @@ class StampTheDuck extends TrayJob<PictureStamp> {
     { id: "see", hint: null, isDone: () => this.machine.isOver, act: () => ({ do: "wait" }) },
   ];
   constructor() {
-    super({ id: "jpegs-stamp", page: "jpegs", hall: 41, trayWords: "please do touch" });
+    super({ id: "jpegs-stamp", page: "jpegs", hall: 14, trayWords: "please do touch" });
   }
   protected build({ services: { audio, gfx } }: Ride): Promise<PictureStamp> {
     return PictureStamp.load(audio, gfx.reducedMotion);

@@ -2,7 +2,7 @@ import type { Ride } from "../../ride/ride.ts";
 import { loadCats } from "./cats.ts";
 import { loadDoorman } from "./doorman.ts";
 import { loadRobot } from "./robot.ts";
-import { loadNewEngine, loadSnooze } from "./soon.ts";
+import { loadBigSwitch, loadSnooze } from "./soon.ts";
 import type { Temptation } from "./temptation.ts";
 import { loadTwins } from "./twins.ts";
 import { loadYams } from "./yams.ts";
@@ -13,4 +13,4 @@ const TEMPTATIONS: Partial<Record<string, (ride: Ride) => Promise<Temptation>>> 
 export const loadTemptation = async (look: string, ride: Ride): Promise<Temptation | null> => (await (await TEMPTATIONS[look]?.(ride))?.prepare()) ?? null;
 /** The same, with what only looks like it. */
 export const loadTemptations = async (look: string, ride: Ride): Promise<Temptation[]> =>
-  (await Promise.all([look === "merge" ? loadNewEngine(ride) : null, loadTemptation(look, ride)])).filter((one) => one !== null);
+  (await Promise.all([look === "merge" ? loadBigSwitch(ride) : null, loadTemptation(look, ride)])).filter((one) => one !== null);

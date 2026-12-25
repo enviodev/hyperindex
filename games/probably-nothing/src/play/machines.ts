@@ -4,7 +4,7 @@ export { KnobPuzzle } from "./machines/knob-puzzle.ts";
 export { JackInTheBox } from "./machines/jack-in-the-box.ts";
 export { LatchShed } from "./machines/latch-shed.ts";
 export { Machine, type MachineSounds } from "./machines/machine.ts";
-export { MagnetTrain } from "./machines/magnet-train.ts";
+export { LampThatStaysOn } from "./machines/lamp-that-stays-on.ts";
 export { MarbleTower } from "./machines/marble-tower.ts";
 export { Scales } from "./machines/scales.ts";
 export { ShapeSorter } from "./machines/shape-sorter.ts";

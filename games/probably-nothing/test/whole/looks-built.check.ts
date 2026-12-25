@@ -5,6 +5,8 @@ import { LOOK_LIMITS, ON_PURPOSE } from "./look-limits.ts";
 import type { Misplaced } from "./look-probe.ts";
 
 type Placed = Misplaced & { hall: number };
+/** Metres into the last hall. */
+const END = 11;
 /** Halls before a thing from which it is photographed. */
 const LOOKS_FROM = 0.3;
 
@@ -16,7 +18,9 @@ for (const ride of LOOKED_AT) {
     for (let hall = 0; hall < halls; hall++) {
       await goToHall(game, hall);
       for (const wrong of await game.page.evaluate((hall) => window.wholeLooks!.misplacedIn(hall), hall)) {
-        if (ON_PURPOSE.some(({ what, thing }) => what === wrong.what && thing.test(wrong.thing))) continue;
+        if (ON_PURPOSE.some(({ what, thing, halls }) => what === wrong.what && thing.test(wrong.thing) && (!halls || halls.includes(`${ride} ${hall}`)))) continue;
+        // The end of the line is a wall across it, with a plate on it.
+        if (hall === halls - 1 && wrong.at[2] > END) continue;
         const key = `${wrong.what} ${wrong.thing}`;
         const before = found.get(key);
         if (before) before.push({ ...wrong, hall });

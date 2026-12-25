@@ -86,7 +86,7 @@ export class FlameInTheWall extends Sight {
   private readonly at = new THREE.Matrix4();
   private readonly tall: readonly number[];
   static async load(host: SightHost, spot: Spot): Promise<Sight> {
-    const [arm, hole, flame] = await Promise.all([longArm("#ffffff", "#ffffff"), new Workbench("hole in a wall for an arm").add("felt", put(turned(0.25, 0.25, 0.03, 24, 0.008), 0, 0, 0, { tilt: Math.PI / 2 }), "#584a72").add("gloss", cutTorus(0.25, 0.05, Math.PI * 2), "#fff6e8").glue(), flameInAJar()]);
+    const [arm, hole, flame] = await Promise.all([longArm("#ffffff", "#ffe2bd"), new Workbench("hole in a wall for an arm").add("felt", put(turned(0.25, 0.25, 0.03, 24, 0.008), 0, 0, 0, { tilt: Math.PI / 2 }), "#584a72").add("gloss", cutTorus(0.25, 0.05, Math.PI * 2), "#fff6e8").glue(), flameInAJar()]);
     return new FlameInTheWall(host, spot, arm, hole, flame);
   }
   private constructor(host: SightHost, spot: Spot, arm: THREE.Group, hole: THREE.Group, flame: Flame) {
@@ -103,6 +103,9 @@ export class FlameInTheWall extends Sight {
       return mesh;
     };
     this.arms = many(arm);
+    // The sleeves take the colour of each arm, and the hands keep theirs.
+    const own = this.arms.geometry.getAttribute("aOwn");
+    for (let i = 0; i < own.count; i++) if (own.getX(i) === 1 && own.getY(i) === 1 && own.getZ(i) === 1) own.setW(i, 1);
     const holes = many(hole);
     for (let i = 0; i < HANDS.count; i++) {
       this.arms.setColorAt(i, new THREE.Color(SLEEVES[(i * 3) % SLEEVES.length]));
@@ -175,7 +178,7 @@ export const soupAtLast = scene({
   pose: (stage, { house, window, door, stew, ladle, plate, envelope, jar, outer }, time) => {
     const { side } = stage;
     lay(house, [side * 0.1, 0, -1.05]);
-    door.rotation.y = -1.9;
+    door.rotation.y = -2.75;
     shine(window, 1.1);
     lay(envelope, [side * 0.1 + HOUSE.window.x, HOUSE.window.y - 0.02, -0.62], { lean: 0.06 }, 1.05);
     const potX = side * 0.12;
@@ -184,7 +187,7 @@ export const soupAtLast = scene({
     flicker({ jar, outer }, time);
     const part = time % LADLES;
     const lifts = smoothstep(0.5, 1.1, part) * (1 - smoothstep(2.6, 3.2, part)), over = smoothstep(1.1, 1.8, part) * (1 - smoothstep(2.4, 3, part));
-    const mother: Person = { x: side * 0.72, z: 0.02, size: 1.4, turn: -side * 0.95, tilt: 0.06, looks: -side * 0.1, nods: 0.18, color: COATS.pink, wood: BROWN_WOOD, arms: [{ fore: 1.15 + lifts * 0.35, out: 0.05 }, { fore: 1.15 + lifts * 0.35, out: 0.05 }] };
+    const mother: Person = { x: side * 0.76, z: 0.08, size: 1.4, turn: -side * 0.8, tilt: 0.06, looks: -side * 0.1, nods: 0.18, color: COATS.pink, wood: BROWN_WOOD, arms: [{ fore: 1.15 + lifts * 0.35, out: 0.05 }, { fore: 1.15 + lifts * 0.35, out: 0.05 }] };
     const eats = Math.sin(clamp((part - 2.6) / 1, 0, 1) * Math.PI);
     const child: Person = { x: -side * 0.52, z: 0.42, size: 1.0, turn: side * 0.85, looks: -side * 0.2, nods: -0.12 + eats * 0.15, stretch: over * 0.04, color: COATS.yellow, wood: CREAM_WOOD, arms: [{ fore: 1.35 + eats * 0.3, out: -0.25 }, { fore: 1.35 + eats * 0.3, out: -0.25 }] };
     for (const person of [mother, child]) stage.person(person);

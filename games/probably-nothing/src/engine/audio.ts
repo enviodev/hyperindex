@@ -549,7 +549,8 @@ export class GameAudio {
   }
   /** Two wooden blocks meet. Each `step` is a note higher than the one before. */
   tock(step = 0, volume = 1): void {
-    this.playToy(this.toys.tock, { volume: 0.8 * volume, pitch: 2 ** ([0, 2, 4, 7, 9][((step % 5) + 5) % 5]! / 12 + Math.floor(step / 5)) });
+    const note = Math.round(step);
+    this.playToy(this.toys.tock, { volume: 0.8 * volume, pitch: 2 ** ([0, 2, 4, 7, 9][((note % 5) + 5) % 5]! / 12 + Math.floor(note / 5)) });
   }
   /** That doesn't go there. */
   boing(volume = 1, pitch = 1): void {

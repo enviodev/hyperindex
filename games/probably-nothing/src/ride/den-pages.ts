@@ -77,7 +77,7 @@ const BACKS: readonly (readonly [title: string, rest: string])[] = [
   ["MY YAM", "It changed its mind again."],
   ["MY PICTURE", "Everybody has it."],
   ["A BIG PROMISE", "It went flat."],
-  ["ENGINE OFF", "Light still on!"],
+  ["SWITCHED", "Light still on!"],
   ["MY TICKET", "It's for one duck."],
   ["MY LUNCH", "The bank's shut till Monday."],
   ["IT'S SEALED", "Pass it on. No peeking."],

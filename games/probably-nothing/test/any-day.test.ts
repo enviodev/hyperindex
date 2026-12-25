@@ -31,7 +31,7 @@ test("a link to a day has the day in it and nothing else about whoever sent it",
 
 test("whoever gets a link is told which day it is before they open it", () => {
   expect([textWithDay("2021-05-12", "A cartoon kitten was born at lunchtime."), textWithDay("2022-05-12", "Many people lost their savings.")]).toEqual([
-    "12 May 2021, on a toy railway. A cartoon kitten was born at lunchtime. All of it really happened:",
+    "12 May 2021, on a toy train through time. A cartoon kitten was born at lunchtime. All of it really happened:",
     "12 May 2022. Many people lost their savings. It's all still written down:",
   ]);
 });
@@ -149,7 +149,7 @@ test("a day can be pressed or typed, and one that isn't there is refused in word
   const problems = ["12052021", "3/5/2021", "31022021", "29072015", "24122026"].map(type);
   expect({ chosen, problems }).toEqual({
     chosen: ["2015-07-30", "2021-05-12", "2021-05-03"],
-    problems: ["", "", "The calendar hasn't got that one.", "The railway opened on 30 July 2015. Before that it's just a hill.", "That day isn't here yet."],
+    problems: ["", "", "The calendar hasn't got that one.", "It began on 30 July 2015. Before that there's nothing to see.", "That day isn't here yet."],
   });
 });
 

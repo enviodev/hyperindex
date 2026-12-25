@@ -93,10 +93,10 @@ export const yamIsSorry = scene({
   pose(stage, { earth, small, card }, time) {
     const part = time % SHOWS.every;
     const bows = smoothstep(0.4, 1, part) * (1 - smoothstep(2.6, 3.3, part));
-    lay(earth, [0.5, 0, 0.25], {}, 1.05);
-    lay(small, [0.5, 0.63 + springs(clamp(part / 0.6, 0, 1)) * 0.05, 0.27], { lean: 0.12, turn: -0.15 }, 0.62);
-    const gardener: Person = { x: -0.38, z: 0, size: 1.4, turn: 0.15, tilt: bows * 0.22, nods: 0.15 + bows * 0.3, arms: [{ out: 0.15, fore: 1.15 }, { out: 0.15, fore: 1.15 }], color: COATS.blue, wood: PALE_WOOD };
+    lay(earth, [0.58, 0, 0.25], {}, 1.05);
+    lay(small, [0.58, 0.63 + springs(clamp(part / 0.6, 0, 1)) * 0.05, 0.27], { lean: 0.12, turn: -0.15 }, 0.62);
+    const gardener: Person = { x: -0.38, z: 0, size: 1.4, turn: 0.15, tilt: bows * 0.22, nods: 0.15 + bows * 0.3, arms: [{ out: 0.15, fore: 0.8 }, { out: 0.15, fore: 0.8 }], color: COATS.blue, wood: PALE_WOOD };
     stage.person(gardener);
-    stage.pin(card, gardener, [0, 0.36, 0.36], { tilt: -0.1 - bows * 0.2, size: 0.95 });
+    stage.pin(card, gardener, [0, 0.24, 0.36], { tilt: -0.1 - bows * 0.2, size: 0.8 });
   },
 });

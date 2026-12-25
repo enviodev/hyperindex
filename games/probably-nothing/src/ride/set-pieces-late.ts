@@ -2,8 +2,8 @@ import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { approach, clamp, Random } from "../engine/math.ts";
 import { canvasTexture, FONTS, plateTexture } from "../engine/text.ts";
-import { isNewEngineOn } from "../play/jobs/merge.ts";
-import { LAMPS_BACK_AFTER } from "../play/machines/magnet-train.ts";
+import { isBatteryOn } from "../play/jobs/merge.ts";
+import { LAMPS_BACK_AFTER } from "../play/machines/lamp-that-stays-on.ts";
 import { Crowd, type Model } from "../world/assets.ts";
 import { HALL_LENGTH, litByHalls } from "../world/hall-light.ts";
 import { beam, HALF_WIDTH } from "../world/surfaces.ts";
@@ -16,7 +16,7 @@ import { at, solid, type SetPiece } from "./set-piece.ts";
 export class Dials implements SetPiece {
   private readonly rim: THREE.Material;
   private readonly dims: boolean;
-  private readonly needles: { needle: THREE.Mesh; price: number; shown: number }[] = [];
+  private readonly needles: { needle: THREE.Mesh; price: number; shown: number; hall: number }[] = [];
   constructor(rim: THREE.Material, dims: boolean) {
     this.rim = rim;
     this.dims = dims;
@@ -53,6 +53,8 @@ export class Dials implements SetPiece {
     const face = new THREE.MeshStandardMaterial({ map, roughness: 0.55, emissiveMap: map, emissive: "#ffcf92", emissiveIntensity: 0.34 });
     const red = new THREE.MeshStandardMaterial({ color: "#2a0d08", roughness: 0.5 });
     for (const hall of ride.tunnel.halls) {
+      // A drawn day has no price.
+      if (hall.data.drawn) continue;
       const dial = new THREE.Group();
       const disc = new THREE.Mesh(new THREE.CircleGeometry(0.4, 40), face);
       const needle = new THREE.Mesh(new THREE.BoxGeometry(0.017, 0.37, 0.008).translate(0, 0.13, 0), red);
@@ -62,14 +64,14 @@ export class Dials implements SetPiece {
       dial.rotation.y = -0.2;
       ride.scene.add(dial);
       const price = hall.data.price ?? 1;
-      this.needles.push({ needle, price, shown: 1 });
+      this.needles.push({ needle, price, shown: 1, hall: hall.index });
       // A stretch of tunnel worth seventy cents gets seventy-cent light.
       if (this.dims) hall.bright = clamp((price - 0.67) / 0.1, 0.6, 1);
     }
   }
   update(ride: Ride, dt: number): void {
-    for (const [i, dial] of this.needles.entries()) {
-      const ahead = ride.z + i * HALL_LENGTH;
+    for (const dial of this.needles) {
+      const ahead = ride.z + dial.hall * HALL_LENGTH;
       dial.needle.parent!.visible = ahead > -2 && ahead < 60;
       // It drops as you come up to it.
       if (ahead < 24) dial.shown = approach(dial.shown, dial.price, 1.6, dt);
@@ -174,7 +176,7 @@ export class Rigs implements SetPiece {
   }
   update(ride: Ride, dt: number): void {
     const { audio, gfx } = ride.services;
-    if (!this.off && isNewEngineOn(ride.quests)) {
+    if (!this.off && isBatteryOn(ride.quests)) {
       this.switchOff(ride);
       this.arrange(ride);
     }
@@ -208,33 +210,27 @@ const SUITCASES = ["#ee8a7a", "#7fb8dc", "#8fd0bd"].map((color) => new THREE.Col
 export class Withdrawals implements SetPiece {
   private readonly suitcases: Crowd;
   private readonly rolling: { x: number; z: number }[] = [];
-  private readonly metal: THREE.Material;
   private strokes = 0;
   private nextIn = 0;
   private spacing = 0.3;
-  constructor(suitcase: Pick<Model, "parts">, metal: THREE.Material) {
+  constructor(suitcase: Pick<Model, "parts">) {
     this.suitcases = new Crowd(suitcase, 24);
-    this.metal = metal;
   }
   start(ride: Ride): void {
     ride.scene.add(this.suitcases.group);
-    const map = plateTexture([{ text: "YOUR MONEY IS", size: 74 }, { text: "ON ITS WAY", size: 104 }], 720, 250, { background: "#d9f0c8", ink: "#0c2a1c" });
-    const face = new THREE.MeshStandardMaterial({ map, emissiveMap: map, emissive: "#ffffff", emissiveIntensity: 0.45, roughness: 0.4 });
-    const box = beam(1.24, 0.46, 0.12);
-    for (let hall = 2; hall < ride.tunnel.halls.length; hall += 3) {
-      const sign = new THREE.Group();
-      const front = new THREE.Mesh(new THREE.PlaneGeometry(1.16, 0.4), face);
-      front.position.z = 0.064;
-      sign.add(solid(box, this.metal), front);
-      // In front of the arch, which is up to 0.32 deep here.
-      sign.position.set(-1.78, 2.72, -hall * HALL_LENGTH + 0.55);
-      sign.rotation.y = 0.22;
-      ride.scene.add(sign);
+    // A sheet of paper beside every third arch. The box with the date is on the other side.
+    const map = plateTexture([{ text: "YOUR MONEY IS", size: 34 }, { text: "ON ITS WAY", size: 44 }], 256, 160, { background: "#fff6df", ink: "#4a3a6a" });
+    const paper = new THREE.MeshStandardMaterial({ map, emissiveMap: map, emissive: "#ffffff", emissiveIntensity: 0.25, roughness: 0.85 });
+    litByHalls(paper);
+    const shape = new THREE.PlaneGeometry(0.72, 0.45);
+    for (const { index, data } of ride.tunnel.halls) {
+      if (index % 3 !== 2 || data.drawn) continue;
+      const sheet = new THREE.Mesh(shape, paper);
+      sheet.receiveShadow = true;
+      sheet.position.set(-2.5, 1.62 + (index % 2) * 0.12, -index * HALL_LENGTH + 0.36);
+      sheet.rotation.z = (index % 4) * 0.03 - 0.045;
+      ride.scene.add(sheet);
     }
-    // Rails for luggage, on the right of the line.
-    const track = solid(mergeGeometries([beam(0.04, 0.05, ride.tunnel.halls.length * HALL_LENGTH, 1.3, 0.1, 0), beam(0.04, 0.05, ride.tunnel.halls.length * HALL_LENGTH, 1.72, 0.1, 0)]), this.metal);
-    track.position.z = ride.tunnel.endZ / 2;
-    ride.scene.add(track);
   }
   enter(ride: Ride, hall: Hall): void {
     this.strokes = hall.data.paidOut ?? 0;
@@ -257,7 +253,7 @@ export class Withdrawals implements SetPiece {
     for (const [i, suitcase] of this.rolling.entries()) {
       suitcase.z += dt * 2.6;
       if (suitcase.z > ride.z + 4) continue;
-      this.suitcases.add(at(suitcase.x, 0.13, suitcase.z, Math.PI / 2, 1.1), SUITCASES[i % SUITCASES.length]);
+      this.suitcases.add(at(suitcase.x, 0.02, suitcase.z, Math.PI / 2, 1.1), SUITCASES[i % SUITCASES.length]);
     }
     this.suitcases.end();
   }
@@ -368,7 +364,7 @@ export class EverybodyElse implements SetPiece {
         tunnel.switchOn(hall, otherColor(hall.index * 7), 0.9);
         hall.since = 9;
       }
-      if (hall.index % 2) this.visitors.add((hall.index % 4 === 1 ? 1 : -1) * 1.7, 1.5, -hall.index * HALL_LENGTH - 4, -hall.index * HALL_LENGTH + 40, 1.2, otherColor(hall.index));
+      if (hall.index % 2 && !hall.data.drawn) this.visitors.add((hall.index % 4 === 1 ? 1 : -1) * 1.7, 1.5, -hall.index * HALL_LENGTH - 4, -hall.index * HALL_LENGTH + 40, 1.2, otherColor(hall.index));
     }
   }
   update(ride: Ride, dt: number): void {

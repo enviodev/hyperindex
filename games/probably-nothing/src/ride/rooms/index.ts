@@ -10,7 +10,7 @@ interface Rooms {
 /** The only halls that break the look of the game, because that is their joke: the day after belongs to the day before. By chapter. */
 export const ROOMS: Partial<Record<string, Rooms>> = {
   defi: {
-    halls: [23, 24],
+    halls: [9, 10],
     load: async (ride, [red, green]) => {
       const market = await Market.load(ride);
       return [new RedDay(ride, red, market), new GreenDay(ride, green, market)];

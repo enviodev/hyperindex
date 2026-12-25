@@ -19,7 +19,7 @@ export const VIEWS: Record<ViewId, Look> = {
   sunset: seenIn(0.95, "#ffd2a8", 1, 1, "#ff8238", 2.2),
   dusk: seenIn(0.62, "#f2d2d8", 0.85, 0.85, "#ff7a86", 0.5),
   moon: seenIn(0.36, "#92b2ff", 0.8, 0.4, "#a9c4ff", 0.1),
-  dawn: seenIn(0.6, "#e6c8dc", 0.68, 0.7, "#ff9d95", 0.8),
+  dawn: seenIn(0.8, "#f2dcd8", 0.88, 0.9, "#ff9d95", 0.8),
   sunrise: seenIn(1.15, "#ffd0a4", 1, 1, "#ff9f55", 2.2),
   morning: seenIn(1.6, "#fff4e0", 1.05, 1.1, "#ffe7bd", 0.6),
 };

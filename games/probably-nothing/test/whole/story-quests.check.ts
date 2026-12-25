@@ -10,7 +10,7 @@ const QUESTS: readonly { id: string; ride: RideId; hall: number }[] = [
   { id: "dao-bell", ride: "dao", hall: 12 },
   { id: "kitties-envelope", ride: "kitties", hall: 24 },
   { id: "defi-yams", ride: "defi", hall: 13 },
-  { id: "jpegs-stamp", ride: "jpegs", hall: 41 },
+  { id: "jpegs-stamp", ride: "jpegs", hall: 14 },
   { id: "peg-coin", ride: "peg", hall: 24 },
   { id: "merge-engine", ride: "merge", hall: 23 },
   { id: "halt-duck", ride: "halt", hall: 26 },

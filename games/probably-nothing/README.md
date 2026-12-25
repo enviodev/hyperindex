@@ -1,6 +1,6 @@
 # Probably Nothing
 
-A toy railway through things that people really did. A child built it out of blocks, blankets and cardboard, in a room of a real house, and says it is the year 2140. Every hall is a real Ethereum block. You read what people left there by holding a torch on it, and in each ride you do one small job with your own hands that shows how something works: a fee, a vote, a price, a promise. Between rides you sit in a den under a bed and answer questions about it all by building real [Envio](https://envio.dev) indexers on a toy television. They run while you ride.
+A toy train that goes back in time, to things that people really did. A child built it out of blocks, blankets and cardboard, in a room of a real house, and says it is the year 2140. The screen on the wagon runs back to the year you are in. Beside the line, small wooden people act out what happened in that year, drawn from reports and marked with their own day. In between, every hall is a real Ethereum block. You read what people left there by holding a torch on it, and in each ride you do one small job with your own hands that shows how something works: a fee, a vote, a price, a promise. Between rides you sit in a den under a bed and answer questions about it all by building real [Envio](https://envio.dev) indexers on a toy television. They run while you ride.
 
 Twelve rides, from August 2015 to the newest block there was, and one more in the morning. It starts as a joke, gets serious, then a little frightening, and ends well.
 
@@ -88,7 +88,8 @@ ENVIO_API_TOKEN=<your token> pnpm dev
 
 ## What is made up
 
-- The railway, the year and everyone who talks.
+- The train, the year 2140 and everyone who talks.
+- The wooden people beside the line. What they do was reported, how they look is ours, and nothing in their halls is a real box.
 - The red hall and the green one after it. Nothing fell or rose in those two blocks.
 - Ines, Lucía and the envelopes. No transfer on the chain is theirs.
 
@@ -146,7 +147,7 @@ Everything here is warm and cosy, but for two halls that aren't, because that is
 
 ## How it falls down
 
-`src/collapse/cards.ts` lists every ending. All but one are something that could have gone wrong: doing the wrong thing twice brings the railway down, a cloth falls over the player's eyes, and somebody pushes a folded crayon note in under its hem. From there they go back to shortly before, show somebody, or start again. Cards and score stay.
+`src/collapse/cards.ts` lists every ending. All but one are something that could have gone wrong: doing the wrong thing twice brings it all down, a cloth falls over the player's eyes, and somebody pushes a folded crayon note in under its hem. From there they go back to shortly before, show somebody, or start again. Cards and score stay.
 
 The note (`src/collapse/note.ts`) is a part of the page over the picture, not a thing in a room. `note-layout.ts` says where everything on it is in a window of any shape and `note-clock.ts` when it opens and when it can be pressed. `note-drawing.ts` draws it, in a worker (`note-studio.ts`), while everything is still coming down. The picture that is sent to a friend is another one: `shared-picture.ts`, one drawing from edge to edge.
 
@@ -222,6 +223,7 @@ Whatever can be done between two rides is a thing to touch:
 - Always wrong, without asking for it: an error or a warning in the console, a file that isn't there, a request to anybody else, an empty picture, something lit that the pointer can't get hold of.
 - Never wait for real time. The page has the clock of `test/whole/clock.ts`: nothing moves between two `step`s, what comes by chance is the same each time, and a step ends once every file it asked for is there.
 - What is in the scene comes from `test/whole/probe.ts`, which is only in a build made with `--mode whole`. `published.check.ts` looks that it isn't in the other one. It only tells: whatever a check does, it does with the pointer or the keys.
+- `looks-*` go through every hall of every ride and measure what somebody would otherwise look for: what floats or stands in the way (`looks-built`), what can't be read (`looks-words`), what a finger can't hit (`looks-buttons`), what is burnt out, murky or jagged and what a picture costs (`looks-pictures`), what flashes (`looks-flashes`), what ten rides leave behind (`looks-ten-rides`) and what has to come over the line (`looks-loading`). Every limit is in `look-limits.ts`, with where it comes from. So is what is odd on purpose. `WHOLE_RIDES=defi,peg` looks at those rides only, and `WHOLE_HALLS=all` takes a picture of every hall and not of every fourth.
 - `WHOLE_BUILD=<folder>` plays a build that is there already, `WHOLE_FOLDER=<folder>` puts everything somewhere else, and `BROWSER=<program>` is another Chromium.
 
 ## Record it again

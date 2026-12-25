@@ -13,6 +13,8 @@ export type SightHost = Pick<Ride, "scene" | "z" | "fast" | "people"> & {
 };
 export interface Spot {
   hall: number;
+  /** How many it needs, if more than one. */
+  halls?: number;
   side: -1 | 1;
   /** Metres into the hall, and from the middle of the line. */
   into?: number;
@@ -36,21 +38,27 @@ const SLOWS = { before: 13, past: 1 };
  */
 export abstract class Sight {
   readonly hall: number;
+  private readonly halls: number;
   /** It stands on y = 0 and faces +z, to whoever is coming. */
   protected readonly group = new THREE.Group();
   protected readonly host: SightHost;
   private since: number | null = null;
 
-  constructor(host: SightHost, { hall, side, into = 6.4, x = 1.72, turn = 0.35 }: Spot) {
-    [this.host, this.hall] = [host, hall];
+  constructor(host: SightHost, { hall, halls = 1, side, into = 6.4, x = 1.72, turn = 0.35 }: Spot) {
+    [this.host, this.hall, this.halls] = [host, hall, halls];
     this.group.position.set(side * x, 0, -hall * HALL_LENGTH - into);
     this.group.rotation.y = -side * turn;
     this.group.visible = false;
     this.point = this.group.position.clone().setY(LOOKED_AT);
     host.scene.add(this.group);
   }
-  /** What there is to look at, in line space. Whoever has the lamp near it hears what is said about it. */
-  readonly point: THREE.Vector3;
+  /** The middle of it, in line space. */
+  protected readonly point: THREE.Vector3;
+  /** What there is to look at in a hall. Whoever has the lamp near it hears what is said about it. */
+  pointIn(hall: number): THREE.Vector3 | null {
+    const further = hall - this.hall;
+    return further >= 0 && further < this.halls ? this.point.clone().setZ(this.point.z - further * HALL_LENGTH) : null;
+  }
   /** The wagon's share of its speed beside it. */
   protected readonly pace: number = 0.45;
   /** The second at which it is shown to whoever wants no motion: the joke, just after it has been made. */

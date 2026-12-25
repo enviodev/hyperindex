@@ -9,7 +9,7 @@ import { jobsFor } from "../src/play/jobs/index.ts";
 import { littleHall } from "../src/play/little-things.ts";
 import { roomHalls } from "../src/ride/rooms/index.ts";
 import { sightHalls } from "../src/ride/sights/index.ts";
-import { OTHER_LINE } from "../src/ride/other-train.ts";
+import { STREET } from "../src/ride/street.ts";
 import { ODD_ONES, showTheOddOne } from "../src/ride/odd-one.ts";
 import { RIDE_NOTES } from "../src/story/notes.ts";
 import { ENVELOPES, MORNING, STORY } from "../src/story/script.ts";
@@ -29,24 +29,24 @@ afterEach(() => vi.unstubAllGlobals());
 const EVERY_WORD = [...TOYS, ...MASKS];
 const IDS = [...new Set(EVERY_WORD.map(({ id }) => id))];
 const onTheLine = TOYS.flatMap(({ id, at }) => ("ride" in at ? [{ id, ...at }] : []));
-/** The clock that looks like the one in locks, on the way to the new engine: ENGINE in src/play/temptations/soon.ts. */
-const NEW_ENGINE = { ride: "merge", hall: 12 };
+/** The clock that looks like the one in locks, on the way to the big switch: BIG_SWITCH in src/play/temptations/soon.ts. */
+const BIG_SWITCH = { ride: "merge", hall: 12 };
 
-test("there are thirteen toys and eight hooks, bare face first, and none has the address of a card, a ride or today's box", () => {
+test("there are twelve toys and eight hooks, bare face first, and none has the address of a card, a ride or today's box", () => {
   const taken: string[] = [...CARDS.map(({ id }) => id), ...RIDES, "today"];
   expect({ toys: TOYS.map(({ id }) => id), masks: MASKS.map(({ id }) => id), taken: IDS.filter((id) => taken.includes(id)) }).toEqual({
-    toys: ["sock", "fox", "kitten", "horse", "shoes", "glasses", "safe", "mug", "nobody", "drive", "keeper", "cube", "cap"],
+    toys: ["sock", "fox", "kitten", "horse", "shoes", "safe", "mug", "nobody", "drive", "keeper", "cube", "cap"],
     masks: ["me", "fox", "glasses", "nobody", "squares", "ghost", "toad", "cow"],
     taken: [],
   });
 });
 
-test("a ride has at most one toy, and the hard days have none", () => {
-  expect(onTheLine.map(({ ride }) => ride)).toEqual(["genesis", "dao", "kitties", "defi", "jpegs", "merge", "letters", "morning"]);
+test("a ride has at most two toys, far apart, and the hard days have none", () => {
+  expect(onTheLine.map(({ ride, hall }) => [ride, hall])).toEqual([["locks", 11], ["dao", 5], ["kitties", 19], ["defi", 7], ["jpegs", 18], ["locks", 31], ["morning", 14]]);
 });
 
 test("after a ride at most one toy turns up in the room, never after a hard day or in the dark room that follows the head, and never where another one is", () => {
-  expect(TOYS.flatMap(({ id, at }) => ("room" in at ? [[at.after, at.room, id]] : []))).toEqual([["genesis", "door", "nobody"], ["dao", "cushion", "drive"], ["kitties", "chest", "keeper"], ["jpegs", "rug", "cube"], ["merge", "television", "cap"]]);
+  expect(TOYS.flatMap(({ id, at }) => ("room" in at ? [[at.after, at.room, id]] : []))).toEqual([["dao", "door", "nobody"], ["genesis", "cushion", "drive"], ["kitties", "chest", "keeper"], ["merge", "rug", "cube"], ["jpegs", "television", "cap"]]);
 });
 
 test("a story has at most 35 words, what is typed fits in three lines, and each sentence to share is short, its own, and without a word that gets a new account locked", () => {
@@ -133,7 +133,7 @@ test("no toy lies where there is a job, a temptation, something else to look at 
     const odd = ODD_ONES[ride];
     const oddHalls = level.blocks.flatMap(({ graffiti, targets }, at) => (("signed" in odd ? graffiti === odd.signed : targets.some((target) => oddTags.has(target))) ? [at] : []));
     const spoken = ride === "morning" ? MORNING.ride : [...STORY[ride].ride, ...(ENVELOPES[ride] ? [ENVELOPES[ride]] : [])];
-    const tempting = [...Object.values(FORKS), NEW_ENGINE].flatMap((fork) => (fork && "ride" in fork && fork.ride === ride ? [fork.hall] : []));
+    const tempting = [...Object.values(FORKS), BIG_SWITCH].flatMap((fork) => (fork && "ride" in fork && fork.ride === ride ? [fork.hall] : []));
     const reasons = {
       "past the end": hall >= level.blocks.length,
       "a job": jobsFor(ride).some((make) => ((claims) => hall >= claims[0] && hall <= claims[1])(make().claims)),
@@ -141,7 +141,7 @@ test("no toy lies where there is a job, a temptation, something else to look at 
       "a room that breaks the look": roomHalls(ride).includes(hall),
       "something to look at": [hall, ...(ride === MASK_STOP.ride ? [MASK_STOP.hall] : [])].some((at) => sightHalls(ride).includes(at)),
       "something small to press": littleHall(ride) === hall,
-      "the other train": ride === "head" && hall >= OTHER_LINE[0] && hall <= OTHER_LINE[1],
+      "the street": ride === "head" && hall >= STREET[0] && hall <= STREET[1],
       "a line": spoken.some((line) => line.hall === hall),
       "a note": ride !== "morning" && RIDE_NOTES[ride].some((note) => note.hall === hall),
       "too near the mirror": ride === MASK_STOP.ride && [...spoken, ...RIDE_NOTES[MASK_STOP.ride]].some((said) => Math.abs(said.hall - MASK_STOP.hall) < 2),

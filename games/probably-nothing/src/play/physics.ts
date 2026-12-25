@@ -34,6 +34,7 @@ export class Physics {
   private readonly walls: CANNON.Body[];
   private readonly loose: Known[] = [];
   private readonly room: { floorY: number; halfWidth: number; limit: 24 | 12 };
+  /** Seconds that the bodies still have to live. Below zero they are ahead of the picture, by less than a step. */
   private owed = 0;
   private wagonZ: number | null = null;
   /** Told when something lands, with how hard, for the sound of it. */
@@ -60,6 +61,8 @@ export class Physics {
     body.quaternion.set(...object.quaternion.toArray());
     const at = object.position.clone().sub(loose.offset.clone().applyQuaternion(object.quaternion));
     body.position.set(at.x, at.y, at.z);
+    body.previousPosition.copy(body.position);
+    body.previousQuaternion.copy(body.quaternion);
     if (kick) {
       body.velocity.set(kick.x, kick.y, kick.z);
       // Whatever is thrown tumbles the way it goes.
@@ -109,7 +112,7 @@ export class Physics {
     this.wagon.velocity.set(0, 0, speed);
     this.owed = Math.min(this.owed + dt, STEP * MOST_STEPS);
     const force = new THREE.Vector3();
-    while (this.owed >= STEP) {
+    while (this.owed > 0) {
       this.owed -= STEP;
       this.wagon.position.set(0, this.room.floorY + WAGON.height / 2, middle - speed * this.owed);
       for (const { body } of this.loose) {
@@ -122,10 +125,14 @@ export class Physics {
       }
       this.world.step(STEP);
     }
+    // Now is somewhere between the last two steps. Drawn where the last one ended, toys stand still on some frames of a quick screen.
+    const part = 1 + this.owed / STEP;
     for (const loose of [...this.loose]) {
       const { object, body, offset } = loose;
-      object.quaternion.set(body.quaternion.x, body.quaternion.y, body.quaternion.z, body.quaternion.w);
-      object.position.copy(offset).applyQuaternion(object.quaternion).add(new THREE.Vector3(body.position.x, body.position.y, body.position.z));
+      body.previousPosition.lerp(body.position, part, body.interpolatedPosition);
+      body.previousQuaternion.slerp(body.quaternion, part, body.interpolatedQuaternion);
+      object.quaternion.copy(body.interpolatedQuaternion);
+      object.position.copy(offset).applyQuaternion(object.quaternion).add(body.interpolatedPosition);
       if (body.position.z > wagonZ + GONE_BEHIND || body.position.y < this.room.floorY - GONE_BELOW) {
         this.remove(loose);
         object.visible = false;

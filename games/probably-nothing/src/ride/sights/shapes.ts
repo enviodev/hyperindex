@@ -11,7 +11,7 @@ export const cutTorus = (radius: number, thick: number, angle: number): THREE.Bu
 const FUR = "#eba75e";
 const CREAM = "#fff3df";
 /** The dog of the picture everybody knows: folded-forward ears, pale cheeks, and a look to the side. `deep` flattens it for a coin. */
-export function dogHead(add: (geometry: THREE.BufferGeometry, color: string) => void, { size, deep, hat }: { size: number; deep: number; hat?: string }): void {
+export function dogHead(add: (geometry: THREE.BufferGeometry, color: string) => void, { size, deep }: { size: number; deep: number }): void {
   const place = (geometry: THREE.BufferGeometry, color: string) => add(geometry.scale(size, size, size * deep), color);
   place(ball(0.5, 0, 0, 0, [1.06, 0.94, 0.9], 22), FUR);
   for (const side of [-1, 1]) {
@@ -24,34 +24,7 @@ export function dogHead(add: (geometry: THREE.BufferGeometry, color: string) => 
   }
   place(ball(0.22, 0, -0.14, 0.38, [1.15, 0.85, 0.8]), CREAM);
   place(ball(0.075, 0, -0.06, 0.55, [1.3, 0.9, 0.7], 10), "#3a2430");
-  if (!hat) return;
-  // Knitted, pulled down over the ears, with a fold and a bobble.
-  place(plain(new THREE.SphereGeometry(0.53, 20, 8, 0, Math.PI * 2, 0, Math.PI * 0.4).scale(1.06, 1.05, 0.95).translate(0, 0.1, 0), 0.3), hat);
-  place(put(plain(new THREE.TorusGeometry(0.47, 0.095, 8, 26).rotateX(Math.PI / 2).scale(1.08, 1, 0.98)), 0, 0.27, 0), "#fbc3d2");
-  place(ball(0.13, 0, 0.72, 0), "#fff6ea");
 }
-/** Sitting in a picture frame, looking out of it. A metre tall, with feet for standing in a queue. */
-export function framedDog(frame: string, hat?: string): Promise<THREE.Group> {
-  const bench = new Workbench(`framed dog ${frame}`);
-  bench.add("felt", put(board(0.62, 0.66, 0.04, 0.02), 0, 0.5, -0.02), "#bfe3f0");
-  for (const side of [-1, 1]) {
-    bench.add("paint", put(board(0.12, 0.88, 0.12, 0.045), side * 0.35, 0.5, 0), frame, 0);
-    bench.add("paint", put(board(0.82, 0.12, 0.12, 0.045), 0, 0.5 + side * 0.38, 0), frame, 0);
-    bench.add("paint", ball(0.085, side * 0.22, 0.04, 0.04, [1, 0.6, 1.3]), frame, 0);
-  }
-  dogHead((geometry, color) => void bench.add("felt", geometry.translate(0, 0.44, 0.06), color), { size: 0.56, deep: 0.8, ...(hat && { hat }) });
-  bench.add("felt", ball(0.2, 0, 0.17, 0.03, [1.2, 0.7, 0.5]), FUR);
-  return bench.glue();
-}
-/** On four short legs, going along +x. As high as `tall`. */
-export function trottingDog(): { body: Promise<THREE.Group>; leg: Promise<THREE.Group> } {
-  const body = new Workbench("trotting dog");
-  body.add("felt", ball(0.13, 0, 0.17, 0, [1.35, 0.92, 0.95]), FUR).add("felt", ball(0.1, 0.05, 0.135, 0, [1.1, 0.8, 0.9]), CREAM);
-  dogHead((geometry, color) => void body.add("felt", geometry.rotateY(0.75).translate(0.15, 0.33, 0.03), color), { size: 0.32, deep: 0.95 });
-  body.add("felt", cord([[-0.15, 0.2, 0], [-0.22, 0.27, 0], [-0.2, 0.34, 0], [-0.13, 0.32, 0]], 0.042, 12), FUR).add("felt", ball(0.045, -0.13, 0.32, 0), CREAM);
-  return { body: body.glue(), leg: new Workbench("dog's leg").add("felt", put(turned(0.036, 0.042, 0.13, 10, 0.016), 0, -0.05, 0), FUR).add("felt", ball(0.045, 0.01, -0.11, 0, [1.2, 0.6, 1], 10), CREAM).glue() };
-}
-
 /** For somebody who can be paid by the crumb: round, blue, on one wheel, with a purse on a string round the neck. 0.8 high. */
 export function smallRobot(): Promise<THREE.Group> {
   const bench = new Workbench("small robot");

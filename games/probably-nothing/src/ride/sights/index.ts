@@ -19,6 +19,12 @@ import type { Sight, SightHost } from "./sight.ts";
 const SIGHTS: Partial<Record<string, SightList>> = { genesis, dao, kitties, defi, jpegs, peg, merge, halt, weekend, letters, head, locks, morning };
 
 export const sightHalls = (look: string): number[] => (SIGHTS[look]?.sights ?? []).flatMap(({ hall, halls = 1 }) => Array.from({ length: halls }, (_, i) => hall + i));
+/** On which sides of each hall. */
+export function sightSides(look: string): Map<number, (-1 | 1)[]> {
+  const sides = new Map<number, (-1 | 1)[]>();
+  for (const { hall, halls = 1, side } of SIGHTS[look]?.sights ?? []) for (let i = 0; i < halls; i++) sides.set(hall + i, [...(sides.get(hall + i) ?? []), side]);
+  return sides;
+}
 /** Everybody in the scenes of a ride, drawn together. Whoever loads them begins and ends each picture of them. */
 export const loadPeople = (look: string, quality: Ride["services"]["gfx"]["quality"]): Promise<People> => People.load(SIGHTS[look]?.wears ?? [], { isPlain: quality === "low", moveTheirArms: true });
 export const loadSights = (look: string, host: SightHost): Promise<Sight[]> => Promise.all((SIGHTS[look]?.sights ?? []).map(({ load, ...spot }) => load(host, spot)));

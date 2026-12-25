@@ -9,13 +9,16 @@ import type { Line } from "../src/story/script.ts";
 import type { Tunnel } from "../src/world/tunnel.ts";
 import type { Wagon } from "../src/world/wagon.ts";
 import { Talk } from "../src/story/talk.ts";
+import { drawOtherDays } from "../src/ride/when.ts";
 import { type RideId, RIDES } from "../src/together/lamp-list.ts";
 
 /** As many of a hall's tags as are on show wherever there is the least room for them. */
 const ALWAYS_SHOWN = 3;
 function levelOf(ride: RideId): LevelData {
   const level = JSON.parse(readFileSync(new URL(`../public/data/level-${ride === "morning" ? "head" : ride}.json`, import.meta.url), "utf8")) as LevelData;
-  return ride === "morning" ? { ...level, blocks: level.blocks.slice(-20) } : level;
+  if (ride === "morning") level.blocks = level.blocks.slice(-20);
+  drawOtherDays(level, ride);
+  return level;
 }
 
 test("every ride has one thing that doesn't match the rest, it is in what was recorded, on show, and never by the first arch, which is passed before anybody has read the riddle", () => {
@@ -35,12 +38,12 @@ test("every ride has one thing that doesn't match the rest, it is in what was re
     jpegs: ["12: Sent 0.10 ETH to themselves", "14: Sent 0.0008 ETH to themselves"],
     peg: [25],
     merge: ["35: Bought the name \"wesurvivedthemerge\""],
-    halt: [2, 6, 8, 11, 15, 17, 21, 23, 24, 25, 27, 31, 36, 42],
+    halt: [2, 6, 8, 11, 15, 17, 21, 23, 24, 25, 27, 31, 36],
     weekend: [25],
     letters: ["27: Sealed. 37101010…"],
     head: ["19: Sent 0.00000000000000016 ETH", "21: Sent 0.00027 dollars (USDC)", "23: Sent 0.000066 dollars (USDC)", "30: Sent 0.00024 dollars (USDC)", "32: Sent 0.00060 dollars (USDC)", "37: Sent 0.0000000068 ETH"],
     locks: [1, 2, 4, 4, 7, 7, 8, 19, 26, 26, 29].map((hall) => `${hall}: ${wei}`),
-    morning: [3, 16],
+    morning: [16],
   });
 });
 

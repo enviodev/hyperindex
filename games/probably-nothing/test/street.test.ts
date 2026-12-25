@@ -1,4 +1,4 @@
-// The goods train that comes the other way: its words, whom it names, where it goes, what it costs, and that both trains wait for whoever looks at a load.
+// The street of open shops: its words, whom it names, where it is, what it costs, and that the wagon waits for whoever takes something out of a window.
 import { readFileSync } from "node:fs";
 import * as THREE from "three";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
@@ -10,10 +10,10 @@ import { Input } from "../src/engine/input.ts";
 import { type Grip, Hands } from "../src/play/hands.ts";
 import { jobsFor } from "../src/play/jobs/index.ts";
 import { ODD_ONES, showTheOddOne } from "../src/ride/odd-one.ts";
-import { layoutFor } from "../src/ride/other-train-hand.ts";
-import { type Load, LOADS, loadsOnTheTrain, theyDidntAsk } from "../src/ride/other-train-loads.ts";
-import { LOAD_SIZE, makeDriver, makeEngine, makeLoad, makeTrack, makeWagon } from "../src/ride/other-train-models.ts";
-import { LINE_LENGTH, OTHER_LINE, OtherTrain } from "../src/ride/other-train.ts";
+import { layoutFor } from "../src/ride/street-hand.ts";
+import { type Ware, WARES, openShops, theyDidntAsk } from "../src/ride/street-shops.ts";
+import { makeShopTrim, makeShopFront, makeWare, WARE_SIZE } from "../src/ride/street-models.ts";
+import { Street, STREET } from "../src/ride/street.ts";
 import type { Ride } from "../src/ride/ride.ts";
 import { STORY } from "../src/story/script.ts";
 import { postOnX } from "../src/toys/post.ts";
@@ -26,11 +26,11 @@ beforeEach(paperOnly);
 afterEach(() => vi.unstubAllGlobals());
 
 const BUDGET = { triangles: 25_000, meshes: 12 };
-const ids = (loads: readonly Load[]) => loads.map(({ id }) => id);
+const ids = (wares: readonly Ware[]) => wares.map(({ id }) => id);
 
 test("a story has at most 35 words, what is typed fits in three lines, and each sentence to share is short, its own, and names nobody", () => {
-  const sentences = LOADS.flatMap(({ share }) => share);
-  const wrong = LOADS.flatMap(({ id, card, share, nod }) => [
+  const sentences = WARES.flatMap(({ share }) => share);
+  const wrong = WARES.flatMap(({ id, card, share, nod }) => [
     ...(card.story.split(" ").length > 35 ? [`${id}: a story of ${card.story.split(" ").length} words`] : []),
     ...(card.really.length > 235 ? [`${id}: ${card.really.length} letters typed`] : []),
     ...share.filter((sentence) => sentence.length >= 100 || /[@#$]|crypto|bitcoin|airdrop|wallet|coin|price|blockchain/i.test(sentence) || (nod.kind === "company" && sentence.includes(nod.official.name))).map((sentence) => `${id}: ${sentence}`),
@@ -38,9 +38,9 @@ test("a story has at most 35 words, what is typed fits in three lines, and each 
   expect([wrong, sentences.filter((sentence, at) => sentences.indexOf(sentence) !== at)]).toEqual([[], []]);
 });
 
-test("every load names one company, has sources that can be opened, and says that nobody asked for it", () => {
+test("every shop names one company, has sources that can be opened, and says that nobody asked for it", () => {
   const isAddress = (source: string) => URL.canParse(source) && new URL(source).protocol === "https:";
-  expect(LOADS.map((load) => [load.id, load.nod.kind === "company" && load.nod.official.account, load.nod.sources.length > 0 && load.nod.sources.every(isAddress), theyDidntAsk(load)])).toEqual([
+  expect(WARES.map((ware) => [ware.id, ware.nod.kind === "company" && ware.nod.official.account, ware.nod.sources.length > 0 && ware.nod.sources.every(isAddress), theyDidntAsk(ware)])).toEqual([
     ["sushi", "@katana", true, "They use Envio. They didn't ask for this, and didn't pay for it."],
     ["judge", "@kleros_io", true, "They use Envio. They didn't ask for this, and didn't pay for it."],
     ["passenger", "@pimlicoHQ", true, "They use Envio. They didn't ask for this, and didn't pay for it."],
@@ -52,47 +52,47 @@ test("every load names one company, has sources that can be opened, and says tha
 });
 
 test("a ready-made post fits, and its one account is never first", () => {
-  const texts = LOADS.flatMap((load) => load.share.map((_, turn) => new URL(postOnX(load, "https://example.com/", turn)).searchParams.get("text")!));
+  const texts = WARES.flatMap((ware) => ware.share.map((_, turn) => new URL(postOnX(ware, "https://example.com/", turn)).searchParams.get("text")!));
   expect(texts.filter((text) => text.length + 24 > 200 || /^\W*@/.test(text) || text.match(/@\w+/g)?.length !== 1)).toEqual([]);
 });
 
-test("a load that is switched off is left at home, and two wagons are no train", () => {
-  const only = (count: number) => ids(loadsOnTheTrain(LOADS.map((load, i) => ({ ...load, isOn: i < count }))));
-  expect([ids(loadsOnTheTrain()).length, only(3), only(2)]).toEqual([7, ["sushi", "judge", "passenger"], []]);
+test("a shop that is switched off is shut, and two shops are no street", () => {
+  const only = (count: number) => ids(openShops(WARES.map((ware, i) => ({ ...ware, isOn: i < count }))));
+  expect([ids(openShops()).length, only(3), only(2)]).toEqual([7, ["sushi", "judge", "passenger"], []]);
 });
 
-test("where it passes there is no job, no temptation, no line, no toy and no odd one", () => {
-  const isThere = (hall: number) => hall >= OTHER_LINE[0] && hall <= OTHER_LINE[1];
+test("in the street there is no job, no temptation, no toy and no odd one, and one line that says what it is", () => {
+  const isThere = (hall: number) => hall >= STREET[0] && hall <= STREET[1];
   const level = JSON.parse(readFileSync(new URL("../public/data/level-head.json", import.meta.url), "utf8")) as LevelData;
   const oddTags = showTheOddOne(level, "head");
   expect({
-    jobs: jobsFor("head").filter((make) => ((claims) => claims[0] <= OTHER_LINE[1] && claims[1] >= OTHER_LINE[0])(make().claims)).length,
+    jobs: jobsFor("head").filter((make) => ((claims) => claims[0] <= STREET[1] && claims[1] >= STREET[0])(make().claims)).length,
     temptations: Object.values(FORKS).filter((fork) => fork && "ride" in fork && fork.ride === "head" && isThere(fork.hall)),
-    lines: STORY.head.ride.filter(({ hall }) => isThere(hall!)),
+    lines: STORY.head.ride.filter(({ hall }) => isThere(hall!)).map(({ hall }) => hall),
     toys: TOYS.filter(({ at }) => "ride" in at && at.ride === "head" && isThere(at.hall)),
     odd: "says" in ODD_ONES.head ? level.blocks.flatMap(({ targets }, hall) => (isThere(hall) && targets.some((target) => oddTags.has(target)) ? [hall] : [])) : "signed",
-  }).toEqual({ jobs: 0, temptations: [], lines: [], toys: [], odd: [] });
+  }).toEqual({ jobs: 0, temptations: [], lines: [STREET[0]], toys: [], odd: [] });
 });
 
-test("all of it together is one mesh a load and keeps to its budget, and every load stands on its wagon", async () => {
+test("all of it together is one mesh a ware and keeps to its budget, and every ware stands on its board", async () => {
   const count = ({ geometry }: THREE.Mesh) => (geometry.index ?? geometry.getAttribute("position")).count / 3;
-  const loads = await Promise.all(LOADS.map(({ id }) => makeLoad(id)));
-  const [wagon, ...others] = await Promise.all([makeWagon(), makeEngine(), makeDriver(), makeTrack(LINE_LENGTH)]);
-  const triangles = [...loads, ...others].reduce((sum, mesh) => sum + count(mesh), 0) + count(wagon) * LOADS.length;
-  const misplaced = loads.flatMap((mesh, i) => {
+  const wares = await Promise.all(WARES.map(({ id }) => makeWare(id)));
+  const [front, trim] = await Promise.all([makeShopFront(), makeShopTrim(WARES.map(({ card }) => ({ name: card.title.toUpperCase(), x: 0, z: 0, turn: 0 })))]);
+  const triangles = [...wares, trim].reduce((sum, mesh) => sum + count(mesh), 0) + count(front) * WARES.length;
+  const misplaced = wares.flatMap((mesh, i) => {
     const box = new THREE.Box3().setFromObject(mesh);
     const { x, y, z } = box.getSize(new THREE.Vector3());
-    return Math.abs(box.min.y) > 0.005 || Math.max(x, z) > LOAD_SIZE + 0.05 || y > 0.62 ? [`${LOADS[i]!.id} ${[x, y, z, box.min.y].map((side) => side.toFixed(3)).join(" ")}`] : [];
+    return Math.abs(box.min.y) > 0.005 || Math.max(x, z) > WARE_SIZE + 0.05 || y > 0.62 ? [`${WARES[i]!.id} ${[x, y, z, box.min.y].map((side) => side.toFixed(3)).join(" ")}`] : [];
   });
-  expect({ isWithin: triangles <= BUDGET.triangles || triangles, meshes: loads.length + others.length + 1 <= BUDGET.meshes, misplaced }).toEqual({ isWithin: true, meshes: true, misplaced: [] });
+  expect({ isWithin: triangles <= BUDGET.triangles || triangles, meshes: wares.length + 2 <= BUDGET.meshes, misplaced }).toEqual({ isWithin: true, meshes: true, misplaced: [] });
 });
 
-test("in the hand the card, its tags and the load are all in the picture, and none is on top of another", () => {
+test("in the hand the card, its tags and the ware are all in the picture, and none is on top of another", () => {
   const wrong = [[1280, 720], [1024, 768], [844, 390], [1920, 800], [390, 844], [360, 640], [768, 1024]].flatMap(([width, height]) => {
     const aspect = width! / height!;
-    const { shape, card, load, tags } = layoutFor(aspect);
+    const { shape, card, ware, tags } = layoutFor(aspect);
     const box = (x: number, y: number, wide: number, high: number) => new THREE.Box2().setFromCenterAndSize(new THREE.Vector2(x, y), new THREE.Vector2(wide, high));
-    const boxes = [box(card.x, card.y, card.width, (card.width * CARD_SIZES[shape].height) / CARD_SIZES[shape].width), box(load.x, load.y, load.size, load.size), ...tags.map((tag) => box(card.x + tag.x * card.width, card.y + tag.y * card.width, tag.width * card.width, tag.height * card.width))];
+    const boxes = [box(card.x, card.y, card.width, (card.width * CARD_SIZES[shape].height) / CARD_SIZES[shape].width), box(ware.x, ware.y, ware.size, ware.size), ...tags.map((tag) => box(card.x + tag.x * card.width, card.y + tag.y * card.width, tag.width * card.width, tag.height * card.width))];
     const picture = box(0, 0, aspect, 1);
     return boxes.flatMap((one, i) => [...(picture.containsBox(one) ? [] : [`${width}x${height}: ${i} is cut off`]), ...boxes.flatMap((other, k) => (k > i && one.intersectsBox(other) ? [`${width}x${height}: ${i} is on ${k}`] : []))]);
   });
@@ -105,7 +105,7 @@ function emptyRide(reducedMotion: boolean) {
   const grips: Grip[] = [];
   return {
     grips,
-    z: -88, fast: false, isNarrow: false, glanceAt: null, spots: [], scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(62), brakes: new Map<string, number>(), onWhistle: null,
+    z: -72, fast: false, isNarrow: false, glanceAt: null, spots: [], scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(62), brakes: new Map<string, number>(), onWhistle: null,
     tunnel: { halls: Array.from({ length: 40 }), walk: () => {}, hallAt: () => null },
     hands: { add: (grip: Grip) => void grips.push(grip), remove: () => {}, find: () => undefined, claimed: null as Grip | null, hovered: null, under: null, breathing: [] },
     services: {
@@ -115,43 +115,46 @@ function emptyRide(reducedMotion: boolean) {
   };
 }
 
-test.each([false, true])("both trains wait while something is taken off, go on when it is back, and are clear of each other before the next line is said (less motion: %s)", async (reducedMotion) => {
+test.each([false, true])("the wagon waits while something is out of its window, goes on when it is back, and is out of the street before the next line is said (less motion: %s)", async (reducedMotion) => {
   const ride = emptyRide(reducedMotion);
-  const train = (await OtherTrain.load())!;
+  const street = (await Street.load())!;
   const asRide = ride as unknown as Ride;
-  train.start(asRide);
-  const engine = ride.scene.children[0]!.children[1]!;
-  const load = ride.scene.children[0]!.children[4 + 2]!;
-  const wait = (seconds: number) => {
-    const from = [ride.z, engine.position.z];
+  street.start(asRide);
+  const ware = ride.scene.children[0]!.children[2 + 2]!;
+  const poses = new Set<string>();
+  const goesOn = (seconds: number) => {
+    const from = ride.z;
     for (let t = 0; t < seconds; t += 0.05) {
       ride.camera.position.set(0, 1.72, ride.z + 0.55);
       ride.z -= 6.4 * Math.min(1, ...ride.brakes.values()) * 0.05;
-      train.update(asRide, 0.05);
+      street.update(asRide, 0.05);
+      poses.add([...ware.position.toArray(), ...ware.scale.toArray(), ...ware.quaternion.toArray()].map((value) => value.toFixed(3)).join());
     }
-    return [ride.z, engine.position.z].map((z, i) => Math.abs(z - from[i]!) > 0.02);
+    return Math.abs(ride.z - from) > 0.02;
   };
   const seen: Record<string, unknown> = {};
-  while (load.position.z < ride.z - 2) wait(0.05);
-  ride.hands.claimed = ride.grips.find(({ id }) => id === "load-passenger")!;
-  wait(0.05);
+  while (ware.position.z < ride.z - 2) goesOn(0.05);
+  seen.doesItsTrick = poses.size > 10;
+  const home = ware.position.clone();
+  ride.hands.claimed = ride.grips.find(({ id }) => id === "shop-passenger")!;
+  goesOn(0.05);
   ride.hands.claimed = null;
-  wait(1);
-  seen.held = wait(1);
-  seen.takesEscape = [train.putBack(), wait(1.2), train.putBack()].map((one) => (Array.isArray(one) ? "went home" : one));
-  seen.after = wait(1);
-  seen.stands = load.position.distanceTo(engine.position) < 3 * 1.5 + 1;
-  while (ride.brakes.size > 0) wait(0.05);
-  seen.isClear = -ride.z / HALL_LENGTH < 11;
-  train.dispose();
-  expect(seen).toEqual({ held: [false, false], takesEscape: [true, "went home", false], after: [true, !reducedMotion], stands: true, isClear: true });
+  goesOn(1);
+  seen.goesOnWithIt = goesOn(1);
+  seen.takesEscape = [street.putBack(), goesOn(1.2), street.putBack()].map((one, i) => (i === 1 ? "went home" : one));
+  seen.isBack = ware.position.distanceTo(home) < 0.3;
+  seen.goesOnAfter = goesOn(1);
+  while (ride.brakes.size > 0) goesOn(0.05);
+  seen.isClear = -ride.z / HALL_LENGTH < STREET[1] + 1;
+  street.dispose();
+  expect({ ...seen, left: ride.scene.children.length }).toEqual({ doesItsTrick: !reducedMotion, goesOnWithIt: false, takesEscape: [true, "went home", false], isBack: true, goesOnAfter: true, isClear: true, left: 0 });
 });
 
 test.each([
   { how: "a click", pointerType: "mouse", heldFor: 0.1, across: 0, isTaken: true },
   { how: "a tap", pointerType: "touch", heldFor: 0.1, across: 0, isTaken: true },
   { how: "a finger that points the lamp", pointerType: "touch", heldFor: 0.8, across: 60, isTaken: false },
-])("$how on a load: taken off is $isTaken", async ({ pointerType, heldFor, across, isTaken }) => {
+])("$how on a window: something is taken is $isTaken", async ({ pointerType, heldFor, across, isTaken }) => {
   vi.stubGlobal("addEventListener", () => {});
   vi.stubGlobal("matchMedia", () => ({ matches: false }));
   const size = { width: 1280, height: 720 };
@@ -160,10 +163,10 @@ test.each([
   const stub = emptyRide(false);
   const camera = new THREE.PerspectiveCamera(62, size.width / size.height, 0.03, 900);
   const hands = new Hands({ scene: stub.scene, camera, input, audio: new Proxy({}, { get: () => () => {} }) as GameAudio });
-  const ride = { ...stub, hands, z: -114, services: { ...stub.services, input } };
-  const train = (await OtherTrain.load())!;
-  train.start(ride as unknown as Ride);
-  const load = ride.scene.children.at(-1)!.children[4 + 1]!;
+  const ride = { ...stub, hands, z: -80, services: { ...stub.services, input } };
+  const street = (await Street.load())!;
+  street.start(ride as unknown as Ride);
+  const ware = ride.scene.children.at(-1)!.children[2 + 1]!;
   const step = (seconds: number) => {
     for (let t = 0; t < seconds; t += 0.05) {
       ride.camera.position.set(0, 1.72, ride.z + 0.55);
@@ -171,12 +174,13 @@ test.each([
       line.seeThrough(ride.camera, camera);
       ride.scene.updateMatrixWorld(true);
       hands.update(0.05);
-      train.update(ride as unknown as Ride, 0.05);
+      street.update(ride as unknown as Ride, 0.05);
       input.endFrame();
     }
   };
-  while (load.position.z < ride.z - 3) step(0.05);
-  const { x, y } = line.toWorld(load.position.clone().add(new THREE.Vector3(0, 0.25, 0))).project(camera);
+  ride.z = ware.position.z + 3.5;
+  step(0.1);
+  const { x, y } = line.toWorld(ware.position.clone().add(new THREE.Vector3(0, 0.45, 0))).project(camera);
   const point = (type: string, dx = 0) => canvas.dispatchEvent(Object.assign(new Event(type), { isPrimary: true, pointerId: 1, pointerType, button: 0, clientX: ((x + 1) / 2) * size.width + dx, clientY: ((1 - y) / 2) * size.height }));
   point("pointerdown");
   step(heldFor / 2);
@@ -184,7 +188,7 @@ test.each([
   step(heldFor / 2);
   point("pointerup", across);
   step(0.3);
-  const wasTaken = train.putBack();
-  train.dispose();
+  const wasTaken = street.putBack();
+  street.dispose();
   expect(wasTaken).toBe(isTaken);
 });

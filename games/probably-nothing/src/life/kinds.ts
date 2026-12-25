@@ -1,7 +1,7 @@
 // Small wooden toys, each with one job and one thing as big as itself that says which.
 
 export type Kind = "queuer" | "stallholder" | "postie" | "rig" | "elephant";
-export type PropId = "parcel" | "case" | "broom" | "pole" | "ladder" | "bulb" | "lemon" | "yam" | "envelope" | "satchel" | "shovel" | "blanket" | "mug" | "lamp" | "paper" | "frame" | "tin" | "key" | "coin" | "bond";
+export type PropId = "parcel" | "case" | "bulb" | "lemon" | "yam" | "envelope" | "satchel" | "shovel" | "mug" | "lamp" | "frame" | "tin" | "key" | "bond";
 export type HatId = "cap" | "hardHat" | "nightcap" | "bowler";
 
 /** Metres from the middle of the line: `near` fits under every entrance, `wall` is for standing. */

@@ -3,13 +3,12 @@ import { board, cutOut, plain, put, turned, Workbench } from "../../world/worksh
 import { ball, cutTorus, dogHead } from "./shapes.ts";
 
 /** What is stamped on a coin. It is what the coin is about, and stands out of it like the numbers on a die. */
-export type Stamp = "bitcoin" | "dollar" | "cat" | "yam" | "lemon" | "loaf" | "dog" | "dogInAHat" | "press" | "plain";
+export type Stamp = "bitcoin" | "dollar" | "yam" | "lemon" | "noodle" | "dog" | "press" | "plain";
 
 const ORANGE = "#f7931a";
 const BLUE = "#3f86dd";
 const GOLD = "#ffc83d";
 const WHITE = "#fff8ec";
-const INK = "#4a3a6a";
 
 /** The letter with its two strokes, leaning a little to the right, 1.4 high. */
 function bitcoinSign(): THREE.BufferGeometry[] {
@@ -31,15 +30,6 @@ const STAMPS: Record<Stamp, (add: (geometry: THREE.BufferGeometry, color: string
     for (const piece of dollarSign()) add(piece.scale(0.62, 0.62, 0.62), WHITE);
     for (const side of [0, Math.PI]) add(cutTorus(0.66, 0.062, Math.PI * 0.72).rotateZ(side - Math.PI * 0.36), WHITE);
   },
-  cat: (add) => {
-    add(ball(0.42, 0, -0.08, 0, [1.12, 0.92, 0.3]), WHITE);
-    for (const side of [-1, 1]) {
-      add(put(plain(new THREE.ConeGeometry(0.17, 0.34, 8)).scale(1, 1, 0.5), side * 0.27, 0.36, 0.02, { lean: -side * 0.3 }), WHITE);
-      add(ball(0.055, side * 0.17, -0.05, 0.125, [1, 1.3, 0.5]), INK);
-      for (const y of [-0.16, -0.26]) add(put(board(0.26, 0.028, 0.03, 0.012), side * 0.46, y, 0.1, { lean: side * (y + 0.21) * 2 }), INK);
-    }
-    add(ball(0.05, 0, -0.17, 0.135, [1.2, 0.8, 0.5]), "#ee8a7a");
-  },
   yam: (add) => {
     add(ball(0.3, 0, 0, 0.02, [1.75, 1, 0.4]).rotateZ(0.5), "#ee7f4c");
     for (const x of [-0.24, 0.02, 0.26]) add(put(board(0.03, 0.16, 0.03, 0.012), x, x * 0.54 + 0.04, 0.13, { lean: 0.3 }), "#c25a35");
@@ -49,12 +39,12 @@ const STAMPS: Record<Stamp, (add: (geometry: THREE.BufferGeometry, color: string
     for (const side of [-1, 1]) add(ball(0.11, side * 0.42, side * 0.18, 0.03, [1, 0.8, 0.6]), "#fff27a");
     add(ball(0.17, 0.2, 0.43, 0.06, [1.3, 0.55, 0.4]).rotateZ(-0.1), "#5fa364");
   },
-  loaf: (add) => {
-    add(ball(0.33, 0, -0.04, 0.02, [1.55, 1, 0.45]), "#d98d4a");
-    for (const x of [-0.24, 0, 0.24]) add(put(board(0.06, 0.34, 0.04, 0.018), x, 0.02, 0.14, { lean: -0.4 }), WHITE);
+  noodle: (add) => {
+    add(cutTorus(0.2, 0.2, Math.PI).rotateZ(Math.PI).scale(1.15, 1, 0.5).translate(0, -0.02, 0.02), "#d9483b");
+    for (const x of [-0.27, 0, 0.27]) add(cutTorus(0.11, 0.045, Math.PI).translate(x, 0.02, 0.1), WHITE);
+    for (const lean of [-0.45, -0.7]) add(put(board(0.05, 0.62, 0.05, 0.02), 0, 0, 0, { lean }).translate(0.16, 0.26, 0.07), "#a86f45");
   },
   dog: (add) => dogHead(add, { size: 0.86, deep: 0.35 }),
-  dogInAHat: (add) => dogHead(add, { size: 0.8, deep: 0.35, hat: "#f79ab5" }),
   press: (add) => {
     add(put(board(0.78, 0.8, 0.14, 0.05), 0, -0.02, 0.03), "#fff0a8");
     add(put(board(0.9, 0.16, 0.18, 0.06), 0, -0.42, 0.04), "#d9483b");
