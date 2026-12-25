@@ -15,11 +15,14 @@ use napi_derive::napi;
 use serde_json::{Map, Value};
 use strum::VariantArray;
 
-use super::config::{HostChain, HostContract, HostEvent, ParamJson, RunConfig, RunConfigHandle};
+use super::config::{
+    HostChain, HostContract, HostEvent, ParamJson, RunConfig, RunConfigHandle, StartBlock,
+};
+use crate::block_range::{AcceptedBlocks, BlockInterval, BlockRange};
 use crate::chain_buffer::Ecosystem;
 use crate::chain_buffer::deliver::svm_field_bits;
 use crate::chain_buffer::matching::transactions::OnTransactionRegistrationInput;
-use crate::chain_buffer::schedule::BlockHandlerInput;
+use crate::chain_buffer::schedule::{BlockHandlerInput, block_handler_start};
 use crate::chain_buffer::selection::fuel::{FuelEventKind, FuelOnEventRegistrationInput};
 use crate::chain_buffer::selection::svm::{
     SvmAccountFilterInput, SvmInstructionInput, SvmOnEventRegistrationInput, SvmProgramInput,
@@ -68,16 +71,15 @@ pub struct OnEventCall {
     pub call_site: CallSite,
 }
 
-/// One chain an `onBlock` or `onSlot` `where` keeps.
+/// One chain an `onBlock` or `onSlot` `where` keeps: `true` or its filter
+/// object.
 #[derive(Clone, PartialEq)]
 #[napi(object, object_to_js = false)]
-pub struct ChainBlockRange {
+pub struct ChainBlockWhere {
     pub chain_id: i64,
     /// The chain's start, `latest` resolved.
     pub chain_start_block: i64,
-    pub start_block: Option<i64>,
-    pub end_block: Option<i64>,
-    pub interval: i64,
+    pub value: Value,
 }
 
 #[derive(Clone, PartialEq)]
@@ -85,7 +87,7 @@ pub struct ChainBlockRange {
 pub struct OnBlockCall {
     pub name: String,
     pub fields: Option<Value>,
-    pub ranges: Vec<ChainBlockRange>,
+    pub where_by_chain: Vec<ChainBlockWhere>,
     pub call_site: CallSite,
 }
 
@@ -178,14 +180,6 @@ impl EventFilter {
             EventFilter::Svm { .. } | EventFilter::Scripted { .. } => false,
         }
     }
-
-    /// Two registrations a handler and a contractRegister can share.
-    fn same_target(&self, other: &EventFilter) -> bool {
-        match (self, other) {
-            (EventFilter::Svm { .. }, EventFilter::Svm { .. }) => true,
-            _ => self == other,
-        }
-    }
 }
 
 /// An event registration of one chain.
@@ -196,7 +190,9 @@ struct EventRegistrationEntry {
     handler_slot: Option<u32>,
     contract_register_slot: Option<u32>,
     is_wildcard: bool,
-    start_block: Option<i64>,
+    range: BlockRange,
+    /// Where config.yaml starts the contract, for a `range` with no start.
+    contract_start_block: Option<i64>,
     filter: EventFilter,
     /// Absent when the registration reads what config.yaml selects for its
     /// event.
@@ -212,18 +208,22 @@ impl EventRegistrationEntry {
         self.contract_name == other.contract_name
             && self.event_name == other.event_name
             && self.is_wildcard == other.is_wildcard
-            && self.start_block_matters_equal(other)
-            && self.filter.same_target(&other.filter)
+            && self.range == other.range
+            && self.filter == other.filter
     }
 
-    /// EVM and Fuel compare the `where`'s start block with the filter; SVM
-    /// merges whatever its `where` says.
-    fn start_block_matters_equal(&self, other: &EventRegistrationEntry) -> bool {
-        match self.filter {
-            EventFilter::Svm { .. } => true,
-            EventFilter::Evm { .. } | EventFilter::Fuel { .. } | EventFilter::Scripted { .. } => {
-                self.start_block == other.start_block
-            }
+    fn start_block(&self) -> Option<i64> {
+        self.range.start_block.or(self.contract_start_block)
+    }
+
+    fn accepted_blocks(&self, chain_start_block: i64) -> AcceptedBlocks {
+        AcceptedBlocks {
+            start_block: self.start_block(),
+            end_block: self.range.end_block,
+            interval: (self.range.interval > 1).then(|| BlockInterval {
+                blocks: self.range.interval,
+                origin: block_handler_start(self.range.start_block, chain_start_block),
+            }),
         }
     }
 
@@ -250,9 +250,7 @@ impl EventRegistrationEntry {
 struct BlockRegistrationEntry {
     name: String,
     slot: u32,
-    start_block: Option<i64>,
-    end_block: Option<i64>,
-    interval: i64,
+    range: BlockRange,
     block_field_mask: Option<f64>,
 }
 
@@ -540,17 +538,46 @@ fn param_meta(param: &ParamJson) -> ParamMeta {
     }
 }
 
-/// The block a `where` starts its event at. EVM also filters by a block's
-/// other fields, which `JoinedFilter::parse` checks.
-fn where_start_block(ecosystem: Ecosystem, chain_where: &Value) -> anyhow::Result<Option<i64>> {
-    let Some(block) = chain_where.get("block") else {
-        return Ok(None);
-    };
-    let key = match ecosystem {
+/// The one block field every ecosystem's `where` takes a range of.
+fn block_number_key(ecosystem: Ecosystem) -> &'static str {
+    match ecosystem {
         Ecosystem::Evm => "number",
         Ecosystem::Fuel => "height",
         Ecosystem::Svm => "slot",
+    }
+}
+
+const SKIP_CHAIN: &str = "return `false` from the `where` callback to skip a chain";
+
+/// Refuses a range that ends before the first block the handler could run on.
+fn ensure_reaches(
+    range: &BlockRange,
+    first_block: Option<i64>,
+    starting: &str,
+    skip_handler: &str,
+) -> anyhow::Result<()> {
+    if let (Some(first_block), Some(end_block)) = (first_block, range.end_block) {
+        ensure!(
+            first_block <= end_block,
+            "The range ends at block {end_block}, before {starting} starts at block \
+             {first_block}, so the handler would never run. Fix its bounds, or {skip_handler}"
+        );
+    }
+    Ok(())
+}
+
+/// The blocks a `where` keeps its event to. EVM also filters by a block's
+/// other fields, which `JoinedFilter::parse` checks.
+fn event_block_range(
+    ecosystem: Ecosystem,
+    chain: &HostChain,
+    contract_start_block: Option<i64>,
+    chain_where: &Value,
+) -> anyhow::Result<BlockRange> {
+    let Some(block) = chain_where.get("block") else {
+        return Ok(BlockRange::default());
     };
+    let key = block_number_key(ecosystem);
     let fields = block.as_object().with_context(|| {
         format!("Expected `block` to be an object, e.g. {{ {key}: {{ _gte: 100 }} }}")
     })?;
@@ -559,29 +586,66 @@ fn where_start_block(ecosystem: Ecosystem, chain_where: &Value) -> anyhow::Resul
     {
         bail!("`block` takes only `{key}`, not \"{unknown}\"");
     }
-    let Some(range) = fields.get(key) else {
-        return Ok(None);
+    let Some(given) = fields.get(key) else {
+        return Ok(BlockRange::default());
     };
-    let takes = format!("`block.{key}` takes only `_gte`, the block the handler starts at");
-    let range = range
-        .as_object()
-        .with_context(|| format!("{takes}, e.g. {{ block: {{ {key}: {{ _gte: 100 }} }} }}"))?;
-    if let Some(operator) = range.keys().find(|operator| *operator != "_gte") {
-        bail!(
-            "{takes}, not \"{operator}\". Compare the block in the handler instead, or use \
-             `indexer.{}`, which takes `_lte` and `_every`",
-            nouns(ecosystem).on_block_method
-        );
+    let skip_handler = match ecosystem {
+        Ecosystem::Evm | Ecosystem::Fuel => SKIP_CHAIN,
+        // Its `where` is not a callback.
+        Ecosystem::Svm => "remove the handler",
+    };
+    let range = BlockRange::parse(&format!("block.{key}"), given, skip_handler)?;
+    if range.start_block.is_none() {
+        ensure_reaches(&range, contract_start_block, "the contract", skip_handler)?;
     }
-    range
-        .get("_gte")
-        .map(|start| {
-            start
-                .as_i64()
-                .filter(|start| *start >= 0)
-                .with_context(|| format!("{takes}, and it must be a whole number from 0"))
-        })
-        .transpose()
+    let chain_start_block = match chain.start_block {
+        StartBlock::Block(block) => Some(block),
+        StartBlock::Latest => None,
+    };
+    ensure_reaches(&range, chain_start_block, "the chain", skip_handler)?;
+    Ok(range)
+}
+
+/// The blocks an `onBlock` or `onSlot` `where` keeps its handler to on a chain.
+fn block_handler_range(
+    ecosystem: Ecosystem,
+    chain_where: &ChainBlockWhere,
+) -> anyhow::Result<BlockRange> {
+    let key = block_number_key(ecosystem);
+    let (path, shape) = match ecosystem {
+        Ecosystem::Evm | Ecosystem::Fuel => (
+            format!("block.{key}"),
+            format!("{{ block: {{ {key}: {{ _gte: 100 }} }} }}"),
+        ),
+        Ecosystem::Svm => (key.to_string(), format!("{{ {key}: {{ _gte: 100 }} }}")),
+    };
+    if chain_where.value == Value::Bool(true) {
+        return Ok(BlockRange::default());
+    }
+    let mut given = &chain_where.value;
+    for step in path.split('.') {
+        let object = given
+            .as_object()
+            .with_context(|| format!("Expected an object like {shape}"))?;
+        if let Some(unknown) = object.keys().find(|key| *key != step) {
+            bail!(
+                "\"{unknown}\" can't be filtered by, only `{path}`, e.g. {shape}. Check \
+                 anything else in the handler"
+            );
+        }
+        match object.get(step) {
+            Some(inner) => given = inner,
+            None => return Ok(BlockRange::default()),
+        }
+    }
+    let range = BlockRange::parse(&path, given, SKIP_CHAIN)?;
+    ensure_reaches(
+        &range,
+        Some(chain_where.chain_start_block),
+        "the chain",
+        SKIP_CHAIN,
+    )?;
+    Ok(range)
 }
 
 /// What one entry of an EVM `where`'s `params` asks of a log.
@@ -1115,13 +1179,14 @@ impl Registry {
                     svm_filter(event, &call.contract_name, &call.event_name, chain_where)?
                 }
             };
-            // `where.block._gte` wins over config.yaml's start.
-            let start_block = chain_where
-                .map(|chain_where| where_start_block(ecosystem, &chain_where.value))
+            let contract_start_block = chain_contract.start_block;
+            let range = chain_where
+                .map(|chain_where| {
+                    event_block_range(ecosystem, chain, contract_start_block, &chain_where.value)
+                })
                 .transpose()
                 .map_err(invalid)?
-                .flatten()
-                .or(chain_contract.start_block);
+                .unwrap_or_default();
             resolved.push((
                 chain.id,
                 EventRegistrationEntry {
@@ -1130,7 +1195,8 @@ impl Registry {
                     handler_slot: (!call.is_contract_register).then_some(slot),
                     contract_register_slot: call.is_contract_register.then_some(slot),
                     is_wildcard: call.is_wildcard,
-                    start_block,
+                    range,
+                    contract_start_block,
                     filter,
                     inline_fields: inline_fields.clone(),
                 },
@@ -1305,39 +1371,28 @@ impl Registry {
         let call_site = std::mem::take(&mut call.call_site);
         let block_field_mask = self.on_block_mask(&call.name, call.fields.as_ref())?;
         let name = &call.name;
-        for range in &call.ranges {
-            if range.start_block.unwrap_or(range.chain_start_block) < range.chain_start_block {
-                return Err(reason(format!(
-                    "The start block for onBlock handler \"{name}\" is less than the chain start block ({}). This is not supported yet.",
-                    range.chain_start_block
-                )));
-            }
-            let chain_end_block = self
-                .chains()
-                .iter()
-                .find(|chain| chain.id == range.chain_id)
-                .and_then(|chain| chain.end_block);
-            if let Some(chain_end_block) = chain_end_block
-                && range.end_block.unwrap_or(chain_end_block) > chain_end_block
-            {
-                return Err(reason(format!(
-                    "The end block for onBlock handler \"{name}\" is greater than the chain end block ({chain_end_block}). This is not supported yet."
-                )));
-            }
+        let ecosystem = self.ecosystem();
+        let mut ranges = Vec::with_capacity(call.where_by_chain.len());
+        for chain_where in &call.where_by_chain {
+            let range = block_handler_range(ecosystem, chain_where).map_err(|error| {
+                reason(format!(
+                    "`indexer.{}(\"{name}\")` `where` returned an invalid filter: {error:#}.",
+                    nouns(ecosystem).on_block_method
+                ))
+            })?;
+            ranges.push((chain_where.chain_id, range));
         }
         if !self.record(CallOptions::Block(call.clone()), call_site) {
             return Ok(None);
         }
         let slot = self.take_slot();
-        for range in call.ranges {
-            self.chain_calls(range.chain_id)
+        for (chain_id, range) in ranges {
+            self.chain_calls(chain_id)
                 .blocks
                 .push(BlockRegistrationEntry {
                     name: call.name.clone(),
                     slot,
-                    start_block: range.start_block,
-                    end_block: range.end_block,
-                    interval: range.interval,
+                    range,
                     block_field_mask,
                 });
         }
@@ -1436,7 +1491,8 @@ impl Registry {
                             handler_slot: None,
                             contract_register_slot: None,
                             is_wildcard: false,
-                            start_block: chain_contract.start_block,
+                            range: BlockRange::default(),
+                            contract_start_block: chain_contract.start_block,
                             filter: match ecosystem {
                                 Ecosystem::Evm => EventFilter::Evm {
                                     logs: evm_log_filters(event, &contract.name, None)
@@ -1680,7 +1736,11 @@ impl CompiledRegistrations {
 
     /// What the chain buffer of `chain_id` matches, and what its fetch state
     /// queries.
-    pub(crate) fn chain_handlers(&self, chain_id: i64) -> napi::Result<ChainInputs> {
+    pub(crate) fn chain_handlers(
+        &self,
+        chain_id: i64,
+        chain_start_block: i64,
+    ) -> napi::Result<ChainInputs> {
         let empty = CompiledChain::default();
         let chain = self.by_chain.get(&chain_id).unwrap_or(&empty);
         let host_chain = self
@@ -1716,7 +1776,7 @@ impl CompiledRegistrations {
                     contract_name: entry.contract_name.clone(),
                     is_wildcard: entry.is_wildcard,
                     depends_on_addresses: entry.depends_on_addresses(),
-                    start_block: entry.start_block,
+                    blocks: entry.accepted_blocks(chain_start_block),
                     params: vec![],
                     log_filters: LogFilters::default(),
                     joined_filter: JoinedFilter::default(),
@@ -1754,7 +1814,7 @@ impl CompiledRegistrations {
                     contract_name: entry.contract_name.clone(),
                     is_wildcard: entry.is_wildcard,
                     depends_on_addresses: entry.depends_on_addresses(),
-                    start_block: entry.start_block,
+                    blocks: entry.accepted_blocks(chain_start_block),
                     params: event.params.iter().map(param_meta).collect(),
                     log_filters: logs.clone(),
                     joined_filter: joined.clone(),
@@ -1779,7 +1839,7 @@ impl CompiledRegistrations {
                         event_name: entry.event_name.clone(),
                         contract_name: entry.contract_name.clone(),
                         is_wildcard: entry.is_wildcard,
-                        start_block: entry.start_block,
+                        blocks: entry.accepted_blocks(chain_start_block),
                         kind: match kind.as_str() {
                             "mint" => FuelEventKind::Mint,
                             "burn" => FuelEventKind::Burn,
@@ -1847,7 +1907,7 @@ impl CompiledRegistrations {
                         SvmOnEventRegistrationInput {
                             index: i64::from(index),
                             is_wildcard: entry.is_wildcard,
-                            start_block: entry.start_block,
+                            blocks: entry.accepted_blocks(chain_start_block),
                             is_inner: *is_inner,
                             account_filters: account_filters.clone(),
                             transaction_fields: fields.transaction.clone(),
@@ -1878,9 +1938,9 @@ impl CompiledRegistrations {
                 .zip(&chain.blocks)
                 .map(|(index, entry)| BlockHandlerInput {
                     index: i64::from(index),
-                    start_block: entry.start_block,
-                    end_block: entry.end_block,
-                    interval: entry.interval,
+                    start_block: entry.range.start_block,
+                    end_block: entry.range.end_block,
+                    interval: entry.range.interval,
                     block_field_mask: entry.block_field_mask,
                 })
                 .collect(),
@@ -1909,14 +1969,16 @@ impl CompiledRegistrations {
                 index,
                 contract_name: entry.contract_name.clone(),
                 depends_on_addresses: entry.depends_on_addresses(),
-                start_block: entry.start_block,
+                start_block: entry.start_block(),
+                end_block: entry.range.end_block,
             })
             .collect();
         let blocks = (0u32..)
             .zip(&chain.blocks)
             .map(|(index, entry)| BlockRegistration {
                 index,
-                start_block: entry.start_block,
+                start_block: entry.range.start_block,
+                end_block: entry.range.end_block,
                 is_fetched: entry.block_field_mask.is_some(),
             })
             .collect();
@@ -2051,7 +2113,8 @@ pub(crate) fn add_scripted_event(
         handler_slot: Some(event.handler_slot),
         contract_register_slot: event.contract_register_slot,
         is_wildcard: event.is_wildcard,
-        start_block: None,
+        range: BlockRange::default(),
+        contract_start_block: None,
         filter: EventFilter::Scripted {
             position: EventPosition {
                 contract: event.contract_index,
@@ -2214,7 +2277,7 @@ chains:
         assert_eq!(
             (
                 entry.filter.clone(),
-                entry.start_block,
+                entry.start_block(),
                 entry.filter.filter_by_addresses()
             ),
             (
@@ -2368,7 +2431,7 @@ programs:
                 .unwrap();
         }
         let compiled = registry.compile(vec![SOLANA]);
-        let ChainInputs { handlers, .. } = compiled.chain_handlers(SOLANA).unwrap();
+        let ChainInputs { handlers, .. } = compiled.chain_handlers(SOLANA, 0).unwrap();
         let RegistrationsInput::Svm { programs } = handlers.registrations else {
             panic!("an SVM chain has SVM registrations");
         };
@@ -2423,7 +2486,7 @@ programs:
                 .unwrap();
         }
         let compiled = registry.compile(vec![SOLANA]);
-        let ChainInputs { handlers, .. } = compiled.chain_handlers(SOLANA).unwrap();
+        let ChainInputs { handlers, .. } = compiled.chain_handlers(SOLANA, 0).unwrap();
         let RegistrationsInput::Svm { programs } = handlers.registrations else {
             panic!("an SVM chain has SVM registrations");
         };
@@ -3022,7 +3085,7 @@ programs:
             .collect(),
             vec![SOLANA],
         );
-        let ChainInputs { handlers, .. } = compiled.chain_handlers(SOLANA).unwrap();
+        let ChainInputs { handlers, .. } = compiled.chain_handlers(SOLANA, 0).unwrap();
         let RegistrationsInput::Svm { programs } = handlers.registrations else {
             panic!("an SVM chain has SVM registrations");
         };

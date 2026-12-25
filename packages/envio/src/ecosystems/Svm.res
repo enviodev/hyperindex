@@ -43,9 +43,6 @@ let make = (): Ecosystem.t => {
   name: Svm,
   blockNumberName: "height",
   onBlockMethodName: "onSlot",
-  // SVM filter shape: `{slot: {_gte?, _lte?, _every?}}`.
-  // Inner range chunk parsed by `blockRangeSchema` in `HandlerRegister.res`.
-  onBlockFilterSchema: S.object(s => s.field("slot", S.option(S.unknown))),
   toEvent: eventItem => eventItem.payload->(Utils.magic: Internal.eventPayload => Internal.event),
   withEventFields: (eventItem, ~logger) =>
     logger->Logger.withFieldsJson(

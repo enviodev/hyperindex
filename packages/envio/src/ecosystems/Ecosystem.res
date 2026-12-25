@@ -8,13 +8,6 @@ type t = {
       for SVM. Centralised here so adding a new ecosystem only requires a
       new ecosystem record, not another switch in `Main.res`. */
   onBlockMethodName: string,
-  /** Schema that unwraps the ecosystem-specific outer wrapper around the
-      user's `where`-returned filter (`block.number` on EVM, `block.height`
-      on Fuel, `slot` on SVM) and surfaces the raw inner `{_gte?, _lte?,
-      _every?}` chunk as `option<unknown>`. The inner chunk is then parsed
-      a second time in `HandlerRegister.res` by the shared `blockRangeSchema`,
-      which keeps range-field validation in one place for every ecosystem. */
-  onBlockFilterSchema: S.t<option<unknown>>,
   /** Materialise the user-facing event handed to handlers and contract
       registration from an item's opaque payload. `event.transaction` is written
       onto the payload at batch prep (HyperSync) or inline (RPC). */

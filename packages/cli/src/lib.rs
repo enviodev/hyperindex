@@ -10,6 +10,7 @@ mod address_store;
 #[cfg(test)]
 mod allocation_counter;
 mod arrow_columns;
+mod block_range;
 mod chain_buffer;
 mod cli_args;
 mod clock;
@@ -58,7 +59,7 @@ mod napi;
 )]
 mod process_end;
 mod project_paths;
-mod registration_start_block;
+
 mod scripts;
 mod service_health;
 mod sources;

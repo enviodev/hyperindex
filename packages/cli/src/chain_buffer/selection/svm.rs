@@ -8,13 +8,13 @@ use hypersync_solana_net_types::types::Address;
 
 use super::svm_fields as fields;
 use crate::address_store::StoreInner;
+use crate::block_range::AcceptedBlocks;
 use crate::chain_buffer::tables::svm::InstructionView;
 use crate::config_parsing::human_config::svm::ArgDef;
 use crate::ecosystems::svm::borsh_decoder::{ArgsSchema, parse_defined_types};
 use crate::ecosystems::svm::types::{hex_to_bytes, parse_values, required};
 use crate::hex::to_hex;
 use crate::js_number::u64_to_js;
-use crate::registration_start_block::has_started;
 
 /// One instruction call with the fields matching and item building read, lifted
 /// out of the client's all-`Option` row once per instruction: base58 is
@@ -77,9 +77,7 @@ pub struct SvmOnEventRegistrationInput {
     /// item so JS resolves the registration by array index.
     pub index: i64,
     pub is_wildcard: bool,
-    /// Earliest slot this registration accepts; absent is unrestricted. See
-    /// `crate::registration_start_block`.
-    pub start_block: Option<i64>,
+    pub blocks: AcceptedBlocks,
     /// `None` matches both outer and inner (CPI-invoked) instructions.
     pub is_inner: Option<bool>,
     /// Disjunctive normal form: outer array is OR of AND-groups.
@@ -128,8 +126,7 @@ pub struct SvmProgramInput {
 pub(crate) struct Registration {
     pub index: u32,
     pub is_wildcard: bool,
-    /// Earliest slot this registration accepts; `None` is unrestricted.
-    pub start_block: Option<i64>,
+    pub blocks: AcceptedBlocks,
     pub is_inner: Option<bool>,
     pub account_filters: Vec<Vec<(usize, Vec<String>)>>,
     pub transaction_columns: Vec<&'static str>,
@@ -193,7 +190,7 @@ impl Registration {
                 )
             })?,
             is_wildcard: input.is_wildcard,
-            start_block: input.start_block,
+            blocks: input.blocks,
             is_inner: input.is_inner,
             account_filters,
             transaction_columns,
@@ -206,7 +203,7 @@ impl Registration {
     }
 
     /// Whether an instruction of `instruction` belongs to this registration,
-    /// discriminator aside: at or after the registration's own start block,
+    /// discriminator aside: in the registration's own block range,
     /// an emitting program the store holds for the contract at that slot
     /// (any program for a wildcard), and what `matches_filters` checks.
     pub(crate) fn matches_scope(
@@ -216,7 +213,7 @@ impl Registration {
         store: &StoreInner,
     ) -> bool {
         let slot = u64_to_js(call.slot);
-        has_started(self.start_block, slot)
+        self.blocks.contain(slot)
             && (self.is_wildcard
                 || store.is_indexed_at(call.program_id.as_bytes(), instruction.contract_idx, slot))
             && self.matches_filters(call)
@@ -565,7 +562,7 @@ mod tests {
         SvmOnEventRegistrationInput {
             index,
             is_wildcard,
-            start_block: None,
+            blocks: Default::default(),
             is_inner: None,
             account_filters: vec![],
             transaction_fields: vec![],
@@ -1071,7 +1068,7 @@ mod tests {
         // one starting at slot 100. The address store's start block is
         // program-wide, so only this per-registration gate separates them.
         let mut restricted = reg(1, false);
-        restricted.start_block = Some(100);
+        restricted.blocks.start_block = Some(100);
         let (store, set, built) = build(
             &[program_named(
                 "Owned",

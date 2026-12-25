@@ -34,14 +34,6 @@ let setContractRegister: (
   ~eventOptions: option<Internal.eventOptions<'where>>,
 ) => unit
 
-type blockRange = {
-  _gte: option<int>,
-  _lte: option<int>,
-  _every: int,
-}
-let blockRangeSchema: S.t<blockRange>
-let defaultBlockRange: blockRange
-
 let registerOnBlock: (
   ~name: string,
   ~where: unknown,

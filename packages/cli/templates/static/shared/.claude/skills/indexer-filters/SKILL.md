@@ -13,7 +13,7 @@ metadata:
 
 The `where` handler option filters events by their parameters, their transaction and their block. Works with or without `wildcard: true`.
 
-The filter value is a `{ params?, transaction?, block? }` record, all of which must hold. `params` can be a **single object** (AND-conjunction across parameters) or an **array** of objects (OR across multiple AND-conjunctions). `block.number._gte` (or `block.height._gte` on Fuel) promotes to the event's **startBlock** and overrides the contract-level `start_block` from `config.yaml`.
+The filter value is a `{ params?, transaction?, block? }` record, all of which must hold. `params` can be a **single object** (AND-conjunction across parameters) or an **array** of objects (OR across multiple AND-conjunctions). `block.number` (`block.height` on Fuel) takes a block range, see below.
 
 ## Single Object Form
 
@@ -76,6 +76,17 @@ indexer.onEvent(
 - A field used only in `where` needs no entry in `fields` or `field_selection`. To read it in the handler too, select it.
 - A transaction without the field, such as `to` on a contract creation, matches no filter on it.
 - These don't narrow what is fetched. Over RPC each event's transaction is still requested, so filter by `params` too when you can.
+
+## Block Range
+
+```ts
+where: { block: { number: { _gte: 18_000_000, _lt: 19_000_000 } } }
+```
+
+- Takes `_gte`, `_gt`, `_lte`, `_lt`, which must all hold. The same range as `indexer.onBlock`.
+- Unlike the other block fields it bounds the download: nothing is fetched for the event outside the range.
+- The lower bound overrides the contract's `start_block` from `config.yaml`, even below it.
+- `_every: N` keeps only events in every Nth block, which is rarely what you want. For periodic work use `indexer.onBlock` (see `indexer-blocks`).
 
 ## Array Form: Static Filters (OR)
 
@@ -230,7 +241,7 @@ indexer.onEvent(
 - Multiple fields in one entry → AND (match all)
 - Array value in a field → match any value in the array
 - `transaction` and `block` → AND with the whole `params` filter
-- `block.number._gte` (EVM) / `block.height._gte` (Fuel) → per-event startBlock, overrides contract `start_block`
+- `block.number` (EVM) / `block.height` (Fuel) / `block.slot` (SVM `onInstruction`) → the blocks the event is fetched from
 - `return false` → skip the chain entirely (no events processed for that chain)
 - `return true` → accept all events (no filtering, default topic0-only selection); not allowed for anonymous events
 

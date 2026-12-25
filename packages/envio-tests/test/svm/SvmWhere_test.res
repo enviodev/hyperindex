@@ -1,5 +1,5 @@
-// `where.block.slot._gte` starts the registration at that slot, read in
-// JavaScript; a `where` with no block range keeps the chain's start. The
+// `where.block.slot` keeps the registration to a range of slots; a `where` with
+// no block range keeps the chain's start. The
 // account filters resolve in Rust and are tested in
 // `packages/cli/src/indexer/registration.rs`.
 let programId = "675kPX9MHTjS2zt1qfr1NYHuzeLXfQM9H24wFSUt1Mp8"
@@ -37,6 +37,20 @@ indexer.onInstruction(
 );
 
 indexer.onInstruction(
+  { program: "Swapper", instruction: "swap", where: { block: { slot: { _gt: 0, _lt: 100, _every: 49 } } } },
+  async ({ instruction, context }) => {
+    context.Swap.set({ id: \`every-49-below-100:\${instruction.block.slot}\` });
+  },
+);
+
+indexer.onSlot(
+  { name: "Slots", where: () => ({ slot: { _gt: 48, _lt: 100, _every: 50 } }) },
+  async ({ slot, context }) => {
+    context.Swap.set({ id: \`on-slot:\${slot}\` });
+  },
+);
+
+indexer.onInstruction(
   { program: "Swapper", instruction: "swap", where: { isInner: false } },
   async ({ instruction, context }) => {
     context.Swap.set({ id: \`from-chain-start:\${instruction.block.slot}\` });
@@ -48,7 +62,7 @@ import { describe, it } from "vitest";
 import { createTestIndexer } from "envio";
 
 describe("SVM onInstruction where", () => {
-  it("starts a registration at block.slot._gte, and one without a block range at the chain's start", async (t) => {
+  it("keeps a registration to its block.slot range, and starts one without a range at the chain's start", async (t) => {
     const indexer = createTestIndexer();
     await indexer.process({
       chains: {
@@ -61,9 +75,12 @@ describe("SVM onInstruction where", () => {
       },
     });
     t.expect((await indexer.Swap.getAll()).map(({ id }) => id).sort()).toEqual([
+      "every-49-below-100:50",
       "from-chain-start:100",
       "from-chain-start:50",
       "from-slot-100:100",
+      "on-slot:49",
+      "on-slot:99",
     ]);
   });
 });

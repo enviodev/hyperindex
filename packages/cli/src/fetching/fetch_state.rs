@@ -111,6 +111,8 @@ pub(crate) struct EventRegistration {
     // Whether the event's logs are fetched by the contract's addresses.
     pub depends_on_addresses: bool,
     pub start_block: Option<i64>,
+    // The last block the handler takes, inclusive.
+    pub end_block: Option<i64>,
 }
 
 /// What fetch state reads off a block handler registration.
@@ -118,6 +120,8 @@ pub(crate) struct EventRegistration {
 pub(crate) struct BlockRegistration {
     pub index: u32,
     pub start_block: Option<i64>,
+    // The last block the handler runs on, inclusive.
+    pub end_block: Option<i64>,
     // Whether the handler reads block fields, which a source has to fetch. One
     // that reads only the number is generated locally and never reaches one.
     pub is_fetched: bool,
@@ -153,6 +157,71 @@ pub(crate) struct Selection {
     // and "block 0" are the same answer here. Build selections through
     // `make_selection` rather than as literals, or this goes stale.
     pub(crate) start_block: Option<i64>,
+    // Whether any of these registrations has an end block. Without one a
+    // partition never runs out of blocks, and nothing else looks for ends.
+    pub(crate) has_end_blocks: bool,
+}
+
+/// What a partition has left to ask for from some block on.
+pub(crate) struct RemainingBlocks {
+    /// The first block one of its registrations can produce an item at.
+    pub(crate) first_block: i64,
+    /// The nearest end among its registrations that haven't ended: a query
+    /// stops there, for the next one to leave the ended ones out.
+    pub(crate) next_end_block: Option<i64>,
+}
+
+impl Selection {
+    /// What is left of the selection from `from_block` on for a partition
+    /// asking by `addresses`. None once every registration it asks for ended.
+    /// A partition shares its selection with others, so a registration of a
+    /// contract it has no address of doesn't count.
+    pub(crate) fn remaining_blocks(
+        &self,
+        addresses: &AddressSet,
+        from_block: i64,
+    ) -> Option<RemainingBlocks> {
+        if !self.has_end_blocks {
+            return Some(RemainingBlocks {
+                first_block: self
+                    .start_block
+                    .map_or(from_block, |start| start.max(from_block)),
+                next_end_block: None,
+            });
+        }
+        let contract_names = addresses.contract_names();
+        let is_asked_for = |reg: &&EventRegistration| {
+            !reg.depends_on_addresses
+                || contract_names.contains(&reg.contract_name)
+                || self
+                    .client_filtered_contracts
+                    .as_ref()
+                    .is_some_and(|names| names.contains(&reg.contract_name))
+        };
+        self.on_event_registrations
+            .iter()
+            .filter(is_asked_for)
+            .map(|reg| (reg.start_block, reg.end_block))
+            .chain(
+                self.on_block_registrations
+                    .iter()
+                    .map(|reg| (reg.start_block, reg.end_block)),
+            )
+            .chain(
+                self.on_transaction_registrations
+                    .iter()
+                    .map(|_| (None, None)),
+            )
+            .filter(|(_, end_block)| end_block.is_none_or(|end| end >= from_block))
+            .map(|(start_block, end_block)| RemainingBlocks {
+                first_block: start_block.map_or(from_block, |start| start.max(from_block)),
+                next_end_block: end_block,
+            })
+            .reduce(|a, b| RemainingBlocks {
+                first_block: a.first_block.min(b.first_block),
+                next_end_block: min_opt(a.next_end_block, b.next_end_block),
+            })
+    }
 }
 
 /// The earliest block any of the registrations can produce an item at, or `None`
@@ -187,6 +256,11 @@ pub(crate) fn make_selection(
         .collect();
     Selection {
         start_block: derive_selection_start_block(&start_blocks),
+        has_end_blocks: on_event_registrations
+            .iter()
+            .map(|reg| reg.end_block)
+            .chain(on_block_registrations.iter().map(|reg| reg.end_block))
+            .any(|end_block| end_block.is_some()),
         on_event_registrations,
         on_block_registrations,
         on_transaction_registrations,
@@ -194,26 +268,49 @@ pub(crate) fn make_selection(
     }
 }
 
-/// A partition's frontier never sits below the block before its selection can
-/// first match: the blocks below hold nothing for it, so they count as fetched
-/// the same way the blocks before an address's start block do. The chain's
-/// buffer frontier is its lowest partition frontier, so a partition left at the
+/// Moves a partition past the blocks that hold nothing for it. Called on every
+/// change of its frontier, addresses or selection.
+///
+/// Its frontier never sits below the block before its selection can next match:
+/// the blocks below hold nothing for it, so they count as fetched the same way
+/// the blocks before an address's start block do. The chain's buffer frontier
+/// is its lowest partition frontier, so a partition left at the
 /// chain start would hold every other partition's events back as unprocessable
 /// and keep the chain's query target, sized from that frontier, short of
 /// anything worth asking for. A start block the chain has not reached yet leaves
 /// the partition waiting there, like an address partition does, rather than
 /// scanning empty ranges up to it; `buffer_block_number` caps the chain's
 /// frontier at the head meanwhile.
-pub(crate) fn floor_at_selection_start(latest_fetched_block: i64, selection: &Selection) -> i64 {
-    match selection.start_block {
-        Some(start_block) => latest_fetched_block.max(start_block - 1),
-        None => latest_fetched_block,
+///
+/// Once every registration it asks for has ended, the partition `has_ended`:
+/// it queries nothing more and holds no one back. It stays for a rollback to
+/// below an end, which it resumes from.
+pub(crate) fn skip_blocks_with_nothing_to_fetch(p: &mut Partition) {
+    match p
+        .selection
+        .remaining_blocks(&p.addresses, p.latest_fetched_block + 1)
+    {
+        Some(remaining) => {
+            p.has_ended = false;
+            // Responses already claim the blocks past the frontier otherwise.
+            if p.mut_pending_queries.is_empty() {
+                p.latest_fetched_block = p.latest_fetched_block.max(remaining.first_block - 1);
+            }
+        }
+        None => {
+            p.has_ended = !is_fetching(p);
+            if p.has_ended {
+                p.mut_pending_queries.clear();
+            }
+        }
     }
 }
 
 #[derive(Clone)]
 pub(crate) struct PendingQuery {
     pub(crate) from_block: i64,
+    // None for an open-ended query, and for one ending past the head it was sent
+    // at: nothing can count on such an end being reached any time soon.
     pub(crate) to_block: Option<i64>,
     pub(crate) is_chunk: bool,
     // Estimated items this in-flight query will return, carried from the query so
@@ -291,6 +388,8 @@ pub(crate) struct Partition {
     // The block number of the latest fetched query
     // which added all its events to the queue
     pub(crate) latest_fetched_block: i64,
+    // Kept by `skip_blocks_with_nothing_to_fetch`.
+    pub(crate) has_ended: bool,
     pub(crate) selection: Arc<Selection>,
     // The partition's slice of the chain's address index. Ordered by
     // (effective_start_block, address) inside the store, so a partition layout is
@@ -561,6 +660,21 @@ fn fold_into_chain_wide(
     if client_filtered_contracts.is_empty() && !is_head_fetching {
         return partitions;
     }
+    // An ended partition has fetched all it ever will, so it counts as being as
+    // far as the furthest one. From the block it stopped at, it would have
+    // ChainWide read again everything since.
+    let mut partitions = partitions;
+    let furthest = partitions
+        .iter()
+        .map(|p| claimed_fetched_block(p, known_height))
+        .chain(client_filtered_frontiers.iter().copied())
+        .max();
+    for p in &mut partitions {
+        skip_blocks_with_nothing_to_fetch(p);
+        if p.has_ended {
+            p.latest_fetched_block = furthest.unwrap_or(p.latest_fetched_block);
+        }
+    }
     let mut kept: Vec<Partition> = Vec::new();
     let mut standing: Option<&Partition> = None;
     let mut backfills: Vec<&Partition> = Vec::new();
@@ -791,6 +905,7 @@ fn fold_into_chain_wide(
                 id,
                 role: PartitionRole::ChainWide,
                 latest_fetched_block: min_frontier,
+                has_ended: false,
                 selection: new_selection,
                 addresses: chain_wide_addresses,
                 merge_block: None,
@@ -837,6 +952,7 @@ fn fold_into_chain_wide(
                         id,
                         role: PartitionRole::ChainWide,
                         latest_fetched_block: min_frontier,
+                        has_ended: false,
                         // Only what the absorbed partitions lost: the contracts
                         // ChainWide asks for by address were never fetched by
                         // them.
@@ -982,6 +1098,7 @@ fn create_partitions(
                         id: PartitionId::take_next(&mut next_partition_index),
                         role: role.clone(),
                         latest_fetched_block,
+                        has_ended: false,
                         selection: normal_selection.clone(),
                         addresses: p_addresses,
                         merge_block: None,
@@ -1006,7 +1123,7 @@ fn create_partitions(
 
     if !non_dynamic_partitions.is_empty() {
         // Sort non-dynamic partitions by latest_fetched_block ascending
-        non_dynamic_partitions.sort_by(optimized_partitions::asc_sort_fn);
+        non_dynamic_partitions.sort_by_key(|p| p.latest_fetched_block);
 
         let mut non_dynamic = non_dynamic_partitions.into_iter();
         let mut current_p = non_dynamic.next().expect("checked non-empty above");
@@ -1241,7 +1358,8 @@ struct PartitionFillState<'a> {
 /// Gap-fill: walk one partition's pending queries, generating a candidate for
 /// any hole (e.g. from an out-of-order partial chunk response). Returns the
 /// partition's post-gap fill state (its cursor for forward work) or None when
-/// the partition is blocked on an unresolved single-shot query.
+/// the partition is blocked on an unresolved single-shot query, or on the
+/// queries before a stretch of blocks that holds nothing for it.
 fn walk_partition_pending<'a>(
     p: &'a Partition,
     in_flight_count: i64,
@@ -1249,8 +1367,15 @@ fn walk_partition_pending<'a>(
     head_block_number: i64,
     chain_target_block: i64,
     partition_budget: f64,
-    query_end_block: Option<i64>,
+    // The hard end of the partition's queries, whatever its registrations.
+    partition_end_block: Option<i64>,
 ) -> Option<PartitionFillState<'a>> {
+    // A hole can span two earlier queries, and so the end one of them stopped at.
+    let next_end_block = |from_block| {
+        p.selection
+            .remaining_blocks(&p.addresses, from_block)
+            .and_then(|remaining| remaining.next_end_block)
+    };
     let maybe_chunk_range = get_min_history_range(p);
     let pending_count = p.mut_pending_queries.len();
 
@@ -1266,7 +1391,10 @@ fn walk_partition_pending<'a>(
             push_gap_fill_queries(
                 candidates,
                 cursor,
-                min_opt(Some(pq.from_block - 1), query_end_block),
+                min_opt(
+                    Some(pq.from_block - 1),
+                    min_opt(partition_end_block, next_end_block(cursor)),
+                ),
                 head_block_number,
                 chain_target_block,
                 maybe_chunk_range,
@@ -1296,18 +1424,23 @@ fn walk_partition_pending<'a>(
         pq_idx += 1;
     }
 
-    if can_continue {
-        Some(PartitionFillState {
-            p,
-            cursor,
-            chunks_used_this_call,
-            in_flight_count,
-            query_end_block,
-            maybe_chunk_range,
-        })
-    } else {
-        None
+    if !can_continue {
+        return None;
     }
+    let remaining = p.selection.remaining_blocks(&p.addresses, cursor)?;
+    // Once the queries before the gap land, the partition's frontier moves past
+    // it (`skip_blocks_with_nothing_to_fetch`).
+    if remaining.first_block > cursor {
+        return None;
+    }
+    Some(PartitionFillState {
+        p,
+        cursor,
+        chunks_used_this_call,
+        in_flight_count,
+        query_end_block: min_opt(partition_end_block, remaining.next_end_block),
+        maybe_chunk_range,
+    })
 }
 
 /// Forward work: generate each in-range partition's candidates: strict chunks
@@ -1581,6 +1714,7 @@ impl FetchState {
                     ),
                     role,
                     latest_fetched_block,
+                    has_ended: false,
                     selection: Arc::new(selection),
                     addresses: address_store.empty_set(),
                     merge_block: None,
@@ -1740,10 +1874,11 @@ impl FetchState {
     /// frontier, capped at the head, and below the lowest block whose
     /// contractRegister hasn't run. The head cap matters because a partition can sit
     /// past it, on a response that reported a block the chain hadn't heard of yet or
-    /// on a start block the chain hasn't reached. With no partition every item is a
-    /// block handler's run, generated without fetching: no query's range holds it to
-    /// the end block and the lagged head, so both are applied here. Before any height
-    /// is known the chain has nothing before its start block to hand out.
+    /// on a start block the chain hasn't reached. With no partition that has anything
+    /// left to fetch, every further item is a block handler's run, generated without
+    /// fetching: no query's range holds it to the end block and the lagged head, so
+    /// both are applied here. Before any height is known the chain has nothing before
+    /// its start block to hand out.
     pub(crate) fn buffer_block_number(&self) -> i64 {
         let head_cap = if self.known_height > 0 {
             self.known_height
@@ -1769,9 +1904,9 @@ impl FetchState {
         }
     }
 
-    /// The lowest partition frontier, kept below the lowest block whose
-    /// contractRegister hasn't run: a contract registered there has no partition
-    /// yet, and is fetched from that block. None with no partition and no backlog.
+    /// The lowest frontier of a partition that hasn't ended, kept below the lowest
+    /// block whose contractRegister hasn't run: a contract registered there has no
+    /// partition yet, and is fetched from that block. None with neither.
     fn latest_fetched_and_registered_block(&self) -> Option<i64> {
         self.optimized_partitions
             .get_latest_fully_fetched_block()
@@ -1935,6 +2070,7 @@ impl FetchState {
                                         dynamic_contract: Some(contract_name.clone()),
                                     },
                                     latest_fetched_block: p.latest_fetched_block,
+                                    has_ended: false,
                                     selection: self.normal_selection.clone(),
                                     addresses: split_addresses,
                                     merge_block: None,
@@ -2109,7 +2245,7 @@ impl FetchState {
 
             let pq = PendingQuery {
                 from_block: q.from_block,
-                to_block: q.to_block,
+                to_block: q.to_block.filter(|to_block| *to_block <= self.known_height),
                 is_chunk: q.is_chunk,
                 items_est: q.items_est,
                 fetched_block: None,
@@ -2236,7 +2372,8 @@ impl FetchState {
                 }
             }
             in_flight_counts.push(in_flight_count);
-            if !p.mut_pending_queries.is_empty() || p.latest_fetched_block < caught_up_block_number
+            if !p.mut_pending_queries.is_empty()
+                || (!p.has_ended && p.latest_fetched_block < caught_up_block_number)
             {
                 // Even if there are some partitions waiting for the new block
                 // We still want to wait for all partitions reaching the head
@@ -2270,14 +2407,13 @@ impl FetchState {
         let mut queries_by_partition_index: Vec<Vec<Query>> =
             (0..partitions_count).map(|_| Vec::new()).collect();
 
-        // Compute query_end_block for this partition
-        let compute_query_end_block = |p: &Partition| {
-            let query_end_block = min_opt(end_block, p.merge_block);
+        let partition_end_block = |p: &Partition| {
+            let end_block = min_opt(end_block, p.merge_block);
             match block_lag {
-                0 => query_end_block,
+                0 => end_block,
                 // Force head block as an end_block when block_lag is set
                 // because otherwise HyperSync might return bigger range
-                _ => min_opt(Some(head_block_number), query_end_block),
+                _ => min_opt(Some(head_block_number), end_block),
             }
         };
 
@@ -2308,7 +2444,7 @@ impl FetchState {
                 head_block_number,
                 chain_target_block,
                 partition_budget,
-                compute_query_end_block(p),
+                partition_end_block(p),
             ) {
                 fill_states.push(fill_state);
             }

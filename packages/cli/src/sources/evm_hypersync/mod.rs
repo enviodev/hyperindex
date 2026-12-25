@@ -832,7 +832,7 @@ mod tests {
                     contract_name: "Zero".to_string(),
                     is_wildcard: true,
                     depends_on_addresses: false,
-                    start_block: None,
+                    blocks: Default::default(),
                     joined_filter: Default::default(),
                     log_filters: [test_support::topic0(&format!("0x{}", "00".repeat(32)))].into(),
                     block_fields: vec![],
@@ -1548,7 +1548,7 @@ mod tests {
                             contract_name: "Token".to_string(),
                             is_wildcard: false,
                             depends_on_addresses: true,
-                            start_block: None,
+                            blocks: Default::default(),
                             joined_filter: Default::default(),
                             log_filters: [test_support::topics([
                                 Some(vec![transfer_topic0]),

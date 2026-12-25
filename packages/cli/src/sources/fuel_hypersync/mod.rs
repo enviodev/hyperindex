@@ -419,7 +419,7 @@ mod tests {
             event_name: format!("E{index}"),
             contract_name: contract_name.to_string(),
             is_wildcard,
-            start_block: None,
+            blocks: Default::default(),
             kind,
             log_id: log_id.map(str::to_string),
             abi: log_id.map(|id| crate::ecosystems::fuel::log_decoder::test_abi(id, "u8")),

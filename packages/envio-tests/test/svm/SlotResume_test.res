@@ -20,8 +20,7 @@ type SlotPing {
   ~handlers=`
 import { indexer } from "envio";
 
-// The \`{slot: {_every: 5}}\` filter hits the SVM-specific decoder branch in
-// \`extractRange\`.
+// SVM keys the range by \`slot\`, with no \`block\` around it.
 indexer.onSlot(
   {
     name: "SlotSampler",
