@@ -164,7 +164,8 @@ let runFront = async (
     | None => None
     }
 
-    let runsThatWaited = ref(0)
+    // A run ahead counts as well.
+    let runsThatWaited = ref(event.ranTo > 0 ? 1 : 0)
     let isKept = ref(false)
     while !isKept.contents {
       if !isTurnAsked.contents {

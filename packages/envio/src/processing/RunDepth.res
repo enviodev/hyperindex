@@ -34,7 +34,7 @@ let runsToKnow = 32
 // at hand for all of a short period.
 let runsToForget = 256
 // One in so many goes to its end still, to notice when that changes.
-let goesToEndEvery = 16
+let goesToEndEvery = 128
 
 let toEnd = 0x3fffffff
 

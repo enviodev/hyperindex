@@ -121,6 +121,17 @@ type readTime = {startedMs: float, seconds: float}
 
 type refusal = {message: string, reason: string}
 
+// Whether more events run ahead of the front, and why not.
+type runsAhead =
+  | GoOn
+  // There are none left.
+  | AreOver
+  // The next is too far ahead, and the front waits for rows or for its next batch.
+  | AreFarEnough
+  // The next is too far ahead, and the front waits for something else than rows, such as
+  // an effect.
+  | WaitWithTheFront
+
 // Rows of an entity within one chain scope, by id.
 type wantedRows = {
   // What to tell once they are there. None when no run waits for them.
@@ -203,9 +214,9 @@ type request =
       queries: int,
       brought?: broughtRows,
     })
-  // Whether memory has room for the rows of more events ahead, when that changed. Not
-  // answered.
-  | RoomAhead({hasRoom: bool})
+  // How many events past the front to run ahead, when that changed: none while memory
+  // has no room for the rows of more. Not answered.
+  | LookAhead({events: float})
   | RunContractRegister({request: int, chainId: ChainId.t, items: ChainBuffer.builtItems})
   // A reorg on `reorgChainId` is being rolled back: nothing more of the chains
   // it may take back is sent until its write commits.
@@ -316,9 +327,10 @@ external findRow: (
 // numbered `read` hands them back.
 @send external readRows: (t, int, array<rowsToRead>) => unit = "readRows"
 // Hands over what a slice of runs ahead of the front wants in memory, where
-// `findRow` finds it once a `RowsBrought` request names its read. `isIdle`: there is nothing to run until some row is there.
+// `findRow` finds it once a `RowsBrought` request names its read.
 @send
-external lookAhead: (t, ~front: float, ~isIdle: bool, array<wantedRows>) => unit = "lookAhead"
+external lookAhead: (t, ~front: float, ~runsAhead: runsAhead, array<wantedRows>) => unit =
+  "lookAhead"
 // Stops every loop for good, dropping what waits for an answer.
 @send external stop: t => unit = "stop"
 @send external isRealtime: t => bool = "isRealtime"

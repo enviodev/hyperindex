@@ -20,7 +20,8 @@ use super::entity_rows::{
     staged_rollback, write_row,
 };
 use super::host::{
-    BroughtRows, HostRequest, NewestRows, ReadTime, Refusal, RolledBackRows, RowsToRead, WantedRows,
+    BroughtRows, HostRequest, NewestRows, ReadTime, Refusal, RolledBackRows, RowsToRead, RunsAhead,
+    WantedRows,
 };
 use super::row_loader::{FrontRead, Landed, NamedRow, RowsQuery};
 use super::tasks::{Failure, Outcome};
@@ -685,12 +686,16 @@ impl Engine {
     }
 
     /// JavaScript is done with a slice of runs ahead of the front, which is at the
-    /// event at `front`: they want these rows in memory. `is_idle`: there are none to
-    /// run until some row is there.
+    /// event at `front`: they want these rows in memory.
     ///
     /// JavaScript hears once the rows of a named read are there. Nobody has to have
     /// them: what storage refuses is left to the run at the front that asks for it.
-    pub(crate) fn look_ahead(self: &Arc<Self>, front: u64, is_idle: bool, wanted: Vec<WantedRows>) {
+    pub(crate) fn look_ahead(
+        self: &Arc<Self>,
+        front: u64,
+        runs_ahead: RunsAhead,
+        wanted: Vec<WantedRows>,
+    ) {
         let engine = self.clone();
         // Off the JavaScript thread, which goes on running handlers.
         self.clock.spawn(Box::pin(async move {
@@ -698,11 +703,23 @@ impl Engine {
                 let mut state = engine.state();
                 state.entities.front_reached(front);
                 let has_room = state.entities.has_room(state.row_loader.rows_owed());
+                let runs_ahead = if runs_ahead == RunsAhead::GoOn && !has_room {
+                    RunsAhead::AreOver
+                } else {
+                    runs_ahead
+                };
                 state
                     .row_loader
-                    .front_reached(front, is_idle || !has_room, engine.clock.now_ms());
-                if std::mem::replace(&mut state.has_room_ahead, has_room) != has_room {
-                    engine.host.tell(HostRequest::RoomAhead { has_room });
+                    .front_reached(front, runs_ahead, engine.clock.now_ms());
+                let events = if has_room {
+                    state.row_loader.events_ahead()
+                } else {
+                    0
+                };
+                if std::mem::replace(&mut state.events_ahead, events) != events {
+                    engine.host.tell(HostRequest::LookAhead {
+                        events: u64_to_js(events),
+                    });
                 }
             }
             for rows in wanted {

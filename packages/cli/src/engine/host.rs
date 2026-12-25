@@ -134,6 +134,21 @@ pub struct ReadTime {
     pub seconds: f64,
 }
 
+/// Whether JavaScript runs more events ahead of the front, and why not.
+#[napi(string_enum)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RunsAhead {
+    /// It does.
+    GoOn,
+    /// There are none left.
+    AreOver,
+    /// The next is too far ahead, and the front waits for rows or for its next batch.
+    AreFarEnough,
+    /// The next is too far ahead, and the front waits for something else than rows, such
+    /// as an effect.
+    WaitWithTheFront,
+}
+
 /// Rows of an entity within one chain scope, by id, that runs ahead of the front
 /// want.
 #[napi(object, object_to_js = false)]
@@ -239,9 +254,9 @@ pub enum HostRequest {
         queries: u32,
         brought: Option<BroughtRows>,
     },
-    /// Whether memory has room for the rows of more events ahead, when that changed.
-    /// Not answered.
-    RoomAhead { has_room: bool },
+    /// How many events past the front to run ahead, when that changed: none while memory
+    /// has no room for the rows of more. Not answered.
+    LookAhead { events: i64 },
     /// Run the contractRegister handlers of these items. Answered
     /// `Registrations`.
     RunContractRegister {

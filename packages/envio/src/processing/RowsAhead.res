@@ -46,9 +46,9 @@ type t = {
   // Those with ids to send.
   mutable asked: array<table>,
   mutable isSendAsked: bool,
-  // Whether what runs ahead ask for next is sure to be handed over without any of
-  // what they asked for so far: as long as not, Rust reads it at once.
-  mutable goesOn: unit => bool,
+  // What runs ahead do next. As long as they don't go on, nothing more is sure to be
+  // handed over, and Rust reads what they asked for so far at once.
+  mutable runsAhead: unit => Runtime.runsAhead,
   // The position of the event at the front.
   mutable front: float,
   // The last batch or rollback Rust knows to have changed rows.
@@ -65,7 +65,7 @@ let make = (~hostState): t => {
   loadersAhead: [],
   asked: [],
   isSendAsked: false,
-  goesOn: () => false,
+  runsAhead: () => AreOver,
   front: 0.,
   lastBatch: 0.,
   tick: 0,
@@ -215,7 +215,7 @@ let forgetChange = (table: table, ~entityKey, ~position) =>
 
 // Hands over what runs ahead asked for, and where the front is.
 let handOver = (rows: t) => {
-  let isIdle = !rows.goesOn()
+  let runsAhead = rows.runsAhead()
   let {hostState, front, asked} = rows
   rows.asked = []
   if hostState->HostState.isStopped {
@@ -236,13 +236,17 @@ let handOver = (rows: t) => {
         ids: wanted->Array.join("\x00"),
       }
     })
-    hostState->HostState.runtime->Runtime.lookAhead(~front, ~isIdle, wanted)
+    hostState->HostState.runtime->Runtime.lookAhead(~front, ~runsAhead, wanted)
   }
 }
 
 // Whether some run ahead asked for the row lately.
 let wasAskedFor = (table: table, entityKey) =>
   table.askedFor->Map.has(entityKey) || table.askedForBefore->Map.has(entityKey)
+
+// Whether some table has `ids` ids to hand over, or some run waits for a row.
+let isWorthHandingOver = (rows: t, ~ids) =>
+  rows.asked->Array.some(({wanted, read}) => wanted->Array.length >= ids || read !== None)
 
 let maxRowsAskedFor = 16_384
 

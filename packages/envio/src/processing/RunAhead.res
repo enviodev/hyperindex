@@ -30,15 +30,27 @@ type t = {
   // The front waits.
   mutable isFrontWaiting: bool,
   mutable isSliceAsked: bool,
-  // Memory has room for the rows of more events.
-  mutable hasRoom: bool,
+  // How many events past the front run ahead at most. None while memory has no room for
+  // the rows of more.
+  mutable eventsAhead: float,
+  // The furthest event that ran ahead, or needn't.
+  mutable furthest: float,
+  // The next event to run ahead was too far from the front.
+  mutable isFarEnough: bool,
+  // Events run ahead of a front that doesn't wait until they are far enough.
+  mutable isRefilling: bool,
   mutable isSendAsked: bool,
   mutable nextPosition: float,
 }
 
-// A slice of runs is over after either, for the front to go on in between.
-let maxSliceSeconds = 0.001
-let maxRunsPerSlice = 64
+// A slice of runs is over after this long, for the front to go on in between.
+let maxSliceSeconds = 0.005
+// How many ids of a table are worth handing over before the runs ahead are over. Rust
+// asks storage for so many at once.
+let idsWorthHandingOver = 1_000
+// More run ahead of a front that doesn't wait once less than this is left of how far
+// they go.
+let shareLeftToRefill = 0.6
 
 // Whether JavaScript has nothing to do at the front.
 let isIdle = (window: t) =>
@@ -56,7 +68,10 @@ let make = (runtime: HandlerRuntime.t): t => {
     nextInBatch: 0,
     isFrontWaiting: false,
     isSliceAsked: false,
-    hasRoom: true,
+    eventsAhead: 5_000.,
+    furthest: 0.,
+    isFarEnough: false,
+    isRefilling: false,
     isSendAsked: false,
     nextPosition: 0.,
   }
@@ -64,7 +79,17 @@ let make = (runtime: HandlerRuntime.t): t => {
   // A slice is asked for, or the front runs: either it waits before its batch is
   // over, or the batch ends, and a slice follows. That one hands over whatever it
   // finds, when nothing else.
-  rows.goesOn = () => window.isSliceAsked || !(window->isIdle)
+  rows.runsAhead = () =>
+    if window.isSliceAsked || !(window->isIdle) {
+      GoOn
+    } else if !window.isFarEnough {
+      AreOver
+    } else {
+      switch window.batch {
+      | Some({loader: {frontRead: None, aheadInFlight: 0}}) => WaitWithTheFront
+      | Some(_) | None => AreFarEnough
+      }
+    }
   window
 }
 
@@ -179,14 +204,26 @@ let askSendFilters = (window: t) =>
     })
   }
 
+// Whether the front, which doesn't wait, has few events left that ran ahead of it.
+let isRefillDue = ({eventsAhead, furthest, rows: {front, hostState}} as window: t) =>
+  !(window->isIdle) &&
+  !(hostState->HostState.isStopped) &&
+  furthest -. front < eventsAhead *. shareLeftToRefill
+
 let rec runSlice = (window: t) => {
+  let {rows} = window
+  let isWaited = window->isIdle
+  if window->isRefillDue {
+    window.isRefilling = true
+  }
+
   // Memory may have room again, as the front moved on. While it hasn't, the front may
   // still wait for a run that started before.
-  if window->isIdle && !window.hasRoom {
-    window.rows->RowsAhead.handOver
+  if isWaited && window.eventsAhead === 0. {
+    rows->RowsAhead.handOver
     window->sendFilters
   }
-  if window->isIdle && window.hasRoom {
+  if window.eventsAhead > 0. && (isWaited || window.isRefilling) {
     let {risen} = window.runtime
     if risen.isRisen {
       // Events that were passed over, or whose runs stopped too soon, are for runs
@@ -194,12 +231,14 @@ let rec runSlice = (window: t) => {
       risen.isRisen = false
       window.nextInBatch = 0
       window.chunks->Array.forEach(chunk => chunk.next = 0)
+      window.furthest = rows.front
     }
     let clock = window.runtime.params.hostState->HostState.clock
     let startedAt = clock->Clock.readTimeRef
     let lastAt = ref(startedAt)
-    let left = ref(maxRunsPerSlice)
     let isOver = ref(false)
+    let isHandlerUnknown = ref(false)
+    window.isFarEnough = false
     // Runs the events from `next` on until the slice is over, and returns where
     // it got to. Entered with the run that those that stop at their first go share.
     let runFrom = (shared: shared, events: array<HandlerAttempt.event>) => {
@@ -207,10 +246,17 @@ let rec runSlice = (window: t) => {
       let at = ref(shared.next)
       while !isOver.contents && at.contents < events->Array.length {
         let event = events->Array.getUnsafe(at.contents)
-        at := at.contents + 1
-        if !event.isAtFront {
+        if event.position -. rows.front >= window.eventsAhead {
+          window.isFarEnough = true
+          isOver := true
+        } else {
           switch event.depth {
-          | Some({stat} as depth) =>
+          // A front that doesn't wait may find all at hand: as long as nobody knows, it
+          // is not to wait for runs.
+          | Some({isKnown: false}) if !isWaited =>
+            isHandlerUnknown := true
+            isOver := true
+          | Some({stat} as depth) if !event.isAtFront =>
             let stopAt = depth->RunDepth.nextStop(~ranTo=event.ranTo)
             if stopAt > event.ranTo {
               event.ranTo = stopAt
@@ -235,12 +281,13 @@ let rec runSlice = (window: t) => {
                 )
               }
               lastAt := at
-              left := left.contents - 1
-              isOver :=
-                left.contents === 0 ||
-                  Clock.secondsBetween(~from=startedAt, ~to=at) >= maxSliceSeconds
+              isOver := Clock.secondsBetween(~from=startedAt, ~to=at) >= maxSliceSeconds
             }
-          | None => ()
+            at := at.contents + 1
+          | Some(_) | None => at := at.contents + 1
+          }
+          if event.position > window.furthest {
+            window.furthest = event.position
           }
         }
       }
@@ -268,10 +315,16 @@ let rec runSlice = (window: t) => {
       }
     )
     window->sendFilters
-    if isOver.contents {
+    // Where a front that doesn't wait stopped it, nobody goes on.
+    let goesOn = isOver.contents && !window.isFarEnough && !isHandlerUnknown.contents
+    if goesOn {
       window->askSlice
+    } else {
+      window.isRefilling = false
     }
-    window.rows->RowsAhead.handOver
+    if !goesOn || rows->RowsAhead.isWorthHandingOver(~ids=idsWorthHandingOver) {
+      rows->RowsAhead.handOver
+    }
   }
 }
 // On the event loop's next turn, once what landed meanwhile went on.
@@ -282,6 +335,13 @@ and askSlice = (window: t) =>
       window.isSliceAsked = false
       window->runSlice
     })
+  }
+
+// What held the front up may have changed: Rust is to know what it waits for now, where
+// that decides how far events run ahead.
+let tellWhyWaiting = (window: t) =>
+  if window.isFarEnough {
+    window->askSlice
   }
 
 // The front got past the event's run ahead: none of it is of use any more.
@@ -382,7 +442,11 @@ let dropChunksOf = (window: t, ~chainId) => window->drop(chunk => chunk.chainId 
 let startBatch = (window: t, events, ~loaders: array<RowsLoader.t>) => {
   let {hostState} = window.runtime.params
   let loader = loaders->RowsLoader.startBatch(~hostState)
-  loader.onAhead = () => window->askSendFilters
+  loader.onAhead = () => {
+    window->askSendFilters
+    window->tellWhyWaiting
+  }
+  loader.onFrontRead = () => window->tellWhyWaiting
   window.batch = Some({events, loader})
   window.nextInBatch = 0
   events->Array.forEach(event =>
@@ -398,11 +462,17 @@ let startBatch = (window: t, events, ~loaders: array<RowsLoader.t>) => {
 }
 
 // The front moved on, which may make room.
-let frontMoved = (window: t) => window.rows->RowsAhead.handOver
+let frontMoved = (window: t) =>
+  if window.eventsAhead > 0. && (window.isRefilling || window->isRefillDue) {
+    window->runSlice
+  } else {
+    window.rows->RowsAhead.handOver
+  }
 
-let setRoom = (window: t, hasRoom) => {
-  window.hasRoom = hasRoom
-  if hasRoom {
+let setEventsAhead = (window: t, events) => {
+  let goesFurther = events > window.eventsAhead
+  window.eventsAhead = events
+  if goesFurther {
     window->askSlice
   }
 }
