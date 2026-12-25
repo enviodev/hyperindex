@@ -75,7 +75,7 @@ export function dayFurther(blanket: Blanket, day: string, days: number): string 
 const EDGE = { side: 1.5, top: 4.6, bottom: 1.5 } as const;
 /** Between one year and the next. */
 export const SEAM = 0.8;
-export const STEP = WEEK + SEAM;
+const STEP = WEEK + SEAM;
 export const sizeOf = (blanket: Blanket): { across: number; down: number } => ({ across: EDGE.side * 2 + stripsOf(blanket) * STEP - SEAM, down: EDGE.top + ROWS + EDGE.bottom });
 /** The upper left corner of a patch. */
 export const cornerOf = ({ strip, column, row }: Place): { x: number; y: number } => ({ x: EDGE.side + strip * STEP + column, y: EDGE.top + row });

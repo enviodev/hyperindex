@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { Random } from "../engine/math.ts";
+import { roofWool } from "./blanket-cloth.ts";
 import type { Gap } from "./daylight.ts";
 import { glyphIndex } from "./prints.ts";
 import { loadPart, metreUv, roundedBox, toyMaterial } from "./toys.ts";
@@ -121,7 +122,7 @@ function furnish(bench: Workbench, random: Random): void {
   const cushions = [["gingham", -4.6, -11.2, 1.9], ["velvet", -4.65, -13.2, 1.9], ["gingham", -3.95, -15.5, 2.3], ["velvet", -4.95, -18.9, 1.9], ["velvet", 4.65, -13.2, 1.9], ["gingham", 3.95, -15.5, 2.3], ["velvet", 5.4, -18.4, 1.9]] as const;
   for (const [stuff, x, z, wide] of cushions) {
     const cushion = roundedBox(wide, 0.62, 1.6, 0.28, 1.6, 4);
-    bench.add(stuff, put(cushion, x, 0.32, z, { turn: Math.atan2(x, z + 11) + random.range(-0.12, 0.12), tilt: random.range(-0.04, 0.04) }));
+    bench.add(stuff, put(cushion, x, 0.32, z, { turn: Math.atan2(x, z + 11) + random.range(-0.12, 0.12), tilt: random.range(-0.04, 0.04) }), stuff === "velvet" ? "#e0607a" : undefined);
   }
   breakfast(bench);
   // Books keep the blankets on.
@@ -173,10 +174,10 @@ export async function den(): Promise<Den> {
   const bench = new Workbench("den");
   furnish(bench, random);
   const bulbs = lights(bench);
-  const [built, stuff, quilt, mint, tartan] = await Promise.all([walls(random), bench.glue(), toyMaterial("quilt"), toyMaterial("mint"), toyMaterial("tartan")]);
+  const [built, stuff, quilt, mint, tartan, days] = await Promise.all([walls(random), bench.glue(), toyMaterial("quilt"), toyMaterial("mint"), toyMaterial("tartan"), roofWool({ width: HALF * 2 + 1.6, near: -8.2 })]);
   const group = new THREE.Group().add(built, stuff, bulbs);
   for (const [geometry, material] of [
-    [blanket(-HALF - 0.8, HALF + 0.8, 0.3, -9, 1, 6.5), quilt], [blanket(-HALF - 0.8, HALF + 0.8, -8.2, -17.2, 0, 3.6), tartan], [tear(blanket(-HALF - 0.8, HALF + 0.8, -16.4, -DEN_LENGTH - 0.6, 1, 3.4), (x, _, z) => Math.abs(x - TEAR.x) < TEAR.along / 2 && Math.abs(z - TEAR.z + 0.12 * Math.sin(x * 4)) < TEAR.deep / 2), mint],
+    [blanket(-HALF - 0.8, HALF + 0.8, 0.3, -9, 1, 6.5), quilt], [blanket(-HALF - 0.8, HALF + 0.8, -8.2, -17.2, 0, days ? 1 : 3.6), days ?? tartan], [tear(blanket(-HALF - 0.8, HALF + 0.8, -16.4, -DEN_LENGTH - 0.6, 1, 3.4), (x, _, z) => Math.abs(x - TEAR.x) < TEAR.along / 2 && Math.abs(z - TEAR.z + 0.12 * Math.sin(x * 4)) < TEAR.deep / 2), mint],
   ] as const) group.add(cloth(geometry, material));
   // Blocks never meet quite, and it is day outside.
   const back = new THREE.Shape([[-HALF - 0.8, 0], [HALF + 0.8, 0], [HALF + 0.8, WALL], [-HALF - 0.8, WALL]].map(([x, y]) => new THREE.Vector2(x, y)));

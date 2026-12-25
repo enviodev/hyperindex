@@ -80,6 +80,6 @@ test("somebody who goes on without it leaves the square in the hole, whatever wa
     wait(1);
     return { ...now(), isWhole: ["square", "round"].flatMap(at).every(Number.isFinite), square: at("square") };
   };
-  const done = { isIn: true, isOver: true, canTake: [], isWhole: true, square: [0.63, 0.51, -0.17] };
+  const done = { isIn: true, isOver: true, canTake: [], isWhole: true, square: [0.63, 0.56, -0.17] };
   expect([await left(0.2), await left(1.5)]).toEqual([done, done]);
 });

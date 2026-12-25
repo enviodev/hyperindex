@@ -192,4 +192,4 @@ export const loadsOnTheTrain = (loads = LOADS): readonly Load[] => {
 };
 
 /** The small print of their cards. */
-export const theyDidntAsk = ({ usesEnvio }: Load): string => `A child drew this in a game by Envio. ${usesEnvio ? "They use Envio. " : ""}They didn't ask for this, and didn't pay for it.`;
+export const theyDidntAsk = ({ usesEnvio }: Load): string => `${usesEnvio ? "They use Envio. " : ""}They didn't ask for this, and didn't pay for it.`;

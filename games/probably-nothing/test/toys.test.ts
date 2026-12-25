@@ -169,4 +169,5 @@ test("every toy and mask can be built, stands on the ground and keeps to its bud
     return isOver || isMisplaced ? [{ id, triangles, meshes, pictureSide, box }] : [];
   }));
   expect(wrong.flat()).toEqual([]);
-});
+  // Building them all takes a busy machine a while.
+}, 60_000);

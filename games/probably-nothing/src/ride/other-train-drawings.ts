@@ -14,13 +14,13 @@ export const LOAD_DRAWINGS: Record<LoadId, (sheet: Sheet) => void> = {
     ground(sheet, 474, "green");
     const piece = (x: number, y: number, size: number, top: Color, mood: "worried" | "oh" | "asleep") => {
       sheet.box(x - size, y - size * 0.45, size * 2, size * 1.05, "white", { press: 1, edge: "black", width: 7 });
-      sheet.shape([[x - size * 1.16, y - size * 0.42], [x - size * 0.8, y - size], [x, y - size * 1.12], [x + size * 0.86, y - size * 0.98], [x + size * 1.18, y - size * 0.4]], top, { press: 0.9, edge: top === "yellow" ? "orange" : "red" });
+      sheet.shape([[x - size * 1.16, y - size * 0.42], [x - size * 0.8, y - size], [x, y - size * 1.12], [x + size * 0.86, y - size * 0.98], [x + size * 1.18, y - size * 0.4]], top, { isLoose: false, press: 0.9, edge: top === "yellow" ? "orange" : "red" });
       face(sheet, x, y - size * 0.02, size * 0.78, mood, { cheeks: true });
     };
-    for (const [i, x] of [206, 290, 390, 474].entries()) {
-      piece(x, 408, 34, (["orange", "yellow", "red", "pink"] as const)[i]!, i % 2 ? "oh" : "worried");
+    for (const [i, x] of [204, 293, 387, 476].entries()) {
+      sheet.line([[x - 24, 396], [x - 28, 326]], "black", 6).line([[x + 24, 396], [x + 28, 326]], "black", 6);
+      piece(x, 414, 36, (["orange", "yellow", "red", "pink"] as const)[i]!, i % 2 ? "oh" : "worried");
       sheet.line([[x - 14, 446], [x - 18, 470]], "black", 6).line([[x + 14, 446], [x + 18, 470]], "black", 6);
-      sheet.line([[x - 26, 390], [x - 30, 330]], "black", 6).line([[x + 26, 390], [x + 30, 330]], "black", 6);
     }
     sheet.box(176, 312, 328, 18, "blue", { press: 0.9 });
     piece(330, 262, 74, "orange", "asleep");
@@ -40,17 +40,18 @@ export const LOAD_DRAWINGS: Record<LoadId, (sheet: Sheet) => void> = {
     sheet.sides([[52, 60], [280, 48], [292, 420], [48, 424]], "red", { press: 0.85, width: 10 });
     for (const x of [54, 278]) sheet.ball(x, 46, 20, 20, "yellow", { edge: "orange" });
     cat(sheet, 166, 218, 150, "grey", { mood: "smug", tail: 1 });
-    for (const side of [-1, 1]) for (const [i, y] of [168, 210, 250].entries()) sheet.ball(166 + side * (88 + i * 5), y, 25, 21, "white", { press: 1, edge: "pencil", width: 7 });
-    sheet.shape([[90, 150], [120, 112], [166, 100], [212, 110], [244, 148], [166, 136]], "white", { press: 1, edge: "pencil", width: 7 });
+    for (const side of [-1, 1]) for (const [i, y] of [168, 210, 250].entries()) sheet.ball(166 + side * (88 + i * 5), y, 25, 21, "white", { isLoose: false, press: 1, edge: "pencil", width: 7 });
+    sheet.shape([[118, 146], [130, 108], [166, 94], [202, 106], [216, 144], [166, 134]], "white", { isLoose: false, press: 1, edge: "pencil", width: 7 });
+    for (const side of [-1, 1]) sheet.ball(166 + side * 38, 196, 19, 19, "white", { isLoose: false, press: 1, width: 6 }).dot(170 + side * 36, 199, 14);
     // The nose, on its string.
     sheet.line([[90, 216], [140, 236]], "brown", 5).line([[244, 214], [192, 236]], "brown", 5);
-    sheet.ball(166, 240, 40, 30, "tan", { edge: "brown", press: 0.95 }).ball(166, 224, 17, 12, "black", { press: 1 });
+    sheet.ball(166, 240, 40, 30, "tan", { isLoose: false, edge: "brown", press: 0.95 }).ball(166, 224, 17, 12, "black", { press: 1 });
     sheet.shape([[156, 264], [182, 264], [178, 298], [162, 298]], "pink", { edge: "red", press: 0.95, width: 6 });
     sheet.line([[282, 300], [330, 250]], "brown", 11).box(302, 208, 62, 34, "brown", { press: 0.9 }, -0.7);
     // What it is all about.
     sheet.box(400, 22, 172, 176, "white", { press: 1, edge: "blue", width: 13 }, 0.04);
-    sheet.ball(486, 128, 46, 40, "brown", { press: 0.8 });
-    for (const side of [-1, 1]) sheet.shape([[486 + side * 18, 96], [486 + side * 28, 42], [486 + side * 46, 58], [486 + side * 42, 108]], "brown", { press: 0.8 });
+    sheet.ball(486, 128, 46, 40, "brown", { isLoose: false, press: 0.8 });
+    for (const side of [-1, 1]) sheet.shape([[486 + side * 18, 96], [486 + side * 28, 42], [486 + side * 46, 58], [486 + side * 42, 108]], "brown", { isLoose: false, press: 0.8 });
     sheet.write("?", 588, 112, 84, "red");
     // Everybody is sure.
     sheet.box(318, 440, 354, 40, "tan", { edge: "brown", press: 0.8 });
@@ -60,7 +61,7 @@ export const LOAD_DRAWINGS: Record<LoadId, (sheet: Sheet) => void> = {
       sheet.line([[x + 26, 392], [x + 26, 312]], "brown", 6).box(x - 20, 262, 94, 52, "white", { press: 1, width: 6 }, i % 2 ? 0.07 : -0.06);
       sheet.write(word, x + 27, 302, 42, (["blue", "red", "green"] as const)[i]!, { align: "center" });
     }
-    sheet.write("miaow. I mean woof.", 24, 488, 42, "blue");
+    sheet.write("miaow. I mean woof.", 24, 488, 38, "blue");
   },
 
   passenger: (sheet) => {
@@ -69,15 +70,16 @@ export const LOAD_DRAWINGS: Record<LoadId, (sheet: Sheet) => void> = {
     cloud(sheet, 470, 104, 42, "white");
     sheet.ball(590, 214, 104, 82, "green", { press: 0.6, edge: "green" });
     sheet.fill([[4, 440], [676, 434], [676, 508], [4, 508]], "green", { press: 0.5, lean: 0.06 });
-    sheet.shape([[60, 130], [96, 78], [230, 70], [272, 118], [286, 268], [70, 282]], "red", { press: 0.9, width: 10 });
-    sheet.shape([[40, 262], [326, 256], [336, 420], [36, 426]], "red", { press: 0.95, width: 10 });
+    sheet.shape([[60, 130], [96, 78], [230, 70], [272, 118], [286, 268], [70, 282]], "red", { isLoose: false, press: 0.9, width: 10 });
+    sheet.shape([[40, 262], [326, 256], [336, 420], [36, 426]], "red", { press: 0.95, width: 10, isLoose: false });
     for (const [x, y] of [[126, 128], [206, 124]] as const) sheet.dot(x, y, 11, "yellow");
+    sheet.ball(306, 196, 58, 54, "yellow", { isLoose: false, edge: "orange" });
     duck(sheet, 226, 268, 124, { mood: "asleep", way: -1 });
-    sheet.shape([[18, 268], [58, 246], [84, 272], [82, 424], [22, 428]], "red", { press: 0.9, width: 10 });
+    sheet.shape([[18, 268], [58, 246], [84, 272], [82, 424], [22, 428]], "red", { isLoose: false, press: 0.9, width: 10 });
     // Feet up.
     sheet.line([[300, 334], [386, 346]], "orange", 13).line([[290, 356], [382, 372]], "orange", 13);
     for (const y of [346, 374]) sheet.line([[384, y], [410, y - 30]], "orange", 9).line([[384, y], [418, y - 12]], "orange", 9);
-    sheet.shape([[360, 390], [470, 384], [482, 426], [354, 430]], "green", { press: 0.9 });
+    sheet.shape([[360, 390], [470, 384], [482, 426], [354, 430]], "green", { isLoose: false, press: 0.9 });
     sheet.box(396, 206, 152, 78, "yellow", { edge: "orange", press: 0.75, width: 9 }, -0.08);
     sheet.write("PAID", 474, 262, 60, "red", { align: "center", tilt: -0.08 });
     // Whoever did the paying.
@@ -102,7 +104,7 @@ export const LOAD_DRAWINGS: Record<LoadId, (sheet: Sheet) => void> = {
     sheet.box(368, 354, 80, 80, "yellow", { press: 0.9, edge: "orange", width: 9 });
     const [x, y] = [408, 300];
     for (const side of [-1, 1]) sheet.ball(x + side * 29, y - 28, 20, 21, "pink", { edge: "pencil", press: 0.8 });
-    sheet.ball(x, y + 28, 24, 28, "grey", { edge: "pencil", press: 0.8 }).ball(x, y, 34, 29, "grey", { edge: "pencil", press: 0.9 });
+    sheet.ball(x, y + 28, 24, 28, "grey", { edge: "pencil", press: 0.8 }).ball(x, y, 34, 29, "grey", { isLoose: false, edge: "pencil", press: 0.9 });
     face(sheet, x, y - 4, 32, "smug");
     sheet.dot(x, y + 7, 8, "pink").line([[438, 332], [456, 232]], "brown", 7).sides([[456, 230], [520, 244], [452, 266]], "green", { press: 0.9 });
     sheet.write("MINE", 408, 412, 40, "red", { align: "center" });
@@ -118,11 +120,11 @@ export const LOAD_DRAWINGS: Record<LoadId, (sheet: Sheet) => void> = {
     sheet.box(34, 26, 214, 66, "white", { press: 1, edge: "red", width: 9 }, -0.02);
     sheet.write("THE END", 142, 76, 54, "red", { align: "center", tilt: -0.02 });
     // The tortoise leans back. It has not done this before.
-    sheet.shape([[286, 330], [300, 220], [376, 156], [478, 164], [548, 238], [560, 338]], "green", { press: 0.9, width: 11 });
+    sheet.shape([[286, 330], [300, 220], [376, 156], [478, 164], [548, 238], [560, 338]], "green", { isLoose: false, press: 0.9, width: 11 });
     for (const [x, y, size] of [[372, 230, 30], [452, 218, 32], [410, 288, 32], [500, 290, 27], [328, 298, 25]] as const) sheet.ball(x, y, size, size * 0.85, "lime", { edge: "green", press: 0.85, width: 6 });
     sheet.box(278, 326, 292, 28, "yellow", { edge: "orange", press: 0.85 }, 0.02);
     sheet.line([[298, 318], [262, 262]], "lime", 46, 0.95);
-    sheet.ball(240, 226, 66, 56, "lime", { edge: "green", press: 0.95, width: 9 });
+    sheet.ball(240, 226, 66, 56, "lime", { isLoose: false, edge: "green", press: 0.95, width: 9 });
     face(sheet, 226, 226, 52, "oh", { cheeks: true });
     sheet.sides([[210, 172], [262, 100], [286, 184]], "pink", { press: 0.95, edge: "red" }).ball(262, 96, 13, 13, "yellow", { edge: "orange" });
     for (const x of [330, 508]) {
@@ -141,7 +143,7 @@ export const LOAD_DRAWINGS: Record<LoadId, (sheet: Sheet) => void> = {
   },
 
   plane: (sheet) => {
-    cloud(sheet, 92, 86, 60);
+    cloud(sheet, 62, 196, 44);
     cloud(sheet, 610, 230, 44);
     ground(sheet, 462);
     sheet.line([[6, 440], [674, 436]], "brown", 11);
@@ -152,8 +154,8 @@ export const LOAD_DRAWINGS: Record<LoadId, (sheet: Sheet) => void> = {
     sheet.sides([[54, 304], [470, 268], [440, 366]], "sky", { edge: "blue", press: 0.8, width: 10 });
     sheet.sides([[54, 304], [440, 366], [612, 330], [470, 268]], "blue", { edge: "blue", press: 0.6, width: 10 });
     const pilot = (x: number, y: number, color: Color, look: number) => {
-      sheet.ball(x, y, 47, 45, "peach", { edge: "brown", press: 0.75, width: 8 });
-      sheet.shape([[x - 50, y - 8], [x - 44, y - 44], [x, y - 60], [x + 44, y - 44], [x + 50, y - 8]], color, { press: 0.9 });
+      sheet.ball(x, y, 47, 45, "peach", { isLoose: false, edge: "brown", press: 0.75, width: 8 });
+      sheet.shape([[x - 50, y - 8], [x - 44, y - 44], [x, y - 60], [x + 44, y - 44], [x + 50, y - 8]], color, { isLoose: false, press: 0.9 });
       for (const side of [-1, 1]) sheet.ball(x + side * 20, y - 24, 17, 15, "ice", { edge: "orange", press: 1, width: 7 });
       face(sheet, x, y + 8, 32, "worried", { look });
     };
@@ -184,12 +186,12 @@ export const LOAD_DRAWINGS: Record<LoadId, (sheet: Sheet) => void> = {
     // The bed, and nobody asleep in it.
     sheet.line([[56, 250], [56, 486]], "brown", 18).line([[610, 316], [610, 486]], "brown", 18);
     const wide: Point[] = [[214, 372], [222, 226], [282, 158], [390, 154], [452, 222], [460, 372]];
-    sheet.shape(wide, "brown", { press: 0.9, width: 11, edge: "black" });
+    sheet.shape(wide, "brown", { isLoose: false, press: 0.9, width: 11, edge: "black" });
     for (const [dx, tilt] of [[-86, -14], [86, 14]] as const) sheet.sides([[338 + dx - 24, 188], [338 + dx + tilt * 2, 116], [338 + dx + 26, 180]], "brown", { press: 0.95 });
-    for (const x of [284, 392]) sheet.ball(x, 232, 50, 50, "white", { press: 1, width: 10 }).ball(x, 234, 29, 30, "orange", { press: 1, width: 6 }).dot(x, 235, 31).dot(x - 6, 226, 8, "white");
+    for (const x of [284, 392]) sheet.ball(x, 232, 50, 50, "white", { isLoose: false, press: 1, width: 10 }).ball(x, 234, 29, 30, "orange", { isLoose: false, press: 1, width: 6 }).dot(x, 235, 31).dot(x - 6, 226, 8, "white");
     sheet.sides([[322, 266], [354, 266], [338, 300]], "orange", { edge: "red", press: 1 });
     for (let row = 0; row < 2; row++) for (let i = 0; i < 4; i++) sheet.line([[264 + i * 44, 318 + row * 26], [280 + i * 44, 332 + row * 26], [296 + i * 44, 318 + row * 26]], "tan", 6, 1);
-    sheet.shape([[62, 372], [330, 350], [604, 368], [606, 470], [60, 474]], "pink", { press: 0.85, width: 10, edge: "red" });
+    sheet.shape([[62, 372], [330, 350], [604, 368], [606, 470], [60, 474]], "pink", { isLoose: false, press: 0.85, width: 10, edge: "red" });
     for (const [i, color] of (["yellow", "sky", "lime", "yellow", "white"] as const).entries()) sheet.box(92 + i * 104, 388, 66, 56, color, { press: 0.85, width: 5, edge: "red" }, i % 2 ? 0.04 : -0.05);
     sheet.line([[540, 366], [540, 292]], "brown", 8).sides([[506, 294], [574, 294], [560, 236], [520, 236]], "yellow", { edge: "orange", press: 1 });
     sheet.write("4 o'clock", 494, 214, 42, "black");
@@ -208,10 +210,10 @@ export const LOAD_DRAWINGS: Record<LoadId, (sheet: Sheet) => void> = {
     for (const x of folds) sheet.ball(x, 54, 9, 11, "yellow", { edge: "orange", width: 5 });
     for (const [x, side] of [[284, -1], [390, 1]] as const) {
       sheet.line([[x, 396], [x, 430]], side < 0 ? "lime" : "pink", 23, 0.95);
-      sheet.shape([[x - side * 26, 424], [x + side * 24, 414], [x + side * 92, 424], [x + side * 108, 460], [x + side * 60, 474], [x - side * 28, 470]], "red", { press: 1, width: 10 });
+      sheet.shape([[x - side * 26, 424], [x + side * 24, 414], [x + side * 92, 424], [x + side * 108, 460], [x + side * 60, 474], [x - side * 28, 470]], "red", { isLoose: false, press: 1, width: 10 });
       sheet.line([[x + side * 12, 424], [x + side * 34, 446]], "white", 7, 1).line([[x + side * 32, 420], [x + side * 14, 448]], "white", 7, 1);
     }
-    sheet.write("hee hee", 262, 230, 58, "red", { tilt: -0.08 });
+    sheet.write("hee hee", 262, 230, 58, "black", { tilt: -0.08 });
     sheet.line([[506, 52], [512, 14]], "brown", 7).sides([[512, 12], [604, 24], [596, 74], [510, 62]], "green", { press: 1 }).line([[536, 42], [550, 56], [580, 28]], "white", 9, 1);
     // They would like to know.
     person(sheet, 578, 484, 190, { top: "orange", mood: "oh", arms: [[-0.34, 0.02], [0.24, 0.16]] });

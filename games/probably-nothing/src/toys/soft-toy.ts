@@ -4,7 +4,7 @@ import { canvasTexture, FONTS } from "../engine/text.ts";
 import { litByHalls } from "../world/hall-light.ts";
 import { metreUv, readable, toyMaterial } from "../world/toys.ts";
 import type { SoftBody, Spot, Where } from "./soft-body.ts";
-import { TOY_BUDGET, type ToyModel } from "./toy-model.ts";
+import { TOY_BUDGET, TOY_SIZE, type ToyModel } from "./toy-model.ts";
 
 // The bench for toys that move. A toy may cost three meshes, and a pony has more parts than that, so whatever
 // is of one stuff is one mesh, and the joints move its points.
@@ -120,7 +120,7 @@ export class SoftToy {
   }
   /** A shiny bead with two lights in it. Each eye is a joint of its own if `joint` is given for it. */
   eye(spot: Spot, size: number, { color = INK, tall = 1.18, how = {} }: { color?: Color; tall?: number; how?: How } = {}): this {
-    const beads = { stuff: "gloss", ...how } as const;
+    const beads = { stuff: "gloss", ...how } satisfies How;
     const light = (x: number, y: number, share: number) => new THREE.SphereGeometry(size * share, 6, 4).scale(1, 1.1, 0.5).translate(x * size, y * size, size * 0.5);
     return this.stick(new THREE.SphereGeometry(size, 13, 8).scale(1, tall, 0.55), color, spot, beads).stick(light(-0.3, 0.42, 0.34), "#ffffff", spot, beads).stick(light(0.32, -0.42, 0.17), "#ffffff", spot, beads);
   }
@@ -156,8 +156,8 @@ export class SoftToy {
     return this;
   }
 
-  /** Puts it together. `trick` lasts so many seconds, and `still` is the moment of it that shows best, for whoever asked for less motion: a press goes there, and the next one back. `drawAgain` before each trick, for a picture that changes. */
-  async finish(pose: Pose, { seconds, still, isStill, drawAgain = false }: { seconds: number; still: number; isStill: boolean; drawAgain?: boolean }): Promise<ToyModel> {
+  /** Puts it together. `trick` lasts so many seconds, and `still` is the moment of it that shows best, for whoever asked for less motion: a press goes there, and the next one back. `drawAgain` before each trick, for a picture that changes. `wears` is something that moves by itself, made in the same space. `turn` is for a toy that is best seen a little from the side. */
+  async finish(pose: Pose, { seconds, still, isStill, drawAgain = false, wears, turn = 0 }: { seconds: number; still: number; isStill: boolean; drawAgain?: boolean; wears?: THREE.Mesh; turn?: number }): Promise<ToyModel> {
     const [group, inner, skins] = [new THREE.Group(), new THREE.Group(), [] as Skin[]];
     group.add(inner);
     const picture = this.prints.length ? await this.picture() : undefined;
@@ -178,6 +178,16 @@ export class SoftToy {
       mesh.receiveShadow = true;
       mesh.castShadow = stuff !== "print";
       inner.add(mesh);
+    }
+    if (wears) inner.add(wears);
+    for (const mesh of inner.children) mesh.rotation.y = turn;
+    const box = new THREE.Box3().setFromObject(inner);
+    const [middle, size] = [box.getCenter(new THREE.Vector3()), box.getSize(new THREE.Vector3())];
+    const scale = Math.min(1, TOY_SIZE / Math.max(size.x, size.y, size.z)) * 0.9999;
+    for (const mesh of inner.children) {
+      mesh.scale.setScalar(scale);
+      mesh.position.set(-middle.x, -box.min.y, -middle.z).multiplyScalar(scale);
+      mesh.updateMatrix();
     }
     const all = this.joints.get("all")!;
     all.updateMatrixWorld(true);

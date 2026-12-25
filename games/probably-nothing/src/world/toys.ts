@@ -129,14 +129,14 @@ function paint(): THREE.MeshStandardMaterial {
         varying vec3 vBox, vBoxNormal; varying vec2 vMarks; flat varying vec3 vHalf;
         uniform sampler2D uGlyphs;${PALE_EDGES}`)
       .replace("#include <color_fragment>", `#include <color_fragment>
-        diffuseColor.rgb = paleEdge(diffuseColor.rgb, vBox, vHalf, 0.03);
+        diffuseColor.rgb = paleEdge(diffuseColor.rgb, vBox, vHalf, 0.05);
         if (vMarks.x > -0.5) {
           vec3 n = abs(vBoxNormal);
           vec2 face = n.x > n.y && n.x > n.z ? vec2(-vBox.z * sign(vBoxNormal.x), vBox.y) / vHalf.zy : n.y > n.z ? vec2(vBox.x, -vBox.z * sign(vBoxNormal.y)) / vHalf.xz : vec2(vBox.x * sign(vBoxNormal.z), vBox.y) / vHalf.xy;
           vec2 cell = vec2(mod(vMarks.x, ${GLYPH_SIDE}.0), ${GLYPH_SIDE - 1}.0 - floor(vMarks.x / ${GLYPH_SIDE}.0));
           vec4 ink = texture2D(uGlyphs, (cell + 0.5 + face * 0.5) / ${GLYPH_SIDE}.0);
-          // Navy on pale paint, cream on the rest.
-          vec3 inkColor = dot(vColor.rgb, vec3(0.3, 0.6, 0.1)) > 0.42 ? vec3(0.055, 0.1, 0.22) : vec3(1.0, 0.89, 0.72);
+          // Plum on pale paint, cream on the rest: whichever stands out more, and never less than three to one.
+          vec3 inkColor = dot(vColor.rgb, vec3(0.2126, 0.7152, 0.0722)) > 0.23 ? vec3(0.045, 0.028, 0.09) : vec3(1.0, 0.89, 0.72);
           diffuseColor.rgb = mix(diffuseColor.rgb, inkColor, max(ink.r, ink.g));
         }`);
   });
@@ -183,7 +183,7 @@ async function stuckOn(): Promise<THREE.MeshStandardMaterial> {
   return readable(fromAtlas(material));
 }
 
-const QUILT = ["#d9574a", "#f0b84a", "#f5e6c8", "#6fa9c9", "#7fb58a", "#f2a9a0", "#4d6fa0", "#f5e6c8"];
+const QUILT = ["#d9574a", "#f0b84a", "#f5e6c8", "#6fa9c9", "#7fb58a", "#f2a9a0", "#6f93cf", "#f5e6c8"];
 /** Each is loaded once, when something made of it first comes along. */
 const MATERIALS = {
   paint,
@@ -249,7 +249,7 @@ export function roundedBox(width: number, height: number, depth: number, bevel =
   return metreUv(box, metres);
 }
 /** A box for the paint to wear off. */
-export const block = (width: number, height: number, depth: number, bevel = 0.04) => withConstant(roundedBox(width, height, depth, bevel), "aHalf", [width / 2, height / 2, depth / 2]);
+export const block = (width: number, height: number, depth: number, bevel = 0.04, smooth = 1) => withConstant(roundedBox(width, height, depth, bevel, 1.7, smooth), "aHalf", [width / 2, height / 2, depth / 2]);
 /** Painted, but not a box: it only wears in patches. */
 const lacquered = (geometry: THREE.BufferGeometry, metres = 1.7) => withConstant(metreUv(geometry, metres), "aHalf", [99, 99, 99]);
 
@@ -262,12 +262,14 @@ export interface ArchSize {
   spring: number;
   depth: number;
 }
+const ARCH_CORNER = 0.12;
 function archGeometry({ half, height, radius, spring, depth }: ArchSize): THREE.BufferGeometry {
   const shape = new THREE.Shape();
   shape.moveTo(-half, 0).lineTo(-half, height).lineTo(half, height).lineTo(half, 0).lineTo(radius, 0).lineTo(radius, spring);
   shape.absarc(0, spring, radius, 0, Math.PI, false);
   shape.lineTo(-radius, 0);
-  return new THREE.ExtrudeGeometry(shape, { depth: depth - 0.07, bevelSize: 0.035, bevelThickness: 0.035, bevelSegments: 2, curveSegments: 28 }).translate(0, 0, 0.035 - depth / 2);
+  // Its corners are cut out of the arch, all but a finger's width, or the wagon would have less room.
+  return new THREE.ExtrudeGeometry(shape, { depth: depth - ARCH_CORNER * 2, bevelSize: ARCH_CORNER, bevelThickness: ARCH_CORNER, bevelOffset: 0.035 - ARCH_CORNER, bevelSegments: 3, curveSegments: 28 }).translate(0, 0, ARCH_CORNER - depth / 2);
 }
 
 interface Hole {
@@ -355,7 +357,9 @@ function curtain(gathered: boolean): THREE.BufferGeometry {
     uv.setXY(i, x * 1.4, y * 2);
   }
   geometry.computeVertexNormals();
-  return geometry;
+  if (!gathered) return geometry;
+  // What it is tied back with. The cloth is stretched to four times its height, and this with it.
+  return merged([geometry, painted(metreUv(new THREE.SphereGeometry(1, 16, 8).scale(0.27, 0.03, 0.15).translate(-0.44, 0.34, 0), 1), "#8fd0bd")]);
 }
 
 /** One side of a cardboard box, 4.3 by 4.6 m, seen from inside: it faces -z. `cut` makes holes in it. */
@@ -367,7 +371,7 @@ function panel(cut?: (shape: THREE.Shape) => void, seed = 1): THREE.BufferGeomet
   const solid = new THREE.ExtrudeGeometry(shape, { depth: 0.09, bevelEnabled: false, curveSegments: 20 });
   const edges = solid.groups[1]!;
   solid.clearGroups();
-  const [tint, edge] = [[0, 0, 0, 1], [...new THREE.Color("#8d6236").toArray(), 0]];
+  const [tint, edge] = [[0, 0, 0, 1], [...new THREE.Color("#b98a52").toArray(), 0]];
   const own = new Float32Array(solid.getAttribute("position").count * 4);
   for (let i = 0; i < own.length / 4; i++) own.set(i >= edges.start && i < edges.start + edges.count ? edge : tint, i * 4);
   solid.setAttribute("aOwn", new THREE.BufferAttribute(own, 4));
@@ -487,6 +491,8 @@ function book(): THREE.BufferGeometry {
     painted(metreUv(new THREE.BoxGeometry(0.96, 0.84, 0.88).translate(0, 0, -0.02), 0.6), "#efe3c8"),
   ]);
 }
+/** How thick a shelf is. The tops of the shelves are where they are, whatever this says. */
+export const SHELF_THICK = 0.1;
 /** Ticks and all, along x. */
 function ruler(length: number): THREE.BufferGeometry {
   const parts = [bendable(roundedBox(length, 0.07, 0.78, 0.02))];
@@ -526,7 +532,13 @@ function lump(radius: number, detail: number, rough: number, seed: number): THRE
     const grow = 1 + (new Random(`${key}${seed}`).next() - 0.5) * rough;
     position.setXYZ(i, position.getX(i) * grow, position.getY(i) * grow, position.getZ(i) * grow);
   }
-  geometry.computeVertexNormals();
+  return softened(geometry);
+}
+/** Lit as one round thing, where triangles of its own would make a stone of it. */
+export function softened(geometry: THREE.BufferGeometry): THREE.BufferGeometry {
+  const [position, normal] = [geometry.getAttribute("position"), geometry.getAttribute("normal")];
+  const out = new THREE.Vector3();
+  for (let i = 0; i < position.count; i++) normal.setXYZ(i, ...out.fromBufferAttribute(position, i).normalize().toArray());
   return geometry;
 }
 /** Chocolate money, in piles. */
@@ -547,7 +559,7 @@ function crayonStick(): THREE.BufferGeometry {
 }
 function domino(): THREE.BufferGeometry {
   const dots = [[-0.07, 0.14], [0.07, 0.26], [0, 0.2], [-0.07, 0.42], [0.07, 0.54]] as const;
-  return merged([roundedBox(0.3, 0.66, 0.1, 0.02).translate(0, 0.33, 0), ...[-1, 1].flatMap((side) => dots.map(([x, y]) => painted(new THREE.CylinderGeometry(0.03, 0.03, 0.006, 10).rotateX(Math.PI / 2).translate(x, y, side * 0.052), "#f3e3c3")))]);
+  return merged([roundedBox(0.3, 0.66, 0.1, 0.045).translate(0, 0.33, 0), ...[-1, 1].flatMap((side) => dots.map(([x, y]) => painted(new THREE.CylinderGeometry(0.03, 0.03, 0.006, 10).rotateX(Math.PI / 2).translate(x, y, side * 0.052), "#f3e3c3")))]);
 }
 /** Glued on with too much glue. They look down the line. */
 function googlyEyes(): THREE.BufferGeometry {
@@ -630,8 +642,7 @@ function bunting(): THREE.BufferGeometry {
   const sag = (x: number) => -0.5 * (1 - (x / 3) ** 2);
   for (let i = 0; i < 12; i++) {
     const x = -2.75 + i * 0.5;
-    const flag = new THREE.BufferGeometry().setAttribute("position", new THREE.Float32BufferAttribute([-0.2, 0, 0, 0, -0.46, 0.05, 0.2, 0, 0], 3)).setAttribute("uv", new THREE.Float32BufferAttribute([0, 0, 1, 1, 1, 0], 2));
-    flag.computeVertexNormals();
+    const flag = new THREE.ShapeGeometry(new THREE.Shape().moveTo(0.2, 0).lineTo(-0.2, 0).lineTo(-0.07, -0.3).quadraticCurveTo(0, -0.46, 0.07, -0.3), 4);
     parts.push(painted(flag.rotateZ(Math.atan(x / 9)).translate(x, sag(x), 0), colors[i % colors.length]!));
   }
   const string = Array.from({ length: 13 }, (_, i) => new THREE.Vector3(-3 + i * 0.5, sag(-3 + i * 0.5), 0));
@@ -653,6 +664,63 @@ function tinKey(): THREE.BufferGeometry {
   return merged([cylinder(0.05, 0.05, 0.6, 12, 0, 0.3), ...[-1, 1].map((side) => new THREE.TorusGeometry(0.2, 0.05, 8, 24).translate(side * 0.22, 0.72, 0))]);
 }
 
+// ---- Toys that stand for a record ----
+// About 0.4 m tall, with whatever they look at along +z.
+
+const ball = (radius: number, x: number, y: number, z: number, [wide, tall, deep]: readonly [number, number, number] = [1, 1, 1]) => new THREE.SphereGeometry(radius, 16, 11).scale(wide, tall, deep).translate(x, y, z);
+const [FACE_INK, FACE_LIGHT, CHEEK] = ["#2a1a1c", "#fff6e4", "#f2a0a0"];
+/** Low and large, with one light in each eye, always on the same side. `wide` is how wide the head is. */
+function face(wide: number, y: number, z: number, isAsleep = false): THREE.BufferGeometry[] {
+  return [-1, 1].flatMap((side) => {
+    const x = side * wide * 0.23;
+    const eye = isAsleep
+      ? [painted(new THREE.TorusGeometry(wide * 0.085, wide * 0.02, 5, 12, Math.PI).rotateZ(Math.PI).translate(x, y, z), FACE_INK)]
+      : [painted(ball(wide * 0.085, x, y, z, [1, 1.2, 0.5]), FACE_INK), painted(ball(wide * 0.03, x - wide * 0.025, y + wide * 0.04, z + wide * 0.038, [1, 1, 0.5]), FACE_LIGHT)];
+    return [...eye, painted(ball(wide * 0.07, side * wide * 0.36, y - wide * 0.12, z - wide * 0.01, [1.15, 0.8, 0.4]), CHEEK)];
+  });
+}
+const stitched = (parts: THREE.BufferGeometry[]) => metreUv(merged(parts), 0.8);
+const softBox = (width: number, height: number, depth: number, x: number, y: number, z: number, bevel = Math.min(width, height, depth) * 0.3) => roundedBox(width, height, depth, bevel, 1, 2).translate(x, y, z);
+const disc = (radius: number, thick: number, x: number, y: number, z: number) => new THREE.CylinderGeometry(radius, radius * 1.06, thick, 22).rotateX(Math.PI / 2).translate(x, y, z);
+
+const till = () => stitched([
+  painted(softBox(0.46, 0.24, 0.36, 0, 0.13, 0, 0.07), "#f7cf5a"), painted(softBox(0.38, 0.05, 0.03, 0, 0.07, 0.175), "#f3e3c3"), painted(ball(0.022, 0, 0.07, 0.2), "#ee7f6d"),
+  painted(softBox(0.34, 0.2, 0.15, 0, 0.32, -0.07, 0.06), "#f3e3c3"), ...face(0.32, 0.31, 0.003), painted(disc(0.055, 0.05, 0, 0.17, 0.185), "#ee7f6d"), painted(ball(0.05, 0.27, 0.25, -0.02), "#7fc4ae"),
+]);
+/** A laptop, near enough, that has nodded off. */
+const sleepyClam = () => stitched([
+  painted(softBox(0.46, 0.08, 0.32, 0, 0.04, 0.03, 0.036), "#8fd0bd"), painted(softBox(0.36, 0.03, 0.2, 0, 0.078, 0.05), "#f3e3c3"),
+  ...[painted(softBox(0.46, 0.34, 0.08, 0, 0.17, 0, 0.036), "#a9dccb"), painted(softBox(0.38, 0.25, 0.03, 0, 0.175, 0.034), "#fff3da"), ...face(0.34, 0.17, 0.052, true)].map((part) => part.rotateX(-0.28).translate(0, 0.06, -0.12)),
+]);
+/** The yellow sign for a floor that is wet. It would rather have a pond. */
+const ducklingSign = () => stitched([
+  ...[painted(softBox(0.32, 0.34, 0.07, 0, 0.19, 0, 0.032), "#f7cf4a"), painted(ball(0.17, 0, 0.35, 0, [1, 0.92, 0.45]), "#f7cf4a"), painted(ball(0.05, 0, 0.32, 0.075, [1.3, 0.6, 1]), "#ee8a35"), painted(ball(0.026, 0, 0.08, 0.036, [1, 1, 0.5]), "#dd5f4c"), painted(ball(0.028, 0, 0.17, 0.036, [1, 2, 0.5]), "#dd5f4c"), ...face(0.33, 0.37, 0.062)].map((part) => part.rotateX(-0.2).translate(0, 0, 0.07)),
+  painted(softBox(0.32, 0.36, 0.06, 0, 0.19, 0, 0.028).rotateX(0.24).translate(0, 0, -0.1), "#efb93c"),
+  ...[-1, 1].map((side) => painted(ball(0.055, side * 0.09, 0.02, 0.12, [1, 0.45, 1.3]), "#ee8a35")),
+]);
+/** Its cloth is the colour of the instance. */
+const trunk = () => stitched([
+  softBox(0.5, 0.34, 0.24, 0, 0.2, 0, 0.085), painted(softBox(0.52, 0.045, 0.255, 0, 0.23, 0, 0.02), "#f3e3c3"),
+  ...[-1, 1].flatMap((side) => [painted(softBox(0.06, 0.355, 0.26, side * 0.15, 0.2, 0, 0.025), "#c98d5c"), painted(ball(0.045, side * 0.17, 0.03, 0), "#c98d5c")]),
+  painted(disc(0.055, 0.04, 0, 0.23, 0.135), "#f7cf5a"), painted(new THREE.TorusGeometry(0.07, 0.022, 7, 16, Math.PI).translate(0, 0.365, 0), "#c98d5c"),
+]);
+/** The hat is the colour of the instance. */
+const gnome = () => stitched([
+  painted(new THREE.LatheGeometry([[0, 0], [0.13, 0], [0.16, 0.03], [0.15, 0.12], [0.09, 0.2], [0, 0.21]].map(([x, y]) => new THREE.Vector2(x, y)), 18), "#6fa8dc"),
+  painted(ball(0.145, 0, 0.23, 0, [1, 0.92, 0.95]), "#f6cda6"), painted(ball(0.11, 0, 0.15, 0.075, [1.15, 0.85, 0.7]), "#fff6e4"), painted(ball(0.026, 0, 0.205, 0.145), "#f2a0a0"), ...face(0.27, 0.235, 0.128),
+  new THREE.LatheGeometry([[0, 0.27], [0.165, 0.27], [0.168, 0.3], [0.13, 0.35], [0.075, 0.43], [0.045, 0.475], [0.02, 0.49], [0, 0.493]].map(([x, y]) => new THREE.Vector2(x, y)), 18),
+]);
+const alarmClock = () => stitched([
+  painted(disc(0.19, 0.15, 0, 0.22, 0), "#7fb8dc"), painted(new THREE.TorusGeometry(0.18, 0.035, 8, 26).translate(0, 0.22, 0.06), "#7fb8dc"), painted(disc(0.16, 0.02, 0, 0.22, 0.078), "#fff3da"), ...face(0.32, 0.19, 0.088),
+  painted(softBox(0.02, 0.075, 0.015, 0, 0.3, 0.09), "#dd5f4c"), painted(softBox(0.055, 0.02, 0.015, 0.024, 0.268, 0.09), "#dd5f4c"),
+  ...[-1, 1].flatMap((side) => [painted(ball(0.075, side * 0.12, 0.415, 0, [1, 0.75, 1]).rotateZ(side * -0.12), "#f7cf5a"), painted(ball(0.045, side * 0.11, 0.03, 0.02), "#c98d5c")]),
+]);
+/** Four fat rolls round a picture, 0.42 m by 0.52 with its middle 0.38 m up. */
+const pictureFrame = () => stitched([
+  ...[-1, 1].flatMap((side) => [new THREE.CapsuleGeometry(0.055, 0.52, 4, 10).translate(side * 0.235, 0.383, 0), new THREE.CapsuleGeometry(0.055, 0.42, 4, 10).rotateZ(Math.PI / 2).translate(0, 0.383 + side * 0.285, 0)]).map((roll) => painted(roll, "#f7cf5a")),
+  ...[-1, 1].flatMap((x) => [-1, 1].map((y) => painted(ball(0.075, x * 0.235, 0.383 + y * 0.285, 0), "#f0b84a"))),
+]);
+
 // ---- What there is ----
 
 interface PartKind {
@@ -666,26 +734,27 @@ const shaded = (material: MaterialId, shape: () => THREE.BufferGeometry): PartKi
 const shell = (material: MaterialId, shape: () => THREE.BufferGeometry): PartKind => ({ shape, material, shadow: "lamp" });
 const flat = (material: MaterialId, shape: () => THREE.BufferGeometry): PartKind => ({ shape, material });
 export const ARCH: ArchSize = { half: 3.1, height: 3.28, radius: 2.42, spring: 0.66, depth: 0.6 };
+const BLOCK_CORNER = 0.09;
 const PARTS = {
   // Blocks. The numbers are in units of 0.65 m
-  cube: shell("paint", () => block(0.64, 0.64, 0.64)),
-  brick: shell("paint", () => block(0.64, 0.64, 1.29)),
-  looseCube: shaded("paint", () => block(0.62, 0.62, 0.62)),
-  slab: shaded("paint", () => block(1.29, 0.31, 0.64)),
-  digit: shaded("paint", () => block(0.44, 0.44, 0.44, 0.03)),
+  cube: shell("paint", () => block(0.64, 0.64, 0.64, BLOCK_CORNER)),
+  brick: shell("paint", () => block(0.64, 0.64, 1.29, BLOCK_CORNER)),
+  looseCube: shaded("paint", () => block(0.62, 0.62, 0.62, BLOCK_CORNER, 2)),
+  slab: shaded("paint", () => block(1.29, 0.31, 0.64, 0.07)),
+  digit: shaded("paint", () => block(0.44, 0.44, 0.44, 0.065)),
   arch: shell("paint", () => lacquered(archGeometry(ARCH), 1.9)),
-  column: shaded("paint", () => lacquered(merged([cylinder(0.3, 0.3, 2.3, 22, 0, 1.4), new THREE.BoxGeometry(0.8, 0.25, 0.8).translate(0, 0.125, 0), new THREE.BoxGeometry(0.8, 0.22, 0.8).translate(0, 2.66, 0)]))),
-  pediment: shell("paint", () => lacquered(new THREE.ExtrudeGeometry(new THREE.Shape([new THREE.Vector2(-3.3, 0), new THREE.Vector2(3.3, 0), new THREE.Vector2(0, 0.75)]), { depth: 0.5, bevelSize: 0.03, bevelThickness: 0.03, bevelSegments: 1 }).translate(0, 0, -0.25))),
+  column: shaded("paint", () => lacquered(merged([cylinder(0.3, 0.3, 2.3, 22, 0, 1.4), roundedBox(0.8, 0.25, 0.8, 0.08, 1, 2).translate(0, 0.125, 0), roundedBox(0.8, 0.22, 0.8, 0.08, 1, 2).translate(0, 2.66, 0)]))),
+  pediment: shell("paint", () => lacquered(new THREE.ExtrudeGeometry(new THREE.Shape().moveTo(-2.9, 0).lineTo(2.9, 0).quadraticCurveTo(3.3, 0, 2.9, 0.12).lineTo(0.35, 0.68).quadraticCurveTo(0, 0.76, -0.35, 0.68).lineTo(-2.9, 0.12).quadraticCurveTo(-3.3, 0, -2.9, 0), { depth: 0.4, bevelSize: 0.08, bevelThickness: 0.08, bevelOffset: -0.05, bevelSegments: 2, curveSegments: 6 }).translate(0, 0, -0.2))),
   lintel: shell("paint", () => block(6.6, 0.42, 0.62)),
-  dowel: shaded("paint", () => lacquered(cylinder(0.055, 0.055, 1, 12, 0, 0.5))),
-  box: shaded("paint", () => block(0.24, 0.26, 0.24, 0.02).translate(0, 0.13, 0)),
+  dowel: shaded("paint", () => lacquered(cylinder(0.095, 0.095, 1, 14, 0, 0.5))),
+  box: shaded("paint", () => block(0.24, 0.26, 0.24, 0.036).translate(0, 0.13, 0)),
   /** The dark behind a wall. It keeps the daylight out wherever there isn't a hole. */
   board: shell("matt", () => new THREE.BoxGeometry(0.04, 1, 1, 1, 1, 4)),
   // Wood
   track: flat("wood", trackPiece),
-  shelf: shaded("wood", () => roundedBox(1.5, 0.075, 0.52, 0.02)),
+  shelf: shaded("wood", () => roundedBox(1.5, SHELF_THICK, 0.52, 0.04)),
   saggingShelf: shaded("wood", () => {
-    const board = bendable(roundedBox(1.5, 0.075, 0.52, 0.02), 0.3);
+    const board = bendable(roundedBox(1.5, SHELF_THICK, 0.52, 0.04), 0.3);
     const position = board.getAttribute("position");
     for (let i = 0; i < position.count; i++) position.setY(i, position.getY(i) - 0.09 * (1 - (position.getX(i) / 0.75) ** 2));
     board.computeVertexNormals();
@@ -704,8 +773,8 @@ const PARTS = {
   lid: shell("card", () => bendable(roundedBox(7, 0.09, PANEL.width, 0.01, 3.25))),
   flap: shell("card", () => metreUv(bendable(new THREE.BoxGeometry(1.9, 0.07, PANEL.width - 0.2).translate(-0.95, 0, 0)), 3.25)),
   doorFlap: shell("card", () => metreUv(new THREE.BoxGeometry(1.82, 2.25, 0.07, 4, 4, 1).translate(0.91, 1.15, 0), 3.25)),
-  parcel: shaded("card", () => roundedBox(0.32, 0.27, 0.32, 0.012, 1.4).translate(0, 0.135, 0)),
-  bigParcel: shaded("card", () => roundedBox(0.85, 0.7, 0.75, 0.02, 2).translate(0, 0.35, 0)),
+  parcel: shaded("card", () => roundedBox(0.32, 0.27, 0.32, 0.03, 1.4).translate(0, 0.135, 0)),
+  bigParcel: shaded("card", () => roundedBox(0.85, 0.7, 0.75, 0.06, 2).translate(0, 0.35, 0)),
   // Cloth
   quilt: shell("quilt", () => drapedSheet(6.5, 0.5, 0.05)),
   tornQuilt: shell("quilt", () => drapedSheet(6.5, 0.5, 0.05, true)),
@@ -747,7 +816,7 @@ const PARTS = {
   paperPanelWindow: shell("paper", () => panel(paneHoles, 9)),
   paperLid: shell("paper", () => bendable(roundedBox(9, 0.05, PANEL.width + 0.03, 0.01, 3))),
   cloud: shaded("paper", paperCloud),
-  paperBall: shaded("paper", () => metreUv(lump(0.24, 2, 0.45, 4), 1)),
+  paperBall: shaded("paper", () => metreUv(lump(0.24, 2, 0.12, 4), 1)),
   drift: flat("paper", () => metreUv(new THREE.SphereGeometry(1, 18, 8, 0, Math.PI * 2, 0, Math.PI / 2).scale(1, 0.22, 0.8), 1.5)),
   // Floors
   floor: flat("oak", () => floorStrip(15, 5, 0)),
@@ -768,8 +837,8 @@ const PARTS = {
   coins: shaded("gold", () => coins(7)),
   button: shaded("gloss", button),
   crayon: shaded("matt", crayonStick),
-  crumb: shaded("matt", () => lump(0.13, 1, 0.5, 7)),
-  fluff: flat("matt", () => lump(0.2, 3, 0.9, 9)),
+  crumb: shaded("matt", () => lump(0.13, 1, 0.15, 7)),
+  fluff: flat("matt", () => lump(0.2, 3, 0.2, 9)),
   domino: shaded("gloss", domino),
   eyes: flat("gloss", googlyEyes),
   bunting: flat("matt", bunting),
@@ -778,6 +847,14 @@ const PARTS = {
   /** Sticks out of a wall that it is on, along +z. */
   hook: shaded("gold", () => merged([new THREE.CylinderGeometry(0.035, 0.035, 0.015, 12).rotateX(Math.PI / 2), new THREE.TorusGeometry(0.045, 0.01, 6, 12, Math.PI * 1.3).rotateY(Math.PI / 2).rotateX(Math.PI).translate(0, -0.01, 0.05)])),
   mug: shaded("gloss", mug),
+  // Toys that stand for a record
+  till: shaded("felt", till),
+  sleepyClam: shaded("felt", sleepyClam),
+  ducklingSign: shaded("felt", ducklingSign),
+  trunk: shaded("felt", trunk),
+  gnome: shaded("felt", gnome),
+  alarmClock: shaded("felt", alarmClock),
+  pictureFrame: shaded("felt", pictureFrame),
   // Lights
   lampshade: flat("gloss", lampshade),
   lampBulb: flat("glow", () => new THREE.SphereGeometry(0.15, 16, 12)),

@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { clamp, Random, smoothstep } from "../../engine/math.ts";
 import { HALL_LENGTH } from "../../world/hall-light.ts";
+import { KNIT } from "../../world/toys.ts";
 import type { Piece } from "../../world/tunnel.ts";
 import type { Way } from "./smashes.ts";
 
@@ -109,19 +110,33 @@ function bulge(start: THREE.Matrix4, { z }: THREE.Vector3, from: THREE.Vector3):
   return (t, into) => void (into.copy(start).elements[13]! += up * smoothstep(0, BULGE.seconds, t));
 }
 
-/** Taken along by whatever hangs there: a small thing sticks to it, and cloth hangs from it by its middle. */
-const TAKEN = { seconds: 0.7, ball: 0.75, clothTop: 4.25, gathered: 0.34, thick: 0.85 };
+/** Taken along by whatever hangs there. A small thing sticks to it. An arch of blanket is pulled together until it hangs over it like a towel, its broad side to the driver. */
+const TAKEN = { seconds: 0.7, ball: 0.75, sways: 0.09 };
+const TOWEL = { wide: 0.21, deep: 0.8, high: [0.68, 1.08], top: 4.05, beside: 0.5, turn: 0.75, /** Radians for each metre beside the middle: its ends fall apart. */ fans: 0.42 } as const;
+const BAND = HALL_LENGTH / KNIT.bands;
+/** How it hangs in the end, from the hook. */
+function towel(random: Random): { toAt: THREE.Vector3; toTurn: THREE.Quaternion; toSize: THREE.Vector3 } {
+  const beside = random.range(-TOWEL.beside, TOWEL.beside);
+  const toSize = new THREE.Vector3(TOWEL.wide, random.range(...TOWEL.high), TOWEL.deep);
+  const toTurn = new THREE.Quaternion().setFromAxisAngle(UP, QUARTER + random.range(-TOWEL.turn, TOWEL.turn));
+  const fans = new THREE.Quaternion().setFromAxisAngle(ALONG, beside * TOWEL.fans);
+  // A band begins at its near end, and is to hang by its middle.
+  const toAt = new THREE.Vector3(0, 0, (BAND * TOWEL.deep) / 2).applyQuaternion(toTurn).add(new THREE.Vector3(beside, -TOWEL.top * toSize.y, random.range(-0.2, 0.2))).applyQuaternion(fans);
+  return { toAt, toTurn: toTurn.premultiply(fans), toSize };
+}
 function goUp(start: THREE.Matrix4, piece: Piece, hook: Hook, random: Random): Flight["place"] {
   const [at, turn, size] = [new THREE.Vector3(), new THREE.Quaternion(), new THREE.Vector3()];
   start.decompose(at, turn, size);
-  const isCloth = KNITTED.has(piece);
-  const [toTurn, toSize] = isCloth ? [new THREE.Quaternion().setFromAxisAngle(UP, random.range(-0.75, 0.75)), new THREE.Vector3(TAKEN.gathered, 1, TAKEN.thick)] : [turn, size];
-  const toAt = isCloth ? new THREE.Vector3(0, -TAKEN.clothTop, 0) : new THREE.Vector3(random.range(-1, 1), random.range(-1, 1), random.range(-1, 1)).normalize().multiplyScalar(TAKEN.ball * random.range(0.7, 1));
-  const [place, turned, sized] = [new THREE.Vector3(), new THREE.Quaternion(), new THREE.Vector3()];
+  const { toAt, toTurn, toSize } = KNITTED.has(piece)
+    ? towel(random)
+    : { toAt: new THREE.Vector3(random.range(-1, 1), random.range(-1, 1), random.range(-1, 1)).normalize().multiplyScalar(TAKEN.ball * random.range(0.7, 1)), toTurn: turn, toSize: size };
+  const [place, turned, sized, swing] = [new THREE.Vector3(), new THREE.Quaternion(), new THREE.Vector3(), new THREE.Quaternion()];
+  const late = random.range(0, 1);
   return (t, into) => {
     const share = smoothstep(0, TAKEN.seconds, t);
-    place.copy(hook).add(toAt).lerp(at, 1 - share);
-    into.compose(place, turned.slerpQuaternions(turn, toTurn, share), sized.lerpVectors(size, toSize, share));
+    swing.setFromAxisAngle(ALONG, share * TAKEN.sways * Math.sin(t * 3 - late));
+    place.copy(toAt).applyQuaternion(swing).add(hook).lerp(at, 1 - share);
+    into.compose(place, turned.slerpQuaternions(turn, toTurn, share).premultiply(swing), sized.lerpVectors(size, toSize, share));
   };
 }
 
@@ -260,3 +275,4 @@ function spinOf(turn: THREE.Quaternion, velocity: THREE.Vector3, turns: Rest["tu
   return { axis, angle: quarters * QUARTER };
 }
 const UP = new THREE.Vector3(0, 1, 0);
+const ALONG = new THREE.Vector3(0, 0, 1);

@@ -85,8 +85,10 @@ export class WayThrough {
     sign.write([{ text: MACHINE.goIn, size: 52 }], 3);
     sign.mesh.position.set(0, 0.142, 0.103);
     sign.mesh.rotation.x = -0.12;
-    wagon.add(lamp, sign.mesh);
+    wagon.add(sign.mesh);
+    // This gives what it is told a paint of its own, so the lamp comes after it: that is still to be lit.
     markMoving(wagon);
+    wagon.add(lamp);
     this.light.position.set(0, 0.16, 0.24);
     this.group.add(still, dark, wagon, this.light);
     this.card.mesh.visible = false;
@@ -102,7 +104,7 @@ export class WayThrough {
   }
   /** What the card says once `isOpen`. */
   write(answer: string, speed: string): void {
-    this.card.write([{ text: answer, size: 74, color: "#b3261c" }, { text: speed, size: 33 }, { text: " ", size: 14 }, { text: MACHINE.behind, size: 50, color: "#14494b" }], 26);
+    this.card.write([{ text: answer, size: 74, color: "#b3261c" }, { text: speed, size: 36 }, { text: " ", size: 12 }, { text: MACHINE.behind, size: 50, color: "#14494b" }], 26);
   }
   update(dt: number): void {
     const { isOpen, isCalm, wagon } = this;

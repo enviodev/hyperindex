@@ -55,7 +55,7 @@ const EMPTY: SaveData = {
   catchRadius: 0.35, byHand: [], keepsakes: [], cards: [], stamps: [], oddOnes: [], hasAsked: false, showing: null, boxes: [], box: null, noticed: null,
 };
 
-/** Said once, however often somebody starts again. */
+/** Said once, however often somebody starts again. "first-card" is in older saves. */
 const ONCE_EVER = ["first-card", "back-up", "on-the-string", "stayed-up"];
 
 const isCard = (value: unknown): value is CardId => CARDS.some(({ id }) => id === value);

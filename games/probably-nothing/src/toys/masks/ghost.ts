@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { PAINT, plain } from "../../world/workshop.ts";
 import { MASK_EYES, type MakeToy } from "../toy-model.ts";
-import { INK, MaskBench } from "./mask-bench.ts";
+import { INK, MaskBench, thatNods } from "./mask-bench.ts";
 
 /** Out to the cloth at a height, on a side. Two corners stick up, as on a pillow. */
 function cloth(up: number, angle: number): number {
@@ -10,9 +10,9 @@ function cloth(up: number, angle: number): number {
   return (0.084 + 0.012 * Math.max(0, 1 - up / 0.12)) * over * fold;
 }
 /** A real pillowcase, with flowers along its hem and one smile more than it needs. */
-export const make: MakeToy = async (bench) => {
-  const mask = new MaskBench(bench).of("cloth");
-  const [around, rows] = [36, 14];
+export const make: MakeToy = async (bench, isStill) => {
+  const mask = new MaskBench(bench);
+  const [around, rows] = [36, 11];
   const sheet = new THREE.CylinderGeometry(1, 1, 1, around, rows, true).toNonIndexed();
   const at = sheet.getAttribute("position");
   for (let i = 0; i < at.count; i++) {
@@ -23,9 +23,8 @@ export const make: MakeToy = async (bench) => {
     at.setXYZ(i, Math.sin(angle) * out, up + hem, Math.cos(angle) * out);
   }
   sheet.computeVertexNormals();
-  mask.add(plain(sheet), "#fff6e4", [0, 0, 0]);
-  for (const side of [-1, 1]) mask.ball([0.022, 0.012, 0.012], "#fff6e4", [side * 0.058, 0.17, 0], { lean: side * 0.75, around: 9 });
-  mask.of("paint");
+  mask.add(plain(sheet), "#fff8ea", [0, 0, 0]);
+  for (const side of [-1, 1]) mask.ball([0.022, 0.012, 0.012], "#fff8ea", [side * 0.058, 0.17, 0], { lean: side * 0.75, around: 9 });
   const on = (angle: number, up: number, off = 0.001) => {
     const out = cloth(up, angle) + off;
     return { at: [Math.sin(angle) * out, up, Math.cos(angle) * out] as const, turn: angle };
@@ -46,6 +45,6 @@ export const make: MakeToy = async (bench) => {
     mask.ball([0.0045, 0.0045, 0.0035], PAINT.yellow, [x, y, z], { turn, around: 5 });
   }
   // Warm wash, forty degrees.
-  mask.chip([0.02, 0.026, 0.002], "#cfe6f2", [0.098, 0.012, 0.01], { turn: 1.4, lean: 0.12 }).chip([0.012, 0.003, 0.0026], PAINT.navy, [0.0985, 0.014, 0.01], { turn: 1.4 });
-  return { group: await mask.glue() };
+  mask.chip([0.02, 0.026, 0.002], "#cfe6f2", [0.098, 0.016, 0.01], { turn: 1.4, lean: 0.12 }).chip([0.012, 0.003, 0.0026], PAINT.navy, [0.0985, 0.018, 0.01], { turn: 1.4 });
+  return thatNods(await mask.glue(0.97), isStill);
 };

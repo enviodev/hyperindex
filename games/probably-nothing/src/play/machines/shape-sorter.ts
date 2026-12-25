@@ -6,15 +6,17 @@ import type { Grip, Socket } from "../hands.ts";
 import { Jury, JUROR_TALL } from "./jury.ts";
 import { Machine, type MachineSounds, turned } from "./machine.ts";
 
-const CELL = { side: 0.36, apart: 0.42, y: 0.51 };
+const CELL = { side: 0.36, apart: 0.42, y: 0.56 };
 /** A square goes in with a few millimetres to spare. */
 const SPARE = 0.012;
-const BOARD = { width: 1.86, height: 0.78, depth: 0.1, z: -0.16 };
+const BOARD = { width: 1.86, height: 0.86, depth: 0.1, z: -0.16 };
 const FRONT = BOARD.z + BOARD.depth / 2;
-const BLOCK = { side: CELL.side - SPARE, depth: 0.18, wall: 0.028 };
+const BLOCK = { side: CELL.side - SPARE, depth: 0.18 };
 /** Where the middle of a block is once it is in, and where it waits to go in. */
 const IN = FRONT + 0.03 - BLOCK.depth / 2;
 const BEFORE = FRONT + BLOCK.depth / 2 + 0.035;
+/** How wide the frame of the hole is. */
+const FRAME = 0.027;
 const ROUND = 0.235;
 const TRIANGLE = 0.225;
 /** Those that were there before anybody came, from the oldest on. The hole is after them. */
@@ -22,11 +24,11 @@ const OLD = [PAINT.teal, PAINT.navy, PAINT.green] as const;
 const CELLS = OLD.length + 1;
 const cellX = (i: number) => (i - (CELLS - 1) / 2) * CELL.apart;
 const HOLE = new THREE.Vector3(cellX(OLD.length), CELL.y, BEFORE);
-/** Where they stand on the tray. The one that everybody tries first is the nearest. */
-const HOMES = { square: new THREE.Vector3(-0.62, BLOCK.side / 2, 0.16), triangle: new THREE.Vector3(-0.06, TRIANGLE / 2, 0.17), round: new THREE.Vector3(0.6, ROUND, 0.16) };
+/** Where they stand on the tray. Nothing stands before the hole, and the one that everybody tries first is next to it. */
+const HOMES = { square: new THREE.Vector3(-0.9, BLOCK.side / 2, 0.16), triangle: new THREE.Vector3(-0.47, TRIANGLE / 2, 0.17), round: new THREE.Vector3(0.02, ROUND, 0.16) };
 const JURY = [-0.5, 0.06, HOLE.x].map((x) => new THREE.Vector3(x, BOARD.height, BOARD.z));
 const BULBS = 8;
-const RAT_SCALE = 5.7;
+const RAT_SCALE = 6.6;
 /** The street rat is nearly black, and here he has to be seen from three metres away. */
 const RAT_LIGHTER = 3.2;
 const LAMP = new THREE.Color("#ffb65a");
@@ -38,8 +40,11 @@ const TRIANGLE_TRIES = { turns: 0.12, turn: 0.24, pokes: 0.98, stuck: 1.1, falls
 /** Long enough for everybody to have heard it, before anything else happens. */
 const SQUARE_GOES = { in: 0.12, light: 0.55, lit: 1.75 };
 const RAT = { comes: 1.35, there: 2.05, pulls: 2.2, letsGo: 3.5, lands: 3.72, leaves: 4.05, gone: 4.75, settled: 4.3 };
-const ALONG = { from: 1.55, stands: HOLE.x + 0.02, out: FRONT + 0.2 };
+const ALONG = { from: 1.75, stands: HOLE.x + 0.24, out: FRONT + 0.2 };
+/** What he gets hold of: the edge on his side, which stands out a little. */
+const EDGE = new THREE.Vector3(HOLE.x + BLOCK.side / 2 - 0.03, CELL.y - 0.06, IN + BLOCK.depth / 2 + 0.05);
 
+const hole = (x: number, y: number) => new THREE.Path([[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, b]) => new THREE.Vector2(x + (a! * CELL.side) / 2, y + (b! * CELL.side) / 2)));
 const triangleShape = () => {
   const shape = new THREE.Shape();
   for (let i = 0; i < 3; i++) {
@@ -66,7 +71,7 @@ export const roundBlock = (): Promise<THREE.Group> => {
   const bench = new Workbench("round").add("paint", put(lathed(ROUND, ROUND, depth, 48, 0.018), 0, 0, 0, { tilt: Math.PI / 2 }), PAINT.red, 0.5);
   return face(bench, [0], { size: 0.068, y: 0.045, z: depth / 2 }).glue();
 };
-const triangle = () => face(new Workbench("triangle").add("paint", put(cutOut(triangleShape(), 0.15, 0.014), 0, 0, -0.075), PAINT.yellow, 0.5), [-0.042, 0.042], { size: 0.027, y: -0.012, z: 0.075 }).glue();
+const triangle = () => face(new Workbench("triangle").add("paint", put(cutOut(triangleShape(), 0.15, 0.014), 0, 0, -0.075), PAINT.yellow, 0.5), [-0.034, 0.034], { size: 0.028, y: 0.012, z: 0.075 }).glue();
 
 interface Shape {
   id: ShapeId;
@@ -100,16 +105,15 @@ export class ShapeSorter extends Machine {
   static async load(sounds: MachineSounds, isCalm = false): Promise<ShapeSorter> {
     const wall = new Workbench("intelligence test");
     const shape = roundedShape(BOARD.width, BOARD.height, 0.05);
-    for (let i = 0; i < CELLS; i++) {
-      const [x, y, half] = [cellX(i), CELL.y - BOARD.height / 2, CELL.side / 2];
-      shape.holes.push(new THREE.Path([[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, b]) => new THREE.Vector2(x + a! * half, y + b! * half))));
-    }
+    for (let i = 0; i < CELLS; i++) shape.holes.push(hole(cellX(i), CELL.y - BOARD.height / 2));
     wall.add("paint", put(cutOut(shape, BOARD.depth, 0.01), 0, BOARD.height / 2, BOARD.z - BOARD.depth / 2), PAINT.cream, 0.6);
     // What is behind the hole is dark, and as far away as the block is deep.
     wall.add("matt", put(board(BOARD.width - 0.06, 0.48, 0.02, 0.004), 0, CELL.y, IN - BLOCK.depth / 2 - 0.02), "#2a1a14");
     for (const side of [-1, 1]) wall.add("paint", put(board(0.05, 0.48, 0.12, 0.008), side * (BOARD.width / 2 - 0.05), CELL.y, IN - 0.02), PAINT.navy, 0.4);
-    for (const up of [-1, 1]) wall.add("paint", put(board(CELL.side + 0.1, BLOCK.wall, 0.03, 0.008), HOLE.x, CELL.y + up * (CELL.side / 2 + BLOCK.wall / 2 + 0.004), FRONT + 0.004), PAINT.orange, 0.4);
-    for (const side of [-1, 1]) wall.add("paint", put(board(BLOCK.wall, CELL.side + 0.02, 0.03, 0.008), HOLE.x + side * (CELL.side / 2 + BLOCK.wall / 2 + 0.004), CELL.y, FRONT + 0.004), PAINT.orange, 0.4);
+    // The hole has a frame in the colour of what goes into it.
+    const frame = roundedShape(CELL.side + FRAME * 2, CELL.side + FRAME * 2, 0.02);
+    frame.holes.push(hole(0, 0));
+    wall.add("paint", put(cutOut(frame, 0.026, 0.006), HOLE.x, CELL.y, FRONT - 0.004), PAINT.orange, 0.3);
     for (const side of [-1, 1]) wall.add("paint", put(board(0.12, 0.09, 0.34, 0.02), side * 0.74, 0.045, BOARD.z), PAINT.navy, 0.5);
     const [made, rat, jury, old, ...shapes] = await Promise.all([wall.glue(), place("street_rat", { scale: RAT_SCALE }), Jury.load(JURY, isCalm), Promise.all(OLD.map(square)), square(PAINT.orange), triangle(), roundBlock()]);
     return new ShapeSorter(sounds, isCalm, { wall: made, rat, jury, old, square: shapes[0], triangle: shapes[1], round: shapes[2] });
@@ -131,6 +135,7 @@ export class ShapeSorter extends Machine {
     if (!box.isEmpty()) rat.position.set(0, -(box.min.y + box.max.y) / 2, -box.max.z);
     this.rat = this.moving(new THREE.Group().add(rat));
     this.rat.visible = false;
+    this.rat.rotation.set(0, -Math.PI / 2, 0, "YXZ");
     rat.traverse((node) => {
       if (!(node instanceof THREE.Mesh)) return;
       const material = (node.material as THREE.MeshStandardMaterial).clone();
@@ -140,7 +145,7 @@ export class ShapeSorter extends Machine {
 
     this.bulbs = new THREE.InstancedMesh(new THREE.SphereGeometry(0.017, 14, 10), new THREE.MeshBasicMaterial(), BULBS);
     const matrix = new THREE.Matrix4();
-    for (let i = 0; i < BULBS; i++) this.bulbs.setMatrixAt(i, matrix.makeTranslation(this.alongAt((i + 0.5) / BULBS), CELL.y - CELL.side / 2 - 0.066, FRONT + 0.012));
+    for (let i = 0; i < BULBS; i++) this.bulbs.setMatrixAt(i, matrix.makeTranslation(this.alongAt((i + 0.5) / BULBS), CELL.y + CELL.side / 2 + 0.068, FRONT + 0.012));
     this.bulbs.frustumCulled = false;
     this.group.add(this.bulbs);
     this.glow(0);
@@ -306,8 +311,8 @@ export class ShapeSorter extends Machine {
     if (at(stuck + 0.4)) this.sounds.creak(0.5);
     // The corner goes in as far as it can, and it hangs there and looks at everybody.
     const hangs = Math.sin((since - stuck) * 17) * 0.05 * Math.exp(-Math.max(0, since - stuck) * 3) * sway * poke;
-    object.position.set(HOLE.x, HOLE.y + poke * 0.015 - slips * 0.12, BEFORE + slips * 0.05);
-    object.quaternion.copy(turned(0, 0, lean)).premultiply(turned(poke * 1.02 + hangs, 0, 0));
+    object.position.set(HOLE.x, HOLE.y + poke * 0.05 - slips * 0.12, BEFORE - poke * 0.05 + slips * 0.1);
+    object.quaternion.copy(turned(0, 0, lean)).premultiply(turned(poke * 0.62 + hangs, 0, 0));
     if (at(falls)) this.sounds.pop(0.8);
     if (at(over)) this.giveUp("triangle");
   }
@@ -346,11 +351,11 @@ export class ShapeSorter extends Machine {
     const holds = smoothstep(RAT.there, RAT.pulls, since) * (1 - smoothstep(RAT.letsGo, RAT.lands, since));
     const pulls = smoothstep(RAT.pulls, RAT.pulls + 0.45, since) * (1 - smoothstep(RAT.letsGo, RAT.lands, since));
     const runs = isRunning ? Math.abs(Math.sin(since * 24)) * 0.02 * sway : 0;
-    rat.position.set(ALONG.from + (ALONG.stands - ALONG.from) * (inward - outward), floor + runs + holds * (CELL.y - 0.1 - floor), ALONG.out + (IN + BLOCK.depth / 2 + 0.01 - ALONG.out) * holds);
-    rat.rotation.y = approach(rat.rotation.y, since < RAT.there ? -Math.PI / 2 : since < RAT.leaves ? Math.PI : Math.PI / 2, 14, dt);
+    rat.position.set(ALONG.from + (ALONG.stands - ALONG.from) * (inward - outward), floor + runs, ALONG.out).lerp(EDGE, holds);
+    rat.rotation.y = approach(rat.rotation.y, since < RAT.leaves ? -Math.PI / 2 : Math.PI / 2, 14, dt);
     // Level with the ground, and then some.
-    rat.rotation.x = holds * -0.95 + pulls * (1.25 + Math.sin(since * 15) * 0.1 * sway);
-    rat.rotation.z = pulls * Math.sin(since * 11) * 0.12 * sway;
+    rat.rotation.x = holds * -1.15 + pulls * (1.2 + Math.sin(since * 13) * 0.12 * sway);
+    rat.rotation.z = pulls * Math.sin(since * 11) * 0.2 * sway;
     this.ratBody.scale.z = RAT_SCALE * (1 + pulls * 0.22);
     if (at(RAT.comes + 0.1)) this.sounds.squeak(1.6);
     if (at(RAT.pulls)) this.sounds.creak(1.2);

@@ -1,7 +1,8 @@
 import * as THREE from "three";
 import { FORKS } from "../../collapse/forks.ts";
-import { clamp } from "../../engine/math.ts";
+import { approach, clamp } from "../../engine/math.ts";
 import { markMoving } from "../../engine/raytrace-surface.ts";
+import { posed } from "../../life/bodies.ts";
 import type { Ride } from "../../ride/ride.ts";
 import { TEMPTED } from "../../story/collapse-lines.ts";
 import type { Piece } from "../../world/tunnel.ts";
@@ -13,8 +14,12 @@ const STANDS = { hall: FORKS.robot.hall, into: 6.4, side: 1, x: 1.5 } as const;
 /** A cloth from wall to wall. The nearer edge is sewn on, and the peg holds up the other one. */
 const CLOTH = { width: 4.7, long: 2.7, y: 2.72, from: 1.05 };
 const PEG = { x: 0.42, y: CLOTH.y - 0.06 };
-/** Where the track goes away from, and how fast. */
-const REELS = { ahead: 1.2, metresPerSecond: 34 };
+/** Metres in front of the wagon that there is room for it to hang. */
+const CLEARS = 1.45;
+/** Where the track goes away from, how fast, and how much of it there is: the end has to be seen to come. The last metres of the way are up into the pipe. */
+const REELS = { ahead: 1.2, metresPerSecond: 34, metres: 26, rises: 4.5 };
+/** From the middle of the track to the mouth of the pipe. */
+const TO_PIPE = { x: 2, y: 1.3, z: -1 };
 
 /** A robot who can hold that for you. */
 class Robot extends Temptation {
@@ -58,6 +63,9 @@ class Robot extends Temptation {
   protected fall(_since: number, dt: number): void {
     const { robot, ride, cloth } = this;
     const { wagon, tip } = ride.cart;
+    robot.staysBack = approach(robot.staysBack, Math.max(0, this.at.z + CLOTH.from + CLEARS - ride.z), 3, dt);
+    cloth.position.z = this.at.z + CLOTH.from - robot.staysBack;
+    this.peg.position.z = cloth.position.z - CLOTH.long;
     if (robot.hasTaken("lamp")) {
       // Its light stays where it is, at nothing: with one light fewer, every shader would be compiled again.
       for (const part of wagon.lamp.children) part.visible = part instanceof THREE.Light;
@@ -90,12 +98,20 @@ class Robot extends Temptation {
   }
 }
 const moved = new THREE.Matrix4();
-/** The track goes into the pipe like a noodle. */
+/** The track goes into the pipe like a noodle, a plank at a time. */
 const takeApart = ({ from, reeled }: { from: number; reeled: number }) => (matrix: THREE.Matrix4, piece: Piece): THREE.Matrix4 => {
-  const { elements } = matrix;
-  if (piece !== "track" || elements[14]! > from) return matrix;
-  moved.copy(matrix).elements[14] = elements[14]! + reeled;
-  return moved.elements[14]! > from ? NOWHERE : moved;
+  const away = from - matrix.elements[14]!;
+  if (piece !== "track" || away < 0) return matrix;
+  const left = away - reeled;
+  if (left < 0 || away > REELS.metres) return NOWHERE;
+  // Whatever lay close by already has to set off from the floor as well.
+  const up = clamp(1 - left / REELS.rises, 0, 1) ** 2 * Math.min(1, reeled / REELS.rises);
+  moved.copy(matrix).multiply(posed(new THREE.Matrix4(), 0, 0, 0, { tilt: -up * 0.8, size: 1 - up * 0.7 }));
+  const { elements } = moved;
+  elements[12]! += up * TO_PIPE.x;
+  elements[13]! += up * TO_PIPE.y;
+  elements[14] = from - left + up * TO_PIPE.z;
+  return moved;
 };
 const NOWHERE = new THREE.Matrix4().makeScale(0, 0, 0);
 

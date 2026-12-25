@@ -31,7 +31,7 @@ try {
   const ids = await page.evaluate(() => window.gallery.CARDS.map(({ id }) => id));
   await mkdir(FOLDER, { recursive: true });
   const pictures = [
-    ...ids.map((id) => ({ id: id as string, draw: () => page.evaluate(([card, printed]) => window.gallery.drawCard(card, "wide", { score: null, address: printed }).toDataURL("image/png"), [id, PRINTED] as const) })),
+    ...ids.map((id) => ({ id: id as string, draw: () => page.evaluate((card) => window.gallery.pictureOf(card).toDataURL("image/png"), id) })),
     { id: "today", draw: () => page.evaluate((printed) => window.gallery.drawTodaysBox({ today: null, marks: [], address: printed }).toDataURL("image/png"), PRINTED) },
   ];
   for (const { id, draw } of pictures) {

@@ -26,6 +26,7 @@ const TRACK_Z = 0.0;
 const FUNNEL = { x: 0.24, y: 1.17, radius: 0.19, neck: 0.085 };
 /** Which way each slope goes, from the highest to the lowest. The last one ends over the bell. */
 const SLOPES = [{ from: [0.27, 1.0], to: [-0.23, 0.9] }, { from: [-0.27, 0.78], to: [0.23, 0.68] }, { from: [0.27, 0.56], to: [-0.38, 0.45] }] as const;
+const SLOPE_PAINT = [PAINT.yellow, PAINT.teal, PAINT.orange] as const;
 const BELL = new THREE.Vector3(-0.55, 0.12, 0.02);
 const BELL_TOP = BELL.y + 0.155;
 /** Where the ball waits. */
@@ -142,12 +143,12 @@ export class MarbleTower extends Machine {
       const long = Math.hypot(dx, dy) + (i === 2 ? 0.06 : 0.12);
       const at = { lean: Math.atan2(dy, dx) + (dx < 0 ? Math.PI : 0) };
       const [x, y] = [(from[0] + to[0]) / 2 + (i === 2 ? 0.03 : 0), (from[1] + to[1]) / 2 - BALL - 0.012];
-      body.add("paint", put(board(long, 0.024, 0.16, 0.008), x, y, TRACK_Z, at), [PAINT.yellow, PAINT.teal, PAINT.orange][i]!, 0.5);
-      for (const side of [-1, 1]) body.add("paint", put(board(long, 0.05, 0.016, 0.006), x, y + 0.018, TRACK_Z + side * 0.082, at), PAINT.cream, 0.4);
+      body.add("paint", put(board(long, 0.024, 0.16, 0.008), x, y, TRACK_Z, at), SLOPE_PAINT[i]!, 0.5);
+      for (const side of [-1, 1]) body.add("paint", put(board(long, 0.05, 0.016, 0.006), x, y + 0.018, TRACK_Z + side * 0.082, at), SLOPE_PAINT[i]!, 0.4);
       // What turns it round at the end.
       if (i < 2) body.add("paint", put(board(0.022, 0.17, 0.17, 0.008), to[0] + Math.sign(dx) * 0.115, to[1] - 0.05, TRACK_Z), PAINT.cream, 0.4);
     }
-    const outline = [[FUNNEL.neck, -0.1], [FUNNEL.neck, -0.06], [FUNNEL.radius, 0.03], [FUNNEL.radius + 0.012, 0.03], [FUNNEL.neck + 0.014, -0.07], [FUNNEL.neck + 0.014, -0.1], [FUNNEL.neck, -0.1]].map(([x, y]) => new THREE.Vector2(x, y));
+    const outline = [[FUNNEL.neck, -0.1], [FUNNEL.neck, -0.06], [FUNNEL.radius, 0.03], [FUNNEL.radius + 0.012, 0.03], [FUNNEL.neck + 0.014, -0.07], [FUNNEL.neck + 0.014, -0.1], [FUNNEL.neck, -0.1]].map(([x, y]) => new THREE.Vector2(x, y)).reverse();
     body.add("paint", put(plain(new THREE.LatheGeometry(outline, 40)), FUNNEL.x, FUNNEL.y, TRACK_Z), PAINT.red, 0.3).add("paint", put(board(0.05, 0.1, 0.12, 0.01), 0.27, FUNNEL.y - 0.07, z + 0.03), PAINT.navy, 0.5);
 
     const eyes = new Workbench("obedient eyes");

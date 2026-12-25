@@ -19,15 +19,15 @@ const smile = (sheet: Sheet, x: number, y: number, wide: number, width = 8, colo
 
 /** The duck's face, seen from the front, the way it comes out in seven rows of seven. */
 const SQUARES = [
-  "..yyyy.",
+  ".yyyyy.",
   "yyyyyyy",
-  "ykwywky",
+  "ywkywky",
   "ykkykky",
-  "yyooooy",
-  "pyrrryp",
+  "pyoooyp",
+  "yyyoyyy",
   ".yyyyy.",
 ] as const;
-const SQUARE_COLORS: Record<string, Color> = { y: "yellow", k: "black", w: "white", o: "orange", r: "red", p: "pink" };
+const SQUARE_COLORS: Record<string, Color> = { y: "yellow", k: "black", w: "white", o: "orange", p: "pink" };
 /** The one that has come off. */
 export const LOOSE_SQUARE: Color = "yellow";
 
@@ -73,6 +73,8 @@ export const MASK_PICTURES: Record<Exclude<MaskId, "me">, (sheet: Sheet) => void
     sheet.shape([[-92, -72], [-112, -10], [-100, 66], [-62, 98], [62, 98], [102, 64], [112, -12], [92, -72]], "orange", { edge: "brown", press: 0.8, width: 12, isLoose: false });
     sheet.box(-104, -104, 208, 36, "tan", { edge: "brown", press: 0.8, width: 11 });
     sheet.shape([[-100, -72], [98, -74], [96, -30], [72, -26], [66, 16], [48, 18], [42, -30], [4, -36], [-16, -30], [-24, -8], [-40, -8], [-48, -34], [-96, -34]], "yellow", { edge: "yellow", press: 1, width: 8, isLoose: false });
+    // It was for something else first.
+    sheet.write("jam", -84, -74, 33, "purple", { press: 1 }).line([[-88, -82], [-34, -88]], "red", 6, 1).write("honey", -18, -74, 36, "red", { press: 1 });
     eyes(sheet, 0, 14, 40, 22);
     smile(sheet, 0, 52, 22, 9);
     rosy(sheet, 0, 46, 66, 13);
@@ -104,7 +106,7 @@ export const MASK_PICTURES: Record<Exclude<MaskId, "me">, (sheet: Sheet) => void
     }
     sheet.ball(0, -6, 98, 90, "white", { edge: "pencil", press: 1, width: 12, isLoose: false });
     sheet.shape([[18, -88], [72, -66], [90, -12], [52, 4], [22, -28]], "brown", { edge: "brown", press: 0.7, width: 6 });
-    sheet.ball(0, 48, 62, 40, "pink", { edge: "red", press: 0.9, width: 10, isLoose: false }).dot(-22, 40, 8, "red").dot(22, 40, 8, "red");
+    sheet.ball(0, 48, 62, 40, "pink", { edge: "brown", press: 0.9, width: 8, isLoose: false }).dot(-22, 34, 8, "brown").dot(22, 34, 8, "brown");
     eyes(sheet, 0, -26, 40, 21);
     for (const side of [-1, 1]) for (const i of [0, 1]) sheet.line([[side * (52 + i * 10), -44 + i * 10], [side * (64 + i * 12), -60 + i * 14]], "black", 6);
   },
@@ -153,7 +155,7 @@ export function childWearing(sheet: Sheet, id: MaskId, x: number, foot: number, 
 export function duckWearing(sheet: Sheet, id: Exclude<MaskId, "me">, x: number, y: number, size: number, way: 1 | -1 = 1): void {
   duck(sheet, x, y, size, { way });
   const [hx, hy] = [x - size * 0.62 * way, y - size * 0.62];
-  mask(sheet, id, hx, hy, size * (id === "horn" ? 0.5 : 0.62));
+  mask(sheet, id, hx, hy - (id === "horn" ? size * 0.26 : 0), size * (id === "horn" ? 0.5 : 0.62));
   if (id === "horn") return;
   sheet.sides([[hx - way * size * 0.42, hy + size * 0.02], [hx - way * size * 1.02, hy + size * 0.2], [hx - way * size * 0.4, hy + size * 0.36]], "orange", { edge: "red", width: Math.max(4, size * 0.06), press: 1 });
 }

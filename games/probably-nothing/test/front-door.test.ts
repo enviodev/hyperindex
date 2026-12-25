@@ -5,7 +5,7 @@ import { join } from "node:path";
 import * as THREE from "three";
 import { build } from "vite";
 import { afterAll, describe, expect, it, vi } from "vitest";
-import { viewAt } from "../src/cabin/out-of-glass.ts";
+import { OutOfGlass, viewAt } from "../src/cabin/out-of-glass.ts";
 import { CARDS } from "../src/collapse/cards.ts";
 import { layoutOf, makerSpot, type Spot } from "../src/desktop/layout.ts";
 import { countOf, DESKTOP, ENTRANCES, PAPERS, SLOW, STEP_WORDS, STEPS, welcomeBack } from "../src/story/desktop-words.ts";
@@ -13,6 +13,7 @@ import { entranceFrom } from "../src/together/front-door.ts";
 import { linkToToday } from "../src/together/todays-link.ts";
 import { lastTime, SAVE_KEY } from "../src/together/last-time.ts";
 import { pageHead } from "../src/together/page-head.ts";
+import type { Screen } from "../src/world/screen.ts";
 
 const folder = mkdtempSync(join(tmpdir(), "front-door-"));
 afterAll(() => rmSync(folder, { recursive: true }));
@@ -118,6 +119,27 @@ describe("the desktop", () => {
     });
     // The glass is not quite 4 to 3.
     expect(off.filter((share) => share > 0.004)).toEqual([]);
+  });
+
+  it("goes out of the glass in time, and a machine that stops to think doesn't lose the way", () => {
+    vi.stubGlobal("innerWidth", 1280).stubGlobal("innerHeight", 720);
+    const clock = vi.spyOn(performance, "now");
+    const screen = { flat: 0, mesh: new THREE.Mesh() };
+    const wayOf = (moments: number[]) => {
+      const opacities: number[] = [];
+      const out = new OutOfGlass(screen as unknown as Screen, { width: 0.4454, height: 0.3349 });
+      void out.go(2.6, (_, opacity) => opacities.push(opacity));
+      const shares = moments.map((moment) => {
+        clock.mockReturnValue(moment * 1000);
+        out.move(new THREE.PerspectiveCamera(70, 1280 / 720, 0.03, 10), { position: new THREE.Vector3(0, 0.4, 2), quaternion: new THREE.Quaternion(), fov: 70 });
+        return Math.round(out.share * 100) / 100;
+      });
+      return { shares, opacities: opacities.map((opacity) => Math.round(opacity * 100) / 100), flat: screen.flat };
+    };
+    const ways = { quick: wayOf(Array.from({ length: 28 }, (_, i) => 5 + i / 10)), stuck: wayOf([5, 9, 9.1]) };
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    expect({ starts: ways.quick.shares[0], covers: ways.quick.opacities[0], isGoneAt: ways.quick.opacities.indexOf(0), ends: ways.quick.shares.at(-1), flat: ways.quick.flat, stuck: ways.stuck.shares }).toEqual({ starts: 0, covers: 1, isGoneAt: 6, ends: 1, flat: 0, stuck: [0, 0.1, 0.13] });
   });
 
   it("is written short and plain, and asks for nothing", () => {

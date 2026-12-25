@@ -1,6 +1,5 @@
 import * as THREE from "three";
 import { Random } from "../engine/math.ts";
-import { litByHalls } from "../world/hall-light.ts";
 import { toySurface } from "../world/toys.ts";
 
 const KNOTS = 8;
@@ -59,7 +58,6 @@ export class Mane {
       return { ...lock, sleek, tangle, tangled: 1, knots: tangle.map((knot) => knot.clone()), before: tangle.map((knot) => knot.clone()) };
     });
     const material = toySurface("knit", { fuzz: 0.7 });
-    litByHalls(material);
     this.mesh = new THREE.Mesh(this.weave(), material);
     this.mesh.castShadow = this.mesh.receiveShadow = true;
     // It never keeps still for long enough to measure it.

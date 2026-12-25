@@ -57,6 +57,12 @@ function distanceTo(lump: Lump): Distance {
   const back = new THREE.Matrix4().makeRotationY(turn).multiply(new THREE.Matrix4().makeRotationZ(lean)).multiply(new THREE.Matrix4().makeRotationX(tilt)).setPosition(...lump.at).invert();
   const [local, power] = [new THREE.Vector3(), 2 + boxy * 6];
   const least = Math.min(x, y, z);
+  // Most are eggs, and powers are slow.
+  if (boxy === 0) return (point) => {
+    local.copy(point).applyMatrix4(back);
+    const reach = Math.hypot(local.x / x, local.y / y, local.z / z);
+    return reach < 1e-3 ? -least : ((reach - 1) * reach) / Math.hypot(local.x / (x * x), local.y / (y * y), local.z / (z * z));
+  };
   return (point) => {
     local.copy(point).applyMatrix4(back);
     const [a, b, c] = [Math.abs(local.x / x), Math.abs(local.y / y), Math.abs(local.z / z)];
@@ -93,9 +99,13 @@ export class SoftBody {
     return nearest;
   }
   out(point: THREE.Vector3): THREE.Vector3 {
-    const [step, probe] = [8e-4, new THREE.Vector3()];
-    const slope = (x: number, y: number, z: number) => this.distance(probe.set(point.x + x, point.y + y, point.z + z)) - this.distance(probe.set(point.x - x, point.y - y, point.z - z));
-    return new THREE.Vector3(slope(step, 0, 0), slope(0, step, 0), slope(0, 0, step)).normalize();
+    // Four corners of a cube say as much as its six sides.
+    const [slope, probe] = [new THREE.Vector3(), new THREE.Vector3()];
+    for (const [x, y, z] of [[1, -1, -1], [-1, -1, 1], [-1, 1, -1], [1, 1, 1]] as const) {
+      const far = this.distance(probe.set(point.x + x * 8e-4, point.y + y * 8e-4, point.z + z * 8e-4));
+      slope.set(slope.x + x * far, slope.y + y * far, slope.z + z * far);
+    }
+    return slope.normalize();
   }
   /** Where somebody coming from far off in this direction touches it. */
   touch(through: Where, from: Where = [0, 0, 1]): Spot {

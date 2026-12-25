@@ -35,13 +35,16 @@ interface Hanging extends PaperTag {
   /** Seconds since it was hung up. */
   age: number;
 }
+/** Seconds that new tags can't be pressed, or somebody presses what has just come where something else was. */
+const DEAF_FOR = 0.25;
 const LETTER = 0.43;
 /** One line, or two if the letters get much bigger that way. */
 export function linesFor(text: string, { width, height, letters }: Pick<TagPlace, "width" | "height" | "letters">): { lines: string[]; size: number } {
   const words = text.split(" ");
   const sizeOf = (lines: string[]) => Math.min(letters, (height * 0.8) / lines.length / 1.16, ...lines.map((line) => (width * 0.86) / (line.length * LETTER)));
   const ways = [[text], ...words.slice(1).map((_, i) => [words.slice(0, i + 1).join(" "), words.slice(i + 1).join(" ")])].map((lines) => ({ lines, size: sizeOf(lines) }));
-  return ways.reduce((best, way) => (way.size > best.size * 1.15 ? way : best));
+  const longest = (way: { lines: string[] }) => Math.max(...way.lines.map((line) => line.length));
+  return ways.reduce((best, way) => (way.size > best.size * 1.15 || (best.lines.length > 1 && way.size >= best.size && longest(way) < longest(best)) ? way : best));
 }
 
 /** Paper tags to press, with a finger, a mouse or by tabbing to them. */
@@ -53,6 +56,7 @@ export class PaperTags {
   private readonly group = new THREE.Group();
   private readonly buttons = document.createElement("div");
   private tags: Hanging[] = [];
+  private hangingFor = 0;
   private pressing: Hanging | null = null;
   private focused: Hanging | null = null;
 
@@ -67,6 +71,7 @@ export class PaperTags {
   hang(tags: readonly PaperTag[]): void {
     const wasFocused = this.focused !== null;
     this.takeDown();
+    this.hangingFor = 0;
     for (const [i, tag] of tags.entries()) {
       const { width, height, x, y } = tag.at;
       const { lines, size } = linesFor(tag.text, tag.at);
@@ -117,7 +122,8 @@ export class PaperTags {
   update(dt: number): void {
     const { input, isStill } = this;
     const under = this.under();
-    if (input.justPressed("press")) this.pressing = under;
+    this.hangingFor += dt;
+    if (input.justPressed("press") && this.hangingFor > DEAF_FOR) this.pressing = under;
     const isLetGo = input.justReleased("press") && !input.wasInterrupted;
     const pressed = isLetGo && this.pressing === under ? this.pressing : null;
     const lit = this.focused ?? (input.byTouch && !this.pressing ? null : under);

@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { HALL_LENGTH } from "./hall-light.ts";
 
@@ -101,17 +102,18 @@ export function floorGeometry(rough: number, width = HALF_WIDTH * 2 + 0.6, lengt
   return geometry;
 }
 
-/** A beam, textured by its own size so the grain never stretches. */
+/** A beam with round corners, textured by its own size so the grain never stretches. */
 export function beam(width: number, height: number, depth: number, x = 0, y = 0, z = 0, metres = 1.6): THREE.BufferGeometry {
-  const geometry = new THREE.BoxGeometry(width, height, depth).toNonIndexed();
+  const geometry = new RoundedBoxGeometry(width, height, depth, 1, Math.min(width, height, depth) * 0.14);
+  geometry.clearGroups();
   const position = geometry.getAttribute("position") as THREE.BufferAttribute;
-  const normal = geometry.getAttribute("normal") as THREE.BufferAttribute;
   const uv = geometry.getAttribute("uv") as THREE.BufferAttribute;
   const longest = Math.max(width, height, depth);
+  // It is made of six sides, one after the other: two across x, two across y and two across z.
+  const perSide = position.count / 6;
   for (let i = 0; i < position.count; i++) {
     const p = [position.getX(i), position.getY(i), position.getZ(i)] as const;
-    const n = [Math.abs(normal.getX(i)), Math.abs(normal.getY(i)), Math.abs(normal.getZ(i))] as const;
-    const [a, b] = n[0] > 0.5 ? [1, 2] : n[1] > 0.5 ? [0, 2] : [0, 1];
+    const [a, b] = ([[1, 2], [0, 2], [0, 1]] as const)[Math.floor(i / perSide / 2)]!;
     const sizes = [width, height, depth];
     // The grain runs along the length.
     const [u, v] = sizes[a!] === longest ? [p[b!]!, p[a!]!] : [p[a!]!, p[b!]!];

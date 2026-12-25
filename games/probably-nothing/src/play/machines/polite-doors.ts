@@ -18,6 +18,8 @@ const OPEN = -0.15;
 const ROWS = 4;
 const ROOF = { y: DOOR.height + 0.03, width: STANDS * 2 + 0.3 };
 const COLORS = [PAINT.red, PAINT.teal, PAINT.yellow, PAINT.pink, PAINT.blue, PAINT.green, PAINT.orange, PAINT.cream];
+/** Where they hold up what they say: nearer the line than they are, or the clock would be in front of it. */
+const SAYS_AT = 0.8;
 /** Seconds at which each door lets go of its lock. Every one is a little quicker than the last. */
 const OPENS = [0.75, 1.15, 1.48, 1.75, 1.97, 2.15, 2.3, 2.42] as const;
 const SWINGS = 0.42;
@@ -26,7 +28,7 @@ const WHEN = { falls: 3.05, landed: 3.6 } as const;
 const GRAVITY = 9.8;
 const IN_THE_DARK = new THREE.Color("#130f14");
 
-const says = (text: string): Notice => ({ lines: [{ text, size: 190 }], width: 0.95, height: 0.27, paper: "#fff4d8", ink: "#31508a", frame: "#c93c2c" });
+const says = (text: string): Notice => ({ lines: [{ text, size: 190 }], width: 1.05, height: 0.3, paper: "#fff4d8", ink: "#31508a", frame: "#c93c2c" });
 const AFTER_YOU = says("AFTER YOU");
 const NO_AFTER_YOU = says("NO, AFTER YOU");
 const SORRY = says("SORRY");
@@ -57,6 +59,11 @@ export class PoliteDoors {
   /** How far everything overhead has come down, in metres. */
   get dropped(): number {
     return (GRAVITY / 2) * Math.max(0, this.before - WHEN.falls) ** 2;
+  }
+
+  /** 0 to 1, how many of them are open. */
+  get opened(): number {
+    return smoothstep(OPENS[0], OPENS.at(-1)!, this.before);
   }
 
   /** `since` is null as long as they are locked. `eye` is where somebody sits and looks at them, in metres from the first row. */
@@ -98,7 +105,7 @@ export class PoliteDoors {
     this.doors.add(leaf, this.color.set(COLORS[i]!));
     const isSorry = now > WHEN.falls - 0.32;
     const shows = isSorry ? 1 : smoothstep(0, 0.15, age) * (1 - smoothstep(0.75, 0.9, age));
-    if (shows > 0) this.notices.show(isSorry ? SORRY : i % 2 ? NO_AFTER_YOU : AFTER_YOU, posed(new THREE.Matrix4(), side * (STANDS - 0.62), 1.5 - bows * 0.7, z + 0.42, { tilt: bows, size: shows }));
+    if (shows > 0) this.notices.show(isSorry ? SORRY : i % 2 ? NO_AFTER_YOU : AFTER_YOU, posed(new THREE.Matrix4(), side * SAYS_AT, 1.5 - bows * 0.7, z + 0.42, { tilt: bows, size: shows }));
     const falls = Math.max(0, age + 0.12);
     const y = Math.max(0.12, 1.02 - (GRAVITY / 2) * falls * falls);
     const lock = age < -0.12 ? leaf.multiply(posed(new THREE.Matrix4(), -side * 0.3, 1.02, DOOR.thick / 2 + 0.03)) : posed(new THREE.Matrix4(), side * (STANDS - 0.1 - Math.min(falls, 0.5) * 0.5), y, z + DOOR.width * 0.35, { tilt: Math.min(falls * 5, Math.PI / 2), turn: (-side * Math.PI) / 2 });

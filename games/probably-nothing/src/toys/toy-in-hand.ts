@@ -34,9 +34,9 @@ const KEYS = { turn: 2.6, tilt: 1.9 };
 
 export interface HandLayout {
   shape: CardShape;
-  /** `size` is of a toy that fills its budget. */
-  alone: Spot & { size: number };
-  beside: Spot & { size: number };
+  /** `size` is of a toy as high as `TOY_SIZE`, and `room` how far one may reach from there. */
+  alone: Spot & { size: number; room: number };
+  beside: Spot & { size: number; room: number };
   card: Spot & { width: number };
   tagsAlone: readonly TagPlace[];
   tagsBeside: readonly TagPlace[];
@@ -53,7 +53,7 @@ export function handLayout(aspect: number): HandLayout {
       { x: wide * 0.245, y: y - 0.082, width: wide * 0.47, height: 0.066, letters: 0.032 },
     ];
     return {
-      shape: "tall", alone: { x: 0, y: 0.08, size: Math.min(0.52, aspect * 0.92) }, beside: { x: 0, y: 0.408, size: 0.17 }, card: { x: 0, y: 0, width },
+      shape: "tall", alone: { x: 0, y: 0.08, size: Math.min(0.52, aspect * 0.92), room: aspect * 0.55 }, beside: { x: 0, y: 0.408, size: 0.17, room: 0.095 }, card: { x: 0, y: 0, width },
       tagsAlone: [...row(-0.345), { x: 0, y: -0.26, width: wide * 0.62, height: 0.066, letters: 0.032 }], tagsBeside: row(-0.375),
     };
   }
@@ -62,10 +62,10 @@ export function handLayout(aspect: number): HandLayout {
   const left = -aspect / 2 + (aspect - width - 0.03) / 2;
   const each = Math.min(0.42, (aspect * 0.94) / 3 - 0.02);
   return {
-    shape: "wide", alone: { x: 0, y: 0.075, size: 0.66 }, beside: { x: left, y: 0.04, size: Math.min((aspect - width) * 0.9, 0.5) }, card: { x: right, y: 0.09, width },
+    shape: "wide", alone: { x: 0, y: 0.085, size: 0.66, room: 0.44 }, beside: { x: left, y: 0.04, size: Math.min((aspect - width) * 0.9, 0.5), room: (aspect - width) * 0.55 }, card: { x: right, y: 0.09, width },
     tagsAlone: [
-      { x: 0, y: -0.415, width: each, height: 0.088, letters: 0.05 }, { x: -each - 0.02, y: -0.415, width: each * 0.84, height: 0.074, letters: 0.038 }, { x: each + 0.02, y: -0.415, width: each * 0.84, height: 0.074, letters: 0.038 },
-      { x: 0, y: -0.322, width: each * 0.9, height: 0.074, letters: 0.038 },
+      { x: 0, y: -0.415, width: each, height: 0.088, letters: 0.05 }, { x: -each - 0.02, y: -0.415, width: each * 0.84, height: 0.074, letters: 0.044 }, { x: each + 0.02, y: -0.415, width: each * 0.84, height: 0.074, letters: 0.044 },
+      { x: 0, y: -0.322, width: each * 0.9, height: 0.074, letters: 0.042 },
     ],
     tagsBeside: [-0.34, 0.01, 0.345].map((x, i) => ({ x: right + x * width, y: -0.33, width: width * 0.32, height: i ? 0.074 : 0.084, letters: i ? 0.034 : 0.044 })),
   };
@@ -175,7 +175,7 @@ export class ToyInHand {
     else this.brushPast(1.4);
     this.hangTags();
   }
-  private askForCard(): void {
+  askForCard(): void {
     this.wantsCard = true;
     this.drawing ??= this.drawTheCard();
     if (this.shown) this.slideOut();
@@ -229,7 +229,9 @@ export class ToyInHand {
   private get spot(): Spot & { size: number } {
     const { alone, beside } = this.layout;
     const t = this.isStill ? Number(this.outFor > 0) : smoothstep(0, 1, this.outFor / SECONDS.card);
-    return { x: alone.x + (beside.x - alone.x) * t, y: alone.y + (beside.y - alone.y) * t, size: alone.size + (beside.size - alone.size) * t };
+    // Some of them have a horn, or a leg that is let down.
+    const [from, to] = [alone, beside].map(({ size, room }) => Math.min(size, (room * TOY_SIZE) / this.reach)) as [number, number];
+    return { x: alone.x + (beside.x - alone.x) * t, y: alone.y + (beside.y - alone.y) * t, size: from + (to - from) * t };
   }
   private isOnIt({ x, y }: Spot): boolean {
     const { spot } = this;
@@ -421,12 +423,12 @@ export class ToyInHand {
     if (this.comb) {
       const { pointer } = before;
       const isOver = this.drag?.isOnIt ?? (this.isOnIt(pointer) && !this.holding.input.byTouch && !this.tags.isUnderPointer);
-      const rest = { x: spot.x + spot.size * 0.62, y: spot.y - spot.size * 0.34 };
+      const rest = { x: Math.min(spot.x + spot.size * 0.62, before.aspect / 2 - spot.size * 0.12), y: spot.y - spot.size * 0.34 };
       const goal = isOver ? pointer : rest;
       const share = this.drag ? 1 : 0.35;
       const comb = this.comb;
       comb.visible = away === 0;
-      comb.scale.setScalar(scale * 0.62);
+      comb.scale.setScalar(scale * 0.5);
       comb.position.lerp(new THREE.Vector3(goal.x, goal.y, isOver ? 0.24 : 0.02), share);
       comb.rotation.set(0.35, 0, isOver ? -this.leans * 1.5 : 0.5);
     }

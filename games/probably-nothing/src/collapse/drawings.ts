@@ -1,23 +1,22 @@
 import type { CardId } from "./cards.ts";
-import { arrow, bobbleHat, cat, cloud, cornerSun, dashes, drops, duck, face, ground, hamster, house, person, round, wobbles } from "./drawn-things.ts";
+import { arrow, bobbleHat, burglar, cat, cloud, cornerSun, dashes, drops, duck, face, ground, hamster, house, person, round, wobbles, yam } from "./drawn-things.ts";
 import { Sheet, type Color, type Point } from "./wax.ts";
 
 /** Every picture is this big, in the units of its sheet. */
 export const PICTURE = { width: 680, height: 510 };
 
-type Draw = (sheet: Sheet) => void;
-
-const yam = (sheet: Sheet, x: number, y: number, size: number, color: Color, turn: number, hasFace = false): void => {
-  const [c, s] = [Math.cos(turn), Math.sin(turn)];
-  sheet.shape(([[-1, 0.05], [-0.62, -0.42], [0, -0.5], [0.6, -0.34], [1.06, 0.02], [0.55, 0.4], [-0.1, 0.52], [-0.66, 0.4]] as const).map(([dx, dy]) => [x + (dx * c - dy * s) * size, y + (dx * s + dy * c) * size] as const), color, { edge: round(color), press: 0.8, width: 6, lean: turn - 0.7 });
-  if (hasFace) face(sheet, x, y - size * 0.08, size * 0.5, "pleased");
-  else for (const dx of [-0.35, 0.3]) sheet.line([[x + (dx * c - 0.1 * s) * size, y + (dx * s + 0.1 * c) * size], [x + ((dx + 0.2) * c - 0.1 * s) * size, y + ((dx + 0.2) * s + 0.1 * c) * size]], "brown", 4);
-};
+/** Whatever is in a corner is in that of the paper, which may be larger than the drawing. */
+interface Paper {
+  left: number;
+  top: number;
+  right: number;
+}
+type Draw = (sheet: Sheet, paper: Paper) => void;
 
 const DRAWINGS: Record<CardId, Draw> = {
   /** Everything there is, in a pile, on one small tin with a worried face. */
-  tin: (sheet) => {
-    cornerSun(sheet, 676, 2, 78, "oh");
+  tin: (sheet, { right, top }) => {
+    cornerSun(sheet, right - 4, top + 2, 78, "oh");
     cloud(sheet, 84, 92, 56);
     ground(sheet, 462);
     // The tin, holding it all up.
@@ -54,9 +53,9 @@ const DRAWINGS: Record<CardId, Draw> = {
   },
 
   /** A duck that is half gone, and what did it. */
-  rubber: (sheet) => {
+  rubber: (sheet, { left, top }) => {
     ground(sheet, 440);
-    cornerSun(sheet, 4, 2, 82, "oh");
+    cornerSun(sheet, left + 4, top + 2, 82, "oh");
     house(sheet, 584, 446, 122, { wall: "pink", roof: "red", mood: "worried" });
     for (const x of [470, 505]) sheet.line([[x, 442], [x, 398]], "green", 7).ball(x, 388, 13, 13, x > 500 ? "purple" : "red", { width: 5 });
     duck(sheet, 284, 318, 160, { mood: "worried" });
@@ -170,7 +169,7 @@ const DRAWINGS: Record<CardId, Draw> = {
     sheet.box(596, 238, 72, 88, "white", { press: 1, edge: "red", width: 8 }, 0.08);
     sheet.write("4", 630, 312, 84, "red", { align: "center", tilt: 0.05 });
     for (const [x, y] of [[528, 356], [512, 392]] as const) sheet.write("?", x, y, 38, "pencil");
-    sheet.write("sorry", 540, 496, 34, "blue", { tilt: -0.04 });
+    sheet.write("sorry", 540, 496, 34, "black", { tilt: -0.04 });
   },
 
   /** Everybody there is, waiting, and one man with a stamp. */
@@ -197,7 +196,7 @@ const DRAWINGS: Record<CardId, Draw> = {
     arrow(sheet, [[450, 52], [500, 40], [548, 48]], "blue", 5);
     // The front of it, much bigger, since it's nearer and crosser.
     person(sheet, 80, 470, 158, { top: "pink", hair: "yellow", mood: "worried", arms: [[-0.24, 0.2], [0.3, 0.05]] });
-    sheet.write("Mum", 50, 502, 38, "white", { press: 1 });
+    sheet.box(12, 470, 78, 34, "white", { press: 1, width: 4 }, -0.03).write("Mum", 51, 498, 34, "black", { align: "center", press: 1 });
     duck(sheet, 196, 432, 46, { mood: "worried", way: -1 });
     cat(sheet, 292, 396, 66, "orange", { stripes: true, mood: "worried", tail: -1 });
     // The door, and him.
@@ -240,7 +239,7 @@ const DRAWINGS: Record<CardId, Draw> = {
     // Whoever asked so nicely is just leaving.
     sheet.within(652, 420, 1, () => {
       sheet.line([[10, -78], [2, -40], [-14, -4], [-30, -2]], "black", 9).line([[22, -78], [30, -38], [44, -6]], "black", 9);
-      sheet.shape([[8, -92], [-20, -124], [-6, -176], [40, -190], [60, -90]], "brown", { press: 0.85 });
+      sheet.shape([[8, -92], [-20, -124], [-6, -176], [40, -190], [60, -90]], "brown", { press: 0.85, isLoose: false });
     });
     // Him. His thumb is the point, so it is as big as his head.
     sheet.within(338, 0, 1, () => {
@@ -317,9 +316,7 @@ const DRAWINGS: Record<CardId, Draw> = {
     }
     // They have been, and they are being very quiet about it.
     for (const [i, x] of [470, 552, 634].entries()) {
-      person(sheet, x, 300, 150, { top: "white", hair: "black", mood: "smug", arms: i === 1 ? [[-0.24, 0.02], [0.02, -0.2]] : [[-0.22, -0.32], [0.24, -0.34]], legs: 0.05 });
-      for (const y of [222, 236, 250]) sheet.line([[x - 18 - (y - 222) * 0.2, y], [x + 18 + (y - 222) * 0.2, y - 1]], "black", 6);
-      sheet.line([[x - 30, 176], [x - 14, 184], [x + 12, 184], [x + 30, 175]], "black", 5);
+      burglar(sheet, x, 300, 150, { hat: (["blue", "green", "purple"] as const)[i]!, arms: i === 1 ? [[-0.24, 0.02], [0.02, -0.2]] : [[-0.22, -0.32], [0.24, -0.34]], legs: 0.05 });
     }
     duck(sheet, 474, 142, 30, { mood: "oh" });
     house(sheet, 640, 146, 52, { roof: "red" });
@@ -391,17 +388,16 @@ const notYet: Draw = (sheet) => {
 
 /** Where PRETEND goes, and how big: an empty corner of the picture, never a face, a hand or a word. */
 const STAMPED: Partial<Record<CardId, readonly [x: number, y: number, size: number]>> = {
-  tin: [574, 482, 42], rubber: [450, 474, 52], cats: [128, 468, 50], yams: [124, 52, 48], twins: [252, 462, 52], doorman: [212, 316, 42], robot: [548, 184, 50], words: [96, 284, 38], snooze: [556, 40, 46],
+  tin: [262, 50, 44], rubber: [450, 474, 52], cats: [128, 468, 50], yams: [124, 52, 48], twins: [586, 190, 38], doorman: [212, 316, 42], robot: [548, 184, 50], words: [96, 284, 38], snooze: [556, 40, 46],
 };
 /** These run off the paper on every side, so nobody has put a line round them. */
 const UNFRAMED: readonly CardId[] = ["robot", "snooze", "stayed-up"];
 export const isFramed = (id: CardId): boolean => !UNFRAMED.includes(id);
 
 /** Draws it with its top left corner where the sheet is now. */
-export function drawPicture(sheet: Sheet, id: CardId): void {
-  (DRAWINGS[id] ?? notYet)(sheet);
+export function drawPicture(sheet: Sheet, id: CardId, paper: Paper = { left: 0, top: 0, right: PICTURE.width }): void {
+  (DRAWINGS[id] ?? notYet)(sheet, paper);
 }
-export function stampPicture(sheet: Sheet, id: CardId): void {
-  const [x, y, size] = STAMPED[id] ?? [340, 440, 52];
+export function stampPicture(sheet: Sheet, id: CardId, [x, y, size] = STAMPED[id] ?? [340, 440, 52]): void {
   sheet.stamp("PRETEND", x, y, size, -0.1);
 }

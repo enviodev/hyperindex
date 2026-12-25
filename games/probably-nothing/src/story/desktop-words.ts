@@ -29,15 +29,11 @@ export const STEP_WORDS: Record<Step, string> = {
   paint: "Painting it. Don't touch the walls.",
   frames: "Opening the curtains.",
 };
-export const countOf = (step: Step): string => {
-  const number = STEPS.indexOf(step) + 1;
-  return `Block ${number} of ${STEPS.length}. It's a real ${number}.`;
-};
+export const countOf = (step: Step): string => `Block ${STEPS.indexOf(step) + 1} of ${STEPS.length}.`;
 /** In place of that count, after so many seconds. */
 export const SLOW: readonly (readonly [seconds: number, words: string])[] = [
-  [10, "Slow line. Still coming."],
-  [17, "The old way took up to a month."],
-  [24, "This way: have a biscuit."],
+  [10, "Taking its time. Still coming."],
+  [22, "Have a biscuit while it works."],
   [40, "You could make tea. A small one."],
 ];
 
@@ -46,7 +42,7 @@ export type Entrance = "card" | "day" | "today" | "ride";
 export const ENTRANCES: Record<Entrance, { about: string; start?: string; promise?: string }> = {
   card: { about: "Come in. Don't touch anything." },
   /** The day goes after it. */
-  day: { about: "Come in. It's still going on in there:" },
+  day: { about: "It's still going on:" },
   today: { about: "Today's box. The same for everybody.", start: "OPEN!", promise: "One question. Three goes." },
   ride: { about: "One ride. A short one. Mind your head." },
 };
@@ -56,8 +52,8 @@ export type PaperId = "explorer" | "cold" | "press" | "socks" | "solitaire" | "s
 export const PAPERS: Record<PaperId, { name: string; says: readonly [string, ...string[]]; again?: string }> = {
   explorer: { name: "Block explorer", says: ["It's a block. You've explored it."] },
   cold: { name: "Cold storage", says: ["Contents: two ice lollies and you. Best before 2140."] },
-  press: { name: "Do not press", says: ["Thank you for telling us you can read.", "Yes. Still that one."], again: "Press it anyway" },
-  socks: { name: "Sock drawer", says: ["Nothing can be thrown away here. It's a blockchain. There is one sock."] },
+  press: { name: "Do not press", says: ["It said not to.", "Nothing happened. That was lucky.", "Lucky again. Signs are worth reading."], again: "Press it again" },
+  socks: { name: "Sock drawer", says: ["One sock. The other one is on another chain."] },
   solitaire: { name: "Solitaire", says: ["You've won.", "You've won again.", "You're very good at this."], again: "Another game" },
   system: { name: "Envio OS 2140", says: ["Last used: 100 years ago, by somebody sticky. Free space: under the bed.", "No. It's a blockchain. It doesn't do that."], again: "Shut down" },
 };

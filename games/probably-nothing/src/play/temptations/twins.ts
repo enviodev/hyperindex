@@ -13,9 +13,10 @@ const WORD = "FISH";
 /** The sun comes down right in front of them, and somebody mends a generator right behind. */
 const STANDS = { hall: FORKS.twins.hall, into: 7.3, side: 1, x: 1.8 } as const;
 /** The room that all of this stands in, in metres. The garden is seen through its walls, just behind where it is seen through the halls. */
-const ROOM = { wall: 4.2, high: 5.05, from: -(STANDS.hall - 2) * HALL_LENGTH, to: -(STANDS.hall + 3) * HALL_LENGTH, paper: "#ffd9a0", ceiling: "#fff3d8", sun: "#ffe0a8" } as const;
+const ROOM = { wall: 4.2, high: 5.05, from: -(STANDS.hall - 2) * HALL_LENGTH, to: -(STANDS.hall + 3) * HALL_LENGTH, paper: "#ffd9a0", ceiling: "#fff3d8", sun: "#ffe0a8", curtain: "#e3cfa6" } as const;
 /** How much larger a window of the room is than the hole before it. */
 const WINDOW_MARGIN = 0.3;
+const CURTAIN = new THREE.Color(ROOM.curtain);
 
 /** Knitted walls are one arch each, a metre and a half deep. Lying down they are as flat as a scarf. */
 const KNITTED: ReadonlySet<Piece> = new Set<Piece>(["knitBand", "knitBandWallHole", "knitBandRoofHole", "plushArch"]);
@@ -63,6 +64,8 @@ class Twins extends Temptation {
     const { lying } = checkers;
     if (lying <= 0) return;
     this.room.visible = true;
+    // From close by, the garden doesn't fill a window all the way to its side.
+    ride.scene.background = CURTAIN;
     // There is far more window in here than there was in the halls.
     const [, sun] = ride.borrowedLights;
     sun.color.set(ROOM.sun);

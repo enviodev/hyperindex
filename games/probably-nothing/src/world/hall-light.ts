@@ -6,6 +6,8 @@ import { LINE_GLSL, lineUniforms } from "./line.ts";
 export const HALL_LENGTH = 13;
 export const LAMP_HEIGHT = 3.05;
 const SLOTS = 128;
+/** What keeps the darkest corner of a ride plum and warm. It is no more than that, or a hall looks like paper and the sun has nothing left to do. */
+export const cornerLight = (): THREE.HemisphereLight => new THREE.HemisphereLight("#d8ccff", "#e8b088", 0.28);
 
 /** The lamps in the first row, the fairy lights in the second. */
 const levels = new Float32Array(SLOTS * 4 * 2);

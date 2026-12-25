@@ -18,6 +18,8 @@ const PIPE = { x: 0.6, z: 0.1, mouth: 0.92 };
 const MOUTH = new THREE.Vector3(PIPE.x - 0.04, PIPE.mouth, PIPE.z + 0.06);
 /** What belongs to whoever is driving hangs on a post of its own, next to the track. */
 const POST = { x: -0.46, z: 0.2, hook: 1.2, shelf: 0.7 };
+/** Next to the key, or nobody would know that there was one. */
+const LEMON_AT = new THREE.Vector3(POST.x + 0.19, POST.shelf + 0.06, POST.z + 0.06);
 const KEY = { size: 0.68, hangs: 0.31 };
 const HOOK = { y: 0.76, z: ROBOT.z + 0.2 };
 
@@ -47,9 +49,11 @@ const SECOND: readonly Delivery[] = [
   { what: "peg", reaches: 2.85, has: 3.1, posts: 3.5 },
 ];
 const ASKS = 0.25;
-/** When he looks out from under the cloth, to say it once more. */
+/** When he reaches out from under the cloth, to say it once more. Until then he says nothing, or his signs would stick out through it. */
 const PEEKS = 3.95;
 const PEEKS_AT = new THREE.Vector3(-0.85, 1.12, 1.75);
+/** The cloth is between him and whoever is driving. */
+const COVERED = 3.62;
 const OVER = 4.7;
 /** Seconds that he keeps the key for after somebody has been warned, if nobody takes it back. */
 const KEEPS = 4;
@@ -62,6 +66,8 @@ export class HelpfulRobot extends Machine {
   isOpen = false;
   /** Somebody has the key in their hand. */
   isInHand = false;
+  /** Metres that he reaches out less far, for a wagon that stands closer than usual. */
+  staysBack = 0;
   /** Where each of the things is that he can get hold of, in the space of this machine. */
   whereIs: (what: Exclude<Posted, "lemon">) => THREE.Vector3 = () => new THREE.Vector3();
   private readonly head: THREE.Group;
@@ -98,7 +104,7 @@ export class HelpfulRobot extends Machine {
     this.claw = this.moving(claw);
     this.key = this.moving(key, POST.x, POST.hook - KEY.hangs, POST.z + 0.05);
     for (const [what, thing] of Object.entries(things)) this.moving(thing).visible = what === "lemon";
-    things.lemon.position.set(POST.x, POST.shelf + 0.055, POST.z + 0.04);
+    things.lemon.position.copy(LEMON_AT);
     this.home = { id: "own-hook", on: this.group, at: this.key.position.clone(), accepts: () => this.keyIsWith === "robot" };
     this.chest = { id: "robot-hook", on: this.group, at: new THREE.Vector3(ROBOT.x, HOOK.y - KEY.hangs, HOOK.z + 0.05), accepts: () => this.keyIsWith === "driver" };
     this.sockets.push(this.home, this.chest);
@@ -182,18 +188,27 @@ export class HelpfulRobot extends Machine {
 
     const { notices } = this;
     notices.begin();
+    if (this.since !== null && this.since > SECOND[3]!.has) {
+      if (this.since > PEEKS) this.peek(this.since - PEEKS);
+      // Or his boots would stick out through it.
+      if (this.since > COVERED) for (const part of this.group.children) part.visible = part === notices.group || part === this.rod || part === this.claw;
+      return notices.end();
+    }
     notices.show(last && hung - last.posts < 3 ? WELCOME : this.gaveBack < 2 ? HERE : OFFER, posed(this.matrix, ROBOT.x, 1.68 + (isStill ? 0 : Math.sin(proud * Math.PI) * 0.07), ROBOT.z - 0.12));
     notices.show(YOURS, posed(this.matrix, POST.x, POST.shelf - 0.09, POST.z + 0.125, { lean: this.keyIsWith === "robot" ? 0.3 : 0 }));
     const asks = this.goes === 0 || hung < ASKS || (this.goes === 1 && hung > FIRST.posts + 2) ? TAP : this.goes === 1 ? LEMON : EVERYTHING;
     notices.show(asks, posed(this.matrix, PIPE.x + 0.02, PIPE.mouth + 0.32, PIPE.z - 0.02));
-    if (this.since !== null && this.since > PEEKS) this.peek(this.since - PEEKS);
     notices.end();
   }
   private peek(seconds: number): void {
-    const { x, y, z } = PEEKS_AT;
+    const { x, y } = PEEKS_AT;
+    const z = PEEKS_AT.z - this.staysBack;
     const up = y - (1 - smoothstep(0, 0.25, seconds)) * 1.1;
     this.notices.show(WELCOME, posed(this.matrix, x, up + 0.26, z, { turn: 0.32, size: 0.8 }));
-    this.rod.visible = false;
+    // The rest of him is behind the cloth, and has reached under it.
+    this.rod.position.set(x, -STAGE, z);
+    this.rod.quaternion.identity();
+    this.rod.scale.set(1, up + STAGE, 1);
     this.claw.position.set(x, up, z);
     this.claw.quaternion.identity();
   }
@@ -203,7 +218,7 @@ export class HelpfulRobot extends Machine {
     const rest = new THREE.Vector3(SHOULDER.x + 0.08, 0.5, SHOULDER.z + 0.12);
     if (now) {
       const { what, reaches, has, posts } = now;
-      if (hung < has || from.lengthSq() === 0) from.copy(what === "lemon" ? new THREE.Vector3(POST.x, POST.shelf + 0.055, POST.z + 0.04) : this.whereIs(what));
+      if (hung < has || from.lengthSq() === 0) from.copy(what === "lemon" ? LEMON_AT : this.whereIs(what));
       if (hung < has) hand.lerpVectors(reaches > 1 && this.goes === 2 && what !== "peg" ? MOUTH : rest, from, smoothstep(reaches, has, hung));
       else if (hung < posts) {
         const t = smoothstep(has, posts, hung);
@@ -253,7 +268,7 @@ async function standShape(): Promise<THREE.Group> {
   bench.add("gloss", put(lathed(0.2, 0.08, 0.2, 24, 0.012), PIPE.x, PIPE.mouth - 0.07, PIPE.z), PAINT.orange).add("gloss", put(lathed(0.165, 0.165, 0.01, 24, 0.002), PIPE.x, PIPE.mouth + 0.03, PIPE.z), INK);
 
   bench.add("wood", put(lathed(0.025, 0.03, POST.hook + 0.1, 12), POST.x, (POST.hook + 0.1) / 2, POST.z - 0.05)).add("wood", put(lathed(0.14, 0.16, 0.05, 18), POST.x, 0.03, POST.z - 0.05));
-  bench.add("wood", put(board(0.32, 0.03, 0.24, 0.01), POST.x, POST.shelf - 0.015, POST.z)).add("gold", cord([[POST.x, POST.hook + 0.04, POST.z - 0.05], [POST.x, POST.hook + 0.03, POST.z + 0.03], [POST.x, POST.hook - 0.03, POST.z + 0.05], [POST.x, POST.hook, POST.z + 0.085]], 0.012, 12), PAINT.yellow);
+  bench.add("wood", put(board(0.5, 0.03, 0.24, 0.01), POST.x + 0.09, POST.shelf - 0.015, POST.z)).add("gold", cord([[POST.x, POST.hook + 0.04, POST.z - 0.05], [POST.x, POST.hook + 0.03, POST.z + 0.03], [POST.x, POST.hook - 0.03, POST.z + 0.05], [POST.x, POST.hook, POST.z + 0.085]], 0.012, 12), PAINT.yellow);
   return bench.glue();
 }
 /** It stands on his neck, and has a light on top for when he has had an idea. */

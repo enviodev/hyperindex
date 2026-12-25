@@ -29,7 +29,7 @@ const MARKS: readonly [from: number, mark: string][] = [
   [60, "Very very good."],
   [40, "Very good. Stops for things."],
   [20, "Good. Mostly ducks."],
-  [0, "You only just came in."],
+  [0, "You came! The duck is pleased."],
 ];
 
 export const markOf = (score: number): string => MARKS.find(([from]) => score >= from)![1];

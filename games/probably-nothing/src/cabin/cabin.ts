@@ -3,7 +3,7 @@ import type { ChapterId } from "../../shared/chapters.ts";
 import { type Chapter, specFor } from "../../shared/chapters.ts";
 import type { IndexerRun, LiveAccess } from "../data/backend.ts";
 import type { CardId } from "../collapse/cards.ts";
-import { CARD_DISTANCE, CardInHand, type Tag } from "../collapse/card-in-hand.ts";
+import { FoldedNote, type WayOn } from "../collapse/note.ts";
 import { type WayBack, wayBackTo } from "../collapse/forks.ts";
 import { type RoomFall, RubberFall, TinFall } from "../collapse/room-falls.ts";
 import type { Marked } from "../collapse/score.ts";
@@ -245,8 +245,8 @@ export class Cabin implements Place {
   private readonly postcards: PostcardShelf;
   private readonly string: CardString;
   /** A card off the string, held up. It has hands of its own, so nothing behind it can be touched. */
-  private card: CardInHand | null = null;
-  private readonly cardHands: Hands;
+  /** Off the string, open before the room. */
+  private cardOpen: FoldedNote | null = null;
   private readonly falls: Record<RoomCard, RoomFall>;
   private falling: RoomFall | null = null;
   private fallen: RoomCard | null = null;
@@ -266,6 +266,7 @@ export class Cabin implements Place {
   /** The head is tilted up, for something on the wall. */
   private isLookingUp = false;
   private isFetchingCard = false;
+  private isDisposed = false;
   private readonly rubbing = { isOn: false, from: 0, mayFinish: false };
   /** Nothing is being told any more: the player may go where they like. */
   isTold = false;
@@ -351,7 +352,6 @@ export class Cabin implements Place {
     scene.environmentIntensity = 0.02;
     scene.add(this.bounce);
     this.hands = new Hands({ scene, camera: services.gfx.camera, input: services.input, audio: services.audio });
-    this.cardHands = new Hands({ scene, camera: services.gfx.camera, input: services.input, audio: services.audio });
     this.toyHands = new Hands({ scene, camera: services.gfx.camera, input: services.input, audio: services.audio });
     const set = <T extends THREE.Object3D>(object: T, x: number, y: number, z: number, turn = 0): T => {
       object.position.set(x, y, z);
@@ -775,24 +775,23 @@ export class Cabin implements Place {
 
   /** Takes a card off the string for a closer look. */
   private async holdCard({ id }: Hanging): Promise<void> {
-    if (this.card || this.isFetchingCard || this.falling) return;
+    if (this.cardOpen || this.isFetchingCard || this.falling) return;
     this.isFetchingCard = true;
     const { services, state } = this;
-    const close: Tag = { text: WAYS_BACK.close, onPress: () => this.card?.leave() };
-    const way = wayBackTo(id, state);
-    const back: Tag = {
-      text: WAYS_BACK.back,
-      onPress: () => {
-        this.card?.leave();
-        if (way?.to === "room" && way.beside) this.lookAt(way.beside);
-        else if (way) this.onGoBackTo?.(way);
-      },
-    };
-    services.audio.key();
-    const card = await CardInHand.make({ services, scene: this.scene, hands: this.cardHands, card: id, score: state.score, tags: [...(way && this.isTold ? [back] : []), "show", close], settles: "handed" });
+    const way = this.isTold ? wayBackTo(id, state) : null;
+    const { audio, together } = services;
+    const ways: WayOn[] = [...(way ? [{ way: "back", text: WAYS_BACK.back } as const] : []), { way: "show", text: WAYS_BACK.show }, { way: "close", text: WAYS_BACK.close }];
+    audio.key();
+    const note = await FoldedNote.draw({ card: id, score: state.score, found: state.cards, isOwned: true, ways, isOverRoom: true, url: together.cardLink(id), address: together.addressToRead, audio });
     this.isFetchingCard = false;
-    this.card = card;
-    card.arrive();
+    // They may have gone, or it may all be coming down.
+    if (this.isDisposed || this.falling) return;
+    this.cardOpen = note;
+    const chosen = await note.open();
+    this.cardOpen = null;
+    if (chosen !== "back" || !way) return;
+    if (way.to === "room" && way.beside) this.lookAt(way.beside);
+    else this.onGoBackTo?.(way);
   }
   /** One has only just been hung up: the head turns to it. */
   showOnString(card: CardId): void {
@@ -1101,18 +1100,8 @@ export class Cabin implements Place {
         this.falling = null;
         this.onCollapse?.(this.fallen!);
       }
-    } else if (this.fallen || this.comingOut) pointer = "default";
-    else if (this.card) {
-      const { touches } = this.cardHands;
-      this.cardHands.update(dt);
-      this.card.update(dt);
-      pointer = "pointer";
-      if (this.card.isHere && (input.justPressed("pause") || input.justPressed("skip") || (input.justPressed("press") && !this.cardHands.claimed && this.cardHands.touches === touches))) this.card.leave();
-      if (this.card.isGone) {
-        this.card.dispose();
-        this.card = null;
-      }
-    } else if (this.machine?.isHeld) {
+    } else if (this.fallen || this.comingOut || this.cardOpen) pointer = "default";
+    else if (this.machine?.isHeld) {
       const { machine: toy, toyHands } = this;
       const { touches } = toyHands;
       toyHands.catchRadius = toy.catchRadius;
@@ -1234,8 +1223,8 @@ export class Cabin implements Place {
     this.lightBlanket();
     hubBounce.follow({ overhead: this.overhead, desk: machine || this.blanket ? this.lampAtRest : this.deskLight, stove: this.fire, window: this.pane, tube: this.tube });
     // A page that is held at an angle has to be sharp all over.
-    gfx.aperture = furniture.book.isOpen || this.reading || this.tinThings?.isHeld || this.card || machine?.isHeld || this.blanket?.isOpen ? 0.12 : 0.45;
-    gfx.focus = furniture.book.isOpen ? BOOK_DISTANCE : this.tinThings?.isHeld ? this.tinThings.distance : this.reading ? NOTE_HOLD.distance : this.card ? CARD_DISTANCE : machine?.isHeld ? machine.distance : this.blanket?.isOpen ? this.blanket.distance : this.seated ? this.screen.mesh.getWorldPosition(new THREE.Vector3()).distanceTo(gfx.camera.position) : dark?.isReading ? LIST_IN_VIEW.away : 3;
+    gfx.aperture = furniture.book.isOpen || this.reading || this.tinThings?.isHeld || this.cardOpen || machine?.isHeld || this.blanket?.isOpen ? 0.12 : 0.45;
+    gfx.focus = furniture.book.isOpen ? BOOK_DISTANCE : this.tinThings?.isHeld ? this.tinThings.distance : this.reading ? NOTE_HOLD.distance : this.cardOpen ? BOOK_DISTANCE : machine?.isHeld ? machine.distance : this.blanket?.isOpen ? this.blanket.distance : this.seated ? this.screen.mesh.getWorldPosition(new THREE.Vector3()).distanceTo(gfx.camera.position) : dark?.isReading ? LIST_IN_VIEW.away : 3;
     if (this.comingOut) gfx.aperture *= smoothstep(0.6, 1, this.comingOut.share);
   }
 
@@ -1344,7 +1333,7 @@ export class Cabin implements Place {
     if (Math.hypot(input.aim.x - pointedWas.x, input.aim.y - pointedWas.y) > STIRRED) pointedWas.x = pointedWas.y = Infinity;
     // Not while it is only still lying where it last pressed on something.
     const push = pointedWas.x === Infinity ? Math.sign(input.aim.x) * Math.max(0, Math.abs(input.aim.x) - 0.5) * 2 : 0;
-    const turning = this.seated || this.reading || this.tinThings?.isHeld || this.card || this.machine?.isHeld || this.blanket?.isOpen || this.falling || this.furniture.book.isOpen || (this.hands.hovered && !this.hands.held) || (input.usesTouch && !input.held.has("press")) ? 0 : push;
+    const turning = this.seated || this.reading || this.tinThings?.isHeld || this.cardOpen || this.machine?.isHeld || this.blanket?.isOpen || this.falling || this.furniture.book.isOpen || (this.hands.hovered && !this.hands.held) || (input.usesTouch && !input.held.has("press")) ? 0 : push;
     this.turn = clamp(this.turn - turning * dt * 1.9, this.turnsRight, TURNS.left);
     // What is held up goes along with the head. A small thing is easier to hit when it keeps still, and the lamp over the table would be in the way.
     const sway = this.machine?.isHeld ? 0.1 : 1;
@@ -1403,8 +1392,8 @@ export class Cabin implements Place {
     this.dark?.dispose();
     this.daylight.dispose();
     this.splashes.dispose();
-    this.card?.dispose();
-    this.cardHands.dispose();
+    this.isDisposed = true;
+    this.cardOpen?.remove();
     this.toyHands.dispose();
     this.toy?.dispose();
     this.today?.dispose();

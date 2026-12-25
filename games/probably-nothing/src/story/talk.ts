@@ -55,10 +55,10 @@ export class Talk {
       for (const [i, line] of lines.entries()) this.queue.push({ line, done: i === lines.length - 1 ? done : null });
     });
   }
-  /** Before anything else that is waiting, but not in the middle of what somebody is telling. */
-  interject(line: Line): void {
+  /** Before anything else that is waiting, but not in the middle of what somebody is telling. Resolves as `say` does. */
+  interject(line: Line): Promise<void> {
     const after = this.isLastOfItsLines ? 0 : this.queue.findIndex(({ done }) => done !== null) + 1;
-    this.queue.splice(after, 0, { line, done: () => {} });
+    return new Promise((done) => this.queue.splice(after, 0, { line, done }));
   }
   /** On to the next line. */
   skip(): void {

@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { roundedBox } from "../../world/toys.ts";
 import { cord, crumb, plain, put, Workbench } from "../../world/workshop.ts";
-import { MASK_EYES } from "../toy-model.ts";
+import { MASK_EYES, type ToyModel } from "../toy-model.ts";
 
 // Whoever wears one has a head like `HEAD`, on the y axis, so a mask that is only a front stands forward of it.
 // Everything is fat, round and wide-eyed. Measured in metres.
@@ -79,7 +79,29 @@ export class MaskBench {
   smile([x, y, z]: Where, size: number, color: Color = INK, thick = size * 0.17): this {
     return this.ring(size, thick, color, [x, y, z], { from: 0.58, part: 0.34, sides: 9 });
   }
-  glue(): Promise<THREE.Group> {
-    return this.bench.glue();
+  /** All of it a little smaller, if it came out too wide. */
+  async glue(size = 1): Promise<THREE.Group> {
+    const group = await this.bench.glue();
+    if (size !== 1) group.traverse((part) => part instanceof THREE.Mesh && part.geometry.scale(size, size, size));
+    return group;
   }
 }
+
+/** What a mask does with itself when it is tapped, unless somebody asked for less motion: `pose` gets 0 to 1 on the way there and back again, and 0 at the end. */
+export function thatDoes(group: THREE.Group, isStill: boolean, seconds: number, pose: (t: number) => void): ToyModel {
+  if (isStill) return { group };
+  let age: number | null = null;
+  return {
+    group,
+    trick: () => void (age ??= 0),
+    update: (dt) => {
+      if (age === null) return;
+      age += dt;
+      const t = Math.min(1, age / seconds);
+      if (t === 1) age = null;
+      pose(t % 1);
+    },
+  };
+}
+/** To one side, to the other, and still. */
+export const thatNods = (group: THREE.Group, isStill: boolean): ToyModel => thatDoes(group, isStill, 0.9, (t) => (group.rotation.z = Math.sin(t * Math.PI * 3) * 0.16 * (1 - t)));

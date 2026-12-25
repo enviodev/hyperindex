@@ -20,6 +20,8 @@ import { LOAD_SIZE } from "./other-train-models.ts";
 const ARM = 0.72;
 const SECONDS = { comes: 0.65, looksAtIt: 1.7, card: 0.55, goes: 0.7, trick: 1.5 };
 const PAPER = { background: "#f6e6bf", ink: "#33271d", border: "#b98a52" } as const;
+/** Beside the card it would look past whoever holds it. */
+const LOOKS_AT_YOU = 0.5;
 /** Radians for the way across the picture. */
 const TURNS = 4;
 const TAP = { seconds: 0.35, across: 0.03 };
@@ -49,7 +51,7 @@ export function layoutFor(aspect: number): Layout {
   const below = -high / width / 2;
   return {
     shape: "wide",
-    load: { x: -aspect / 2 + (aspect - width) * 0.44, y: 0.02, size: Math.min((aspect - width) * 0.86, 0.62) },
+    load: { x: -aspect / 2 + (aspect - width) * 0.44, y: 0.02, size: Math.min((aspect - width) * 0.74, 0.62) },
     card: { x: aspect / 2 - width / 2 - 0.03, y: 0.06, width },
     tags: [{ x: -0.32, y: below - 0.062, width: 0.32, height: 0.088, letters: 58 }, { x: 0.02, y: below - 0.062, width: 0.32, height: 0.08, letters: 46 }, { x: 0.345, y: below - 0.062, width: 0.29, height: 0.07, letters: 36 }],
   };
@@ -115,7 +117,7 @@ export class LoadInHand {
     const { load, hands, scene, layout, cardGroup } = this;
     picture.toBlob((blob) => blob && (this.file = new File([blob], `probably-nothing-${load.id}.png`, { type: "image/png" })), "image/png");
     const map = canvasTexture(picture);
-    const material = new THREE.MeshStandardMaterial({ map, roughness: 0.95, emissive: "#fff", emissiveMap: map, emissiveIntensity: 0.3, envMapIntensity: 0.2, color: "#c0c0c0" });
+    const material = new THREE.MeshStandardMaterial({ map, roughness: 0.95, emissive: "#fff", emissiveMap: map, emissiveIntensity: 0.42, envMapIntensity: 0.2, color: "#c0c0c0" });
     litByHalls(material);
     readable(material);
     this.face = new THREE.Mesh(new THREE.PlaneGeometry(1, CARD_SIZES[layout.shape].height / CARD_SIZES[layout.shape].width), material);
@@ -237,7 +239,7 @@ export class LoadInHand {
     // First big and in the middle, and then beside its card.
     const size = THREE.MathUtils.lerp(Math.min(0.62, gfx.camera.aspect * 0.86), beside.size, shown) * metre;
     const scale = size / LOAD_SIZE;
-    const turn = new THREE.Quaternion().setFromEuler(new THREE.Euler(0.16 + this.turned.tilt + pose.tilt, this.turned.yaw + pose.turn - 0.25 * shown + (isStill ? 0 : Math.sin(this.age * 0.8) * 0.12), pose.lean));
+    const turn = new THREE.Quaternion().setFromEuler(new THREE.Euler(0.16 + this.turned.tilt + pose.tilt, this.turned.yaw + pose.turn + LOOKS_AT_YOU * Number(layout.shape === "wide") * shown + (isStill ? 0 : Math.sin(this.age * 0.8) * 0.12), pose.lean));
     const middle = new THREE.Vector3(0, LOAD_SIZE / 2, 0).multiplyScalar(scale).applyQuaternion(turn);
     const inHand = new THREE.Object3D();
     place(inHand, beside.x * shown * metre - middle.x, (beside.y * shown + pose.up) * metre + lifted - middle.y, -ARM - 0.02 - middle.z);

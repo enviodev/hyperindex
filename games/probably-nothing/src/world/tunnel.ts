@@ -5,7 +5,7 @@ import { ATLAS_SIDE, portraitAtlas } from "../engine/jpeg.ts";
 import { approach, clamp, Random } from "../engine/math.ts";
 import { canvasTexture, FONTS } from "../engine/text.ts";
 import { TAG_WORDS } from "../story/notes.ts";
-import { Crowd, loadModel, type Model } from "./assets.ts";
+import { Crowd, type Model } from "./assets.ts";
 import { setHallBounce } from "./bounce.ts";
 import { Cards } from "./cards.ts";
 import { hallLamps, HALL_LENGTH, LAMP_HEIGHT, litByHalls } from "./hall-light.ts";
@@ -85,22 +85,21 @@ const CLEAR_OF_ENTRANCE = 0.12;
 /** The rest of a hall's bays are for holes, notes and pictures. */
 const MOST_RECORDS = 8;
 const SPARE_BAYS = 2;
-export const COLD = new THREE.Color("#aebbb8");
+export const COLD = new THREE.Color("#cfd0ff");
 const UNREAD = new THREE.Color(0.06, 0.03, 0.015);
 const READ = new THREE.Color(6, 2.6, 0.7);
 const TAKEN = new THREE.Color(2.4, 2.8, 2.7);
 /** How bright a bulb of the strings looks, for each candela it gives. */
 const BULB_GLOW = 2.6;
 const LAMP_GLOW = 3.4;
+/** One bulb, in candela, wherever the sun leaves a hall in shade. No ride is a cellar. */
+const STRINGS_IN_SHADE = 1;
 /** The sun lights the line. Lamps are what is warm in the dark between two holes, and no more than that. */
 const LAMPLIGHT = 0.13;
 
-/** Irregular, the way a cold lamp comes on. */
-function warmUp(since: number): number {
-  if (since > 1.1) return 1;
-  const t = since / 1.1;
-  return clamp(t * t + (Math.sin(since * 31) > 0.3 ? 0.35 : 0) * (1 - t), 0, 1);
-}
+/** Seconds a lamp takes to come on. It only ever gets brighter on the way: nothing here may flash. */
+const WARM_UP = 1.4;
+export const warmUp = (since: number): number => THREE.MathUtils.smoothstep(since, 0, WARM_UP);
 
 /** The railway, as far as anybody can see. One hall a block. */
 export class Tunnel {
@@ -175,7 +174,7 @@ export class Tunnel {
     return entry;
   }
   private async loadFrames(): Promise<void> {
-    const frame = await loadModel("fancy_picture_frame_02", (material) => !material.endsWith("canvas"));
+    const frame = await loadPart("pictureFrame");
     const material = new THREE.MeshStandardMaterial({ map: portraitAtlas(), roughness: 0.85 });
     litByHalls(material);
     this.frames.set("frame", new Crowd(frame, 32));
@@ -395,7 +394,7 @@ export class Tunnel {
     for (const hall of this.visible) {
       const isCold = hall.color.getHex() === COLD.getHex();
       const { bulbs: strung, sunshine } = this.built.get(hall)?.plan ?? this.build(hall);
-      const waiting = !hall.powered ? 0 : sunshine === "blazing" ? strings.waiting : (strings.inShade ?? strings.waiting);
+      const waiting = !hall.powered ? 0 : sunshine === "blazing" ? strings.waiting : STRINGS_IN_SHADE;
       const candela = waiting + (Math.max(strings.lit, waiting) - waiting) * hall.level * (isCold ? 0.4 : 1);
       hallLamps.set(hall.index, hall.color, hall.level * brightness * LAMPLIGHT);
       hallLamps.setFairyLights(hall.index, isCold ? COLD : this.stringColor, candela * LAMPLIGHT);

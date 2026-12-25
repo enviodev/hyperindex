@@ -12,6 +12,7 @@ import { board, buttonShape, cord, crumb, cutOut, glassMaterial, Label, PAINT, p
 export const TUBE = { width: 0.262, height: 0.197 };
 /** What the front wheels roll on, whichever track it is, and how big they are. */
 const WHEEL = { radius: 0.34, bottom: 0.17, x: 0.45, z: 1.42 };
+const TREAD = { radius: 0.31, width: 0.19 };
 /** The top of its walls. Nothing on the wagon but the lamp and the whistle stands higher than 1.35 m, or it would hide the tray. */
 const RIM = 0.835;
 const SHELF = 0.82;
@@ -95,13 +96,15 @@ async function woodenWheel(perfect = false): Promise<THREE.Group> {
   const bench = new Workbench(perfect ? "perfect" : "wheel");
   const wear = perfect ? -1 : 0.75;
   const flat = { lean: Math.PI / 2 };
-  bench.add("paint", put(turned(radius, radius, 0.1, 40, 0.016), 0, 0, 0, flat), perfect ? "#e9e6df" : PAINT.blue, wear);
-  bench.add("paint", put(turned(radius * 0.74, radius * 0.74, 0.116, 36, 0.01), 0, 0, 0, flat), perfect ? "#f7f5ef" : PAINT.cream, wear);
+  // Only the narrow rim fits the groove of the track. The fat tread runs on top of it.
+  bench.add("paint", put(turned(radius, radius, 0.09, 40, 0.03), 0, 0, 0, flat), perfect ? "#f3e6cd" : PAINT.blue, wear);
+  bench.add("paint", put(turned(TREAD.radius, TREAD.radius, TREAD.width, 40, 0.05), 0, 0, 0, flat), perfect ? "#f3e6cd" : PAINT.blue, wear);
+  bench.add("paint", put(turned(radius * 0.68, radius * 0.68, TREAD.width + 0.016, 36, 0.01), 0, 0, 0, flat), perfect ? "#fff6e4" : PAINT.cream, wear);
   for (let i = 0; i < 5; i++) {
     const angle = (i / 5) * Math.PI * 2;
-    bench.add("paint", put(turned(0.042, 0.042, 0.124, 16, 0.006), 0, Math.cos(angle) * radius * 0.5, Math.sin(angle) * radius * 0.5, flat), perfect ? "#c9c8c4" : PAINT.red, wear);
+    bench.add("paint", put(turned(0.045, 0.045, TREAD.width + 0.03, 16, 0.012), 0, Math.cos(angle) * radius * 0.5, Math.sin(angle) * radius * 0.5, flat), perfect ? "#e8cfa6" : PAINT.red, wear);
   }
-  bench.add("paint", put(turned(0.07, 0.07, 0.17, 20, 0.02), 0, 0, 0, flat), perfect ? "#c9c8c4" : PAINT.yellow, wear);
+  bench.add("paint", put(turned(0.1, 0.1, TREAD.width + 0.08, 22, 0.035), 0, 0, 0, flat), perfect ? "#e8cfa6" : PAINT.yellow, wear);
   // On the rim it only shows from the driver's seat, where the turning would otherwise be lost.
   if (!perfect) for (let i = 0; i < 10; i++) bench.add("paint", put(board(0.045, 0.012, 0.05, 0.004), 0, radius - 0.001, 0).rotateX((i / 10) * Math.PI * 2), PAINT.cream, 0.6);
   return bench.glue();

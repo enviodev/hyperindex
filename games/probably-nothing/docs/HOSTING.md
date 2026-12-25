@@ -38,6 +38,7 @@ It also lists every website that a card links to and every account that a ready-
 | --- | --- |
 | `/play-blockchain` and `/play-blockchain/` | `index.html`, or a redirect from one to the other. Either is fine |
 | `/play-blockchain/tin` | `tin.html`, and so on for every card |
+| `/play-blockchain/machine` | `machine.html`, the wooden machine alone (below) |
 | `/play/...` and `/learn-play-blockchain/...` | A permanent redirect to the same place under `/play-blockchain` |
 | anything else | The file, or a 404 |
 
@@ -88,9 +89,27 @@ Give it a page of its own if you can: it is a first person game and wants the sc
 - On another domain than the page around it, some browsers keep the saved game apart or forget it. Use one domain.
 - For a narrow column, link to the page instead. Phones need the whole screen.
 
+## The machine alone
+
+`machine.html`, at `/play-blockchain/machine`, is one question on the wooden indexer, for a page about something else. It takes about a minute, and ends with one way in: to the game, in the whole window.
+
+```html
+<iframe
+  title="How many kittens were born? Ask a wooden machine."
+  src="/play-blockchain/machine"
+  loading="lazy"
+  style="width: 100%; height: min(500px, 80vh); border: 0"
+></iframe>
+```
+
+- Any shape works. On a phone give it more height than width, such as `height: 80vh`.
+- It makes no sound before a press or a key, stands still while it is out of sight, and leaves the wheel, the Tab key and a finger that scrolls to your page.
+- It downloads about 340 KB, after gzip, and 8 KB of sounds with the first press. Nothing is asked of a server.
+- With `sandbox`, it needs `allow-scripts allow-same-origin allow-top-navigation-by-user-activation`.
+
 ## What a visitor downloads
 
-A toy computer with a button first: about 45 KB of page, code and lettering, and no pictures, for it is drawn on the spot. The rest starts after the press: about 500 KB of code, and 340 KB more until the first place is on the screen. Somebody who comes in on a ride, by a link to a card, waits for about 3.5 MB. Each room and ride after that brings its own. The whole folder is about 17 MB without the pictures of the cards, and few visitors ever need all of it. These are the sizes after gzip.
+A toy computer with a button first: about 45 KB of page, code and lettering, and no pictures, for it is drawn on the spot. The rest starts after the press: about 620 KB of code, and about 900 KB of room until that is on the screen. Voices and sound, another 1.1 MB, come beside it and hold nothing up. Somebody who comes in on a ride, by a link to a card, waits for about 3.5 MB. Each room and ride after that brings its own. The whole folder is about 17 MB without the pictures of the cards, and few visitors ever need all of it. These are the sizes after gzip.
 
 While it loads, a block of the button goes onto a toy train for each thing that has really happened: the code is here, the lettering, the room, its paint, the first pictures. Then the view goes back out of that computer into the room it stands in. A ride has no such computer, so there the first screen fades.
 

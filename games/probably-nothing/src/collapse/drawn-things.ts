@@ -68,7 +68,7 @@ export function duck(sheet: Sheet, x: number, y: number, size: number, { mood = 
 }
 
 /** A round head and a body like a bean. `size` is how tall. */
-export function person(sheet: Sheet, x: number, foot: number, size: number, { top = "red" as Color, hair = "brown" as Color, skin = "peach" as Color, mood = "pleased" as Mood, arms = [[-0.27, 0.14], [0.27, 0.14]] as readonly Point[], legs = 0 } = {}): void {
+export function person(sheet: Sheet, x: number, foot: number, size: number, { top = "red" as Color, hair = "brown" as Color | null, skin = "peach" as Color, mood = "pleased" as Mood, arms = [[-0.27, 0.14], [0.27, 0.14]] as readonly Point[], legs = 0 } = {}): void {
   const thick = Math.max(4, size * 0.05);
   const head = size * 0.21;
   const y = (up: number) => foot - size * up;
@@ -85,11 +85,21 @@ export function person(sheet: Sheet, x: number, foot: number, size: number, { to
     }
   }
   sheet.ball(x, y(0.79), head, head * 0.98, skin, { width: thick, press: 0.7 });
-  for (let i = 0; i < 7; i++) {
+  if (hair) for (let i = 0; i < 7; i++) {
     const angle = Math.PI * (1.08 + (i / 6) * 0.84);
     sheet.line([[x + Math.cos(angle) * head * 0.8, y(0.79) + Math.sin(angle) * head * 0.8], [x + Math.cos(angle) * head * 1.3, y(0.79) + Math.sin(angle) * head * 1.22]], hair, thick * 1.1, 0.95, 1);
   }
   face(sheet, x, y(0.8), head * 0.85, mood);
+}
+
+/** Whoever takes things, as every child draws them: a striped jumper, something over the eyes and a woolly hat. */
+export function burglar(sheet: Sheet, x: number, foot: number, size: number, { hat = "blue" as Color, hasMask = true, arms, legs }: { hat?: Color; hasMask?: boolean; arms: readonly Point[]; legs: number }): void {
+  const y = (up: number) => foot - size * up;
+  person(sheet, x, foot, size, { top: "white", hair: null, mood: "smug", arms, legs });
+  for (const up of [0.52, 0.43, 0.34]) sheet.line([[x - size * (0.225 - up * 0.2), y(up)], [x + size * (0.225 - up * 0.2), y(up) - 1]], "black", size * 0.035);
+  if (hasMask) sheet.line([[x - size * 0.2, y(0.827)], [x - size * 0.09, y(0.773)], [x + size * 0.08, y(0.773)], [x + size * 0.2, y(0.833)]], "black", size * 0.033);
+  sheet.shape([[x - size * 0.21, y(0.9)], [x - size * 0.17, y(1.02)], [x, y(1.07)], [x + size * 0.17, y(1.02)], [x + size * 0.21, y(0.9)]], hat, { press: 0.9, width: size * 0.035 });
+  sheet.line([[x - size * 0.23, y(0.89)], [x, y(0.91)], [x + size * 0.23, y(0.89)]], hat, size * 0.07, 0.95);
 }
 
 export function hamster(sheet: Sheet, x: number, y: number, size: number, color: Color, { mood = "pleased" as Mood } = {}): void {
@@ -170,4 +180,11 @@ export function dashes(sheet: Sheet, points: readonly Point[], color: Color, { w
     const at = (along: number): Point => [from[0] + ((to[0] - from[0]) * along) / length, from[1] + ((to[1] - from[1]) * along) / length];
     for (let along = 0; along < length - 3; along += long + gap) sheet.line([at(along), at(Math.min(length, along + long))], color, width, 0.95, 1);
   }
+}
+
+export function yam(sheet: Sheet, x: number, y: number, size: number, color: Color, turn: number, hasFace = false): void {
+  const [c, s] = [Math.cos(turn), Math.sin(turn)];
+  sheet.shape(([[-1, 0.05], [-0.62, -0.42], [0, -0.5], [0.6, -0.34], [1.06, 0.02], [0.55, 0.4], [-0.1, 0.52], [-0.66, 0.4]] as const).map(([dx, dy]) => [x + (dx * c - dy * s) * size, y + (dx * s + dy * c) * size] as const), color, { edge: round(color), press: 0.8, width: 6, lean: turn - 0.7 });
+  if (hasFace) face(sheet, x, y - size * 0.08, size * 0.5, "pleased");
+  else for (const dx of [-0.35, 0.3]) sheet.line([[x + (dx * c - 0.1 * s) * size, y + (dx * s + 0.1 * c) * size], [x + ((dx + 0.2) * c - 0.1 * s) * size, y + ((dx + 0.2) * s + 0.1 * c) * size]], "brown", 4);
 }

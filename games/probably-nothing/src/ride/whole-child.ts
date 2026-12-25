@@ -505,7 +505,7 @@ function onFace(left: number, up: number, out: number, at: THREE.Vector3, normal
 const EYE = { apart: 0.37, up: 0.02, wide: 0.105, high: 0.16 } as const;
 const BROW_UP = 0.31;
 const CHEEK = { apart: 0.74, up: -0.27, wide: 0.19, high: 0.14 } as const;
-const MOUTH = { up: -0.3, wide: 0.44, deep: 0.5, lips: 0.03 } as const;
+const MOUTH = { up: -0.3, wide: 0.44, deep: 0.5, lips: 0.03, under: 0.035 } as const;
 const round = (side: number) => Math.sqrt(Math.max(0, 1 - side * side));
 
 /** Eyes, brows, cheeks and mouth, all of it painted on. */
@@ -550,7 +550,11 @@ class Face {
       });
     }
     const half = MOUTH.wide * wide;
-    const corner = (along: number) => MOUTH.up + smile * 0.2 * along * along;
+    const smiled = (along: number) => MOUTH.up + smile * 0.2 * along * along;
+    // Wide eyes over a wide grin: the grin makes room, or it all runs together from the side.
+    const widest = clamp(Math.max(eyes[0], eyes[1]), 0, 1.4);
+    const drops = Math.max(0, smiled(Math.min(1, EYE.apart / half)) + MOUTH.lips + MOUTH.under - (EYE.up + lookUp * 0.05 - EYE.high * widest)) * smoothstep(0.26, 0.4, half);
+    const corner = (along: number) => smiled(along) - drops;
     const upper = (along: number) => corner(along) + o * open * 0.18 * round(along);
     const lower = (along: number) => corner(along) - open * MOUTH.deep * round(along) ** 1.15;
     const span = (top: (along: number) => number, bottom: (along: number) => number, out: number, reach = 1) => (along: number, high: number) => onFace(along * half * reach, lerp(bottom(along * reach), top(along * reach), high * 0.5 + 0.5), out, point, facing);

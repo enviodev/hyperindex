@@ -19,6 +19,9 @@ type Color = THREE.ColorRepresentation;
 type Where = readonly [x: number, y: number, z: number];
 type Turned = { tilt?: number; lean?: number; turn?: number };
 
+/** The halls are dim beside the line, and these are the newest toys in them. */
+const FRESH = 1.35;
+
 /** Puts down pieces in paint, or in one other stuff, so that it stays one mesh. */
 class Bench {
   readonly workbench: Workbench;
@@ -28,7 +31,7 @@ class Bench {
     this.stuff = stuff;
   }
   add(geometry: THREE.BufferGeometry, color: Color, [x, y, z]: Where, how: Turned = {}): this {
-    this.workbench.add(this.stuff, put(geometry, x, y, z, how), color, 0.12);
+    this.workbench.add(this.stuff, put(geometry, x, y, z, how), new THREE.Color(color).multiplyScalar(FRESH), 0.12);
     return this;
   }
   /** Round at its corners if they are big enough to be seen, and otherwise only cut off. */
@@ -298,7 +301,7 @@ const MAKERS: Record<LoadId, (bench: Bench) => void> = {
     for (const side of [-1, 1]) {
       bench.cone(0.045, 0.075, wing, [side * 0.098, 0.405, -0.01], { lean: -side * 0.55, sides: 6 });
       // Like saucers.
-      bench.ball([0.078, 0.078, 0.022], "#fff7e2", [side * 0.07, 0.3, 0.098], { around: 11, turn: side * 0.2 }).ball([0.05, 0.05, 0.02], "#f0a72e", [side * 0.066, 0.299, 0.115], { around: 9, turn: side * 0.2 }).ball([0.032, 0.034, 0.018], INK, [side * 0.062, 0.299, 0.127], { around: 9 }).chip([0.018, 0.018, 0.008], "#fff", [side * 0.062 - 0.012, 0.315, 0.143]);
+      bench.ball([0.078, 0.078, 0.022], "#fff7e2", [side * 0.07, 0.3, 0.098], { around: 11, turn: side * 0.2 }).ball([0.05, 0.05, 0.02], "#f0a72e", [side * 0.066, 0.299, 0.115], { around: 9, turn: side * 0.2 }).ball([0.032, 0.034, 0.018], INK, [side * 0.062, 0.299, 0.127], { around: 9 }).chip([0.018, 0.018, 0.008], "#fff", [side * 0.062 - 0.012, 0.315, 0.14]);
       bench.ball([0.042, 0.13, 0.085], wing, [side * 0.185, 0.2, 0.03], { lean: side * 0.42, tilt: -0.15, around: 10 });
       for (const toe of [-0.022, 0, 0.022]) bench.chip([0.016, 0.022, 0.045], BEAK, [side * 0.055 + toe, 0.012, 0.095]);
     }

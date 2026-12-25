@@ -646,7 +646,8 @@ export class Hands {
     // Two-year-olds tap. What is there for a job then goes where it goes, by itself.
     if (!grip.owner && sockets[0] && this.heldFor < TAP.seconds && this.strayed < TAP.pixels) return this.fly(grip, sockets[0], new THREE.Vector3(), 1, false);
     const ends = sockets.map((socket) => ({ id: socket.id, at: socketPoint(socket) }));
-    const caught = this.underPointer(ends, middle) ?? catches(this.at.clone().sub(middle), velocity, ends, this.catchRadius);
+    // A thumb covers what it points at, so a thing is carried above it. Whoever puts the thumb itself on the place means that place too.
+    const caught = this.underRay(this.caster.ray, ends, middle) ?? catches(this.at.clone().sub(middle), velocity, ends, this.catchRadius) ?? this.underRay(this.fingerRay(), ends, middle);
     const socket = sockets.find(({ id }) => id === caught);
     if (socket) return this.fly(grip, socket, velocity, 0, false);
     const wasMoved = this.homePoint(grip).add(middle).distanceTo(this.at) > 0.25;
@@ -658,8 +659,7 @@ export class Hands {
     if (!grip.falls && this.states.has(grip) && this.held !== grip) this.goHome(grip);
   }
   /** Things a pointer is on count, even while what it carries is still on its way there. */
-  private underPointer(ends: { id: string; at: THREE.Vector3 }[], middle: THREE.Vector3): string | null {
-    const { ray } = this.caster;
+  private underRay(ray: THREE.Ray, ends: { id: string; at: THREE.Vector3 }[], middle: THREE.Vector3): string | null {
     let best: string | null = null;
     let least = this.catchRadius;
     for (const { id, at } of ends) {
@@ -670,6 +670,12 @@ export class Hands {
       best = id;
     }
     return best;
+  }
+  private fingerRay(): THREE.Ray {
+    const { finger } = this.input;
+    const caster = new THREE.Raycaster();
+    caster.setFromCamera(new THREE.Vector2(finger.x, finger.y), this.camera);
+    return caster.ray;
   }
   /** A pointer only moves up and sideways, so a flick upwards also goes away from the hand. */
   private thrown(): THREE.Vector3 {

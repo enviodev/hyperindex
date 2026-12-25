@@ -132,7 +132,7 @@ function pigeon(): Promise<PosedModel<Poses["pigeon"]>> {
     const [shoulder, back, tip, belly, front] = [[0.84, 1.68, 0.56], [0.6, 1.86, -0.1], [0.46, 0.86, -1.42], [1.0, 0.82, -0.2], [1.06, 1.1, 0.42]] as const;
     toy.face(seen([front, shoulder, back, tip, belly]));
     // One eye for each half of the world.
-    const out = new THREE.Vector3(side, 0.05, 0.78).normalize();
+    const out = new THREE.Vector3(side, 0.05, 0.95).normalize();
     const up = new THREE.Vector3(0, 1, 0).addScaledVector(out, -out.y).normalize();
     const across = new THREE.Vector3().crossVectors(up, out);
     const eye = Array.from({ length: 6 }, (_, i) => new THREE.Vector3(side * 0.385, 2.8, 0.77).addScaledVector(across, Math.cos((i / 6) * Math.PI * 2) * 0.21).addScaledVector(up, Math.sin((i / 6) * Math.PI * 2) * 0.21));
@@ -255,7 +255,7 @@ async function scoop(): Promise<PosedModel<Poses["scoop"]>> {
 
 /** A little more than the room is wide and deep: see `floor-plan.ts`. */
 const LID = { width: 5.7, height: 0.5, length: 4.1, thick: 0.08 };
-const CARDBOARD = "#e9b877";
+const CARDBOARD = "#ffe4b4";
 async function shopLabel(): Promise<THREE.Mesh> {
   await document.fonts.load(`600 40px ${FONTS.sign}`);
   return new Label([{ text: "SMALL SHOES", size: 112 }, { text: "1 PAIR   SIZE 27", size: 78 }], 1.3, 0.3, { background: "#fff4d8", ink: "#c4302a", border: "#c4302a" }).mesh;

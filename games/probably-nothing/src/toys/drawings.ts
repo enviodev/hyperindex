@@ -1,6 +1,6 @@
 import { PICTURE } from "../collapse/drawings.ts";
-import { arrow, cat, cloud, cornerSun, dashes, drops, duck, face, ground, hamster, house, person, wobbles } from "../collapse/drawn-things.ts";
-import type { Color, Point, Sheet } from "../collapse/wax.ts";
+import { arrow, bobbleHat, cat, cloud, cornerSun, dashes, drops, duck, face, ground, hamster, house, person, wobbles } from "../collapse/drawn-things.ts";
+import { type Color, type Point, Sheet } from "../collapse/wax.ts";
 import { childWearing, duckWearing, eyes, flower, LOOSE_SQUARE, mask, MASK_PICTURES, pillowcase, rosy } from "./drawn-masks.ts";
 import type { MaskId, PlaythingId } from "./masks.ts";
 import type { Plaything } from "./plaything.ts";
@@ -30,10 +30,11 @@ function miniSock(sheet: Sheet, x: number, y: number, size: number, turn: number
   sheet.fill(by([[-0.46, 0], [-0.1, 0.1], [0.06, 0.54], [-0.3, 0.56], [-0.52, 0.3]]), "red", { press: 1, width: 7, gap: 5 }).line(by([[-0.38, -0.88], [0.24, -0.88]]), "red", 7, 1);
 }
 /** One big shoe for a left foot, toe to the left. */
-function shoe(sheet: Sheet, x: number, y: number, size: number, body: readonly Color[], trim: Color): void {
+function shoe(sheet: Sheet, x: number, y: number, size: number, body: readonly Color[], trim: Color, heel: readonly Color[] = []): void {
   sheet.within(x, y, size / 100, () => {
     const upper: Point[] = [[-108, 20], [-104, -14], [-64, -36], [-22, -48], [10, -98], [84, -102], [96, 22]];
-    for (const [i, color] of body.entries()) sheet.fill(upper, color, { press: i ? 0.55 : 0.9, lean: i ? 0.5 : -0.6 });
+    for (const [i, color] of body.entries()) sheet.fill(upper, color, { press: i ? 0.4 : 0.9, lean: i ? 0.5 : -0.6 });
+    for (const [i, color] of heel.entries()) sheet.fill([[-6, 20], [6, -90], [84, -102], [96, 22]], color, { press: i ? 0.4 : 1, lean: i ? 0.5 : -0.6 });
     sheet.line([...upper, upper[0]!], trim, 10);
     sheet.shape([[-120, 18], [104, 18], [106, 46], [-108, 50]], "white", { edge: trim, press: 1, width: 9, isLoose: false });
     sheet.shape([[6, -96], [40, -116], [88, -104], [78, -82], [34, -80]], trim, { edge: trim, press: 0.6, width: 7 });
@@ -74,21 +75,25 @@ const DRAWINGS: Record<PlaythingId | "slot", Draw> = {
   /** He is finished. All the others are the same, so they can wait. */
   sock: (sheet) => {
     ground(sheet, 440, "yellow", null);
-    for (let row = 0; row < 7; row++) for (let k = 0; k <= row; k++) miniSock(sheet, 520 + (k - row / 2) * 52 + (sheet.random.next() - 0.5) * 12, 118 + row * 52, 33, (sheet.random.next() - 0.5) * 0.9);
-    sheet.write("all the same", 520, 52, 44, "blue", { align: "center", tilt: 0.03 });
-    sheet.within(142, 316, 1.12, () => {
+    for (let row = 0; row < 7; row++) for (let k = 0; k <= row; k++) miniSock(sheet, 552 + (k - row / 2) * 52 + (sheet.random.next() - 0.5) * 12, 118 + row * 52, 33, (sheet.random.next() - 0.5) * 0.9);
+    sheet.write("all the same", 540, 50, 44, "blue", { align: "center", tilt: 0.03 });
+    sheet.within(118, 330, 1, () => {
       sock(sheet);
       eyes(sheet, -8, -92, 30, 21, { look: 0.7, up: -0.5 });
       sheet.line([[-40, -44], [-18, -30], [8, -30], [30, -46]], "black", 9, 0.95, 1);
       rosy(sheet, -8, -58, 48, 12);
       // Somebody lives there.
-      sheet.ball(196, 34, 36, 34, "black", { press: 1, isLoose: false });
-      sheet.line([[196, 40], [204, -10], [194, -62]], "black", 41, 1, 1).line([[196, 40], [204, -10], [194, -62]], "peach", 29, 1, 1).line([[196, 40], [204, -10], [194, -62]], "peach", 26, 1, 1);
-      sheet.line([[186, -72], [194, -78], [202, -72]], "red", 6);
-      wobbles(sheet, 230, -62, 34, 1);
-      wobbles(sheet, 160, -62, 34, -1);
+      sheet.ball(198, 38, 42, 32, "black", { press: 1, isLoose: false });
+      // Dressed for it.
+      sheet.shape([[172, 48], [170, -44], [184, -62], [212, -62], [226, -44], [224, 48]], "peach", { edge: "black", press: 1, width: 8, isLoose: false });
+      sheet.line([[174, 14], [146, -4], [134, -34]], "black", 7).line([[224, 14], [252, -4], [262, -34]], "black", 7);
+      eyes(sheet, 198, -20, 12, 10);
+      sheet.line([[188, 4], [198, 10], [208, 4]], "black", 5, 1, 0.5);
+      bobbleHat(sheet, 198, -42, 40, "blue", "yellow");
+      wobbles(sheet, 276, -44, 26, 1);
+      wobbles(sheet, 122, -44, 26, -1);
     });
-    sheet.write("hallo", 306, 208, 52, "red", { tilt: -0.1 });
+    sheet.write("hallo", 228, 186, 66, "red", { tilt: -0.1 });
     frame(sheet);
   },
 
@@ -123,32 +128,34 @@ const DRAWINGS: Record<PlaythingId | "slot", Draw> = {
     for (const x of [526, 634]) sheet.line([[x, 396], [x, 474]], "blue", 14, 0.95);
     eyes(sheet, 598, 302, 22, 15, { look: -0.9 });
     sheet.line([[580, 340], [596, 334], [612, 342]], "black", 7);
-    childWearing(sheet, "fox", 212, 490, 400, { top: "lime", arms: [[-0.25, 0.03], [0.27, -0.05]] });
-    duckWearing(sheet, "fox", 440, 430, 62);
-    for (const [x, y, size, color, tilt] of [[562, 74, 58, "red", 0.1], [400, 312, 54, "orange", -0.08], [528, 226, 46, "blue", 0.05], [16, 82, 74, "purple", -0.12], [318, 470, 38, "brown", 0]] as const) sheet.write("sure?", x, y, size, color, { tilt });
+    duckWearing(sheet, "fox", 446, 424, 64);
+    childWearing(sheet, "fox", 214, 494, 356, { top: "lime", arms: [[-0.25, 0.03], [0.27, -0.05]] });
+    for (const [x, y, size, color, tilt] of [[556, 62, 58, "red", 0.1], [340, 330, 52, "orange", -0.08], [540, 234, 46, "blue", 0.03], [12, 92, 78, "purple", -0.14]] as const) sheet.write("sure?", x, y, size, color, { tilt });
     frame(sheet);
   },
 
   /** One may see the biscuits, but that is all. */
   safe: (sheet) => {
-    ground(sheet, 452);
-    for (const x of [272, 598]) sheet.box(x, 420, 44, 40, "brown", { edge: "brown", press: 0.9 });
-    sheet.sides([[236, 74], [652, 66], [658, 424], [238, 430]], "tan", { edge: "brown", press: 0.62, width: 15, lean: 0.1 });
-    sheet.sides([[262, 100], [628, 94], [632, 398], [264, 404]], "peach", { edge: "brown", press: 0.55, width: 9 });
+    ground(sheet, 460);
+    for (const x of [276, 598]) sheet.box(x, 440, 44, 34, "brown", { edge: "brown", press: 0.9 });
+    sheet.sides([[240, 126], [656, 118], [660, 446], [242, 452]], "tan", { edge: "brown", press: 0.62, width: 15, lean: 0.1 });
+    sheet.sides([[266, 150], [606, 146], [610, 422], [268, 428]], "peach", { edge: "brown", press: 0.55, width: 9 });
+    for (const y of [180, 380]) sheet.box(612, y, 26, 40, "grey", { edge: "pencil", press: 0.5, width: 7 });
     // It is only cardboard, so one can see them in there.
-    for (const [x, y] of [[312, 356], [382, 362], [452, 356], [522, 362], [592, 354], [346, 306], [558, 304]] as const) biscuit(sheet, x, y, 33);
-    for (const [x, y, size, color] of [[356, 176, 40, "red"], [532, 172, 40, "yellow"], [446, 242, 34, "blue"]] as const) {
+    for (const [x, y] of [[312, 384], [380, 390], [500, 390], [568, 384], [346, 336], [534, 336], [440, 392]] as const) biscuit(sheet, x, y, 32);
+    for (const [x, y, size, color] of [[352, 224, 42, "red"], [528, 220, 42, "yellow"], [440, 298, 34, "blue"]] as const) {
       sheet.ball(x, y, size, size, color, { press: 0.95, width: 10, isLoose: false }).dot(x, y - 8, 15).line([[x, y - 4], [x, y + 20]], "black", 15, 1);
     }
-    cat(sheet, 556, 34, 60, "orange", { mood: "asleep", stripes: true, body: false });
-    sheet.shape([[568, 66], [586, 30], [650, 26], [664, 66]], "orange", { press: 0.8 });
-    person(sheet, 104, 492, 232, { top: "red", mood: "pleased", arms: [[-0.24, 0.16], [0.24, -0.52]] });
-    key(sheet, 162, 226, 62, "red");
+    sheet.shape([[454, 124], [470, 66], [540, 48], [596, 78], [606, 122]], "orange", { edge: "brown", press: 0.85, isLoose: false }).line([[592, 114], [620, 110], [632, 84]], "orange", 14, 1);
+    cat(sheet, 448, 88, 68, "orange", { mood: "asleep", stripes: true, body: false });
+    sheet.write("z", 400, 52, 40, "purple", { tilt: -0.1 }).write("Z", 372, 40, 54, "purple", { tilt: 0.08 });
+    person(sheet, 104, 496, 232, { top: "red", mood: "pleased", arms: [[-0.24, 0.16], [0.24, -0.52]] });
+    key(sheet, 162, 232, 62, "red");
     // It has the other one, and it has heard the question.
-    duck(sheet, 268, 446, 58, { way: 1, mood: "pleased" });
-    key(sheet, 330, 428, 44, "yellow");
-    sheet.write("no", 160, 380, 60, "orange", { tilt: -0.1 });
-    sheet.write("pleese", 14, 178, 54, "red", { tilt: -0.1 });
+    duck(sheet, 250, 448, 56, { mood: "smug" });
+    key(sheet, 304, 428, 48, "yellow");
+    sheet.write("no", 172, 366, 62, "orange", { tilt: -0.1, press: 1 });
+    sheet.write("pleese", 16, 124, 60, "red", { tilt: -0.1 });
     frame(sheet);
   },
 
@@ -160,14 +167,20 @@ const DRAWINGS: Record<PlaythingId | "slot", Draw> = {
     dashes(sheet, Array.from({ length: 23 }, (_, i): Point => [366 + Math.cos(2.5 + i * 0.235) * 262, 250 + Math.sin(2.5 + i * 0.235) * 196]), "sky", { width: 10, long: 18, gap: 14 });
     const at = turned(352, 262, -0.2);
     const line = (points: readonly Point[], color: Color, width: number) => sheet.line(at(points), color, width, 0.95);
+    // Wool: rust, mustard and the green of the sea, each out of two crayons.
+    const curl = ([x, y]: Point, size: number, i: number) => {
+      const [under, over] = ([["orange", "brown"], ["yellow", "tan"], ["green", "sky"]] as const)[i % 3]!;
+      const round: Point[] = Array.from({ length: 15 }, (_, step) => [x + Math.cos(i + step * 0.85) * size * (1 - step * 0.055), y + Math.sin(i + step * 0.85) * size * (1 - step * 0.055)]);
+      sheet.line(round, under, 14, 1, 1.5).line(round.slice(0, 12), over, 6, 0.8, 1.5);
+    };
     // Four legs, of four lengths.
     for (const [x, long] of [[-74, 62], [-30, 80], [44, 58], [92, 74]] as const) sheet.shape(at([[x - 19, 66], [x + 19, 66], [x + 20, 70 + long], [x - 20, 72 + long]]), "tan", { edge: "brown", press: 0.6, width: 10, isLoose: false });
     // Behind, hair. In front, more hair.
-    for (const [i, color] of (["red", "yellow", "green", "red", "orange"] as const).entries()) line([[126, -20 + i * 5], [186, -44 + i * 14], [226, 6 + i * 16], [204, 72 + i * 14], [240, 108 + i * 10]], color, 19);
+    for (const [i, [x, y]] of ([[142, -28], [176, -46], [208, -26], [222, 12], [212, 50], [230, 84], [214, 116]] as const).entries()) curl(at([[x, y]])[0]!, 31, i);
     sheet.shape(at([[-104, -10], [-60, -58], [40, -66], [124, -40], [146, 24], [112, 84], [0, 100], [-86, 78], [-116, 32]]), "tan", { edge: "brown", press: 0.55, width: 12, isLoose: false });
     // The one that got finished.
-    sheet.sides(at([[14, 14], [-2, -96], [46, -72], [74, -112], [92, -66], [132, -84], [118, 6]]), "white", { edge: "brown", press: 1, width: 10 });
-    for (const x of [38, 66, 92]) line([[x, 0], [x + 4, -52]], "brown", 6);
+    sheet.sides(at([[24, 14], [12, -112], [58, -88], [84, -136], [104, -84], [148, -104], [124, 6]]), "white", { edge: "brown", press: 1, width: 10 });
+    for (const x of [48, 74, 100]) line([[x, 0], [x + 4, -64]], "brown", 6);
     sheet.shape(at([[-190, -70], [-150, -110], [-90, -108], [-66, -56], [-88, 0], [-150, 14], [-204, -4], [-214, -40]]), "tan", { edge: "brown", press: 0.55, width: 12, isLoose: false });
     const [[ex, ey]] = at([[-152, -48]]) as [Point];
     sheet.ball(ex, ey, 23, 25, "white", { press: 1, isLoose: false }).dot(ex - 6, ey + 4, 15).dot(ex - 11, ey - 3, 5, "white");
@@ -175,12 +188,12 @@ const DRAWINGS: Record<PlaythingId | "slot", Draw> = {
     for (const [x, y] of [[-122, -18], [-108, -26], [-112, -8]] as const) sheet.dot(...at([[x, y]])[0]!, 4, "brown");
     sheet.sides(at([[-172, -104], [-176, -198], [-132, -108]]), "yellow", { edge: "brown", press: 0.95, width: 10 });
     sheet.flat(at([[-190, -122], [-120, -126], [-120, -106], [-188, -102]]), "#e9d9ac", 0.95);
-    for (const [i, color] of (["red", "orange", "yellow", "green", "red", "orange", "green", "yellow", "red"] as const).entries()) line([[-128 + i * 6, -116 + i * 3], [-84 + i * 9, -150 + i * 9], [-44 + i * 7, -96 + i * 7], [-70 + i * 8, -34 + i * 7], [-34 + i * 7, 22 + i * 6]], color, 20);
+    for (const [i, [x, y]] of ([[-122, -122], [-90, -132], [-58, -118], [-108, -92], [-34, -90], [-74, -86], [-20, -56], [-56, -50], [-34, -18], [-66, -12], [-40, 20], [-22, 50], [-52, 56], [-34, 88]] as const).entries()) curl(at([[x, y]])[0]!, 36, i);
     // What was in there.
-    duck(sheet, 512, 398, 44, { mood: "oh" });
-    for (const x of [488, 516, 544]) sheet.line([[x, 332], [x + 2, 304]], "orange", 6);
-    sheet.shape([[420, 416], [452, 404], [456, 426]], "orange", { edge: "red", press: 1, width: 6 }).line([[454, 412], [474, 402]], "green", 8);
-    sheet.write("weeee", 494, 92, 66, "red", { tilt: 0.16 });
+    duck(sheet, 590, 404, 44, { mood: "oh" });
+    for (const x of [566, 594, 622]) sheet.line([[x, 340], [x + 2, 314]], "orange", 6);
+    sheet.shape([[430, 442], [464, 426], [470, 452]], "orange", { edge: "red", press: 1, width: 6 }).line([[466, 436], [488, 424]], "green", 8);
+    sheet.write("weeee", 500, 74, 70, "red", { tilt: 0.16 });
     frame(sheet);
   },
 
@@ -191,39 +204,33 @@ const DRAWINGS: Record<PlaythingId | "slot", Draw> = {
     sheet.flat(at([[-318, -196], [318, -196], [318, 196], [-318, 196]]), "#fbf4e2");
     sheet.sides(at([[-318, -196], [318, -196], [318, 196], [-318, 196]]), "yellow", { edge: "orange", press: 0, width: 27 });
     sheet.line([[330, 58], [342, 14], [362, 56]], "brown", 5).dot(342, 12, 8, "red");
-    sheet.line([[40, 398], [330, 390], [640, 376]], "tan", 20, 0.8);
-    shoe(sheet, 188, 304, 122, ["orange"], "brown");
-    sheet.within(494, 292, 1, () => {
-      const facingLeft = [["sky", "green"] as const, "blue"] as const;
-      shoe(sheet, 0, 0, 126, facingLeft[0], facingLeft[1]);
-    });
+    sheet.line([[40, 410], [330, 402], [640, 388]], "tan", 20, 0.8);
+    shoe(sheet, 178, 288, 108, ["orange"], "brown");
+    shoe(sheet, 510, 280, 108, ["green", "sky"], "blue");
     // Half and half. Nobody can say who it takes after.
-    shoe(sheet, 338, 358, 47, ["orange"], "brown");
-    sheet.fill([[340, 346], [346, 312], [378, 312], [382, 366], [340, 366]], "green", { press: 0.95 }).fill([[340, 346], [346, 312], [378, 312], [382, 366], [340, 366]], "sky", { press: 0.6, lean: 0.5 });
-    for (const [x, y, size] of [[338, 262, 1], [378, 226, 0.7]] as const) sheet.shape([[x, y + 18 * size], [x - 24 * size, y - 6 * size], [x - 13 * size, y - 22 * size], [x, y - 10 * size], [x + 13 * size, y - 22 * size], [x + 24 * size, y - 6 * size]], "red", { edge: "red", press: 1, width: 6, isLoose: false });
-    for (const [x, y] of [[178, 142], [490, 130], [340, 446]] as const) sheet.write("left", x, y, 46, "blue", { align: "center", tilt: -0.04 });
+    shoe(sheet, 342, 368, 62, ["orange"], "brown", ["green", "sky"]);
+    for (const [x, y, size] of [[336, 268, 1], [366, 222, 0.7]] as const) sheet.shape([[x, y + 18 * size], [x - 24 * size, y - 6 * size], [x - 13 * size, y - 22 * size], [x, y - 10 * size], [x + 13 * size, y - 22 * size], [x + 24 * size, y - 6 * size]], "red", { edge: "red", press: 1, width: 6, isLoose: false });
+    for (const [x, y] of [[176, 146], [500, 130], [462, 428]] as const) sheet.write("left", x, y, 46, "blue", { align: "center", tilt: -0.04 });
   },
 
   /** They look good on everybody but one. */
   glasses: (sheet) => {
     ground(sheet, 444);
-    sheet.within(556, 100, 1, () => {
-      sheet.ball(0, 0, 78, 76, "yellow", { edge: "orange", press: 0.85, isLoose: false });
-      sheet.line([[-22, 46], [0, 54], [24, 44]], "black", 8);
-    });
-    mask(sheet, "glasses", 556, 96, 58);
-    house(sheet, 560, 452, 178, { wall: "pink", roof: "blue" });
-    mask(sheet, "glasses", 560, 360, 58);
-    duck(sheet, 124, 402, 84);
-    mask(sheet, "glasses", 66, 348, 42);
-    sheet.line([[34, 236], [36, 190]], "green", 9);
+    sheet.shape([[600, 16], [544, 28], [508, 78], [516, 136], [560, 170], [612, 166], [572, 134], [558, 92], [570, 50]], "yellow", { edge: "orange", press: 0.95, width: 11, isLoose: false });
+    mask(sheet, "glasses", 536, 86, 50);
+    house(sheet, 580, 456, 158, { wall: "pink", roof: "blue" });
+    mask(sheet, "glasses", 580, 374, 52);
+    duck(sheet, 128, 398, 84);
+    mask(sheet, "glasses", 70, 342, 44);
     // It was only holding still because it was asleep.
-    cat(sheet, 322, 262, 236, "orange", { stripes: true, tail: 1 });
-    sheet.flat([[240, 214], [404, 214], [400, 326], [244, 326]], "#ec7f22", 0.94);
-    sheet.dot(322, 282, 11, "pink").line([[282, 318], [302, 302], [322, 312], [342, 302], [362, 318]], "black", 11);
-    mask(sheet, "glasses", 322, 236, 104);
-    sheet.line([[222, 160], [292, 184]], "black", 15, 1).line([[422, 156], [352, 184]], "black", 15, 1);
-    sheet.write("nice", 36, 256, 44, "blue", { tilt: -0.05 }).write("nice", 598, 214, 44, "blue", { tilt: 0.05 }).write("NO", 118, 114, 92, "red", { tilt: -0.1 });
+    sheet.shape([[258, 330], [230, 420], [244, 486], [398, 486], [412, 420], [384, 330]], "orange", { edge: "brown", press: 0.75, width: 13, isLoose: false });
+    cat(sheet, 322, 262, 236, "orange", { stripes: true, body: false });
+    sheet.fill([[226, 214], [418, 214], [404, 340], [244, 340]], "orange", { press: 1 }).fill([[226, 214], [418, 214], [404, 340], [244, 340]], "orange", { press: 1, lean: 0.5 });
+    sheet.dot(322, 284, 12, "pink").line([[276, 330], [298, 314], [322, 310], [346, 314], [368, 330]], "black", 12, 1, 1);
+    for (const side of [-1, 1]) for (const up of [0, 20]) sheet.line([[322 + side * 66, 296 + up * 0.4], [322 + side * 150, 284 + up * 1.6]], "black", 6);
+    mask(sheet, "glasses", 322, 232, 104);
+    sheet.line([[222, 152], [296, 182]], "black", 17, 1).line([[422, 150], [350, 182]], "black", 17, 1);
+    sheet.write("nice", 24, 262, 50, "blue", { tilt: -0.05 }).write("nice", 592, 236, 50, "blue", { tilt: 0.05 }).write("NO", 60, 128, 122, "red", { tilt: -0.1, press: 1 });
     frame(sheet);
   },
 
@@ -233,14 +240,14 @@ const DRAWINGS: Record<PlaythingId | "slot", Draw> = {
     sheet.line(loops(84, 262, 206, 0), "orange", 13, 0.95, 4).line(loops(60, 250, 200, 2), "red", 7, 0.8, 4).line(loops(70, 256, 214, 4), "orange", 12, 0.95, 4);
     sheet.line([[520, 330], [600, 380], [560, 450], [650, 470], [690, 440]], "orange", 13, 0.95);
     // In the middle of it, and quite sure that this was the plan.
-    sheet.flat([[196, 130], [204, 60], [270, 102], [360, 100], [424, 54], [434, 150], [420, 268], [350, 310], [270, 306], [206, 250]], "#fbf4e2");
+    sheet.flat([[210, 140], [216, 70], [276, 112], [352, 110], [410, 66], [420, 150], [414, 220], [380, 284], [250, 284], [212, 222]], "#fbf4e2");
     cat(sheet, 314, 196, 210, "purple", { body: false, mood: "smug" });
     rosy(sheet, 314, 236, 78, 15);
     for (const side of [-1, 1]) sheet.shape([[314 + side * 40, 330], [314 + side * 44, 296], [314 + side * 84, 292], [314 + side * 94, 330], [314 + side * 66, 346]], "purple", { edge: "purple", press: 0.9 });
     sheet.line([[208, 160], [250, 130], [318, 112], [392, 124], [424, 160]], "orange", 13, 1).line([[232, 320], [320, 342], [420, 316]], "orange", 13, 1);
     // Everything that came out so far.
-    for (const [text, x, y, size, color, tilt] of [["7", 46, 90, 84, "red", -0.3], ["3", 588, 96, 92, "blue", 0.3], ["41", 22, 250, 70, "green", 0.2], ["0", 610, 220, 80, "purple", -0.2], ["9", 72, 392, 86, "blue", 0.35], ["1", 560, 330, 74, "red", 0.1], ["6", 180, 484, 76, "green", -0.4], ["22", 440, 492, 66, "blue", 0.12]] as const) sheet.write(text, x, y, size, color, { tilt, press: 1 });
-    sheet.write("a millionty", 250, 474, 40, "red", { tilt: -0.05 });
+    for (const [text, x, y, size, color, tilt] of [["7", 46, 90, 84, "red", -0.3], ["3", 588, 96, 92, "blue", 0.3], ["41", 22, 250, 70, "green", 0.2], ["0", 610, 220, 80, "purple", -0.2], ["9", 72, 392, 86, "blue", 0.35], ["1", 560, 330, 74, "red", 0.1], ["6", 142, 492, 76, "green", -0.4], ["22", 470, 488, 70, "blue", 0.12]] as const) sheet.write(text, x, y, size, color, { tilt, press: 1 });
+    sheet.write("a millionty", 236, 480, 50, "red", { tilt: -0.05 });
   },
 
   /** It hasn't noticed, or it has, and doesn't mind. */
@@ -251,9 +258,8 @@ const DRAWINGS: Record<PlaythingId | "slot", Draw> = {
     sheet.shape([[62, 288], [84, 226], [160, 206], [232, 222], [330, 212], [500, 214], [586, 262], [606, 340], [576, 412], [420, 424], [210, 422], [118, 400], [72, 358]], "tan", { edge: "brown", press: 0.92, width: 14, isLoose: false });
     // Fur, but not all of it. It took ages.
     for (const [x, y] of [[330, 280], [380, 330], [440, 270], [500, 320], [540, 370], [420, 380], [350, 380], [300, 340]] as const) sheet.line([[x, y], [x + 15, y + 7]], "brown", 6).line([[x + 6, y + 14], [x + 21, y + 21]], "brown", 6);
-    eyes(sheet, 146, 278, 46, 14, { up: -0.2 });
-    for (const x of [100, 192]) sheet.line([[x - 18, 264], [x + 18, 262]], "brown", 9, 1);
-    sheet.ball(136, 324, 34, 21, "brown", { edge: "brown", press: 0.95, isLoose: false }).line([[110, 360], [138, 364], [166, 360]], "black", 9);
+    for (const x of [106, 184]) sheet.dot(x, 280, 14).dot(x - 5, 275, 4, "white").line([[x - 18, 262], [x, 256], [x + 18, 262]], "brown", 6, 0.9, 1);
+    sheet.ball(136, 324, 34, 21, "brown", { edge: "brown", press: 0.95, isLoose: false }).line([[104, 356], [122, 366], [138, 360], [154, 366], [174, 354]], "black", 9);
     rosy(sheet, 144, 336, 66, 13);
     sheet.shape([[206, 222], [252, 226], [262, 392], [214, 398], [228, 320]], "red", { edge: "red", press: 1, width: 8 }).shape([[220, 392], [270, 388], [282, 438], [228, 444]], "red", { edge: "red", press: 1, width: 8 });
     sheet.shape([[42, 218], [150, 196], [262, 206], [258, 226], [150, 220], [50, 236]], "green", { press: 1, width: 9, isLoose: false }).shape([[92, 206], [104, 146], [148, 160], [190, 142], [210, 204]], "green", { press: 1, width: 9, isLoose: false });
@@ -261,10 +267,9 @@ const DRAWINGS: Record<PlaythingId | "slot", Draw> = {
     duck(sheet, 160, 122, 30);
     cat(sheet, 356, 148, 80, "orange", { stripes: true });
     hamster(sheet, 480, 172, 44, "pink");
-    person(sheet, 632, 474, 156, { top: "blue", arms: [[-0.26, 0.05], [0.2, -0.3]], mood: "pleased" });
-    sheet.write("chair", 430, 78, 62, "red", { tilt: -0.03 });
-    arrow(sheet, [[548, 86], [600, 134], [560, 208]], "red", 7);
-    sheet.write("hm.", 12, 344, 44, "brown", { tilt: -0.05 });
+    sheet.write("chair", 412, 82, 74, "red", { tilt: -0.03 });
+    arrow(sheet, [[552, 72], [612, 124], [576, 214]], "red", 7);
+    sheet.write("hm.", 14, 408, 50, "brown", { tilt: -0.05 });
     frame(sheet);
   },
 
@@ -285,13 +290,13 @@ const DRAWINGS: Record<PlaythingId | "slot", Draw> = {
     sheet.line([[442, 100], [500, 96], [506, 168], [440, 184]], "orange", 34, 1).line([[442, 100], [500, 96], [506, 168], [440, 184]], "yellow", 19, 1, 1);
     sheet.shape([[210, 66], [444, 62], [440, 212], [400, 236], [258, 238], [214, 214]], "yellow", { edge: "orange", press: 0.95, width: 13, isLoose: false });
     sheet.ball(328, 64, 118, 17, "brown", { edge: "orange", press: 0.95, width: 11, isLoose: false });
-    sheet.write("gm", 328, 150, 104, "red", { align: "center", press: 1 }).write("gm", 330, 150, 104, "red", { align: "center", press: 1, loose: 0 });
+    sheet.write("gm", 328, 142, 96, "red", { align: "center", press: 1 }).write("gm", 330, 142, 96, "red", { align: "center", press: 1, loose: 0 });
     for (const side of [-1, 1]) sheet.line([[328 + side * 44 - 16, 178], [328 + side * 44, 188], [328 + side * 44 + 16, 178]], "black", 8, 1, 1);
     sheet.line([[314, 200], [328, 208], [342, 200]], "black", 8, 1, 1);
     rosy(sheet, 328, 200, 74, 15);
     for (const x of [270, 330, 388]) sheet.line([[x, 38], [x - 12, 18], [x + 8, 0], [x - 4, -20]], "sky", 9, 0.9);
     duck(sheet, 560, 420, 62);
-    sheet.write("gm", 178, 306, 60, "purple", { tilt: -0.1 }).write("gm", 520, 176, 70, "orange", { tilt: 0.08 }).write("gm", 428, 344, 60, "blue", { tilt: -0.05 });
+    sheet.write("gm", 178, 306, 60, "purple", { tilt: -0.1 }).write("gm", 506, 226, 66, "orange", { tilt: 0.08 }).write("gm", 428, 344, 60, "blue", { tilt: -0.05 });
     cat(sheet, 648, 300, 48, "grey", { mood: "asleep", tail: -1 });
     sheet.write("gn", 604, 256, 40, "purple");
     frame(sheet);
@@ -302,15 +307,15 @@ const DRAWINGS: Record<PlaythingId | "slot", Draw> = {
     // The road goes away over the hill, and so does the row.
     sheet.fill([[0, 300], [260, 214], [480, 190], [WIDE, 182], [WIDE, HIGH], [0, HIGH]], "lime", { press: 0.62, lean: 0.05, gap: 9, width: 13 });
     cornerSun(sheet, 676, 2, 74);
-    const row: readonly [x: number, foot: number, size: number, top: Color][] = [[316, 238, 78, "purple"], [380, 266, 104, "orange"], [458, 302, 134, "blue"], [556, 352, 176, "pink"]];
+    const row: readonly [x: number, foot: number, size: number, top: Color][] = [[340, 252, 84, "purple"], [436, 290, 124, "orange"], [572, 356, 190, "blue"]];
     for (const [x, foot, size, top] of row) childWearing(sheet, "nobody", x, foot, size, { top, arms: [[-0.24, 0.12], [0.24, 0.12]] });
-    duckWearing(sheet, "nobody", 468, 428, 58);
+    duckWearing(sheet, "nobody", 440, 436, 62);
     // Off, with other things to do.
-    childWearing(sheet, "nobody", 156, 500, 424, { top: "red", arms: [[-0.24, 0.12], [0.36, -0.2]] });
-    wobbles(sheet, 334, 184, 40, 1);
-    sheet.write("bye", 14, 82, 92, "red", { tilt: -0.1 });
-    for (const [x, y, size] of [[280, 128, 28], [364, 124, 33], [454, 128, 40], [560, 154, 48]] as const) sheet.write("not me", x + 6, y, size, "blue", { align: "center", tilt: 0.02 });
-    sheet.write("not me ether", 442, 494, 42, "orange", { tilt: -0.03 });
+    childWearing(sheet, "nobody", 132, 502, 392, { top: "red", arms: [[-0.24, 0.12], [0.34, -0.04]] });
+    wobbles(sheet, 286, 262, 34, 1);
+    sheet.write("bye", 248, 92, 98, "red", { tilt: -0.08, press: 1 });
+    for (const [x, y, size] of [[334, 146, 28], [430, 138, 36], [556, 130, 44]] as const) sheet.write("not me", x + 6, y, size, "blue", { align: "center", tilt: 0.02 });
+    sheet.write("not me ether", 268, 498, 46, "blue", { tilt: -0.02 });
     frame(sheet);
   },
 
@@ -327,7 +332,11 @@ const DRAWINGS: Record<PlaythingId | "slot", Draw> = {
     // More tape than box.
     sheet.ball(286, 236, 160, 150, "tan", { edge: "brown", press: 0.9, width: 13, isLoose: false });
     for (const [a, b, c] of [[[134, 190], [280, 150], [430, 184]], [[128, 254], [290, 296], [444, 244]], [[214, 98], [190, 230], [236, 378]], [[372, 106], [390, 240], [346, 374]], [[150, 318], [300, 340], [420, 312]]] as const) sheet.line([a, b, c], "brown", 7, 0.7);
-    for (const [y, x, size, tilt, color] of [[142, 286, 30, -0.04, "red"], [174, 292, 33, 0.03, "blue"], [282, 290, 35, -0.05, "red"], [316, 284, 31, 0.05, "purple"], [348, 288, 27, -0.03, "blue"]] as const) sheet.write("DO NOT THROW AWAY", x, y, size * 0.84, color, { align: "center", tilt, press: 1 });
+    // Labels, so that it can be read from far away.
+    sheet.box(178, 112, 214, 72, "white", { edge: "brown", press: 1, width: 7 }, -0.04).box(144, 258, 284, 62, "white", { edge: "brown", press: 1, width: 7 }, 0.03);
+    sheet.write("DO NOT", 286, 176, 72, "red", { align: "center", tilt: -0.04, press: 1 }).write("DO NOT", 287, 176, 72, "red", { align: "center", tilt: -0.04, press: 1, loose: 0 });
+    sheet.write("THROW AWAY", 288, 312, 58, "red", { align: "center", tilt: 0.03, press: 1 }).write("THROW AWAY", 289, 312, 58, "red", { align: "center", tilt: 0.03, press: 1, loose: 0 });
+    sheet.write("do not throw away", 288, 350, 30, "blue", { align: "center", tilt: -0.03, press: 1 }).write("i said no", 286, 375, 26, "purple", { align: "center", press: 1 });
     sheet.shape([[190, 200], [286, 190], [386, 200], [390, 246], [286, 256], [188, 246]], "black", { press: 0.95, width: 8, isLoose: false });
     eyes(sheet, 288, 222, 42, 24, { look: 0.8, up: -0.1 });
     // A crown, of course.
@@ -354,22 +363,30 @@ const DRAWINGS: Record<PlaythingId | "slot", Draw> = {
     eyes(sheet, 590, 162, 32, 21, { look: -0.9 });
     sheet.line([[552, 218], [588, 234], [628, 212]], "red", 13, 1).line([[518, 234], [484, 250], [470, 230]], "brown", 11, 1);
     // Him, with everything shut.
-    for (const x of [246, 372]) sheet.shape([[x - 42, 410], [x + 42, 410], [x + 46, 470], [x - 46, 472]], "sky", { edge: "blue", press: 0.95, width: 12, isLoose: false });
-    for (const x of [222, 246, 270, 348, 372, 396]) sheet.line([[x - 7, 466], [x + 7, 466]], "white", 7, 1);
-    for (const x of [174, 444]) sheet.ball(x, 208, 46, 48, "sky", { edge: "blue", press: 0.95, width: 11, isLoose: false });
-    sheet.shape([[156, 270], [184, 186], [262, 146], [364, 146], [438, 190], [464, 272], [452, 372], [396, 430], [226, 432], [168, 376]], "sky", { edge: "blue", press: 0.95, width: 14, isLoose: false });
-    sheet.sides([[216, 222], [404, 218], [406, 346], [218, 350]], "ice", { edge: "blue", press: 0.95, width: 11 });
+    for (const x of [256, 362]) sheet.shape([[x - 40, 410], [x + 40, 410], [x + 44, 470], [x - 44, 472]], "sky", { edge: "blue", press: 0.95, width: 12, isLoose: false });
+    for (const x of [234, 256, 278, 340, 362, 384]) sheet.line([[x - 7, 466], [x + 7, 466]], "white", 7, 1);
+    for (const x of [186, 432]) sheet.ball(x, 186, 50, 50, "sky", { edge: "blue", press: 0.95, width: 12, isLoose: false });
+    sheet.shape([[184, 280], [206, 196], [270, 156], [350, 156], [414, 196], [434, 280], [426, 376], [386, 428], [232, 430], [192, 378]], "sky", { edge: "blue", press: 0.95, width: 14, isLoose: false });
+    sheet.sides([[224, 214], [394, 210], [396, 338], [226, 342]], "ice", { edge: "blue", press: 0.95, width: 11 });
     // Eyes shut too, to be safe.
-    for (const x of [270, 352]) sheet.line([[x - 22, 262], [x, 276], [x + 22, 260]], "black", 11, 1, 1);
-    sheet.line([[288, 312], [302, 304], [316, 312], [330, 304]], "black", 9, 1, 1);
-    rosy(sheet, 311, 304, 66, 15);
-    for (const side of [-1, 1]) sheet.shape([[309 + side * 152, 330], [309 + side * 176, 252], [309 + side * 158, 192], [309 + side * 116, 194], [309 + side * 112, 240], [309 + side * 130, 326]], "sky", { edge: "blue", press: 1, width: 12, isLoose: false });
-    sheet.write("la la la", 310, 118, 78, "red", { align: "center", tilt: -0.02 });
+    for (const x of [272, 348]) sheet.line([[x - 22, 254], [x, 268], [x + 22, 252]], "black", 11, 1, 1);
+    sheet.line([[288, 306], [302, 298], [316, 306], [330, 298]], "black", 9, 1, 1);
+    rosy(sheet, 310, 296, 62, 14);
+    // His arms are too short, so he bends them.
+    for (const side of [-1, 1]) {
+      const by = (points: readonly Point[]): Point[] => points.map(([dx, dy]) => [309 + dx * side, dy]);
+      const arm = by([[112, 366], [166, 330], [172, 270], [136, 214]]);
+      sheet.line(arm, "blue", 46, 1, 1).line(arm, "sky", 28, 1, 1).line(arm, "sky", 24, 1, 1);
+      const [[px, py]] = by([[126, 194]]) as [Point];
+      sheet.ball(px, py, 35, 32, "ice", { edge: "blue", press: 1, width: 10, isLoose: false });
+      for (const dx of [-11, 3, 17]) sheet.line([[px + dx * side - 3 * side, py - 20], [px + dx * side - 3 * side, py - 4]], "blue", 6, 1, 0.8);
+    }
+    sheet.write("la la la", 310, 104, 88, "red", { align: "center", tilt: -0.02 });
     sheet.write("tell me", 10, 84, 46, "brown", { tilt: -0.08 }).write("tell us", 536, 46, 46, "blue", { tilt: 0.04 });
     // Nobody ever looks at a hat.
     duck(sheet, 580, 430, 54);
     sheet.sides([[500, 368], [546, 314], [596, 364]], "white", { press: 1, width: 7 }).line([[522, 362], [546, 330], [570, 360]], "black", 4);
-    sheet.write("only a hat", 512, 306, 32, "orange", { tilt: 0.02 });
+    sheet.write("only a hat", 512, 306, 36, "purple", { tilt: 0.02 });
     frame(sheet);
   },
 
@@ -389,20 +406,20 @@ const DRAWINGS: Record<PlaythingId | "slot", Draw> = {
     sheet.line([[160, 292], [192, 308], [228, 290]], "black", 11, 1, 1);
     rosy(sheet, 192, 280, 60, 15);
     // The spoon.
-    sheet.line([[92, 254], [104, 160]], "brown", 14, 1).ball(108, 132, 24, 34, "tan", { edge: "brown", press: 0.95, width: 9 }).line([[92, 254], [84, 344]], "brown", 14, 1).dot(94, 254, 14, "red");
+    sheet.line([[92, 254], [104, 160]], "brown", 14, 1).ball(108, 132, 24, 34, "tan", { edge: "brown", press: 0.95, width: 9, isLoose: false }).line([[92, 254], [84, 344]], "brown", 14, 1).dot(94, 254, 14, "red");
     for (const [x, y] of [[54, 160], [40, 330]] as const) sheet.line([[x + 12, y - 26], [x, y], [x + 8, y + 26]], "sky", 7);
-    sheet.sides([[262, 262], [360, 252], [348, 318], [214, 330]], "tan", { edge: "brown", press: 0.9, width: 10 });
+    sheet.sides([[276, 262], [372, 252], [360, 318], [236, 330]], "tan", { edge: "brown", press: 0.9, width: 10 });
     // Its whole strength.
     sheet.line([[316, 340], [330, 372], [300, 384]], "pencil", 10).line([[288, 388], [312, 382]], "red", 14, 1);
     duck(sheet, 356, 152, 66, { way: 1 });
     sheet.line([[288, 104], [350, 100]], "black", 9).ball(304, 104, 21, 21, "ice", { edge: "red", press: 1, width: 9, isLoose: false }).dot(300, 106, 8);
     drops(sheet, [[372, 70], [400, 88], [396, 50]], 10);
-    sheet.line([[430, 398], [430, 434]], "red", 8, 1).line([[418, 398], [442, 398]], "red", 8, 1).line([[418, 434], [442, 434]], "red", 8, 1).write("this high", 450, 424, 40, "red", { tilt: 0.02 });
+    sheet.line([[462, 366], [462, 432]], "red", 9, 1).line([[446, 366], [478, 366]], "red", 9, 1).line([[446, 432], [478, 432]], "red", 9, 1).write("this high", 490, 416, 50, "red", { tilt: 0.02 });
     // The two who came to see it off.
     for (const [x, color] of [[84, "purple"], [206, "blue"]] as const) {
       for (const side of [-1, 1]) sheet.ball(x + side * 32, 478, 21, 21, "white", { press: 0.9, edge: color, width: 7 });
       sheet.line([[x - 32, 478], [x - 14, 446], [x + 20, 446], [x + 32, 478], [x, 478], [x - 14, 446]], color, 7).line([[x + 20, 446], [x + 14, 430]], color, 7).line([[x - 18, 440], [x - 46, 424]], color, 7);
-      sheet.dot(x + 6, 420, 6).dot(x + 24, 420, 6);
+      eyes(sheet, x + 12, 420, 12, 10, { look: 0.6, up: 0.6 });
     }
     frame(sheet);
   },
@@ -413,11 +430,12 @@ const DRAWINGS: Record<PlaythingId | "slot", Draw> = {
     sheet.fill([[0, 344], [58, 344], [92, 398], [112, 462], [196, 464], [214, 400], [246, 344], [WIDE, 336], [WIDE, HIGH], [0, HIGH]], "orange", { press: 0.62, lean: 0.04, gap: 9, width: 13 });
     sheet.line([[0, 342], [56, 344], [92, 398], [110, 460], [198, 462], [216, 398], [248, 342], [450, 338], [WIDE, 334]], "brown", 13, 1, 2);
     for (const [x, y] of [[300, 400], [470, 440], [600, 392], [380, 474], [34, 452]] as const) sheet.line([[x, y], [x + 48, y - 2]], "brown", 6, 0.7);
-    sheet.box(124, 394, 60, 60, "grey", { edge: "pencil", press: 0.6, width: 10 });
-    eyes(sheet, 154, 416, 13, 8);
-    sheet.line([[142, 434], [154, 440], [166, 433]], "black", 6, 1, 1);
+    sheet.box(120, 388, 68, 66, "grey", { edge: "pencil", press: 0.45, width: 10 });
+    eyes(sheet, 154, 414, 16, 11);
+    sheet.line([[142, 435], [154, 441], [166, 434]], "black", 6, 1, 1);
+    rosy(sheet, 154, 432, 24, 6);
     // The rope goes up out of it, and then there is everybody.
-    sheet.line([[126, 424], [184, 424]], "red", 8, 1).line([[154, 392], [172, 340], [230, 276], [420, 250], [640, 236]], "red", 11, 1, 2);
+    sheet.line([[154, 392], [172, 340], [230, 276], [420, 250], [640, 236]], "red", 11, 1, 2);
     const lean = 0.34;
     for (const [x, size, top, hair] of [[254, 190, "blue", "brown"], [564, 262, "white", "brown"]] as const) {
       const at = turned(x, 342, lean);
@@ -435,6 +453,7 @@ const DRAWINGS: Record<PlaythingId | "slot", Draw> = {
     }
     duck(sheet, 396, 300, 44, { mood: "worried" });
     cat(sheet, 474, 286, 58, "orange", { mood: "worried", stripes: true });
+    sheet.write("Mum", 566, 408, 46, "white", { press: 1, tilt: 0.02 });
     drops(sheet, [[236, 134], [262, 118], [356, 206], [520, 206], [664, 62]], 11);
     sheet.write("heeeeave", 336, 88, 78, "red", { align: "center", tilt: -0.05 });
     sheet.write("hallo", 14, 316, 46, "blue", { tilt: -0.08 });
@@ -446,10 +465,10 @@ const DRAWINGS: Record<PlaythingId | "slot", Draw> = {
   cap: (sheet) => {
     cornerSun(sheet, 676, 2, 74);
     // The crew, all standing up straight.
-    for (const [x, y, color, size] of [[430, 270, "red", 46], [524, 262, "orange", 50], [612, 272, "lime", 44]] as const) {
+    for (const [x, y, color, size] of [[446, 262, "red", 36], [538, 252, "orange", 39], [626, 264, "lime", 34]] as const) {
       sheet.ball(x, y, size, size, color, { press: 0.92, isLoose: false }).line([[x, y - size], [x + 6, y - size - 18]], "brown", 8);
       face(sheet, x, y - 6, size * 0.8, "pleased", { cheeks: true });
-      sheet.line([[x - size + 4, y + 8], [x - size - 16, y - 16], [x - size * 0.55, y - size * 0.72]], "black", 8);
+      sheet.line([[x + size * 0.96, y + 12], [x + size * 1.32, y - 14], [x + size * 0.52, y - size * 0.6]], "black", 7);
     }
     // He is the biggest, and so is his chin.
     sheet.shape([[72, 282], [40, 236], [74, 226], [104, 158], [186, 112], [280, 120], [346, 180], [364, 238], [398, 262], [366, 292], [326, 362], [216, 392], [112, 356]], "yellow", { edge: "orange", press: 0.97, width: 14, isLoose: false });
@@ -466,7 +485,7 @@ const DRAWINGS: Record<PlaythingId | "slot", Draw> = {
     sheet.shape([[18, 320], [664, 306], [616, 416], [520, 462], [180, 466], [70, 424]], "sky", { edge: "blue", press: 0.97, width: 14, isLoose: false });
     for (const x of [130, 230, 330, 430, 530]) flower(sheet, x, 386, 17, x % 200 === 130 ? "red" : "white");
     for (const y of [456, 486]) sheet.line(Array.from({ length: 18 }, (_, i): Point => [-6 + i * 41, y + (i % 2 ? 13 : -9)]), "blue", 15, 0.95);
-    sheet.write("aye aye!", 392, 160, 62, "red", { tilt: -0.05 });
+    sheet.write("aye aye!", 392, 158, 66, "red", { tilt: -0.05 });
     sheet.line([[90, 250], [60, 198], [118, 170]], "black", 12, 1);
     frame(sheet);
   },
@@ -481,32 +500,33 @@ const DRAWINGS: Record<PlaythingId | "slot", Draw> = {
       mask(sheet, id, x, 126, 42);
     }
     ground(sheet, 470, "pink", null);
-    sheet.within(226, 0, 1, () => {
-      person(sheet, 0, 640, 520, { top: "orange", mood: "pleased", arms: [[-0.33, -0.18], [0.24, 0.1]] });
-      rosy(sheet, 0, 268, 76, 17);
+    duck(sheet, 522, 392, 112);
+    sheet.within(200, 0, 1, () => {
+      person(sheet, 0, 690, 500, { top: "orange", mood: "pleased", arms: [[-0.32, -0.16], [0.24, 0.1]] });
+      rosy(sheet, 0, 336, 74, 17);
     });
-    wobbles(sheet, 30, 250, 34, -1);
+    wobbles(sheet, 24, 300, 30, -1);
     // Nose to nose, to be certain.
-    duck(sheet, 496, 350, 118, { mood: "oh" });
-    sheet.line([[372, 326], [406, 392]], "brown", 15, 1).ball(352, 290, 50, 50, "ice", { edge: "red", press: 0.5, width: 13, isLoose: false });
-    for (const [x, y, size] of [[482, 224, 50], [534, 212, 64], [598, 228, 80]] as const) sheet.write("?", x, y, size, "blue", { tilt: 0.1 });
-    sheet.write("hallo", 24, 472, 60, "red", { tilt: -0.06, press: 1 });
+    sheet.line([[392, 366], [446, 452]], "brown", 17, 1).ball(376, 316, 70, 70, "ice", { edge: "red", press: 0.6, width: 15, isLoose: false });
+    sheet.ball(378, 316, 44, 46, "white", { press: 1, width: 10, isLoose: false }).dot(366, 318, 27).dot(356, 306, 8, "white");
+    for (const [x, y, size] of [[470, 232, 50], [526, 232, 68], [592, 246, 92]] as const) sheet.write("?", x, y, size, "blue", { tilt: 0.1 });
+    sheet.write("hallo", 6, 214, 46, "red", { tilt: -0.06, press: 1 });
     frame(sheet);
   },
 
   /** One is on the floor. They are both being very calm about it. */
   squares: (sheet) => {
     ground(sheet, 446, "lime", null);
-    childWearing(sheet, "squares", 208, 494, 478, { top: "blue", arms: [[-0.25, 0.06], [0.25, 0.06]] });
+    duckWearing(sheet, "squares", 556, 340, 108);
+    childWearing(sheet, "squares", 206, 496, 424, { top: "blue", arms: [[-0.25, 0.06], [0.25, 0.06]] });
     // Where it was.
-    sheet.flat([[158, 32], [192, 32], [192, 66], [158, 66]], "#fbf4e2");
-    duckWearing(sheet, "squares", 548, 330, 112);
+    sheet.flat([[191, 53], [221, 53], [221, 83], [191, 83]], "#fbf4e2").line([[191, 53], [221, 53], [221, 83], [191, 83], [191, 53]], "orange", 4);
     for (const x of [520, 576]) sheet.line([[x, 402], [x + 2, 442], [x - 20, 448]], "orange", 10);
     sheet.box(368, 414, 46, 46, LOOSE_SQUARE, { edge: "orange", press: 1, width: 9 }, 0.24);
-    dashes(sheet, [[196, 44], [300, 60], [370, 160], [392, 400]], "orange", { width: 7 });
-    sheet.write("plop", 414, 398, 48, "red", { tilt: -0.08 });
-    sheet.write("free", 552, 84, 88, "red", { align: "center", tilt: 0.05, press: 1 });
-    arrow(sheet, [[486, 74], [408, 58], [330, 88]], "red", 7);
+    dashes(sheet, [[214, 40], [280, 20], [352, 60], [386, 180], [396, 400]], "orange", { width: 7 });
+    sheet.write("plop", 300, 396, 46, "red", { tilt: -0.08 });
+    sheet.write("free", 560, 96, 100, "red", { align: "center", tilt: 0.05, press: 1 });
+    arrow(sheet, [[474, 96], [420, 104], [330, 132]], "red", 7);
     frame(sheet);
   },
 
@@ -515,7 +535,7 @@ const DRAWINGS: Record<PlaythingId | "slot", Draw> = {
     // It has to be night, and that took a whole crayon.
     const night: Point[] = [[-6, -6], [WIDE + 6, -6], [WIDE + 6, HIGH + 6], [-6, HIGH + 6]];
     sheet.fill(night, "blue", { press: 0.86, lean: 0.12, gap: 9, width: 14 });
-    for (const [x, y, size] of [[52, 60, 12], [420, 44, 9], [636, 210, 12], [470, 150, 8], [40, 300, 9]] as const) {
+    for (const [x, y, size] of [[52, 60, 12], [420, 44, 9], [470, 150, 8], [40, 300, 9]] as const) {
       sheet.flat(star(x, y, size * 1.9), "#fbf4e2").fill(star(x, y, size * 1.9), "yellow", { press: 1, gap: 4 });
     }
     const paper = (points: readonly Point[]) => sheet.flat(points, "#fbf4e2");
@@ -556,7 +576,7 @@ const DRAWINGS: Record<PlaythingId | "slot", Draw> = {
     robot(448, 78, 42, 1.0, "orange", "red");
     robot(210, 236, 34, -1.9, "pink", "red");
     robot(434, 208, 36, 1.7, "lime", "green");
-    sheet.write("yum", 204, 46, 46, "blue", { tilt: -0.1 }).write("yum", 416, 292, 38, "green", { tilt: 0.06 });
+    sheet.write("yum", 462, 274, 44, "green", { tilt: 0.06 });
     frame(sheet);
   },
 
@@ -570,17 +590,17 @@ const DRAWINGS: Record<PlaythingId | "slot", Draw> = {
     sheet.ball(554, 182, 13, 11, "red", { width: 6 }).dot(638, 108, 9, "red").dot(640, 140, 9, "yellow");
     for (const x of [500, 630]) sheet.line([[x, 230], [x + (x < 560 ? -8 : 8), 262]], "brown", 11);
     sheet.line([[456, 264], [672, 258]], "brown", 13, 1);
-    childWearing(sheet, "dinosaur", 156, 394, 350, { top: "red", arms: [[-0.25, 0.08], [0.28, 0.12]], });
-    duckWearing(sheet, "dinosaur", 364, 336, 62);
+    childWearing(sheet, "dinosaur", 156, 392, 296, { top: "red", arms: [[-0.25, 0.08], [0.28, 0.12]] });
+    duckWearing(sheet, "dinosaur", 340, 334, 62);
     // Flat.
     for (const [x, y, size] of [[126, 384, 34], [214, 366, 46], [330, 358, 62], [446, 366, 44], [546, 386, 32]] as const) sheet.shape([[x - size * 0.5, y + 18], [x - 7, y - size * 0.5], [x + 9, y - size * 0.5], [x + size * 0.5, y + 18]], "yellow", { edge: "orange", press: 1, width: 9, isLoose: false });
     sheet.shape([[28, 448], [70, 398], [200, 378], [350, 372], [500, 380], [612, 402], [654, 448], [598, 484], [420, 496], [210, 496], [74, 484]], "lime", { edge: "green", press: 0.97, width: 15, isLoose: false });
     // Whoever it was sat about here.
-    for (const x of [468, 540]) sheet.ball(x, 432, 38, 23, "green", { edge: "green", press: 0.55, width: 7 });
+    for (const x of [468, 540]) sheet.ball(x, 432, 38, 24, "green", { edge: "green", press: 0.7, width: 8, isLoose: false });
     eyes(sheet, 236, 424, 56, 25);
     sheet.line([[146, 446], [190, 470], [238, 476], [286, 470], [330, 444]], "black", 12, 1, 1).box(242, 474, 22, 18, "white", { press: 1, width: 6 });
     rosy(sheet, 236, 450, 118, 16);
-    sheet.write("sorry", 284, 78, 60, "red", { tilt: -0.08 });
+    sheet.write("sorry", 272, 106, 78, "red", { tilt: -0.08 });
     sheet.write("i sat here", 432, 324, 38, "blue", { tilt: 0.02 });
     arrow(sheet, [[556, 332], [590, 366], [540, 408]], "blue", 6);
     frame(sheet);
@@ -589,23 +609,23 @@ const DRAWINGS: Record<PlaythingId | "slot", Draw> = {
   /** Each is best at something. */
   toad: (sheet) => {
     sheet.fill([[-4, 424], [220, 412], [460, 426], [WIDE, 416], [WIDE, HIGH + 4], [-4, HIGH + 4]], "sky", { press: 0.85, lean: 0.05, gap: 8, width: 13 });
-    sheet.shape([[204, 436], [330, 420], [470, 434], [462, 472], [330, 486], [212, 470]], "green", { edge: "green", press: 0.95, width: 10, isLoose: false });
+    sheet.shape([[224, 440], [356, 424], [496, 438], [488, 462], [356, 470], [232, 460]], "green", { edge: "green", press: 0.95, width: 10, isLoose: false });
     dashes(sheet, [[414, 408], [426, 300], [450, 220], [486, 196]], "red", { width: 8, long: 16, gap: 13 });
     sponge(sheet, 520, 114, 74, true);
-    sponge(sheet, 336, 362, 104, false);
-    childWearing(sheet, "toad", 104, 502, 338, { top: "red", arms: [[-0.25, 0.08], [0.36, 0.0]] });
-    duckWearing(sheet, "toad", 594, 430, 66);
-    sheet.write("his", 400, 60, 62, "blue", { tilt: -0.08 }).write("mine", 190, 236, 70, "red", { tilt: -0.08, press: 1 });
-    arrow(sheet, [[262, 246], [292, 252], [306, 268]], "red", 7);
-    sheet.write("good at sitting", 330, 500, 34, "white", { align: "center", press: 1 });
+    sponge(sheet, 356, 376, 88, false);
+    childWearing(sheet, "toad", 104, 500, 312, { top: "red", arms: [[-0.25, 0.08], [0.36, -0.04]] });
+    duckWearing(sheet, "toad", 606, 420, 60);
+    sheet.write("his", 330, 84, 76, "blue", { tilt: -0.08 }).write("mine", 208, 214, 82, "red", { tilt: -0.08, press: 1 });
+    arrow(sheet, [[260, 226], [270, 250], [292, 268]], "red", 7);
+    sheet.write("good at sitting", 362, 498, 40, "black", { align: "center", press: 1 });
     frame(sheet);
   },
 
   /** Each has what the other one is thinking of. */
   cow: (sheet) => {
     ground(sheet, 434);
-    childWearing(sheet, "cow", 292, 404, 196, { top: "red" });
-    duckWearing(sheet, "cow", 414, 366, 48);
+    childWearing(sheet, "cow", 322, 420, 164, { top: "red" });
+    duckWearing(sheet, "cow", 420, 396, 40);
     const cow = (way: 1 | -1, x: number, patch: Color, tail: Color) => {
       const by = (points: readonly Point[]): Point[] => points.map(([dx, dy]) => [x + dx * way, dy]);
       for (const dx of [-70, -28, 34, 70]) sheet.box(x + dx - 14, 424, 28, 56, "white", { edge: "pencil", press: 1, width: 9 });
@@ -616,40 +636,42 @@ const DRAWINGS: Record<PlaythingId | "slot", Draw> = {
       mask(sheet, "cow", x + way * 66, 292, 78);
       return by;
     };
-    cow(1, 118, "brown", "brown");
-    cow(-1, 562, "brown", "brown");
+    cow(1, 108, "brown", "brown");
+    cow(-1, 572, "brown", "brown");
     const lemon = (x: number, y: number, size: number) => sheet.shape([[x - size * 1.25, y], [x - size * 0.7, y - size * 0.6], [x, y - size * 0.8], [x + size * 0.7, y - size * 0.6], [x + size * 1.25, y], [x + size * 0.7, y + size * 0.64], [x, y + size * 0.8], [x - size * 0.7, y + size * 0.6]], "yellow", { edge: "orange", press: 1, isLoose: false });
     const yam = (x: number, y: number, size: number) => sheet.shape([[x - size * 1.4, y + size * 0.1], [x - size * 0.7, y - size * 0.6], [x + size * 0.4, y - size * 0.66], [x + size * 1.4, y - size * 0.1], [x + size * 0.5, y + size * 0.56], [x - size * 0.6, y + size * 0.6]], "purple", { edge: "purple", press: 1, isLoose: false });
-    yam(192, 340, 33);
-    lemon(488, 340, 31);
+    for (let coat = 0; coat < 2; coat++) {
+      yam(214, 336, 36);
+      lemon(466, 336, 34);
+    }
     for (const [x, way] of [[160, 1], [520, -1]] as const) {
       sheet.shape(bubble(x, 86), "white", { edge: "blue", press: 1, width: 10, isLoose: false });
       for (const [dx, y, size] of [[14, 170, 11], [20, 194, 7]] as const) sheet.ball(x + dx * way, y, size, size, "white", { edge: "blue", press: 1, width: 6 });
     }
     lemon(160, 82, 42);
     yam(520, 82, 40);
-    sheet.write("moo", 246, 178, 58, "red", { tilt: -0.08 }).write("moo", 350, 188, 58, "red", { tilt: 0.06 });
+    sheet.write("moo", 272, 84, 58, "red", { tilt: -0.08 }).write("moo", 296, 160, 58, "red", { tilt: 0.06 });
     frame(sheet);
   },
 
   /** It has been there for a while. */
   owl: (sheet) => {
     // The word, as big as the paper, and what the wind did to it.
-    for (const [letter, x] of [["W", -4], ["I", 124], ["N", 176], ["D", 286], ["W", 542]] as const) sheet.write(letter, x, 230, 244, "blue", { press: 1 }).write(letter, x + 3, 231, 244, "blue", { press: 1, loose: 0 });
+    for (const [letter, x] of [["W", 8], ["I", 134], ["N", 178], ["D", 278], ["W", 536]] as const) sheet.write(letter, x, 224, 222, "blue", { press: 1 }).write(letter, x + 3, 225, 222, "blue", { press: 1, loose: 0 });
     for (const [x, y, long] of [[366, 24, 130], [60, 30, 120], [520, 262, 130]] as const) sheet.line([[x, y], [x + long * 0.6, y - 4], [x + long, y + 6], [x + long * 0.9, y + 24], [x + long * 0.72, y + 16]], "sky", 9, 0.95);
-    sheet.ball(466, 142, 76, 96, "yellow", { edge: "orange", press: 0.7, width: 13, isLoose: false });
-    mask(sheet, "owl", 466, 156, 72);
+    dashes(sheet, [...Sheet.ring(456, 140, 80, 104, 0, 20), Sheet.ring(456, 140, 80, 104, 0, 20)[0]!], "blue", { width: 8 });
+    mask(sheet, "owl", 456, 158, 62);
     ground(sheet, 460, "lime", null);
     // It went quite far.
     sheet.ball(600, 396, 48, 58, "white", { edge: "blue", press: 1, width: 24, isLoose: false }, 0.4);
     for (const x of [582, 616]) sheet.line([[x, 452], [x + 3, 482], [x + 20, 484]], "black", 8);
     for (const y of [360, 392, 424]) sheet.line([[510, y], [540, y - 2]], "pencil", 6);
     sheet.write("bye", 604, 322, 40, "blue", { align: "center" });
-    childWearing(sheet, "owl", 140, 494, 256, { top: "red", arms: [[-0.25, 0.06], [0.26, 0.06]] });
+    childWearing(sheet, "owl", 130, 496, 214, { top: "red", arms: [[-0.25, 0.06], [0.26, 0.06]] });
     // It only shut them for a moment.
     duckWearing(sheet, "owl", 372, 440, 72, -1);
     for (const x of [396, 438]) sheet.ball(x, 384, 19, 19, "tan", { edge: "brown", press: 1, width: 7, isLoose: false }).line([[x - 11, 384], [x, 391], [x + 11, 384]], "black", 7, 1, 0.8);
-    sheet.write("blink!", 250, 326, 54, "red", { tilt: -0.08 });
+    sheet.write("blink!", 236, 320, 70, "red", { tilt: -0.08 });
     frame(sheet);
   },
 
@@ -657,25 +679,30 @@ const DRAWINGS: Record<PlaythingId | "slot", Draw> = {
   horn: (sheet) => {
     ground(sheet, 330);
     sheet.fill([[0, 380], [260, 340], [WIDE, 326], [WIDE, HIGH], [0, HIGH]], "lime", { press: 0.6, lean: 0.05, gap: 9, width: 13 });
+    // His face is not to be forgotten.
+    sheet.fill(Sheet.ring(100, 268, 56, 56), "peach");
+    person(sheet, 100, 496, 288, { top: "red", mood: "oh", arms: [[-0.2, -0.36], [0.24, -0.5]] });
     // Balloons, tied to the only party there is.
     for (const [x, y, color] of [[596, 60, "red"], [642, 104, "yellow"], [560, 110, "purple"]] as const) sheet.line([[x, y + 34], [612, 236]], "black", 4).ball(x, y, 30, 36, color, { press: 0.95, isLoose: false });
     house(sheet, 618, 326, 88, { wall: "pink", roof: "purple" });
-    // Most of her is wool.
-    for (const [x, foot] of [[366, 384], [420, 408], [486, 408], [536, 376]] as const) sheet.line([[x, 300], [x - 4, foot]], "brown", 27, 1).line([[x - 16, foot], [x + 10, foot]], "black", 14, 1);
-    for (const side of [-1, 1]) sheet.shape([[450 + side * 56, 116], [450 + side * 106, 96], [450 + side * 98, 62], [450 + side * 82, 90], [450 + side * 46, 88]], "yellow", { edge: "orange", press: 1, width: 8 });
-    const curls: Point[] = Array.from({ length: 27 }, (_, i) => { const angle = (i / 26) * Math.PI * 2; const out = i % 2 ? 1.12 : 0.94; return [450 + Math.cos(angle) * 122 * out, 212 + Math.sin(angle) * 118 * out]; });
-    sheet.shape(curls, "brown", { edge: "brown", press: 0.92, width: 14, isLoose: false });
-    for (const [x, y] of [[400, 160], [470, 150], [390, 230], [500, 220], [440, 280], [520, 280]] as const) sheet.line([[x - 18, y], [x - 6, y - 14], [x + 10, y - 6], [x + 4, y + 10], [x - 6, y + 4]], "tan", 8, 0.95);
-    sheet.line([[450, 190], [462, 230], [448, 262]], "tan", 14, 1).ball(448, 278, 16, 24, "brown", { edge: "black", press: 1 });
-    for (const [x, y, size] of [[318, 392, 26], [282, 372, 18], [352, 420, 19]] as const) sheet.ball(x, y, size, size * 0.8, "white", { edge: "tan", press: 1, width: 7 });
-    // With both hands, and nobody turns round.
-    person(sheet, 108, 496, 318, { top: "red", mood: "oh", arms: [[-0.2, -0.36], [0.22, -0.48]] });
-    mask(sheet, "horn", 184, 178, 64);
-    sheet.write("oi!", 218, 84, 108, "red", { tilt: -0.1, press: 1 }).write("your horn", 222, 132, 42, "red", { tilt: -0.06 });
+    // Most of her is wool, and she is not looking back.
+    for (const [x, toX, foot] of [[384, 330, 362], [424, 410, 412], [482, 520, 408], [520, 574, 372]] as const) sheet.line([[x, 270], [(x + toX) / 2, 330], [toX, foot]], "brown", 27, 1).line([[toX - 14, foot + 4], [toX + 14, foot]], "black", 15, 1);
+    for (const side of [-1, 1]) sheet.shape([[450 + side * 46, 100], [450 + side * 104, 92], [450 + side * 108, 44], [450 + side * 82, 70], [450 + side * 40, 70]], "yellow", { edge: "orange", press: 1, width: 8, isLoose: false });
+    const curls: Point[] = Array.from({ length: 27 }, (_, i) => {
+      const [angle, out] = [(i / 27) * Math.PI * 2, i % 2 ? 1.1 : 0.95];
+      return [450 + Math.cos(angle) * 122 * out, 206 + Math.sin(angle) * 104 * out];
+    });
+    sheet.ball(450, 100, 62, 54, "brown", { edge: "brown", press: 0.92, isLoose: false }).shape(curls, "brown", { edge: "brown", press: 0.92, width: 14, isLoose: false });
+    sheet.line([[450, 178], [480, 214], [462, 262], [500, 296]], "tan", 15, 1).ball(508, 306, 21, 27, "tan", { edge: "brown", press: 1 });
+    // It used to be here.
+    sheet.ball(450, 62, 23, 17, "pink", { edge: "red", press: 1, width: 7, isLoose: false }).line([[438, 62], [462, 62]], "red", 5, 1, 0.8).line([[450, 53], [450, 71]], "red", 5, 1, 0.8);
+    for (const [x, y, size] of [[288, 398, 26], [252, 376, 18], [322, 424, 19]] as const) sheet.ball(x, y, size, size * 0.8, "white", { edge: "tan", press: 1, width: 7 });
+    mask(sheet, "horn", 172, 192, 60);
+    sheet.write("oi!", 16, 96, 112, "red", { tilt: -0.1, press: 1 }).write("your horn", 150, 50, 44, "red", { tilt: -0.04 });
     // Somebody already had a spare.
-    duckWearing(sheet, "horn", 520, 456, 56);
+    duckWearing(sheet, "horn", 510, 460, 54);
     sheet.sides([[400, 448], [456, 446], [450, 492], [406, 494]], "white", { edge: "blue", press: 1, width: 8 }).line([[400, 448], [456, 446]], "pink", 12, 1);
-    sheet.write("yum", 580, 398, 38, "orange", { tilt: 0.05 });
+    sheet.write("yum", 588, 446, 48, "red", { tilt: 0.05 });
     frame(sheet);
   },
 };

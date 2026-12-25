@@ -11,7 +11,7 @@ import { Curtain } from "./collapse/curtain.ts";
 import { deedsOf } from "./collapse/deeds.ts";
 import { beforeHall, FORKS, type WayBack } from "./collapse/forks.ts";
 import { type Marked, scoreOf } from "./collapse/score.ts";
-import { UnderCloth } from "./collapse/under-cloth.ts";
+import { FoldedNote, type WayOn } from "./collapse/note.ts";
 import { KEEPSAKES } from "./cabin/furniture.ts";
 import type { Picks } from "./cabin/console.ts";
 import { Backend, type IndexerRun, type Research } from "./data/backend.ts";
@@ -33,7 +33,7 @@ import { firstCall } from "./story/first-call.ts";
 import { darkStory, PAPER_TORN } from "./story/dark-story.ts";
 import { fill, formatAnswer, wrongLine } from "./story/lines.ts";
 import { type Noticed, nothingNoticed, Noticing, wrongAnswer } from "./story/quorum-has-read-you.ts";
-import { BACK_UP, FELL, FIRST_CARD, LINE_IS_DOWN, ON_THE_STRING, TEMPTED, WAYS_BACK } from "./story/collapse-lines.ts";
+import { BACK_UP, FELL, LINE_IS_DOWN, ON_THE_STRING, TEMPTED, WAYS_BACK } from "./story/collapse-lines.ts";
 import { nudge } from "./story/nudge.ts";
 import { FIRST_SLIP, LOCKED, LOOK, MORNING, STORY, type Line, type Nudges, UNANSWERED } from "./story/script.ts";
 import { Talk } from "./story/talk.ts";
@@ -101,6 +101,10 @@ class Game {
   private welcome: Line[] = [];
   /** Hangs on the string for the first time the next time that anybody is in the room. */
   private newCard: CardId | null = null;
+  /** Somebody draws it while everything is still coming down. */
+  private drawing: Promise<FoldedNote> | null = null;
+  /** Open before the cloth. */
+  private note: FoldedNote | null = null;
   private isLineDown = false;
   /** Looks on while somebody rides. */
   private noticing: Noticing | null = null;
@@ -152,7 +156,8 @@ class Game {
       input.steer(slice);
       gfx.advance(slice);
       this.curtain.update(slice);
-      if (!(this.place instanceof Ride && this.place.braked)) talk.update(slice);
+      // Nobody speaks from behind the first screen.
+      if (!this.desktop && !(this.place instanceof Ride && this.place.braked)) talk.update(slice);
       this.place?.update(slice);
       this.noticing?.update(slice);
       // On a line there is always something in the lap of whoever rides, and only a roof overhead.
@@ -188,21 +193,24 @@ class Game {
     this.unseen = 2;
     await new Promise<void>((done) => (this.onSeen = done));
     this.showLineDown(false);
-    const { desktop } = this;
-    this.desktop = null;
-    if (desktop) await this.comeFrom(desktop, place);
+    if (this.desktop) await this.comeFrom(this.desktop, place);
     else void this.curtain.open();
-    if (!this.hasBegun) this.onFirstFrame();
-    this.hasBegun = true;
+    this.desktop = null;
+    this.begin();
     // They have got away from the card. Before that, somebody who comes back comes back to it.
     const { save } = this.services;
-    if (save.data.showing && !(place instanceof UnderCloth)) {
+    if (save.data.showing) {
       save.data.showing = null;
       save.write();
     }
     return place;
   }
 
+  /** There is something to see, for the first time. */
+  private begin(): void {
+    if (!this.hasBegun) this.onFirstFrame();
+    this.hasBegun = true;
+  }
   /** The first screen hands over. In the room it is on the desk, so the view goes back out of it. */
   private async comeFrom(desktop: Desktop, place: Place): Promise<void> {
     const { gfx } = this.services;
@@ -302,6 +310,23 @@ class Game {
     data.showing = { card, back };
     save.write();
   }
+  /** It starts to fall. */
+  private falls(card: CardId, back: WayBack): void {
+    const isOwned = this.services.save.data.cards.includes(card);
+    this.record(card, back);
+    this.drawing = this.draw(card, back, isOwned);
+  }
+  private draw(card: CardId, back: WayBack, isOwned: boolean): Promise<FoldedNote> {
+    const { together, audio, save } = this.services;
+    const show: WayOn = { way: "show", text: WAYS_BACK.show };
+    const goBack: WayOn = { way: "back", text: card === "stayed-up" ? WAYS_BACK.backToTheRoom : WAYS_BACK.back };
+    const again: WayOn = { way: "again", text: WAYS_BACK.again };
+    // Whoever only visits, from a link or off the string, has a story of their own that hasn't been touched: there is nothing to give up.
+    const isVisitor = "isVisit" in back && back.isVisit === true;
+    const home: WayOn = { way: "home", text: save.started ? WAYS_BACK.backToTheRoom : WAYS_BACK.railway };
+    const ways = isVisitor ? [home, show, goBack] : card === "stayed-up" ? [show, goBack, again] : [goBack, show, again];
+    return FoldedNote.draw({ card, score: this.marked, found: [...save.data.cards], isOwned, ways, url: together.cardLink(card), address: together.addressToRead, audio });
+  }
   /** Nothing of the last story reaches into the new one. */
   private startAgain(): void {
     const { save, backend } = this.services;
@@ -310,41 +335,50 @@ class Game {
     save.startAgain();
   }
 
-  /** The cloth comes down, and there is a card under it. Every ending goes through here, the good one too. */
+  /** The cloth comes down, and somebody pushes a note about it in under the hem. Every ending goes through here, the good one too. */
   private async fallDown({ card, back }: Extract<Next, { go: "down" }>): Promise<Next> {
-    const { save, audio, talk } = this.services;
-    const { data } = save;
+    const { audio, talk } = this.services;
     const isUp = card === "stayed-up";
-    const isVisitor = "isVisit" in back && back.isVisit === true;
-    const isFirst = data.cards.every((other) => other === card);
     talk.hush();
-    if (!this.curtain.covers) {
-      if (isUp) await this.curtain.close();
-      else {
-        audio.creak(0.5);
-        await this.curtain.fall();
-      }
+    // Nobody saw it fall when the page was closed in the meantime.
+    if (!this.drawing) this.falls(card, back);
+    if (this.curtain.covers) this.curtain.isDark = !isUp;
+    else if (isUp) await this.curtain.close();
+    else {
+      audio.creak(0.5);
+      await this.curtain.fall();
     }
-    this.record(card, back);
+    this.place?.dispose();
+    this.place = null;
+    audio.setWind(0);
     // Also when the page was closed in the middle of it.
     if (!this.heard("on-the-string")) this.newCard = card;
     audio.play(isUp ? "bright" : "cabin");
     audio.gateMusic(isUp ? 0.8 : 0.25, 1);
     void this.services.voices.prepare("cabin", "collapse");
-    const under = await this.goTo(() => UnderCloth.load(this.services, { card, score: this.marked, home: isVisitor ? (save.started ? WAYS_BACK.backToTheRoom : WAYS_BACK.railway) : null }));
-    under.open();
-    const lines = isUp || card === "words" ? [] : [...FELL, ...(isFirst && !this.heard("first-card") ? FIRST_CARD : [])];
-    if (lines.length) this.remember("first-card");
-    void wait(1).then(() => (this.place === under ? talk.say(lines) : undefined));
-    const chosen = await under.chosen;
+    const { drawing } = this;
+    this.drawing = null;
+    const note = await drawing!;
+    this.showLineDown(false);
+    const { desktop } = this;
+    this.desktop = null;
+    if (desktop) {
+      desktop.reached("frames");
+      await desktop.settle();
+      this.arrival = desktop.fade();
+    }
+    this.begin();
+    this.note = note;
+    const chosen = await note.open();
+    this.note = null;
     if (chosen === "again") {
       this.startAgain();
       return HOME;
     }
     if (chosen === "home") return HOME;
-    if (!isUp && back.to !== "wall" && !this.heard("back-up")) {
+    if (!isUp && back.to !== "wall") {
+      this.welcome = this.heard("back-up") ? FELL : [...FELL, ...BACK_UP];
       this.remember("back-up");
-      this.welcome = BACK_UP;
     }
     return { go: "back", way: back };
   }
@@ -465,7 +499,7 @@ class Game {
       if (card === "tin" && !talk.busy) void talk.say([TEMPTED.tin.idle]);
     };
     const backBeside = (card: "tin" | "rubber"): WayBack => ({ to: "room", beside: card, ...(isVisitor && { isVisit: true }) });
-    cabin.onFalling = (card) => this.record(card, backBeside(card));
+    cabin.onFalling = (card) => this.falls(card, backBeside(card));
     cabin.onCollapse = (card) => leave({ go: "down", card, back: backBeside(card) });
     cabin.onGoBackTo = (fork) => leave({ go: "back", way: fork });
     audio.play(dark ? "uneasy" : progress >= 9 && next ? "uneasy" : "cabin");
@@ -733,7 +767,7 @@ class Game {
     const waiting = [...this.takeWelcome(), ...this.lateAnswer.splice(0)];
     if (waiting.length) void talk.say(waiting);
     const backHere = (): WayBack => ({ to: "ride", ride: look, hall: beforeHall(ride.hallIndex), ...(isVisit && { isVisit }) });
-    ride.onFalling = (card) => this.record(card, backHere());
+    ride.onFalling = (card) => this.falls(card, backHere());
     if (this.noticed && !isVisit) this.noticing = new Noticing(save.data, ride);
     const result = await new Promise<Ride["result"] | CardId | null>((done) => {
       ride.onDone = done;
@@ -811,7 +845,7 @@ class Game {
   private play(dt: number): void {
     const { talk, input, backend, save } = this.services;
     talk.skip();
-    if (this.place instanceof UnderCloth) return this.place.goBack();
+    if (this.note) return this.note.choose("back");
     if (this.place instanceof Ride) {
       const { place } = this;
       const { current } = place.quests;
@@ -888,7 +922,7 @@ export async function boot({ sound, ...wayIn }: WayIn): Promise<string> {
     gfx = new Gfx(canvas);
   } catch (error) {
     console.error(error);
-    return "This browser can't draw in 3D. Turn on hardware acceleration in its settings, or open the game in another browser.";
+    return "This browser can't draw in 3D. Try another one, or turn on hardware acceleration in its settings.";
   }
   const save = new Save();
   const audio = new GameAudio(sound);

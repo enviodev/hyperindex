@@ -34,6 +34,7 @@ export function entranceFrom({ search, hash, pathname }: Pick<Location, "search"
   return visitFrom(search, completed) ? "ride" : null;
 }
 const COMES_THROUGH = { today: "today", day: "one-ride", card: "one-ride", ride: "one-ride" } as const;
+const isReachable = () => fetch(location.href, { cache: "no-store" }).then(({ ok }) => ok, () => false);
 const makeSound = () => new AudioContext({ latencyHint: "interactive" });
 /** For the calendar beside the button. */
 const leafOf = (day: string) => {
@@ -69,6 +70,7 @@ export async function frontDoor(load: () => Promise<GameModule>): Promise<void> 
   let sound: AudioContext | null = null;
   desktop.onLanding = (index) => sound && knock(sound, 190 + index * 28);
   let hasBooted = false;
+  let hasFailed = false;
   for (;;) {
     await new Promise<void>((done) => {
       desktop.onStart = () => {
@@ -97,6 +99,9 @@ export async function frontDoor(load: () => Promise<GameModule>): Promise<void> 
     } catch (error) {
       if (isIn) throw error;
       console.error(error);
+      // Some browsers never ask again for a script that they couldn't fetch once. Only a new page does.
+      if (hasFailed && (await isReachable())) return location.reload();
+      hasFailed = true;
       desktop.fail();
     }
   }

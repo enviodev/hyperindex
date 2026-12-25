@@ -7,7 +7,7 @@ import { Cart } from "../../world/cart.ts";
 import { Daylight } from "../../world/daylight.ts";
 import { sunnySide } from "../../world/daylight-hours.ts";
 import { Dust } from "../../world/dust.ts";
-import { hallLamps, HALL_LENGTH } from "../../world/hall-light.ts";
+import { cornerLight, hallLamps, HALL_LENGTH } from "../../world/hall-light.ts";
 import { SplashLights } from "../../world/splash-lights.ts";
 import { type Piece, Tunnel } from "../../world/tunnel.ts";
 import { GIANT, type PosedModel } from "./giant.ts";
@@ -31,7 +31,7 @@ const POSES: { readonly [Part in GiantPart]: readonly [Poses[Part], ...Poses[Par
 };
 /** Where each is looked at, from the wagon, and how high the driver looks. */
 const STANDS: Readonly<Record<GiantPart, Place & { eyesAt: number }>> = {
-  leg: { x: 0.2, y: 0, z: 7.6, eyesAt: 1.7 },
+  leg: { x: 0.2, y: 0, z: 8.9, eyesAt: 1.7 },
   hand: { x: 0, y: 1.3, z: 5.4, eyesAt: 1.5 },
   otherHand: { x: 0, y: 1.3, z: 5.4, eyesAt: 1.5 },
   finger: { x: 0, y: 1.8, z: 4.4, eyesAt: 1.7 },
@@ -69,7 +69,7 @@ async function stage() {
   const [dust, splashes] = [new Dust(), new SplashLights(tunnel.style.bounce.floor)];
   hallLamps.clear();
   hallLamps.on = true;
-  scene.add(tunnel.group, dust.points, splashes.group, new THREE.HemisphereLight("#8fa4c8", "#40342a", 0.06));
+  scene.add(tunnel.group, dust.points, splashes.group, cornerLight());
   cart.addTo(scene);
   cart.power = 0;
   daylight.setOpenings(tunnel.openings);

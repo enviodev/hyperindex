@@ -4,7 +4,8 @@ import type { Plugin } from "vite";
 import { type Card, CARDS } from "../collapse/cards.ts";
 
 const NAME = "Probably Nothing";
-const ABOUT = "A toy railway through real blocks. Try not to break it. Free, with no coins and no sign-in. Made by Envio.";
+/** A chat cuts off whatever is longer than about 80 characters. */
+const ABOUT = "A toy railway through real blocks. Free, no coins, no sign-in. Made by Envio.";
 const COVER = { picture: "cover.jpg", alt: "A crayon drawing: a duck in a toy wagon shines a lamp into a tunnel, at a wooden block on a shelf." };
 const PUBLIC = join(import.meta.dirname, "../../public");
 
@@ -27,14 +28,14 @@ const isDrawn = (card: Card) => existsSync(join(PUBLIC, pictureOf(card)));
 
 function pageOf(card: Card): Page {
   const { id, joke, drawing } = card;
-  return { path: id, title: `${joke} ${NAME}`, headline: joke, description: `A card from ${NAME}. ${ABOUT}`, ...(isDrawn(card) ? { picture: pictureOf(card), alt: `A crayon drawing: ${drawing}` } : COVER) };
+  return { path: id, title: `${joke} ${NAME}`, headline: joke, description: "A card from a toy railway. Try not to break yours. Free, made by Envio.", ...(isDrawn(card) ? { picture: pictureOf(card), alt: `A crayon drawing: ${drawing}` } : COVER) };
 }
 
 /** The same address every day, so it can't say which day it is. */
-const TODAY: Page = { path: "today", title: `Today's box: one question, three goes. ${NAME}`, headline: "Today's box: one question, three goes", description: `The same question for everybody, out of real blocks. You can know nothing about blockchains and still get it. ${ABOUT}`, picture: "cards/today.png", alt: "A crayon drawing: a cardboard box with TODAY and a question mark on it, tied up with red ribbon." };
+const TODAY: Page = { path: "today", title: `Today's box: one question, three goes. ${NAME}`, headline: "Today's box: one question, three goes", description: "The same for everybody, out of real blocks. You can know nothing and get it.", picture: "cards/today.png", alt: "A crayon drawing: a cardboard box with TODAY and a question mark on it, tied up with red ribbon." };
 
 /** For a frame in a page of somebody else's, so it is a page of its own and not the game with another preview. */
-const MACHINE: Page = { path: "machine", title: `How many kittens were born? Ask a wooden machine. ${NAME}`, headline: "How many kittens were born? Ask a wooden machine", description: `One question about a blockchain, for somebody who knows nothing about one. It takes a minute. ${ABOUT}`, ...COVER };
+const MACHINE: Page = { path: "machine", title: `How many kittens were born? Ask a wooden machine. ${NAME}`, headline: "How many kittens were born? Ask a wooden machine", description: "For somebody who knows nothing about blockchains. It takes a minute. By Envio.", ...COVER };
 
 const escaped = (text: string) => text.replace(/[&<>"]/g, (character) => `&#${character.charCodeAt(0)};`);
 

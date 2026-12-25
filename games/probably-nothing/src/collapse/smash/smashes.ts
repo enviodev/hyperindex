@@ -93,18 +93,18 @@ export type SmashId = Exclude<CardId, "tin" | "stayed-up">;
 const NOTHING: ReadonlySet<Piece> = new Set<Piece>();
 const KNITTED_BLANKET: ReadonlySet<Piece> = new Set<Piece>(["knitBand", "knitBandWallHole", "knitBandRoofHole"]);
 
-/** Where the leg comes down. The end of its big toe is nearly four metres nearer. */
-const FOOT = { x: 0.3, z: 7.6 };
-/** The foot is five metres long and hits the only bare bit of floor. It can't have seen anybody. */
+/** Where the leg comes down. The end of its big toe is five metres nearer. */
+const FOOT = { x: 0.2, z: 8.9 };
+/** The foot is six metres long and hits the only bare bit of floor. It can't have seen anybody. */
 const CATS: SmashEntry = {
   brings: ["leg"],
   begins: 3,
   beginsAgain: 3,
   moves: {
     leg: [
-      { at: 4.3, to: { ...FOOT, y: 7.4 }, ease: "drift", pose: "hangs" },
+      { at: 4.3, to: { ...FOOT, y: 8.4 }, ease: "drift", pose: "hangs" },
       // Slowly through the blanket, and then all at once.
-      { at: 5.08, to: { ...FOOT, y: 3.5, lean: 0.04 }, ease: "drift" },
+      { at: 5.08, to: { ...FOOT, y: 4.2, lean: 0.04 }, ease: "drift" },
       { at: 5.4, to: { ...FOOT, y: 0 }, ease: "heavy", pose: "stands" },
       { at: 5.5, to: { ...FOOT, y: 0 }, ease: "quick", pose: "squashed" },
       { at: 5.85, to: { ...FOOT, y: 0 }, ease: "drift", pose: "stands" },
@@ -114,8 +114,8 @@ const CATS: SmashEntry = {
       { at: 8.4, to: { ...FOOT, y: 0 }, ease: "drift", pose: "toeCurled" },
       { at: 8.7, to: { ...FOOT, y: 0 }, ease: "drift", pose: "toeOut" },
       { at: 8.95, to: { ...FOOT, y: 0.7, tilt: -0.05 }, ease: "heavy" },
-      { at: 9.6, to: { ...FOOT, y: 4.4, tilt: -0.1 }, ease: "quick", pose: "hangs" },
-      { at: 10, to: { ...FOOT, y: 7.6, tilt: -0.14 }, ease: "heavy" },
+      { at: 9.6, to: { ...FOOT, y: 5.4, tilt: -0.1 }, ease: "quick", pose: "hangs" },
+      { at: 10, to: { ...FOOT, y: 8.2, tilt: -0.14 }, ease: "heavy" },
     ],
   },
   hits: [

@@ -38,7 +38,7 @@ test("a story has at most 35 words, what is typed fits in three lines, and each 
 
 test("every load names one company, waits for its yes, has sources that can be opened, and says that nobody asked for it", () => {
   const isAddress = (source: string) => URL.canParse(source) && new URL(source).protocol === "https:";
-  expect(LOADS.map((load) => [load.id, waitsForYes(load), load.nod.kind === "company" && load.nod.official.account, load.nod.sources.length > 0 && load.nod.sources.every(isAddress), theyDidntAsk(load).replace("A child drew this in a game by Envio. ", "")])).toEqual([
+  expect(LOADS.map((load) => [load.id, waitsForYes(load), load.nod.kind === "company" && load.nod.official.account, load.nod.sources.length > 0 && load.nod.sources.every(isAddress), theyDidntAsk(load)])).toEqual([
     ["sushi", true, "@katana", true, "They use Envio. They didn't ask for this, and didn't pay for it."],
     ["judge", true, "@kleros_io", true, "They use Envio. They didn't ask for this, and didn't pay for it."],
     ["passenger", true, "@pimlicoHQ", true, "They use Envio. They didn't ask for this, and didn't pay for it."],

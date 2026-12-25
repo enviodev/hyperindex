@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { type Card, type CardId, CARDS } from "../collapse/cards.ts";
-import { drawCard } from "../collapse/draw-card.ts";
+import { drawShared } from "../collapse/shared-picture.ts";
 import { Sheet } from "../collapse/wax.ts";
 import { canvasTexture, FONTS } from "../engine/text.ts";
 import { litByHalls } from "../world/hall-light.ts";
@@ -21,7 +21,7 @@ const PEGS = [PAINT.red, PAINT.yellow, PAINT.teal, PAINT.blue, PAINT.orange];
 const small = new Map<CardId, THREE.Texture>();
 function smallCard(id: CardId): THREE.Texture {
   let texture = small.get(id);
-  if (!texture) small.set(id, (texture = canvasTexture(drawCard(id, "wide", { score: null, address: "" }, 0.4))));
+  if (!texture) small.set(id, (texture = canvasTexture(drawShared(id, { address: null, scale: 0.4 }) as HTMLCanvasElement)));
   return texture;
 }
 /** The last clip has no year. Somebody has drawn what it is waiting for. */

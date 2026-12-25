@@ -5,12 +5,12 @@ import { Random } from "../engine/math.ts";
 import { plateTexture, type PlateLook, type TextLine } from "../engine/text.ts";
 import { drawnSurface } from "./drawn-surfaces.ts";
 import { litByHalls } from "./hall-light.ts";
-import { metreUv, PALE_EDGES, patch, readable, toyMaterial, type MaterialId } from "./toys.ts";
+import { metreUv, PALE_EDGES, patch, readable, softened, toyMaterial, type MaterialId } from "./toys.ts";
 
 // Where the wagon and the machines are made. Whatever moves as one is glued into one mesh for each
 // material it has, so a machine of eighty pieces is drawn in a few calls.
 
-export const PAINT = { red: "#c93c2c", orange: "#e27a34", yellow: "#efb52f", green: "#57995a", teal: "#2f8a8c", blue: "#4a82bd", navy: "#2f4a80", pink: "#e79aa2", cream: "#f3e2bf" } as const;
+export const PAINT = { red: "#c93c2c", orange: "#e27a34", yellow: "#efb52f", green: "#57995a", teal: "#2f8a8c", blue: "#4a82bd", navy: "#4a66b0", pink: "#e79aa2", cream: "#f3e2bf" } as const;
 
 type Glued = "paint" | Exclude<MaterialId, "paint" | "quilt" | "decals" | "glow">;
 
@@ -48,8 +48,8 @@ function edged(geometry: THREE.BufferGeometry, half: readonly [number, number, n
 }
 
 /** A board or a block. */
-export function board(width: number, height: number, depth: number, bevel = 0.012, metres = 0.9): THREE.BufferGeometry {
-  const box = new RoundedBoxGeometry(width, height, depth, 2, Math.min(bevel, width / 2.01, height / 2.01, depth / 2.01));
+export function board(width: number, height: number, depth: number, bevel = 0.02, metres = 0.9): THREE.BufferGeometry {
+  const box = new RoundedBoxGeometry(width, height, depth, 2, Math.min(bevel, Math.min(width, height, depth) * 0.45));
   box.clearGroups();
   return edged(metreUv(box, metres, height > width && height > depth), [width / 2, height / 2, depth / 2], (x, y, z) => [x, y, z]);
 }
@@ -87,11 +87,10 @@ export function crumb(radius: number, seed: number): THREE.BufferGeometry {
   const position = geometry.getAttribute("position");
   for (let i = 0; i < position.count; i++) {
     // The same point of two triangles has to move the same way.
-    const grow = 1 + (new Random([position.getX(i), position.getY(i), position.getZ(i)].map((value) => Math.round((value / radius) * 500)).join() + seed).next() - 0.5) * 0.6;
+    const grow = 1 + (new Random([position.getX(i), position.getY(i), position.getZ(i)].map((value) => Math.round((value / radius) * 500)).join() + seed).next() - 0.5) * 0.25;
     position.setXYZ(i, position.getX(i) * grow, position.getY(i) * grow, position.getZ(i) * grow);
   }
-  geometry.computeVertexNormals();
-  return plain(geometry);
+  return plain(softened(geometry));
 }
 /** A coat button, lying flat, one unit across. */
 export function buttonShape(): THREE.BufferGeometry {

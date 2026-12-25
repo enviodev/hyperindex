@@ -5,6 +5,10 @@ export type Outcome = "shared" | "copied" | "saved" | "shown" | "cancelled";
 
 /** A share sheet is for phones. On a computer it is one more window, where copying is what people want. */
 const hasShareSheet = () => typeof navigator.share === "function" && matchMedia("(pointer: coarse)").matches;
+/** Whether a picture can go along. It has to be ready beforehand. */
+export const sharesPictures = (): boolean => hasShareSheet() && navigator.canShare?.({ files: [new File([""], "picture.png", { type: "image/png" })] }) === true;
+/** Opens X with a post to change, throw away or send. Spaces as X documents them, and not as "+". */
+export const postOnX = ({ url, text }: { url: string; text: string }): string => `https://x.com/intent/tweet?text=${encodeURIComponent(text)}&url=${encodeURIComponent(url)}`;
 const wasCancelled = (error: unknown) => error instanceof DOMException && error.name === "AbortError";
 
 async function copy(text: string): Promise<boolean> {

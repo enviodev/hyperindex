@@ -29,11 +29,13 @@ const FREE = 0;
 const ROPE_METRES = 22;
 /** A shelf over the whole of it, that the rope hangs from and the jury stands on. */
 const SHELF = { y: 1.02, z: -0.27, from: -1.0, to: 1.18 };
+/** Where the wall behind the scales ends, and the box begins. */
+const WALL_TO = 0.2;
 const JURY = [-0.78, -0.4, -0.02].map((x) => new THREE.Vector3(x, SHELF.y + 0.02, SHELF.z));
 /** The end of the queue. */
-const QUEUE = new THREE.Vector3(-1.05, 0.004, 0.17);
+const QUEUE = new THREE.Vector3(-1.02, 0.004, 0.17);
 /** A little slope in front with the two buttons on it, to be seen from above. */
-const GIFT = { x: SCALE.x, y: 0.1, z: 0.215, apart: 0.25, tilt: 1.0 };
+const GIFT = { x: SCALE.x, y: 0.125, z: 0.215, apart: 0.25, tilt: 1.0 };
 
 type Doing = "weighing" | "leaving" | "gone";
 /** Seconds after a button has landed on the cat's side. */
@@ -79,11 +81,13 @@ export class Scales extends Machine {
     still.add("gold", put(plain(new THREE.SphereGeometry(0.045, 24, 16)), SCALE.x, SCALE.high + 0.045, SCALE.z - 0.04), "#f0c04a");
     const middle = (SHELF.from + SHELF.to) / 2;
     still.add("paint", put(board(SHELF.to - SHELF.from, 0.04, 0.13, 0.012), middle, SHELF.y, SHELF.z), PAINT.teal, 0.6);
-    for (const x of [SHELF.from + 0.03, 0.2, SHELF.to - 0.03]) still.add("paint", put(board(0.045, SHELF.y, 0.045, 0.012), x, SHELF.y / 2, SHELF.z), PAINT.teal, 0.6);
+    for (const x of [SHELF.from + 0.03, WALL_TO, SHELF.to - 0.03]) still.add("paint", put(board(0.045, SHELF.y, 0.045, 0.012), x, SHELF.y / 2, SHELF.z), PAINT.teal, 0.6);
+    // The hall behind it is full of things, and here it has to be seen at once which side is lower.
+    still.add("paint", put(board(WALL_TO - SHELF.from, SHELF.y - 0.04, 0.012, 0.004), (WALL_TO + SHELF.from) / 2, SHELF.y / 2, SHELF.z - 0.01), PAINT.cream, 0.4);
     still.add("knit", cord(Array.from({ length: 24 }, (_, i) => [BOX.x, SHELF.y - 0.06, SHELF.z + 0.2 - (i / 23) * ROPE_METRES] as const), 0.012, 120), PAINT.yellow);
     const { x, y, z, tilt } = GIFT;
     still.add("paint", put(board(0.52, 0.2, 0.02, 0.01), x, y - 0.01, z - 0.02, { tilt: tilt - Math.PI / 2 }), PAINT.yellow, 0.6);
-    still.add("wood", put(board(0.03, 0.34, 0.03, 0.008), QUEUE.x - 0.1, 0.17, QUEUE.z - 0.14));
+    still.add("wood", put(board(0.03, 0.48, 0.03, 0.008), QUEUE.x - 0.1, 0.24, QUEUE.z - 0.14));
 
     const beam = new Workbench("beam").add("paint", put(board(SCALE.arm * 2 + 0.06, 0.045, 0.04, 0.014), 0, 0, 0), PAINT.red, 0.4);
     for (const side of [-1, 1]) beam.add("gold", put(plain(new THREE.SphereGeometry(0.028, 18, 12)), side * SCALE.arm, 0, 0), "#f0c04a");
@@ -132,7 +136,7 @@ export class Scales extends Machine {
       return sign;
     };
     this.name = label(`Box ${number.toLocaleString("en-US")}. Six places.`, 92, 1.12, 0.13, made.box, [0, BOX.back - 0.08, -BOX.depth / 2 + 0.013]);
-    this.queueSign = label("queue", 86, 0.24, 0.1, this.group, [QUEUE.x - 0.05, 0.36, QUEUE.z - 0.12], PAINT.yellow);
+    this.queueSign = label("queue", 86, 0.24, 0.1, this.group, [QUEUE.x - 0.01, 0.5, QUEUE.z - 0.12], PAINT.yellow);
     this.beam = this.moving(made.beam, SCALE.x, SCALE.high, SCALE.z);
     this.pans = { cat: this.moving(made.catPan), envelope: this.moving(made.envelopePan) };
     this.boxAt = new THREE.Vector3(BOX.x, 0.02, BOX.z);

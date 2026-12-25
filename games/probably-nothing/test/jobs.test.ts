@@ -196,6 +196,27 @@ test("what is there for a job goes where it goes when it is only tapped, and int
   });
 });
 
+test("a thumb on the place means that place, though what it carries hangs above it", () => {
+  const dropped = (isThumb: boolean) => {
+    const bench = new Bench();
+    const object = bench.box(-0.8, 1.2, -3);
+    const place = new THREE.Vector3(0.6, 1.2, -3);
+    const { dropped } = bench.carried(object, [bench.socket(0.6, 1.2, -3)]);
+    bench.pointAt(object.position);
+    bench.input.press("press");
+    for (let i = 0; i < 40; i++) {
+      bench.step();
+      bench.pointAt(place);
+      bench.input.aim.y += 0.3;
+      if (!isThumb) bench.input.finger.y += 0.3;
+    }
+    bench.input.release("press");
+    for (let i = 0; i < 30; i++) bench.step();
+    return dropped;
+  };
+  expect({ thumb: dropped(true), mouse: dropped(false) }).toEqual({ thumb: ["socket 0.6"], mouse: [null] });
+});
+
 test("two misses make every socket twice as wide, and what missed goes home", () => {
   const bench = new Bench();
   const object = bench.box(-1, 1.2, -3);

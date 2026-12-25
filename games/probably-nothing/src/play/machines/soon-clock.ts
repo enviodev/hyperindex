@@ -11,6 +11,8 @@ const ROUND = 0.25;
 /** The middle of its face, over its feet. */
 const MIDDLE = 0.33;
 const SIGN_AT = 1.88;
+/** Right over the button: any lower, and the wagon would be in front of it. */
+const BUTTON_SAYS_AT = 1.61;
 const RING_EVERY = 1.7;
 const RINGS_FOR = 1.1;
 /** Seconds that it is quiet for after the first go. */
@@ -20,7 +22,7 @@ const RINGS_AGAIN = 4;
 
 const sign = (text: string, second: string): Notice => ({ lines: [{ text, size: 138 }, { text: second, size: 170 }], width: 0.94, height: 0.36, paper: "#fff4d8", ink: "#c4302a", frame: "#efb52f" });
 const SNORE: Notice = { lines: [{ text: "Z Z Z", size: 90 }], width: 0.3, height: 0.15, paper: "#d5e4f7", ink: "#31508a" };
-const BUTTON: Notice = { lines: [{ text: "5 MORE", size: 60 }, { text: "MINUTES", size: 60 }], width: 0.27, height: 0.16, paper: "#efb52f", ink: "#3a2f28" };
+const BUTTON: Notice = { lines: [{ text: "5 MORE MINUTES", size: 72 }], width: 0.6, height: 0.13, paper: "#efb52f", ink: "#3a2f28" };
 
 /** An alarm clock for something that has to be done one day, with a button for another time. */
 export class SoonClock extends Machine {
@@ -102,7 +104,7 @@ export class SoonClock extends Machine {
     this.hammer.rotation.z = shake * 0.4;
     notices.begin();
     notices.show(this.since !== null ? this.signs.now : goes > 0 && pressed < SLEEPS ? this.signs.later : this.signs.soon, posed(this.matrix, 0, SIGN_AT, -0.2));
-    if (goes < this.most) notices.show(BUTTON, posed(this.matrix, 0, STAND * 0.55, 0.262));
+    if (goes < this.most) notices.show(BUTTON, posed(this.matrix, 0, BUTTON_SAYS_AT, 0.03));
     if (isAsleep && pressed > 0.7) {
       const drifts = isStill ? 0.4 : (time * 0.45) % 1;
       notices.show(SNORE, posed(this.matrix, -0.3 - drifts * 0.12, STAND + 0.55 + drifts * 0.22, 0.12, { lean: 0.2, size: 0.4 + drifts * 0.6 }));

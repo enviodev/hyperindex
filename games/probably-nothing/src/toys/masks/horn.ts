@@ -1,12 +1,15 @@
-import { PAINT } from "../../world/workshop.ts";
+import { smoothstep } from "../../engine/math.ts";
+import { PAINT, Workbench } from "../../world/workshop.ts";
 import type { MakeToy } from "../toy-model.ts";
-import { MaskBench } from "./mask-bench.ts";
+import { MaskBench, thatDoes } from "./mask-bench.ts";
 
 const CARD = "#eac07c";
+const TIN = "#d7e3e8";
+const HANGS = 0.12;
 const WOOL = "#8a5a35";
 /** A fat cardboard horn on elastic, with wool round the bottom, and a spork tied on. */
-export const make: MakeToy = async (bench) => {
-  const mask = new MaskBench(bench).of("card");
+export const make: MakeToy = async (bench, isStill) => {
+  const mask = new MaskBench(bench);
   // Rolled up a bit loose, so its end is blunt and it leans.
   mask.drum(0.0075, 0.033, 0.094, CARD, [0.006, 0.146, 0.058], { tilt: 0.12, lean: -0.1, sides: 18 }).ball(0.0076, CARD, [0.0105, 0.192, 0.0635], { around: 9 });
   mask.of("paint");
@@ -22,7 +25,15 @@ export const make: MakeToy = async (bench) => {
   // Elastic, round the back and under the chin.
   mask.string([[-0.05, 0.097, 0.05], [-0.084, 0.07, 0.01], [-0.066, 0.012, 0.012], [0, 0.0025, 0.03], [0.066, 0.012, 0.012], [0.084, 0.07, 0.01], [0.05, 0.097, 0.05]], 0.0024, PAINT.pink, 26);
   mask.string([[0.046, 0.1, 0.07], [0.062, 0.088, 0.082], [0.066, 0.076, 0.084]], 0.0013, PAINT.red, 6);
-  mask.of("gloss").slab([0.0075, 0.036, 0.004], "#d7e3e8", [0.068, 0.056, 0.084], { lean: 0.12 }, 0.002).ball([0.0125, 0.0155, 0.0045], "#d7e3e8", [0.0705, 0.03, 0.084], { around: 11 });
-  for (const x of [-0.0065, 0, 0.0065]) mask.chip([0.0036, 0.0115, 0.0034], "#d7e3e8", [0.0715 + x, 0.0125, 0.084]);
-  return { group: await mask.glue() };
+  // It turns by itself, round where it is tied.
+  const spork = new MaskBench(new Workbench("spork")).slab([0.0075, 0.036, 0.004], TIN, [0, -0.02, 0], {}, 0.002).ball([0.0125, 0.0155, 0.0045], TIN, [0.001, -0.046, 0], { around: 11 });
+  for (const x of [-0.0065, 0, 0.0065]) spork.chip([0.0036, 0.0115, 0.0034], TIN, [0.002 + x, -0.0635, 0]);
+  const [group, hanging] = await Promise.all([mask.glue(), spork.glue()]);
+  hanging.position.set(0.068, 0.076, 0.085);
+  hanging.rotation.z = HANGS;
+  group.add(hanging);
+  return thatDoes(group, isStill, 1.2, (t) => {
+    hanging.rotation.z = HANGS + smoothstep(0, 1, t) * Math.PI * 2;
+    group.position.y = Math.sin(Math.min(1, t * 3) * Math.PI) * 0.02;
+  });
 };

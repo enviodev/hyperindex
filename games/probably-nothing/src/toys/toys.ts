@@ -33,7 +33,7 @@ const HIS_SOCK: Toy = {
     title: "This sock is finished.",
     story: "Somebody wrote a whole page about packing socks. He said buy lots of the same one, then a hole doesn't matter. This one got a hole. He was right. It doesn't matter.",
     really: "In 2022 one of the inventors of Ethereum wrote a packing guide, with a whole part about socks. In January 2026 he went to a conference with a hole in one.",
-    drawing: "A fat grey sock with a red heel, standing up by itself. A finger waves out of a hole in its toe. Beside it is a hill of socks that are all the same.",
+    drawing: "A fat grey sock with a red heel, standing up by itself. A finger in a woolly hat waves out of a hole in its toe. Beside it is a hill of socks that are all the same.",
   },
   share: [
     "I found a sock with a hole in it. There's a whole plan behind it.",
@@ -125,7 +125,7 @@ export const toysWith = (isSockStandingIn: boolean): readonly Toy[] => [
       title: "The duck says no.",
       story: "You need two people to open it. Me and my sister, or me and the duck. My sister's asleep. The duck says no. So there are still biscuits in it.",
       really: "In 2017 the people at Gnosis needed a place for coins that one person alone couldn't open, so one of them wrote it. Safe grew out of that a year later.",
-      drawing: "A cardboard safe with an enormous door and three keyholes in three colours. Somebody small holds up one key. A duck stands beside it with another key, looking the other way.",
+      drawing: "A cardboard safe with an enormous door and three keyholes in three colours. One can see the biscuits in it, and a cat sleeps on top. Somebody small holds up one key. A duck stands beside it with another key, looking the other way.",
     },
     share: [
       "There are biscuits in this safe. The duck won't sign.",
@@ -155,7 +155,7 @@ export const toysWith = (isSockStandingIn: boolean): readonly Toy[] => [
       title: "It couldn't decide.",
       story: "She was going to be a unicorn and a horse with wings, both. They finished one wing. Then somebody thought of a better name. So now she's mostly hair. I comb her on Sundays.",
       really: "Uniswap was first going to have another name, half unicorn and half Pegasus. Somebody said it sounded more like a Uniswap. It opened on 2 November 2018.",
-      drawing: "A fat oatmeal pony, nearly all of her hair, with a cardboard horn and one wing. She tries to fly and goes round in a circle. A duck falls out of her mane.",
+      drawing: "A fat oatmeal pony, nearly all of her hair, with a cardboard horn and one wing. She tries to fly and goes round in a circle. A duck and a carrot fall out of her mane.",
     },
     share: [
       "I combed a pony and a duck fell out.",
@@ -304,7 +304,7 @@ export const toysWith = (isSockStandingIn: boolean): readonly Toy[] => [
       title: "You say it back.",
       story: "If you say gm, they say gm back. You don't have to know them. I said it to the stove. I think it said it back.",
       really: "People who like crypto say gm to each other. It means good morning, and they say it all day.",
-      drawing: "Somebody small in pyjamas holds up a thick yellow mug that says gm. The stove, the sun and a duck all say gm.",
+      drawing: "Somebody small in pyjamas holds up a thick yellow mug that says gm. The stove, the sun and a duck all say gm. A sleepy cat says gn.",
     },
     share: [
       "gm",
@@ -333,7 +333,7 @@ export const toysWith = (isSockStandingIn: boolean): readonly Toy[] => [
       title: "This one is nobody.",
       story: "This one is nobody. Nobody made Bitcoin. Nobody wrote it all down and gave it to everybody. Then Nobody had other things to do. Anybody can wear it.",
       really: "Bitcoin was made by somebody who used the name Satoshi Nakamoto and left the project in late 2010. Many people have been guessed. None of them is proved.",
-      drawing: "A brown paper bag with two eyeholes, waving goodbye. Behind it stands a long row of people and a duck, all in the same paper bag.",
+      drawing: "A brown paper bag with two eyeholes, waving goodbye. Behind it stand a row of people and a duck, all in the same paper bag, and all of them say: not me.",
     },
     share: [
       "I'm wearing a paper bag. It says I'm nobody.",
@@ -362,7 +362,7 @@ export const toysWith = (isSockStandingIn: boolean): readonly Toy[] => [
       title: "DO NOT THROW AWAY.",
       story: "I wrote do not throw away on it. Then I wrote it nine more times. Then I put tape round so the writing can't fall off. There's a song on it.",
       really: "Bitcoin's own website says to keep copies of your wallet in more than one place.",
-      drawing: "A small box wound in so much tape that it is nearly a ball, on a cushion like a king. All over it is written: do not throw away. A note comes out of it, singing.",
+      drawing: "A small box wound in so much tape that it is nearly a ball, on a cushion like a king. All over it is written: do not throw away. It sings. A bin asks for just a bit.",
     },
     share: [
       "It says DO NOT THROW AWAY ten times. So I didn't.",
@@ -391,7 +391,7 @@ export const toysWith = (isSockStandingIn: boolean): readonly Toy[] => [
       title: "Not even him.",
       story: "This is my secret keeper. A telephone asked for my secret, and a window did. I said no, no. Then I told him he could know. He put his paws over his ears.",
       really: "Ledger makes small boxes that keep the keys to coins. Nobody honest asks for your secret words. Keep them on paper, in two places. This toy never needs your words. Nor does anybody.",
-      drawing: "A chubby blue pebble with its paws over its ears. A telephone, which is a banana, and a cardboard window both lean in and ask. A duck wears a folded paper as a hat.",
+      drawing: "A chubby blue pebble with its paws over its ears. A telephone, which is a banana, and a cardboard window both lean in and ask. A duck wears a folded paper as a hat, and nobody asks about it.",
     },
     share: [
       "A telephone asked for my secret words. I hung up. It was a banana.",
@@ -475,12 +475,12 @@ export const toysWith = (isSockStandingIn: boolean): readonly Toy[] => [
     weight: "light",
     looks: "A very small white captain's cap with a gold anchor in crayon and two knitted monkey ears sewn to its sides. It sits on a lemon with a proud face. Only ever on a lemon or the duck, never on a person.",
     trick: "The lemon salutes, and the cap slides over its eyes.",
-    secret: { faces: [0, -1, 0], says: "Inside is a name tape: Morgan. Under it: not allowed to give advice." },
+    secret: { faces: [0, -1, 0], says: "The name tape of the cap is stuck under the lemon: Morgan. Not allowed to give advice." },
     card: {
       title: "It's Morgan's.",
       story: "A monkey had this cap. You could choose his clothes yourself. He wasn't allowed to give advice, so he never did. That's why everybody liked him.",
       really: "A.P. Morgan was the monkey of Float Capital, made by people who now make Envio. Float is closed. It has no coin, and there's nothing to buy.",
-      drawing: "A very small captain's cap with a gold anchor and two knitted monkey ears, on a lemon. The lemon looks proud.",
+      drawing: "A very small captain's cap with a gold anchor and two knitted monkey ears, on a lemon. The lemon salutes from the front of a big fruit bowl with waves round it. An apple, an orange and a lime salute back.",
     },
     share: [
       "I found a monkey's cap. He isn't allowed to give advice.",

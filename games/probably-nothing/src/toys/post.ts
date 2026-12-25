@@ -1,3 +1,4 @@
+import { postOnX as postAbout } from "../together/sharing.ts";
 import type { Plaything } from "./plaything.ts";
 
 /** The account is never first, or X shows the post only to people who follow both. */
@@ -16,6 +17,6 @@ export function postOnX(plaything: Plaything, link: string, turn: number): strin
   const { nod } = plaything;
   const account = nod.kind === "company" && nod.isTagged ? nod.official.account : null;
   const text = [sentenceAbout(plaything, turn), ...(account ? [NAMED[turn % NAMED.length]!(account)] : [])].join(" ");
-  // No `via`: it would name a second account. Spaces as X documents them, and not as "+".
-  return `https://x.com/intent/tweet?text=${encodeURIComponent(text)}&url=${encodeURIComponent(link)}`;
+  // No `via`: it would name a second account.
+  return postAbout({ text, url: link });
 }

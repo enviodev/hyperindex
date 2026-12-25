@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import type { RideId } from "../together/lamp-list.ts";
 import { CARDS, type CardId } from "../collapse/cards.ts";
-import { drawCard } from "../collapse/draw-card.ts";
+import { drawShared } from "../collapse/shared-picture.ts";
 import { cat, duck, face, hamster } from "../collapse/drawn-things.ts";
 import { Sheet } from "../collapse/wax.ts";
 import { canvasTexture, FONTS } from "../engine/text.ts";
@@ -113,7 +113,7 @@ export function drawPages(found: readonly CardId[]): Pages {
   });
   const cards = CARDS.filter(({ id }) => found.includes(id)).map(({ id }, i) => {
     const [x, y] = [(i % CARD.across) * (CARD.width + 5), 3 * HIGH + 6 + Math.floor(i / CARD.across) * (CARD.height + 5)];
-    context.drawImage(drawCard(id, "wide", { score: null, address: "" }, CARD.scale), x, y, CARD.width, CARD.height);
+    context.drawImage(drawShared(id, { address: null, scale: CARD.scale }), x, y, CARD.width, CARD.height);
     return cellAt(x, y, CARD.width, CARD.height);
   });
   const backs = BACKS.map(([title, rest], i) => {

@@ -44,8 +44,8 @@ export async function makeCorner(gfx: Gfx) {
     exposure: 0.95,
     /** `lifted` is how far the machine is up before the eye, 0 to 1. Otherwise the sun is on everything that stands on the desk. */
     update(dt: number, camera: THREE.PerspectiveCamera, lifted: number): void {
-      sun.angle = 0.36 + (1 - lifted) * 0.16;
-      sun.intensity = 11 + (1 - lifted) * 26;
+      sun.angle = 0.36 + (1 - lifted) * 0.12;
+      sun.intensity = 11 + (1 - lifted) * 22;
       sun.position.set(-0.95, 0.8, 0.1).add(camera.position);
       sun.target.position.set((1 - lifted) * 0.1, -0.02, -1.2).add(camera.position);
       daylight.update(dt, 0, camera);

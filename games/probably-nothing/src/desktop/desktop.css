@@ -1,4 +1,5 @@
-.desktop { position: fixed; inset: 0; z-index: 2; overflow: hidden; background: #1f3564; color: #fff3dc; font: 1.15rem/1.3 "Patrick Hand", "Comic Sans MS", cursive; user-select: none; -webkit-user-select: none; touch-action: manipulation; }
+/* Not `hidden`: the drawing goes on past the edges, and the browser would scroll to whatever has the focus there. */
+.desktop { position: fixed; inset: 0; z-index: 2; overflow: clip; background: #1f3564; color: #fff3dc; font: 1.15rem/1.3 "Patrick Hand", "Comic Sans MS", cursive; user-select: none; -webkit-user-select: none; touch-action: manipulation; }
 /* The room is behind it now, and only the picture is left. */
 .desktop.is-hanging { background: none; pointer-events: none; }
 /* As much of it as the frame of the television leaves free. */

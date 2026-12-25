@@ -245,7 +245,7 @@ export class Desktop {
     if (this.paper?.id === id) return this.paper.next();
     this.putAway();
     const { name, says, again } = PAPERS[id];
-    const { isTall, width, tape, start, train, small, block } = this.layout;
+    const { isTall, width, tape, about, start, train, small, block } = this.layout;
     const room = start.x - 20;
     let turn = 0;
     const text = element("p", { textContent: says[0] });
@@ -257,7 +257,7 @@ export class Desktop {
     const sheet = named(element("section", { className: isNarrow ? "paper is-narrow" : "paper" }, element("h2", { textContent: name }), sprite(isTall ? 84 : isNarrow ? 58 : Math.max(64, Math.min(110, block)), ICONS[id], 5), text, buttons), name);
     sheet.setAttribute("role", "dialog");
     // Never over the button, and never over the train that shows how far it is.
-    if (isTall) Object.assign(sheet.style, { left: "12px", right: "12px", top: `${tape + 8}px`, minHeight: `${Math.min(250, start.y - tape - 24)}px` });
+    if (isTall) Object.assign(sheet.style, { left: "12px", right: "12px", top: `${tape + 8}px`, minHeight: `${Math.min(about + small * 1.7, start.y - 12) - tape - 8}px` });
     else Object.assign(sheet.style, { [from.offsetLeft < width / 2 ? "left" : "right"]: "10px", width: `${Math.min(room, 400)}px`, top: `${tape + 8}px`, maxHeight: `${train.y - tape - 14}px` });
     sheet.style.fontSize = `${Math.max(18, Math.min(24, small * 0.95))}px`;
     this.element.append(sheet);

@@ -101,7 +101,7 @@ They are a valid wallet phrase, and everybody who plays has them. **Never send a
 | --- | --- |
 | `shared/` | Used by the page and the server. `chapters.ts` has the chapters, their blocks and their questions. `generate.ts` writes the indexer project a player put together, and refuses anything that isn't one |
 | `server/` | One local process: serves the page, reads blocks from HyperSync (`hypersync.ts`, `level.ts`), looks up contracts (`dyor.ts`), keeps all of that within a budget (`gate.ts`) and runs indexers with the `envio` CLI (`forge.ts`) |
-| `src/` | The page, on three.js: `cabin/` and its terminal, `collapse/` for the ways it all falls down and the crayon cards, `ride/`, `play/` for hands, jobs and the machines they work, `life/` for the toys that live there, `world/` for what things look like, `desktop/` for the first screen, `story/` for every word, `together/` for what can be sent to a friend and where links lead, `engine/` for picture, sound and input, `data/backend.ts` for where the data comes from |
+| `src/` | The page, on three.js: `cabin/` and its terminal, `collapse/` for the ways it all falls down and the crayon cards, `ride/`, `play/` for hands, jobs and the machines they work, `life/` for the toys that live there, `world/` for what things look like, `desktop/` for the first screen, `machine/` for the wooden indexer on a page by itself, `story/` for every word, `together/` for what can be sent to a friend and where links lead, `engine/` for picture, sound and input, `data/backend.ts` for where the data comes from |
 | `public/` | Models, light, voices, and the recordings in `public/data` |
 | `scripts/` | What fills `public/` |
 
@@ -115,20 +115,24 @@ Every ride has one thing in it that doesn't match the rest, with a riddle about 
 
 ## How it falls down
 
-`src/collapse/cards.ts` lists every ending. All but one are something that could have gone wrong: doing the wrong thing twice brings the railway down, a cloth falls over the player's eyes, and there is a crayon card under it. From there they go back to shortly before, show somebody, or start again. Cards and score stay.
+`src/collapse/cards.ts` lists every ending. All but one are something that could have gone wrong: doing the wrong thing twice brings the railway down, a cloth falls over the player's eyes, and somebody pushes a folded crayon note in under its hem. From there they go back to shortly before, show somebody, or start again. Cards and score stay.
+
+The note (`src/collapse/note.ts`) is a part of the page over the picture, not a thing in a room. `note-layout.ts` says where everything on it is in a window of any shape and `note-clock.ts` when it opens and when it can be pressed. `note-drawing.ts` draws it, in a worker (`note-studio.ts`), while everything is still coming down. The picture that is sent to a friend is another one: `shared-picture.ts`, one drawing from edge to edge.
 
 To add a card:
 
 1. `src/collapse/cards.ts`: its name in `CardId`, and an entry at the end of `CARDS`. Links hold a card's place in that list, so nothing moves. Clips, count and score follow by themselves.
 2. `src/collapse/drawings.ts`: what is drawn on it, in `DRAWINGS`, on paper of `PICTURE.width` by `PICTURE.height`. If it is made up, the free corner for PRETEND in `STAMPED`.
-3. `src/collapse/forks.ts`: where it is got, in `FORKS`, or null. A ride that would give the story away also goes into `SPOILS`.
-4. Look at it on `http://localhost:5199/src/collapse/gallery.html` while `pnpm dev` runs, with `?tall` for phones. Then run `pnpm draw:cards` for the pictures that links show.
+3. `src/collapse/note-layout.ts`: where it is folded, in `FOLDS`. The half that is outside must not give away why it is funny. If its corner would give the story away, it also goes into `NEVER_PEEPS`.
+4. `src/collapse/shared-picture.ts`: what goes on beside the drawing, in `BESIDE`. PRETEND has to be above the bottom sixth.
+5. `src/collapse/forks.ts`: where it is got, in `FORKS`, or null. A ride that would give the story away also goes into `SPOILS`.
+6. Look at the note on `http://localhost:5199/src/collapse/gallery.html?note=tin` while `pnpm dev` runs, in a wide window and in one like a phone, and at the pictures for links without `?note`. Then run `pnpm draw:cards` for those.
 
 To let a ride come down:
 
 1. The first go does something small, and somebody says a line. Both lines go into `TEMPTED` in `src/story/collapse-lines.ts`.
 2. The second go: `ride.onFalling?.("cats")` when it starts to come down, so that whoever closes the page now still has the card. Then the ride's own fall, two or three seconds of it.
-3. `ride.onCollapse?.("cats")` once that has been seen. The cloth, the card, the save and the way back are done from there. The way back is two halls before the hall the ride is in, so the thing has to be there to be done again.
+3. `ride.onCollapse?.("cats")` once that has been seen. The cloth, the note, the save and the way back are done from there. The way back is two halls before the hall the ride is in, so the thing has to be there to be done again.
 
 `src/play/temptations/temptation.ts` does all three for a toy that stands beside the line: it is mentioned once it can be made out, moves once by itself, the wagon waits for whoever takes hold of it, and it can't be done again before the warning has been heard. A new one is a machine in `src/play/machines` that counts its goes, a class in `src/play/temptations` with what becomes of the ride (`tunnel.falls` moves the halls themselves, `torch` turns the wagon's lamp down when all of it comes close), and a line in `index.ts` there. It gets a hall to itself, two halls or more after the one where the job is, so that going back doesn't mean doing the job again.
 

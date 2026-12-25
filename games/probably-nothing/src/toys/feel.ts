@@ -22,7 +22,7 @@ const CLOTH: Feel = { gain: 5, follows: 17, settles: 0.42, runsOn: 0.5, soft: 0.
 const CARD: Feel = { gain: 5, follows: 26, settles: 0.6, runsOn: 0.55, soft: 0.05, madeOf: "box", kilograms: 0.05 };
 const HARD: Feel = { gain: 4.4, follows: 19, settles: 0.75, runsOn: 0.6, soft: 0.03, madeOf: "wood", kilograms: 0.3 };
 /** Nearly nothing happens, slowly. */
-const TUNGSTEN: Feel = { gain: 1.9, follows: 4.2, settles: 1, runsOn: 0.05, soft: 0, madeOf: "brass", kilograms: 19 };
+const TUNGSTEN: Feel = { gain: 1.3, follows: 4.2, settles: 1, runsOn: 0.05, soft: 0, madeOf: "brass", kilograms: 19 };
 
 export const FEELS: Record<PlaythingId, Feel> = {
   sock: { ...CLOTH, soft: 0.22, settles: 0.32 },

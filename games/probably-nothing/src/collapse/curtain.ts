@@ -87,8 +87,12 @@ export class Curtain {
     if (this.down === goal) return Promise.resolve();
     return new Promise((done) => this.arrived.push(done));
   }
+  /** The other side of it, which is for when everything has fallen down. Only while nobody can see it change. */
+  set isDark(isDark: boolean) {
+    cloth.uniforms["uDark"]!.value = Number(isDark);
+  }
   close(seconds = 0.7): Promise<void> {
-    if (this.isUp) cloth.uniforms["uDark"]!.value = 0;
+    if (this.isUp) this.isDark = false;
     return this.go(1, seconds);
   }
   open(seconds = 0.9): Promise<void> {
@@ -96,7 +100,7 @@ export class Curtain {
   }
   /** Down over somebody's eyes, all at once. Where things shouldn't move much, it is let down. */
   fall(): Promise<void> {
-    if (this.isUp) cloth.uniforms["uDark"]!.value = 1;
+    if (this.isUp) this.isDark = true;
     this.isFalling = !this.isStill;
     this.speed = 0;
     return this.go(1, 1.4);

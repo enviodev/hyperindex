@@ -33,8 +33,10 @@ const MENTIONED = { from: 26, atLast: 18, to: 6 };
 const STIRS_AT = 9;
 const STANDS_BEFORE = { wide: 2.75, narrow: 3.5 };
 const BEHIND = 2;
+/** Metres ahead at which it is too late to take hold of it: what falls would come down behind whoever is driving. */
+const TOO_CLOSE = 1.6;
 /** The wagon rolls past a little slower. It only stops for somebody who has taken hold of it. */
-const ROLLS_PAST = { from: 11, at: 0.42 };
+const ROLLS_PAST = { from: 11, at: 0.42, whileOffered: 0.2 };
 const BRAKES_OVER = 3.5;
 /** Seconds that the wagon still stands there after the hand has let go, and after the warning. */
 const LINGERS = { after: 4, afterWarning: 9 };
@@ -56,6 +58,8 @@ export abstract class Temptation {
   private readonly brake: string;
   private readonly lines: { offer: Line; once: Line };
   private hasOffered = false;
+  /** Somebody is still saying what it is, or waits for a turn to. */
+  private isBeingOffered = false;
   private hasStirred = false;
   private isWarned = false;
   private hasWarned = false;
@@ -87,7 +91,7 @@ export abstract class Temptation {
     machine.group.visible = ahead < IN_SIGHT && ahead > -BEHIND;
     this.mention(ahead);
     this.stir(ahead);
-    machine.isOpen = ahead > 0 && (machine.goes === 0 || this.isWarned);
+    machine.isOpen = ahead > TOO_CLOSE && (machine.goes === 0 || this.isWarned);
     if (machine.group.visible) machine.update(dt);
     this.warn();
     this.hold(ahead, dt);
@@ -110,8 +114,8 @@ export abstract class Temptation {
     if (this.hasOffered || ahead > MENTIONED.from || ahead < MENTIONED.to || (talk.busy && ahead > MENTIONED.atLast)) return;
     this.hasOffered = true;
     // Before whatever else is waiting to be said, or it comes once the wagon is past.
-    if (talk.busy) talk.interject(this.lines.offer);
-    else void talk.say([this.lines.offer]);
+    this.isBeingOffered = true;
+    void (talk.busy ? talk.interject(this.lines.offer) : talk.say([this.lines.offer])).then(() => (this.isBeingOffered = false));
   }
   private stir(ahead: number): void {
     if (this.hasStirred || ahead > STIRS_AT || ahead < 0) return;
@@ -142,7 +146,7 @@ export abstract class Temptation {
     const isHeld = ahead > 0 && (isFalling || isListening || this.stays > 0);
     const before = ride.services.gfx.camera.aspect < 1 ? STANDS_BEFORE.narrow : STANDS_BEFORE.wide;
     if (isHeld) ride.brakes.set(this.brake, clamp((ahead - before) / BRAKES_OVER, 0, 1));
-    else if (!ride.fast && ahead < ROLLS_PAST.from && ahead > 0) ride.brakes.set(this.brake, ROLLS_PAST.at);
+    else if (!ride.fast && ahead < ROLLS_PAST.from && ahead > 0) ride.brakes.set(this.brake, this.isBeingOffered ? ROLLS_PAST.whileOffered : ROLLS_PAST.at);
     else ride.brakes.delete(this.brake);
     const isGlancing = isHeld && ahead < before + BRAKES_OVER;
     if (isGlancing) ride.glanceAt = this.lookAt;

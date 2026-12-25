@@ -172,6 +172,8 @@ const cover = (bench: Workbench, stuff: "matt" | "knit" | "cloth", limb: Limb, c
 };
 
 const SKIN = "#ffcfae";
+/** It has been out in the cold. */
+const ROSY = "#ffab85";
 const NAIL = "#fff8f2";
 const PYJAMAS = { cloth: "#3f5c94", star: "#f4c95d", cuff: "#f3e3c3" };
 /** The colours of `sock()` in `toys.ts`, from the top down to the toe: the other one of the pair lies in the halls. */
@@ -194,9 +196,11 @@ function pyjamas(bench: Workbench, limb: Limb, { rows, inRow, size }: { rows: nu
 }
 
 const ANKLE = 1.3;
+/** Everything of the leg is measured as if it were smaller than this many times. From the wagon, what is as wide as a hall is large, and what is only tall is a post. */
+const LARGE = 1.36;
 /** The sole gives, and the foot gets as much wider as it gets flatter. */
 const SQUASH = { flat: 0.88, wide: 1 / Math.sqrt(0.88) };
-const TOE_OUT: Triple = [0, 0.2, 0.74];
+const TOE_OUT: Triple = [-0.06, 0.24, 0.86];
 const around = (y: number, radius: number, z = 0): Slice => ({ at: [0, y, z], wide: radius, high: radius, tilt: UP });
 
 /** From the ankle up: a sock that has slipped down, a shin, and the leg of some pyjamas. */
@@ -211,7 +215,7 @@ function shinShape(): Promise<THREE.Group> {
   cover(bench, "cloth", new Limb([around(4.36, 1.2), around(4.34, 1.48), around(4.7, 1.5), around(4.8, 1.44)]), [PYJAMAS.cuff], { each: 3, sides: 15 });
   return bench.glue();
 }
-const HOLE = { x: 0.4, y: -0.8, z: 3.02, radius: 0.36 };
+const HOLE = { x: 0.34, y: -0.79, z: 3.0, radius: 0.43 };
 /** From the ankle forward. The hole is where the big toe is. */
 function footShape(): Promise<THREE.Group> {
   const slice = (z: number, wide: number, top: number, { x = 0, bottom = -ANKLE, flat = 1 } = {}): Slice => ({ at: [x, (top + bottom) / 2, z], wide, high: (top - bottom) / 2, flat });
@@ -228,27 +232,32 @@ function footShape(): Promise<THREE.Group> {
 }
 function toeShape(): Promise<THREE.Group> {
   const round = (z: number, radius: number, high = radius * 0.94): Slice => ({ at: [0, 0, z], wide: radius, high });
-  const toe = new Limb([round(-0.7, 0.25), round(0, 0.26), round(0.3, 0.32), round(0.56, 0.34), round(0.78, 0.25), round(0.87, 0)]);
-  return cover(new Workbench("toe"), "matt", toe, [SKIN], { each: 7, sides: 14 }).add("matt", put(plain(new THREE.SphereGeometry(0.22, 12, 6).scale(1, 0.35, 1)), 0, 0.27, 0.6, { tilt: 0.34 }), NAIL).glue();
+  const toe = new Limb([round(-0.9, 0.27), round(0, 0.27), round(0.3, 0.37), round(0.62, 0.42), round(0.86, 0.31), round(0.98, 0)]);
+  // The nail looks up and to the front: without it, it is only a pink ball.
+  return cover(new Workbench("toe"), "matt", toe, [ROSY], { each: 8, sides: 16 }).add("matt", put(plain(new THREE.SphereGeometry(0.25, 14, 7).scale(1, 0.3, 0.88)), 0, 0.29, 0.8, { tilt: 0.82 }), NAIL).glue();
 }
 /** A right leg, up to above the knee. Its origin is on the floor, under the ankle. */
 async function leg(): Promise<PosedModel<Poses["leg"]>> {
   const [shin, foot, toe] = await Promise.all([shinShape(), footShape(), toeShape()]);
-  const object = new THREE.Group();
-  hinged(object, shin, 0, ANKLE, 0);
-  hinged(object, foot, 0, ANKLE, 0);
-  hinged(foot, toe, HOLE.x, HOLE.y, HOLE.z - 0.82).rotation.x = -0.3;
+  const grown = new THREE.Group();
+  grown.scale.setScalar(LARGE);
+  const object = new THREE.Group().add(grown);
+  hinged(grown, shin, 0, ANKLE, 0);
+  hinged(grown, foot, 0, ANKLE, 0);
+  hinged(foot, toe, HOLE.x, HOLE.y, HOLE.z - 0.86).rotation.x = -0.22;
+  const hook = hinged(toe, new THREE.Group(), 0, 0.36, 0.45);
+  hook.scale.setScalar(1 / LARGE);
   const down: Triple = [0, -ANKLE * (1 - SQUASH.flat), 0];
   return new PosedModel({
     object,
-    carries: hinged(toe, new THREE.Group(), 0, 0.28, 0.6),
+    carries: hook,
     joints: { shin, foot, toe },
     poses: {
       stands: {},
       hangs: { foot: { tilt: 0.75 } },
       squashed: { shin: { by: down }, foot: { by: down, size: [SQUASH.wide, SQUASH.flat, SQUASH.wide] } },
-      toeOut: { toe: { by: TOE_OUT } },
-      toeCurled: { toe: { by: TOE_OUT, tilt: -0.75 } },
+      toeOut: { toe: { by: TOE_OUT, tilt: 0.3 } },
+      toeCurled: { toe: { by: TOE_OUT, tilt: -0.4, lean: 0.35 } },
     },
   });
 }
@@ -259,16 +268,17 @@ interface Digit {
   upper: number;
   radius: number;
 }
-const FINGERS = { fore: { lower: 0.66, upper: 0.7, radius: 0.24 }, middle: { lower: 0.74, upper: 0.74, radius: 0.245 }, ring: { lower: 0.67, upper: 0.7, radius: 0.235 }, little: { lower: 0.5, upper: 0.58, radius: 0.2 }, thumb: { lower: 0.62, upper: 0.66, radius: 0.27 } } as const;
+const FINGERS = { fore: { lower: 0.6, upper: 0.62, radius: 0.29 }, middle: { lower: 0.68, upper: 0.66, radius: 0.3 }, ring: { lower: 0.6, upper: 0.62, radius: 0.285 }, little: { lower: 0.46, upper: 0.52, radius: 0.25 }, thumb: { lower: 0.58, upper: 0.62, radius: 0.33 } } as const;
 const across = (z: number, wide: number, high = wide, x = 0, y = 0): Slice => ({ at: [x, y, z], wide, high });
-const lowerDigit = ({ lower, radius }: Digit) => new Limb([across(-0.25, radius * 0.5), across(-0.1, radius), across(lower * 0.5, radius * 0.94), across(lower, radius * 0.99), across(lower + radius * 0.75, radius * 0.7), across(lower + radius, 0)]);
-const upperDigit = ({ upper, radius }: Digit) => new Limb([across(-radius, 0), across(-radius * 0.7, radius * 0.68), across(0, radius * 0.97), across(upper * 0.55, radius), across(upper - radius * 0.35, radius * 0.86), across(upper - 0.04, radius * 0.45), across(upper, 0)]);
+/** Both ends are half a ball about the joint, so that it looks the same however far it is bent. */
+const lowerDigit = ({ lower, radius }: Digit) => new Limb([across(-radius, 0), across(-radius * 0.72, radius * 0.69), across(0, radius), across(lower * 0.5, radius * 0.97), across(lower, radius * 0.98), across(lower + radius * 0.72, radius * 0.68), across(lower + radius * 0.98, 0)]);
+const upperDigit = ({ upper, radius }: Digit) => new Limb([across(-radius * 0.98, 0), across(-radius * 0.72, radius * 0.68), across(0, radius * 0.98), across(upper * 0.5, radius), across(upper - radius * 0.4, radius * 0.88), across(upper - radius * 0.1, radius * 0.5), across(upper, 0)]);
 const nail = ({ upper, radius }: Digit) => put(plain(new THREE.SphereGeometry(radius * 0.62, 9, 4).scale(0.95, 0.3, 1.1)), 0, radius * 0.78, upper - radius * 1.05, { tilt: 0.16 });
 function addLower(bench: Workbench, digit: Digit, x = 0): void {
-  for (const skin of lowerDigit(digit).skins(1, { each: 4, sides: 10 })) bench.add("matt", skin.translate(x, 0, 0), SKIN);
+  for (const skin of lowerDigit(digit).skins(1, { each: 7, sides: 13 })) bench.add("matt", skin.translate(x, 0, 0), SKIN);
 }
 function addUpper(bench: Workbench, digit: Digit, x = 0, z = 0): void {
-  for (const skin of upperDigit(digit).skins(1, { each: 5, sides: 10 })) bench.add("matt", skin.translate(x, 0, z), SKIN);
+  for (const skin of upperDigit(digit).skins(1, { each: 8, sides: 13 })) bench.add("matt", skin.translate(x, 0, z), SKIN);
   bench.add("matt", nail(digit).translate(x, 0, z), NAIL);
 }
 /** Stripes, and once round: it has been on for a week. */
@@ -287,8 +297,8 @@ async function digit(seed: string, shape: Digit, hasPlaster = false): Promise<{ 
   return { lower, upper: hinged(lower, upper, 0, 0, shape.lower) };
 }
 
-const APART = 0.47;
-const KNUCKLES = 1.42;
+const APART = 0.53;
+const KNUCKLES = 1.34;
 const FOLDED = { lower: 1.5, upper: 1.62 };
 /** What the thumb is turned out by, however the hand is held. */
 const THUMB = { turn: 0.55, tilt: 0.12 };
@@ -307,22 +317,22 @@ async function otherFingers(thumbAt: -1 | 1): Promise<{ lower: THREE.Group; uppe
 function sleeveShape(): Promise<THREE.Group> {
   const bench = new Workbench("sleeve");
   pyjamas(bench, new Limb([across(-6.1, 1.2), across(-4, 1.08), across(-2, 0.92), across(-0.95, 0.82), across(-0.8, 0.76)]), { rows: 4, inRow: 4, size: 0.25 });
-  cover(bench, "cloth", new Limb([across(-1.12, 0.76), across(-1.06, 0.89), across(-0.62, 0.88), across(-0.52, 0.8), across(-0.62, 0.4)]), [PYJAMAS.cuff], { each: 4, sides: 14 });
+  cover(bench, "cloth", new Limb([across(-1.16, 0.8), across(-1.08, 0.98), across(-0.84, 1.02), across(-0.6, 0.97), across(-0.52, 0.84), across(-0.62, 0.5)]), [PYJAMAS.cuff], { each: 8, sides: 18 });
   return bench.glue();
 }
 function palmShape(thumbAt: -1 | 1): Promise<THREE.Group> {
   const bench = new Workbench("palm");
-  const palm = new Limb([across(-0.9, 0.62, 0.52), across(-0.35, 0.62, 0.48), across(0.1, 0.8, 0.46), across(0.7, 1, 0.42), across(1.25, 1.02, 0.35), across(1.55, 0.92, 0.26), across(1.68, 0.6, 0.12), across(1.7, 0)]);
-  cover(bench, "matt", palm, [SKIN], { each: 8, sides: 14 });
+  const palm = new Limb([across(-1, 0.72, 0.64), across(-0.4, 0.72, 0.6), across(0.1, 0.92, 0.6), across(0.6, 1.08, 0.56), across(1.1, 1.1, 0.42), across(1.4, 1.02, 0.31), across(1.56, 0.8, 0.2), across(1.64, 0)]);
+  cover(bench, "matt", palm, [SKIN], { each: 12, sides: 20 });
   // The ball of the thumb.
-  return bench.add("matt", put(plain(new THREE.SphereGeometry(0.42, 10, 7).scale(0.95, 0.8, 1.35)), thumbAt * 0.6, -0.12, 0.5, { turn: thumbAt * 0.45 }), SKIN).glue();
+  return bench.add("matt", put(plain(new THREE.SphereGeometry(0.46, 14, 10).scale(1, 0.95, 1.3)), thumbAt * 0.66, -0.14, 0.46, { turn: thumbAt * 0.45 }), SKIN).glue();
 }
 /** Palm down, fingers to the front. Its origin is the wrist, and the forearm goes back from there. The right one has its thumb at +x, and the plaster. */
 async function hand(thumbAt: -1 | 1): Promise<PosedModel<HandPose>> {
   const [sleeve, palm, thumb, fore, others] = await Promise.all([sleeveShape(), palmShape(thumbAt), digit("thumb", FINGERS.thumb), digit("forefinger", FINGERS.fore, thumbAt === 1), otherFingers(thumbAt)]);
   const object = new THREE.Group().add(sleeve);
   const wrist = hinged(object, new THREE.Group(), 0, 0, 0).add(palm);
-  hinged(wrist, thumb.lower, thumbAt * 0.72, -0.08, 0.62).rotation.set(THUMB.tilt, thumbAt * THUMB.turn, 0, "YZX");
+  hinged(wrist, thumb.lower, thumbAt * 0.84, -0.12, 0.66).rotation.set(THUMB.tilt, thumbAt * THUMB.turn, 0, "YZX");
   hinged(wrist, fore.lower, thumbAt * APART * 1.5, 0, KNUCKLES);
   hinged(wrist, others.lower, 0, 0, KNUCKLES + 0.06);
   const fist = { others: { tilt: FOLDED.lower }, othersEnd: { tilt: FOLDED.upper } };

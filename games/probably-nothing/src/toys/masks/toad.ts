@@ -1,10 +1,10 @@
 import type { MakeToy } from "../toy-model.ts";
-import { INK, MaskBench, WHITE } from "./mask-bench.ts";
+import { INK, MaskBench, thatNods, WHITE } from "./mask-bench.ts";
 
 const SPONGE = "#7fc657";
 const HOLE = "#5aa03b";
 /** Cut out of a fat washing-up sponge. Its eyes are ping-pong balls, and look different ways. */
-export const make: MakeToy = async (bench) => {
+export const make: MakeToy = async (bench, isStill) => {
   const mask = new MaskBench(bench).of("felt");
   mask.slab([0.192, 0.128, 0.058], SPONGE, [0, 0.066, 0.058], {}, 0.026);
   // The rough side is underneath.
@@ -19,5 +19,5 @@ export const make: MakeToy = async (bench) => {
   // Cut open from one side to the other.
   mask.string([[-0.074, 0.066, 0.086], [-0.045, 0.05, 0.0885], [0, 0.0445, 0.0885], [0.045, 0.05, 0.0885], [0.076, 0.068, 0.086]], 0.0036, "#2f5a22", 14);
   mask.rosy(0.0865, { apart: 0.15, y: 0.05, size: 0.012 });
-  return { group: await mask.glue() };
+  return thatNods(await mask.glue(), isStill);
 };

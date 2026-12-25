@@ -30,7 +30,7 @@ import { Daylight, type DaylightChapter } from "../world/daylight.ts";
 import { sunnySide } from "../world/daylight-hours.ts";
 import { SplashLights } from "../world/splash-lights.ts";
 import { Dust } from "../world/dust.ts";
-import { hallLamps, HALL_LENGTH } from "../world/hall-light.ts";
+import { cornerLight, hallLamps, HALL_LENGTH } from "../world/hall-light.ts";
 import { line, type Stretch } from "../world/line.ts";
 import { drive } from "./driving.ts";
 import { LINES } from "./lines.ts";
@@ -279,7 +279,7 @@ export class Ride implements Place {
     scene.background = new THREE.Color("#020203");
     scene.environment = services.environment;
     scene.environmentIntensity = 0.05;
-    scene.add(tunnel.group, this.dust.points, ...this.borrowedLights, new THREE.HemisphereLight("#8fa4c8", "#40342a", 0.06));
+    scene.add(tunnel.group, this.dust.points, ...this.borrowedLights, cornerLight());
     cart.addTo(scene);
     hallLamps.clear();
     hallLamps.on = true;

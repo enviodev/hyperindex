@@ -102,7 +102,7 @@ class Crayon {
 const INK = "#3d3a44";
 const [RED, BLUE, GREEN, YELLOW, PURPLE] = ["#d13b2f", "#2f5fa8", "#3a9a55", "#e6b422", "#6b5bb5"] as const;
 
-/** What a child has understood about the market. Each on a sheet 1024 wide and high. */
+/** What a child has understood about money. Each on a sheet 1024 wide and high. */
 const DRAWINGS = {
   moon(c: Crayon) {
     c.circle(YELLOW, 760, 230, 130);
@@ -114,25 +114,6 @@ const DRAWINGS = {
     c.fill("#ef8b2c", 270, 800, 120, 90);
     c.words("WE ARE HERE", 480, 985, 120, BLUE);
     c.line(INK, [[470, 520], [620, 340], [560, 350], [620, 340], [615, 400]], 13);
-  },
-  chart(c: Crayon) {
-    c.line(INK, [[130, 100], [130, 830], [920, 830]]);
-    c.line(GREEN, [[140, 800], [300, 700], [380, 740], [520, 480], [600, 540], [820, 130]], 26);
-    c.line(GREEN, [[740, 170], [820, 130], [840, 220]], 26);
-    c.words("NUMBER GOES UP", 520, 965, 122, RED);
-    c.circle(YELLOW, 340, 300, 80);
-    c.line(INK, [[300, 330], [340, 350], [385, 325]], 11);
-    c.circle(INK, 312, 280, 7, 10);
-    c.circle(INK, 366, 280, 7, 10);
-  },
-  down(c: Crayon) {
-    c.line(INK, [[130, 100], [130, 830], [920, 830]]);
-    c.line(RED, [[140, 170], [300, 220], [380, 180], [470, 400], [520, 370], [600, 800], [880, 815]], 26);
-    c.circle(YELLOW, 730, 300, 90);
-    c.line(INK, [[690, 345], [730, 320], [775, 345]], 11);
-    c.circle(INK, 702, 280, 7, 10);
-    c.circle(INK, 756, 280, 7, 10);
-    c.words("NUMBER HAVING A REST", 520, 965, 96, BLUE);
   },
   bank(c: Crayon) {
     c.line("#7a4b2a", [[210, 780], [210, 420], [800, 420], [800, 780], [210, 780]]);
@@ -313,9 +294,9 @@ const PRINTS = {
 } satisfies Record<string, [string, string]>;
 
 export const BOOK_TITLES = [
-  "GOODNIGHT, LIQUIDITY", "MY FIRST LEVERAGE", "WHERE DID IT GO?", "THE LITTLE NODE THAT COULD", "ARE YOU MY VALIDATOR?", "CODE IS LAW (AND OTHER FAIRY TALES)",
-  "THE VERY HUNGRY VALIDATOR", "THE TIGER WHO CAME TO THE DIP", "ROADMAPS FOR BEGINNERS", "GREEN CANDLES AND HAM", "THE BOY WHO CRIED MERGE", "WE'RE GOING ON A BANK RUN",
-  "EVERYBODY GO HOME: THE QUIET YEARS",
+  "GOODNIGHT, LIQUIDITY", "THE LITTLE NODE THAT COULD", "ARE YOU MY VALIDATOR?",
+  "CYPHERPUNKS WRITE CODE (BEDTIME NOW)", "CARD SWAPS (ALSO COINS)", "FORTY PAGES, NO SHOP YET", "TWO HAMSTERS PLAY SHOP", "WHO HAS THE KEYS TO THE BRIDGE?",
+  "WHO DREW ON THE MONEY?", "1,000 GOLD STARS: A MYSTERY", "ONE ALARM CLOCK, FOUR DOORS", "WILL IT RAIN? YES. NO.", "MY FIRST TREASURY BILL",
 ] as const;
 
 interface CardText {
@@ -326,6 +307,8 @@ interface CardText {
   /** How many times somebody has underlined it. */
   underlined?: number;
   ticked?: boolean;
+  /** Two words in crayon, right across it, from somebody who knows better. */
+  crossedOut?: string;
 }
 const [KRAFT, BRASS, BLUSH, SKY] = ["#e2c08a", "#c9a24e", "#ffdcd8", "#dcecfb"];
 /** Notices somebody has put up. Each belongs in one hall: see `PLANTED` in looks.ts. */
@@ -361,6 +344,15 @@ const CARDS = {
   allFine: { lines: ["ALL LOCKS ARE FINE.", "PLEASE CHANGE", "ALL LOCKS."], paper: BLUSH },
   weldIt: { lines: ["WELD IT"], paper: KRAFT },
   leaveIt: { lines: ["LEAVE IT"], paper: KRAFT },
+  bornIn2009: { lines: ["BORN 2009"], small: "sleeps ten minutes at a time", paper: BLUSH },
+  withADog: { lines: ["LIKE BITCOIN,", "BUT WITH A DOG"], paper: "#ffe7a8" },
+  land: { lines: ["LAND."], small: "bring your own sea", paper: "#d9efc4" },
+  nothingToDo: { lines: ["NOTHING", "TO DO."], small: "nobody needs your words", paper: BLUSH },
+  oneInOneOut: { lines: ["ONE IN,", "ONE OUT"], small: "later somebody made it a law", paper: SKY },
+  nicerBox: { lines: ["SAME COIN.", "NICER BOX."], paper: "#ffe7a8" },
+  perCrumb: { lines: ["ROBOTS:", "PAY PER CRUMB"], paper: SKY },
+  nearlyAlways: { lines: ["OPEN", "NEARLY ALWAYS"], small: "shut for tea" },
+  bringYourWords: { lines: ["NEW LOCKS!", "BRING YOUR WORDS."], crossedOut: "NO. NEVER.", paper: SKY },
   bitADay: { lines: ["A BIT A DAY"], paper: KRAFT },
 } satisfies Record<string, CardText>;
 
@@ -377,8 +369,8 @@ const STICKERS = {
   ring: { size: [2, 2], draw: ring },
   paws: { size: [4, 2], draw: paws },
   star: { size: [1, 1], draw: goldStar },
-  price: { size: [2, 1], draw: (g) => priceTag(g, "WAS £69,420", "NOW £3", "#f2d23c") },
-  sold: { size: [2, 1], draw: (g) => priceTag(g, "SOLD!", "to himself", "#f08a4b") },
+  freshToday: { size: [2, 1], draw: (g) => priceTag(g, "FRESH TODAY", "(today only)", "#f2d23c") },
+  madeByAMachine: { size: [2, 1], draw: (g) => priceTag(g, "MADE BY A MACHINE", "(it's sweet)", "#f5a878") },
   sale: { size: [2, 1], draw: (g) => priceTag(g, "2 FOR 1", "(it is 1)", "#8fd6b0") },
   shut: { size: [3, 2], draw: (g) => notice(g, "BACK IN", "5 MINUTES", "since Friday") },
   wetPaint: { size: [3, 2], draw: (g) => notice(g, "WET", "PAINT", "do not lick") },
@@ -415,7 +407,7 @@ const ALL = new Map<Decal, Print>([
   ...BOOK_TITLES.map((title, i): [Decal, Print] => [`title${i}`, { size: [8, 1], draw: (g) => bookTitle(g, title) }]),
   ...Object.entries(STICKERS).map(([name, sticker]): [Decal, Print] => [name as keyof typeof STICKERS, sticker as Print]),
 ]);
-/** Each in the first place it fits, in units from the top left. */
+/** Each in the first place it fits, in units from the top left. The tallest go first, or the picture would need more room. */
 const places = ((): Map<Decal, readonly [x: number, y: number]> => {
   const taken = Array.from({ length: ROWS }, () => new Array<boolean>(COLUMNS).fill(false));
   const placeFor = ([width, height]: Print["size"]): readonly [number, number] => {
@@ -429,7 +421,7 @@ const places = ((): Map<Decal, readonly [x: number, y: number]> => {
     }
     throw new Error("There is no room left in the picture of prints. Give it more ROWS.");
   };
-  return new Map([...ALL].map(([name, { size }]) => [name, placeFor(size)]));
+  return new Map([...ALL].sort(([, a], [, b]) => b.size[1] - a.size[1]).map(([name, { size }]) => [name, placeFor(size)]));
 })();
 export function decalCell(decal: Decal): Cell {
   const [[x, y], { size }] = [places.get(decal)!, ALL.get(decal)!];
@@ -477,9 +469,9 @@ function boxPrint(g: CanvasRenderingContext2D, lines: readonly string[]): void {
     g.fillText(line, 256, 92 + i * 66, 330);
   }
 }
-function card(g: CanvasRenderingContext2D, { lines, small, paper = "#fbf1dc", ink = INK, underlined = 0, ticked = false }: CardText): void {
+function card(g: CanvasRenderingContext2D, { lines, small, paper = "#fbf1dc", ink = INK, underlined = 0, ticked = false, crossedOut }: CardText): void {
   sheetOf(g, 512, 384, paper);
-  const [top, bottom] = [30, small ? 292 : 354];
+  const [top, bottom] = [30, crossedOut ? 256 : small ? 292 : 354];
   g.textAlign = "center";
   g.textBaseline = "middle";
   g.fillStyle = ink;
@@ -500,8 +492,19 @@ function card(g: CanvasRenderingContext2D, { lines, small, paper = "#fbf1dc", in
     g.stroke();
   }
   if (ticked) new Crayon(g, "tick").line(GREEN, [[390, 300], [420, 345], [490, 230]], 18);
+  if (crossedOut) {
+    const crayon = new Crayon(g, "crossed out");
+    crayon.line("#e8806f", [[40, 70], [470, 240]], 17);
+    crayon.line("#e8806f", [[470, 70], [40, 240]], 17);
+    // On paper of its own, or nobody could read either.
+    g.fillStyle = "#fff6e4";
+    g.beginPath();
+    g.roundRect(56, 262, 400, 104, 26);
+    g.fill();
+    crayon.words(crossedOut, 256, 344, 96, RED);
+  }
   if (!small) return;
-  g.fillStyle = "#8a4a36";
+  g.fillStyle = "#5a2a20";
   g.font = `400 56px ${FONTS.hand}`;
   g.fillText(small, 256, 334, 460);
 }
@@ -581,7 +584,7 @@ function sheet(g: CanvasRenderingContext2D, color: string, ruled: boolean): void
 }
 function crack(g: CanvasRenderingContext2D): void {
   const random = new Random("crack");
-  g.strokeStyle = "#2a1712";
+  g.strokeStyle = "#8a5a6a";
   const branch = (x: number, y: number, angle: number, length: number, width: number) => {
     g.lineWidth = width;
     g.beginPath();

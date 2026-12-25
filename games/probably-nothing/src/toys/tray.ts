@@ -47,7 +47,7 @@ export function trayLayout(aspect: number, count: number): TrayLayout {
   });
   const [first, second] = isTall ? [width * 0.5, width * 0.4] : [0.42, 0.32];
   return {
-    tray, places, words: { x: 0, y: tray.y - tray.height / 2 + 0.052, width: width * 0.8, height: 0.056, letters: 0.036 },
+    tray, places, words: { x: 0, y: tray.y - tray.height / 2 + 0.052, width: width * 0.8, height: 0.066, letters: 0.042 },
     tags: [{ x: -second / 2 - 0.008, y: -0.435, width: first, height: 0.08, letters: 0.042 }, { x: first / 2 + 0.008, y: -0.435, width: second, height: 0.072, letters: 0.036 }],
   };
 }
@@ -83,6 +83,9 @@ export class ToyTray {
   private outside: PlaythingId | null = null;
   private pressing: Lying | null = null;
   private age = 0;
+  /** When a toy last asked where it lies, which it does only on its way out and back. */
+  private flewAt = 0;
+  private lowered = 0;
   private goingFor: number | null = null;
   private turningFor = 0;
   private isMaking = false;
@@ -130,6 +133,8 @@ export class ToyTray {
     this.lying = toys.map((toy, i) => {
       const model = models[i]!;
       this.models.set(toy.id, model);
+      // Some are a toy and a mask, and lay on the other side a moment ago.
+      model.group.removeFromParent();
       model.group.position.setScalar(0);
       model.group.quaternion.identity();
       model.group.scale.setScalar(1);
@@ -180,7 +185,7 @@ export class ToyTray {
   private write(text: string): void {
     if (text === this.written) return;
     this.written = text;
-    this.words?.write([{ text, size: 34, font: FONTS.hand, weight: 400 }]);
+    this.words?.write([{ text, size: 40, font: FONTS.hand, weight: 400 }]);
   }
   private turnOver(to: Side): void {
     if (this.isMaking) return;
@@ -192,12 +197,14 @@ export class ToyTray {
   private take(lying: Lying): void {
     if (this.outside || this.goingFor !== null || !this.onTake) return;
     this.outside = lying.toy.id;
+    this.flewAt = this.age;
     this.tags.hang([]);
     this.write("");
     this.onTake(lying.toy, lying.model, () => this.homeOf(lying));
   }
   /** Where it lies, in the space of the scene. */
   private homeOf({ holder, middle }: Lying): THREE.Matrix4 {
+    this.flewAt = this.age;
     holder.updateWorldMatrix(true, false);
     return holder.matrixWorld.clone().multiply(new THREE.Matrix4().makeTranslation(middle.clone().negate()));
   }
@@ -232,9 +239,10 @@ export class ToyTray {
       if (input.justPressed("pause")) this.putAway();
     }
     const hidden = isStill ? 0 : 1 - smoothstep(0, 1, this.age / SECONDS.comes) + (this.goingFor === null ? 0 : smoothstep(0, 1, this.goingFor / SECONDS.comes));
-    const back = this.outside === null ? 0 : 1;
-    this.tray.position.y = trayLayout(before.aspect, 0).tray.y - hidden * 1.2;
-    this.tray.position.z = THREE.MathUtils.lerp(this.tray.position.z, back * -0.32, isStill ? 1 : 1 - Math.exp(-dt * 9));
+    // It goes down out of the way of what was taken out, and comes up again to meet it.
+    const goal = Number(this.outside !== null && this.age - this.flewAt > 0.1);
+    this.lowered = THREE.MathUtils.lerp(this.lowered, goal, isStill ? 1 : 1 - Math.exp(-dt * 9));
+    this.tray.position.y = trayLayout(before.aspect, 0).tray.y - Math.max(hidden, this.lowered) * 1.2;
     this.tray.rotation.set(-0.16 - hidden * 0.7, isStill ? 0 : (this.turningFor / SECONDS.turnsOver) * 1.4, 0);
     const under = isListening ? this.under() : null;
     if (isListening && this.lying.length) this.write(under ? under.toy.name : ON_THE_TRAY.choose);

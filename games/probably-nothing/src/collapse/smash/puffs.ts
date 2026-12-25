@@ -16,7 +16,8 @@ const SECONDS = 1.7;
 /** Higher than this it comes off the roof, and sinks. */
 const FROM_THE_ROOF = 2.5;
 const LUMPS = [[0, 0, 0, 0.46], [0.4, -0.1, 0.14, 0.33], [-0.38, -0.06, 0.08, 0.35], [0.1, 0.3, -0.04, 0.33], [-0.12, -0.04, 0.36, 0.3], [0.14, -0.08, -0.34, 0.3]] as const;
-const SHADES = ["#ffe6b0", "#ffd691", "#fff0cc"].map((color) => new THREE.Color(color));
+/** Brighter than paint can be, or it is grey in the shade of whatever has landed. */
+const SHADES = ["#ffe6b0", "#ffd691", "#fff0cc"].map((color) => new THREE.Color(color).multiplyScalar(1.7));
 
 /** Dust, of cotton wool: solid, so that it has ink round it like everything else. */
 export class Puffs {

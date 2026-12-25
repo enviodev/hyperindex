@@ -26,7 +26,7 @@ const CHAPTER = chapterById("kitties")!;
 const HELD_FOR = 5;
 /** How things stand on the desk once it has been put down. `frame` is what has to be in the picture, from the middle of the desk. */
 const STANDS = {
-  wide: { fov: 34, toy: { x: -0.4, size: 1 }, way: { x: 0.36, size: 1.05 }, card: { x: 0.36, y: 0.74, size: 1.15 }, frame: { left: -0.72, right: 0.78, low: -0.03, high: 1.02 } },
+  wide: { fov: 34, toy: { x: -0.4, size: 1 }, way: { x: 0.36, size: 1.05 }, card: { x: 0.36, y: 0.8, size: 1.25 }, frame: { left: -0.74, right: 0.8, low: -0.14, high: 1.08 } },
   tall: { fov: 50, toy: { x: -0.24, size: 0.96 }, way: { x: 0.25, size: 0.92 }, card: { x: 0, y: 1.24, size: 1.5 }, frame: { left: -0.49, right: 0.49, low: -0.1, high: 1.56 } },
 };
 const TOY_AT = -0.85;

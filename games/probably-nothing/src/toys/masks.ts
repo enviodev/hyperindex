@@ -108,7 +108,7 @@ export const MASKS: readonly Mask[] = [
       title: "The other door.",
       story: "Too many robots came to the party. So they painted a second door and put honey behind it. The robots all went in there. Then everybody got their money back, even the robots.",
       really: "In April 2023 the makers of Mad Lads, on Solana, built a pretend shop to catch robots that pushed in. They sent all the money back.",
-      drawing: "Somebody small and a duck, both in paper honey pots. Four wind-up robots are stuck to them and look happy. Behind them are two doors. One is only painted.",
+      drawing: "Somebody small and a duck, both in paper honey pots. Four wind-up robots are stuck to them and look happy. Beside them are two doors. One is only painted.",
     },
     share: [
       "I'm wearing a honey pot. The robots like me now.",
@@ -216,7 +216,7 @@ export const MASKS: readonly Mask[] = [
       title: "Don't blink.",
       story: "The O fell out of a word. It was windy. So they put an owl in the hole, because owls are round and don't mind. Now nobody can win at staring with that word.",
       really: "Gnosis writes its name with an owl instead of the O. The wind is made up.",
-      drawing: "A long word with a round hole in it, and a brown paper owl sitting in the hole. Somebody small and a duck, both in owl masks, stare at it. The duck has blinked.",
+      drawing: "The word window, very big, with a brown paper owl where the O was. The O runs away on two legs. Somebody small and a duck, both in owl masks, stare. The duck has blinked.",
     },
     share: [
       "I had a staring match with an owl. I was the owl.",

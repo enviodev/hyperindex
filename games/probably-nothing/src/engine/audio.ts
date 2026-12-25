@@ -507,6 +507,10 @@ export class GameAudio {
   scrape(volume = 1): void {
     this.noiseHit(this.now, 0.16 * volume, 0.35, "bandpass", 340 + Math.random() * 160, this.effects, 240, 5);
   }
+  /** A sheet of paper is folded open. */
+  unfold(pitch = 1, volume = 1): void {
+    this.noiseHit(this.now, 0.2 * volume, 0.11, "bandpass", 1300 * pitch, this.effects, 3400 * pitch, 1.4);
+  }
   door(seconds: number): void {
     this.noiseHit(this.now, 0.5, seconds, "lowpass", 180, this.effects, 90);
     this.noiseHit(this.now + 0.3, 0.06, seconds * 0.8, "bandpass", 760, this.effects, 520, 18);

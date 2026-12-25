@@ -42,6 +42,12 @@ export function placesOf(text: string, widthOf: (letter: string) => number): num
   return places;
 }
 
+export type Canvas = HTMLCanvasElement | OffscreenCanvas;
+/** Whatever draws may be running in a worker, which has no document. */
+export const blankCanvas = (width: number, height: number): Canvas => (typeof document === "undefined" ? new OffscreenCanvas(width, height) : Object.assign(document.createElement("canvas"), { width, height }));
+/** The two kinds can do the same, as far as anything here is concerned. */
+export const contextOf = (canvas: Canvas, settings?: CanvasRenderingContext2DSettings): CanvasRenderingContext2D => (canvas as HTMLCanvasElement).getContext("2d", settings)!;
+
 /**
  * A sheet of paper and somebody small with a box of crayons. Wax takes on what stands up in the paper first, so
  * pressing lightly leaves speckles. A second colour goes over the first and lets a little of it through.
@@ -76,9 +82,7 @@ export class Sheet {
       const shade = 0.972 + 0.034 * height0[(Math.floor(i / this.dots.width) % TILE) * TILE + ((i % this.dots.width) % TILE)]!;
       this.rgb.set([r * shade, g * shade, b * shade], i * 3);
     }
-    const canvas = document.createElement("canvas");
-    Object.assign(canvas, this.dots);
-    this.scratch = canvas.getContext("2d", { willReadFrequently: true })!;
+    this.scratch = contextOf(blankCanvas(this.dots.width, this.dots.height), { willReadFrequently: true });
     this.scratch.lineCap = this.scratch.lineJoin = "round";
   }
 
@@ -372,10 +376,13 @@ export class Sheet {
     return this;
   }
 
+  /** For a page. */
   canvas(): HTMLCanvasElement {
-    const canvas = document.createElement("canvas");
-    Object.assign(canvas, this.dots);
-    const context = canvas.getContext("2d")!;
+    return this.picture() as HTMLCanvasElement;
+  }
+  picture(): Canvas {
+    const canvas = blankCanvas(this.dots.width, this.dots.height);
+    const context = contextOf(canvas);
     const picture = context.createImageData(this.dots.width, this.dots.height);
     for (let i = 0, count = this.dots.width * this.dots.height; i < count; i++) {
       for (let k = 0; k < 3; k++) picture.data[i * 4 + k] = this.rgb[i * 3 + k]!;

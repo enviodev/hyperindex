@@ -8,13 +8,20 @@
 <style>body { margin: 0; background: #3a2f27; } main { display: flex; flex-wrap: wrap; } figure { margin: 0; } canvas { display: block; max-width: 100%; } figure a { display: block; color: #f6e6bf; font: 13px sans-serif; padding: 3px 6px; } figcaption { color: #f6e6bf; font: 13px sans-serif; padding: 2px 6px 8px; }</style>
 </head>
 <body>
-<!-- Only `pnpm dev` serves this. ?toy=sock, ?mask=ghost, ?masks, or ?all. Then, if wanted:
+<!-- Only `pnpm dev` serves this. ?toy=sock or ?toy=sock,mug, ?mask=ghost, ?masks, or ?all. Then, if wanted:
      &shape   as a black shape, to see whether it can still be told
      &secret  from the side its secret is on, or &turn=90 and &tilt=30 in degrees
      &around  from six sides
      &trick=1 that many seconds into its trick, or several moments with commas between
      &size=64 pixels to a side, 420 if left out
-     &card    its card with its link and its posts, and &tall for phones -->
+     &card    its card with its link and its posts, and &tall for phones
+     Or to play with, by mouse, finger or keys:
+     ?hand=sock          any of them in the hand, ?hand=ledger for the test about secrets, ?mask=owl&held for a mask
+     ?tray               the tray out of the chest, with &found=sock,fox for only those
+     ?stop               the corner with the mirror, where a mask is picked before the ride goes on
+     ?mask=fox           the ride with that mask on. A press does its trick, and M changes it. Any word of the list above makes it a picture instead
+     ?set                what happens once everything has been found, with &worn=owl
+     Then &calm for less motion, &quality=low, and &speech=0.3 for the share that somebody's words take up -->
 <main></main>
 <script type="module" src="src/toys/toys-page.ts"></script>
 </body>

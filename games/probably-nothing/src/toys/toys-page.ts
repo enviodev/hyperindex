@@ -18,8 +18,17 @@ import { type Toy, TOYS } from "./toys.ts";
 // Any toy by itself, for whoever builds or judges it. Pictures and no film: a slow machine then has only a few to draw.
 
 const query = new URLSearchParams(location.search);
+if (["hand", "tray", "set"].some((name) => query.has(name)) || (query.has("mask") && query.has("held"))) {
+  await import("./hand-page.ts");
+  // Nothing else is wanted then.
+  await new Promise(() => {});
+}
+if (query.has("stop") || (query.has("mask") && !["size", "shape", "around", "turn", "tilt", "trick", "card", "all"].some((name) => query.has(name)))) {
+  await import("./mask-stop-page.ts");
+  await new Promise(() => {});
+}
 const chosen = [
-  ...TOYS.filter(({ id }) => query.has("all") || query.get("toy") === id),
+  ...TOYS.filter(({ id }) => query.has("all") || query.get("toy")?.split(",").includes(id)),
   ...MASKS.filter(({ id }) => (query.has("all") && !TOYS.some((toy) => toy.id === id)) || query.has("masks") || query.get("mask") === id),
 ];
 const figure = (picture: HTMLCanvasElement, text: string, width = picture.width, ...links: Node[]): void => {

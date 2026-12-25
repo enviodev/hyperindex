@@ -6,6 +6,7 @@ import type { Daylight, Gap } from "../../world/daylight.ts";
 import { HALL_LENGTH } from "../../world/hall-light.ts";
 import type { Piece, Tunnel } from "../../world/tunnel.ts";
 import { type Blow, type Flight, flightOf, leavesAt } from "./burst.ts";
+import { FarRoom } from "./far-room.ts";
 import { GIANT, type PosedModel } from "./giant.ts";
 import { paced } from "./pace.ts";
 import { Puffs } from "./puffs.ts";
@@ -28,8 +29,8 @@ const EYE = new THREE.Vector3(0, 1.72, 0.55);
 const PLANNED_AT_ONCE = 30;
 /** More than this in one step is somebody moving the time about, and not to be heard. */
 const LONGEST_STEP = 0.5;
-/** The dust of a sunny room. It is all that there is to see where the halls have been. */
-const GOLD = { color: new THREE.Color("#f3c27c"), seconds: 0.7 };
+/** The dust of a sunny room, that lets the light in from all sides once the halls have gone. */
+const GOLD = { color: new THREE.Color("#f3c27c"), seconds: 0.7, light: 0.42 };
 /** Once there is no roof, the hole in it is a window of the room, this many times as far away and as large. It looks the same from the wagon, but nobody's leg ends at it. */
 const WINDOW = { times: 4, from: 0.4, until: 1.4 };
 /** Seconds after the wall round it has gone that a hole goes too. */
@@ -84,7 +85,8 @@ export class Smash {
   private openings: readonly { gap: Gap; goes: number }[] = [];
   private isOpened = false;
   /** What was behind the halls before, and how thick the air is with it. */
-  private readonly before: { background: THREE.Color; fog: THREE.Color } | null;
+  private readonly before: { background: THREE.Color; fog: THREE.Color; light: number } | null;
+  private readonly farRoom: FarRoom | null;
 
   /** Before the ride starts: everything is in the scene from then on, out of sight, so that nothing has to be made when it goes. */
   static async load(entry: SmashEntry, stage: Stage): Promise<Smash> {
@@ -95,7 +97,9 @@ export class Smash {
   private constructor(entry: SmashEntry, stage: Stage, parts: readonly Part[], puffs: Puffs) {
     [this.entry, this.stage, this.parts, this.puffs] = [entry, stage, parts, puffs];
     const { scene, railway } = stage;
-    this.before = railway && scene.background instanceof THREE.Color && scene.fog ? { background: scene.background.clone(), fog: scene.fog.color.clone() } : null;
+    this.before = railway && scene.background instanceof THREE.Color && scene.fog ? { background: scene.background.clone(), fog: scene.fog.color.clone(), light: scene.environmentIntensity } : null;
+    this.farRoom = this.before && new FarRoom();
+    if (this.farRoom) scene.add(this.farRoom.object);
     for (const { model } of parts) {
       model.object.visible = false;
       scene.add(model.object);
@@ -173,7 +177,7 @@ export class Smash {
   }
 
   private breakHalls(moment: number): void {
-    const { stage: { scene, railway }, entry: { hits }, before } = this;
+    const { stage: { scene, railway }, entry: { hits }, before, farRoom } = this;
     if (!railway) return;
     const [first] = this.parts;
     if (first) first.model.carries.getWorldPosition(this.hook);
@@ -186,10 +190,14 @@ export class Smash {
     const isOpened = holes.length > 0 || this.openings.some(({ goes }) => goes <= pieceSeconds);
     if (isOpened || this.isOpened) railway.daylight.setOpenings([...this.openings.filter(({ goes }) => goes > pieceSeconds).map(({ gap }) => gap), ...holes]);
     this.isOpened = isOpened;
-    if (!before || !bursts) return;
+    if (!before || !bursts || !farRoom) return;
     const gold = smoothstep(0, GOLD.seconds, sinceBurst);
     (scene.background as THREE.Color).lerpColors(before.background, GOLD.color, gold);
     scene.fog!.color.lerpColors(before.fog, GOLD.color, gold);
+    scene.environmentIntensity = lerp(before.light, GOLD.light, gold);
+    farRoom.object.visible = gold > 0;
+    farRoom.object.position.z = this.middle!;
+    farRoom.object.material.color.copy(scene.background as THREE.Color);
   }
   /** It opens in its own time, from its middle, so that no light comes on at once. */
   private opened({ gap, seconds }: NonNullable<Hit["hole"]>, since: number, times: number): Gap {
@@ -262,6 +270,7 @@ export class Smash {
   dispose(): void {
     for (const { model } of this.parts) model.dispose();
     this.puffs.dispose();
+    this.farRoom?.dispose();
   }
 }
 

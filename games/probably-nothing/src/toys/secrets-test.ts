@@ -51,7 +51,7 @@ export const SITUATIONS: readonly Situation[] = [
     happens: "Now there are two papers, folded, and four places to put them.",
     asks: "Where shall we live?",
     choices: [
-      { id: "telephone", does: "Take a photo of one", isRight: false, then: "Now the picture is on the lamp, on the wagon and on the duck's tummy." },
+      { id: "telephone", does: "Take a photo of one", isRight: false, then: "Now the picture is everywhere, even on the duck's tummy." },
       { id: "window-sill", does: "Put one in the window", isRight: false, then: "A pigeon reads it out, badly." },
       { id: "tin", does: "Put one in the biscuit tin", isRight: true, then: "The lid goes on. The duck sits on it." },
       { id: "grandma", does: "Take one to Grandma's", isRight: true, then: "Grandma puts it in the good drawer and asks nothing." },

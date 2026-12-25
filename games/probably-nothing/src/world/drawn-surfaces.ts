@@ -113,11 +113,11 @@ const KINDS = {
     return tile;
   },
   card: () => {
-    const tile = new Tile("card", "#cf9f61");
-    for (let y = 0; y < SIZE; y += 32) tile.bar(0, y, SIZE, 13, "#c8975a");
+    const tile = new Tile("card", "#dfb47c");
+    for (let y = 0; y < SIZE; y += 32) tile.bar(0, y, SIZE, 13, "#d8aa70");
     for (let i = 0; i < 9; i++) {
       const [x, y] = [tile.random.next() * SIZE, tile.random.next() * SIZE];
-      tile.stroke([[x, y], [x + 14, y + tile.off(6)], [x + 26, y + tile.off(8)]], 3.4, "#b17f43");
+      tile.stroke([[x, y], [x + 14, y + tile.off(6)], [x + 26, y + tile.off(8)]], 3.4, "#c08f56");
     }
     return tile;
   },
@@ -140,7 +140,7 @@ const KINDS = {
     return tile;
   },
   knit: () => {
-    const tile = new Tile("knit", "#c4c4c4");
+    const tile = new Tile("knit", "#e4dede");
     const [across, down] = [12, 16];
     for (let row = 0; row < down; row++) for (let i = 0; i < across; i++) {
       const [x, y, w, h] = [(i + 0.5) * (SIZE / across), row * (SIZE / down), SIZE / across / 2, SIZE / down];
@@ -157,10 +157,10 @@ const KINDS = {
     return tile;
   },
   velvet: () => {
-    const tile = new Tile("velvet", "#c22f4c");
+    const tile = new Tile("velvet", "#efe4e6");
     for (let i = 0; i < 9; i++) {
       const [x, y] = [tile.random.next() * SIZE, tile.random.next() * SIZE];
-      tile.stroke([[x, y], [x + tile.off(16), y + 70], [x + tile.off(20), y + 150]], 15, i % 2 ? "#d5405d" : "#a92640");
+      tile.stroke([[x, y], [x + tile.off(16), y + 70], [x + tile.off(20), y + 150]], 15, i % 2 ? "#ffffff" : "#dccdd2");
     }
     return tile;
   },
@@ -174,10 +174,10 @@ const KINDS = {
   },
   mint: () => new Tile("mint", "#f7ecd0").checks(4, "#4fb09a", 0.6),
   denim: () => {
-    const tile = new Tile("denim", "#5a7fa8");
+    const tile = new Tile("denim", "#7f9fcb");
     for (let i = 0; i < 90; i++) {
       const [x, y] = [tile.random.next() * SIZE, tile.random.next() * SIZE];
-      tile.stroke([[x, y], [x + 9, y - 11], [x + 18, y - 22]], 3, i % 3 ? "#6d92ba" : "#4a6c93");
+      tile.stroke([[x, y], [x + 9, y - 11], [x + 18, y - 22]], 3, i % 3 ? "#93b2da" : "#6d8dba");
     }
     return tile;
   },
