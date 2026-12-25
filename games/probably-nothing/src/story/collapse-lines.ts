@@ -46,7 +46,7 @@ export const TEMPTED = {
   },
   /** The other one. Nothing comes of it. */
   engine: {
-    offer: ["rig", "That clock says: new engine! It always says that. Press the button."],
+    offer: ["rig", "That clock says: the big switch, soon! It always says that. Press the button."],
     once: ["gm9", "They've pressed it six times before. Nothing has ever fallen down."],
   },
 } satisfies Record<string, { offer?: Line; once: Line; idle?: Line }>;
@@ -58,7 +58,7 @@ export const WAYS_BACK = {
   show: "Show somebody",
   again: "Start again",
   /** To somebody who came by a friend's link and hasn't started. */
-  railway: "See the railway",
+  railway: "Come and look",
   areYouSure: ["From the beginning?", "Your cards stay."],
   copied: "Copied. Paste it",
   onX: "Put it on X",

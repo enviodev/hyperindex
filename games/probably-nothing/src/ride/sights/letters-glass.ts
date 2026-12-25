@@ -1,0 +1,125 @@
+import * as THREE from "three";
+import { smoothstep } from "../../engine/math.ts";
+import { FONTS } from "../../engine/text.ts";
+import type { Person } from "../rooms/people.ts";
+import { board, glassMaterial, Label, put, turned, Workbench } from "../../world/workshop.ts";
+import { counter, HATCH } from "./counter.ts";
+import { longArm } from "./long-arm.ts";
+import { type At, BROWN_WOOD, COATS, HONEY_WOOD, lay, scene } from "./scene.ts";
+import { ball, cutTorus } from "./shapes.ts";
+import { comesRound, sway } from "./sight.ts";
+
+// July 2023: everybody can read what everybody is paid, and now somebody wants to know whose it is.
+
+const between = (from: At, to: At, share: number, hop = 0): At => [from[0] + (to[0] - from[0]) * share, from[1] + (to[1] - from[1]) * share + Math.sin(share * Math.PI) * hop, from[2] + (to[2] - from[2]) * share];
+
+const BOX = { wide: 0.62, high: 0.46, deep: 0.34, y: 1.02 };
+/** A letterbox on its post, all of glass, and the letter in it. */
+async function glassBox(color: string, words: string): Promise<THREE.Group> {
+  const { wide, high, deep, y } = BOX;
+  const bench = new Workbench(`letterbox ${color}`).add("wood", put(turned(0.05, 0.06, y, 14, 0.01), 0, y / 2, 0)).add("wood", put(turned(0.17, 0.2, 0.06, 20, 0.02), 0, 0.03, 0)).add("gloss", put(board(wide + 0.06, 0.06, deep + 0.06, 0.02), 0, y, 0), color);
+  // The edges of the glass, and a round roof.
+  for (const x of [-1, 1]) for (const z of [-1, 1]) bench.add("gloss", put(board(0.035, high, 0.035, 0.012), (x * wide) / 2, y + high / 2, (z * deep) / 2), color);
+  for (const z of [-1, 1]) bench.add("gloss", cutTorus(wide / 2, 0.02, Math.PI).translate(0, y + high, (z * deep) / 2), color);
+  bench.add("gloss", put(board(0.05, 0.3, 0.02, 0.008), wide / 2 + 0.05, y + high * 0.8, 0), "#e2604e").add("gloss", put(board(0.03, 0.12, 0.13, 0.01), wide / 2 + 0.05, y + high * 0.8 + 0.12, 0.07), "#e2604e");
+  const group = await bench.glue();
+  const glass = new THREE.Mesh(new THREE.BoxGeometry(wide, high, deep).translate(0, y + high / 2, 0), glassMaterial());
+  const roof = new THREE.Mesh(new THREE.CylinderGeometry(wide / 2, wide / 2, deep, 24, 1, true, 0, Math.PI).rotateX(Math.PI / 2).rotateZ(Math.PI / 2).translate(0, y + high, 0), glassMaterial());
+  const { mesh } = new Label(words.split("/").map((text, i) => ({ text, size: i ? 150 : 74, font: FONTS.hand, weight: 400 })), 0.44, 0.32, { background: "#fffdf4", ink: "#4a3a6a", border: color }, 0.3);
+  mesh.position.set(0, y + 0.23, deep / 2 - 0.07);
+  mesh.rotation.x = -0.12;
+  return group.add(glass, roof, mesh);
+}
+const NODS = 3.6;
+/** Letterboxes of glass, and a neighbour who reads what somebody was paid, and nods. */
+export const glassLetterboxes = scene({
+  still: 2.2,
+  looksAt: 1.3,
+  make: async () => {
+    const [mine, theirs] = await Promise.all([glassBox("#e2604e", "WAGES/$ 212"), glassBox("#4a82bd", "FROM/MUM")]);
+    return { mine, theirs };
+  },
+  pose: (stage, { mine, theirs }, time) => {
+    const { side } = stage;
+    lay(mine, [-side * 0.28, 0, 0.16], { turn: -side * 0.05 }, 1.1);
+    lay(theirs, [side * 0.66, 0, -0.5], { turn: -side * 0.15 }, 1.1);
+    const part = time % NODS;
+    const bends = smoothstep(0.2, 0.9, part) * (1 - smoothstep(3.1, 3.5, part));
+    const nods = part > 1.5 && part < 2.7 ? Math.sin((part - 1.5) * Math.PI * 3.33) ** 2 : 0;
+    stage.person({ x: side * 0.52, z: 0.34, size: 1.42, turn: -side * 1.25, tilt: 0.05 + bends * 0.16, looks: 0.1 * side, nods: 0.05 + nods * 0.3, arms: [{ fore: 0.5 + bends * 0.4, out: 0.1 }, { fore: 0.5 + bends * 0.4, out: 0.1 }], color: COATS.pink, wood: HONEY_WOOD });
+  },
+});
+
+/** Held before two eyes, or on a stand. They look along +z, and their middle is at the origin. */
+export function binoculars(): Promise<THREE.Group> {
+  const bench = new Workbench("binoculars");
+  for (const side of [-1, 1]) {
+    bench.add("gloss", put(turned(0.105, 0.075, 0.3, 24, 0.012), side * 0.115, 0, 0.05, { tilt: Math.PI / 2 }), "#3f4668").add("gloss", put(turned(0.115, 0.115, 0.05, 24, 0.015), side * 0.115, 0, 0.2, { tilt: Math.PI / 2 }), "#f2b93c");
+    bench.add("gloss", put(turned(0.085, 0.085, 0.02, 22, 0.005), side * 0.115, 0, 0.222, { tilt: Math.PI / 2 }), "#a9e3f2").add("gloss", ball(0.024, side * 0.115 - 0.03, 0.035, 0.232, [1, 1, 0.4], 10), "#ffffff");
+    bench.add("gloss", put(turned(0.06, 0.06, 0.06, 18, 0.015), side * 0.115, 0, -0.13, { tilt: Math.PI / 2 }), "#2a2c44");
+  }
+  return bench.add("gloss", put(board(0.14, 0.06, 0.12, 0.02), 0, 0.02, 0), "#f2b93c").glue();
+}
+const PAYS = 4.6;
+/** A shop that pays for names, in sweets. Somebody has come with binoculars. */
+export const aSweetPerName = scene({
+  still: 2.9,
+  looksAt: 1.3,
+  make: async () => {
+    const bowl = new Workbench("bowl of sweets").add("gloss", put(turned(0.25, 0.13, 0.17, 26, 0.03), 0, 0.09, 0), "#8fd6dc");
+    for (let i = 0; i < 16; i++) bowl.add("gloss", ball(0.062, Math.sin(i * 2.4) * 0.05 * Math.sqrt(i), 0.23 - i * 0.004, Math.cos(i * 2.4) * 0.05 * Math.sqrt(i), [1, 1, 1], 12), ["#e2604e", "#f2b93c", "#5fa364", "#f0909c"][i % 4]!);
+    const sweet = new Workbench("wrapped sweet").add("gloss", ball(0.09, 0, 0, 0, [1.1, 1, 1], 16), "#e2604e");
+    for (const side of [-1, 1]) sweet.add("gloss", put(new THREE.ConeGeometry(0.075, 0.1, 12).toNonIndexed(), side * 0.135, 0, 0, { lean: side * (Math.PI / 2) }), "#ffd0da");
+    const [shop, sweets, arm, paid, glasses] = await Promise.all([counter({ wall: "#b9a3dd", trim: "#7a5a92", sign: "A SWEET PER NAME" }), bowl.glue(), longArm("#4a3a6a", "#fff0d8"), sweet.glue(), binoculars()]);
+    return { shop, sweets, arm, paid, glasses };
+  },
+  pose: (stage, { shop, sweets, arm, paid, glasses }, time) => {
+    const { side } = stage;
+    lay(shop, [0, 0, -0.62]);
+    lay(sweets, [-side * 0.32, HATCH.hole.bottom + 0.01, -0.3], {}, 1.15);
+    const part = time % PAYS;
+    // They spy over the line, and then turn round for what they get.
+    const spies = 1 - smoothstep(1.5, 1.9, part) * (1 - smoothstep(3.9, 4.4, part));
+    const reaches = smoothstep(1.8, 2.4, part) * (1 - smoothstep(2.9, 3.4, part));
+    const has = smoothstep(2.5, 2.8, part);
+    const hands = { fore: 0.8 + spies * 1.25, out: -0.28 };
+    const spy: Person = { x: side * 0.5, z: 0.36, size: 1.3, turn: -side * (0.35 + (1 - spies) * 1.35) + Math.sin(time * 1.6) * 0.16 * spies, nods: 0.18 * (1 - spies), color: COATS.teal, wood: BROWN_WOOD, arms: [hands, hands] };
+    stage.person(spy);
+    stage.pin(glasses, spy, [0, 0.42 + spies * 0.31, 0.36 + spies * 0.02], { tilt: (1 - spies) * 0.7, size: 0.95 });
+    const palm = between([side * 0.05, 1.1, -1.0], [side * 0.1, 1.12, 0.02], reaches);
+    lay(arm, palm, { turn: side * 0.12 });
+    arm.visible = reaches > 0.02;
+    const hand = new THREE.Object3D();
+    stage.pin(hand, spy, [0, 0.62, 0.34]);
+    lay(paid, between([palm[0], palm[1] + 0.05, palm[2]], hand.position.toArray(), has, 0.1), { turn: side * 0.5, lean: 0.3 }, part > 1.8 ? 1 - smoothstep(3.6, 3.9, part) : 0);
+  },
+  sounds: (audio, before, time) => {
+    if (comesRound(before, time, 2.7, PAYS)) audio.pop(1.4, 0.4);
+  },
+});
+
+/** Seconds at which it has found whoever comes by, and from then on it looks only at them. */
+const FOUND = 3.4;
+/** Nobody is behind them. They look along the wall, and then they turn round by themselves. */
+export const theyLookAtUs = scene({
+  still: 5,
+  looksAt: 1.5,
+  pace: 0.38,
+  make: async () => {
+    const stand = new Workbench("stand for binoculars").add("gloss", put(turned(0.07, 0.07, 0.12, 18, 0.02), 0, 1.24, 0), "#f2b93c");
+    for (let i = 0; i < 3; i++) stand.add("wood", put(turned(0.03, 0.04, 1.3, 12, 0.01), 0, -0.62, 0, { tilt: 0.3 }).rotateY((i * Math.PI * 2) / 3).translate(0, 1.24, 0));
+    const [legs, glasses] = await Promise.all([stand.glue(), binoculars()]);
+    return { legs, glasses };
+  },
+  pose: (stage, { legs, glasses }, time) => {
+    const { side } = stage;
+    lay(legs, [-side * 0.1, 0, 0.2], { turn: 0.3 }, 1.12);
+    const seeks = side * 2.1 + Math.sin(time * 1.3) * 0.3;
+    // In two goes, like somebody who has heard something.
+    const turns = smoothstep(FOUND - 1.5, FOUND - 1.2, time) * 0.45 + smoothstep(FOUND - 0.35, FOUND, time) * 0.55;
+    lay(glasses, [-side * 0.1, 1.62, 0.2], { turn: seeks * (1 - turns) + turns * side * -0.05, tilt: 0.02 + turns * 0.04 + sway(time, 2.5) * 0.015 }, 2.1);
+  },
+  sounds: (audio, before, time) => {
+    if ((before < FOUND - 1.5 && time >= FOUND - 1.5) || (before < FOUND - 0.35 && time >= FOUND - 0.35)) audio.creak(0.5);
+  },
+});

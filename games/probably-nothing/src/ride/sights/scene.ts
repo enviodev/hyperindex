@@ -11,7 +11,7 @@ type Pose = NonNullable<Parameters<typeof posed>[4]>;
 export type At = readonly [x: number, y: number, z: number];
 
 /** Those who come back in more than one scene keep their coat. */
-export const [CREAM_WOOD, PALE_WOOD, HONEY_WOOD, BROWN_WOOD] = colors(["#fff6e6", "#ffe2bd", "#e6b88e", "#cb9672"]) as [THREE.Color, THREE.Color, THREE.Color, THREE.Color];
+export const [CREAM_WOOD, PALE_WOOD, HONEY_WOOD, BROWN_WOOD] = colors(["#fff6e6", "#fff0d6", "#ffe2bd", "#e6b88e"]) as [THREE.Color, THREE.Color, THREE.Color, THREE.Color];
 export const COATS = Object.fromEntries(Object.entries({ red: "#e2604e", blue: "#4a82bd", navy: "#46538f", green: "#5fa364", yellow: "#f2b93c", pink: "#f0909c", teal: "#3f9f9a", lilac: "#a58ad0", cream: "#fff0d8" }).map(([name, color]) => [name, new THREE.Color(color)])) as Record<"red" | "blue" | "navy" | "green" | "yellow" | "pink" | "teal" | "lilac" | "cream", THREE.Color>;
 
 /** Moves what is in a scene. Everything is in the scene's own space: +z is to whoever comes, and the floor is at 0. */
@@ -29,8 +29,9 @@ export class Stage {
   /** `wears` needs its id in the list of the ride, or there is nothing to put on. */
   person(person: Person, wears?: readonly [BodyId, THREE.Color?]): void {
     const { group, at, host } = this;
-    at.set(person.x, 0, person.z).applyEuler(group.rotation).add(group.position);
-    const head = host.people.draw({ ...person, x: at.x, z: at.z, turn: (person.turn ?? 0) + group.rotation.y });
+    const { x: large } = group.scale;
+    at.set(person.x, 0, person.z).multiplyScalar(large).applyEuler(group.rotation).add(group.position);
+    const head = host.people.draw({ ...person, x: at.x, y: (person.y ?? 0) * large, z: at.z, size: person.size * large, turn: (person.turn ?? 0) + group.rotation.y });
     if (wears) host.people.wear(wears[0], head, wears[1]);
   }
   /** Something that goes where a person goes. `at` is for one who is a metre tall. */
@@ -55,9 +56,11 @@ type Audio = SightHost["services"]["audio"];
 interface Plan<Parts extends Record<string, THREE.Object3D>> {
   /** The second at which it is shown to whoever wants no motion. */
   still: number;
-  /** How high the middle of what there is to see is, in metres. */
+  /** How high the middle of what there is to see is, in metres before it is drawn larger. */
   looksAt?: number;
   pace?: number;
+  /** How large all of it is drawn: a hall is wide, and whoever rolls by has a glance. */
+  size?: number;
   /** Everything but the people, once for each time it is ridden past. */
   make(side: -1 | 1): Promise<Parts>;
   /** Where everything is at a moment. The same moment is always the same picture. */
@@ -73,7 +76,9 @@ class Scene<Parts extends Record<string, THREE.Object3D>> extends Sight {
   constructor(host: SightHost, spot: Spot, plan: Plan<Parts>, parts: Parts) {
     super(host, spot);
     [this.plan, this.parts, this.still, this.pace] = [plan, parts, plan.still, plan.pace ?? 0.45];
-    if (plan.looksAt) this.point.y = plan.looksAt;
+    const { size = 1.3, looksAt = 0.95 } = plan;
+    this.group.scale.setScalar(size);
+    this.point.y = looksAt * size;
     this.stage = new Stage(host, spot.side, this.group);
     this.show(...Object.values(parts));
   }

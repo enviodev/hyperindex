@@ -117,7 +117,7 @@ test("the side that a secret is on is a direction", () => {
   expect(TOYS.filter(({ secret }) => Math.abs(Math.hypot(...secret.faces) - 1) > 1e-6).map(({ id }) => id)).toEqual([]);
 });
 
-test("the lost sock is anybody's", () => {
+test("the lost sock never says whose it is", () => {
   const [sock] = TOYS;
   expect({ name: sock!.name, kind: sock!.nod.kind, named: EVERY_WORD.filter((plaything) => /Vitalik|Buterin/i.test(JSON.stringify(plaything))).map(({ id }) => id) }).toEqual({ name: "A lost sock", kind: "nobody", named: [] });
 });

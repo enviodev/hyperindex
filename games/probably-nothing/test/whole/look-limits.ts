@@ -21,7 +21,7 @@ export const LOOK_LIMITS = {
   /** Pixels of a phone that a finger needs. */
   finger: 44,
   /** Shares of a picture, and brightnesses from 0 to 255. */
-  picture: { burntOut: 0.04, black: 0.25, contrast: 60, oneColor: 0.3, stairs: 0.12 },
+  picture: { burntOut: 0.04, black: 0.25, contrast: 60, oneColor: 0.3, stairs: 0.08 },
   /** Changes to and fro in one second. WCAG 2.3.1 allows three, our own rule one. */
   flashes: 1,
   /** What one picture may cost, by quality. */
@@ -39,3 +39,11 @@ export const ON_PURPOSE: readonly { what: Misplaced["what"]; thing: RegExp; why:
   { what: "floats", thing: /^lampBulb$/, why: "Hangs inside of its shade, which hides the wire." },
   { what: "floats", thing: /^date card$/, why: "Stands a hand's breadth before the arch, or its turned end would be in the wood. Nobody sees it from the side." },
 ];
+
+/** Halls that are dark or all one colour because that is the point of them: whether a hall is one. */
+export const DARK_ON_PURPOSE: Partial<Record<string, (hall: number) => boolean>> = {
+  // There is only the torch to work by.
+  locks: () => true,
+  // The dark room.
+  letters: (hall) => hall >= 39,
+};

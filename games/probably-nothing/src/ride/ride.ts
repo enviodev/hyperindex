@@ -557,6 +557,7 @@ export class Ride implements Place {
       void this.services.talk.say([line]);
     } else if (record.data.kind === "approval" && mayTakeAll(record.data.label)) this.bark("approval");
     else if (record.data.kind === "deploy") this.bark("deploy");
+    else if (record.data.kind === "eth" && this.chapterLook === "genesis") this.bark("firstPayment");
     this.screenIn = 0;
   }
 

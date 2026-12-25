@@ -4,7 +4,7 @@ import type { LevelBlock, LevelData, Target, TargetKind } from "../../shared/typ
 import { download } from "../engine/download.ts";
 import type { RideId } from "./lamp-list.ts";
 
-/** The day the railway opened. */
+/** The day it began. */
 export const DAY_ONE = "2015-07-30";
 const DAY_MILLISECONDS = 86_400_000;
 /** Days since the first one. */
@@ -56,7 +56,7 @@ export const DAY_PAGE = {
   orType: "Or type it: day, month, year.",
   month: "Which month?",
   day: "And which day?",
-  tooEarly: "The railway opened on 30 July 2015. Before that it's just a hill.",
+  tooEarly: "It began on 30 July 2015. Before that there's nothing to see.",
   tooLate: "That day isn't here yet.",
   stuck: "The calendar is stuck. Check your connection, and try again.",
   noSuchDay: "The calendar hasn't got that one.",
@@ -221,13 +221,13 @@ const FAMOUS: Record<string, RideId> = {
 export const famousRide = (day: string): RideId | null => FAMOUS[day] ?? null;
 
 /**
- * Days that were hard for a great many people, on this railway or outside it. Nobody jokes on those, and nothing cheerful
+ * Days that were hard for a great many people, in this notebook or outside it. Nobody jokes on those, and nothing cheerful
  * is said about them. The first list has what is known by its date around the world. It can't be complete, so no
  * other line may say that a day was small, dull or good.
  */
 const HARD_FOR_THE_WORLD = ["2015-11-13", "2019-03-15", "2020-03-11", "2022-02-24", "2023-02-06", "2023-10-07"];
 export type Hardship = "world" | "theft" | "accident" | "fall" | "dollar" | "shut" | "bank";
-const HARD_ON_THE_RAILWAY: [Hardship, string[]][] = [
+const HARD_IN_THE_NOTEBOOK: [Hardship, string[]][] = [
   // The DAO is emptied and the wallets of Parity are robbed. Then the largest thefts: Poly Network, Wormhole, Ronin, Nomad, Euler, WazirX, Bybit, Balancer, KelpDAO.
   ["theft", ["2016-06-17", "2017-07-19", "2021-08-10", "2022-02-02", "2022-03-23", "2022-08-01", "2023-03-13", "2024-07-18", "2025-02-21", "2025-11-03", "2026-04-18"]],
   // The wallets of Parity are frozen for good.
@@ -242,5 +242,5 @@ const HARD_ON_THE_RAILWAY: [Hardship, string[]][] = [
   ["bank", ["2023-03-11"]],
 ];
 /** Each of them, and what made it one. */
-export const HARD_DAYS: Readonly<Record<string, Hardship>> = Object.fromEntries([["world", HARD_FOR_THE_WORLD] as const, ...HARD_ON_THE_RAILWAY].flatMap(([why, days]) => days.map((day) => [day, why])));
+export const HARD_DAYS: Readonly<Record<string, Hardship>> = Object.fromEntries([["world", HARD_FOR_THE_WORLD] as const, ...HARD_IN_THE_NOTEBOOK].flatMap(([why, days]) => days.map((day) => [day, why])));
 export const wasHard = (day: string): boolean => day in HARD_DAYS;

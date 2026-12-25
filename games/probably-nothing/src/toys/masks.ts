@@ -6,7 +6,7 @@ import type { MASK_IDS } from "./where.ts";
 // What hangs on the hooks of the dressing-up corner: `MASK_STOP` in where.ts says where that is.
 
 /** Some lie about by themselves too. They are one thing, with one card. */
-type FoundElsewhere = Extract<ToyId, "fox" | "glasses" | "nobody">;
+type FoundElsewhere = Extract<ToyId, "fox" | "nobody">;
 export type MaskId = (typeof MASK_IDS)[number];
 export type Mask = Plaything<MaskId>;
 /** Whatever can be held, has a card and is shown to somebody. */
@@ -43,7 +43,32 @@ export const MASKS: readonly Mask[] = [
     isOn: true,
   },
   alsoAToy("fox"),
-  alsoAToy("glasses"),
+  {
+    id: "glasses",
+    name: "Nouns glasses",
+    looks: "A mask: square red glasses made of big dots. Each glass is half white and half black.",
+    trick: "The duck gets the same ones.",
+    card: {
+      title: "Nouns glasses",
+      story: "These glasses belong to everybody. You can put them on anything. I put them on the duck.",
+      really: "Nouns gives its pictures to everybody (CC0). Anyone may use them for anything.",
+      drawing: "Large square red glasses. Each glass is half white and half black. Under them a cat and a duck wear the same ones.",
+    },
+    share: [
+      "These square glasses belong to everybody. They look good on the duck.",
+      "I found your glasses. They're everybody's, so they're yours.",
+      "I put square red glasses on a duck.",
+      "Square red glasses. Now everything has corners.",
+    ],
+    nod: {
+      kind: "company",
+      official: OFFICIAL.nouns,
+      isTagged: true,
+      sources: ["https://nouns.world/", "https://opensea.io/blog/articles/nouns"],
+      checked: CHECKED,
+    },
+    isOn: true,
+  },
   alsoAToy("nobody"),
   {
     id: "squares",

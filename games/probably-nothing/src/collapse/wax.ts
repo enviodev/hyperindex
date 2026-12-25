@@ -165,6 +165,7 @@ export class Sheet {
     scratch.clearRect(Math.min(...xs) - edge * 2, Math.min(...ys) - edge * 2, Math.max(...xs) - Math.min(...xs) + edge * 4, Math.max(...ys) - Math.min(...ys) + edge * 4);
     if (!data) return;
     const [r, g, b] = rgbOf(color);
+    const [own, shinesThrough] = isWax ? [0.95, 0.05] : [1, 0];
     const height = paperTooth();
     for (let y = top; y < bottom; y++) {
       for (let x = left; x < right; x++) {
@@ -174,10 +175,11 @@ export class Sheet {
         const stands = height[(y % TILE) * TILE + (x % TILE)]! + (isWax ? coat[i]! * 0.3 : 0);
         const amount = isWax ? opacity * clamp((stands - (1 - press) + 0.13) / 0.3, 0, 1) * Math.min(1, press * 2.4) : opacity * press;
         if (amount === 0) continue;
-        for (const [k, wax] of [r, g, b].entries()) {
-          const under = rgb[i * 3 + k]!;
-          rgb[i * 3 + k] = under + (wax * (isWax ? 0.95 + 0.05 * (under / 251) : 1) - under) * amount;
-        }
+        const at = i * 3;
+        const underR = rgb[at]!, underG = rgb[at + 1]!, underB = rgb[at + 2]!;
+        rgb[at] = underR + (r * (own + shinesThrough * (underR / 251)) - underR) * amount;
+        rgb[at + 1] = underG + (g * (own + shinesThrough * (underG / 251)) - underG) * amount;
+        rgb[at + 2] = underB + (b * (own + shinesThrough * (underB / 251)) - underB) * amount;
         coat[i] = isWax ? Math.min(1, coat[i]! + amount * 0.8) : 0;
       }
     }

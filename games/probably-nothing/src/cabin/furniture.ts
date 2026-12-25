@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { FONTS } from "../engine/text.ts";
-import type { ChapterId } from "../../shared/chapters.ts";
+import { type ChapterId, CHAPTERS } from "../../shared/chapters.ts";
 import { place } from "../world/assets.ts";
 import { toyMaterial } from "../world/toys.ts";
 import { ON_THE_TIN } from "../story/collapse-lines.ts";
@@ -381,17 +381,20 @@ function coatShape(seed: number): THREE.BufferGeometry {
 }
 
 /** A door that hangs on its left edge, a metre wide. */
-export async function doorPanel(facing: [string, string]): Promise<THREE.Group> {
+/** What the door says: the first line as large as it goes. */
+export type DoorWords = readonly [large: string, small: string];
+const onTheDoor = ([large, small]: DoorWords) => [hand(large, Math.min(230, 900 / large.length)), hand(small, 60)];
+export async function doorPanel(words: DoorWords): Promise<{ group: THREE.Group; says(words: DoorWords): void }> {
   const bench = new Workbench("door");
   for (let i = 0; i < 5; i++) bench.add("paint", put(board(0.194, 2.06, 0.045, 0.01), 0.1 + i * 0.196, 1.03, 0), i === 3 ? "#6aa86b" : PAINT.green, 0.7);
   for (const y of [0.3, 1.03, 1.8]) bench.add("paint", put(board(0.94, 0.12, 0.03, 0.01), 0.49, y, 0.035), PAINT.cream, 0.7);
   bench.add("paint", put(plain(new THREE.SphereGeometry(0.042, 24, 18)), 0.88, 1.03, 0.115), PAINT.red).add("wood", put(turned(0.018, 0.018, 0.06, 14), 0.88, 1.03, 0.075, { tilt: Math.PI / 2 }));
   const group = await bench.glue();
-  const sign = new Label([hand(facing[0], 86), hand(facing[1], 52)], 0.56, 0.21, PAPER);
-  sign.mesh.position.set(0.47, 1.5, 0.028);
+  const sign = new Label(onTheDoor(words), 0.62, 0.36, PAPER);
+  sign.mesh.position.set(0.47, 1.42, 0.054);
   sign.mesh.rotation.z = -0.03;
   group.add(sign.mesh);
-  return group;
+  return { group, says: (next) => sign.write(onTheDoor(next)) };
 }
 /** Slides along x into the frame. Its handle is on the room's side. */
 export async function doorBolt(): Promise<THREE.Group> {
@@ -488,7 +491,10 @@ function lettered(title: string, text: string, background: string): THREE.Group 
   return new THREE.Group().add(card.mesh);
 }
 
-/** Pigeonholes for what rides home. A drawn outline stands wherever something could be. It is on a wall behind it, facing +z. */
+/** The year on the card of a ride. The newest one is this year. */
+const yearOf = (id: ChapterId): string => CHAPTERS.find((chapter) => chapter.id === id)!.era.match(/\d{4}/)?.[0] ?? "2026";
+
+/** Pigeonholes for what rides home, each with the year it is from. The first child of a place is its label. It is on a wall behind it, facing +z. */
 export async function keepsakeShelf(earned: ReadonlySet<ChapterId>): Promise<{ group: THREE.Group; places: Map<ChapterId, THREE.Object3D> }> {
   const ids = Object.keys(KEEPSAKES) as ChapterId[];
   const [columns, cell] = [4, 0.24];
@@ -509,10 +515,11 @@ export async function keepsakeShelf(earned: ReadonlySet<ChapterId>): Promise<{ g
     spot.position.set((i % columns - (columns - 1) / 2) * cell, (rows - 1 - Math.floor(i / columns)) * cell + 0.026, 0.09);
     group.add(spot);
     places.set(id, spot);
-    if (earned.has(id)) return void spot.add(await KEEPSAKES[id]!.make());
-    const outline = new Label([hand("?", 74)], 0.12, 0.12, { background: "#f3e2bf", ink: "#cdb88c" }, 0.02);
-    outline.mesh.position.set(0, 0.095, -0.068);
-    spot.add(outline.mesh);
+    const label = new Label([hand(`${yearOf(id)}, ${KEEPSAKES[id]!.name}`, 30)], cell - 0.03, 0.04, PAPER, 0.1);
+    label.mesh.position.set(0, -0.0125, 0.088);
+    label.mesh.visible = earned.has(id);
+    spot.add(label.mesh);
+    if (earned.has(id)) spot.add(await KEEPSAKES[id]!.make());
   }));
   return { group, places };
 }

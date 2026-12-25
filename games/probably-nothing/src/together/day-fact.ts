@@ -13,15 +13,15 @@ const HARD: Record<Hardship, string> = {
 };
 /** Days on which the rules changed, from the history on ethereum.org, and what two of the real rides are about. */
 const HAPPENED: Record<string, string> = {
-  "2015-07-30": "The railway's very first day. All eight boxes were empty.",
+  "2015-07-30": "The very first day. All eight boxes were empty.",
   "2015-08-07": "The first day that anybody could send anything.",
   "2016-03-14": "They took down a sign. It said: this might not work.",
   "2016-07-20": "The day most people agreed to undo a robbery.",
   "2017-10-16": "The day the pay for making a box fell from 5 ETH to 3.",
   "2017-12-05": "So many cartoon kittens were born that everybody else had to queue.",
   "2019-02-28": "The day the pay for making a box fell from 3 ETH to 2.",
-  "2021-08-05": "The first day that part of every fare was burned, on purpose.",
-  "2022-09-15": "The day they changed the engine while it was moving.",
+  "2021-08-05": "The first day that part of every payment was burned, on purpose.",
+  "2022-09-15": "The day they changed how it all works. It didn't stop.",
   "2023-04-12": "People got their deposits back.",
   "2024-03-13": "The first day of parcels that throw themselves away after 18 days.",
 };

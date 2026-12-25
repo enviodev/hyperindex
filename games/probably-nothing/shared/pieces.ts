@@ -442,7 +442,7 @@ indexer.onBlock(
 const lamps: PieceOf<"lamps"> = {
   id: "lamps",
   name: "The Lamp Board",
-  plain: "Reads who made each box on the last day of the old engine.",
+  plain: "Reads who made each box on the last day of the old way.",
   feature: "onBlock with block fields",
   docs: `${DOCS}/event-handlers`,
   snippet: `indexer.onBlock(
@@ -683,7 +683,7 @@ const OTHER_LINES = [
 const junction: PieceOf<"junction"> = {
   id: "junction",
   name: "The Junction",
-  plain: "One machine watches five railways.",
+  plain: "One machine watches five notebooks.",
   feature: "multichain",
   docs: `${DOCS}/multichain-indexing`,
   snippet: `  - id: 8453
@@ -723,7 +723,7 @@ indexer.onEvent({ contract: "USDC", event: "Transfer" }, async ({ event, context
       dollars: rounded(units(line["value"], 6), 2),
       lastBlock: line["lastBlock"],
     })),
-  toFact: (rows) => (rows.length === 0 ? null : { value: whole(rows.length), says: "railways, one total." }),
+  toFact: (rows) => (rows.length === 0 ? null : { value: whole(rows.length), says: "notebooks, one total." }),
 };
 
 const doorbells: PieceOf<"doorbells"> = {

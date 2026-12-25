@@ -6,7 +6,7 @@ import { FOUND } from "../toys/masks.ts";
 
 const NAME = "Probably Nothing";
 /** A chat cuts off whatever is longer than about 80 characters. */
-const ABOUT = "A toy railway through real blocks. Free, no coins, no sign-in. Made by Envio.";
+const ABOUT = "A toy train that goes back in time. Free, no coins, no sign-in. Made by Envio.";
 const COVER = { picture: "cover.jpg", alt: "A crayon drawing: a duck in a toy wagon shines a lamp into a tunnel, at a wooden block on a shelf." };
 const PUBLIC = join(import.meta.dirname, "../../public");
 
@@ -30,14 +30,14 @@ const isDrawn = (card: Pictured) => existsSync(join(PUBLIC, pictureOf(card)));
 
 function pageOf(card: Card): Page {
   const { id, joke, drawing } = card;
-  return { path: id, title: `${joke} ${NAME}`, headline: joke, description: "A card from a toy railway. Try not to break yours. Free, made by Envio.", ...(isDrawn(card) ? { picture: pictureOf(card), alt: `A crayon drawing: ${drawing}` } : COVER) };
+  return { path: id, title: `${joke} ${NAME}`, headline: joke, description: "A card from a toy train through time. Try not to break yours. Free, made by Envio.", ...(isDrawn(card) ? { picture: pictureOf(card), alt: `A crayon drawing: ${drawing}` } : COVER) };
 }
 
 /** It says "Toy" first, for many are called after somebody's brand, and a preview must not look like theirs. */
 const TOY_PAGES: Page[] = FOUND.filter(({ isOn }) => isOn).map((plaything) => {
   const { id, card } = plaything;
   const headline = `Toy: ${card.title}`;
-  return { path: id, title: `${headline} ${NAME}`, headline, description: "A toy from a toy railway. Made by Envio. Nobody asked or paid us to.", ...(isDrawn(plaything) ? { picture: pictureOf(plaything), alt: `A crayon drawing: ${card.drawing}` } : COVER) };
+  return { path: id, title: `${headline} ${NAME}`, headline, description: "A toy from a toy train through time. Made by Envio. Nobody asked or paid us to.", ...(isDrawn(plaything) ? { picture: pictureOf(plaything), alt: `A crayon drawing: ${card.drawing}` } : COVER) };
 });
 
 /** The same address every day, so it can't say which day it is. */

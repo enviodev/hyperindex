@@ -10,17 +10,16 @@ export const MASK_STOP = { ride: "jpegs", hall: 24 } as const;
 export const MASK_IDS = ["me", "fox", "glasses", "nobody", "squares", "ghost", "toad", "cow"] as const;
 
 export const WHERE = {
-  sock: { ride: "genesis", hall: 12, on: "floor" },
-  fox: { ride: "dao", hall: 8, on: "nail" },
+  sock: { ride: "locks", hall: 7, on: "floor" },
+  fox: { ride: "dao", hall: 5, on: "nail" },
   kitten: { ride: "kitties", hall: 19, on: "floor" },
   horse: { ride: "defi", hall: 7, on: "crate" },
   shoes: { ride: "jpegs", hall: 18, on: "floor" },
-  glasses: { ride: "merge", hall: 9, on: "shelf" },
-  safe: { ride: "letters", hall: 6, on: "floor" },
-  mug: { ride: "morning", hall: 7, on: "shelf" },
-  nobody: { room: "door", after: "genesis" },
-  drive: { room: "cushion", after: "dao" },
-  keeper: { room: "chest", after: "kitties" },
-  cube: { room: "rug", after: "jpegs" },
-  cap: { room: "television", after: "merge" },
+  safe: { ride: "locks", hall: 31, on: "floor" },
+  mug: { ride: "morning", hall: 14, on: "shelf" },
+  nobody: { room: "door", after: "dao" },
+  drive: { room: "cushion", after: "genesis" },
+  keeper: { room: "chest", after: "halt" },
+  cube: { room: "rug", after: "merge" },
+  cap: { room: "television", after: "jpegs" },
 } as const satisfies Record<string, Lies>;

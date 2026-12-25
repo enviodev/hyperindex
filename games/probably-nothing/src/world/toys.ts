@@ -1,5 +1,4 @@
 import * as THREE from "three";
-import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
 import { TessellateModifier } from "three/addons/modifiers/TessellateModifier.js";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { Random } from "../engine/math.ts";
@@ -82,10 +81,11 @@ function painted(geometry: THREE.BufferGeometry, color: THREE.ColorRepresentatio
   return withConstant(geometry, "aOwn", [r, g, b, 0]);
 }
 const tinted = (geometry: THREE.BufferGeometry) => withConstant(geometry, "aOwn", [0, 0, 0, 1]);
-function withConstant(geometry: THREE.BufferGeometry, name: string, value: readonly number[]): THREE.BufferGeometry {
-  const { count } = geometry.getAttribute("position");
-  const array = new Float32Array(count * value.length);
-  for (let i = 0; i < count; i++) array.set(value, i * value.length);
+/** The same numbers for every point. */
+export function withConstant(geometry: THREE.BufferGeometry, name: string, value: readonly number[]): THREE.BufferGeometry {
+  const array = new Float32Array(geometry.getAttribute("position").count * value.length);
+  if (array.length > 0) array.set(value);
+  for (let filled = value.length; filled < array.length; filled *= 2) array.copyWithin(filled, 0, filled);
   return geometry.setAttribute(name, new THREE.BufferAttribute(array, value.length));
 }
 /** Puts parts together that were made in different ways. */
@@ -223,31 +223,57 @@ function doubleSided(material: THREE.MeshStandardMaterial): THREE.MeshStandardMa
 }
 
 // ---- Shapes ----
+// A ride makes hundreds of shapes while somebody waits for it, so what is done to every point is done on plain numbers.
+// Three's way has a method and a vector for each of them, and takes several times as long.
 
 /** UVs in metres, from whichever side each face is on. `along` turns the grain to run up instead. */
 export function metreUv(source: THREE.BufferGeometry, metres: number, along = false): THREE.BufferGeometry {
   const geometry = source.index ? source.toNonIndexed() : source;
-  const position = geometry.getAttribute("position");
-  const uv = new Float32Array(position.count * 2);
-  const [a, b, c] = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
-  for (let i = 0; i < position.count; i += 3) {
-    a.fromBufferAttribute(position, i);
-    const normal = b.fromBufferAttribute(position, i + 1).sub(a).cross(c.fromBufferAttribute(position, i + 2).sub(a));
-    const [x, y, z] = [Math.abs(normal.x), Math.abs(normal.y), Math.abs(normal.z)];
-    for (let j = i; j < i + 3; j++) {
-      const [u, v] = x > y && x > z ? [position.getZ(j), position.getY(j)] : y > z ? [position.getZ(j), position.getX(j)] : [position.getX(j), position.getY(j)];
-      uv.set([(along ? v : u) / metres, (along ? u : v) / metres], j * 2);
+  const { array } = geometry.getAttribute("position");
+  const uv = new Float32Array((array.length / 3) * 2);
+  for (let i = 0, to = 0; i < array.length; i += 9) {
+    const x = array[i]!, y = array[i + 1]!, z = array[i + 2]!;
+    const ax = array[i + 3]! - x, ay = array[i + 4]! - y, az = array[i + 5]! - z;
+    const bx = array[i + 6]! - x, by = array[i + 7]! - y, bz = array[i + 8]! - z;
+    const facesX = Math.abs(ay * bz - az * by), facesY = Math.abs(az * bx - ax * bz), facesZ = Math.abs(ax * by - ay * bx);
+    const [across, up] = facesX > facesY && facesX > facesZ ? [2, 1] : facesY > facesZ ? [2, 0] : [0, 1];
+    const [u, v] = along ? [up, across] : [across, up];
+    for (let point = i; point < i + 9; point += 3) {
+      uv[to++] = array[point + u]! / metres;
+      uv[to++] = array[point + v]! / metres;
     }
   }
   return geometry.setAttribute("uv", new THREE.BufferAttribute(uv, 2));
+}
+/** The triangles of a box of one metre that is cut into so many squares each way. */
+const squaredBoxes = new Map<number, Float32Array>();
+/** Three's RoundedBoxGeometry to the last bit, without the UVs, which `metreUv` replaces. */
+export function roundedCorners(width: number, height: number, depth: number, smooth: number, radius: number): THREE.BufferGeometry {
+  const squares = smooth * 2 + 1;
+  let from = squaredBoxes.get(squares);
+  if (!from) squaredBoxes.set(squares, (from = new THREE.BoxGeometry(1, 1, 1, squares, squares, squares).toNonIndexed().getAttribute("position").array as Float32Array));
+  const round = Math.min(width / 2, height / 2, depth / 2, radius);
+  const [flatX, flatY, flatZ, halfSquare] = [width * 0.5 - round, height * 0.5 - round, depth * 0.5 - round, 0.5 / squares];
+  const [position, normal] = [new Float32Array(from.length), new Float32Array(from.length)];
+  for (let i = 0; i < from.length; i += 3) {
+    const x = from[i]!, y = from[i + 1]!, z = from[i + 2]!;
+    const sideX = Math.sign(x), sideY = Math.sign(y), sideZ = Math.sign(z);
+    const outX = x - sideX * halfSquare, outY = y - sideY * halfSquare, outZ = z - sideZ * halfSquare;
+    const shorter = 1 / (Math.sqrt(outX * outX + outY * outY + outZ * outZ) || 1);
+    position[i] = flatX * sideX + outX * shorter * round;
+    position[i + 1] = flatY * sideY + outY * shorter * round;
+    position[i + 2] = flatZ * sideZ + outZ * shorter * round;
+    normal[i] = outX * shorter;
+    normal[i + 1] = outY * shorter;
+    normal[i + 2] = outZ * shorter;
+  }
+  return new THREE.BufferGeometry().setAttribute("position", new THREE.BufferAttribute(position, 3)).setAttribute("normal", new THREE.BufferAttribute(normal, 3));
 }
 /** Cuts long triangles up, so that they can bend. */
 const bendable = (geometry: THREE.BufferGeometry, longest = 0.95) => new TessellateModifier(longest, 6).modify(geometry.index ? geometry.toNonIndexed() : geometry);
 
 export function roundedBox(width: number, height: number, depth: number, bevel = 0.04, metres = 1.7, smooth = 1): THREE.BufferGeometry {
-  const box = new RoundedBoxGeometry(width, height, depth, smooth, Math.min(bevel, width / 2.01, height / 2.01, depth / 2.01));
-  box.clearGroups();
-  return metreUv(box, metres);
+  return metreUv(roundedCorners(width, height, depth, smooth, Math.min(bevel, width / 2.01, height / 2.01, depth / 2.01)), metres);
 }
 /** A box for the paint to wear off. */
 export const block = (width: number, height: number, depth: number, bevel = 0.04, smooth = 1) => withConstant(roundedBox(width, height, depth, bevel, 1.7, smooth), "aHalf", [width / 2, height / 2, depth / 2]);

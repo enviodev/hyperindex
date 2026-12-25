@@ -1,14 +1,13 @@
+import type * as THREE from "three";
 import { clamp, Random, smoothstep } from "../../engine/math.ts";
 import { FONTS } from "../../engine/text.ts";
 import { board, Label, put, turned, Workbench } from "../../world/workshop.ts";
-import type { Person } from "../rooms/people.ts";
-import { springs } from "../rooms/people.ts";
+import { type Person, springs } from "../rooms/people.ts";
 import { coin } from "./coins.ts";
 import { longArm } from "./long-arm.ts";
 import { COATS, lay, PALE_WOOD, scene } from "./scene.ts";
 import { ball, cutTorus } from "./shapes.ts";
 import { comesRound } from "./sight.ts";
-import * as THREE from "three";
 
 /** Seconds: the pizzas come in, the coins go out, and he is glad. */
 const EVERY = 7;
@@ -32,13 +31,13 @@ export const twoPizzas = scene({
     const pays = smoothstep(PAYS.from, PAYS.to, part);
     const again = smoothstep(EVERY - 0.35, EVERY - 0.1, part);
     lay(table, [-0.05, 0, 0.1]);
-    lay(pizzas, [0.24 + (1 - comes) * 1.5, TOP, -0.02], { turn: -0.12 }, 1 - again);
+    lay(pizzas, [0.32 + (1 - comes) * 1.5, TOP, -0.02], { turn: -0.12 }, 1 - again);
     lay(coins, [-0.42 + pays * 2.1, TOP, 0.18 + Math.sin(pays * Math.PI) * 0.14], { turn: pays * 0.4 }, pays >= 1 ? 0 : springs(clamp((part + 0.25) / 0.5, 0, 1)));
     // It leaves with the coins before it.
     const reach = pays > 0 ? 0.62 + pays * 1.6 : 0.62 + (1 - comes) * 1.5;
     lay(arm, [reach - pays * 0.3, TOP + 0.13 - pays * 0.02, pays > 0 ? 0.3 : 0.05], { turn: -Math.PI / 2 });
     const glad = pays * (1 - again) * Math.abs(Math.sin((part - PAYS.to) * 5));
-    const eater: Person = { x: -0.12, z: -0.5, y: 0.02 + glad * 0.09, size: 1.42, turn: 0.1, looks: 0.55 * (1 - pays), nods: 0.16, arms: [{ out: 0.5 + pays * (1.3 + glad * 0.5), fore: 0.6 }, { out: 0.5 + pays * (1.3 + glad * 0.5), fore: 0.6 }], color: COATS.blue, wood: PALE_WOOD };
+    const eater: Person = { x: -0.3, z: -0.5, y: 0.02 + glad * 0.09, size: 1.42, turn: 0.1, looks: 0.55 * (1 - pays), nods: 0.16, arms: [{ out: 0.5 + pays * (1.3 + glad * 0.5), fore: 0.6 }, { out: 0.5 + pays * (1.3 + glad * 0.5), fore: 0.6 }], color: COATS.blue, wood: PALE_WOOD };
     stage.person(eater);
   },
   sounds(audio, before, time) {

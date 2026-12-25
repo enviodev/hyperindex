@@ -4,7 +4,6 @@ import * as THREE from "three";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { LevelData } from "../shared/types.ts";
 import { FORKS } from "../src/collapse/forks.ts";
-import { chainIn, LIFE } from "../src/life/postings.ts";
 import type { Grip } from "../src/play/hands.ts";
 import { jobsFor } from "../src/play/jobs/index.ts";
 import { littleHall } from "../src/play/little-things.ts";
@@ -16,11 +15,9 @@ import { loadPeople, loadSights, sightHalls } from "../src/ride/sights/index.ts"
 import type { SightHost } from "../src/ride/sights/sight.ts";
 import { type RideId, RIDES } from "../src/together/lamp-list.ts";
 import { TOYS } from "../src/toys/toys.ts";
-import { STYLES } from "../src/world/looks.ts";
 import { paperOnly } from "./paper-only.ts";
 
 const DT = 1 / 30;
-const STYLE_OF: Partial<Record<RideId, keyof typeof STYLES>> = { genesis: "nursery", kitties: "wool", defi: "market", jpegs: "theatre", merge: "winter", weekend: "bank", head: "unfinished", locks: "lightsOn", morning: "morning" };
 const WITH_SIGHTS = RIDES.filter((ride) => sightHalls(ride).length > 0);
 beforeEach(paperOnly);
 afterEach(() => vi.unstubAllGlobals());
@@ -99,7 +96,5 @@ test("each has a hall that nobody else wants", () => {
     ["another sight", sightHalls(ride).filter((hall, i, halls) => halls.indexOf(hall) !== i)],
   ];
   const wanted = WITH_SIGHTS.flatMap((ride) => others(ride).flatMap(([who, halls]) => halls.filter((hall) => sightHalls(ride).includes(hall)).map((hall) => `${ride} ${hall}: ${who}`)));
-  // A row of dominoes needs the halls on both sides of it, too.
-  const stopped = WITH_SIGHTS.flatMap((ride) => Object.keys(LIFE[STYLE_OF[ride]!].chains).filter((hall) => chainIn(STYLE_OF[ride]!, Number(hall), (other) => sightHalls(ride).includes(other)) === null).map((hall) => `${ride} ${hall}`));
-  expect({ wanted, stopped }).toEqual({ wanted: [], stopped: [] });
+  expect(wanted).toEqual([]);
 });

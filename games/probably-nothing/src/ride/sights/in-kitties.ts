@@ -1,4 +1,10 @@
-import { CatCoin } from "./coin-maker.ts";
 import type { SightList } from "./list.ts";
+import { queueOfCats, secondWindow, twoCats } from "./queue-of-cats.ts";
 
-export const kitties: SightList = { sights: [{ hall: 34, side: 1, load: CatCoin.load }] };
+export const kitties: SightList = {
+  sights: [
+    { hall: 2, side: 1, x: 2.05, turn: 0.25, load: twoCats },
+    { hall: 15, side: 1, x: 2.1, turn: 0.2, load: queueOfCats },
+    { hall: 38, side: 1, x: 2.05, turn: 0.2, load: secondWindow },
+  ],
+};

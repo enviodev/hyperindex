@@ -37,7 +37,7 @@ import { fill, formatAnswer, wrongLine } from "./story/lines.ts";
 import { type Noticed, nothingNoticed, Noticing, wrongAnswer } from "./story/quorum-has-read-you.ts";
 import { AFTER_THE_TIN, BACK_UP, FELL, LINE_IS_DOWN, ON_THE_STRING, PICTURE_IS_GONE, STILL_LOADING, TEMPTED, WAYS_BACK } from "./story/collapse-lines.ts";
 import { nudge } from "./story/nudge.ts";
-import { FIRST_SLIP, LOCKED, LOOK, MORNING, STORY, type Line, type Nudges, UNANSWERED } from "./story/script.ts";
+import { FIRST_SLIP, LAMP_LESSON, LOCKED, LOOK, MORNING, STORY, type Line, type Nudges, UNANSWERED } from "./story/script.ts";
 import { Talk } from "./story/talk.ts";
 import { measure } from "./together/measure.ts";
 import type { Visit } from "./together/visit.ts";
@@ -480,7 +480,7 @@ export class Game {
     const fact = bestFactOf(found);
     const ending = new DayEnding({ date: inWords(day), fact, isFamous: ride !== null, isSomebodyElses: isSent, farewell: farewellFor(day, isSent), send: () => together.sendDay(day, fact) });
     const teaches = isSent && !save.started;
-    const lesson = teaches ? STORY.genesis.ride[0]!.lines[0]! : null;
+    const lesson = teaches ? LAMP_LESSON : null;
     const chapter: Chapter = { id: "dyor", number: 99, title: inWords(day), era: "", chainId: 1, fromBlock: level.blocks[0]!.number, blocks: level.blocks.length, seedWords: [], question: null };
     return { chapter, level: Promise.resolve(level), look: "day", isVisit: true, trip: { ...dressOf(day), lines: linesFor(found, { miss, lesson }), notes: notesFor(found), way: DAY_WAY, ending, after: ride, teaches } };
   }
@@ -552,7 +552,7 @@ export class Game {
 
     voices.prepare("cabin", "collapse", ...(next ? [next.id] : ["morning"]), ...(dark ? ["zero"] : []));
     const cabin = await this.goTo(() =>
-      Cabin.load(this.services, { completed: data.completed, progress, words: this.words, slips: progress, mood: dark ? "dark" : morning || data.finished ? "morning" : "ordinary", isOver: !next && data.finished, kept: new Set(data.keepsakes as ChapterId[]), fresh: this.freshKeepsake, asks: !isToday && next?.question && !this.isReady(next) ? next : null, pages: this.pages, oddOnes: data.oddOnes, hasNewPage: next !== undefined && !this.heard(`brief-${next.id}`) && progress > 0, cards: data.cards, tempts, sentFor, hasTodaysBox: isToday || (progress > 0 && !dark && !morning && !isVisitor), hasBlanket: data.completed.includes("dao") && !dark && !morning && !isVisitor, hasPhoneBook: progress > 0 && !dark && !morning && !isVisitor, score: this.marked }, {
+      Cabin.load(this.services, { completed: data.completed, progress, words: this.words, slips: progress, mood: dark ? "dark" : morning || data.finished ? "morning" : "ordinary", isOver: !next && data.finished, kept: new Set(data.keepsakes as ChapterId[]), fresh: this.freshKeepsake, leadsTo: next ?? null, asks: !isToday && next?.question && !this.isReady(next) ? next : null, pages: this.pages, oddOnes: data.oddOnes, hasNewPage: next !== undefined && !this.heard(`brief-${next.id}`) && progress > 0, cards: data.cards, tempts, sentFor, hasTodaysBox: isToday || (progress > 0 && !dark && !morning && !isVisitor), hasBlanket: data.completed.includes("dao") && !dark && !morning && !isVisitor, hasPhoneBook: progress > 0 && !dark && !morning && !isVisitor, score: this.marked }, {
         ride: (ride) => to(CHAPTERS.find(({ id }) => id === (ride === "morning" ? "head" : ride))!, ride),
         rideDay: async (day) => {
           const destination = await this.dayTrip(day);

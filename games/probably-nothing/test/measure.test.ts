@@ -1,0 +1,23 @@
+// The rulers of test/whole/ measure what they say: each is held to a picture that is known.
+import sharp from "sharp";
+import { expect, test } from "vitest";
+import { flashesIn, largestPatch, measure, stairsIn } from "./whole/measure.ts";
+
+const drawn = (shapes: string) => sharp(Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="400" height="300"><rect width="400" height="300" fill="#fff6e4"/>${shapes}</svg>`)).png().toBuffer();
+const star = (rendering: string) => `<g shape-rendering="${rendering}" fill="#2a1a1c"><path d="M40 260 L150 20 L190 250 Z M210 40 L390 90 L330 280 Z"/><circle cx="180" cy="150" r="40"/></g>`;
+
+test("tells smooth edges from stairs", async () => {
+  const [smooth, jagged] = await Promise.all(["geometricPrecision", "crispEdges"].map(async (rendering) => stairsIn(await drawn(star(rendering!)))));
+  expect({ smooth: smooth!.share < 0.05, jagged: jagged!.share > 0.6 }).toEqual({ smooth: true, jagged: true });
+});
+
+test("tells a flat wall and a burnt one from a drawn one", async () => {
+  const [flat, white] = await Promise.all([drawn(`<rect y="100" width="400" height="200" fill="#e09040"/>`), drawn(`<rect width="200" height="300" fill="#ffffff"/>`)]);
+  expect({ isFlat: (await largestPatch(flat!)) > 0.6, burntOut: Math.round((await measure(white!)).burntOut * 100) }).toEqual({ isFlat: true, burntOut: 50 });
+});
+
+test("counts flashes, and one that swells once in two seconds as no more than one", () => {
+  const seconds = Array.from({ length: 40 }, (_, i) => i / 10);
+  const wave = (times: number, strong: number) => seconds.map((at) => 0.4 + strong * Math.sin(at * times * Math.PI * 2));
+  expect({ still: flashesIn(wave(0, 0.2), 0.1), slow: flashesIn(wave(0.4, 0.2), 0.1), weak: flashesIn(wave(3, 0.04), 0.1), fast: flashesIn(wave(3, 0.2), 0.1) }).toEqual({ still: 0, slow: 1, weak: 0, fast: 3 });
+});

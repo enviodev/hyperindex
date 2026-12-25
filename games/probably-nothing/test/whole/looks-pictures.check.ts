@@ -1,0 +1,63 @@
+// Pictures of the halls and the room, measured: nothing burnt out or too dark to see, no edges in stairs, no more to draw than a small machine can.
+import { check } from "./check.ts";
+import type { WholeGame } from "./driver.ts";
+import { boardRide, goToHall, LOOKED_AT, onto } from "./look-around.ts";
+import { DARK_ON_PURPOSE, LOOK_LIMITS } from "./look-limits.ts";
+import { largestPatch, measure, stairsIn } from "./measure.ts";
+
+const { picture: most, costs } = LOOK_LIMITS;
+const percent = (share: number) => `${(share * 100).toFixed(1)}%`;
+
+/** Measures one picture, and notes whatever is beyond the limits. `isDark` is for a place that is meant to be. */
+async function judge(game: WholeGame, name: string, isDark = false): Promise<void> {
+  const path = await game.picture(name);
+  const [{ burntOut, black, contrast, brightness }, patch, stairs] = await Promise.all([measure(path), largestPatch(path), stairsIn(path)]);
+  const { costs: cost } = await game.state();
+  game.log(`${name}: ${JSON.stringify({ brightness, contrast, burntOut, black, patch: Math.round(patch * 1000) / 1000, stairs: Math.round(stairs.share * 1000) / 1000, ...cost })}`);
+  const wrong = [
+    ...(burntOut > most.burntOut ? [`${percent(burntOut)} of it is burnt out, and ${percent(most.burntOut)} may be`] : []),
+    ...(!isDark && black > most.black ? [`${percent(black)} of it is black, and ${percent(most.black)} may be`] : []),
+    ...(!isDark && contrast < most.contrast ? [`it is murky: its darkest and its brightest parts are only ${contrast} of 255 apart, and need ${most.contrast}`] : []),
+    ...(patch > most.oneColor ? [`one patch without any drawing on it takes up ${percent(patch)} of it, and ${percent(most.oneColor)} may be`] : []),
+    ...(stairs.share > most.stairs ? [`${percent(stairs.share)} of its edges go in stairs, and ${percent(most.stairs)} may`] : []),
+    ...(Object.keys(costs.low) as (keyof typeof costs.low)[]).flatMap((what) => (cost[what] > costs.low[what] ? [`it takes ${cost[what]} ${COSTS[what]}, and ${costs.low[what]} may be`] : [])),
+  ];
+  if (wrong.length > 0) await game.found(`In the picture "${name}" ${wrong.join(". And ")}.`);
+}
+const COSTS = { drawCalls: "draw calls", triangles: "triangles", textures: "textures", geometries: "geometries", shaders: "shaders" };
+
+/** Every fourth hall, and others for each hand: a picture takes seconds without a graphics card. `WHOLE_HALLS=all` takes all of them. */
+const EVERY = process.env["WHOLE_HALLS"] === "all" ? 1 : 4;
+const FIRST = { mouse: 0, touch: EVERY >> 1 };
+
+for (const ride of LOOKED_AT) {
+  check(`pictures of the ride ${ride} are neither burnt, murky, jagged nor too much to draw`, async (game) => {
+    const halls = await boardRide(game);
+    await game.step(COMES_OUT_IN);
+    for (let hall = FIRST[game.hand]; hall < halls; hall += EVERY) {
+      await goToHall(game, hall);
+      // The eye gets used to a place, and whatever comes into sight has come.
+      await game.step(0.5);
+      await judge(game, `hall ${hall}`, DARK_ON_PURPOSE[ride]?.(hall));
+    }
+  }, { ...onto(ride), drawOneOf: 100_000, sharpness: 1 });
+}
+
+check("pictures of the room are neither burnt, murky, jagged nor too much to draw", async (game) => {
+  await judge(game, "the first screen", true);
+  await game.pressButton(/START/);
+  await game.until("the room", ({ place }) => place === "room", 40);
+  await game.step(COMES_OUT_IN);
+  const { width, height } = game.size;
+  for (const [name, share] of [["the room ahead", 0.5], ["the room to the left", 0.03], ["the room to the right", 0.97]] as const) {
+    const at = { x: width * share, y: height / 2 };
+    if (game.hand === "mouse") await game.move(at);
+    else if (share !== 0.5) await game.down(at);
+    await game.step(2);
+    await judge(game, name);
+    if (game.hand === "touch" && share !== 0.5) await game.up();
+  }
+}, { drawOneOf: 100_000, sharpness: 1 });
+
+/** Seconds until nothing of the first screen hangs before the place any more. */
+const COMES_OUT_IN = 5;

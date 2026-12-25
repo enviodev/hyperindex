@@ -267,16 +267,19 @@ export class Raytrace {
   private drawSeeThrough(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera, target: THREE.WebGLRenderTarget): void {
     const { autoClear, shadowMap } = renderer;
     const { autoUpdate } = shadowMap;
-    const { background } = scene;
+    const { background, matrixWorldAutoUpdate, onBeforeRender } = scene;
     const { mask } = camera.layers;
     renderer.autoClear = shadowMap.autoUpdate = false;
     scene.background = null;
+    // Nothing has moved since the solid things were drawn, and the lamps are where the line took them.
+    scene.matrixWorldAutoUpdate = false;
+    scene.onBeforeRender = () => {};
     camera.layers.set(SEE_THROUGH_LAYER);
     renderer.setRenderTarget(target);
     if (this.seeThrough.length > 0) renderer.render(scene, camera);
     renderer.autoClear = autoClear;
     shadowMap.autoUpdate = autoUpdate;
-    scene.background = background;
+    Object.assign(scene, { background, matrixWorldAutoUpdate, onBeforeRender });
     camera.layers.mask = mask;
     for (const [object, layers] of this.seeThrough) object.layers.mask = layers;
   }

@@ -1,11 +1,10 @@
 import * as THREE from "three";
-import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { Random } from "../engine/math.ts";
 import { plateTexture, type PlateLook, type TextLine } from "../engine/text.ts";
 import { drawnSurface } from "./drawn-surfaces.ts";
 import { litByHalls } from "./hall-light.ts";
-import { metreUv, PALE_EDGES, patch, readable, softened, toyMaterial, type MaterialId } from "./toys.ts";
+import { metreUv, PALE_EDGES, patch, readable, roundedCorners, softened, toyMaterial, withConstant, type MaterialId } from "./toys.ts";
 
 // Where the wagon and the machines are made. Whatever moves as one is glued into one mesh for each
 // material it has, so a machine of eighty pieces is drawn in a few calls.
@@ -31,27 +30,52 @@ function makeEdgedPaint(): THREE.MeshStandardMaterial {
 
 /** Moves a piece to where it goes. Turns first, about x, then z, then y. */
 export function put(geometry: THREE.BufferGeometry, x: number, y: number, z: number, { tilt = 0, lean = 0, turn = 0 }: { tilt?: number; lean?: number; turn?: number } = {}): THREE.BufferGeometry {
-  return geometry.rotateX(tilt).rotateZ(lean).rotateY(turn).translate(x, y, z);
+  // One after another, as each step rounds its numbers: multiplied together they would come out a hair different.
+  for (const step of [new THREE.Matrix4().makeRotationX(tilt), new THREE.Matrix4().makeRotationZ(lean), new THREE.Matrix4().makeRotationY(turn), new THREE.Matrix4().makeTranslation(x, y, z)]) move(geometry, step);
+  if (geometry.boundingBox) geometry.computeBoundingBox();
+  if (geometry.boundingSphere) geometry.computeBoundingSphere();
+  return geometry;
 }
-const constant = (geometry: THREE.BufferGeometry, name: string, value: readonly number[]) => {
-  const { count } = geometry.getAttribute("position");
-  const array = new Float32Array(count * value.length);
-  for (let i = 0; i < count; i++) array.set(value, i * value.length);
-  return geometry.setAttribute(name, new THREE.BufferAttribute(array, value.length));
-};
-/** Tells the paint where a piece has edges. `half` is how far they are from its middle. */
-function edged(geometry: THREE.BufferGeometry, half: readonly [number, number, number], at: (x: number, y: number, z: number) => readonly [number, number, number]): THREE.BufferGeometry {
-  const position = geometry.getAttribute("position");
-  const box = new Float32Array(position.count * 4);
-  for (let i = 0; i < position.count; i++) box.set([...at(position.getX(i), position.getY(i), position.getZ(i)), 0], i * 4);
-  return constant(geometry.setAttribute("aBox", new THREE.BufferAttribute(box, 4)), "aHalf", half);
+/** Three's `applyMatrix4` to the last bit, on plain numbers. Only for matrices that turn and move. */
+function move(geometry: THREE.BufferGeometry, matrix: THREE.Matrix4): void {
+  const [xx, xy, xz, , yx, yy, yz, , zx, zy, zz, , toX, toY, toZ] = matrix.elements;
+  const points = geometry.getAttribute("position"), { array: at } = points;
+  for (let i = 0; i < at.length; i += 3) {
+    const x = at[i]!, y = at[i + 1]!, z = at[i + 2]!;
+    at[i] = xx * x + yx * y + zx * z + toX;
+    at[i + 1] = xy * x + yy * y + zy * z + toY;
+    at[i + 2] = xz * x + yz * y + zz * z + toZ;
+  }
+  points.needsUpdate = true;
+  const [nxx, nxy, nxz, nyx, nyy, nyz, nzx, nzy, nzz] = new THREE.Matrix3().getNormalMatrix(matrix).elements;
+  const normals = geometry.getAttribute("normal"), { array: facing } = normals;
+  for (let i = 0; i < facing.length; i += 3) {
+    const x = facing[i]!, y = facing[i + 1]!, z = facing[i + 2]!;
+    const outX = nxx * x + nyx * y + nzx * z, outY = nxy * x + nyy * y + nzy * z, outZ = nxz * x + nyz * y + nzz * z;
+    const shorter = 1 / (Math.sqrt(outX * outX + outY * outY + outZ * outZ) || 1);
+    facing[i] = outX * shorter;
+    facing[i + 1] = outY * shorter;
+    facing[i + 2] = outZ * shorter;
+  }
+  normals.needsUpdate = true;
+}
+/** Tells the paint where a piece has edges, for a thing that has its middle at the origin. `half` is how far they are from it. On what `isRound`, x is how far out a point is. */
+function edged(geometry: THREE.BufferGeometry, half: readonly [number, number, number], isRound = false): THREE.BufferGeometry {
+  const { array } = geometry.getAttribute("position");
+  const box = new Float32Array((array.length / 3) * 4);
+  for (let i = 0, to = 0; i < array.length; i += 3, to += 4) {
+    const x = array[i]!, y = array[i + 1]!, z = array[i + 2]!;
+    box[to] = isRound ? Math.hypot(x, z) : x;
+    box[to + 1] = y;
+    box[to + 2] = isRound ? 0 : z;
+  }
+  return withConstant(geometry.setAttribute("aBox", new THREE.BufferAttribute(box, 4)), "aHalf", half);
 }
 
 /** A board or a block. */
 export function board(width: number, height: number, depth: number, bevel = 0.02, metres = 0.9): THREE.BufferGeometry {
-  const box = new RoundedBoxGeometry(width, height, depth, 2, Math.min(bevel, Math.min(width, height, depth) * 0.45));
-  box.clearGroups();
-  return edged(metreUv(box, metres, height > width && height > depth), [width / 2, height / 2, depth / 2], (x, y, z) => [x, y, z]);
+  const box = roundedCorners(width, height, depth, 2, Math.min(bevel, Math.min(width, height, depth) * 0.45));
+  return edged(metreUv(box, metres, height > width && height > depth), [width / 2, height / 2, depth / 2]);
 }
 /** Something round, turned on a lathe about y, with its middle at the origin. */
 export function turned(top: number, bottom: number, height: number, sides = 24, bevel = Math.min(top, bottom, height) * 0.18): THREE.BufferGeometry {
@@ -59,7 +83,7 @@ export function turned(top: number, bottom: number, height: number, sides = 24, 
   const geometry = new THREE.LatheGeometry(outline, sides).toNonIndexed();
   geometry.computeVertexNormals();
   smoothRound(geometry);
-  return edged(metreUv(geometry, 0.7), [Math.max(top, bottom), height / 2, 99], (x, y, z) => [Math.hypot(x, z), y, 0]);
+  return edged(metreUv(geometry, 0.7), [Math.max(top, bottom), height / 2, 99], true);
 }
 /** Round again where cutting it into triangles made it flat, but sharp where it is meant to be. */
 function smoothRound(geometry: THREE.BufferGeometry): void {
@@ -72,7 +96,7 @@ function smoothRound(geometry: THREE.BufferGeometry): void {
   }
 }
 /** Any other shape. It only wears in patches. */
-export const plain = (source: THREE.BufferGeometry, metres = 0.7) => constant(constant(metreUv(source, metres), "aBox", [0, 0, 0, 0]), "aHalf", [99, 99, 99]);
+export const plain = (source: THREE.BufferGeometry, metres = 0.7) => withConstant(withConstant(metreUv(source, metres), "aBox", [0, 0, 0, 0]), "aHalf", [99, 99, 99]);
 /** A flat outline cut out of a board, facing +z with its back at z = 0. */
 export const cutOut = (shape: THREE.Shape, depth: number, bevel = 0.006) => plain(new THREE.ExtrudeGeometry(shape, { depth: depth - bevel * 2, bevelSize: bevel, bevelThickness: bevel, bevelOffset: -bevel, bevelSegments: 2, curveSegments: 20 }).translate(0, 0, bevel));
 export function roundedShape(width: number, height: number, radius: number): THREE.Shape {
@@ -129,11 +153,11 @@ export class Workbench {
     for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) + u, uv.getY(i) + v);
     const { r, g, b } = new THREE.Color(color ?? "#fff");
     if (stuff === "paint") {
-      constant(piece, "color", [r, g, b]);
+      withConstant(piece, "color", [r, g, b]);
       const box = piece.getAttribute("aBox");
       for (let i = 0; i < box.count; i++) box.setW(i, wear);
     } else {
-      constant(piece, "aOwn", [r, g, b, color === undefined ? 1 : 0]);
+      withConstant(piece, "aOwn", [r, g, b, color === undefined ? 1 : 0]);
       for (const name of ["aBox", "aHalf"]) piece.deleteAttribute(name);
     }
     piece.clearGroups();

@@ -254,14 +254,14 @@ export const CHAPTERS: Chapter[] = [
   {
     id: "merge",
     number: 6,
-    title: "The New Engine",
+    title: "The Big Switch",
     era: "September 2022",
     chainId: 1,
     fromBlock: 15537370,
     blocks: 44,
     seedWords: ["window"],
     question: {
-      question: "People left deposits for the new engine. How many?",
+      question: "People left deposits before the big switch. How many?",
       chainId: 1,
       startBlock: 11052984,
       endBlock: 15537393,

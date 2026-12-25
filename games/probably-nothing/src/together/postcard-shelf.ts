@@ -24,7 +24,7 @@ const CARD_WIDTH = 0.44;
 const NOTE = { width: 0.4, height: 0.082 };
 /** Seconds that the note says what has just happened. */
 const NEWS_FOR = 6;
-const TEXT = "From a toy railway:";
+const TEXT = "From a trip through time:";
 
 /** A shelf on the wall of the room, with the postcard of the last ride on it. Its back is at z = 0 and it looks along +z. */
 export class PostcardShelf {

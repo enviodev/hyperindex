@@ -13,22 +13,22 @@ const DROPS = { every: 2.6, lets: 1.1, lands: 1.6 };
 export const everybodysJar = scene({
   still: 0.9,
   make: async () => {
-    const steps = new Workbench("steps to a jar").add("wood", put(board(0.62, 0.32, 0.6, 0.03), -0.72, 0.16, 0.42)).add("wood", put(board(0.6, 0.62, 0.56, 0.03), -0.72, 0.31, 0.02));
+    const steps = new Workbench("steps to a jar").add("wood", put(board(0.62, 0.32, 0.6, 0.03), -0.64, 0.16, 0.42)).add("wood", put(board(0.6, 0.62, 0.56, 0.03), -0.64, 0.31, 0.02));
     const [{ glass, coins }, stairs, one, next] = await Promise.all([coinJar("EVERYBODY'S JAR"), steps.glue(), oneCoin(1.25), oneCoin(1.25)]);
     return { glass, coins, stairs, one, next };
   },
   pose(stage, { glass, coins, one, next }, time) {
-    lay(glass, [0.25, 0, 0]);
-    lay(coins, [0.25, 0, 0]);
+    lay(glass, [0.32, 0, 0]);
+    lay(coins, [0.32, 0, 0]);
     const part = time % DROPS.every;
     const lifts = smoothstep(0.1, 0.8, part) * (1 - smoothstep(1.5, 2.1, part));
     const falls = clamp((part - DROPS.lets) / (DROPS.lands - DROPS.lets), 0, 1);
-    const giver: Person = { x: -0.66, y: 0.62, z: 0.05, size: 1.2, turn: 1.15, lean: -lifts * 0.05, tilt: lifts * 0.1, nods: 0.3, arms: [{ out: 0.2, fore: 0.5 + lifts * 1.35 }, { out: 0.1, fore: 0.5 + lifts * 1.35 }], color: COATS.red, wood: HONEY_WOOD };
+    const giver: Person = { x: -0.58, y: 0.62, z: 0.05, size: 1.2, turn: 1.15, lean: -lifts * 0.05, tilt: lifts * 0.1, nods: 0.3, arms: [{ out: 0.2, fore: 0.5 + lifts * 1.35 }, { out: 0.1, fore: 0.5 + lifts * 1.35 }], color: COATS.red, wood: HONEY_WOOD };
     stage.person(giver);
     if (falls <= 0) stage.hold(one, giver, 0, { turn: 1.2 }, [0.1, 0, 0.1]);
-    else lay(one, [0.02, 1.5 - falls ** 2 * 0.42, 0.1], { tilt: falls * 3 }, 1);
+    else lay(one, [0.1, 1.5 - falls ** 2 * 0.42, 0.1], { tilt: falls * 3 }, 1);
     one.visible = part < DROPS.lands;
-    const waiting: Person = { x: -0.62, z: 1.05, size: 1.05, turn: 1.9, lean: Math.sin(time * 2.4) * 0.04, nods: -0.25, arms: [{ out: 0.1, fore: 1.1 }, { out: 0.1, fore: 1.1 }], color: COATS.teal, wood: BROWN_WOOD };
+    const waiting: Person = { x: -0.45, z: 1.05, size: 1.05, turn: 1.9, lean: Math.sin(time * 2.4) * 0.04, nods: -0.25, arms: [{ out: 0.1, fore: 1.1 }, { out: 0.1, fore: 1.1 }], color: COATS.teal, wood: BROWN_WOOD };
     stage.person(waiting);
     stage.hold(next, waiting, 1, { turn: -0.6 }, [-0.17, 0.05, 0.1]);
   },
@@ -38,7 +38,7 @@ export const everybodysJar = scene({
 });
 
 const TAKES = { every: 2.1, there: 0.55, holds: 0.85, away: 1.5 };
-const HOLE = { turn: 0.85, y: 0.5 };
+const HOLE = { turn: 0.55, y: 0.55 };
 const LEAKS_FOR = 16;
 /** The same jar from behind. It has a hole, and a hand that has noticed. */
 export const holeInTheJar = scene({

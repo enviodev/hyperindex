@@ -74,6 +74,7 @@ export class WholeGame {
   readonly findings: Finding[] = [];
   /** Shown every state that anybody asks for. */
   onSeen: ((seen: Seen) => void) | null = null;
+  private readonly origin: string;
   private readonly context: BrowserContext;
   private readonly touchscreen: CDPSession;
   private readonly folder: string;
@@ -93,21 +94,30 @@ export class WholeGame {
     writeFileSync(join(folder, "log.txt"), "");
     const context = await browser.newContext({ viewport: size, deviceScaleFactor: sharpness, hasTouch: hand === "touch", isMobile: hand === "touch" });
     const page = await context.newPage();
-    const game = new WholeGame({ page, context, touchscreen: await context.newCDPSession(page), folder, hand, size, drawOneOf });
+    const game = new WholeGame({ origin, page, context, touchscreen: await context.newCDPSession(page), folder, hand, size, drawOneOf });
     game.watch(origin);
     await page.addInitScript(takeOverTheClock, { seed, startsAt: STARTS_AT });
     await page.addInitScript(rememberLettering);
     if (save) await page.addInitScript(({ key, save }) => void (localStorage.getItem(key) ?? localStorage.setItem(key, save)), { key: SAVE_KEY, save: JSON.stringify(save) });
-    const url = new URL(address, origin);
+    await game.goTo(address);
+    return game;
+  }
+  private constructor({ origin, page, context, touchscreen, folder, hand, size, drawOneOf }: { origin: string; page: Page; context: BrowserContext; touchscreen: CDPSession; folder: string; hand: Hand; size: { width: number; height: number }; drawOneOf: number }) {
+    this.origin = origin;
+    [this.page, this.context, this.touchscreen, this.folder, this.hand, this.size, this.drawOneOf] = [page, context, touchscreen, folder, hand, size, drawOneOf];
+  }
+  /** Another address of the game, or the same one again. What the browser keeps, it still has. */
+  async goTo(address: string): Promise<void> {
+    const url = new URL(address, this.origin);
     // The quality is chosen, or it would depend on how fast this machine is. Nothing is asked of a server that isn't there.
     url.searchParams.set("quality", "low");
     url.searchParams.set("recorded", "");
-    await page.goto(url.href);
-    await game.step(0.5);
-    return game;
-  }
-  private constructor({ page, context, touchscreen, folder, hand, size, drawOneOf }: { page: Page; context: BrowserContext; touchscreen: CDPSession; folder: string; hand: Hand; size: { width: number; height: number }; drawOneOf: number }) {
-    [this.page, this.context, this.touchscreen, this.folder, this.hand, this.size, this.drawOneOf] = [page, context, touchscreen, folder, hand, size, drawOneOf];
+    this.log(`goes to ${url.pathname}${url.search}${url.hash}`);
+    // Only a mark that is another one wouldn't open the page again.
+    await this.page.goto("about:blank");
+    this.asked.clear();
+    await this.page.goto(url.href);
+    await this.step(0.5);
   }
   async close(): Promise<void> {
     await this.context.close();
@@ -182,6 +192,8 @@ export class WholeGame {
     const state = await this.page.evaluate(() => ({ second: window.wholeClock.now, probe: window.wholeProbe?.state() ?? null }));
     const nothing: GameState = { place: "first screen", ride: null, hall: null, card: null, things: [], buttons: [], wagon: null, pointedAt: null, held: null, saying: null, said: [], mostVoices: 0, saved: { completed: [], answered: [], cards: [], toys: [], worn: null, byHand: [], finished: false, onTheWay: null }, costs: { drawCalls: 0, triangles: 0, geometries: 0, textures: 0, shaders: 0, megabytes: 0 } };
     const seen = { ...(state.probe ?? nothing), second: round(state.second) };
+    // A page that has been opened again has said nothing yet.
+    if (seen.said.length < this.spoken) this.spoken = 0;
     for (const { who, text } of seen.said.slice(this.spoken)) this.log(`${seen.second} s  ${who}: ${text}`);
     this.spoken = seen.said.length;
     [this.lastSeen, this.lastSecond] = [describe(seen), seen.second];
@@ -200,6 +212,12 @@ export class WholeGame {
     }
     this.log(`${state.second} s  ${what}`);
     return state;
+  }
+
+  /** Megabytes that the page still needs, with everything thrown away that it doesn't. `costs.megabytes` is only roughly right. */
+  async neededMemory(): Promise<number> {
+    await this.touchscreen.send("HeapProfiler.collectGarbage");
+    return round((await this.touchscreen.send("Runtime.getHeapUsage")).usedSize / 1e6);
   }
 
   // ---- Hands ----
@@ -335,14 +353,18 @@ export class WholeGame {
       }),
     );
   }
-  private async shoot(name: string): Promise<string> {
+  /** What there is to see now, without keeping it. */
+  async glimpse(path?: string): Promise<Buffer> {
     // What moved since the last drawn picture is on this one.
     await this.page.evaluate(async (seconds) => {
       window.wholeProbe?.drawOneOf(1);
       await window.wholeClock.step(1, seconds);
     }, PICTURE);
+    return this.page.screenshot({ ...(path && { path }), timeout: 180_000 });
+  }
+  private async shoot(name: string): Promise<string> {
     const path = join(this.folder, `${String(++this.pictures).padStart(2, "0")}-${name.replace(/\W+/g, "-")}.png`);
-    await this.page.screenshot({ path, timeout: 180_000 });
+    await this.glimpse(path);
     return path;
   }
   /** Keeps a picture and tells its path, for `measure` and `difference`. An empty one is a finding. */

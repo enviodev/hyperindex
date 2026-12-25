@@ -199,7 +199,7 @@ export function openProbe(game: unknown, services: Services): void {
       }
       if (one instanceof PaperTags) {
         const { tags, before } = one as unknown as { tags: PaperTag[]; before: { group: THREE.Object3D } };
-        return tags.filter(({ isHidden }) => !isHidden).map(({ text, at: { x, y } }) => buttonAt(text, before.group.localToWorld(new THREE.Vector3(x, y, 0))));
+        return tags.map(({ text, at: { x, y } }) => buttonAt(text, before.group.localToWorld(new THREE.Vector3(x, y, 0))));
       }
       const { hooks, layout, board, isWatched, opened } = one as unknown as { hooks: { mask: { id: string } }[]; layout: { pegs: Spot[]; masks: number }; board: THREE.Object3D; isWatched: boolean; opened: number | null };
       if (!isWatched || opened !== null || one.isBusy) return [];

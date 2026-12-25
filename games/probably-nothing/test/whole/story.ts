@@ -40,6 +40,8 @@ export class Player {
   private wasToldOfVoices = false;
   private readonly noticed: string[] = [];
   private isShining = false;
+  /** So that nobody presses the same thing again before it has done what it does. */
+  private didSomethingAt = -Infinity;
   /** The longest that a rolling wagon had nothing lit and nobody speaking. Told in the log and not a fault: the way itself is what there is to see. */
   longestRollInSilence = 0;
   private rollsInSilenceSince: number | null = null;
@@ -144,6 +146,11 @@ export class Player {
     await game.up();
     await game.step(0.3);
   }
+  /** For `until`: one thing at a time, and time to see what comes of it. */
+  readonly doWhatIsLitNow = async (seen: Seen): Promise<void> => {
+    if (seen.place !== "room" || seen.second - this.didSomethingAt < 1.5) return;
+    if (await this.doWhatIsLit(seen)) this.didSomethingAt = (await this.game.state()).second;
+  };
   private async doWhatIsLit(seen: Seen): Promise<boolean> {
     const lit = seen.things.filter(({ isLit }) => isLit);
     const pieces = lit.filter(({ id }) => /^toy-(contract|event|measure)-/.test(id));
@@ -176,13 +183,12 @@ export class Player {
   }
   /** From the room out of the door, by whatever is lit on the way. */
   async leaveRoom(): Promise<Seen> {
-    let triedAt = -Infinity;
     return this.until("the ride behind the door", ({ place }) => place === "ride", {
       seconds: LIMITS.room,
       meanwhile: async (seen) => {
-        if (seen.place !== "room" || seen.second - triedAt < 1.5) return;
-        if (await this.doWhatIsLit(seen)) triedAt = (await this.game.state()).second;
-        else if (/put me down/.test(seen.saying?.text ?? "") || (seen.things.some(({ id }) => id === "toy-door") && seen.saved.answered.length > seen.saved.completed.length)) await this.pressBeside();
+        await this.doWhatIsLitNow(seen);
+        const isHeldUp = seen.things.some(({ id }) => id === "toy-door");
+        if (isHeldUp && seen.saved.answered.length > seen.saved.completed.length && !seen.saying) await this.pressBeside();
       },
     });
   }

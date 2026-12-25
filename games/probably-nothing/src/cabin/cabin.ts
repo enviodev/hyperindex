@@ -49,7 +49,7 @@ import { TodaysCorner } from "./todays-corner.ts";
 import { ForgottenToys } from "./forgotten-toys.ts";
 import { roomSurprises } from "./room-surprises.ts";
 import type { WoodenIndexer } from "./wooden-indexer.ts";
-import { biscuitTin, ceiling, coats, desk, doorBolt, doorFrame, doorPanel, KEEPSAKES, keepsakeShelf, lining, miningRig, pieceBlock, plateClock, rug, sendButton, shell, slipSpike, SOCK_DRAWER_AT, socketBoard, telephone, toyChest, windowFrame, wordTile } from "./furniture.ts";
+import { biscuitTin, ceiling, coats, desk, doorBolt, doorFrame, doorPanel, type DoorWords, KEEPSAKES, keepsakeShelf, lining, miningRig, pieceBlock, plateClock, rug, sendButton, shell, slipSpike, SOCK_DRAWER_AT, socketBoard, telephone, toyChest, windowFrame, wordTile } from "./furniture.ts";
 
 type RoomThing = "terminal" | "toy" | "today" | "days" | "phone" | "door" | "stove" | "coats" | "tin" | "board" | "window" | "wire" | "clock" | "spike" | "send" | "poster" | "lamp" | "plates" | "plug" | "shelf" | "peg";
 /** Never, if a name is in both: one of the two would answer to a press on the other, and the story would wait for ever. */
@@ -111,6 +111,8 @@ export interface CabinState {
   kept: ReadonlySet<ChapterId>;
   /** One that has just ridden home. */
   fresh: ChapterId | null;
+  /** The next ride. */
+  leadsTo: Chapter | null;
   /** Whose question is to be answered here. */
   asks: Chapter | null;
   /** Rides with a page in the exercise book, and whether the last of them has only just come home. */
@@ -165,13 +167,20 @@ interface Note {
   lifted: number;
 }
 
+/** Where the door goes. */
+function doorWords({ mood, isOver, leadsTo }: CabinState): DoorWords {
+  if (mood === "morning" || !leadsTo) return isOver ? ["WHERE TO?", "look in the book"] : ["OUT", "mind the step"];
+  if (leadsTo.id === "head") return ["NOW", "this way"];
+  if (leadsTo.id === "locks") return ["TONIGHT", "this way"];
+  return [leadsTo.era.match(/\d{4}/)![0], "this way back"];
+}
 /** What the room is furnished with. */
 async function furnish(state: CabinState, { audio, gfx }: Services) {
   const embers = new THREE.MeshBasicMaterial({ color: "#000" });
   const pieces = {
     shell: shell(), ceiling: ceiling(), rug: rug(), window: windowFrame(WINDOW.width, WINDOW.height), desk: desk(DESK), television: television(), radio: radio(), tin: biscuitTin(), telephone: telephone(), rig: miningRig(embers),
     chest: toyChest(), clock: plateClock(), send: sendButton(state.progress < 11), spike: slipSpike(Math.min(16, 5 + state.slips)), coats: coats(), doorFrame: doorFrame(),
-    door: doorPanel(state.mood === "morning" ? state.isOver ? ["WHERE TO?", "look in the book"] : ["OUT", "mind the step"] : ["THE RAILWAY", "this way down"]), sockets: socketBoard(), shelf: keepsakeShelf(state.kept), fresh: state.fresh ? KEEPSAKES[state.fresh]!.make() : null,
+    door: doorPanel(doorWords(state)), sockets: socketBoard(), shelf: keepsakeShelf(state.kept), fresh: state.fresh ? KEEPSAKES[state.fresh]!.make() : null,
     tiles: Promise.all(state.words.map((word, i) => wordTile(word, i))), printerPaint: toySurface("paint", { color: PAINT.green, rough: 0.7 }), card: toyMaterial("card"),
     lamp: place("desk_lamp_arm_01", { scale: 0.85 }), board: place("standing_chalkboard_01", { scale: 1.05 }), boots: place("rubber_boots", { scale: 0.95 }), stool: place("painted_wooden_stool", { height: 0.48 }),
     torch: place("pastic_torch_6v", { scale: 1.72 }), book: ExerciseBook.load(), bolt: doorBolt(), duck: place("rubber_duck_toy", { height: 0.17 }), pillow: place("throw_pillows_01", { height: 0.2 }), hanging: hangingLamp(), shelfBrackets: phoneShelf(),
@@ -362,7 +371,10 @@ export class Cabin implements Place {
       state.hasTodaysBox ? TodaysCorner.load(services) : null,
       state.hasBlanket ? DayBlanket.load(services, async (day) => {
         const isThere = (await events.rideDay?.(day)) ?? false;
-        if (isThere) void cabin!.openDoor();
+        if (isThere) {
+          furniture.door.says([day.slice(0, 4), "this way back"]);
+          void cabin!.openDoor();
+        }
         return isThere;
       }) : null,
       state.hasPhoneBook ? PhoneBook.load(services, (found, run) => events.rideResearch(found, run)) : null,
@@ -642,7 +654,7 @@ export class Cabin implements Place {
     beyond.position.set(0, 1.05, 0.008);
     doorway.add(beyond);
     this.doorHinge.position.set(-0.49, 0, 0.045);
-    this.doorHinge.add(furniture.door);
+    this.doorHinge.add(furniture.door.group);
     doorway.add(this.doorHinge);
     const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.045, 22, 16), this.doorLamp);
     lamp.position.set(0, 2.3, 0.07);
@@ -650,7 +662,7 @@ export class Cabin implements Place {
     doorway.add(lamp, this.doorLight);
     furniture.bolt.position.set(0.44, 1.32, 0.115);
     doorway.add(furniture.bolt);
-    touch("door", furniture.door, 0.62, true);
+    touch("door", furniture.door.group, 0.62, true);
 
     set(growthChart(new Set(state.pages)), HALF - 0.008, 1.34, 0.86, -Math.PI / 2);
 
@@ -966,7 +978,7 @@ export class Cabin implements Place {
   }
   private bringKeepsake(id: ChapterId, object: THREE.Object3D): void {
     const spot = this.furniture.shelf.places.get(id)!;
-    const outline = spot.children[0]!;
+    const label = spot.children[0]!;
     object.position.set(0.16, DESK, -0.52);
     this.scene.add(object);
     const socket: Socket = { id: `shelf-${id}`, on: spot, at: new THREE.Vector3(), accepts: ({ id: held }) => held === `keepsake-${id}` };
@@ -974,7 +986,7 @@ export class Cabin implements Place {
       id: `keepsake-${id}`, verb: "carry", on: this.scene, object, radius: 0.09, enabled: true, mass: 0.2, sockets: [socket],
       onDrop: (landed) => {
         if (!landed) return;
-        outline.visible = false;
+        label.visible = true;
         this.services.audio.clunk(0.5);
         this.onKept?.(id);
       },
@@ -1310,7 +1322,7 @@ export class Cabin implements Place {
     this.packedAway?.update(dt);
     this.doorRattle = Math.max(0, this.doorRattle - dt / 0.5);
     this.doorHinge.rotation.y = approach(this.doorHinge.rotation.y, -this.doorGoal, 2.4, dt);
-    furniture.door.rotation.y = -0.012 * Math.abs(Math.sin(this.doorRattle * 14)) * this.doorRattle;
+    furniture.door.group.rotation.y = -0.012 * Math.abs(Math.sin(this.doorRattle * 14)) * this.doorRattle;
     furniture.bolt.position.x = approach(furniture.bolt.position.x, this.unlocked ? 0.66 : 0.44, 6, dt);
     furniture.coats.plate.rotation.y = approach(furniture.coats.plate.rotation.y, this.plateFlip * Math.PI, 5, dt);
     this.ringIn -= dt;

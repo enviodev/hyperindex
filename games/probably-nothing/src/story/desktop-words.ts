@@ -5,7 +5,7 @@ export const DESKTOP = {
   /** For somebody who has been here. */
   goOn: "GO ON",
   fromTheStart: "From the start",
-  about: "A toy train through real history.",
+  about: "A toy train that goes back in time.",
   promise: "Free. No coins, no wallet, no sign-in, ever.",
   maker: "Made by Envio",
   system: "Envio OS",
@@ -42,7 +42,7 @@ export const SLOW: readonly (readonly [seconds: number, words: string])[] = [
 /** Who has been sent here by a link. Each has a thing of its own beside the button. */
 export type Entrance = "card" | "day" | "today" | "ride";
 export const ENTRANCES: Record<Entrance, { about: string; start?: string; promise?: string }> = {
-  card: { about: "Come in. Your friend's railway fell down." },
+  card: { about: "Come in. Your friend's blanket fort fell down." },
   /** The day goes after it. */
   day: { about: "A real day:" },
   today: { about: "Today's box.", start: "OPEN!", promise: "One question. Three goes." },

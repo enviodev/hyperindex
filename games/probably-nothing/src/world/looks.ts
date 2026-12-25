@@ -608,15 +608,8 @@ const show = (decal: Decal, side?: -1 | 1): Build => (hall) => {
   const { height, ...spot } = hall.showpiece(side);
   const lean = hall.random.range(-0.07, 0.07);
   const size = height * (decalShape(decal) > 2 ? 0.6 : 0.95);
-  if (decal in ON_PAPER) hall.stickOnWall("paper", spot.side, spot.y, spot.into, size * 1.07, { lean, color: "#fff2cf" });
   hall.stickOnWall(decal, spot.side, spot.y, spot.into, size, { lean, layer: 1 });
   for (const corner of [-1, 1]) hall.stickOnWall("tape", spot.side, spot.y + size * 0.47, spot.into + corner * size * decalShape(decal) * 0.42, 0.11, { lean: -corner * spot.side * 0.6, layer: 2 });
-};
-const ON_PAPER: Partial<Record<Decal, true>> = { wizard: true, bearNo: true, bearBlanket: true, nearlyReady: true, panda: true, dinner: true, sitStill: true, mole: true, moleLater: true, needRailway: true };
-/** Straight onto the wall, without paper or tape. */
-const paintOn = (decal: Decal, height: number): Build => (hall) => {
-  const { side, into, y } = hall.showpiece();
-  hall.stickOnWall(decal, side, y, into, height);
 };
 const both = (...builds: readonly Build[]): Build => (hall) => {
   for (const build of builds) build(hall);
@@ -764,7 +757,7 @@ export const STYLES: Record<StyleId, Style> = {
     strings: { colors: WARM_LIGHTS, waiting: 0.1, lit: 0.55 },
     floor: [layFloor("floor"), layFloor("rug", "#9cc3ae", 0.02)],
     track: woodenTrack(CREAM, WOOD),
-    planted: { 2: show("niceIdea"), 3: show("bornIn2009"), 11: show("wizard"), 17: show("fiveEach"), 23: show("pizza"), 26: show("withADog"), 32: show("toastMachine") },
+    planted: { 2: show("niceIdea") },
     events: happens(crossing, doorway, rulerBridge, bookRamp, spill, flags, dominoes),
     shelves: { colors: SHELF_PAINT, spare: 0.12, full: 0.5, junk: TOY_JUNK },
     holes: blocksOut(true),
@@ -783,7 +776,7 @@ export const STYLES: Record<StyleId, Style> = {
     strings: { colors: WARM_LIGHTS, waiting: 0.09, lit: 0.5 },
     floor: [layFloor("floor"), layFloor("rug", "#dc6a5c", 0.02)],
     track: woodenTrack(CREAM),
-    planted: { 10: show("dearAll"), 14: show("codeIsLaw"), 20: show("marbles"), 27: both(show("realOne", -1), show("realOne", 1)) },
+    planted: { 10: show("dearAll"), 27: both(show("realOne", -1), show("realOne", 1)) },
     events: happens(crossing, collapse("clothCorner"), doorway, dominoes, bookRamp, rulerBridge, spill),
     shelves: { colors: [CREAM, NAVY], spare: 0.3, full: 0.7, junk: ["smallBook", "smallBook", "smallBook", "box", "domino"] },
     holes: blocksOut(true),
@@ -811,7 +804,7 @@ export const STYLES: Record<StyleId, Style> = {
     strings: { colors: PARTY_LIGHTS, waiting: 0.12, lit: 0.61 },
     floor: [layFloor("feltFloor", "#8dba76")],
     track: woolTrack(RED, "#b98a5e"),
-    planted: { 6: whitePapers, 9: show("emptyBox"), 15: show("hodl"), 19: show("lemonade"), 31: show("dinner") },
+    planted: { 6: whitePapers, 19: show("lemonade") },
     events: happens(spill, dominoes, flags),
     shelves: { colors: [ORANGE, PINK, YELLOW], spare: 0.25, full: 0.7, junk: ["woolBall", "woolBall", "woolBall", "button", "box"] },
     walls: knitted(["#e8836b", "#f3d9b0", "#6fa8a0", "#f3d9b0", "#f0b45a", "#f3d9b0"]),
@@ -831,7 +824,7 @@ export const STYLES: Record<StyleId, Style> = {
     things: { token: [...FOOD, COINS], eth: FOOD },
     floor: [layFloor("floor"), layFloor("runner", "#fff", 0.02)],
     track: woodenTrack(CREAM, WOOD),
-    planted: { 14: show("moreFish"), 22: keyHooks("keysMinded", true), 30: show("sorryYam") },
+    planted: { 22: keyHooks("keysMinded", true) },
     events: happens(doorway, crossing, spill, bookRamp, flags, rulerBridge),
     shelves: { colors: [RED, GREEN], spare: 0.45, full: 0.9, junk: [...PARCELS, "coin", "marble"] },
     doorAt: doorInPanel,
@@ -852,7 +845,7 @@ export const STYLES: Record<StyleId, Style> = {
     strings: { colors: ["#ffd592", "#ffc56e"], waiting: 0.12, lit: 0.55 },
     floor: [layFloor("floor"), layFloor("rug", "#a9d6c4", 0.02)],
     track: woodenTrack("#e2b86a"),
-    planted: { 8: show("notTheSame"), 10: show("land"), 18: show("wagmi"), 25: show("bearNo"), 32: show("sorryLights") },
+    planted: { 30: show("land") },
     events: happens(doorway, flags, dominoes),
     shelves: { colors: [BUTTER], spare: 0, full: 0.4, junk: TOY_JUNK },
     walls: curtains(["#f398a8", "#f7b0b8", "#fbdcc0"]),
@@ -894,7 +887,7 @@ export const STYLES: Record<StyleId, Style> = {
     strings: { colors: ["#cfe0ff", "#ffffff", "#ffb45e", "#a9c8ff"], waiting: 0.11, lit: 0.55 },
     floor: [layFloor("feltFloor", "#cfd8e6")],
     track: woodenTrack("#dfe6f2", "#b9c8e0"),
-    planted: { 6: show("nearlyReady"), 14: show("soon"), 27: show("panda"), 32: show("nothingToDo"), 34: show("byHand") },
+    planted: { 14: show("soon"), 32: show("nothingToDo") },
     events: happens(flags, dominoes),
     shelves: { colors: [CREAM, "#8fa6df"], spare: 0.3, full: 0.6, junk: ["woolBall", "box", "parcel", "marble"] },
     walls: knitted(["#8fa6df", "#b3bff0", "#f5c7d6", "#eef3ff"]),
@@ -915,7 +908,7 @@ export const STYLES: Record<StyleId, Style> = {
     floor: [layFloor("floor", "#f3e6cf"), layFloor("rug", "#8fb0dc", 0.02)],
     track: woodenTrack(CREAM, WOOD),
     quietFrom: 25,
-    planted: { 8: show("fine"), 13: show("finer"), 16: show("frog"), 20: show("finest"), 30: keyHooks("screwHoles", false), 36: show("bearBlanket") },
+    planted: { 8: show("fine"), 13: show("finer"), 20: show("finest"), 30: keyHooks("screwHoles", false) },
     events: (hall) => {
       if (hall.site.index % 2 && !hall.site.claimed) makeBelieveBank(hall);
       happens(doorway, spill, collapse("clothCorner"))(hall);
@@ -938,7 +931,7 @@ export const STYLES: Record<StyleId, Style> = {
     strings: { colors: ["#ffe6b8", "#ffd592"], waiting: 0.07, lit: 0.44 },
     floor: [layFloor("floor"), layFloor("rug", "#5fb0a0", 0.02)],
     track: woodenTrack(CREAM),
-    planted: { 9: show("refunds"), 17: show("steady"), 21: show("oneInOneOut"), 28: show("sitStill") },
+    planted: { 7: show("oneInOneOut"), 12: show("refunds"), 17: show("steady") },
     events: happens(doorway, bookRamp, dominoes, spill),
     shelves: { colors: [NAVY, "#d9a441"], spare: 0.35, full: 0.7, junk: ["box", "smallBook", "coin", "coin", "parcel"] },
     holes: both(blocksOut(true), oneForTheSun),
@@ -960,7 +953,6 @@ export const STYLES: Record<StyleId, Style> = {
     floor: [layFloor("paperFloor", (hall) => mix("#b9b6f2", "#eab8dc", hall.site.along))],
     track: woodenTrack("#e9dcc0"),
     quietFrom: 28,
-    planted: { 5: show("outLoud"), 19: show("outLoudTicked"), 25: both(show("needDoor", -1), show("robbedThroughIt", 1)) },
     events: happens(flags, spill, dominoes),
     shelves: { colors: ["#e0708a", "#f3d9b0"], spare: 0.1, full: 0.4, junk: ["box", "smallBook", "marble"] },
     entranceDepth: 0.05,
@@ -981,7 +973,7 @@ export const STYLES: Record<StyleId, Style> = {
     strings: { colors: PARTY_LIGHTS, waiting: 0.12, lit: 0.55 },
     floor: [layFloor("floor")],
     track: woodenTrack(WOOD),
-    planted: { 8: show("dontLean"), 15: show("mole"), 22: show("needRailway"), 25: show("nicerBox"), 30: show("moleLater"), 34: show("perCrumb"), 36: show("nearlyAlways") },
+    planted: { 25: show("nicerBox"), 34: show("perCrumb") },
     events: happens(rulerBridge, bookRamp, spill, crossing, flags, doorway),
     shelves: { colors: [WOOD, ORANGE], spare: 0.15, full: 0.6, junk: [...PARCELS, "crayon", "crayon"] },
     holes: blocksOut(true),
@@ -1000,7 +992,7 @@ export const STYLES: Record<StyleId, Style> = {
     strings: { colors: ["#ff8f6b", "#ffb45e", "#ffd592"], waiting: 0.07, lit: 0.66 },
     floor: [layFloor("floor"), layFloor("rug", PERIWINKLE, 0.02)],
     track: woodenTrack("#d8c3a0"),
-    planted: { 4: show("allFine"), 12: both(show("shutTheDoor"), show("openTheDoor"), show("askTheDuck")), 14: show("bringYourWords"), 20: show("openSlowly"), 33: paintOn("wagmiByHand", 0.8) },
+    planted: { 4: show("allFine") },
     events: happens(collapse("quiltCorner"), collapse("clothCorner"), doorway, crossing, spill),
     shelves: { colors: [RED, PERIWINKLE], spare: 0.3, full: 0.6, junk: [...TOY_JUNK, "coin"] },
     holes: blocksOut(true),

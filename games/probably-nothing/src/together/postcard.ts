@@ -105,7 +105,7 @@ const DRAWINGS: Record<Exclude<Keepsake, "nothing">, (crayon: Crayon, x: number,
   },
 };
 
-/** What the wagon shines, and the lamps of the others on the railway, further in. */
+/** What the wagon shines, and the lamps of the others on the line, further in. */
 const LAMPS = { own: "#ffd08a", others: ["#f7a8b8", "#9fd6ff", "#b7e3a1", "#ffcf4d", "#d9b8ff"] };
 /** A tunnel with a lamp shining into it, and whatever was found. */
 function drawTunnel(canvas: HTMLCanvasElement, seed: number, keepsake: Keepsake): void {
@@ -272,7 +272,7 @@ export async function drawPostcard({ words, address }: { words: PostcardWords; a
 }
 
 /** Where the words of the cover go. */
-const COVER = { left: 664, title: 250, about: { y: 434, size: 32, lines: ["A toy railway through things that people", "really did. Bring a lamp. You don't need", "to know anything."] }, small: { y: 584, size: 21 }, stamp: { x: 1050, y: 36 } };
+const COVER = { left: 664, title: 250, about: { y: 434, size: 32, lines: ["A toy train through things that people", "really did. Bring a lamp. You don't need", "to know anything."] }, small: { y: 584, size: 21 }, stamp: { x: 1050, y: 36 } };
 
 /** The picture of the page itself, for links to the game. */
 export async function drawCover(): Promise<HTMLCanvasElement> {

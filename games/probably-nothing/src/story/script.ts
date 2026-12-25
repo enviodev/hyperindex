@@ -24,7 +24,7 @@ export interface ChapterStory {
   right: Line[];
   ride: RideLines[];
 }
-/** On the rails. `hall` is counted from the first. */
+/** On the way. `hall` is counted from the first. */
 export interface RideLines {
   hall: number;
   lines: Line[];
@@ -47,13 +47,16 @@ export const FIRST_CALL: { hello: Line[]; notebook: Line[]; way: Line[] } = {
   hello: [["quorum", "Hello! I'm Quorum. I ask people questions. Nobody ever says yes."]],
   notebook: [["quorum", "This notebook says who paid whom. Everybody has a copy. Try to rub something out."]],
   way: [
-    ["quorum", "The rest of it is down that railway. Would you go and read it?"],
+    ["quorum", "The rest of it is through that door, in the past. Would you go and read it?"],
     ["gm9", "Through the door. Then point the lamp at things."],
   ],
 };
 export const FIRST_SLIP: Line[] = [["gm9", "\"Did it arrive?\" It's not for us. That goes on the spike."]];
 
 const NOTHING: ChapterStory = { debrief: [], briefing: [], wrong: {}, right: [], ride: [] };
+
+/** What somebody has to be told who has never held the lamp. */
+export const LAMP_LESSON: Line = ["gm9", "Hold the light on a thing in here to read it."];
 
 export const STORY: Record<ChapterId, ChapterStory> = {
   dyor: {
@@ -68,15 +71,15 @@ export const STORY: Record<ChapterId, ChapterStory> = {
   genesis: {
     ...NOTHING,
     ride: [
-      { hall: 0, lines: [["gm9", "Hold the light on a thing. Its little lamp comes on. Then you've read it."]] },
-      { hall: 2, lines: [["gm9", "This is August 2015. Every hall is one box of things people did."]] },
-      { hall: 6, lines: [["gm9", "There's a suitcase in here. It's the first payment anybody ever made here."]] },
-      { hall: 10, lines: [["gm9", "At home it's the year 2140. In here it's still 2015."]] },
-      { hall: 14, lines: [["gm9", "Somebody puts up little notes here. I don't know who."]] },
-      { hall: 19, lines: [["gm9", "Whoever makes a box gets paid. In here, the pay is a gnome."]] },
+      { hall: 0, lines: [["gm9", "At home it's 2140. Hold on. We're going back."]] },
+      { hall: 3, about: "scene", lines: [["gm9", "Ten thousand coins for two pizzas. It was the first thing anybody bought with them."]] },
+      { hall: 5, about: "scene", lines: [["gm9", "This computer makes coins at home. It also fries eggs."]] },
+      { hall: 7, about: "lamp", lines: [["gm9", "August 2015. A new notebook."], LAMP_LESSON] },
+      { hall: 19, about: "reward", lines: [["gm9", "Whoever makes a box gets paid. In here, the pay is a gnome."]] },
+      { hall: 27, about: "scene", lines: [["gm9", "The computers have moved to the shed. The house can still hear them."]] },
       { hall: 30, lines: [["gm9", "In a hurry? Pull the lever with the hare."]] },
       { hall: 35, lines: [["gm9", "There's a brass plate at the end, with a word on it. Light it."]] },
-      { hall: 38, lines: [["gm9", "That was eleven minutes in August 2015. There are twenty-six million more halls."]] },
+      { hall: 38, lines: [["gm9", "That was eleven minutes in August 2015. There are twenty-six million more boxes."]] },
     ],
   },
 
@@ -100,11 +103,12 @@ export const STORY: Record<ChapterId, ChapterStory> = {
       ["gm9", "{answer} votes. Quorum is asking something, too: may everybody read the notebook? Nobody has said yes."],
     ],
     ride: [
-      { hall: 1, lines: [["gm9", "July 2016. The club has been robbed. There was a mistake in its rules."]] },
-      { hall: 6, lines: [["quorum", "Some strangers took the rest of the money, to keep it safe. Then they gave it back."]] },
-      { hall: 15, lines: [["gm9", "Should they undo the robbery? They asked everybody. Hardly anybody answered."]] },
-      { hall: 27, lines: [["gm9", "Not everybody agreed. So now there are two railways."]] },
-      { hall: 32, lines: [["gm9", "That was the robbery. On this railway, the money went back."]] },
+      { hall: 3, about: "scene", lines: [["gm9", "April 2016. Everybody puts coins in one jar. Nobody is in charge of it."]] },
+      { hall: 8, about: "scene", lines: [["gm9", "It had a hole in the back. Somebody asked it for coins, again and again."]] },
+      { hall: 14, about: "scene", lines: [["gm9", "Strangers took the rest out, to keep it safe. They gave it back."]] },
+      { hall: 18, lines: [["gm9", "Should they undo the robbery? They asked everybody. Hardly anybody answered."]] },
+      { hall: 27, lines: [["gm9", "Not everybody agreed. So now there are two notebooks. Both go on."]] },
+      { hall: 34, about: "scene", lines: [["gm9", "And the money went back."]] },
     ],
   },
 
@@ -123,10 +127,13 @@ export const STORY: Record<ChapterId, ChapterStory> = {
       ["gm9", "The door's open. Mind the cats."],
     ],
     ride: [
-      { hall: 1, lines: [["gm9", "December 2017. There are cats on the line. Shine the light on one, and it moves."]] },
-      { hall: 8, lines: [["gm9", "A yellow sign means it didn't work. You pay for it all the same."]] },
-      { hall: 16, lines: [["serpent", "psst. buy a cat. cats only go up"], ["gm9", "That's ser_pent. He sells things. You don't have to buy any."]] },
-      { hall: 32, lines: [["gm9", "The newspapers said cartoon cats had got the whole line stuck. A quarter of every box was cats."]] },
+      { hall: 2, about: "scene", lines: [["gm9", "December 2017. Two cartoon cats. It's only a game."]] },
+      { hall: 6, lines: [["gm9", "There are more of them each time I look."]] },
+      { hall: 8, about: "failed", lines: [["gm9", "A yellow sign means it didn't work. You pay for it all the same."]] },
+      { hall: 10, lines: [["serpent", "psst. buy a cat. cats only go up"], ["gm9", "That's ser_pent. He sells things. You don't have to buy any."]] },
+      { hall: 15, about: "scene", lines: [["gm9", "He only wants to send some money. The cats were here first."]] },
+      { hall: 32, lines: [["gm9", "The newspapers wrote about it. A quarter of every box was cats."]] },
+      { hall: 38, about: "scene", lines: [["gm9", "Now it's quiet. Somebody has drawn a second window, for next time."]] },
     ],
   },
 
@@ -147,11 +154,12 @@ export const STORY: Record<ChapterId, ChapterStory> = {
       ["gm9", "{answer} times. The second time broke it. One of the makers wrote to everybody and said sorry."],
     ],
     ride: [
-      { hall: 1, lines: [["gm9", "August 2020. Everything here is food. The lemons hold up the roof."]] },
-      { hall: 9, lines: [["serpent", "that one pays forty thousand percent. a year"], ["gm9", "If something pays you that much, ask who is paying."]] },
-      { hall: 19, lines: [["gm9", "There's no bank here. Strangers lend to strangers. A lot of it still works."]] },
-      { hall: 28, lines: [["gm9", "That's the yam. It changes size when you look away."]] },
-      { hall: 39, lines: [["gm9", "That was one summer. So many coins were named after food."]] },
+      { hall: 3, about: "scene", lines: [["gm9", "August 2020. Everybody plants money. It's all named after food."]] },
+      { hall: 6, lines: [["serpent", "that one pays forty thousand percent. a year"], ["gm9", "If something pays you that much, ask who is paying."]] },
+      { hall: 20, about: "scene", lines: [["gm9", "Somebody has just made this yam. Right here, in this very box."]] },
+      { hall: 26, lines: [["gm9", "There's no bank here. Strangers lend to strangers. A lot of it still works."]] },
+      { hall: 35, about: "scene", lines: [["gm9", "By the next night it was far too big. They stayed up to save it."]] },
+      { hall: 40, about: "scene", lines: [["gm9", "They said sorry to everybody. Then somebody made a noodle."]] },
     ],
   },
 
@@ -173,10 +181,14 @@ export const STORY: Record<ChapterId, ChapterStory> = {
       ["gm9", "What you built is real. Open its little door, and you can take it home."],
     ],
     ride: [
-      { hall: 1, lines: [["gm9", "May 2022. This is the picture shop. Every picture is one of a kind, and there are ten thousand of them."]] },
-      { hall: 9, lines: [["gm9", "That hiss is the price going up. The more people push, the more you pay."]] },
+      { hall: 2, about: "scene", lines: [["gm9", "Somebody sent him half of all the dog coins. He hadn't asked."]] },
+      { hall: 4, about: "scene", lines: [["gm9", "He gave many of them away, to help hospitals. The dogs look proud."]] },
+      { hall: 6, about: "scene", lines: [["gm9", "People swapped their own faces for a monkey. They could still recognise each other. Nearly."]] },
+      { hall: 9, about: "scene", lines: [["gm9", "This very minute they open the door to sell land. Everybody pushes, so it costs more."]] },
       { hall: 27, lines: [["gm9", "Somebody drew all of these. A few of them paid the rent with it."]] },
-      { hall: 38, lines: [["gm9", "Everybody pushed at once. A place in a box costs fifty times more now than when we came in."]] },
+      { hall: 30, about: "scene", lines: [["gm9", "Here is his land. The game around it isn't made yet."]] },
+      { hall: 34, lines: [["gm9", "Everybody pushed at once. A place in a box costs nearly twenty times more than at the door."]] },
+      { hall: 36, about: "scene", lines: [["gm9", "It wants to give you money. All you have to do is sign. So don't."]] },
     ],
   },
 
@@ -200,10 +212,11 @@ export const STORY: Record<ChapterId, ChapterStory> = {
       ["gm9", "I haven't got anything clever to say about it."],
     ],
     ride: [
-      { hall: 1, lines: [["gm9", "10 May 2022. The dials show what one of those dollars was worth. They should all say one."]] },
-      { hall: 12, lines: [["gm9", "About forty billion dollars was lost. The biggest savers left first. The small ones put more in."]] },
-      { hall: 19, lines: [["gm9", "Some of this may have been for school, or for a roof."]] },
-      { hall: 30, lines: [["gm9", "That week, strangers who had lost money asked each other: are you all right?"]] },
+      { hall: 4, about: "scene", lines: [["gm9", "This is for the roof. They said this dollar always stays a dollar."]] },
+      { hall: 7, lines: [["gm9", "10 May 2022. The dials show what one of those dollars was worth."]] },
+      { hall: 13, about: "scene", lines: [["gm9", "Tonight it didn't."]] },
+      { hall: 30, about: "scene", lines: [["gm9", "Everybody wanted out, through one small door."]] },
+      { hall: 38, about: "scene", lines: [["gm9", "People who had lost money asked each other: are you all right?"]] },
     ],
   },
 
@@ -214,7 +227,7 @@ export const STORY: Record<ChapterId, ChapterStory> = {
     ],
     briefing: [
       ["rig", "I'm Rig. I had forty machines in a shed. They made coins. I miss the noise."],
-      ["quorum", "The new engine hardly uses any power."],
+      ["quorum", "The new way hardly uses any power."],
       ["quorum", "People leave a deposit to run it. How many deposits?"],
     ],
     wrong: {
@@ -229,10 +242,12 @@ export const STORY: Record<ChapterId, ChapterStory> = {
     ride: [
       { hall: 1, lines: [["gm9", "September 2022. All these machines are guessing one number. The first one right gets paid."]] },
       { hall: 7, lines: [["rig", "Hear that? Most beautiful sound there is."]] },
-      { hall: 17, lines: [["rig", "Seven more halls. Then listen."]] },
-      { hall: 27, lines: [["rig", "Quiet, isn't it."], ["gm9", "They changed the engine while the train was moving. Nobody had to get off."]] },
-      { hall: 34, lines: [["rig", "It worked, and nobody clapped. So I'm clapping."]] },
+      { hall: 16, about: "scene", lines: [["gm9", "You leave a big coin, and you may keep watch. Cheat, and it's gone."]] },
+      { hall: 19, lines: [["rig", "Five more halls. Then listen."]] },
+      { hall: 25, lines: [["rig", "Quiet, isn't it."]] },
+      { hall: 27, about: "scene", lines: [["gm9", "They changed it while it was running. Now they're holding their breath."]] },
       { hall: 39, lines: [["rig", "Hang on. One's still running. Down there."], ["gm9", "Is that one of yours?"], ["rig", "No. Mine are all off."]] },
+      { hall: 40, about: "scene", lines: [["rig", "They're all cheering. I'll clap for the old ones."]] },
     ],
   },
 
@@ -253,12 +268,15 @@ export const STORY: Record<ChapterId, ChapterStory> = {
       ["max", "Is my friend in there? No. He's still waiting."],
     ],
     ride: [
-      { hall: 0, lines: [["gm9", "8 November 2022. The bell rings when somebody gets their money back. Every ring is real."]] },
+      { hall: 1, about: "scene", lines: [["gm9", "Tokyo, 2014. The shop is shut, and his money is inside."]] },
+      { hall: 4, about: "scene", lines: [["gm9", "Years later, another shop. You give them your duck. You get a ticket."]] },
+      { hall: 6, lines: [["gm9", "8 November 2022. The bell rings when somebody gets their money back. Every ring is real."]] },
       { hall: 9, lines: [["gm9", "Yesterday the shop put up a note: everything is fine. Tonight it takes the note down."]] },
       // The last stroke is in hall 24.
       { hall: 29, lines: [["gm9", "The bell has stopped."]] },
       { hall: 34, lines: [["gm9", "People were still sending money in. The shop was still taking it."]] },
-      { hall: 40, lines: [["gm9", "Anybody could have seen the bell stop. It was written down here, that same minute."]] },
+      { hall: 38, lines: [["gm9", "Anybody could have seen the bell stop. It was written down here, that same minute."]] },
+      { hall: 41, about: "scene", lines: [["gm9", "Some got it back, two years later. Others are still waiting."]] },
     ],
   },
 
@@ -281,10 +299,13 @@ export const STORY: Record<ChapterId, ChapterStory> = {
       ["gm9", "{answer}! All in one day, through one small door."],
     ],
     ride: [
-      { hall: 1, lines: [["gm9", "Saturday, 11 March 2023. The dials show what a digital dollar sold for. It should be one."]] },
-      { hall: 11, lines: [["gm9", "Somebody swapped two million dollars and got five cents. The shop sent them the wrong way."]] },
-      { hall: 35, lines: [["gm9", "It was the bank that broke. Nobody could look inside the bank."]] },
-      { hall: 40, lines: [["quorum", "One careful person could look after all of this. I only mention it."]] },
+      { hall: 4, about: "scene", lines: [["gm9", "Friday. The bank is shut. It opens again on Monday."]] },
+      { hall: 6, lines: [["gm9", "Saturday, 11 March 2023. The dials show what a digital dollar sold for. It should be one."]] },
+      { hall: 8, about: "scene", lines: [["gm9", "For every blue coin there's a real dollar. Some of them are in that bank."]] },
+      { hall: 30, lines: [["gm9", "It was the bank that broke. Nobody could look inside the bank."]] },
+      { hall: 34, about: "scene", lines: [["gm9", "Sunday. The radio says that everybody will get their money."]] },
+      { hall: 37, lines: [["quorum", "One careful person could look after all of this. I only mention it."]] },
+      { hall: 41, about: "scene", lines: [["gm9", "Monday. The bank opens. You can put your umbrella away."]] },
     ],
   },
 
@@ -309,13 +330,15 @@ export const STORY: Record<ChapterId, ChapterStory> = {
       ["quorum", "What? I can't hear you. Goodbye!"],
     ],
     ride: [
-      { hall: 1, lines: [["gm9", "July 2023. Look for the letters. You can't open them."]] },
+      { hall: 3, about: "scene", lines: [["gm9", "July 2023. All the letterboxes are glass. Everybody can see what you were paid."]] },
+      { hall: 6, lines: [["gm9", "Some of these letters are sealed. You can't open them."]] },
       { hall: 8, lines: [["gm9", "Those lamps are on. I didn't put them on. Did you?"]] },
       { hall: 16, lines: [["gm9", "They're the wrong colour. Ours are warm."]] },
-      { hall: 21, lines: [["gm9", "I always said that nobody reads this place. I never checked."]] },
+      { hall: 19, about: "scene", lines: [["gm9", "Today they announced this shop. Say who lives where, and you get a sweet."]] },
+      { hall: 22, lines: [["gm9", "I always said that nobody reads this place. I never checked."]] },
       { hall: 27, lines: [["gm9", "When you sign something, everybody sees your lock. No computer could make the key from it."]] },
-      { hall: 34, lines: [["gm9", "No ordinary computer."]] },
-      { hall: 38, lines: [["gm9", "Something's breathing. It's probably nothing. Stay close to the lamp."]] },
+      { hall: 33, lines: [["gm9", "No ordinary computer."]] },
+      { hall: 36, about: "scene", lines: [["gm9", "Something's breathing. It's probably nothing. Stay close to the lamp."]] },
     ],
   },
 
@@ -338,10 +361,13 @@ export const STORY: Record<ChapterId, ChapterStory> = {
       ["gm9", "I keep looking at it."],
     ],
     ride: [
-      { hall: 1, lines: [["gm9", "This is now. These halls are only minutes old. You can smell the glue."]] },
-      { hall: 11, lines: [["gm9", "Most of these coins are the same one. It stands for a dollar."]] },
+      { hall: 1, lines: [["gm9", "This is now. These boxes are only minutes old. You can smell the glue."]] },
+      { hall: 3, about: "scene", lines: [["gm9", "The fair is over. Somebody has to sweep up the jokes."]] },
+      { hall: 6, lines: [["gm9", "These shops are real, and open today. Take something out and have a look."]] },
+      { hall: 14, about: "scene", lines: [["gm9", "She paid with a digital dollar. Nobody even looked."]] },
       { hall: 20, lines: [["limiter", "Too many questions."], ["gm9", "We haven't asked for anything yet."], ["limiter", "I could tell you were going to."]] },
       { hall: 27, lines: [["limiter", "Your call is important. You are number eight billion and one."]] },
+      { hall: 29, about: "scene", lines: [["gm9", "Serious papers, in the very same boxes. She has brought a plant."]] },
       { hall: 33, lines: [["limiter", "Please prove that you are human."], ["gm9", "They've got a lamp and a duck. What do you think?"], ["limiter", "..."]] },
     ],
   },
@@ -363,17 +389,21 @@ export const STORY: Record<ChapterId, ChapterStory> = {
     ],
     ride: [
       { hall: 0, lines: [["gm9", "Quorum is coming. Light a door before he gets there. Then they know."]] },
+      { hall: 6, about: "scene", lines: [["gm9", "The makers want it to go on without them. So they practise leaving."]] },
+      { hall: 10, about: "scene", lines: [["gm9", "He says it's a new lock. She shuts the old one."]] },
       { hall: 12, lines: [["gm9", "We're losing. He's quicker than us."]] },
+      { hall: 14, about: "scene", lines: [["gm9", "Some coins from that old jar were left. Now they pay for locks."]] },
       { hall: 22, lines: [["max", "I found the door. There's so many of you."], ["serpent", "i brought four hundred people. i didn't even charge them"]] },
-      { hall: 27, lines: [["gm9", "Good morning. Good morning. There's no end of you!"]] },
+      { hall: 26, about: "scene", lines: [["gm9", "She has a new lock now. So she can help the next one."]] },
+      { hall: 28, lines: [["gm9", "Good morning. Good morning. There's no end of you!"]] },
       { hall: 33, lines: [["gm9", "He's stopped. He was quicker than any of us. He wasn't quicker than all of us."]] },
     ],
   },
 };
 
-/** Said at the points, when the line forks. */
+/** Said where one notebook becomes two. */
 export const FORK = {
-  ask: [["gm9", "The line splits here. We're going to undo the robbery. If you don't want that, light the lever."]] as Line[],
+  ask: [["gm9", "They want to rub out the robbery. If you don't, light the man on the right."]] as Line[],
   classic: [
     ["gentleman", "Good evening. We changed nothing."],
     ["gm9", "How many of you are there?"],
@@ -530,8 +560,11 @@ export const MORNING: { room: Line[]; call: Line[]; vote: Line[]; lift: Line[]; 
     send: [["gm9", "The red button on the desk. It says send."], ["gm9", "Press it. Tell her it arrived."]],
   },
   ride: [
-    { hall: 1, lines: [["gm9", "It's sunny in here! It's never been sunny in here."]] },
-    { hall: 5, lines: [["gm9", "Look, two mugs. Somebody else is up."]] },
+    { hall: 2, about: "scene", lines: [["gm9", "The quiet winter of 2019. One of them gave a stranger a little money, to pass on."]] },
+    { hall: 6, about: "scene", lines: [["gm9", "It went through 278 hands, in 56 countries."]] },
+    { hall: 9, about: "scene", lines: [["gm9", "At the end it bought food for people who needed it."]] },
+    { hall: 11, lines: [["gm9", "It's sunny in here! It's never been sunny in here."]] },
+    { hall: 13, lines: [["gm9", "Look, two mugs. Somebody else is up."]] },
     { hall: 17, lines: [["gm9", "Can anybody else smell toast?"]] },
   ],
   outside: {
@@ -628,6 +661,7 @@ export const LOOK: Record<string, { from: number; line: Line }[]> = {
 
 export const BARKS: Record<string, Line[]> = {
   flat: [["gm9", "The lamp's tired. Read something, and it wakes up."]],
+  firstPayment: [["gm9", "That's the first payment in it. It was for almost nothing."]],
   approval: [["gm9", "Somebody told a machine: take as much as you like. That's never a good idea."]],
   deploy: [["gm9", "A new machine, just out of the box. Nobody has checked it."]],
   tug: [["gm9", "You can't take that. You can only look."]],

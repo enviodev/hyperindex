@@ -36,11 +36,12 @@ abstract class GrownUps extends Sight {
   }
 }
 
-/** The coin that had a nightcap has a bowler now, and a box with a cushion. Two gentlemen bow to it, one after the other. */
+/** The coin that had a nightcap has a bowler now, and a box with a cushion. One gentleman bows to it, again and again. */
 export class NicerBox extends GrownUps {
   protected readonly still = 2.2;
   private readonly lid: THREE.Group;
   private readonly coin: THREE.Group;
+  private readonly side: number;
   static async load(host: SightHost, spot: Spot): Promise<Sight> {
     const [people, box, lid, prized, hat] = await Promise.all([GrownUps.gather(host), jewelBox(), jewelLid(), coin("bitcoin", 0.3), bowlerForACoin()]);
     return new NicerBox(host, spot, people, { box, lid, prized, hat });
@@ -50,7 +51,7 @@ export class NicerBox extends GrownUps {
     hat.position.y = 0.255;
     prized.add(hat);
     lid.position.set(0, 0.98, -0.3);
-    [this.lid, this.coin] = [lid, prized];
+    [this.lid, this.coin, this.side] = [lid, prized, spot.side];
     this.show(box, lid, prized);
   }
   protected pose(time: number): void {
@@ -59,10 +60,8 @@ export class NicerBox extends GrownUps {
     // It lets itself be looked at from both sides.
     this.coin.rotation.set(-0.1, Math.sin(time * 1.1) * 0.45, 0);
     this.people.begin();
-    for (const side of [-1, 1]) {
-      const bows = sway(time + (side > 0 ? 1.7 : 0), 3.4) ** 2;
-      this.person(side + 1, { x: side * 0.68, z: 0.42, size: 0.95, turn: -side * 1.75, tilt: bows * 0.42, looks: side * 0.5 * (1 - bows), nods: bows * 0.25 });
-    }
+    const bows = sway(time, 3.4) ** 2;
+    this.person(0, { x: -this.side * 0.72, z: 0.42, size: 1.1, turn: this.side * 1.6, tilt: bows * 0.5, looks: -this.side * 0.5 * (1 - bows), nods: bows * 0.25 });
     this.people.end();
   }
 }
@@ -81,15 +80,14 @@ function bowlerForACoin(): Promise<THREE.Group> {
 }
 
 const CARPET = { from: -4.6, to: 3.4, width: 0.86, thick: 0.02 };
-/** Seconds it takes them, and then they stand there, and are very pleased. */
+/** Seconds it takes him, and then he stands there, and is very pleased. */
 const WALK = { from: 0.4, to: 6.4 };
 const REEL = { full: 0.27, empty: 0.11 };
-/** The carpet unrolls before two gentlemen, who carry the smallest and dullest paper there is on a cushion. Everybody nods. */
+/** The carpet unrolls before a gentleman, who carries the smallest and dullest paper there is on a cushion. */
 export class BondOnACushion extends GrownUps {
   protected readonly still = 4.6;
   private readonly carpet: THREE.Group;
   private readonly reel: THREE.Group;
-  private readonly side: number;
   private readonly at = new THREE.Matrix4();
   static async load(host: SightHost, spot: Spot): Promise<Sight> {
     const { width, thick } = CARPET;
@@ -102,11 +100,11 @@ export class BondOnACushion extends GrownUps {
   }
   private constructor(host: SightHost, spot: Spot, people: People, carpet: THREE.Group, reel: THREE.Group) {
     super(host, { ...spot, into: 7, x: 1.5, turn: 0 }, people);
-    [this.carpet, this.reel, this.side] = [carpet, reel, spot.side];
+    [this.carpet, this.reel] = [carpet, reel];
     this.show(carpet, reel);
   }
   protected pose(time: number): void {
-    const { people, side } = this;
+    const { people } = this;
     const share = clamp((time - WALK.from) / (WALK.to - WALK.from), 0, 1);
     const end = CARPET.from + 2.4 + (CARPET.to - CARPET.from - 2.4) * share;
     this.carpet.position.z = CARPET.from;
@@ -118,17 +116,9 @@ export class BondOnACushion extends GrownUps {
     const isWalking = share > 0 && share < 1 ? 1 : 0;
     const front = end - 0.75;
     people.begin();
-    // Side by side, with what matters before them.
-    for (const [i, x] of [-0.23, 0.23].entries()) {
-      const step = time * 7 + i * Math.PI;
-      this.person(i, { x, y: CARPET.thick + Math.abs(Math.sin(step)) * 0.05 * isWalking, z: front - 0.42, size: 1, turn: 0, lean: Math.sin(step) * 0.05 * isWalking, looks: -Math.sign(x) * 0.25, nods: 0.16 });
-    }
-    people.wear("bond", posed(this.at, 0, 0.5 + Math.sin(time * 7) * 0.012 * isWalking, front, { size: 1.5 }));
-    // Along the wall, each as it comes by.
-    for (const [i, z] of [-0.9, 0.6, 2.1].entries()) {
-      const near = Math.max(0, 1 - Math.abs(front - 0.3 - z) / 1.1);
-      this.person(i + 2, { x: side * 0.82, z, size: 0.86, turn: -side * 1.1, tilt: near * 0.4, nods: near * 0.35 });
-    }
+    const step = time * 7;
+    this.person(1, { x: 0, y: CARPET.thick + Math.abs(Math.sin(step)) * 0.05 * isWalking, z: front - 0.42, size: 1.15, turn: 0, lean: Math.sin(step) * 0.05 * isWalking, nods: 0.16 });
+    people.wear("bond", posed(this.at, 0, 0.5 + Math.sin(step) * 0.012 * isWalking, front, { size: 1.5 }));
     people.end();
   }
 }

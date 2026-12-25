@@ -79,7 +79,7 @@ export const PAGES: Partial<Record<PageId, Page>> = {
   // indexers.json, merge-100: up to the last block before the Merge. The box is the first one after it.
   merge: {
     title: "The day the hamsters lay down",
-    so: "So they changed the engine while it moved. Nobody got off.",
+    so: "So they changed what feeds the lamp. It never went out.",
     word: "proof of stake",
     wordMeans: "You leave some coins as a promise to be good. If you cheat, you lose some.",
     fact: "By 15 September 2022, people had left 435,746 deposits.",
@@ -121,13 +121,13 @@ export const PAGES: Partial<Record<PageId, Page>> = {
     fact: "On 24 December 2026 one read 14 million boxes in 29 seconds.",
     box: 26_690_000,
   },
-  // pieces.json, merge-100-lamps: 50 rows, and their `blocks` add up to 6,501. The ride itself is on a railway that one company runs, so it's no example.
+  // pieces.json, merge-100-lamps: 50 rows, and their `blocks` add up to 6,501. The ride itself is on a chain that one company runs, so it's no example.
   locks: {
     title: "Toot",
     so: "So with nobody in charge, you ask everybody. And they came.",
     word: "decentralised",
     wordMeans: "Nobody is in charge, so everybody helps.",
-    fact: "In September 2022, 50 different addresses made the last 6,501 boxes of the old engine. Nobody was in charge.",
+    fact: "In September 2022, 50 different addresses made the last 6,501 boxes of the old way. Nobody was in charge.",
     box: 15_537_393,
   },
   // level-head.json: boxes are counted from zero, and this is the last one on the ride, at 12:15:35 UTC.
@@ -136,7 +136,7 @@ export const PAGES: Partial<Record<PageId, Page>> = {
     so: "So the next box is empty until somebody does something. Anybody can.",
     word: "permissionless",
     wordMeans: "You don't have to ask anybody first. You can just join in.",
-    fact: "On 24 December 2026 this railway had 26,700,173 boxes. Then somebody made another one.",
+    fact: "On 24 December 2026 this notebook had 26,700,173 boxes. Then somebody made another one.",
     box: 26_700_172,
   },
 };

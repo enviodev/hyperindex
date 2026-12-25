@@ -1,6 +1,7 @@
 // Whatever is written beside the line can be read from somewhere: whole, large enough, with nothing before it. And what is said can always be read.
 import { check } from "./check.ts";
 import { boardRide, goToHall, LOOKED_AT, onto, UNDRAWN } from "./look-around.ts";
+import { Fingers } from "./look-fingers.ts";
 import { LOOK_LIMITS } from "./look-limits.ts";
 import type { Sign } from "./look-probe.ts";
 
@@ -16,13 +17,16 @@ for (const ride of LOOKED_AT) {
     const halls = await boardRide(game);
     const best = new Map<string, { sign: Sign; from: number; look: number }>();
     const told = new Set<string>();
+    const fingers = new Fingers(game);
     for (const look of LOOKS) {
       const at = { x: width * look, y: height * 0.45 };
       if (game.hand === "mouse") await game.move(at);
       else if (look !== 0.5) await game.down(at);
       for (let from = 0; from < halls; from += words.every) {
         await goToHall(game, from);
-        const { saying } = await game.state();
+        const seen = await game.state();
+        const { saying } = seen;
+        for (const wrong of fingers.look(seen)) await game.found(wrong.words, wrong.at);
         const signs = await game.page.evaluate((least) => window.wholeLooks!.signs(least), words.sign);
         for (const sign of signs.filter(({ isAboard }) => !isAboard)) {
           const before = best.get(sign.id);

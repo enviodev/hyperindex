@@ -157,7 +157,7 @@ const SHAPES = {
   coinsAtLunch({ day, random }) {
     const sent = Math.round(day.counted.sent);
     if (sent < 10) return null;
-    return { ask: "ETH is the railway's own coin. How many went by in eight boxes?", ...sizes(sent, random), number: sent, truth: `${exactly(sent)} ETH in about ${secondsFor(day)} seconds.` };
+    return { ask: "ETH is the coin used here. How many went by in eight boxes?", ...sizes(sent, random), number: sent, truth: `${exactly(sent)} ETH in about ${secondsFor(day)} seconds.` };
   },
   notThereYet({ day: { day }, firsts, random }) {
     const kinds = Object.keys(KINDS) as (keyof typeof KINDS)[];
@@ -205,11 +205,11 @@ const SHAPES = {
     const paid = wagesFor(first!.number);
     if (paid === null || day >= CLOCK_STARTED) return null;
     const coins = [2, 3, 5, 50];
-    return { ask: "ETH is the railway's own coin. How many did somebody get for making one box?", ...inOrder(coins.map((count) => `${count} ETH`), coins.indexOf(paid), NUMBERS), number: paid, truth: `${paid} ETH. That's how new coins are made.` };
+    return { ask: "ETH is the coin used here. How many did somebody get for making one box?", ...inOrder(coins.map((count) => `${count} ETH`), coins.indexOf(paid), NUMBERS), number: paid, truth: `${paid} ETH. That's how new coins are made.` };
   },
   biggestSend({ day: { level: { whale } }, random }) {
     if (!whale) return null;
-    return { ask: "ETH is the railway's own coin. How many did somebody send in one go?", ...sizes(whale.ether, random), number: whale.ether, truth: `${exactly(whale.ether)} ETH. Everybody can see that it went. The box doesn't say why.` };
+    return { ask: "ETH is the coin used here. How many did somebody send in one go?", ...sizes(whale.ether, random), number: whale.ether, truth: `${exactly(whale.ether)} ETH. Everybody can see that it went. The box doesn't say why.` };
   },
   async timesDearer({ day, years, random }) {
     const all = (await years()).filter(({ counted: { fee } }) => fee > 0);

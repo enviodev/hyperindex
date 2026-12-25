@@ -36,7 +36,7 @@ export const JOB_LINES = {
     said: ["gm9", "It was like that before you looked. You did nothing wrong."],
   },
   "merge-engine": {
-    slip: { what: "Push the pig's engine against the train.", joke: "The hamsters would like a nap." },
+    slip: { what: "Push the battery against the lamp.", joke: "The hamsters would like a nap." },
     certificate: { number: 6, can: "push." },
     said: ["rig", "You push it. I can't look."],
   },

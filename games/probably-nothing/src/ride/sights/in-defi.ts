@@ -1,4 +1,13 @@
 import { FoodCoins } from "./coin-maker.ts";
 import type { SightList } from "./list.ts";
+import { yamIsPlanted, yamIsSorry, yamIsTooBig } from "./the-yam.ts";
 
-export const defi: SightList = { sights: [{ hall: 26, side: -1, load: FoodCoins.load }] };
+export const defi: SightList = {
+  wears: ["nightcap"],
+  sights: [
+    { hall: 20, side: -1, x: 1.95, turn: 0.3, load: yamIsPlanted },
+    { hall: 35, side: 1, x: 2.1, turn: 0.25, load: yamIsTooBig },
+    { hall: 40, side: -1, x: 2.05, turn: 0.3, load: yamIsSorry },
+    { hall: 42, side: 1, load: FoodCoins.load },
+  ],
+};

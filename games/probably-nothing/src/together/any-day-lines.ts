@@ -12,11 +12,11 @@ export const DAY_LINES = {
   arrives: say("There it is. One day, at lunchtime. Eight boxes.", "Here's your day. Eight boxes, at lunchtime."),
   /** When a link asks for a day that isn't there. */
   instead: {
-    tooEarly: say("Your day was before the railway. So here's the very first one."),
+    tooEarly: say("Nobody had begun yet. So here's the very first day."),
     tooLate: say("Your day isn't here yet. This is the newest one."),
   } satisfies Record<Miss, Line[]>,
   lost: say("I couldn't find your day. Open the link again in a minute."),
-  /** The railway opened in the afternoon, so nobody says anything about lunch. */
+  /** It began in the afternoon, so nobody says anything about lunch. */
   firstOfAll: {
     arrives: say("The very first eight boxes. The paint's still wet."),
     leaves: say("Eight empty boxes. That's how it began."),
@@ -60,12 +60,12 @@ export const DAY_LINES = {
     "2017-10-16": say("Today the pay for a box went down, from five coins to three."),
     "2019-02-28": say("Today the pay for a box went down again, from three coins to two."),
     "2019-12-08": say("New rules today. The boxes didn't stop."),
-    "2020-12-01": say("Today they started a second railway next door, to practise. They practised for nearly two years."),
-    "2021-08-05": say("From today, part of every fare is burned. On purpose."),
-    "2022-09-15": say("This morning they changed the engine while the train was moving. Nobody had to get off."),
+    "2020-12-01": say("Today they started a second notebook next door, to practise. They practised for nearly two years."),
+    "2021-08-05": say("From today, part of every payment is burned. On purpose."),
+    "2022-09-15": say("This morning they changed how it all works. It didn't stop."),
     "2023-04-12": say("People had left deposits. From tonight, they can have them back."),
-    "2024-03-13": say("From today, the railways next door send parcels here. After eighteen days they're gone."),
-    "2025-05-07": say("The rules changed today. Nobody had to get off."),
+    "2024-03-13": say("From today, the notebooks next door send parcels here. After eighteen days they're gone."),
+    "2025-05-07": say("The rules changed today. It didn't stop."),
     "2025-12-03": say("New rules tonight. The boxes kept coming."),
   } as Record<string, Line[]>,
   facts: {
@@ -76,11 +76,11 @@ export const DAY_LINES = {
     firstKitty: say("A cartoon kitten! It's the first one I found."),
     firstStake: say("Somebody left a deposit, to help keep watch. It's the first one I found."),
     firstLetter: say("There's a sealed letter here. I don't know who it's for."),
-    firstBlob: say("That's a parcel from the railway next door. In eighteen days it's gone."),
+    firstBlob: say("That's a parcel from the notebook next door. In eighteen days it's gone."),
     dearestOfYear: say("This was the dearest lunchtime of the whole year."),
     cheapestOfYear: say("This was the cheapest lunchtime of the whole year."),
     busiestOfYear: say("This was the busiest lunchtime of the whole year."),
-    quietestOfYear: say("This was the quietest lunchtime of the year. You can hear the wheels."),
+    quietestOfYear: say("This was the quietest lunchtime of the year. You can hear the clock."),
     kittens: say("There are kittens being born in here!"),
     cats: say("There's a cartoon kitten in one of these boxes."),
     empty: say("Nobody did anything here. The boxes came anyway."),
@@ -93,7 +93,7 @@ export const DAY_LINES = {
     pileUp: say("Look at the yellow signs. A lot didn't work that day."),
     newMachines: say("There are new machines everywhere. Nobody has checked them."),
     newPictures: say("People made more than a hundred pictures over lunch."),
-    blobs: say("Those are parcels from the railway next door. In eighteen days they're gone."),
+    blobs: say("Those are parcels from the notebook next door. In eighteen days they're gone."),
     steady: say("The boxes are half full. When they get fuller, it costs more.", "About half full. They leave room, in case everybody comes at once."),
   } satisfies Record<Fact, Line[]>,
   /** When there is nothing more to say about a day than that it was one. They are said on days that nobody has looked up, so they say nothing about what kind of day it was. */
@@ -118,7 +118,7 @@ const number = (value: number) => (value < 1 ? LITTLE : MORE).format(value >= 10
 const GAS_TO_SEND = 21_000;
 
 const AGES = ["", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"];
-/** Whole years since the railway opened, by its birthdays. */
+/** Whole years since it began, by its birthdays. */
 const ageOn = (day: string) => Number(day.slice(0, 4)) - Number(DAY_ONE.slice(0, 4)) - Number(day.slice(5) < DAY_ONE.slice(5));
 
 /** What the child counted. */
@@ -130,7 +130,7 @@ export function notesFor({ day, counted, level }: AnyDay): { hall: number; note:
   const inBoxes = level.blocks.map(({ transactions }) => transactions);
   const [most, least] = [Math.max(...inBoxes), Math.min(...inBoxes)];
   return [
-    { hall: 0, note: { color: "blue", title: `DAY ${number(daysSince(day) + 1)}`, text: day === DAY_ONE ? "The railway is one day old." : `The railway was ${AGES[age] ?? age}.` } },
+    { hall: 0, note: { color: "blue", title: `DAY ${number(daysSince(day) + 1)}`, text: day === DAY_ONE ? "The notebook is one day old." : `The notebook was ${AGES[age] ?? age}.` } },
     { hall: 1, note: did === 0
       ? { color: "yellow", title: "0 THINGS", text: "Nobody did anything in these eight boxes. I checked behind them." }
       : { color: "yellow", title: `${number(did)} ${did === 1 ? "THING" : "THINGS"}`, text: "That's how many things people did here. I counted." } },
@@ -187,7 +187,7 @@ export function linesFor({ day, facts, level }: AnyDay, { miss = null, lesson = 
 /** What GM-9 says once the wagon has stopped. */
 export const farewellFor = (day: string, isSomebodyElses: boolean): Line[] => (isSomebodyElses ? DAY_LINES.yours : famousRide(day) || wasHard(day) ? [] : DAY_LINES.signs);
 /** What goes with a link, for whoever gets it. `fact` is from day-fact.ts. */
-export const textWithDay = (day: string, fact: string): string => (wasHard(day) ? `${inWords(day)}. ${fact} It's all still written down:` : `${inWords(day)}, on a toy railway. ${fact} All of it really happened:`);
+export const textWithDay = (day: string, fact: string): string => (wasHard(day) ? `${inWords(day)}. ${fact} It's all still written down:` : `${inWords(day)}, on a toy train through time. ${fact} All of it really happened:`);
 
 /** Which way the line goes: once round a bend, a little down, and up again. */
 export const DAY_WAY: Stretch[] = [{ halls: 1, turn: 0, climb: 0 }, { halls: 2, turn: 35, climb: -2 }, { halls: 3, turn: -45, climb: 1 }, { halls: 2, turn: 0, climb: 0 }];

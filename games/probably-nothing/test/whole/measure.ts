@@ -50,3 +50,88 @@ export async function difference(one: Buffer | string, other: Buffer | string): 
   for (let i = 0; i < a!.length; i++) sum += Math.abs(a![i]! - b![i]!);
   return sum / a!.length / 255;
 }
+
+/** Brightness as light adds up, 0 to 1: the relative luminance of WCAG 2.2. */
+const lightOf = (red: number, green: number, blue: number): number => {
+  const [r, g, b] = [red, green, blue].map((value) => (value / 255 <= 0.04045 ? value / 255 / 12.92 : ((value / 255 + 0.055) / 1.055) ** 2.4)) as [number, number, number];
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+};
+/** How bright each quarter of a picture is, 0 to 1. */
+export async function quartersOf(picture: Buffer | string): Promise<number[]> {
+  const { data, info } = await sharp(picture).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+  const sums = [0, 0, 0, 0];
+  for (let y = 0; y < info.height; y++) for (let x = 0; x < info.width; x++) {
+    const i = (y * info.width + x) * info.channels;
+    sums[(y * 2 < info.height ? 0 : 2) + (x * 2 < info.width ? 0 : 1)]! += lightOf(data[i]!, data[i + 1]!, data[i + 2]!);
+  }
+  return sums.map((sum) => (sum * 4) / (info.width * info.height));
+}
+/** A flash is a pair of opposing changes of a tenth, of which the darker one is below 0.8: WCAG 2.3.1. */
+const FLASH = { change: 0.1, darker: 0.8 };
+/** The most flashes in any one second, of a quarter of the picture whose brightness is given every so many seconds. */
+export function flashesIn(brightness: readonly number[], every: number): number {
+  const turns: number[] = [];
+  let [low, high] = [brightness[0]!, brightness[0]!];
+  let goes: "up" | "down" | null = null;
+  for (const [i, now] of brightness.entries()) {
+    [low, high] = [Math.min(low, now), Math.max(high, now)];
+    if (goes !== "up" && now - low >= FLASH.change && low < FLASH.darker) [goes, high] = ["up", now], turns.push(i * every);
+    else if (goes !== "down" && high - now >= FLASH.change && now < FLASH.darker) [goes, low] = ["down", now], turns.push(i * every);
+  }
+  return Math.floor(Math.max(0, ...turns.map((from) => turns.filter((at) => at >= from && at < from + 1).length)) / 2);
+}
+
+/** Of 255, over four neighbours, for an edge. And the share of that between the middle two from which on there is no tone between. */
+const EDGE = { step: 70, hard: 0.88 };
+/**
+ * The share of a picture's edges that go in stairs, without a tone between: hardly any is drawn smoothly. Only an edge that
+ * leans gives it away, for one straight up is hard either way: from one row to the next it jumps by a whole pixel.
+ */
+export async function stairsIn(picture: Buffer | string): Promise<{ share: number; edges: number }> {
+  const { data, info: { width, height } } = await sharp(picture).removeAlpha().greyscale().raw().toBuffer({ resolveWithObject: true });
+  let [stairs, edges] = [0, 0];
+  const lookAlong = (rows: number, columns: number, at: (row: number, column: number) => number) => {
+    /** What an edge between a place and the next goes up or down by, if that is where it is steepest, and whether it does at once. */
+    const edgeAt = (row: number, column: number): { goes: number; isHard: boolean } | null => {
+      const [before, from, to, after] = [at(row, column - 1), at(row, column), at(row, column + 1), at(row, column + 2)];
+      const [all, middle] = [after - before, to - from];
+      if (Math.abs(all) < EDGE.step || Math.abs(middle) < Math.abs(from - before) || Math.abs(middle) < Math.abs(after - to)) return null;
+      return { goes: Math.sign(all), isHard: middle / all >= EDGE.hard };
+    };
+    for (let row = 0; row + 1 < rows; row++) for (let column = 2; column + 4 < columns; column++) {
+      const edge = edgeAt(row, column);
+      if (!edge || edgeAt(row + 1, column)?.goes === edge.goes) continue;
+      const next = [edgeAt(row + 1, column - 1), edgeAt(row + 1, column + 1)].find((other) => other?.goes === edge.goes);
+      if (!next) continue;
+      edges++;
+      if (edge.isHard && next.isHard) stairs++;
+    }
+  };
+  lookAlong(height, width, (row, column) => data[row * width + column]!);
+  lookAlong(width, height, (row, column) => data[column * width + row]!);
+  return { share: edges === 0 ? 0 : stairs / edges, edges };
+}
+
+/** The share of a picture that its largest patch without any drawing has: a wall that is burnt to one flat colour, for instance. */
+export async function largestPatch(picture: Buffer | string): Promise<number> {
+  const across = 160;
+  const { data, info: { width, height, channels } } = await sharp(picture).removeAlpha().resize(across).raw().toBuffer({ resolveWithObject: true });
+  const seen = new Uint8Array(width * height);
+  const isSame = (a: number, b: number) => [0, 1, 2].every((c) => Math.abs(data[a * channels + c]! - data[b * channels + c]!) <= 1);
+  let largest = 0;
+  for (let start = 0; start < seen.length; start++) {
+    if (seen[start]) continue;
+    const patch = [start];
+    seen[start] = 1;
+    for (let next = 0; next < patch.length; next++) {
+      const at = patch[next]!;
+      for (const [beside, isIn] of [[at - 1, at % width > 0], [at + 1, at % width < width - 1], [at - width, at >= width], [at + width, at < seen.length - width]] as const) {
+        if (!isIn || seen[beside] || !isSame(at, beside)) continue;
+        seen[beside] = 1;
+        patch.push(beside);
+      }
+    }
+    largest = Math.max(largest, patch.length);
+  }
+  return largest / seen.length;
+}

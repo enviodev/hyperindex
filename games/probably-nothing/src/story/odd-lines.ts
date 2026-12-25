@@ -13,7 +13,7 @@ export interface OddWords {
 /** One thing on each ride that doesn't match the rest. Where it is and what makes it true stands in `src/ride/odd-one.ts`. */
 export const ODD_LINES: Record<RideId, OddWords> = {
   genesis: {
-    riddle: "One gnome has a joke on its ticket. Which one?",
+    riddle: "One gnome has a joke on its tag. Which one?",
     where: "tags",
     said: ["gm9", "He could write one line that stays for ever. He wrote that."],
   },
@@ -45,7 +45,7 @@ export const ODD_LINES: Record<RideId, OddWords> = {
   merge: {
     riddle: "Somebody bought the name \"we survived\". Find it.",
     where: "tags",
-    said: ["gm9", "They bought it two minutes after the new engine started. I think they'd held their breath."],
+    said: ["gm9", "They bought it two minutes after the big switch. I think they'd held their breath."],
   },
   halt: {
     riddle: "Somebody signs their boxes. Two letters are missing.",

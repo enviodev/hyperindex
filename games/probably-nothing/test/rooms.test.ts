@@ -7,6 +7,7 @@ import { littleHall } from "../src/play/little-things.ts";
 import { mirrorHall } from "../src/ride/dressing-up.ts";
 import { lyingHall } from "../src/ride/lying-toys.ts";
 import { loadRooms, ROOMS, roomHalls } from "../src/ride/rooms/index.ts";
+import { People } from "../src/ride/rooms/people.ts";
 import type { RoomHost } from "../src/ride/rooms/room.ts";
 import { sightHalls } from "../src/ride/sights/index.ts";
 import { HALL_LENGTH } from "../src/world/hall-light.ts";
@@ -16,7 +17,10 @@ import { paperOnly } from "./paper-only.ts";
 
 const DT = 1 / 30;
 beforeEach(paperOnly);
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
 
 async function rideOf(look: string, from: number, { fast = false, talks = false, reducedMotion = false } = {}) {
   const halls = Array.from({ length: 44 }, () => ({ paint: new HallPaint() }));
@@ -68,6 +72,19 @@ test.each([["at its own pace", {}], ["in the fast gear", { fast: true }], ["whil
   const { rollTo, left } = await rideOf("defi", 19, how);
   const { isSlow, full } = rollTo(27);
   expect({ isSlow, red: full[23], green: full[24]?.slice(-7), left: left() }).toEqual({ isSlow: true, red: "#e0423a", green: "#66dc7e", left: { painted: [], brakes: 0, music: "music 1" } });
+});
+
+test.each([["at its own pace", {}], ["in the fast gear", { fast: true }], ["without any motion", { reducedMotion: true }]] as const)("%s, one toy and one gardener are ahead, the same two in both halls and never four of them", async (_, how) => {
+  const { ride, rollTo } = await rideOf("defi", 23, how);
+  const draw = vi.spyOn(People.prototype, "draw");
+  const seen = new Set<string>();
+  for (let hall = 23.05; hall < 24.6; hall += 0.05) {
+    draw.mockClear();
+    rollTo(hall);
+    const last = draw.mock.calls.slice(-4).map(([person]) => person).filter(({ z }) => z < ride.z);
+    seen.add([...new Set(last.map(({ x, z }) => `${x < 0 ? "gardener" : "toy"} ${Math.floor(-z / HALL_LENGTH)}`))].sort().join(", "));
+  }
+  expect([...seen]).toEqual(["gardener 23, toy 23", "gardener 24, toy 24"]);
 });
 
 test("whoever skips ahead leaves no brake, no silence and no paint behind", async () => {

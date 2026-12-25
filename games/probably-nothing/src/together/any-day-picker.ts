@@ -3,7 +3,7 @@ import { DAY_ONE, DAY_PAGE } from "./any-day.ts";
 
 export interface Cell {
   label: string;
-  /** Null for a day before the railway, or after the tape. */
+  /** Null for a day before the first, or after the tape. */
   press: (() => void) | null;
   /** From 0. */
   column: number;

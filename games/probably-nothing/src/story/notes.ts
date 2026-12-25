@@ -2,7 +2,7 @@ import type { ChapterId } from "../../shared/chapters.ts";
 import type { TargetKind } from "../../shared/types.ts";
 
 /**
- * Whoever built the railway has overheard the grown-ups, and wrote down what their words mean.
+ * Whoever built all this has overheard the grown-ups, and wrote down what their words mean.
  * Everything here is true. The spelling is their own.
  */
 export interface Note {
@@ -22,12 +22,12 @@ export const RIDE_NOTES: Record<ChapterId, { hall: number; note: Note }[]> = {
     note(18, "blue", "VERIFIED", "Anybody can read how this machine works. It can still be a bad machine."),
   ],
   genesis: [
-    note(5, "pink", "TRANSACTION", "One thing somebody did. Like: I gave Sam two pounds."),
+    note(8, "pink", "TRANSACTION", "One thing somebody did. Like: I gave Sam two pounds."),
     note(10, "yellow", "BLOCKCHAIN", "Boxes in a row. Each one is tied to the one before."),
     note(18, "green", "MINER", "Makes the next box and gets paid for it. They don't dig. They just like the hats."),
   ],
   dao: [
-    note(2, "blue", "DAO", "A club that runs on votes and a machine. No boss."),
+    note(9, "blue", "DAO", "A club that runs on votes and a machine. No boss."),
     note(12, "yellow", "SMART CONTRACT", "A machine that does just what its rules say. Even if they're wrong."),
   ],
   kitties: [
@@ -36,20 +36,20 @@ export const RIDE_NOTES: Record<ChapterId, { hall: number; note: Note }[]> = {
   ],
   defi: [
     note(13, "yellow", "LIQUIDITY POOL", "Yams go in. Lemons come out. The fewer lemons, the more they cost."),
-    note(35, "blue", "YIELD", "Money for leaving your money here. If you can't see who pays, it might be you."),
+    note(33, "blue", "YIELD", "Money for leaving your money here. If you can't see who pays, it might be you."),
   ],
   jpegs: [
+    note(13, "yellow", "NFT", "Anybody can copy the picture. The gold label says which one is yours."),
     note(30, "blue", "APPROVAL", "You tell a machine: you may take my things. Read HOW MANY."),
-    note(41, "yellow", "NFT", "Anybody can copy the picture. The gold label says which one is yours."),
   ],
   peg: [note(24, "yellow", "STABLECOIN", "A coin that promises to be worth one dollar. Ask what's behind it.")],
   merge: [
-    note(23, "green", "PROOF OF STAKE", "You leave a deposit to help run the railway. Cheat, and you lose some."),
+    note(23, "green", "PROOF OF STAKE", "You leave a deposit and help keep watch. Cheat, and you lose some."),
     note(30, "blue", "THE MERGE", "The day they stopped guessing. It saved nearly all the electricity. There was no cake."),
   ],
   halt: [note(26, "pink", "CUSTODY", "Somebody else looks after your things. All you have is a string.")],
   weekend: [
-    note(2, "yellow", "USDC", "A digital dollar. A company keeps real money for each one. Some was in THAT bank."),
+    note(9, "yellow", "USDC", "A digital dollar. A company keeps real money for each one. Some was in THAT bank."),
     note(25, "pink", "RESERVES", "The real dollars behind the digital one. Some are in this bank."),
     note(31, "green", "OPEN", "The notebook never shuts. Not on Saturday. Not at CHRISTMAS."),
   ],
@@ -99,7 +99,7 @@ export const TAG_WORDS: Record<TargetKind, string> = {
   failed: "They still paid for it",
   stake: "A deposit: I promise to be good",
   vote: "Somebody said yes or no",
-  blob: "A parcel from the railway next door",
+  blob: "A parcel from the notebook next door",
   letter: "Money in a sealed envelope",
   envelope: "Money for somebody's mother",
 };
