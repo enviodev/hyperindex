@@ -788,8 +788,9 @@ impl ChainBuffer {
     }
 
     /// Holds the block hashes scanned before a restart, so reorg detection
-    /// resumes against them. Every slot between the last of them and
-    /// `progress_block` was read without a block.
+    /// resumes against them. A chain that rolls back on a reorg, as every SVM
+    /// one does, stores the hash of each block it read, so every slot between
+    /// the last of them and `progress_block` was read without a block.
     pub(crate) fn seed_block_hashes(
         &self,
         blocks: &[ObservedBlock],
