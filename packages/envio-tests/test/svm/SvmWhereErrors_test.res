@@ -45,6 +45,38 @@ let typeErrorOf = handlers =>
   | JsExn(e) => e->JsExn.message->Option.getOr("an error with a message")
   }
 
+describe("SVM onInstruction args types", () => {
+  // https://github.com/enviodev/hyperindex/issues/1957
+  it("reject selecting args only for an instruction with no args layout", t => {
+    let errors = typeErrorOf(`
+import { indexer } from "envio";
+
+indexer.onInstruction(
+  { program: "Swapper", instruction: "bare", fields: { instruction: ["args", "accounts"] } },
+  async () => {},
+);
+indexer.onInstruction(
+  { program: "Swapper", instruction: "bare", fields: { instruction: ["data", "accounts"] } },
+  async () => {},
+);
+indexer.onInstruction(
+  { program: "Swapper", instruction: "swap", fields: { instruction: ["args"] } },
+  async () => {},
+);
+export const onRaw = <I extends "swap" | "bare">(instruction: I) =>
+  indexer.onInstruction(
+    { program: "Swapper", instruction, fields: { instruction: ["data"] } },
+    async () => {},
+  );
+`)
+    t.expect((
+      errors->String.split("error TS")->Array.length - 1,
+      errors->String.includes("__mock_indexer_handlers.ts(5,"),
+      errors->String.includes("Property '__noArgsLayout' is missing"),
+    )).toEqual((1, true, true))
+  })
+})
+
 describe("SVM onInstruction where types", () => {
   it("rejects an account name the instruction doesn't declare", t => {
     let actual = typeErrorOf(`
@@ -72,6 +104,7 @@ describe("SVM onInstruction where", () => {
   it("rejects selecting args on an instruction that declares none", (t) => {
     t.expect(() =>
       indexer.onInstruction(
+        // @ts-expect-error - "bare" has no args layout
         { program: "Swapper", instruction: "bare", fields: { instruction: ["args"] } },
         async () => {},
       ),
