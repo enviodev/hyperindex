@@ -99,23 +99,6 @@ async function branch(leaves: readonly Buffer[], size: number, seed: string): Pr
   return blank(size, size).composite([{ input: wood }, ...layers]).png().toBuffer();
 }
 
-/** Leaves behind leaves until no light is left between them. */
-async function thicket(leaves: readonly Buffer[], width: number, height: number): Promise<Buffer> {
-  const random = new Random("the dark of the wood");
-  const layers: OverlayOptions[] = [];
-  const COUNT = 800;
-  for (let i = 0; i < COUNT; i++) {
-    const near = i / COUNT, length = random.range(26, 50);
-    const turned = await sharp(random.pick(leaves)).resize(Math.round(length * random.range(0.4, 0.8)), Math.round(length), { fit: "fill" }).modulate({ brightness: 0.16 + 0.8 * near * near * random.range(0.6, 1.1), saturation: random.range(0.6, 0.9), hue: Math.round(random.range(-10, 8)) }).rotate(random.range(0, 360), { background: BLANK }).png().toBuffer();
-    const size = await sharp(turned).metadata();
-    const [left, top] = [Math.round(random.range(-6, width - size.width + 6)), Math.round(random.range(-6, height - size.height + 6))];
-    const [cutLeft, cutTop] = [Math.max(0, -left), Math.max(0, -top)];
-    const [right, bottom] = [Math.min(size.width, width - left), Math.min(size.height, height - top)];
-    layers.push({ input: await crop(turned, [cutLeft, cutTop, right - cutLeft, bottom - cutTop]).toBuffer(), left: Math.max(0, left), top: Math.max(0, top) });
-  }
-  return sharp({ create: { width, height, channels: 4, background: { r: 13, g: 17, b: 8, alpha: 1 } } }).composite(layers).png().toBuffer();
-}
-
 /** Gives what is see-through the colour of the nearest thing that isn't, or small versions of a picture get dark rims. */
 function bleed(pixels: Buffer, size: number): void {
   const levels: Float32Array[] = [Float32Array.from({ length: size * size * 4 }, (_, i) => (i % 4 === 3 ? pixels[i]! / 255 : (pixels[i]! * pixels[i - (i % 4) + 3]!) / 255))];
@@ -172,7 +155,6 @@ const solids = async (map: "Diffuse" | "nor_gl") => {
   return sharp({ create: { width: PICTURE_SIZE, height: PICTURE_SIZE, channels: 3, background: isColor ? "#2c2a18" : "#8080ff" } }).composite([
     await place(sharp(await surface("bark_brown_02", map)), SOLIDS.bark, { inset: 0 }),
     await place(sharp(await surface("forest_leaves_03", map)), SOLIDS.ground, { inset: 0 }),
-    ...(isColor ? [await place(sharp(await thicket(beechLeaves, 512, 256)), SOLIDS.thicket, { inset: 0 })] : []),
     await place(sharp(await mapOf(stones.pictures, scanned).extract({ left: 0, top: 0, width: 1024, height: 683 }).png().toBuffer()), SOLIDS.stones, { inset: 0 }),
     await place(mapOf(log.pictures, scanned), SOLIDS.log, { inset: 0, ...(isColor ? { brightness: 1.35 } : {}) }),
   ]).png().toBuffer();

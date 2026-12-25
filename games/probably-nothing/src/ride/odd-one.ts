@@ -133,7 +133,7 @@ interface OddParts {
 export class OddOne {
   readonly spots: readonly Spot[];
   /** For whoever leans in to read it. The wagon takes it along, also while they do. */
-  readonly toRead: Readable = { at: new THREE.Vector3(), radius: SCRAP.width / 2 };
+  readonly toRead: Readable = { id: "odd one", at: new THREE.Vector3(), radius: SCRAP.width / 2 };
   private readonly ride: RideId;
   private readonly oddTags: ReadonlySet<Target>;
   private readonly sounds: OddParts["sounds"];
@@ -192,6 +192,10 @@ export class OddOne {
     return this.spots.length > 0 && this.since === null && this.oddTags.has(tag) ? FOUND.reach : undefined;
   }
 
+  /** At the end of the line there is nothing left to look for, and the riddle would hang in front of what happens there. */
+  putAway(): void {
+    this.scrap.visible = false;
+  }
   update(dt: number, isNarrow: boolean): void {
     this.scrap.position.copy(TAPED[isNarrow ? "narrow" : "wide"]);
     this.scrap.getWorldPosition(this.toRead.at);

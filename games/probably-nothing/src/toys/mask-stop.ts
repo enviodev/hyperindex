@@ -361,7 +361,7 @@ export class MaskStop {
     const { isStill, holding } = this;
     this.before.update();
     // In a hall it is as far away as it is.
-    if (!this.isInHand && !this.card && !this.photo) holding.gfx.focus = STANDS.before;
+    if (!this.isInHand && !this.card && !this.photo) holding.gfx.looksAt = { as: "held", on: this, distance: STANDS.before };
     this.shown = clamp(this.shown + (isStill ? 1 : dt / SECONDS.comes), 0, 1);
     if (this.opened !== null) this.opened = clamp(this.opened + (isStill ? 1 : dt / (this.isInHand ? SECONDS.comes : SECONDS.opens)), 0, 1);
     if (!this.card && this.isWatched) {

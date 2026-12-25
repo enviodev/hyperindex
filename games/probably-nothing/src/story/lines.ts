@@ -8,7 +8,7 @@ import { fill, formatAnswer } from "./filled.ts";
 import { BUN_IS_BACK, DUCK_LANDS, FIRST_TIMES, JOB_LINES, type JobWords, LIGHT_THE_PLATE, YOU_HAVE_MET } from "./job-lines.ts";
 import { ODD_HELLO, ODD_LINES } from "./odd-lines.ts";
 import { PAGES } from "./pages.ts";
-import { BARKS, DOOR, ENVELOPES, FIRST_CALL, FIRST_SLIP, FORK, LOCKED, LOOK, MORNING, NONCE_ZERO, READ_YOU, STORY, UNANSWERED, WAKE, type Line } from "./script.ts";
+import { BARKS, DOOR, ENVELOPES, FIRST_CALL, FIRST_SLIP, FORK, LOCKED, LOOK, MORNING, DARK_ROOM, READ_YOU, STORY, UNANSWERED, WAKE, type Line } from "./script.ts";
 
 export { fill, formatAnswer };
 
@@ -81,7 +81,7 @@ export function everyRecording(answers: Answers): Recording[] {
   for (const line of [...Object.values(FIRST_TIMES), LIGHT_THE_PLATE]) add("cabin", line);
   for (const line of linesIn(FORK)) add("dao", line);
   for (const line of linesIn(DOOR)) add("head", line);
-  for (const line of linesIn([NONCE_ZERO, READ_YOU])) add("zero", line);
+  for (const line of linesIn([DARK_ROOM, READ_YOU])) add("zero", line);
   for (const line of linesIn([FELL, BACK_UP, Object.values(AFTER_THE_TIN), ON_THE_STRING, Object.values(TEMPTED)])) add("collapse", line);
   for (const line of linesIn(MORNING)) add("morning", line);
   return [...found.values()];

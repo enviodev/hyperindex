@@ -322,7 +322,7 @@ const CARDS = {
   lemonade: { lines: ["LEMONADE"], small: "was £1, now £3", paper: "#fff09a" },
   hodl: { lines: ["DON'T LET GO"], small: "of the duck", paper: BLUSH },
   emptyBox: { lines: ["THIS BOX", "IS EMPTY"], small: "please queue", paper: KRAFT },
-  sorryYam: { lines: ["SORRY", "EVERYONE"], small: "it was only meant to be a yam" },
+  sorryYam: { lines: ["SORRY"], small: "the yam" },
   moreFish: { lines: ["TODAY: FISH.", "TOMORROW:", "MORE FISH."], paper: SKY },
   keysMinded: { lines: ["I'LL LOOK AFTER", "YOUR KEYS"], small: "free!", paper: BRASS },
   notTheSame: { lines: ["NOT THE SAME."], small: "(it is quite similar)" },

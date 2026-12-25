@@ -1,5 +1,7 @@
 // The pages that are pressed in the room: Envio OS on the television, and the telephone book.
+import { PerspectiveCamera } from "three";
 import { beforeAll, expect, test, vi } from "vitest";
+import { PRESETS } from "../shared/presets.ts";
 import { Console, type ConsoleEvents } from "../src/cabin/console.ts";
 import { PhoneBook } from "../src/cabin/phone-book.ts";
 import type { Services } from "../src/services.ts";
@@ -8,7 +10,7 @@ import { PHONE_BOOK } from "../src/story/phone-book-words.ts";
 import { paperOnly } from "./paper-only.ts";
 
 // Nobody looks at the drawings here, and there are hundreds.
-vi.mock("../src/desktop/picture.ts", async (actual) => ({ ...(await actual<object>()), paintPage() {}, paintOnGlass() {} }));
+vi.mock("../src/desktop/picture.ts", async (actual) => ({ ...(await actual<object>()), paintPage() {}, paintOnGlass() {}, paintSheet() {} }));
 
 beforeAll(() => {
   paperOnly();
@@ -53,6 +55,31 @@ test("the television in the room starts the game, has the settings, and begins a
   tv.back();
   expect({ spots: [...spots].sort(), music: data.music, kept, page: tv.page }).toEqual({
     spots: ["away", "https://envio.dev", "settings", "startAgain"], music: 0, kept: ["kept", "0 0.8 0.9"], page: "menu",
+  });
+});
+
+test("a setting can be changed, and the telephone book asked, by keys alone, and the name of each press is said", async () => {
+  const said: string[] = [];
+  Object.assign(document, { querySelector: () => ({ append: ({ textContent }: { textContent: string }) => said.push(textContent) }) });
+  const type = (key: string, shiftKey = false) => ({ key, shiftKey, preventDefault() {} }) as KeyboardEvent;
+  const { tv, done, data } = television({ goHome: () => done.push("to the room") });
+  tv.open("settings");
+  tv.update(0.1);
+  const isPressedTooSoon = (tv.key(type("Enter")), done.length > 0);
+  // The mouse lies where it lay: only one that moves takes over.
+  const still = () => tv.point(null);
+  still();
+  for (const key of [type("Tab"), type("Enter"), type("Tab", true), type("Enter")]) {
+    tv.key(key);
+    tv.update(0.1);
+    still();
+  }
+  const book = await PhoneBook.load({ audio: new Proxy({}, { get: () => () => {} }), backend: { research: async (_: number, address: string) => done.push(address) }, save: {} } as never, () => {});
+  book.open();
+  book.update(1, new PerspectiveCamera());
+  for (const key of ["Tab", "Enter"]) book.key(type(key));
+  expect({ isPressedTooSoon, music: data.music, done, said }).toEqual({
+    isPressedTooSoon: false, music: 0, done: ["kept", "0 0.8 0.9", "to the room", PRESETS[0]!.address], said: ["Music: off", "Back to the room", PRESETS[0]!.label],
   });
 });
 

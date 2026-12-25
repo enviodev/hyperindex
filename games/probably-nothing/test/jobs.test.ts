@@ -302,7 +302,7 @@ test("a finger that only drags is the lamp's: it never grabs, leans in or slows 
     const toy = bench.box(1.2, 1.2, -3);
     const { grip } = bench.carried(toy, [], { elastic: true });
     grip.owner = "nobody";
-    const note = { at: new THREE.Vector3(-1.2, 1.4, -3), radius: 0.5 };
+    const note = { id: "note", at: new THREE.Vector3(-1.2, 1.4, -3), radius: 0.5 };
     bench.hands.readables = () => [note];
     const seen = { held: false, leant: false, slowed: false, moved: 0 };
     const look = () => {
@@ -327,7 +327,7 @@ test("a finger that only drags is the lamp's: it never grabs, leans in or slows 
   });
 });
 
-test("only what is there for a job slows the wagon, is in focus, or can be had while there is work", () => {
+test("only what is there for a job slows the wagon or can be had while there is work, and the eye goes to all but the controls", () => {
   const reached = (owner: Grip["owner"], z: number, isWorking: boolean) => {
     const bench = new Bench();
     const object = bench.box(0.3, 1.3, z);
@@ -336,10 +336,10 @@ test("only what is there for a job slows the wagon, is in focus, or can be had w
     bench.hands.isWorking = isWorking;
     bench.pointAt(object.position);
     bench.step();
-    const { hovered, focus } = bench.hands;
+    const { hovered, lookedAt } = bench.hands;
     bench.input.press("press");
     bench.step();
-    return { hovered: hovered !== null, focus: focus !== null, slows: bench.hands.reaching };
+    return { hovered: hovered !== null, focus: lookedAt !== null, slows: bench.hands.reaching };
   };
   expect({
     job: reached(undefined, -8, true),
@@ -351,7 +351,7 @@ test("only what is there for a job slows the wagon, is in focus, or can be had w
     job: { hovered: true, focus: true, slows: true },
     wagon: { hovered: true, focus: false, slows: false },
     farToy: { hovered: false, focus: false, slows: false },
-    nearToy: { hovered: true, focus: false, slows: false },
+    nearToy: { hovered: true, focus: true, slows: false },
     toyAtWork: { hovered: false, focus: false, slows: false },
   });
 });

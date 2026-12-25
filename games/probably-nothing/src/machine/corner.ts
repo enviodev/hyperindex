@@ -24,7 +24,7 @@ export async function makeCorner(gfx: Gfx) {
   line.off();
   hallLamps.on = false;
   scene.background = new THREE.Color("#0b0806");
-  const [walls, table, daylight] = await Promise.all([shell(), desk(DESK), Daylight.forWindow(gfx, scene, HOLES, "afternoon", ROOM, false)]);
+  const [walls, table, daylight] = await Promise.all([shell(), desk(DESK), Daylight.forWindow(gfx, scene, HOLES, "afternoon", ROOM, { showsWood: false })]);
   daylight.sunSide = SUN_SIDE;
   table.position.set(MIDDLE, 0, -0.98);
   // Its slats and planks lie where these holes are.

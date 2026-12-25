@@ -5,12 +5,13 @@ The game is a folder of files. Any static host can serve it, under any path. It 
 ## Build
 
 ```bash
-cd games/probably-nothing
+git clone https://github.com/enviodev/probably-nothing
+cd probably-nothing
 pnpm install
 VITE_PLAY_URL=https://envio.dev/probably-nothing pnpm build
 ```
 
-Upload `dist/`. The variable is read when you build, and isn't a secret.
+Upload `dist/`, with `licenses.txt` in it: it holds the notices that the libraries and fonts ask for. The variable is read when you build, and isn't a secret.
 
 | Variable | What it does | Without it |
 | --- | --- | --- |
@@ -107,7 +108,7 @@ Give it a page of its own if you can: it is a first person game and wants the sc
 
 ## What a visitor downloads
 
-A toy computer with a button first: about 45 KB of page, code and lettering, and no pictures, for it is drawn on the spot. The rest starts after the press: about 620 KB of code, and about 900 KB of room until that is on the screen. Voices and sound, another 1.1 MB, come beside it and hold nothing up. Somebody who comes in on a ride, by a link to a card, waits for about 3.5 MB. Each room and ride after that brings its own. The whole folder is about 17 MB without the pictures of the cards, and few visitors ever need all of it. These are the sizes after gzip.
+A toy computer with a button first: about 45 KB of page, code and lettering, and no pictures, for it is drawn on the spot. The rest starts after the press: about 765 KB of code, and about 900 KB of room until that is on the screen. Voices and sound, another 1.1 MB, come beside it and hold nothing up. Somebody who comes in on a ride, by a link to a card, waits for about 3.5 MB. Each room and ride after that brings its own. The whole folder is about 17 MB without the pictures of the cards, and few visitors ever need all of it. These are the sizes after gzip.
 
 While it loads, a block of the button goes onto a toy train for each thing that has really happened: the code is here, the lettering, the room, its paint, the first pictures. Then the view goes back out of that computer into the room it stands in. A ride has no such computer, so there the first screen fades.
 
@@ -121,9 +122,11 @@ Once, after the press, it asks for `api/status` to see whether it runs on a play
 | `assets/*` | `public, max-age=31536000, immutable` (the names change with the content) |
 | the rest | `public, max-age=3600` (the names stay) |
 
+Keep the files of the last few builds in `assets/` for some days when you upload a new one. Whoever has the game open still asks for the old names.
+
 Compress HTML, JavaScript, CSS, JSON and `.glb` with gzip or Brotli.
 
-A content security policy that the game was tested with. Put in `frame-ancestors` the sites that may frame it:
+A content security policy. `pnpm start` sends the same one. Put in `frame-ancestors` the sites that may frame it:
 
 ```
 default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self'; media-src 'self'; connect-src 'self' blob: data:; worker-src 'self' blob:; base-uri 'self'; form-action 'none'; frame-ancestors 'self'

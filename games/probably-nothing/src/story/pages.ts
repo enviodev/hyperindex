@@ -64,7 +64,7 @@ export const PAGES: Partial<Record<PageId, Page>> = {
     so: "So anybody can have the picture. Only the gold label is yours.",
     word: "NFT",
     wordMeans: "A label that there is only one of. It says who owns this.",
-    fact: "By 1 May 2022, 32,477 wallets had a label for land in a game that wasn't finished.",
+    fact: "By 1 May 2022, 32,477 wallets had been given a label for land in a game that wasn't finished.",
     box: 14_690_000,
   },
   // level-peg.json: `price` of blocks 14,745,351 and 14,745,393.
@@ -100,7 +100,7 @@ export const PAGES: Partial<Record<PageId, Page>> = {
     so: "So the dollars were there on Monday. Then it stood up again.",
     word: "reserves",
     wordMeans: "The real dollars that are kept behind a digital one.",
-    fact: "On Saturday 11 March 2023 somebody sold digital dollars for 83.6 cents each. On Sunday the government said: everybody gets their money back.",
+    fact: "On Saturday 11 March 2023 somebody sold digital dollars for 83.6 cents each. On Sunday the government said that everybody with money in that bank would get it back.",
     box: 16_803_137,
   },
   // indexers.json, letters-101: up to this box.

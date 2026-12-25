@@ -14,6 +14,7 @@ export const DESKTOP = {
   elsewhere: "Come in. You could also ride",
   lineIsDown: "It stopped for a moment. Trying again.",
   failed: "It stopped. Nothing is lost. Press the button again.",
+  noSound: "This browser can't make sounds, and the game needs them. Try another browser.",
   /** On the last flat picture, and so on the glass while the view goes back. */
   ready: "Ready.",
   back: "Welcome back.",

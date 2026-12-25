@@ -23,6 +23,9 @@ for (const plaything of shown) {
   if (caution) console.log(`  ${"".padEnd(10)} ${caution}`);
 }
 
+console.log("\nThe cards of these say that they use Envio. Ask each whether that is still so:\n");
+for (const { name } of LOADS.filter(({ isOn, usesEnvio }) => isOn && usesEnvio)) console.log(`  ${name}`);
+
 if (waiting.length > 0) {
   console.error("\nThese name a living person who hasn't said yes:\n");
   for (const { id, name, nod } of waiting) if (nod.kind !== "company") console.error(`  ${id.padEnd(10)} ${name}: ask ${nod.to}`);

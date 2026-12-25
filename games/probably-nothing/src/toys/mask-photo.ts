@@ -13,7 +13,7 @@ const SETTLES = 5;
 /** What is in the mirror right now, as large as the screen is. `middle` is where it is drawn, after the line has bent it there. It draws a few pictures and leaves the camera as it was. */
 export function takePicture(gfx: Gfx, { middle, up, width, height }: { middle: THREE.Vector3; up: THREE.Vector3; width: number; height: number }): HTMLCanvasElement {
   const { camera, renderer: { domElement: canvas } } = gfx;
-  const before = { position: camera.position.clone(), quaternion: camera.quaternion.clone(), fov: camera.fov, up: camera.up.clone(), aperture: gfx.aperture };
+  const before = { position: camera.position.clone(), quaternion: camera.quaternion.clone(), fov: camera.fov, up: camera.up.clone(), hasLens: gfx.hasLens };
   // From straight in front of it, and near enough for it to fill the picture.
   const away = camera.position.distanceTo(middle);
   const tangent = Math.max(height, width / camera.aspect) / 2 / away;
@@ -22,7 +22,7 @@ export function takePicture(gfx: Gfx, { middle, up, width, height }: { middle: T
   camera.fov = 2 * THREE.MathUtils.radToDeg(Math.atan(tangent));
   camera.updateProjectionMatrix();
   camera.updateMatrixWorld();
-  gfx.aperture = 0;
+  gfx.hasLens = false;
   gfx.forget();
   for (let i = 0; i < SETTLES; i++) gfx.render(0);
   const metre = canvas.height / (2 * tangent * away);
@@ -31,7 +31,7 @@ export function takePicture(gfx: Gfx, { middle, up, width, height }: { middle: T
   Object.assign(picture, { width: Math.round(wide), height: Math.round(high) });
   // In the same turn as the last picture: afterwards the canvas is empty.
   picture.getContext("2d")!.drawImage(canvas, (canvas.width - wide) / 2, (canvas.height - high) / 2, wide, high, 0, 0, picture.width, picture.height);
-  [camera.fov, gfx.aperture] = [before.fov, before.aperture];
+  [camera.fov, gfx.hasLens] = [before.fov, before.hasLens];
   camera.position.copy(before.position);
   camera.quaternion.copy(before.quaternion);
   camera.up.copy(before.up);

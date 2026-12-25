@@ -21,7 +21,7 @@ const FRONT = new THREE.Vector3(-0.88, TOP, 0);
 const STEP = new THREE.Vector3(-0.72, 0, -0.32);
 const STOOL = { x: 0.8, high: 0.6, radius: 0.41, apart: 0.3 };
 /** Where the stool goes when a child comes running. */
-const PUSHED = { x: 3.4, z: -0.5 };
+const PUSHED = { x: 4.1, z: -0.2 };
 /** What is in there already: most of a row is taken, so that anybody can see what a box is for. */
 const BEFORE = ["merge", "weekend"] as const satisfies readonly ChapterId[];
 const PAINTS = [PAINT.teal, PAINT.red, PAINT.blue, PAINT.orange, PAINT.green] as const;
@@ -164,7 +164,8 @@ export class NextBox extends Machine {
     const keys = new Label([{ text: "KEYS", size: 88, font: FONTS.hand, weight: 400 }], 0.26, 0.095, { background: "#fbf0d4", ink: "#33271d" }, 0.2);
     keys.mesh.position.set(HOOK.x, HOOK.y + 0.12, HOOK.z - 0.046);
     this.labels.push(keys);
-    this.group.add(this.note, this.light, keys.mesh);
+    stool.add(keys.mesh);
+    this.group.add(this.note, this.light);
 
     this.sockets.push({ id: "next-box", on: this.group, at: AT_HOLE, accepts: ({ id }) => this.isOpen && id.startsWith("first-") });
     for (const [i, { id, stretch, object }] of things.entries()) {
@@ -203,11 +204,11 @@ export class NextBox extends Machine {
   get isFilled(): boolean {
     return this.front > BEFORE.length || this.isFull;
   }
-  /** The stool and what is left on it are in somebody's way. `share` is how far they have been pushed, from 0 to 1. */
+  /** The stool, what is left on it and the post for the key are in somebody's way. `share` is how far they have been pushed, from 0 to 1. */
   pushStoolAside(share: number): void {
     const { stool } = this;
     const [x, z] = [PUSHED.x * share, PUSHED.z * share];
-    for (const { object } of this.grips) if (object.parent === this.group && object.position.y > 0.5 && object.position.x > 0.3) object.position.add(new THREE.Vector3(x - stool.position.x, 0, z - stool.position.z));
+    for (const { object } of this.grips) if (object.parent === this.group && object.position.y > 0.5 && object.position.x > -0.1) object.position.add(new THREE.Vector3(x - stool.position.x, 0, z - stool.position.z));
     stool.position.set(x, 0, z);
   }
   /** Another empty one has come down. */
@@ -380,7 +381,7 @@ function paperHand(): Promise<THREE.Group> {
   const mitten = new THREE.Shape().moveTo(-0.07, -0.05).quadraticCurveTo(-0.1, 0.06, -0.05, 0.1).quadraticCurveTo(0.01, 0.13, 0.05, 0.08).quadraticCurveTo(0.07, 0.04, 0.065, 0.02).quadraticCurveTo(0.13, 0.05, 0.125, 0).quadraticCurveTo(0.11, -0.05, 0.05, -0.06).lineTo(-0.07, -0.05) as THREE.Shape;
   return new Workbench("paper hand").add("paper", cutOut(mitten, 0.012, 0.002), "#fff8e8").add("paper", put(board(0.15, 0.06, 0.016, 0.004), -0.01, -0.075, 0.006), PAINT.blue).glue();
 }
-/** A plank on legs for the row. The stool for what could go in it stands by itself. */
+/** A plank on legs for the row. The stool for what could go in it, and the post for the key, stand by themselves. */
 async function tableOf(): Promise<THREE.Group> {
   const bench = new Workbench("table of boxes");
   const long = STEP.length() * PAINTS.length + 0.1;
@@ -393,16 +394,14 @@ async function tableOf(): Promise<THREE.Group> {
   }
   // The stick that the note is on.
   bench.add("wood", put(lathed(0.018, 0.018, 1.25, 12, 0.004), FRONT.x, TOP + 0.6, -0.4));
-
-  // A hook of its own for the key.
-  bench.add("paint", put(lathed(0.022, 0.026, HOOK.y + 0.16, 16, 0.006), HOOK.x, (HOOK.y + 0.16) / 2, HOOK.z - 0.09), PAINT.red, 0.5).add("paint", put(lathed(0.13, 0.15, 0.03, 30, 0.01), HOOK.x, 0.015, HOOK.z - 0.09), PAINT.red, 0.5);
-  bench.add("paint", put(board(0.3, 0.13, 0.024, 0.02), HOOK.x, HOOK.y + 0.12, HOOK.z - 0.06), PAINT.cream, 0.4).add("gold", cord([[HOOK.x, HOOK.y + 0.05, HOOK.z - 0.07], [HOOK.x, HOOK.y + 0.02, HOOK.z - 0.01], [HOOK.x, HOOK.y + 0.012, HOOK.z + 0.03], [HOOK.x, HOOK.y + 0.05, HOOK.z + 0.05]], 0.009, 20), "#d9b04a");
-
   return bench.glue();
 }
 function stoolOf(): Promise<THREE.Group> {
   const bench = new Workbench("stool");
   const { x, high, radius } = STOOL;
+  // A hook of its own for the key.
+  bench.add("paint", put(lathed(0.022, 0.026, HOOK.y + 0.16, 16, 0.006), HOOK.x, (HOOK.y + 0.16) / 2, HOOK.z - 0.09), PAINT.red, 0.5).add("paint", put(lathed(0.13, 0.15, 0.03, 30, 0.01), HOOK.x, 0.015, HOOK.z - 0.09), PAINT.red, 0.5);
+  bench.add("paint", put(board(0.3, 0.13, 0.024, 0.02), HOOK.x, HOOK.y + 0.12, HOOK.z - 0.06), PAINT.cream, 0.4).add("gold", cord([[HOOK.x, HOOK.y + 0.05, HOOK.z - 0.07], [HOOK.x, HOOK.y + 0.02, HOOK.z - 0.01], [HOOK.x, HOOK.y + 0.012, HOOK.z + 0.03], [HOOK.x, HOOK.y + 0.05, HOOK.z + 0.05]], 0.009, 20), "#d9b04a");
   bench.add("paint", put(lathed(radius, radius - 0.02, 0.07, 40, 0.02), x, high, 0.04), PAINT.blue, 0.8);
   for (let i = 0; i < 3; i++) bench.add("wood", put(lathed(0.03, 0.035, high, 14, 0.004), x + Math.cos(i * 2.1) * 0.26, high / 2 - 0.02, 0.04 + Math.sin(i * 2.1) * 0.26));
   return bench.glue();

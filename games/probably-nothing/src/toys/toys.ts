@@ -40,7 +40,7 @@ const HIS_SOCK: Toy = {
   nod: {
     kind: "person",
     to: "Vitalik Buterin",
-    sources: ["https://www.tribuneindia.com/news/trending/why-did-this-millionaires-sock-draw-more-attention-than-billion-dollar-crypto-conversations-in-thailand/"],
+    sources: ["https://www.tribuneindia.com/news/trending/why-did-this-millionaires-sock-draw-more-attention-than-billion-dollar-crypto-conversations-in-thailand/", "https://www.iphones.ru/1357421"],
     checked: CHECKED,
     yes: null,
   },

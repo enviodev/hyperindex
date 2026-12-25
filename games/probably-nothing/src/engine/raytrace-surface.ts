@@ -9,6 +9,7 @@ import { change } from "./cartoon.ts";
  * Texture 1: normal in view space (octahedral, xy), roughness (z), metalness (w).
  * Texture 2: base colour (square root, rgb). In w, as one byte is all there is: the share of the light
  * on it that is ambient, below a half, and a half more if it moves by itself. raytrace-shaders.ts takes it apart.
+ * All of it is the world outside, which daylight-shaders.ts writes down itself.
  */
 const OUTPUTS = /* glsl */ `
 layout(location = 1) out highp vec4 surfaceOut;
@@ -67,18 +68,29 @@ chunks["premultiplied_alpha_fragment"] += `
 `;
 
 /** WebGL refuses to draw at all if a shader leaves one of the textures unwritten. */
-const asEmitter = (fragmentShader: string, nearness = "gl_FragCoord.w") =>
+const asEmitter = (fragmentShader: string, nearness = "gl_FragCoord.w", paint = EMITTER) =>
   `${OUTPUTS}${DRAWN_COLOR}${fragmentShader.replace(/void\s+main\s*\(\s*(?:void)?\s*\)/, "void drawEmitter()")}
-void main() { drawEmitter(); gl_FragColor = keepDrawn(gl_FragColor.rgb, ${nearness}); ${EMITTER} }`;
+void main() { drawEmitter(); gl_FragColor = keepDrawn(gl_FragColor.rgb, ${nearness}); ${paint} }`;
 
 for (const id of ["background", "backgroundCube", "equirect"] as const) THREE.ShaderLib[id]!.fragmentShader = asEmitter(THREE.ShaderLib[id]!.fragmentShader, "0.0");
 
+const outside = new WeakSet<THREE.Material>();
+/**
+ * For what is outside of the walls, which is a photograph and no drawing: it gets no ink and no light of ours, and stays as
+ * sharp as whoever looks out sees it. Where only a share of the samples is covered, what is behind says the rest: walls
+ * have to be drawn first, then what is solid, then leaves.
+ */
+export function belongsOutside<T extends THREE.ShaderMaterial>(material: T): T {
+  outside.add(material);
+  return material.alphaToCoverage ? stuckOnSmoothly(material) : material;
+}
 const checked = new WeakSet<THREE.Material>();
 export function writeSurface(material: THREE.Material): void {
   if (checked.has(material)) return;
   checked.add(material);
   if (!(material instanceof THREE.ShaderMaterial) || material.fragmentShader.includes("opaque_fragment")) return;
-  material.fragmentShader = asEmitter(material.fragmentShader);
+  // As good as endlessly far, so that no line is drawn between two leaves.
+  material.fragmentShader = outside.has(material) ? asEmitter(material.fragmentShader, material.alphaToCoverage ? "gl_FragColor.a" : "0.0", "surfaceOut = vec4(0.5, 0.5, 1.0, 0.0); paintOut = vec4(0.0, 0.0, 0.0, 1.0);") : asEmitter(material.fragmentShader);
   material.needsUpdate = true;
 }
 

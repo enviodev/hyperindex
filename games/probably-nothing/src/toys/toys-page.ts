@@ -52,7 +52,7 @@ async function photograph(toys: readonly (Toy | Mask)[]): Promise<void> {
   document.body.append(canvas);
   const gfx = new Gfx(canvas);
   gfx.setQuality("medium", true);
-  gfx.aperture = 0;
+  gfx.hasLens = false;
   line.off();
   hallLamps.on = false;
   const isShape = query.has("shape");

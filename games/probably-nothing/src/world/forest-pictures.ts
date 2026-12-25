@@ -19,8 +19,6 @@ const SOLIDS = {
   /** Once around a trunk. It goes on where it ends, up as well as around. */
   bark: [0, 0, 512, 1024],
   ground: [512, 0, 512, 512],
-  /** Leaves with no light between them. */
-  thicket: [512, 512, 512, 256],
   stones: [512, 768, 256, 171],
   log: [768, 768, 256, 256],
 } as const satisfies Record<string, Cell>;

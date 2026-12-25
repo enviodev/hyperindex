@@ -8,7 +8,7 @@ import { afterAll, describe, expect, it, vi } from "vitest";
 import { OutOfGlass, viewAt } from "../src/cabin/out-of-glass.ts";
 import { CARDS } from "../src/collapse/cards.ts";
 import { layoutOf, makerSpot, type Spot } from "../src/desktop/layout.ts";
-import { type Page, settingsPage, startAgainPage } from "../src/desktop/pages.ts";
+import { type Page, settingsPage, settingsSize, startAgainPage } from "../src/desktop/pages.ts";
 import { type Settings, USUAL } from "../src/settings.ts";
 import { countOf, DESKTOP, ENTRANCES, SETTINGS, SLOW, START_AGAIN, STEP_WORDS, STEPS, welcomeBack } from "../src/story/desktop-words.ts";
 import { entranceFrom } from "../src/together/front-door.ts";
@@ -112,18 +112,22 @@ describe("the desktop", () => {
     vi.stubGlobal("matchMedia", () => ({ matches: false }));
     const settings: Settings = { ...USUAL };
     const isFine = ({ presses }: Page, width: number, height: number) =>
-      presses.every(({ x, y, width: wide, height: tall }) => tall >= 36 && wide >= 30 && x >= 0 && y >= 0 && x + wide <= width && y + tall <= height) &&
+      presses.every(({ x, y, width: wide, height: tall }) => tall >= 44 && wide >= 44 && x >= 0 && y >= 0 && x + wide <= width && y + tall <= height) &&
       presses.every((one, i) => presses.slice(i + 1).every((other) => one.x + one.width <= other.x + 0.01 || other.x + other.width <= one.x + 0.01 || one.y + one.height <= other.y + 0.01 || other.y + other.height <= one.y + 0.01));
-    const shapes = [[1280, 720], [800, 500], [844, 390], [390, 844], [360, 640], [640, 480]].filter(([width, height]) => {
+    const shapes = [[1280, 720], [800, 500], [844, 390], [932, 320], [740, 373], [740, 340], [740, 331], [640, 360], [568, 320], [390, 844], [360, 640], [320, 568], [640, 480]].filter(([width, height]) => {
       const size = { width: width!, height: height! };
-      return ![settingsPage(size, settings, () => {}, [{ text: "a", press() {} }, { text: "b", press() {} }]), startAgainPage(size, () => {}, () => {})].every((page) => isFine(page, width!, height!));
+      const [whole, ways] = [settingsSize(size), [{ text: "a", press() {} }, { text: "b", press() {} }]];
+      return !isFine(settingsPage(whole, settings, () => {}, ways), whole.width, whole.height) || !isFine(startAgainPage(size, () => {}, () => {}), width!, height!);
     });
+    // What isn't a page of its own can't scroll.
+    const glass = { width: 640, height: 480 };
     const chosen = () => settingsPage({ width: 640, height: 480 }, settings, (change) => Object.assign(settings, change), []).presses;
     for (const name of ["Music: off", "Voices: 5 of 5", "Picture: Best", "Less movement: Yes", "Blur far things: No", "Subtitles: No"]) chosen().find((press) => press.name === name)!.press();
     const on = chosen().filter(({ look, isOn }) => look === "choice" && isOn).map(({ name }) => name);
     vi.unstubAllGlobals();
-    expect({ shapes, settings, on }).toEqual({
+    expect({ shapes, glass: settingsSize(glass), settings, on }).toEqual({
       shapes: [],
+      glass,
       settings: { music: 0, effects: 0.8, voices: 1, quality: "high", isStill: true, hasSoftBackground: false, cueCard: false },
       on: ["Music: off", "Picture: Best", "Less movement: Yes", "Blur far things: No", "Subtitles: No"],
     });

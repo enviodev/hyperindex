@@ -2,7 +2,7 @@ import type { Cabin } from "../cabin/cabin.ts";
 import type { DarkRoom } from "../cabin/dark-room.ts";
 import type { Services } from "../services.ts";
 import { NEVER_LEFT, whatQuorumKnows } from "./quorum-has-read-you.ts";
-import { type Nudges, NONCE_ZERO } from "./script.ts";
+import { type Nudges, DARK_ROOM } from "./script.ts";
 
 /** The list has been torn up. Nothing is written down about anybody after that. */
 export const PAPER_TORN = "paper-torn";
@@ -27,7 +27,7 @@ interface Dark {
 /** The room with the blanket over its window. Nobody says more than three lines before there is something to do. */
 export async function darkStory({ services, cabin, room, words, isAtTheWall, act, onTyped, heard, remember }: Dark): Promise<"typed" | "read"> {
   const { talk, audio, gfx, save } = services;
-  const { nudges } = NONCE_ZERO;
+  const { nudges } = DARK_ROOM;
   const takeLamp = async () => {
     await act("lamp", nudges.lamp);
     cabin.takeTorch();
@@ -54,35 +54,35 @@ export async function darkStory({ services, cabin, room, words, isAtTheWall, act
   } else {
     audio.powerDown();
     await seconds(1.6);
-    await talk.say(NONCE_ZERO.lights);
+    await talk.say(DARK_ROOM.lights);
     await takeLamp();
-    await talk.say(NONCE_ZERO.wire);
+    await talk.say(DARK_ROOM.wire);
     await act("wire", nudges.wire, "wire-plug");
     audio.clunk(1);
     await seconds(1.4);
     cabin.ringing = true;
-    await talk.say(NONCE_ZERO.unplugged);
+    await talk.say(DARK_ROOM.unplugged);
     await act("phone", nudges.pickUp);
     cabin.ringing = false;
     answer();
     await seconds(1.8);
-    await talk.say(NONCE_ZERO.eight);
+    await talk.say(DARK_ROOM.eight);
     await hangUp();
     await seconds(2.2);
     answer();
     await seconds(0.8);
-    await talk.say(NONCE_ZERO.liftsItself);
+    await talk.say(DARK_ROOM.liftsItself);
     room.awaitsHand = true;
     await act("mitten", nudges.hold, "phone");
-    await talk.say(NONCE_ZERO.covered);
+    await talk.say(DARK_ROOM.covered);
     room.uncover();
     await seconds(0.6);
     if (!heard(PAPER_TORN)) await readOut();
-    await talk.say(NONCE_ZERO.greg);
+    await talk.say(DARK_ROOM.greg);
     await act("peg", nudges.peg);
     cabin.flipPlate();
     await seconds(1);
-    await talk.say(NONCE_ZERO.peg);
+    await talk.say(DARK_ROOM.peg);
   }
 
   cabin.console.words = words;
@@ -97,7 +97,7 @@ export async function darkStory({ services, cabin, room, words, isAtTheWall, act
   // The words are over the desk.
   cabin.lookTowards(0);
   if (!isAtTheWall) audio.denied();
-  await talk.say(isAtTheWall ? NONCE_ZERO.after : NONCE_ZERO.choose);
+  await talk.say(isAtTheWall ? DARK_ROOM.after : DARK_ROOM.choose);
   const read = (async (): Promise<"read"> => {
     if (!cabin.torchHeld) {
       await takeLamp();
@@ -112,26 +112,26 @@ export async function darkStory({ services, cabin, room, words, isAtTheWall, act
     cabin.console.open("wall");
     audio.powerDown();
     gfx.grey = 1;
-    await talk.say(NONCE_ZERO.typed);
+    await talk.say(DARK_ROOM.typed);
     return "typed";
   }
   cabin.console.open("menu");
-  await talk.say(NONCE_ZERO.read);
-  await talk.say(NONCE_ZERO.refused);
+  await talk.say(DARK_ROOM.read);
+  await talk.say(DARK_ROOM.refused);
   await act("blanket", nudges.blanket);
   audio.scrape();
   cabin.letSunIn();
   audio.play("cabin");
   audio.gateMusic(1, 3);
   await seconds(2);
-  await talk.say(NONCE_ZERO.sun);
+  await talk.say(DARK_ROOM.sun);
   await hangUp();
   remember("zero");
   return "read";
 
   /** What he knows is on the paper: he says the same to everybody, and it is only true together with that. */
   async function readOut(): Promise<void> {
-    await talk.say(NONCE_ZERO.heardThat);
+    await talk.say(DARK_ROOM.heardThat);
     room.isReading = true;
     const [first, ...others] = whatQuorumKnows(save.data);
     print(first!.paper);
@@ -142,7 +142,7 @@ export async function darkStory({ services, cabin, room, words, isAtTheWall, act
       await talk.say([said]);
     }
     await pullUp(NEVER_LEFT);
-    await talk.say(NONCE_ZERO.lesson);
+    await talk.say(DARK_ROOM.lesson);
     room.list.offerHandle();
     await act("tear", nudges.tear);
     audio.scrape();
@@ -150,12 +150,12 @@ export async function darkStory({ services, cabin, room, words, isAtTheWall, act
     save.data.noticed = null;
     remember(PAPER_TORN);
     await seconds(1);
-    await talk.say(NONCE_ZERO.torn);
+    await talk.say(DARK_ROOM.torn);
     await act("stove", nudges.stove);
     await room.burn();
     audio.thump();
     await seconds(1.4);
-    await talk.say(NONCE_ZERO.burnt);
+    await talk.say(DARK_ROOM.burnt);
   }
   /** It has stuck, and whoever wants to know the rest has to want it. */
   async function pullUp(paper: string[]): Promise<void> {

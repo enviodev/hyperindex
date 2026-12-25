@@ -70,7 +70,8 @@ export class Hand {
     context.fill();
     context.clip();
     const lean = (bottom - top) * 0.5;
-    for (let x = left - lean; x < right + lean; x += step * (0.8 + this.random() * 0.9)) {
+    // In a window without a size there is no step either, and this would never end.
+    for (let x = left - lean; x < right + lean; x += Math.max(1, step * (0.8 + this.random() * 0.9))) {
       context.strokeStyle = this.random() < 0.5 ? streak : INK.ink;
       context.globalAlpha = strength * (0.35 + this.random());
       context.lineWidth = step * (0.4 + this.random() * 0.7);

@@ -13,7 +13,7 @@ import { atRest, pose, type Point, type Pose, type Toy } from "./moves.ts";
 
 /** What isn't somebody, or held by somebody. */
 export type SceneryId = "duck" | "duckCart" | "string" | "stall" | "crumbs" | "snow" | "domino" | "switch" | "marble" | "sheet" | "bigParcel" | "puff" | "flame";
-export type BodyId = "body" | "head" | "headAsleep" | "rat" | "elephant" | HatId | PropId | SceneryId | "contact";
+export type BodyId = "body" | "bodyNoArms" | "arm" | "head" | "headAsleep" | "rat" | "elephant" | HatId | PropId | SceneryId | "contact";
 
 const WOOD = "#e2b684";
 const INK = "#1b1512";
@@ -60,14 +60,19 @@ const onHead = (hat: THREE.BufferGeometry) => hat.translate(0, -0.15, 0).scale(H
 const DIP = 0.2;
 const SHAPES = {
   // Two coats: the lower one is a darker shade of whatever colour the toy is.
-  body: (bench) => {
+  body: (bench: Workbench, hasArms = true) => {
     bench.add("paint", lathe([[0, 0], [0.2, 0], [0.245, 0.03], [0.255, 0.08], [0.246, DIP]], 18), "#d2c8ca", 0.7);
     bench.add("paint", lathe([[0.25, DIP - 0.012], [0.248, DIP + 0.008], [0.228, 0.33], [0.19, 0.43], [0.12, 0.49], [0, NECK - 0.01]], 18), "#ffffff", 0.55);
     // Feet that can't walk, and arms that don't reach each other.
     for (const side of [-1, 1]) {
       bench.add("paint", egg([0.085, 0.058, 0.1], side * 0.115, 0.05, 0.2, 10, 6), "#ebe2e0", 0);
-      bench.add("paint", egg([0.058, 0.098, 0.062], 0, -0.06, 0, 8, 6).rotateZ(side * 0.62).translate(side * 0.21, 0.375, 0.04), "#ffffff", 0);
+      if (hasArms) bench.add("paint", egg([0.058, 0.098, 0.062], 0, -0.06, 0, 8, 6).rotateZ(side * 0.62).translate(side * 0.21, 0.375, 0.04), "#ffffff", 0);
     }
+  },
+  bodyNoArms: (bench) => SHAPES.body(bench, false),
+  /** For somebody who does something with them. It hangs down from its shoulder, which is the origin. */
+  arm: (bench) => {
+    bench.add("paint", egg([0.062, 0.15, 0.064], 0, -0.12, 0, 10, 8), "#ffffff", 0);
   },
   // A bare ball with a face. It sits on the body without a neck.
   head: (bench: Workbench, isAsleep = false) => {
@@ -357,7 +362,7 @@ function load(id: BodyId): Promise<LoadedShape> {
   }
 }
 /** What throws a shadow in the lamp. Each costs another draw. */
-const SHADOWED: ReadonlySet<BodyId> = new Set(["body", "head", "headAsleep", "elephant", "rat", "parcel", "domino", "stall"]);
+const SHADOWED: ReadonlySet<BodyId> = new Set(["body", "bodyNoArms", "head", "headAsleep", "elephant", "rat", "parcel", "domino", "stall"]);
 
 // ---- How things are held ----
 

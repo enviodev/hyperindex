@@ -3,6 +3,8 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
+  "packageManager": "pnpm@10.28.0",
+  "engines": { "node": ">=22.18" },
   "scripts": {
     "dev": "node server/index.ts --dev",
     "build": "tsc && vite build",
@@ -20,7 +22,8 @@
     "record:dolls": "node scripts/record-dolls.ts",
     "draw:cards": "node scripts/draw-cards.ts",
     "record:voices": "python3 scripts/record-voices.py",
-    "fetch:models": "node scripts/fetch-models.ts"
+    "fetch:models": "node scripts/fetch-models.ts",
+    "fetch:forest": "node scripts/fetch-forest.ts"
   },
   "dependencies": {
     "@fontsource/barlow-condensed": "^5.3.1",

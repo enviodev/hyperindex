@@ -1,9 +1,11 @@
 import * as THREE from "three";
+import { download } from "../engine/download.ts";
+import { loadTexture } from "./load-texture.ts";
 import type { Quality } from "../engine/gfx.ts";
 import { clamp, lerp } from "../engine/math.ts";
+import { belongsOutside } from "../engine/raytrace-surface.ts";
 import { type Moment, VIEWS } from "./daylight-hours.ts";
-import { type Garden, type Growth, type Hole, ENDLESS, plantAround, type Planted, type Site, type Things, trianglesOf } from "./forest-plants.ts";
-import { CELLS, PICTURE_SIZE } from "./forest-pictures.ts";
+import { type Garden, type Growth, type Hole, plantAround, type Planted, type Things, trianglesOf } from "./forest-plants.ts";
 import { line, LINE_GLSL, lineUniforms } from "./line.ts";
 
 /** What a quality shows: how many holes have plants, how many of the nearest have all of them, and the most triangles. */
@@ -54,11 +56,6 @@ float cutOut(sampler2D picture, vec2 place, float alpha) {
   return clamp((alpha - 0.5) / max(fwidth(alpha), 0.0001) + 0.5, 0.0, 1.0);
 }
 `;
-const SHADOW_VERTEX = VERTEX.replace(/\}\s*$/, `
-  #ifdef SOLID
-    if (traits.y == ${ENDLESS.toFixed(1)}) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
-  #endif
-}`);
 /**
  * Lit as on the sunny afternoon that the pictures behind it were taken on, and then put into this hour in the way of
  * daylight-shaders.ts, so that both go through a day together. It writes neither paint nor a surface: ink, steps of
@@ -66,7 +63,6 @@ const SHADOW_VERTEX = VERTEX.replace(/\}\s*$/, `
  */
 const FRAGMENT = /* glsl */ `
 ${CUT_OUT}
-const vec4 CELL = vec4(${CELLS.solids.thicket.map((pixels, i) => (i < 2 ? pixels + 4 : pixels - 8) / PICTURE_SIZE).join()});
 varying vec3 vWorld, vFacing;
 varying vec2 vPlace;
 varying vec4 vTraits;
@@ -111,20 +107,11 @@ vec3 atThisHour(vec3 seen) {
   return pow(max(mix(vec3(light), seen, uColor), 0.0) / 0.18, vec3(uContrast)) * 0.18 * uGain * uTint;
 }
 void main() {
-  vec2 place = vPlace, rightward = dFdx(vPlace), upward = dFdy(vPlace);
-  #ifdef SOLID
-    if (vTraits.y > 0.5) {
-      // Every other one is a mirror image. It is behind what one looks at, so it is less sharp.
-      place = CELL.xy + abs(mod(vPlace, 2.0) - 1.0) * CELL.zw;
-      rightward *= CELL.zw * 2.2;
-      upward *= CELL.zw * 2.2;
-    }
-  #endif
-  vec4 paint = textureGrad(uPicture, place, rightward, upward);
+  vec4 paint = texture2D(uPicture, vPlace);
   vec3 toEye = normalize(cameraPosition - vWorld), facing = normalize(vFacing);
   float open = vTraits.z, coverage = 1.0;
   #ifdef SOLID
-    vec3 bumps = textureGrad(uSurface, place, rightward, upward).xyz * 2.0 - 1.0;
+    vec3 bumps = texture2D(uSurface, vPlace).xyz * 2.0 - 1.0;
     vec3 east = dFdx(vWorld), north = dFdy(vWorld);
     vec2 eastward = dFdx(vPlace), northward = dFdy(vPlace);
     vec3 first = cross(north, facing), second = cross(facing, east);
@@ -134,8 +121,7 @@ void main() {
     if (most > 0.0) facing = normalize(facing * bumps.z + (right * bumps.x - down * bumps.y) * inversesqrt(most) * 1.3);
     float bright = dot(paint.rgb, vec3(0.3, 0.6, 0.1));
     float moss = smoothstep(0.25, 0.75, vTraits.w * 1.15 + (lattice(vWorld.zy * 3.1 + vWorld.x) - 0.5) * 0.7 + facing.y * 0.25 - 0.12);
-    float glow = vTraits.y > 0.5 ? vTraits.w : 0.0;
-    if (vTraits.y < 0.5) paint.rgb = mix(paint.rgb, vec3(0.62, 0.8, 0.2) * (0.02 + bright * 0.95), moss * 0.8);
+    paint.rgb = mix(paint.rgb, vec3(0.62, 0.8, 0.2) * (0.02 + bright * 0.95), moss * 0.8);
   #else
     coverage = cutOut(uPicture, vPlace, paint.a);
     // A flat branch seen along itself is a stripe. All of them are in the upper half of the picture.
@@ -150,7 +136,6 @@ void main() {
   vec3 light = mix(vec3(0.24, 0.34, 0.2), vec3(0.8, 1.12, 1.3), facing.y * 0.5 + 0.5) * open * open * 1.15;
   #ifdef SOLID
     light += vec3(6.2, 5.9, 5.0) * max(towardSun, 0.0) * lit;
-    light += vec3(5.4, 5.2, 3.6) * glow * uSun * (0.12 + 0.88 * throughCrowns(vWorld)) * smoothstep(0.2, 0.75, lattice(vWorld.zy * 0.9 + 3.0));
     vec3 seen = paint.rgb * light;
   #else
     light += vec3(5.6, 5.5, 4.7) * max(towardSun, 0.0) * lit;
@@ -189,12 +174,12 @@ class Bed {
     for (const [name, size] of SIZES) geometry.setAttribute(name, new THREE.BufferAttribute(new Float32Array(MOST_POINTS * size), size));
     geometry.setDrawRange(0, 0);
     const defines = solid ? { SOLID: "" } : {};
-    this.mesh = new THREE.Mesh(geometry, new THREE.ShaderMaterial({ vertexShader: VERTEX, fragmentShader: FRAGMENT, uniforms, defines, side: THREE.DoubleSide, alphaToCoverage: !solid }));
-    this.mesh.customDepthMaterial = new THREE.ShaderMaterial({ vertexShader: SHADOW_VERTEX, fragmentShader: SHADOW_FRAGMENT, uniforms, defines, side: THREE.DoubleSide });
+    this.mesh = new THREE.Mesh(geometry, belongsOutside(new THREE.ShaderMaterial({ vertexShader: VERTEX, fragmentShader: FRAGMENT, uniforms, defines, side: THREE.DoubleSide, alphaToCoverage: !solid })));
+    this.mesh.customDepthMaterial = new THREE.ShaderMaterial({ vertexShader: VERTEX, fragmentShader: SHADOW_FRAGMENT, uniforms, defines, side: THREE.DoubleSide });
     this.mesh.castShadow = true;
     this.mesh.frustumCulled = false;
-    // After the walls, which hide nearly all of it, and before the pictures behind it.
-    this.mesh.renderOrder = 8;
+    // After the walls, which hide nearly all of it, and the pictures behind it.
+    this.mesh.renderOrder = solid ? 8 : 9;
     this.mesh.userData["unbent"] = true;
     // The lamp of the wagon never gets out here.
     this.mesh.onBeforeShadow = (_renderer, _object, _camera, light) => geometry.setDrawRange(0, light instanceof THREE.PerspectiveCamera ? 0 : this.count);
@@ -240,8 +225,6 @@ export interface ForestLight {
   /** Of the shadow of the sun, as daylight.ts has it. Without one the leaves don't shade each other. */
   shadow?: { map: THREE.Texture | null; matrix: THREE.Matrix4 };
 }
-/** What may come in through a hole, for whoever knows what stands before it. */
-export type InsideOf = (hole: Hole) => NonNullable<Site["inside"]>;
 
 /** Trees, ferns, leaves and stones that stand right behind the holes, and a few that come in. Nothing of it can be pressed. */
 export class ForestForeground {
@@ -251,14 +234,13 @@ export class ForestForeground {
   private readonly things: Things;
   private readonly gfx: { quality: Quality; reducedMotion: boolean };
   private holes: readonly Hole[] = [];
-  private insideOf: InsideOf | undefined;
   private readonly gardens = new Map<Hole, Garden>();
   private shown = "";
 
   /** Asks for less than 700 KB, so call it once the first room can be played in. */
   static async load(gfx: { quality: Quality; reducedMotion: boolean }): Promise<ForestForeground> {
     const picture = async (name: string, isColor: boolean) => {
-      const texture = await new THREE.TextureLoader().loadAsync(`./assets/forest/${name}.webp`);
+      const texture = await loadTexture(`./assets/forest/${name}.webp`);
       // Its cells are measured from the top.
       texture.flipY = false;
       texture.colorSpace = isColor ? THREE.SRGBColorSpace : THREE.NoColorSpace;
@@ -283,9 +265,8 @@ export class ForestForeground {
   }
 
   /** Every hole that somebody can look out of, as for `Daylight.setOpenings`. Cheap to call again when some of them change. */
-  setHoles(holes: readonly Hole[], insideOf?: InsideOf): void {
+  setHoles(holes: readonly Hole[]): void {
     this.holes = holes;
-    this.insideOf = insideOf;
     const kept = new Set(holes);
     for (const hole of this.gardens.keys()) if (!kept.has(hole)) this.gardens.delete(hole);
   }
@@ -340,7 +321,7 @@ export class ForestForeground {
     if (!garden) {
       const neighbours = this.holes.filter(({ side }) => side === hole.side);
       const way = sunWay.clone().applyQuaternion(line.at(hole.z).turn.invert());
-      garden = plantAround(hole, { neighbours, sunWay: comesIn(hole, way) ? way : null, number: neighbours.indexOf(hole), seed: `${hole.side} ${hole.x.toFixed(2)} ${hole.y.toFixed(2)} ${hole.z.toFixed(2)}`, things: this.things, inside: this.insideOf?.(hole) });
+      garden = plantAround(hole, { neighbours, sunWay: comesIn(hole, way) ? way : null, number: neighbours.indexOf(hole), seed: `${hole.side} ${hole.x.toFixed(2)} ${hole.y.toFixed(2)} ${hole.z.toFixed(2)}`, things: this.things });
       this.gardens.set(hole, garden);
     }
     return garden;
@@ -356,7 +337,7 @@ const comesIn = ({ side }: Hole, way: THREE.Vector3) => (side === "ahead" ? way.
 /** Two stones and a log. */
 async function loadThings(): Promise<Things> {
   const [{ GLTFLoader }, { MeshoptDecoder }] = await Promise.all([import("three/addons/loaders/GLTFLoader.js"), import("../engine/meshopt-decoder.js")]);
-  const { scene } = await new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).loadAsync("./assets/forest/things.glb");
+  const { scene } = await new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).parseAsync(await (await download("./assets/forest/things.glb")).arrayBuffer(), "");
   scene.updateMatrixWorld(true);
   const things: Partial<Things> = {};
   scene.traverse((node) => {

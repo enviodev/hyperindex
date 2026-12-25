@@ -28,7 +28,7 @@
 @keyframes breath { 50% { transform: scale(1.035); } }
 .desktop .status { position: absolute; margin: 0; left: 4px; right: 4px; line-height: 1.2; text-align: center; pointer-events: none; text-wrap: balance; text-shadow: 0 0 5px #14234a, 0 1px 3px #14234a; }
 .desktop .status span { display: block; }
-.desktop .page { position: absolute; inset: 0; z-index: 1; }
+.desktop .page { position: absolute; inset: 0; z-index: 1; overflow: hidden auto; overscroll-behavior: contain; background: #fbf1da; }
 .desktop .page button:hover { background: #2b23200d; }
 .desktop .page :focus-visible { outline-color: #2b63b8; outline-offset: 0; }
 .is-still .desktop .breath { animation: none !important; }

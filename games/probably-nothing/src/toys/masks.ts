@@ -93,7 +93,7 @@ export const MASKS: readonly Mask[] = [
       kind: "company",
       official: OFFICIAL.phantom,
       isTagged: true,
-      sources: ["https://phantom.com/", "https://phantom.com/terms"],
+      sources: ["https://phantom.com/", "https://phantom.com/terms", "https://techcrunch.com/2024/02/13/solana-crypto-wallet-phantom-userbase/"],
       checked: CHECKED,
     },
     isOn: true,

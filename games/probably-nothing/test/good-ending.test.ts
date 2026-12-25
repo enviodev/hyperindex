@@ -85,7 +85,7 @@ test("it comes down as often as somebody lets go of the ball, the row of boxes s
   expect({ never, once, twice, atOnce, inTheMiddle, still }).toEqual({
     never: { said: FIRST, goes: 0, seconds: 35, hasLeant: true, stands: true },
     once: { said: FIRST, goes: 1, seconds: 42, hasLeant: true, stands: true },
-    twice: { said: [...FIRST, again], goes: 2, seconds: 59, hasLeant: true, stands: true },
+    twice: { said: [...FIRST, again], goes: 2, seconds: 58, hasLeant: true, stands: true },
     atOnce: { said: [wait], goes: 0, seconds: 0, hasLeant: false, stands: true },
     inTheMiddle: { said: [wait, sock, little], goes: 0, seconds: 9, hasLeant: false, stands: true },
     still: { said: FIRST, goes: 1, seconds: 21, hasLeant: false, stands: true },

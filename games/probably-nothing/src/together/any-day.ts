@@ -1,6 +1,7 @@
 // One day of the real chain: eight blocks from about noon, out of `public/data/days`, as a very short ride.
 import type { ChapterId } from "../../shared/chapters.ts";
 import type { LevelBlock, LevelData, Target, TargetKind } from "../../shared/types.ts";
+import { download } from "../engine/download.ts";
 import type { RideId } from "./lamp-list.ts";
 
 /** The day the railway opened. */
@@ -174,7 +175,7 @@ export function unpackDay(month: PackedMonth, day: string): AnyDay | null {
 
 /** Null for a day after the last one recorded. */
 export async function loadDay(day: string, folder = "./data/days"): Promise<AnyDay | null> {
-  const response = await fetch(`${folder}/${day.slice(0, 7)}.json`);
+  const response = await download(`${folder}/${day.slice(0, 7)}.json`);
   // A host may answer with its front page instead of saying that there is nothing.
   if (!response.ok || !response.headers.get("content-type")?.includes("json")) return null;
   return unpackDay((await response.json()) as PackedMonth, day);
@@ -182,7 +183,7 @@ export async function loadDay(day: string, folder = "./data/days"): Promise<AnyD
 
 /** The first and the last day on the tape. */
 export async function loadCalendar(folder = "./data/days"): Promise<Calendar> {
-  return (await fetch(`${folder}/calendar.json`)).json();
+  return (await download(`${folder}/calendar.json`)).json();
 }
 
 // ---- Which halls it is dressed as ----

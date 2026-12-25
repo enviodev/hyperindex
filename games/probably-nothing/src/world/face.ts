@@ -12,7 +12,6 @@ const CHEEK = "#f2a0a0";
 type Front = (x: number, y: number) => number;
 /** The front of an egg with these radii. */
 export const eggFront = (across: number, up: number, deep: number): Front => (x, y) => deep * Math.sqrt(Math.max(0, 1 - (x / across) ** 2 - (y / up) ** 2));
-export const flatFront = (z: number): Front => () => z;
 
 interface FaceAt {
   /** The middle of the head. */

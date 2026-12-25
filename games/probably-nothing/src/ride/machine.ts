@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
+import { isStill } from "../settings.ts";
 
 /**
  * A dilution refrigerator, the gold chandelier a superconducting quantum computer hangs from: plates
@@ -64,8 +65,8 @@ export class Machine {
 
   update(dt: number): void {
     this.time += dt;
-    // The same breath the sound has: 84 a minute, and never more than a swell.
-    const breath = 0.5 + 0.5 * Math.sin(this.time * (84 / 60) * Math.PI * 2);
+    // Every second beat of the sound, which has 84 a minute, and never more than a swell. Where things shouldn't move, it holds its breath.
+    const breath = isStill() ? 0.5 : 0.5 + 0.5 * Math.sin(this.time * (42 / 60) * Math.PI * 2);
     this.glow.intensity = this.awake * (3 + breath * 2.2);
     this.group.scale.y = 1 + breath * 0.004 * this.awake;
   }

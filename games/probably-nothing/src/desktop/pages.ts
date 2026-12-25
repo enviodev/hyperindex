@@ -31,6 +31,12 @@ interface Size {
 const STEPS_OF_LOUD = 5;
 const ROWS = 7;
 const MOST_WIDE = 660;
+/** Pixels that a finger needs, and a button with the space round it. */
+const FINGER = 44;
+const LEAST_ROW = FINGER + 4;
+/** In a window narrower than this, what a row is about stands above it. */
+const NARROW = 520;
+const LABEL_ABOVE = 24;
 
 const clamp = (value: number, least: number, most: number) => Math.max(least, Math.min(most, value));
 /** The buttons at the foot of a page, side by side. */
@@ -41,18 +47,24 @@ function waysOut({ width, height }: Size, ways: readonly Way[], row: number): Pr
   return ways.map(({ text, press }, i) => ({ name: text, text, look: "button", x: left + i * (wide + gap), y: height - row - 7, width: wide, height: row, press }));
 }
 
+const settingsTop = (height: number) => tapeOf(height) + 5;
+/** What the settings are drawn in: the window, or as much more below it as they need. */
+export function settingsSize({ width, height }: Size): Size {
+  return { width, height: Math.max(height, settingsTop(height) + ROWS * (LEAST_ROW + (width < NARROW ? LABEL_ABOVE : 0)) + FINGER + 14) };
+}
 export function settingsPage(size: Size, settings: Settings, change: (change: Partial<Settings>) => void, ways: readonly Way[], title: string = DESKTOP.settings): Page {
   const { width, height } = size;
-  const top = tapeOf(height) + 5;
-  const row = clamp((height - top - 14) / (ROWS + 1), 40, 78);
-  const letters = clamp(row * 0.46, 18, 26);
+  const above = width < NARROW ? LABEL_ABOVE : 0;
+  const top = settingsTop(height);
+  const row = clamp((height - top - 14 - FINGER) / ROWS, LEAST_ROW + above, 78);
+  const letters = above ? 20 : clamp(row * 0.46, 18, 26);
   const wide = Math.min(MOST_WIDE, width - 20);
   const left = (width - wide) / 2 + 4;
-  const labels = Math.min(200, wide * 0.36);
+  const labels = above ? 0 : Math.min(200, wide * 0.36);
   const room = wide - labels - 8;
   const line = (index: number, label: string, choices: readonly { text: string; name: string; look: Press["look"]; isOn: boolean; to: Partial<Settings> }[], share = choices.length) => ({
-    words: { text: label, x: left, y: top + index * row + row * 0.5 + letters * 0.35, size: letters, align: "left" as const, room: labels - 8 },
-    presses: choices.map(({ to, ...choice }, i) => ({ ...choice, x: left + labels + (i * room) / share, y: top + index * row + 2, width: room / share - 4, height: row - 4, press: () => change(to) })),
+    words: { text: label, x: left, y: top + index * row + (above || row) * 0.5 + letters * 0.35, size: letters, align: "left" as const, room: (labels || room) - 8 },
+    presses: choices.map(({ to, ...choice }, i) => ({ ...choice, x: left + labels + (i * room) / share, y: top + index * row + above + 2, width: room / share - 4, height: row - above - 4, press: () => change(to) })),
   });
   const loud = (index: number, key: "music" | "effects" | "voices") => {
     const now = Math.round(settings[key] * STEPS_OF_LOUD);
@@ -68,7 +80,7 @@ export function settingsPage(size: Size, settings: Settings, change: (change: Pa
     loud(0, "music"), loud(1, "effects"), loud(2, "voices"), line(3, SETTINGS.quality, qualities),
     yesOrNo(4, "isStill", settings.isStill ?? isStill()), yesOrNo(5, "hasSoftBackground", settings.hasSoftBackground), yesOrNo(6, "cueCard", settings.cueCard),
   ];
-  return { title, words: lines.map(({ words }) => words), presses: [...lines.flatMap(({ presses }) => presses), ...waysOut(size, ways, Math.min(52, row))] };
+  return { title, words: lines.map(({ words }) => words), presses: [...lines.flatMap(({ presses }) => presses), ...waysOut(size, ways, clamp(height - top - ROWS * row - 14, FINGER, 52))] };
 }
 
 /** Nobody loses their rides by one press. */

@@ -1,6 +1,7 @@
 import "@fontsource/patrick-hand/400.css";
 import { Desktop } from "../desktop/desktop.ts";
 import { knock } from "../desktop/knock.ts";
+import { isPageReachable } from "../engine/download.ts";
 import { setStill, settingsHere } from "../settings.ts";
 import { DESKTOP, type Entrance, ENTRANCES, welcomeBack } from "../story/desktop-words.ts";
 import { DAY_PAGE, dayFrom, inWords, loadCalendar, nearestOnTape } from "./any-day.ts";
@@ -38,7 +39,6 @@ export function entranceFrom({ search, hash, pathname }: Pick<Location, "search"
   return visitFrom(search, completed, page) ? "ride" : null;
 }
 const COMES_THROUGH = { today: "today", day: "one-ride", card: "one-ride", ride: "one-ride" } as const;
-const isReachable = () => fetch(location.href, { cache: "no-store" }).then(({ ok }) => ok, () => false);
 const makeSound = () => new AudioContext({ latencyHint: "interactive" });
 /** For the calendar beside the button. */
 const leafOf = (day: string) => {
@@ -79,7 +79,12 @@ export async function frontDoor(load: () => Promise<GameModule>): Promise<void> 
   for (;;) {
     await new Promise<void>((done) => {
       desktop.onStart = () => {
-        sound ??= makeSound();
+        try {
+          sound ??= makeSound();
+        } catch (error) {
+          console.error(error);
+          return desktop.giveUp(DESKTOP.noSound);
+        }
         void sound.resume();
         knock(sound, 150);
         done();
@@ -105,7 +110,7 @@ export async function frontDoor(load: () => Promise<GameModule>): Promise<void> 
       if (isIn) throw error;
       console.error(error);
       // Some browsers never ask again for a script that they couldn't fetch once. Only a new page does.
-      if (hasFailed && (await isReachable())) return location.reload();
+      if (hasFailed && (await isPageReachable())) return location.reload();
       hasFailed = true;
       desktop.fail();
     }

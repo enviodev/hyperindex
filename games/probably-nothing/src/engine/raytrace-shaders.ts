@@ -2,6 +2,8 @@ import * as THREE from "three";
 import { INK } from "./cartoon.ts";
 import { DRAWN_COLOR } from "./raytrace-surface.ts";
 
+/** No thing has this much of its light from the air: raytrace-surface.ts gives them 0.99 at most. */
+export const IS_OUTSIDE = "bool isOutside(float packed) { return packed > 0.995; }";
 /** Shared by every pass. `uLens` is what turns a direction into a place on the screen. */
 const COMMON = /* glsl */ `
 #define SKY 800.0
@@ -16,9 +18,10 @@ vec3 decodeNormal(vec2 encoded) {
   return normalize(vec3(vec2(n.x + n.y, n.y - n.x) * 0.70710678, n.z));
 }
 float luminanceOf(vec3 color) { return dot(color, vec3(0.2126, 0.7152, 0.0722)); }
-/** What raytrace-surface.ts packed into one byte: whether the thing moves by itself, and the ambient share. */
-bool movesByItself(float packed) { return packed > 0.496; }
-float ambientShareOf(float packed) { return (packed - (movesByItself(packed) ? 0.5 : 0.0)) / 0.49; }
+/** What raytrace-surface.ts packed into one byte: whether it is the world outside, whether the thing moves by itself, and the ambient share. */
+${IS_OUTSIDE}
+bool movesByItself(float packed) { return packed > 0.496 && !isOutside(packed); }
+float ambientShareOf(float packed) { return isOutside(packed) ? 0.0 : (packed - (movesByItself(packed) ? 0.5 : 0.0)) / 0.49; }
 `;
 
 const FOG = /* glsl */ `

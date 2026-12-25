@@ -70,22 +70,6 @@ test.each([["at its own pace", {}], ["in the fast gear", { fast: true }], ["whil
   expect({ isSlow, red: full[23], green: full[24]?.slice(-7), left: left() }).toEqual({ isSlow: true, red: "#e0423a", green: "#66dc7e", left: { painted: [], brakes: 0, music: "music 1" } });
 });
 
-test("the office is grey until everybody admits to a train, sooner if somebody blows the whistle", async () => {
-  const quiet = await rideOf("head", 26);
-  const whistled = await rideOf("head", 26);
-  const grey = quiet.rollTo(27.1).full;
-  whistled.rollTo(27.1);
-  for (const room of whistled.rooms) room.whistle();
-  const until = ({ rollTo, halls }: typeof quiet) => {
-    let hall = 27.1;
-    while (halls[27]!.paint.wanted && hall < 29) rollTo((hall += 0.02));
-    return hall;
-  };
-  const [late, soon] = [until(quiet), until(whistled)];
-  quiet.rollTo(29);
-  expect({ grey, isSooner: soon < late, insideTheHall: late < 27.95, left: quiet.left() }).toEqual({ grey: { 27: "#d4e0d5" }, isSooner: true, insideTheHall: true, left: { painted: [], brakes: 0, music: "music 1" } });
-});
-
 test("whoever skips ahead leaves no brake, no silence and no paint behind", async () => {
   const { ride, rollTo, left } = await rideOf("defi", 22);
   rollTo(23.6);
@@ -94,17 +78,15 @@ test("whoever skips ahead leaves no brake, no silence and no paint behind", asyn
   expect(left()).toEqual({ painted: [], brakes: 0, music: "music 1" });
 });
 
-test("there are three rooms, each in a hall that nobody else has", () => {
-  const styles = { defi: STYLES.market, head: STYLES.unfinished } as const;
-  const wanted = (look: keyof typeof styles, hall: number) => [
+test("there are two rooms, each in a hall that nobody else has", () => {
+  const wanted = (look: string, hall: number) => [
     ...jobsFor(look).flatMap((make) => (hall >= make().claims[0] && hall <= make().claims[1] ? ["job"] : [])),
     ...Object.values(FORKS).flatMap((fork) => (fork && "ride" in fork && fork.ride === look && fork.hall === hall ? ["fork"] : [])),
     ...[...sightHalls(look), littleHall(look), lyingHall(look), mirrorHall(look)].flatMap((other) => (other === hall ? ["sight or toy"] : [])),
-    ...styles[look].keptBays(hall).map(() => "sign"),
+    ...STYLES.market.keptBays(hall).map(() => "sign"),
   ];
-  expect((Object.keys(ROOMS) as (keyof typeof styles)[]).flatMap((look) => roomHalls(look).map((hall) => ({ look, hall, wanted: wanted(look, hall) })))).toEqual([
+  expect(Object.keys(ROOMS).flatMap((look) => roomHalls(look).map((hall) => ({ look, hall, wanted: wanted(look, hall) })))).toEqual([
     { look: "defi", hall: 23, wanted: [] },
     { look: "defi", hall: 24, wanted: [] },
-    { look: "head", hall: 27, wanted: [] },
   ]);
 });

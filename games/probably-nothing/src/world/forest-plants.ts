@@ -33,8 +33,8 @@ interface Traits {
 }
 
 const { leaves: LEAVES, solids: SOLIDS } = CELLS;
-/** Solid things don't swing, so what says when they would has room for this: a sheet of leaves without end, whose place in its picture is counted in pictures, and which keeps the sun off nothing. */
-export const ENDLESS = 1;
+/** How open to the sky something is that has come in. */
+const INDOORS = 0.34;
 /** From 0 to 1 across a cell to a place in the picture. Its top is at 0. */
 const inCell = ([left, top, width, height]: Cell, across: number, down: number): [number, number] => [(left + across * width) / PICTURE_SIZE, (top + down * height) / PICTURE_SIZE];
 
@@ -62,7 +62,7 @@ export class Grower {
       const { spot, uv, traits } = at(column, row);
       points.push(spot.clone());
       growth.uvs.push(...uv);
-      growth.traits.push(traits.sway ?? 0, traits.phase ?? 0, traits.open ?? 1, traits.tint ?? 0.5);
+      growth.traits.push(traits.sway ?? 0, traits.phase ?? 0, (traits.open ?? 1) * lerp(INDOORS, 1, smoothstep(-0.12, 0.12, spot.z)), traits.tint ?? 0.5);
       growth.positions.push(...this.toLine([spot.x, spot.y, spot.z], a).toArray());
     }
     const wide = columns + 1;
@@ -130,22 +130,7 @@ export class Grower {
       // Some walls are round. Beside the hole nobody sees where it begins, and who looks down behind the sill sees its steep side.
       const begin = Math.abs(along) > half + 0.4 ? 0.75 : 0.36, away = lerp(begin, out, (Math.max(0, row - 1) / (rows - 1)) ** 1.3);
       const uv = inCell(SOLIDS.ground, 0.02 + 0.96 * (column % 2), 0.02 + 0.96 * Math.abs(((row * 0.55 + shift) % 2) - 1));
-      return { spot: v3(along, height(along, away) - (row === 0 ? 1.2 : 0), away), uv, traits: { open: lerp(0.75, 0.3, row / rows), tint: 0.25 } };
-    });
-  }
-
-  /** The dark of the wood, which keeps the sun off nothing and glows where the light comes through: leaves behind leaves, along a path around the hole. */
-  dark(path: readonly (readonly [along: number, out: number, height: number])[], ground: (along: number, out: number) => number, glow: (along: number, high: number, out: number) => number): void {
-    const { random } = this;
-    const [rows, shift] = [4, random.next()];
-    let walked = 0;
-    const across = path.map(([along, out], i) => (walked += i === 0 ? shift : Math.hypot(along - path[i - 1]![0], out - path[i - 1]![1]) / 1.7));
-    const tops = path.map(([, , height]) => height * random.range(0.9, 1.1));
-    this.sheet("solids", path.length - 1, rows, (column, row) => {
-      const [along, out] = path[column]!;
-      const level = tops[column]! * (row / rows);
-      const spot = v3(along, ground(along, out) - 0.1 + level, out - 0.2 * (row % 2));
-      return { spot, uv: [across[column]!, level / 0.85], traits: { phase: ENDLESS, open: 0.34 + 0.16 * (row / rows), tint: glow(spot.x, spot.y, spot.z) } };
+      return { spot: v3(along, height(along, away) - (row === 0 ? 1.2 : 0), away), uv, traits: { open: 0.95, tint: lerp(0.35, 0.7, row / rows) } };
     });
   }
 
@@ -281,6 +266,8 @@ export interface Hole {
   z: number;
   width: number;
   height: number;
+  /** How many metres down ivy may hang inside and whether leaves may lie on the floor: not where a shelf or somebody stands. */
+  inside?: { ivy: number; floor: boolean };
 }
 export interface Site {
   /** Every hole in this wall, this one too. Nothing is put in front of the others, and all of them look out on the same ground. */
@@ -291,8 +278,6 @@ export interface Site {
   number: number;
   seed: string;
   things: Things;
-  /** How far down ivy may hang inside and whether leaves may lie on the floor: false where a shelf or somebody stands. */
-  inside?: { ivy: number; floor: boolean };
 }
 /** What stands around a hole, and what is only worth it from close by. */
 export interface Garden {
@@ -316,9 +301,9 @@ const BEHIND_WALL = 0.38;
 export function groundOutside(hole: Hole, neighbours: readonly Hole[]): (along: number, out: number) => number {
   const sills = [hole, ...neighbours.filter((other) => other !== hole)].map((other) => ({ at: alongFrom(hole, other), half: other.width / 2, sill: clamp(other.y - other.height / 2 - 0.12, -0.12, 2.4) }));
   return (along, out) => {
-    const low = Math.min(...sills.map(({ at, half, sill }) => sill + 1.15 * Math.max(0, Math.abs(along - at) - half - 0.15)), sills[0]!.sill + 0.9);
+    const low = Math.min(...sills.map(({ at, half, sill }) => sill + 0.55 * Math.max(0, Math.abs(along - at) - half - 0.15)), sills[0]!.sill + 0.3);
     const lumps = 0.06 * Math.sin(along * 2.3 + hole.z) + 0.05 * Math.sin(along * 1.1 - out * 2.9 + hole.z * 0.7);
-    return low + lumps * smoothstep(0.1, 0.8, out) + 0.5 * smoothstep(0.5, mostOut, out);
+    return low + lumps * smoothstep(0.1, 0.8, out) + 0.22 * smoothstep(0.5, mostOut, out);
   };
 }
 
@@ -329,7 +314,8 @@ const REACHES = ["twig", "ivy", "nothing", "frond", "ivy", "twig", "nothing"] as
 
 /** Plants the edge of a wood around a hole, so that whoever looks out from anywhere sees leaves, bark or earth within a few steps. */
 export function plantAround(hole: Hole, site: Site): Garden {
-  const { neighbours, sunWay, number, seed, things, inside = { ivy: 0.7, floor: true } } = site;
+  const { neighbours, sunWay, number, seed, things } = site;
+  const { inside = { ivy: 0.7, floor: true } } = hole;
   const random = new Random(seed);
   const spot = spotToLine(hole);
   // What comes in lies on the floor, not in it.
@@ -358,10 +344,6 @@ export function plantAround(hole: Hole, site: Site): Garden {
   };
 
   far.bank(half, 3.4, mostOut, ground);
-  const arm = half + 2.6;
-  // Higher than anybody can look. Of another hole it is the background, too, so it keeps away from that.
-  const edge = ([along, out]: readonly [number, number]) => [along, inTheWay(along, 0.9) ? Math.max(out, 3.3) : out, top - sill + 0.9 + out * 0.5] as const;
-  far.dark(([[-arm - 0.5, 0.45], [-arm - 0.1, 1.6], [-arm * 0.72, 2.9], [-arm * 0.42, 3.3], [-arm * 0.15, 3.45], [arm * 0.15, 3.45], [arm * 0.42, 3.3], [arm * 0.72, 2.9], [arm + 0.1, 1.6], [arm + 0.5, 0.45]] as const).map(edge), ground, (along, high, out) => smoothstep(1, 0.1, fromBeam(along, high, out)));
 
   // The first trunk is cut by the frame, away from the sun. The next ones stand where the first leaves a gap to somebody who rolls by.
   const firstAt = -sunny * (half * random.range(0.62, 0.95) + 0.12), firstOut = random.range(1, 1.45), firstThick = random.range(0.17, 0.27) * (0.75 + 0.25 * open);
@@ -380,7 +362,7 @@ export function plantAround(hole: Hole, site: Site): Garden {
   trunkAt(sunny * (half + random.range(0.75, 1.15)), random.range(1.9, 2.5), random.range(0.13, 0.2));
   if (MIDDLES[number % MIDDLES.length] === "trunk") trunkAt(-sunny * (half * 0.2 + random.range(0.1, 0.4)), random.range(2.7, 3.2), random.range(0.2, 0.3));
 
-  // Bushes: at both ends, for who looks out sideways, and in front of the dark.
+  // Bushes at both ends, for who looks out sideways. Between them the pictures of the wood begin.
   const bush = (along: number, out: number, tall: number, count: number, aside = 0) => {
     const foot = v3(along, ground(along, out) - 0.05, out), heart = foot.clone().add(v3(0, tall * 0.3, 0.35));
     const start = random.range(0, 6.28);
@@ -393,16 +375,15 @@ export function plantAround(hole: Hole, site: Site): Garden {
   };
   const tall = Math.max(1, top - sill + 0.55);
   for (const end of [-1, 1]) {
-    for (const [away, out, high, count] of [[0.75, 0.75, 0.85, 4], [1.55, 1.3, 1.05, 4], [2.3, 2.1, 1.1, 4]] as const) {
+    for (const [away, out, high, count] of [[0.75, 0.75, 0.7, 4], [2, 1.7, 1, 4]] as const) {
       const along = end * (half + away) + random.range(-0.12, 0.12);
       if (!inTheWay(along, out < 1.5 ? 0.5 : 0)) bush(along, out + random.range(-0.1, 0.1), tall * high, count, end * 0.35);
     }
   }
-  for (const place of [-0.75, -0.1, 0.6]) bush(place * (half + 0.9) + random.range(-0.2, 0.2), random.range(2.7, 3.2), tall * random.range(0.8, 1.05), 5);
 
   // From above: hanging branches close the top of the view, and leave a clearing for the sun.
-  for (let i = 0; i < 9; i++) {
-    const out = lerp(1.1, 3.4, i / 8), along = lerp(-half - 1.2, half + 1.2, ((i * 5) % 9) / 8) + random.range(-0.2, 0.2);
+  for (let i = 0; i < 6; i++) {
+    const out = lerp(1.1, 3.4, i / 5), along = lerp(-half - 1.2, half + 1.2, ((i * 5) % 6) / 5) + random.range(-0.2, 0.2);
     const from = v3(along, top + 0.75 + out * 0.42 + random.range(0, 0.3), out + 0.15);
     branch(from, v3(random.range(-0.5, 0.5), -1, random.range(-0.4, 0.15)), random.range(0.85, 1.25), from.clone().add(v3(0, 0.4, 0.6)), { sway: 0.8 });
   }

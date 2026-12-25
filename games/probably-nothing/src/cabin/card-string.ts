@@ -90,7 +90,7 @@ export class CardString {
     return new THREE.Mesh(new THREE.PlaneGeometry(CARD.width, CARD.height), material);
   }
   private year(year: string): THREE.Mesh {
-    return new Label([{ text: year, size: 62, font: FONTS.hand, weight: 400 }], SLIP.width, SLIP.height, { background: "#f4ead0", ink: "#8b8378" }, 0.05).mesh;
+    return new Label([{ text: year, size: 62, font: FONTS.hand, weight: 400 }], SLIP.width, SLIP.height, { background: "#f4ead0", ink: "#6b6358" }, 0.05).mesh;
   }
   /** Somebody has only just let go of it. */
   swing(id: CardId): void {

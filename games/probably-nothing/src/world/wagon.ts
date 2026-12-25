@@ -314,7 +314,7 @@ export class Wagon {
     this.screen.mesh.position.set(-0.066, 0.19, 0.001);
     this.charge.group.position.set(0.163, 0.246, 0);
     this.speed.group.position.set(0.163, 0.128, 0);
-    const controls = this.label([{ text: "HOLD THE LIGHT ON A THING TO READ IT", size: 20 }, { text: usesTouch ? "PULL A RED BALL DOWN" : "SPACE  FAST      ESC  STOP", size: 20 }], 0.42, 0.05, 0.25);
+    const controls = this.label([{ text: "HOLD THE LIGHT ON A THING TO READ IT", size: 20 }, { text: usesTouch ? "PULL A RED BALL DOWN" : "ENTER  PRESS   SPACE  FAST   ESC  STOP", size: 20 }], 0.42, 0.05, 0.25);
     controls.mesh.position.set(-0.005, 0.034, 0.0045);
     controls.mesh.rotation.z = -0.012;
     set.add(made.television, this.screen.mesh, this.charge.group, this.speed.group, controls.mesh);

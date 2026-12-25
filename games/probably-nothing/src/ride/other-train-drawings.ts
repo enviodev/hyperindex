@@ -76,13 +76,12 @@ export const LOAD_DRAWINGS: Record<LoadId, (sheet: Sheet) => void> = {
     // The roof was sawn as well.
     for (const points of [[[left - 18, 216], [left + 96, 214], [left + 96, 112]], [[left + 106, 214], [left + 202, 214], [left + 202, 106], [left + 154, 62], [left + 106, 106]], [[left + 212, 214], [left + 326, 216], [left + 212, 112]]] as const) sheet.sides(points, "teal", { edge: "green", press: 1, width: 9 });
     for (let row = 0; row < 2; row++) for (let column = 0; column < 3 - row; column++) block(left + column * step, 228 + row * step, side, row === 1 && column === 1);
-    // Three of the many whose it is.
+    // Two of the many who hold some.
     for (const [i, top] of (["red", "blue"] as const).entries()) {
       const x = 442 + i * 144;
       person(sheet, x, 486, 210, { top, hair: i ? "black" : "brown", arms: [[-0.2, -0.34], [0.2, -0.34]] });
       block(x - 42, 218, 82);
     }
-    sheet.write("mine", 400, 178, 54, "red", { tilt: -0.05 }).write("mine", 548, 170, 54, "blue", { tilt: 0.05 });
   },
 
   plane: (sheet) => {

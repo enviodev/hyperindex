@@ -1,10 +1,10 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import sharp from "sharp";
 import * as THREE from "three";
 import { MeshBVH } from "three-mesh-bvh";
 import { beforeAll, describe, expect, test } from "vitest";
 import type { LevelBlock } from "../shared/types.ts";
-import { ENDLESS, type Garden, type Growth, groundOutside, type Hole, plantAround, spotToLine, type Things, trianglesOf } from "../src/world/forest-plants.ts";
+import { type Garden, type Growth, groundOutside, type Hole, plantAround, spotToLine, type Things, trianglesOf } from "../src/world/forest-plants.ts";
 import { HallPlan } from "../src/world/hall-plan.ts";
 import { STYLES, type StyleId } from "../src/world/looks.ts";
 
@@ -65,43 +65,47 @@ function lookInto(growths: readonly (readonly [Growth, isCutOut: boolean])[]): (
   };
 }
 
-/** Without the leaves at the back, which the light comes through. */
-const shading = (growth: Growth): Growth => ({ ...growth, indices: growth.indices.filter((_, i) => growth.traits[growth.indices[i - (i % 3)]! * 4 + 1] !== ENDLESS) });
+/** Whether a look ends in the undergrowth of the pictures, five steps behind the wall. It has no gaps from a little under the eyes on: see daylight-shaders.ts. */
+function endsInUndergrowth({ origin, direction }: THREE.Ray): boolean {
+  const high = direction.y / Math.hypot(direction.x, direction.z);
+  return 2.2 * (high + (origin.y - 1.6) / 5.5) * 0.62 < -0.17;
+}
 
-/** From the wagon, wherever it is while a hole is in view, leaned to both sides, through all of the hole. Metres behind the wall. */
-function looksThrough(hole: Hole, gardens: Map<Hole, Garden>): number[] {
+/** From the wagon, wherever it is while a hole is in view, leaned to both sides, through all of the hole. What a look ends at, or nothing where it goes on between the trunks into the haze. */
+function looksThrough(hole: Hole, gardens: Map<Hole, Garden>): ("model" | "undergrowth" | "haze")[] {
   const inReach = [...gardens].filter(([{ z }]) => Math.abs(z - hole.z) < 13);
   const look = lookInto(inReach.flatMap(([other, { always, near }]) => [[always.leaves, true], [always.solids, false], ...(other === hole ? [[near.leaves, true], [near.solids, false]] as const : [])] as const));
-  const reached: number[] = [];
+  const reached: ("model" | "undergrowth" | "haze")[] = [];
   for (let from = 9; from >= -3; from -= 2) for (const lean of [-0.3, 0, 0.3]) for (let i = 0; i < 5; i++) for (let j = 0; j < 4; j++) {
     const eye = new THREE.Vector3(lean, 1.72, hole.z + from);
     const through = spotToLine(hole)([((i + 0.5) / 5 - 0.5) * hole.width, hole.y + ((j + 0.5) / 4 - 0.5) * hole.height, 0], new THREE.Vector3());
     const way = through.clone().sub(eye).normalize();
-    reached.push(look(new THREE.Ray(through, way)));
+    const ray = new THREE.Ray(through, way);
+    reached.push(look(ray) <= 4 ? "model" : endsInUndergrowth(ray) ? "undergrowth" : "haze");
   }
   return reached;
 }
 
 const STYLES_SEEN = ["nursery", "courthouse", "wool", "market", "bank"] as const satisfies readonly StyleId[];
 describe("the forest outside", { timeout: 120_000 }, () => {
-  test("lets nobody look far, from any place of the wagon", () => {
+  test("ends most looks out at a tree, a leaf or the undergrowth", () => {
     const looks = STYLES_SEEN.flatMap((style) => {
       const gardens = plantAll(holesOf(style, 6));
       return [...gardens.keys()].filter(({ side }) => side === 1 || side === -1).map((hole) => {
         const reached = looksThrough(hole, gardens);
-        const within = (metres: number) => reached.filter((far) => far <= metres).length / reached.length;
-        return { style, hole, within4: within(4), within8: within(8) };
+        const share = (of: (typeof reached)[number]) => reached.filter((one) => one === of).length / reached.length;
+        return { model: share("model"), haze: share("haze") };
       });
     });
-    const mean = (of: "within4" | "within8") => looks.reduce((sum, look) => sum + look[of], 0) / looks.length;
-    expect({ mostWithin4: mean("within4") > 0.9, nearlyAllWithin8: mean("within8") > 0.99, open: looks.filter(({ within8 }) => within8 < 0.9) }).toEqual({ mostWithin4: true, nearlyAllWithin8: true, open: [] });
+    const mean = (of: "model" | "haze") => looks.reduce((sum, look) => sum + look[of], 0) / looks.length;
+    expect({ standsClose: mean("model") > 0.5, seldomFar: mean("haze") < 0.45 }).toEqual({ standsClose: true, seldomFar: true });
   });
 
   test("leaves the middle of the light free", () => {
     const blocked = STYLES_SEEN.flatMap((style) => {
       const gardens = plantAll(holesOf(style, 6));
       return [...gardens].filter(([{ side }]) => side === 1).map(([hole, { always, near }]) => {
-        const look = lookInto([[always.leaves, true], [shading(always.solids), false], [near.leaves, true], [near.solids, false]]);
+        const look = lookInto([[always.leaves, true], [always.solids, false], [near.leaves, true], [near.solids, false]]);
         const spots = [-0.4, -0.2, 0, 0.2, 0.4].flatMap((across) => [-0.4, -0.2, 0, 0.2, 0.4].map((up) => new THREE.Vector3(hole.x, hole.y + up * hole.height, hole.z + across * hole.width)));
         return spots.filter((spot) => look(new THREE.Ray(spot, SUN.clone().negate())) < 6).length / spots.length;
       });
@@ -135,7 +139,8 @@ describe("the forest outside", { timeout: 120_000 }, () => {
   });
 
   test("is small to send", () => {
-    const bytes = ["leaves.webp", "solids.webp", "solids-normal.webp", "things.glb"].map((name) => readFileSync(`${PICTURES}/${name}`).length).reduce((sum, size) => sum + size);
-    expect(bytes).toBeLessThan(700 * 1024);
+    const sizes = [PICTURES, "public/assets/daylight"].flatMap((folder) => readdirSync(folder).map((name) => ({ name, isFirst: folder !== PICTURES && !name.includes("-sharp"), bytes: readFileSync(`${folder}/${name}`).length })));
+    const sum = (some: typeof sizes) => some.reduce((total, { bytes }) => total + bytes, 0) / 1024;
+    expect({ all: sum(sizes) <= 900, first: sum(sizes.filter(({ isFirst }) => isFirst)) <= 120 }).toEqual({ all: true, first: true });
   });
 });

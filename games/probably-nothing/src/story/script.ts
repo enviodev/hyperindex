@@ -59,7 +59,7 @@ export const STORY: Record<ChapterId, ChapterStory> = {
     ride: [
       { hall: 0, lines: [["gm9", "Hold the light on a thing. Its little lamp comes on. Then you've read it."]] },
       { hall: 2, lines: [["gm9", "This is August 2015. Every hall is one box of things people did."]] },
-      { hall: 6, lines: [["gm9", "There's a suitcase in here. It's the first payment anybody ever made."]] },
+      { hall: 6, lines: [["gm9", "There's a suitcase in here. It's the first payment anybody ever made here."]] },
       { hall: 10, lines: [["gm9", "At home it's the year 2140. In here it's still 2015."]] },
       { hall: 14, lines: [["gm9", "Somebody puts up little notes here. I don't know who."]] },
       { hall: 19, lines: [["gm9", "Whoever makes a box gets paid. In here, the pay is a gnome."]] },
@@ -115,7 +115,7 @@ export const STORY: Record<ChapterId, ChapterStory> = {
       { hall: 1, lines: [["gm9", "December 2017. There are cats on the line. Shine the light on one, and it moves."]] },
       { hall: 8, lines: [["gm9", "A yellow sign means it didn't work. You pay for it all the same."]] },
       { hall: 16, lines: [["serpent", "psst. buy a cat. cats only go up"], ["gm9", "That's ser_pent. He sells things. You don't have to buy any."]] },
-      { hall: 32, lines: [["gm9", "The newspapers said that cartoon cats had filled up the whole line. They had."]] },
+      { hall: 32, lines: [["gm9", "The newspapers said cartoon cats had got the whole line stuck. A quarter of every box was cats."]] },
     ],
   },
 
@@ -164,7 +164,7 @@ export const STORY: Record<ChapterId, ChapterStory> = {
     ride: [
       { hall: 1, lines: [["gm9", "May 2022. This is the picture shop. Every picture is one of a kind, and there are ten thousand of them."]] },
       { hall: 9, lines: [["gm9", "That hiss is the price going up. The more people push, the more you pay."]] },
-      { hall: 27, lines: [["gm9", "Somebody drew all of these. A few painters paid their rent with it for the first time."]] },
+      { hall: 27, lines: [["gm9", "Somebody drew all of these. A few of them paid the rent with it."]] },
       { hall: 38, lines: [["gm9", "Everybody pushed at once. A place in a box costs fifty times more now than when we came in."]] },
     ],
   },
@@ -328,7 +328,7 @@ export const STORY: Record<ChapterId, ChapterStory> = {
     ],
     ride: [
       { hall: 1, lines: [["gm9", "This is now. These halls are only minutes old. You can smell the glue."]] },
-      { hall: 11, lines: [["gm9", "Most of these coins have a frog on. At least three are named after the same frog."]] },
+      { hall: 11, lines: [["gm9", "Most of these coins are the same one. It stands for a dollar."]] },
       { hall: 20, lines: [["limiter", "Too many questions."], ["gm9", "We haven't asked for anything yet."], ["limiter", "I could tell you were going to."]] },
       { hall: 27, lines: [["limiter", "Your call is important. You are number eight billion and one."]] },
       { hall: 33, lines: [["limiter", "Please prove that you are human."], ["gm9", "They've got a lamp and a duck. What do you think?"], ["limiter", "..."]] },
@@ -401,7 +401,7 @@ export const LOCKED = {
  * The room with the blanket over its window. Never more than three lines before there is something to do. `nudges` are
  * only for somebody who has done nothing for a while: the same thing twice, in other words.
  */
-export const NONCE_ZERO = {
+export const DARK_ROOM = {
   lights: [["gm9", "Somebody's covered the window. Would you take the lamp?"]],
   wire: [["gm9", "That telephone wire doesn't go outside. It goes down. Pull it out, please."]],
   unplugged: [["gm9", "So why is it still ringing?"]],

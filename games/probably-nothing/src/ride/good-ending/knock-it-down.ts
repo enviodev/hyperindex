@@ -8,10 +8,9 @@ import { clamp, smoothstep } from "../../engine/math.ts";
 import { markMoving } from "../../engine/raytrace-surface.ts";
 import type { Grip } from "../../play/hands.ts";
 import { MORNING } from "../../story/script.ts";
-import { loadPart } from "../../world/toys.ts";
 import { PAINT, turned, Workbench } from "../../world/workshop.ts";
 import type { Ride } from "../ride.ts";
-import { ACTS, ARMS_OPEN, KICK_LANDS, WholeChild } from "../whole-child.ts";
+import { ACTS, ARMS_OPEN, emptySock, KICK_LANDS, WholeChild } from "../whole-child.ts";
 import { BUMPS_AFTER, type Go, goOf, shotAt, stillsOf } from "./film.ts";
 import { knocked, NineTowers, type Thrown } from "./nine-towers.ts";
 
@@ -21,7 +20,7 @@ const RADIUS = BALL_RADIUS * BALL_SCALE;
 const FLOOR = 0.05;
 /** In the metres of the den: where the ball lies and waits, how it goes to the back, and how it comes home. */
 const BALL = {
-  waits: new THREE.Vector3(0.86, FLOOR + RADIUS, -16.05),
+  waits: new THREE.Vector3(0.62, FLOOR + RADIUS, -17.1),
   back: new THREE.Vector3(1.9, FLOOR + RADIUS, -21.7),
   home: new THREE.QuadraticBezierCurve3(new THREE.Vector3(1.9, FLOOR + RADIUS, -21.7), new THREE.Vector3(-0.1, FLOOR + RADIUS, -20.6), new THREE.Vector3(-0.42, FLOOR + RADIUS, -17.95)),
 } as const;
@@ -30,8 +29,8 @@ const ROLLS_ON = 1.1;
 /** What the ball touches when it comes back leans over this far, in radians, and stands up again. */
 const LEANS = 0.11;
 const BUTTON = { from: [-0.86, 1.56, -17.5], floor: FLOOR + 0.02 } as const;
-/** The corner of the big board, where the sock ends up. */
-const SOCK_HANGS = new THREE.Vector3(2.35, 3.1, -20.62);
+/** The top edge of the big board, where the sock ends up. */
+const SOCK_HANGS = new THREE.Vector3(4.5, 3.05, -19.25);
 const SOCK_FLIES = 0.95;
 /** For one stop, and a little while of slow motion. */
 const HIT = { stop: 0.08, slow: { seconds: 1.4, share: 0.34 } } as const;
@@ -89,17 +88,16 @@ export class KnockItDown {
 
   static async load(found: readonly CardId[]): Promise<KnockItDown> {
     const [child, towers, ball, pigeon, sock, button, puffs] = await Promise.all([
-      WholeChild.load(), NineTowers.load(found), TOYS.ball(), TOYS.pigeon(), loadPart("sock"),
+      WholeChild.load(), NineTowers.load(found), TOYS.ball(), TOYS.pigeon(), emptySock(),
       new Workbench("a button").add("paint", turned(0.085, 0.085, 0.035, 20, 0.012), PAINT.red).glue(), Puffs.load(),
     ]);
-    return new KnockItDown({ child, towers, ball, pigeon, sock: new THREE.Mesh(sock.parts[0]!.geometry, sock.parts[0]!.material), button, puffs });
+    return new KnockItDown({ child, towers, ball, pigeon, sock, button, puffs });
   }
-  private constructor({ child, towers, ball, pigeon, sock, button, puffs }: { child: WholeChild; towers: NineTowers; ball: PosedModel<"round">; pigeon: PosedModel<"stands">; sock: THREE.Mesh; button: THREE.Group; puffs: Puffs }) {
+  private constructor({ child, towers, ball, pigeon, sock, button, puffs }: { child: WholeChild; towers: NineTowers; ball: PosedModel<"round">; pigeon: PosedModel<"stands">; sock: THREE.Group; button: THREE.Group; puffs: Puffs }) {
     [this.child, this.towers, this.ball, this.pigeon, this.sock, this.button, this.puffs] = [child, towers, ball, pigeon, sock, button, puffs];
     ball.object.scale.setScalar(BALL_SCALE);
     pigeon.object.scale.setScalar(PIGEON_SCALE);
-    sock.scale.setScalar(2.1);
-    sock.castShadow = true;
+    sock.scale.setScalar(1.35);
     puffs.group.scale.setScalar(DUST);
     markMoving(sock);
     markMoving(button);
@@ -401,8 +399,8 @@ export class KnockItDown {
     sock.position.lerpVectors(SOCK_LEAVES, SOCK_HANGS, share);
     sock.position.y += Math.sin(share * Math.PI) * 0.7;
     const swings = share < 1 ? 0 : Math.exp(-(since - SOCK_FLIES) * 1.8) * Math.sin((since - SOCK_FLIES) * 6) * 0.35;
-    // Upright on the corner, with the toe down.
-    sock.rotation.set((1 - share) * 9, 0.4, Math.PI / 2 + swings);
+    // Over the edge, with the toe down.
+    sock.rotation.set(1.35 + (1 - share) * 9, -0.55, swings);
   }
   private showRow(now: number): void {
     if (!this.stage) return;

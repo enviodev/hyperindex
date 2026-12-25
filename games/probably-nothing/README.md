@@ -142,7 +142,7 @@ Every ride has one thing in it that doesn't match the rest, with a riddle about 
 
 ## Rooms that break the look
 
-Everything here is warm and cosy, but for three halls that aren't, because that is the joke: a market that goes red, the next one that goes green, and an office. `ROOMS` in `src/ride/rooms/index.ts` says where they are, and there won't be a fourth. A room sets `hall.paint.wanted` and `src/world/hall-paint.ts` decides how fast the paint comes and goes, so that nothing flashes. Tags and dates keep their colours (`keepsItsColors`), and so does whoever has nothing to do with it. Red means up in some countries, so arrows, slopes and people say it, too.
+Everything here is warm and cosy, but for two halls that aren't, because that is the joke: a market that goes red, and the next one that goes green. `ROOMS` in `src/ride/rooms/index.ts` says where they are, and there won't be a third. Two figures are in both, and nobody else: one who hides under his bucket and then stands on it in a paper crown, and a gardener who waters his plant. A room sets `hall.paint.wanted` and `src/world/hall-paint.ts` decides how fast the paint comes and goes, so that nothing flashes. Tags and dates keep their colours (`keepsItsColors`), and so do the two figures. Red means up in some countries, so arrows, slopes and people say it, too.
 
 ## How it falls down
 
@@ -209,10 +209,20 @@ Whatever can be done between two rides is a thing to touch:
 
 ## How it is drawn
 
-- Everything the child made is a drawing: `engine/cartoon.ts` lights it in steps and `engine/raytrace-shaders.ts` puts ink round it. Only the house and garden outside are painted from life.
+- Everything the child made is a drawing: `engine/cartoon.ts` lights it in steps and `engine/raytrace-shaders.ts` puts ink round it. Only the wood outside is from life, behind its holes: photographs in three layers that slide past each other (`world/daylight-shaders.ts`), and before them real trunks, ferns and ivy (`world/forest-models.ts`). It is soft until somebody looks out, and then the room is (`engine/gaze.ts`).
 - The sun does the lighting. `world/daylight.ts` lets it in through the holes a hall has (`world/looks.ts` cuts them), as shafts with dust in them and patches on what they hit, and `world/splash-lights.ts` passes some of that on to the room. Lamps are small and close.
 - The player is always indoors. A hall may have holes, never an open roof or a missing wall.
 - `pnpm play:jobs [ride]` plays the job of a ride in a browser: done well, not at all, badly, and left halfway.
+
+## Does all of it work together
+
+`pnpm test:whole [part of a file's name]` builds the game, plays it in a browser with a mouse and with a finger, and measures what a player gets to see. It takes minutes, so `pnpm test` leaves it out. What it found is in `.cache/whole/report.md`, in plain words with a picture and a log for each, and in `report.json`.
+
+- A check is a file `test/whole/<name>.check.ts` that calls `check(title, async (game) => ...)`. `game` is `test/whole/driver.ts`: `press`, `drag` and `pressButton` do what a hand does, `until` waits for something in `state()`, `picture` keeps one for `measure` and `difference`, and `found` writes down a fault and goes on. `first-fall.check.ts` is one to copy.
+- Always wrong, without asking for it: an error or a warning in the console, a file that isn't there, a request to anybody else, an empty picture, something lit that the pointer can't get hold of.
+- Never wait for real time. The page has the clock of `test/whole/clock.ts`: nothing moves between two `step`s, what comes by chance is the same each time, and a step ends once every file it asked for is there.
+- What is in the scene comes from `test/whole/probe.ts`, which is only in a build made with `--mode whole`. `published.check.ts` looks that it isn't in the other one. It only tells: whatever a check does, it does with the pointer or the keys.
+- `WHOLE_BUILD=<folder>` plays a build that is there already, `WHOLE_FOLDER=<folder>` puts everything somewhere else, and `BROWSER=<program>` is another Chromium.
 
 ## Record it again
 
@@ -234,7 +244,8 @@ Only after changing something. The results are committed.
 ## Credits
 
 - Scanned models: [Poly Haven](https://polyhaven.com), all CC0. `scripts/fetch-models.ts` lists every one by name.
-- The house, the garden and the skies outside: Fürstenstein, Garden Nook and the Qwantani skies from [Poly Haven](https://polyhaven.com), CC0.
+- The wood outside, in the distance: [river_walk_1](https://polyhaven.com/a/river_walk_1), [misty_pines](https://polyhaven.com/a/misty_pines), [nagoya_wall_path](https://polyhaven.com/a/nagoya_wall_path) and [mossy_forest](https://polyhaven.com/a/mossy_forest) by Greg Zaal, [studio_garden](https://polyhaven.com/a/studio_garden) by Sergej Majboroda, [forest_slope](https://polyhaven.com/a/forest_slope), [lauter_waterfall](https://polyhaven.com/a/lauter_waterfall) and [epping_forest_01](https://polyhaven.com/a/epping_forest_01) by Andreas Mischok, [whipple_creek_regional_park_04](https://polyhaven.com/a/whipple_creek_regional_park_04) by Philip Modin, and [fern_02](https://polyhaven.com/a/fern_02), [grass_medium_01](https://polyhaven.com/a/grass_medium_01), [nettle_plant](https://polyhaven.com/a/nettle_plant) and [celandine_01](https://polyhaven.com/a/celandine_01) by Rob Tuytel and Rico Cilliers. All [CC0](https://polyhaven.com/license).
+- The wood outside, close by (`scripts/fetch-forest.ts`): [fern_02](https://polyhaven.com/a/fern_02) and [weed_plant_02](https://polyhaven.com/a/weed_plant_02) by Rob Tuytel and Rico Cilliers, [dead_tree_trunk](https://polyhaven.com/a/dead_tree_trunk) and [bark_brown_02](https://polyhaven.com/a/bark_brown_02) by Rob Tuytel, [rock_moss_set_01](https://polyhaven.com/a/rock_moss_set_01) by Kless Gyzen, [forest_leaves_03](https://polyhaven.com/a/forest_leaves_03) by Rob Tuytel and Dimitrios Savva, all [CC0](https://polyhaven.com/license). [LeafSet024](https://ambientcg.com/view?id=LeafSet024), [LeafSet017](https://ambientcg.com/view?id=LeafSet017), [LeafSet030](https://ambientcg.com/view?id=LeafSet030) and [Foliage001](https://ambientcg.com/view?id=Foliage001) by Lennart Demes, [CC0](https://docs.ambientcg.com/license/).
 - Voices: synthetic, spoken by [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M) (Apache 2.0). No real person said any of this.
 - Fonts: Barlow Condensed, Courier Prime and IBM Plex Mono (SIL Open Font License), packaged by [Fontsource](https://fontsource.org).
 - 3D: [three.js](https://threejs.org) (MIT), and [cannon-es](https://github.com/pmndrs/cannon-es) (MIT) for what falls over.

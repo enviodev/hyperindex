@@ -3,6 +3,7 @@ import { chapterOfPiece, PIECES, type PieceFact, type PieceId, type PieceRow } f
 import type { DaoDolls, Frame, RecordedRun } from "../../shared/recording.ts";
 import { averageSpeed, Speedometer } from "../../shared/speed.ts";
 import type { Access, Delivery, IndexerProgress, IndexerSpec, LevelBlock, LevelData } from "../../shared/types.ts";
+import { download } from "../engine/download.ts";
 import { projectToTakeHome } from "./take-home.ts";
 import { zip } from "./zip.ts";
 
@@ -477,7 +478,7 @@ function evenly(frames: Frame[], startBlock: number): Frame[] {
 }
 
 async function getJson<T>(url: string): Promise<T> {
-  const response = await fetch(url);
+  const response = await download(url);
   const text = await response.text();
   let body: any;
   try {

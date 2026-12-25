@@ -6,7 +6,7 @@ import type { Knock } from "./nine-towers.ts";
 
 type Spot = readonly [x: number, z: number, turn: number];
 /** Where the child does things, in the metres of the den. A turn of 0 is towards the wagon, and a quarter turn is to the right of whoever sits in it. */
-const SPOTS = { arrives: [-0.05, -17.3, 0.12], tips: [-0.15, -17.35, 1.4], kicks: [-0.35, -18.5, 1.57], gives: [0.1, -17.0, 0.6] } as const satisfies Record<string, Spot>;
+const SPOTS = { arrives: [-0.05, -17.3, 0.12], tips: [-0.15, -17.35, 1.4], kicks: [-0.35, -18.5, 1.57], gives: [-0.22, -17.75, 0.9] } as const satisfies Record<string, Spot>;
 interface Shot {
   at: number;
   act: ActId;
@@ -47,7 +47,7 @@ const STRUCK_WAYS = [[0.1, -1], [-0.5, -0.8], [0.6, -0.7], [-0.75, -0.6], [0.05,
 const before = (number: number): Pick<Go, "shots" | "opens" | "standsAgain" | "tips" | "kicks" | "waits"> & { gives: number } => {
   if (number > 1) return { shots: [{ at: 0, act: "putsDown", spot: SPOTS.gives }], opens: -10, standsAgain: 0, tips: Infinity, kicks: Infinity, waits: ACTS.putsDown.lasts, gives: 0 };
   const [arrives, bends, opens] = [0.5, 3.3, 5];
-  const tips = opens + 1.75;
+  const tips = opens + 1.9;
   const kicks = tips + ACTS.tips.lasts;
   const gives = kicks + ACTS.kicks.lasts;
   return {

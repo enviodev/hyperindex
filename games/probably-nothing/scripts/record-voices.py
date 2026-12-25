@@ -31,7 +31,7 @@ CAST = {
 }
 SAY = [
     (r"\bGM-(\d+)", r"Gee Em \1"), (r"\bgm\b", "gee em"), (r"\bser\b", "sir"), (r"\bSer\b", "Sir"), (r"ser_pent", "serpent"),
-    (r"\bDAO\b", "dow"), (r"\bRPC\b", "R P C"), (r"\bUSDC\b", "U S D C"), (r"\bNonce\b", "Nonss"), (r"\bnonce\b", "nonss"),
+    (r"\bDAO\b", "dow"), (r"\bRPC\b", "R P C"), (r"\bUSDC\b", "U S D C"),
     (r"HyperSync", "Hyper Sink"), (r"Lucía", "Loo-see-ah"), (r"\bbug\b", "bug"), (r"\"", ""),
 ]
 

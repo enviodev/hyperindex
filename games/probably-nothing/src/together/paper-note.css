@@ -4,7 +4,7 @@
 .paper-note input { width: 100%; font: 1rem "Courier Prime", monospace; padding: .5rem; margin-bottom: .75rem; border: 1px solid #b08a5a; background: #fffaf0; color: inherit; }
 .paper-note button { font: inherit; color: #fff8e8; background: #a93226; border: 0; border-radius: .5rem; padding: .55rem 1.6rem; min-height: 2.75rem; cursor: pointer; }
 .paper-note button + button { margin-left: .5rem; background: #6b4a2b; }
-.paper-note :focus-visible { outline: 3px solid #ffd08a; outline-offset: 3px; }
+.paper-note :focus-visible { outline: 3px solid #2b63b8; outline-offset: 3px; }
 .paper-note ol { margin: 0 0 .6rem; padding-left: 1.4rem; }
 .paper-note li { margin-bottom: .25rem; }
 .paper-note code { display: block; font: 1rem "Courier Prime", monospace; background: #fffaf0; border: 1px solid #d9c39b; padding: .15rem .5rem; user-select: all; overflow-wrap: anywhere; }

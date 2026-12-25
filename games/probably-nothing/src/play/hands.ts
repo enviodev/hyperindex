@@ -4,6 +4,7 @@ import type { GameAudio } from "../engine/audio.ts";
 import type { Input } from "../engine/input.ts";
 import { approach, clamp, smoothstep } from "../engine/math.ts";
 import { follow, line } from "../world/line.ts";
+import { isStill } from "../settings.ts";
 
 /** Where a thing can be put. Positions are local to `on`: the scene, or `cart.body`. */
 export interface Socket {
@@ -34,9 +35,13 @@ interface Held {
 }
 /** Something to lean in to, such as a note. In line space. */
 export interface Readable {
+  /** The same thing has the same one in every frame. */
+  id: unknown;
   at: THREE.Vector3;
   /** Metres from its middle to its edge, roughly. */
   radius: number;
+  /** A hole to look out of. Whatever is before it comes first. */
+  isOutside?: true;
 }
 interface CarryGrip {
   verb: "carry";
@@ -192,6 +197,8 @@ export function catches(from: THREE.Vector3, velocity: THREE.Vector3, sockets: {
 export class Hands {
   held: Grip | null = null;
   hovered: Grip | null = null;
+  /** What could be leant in to with a press now. A finger has to press first. */
+  readableUnderPointer: Readable | null = null;
   /** What to do next: their edges glow and fade by themselves, three at most. */
   breathing: readonly Grip[] = [];
   /** How near to a socket is near enough, in metres. It doubles, for good, after two misses. */
@@ -304,14 +311,15 @@ export class Hands {
   get reaching(): boolean {
     return this.slowFor > 0 || this.lean !== null;
   }
-  /** Where the driver leans in for a closer look, in line space. */
-  get leaningTo(): THREE.Vector3 | null {
-    return this.lean?.to.at ?? null;
+  /** What the driver leans in to for a closer look. */
+  get leaningTo(): Readable | null {
+    return this.lean?.to ?? null;
   }
-  /** Metres from the eye to what is in the hand, or to what the pointer is on if that is there for a job. */
-  get focus(): number | null {
-    const grip = this.held ?? (this.hovered?.owner ? null : this.hovered);
-    return grip && grip.owner !== "nobody" ? line.toWorld(this.pointOf(grip)).distanceTo(this.camera.position) : null;
+  /** What is in the hand, or what the pointer is on. The controls of the wagon are used without a look at them. */
+  get lookedAt(): Grip | null {
+    const { held, hovered } = this;
+    if (held) return held.owner === "wagon" && held.verb !== "carry" ? null : held;
+    return hovered?.owner === "wagon" ? null : hovered;
   }
   /** The middle of a thing, in line space. */
   pointOf(grip: Grip, into = new THREE.Vector3()): THREE.Vector3 {
@@ -413,6 +421,8 @@ export class Hands {
     for (const motion of [...this.motions]) if (this.motions.includes(motion) && this.move(motion, dt)) this.motions = this.motions.filter((other) => other !== motion);
     const canHover = !isDown && !(input.byTouch || this.held);
     this.hovered = canHover ? this.pick() : null;
+    input.isOnThing = this.hovered !== null;
+    this.readableUnderPointer = canHover && !this.hovered ? this.pickReadable(null) : null;
 
     for (const [grip, state] of this.states) this.putOn(grip, state, dt);
     const lit = this.hovered ?? this.claimed;
@@ -482,6 +492,7 @@ export class Hands {
     let least = grip ? (this.onScreen(this.pointOf(grip))?.pixels ?? Infinity) : Infinity;
     let best: Readable | null = null;
     for (const readable of this.readables()) {
+      if (grip && readable.isOutside) continue;
       const there = this.onScreen(readable.at);
       if (!there || there.distance > CLAIM || there.pixels > Math.max(readable.radius * there.metre, this.input.byTouch ? NEAR_ENOUGH_PIXELS / 2 : 0) || there.pixels >= least) continue;
       least = there.pixels;
@@ -881,7 +892,7 @@ export class Hands {
       state.dipped = DIP * Math.min(1, (state.dipLeft / DIP_SECONDS) * 2);
       object.position.y -= state.dipped;
     }
-    const wiggle = Math.sin(this.time * 26) * 0.13 * Math.min(1, state.wiggleLeft / 0.4);
+    const wiggle = isStill() ? 0 : Math.sin(this.time * 26) * 0.13 * Math.min(1, state.wiggleLeft / 0.4);
     if (this.held === grip && grip.verb === "carry") {
       const still = new THREE.Euler(clamp(this.velocity.z * 0.06, -0.25, 0.25), 0, clamp(-this.velocity.x * 0.06, -0.25, 0.25) + wiggle);
       state.tilt.setFromEuler(still);

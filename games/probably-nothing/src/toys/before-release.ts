@@ -72,7 +72,6 @@ export const BEFORE_RELEASE_FOR_LOADS: Record<LoadId, BeforeRelease> = {
   },
   owl: {
     keepClearOf: "Their owl in the letter O: ours is a whole one, and stands beside the name.",
-    caution: "Customers of its cards had their details stolen in November 2026, so \"she sees everything\" may be the wrong joke just now. isOn: false takes it away.",
   },
   curtain: {
     keepClearOf: "Their mark, and their lettering. The green on black is theirs, on purpose. Never like a real passport of any country.",

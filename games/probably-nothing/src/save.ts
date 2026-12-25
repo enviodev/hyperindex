@@ -36,6 +36,8 @@ export interface SaveData extends Settings {
   hasAsked: boolean;
   /** A card that nobody has answered yet: a closed tab comes back to it, and so to the way back. */
   showing: { card: CardId; back: WayBack } | null;
+  /** The ride of the story that somebody is on, and its hall. */
+  onTheWay: Extract<WayBack, { to: "ride" }> | null;
   /** The days whose box was opened to the end. Only ever counted: whether they follow on each other is nobody's business. */
   boxes: string[];
   /** The last box that was started, and which of its blocks were tried. */
@@ -53,7 +55,7 @@ const EMPTY: SaveData = {
   completed: [], answered: [], heard: [],
   read: 0, halls: 0, indexers: 0, eventsIndexed: 0,
   finished: false,
-  catchRadius: 0.35, byHand: [], keepsakes: [], cards: [], stamps: [], oddOnes: [], hasAsked: false, showing: null, boxes: [], box: null, noticed: null, toys: [], worn: null,
+  catchRadius: 0.35, byHand: [], keepsakes: [], cards: [], stamps: [], oddOnes: [], hasAsked: false, showing: null, onTheWay: null, boxes: [], box: null, noticed: null, toys: [], worn: null,
 };
 
 /** Said once, however often somebody starts again. "first-card" is in older saves. */
@@ -71,6 +73,7 @@ const LOOKS_RIGHT: { [Field in keyof SaveData]?: (value: unknown) => boolean } =
   box: (value) => value === null || isBox(value),
   noticed: (value) => value === null || isNoticed(value),
   worn: (value) => value === null || (MASK_IDS as readonly unknown[]).includes(value),
+  onTheWay: (value) => value === null || (isWayBack(value) && value.to === "ride"),
   showing: (value) => value === null || (isCard((value as SaveData["showing"])!.card) && isWayBack((value as SaveData["showing"])!.back)),
 };
 const isBox = (value: unknown): boolean => {
@@ -127,14 +130,15 @@ export class Save {
     try {
       localStorage.setItem(KEY, JSON.stringify(next));
     } catch {
-      // As above.
+      // As above, or there is no room left: what isn't in the drawer mustn't count as known, or the next time takes it away.
+      return;
     }
     Object.assign(data, understood(next));
     this.known = structuredClone(data);
   }
   /** From the beginning, for somebody who has been here: their cards, their score, their shelf and their settings stay. */
   startAgain(): void {
-    Object.assign(this.data, { completed: [], answered: [], heard: this.data.heard.filter((scene) => ONCE_EVER.includes(scene)), finished: false, showing: null, noticed: null });
+    Object.assign(this.data, { completed: [], answered: [], heard: this.data.heard.filter((scene) => ONCE_EVER.includes(scene)), finished: false, showing: null, onTheWay: null, noticed: null });
     this.write();
   }
   /** They have been in the room. A card alone says only that a friend's link was opened. */

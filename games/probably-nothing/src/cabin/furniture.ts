@@ -128,7 +128,7 @@ function roofLining(): THREE.Mesh {
   return lined(roofRound(TEAR.x - TEAR.along / 2 - 0.1, TEAR.x + TEAR.along / 2 + 0.1, TEAR.z - TEAR.deep / 2 - 0.1, TEAR.z + TEAR.deep / 2 + 0.1));
 }
 
-/** The window. What is behind its glass is the garden. */
+/** The window. What is behind its glass is the wood. */
 export async function windowFrame(width: number, height: number): Promise<THREE.Group> {
   const bench = new Workbench("window");
   const [w, h] = [width / 2, height / 2];

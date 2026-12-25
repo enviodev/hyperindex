@@ -100,7 +100,7 @@ async function stage({ ride, style }: Look) {
   daylight.setOpenings(tunnel.openings);
   daylight.addTo(scene);
   gfx.setScene(scene);
-  gfx.aperture = 0;
+  gfx.hasLens = false;
   const { camera } = gfx;
   /** Moves nothing by itself: it is drawn until it has settled, and then again when something changes. */
   const show = (lookAt: THREE.Vector3, leadEyes?: () => void): void => {

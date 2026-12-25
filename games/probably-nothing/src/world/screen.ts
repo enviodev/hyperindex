@@ -63,7 +63,7 @@ export class Screen {
 }
 
 export const PHOSPHOR = "#ffb454";
-export const PHOSPHOR_DIM = "#8f5f28";
+export const PHOSPHOR_DIM = "#b07a3a";
 
 export function clearScreen(screen: Screen): CanvasRenderingContext2D {
   const { context, canvas } = screen;

@@ -16,6 +16,7 @@ import { KEEPSAKES } from "./cabin/furniture.ts";
 import type { ToyPicks } from "./cabin/indexer-toy.ts";
 import { Backend, type IndexerRun, type Research } from "./data/backend.ts";
 import { GameAudio } from "./engine/audio.ts";
+import { download, isPageReachable } from "./engine/download.ts";
 import { Gfx } from "./engine/gfx.ts";
 import { Input } from "./engine/input.ts";
 import { CueCard } from "./world/cue-card.ts";
@@ -34,7 +35,7 @@ import { offerTin } from "./story/tin-first.ts";
 import { darkStory, PAPER_TORN } from "./story/dark-story.ts";
 import { fill, formatAnswer, wrongLine } from "./story/lines.ts";
 import { type Noticed, nothingNoticed, Noticing, wrongAnswer } from "./story/quorum-has-read-you.ts";
-import { AFTER_THE_TIN, BACK_UP, FELL, LINE_IS_DOWN, ON_THE_STRING, TEMPTED, WAYS_BACK } from "./story/collapse-lines.ts";
+import { AFTER_THE_TIN, BACK_UP, FELL, LINE_IS_DOWN, ON_THE_STRING, PICTURE_IS_GONE, STILL_LOADING, TEMPTED, WAYS_BACK } from "./story/collapse-lines.ts";
 import { nudge } from "./story/nudge.ts";
 import { FIRST_SLIP, LOCKED, LOOK, MORNING, STORY, type Line, type Nudges, UNANSWERED } from "./story/script.ts";
 import { Talk } from "./story/talk.ts";
@@ -71,13 +72,20 @@ type Next =
   | { go: "today" }
   | { go: "ride"; destination: Destination }
   | { go: "down"; card: CardId; back: WayBack };
+/** Seconds of nothing but errors, after which a place is left. */
+const BROKEN_FOR = 1;
+/** Goes at a place before the page itself is asked for again. */
+const TRIES = 3;
+/** Seconds until somebody is told that it is still loading, and that they get to read why the page begins again. */
+const SLOW_AFTER = 5;
+const READS_IT_IN = 2.5;
 const HOME: Next = { go: "back", way: { to: "room", beside: null } };
 
 const wait = (seconds: number) => new Promise<void>((done) => setTimeout(done, seconds * 1000));
 const query = new URLSearchParams(location.search);
 
 /** Who is where, and what happens next. */
-class Game {
+export class Game {
   private readonly services: Services;
   private place: Place | null = null;
   /** Plays by itself, for tests: `?autopilot`. */
@@ -105,10 +113,17 @@ class Game {
   /** Hangs on the string for the first time the next time that anybody is in the room. */
   private newCard: CardId | null = null;
   /** Somebody draws it while everything is still coming down. */
-  private drawing: Promise<FoldedNote> | null = null;
+  private drawing: { card: CardId; note: Promise<FoldedNote> } | null = null;
   /** Open before the cloth. */
   private note: FoldedNote | null = null;
-  private isLineDown = false;
+  /** Written over the cloth. */
+  private onCloth: string | null = null;
+  /** The ride of the story that somebody is on. Null anywhere else. */
+  private way: string | null = null;
+  /** Seconds that every picture has gone wrong. */
+  private brokenFor = 0;
+  private hasBroken = false;
+  private leaveBroken: () => void = () => {};
   /** Looks on while somebody rides. */
   private noticing: Noticing | null = null;
 
@@ -119,10 +134,11 @@ class Game {
     this.onFirstFrame = onFirstFrame;
     this.curtain = new Curtain();
     this.curtain.onLanded = () => services.audio.thump();
-    const { audio, talk, save, cueCard } = services;
+    const { audio, gfx, talk, save, cueCard } = services;
     const wake = () => void audio.context.resume();
-    addEventListener("pointerdown", wake);
-    addEventListener("keydown", wake);
+    // Safari lets a finger make sound only when it is lifted.
+    for (const kind of ["pointerdown", "pointerup", "keydown"]) addEventListener(kind, wake);
+    gfx.onGone = () => this.pictureIsGone();
     talk.onSaying = (saying) => cueCard.say(save.data.cueCard ? saying : null);
     document.addEventListener("visibilitychange", () => {
       if (document.hidden && this.place instanceof Ride && !this.autopilot) this.place.pause();
@@ -131,11 +147,26 @@ class Game {
 
   // ---- The loop ----
 
-  readonly frame = (now: number): void => {
-    requestAnimationFrame(this.frame);
+  frame(now: number): void {
+    requestAnimationFrame((next) => this.frame(next));
     const dt = clamp((now - this.last) / 1000, 0, 0.05) * this.tempo;
     this.last = now;
-    this.step(dt);
+    let isWhole = true;
+    // What has broken in one place must not take the picture with it, nor the way out.
+    for (const part of [() => this.step(dt), () => this.draw(dt)]) {
+      try {
+        part();
+      } catch (error) {
+        if (isWhole && this.brokenFor === 0) console.error("Something in this place broke.", error);
+        isWhole = false;
+        this.services.input.endFrame();
+      }
+    }
+    const before = this.brokenFor;
+    this.brokenFor = isWhole ? 0 : before + Math.max(dt, 1e-3);
+    if (before < BROKEN_FOR && this.brokenFor >= BROKEN_FOR) this.leaveBroken();
+  }
+  private draw(dt: number): void {
     const { gfx } = this.services;
     if (this.place && (!this.curtain.covers || this.unseen > 0)) {
       gfx.render(dt);
@@ -143,7 +174,7 @@ class Game {
       if (this.unseen > 0 && --this.unseen === 0) this.onSeen?.();
     }
     this.curtain.render(gfx.renderer);
-  };
+  }
   /** Moves the world on. Long steps are cut up, so a slow machine plays the same game. */
   step(dt: number): void {
     const { audio, input, gfx, talk, cueCard } = this.services;
@@ -168,7 +199,25 @@ class Game {
       cueCard.update(slice, gfx.camera, input.size, { focus: gfx.focus, from: this.place instanceof Ride ? "above" : "below", isPaused: this.place instanceof Ride && this.place.braked });
       input.endFrame();
     }
+    this.keepWay();
     if (audio.context.state === "running") audio.update();
+  }
+
+  /** Whoever closes the page on a ride goes on from about there. */
+  private keepWay(): void {
+    const { place, way, services: { save } } = this;
+    if (!way || !(place instanceof Ride) || save.data.onTheWay?.hall === place.hallIndex) return;
+    save.data.onTheWay = { to: "ride", ride: way, hall: place.hallIndex };
+    save.write();
+  }
+  /** The graphics card has been taken away, as phones do with a page that was put aside. Everything on it is gone, so the page starts again, and goes on from where they were. */
+  private pictureIsGone(): void {
+    const { place, services: { audio } } = this;
+    if (place instanceof Ride) place.pause();
+    void audio.context.suspend();
+    this.sayOnCloth(PICTURE_IS_GONE);
+    const again = () => (document.hidden ? document.addEventListener("visibilitychange", again, { once: true }) : location.reload());
+    setTimeout(again, READS_IT_IN * 1000);
   }
 
   /** From one place to another, behind a curtain that stays down until the new one has been drawn. */
@@ -176,10 +225,12 @@ class Game {
     const { gfx, talk } = this.services;
     talk.hush();
     if (!this.curtain.covers) await this.curtain.close();
-    this.place?.dispose();
+    const { place: before } = this;
+    // First, so that one that can't be cleared away isn't in the way for ever.
     this.place = null;
+    before?.dispose();
     gfx.cut(0);
-    const place = await load();
+    const place = await this.whileLoading(load());
     // A ride has done this by itself.
     if (!(place instanceof Ride)) {
       place.scene.add(this.services.cueCard.group);
@@ -196,7 +247,7 @@ class Game {
     // The first picture may still be missing what is only made when it is needed.
     this.unseen = 2;
     await new Promise<void>((done) => (this.onSeen = done));
-    this.showLineDown(false);
+    this.sayOnCloth(null);
     if (this.desktop) await this.comeFrom(this.desktop, place);
     else void this.curtain.open();
     this.desktop = null;
@@ -250,23 +301,46 @@ class Game {
 
   async start(): Promise<never> {
     let next: Next | null = null;
+    let tries = 0;
     for (;;) {
+      const broken = new Promise<Next>((done) => (this.leaveBroken = () => done(this.comeHomeFromBroken())));
       try {
-        next = next ? await this.follow(next) : await this.beginning();
+        next = await Promise.race([next ? this.follow(next) : this.beginning(), broken]);
+        tries = 0;
       } catch (error) {
         console.error("The next place didn't load. Trying again.", error);
-        this.showLineDown(true);
+        this.sayOnCloth(LINE_IS_DOWN);
         await wait(TRY_AGAIN_IN);
+        // Some browsers never ask again for a script that they couldn't fetch once, and a newer build may have taken it away. Only a new page asks.
+        if (++tries >= TRIES && (await isPageReachable())) location.reload();
       }
     }
   }
+  /** Into the room, whatever it was. Twice is once too often: then the whole page begins again. */
+  private comeHomeFromBroken(): Next {
+    if (this.hasBroken) location.reload();
+    this.hasBroken = true;
+    this.noticing = this.autoCabin = null;
+    this.services.input.onKey = null;
+    this.endWay();
+    return HOME;
+  }
   /** There is nothing to see in the meantime, so this is said on an empty picture. */
-  private showLineDown(isDown: boolean): void {
-    if (this.isLineDown === isDown) return;
-    this.isLineDown = isDown;
-    this.desktop?.sayInstead(isDown ? DESKTOP.lineIsDown : null);
-    this.caption.textContent = isDown ? LINE_IS_DOWN : "";
-    if (isDown) document.querySelector("#spoken")!.append(Object.assign(document.createElement("p"), { textContent: LINE_IS_DOWN }));
+  private sayOnCloth(words: string | null): void {
+    if (this.onCloth === words) return;
+    this.onCloth = words;
+    this.desktop?.sayInstead(words === LINE_IS_DOWN ? DESKTOP.lineIsDown : null);
+    this.caption.textContent = words ?? "";
+    if (words) document.querySelector("#spoken")!.append(Object.assign(document.createElement("p"), { textContent: words }));
+  }
+  /** Says so if it takes long. The first screen has words of its own for that. */
+  private async whileLoading<T>(work: Promise<T>): Promise<T> {
+    const slow = setTimeout(() => !this.desktop && !this.onCloth && this.sayOnCloth(STILL_LOADING), SLOW_AFTER * 1000);
+    try {
+      return await work;
+    } finally {
+      clearTimeout(slow);
+    }
   }
   /** Where somebody comes in: to the card they were looking at, to where a link leads, or by the ordinary way. */
   private async beginning(): Promise<Next> {
@@ -284,6 +358,8 @@ class Game {
     const fork = arrivedFrom && arrivedFrom in FORKS ? FORKS[arrivedFrom as CardId] : null;
     together.arrivedFrom = null;
     if (fork && "room" in fork && !this.autopilot) return { go: "back", way: { to: "room", beside: fork.room, isVisit: true } };
+    const { onTheWay } = save.data;
+    if (onTheWay && !this.autopilot) return { go: "back", way: { ...onTheWay, hall: beforeHall(onTheWay.hall) } };
     // The page was closed between the last station and the last card.
     if (save.data.finished && !save.data.cards.includes("stayed-up")) return { go: "down", card: "stayed-up", back: { to: "room", beside: null } };
     return HOME;
@@ -319,9 +395,9 @@ class Game {
   private falls(card: CardId, back: WayBack): void {
     const isOwned = this.services.save.data.cards.includes(card);
     this.record(card, back);
-    this.drawing = this.draw(card, back, isOwned);
+    this.drawing = { card, note: this.drawNote(card, back, isOwned) };
   }
-  private draw(card: CardId, back: WayBack, isOwned: boolean): Promise<FoldedNote> {
+  private drawNote(card: CardId, back: WayBack, isOwned: boolean): Promise<FoldedNote> {
     const { together, audio, save } = this.services;
     const show: WayOn = { way: "show", text: WAYS_BACK.show };
     const goBack: WayOn = { way: "back", text: card === "stayed-up" ? WAYS_BACK.backToTheRoom : WAYS_BACK.back };
@@ -345,8 +421,8 @@ class Game {
     const { audio, talk } = this.services;
     const isUp = card === "stayed-up";
     talk.hush();
-    // Nobody saw it fall when the page was closed in the meantime.
-    if (!this.drawing) this.falls(card, back);
+    // Nobody saw it fall when the page was closed in the meantime, and somebody may have walked away from another fall.
+    if (this.drawing?.card !== card) this.falls(card, back);
     if (this.curtain.covers) this.curtain.isDark = !isUp;
     else if (isUp) await this.curtain.close();
     else {
@@ -360,11 +436,11 @@ class Game {
     if (!this.heard("on-the-string")) this.newCard = card;
     audio.play(isUp ? "bright" : "cabin");
     audio.gateMusic(isUp ? 0.8 : 0.25, 1);
-    void this.services.voices.prepare("cabin", "collapse");
+    this.services.voices.prepare("cabin", "collapse");
     const { drawing } = this;
     this.drawing = null;
-    const note = await drawing!;
-    this.showLineDown(false);
+    const note = await drawing!.note;
+    this.sayOnCloth(null);
     const { desktop } = this;
     this.desktop = null;
     if (desktop) {
@@ -474,7 +550,7 @@ class Game {
     const to = (chapter: Chapter, look: string = chapter.id) => leave({ go: "ride", destination: { chapter, level: backend.level(chapter.id), look } });
     let typed: (() => void) | null = null;
 
-    void voices.prepare("cabin", "collapse", ...(next ? [next.id] : ["morning"]), ...(dark ? ["zero"] : []));
+    voices.prepare("cabin", "collapse", ...(next ? [next.id] : ["morning"]), ...(dark ? ["zero"] : []));
     const cabin = await this.goTo(() =>
       Cabin.load(this.services, { completed: data.completed, progress, words: this.words, slips: progress, mood: dark ? "dark" : morning || data.finished ? "morning" : "ordinary", isOver: !next && data.finished, kept: new Set(data.keepsakes as ChapterId[]), fresh: this.freshKeepsake, asks: !isToday && next?.question && !this.isReady(next) ? next : null, pages: this.pages, oddOnes: data.oddOnes, hasNewPage: next !== undefined && !this.heard(`brief-${next.id}`) && progress > 0, cards: data.cards, tempts, sentFor, hasTodaysBox: isToday || (progress > 0 && !dark && !morning && !isVisitor), hasBlanket: data.completed.includes("dao") && !dark && !morning && !isVisitor, hasPhoneBook: progress > 0 && !dark && !morning && !isVisitor, score: this.marked }, {
         ride: (ride) => to(CHAPTERS.find(({ id }) => id === (ride === "morning" ? "head" : ride))!, ride),
@@ -511,6 +587,8 @@ class Game {
     const backBeside = (card: "tin" | "rubber"): WayBack => ({ to: "room", beside: card, ...(isVisitor && { isVisit: true }) });
     let hasLeft = false;
     void destination.then(() => (hasLeft = true));
+    /** Nobody goes on telling a story in a room that has been left: then the next step never comes. */
+    const here = <T>(step: Promise<T>): Promise<T> => step.then((value) => (hasLeft ? new Promise<never>(() => {}) : value));
     cabin.onFalling = (card) => {
       hasLeft = true;
       this.falls(card, backBeside(card));
@@ -538,7 +616,7 @@ class Game {
       let isDone = false;
       const done = touched(id, breathing).then(() => void (isDone = true));
       void nudge({ words, talk, stir: () => cabin.stir(breathing), isOver: () => isDone || this.place !== cabin, wait });
-      return done;
+      return here(done);
     };
     cabin.onTouch = (id) => {
       if (id === "toy") return cabin.holdToy();
@@ -587,126 +665,133 @@ class Game {
     };
     this.autoCabin = { cabin, next: next ?? null, wanted };
 
-    const { newCard } = this;
-    if (newCard && !dark && !morning && !this.autopilot) {
-      this.newCard = null;
-      const isAfterTheTin = this.isBeforeFirstCall(way);
-      if (isAfterTheTin) {
-        // It stands again, with everything on it. Only then the string.
-        cabin.lookAt("tin");
-        await wait(CURTAIN_IS_UP);
-        await talk.say([AFTER_THE_TIN.back]);
+    const say = (lines: Line[]) => here(talk.say(lines));
+    const pause = (seconds: number) => here(wait(seconds));
+    /** Everything that is told here. It holds nobody: they may walk on in the middle of it. */
+    const tell = async (): Promise<Next | null> => {
+      const { newCard } = this;
+      if (newCard && !dark && !morning && !this.autopilot) {
+        this.newCard = null;
+        const isAfterTheTin = this.isBeforeFirstCall(way);
+        if (isAfterTheTin) {
+          // It stands again, with everything on it. Only then the string.
+          cabin.lookAt("tin");
+          await pause(CURTAIN_IS_UP);
+          await say([AFTER_THE_TIN.back]);
+        }
+        cabin.showOnString(newCard);
+        const isFirst = !this.heard("on-the-string");
+        this.remember("on-the-string");
+        const seen = pause(LOOKS_AT_STRING_FOR);
+        if (isFirst) await say([...this.takeWelcome(), ...(isAfterTheTin ? [AFTER_THE_TIN.card] : ON_THE_STRING)]);
+        await seen;
       }
-      cabin.showOnString(newCard);
-      const isFirst = !this.heard("on-the-string");
-      this.remember("on-the-string");
-      const seen = wait(LOOKS_AT_STRING_FOR);
-      if (isFirst) await talk.say([...this.takeWelcome(), ...(isAfterTheTin ? [AFTER_THE_TIN.card] : ON_THE_STRING)]);
-      await seen;
-    }
-    if (isVisitor) {
-      cabin.unlocked = true;
-      cabin.suggest(sentFor === "tin" ? "biscuits" : (sentFor ?? (cabin.isBoxWaiting ? "today" : "door")));
-      cabin.onTodayPutDown = (isAnswered) => cabin.suggest(isAnswered ? "door" : "today");
-      const warning = sentFor && [TEMPTED[sentFor].offer];
-      hasOfferedTin = sentFor === "tin";
-      void wait(1.2).then(() => (this.place === cabin ? talk.say([...this.takeWelcome(), ...(warning ?? [])]) : undefined));
-      return this.leaving(destination);
-    }
-    if (cabin.dark && (await darkStory({ services: this.services, cabin, room: cabin.dark, words: this.words, isAtTheWall: way.to === "wall", act, onTyped: (resolver) => (typed = resolver), heard: (scene) => this.heard(scene), remember: (scene) => this.remember(scene) })) === "typed") {
-      await cabin.packAway();
-      this.autoCabin = null;
-      return { go: "down", card: "words", back: { to: "wall" } };
-    }
-    if (morning) {
-      await this.morning(cabin, act);
-      return this.leaving(destination);
-    }
-    if (!next) {
-      cabin.unlocked = true;
-      cabin.suggest("book");
-      audio.play("bright");
-      if (beside) cabin.lookAt(beside);
-      void talk.say(this.takeWelcome());
-      return this.leaving(destination);
-    }
-
-    const scene = `brief-${next.id}`;
-    /** From here on there is something to do, whoever is still speaking. */
-    const ask = () => {
-      const isReady = this.isReady(next);
-      if (isReady) cabin.unlocked = true;
-      cabin.isAsked = !isReady;
-      cabin.suggest(isReady ? "door" : "toy");
-    };
-    if (this.heard(scene)) void talk.say(this.takeWelcome());
-    else if (next.id === "genesis") {
-      const isNew = !this.isBack && !this.heard("wake") && data.cards.length === 0 && !this.autopilot;
-      void (async () => {
-        hasOfferedTin = isNew;
-        if (isNew) await offerTin({ room: cabin, talk, hasLeft: () => hasLeft, wait });
-        if (hasLeft) return;
-        this.remember("wake");
-        const pickedUp = () => act("phone", UNANSWERED).then(() => void (cabin.isTinOffered = false));
-        if (!(await firstCall({ room: cabin, talk, audio, pickedUp, hasLeft: () => hasLeft, wait }))) return;
-        this.remember(scene);
+      if (isVisitor) {
+        cabin.unlocked = true;
+        cabin.suggest(sentFor === "tin" ? "biscuits" : (sentFor ?? (cabin.isBoxWaiting ? "today" : "door")));
+        cabin.onTodayPutDown = (isAnswered) => cabin.suggest(isAnswered ? "door" : "today");
+        const warning = sentFor && [TEMPTED[sentFor].offer];
+        hasOfferedTin = sentFor === "tin";
+        void wait(1.2).then(() => (this.place === cabin ? talk.say([...this.takeWelcome(), ...(warning ?? [])]) : undefined));
         cabin.isTold = true;
-      })();
-      return this.whereTo(destination);
-    } else {
-      await wait(1.2);
-      if (progress > 0) {
-        cabin.printer.print("INES", next.id === "head" ? "Thu. did it arrive?" : "Tue. did it arrive?");
-        await wait(1.4);
+        return null;
       }
-      const fresh = this.pages.at(-1);
-      if (fresh && !this.autopilot) {
-        // The page is up, and it is about to be named: not the moment for its sentence as well.
-        const { onPage } = cabin;
-        cabin.onPage = null;
-        await cabin.showNewPage();
-        await talk.say([grownUpWord(fresh)]);
-        await wait(1.5);
-        cabin.onPage = onPage;
-        cabin.putBookDown();
-        while (cabin.isReadingBook) await wait(0.2);
+      if (cabin.dark && (await darkStory({ services: this.services, cabin, room: cabin.dark, words: this.words, isAtTheWall: way.to === "wall", act, onTyped: (resolver) => (typed = resolver), heard: (scene) => this.heard(scene), remember: (scene) => this.remember(scene) })) === "typed") {
+        await cabin.packAway();
+        this.autoCabin = null;
+        return { go: "down", card: "words", back: { to: "wall" } };
       }
-      await talk.say([...(next.id === "dao" ? FIRST_SLIP : []), ...STORY[next.id].debrief, ...(next.id === "kitties" ? [TEMPTED.rubber.offer] : [])]);
-      const { briefing } = STORY[next.id];
-      // They have only just hung up on somebody.
-      if (!dark && briefing.length > 0) {
-        cabin.ringing = true;
-        await act("phone", UNANSWERED);
-        cabin.ringing = false;
-        talk.hush();
-        audio.pickUp();
-        cabin.isAnswered = true;
+      if (morning) {
+        await this.morning(cabin, { act, say, pause });
+        cabin.isTold = true;
+        return null;
+      }
+      if (!next) {
+        cabin.unlocked = true;
+        cabin.suggest("book");
+        audio.play("bright");
+        if (beside) cabin.lookAt(beside);
+        void talk.say(this.takeWelcome());
+        cabin.isTold = true;
+        return null;
+      }
+
+      const scene = `brief-${next.id}`;
+      /** From here on there is something to do, whoever is still speaking. */
+      const ask = () => {
+        const isReady = this.isReady(next);
+        if (isReady) cabin.unlocked = true;
+        cabin.isAsked = !isReady;
+        cabin.suggest(isReady ? "door" : "toy");
+      };
+      if (this.heard(scene)) void talk.say(this.takeWelcome());
+      else if (next.id === "genesis") {
+        const isNew = !this.isBack && !this.heard("wake") && data.cards.length === 0 && !this.autopilot;
+        void (async () => {
+          hasOfferedTin = isNew;
+          if (isNew) await offerTin({ room: cabin, talk, hasLeft: () => hasLeft, wait });
+          if (hasLeft) return;
+          this.remember("wake");
+          const pickedUp = () => act("phone", UNANSWERED).then(() => void (cabin.isTinOffered = false));
+          if (!(await firstCall({ room: cabin, talk, audio, pickedUp, hasLeft: () => hasLeft, wait }))) return;
+          this.remember(scene);
+          cabin.isTold = true;
+        })();
+        return null;
+      } else {
+        await pause(1.2);
+        if (progress > 0) {
+          cabin.printer.print("INES", next.id === "head" ? "Thu. did it arrive?" : "Tue. did it arrive?");
+          await pause(1.4);
+        }
+        const fresh = this.pages.at(-1);
+        if (fresh && !this.autopilot) {
+          // The page is up, and it is about to be named: not the moment for its sentence as well.
+          const { onPage } = cabin;
+          cabin.onPage = null;
+          await cabin.showNewPage();
+          await say([grownUpWord(fresh)]);
+          await pause(1.5);
+          cabin.onPage = onPage;
+          cabin.putBookDown();
+          while (cabin.isReadingBook) await pause(0.2);
+        }
+        await say([...(next.id === "dao" ? FIRST_SLIP : []), ...STORY[next.id].debrief, ...(next.id === "kitties" ? [TEMPTED.rubber.offer] : [])]);
+        const { briefing } = STORY[next.id];
+        // They have only just hung up on somebody.
+        if (!dark && briefing.length > 0) {
+          cabin.ringing = true;
+          await act("phone", UNANSWERED);
+          cabin.ringing = false;
+          talk.hush();
+          audio.pickUp();
+          cabin.isAnswered = true;
+        }
+        ask();
+        void (async () => {
+          await pause(0.5);
+          if (this.place !== cabin) return;
+          // Whoever has the answer already needn't be asked.
+          if (!next.question || !this.isReady(next)) await say(briefing);
+          if (this.place !== cabin) return;
+          cabin.isAnswered = false;
+          this.remember(scene);
+          cabin.isTold = true;
+        })();
+        return null;
       }
       ask();
-      void (async () => {
-        await wait(0.5);
-        if (this.place !== cabin) return;
-        // Whoever has the answer already needn't be asked.
-        if (!next.question || !this.isReady(next)) await talk.say(briefing);
-        if (this.place !== cabin) return;
-        cabin.isAnswered = false;
-        this.remember(scene);
-        cabin.isTold = true;
-      })();
-      return this.whereTo(destination);
-    }
-    ask();
-    if (beside) cabin.lookAt(beside);
-    return this.leaving(destination);
+      if (beside) cabin.lookAt(beside);
+      cabin.isTold = true;
+      return null;
+    };
+    const fallen = await Promise.race([tell(), destination.then(() => null)]);
+    return fallen ?? this.whereTo(destination);
   }
   private takeWelcome(): Line[] {
     const { welcome } = this;
     this.welcome = [];
     return welcome;
-  }
-  private leaving(destination: Promise<Next>): Promise<Next> {
-    if (this.place instanceof Cabin) this.place.isTold = true;
-    return this.whereTo(destination);
   }
   private async whereTo(destination: Promise<Next>): Promise<Next> {
     const chosen = await destination;
@@ -760,6 +845,13 @@ class Game {
     await told;
   }
 
+  private endWay(): void {
+    const { save } = this.services;
+    this.way = null;
+    if (!save.data.onTheWay) return;
+    save.data.onTheWay = null;
+    save.write();
+  }
   private research(found: Research, run: IndexerRun): Destination {
     const { save } = this.services;
     save.data.hasAsked = true;
@@ -779,10 +871,10 @@ class Game {
     const { save, talk, together } = this.services;
     let source: LevelData;
     try {
-      source = await level;
+      source = await this.whileLoading(level);
     } catch (error) {
       console.error("That part didn't load. Here's a recording.", error);
-      source = await (await fetch(`./data/level-${chapter.id}.json`)).json();
+      source = await this.whileLoading(download(`./data/level-${chapter.id}.json`).then((response) => response.json()));
     }
     if (look === "morning") source = { ...source, blocks: source.blocks.slice(-20) };
     const ride = await this.goTo(() => Ride.load(this.services, chapter, source, look, trip));
@@ -793,12 +885,14 @@ class Game {
     const backHere = (): WayBack => ({ to: "ride", ride: look, hall: beforeHall(ride.hallIndex), ...(isVisit && { isVisit }) });
     ride.onFalling = (card) => this.falls(card, backHere());
     if (this.noticed && !isVisit) this.noticing = new Noticing(save.data, ride);
+    this.way = isVisit || chapter.id === "dyor" ? null : look;
     const result = await new Promise<Ride["result"] | CardId | null>((done) => {
       ride.onDone = done;
       ride.onQuit = () => done(null);
       ride.onCollapse = done;
     });
     this.noticing = null;
+    this.endWay();
     if (typeof result === "string") return { go: "down", card: result, back: backHere() };
     await this.curtain.close(1.1);
     if (!result) return HOME;
@@ -822,40 +916,40 @@ class Game {
     return look === "morning" && data.finished && !isVisit ? { go: "down", card: "stayed-up", back: { to: "room", beside: null } } : HOME;
   }
 
-  private async morning(cabin: Cabin, act: Act): Promise<void> {
+  private async morning(cabin: Cabin, { act, say, pause }: { act: Act; say: (lines: Line[]) => Promise<void>; pause: (seconds: number) => Promise<void> }): Promise<void> {
     const { talk, audio } = this.services;
     audio.play("together");
     audio.gateMusic(0.6, 3);
-    await wait(1.5);
-    await talk.say(MORNING.room);
+    await pause(1.5);
+    await say(MORNING.room);
     cabin.ringing = true;
     await act("phone", UNANSWERED);
     cabin.ringing = false;
     audio.pickUp();
     cabin.isAnswered = true;
-    await wait(0.5);
-    await talk.say(MORNING.call);
+    await pause(0.5);
+    await say(MORNING.call);
     cabin.printer.print("VOTES", "FOR 9,207  AGAINST 1");
-    await wait(1.6);
-    await talk.say(MORNING.vote);
+    await pause(1.6);
+    await say(MORNING.vote);
     cabin.isAnswered = false;
     void talk.say(MORNING.lift);
     await act("tin", MORNING.nudges.tin);
     talk.hush();
     audio.scrape();
     await cabin.liftRadio();
-    await wait(0.8);
+    await pause(0.8);
     for (const id of ["gingerbread", "card", "letter"] as const) {
       await act(id, MORNING.nudges[id]);
       talk.hush();
-      const told = talk.say(MORNING[id]);
+      const told = say(MORNING[id]);
       // It may stay up for as long as they like, or be put back while somebody still speaks.
       await Promise.all([told, cabin.lookAtOneOf(id)]);
     }
     await act("send", MORNING.nudges.send);
     cabin.pressSend();
     cabin.printer.print("TO INES", "it arrived");
-    await wait(2.4);
+    await pause(2.4);
     cabin.unlocked = true;
     cabin.suggest("door");
     void talk.say(MORNING.sent);
@@ -962,6 +1056,6 @@ export async function boot({ sound, ...wayIn }: WayIn): Promise<string> {
   const game = new Game({ gfx, input: new Input(canvas), audio, cueCard, voices, talk: new Talk(voices), backend, together: new Together({ ridden: lastRidden(save.data) }), save, environment }, wayIn);
   Object.assign(window, { game });
   if (import.meta.env.MODE === "whole") (await import("../test/whole/probe.ts")).openProbe(game, game.shared());
-  requestAnimationFrame(game.frame);
+  requestAnimationFrame((now) => game.frame(now));
   return game.start();
 }

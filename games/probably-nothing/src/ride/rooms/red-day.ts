@@ -1,51 +1,52 @@
 import * as THREE from "three";
 import { clamp, smoothstep } from "../../engine/math.ts";
 import { posed } from "../../life/bodies.ts";
-import type { Crowd } from "../../world/assets.ts";
 import { HALL_LENGTH } from "../../world/hall-light.ts";
-import { A_BIT_RED, crate, CROWD_AT, Market, RED_PAINT, somebody, STRING_AT } from "./market.ts";
-import { several, springs } from "./people.ts";
+import { A_BIT_RED, BUCKET, hasDripped, type Market, PEOPLE_AT, TOY_SIZE, TOY_X, turnedBy, WATERING } from "./market.ts";
+import { springs } from "./people.ts";
 import { Room, type RoomHost } from "./room.ts";
 
+const RED_PAINT = new THREE.Color("#e0423a");
 /** Seconds it waits for somebody to finish a sentence. */
 const WAITS = 0.8;
 const REDDENS_AT = 0.8;
-/** Everybody has understood. */
-const HIDES = { from: 1.5, each: 0.16, takes: 0.55 };
-const LEAF = { from: 4, takes: 1.6 };
-const CRATE_X = 1.5;
-/** Where they stand on an ordinary day, and what they squeeze into when it isn't: two in front, and two over their shoulders. */
-const STANDS = [[1.08, 0.3], [1.5, -0.12], [1.92, 0.26], [2.2, -0.3]] as const;
-const SQUEEZES = [[1.18, -0.4], [1.8, -0.42], [1.42, -0.95], [2.08, -1.0]] as const;
+/** He looks round at the arrows, jumps, and is under his bucket. */
+const LOOKS = { from: 0.5, to: 1.5 };
+const JUMPS = { from: 1.5, takes: 0.45 };
+const HIDES = { from: 1.7, takes: 0.4 };
 /** Seconds: not before there is something to say it about. And where: a narrow window has no room at its sides, but above. */
-const SIGN = { from: 2.6, takes: 0.7, wide: [-1.62, 2.12], narrow: [-0.75, 2.72] } as const;
-/** Dark, so that it can be told from the head when both are red. */
-const HAT = new THREE.Color("#4a66b0");
+const SIGN = { from: 2.3, takes: 0.7, wide: [-1.7, 2.3], narrow: [-0.75, 2.72] } as const;
+/** Every so often he looks whether it is over. */
+const PEEKS = { from: 2.6, every: 3.2, takes: 1.6 };
+/** For whoever wants no motion: a crack to look out of. */
+const STILL_PEEK = 0.8;
 
-/** The day when everything is red: the walls, the lamps, the duck. One of them has a plant to water. */
+/** Seconds since it began, to 0 for shut and 1 for a crack to look out of. */
+function peek(since: number): number {
+  const part = since < PEEKS.from ? 0 : (since - PEEKS.from) % PEEKS.every;
+  return smoothstep(0, 0.4, part) * (1 - smoothstep(PEEKS.takes - 0.15, PEEKS.takes, part));
+}
+/** Somebody under a bucket, who holds on to its rim. `opens` is how far it is up, and `cowers` how small he has made himself. */
+export function hide(market: Market, z: number, { trembles, opens, cowers }: { trembles: number; opens: number; cowers: number }): void {
+  const grips = { out: 2.2 + opens * 0.35, fore: 0.25 };
+  const head = market.toy({ x: TOY_X, z, turn: -0.15, lean: trembles, stretch: -cowers, nods: -opens * 0.12, arms: [grips, grips] });
+  market.bucket(posed(new THREE.Matrix4(), 0, -0.02 + opens * 0.2, -opens * 0.07, { tilt: -opens * 0.32 }).premultiply(head));
+}
+
+/** The day when everything is red: the walls, the lamps, the duck. One of them hides under his bucket, and the other has a plant to water. */
 export class RedDay extends Room {
   protected readonly begins = -3.5;
   protected readonly pace = { share: 0.27, until: 6.8 };
   private readonly market: Market;
-  private readonly crates: Crowd;
-  private readonly at = new THREE.Matrix4();
   private waited = 0;
-  private ticks = 0;
   private startled = 0;
+  private time = 0;
 
-  static async load(ride: RoomHost, hall: number): Promise<RedDay> {
-    const [market, crates] = await Promise.all([Market.load(ride.services.gfx.quality === "low", [A_BIT_RED]), several(crate(), 1)]);
-    return new RedDay(ride, hall, market, crates);
-  }
-  private constructor(ride: RoomHost, hall: number, market: Market, crates: Crowd) {
+  constructor(ride: RoomHost, hall: number, market: Market) {
     super(ride, hall);
     ride.tunnel.halls[hall]!.paint.lamp = 0.4;
-    [this.market, this.crates] = [market, crates];
-    this.group.add(market.group, crates.group);
-    this.crates.begin();
-    this.crates.add(posed(this.at, CRATE_X, 0, this.zAt(CROWD_AT), { size: 1.1 }));
-    this.crates.end();
-    this.draw(0, 0);
+    this.market = market;
+    market.show(hall, () => this.lay(0));
   }
   protected override mayBegin(dt: number): boolean {
     this.waited += dt;
@@ -56,7 +57,8 @@ export class RedDay extends Room {
   }
 
   protected play(dt: number, into: number): void {
-    const { ride, hall } = this;
+    const { ride, hall, isStill } = this;
+    const { audio } = ride.services;
     const since = this.since ?? 0;
     const isRed = since > REDDENS_AT && into < HALL_LENGTH + 1;
     this.paint(isRed ? RED_PAINT : null);
@@ -65,57 +67,50 @@ export class RedDay extends Room {
     if (next && into < HALL_LENGTH - 4) next.paint.wanted = isRed ? RED_PAINT : null;
     this.setMusic(isRed ? 0.12 : 1, 1.2);
     this.startled = Math.max(0, this.startled - dt / 0.9);
-    this.draw(dt, this.isStill ? 99 : since);
+    const [before, ticks] = [this.time, turnedBy(since)];
+    this.time += dt;
+    if (!isStill && this.since !== null) {
+      if (ticks > turnedBy(since - dt)) audio.tock(6 - ticks);
+      if (hasDripped(before, this.time)) audio.pop(2.1, 0.35);
+    }
+    this.market.show(hall, () => this.lay(isStill ? 99 : since));
   }
   private paint(color: THREE.Color | null): void {
     this.ride.tunnel.halls[this.hall]!.paint.wanted = color;
   }
-  private draw(dt: number, since: number): void {
-    const { market } = this;
-    const { audio } = this.ride.services;
-    market.begin(dt);
-    const ticks = market.string(this.zAt(STRING_AT), "down", since);
-    if (ticks > this.ticks && !this.isStill) audio.tock(6 - ticks);
-    this.ticks = ticks;
-    for (const [i, [x, back]] of STANDS.entries()) this.drawOne(i, x, back, since);
-    // It hangs over the one who would say so.
+  private lay(since: number): void {
+    const { market, isStill } = this;
+    market.string(this.zAt(0), "down", since);
     const said = springs(clamp((since - SIGN.from) / SIGN.takes, 0, 1));
     const [signX, signY] = this.ride.isNarrow ? SIGN.narrow : SIGN.wide;
-    if (said > 0) market.sign(A_BIT_RED, signX, signY, this.zAt(CROWD_AT), 1.05 * said, 0.7 * said, { lean: -0.05 });
-    if (market.water(this.zAt(0), smoothstep(LEAF.from, LEAF.from + LEAF.takes, since), this.isStill) && this.since !== null) audio.pop(2.1, 0.35);
-    market.end();
+    // It hangs over the one who would say so.
+    if (said > 0) market.sign(A_BIT_RED, signX, signY, this.zAt(PEOPLE_AT), 1.05 * said, 0.7 * said, -0.05);
+    market.gardener(this.zAt(0), isStill ? WATERING : this.time, [1]);
+    this.layToy(since);
   }
-  /** Looks round, jumps, and is behind the crate, with only the eyes over it. */
-  private drawOne(i: number, x: number, back: number, since: number): void {
-    const { people } = this.market;
-    const t = clamp((since - HIDES.from - i * HIDES.each) / HIDES.takes, 0, 1);
-    const hides = smoothstep(0, 1, t);
-    const [hiddenX, hiddenBack] = SQUEEZES[i]!;
-    const low = i < 2 ? 1.5 : 0;
-    const cowers = hides * (0.1 + this.startled * 0.14) * low;
-    const breathes = this.isStill ? 0 : Math.sin(since * 2.4 + i * 1.7) * 0.02 * hides;
-    const hat = people.draw({
-      x: x + (hiddenX - x) * hides,
-      y: Math.sin(t * Math.PI) * 0.35,
-      z: this.zAt(CROWD_AT) + back + (hiddenBack - back) * hides,
-      size: 1.12,
-      turn: (1 - hides) * (i % 2 ? 0.5 : -0.4),
-      lean: (i % 2 ? 1 : -1) * 0.1 * hides,
-      stretch: -cowers + breathes,
-      nods: (i < 2 ? -0.05 : 0.1) * hides,
-      ...somebody(i),
-    });
-    people.wear("cap", hat.multiply(posed(this.at, 0, 0.035 * hides, -0.03 * hides, { tilt: -0.14 * hides })), HAT);
+  private layToy(since: number): void {
+    const { market } = this;
+    const z = this.zAt(PEOPLE_AT);
+    if (since >= HIDES.from + HIDES.takes) {
+      const lands = 1 - smoothstep(0, 0.35, since - HIDES.from - HIDES.takes);
+      const opens = (this.isStill ? STILL_PEEK : peek(since)) * (1 - this.startled);
+      return hide(market, z, { trembles: this.isStill ? 0 : Math.sin(since * 8) * 0.022, opens, cowers: 0.1 + lands * 0.12 + this.startled * 0.12 });
+    }
+    const looks = smoothstep(LOOKS.from, LOOKS.from + 0.35, since) * (1 - smoothstep(LOOKS.to - 0.15, LOOKS.to, since));
+    const jumps = Math.sin(clamp((since - JUMPS.from) / JUMPS.takes, 0, 1) * Math.PI);
+    const throwsUp = smoothstep(JUMPS.from, JUMPS.from + 0.15, since);
+    const arm = { out: 0.35 + throwsUp * 1.9 };
+    const head = market.toy({ x: TOY_X, y: jumps * 0.3, z, turn: -0.15, stretch: jumps * 0.1, looks: -2 * looks, nods: -0.3 * looks, arms: [arm, arm] });
+    const over = smoothstep(0, 1, (since - HIDES.from) / HIDES.takes);
+    const [x, y, headZ] = new THREE.Vector3().setFromMatrixPosition(head).toArray();
+    const besideX = TOY_X + BUCKET.besideX;
+    market.bucket(posed(new THREE.Matrix4(), besideX + (x - besideX) * over, y * over + Math.sin(over * Math.PI) * 0.75, z + (headZ - z) * over, { lean: -Math.sin(over * Math.PI) * 0.5, size: TOY_SIZE }));
   }
   protected forget(): void {
-    this.waited = this.ticks = 0;
+    this.waited = 0;
     this.paint(null);
+    this.market.show(this.hall, null);
     const next = this.ride.tunnel.halls[this.hall + 1];
     if (next?.paint.wanted === RED_PAINT) next.paint.wanted = null;
-  }
-  override dispose(): void {
-    super.dispose();
-    this.market.dispose();
-    this.crates.dispose();
   }
 }

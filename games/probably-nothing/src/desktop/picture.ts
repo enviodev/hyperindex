@@ -4,6 +4,9 @@ import { type Layout, makerSpot, seatOf, type Spot, tapeOf } from "./layout.ts";
 import type { Page } from "./pages.ts";
 import { drawObject, engine, letterBlock, moon, wagon } from "./things.ts";
 
+/** What is chosen, and the edge of what isn't, to be told from the paper and the lettering by weak eyes as well. */
+const CHOSEN = "#256b67";
+const EDGE = "#8f7b50";
 export const CARGO = [["E", INK.blue], ["N", INK.green], ["V", INK.purple], ["I", INK.orange], ["O", INK.teal]] as const;
 
 /** What there is to see beside the usual. */
@@ -85,10 +88,10 @@ export function paintSheet(context: CanvasRenderingContext2D, { width, height }:
     if (look === "bar") {
       const share = (x - presses.find((other) => other.y === y)!.x) / wide / 5;
       const high = tall * (0.28 + 0.6 * share);
-      hand.box(x + wide * 0.16, y + tall * 0.94 - high, wide * 0.68, high, isOn ? INK.teal : "#efe0bd", isOn ? INK.ink : "#b9a57c", 2.5);
+      hand.box(x + wide * 0.16, y + tall * 0.94 - high, wide * 0.68, high, isOn ? CHOSEN : "#efe0bd", isOn ? INK.ink : EDGE, 2.5);
     } else if (look === "button") hand.box(x + 2, y + 2, wide - 4, tall - 4, INK.yellow, INK.ink, 3);
-    else if (isOn) hand.box(x + 2, y + 3, wide - 4, tall - 6, INK.teal, INK.ink, 3);
-    else hand.line([[x + 2, y + 3], [x + wide - 2, y + 3], [x + wide - 2, y + tall - 3], [x + 2, y + tall - 3], [x + 2, y + 3]], "#b9a57c", 2.5);
+    else if (isOn) hand.box(x + 2, y + 3, wide - 4, tall - 6, CHOSEN, INK.ink, 3);
+    else hand.line([[x + 2, y + 3], [x + wide - 2, y + 3], [x + wide - 2, y + tall - 3], [x + 2, y + tall - 3], [x + 2, y + 3]], EDGE, 2.5);
   }
   grain(context, dots);
   drawTapeWords(hand, width, height, title === whose ? "" : title, { whose, inset });

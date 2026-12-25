@@ -30,6 +30,8 @@ export class Input {
   wasInterrupted = false;
   /** Takes every key while something is being typed on. */
   onKey: ((event: KeyboardEvent) => void) | null = null;
+  /** Told by the hands in every picture. While the light is on something to press, Enter presses it. Otherwise it skips a line. */
+  isOnThing = false;
   readonly held = new Set<Action>();
   readonly keys = new Set<string>();
   readonly usesTouch = matchMedia("(pointer: coarse)").matches;
@@ -47,7 +49,9 @@ export class Input {
       if (event.repeat) return;
       this.keys.add(event.code);
       const action = KEYS[event.code];
-      if (action) this.press(action);
+      const isPress = event.code === "Enter" && !isTyping && this.isOnThing;
+      if (isPress) this.press("press");
+      else if (action) this.press(action);
       if (!isTyping && PRESS_KEYS.includes(event.code)) this.press("press");
       if (["Space", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(event.code)) event.preventDefault();
     });
@@ -55,7 +59,7 @@ export class Input {
       const wasDown = this.keys.delete(event.code);
       const action = KEYS[event.code];
       if (action) this.release(action);
-      if (wasDown && PRESS_KEYS.includes(event.code)) this.release("press");
+      if (wasDown && (event.code === "Enter" || PRESS_KEYS.includes(event.code))) this.release("press");
     });
     addEventListener("blur", () => this.interrupt());
     canvas.addEventListener("contextmenu", (event) => event.preventDefault());
@@ -121,6 +125,7 @@ export class Input {
 
   /** Lets the arrow keys and WASD push the pointer around, for playing without a mouse. */
   steer(dt: number): void {
+    this.isOnThing = false;
     const x = Number(this.keys.has("KeyD") || this.keys.has("ArrowRight")) - Number(this.keys.has("KeyA") || this.keys.has("ArrowLeft"));
     const y = Number(this.keys.has("KeyW") || this.keys.has("ArrowUp")) - Number(this.keys.has("KeyS") || this.keys.has("ArrowDown"));
     if (x !== 0 || y !== 0) this.pointTo(this.aim.x + x * dt * 1.7, this.aim.y + y * dt * 1.9);

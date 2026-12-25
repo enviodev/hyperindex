@@ -69,7 +69,7 @@ export class BeforeEyes {
     this.group.quaternion.copy(eyes.quaternion);
     this.group.position.set(0, high * this.lift, -ARM).applyQuaternion(eyes.quaternion).add(eyes.position);
     this.group.updateMatrixWorld();
-    gfx.focus = ARM;
+    gfx.looksAt = { as: "held", on: this, distance: ARM };
   }
   dispose(): void {
     this.group.removeFromParent();

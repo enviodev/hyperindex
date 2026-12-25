@@ -14,6 +14,7 @@ import { type Bay, BAYS, bayZ, HallPlan, isAmong, type Opening, poseMatrix, SHEL
 import { STYLES, type Style, type StyleId, type Thing, THINGS } from "./looks.ts";
 import { tagLabel } from "./tag-label.ts";
 import { fromAtlas, type LoadedPart, loadPart, loadToyModel, type PartId, type StickyNote, stickyNote } from "./toys.ts";
+import { isStill } from "../settings.ts";
 
 export { bayZ } from "./hall-plan.ts";
 export type { Opening } from "./hall-plan.ts";
@@ -126,6 +127,8 @@ export class Tunnel {
   private first = -99;
   private changed = true;
   private disposed = false;
+  /** What the pictures in the frames are drawn on, made for this line alone. */
+  private portraits: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshStandardMaterial> | null = null;
   private time = 0;
   onLit: ((hall: Hall) => void) | null = null;
   /** Moves every piece of the halls, every frame, while they come down. What it gets is where a piece belongs, and is not to be written on. `key` is the same for the same piece every time, and no other piece has it. Nothing puts them up again but another ride. */
@@ -183,10 +186,12 @@ export class Tunnel {
   }
   private async loadFrames(): Promise<void> {
     const frame = await loadPart("pictureFrame");
-    const material = new THREE.MeshStandardMaterial({ map: portraitAtlas(), roughness: 0.85 });
+    if (this.disposed) return;
+    this.portraits = new THREE.Mesh(new THREE.PlaneGeometry(0.42, 0.52), new THREE.MeshStandardMaterial({ map: portraitAtlas(), roughness: 0.85 }));
+    const { geometry, material } = this.portraits;
     litByHalls(material);
     this.frames.set("frame", new Crowd(frame, 32));
-    this.frames.set("picture", new Crowd({ parts: [{ geometry: new THREE.PlaneGeometry(0.42, 0.52), material: fromAtlas(material) }] }, 32, false, 4));
+    this.frames.set("picture", new Crowd({ parts: [{ geometry, material: fromAtlas(material) }] }, 32, false, 4));
     for (const crowd of this.frames.values()) this.group.add(crowd.group);
   }
 
@@ -418,7 +423,7 @@ export class Tunnel {
       hallLamps.set(hall.index, inPaint(hall.color, LIGHT_TAKES_PAINT), level * brightness * LAMPLIGHT);
       hallLamps.setFairyLights(hall.index, inPaint(isCold ? COLD : this.stringColor, LIGHT_TAKES_PAINT), candela * LAMPLIGHT);
       for (const [i, bulb] of strung.entries()) {
-        const flicker = 0.94 + 0.06 * Math.sin(this.time * (1.3 + (i % 5) * 0.4) + i * 2.4);
+        const flicker = isStill() ? 0.94 : 0.94 + 0.06 * Math.sin(this.time * (1.3 + (i % 5) * 0.4) + i * 2.4);
         bulbs?.add(at(lampMatrix.copy(bulb.matrix).setPosition(bulbAt.setFromMatrixPosition(bulb.matrix).setY(bulbAt.y + stringLift(bulbAt.z))), "bulb", hall, PLACES.bulbs + i), inPaint(isCold ? COLD : bulb.color).multiplyScalar(0.04 + candela * BULB_GLOW * flicker));
       }
       // The hall's light comes from here, whether or not somebody has bumped into the shade.
@@ -431,7 +436,8 @@ export class Tunnel {
   dispose(): void {
     this.disposed = true;
     for (const crowd of [...this.crowds.values(), ...this.frames.values()]) crowd.dispose();
-    for (const { mesh } of [...this.pins.values()].flat()) {
+    const pinned = [...this.pins.values()].flat().map(({ mesh }) => mesh);
+    for (const mesh of this.portraits ? [...pinned, this.portraits] : pinned) {
       mesh.geometry.dispose();
       mesh.material.map?.dispose();
       mesh.material.dispose();

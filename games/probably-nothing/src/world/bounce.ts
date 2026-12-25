@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { download } from "../engine/download.ts";
 import { HALL_GRID, HALL_LIGHTS, HALL_QUARTER, HUB_GRID, HUB_LIGHTS, probeCount, REFLECTANCES, type HubLightName, type ProbeGrid } from "./bounce-plan.ts";
 
 /** Above 1 is more light than the walls would really pass on. */
@@ -100,7 +101,7 @@ function show(volume: Volume): void {
 }
 
 async function loadBake(name: string, grid: ProbeGrid): Promise<Bake> {
-  const response = await fetch(`./assets/light/${name}`);
+  const response = await download(`./assets/light/${name}`);
   if (!response.ok) throw new Error(`Can't load the baked light ${name} (${response.status}). Run \`pnpm bake:light\` to make it.`);
   return new Bake(await response.arrayBuffer(), probeCount(grid));
 }
@@ -144,22 +145,6 @@ export async function setHallBounce(walls: THREE.Color, floor: THREE.Color): Pro
     }
   }
   hallVolume.uploaded();
-}
-
-/** The mean colour of a material, for `setHallBounce`. */
-export function meanColor(material: THREE.MeshStandardMaterial): THREE.Color {
-  const image = material.map?.image as CanvasImageSource | undefined;
-  if (!image) return material.color.clone();
-  const side = 32;
-  const canvas = document.createElement("canvas");
-  canvas.width = canvas.height = side;
-  const context = canvas.getContext("2d", { willReadFrequently: true })!;
-  context.drawImage(image, 0, 0, side, side);
-  const { data } = context.getImageData(0, 0, side, side);
-  const sum = new THREE.Color(0, 0, 0);
-  const pixel = new THREE.Color();
-  for (let i = 0; i < data.length; i += 4) sum.add(pixel.setRGB(data[i]! / 255, data[i + 1]! / 255, data[i + 2]! / 255, THREE.SRGBColorSpace));
-  return sum.multiplyScalar(1 / side ** 2).multiply(material.color);
 }
 
 export function showHallBounce(): void {

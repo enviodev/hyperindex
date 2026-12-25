@@ -18,8 +18,8 @@ interface Row {
 }
 
 const COLORS = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`, "g");
-/** Left out where the findings say the same. */
-const isOnlyFindings = (message: string, findings: Finding[]) => findings.length > 0 && message.includes("to deeply equal []");
+/** Left out: the findings themselves are on the page. As in ./check.ts. */
+const isOnlyFindings = (message: string) => message.startsWith("What was found on the way");
 
 /** One page of plain words, and the same as JSON. */
 export default class Report implements Reporter {
@@ -29,7 +29,7 @@ export default class Report implements Reporter {
       ...[...module.children.allTests()].filter((test) => ["passed", "failed"].includes(test.result().state)).map((test): Row => {
         const { state, errors = [] } = test.result();
         const { findings = [], picture = null, log = null, played = 0 } = test.meta().told ?? {};
-        const messages = errors.filter(({ message }) => !isOnlyFindings(message, findings)).map(({ message, diff }) => `${message}${diff ? `\n${diff}` : ""}`.replace(COLORS, ""));
+        const messages = errors.filter(({ message }) => !isOnlyFindings(message)).map(({ message, diff }) => `${message}${diff ? `\n${diff}` : ""}`.replace(COLORS, ""));
         return { check: test.fullName, isRight: state === "passed", stoppedBy: messages.join("\n") || null, findings, picture, log, played, took: Math.round((test.diagnostic()?.duration ?? 0) / 1000) };
       }),
     ]);

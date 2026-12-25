@@ -380,7 +380,9 @@ const flags: Build = (hall) => hall.put("bunting", 0, 3.75, hall.random.pick([3.
 const OVERHEAD: ReadonlySet<Build> = new Set([rulerBridge, flags, doorway]);
 /** One of these a hall, or two where more has gone wrong. */
 const happens = (...all: readonly Build[]): Build => (hall) => {
-  const events = hall.site.claimed ? all.filter((event) => OVERHEAD.has(event)) : all;
+  const { claimed, walked } = hall.site;
+  // An open door would hide whoever stands behind it.
+  const events = all.filter((event) => (!claimed || OVERHEAD.has(event)) && !(walked && event === doorway));
   const count = hall.random.chance(0.35 + hall.damage * 0.5) ? 2 : 1;
   for (const event of hall.random.shuffle([...events]).slice(0, count)) event(hall);
 };
@@ -510,7 +512,7 @@ const panelWalls = ({ whole, cut, color, out, roof }: Panels): Build => (hall) =
       const cutPanel = holes.get(i * side + (side > 0 ? 10 : 0));
       const isDoor = hall.doorNear(side, into);
       hall.put(isDoor ? "panelDoor" : (cutPanel?.part ?? whole), x, random.range(-0.02, 0.02), into, { turn: (side * Math.PI) / 2 + random.range(-0.012, 0.012), lean: random.range(-0.008, 0.008), color: hall.shade(color(hall), 0.05) });
-      if (cutPanel) hall.cut({ ...cutPanel.hole, side, into: into + side * cutPanel.hole.along });
+      if (cutPanel) hall.cut({ ...cutPanel.hole, side, into: into + side * cutPanel.hole.along, behind: out });
       if (isDoor) hall.put("doorFlap", side * (hall.wall - 0.02), 0.03, into + 0.95, { turn: side > 0 ? Math.PI + 0.4 : -0.4, color: hall.shade(color(hall), 0.05) });
     }
     hall.boardUp(side, Math.abs(x) + 0.26, () => ROOF + 0.2, OUTSIDE_THE_WALL);
@@ -667,6 +669,8 @@ export interface Style {
   };
   /** How far from the middle the face of the wall is. */
   wall: number;
+  /** It bulges, so nothing hangs down on it. */
+  isRound?: boolean;
   /** 0 to 1. */
   damage: number;
   /** Where in a bay the wall can have a door, in metres into the hall. Null if it can't. */
@@ -685,7 +689,7 @@ export interface Style {
   /** What light looks like after the walls and the floor have had it. */
   bounce: { walls: string; floor: string };
 }
-interface Place extends Pick<Style, "lamp" | "brightness" | "strings" | "damage" | "bounce">, Partial<Pick<Style, "wall" | "doorAt" | "entranceDepth" | "dateSide" | "things" | "clearBays" | "quietFrom">> {
+interface Place extends Pick<Style, "lamp" | "brightness" | "strings" | "damage" | "bounce">, Partial<Pick<Style, "wall" | "isRound" | "doorAt" | "entranceDepth" | "dateSide" | "things" | "clearBays" | "quietFrom">> {
   floor: readonly Build[];
   track: Build;
   /** What is in one hall and no other, by its number. */
@@ -799,6 +803,7 @@ export const STYLES: Record<StyleId, Style> = {
     brightness: 23,
     damage: 0.3,
     wall: 3.24,
+    isRound: true,
     bounce: { walls: "#dcae8a", floor: "#84a86c" },
     strings: { colors: PARTY_LIGHTS, waiting: 0.12, lit: 0.61 },
     floor: [layFloor("feltFloor", "#8dba76")],
@@ -943,11 +948,11 @@ export const STYLES: Record<StyleId, Style> = {
   }),
   /** Paper hills, one behind another, and a night light. Good for secrets. */
   cutouts: place({
-    lamp: "#a9b8ff",
+    lamp: "#ffdcc0",
     brightness: 19,
     damage: 0.25,
     wall: 2.9,
-    bounce: { walls: "#d1abd7", floor: "#baa0db" },
+    bounce: { walls: "#f3cfd8", floor: "#cfc0ee" },
     strings: { colors: ["#ffd592", "#ffc56e", "#cfe0ff"], waiting: 0.12, lit: 0.55 },
     floor: [layFloor("paperFloor", (hall) => mix("#b9b6f2", "#eab8dc", hall.site.along))],
     track: woodenTrack("#e9dcc0"),

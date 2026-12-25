@@ -48,7 +48,7 @@ export function check(title: string, play: (game: WholeGame) => Promise<void>, {
       task.meta.told = told;
       try {
         await play(game);
-        expect(game.findings).toEqual([]);
+        expect(game.findings, "What was found on the way").toEqual([]);
       } catch (error) {
         game.log(`STOPPED ${error instanceof Error ? error.message : error}`);
         told.picture = await game.picture("stopped").catch(() => null);

@@ -30,7 +30,7 @@ const STANDS = {
   tall: { fov: 50, toy: { x: -0.24, size: 0.96 }, way: { x: 0.25, size: 0.92 }, card: { x: 0, y: 1.24, size: 1.5 }, frame: { left: -0.49, right: 0.49, low: -0.1, high: 1.56 } },
 };
 const TOY_AT = -0.85;
-/** So far from the middle of the desk to the window: nobody is to look out of it, because its garden would have to be loaded. */
+/** So far from the middle of the desk to the window: nobody is to look out of it, because its wood would have to be loaded. */
 const WALL_SEEN = MIDDLE - (WINDOW.x + WINDOW.width / 2) - 0.1;
 
 const canvas = document.querySelector<HTMLCanvasElement>("#machine")!;
@@ -48,15 +48,14 @@ const say = (text: string) => {
 
 /** Made by the first press or key. Until then there is nothing that could make a sound. */
 let audio: GameAudio | null = null;
-let isWaking = false;
+let sound: AudioContext | null = null;
 async function wake(): Promise<void> {
-  if (isWaking) return;
-  isWaking = true;
+  if (sound) return void sound.resume();
   // A browser only lets it play if it is made while the press is still going on.
-  const context = new AudioContext({ latencyHint: "interactive" });
-  void context.resume();
+  sound = new AudioContext({ latencyHint: "interactive" });
+  void sound.resume();
   const { GameAudio } = await import("../engine/audio.ts");
-  audio = new GameAudio(context);
+  audio = new GameAudio(sound);
 }
 const sounds = new Proxy({} as GameAudio, { get: (_, name: keyof GameAudio) => (...given: unknown[]) => (audio?.[name] as ((...given: unknown[]) => void) | undefined)?.apply(audio, given) });
 
@@ -133,7 +132,8 @@ async function start(): Promise<void> {
   };
   canvas.addEventListener("focus", () => canvas.matches(":focus-visible") && toy.breathing.length > 1 && toy.key({ key: "ArrowRight" }));
   if (isFramed) canvas.addEventListener("touchstart", (event) => hands.under && event.cancelable && event.preventDefault(), { passive: false });
-  addEventListener("pointerdown", () => void wake());
+  // Safari lets a finger make sound only when it is lifted.
+  for (const kind of ["pointerdown", "pointerup"]) addEventListener(kind, () => void wake());
   addEventListener("keydown", ({ key }) => key !== "Tab" && void wake());
 
   function step(dt: number): void {
@@ -156,8 +156,7 @@ async function start(): Promise<void> {
     }
     toy.update(dt);
     corner.update(dt, camera, toy.lifted);
-    gfx.focus = toy.distance;
-    gfx.aperture = toy.lifted * 0.12;
+    gfx.looksAt = { as: toy.lifted > 0 ? "held" : "room", on: toy, distance: toy.distance };
     gfx.advance(dt);
     input.endFrame();
     canvas.style.cursor = hands.held ? "grabbing" : hands.hovered ? "pointer" : "default";

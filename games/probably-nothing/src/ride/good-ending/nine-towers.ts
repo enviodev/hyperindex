@@ -13,9 +13,11 @@ import { type Cell, paperMaterial, Quads } from "../den-pages.ts";
 
 type Triple = readonly [x: number, y: number, z: number];
 export const BLOCK = 0.5;
-const HIGH = 3;
+/** Blocks: those at the back are higher, or nobody would see them. */
+const highOf = (tower: number) => (tower < 3 ? 3 : 4);
+const HIGHEST = 4;
 /** In the metres of the den: the pigeon tips the first, the leg gets the next two, and the ball the other six. */
-export const TOWERS: readonly (readonly [x: number, z: number])[] = [[1.0, -17.75], [0.75, -18.55], [0.5, -19.35], [1.65, -18.4], [1.3, -19.2], [2.05, -19.2], [0.95, -20], [1.7, -20], [2.45, -20]];
+export const TOWERS: readonly (readonly [x: number, z: number])[] = [[1.15, -17.95], [0.95, -18.8], [0.55, -19.6], [1.8, -18.6], [1.6, -19.45], [2.5, -19.0], [1.25, -20.25], [2.25, -19.95], [3.1, -19.7]];
 /** What knocks a tower over: when, which way, and how hard, in metres a second. */
 export interface Knock {
   at: number;
@@ -31,7 +33,7 @@ export interface Thrown {
 const FLIES_FOR = 0.75;
 const LATER = { level: 0.18, tower: 0.025 };
 /** Seconds after they have been thrown when all nine stand. */
-export const ALL_STAND = FLIES_FOR + (HIGH - 1) * LATER.level + 8 * LATER.tower;
+export const ALL_STAND = FLIES_FOR + (HIGHEST - 1) * LATER.level + 8 * LATER.tower;
 const IN_ARMS = 0.42;
 const GRAVITY = 9.8;
 /** How much of its speed a wooden block has left when it has hit a rug. */
@@ -58,7 +60,7 @@ interface Block {
 }
 export const BLOCKS: readonly Block[] = TOWERS.flatMap(([x, z], tower) => {
   const random = new Random(`tower ${tower}`);
-  return Array.from({ length: HIGH }, (_, level) => ({
+  return Array.from({ length: highOf(tower) }, (_, level) => ({
     tower,
     stands: new THREE.Vector3(x + random.range(-0.03, 0.03), (level + 0.5) * BLOCK + 0.05, z + random.range(-0.03, 0.03)),
     heap: new THREE.Vector3(random.range(-0.3, 0.3), random.range(0, 0.5) + level * 0.12, random.range(-0.16, 0.2)),
@@ -69,7 +71,7 @@ export const BLOCKS: readonly Block[] = TOWERS.flatMap(([x, z], tower) => {
     spin: random.int(1, 2) * (random.chance(0.5) ? 1 : -1),
     axis: new THREE.Vector3(random.chance(0.5) ? 1 : 0, 0, 0),
     thrownLater: level * LATER.level + tower * LATER.tower,
-    isTop: level === HIGH - 1,
+    isTop: level === highOf(tower) - 1,
   }));
 }).map((block) => (block.axis.x === 0 ? { ...block, axis: new THREE.Vector3(0, 0, 1) } : block));
 

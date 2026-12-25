@@ -110,10 +110,3 @@ export function portraitAtlas(): CanvasTexture {
   for (let i = 0; i < ATLAS_SIDE ** 2; i++) drawPortrait(context, `atlas-${i}`, (i % ATLAS_SIDE) * cell, Math.floor(i / ATLAS_SIDE) * cell, cell);
   return canvasTexture(canvas);
 }
-
-export function portraitUrl(seed: string, size = 160): string {
-  const canvas = document.createElement("canvas");
-  canvas.width = canvas.height = size;
-  drawPortrait(canvas.getContext("2d")!, seed, 0, 0, size);
-  return canvas.toDataURL();
-}

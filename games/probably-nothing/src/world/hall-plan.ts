@@ -44,6 +44,8 @@ export interface Opening {
   width: number;
   /** Up. In the roof: across the line. */
   height: number;
+  /** What may grow in through it: see forest-plants.ts. */
+  inside?: { ivy: number; floor: boolean };
 }
 export interface Showpiece {
   side: -1 | 1;
@@ -58,6 +60,8 @@ interface Hole {
   y: number;
   width: number;
   height: number;
+  /** How far behind the face of the wall it has been cut, where that is only in front of the real one. */
+  behind?: number;
 }
 
 interface Pose {
@@ -140,11 +144,13 @@ export class HallPlan {
   private readonly start: number;
   private readonly free: Bay[] = [];
   private readonly doorAt: (bay: number) => number | null;
+  private readonly isRound: boolean;
 
   /** `doorAt` says where in a bay a wall like this can have a door, if it can. */
-  constructor(site: HallSite, { wall, damage, doorAt }: { wall: number; damage: number; doorAt: (bay: number) => number | null }) {
+  constructor(site: HallSite, { wall, damage, doorAt, isRound = false }: { wall: number; damage: number; doorAt: (bay: number) => number | null; isRound?: boolean }) {
     this.site = site;
     this.wall = wall;
+    this.isRound = isRound;
     this.doorAt = doorAt;
     this.random = new Random(`${site.data.hash}hall`);
     this.damage = clamp(damage + site.data.fullness * 0.3 + this.random.range(-0.15, 0.15), 0, 1);
@@ -193,12 +199,12 @@ export class HallPlan {
   get freeBays(): readonly Bay[] {
     return this.free;
   }
-  /** Which wall gets a hole. Those on the other side only show the garden. */
+  /** Which wall gets a hole. Those on the other side only show the wood. */
   sideForHole(): -1 | 1 {
     return this.random.chance(this.sunshine === "ordinary" ? 0.75 : 0.95) ? this.site.sunny : this.site.sunny === 1 ? -1 : 1;
   }
-  cut({ side, into, y, width, height }: Hole): void {
-    this.openings.push({ hall: this.site.index, side, x: side * this.wall, y, z: this.start - into, width, height });
+  cut({ side, into, y, width, height, behind = 0 }: Hole): void {
+    this.openings.push({ hall: this.site.index, side, x: side * (this.wall + behind), y, z: this.start - into, width, height, ...(this.isRound ? { inside: { ivy: 0, floor: true } } : {}) });
   }
   cutRoof(x: number, y: number, into: number, along: number, across: number): void {
     this.openings.push({ hall: this.site.index, side: 0, x, y, z: this.start - into, width: along, height: across });

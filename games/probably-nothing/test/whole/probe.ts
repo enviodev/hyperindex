@@ -8,7 +8,10 @@ import { type Grip, Hands } from "../../src/play/hands.ts";
 import { Ride } from "../../src/ride/ride.ts";
 import type { Place, Services } from "../../src/services.ts";
 import type { Saying } from "../../src/story/talk.ts";
+import { MaskStop } from "../../src/toys/mask-stop.ts";
+import { type PaperTag, PaperTags } from "../../src/toys/paper-tags.ts";
 import { line } from "../../src/world/line.ts";
+import { openLooks } from "./look-probe.ts";
 
 /** In pixels of the window, from its top left corner. */
 export interface Spot {
@@ -29,6 +32,25 @@ export interface Thing extends Spot {
   /** The places that a thing to be carried can go. */
   goesTo: (Spot & { id: string })[];
 }
+/** Something drawn that can be pressed and isn't a thing in anybody's hand: a paper tag, a mask on its hook, a button on a television or in a book. */
+export interface DrawnButton extends Spot {
+  text: string;
+}
+/** The wagon, while there is a ride. */
+export interface WagonState {
+  /** Metres a second. */
+  speed: number;
+  /** Metres to the end of the line. */
+  toGo: number;
+  isFast: boolean;
+  /** Somebody has put the brake on, and looks at the settings. */
+  isBraked: boolean;
+  /** The job that it is at, and which step of it. */
+  quest: string | null;
+  step: string | null;
+  /** What the lamp has to be held on, and hasn't been. */
+  toLight: Spot[];
+}
 export interface GameState {
   place: "first screen" | "behind the curtain" | "room" | "ride" | "card";
   ride: string | null;
@@ -36,13 +58,17 @@ export interface GameState {
   /** What the note says it is about, while one is open. */
   card: string | null;
   things: Thing[];
+  buttons: DrawnButton[];
+  wagon: WagonState | null;
   /** What the pointer is on, and what is in the hand. */
   pointedAt: string | null;
   held: string | null;
   saying: Pick<Saying, "who" | "text"> | null;
   /** Everything said since the page was opened, a card at a time. */
   said: Pick<Saying, "who" | "text">[];
-  saved: { completed: string[]; answered: string[]; cards: string[] };
+  /** The most voices that were ever heard at the same time. */
+  mostVoices: number;
+  saved: { completed: string[]; answered: string[]; cards: string[]; toys: string[]; worn: string | null; byHand: string[]; finished: boolean; onTheWay: { ride: string; hall: number } | null };
   /** The whole of the last picture that was drawn, and what the graphics card and the page hold. */
   costs: { drawCalls: number; triangles: number; geometries: number; textures: number; shaders: number; megabytes: number };
 }
@@ -68,9 +94,42 @@ interface Insides {
   unseen: number;
 }
 
+/** A page on something in the room, as src/desktop/page-held-up.ts keeps it. */
+interface PageOnGlass {
+  size: { width: number; height: number };
+  presses: readonly { name: string; x: number; y: number; width: number; height: number }[];
+}
+/** What a place keeps to itself. */
+interface PlaceInsides {
+  hands?: Hands;
+  toyHands?: Hands;
+  /** The wooden machine that is in the hand, or would be. */
+  machine?: { isHeld: boolean } | null;
+  console?: { glass: PageOnGlass };
+  /** How far somebody has leant in to the television, 0 to 1. */
+  lean?: number;
+  screen?: { mesh: THREE.Mesh };
+  phoneBook?: { isOpen: boolean; lifted: number; page: PageOnGlass; sheet: THREE.Mesh } | null;
+}
+
+/** Where a spot of its picture is on a thing that isn't flat, or null if that part of the picture isn't on it. */
+function onSurface({ geometry, matrixWorld }: THREE.Mesh, u: number, v: number): THREE.Vector3 | null {
+  const [at, uv] = [geometry.getAttribute("position"), geometry.getAttribute("uv")];
+  const corners = geometry.index?.count ?? at.count;
+  const point = new THREE.Vector3(u, v, 0);
+  for (let i = 0; i < corners; i += 3) {
+    const [a, b, c] = [0, 1, 2].map((corner) => geometry.index?.getX(i + corner) ?? i + corner) as [number, number, number];
+    const share = THREE.Triangle.getBarycoord(point, new THREE.Vector3(uv.getX(a), uv.getY(a), 0), new THREE.Vector3(uv.getX(b), uv.getY(b), 0), new THREE.Vector3(uv.getX(c), uv.getY(c), 0), new THREE.Vector3());
+    if (!share || Math.min(share.x, share.y, share.z) < -1e-6) continue;
+    const [first, second, third] = [a, b, c].map((corner) => new THREE.Vector3().fromBufferAttribute(at, corner)) as [THREE.Vector3, THREE.Vector3, THREE.Vector3];
+    return first.multiplyScalar(share.x).addScaledVector(second, share.y).addScaledVector(third, share.z).applyMatrix4(matrixWorld);
+  }
+  return null;
+}
+
 export function openProbe(game: unknown, services: Services): void {
   const insides = game as Insides;
-  const { gfx, talk, save } = services;
+  const { gfx, talk, save, voices } = services;
   const said: GameState["said"] = [];
   let saying: GameState["saying"] = null;
   const { onSaying } = talk;
@@ -80,12 +139,37 @@ export function openProbe(game: unknown, services: Services): void {
     onSaying?.(now);
   };
 
+  let mostVoices = 0;
+  const speaking = new Set<{ until: number }>();
+  const speak = voices.say.bind(voices);
+  voices.say = async (...said) => {
+    const voice = await speak(...said);
+    const now = performance.now() / 1000;
+    for (const other of speaking) if (other.until <= now) speaking.delete(other);
+    const its = { until: now + voice.seconds };
+    speaking.add(its);
+    mostVoices = Math.max(mostVoices, speaking.size);
+    return { ...voice, stop: () => (speaking.delete(its), voice.stop()) };
+  };
+
+  // Whoever has paper tags or masks to choose from keeps them to themselves, so they are met as they are updated.
+  let pictures = 0;
+  const inUse = new Map<PaperTags | MaskStop, number>();
+  for (const { prototype } of [PaperTags, MaskStop] as unknown as { prototype: PaperTags | MaskStop }[]) {
+    const { update } = prototype;
+    prototype.update = function (dt) {
+      inUse.set(this, pictures);
+      update.call(this, dt);
+    };
+  }
+
   const { info } = gfx.renderer;
   info.autoReset = false;
   let costs = { drawCalls: 0, triangles: 0 };
   let [every, undrawn] = [1, 0];
   const render = gfx.render.bind(gfx);
   gfx.render = (dt) => {
+    pictures++;
     // A place that has just been made is shown once it has really been drawn.
     if (insides.unseen === 0 && ++undrawn < every) return gfx.scene.updateMatrixWorld();
     undrawn = 0;
@@ -101,11 +185,48 @@ export function openProbe(game: unknown, services: Services): void {
     const spot = { x: Math.round(((seen.x + 1) / 2) * innerWidth), y: Math.round(((1 - seen.y) / 2) * innerHeight) };
     return { ...spot, isInPicture: z < 0 && spot.x >= 0 && spot.x < innerWidth && spot.y >= 0 && spot.y < innerHeight, side: x < 0 ? ("left" as const) : ("right" as const) };
   };
+  const buttonAt = (text: string, at: THREE.Vector3): DrawnButton => ({ text, ...justSpot(spotOf(at)) });
+  const buttonsOn = (mesh: THREE.Mesh, { size, presses }: PageOnGlass): DrawnButton[] =>
+    presses.flatMap(({ name, x, y, width, height }) => {
+      const at = onSurface(mesh, (x + width / 2) / size.width, 1 - (y + height / 2) / size.height);
+      return at ? [buttonAt(name, at)] : [];
+    });
+  const buttonsIn = (place: Place): DrawnButton[] => {
+    const inHand = [...inUse].flatMap(([one, since]): DrawnButton[] => {
+      if (since < pictures - 1) {
+        inUse.delete(one);
+        return [];
+      }
+      if (one instanceof PaperTags) {
+        const { tags, before } = one as unknown as { tags: PaperTag[]; before: { group: THREE.Object3D } };
+        return tags.filter(({ isHidden }) => !isHidden).map(({ text, at: { x, y } }) => buttonAt(text, before.group.localToWorld(new THREE.Vector3(x, y, 0))));
+      }
+      const { hooks, layout, board, isWatched, opened } = one as unknown as { hooks: { mask: { id: string } }[]; layout: { pegs: Spot[]; masks: number }; board: THREE.Object3D; isWatched: boolean; opened: number | null };
+      if (!isWatched || opened !== null || one.isBusy) return [];
+      return hooks.map(({ mask: { id } }, i) => buttonAt(`mask ${id}`, board.localToWorld(new THREE.Vector3(layout.pegs[i]!.x, layout.pegs[i]!.y - 0.1 * layout.masks, 0.05))));
+    });
+    const { console, lean = 0, screen, phoneBook } = place as unknown as PlaceInsides;
+    const glass = place instanceof Ride ? place.cart.screen.mesh : screen?.mesh;
+    return [
+      ...inHand,
+      ...(console && glass && lean > 0.75 ? buttonsOn(glass, console.glass) : []),
+      ...(phoneBook?.isOpen && phoneBook.lifted === 1 ? buttonsOn(phoneBook.sheet, phoneBook.page) : []),
+    ];
+  };
+  const wagonOf = (ride: Ride): WagonState => ({
+    speed: Math.round(ride.speed * 100) / 100,
+    toGo: Math.round(ride.remaining * 10) / 10,
+    isFast: ride.fast,
+    isBraked: ride.braked,
+    quest: ride.quests.current?.job.id ?? null,
+    step: ride.quests.current?.step.id ?? null,
+    toLight: ride.spots.filter(({ read }) => !read).map(({ position }) => justSpot(spotOf(position))),
+  });
   const justSpot = ({ x, y }: Spot): Spot => ({ x, y });
   /** Whoever holds up the wooden machine has other hands for it. */
   const handsOf = (place: Place): Hands | null => {
-    const { hands, toyHands, toy } = place as unknown as { hands?: Hands; toyHands?: Hands; toy?: { isHeld: boolean } | null };
-    return (toy?.isHeld ? toyHands : hands) ?? null;
+    const { hands, toyHands, machine } = place as unknown as PlaceInsides;
+    return (machine?.isHeld ? toyHands : hands) ?? null;
   };
   const thingsIn = (hands: Hands): Thing[] =>
     [...(hands as unknown as { states: Map<Grip, unknown> }).states.keys()].filter(({ enabled }) => enabled).map((grip) => ({
@@ -117,23 +238,27 @@ export function openProbe(game: unknown, services: Services): void {
       goesTo: grip.verb === "carry" ? grip.sockets.map(({ id, on, at }) => ({ id, ...justSpot(spotOf(on.localToWorld(at.clone()))) })) : [],
     }));
 
+  openLooks(services, () => insides.place);
   window.wholeProbe = {
     state() {
       const { place, desktop, curtain } = insides;
       const note = (game as { note: FoldedNote | null }).note ?? (place as { cardOpen?: FoldedNote | null } | null)?.cardOpen ?? null;
       const hands = place && handsOf(place);
-      const { completed, answered, cards } = save.data;
+      const { completed, answered, cards, toys, worn, byHand, finished, onTheWay } = save.data;
       return {
         place: note ? "card" : desktop ? "first screen" : !place || curtain.covers ? "behind the curtain" : place instanceof Cabin ? "room" : "ride",
         ride: place instanceof Ride ? place.chapter.id : null,
         hall: place instanceof Ride ? place.hallIndex : null,
         card: note ? (note as unknown as { shown: { card: string } }).shown.card : null,
         things: hands ? thingsIn(hands) : [],
+        buttons: place ? buttonsIn(place) : [],
+        wagon: place instanceof Ride ? wagonOf(place) : null,
         pointedAt: hands?.hovered?.id ?? null,
         held: hands?.held?.id ?? null,
         saying,
         said: [...said],
-        saved: { completed: [...completed], answered: [...answered], cards: [...cards] },
+        mostVoices,
+        saved: { completed: [...completed], answered: [...answered], cards: [...cards], toys: [...toys], worn, byHand: [...byHand], finished, onTheWay: onTheWay && { ride: onTheWay.ride, hall: onTheWay.hall } },
         costs: { ...costs, geometries: info.memory.geometries, textures: info.memory.textures, shaders: info.programs?.length ?? 0, megabytes: Math.round(((performance as unknown as { memory?: { usedJSHeapSize: number } }).memory?.usedJSHeapSize ?? 0) / 1e6) },
       };
     },

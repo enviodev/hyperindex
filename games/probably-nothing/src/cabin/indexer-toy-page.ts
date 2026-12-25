@@ -88,8 +88,7 @@ function step(dt: number): void {
   hands.update(dt);
   if (input.justPressed("press") && hands.touches === touches && !hands.claimed) toy.pressed(input.finger, gfx.camera);
   toy.update(dt);
-  gfx.focus = toy.distance;
-  gfx.aperture = 0.08;
+  gfx.looksAt = { as: "held", on: toy, distance: toy.distance };
   gfx.advance(dt);
   input.endFrame();
 }

@@ -6,7 +6,7 @@ import type { RecordedRun } from "../shared/recording.ts";
 import { TEMPTED } from "../src/story/collapse-lines.ts";
 import { fill, formatAnswer, voiceKey } from "../src/story/lines.ts";
 import { grownUpWord, PAGES, type PageId } from "../src/story/pages.ts";
-import { BARKS, DOOR, FIRST_CALL, FIRST_SLIP, FORK, type Line, LOOK, MORNING, NONCE_ZERO, STORY, WAKE } from "../src/story/script.ts";
+import { BARKS, DOOR, FIRST_CALL, FIRST_SLIP, FORK, type Line, LOOK, MORNING, DARK_ROOM, STORY, WAKE } from "../src/story/script.ts";
 
 const read = <T>(path: string): T => JSON.parse(readFileSync(new URL(`../public/${path}`, import.meta.url), "utf8"));
 const recorded = Object.assign({}, ...Object.values(read<Record<string, object>>("audio/voices.json"))) as Record<string, [start: number, length: number]>;
@@ -39,7 +39,7 @@ const found = CHAPTERS.map(({ id, question }) => {
 /** What comes after `sent` and the ride is told on the last hall, and is counted there. */
 const { room, call, vote, lift, gingerbread, card, letter, sent } = MORNING;
 const morning = { room, call, vote, lift, gingerbread, card, letter, sent };
-const darkRoom = { ...NONCE_ZERO, nudges: [] };
+const darkRoom = { ...DARK_ROOM, nudges: [] };
 const named = (place: string, parts: Record<string, readonly Line[]>) => Object.entries(parts).map(([part, lines]) => [`${place} ${part}`, lines] as const);
 const stretches: (readonly [string, readonly Line[]])[] = [
   ...named("call", { wake: WAKE, ...FIRST_CALL }),

@@ -4,7 +4,8 @@ import { FORKS } from "../collapse/forks.ts";
 import type { Chapter, ChapterId } from "../../shared/chapters.ts";
 import type { LevelData } from "../../shared/types.ts";
 import type { SongId } from "../engine/audio.ts";
-import { approach, clamp } from "../engine/math.ts";
+import { type Look, type LookId, OUTSIDE_AT } from "../engine/gaze.ts";
+import { approach, clamp, smoothstep } from "../engine/math.ts";
 import { Damage, wheelFor } from "../play/damage.ts";
 import { Duck } from "../play/duck.ts";
 import { type Grip, Hands, type Readable } from "../play/hands.ts";
@@ -13,6 +14,7 @@ import { Souvenir } from "../play/keepsake.ts";
 import { Life } from "../life/life.ts";
 import { LooseToys } from "../play/loose.ts";
 import { Physics } from "../play/physics.ts";
+import type { Kept } from "../engine/raytrace-focus.ts";
 import { type Job, Quests } from "../play/quest.ts";
 import { Shelves } from "../play/shelf.ts";
 import { Slip } from "../play/slip.ts";
@@ -30,7 +32,7 @@ import { ODD_HELLO } from "../story/odd-lines.ts";
 import { type Note, RIDE_NOTES } from "../story/notes.ts";
 import { Console, standBefore } from "../cabin/console.ts";
 import { Cart, TUBE } from "../world/cart.ts";
-import { Daylight, type DaylightChapter } from "../world/daylight.ts";
+import { Daylight, type DaylightChapter, type Gap } from "../world/daylight.ts";
 import { sunnySide } from "../world/daylight-hours.ts";
 import { SplashLights } from "../world/splash-lights.ts";
 import { Dust } from "../world/dust.ts";
@@ -58,14 +60,22 @@ import type { Spot } from "./spot.ts";
 const REACH = 23;
 const DWELL_SECONDS = 0.2;
 /** Degrees from top to bottom of what is seen. Upright screens would lose the walls. `atWork` is while the wagon stands for a job. */
-const VIEW = { wide: 62, atWork: 53, upright: 78, fast: 72, leaningIn: 34 };
+const VIEW = { wide: 62, atWork: 53, upright: 78, fast: 72, leaningIn: 34, leaningOut: 44 };
 /**
  * While the wagon stands for a job, and for some metres after it, since a tray hangs there until the wagon is
  * under it. The torch would burn a hole in what is that close, and the hall's lamp only shines at a share of
  * what it can. The head turns less, so that whoever reaches for one end of the tray still sees the other.
  */
 const AT_WORK = { metres: 3.2, lamp: 0.75, turn: 0.45, turnNarrow: 0.12 };
-const ORDINARY_FOCUS = 5;
+/** Metres to the furthest thing that the eye goes to because the lamp is on it. Further off the lamp only sweeps by. */
+const LOOKS_AT_WITHIN = 9;
+/** Metres to the furthest hole that somebody looks out of, and not just at. */
+const LOOKS_OUT_WITHIN = 14;
+/** What the wagon tells its driver is within this many metres of its screen, and a slip within this of its middle. */
+const WAGON_RADIUS = 0.75;
+const SLIP_RADIUS = 0.3;
+/** Somebody who breaks a wall makes a new list of holes, and the old ones are still where they were. */
+const gapId = ({ side, z }: Gap) => `hole ${side} ${z}`;
 
 const LOOKS: Record<DaylightChapter, { style: StyleId; song: SongId; fog: number; lamp?: number }> = {
   genesis: { style: "nursery", song: "bright", fog: 0.024 },
@@ -145,6 +155,8 @@ export class Ride implements Place {
   private readonly answers: Answers;
   private readonly ending: Ending;
   private readonly aimPoint = new THREE.Vector3(0, 1.5, -12);
+  /** The thing that the lamp points at, and else the hole that it points out of. */
+  private aimedAt: { thing: THREE.Vector3 | null; gap: Gap | null } = { thing: null, gap: null };
   private readonly ray = new THREE.Raycaster();
   private readonly look = { yaw: 0, pitch: 0 };
   private readonly lines: { hall: number; lines: Line[] }[];
@@ -270,7 +282,7 @@ export class Ride implements Place {
     const tempted = trip ? undefined : temptedIn(look);
     if (tempted !== undefined) tunnel.claim(tempted);
     if (!trip) for (const hall of [...roomHalls(look), ...sightHalls(look)]) tunnel.claim(hall);
-    if (!trip) tunnel.walk(sightHalls(look));
+    if (!trip) tunnel.walk([...roomHalls(look), ...sightHalls(look)]);
     const little = trip ? null : littleHall(look);
     if (little !== null) tunnel.claim(little);
     if (!trip) for (const hall of toyHalls(look)) tunnel.claim(hall);
@@ -473,7 +485,8 @@ export class Ride implements Place {
     if (this.lean > 0.7 && input.justPressed("press") && hit) this.console.press();
     if (input.justPressed("pause") && this.lean > 0.3) this.resume();
     this.console.update(dt);
-    gfx.focus = this.cart.screen.mesh.getWorldPosition(new THREE.Vector3()).distanceTo(this.camera.position);
+    const { mesh } = this.cart.screen;
+    gfx.looksAt = { as: "held", on: mesh, distance: mesh.getWorldPosition(new THREE.Vector3()).distanceTo(this.camera.position) };
   }
   /** What a careful driver would light next. */
   nextTarget(): THREE.Vector3 | null {
@@ -530,20 +543,23 @@ export class Ride implements Place {
     const { origin, direction } = this.ray.ray;
     const wallAtTheEnd = this.ending.stopShort > 0 ? this.tunnel.endZ - (this.ending.depth ?? 0) : -Infinity;
     line.march(this.ray.ray, this.z, 21, ({ x, y, z }) => Math.abs(x) > 2.7 || y < 0.1 || y > 3.7 || z < wallAtTheEnd, this.aimPoint);
-    let best = 0.075;
+    let [best, bestSeen] = [0.075, 0.075];
     let pick: THREE.Vector3 | null = null;
+    /** That has been read is no reason to look away. */
+    let thing: THREE.Vector3 | null = null;
     const to = new THREE.Vector3();
     for (const { position, read } of [...this.targets(), ...this.spots]) {
-      if (read) continue;
       line.toWorld(position, to).sub(origin);
       const distance = to.length();
       if (distance > REACH || to.dot(direction) < 2.2) continue;
       const angle = to.divideScalar(distance).angleTo(direction) + distance * 0.0012;
-      if (angle < best) {
+      if (angle < bestSeen) [bestSeen, thing] = [angle, position];
+      if (!read && angle < best) {
         best = angle;
         pick = position;
       }
     }
+    this.aimedAt = { thing, gap: thing ? null : this.daylight.gapAt(this.aimPoint) };
     if (pick) this.aimPoint.lerp(pick, 0.8);
   }
   /** While a hand is full the lamp shows where the thing goes, and the pointer is free to carry it there. */
@@ -552,6 +568,34 @@ export class Ride implements Place {
     if (lightAt) this.parked.at.copy(lightAt);
     this.parked.share = approach(this.parked.share, lightAt ? 1 : 0, 10, dt);
     this.aimPoint.lerp(this.parked.at, this.parked.share);
+  }
+  /** What somebody looks at: what is in their hand, what they lean in to, what the pointer or the lamp is on, and the world outside. */
+  private get seen(): Look | null {
+    const { hands, aimedAt: { thing, gap }, services: { input } } = this;
+    const { lookedAt, leaningTo, readableUnderPointer } = hands;
+    const outside = (on: unknown): Look => ({ as: "outside", on, distance: OUTSIDE_AT });
+    const lookAt = (as: LookId, on: unknown, middle: THREE.Vector3): Look => ({ as, on, distance: Math.max(0.3, line.toWorld(middle).distanceTo(this.services.gfx.camera.position)) });
+    if (lookedAt) return lookAt(lookedAt === hands.held ? "held" : "thing", lookedAt, hands.pointOf(lookedAt));
+    if (leaningTo) return leaningTo.isOutside ? outside(leaningTo.id) : lookAt("held", leaningTo.id, leaningTo.at);
+    if (readableUnderPointer && !readableUnderPointer.isOutside) return lookAt("thing", readableUnderPointer.id, readableUnderPointer.at);
+    if (thing && this.z - thing.z < LOOKS_AT_WITHIN) return lookAt("lit", thing, thing);
+    // A finger that has let go has stopped looking out, and wants its wagon back.
+    // A hole in the roof is straight ahead of whoever just rides.
+    if (gap && gap.side !== 0 && this.z - gap.z < LOOKS_OUT_WITHIN && !(input.byTouch && !input.held.has("press"))) return outside(gapId(gap));
+    return null;
+  }
+  /** What has to be readable while the eye is on something else. The wagon gives way only to the world outside, and the job in hand to nothing. */
+  private *kept(): Generator<Kept> {
+    const { gfx } = this.services;
+    yield { at: this.cart.screen.mesh.getWorldPosition(new THREE.Vector3()), radius: WAGON_RADIUS, share: 1 - smoothstep(0.35, 0.9, gfx.outside) };
+    const slip = this.quests.current && this.aboard.slip.at;
+    if (slip) yield { at: slip, radius: SLIP_RADIUS, share: 1 };
+    for (const grip of this.hands.breathing) yield { at: this.hands.pointOf(grip), radius: grip.radius * 1.2, share: 1 };
+  }
+  private useEyes(): void {
+    const { gfx } = this.services;
+    gfx.looksAt = this.seen;
+    gfx.kept = [...this.kept()].map((kept) => ({ ...kept, at: line.toWorld(kept.at) }));
   }
   /** There is only the torch to work by here. */
   private get staysDark(): boolean {
@@ -572,10 +616,12 @@ export class Ride implements Place {
   /** What there is to read with one's own eyes: notes, and the tags of things. */
   private *readables(): Generator<Readable> {
     for (let hall = this.hallIndex; hall <= this.hallIndex + 1; hall++) {
-      if (this.tunnel.halls[hall]) for (const { side, bay } of this.tunnel.notesIn(hall)) yield { at: new THREE.Vector3(side * NOTE.x, NOTE.y, -hall * HALL_LENGTH - bayZ(bay)), radius: NOTE.radius };
+      if (this.tunnel.halls[hall]) for (const { side, bay } of this.tunnel.notesIn(hall)) yield { id: `note ${hall} ${side} ${bay}`, at: new THREE.Vector3(side * NOTE.x, NOTE.y, -hall * HALL_LENGTH - bayZ(bay)), radius: NOTE.radius };
     }
-    for (const { tag } of this.targets()) yield { at: new THREE.Vector3().setFromMatrixPosition(tag), radius: TAG_RADIUS };
-    if (this.aboard.oddOne) yield this.aboard.oddOne.toRead;
+    for (const { tag } of this.targets()) yield { id: tag, at: new THREE.Vector3().setFromMatrixPosition(tag), radius: TAG_RADIUS };
+    if (this.aboard.oddOne && !this.arrivedOutside) yield this.aboard.oddOne.toRead;
+    const { gap } = this.aimedAt;
+    if (gap && gap.side !== 0 && this.z - gap.z < LOOKS_OUT_WITHIN) yield { id: gapId(gap), at: new THREE.Vector3(gap.x, gap.y, gap.z), radius: Math.hypot(gap.width, gap.height) / 2, isOutside: true };
   }
   /** Nobody knows yet what a lamp is for here: the first thing glows, and the wagon takes its time until it is lit. */
   private teachTheLamp(): void {
@@ -639,6 +685,7 @@ export class Ride implements Place {
     Object.assign(this, drive({ z: this.z, speed: this.speed, fast: this.fast && !isFlat }, { stopAt, braked, isReaching: this.hands.reaching, brakes: this.brakes.values() }, dt));
     if (!this.arrived && this.remaining - this.ending.stopShort <= 0.12) {
       this.arrived = true;
+      if (this.arrivedOutside) this.aboard.oddOne?.putAway();
       this.speed = 0;
       audio.brake();
       void this.ending.arrive(this).then(() => this.finish());
@@ -688,7 +735,7 @@ export class Ride implements Place {
     let yaw = -input.aim.x * follows * (0.42 + this.headroom * 0.55) * (1 + ((this.isNarrow ? AT_WORK.turnNarrow : AT_WORK.turn) - 1) * this.atWork);
     let pitch = input.aim.y * follows * 0.2 - 0.09;
     const { leaningTo } = this.hands;
-    const lookAt = leaningTo ?? this.glanceAt;
+    const lookAt = leaningTo?.at ?? this.glanceAt;
     if (lookAt) {
       const to = lookAt.clone().sub(camera.position);
       yaw = Math.atan2(-to.x, -to.z) + yaw * 0.12;
@@ -701,7 +748,7 @@ export class Ride implements Place {
     camera.position.set(eye.x, eye.y + body.position.y * still, eye.z + this.z);
     camera.rotation.set(this.look.pitch + body.rotation.x * still, this.look.yaw, body.rotation.z * still, "YXZ");
     const ordinary = this.isNarrow ? VIEW.upright : this.isStanding ? VIEW.atWork : VIEW.wide;
-    const wanted = leaningTo ? VIEW.leaningIn : this.fast && still === 1 ? Math.max(ordinary, VIEW.fast) : ordinary;
+    const wanted = leaningTo ? (leaningTo.isOutside ? VIEW.leaningOut : VIEW.leaningIn) : this.fast && still === 1 ? Math.max(ordinary, VIEW.fast) : ordinary;
     camera.fov = approach(camera.fov, wanted, 4, dt);
     this.lean = approach(this.lean, this.braked ? 1 : 0, 5, dt);
     if (this.lean > 0.002) {
@@ -765,7 +812,7 @@ export class Ride implements Place {
     this.aboard.slip.update(dt, this.quests, this.isNarrow);
     this.aboard.souvenir?.update(dt);
     this.aboard.oddOne?.update(dt, this.isNarrow);
-    if (!this.isHolding) this.services.gfx.focus = Math.max(0.3, this.hands.focus ?? ORDINARY_FOCUS);
+    if (!this.isHolding) this.useEyes();
     this.lightTheJob(dt);
     this.readByLight(dt);
     const index = this.hallIndex;
@@ -867,7 +914,8 @@ export class Ride implements Place {
     this.dust.dispose();
     hallLamps.on = false;
     line.off();
-    gfx.focus = ORDINARY_FOCUS;
+    gfx.looksAt = null;
+    gfx.kept = [];
     for (const set of [audio.setCart, audio.setRigs, audio.setSteam, audio.cryo, audio.hum, audio.musicBox]) set.call(audio, 0);
   }
 }

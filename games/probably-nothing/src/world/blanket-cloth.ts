@@ -1,5 +1,6 @@
 // The blanket of days, knitted on a canvas: a square of stocking stitch for every day, a garter edge, and the years in darning.
 import * as THREE from "three";
+import { download } from "../engine/download.ts";
 import { Random } from "../engine/math.ts";
 import { canvasTexture } from "../engine/text.ts";
 import { daysSince, HARD_DAYS } from "../together/any-day.ts";
@@ -182,7 +183,7 @@ export function blanketCloth(folder = "./data/days"): Promise<Cloth | null> {
   return cloth;
 }
 async function make(folder: string): Promise<Cloth> {
-  const response = await fetch(`${folder}/blanket.json`);
+  const response = await download(`${folder}/blanket.json`);
   if (!response.ok) throw new Error(`blanket.json: ${response.status}`);
   const blanket = (await response.json()) as Blanket;
   const picture = canvasTexture(drawBlanket(blanket));

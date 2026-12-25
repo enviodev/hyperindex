@@ -79,5 +79,8 @@ export const WAYS_BACK = {
 export const ON_THE_TIN = "Don't move";
 /** Read out, and written at the foot of an empty picture, when the next place can't be fetched. */
 export const LINE_IS_DOWN = "The line is down. Trying again.";
+export const STILL_LOADING = "Still loading. It hasn't stopped.";
+/** The graphics card has been taken away. */
+export const PICTURE_IS_GONE = "The picture went away. Nothing is lost. The page starts again now.";
 /** What goes with the link. Only the good one has something else to say than its joke. */
 export const POST_STAYED_UP = "There's one good ending. I found it.";

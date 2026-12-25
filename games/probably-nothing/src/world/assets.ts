@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import type { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { download } from "../engine/download.ts";
 import { litByHalls } from "./hall-light.ts";
 
 export type ModelId =
@@ -20,8 +21,10 @@ export interface Model {
 }
 
 /** Only for whoever has a model to load: the wooden machine on a page by itself has none. */
-let loader: Promise<GLTFLoader> | undefined;
-const gltfLoader = () => (loader ??= Promise.all([import("three/addons/loaders/GLTFLoader.js"), import("../engine/meshopt-decoder.js")]).then(([{ GLTFLoader }, { MeshoptDecoder }]) => new GLTFLoader().setMeshoptDecoder(MeshoptDecoder)));
+async function gltfLoader(): Promise<GLTFLoader> {
+  const [{ GLTFLoader }, { MeshoptDecoder }] = await Promise.all([import("three/addons/loaders/GLTFLoader.js"), import("../engine/meshopt-decoder.js")]);
+  return new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
+}
 const models = new Map<string, Promise<Model>>();
 /** Tells the loading screen how it's going. */
 export const loading = { wanted: 0, done: 0 };
@@ -41,7 +44,9 @@ function once<T>(cache: Map<string, Promise<T>>, key: string, load: () => Promis
 /** `only` picks some of the meshes, for models that are a set of things. */
 export function loadModel(id: ModelId, only?: (material: string) => boolean): Promise<Model> {
   return once(models, only ? `${id}?${only}` : id, async () => {
-    const { scene } = await (await gltfLoader()).loadAsync(`./assets/models/${id}.glb`);
+    const [loader, file] = await Promise.all([gltfLoader(), download(`./assets/models/${id}.glb`)]);
+    if (!file.ok) throw new Error(`The model ${id} isn't there (${file.status}).`);
+    const { scene } = await loader.parseAsync(await file.arrayBuffer(), "");
     scene.updateMatrixWorld(true);
     const parts: Part[] = [];
     const box = new THREE.Box3();

@@ -4,8 +4,9 @@ import { countOf, DESKTOP, SETTINGS, SLOW, type Step, STEP_WORDS, STEPS } from "
 import { type Corners, transformOnto } from "./corners.ts";
 import { type Drawing, grain, Hand, INK } from "./hand.ts";
 import { type Layout, layoutOf, makerSpot, seatOf, type Spot } from "./layout.ts";
-import { type Page, settingsPage, startAgainPage } from "./pages.ts";
-import { CARGO, dotsPerPixel, lettersOf, type OnShow, paint, paintPage } from "./picture.ts";
+import { sheetOf } from "./page-sheet.ts";
+import { type Page, settingsPage, settingsSize, startAgainPage } from "./pages.ts";
+import { CARGO, dotsPerPixel, lettersOf, type OnShow, paint } from "./picture.ts";
 import { letterBlock } from "./things.ts";
 
 /** Milliseconds that a block is in the air. The next may set off a little later than the one before. */
@@ -16,6 +17,7 @@ const READABLE = 900;
 /** The blocks give way to the same blocks on the picture. */
 const SETTLES = 160;
 const FADES = 600;
+const WAITS_FOR_LETTERS = 2000;
 
 const wait = (milliseconds: number) => new Promise<void>((done) => setTimeout(done, milliseconds));
 
@@ -51,6 +53,7 @@ export class Desktop {
   onLanding: (index: number) => void = () => {};
   /** They have asked for all the rides from the beginning. */
   isFromTheStart = false;
+  private readonly game = document.querySelector<HTMLElement>("#game")!;
   private readonly onShow: OnShow;
   private readonly picture = element("canvas");
   private readonly sink = element("span", { className: "sink" });
@@ -84,9 +87,11 @@ export class Desktop {
   }
   async open(): Promise<void> {
     document.body.append(this.element);
+    // Until there is a first picture there is nothing in it for anybody.
+    this.game.inert = true;
     this.status.textContent = this.onShow.promise;
-    // Lettering is drawn. If it can't be had, other lettering does.
-    await document.fonts.load(`20px "Patrick Hand"`).catch(() => {});
+    // Lettering is drawn. If it can't be had, or not soon, other lettering does.
+    await Promise.race([document.fonts.load(`20px "Patrick Hand"`), wait(WAITS_FOR_LETTERS)]).catch(() => {});
     this.arrange();
     addEventListener("resize", this.arrange);
   }
@@ -102,6 +107,8 @@ export class Desktop {
   }
 
   private readonly arrange = (): void => {
+    // In a frame that isn't shown, there is nothing to arrange until it is.
+    if (this.layout && (innerWidth === 0 || innerHeight === 0)) return;
     const { onShow } = this;
     const letters = lettersOf(onShow);
     const layout = (this.layout = layoutOf(innerWidth, innerHeight, { hasObject: onShow.entrance !== null, isBack: onShow.isBack }));
@@ -198,6 +205,7 @@ export class Desktop {
     this.status.className = "unseen";
     await lastPicture.animate({ opacity: [0, 1] }, isStill() ? 0 : SETTLES).finished;
     removeEventListener("resize", this.arrange);
+    this.game.inert = false;
     for (const other of [this.picture, this.start, this.again, this.maker, this.settings]) other.remove();
   }
   /** Hangs the last picture in the room, with its corners there, in the pixels of the window. */
@@ -239,8 +247,9 @@ export class Desktop {
 
   private show(which: PageName): void {
     const pressed = this.page ? [...this.page.sheet.querySelectorAll("button")].indexOf(document.activeElement as HTMLButtonElement) : -1;
+    const scrolled = this.page?.sheet.scrollTop ?? 0;
     this.putAway();
-    const size = { width: innerWidth, height: innerHeight };
+    const size = (which === "settings" ? settingsSize : (whole: { width: number; height: number }) => whole)({ width: innerWidth, height: innerHeight });
     const goBack = () => {
       this.putAway();
       (which === "settings" ? this.settings : this.again).focus({ preventScroll: true });
@@ -258,26 +267,17 @@ export class Desktop {
             this.isFromTheStart = true;
             this.press();
           }, goBack);
-    const dots = dotsPerPixel();
-    const drawing = element("canvas", { width: Math.round(size.width * dots), height: Math.round(size.height * dots) });
-    const context = drawing.getContext("2d")!;
-    context.scale(dots, dots);
-    paintPage(context, size, page, dots);
-    const buttons = page.presses.map((press) => {
-      const button = put(element("button", { type: "button", onclick: press.press }), press);
-      if (press.isOn !== undefined) button.setAttribute("aria-pressed", String(press.isOn));
-      return named(button, press.name);
-    });
-    const sheet = named(element("section", { className: "page" }, drawing, ...page.words.filter(({ align }) => align === "center").map(({ text }) => element("p", { className: "unseen", textContent: text })), ...buttons), page.title);
-    sheet.setAttribute("role", "dialog");
-    sheet.setAttribute("aria-modal", "true");
+    const { sheet, buttons } = sheetOf(page, size);
+    for (const other of this.element.children) (other as HTMLElement).inert = true;
     this.element.append(sheet);
     this.page = { which, sheet };
+    sheet.scrollTop = scrolled;
     (buttons[pressed] ?? buttons.at(-1)!).focus({ preventScroll: true });
   }
   private putAway(): void {
     this.page?.sheet.remove();
     this.page = null;
+    for (const other of this.element.children) (other as HTMLElement).inert = false;
   }
 }
 type PageName = "settings" | "startAgain";

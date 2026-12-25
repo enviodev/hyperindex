@@ -42,7 +42,7 @@ const cardAt = (i: number): [x: number, y: number, z: number] => {
   return [x, y - 0.18 - Math.sin(along * Math.PI) * 0.12 - Math.floor(i / CARDS_ON.perRow) * 0.42, z];
 };
 /** How bright it is before anybody has answered, in the light of everybody's lamps, and with the light on that somebody tall has brought. */
-const BRIGHT = { lamp: [1.7, 3.6, 4.6], glow: [0.02, 0.1, 0.24] } as const;
+const BRIGHT = { lamp: [0.5, 3.8, 7], glow: [0, 0.12, 0.6] } as const;
 /** The big board, a little to the right, and the plaque to the left of the middle. */
 const POSTER = { x: 3.4, y: 1.96, z: -0.3, turn: -0.55 } as const;
 /** Too big for anybody, and in front of the window, so that its sign is in the shade. */
@@ -218,7 +218,7 @@ export class Outside implements Ending {
 
     // They can be leant in to, like the notes on the way.
     const { readables } = ride.hands;
-    const boards = [{ at: this.onBoard(POSTER, 0, 0, stop), radius: 1.3 }, { at: this.onBoard(PLAQUE, 0, 0, stop), radius: 0.7 }];
+    const boards = [{ id: "poster", at: this.onBoard(POSTER, 0, 0, stop), radius: 1.3 }, { id: "plaque", at: this.onBoard(PLAQUE, 0, 0, stop), radius: 0.7 }];
     ride.hands.readables = () => (this.isHere ? boards : readables());
   }
   private onBoard({ x, y, z, turn }: { x: number; y: number; z: number; turn: number }, along: number, up: number, stop: number): THREE.Vector3 {
@@ -241,7 +241,7 @@ export class Outside implements Ending {
     this.shadowsOf = standing;
     this.glow.intensity = asBrightAs(BRIGHT.glow) * inside;
     audio.setSpace(1 - inside * 0.8);
-    ride.cart.power = approach(ride.cart.power, this.isTorchWanted ? 0.55 : 1 - smoothstep(-4, 6, after), 8, dt);
+    ride.cart.power = approach(ride.cart.power, this.isTorchWanted ? 1 : 1 - smoothstep(-4, 6, after), 8, dt);
     ride.headroom = clamp(after / 8, 0, 1);
     this.machine.update(dt);
     this.nextBox!.update(dt);
@@ -259,7 +259,7 @@ export class Outside implements Ending {
   private goUpToBoard({ hands, camera, tunnel }: Ride, dt: number): void {
     const { leaningTo } = hands;
     const at = this.onBoard(POSTER, 0, 0, tunnel.endZ - INTO);
-    this.near = approach(this.near, leaningTo && this.isHere && at.distanceTo(leaningTo) < 0.1 ? 1 : 0, 4, dt);
+    this.near = approach(this.near, leaningTo && this.isHere && at.distanceTo(leaningTo.at) < 0.1 ? 1 : 0, 4, dt);
     if (this.near < 0.002) return;
     const half = Math.max(BOARD_VIEW.height, BOARD_VIEW.width / camera.aspect) / 2;
     const away = half / Math.tan(THREE.MathUtils.degToRad(17));
@@ -277,6 +277,7 @@ export class Outside implements Ending {
     while (ride.services.talk.busy) await wait(0.2);
     this.isHere = true;
     if (ride.hasBeenOutside) {
+      ride.slip.takeOff(false);
       this.people!.lightAll();
       this.brightGoal = 1;
       await wait(0.8);

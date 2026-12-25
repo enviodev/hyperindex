@@ -4,8 +4,6 @@ import { LINE_GLSL } from "./line.ts";
 
 /** Holes that light the dust. The nearest ones are enough: a mote further off can't be seen. */
 export const NEAR_HOLES = 14;
-/** Windows of the house that can be lit one by one. */
-export const WINDOWS = 8;
 
 /** What everything that is lit through the holes shares. Positions are in line space. */
 export const LIGHT_IN_THE_AIR = /* glsl */ `
@@ -31,9 +29,14 @@ float behindHole(vec2 from, vec2 halfSize, float along) {
   vec2 inside = 1.0 - smoothstep(1.0 - soft, 1.0 + soft * 0.6, abs(from));
   return inside.x * inside.y * step(0.0, along);
 }
-/** Leaves in the way. */
-float betweenLeaves(sampler3D noise, vec2 from, vec4 hole) {
-  return 0.25 + 0.75 * smoothstep(0.36, 0.56, texture(noise, vec3(from * 0.32 + hole.z * 0.37, hole.y * 0.3)).r);
+uniform sampler2D uLeafShadow;
+uniform float uLeafTime;
+/** The sun that the leaves outside let through: what is in the air, on the floor and on the shelves comes past the same ones. \`from\` is metres from the middle of a hole, across the light. The edge of their shadow gets softer on the way. */
+float betweenLeaves(vec2 from, vec4 hole, float along) {
+  // The whole branch goes to and fro, and its twigs a little by themselves.
+  vec2 blown = vec2(0.05 * sin(uLeafTime * 0.43 + hole.z) + 0.012 * sin(uLeafTime * 0.9 + from.y * 3.0), 0.035 * sin(uLeafTime * 0.31 + hole.z * 2.0));
+  float shade = textureLod(uLeafShadow, (from + blown) * 0.4 + vec2(hole.z * 0.37, hole.y * 0.3 + hole.x * 0.21), 2.0 + 0.45 * along).r;
+  return 1.0 - 0.82 * smoothstep(0.25, 0.75, shade);
 }
 `;
 
@@ -50,17 +53,20 @@ flat varying vec2 vSize;
 flat varying vec3 vEye;
 void main() {
   vHole = aHole; vSize = aSize.xy;
-  vEye = straightenDirection(cameraPosition - bendPoint(aHole.xyz), aHole.z);
+  vec3 middle = bendPoint(aHole.xyz);
+  vEye = straightenDirection(cameraPosition - middle, aHole.z);
   vec2 across = position.xy * 2.0 * (aSize.xy + vec2(abs(aHole.w) == 1.0 ? 9.0 : 4.0, 1.6) * aSize.z);
   vec3 out_ = aHole.w == 0.0 ? vec3(0.0, 1.0, 0.0) : aHole.w == 2.0 ? vec3(0.0, 0.0, -1.0) : vec3(aHole.w, 0.0, 0.0);
   vOnLine = aHole.xyz + out_ * (aHole.w == 0.0 ? 0.9 : 1.15) * aSize.z + (aHole.w == 0.0 ? vec3(across.y, 0.0, across.x) : aHole.w == 2.0 ? vec3(across, 0.0) : vec3(0.0, across.y, across.x));
   vWorld = bendPoint(vOnLine);
-  gl_Position = projectionMatrix * viewMatrix * vec4(vWorld, 1.0);
+  // The same pixels, and further off than every tree that stands before it: see forest-models.ts.
+  gl_Position = projectionMatrix * vec4((viewMatrix * vec4(vWorld, 1.0)).xyz * min(12.0, 600.0 / (distance(cameraPosition, middle) + 12.0)), 1.0);
 }
 `;
 /**
- * A garden in layers. Each is cut out of photographs, blurred with its edges, and stands at a distance of its own, so
- * it is looked up where the ray from the eye gets that far: that is what makes them slide past each other.
+ * The wood, in layers cut out of photographs. Each lies on a cylinder of its own around the hole, and is looked up where
+ * the ray from the eye gets that far: that is what makes them slide past each other. \`u\` is the angle to the side, and
+ * \`v\` how far up it goes for each metre away. They come again after 140 degrees, so that nothing is ever empty.
  */
 export const OUTSIDE_FRAGMENT = /* glsl */ `
 ${LINE_GLSL}
@@ -68,182 +74,86 @@ varying vec3 vOnLine, vWorld;
 flat varying vec4 vHole;
 flat varying vec2 vSize;
 flat varying vec3 vEye;
-uniform sampler2D uSky, uNextSky, uFar, uHouse, uShrubs, uNear, uWindowView, uLampView;
-uniform float uMix, uBright, uTime, uSunSide, uGardenLamps, uGateLamp, uSmoke, uLamps[WINDOWS], uIsWindow;
-/** What is straight ahead and level in the pictures, in degrees. */
-uniform float uMiddle, uLevel;
-/** Where the windows of the house are in its picture, in degrees. */
-uniform vec2 uWindows[WINDOWS];
-uniform vec3 uCurtain, uRoom, uSkyColor, uTint, uEye, uSunWay;
+uniform sampler2D uFar, uTrunks, uUnder;
+/** The same layers in all their detail. */
+uniform sampler2D uFarSharp, uTrunksSharp, uUnderSharp;
+/** 0 is a wood behind whatever is looked at, and 1 one that is looked at. */
+uniform float uSharpness;
+uniform float uTime, uHouseLamp;
+uniform vec3 uTint, uSunWay;
 /** What an hour does to photographs of an afternoon. Colour is how much of it is left. */
 uniform float uContrast, uColor, uGlow;
 uniform vec3 uGain, uGlowColor;
-/** Where the sun is in the pictures, in degrees. */
-uniform vec2 uSunAt;
 
-const float WIDE = 240.0;
-/** Metres past the wall to the window, and to each of the layers. */
-const float TO_WINDOW = 9.0, TO_NEAR = 12.0, TO_SHRUBS = 24.0, TO_HOUSE = 70.0, TO_FAR = 170.0;
-/** The pictures are of what is from 120 degrees left to 120 right, 25 down to 50 up. */
-vec2 inPicture(vec2 at) {
-  // Past the edges there is only more of the same. Nobody can look there for long.
-  float x = abs(mod(at.x / WIDE + 0.5 + 1.0, 2.0) - 1.0);
-  return vec2(x, clamp((at.y + 25.0) / 75.0, 0.004, 0.996));
-}
-vec3 developed(vec3 kept, float most) { return pow(kept, vec3(2.4)) * most; }
+/** How much more of the wood a hole shows than one of its size would. */
+const float ZOOM = 2.2, ALL_ROUND = 2.4435, EYES = 1.6;
+/** Metres past the wall to each layer. */
+const float TO_UNDER = 5.5, TO_TRUNKS = 11.0, TO_FAR = 60.0;
+/** Where a layer begins and ends, from below to above. */
+const vec2 FAR = vec2(-0.28, 0.94), UNDER = vec2(-0.8, 0.12);
+
 /** Puts a photograph of a sunny afternoon into this hour. */
-vec3 atThisHour(vec3 seen) {
-  seen = developed(seen, 4.0);
+vec3 atThisHour(vec3 kept) {
+  vec3 seen = pow(kept, vec3(2.2));
   float light = dot(seen, vec3(0.2126, 0.7152, 0.0722));
-  return pow(max(mix(vec3(light), seen, uColor), 0.0) / 0.18, vec3(uContrast)) * 0.18 * uGain;
+  return pow(max(mix(vec3(light), seen, uColor), 0.0) / 0.18, vec3(uContrast)) * 0.18 * uGain * uTint;
 }
-float hash(float n) { return fract(sin(n * 78.233) * 43758.5453); }
-/** 1 on a bar, soft at its edges. */
-float bar(float x, float halfWidth, float soft) { return 1.0 - smoothstep(halfWidth - soft, halfWidth + soft, abs(x)); }
-float box(vec2 p, vec2 halfSize) { vec2 d = abs(p) - halfSize; return length(max(d, 0.0)) + min(max(d.x, d.y), 0.0); }
-float limb(vec2 p, vec2 a, vec2 b, float r) { vec2 pa = p - a, ba = b - a; return length(pa - ba * clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0)) - r; }
+/** As soft as it is now. The small picture takes over before the smaller copies of the detailed one get coarse. */
+vec4 layer(sampler2D soft, sampler2D detailed, vec2 at, vec2 ends, float sharpness) {
+  vec2 uv = vec2(at.x / ALL_ROUND, (at.y - ends.x) / (ends.y - ends.x));
+  vec4 blurred = texture2D(soft, uv);
+  if (uSharpness <= 0.0) return blurred;
+  return mix(blurred, texture2D(detailed, uv, (1.0 - sharpness) * 3.0), smoothstep(0.0, 0.3, sharpness));
+}
+vec3 shown(vec3 seen) { return seen * 1.1 / (1.0 + 0.26 * max(seen.r, max(seen.g, seen.b))); }
 
-/** Things of the child's room, close to the hole and out of focus. Distance to their outline, in metres. */
-float furniture(float kind, vec2 p) {
-  if (kind < 0.3) {
-    // A turned bed post.
-    float thick = 0.34 + 0.1 * sin(p.y * 2.3) + 0.16 * exp(-pow((p.y - 3.4) * 2.2, 2.0));
-    return min(abs(p.x) - thick, box(p - vec2(3.0, 5.6), vec2(3.0, 0.45)));
-  }
-  if (kind < 0.65) {
-    // A chair.
-    float legs = min(limb(p, vec2(-1.5, -1.0), vec2(-1.25, 5.2), 0.2), limb(p, vec2(1.5, -1.0), vec2(1.25, 5.2), 0.2));
-    return min(min(legs, box(p - vec2(0.0, 1.7), vec2(1.4, 0.11))), box(p - vec2(0.0, 5.3), vec2(1.75, 0.28)));
-  }
-  // A plant in a pot.
-  float pot = box(p - vec2(0.0, 0.6), vec2(0.62 + p.y * 0.12, 0.75));
-  float leaves = 9.0;
-  for (int i = 0; i < 5; i++) { float a = (float(i) - 2.0) * 0.52; vec2 tip = vec2(sin(a), cos(a)) * (2.0 + 0.5 * sin(float(i) * 2.0)); leaves = min(leaves, limb(p, vec2(0.0, 1.3), vec2(0.0, 1.3) + tip, 0.13 + 0.16 * smoothstep(0.0, 2.6, length(p - vec2(0.0, 1.3))))); }
-  return min(pot, leaves);
-}
-
-/** Which part of the pictures is in a direction. */
-vec2 seenAt(vec3 from, float middle, float faces, float turns) {
-  float aside = degrees(atan(from.y, from.x)), up = degrees(atan(from.z, length(from.xy)));
-  return vec2((aside - faces) * turns * 2.2 + middle, up * 2.1 + uLevel);
-}
-/** The sky by itself, for a hole in the roof, with a frame across it. */
-vec3 upwards(vec3 way) {
-  vec2 from = way.xz / max(way.y, 0.12);
-  float bars = max(bar(mod(from.x + 0.8, 1.6) - 0.8, 0.04, 0.05), bar(mod(from.y + vHole.z * 0.03, 1.9) - 0.95, 0.04, 0.05));
-  vec2 at = inPicture(vec2(uSunSide * 0.7 + from.x * 16.0, 36.0 + from.y * 3.0));
-  vec3 above = mix(developed(texture2D(uSky, at).rgb, 4.0), developed(texture2D(uNextSky, at).rgb, 4.0), uMix) * uTint + uSkyColor * 0.25 * uBright;
-  return mix(above, uRoom * 0.4 + uCurtain * uBright * 0.2, bars * 0.75);
-}
-/** Glass from the floor up, in a wall that has one every few metres. Gives how much of the garden can be seen, and what the rest looks like. */
-vec4 windowWall(vec2 at) {
-  float place = mod(at.x + 6.5, 13.0) - 6.5, edge = abs(place), up = at.y;
-  float frame = max(max(bar(place, 0.1, 0.13), bar(edge - 2.5, 0.05, 0.12)), max(bar(up - 2.7, 0.06, 0.13), bar(up - 5.6, 0.12, 0.15)));
-  vec3 paint = mix(uRoom * 0.55, uCurtain * uBright * 0.5, 0.35);
-  // Curtains let the light through, in folds. They stir a little.
-  float reach = 4.6 + 0.24 * sin(up * 0.5 + 1.0) + 0.12 * sin(uTime * 0.35 + up * 0.5 + floor((at.x + 6.5) / 13.0));
-  float cloth = smoothstep(-0.18, 0.18, edge - reach);
-  float folds = 0.62 + 0.24 * sin(place * 11.0 + 0.9 * sin(up * 0.6)) + 0.14 * sin(place * 5.0 + 2.0 + 0.4 * sin(uTime * 0.3));
-  vec3 through = uCurtain * uBright * (0.2 + 0.5 * folds * folds) * mix(0.75, 1.2, smoothstep(0.0, 5.0, up));
-  vec4 seen = vec4(paint, frame * 0.82);
-  return mix(seen, vec4(through, 0.92), cloth);
-}
-vec3 look() {
+void main() {
   float side = vHole.w;
-  vec3 way = straightenDirection(normalize(vWorld - cameraPosition), vOnLine.z);
-  if (side == 0.0) return upwards(way);
   bool isAhead = side == 2.0;
-  // From here on: how far out, how far along the wall, and how high. The line runs the same way as \`along\` grows.
-  vec3 ray = isAhead ? vec3(-way.z, way.x, way.y) : vec3(way.x * side, -way.z, way.y);
-  vec3 eye = isAhead ? vec3(vHole.z - uEye.z, uEye.x - vHole.x, uEye.y) : vec3((uEye.x - vHole.x) * side, vHole.z - uEye.z, uEye.y);
-  float out_ = max(ray.x, 0.02);
   // Every hole has its own panel. What is seen through the next one is up to that.
-  vec3 straight = straightenDirection(normalize(vWorld - cameraPosition), vHole.z);
-  vec3 through_ = isAhead ? vec3(-straight.z, straight.xy) : vec3(straight.x * side, straight.zy), before = isAhead ? vec3(-vEye.z, vEye.xy) : vec3(vEye.x * side, vEye.zy);
-  vec2 slope = through_.yz / max(through_.x, 0.02), crossed = before.yz - slope * before.x;
+  vec3 way = straightenDirection(normalize(vWorld - cameraPosition), vHole.z);
+  if (side == 0.0) {
+    // Into the crowns of the trees.
+    vec2 from = way.xz / max(way.y, 0.25);
+    gl_FragColor = vec4(shown(atThisHour(layer(uFar, uFarSharp, vec2(2.05 + from.x * 0.45 + 0.12 * sin(vHole.z), 0.62 + from.y * 0.32), FAR, uSharpness).rgb)), 1.0);
+    return;
+  }
+  // From here on: how far out, how far to the right for whoever looks out, and how high.
+  vec3 ray = isAhead ? vec3(-way.z, way.xy) : vec3(way.x * side, way.z * side, way.y);
+  vec3 eye = isAhead ? vec3(-vEye.z, vEye.xy) : vec3(vEye.x * side, vEye.z * side, vEye.y);
+  vec2 slope = ray.yz / max(ray.x, 0.02), crossed = eye.yz - slope * eye.x;
   // Wool bulges, so its hole isn't quite where it was cut: somebody who looks along the wall sees through further on.
   if (any(greaterThan(abs(crossed), vSize + 0.35 + 0.3 * min(abs(slope), vec2(6.0))))) discard;
+  crossed = clamp(crossed, -vSize - 0.4, vSize + 0.4);
 
-  // A layer is seen in the direction it has from the middle of the hole. The house is drawn smaller than it is, so that a gap has all of it.
-  float middle = isAhead ? uMiddle : side < 0.0 ? -33.0 : 46.0, faces = isAhead ? 0.0 : 48.0, turns = isAhead ? 1.0 : -side;
-  #define SEEN_AT(FAR) seenAt((eye + ray * ((FAR - eye.x) / out_)) - vec3(0.0, 0.0, 1.6), middle, faces, turns)
-  vec2 atSky = seenAt(vec3(out_, ray.yz), middle, faces, turns), atFar = SEEN_AT(TO_FAR), atHouse = SEEN_AT(TO_HOUSE), atShrubs = SEEN_AT(TO_SHRUBS), atNear = SEEN_AT(TO_NEAR);
-  vec3 seen = mix(developed(texture2D(uSky, inPicture(atSky)).rgb, 4.0), developed(texture2D(uNextSky, inPicture(atSky)).rgb, 4.0), uMix);
-  vec4 far = texture2D(uFar, inPicture(atFar));
-  // Air is not quite clear, and what is far off has some of the sky in it.
-  seen = mix(seen, mix(atThisHour(far.rgb), seen, 0.14), far.a);
-  if (uSmoke > 0.01) {
-    // Somebody is making toast.
-    float rise = atHouse.y - 24.3;
-    float drift = rise * 0.42 + sin(rise * 0.34 - uTime * 0.22) * (0.25 + rise * 0.06);
-    float plume = smoothstep(1.0, 0.0, abs(atHouse.x + 34.1 - drift) / (0.9 + max(rise, 0.0) * 0.17)) * smoothstep(-0.6, 1.2, rise) * exp(-max(rise, 0.0) * 0.085);
-    seen = mix(seen, vec3(1.5, 1.32, 1.2), plume * 0.5 * uSmoke);
-  }
-  vec4 house = texture2D(uHouse, inPicture(atHouse));
-  seen = mix(seen, atThisHour(house.rgb) * 0.68, house.a);
-  // Each window has the light around it that is nearest to it.
-  float weights = 1e-6, lit = 0.0;
-  for (int i = 0; i < WINDOWS; i++) {
-    vec2 off = atHouse - uWindows[i];
-    float weight = exp(-dot(off, off) * 0.35) + 1e-5 / (1.0 + dot(off, off));
-    weights += weight;
-    lit += weight * uLamps[i];
-  }
-  vec3 lamps = developed(texture2D(uWindowView, inPicture(atHouse)).rgb, 4.0) * lit / weights;
-  seen += lamps;
-  vec2 stirred = vec2(sin(uTime * 0.7 + atShrubs.x * 0.35), 0.5 * sin(uTime * 0.9 + atShrubs.x * 0.5)) * 0.22;
-  vec4 shrubs = texture2D(uShrubs, inPicture(atShrubs + stirred));
-  seen = mix(seen, atThisHour(shrubs.rgb), shrubs.a) + developed(texture2D(uLampView, inPicture(atShrubs)).rgb, 4.0) * uGardenLamps;
-  if (uGateLamp > 0.01) {
-    // It hangs from one hook, and there is a wind.
-    vec2 off = atShrubs - vec2(-22.0 + 1.3 * sin(uTime * 1.1), 10.0 + 0.25 * cos(uTime * 2.2));
-    float away = length(off);
-    seen += vec3(1.0, 0.58, 0.22) * uGateLamp * (3.6 * smoothstep(1.45, 1.05, away) * (1.0 + 0.3 * smoothstep(0.6, 1.1, away)) + 0.55 * exp(-away * 0.42) + 0.5 * exp(-dot(off - vec2(0.0, -5.0), off - vec2(0.0, -5.0)) * 0.03));
-  }
-  // The sun, in the haze over all of it.
-  vec2 fromSun = vec2((atSky.x - uSunAt.x) * cos(radians(atSky.y)), atSky.y - uSunAt.y);
-  float away = length(fromSun);
-  seen += uGlowColor * uGlow * (0.45 * exp(-away / 9.0) + 0.18 * exp(-away / 34.0) * (0.6 + 0.4 * exp(-abs(atSky.y) / 8.0)));
-  // A branch before the glass, that the wind has got hold of. The tips go furthest.
-  float loose = smoothstep(60.0, -20.0, atNear.x) * smoothstep(5.0, 30.0, atNear.y);
-  vec4 near = texture2D(uNear, inPicture(atNear + loose * vec2(0.9 * sin(uTime * 0.55), 1.3 * sin(uTime * 0.8 + atNear.x * 0.05))));
-  seen = mix(seen, atThisHour(near.rgb) * 0.8, near.a) * uTint;
-  if (uIsWindow > 0.5) return seen;
-
-  // The child's room is between the hole and that window.
-  float shift = isAhead ? 0.0 : 10.5;
-  vec3 atWindow = eye + ray * ((TO_WINDOW - eye.x) / out_);
-  if (atWindow.z > 0.0) {
-    vec4 wall = windowWall(atWindow.yz - vec2(shift, 0.0));
-    seen = mix(seen, wall.rgb + seen * 0.08, wall.a);
-  } else {
-    // The floor, and the light of the sun on it, with the bars of the window.
-    vec3 floor_ = eye + ray * (eye.z / max(-ray.z, 0.001));
-    vec3 sun = straightenDirection(uSunWay, vHole.z);
-    vec3 from = isAhead ? vec3(sun.z, -sun.x, -sun.y) : vec3(-sun.x * side, sun.z, -sun.y);
-    vec3 glass = floor_ + from * ((TO_WINDOW - floor_.x) / max(from.x, 0.05));
-    float bright = from.x > 0.05 ? (1.0 - windowWall(glass.yz - vec2(shift, 0.0)).a) * smoothstep(7.0, 6.0, glass.z) : 0.0;
-    seen = uRoom * 0.7 + uCurtain * uBright * (0.1 + 0.75 * bright);
-  }
-  if (isAhead) return seen;
-  // What stands between the bed and the window goes by at the speed it should.
-  float nearest = floor((eye.y + ray.y / out_ * (4.0 - eye.x) - vHole.z) / 15.0);
-  vec2 ahead = ray.xy / length(ray.xy);
-  for (float i = -1.0; i <= 1.0; i++) {
-    float index = nearest + i, seed = index + side * 37.0;
-    vec2 stands = vec2(3.6 + hash(seed) * 3.0, (index + 0.3 + 0.4 * hash(seed + 5.0)) * 15.0 + vHole.z) - eye.xy;
-    float far_ = dot(stands, ahead);
-    vec2 p = vec2(ahead.x * stands.y - ahead.y * stands.x, eye.z + ray.z / length(ray.xy) * far_);
-    float blur = 0.14 + 0.012 * far_;
-    float outline = furniture(hash(seed + 11.0), p);
-    float covers = smoothstep(blur, -blur, outline) * step(0.0, far_);
-    // The light curls round it.
-    float rim = smoothstep(-blur * 3.4, blur * 0.6, outline);
-    seen = mix(seen, uRoom * 0.5 + uCurtain * uBright * 0.4 * rim, covers * 0.95);
-  }
-  return seen;
+  // Three different parts of the wood take turns, and none is ever quite the same.
+  float turn = fract(vHole.z * 0.1373 + side * 0.31), part = floor(turn * 3.0), odd = fract(turn * 3.0);
+  float aim = (part == 0.0 ? 0.49 : part == 1.0 ? 1.2 : 2.05) + (odd - 0.5) * 0.3;
+  // The light in the photographs comes from the right.
+  vec3 sun = straightenDirection(-uSunWay, vHole.z);
+  float turns = !isAhead && sun.z * side < 0.0 ? -1.0 : 1.0;
+  float angle = atan(ray.y, max(ray.x, 0.02)), high = ray.z / length(ray.xy);
+  // Down there everything is closer, and nobody ever looks past the last fern.
+  #define SEEN_AT(FAR_, SHRINKS) vec2(aim + turns * ZOOM * (angle + crossed.x * cos(angle) / FAR_), ZOOM * (high + (vHole.y + crossed.y - EYES) / FAR_)); if (at.y < 0.0) at.y = -0.76 * tanh(-at.y * SHRINKS / 0.76)
+  vec2 at = SEEN_AT(TO_FAR, 0.62);
+  // Only a hole in seven has the house in it, and the others more trees.
+  float noHouse = smoothstep(1.13, 1.16, at.x) * smoothstep(1.4, 1.37, at.x) * step(1.0 / 7.0, fract(turn * 21.0));
+  vec3 kept = layer(uFar, uFarSharp, at, FAR, uSharpness).rgb;
+  if (noHouse > 0.0) kept = mix(kept, layer(uFar, uFarSharp, at + vec2(0.27, 0.0), FAR, uSharpness).rgb, noHouse);
+  vec3 seen = atThisHour(kept);
+  vec2 fromLamp = (at - vec2(1.239, -0.032)) / vec2(0.013, 0.03);
+  seen += vec3(1.0, 0.5, 0.16) * uHouseLamp * (1.0 - noHouse) * (0.9 * exp(-pow(dot(fromLamp, fromLamp), 2.0) * 8.0) + 0.12 * exp(-dot(fromLamp, fromLamp) * 0.12));
+  // The sun, in the haze between the trunks.
+  seen += uGlowColor * uTint * uGlow * 0.16 * pow(max(dot(way, sun), 0.0), 6.0);
+  at = SEEN_AT(TO_TRUNKS, 0.62);
+  vec4 trunks = layer(uTrunks, uTrunksSharp, at, FAR, uSharpness);
+  seen = mix(seen, atThisHour(trunks.rgb), trunks.a * smoothstep(-0.28, -0.27, at.y));
+  at = SEEN_AT(TO_UNDER, 0.62);
+  at.x += 0.004 * sin(uTime * 0.5 + at.x * 11.0) * smoothstep(-0.17, 0.05, at.y);
+  vec4 under = layer(uUnder, uUnderSharp, at, UNDER, uSharpness);
+  seen = mix(seen, atThisHour(under.rgb), under.a * smoothstep(0.12, 0.11, at.y));
+  gl_FragColor = vec4(shown(seen), 1.0);
 }
-void main() { gl_FragColor = vec4(look(), 1.0); }
 `;
 
 /** One shaft: the way through a hole and on to where the light lands. */
@@ -317,9 +227,9 @@ void main() {
     // Smoke of dust, drifting. Brightest where it comes in.
     light *= 0.5 + 1.1 * smoothstep(0.2, 0.9, texture(uNoise, (vOnLine + way * t) * vec3(0.11, 0.16, 0.09) + vec3(uTime * 0.006, -uTime * 0.005, 0.0)).r);
     // A quilt sags, so a hole in it has no edge to start from. And what is outside can be seen better this way.
-    light *= side == 0.0 ? smoothstep(0.0, 0.7, here.z) : mix(0.5, 1.0, smoothstep(0.0, 1.2, here.z));
+    light *= side == 0.0 ? smoothstep(0.0, 0.7, here.z) : mix(0.25, 1.0, smoothstep(0.0, 1.6, here.z));
     light *= mix(1.0, 0.42, smoothstep(0.0, vHole.w, here.z)) * smoothstep(0.4 * uNear, 4.6 * uNear, fromEye + t);
-    if (vSize.w > 0.5) light *= sunReaches(vWorld + wayInWorld * t) * mix(1.0, betweenLeaves(uNoise, here.xy, vHole), smoothstep(0.2, 1.4, here.z));
+    if (vSize.w > 0.5) light *= sunReaches(vWorld + wayInWorld * t) * betweenLeaves(here.xy * vSize.xy, vHole, here.z);
     sum += light;
   }
   // Dust throws light on, more than back.
@@ -362,12 +272,10 @@ void main() {
 `;
 /** Lights what has been drawn already, from its paint. This is all of the sun there is, so none of it can get in where there isn't a hole. */
 export const SUNLIGHT_FRAGMENT = /* glsl */ `
-precision highp sampler3D;
 ${DRAWN}${LIGHT_IN_THE_AIR}${SUNLIT_PAINT}
-uniform vec3 uSunlight;
+uniform vec3 uSunlight, uSpill;
 /** Metres from a surface that its shadow is looked up at, or it would shade itself. */
 uniform float uOffSurface;
-uniform sampler3D uNoise;
 flat varying vec4 vHole, vSize, vBack;
 flat varying vec3 vWay, vMiddle, vToSun;
 /** What the bars in one direction leave. \`x\` goes from -1 to 1 across a hole that is twice \`halfSize\` wide. */
@@ -417,28 +325,31 @@ void main() {
   if (along < -0.8 || max(past.x, past.y) > 0.5) discard;
   vec3 paint = texelFetch(tDrawnPaint, pixel, 0).rgb;
   paint *= paint;
-  // Lamps, screens and the garden have none.
+  // Lamps, screens and the wood have none.
   if (max(paint.r, max(paint.g, paint.b)) < 0.002) discard;
   vec3 normal = decodeNormal(texelFetch(tDrawnSurface, pixel, 0).xy);
   // In the steps of cartoon.ts.
   float facing = dot(normal, vToSun), lit = 0.5 * smoothstep(0.0, 0.07, facing) + 0.4 * smoothstep(0.4, 0.5, facing);
   // Outside its edge a patch is golden: that light has come past the wood around the hole.
   vec3 light = exp(-dot(past, past) * 22.0) * (1.0 - smoothstep(0.3, 0.5, max(past.x, past.y))) * step(0.0, along) * vec3(0.1, 0.05, 0.012);
+  // The wood is bright by itself, whichever way the sun shines, and its light creeps round the edges of a hole.
+  vec2 aside = max(abs(across(here, side)) - vSize.xy, 0.0);
+  float spill = exp(-length(aside) * 5.0) * smoothstep(0.5, 0.2, length(aside)) * exp(-abs(through(here, side)) * 2.5);
   vec2 at = from / vSize.xy;
-  float sun = behindHole(at, vSize.xy, max(along, 0.0));
+  float sun = vSize.w < 0.5 ? 0.0 : behindHole(at, vSize.xy, max(along, 0.0));
   if (sun > 0.01 && lit > 0.0) {
     float bars = vSize.w - 1.0, soft = 0.02 + max(along, 0.0) * 0.008, thick = 0.05 * min(vSize.x, vSize.y);
     sun *= betweenBars(at.x, mod(bars, 8.0), vSize.x, thick, soft) * betweenBars(at.y, floor(bars / 8.0), vSize.y, thick, soft);
+    sun *= betweenLeaves(from, vHole, max(along, 0.0));
     #ifdef SEES_SHADOWS
       light += sun * unshadedAt(cameraPosition + toWorld * (view + normal * uOffSurface));
     #else
-      // Two leaves deep it is still brighter than anything in the shade.
-      float leaves = texture(uNoise, vec3(from * 0.11 + vHole.z * 0.37, vHole.y * 0.3)).r;
-      sun *= mix(1.0, 0.3 + 0.7 * smoothstep(0.4, 0.46, leaves), smoothstep(0.0, 1.0, along));
       // Further off its shadows are smaller than a pixel or two, and each beam would pay for them.
       if (sun > 0.01) light += depth > 14.0 ? sun : sun * mix(unshaded(view + normal * 0.02, depth), 1.0, smoothstep(10.0, 14.0, depth));
     #endif
   }
-  gl_FragColor = vec4(withoutGlare(sunlitPaint(paint) * uSunlight * lit * light) * throughFog(depth), 1.0);
+  // So much light on orange wood would be a lamp: bright things are paler.
+  vec3 sunny = sunlitPaint(paint);
+  gl_FragColor = vec4(withoutGlare(mix(vec3(dot(sunny, vec3(0.3, 0.6, 0.1))), sunny, 0.7) * (uSunlight * lit * light + uSpill * spill)) * throughFog(depth), 1.0);
 }
 `;

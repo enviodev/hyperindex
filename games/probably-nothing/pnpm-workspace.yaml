@@ -1,2 +1,2 @@
-# This game is its own pnpm root, so installing it never touches the monorepo lockfile.
+# Its own root, wherever this folder lies: installing it never touches the lockfile of a folder around it.
 packages: []

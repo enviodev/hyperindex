@@ -64,6 +64,7 @@ export const RIDE_NOTES: Record<ChapterId, { hall: number; note: Note }[]> = {
     note(37, "pink", "SECRET WORDS", "Twelve words that open everything. Never tell ANYBODY. Even if they say please."),
   ],
   locks: [
+    note(3, "pink", "NEW LOCKS", "In real life you needn't hurry. A message that says hurry is a trick."),
     note(9, "yellow", "SMART ACCOUNT", "Like a little robot. You can teach it a new lock."),
     note(18, "green", "DECENTRALISED", "Nobody's in charge. If you need help, you ask everybody."),
   ],

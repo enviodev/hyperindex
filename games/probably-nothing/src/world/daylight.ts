@@ -1,9 +1,12 @@
 import * as THREE from "three";
+import { loadTexture } from "./load-texture.ts";
 import type { Gfx, Quality } from "../engine/gfx.ts";
 import { drawnUniforms } from "../engine/raytrace-shaders.ts";
+import { belongsOutside } from "../engine/raytrace-surface.ts";
 import { approach, clamp, lerp, Random, smoothstep } from "../engine/math.ts";
-import { between, type DaylightChapter, frozen, type Hour, type HourId, HOURS, type Moment, momentAt, momentOf, PASSAGES, VIEWS, type ViewId } from "./daylight-hours.ts";
-import { NEAR_HOLES, OUTSIDE_FRAGMENT, OUTSIDE_VERTEX, SHAFT_FRAGMENT, SHAFT_VERTEX, SUNLIGHT_FRAGMENT, SUNLIGHT_VERTEX, WINDOWS } from "./daylight-shaders.ts";
+import { between, type DaylightChapter, frozen, type Hour, type HourId, HOURS, type Moment, momentAt, momentOf, PASSAGES, VIEWS } from "./daylight-hours.ts";
+import { NEAR_HOLES, OUTSIDE_FRAGMENT, OUTSIDE_VERTEX, SHAFT_FRAGMENT, SHAFT_VERTEX, SUNLIGHT_FRAGMENT, SUNLIGHT_VERTEX } from "./daylight-shaders.ts";
+import { ForestForeground } from "./forest-models.ts";
 import { HALL_LENGTH } from "./hall-light.ts";
 import type { Opening } from "./hall-plan.ts";
 import { line, lineUniforms } from "./line.ts";
@@ -32,6 +35,11 @@ export interface Splash {
   length: number;
 }
 const barsOf = ({ bars, width, height }: Gap) => bars ?? (width * height > 2 ? [1, 1] : [0, 0]);
+type Seen = Pick<Gfx, "quality" | "reducedMotion" | "outside">;
+/** Metres that the light of the wood gets into a hole which the sun misses. */
+const AT_THE_EDGE = 0.3;
+/** How sharp the wood is once somebody has begun to look at it. */
+const LOOKS_OUT = 0.4;
 /** What the shaders call them. */
 const sideInShader = (side: Gap["side"]) => (side === "ahead" ? 2 : side);
 
@@ -59,17 +67,17 @@ const SLACK = 0.26;
 /** And how much of that has shadows in its light. Further off nobody can tell, and the nearer ones are twice as sharp for it. */
 const SHADED_BEHIND = HALL_LENGTH;
 const SHADED_AHEAD = 3.5 * HALL_LENGTH;
+/** Metres from a hole that still count as in it. */
+const NEAR_WALL = 0.8;
 /** Metres between the places where the line is measured for the shadow. */
 const SHADOW_STEP = 6;
-/** Where the house is in the pictures, in degrees. */
-const [HOUSE_AT, HOUSE_UP] = [-34, 13];
-/** The windows of the house in its picture, in degrees, in the order they are lit in. The first is upstairs. */
-const WINDOWS_AT = [[-35.4, 18.5], [-42.3, 5.5], [-30, 5.6], [-38.4, 12.2], [-27.2, 5.6], [-22.5, 5.5], [-41, 17.5], [-24.1, 12.7]] as const satisfies { length: typeof WINDOWS };
-
 /** What the holes let in, for whatever wants to be lit by it. The dust does. */
 export const daylightUniforms = {
   ...lineUniforms,
-  uSunShadow: { value: null as THREE.Texture | null },
+  /** What the leaves outside leave of the sun, and how long they have been moving. */
+  uLeafShadow: picture(),
+  uLeafTime: { value: 0 },
+  uSunShadow: picture(),
   uSunMatrix: { value: new THREE.Matrix4() },
   uHasSunShadow: { value: 0 },
   uHoleCount: { value: 0 },
@@ -81,16 +89,18 @@ export const daylightUniforms = {
   uHoleLights: { value: Array.from({ length: NEAR_HOLES }, () => new THREE.Vector3()) },
 };
 
-/** The layers of the garden from the back to the front, and what is lit in it. The sky changes with the hour. */
-const GARDEN = ["far", "house", "shrubs", "near", "windows", "lamps"] as const;
-type PictureId = `sky-${ViewId}` | (typeof GARDEN)[number];
+/** The layers of the wood from the back to the front: small and soft for whoever passes, and in all their detail for whoever looks out. */
+const LAYERS = ["far", "trunks", "under"] as const;
+type Layer = (typeof LAYERS)[number];
+type PictureId = Layer | `${Layer}-sharp` | "leaf-shadow";
 const pictures = new Map<PictureId, Promise<THREE.Texture>>();
 function loadPicture(id: PictureId): Promise<THREE.Texture> {
   let picture = pictures.get(id);
   if (!picture) {
-    picture = new THREE.TextureLoader().loadAsync(`./assets/daylight/${id}.webp`).then((texture) => {
-      texture.generateMipmaps = false;
-      texture.minFilter = THREE.LinearFilter;
+    picture = loadTexture(`./assets/daylight/${id}.webp`).then((texture) => {
+      texture.wrapS = THREE.RepeatWrapping;
+      texture.wrapT = id === "leaf-shadow" ? THREE.RepeatWrapping : id.startsWith("under") ? THREE.ClampToEdgeWrapping : THREE.MirroredRepeatWrapping;
+      texture.anisotropy = 4;
       return texture;
     });
     pictures.set(id, picture);
@@ -160,26 +170,19 @@ class Shafts {
 }
 const perInstance = (size: number, count = MOST_SHAFTS) => new THREE.InstancedBufferAttribute(new Float32Array(count * size), size).setUsage(THREE.DynamicDrawUsage);
 
-/** Holes with a twig in the corner, and leaves for each. More of them would leave crumbs of a patch. */
-const TWIGS = 10;
-const LEAVES_PER_TWIG = 12;
 const MOST_SPLASHES = 8;
 /** The sun on a thing, for each of it in the air. A shaft that is as bright as what it lands on is fog. */
-const SUN_ON_THINGS = 1.8;
+const SUN_ON_THINGS = 0.95;
 /** In square metres. A hole that is larger than this counts as one of this size for what the light in it does to the air and the room. */
 const ROOMY = 5;
 /** Half the width between the walls of a hall, about. */
 const HALF_HALL = 2.9;
-/** What nobody sees and the sun does. */
-function twigs(): THREE.InstancedMesh {
-  const mesh = new THREE.InstancedMesh(new THREE.CircleGeometry(0.085, 6).scale(1, 0.55, 1), new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, side: THREE.DoubleSide }), TWIGS * LEAVES_PER_TWIG);
-  mesh.castShadow = true;
-  mesh.frustumCulled = false;
-  return mesh;
-}
-
+/** Green gold, which creeps round the edges of a hole and into the halls that the sun doesn't find. */
+const FROM_THE_WOOD = { color: new THREE.Color("#dbe58c"), spill: 0.55, thrown: 9 };
+/** How far the sun shows in what is outside while a cloud goes by. */
+const DIMMED = 0.45;
 /**
- * The light of the world outside: a garden and a house that can be seen through every hole in the
+ * The light of the world outside: a wood that stands close behind every hole in the
  * walls, and the sun or the moon that shines in through them, onto the floor, the shelves and the dust.
  */
 export class Daylight {
@@ -192,19 +195,17 @@ export class Daylight {
   private readonly fill = new THREE.HemisphereLight("#fff", "#fff", 0);
   private readonly noise = noiseTexture();
   private readonly shaftUniforms = { ...daylightUniforms, uNoise: { value: this.noise }, uTime: { value: 0 }, uHaze: { value: 1 }, uNear: { value: 1 }, uEye: { value: new THREE.Vector3() } };
-  private readonly sunlightUniforms = { ...daylightUniforms, ...drawnUniforms, uNoise: { value: this.noise }, uSunlight: { value: new THREE.Color() }, uOffSurface: { value: 0.05 } };
+  private readonly sunlightUniforms = { ...daylightUniforms, ...drawnUniforms, uSunlight: { value: new THREE.Color() }, uSpill: { value: new THREE.Color() }, uOffSurface: { value: 0.05 } };
   private readonly viewUniforms = {
     ...lineUniforms,
-    ...{ uSky: picture(), uNextSky: picture(), uFar: picture(), uHouse: picture(), uShrubs: picture(), uNear: picture(), uWindowView: picture(), uLampView: picture(), uMix: { value: 0 }, uTint: { value: new THREE.Color() }, uBright: { value: 1 } },
-    ...{ uWindows: { value: WINDOWS_AT.map(([side, up]) => new THREE.Vector2(side, up)) }, uLamps: { value: new Float32Array(WINDOWS) }, uGardenLamps: { value: 0 }, uGateLamp: { value: 0 }, uSmoke: { value: 0 } },
-    ...{ uContrast: { value: 1 }, uColor: { value: 1 }, uGlow: { value: 0 }, uGain: { value: new THREE.Color() }, uGlowColor: { value: new THREE.Color() }, uSunAt: { value: new THREE.Vector2() } },
-    ...{ uEye: this.shaftUniforms.uEye, uSunWay: { value: sunWay }, uIsWindow: { value: 0 }, uMiddle: { value: -24 }, uLevel: { value: 9 }, uTime: this.shaftUniforms.uTime, uSunSide: { value: 60 }, uCurtain: { value: new THREE.Color() }, uRoom: { value: new THREE.Color() }, uSkyColor: { value: new THREE.Color() } },
+    ...{ uFar: picture(), uTrunks: picture(), uUnder: picture(), uFarSharp: picture(), uTrunksSharp: picture(), uUnderSharp: picture(), uSharpness: { value: 0 }, uHouseLamp: { value: 0 }, uTint: { value: new THREE.Color() } },
+    ...{ uContrast: { value: 1 }, uColor: { value: 1 }, uGlow: { value: 0 }, uGain: { value: new THREE.Color() }, uGlowColor: { value: new THREE.Color() } },
+    ...{ uSunWay: { value: sunWay }, uTime: daylightUniforms.uLeafTime },
   };
   private readonly outside = panels(this.viewUniforms);
   private readonly shafts: Shafts;
   private readonly shaftsAroundEye: Shafts;
   private readonly sunlight: Shafts;
-  private readonly leaves = twigs();
   /** Where the light lands near the cart, the strongest first. New each frame, and the objects in it are used again. */
   readonly splashes: Splash[] = [];
   private readonly spareSplashes: Splash[] = Array.from({ length: MOST_SPLASHES * 2 }, () => ({ position: new THREE.Vector3(), normal: new THREE.Vector3(), color: new THREE.Color(), power: 0, width: 0, length: 0 }));
@@ -212,10 +213,13 @@ export class Daylight {
   private rooms: readonly THREE.Box3[] = [];
   /** There is no line, only `rooms`. */
   private staysInside = false;
-  private isAimed = false;
-  private readonly gfx: Pick<Gfx, "quality" | "reducedMotion">;
-  private readonly showsGarden: boolean;
-  private readonly loaded = new Map<PictureId, THREE.Texture>();
+  private readonly gfx: Seen;
+  private readonly showsWood: boolean;
+  /** What stands right behind the holes, once it is there. */
+  private forest: ForestForeground | null = null;
+  private scene: THREE.Scene | null = null;
+  private isDisposed = false;
+  private asksForDetail = false;
   private openings: readonly Gap[] = [];
   private time: DaylightChapter | HourId = "genesis";
   private readonly now: Moment = momentAt(HOURS.afternoon);
@@ -223,41 +227,40 @@ export class Daylight {
   private before: Hour = HOURS.afternoon;
   private arrived = 1;
   private arriving = 0;
-  private windowsSet: number | null = null;
-  private windowsShown: number | null = null;
   private tier: Tier | null = null;
   private lag = 0;
   private lastHeading: number | null = null;
-  private twigsHungFor = "";
 
-  static async load(gfx: Pick<Gfx, "quality" | "reducedMotion">, time: DaylightChapter | HourId, showsGarden = true): Promise<Daylight> {
-    const daylight = new Daylight(gfx, showsGarden);
-    await daylight.loadPictures(time);
+  static async load(gfx: Seen, time: DaylightChapter | HourId, showsWood = true): Promise<Daylight> {
+    const daylight = new Daylight(gfx, showsWood);
+    await Promise.all([daylight.loadPictures(), showsWood && daylight.plantForest()]);
     daylight.setTime(time);
     return daylight;
   }
   /**
-   * For a room by itself, with no line through it and nothing bent: the same garden, sun, shafts and splashes
+   * For a room by itself, with no line through it and nothing bent: the same wood, sun, shafts and splashes
    * through its holes. `room` is the inside of its walls, from the height that the light lands at. It is in the scene once this is done. Each frame wants
    * `update(dt, 0, camera)`, and a `Dust` with its `room` set shows what floats in the light. Where nobody can look out
-   * of a hole, `showsGarden` saves the pictures of what is behind it.
+   * of a hole, `showsWood` saves the pictures of what is behind it. What stands close outside comes a little later.
    */
-  static async forWindow(gfx: Pick<Gfx, "quality" | "reducedMotion">, scene: THREE.Scene, holes: readonly Omit<Gap, "hall">[], time: DaylightChapter | HourId, room: THREE.Box3, showsGarden = true): Promise<Daylight> {
-    const daylight = await Daylight.load(gfx, time, showsGarden);
+  static async forWindow(gfx: Seen, scene: THREE.Scene, holes: readonly Omit<Gap, "hall">[], time: DaylightChapter | HourId, room: THREE.Box3, { showsWood = true } = {}): Promise<Daylight> {
+    const daylight = new Daylight(gfx, showsWood);
+    await daylight.loadPictures();
+    daylight.setTime(time);
     daylight.staysInside = true;
-    // It is a window already.
-    daylight.viewUniforms.uIsWindow.value = 1;
     daylight.shaftUniforms.uNear.value = 0.08;
     // Things in a room are smaller than on the line.
     daylight.sunlightUniforms.uOffSurface.value = 0.015;
     daylight.setOpenings(holes.map((hole) => ({ hall: 0, ...hole })), [room]);
     daylight.addTo(scene);
     daylight.update(0, 0, new THREE.Object3D());
+    // Without it the pictures are still there.
+    if (showsWood) void daylight.plantForest().catch(() => undefined);
     return daylight;
   }
-  private constructor(gfx: Pick<Gfx, "quality" | "reducedMotion">, showsGarden: boolean) {
+  private constructor(gfx: Seen, showsWood: boolean) {
     this.gfx = gfx;
-    this.showsGarden = showsGarden;
+    this.showsWood = showsWood;
     const shape = new THREE.BoxGeometry(1, 1, 1, 1, 1, 4);
     const shaft = { vertexShader: SHAFT_VERTEX, fragmentShader: SHAFT_FRAGMENT, uniforms: this.shaftUniforms };
     this.shafts = new Shafts(shape, { ...shaft, defines: {} }, 20);
@@ -269,29 +272,42 @@ export class Daylight {
     this.useTier(TIERS[gfx.quality]);
   }
 
-  private async loadPictures(time: DaylightChapter | HourId): Promise<void> {
-    if (!this.showsGarden) return;
-    const hours = isChapter(time) ? [HOURS[PASSAGES[time].from], HOURS[PASSAGES[time].to]] : [HOURS[time]];
-    const ids = new Set<PictureId>([...hours.map(({ view }) => `sky-${view}` as const), ...GARDEN]);
-    await Promise.all([...ids].map(async (id) => this.loaded.set(id, await loadPicture(id))));
+  private async loadPictures(): Promise<void> {
+    const { viewUniforms: uniforms } = this;
+    const [shadow, far, trunks, under] = await Promise.all([loadPicture("leaf-shadow"), ...(this.showsWood ? LAYERS.map(loadPicture) : [])]);
+    daylightUniforms.uLeafShadow.value = shadow!;
+    if (!far || !trunks || !under) return;
+    // The soft ones stand in for the others until somebody has looked out.
+    uniforms.uFar.value = uniforms.uFarSharp.value = far;
+    uniforms.uTrunks.value = uniforms.uTrunksSharp.value = trunks;
+    uniforms.uUnder.value = uniforms.uUnderSharp.value = under;
+  }
+  private async loadDetail(): Promise<void> {
+    this.asksForDetail = true;
+    const { uFarSharp, uTrunksSharp, uUnderSharp } = this.viewUniforms;
+    try {
+      const [far, trunks, under] = await Promise.all(LAYERS.map((layer) => loadPicture(`${layer}-sharp`)));
+      uFarSharp.value = far!;
+      uTrunksSharp.value = trunks!;
+      uUnderSharp.value = under!;
+    } catch {
+      this.asksForDetail = false;
+    }
+  }
+  private async plantForest(): Promise<void> {
+    const forest = await ForestForeground.load(this.gfx);
+    if (this.isDisposed) return forest.dispose();
+    this.forest = forest;
+    forest.setHoles(plantable(this.openings));
+    this.scene?.add(forest.group);
   }
 
   /** What time it is: a chapter's own, which moves on with `along`, or one that stays. It takes `seconds` to get there. */
   setTime(time: DaylightChapter | HourId, seconds = 0): void {
     this.before = frozen(this.now);
     this.time = time;
-    this.windowsSet = null;
-    void this.loadPictures(time);
     this.arrived = seconds > 0 ? 0 : 1;
     this.arriving = seconds > 0 ? 1 / seconds : 0;
-    if (seconds === 0) this.windowsShown = null;
-  }
-  /** How many windows of the house are lit, 0 to 1. An eighth is one of them. The hour has its own until this is set. */
-  get windows(): number {
-    return this.windowsSet ?? this.now.windows;
-  }
-  set windows(share: number) {
-    this.windowsSet = share;
   }
   /**
    * Every hole in the walls. Cheap to call again whenever some of them change. `rooms` are where the line runs through
@@ -300,10 +316,22 @@ export class Daylight {
   setOpenings(openings: readonly Gap[], rooms: readonly THREE.Box3[] = []): void {
     this.openings = openings;
     this.rooms = rooms;
+    this.forest?.setHoles(plantable(openings));
+  }
+
+  /** The hole that a place on a wall is in, if there is one: both in line space. */
+  gapAt({ x, y, z }: THREE.Vector3): Gap | null {
+    const isIn = ({ side, x: across, y: up, z: at, width, height }: Gap) =>
+      side === "ahead" ? Math.abs(z - at) < NEAR_WALL && Math.abs(x - across) < width / 2 && Math.abs(y - up) < height / 2
+      : side === 0 ? Math.abs(y - up) < NEAR_WALL && Math.abs(z - at) < width / 2 && Math.abs(x - across) < height / 2
+      : Math.abs(x - across) < NEAR_WALL && Math.abs(z - at) < width / 2 && Math.abs(y - up) < height / 2;
+    return this.openings.find(isIn) ?? null;
   }
 
   addTo(scene: THREE.Scene): void {
-    scene.add(this.sun, this.sun.target, this.fill, this.outside, this.shafts.mesh, this.shaftsAroundEye.mesh, this.sunlight.mesh, this.leaves);
+    scene.add(this.sun, this.sun.target, this.fill, this.outside, this.shafts.mesh, this.shaftsAroundEye.mesh, this.sunlight.mesh);
+    if (this.forest) scene.add(this.forest.group);
+    this.scene = scene;
   }
 
   /** `camera` is where the driver's eyes are in line space. Before anything is drawn, and after the cart has moved. */
@@ -312,68 +340,50 @@ export class Daylight {
     const { shaftUniforms, fill } = this;
     shaftUniforms.uTime.value += this.gfx.reducedMotion ? dt * 0.4 : dt;
     shaftUniforms.uEye.value.copy(camera.position);
+    if (!this.gfx.reducedMotion) daylightUniforms.uLeafTime.value += dt;
     this.tellTime(dt);
     const { now } = this;
     // The clouds take their time, and the sun is out for most of it.
     const time = shaftUniforms.uTime.value;
-    now.power *= 1 - now.clouds * smoothstep(0.1, 0.9, Math.sin(time * 0.23) * 0.7 + Math.sin(time * 0.141 + 2) * 0.5);
-    shaftUniforms.uHaze.value = now.haze;
+    const cloud = now.clouds * smoothstep(0.1, 0.9, Math.sin(time * 0.23) * 0.7 + Math.sin(time * 0.141 + 2) * 0.5);
+    now.power *= 1 - cloud;
+    // What is outside gets darker with it.
+    now.tint.multiplyScalar(1 - DIMMED * cloud);
+    // Whoever looks out looks past the dust.
+    const { outside } = this.gfx;
+    shaftUniforms.uHaze.value = now.haze * (1 - 0.5 * outside);
+    this.viewUniforms.uSharpness.value = outside;
+    if (this.showsWood && outside > LOOKS_OUT && !this.asksForDetail) void this.loadDetail();
     // A room by itself is small, and its window is all of its light already.
     this.sunlightUniforms.uSunlight.value.copy(now.sun).multiplyScalar((now.power * (this.staysInside ? 1 : SUN_ON_THINGS)) / Math.PI);
+    this.sunlightUniforms.uSpill.value.copy(now.tint).multiply(this.viewUniforms.uGain.value).multiply(FROM_THE_WOOD.color).multiplyScalar(FROM_THE_WOOD.spill);
     fill.color.copy(now.sky);
     fill.groundColor.copy(now.sun).lerp(WARM, 0.5);
     // A room by itself is lit by what lands in it, or it looks flat.
     fill.intensity = this.staysInside ? now.fill * 0.15 : now.fill;
 
     this.turnSun(dt, z);
-    const window = this.openings.find(({ side }) => side === "ahead");
-    if (this.staysInside && window && !this.isAimed && dt > 0) {
-      // Whoever comes into a room sees the house in its window. After that it stays where it is.
-      const { x, y, z: far } = camera.position;
-      this.viewUniforms.uMiddle.value = HOUSE_AT - 2.2 * THREE.MathUtils.radToDeg(Math.atan2(window.x - x, far - window.z));
-      this.viewUniforms.uLevel.value = HOUSE_UP - 2.1 * THREE.MathUtils.radToDeg(Math.atan2(window.y - y, Math.hypot(window.x - x, far - window.z)));
-      this.isAimed = true;
-    }
     this.showOutside(z);
     this.shine(z, camera.position);
-    if (this.tier!.shadow) {
-      this.fitShadow(z);
-      this.hangTwigs();
-    }
+    if (this.tier!.shadow) this.fitShadow(z);
+    const { map, matrix } = this.sun.shadow;
+    this.forest?.update(dt, z, { moment: now, sunWay, ...(this.tier!.shadow && map ? { shadow: { map: map.depthTexture ?? null, matrix } } : {}) });
   }
 
   private tellTime(dt: number): void {
-    const { now, viewUniforms: uniforms, loaded } = this;
+    const { now, viewUniforms: uniforms } = this;
     if (isChapter(this.time)) momentOf(this.time, clamp(this.along, 0, 1), now);
     else between(HOURS[this.time], HOURS[this.time], 0, now);
     this.arrived = Math.min(1, this.arrived + this.arriving * dt);
     if (this.arrived < 1) between(this.before, frozen(now), smoothstep(0, 1, this.arrived), now);
 
-    const share = this.windows * now.lampLevel;
-    this.windowsShown = this.windowsShown === null ? share : approach(this.windowsShown, share, 2.5, dt);
-    for (let i = 0; i < WINDOWS; i++) uniforms.uLamps.value[i] = smoothstep(i + 0.05, i + 0.95, this.windowsShown * WINDOWS);
-    uniforms.uGardenLamps.value = now.gardenLamps * now.lampLevel;
-    uniforms.uGateLamp.value = now.gateLamp;
-    uniforms.uSmoke.value = now.smoke;
-    const [first, second] = [loaded.get(`sky-${now.views[0]}`), loaded.get(`sky-${now.views[1]}`)];
-    // One that is still on its way leaves the picture as it was.
-    uniforms.uSky.value = first ?? second ?? uniforms.uSky.value;
-    uniforms.uNextSky.value = second ?? first ?? uniforms.uNextSky.value;
-    for (const [uniform, id] of [["uFar", "far"], ["uHouse", "house"], ["uShrubs", "shrubs"], ["uNear", "near"], ["uWindowView", "windows"], ["uLampView", "lamps"]] as const) uniforms[uniform].value = loaded.get(id) ?? null;
     const [from, to] = [VIEWS[now.views[0]], VIEWS[now.views[1]]];
     uniforms.uGain.value.lerpColors(from.gain, to.gain, now.mix);
     uniforms.uGlowColor.value.lerpColors(from.glowColor, to.glowColor, now.mix);
     uniforms.uGlow.value = lerp(from.glow, to.glow, now.mix);
     uniforms.uContrast.value = lerp(from.contrast, to.contrast, now.mix);
     uniforms.uColor.value = lerp(from.color, to.color, now.mix);
-    uniforms.uSunAt.value.lerpVectors(from.sunAt, to.sunAt, now.mix);
-    uniforms.uMix.value = now.mix;
-    uniforms.uBright.value = now.bright;
-    uniforms.uTint.value.copy(now.tint);
-    uniforms.uCurtain.value.copy(now.curtain);
-    uniforms.uRoom.value.copy(now.room);
-    uniforms.uSkyColor.value.copy(now.sky);
-    uniforms.uSunSide.value = now.side;
+    uniforms.uHouseLamp.value = now.houseLamp * now.lampLevel;
   }
 
   /**
@@ -392,8 +402,9 @@ export class Daylight {
     sunWay.set(-Math.sin(side) * Math.cos(height), -Math.sin(height), Math.cos(side) * Math.cos(height)).applyQuaternion(turn);
   }
 
-  /** The garden stands behind every hole. */
+  /** The wood stands behind every hole. */
   private showOutside(z: number): void {
+    this.viewUniforms.uTint.value.copy(this.now.tint);
     const { geometry } = this.outside;
     const [holes, sizes] = [geometry.getAttribute("aHole"), geometry.getAttribute("aSize")];
     let count = 0;
@@ -404,7 +415,7 @@ export class Daylight {
     }
     holes.needsUpdate = sizes.needsUpdate = true;
     geometry.instanceCount = count;
-    this.outside.visible = this.showsGarden && count > 0;
+    this.outside.visible = this.showsWood && count > 0;
   }
 
   /** Works out where the light of every hole goes. */
@@ -428,7 +439,7 @@ export class Daylight {
       if (isSun) {
         this.sunny.push(gap);
         this.splash(gap, way, room);
-      }
+      } else this.glimmer(gap);
       hole.set(x, y, at, isSun ? reach : reach * 0.8);
       const [standing, lying] = barsOf(gap);
       size.set(width / 2, height / 2, sideInShader(side), isSun ? 1 + standing + 8 * lying : 0);
@@ -438,7 +449,10 @@ export class Daylight {
       light.multiplyScalar(Math.min(1, ROOMY / (width * height)));
       if (isInside(shaft, eye)) shaftsAroundEye.add(shaft);
       else shafts.add(shaft);
-      if (isSun) sunlight.add(shaft);
+      // Where the sun doesn't come in there is still the light of the wood, on the edges of the hole.
+      if (!isSun) hole.w = AT_THE_EDGE;
+      sunlight.add(shaft);
+      if (!isSun) hole.w = reach * 0.8;
       if (count === NEAR_HOLES || at > z + 5 || at < z - 24) continue;
       daylightUniforms.uHoles.value[count]!.copy(hole);
       daylightUniforms.uHoleSizes.value[count]!.copy(size);
@@ -465,6 +479,19 @@ export class Daylight {
     splash.power = this.now.power * Math.min(ROOMY, width * height) * through;
     splash.width = width;
     splash.length = (height * through) / Math.abs(isFloor ? way.y : way.x);
+    this.splashes.push(splash);
+  }
+
+  /** A hole that the sun doesn't find lights the hall next to it, too, with what comes through the leaves. */
+  private glimmer({ side, x, y, z, width, height }: Gap): void {
+    const splash = this.spareSplashes[this.splashes.length];
+    if (!splash || side === 0) return;
+    const { position, normal, color } = splash;
+    position.set(x, y, z);
+    normal.set(side === "ahead" ? 0 : -side, 0, side === "ahead" ? 1 : 0).applyQuaternion(line.at(z, spot).turn);
+    line.toWorld(position, position);
+    color.copy(this.now.sky).multiply(FROM_THE_WOOD.color);
+    Object.assign(splash, { power: FROM_THE_WOOD.thrown * this.now.skyPower * Math.min(ROOMY, width * height), width, length: height });
     this.splashes.push(splash);
   }
 
@@ -502,44 +529,11 @@ export class Daylight {
     daylightUniforms.uSunMatrix.value = shadow.matrix;
   }
 
-  /** A twig before each hole next to the cart. They sway in a wind that takes its time. */
-  private hangTwigs(): void {
-    const { leaves, sunny } = this;
-    const time = this.shaftUniforms.uTime.value;
-    leaves.position.set(Math.sin(time * 0.5) * 0.05, Math.sin(time * 0.37 + 1) * 0.04, Math.sin(time * 0.43 + 2) * 0.07);
-    const near = sunny.slice(0, TWIGS);
-    const hung = `${Math.round(this.now.side / 10)} ${near.map((gap) => gap.z.toFixed(1) + gap.side).join()}`;
-    if (this.twigsHungFor === hung) return;
-    this.twigsHungFor = hung;
-    let leaf = 0;
-    for (const gap of near) {
-      const { side, x, y, z: at, width, height } = gap;
-      const random = new Random(Math.round(at * 100) + sideInShader(side));
-      const way = shaft.way.copy(sunWay).applyQuaternion(line.at(at, spot).turn.invert());
-      // A place in the light on its way to a place in the hole: `u` across it and `v` up it, in halves of its size.
-      const inTheWay = (u: number, v: number, before: number) => {
-        const [across, up] = [(u * width) / 2, (v * height) / 2];
-        return corner.set(x, y, at).add(side === "ahead" ? scratch.set(across, up, 0) : side === 0 ? scratch.set(up, 0, across) : scratch.set(0, up, across)).addScaledVector(way, -before);
-      };
-      const area = width * height;
-      // It hangs into a corner, and leaves the rest of the hole free.
-      const [from, lean] = [random.pick([-1, 1]) * random.range(0.6, 0.95), random.range(-0.3, 0.3)];
-      const size = Math.min(1, Math.sqrt(area) / 1.6);
-      for (let i = 0; i < LEAVES_PER_TWIG * size; i++) {
-        const down = i / LEAVES_PER_TWIG;
-        const place = inTheWay(from + lean * down + random.range(-0.32, 0.32) / size, 1.25 - down * 1.3 + random.range(-0.16, 0.16), 0.75 + random.next() * 0.9);
-        leaves.setMatrixAt(leaf++, leafMatrix.compose(place, leafTurn.setFromEuler(euler.set(random.range(0, 6), random.range(0, 6), random.range(0, 6))), scratch.setScalar(random.range(0.55, 1.5) * size)));
-      }
-    }
-    leaves.count = leaf;
-    leaves.instanceMatrix.needsUpdate = true;
-  }
-
   private useTier(tier: Tier): void {
     if (tier === this.tier) return;
     this.tier = tier;
     const { shadow } = this.sun;
-    this.sun.visible = this.sun.castShadow = this.leaves.visible = tier.shadow !== null;
+    this.sun.visible = this.sun.castShadow = tier.shadow !== null;
     if (tier.shadow) shadow.mapSize.set(...tier.shadow);
     daylightUniforms.uHasSunShadow.value = 0;
     for (const { mesh } of [this.shafts, this.shaftsAroundEye, this.sunlight]) {
@@ -553,11 +547,10 @@ export class Daylight {
 
   dispose(): void {
     for (const shafts of [this.shafts, this.shaftsAroundEye, this.sunlight]) shafts.dispose();
-    for (const mesh of [this.outside, this.leaves]) {
-      mesh.geometry.dispose();
-      (mesh.material as THREE.Material).dispose();
-    }
-    this.leaves.dispose();
+    this.isDisposed = true;
+    this.forest?.dispose();
+    this.outside.geometry.dispose();
+    this.outside.material.dispose();
     this.noise.dispose();
     this.sun.dispose();
     daylightUniforms.uSunShadow.value = null;
@@ -565,6 +558,8 @@ export class Daylight {
   }
 }
 
+/** Nothing grows where it would hang out from under the roof of a tent. */
+const plantable = (openings: readonly Gap[]) => openings.filter(({ isInTent }) => !isInTent);
 const isChapter = (time: DaylightChapter | HourId): time is DaylightChapter => time in PASSAGES;
 function picture(): { value: THREE.Texture | null } {
   return { value: null };
@@ -575,10 +570,10 @@ function panels(uniforms: Record<string, THREE.IUniform>): THREE.Mesh<THREE.Inst
   const geometry = new THREE.InstancedBufferGeometry();
   geometry.index = shape.index;
   geometry.setAttribute("position", shape.getAttribute("position")).setAttribute("aHole", perInstance(4, MOST_PANELS)).setAttribute("aSize", perInstance(3, MOST_PANELS));
-  const mesh = new THREE.Mesh(geometry, new THREE.ShaderMaterial({ vertexShader: OUTSIDE_VERTEX, fragmentShader: OUTSIDE_FRAGMENT, uniforms, defines: { WINDOWS }, side: THREE.DoubleSide }));
+  const mesh = new THREE.Mesh(geometry, belongsOutside(new THREE.ShaderMaterial({ vertexShader: OUTSIDE_VERTEX, fragmentShader: OUTSIDE_FRAGMENT, uniforms, side: THREE.DoubleSide })));
   mesh.frustumCulled = false;
-  // After the walls, which hide nearly all of it.
-  mesh.renderOrder = 9;
+  // After the walls, which hide nearly all of it, and before what stands in front of it.
+  mesh.renderOrder = 7;
   mesh.userData["unbent"] = true;
   return mesh;
 }
@@ -602,7 +597,5 @@ const ORIGIN = new THREE.Vector3();
 const [sunWay, scratch, corner, from] = [new THREE.Vector3(0, -1, 0), new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
 const spot = { position: new THREE.Vector3(), turn: new THREE.Quaternion() };
 const shaft: Shaft = { hole: new THREE.Vector4(), size: new THREE.Vector4(), way: new THREE.Vector3(), light: new THREE.Vector3() };
-const [toLight, fromLight, leafMatrix] = [new THREE.Matrix4(), new THREE.Matrix4(), new THREE.Matrix4()];
+const [toLight, fromLight] = [new THREE.Matrix4(), new THREE.Matrix4()];
 const bounds = new THREE.Box3();
-const leafTurn = new THREE.Quaternion();
-const euler = new THREE.Euler();

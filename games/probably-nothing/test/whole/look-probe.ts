@@ -1,0 +1,435 @@
+// What the checks of looks ask the scene. Opened by ./probe.ts, so nobody who plays has it. It measures what stands there, and
+// goes to a hall as `Ride.skipTo` does. All of it is in line space, where a ride is straight: see src/world/line.ts.
+import * as THREE from "three";
+import { Ride } from "../../src/ride/ride.ts";
+import type { Hands } from "../../src/play/hands.ts";
+import type { Place, Services } from "../../src/services.ts";
+import { HALL_LENGTH } from "../../src/world/hall-light.ts";
+import { line } from "../../src/world/line.ts";
+import type { Lettering } from "./lettering.ts";
+import type { Spot } from "./probe.ts";
+
+/** Something that is wrong with where a thing is. */
+export interface Misplaced {
+  what: "floats" | "is through the wall" | "is through the floor" | "is in the wagon's way" | "is in another thing";
+  /** As far as it has a name, or what is written on it. */
+  thing: string;
+  /** Metres: to the right of the track, above the floor, and into the hall. */
+  at: [x: number, y: number, into: number];
+  size: [x: number, y: number, z: number];
+  /** For something in another thing: which, and how much of it. */
+  how?: string;
+}
+/** A surface with writing on it, as it is in the picture now. */
+export interface Sign {
+  /** The same one from wherever it is seen. */
+  id: string;
+  text: string;
+  /** Its middle in line space. */
+  at: [x: number, y: number, z: number];
+  /** Pixels of the window that its largest letters are high, and its smallest. */
+  largest: number;
+  smallest: number;
+  /** 0 to 1, of its words: outside of the window, and behind something else. */
+  outside: number;
+  covered: number;
+  /** What is in front of it, if something is. */
+  by: string | null;
+  /** Belongs to the wagon, or is held before the eyes. */
+  isAboard: boolean;
+  /** Somebody can lean in to it with a press, and then sees it this much larger. */
+  leans: number;
+  spot: Spot;
+}
+export interface LookProbe {
+  halls(): number;
+  /** To so many halls from the start of a ride, which needn't be a whole number. */
+  goTo(halls: number): void;
+  /** What is wrong with where things are in one hall. The game has to have taken a step there. */
+  misplacedIn(hall: number): Misplaced[];
+  signs(): Sign[];
+  /** What everything that shines gives now, added up: candela of the scene, and what the lens makes of it. */
+  shining(): number;
+}
+declare global {
+  interface Window {
+    wholeLooks?: LookProbe;
+  }
+}
+
+/** Metres along the edge of one of the little cubes that a hall is cut into. A gap has to be wider than one to be seen as one. */
+const CUBE = 0.04;
+const HALL = { side: 4, below: 0.24, high: 5 };
+/** Metres outside of a hall that are looked at too, for what holds on to something there. */
+const MARGIN = 0.6;
+const GRID = { x: Math.ceil((HALL.side * 2) / CUBE), y: Math.ceil((HALL.high + HALL.below) / CUBE), z: Math.ceil((HALL_LENGTH + MARGIN * 2) / CUBE) };
+/** What a wagon takes up on its way, in metres, a hand's breadth inside of its sides. */
+const WAY = { half: 0.72, from: 0.42, to: 1.85 };
+/** Metres. Anything smaller is a crumb. */
+const CRUMB = 0.09;
+/** Metres that a thing may go into a wall or a floor: planks aren't even, and a foot stands firmly. */
+const SINKS_IN = { wall: 0.14, floor: 0.08 };
+/** The share of a thing in another above which it isn't only leaning on it. */
+const IN_ANOTHER = 0.35;
+
+type Drawn = THREE.Mesh<THREE.BufferGeometry, THREE.Material | THREE.Material[]>;
+interface Piece {
+  mesh: Drawn;
+  /** Which of many, or -1. */
+  instance: number;
+  matrix: THREE.Matrix4;
+  box: THREE.Box3;
+  owner: number;
+}
+
+export function openLooks(services: Services, placeNow: () => Place | null): void {
+  const { gfx } = services;
+  const rideNow = (): Ride => {
+    const place = placeNow();
+    if (!(place instanceof Ride)) throw new Error("Only a ride has halls.");
+    return place;
+  };
+  const isShown = (object: THREE.Object3D): boolean => object.visible && (!object.parent || isShown(object.parent));
+  const isIn = (object: THREE.Object3D | null, root: THREE.Object3D): boolean => object !== null && (object === root || isIn(object.parent, root));
+  const isUnbent = (object: THREE.Object3D | null): boolean => object !== null && (object.userData["unbent"] === true || isUnbent(object.parent));
+  const materialsOf = ({ material }: Drawn) => [material].flat();
+  /** Light in the air, glass and shadows painted on a floor aren't things. */
+  const isSolid = (mesh: Drawn) => materialsOf(mesh).some((material) => material.visible && !(material instanceof THREE.ShaderMaterial) && material.blending === THREE.NormalBlending && !(material.transparent && (material.opacity < 0.6 || !material.depthWrite)));
+
+  // ---- Names ----
+
+  const picturesOf = (mesh: Drawn): object[] => [...new Set(materialsOf(mesh).flatMap((material) => ["map", "emissiveMap"].flatMap((name) => (material as unknown as Record<string, THREE.Texture | null | undefined>)[name]?.image ?? [])))];
+  const nameOf = (mesh: Drawn, instance = -1): string => {
+    const names: string[] = [];
+    for (let object: THREE.Object3D | null = mesh; object; object = object.parent) if (object.name) names.push(object.name);
+    const hands = (placeNow() as unknown as { hands?: Hands }).hands as unknown as { states: Map<{ id: string; object: THREE.Object3D }, unknown> } | undefined;
+    const grip = [...(hands?.states.keys() ?? [])].find(({ object }) => isIn(mesh, object));
+    if (grip) names.push(grip.id);
+    const place = placeNow();
+    if (place instanceof Ride && instance >= 0) for (const [kind, { meshes }] of (place.tunnel as unknown as { crowds: Map<string | object, { meshes: object[] }> }).crowds) if (meshes.includes(mesh)) names.push(typeof kind === "string" ? kind : JSON.stringify((kind as { shape?: object }).shape ?? kind).replace(/["{}]/g, "").slice(0, 60));
+    const words = instance < 0 ? picturesOf(mesh).flatMap((picture) => window.wholeLettering(picture).map(({ text }) => text)) : [];
+    if (words.length > 0) names.push(`with "${words.join(" ").slice(0, 50)}"`);
+    const { r, g, b } = (materialsOf(mesh)[0] as THREE.MeshStandardMaterial).color ?? new THREE.Color();
+    if (names.length === 0) names.push(`something without a name (${mesh.geometry.type.replace("Geometry", "").toLowerCase() || "made of pieces"}, ${materialsOf(mesh)[0]!.name || `#${new THREE.Color(r, g, b).getHexString()}`})`);
+    return [...new Set(names)].join(" of ");
+  };
+
+  // ---- Where things are ----
+
+  /** Every single thing that is shown between two places of the line. */
+  function piecesBetween(scene: THREE.Scene, from: number, to: number, without: readonly THREE.Object3D[]): Piece[] {
+    const pieces: Piece[] = [];
+    const visit = (object: THREE.Object3D, owner: number) => {
+      if (!object.visible || without.includes(object) || object.userData["unbent"]) return;
+      const mesh = object as Drawn;
+      if (mesh.isMesh && isSolid(mesh)) {
+        mesh.updateWorldMatrix(true, false);
+        mesh.geometry.boundingBox ?? mesh.geometry.computeBoundingBox();
+        const many = object as THREE.InstancedMesh;
+        for (let i = 0; i < (many.isInstancedMesh ? many.count : 1); i++) {
+          const matrix = mesh.matrixWorld.clone();
+          if (many.isInstancedMesh) matrix.multiply(instanceAt(many, i));
+          const box = mesh.geometry.boundingBox!.clone().applyMatrix4(matrix);
+          if (box.isEmpty() || box.max.z < to || box.min.z > from) continue;
+          pieces.push({ mesh, instance: many.isInstancedMesh ? i : -1, matrix, box, owner: many.isInstancedMesh ? -1 : owner });
+        }
+      }
+      for (const child of object.children) visit(child, owner);
+    };
+    for (const [owner, child] of scene.children.entries()) visit(child, owner);
+    return pieces;
+  }
+  const instanceAt = (mesh: THREE.InstancedMesh, i: number): THREE.Matrix4 => {
+    const matrix = new THREE.Matrix4();
+    mesh.getMatrixAt(i, matrix);
+    return matrix;
+  };
+  /** Points all over a thing, no further apart than a cube is wide. */
+  function forEachPoint({ mesh, matrix }: Piece, visit: (x: number, y: number, z: number) => void): void {
+    const position = mesh.geometry.getAttribute("position");
+    const { index, drawRange } = mesh.geometry;
+    const [a, b, c] = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+    const end = Math.min(index?.count ?? position.count, drawRange.start + drawRange.count);
+    for (let i = drawRange.start; i + 2 < end; i += 3) {
+      for (const [corner, at] of [a, b, c].entries()) at.fromBufferAttribute(position, index ? index.getX(i + corner) : i + corner).applyMatrix4(matrix);
+      const steps = Math.min(400, Math.ceil(Math.max(a.distanceTo(b), b.distanceTo(c), c.distanceTo(a)) / (CUBE * 0.7)));
+      for (let u = 0; u <= steps; u++) for (let v = 0; v <= steps - u; v++) {
+        const [s, t] = steps === 0 ? [0, 0] : [u / steps, v / steps];
+        visit(a.x + (b.x - a.x) * s + (c.x - a.x) * t, a.y + (b.y - a.y) * s + (c.y - a.y) * t, a.z + (b.z - a.z) * s + (c.z - a.z) * t);
+      }
+    }
+  }
+
+  /** 0 is empty. Else one more than the piece that is there. */
+  let cubes: Uint16Array | null = null;
+  function misplacedIn(hall: number): Misplaced[] {
+    const ride = rideNow();
+    const { scene, tunnel, cart } = ride;
+    const start = -hall * HALL_LENGTH;
+    const wall = tunnel.style.wall;
+    const own = [cart.group, services.cueCard.group];
+    const pieces = piecesBetween(scene, start + MARGIN, start - HALL_LENGTH - MARGIN, own);
+    cubes ??= new Uint16Array(GRID.x * GRID.y * GRID.z);
+    cubes.fill(0);
+    const cubeAt = (x: number, y: number, z: number): number => {
+      const [i, j, k] = [Math.floor((x + HALL.side) / CUBE), Math.floor((y + HALL.below) / CUBE), Math.floor((start + MARGIN - z) / CUBE)];
+      return i < 0 || j < 0 || k < 0 || i >= GRID.x || j >= GRID.y || k >= GRID.z ? -1 : (k * GRID.y + j) * GRID.x + i;
+    };
+    const placeOf = (cube: number): [number, number, number] => {
+      const i = cube % GRID.x;
+      const j = Math.floor(cube / GRID.x) % GRID.y;
+      return [(i + 0.5) * CUBE - HALL.side, (j + 0.5) * CUBE - HALL.below, Math.floor(cube / GRID.x / GRID.y) * CUBE + CUBE / 2 - MARGIN];
+    };
+    const isBuilt = ({ mesh }: Piece) => isIn(mesh, tunnel.group);
+    const wrong: Misplaced[] = [];
+    const holds: number[] = [];
+    /** Of what isn't the hall itself: which cubes each thing is in. */
+    const things = new Map<number, Set<number>>();
+    const openings = tunnel.openings.filter((hole) => hole.hall === hall);
+    for (const [index, piece] of pieces.entries()) {
+      const counts = { all: 0, behindWall: 0, underFloor: 0 };
+      const reach = { out: 0, down: 0 };
+      const isOfHall = isBuilt(piece);
+      const mine = isOfHall ? null : (things.get(piece.owner) ?? things.set(piece.owner, new Set()).get(piece.owner)!);
+      forEachPoint(piece, (x, y, z) => {
+        counts.all++;
+        if (Math.abs(x) > wall + SINKS_IN.wall && !openings.some((hole) => Math.abs(hole.z - z) < hole.width / 2 && Math.abs(hole.y - y) < hole.height / 2)) {
+          counts.behindWall++;
+          reach.out = Math.max(reach.out, Math.abs(x) - wall);
+        }
+        if (y < -SINKS_IN.floor) {
+          counts.underFloor++;
+          reach.down = Math.max(reach.down, -y);
+        }
+        const cube = cubeAt(x, y, z);
+        if (cube < 0) return;
+        mine?.add(cube);
+        if (cubes![cube] !== 0) return;
+        cubes![cube] = index + 1;
+        // The floor, the walls and the roof hold everything else.
+        if (isOfHall && (y < CUBE || Math.abs(x) > wall - CUBE || y > 3.9)) holds.push(cube);
+      });
+      const share = (count: number) => count / Math.max(1, counts.all);
+      const { box } = piece;
+      const middle = box.getCenter(new THREE.Vector3());
+      if (isOfHall || middle.z > start || middle.z < start - HALL_LENGTH || ride.tunnel.halls[hall]!.open) continue;
+      const about = { thing: nameOf(piece.mesh, piece.instance), at: [middle.x, middle.y, start - middle.z] as Misplaced["at"], size: box.getSize(new THREE.Vector3()).toArray() as Misplaced["size"] };
+      if (share(counts.behindWall) > 0.03 && share(counts.behindWall) < 0.97) wrong.push({ what: "is through the wall", ...about, how: `${Math.round(share(counts.behindWall) * 100)}% of it is up to ${reach.out.toFixed(2)} m behind it` });
+      if (share(counts.underFloor) > 0.05) wrong.push({ what: "is through the floor", ...about, how: `${Math.round(share(counts.underFloor) * 100)}% of it is up to ${reach.down.toFixed(2)} m under it` });
+    }
+
+    // Whatever is reached from the hall over cubes that touch each other is held by something.
+    const seen = new Uint8Array(cubes.length);
+    const spread = (from: number[]): number[] => {
+      for (const cube of from) seen[cube] = 1;
+      for (let next = 0; next < from.length; next++) {
+        const cube = from[next]!;
+        const i = cube % GRID.x;
+        const j = Math.floor(cube / GRID.x) % GRID.y;
+        const k = Math.floor(cube / GRID.x / GRID.y);
+        for (let dk = -1; dk <= 1; dk++) for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
+          if (i + di < 0 || j + dj < 0 || k + dk < 0 || i + di >= GRID.x || j + dj >= GRID.y || k + dk >= GRID.z) continue;
+          const other = ((k + dk) * GRID.y + j + dj) * GRID.x + i + di;
+          if (cubes![other] === 0 || seen[other]) continue;
+          seen[other] = 1;
+          from.push(other);
+        }
+      }
+      return from;
+    };
+    const describe = (part: number[]): Omit<Misplaced, "what"> & { reach: number } => {
+      const box = new THREE.Box3();
+      const owners = new Map<number, number>();
+      for (const cube of part) {
+        box.expandByPoint(new THREE.Vector3(...placeOf(cube)));
+        owners.set(cubes![cube]!, (owners.get(cubes![cube]!) ?? 0) + 1);
+      }
+      const [most] = [...owners].sort((a, b) => b[1] - a[1])[0]!;
+      const { mesh, instance } = pieces[most - 1]!;
+      const size = box.getSize(new THREE.Vector3()).addScalar(CUBE);
+      return { thing: nameOf(mesh, instance), at: box.getCenter(new THREE.Vector3()).toArray() as Misplaced["at"], size: size.toArray() as Misplaced["size"], reach: size.length() };
+    };
+    const isHere = ({ at: [, , into] }: Pick<Misplaced, "at">) => into >= 0 && into < HALL_LENGTH;
+    spread(holds);
+    for (let cube = 0; cube < cubes.length; cube++) {
+      if (cubes[cube] === 0 || seen[cube]) continue;
+      const { reach, ...about } = describe(spread([cube]));
+      if (reach > CRUMB * Math.sqrt(3) && isHere(about)) wrong.push({ what: "floats", ...about });
+    }
+
+    seen.fill(1);
+    for (let cube = 0; cube < cubes.length; cube++) {
+      const [x, y] = placeOf(cube);
+      if (cubes[cube] !== 0 && Math.abs(x) < WAY.half && y > WAY.from && y < WAY.to) seen[cube] = 0;
+    }
+    for (let cube = 0; cube < cubes.length; cube++) {
+      if (cubes[cube] === 0 || seen[cube]) continue;
+      const { reach, ...about } = describe(spread([cube]));
+      if (reach > CRUMB * Math.sqrt(3) && isHere(about)) wrong.push({ what: "is in the wagon's way", ...about });
+    }
+
+    const all = [...things].filter(([, { size }]) => size > 20);
+    for (const [i, [owner, one]] of all.entries()) for (const [other, another] of all.slice(i + 1)) {
+      const [small, large] = one.size < another.size ? [one, another] : [another, one];
+      let both = 0;
+      for (const cube of small) if (large.has(cube)) both++;
+      if (both / small.size < IN_ANOTHER) continue;
+      const nameFor = (which: number) => nameOf(pieces.find((piece) => piece.owner === which)!.mesh);
+      const [inside, around] = one.size < another.size ? [owner, other] : [other, owner];
+      const { reach: _, ...about } = describe([...small].filter((cube) => cubes![cube] !== 0));
+      if (isHere(about)) wrong.push({ what: "is in another thing", ...about, thing: nameFor(inside), how: `${Math.round((both / small.size) * 100)}% of it is in "${nameFor(around)}"` });
+    }
+    const rounded = (values: readonly number[]) => values.map((value) => Math.round(value * 100) / 100) as [number, number, number];
+    return wrong.map((one) => ({ ...one, at: rounded(one.at), size: rounded(one.size) }));
+  }
+
+  // ---- What is written ----
+
+  type Sheet = { triangles: { uv: [number, number][]; at: THREE.Vector3[] }[] };
+  const sheets = new WeakMap<THREE.BufferGeometry, Sheet>();
+  function sheetOf(geometry: THREE.BufferGeometry): Sheet {
+    let sheet = sheets.get(geometry);
+    if (!sheet) {
+      const [position, uv, { index }] = [geometry.getAttribute("position"), geometry.getAttribute("uv"), geometry];
+      const triangles: Sheet["triangles"] = [];
+      for (let i = 0; uv && i + 2 < (index?.count ?? position.count); i += 3) {
+        const corners = [0, 1, 2].map((corner) => (index ? index.getX(i + corner) : i + corner));
+        triangles.push({ uv: corners.map((corner) => [uv.getX(corner), uv.getY(corner)]), at: corners.map((corner) => new THREE.Vector3().fromBufferAttribute(position, corner)) });
+      }
+      sheets.set(geometry, (sheet = { triangles }));
+    }
+    return sheet;
+  }
+  /** Where a place of the picture on a thing is on the thing, and in which of its triangles. A little beside its edge still counts. */
+  function placeOn({ triangles }: Sheet, u: number, v: number): THREE.Vector3 | null {
+    for (const { uv: [a, b, c], at } of triangles) {
+      const area = (b![0] - a![0]) * (c![1] - a![1]) - (c![0] - a![0]) * (b![1] - a![1]);
+      if (Math.abs(area) < 1e-9) continue;
+      const s = ((u - a![0]) * (c![1] - a![1]) - (c![0] - a![0]) * (v - a![1])) / area;
+      const t = ((b![0] - a![0]) * (v - a![1]) - (u - a![0]) * (b![1] - a![1])) / area;
+      if (s < -0.02 || t < -0.02 || s + t > 1.02) continue;
+      return at[0]!.clone().multiplyScalar(1 - s - t).addScaledVector(at[1]!, s).addScaledVector(at[2]!, t);
+    }
+    return null;
+  }
+
+  const ray = new THREE.Raycaster();
+  function signs(): Sign[] {
+    const place = placeNow();
+    if (!place) return [];
+    const { camera } = gfx;
+    const eye = place instanceof Ride ? place.camera.position : camera.position;
+    const readables = [...((place as unknown as { hands?: Hands }).hands?.readables() ?? [])].filter(({ isOutside }) => !isOutside);
+    const solids: Drawn[] = [];
+    const written: { mesh: Drawn; instance: number; matrix: THREE.Matrix4; words: { word: Lettering; at: THREE.Vector3[] }[]; id: string }[] = [];
+    place.scene.traverseVisible((object) => {
+      const mesh = object as Drawn;
+      if (!mesh.isMesh) return;
+      if (isSolid(mesh)) solids.push(mesh);
+      const map = materialsOf(mesh).map((material) => (material as THREE.MeshStandardMaterial).map).find((picture) => picture?.image && window.wholeLettering(picture.image as object).length > 0);
+      if (!map) return;
+      const { width, height } = map.image as HTMLCanvasElement;
+      const lettering = window.wholeLettering(map.image as object);
+      const many = object as THREE.InstancedMesh;
+      const extra = mesh.geometry.getAttribute("aExtra");
+      for (let i = 0; i < (many.isInstancedMesh ? many.count : 1); i++) {
+        // A place in a picture that many share: its corner and its size.
+        const [left, low, wide, high] = extra?.itemSize === 4 ? [0, 1, 2, 3].map((n) => extra.getComponent(i, n)) as [number, number, number, number] : [0, 0, 1, 1];
+        const words = lettering.flatMap((word) => {
+          const at = [...word.corners, [(word.corners[0]![0] + word.corners[2]![0]) / 2, (word.corners[0]![1] + word.corners[2]![1]) / 2] as [number, number]].map(([x, y]) => {
+            const spot = new THREE.Vector2(x / width, map.flipY ? 1 - y / height : y / height);
+            if (map.matrixAutoUpdate) map.updateMatrix();
+            spot.applyMatrix3(map.matrix.clone().invert());
+            const [u, v] = [(spot.x - left) / wide, (spot.y - low) / high];
+            return u < -0.02 || u > 1.02 || v < -0.02 || v > 1.02 ? null : placeOn(sheetOf(mesh.geometry), u, v);
+          });
+          return at[4] && at.every((spot) => spot !== null) ? [{ word, at: at as THREE.Vector3[] }] : [];
+        });
+        if (words.length === 0) continue;
+        const matrix = mesh.matrixWorld.clone();
+        if (many.isInstancedMesh) matrix.multiply(instanceAt(many, i));
+        written.push({ mesh, instance: many.isInstancedMesh ? i : -1, matrix, words, id: "" });
+      }
+    });
+    const { width, height } = services.input.size;
+    const isBent = line.on;
+    const [bent, straight] = [solids.filter((solid) => !isUnbent(solid)), solids.filter(isUnbent)];
+    /** What is nearer to the eye than a place on a sign. What bends with the line is looked for where it was made, and the rest in the world. */
+    const inFrontOf = (point: THREE.Vector3, isInWorld: boolean, sign: Drawn): THREE.Intersection | undefined => {
+      const look = (from: THREE.Vector3, to: THREE.Vector3, among: Drawn[]) => {
+        ray.set(from, to.clone().sub(from).normalize());
+        ray.near = 0.04;
+        ray.far = from.distanceTo(to) - 0.03;
+        return ray.intersectObjects(among.filter((solid) => solid !== sign || (solid as unknown as THREE.InstancedMesh).isInstancedMesh), false)[0];
+      };
+      const [inLine, inWorld] = isInWorld ? [isBent ? line.toLine(point, eye.z) : point, point] : [point, line.toWorld(point)];
+      return look(eye, inLine, bent) ?? look(camera.position, inWorld, straight);
+    };
+    return written.flatMap(({ mesh, matrix, words }): Sign[] => {
+      const unbent = isUnbent(mesh);
+      const toPicture = (at: THREE.Vector3) => (unbent ? at.clone() : line.toWorld(at)).applyMatrix4(camera.matrixWorldInverse);
+      let [letters, outside, covered] = [0, 0, 0];
+      let [largest, smallest] = [0, Infinity];
+      let by: string | null = null;
+      const middle = new THREE.Vector3();
+      const spot = { x: 0, y: 0 };
+      for (const { word, at } of words) {
+        const there = at.map((corner) => corner.clone().applyMatrix4(matrix));
+        const seen = there.map(toPicture);
+        const pixels = seen.map((from) => {
+          const { x, y } = from.clone().applyMatrix4(camera.projectionMatrix);
+          return { x: ((x + 1) / 2) * width, y: ((1 - y) / 2) * height };
+        });
+        const [a, b, , d] = pixels as [Spot, Spot, Spot, Spot, Spot];
+        // From behind it is the wrong way round, or behind the eye.
+        if (seen.some(({ z }) => z > -0.02) || (b.x - a.x) * (d.y - a.y) - (b.y - a.y) * (d.x - a.x) <= 0) return [];
+        const length = word.text.length;
+        letters += length;
+        middle.addScaledVector(there[4]!, length);
+        spot.x += pixels[4]!.x * length;
+        spot.y += pixels[4]!.y * length;
+        const boxHigh = Math.hypot(word.corners[3]![0] - word.corners[0]![0], word.corners[3]![1] - word.corners[0]![1]);
+        // What a letter would measure in the picture, whichever letters there are.
+        const letter = (Math.hypot(d.x - a.x, d.y - a.y) * word.letter) / Math.max(1, boxHigh);
+        [largest, smallest] = [Math.max(largest, letter), Math.min(smallest, letter)];
+        const isOut = pixels.map(({ x, y }) => x < -1 || y < -1 || x > width + 1 || y > height + 1);
+        if (isOut.some(Boolean)) outside += length;
+        else {
+          const across = [0.12, 0.5, 0.88].map((share) => there[0]!.clone().lerp(there[1]!, share).lerp(there[3]!.clone().lerp(there[2]!, share), 0.5));
+          for (const point of across) {
+            const hit = inFrontOf(point, unbent, mesh);
+            if (hit) [covered, by] = [covered + length / 3, nameOf(hit.object as Drawn, hit.instanceId ?? -1)];
+          }
+        }
+      }
+      if (letters === 0) return [];
+      middle.divideScalar(letters);
+      const text = words.map(({ word }) => word.text).join(" ");
+      const leans = readables.some(({ at, radius }) => at.distanceTo(middle) < Math.max(radius, 0.3));
+      const isAboard = unbent || (place instanceof Ride && isIn(mesh, place.cart.group));
+      return [{
+        id: `${text.slice(0, 40)} ${isAboard ? "aboard" : middle.toArray().map((value) => value.toFixed(1)).join(" ")}`, text, at: middle.toArray() as Sign["at"], largest, smallest,
+        outside: outside / letters, covered: covered / letters, by, isAboard,
+        leans: leans ? Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) / Math.tan(THREE.MathUtils.degToRad(LEANING_IN / 2)) : 1,
+        spot: { x: Math.round(spot.x / letters), y: Math.round(spot.y / letters) },
+      }];
+    });
+  }
+
+  window.wholeLooks = {
+    halls: () => rideNow().tunnel.halls.length,
+    goTo: (halls) => rideNow().skipTo(halls),
+    misplacedIn,
+    signs,
+    shining() {
+      let sum = 0;
+      placeNow()?.scene.traverseVisible((object) => {
+        const light = object as THREE.Light;
+        if (light.isLight) sum += light.intensity * (light.color.r * 0.3 + light.color.g * 0.59 + light.color.b * 0.11);
+      });
+      return sum * gfx.exposure;
+    },
+  };
+}
+/** Degrees that are seen while leaning in, as VIEW.leaningIn of src/ride/ride.ts. */
+const LEANING_IN = 34;

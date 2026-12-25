@@ -5,7 +5,7 @@ import { coin } from "./coins.ts";
 import { ball } from "./shapes.ts";
 import { Sight, type SightHost, type Spot, sway } from "./sight.ts";
 
-const RADIUS = 0.36;
+const RADIUS = 0.42;
 /** Seconds from one time that it pulls the blanket up to the next. */
 const EVERY = 6;
 
@@ -29,7 +29,7 @@ export class SleepingCoin extends Sight {
     const breath = sway(time, 3.2);
     const part = time % EVERY;
     const hides = smoothstep(1.6, 2.1, part) * (1 - smoothstep(4.6, 5.6, part));
-    this.sleeper.position.set(0, 0.74 - hides * 0.13 + breath * 0.025, -0.3 + hides * 0.08);
+    this.sleeper.position.set(0, 0.88 - hides * 0.1 + breath * 0.025, -0.3 + hides * 0.08);
     this.sleeper.rotation.set(-0.45 - hides * 0.12, 0, Math.sin(time * 0.9) * 0.04);
     this.blanket.position.set(0, 0.4, 0.2 - hides * 0.08);
     this.blanket.scale.set(1, 1 + breath * 0.18 + hides * 0.1, 1 + hides * 0.12);

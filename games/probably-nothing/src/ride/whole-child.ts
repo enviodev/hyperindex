@@ -667,8 +667,10 @@ function bareFoot(side: 1 | -1): Promise<THREE.Group> {
   for (const [out, size, ahead] of TOES) bench.add("matt", ball(size, side * (0.095 + out) * -1, -0.17 + size * 0.95 + 0.02, ahead, [1, 0.95, 1.05], 8, 6), COLORS.skin);
   return bench.glue();
 }
+/** The same one, with nobody in it. */
+export const emptySock = () => sockFoot(-1, false);
 /** Striped, red at its heel and toe, too long for whoever wears it, and with a hole that something looks out of. */
-function sockFoot(side: 1 | -1): Promise<THREE.Group> {
+function sockFoot(side: 1 | -1, isWorn = true): Promise<THREE.Group> {
   const bench = new Workbench("a sock");
   const [stripes, starts, ends] = [8, -0.12, 0.56];
   const reach = (z: number) => {
@@ -690,7 +692,7 @@ function sockFoot(side: 1 | -1): Promise<THREE.Group> {
   // The hole is over the big toe, which has come up to have a look.
   const [x, y, z] = [side * -0.075, 0.03, 0.44];
   bench.add("matt", plain(new THREE.TorusGeometry(0.074, 0.02, 5, 12).rotateX(-0.75).translate(x, y, z)), COLORS.hole);
-  bench.add("matt", ball(0.07, 0, 0, 0, [1, 0.95, 1.25]).rotateX(-0.6).translate(x, y + 0.02, z + 0.02), COLORS.skin);
+  if (isWorn) bench.add("matt", ball(0.07, 0, 0, 0, [1, 0.95, 1.25]).rotateX(-0.6).translate(x, y + 0.02, z + 0.02), COLORS.skin);
   return bench.glue();
 }
 

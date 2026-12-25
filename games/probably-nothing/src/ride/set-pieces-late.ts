@@ -125,8 +125,6 @@ export class Bank extends Dials {
   }
 }
 
-/** What the computers are painted with, over their own colours. */
-const COATS = ["#ffffff", "#ffb8ae", "#b4ecd2", "#ffd982"].map((color) => new THREE.Color(color));
 /** September 2022. Rows of the computer from the first ride, and then they may all sleep, except for one. */
 export class Rigs implements SetPiece {
   /** The first block without them, 15,537,394. */
@@ -169,7 +167,7 @@ export class Rigs implements SetPiece {
         for (const side of [-1, 1]) {
           const z = -hall * HALL_LENGTH - bayZ(bay);
           const on = !this.off || (hall === Rigs.LEFT_ON && bay === 3 && side === 1);
-          (on ? this.digging : this.asleep).add(at(side * 2.55, 0.02, z, (-side * Math.PI) / 2, 1.35), COATS[(hall + bay + (side > 0 ? 1 : 0)) % COATS.length]);
+          (on ? this.digging : this.asleep).add(at(side * 2.55, 0.02, z, (-side * Math.PI) / 2, 1.35));
         }
       }
     }

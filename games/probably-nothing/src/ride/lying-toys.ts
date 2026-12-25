@@ -70,8 +70,13 @@ export class LyingToy {
   static async load(look: string, ride: Ride): Promise<LyingToy | null> {
     const toy = toyOn(look);
     if (!toy || !("ride" in toy.at) || ride.services.save.data.toys.includes(toy.id)) return null;
-    const [model, stand] = await Promise.all([loadToy(toy.id, ride.services.gfx.reducedMotion), STANDS[toy.at.on].makes(new Workbench(`under the ${toy.id}`)).glue()]);
-    return new LyingToy(ride, toy, toy.at, model, stand);
+    try {
+      const [model, stand] = await Promise.all([loadToy(toy.id, ride.services.gfx.reducedMotion), STANDS[toy.at.on].makes(new Workbench(`under the ${toy.id}`)).glue()]);
+      return new LyingToy(ride, toy, toy.at, model, stand);
+    } catch (error) {
+      console.warn(`The ${toy.id} didn't load. The ride goes on without it.`, error);
+      return null;
+    }
   }
   private constructor(ride: Ride, toy: Toy, { hall, on }: OnTheLine, model: ToyModel, stand: THREE.Group) {
     [this.ride, this.toy, this.model, this.stand] = [ride, toy, model, stand];

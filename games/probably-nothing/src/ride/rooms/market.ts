@@ -1,38 +1,41 @@
 import * as THREE from "three";
 import { clamp, smoothstep } from "../../engine/math.ts";
-import { movingMaterial } from "../../engine/raytrace-surface.ts";
 import { FONTS } from "../../engine/text.ts";
 import { posed } from "../../life/bodies.ts";
+import { crowdOf } from "../../play/machines/sum-checkers.ts";
 import type { Crowd } from "../../world/assets.ts";
 import { Cards } from "../../world/cards.ts";
-import { board, PAINT, plain, put, turned, Workbench } from "../../world/workshop.ts";
-import { colors, People, several } from "./people.ts";
+import { PAINT, plain, put, turned, Workbench } from "../../world/workshop.ts";
+import { colors, keepColors, People, type Person } from "./people.ts";
+import type { RoomHost } from "./room.ts";
 
-// What both market halls have in them: the string with the prices, the same four people, and a gardener.
+// What both market halls have in them: the string with the prices, somebody who takes them to heart, and a gardener.
+// One of each is loaded for both halls, or everything here would be drawn twice as often.
 
 /** Metres into the hall. */
-export const STRING_AT = 9.6;
-export const CROWD_AT = 8.3;
-const GARDENER_AT = 8;
+const STRING_AT = 9.6;
+export const PEOPLE_AT = 8.3;
 /** From the middle of the line. */
-const GARDENER_X = -1.78;
-const PLANT_X = -1.16;
+export const TOY_X = 1.55;
+/** A metre of him, on his feet. The bucket is as large for his head as it is under his feet. */
+export const TOY_SIZE = 1.35;
+export const BUCKET = { tall: 0.5, besideX: 0.8 };
+const GARDENER = { x: -1.8, size: 1.45 };
+const PLANT = { x: -1.2, nearer: 0.55 };
 const STOOL = 0.42;
 
 const PAPER = "#fff6e3";
 const INK = "#3a2f28";
-export const RED_PAINT = new THREE.Color("#e0423a");
-export const GREEN_PAINT = new THREE.Color("#66dc7e");
 const RED_SIGN = "#b3211f";
 const GREEN_SIGN = "#1f7038";
 
 type Way = "level" | "down" | "up";
 /** `way`: an arrow and nothing else. There is no number on any of them. */
-export type Paper = { way: Way } | { words: readonly string[]; paper: string; ink: string };
+type Paper = { way: Way } | { words: readonly string[]; paper: string; ink: string };
 const TICKETS: Record<Way, Paper> = { level: { way: "level" }, down: { way: "down" }, up: { way: "up" } };
 export const A_BIT_RED: Paper = { words: ["A BIT", "RED"], paper: PAPER, ink: RED_SIGN };
-export const ALL_GENIUSES: Paper = { words: ["ALL", "GENIUSES"], paper: PAPER, ink: GREEN_SIGN };
-export const FIRST: Paper = { words: ["1"], paper: PAPER, ink: GREEN_SIGN };
+export const GENIUS: Paper = { words: ["GENIUS"], paper: PAPER, ink: GREEN_SIGN };
+const PAPERS: readonly Paper[] = [...Object.values(TICKETS), A_BIT_RED, GENIUS];
 
 const CARD = { pixels: [384, 320], size: [0.58, 0.483], columns: 3, rows: 2 } as const;
 function drawPaper(context: CanvasRenderingContext2D, paper: Paper, width: number, height: number): void {
@@ -74,121 +77,128 @@ function crash(t: number): number {
 }
 const HANGS: Record<Way, (t: number) => number> = { level: (t) => 2.78 - Math.sin(t * Math.PI) * 0.1, down: crash, up: (t) => crash(1 - t) };
 /** Seconds after the beginning at which a ticket turns, and how long it takes. */
-const TURNS = { first: 0.5, each: 0.28, takes: 0.4 };
+const TURNS = { first: 0.4, each: 0.24, takes: 0.4 };
 /** The string has got to where it goes. */
 const SETTLED = TURNS.first + TICKET_COUNT * TURNS.each + 0.4;
+const turnOf = (ticket: number, since: number): number => clamp((since - TURNS.first - ticket * TURNS.each) / TURNS.takes, 0, 1);
+/** How many tickets have begun to turn. */
+export const turnedBy = (since: number): number => Array.from({ length: TICKET_COUNT }, (_, i) => turnOf(i, since)).filter((share) => share > 0).length;
 
-const CROWD_COLORS = colors(["#e79aa2", "#4a82bd", "#efb52f", "#5fb0a0"]);
-const HEADS = colors(["#ffe2bd", "#f2c08c", "#fff6e6", "#c98d5c"]);
-export const somebody = (i: number) => ({ color: CROWD_COLORS[i]!, wood: HEADS[i]! });
-const GARDENER = { color: new THREE.Color("#4a82bd"), wood: new THREE.Color("#ffe2bd") };
-const STRAW = new THREE.Color("#f0c860");
-const WHITE = new THREE.Color("#fff");
-const WATER = new THREE.Color("#8fd0ee");
-/** Seconds from one time he tips the can to the next. */
-const WATERS_EVERY = 2.6;
+const [TOY_COAT, TOY_HEAD, GARDENER_COAT, GARDENER_HEAD, WATER] = colors(["#ffc62e", "#fff1da", "#4a82bd", "#ffe2bd", "#8fd0ee"]) as [THREE.Color, THREE.Color, THREE.Color, THREE.Color, THREE.Color];
+/** Seconds from one time he tips the can to the next, and until the first drop is on the leaves. */
+const WATERS = { every: 2.6, drips: 0.94 };
+export const hasDripped = (before: number, time: number): boolean => Math.floor((before - WATERS.drips) / WATERS.every) < Math.floor((time - WATERS.drips) / WATERS.every);
+/** The can in the middle of its tipping. */
+export const WATERING = 0.9;
 
-/** The string, and the gardener below it. Neither knows what the other does. */
+type Thing = "string" | "can" | "plant" | "flower" | "drop" | "bucket" | "crown" | "strawHat";
+/** Too small, or too high up, for anybody to miss their shadow. */
+const SHADOWLESS: ReadonlySet<Thing> = new Set(["string", "can", "flower", "drop", "crown", "strawHat"]);
+
+/** Everybody and everything of both days. Whatever a hall has shown last stays, until it shows something else. */
 export class Market {
-  readonly group = new THREE.Group();
-  readonly people: People;
-  readonly papers: Cards<Paper>;
-  private readonly gardener: People;
-  private readonly garden: Record<"can" | "plant" | "leaf" | "drop", Crowd>;
-  private readonly cord: THREE.InstancedMesh;
+  private readonly group = new THREE.Group();
+  private readonly people: People;
+  private readonly things: Record<Thing, Crowd>;
+  private readonly papers = new Cards(CARD, drawPaper);
+  private readonly halls = new Map<number, () => void>();
   private readonly at = new THREE.Matrix4();
   private readonly from = new THREE.Vector3();
   private readonly to = new THREE.Vector3();
-  private readonly shown: readonly Paper[];
-  private time = 0;
 
-  static async load(isPlain: boolean, shown: readonly Paper[]): Promise<Market> {
+  static async load(ride: RoomHost): Promise<Market> {
     await document.fonts.load(`400 40px ${FONTS.hand}`);
-    const own = { inTheirOwnColors: true };
-    const [people, gardener, can, plant, leaf, drop] = await Promise.all([People.load(["cap"], { isPlain }), People.load(["cap"], { isPlain, ...own }), several(wateringCan(), 1, own), several(pottedPlant(), 1, own), several(newLeaf(), 1, own), several(waterDrop(), 4, own)]);
-    return new Market(shown, people, gardener, { can, plant, leaf, drop });
+    const [people, ...crowds] = await Promise.all([
+      People.load([], { isPlain: ride.services.gfx.quality === "low", inTheirOwnColors: true, moveTheirArms: true }),
+      ...Object.entries(SHAPES).map(async ([thing, make]) => {
+        const crowd = crowdOf(await make().glue(), 4);
+        keepColors(crowd.group);
+        for (const mesh of crowd.meshes) mesh.castShadow = !SHADOWLESS.has(thing as Thing);
+        return [thing, crowd] as const;
+      }),
+    ]);
+    const market = new Market(people, Object.fromEntries(crowds) as Record<Thing, Crowd>);
+    ride.scene.add(market.group);
+    return market;
   }
-  private constructor(shown: readonly Paper[], people: People, gardener: People, garden: Market["garden"]) {
-    this.shown = [...Object.values(TICKETS), ...shown];
-    this.people = people;
-    this.gardener = gardener;
-    this.garden = garden;
-    this.papers = new Cards(CARD, drawPaper);
-    this.cord = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.018, 0.018, 1, 7).rotateX(Math.PI / 2), movingMaterial(new THREE.MeshStandardMaterial({ color: INK, roughness: 0.9 })), TICKET_COUNT + 1);
-    this.cord.frustumCulled = false;
-    this.group.add(people.group, gardener.group, this.papers.crowd.group, this.cord, ...Object.values(garden).map(({ group }) => group));
+  private constructor(people: People, things: Record<Thing, Crowd>) {
+    [this.people, this.things] = [people, things];
+    this.group.add(people.group, this.papers.crowd.group, ...Object.values(things).map(({ group }) => group));
   }
-  begin(dt: number): void {
-    this.time += dt;
+  /** `lay` puts down what is in this hall. Null: nothing is. */
+  show(hall: number, lay: (() => void) | null): void {
+    if (lay) this.halls.set(hall, lay);
+    else if (!this.halls.delete(hall)) return;
+    this.group.visible = this.halls.size > 0;
     this.people.begin();
-    this.papers.begin(this.shown);
-  }
-  end(): void {
-    this.people.end();
+    this.papers.begin(PAPERS);
+    for (const crowd of Object.values(this.things)) crowd.begin();
+    for (const layHall of this.halls.values()) layHall();
+    for (const crowd of Object.values(this.things)) crowd.end();
     this.papers.end();
-  }
-  /** Its middle, and its size next to that of a ticket. */
-  sign(paper: Paper, x: number, y: number, z: number, wide: number, high: number, { turn = 0, lean = 0 } = {}): void {
-    this.papers.add(paper, posed(this.at, x, y, z, { turn, lean, size: [wide / CARD.size[0], high / CARD.size[1], 1] }));
+    this.people.end();
   }
 
-  /** `since` it began to go that way, in seconds. Returns how many tickets have turned. */
-  string(z: number, way: Way, since: number): number {
+  /** Its middle, and its size next to that of a ticket. */
+  sign(paper: Paper, x: number, y: number, z: number, wide: number, high: number, lean = 0): void {
+    this.papers.add(paper, posed(this.at, x, y, z, { lean, size: [wide / CARD.size[0], high / CARD.size[1], 1] }));
+  }
+  /** `since` it began to go that way, in seconds. */
+  string(startZ: number, way: Way, since: number): void {
+    const z = startZ - STRING_AT;
     const share = smoothstep(TURNS.first, SETTLED, since);
     const [level, goal] = [HANGS.level, HANGS[way]];
     // It swings after it has got there, less every time.
     const swings = since > 0 ? Math.sin(since * 2.6) * 0.05 * Math.exp(-Math.max(0, since - SETTLED) * 0.7) * share : 0;
     const height = (t: number) => level(t) + (goal(t) - level(t)) * share + swings * Math.sin(t * Math.PI);
-    let turnedOver = 0;
     for (let i = 0; i <= TICKET_COUNT; i++) {
       const [t, next] = [i / (TICKET_COUNT + 1), (i + 1) / (TICKET_COUNT + 1)];
       this.from.set((t * 2 - 1) * (HALF + 0.35), height(t), z);
       this.to.set((next * 2 - 1) * (HALF + 0.35), height(next), z);
-      this.cord.setMatrixAt(i, between(this.at, this.from, this.to));
+      this.things.string.add(between(this.at, this.from, this.to));
       if (i === 0) continue;
-      const flip = clamp((since - TURNS.first - (i - 1) * TURNS.each) / TURNS.takes, 0, 1);
-      if (flip > 0) turnedOver++;
+      const flip = turnOf(i - 1, since);
       const angle = smoothstep(0, 1, flip) * Math.PI;
       // From behind it would be the wrong way round, so what is behind is drawn on the front of it.
       this.papers.add(TICKETS[flip > 0.5 ? way : "level"], posed(this.at, this.from.x, this.from.y - 0.27, z + 0.03, { turn: flip > 0.5 ? angle - Math.PI : angle, lean: Math.sin(i * 2.3) * 0.05 + swings }));
     }
-    this.cord.instanceMatrix.needsUpdate = true;
-    return turnedOver;
   }
 
-  /** He has a plant to look after, whatever the day is like. `leaf` is how much of the new one there is. Returns whether a drop has just fallen. */
-  water(startZ: number, leaf: number, isStill: boolean): boolean {
-    const { gardener, garden } = this;
-    const z = startZ - GARDENER_AT;
-    const moment = isStill ? 0.9 : this.time % WATERS_EVERY;
-    const tips = smoothstep(0.2, 0.6, moment) * (1 - smoothstep(1.7, 2.1, moment));
-    gardener.begin();
-    for (const crowd of Object.values(garden)) crowd.begin();
-    // He faces the plant, and nothing else.
-    const hat = gardener.draw({ x: GARDENER_X, z, size: 1.3, turn: Math.PI / 2 - 0.55, tilt: tips * 0.06, looks: 0.25, nods: 0.12 + tips * 0.1, ...GARDENER });
-    gardener.wear("cap", hat, STRAW);
-    garden.can.add(posed(this.at, GARDENER_X + 0.34, 0.92, z + 0.24, { turn: -0.2, lean: -0.15 - tips * 0.5, size: 1.15 }), WHITE);
-    garden.plant.add(posed(this.at, PLANT_X, 0, z + 0.3), WHITE);
-    if (leaf > 0) garden.leaf.add(posed(this.at, PLANT_X, STOOL + 0.66, z + 0.3, { size: Math.max(0.01, leaf) }), WHITE);
-    for (let i = 0; i < 4; i++) {
-      const falls = (moment - 0.6 - i * 0.3) / 0.34;
-      if (falls > 0 && falls < 1) garden.drop.add(posed(this.at, PLANT_X - 0.1 + falls * 0.06, 0.96 - falls * falls * 0.28, z + 0.27), WATER);
-    }
-    gardener.end();
-    for (const crowd of Object.values(garden)) crowd.end();
-    const hasDripped = moment > 0.94 && this.dripped < 0.94;
-    this.dripped = moment;
-    return hasDripped && !isStill;
+  /** The one who takes it to heart. Returns where his head is, for what goes on it. */
+  toy(how: Omit<Person, "size" | "color" | "wood">): THREE.Matrix4 {
+    return this.people.draw({ ...how, size: TOY_SIZE, color: TOY_COAT, wood: TOY_HEAD });
   }
-  private dripped = 0;
+  /** It is always upside down: its rim is at the origin, and he fits under it. */
+  bucket(matrix: THREE.Matrix4): void {
+    this.things.bucket.add(matrix);
+  }
+  crown(head: THREE.Matrix4, above: number, size: number): void {
+    this.things.crown.add(posed(this.at, 0, above, 0, { size }).premultiply(head));
+  }
+  /** He has a plant to look after, whatever the day is like. `flowers` is how much of each there is, and `size` how much of all of it. */
+  gardener(startZ: number, moment: number, flowers: readonly number[], size = 1): void {
+    const { things } = this;
+    const z = startZ - PEOPLE_AT;
+    const into = moment % WATERS.every;
+    const tips = smoothstep(0.2, 0.6, into) * (1 - smoothstep(1.7, 2.1, into));
+    const k = (GARDENER.size / 1.3) * size;
+    // He faces the plant, and nothing else.
+    const holds = { fore: 1.05 + tips * 0.15, out: -0.2 };
+    const head = this.people.draw({ x: GARDENER.x, z, size: GARDENER.size * size, turn: 0.7, tilt: tips * 0.06, nods: 0.1 + tips * 0.08, arms: [holds, holds], color: GARDENER_COAT, wood: GARDENER_HEAD });
+    things.strawHat.add(head);
+    things.can.add(posed(this.at, GARDENER.x + 0.3 * k, 0.6 * k + tips * 0.1, z + 0.28 * k, { turn: -0.74, lean: -0.1 - tips * 0.5, size: 1.15 * k }));
+    things.plant.add(posed(this.at, PLANT.x, 0, z + PLANT.nearer, { size }));
+    for (const [i, grown] of flowers.entries()) if (grown > 0) things.flower.add(posed(this.at, PLANT.x, (STOOL + (i ? 0.36 : 0.52)) * size, z + PLANT.nearer + 0.01, { lean: i ? -0.85 : 0.12, size: grown * size }));
+    for (let i = 0; i < 4; i++) {
+      const falls = (into - 0.6 - i * 0.3) / 0.34;
+      if (falls > 0 && falls < 1 && size === 1) things.drop.add(posed(this.at, PLANT.x - 0.08 + falls * 0.05, 0.92 - falls * falls * 0.28, z + PLANT.nearer - 0.05), WATER);
+    }
+  }
   dispose(): void {
+    this.group.removeFromParent();
     this.people.dispose();
-    this.gardener.dispose();
     this.papers.dispose();
-    this.cord.dispose();
-    this.cord.geometry.dispose();
-    (this.cord.material as THREE.Material).dispose();
-    for (const crowd of Object.values(this.garden)) crowd.dispose();
+    for (const crowd of Object.values(this.things)) crowd.dispose();
   }
 }
 
@@ -203,50 +213,63 @@ function between(into: THREE.Matrix4, from: THREE.Vector3, to: THREE.Vector3): T
   return into.compose(middle.addVectors(from, to).multiplyScalar(0.5), turn.setFromUnitVectors(ALONG, way.normalize()), size);
 }
 
-/** Its spout points along +x. */
-function wateringCan(): Workbench {
-  const bench = new Workbench("watering can");
-  bench.add("paint", turned(0.12, 0.14, 0.22, 18, 0.03), PAINT.yellow, 0.4);
-  bench.add("paint", put(turned(0.022, 0.032, 0.26, 10), 0.2, 0.05, 0, { lean: -0.95 }), PAINT.yellow, 0.3);
-  bench.add("paint", put(turned(0.055, 0.03, 0.05, 12, 0.01), 0.32, 0.135, 0, { lean: -0.95 }), PAINT.red, 0.2);
-  return bench.add("paint", plain(new THREE.TorusGeometry(0.1, 0.02, 7, 16, Math.PI).translate(0, 0.1, 0)), PAINT.red, 0.2);
-}
-const LEAF = new THREE.SphereGeometry(0.1, 10, 7).scale(1, 0.22, 0.6).translate(0.09, 0, 0);
-/** On a stool, so that he needn't bend. */
-function pottedPlant(): Workbench {
-  const bench = new Workbench("potted plant");
-  bench.add("paint", put(turned(0.2, 0.17, STOOL, 18, 0.03), 0, STOOL / 2, 0), PAINT.cream, 0.5);
-  bench.add("paint", put(turned(0.15, 0.105, 0.2, 18, 0.02), 0, STOOL + 0.1, 0), PAINT.orange, 0.4);
-  bench.add("paint", put(turned(0.165, 0.165, 0.05, 18, 0.015), 0, STOOL + 0.2, 0), PAINT.orange, 0.4);
-  bench.add("paint", put(turned(0.018, 0.024, 0.45, 8), 0, STOOL + 0.43, 0), PAINT.green, 0);
-  for (const [y, turn] of [[0.36, 0.3], [0.45, 3.3]] as const) bench.add("paint", plain(LEAF.clone().rotateZ(0.45).rotateY(turn).translate(0, STOOL + y, 0)), "#7cc06a", 0);
-  return bench;
-}
-/** Straight up. It is the only thing here that goes that way. */
-function newLeaf(): Workbench {
-  const bench = new Workbench("new leaf");
-  for (const side of [-1, 1]) bench.add("paint", plain(LEAF.clone().scale(1.9, 1.9, 1.9).rotateZ(1.05).scale(side, 1, 1)), "#8fdb74", 0);
-  return bench;
-}
-const waterDrop = (): Workbench => new Workbench("water").add("gloss", plain(new THREE.SphereGeometry(0.024, 8, 6).scale(1, 1.4, 1)));
-/** For hiding behind. It is for lemons, and there is room behind it for one. */
-export function crate(): Workbench {
-  const bench = new Workbench("crate");
-  for (let i = 0; i < 3; i++) bench.add("paint", put(board(0.8, 0.15, 0.05, 0.02), 0, 0.1 + i * 0.17, 0.2), PAINT.yellow, 0.6);
-  for (const side of [-1, 1]) bench.add("paint", put(board(0.06, 0.52, 0.42, 0.02), side * 0.38, 0.27, 0), PAINT.orange, 0.5);
-  return bench;
-}
-/** Folded out of paper, five points round. */
-export function paperCrown(): Workbench {
-  const bench = new Workbench("paper crown");
-  bench.add("paint", put(turned(0.2, 0.19, 0.1, 20, 0.012), 0, 0.31, -0.01), PAINT.yellow, 0.2);
-  for (let i = 0; i < 6; i++) {
-    const angle = (i / 6) * Math.PI * 2;
-    bench.add("paint", put(turned(0.002, 0.075, 0.15, 8, 0.001), Math.sin(angle) * 0.15, 0.42, Math.cos(angle) * 0.15 - 0.01), PAINT.yellow, 0.2);
-    bench.add("paint", plain(new THREE.SphereGeometry(0.03, 8, 6).translate(Math.sin(angle) * 0.15, 0.5, Math.cos(angle) * 0.15 - 0.01)), PAINT.red, 0);
-  }
-  return bench;
-}
-/** A step of the podium, a metre high. */
-export const step = (): Workbench => new Workbench("podium").add("paint", put(board(0.36, 1, 0.42, 0.03), 0, 0.5, 0), PAINT.cream, 0.5);
-
+const LEAF = new THREE.SphereGeometry(0.1, 10, 7).scale(1.3, 0.25, 0.75).translate(0.12, 0, 0);
+/** Every one is of paint alone, so that each is drawn in one go. */
+const SHAPES: Record<Thing, () => Workbench> = {
+  /** A metre long. */
+  string: () => new Workbench("price string").add("paint", plain(new THREE.CylinderGeometry(0.018, 0.018, 1, 7).rotateX(Math.PI / 2)), INK, 0),
+  /** Its spout points along +x. */
+  can: () => {
+    const bench = new Workbench("watering can");
+    bench.add("paint", turned(0.12, 0.14, 0.22, 18, 0.03), "#fffaf0", 0.2);
+    bench.add("paint", put(turned(0.022, 0.032, 0.26, 10), 0.2, 0.05, 0, { lean: -0.95 }), "#4fa3e3", 0.2);
+    bench.add("paint", put(turned(0.055, 0.03, 0.05, 12, 0.01), 0.32, 0.135, 0, { lean: -0.95 }), "#4fa3e3", 0.2);
+    return bench.add("paint", plain(new THREE.TorusGeometry(0.1, 0.02, 7, 16, Math.PI).translate(0, 0.1, 0)), "#4fa3e3", 0.2);
+  },
+  /** On a stool, so that he needn't bend. */
+  plant: () => {
+    const bench = new Workbench("potted plant");
+    bench.add("paint", put(turned(0.2, 0.17, STOOL, 18, 0.03), 0, STOOL / 2, 0), PAINT.cream, 0.5);
+    bench.add("paint", put(turned(0.15, 0.105, 0.2, 18, 0.02), 0, STOOL + 0.1, 0), "#7a5aa8", 0.2);
+    bench.add("paint", put(turned(0.165, 0.165, 0.05, 18, 0.015), 0, STOOL + 0.2, 0), "#7a5aa8", 0.2);
+    bench.add("paint", put(turned(0.018, 0.024, 0.36, 8), 0, STOOL + 0.36, 0), PAINT.green, 0);
+    for (const [y, yaw] of [[0.3, 0.5], [0.36, 2.7], [0.42, 4.6]] as const) bench.add("paint", plain(LEAF.clone().rotateZ(0.45).rotateY(yaw).translate(0, STOOL + y, 0)), "#5fae4e", 0);
+    return bench;
+  },
+  /** With its stalk, which begins at the origin. It looks at whoever comes. */
+  flower: () => {
+    const bench = new Workbench("flower");
+    bench.add("paint", put(turned(0.014, 0.018, 0.22, 8), 0, 0.11, 0), PAINT.green, 0);
+    for (let i = 0; i < 6; i++) bench.add("paint", plain(new THREE.SphereGeometry(0.075, 10, 7).scale(1, 0.72, 0.4).translate(0.095, 0, 0).rotateZ((i / 6) * Math.PI * 2).rotateX(-0.25).translate(0, 0.27, 0.01)), "#fffaf0", 0);
+    return bench.add("paint", plain(new THREE.SphereGeometry(0.058, 12, 8).scale(1, 1, 0.7).translate(0, 0.27, 0.035)), PAINT.yellow, 0);
+  },
+  drop: () => new Workbench("water").add("paint", plain(new THREE.SphereGeometry(0.03, 8, 6).scale(1, 1.4, 1)), "#fff", 0),
+  /** Upside down, with its handle lying round the front of it. */
+  bucket: () => {
+    const bench = new Workbench("bucket");
+    const outline = [[0.325, 0.02], [0.268, 0.47], [0, 0.475], [0, 0.5], [0.27, 0.5], [0.292, 0.48], [0.35, 0]] as const;
+    bench.add("paint", plain(new THREE.LatheGeometry(outline.map(([x, y]) => new THREE.Vector2(x, y)).reverse(), 26)), "#4fa3e3", 0);
+    bench.add("paint", plain(new THREE.TorusGeometry(0.345, 0.03, 8, 28).rotateX(Math.PI / 2).translate(0, 0.02, 0)), "#fffaf0", 0);
+    bench.add("paint", put(turned(0.316, 0.329, 0.08, 26, 0.004), 0, 0.24, 0), "#fffaf0", 0);
+    bench.add("paint", plain(new THREE.TorusGeometry(0.37, 0.016, 7, 22, Math.PI).rotateX(Math.PI / 2).scale(1, 1, 1.2).translate(0, 0.03, 0)), "#8a94a8", 0);
+    return bench;
+  },
+  /** Folded out of paper, six points round. */
+  crown: () => {
+    const bench = new Workbench("paper crown");
+    bench.add("paint", put(turned(0.2, 0.19, 0.1, 20, 0.012), 0, 0.31, -0.01), PAINT.yellow, 0);
+    for (let i = 0; i < 6; i++) {
+      const angle = (i / 6) * Math.PI * 2;
+      bench.add("paint", put(turned(0.002, 0.075, 0.15, 8, 0.001), Math.sin(angle) * 0.15, 0.42, Math.cos(angle) * 0.15 - 0.01), PAINT.yellow, 0);
+      bench.add("paint", plain(new THREE.SphereGeometry(0.03, 8, 6).translate(Math.sin(angle) * 0.15, 0.5, Math.cos(angle) * 0.15 - 0.01)), PAINT.red, 0);
+    }
+    return bench;
+  },
+  /** As wide as a gardener's has to be. */
+  strawHat: () => {
+    const bench = new Workbench("straw hat");
+    bench.add("paint", put(turned(0.36, 0.385, 0.03, 26, 0.01), 0, 0.35, -0.03, { tilt: -0.12 }), "#f0c860", 0);
+    bench.add("paint", put(turned(0.19, 0.235, 0.2, 22, 0.05), 0, 0.42, -0.04, { tilt: -0.12 }), "#f0c860", 0);
+    return bench.add("paint", put(turned(0.232, 0.24, 0.055, 22, 0.01), 0, 0.375, -0.035, { tilt: -0.12 }), PAINT.red, 0);
+  },
+};

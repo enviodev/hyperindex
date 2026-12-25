@@ -256,7 +256,7 @@ export class LoadInHand {
     mesh.position.lerpVectors(from.position, to.position, away).y += Math.sin(away * Math.PI) * 0.12;
     mesh.quaternion.slerpQuaternions(from.quaternion, to.quaternion, away);
     mesh.scale.lerpVectors(from.scale, to.scale, away);
-    gfx.focus = ARM;
+    gfx.looksAt = { as: "held", on: this, distance: ARM };
   }
 
   dispose(): void {

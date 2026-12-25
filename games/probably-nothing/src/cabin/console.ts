@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { PageHeldUp } from "../desktop/page-held-up.ts";
 import { layoutOf, makerSpot } from "../desktop/layout.ts";
 import { gridPage, type Page, settingsPage, startAgainPage, type Way } from "../desktop/pages.ts";
+import { SettingsInFront } from "../desktop/page-sheet.ts";
 import { type OnShow, paintOnGlass, paintPage } from "../desktop/picture.ts";
 import { applySettings, type Services } from "../services.ts";
 import { DESKTOP, SETTINGS } from "../story/desktop-words.ts";
@@ -50,6 +51,7 @@ export class Console {
   private readonly events: ConsoleEvents;
   private readonly glass: PageHeldUp;
   private isDrawn = false;
+  private inFront: SettingsInFront | null = null;
   /** The calendar, once it is known where the tape ends. */
   private picker: DayPicker | null = null;
   private problem = "";
@@ -77,6 +79,8 @@ export class Console {
   open(page: PageName, before: PageName | null = null): void {
     this.shown = page;
     this.before = before;
+    this.inFront?.remove();
+    this.inFront = page === "settings" && this.services.input.usesTouch ? new SettingsInFront((size) => this.settingsIn(size), () => this.back()) : null;
     this.isLent = this.isDrawn = false;
     this.problem = "";
     if (page === "day") void this.openCalendar();
@@ -85,7 +89,12 @@ export class Console {
   back(): void {
     if (this.shown === "day" && this.picker?.back()) this.isDrawn = false;
     else if (this.before) this.open(this.before);
-    else this.events.leave();
+    else this.leave(() => this.events.leave());
+  }
+  private leave(go: () => void): void {
+    this.inFront?.remove();
+    this.inFront = null;
+    go();
   }
 
   /** Where the pointer is on the glass, 0 to 1 with y up, or null when it is off it. */
@@ -93,11 +102,18 @@ export class Console {
     return !this.isLent && this.glass.point(uv);
   }
   press(): void {
-    if (this.isLent || !this.glass.press()) return;
+    if (!this.isLent && this.glass.press()) this.pressed();
+  }
+  private pressed(): void {
     this.services.audio.key();
     this.isDrawn = false;
   }
   key(event: KeyboardEvent): void {
+    if (this.isLent) return;
+    if (this.glass.key(event) || (event.key === "Enter" && this.glass.press())) {
+      if (event.key === "Enter") this.pressed();
+      return;
+    }
     if (this.shown !== "day" || !this.picker?.key(event.key)) return;
     this.services.audio.key();
     this.isDrawn = false;
@@ -120,7 +136,7 @@ export class Console {
     if (shown === "phrase") return this.drawPhrase();
     if (shown === "wall") return this.drawWall();
     if (shown === "menu") return this.drawMenu();
-    const page = shown === "settings" ? this.settings : shown === "day" ? this.day : startAgainPage(glass.size, () => this.events.startAgain?.(), () => this.back());
+    const page = shown === "settings" ? this.settingsIn(glass.size) : shown === "day" ? this.day : startAgainPage(glass.size, () => this.events.startAgain?.(), () => this.back());
     glass.draw(page.presses, (context, dots) => paintPage(context, glass.size, page, dots, ROUND_CORNER));
   }
   private drawMenu(): void {
@@ -130,23 +146,24 @@ export class Console {
     const shown = canStartAgain ? layout : { ...layout, again: null };
     glass.draw(
       [
-        { ...layout.start, press: () => events.leave() },
-        { ...layout.settings, press: () => this.open("settings", "menu") },
-        { ...makerSpot(layout), press: () => void window.open("https://envio.dev", "_blank", "noopener") },
-        ...(shown.again ? [{ ...shown.again, press: () => this.open("startAgain", "menu") }] : []),
+        { ...layout.start, name: DESKTOP.goOn, press: () => events.leave() },
+        { ...layout.settings, name: DESKTOP.settings, press: () => this.open("settings", "menu") },
+        { ...makerSpot(layout), name: DESKTOP.maker, press: () => void window.open("https://envio.dev", "_blank", "noopener") },
+        ...(shown.again ? [{ ...shown.again, name: DESKTOP.fromTheStart, press: () => this.open("startAgain", "menu") }] : []),
       ],
       (context, dots) => paintOnGlass(context, shown, FIRST, dots),
     );
   }
-  private get settings(): Page {
+  private settingsIn(size: { width: number; height: number }): Page {
     const { save } = this.services;
     const { goHome } = this.events;
     const goOn: Way = { text: goHome ? SETTINGS.goOn : SETTINGS.back, press: () => this.back() };
-    return settingsPage(this.glass.size, save.data, (change) => {
+    return settingsPage(size, save.data, (change) => {
       Object.assign(save.data, change);
       save.write();
       applySettings(this.services, change);
-    }, goHome ? [goOn, { text: SETTINGS.toTheRoom, press: goHome }] : [goOn], goHome ? SETTINGS.pause : DESKTOP.settings);
+      this.inFront?.draw();
+    }, goHome ? [goOn, { text: SETTINGS.toTheRoom, press: () => this.leave(goHome) }] : [goOn], goHome ? SETTINGS.pause : DESKTOP.settings);
   }
 
   // ---- Another day, for whoever comes home from one ----
@@ -197,7 +214,7 @@ export class Console {
     const type = { x: LEFT, y: 580, width: RIGHT - LEFT, height: 62 };
     const leave = { x: LEFT, y: HEIGHT - 104, width: 330, height: 62 };
     const onGlass = ({ x, y, width, height }: typeof type) => ({ x: (x * WIDE) / WIDTH, y: (y * WIDE) / WIDTH, width: (width * WIDE) / WIDTH, height: (height * WIDE) / WIDTH });
-    this.glass.draw([{ ...onGlass(type), press: () => this.events.typePhrase?.() }, { ...onGlass(leave), press: () => this.back() }], (context) => {
+    this.glass.draw([{ ...onGlass(type), name: "Type them in", press: () => this.events.typePhrase?.() }, { ...onGlass(leave), name: SETTINGS.back, press: () => this.back() }], (context) => {
       context.setTransform(1, 0, 0, 1, 0, 0);
       context.fillStyle = "#0c0906";
       context.fillRect(0, 0, WIDTH, HEIGHT);

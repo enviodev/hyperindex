@@ -121,6 +121,11 @@ export class Raytrace {
     return this.drawn.depthTexture!;
   }
 
+  /** What everything is made of: see raytrace-surface.ts. */
+  get paintTexture(): THREE.Texture {
+    return this.drawn.textures[2]!;
+  }
+
   setSize(width: number, height: number): void {
     this.drawn.setSize(width, height);
     this.combine.uniforms["uInkPixels"]!.value = height / INK_HEIGHT;

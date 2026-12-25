@@ -7,6 +7,7 @@ import { wrap } from "../world/screen.ts";
 import type { Wagon } from "../world/wagon.ts";
 import { readable } from "../world/toys.ts";
 import { board, Label, PAINT, put, scrap, turned, Workbench } from "../world/workshop.ts";
+import { isStill } from "../settings.ts";
 
 const SIZE = { width: 0.42, height: 0.3 };
 const PIXELS = 2000;
@@ -120,6 +121,10 @@ export class Slip {
     box.age = 0;
     this.sounds.strike();
   }
+  /** Where it is, in line space, while there is something on it to read. */
+  get at(): THREE.Vector3 | null {
+    return this.isWanted ? this.paper.getWorldPosition(new THREE.Vector3()) : null;
+  }
   /** Off its peg. `isProud` is with a chord. */
   takeOff(isProud: boolean): void {
     this.isWanted = false;
@@ -152,7 +157,7 @@ export class Slip {
     this.flagUp = approach(this.flagUp, mayLeave ? 1 : 0, 7, dt);
     flag.visible = this.flagUp > 0.02;
     flag.position.set(isNarrow ? FLAG.narrowX : FLAG.x, (isNarrow ? FLAG.narrowY : FLAG.y) - (1 - this.flagUp) * 0.34, FLAG.z).add(this.lever.position);
-    flag.rotation.z = 0.05 + (rollsOnIn < 5 ? Math.sin(this.time * 9) * 0.22 : Math.sin(this.time * 1.4) * 0.02);
+    flag.rotation.z = 0.05 + (isStill() ? 0 : rollsOnIn < 5 ? Math.sin(this.time * 9) * 0.22 : Math.sin(this.time * 1.4) * 0.02);
   }
 
   private draw(): void {

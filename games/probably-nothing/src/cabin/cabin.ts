@@ -8,7 +8,8 @@ import { type WayBack, wayBackTo } from "../collapse/forks.ts";
 import { PackedAway } from "../collapse/packed-away.ts";
 import { type RoomFall, RubberFall, TinFall } from "../collapse/room-falls.ts";
 import type { Marked } from "../collapse/score.ts";
-import { approach, clamp, lerp, smoothstep } from "../engine/math.ts";
+import { type Look, OUTSIDE_AT } from "../engine/gaze.ts";
+import { approach, clamp, lerp } from "../engine/math.ts";
 import { canvasTexture, FONTS, plateTexture } from "../engine/text.ts";
 import { Hands, type Grip, type Socket, type Task } from "../play/hands.ts";
 import type { Place, Services } from "../services.ts";
@@ -194,7 +195,7 @@ const phoneShelf = () => new Workbench("phone-shelf").add("paint", plain(new THR
 const ROOM = new THREE.Box3(new THREE.Vector3(-HALF, 0, BACK), new THREE.Vector3(HALF, CEILING, FRONT));
 const OVER_THE_DESK = ROOM.clone();
 OVER_THE_DESK.min.y = DESK;
-const HOLES = [{ ...WINDOW, z: BACK, side: "ahead", bars: [0, 0] }, { x: TEAR.x, y: CEILING + 0.05, z: TEAR.z, width: TEAR.deep, height: TEAR.along, side: 0, bars: [0, 0] }] as const;
+const HOLES = [{ ...WINDOW, z: BACK, side: "ahead", bars: [0, 0], inside: { ivy: 0.12, floor: false } }, { x: TEAR.x, y: CEILING + 0.05, z: TEAR.z, width: TEAR.deep, height: TEAR.along, side: 0, bars: [0, 0] }] as const;
 /** What time it is outside. The story knows that it never is any other. */
 const HOUR = { ordinary: "afternoon", dark: "longShadows", morning: "morning" } as const satisfies Record<CabinState["mood"], HourId>;
 
@@ -1349,10 +1350,26 @@ export class Cabin implements Place {
     this.lightToy();
     this.lightBlanket();
     hubBounce.follow({ overhead: this.overhead, desk: machine || this.blanket ? this.lampAtRest : this.deskLight, stove: this.fire, window: this.pane, tube: this.tube });
-    // A page that is held at an angle has to be sharp all over.
-    gfx.aperture = furniture.book.isOpen || this.phoneBook?.isOpen || this.reading || this.tinThings?.isHeld || this.cardOpen || machine?.isHeld || this.blanket?.isOpen ? 0.12 : 0.45;
-    gfx.focus = furniture.book.isOpen ? BOOK_DISTANCE : this.phoneBook?.isOpen ? PHONE_BOOK_DISTANCE : this.tinThings?.isHeld ? this.tinThings.distance : this.reading ? NOTE_HOLD.distance : this.cardOpen ? BOOK_DISTANCE : machine?.isHeld ? machine.distance : this.blanket?.isOpen ? this.blanket.distance : this.seated ? this.screen.mesh.getWorldPosition(new THREE.Vector3()).distanceTo(gfx.camera.position) : dark?.isReading ? LIST_IN_VIEW.away : 3;
-    if (this.comingOut) gfx.aperture *= smoothstep(0.6, 1, this.comingOut.share);
+    gfx.looksAt = this.seen;
+  }
+  /** What is held up comes first, then the set, then what the pointer is on. */
+  private get seen(): Look {
+    const { furniture, machine, dark, tinThings, services: { gfx } } = this;
+    const held = (on: string, distance: number): Look => ({ as: "held", on, distance });
+    if (furniture.book.isOpen) return held("book", BOOK_DISTANCE);
+    if (this.phoneBook?.isOpen) return held("phone book", PHONE_BOOK_DISTANCE);
+    if (tinThings?.isHeld) return held("tin", tinThings.distance);
+    if (this.reading) return held("note", NOTE_HOLD.distance);
+    if (this.cardOpen) return held("card", BOOK_DISTANCE);
+    if (machine?.isHeld) return held("machine", machine.distance);
+    if (this.blanket?.isOpen) return held("blanket", this.blanket.distance);
+    // Whoever has just come out of the glass still has their eyes on it.
+    if (this.seated || this.comingOut) return held("set", this.screen.mesh.getWorldPosition(new THREE.Vector3()).distanceTo(gfx.camera.position));
+    if (dark?.isReading) return held("list", LIST_IN_VIEW.away);
+    const { hovered } = this.hands;
+    if (hovered?.id === "window") return { as: "outside", on: hovered, distance: OUTSIDE_AT };
+    if (hovered) return { as: "thing", on: hovered, distance: this.hands.pointOf(hovered).distanceTo(gfx.camera.position) };
+    return { as: "room", on: this, distance: 3 };
   }
 
   /** One lamp goes out, one stove goes on, and then somebody lets the sun in. */

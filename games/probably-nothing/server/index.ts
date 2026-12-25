@@ -11,6 +11,7 @@ import { Forge, LostLineError } from "./forge.ts";
 import { DiskCache, gate } from "./gate.ts";
 import { chainHeight, readBlocks } from "./hypersync.ts";
 import { buildLevel } from "./level.ts";
+import { POLICY } from "./policy.ts";
 import { listTapes } from "./tapes.ts";
 
 const ROOT = resolve(import.meta.dirname, "..");
@@ -201,6 +202,8 @@ const CONTENT_TYPES: Record<string, string> = {
   ".json": "application/json",
   ".svg": "image/svg+xml",
   ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".txt": "text/plain; charset=utf-8",
   ".woff2": "font/woff2",
   ".webp": "image/webp",
   ".mp3": "audio/mpeg",
@@ -215,7 +218,7 @@ function serveBuild(response: ServerResponse, pathname: string): void {
     response.writeHead(404).end("404");
     return;
   }
-  response.writeHead(200, { "content-type": CONTENT_TYPES[extname(file)] ?? "application/octet-stream" });
+  response.writeHead(200, { "content-type": CONTENT_TYPES[extname(file)] ?? "application/octet-stream", ...(file.endsWith(".html") && { "content-security-policy": POLICY }) });
   createReadStream(file).pipe(response);
 }
 

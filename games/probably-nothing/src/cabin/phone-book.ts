@@ -87,7 +87,12 @@ export class PhoneBook {
     else this.close();
     this.isDrawn = false;
   }
-  key({ key, ctrlKey, metaKey }: KeyboardEvent): void {
+  key(event: KeyboardEvent): void {
+    if (this.page.key(event)) {
+      if (event.key === "Enter") this.pressed();
+      return;
+    }
+    const { key, ctrlKey, metaKey } = event;
     if (this.found) return;
     if ((ctrlKey || metaKey) && key.toLowerCase() === "v") return this.paste();
     if (key === "Enter") return void this.lookUp(1, this.address);
@@ -104,11 +109,12 @@ export class PhoneBook {
   /** False: they pressed beside it. */
   press(ray: THREE.Raycaster): boolean {
     if (!ray.intersectObject(this.sheet)[0]) return false;
-    if (this.page.press()) {
-      this.services.audio.key();
-      this.isDrawn = false;
-    }
+    if (this.page.press()) this.pressed();
     return true;
+  }
+  private pressed(): void {
+    this.services.audio.key();
+    this.isDrawn = false;
   }
 
   private paste(): void {

@@ -46,7 +46,7 @@ export const SITUATIONS: readonly Situation[] = [
       { id: "post", does: "Post the paper", isRight: false, then: "The paper comes out at the back as a hat. The duck puts it on and bows." },
       { id: "shut", does: "Shut the window", isRight: true, then: "It shuts. Behind it is only a wall." },
     ],
-    learnt: "Safe things don't ask. Never type them anywhere.",
+    learnt: "Safe things don't ask. Whoever asks is a trick.",
   },
   {
     id: "paper",

@@ -4,7 +4,7 @@ import type { Ride } from "../ride.ts";
 
 /** What a room needs of a ride. */
 export type RoomHost = Pick<Ride, "scene" | "tunnel" | "brakes" | "fast" | "z" | "isNarrow"> & {
-  readonly services: { readonly audio: Pick<Ride["services"]["audio"], "gateMusic" | "tock" | "pop" | "toot" | "creak" | "squeak" | "thump">; readonly talk: { readonly busy: boolean }; readonly gfx: { readonly quality: Ride["services"]["gfx"]["quality"]; readonly reducedMotion: boolean } };
+  readonly services: { readonly audio: Pick<Ride["services"]["audio"], "gateMusic" | "tock" | "pop">; readonly talk: { readonly busy: boolean }; readonly gfx: { readonly quality: Ride["services"]["gfx"]["quality"]; readonly reducedMotion: boolean } };
 };
 
 /** Metres before the hall at which there is something in it, and after its end at which it is forgotten. */
@@ -15,7 +15,7 @@ const JUMP = 6;
 /** The wagon's share of its speed for the rest of the hall. */
 const GOES_ON = 0.6;
 
-/** A hall that breaks the look of its ride on purpose, because that is the joke. There are three of them, and that is all. */
+/** A hall that breaks the look of its ride on purpose, because that is the joke. There are two of them, and that is all. */
 export abstract class Room {
   readonly hall: number;
   protected readonly ride: RoomHost;

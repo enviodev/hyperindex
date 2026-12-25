@@ -124,7 +124,6 @@ const frame = (now: number) => {
   for (let left = dt; left > 1e-6; left -= 1 / 30) step(Math.min(left, 1 / 30));
   draw(dt);
 };
-gfx.aperture = 0.1;
 await gfx.prepare(scene);
 gfx.setScene(scene, 1);
 gfx.cut(1);

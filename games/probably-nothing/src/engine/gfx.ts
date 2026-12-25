@@ -2,8 +2,9 @@ import * as THREE from "three";
 import { FullScreenQuad } from "three/addons/postprocessing/Pass.js";
 import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
 import { Glow } from "./glow.ts";
+import { Gaze, type Look } from "./gaze.ts";
 import { approach } from "./math.ts";
-import { Focus } from "./raytrace-focus.ts";
+import { Focus, type FocusSettings, type Kept } from "./raytrace-focus.ts";
 import { Raytrace, type RaytraceSettings } from "./raytrace.ts";
 import { isStill, type Quality, setStill } from "../settings.ts";
 
@@ -74,21 +75,23 @@ const LENS_SHADER = {
 };
 
 export type { Quality };
-interface Look {
+interface Settings {
   /** Pixels that are drawn, and that are shown, for each one that a page has. */
   pixels: number;
   shown: number;
   shadows: number;
   rays: RaytraceSettings;
-  /** Samples of the blur outside the focus. */
-  focusTaps: number;
+  /** The blur outside the focus. */
+  focus: FocusSettings;
+  /** Whether what is far is a little soft all the time, or only around something that is looked at. */
+  alwaysSoft: boolean;
   /** What spreads the light of what is very bright: a pyramid of blurs, or three small pictures. */
   bloom: "wide" | "cheap";
 }
-const LOOK: Record<Quality, Look> = {
-  low: { pixels: 1, shown: 1.5, shadows: 1024, rays: { rays: 0, raySteps: 0, mirrorSteps: 0, smoothing: 0, samples: 4 }, focusTaps: 8, bloom: "cheap" },
-  medium: { pixels: 1, shown: 2, shadows: 1024, rays: { rays: 2, raySteps: 8, mirrorSteps: 10, smoothing: 3, samples: 4 }, focusTaps: 14, bloom: "wide" },
-  high: { pixels: 1.5, shown: 2, shadows: 2048, rays: { rays: 4, raySteps: 10, mirrorSteps: 18, smoothing: 3, samples: 4 }, focusTaps: 24, bloom: "wide" },
+const LOOK: Record<Quality, Settings> = {
+  low: { pixels: 1, shown: 1.5, shadows: 1024, rays: { rays: 0, raySteps: 0, mirrorSteps: 0, smoothing: 0, samples: 4 }, focus: { smaller: 4, taps: 12 }, alwaysSoft: false, bloom: "cheap" },
+  medium: { pixels: 1, shown: 2, shadows: 1024, rays: { rays: 2, raySteps: 8, mirrorSteps: 10, smoothing: 3, samples: 4 }, focus: { smaller: 2, taps: 22 }, alwaysSoft: true, bloom: "wide" },
+  high: { pixels: 1.5, shown: 2, shadows: 2048, rays: { rays: 4, raySteps: 10, mirrorSteps: 18, smoothing: 3, samples: 4 }, focus: { smaller: 2, taps: 32 }, alwaysSoft: true, bloom: "wide" },
 };
 /** However sharp the screen, more pixels than this don't fit in a frame. A little over 1080p. */
 const MOST_PIXELS = 2.4e6;
@@ -113,11 +116,13 @@ export class Gfx {
   private glow: Glow | null = null;
   private readonly lens = new THREE.ShaderMaterial({ ...LENS_SHADER, depthTest: false, depthWrite: false, toneMapped: false });
   private readonly screen = new FullScreenQuad(this.lens);
-  /** How far away things are sharp, in metres. It gets there in its own time. */
-  focus = 5;
-  private shownFocus = 5;
-  /** How soft the rest gets. 0 has everything sharp. */
-  aperture = 0.45;
+  /** What somebody looks at now, and null while that is nothing in particular. Whoever has the picture says so every frame. */
+  looksAt: Look | null = null;
+  /** Places that are never soft. */
+  kept: readonly Kept[] = [];
+  /** False for a photograph of a model, which is sharp all over. */
+  hasLens = true;
+  private readonly gaze = new Gaze();
   private shake = 0;
   private readonly dipped = { amount: 0, seconds: 0 };
   private fadeGoal = 1;
@@ -127,11 +132,14 @@ export class Gfx {
   quality: Quality = "high";
   private slowFor = 0;
   private autoQuality = true;
+  /** Told when the graphics card has been taken away, with everything on it. */
+  onGone: (() => void) | null = null;
   /** Told when the shadow maps should change size. */
   onQuality: ((shadowSize: number) => void) | null = null;
 
   constructor(canvas: HTMLCanvasElement) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: "high-performance", preserveDrawingBuffer: location.search.includes("capture") });
+    canvas.addEventListener("webglcontextlost", () => this.onGone?.());
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.build();
@@ -161,7 +169,8 @@ export class Gfx {
     this.bloom?.dispose();
     this.glow?.dispose();
     this.rays = new Raytrace(look.rays, this.renderer.extensions.has("EXT_color_buffer_float"));
-    this.blur = new Focus(look.focusTaps);
+    this.blur = new Focus(look.focus);
+    this.gaze.softAtRest = look.alwaysSoft;
     this.bloom = look.bloom === "wide" ? new UnrealBloomPass(new THREE.Vector2(256, 256), 0.06, 0.6, 0.9) : null;
     this.glow = look.bloom === "cheap" ? new Glow(0.9) : null;
     this.lens.uniforms["uGlow"]!.value = this.glow ? 0.16 : 0;
@@ -183,6 +192,8 @@ export class Gfx {
   }
 
   resize(): void {
+    // A frame that isn't shown has no size, and its shape would be no number.
+    if (innerWidth === 0 || innerHeight === 0) return;
     const { pixels, shown } = LOOK[this.quality], most = Math.min(devicePixelRatio, Math.sqrt(MOST_PIXELS / Math.max(1, innerWidth * innerHeight)));
     this.renderer.setPixelRatio(Math.min(most, shown));
     this.renderer.setSize(innerWidth, innerHeight, false);
@@ -203,6 +214,8 @@ export class Gfx {
     const { scene: before } = this;
     this.scene = scene;
     this.draw();
+    // Its shaders too: nothing is soft yet, and the game would stop for a moment the first time that somebody looks at something.
+    this.blur.render(renderer, camera, this.picture, this.rays, { distance: 1, near: 1, far: 1, outside: 1 }, []);
     this.scene = before;
     putBack();
     this.forget();
@@ -210,8 +223,17 @@ export class Gfx {
 
   /** After a jump: the last picture says nothing about the next. */
   forget(): void {
-    this.shownFocus = this.focus;
+    this.gaze.settle();
     this.rays.forget();
+  }
+
+  /** Metres to what is looked at. */
+  get focus(): number {
+    return this.gaze.goal;
+  }
+  /** 0 to 1: how much the eye is on what is outside. */
+  get outside(): number {
+    return this.gaze.outside;
   }
 
   setScene(scene: THREE.Scene, exposure = 1): void {
@@ -253,7 +275,8 @@ export class Gfx {
     const uniforms = this.lens.uniforms;
     this.shake = approach(this.shake, 0, 4, dt);
     this.dipped.seconds += dt;
-    this.shownFocus = approach(this.shownFocus, this.focus, 3, dt);
+    this.gaze.isStill = this.reducedMotion;
+    this.gaze.update(this.looksAt, dt);
     const fade = uniforms["uFade"]!;
     const step = this.fadeRate * dt;
     fade.value += Math.max(-step, Math.min(step, this.fadeGoal - fade.value));
@@ -278,7 +301,7 @@ export class Gfx {
   private draw(): void {
     const { renderer, camera, picture } = this;
     this.rays.render(renderer, this.scene, camera, picture);
-    if (this.aperture > 0 && this.hasSoftBackground) this.blur.render(renderer, camera, picture, this.rays.depthTexture, this.shownFocus, this.aperture);
+    if (this.hasLens && this.hasSoftBackground) this.blur.render(renderer, camera, picture, this.rays, this.gaze, this.kept);
     // It adds itself to the picture. Its other arguments belong to a composer.
     this.bloom?.render(renderer, picture, picture, 0, false);
     if (this.glow) this.lens.uniforms["tGlow"]!.value = this.glow.render(renderer, picture.texture, picture.width, picture.height);

@@ -9,9 +9,9 @@ const wait = (seconds: number) => new Promise<void>((done) => setTimeout(done, s
 /** As big as that of somebody who has a child of that size. */
 const SIZE = 0.36;
 /** The wrist, in the metres of the den: from above, and to within reach of the wagon. */
-const HAND = { above: new THREE.Vector3(1.9, 4.6, -18.6), here: new THREE.Vector3(0.62, 1.32, -16.75), palmUp: Math.PI, slants: 0.42, comesFor: 1.3 } as const;
+const HAND = { above: new THREE.Vector3(2.3, 4.6, -18.6), here: new THREE.Vector3(1, 1.32, -16.75), palmUp: Math.PI, slants: 0.42, comesFor: 1.3 } as const;
 /** Where something lies in it, from the wrist. */
-const IN_PALM = new THREE.Vector3(0, -0.78, 0.75);
+const IN_PALM = new THREE.Vector3(0, -0.78, 1.25);
 const GIVES_FOR = 0.9;
 /** Seconds that a hand is held out for. */
 const PATIENCE = 8;
@@ -48,7 +48,7 @@ export class TorchGoesOver {
     this.palm.position.copy(IN_PALM);
     this.phone = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.07, 1.6), new THREE.MeshBasicMaterial({ color: new THREE.Color(COLD).multiplyScalar(1.5) }));
     this.phone.visible = false;
-    this.phone.position.copy(IN_PALM).setZ(0.95);
+    this.phone.position.copy(IN_PALM);
     hand.object.add(this.palm, this.phone);
     this.group.add(hand.object);
     this.group.visible = false;
@@ -82,7 +82,7 @@ export class TorchGoesOver {
     }
     this.group.visible = this.isWanted = true;
     audio.creak(0.8);
-    ride.glanceAt = this.group.localToWorld(new THREE.Vector3(0.45, 1.35, -16.6));
+    ride.glanceAt = this.group.localToWorld(new THREE.Vector3(0.65, 1.35, -16.6));
     await unless(wait(HAND.comesFor));
     await unless(talk.say(MORNING.torch.came));
     if (!isOver) {
