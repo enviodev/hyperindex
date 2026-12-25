@@ -1,6 +1,5 @@
 import * as THREE from "three";
-import type { ChapterId } from "../../shared/chapters.ts";
-import type { RecordedRun } from "../../shared/recording.ts";
+import { CHAPTERS, type ChapterId } from "../../shared/chapters.ts";
 import { approach, clamp, smoothstep } from "../engine/math.ts";
 import { markMoving, movingMaterial } from "../engine/raytrace-surface.ts";
 import { FONTS } from "../engine/text.ts";
@@ -22,7 +21,6 @@ import { drawSigns, signCell, type SignId, SIGNS } from "./den-signs.ts";
 import type { Ending } from "./endings.ts";
 import { Machine } from "./machine.ts";
 import type { Ride } from "./ride.ts";
-import { whatTheyBuilt } from "./what-they-built.ts";
 
 const wait = (seconds: number) => new Promise<void>((done) => setTimeout(done, seconds * 1000));
 /** How far into the den the line goes. */
@@ -45,8 +43,8 @@ const GIFT = { from: new THREE.Vector3(-0.1, 0.21, -24.2), by: new THREE.Vector3
 const POSTER = { x: 3.4, y: 1.96, z: -0.3, turn: -0.55 } as const;
 /** Too big for anybody, and in front of the window, so that its sign is in the shade. */
 const CHAIR = { x: 1.55, z: -2.7, size: 1.2 } as const;
-/** How near the eye comes to half of the big board, as metres of it that have to fit in the picture. */
-const BOARD_HALF = { width: 1.6, height: 1.62, side: 0.74, up: 0.35 } as const;
+/** How near the eye comes to the big board, as metres that have to fit in the picture. */
+const BOARD_VIEW = { width: 3.2, height: 2.4 } as const;
 const PLAQUE = { x: -3.35, y: 2.16, z: 0, turn: 0.55 } as const;
 
 interface Made {
@@ -58,8 +56,6 @@ interface Made {
   duck: THREE.Group;
   gift: THREE.Group;
   troupe: Troupe;
-  /** What was measured when the indexers were recorded. Without it the board says less. */
-  runs: Record<string, RecordedRun>;
 }
 
 /** The end of the line, some while after sunrise was due. Somebody lives here when they can. */
@@ -77,19 +73,17 @@ export class Outside implements Ending {
   private isHere = false;
   /** What stood where when the lamp last looked. */
   private shadowsOf = -1;
-  /** 0 to 1: how far the driver has got up to read the big board, and which half of it. */
+  /** 0 to 1: how far the driver has got up to read the big board. */
   private near = 0;
-  private half = 1;
   private home: (() => void) | null = null;
 
   static async load(kept: readonly ChapterId[]): Promise<Outside> {
     // Any of the player's own will do. A block is what everybody has.
     const ids = [...new Set<ChapterId>([...kept, "genesis"])].slice(0, 3);
-    const [room, track, front, boards, row, duck, gift, troupe, runs] = await Promise.all([
+    const [room, track, front, boards, row, duck, gift, troupe] = await Promise.all([
       den(), placePart("track"), Outside.front(), Outside.boards(), NextBox.make(ids), place("rubber_duck_toy", { height: 0.62 }), Outside.gift(), DenPeople.load(),
-      fetch("./data/indexers.json").then((answer): Promise<Record<string, RecordedRun>> => answer.json()).catch(() => ({})),
     ]);
-    return new Outside({ room, track, front, boards, row, duck, gift, troupe, runs });
+    return new Outside({ room, track, front, boards, row, duck, gift, troupe });
   }
   /** What the railway comes out of. It says what it is. */
   private static async front(): Promise<THREE.Group> {
@@ -106,12 +100,9 @@ export class Outside implements Ending {
     const group = new THREE.Group();
     const brass = new Label(
       [
-        { text: "IT IS THE YEAR 2140.", size: 122 },
-        { text: "The last bitcoin has been mined. It was a Tuesday. We checked.", size: 72, weight: 500 },
-        { text: "What people chose to share is in here:", size: 72, weight: 500 },
-        { text: "deeds, weddings, weather, the recipe for bread.", size: 72, weight: 500 },
-        { text: "Nobody owns it. You don't have to ask.", size: 72, weight: 500 },
-        { text: "Anybody can read it.", size: 122 },
+        { text: "IT IS THE YEAR 2140.", size: 190 },
+        { text: "Nobody owns it.", size: 190, weight: 500 },
+        { text: "Anybody can read it.", size: 190 },
       ],
       2, 0.977, { background: "#e3bd68", ink: "#241806", border: "#3b290c", wear: 0.1 }, 0.16,
     );
@@ -155,7 +146,7 @@ export class Outside implements Ending {
 
   start(ride: Ride): void {
     const { scene, tunnel } = ride;
-    const { room, track, front, boards, row, duck, gift, troupe, runs } = this.made;
+    const { room, track, front, boards, row, duck, gift, troupe } = this.made;
     const mouth = tunnel.endZ;
     const stop = mouth - INTO;
     room.group.position.z = mouth;
@@ -192,10 +183,10 @@ export class Outside implements Ending {
     this.nextBox.group.position.set(-0.22, 0, stop + 9.4);
     scene.add(boards, duck, this.nextBox.group);
     for (const grip of this.nextBox.grips) ride.hands.add(grip);
-    this.furnish(ride, { mouth, stop, gift, troupe, runs });
+    this.furnish(ride, { mouth, stop, gift, troupe });
   }
   /** Whoever lives here, and what there is to read. */
-  private furnish(ride: Ride, { mouth, stop, gift, troupe, runs }: Pick<Made, "gift" | "troupe" | "runs"> & { mouth: number; stop: number }): void {
+  private furnish(ride: Ride, { mouth, stop, gift, troupe }: Pick<Made, "gift" | "troupe"> & { mouth: number; stop: number }): void {
     const { scene } = ride;
     const { save, audio, gfx } = ride.services;
     const { material, drawings, backs, cards } = drawPages(save.data.cards);
@@ -212,11 +203,10 @@ export class Outside implements Ending {
     ];
     scene.add(Quads.of(quads, material).mesh);
 
-    const signs = drawSigns(whatTheyBuilt(save.data, runs));
+    const signs = drawSigns(CHAPTERS.filter(({ id, question }) => question && save.data.answered.includes(id)).length);
     const sign = (id: SignId, x: number, y: number, z: number, turn: number, up = 0, out = 0) => ({ cell: signCell(id), matrix: posed(new THREE.Matrix4(), x + Math.sin(turn) * out, y + up, stop + 7.2 + z + Math.cos(turn) * out, { turn }).scale(new THREE.Vector3(SIGNS[id].width, SIGNS[id].height, 1)) });
     scene.add(Quads.of([
-      sign("poster", POSTER.x, POSTER.y, POSTER.z, POSTER.turn, 0.35, 0.05),
-      sign("notices", POSTER.x, POSTER.y, POSTER.z, POSTER.turn, -0.79, 0.05),
+      sign("poster", POSTER.x, POSTER.y, POSTER.z, POSTER.turn, 0, 0.05),
       sign("chair", CHAIR.x, 1.4 * CHAIR.size, CHAIR.z - 0.28 * CHAIR.size, 0),
       sign("duck", CHAIR.x, 0.36 * CHAIR.size, CHAIR.z + 0.37 * CHAIR.size, 0),
       sign("asleep", CHAIR.x + 0.36, 1.18 * CHAIR.size, CHAIR.z + 0.1, -0.15),
@@ -235,7 +225,7 @@ export class Outside implements Ending {
 
     // They can be leant in to, like the notes on the way.
     const { readables } = ride.hands;
-    const boards = [...[-1, 1].map((half) => ({ at: this.onBoard(POSTER, half * BOARD_HALF.side, BOARD_HALF.up, stop), radius: 0.7 })), { at: this.onBoard(POSTER, -1, -0.79, stop), radius: 0.42 }, { at: this.onBoard(POSTER, 0, -0.79, stop), radius: 0.42 }, { at: this.onBoard(POSTER, 1, -0.79, stop), radius: 0.42 }, { at: this.onBoard(PLAQUE, 0, 0, stop), radius: 0.7 }];
+    const boards = [{ at: this.onBoard(POSTER, 0, 0, stop), radius: 1.3 }, { at: this.onBoard(PLAQUE, 0, 0, stop), radius: 0.7 }];
     ride.hands.readables = () => (this.isHere ? boards : readables());
   }
   private onBoard({ x, y, z, turn }: { x: number; y: number; z: number; turn: number }, along: number, up: number, stop: number): THREE.Vector3 {
@@ -274,18 +264,16 @@ export class Outside implements Ending {
     if (this.home && input.justPressed("fast")) this.home();
     this.goUpToBoard(ride, dt);
   }
-  /** A small picture has to come closer than leaning in does, or nobody can read a line of code. */
+  /** Closer than leaning in does, until the board fills the picture. */
   private goUpToBoard({ hands, camera, tunnel }: Ride, dt: number): void {
     const { leaningTo } = hands;
-    const at = (half: number) => this.onBoard(POSTER, half * BOARD_HALF.side, BOARD_HALF.up, tunnel.endZ - INTO);
-    const half = leaningTo && this.isHere ? [-1, 1].find((side) => at(side).distanceTo(leaningTo) < 0.1) : undefined;
-    if (half) this.half = half;
-    this.near = approach(this.near, half ? 1 : 0, 4, dt);
+    const at = this.onBoard(POSTER, 0, 0, tunnel.endZ - INTO);
+    this.near = approach(this.near, leaningTo && this.isHere && at.distanceTo(leaningTo) < 0.1 ? 1 : 0, 4, dt);
     if (this.near < 0.002) return;
-    const away = Math.max(BOARD_HALF.height, BOARD_HALF.width / camera.aspect) / 2 / Math.tan(THREE.MathUtils.degToRad(17));
-    const before = at(this.half).add(new THREE.Vector3(Math.sin(POSTER.turn), 0, Math.cos(POSTER.turn)).multiplyScalar(away));
+    const away = Math.max(BOARD_VIEW.height, BOARD_VIEW.width / camera.aspect) / 2 / Math.tan(THREE.MathUtils.degToRad(17));
+    const before = at.clone().add(new THREE.Vector3(Math.sin(POSTER.turn), 0, Math.cos(POSTER.turn)).multiplyScalar(away));
     // Never further off than the seat.
-    if (before.distanceTo(at(this.half)) < camera.position.distanceTo(at(this.half))) camera.position.lerp(before, this.near);
+    if (before.distanceTo(at) < camera.position.distanceTo(at)) camera.position.lerp(before, this.near);
     camera.updateMatrixWorld();
   }
 

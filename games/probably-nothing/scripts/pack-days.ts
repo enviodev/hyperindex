@@ -162,6 +162,9 @@ export function packDays(all: DayTaken[]): Map<string, string> {
     files.set(`${name}.json`, JSON.stringify(month));
   }
   const newest = all.at(-1);
-  if (newest) files.set("calendar.json", JSON.stringify({ from: DAY_ONE, to: newest.day }));
+  if (newest) {
+    const firsts = Object.fromEntries(Object.values(FIRSTS).flatMap((fact) => all.filter(({ day }) => facts.get(day)!.includes(fact)).map(({ day }) => [fact, day])));
+    files.set("calendar.json", JSON.stringify({ from: DAY_ONE, to: newest.day, firsts }));
+  }
   return files;
 }

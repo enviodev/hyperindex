@@ -51,6 +51,10 @@ export const DOOR = {
   playParty: "Come in. Your friend is on the line",
   /** From a card: whoever sent it pressed the wrong thing. */
   playCard: "Come in. Don't touch anything.",
+  /** From a link to today's box. */
+  playToday: "Open today's box",
+  /** Under it, in place of the promise. */
+  todayPromise: "One question, the same for everybody. Three goes.",
   /** From a link to a day: the day goes after it. */
   playDay: "Come in. It's still going on in there:",
   /** The same, when that day isn't on the tape and the one next to it is. */

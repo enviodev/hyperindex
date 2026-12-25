@@ -11,7 +11,7 @@ import { type Notice, Notices } from "./notices.ts";
 
 /** Where everybody stands: three at the front, and three behind them that can see over their heads. */
 const SEATS = [[-0.4, 0.88, 0.14], [0, 0.88, 0.14], [0.4, 0.88, 0.14], [-0.4, 1.26, -0.2], [0, 1.26, -0.2], [0.4, 1.26, -0.2]].map(([x, y, z]) => new THREE.Vector3(x, y, z));
-/** Those who aren't like the others, in the order that a player comes to them. */
+/** Those who aren't like the others. */
 const ODD = [
   { seat: 0, fur: "#9aa3b8", hat: PAINT.blue, size: 1.5 },
   { seat: 2, fur: "#f1e3c8", hat: PAINT.red, size: 1.36 },
@@ -31,15 +31,14 @@ const PRICE: Notice = { lines: [{ text: "SAME ONE,", size: 64 }, { text: "CHEAPE
 const FISH_SIGN: Notice = { ...SIGN, lines: [{ text: "FISH", size: 150 }] };
 const FISH_PRICE: Notice = { ...PRICE, lines: [{ text: "FISH", size: 150 }] };
 
-/** Seconds from the second swap on. */
-const WHEN = { hiccup: 1.0, allHiccup: 1.55, fish: 2.05, allFish: 2.5, everySign: 2.85, wallsGo: 3.25, wallsDown: 3.8, over: 4.35 } as const;
+/** Seconds from the second swap on. They all look at the one that says it for as long as it takes to read. */
+const WHEN = { hiccup: 0.9, allHiccup: 1.45, fish: 2.05, allFish: 2.95, everySign: 3.4, wallsGo: 4.0, wallsDown: 4.55, over: 5.6 } as const;
 /** Seconds between two hops when everybody does as they like, and when nearly everybody does the same. */
 const HOP = { own: 1.3, together: 0.62 };
 const HIC = 0.32;
 
 /** Two odd ones among four of a kind, who check each other's sums. A crate has more of the same kind. */
 export class SumCheckers extends Machine {
-  goes = 0;
   since: number | null = null;
   isOpen = false;
   private readonly copies: Crowd;
@@ -49,10 +48,12 @@ export class SumCheckers extends Machine {
   private readonly spare: THREE.Group;
   private readonly isStill: boolean;
   private time = 0;
+  /** Which of the odd ones are gone, in the order that somebody chose. */
+  private readonly replaced: number[] = [];
   /** Seconds since the last swap. */
   private swapped = 9;
   private spareUp = 1;
-  /** Seconds since the next odd one has made itself known. */
+  /** Seconds since the odd ones have made themselves known. */
   private pointedOut = 9;
   private beat = 0;
 
@@ -73,19 +74,22 @@ export class SumCheckers extends Machine {
     this.group.add(stand, this.copies.group, this.hats.group, this.notices.group);
     this.spare = this.moving(spare);
     for (const small of [spare, this.hats.group, this.notices.group]) small.traverse((part) => void (part.castShadow = false));
-    this.sockets.push(...ODD.map(({ seat }, i): Socket => ({ id: `odd-${i}`, on: this.group, at: SEATS[seat]!.clone(), turn: turned(0, FACING), accepts: () => i === this.goes })));
-    this.grips.push({ id: "same-hamster", on: this.group, object: this.spare, radius: 0.2, enabled: false, verb: "carry", mass: 0.2, sockets: this.sockets, onDrop: (socket) => (socket ? this.swap() : this.pointOut()) });
+    this.sockets.push(...ODD.map(({ seat }, i): Socket => ({ id: `odd-${i}`, on: this.group, at: SEATS[seat]!.clone(), turn: turned(0, FACING), accepts: () => !this.replaced.includes(i) })));
+    this.grips.push({ id: "same-hamster", on: this.group, object: this.spare, radius: 0.2, enabled: false, verb: "carry", mass: 0.2, sockets: this.sockets, onDrop: (socket) => (socket ? this.swap(this.sockets.indexOf(socket)) : this.pointOut()) });
     this.climbOut();
     this.arrange();
   }
 
-  /** Whoever has only touched it, or let it go anywhere, sees whose place it is for. */
+  /** Whoever has only touched it, or let it go anywhere, sees whose places it is for. */
   private pointOut(): void {
     this.pointedOut = 0;
     this.sounds.squeak(1.3);
   }
-  private swap(): void {
-    this.goes++;
+  get goes(): number {
+    return this.replaced.length;
+  }
+  private swap(odd: number): void {
+    this.replaced.push(odd);
     this.swapped = 0;
     this.spareUp = 0;
     this.spare.visible = this.grips[0]!.enabled = false;
@@ -111,7 +115,7 @@ export class SumCheckers extends Machine {
   /** Which of the seats has a copy in it. */
   isCopy(seat: number): boolean {
     const odd = ODD.findIndex((one) => one.seat === seat);
-    return odd < 0 || odd < this.goes;
+    return odd < 0 || this.replaced.includes(odd);
   }
   /** What a seat has worked out. */
   answerOf(seat: number): "4" | "fish" {
@@ -164,7 +168,7 @@ export class SumCheckers extends Machine {
   private hop(seat: number): number {
     const arc = (since: number, seconds: number) => (since > 0 && since < seconds ? Math.sin((since / seconds) * Math.PI) : 0);
     if (this.since !== null && this.since >= WHEN.hiccup - 0.05) return seat === 1 ? Math.max(arc(this.since - WHEN.hiccup, HIC), arc(this.since - WHEN.allHiccup, HIC)) * 1.3 : arc(this.since - WHEN.allHiccup, HIC) * 1.3;
-    if (ODD[this.goes]?.seat === seat && this.pointedOut < 0.9) return Math.abs(Math.sin((this.pointedOut / 0.45) * Math.PI)) * 0.9;
+    if (!this.isCopy(seat) && this.pointedOut < 0.9) return Math.abs(Math.sin((this.pointedOut / 0.45) * Math.PI)) * 0.9;
     if (this.isStill) return 0;
     if (this.goes > 0 && this.isCopy(seat)) return Math.abs(Math.sin((this.swapped / HOP.together) * Math.PI)) * 0.5;
     // To each their own, and most of the time nothing.
@@ -188,13 +192,14 @@ export class SumCheckers extends Machine {
       this.stand({ at, size, fur, hop: this.hop(seat), turn: looks, tilt: nods - down * 1.5, notice: this.answerOf(seat) === "fish" ? FISH : SUM });
       if (!this.isCopy(seat)) this.dress(odd!.hat, at, size, this.hop(seat));
     }
-    for (const [i, { fur, hat, size, seat }] of ODD.slice(0, this.goes).entries()) {
-      const isLast = i === this.goes - 1;
+    for (const i of this.replaced) {
+      const { fur, hat, size, seat } = ODD[i]!;
+      const isLast = i === this.replaced.at(-1);
       const t = isLast ? clamp(this.swapped / 0.5, 0, 1) : 1;
       const at = SEATS[seat]!.clone().lerp(SPARE[i]!, t);
       at.y += Math.sin(t * Math.PI) * 0.35;
       // Only these two haven't changed their minds, and nobody asks them.
-      const shakes = this.isEverywhere ? Math.sin(this.time * 9) * 0.3 : 0;
+      const shakes = this.isEverywhere && !this.isStill ? Math.sin(this.time * 9) * 0.3 : 0;
       this.stand({ at, size, fur, hop: 0, turn: shakes, tilt: 0, notice: SUM });
       this.dress(hat, at, size, 0);
     }

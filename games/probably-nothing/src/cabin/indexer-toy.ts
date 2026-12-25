@@ -4,16 +4,15 @@ import { generateIndexer } from "../../shared/generate.ts";
 import { notesInOne, sayable, STEP_WORDS, TOY_QUESTIONS, type ToyQuestion } from "../../shared/indexer-toy.ts";
 import type { IndexerProgress, IndexerSpec, Measure } from "../../shared/types.ts";
 import { approach, clamp } from "../engine/math.ts";
-import { markMoving } from "../engine/raytrace-surface.ts";
 import { FONTS } from "../engine/text.ts";
 import type { Grip, Socket } from "../play/hands.ts";
-import { Machine, type MachineSounds } from "../play/machines/machine.ts";
+import type { MachineSounds } from "../play/machines/machine.ts";
 import { fill, formatAnswer, wrongLine } from "../story/lines.ts";
 import { STORY } from "../story/script.ts";
 import { byWagon } from "./by-wagon.ts";
-import { NoteFlow } from "./indexer-toy-notes.ts";
-import { BELT, BUCKET, cabinet, chainBlocks, type Choice, contractBlock, DOOR, EYES, eyes, hungryBucket, JAR, jarPiece, littleDoor, moth, noteMeshes, Paper, PIECE, Pictures, sievePiece, silhouette, SOCKETS, TOY, TRAY } from "./indexer-toy-parts.ts";
-import { mostOn, Wheels } from "./indexer-toy-wheels.ts";
+import { BELT, type Choice, contractBlock, DOOR, EYES, JAR, jarPiece, littleDoor, moth, Paper, PIECE, Pictures, sievePiece, SOCKETS, TRAY } from "./indexer-toy-parts.ts";
+import { mostOn } from "./indexer-toy-wheels.ts";
+import { type Body, makeBody, SIGN, WoodenIndexer } from "./wooden-indexer.ts";
 
 /** What the toy needs to see of a run. */
 export interface ToyRun {
@@ -38,8 +37,6 @@ const KEYS = ["contract", "event", "measure"] as const;
 const QUIET = ["peg", "halt", "weekend"];
 /** Where the block that a right answer earns comes down: on the blocks of the belt, before the question. */
 const HEAD = { at: new THREE.Vector3(0, BELT.y + BELT.size, 0.05), falls: 0.55, seconds: 0.42, high: 0.08 };
-/** The question on its sign: its middle, how high that is above its foot, and how far it tips over when it is hit. */
-const SIGN = { y: 0.842, z: -0.018, half: 0.047, tips: -1.5, seconds: 0.3 };
 
 interface Piece {
   grip: Extract<Grip, { verb: "carry" }>;
@@ -72,9 +69,6 @@ const MOST_WRONG = 42;
 const MOST_REFUSED = 16;
 /** Seconds that the only one there is lies on the tray, before it goes in by itself. */
 const ALONE = 0.8;
-const HELD = { distance: 1.16, share: 0.97 };
-/** From its middle to its front, in metres. */
-const FRONT = 0.135;
 /** On the tray, sieves lean back: seen from above, the plate would hide the picture under it. */
 const LEANT_BACK = new THREE.Quaternion().setFromEuler(new THREE.Euler(-0.15, 0, 0));
 const UPRIGHT = new THREE.Quaternion();
@@ -85,27 +79,15 @@ const SHEET = { width: 0.43, height: 0.66 };
  * A toy that is an indexer: blocks go by, a machine is picked, one kind of its notes falls through a sieve, and a
  * jar counts them. Three things to put in, and then it is a real run that pours.
  */
-export class IndexerToy<Run extends ToyRun = ToyRun> extends Machine {
+export class IndexerToy<Run extends ToyRun = ToyRun> extends WoodenIndexer {
   private readonly chapter: Chapter;
   private readonly question: ToyQuestion;
   private readonly events: ToyEvents<Run>;
   private readonly pieces: Piece[];
-  private readonly flow: NoteFlow;
-  private readonly wheels = new Wheels();
   private readonly pictures: Pictures;
-  /** Its outer edge, for whoever wants to light it up from outside. */
-  readonly silhouette = silhouette();
-  private readonly belt: THREE.InstancedMesh;
-  private readonly whites: THREE.Group;
-  private readonly pupils: THREE.Group;
-  private readonly bucket: THREE.Group;
   private readonly door: THREE.Group;
   private readonly moth: THREE.Group;
-  private readonly ask = new Paper(0.375, 0.094, { paper: "#fbf1d4", edge: "#c9a46a" });
-  private readonly lip = new Paper(0.43, 0.036, { paper: "#f3e2bf" });
-  private readonly slip = new Paper(0.42, 0.122, { paper: "#f0ddb3" });
   private readonly sheet = new Paper(SHEET.width, SHEET.height, { paper: "#fdf6e3", edge: "#b98a52" });
-  private readonly isCalm: boolean;
   private phase: "choosing" | "running" | "telling" | "over" = "choosing";
   private picks: Partial<ToyPicks> = {};
   private run: Run | null = null;
@@ -113,11 +95,8 @@ export class IndexerToy<Run extends ToyRun = ToyRun> extends Machine {
   private problem = "";
   private isDisposed = false;
   private isRight = false;
-  private time = 0;
   /** Seconds of this phase. */
   private age = 0;
-  private belted = 0;
-  private beltSpeed = 0.03;
   /** About the pour: */
   private unit = 1;
   private out = 0;
@@ -132,32 +111,22 @@ export class IndexerToy<Run extends ToyRun = ToyRun> extends Machine {
   private shown = 0;
   private written = "";
   private sinceTold = 0;
-  private sinceEaten = 9;
-  private sinceBump = 9;
   private sinceTock = 9;
   private sinceDoorman = 9;
   private doorAt = 0;
   private page = -1;
-  private slipAt = 0;
   private pointed = -1;
   private aloneFor = 0;
   /** What has come down on its head, and since when. */
   private worn: { block: THREE.Object3D; age: number; onLanded: (() => void) | null } | null = null;
-  private readonly glance = new THREE.Vector2();
-  /** Which way the player is, for its eyes, while it stands there. */
-  private readonly player = new THREE.Vector2();
-  /** Where it stands when nobody plays with it, and how far it has been taken from there: 0 to 1. */
-  readonly home = { at: new THREE.Vector3(), turn: new THREE.Quaternion(), size: 0.6 };
-  lifted = 0;
-  isHeld = false;
 
   static async load<Run extends ToyRun>(sounds: MachineSounds, chapter: Chapter, events: ToyEvents<Run>, isCalm = false): Promise<IndexerToy<Run>> {
     const question = TOY_QUESTIONS[chapter.id];
     if (!question || !chapter.question) throw new Error(`There is no toy for ${chapter.id}. Add its question to shared/indexer-toy.ts.`);
     await document.fonts.load(`400 40px ${FONTS.hand}`);
     const kinds = chapter.question.measures.map(({ measure }) => measure.kind);
-    const [still, belt, eye, bucket, door, flying, notes, blocks, sieves, jars] = await Promise.all([
-      cabinet(), chainBlocks(), eyes(), hungryBucket(), littleDoor(), moth(), noteMeshes(110),
+    const [body, door, flying, blocks, sieves, jars] = await Promise.all([
+      makeBody(), littleDoor(), moth(),
       Promise.all(question.blocks.map((block, i) => contractBlock(block, i))),
       Promise.all(question.blocks.flatMap((block, contract) => block.sieves.map(async (word, i) => ({ ...(await sievePiece(word, i)), contract, index: i })))),
       Promise.all(kinds.map((kind) => jarPiece(kind))),
@@ -165,34 +134,21 @@ export class IndexerToy<Run extends ToyRun = ToyRun> extends Machine {
     const made = [
       ...blocks.map((block, index) => ({ ...block, index, step: 0 as Step, contract: index })), ...sieves.map((sieve) => ({ ...sieve, step: 1 as Step })), ...jars.map((jar, index) => ({ ...jar, index, step: 2 as Step, contract: -1 })),
     ];
-    return new IndexerToy(sounds, isCalm, chapter, question, events, { still, belt, eye, bucket, door, flying, notes, made });
+    return new IndexerToy(sounds, isCalm, chapter, question, events, { body, door, flying, made });
   }
   private constructor(
     sounds: MachineSounds, isCalm: boolean, chapter: Chapter, question: ToyQuestion, events: ToyEvents<Run>,
-    parts: { still: THREE.Group; belt: THREE.InstancedMesh; eye: Awaited<ReturnType<typeof eyes>>; bucket: THREE.Group; door: THREE.Group; flying: THREE.Group; notes: THREE.InstancedMesh[]; made: (Choice & { index: number; step: Step; contract: number })[] },
+    parts: { body: Body; door: THREE.Group; flying: THREE.Group; made: (Choice & { index: number; step: Step; contract: number })[] },
   ) {
-    super(sounds);
-    [this.isCalm, this.chapter, this.question, this.events] = [isCalm, chapter, question, events];
-    this.moving(parts.still);
-    this.belt = this.moving(parts.belt);
-    this.whites = this.moving(parts.eye.whites, EYES.x, EYES.y, EYES.z - 0.018);
-    this.pupils = parts.eye.pupils;
-    markMoving(this.pupils);
-    this.whites.add(this.pupils);
-    this.bucket = this.moving(parts.bucket, BUCKET.x, BUCKET.base, BUCKET.z);
+    super(sounds, isCalm, parts.body);
+    [this.chapter, this.question, this.events] = [chapter, question, events];
     this.door = this.moving(parts.door, DOOR.x - DOOR.width / 2, DOOR.y, DOOR.z);
     this.moth = this.moving(parts.flying);
     this.moth.visible = false;
     this.pictures = new Pictures(parts.made.map(({ picture }) => picture));
-    for (const mesh of [...parts.notes, this.wheels.mesh, this.pictures.mesh, this.silhouette]) this.moving(mesh);
-    // They stand right before something: each shadow is another draw call, and nobody would miss these.
-    for (const object of [this.belt, this.whites, this.door, this.moth, this.wheels.mesh, ...parts.notes]) object.traverse((node) => (node.castShadow = false));
-    this.flow = new NoteFlow(parts.notes);
+    this.moving(this.pictures.mesh);
+    for (const object of [this.door, this.moth]) object.traverse((node) => (node.castShadow = false));
     this.flow.onEnd = (ending) => this.end(ending);
-    this.flow.onBump = () => this.sinceBump > 0.12 && this.bump();
-    this.moving(this.ask.mesh, 0, SIGN.y, SIGN.z).rotation.z = 0.006;
-    this.moving(this.lip.mesh, 0, 0.02, 0.1325);
-    this.moving(this.slip.mesh, 0, -0.1, 0.118);
     this.moving(this.sheet.mesh, 0, 0.45, 0.02).visible = false;
     this.ask.write([{ text: question.ask, size: 42 }], 7);
 
@@ -225,48 +181,13 @@ export class IndexerToy<Run extends ToyRun = ToyRun> extends Machine {
     this.offer();
   }
 
-  // ---- Where it is ----
-
-  /**
-   * Holds it up before the player, or lets it stand. Call it every frame, once the camera is where it will be.
-   * `kept` is the share of the picture, from below, that is kept free for whoever speaks.
-   */
-  hold(camera: THREE.PerspectiveCamera, dt: number, kept = 0): void {
-    this.lifted = clamp(this.lifted + (this.isHeld ? dt : -dt) / (this.isCalm ? 0.2 : 0.55), 0, 1);
-    const t = this.lifted * this.lifted * (3 - 2 * this.lifted);
-    // Its front is nearer than its back, and has to fit too.
-    const { distance, share } = HELD;
-    const high = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * share;
-    const front = FRONT * high;
-    // It is held a little further away for the block on its head.
-    const worn = HEAD.high * Math.min(1, (this.worn?.age ?? 0) / HEAD.seconds);
-    const fits = (height: number) => {
-      const size = Math.min((2 * high * (1 - kept) * distance) / (height + front), (high * camera.aspect * distance) / (TOY.width / 2 + front * camera.aspect));
-      return { size, foot: ((height + front) / 2 - front) * size };
-    };
-    const { size } = fits(TOY.height + worn);
-    // Its foot stays where it was, clear of the words.
-    const at = new THREE.Vector3(0, high * kept * distance - fits(TOY.height).foot, -distance).applyQuaternion(camera.quaternion).add(camera.position);
-    const { group, home } = this;
-    group.position.lerpVectors(home.at, at, t).y += Math.sin(t * Math.PI) * 0.12;
-    group.quaternion.slerpQuaternions(home.turn, camera.quaternion, t);
-    group.scale.setScalar(home.size + (size - home.size) * t);
-    group.updateMatrixWorld();
-    const { x, y, z } = group.worldToLocal(camera.position.clone());
-    this.player.set((x - EYES.x) / z, (y - EYES.y) / z).multiplyScalar(1.4).clampLength(0, 1);
-    for (const piece of this.pieces) piece.grip.radius = PIECE.width * 0.52 * group.scale.x;
-    this.grips.at(-1)!.radius = 0.055 * group.scale.x;
+  /** For the block that comes down on its head. */
+  protected override get higher(): number {
+    return HEAD.high * Math.min(1, (this.worn?.age ?? 0) / HEAD.seconds);
   }
-  /** Metres from the eye to its front, for the lens. */
-  get distance(): number {
-    return HELD.distance - 0.08 * this.group.scale.x;
-  }
-  /** How near a piece has to be to its place, in metres. */
-  get catchRadius(): number {
-    return 0.1 * this.group.scale.x;
-  }
-  private get isUp(): boolean {
-    return this.lifted === 1;
+  protected resize(size: number): void {
+    for (const piece of this.pieces) piece.grip.radius = PIECE.width * 0.52 * size;
+    this.grips.at(-1)!.radius = 0.055 * size;
   }
 
   // ---- Choosing ----
@@ -402,15 +323,6 @@ export class IndexerToy<Run extends ToyRun = ToyRun> extends Machine {
     else if (this.phase !== "telling") return this.phase !== "over" && this.isUnder(aim, camera);
     return true;
   }
-  private isUnder({ x, y }: { x: number; y: number }, camera: THREE.PerspectiveCamera): boolean {
-    const pointer = new THREE.Raycaster();
-    pointer.setFromCamera(new THREE.Vector2(x, y), camera);
-    const { ray } = pointer;
-    const from = this.group.worldToLocal(ray.origin.clone());
-    const way = this.group.worldToLocal(ray.at(1, new THREE.Vector3())).sub(from);
-    const at = from.addScaledVector(way, (0.05 - from.z) / way.z);
-    return Math.abs(at.x) < TOY.width / 2 && at.y > 0 && at.y < TOY.height;
-  }
 
   // ---- Running ----
 
@@ -485,10 +397,6 @@ export class IndexerToy<Run extends ToyRun = ToyRun> extends Machine {
       this.wrongOut++;
       this.flow.emit(Math.max(0, kind), "bucket");
     }
-  }
-  private bump(): void {
-    this.sinceBump = 0;
-    this.sounds.impact(0.12, 4);
   }
   private end(ending: "jar" | "bucket" | "refused"): void {
     if (ending === "bucket") {
@@ -678,24 +586,21 @@ export class IndexerToy<Run extends ToyRun = ToyRun> extends Machine {
 
   override update(dt: number): void {
     super.update(dt);
-    this.time += dt;
     this.age = this.phase === "running" ? this.age + dt : this.age;
     this.sinceTold += dt;
-    this.sinceEaten += dt;
-    this.sinceBump += dt;
     this.sinceTock += dt;
     this.sinceDoorman += dt;
     for (const piece of this.pieces) this.pop(piece, dt);
     this.hopInAlone(dt);
-    this.gluePictures();
+    this.pictures.glue(this.group, this.pieces);
     if (this.phase === "running" || (this.phase === "over" && this.run)) this.runOn(dt);
     // Not while it lies on the desk: nobody has read it then.
     if (this.phase === "telling" && !this.hasFailed && this.isUp && this.sinceTold > READ_FOR && this.page < 0) this.again();
     this.flow.update(dt);
     this.wheels.update(dt);
-    this.moveBelt(dt);
+    this.moveBelt(dt, this.phase === "running", this.blocksPerSecond);
     this.moveWorn(dt);
-    this.look(dt);
+    this.look(dt, this.wantedGlance, this.phase === "over" && this.sinceTold < 2.2 && !QUIET.includes(this.chapter.id));
     this.moveRest(dt);
   }
   private hopInAlone(dt: number): void {
@@ -704,17 +609,6 @@ export class IndexerToy<Run extends ToyRun = ToyRun> extends Machine {
     if (offered.length !== 1 || !this.isPieceFree(only!) || only!.heldFor > 0) return;
     this.aloneFor += dt;
     if (this.aloneFor > ALONE) this.goIn(only!);
-  }
-  private gluePictures(): void {
-    const { group, pictures: { mesh } } = this;
-    const from = group.matrixWorld.clone().invert();
-    const at = new THREE.Matrix4();
-    for (const [i, { object, place }] of this.pieces.entries()) {
-      // One in a hand isn't in the group.
-      object.updateWorldMatrix(true, false);
-      mesh.setMatrixAt(i, object.visible ? at.multiplyMatrices(from, object.matrixWorld).multiply(place) : at.makeScale(0, 0, 0));
-    }
-    mesh.instanceMatrix.needsUpdate = true;
   }
   private pop(piece: Piece, dt: number): void {
     const { object } = piece;
@@ -737,26 +631,9 @@ export class IndexerToy<Run extends ToyRun = ToyRun> extends Machine {
       object.rotation.y = this.measure === "unique" ? shake : 0;
     }
   }
-  /** Blocks of the real chain go by: faster, the faster it reads. */
-  private moveBelt(dt: number): void {
-    const isReading = this.phase === "running";
-    const goal = !isReading ? 0.022 : this.isCalm ? 0.07 : Math.min(0.3, 0.05 * Math.log10(Math.max(1, this.blocksPerSecond)));
-    this.beltSpeed = approach(this.beltSpeed, goal, isReading ? 2.4 : 4, dt);
-    const apart = (BELT.half * 2) / BELT.count;
-    this.belted = (this.belted + this.beltSpeed * dt) % apart;
-    const matrix = new THREE.Matrix4();
-    for (let i = 0; i < BELT.count; i++) this.belt.setMatrixAt(i, matrix.makeTranslation(-BELT.half + i * apart + this.belted, BELT.y + 0.001, BELT.z));
-    this.belt.instanceMatrix.needsUpdate = true;
-  }
   private get wantedGlance(): readonly [x: number, y: number] {
     const { phase, time } = this;
-    if (this.lifted < 0.5) return [this.player.x, this.player.y];
-    if (phase === "running") {
-      if (this.isCalm) return [0, 0.7];
-      // Along the line, and back to the start of the next.
-      const line = (time * 1.5) % 1;
-      return [line < 0.82 ? -0.9 + (line / 0.82) * 1.8 : 0.9 - ((line - 0.82) / 0.18) * 1.8, 0.62];
-    }
+    if (phase === "running") return this.readingGlance;
     if (phase === "telling") return this.sinceTold < 1.2 ? [-0.2, -0.9] : [0, 0];
     // Whatever was that?
     if (phase === "over") return this.worn && this.worn.age < 1.6 ? [-0.3, 0.95] : [0, 0.1];
@@ -764,26 +641,9 @@ export class IndexerToy<Run extends ToyRun = ToyRun> extends Machine {
     if (pointed) return [clamp((pointed.at.x - EYES.x) * 5, -1, 1), -0.9];
     return time % 7 < 4.6 ? [-0.35, -0.85] : [0, 0];
   }
-  private look(dt: number): void {
-    const [x, y] = this.wantedGlance;
-    this.glance.set(approach(this.glance.x, x, 13, dt), approach(this.glance.y, y, 13, dt));
-    this.pupils.position.set(this.glance.x * 0.017, this.glance.y * 0.017, 0.0105);
-    const isGlad = this.phase === "over" && this.sinceTold < 2.2 && !QUIET.includes(this.chapter.id);
-    const isBlinking = this.time % 4.3 > 4.18;
-    this.whites.scale.y = approach(this.whites.scale.y, isBlinking ? 0.1 : isGlad ? 0.55 : 1, 30, dt);
-  }
   private moveRest(dt: number): void {
-    const { bucket, moth, isCalm, time } = this;
-    const gulp = isCalm ? 0 : Math.sin(Math.min(1, this.sinceEaten / 0.2) * Math.PI) * 0.09;
-    bucket.scale.set(1 + gulp, 1 - gulp, 1 + gulp);
-    // The paper comes up out of the lip, in front of the tray that is empty now.
-    const isOut = this.phase === "telling" || this.phase === "over" || (this.phase === "running" && this.written !== "");
-    this.slipAt = clamp(this.slipAt + (isOut ? dt : -dt) / 0.45, 0, 1);
-    const { mesh } = this.slip;
-    mesh.visible = this.slipAt > 0;
-    const t = this.slipAt * this.slipAt * (3 - 2 * this.slipAt);
-    mesh.scale.y = Math.max(1e-3, t);
-    mesh.position.y = 0.04 + 0.061 * t;
+    const { moth, isCalm, time } = this;
+    this.swallowAndSay(dt, this.phase === "telling" || this.phase === "over" || (this.phase === "running" && this.written !== ""));
     this.doorAt = approach(this.doorAt, this.page >= 0 ? 1 : 0, 8, dt);
     this.door.rotation.y = -this.doorAt * 1.9;
     this.sheet.mesh.visible = this.doorAt > 0.04;
@@ -804,9 +664,7 @@ export class IndexerToy<Run extends ToyRun = ToyRun> extends Machine {
     if (this.isDisposed) return;
     this.isDisposed = true;
     super.dispose();
-    this.wheels.dispose();
     this.pictures.dispose();
-    (this.silhouette.material as THREE.Material).dispose();
-    for (const paper of [this.ask, this.lip, this.slip, this.sheet]) paper.dispose();
+    this.sheet.dispose();
   }
 }

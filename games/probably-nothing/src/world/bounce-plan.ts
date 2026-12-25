@@ -65,7 +65,7 @@ export const HUB = {
     { size: [2, 0.04, 0.95], middle: [0, 0.77, -0.98], paint: FURNITURE },
     { size: [0.45, 0.7, 0.85], middle: [-0.74, 0.37, -0.98], paint: FURNITURE },
     { size: [0.45, 0.7, 0.85], middle: [0.74, 0.37, -0.98], paint: FURNITURE },
-    { size: [0.66, 0.5, 0.45], middle: [-0.02, 1.04, -1.1], paint: FURNITURE },
+    { size: [0.92, 0.62, 0.45], middle: [0.03, 1.1, -1.15], paint: FURNITURE },
     { size: [0.36, 0.3, 0.26], middle: [-0.7, 0.95, -1.04], turn: 0.42, paint: FURNITURE },
     { size: [0.3, 0.2, 0.25], middle: [0.68, 0.89, -0.85], turn: -0.32, paint: FURNITURE },
     // The telephone, the pegs, the board.

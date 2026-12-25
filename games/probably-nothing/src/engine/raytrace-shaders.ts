@@ -114,7 +114,7 @@ layout(location = 0) out vec4 bouncedOut;
 layout(location = 1) out vec4 mirroredOut;
 in vec2 vUv;
 uniform sampler2D tDepth, tSurface, tRadiance;
-uniform float uFrame, uLastMip, uElsewhere;
+uniform float uFrame;
 ${COMMON}
 const float REACH = 6.0;
 const float MIRROR_REACH = 16.0;
@@ -161,13 +161,13 @@ float border(vec2 uv) {
   return inside.x * inside.y;
 }
 
-vec3 gather(Hit hit, vec3 direction, float spread, vec3 elsewhere) {
+vec3 gather(Hit hit, vec3 direction, float spread) {
   float footprint = hit.travelled * spread / (uLens.y * hit.depth) * float(textureSize(tRadiance, 0).y) * 0.5;
   vec3 light = textureLod(tRadiance, hit.uv, clamp(log2(max(footprint, 1.0)), 0.0, 5.0)).rgb;
   vec3 normal = decodeNormal(textureLod(tSurface, hit.uv, 0.0).xy);
   // The back of a thing is not lit like its front.
   light *= smoothstep(0.25, -0.1, dot(normal, direction));
-  return mix(elsewhere, light, border(hit.uv));
+  return light * border(hit.uv);
 }
 
 void main() {
@@ -184,8 +184,6 @@ void main() {
   vec3 tangent = normalize(cross(up, normal)), bitangent = cross(normal, tangent);
   // Each pixel starts somewhere else in one sequence that fills the hemisphere evenly over time.
   vec3 start = vec3(interleaved(gl_FragCoord.xy), interleaved(gl_FragCoord.yx + 47.3), interleaved(gl_FragCoord.xy * vec2(1.0, -1.0) + 91.7));
-  // The light of the whole view stands in for what no ray can see: what is behind the eye.
-  vec3 elsewhere = textureLod(tRadiance, vec2(0.5), uLastMip).rgb * uElsewhere;
 
   vec4 bounced = vec4(0.0);
   for (int i = 0; i < RAYS; i++) {
@@ -193,10 +191,10 @@ void main() {
     float radius = sqrt(pick.x), angle = pick.y * 6.2831853;
     vec3 direction = normalize(tangent * radius * cos(angle) + bitangent * radius * sin(angle) + normal * sqrt(max(0.0, 1.0 - pick.x)));
     Hit hit = march(origin, direction, REACH, RAY_STEPS, 0.15 + pick.z * 0.85, bias, false);
-    vec3 light = elsewhere;
+    vec3 light = vec3(0.0);
     float open = 1.0;
     if (hit.found) {
-      light = gather(hit, direction, 0.12, elsewhere);
+      light = gather(hit, direction, 0.12);
       open = smoothstep(0.0, OCCLUSION_REACH, hit.travelled);
     }
     bounced += vec4(light * min(1.0, 5.0 / max(luminanceOf(light), 1e-4)), open);
@@ -217,7 +215,7 @@ void main() {
     direction += normal * max(0.0, 0.02 - dot(direction, normal)) * 1.5;
     direction = normalize(direction);
     Hit hit = march(origin, direction, MIRROR_REACH, MIRROR_STEPS, 0.2 + pick.z * 0.8, bias, true);
-    vec3 light = hit.found ? gather(hit, direction, 0.02 + alpha * 0.4, elsewhere) : elsewhere;
+    vec3 light = hit.found ? gather(hit, direction, 0.02 + alpha * 0.4) : vec3(0.0);
     mirroredOut = vec4(light * min(1.0, 5.0 / max(luminanceOf(light), 1e-4)), 1.0);
   }
 }

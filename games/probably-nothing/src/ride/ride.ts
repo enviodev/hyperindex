@@ -437,7 +437,7 @@ export class Ride implements Place {
   }
 
   bark(kind: keyof typeof BARKS, once = true): void {
-    if ((once && this.barked.has(kind)) || this.services.talk.busy || this.isStanding) return;
+    if ((once && this.barked.has(kind)) || this.services.talk.busy || this.isStanding || this.temptations.some(({ isNear }) => isNear)) return;
     this.barked.add(kind);
     const options = BARKS[kind]!;
     void this.services.talk.say([options[Math.floor(Math.random() * options.length)]!]);
@@ -555,7 +555,7 @@ export class Ride implements Place {
     for (const record of this.targets()) {
       if (record.read) continue;
       const ahead = this.z - record.position.z;
-      if (ahead < 0.6 || ahead > REACH) continue;
+      if (ahead < 0.6 || ahead > (this.aboard.oddOne?.reachOf(record.data) ?? REACH)) continue;
       // In the fast gear the lamp takes in the whole hall.
       const light = this.fast ? (ahead < 12 ? 1 : 0) : this.cart.lights(record.position);
       if (light > 0.12) {
@@ -599,6 +599,7 @@ export class Ride implements Place {
     if (isStanding) this.workedAt = this.z;
     this.atWork = approach(this.atWork, this.workedAt - this.z < AT_WORK.metres ? 1 : 0, 4, dt);
     if (!this.staysDark) this.cart.power *= 1 - this.atWork;
+    for (const { torch } of this.temptations) this.cart.power *= torch;
     this.cart.charge.value = this.charge;
     this.joint += this.speed * dt;
     if (this.joint > HALL_LENGTH / 2) {

@@ -21,10 +21,12 @@ export function dayFrom(search: string): string | null {
 export interface Calendar {
   from: string;
   to: string;
+  /** The first day on which each of these was in a box. */
+  firsts: Record<FirstFact, string>;
 }
 export type Miss = "tooEarly" | "tooLate";
 /** A day that isn't there is answered with the one next to it that is, and never without a word. */
-export const nearestOnTape = (asked: string, { from, to }: Calendar): { day: string; miss: Miss | null } => (asked < from ? { day: from, miss: "tooEarly" } : asked > to ? { day: to, miss: "tooLate" } : { day: asked, miss: null });
+export const nearestOnTape = (asked: string, { from, to }: Pick<Calendar, "from" | "to">): { day: string; miss: Miss | null } => (asked < from ? { day: from, miss: "tooEarly" } : asked > to ? { day: to, miss: "tooLate" } : { day: asked, miss: null });
 /** What a friend gets. Anything after the address of the page, such as a lamp, isn't about the day. */
 export const linkToDay = (address: string, day: string): string => `${address.replace(/[?#].*$/, "")}?day=${day}`;
 
@@ -70,6 +72,7 @@ export const FACTS = [
   "kittens", "cats", "empty", "halfEmpty", "slow", "crammed", "dear", "cheap", "oneDoor", "pileUp", "newMachines", "newPictures", "blobs", "steady",
 ] as const;
 export type Fact = (typeof FACTS)[number];
+export type FirstFact = Extract<Fact, `first${string}`>;
 
 /** Numbers of the day, for the notes beside the line. */
 export interface Counted {
@@ -132,9 +135,9 @@ function unpackThing(packed: string, block: number): Target {
   return { kind: LETTERS[letter as Letter], label: label(letter === "l" ? detail : whole), tx: `${block}, number ${Number(index) + 1}` };
 }
 
-/** What Ethereum paid for making a block, before Byzantium, before Constantinople and after. */
-const wages = (block: number): number => (block < 4_370_000 ? 5 : block < 7_280_000 ? 3 : 2);
 const MADE_BY_WORK_UNTIL = 15_537_394;
+/** What Ethereum paid for making a block, before Byzantium, before Constantinople and after. Null once blocks were no longer made by work. */
+export const wagesFor = (block: number): number | null => (block < 4_370_000 ? 5 : block < 7_280_000 ? 3 : block < MADE_BY_WORK_UNTIL ? 2 : null);
 
 export interface AnyDay {
   day: string;
@@ -151,7 +154,8 @@ export function unpackDay(month: PackedMonth, day: string): AnyDay | null {
     time += later;
     const graffiti = month.signatures[signature]!;
     const targets = things ? things.split("|").map((thing) => unpackThing(thing, number)) : [];
-    if (number < MADE_BY_WORK_UNTIL && transactions < 40) targets.unshift({ kind: "reward", label: graffiti ? `Wages, ${wages(number)} ETH. Signed "${graffiti}"` : `Wages for a box: ${wages(number)} ETH`, tx: `${number}` });
+    const wages = wagesFor(number);
+    if (wages !== null && transactions < 40) targets.unshift({ kind: "reward", label: graffiti ? `Wages, ${wages} ETH. Signed "${graffiti}"` : `Wages for a box: ${wages} ETH`, tx: `${number}` });
     const block = { number, hash: `0x${hash}`, time, fullness: percent / 100, baseFee, graffiti, transactions, logs: 0, targets };
     number++;
     return block;

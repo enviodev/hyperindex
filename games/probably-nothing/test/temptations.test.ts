@@ -24,18 +24,23 @@ afterEach(() => vi.unstubAllGlobals());
 async function rideOf(look: "merge" | "letters" | "kitties" | "defi" | "head" | "locks", hall: number) {
   const silent = new Proxy({}, { get: () => () => {} }) as MachineSounds;
   const said: string[] = [];
+  /** Whole metres before the end of the hall. */
+  const told: object[] = [];
+  const ahead = (): number => Math.round(ride.z + (hall + 1) * HALL_LENGTH);
   const speaking: { left: number; done(): void }[] = [];
   const seen: { falling: CardId[]; down: CardId[] } = { falling: [], down: [] };
   const grips: Hands["held"][] = [];
-  const talk = { busy: false, hush() {}, say: (lines: Line[]) => (said.push(...lines.map(([, text]) => text)), new Promise<void>((done) => speaking.push({ left: LINE_SECONDS, done }))) };
+  const talk = { busy: false, hush() {}, say: (lines: Line[]) => (said.push(...lines.map(([, text]) => text)), told.push({ says: ahead() }), new Promise<void>((done) => speaking.push({ left: LINE_SECONDS, done }))) };
   const light = () => new THREE.PointLight();
+  const lamp = new THREE.Group().add(light());
   const ride = {
     scene: new THREE.Scene(), z: -(hall - 3) * HALL_LENGTH, fast: false, brakes: new Map<string, number>(), glanceAt: null, borrowedLights: [light(), light()], quests: { stopAt: null },
-    hands: { held: null, claimed: null, add: (grip: Hands["held"]) => grips.push(grip) },
+    hands: { held: null, claimed: null, stir: () => told.push({ stirs: ahead() }), add: (grip: Hands["held"]) => grips.push(grip) },
     services: { audio: silent, talk, gfx: { reducedMotion: false, camera: { aspect: 16 / 9 }, addShake() {} } },
-    tunnel: { falls: null, makeEverySignSay() {} }, camera: new THREE.PerspectiveCamera(), cart: { body: new THREE.Group(), tip: { forward: 0, left: 0 }, wagon: { lamp: new THREE.Group(), wheels: [new THREE.Group(), new THREE.Group()] } },
+    tunnel: { falls: null, openings: [], makeEverySignSay() {} }, camera: new THREE.PerspectiveCamera(), cart: { body: new THREE.Group(), tip: { forward: 0, left: 0 }, wagon: { lamp, wheels: [new THREE.Group(), new THREE.Group()] } },
     onFalling: (card: CardId) => seen.falling.push(card), onCollapse: (card: CardId) => seen.down.push(card),
   };
+  ride.scene.add(lamp);
   const temptation = (await loadTemptation(look, ride as unknown as Ride))!;
   const roll = async (seconds: number) => {
     for (let time = 0; time < seconds; time += DT) {
@@ -63,7 +68,7 @@ async function rideOf(look: "merge" | "letters" | "kitties" | "defi" | "head" | 
     ride.hands.held = null;
     return true;
   };
-  return { ride, said, seen, roll, go };
+  return { ride, said, told, seen, roll, go };
 }
 
 test.each([["merge", 22, "twins"], ["letters", 11, "doorman"], ["kitties", 27, "cats"], ["defi", 16, "yams"], ["head", 15, "robot"], ["locks", 2, "snooze"]] as const)("in %s the first go is answered with a warning, and only the second brings it down", async (look, hall, card) => {
@@ -80,7 +85,7 @@ test.each([["merge", 22, "twins"], ["letters", 11, "doorman"], ["kitties", 27, "
   note(await go());
   await roll(1);
   note(false);
-  await roll(5);
+  await roll(6);
   note(await go());
   expect({ states, said, stands }).toEqual({
     states: [
@@ -104,4 +109,29 @@ test.each([["merge", 22], ["letters", 11], ["kitties", 27], ["defi", 16], ["head
   const end = ({ ride, seen }: typeof kind) => ({ isPast: ride.z < -(hall + 1) * HALL_LENGTH, brakes: ride.brakes.size, glances: ride.glanceAt !== null, seen });
   const untouched = { isPast: true, brakes: 0, glances: false, seen: { falling: [], down: [] } };
   expect([end(kind), end(curious)]).toEqual([untouched, untouched]);
+});
+
+test.each([["kitties", 27], ["defi", 16]] as const)("in %s it is offered once it can be made out, and then moves a little by itself, once", async (look, hall) => {
+  const { told, roll } = await rideOf(look, hall);
+  await roll(16);
+  expect(told).toEqual([{ says: 31 }, { stirs: 14 }]);
+});
+
+test.each([["merge", 22], ["letters", 11], ["kitties", 27], ["defi", 16], ["head", 15], ["locks", 2]] as const)("nothing that falls in %s switches a light on or off, or every shader would be compiled again", async (look, hall) => {
+  const { ride, seen, roll, go } = await rideOf(look, hall);
+  const counts = new Set<number>();
+  const count = () => {
+    let lights = 0;
+    ride.scene.traverseVisible((thing) => (lights += Number(thing instanceof THREE.Light)));
+    counts.add(lights);
+  };
+  while (ride.z > -(hall + 0.1) * HALL_LENGTH) await roll(DT);
+  await go();
+  await roll(LINE_SECONDS + 7);
+  await go();
+  for (let time = 0; time < 7; time += DT) {
+    await roll(DT);
+    count();
+  }
+  expect({ down: seen.down.length, counts: [...counts] }).toEqual({ down: 1, counts: [1] });
 });

@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { FORKS } from "../../collapse/forks.ts";
+import { smoothstep } from "../../engine/math.ts";
 import type { Ride } from "../../ride/ride.ts";
 import { TEMPTED } from "../../story/collapse-lines.ts";
 import { HALL_LENGTH } from "../../world/hall-light.ts";
@@ -41,6 +42,10 @@ class Snooze extends Temptation {
     if (!doors.group.visible) return;
     doors.update(clock.since, ride.camera.position.z - doors.group.position.z);
     if (!clock.ringsAgain) this.light(doors.dropped > 0 ? 0 : 1, dt);
+  }
+  /** It is to be dark under there. */
+  override get torch(): number {
+    return 1 - smoothstep(0, 0.3, this.doors.dropped);
   }
   protected fall(_since: number, dt: number): void {
     const { doors, clock, ride } = this;

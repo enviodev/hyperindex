@@ -62,6 +62,10 @@ Adding `?recorded` to the address plays without the server, for one tab.
 
 `?day=2021-05-12` opens on a short ride through eight blocks of that day, from about noon UTC. Any day since 30 July 2015 works, on any host: they are in `public/data/days`, a file a month. A day outside the tape gets the one next to it, and is told so. The terminal has it too, under "Any day at all". The preview that a messenger shows for such a link doesn't name the day, because it comes from a page that is the same for all of them. The text that is sent along does.
 
+### Today's box
+
+`?today` opens on a cardboard box beside the wooden indexer, and once the first ride is done it stands there anyway. In it is one question a day, the same for everybody, with three goes, and the date is the one in UTC. Nothing is fetched or recorded for it: the date picks a shape of question and a day out of `public/data/days`, the same day of the year in an earlier year, and the answer is counted from that. Days that were hard for people are left out. `src/together/todays-question.ts` says where the questions live and how to add one, and `test/todays-question.test.ts` walks three years of them. It counts the boxes somebody has opened, never how many in a row. With `VITE_PLAY_URL` set it is at `/today` too, with a preview of its own.
+
 ## Take an indexer home
 
 What you build on the terminal is an ordinary HyperIndex project in `indexers/<id>`. Copy it out of the game and it is yours:
@@ -126,7 +130,7 @@ To let a ride come down:
 2. The second go: `ride.onFalling?.("cats")` when it starts to come down, so that whoever closes the page now still has the card. Then the ride's own fall, two or three seconds of it.
 3. `ride.onCollapse?.("cats")` once that has been seen. The cloth, the card, the save and the way back are done from there. The way back is two halls before the hall the ride is in, so the thing has to be there to be done again.
 
-`src/play/temptations/temptation.ts` does all three for a toy that stands beside the line: it is mentioned, the wagon waits for whoever takes hold of it, and it can't be done again before the warning has been heard. A new one is a machine in `src/play/machines` that counts its goes, a class in `src/play/temptations` with what becomes of the ride (`tunnel.falls` moves the halls themselves), and a line in `index.ts` there. It gets a hall to itself, two halls or more after the one where the job is, so that going back doesn't mean doing the job again.
+`src/play/temptations/temptation.ts` does all three for a toy that stands beside the line: it is mentioned once it can be made out, moves once by itself, the wagon waits for whoever takes hold of it, and it can't be done again before the warning has been heard. A new one is a machine in `src/play/machines` that counts its goes, a class in `src/play/temptations` with what becomes of the ride (`tunnel.falls` moves the halls themselves, `torch` turns the wagon's lamp down when all of it comes close), and a line in `index.ts` there. It gets a hall to itself, two halls or more after the one where the job is, so that going back doesn't mean doing the job again.
 
 ## How it is drawn
 

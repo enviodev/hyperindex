@@ -24,12 +24,17 @@ class Doorman extends Temptation {
   }
   protected get lookAt(): THREE.Vector3 {
     const { desk, at, ride } = this;
-    if (desk.refused > 4) return new THREE.Vector3(0.35, 0.75, ride.z - 4);
+    // First with the sign beside him, and then only the hole.
+    if (desk.isOnTrack) return new THREE.Vector3(desk.opened > 0 ? 0.35 : 0.8, 0.75, ride.z - 4);
     return new THREE.Vector3(at.x - (desk.since === null ? 0.12 : 0.4), 1.15, at.z);
   }
   override update(dt: number): void {
     super.update(dt);
     this.light(0.35 + this.desk.lamplight * 0.65, dt);
+  }
+  /** Or nobody could read what is on his forehead. */
+  override get torch(): number {
+    return 1 - this.near * 0.65;
   }
   protected fall(): void {
     const { desk, ride } = this;

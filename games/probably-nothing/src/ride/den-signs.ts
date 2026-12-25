@@ -1,6 +1,5 @@
 import type * as THREE from "three";
 import { FONTS } from "../engine/text.ts";
-import type { Built } from "./what-they-built.ts";
 import { paperMaterial, type Cell } from "./den-pages.ts";
 
 const SIZE = 2048;
@@ -15,12 +14,11 @@ interface Place {
 }
 /** Everything there is to read around the last stop, on one canvas, so that it is drawn at once. */
 export const SIGNS = {
-  poster: { x: 0, y: 0, width: 3, height: 1.56 },
-  notices: { x: 0, y: 1004, width: 3, height: 0.62 },
-  chair: { x: 0, y: 1406, width: 0.86, height: 0.3 },
-  duck: { x: 560, y: 1406, width: 0.86, height: 0.3 },
-  letter: { x: 1120, y: 1406, width: 1.2, height: 0.82 },
-  asleep: { x: 0, y: 1620, width: 0.4, height: 0.26 },
+  poster: { x: 0, y: 0, width: 3, height: 2.2 },
+  chair: { x: 0, y: 1420, width: 0.86, height: 0.3 },
+  duck: { x: 560, y: 1420, width: 0.86, height: 0.3 },
+  letter: { x: 1120, y: 1420, width: 1.2, height: 0.82 },
+  asleep: { x: 0, y: 1634, width: 0.4, height: 0.26 },
 } as const satisfies Record<string, Place>;
 export type SignId = keyof typeof SIGNS;
 export function signCell(id: SignId): Cell {
@@ -31,21 +29,14 @@ export function signCell(id: SignId): Cell {
 const PAPER = "#fbf3df";
 const INK = "#241a12";
 const RED = "#b8372a";
-const GREEN = "#2c6b4c";
 const NIGHT = "#1d2436";
-/** What fits under the headline. The rest is counted. */
-const ROWS = 4;
+/** What the big board says first, about the indexers with the right answer. */
+export function headline(built: number): readonly [string, string] {
+  if (built === 0) return ["No indexers yet.", "You can build one."];
+  return built === 1 ? ["You built 1 indexer.", "It's real."] : [`You built ${built} indexers.`, "They're real."];
+}
 
-const NOTICES = [
-  ["WHAT WAS REAL", "Every number. Every date.", "Everything on every shelf.", "Read from the chain by HyperSync."],
-  ["WHAT WE MADE UP", "The railway. The hats. The year.", "Ines and Lucía. But people do send", "money home like that, every week."],
-  ["BEFORE YOU GO", "Send NOTHING to the twelve words.", "Never type your own words", "into a window that asks you first."],
-] as const;
-
-/** 19,537,182 is "19.5 million". */
-export const roughly = (count: number): string => (count >= 1e6 ? `${(Math.floor(count / 1e5) / 10).toLocaleString("en-US")} million` : count.toLocaleString("en-US"));
-
-export function drawSigns({ count, extra, counted, blocks, seconds, isRecorded, code }: Built): THREE.MeshStandardMaterial {
+export function drawSigns(built: number): THREE.MeshStandardMaterial {
   const canvas = document.createElement("canvas");
   canvas.width = canvas.height = SIZE;
   const context = canvas.getContext("2d")!;
@@ -67,48 +58,16 @@ export function drawSigns({ count, extra, counted, blocks, seconds, isRecorded, 
     return context.measureText(text).width;
   };
 
+  // Three things, so that they can be read from the wagon and on a phone.
   paper("poster");
-  const left = 56;
-  const room = 860;
-  write(count ? `YOU BUILT ${count}` : "NO INDEXERS YET.", left, 150, 156, { room });
-  write(count ? `${count === 1 ? "INDEXER" : "INDEXERS"}. ${count === 1 ? "It's" : "They're"} real.` : "The first one is small.", left, 280, 122, { room, color: RED });
-  write("An indexer reads the notebook for you,", left, 354, 50, { room });
-  write("and keeps the answer ready.", left, 408, 50, { room });
-  if (count) {
-    const shown = counted.slice(0, ROWS);
-    for (const [i, { answer, what }] of shown.entries()) {
-      const y = 494 + i * 72;
-      const along = write(answer, left, y, 62, { font: FONTS.sign, weight: 600, color: GREEN });
-      write(what, left + along + 18, y, 46, { room: room - along - 18 });
-    }
-    const y = 494 + shown.length * 72;
-    const others = count - shown.length;
-    if (others > 0) write(`and ${others} more${extra ? `, and ${extra} for practice` : ""}.`, left, y - 8, 44);
-    write(`${roughly(blocks)} blocks looked through`, left, y + 82, 66, { room, color: RED });
-    write(`in ${seconds} ${seconds === 1 ? "second" : "seconds"}.${isRecorded ? " Timed when we recorded it." : ""}`, left, y + 144, 56, { room });
-  } else {
-    write("Most of one fits on this board.", left, 560, 62, { room, color: GREEN });
-    write("You can stop the wagon and build one", left, 660, 50, { room });
-    write("on any ride. The television helps.", left, 716, 50, { room });
-  }
-
-  const [screen, wide] = [960, 904];
+  const [middle, room] = [960, 1800];
+  const [what, why] = headline(built);
+  write(what, middle, 290, 290, { room, align: "center" });
+  write(why, middle, 580, 290, { room, align: "center", color: RED });
   context.fillStyle = NIGHT;
-  context.fillRect(screen, 44, wide, 592);
-  for (const [i, line] of code.entries()) write(line, screen + 24, 92 + i * 46, 36, { font: FONTS.screen, weight: 600, color: line.startsWith("    ") ? "#ffd98a" : "#e8eefc", room: wide - 44 });
-  write("That's the whole brain of one.", screen, 706, 58, { room: wide });
-  write(count ? "BUILD THE NEXT ONE AT HOME:" : "YOU CAN BUILD ONE TOO:", screen, 776, 60, { room: wide, color: RED });
-  context.fillStyle = NIGHT;
-  context.fillRect(screen, 806, 500, 88);
-  write("pnpx envio init", screen + 26, 864, 48, { font: FONTS.screen, weight: 600, color: "#9be3b4", room: 450 });
-  write("envio.dev", screen + wide, 886, 112, { room: 380, align: "right" });
-
-  const notices = paper("notices", "#f6ead0");
-  for (const [column, [title, ...lines]] of NOTICES.entries()) {
-    const x = notices.x + 40 + column * 632;
-    write(title, x, notices.y + 82, 74, { font: FONTS.sign, weight: 700, room: 590, color: column === 2 ? RED : INK });
-    for (const [i, line] of lines.entries()) write(line, x, notices.y + 162 + i * 66, 52, { font: FONTS.sign, weight: 600, room: 590 });
-  }
+  context.fillRect(60, 690, 1800, 300);
+  write("pnpx envio init", middle, 897, 200, { font: FONTS.screen, weight: 600, color: "#9be3b4", room: 1700, align: "center" });
+  write("envio.dev", middle, 1310, 400, { room, align: "center" });
 
   const chair = paper("chair", "#e8cf9a");
   write("THE BOSS'S CHAIR", chair.x + 275, chair.y + 88, 76, { room: 500, align: "center" });

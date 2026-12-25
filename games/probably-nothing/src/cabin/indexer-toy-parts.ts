@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
-import type { ToyBlock, ToyWord } from "../../shared/indexer-toy.ts";
+import type { ToyWord } from "../../shared/indexer-toy.ts";
 import { JAR_WORDS } from "../../shared/indexer-toy.ts";
 import type { Measure } from "../../shared/types.ts";
 import { canvasTexture, FONTS } from "../engine/text.ts";
@@ -60,7 +60,7 @@ export async function noteMeshes(count: number): Promise<THREE.InstancedMesh[]> 
 
 /** So much pale paper in the sun would wash its own writing out. */
 const PAPER_SHADE = 0.66;
-function paperMaterial(canvas: HTMLCanvasElement): THREE.MeshStandardMaterial {
+export function paperMaterial(canvas: HTMLCanvasElement): THREE.MeshStandardMaterial {
   const map = canvasTexture(canvas);
   const material = new THREE.MeshStandardMaterial({ map, color: new THREE.Color().setScalar(PAPER_SHADE), roughness: 0.9, emissive: "#fff", emissiveMap: map, emissiveIntensity: 0.07, envMapIntensity: 0.4, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
   litByHalls(material);
@@ -104,6 +104,18 @@ export class Pictures {
     this.mesh.receiveShadow = true;
     this.mesh.frustumCulled = false;
   }
+  /** Puts each where its piece is now, in the order they were given. Call it every frame. */
+  glue(group: THREE.Object3D, pieces: readonly { object: THREE.Object3D; place: THREE.Matrix4 }[]): void {
+    const { mesh } = this;
+    const from = group.matrixWorld.clone().invert();
+    const at = new THREE.Matrix4();
+    for (const [i, { object, place }] of pieces.entries()) {
+      // One in a hand isn't in the group.
+      object.updateWorldMatrix(true, false);
+      mesh.setMatrixAt(i, object.visible ? at.multiplyMatrices(from, object.matrixWorld).multiply(place) : at.makeScale(0, 0, 0));
+    }
+    mesh.instanceMatrix.needsUpdate = true;
+  }
   dispose(): void {
     this.mesh.geometry.dispose();
     this.mesh.material.map!.dispose();
@@ -113,13 +125,14 @@ export class Pictures {
 }
 
 /** Slots in the front of its head: a picture of the machine it is to read. */
-export async function contractBlock({ picture, word }: ToyBlock, index: number): Promise<Choice> {
+export const contractBlock = ({ picture, word }: ToyWord, index: number): Promise<Choice> => headBlock(picture, drawChoice(picture, word), index);
+export async function headBlock(name: string, picture: HTMLCanvasElement, index: number): Promise<Choice> {
   const { width, height, thick } = PIECE;
   const color = [PAINT.orange, PAINT.teal][index % 2]!;
-  const bench = new Workbench(`block ${picture}`).add("paint", put(board(width, height, thick, 0.009), 0, height / 2, 0), color, 0.5);
+  const bench = new Workbench(`block ${name}`).add("paint", put(board(width, height, thick, 0.009), 0, height / 2, 0), color, 0.5);
   // Two studs on its back, for the two holes in the head.
   for (const side of [-1, 1]) bench.add("paint", put(turned(0.008, 0.008, 0.012, 16, 0.002), side * 0.034, height / 2, -thick / 2 - 0.004, { tilt: Math.PI / 2 }));
-  return { object: await bench.glue(), picture: drawChoice(picture, word), place: gluedOn(height / 2, thick / 2, width * 0.9, PAPER) };
+  return { object: await bench.glue(), picture, place: gluedOn(height / 2, thick / 2, width * 0.9, PAPER) };
 }
 
 const holeIn = (shape: THREE.Shape, kind: number, size: number) => {
@@ -313,7 +326,7 @@ export class Paper {
     for (let shrink = 1; shrink > 0.3; shrink *= 0.93) {
       const rows = parts.flatMap(({ text, size: big, color = "#2e2018", font = FONTS.hand, align = "center" }) => {
         context.font = `400 ${big * shrink}px ${font}`;
-        return broken(context, text, size.width - margin * 2).map((row) => ({ row, big: big * shrink, color, font, align }));
+        return broken(context, text, size.width - margin * 2).map((row) => ({ row: align === "center" ? row.trim() : row, big: big * shrink, color, font, align }));
       });
       const high = rows.reduce((sum, { big }) => sum + big * 1.18, 0);
       if (high > size.height - margin && shrink > 0.35) continue;

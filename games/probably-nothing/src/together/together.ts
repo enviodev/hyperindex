@@ -20,6 +20,7 @@ import { drawPostcard } from "./postcard.ts";
 import { wordsFor } from "./postcard-words.ts";
 import { sharePicture, shareLink, type Outcome } from "./sharing.ts";
 import { LampShelf, readTag, type Thing } from "./shelf.ts";
+import { linkToToday } from "./todays-link.ts";
 import { cardFrom, type Visit, visitFrom } from "./visit.ts";
 
 /** Built in with `VITE_PLAY_URL`: where the game is, for the links it gives out. Without it they lead to wherever this page is. */
@@ -132,6 +133,13 @@ export class Together {
   /** One day of the chain, to somebody whose day it was. */
   sendDay(day: string, fact: string): Promise<Outcome> {
     return shareLink({ url: linkToDay(this.address, day), text: textWithDay(day, fact) });
+  }
+  /** To today's box, whichever day that is when somebody opens it. */
+  get todaysLink(): string {
+    return linkToToday(this.address, this.hasCardPages);
+  }
+  sendToday(text: string): Promise<Outcome> {
+    return shareLink({ url: this.todaysLink, text });
   }
   /** As somebody would write it down: what is at the foot of a card. */
   get addressToRead(): string {

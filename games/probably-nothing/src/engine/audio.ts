@@ -501,11 +501,11 @@ export class GameAudio {
     for (const [i, hertz] of [880, 1318, 1760].entries()) this.tone("sine", hertz, hertz * 0.998, 1.4 - i * 0.2, 0.09, i * 0.11);
     this.noiseHit(this.now, 0.2, 0.05, "bandpass", 3400, this.effects, undefined, 8);
   }
-  meow(): void {
-    this.tone("triangle", 620 + Math.random() * 180, 340, 0.24, 0.05);
+  meow(volume = 1, pitch = 1): void {
+    this.tone("triangle", (620 + Math.random() * 180) * pitch, 340 * pitch, 0.24, 0.05 * volume);
   }
-  scrape(): void {
-    this.noiseHit(this.now, 0.16, 0.35, "bandpass", 340 + Math.random() * 160, this.effects, 240, 5);
+  scrape(volume = 1): void {
+    this.noiseHit(this.now, 0.16 * volume, 0.35, "bandpass", 340 + Math.random() * 160, this.effects, 240, 5);
   }
   door(seconds: number): void {
     this.noiseHit(this.now, 0.5, seconds, "lowpass", 180, this.effects, 90);
@@ -544,12 +544,12 @@ export class GameAudio {
     source.start(at);
   }
   /** Two wooden blocks meet. Each `step` is a note higher than the one before. */
-  tock(step = 0): void {
-    this.playToy(this.toys.tock, { volume: 0.8, pitch: 2 ** ([0, 2, 4, 7, 9][((step % 5) + 5) % 5]! / 12 + Math.floor(step / 5)) });
+  tock(step = 0, volume = 1): void {
+    this.playToy(this.toys.tock, { volume: 0.8 * volume, pitch: 2 ** ([0, 2, 4, 7, 9][((step % 5) + 5) % 5]! / 12 + Math.floor(step / 5)) });
   }
   /** That doesn't go there. */
-  boing(): void {
-    this.playToy(this.toys.boing, { volume: 0.6, pitch: 0.94 + Math.random() * 0.12 });
+  boing(volume = 1, pitch = 1): void {
+    this.playToy(this.toys.boing, { volume: 0.6 * volume, pitch: pitch * (0.94 + Math.random() * 0.12) });
   }
   /** Small things, all at once and then not. `count` marbles take `seconds` to come to rest. */
   rattle(count: number, seconds: number, madeOf: toys.MadeOf = "glass"): void {
@@ -561,19 +561,19 @@ export class GameAudio {
     }
   }
   /** Dry wood, turning under a weight. */
-  creak(seconds = 1): void {
-    this.playToy(this.toys.creak, { volume: 0.3, pitch: clamp(1 / seconds, 0.55, 1.8) * (0.94 + Math.random() * 0.12) });
+  creak(seconds = 1, volume = 1): void {
+    this.playToy(this.toys.creak, { volume: 0.3 * volume, pitch: clamp(1 / seconds, 0.55, 1.8) * (0.94 + Math.random() * 0.12) });
   }
-  pop(pitch = 1): void {
-    this.playToy(this.toys.pop, { volume: 0.7, pitch: pitch * (0.93 + Math.random() * 0.14) });
+  pop(pitch = 1, volume = 1): void {
+    this.playToy(this.toys.pop, { volume: 0.7 * volume, pitch: pitch * (0.93 + Math.random() * 0.14) });
   }
   /** One click of a handle. `part` is how far along it is, 0 to 1. */
   ratchet(part: number): void {
     this.playToy(this.toys.tooth, { volume: 0.4 + part * 0.15, pitch: 0.92 + part * 0.3 });
   }
   /** The duck, or a new wheel: the lower the bigger. */
-  squeak(pitch = 1): void {
-    this.playToy(this.toys.squeak, { volume: 0.4, pitch: pitch * (0.95 + Math.random() * 0.1) });
+  squeak(pitch = 1, volume = 1): void {
+    this.playToy(this.toys.squeak, { volume: 0.4 * volume, pitch: pitch * (0.95 + Math.random() * 0.1) });
   }
   /** The wagon's whistle. `far` is 0 for this one, and 1 for one that answers from the other end of the line. */
   toot(volume = 1, far = 0): void {
@@ -582,11 +582,31 @@ export class GameAudio {
     if (far) this.playToy(this.toys.toot, { volume: volume * far * 0.45, below, at: this.now + far * 0.09, to: this.hall });
   }
   /** The wagon comes down on its axle. */
-  thump(): void {
-    this.playToy(this.toys.felt, { volume: 0.9, pitch: 0.62 });
-    this.playToy(this.toys.box, { volume: 0.7, pitch: 0.55, at: this.now + 0.006 });
+  thump(volume = 1): void {
+    this.playToy(this.toys.felt, { volume: 0.9 * volume, pitch: 0.62 });
+    this.playToy(this.toys.box, { volume: 0.7 * volume, pitch: 0.55, at: this.now + 0.006 });
     // Everything on it jumps.
     this.rattle(6, 0.35, "wood");
+  }
+  /** Somebody enormous puts a foot down. */
+  stomp(volume = 1, pitch = 1): void {
+    this.playToy(this.toys.stomp, { volume: volume * 0.85, pitch });
+    this.playToy(this.toys.stomp, { volume: volume * 0.35, pitch, at: this.now + 0.03, to: this.hall });
+  }
+  /** Something round and enormous comes nearer over boards. */
+  roll(volume = 1, pitch = 1): void {
+    this.playToy(this.toys.roll, { volume: 0.8 * volume, pitch });
+  }
+  tear(volume = 1, pitch = 1): void {
+    this.playToy(this.toys.tear, { volume: 0.8 * volume, pitch });
+  }
+  /** Parcel tape, off the roll and once round. */
+  tape(volume = 1, pitch = 1): void {
+    this.playToy(this.toys.tape, { volume: 0.8 * volume, pitch });
+  }
+  /** Somebody next door hums to themselves. */
+  humThroughWall(volume = 1, pitch = 1): void {
+    this.playToy(this.toys.humThroughWall, { volume: 0.3 * volume, pitch });
   }
   /** Something lands: `mass` in kilograms, `speed` in metres a second. Heavy is low, and hard is bright. */
   impact(mass: number, speed: number, madeOf: toys.MadeOf = "wood", pan = 0): void {
@@ -605,7 +625,7 @@ function makeToys(context: BaseAudioContext) {
     made.copyToChannel(samples, 0);
     return made;
   };
-  const { tock, boing, creak, pop, tooth, squeak, hum, tine, toot, hit } = toys;
+  const { tock, boing, creak, pop, tooth, squeak, hum, tine, toot, hit, stomp, roll, tear, tape, humThroughWall } = toys;
   const struck = Object.fromEntries(Object.keys(toys.MADE_OF).map((madeOf) => [madeOf, buffer(hit(sampleRate, madeOf as toys.MadeOf))])) as Record<toys.MadeOf, AudioBuffer>;
   return {
     ...struck,
@@ -618,6 +638,11 @@ function makeToys(context: BaseAudioContext) {
     hum: buffer(hum(sampleRate)),
     tine: buffer(tine(sampleRate)),
     toot: buffer(toot(sampleRate)),
+    stomp: buffer(stomp(sampleRate)),
+    roll: buffer(roll(sampleRate)),
+    tear: buffer(tear(sampleRate)),
+    tape: buffer(tape(sampleRate)),
+    humThroughWall: buffer(humThroughWall(sampleRate)),
   };
 }
 

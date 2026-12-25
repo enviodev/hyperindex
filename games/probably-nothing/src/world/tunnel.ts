@@ -37,6 +37,11 @@ export interface ThingRecord {
 }
 /** What a hall is made of and what is in it, for whatever brings it down. */
 export type Piece = PartId | "tag" | "thing" | "date";
+/** Which piece of a hall it is, counted from here on for each kind. What the hall is built of comes first. */
+const PLACES = { built: 0, records: 2048, bulbs: 3072, lamp: 4094, date: 4095, each: 4096 } as const;
+/** What there is of one record. */
+const OF_RECORD = { tag: 0, thing: 1, picture: 2, bulb: 3, each: 4 } as const;
+const recordAt = (index: number, what: keyof typeof OF_RECORD): number => PLACES.records + index * OF_RECORD.each + OF_RECORD[what];
 export interface Hall {
   data: LevelBlock;
   index: number;
@@ -116,8 +121,8 @@ export class Tunnel {
   private disposed = false;
   private time = 0;
   onLit: ((hall: Hall) => void) | null = null;
-  /** Moves every piece of the halls, every frame, while they come down. What it gets is where a piece belongs, and is not to be written on. Nothing puts them up again but another ride. */
-  falls: ((matrix: THREE.Matrix4, piece: Piece) => THREE.Matrix4) | null = null;
+  /** Moves every piece of the halls, every frame, while they come down. What it gets is where a piece belongs, and is not to be written on. `key` is the same for the same piece every time, and no other piece has it. Nothing puts them up again but another ride. */
+  falls: ((matrix: THREE.Matrix4, piece: Piece, key: number) => THREE.Matrix4) | null = null;
   /** What is written on every tag and every date, in place of what they say. */
   private everySign: string | null = null;
 
@@ -353,33 +358,33 @@ export class Tunnel {
     const far = halls.filter((hall) => !isInLamplight(hall));
     for (const hall of [...halls.filter(isInLamplight), ...far]) {
       if (hall === far[0]) for (const crowd of crowds) crowd.endOfLamplight();
-      for (const { part, matrix, color, extra } of this.build(hall).placed) {
+      for (const [i, { part, matrix, color, extra }] of this.build(hall).placed.entries()) {
         const crowd = this.crowds.get(part);
-        if (crowd) crowd.add(at(matrix, part), color, extra);
+        if (crowd) crowd.add(at(matrix, part, hall, PLACES.built + i), color, extra);
         else void this.load(part);
       }
-      for (const record of hall.records) {
-        this.tags.add(record, at(record.tag, "tag"));
+      for (const [i, record] of hall.records.entries()) {
+        this.tags.add(record, at(record.tag, "tag", hall, recordAt(i, "tag")));
         if (record.thing) {
           const crowd = this.crowds.get(record.thing);
-          if (crowd) crowd.add(at(record.matrix, "thing"), record.color, NO_PRINT);
+          if (crowd) crowd.add(at(record.matrix, "thing", hall, recordAt(i, "thing")), record.color, NO_PRINT);
           else void this.load(record.thing);
           continue;
         }
         const { side } = record.bay;
         const { x, y, z } = record.position;
-        this.frames.get("frame")?.add(at(record.matrix, "thing"));
-        this.frames.get("picture")?.add(at(poseMatrix(x - side * 0.045, y, z, { turn: (-side * Math.PI) / 2, size: 1.1 }), "thing"), undefined, [(record.picture % ATLAS_SIDE) / ATLAS_SIDE, Math.floor(record.picture / ATLAS_SIDE) / ATLAS_SIDE, 1 / ATLAS_SIDE, 1 / ATLAS_SIDE]);
+        this.frames.get("frame")?.add(at(record.matrix, "thing", hall, recordAt(i, "thing")));
+        this.frames.get("picture")?.add(at(poseMatrix(x - side * 0.045, y, z, { turn: (-side * Math.PI) / 2, size: 1.1 }), "thing", hall, recordAt(i, "picture")), undefined, [(record.picture % ATLAS_SIDE) / ATLAS_SIDE, Math.floor(record.picture / ATLAS_SIDE) / ATLAS_SIDE, 1 / ATLAS_SIDE, 1 / ATLAS_SIDE]);
       }
       const { x, y, z } = this.dateAt(hall.index);
-      this.dates.add(hall, at(poseMatrix(x, y, z, { lean: ((hall.index * 7) % 5) * 0.03 - 0.06, turn: -this.style.dateSide * 0.12 }), "date"));
+      this.dates.add(hall, at(poseMatrix(x, y, z, { lean: ((hall.index * 7) % 5) * 0.03 - 0.06, turn: -this.style.dateSide * 0.12 }), "date", hall, PLACES.date));
     }
     for (const crowd of crowds) crowd.end();
     this.tags.end();
     this.dates.end();
   }
 
-  private readonly whereItIs = (matrix: THREE.Matrix4, piece: Piece): THREE.Matrix4 => this.falls?.(matrix, piece) ?? matrix;
+  private readonly whereItIs = (matrix: THREE.Matrix4, piece: Piece, hall: Hall, place: number): THREE.Matrix4 => this.falls?.(matrix, piece, hall.index * PLACES.each + place) ?? matrix;
 
   /** How bright everything that gives light is, every frame. */
   private shine(): void {
@@ -396,11 +401,11 @@ export class Tunnel {
       hallLamps.setFairyLights(hall.index, isCold ? COLD : this.stringColor, candela * LAMPLIGHT);
       for (const [i, bulb] of strung.entries()) {
         const flicker = 0.94 + 0.06 * Math.sin(this.time * (1.3 + (i % 5) * 0.4) + i * 2.4);
-        bulbs?.add(at(lampMatrix.copy(bulb.matrix).setPosition(bulbAt.setFromMatrixPosition(bulb.matrix).setY(bulbAt.y + stringLift(bulbAt.z))), "bulb"), glow.copy(isCold ? COLD : bulb.color).multiplyScalar(0.04 + candela * BULB_GLOW * flicker));
+        bulbs?.add(at(lampMatrix.copy(bulb.matrix).setPosition(bulbAt.setFromMatrixPosition(bulb.matrix).setY(bulbAt.y + stringLift(bulbAt.z))), "bulb", hall, PLACES.bulbs + i), glow.copy(isCold ? COLD : bulb.color).multiplyScalar(0.04 + candela * BULB_GLOW * flicker));
       }
       // The hall's light comes from here, whether or not somebody has bumped into the shade.
-      lamps?.add(at(lampMatrix.makeTranslation(0, LAMP_HEIGHT - 0.01, -(hall.index + 0.5) * HALL_LENGTH), "lampBulb"), glow.copy(hall.color).multiplyScalar(0.05 + hall.level * LAMP_GLOW));
-      for (const { bulb, read, cold } of hall.records) tagBulbs?.add(at(bulb, "tagBulb"), read ? READ : cold ? TAKEN : UNREAD);
+      lamps?.add(at(lampMatrix.makeTranslation(0, LAMP_HEIGHT - 0.01, -(hall.index + 0.5) * HALL_LENGTH), "lampBulb", hall, PLACES.lamp), glow.copy(hall.color).multiplyScalar(0.05 + hall.level * LAMP_GLOW));
+      for (const [i, { bulb, read, cold }] of hall.records.entries()) tagBulbs?.add(at(bulb, "tagBulb", hall, recordAt(i, "bulb")), read ? READ : cold ? TAKEN : UNREAD);
     }
     for (const crowd of [bulbs, lamps, tagBulbs]) crowd?.end();
   }

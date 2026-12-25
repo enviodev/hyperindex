@@ -42,6 +42,7 @@ import { DayEnding } from "./together/any-day-ending.ts";
 import { bestFactOf } from "./together/day-fact.ts";
 import { DAY_LINES, DAY_WAY, farewellFor, linesFor, notesFor } from "./together/any-day-lines.ts";
 import { Together } from "./together/together.ts";
+import { isForToday, leaveTodaysPage } from "./together/todays-link.ts";
 
 /** Where the player goes from the cabin. */
 type Act = (id: ThingId, words: Nudges, breathing?: ThingId | "wire-plug") => Promise<void>;
@@ -57,6 +58,8 @@ type Next =
   /** Through the way in, and into their own story from wherever it has got to. */
   | { go: "in" }
   | { go: "back"; way: WayBack }
+  /** From a link to today's box: into the room, for that alone. */
+  | { go: "today" }
   | { go: "ride"; destination: Destination }
   | { go: "down"; card: CardId; back: WayBack };
 const HOME: Next = { go: "back", way: { to: "room", beside: null } };
@@ -206,6 +209,7 @@ class Game {
     const { together, save } = this.services;
     const { showing } = save.data;
     if (showing) return { go: "down", ...showing };
+    if (isForToday(location.search, location.pathname) && !this.autopilot) return { go: "today" };
     const day = dayFrom(location.search);
     const trip = day && (await this.dayTrip(day, true));
     if (trip) return { go: "ride", destination: trip };
@@ -222,6 +226,7 @@ class Game {
   private async follow(next: Next): Promise<Next> {
     if (next.go === "ride") return this.ride(next.destination);
     if (next.go === "down") return this.fallDown(next);
+    if (next.go === "today") return this.visitCabin({ to: "room", beside: null, isVisit: true }, true);
     if (next.go === "in") {
       const mouth = await this.goTo(() => Mouth.load(this.services));
       await mouth.enter();
@@ -364,13 +369,13 @@ class Game {
     this.services.save.write();
   }
 
-  private async visitCabin(way: Exclude<WayBack, { to: "ride" }>): Promise<Next> {
+  private async visitCabin(way: Exclude<WayBack, { to: "ride" }>, isToday = false): Promise<Next> {
     const { save, audio, talk, backend, voices, together } = this.services;
     const { data } = save;
     const { next } = this;
     const progress = data.completed.length;
-    const dark = next?.id === "locks" && !this.heard("zero");
-    const morning = !next && !data.finished;
+    const dark = !isToday && next?.id === "locks" && !this.heard("zero");
+    const morning = !isToday && !next && !data.finished;
     const beside = way.to === "room" ? way.beside : null;
     const isVisitor = way.to === "room" && way.isVisit === true;
     /** What can bring the room down now. Never while something is being told, in the dark, or on the last morning. */
@@ -386,7 +391,7 @@ class Game {
     together.mine = this.marked;
     void voices.prepare("cabin", "collapse", ...(next ? [next.id] : ["morning"]), ...(dark ? ["zero"] : []));
     const cabin = await this.goTo(() =>
-      Cabin.load(this.services, { completed: data.completed, progress, words: this.words, slips: progress, mood: dark ? "dark" : morning || data.finished ? "morning" : "ordinary", isOver: !next && data.finished, kept: new Set(data.keepsakes as ChapterId[]), fresh: this.freshKeepsake, asks: next?.question && !this.isReady(next) ? next : null, pages: this.pages, oddOnes: data.oddOnes, hasNewPage: next !== undefined && !this.heard(`brief-${next.id}`) && progress > 0, cards: data.cards, tempts, sentFor, score: this.marked }, {
+      Cabin.load(this.services, { completed: data.completed, progress, words: this.words, slips: progress, mood: dark ? "dark" : morning || data.finished ? "morning" : "ordinary", isOver: !next && data.finished, kept: new Set(data.keepsakes as ChapterId[]), fresh: this.freshKeepsake, asks: !isToday && next?.question && !this.isReady(next) ? next : null, pages: this.pages, oddOnes: data.oddOnes, hasNewPage: next !== undefined && !this.heard(`brief-${next.id}`) && progress > 0, cards: data.cards, tempts, sentFor, hasTodaysBox: isToday || (progress > 0 && !dark && !morning && !isVisitor), score: this.marked }, {
         leave: () => {},
         ride: (chapter) => to(chapter),
         rideDay: async (day) => {
@@ -445,11 +450,15 @@ class Game {
     };
     cabin.onTouch = (id) => {
       if (id === "toy") return cabin.holdToy();
+      if (id === "today") return void cabin.holdToday();
       const waiting = wanted.get(id);
       if (waiting) return waiting();
       // Whoever is speaking speaks out of these two.
       if ((id === "tin" || id === "phone") && talk.busy) return talk.skip();
-      if (isVisitor && (id === "door" || id === "phone" || id === "terminal")) return void cabin.openDoor().then(() => leave(save.started ? HOME : { go: "in" }));
+      if (isVisitor && (id === "door" || id === "phone" || id === "terminal")) {
+        if (isToday) leaveTodaysPage();
+        return void cabin.openDoor().then(() => leave(save.started ? HOME : { go: "in" }));
+      }
       if (id === "door") {
         const { meeting } = together;
         if (meeting && cabin.isTold) return void cabin.openDoor().then(() => leave({ go: "ride", destination: this.visitTo(meeting) }));
@@ -496,7 +505,8 @@ class Game {
     }
     if (isVisitor) {
       cabin.unlocked = true;
-      cabin.suggest(sentFor === "tin" ? "biscuits" : (sentFor ?? "door"));
+      cabin.suggest(sentFor === "tin" ? "biscuits" : (sentFor ?? (cabin.isBoxWaiting ? "today" : "door")));
+      cabin.onTodayPutDown = (isAnswered) => cabin.suggest(isAnswered ? "door" : "today");
       const warning = sentFor && [sentFor === "tin" ? TEMPTED.tin.once : TEMPTED.rubber.offer];
       void wait(1.2).then(() => (this.place === cabin ? talk.say([...this.takeWelcome(), ...(warning ?? [])]) : undefined));
       return this.leaving(destination);
@@ -624,8 +634,6 @@ class Game {
     }
     audio.confirm();
     if (!save.data.answered.includes(chapter.id)) save.data.answered.push(chapter.id);
-    const { mode, answer: found, block, startBlock, elapsed } = run.progress;
-    if (mode !== "recorded") save.data.found = { ...save.data.found, [chapter.id]: { answer: found, blocks: block - startBlock + 1, milliseconds: elapsed } };
     save.write();
     const lines = story.right.map((line) => fill(line, answer));
     if (this.place !== cabin) {

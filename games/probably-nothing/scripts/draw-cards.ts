@@ -1,5 +1,5 @@
 /**
- * Draws every card as the picture that a link to it shows: public/cards/<id>.png, 1200 by 630, without anybody's score.
+ * Draws every card, and today's box, as the picture that a link to it shows: public/cards/<id>.png, 1200 by 630, without anybody's score.
  * Run it again when something in src/collapse/ or a card's words change.
  *
  *   pnpm dev                (in another window)
@@ -30,8 +30,12 @@ try {
   const crayons = Object.values(await page.evaluate(() => window.gallery.WAX));
   const ids = await page.evaluate(() => window.gallery.CARDS.map(({ id }) => id));
   await mkdir(FOLDER, { recursive: true });
-  for (const id of ids) {
-    const drawn = await page.evaluate(([card, printed]) => window.gallery.drawCard(card, "wide", { score: null, address: printed }).toDataURL("image/png"), [id, PRINTED] as const);
+  const pictures = [
+    ...ids.map((id) => ({ id: id as string, draw: () => page.evaluate(([card, printed]) => window.gallery.drawCard(card, "wide", { score: null, address: printed }).toDataURL("image/png"), [id, PRINTED] as const) })),
+    { id: "today", draw: () => page.evaluate((printed) => window.gallery.drawTodaysBox({ today: null, marks: [], address: printed }).toDataURL("image/png"), PRINTED) },
+  ];
+  for (const { id, draw } of pictures) {
+    const drawn = await draw();
     const picture = Buffer.from(drawn.slice(drawn.indexOf(",") + 1), "base64");
     const file = await inFewColors(picture, crayons);
     if (file.length > MOST_BYTES) throw new Error(`${id}.png is ${file.length} bytes, more than ${MOST_BYTES}. Draw it with less in it.`);

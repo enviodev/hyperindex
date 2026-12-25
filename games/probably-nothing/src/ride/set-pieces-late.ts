@@ -230,8 +230,8 @@ export class Withdrawals implements SetPiece {
   }
   start(ride: Ride): void {
     ride.scene.add(this.suitcases.group);
-    const map = plateTexture([{ text: "WITHDRAWALS ARE", size: 74 }, { text: "PROCESSING", size: 104 }], 720, 250, { background: "#0f3b28", ink: "#e8ffe9" });
-    const face = new THREE.MeshStandardMaterial({ map, emissiveMap: map, emissive: "#ffffff", emissiveIntensity: 1.1, roughness: 0.4 });
+    const map = plateTexture([{ text: "WITHDRAWALS ARE", size: 74 }, { text: "PROCESSING", size: 104 }], 720, 250, { background: "#d9f0c8", ink: "#0c2a1c" });
+    const face = new THREE.MeshStandardMaterial({ map, emissiveMap: map, emissive: "#ffffff", emissiveIntensity: 0.45, roughness: 0.4 });
     const box = beam(1.24, 0.46, 0.12);
     for (let hall = 2; hall < ride.tunnel.halls.length; hall += 3) {
       const sign = new THREE.Group();

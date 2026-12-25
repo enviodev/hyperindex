@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { FORKS } from "../../collapse/forks.ts";
+import { smoothstep } from "../../engine/math.ts";
 import type { Ride } from "../../ride/ride.ts";
 import { TEMPTED } from "../../story/collapse-lines.ts";
 import type { Piece } from "../../world/tunnel.ts";
@@ -25,7 +26,11 @@ class Cats extends Temptation {
   }
   override update(dt: number): void {
     super.update(dt);
-    this.light(1, dt);
+    const { ride, box } = this;
+    this.light(box.hasBurst ? 2.4 : 1, dt, box.hasBurst ? new THREE.Vector3(0, 2.2, ride.z - 0.4) : undefined);
+  }
+  override get torch(): number {
+    return 1 - smoothstep(0, 0.8, this.box.since ?? 0);
   }
   protected get lookAt(): THREE.Vector3 {
     const { ride, box, at } = this;
@@ -36,6 +41,11 @@ class Cats extends Temptation {
     box.standBefore(ride.z);
     if (box.lifted <= 0) return;
     ride.scene.background = OUTSIDE;
+    // The sun comes in under the blanket, over the cats.
+    const [, sun] = ride.borrowedLights;
+    sun.color.copy(OUTSIDE);
+    sun.position.set(-1.6, 3.3, ride.z - 4.4);
+    sun.intensity = 5 * box.lifted;
     ride.tunnel.falls = liftTheBlanket(box.lifted, at.z);
   }
 }

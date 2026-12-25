@@ -3,28 +3,15 @@ import type { WayBack } from "./collapse/forks.ts";
 import type { Quality } from "./engine/gfx.ts";
 import { isNoticed, type Noticed } from "./story/quorum-has-read-you.ts";
 import { RIDES } from "./together/lamp-list.ts";
+import { GOES } from "./together/todays-question.ts";
 
 const KEY = "probably-nothing-2";
-
-/** A right answer, and what it took to get it. */
-export interface Found {
-  /** A decimal string, because it may be a BigInt. */
-  answer: string;
-  blocks: number;
-  milliseconds: number;
-}
-const isFound = (value: unknown): value is Found => {
-  const { answer, blocks, milliseconds } = (value ?? {}) as Record<string, unknown>;
-  return typeof answer === "string" && /^-?\d+$/.test(answer) && Number.isInteger(blocks) && Number.isFinite(milliseconds);
-};
 
 export interface SaveData {
   /** Chapters ridden to the end, in order. */
   completed: string[];
   /** Chapters whose question has the right indexer on it. */
   answered: string[];
-  /** What the player's own runs found, by chapter. A recorded run isn't theirs. */
-  found: Partial<Record<string, Found>>;
   /** Scenes in the cabin that have been played. */
   heard: string[];
   read: number;
@@ -54,15 +41,19 @@ export interface SaveData {
   hasAsked: boolean;
   /** A card that nobody has answered yet: a closed tab comes back to it, and so to the way back. */
   showing: { card: CardId; back: WayBack } | null;
+  /** The days whose box was opened to the end. Only ever counted: whether they follow on each other is nobody's business. */
+  boxes: string[];
+  /** The last box that was started, and which of its blocks were tried. */
+  box: { day: string; tries: number[] } | null;
   /** What Quorum reads out in the dark. It is never sent anywhere, and is gone once the player has torn it up. */
   noticed: Noticed | null;
 }
 
 const EMPTY: SaveData = {
-  completed: [], answered: [], found: {}, heard: [],
+  completed: [], answered: [], heard: [],
   read: 0, halls: 0, indexers: 0, eventsIndexed: 0,
   finished: false, music: 0.7, effects: 0.8, voices: 0.9, cueCard: true, quality: null,
-  catchRadius: 0.35, byHand: [], keepsakes: [], cards: [], stamps: [], oddOnes: [], hasAsked: false, showing: null, noticed: null,
+  catchRadius: 0.35, byHand: [], keepsakes: [], cards: [], stamps: [], oddOnes: [], hasAsked: false, showing: null, boxes: [], box: null, noticed: null,
 };
 
 /** Said once, however often somebody starts again. */
@@ -76,10 +67,14 @@ const isWayBack = (value: unknown): value is WayBack => {
 };
 /** What a field has to look like, where it is more than being of the same kind as in an empty save. */
 const LOOKS_RIGHT: { [Field in keyof SaveData]?: (value: unknown) => boolean } = {
-  found: (value) => typeof value === "object" && value !== null && Object.values(value).every(isFound),
   quality: (value) => value === null || value === "low" || value === "medium" || value === "high",
+  box: (value) => value === null || isBox(value),
   noticed: (value) => value === null || isNoticed(value),
   showing: (value) => value === null || (isCard((value as SaveData["showing"])!.card) && isWayBack((value as SaveData["showing"])!.back)),
+};
+const isBox = (value: unknown): boolean => {
+  const { day, tries } = (value ?? {}) as Record<string, unknown>;
+  return typeof day === "string" && Array.isArray(tries) && tries.length <= GOES && new Set(tries).size === tries.length && tries.every((index) => [0, 1, 2, 3].includes(index as number));
 };
 type Stored = Partial<Record<string, unknown>>;
 /** Whatever of it this version understands. A newer one may have written it, or somebody with a text editor. */
@@ -149,7 +144,7 @@ export class Save {
   }
   /** From the beginning, for somebody who has been here: their cards, their score, their shelf and their settings stay. */
   startAgain(): void {
-    Object.assign(this.data, { completed: [], answered: [], found: {}, heard: this.data.heard.filter((scene) => ONCE_EVER.includes(scene)), finished: false, showing: null, noticed: null });
+    Object.assign(this.data, { completed: [], answered: [], heard: this.data.heard.filter((scene) => ONCE_EVER.includes(scene)), finished: false, showing: null, noticed: null });
     this.write();
   }
   /** They have been in the room. A card alone says only that a friend's link was opened. */

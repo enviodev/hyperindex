@@ -19,6 +19,16 @@ Upload `dist/`. Both variables are read when you build, and neither is a secret.
 
 A build with `VITE_PLAY_URL` works only at that path: the pages say `<base href="/play-blockchain/">`. For another path, build again.
 
+## Before it goes public
+
+Some of the toys that lie along the line nod to a person or a company, and a preview shows them before everybody has been asked. Run this first:
+
+```bash
+pnpm check:release
+```
+
+It lists every toy that still waits for a yes, and exits with 1 while there is one. For each, write who said yes and when into `nod.yes` in `src/toys/toys.ts`, or set its `isOn` to `false`: the game is complete without it. The sock has another story that names no person, for `SOCK_STANDS_IN` in the same file. That one names a shop, so it waits for a yes too.
+
 ## Addresses
 
 `dist/` has a page for the front door, `index.html`, and one for every card, such as `tin.html`. A card's page is the same game with a title, a description and a picture of its own, because chats that draw a preview run no scripts. The list comes from `src/collapse/cards.ts`, and the pictures from `public/cards/`. The build says which pictures are missing.

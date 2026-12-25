@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import type { CardId } from "../../collapse/cards.ts";
-import { approach, clamp } from "../../engine/math.ts";
+import { approach, clamp, smoothstep } from "../../engine/math.ts";
 import type { Ride } from "../../ride/ride.ts";
 import type { Line } from "../../story/script.ts";
 import { HALL_LENGTH } from "../../world/hall-light.ts";
@@ -26,9 +26,11 @@ interface Stands {
   x: number;
 }
 
-/** Metres ahead at which it is there, at which somebody mentions it, and at which the wagon stands to do it. */
+/** Metres ahead at which it is there, at which somebody mentions it, and at which the wagon stands to do it. Any earlier, and nobody can see yet what is meant. */
 const IN_SIGHT = 40;
-const MENTIONED = { from: 38, atLast: 20, to: 6 };
+const MENTIONED = { from: 26, atLast: 18, to: 6 };
+/** Metres ahead at which it moves once by itself, to show that it can be moved. */
+const STIRS_AT = 9;
 const STANDS_BEFORE = { wide: 2.75, narrow: 3.5 };
 const BEHIND = 2;
 /** The wagon rolls past a little slower. It only stops for somebody who has taken hold of it. */
@@ -54,6 +56,7 @@ export abstract class Temptation {
   private readonly brake: string;
   private readonly lines: { offer: Line; once: Line };
   private hasOffered = false;
+  private hasStirred = false;
   private isWarned = false;
   private hasWarned = false;
   private hasFallen = false;
@@ -83,6 +86,7 @@ export abstract class Temptation {
     const ahead = ride.z - this.at.z;
     machine.group.visible = ahead < IN_SIGHT && ahead > -BEHIND;
     this.mention(ahead);
+    this.stir(ahead);
     machine.isOpen = ahead > 0 && (machine.goes === 0 || this.isWarned);
     if (machine.group.visible) machine.update(dt);
     this.warn();
@@ -106,6 +110,12 @@ export abstract class Temptation {
     if (this.hasOffered || ahead > MENTIONED.from || ahead < MENTIONED.to || (talk.busy && ahead > MENTIONED.atLast)) return;
     this.hasOffered = true;
     void talk.say([this.lines.offer]);
+  }
+  private stir(ahead: number): void {
+    if (this.hasStirred || ahead > STIRS_AT || ahead < 0) return;
+    this.hasStirred = true;
+    const grip = this.machine.grips.find(({ enabled }) => enabled);
+    if (grip && this.machine.goes === 0) this.ride.hands.stir(grip);
   }
   /** Nobody can do it again before they have heard what comes of it. */
   private warn(): void {
@@ -137,14 +147,28 @@ export abstract class Temptation {
     else if (this.isGlancing) ride.glanceAt = null;
     this.isGlancing = isGlancing;
   }
-  /** A warm light on it. The lamp is the tray's as soon as that is on its way. */
-  protected light(level: number, dt: number): void {
+  /** A warm light on it, or on what has become of it. The lamp is the tray's as soon as that is on its way. */
+  protected light(level: number, dt: number, shines?: THREE.Vector3): void {
     const { ride, at } = this;
     if (!this.machine.group.visible || (ride.quests.stopAt !== null && ride.z - ride.quests.stopAt < TRAY_TAKES_OVER)) return;
     const [lamp] = ride.borrowedLights;
     lamp.color.set("#ffc27a");
-    lamp.position.set(at.x - Math.sign(at.x) * 0.25, 1.75, at.z + 0.8);
+    if (shines) lamp.position.copy(shines);
+    else lamp.position.set(at.x - Math.sign(at.x) * 0.25, 1.75, at.z + 0.8);
     lamp.intensity = approach(lamp.intensity, level, 9, dt);
+  }
+  /** The wagon goes slower for it, or stands before it: no time to talk about anything else. */
+  get isNear(): boolean {
+    return this.ride.brakes.has(this.brake);
+  }
+  /** 0 to 1, for whoever has it right in front of them. */
+  protected get near(): number {
+    const ahead = this.ride.z - this.at.z;
+    return (1 - smoothstep(5, 9, ahead)) * smoothstep(-BEHIND, 0, ahead);
+  }
+  /** 0 to 1, what is left of the wagon's lamp. It would burn a hole in whatever comes this close. */
+  get torch(): number {
+    return 1;
   }
   /** What is on the wagon's own television, in place of what usually is. */
   get everySign(): string | null {

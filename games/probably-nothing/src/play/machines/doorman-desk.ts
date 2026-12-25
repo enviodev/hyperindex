@@ -13,6 +13,8 @@ const LETTER = { x: -0.24, y: 0.945, z: 0.06, tilt: -0.85, size: 0.62 };
 const STAMP = { x: LETTER.x, up: 1.36, down: 1.075, z: LETTER.z };
 const LAMP = { x: 0.4, y: DESK.top, z: 0.02 };
 const LINE = { x: -0.78, first: -0.45, apart: 0.62 };
+/** The cat is behind the first in the queue, and too short to be seen. So it sits on the parcel. */
+const PARCEL = { size: 1.2, height: 0.48 };
 /** In the middle of the track, and in front of the wagon. */
 const FLOOR = new THREE.Vector3(-1.42, 0.1, -0.25);
 
@@ -22,15 +24,17 @@ const EXCEPT = large({ text: "EVERYBODY WELCOME", size: 92 }, { text: "(not that
 const NOT_TODAY: Notice = { lines: [{ text: "NOT", size: 70 }, { text: "TODAY", size: 70 }], width: 0.24, height: 0.16, paper: "#fff4d8", ink: "#c4302a", frame: "#c4302a" };
 const reason = (text: string): Notice => ({ ...large({ text, size: 124 }), ink: "#c4302a" });
 
-/** Seconds from the second go on. Each of them comes a little sooner than the last, until he has a think. */
-const WHEN = { takes: 0.3, has: 0.6, thinks: 2.42, floor: 2.9, opens: 3.35, falls: 3.8, over: 4.4 } as const;
+/** Seconds from the second go on. Each of them comes a little sooner than the last, but not before that has been read, until he has a think. */
+const WHEN = { takes: 0.3, has: 0.6, thinks: 4.25, floor: 4.7, opens: 5.2, falls: 5.65, over: 6.25 } as const;
+/** How long his arm takes. */
+const STRIKES = 0.4;
 /** What he stamps next, when, and what is wrong with it. */
 const HITS = [
-  { at: 0.88, on: new THREE.Vector3(LINE.x, 0.62, LINE.first + 0.2), says: reason("WRONG COLOUR") },
-  { at: 1.24, on: new THREE.Vector3(LINE.x, 0.55, LINE.first - LINE.apart + 0.27), says: reason("TOO MANY CORNERS") },
-  { at: 1.58, on: new THREE.Vector3(LINE.x, 0.62, LINE.first - LINE.apart * 2 + 0.24), says: reason("IS A CAT") },
-  { at: 1.88, on: new THREE.Vector3(LAMP.x, LAMP.y + 0.2, LAMP.z + 0.13), says: reason("TOO BRIGHT") },
-  { at: 2.16, on: new THREE.Vector3(DOORMAN.x, 1.24, DOORMAN.z + 0.24), says: reason("HAS A HAT") },
+  { at: 1.0, on: new THREE.Vector3(LINE.x, 0.62, LINE.first + 0.2), says: reason("WRONG COLOUR") },
+  { at: 1.8, on: new THREE.Vector3(LINE.x, 0.34, LINE.first - LINE.apart + 0.27), says: reason("TOO MANY CORNERS") },
+  { at: 2.5, on: new THREE.Vector3(LINE.x, PARCEL.height + 0.42, LINE.first - LINE.apart + 0.27), says: reason("IS A CAT") },
+  { at: 3.1, on: new THREE.Vector3(LAMP.x, LAMP.y + 0.2, LAMP.z + 0.13), says: reason("TOO BRIGHT") },
+  { at: 3.65, on: new THREE.Vector3(DOORMAN.x, 1.24, DOORMAN.z + 0.24), says: reason("HAS A HAT") },
   { at: WHEN.floor, on: FLOOR, says: reason("THE FLOOR") },
 ] as const;
 const [, , , LIGHT, HAT, GROUND] = HITS;
@@ -70,7 +74,7 @@ export class DoormanDesk extends Machine {
     [this.isStill, this.troupe] = [isStill, troupe];
     this.group.add(desk, troupe.group, this.notices.group);
     this.stamp = this.moving(stamp, STAMP.x, STAMP.up, STAMP.z);
-    this.cat = this.moving(cat, LINE.x, 0, LINE.first - LINE.apart * 2);
+    this.cat = this.moving(cat, LINE.x, PARCEL.height, LINE.first - LINE.apart);
     this.cat.scale.setScalar(CAT);
     for (const small of [stamp, cat, this.notices.group]) small.traverse((part) => void (part.castShadow = false));
     this.grips.push({
@@ -106,9 +110,9 @@ export class DoormanDesk extends Machine {
   get lamplight(): number {
     return this.since !== null && this.since >= LIGHT.at ? 0 : 1;
   }
-  /** How many things he has stamped since he got hold of it. */
-  get refused(): number {
-    return HITS.filter(({ at }) => this.since !== null && this.since >= at).length;
+  /** He has run out of things to stamp, and comes down onto the track. */
+  get isOnTrack(): boolean {
+    return this.since !== null && this.since >= WHEN.thinks;
   }
 
   override update(dt: number): void {
@@ -165,7 +169,7 @@ export class DoormanDesk extends Machine {
     let to = held;
     let t = smoothstep(WHEN.takes, WHEN.has, since);
     for (const [i, hit] of HITS.entries()) {
-      const start = i === 0 ? WHEN.has : hit === GROUND ? WHEN.thinks : HITS[i - 1]!.at;
+      const start = i === 0 ? WHEN.has : hit === GROUND ? WHEN.thinks : hit.at - STRIKES;
       if (since < start) break;
       from.copy(i === 0 || hit === GROUND ? held : HITS[i - 1]!.on);
       to = hit.on;
@@ -249,11 +253,11 @@ export class DoormanDesk extends Machine {
     const shuffles = (i: number) => (isStill || since !== null ? 0 : Math.max(0, Math.sin(time * 2.1 - i * 0.9)) ** 8 * 0.05);
     const sinks = (i: number) => (since !== null && since >= HITS[i]!.at ? 0.05 * Math.exp(-(since - HITS[i]!.at) * 6) : 0);
     peg(LINE.x, shuffles(0) - sinks(0), LINE.first, PAINT.pink, 1);
-    troupe.add("parcel", posed(this.matrix, LINE.x, shuffles(1) - sinks(1), LINE.first - LINE.apart, { size: 1.2, turn: 0.12 }), this.color.set("#fff"));
-    this.cat.position.y = shuffles(2) - sinks(2);
+    troupe.add("parcel", posed(this.matrix, LINE.x, shuffles(1) - sinks(1), LINE.first - LINE.apart, { size: PARCEL.size, turn: 0.12 }), this.color.set("#fff"));
+    this.cat.position.y = PARCEL.height + shuffles(1) - sinks(1) - sinks(2);
     if (since === null) return;
     for (const [i, [x, z, what]] of CROWD.entries()) {
-      const run = clamp((since - 0.45 - i * 0.15) / 0.75, 0, 1);
+      const run = clamp((since - 0.6 - i * 0.23) / 0.75, 0, 1);
       if (run === 0) continue;
       const from = z - (1 - run) * 6;
       const hop = run < 1 ? Math.abs(Math.sin(run * Math.PI * 4)) * 0.12 : 0;

@@ -32,11 +32,9 @@ const HALF_FLOAT = { type: THREE.HalfFloatType, depthBuffer: false, minFilter: T
  */
 export class Raytrace {
   /** How strong the bounced light, the reflections and the darkness of corners are. */
-  bounce = 3;
+  bounce = 1.5;
   mirror = 1.35;
   occlusion = 0.9;
-  /** How much of the average light on the screen comes from where no ray can look. */
-  elsewhere = 0.1;
   /** For looking at one part of the result: 1 bounced light, 2 occlusion, 4 normals, 5 paint. */
   show = 0;
   /** How dark the lines round things are. */
@@ -99,7 +97,7 @@ export class Raytrace {
     this.gatherRadiance = pass(RADIANCE, { tColor: from(color), tPaint: from(paint), tDepth: from(halfDepth), tBounced: from() });
     this.trace = pass(
       TRACE,
-      { tDepth: from(halfDepth), tSurface: from(halfSurface), tRadiance: from(this.radiance.texture), uFrame: { value: 0 }, uLastMip: { value: 0 }, uElsewhere: { value: 0 } },
+      { tDepth: from(halfDepth), tSurface: from(halfSurface), tRadiance: from(this.radiance.texture), uFrame: { value: 0 } },
       { RAYS: settings.rays, RAY_STEPS: settings.raySteps, MIRROR_STEPS: settings.mirrorSteps },
     );
     this.accumulate = pass(ACCUMULATE, {
@@ -126,7 +124,6 @@ export class Raytrace {
     if (this.settings.rays === 0) return;
     const [halfWidth, halfHeight] = [Math.ceil(width / 2), Math.ceil(height / 2)];
     for (const target of [this.shrunk, this.radiance, this.traced, this.accumulated, this.accumulatedBefore, ...this.smoothed]) target.setSize(halfWidth, halfHeight);
-    this.trace.uniforms["uLastMip"]!.value = Math.floor(Math.log2(Math.max(halfWidth, halfHeight)));
     this.forget();
   }
   /** What was on the screen says nothing about what comes next. */
@@ -196,7 +193,6 @@ export class Raytrace {
     this.gatherRadiance.uniforms["tBounced"]!.value = this.accumulated.textures[0];
     this.draw(renderer, this.gatherRadiance, this.radiance);
     this.trace.uniforms["uFrame"]!.value = this.frame;
-    this.trace.uniforms["uElsewhere"]!.value = this.elsewhere;
     // Any stretch of the sequence is as even as any other, and floats run out of digits.
     this.frame = (this.frame + 1) % 1024;
     this.draw(renderer, this.trace, this.traced);

@@ -59,6 +59,7 @@ interface Pose { x?: number; y?: number; turn?: number; roll?: number; wide?: nu
 const wave = (t: number, times: number): number => Math.sin(t * Math.PI * 2 * times);
 const hop = (t: number, times: number): number => Math.abs(Math.sin(t * Math.PI * times));
 const breath = (t: number): number => Math.sin(t * Math.PI);
+const shrunk = (t: number, least: number): number => 1 - (1 - least) * smoothstep(0.1, 0.35, t) * (1 - smoothstep(0.55, 0.85, t));
 /** What each does once it is out, from 0 to 1. It ends as it began. */
 const TURNS: Record<RideId, (t: number) => Pose> = {
   // It laughs at its own joke.
@@ -77,9 +78,9 @@ const TURNS: Record<RideId, (t: number) => Pose> = {
   // Up, round, and sat on.
   weekend: (t) => ({ y: hop(t, 2) * 0.12 * (1 - t), wide: 1 + smoothstep(0.75, 0.85, t) * (1 - smoothstep(0.85, 1, t)) * 0.3, tall: 1 - smoothstep(0.75, 0.85, t) * (1 - smoothstep(0.85, 1, t)) * 0.3 }),
   letters: (t) => ({ y: hop(t, 3) * 0.12 }),
-  // There is hardly any of it, until one looks closely.
-  head: (t) => ({ wide: 0.12 + 0.88 * smoothstep(0.35, 0.8, t), tall: 0.12 + 0.88 * smoothstep(0.35, 0.8, t) }),
-  locks: (t) => ({ wide: 0.04 + 0.96 * smoothstep(0.45, 0.9, t), tall: 0.04 + 0.96 * smoothstep(0.45, 0.9, t) }),
+  // Down to hardly any of it, and back.
+  head: (t) => ({ wide: shrunk(t, 0.12), tall: shrunk(t, 0.12) }),
+  locks: (t) => ({ wide: shrunk(t, 0.04), tall: shrunk(t, 0.04) }),
   morning: (t) => ({ wide: 1 + hop(t, 3) * 0.14, tall: 1 + hop(t, 3) * 0.14, roll: wave(t, 1) * 0.16 }),
 };
 
@@ -134,6 +135,7 @@ export class OddOne {
   /** For whoever leans in to read it. The wagon takes it along, also while they do. */
   readonly toRead: Readable = { at: new THREE.Vector3(), radius: SCRAP.width / 2 };
   private readonly ride: RideId;
+  private readonly oddTags: ReadonlySet<Target>;
   private readonly sounds: OddParts["sounds"];
   private readonly isStill: boolean;
   private readonly saying: OddParts["saying"];
@@ -156,8 +158,9 @@ export class OddOne {
     const places = oddPlaces(parts.tunnel, parts.ride, parts.oddTags);
     return places.length ? new OddOne(parts, places) : null;
   }
-  private constructor({ ride, wagon, sounds, isFound, isStill, saying, onFound }: OddParts, places: THREE.Vector3[]) {
+  private constructor({ ride, oddTags, wagon, sounds, isFound, isStill, saying, onFound }: OddParts, places: THREE.Vector3[]) {
     this.ride = ride;
+    this.oddTags = oddTags;
     this.sounds = sounds;
     this.isStill = isStill;
     this.saying = saying;
@@ -182,6 +185,11 @@ export class OddOne {
         onFound(ODD_LINES[ride]);
       });
     }
+  }
+
+  /** Metres from which this tag may be lit, if not the usual ones: one that was lit from further away would look as if it weren't the odd one. */
+  reachOf(tag: Target): number | undefined {
+    return this.spots.length > 0 && this.since === null && this.oddTags.has(tag) ? FOUND.reach : undefined;
   }
 
   update(dt: number, isNarrow: boolean): void {

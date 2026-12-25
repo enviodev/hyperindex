@@ -6,7 +6,7 @@ import type { Measure } from "./types.ts";
 export const TOY_PICTURES = [
   "club", "fork", "market", "cats", "yam", "sushi", "ape", "land", "cracked-coin", "swap-shop", "rocket", "deposit-box", "sweet", "home-made-coin", "swap-machine",
   "letterbox", "post-office", "dollar", "front-door", "vote", "join", "allow", "price-tag", "sold", "going-home", "born", "expecting", "pass-on", "resize", "brand-new", "deed",
-  "all-the-keys", "swap", "lock-up", "unwrap", "take-out", "put-in", "new-lock", "posted", "collected", "wrap", "robot", "new-robot",
+  "all-the-keys", "swap", "lock-up", "unwrap", "take-out", "put-in", "new-lock", "posted", "collected", "wrap", "robot", "new-robot", "parcel",
 ] as const;
 export type ToyPicture = (typeof TOY_PICTURES)[number];
 export interface ToyWord {

@@ -24,7 +24,7 @@ const COATS = ["#f0913f", "#8d93a8", "#f7ead2", "#5a5168", "#eba3a8", "#b98350",
 const SIGN: Notice = { lines: [{ text: "ROOM FOR EVERY CAT", size: 112 }], width: 1.24, height: 0.24, paper: "#fff4d8", ink: "#31508a", frame: "#c93c2c" };
 const LARGER: Notice = { lines: [{ text: "BIGGER", size: 82 }], width: 0.3, height: 0.12, paper: "#efb52f", ink: "#3a2f28" };
 const COPIES: Notice = { lines: [{ text: "EVERYBODY", size: 60 }, { text: "KEEPS A COPY", size: 60 }], width: 0.38, height: 0.16, paper: "#fff4d8", ink: "#3a2f28" };
-const size = (text: string): Notice => ({ lines: [{ text, size: 86 }], width: 0.3, height: 0.12, paper: "#fff4d8", ink: "#c4302a" });
+const size = (text: string): Notice => ({ lines: [{ text, size: 118 }], width: 0.56, height: 0.17, paper: "#fff4d8", ink: "#c4302a" });
 const LETTERS = [size("SIZE S"), size("SIZE M"), size("SIZE XXXXL")] as const;
 
 /** Seconds from the second go on. It swells, and then for a moment nothing happens at all. */
@@ -157,7 +157,10 @@ export class CatBox extends Machine {
     const { boxes, cats, troupe, notices, since } = this;
     for (const crowd of [boxes, cats, troupe, notices]) crowd.begin();
     notices.show(SIGN, posed(this.matrix, 0.02, 2.0, -0.3));
-    notices.show(LARGER, posed(this.matrix, LEVER.x, 0.84, LEVER.z + 0.03));
+    // On the box itself, the wagon's lamp would be in front of it.
+    const jumps = this.isStill ? 0 : Math.exp(-this.pulled * 8) * 0.25;
+    notices.show(LETTERS[this.goes]!, posed(this.matrix, 0.02, 1.76, -0.28, { size: 1 + jumps }));
+    notices.show(LARGER, posed(this.matrix, LEVER.x, 0.84, LEVER.z + 0.03, { size: 1.35 }));
     if (!this.hasBurst) notices.show(COPIES, posed(this.matrix, 0.92, 0.09, 0.52, { tilt: -0.3 }));
     // Whatever was in the way is under the cats now.
     const flat = since === null ? 0 : smoothstep(WHEN.bursts, WHEN.bursts + 0.16, since);
@@ -175,7 +178,6 @@ export class CatBox extends Machine {
   private drawBox(at: THREE.Matrix4, grown: number, flat: number, isTheBox: boolean): void {
     this.boxes.add(at.clone().multiply(posed(this.matrix, 0, 0, 0, { size: [grown * (1 + flat * 0.12), grown * (1 - flat * 0.92), grown * (1 + flat * 0.12)] })), this.color.set("#fff"));
     if (flat > 0) return;
-    if (isTheBox) this.notices.show(LETTERS[this.goes]!, at.clone().multiply(posed(this.matrix, 0, BOX.height * 0.6 * grown, (BOX.deep / 2) * grown + 0.012, { size: 0.86 * Math.min(grown, 1.5) })));
     const isIn = this.goes === 0 ? 3 : PLACES.length;
     for (const [i, [x, z]] of PLACES.slice(0, isTheBox ? isIn : Math.min(isIn, this.goes === 0 ? 1 : 3)).entries()) {
       const isNew = i >= 3 || (!isTheBox && i > 0);
@@ -220,7 +222,7 @@ async function standShape(): Promise<THREE.Group> {
 }
 function knobShape(): Promise<THREE.Group> {
   const bench = new Workbench("bigger").add("gold", put(lathed(0.018, 0.018, 0.12, 12), 0, 0, 0.03, { tilt: Math.PI / 2 }), "#d8a848");
-  return bench.add("paint", put(plain(new THREE.SphereGeometry(0.078, 24, 16)), 0, 0, 0.12), PAINT.red, 0.2).glue();
+  return bench.add("paint", put(plain(new THREE.SphereGeometry(0.1, 24, 16)), 0, 0, 0.12), PAINT.red, 0.2).glue();
 }
 /** Its foot is on y = 0, and its lid is open. */
 function boxShape(): Promise<THREE.Group> {

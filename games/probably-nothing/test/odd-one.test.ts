@@ -1,10 +1,13 @@
 import { readFileSync } from "node:fs";
+import * as THREE from "three";
 import { expect, test, vi } from "vitest";
 import type { LevelData } from "../shared/types.ts";
-import { ODD_ONES, showTheOddOne } from "../src/ride/odd-one.ts";
+import { OddOne, ODD_ONES, showTheOddOne } from "../src/ride/odd-one.ts";
 import type { Voices } from "../src/engine/voices.ts";
 import { ODD_LINES } from "../src/story/odd-lines.ts";
 import type { Line } from "../src/story/script.ts";
+import type { Tunnel } from "../src/world/tunnel.ts";
+import type { Wagon } from "../src/world/wagon.ts";
 import { Talk } from "../src/story/talk.ts";
 import { type RideId, RIDES } from "../src/together/lamp-list.ts";
 
@@ -39,6 +42,26 @@ test("every ride has one thing that doesn't match the rest, it is in what was re
     locks: [1, 2, 4, 4, 7, 7, 8, 19, 26, 26, 29].map((hall) => `${hall}: ${wei}`),
     morning: [3, 16],
   });
+});
+
+test("the odd tag can't be lit from further away than it can be found, until it has been", async () => {
+  const makeCanvas = () => {
+    const canvas = { getContext: () => context };
+    const context: unknown = new Proxy({}, { get: (_, key) => (key === "canvas" ? canvas : key === "getImageData" ? () => ({ data: [] }) : key === "measureText" ? () => ({ width: 1 }) : () => {}), set: () => true });
+    return canvas;
+  };
+  vi.stubGlobal("document", { createElement: makeCanvas });
+  const level = levelOf("merge");
+  const oddTags = showTheOddOne(level, "merge");
+  const [odd] = oddTags;
+  const ordinary = level.blocks[0]!.targets[0]!;
+  const tunnel = { halls: [{ index: 0, data: level.blocks[35], records: [{ data: odd, position: new THREE.Vector3() }] }] } as unknown as Tunnel;
+  const oddOne = OddOne.make({ ride: "merge", oddTags, tunnel, wagon: { body: new THREE.Group() } as unknown as Wagon, sounds: { bell: () => {}, plate: () => {}, pop: () => {} }, isFound: false, isStill: false, saying: () => null, onFound: () => {} })!;
+  const before = [oddOne.reachOf(odd!), oddOne.reachOf(ordinary)];
+  oddOne.spots[0]!.light();
+  await Promise.resolve();
+  vi.unstubAllGlobals();
+  expect([before, oddOne.reachOf(odd!)]).toEqual([[10, undefined], undefined]);
 });
 
 test("a riddle is short", () => {

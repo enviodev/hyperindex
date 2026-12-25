@@ -98,6 +98,14 @@ const LOOK: Record<Quality, Look> = {
 /** However sharp the screen, more pixels than this don't fit in a frame. A little over 1080p. */
 const MOST_PIXELS = 2.4e6;
 
+/** Something huge has come down: how far the view goes with it, in metres and radians, and the seconds until it is as low as it gets. */
+const DIP = { down: 0.04, nod: 0.0085, lowest: 0.12 };
+/** 0 to 1, `seconds` after it. Down and up again once, and never past where it was: what goes to and fro makes people ill. */
+export function dipAt(seconds: number): number {
+  const t = Math.max(0, seconds) / DIP.lowest;
+  return t * Math.exp(1 - t);
+}
+
 export class Gfx {
   readonly renderer: THREE.WebGLRenderer;
   readonly camera = new THREE.PerspectiveCamera(62, 1, 0.03, 900);
@@ -116,6 +124,7 @@ export class Gfx {
   /** How soft the rest gets. 0 has everything sharp. */
   aperture = 0.45;
   private shake = 0;
+  private readonly dipped = { amount: 0, seconds: 0 };
   private fadeGoal = 1;
   private fadeRate = 2;
   reducedMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -145,7 +154,7 @@ export class Gfx {
     this.glow?.dispose();
     this.rays = new Raytrace(look.rays, this.renderer.extensions.has("EXT_color_buffer_float"));
     this.blur = new Focus(look.focusTaps);
-    this.bloom = look.bloom === "wide" ? new UnrealBloomPass(new THREE.Vector2(256, 256), 0.13, 0.6, 0.9) : null;
+    this.bloom = look.bloom === "wide" ? new UnrealBloomPass(new THREE.Vector2(256, 256), 0.06, 0.6, 0.9) : null;
     this.glow = look.bloom === "cheap" ? new Glow(0.9) : null;
     this.lens.uniforms["uGlow"]!.value = this.glow ? 0.16 : 0;
     this.resize();
@@ -204,6 +213,10 @@ export class Gfx {
   addShake(amount: number): void {
     if (!this.reducedMotion) this.shake = Math.min(1, this.shake + amount);
   }
+  /** The view goes down with something heavy, once, and comes back. `amount` is 0 to 1. */
+  dip(amount: number): void {
+    if (!this.reducedMotion) Object.assign(this.dipped, { amount, seconds: 0 });
+  }
   /** Eyes closing and opening. */
   fadeTo(level: number, seconds: number): Promise<void> {
     this.fadeGoal = level;
@@ -223,6 +236,7 @@ export class Gfx {
   advance(dt: number): void {
     const uniforms = this.lens.uniforms;
     this.shake = approach(this.shake, 0, 4, dt);
+    this.dipped.seconds += dt;
     uniforms["uTime"]!.value += dt;
     this.shownFocus = approach(this.shownFocus, this.focus, 3, dt);
     const fade = uniforms["uFade"]!;
@@ -231,14 +245,18 @@ export class Gfx {
   }
 
   render(dt: number): void {
-    const { position } = this.camera;
+    const { position, quaternion } = this.camera;
+    const down = this.dipped.amount * dipAt(this.dipped.seconds);
+    const facing = quaternion.clone();
+    this.camera.rotateX(-DIP.nod * down);
     const x = (Math.random() - 0.5) * this.shake * 0.05;
-    const y = (Math.random() - 0.5) * this.shake * 0.05;
+    const y = (Math.random() - 0.5) * this.shake * 0.05 - DIP.down * down;
     position.x += x;
     position.y += y;
     this.draw();
     position.x -= x;
     position.y -= y;
+    quaternion.copy(facing);
     this.watchFrameRate(dt);
   }
 

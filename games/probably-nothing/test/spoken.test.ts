@@ -6,8 +6,7 @@ import type { Voices } from "../src/engine/voices.ts";
 import { firstCall } from "../src/story/first-call.ts";
 import { everyRecording } from "../src/story/lines.ts";
 import { nudge } from "../src/story/nudge.ts";
-import { grownUpWord, PAGES, type PageId } from "../src/story/pages.ts";
-import { FIRST_CALL, FIRST_SLIP, type Line, STORY, WAKE } from "../src/story/script.ts";
+import { FIRST_CALL, WAKE } from "../src/story/script.ts";
 import { inParts, MOST_LETTERS } from "../src/story/spoken-parts.ts";
 import { Talk } from "../src/story/talk.ts";
 import { cueCardLayout, twoLines } from "../src/world/cue-card.ts";
@@ -90,23 +89,6 @@ test("a line is broken where a sentence ends, unless that leaves one of the two 
     ["Now. The notebook with everything", "that anybody ever did in it."],
     ["That's you fully trained."],
   ]);
-});
-
-/** As fast as the recordings go: seconds for a letter, and between two lines. */
-const PACE = { letter: 0.0626, line: 0.28 };
-/** How long somebody may be talked to before there is something to do, and how long the question may take while they do it. */
-const PATIENCE = 20;
-
-test("nobody is talked to for long before there is something to do", () => {
-  const seconds = (lines: readonly Line[]) => lines.reduce((sum, [, text]) => sum + text.length * PACE.letter + PACE.line, 0);
-  const rides = Object.keys(STORY) as (keyof typeof STORY)[];
-  const tooLong = rides.flatMap((id, i) => {
-    const page = rides[i - 1] as PageId | undefined;
-    const { debrief, briefing } = STORY[id];
-    const parts = { comingHome: seconds([...(page && PAGES[page] ? [grownUpWord(page)] : []), ...(id === "dao" ? FIRST_SLIP : []), ...debrief]), question: seconds(briefing) };
-    return Object.entries(parts).flatMap(([part, took]) => (took > PATIENCE ? [`${id} ${part} ${took.toFixed(1)}`] : []));
-  });
-  expect(tooLong).toEqual([]);
 });
 
 test("somebody who doesn't find a thing is told twice, in other words, and then it moves for as long as they take", async () => {

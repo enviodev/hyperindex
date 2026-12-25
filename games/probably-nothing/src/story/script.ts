@@ -46,7 +46,7 @@ const NOTHING: ChapterStory = { debrief: [], briefing: [], wrong: {}, right: [],
 export const STORY: Record<ChapterId, ChapterStory> = {
   dyor: {
     ...NOTHING,
-    right: [["gm9", "There. A question you picked yourself, and a real answer. No permission, no training. Anybody can do that."]],
+    right: [["gm9", "There. Your own question, and a real answer. No permission, no training."]],
     ride: [
       { hall: 1, lines: [["gm9", "Your choice, this one. I don't know what's down here. That's rather nice."]] },
       { hall: 14, lines: [["gm9", "Do your own research, they used to say. Then they'd send you a picture of a frog."]] },
@@ -64,8 +64,8 @@ export const STORY: Record<ChapterId, ChapterStory> = {
       { hall: 14, lines: [["gm9", "Somebody's been sticking up notes about the long words. I don't know who. The spelling's very brave."]] },
       { hall: 19, lines: [["gm9", "The gnomes are wages. Dig a hall, get a gnome. Five ether each. That's the local money. Enough, at the time, for a sandwich. Don't work it out. It was a good sandwich."]] },
       { hall: 25, lines: [["gm9", "Listen to that. No queues. No traders. No opinions."]] },
-      { hall: 30, lines: [["gm9", "The red lever, if you're in a hurry. That's the hare. The last lot looked at the halls one at a time. They're at hall forty thousand. They send their love."]] },
-      { hall: 35, lines: [["gm9", "There'll be a word at the end, on a brass plate. Our founder left twelve of them. They open the treasury. The Delegate's very keen."]] },
+      { hall: 30, lines: [["gm9", "The red lever, if you're in a hurry. The last lot went one hall at a time. They're at forty thousand. They send their love."]] },
+      { hall: 35, lines: [["gm9", "There's a word at the end, on a brass plate. Our founder left twelve. They open the treasury. The Delegate's very keen."]] },
       { hall: 38, lines: [["gm9", "There. That was eleven minutes of 2015. Only twenty-six million halls to go."]] },
     ],
   },
@@ -73,29 +73,28 @@ export const STORY: Record<ChapterId, ChapterStory> = {
   dao: {
     debrief: [
       ["gm9", "One word, on that plate. \"Never.\""],
-      ["quorum", "Never! Never what? Never give up, I expect. He was very positive."],
+      ["quorum", "Never give up, I expect. Our founder was very positive."],
     ],
     briefing: [
-      ["quorum", "It's 2016. The DAO, a club with no boss. A hundred and fifty million dollars, run by voting. How many votes did it ever get? The door wants to know."],
-      ["gm9", "It's all in the notebook. That's what the wooden machine's for. It's called an indexer. It reads the whole thing for you."],
+      ["quorum", "2016. The DAO, a club with no boss. A hundred and fifty million dollars, run by voting. How many votes did it get? The door wants to know."],
+      ["gm9", "Ask the wooden machine. It's an indexer. It reads the notebook for you."],
     ],
     wrong: {
-      "0.1": ["gm9", "{answer}. That's people paying to join. They were very keen to own the club. Voting in it was the other thing."],
-      "0.2": ["gm9", "{answer}. That's people telling somebody else they may use their coins. That's trust, counted. We want votes."],
+      "0.1": ["gm9", "{answer}. That's people paying to join. They were very keen to own the club. Voting was the other thing."],
+      "0.2": ["gm9", "{answer}. That's people letting somebody else use their coins. We want votes."],
       "1.0": ["gm9", "{answer}. That's for when there are two copies of the railway. So far there's one. Give it a day. Try the club itself."],
-      measure: ["gm9", "{answer} different voters. Some of them voted more than once, and the lock wants every vote. So just count."],
+      measure: ["gm9", "{answer} different voters. Some voted more than once, and the door wants every vote. Just count."],
     },
     right: [
       ["gm9", "Half a million blocks. Settle in, this usually tak... no. It's done."],
-      ["gm9", "{answer} votes, to look after a hundred and fifty million dollars. Ours is about whether anybody may read the notebook. It needs four billion, and Greg. So far, we've got Greg's cat."],
+      ["gm9", "{answer} votes. We've got a vote on, too. May everybody read the notebook? It needs four billion, and Greg. So far, we've got Greg's cat."],
     ],
     ride: [
       { hall: 1, lines: [["gm9", "July 2016. The club was robbed in its seventh week. Nobody broke in. There was a mistake in the rules, and somebody followed them very carefully."]] },
-      { hall: 6, lines: [["quorum", "Strangers saw it happening. So they took the rest of it first, to keep it safe. And then they gave it back. Do remember that they gave it back."]] },
-      { hall: 15, lines: [["gm9", "\"Code is law\", they used to say. So they held a vote on it. One coin in eighteen turned up, and a quarter of the yes came from one wallet."]] },
-      { hall: 27, lines: [["gm9", "That was a fork. One past, two railways, and each says it's the real one. Ask anybody."]] },
-      { hall: 32, lines: [["gm9", "Ten halls in a row, signed \"dao hard fork\". Look at the plates. Not many refunds are signed ten times."]] },
-      { hall: 38, lines: [["gm9", "Some of them swore never again. Some of them had sworn never in the first place. They've all been very consistent."]] },
+      { hall: 6, lines: [["quorum", "Strangers saw it happening. So they took the rest themselves, to keep it safe. And then they gave it back. Do remember that."]] },
+      { hall: 15, lines: [["gm9", "\"Code is law\", they used to say. So they held a vote on it. One coin in eighteen turned up."]] },
+      { hall: 27, lines: [["gm9", "That was a fork. One past, two railways, and each says it's the real one."]] },
+      { hall: 32, lines: [["gm9", "Look at the plates. Ten halls in a row, signed \"dao hard fork\". Not many refunds are signed ten times."]] },
     ],
   },
 
@@ -105,26 +104,26 @@ export const STORY: Record<ChapterId, ChapterStory> = {
       ["quorum", "He hated keyboards! It's all coming back."],
     ],
     briefing: [
-      ["quorum", "December 2017. We had promised a computer that the whole world could share. That month, the world tried to share it."],
-      ["gm9", "It got stuck. It wasn't thieves. It wasn't a bank. Something was having babies."],
-      ["quorum", "Faster than anybody could write them down. How many were born?"],
+      ["quorum", "December 2017. We'd promised a computer that the whole world could share. Then the world tried to share it."],
+      ["gm9", "It got stuck. Not thieves. Not a bank. Something was having babies."],
+      ["quorum", "How many were born?"],
     ],
     wrong: {
       "0.0": ["gm9", "{answer}. That's them being put up for sale. But where were they all coming from?"],
-      "0.1": ["gm9", "{answer}. That's sales. One or two went for the price of a house. I don't mean that as praise."],
-      "1.0": ["gm9", "{answer}. That's them changing homes. Some moved several times. Go back to the very beginning of a cat."],
+      "0.1": ["gm9", "{answer}. That's sales. One or two went for the price of a house. But who's making them?"],
+      "1.0": ["gm9", "{answer}. That's them changing homes. Go back to the very beginning of a cat."],
       "1.2": ["gm9", "{answer}. That's pregnancies. Close. Disturbingly close. Wait a bit."],
-      measure: ["gm9", "{answer} different owners. We don't judge. But the lock wants the cats, so just count."],
+      measure: ["gm9", "{answer} different owners. We don't judge. But the door wants the cats. Just count."],
     },
     right: [
-      ["gm9", "{answer} kittens. Cartoon ones. I'd got some lift music ready and everything."],
-      ["gm9", "The lock's open. Mind the line. They sit on it."],
+      ["gm9", "{answer} kittens. Cartoon ones. I'd got lift music ready and everything."],
+      ["gm9", "The door's open. Mind the cats."],
     ],
     ride: [
       { hall: 1, lines: [["gm9", "They multiply in the dark, and they sit on the line. Shine on one and it'll move."]] },
       { hall: 8, lines: [["gm9", "The yellow signs are things that went wrong. You pay for the trying, not for the result. It's a lot like the theatre."]] },
       { hall: 16, lines: [["serpent", "ser. ser. this is the bottom. of the top. buy the cat"], ["gm9", "That's ser_pent. He gives advice. He's always been early."]] },
-      { hall: 32, lines: [["gm9", "The newspapers said cartoon cats had blocked the blockchain. We told them it was called adoption. Technically, yes."]] },
+      { hall: 32, lines: [["gm9", "The newspapers said cartoon cats had blocked the blockchain. We told them it was called adoption."]] },
       { hall: 40, lines: [["gm9", "One of them's looking the other way. Down the line. I expect it's nothing."]] },
     ],
   },
@@ -136,25 +135,25 @@ export const STORY: Record<ChapterId, ChapterStory> = {
     ],
     briefing: [
       ["serpent", "gm ser. summer 2020. you put money in, you get money. the money is a vegetable"],
-      ["quorum", "A coin called Yam. It could make more of itself. Once it made so many that nobody could ever vote to stop it."],
-      ["gm9", "That's called losing quorum. You sound moved, Delegate."],
-      ["quorum", "It speaks to me. How often did it change its size?"],
+      ["quorum", "A coin called Yam. It made so many of itself that nobody could ever vote to stop it."],
+      ["gm9", "You sound moved, Delegate."],
+      ["quorum", "That's called losing quorum. How often did it change its size?"],
     ],
     wrong: {
       "0.0": ["gm9", "{answer}. That's people passing yams to each other, at speed. Nobody was eating them."],
-      "0.2": ["gm9", "{answer}. Minting's when somebody's handed new ones. We want the times it changed its mind about everybody's at once."],
+      "0.2": ["gm9", "{answer}. That's people being handed new ones. We want the times it changed everybody's at once."],
       "1.0": ["gm9", "{answer}. That's the sushi counter, and it doesn't open for two more weeks. You're early. ser_pent would be proud."],
-      measure: ["gm9", "{answer}. The right number, for the wrong reason. You asked how many different ones there were. We want how many. Just count."],
+      measure: ["gm9", "{answer}. The right number, for the wrong reason. You asked how many different ones there were. Just count."],
     },
     right: [
-      ["gm9", "{answer}. The second one broke it. One of the people who made it wrote to everybody and said sorry. It read as if they meant it. It did fourteen more anyway."],
+      ["gm9", "{answer}. The second one broke it. One of the people who made it wrote to everybody and said sorry. It did fourteen more anyway."],
     ],
     ride: [
       { hall: 1, lines: [["gm9", "August 2020. It's food. It's all food. Don't eat the lemons, they're holding up the roof."]] },
       { hall: 9, lines: [["serpent", "ser that one says forty thousand percent a year"], ["gm9", "When a thing pays you that much to stand near it, do ask who's paying."]] },
-      { hall: 19, lines: [["gm9", "Here's the clever part. Strangers lending to strangers. No bank, no manager. It was built in the quiet years, after everybody went home. A good deal of it still works."]] },
+      { hall: 19, lines: [["gm9", "Strangers lending to strangers. No bank, no manager. Somebody built it in the quiet years, after everybody went home. A good deal of it still works."]] },
       { hall: 28, lines: [["gm9", "There's the yam. On a cushion. It changes size when you're not looking. People paid extra for that."]] },
-      { hall: 39, lines: [["gm9", "They had a word for when you'd have done better with a sock under the bed. Impermanent loss. It's called that because you get used to it."]] },
+      { hall: 39, lines: [["gm9", "If you'd have done better with a sock under the bed, that's impermanent loss. It's called that because you get used to it."]] },
     ],
   },
 
@@ -165,24 +164,24 @@ export const STORY: Record<ChapterId, ChapterStory> = {
     ],
     briefing: [
       ["quorum", "May 2022. A grand sale of land. The land was in a video game that hadn't been made yet."],
-      ["gm9", "Everybody came at once. Some people paid more for standing in the queue than for the land."],
-      ["quorum", "How many different wallets were given a bit of it? This time, I feel, it was a community."],
+      ["gm9", "Everybody came at once. Some paid more for standing in the queue than for the land."],
+      ["quorum", "How many different wallets got a bit of it?"],
     ],
     wrong: {
-      "0.0": ["gm9", "{answer}. Those are cartoon apes. The apes were invited to buy the land. We want the land."],
+      "0.0": ["gm9", "{answer}. Those are cartoon apes. They were invited to buy the land. We want the land."],
       "0.1": ["gm9", "{answer}. That's people letting somebody else move their ape. Always read that one twice. But we want the land."],
       "1.1": ["gm9", "{answer}. That's people handing over the keys to all their land at once. Worth knowing. Not our question."],
       measure: ["gm9", "{answer} times a deed changed hands. But how many different hands? Count the receivers, once each."],
     },
     right: [
       ["gm9", "{answer} wallets. That's a small town. With no roads, no water and no town."],
-      ["gm9", "What you built to find that out is real code, by the way. It's yours. The terminal has a button for taking it home. It still works there. Which is more than the town did."],
+      ["gm9", "What you built is real code, by the way. The terminal lets you take it home. It works there, too. Which is more than the town did."],
     ],
     ride: [
       { hall: 1, lines: [["gm9", "The gallery. Every one of these is one of a kind, and there are ten thousand of them."]] },
-      { hall: 9, lines: [["gm9", "That hissing's the gas. It's the fee for doing anything here. When it's busy, it goes up by an eighth, hall after hall. It's about to do that thirty times in a row."]] },
-      { hall: 18, lines: [["serpent", "ser the floor is rising"], ["gm9", "The floor's what they call the cheapest price in the shop. What's rising is the steam."]] },
-      { hall: 27, lines: [["gm9", "I laugh, but somebody drew these. A few painters paid their rent for the first time that year. I looked it up. I wasn't going to mention it."]] },
+      { hall: 9, lines: [["gm9", "That hissing's the gas. It's the fee for doing anything here. When it's busy, it goes up by an eighth. It's about to do that thirty times in a row."]] },
+      { hall: 18, lines: [["serpent", "ser the floor is rising"], ["gm9", "The floor's the cheapest price in the shop. What's rising is the steam."]] },
+      { hall: 27, lines: [["gm9", "I laugh, but somebody drew these. A few painters paid their rent for the first time that year. I looked it up."]] },
       { hall: 38, lines: [["gm9", "The fee's fifty times what it was when we came in. Enjoy the noise. This is the last loud one."]] },
     ],
   },
@@ -190,19 +189,18 @@ export const STORY: Record<ChapterId, ChapterStory> = {
   peg: {
     debrief: [
       ["gm9", "\"Into\" and \"any\". Never type this phrase into any."],
-      ["quorum", "Into any what? Into any storm!"],
-      ["gm9", "The next stop has no plate in it. There's nothing to fetch. I'd like to go anyway."],
+      ["quorum", "Into any storm!"],
+      ["gm9", "There's no word at the next stop. I'd like to go anyway."],
     ],
     briefing: [
-      ["gm9", "This coin promised to be worth one dollar. Behind it there was another coin. And behind that one, there was people liking it."],
-      ["quorum", "Surely nobody put their savings in it."],
-      ["gm9", "Some of it was gambling. Some of it was rent. You can't tell which from here."],
-      ["gm9", "The way out was a swap shop. How many times was it used?"],
+      ["gm9", "This coin promised to be worth one dollar. Behind it was another coin. And behind that one was people liking it."],
+      ["quorum", "Surely nobody put their savings in."],
+      ["gm9", "Some of it was rent. The way out was a swap shop. How many times was it used?"],
     ],
     wrong: {
-      "0.0": ["gm9", "{answer}. That's the coin being sent about, anywhere at all. I meant the way out. The swap shop."],
+      "0.0": ["gm9", "{answer}. That's the coin being sent about. I meant the way out. The swap shop."],
       "0.1": ["gm9", "{answer}. That's people giving permission to move it. Nothing's moved yet. Look at the swap shop."],
-      measure: ["gm9", "{answer} different wallets. Some of those were machines, and some people went through twice. Count the times, not the wallets."],
+      measure: ["gm9", "{answer} different wallets. Some people went through twice. Count the times, not the wallets."],
     },
     right: [
       ["gm9", "{answer}, in six days."],
@@ -213,39 +211,34 @@ export const STORY: Record<ChapterId, ChapterStory> = {
       { hall: 12, lines: [["gm9", "Forty billion dollars, near enough. The biggest savers left first. The smallest ones put more in."]] },
       { hall: 19, lines: [["gm9", "A few of these might have been for school, or a roof. It doesn't say. I only know the amounts. But look at the amounts."]] },
       { hall: 30, lines: [["gm9", "Strangers who'd lost money spent that week asking other strangers how they were. It isn't in any block. I've left the little lights on."]] },
-      { hall: 38, lines: [["gm9", "It stops about here. Not the falling. Only the part we came to read."]] },
     ],
   },
 
   merge: {
     debrief: [
-      ["serpent", "gm."],
-      ["gm9", "Somebody sends a hundred and forty dollars home every month. She skipped May."],
-      ["serpent", "Into the dollar that wasn't one. I said it was safe. I had mine in there too."],
-      ["gm9", "She sent again in June. \"Did it arrive?\" I've got it filed as junk."],
-      ["serpent", "Maybe unfile it, ser."],
+      ["gm9", "Somebody sends a hundred and forty dollars home, every month but May."],
+      ["serpent", "may went in the dollar that wasn't one. i said it was safe"],
     ],
     briefing: [
-      ["nonce", "Is this on? Nonce. I was a miner. Forty machines in a shed, all guessing one number. It heated a village."],
-      ["nonce", "Then they changed the engine, in the air. I was the engine."],
+      ["nonce", "Nonce. I was a miner. Forty machines in a shed. Then they changed the engine. I was the engine."],
       ["quorum", "It uses ninety-nine percent less electricity now."],
       ["nonce", "So do I."],
-      ["quorum", "Now people leave a deposit instead. How many did they make, on trust?"],
+      ["quorum", "How many deposits did people leave instead?"],
     ],
     wrong: {
-      "0.0": ["gm9", "{answer}. Those are receipts for deposits, passed about by people who didn't want to be locked in. Find the deposits themselves."],
-      measure: ["gm9", "{answer} different depositors, more or less. But some of them topped it up, and the lock wants every deposit. Just count."],
+      "0.0": ["gm9", "{answer}. Those are receipts for deposits, being passed about. Find the deposits themselves."],
+      measure: ["gm9", "{answer} different depositors, more or less. Some topped it up. The door wants every deposit. Just count."],
     },
     right: [
       ["gm9", "{answer} deposits. \"When can I have it back?\" they asked. \"Yes,\" said the plan."],
-      ["gm9", "They did get it back, mind you. The next spring. I checked that as well."],
-      ["gm9", "And that was nearly two years of blocks, read in seconds. HyperSync does that. I used to have time for a biscuit."],
+      ["gm9", "They did get it back, mind you. The next spring."],
+      ["gm9", "Nearly two years of blocks, in seconds. That's HyperSync. I used to have time for a biscuit."],
     ],
     ride: [
       { hall: 1, lines: [["gm9", "September 2022. That roar's called proof of work. A continent of machines, all guessing the same number."]] },
       { hall: 7, lines: [["nonce", "Hear that? That's money turning into warm air. Most beautiful sound there is."]] },
       { hall: 17, lines: [["nonce", "It's coming up, kid. Seven more halls. Listen."]] },
-      { hall: 27, lines: [["nonce", "Quiet, isn't it."], ["gm9", "Nothing fell over. People who'd mostly never met changed the engine, and nobody's lights went out. Then everybody checked the price. It hadn't noticed."]] },
+      { hall: 27, lines: [["nonce", "Quiet, isn't it."], ["gm9", "People who'd mostly never met changed the engine, and nobody's lights went out. Then everybody checked the price. It hadn't noticed."]] },
       { hall: 34, lines: [["nonce", "When plumbing works, nobody claps. So. I'm clapping."]] },
       { hall: 39, lines: [["nonce", "Hang on. One's still running. Down there."], ["gm9", "Is that one of yours?"], ["nonce", "No. Mine are all off."]] },
     ],
@@ -254,16 +247,16 @@ export const STORY: Record<ChapterId, ChapterStory> = {
   halt: {
     debrief: [
       ["gm9", "\"Window.\" Never type this phrase into any window."],
-      ["quorum", "A window! A window of opportunity!"],
+      ["quorum", "A window of opportunity!"],
       ["gm9", "Mm."],
     ],
     briefing: [
-      ["max", "Hello? Maximilian. One coin. One window. It's served me very well."],
+      ["max", "Maximilian. One coin. One window. It's served me very well."],
       ["max", "My friend kept his with an exchange. That's a shop that minds your coins. It had its name on a stadium."],
-      ["gm9", "It had printed a coin of its own. One week, everybody wanted out at once. How many wallets sent that coin anywhere?"],
+      ["gm9", "It printed a coin of its own. Then everybody wanted out at once. How many wallets sent that coin anywhere?"],
     ],
     wrong: {
-      "0.0": ["gm9", "{answer}. That's ordinary coins being unwrapped. It worked perfectly well all week. Look at the shop's own coin."],
+      "0.0": ["gm9", "{answer}. That's ordinary coins being unwrapped. Look at the shop's own coin."],
       "1.1": ["gm9", "{answer}. That's giving permission to move it. Nothing's moved yet. Count the ones that were sent."],
       measure: ["gm9", "{answer} times. The question was how many wallets. Count each of them once."],
     },
@@ -289,9 +282,8 @@ export const STORY: Record<ChapterId, ChapterStory> = {
     ],
     briefing: [
       ["quorum", "March 2023. A proper bank, this time. With carpets. It failed on a Friday."],
-      ["gm9", "Some of a digital dollar's real dollars were in there, until Monday. The notebook doesn't shut."],
-      ["quorum", "One machine still swapped it for another dollar. How many went in, that Saturday?"],
-      ["quorum", "Imagine one careful person, looking after it all."],
+      ["gm9", "A digital dollar kept some of its real dollars in there. Shut until Monday."],
+      ["quorum", "One machine kept on swapping it. How many dollars went in, that Saturday?"],
     ],
     wrong: {
       "0.0": ["gm9", "{answer}. That's the brave ones, going the other way. We want what went in."],
@@ -302,30 +294,27 @@ export const STORY: Record<ChapterId, ChapterStory> = {
     ],
     ride: [
       { hall: 1, lines: [["gm9", "Saturday, the eleventh of March. Blinds down on both sides. The dials are what a digital dollar sold for."]] },
-      { hall: 11, lines: [["gm9", "You could sell a dollar for ninety cents all night. Somebody in a hurry got five cents for two million. The shop sent them down the wrong tunnel. It wasn't their fault."]] },
-      { hall: 23, lines: [["gm9", "Eighty-three point six cents. Somebody sold a hundred thousand of them, right there, at a quarter to seven in the morning."]] },
+      { hall: 11, lines: [["gm9", "Somebody in a hurry got five cents for two million dollars. The shop sent them down the wrong tunnel. It wasn't their fault."]] },
       { hall: 35, lines: [["gm9", "The part that broke was the part you couldn't read. The bank. Everything else was right here."]] },
-      { hall: 40, lines: [["quorum", "One careful person. I only mention it."]] },
+      { hall: 40, lines: [["quorum", "Imagine one careful person, looking after it all. I only mention it."]] },
     ],
   },
 
   letters: {
     debrief: [
-      ["gm9", "On the Sunday, they promised the money was safe. It was."],
-      ["gm9", "\"Will\" and \"ask\". Never type this phrase into any window that will ask."],
+      ["gm9", "Never type this phrase into any window that will ask."],
       ["quorum", "I'm on the edge of my seat."],
       ["gm9", "I'm on the edge of a conclusion."],
-      ["gm9", "Was that lamp already on? Down the line. Before you went in."],
     ],
     briefing: [
-      ["quorum", "A notebook that anybody can read is marvellous, until it's your rent. So some clever people made envelopes."],
-      ["gm9", "People with landlords liked that. So did thieves. Every one has a picture of its lock on. Nobody could cut a key from a picture."],
-      ["quorum", "Not then. How many letters were posted? I should so like to know."],
+      ["quorum", "A notebook anybody can read is marvellous, until it's your rent. So somebody made envelopes."],
+      ["gm9", "Thieves liked them, too. Each has a picture of its lock on. Nobody could cut a key from a picture."],
+      ["quorum", "Not then. How many were posted?"],
     ],
     wrong: {
       "0.0": ["gm9", "{answer}. Those are the letterboxes. I asked about the letters."],
       "1.1": ["gm9", "{answer}. That's people collecting coins from them. Count what was posted."],
-      measure: ["gm9", "{answer}. So close. That's different envelopes, and a few were used twice, which rather defeats the envelope. Just count."],
+      measure: ["gm9", "{answer}. So close. A few envelopes were used twice, which rather defeats the envelope. Just count."],
     },
     right: [
       ["gm9", "{answer} sealed letters."],
@@ -335,9 +324,9 @@ export const STORY: Record<ChapterId, ChapterStory> = {
     ],
     ride: [
       { hall: 1, lines: [["gm9", "July 2023. There's a letter in nearly every hall. Don't try to open them. Just look."]] },
-      { hall: 9, lines: [["gm9", "Those lamps are on. I didn't put them on. Did you?"]] },
+      { hall: 8, lines: [["gm9", "Those lamps are on. I didn't put them on. Did you?"]] },
       { hall: 16, lines: [["gm9", "They're the wrong colour. Ours are warm."]] },
-      { hall: 21, lines: [["gm9", "I always say nobody's read this place in a hundred years. I never checked. I just liked how it sounded."]] },
+      { hall: 21, lines: [["gm9", "I always say nobody's ever read this place. I never checked. I just liked how it sounded."]] },
       { hall: 27, lines: [["gm9", "The first time you sign for anything, you show the world half your lock. It's all right. Finding the other half would take every computer longer than the sun's got left."]] },
       { hall: 34, lines: [["gm9", "Every ordinary computer."]] },
       { hall: 38, lines: [["gm9", "Something's breathing. It's probably nothing. Stay close to the lamp."]] },
@@ -346,28 +335,25 @@ export const STORY: Record<ChapterId, ChapterStory> = {
 
   head: {
     debrief: [
-      ["gm9", "\"You.\" That's eleven. One to go."],
-      ["gm9", "There was a slip while you were out. Only it's dated a Thursday."],
-      ["gm9", "She only ever wrote on Tuesdays."],
-      ["quorum", "Somebody ought to answer the poor woman. There's a key for it."],
-      ["gm9", "The tape's come off that. Leave it, please."],
+      ["gm9", "\"You.\" That's eleven. And that slip's dated a Thursday. She only ever wrote on Tuesdays."],
+      ["quorum", "Do answer the poor woman. There's a key for it."],
+      ["gm9", "Leave it, please."],
     ],
     briefing: [
-      ["quorum", "The newest hall. They're still digging it. Something down there guards the door. It's called the Rate Limiter."],
-      ["gm9", "It's a doorman. Its whole job is saying \"too many\". You can only show it that you keep up."],
-      ["gm9", "So build one that doesn't stop. Add up every digital dollar, as it moves."],
+      ["quorum", "The newest hall. Something guards the door. It's called the Rate Limiter."],
+      ["gm9", "It says \"too many\" for a living. Show it that you keep up. Add up every digital dollar, as it moves."],
     ],
     wrong: {
       "0.1": ["gm9", "Those are permission slips. Plenty say \"take as much as you like\". Added up, that's more dollars than there are atoms in the sun. Look at the dollars that moved."],
       measure: ["gm9", "That's how many times. Now with feeling. Add up how much."],
     },
     right: [
-      ["gm9", "It's caught up with the present, and it hasn't stopped. When somebody pays somebody, it knows. That's running for real, you know."],
+      ["gm9", "It's caught up with the present, and it hasn't stopped. When somebody pays somebody, it knows."],
       ["gm9", "I keep looking at it."],
     ],
     ride: [
       { hall: 1, lines: [["gm9", "These halls are minutes old. You can smell the glue. By one count, people have declared the whole business dead hundreds of times. It keeps getting up for work."]] },
-      { hall: 11, lines: [["gm9", "Coins with frogs on, mostly. A century of very clever sums, and at least three of these are named after the same frog."]] },
+      { hall: 11, lines: [["gm9", "Coins with frogs on, mostly. All those clever sums, and at least three of them are named after the same frog."]] },
       { hall: 20, lines: [["limiter", "Too many requests."], ["gm9", "We haven't asked for anything yet."], ["limiter", "I could tell you were going to."]] },
       { hall: 27, lines: [["limiter", "Your call is important. Your position in the queue is: eight billion and one."]] },
       { hall: 33, lines: [["limiter", "Please prove that you are human."], ["gm9", "They've got a lamp, and they're reading somebody's receipts at fifteen miles an hour. What do you think?"], ["limiter", "..."]] },
@@ -379,7 +365,7 @@ export const STORY: Record<ChapterId, ChapterStory> = {
     briefing: [
       ["gm9", "It can copy any of the old locks. So everybody needs a new one before it gets to them."],
       ["nonce", "So we tell them what? \"Good morning, change your locks\"?"],
-      ["gm9", "More or less. Some accounts are little programs now. You can teach one a new lock. How many of those are out and about?"],
+      ["gm9", "More or less. Some accounts can learn a new lock. How many of those are out and about?"],
     ],
     wrong: {
       "0.0": ["gm9", "{answer}. That's coins being put in a wrapper. I don't know why either. We're after accounts."],
@@ -388,8 +374,8 @@ export const STORY: Record<ChapterId, ChapterStory> = {
     },
     right: [
       ["gm9", "{answer} accounts, in two hours. So it can be done. It's being done."],
-      ["max", "Then read it out. On every channel. Not just down one telephone."],
-      ["nonce", "It's on the air, kid. Every channel."],
+      ["max", "Then read it out. On every channel."],
+      ["nonce", "It's on the air, kid."],
     ],
     ride: [
       { hall: 0, lines: [["gm9", "It's awake, and it's reading. When you light one before it gets there, that's somebody told."]] },
@@ -405,12 +391,12 @@ export const STORY: Record<ChapterId, ChapterStory> = {
 
 /** Said at the points, when the line forks. */
 export const FORK = {
-  ask: [["gm9", "The line's about to split. Undo the robbery, or leave it be. There's a lever. Light it, if you'd leave it be."]] as Line[],
+  ask: [["gm9", "The line's about to split. Undo the robbery, or leave it be. Light the lever, if you'd leave it be."]] as Line[],
   classic: [
     ["gentleman", "Good evening. We left everything exactly as it was."],
     ["gm9", "How many of you are there?"],
     ["gentleman", "Enough. Code is law."],
-    ["gm9", "He means it, you know. I rather respect it. Mind the points."],
+    ["gm9", "He means it. I rather respect it. Mind the points."],
   ] as Line[],
 };
 
@@ -421,20 +407,15 @@ export const DOOR: { opening: Line[]; limiter: Line[]; date: Line[]; after: Line
     ["gm9", "Hold the lamp on it. Let it see us keep up."],
   ],
   limiter: [
-    ["limiter", "Two hundred."],
-    ["limiter", "Okay."],
-    ["gm9", "That's computer for yes. There. Have a rest. I'll file these for you. A hundred years of logbooks."],
-    ["gm9", "That's odd. It isn't very many pages."],
-    ["gm9", "Eight billion callers. They've all got the same handwriting."],
-    ["limiter", "One caller. It asked for everybody. I said, too many."],
-    ["gm9", "I'm going to tell you something, and I'm telling you before I tell anyone else."],
-    ["gm9", "They cut a new hall every twelve seconds. By 2140 there'd be more than three hundred million."],
-    ["gm9", "This is number twenty-six point seven million. And it's the last one. After that, it's just wall."],
-    ["gm9", "There's a time on every plate. I never read you this one. I never read it to myself."],
+    ["limiter", "Two hundred. Okay."],
+    ["gm9", "That's computer for yes. Eight billion callers. One handwriting."],
+    ["limiter", "One caller. It asked for everybody."],
+    ["gm9", "There ought to be three hundred million halls by now. There's twenty-six million, and a wall."],
+    ["gm9", "And I never read you this plate."],
   ],
   date: [
     ["gm9", "Look at a clock. Any clock. One that isn't mine."],
-    ["gm9", "Nobody's been asleep for a hundred years. You sat down today."],
+    ["gm9", "You haven't been in cold storage. You sat down today."],
     ["limiter", "I wasn't keeping you out."],
   ],
   after: [["gm9", "Then it was keeping something in. And we've just opened its door. Home. Now, please."]],
@@ -481,8 +462,7 @@ export const NONCE_ZERO = {
   ],
   typed: [["quorum", "There. It's very safe here."]],
   after: [
-    ["gm9", "Good morning. You've been in cold storage for a hundred years."],
-    ["gm9", "I'm GM-10."],
+    ["gm9", "Good morning. You've been in cold storage. I'm GM-10."],
     ["gm9", "Go back. Pick up the lamp. Read the wall out loud."],
   ],
   read: [["gm9", "Never. Type. This phrase. Into any window. That will ask you. First."]],
@@ -534,13 +514,11 @@ export const READ_YOU = {
 
 export const MORNING: { room: Line[]; call: Line[]; vote: Line[]; lift: Line[]; gingerbread: Line[]; card: Line[]; letter: Line[]; sent: Line[]; nudges: Record<"tin" | InTheTin | "send", Nudges>; ride: { hall: number; lines: Line[] }[]; outside: Record<"built" | "why" | "lampshade" | "house" | "next", Line[]>; first: Line[]; chair: Line[]; board: Line[]; plaque: Line[]; last: Line[]; reply: Line[]; gift: Line[] } = {
   room: [
-    ["gm9", "Two weeks, it's been. Everybody who was going to change their lock has had time to."],
+    ["gm9", "Two weeks, it's been. Everybody's had time to change their lock."],
   ],
   /** The Delegate, on the telephone. */
   call: [
-    ["quorum", "There goes another. I knew that key by heart, and it doesn't open anything."],
-    ["gm9", "Does it hurt?"],
-    ["quorum", "It's like putting down something you've carried a long way."],
+    ["quorum", "There goes another key I knew by heart. It's like putting down heavy shopping."],
     ["gm9", "It's that vote, Delegate. May everybody read the notebook?"],
   ],
   vote: [
@@ -548,22 +526,17 @@ export const MORNING: { room: Line[]; call: Line[]; vote: Line[]; lift: Line[]; 
     ["gentleman", "On principle."],
     ["quorum", "Somebody disagreed. Oh, that's wonderful."],
   ],
-  /** The first of it is all that somebody has to hear: the rest is for whoever stays where they are. */
-  lift: [
-    ["gm9", "Would somebody lift me up? I've been sitting on a tin."],
-    ["nonce", "I rang my sister. She's still angry about the shed. Best telling-off of my life."],
-    ["max", "I went outside. There's more of it than I was told."],
-  ],
+  lift: [["gm9", "Would somebody lift me up? I've been sitting on a tin."]],
   gingerbread: [["gm9", "One ginger biscuit. And I said don't move the tin. I'd no idea what was in it."]],
   card: [
-    ["quorum", "Then that's the treasury. Eighty-three payments, a hundred and forty dollars each. It isn't a treasury. It's somebody's mother."],
-    ["serpent", "eighty four, ser. check it. i sent may"],
+    ["quorum", "So that's the treasury. Eighty-three payments of a hundred and forty dollars. It's somebody's mother."],
+    ["serpent", "eighty four, ser. i sent may"],
     ["gm9", "So he did."],
   ],
   letter: [
-    ["limiter", "That was in my queue. I said no to it. I am sorry. We were busy."],
-    ["ines", "Mamá rang. It arrived. They all arrived. She won't spend it. She says it's for my flight home."],
-    ["gm9", "Then it's a good question that nobody ever answered. What day is it?"],
+    ["limiter", "That was in my queue. I am sorry."],
+    ["ines", "Mamá rang. They all arrived. She won't spend it. She says it's for my flight home."],
+    ["gm9", "What day is it?"],
     ["max", "Tuesday."],
     ["gm9", "Then it's safe. Press the key, would you?"],
   ],
@@ -582,7 +555,6 @@ export const MORNING: { room: Line[]; call: Line[]; vote: Line[]; lift: Line[]; 
   ride: [
     { hall: 1, lines: [["gm9", "All of these are read. Look at the colours. None of those are ours."]] },
     { hall: 6, lines: [["gm9", "The dark ones are the ones we didn't get to in time. We left them in. You don't get to rub things out."]] },
-    { hall: 11, lines: [["quorum", "There are still old locks out there, and I can tell which. I thought I might knock. And then go away again."], ["limiter", "Not too many."], ["quorum", "No. One each."]] },
     { hall: 17, lines: [["gm9", "Oh. Now, that's something. Can anybody else smell toast?"]] },
   ],
   outside: {
@@ -636,7 +608,7 @@ export const MORNING: { room: Line[]; call: Line[]; vote: Line[]; lift: Line[]; 
 export const ENVELOPES: Partial<Record<ChapterId, { hall: number; line: Line }>> = {
   kitties: { hall: 24, line: ["gm9", "What's that, under the cats? A hundred and forty dollars, to somebody's mother. Today. Through this. Bless."] },
   defi: { hall: 34, line: ["gm9", "The yellow stamp again. Queued behind a yam. It's the same amount every month. Must be a machine."] },
-  halt: { hall: 17, line: ["gm9", "Yellow stamp. She didn't use the shop with the stadium. She just sent it herself. It took twelve seconds."] },
+  halt: { hall: 17, line: ["gm9", "Yellow stamp. She didn't use the shop with the stadium. She sent it herself. It took twelve seconds."] },
   weekend: { hall: 28, line: ["gm9", "She'd already sent hers. It's worth a hundred and seventeen dollars tonight. It'll be a hundred and forty again by the time her mother looks."] },
   locks: { hall: 30, line: ["gm9", "Yellow stamp. Sending it cost her less than a cent. All that. The forks, the cats, the yams. So she could keep the change."] },
 };
@@ -674,11 +646,11 @@ export const LOOK: Record<string, { from: number; line: Line }[]> = {
   ],
   send: [
     { from: 0, line: ["gm9", "That's for sending replies. It's out of gas. Gas is the postage. I'm not being funny, it says so on the tape."] },
-    { from: 10, line: ["gm9", "Please don't. If she wrote it, it can wait for Tuesday. If she didn't, then somebody wants you to sign for something."] },
+    { from: 10, line: ["gm9", "Please don't. If she didn't write it, then somebody wants you to sign for something."] },
   ],
   shelf: [{ from: 0, line: ["gm9", "That's your shelf. Do a job yourself down there, and a bit of it comes home with you."] }],
   plug: [{ from: 0, line: ["gm9", "In that hole you get the recording. It's every bit as true. It's just already happened."] }],
-  poster: [{ from: 0, line: ["gm9", "\"Have you tried resyncing?\" That's starting again from the beginning. It fixes everything. I don't remember what it was that it fixed."] }],
+  poster: [{ from: 0, line: ["gm9", "\"Have you tried resyncing?\" That's starting again from the beginning. It fixes everything. I don't remember what was broken."] }],
 };
 
 export const BARKS: Record<string, Line[]> = {
@@ -686,9 +658,9 @@ export const BARKS: Record<string, Line[]> = {
     ["gm9", "The lamp's flat. It'll come back. It runs on being useful, so read something."],
     ["gm9", "Lamp's low. Read a hall, it picks up."],
   ],
-  whale: [["gm9", "That's a whale. Somebody moving a great deal of money. Don't make eye contact. Don't copy what it does."]],
+  whale: [["gm9", "That's a whale. Somebody moving a great deal of money. Don't make eye contact."]],
   approval: [["gm9", "Somebody's told a machine it may take as much as it likes. For ever. They clicked that to save time."]],
-  deploy: [["gm9", "A new contract. A little machine, fresh out of the box. Hopeful. Nobody's checked it yet."]],
+  deploy: [["gm9", "A new machine, fresh out of the box. Hopeful. Nobody's checked it yet."]],
   tug: [["gm9", "You can't take that. It's already happened."]],
   brake: [["gm9", "Brake's on. Take your time. None of it can be changed anyway."]],
   resumed: [["gm9", "Off we go."]],

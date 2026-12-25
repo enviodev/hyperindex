@@ -12,6 +12,10 @@ const DOTS = 640;
 const [SIZE, LINE, MARGIN] = [45, 51, 30];
 /** Dots between the edge of the paper and the lettering: the holes are in there. */
 const INDENT = 38;
+/** Letters on a line. They are typed, so all of them are as wide. */
+const ON_A_LINE = 20;
+/** What strangers write has words that are longer than a line, such as the name of a program: broken after a slash, if there is one. */
+export const breakLongWords = (line: string): string => line.replace(new RegExp(`\\S{${ON_A_LINE + 1},}`, "g"), (word) => word.match(new RegExp(`.{1,${ON_A_LINE}}$|.{1,${ON_A_LINE - 1}}/|.{1,${ON_A_LINE}}`, "g"))!.join(" "));
 /** How tall the lettering is on the wall, in metres. */
 export const LIST_LETTER = (SIZE / DOTS) * WIDTH;
 /** Where it comes out: from behind the rail along the wall, over the desk. */
@@ -153,7 +157,7 @@ export class List {
     const context = canvas.getContext("2d")!;
     const font = `700 ${SIZE}px ${FONTS.typed}`;
     context.font = font;
-    const wrapped = lines.flatMap((line) => wrap(context, line, DOTS - INDENT * 2));
+    const wrapped = lines.flatMap((line) => wrap(context, breakLongWords(line), DOTS - INDENT * 2));
     canvas.height = Math.max(3, wrapped.length) * LINE + MARGIN * 2;
     context.fillStyle = "#e4dabd";
     context.fillRect(0, 0, DOTS, canvas.height);

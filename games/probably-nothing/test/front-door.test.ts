@@ -29,19 +29,20 @@ const about = (html: string) => ({
 const inHtml = (text: string) => text.replaceAll('"', "&#34;");
 
 describe("the pages of a build", () => {
-  it("are one for the front door and one for every card, and find their files with or without a slash at the end", async () => {
+  it("are one for the front door, one for today's box and one for every card, and find their files with or without a slash at the end", async () => {
     const built = await pages("https://envio.dev/play-blockchain/");
     const front = "Probably Nothing: learn how a blockchain works, by toy train";
     const page = (address: string, title: string, headline: string) => ({ base: "/play-blockchain/", title, canonical: address, url: address, headline, picture: "https://envio.dev/play-blockchain/(picture)", baseComesFirst: true });
     expect(Object.fromEntries(Object.entries(built).map(([name, html]) => [name, about(html)]))).toEqual({
       "index.html": page("https://envio.dev/play-blockchain", front, front),
+      "today.html": page("https://envio.dev/play-blockchain/today", "Today's box: one question, three goes. Probably Nothing", "Today's box: one question, three goes"),
       ...Object.fromEntries(CARDS.map(({ id, joke }) => [`${id}.html`, page(`https://envio.dev/play-blockchain/${id}`, inHtml(`${joke} Probably Nothing`), inHtml(joke))])),
     });
   });
 
   it("know nothing of where they are without an address, so that they work in any folder", async () => {
     const built = await pages("");
-    expect(Object.values(built).map((html) => [html.includes("<base"), html.includes('src="./assets/'), /og:url|canonical|https?:/.test(html)])).toEqual(Array.from({ length: CARDS.length + 1 }, () => [false, true, false]));
+    expect(Object.values(built).map((html) => [html.includes("<base"), html.includes('src="./assets/'), /og:url|canonical|https?:/.test(html)])).toEqual(Array.from({ length: CARDS.length + 2 }, () => [false, true, false]));
   });
 
   it("aren't made for half an address", () => {

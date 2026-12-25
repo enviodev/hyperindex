@@ -30,6 +30,9 @@ function pageOf(card: Card): Page {
   return { path: id, title: `${joke} ${NAME}`, headline: joke, description: `A card from ${NAME}. ${ABOUT}`, ...(isDrawn(card) ? { picture: pictureOf(card), alt: `A crayon drawing: ${drawing}` } : COVER) };
 }
 
+/** The same address every day, so it can't say which day it is. */
+const TODAY: Page = { path: "today", title: `Today's box: one question, three goes. ${NAME}`, headline: "Today's box: one question, three goes", description: `The same question for everybody, out of real blocks. You can know nothing about blockchains and still get it. ${ABOUT}`, picture: "cards/today.png", alt: "A crayon drawing: a cardboard box with TODAY and a question mark on it, tied up with red ribbon." };
+
 const escaped = (text: string) => text.replace(/[&<>"]/g, (character) => `&#${character.charCodeAt(0)};`);
 
 /** Discord and others read the HTML and run no scripts, so what they show has to be in it. */
@@ -82,7 +85,7 @@ export function pageHead(given = process.env["VITE_PLAY_URL"]): Plugin {
         if (front?.type !== "asset") return this.error("The build has no index.html to make the pages of the cards from.");
         const html = String(front.source);
         front.source = write(html, FRONT, address);
-        for (const page of CARDS.map(pageOf)) this.emitFile({ type: "asset", fileName: `${page.path}.html`, source: write(html, page, address) });
+        for (const page of [TODAY, ...CARDS.map(pageOf)]) this.emitFile({ type: "asset", fileName: `${page.path}.html`, source: write(html, page, address) });
         const undrawn = CARDS.filter((card) => !isDrawn(card)).map(pictureOf);
         if (undrawn.length > 0) this.warn(`Links to some cards show the cover, because these aren't in public/: ${undrawn.join(", ")}. Draw them, and build again.`);
       },

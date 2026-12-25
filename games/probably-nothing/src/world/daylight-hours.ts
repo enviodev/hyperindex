@@ -84,7 +84,7 @@ export const HOURS = {
   greyEarlySun: hour({ view: "dawn", exposure: 0.95, tint: "#e4e6f0", curtain: "#d8dcea", room: "#34363f", windows: 0.125, sun: "#f4e8dc", power: 22, side: -50, height: 30, clouds: 0.35, sky: "#c0cae0", skyPower: 1.3, haze: 1.4, fill: 0.05 }),
   beforeSunrise: hour({ view: "dawn", exposure: 0.95, tint: "#ffd6dc", curtain: "#ffb6b0", room: "#40283a", gardenLamps: 0.12, windows: 0.125, sun: "#ffc2b2", power: 12, side: -54, height: 26, sky: "#e0b8e8", skyPower: 0.9, haze: 1.2 }),
   sunrise: hour({ view: "sunrise", exposure: 1.05, tint: "#ffecd8", curtain: "#ffd0a0", room: "#5a3626", windows: 0.5, smoke: 0.8, sun: "#ffd6a6", power: 28, side: -60, height: 25, sky: "#ffd0c0", skyPower: 1, haze: 1.25, fill: 0.034 }),
-  morning: hour({ view: "morning", exposure: 1.15, tint: "#fff8ea", curtain: "#fff0d0", room: "#6e503a", smoke: 1, sun: "#ffeccc", power: 28, side: -62, height: 34, sky: "#fff0d8", skyPower: 1.2, haze: 1.1, fill: 0.045 }),
+  morning: hour({ view: "morning", exposure: 1.15, tint: "#fff8ea", curtain: "#fff0d0", room: "#6e503a", smoke: 1, sun: "#ffeccc", power: 28, side: -62, height: 34, sky: "#fff0d8", skyPower: 1.2, haze: 0.55, fill: 0.045 }),
 } satisfies Record<string, Hour>;
 export type HourId = keyof typeof HOURS;
 

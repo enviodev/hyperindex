@@ -1,0 +1,160 @@
+// The end of the railway: whatever comes down, nobody is hit, nothing flickers, and it can be shown backwards.
+import * as THREE from "three";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import type { LevelBlock } from "../shared/types.ts";
+import { type Blow, type Flight, flightOf } from "../src/collapse/smash/burst.ts";
+import { backwards, paced } from "../src/collapse/smash/pace.ts";
+import { Smash, type Stage } from "../src/collapse/smash/smash.ts";
+import { SMASHES, type SmashId, type Way } from "../src/collapse/smash/smashes.ts";
+import type { GameAudio } from "../src/engine/audio.ts";
+import { dipAt } from "../src/engine/gfx.ts";
+import type { Gap } from "../src/world/daylight.ts";
+import { HALL_LENGTH } from "../src/world/hall-light.ts";
+import { HallPlan, type Opening } from "../src/world/hall-plan.ts";
+import { STYLES, type StyleId } from "../src/world/looks.ts";
+import { loadPart } from "../src/world/toys.ts";
+import type { Piece } from "../src/world/tunnel.ts";
+import { paperOnly } from "./paper-only.ts";
+
+beforeEach(paperOnly);
+afterEach(() => vi.unstubAllGlobals());
+
+/** The halls each of them breaks. The phone in the room has none. */
+const HALLS: Record<SmashId, StyleId | null> = { rubber: "courthouse", cats: "wool", yams: "market", twins: "winter", doorman: "cutouts", robot: "unfinished", snooze: "lightsOn", words: null };
+const FIRST_HALL = 24;
+const WAGON_Z = -27 * HALL_LENGTH - 5.25;
+const EYE = new THREE.Vector3(0, 1.72, WAGON_Z + 0.55);
+const DT = 1 / 30;
+
+const block = (number: number): LevelBlock => ({ number, hash: `0x${(number * 7919).toString(16)}`, time: 1438269973, fullness: 0.6, baseFee: 0, graffiti: "", transactions: 9, logs: 9, targets: [] });
+function hallsOf(id: StyleId): { pieces: { part: Piece; matrix: THREE.Matrix4 }[]; openings: Opening[] } {
+  const style = STYLES[id];
+  const plans = Array.from({ length: 10 }, (_, i) => {
+    const index = FIRST_HALL + i;
+    const plan = new HallPlan({ data: block(46147 + index), index, along: index / 40, open: false, quiet: false, claimed: index === 27, walked: false, sunny: 1, shelved: [{ side: 1, bay: 0 }], kept: style.keptBays(index), taken: [] }, style);
+    style.build(plan);
+    return plan;
+  });
+  return { pieces: plans.flatMap(({ placed }) => placed), openings: plans.flatMap(({ openings }) => openings) };
+}
+
+/** Every corner of it, or only its middle if it is one of the models. */
+async function shapeOf(part: Piece): Promise<{ ball: THREE.Sphere; corners: THREE.BufferAttribute | THREE.InterleavedBufferAttribute }> {
+  const made = await loadPart(part as never).catch(() => null);
+  const geometry = made?.parts[0]?.geometry ?? new THREE.BufferGeometry().setAttribute("position", new THREE.Float32BufferAttribute([0, 0, 0], 3));
+  geometry.computeBoundingSphere();
+  return { ball: geometry.boundingSphere!, corners: geometry.getAttribute("position") };
+}
+const corner = new THREE.Vector3();
+const ball = new THREE.Sphere();
+/** Metres from the eye to the nearest corner. Whatever is far away isn't looked at closely. */
+function nearest({ ball: around, corners }: Awaited<ReturnType<typeof shapeOf>>, matrix: THREE.Matrix4, eye: THREE.Vector3): number {
+  if (ball.copy(around).applyMatrix4(matrix).distanceToPoint(eye) > 1) return Infinity;
+  let least = Infinity;
+  for (let i = 0; i < corners.count; i++) least = Math.min(least, corner.fromBufferAttribute(corners, i).applyMatrix4(matrix).distanceTo(eye));
+  return least;
+}
+
+/** A whole smash with nobody looking: what the stage is told, frame by frame. */
+async function play(id: SmashId, { calm = false, frame }: { calm?: boolean; frame?(at: { since: number; falls: NonNullable<Stage["railway"]>["tunnel"]["falls"]; scene: THREE.Scene }): void } = {}) {
+  const style = HALLS[id];
+  const halls = style && hallsOf(style);
+  const told = { dips: [] as { at: number; amount: number }[], fades: [] as { at: number; to: number }[], areas: [] as number[], played: [] as string[] };
+  let since = 0;
+  const audio = new Proxy({}, { get: (_, name) => () => void told.played.push(String(name)) }) as GameAudio;
+  const tunnel = { falls: null, openings: halls?.openings ?? [] } as NonNullable<Stage["railway"]>["tunnel"];
+  let area = 0;
+  const own = new Set<Gap>(tunnel.openings);
+  const daylight = { setOpenings: (openings: readonly Gap[]) => void (area = openings.filter((gap) => !own.has(gap)).reduce((sum, { width, height }) => sum + width * height, 0)) };
+  const scene = new THREE.Scene();
+  const gfx = { reducedMotion: calm, dip: (amount: number) => void told.dips.push({ at: since, amount }), fadeTo: async (to: number) => void told.fades.push({ at: since, to }) };
+  const smash = await Smash.load(SMASHES[id]!, { scene, audio, gfx, railway: halls && { tunnel, daylight } });
+  for (; !smash.isOver && since < 20; since += DT) {
+    smash.update(since, WAGON_Z);
+    told.areas.push(area);
+    frame?.({ since, falls: tunnel.falls, scene });
+  }
+  smash.dispose();
+  return { ...told, seconds: since, pieces: halls?.pieces ?? [] };
+}
+const entries = Object.keys(SMASHES) as SmashId[];
+
+test.each(entries)("%s: neither a piece nor anybody's foot comes within 0.6 m of the driver's eyes", { timeout: 120000 }, async (id) => {
+  const { pieces } = HALLS[id] ? hallsOf(HALLS[id]) : { pieces: [] };
+  const shapes = new Map(await Promise.all([...new Set(pieces.map(({ part }) => part))].map(async (part) => [part, await shapeOf(part)] as const)));
+  const hits: string[] = [];
+  await play(id, {
+    frame({ since, falls, scene }) {
+      if (!falls) return;
+      for (const [key, { part, matrix }] of pieces.entries()) if (nearest(shapes.get(part)!, falls(matrix, part, key), EYE) < 0.6) hits.push(`${part} ${key} at ${since.toFixed(1)}`);
+      scene.updateMatrixWorld();
+      scene.traverseVisible((node) => {
+        if (!(node instanceof THREE.Mesh) || node instanceof THREE.InstancedMesh) return;
+        node.geometry.computeBoundingSphere();
+        if (nearest({ ball: node.geometry.boundingSphere, corners: node.geometry.getAttribute("position") }, node.matrixWorld, EYE) < 0.6) hits.push(`somebody at ${since.toFixed(1)}`);
+      });
+    },
+  });
+  expect([...new Set(hits)]).toEqual([]);
+});
+
+/** How many times it is brightest, or lowest, less than a second after the last time. */
+const flickers = (peaks: readonly number[]): number => peaks.filter((at, i) => i > 0 && at - peaks[i - 1]! < 1 - DT / 2).length;
+const peaksOf = (values: readonly number[]): number[] => values.flatMap((value, i) => (i > 0 && value > values[i - 1]! && value > (values[i + 1] ?? value) ? [i * DT] : []));
+test.each(entries)("%s: no hole, dip or fade goes there and back more than once a second", async (id) => {
+  const [lively, calm] = [await play(id), await play(id, { calm: true })];
+  const dips = Array.from({ length: Math.ceil(lively.seconds / DT) }, (_, i) => Math.max(0, ...lively.dips.map(({ at, amount }) => (i * DT > at ? amount * dipAt(i * DT - at) : 0))));
+  const goesDark = calm.fades.filter(({ to }) => to === 0).map(({ at }) => at);
+  expect({
+    holes: flickers(peaksOf(lively.areas)), dips: flickers(peaksOf(dips)), fades: goesDark.length, tooSoon: goesDark.filter((at, i) => i > 0 && at - goesDark[i - 1]! < 2).length,
+    calmDips: calm.dips.length, sameSounds: calm.played.join() === lively.played.join(), isShort: lively.seconds <= 11.1 && calm.seconds <= 15,
+  }).toEqual({ holes: 0, dips: 0, fades: 3, tooSoon: 0, calmDips: 0, sameSounds: true, isShort: true });
+});
+
+/** Where each of them comes from, more or less, whichever way the halls go. */
+const BLOWS = ["out", "aside", "away", "together"] as const satisfies Way[];
+test.each(Object.values(HALLS).filter((style) => style !== null))("%s: whichever way it falls, it falls round the driver", { timeout: 120000 }, async (style) => {
+  const { pieces } = hallsOf(style);
+  const shapes = new Map(await Promise.all([...new Set(pieces.map(({ part }) => part))].map(async (part) => [part, await shapeOf(part)] as const)));
+  const placed = new THREE.Matrix4();
+  const hits = BLOWS.flatMap((how) => pieces.flatMap(({ part, matrix }, key) => {
+    const flight = flightOf(matrix, part, key, { at: 0, from: new THREE.Vector3(0.3, 0, WAGON_Z - 6), how, spreads: 17, within: Infinity }, EYE, EYE);
+    if (!flight) return [];
+    for (let t = 0; t < 4; t += DT) if ((flight.place(t, placed), nearest(shapes.get(part)!, placed, EYE) < 0.6)) return [`${how} ${part} at ${matrix.elements.slice(12, 15).map((value, i) => (i === 2 ? WAGON_Z - value : value).toFixed(1)).join()}`];
+    return [];
+  }));
+  expect(hits).toEqual([]);
+});
+
+test("a piece is where it was at first, takes the same way every time, and never ends up under the floor", () => {
+  const { pieces } = hallsOf("wool");
+  const hook = new THREE.Vector3(0.5, 6, WAGON_Z - 7);
+  const faults = (["out", "aside", "away", "together", "up", "bulge"] satisfies Way[]).flatMap((how) => {
+    const blow: Blow = { at: 1, from: new THREE.Vector3(0.3, 0, WAGON_Z - 6), how, spreads: 17, within: Infinity };
+    return pieces.flatMap(({ part, matrix }, key) => {
+      const [one, other] = [flightOf(matrix, part, key, blow, EYE, hook), flightOf(matrix, part, key, blow, EYE, hook)];
+      if (!one || !other) return [];
+      const at = (flight: Flight, t: number) => (flight.place(t, placed), placed.toArray());
+      const placed = new THREE.Matrix4();
+      const times = Array.from({ length: 21 }, (_, i) => i * 0.4);
+      const forwards = times.map((t) => at(one, t));
+      const back = times.toReversed().map((t) => at(other, t)).toReversed();
+      const moved = Math.max(...at(one, 0).map((value, i) => Math.abs(value - matrix.elements[i]!)));
+      const isLower = forwards.at(-1)![13]! < Math.min(0, matrix.elements[13]!) - 0.01;
+      return moved > 1e-3 || isLower || JSON.stringify(forwards) !== JSON.stringify(back) ? [`${how} ${part}: moved ${moved.toFixed(3)}, ends at ${forwards.at(-1)![13]!.toFixed(2)}`] : [];
+    });
+  });
+  expect([...new Set(faults)]).toEqual([]);
+});
+
+test("the pace stops and slows but never jumps, and backwards it gets to where it began", () => {
+  const hits = [{ at: 1, stop: 0.2 }, { at: 3, stop: 0.1, slow: { share: 0.25, seconds: 1 } }];
+  const times = Array.from({ length: 601 }, (_, i) => i / 100);
+  const steps = times.slice(1).map((t, i) => (paced(t, hits) - paced(times[i]!, hits)) * 100);
+  const least = (from: number, to: number) => Number(Math.min(...steps.slice(from * 100, to * 100)).toFixed(3));
+  const undone = times.map((t) => backwards(t, 6, 2));
+  expect({
+    before: paced(1, hits), stands: least(1.1, 1.2), between: least(1.4, 2.9), slow: least(3.3, 4), after: least(5, 6), fastest: Number(Math.max(...steps).toFixed(3)), slowest: least(0, 6) >= 0,
+    undone: [undone[0], undone.at(-1)], isEverForwards: undone.some((at, i) => i > 0 && at > undone[i - 1]!),
+  }).toEqual({ before: 1, stands: 0, between: 1, slow: 0.25, after: 1, fastest: 1, slowest: true, undone: [6, 0], isEverForwards: false });
+});

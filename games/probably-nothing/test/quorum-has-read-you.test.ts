@@ -3,7 +3,7 @@ import { expect, test, vi } from "vitest";
 import { CHAPTERS } from "../shared/chapters.ts";
 import type { TargetKind } from "../shared/types.ts";
 import { breathing } from "../src/cabin/dark-breathing.ts";
-import { List, LIST_IN_VIEW, LIST_LETTER, wallInView } from "../src/cabin/dark-list.ts";
+import { breakLongWords, List, LIST_IN_VIEW, LIST_LETTER, wallInView } from "../src/cabin/dark-list.ts";
 import { cueCardLayout } from "../src/world/cue-card.ts";
 import { isNoticed, nothingNoticed, Noticing, type Noticed, whatQuorumKnows, wrongAnswer } from "../src/story/quorum-has-read-you.ts";
 import { darkStory } from "../src/story/dark-story.ts";
@@ -128,7 +128,11 @@ test("the lamp is on whatever part of the paper somebody points at", () => {
 
 test("the lettering on the paper is as big as is asked of subtitles, or as a finger's width asks of a phone", () => {
   const letter = ([width, height]: readonly [number, number]) => (LIST_LETTER / wallInView(width / height, cueCardLayout(width, height).takes)) * height;
-  expect(([[1280, 720], [1920, 1080], [390, 844]] as const).map((size) => Math.round(letter(size)))).toEqual([36, 54, 25]);
+  expect(([[1280, 720], [1920, 1080], [390, 844]] as const).map((size) => Math.round(letter(size)))).toEqual([36, 54, 26]);
+});
+
+test("a word that is longer than the paper is wide goes on in the next line", () => {
+  expect(['1. Miner says "Geth/v1.0.0/linux/go1.4.2"', "2. Sent 5.04 ETH", `3. ${"a".repeat(45)}`].map(breakLongWords)).toEqual(['1. Miner says "Geth/v1.0.0/linux/ go1.4.2"', "2. Sent 5.04 ETH", `3. ${"a".repeat(20)} ${"a".repeat(20)} ${"a".repeat(5)}`]);
 });
 
 test("a breath comes back to silence, so it can go round, and never clips", () => {

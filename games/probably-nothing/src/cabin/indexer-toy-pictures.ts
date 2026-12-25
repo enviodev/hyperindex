@@ -268,6 +268,11 @@ const PICTURES: Record<ToyPicture, Draw> = {
     sheet.box(82, 146, 166, 64, "tan", { press: 0.95 });
     sparks(sheet, [[48, 62], [286, 58]]);
   },
+  parcel: (sheet) => {
+    // The far side of it has gone already.
+    sheet.box(64, 60, 150, 140, "tan", { press: 0.9 }).line([[139, 60], [139, 200]], "red", 14, 1).line([[64, 124], [214, 124]], "red", 14, 1);
+    for (const [x, y, size] of [[238, 84, 20], [244, 134, 15], [236, 180, 19], [276, 108, 11], [280, 160, 9], [304, 130, 6]] as const) sheet.dot(x, y, size, "tan");
+  },
 };
 
 const JARS: Record<Measure["kind"], Draw> = {
@@ -295,4 +300,19 @@ function paper(seed: string, { width, height, words }: typeof PAPER, draw: Draw,
   return sheet.canvas();
 }
 export const drawChoice = (picture: ToyPicture, word: string): HTMLCanvasElement => paper(`${picture} ${word}`, PAPER, PICTURES[picture], word);
+/** Only words, as big as they go: a number, a year, or two short lines. */
+export function drawWords(words: string): HTMLCanvasElement {
+  const { width, height } = PAPER;
+  const sheet = new Sheet({ width, height, seed: words, scale: 1.6 });
+  const split = words.length > 9 ? words.split(" ") : [words];
+  const half = Math.ceil(split.length / 2);
+  const lines = split.length > 1 ? [split.slice(0, half).join(" "), split.slice(half).join(" ")] : split;
+  const size = Math.min(150, ...lines.map((line) => (100 * width * 0.88) / sheet.widthOf(line, 100)), (height * 0.92) / lines.length);
+  for (const [i, line] of lines.entries()) {
+    const y = height / 2 + size * (0.34 + i - (lines.length - 1) / 2);
+    // Gone over a few times: up in the sun, thin letters fade.
+    for (const off of [-1, 0, 1]) sheet.write(line, width / 2 + off * size * 0.022, y, size, "black", { align: "center", press: 1, loose: 0 });
+  }
+  return sheet.canvas();
+}
 export const drawJar = (kind: Measure["kind"], word: string): HTMLCanvasElement => paper(`jar ${kind}`, JAR_PAPER, JARS[kind], word);

@@ -19,7 +19,7 @@ const SLEEPS = 5.6;
 const RINGS_AGAIN = 4;
 
 const sign = (text: string, second: string): Notice => ({ lines: [{ text, size: 138 }, { text: second, size: 170 }], width: 0.94, height: 0.36, paper: "#fff4d8", ink: "#c4302a", frame: "#efb52f" });
-const SNORE: Notice = { lines: [{ text: "Z Z Z", size: 90 }], width: 0.3, height: 0.15, paper: "#31508a", ink: "#fff4d8" };
+const SNORE: Notice = { lines: [{ text: "Z Z Z", size: 90 }], width: 0.3, height: 0.15, paper: "#d5e4f7", ink: "#31508a" };
 const BUTTON: Notice = { lines: [{ text: "5 MORE", size: 60 }, { text: "MINUTES", size: 60 }], width: 0.27, height: 0.16, paper: "#efb52f", ink: "#3a2f28" };
 
 /** An alarm clock for something that has to be done one day, with a button for another time. */

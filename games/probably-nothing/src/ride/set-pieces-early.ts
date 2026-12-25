@@ -48,7 +48,7 @@ export class Fork implements SetPiece {
     turnout.rotation.y = Math.atan2(-side, HALL_LENGTH);
     this.group.add(turnout);
     const sign = (text: string, x: number) => {
-      const map = plateTexture([{ text, size: 100 }], 640, 170, { background: "#1d3a30", ink: "#e9e3cf", border: "#e9e3cf", wear: 0.9 }, x);
+      const map = plateTexture([{ text, size: 100 }], 640, 170, { background: "#ddd6c2", ink: "#1f1c18", border: "#1f1c18", wear: 0.9 }, x);
       const material = new THREE.MeshStandardMaterial({ map, roughness: 0.42 });
       litByHalls(material);
       const plate = solid(new THREE.PlaneGeometry(1.9, 0.5), material);

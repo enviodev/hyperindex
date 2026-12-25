@@ -9,6 +9,7 @@
     "start": "node server/index.ts",
     "play:jobs": "node scripts/play-jobs.ts",
     "test": "vitest run",
+    "check:release": "node scripts/check-release.ts",
     "bake:light": "node scripts/bake-light.ts",
     "record:levels": "node scripts/record-levels.ts",
     "record:indexers": "node scripts/record-indexers.ts",

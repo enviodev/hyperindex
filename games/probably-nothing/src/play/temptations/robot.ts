@@ -13,7 +13,6 @@ const STANDS = { hall: FORKS.robot.hall, into: 6.4, side: 1, x: 1.5 } as const;
 /** A cloth from wall to wall. The nearer edge is sewn on, and the peg holds up the other one. */
 const CLOTH = { width: 4.7, long: 2.7, y: 2.72, from: 1.05 };
 const PEG = { x: 0.42, y: CLOTH.y - 0.06 };
-const GRAVITY = 9.8;
 /** Where the track goes away from, and how fast. */
 const REELS = { ahead: 1.2, metresPerSecond: 34 };
 
@@ -49,14 +48,19 @@ class Robot extends Temptation {
     super.update(dt);
     cloth.visible = robot.group.visible;
     peg.visible = cloth.visible && !robot.hasTaken("peg");
-    this.light(robot.hasTaken("lamp") ? 0.45 : 1, dt);
+    // From the driver's side of the cloth, once that hangs there.
+    this.light(robot.hasTaken("lamp") ? 0.45 : 1, dt, robot.hasTaken("peg") ? new THREE.Vector3(0.2, 2.1, ride.z - 0.2) : undefined);
+  }
+  /** Any more, and nobody could see him smile. */
+  override get torch(): number {
+    return this.robot.hasTaken("lamp") ? 0 : 1 - this.near * 0.65;
   }
   protected fall(_since: number, dt: number): void {
     const { robot, ride, cloth } = this;
     const { wagon, tip } = ride.cart;
     if (robot.hasTaken("lamp")) {
-      wagon.lamp.visible = false;
-      ride.cart.power = 0;
+      // Its light stays where it is, at nothing: with one light fewer, every shader would be compiled again.
+      for (const part of wagon.lamp.children) part.visible = part instanceof THREE.Light;
     }
     if (robot.hasTaken("wheel")) {
       if (wagon.wheels[1]!.visible) {
@@ -68,7 +72,7 @@ class Robot extends Temptation {
     }
     if (robot.hasTaken("rails")) this.trackless += dt;
     if (robot.hasTaken("peg")) this.pegless += dt;
-    if (this.trackless > 0) ride.tunnel.falls = takeApart({ from: this.at.z + REELS.ahead, reeled: this.trackless * REELS.metresPerSecond, dropped: (GRAVITY / 2) * this.pegless ** 2 });
+    if (this.trackless > 0) ride.tunnel.falls = takeApart({ from: this.at.z + REELS.ahead, reeled: this.trackless * REELS.metresPerSecond });
     // It swings about the edge that is sewn on, past where it hangs, and back.
     const swing = clamp(this.pegless / 0.5, 0, 1);
     cloth.rotation.x = -(Math.PI / 2) * (swing < 1 ? swing ** 2 : 1 + Math.sin((this.pegless - 0.5) * 7) * 0.22 * Math.exp(-(this.pegless - 0.5) * 3));
@@ -86,18 +90,12 @@ class Robot extends Temptation {
   }
 }
 const moved = new THREE.Matrix4();
-const OVERHEAD = 1.7;
-/** The track goes into the pipe like a noodle, and what the peg held up comes down. */
-const takeApart = ({ from, reeled, dropped }: { from: number; reeled: number; dropped: number }) => (matrix: THREE.Matrix4, piece: Piece): THREE.Matrix4 => {
+/** The track goes into the pipe like a noodle. */
+const takeApart = ({ from, reeled }: { from: number; reeled: number }) => (matrix: THREE.Matrix4, piece: Piece): THREE.Matrix4 => {
   const { elements } = matrix;
-  if (piece === "track") {
-    if (elements[14]! > from) return matrix;
-    moved.copy(matrix).elements[14] = elements[14]! + reeled;
-    return moved.elements[14]! > from ? NOWHERE : moved;
-  }
-  if (dropped === 0 || elements[13]! < OVERHEAD) return matrix;
-  moved.copy(matrix).elements[13] = Math.max(0.1, elements[13]! - dropped);
-  return moved;
+  if (piece !== "track" || elements[14]! > from) return matrix;
+  moved.copy(matrix).elements[14] = elements[14]! + reeled;
+  return moved.elements[14]! > from ? NOWHERE : moved;
 };
 const NOWHERE = new THREE.Matrix4().makeScale(0, 0, 0);
 
@@ -130,6 +128,7 @@ export async function loadRobot(ride: Ride): Promise<Temptation> {
   const { lamp, wheels } = ride.cart.wagon;
   const copyOf = (thing: THREE.Object3D) => {
     const copy = thing.clone();
+    copy.remove(...copy.children.filter((part) => part instanceof THREE.Light));
     copy.userData["size"] = 1;
     return copy;
   };

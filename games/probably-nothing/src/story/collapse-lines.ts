@@ -25,7 +25,7 @@ export const TEMPTED = {
   cats: { offer: ["serpent", "ser make the box bigger. room for every cat"], once: ["gm9", "That's a size up. Everybody has to carry a copy of that, mind."] },
   yams: { offer: ["serpent", "ser press it. a million yams each. free"], once: ["gm9", "Now everybody's got twice as many. So everything costs twice as much."] },
   twins: {
-    offer: ["nonce", "They check each other's sums, that lot. There's a crate of the same one, kid. Cheaper."],
+    offer: ["nonce", "They check each other's sums, that lot. Swap the odd ones for the same, kid. It's cheaper."],
     once: ["gm9", "Lovely. Nearly all the same now. But if one's wrong, they're all wrong. Leave the last odd one in, would you?"],
   },
   doorman: {
