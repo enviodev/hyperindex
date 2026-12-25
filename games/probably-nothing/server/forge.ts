@@ -168,6 +168,8 @@ export class Forge {
     const endBlock = spec.endBlock ?? (await chainHeight(spec.chainId));
     const schema = `pn_${spec.id.replaceAll("-", "_")}`;
     const mode = this.sql ? "postgres" : "memory";
+    // envio clears it too, but not at once, and until then the answer of the last run would be read as this one's.
+    if (this.sql) await this.sql`drop schema if exists ${this.sql(schema)} cascade`;
     const door = spec.piece === "postman" ? await this.doorstep.open((parcel) => this.takeIn(spec.id, parcel)) : null;
     const line = await gate.openLine(
       feed === "tape"

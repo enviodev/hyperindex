@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
-import { drawnTunnel } from "../cabin/crayon.ts";
+import { drawnWayHome } from "../cabin/crayon.ts";
 import { lerp, smoothstep } from "../engine/math.ts";
 import { canvasTexture, FONTS, type TextLine } from "../engine/text.ts";
 import type { Grip } from "../play/hands.ts";
@@ -142,7 +142,7 @@ export class DayEnding implements Ending {
       solid(mergeGeometries([...walls, lid(-half, left, endZ, back), lid(right, half + 0.07, endZ, back), lid(left, right, endZ, near), lid(left, right, far, back), flap]), sky),
       solid(beam(half * 2, 0.04, depth, 0, -0.02, endZ - depth / 2), card),
     );
-    const drawing = new THREE.Mesh(new THREE.PlaneGeometry(4.4, 3.74), new THREE.MeshStandardMaterial({ map: canvasTexture(drawnTunnel()), transparent: true, roughness: 1, depthWrite: false }));
+    const drawing = new THREE.Mesh(new THREE.PlaneGeometry(4.4, 3.74), new THREE.MeshStandardMaterial({ map: canvasTexture(drawnWayHome()), transparent: true, roughness: 1, depthWrite: false }));
     drawing.position.set(0, 1.9, back + 0.03);
     drawing.receiveShadow = true;
     this.group.add(drawing);

@@ -11,7 +11,7 @@ import { Curtain } from "./collapse/curtain.ts";
 import { deedsOf } from "./collapse/deeds.ts";
 import { beforeHall, FORKS, type WayBack } from "./collapse/forks.ts";
 import { type Marked, scoreOf } from "./collapse/score.ts";
-import { FoldedNote, type WayOn } from "./collapse/note.ts";
+import { CardPage } from "./cards/card-page.ts";
 import { KEEPSAKES } from "./cabin/furniture.ts";
 import type { ToyPicks } from "./cabin/indexer-toy.ts";
 import { Backend, type IndexerRun, type Research } from "./data/backend.ts";
@@ -112,10 +112,10 @@ export class Game {
   private welcome: Line[] = [];
   /** Hangs on the string for the first time the next time that anybody is in the room. */
   private newCard: CardId | null = null;
-  /** Somebody draws it while everything is still coming down. */
-  private drawing: { card: CardId; note: Promise<FoldedNote> } | null = null;
+  /** Fetches its pictures while everything is still coming down. */
+  private nextCard: { card: CardId; page: CardPage } | null = null;
   /** Open before the cloth. */
-  private note: FoldedNote | null = null;
+  private openCard: CardPage | null = null;
   /** Written over the cloth. */
   private onCloth: string | null = null;
   /** The ride of the story that somebody is on. Null anywhere else. */
@@ -395,18 +395,15 @@ export class Game {
   private falls(card: CardId, back: WayBack): void {
     const isOwned = this.services.save.data.cards.includes(card);
     this.record(card, back);
-    this.drawing = { card, note: this.drawNote(card, back, isOwned) };
+    this.nextCard = { card, page: this.pageOf(card, back, isOwned) };
   }
-  private drawNote(card: CardId, back: WayBack, isOwned: boolean): Promise<FoldedNote> {
+  private pageOf(card: CardId, back: WayBack, isOwned: boolean): CardPage {
     const { together, audio, save } = this.services;
-    const show: WayOn = { way: "show", text: WAYS_BACK.show };
-    const goBack: WayOn = { way: "back", text: card === "stayed-up" ? WAYS_BACK.backToTheRoom : WAYS_BACK.back };
-    const again: WayOn = { way: "again", text: WAYS_BACK.again };
+    const goBack = { way: "back", text: card === "stayed-up" ? WAYS_BACK.backToTheRoom : WAYS_BACK.back } as const;
     // Whoever only visits, from a link or off the string, has a story of their own that hasn't been touched: there is nothing to give up.
     const isVisitor = "isVisit" in back && back.isVisit === true;
-    const home: WayOn = { way: "home", text: save.started ? WAYS_BACK.backToTheRoom : WAYS_BACK.railway };
-    const ways = isVisitor ? [home, show, goBack] : card === "stayed-up" ? [show, goBack, again] : [goBack, show, again];
-    return FoldedNote.draw({ card, score: this.marked, found: [...save.data.cards], isOwned, ways, url: together.cardLink(card), audio });
+    const [on, also] = isVisitor ? ([{ way: "home", text: save.started ? WAYS_BACK.backToTheRoom : WAYS_BACK.railway }, goBack] as const) : ([goBack, { way: "again", text: WAYS_BACK.again }] as const);
+    return new CardPage({ card, comes: isOwned ? "known" : "new", score: this.marked.score, on, also, over: "cloth", url: together.cardLink(card), audio });
   }
   /** Nothing of the last story reaches into the new one. */
   private startAgain(): void {
@@ -416,13 +413,13 @@ export class Game {
     save.startAgain();
   }
 
-  /** The cloth comes down, and somebody pushes a note about it in under the hem. Every ending goes through here, the good one too. */
+  /** The cloth comes down, and somebody pushes a card about it in under the hem. Every ending goes through here, the good one too. */
   private async fallDown({ card, back }: Extract<Next, { go: "down" }>): Promise<Next> {
     const { audio, talk } = this.services;
     const isUp = card === "stayed-up";
     talk.hush();
     // Nobody saw it fall when the page was closed in the meantime, and somebody may have walked away from another fall.
-    if (this.drawing?.card !== card) this.falls(card, back);
+    if (this.nextCard?.card !== card) this.falls(card, back);
     if (this.curtain.covers) this.curtain.isDark = !isUp;
     else if (isUp) await this.curtain.close();
     else {
@@ -437,9 +434,8 @@ export class Game {
     audio.play(isUp ? "bright" : "cabin");
     audio.gateMusic(isUp ? 0.8 : 0.25, 1);
     this.services.voices.prepare("cabin", "collapse");
-    const { drawing } = this;
-    this.drawing = null;
-    const note = await drawing!.note;
+    const { page } = this.nextCard!;
+    this.nextCard = null;
     this.sayOnCloth(null);
     const { desktop } = this;
     this.desktop = null;
@@ -449,9 +445,9 @@ export class Game {
       this.arrival = desktop.fade();
     }
     this.begin();
-    this.note = note;
-    const chosen = await note.open();
-    this.note = null;
+    this.openCard = page;
+    const chosen = await page.open();
+    this.openCard = null;
     if (chosen === "again") {
       this.startAgain();
       return HOME;
@@ -545,6 +541,7 @@ export class Game {
     if (beside) tempts.add(beside);
     // Whoever has got the card already only wants to go on.
     const sentFor = isVisitor && beside && !data.cards.includes(beside) ? beside : null;
+    const isAfterTin = beside === "tin" && !sentFor && !dark && !morning;
     let leave!: (next: Next) => void;
     const destination = new Promise<Next>((done) => (leave = done));
     const to = (chapter: Chapter, look: string = chapter.id) => leave({ go: "ride", destination: { chapter, level: backend.level(chapter.id), look } });
@@ -552,7 +549,7 @@ export class Game {
 
     voices.prepare("cabin", "collapse", ...(next ? [next.id] : ["morning"]), ...(dark ? ["zero"] : []));
     const cabin = await this.goTo(() =>
-      Cabin.load(this.services, { completed: data.completed, progress, words: this.words, slips: progress, mood: dark ? "dark" : morning || data.finished ? "morning" : "ordinary", isOver: !next && data.finished, kept: new Set(data.keepsakes as ChapterId[]), fresh: this.freshKeepsake, leadsTo: next ?? null, asks: !isToday && next?.question && !this.isReady(next) ? next : null, pages: this.pages, oddOnes: data.oddOnes, hasNewPage: next !== undefined && !this.heard(`brief-${next.id}`) && progress > 0, cards: data.cards, tempts, sentFor, isAfterTin: this.newCard === "tin" && beside === "tin", hasTodaysBox: isToday || (progress > 0 && !dark && !morning && !isVisitor), hasBlanket: data.completed.includes("dao") && !dark && !morning && !isVisitor, hasPhoneBook: progress > 0 && !dark && !morning && !isVisitor, score: this.marked }, {
+      Cabin.load(this.services, { completed: data.completed, progress, words: this.words, slips: progress, mood: dark ? "dark" : morning || data.finished ? "morning" : "ordinary", isOver: !next && data.finished, kept: new Set(data.keepsakes as ChapterId[]), fresh: this.freshKeepsake, leadsTo: next ?? null, asks: !isToday && next?.question && !this.isReady(next) ? next : null, pages: this.pages, oddOnes: data.oddOnes, hasNewPage: next !== undefined && !this.heard(`brief-${next.id}`) && progress > 0, cards: data.cards, tempts, sentFor, isAfterTin, hasTodaysBox: isToday || (progress > 0 && !dark && !morning && !isVisitor), hasBlanket: data.completed.includes("dao") && !dark && !morning && !isVisitor, hasPhoneBook: progress > 0 && !dark && !morning && !isVisitor, score: this.marked }, {
         ride: (ride) => to(CHAPTERS.find(({ id }) => id === (ride === "morning" ? "head" : ride))!, ride),
         rideDay: async (day) => {
           const destination = await this.dayTrip(day);
@@ -615,7 +612,7 @@ export class Game {
     const act: Act = (id, words, breathing = id) => {
       let isDone = false;
       const done = touched(id, breathing).then(() => void (isDone = true));
-      void nudge({ words, talk, stir: () => cabin.stir(breathing), isOver: () => isDone || this.place !== cabin, wait });
+      void nudge({ words, talk, stir: () => cabin.stir(breathing), isOver: () => isDone || cabin.isPackedAway || this.place !== cabin, wait });
       return here(done);
     };
     cabin.onTouch = (id) => {
@@ -669,17 +666,17 @@ export class Game {
     const pause = (seconds: number) => here(wait(seconds));
     /** Everything that is told here. It holds nobody: they may walk on in the middle of it. */
     const tell = async (): Promise<Next | null> => {
+      if (isAfterTin && !this.autopilot) {
+        // It stands again, with everything on it. Only then the string.
+        cabin.lookAt("tin");
+        await pause(CURTAIN_IS_UP);
+        await here(cabin.whenStraight());
+      }
       const { newCard } = this;
       if (newCard && !dark && !morning && !this.autopilot) {
         this.newCard = null;
         const isAfterTheTin = this.isBeforeFirstCall(way);
-        if (isAfterTheTin) {
-          // It stands again, with everything on it. Only then the string.
-          cabin.lookAt("tin");
-          await pause(CURTAIN_IS_UP);
-          await here(cabin.whenStraight());
-          await say([AFTER_THE_TIN.back]);
-        }
+        if (isAfterTheTin) await say([AFTER_THE_TIN.back]);
         cabin.showOnString(newCard);
         const isFirst = !this.heard("on-the-string");
         this.remember("on-the-string");
@@ -930,7 +927,7 @@ export class Game {
     cabin.isAnswered = true;
     await pause(0.5);
     await say(MORNING.call);
-    cabin.printer.print("VOTES", "FOR 9,207  AGAINST 1");
+    cabin.printer.print("VOTES", "FOR 2,965  AGAINST 1");
     await pause(1.6);
     await say(MORNING.vote);
     cabin.isAnswered = false;
@@ -964,7 +961,7 @@ export class Game {
   private play(dt: number): void {
     const { talk, input, backend, save } = this.services;
     talk.skip();
-    if (this.note) return this.note.choose("back");
+    if (this.openCard) return this.openCard.choose("back");
     if (this.place instanceof Ride) {
       const { place } = this;
       const { current } = place.quests;

@@ -16,7 +16,6 @@ const WHO: Record<string, readonly string[]> = {
   "src/ride/sights/pigeon.ts": ["a pigeon"],
   "src/ride/sights/pictures-of-monkeys.ts": ["the man who owns a monkey"],
   "src/ride/sights/shapes.ts": ["a cat"],
-  "src/toys/drawings.ts": ["you, in the mirror"],
   "src/toys/secret-props.ts": ["a pigeon", "somebody's grandmother"],
   "src/world/face.ts": ["the duck"],
   "src/world/toys.ts": ["a gnome"],

@@ -319,6 +319,12 @@ export class Daylight {
     this.forest?.setHoles(plantable(openings));
   }
 
+  /** For halls that were built again, with their holes elsewhere. Whatever else has been cut stays. */
+  moveOpenings(from: readonly Gap[], to: readonly Gap[]): void {
+    const gone = new Set(from);
+    this.setOpenings([...to, ...this.openings.filter((gap) => !gone.has(gap))], this.rooms);
+  }
+
   /** The hole that a place on a wall is in, if there is one: both in line space. */
   gapAt({ x, y, z }: THREE.Vector3): Gap | null {
     const isIn = ({ side, x: across, y: up, z: at, width, height }: Gap) =>

@@ -24,7 +24,6 @@ export const WARES: readonly Ware[] = [
       title: "Katana",
       story: "A toy sword cuts sushi. Snip. Every piece is the same size.",
       really: "Katana is a blockchain for swapping and lending. A katana is a long sword. In 2026 it moved the list of its Sushi swaps to Envio.",
-      drawing: "A toy sword cuts a long sushi roll into pieces of the same size.",
     },
     share: [
       "A toy sword cut the sushi. Every piece is the same size.",
@@ -45,7 +44,6 @@ export const WARES: readonly Ware[] = [
       title: "Kleros",
       story: "Is this a dog? The ducks vote. Two say yes. So it is a dog.",
       really: "Kleros is a court on a blockchain, where strangers are the jury. In 2018 they really voted on pictures: is this a dog?",
-      drawing: "A picture of a dog. Three ducks hold up signs: yes, yes, no. A wooden hammer comes down.",
     },
     share: [
       "Three ducks voted on whether that's a dog. Two said yes.",
@@ -66,7 +64,6 @@ export const WARES: readonly Ware[] = [
       title: "Pimlico",
       story: "The duck needs petrol. Somebody has paid already. The duck just drives.",
       really: "Using a blockchain costs a small fee, which is called gas. Pimlico lets an app pay it for you.",
-      drawing: "A duck in a small red car at a petrol pump. The window of the pump says PAID.",
     },
     share: [
       "The duck needed petrol. Somebody had paid already.",
@@ -87,7 +84,6 @@ export const WARES: readonly Ware[] = [
       title: "Blocksquare",
       story: "This house comes in pieces. Many people each have one.",
       really: "Blocksquare writes one building down as 100,000 pieces on a blockchain. Many people can each hold some.",
-      drawing: "A toy house in blocks. Two people carry one block each.",
     },
     share: [
       "Somebody walked past me with a piece of a house.",
@@ -108,7 +104,6 @@ export const WARES: readonly Ware[] = [
       title: "Aero",
       story: "Two planes became one. It has two pilots. They take turns.",
       really: "Aerodrome and Velodrome, two places for swapping coins, became one in October 2026: Aero.",
-      drawing: "A round toy plane with a red and a blue stripe. Two ducks fly it together.",
     },
     share: [
       "Two pilots, one plane, and it's in a shop window.",
@@ -129,7 +124,6 @@ export const WARES: readonly Ware[] = [
       title: "Gnosis",
       story: "This owl looks and says nothing. She never blinks. I blinked first.",
       really: "Gnosis began in 2015. An owl is its sign. It stands for watching carefully.",
-      drawing: "A round dark blue owl with a white brow, wide awake. A small duck looks up at her.",
     },
     share: [
       "I looked at an owl. She looked longer.",
@@ -150,7 +144,6 @@ export const WARES: readonly Ware[] = [
       title: "zkPass",
       story: "This passport says one thing. I am old enough. It won't tell you the rest.",
       really: "zkPass lets you prove one thing about yourself, such as your age, without showing the rest.",
-      drawing: "An open passport with sticky tape over the photo and the name. One line is free: over 18, yes.",
     },
     share: [
       "My passport says I'm old enough. It won't say anything else.",

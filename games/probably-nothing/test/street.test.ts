@@ -3,7 +3,6 @@ import { readFileSync } from "node:fs";
 import * as THREE from "three";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { LevelData } from "../shared/types.ts";
-import { CARD_SIZES } from "../src/collapse/draw-card.ts";
 import { FORKS } from "../src/collapse/forks.ts";
 import type { GameAudio } from "../src/engine/audio.ts";
 import { Input } from "../src/engine/input.ts";
@@ -22,6 +21,8 @@ import { HALL_LENGTH } from "../src/world/hall-light.ts";
 import { line } from "../src/world/line.ts";
 import { paperOnly } from "./paper-only.ts";
 
+/** Its card is a part of the page, and there is no page here. */
+vi.mock("../src/cards/card-about.ts", () => ({ cardAbout: () => ({ remove() {} }) }));
 beforeEach(paperOnly);
 afterEach(() => vi.unstubAllGlobals());
 
@@ -87,12 +88,12 @@ test("all of it together is one mesh a ware and keeps to its budget, and every w
   expect({ isWithin: triangles <= BUDGET.triangles || triangles, meshes: wares.length + 2 <= BUDGET.meshes, misplaced }).toEqual({ isWithin: true, meshes: true, misplaced: [] });
 });
 
-test("in the hand the card, its tags and the ware are all in the picture, and none is on top of another", () => {
+test("in the hand the ware and its two tags are all in the picture, and none is on top of another", () => {
   const wrong = [[1280, 720], [1024, 768], [844, 390], [1920, 800], [390, 844], [360, 640], [768, 1024]].flatMap(([width, height]) => {
     const aspect = width! / height!;
-    const { shape, card, ware, tags } = layoutFor(aspect);
+    const { ware, tags } = layoutFor(aspect);
     const box = (x: number, y: number, wide: number, high: number) => new THREE.Box2().setFromCenterAndSize(new THREE.Vector2(x, y), new THREE.Vector2(wide, high));
-    const boxes = [box(card.x, card.y, card.width, (card.width * CARD_SIZES[shape].height) / CARD_SIZES[shape].width), box(ware.x, ware.y, ware.size, ware.size), ...tags.map((tag) => box(card.x + tag.x * card.width, card.y + tag.y * card.width, tag.width * card.width, tag.height * card.width))];
+    const boxes = [box(ware.x, ware.y, ware.size, ware.size), ...tags.map((tag) => box(tag.x, tag.y, tag.width, tag.height))];
     const picture = box(0, 0, aspect, 1);
     return boxes.flatMap((one, i) => [...(picture.containsBox(one) ? [] : [`${width}x${height}: ${i} is cut off`]), ...boxes.flatMap((other, k) => (k > i && one.intersectsBox(other) ? [`${width}x${height}: ${i} is on ${k}`] : []))]);
   });
@@ -107,10 +108,10 @@ function emptyRide(reducedMotion: boolean) {
     grips,
     z: -72, fast: false, isNarrow: false, glanceAt: null, spots: [], scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(62), brakes: new Map<string, number>(), onWhistle: null,
     tunnel: { halls: Array.from({ length: 40 }), walk: () => {}, hallAt: () => null },
-    hands: { add: (grip: Grip) => void grips.push(grip), remove: () => {}, find: () => undefined, claimed: null as Grip | null, hovered: null, under: null, breathing: [] },
+    hands: { add: (grip: Grip) => void grips.push(grip), remove: () => {}, find: () => undefined, claimed: null as Grip | null, hovered: null, under: null, breathing: [], letGo() {}, lookAway() {} },
     services: {
-      audio: silent, talk: { busy: false }, save: { data: { cueCard: true } }, gfx: { reducedMotion, camera: { aspect: 1.78 }, focus: 0 },
-      input: { usesTouch: false, byTouch: false, finger: { x: 0, y: 0 }, keys: new Set(), held: new Set(), size: { width: 1280, height: 720 }, justPressed: () => false },
+      audio: silent, talk: { busy: false }, together: { addressToRead: "a.page", cardLink: () => "https://a.page/" }, save: { data: { cueCard: true } }, gfx: { reducedMotion, camera: { aspect: 1.78 }, focus: 0 },
+      input: { usesTouch: false, byTouch: false, finger: { x: 0, y: 0 }, keys: new Set(), held: new Set(), size: { width: 1280, height: 720 }, justPressed: () => false, justReleased: () => false, releaseAll() {} },
     },
   };
 }

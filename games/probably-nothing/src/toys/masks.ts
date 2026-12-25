@@ -26,7 +26,6 @@ export const MASKS: readonly Mask[] = [
       title: "Just me",
       story: "I tried them all. Then I came as me. That was the best one.",
       really: "In 2021 many people used a drawing as their face online. You never had to.",
-      drawing: "A round mirror on a string. In it is a bare, smiling face. A duck looks in too.",
     },
     share: [
       "I tried on every mask and came as me.",
@@ -52,7 +51,6 @@ export const MASKS: readonly Mask[] = [
       title: "Nouns glasses",
       story: "These glasses belong to everybody. You can put them on anything. I put them on the duck.",
       really: "Nouns gives its pictures to everybody (CC0). Anyone may use them for anything.",
-      drawing: "Large square red glasses. Each glass is half white and half black. Under them a cat and a duck wear the same ones.",
     },
     share: [
       "These square glasses belong to everybody. They look good on the duck.",
@@ -79,7 +77,6 @@ export const MASKS: readonly Mask[] = [
       title: "A CryptoPunk",
       story: "There were ten thousand small faces. They were free. Now some hang in a museum. I made this one out of beads.",
       really: "In June 2017 two artists gave away the CryptoPunks. After eight days all were taken. In 2025 a museum in New York took in eight. This face is none of the ten thousand.",
-      drawing: "A small face made of dots, in a red woolly hat, in a gold frame. It says free. A duck looks at it.",
     },
     share: [
       "My face is made of beads today. It took all afternoon.",
@@ -105,7 +102,6 @@ export const MASKS: readonly Mask[] = [
       title: "The Phantom ghost",
       story: "Boo. This ghost is friendly. It carries your coins and pictures.",
       really: "Phantom is a wallet for coins and pictures that began on Solana. A ghost is its sign.",
-      drawing: "A smooth white ghost on purple. A duck in the same mask says boo.",
     },
     share: [
       "Boo. It's only me.",
@@ -131,7 +127,6 @@ export const MASKS: readonly Mask[] = [
       title: "A CrypToad",
       story: "This toad belongs to everybody. You may copy him. So I did.",
       really: "The artist of the CrypToadz gave them to everybody in 2021. Anyone may use them for anything. This is number 2.",
-      drawing: "A wide orange toad made of dots, its belly on the ground. The toad says croak, and a duck says it back.",
     },
     share: [
       "I'm a toad. You can be the same toad. Anybody can.",
@@ -157,7 +152,6 @@ export const MASKS: readonly Mask[] = [
       title: "The CoW Swap cow",
       story: "I had what the duck wanted. The duck had what I wanted. So we swapped.",
       really: "CoW Swap is a place to swap coins. It looks for two people who each have what the other one wants, and lets them swap.",
-      drawing: "A cream cow's head on black. A duck in the same mask says moo.",
     },
     share: [
       "I wanted the duck's mask. The duck wanted mine. So we swapped.",

@@ -82,7 +82,7 @@ Give it a page of its own if you can: it is a first person game and wants the sc
 ```html
 <iframe
   id="probably-nothing"
-  title="Probably Nothing, a toy railway game"
+  title="Probably Nothing, a toy train game"
   allow="autoplay; fullscreen; clipboard-write; web-share"
   style="width: 100%; aspect-ratio: 16 / 9; border: 0"
 ></iframe>
@@ -93,7 +93,7 @@ Give it a page of its own if you can: it is a first person game and wants the sc
 ```
 
 - `VITE_PLAY_URL` is the address of the game, not of the page with the frame. Shared links lead to the game on its own page.
-- `autoplay` is for sound, `fullscreen` lets a button of yours fill the screen, the other two are for sharing. Without those two the game shows the link to copy by hand.
+- `autoplay` is for sound, `fullscreen` lets a button of yours fill the screen, the other two are for sharing. Without those two the game copies the link another way, or holds it up to be copied by hand.
 - Don't add `sandbox`. If you must, it needs `allow-scripts allow-same-origin allow-popups allow-downloads`.
 - On another domain than the page around it, some browsers keep the saved game apart or forget it. Use one domain.
 - For a narrow column, link to the page instead. Phones need the whole screen.
@@ -118,7 +118,7 @@ Give it a page of its own if you can: it is a first person game and wants the sc
 
 ## What a visitor downloads
 
-A toy computer with a button first: about 45 KB of page, code and lettering, and no pictures, for it is drawn on the spot. The rest starts after the press: about 765 KB of code, and about 900 KB of room until that is on the screen. Voices and sound, another 1.1 MB, come beside it and hold nothing up. Somebody who comes in on a ride, by a link to a card, waits for about 3.5 MB. Each room and ride after that brings its own. The whole folder is about 17 MB without the pictures of the cards, and few visitors ever need all of it. These are the sizes after gzip.
+A toy computer with a button first: about 45 KB of page, code and lettering, and no pictures, for it is drawn on the spot. Whoever comes by the link to a card gets that card as well: about 350 KB, in the page before any script. The rest starts after the press: about 765 KB of code, and about 900 KB of room until that is on the screen. Voices and sound, another 1.1 MB, come beside it and hold nothing up. Somebody who comes in on a ride, by a link to a card, waits for about 3.5 MB. Each room and ride after that brings its own. The whole folder is about 17 MB and another 19 MB of pictures for cards and links, and few visitors ever need all of it. These are the sizes after gzip.
 
 While it loads, a block of the button goes onto a toy train for each thing that has really happened: the code is here, the lettering, the room, its paint, the first pictures. Then the view goes back out of that computer into the room it stands in. A ride has no such computer, so there the first screen fades.
 

@@ -77,6 +77,9 @@ export class PackedAway {
     const now = this.smash.momentAt(this.age);
     return now > SHOEBOX.lands - 0.12 && now < SHOEBOX.lifts + 0.12;
   }
+  get isPlaying(): boolean {
+    return this.age >= 0;
+  }
   /** Until there is nothing left to see but the cloth. */
   start(): Promise<void> {
     this.age = 0;

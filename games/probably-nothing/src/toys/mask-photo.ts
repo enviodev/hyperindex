@@ -1,12 +1,15 @@
 import * as THREE from "three";
+import { frontOf, UPRIGHT } from "../cards/front.ts";
+import { EDGES } from "../cards/words.ts";
 import { cardLettering } from "../collapse/draw-card.ts";
 import { FONTS } from "../engine/text.ts";
 import type { Gfx } from "../engine/gfx.ts";
 import type { Mask } from "./masks.ts";
 import { AT_THE_STOP, nowYouAre } from "./stop-words.ts";
 
-/** Four to five: as high as a feed shows it whole. */
-const PAPER = { width: 1080, height: 1350, edge: 54 };
+/** Within the edge of a card, which this is made like. */
+const PAPER = { x: 46, y: 46, width: 988, height: 1174, corner: 28 };
+const PICTURE = { x: 70, y: 70, width: 940, height: 830 };
 /** Pictures it takes until lines and shadows have settled. */
 const SETTLES = 5;
 
@@ -41,33 +44,37 @@ export function takePicture(gfx: Gfx, { middle, up, width, height }: { middle: T
   return picture;
 }
 
-/** Stuck on paper, with something written under it. */
+/** Stuck on paper, with something written under it, in the edge that the card of the mask has. */
 export async function photoOf(mask: Mask, picture: HTMLCanvasElement, address: string): Promise<HTMLCanvasElement> {
-  await cardLettering();
-  const { width, height, edge } = PAPER;
-  const paper = document.createElement("canvas");
-  Object.assign(paper, { width, height });
+  const card = Object.assign(new Image(), { src: frontOf(mask.id) });
+  const [isThere] = await Promise.all([card.decode().then(() => true, () => false), cardLettering()]);
+  const paper = Object.assign(document.createElement("canvas"), UPRIGHT);
   const context = paper.getContext("2d")!;
-  context.fillStyle = "#fffaf0";
-  context.fillRect(0, 0, width, height);
-  const wide = width - edge * 2;
-  const high = 860;
-  // As much of the middle as fits, right to the edge.
-  const share = Math.min(picture.width / wide, picture.height / high);
-  context.imageSmoothingQuality = "high";
-  context.drawImage(picture, (picture.width - wide * share) / 2, (picture.height - high * share) / 2, wide * share, high * share, edge, edge, wide, high);
-  context.strokeStyle = "#e4d3ae";
-  context.lineWidth = 5;
-  context.strokeRect(edge, edge, wide, high);
-  context.fillStyle = "#33271d";
   const write = (text: string, y: number, size: number, font: string, color: string) => {
     context.font = `${size}px ${font}`;
     context.fillStyle = color;
-    context.fillText(text, edge + 6, y, wide - 12);
+    context.fillText(text, PICTURE.x + 6, y, PICTURE.width - 12);
   };
-  write(AT_THE_STOP.meAndTheDuck, 1040, 118, FONTS.hand, "#c9382b");
-  write(mask.id === "me" ? "We came as we are." : `We came as ${nowYouAre(mask).replace(/^(The|A) /, (word) => word.toLowerCase())}.`, 1126, 62, FONTS.hand, "#33271d");
-  write(AT_THE_STOP.smallPrint, 1218, 26, FONTS.typed, "#5b4a3a");
-  write(address, 1286, 40, FONTS.typed, "#33271d");
+  if (isThere) context.drawImage(card, 0, 0);
+  else {
+    context.fillStyle = EDGES.mask;
+    context.fillRect(0, 0, UPRIGHT.width, UPRIGHT.height);
+    write(address, 1300, 58, FONTS.hand, "#fff3dc");
+  }
+  context.fillStyle = "#fffaf0";
+  context.beginPath();
+  context.roundRect(PAPER.x, PAPER.y, PAPER.width, PAPER.height, PAPER.corner);
+  context.fill();
+  const { x, y, width, height } = PICTURE;
+  // As much of the middle as fits, right to the edge.
+  const share = Math.min(picture.width / width, picture.height / height);
+  context.imageSmoothingQuality = "high";
+  context.drawImage(picture, (picture.width - width * share) / 2, (picture.height - height * share) / 2, width * share, height * share, x, y, width, height);
+  context.strokeStyle = "#e4d3ae";
+  context.lineWidth = 5;
+  context.strokeRect(x, y, width, height);
+  write(AT_THE_STOP.meAndTheDuck, 1016, 112, FONTS.hand, "#c9382b");
+  write(mask.id === "me" ? "We came as we are." : `We came as ${nowYouAre(mask).replace(/^(The|A) /, (word) => word.toLowerCase())}.`, 1100, 62, FONTS.hand, "#33271d");
+  write(AT_THE_STOP.smallPrint, 1176, 30, FONTS.hand, "#5b4a3a");
   return paper;
 }

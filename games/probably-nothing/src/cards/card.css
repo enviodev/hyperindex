@@ -1,0 +1,91 @@
+/* The card is as wide as the window lets it be over its buttons, or beside them where the window is wide. The page of a link has the same sizes in `page-head.ts`, so that nothing jumps. */
+.card-page { --card: min(480px, 100vw - 40px, (100dvh - 236px) * .8); position: fixed; inset: 0; z-index: 5; width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; overflow: hidden; background: none; color: #fff3dc; font: 22px/1.15 "Patrick Hand", "Chalkboard SE", "Comic Sans MS", cursive; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; }
+.card-page[open] { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; }
+.card-page::backdrop { background: none; }
+.card-page[data-over=place] { background: radial-gradient(ellipse at center, #2a120c80 25%, #2a120cc4 100%); }
+.card-page[data-over=color] { --card: min(480px, 100vw - 40px, (100dvh - 268px) * .8); background: repeating-conic-gradient(from 6deg at 50% 42%, #fff0 0 9deg, #ffffff14 9deg 18deg), var(--ground); }
+.card-page.is-leaving { pointer-events: none; }
+.card-page.is-leaving .card-below { opacity: 0; transition: opacity .15s; }
+.card-page[data-over=color].is-leaving { opacity: 0; transition: opacity .35s; }
+.is-still .card-page.is-leaving { transition: none; }
+.card-unseen { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; outline: none; }
+
+/* ---- The card ---- */
+.card-holder { position: relative; flex: none; width: var(--card); aspect-ratio: 4 / 5; perspective: 1200px; touch-action: none; cursor: grab; }
+.card { position: absolute; inset: 0; transform-style: preserve-3d; will-change: transform; }
+.card-board, .card-side { position: absolute; inset: 0; border-radius: calc(var(--card) * .03); }
+.card-board { background: #b98f5c; box-shadow: 0 14px 34px #0005; }
+.card-board + .card-board { box-shadow: none; }
+.card-side { overflow: hidden; backface-visibility: hidden; -webkit-backface-visibility: hidden; }
+.card-front { transform: translateZ(2.4px); background: var(--ground); box-shadow: inset 0 0 0 calc(var(--card) * .043) var(--edge); }
+.card-instead { color: #fbf4e2; position: absolute; inset: 12%; margin: 0; display: flex; flex-direction: column; justify-content: center; gap: .5em; text-align: center; font-size: calc(var(--card) * .07); }
+.card-instead b { padding: .2em; background: #fbf4e2; font-size: 1.5em; font-weight: 400; color: #d2302a; }
+.has-picture .card-instead, .card-holder:not(.has-picture) .card-shine { display: none; }
+/* Whoever listens is told all the same what is on it. */
+.card-holder:not(.has-picture) .card-picture { opacity: 0; }
+.card-picture { position: absolute; inset: 0; width: 100%; height: 100%; -webkit-touch-callout: default; }
+/* White only where the picture says that it shines, and not on the address. The light goes over it as the card leans. */
+.card-shine { position: absolute; inset: 0; pointer-events: none; background: linear-gradient(115deg, #fff0 34%, #ffe9a8b0 42%, #fff 48%, #c9f3ffc0 53%, #ffc4e6a0 59%, #fff0 67%) var(--light, 50%) 0 / 260% 100% no-repeat; mask: var(--shine) 0 0 / 100% 100%, linear-gradient(#000 86%, #0000 91%); mask-composite: intersect; -webkit-mask: var(--shine) 0 0 / 100% 100%, linear-gradient(#000 86%, #0000 91%); -webkit-mask-composite: source-in; mask-composite: intersect; opacity: .7; }
+.card-score { position: absolute; left: 78.9%; top: 90.5%; width: 17.8%; height: 8.3%; margin: 0; box-sizing: border-box; padding-top: .1em; transform: rotate(2.3deg); background: #fbf4e2; box-shadow: 0 2px 4px #0007; color: #2b63b8; text-align: center; font-size: calc(var(--card) * .0315); line-height: 1.05; }
+.card-score b { display: block; font-size: 1.8em; line-height: .95; font-weight: 400; }
+.card-back { transform: rotateY(180deg) translateZ(2.4px); box-sizing: border-box; border: calc(var(--card) * .042) solid var(--edge); border-image: var(--foil) 45 45 14 / calc(var(--card) * .042) stretch; background: var(--edge); }
+/* A page of an exercise book. Long words scroll in it, and are never made small. */
+.card-paper { position: absolute; inset: 0; box-sizing: border-box; padding: 5% 6% 6%; overflow: hidden auto; overscroll-behavior: contain; touch-action: pan-y; cursor: auto; background: #fbf4e2 repeating-linear-gradient(#2b63b81f 0 1px, #0000 1px 20px) local; background-image: repeating-linear-gradient(#2b63b81f 0 1px, #0000 1px 20px), repeating-linear-gradient(90deg, #2b63b81f 0 1px, #0000 1px 20px); color: #2a211c; font-size: clamp(18px, calc(var(--card) * .055), 27px); user-select: text; -webkit-user-select: text; outline: none; }
+.card-paper h2 { margin: 0 0 .25em; font-size: 1.65em; font-weight: 400; line-height: 1; color: #c9281f; outline: none; }
+.card-paper p { margin: 0 0 .5em; }
+.card-really { padding: .35em .5em .45em; background: #fff; box-shadow: 0 1px 3px #0004; transform: rotate(-.4deg); }
+.card-really b { display: inline-block; margin-right: .1em; padding: 0 .35em; background: #c9281f; color: #fff; font-weight: 400; transform: rotate(-2deg); }
+.card-paper .card-small-print { margin: 0; font-size: 17px; color: #4a3a2c; }
+
+/* ---- The wrapper ---- */
+.card-wrapper { position: absolute; inset: -3%; transform: translateZ(6px); cursor: grab; }
+.card-half { position: absolute; inset: 0; filter: drop-shadow(0 4px 6px #0004); }
+.card-wax { position: absolute; inset: 0; overflow: hidden; background: #f3ead0; clip-path: var(--torn); }
+.is-upper .card-wax { --torn: polygon(0 1%, 9% 0, 20% 1.4%, 34% 0, 50% 1.2%, 64% 0, 80% 1.4%, 92% 0, 100% 1%, 99% 48%, 91% 51%, 82% 47%, 71% 51%, 60% 48%, 49% 52%, 38% 48%, 27% 51%, 17% 47%, 8% 51%, 1% 48%); }
+.is-lower .card-wax { --torn: polygon(1% 47.5%, 8% 50.5%, 17% 46.5%, 27% 50.5%, 38% 47.5%, 49% 51.5%, 60% 47.5%, 71% 50.5%, 82% 46.5%, 91% 50.5%, 99% 47.5%, 100% 99%, 88% 100%, 74% 98.8%, 60% 100%, 44% 98.6%, 28% 100%, 13% 98.8%, 0 100%); }
+.card-wax::before { content: ""; position: absolute; inset: 3%; background: var(--inside) 0 0 / 100% 100%; filter: blur(5px) saturate(.9); opacity: .62; }
+/* Its creases. */
+.card-wax::after { content: ""; position: absolute; inset: 0; background: linear-gradient(152deg, #fff0 18%, #fff9 19%, #fff0 24%, #7a5a2a1c 41%, #fff7 42%, #fff0 49%), linear-gradient(24deg, #fff0 30%, #7a5a2a26 31%, #fff8 32%, #fff0 38%, #fff0 63%, #fff8 64%, #7a5a2a1f 65%, #fff0 71%), linear-gradient(96deg, #fff5, #fff0 12% 88%, #7a5a2a22); }
+.card-pull { position: absolute; left: 50%; top: 50%; width: 44%; height: 68px; margin: -36px 0 0 -22%; border: 0; padding: 0; background: #d2302a; clip-path: polygon(0 8%, 30% 0, 62% 5%, 100% 0, 97% 30%, 100% 55%, 97% 80%, 100% 100%, 66% 94%, 31% 100%, 0 93%, 3% 66%, 0 40%); color: #fff; font: 36px/1 "Patrick Hand", "Chalkboard SE", "Comic Sans MS", cursive; cursor: grab; }
+.card-pull:focus-visible { box-shadow: inset 0 0 0 5px #ffd35c; outline: none; }
+.card-rays { position: absolute; inset: -60%; pointer-events: none; opacity: 0; background: repeating-conic-gradient(from 4deg, #ffe9a880 0 8deg, #ffe9a800 8deg 20deg); mask: radial-gradient(closest-side, #000 30%, #0000); -webkit-mask: radial-gradient(closest-side, #000 30%, #0000); }
+.card-finger { position: absolute; left: 50%; top: calc(100% - 10px); width: calc(var(--card) * .26); pointer-events: none; }
+.card-finger svg { display: block; width: 100%; }
+
+/* ---- The buttons: labels that somebody has cut out, with a white edge ---- */
+/* As high as the highest set of buttons, so that the card stays where it is when they change. */
+.card-below { flex: none; width: max(var(--card), 288px); height: 184px; }
+[data-over=color] .card-below { height: 248px; }
+.card-buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.card-buttons[hidden] { display: grid; visibility: hidden; }
+.card-row { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr 64px; gap: 10px; }
+.card-button { position: relative; isolation: isolate; display: grid; place-items: center; box-sizing: border-box; min-width: 0; min-height: 52px; margin: 0; border: 0; padding: 6px 8px; background: none; color: #2a211c; font: inherit; font-size: 24px; line-height: 1; text-align: center; text-decoration: none; cursor: pointer; filter: drop-shadow(0 3px 3px #0006); transition: transform .1s; touch-action: manipulation; }
+.card-button::before, .card-button::after { content: ""; position: absolute; inset: 0; z-index: -1; background: #fffaf0; clip-path: polygon(0 5%, 26% 0, 58% 3%, 99% 0, 100% 48%, 99% 98%, 63% 100%, 34% 97%, 1% 100%, .6% 52%); }
+.card-button::after { inset: 4px; background: var(--paint) repeating-linear-gradient(112deg, #fff0 0 5px, #ffffff24 5px 7px, #0000000d 7px 9px, #fff0 9px 13px); }
+.card-button:nth-child(even)::before, .card-button:nth-child(even)::after { clip-path: polygon(1% 0, 41% 4%, 73% 0, 100% 6%, 98.6% 50%, 100% 96%, 70% 100%, 38% 96%, 0 100%, 1.4% 47%); }
+.card-button.is-red { --paint: #cf2f28; color: #fff; }
+.card-button.is-cream { --paint: #f6e6bf; }
+.card-button.is-yellow { --paint: #ffd35c; }
+.card-button.is-wide { grid-column: 1 / -1; }
+.card-button.is-red.is-wide, .card-row .card-button { min-height: 64px; font-size: 30px; }
+a.card-button.is-wide, a.card-button.is-red.is-wide { font-size: 23px; line-height: 1.05; }
+.card-button.is-quiet { min-height: 44px; justify-self: center; padding: 4px 16px; color: #fff3dc; font-size: 21px; text-decoration: underline; text-underline-offset: 4px; text-shadow: 0 1px 4px #000a, 0 0 8px #0008; filter: none; }
+.card-button.is-quiet::before, .card-button.is-quiet::after { display: none; }
+.card-button.is-round::before, .card-button.is-round::after { clip-path: polygon(50% 0, 74% 5%, 94% 24%, 100% 50%, 95% 75%, 77% 95%, 50% 100%, 25% 95%, 6% 77%, 0 50%, 5% 25%, 25% 6%); }
+.card-button.is-round span { width: 26px; height: 26px; background: linear-gradient(45deg, #0000 44%, #2a211c 44% 56%, #0000 56%), linear-gradient(-45deg, #0000 44%, #2a211c 44% 56%, #0000 56%); }
+.card-button:enabled:hover, a.card-button:hover { transform: rotate(-.6deg) scale(1.02); }
+.card-button:enabled:active, a.card-button:active { transform: translateY(2px); }
+.card-button:disabled { cursor: default; }
+.card-button:focus-visible { outline: 3px solid #fff; outline-offset: 2px; box-shadow: 0 0 0 9px #2b63b8; border-radius: 4px; }
+.card-question { grid-column: 1 / -1; margin: 0; padding: 12px 14px; background: #fbf4e2; color: #2a211c; font-size: 24px; text-align: center; }
+.card-question b { font-weight: 400; color: #c9281f; }
+.card-from { margin: 12px 0 0; font-size: 19px; line-height: 1.2; text-align: center; text-wrap: balance; text-shadow: 0 1px 3px #0009, 0 0 6px #0007; }
+
+@media (min-aspect-ratio: 6 / 5) {
+  .card-page, .card-page[data-over=color] { --card: min(480px, (100dvh - 28px) * .8, 100vw - 390px); }
+  .card-page[open] { flex-direction: row; gap: clamp(20px, 4vw, 56px); }
+  .card-below, [data-over=color] .card-below { width: clamp(310px, 32vw, 380px); height: auto; }
+}
+.is-still .card-button { transition: none; }
+.is-still .card-button:hover, .is-still .card-button:active { transform: none; }
+.is-still .card-page.is-leaving .card-below { transition: none; }

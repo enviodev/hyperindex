@@ -25,7 +25,7 @@ export interface Plaything<Id extends string = string> {
   /** What a press on it does, and what a mask does once it is on. With less motion, it happens as one still change. */
   trick: string;
   /** `drawing` says what to draw, and is read to whoever cannot see it. */
-  card: { title: string; story: string; really: string; drawing: string };
+  card: { title: string; story: string; really: string };
   /** What somebody says when they show it. Several, so that a company isn't sent the same sentence by everybody. */
   share: readonly [string, string, string, string];
   nod: Nod;

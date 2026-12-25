@@ -3,7 +3,7 @@ import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import type { Chapter } from "../../shared/chapters.ts";
 import type { CardId } from "../collapse/cards.ts";
 import { approach, clamp } from "../engine/math.ts";
-import { drawnTunnel } from "../cabin/crayon.ts";
+import { drawnWayHome } from "../cabin/crayon.ts";
 import { canvasTexture, FONTS, plateTexture } from "../engine/text.ts";
 import { LIGHT_THE_PLATE } from "../story/job-lines.ts";
 import { DOOR } from "../story/script.ts";
@@ -96,7 +96,7 @@ class BufferStop implements Ending {
       this.machine.group.scale.setScalar(1.15);
       scene.add(this.machine.group);
     } else {
-      const drawing = new THREE.Mesh(new THREE.PlaneGeometry(4.4, 3.74), new THREE.MeshStandardMaterial({ map: canvasTexture(drawnTunnel()), transparent: true, roughness: 1, depthWrite: false }));
+      const drawing = new THREE.Mesh(new THREE.PlaneGeometry(4.4, 3.74), new THREE.MeshStandardMaterial({ map: canvasTexture(drawnWayHome()), transparent: true, roughness: 1, depthWrite: false }));
       drawing.position.set(0, 1.9, z + 0.03);
       drawing.receiveShadow = true;
       scene.add(endWall(rock, z), drawing);
@@ -220,7 +220,7 @@ class SteelDoor implements Ending {
     audio.horn();
     await talk.say(DOOR.opening);
     ride.spots.push(this.hatch);
-    this.asks = new LastLight([this.hatch], null);
+    this.asks = new LastLight([this.hatch], DOOR.opening[1]!);
     await this.hatch.lit();
     this.goal.set(3, 1.5, 0.3);
     audio.clunk();

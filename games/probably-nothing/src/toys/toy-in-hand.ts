@@ -1,9 +1,9 @@
 import * as THREE from "three";
-import type { FoldedNote } from "../collapse/note.ts";
+import { cardAbout } from "../cards/card-about.ts";
+import type { CardPage } from "../cards/card-page.ts";
 import { clamp, smoothstep } from "../engine/math.ts";
 import { Aloud, BeforeEyes, type Holding, type Spot } from "./before-eyes.ts";
 import { facing, type Feel, FEELS, Squeeze, Turning } from "./feel.ts";
-import { noteAbout } from "./note-about.ts";
 import { PaperTags, type TagPlace } from "./paper-tags.ts";
 import { TOY_SIZE, type ToyModel } from "./toy-model.ts";
 import type { Toy } from "./toys.ts";
@@ -75,10 +75,9 @@ export class ToyInHand {
   private laughsFor: number | null = null;
   private laughed = 0;
   private clicked = 0;
-  /** Drawn while the toy is looked at, so that nobody waits for it. */
-  private drawing: Promise<FoldedNote> | null = null;
-  private note: FoldedNote | null = null;
-  private wantsNote = false;
+  /** Its pictures are fetched while the toy is looked at, so that nobody waits for them. */
+  private nextCard: CardPage | null = null;
+  private openCard: CardPage | null = null;
   private hasKept = false;
   private isDisposed = false;
 
@@ -130,18 +129,14 @@ export class ToyInHand {
     this.hangTags();
   }
   private async showCard(): Promise<void> {
-    if (this.wantsNote) return;
-    this.wantsNote = true;
+    if (this.openCard || this.goingFor !== null) return;
     const { toy, holding } = this;
-    const note = await (this.drawing ?? noteAbout(toy.id, holding));
-    this.drawing = null;
-    if (this.isDisposed || this.goingFor !== null) return;
-    this.note = note;
-    await note.open();
-    this.note = null;
-    this.wantsNote = false;
+    this.openCard = this.nextCard ?? cardAbout(toy.id, holding);
+    this.nextCard = null;
+    await this.openCard.open();
+    this.openCard = null;
     this.untouched = 0;
-    // What was pressed on the note isn't for the toy behind it.
+    // What was pressed on the card isn't for the toy behind it.
     holding.input.releaseAll();
   }
 
@@ -256,9 +251,9 @@ export class ToyInHand {
     this.age += dt;
     this.untouched += dt;
     if (this.goingFor !== null) this.goingFor += dt;
-    const isHere = this.age > (isStill ? 0 : SECONDS.comes) && this.goingFor === null && this.note === null;
+    const isHere = this.age > (isStill ? 0 : SECONDS.comes) && this.goingFor === null && this.openCard === null;
     if (isHere && !this.hasLanded) this.land();
-    if (this.note === null) this.tags.update(dt);
+    if (this.openCard === null) this.tags.update(dt);
     if (isHere) this.useHand(dt);
     this.lookRound();
     if (isHere) this.noticeSecret(dt);
@@ -274,7 +269,7 @@ export class ToyInHand {
   private land(): void {
     this.hasLanded = true;
     const { holding, toy } = this;
-    this.drawing = noteAbout(toy.id, holding);
+    this.nextCard = cardAbout(toy.id, holding);
     const { audio, gfx } = holding;
     if (!this.isHeavy) return void (this.isStill || this.squeeze.kick(this.feel.soft * 14));
     // It came up a little too easily, and then it is as heavy as it is.
@@ -330,7 +325,7 @@ export class ToyInHand {
     this.isDisposed = true;
     this.model.group.removeFromParent();
     this.model.group.scale.setScalar(1);
-    this.note?.remove();
+    this.openCard?.remove();
     this.tags.dispose();
     this.aloud.dispose();
     this.before.dispose();

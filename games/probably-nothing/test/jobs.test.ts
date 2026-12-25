@@ -573,7 +573,7 @@ test("the end of the line asks for its light, and then lights itself", () => {
     if (asks.glint > 0) once("glint", time);
     if (spot.read) once("lit", time);
   }
-  expect(log).toEqual(["glint 12", `${LIGHT_THE_PLATE[1]} 22`, "lamp 40", "lit 47"]);
+  expect(log).toEqual(["glint 4", `${LIGHT_THE_PLATE[1]} 9`, "lamp 24", "lit 30"]);
 });
 
 /** A real toy on its tray, and somebody in front of it: seconds until the wagon goes on, and what the last slip says. */

@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { clamp, smoothstep } from "../../engine/math.ts";
 import type { Person } from "../rooms/people.ts";
-import { board, plain, put, turned, Workbench } from "../../world/workshop.ts";
+import { board, Label, plain, put, turned, Workbench } from "../../world/workshop.ts";
 import { BROWN_WOOD, COATS, CREAM_WOOD, HONEY_WOOD, lay, scene } from "./scene.ts";
 import { ball } from "./shapes.ts";
 import { comesRound, sway } from "./sight.ts";
@@ -10,7 +10,7 @@ import { comesRound, sway } from "./sight.ts";
 
 const INK = "#3a2f3c";
 const WHITE = "#fffaf0";
-/** Two pandas cheek to cheek, on a screen on two legs. */
+/** Two pandas cheek to cheek, on a screen on two legs. What it is about stands over them. */
 async function screen(areGlad: boolean): Promise<THREE.Group> {
   const bench = new Workbench(`screen with pandas ${areGlad}`);
   bench.add("paint", put(board(1.46, 1.02, 0.12, 0.05), 0, 1.78, 0), "#4a5a94", 0.1).add("matt", put(board(1.28, 0.84, 0.03, 0.02), 0, 1.78, 0.06), areGlad ? "#ffe08a" : "#bfe6ea");
@@ -27,7 +27,9 @@ async function screen(areGlad: boolean): Promise<THREE.Group> {
     }
     bench.add("felt", ball(0.035, x, y - 0.075, 0.18, [1.3, 0.8, 0.6], 10), INK);
   }
-  return bench.glue();
+  const { mesh: sign } = new Label([{ text: areGlad ? "IT WORKED!" : "THE BIG SWITCH", size: 150 }], 1.3, 0.24, { background: "#fff6df", ink: "#4a3a6a", border: "#d9793f" }, 0.25);
+  sign.position.set(0, 2.26, 0.09);
+  return (await bench.glue()).add(sign);
 }
 const mug = (color: string): Promise<THREE.Group> =>
   new Workbench(`mug ${color}`).add("gloss", put(turned(0.13, 0.12, 0.26, 20, 0.02), 0, 0.02, 0), color).add("gloss", put(turned(0.105, 0.105, 0.02, 18, 0.004), 0, 0.15, 0), WHITE).add("gloss", put(plain(new THREE.TorusGeometry(0.075, 0.024, 7, 16)), 0.14, 0.02, 0), color).glue();

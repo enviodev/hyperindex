@@ -3,7 +3,7 @@ import type { ChapterId } from "../../shared/chapters.ts";
 import { type Chapter, specFor } from "../../shared/chapters.ts";
 import type { IndexerRun, LiveAccess, Research } from "../data/backend.ts";
 import type { CardId } from "../collapse/cards.ts";
-import { FoldedNote, type WayOn } from "../collapse/note.ts";
+import { CardPage } from "../cards/card-page.ts";
 import { type WayBack, wayBackTo } from "../collapse/forks.ts";
 import { PackedAway } from "../collapse/packed-away.ts";
 import { type RoomFall, RubberFall, TinFall } from "../collapse/room-falls.ts";
@@ -135,7 +135,7 @@ export interface CabinState {
   hasPhoneBook: boolean;
   /** A friend's link has led here, for this one thing. Until it has been done, nothing else in reach can be mistaken for it. */
   sentFor: RoomCard | null;
-  /** The tin has only just brought it all down, and somebody still has to put the radio straight. */
+  /** The tin has brought it all down, and somebody still has to put the radio straight. */
   isAfterTin: boolean;
   score: Marked;
 }
@@ -219,7 +219,7 @@ const HOUR = { ordinary: "afternoon", dark: "longShadows", morning: "morning" } 
 /** Bounced light is traced from medium up, and fills the shadows that this room is about: there it gets less to begin with. `stove` is a small fire for one corner. */
 const DARK = { exposure: 0.5, exposureTraced: 0.34, grey: 0.22, lamps: 0.06, stove: { share: 0.4, reach: 2.2 }, fireReach: 6.5 };
 
-/** A warm room under a bed, at the end of a toy railway. Everything the player can do between rides is a thing in it. */
+/** A warm room under a bed, at the end of a toy train line. Everything the player can do between rides is a thing in it. */
 export class Cabin implements Place {
   readonly scene: THREE.Scene;
   readonly console: Console;
@@ -296,7 +296,7 @@ export class Cabin implements Place {
   private readonly string: CardString;
   /** A card off the string, held up. It has hands of its own, so nothing behind it can be touched. */
   /** Off the string, open before the room. */
-  private cardOpen: FoldedNote | null = null;
+  private cardOpen: CardPage | null = null;
   private readonly falls: Record<RoomCard, RoomFall>;
   private falling: RoomFall | null = null;
   private fallen: RoomCard | null = null;
@@ -317,10 +317,8 @@ export class Cabin implements Place {
   onFalling: ((card: RoomCard) => void) | null = null;
   /** The head is tilted up, for something on the wall. */
   private isLookingUp = false;
-  private isFetchingCard = false;
   /** What the child left lying about. Not in the dark, nor before somebody who was sent for one thing. */
   private forgottenToys: ForgottenToys | null = null;
-  private isDisposed = false;
   private readonly rubbing = { isOn: false, from: 0, mayFinish: false };
   /** Nothing is being told any more: the player may go where they like. */
   isTold = false;
@@ -870,6 +868,8 @@ export class Cabin implements Place {
     this.ringing = false;
     this.hands.letGo();
     this.fallen = card;
+    // Whoever is in a hurry pulls it out while the hand is still there.
+    this.putStraight?.dispose();
     this.falling = this.falls[card];
     this.falling.start();
     this.turn = this.watches.yaw;
@@ -879,19 +879,13 @@ export class Cabin implements Place {
 
   /** Takes a card off the string for a closer look. */
   private async holdCard({ id }: Hanging): Promise<void> {
-    if (this.cardOpen || this.isFetchingCard || this.falling) return;
-    this.isFetchingCard = true;
+    if (this.cardOpen || this.falling) return;
     const { services, state } = this;
     const way = this.isTold ? wayBackTo(id, state) : null;
     const { audio, together } = services;
-    const ways: WayOn[] = [...(way ? [{ way: "back", text: WAYS_BACK.back } as const] : []), { way: "show", text: WAYS_BACK.show }, { way: "close", text: WAYS_BACK.close }];
     audio.key();
-    const note = await FoldedNote.draw({ card: id, score: state.score, found: state.cards, isOwned: true, ways, isOverRoom: true, url: together.cardLink(id), audio });
-    this.isFetchingCard = false;
-    // They may have gone, or it may all be coming down.
-    if (this.isDisposed || this.falling) return;
-    this.cardOpen = note;
-    const chosen = await note.open();
+    this.cardOpen = new CardPage({ card: id, comes: "known", score: state.score.score, on: { way: "close", text: WAYS_BACK.close }, ...(way && { also: { way: "back", text: WAYS_BACK.back } }), over: "place", url: together.cardLink(id), home: () => this.string.placeOf(id, services.gfx.camera), audio });
+    const chosen = await this.cardOpen.open();
     this.cardOpen = null;
     if (chosen !== "back" || !way) return;
     if (way.to === "room" && way.beside) this.lookAt(way.beside);
@@ -1188,11 +1182,13 @@ export class Cabin implements Place {
     this.dark = await DarkRoom.load({ scene, hands, daylight, audio: services.audio, input: services.input, lamp: furniture.hanging, receiver: furniture.telephone.receiver, isStill: services.gfx.reducedMotion, touch: (id) => this.onTouch?.(id), isAsked: (id) => this.asked === id });
     this.packedAway = await PackedAway.load({ scene, audio: services.audio, gfx: services.gfx, ceiling: furniture.ceiling, lamp: furniture.hanging, duck: furniture.duck, eyesAt: EYE.z });
   }
-  /** Turns the head to the tin until the radio stands on it as it should. At once, if nobody has pulled that out just now. */
+  /** Until the radio stands on its tin as it should. At once, if nobody has pulled that out just now. */
   async whenStraight(): Promise<void> {
-    if (!this.putStraight || this.putStraight.isOver) return;
-    this.lookAt("tin");
-    await this.putStraight.whenOver();
+    if (this.putStraight && !this.putStraight.isOver) await this.putStraight.whenOver();
+  }
+  /** Then there is nothing left to do in here. */
+  get isPackedAway(): boolean {
+    return this.packedAway?.isPlaying === true;
   }
   /** Whoever has given the words away is put somewhere very safe. */
   packAway(): Promise<void> {
@@ -1383,7 +1379,7 @@ export class Cabin implements Place {
     if (this.fallen) this.falls[this.fallen].keepGone?.();
   }
   private moveStoryteller(dt: number): void {
-    const { hands, furniture: { gm9 }, services: { talk, gfx } } = this;
+    const { hands, furniture: { gm9 }, services: { talk, gfx, input } } = this;
     const { x, size } = GM9_IN[gfx.camera.aspect < 1 ? "narrow" : "wide"];
     gm9.group.scale.setScalar(size);
     if (!this.fallen && !this.setDownBy) gm9.group.position.x = x;
@@ -1394,7 +1390,7 @@ export class Cabin implements Place {
       line: talk.line, isBusy: talk.busy, isRemark: false,
       sees: at && { thing: grip, at: { side: clamp(at.x, -1, 1), up: clamp(at.y, -1, 1) } },
       isRocked: !this.fallen && !this.setDownBy && this.time - this.tin.triedAt < HOP.seconds,
-      isFrightening: this.fallen !== null, isApplauding: false, untouchedFor: hands.untouchedFor, isBraked: false,
+      isFrightening: this.fallen !== null, isApplauding: false, untouchedFor: hands.untouchedFor, looksTo: input.aim, isBraked: false,
       isQuiet: false, isCloser: (this.dark?.dawn ?? 1) < 0.5, isGoodbye: false,
     }));
   }
@@ -1589,7 +1585,6 @@ export class Cabin implements Place {
     this.putStraight?.dispose();
     this.daylight.dispose();
     this.splashes.dispose();
-    this.isDisposed = true;
     for (const fall of Object.values(this.falls)) fall.dispose?.();
     this.cardOpen?.remove();
     this.forgottenToys?.dispose();

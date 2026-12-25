@@ -144,7 +144,7 @@ GM-9 stands to the right of the television and says what there is to say. `src/w
 `src/ride/told-when-seen.ts` is the one place that decides whether he speaks on the way:
 
 - The first and the last entry of a ride say where one is. They need no `about`.
-- Every other entry names its thing in `about`, and is only said to somebody who looks straight at it for half a second (`src/ride/looked-at.ts`), in the slow gear, after six quiet seconds. **Without `about` it is never said.**
+- Every other entry names its thing in `about`, and is only said to somebody who looks straight at it for half a second (`src/ride/looked-at.ts`), in the slow gear, six quiet seconds after the last remark and one after anything else. The wagon then goes so slowly that the thing is still ahead at the last word (`tellsOf` in `src/ride/driving.ts`). **Without `about` it is never said.**
 - A remark comes once in a ride, not again for ten minutes of riding, and is dropped once its thing is past. Nothing waits in a queue, and a ride is whole without any of them. Two entries about the same thing take turns.
 - `"lamp"` is for what the wagon waits for. `test/talk.test.ts` lists every other file that may make somebody speak.
 
@@ -158,26 +158,21 @@ Everything here is warm and cosy, but for two halls that aren't, because that is
 
 ## How it falls down
 
-`src/collapse/cards.ts` lists every ending. All but one are something that could have gone wrong: doing the wrong thing twice brings it all down, a cloth falls over the player's eyes, and somebody pushes a folded crayon note in under its hem. From there they go back to shortly before, show somebody, or start again. Cards and score stay.
-
-The note (`src/collapse/note.ts`) is a part of the page over the picture, not a thing in a room. `note-layout.ts` says where everything on it is in a window of any shape and `note-clock.ts` when it opens and when it can be pressed. `note-drawing.ts` draws it, in a worker (`note-studio.ts`), while everything is still coming down. The picture that is sent to a friend is another one: the front of its card (below).
-
-A toy or a mask has the same note, with one fold and a line about who made it: `src/toys/note-about.ts`.
+`src/collapse/cards.ts` lists every ending. All but one are something that could have gone wrong: doing the wrong thing twice brings it all down, a cloth falls over the player's eyes, and a finger pushes a card in its wrapper in under its hem. From there they go back to shortly before, share the card, or start again. Cards and score stay.
 
 To add a card:
 
 1. `src/collapse/cards.ts`: its name in `CardId`, and an entry at the end of `CARDS`. Links hold a card's place in that list, so nothing moves. Clips, count and score follow by themselves.
-2. `src/collapse/drawings.ts`: what is drawn on it, in `DRAWINGS`, on paper of `PICTURE.width` by `PICTURE.height`. If it is made up, the free corner for PRETEND in `STAMPED`.
-3. `src/collapse/note-layout.ts`: where it is folded, in `FOLDS`. The half that is outside must not give away why it is funny. If its corner would give the story away, it also goes into `NEVER_PEEPS`.
-4. `src/cards/words.ts` and `src/cards/painter/things.ts`: what its link says and shows ("Links and cards", below).
-5. `src/collapse/forks.ts`: where it is got, in `FORKS`, or null. A ride that would give the story away also goes into `SPOILS`.
-6. Look at the note on `http://localhost:5199/src/collapse/gallery.html?note=tin` while `pnpm dev` runs, in a wide window and in one like a phone, and run `pnpm draw:cards tin` for the picture of its link.
+2. `src/cards/words.ts` and `src/cards/painter/things.ts`: what it and its link say and show ("Links and cards", below). `pnpm draw:cards tin` paints it.
+3. `src/collapse/drawings.ts`: the drawing of it on the tower at the good ending, in `DRAWINGS`, on paper of `PICTURE.width` by `PICTURE.height`.
+4. `src/collapse/forks.ts`: where it is got, in `FORKS`, or null. A ride that would give the story away also goes into `SPOILS`.
+5. Look at `http://localhost:5199/src/collapse/gallery.html?card=tin` while `pnpm dev` runs, in a wide window and in one like a phone. `?link=tin` shows what a friend gets.
 
 To let a ride come down:
 
 1. The first go does something small, and somebody says a line. Both lines go into `TEMPTED` in `src/story/collapse-lines.ts`.
 2. The second go: `ride.onFalling?.("cats")` when it starts to come down, so that whoever closes the page now still has the card. Then the joke of the ending itself, three seconds or so. From `begins` on somebody enormous breaks the rest: an entry in `src/collapse/smash/smashes.ts`, which is only data. All of it is over within 11 seconds.
-3. `ride.onCollapse?.("cats")` once that has been seen. The cloth, the note, the save and the way back are done from there. The way back is two halls before the hall the ride is in, so the thing has to be there to be done again.
+3. `ride.onCollapse?.("cats")` once that has been seen. The cloth, the card, the save and the way back are done from there. The way back is two halls before the hall the ride is in, so the thing has to be there to be done again.
 
 `src/play/temptations/temptation.ts` does all three for a toy that stands beside the line: it is offered to whoever looks straight at it, moves once by itself, the wagon waits for whoever takes hold of it, and it can't be done again before the warning has been heard. A new one is a machine in `src/play/machines` that counts its goes, a class in `src/play/temptations` with what becomes of the ride (`torch` turns the wagon's lamp down when all of it comes close), and a line in `index.ts` there. It gets a hall to itself, two halls or more after the one where the job is, so that going back doesn't mean doing the job again.
 
@@ -191,9 +186,9 @@ Toys lie about, one a ride at most and a few in the room. Each is a nod to somet
 - `src/ride/lying-toys.ts` puts the toy into its hall, `src/cabin/forgotten-toys.ts` those of the room. The hall is claimed: `test/toys.test.ts` says when something else happens there.
 - In the jpegs ride the wagon stops before a mirror with masks on hooks (`src/ride/dressing-up.ts`). One press puts one on, "just me" is the first, and the wagon goes on by a press or after a few seconds. It is worn on every ride from then on, by the duck too, and changed at the small mirror in the room.
 - `src/toys/play-with.ts` is a toy in the hand, from being taken until it is gone. While `isBusy` or `isHeld` is true, the place leaves its own hands alone.
-- `http://localhost:5199/src/toys/toys.html` shows any of them by itself, and the comment in it says how. `src/collapse/gallery.html?note=sock` shows its card.
+- `http://localhost:5199/src/toys/toys.html` shows any of them by itself, and the comment in it says how. `src/collapse/gallery.html?card=sock` shows its card.
 
-To add one: its id in `where.ts`, its words, its shape in `src/toys/models` or `masks` and in `toy-model.ts`, its feel in `feel.ts`, its drawing in `drawings.ts` or `drawn-masks.ts`, then its link, as below.
+To add one: its id in `where.ts`, its words, its shape in `src/toys/models` or `masks` and in `toy-model.ts`, its feel in `feel.ts`, then its card and its link, as below.
 
 ## Links and cards
 
@@ -202,6 +197,8 @@ Everything that has a link has a picture for it: a crayon sticker on the page of
 - `src/cards/words.ts` has all of what is said: the title on the picture, the one beside it in a chat, the description, and for those who can't see what is shown. A new link is an entry there, and the compiler asks for the rest. PRETEND gets onto whatever could pass for real news by itself.
 - `src/cards/painter/things.ts` has what is on each sticker: `draw`, the parts that shine (`foil`) and the corner that has come up (`peel`). `sticker.ts` cuts it out, and `paint.ts` puts it on the page. X lays its own title over the lowest fifth, so nothing that matters is there.
 - `src/cards/front.ts` is for whatever shows a card: where its files are, and the front as a file to send.
+- `src/cards/card-page.ts` is a card in front of somebody, with its buttons, and the only one there is: endings, toys, masks, shops and links open it through `card-about.ts`, `arrival.ts` or `src/game.ts`. It is a `<dialog>` of the page over the game. `held-card.ts` is the card itself, which leans to the pointer, shines and turns over, `card-clock.ts` says when its wrapper is off, and `back-words.ts` what is on its back. The words of the buttons are in `src/story/card-words.ts`.
+- What a browser may refuse is in `src/together/sharing.ts`: without a menu for sharing there are three buttons, and a link that can't be copied or opened is held up to be copied by hand.
 - `pnpm draw:cards tin` paints one, and `pnpm show:links tin` shows how X, a chat and LinkedIn would show it. Look at that before you commit. `test/links.test.ts` measures the words and the files.
 - `src/together/page-head.ts` writes a page for each into a build. The address of a picture changes with the picture, because chats keep one for weeks.
 
@@ -214,11 +211,11 @@ The page opens on a toy computer that runs Envio OS. It is the television on the
 - It is one drawing with real buttons over it (`src/desktop/picture.ts`), 4 to 3 like the glass and larger than the window. `src/cabin/out-of-glass.ts` starts the eye where the glass is as large as that, and both take the size from `SEEN`.
 - Each block of the button goes to its wagon when one of the `STEPS` has happened, and `src/game.ts` says when with `desktop.reached`. Never let it say anything that hasn't happened.
 - It loads before anybody has asked for the game. Import nothing there that brings three.js or `src/story/script.ts`.
-- Links to a day, a card, a ride or today's box open on the same screen, with a thing beside the button and words of their own: `entranceFrom` in `src/together/front-door.ts`.
+- A link to a card or to today's box shows that card first, over this screen, and its button is the one that starts the game. It is in the page before any script (`withCard` in `src/together/page-head.ts`). Links to a day or a ride open on the same screen, with a thing beside the button and words of their own: `entranceFrom` in `src/together/front-door.ts`.
 
 ## The first minute
 
-Somebody who has never been in the room is offered the biscuit tin before the telephone rings (`offerTin` in `src/story/tin-first.ts`). It glows, GM-9 on top of it says not to move it, and the second go brings everything down: the first card. The telephone rings 8 seconds after their last go at the tin, 2 seconds after they touch anything else, or once they are back from the fall. Until it is picked up, the tin can still be pulled. Whoever has a card, has ridden, or comes by a link isn't offered it.
+Somebody who has never been in the room is offered the biscuit tin before the telephone rings (`offerTin` in `src/story/tin-first.ts`). It glows, GM-9 on top of it says not to move it, and the second go brings everything down: the first card. The telephone rings 8 seconds after their last go at the tin, 2 seconds after they touch anything else, or once they are back from the fall. Then a hand has just put GM-9 on his tin again, askew, and pushes him straight (`src/cabin/put-straight.ts`). Until it is picked up, the tin can still be pulled. Whoever has a card, has ridden, or comes by a link isn't offered it.
 
 ## Things in the room
 

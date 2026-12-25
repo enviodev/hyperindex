@@ -55,25 +55,12 @@ export const TEMPTED = {
 export const WAYS_BACK = {
   back: "Go back a bit",
   backToTheRoom: "Back to the room",
-  show: "Show somebody",
   again: "Start again",
   /** To somebody who came by a friend's link and hasn't started. */
   railway: "Come and look",
-  areYouSure: ["From the beginning?", "Your cards stay."],
-  copied: "Copied. Paste it",
-  onX: "Put it on X",
-  gone: "It's on its way",
-  /** A page isn't told whether that worked. */
-  saved: "Look in your downloads",
   close: "Put it back",
   /** Of a toy or a mask, which is still there behind it. */
   closeCard: "Close the card",
-  score: (score: number) => `${score} out of 100.`,
-  soFar: (score: number) => `${score} out of 100, so far.`,
-  /** For somebody who can't see the places. */
-  cards: (cards: number, of: number) => `${cards} of ${of} cards found.`,
-  pretend: "Pretend.",
-  really: "REALLY:",
 };
 /** Tied to the biscuit tin. */
 export const ON_THE_TIN = "Don't move";

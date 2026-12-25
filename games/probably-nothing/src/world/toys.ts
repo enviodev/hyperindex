@@ -120,21 +120,23 @@ function paint(): THREE.MeshStandardMaterial {
   return patch(material, "paint", (shader) => {
     shader.uniforms["uGlyphs"] = { value: glyphAtlas() };
     shader.vertexShader = shader.vertexShader
-      .replace("#include <common>", "#include <common>\nattribute vec2 aExtra; attribute vec3 aHalf; varying vec3 vBox, vBoxNormal; flat varying vec2 vMarks; flat varying vec3 vHalf;")
+      .replace("#include <common>", "#include <common>\nattribute vec2 aExtra; attribute vec3 aHalf; varying vec3 vBox, vBoxNormal; varying vec2 vMarks; flat varying vec3 vHalf;")
       .replace("#include <uv_vertex>", `#include <uv_vertex>
         // Every block is cut from another place in the plank.
         vMapUv += fract(instanceMatrix[3].xz * 0.37 + instanceMatrix[3].y * 0.71);
         vBox = position; vBoxNormal = normal; vMarks = aExtra; vHalf = aHalf;`);
     shader.fragmentShader = shader.fragmentShader
       .replace("#include <common>", `#include <common>
-        varying vec3 vBox, vBoxNormal; flat varying vec2 vMarks; flat varying vec3 vHalf;
+        varying vec3 vBox, vBoxNormal; varying vec2 vMarks; flat varying vec3 vHalf;
         uniform sampler2D uGlyphs;${PALE_EDGES}`)
       .replace("#include <color_fragment>", `#include <color_fragment>
         diffuseColor.rgb = paleEdge(diffuseColor.rgb, vBox, vHalf, 0.05);
-        if (vMarks.x > -0.5) {
+        // Between the corners it is off by a hair, and the glyphs at the start of a row would come from two rows. A flat one would mend that, but Safari draws slowly with it.
+        float mark = floor(vMarks.x + 0.5);
+        if (mark > -0.5) {
           vec3 n = abs(vBoxNormal);
           vec2 face = n.x > n.y && n.x > n.z ? vec2(-vBox.z * sign(vBoxNormal.x), vBox.y) / vHalf.zy : n.y > n.z ? vec2(vBox.x, -vBox.z * sign(vBoxNormal.y)) / vHalf.xz : vec2(vBox.x * sign(vBoxNormal.z), vBox.y) / vHalf.xy;
-          vec2 cell = vec2(mod(vMarks.x, ${GLYPH_SIDE}.0), ${GLYPH_SIDE - 1}.0 - floor(vMarks.x / ${GLYPH_SIDE}.0));
+          vec2 cell = vec2(mod(mark, ${GLYPH_SIDE}.0), ${GLYPH_SIDE - 1}.0 - floor(mark / ${GLYPH_SIDE}.0));
           vec4 ink = texture2D(uGlyphs, (cell + 0.5 + face * 0.5) / ${GLYPH_SIDE}.0);
           // Plum on pale paint, cream on the rest: whichever stands out more, and never less than three to one.
           vec3 inkColor = dot(vColor.rgb, vec3(0.2126, 0.7152, 0.0722)) > 0.23 ? vec3(0.045, 0.028, 0.09) : vec3(1.0, 0.89, 0.72);

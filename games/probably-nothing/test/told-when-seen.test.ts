@@ -34,6 +34,10 @@ test("two remarks have six quiet seconds between them, and what is gone by then 
   expect(ride(scenes, 20, eyes)).toEqual(["0.4 One.", "7.5 Three."]);
 });
 
+test("after what somebody else has said, or what the wagon waits for, one quiet second is enough", () => {
+  expect(ride([about(1, "Two pizzas.", "scene")], 20, (time) => ({ at: 1, isBusy: time < 1 }))).toEqual(["2.0 Two pizzas."]);
+});
+
 test("what was said isn't said again for ten minutes of riding, unless the wagon waits for it", () => {
   const lines = [about(1, "Two pizzas.", "scene"), about(2, "Hold the light on it.", "lamp")];
   const told: Told = { data: { told: {}, played: 0 }, write() {} };

@@ -208,8 +208,8 @@ const bookPortal = (colors: readonly string[]): Build => (hall) => {
   const { random } = hall;
   const title = (): Decal => `title${random.int(0, BOOK_TITLES.length - 1)}`;
   for (const side of [-1, 1]) {
-    for (let y = 0; y < 3.05; ) {
-      const thick = Math.min(random.range(0.24, 0.5), 3.3 - y);
+    for (let y = 0; y < 2.62; ) {
+      const thick = Math.min(random.range(0.24, 0.5), 2.87 - y);
       const [x, into, turn] = [side * (2.95 + random.range(-0.09, 0.09)), random.range(-0.06, 0.06), random.range(-0.1, 0.1)];
       const [size, color] = [[random.range(1, 1.3), thick * 0.97, 1.05] as const, hall.shade(random.pick(colors))];
       hall.put("book", x, y + thick / 2, into, { size, turn, color });
@@ -218,9 +218,9 @@ const bookPortal = (colors: readonly string[]): Build => (hall) => {
     }
   }
   const color = new THREE.Color(random.pick(colors));
-  hall.put("longBook", 0, 3.47, 0, { turn: random.range(-0.02, 0.02), lean: random.range(-0.012, 0.012), color });
-  hall.stick(title(), 0, 3.47, -0.63, 0.3, { color: titleOn(color) });
-  putYear(hall, 3.65, PLAIN);
+  hall.put("longBook", 0, 3.04, 0, { turn: random.range(-0.02, 0.02), lean: random.range(-0.012, 0.012), color });
+  hall.stick(title(), 0, 3.04, -0.63, 0.3, { color: titleOn(color) });
+  putYear(hall, 3.22, PLAIN);
 };
 const TORN = { quilt: "tornQuilt", mintBlanket: "tornMintBlanket", tartanBlanket: "tornTartanBlanket", denimSheet: "tornDenimSheet", awning: "tornAwning", plainSheet: "tornPlainSheet" } as const satisfies Partial<Record<PartId, PartId>>;
 const blanket = (parts: readonly (keyof typeof TORN)[], beams: readonly string[], colors: readonly string[] = ["#fff"]): Build => (hall) => {
@@ -316,11 +316,10 @@ function furnishDoor(hall: HallPlan, side: number, into: number): void {
   hall.put("plank", side * (hall.wall + 0.2), 2.64, into, { color: WOOD });
   hall.put("looseCube", side * (hall.wall + 0.5), 0.33, into - 0.6, { turn: random.range(0, 6), color: random.pick(PAINTBOX) });
 }
-/** Another line, going somewhere that isn't in the story. */
-const crossing: Build = (hall) => {
+/** For whoever goes across. */
+const doorsAcross: Build = (hall) => {
   const into = hall.cutDoors();
-  if (into === null) return;
-  for (const side of [-1, 1]) hall.put("track", side * 0.74, 0, into, { turn: (-side * Math.PI) / 2, color: hall.shade(YELLOW, 0.05) });
+  if (into !== null) for (const side of [-1, 1]) furnishDoor(hall, side, into);
 };
 /** Somebody leaned on it. */
 const collapse = (corner: PartId): Build => (hall) => {
@@ -761,7 +760,7 @@ export const STYLES: Record<StyleId, Style> = {
     floor: [layFloor("floor"), layFloor("rug", "#9cc3ae", 0.02)],
     track: woodenTrack(CREAM, WOOD),
     planted: { 2: show("niceIdea") },
-    events: happens(crossing, doorway, rulerBridge, bookRamp, spill, flags, dominoes),
+    events: happens(doorsAcross, doorway, rulerBridge, bookRamp, spill, flags, dominoes),
     shelves: { colors: SHELF_PAINT, spare: 0.12, full: 0.5, junk: TOY_JUNK },
     holes: blocksOut(true),
     walls: blockWalls({ color: anyOf([WOOD, WOOD, WOOD, WOOD, "#d9b283", CREAM, YELLOW, TEAL, RED]), letters: 0.4, cornice: WOOD }),
@@ -780,7 +779,7 @@ export const STYLES: Record<StyleId, Style> = {
     floor: [layFloor("floor"), layFloor("rug", "#dc6a5c", 0.02)],
     track: woodenTrack(CREAM),
     planted: { 10: show("dearAll"), 27: both(show("realOne", -1), show("realOne", 1)) },
-    events: happens(crossing, collapse("clothCorner"), doorway, dominoes, bookRamp, rulerBridge, spill),
+    events: happens(doorsAcross, collapse("clothCorner"), doorway, dominoes, bookRamp, rulerBridge, spill),
     shelves: { colors: [CREAM, NAVY], spare: 0.3, full: 0.7, junk: ["smallBook", "smallBook", "smallBook", "box", "domino"] },
     holes: blocksOut(true),
     walls: blockWalls({ color: (hall, row) => (row === 0 || row === 5 ? NAVY : hall.random.chance(0.12) ? "#6f8fc0" : CREAM), letters: 0.1, cornice: RED }),
@@ -828,7 +827,7 @@ export const STYLES: Record<StyleId, Style> = {
     floor: [layFloor("floor"), layFloor("runner", "#fff", 0.02)],
     track: woodenTrack(CREAM, WOOD),
     planted: { 22: keyHooks("keysMinded", true) },
-    events: happens(doorway, crossing, spill, bookRamp, flags, rulerBridge),
+    events: happens(doorway, doorsAcross, spill, bookRamp, flags, rulerBridge),
     shelves: { colors: [RED, GREEN], spare: 0.45, full: 0.9, junk: [...PARCELS, "coin", "marble"] },
     doorAt: doorInPanel,
     walls: cardboard("#fff"),
@@ -979,7 +978,7 @@ export const STYLES: Record<StyleId, Style> = {
     floor: [layFloor("floor")],
     track: woodenTrack(WOOD),
     planted: { 25: show("nicerBox"), 34: show("perCrumb") },
-    events: happens(rulerBridge, bookRamp, spill, crossing, flags, doorway),
+    events: happens(rulerBridge, bookRamp, spill, doorsAcross, flags, doorway),
     shelves: { colors: [WOOD, ORANGE], spare: 0.15, full: 0.6, junk: [...PARCELS, "crayon", "crayon"] },
     holes: blocksOut(true),
     walls: blockWalls({ color: anyOf([RED, ORANGE, YELLOW, "#86c492", "#74c0ba", "#86b6e4", PERIWINKLE, PINK, CREAM, CREAM, WOOD, WOOD]), letters: 0.4, cornice: ORANGE }),
@@ -998,7 +997,7 @@ export const STYLES: Record<StyleId, Style> = {
     floor: [layFloor("floor"), layFloor("rug", PERIWINKLE, 0.02)],
     track: woodenTrack("#d8c3a0"),
     planted: { 4: show("allFine") },
-    events: happens(collapse("quiltCorner"), collapse("clothCorner"), doorway, crossing, spill),
+    events: happens(collapse("quiltCorner"), collapse("clothCorner"), doorway, doorsAcross, spill),
     shelves: { colors: [RED, PERIWINKLE], spare: 0.3, full: 0.6, junk: [...TOY_JUNK, "coin"] },
     holes: blocksOut(true),
     walls: blockWalls({ color: anyOf(["#9aa8ea", "#b2a6ea", "#8abce6", "#d3b0e8", "#f4a08e"]), letters: 0.2, cornice: RED }),
@@ -1018,7 +1017,7 @@ export const STYLES: Record<StyleId, Style> = {
     floor: [layFloor("floor"), layFloor("denimRunner", "#fff", 0.02)],
     track: woodenTrack(YELLOW, CREAM, WOOD),
     planted: { 6: show("sourceFrog") },
-    events: happens(doorway, crossing, rulerBridge, bookRamp, spill, dominoes, flags),
+    events: happens(doorway, doorsAcross, rulerBridge, bookRamp, spill, dominoes, flags),
     shelves: { colors: SHELF_PAINT, spare: 0.3, full: 0.7, junk: [...TOY_JUNK, "parcel"] },
     doorAt: doorInPanel,
     walls: cardboard("#fff1dc"),
@@ -1037,7 +1036,7 @@ export const STYLES: Record<StyleId, Style> = {
     floor: [layFloor("floor"), layFloor("rug", "#f0c9a0", 0.02)],
     track: woodenTrack(CREAM, WOOD),
     planted: { 5: twoMugs, 9: drawingOverScrewHoles, 13: show("niceIdea") },
-    events: happens(doorway, crossing, rulerBridge, flags, bookRamp),
+    events: happens(doorway, doorsAcross, rulerBridge, flags, bookRamp),
     shelves: { colors: [PINK, YELLOW, "#9fd0c0"], spare: 0.2, full: 0.6, junk: TOY_JUNK },
     holes: blocksOut(true),
     walls: blockWalls({ color: anyOf(["#f7dcae", "#f5b8b0", "#a9d6c4", "#a9cbe8", CREAM, "#f7cf7a"]), letters: 0.3, cornice: "#f5b8b0" }),

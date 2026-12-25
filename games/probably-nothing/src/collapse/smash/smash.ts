@@ -112,6 +112,10 @@ export class Smash {
     scene.add(puffs.group);
   }
 
+  /** All that it brings, whether or not that can be seen yet. */
+  get objects(): readonly THREE.Object3D[] {
+    return [...this.parts.map(({ model }) => model.object), this.puffs.group];
+  }
   /** Every frame from the second wrong go on, before the tunnel's own. `since` is the machine's seconds, `wagonZ` where the wagon is in line space. */
   update(since: number, wagonZ: number): void {
     const before = this.since;

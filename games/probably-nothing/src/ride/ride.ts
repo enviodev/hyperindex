@@ -37,7 +37,7 @@ import { SplashLights } from "../world/splash-lights.ts";
 import { Dust } from "../world/dust.ts";
 import { cornerLight, hallLamps, HALL_LENGTH } from "../world/hall-light.ts";
 import { line, type Stretch } from "../world/line.ts";
-import { drive } from "./driving.ts";
+import { drive, type Orders } from "./driving.ts";
 import { LINES } from "./lines.ts";
 import { answerOf, Answers } from "./answers.ts";
 import { clearScreen, PHOSPHOR_DIM, wrap, write } from "../world/screen.ts";
@@ -321,7 +321,10 @@ export class Ride implements Place {
     if (little !== null) tunnel.claim(little);
     if (!trip) for (const hall of toyHalls(look)) tunnel.claim(hall);
     const ride = new Ride({ services, chapter, level, look, tunnel, cart, setPiece, ending, jobs, scene, hands, damage, daylight, aboard: { duck, slip, souvenir, oddOne }, trip });
+    const cutBefore = tunnel.openings;
     [ride.life, ride.people] = await Promise.all([Life.load(ride, style), loadPeople(look, services.gfx.quality)]);
+    // Where somebody lives the floor has to be clear, so those halls have been built again.
+    daylight.moveOpenings(cutBefore, tunnel.openings);
     scene.add(ride.people.group);
     const [looseToys] = await Promise.all([LooseToys.load({ scene, hands, physics: ride.physics, hashes: level.blocks.map(({ hash }) => hash), isClear: (hall) => !ride.isClaimed(hall) }), ...jobs.map((job) => job.load(ride))]);
     ride.looseToys = looseToys;
@@ -390,7 +393,6 @@ export class Ride implements Place {
     input.aim.y = 0.05;
     line.lay(trip?.way ?? LINES[look] ?? [], { banks: !gfx.reducedMotion });
     line.bendLights(scene);
-    daylight.setOpenings(tunnel.openings);
     daylight.addTo(scene);
     this.splashes = new SplashLights(tunnel.style.bounce.floor);
     scene.add(this.splashes.group);
@@ -417,6 +419,8 @@ export class Ride implements Place {
     hands.readables = () => this.readables();
     const before = new Set(scene.children);
     setPiece.start?.(this);
+    // Whoever needs a hall has said so by now, and its holes are where they stay.
+    daylight.setOpenings(tunnel.openings);
     ending.start(this);
     this.props = scene.children.filter((object) => !before.has(object));
     this.brakes.set("years", 0);
@@ -436,9 +440,9 @@ export class Ride implements Place {
     const { claims } = this.setPiece;
     return hall === this.tempted || hall === this.littleHall || this.toyHalls.includes(hall) || this.roomHalls.includes(hall) || this.sightHalls.includes(hall) || claimedBy(this.jobs, hall) || (claims != null && hall >= claims[0] && hall <= claims[1]);
   }
-  /** A toy is in the hand, or the wagon stands before the mirror: the hands belong to that. */
+  /** Something is in the hand, or the wagon stands before the mirror: the hands belong to that. */
   private get isHolding(): boolean {
-    return this.lyingToy?.isHeld === true || this.dressingUp?.isBefore === true;
+    return this.lyingToy?.isHeld === true || this.dressingUp?.isBefore === true || this.setPiece.isHolding === true;
   }
   wear(id: MaskId): void {
     this.maskOn.wear(id);
@@ -762,7 +766,7 @@ export class Ride implements Place {
     const isFlat = this.charge < 0.03;
     const stopAt = Math.max(this.tunnel.endZ + this.ending.stopShort, this.stopAt ?? -Infinity, this.dressingUp?.stopAt ?? -Infinity);
     const { braked, isStanding } = this;
-    Object.assign(this, drive({ z: this.z, speed: this.speed, fast: this.fast && !isFlat }, { stopAt, braked, isLingering: this.hands.reaching || this.isToldOfWhatIsAhead, brakes: this.brakes.values() }, dt));
+    Object.assign(this, drive({ z: this.z, speed: this.speed, fast: this.fast && !isFlat }, { stopAt, braked, isLingering: this.hands.reaching, tellsOf: this.tellsOf, brakes: this.brakes.values() }, dt));
     if (!this.arrived && this.remaining - this.ending.stopShort <= 0.12) {
       this.arrived = true;
       this.speed = 0;
@@ -851,9 +855,9 @@ export class Ride implements Place {
   }
 
   /** Somebody speaks of a thing that is still there to be looked at: the wagon mustn't run away from it. */
-  private get isToldOfWhatIsAhead(): boolean {
-    const { speaksOf } = this;
-    return speaksOf !== null && this.z - speaksOf.z > -1;
+  private get tellsOf(): Orders["tellsOf"] {
+    const { speaksOf, z, services: { talk } } = this;
+    return speaksOf && z - speaksOf.z > -1 ? { ahead: z - speaksOf.z, secondsLeft: talk.secondsLeft } : null;
   }
   private get rushingBy(): { thing: Sight; at: THREE.Vector3 } | null {
     if (!this.fast) return null;
@@ -877,6 +881,7 @@ export class Ride implements Place {
       isFrightening: this.temptations.some(({ isFalling }) => isFalling),
       isApplauding: this.quests.current?.step.id === PRAISE.id,
       untouchedFor: this.hands.untouchedFor,
+      looksTo: this.services.input.aim,
       isBraked: this.braked,
       isQuiet: QUIET_RIDES.includes(chapterLook),
       isCloser: this.hallIndex >= (FRIGHTENING_FROM[chapterLook] ?? Infinity),

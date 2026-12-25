@@ -3,6 +3,7 @@ import { clamp } from "../engine/math.ts";
 import type { Grip } from "../play/hands.ts";
 import { HALL_LENGTH } from "../world/hall-light.ts";
 import { scrap } from "../world/workshop.ts";
+import { holdingIn } from "../toys/holding.ts";
 import type { Ride } from "./ride.ts";
 import type { SetPiece } from "./set-piece.ts";
 import { SECONDS, trickAt, WareInHand } from "./street-hand.ts";
@@ -119,6 +120,7 @@ export class Street implements SetPiece {
     if (!this.hand.isHome) return;
     this.hand.dispose();
     this.hand = null;
+    ride.services.input.releaseAll();
   }
 
   // ---- Taking something out ----
@@ -149,7 +151,12 @@ export class Street implements SetPiece {
     const { ware, mesh } = window;
     ride.fast = false;
     ride.services.audio.brake();
-    this.hand = new WareInHand({ ware, mesh, services: ride.services, hands: ride.hands, scene: ride.scene, eyes: ride.camera, fov: () => ride.camera.fov, home: () => this.standOf(window) });
+    ride.hands.letGo();
+    ride.hands.lookAway();
+    this.hand = new WareInHand({ ware, mesh, holding: holdingIn(ride.services, { scene: ride.scene, eyes: ride.camera, wordsFrom: "above" }), home: () => this.standOf(window) });
+  }
+  get isHolding(): boolean {
+    return this.hand !== null;
   }
   /** Escape puts back what is in the hand, and is then not for the brake. */
   putBack(): boolean {

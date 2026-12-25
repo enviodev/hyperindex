@@ -102,6 +102,13 @@ export class CardString {
   private year(year: string): THREE.Mesh {
     return new Label([{ text: year, size: 62, font: FONTS.hand, weight: 400 }], SLIP.width, SLIP.height, { background: "#f4ead0", ink: "#6b6358" }, 0.05).mesh;
   }
+  /** On the page, in pixels: the middle of a card and how wide it is there. Null if that can't be seen. */
+  placeOf(id: CardId, camera: THREE.Camera): { x: number; y: number; width: number } | null {
+    const { object } = this.hanging.find((hanging) => hanging.id === id)!;
+    const [middle, side] = [0, CARD.width / 2].map((x) => object.localToWorld(new THREE.Vector3(x, -CARD.height / 2, 0)).project(camera)) as [THREE.Vector3, THREE.Vector3];
+    if (middle.z > 1 || Math.abs(middle.x) > 1 || Math.abs(middle.y) > 1) return null;
+    return { x: ((middle.x + 1) / 2) * innerWidth, y: ((1 - middle.y) / 2) * innerHeight, width: Math.abs(side.x - middle.x) * innerWidth };
+  }
   /** Somebody has only just let go of it. */
   swing(id: CardId): void {
     this.swings[this.hanging.findIndex((hanging) => hanging.id === id)]!.newFor = NEW_FOR;

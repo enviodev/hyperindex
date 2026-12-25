@@ -116,7 +116,7 @@ interface Press {
   wheel: THREE.Group;
   plunger: THREE.Group;
 }
-/** The machine that stands at every seaside: a wheel to turn, a slot to look into, and a press on top. Lemon and tomato, on four reels of wool. */
+/** The machine that stands at every seaside: a wheel to turn, a slot to look into, and a press on top. Lemon and tomato, on four wooden feet. */
 async function press(): Promise<Press> {
   const [LEMON, TOMATO] = ["#ffd23f", "#e2523f"];
   const body = new Workbench("coin maker");
@@ -126,10 +126,7 @@ async function press(): Promise<Press> {
   body.add("gloss", put(board(0.5, 0.17, 0.05, 0.022), 0, 0.42, 0.265), "#5a3a6e").add("gloss", put(board(0.54, 0.05, 0.2, 0.022), 0, 0.33, 0.34, { tilt: 0.25 }), TOMATO);
   body.add("gloss", put(turned(0.2, 0.26, 0.12, 24, 0.04), 0, 1.03, 0), LEMON);
   for (const side of [-1, 1]) {
-    for (const z of [-0.2, 0.2]) {
-      body.add("wood", put(turned(0.13, 0.13, 0.16, 20, 0.03), side * 0.3, 0.13, z, { lean: Math.PI / 2 }));
-      body.add("knit", put(turned(0.1, 0.1, 0.1, 18, 0.03), side * 0.42, 0.13, z, { lean: Math.PI / 2 }), side * z > 0 ? "#8fd0bd" : "#f79ab5");
-    }
+    for (const z of [-0.2, 0.2]) body.add("wood", put(turned(0.07, 0.1, 0.2, 18, 0.02), side * 0.3, 0.1, z));
   }
   const wheel = new Workbench("coin maker's wheel").add("gloss", cutTorus(0.2, 0.045, Math.PI * 2), TOMATO).add("gloss", ball(0.07, 0, 0, 0, [1, 1, 0.7]), PAINT.cream);
   for (const turn of [0, 1, 2]) wheel.add("gloss", put(board(0.4, 0.05, 0.05, 0.02), 0, 0, 0, { lean: (turn * Math.PI) / 3 }), TOMATO);

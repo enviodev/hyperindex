@@ -1,5 +1,6 @@
 import { expect } from "vitest";
 import { check } from "./check.ts";
+import { Player } from "./story.ts";
 
 check("from the first screen to the tin's card and back into the room", async (game) => {
   await game.picture("first screen");
@@ -15,7 +16,7 @@ check("from the first screen to the tin's card and back into the room", async (g
   const fallen = await game.until("the card of the tin", ({ place }) => place === "card", 30);
   await game.step(6);
   await game.picture("card");
-  const covered = await game.coveredWords(".note-really, .note-score, .note button");
+  const covered = await new Player(game).unreadableOnCard();
   await game.pressButton(/Go back a bit/);
   const again = await game.until("the room again", ({ place }) => place === "room", 40);
   await game.until("a word about the card", ({ said }) => said.some(({ text }) => text.includes("That's your card")));

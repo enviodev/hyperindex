@@ -95,7 +95,7 @@ export const leftAsItWas = scene({
     layRobbery(drawing);
     write(pencil, written.get(line)!, time, GOES_ON.from, GOES_ON.to);
     const shakes = Math.sin(time * 5) * 0.28 * smoothstep(1, 1.3, time % 4) * (1 - smoothstep(2.6, 2.9, time % 4));
-    const gentleman: Person = { x: -0.55, z: 0.62, size: 1.12, turn: 0.1, looks: shakes, arms: [{ out: -0.75, fore: 1.25 }, { out: -0.75, fore: 1.4 }], color: COATS.green, wood: PALE_WOOD };
+    const gentleman: Person = { x: -0.8, z: 0.62, size: 0.96, turn: 0.1, looks: shakes, arms: [{ out: -0.75, fore: 1.25 }, { out: -0.75, fore: 1.4 }], color: COATS.green, wood: PALE_WOOD };
     stage.person(gentleman);
     stage.pin(tie, gentleman, [0, 0.46, 0.17]);
     stage.pin(hair, { ...gentleman, turn: gentleman.turn! + shakes }, [0, 0.62, 0.225]);

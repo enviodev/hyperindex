@@ -139,7 +139,8 @@ export class Desktop {
 
   // ---- After the press ----
 
-  private press(): void {
+  /** As if the button had been pressed: a card may lie on it, with a button of its own. */
+  press(): void {
     if (this.start.disabled) return;
     this.start.disabled = this.settings.disabled = true;
     this.again.hidden = true;

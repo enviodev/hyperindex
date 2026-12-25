@@ -220,7 +220,7 @@ export class FullSet {
   }
   private keepPhoto(): void {
     const { file, holding: { address } } = this;
-    if (file) void sharePicture({ file, url: new URL(`https://${address}`).href, text: ON_THE_PHOTO.title });
+    if (file) void sharePicture({ file, words: { url: new URL(`https://${address}`).href, text: ON_THE_PHOTO.title } });
   }
   private showPhoto(): void {
     const { photo, before } = this;

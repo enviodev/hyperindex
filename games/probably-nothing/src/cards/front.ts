@@ -1,3 +1,4 @@
+import { ON_A_CARD } from "../story/card-words.ts";
 import type { LinkId } from "./words.ts";
 
 // The front of a card, for whatever shows, hangs up or sends one. All of it was painted beforehand by `scripts/draw-cards.ts`.
@@ -16,30 +17,32 @@ export const frontOf = (id: LinkId): string => `cards/${id}-card.jpg`;
 export const shineOf = (id: LinkId): string => `cards/${id}-shine.webp`;
 export const smallOf = (id: LinkId): string => `cards/${id}-small.webp`;
 
-/** On paper, over the lower left corner: how far whoever sends it has come. */
-const TAB = { x: 30, y: 1118, padding: 26, height: 72, letters: 44 };
+/** On paper, beside the address, where no card has anything: how far whoever sends it has come. The same place as in `card.css`. */
+const TAB = { x: 852, y: 1222, width: 192, height: 112, number: 62, letters: 34 };
 
 /** The front as a file to send or to save. Have it ready before anything is pressed: a browser that waits for a picture forgets the press. */
-export async function cardFile(id: LinkId, tab: string | null = null): Promise<File> {
+export async function cardFile(id: LinkId, score: number | null = null): Promise<File> {
   const answer = await fetch(frontOf(id));
   if (!answer.ok) throw new Error(`The picture of the card "${id}" answered ${answer.status}.`);
   const picture = await answer.blob();
-  return new File([tab ? await withTab(picture, tab) : picture], `probably-nothing-${id}.jpg`, { type: "image/jpeg" });
+  return new File([score === null ? picture : await withScore(picture, score)], `probably-nothing-${id}.jpg`, { type: "image/jpeg" });
 }
-async function withTab(picture: Blob, text: string): Promise<Blob> {
+async function withScore(picture: Blob, score: number): Promise<Blob> {
   const canvas = Object.assign(document.createElement("canvas"), UPRIGHT);
   const context = canvas.getContext("2d")!;
   const bitmap = await createImageBitmap(picture);
   context.drawImage(bitmap, 0, 0);
   bitmap.close();
   await document.fonts.load(`400 ${TAB.letters}px "Patrick Hand"`);
-  context.font = `400 ${TAB.letters}px "Patrick Hand", cursive`;
-  const width = context.measureText(text).width + TAB.padding * 2;
   context.translate(TAB.x, TAB.y);
-  context.rotate(-0.03);
+  context.rotate(0.04);
   Object.assign(context, { shadowColor: "#0007", shadowBlur: 10, shadowOffsetY: 5, fillStyle: "#fbf4e2" });
-  context.fillRect(0, 0, width, TAB.height);
-  Object.assign(context, { shadowColor: "#0000", fillStyle: "#2b63b8" });
-  context.fillText(text, TAB.padding, TAB.height * 0.7);
+  context.fillRect(0, 0, TAB.width, TAB.height);
+  Object.assign(context, { shadowColor: "#0000", fillStyle: "#2b63b8", textAlign: "center" });
+  const [number, outOf] = ON_A_CARD.outOf(score);
+  for (const [text, size, y] of [[number, TAB.number, 0.5], [outOf, TAB.letters, 0.86]] as const) {
+    context.font = `400 ${size}px "Patrick Hand", cursive`;
+    context.fillText(text, TAB.width / 2, TAB.height * y);
+  }
   return new Promise((done, failed) => canvas.toBlob((blob) => (blob ? done(blob) : failed(new Error("The card can't be made into a file."))), "image/jpeg", 0.88));
 }

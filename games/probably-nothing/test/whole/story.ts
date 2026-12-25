@@ -1,5 +1,4 @@
 import { CHAPTERS } from "../../shared/chapters.ts";
-import { FOUND } from "../../src/toys/masks.ts";
 import type { Seen, WholeGame } from "./driver.ts";
 import type { DrawnButton, Spot, Thing } from "./probe.ts";
 
@@ -8,24 +7,28 @@ export const RIDES = CHAPTERS.map(({ id }) => id).filter((id) => id !== "dyor");
 export type RideId = (typeof RIDES)[number];
 
 /** What a browser remembers of somebody who has ridden every ride before this one, and has its answer. Every field that is left out is as for a new player. */
-export function savedBefore(ride: RideId | "morning", more: object = {}): object {
+export function savedBefore(ride: RideId | "morning", more: object = {}, hasBeenInTheDark = ride === "morning"): object {
   const completed = ride === "morning" ? [...RIDES] : RIDES.slice(0, RIDES.indexOf(ride));
-  const heard = [...RIDES.map((id) => `brief-${id}`), "wake", "first-card", "back-up", "on-the-string", "blanket", ...(ride === "morning" ? ["zero"] : [])];
+  const heard = [...RIDES.map((id) => `brief-${id}`), "wake", "first-card", "back-up", "on-the-string", "blanket", ...(hasBeenInTheDark ? ["zero"] : [])];
   return { completed, answered: ride === "morning" ? completed : [...completed, ride], heard, ...more };
 }
 /** The same, on that ride already. The game goes on two halls before the one that is given. */
-export const savedAtHall = (ride: RideId | "morning", hall: number, more: object = {}): object => savedBefore(ride, { onTheWay: { to: "ride", ride, hall }, ...more });
+export const savedAtHall = (ride: RideId | "morning", hall: number, more: object = {}): object => savedBefore(ride, { onTheWay: { to: "ride", ride, hall }, ...more }, true);
 
 /** Seconds of the game. */
 const LIMITS = {
   /** That nothing is lit and nobody speaks, while the place stands still. */
   quiet: 10,
   look: 0.4,
-  room: 240,
+  room: 400,
   ride: 420,
 };
 /** Metres to the end of the line from which the lamp is for what is written there. */
 const AT_THE_END = 9;
+/** The head turns after a pointer at the edge of the picture. */
+const within = (at: number, size: number): number => Math.min(size * 0.97, Math.max(size * 0.03, at));
+/** Something there glints until the lamp has been on it for long enough. */
+const isAtPlate = (wagon: Seen["wagon"]): boolean => wagon !== null && wagon.toLight.length > 0 && wagon.toGo < AT_THE_END;
 /** The game points the lamp above a finger, which would cover what it is on: this share of the picture, as in src/engine/input.ts. */
 const ABOVE_FINGER = 0.11;
 
@@ -63,7 +66,7 @@ export class Player {
       this.wasToldOfVoices = true;
       this.noticed.push(`${seen.mostVoices} voices speak at the same time.`);
     }
-    const isToldWhatToDo = saying !== null || held !== null || buttons.length > 0 || things.some(({ id, isLit }) => isLit || READABLE.test(id));
+    const isToldWhatToDo = saying !== null || held !== null || buttons.length > 0 || things.some(({ id, isLit }) => isLit || READABLE.test(id)) || seen.darkWords.length > 0 || isAtPlate(wagon);
     const isRolling = wagon !== null && (wagon.speed > 0.2 || wagon.isFalling);
     if (isRolling && !isToldWhatToDo) {
       this.rollsInSilenceSince ??= second;
@@ -160,7 +163,11 @@ export class Player {
     const pieces = lit.filter(({ id }) => /^toy-(contract|event|measure)-/.test(id));
     const chapter = RIDES[seen.saved.completed.length];
     const thing = pieces.find(({ id }) => this.rightPieces.has(`${chapter} ${id}`)) ?? lit.find(({ isInPicture }) => isInPicture) ?? lit[0];
-    if (!thing) return false;
+    if (!thing) {
+      const [word] = seen.darkWords;
+      if (word) await this.shine({ x: within(word.x, this.game.size.width), y: within(word.y, this.game.size.height) });
+      return false;
+    }
     await this.use(thing);
     return true;
   }
@@ -170,24 +177,46 @@ export class Player {
     // On a shelf, and lit to be seen by the lamp.
     if (verb === "carry" && goesTo.length === 0) return this.shine(at);
     await this.stopShining();
+    if (verb === "press" && /hold it\.|don't let go|keep pressing/.test((await game.state()).said.at(-1)?.text ?? "")) return this.hold(id);
     if (verb === "press") await game.press(id);
     else await game.drag(id, to);
+  }
+  private async hold(id: string): Promise<void> {
+    const { game } = this;
+    const thing = await game.reachFor(id);
+    game.log(`presses "${id}" and holds it`);
+    await game.down(thing);
+    await game.step(3);
+    await game.up();
+    await game.step(0.1);
   }
   /** Where nothing is: what is held up is put down. */
   async pressBeside(): Promise<void> {
     await this.game.tap({ x: 6, y: this.game.size.height * 0.4 });
   }
 
-  /** Waits for the card of a toy or a mask, and tells whose it is by what is written on it. */
+  /** Waits for a card that can be pressed, and tells whose it is. */
   async cardInFront(): Promise<string> {
-    const title = this.game.page.locator("#note-title");
-    for (let waited = 0; (await this.game.page.getByRole("button", { name: "Close the card" }).count()) === 0; waited += LIMITS.look) {
-      if (waited > 20) throw new Error("In 20 s no card came that can be closed.");
+    const card = this.game.page.locator("dialog.card-page");
+    for (let waited = 0; (await card.getByRole("button", { name: "Learn more" }).count()) === 0; waited += LIMITS.look) {
+      if (waited > 20) throw new Error("In 20 s no card came that can be pressed.");
       await this.look();
     }
-    await this.look(4);
-    const written = await title.innerText();
-    return FOUND.find(({ card }) => card.title === written)?.id ?? written;
+    return (await card.getAttribute("data-card"))!;
+  }
+  /** Turns the card over and back, and tells the words on it that nobody could read. */
+  async unreadableOnCard(): Promise<string[]> {
+    const { game } = this;
+    const words = async () => {
+      await this.look(1);
+      return game.coveredWords(".card-really, .card-buttons button, .card-buttons a");
+    };
+    const front = await game.coveredWords(".card-buttons button");
+    await game.pressButton("Learn more");
+    const back = await words();
+    await game.pressButton("Turn it back");
+    await this.look(1);
+    return [...front, ...back];
   }
 
   // ---- The story ----
@@ -203,8 +232,9 @@ export class Player {
       seconds: LIMITS.room,
       meanwhile: async (seen) => {
         await this.doWhatIsLitNow(seen);
-        const isHeldUp = seen.things.some(({ id }) => id === "toy-door");
-        if (isHeldUp && seen.saved.answered.length > seen.saved.completed.length && !seen.saying) await this.pressBeside();
+        // The wooden machine is still held up, and has written on it that a tap puts it down.
+        const isAnswered = seen.saved.answered.includes(RIDES[seen.saved.completed.length]!) && !seen.saying && !seen.things.some(({ isLit }) => isLit);
+        if (isAnswered) await this.pressBeside();
       },
     });
   }
@@ -219,7 +249,7 @@ export class Player {
     }
     if (await this.doWhatIsLit(seen)) return;
     const [plate] = wagon.toLight;
-    if (plate && wagon.toGo < AT_THE_END) return this.shine(plate);
+    if (plate && isAtPlate(wagon)) return this.shine(plate);
     await this.stopShining();
   };
   /** To the end of the line, whatever it takes. */

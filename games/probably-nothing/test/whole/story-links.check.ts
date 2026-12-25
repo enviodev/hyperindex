@@ -26,7 +26,7 @@ check("a friend's link to a day rides that day to its signs, and then the whole 
 
 check("a link to today's box: opened, answered and sent, and then into the railway", async (game) => {
   const player = new Player(game);
-  await player.start(/OPEN/);
+  await player.start("Open the box");
   await player.until("the box", ({ things }) => things.some(({ id, isLit }) => id === "today" && isLit));
   await player.look(2);
   await game.press("today");
@@ -54,7 +54,7 @@ const PAGES = [["cats", "kitties", FORKS.cats.hall - BEFORE.fall], ["kitten", WH
 for (const [page, ride, hall] of PAGES) {
   check(`the page of ${page} leads to shortly before it`, async (game) => {
     const player = new Player(game);
-    await player.start();
+    await player.start("Play");
     const { ride: led, hall: at } = await player.look(1);
     expect({ led, isShortlyBefore: at! >= hall && at! <= hall + 1, address: await game.page.evaluate(() => location.pathname) }).toEqual({ led: ride, isShortlyBefore: true, address: "/" });
   }, { address: `${page}.html`, hands: ["mouse"], drawOneOf: 60 });

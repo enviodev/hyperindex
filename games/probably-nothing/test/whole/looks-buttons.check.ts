@@ -2,6 +2,7 @@
 import { check } from "./check.ts";
 import type { WholeGame } from "./driver.ts";
 import { LOOK_LIMITS } from "./look-limits.ts";
+import { Player } from "./story.ts";
 
 const { finger } = LOOK_LIMITS;
 /** Half a pixel is lost where a size is a share of the window. */
@@ -35,7 +36,11 @@ check("every button of a card is as large as a finger, and its words are whole",
   await game.pressButton(/START|GO ON|SEE/);
   await game.until("the card", ({ place }) => place === "card", 60);
   await game.step(6);
-  await judgeButtons(game, "the card");
-  const covered = await game.coveredWords(".note-really, .note-score, .note button");
+  await judgeButtons(game, "the front of a card");
+  await game.pressButton("Learn more");
+  await game.step(1);
+  await judgeButtons(game, "the back of a card");
+  await game.pressButton("Turn it back");
+  const covered = await new Player(game).unreadableOnCard();
   if (covered.length > 0) await game.found(`Something lies on these words of the card: ${covered.join(" ")}`);
 }, { save: { cards: ["tin"], showing: { card: "tin", back: { to: "room", beside: null } } }, drawOneOf: 100_000 });

@@ -12,10 +12,10 @@ export interface View {
 const DEGREE = Math.PI / 180;
 /**
  * What counts as looking straight at a thing: the lamp is on it or right beside it, and it is near the middle of the
- * picture, close enough to be made out and not yet passed. Angles are to the edge of the thing. Any wider, and somebody
+ * picture, close enough to be made out, and far enough ahead for a line about it to end before it is gone. Angles are to the edge of the thing. Any wider, and somebody
  * who only looks ahead hears about whatever stands beside the line.
  */
-const STRAIGHT = { lamp: 3 * DEGREE, middle: { wide: 18 * DEGREE, narrow: 13 * DEGREE }, from: 1.8, to: 12 };
+const STRAIGHT = { lamp: 3 * DEGREE, middle: { wide: 18 * DEGREE, narrow: 13 * DEGREE }, from: 3.5, to: 12 };
 /** However large or near a thing is, it counts for no more than this. */
 const MOST_ROOM = 8 * DEGREE;
 /** Metres from the middle of a thing to its edge, if it doesn't say. */

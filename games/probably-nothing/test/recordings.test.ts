@@ -78,7 +78,7 @@ describe("indexers", () => {
       "letters-101": "25771",
       // It never stops, so this is what it had counted by the time the recording did.
       "head-000": expect.stringMatching(/^\d{12,}$/),
-      "locks-101": "9207",
+      "locks-101": "2965",
     });
   });
 
@@ -114,7 +114,7 @@ describe("pieces", () => {
     const facts = chaptersWithQuestions.map((chapter) => [PIECES[chapter.id]!.id, last(specFor(chapter, chapter.question!.answer, undefined, true).id).rows?.[2]?.value]);
     expect(Object.fromEntries(facts)).toEqual({
       ballots: "7.48", kittens: "106", stalls: "970", dollhouses: "25,743", slide: "$0.34", lamps: "50", till: "2,032 → 100",
-      sieve: "$1.36 billion", postman: "258", junction: "5", doorbells: "174",
+      sieve: "$1.36 billion", postman: "258", junction: "5", doorbells: "639",
     });
   });
 

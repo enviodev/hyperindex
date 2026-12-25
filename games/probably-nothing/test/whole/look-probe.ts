@@ -53,6 +53,8 @@ export interface LookProbe {
   signs(least: number): Sign[];
   /** How many of the corners of GM-9's two blocks, eyes and hands are outside of the window. */
   storytellerOutside(): number;
+  /** The ride itself turns the view to something, and not the player. */
+  isGlancing(): boolean;
 }
 declare global {
   interface Window {
@@ -441,6 +443,7 @@ export function openLooks(services: Services, placeNow: () => Place | null): voi
     goTo: (halls) => rideNow().skipTo(halls),
     misplacedIn,
     signs,
+    isGlancing: () => rideNow().glanceAt !== null,
     storytellerOutside: () => {
       const { group } = rideNow().cart.wagon.gm9;
       group.updateWorldMatrix(true, true);

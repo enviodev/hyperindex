@@ -23,12 +23,12 @@ test("everything that has a link has a page of its own, with a picture that is t
 /** What stands on the first screen, by what was in the link. */
 const DOORS: readonly { address: string; button: string; about: string }[] = [
   { address: "", button: "START", about: DESKTOP.about },
-  { address: "cats.html", button: "START", about: ENTRANCES.card.about },
-  { address: "#card=tin", button: "START", about: ENTRANCES.card.about },
-  { address: "pizza.html", button: "START", about: ENTRANCES.ride.about },
+  { address: "cats.html", button: "Play", about: "" },
+  { address: "#card=tin", button: "Play", about: "" },
+  { address: "pizza.html", button: "Play", about: "" },
   { address: "?ride=kitties", button: "START", about: ENTRANCES.ride.about },
   { address: "?day=2017-12-05", button: "START", about: "5 December 2017" },
-  { address: "?today", button: "OPEN!", about: ENTRANCES.today.about },
+  { address: "?today", button: "Open the box", about: "" },
   // These would give the end of the story away, so they lead to the beginning.
   { address: "sock.html", button: "START", about: DESKTOP.about },
   { address: "?ride=locks", button: "START", about: DESKTOP.about },

@@ -18,6 +18,8 @@ export interface Around {
   isApplauding: boolean;
   /** Seconds since anything was touched. */
   untouchedFor: number;
+  /** Where the player points, -1 to 1 on both axes. */
+  looksTo: { x: number; y: number };
   /** The brake is on. */
   isBraked: boolean;
   /** Where people lost what they had: no jokes, and so no faces. */
@@ -28,6 +30,8 @@ export interface Around {
 }
 
 const SECONDS = { glances: 0.6, explains: 1.8, deadpan: 1.2, claps: 1.2, shrugs: 1, sleepsAfter: 40 };
+/** Shares of half the picture that the pointer has to move for it to be a look about, and not a hand that shakes. */
+const LOOKS_ABOUT = 0.08;
 
 /** What GM-9 does while he rides along. He only glances at a thing, and never asks anybody to look at him. */
 export class Storyteller {
@@ -41,14 +45,21 @@ export class Storyteller {
   private applaudsFor = Infinity;
   private wasApplauding = false;
   private pokedFor = Infinity;
+  /** Since anybody looked about or spoke. */
+  private leftAloneFor = 0;
+  private lookedTo = { x: 0, y: 0 };
 
   /** Somebody has pressed him, and he has nothing to say. */
   poke(): void {
     this.pokedFor = 0;
   }
   update(dt: number, around: Around): Posing {
-    for (const clock of ["lineFor", "seenFor", "quietFor", "applaudsFor", "pokedFor"] as const) this[clock] += dt;
-    const { sees, isApplauding } = around;
+    for (const clock of ["lineFor", "seenFor", "quietFor", "applaudsFor", "pokedFor", "leftAloneFor"] as const) this[clock] += dt;
+    const { sees, isApplauding, looksTo: { x, y } } = around;
+    if (around.isBusy || Math.hypot(x - this.lookedTo.x, y - this.lookedTo.y) > LOOKS_ABOUT) {
+      this.leftAloneFor = 0;
+      this.lookedTo = { x, y };
+    }
     // Between two lines there is a moment with none.
     const line = around.line ?? (around.isBusy ? this.line : null);
     if (line !== this.line) {
@@ -76,6 +87,6 @@ export class Storyteller {
     if (isSpeaking) return sees && this.lineFor < SECONDS.explains ? "explains" : "listens";
     if (!isQuiet && this.quietFor < SECONDS.deadpan) return "deadpan";
     if (!isQuiet && this.pokedFor < SECONDS.shrugs) return "shrugs";
-    return isBraked || untouchedFor > SECONDS.sleepsAfter ? "sleeps" : "listens";
+    return isBraked || Math.min(untouchedFor, this.leftAloneFor) > SECONDS.sleepsAfter ? "sleeps" : "listens";
   }
 }

@@ -218,8 +218,11 @@ const DRAWINGS: Partial<Record<PageId, (draw: Crayon) => void>> = {
     const heap: readonly (readonly [number, number, Color])[] = [[70, 582, "tan"], [170, 590, "orange"], [276, 584, "tan"], [120, 520, "brown"], [222, 522, "tan"], [170, 458, "tan"]];
     for (const [x, y, color] of heap) draw.hamster(x, y, 56, color);
     draw.write("z", 214, 390, 50, "blue").write("Z", 256, 346, 66, "blue", 0.1).write("Z", 312, 290, 84, "blue", 0.16);
-    draw.box(366, 480, 200, 84, "red").ball(410, 590, 28, "grey").ball(522, 590, 28, "grey").box(500, 396, 34, 80, "grey");
-    draw.ball(430, 424, 60, "pink", 0.82).ball(376, 430, 16, "pink").dot(372, 430, 4).dot(408, 404, 6).line([[424, 372], [446, 372]], "black", 7).ball(434, 340, 17, "yellow").shape([[452, 382], [482, 360], [476, 396]], "pink");
+    // What they used to keep alight, and what does it now.
+    draw.box(330, 520, 240, 70, "brown").box(352, 590, 24, 40, "brown").box(524, 590, 24, 40, "brown");
+    draw.box(500, 412, 58, 108, "green").box(516, 396, 26, 16, "grey").write("+", 529, 482, 54, "white").line([[500, 496], [466, 508], [434, 508]], "black", 7);
+    draw.ball(416, 510, 34, "red", 0.4).line([[416, 500], [416, 420]], "black", 9).shape([[376, 420], [456, 420], [440, 346], [392, 346]], "yellow", "orange");
+    for (const [x, y, outX, outY] of [[352, 372, 322, 362], [366, 330, 344, 304], [416, 322, 416, 288], [466, 330, 488, 304], [480, 372, 510, 362]] as const) draw.line([[x, y], [outX, outY]], "orange", 8);
   },
   halt: (draw) => {
     draw.ground(610, "sky");
@@ -289,22 +292,16 @@ export function drawPicture(id: PageId, context: CanvasRenderingContext2D): void
   context.drawImage(picture, 54, -24, 571, 823);
 }
 
-/** The end of the line, with a line on it that goes on. 1000 by 850, and see-through where nobody has drawn. */
-export function drawnTunnel(): HTMLCanvasElement {
+/** For the wall at the end of a ride: where one goes from there. 1000 by 850, and see-through where nobody has drawn. */
+export function drawnWayHome(): HTMLCanvasElement {
   const canvas = document.createElement("canvas");
   [canvas.width, canvas.height] = [1000, 850];
   const crayon = new Crayon(canvas.getContext("2d")!, 77);
-  const arch = (half: number, top: number, bottom: number): Point[] => [[500 - half, bottom], ...Array.from({ length: 15 }, (_, i) => [500 - Math.cos((i / 14) * Math.PI) * half, top + half - Math.sin((i / 14) * Math.PI) * half] as const), [500 + half, bottom]];
-  crayon.shape(arch(330, 150, 800), "blue", "black", 13).fill(arch(210, 290, 620), "purple", 0.6).fill(arch(110, 400, 540), "yellow", 0.9);
-  crayon.shape([[455, 540], [545, 540], [700, 800], [300, 800]], "brown", "black", 9);
-  for (const [y, half] of [[770, 215], [715, 185], [665, 155], [622, 126], [585, 100], [556, 78]] as const) crayon.line([[500 - half, y], [500 + half, y]], "tan", 13);
-  crayon.line([[470, 545], [365, 800]], "grey", 12).line([[530, 545], [635, 800]], "grey", 12);
-  // The bricks round it, as far as whoever drew it felt like.
-  for (let i = 0; i < 11; i++) {
-    const angle = (i / 11) * Math.PI;
-    crayon.line([[500 - Math.cos(angle) * 338, 480 - Math.sin(angle) * 338], [500 - Math.cos(angle) * 395, 480 - Math.sin(angle) * 395]], "red", 11);
-  }
-  crayon.line(arch(400, 82, 800), "red", 12).write("not a real tunnel", 210, 60, 52, "black", -0.05).line([[250, 78], [330, 130], [345, 175]], "black", 6).line([[318, 160], [346, 178], [360, 148]], "black", 6);
+  crayon.line([[40, 800], [960, 800]], "green", 22).fill([[430, 800], [570, 800], [690, 846], [310, 846]], "tan");
+  crayon.box(250, 330, 500, 470, "sky").shape([[180, 334], [500, 120], [820, 334]], "red", "black", 11);
+  crayon.box(430, 540, 140, 260, "yellow").ball(548, 676, 9, "black");
+  for (const x of [282, 612]) crayon.box(x, 560, 106, 110, "yellow", "brown").line([[x + 53, 560], [x + 53, 670]], "brown", 8).line([[x, 615], [x + 106, 615]], "brown", 8);
+  crayon.write("this way home", 250, 84, 62, "black", -0.05).line([[430, 96], [474, 200], [486, 300]], "black", 6).line([[458, 272], [487, 302], [504, 266]], "black", 6);
   crayon.grain(1000, 850);
   return canvas;
 }

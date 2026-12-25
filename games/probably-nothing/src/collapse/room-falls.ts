@@ -108,6 +108,8 @@ export class RubberFall implements RoomFall {
   private readonly crumbs: { object: THREE.Object3D; velocity: THREE.Vector3 }[];
   /** In the order that they go. */
   private things: readonly THREE.Object3D[] = [];
+  /** What wasn't to be seen when it began, such as a patch of sun. It goes with the last of them. */
+  private hidden: readonly THREE.Object3D[] = [];
   private age = -1;
   private strokes = 0;
   private gone = 0;
@@ -134,7 +136,10 @@ export class RubberFall implements RoomFall {
     const { scene, half } = this.parts;
     this.wasLit = scene.environmentIntensity;
     // Light has to stay, or nobody would see the paper.
-    const drawn = scene.children.filter((thing) => thing.visible && thing !== half && !(thing instanceof THREE.Light) && !(thing instanceof THREE.Camera));
+    const stays = new Set<THREE.Object3D>([half, ...this.smash.objects, ...this.crumbs.map(({ object }) => object)]);
+    const all = scene.children.filter((thing) => !stays.has(thing) && !(thing instanceof THREE.Light) && !(thing instanceof THREE.Camera));
+    const drawn = all.filter(({ visible }) => visible);
+    this.hidden = all.filter(({ visible }) => !visible);
     const size = new Map(drawn.map((thing) => [thing, new THREE.Box3().setFromObject(thing).getSize(new THREE.Vector3()).length()]));
     this.things = drawn.sort((a, b) => size.get(a)! - size.get(b)!);
   }
@@ -182,7 +187,8 @@ export class RubberFall implements RoomFall {
     return smash.isOver;
   }
   keepGone(): void {
-    for (const thing of this.things.slice(0, this.gone)) thing.visible = false;
+    const { things, gone, hidden } = this;
+    for (const thing of [...things.slice(0, gone), ...(gone > 0 && gone === things.length ? hidden : [])]) thing.visible = false;
   }
   dispose(): void {
     this.smash.dispose();

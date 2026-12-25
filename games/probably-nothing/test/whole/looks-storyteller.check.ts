@@ -18,8 +18,15 @@ for (const ride of LOOKED_AT) {
         await goToHall(game, from);
         const { outside, signs } = await game.page.evaluate((least) => ({ outside: window.wholeLooks!.storytellerOutside(), signs: window.wholeLooks!.signs(least) }), LOOK_LIMITS.words.sign[game.hand]);
         if (look === 0.5 && outside > 0 && !told.has("outside")) {
-          told.add("outside");
-          await game.found(`In hall ${from} a part of GM-9 is outside of the picture.`, { x: width / 2, y: height * 0.8 });
+          // The view may still be on its way back from what it was turned to in the hall before.
+          await game.step(2);
+          const settled = await game.page.evaluate(() => ({ outside: window.wholeLooks!.storytellerOutside(), isGlancing: window.wholeLooks!.isGlancing() }));
+          // Held upright, a picture has no room for a scene beside the line and for the wagon.
+          if (settled.isGlancing) game.log(`in hall ${from} the view is turned to something, and GM-9 has ${settled.outside} corners outside`);
+          else if (settled.outside > 0) {
+            told.add("outside");
+            await game.found(`In hall ${from} a part of GM-9 is outside of the picture.`, { x: width / 2, y: height * 0.8 });
+          }
         }
         // A tag beside the line goes by behind him. What is on the wagon and what is said stay there.
         for (const { text, spot, by } of signs.filter(({ isAboard, covered, by }) => isAboard && covered > 0 && by?.includes("gm9"))) {

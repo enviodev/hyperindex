@@ -58,10 +58,11 @@ void main() {
   vEye = straightenDirection(cameraPosition - middle, aHole.z);
   vec2 across = position.xy * 2.0 * (aSize.xy + vec2(abs(aHole.w) == 1.0 ? 9.0 : 4.0, 1.6) * aSize.z);
   vec3 out_ = aHole.w == 0.0 ? vec3(0.0, 1.0, 0.0) : aHole.w == 2.0 ? vec3(0.0, 0.0, -1.0) : vec3(aHole.w, 0.0, 0.0);
-  vOnLine = aHole.xyz + out_ * (aHole.w == 0.0 ? 0.9 : 1.15) * aSize.z + (aHole.w == 0.0 ? vec3(across.y, 0.0, across.x) : aHole.w == 2.0 ? vec3(across, 0.0) : vec3(0.0, across.y, across.x));
+  float past = (aHole.w == 0.0 ? 0.9 : 1.15) * aSize.z, before = max(-dot(vEye, out_), 0.0);
+  vOnLine = aHole.xyz + out_ * past + (aHole.w == 0.0 ? vec3(across.y, 0.0, across.x) : aHole.w == 2.0 ? vec3(across, 0.0) : vec3(0.0, across.y, across.x));
   vWorld = bendPoint(vOnLine);
-  // The same pixels, and further off than every tree that stands before it: see forest-models.ts.
-  gl_Position = projectionMatrix * vec4((viewMatrix * vec4(vWorld, 1.0)).xyz * min(12.0, 600.0 / (distance(cameraPosition, middle) + 12.0)), 1.0);
+  // The same pixels, and further off than every tree that stands before it: see forest-models.ts. But no further than that, or in a bend the dark back of another hall would stand in front of it.
+  gl_Position = projectionMatrix * vec4((viewMatrix * vec4(vWorld, 1.0)).xyz * (before + 6.0) / (before + past), 1.0);
 }
 `;
 /**
@@ -299,16 +300,17 @@ float unshadedAt(vec3 world) {
   return smoothstep(0.3, 0.7, sum * 0.25);
 }
 #else
-/** 0 where something that can be seen stands between a place and the sun. */
-float unshaded(vec3 from, float depth) {
+/** 0 where something that can be seen stands between a place and the sun. The wall itself doesn't count: the beam has the shape of its hole, and six looks at a curtain would be six stairs. */
+float unshaded(vec3 from, float depth, float along, float slant) {
   float slack = 0.02 + depth * 0.006, open = 1.0;
   for (int i = 1; i <= 6; i++) {
     float part = float(i) / 6.0;
-    vec3 at = from + vToSun * (0.04 + 1.1 * part * part);
+    float toward = 0.04 + 1.1 * part * part;
+    vec3 at = from + vToSun * toward;
     float behind = -at.z - drawnMetresSmoothly(screenOf(at));
     // From one pixel to the next it may jump from in front to behind. What lies between is how much of this one is shaded.
     float jump = 0.6 * fwidth(behind), soft = max(slack * 0.4, jump), thick = 0.14 + 0.35 * part;
-    open = min(open, 1.0 - smoothstep(slack - soft, slack + soft, behind) * (1.0 - smoothstep(thick - max(0.02, jump), thick + max(0.02, jump), behind)));
+    open = min(open, 1.0 - smoothstep(0.35, 0.6, (along - toward) * slant) * smoothstep(slack - soft, slack + soft, behind) * (1.0 - smoothstep(thick - max(0.02, jump), thick + max(0.02, jump), behind)));
   }
   return open;
 }
@@ -346,7 +348,7 @@ void main() {
       light += sun * unshadedAt(cameraPosition + toWorld * (view + normal * uOffSurface));
     #else
       // Further off its shadows are smaller than a pixel or two, and each beam would pay for them.
-      if (sun > 0.01) light += depth > 14.0 ? sun : sun * mix(unshaded(view + normal * 0.02, depth), 1.0, smoothstep(10.0, 14.0, depth));
+      if (sun > 0.01) light += depth > 14.0 ? sun : sun * mix(unshaded(view + normal * 0.02, depth, along, abs(through(vWay, side))), 1.0, smoothstep(10.0, 14.0, depth));
     #endif
   }
   // So much light on orange wood would be a lamp: bright things are paler.

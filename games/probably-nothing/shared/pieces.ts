@@ -749,7 +749,6 @@ const doorbells: PieceOf<"doorbells"> = {
 type Town {
   id: ID!
   doors: Int!
-  withPasskey: Int!
 }
 `,
   handlers: () => `import { indexer } from "envio";
@@ -760,12 +759,8 @@ indexer.onEvent(
     const door = await context.Doorbell.getOrCreate({ id: event.srcAddress, passkeys: 0, keys: 0 });
     // 64 bytes is a face or a fingerprint. 32 is an ordinary key.
     const isPasskey = event.params.owner.length === 2 + 64 * 2;
-    const town = await context.Town.getOrCreate({ id: "town", doors: 0, withPasskey: 0 });
-    context.Town.set({
-      ...town,
-      doors: town.doors + (door.passkeys + door.keys === 0 ? 1 : 0),
-      withPasskey: town.withPasskey + (isPasskey && door.passkeys === 0 ? 1 : 0),
-    });
+    const town = await context.Town.getOrCreate({ id: "town", doors: 0 });
+    context.Town.set({ ...town, doors: town.doors + (door.passkeys + door.keys === 0 ? 1 : 0) });
     context.Doorbell.set({
       ...door,
       passkeys: door.passkeys + (isPasskey ? 1 : 0),
@@ -783,7 +778,7 @@ indexer.onEvent(
     [...faces.filter((door) => door["passkeys"] > 0), ...old.filter((door) => door["passkeys"] === 0)]
       .slice(0, MOST_ROWS)
       .map((door) => ({ account: shortAddress(door["id"]), passkeys: door["passkeys"], keys: door["keys"] })),
-  toFact: (_, __, ___, [town] = []) => (town ? { value: whole(town["withPasskey"]), says: `of ${whole(town["doors"])} doors open to a face or a finger.` } : null),
+  toFact: (_, __, ___, [town] = []) => (town ? { value: whole(town["doors"]), says: "doors got a new key in two hours." } : null),
 };
 
 const CHOIR_BLOCKS = 1000;

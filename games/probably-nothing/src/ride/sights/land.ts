@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { smoothstep } from "../../engine/math.ts";
-import { board, cutOut, PAINT, plain, put, turned, Workbench } from "../../world/workshop.ts";
+import { board, cutOut, Label, PAINT, plain, put, turned, Workbench } from "../../world/workshop.ts";
 import type { Person } from "../rooms/people.ts";
 import { COATS, CREAM_WOOD, lay, scene } from "./scene.ts";
 import { ball } from "./shapes.ts";
@@ -18,6 +18,10 @@ export const land = scene({
     const falling = new Workbench("drops of sea");
     for (let i = 0; i < 5; i++) falling.add("gloss", ball(0.028, ((i * 7) % 5) * 0.02 - 0.04, -i * 0.085, (i % 3) * 0.02, [1, 1.4, 1], 8), "#6fb4ee");
     const [lawn, boat, can, sea, drops] = await Promise.all([garden(), sailingBoat(), wateringCan(), pond.glue(), falling.glue()]);
+    const { mesh: sign } = new Label([{ text: "MY LAND", size: 190 }], 0.86, 0.3, { background: "#fff6df", ink: "#2f7d45", border: "#7cc46e" }, 0.25);
+    // High enough to be seen over what is on the wagon.
+    sign.position.set(0.3, 1.16, -0.52);
+    lawn.add(sign);
     return { lawn, boat, can, sea, drops };
   },
   pose(stage, { lawn, boat, can, sea, drops }, time) {
@@ -44,6 +48,7 @@ function garden(): Promise<THREE.Group> {
   for (let i = 0; i < 4; i++) bench.add("paint", put(board(0.12, 0.3, 0.05, 0.022), -0.42 + i * 0.28, 0.18, -0.6), "#fffaf0", 0);
   for (const x of [-1, 1]) bench.add("paint", put(board(0.05, 0.06, 1.25, 0.02), x * 0.68, 0.22, 0), "#fffaf0", 0);
   bench.add("paint", put(board(1.36, 0.06, 0.05, 0.02), 0, 0.22, -0.6), "#fffaf0", 0);
+  bench.add("wood", put(board(0.06, 1.2, 0.04, 0.012), 0.3, 0.6, -0.55));
   for (const [x, z, color] of [[-0.5, 0.42, "#f79ab5"], [0.52, -0.38, "#f7cf7a"], [-0.52, -0.4, "#ffffff"]] as const) bench.add("felt", put(turned(0.02, 0.02, 0.12, 8, 0.006), x, 0.1, z), "#4f9a57").add("felt", ball(0.06, x, 0.18, z, [1, 0.6, 1], 12), color).add("felt", ball(0.027, x, 0.21, z), PAINT.yellow);
   return bench.glue();
 }

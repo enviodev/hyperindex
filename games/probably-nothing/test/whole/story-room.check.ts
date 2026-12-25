@@ -25,6 +25,8 @@ check("the toys in the room: one that lies about, the chest and the small mirror
   await player.pressDrawn("Put it back");
   await player.pressDrawn("Shut the chest");
   await player.until("the chest shut", isPutDown);
+  // The tray is still on its way back.
+  await player.until("the small mirror within reach", ({ things }) => things.some(({ id }) => id === "mirror"));
   await game.press("mirror");
   await player.pressDrawn("mask cow");
   await player.look(1);

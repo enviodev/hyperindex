@@ -32,17 +32,17 @@ test("what breaks in a place takes neither the picture nor the way out with it",
   complaints.mockRestore();
 });
 
-test("a card is never drawn for another fall that somebody walked away from", async () => {
-  const drawn: string[] = [];
+test("a card is never shown for another fall that somebody walked away from", async () => {
+  const shown: string[] = [];
   const data = { cards: [] as string[], heard: [], showing: null, completed: [] };
   const game = gameWith({
-    hasBegun: true, drawing: null, curtain: { covers: true }, place: null, desktop: null, note: null, onCloth: null,
+    hasBegun: true, nextCard: null, curtain: { covers: true }, place: null, desktop: null, openCard: null, onCloth: null,
     services: { save: { data, write() {} }, audio: { play() {}, gateMusic() {}, setWind() {}, creak() {} }, talk: { hush() {} }, voices: { prepare() {} } },
-    drawNote: async (card: string) => ({ open: async () => (drawn.push(card), "home") }),
+    pageOf: (card: string) => ({ open: async () => (shown.push(card), "home"), remove() {} }),
   });
   game.falls("yams", { to: "ride", ride: "defi", hall: 5 });
   await game.fallDown({ card: "stayed-up", back: { to: "room", beside: null } });
-  expect(drawn).toEqual(["stayed-up"]);
+  expect(shown).toEqual(["stayed-up"]);
 });
 
 test("a ride of the story is kept at every hall, until it ends", () => {

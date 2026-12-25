@@ -27,9 +27,10 @@ interface Waiting extends Entry {
   lookedFor: number;
 }
 
-/** Seconds that somebody has to look at a thing before a word is said about it, and of quiet before a remark. */
+/** Seconds that somebody has to look at a thing before a word is said about it. */
 const DWELL = 0.5;
-const QUIET = 6;
+/** Seconds of quiet before a remark: after another one, and after anything else, which mustn't cost somebody the scene they look at. */
+const QUIET = { afterRemark: 6, afterAnything: 1 };
 /** A hand shakes: looking away takes back so many times as much as looking has given. */
 const FORGETS = 2;
 /** Seconds of riding before the same remark may be made again. */
@@ -53,6 +54,8 @@ const subjectOf = ({ hall, about }: RideLines): string => JSON.stringify([hall, 
 export class ToldWhenSeen {
   private waiting: Waiting[];
   private quietFor = Infinity;
+  private sinceRemark = Infinity;
+  private isRemarking = false;
   private remark: { lines: readonly Line[]; at: THREE.Vector3 | null } | null = null;
   private readonly answered = new Set<string>();
   /** `givesWay`: it stops at the end of a sentence for anything else that is to be said. */
@@ -87,8 +90,11 @@ export class ToldWhenSeen {
   }
 
   update(dt: number, { isBusy, find }: Now): void {
+    if (!isBusy && this.quietFor === 0) this.isRemarking = false;
     this.quietFor = isBusy ? 0 : this.quietFor + dt;
-    const mayRemarkSoon = !isBusy && this.quietFor > QUIET - DWELL;
+    this.sinceRemark = isBusy && this.isRemarking ? 0 : this.sinceRemark + dt;
+    const quietLeft = Math.max(QUIET.afterRemark - this.sinceRemark, QUIET.afterAnything - this.quietFor);
+    const mayRemarkSoon = !isBusy && quietLeft < DWELL;
     const ready: { entry: Waiting; at: THREE.Vector3 | null }[] = [];
     for (const entry of [...this.waiting]) {
       const isRemark = entry.kind === "remark";
@@ -99,7 +105,7 @@ export class ToldWhenSeen {
       }
       if (isBusy) entry.lookedFor = 0;
       else entry.lookedFor = seen.is === "lookedAt" ? entry.lookedFor + dt : Math.max(0, entry.lookedFor - dt * FORGETS);
-      if (isBusy || seen.is !== "lookedAt" || (isRemark && (entry.lookedFor < DWELL || this.quietFor < QUIET))) continue;
+      if (isBusy || seen.is !== "lookedAt" || (isRemark && (entry.lookedFor < DWELL || quietLeft > 0))) continue;
       ready.push({ entry, at: seen.at });
     }
     const [first] = ready.sort((one, other) => one.entry.lookedFor - other.entry.lookedFor || this.saidAt(one.entry) - this.saidAt(other.entry));
@@ -107,7 +113,11 @@ export class ToldWhenSeen {
     const { entry, at } = first;
     const subject = entry.kind === "remark" ? subjectOf(entry) : null;
     this.waiting = this.waiting.filter((other) => other !== entry && subjectOf(other) !== subject);
-    if (entry.kind === "remark") this.remark = { lines: entry.lines, at };
+    if (entry.kind === "remark") {
+      this.remark = { lines: entry.lines, at };
+      this.isRemarking = true;
+      this.sinceRemark = 0;
+    }
     this.tell(entry.lines, entry.kind === "remark");
   }
   private saidAt({ lines }: RideLines): number {

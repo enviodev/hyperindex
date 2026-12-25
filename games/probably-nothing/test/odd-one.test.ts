@@ -39,7 +39,7 @@ test("every ride has one thing that doesn't match the rest, it is in what was re
     weekend: [25],
     letters: ["27: Sealed. 37101010…"],
     head: ["19: Sent 0.00000000000000016 ETH", "21: Sent 0.00027 dollars (USDC)", "23: Sent 0.000066 dollars (USDC)", "30: Sent 0.00024 dollars (USDC)", "32: Sent 0.00060 dollars (USDC)", "37: Sent 0.0000000068 ETH"],
-    locks: [1, 2, 4, 4, 7, 7, 8, 19, 26, 26, 29].map((hall) => `${hall}: ${wei}`),
+    locks: [6, 8, 9, 9, 25, 25].map((hall) => `${hall}: ${wei}`),
     morning: [16],
   });
 });

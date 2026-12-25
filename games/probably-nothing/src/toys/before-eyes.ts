@@ -2,6 +2,7 @@ import * as THREE from "three";
 import type { GameAudio } from "../engine/audio.ts";
 import type { Gfx } from "../engine/gfx.ts";
 import type { Input } from "../engine/input.ts";
+import type { WareId } from "../ride/street-shops.ts";
 import type { PlaythingId } from "./masks.ts";
 
 /** Metres from the eyes. Nothing on the wagon and nothing on the desk comes as near. */
@@ -23,8 +24,8 @@ export interface Holding {
   wordsFrom?: "above" | "below";
   /** For the corner of a picture. */
   address: string;
-  /** The page of a toy or a mask. */
-  linkTo(id: PlaythingId): string;
+  /** The page of a toy, a mask or a shop. */
+  linkTo(id: PlaythingId | WareId): string;
 }
 export interface Spot {
   x: number;

@@ -534,7 +534,7 @@ export class GameAudio {
     if (below) {
       const filter = this.context.createBiquadFilter();
       filter.type = "lowpass";
-      filter.frequency.value = below;
+      filter.frequency.value = Math.min(below, this.context.sampleRate / 2);
       last = last.connect(filter);
     }
     if (pan) {

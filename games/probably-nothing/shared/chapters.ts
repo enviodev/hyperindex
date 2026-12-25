@@ -428,16 +428,16 @@ export const CHAPTERS: Chapter[] = [
     id: "locks",
     number: 11,
     title: "Change the Locks",
-    era: "January 2026",
+    era: "Tonight",
     chainId: 8453,
-    fromBlock: 40736527,
+    fromBlock: 74725322,
     blocks: 40,
     seedWords: [],
     question: {
       question: "Some accounts can learn a new lock. How many did something in two hours?",
       chainId: 8453,
-      startBlock: 40736527,
-      endBlock: 40740127,
+      startBlock: 74725322,
+      endBlock: 74761321,
       contracts: [
         {
           name: "WETH",

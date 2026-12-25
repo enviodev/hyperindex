@@ -40,13 +40,13 @@ export class Spot {
 }
 
 /** Seconds until a thing that has to be lit asks for it: it glints, somebody says so, the lamp goes there, and it lights by itself. */
-const ASKS = { glints: 12, says: 22, lampGoes: 40, lights: 47 };
+const ASKS = { glints: 4, says: 9, lampGoes: 24, lights: 30 };
 /** At the end of a line there is no way on but a light on something. Nobody is kept there who doesn't see it. */
 export class LastLight {
   private readonly spots: readonly Spot[];
-  private readonly hint: Line | null;
+  private readonly hint: Line;
   private waited = 0;
-  constructor(spots: readonly Spot[], hint: Line | null) {
+  constructor(spots: readonly Spot[], hint: Line) {
     this.spots = spots;
     this.hint = hint;
   }
@@ -59,7 +59,7 @@ export class LastLight {
     if (!next) return;
     const before = this.waited;
     this.waited += dt;
-    if (this.hint && before < ASKS.says && this.waited >= ASKS.says) void ride.services.talk.say([this.hint]);
+    if (before < ASKS.says && this.waited >= ASKS.says) void ride.services.talk.say([this.hint]);
     if (this.waited >= ASKS.lampGoes) ride.hands.shineAt(next.position, dt);
     if (this.waited >= ASKS.lights) next.light();
   }

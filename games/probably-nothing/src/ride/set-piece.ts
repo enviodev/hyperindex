@@ -15,6 +15,8 @@ export interface SetPiece {
   answerWhistle?(inARow: number): void;
   /** Halls that nothing else is to happen in, first and last. Asked for once it has started. */
   readonly claims?: readonly [from: number, to: number] | null;
+  /** The hands belong to what it has put in them. */
+  readonly isHolding?: boolean;
   /** What it had put in the player's hand goes back. False if there was nothing. */
   putBack?(): boolean;
   dispose?(): void;

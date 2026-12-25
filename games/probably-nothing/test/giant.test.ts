@@ -106,7 +106,7 @@ test("nothing costs more corners than it is worth", async () => {
       "finger": 954,
       "hand": 3048,
       "leg": 2298,
-      "lid": 155,
+      "lid": 174,
       "magnet": 1528,
       "otherHand": 2852,
       "paper": 2576,

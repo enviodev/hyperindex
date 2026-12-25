@@ -177,21 +177,27 @@ test("the rubber takes everything in the room, the small things first, and leave
   const scene = Object.assign(new THREE.Scene(), { background: new THREE.Color() });
   const audio = new Proxy({}, { get: () => () => undefined }) as GameAudio;
   const thing = (size: number) => new THREE.Mesh(new THREE.BoxGeometry(size, size, size));
-  const [room, spoon, half, light] = [thing(6), thing(0.1), thing(0.3), new THREE.SpotLight()] as const;
-  scene.add(room, spoon, half, light);
+  const [room, spoon, half, light, sunPatch] = [thing(6), thing(0.1), thing(0.3), new THREE.SpotLight(), thing(1)] as const;
+  sunPatch.visible = false;
+  scene.add(room, spoon, half, light, sunPatch);
   const fall = await RubberFall.load({ scene, half, audio, gfx: { reducedMotion: false, dip: () => undefined, fadeTo: async () => undefined }, eyesAt: 0.95, hasSeenIt: false });
   fall.start();
   const seen: object[] = [];
   let age = 0;
   for (const until of [2, 4, SMASHES.rubber!.over + 0.1]) {
     let isOver = false;
-    for (; age < until; age += DT) isOver = fall.update(DT);
-    seen.push({ room: room.visible, spoon: spoon.visible, half: half.visible, light: light.visible, isOver });
+    for (; age < until; age += DT) {
+      // The room shows whatever it holds in every frame, as it does the wooden machine.
+      room.visible = spoon.visible = sunPatch.visible = true;
+      isOver = fall.update(DT);
+      fall.keepGone();
+    }
+    seen.push({ room: room.visible, spoon: spoon.visible, half: half.visible, light: light.visible, sunPatch: sunPatch.visible, isOver });
   }
   fall.dispose();
   expect(seen).toEqual([
-    { room: true, spoon: false, half: true, light: true, isOver: false },
-    { room: false, spoon: false, half: false, light: true, isOver: false },
-    { room: false, spoon: false, half: false, light: true, isOver: true },
+    { room: true, spoon: false, half: true, light: true, sunPatch: true, isOver: false },
+    { room: false, spoon: false, half: false, light: true, sunPatch: false, isOver: false },
+    { room: false, spoon: false, half: false, light: true, sunPatch: false, isOver: true },
   ]);
 });

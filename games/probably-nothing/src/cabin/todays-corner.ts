@@ -92,10 +92,10 @@ export class TodaysCorner {
   private async show(): Promise<string> {
     const { together } = this.services;
     measure({ what: "shared-box" });
-    return wordsFor(await (isPhone() && this.file && navigator.canShare({ files: [this.file] }) ? sharePicture({ file: this.file, url: together.todaysLink, text: this.text }) : together.sendToday(this.text)));
+    return wordsFor(await (isPhone() && this.file && navigator.canShare({ files: [this.file] }) ? sharePicture({ file: this.file, words: { url: together.todaysLink, text: this.text } }) : together.sendToday(this.text)));
   }
   private async keepPicture(): Promise<string> {
-    return this.file ? wordsFor(await sharePicture({ file: this.file, url: this.services.together.todaysLink, text: this.text })) : "";
+    return this.file ? wordsFor(await sharePicture({ file: this.file, words: { url: this.services.together.todaysLink, text: this.text } })) : "";
   }
 
   /** Midnight has been since: there is another question. Resolves with whether the machine is another one now. */

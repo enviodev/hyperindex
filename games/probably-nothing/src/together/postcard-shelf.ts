@@ -83,7 +83,7 @@ export class PostcardShelf {
   private async send(print: (text: string) => void): Promise<void> {
     if (!this.file) return;
     measure({ what: "kept-postcard" });
-    const outcome = await sharePicture({ file: this.file, url: this.address, text: TEXT });
+    const outcome = await sharePicture({ file: this.file, words: { url: this.address, text: TEXT } });
     const news = outcome === "cancelled" ? SLIPS.notSent : outcome === "shared" ? SLIPS.shared : SLIPS.cardSaved;
     this.note.write(noteText(news));
     this.newsFor = NEWS_FOR;

@@ -7,7 +7,7 @@ import { line } from "../src/world/line.ts";
 afterEach(() => line.off());
 
 const STEP = 1 / 30;
-const ORDERS: Orders = { stopAt: -500, braked: false, isLingering: false, brakes: [] };
+const ORDERS: Orders = { stopAt: -500, braked: false, isLingering: false, tellsOf: null, brakes: [] };
 /** Drives until `seconds` are over, and gives every step. */
 function journey(from: Driving, orders: Partial<Orders>, seconds: number): Driving[] {
   const steps = [from];
@@ -51,4 +51,14 @@ test("every brake counts, and reaching for a thing is slower than any of them", 
     reaching: settled({ isLingering: true }),
     braked: settled({ braked: true }),
   }).toEqual({ none: 6.4, halved: 3.2, halvedTwice: 1.6, stopped: 0, reaching: 1.5, braked: 0 });
+});
+
+test("whoever hears about a thing has it before them until the line is over, and in the fast gear nothing holds them", () => {
+  const SECONDS = 5.5;
+  const aheadAfter = (ahead: number, fast = false) => {
+    let now: Driving = { z: 0, speed: fast ? 13 : 2.9, fast };
+    for (let left = SECONDS; left > 0; left -= STEP) now = drive(now, { ...ORDERS, tellsOf: { ahead: ahead + now.z, secondsLeft: left } }, STEP);
+    return ahead + now.z;
+  };
+  expect({ far: aheadAfter(11) > 2, near: aheadAfter(5) > 1.5, veryNear: aheadAfter(3.5) > 0.5, isHeldInFastGear: aheadAfter(10, true) > 0 }).toEqual({ far: true, near: true, veryNear: true, isHeldInFastGear: false });
 });

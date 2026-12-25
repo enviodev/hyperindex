@@ -422,8 +422,9 @@ function reachIn(what: (typeof REACHES)[number], grower: Grower, { width, height
   const [half, sill, top] = [width / 2, y - height / 2, y + height / 2];
   // Before a wall that bulges it would hang in the air.
   if (what === "twig" && ivyDown > 0) {
-    const high = top - height * random.range(0.05, 0.2);
-    grower.twig(v3(shady * (half + 0.45), high + 0.1, 0.7), v3(shady * half * random.range(0.3, 0.55), high - 0.08, -0.22), clamp(Math.round(width * 11), 7, 13));
+    // It rises on its way in, and has to get under the edge of the hole.
+    const high = top - Math.max(0.24, height * random.range(0.1, 0.2));
+    grower.twig(v3(shady * (half + 0.45), high, 0.7), v3(shady * half * random.range(0.3, 0.55), high - 0.08, -0.22), clamp(Math.round(width * 11), 7, 13));
   }
   if (what === "ivy") for (let i = 0; i < 3; i++) {
     const along = shady * (half * (0.95 - i * 0.24)), down = Math.min(ivyDown, sill - 0.08) * random.range(0.45, 1);

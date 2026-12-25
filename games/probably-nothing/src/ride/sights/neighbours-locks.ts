@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { smoothstep } from "../../engine/math.ts";
 import type { Person } from "../rooms/people.ts";
-import { board, put, turned, Workbench } from "../../world/workshop.ts";
+import { board, Label, put, turned, Workbench } from "../../world/workshop.ts";
 import { coin } from "./coins.ts";
 import { type Glow, glowing, shine } from "./glow.ts";
 import { coinJar } from "./jar.ts";
@@ -29,24 +29,24 @@ export const makersTiptoeOut = scene({
     // A board with hooks: two are free, and a scarf has stayed.
     bench.add("gloss", put(board(1.5, 0.16, 0.05, 0.02), 0, 1.95, -0.28), "#fff0d8").add("wood", put(board(0.09, 2, 0.07, 0.02), -0.62, 1, -0.32)).add("wood", put(board(0.09, 2, 0.07, 0.02), 0.62, 1, -0.32));
     for (const x of [-0.45, 0, 0.45]) bench.add("gloss", put(turned(0.022, 0.03, 0.12, 12, 0.006), x, 1.93, -0.2, { tilt: Math.PI / 2 }), "#e2604e");
-    bench.add("gloss", put(board(0.86, 0.5, 0.42, 0.07), 0, 1.02, 0), "#8b6bc4").add("gloss", put(turned(0.05, 0.06, 0.24, 14, 0.015), 0.32, 1.36, -0.08), "#fff0d8").add("gloss", put(turned(0.03, 0.03, 0.09, 12, 0.008), -0.3, 1.02, 0.22, { tilt: Math.PI / 2 }), "#fff0d8").add("gloss", put(turned(0.03, 0.03, 0.09, 12, 0.008), 0.08, 1.02, 0.22, { tilt: Math.PI / 2 }), "#fff0d8");
+    bench.add("gloss", put(board(0.86, 0.5, 0.42, 0.07), 0, 1.02, 0), "#8b6bc4").add("gloss", put(turned(0.03, 0.03, 0.09, 12, 0.008), -0.3, 1.02, 0.22, { tilt: Math.PI / 2 }), "#fff0d8").add("gloss", put(turned(0.03, 0.03, 0.09, 12, 0.008), 0.08, 1.02, 0.22, { tilt: Math.PI / 2 }), "#fff0d8");
     const wheel = (radius: number, teeth: number, color: string) => {
       const gear = new Workbench(`gear ${teeth}`).add("gloss", put(turned(radius, radius, 0.05, 26, 0.012), 0, 0, 0, { tilt: Math.PI / 2 }), color).add("gloss", put(turned(radius * 0.35, radius * 0.35, 0.07, 18, 0.01), 0, 0, 0, { tilt: Math.PI / 2 }), "#fff0d8");
       for (let i = 0; i < teeth; i++) gear.add("gloss", put(board(0.05, 0.06, 0.05, 0.012), 0, radius + 0.015, 0).rotateZ((i / teeth) * Math.PI * 2), color);
       return gear.glue();
     };
-    const puff = new Workbench("puff of a machine").add("felt", ball(0.09, 0, 0, 0, [1.1, 0.85, 1]), "#ffffff").add("felt", ball(0.06, 0.08, 0.04, 0), "#ffffff");
-    const [shop, large, small, steam] = await Promise.all([bench.glue(), wheel(0.2, 12, "#ffc83d"), wheel(0.13, 8, "#5fa364"), puff.glue()]);
-    return { shop, large, small, steam };
+    const [shop, large, small] = await Promise.all([bench.glue(), wheel(0.2, 12, "#ffc83d"), wheel(0.13, 8, "#5fa364")]);
+    const { mesh: sign } = new Label([{ text: "IT RUNS BY ITSELF", size: 120 }], 1.3, 0.28, { background: "#fff6df", ink: "#4a3a6a", border: "#e2604e" }, 0.25);
+    sign.position.set(0, 2.12, -0.24);
+    shop.add(sign);
+    return { shop, large, small };
   },
-  pose: (stage, { shop, large, small, steam }, time) => {
+  pose: (stage, { shop, large, small }, time) => {
     const { side } = stage;
-    const x = side * 0.42;
+    const x = side * 0.22;
     lay(shop, [x, 0, -0.62]);
     lay(large, [x - 0.3, 1.02, -0.36], { lean: time * 1.4 });
     lay(small, [x + 0.08, 1.02, -0.36], { lean: -time * 2.1 + 0.2 });
-    const breath = (time % 1.6) / 1.6;
-    lay(steam, [x + 0.34 + breath * 0.1, 1.55 + breath * 0.45, -0.7], {}, Math.sin(breath * Math.PI) * 1.2);
     // One behind another, out past whoever comes by, each on the points of their feet.
     const gone = (time % LEAVING) / LEAVING;
     for (const [i, [color, wood]] of ([[COATS.teal, HONEY_WOOD], [COATS.red, CREAM_WOOD], [COATS.blue, BROWN_WOOD]] as const).entries()) {

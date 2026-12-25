@@ -7,8 +7,6 @@ export const AT_THE_STOP = {
   done: "That's me",
   card: "Its card",
   photo: "Photo, please",
-  show: "Show somebody",
-  keep: "Keep the picture",
   back: "Back to the mirror",
   /** Under the picture. */
   meAndTheDuck: "Me and the duck.",

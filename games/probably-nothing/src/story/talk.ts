@@ -46,6 +46,10 @@ export class Talk {
   get line(): Line | null {
     return this.current?.turn.line ?? null;
   }
+  /** Seconds until that has been said. */
+  get secondsLeft(): number {
+    return Math.max(0, this.current?.left ?? 0);
+  }
 
   /** Resolves when the last of them has been said, or skipped. What `givesWay` stops after the line it is at, for whatever else there is to say. */
   say(lines: Line[], { givesWay = false } = {}): Promise<void> {

@@ -2,7 +2,7 @@
 // has it: test/whole/published.check.ts looks. It tells what is there, and draws less often. It never does anything a player can't.
 import * as THREE from "three";
 import { Cabin } from "../../src/cabin/cabin.ts";
-import type { FoldedNote } from "../../src/collapse/note.ts";
+import type { CardPage } from "../../src/cards/card-page.ts";
 import type { Curtain } from "../../src/collapse/curtain.ts";
 import { type Grip, Hands } from "../../src/play/hands.ts";
 import type { LevelBlock } from "../../shared/types.ts";
@@ -57,7 +57,7 @@ export interface WagonState {
   /** The job that it is at, and which step of it. */
   quest: string | null;
   step: string | null;
-  /** What the lamp has to be held on, and hasn't been. */
+  /** What the lamp has to be held on and hasn't been, ahead of the wagon. The odd one out is nobody's duty, so it isn't here. */
   toLight: Spot[];
   /** On its screen, and on the arch of this hall. The screen runs from one to the next. */
   year: { onScreen: number; isRunning: boolean; ofHall: number };
@@ -70,10 +70,12 @@ export interface GameState {
   place: "first screen" | "behind the curtain" | "room" | "ride" | "card";
   ride: string | null;
   hall: number | null;
-  /** What the note says it is about, while one is open. */
+  /** What the card is of, while one is open. */
   card: string | null;
   things: Thing[];
   buttons: DrawnButton[];
+  /** The words on the wall of the dark room that the lamp hasn't been on, while somebody is to read them. */
+  darkWords: Spot[];
   wagon: WagonState | null;
   /** What the pointer is on, and what is in the hand. */
   pointedAt: string | null;
@@ -250,7 +252,7 @@ export function openProbe(game: unknown, services: Services): void {
     quest: ride.quests.current?.job.id ?? null,
     isFalling: (ride as unknown as { temptations: readonly { isFalling: boolean }[] }).temptations.some(({ isFalling }) => isFalling),
     step: ride.quests.current?.step.id ?? null,
-    toLight: ride.spots.filter(({ read }) => !read).map(({ position }) => justSpot(spotOf(position))),
+    toLight: ride.spots.filter((spot) => !spot.read && spot.position.z < ride.z && !(ride as unknown as { aboard: { oddOne: { spots: readonly unknown[] } | null } }).aboard.oddOne?.spots.includes(spot)).map(({ position }) => justSpot(spotOf(position))),
     year: yearsOf(ride),
     scene: sceneAhead(ride),
     wasInPictureWhenSpokenOf,
@@ -275,16 +277,17 @@ export function openProbe(game: unknown, services: Services): void {
   window.wholeProbe = {
     state() {
       const { place, desktop, curtain } = insides;
-      const note = (game as { note: FoldedNote | null }).note ?? (place as { cardOpen?: FoldedNote | null } | null)?.cardOpen ?? null;
+      const card = (game as { openCard: CardPage | null }).openCard ?? (place as { cardOpen?: CardPage | null } | null)?.cardOpen ?? null;
       const hands = place && handsOf(place);
       const { completed, answered, cards, toys, worn, byHand, finished, onTheWay } = save.data;
       return {
-        place: note ? "card" : desktop ? "first screen" : !place || curtain.covers ? "behind the curtain" : place instanceof Cabin ? "room" : "ride",
+        place: card ? "card" : desktop ? "first screen" : !place || curtain.covers ? "behind the curtain" : place instanceof Cabin ? "room" : "ride",
         ride: place instanceof Ride ? place.chapter.id : null,
         hall: place instanceof Ride ? place.hallIndex : null,
-        card: note ? (note as unknown as { shown: { card: string } }).shown.card : null,
+        card: card ? (card as unknown as { shown: { card: string } }).shown.card : null,
         things: hands ? thingsIn(hands) : [],
         buttons: place ? buttonsIn(place) : [],
+        darkWords: place instanceof Cabin && place.onPlateRead ? (place as unknown as { plates: { group: THREE.Object3D; read: number }[] }).plates.filter(({ read }) => read < 1).map(({ group }) => justSpot(spotOf(group.getWorldPosition(new THREE.Vector3())))) : [],
         wagon: place instanceof Ride ? wagonOf(place) : null,
         pointedAt: hands?.hovered?.id ?? null,
         held: hands?.held?.id ?? null,

@@ -24,7 +24,7 @@ export function projectToTakeHome(spec: IndexerSpec): Record<string, string> {
   return {
     "README.md": `# ${spec.id}
 
-You built this on a toy railway. It is a real indexer: it reads \`${spec.contract.name}\` straight off the chain
+You built this in Probably Nothing, the game with the toy train. It is a real indexer: it reads \`${spec.contract.name}\` straight off the chain
 and keeps what it finds in a database of yours.
 
 You need [Node.js](https://nodejs.org) 22.15 or newer, [Docker](https://www.docker.com) running (that is where the database lives),

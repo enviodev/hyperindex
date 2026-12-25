@@ -87,6 +87,8 @@ const dialAngle = (price: number) => 2.05 - (clamp(price, 0.58, 1.01) - 0.6) * (
 
 /** March 2023. Closed until Monday, on both sides. */
 export class Bank extends Dials {
+  /** The first hall of Monday. */
+  private static readonly OPENS = 41;
   private readonly shutter: THREE.MeshStandardMaterial;
   constructor(shutter: THREE.MeshStandardMaterial, rim: THREE.Material) {
     super(rim, false);
@@ -94,25 +96,26 @@ export class Bank extends Dials {
   }
   override start(ride: Ride): void {
     super.start(ride);
+    const shut = ride.tunnel.halls.slice(0, Bank.OPENS);
     const slats: THREE.BufferGeometry[] = [];
     for (let i = 0; i < 24; i++) slats.push(new THREE.CylinderGeometry(0.055, 0.055, 2, 8, 1, false, 0, Math.PI).rotateZ(Math.PI / 2).rotateX(Math.PI / 2).translate(0, 0.98 + i * 0.075, 0).toNonIndexed());
     slats.push(beam(2.3, 0.2, 0.2, 0, 2.84, 0), beam(0.12, 2.9, 0.16, -1.08, 1.45, 0), beam(0.12, 2.9, 0.16, 1.08, 1.45, 0), beam(2.2, 0.9, 0.12, 0, 0.45, -0.02));
     const geometry = mergeGeometries(slats);
-    const windows = new THREE.InstancedMesh(geometry, this.shutter, ride.tunnel.halls.length * 2);
+    const windows = new THREE.InstancedMesh(geometry, this.shutter, shut.length * 2);
     windows.castShadow = windows.receiveShadow = true;
     windows.frustumCulled = false;
     const oak = new THREE.MeshStandardMaterial({ color: "#a86f45", roughness: 0.6 });
     litByHalls(oak);
-    const counters = new THREE.InstancedMesh(beam(2.4, 0.07, 0.5, 0, 0.95, 0.2), oak, ride.tunnel.halls.length * 2);
+    const counters = new THREE.InstancedMesh(beam(2.4, 0.07, 0.5, 0, 0.95, 0.2), oak, shut.length * 2);
     counters.castShadow = counters.receiveShadow = true;
     counters.frustumCulled = false;
     const map = plateTexture([{ text: "CLOSED", size: 120 }, { text: "OPEN MONDAY 8.30", size: 54 }], 560, 260, { background: "#fff2d6", ink: "#4a2a5a", border: "#4a2a5a", wear: 0.2 });
     const paper = new THREE.MeshStandardMaterial({ map, roughness: 0.8 });
     litByHalls(paper);
-    const notices = new THREE.InstancedMesh(new THREE.PlaneGeometry(0.72, 0.335), paper, ride.tunnel.halls.length * 2);
+    const notices = new THREE.InstancedMesh(new THREE.PlaneGeometry(0.72, 0.335), paper, shut.length * 2);
     notices.frustumCulled = false;
     notices.receiveShadow = true;
-    for (const hall of ride.tunnel.halls) {
+    for (const hall of shut) {
       for (const [i, side] of [-1, 1].entries()) {
         const z = -hall.index * HALL_LENGTH - bayZ(2);
         const slot = hall.index * 2 + i;
@@ -290,7 +293,7 @@ export class OtherReader implements SetPiece {
   dispose(): void {}
 }
 
-/** January 2026. A race that one lamp loses. In hall 19 somebody asks for help: src/play/jobs/locks.ts. */
+/** Tonight. A race that one lamp loses. In hall 19 somebody asks for help: src/play/jobs/locks.ts. */
 export class ManyLamps implements SetPiece {
   private static readonly HELP_COMES = 19;
   private static readonly STOPPED = 32;

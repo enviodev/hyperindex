@@ -76,7 +76,7 @@ export const TOY_QUESTIONS: Partial<Record<ChapterId, ToyQuestion>> = {
   },
   locks: {
     ask: "How many accounts did something?",
-    blocks: [block("sweet", "wrapped coins", ["wrap", "wrapped", 34796, 301]), block("front-door", "front door", ["robot", "did something", 26147, 9207], ["new-robot", "brand new", 1172, 1172])],
+    blocks: [block("sweet", "wrapped coins", ["wrap", "wrapped", 10994, 309]), block("front-door", "front door", ["robot", "did something", 11240, 2965], ["new-robot", "brand new", 163, 163])],
   },
 };
 

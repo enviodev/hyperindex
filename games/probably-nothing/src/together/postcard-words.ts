@@ -32,7 +32,7 @@ export const POSTCARDS: Record<RideId, Omit<PostcardWords, "keepsake"> & { chain
   weekend: { chain: "Ethereum", block: 16803137, time: 1678517039, question: "The bank was shut until Monday. How many digital dollars went through one small door on the Saturday?", answer: "1,388,364,922", remark: "On Monday, a dollar was a dollar again." },
   letters: { chain: "Ethereum", block: 17660727, time: 1688961275, question: "People post money in sealed envelopes. How many so far?", answer: "25,771", remark: "Nobody else can see who they're for." },
   head: { chain: "Ethereum", block: 26700172, time: 1798114535, question: "I rode to the newest box there is. How many digital dollars moved just before it?", answer: "17,599,725,844", remark: "Twelve seconds later there was another box." },
-  locks: { chain: "Base", block: 40736527, time: 1768262401, question: "Some accounts can learn a new lock. How many did something in two hours?", answer: "9,207", remark: "And nobody is in charge of them." },
+  locks: { chain: "Base", block: 74725322, time: 1798135440, question: "Some accounts can learn a new lock. How many did something in two hours?", answer: "2,965", remark: "And nobody is in charge of them." },
   morning: { chain: "Ethereum", block: 26700172, time: 1798114535, question: "Anybody can read the notebook. How many people do you need for that?", answer: "One more", remark: "Good morning." },
 };
 

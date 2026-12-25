@@ -21,16 +21,20 @@ async function share(game: WholeGame): Promise<string> {
     Object.defineProperty(navigator, "share", { configurable: true, value: ({ url, text = "" }: ShareData) => send(url ?? text) });
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: send } });
   });
-  await game.pressButton("Show somebody");
+  await game.pressButton("Share");
   await game.step(0.5);
+  // A computer has no menu for it, and shows the ways there are.
+  if (await game.page.getByRole("button", { name: "Copy link" }).count()) {
+    await game.pressButton("Copy link");
+    await game.step(0.5);
+    await game.pressButton("Close");
+  }
+  await game.step(3);
   const sent = await game.page.evaluate(() => (window as { sent?: string }).sent ?? "nothing");
   return /\S+$/.exec(sent)![0];
 }
 /** The way that a card ends in, whatever the address of the game is: a page of its own, or a mark behind the only page. */
 const cardIn = (link: string) => /(?:\/|#card=)([a-z-]+)(?:\.html)?$/.exec(link)?.[1] ?? link;
-
-/** The words that nobody could read on the open card. */
-const covered = (game: WholeGame) => game.coveredWords(".note-really, .note-score, .note button");
 
 for (const { card, thing, to } of ON_THE_WAY) {
   const { ride, hall } = FORKS[card];
@@ -42,7 +46,7 @@ for (const { card, thing, to } of ON_THE_WAY) {
       seconds: 150,
       meanwhile: async (seen) => {
         const tempting = seen.things.find(({ id, isInPicture }) => id === thing && isInPicture);
-        if (!tempting || seen.second - triedAt < 2) return;
+        if (!tempting || seen.second - triedAt < 2 || (to && !tempting.goesTo.some(({ id }) => id === to))) return;
         // From far away it can be seen, and not yet be taken hold of.
         if (game.hand === "mouse" && seen.pointedAt !== thing) return game.move(tempting);
         await player.use(tempting, to);
@@ -51,7 +55,7 @@ for (const { card, thing, to } of ON_THE_WAY) {
     });
     await player.look(4);
     const link = await share(game);
-    const unreadable = await covered(game);
+    const unreadable = await player.unreadableOnCard();
     await game.pressButton("Go back a bit");
     const back = await player.until("the same ride again", ({ place }) => place === "ride", { seconds: 60 });
     const beforeIt = back.hall! <= hall && back.hall! >= hall - 5;
@@ -70,10 +74,10 @@ check("the ending tin, with its link and from the beginning again", async (game)
   const fallen = await player.until("the card of the tin", ({ place }) => place === "card");
   await player.look(4);
   const link = await share(game);
-  const unreadable = await covered(game);
+  const unreadable = await player.unreadableOnCard();
   await game.pressButton("Start again");
   await game.step(1);
-  await game.pressButton(/From the beginning\?/);
+  await game.pressButton("Yes, start again");
   const again = await player.until("the room, with nothing ridden", ({ place }) => place === "room", { seconds: 60 });
   expect({ card: fallen.card, link: cardIn(link), unreadable, completed: again.saved.completed, cards: again.saved.cards }).toEqual({ card: "tin", link: "tin", unreadable: [], completed: [], cards: ["tin"] });
 }, { save: savedBefore("dao"), drawOneOf: 60 });
@@ -86,9 +90,12 @@ check("the ending rubber, with its card, its link and the way back", async (game
   const rub = async () => {
     const { x, y } = await game.reachFor("rubber");
     await game.down({ x, y });
-    // To and fro over the open book, which lies on its left wherever it has been put down.
-    for (let i = 0; i < 60 && (await game.state()).place === "room"; i++) {
-      await game.move({ x: x + (Math.sin(i * 1.1) * 0.05 - 0.07) * game.size.width, y: y - game.size.height * 0.015 * (1 + Math.cos(i * 0.7)) }, true);
+    // To and fro over the open book, wherever the turning head has it.
+    for (let i = 0; i < 60; i++) {
+      const { place, things } = await game.state();
+      const book = things.find(({ id }) => id === "book");
+      if (place !== "room" || !book) break;
+      await game.move({ x: book.x + Math.sin(i * 1.1) * game.size.width * 0.04, y: book.y + Math.cos(i * 0.7) * game.size.height * 0.01 }, true);
       await game.step(0.1);
     }
     await game.up();
@@ -100,7 +107,7 @@ check("the ending rubber, with its card, its link and the way back", async (game
   const fallen = await player.until("the card of the rubber", ({ place }) => place === "card");
   await player.look(4);
   const link = await share(game);
-  const unreadable = await covered(game);
+  const unreadable = await player.unreadableOnCard();
   await game.pressButton("Go back a bit");
   const back = await player.until("the room again", ({ place }) => place === "room", { seconds: 60 });
   expect({ card: fallen.card, link: cardIn(link), unreadable, cards: back.saved.cards }).toEqual({ card: "rubber", link: "rubber", unreadable: [], cards: ["rubber"] });
@@ -122,7 +129,7 @@ check("the ending words, with its card, its link and the way back to the wall", 
   const fallen = await player.until("the card of the words", ({ place }) => place === "card", { seconds: 90 });
   await player.look(4);
   const link = await share(game);
-  const unreadable = await covered(game);
+  const unreadable = await player.unreadableOnCard();
   await game.pressButton("Go back a bit");
   const back = await player.until("the dark room again", ({ place }) => place === "room", { seconds: 60 });
   expect({ card: fallen.card, link: cardIn(link), unreadable, cards: back.saved.cards }).toEqual({ card: "words", link: "words", unreadable: [], cards: ["words"] });
@@ -131,7 +138,7 @@ check("the ending words, with its card, its link and the way back to the wall", 
 check("the dark room without typing any words, and out of its door", async (game) => {
   const player = new Player(game);
   await player.start();
-  const ride = await player.until("the last ride, out of the dark room", ({ place }) => place === "ride", { seconds: 700, meanwhile: player.doWhatIsLitNow });
+  const ride = await player.leaveRoom();
   expect({ ride: ride.ride, cards: ride.saved.cards }).toEqual({ ride: "locks", cards: [] });
 }, DARK);
 
@@ -143,7 +150,7 @@ check("the good ending, from the last morning to the card and home", async (game
   const fallen = end.place === "card" ? end : await player.until("the good card", ({ place }) => place === "card", { seconds: 60 });
   await player.look(4);
   const link = await share(game);
-  const unreadable = await covered(game);
+  const unreadable = await player.unreadableOnCard();
   await game.pressButton("Back to the room");
   const home = await player.until("the room", ({ place }) => place === "room", { seconds: 60 });
   expect({ card: fallen.card, link: cardIn(link), unreadable, cards: home.saved.cards, finished: home.saved.finished }).toEqual({ card: "stayed-up", link: "stayed-up", unreadable: [], cards: ["stayed-up"], finished: true });

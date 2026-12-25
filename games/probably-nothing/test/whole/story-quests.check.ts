@@ -14,11 +14,12 @@ const { ride: BELL_RIDE, hall: BELL_HALL } = QUESTS.find(({ id }) => id === "dao
 /** Seconds that a wagon may stand for somebody who touches nothing, as in scripts/play-jobs.ts. */
 const LONGEST_STAND = 60;
 
+/** The duck is lit on the first ride until the quest begins. */
 async function atQuest(game: WholeGame, id: string): Promise<{ player: Player; lit: Thing }> {
   const player = new Player(game);
   await player.start();
-  const seen = await player.until(`the quest "${id}" with something lit to do`, ({ wagon, things }) => wagon?.quest === id && things.some(({ isLit, isInPicture }) => isLit && isInPicture), { seconds: 60 });
-  return { player, lit: seen.things.find(({ isLit }) => isLit)! };
+  const seen = await player.until(`the quest "${id}" with something lit to do`, ({ wagon, things }) => wagon?.quest === id && things.some(({ id, isLit, isInPicture }) => id !== "duck" && isLit && isInPicture), { seconds: 60 });
+  return { player, lit: seen.things.find(({ id, isLit }) => id !== "duck" && isLit)! };
 }
 
 for (const { id, ride, hall } of QUESTS) {

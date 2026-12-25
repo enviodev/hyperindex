@@ -199,7 +199,7 @@ export class WholeGame {
   }
   async state(): Promise<Seen> {
     const state = await this.page.evaluate(() => ({ second: window.wholeClock.now, probe: window.wholeProbe?.state() ?? null }));
-    const nothing: GameState = { place: "first screen", ride: null, hall: null, card: null, things: [], buttons: [], wagon: null, pointedAt: null, held: null, saying: null, said: [], mostVoices: 0, saved: { completed: [], answered: [], cards: [], toys: [], worn: null, byHand: [], finished: false, onTheWay: null }, costs: { drawCalls: 0, triangles: 0, geometries: 0, textures: 0, shaders: 0, megabytes: 0 } };
+    const nothing: GameState = { place: "first screen", ride: null, hall: null, card: null, things: [], buttons: [], darkWords: [], wagon: null, pointedAt: null, held: null, saying: null, said: [], mostVoices: 0, saved: { completed: [], answered: [], cards: [], toys: [], worn: null, byHand: [], finished: false, onTheWay: null }, costs: { drawCalls: 0, triangles: 0, geometries: 0, textures: 0, shaders: 0, megabytes: 0 } };
     const seen = { ...(state.probe ?? nothing), second: round(state.second) };
     // A page that has been opened again has said nothing yet.
     if (seen.said.length < this.spoken) this.spoken = 0;
@@ -322,8 +322,10 @@ export class WholeGame {
   }
   /** Presses what is a button of the page, on the first screen or on a card, once it can be pressed. */
   async pressButton(name: string | RegExp): Promise<void> {
-    const whole = this.page.getByRole("button", { name, exact: true });
-    const part = this.page.getByRole("button", { name });
+    // Behind an open card nothing can be pressed.
+    const inFront = this.page.locator(":root:not(:has(dialog:modal)), dialog:modal").last();
+    const whole = inFront.getByRole("button", { name, exact: true });
+    const part = inFront.getByRole("button", { name });
     let box: Awaited<ReturnType<Locator["boundingBox"]>> = null;
     let button = whole;
     for (let waited = 0; ; waited += 0.2) {

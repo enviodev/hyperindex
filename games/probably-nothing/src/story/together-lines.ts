@@ -12,4 +12,4 @@ export const SLIPS = {
 } as const;
 
 /** On the paper that comes up when the browser won't copy a link by itself. */
-export const COPY_NOTE = { title: "A link for a friend", copy: "Copy the link", copied: "Copied", close: "Put it away" } as const;
+export const COPY_NOTE = { title: "A link for a friend", /** This page may not open another one. */ blocked: "This page can't open another one. Here is its address.", copy: "Copy the link", copied: "Copied", close: "Put it away" } as const;

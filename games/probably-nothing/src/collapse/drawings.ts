@@ -383,18 +383,7 @@ const notYet: Draw = (sheet) => {
   sheet.write("?", 470, 220, 190, "red");
 };
 
-/** Where PRETEND goes, and how big: an empty corner of the picture, never a face, a hand or a word. */
-const STAMPED: Partial<Record<CardId, readonly [x: number, y: number, size: number]>> = {
-  tin: [262, 50, 44], rubber: [450, 474, 52], cats: [128, 468, 50], yams: [124, 52, 48], twins: [586, 190, 38], doorman: [212, 316, 42], robot: [548, 184, 50], words: [96, 284, 38], snooze: [556, 40, 46],
-};
-/** These run off the paper on every side, so nobody has put a line round them. */
-const UNFRAMED: readonly CardId[] = ["robot", "snooze", "stayed-up"];
-export const isFramed = (id: CardId): boolean => !UNFRAMED.includes(id);
-
 /** Draws it with its top left corner where the sheet is now. */
 export function drawPicture(sheet: Sheet, id: CardId, paper: Paper = { left: 0, top: 0, right: PICTURE.width }): void {
   (DRAWINGS[id] ?? notYet)(sheet, paper);
-}
-export function stampPicture(sheet: Sheet, id: CardId, [x, y, size] = STAMPED[id] ?? [340, 440, 52]): void {
-  sheet.stamp("PRETEND", x, y, size, -0.1);
 }

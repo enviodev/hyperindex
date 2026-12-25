@@ -63,8 +63,20 @@ export async function frontDoor(load: () => Promise<GameModule>): Promise<void> 
   const { about, promise = DESKTOP.promise } = entrance ? ENTRANCES[entrance] : { about: before ? welcomeBack({ rides: before.completed.length, cards: before.cards, boxes: before.boxes }) : DESKTOP.about };
   const desktop = new Desktop({ entrance, promise, about: day ? `${about} ${inWords(day)}.` : about, day: day ? leafOf(day) : { number: "", rest: "" }, isBack: before !== null && entrance === null });
   await desktop.open();
+  const linked = entrance === "today" ? "today" : cardFrom(location.pathname, location.hash);
+  // It is there for whoever was sent. If it can't be had, the computer behind it is.
+  const card = linked && (await import("../cards/arrival.ts").then(({ Arrival }) => new Arrival(linked, () => desktop.press()), (error: unknown) => void console.error(error)));
   // In a frame, the page around it has the focus, and somebody may be reading there.
-  if (window.parent === window) desktop.focus();
+  const takesFocus = window.parent === window;
+  if (card) {
+    desktop.element.inert = true;
+    card.show(takesFocus);
+  } else if (takesFocus) desktop.focus();
+  document.querySelector("#card-before-scripts")?.remove();
+  const putCardAway = async () => {
+    desktop.element.inert = false;
+    await card?.leave();
+  };
   if (day) {
     void loadCalendar().then((calendar) => {
       const { day: other, miss } = nearestOnTape(day, calendar);
@@ -83,10 +95,12 @@ export async function frontDoor(load: () => Promise<GameModule>): Promise<void> 
           sound ??= makeSound();
         } catch (error) {
           console.error(error);
+          void putCardAway();
           return desktop.giveUp(DESKTOP.noSound);
         }
         void sound.resume();
         knock(sound, 150);
+        card?.isLoading();
         done();
       };
     });
@@ -98,14 +112,16 @@ export async function frontDoor(load: () => Promise<GameModule>): Promise<void> 
       desktop.reached("code");
       hasBooted = true;
       measure({ what: "came-in", through: entrance ? COMES_THROUGH[entrance] : "front-door" });
-      return desktop.giveUp(await boot({
+      const reason = await boot({
         desktop, sound: sound!, isBack: before !== null, isFromTheStart: desktop.isFromTheStart,
         onFirstFrame: () => {
           isIn = true;
           leaveCardPage();
-          document.querySelector<HTMLElement>("#game")?.focus({ preventScroll: true });
+          void putCardAway().then(() => document.querySelector<HTMLElement>("#game")?.focus({ preventScroll: true }));
         },
-      }));
+      });
+      void putCardAway();
+      return desktop.giveUp(reason);
     } catch (error) {
       if (isIn) throw error;
       console.error(error);
@@ -113,6 +129,7 @@ export async function frontDoor(load: () => Promise<GameModule>): Promise<void> 
       if (hasFailed && (await isPageReachable())) return location.reload();
       hasFailed = true;
       desktop.fail();
+      card?.hasFailed();
     }
   }
 }

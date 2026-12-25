@@ -29,7 +29,6 @@ export const TOYS: readonly Toy[] = [
       title: "A lost sock",
       story: "Somebody gave a very clever talk in this sock. Everybody looked at the toe. I think I know whose it is.",
       really: "Money sent to a wrong address on a blockchain is lost like a sock. Only whoever got it could send it back, and mostly that's nobody. So look at the address twice, and send a little first.",
-      drawing: "A black ankle sock with a big hole at the toes. A bare toe looks out of it. A duck says hello to the toe.",
     },
     share: [
       "I found a lost sock. It has a hole at the toes.",
@@ -57,7 +56,6 @@ export const TOYS: readonly Toy[] = [
       title: "The MetaMask fox",
       story: "This fox carries your coins. Shops ask it before they take any. You may always say no.",
       really: "MetaMask is a wallet for coins, from 2016. A fox is its sign. A wallet asks you before anything is sent.",
-      drawing: "A large orange fox mask made of flat pieces. Beside it a duck in the same mask holds up a sign that says no.",
     },
     share: [
       "I put on a fox mask. Now everybody has to ask me first.",
@@ -86,7 +84,6 @@ export const TOYS: readonly Toy[] = [
       title: "CryptoKitties",
       story: "Put two kittens together. You get a third one. It looks a bit like both.",
       really: "CryptoKitties is a game from 2017 where people collect and breed cats on a blockchain. So many played that Ethereum slowed down.",
-      drawing: "An orange kitten and a grey kitten with very big eyes. Between them sits a tiny new one, orange with grey stripes.",
     },
     share: [
       "I put two kittens together. Now I have three.",
@@ -115,7 +112,6 @@ export const TOYS: readonly Toy[] = [
       title: "A pizza box",
       story: "Somebody gave ten thousand coins for two pizzas. Nobody had ever bought anything with them before. He was very happy with the pizza.",
       really: "In May 2010 a man in Florida offered 10,000 bitcoins to whoever would order him two pizzas. Somebody did, four days later. It's the first thing we know of that anybody bought with them.",
-      drawing: "An open pizza box with one slice. Inside its lid it says: 1 left. A duck looks at it.",
     },
     share: [
       "I found a pizza box from 2010. There's one slice left.",
@@ -143,7 +139,6 @@ export const TOYS: readonly Toy[] = [
       title: "The Uniswap unicorn",
       story: "She swaps things. Give her a lemon, and you get a yam. Give her more lemons, and the yams get smaller.",
       really: "Uniswap is a place where people swap one coin for another. It opened in November 2018. A unicorn is its sign.",
-      drawing: "A pink unicorn with a long horn. A duck holds out a lemon to her. Behind her lie three yams, each smaller than the last one.",
     },
     share: [
       "I gave a pink unicorn a lemon. She gave me a yam.",
@@ -172,7 +167,6 @@ export const TOYS: readonly Toy[] = [
       title: "NFT sneakers",
       story: "These shoes are for looking at. You may not walk in them. I put them on anyway.",
       really: "In 2021 people bought and collected pictures of sneakers as NFTs. An NFT is a note on a blockchain that says who owns something.",
-      drawing: "A pair of white and teal sneakers in an open orange shoebox. A tag says 1 of 1. Muddy footprints lead up to the box.",
     },
     share: [
       "I found sneakers that are only for looking at. I wore them.",
@@ -200,7 +194,6 @@ export const TOYS: readonly Toy[] = [
       title: "The Safe",
       story: "This safe needs two keys. I have one, and the duck has one. So nobody can open it alone.",
       really: "Safe is a place for coins that opens only when several people say yes. It grew out of something made at Gnosis in 2017.",
-      drawing: "A green safe with a dial and two keyholes, one red and one blue. Somebody small holds the red key, a duck holds the blue one, and somebody says: now!",
     },
     share: [
       "I found a safe that needs two keys. The duck has one.",
@@ -229,7 +222,6 @@ export const TOYS: readonly Toy[] = [
       title: "The gm mug",
       story: "gm means good morning. Say it to somebody. They say it back.",
       really: "People who like crypto greet each other with gm, all day long.",
-      drawing: "A yellow mug that says gm. A duck says gm to it.",
     },
     share: [
       "gm",
@@ -257,7 +249,6 @@ export const TOYS: readonly Toy[] = [
       title: "Satoshi",
       story: "Somebody made Bitcoin. Nobody knows who. Look in: it could be you.",
       really: "Bitcoin was made by somebody who used the name Satoshi Nakamoto and left in late 2010. Nobody has proved who it was.",
-      drawing: "A grey-blue hood with a mirror for a face. A duck looks in, sees a duck, and asks: me?",
     },
     share: [
       "I looked into the hood and saw my own face.",
@@ -285,7 +276,6 @@ export const TOYS: readonly Toy[] = [
       title: "The Bitcoin hard disk",
       story: "There is Bitcoin on this disk. Somebody nearly threw it away. Now there is a copy at Grandma's.",
       really: "Bitcoin's own website says to keep copies of your wallet in more than one place.",
-      drawing: "A silver hard disk with an orange coin on it, lying on a small green bin. A yellow note on it says: don't throw away. A duck looks up at it.",
     },
     share: [
       "I found a hard disk in a bin. It says do not throw away.",
@@ -313,7 +303,6 @@ export const TOYS: readonly Toy[] = [
       title: "The Ledger wallet",
       story: "This keeps the key to your coins. It asks before anything is sent. It never asks for your secret words.",
       really: "Ledger makes small devices that keep the keys to coins away from the internet. Keep your secret words on paper. Nobody honest asks for them. This toy doesn't either.",
-      drawing: "A small dark stick with a metal cover, swung open. A thief in a striped jumper asks for the secret words. The screen of the stick says no.",
     },
     share: [
       "This little thing asks me before anything is sent. I like that.",
@@ -342,7 +331,6 @@ export const TOYS: readonly Toy[] = [
       title: "The tungsten cube",
       story: "This cube is very small. It is also very heavy. It broke our shelf.",
       really: "In 2021 crypto people suddenly bought cubes of tungsten, a very heavy metal. One as big as a walnut weighs as much as a bag of sugar. The shelf is made up.",
-      drawing: "A small dark grey cube on an orange shelf. The shelf is broken in the middle. A duck pulls at the cube with a rope and sweats.",
     },
     share: [
       "I found a very small cube and I can't lift it.",
@@ -370,7 +358,6 @@ export const TOYS: readonly Toy[] = [
       title: "A.P. Morgan's cap",
       story: "This is Morgan's cap. He is a monkey and a captain. He lifts it when you say hello.",
       really: "A.P. Morgan was the monkey of Float Capital, made by people who now make Envio. Float is closed. There is nothing to buy.",
-      drawing: "A brown monkey in a white captain's cap with a gold anchor. A duck in a paper hat says: captain!",
     },
     share: [
       "A monkey lifted his cap to me. There was a boat under it.",

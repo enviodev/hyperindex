@@ -1,7 +1,7 @@
 .paper-note { border: 0; padding: 1.25rem; max-width: min(32rem, 90vw); background: #f6ecd6; color: #2b2320; font: 1.1rem/1.3 "Patrick Hand", "Comic Sans MS", cursive; box-shadow: 0 10px 40px #000a; }
 .paper-note::backdrop { background: #000a; }
 .paper-note p { margin: 0 0 .5rem; }
-.paper-note input { width: 100%; font: 1rem "Courier Prime", monospace; padding: .5rem; margin-bottom: .75rem; border: 1px solid #b08a5a; background: #fffaf0; color: inherit; }
+.paper-note input { box-sizing: border-box; width: 100%; font: 1rem "Courier Prime", monospace; padding: .5rem; margin-bottom: .75rem; border: 1px solid #b08a5a; background: #fffaf0; color: inherit; }
 .paper-note button { font: inherit; color: #fff8e8; background: #a93226; border: 0; border-radius: .5rem; padding: .55rem 1.6rem; min-height: 2.75rem; cursor: pointer; }
 .paper-note button + button { margin-left: .5rem; background: #6b4a2b; }
 .paper-note :focus-visible { outline: 3px solid #2b63b8; outline-offset: 3px; }
