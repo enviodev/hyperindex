@@ -1,9 +1,8 @@
 open Vitest
 
-// Which RPC answers are asked for compressed. Unpacking costs CPU for every
-// answer, so only the ones that grow with what a block or a range holds are
-// worth it: logs and blocks with their transactions in full. A block's header,
-// a transaction and a receipt are read one by one, thousands to a page.
+// Which RPC answers are asked for compressed: all but a block's header, which is
+// mostly random hashes that gzip only halves. A backfill can read one per block,
+// and unpacking each costs CPU.
 
 let alice = "0x1111111111111111111111111111111111111111"
 let bob = "0x2222222222222222222222222222222222222222"
@@ -88,7 +87,7 @@ let readOf = body => {
 }
 
 describe("RPC answers", () => {
-  Async.it("are asked for compressed only where they can be large", async t => {
+  Async.it("are asked for compressed, except a block's header", async t => {
     await served->ServedEvmChain.run(
       scenario,
       async indexer => {
@@ -116,12 +115,12 @@ describe("RPC answers", () => {
         )).toEqual((
           ["event 4 0xabcd 30000", "transaction 5"],
           [
-            "eth_blockNumber: plain",
+            "eth_blockNumber: gzip",
             "eth_getBlockByNumber in full: gzip",
             "eth_getBlockByNumber: plain",
             "eth_getLogs: gzip",
-            "eth_getTransactionByHash: plain",
-            "eth_getTransactionReceipt: plain",
+            "eth_getTransactionByHash: gzip",
+            "eth_getTransactionReceipt: gzip",
           ],
         ))
       },

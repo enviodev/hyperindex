@@ -36,7 +36,7 @@ use crate::ecosystems::evm::rpc_fields::{
 };
 use crate::ecosystems::evm::rpc_responses::{self as responses, ResponseError};
 use crate::sources::inflight::Inflight;
-use crate::sources::json_rpc::{AnswerSize, JsonRpcClient, RpcError};
+use crate::sources::json_rpc::{JsonRpcClient, RpcError};
 
 /// What the chain already holds of each block and transaction, so a page
 /// asks only for what it lacks.
@@ -91,15 +91,6 @@ impl FetchKey {
         match self {
             FetchKey::Block(number) => Some(FetchKey::FullBlock(*number)),
             FetchKey::FullBlock(_) | FetchKey::Transaction(_) | FetchKey::Receipt(_) => None,
-        }
-    }
-
-    fn answer_size(&self) -> AnswerSize {
-        match self {
-            FetchKey::FullBlock(_) => AnswerSize::ManyItems,
-            FetchKey::Block(_) | FetchKey::Transaction(_) | FetchKey::Receipt(_) => {
-                AnswerSize::OneItem
-            }
         }
     }
 
@@ -415,11 +406,14 @@ pub(crate) async fn require(
             let client = client.clone();
             let params = key.params();
             async move {
-                client
-                    .request::<Json>(key.method(), params, key.answer_size())
-                    .await
-                    .map(Arc::new)
-                    .map_err(Arc::new)
+                let method = key.method();
+                // A backfill can read one per block.
+                let answer = if let FetchKey::Block(_) = key {
+                    client.request_uncompressed::<Json>(method, params).await
+                } else {
+                    client.request::<Json>(method, params).await
+                };
+                answer.map(Arc::new).map_err(Arc::new)
             }
         })
         .await;

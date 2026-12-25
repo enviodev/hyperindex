@@ -83,15 +83,10 @@ struct JsonRpcResponse {
     error: Option<JsonRpcErrorObject>,
 }
 
-/// How large the answer to a request can grow, which decides whether to ask for
-/// it compressed. Unpacking takes about 50 µs for a block's header, which gzip
-/// only halves, and a backfill can read one per block.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum AnswerSize {
-    /// One item of a few kilobytes: a header, a transaction, a receipt.
-    OneItem,
-    /// As many items as a block or a range holds, so up to megabytes.
-    ManyItems,
+enum AcceptedEncoding {
+    Gzip,
+    Plain,
 }
 
 /// A provider may ignore `Accept-Encoding` and send the body as it is.
@@ -172,9 +167,18 @@ impl JsonRpcClient {
         &self,
         method: &str,
         params: serde_json::Value,
-        answer_size: AnswerSize,
     ) -> Result<T, RpcError> {
-        self.request_recorded_as(method, method, params, answer_size)
+        self.request_recorded_as(method, method, params).await
+    }
+
+    /// Asks for the answer as it is: unpacking costs CPU, about 50 µs for a
+    /// block's header, which gzip only halves.
+    pub(crate) async fn request_uncompressed<T: DeserializeOwned>(
+        &self,
+        method: &str,
+        params: serde_json::Value,
+    ) -> Result<T, RpcError> {
+        self.request_encoded(method, method, params, AcceptedEncoding::Plain)
             .await
     }
 
@@ -186,7 +190,17 @@ impl JsonRpcClient {
         stat_method: &str,
         method: &str,
         params: serde_json::Value,
-        answer_size: AnswerSize,
+    ) -> Result<T, RpcError> {
+        self.request_encoded(stat_method, method, params, AcceptedEncoding::Gzip)
+            .await
+    }
+
+    async fn request_encoded<T: DeserializeOwned>(
+        &self,
+        stat_method: &str,
+        method: &str,
+        params: serde_json::Value,
+        accepted_encoding: AcceptedEncoding,
     ) -> Result<T, RpcError> {
         loop {
             // Queueing is not part of how long a request took, so the turn is
@@ -194,7 +208,7 @@ impl JsonRpcClient {
             let turn = self.pacer.turn().await;
             let narrowings = turn.narrowings;
             let started = Instant::now();
-            let response = self.exchange(method, &params, answer_size).await;
+            let response = self.exchange(method, &params, accepted_encoding).await;
             // Decoding what came back is this process's work, not the
             // provider's, so the next queued request gets the turn before it
             // starts.
@@ -229,7 +243,7 @@ impl JsonRpcClient {
         &self,
         method: &str,
         params: &serde_json::Value,
-        answer_size: AnswerSize,
+        accepted_encoding: AcceptedEncoding,
     ) -> Result<Response, RpcError> {
         let body = json!({
             "method": method,
@@ -238,7 +252,7 @@ impl JsonRpcClient {
             "jsonrpc": "2.0",
         });
         let mut request = self.http.post(&self.url).json(&body);
-        if answer_size == AnswerSize::ManyItems {
+        if accepted_encoding == AcceptedEncoding::Gzip {
             request = request.header(reqwest::header::ACCEPT_ENCODING, "gzip");
         }
         let response = request.send().await.map_err(|err| {
@@ -409,9 +423,7 @@ mod tests {
             None,
         )
         .unwrap();
-        let answer = client
-            .request::<u64>("getSlot", json!([]), AnswerSize::OneItem)
-            .await;
+        let answer = client.request::<u64>("getSlot", json!([])).await;
         let message = answer.unwrap_err().to_string();
         assert!(
             message.starts_with("send getSlot request: ") && !message.contains("secret"),
