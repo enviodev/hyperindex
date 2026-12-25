@@ -9,7 +9,7 @@ const ENVIO_BIN = path.resolve(
 const PROJECT_ROOT = path.resolve(import.meta.dirname, "..");
 
 describe("envio config view", () => {
-  it("prints the config as JSON", () => {
+  it("prints the config record as JSON", () => {
     const result = spawnSync(
       process.execPath,
       [ENVIO_BIN, "config", "view"],
@@ -24,17 +24,35 @@ describe("envio config view", () => {
       status: result.status,
       signal: result.signal,
       parsed: JSON.parse(result.stdout),
-    }).toMatchInlineSnapshot(`
-      {
-        "parsed": {
-          "storage": {
-            "postgres": true,
+    }).toEqual({
+      status: 0,
+      signal: null,
+      parsed: {
+        name: "svm-onslot-test",
+        chainIdType: { type: "integer", unsigned: false, bits: 32 },
+        ecosystems: [
+          {
+            type: "svm",
+            chains: [{ id: 7565164, startSlot: 0, programs: [] }],
+            programs: [],
           },
-          "version": "0.0.1-dev",
-        },
-        "signal": null,
-        "status": 0,
-      }
-    `);
+        ],
+        storages: [{ type: "postgres", columnNameFormat: "original" }],
+        tables: [
+          {
+            name: "SlotPing",
+            crossChain: true,
+            fields: [
+              { name: "id", type: { type: "string" } },
+              {
+                name: "slot",
+                type: { type: "integer", unsigned: false, bits: 32 },
+              },
+            ],
+            storages: [{ type: "postgres" }],
+          },
+        ],
+      },
+    });
   });
 });

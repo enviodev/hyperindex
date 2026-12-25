@@ -477,10 +477,8 @@ type IsEmptyObject<T> = keyof T extends never ? true : false;
 
 /**
  * Shape of the indexer configuration used internally for defineConfig.
- * This models only the subset of fields defineConfig consumes; the JSON
- * emitted by `envio config view` is a superset (enums, entities, per-chain
- * sources, event metadata, EVM global field selections, and other
- * serializer-only fields are intentionally omitted here).
+ * This models only the subset of fields defineConfig consumes. `envio config
+ * view` prints another shape, described by config-record.schema.json.
  */
 type IndexerConfig = {
   /** The indexer name. */

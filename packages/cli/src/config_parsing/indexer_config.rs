@@ -508,7 +508,7 @@ pub(crate) fn validate_entity_storage(storage: Storage, schema: &Schema) -> anyh
 /// Whether an entity ends up in Postgres, mirroring how `EntityJson.storage` is
 /// emitted: a `@storage` directive is taken literally, otherwise the entity
 /// follows the backends marked `default` in config.yaml.
-fn is_stored_in_postgres(entity: &Entity, storage: Storage) -> bool {
+pub(crate) fn is_stored_in_postgres(entity: &Entity, storage: Storage) -> bool {
     if entity.has_storage_directive() {
         entity.postgres == Some(true)
     } else {
@@ -966,6 +966,17 @@ pub(crate) fn validate_clickhouse_nullable_arrays(
 
 // Getter methods.
 impl IndexerConfig {
+    /// The chains that run, in config.yaml order.
+    pub(crate) fn active_chains(&self) -> Result<Vec<&Chain>> {
+        let active: Vec<&Chain> = self.chains.values().filter(|chain| !chain.skip).collect();
+        if active.is_empty() {
+            return Err(anyhow!(
+                "All chains are skipped. At least one chain must be active to run the indexer."
+            ));
+        }
+        Ok(active)
+    }
+
     pub(crate) fn get_contracts(&self) -> Vec<&Contract> {
         self.contracts.values().collect()
     }

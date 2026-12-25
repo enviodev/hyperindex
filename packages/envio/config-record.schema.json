@@ -1,0 +1,1468 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Envio Config Record",
+  "description": "What `envio config view` prints. Every list item is a flat object: where\nitems differ, `type` or `operator` says which one it is. A missing key means\nnothing special is set.",
+  "type": "object",
+  "properties": {
+    "name": {
+      "description": "Which project this is. Skipped when comparing.",
+      "type": "string"
+    },
+    "rawEvents": {
+      "description": "Deprecated: raw events are going away. Skipped when comparing.",
+      "type": "boolean"
+    },
+    "chainIdType": {
+      "description": "The type of every chain id column: a signed integer of 32 bits, or 64 if\nany chain id needs more.",
+      "$ref": "#/$defs/DataType"
+    },
+    "ecosystems": {
+      "description": "One per `type`.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Ecosystem"
+      }
+    },
+    "storages": {
+      "description": "One per `type`, at least one.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Storage"
+      }
+    },
+    "types": {
+      "description": "Types that fields refer to by name. One per `name`.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/NamedDataType"
+      }
+    },
+    "tables": {
+      "description": "One per `name`.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Table"
+      }
+    }
+  },
+  "required": [
+    "name",
+    "chainIdType",
+    "ecosystems",
+    "storages",
+    "tables"
+  ],
+  "$defs": {
+    "DataType": {
+      "description": "The type a value is stored as, not the type handlers get.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "enum": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "type": {
+              "type": "string",
+              "const": "string"
+            }
+          },
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "boolean"
+            }
+          },
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "unsigned": {
+              "type": "boolean"
+            },
+            "bits": {
+              "description": "A multiple of 8, up to 256.",
+              "$ref": "#/$defs/Limit"
+            },
+            "type": {
+              "type": "string",
+              "const": "integer"
+            }
+          },
+          "required": [
+            "type",
+            "unsigned",
+            "bits"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "float"
+            }
+          },
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "precision": {
+              "$ref": "#/$defs/Limit"
+            },
+            "scale": {
+              "$ref": "#/$defs/Limit"
+            },
+            "type": {
+              "type": "string",
+              "const": "decimal"
+            }
+          },
+          "required": [
+            "type",
+            "precision",
+            "scale"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "unit": {
+              "$ref": "#/$defs/TimestampUnit"
+            },
+            "type": {
+              "type": "string",
+              "const": "timestamp"
+            }
+          },
+          "required": [
+            "type",
+            "unit"
+          ]
+        },
+        {
+          "description": "Raw bytes. Bytes stored as hex text are a \"string\".",
+          "type": "object",
+          "properties": {
+            "length": {
+              "$ref": "#/$defs/Limit"
+            },
+            "type": {
+              "type": "string",
+              "const": "bytes"
+            }
+          },
+          "required": [
+            "type",
+            "length"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "json"
+            }
+          },
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "items": {
+              "$ref": "#/$defs/DataType"
+            },
+            "type": {
+              "type": "string",
+              "const": "array"
+            }
+          },
+          "required": [
+            "type",
+            "items"
+          ]
+        },
+        {
+          "description": "An item in the `types` of the record.",
+          "type": "object",
+          "properties": {
+            "ref": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "ref"
+            }
+          },
+          "required": [
+            "type",
+            "ref"
+          ]
+        },
+        {
+          "description": "Stored as text.",
+          "type": "object",
+          "properties": {
+            "ecosystem": {
+              "$ref": "#/$defs/EcosystemName"
+            },
+            "type": {
+              "type": "string",
+              "const": "address"
+            }
+          },
+          "required": [
+            "type",
+            "ecosystem"
+          ]
+        }
+      ]
+    },
+    "Limit": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        {
+          "$ref": "#/$defs/Unbounded"
+        }
+      ]
+    },
+    "Unbounded": {
+      "type": "string",
+      "enum": [
+        "unbounded"
+      ]
+    },
+    "TimestampUnit": {
+      "type": "string",
+      "enum": [
+        "seconds",
+        "milliseconds"
+      ]
+    },
+    "EcosystemName": {
+      "type": "string",
+      "enum": [
+        "evm",
+        "fuel",
+        "svm"
+      ]
+    },
+    "Ecosystem": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "evm"
+            }
+          },
+          "$ref": "#/$defs/Evm",
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "fuel"
+            }
+          },
+          "$ref": "#/$defs/Fuel",
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "svm"
+            }
+          },
+          "$ref": "#/$defs/Svm",
+          "required": [
+            "type"
+          ]
+        }
+      ]
+    },
+    "AddressFormat": {
+      "type": "string",
+      "enum": [
+        "checksum",
+        "lowercase"
+      ]
+    },
+    "EvmChain": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "startBlock": {
+          "description": "\"latest\": the latest block when the chain was first indexed.",
+          "$ref": "#/$defs/StartBlock"
+        },
+        "endBlock": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "maxReorgDepth": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "contracts": {
+          "description": "The contracts indexed on this chain. One missing here isn't indexed on it.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/EvmChainContract"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "startBlock",
+        "contracts"
+      ]
+    },
+    "StartBlock": {
+      "description": "A chain's configured start block: either a concrete block number or the\nliteral \"latest\". Config parsing never touches the network, so `Latest`\nstays unresolved here. It's resolved once at runtime, right before the\nindexer's first-ever persisted state is written, and never re-resolved\non a normal resume.\nNote: this repo's `--restart` CLI flag wipes the DB and re-deploys\nfrom scratch, so it re-resolves \"latest\" too. \"Resume\" here means the\nopposite: recovering from a crash or process restart without `--restart`.",
+      "anyOf": [
+        {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        {
+          "$ref": "#/$defs/StartBlockTag"
+        }
+      ]
+    },
+    "StartBlockTag": {
+      "type": "string",
+      "enum": [
+        "latest"
+      ]
+    },
+    "EvmChainContract": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "addresses": {
+          "description": "Lowercase hex. Empty: no address in the config, such as a contract a\nfactory creates.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "startBlock": {
+          "description": "Missing: the start block of the chain.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "name",
+        "addresses"
+      ]
+    },
+    "EvmContract": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "events": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/EvmEvent"
+          }
+        }
+      },
+      "required": [
+        "name",
+        "events"
+      ]
+    },
+    "EvmEvent": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "event": {
+          "description": "As in config.yaml: \"Swap(address indexed sender, int256 amount)\". Ends in\n\" anonymous\" for an anonymous event.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "event"
+      ]
+    },
+    "Evm": {
+      "type": "object",
+      "properties": {
+        "addressFormat": {
+          "$ref": "#/$defs/AddressFormat"
+        },
+        "rollbackOnReorg": {
+          "type": "boolean"
+        },
+        "saveFullHistory": {
+          "type": "boolean"
+        },
+        "chains": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/EvmChain"
+          }
+        },
+        "contracts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/EvmContract"
+          }
+        }
+      },
+      "required": [
+        "chains",
+        "contracts"
+      ]
+    },
+    "FuelChain": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "startBlock": {
+          "description": "\"latest\": the latest block when the chain was first indexed.",
+          "$ref": "#/$defs/StartBlock"
+        },
+        "endBlock": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "contracts": {
+          "description": "The contracts indexed on this chain. One missing here isn't indexed on it.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FuelChainContract"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "startBlock",
+        "contracts"
+      ]
+    },
+    "FuelChainContract": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "addresses": {
+          "description": "Lowercase hex. Empty: no address in the config.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "startBlock": {
+          "description": "Missing: the start block of the chain.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "name",
+        "addresses"
+      ]
+    },
+    "FuelContract": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "events": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FuelEvent"
+          }
+        },
+        "types": {
+          "description": "Only the types its events use.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FuelType"
+          }
+        }
+      },
+      "required": [
+        "name",
+        "events"
+      ]
+    },
+    "FuelEvent": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "logId": {
+              "type": "string"
+            },
+            "logType": {
+              "description": "The name of a built-in type or of an item in `types`.",
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "logData"
+            }
+          },
+          "required": [
+            "type",
+            "name",
+            "logId",
+            "logType"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "mint"
+            }
+          },
+          "required": [
+            "type",
+            "name"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "burn"
+            }
+          },
+          "required": [
+            "type",
+            "name"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "transfer"
+            }
+          },
+          "required": [
+            "type",
+            "name"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "call"
+            }
+          },
+          "required": [
+            "type",
+            "name"
+          ]
+        }
+      ]
+    },
+    "FuelType": {
+      "description": "A type of the contract's ABI, with its type arguments filled in.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "components": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FuelTypeComponent"
+          }
+        }
+      },
+      "required": [
+        "name",
+        "components"
+      ]
+    },
+    "FuelTypeComponent": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "type": {
+          "description": "The name of a built-in type or of an item in `types`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "type"
+      ]
+    },
+    "Fuel": {
+      "type": "object",
+      "properties": {
+        "chains": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FuelChain"
+          }
+        },
+        "contracts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FuelContract"
+          }
+        }
+      },
+      "required": [
+        "chains",
+        "contracts"
+      ]
+    },
+    "SvmChain": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "startSlot": {
+          "description": "\"latest\": the latest slot when the chain was first indexed.",
+          "$ref": "#/$defs/StartBlock"
+        },
+        "endSlot": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "programs": {
+          "description": "The programs indexed on this chain. One missing here isn't deployed on it.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SvmChainProgram"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "startSlot",
+        "programs"
+      ]
+    },
+    "SvmChainProgram": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "addresses": {
+          "description": "Base58.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "startSlot": {
+          "description": "Missing: the start slot of the chain. HyperIndex doesn't support it yet.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "name",
+        "addresses"
+      ]
+    },
+    "SvmProgram": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "instructions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SvmInstruction"
+          }
+        },
+        "types": {
+          "description": "Only the types its instructions use.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SvmIdlTypeDef"
+          }
+        }
+      },
+      "required": [
+        "name",
+        "instructions"
+      ]
+    },
+    "SvmInstruction": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "discriminator": {
+          "description": "Lowercase hex. \"0x\" matches every instruction.",
+          "type": "string"
+        },
+        "args": {
+          "description": "null: every matching call, undecoded. Empty: only calls without arguments.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/SvmIdlField"
+          }
+        }
+      },
+      "required": [
+        "name",
+        "discriminator",
+        "args"
+      ]
+    },
+    "SvmIdlField": {
+      "description": "As in an Anchor IDL, like every `SvmIdl` type here.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "type": {
+          "$ref": "#/$defs/SvmIdlType"
+        }
+      },
+      "required": [
+        "name",
+        "type"
+      ]
+    },
+    "SvmIdlType": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "bool",
+            "u8",
+            "u16",
+            "u32",
+            "u64",
+            "u128",
+            "i8",
+            "i16",
+            "i32",
+            "i64",
+            "i128",
+            "f32",
+            "f64",
+            "string",
+            "bytes",
+            "pubkey"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "option": {
+              "$ref": "#/$defs/SvmIdlType"
+            }
+          },
+          "required": [
+            "option"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "vec": {
+              "$ref": "#/$defs/SvmIdlType"
+            }
+          },
+          "required": [
+            "vec"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "array": {
+              "type": "array",
+              "prefixItems": [
+                {
+                  "$ref": "#/$defs/SvmIdlType"
+                },
+                {
+                  "type": "integer",
+                  "format": "uint",
+                  "minimum": 0
+                }
+              ],
+              "minItems": 2,
+              "maxItems": 2
+            }
+          },
+          "required": [
+            "array"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "An item in the program's `types`.",
+          "type": "object",
+          "properties": {
+            "defined": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name"
+              ]
+            }
+          },
+          "required": [
+            "defined"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "SvmIdlTypeDef": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "A type declared inline has no name of its own and takes the path to it,\nsuch as \"swap.params\".",
+          "type": "string"
+        },
+        "type": {
+          "$ref": "#/$defs/SvmIdlTypeDefinition"
+        }
+      },
+      "required": [
+        "name",
+        "type"
+      ]
+    },
+    "SvmIdlTypeDefinition": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "fields": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/SvmIdlField"
+              }
+            },
+            "kind": {
+              "type": "string",
+              "const": "struct"
+            }
+          },
+          "required": [
+            "kind",
+            "fields"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "variants": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/SvmIdlEnumVariant"
+              }
+            },
+            "kind": {
+              "type": "string",
+              "const": "enum"
+            }
+          },
+          "required": [
+            "kind",
+            "variants"
+          ]
+        },
+        {
+          "description": "Another name for `alias`.",
+          "type": "object",
+          "properties": {
+            "alias": {
+              "$ref": "#/$defs/SvmIdlType"
+            },
+            "kind": {
+              "type": "string",
+              "const": "type"
+            }
+          },
+          "required": [
+            "kind",
+            "alias"
+          ]
+        }
+      ]
+    },
+    "SvmIdlEnumVariant": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "fields": {
+          "description": "Empty: the variant holds no data.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SvmIdlField"
+          }
+        }
+      },
+      "required": [
+        "name",
+        "fields"
+      ]
+    },
+    "Svm": {
+      "type": "object",
+      "properties": {
+        "chains": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SvmChain"
+          }
+        },
+        "programs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SvmProgram"
+          }
+        }
+      },
+      "required": [
+        "chains",
+        "programs"
+      ]
+    },
+    "Storage": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "columnNameFormat": {
+              "$ref": "#/$defs/ColumnNameFormat"
+            },
+            "type": {
+              "type": "string",
+              "const": "postgres"
+            }
+          },
+          "required": [
+            "type",
+            "columnNameFormat"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "columnNameFormat": {
+              "$ref": "#/$defs/ColumnNameFormat"
+            },
+            "type": {
+              "type": "string",
+              "const": "clickhouse"
+            }
+          },
+          "required": [
+            "type",
+            "columnNameFormat"
+          ]
+        }
+      ]
+    },
+    "ColumnNameFormat": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "snakeCase"
+          ]
+        },
+        {
+          "description": "The names of schema.graphql.",
+          "type": "string",
+          "const": "original"
+        }
+      ]
+    },
+    "NamedDataType": {
+      "description": "A type with a name, such as a GraphQL enum.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "type": {
+          "$ref": "#/$defs/DataType"
+        }
+      },
+      "required": [
+        "name",
+        "type"
+      ]
+    },
+    "Table": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "internal": {
+          "description": "Stored, but not in the API.",
+          "type": "boolean"
+        },
+        "crossChain": {
+          "description": "Rows are shared by every chain. Missing: one row per id and chain.",
+          "type": "boolean"
+        },
+        "fields": {
+          "description": "Stored and derived fields, in schema order.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Field"
+          }
+        },
+        "storages": {
+          "description": "One per backend that holds the table, at least one.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TableStorage"
+          }
+        }
+      },
+      "required": [
+        "name",
+        "fields",
+        "storages"
+      ]
+    },
+    "Field": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "optional": {
+          "description": "The value may be missing.",
+          "type": "boolean"
+        },
+        "references": {
+          "description": "Stored: holds the value of `field` in one row of `table`, and has the\nsame type.",
+          "$ref": "#/$defs/TableField"
+        },
+        "derivedFrom": {
+          "description": "Not stored: the rows of `table` whose `field` points here. `type` is a\nlist of their ids.",
+          "$ref": "#/$defs/TableField"
+        },
+        "type": {
+          "$ref": "#/$defs/DataType"
+        }
+      },
+      "required": [
+        "name",
+        "type"
+      ]
+    },
+    "TableField": {
+      "type": "object",
+      "properties": {
+        "table": {
+          "type": "string"
+        },
+        "field": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "table",
+        "field"
+      ]
+    },
+    "TableStorage": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "indexes": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/PostgresIndex"
+              }
+            },
+            "type": {
+              "type": "string",
+              "const": "postgres"
+            }
+          },
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "partitionBy": {
+              "type": "string"
+            },
+            "orderBy": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "ttl": {
+              "type": "string"
+            },
+            "skippingIndexes": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/ClickHouseSkippingIndex"
+              }
+            },
+            "type": {
+              "type": "string",
+              "const": "clickhouse"
+            }
+          },
+          "required": [
+            "type"
+          ]
+        }
+      ]
+    },
+    "PostgresIndex": {
+      "type": "object",
+      "properties": {
+        "fields": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PostgresIndexField"
+          }
+        },
+        "include": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "where": {
+          "description": "The conditions of a partial index. All of them must hold.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PostgresIndexCondition"
+          }
+        }
+      },
+      "required": [
+        "fields"
+      ]
+    },
+    "PostgresIndexField": {
+      "type": "object",
+      "properties": {
+        "field": {
+          "type": "string"
+        },
+        "direction": {
+          "$ref": "#/$defs/Direction"
+        }
+      },
+      "required": [
+        "field",
+        "direction"
+      ]
+    },
+    "Direction": {
+      "type": "string",
+      "enum": [
+        "asc",
+        "desc"
+      ]
+    },
+    "PostgresIndexCondition": {
+      "description": "Values are always text. The type of `field` says how to read them.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "field": {
+              "type": "string"
+            },
+            "value": {
+              "type": "string"
+            },
+            "operator": {
+              "type": "string",
+              "const": "eq"
+            }
+          },
+          "required": [
+            "operator",
+            "field",
+            "value"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "field": {
+              "type": "string"
+            },
+            "value": {
+              "type": "string"
+            },
+            "operator": {
+              "type": "string",
+              "const": "gt"
+            }
+          },
+          "required": [
+            "operator",
+            "field",
+            "value"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "field": {
+              "type": "string"
+            },
+            "value": {
+              "type": "string"
+            },
+            "operator": {
+              "type": "string",
+              "const": "gte"
+            }
+          },
+          "required": [
+            "operator",
+            "field",
+            "value"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "field": {
+              "type": "string"
+            },
+            "value": {
+              "type": "string"
+            },
+            "operator": {
+              "type": "string",
+              "const": "lt"
+            }
+          },
+          "required": [
+            "operator",
+            "field",
+            "value"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "field": {
+              "type": "string"
+            },
+            "value": {
+              "type": "string"
+            },
+            "operator": {
+              "type": "string",
+              "const": "lte"
+            }
+          },
+          "required": [
+            "operator",
+            "field",
+            "value"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "field": {
+              "type": "string"
+            },
+            "values": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "operator": {
+              "type": "string",
+              "const": "in"
+            }
+          },
+          "required": [
+            "operator",
+            "field",
+            "values"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "field": {
+              "type": "string"
+            },
+            "operator": {
+              "type": "string",
+              "const": "isNull"
+            }
+          },
+          "required": [
+            "operator",
+            "field"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "field": {
+              "type": "string"
+            },
+            "operator": {
+              "type": "string",
+              "const": "isNotNull"
+            }
+          },
+          "required": [
+            "operator",
+            "field"
+          ]
+        }
+      ]
+    },
+    "ClickHouseSkippingIndex": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "expr": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string"
+        },
+        "granularity": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "name",
+        "expr",
+        "type"
+      ]
+    }
+  }
+}

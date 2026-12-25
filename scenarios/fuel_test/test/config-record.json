@@ -1,0 +1,505 @@
+{
+  "name": "Fuel Greeter Indexer",
+  "chainIdType": {
+    "type": "integer",
+    "unsigned": false,
+    "bits": 32
+  },
+  "ecosystems": [
+    {
+      "type": "fuel",
+      "chains": [
+        {
+          "id": 0,
+          "startBlock": 0,
+          "contracts": [
+            {
+              "name": "AllEvents",
+              "addresses": [
+                "0xd298efffbf3cdf38b4b55ffe76a97a67b9146d7edd61b92cca730bd6e0eb415d"
+              ]
+            },
+            {
+              "name": "Greeter",
+              "addresses": [
+                "0xb9bc445e5696c966dcf7e5d1237bd03c04e3ba6929bdaedfeebc7aae784c3a0b"
+              ]
+            }
+          ]
+        }
+      ],
+      "contracts": [
+        {
+          "name": "AllEvents",
+          "events": [
+            {
+              "type": "logData",
+              "name": "ArrayLog",
+              "logId": "12456997331598520636",
+              "logType": "[u8; 5]"
+            },
+            {
+              "type": "logData",
+              "name": "B256Log",
+              "logId": "8961848586872524460",
+              "logType": "b256"
+            },
+            {
+              "type": "logData",
+              "name": "BoolLog",
+              "logId": "13213829929622723620",
+              "logType": "bool"
+            },
+            {
+              "type": "burn",
+              "name": "Burn"
+            },
+            {
+              "type": "logData",
+              "name": "BytesLog",
+              "logId": "14832741149864513620",
+              "logType": "struct std::bytes::Bytes"
+            },
+            {
+              "type": "mint",
+              "name": "Mint"
+            },
+            {
+              "type": "logData",
+              "name": "Option2",
+              "logId": "8688528864679113840",
+              "logType": "enum std::option::Option<enum std::option::Option<u32>>"
+            },
+            {
+              "type": "logData",
+              "name": "Option_",
+              "logId": "10927802446890217233",
+              "logType": "enum std::option::Option<u32>"
+            },
+            {
+              "type": "logData",
+              "name": "Result",
+              "logId": "499881700873475792",
+              "logType": "enum std::result::Result<u32, bool>"
+            },
+            {
+              "type": "logData",
+              "name": "SimpleStruct",
+              "logId": "8500535089865083573",
+              "logType": "struct SimpleStruct"
+            },
+            {
+              "type": "logData",
+              "name": "SimpleStructWithOptionalField",
+              "logId": "3525891009499019808",
+              "logType": "struct SimpleStructWithOptionalField"
+            },
+            {
+              "type": "logData",
+              "name": "Status",
+              "logId": "7417129983252335614",
+              "logType": "enum Status"
+            },
+            {
+              "type": "logData",
+              "name": "StrLog",
+              "logId": "10732353433239600734",
+              "logType": "str[4]"
+            },
+            {
+              "type": "logData",
+              "name": "StringLog",
+              "logId": "11132648958528852192",
+              "logType": "struct std::string::String"
+            },
+            {
+              "type": "logData",
+              "name": "TagsEvent",
+              "logId": "8843604259160078410",
+              "logType": "struct TagsEvent"
+            },
+            {
+              "type": "transfer",
+              "name": "Transfer"
+            },
+            {
+              "type": "logData",
+              "name": "TupleLog",
+              "logId": "6486780880364592010",
+              "logType": "(u64, bool)"
+            },
+            {
+              "type": "logData",
+              "name": "U16Log",
+              "logId": "2992671284987479467",
+              "logType": "u16"
+            },
+            {
+              "type": "logData",
+              "name": "U32Log",
+              "logId": "15520703124961489725",
+              "logType": "u32"
+            },
+            {
+              "type": "logData",
+              "name": "U64Log",
+              "logId": "1515152261580153489",
+              "logType": "u64"
+            },
+            {
+              "type": "logData",
+              "name": "U8Log",
+              "logId": "14454674236531057292",
+              "logType": "u8"
+            },
+            {
+              "type": "logData",
+              "name": "UnitLog",
+              "logId": "3330666440490685604",
+              "logType": "()"
+            },
+            {
+              "type": "logData",
+              "name": "UnknownLog",
+              "logId": "1970142151624111756",
+              "logType": "u256"
+            },
+            {
+              "type": "logData",
+              "name": "VecLog",
+              "logId": "15402277555065905665",
+              "logType": "struct std::vec::Vec<u64>"
+            }
+          ],
+          "types": [
+            {
+              "name": "(u64, bool)",
+              "components": [
+                {
+                  "name": "__tuple_element",
+                  "type": "u64"
+                },
+                {
+                  "name": "__tuple_element",
+                  "type": "bool"
+                }
+              ]
+            },
+            {
+              "name": "[u8; 5]",
+              "components": [
+                {
+                  "name": "__array_element",
+                  "type": "u8"
+                }
+              ]
+            },
+            {
+              "name": "enum Status",
+              "components": [
+                {
+                  "name": "Pending",
+                  "type": "()"
+                },
+                {
+                  "name": "Completed",
+                  "type": "u32"
+                },
+                {
+                  "name": "Failed",
+                  "type": "struct StatusFailure"
+                }
+              ]
+            },
+            {
+              "name": "enum std::option::Option<enum std::option::Option<u32>>",
+              "components": [
+                {
+                  "name": "None",
+                  "type": "()"
+                },
+                {
+                  "name": "Some",
+                  "type": "enum std::option::Option<u32>"
+                }
+              ]
+            },
+            {
+              "name": "enum std::option::Option<struct std::vec::Vec<struct std::string::String>>",
+              "components": [
+                {
+                  "name": "None",
+                  "type": "()"
+                },
+                {
+                  "name": "Some",
+                  "type": "struct std::vec::Vec<struct std::string::String>"
+                }
+              ]
+            },
+            {
+              "name": "enum std::option::Option<u32>",
+              "components": [
+                {
+                  "name": "None",
+                  "type": "()"
+                },
+                {
+                  "name": "Some",
+                  "type": "u32"
+                }
+              ]
+            },
+            {
+              "name": "enum std::result::Result<u32, bool>",
+              "components": [
+                {
+                  "name": "Ok",
+                  "type": "u32"
+                },
+                {
+                  "name": "Err",
+                  "type": "bool"
+                }
+              ]
+            },
+            {
+              "name": "struct SimpleStruct",
+              "components": [
+                {
+                  "name": "f1",
+                  "type": "u32"
+                }
+              ]
+            },
+            {
+              "name": "struct SimpleStructWithOptionalField",
+              "components": [
+                {
+                  "name": "f1",
+                  "type": "u32"
+                },
+                {
+                  "name": "f2",
+                  "type": "enum std::option::Option<u32>"
+                }
+              ]
+            },
+            {
+              "name": "struct StatusFailure",
+              "components": [
+                {
+                  "name": "reason",
+                  "type": "u32"
+                }
+              ]
+            },
+            {
+              "name": "struct TagsEvent",
+              "components": [
+                {
+                  "name": "tags",
+                  "type": "enum std::option::Option<struct std::vec::Vec<struct std::string::String>>"
+                }
+              ]
+            },
+            {
+              "name": "struct std::bytes::Bytes",
+              "components": [
+                {
+                  "name": "buf",
+                  "type": "struct std::bytes::RawBytes"
+                },
+                {
+                  "name": "len",
+                  "type": "u64"
+                }
+              ]
+            },
+            {
+              "name": "struct std::bytes::RawBytes",
+              "components": [
+                {
+                  "name": "ptr",
+                  "type": "raw untyped ptr"
+                },
+                {
+                  "name": "cap",
+                  "type": "u64"
+                }
+              ]
+            },
+            {
+              "name": "struct std::string::String",
+              "components": [
+                {
+                  "name": "bytes",
+                  "type": "struct std::bytes::Bytes"
+                }
+              ]
+            },
+            {
+              "name": "struct std::vec::RawVec<struct std::string::String>",
+              "components": [
+                {
+                  "name": "ptr",
+                  "type": "raw untyped ptr"
+                },
+                {
+                  "name": "cap",
+                  "type": "u64"
+                }
+              ]
+            },
+            {
+              "name": "struct std::vec::RawVec<u64>",
+              "components": [
+                {
+                  "name": "ptr",
+                  "type": "raw untyped ptr"
+                },
+                {
+                  "name": "cap",
+                  "type": "u64"
+                }
+              ]
+            },
+            {
+              "name": "struct std::vec::Vec<struct std::string::String>",
+              "components": [
+                {
+                  "name": "buf",
+                  "type": "struct std::vec::RawVec<struct std::string::String>"
+                },
+                {
+                  "name": "len",
+                  "type": "u64"
+                }
+              ]
+            },
+            {
+              "name": "struct std::vec::Vec<u64>",
+              "components": [
+                {
+                  "name": "buf",
+                  "type": "struct std::vec::RawVec<u64>"
+                },
+                {
+                  "name": "len",
+                  "type": "u64"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "Greeter",
+          "events": [
+            {
+              "type": "logData",
+              "name": "ClearGreeting",
+              "logId": "4485582493926303652",
+              "logType": "struct ClearGreeting"
+            },
+            {
+              "type": "logData",
+              "name": "NewGreeting",
+              "logId": "5586735131546214350",
+              "logType": "struct NewGreeting"
+            }
+          ],
+          "types": [
+            {
+              "name": "struct ClearGreeting",
+              "components": [
+                {
+                  "name": "user",
+                  "type": "struct std::address::Address"
+                }
+              ]
+            },
+            {
+              "name": "struct Greeting",
+              "components": [
+                {
+                  "name": "value",
+                  "type": "str[8]"
+                }
+              ]
+            },
+            {
+              "name": "struct NewGreeting",
+              "components": [
+                {
+                  "name": "user",
+                  "type": "struct std::address::Address"
+                },
+                {
+                  "name": "greeting",
+                  "type": "struct Greeting"
+                }
+              ]
+            },
+            {
+              "name": "struct std::address::Address",
+              "components": [
+                {
+                  "name": "bits",
+                  "type": "b256"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "storages": [
+    {
+      "type": "postgres",
+      "columnNameFormat": "original"
+    }
+  ],
+  "tables": [
+    {
+      "name": "User",
+      "crossChain": true,
+      "fields": [
+        {
+          "name": "id",
+          "type": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "greetings",
+          "type": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        {
+          "name": "latestGreeting",
+          "type": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "numberOfGreetings",
+          "type": {
+            "type": "integer",
+            "unsigned": false,
+            "bits": 32
+          }
+        }
+      ],
+      "storages": [
+        {
+          "type": "postgres"
+        }
+      ]
+    }
+  ]
+}

@@ -26,12 +26,55 @@ const runEnvio = (args: string[], env?: Record<string, string>, cwd = PROJECT_DI
   });
 
 describe("envio config view", () => {
-  it("prints the resolved config as JSON", async () => {
+  it("prints the config record as JSON", async () => {
     const result = await runEnvio(["config", "view"]);
 
     expect({ exitCode: result.exitCode, parsed: JSON.parse(result.stdout) }).toEqual({
       exitCode: 0,
-      parsed: { version: "0.0.1-dev", storage: { postgres: true } },
+      parsed: {
+        name: "cli-project",
+        chainIdType: { type: "integer", unsigned: false, bits: 32 },
+        ecosystems: [
+          {
+            type: "evm",
+            chains: [
+              {
+                id: 1,
+                startBlock: 1,
+                contracts: [
+                  { name: "Gravatar", addresses: ["0x2b2f78c5bf6d9c12ee1225d5f374aa91204580c3"] },
+                ],
+              },
+            ],
+            contracts: [
+              {
+                name: "Gravatar",
+                events: [
+                  {
+                    name: "NewGravatar",
+                    event:
+                      "NewGravatar(uint256 id, address owner, string displayName, string imageUrl)",
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+        storages: [{ type: "postgres", columnNameFormat: "original" }],
+        tables: [
+          {
+            name: "Gravatar",
+            crossChain: true,
+            fields: [
+              { name: "id", type: { type: "string" } },
+              { name: "owner", type: { type: "string" } },
+              { name: "displayName", type: { type: "string" } },
+              { name: "imageUrl", type: { type: "string" } },
+            ],
+            storages: [{ type: "postgres" }],
+          },
+        ],
+      },
     });
   });
 });

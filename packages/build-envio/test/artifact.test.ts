@@ -50,6 +50,7 @@ test("the artifact ships every package.json `files` entry and verifies", () => {
       files: [
         "README.md",
         "bin.mjs",
+        "config-record.schema.json",
         "evm.schema.json",
         "extra.txt",
         "fuel.schema.json",

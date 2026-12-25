@@ -10,6 +10,8 @@ update-schemas:
 	cargo run --example script -- script print-config-json-schema fuel > ../envio/fuel.schema.json
 	@echo "Updating schemas json schemas for svm human config..."
 	cargo run --example script -- script print-config-json-schema svm > ../envio/svm.schema.json
+	@echo "Updating the json schema of the config record..."
+	cargo run --example script -- script print-config-json-schema config-record > ../envio/config-record.schema.json
 
 # Target to update help
 update-help:

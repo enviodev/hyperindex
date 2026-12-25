@@ -2602,6 +2602,10 @@ impl MultiFieldIndex {
         &self.filter
     }
 
+    pub(crate) fn is_plain_single_column(&self) -> bool {
+        self.as_single().is_some()
+    }
+
     /// The column of a plain single-column index. One key column with
     /// included ones, or restricted to some rows, is not that: it is built as
     /// the index it declares, never through the field's own index flag.

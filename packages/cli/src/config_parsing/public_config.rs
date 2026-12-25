@@ -8,7 +8,7 @@ use super::{
     numeric::Precision,
 };
 use crate::config_parsing::chain_helpers::Network;
-use anyhow::{Result, anyhow};
+use anyhow::Result;
 use serde::Serialize;
 use std::collections::BTreeMap;
 
@@ -551,15 +551,8 @@ impl IndexerConfig {
         // An array rather than a map keyed by name: JS iterates numeric keys
         // ascending, whatever order they were written in, and the run splits
         // chains across workers in config.yaml order.
-        let active_chains: Vec<_> = cfg.chains.values().filter(|c| !c.skip).collect();
-
-        if active_chains.is_empty() {
-            return Err(anyhow!(
-                "All chains are skipped. At least one chain must be active to run the indexer."
-            ));
-        }
-
-        let chains: Vec<ChainConfig> = active_chains
+        let chains: Vec<ChainConfig> = cfg
+            .active_chains()?
             .into_iter()
             .map(|network| {
                 let chain_name = chain_id_to_name(network.id, &cfg.get_ecosystem());
@@ -1006,34 +999,6 @@ impl IndexerConfig {
 
         Ok(config)
     }
-
-    pub(crate) fn to_view_json(&self) -> Result<String> {
-        let view = ConfigView {
-            version: indexer_config::VERSION,
-            storage: ViewStorageConfig {
-                postgres: true,
-                clickhouse: self.storage.clickhouse.is_some(),
-            },
-        };
-        Ok(serde_json::to_string_pretty(&view)?)
-    }
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct ConfigView<'a> {
-    version: &'a str,
-    storage: ViewStorageConfig,
-}
-
-// `envio config view` reports which backends are enabled, nothing more. Kept
-// separate from the internal config's `StorageConfig` so a field the runtime
-// needs doesn't silently become part of this command's output.
-#[derive(Serialize)]
-struct ViewStorageConfig {
-    postgres: bool,
-    #[serde(skip_serializing_if = "is_false")]
-    clickhouse: bool,
 }
 
 #[cfg(test)]

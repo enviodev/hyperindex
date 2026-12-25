@@ -9,7 +9,7 @@ const ENVIO_BIN = path.resolve(
 const PROJECT_ROOT = path.resolve(import.meta.dirname, "..");
 
 describe("envio config view", () => {
-  it("prints the config as JSON", () => {
+  it("prints the config record as JSON", async () => {
     const result = spawnSync(
       process.execPath,
       [ENVIO_BIN, "config", "view"],
@@ -20,21 +20,10 @@ describe("envio config view", () => {
       },
     );
 
-    expect({
-      status: result.status,
-      signal: result.signal,
-      parsed: JSON.parse(result.stdout),
-    }).toMatchInlineSnapshot(`
-      {
-        "parsed": {
-          "storage": {
-            "postgres": true,
-          },
-          "version": "0.0.1-dev",
-        },
-        "signal": null,
-        "status": 0,
-      }
-    `);
+    expect({ status: result.status, signal: result.signal }).toEqual({
+      status: 0,
+      signal: null,
+    });
+    await expect(result.stdout).toMatchFileSnapshot("./config-record.json");
   });
 });

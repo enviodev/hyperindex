@@ -71,6 +71,10 @@ pub(crate) struct FuelAbi {
     types: BTreeMap<usize, FuelType>,
 }
 
+/// The components of each type, both named as the ABI spells them with type
+/// arguments filled in, such as `enum std::option::Option<struct Greeting>`.
+pub(crate) type FuelTypeComponents = BTreeMap<String, Vec<(String, String)>>;
+
 impl FuelAbi {
     fn decode_program(raw: &str) -> Result<UnifiedProgramABI> {
         Ok(UnifiedProgramABI::from_json_abi(raw)?)
@@ -434,6 +438,84 @@ impl FuelAbi {
             Some(log) => Ok(log.clone()),
             None => Err(anyhow!("ABI doesn't contain logged type with id {log_id}")),
         }
+    }
+
+    /// The name of the type `log_id` logs. Adds the types it is made of to
+    /// `types`.
+    pub(crate) fn logged_type_name(
+        &self,
+        log_id: &str,
+        types: &mut FuelTypeComponents,
+    ) -> Result<String> {
+        let logged = self
+            .program
+            .logged_types
+            .iter()
+            .flatten()
+            .find(|logged| logged.log_id == log_id)
+            .with_context(|| format!("ABI doesn't contain logged type with id {log_id}"))?;
+        self.concrete_type_name(&logged.application, &HashMap::new(), types)
+    }
+
+    fn concrete_type_name(
+        &self,
+        application: &UnifiedTypeApplication,
+        generics: &HashMap<usize, String>,
+        types: &mut FuelTypeComponents,
+    ) -> Result<String> {
+        if let Some(argument) = generics.get(&application.type_id) {
+            return Ok(argument.clone());
+        }
+        let declaration = self
+            .program
+            .types
+            .iter()
+            .find(|declaration| declaration.type_id == application.type_id)
+            .with_context(|| format!("ABI doesn't contain type {}", application.type_id))?;
+        let arguments = application
+            .type_arguments
+            .iter()
+            .flatten()
+            .map(|argument| self.concrete_type_name(argument, generics, types))
+            .collect::<Result<Vec<_>>>()?;
+        let own_generics = declaration
+            .type_parameters
+            .iter()
+            .flatten()
+            .copied()
+            .zip(arguments.iter().cloned())
+            .collect();
+        let components = declaration
+            .components
+            .iter()
+            .flatten()
+            .map(|component| {
+                Ok((
+                    component.name.clone(),
+                    self.concrete_type_name(component, &own_generics, types)?,
+                ))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let declared = &declaration.type_field;
+        let component_types = components.iter().map(|(_, type_name)| type_name.as_str());
+        let name = if declared.starts_with("(_") {
+            format!("({})", component_types.collect::<Vec<_>>().join(", "))
+        } else if let (Some(length), Some((_, element))) =
+            (declared.strip_prefix("[_"), components.first())
+        {
+            format!("[{element}{length}")
+        } else if arguments.is_empty() {
+            declared.clone()
+        } else {
+            format!("{declared}<{}>", arguments.join(", "))
+        };
+        if !components.is_empty()
+            || declared.starts_with("struct ")
+            || declared.starts_with("enum ")
+        {
+            types.insert(name.clone(), components);
+        }
+        Ok(name)
     }
 
     pub(crate) fn get_type_by_struct_name(&self, struct_name: String) -> Result<FuelType> {

@@ -36,6 +36,7 @@
   },
   "files": [
     "bin.mjs",
+    "config-record.schema.json",
     "evm.schema.json",
     "fuel.schema.json",
     "svm.schema.json",

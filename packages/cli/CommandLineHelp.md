@@ -471,13 +471,13 @@ Inspect the indexer config
 
 ###### **Subcommands:**
 
-* `view`: Print the resolved indexer config as JSON
+* `view`: Print the config record as JSON: everything in config.yaml and schema.graphql that the stored data and the API depend on
 
 
 
 ## `envio config view`
 
-Print the resolved indexer config as JSON
+Print the config record as JSON: everything in config.yaml and schema.graphql that the stored data and the API depend on
 
 **Usage:** `envio config view`
 

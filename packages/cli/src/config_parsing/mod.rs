@@ -1,5 +1,6 @@
 pub(crate) mod abi_compat;
 pub(crate) mod chain_helpers;
+pub(crate) mod config_record;
 pub(crate) mod contract_import;
 mod dotenv;
 pub(crate) mod entity_parsing;

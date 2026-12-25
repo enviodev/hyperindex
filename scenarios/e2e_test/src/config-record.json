@@ -1,0 +1,473 @@
+{
+  "name": "e2e_test",
+  "rawEvents": true,
+  "chainIdType": {
+    "type": "integer",
+    "unsigned": false,
+    "bits": 32
+  },
+  "ecosystems": [
+    {
+      "type": "evm",
+      "chains": [
+        {
+          "id": 1,
+          "startBlock": 10861674,
+          "endBlock": 10861774,
+          "contracts": [
+            {
+              "name": "ERC20",
+              "addresses": [
+                "0x1f9840a85d5af5bf1d1762f925bdaddc4201f984"
+              ]
+            }
+          ]
+        }
+      ],
+      "contracts": [
+        {
+          "name": "ERC20",
+          "events": [
+            {
+              "name": "Transfer",
+              "event": "Transfer(address indexed from, address indexed to, uint256 value)"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "storages": [
+    {
+      "type": "postgres",
+      "columnNameFormat": "snakeCase"
+    },
+    {
+      "type": "clickhouse",
+      "columnNameFormat": "original"
+    }
+  ],
+  "tables": [
+    {
+      "name": "Account",
+      "description": "An on-chain account participating in transfers",
+      "crossChain": true,
+      "fields": [
+        {
+          "name": "id",
+          "description": "The account's Ethereum address",
+          "type": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "outgoing",
+          "description": "All transfers sent from this account",
+          "derivedFrom": {
+            "table": "Transfer",
+            "field": "from"
+          },
+          "type": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      ],
+      "storages": [
+        {
+          "type": "postgres"
+        }
+      ]
+    },
+    {
+      "name": "ChainAccount",
+      "fields": [
+        {
+          "name": "id",
+          "type": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "transfers",
+          "derivedFrom": {
+            "table": "ChainTransfer",
+            "field": "from"
+          },
+          "type": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      ],
+      "storages": [
+        {
+          "type": "postgres"
+        }
+      ]
+    },
+    {
+      "name": "ChainTransfer",
+      "fields": [
+        {
+          "name": "id",
+          "type": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "from",
+          "type": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "value",
+          "type": {
+            "type": "integer",
+            "unsigned": false,
+            "bits": "unbounded"
+          }
+        }
+      ],
+      "storages": [
+        {
+          "type": "postgres",
+          "indexes": [
+            {
+              "fields": [
+                {
+                  "field": "from",
+                  "direction": "asc"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "clickhouse"
+        }
+      ]
+    },
+    {
+      "name": "Holder",
+      "crossChain": true,
+      "fields": [
+        {
+          "name": "id",
+          "type": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "lastBlock",
+          "type": {
+            "type": "integer",
+            "unsigned": false,
+            "bits": 32
+          }
+        },
+        {
+          "name": "lastValue",
+          "type": {
+            "type": "integer",
+            "unsigned": false,
+            "bits": "unbounded"
+          }
+        }
+      ],
+      "storages": [
+        {
+          "type": "postgres"
+        },
+        {
+          "type": "clickhouse"
+        }
+      ]
+    },
+    {
+      "name": "NumericArrays",
+      "crossChain": true,
+      "fields": [
+        {
+          "name": "id",
+          "type": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "bigInts",
+          "type": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "unsigned": false,
+              "bits": "unbounded"
+            }
+          }
+        },
+        {
+          "name": "bigDecimals",
+          "type": {
+            "type": "array",
+            "items": {
+              "type": "decimal",
+              "precision": "unbounded",
+              "scale": "unbounded"
+            }
+          }
+        }
+      ],
+      "storages": [
+        {
+          "type": "postgres"
+        }
+      ]
+    },
+    {
+      "name": "Transfer",
+      "description": "An ERC-20 transfer event",
+      "crossChain": true,
+      "fields": [
+        {
+          "name": "id",
+          "description": "Composite ID built from chainId-block-logIndex",
+          "type": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "from",
+          "description": "Sender address",
+          "type": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "to",
+          "description": "Recipient address",
+          "type": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "value",
+          "description": "Token amount transferred (raw, no decimals applied)",
+          "type": {
+            "type": "integer",
+            "unsigned": false,
+            "bits": "unbounded"
+          }
+        },
+        {
+          "name": "blockNumber",
+          "description": "Block number the transfer was emitted in",
+          "type": {
+            "type": "integer",
+            "unsigned": false,
+            "bits": 32
+          }
+        },
+        {
+          "name": "transactionHash",
+          "description": "Hash of the transaction that emitted the transfer",
+          "type": {
+            "type": "string"
+          }
+        }
+      ],
+      "storages": [
+        {
+          "type": "postgres",
+          "indexes": [
+            {
+              "fields": [
+                {
+                  "field": "from",
+                  "direction": "asc"
+                }
+              ]
+            },
+            {
+              "fields": [
+                {
+                  "field": "to",
+                  "direction": "asc"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "clickhouse",
+          "skippingIndexes": [
+            {
+              "name": "idx_from",
+              "expr": "from",
+              "type": "bloom_filter(0.01)",
+              "granularity": 4
+            },
+            {
+              "name": "idx_to",
+              "expr": "to",
+              "type": "bloom_filter(0.01)"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "TransferChOnly",
+      "crossChain": true,
+      "fields": [
+        {
+          "name": "id",
+          "type": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "from",
+          "type": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "value",
+          "type": {
+            "type": "integer",
+            "unsigned": false,
+            "bits": "unbounded"
+          }
+        }
+      ],
+      "storages": [
+        {
+          "type": "clickhouse"
+        }
+      ]
+    },
+    {
+      "name": "TransferInternal",
+      "internal": true,
+      "crossChain": true,
+      "fields": [
+        {
+          "name": "id",
+          "type": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "from",
+          "type": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "value",
+          "type": {
+            "type": "integer",
+            "unsigned": false,
+            "bits": "unbounded"
+          }
+        }
+      ],
+      "storages": [
+        {
+          "type": "postgres"
+        }
+      ]
+    },
+    {
+      "name": "TransferPgOnly",
+      "crossChain": true,
+      "fields": [
+        {
+          "name": "id",
+          "type": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "from",
+          "type": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "value",
+          "type": {
+            "type": "integer",
+            "unsigned": false,
+            "bits": "unbounded"
+          }
+        }
+      ],
+      "storages": [
+        {
+          "type": "postgres"
+        }
+      ]
+    },
+    {
+      "name": "WideAmount",
+      "crossChain": true,
+      "fields": [
+        {
+          "name": "id",
+          "type": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "widened",
+          "type": {
+            "type": "decimal",
+            "precision": 76,
+            "scale": 0
+          }
+        },
+        {
+          "name": "negated",
+          "type": {
+            "type": "decimal",
+            "precision": 76,
+            "scale": 0
+          }
+        },
+        {
+          "name": "tokens",
+          "type": {
+            "type": "decimal",
+            "precision": 76,
+            "scale": 18
+          }
+        },
+        {
+          "name": "both",
+          "type": {
+            "type": "array",
+            "items": {
+              "type": "decimal",
+              "precision": 76,
+              "scale": 0
+            }
+          }
+        }
+      ],
+      "storages": [
+        {
+          "type": "postgres"
+        },
+        {
+          "type": "clickhouse"
+        }
+      ]
+    }
+  ]
+}

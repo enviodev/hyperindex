@@ -83,7 +83,7 @@ pub(crate) enum CommandType {
 
 #[derive(Debug, Subcommand)]
 pub(crate) enum ConfigSubcommand {
-    ///Print the resolved indexer config as JSON
+    ///Print the config record as JSON: everything in config.yaml and schema.graphql that the stored data and the API depend on
     View,
 }
 
@@ -135,6 +135,8 @@ pub(crate) enum JsonSchema {
     Evm,
     Fuel,
     Svm,
+    ///What `envio config view` prints
+    ConfigRecord,
 }
 
 #[derive(Debug, Args)]

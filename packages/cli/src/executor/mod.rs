@@ -3,7 +3,7 @@ use crate::{
     cli_args::clap_definitions::{CommandLineArgs, CommandType, ProjectPaths},
     commands,
     config_parsing::{
-        human_config,
+        config_record, human_config,
         indexer_config::{IndexerConfig, VERSION},
     },
     constants::project_paths::DEFAULT_CONFIG_PATH,
@@ -232,6 +232,13 @@ async fn execute_command(
                         "{}",
                         serde_json::to_string_pretty(&schema)
                             .context("Failed serializing svm json schema")?
+                    );
+                }
+                JsonSchema::ConfigRecord => {
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&config_record::json_schema())
+                            .context("Failed serializing config record json schema")?
                     );
                 }
             };
