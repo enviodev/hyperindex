@@ -14,5 +14,9 @@ pub(super) fn run_view(
         "{}",
         serde_json::to_string_pretty(&config.config_record()?)?
     );
+    // stdout is the record alone.
+    if let Some(tip) = written_for.and_then(EnvioVersion::upgrade_tip) {
+        eprintln!("{tip}");
+    }
     Ok(())
 }

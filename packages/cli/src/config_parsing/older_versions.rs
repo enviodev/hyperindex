@@ -6,6 +6,7 @@ use super::{
     entity_parsing::ID_FIELD_NAME, hypersync_endpoints::get_default_hypersync_endpoint,
     indexer_config::VERSION,
 };
+use crate::constants::links;
 use anyhow::{Result, anyhow};
 use graphql_parser::schema::{Definition, Document, Type, TypeDefinition, Value as GraphqlValue};
 use serde_yaml::{Mapping, Value};
@@ -63,6 +64,27 @@ impl EnvioVersion {
         }
     }
 
+    /// Printed beside the record. Nothing for the version of this command itself.
+    pub(crate) fn upgrade_tip(self) -> Option<String> {
+        if Self::this_release() == Some(self) {
+            return None;
+        }
+        let how = if self.major < 3 {
+            links::DOC_MIGRATE_TO_V3
+        } else {
+            "pnpm add envio@latest"
+        };
+        Some(format!(
+            "Tip: this project is on envio {self}. Later releases sync faster and fix known \
+             issues: {how}"
+        ))
+    }
+
+    /// A development build has no release number of its own to compare to.
+    fn this_release() -> Option<Self> {
+        Self::from_semver(VERSION).filter(|this| this.major > 0)
+    }
+
     /// Reserved, clashing and overlong column names were refused later.
     pub(crate) fn takes_any_column_name(self) -> bool {
         self < Self::new(3, 2, 0)
@@ -92,8 +114,7 @@ impl FromStr for EnvioVersion {
                 Self::OLDEST_SUPPORTED
             ));
         }
-        // A development build has no release number of its own to compare to.
-        parsed.refuse_newer_than(Self::from_semver(VERSION).filter(|this| this.major > 0))?;
+        parsed.refuse_newer_than(Self::this_release())?;
         Ok(parsed)
     }
 }
@@ -283,8 +304,7 @@ fn undo_key_change(
         };
         return Err(anyhow!(
             "config.yaml sets `{key}`, which envio {written_for} doesn't have: it was added in \
-             {release}. {instead}, or pass --envio-version with the version the project has \
-             installed."
+             {release}. {instead}, or upgrade the project to envio {release} or later."
         ));
     }
     Ok(())
@@ -312,8 +332,7 @@ fn refuse_renamed_key(
     if has_old_key {
         return Err(anyhow!(
             "config.yaml sets `{old_key}`, which envio {written_for} doesn't have: it was renamed \
-             to `{key}` in {release}. Use `{key}` instead, or pass --envio-version with the \
-             version the project has installed."
+             to `{key}` in {release}. Use `{key}` instead."
         ));
     }
     Ok(())
@@ -656,12 +675,12 @@ mod tests {
         assert_eq!(
             refusals,
             [
-                "config.yaml sets `chains`, which envio 2.32.12 doesn't have: it was added in 3.0.0. Use `networks` instead, or pass --envio-version with the version the project has installed.",
-                "config.yaml sets `chains`, which envio 2.32.12 doesn't have: it was added in 3.0.0. Use `networks` instead, or pass --envio-version with the version the project has installed.",
-                "config.yaml sets `max_reorg_depth`, which envio 2.21.5 doesn't have: it was added in 3.0.0. Use `confirmed_block_threshold` instead, or pass --envio-version with the version the project has installed.",
-                "config.yaml sets `skip`, which envio 3.0.0 doesn't have: it was added in 3.1.0. Remove it, or pass --envio-version with the version the project has installed.",
-                "config.yaml sets `networks`, which envio 3.0.0 doesn't have: it was renamed to `chains` in 3.0.0. Use `chains` instead, or pass --envio-version with the version the project has installed.",
-                "config.yaml sets `networks`, which envio 3.0.0 doesn't have: it was renamed to `chains` in 3.0.0. Use `chains` instead, or pass --envio-version with the version the project has installed.",
+                "config.yaml sets `chains`, which envio 2.32.12 doesn't have: it was added in 3.0.0. Use `networks` instead, or upgrade the project to envio 3.0.0 or later.",
+                "config.yaml sets `chains`, which envio 2.32.12 doesn't have: it was added in 3.0.0. Use `networks` instead, or upgrade the project to envio 3.0.0 or later.",
+                "config.yaml sets `max_reorg_depth`, which envio 2.21.5 doesn't have: it was added in 3.0.0. Use `confirmed_block_threshold` instead, or upgrade the project to envio 3.0.0 or later.",
+                "config.yaml sets `skip`, which envio 3.0.0 doesn't have: it was added in 3.1.0. Remove it, or upgrade the project to envio 3.1.0 or later.",
+                "config.yaml sets `networks`, which envio 3.0.0 doesn't have: it was renamed to `chains` in 3.0.0. Use `chains` instead.",
+                "config.yaml sets `networks`, which envio 3.0.0 doesn't have: it was renamed to `chains` in 3.0.0. Use `chains` instead.",
                 "Reading a Solana config.yaml written for envio 3.10.0 isn't supported: programs were experimental before 3.11.0. Upgrade the project's envio",
             ]
         );

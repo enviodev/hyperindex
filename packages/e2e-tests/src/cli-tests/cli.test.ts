@@ -99,13 +99,35 @@ describe("envio config view --envio-version", () => {
     expect(records).toEqual({ "2.21.5": record, "2.32.12": record, "3.0.0": record });
   });
 
+  it("suggests the upgrade beside the record, only for an older project", async () => {
+    const suggestions: Record<string, string[]> = {};
+    for (const [directory, ...args] of [
+      ["2.32.12", "--envio-version", "2.32.12"],
+      ["3.0.0", "--envio-version", "3.0.0"],
+      ["latest"],
+    ]) {
+      const { stderr } = await viewConfig(directory, ...args);
+      suggestions[directory] = stderr.split("\n").filter((line) => line.startsWith("Tip:"));
+    }
+
+    expect(suggestions).toEqual({
+      "2.32.12": [
+        "Tip: this project is on envio 2.32.12. Later releases sync faster and fix known issues: https://docs.envio.dev/docs/HyperIndex/migrate-to-v3",
+      ],
+      "3.0.0": [
+        "Tip: this project is on envio 3.0.0. Later releases sync faster and fix known issues: pnpm add envio@latest",
+      ],
+      latest: [],
+    });
+  });
+
   it("refuses a config written for another version", async () => {
     const result = await viewConfig("latest", "--envio-version", "2.32.12");
 
     expect({ exitCode: result.exitCode, output: result.stdout + result.stderr }).toEqual({
       exitCode: 1,
       output: expect.stringContaining(
-        "config.yaml sets `chains`, which envio 2.32.12 doesn't have: it was added in 3.0.0. Use `networks` instead"
+        "config.yaml sets `chains`, which envio 2.32.12 doesn't have: it was added in 3.0.0. Use `networks` instead, or upgrade the project to envio 3.0.0 or later."
       ),
     });
   });

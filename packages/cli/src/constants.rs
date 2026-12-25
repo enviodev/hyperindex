@@ -18,6 +18,8 @@ pub(crate) mod project_paths {
 pub(crate) mod links {
     pub(crate) const DOC_CONFIGURATION_FILE: &str =
         "https://docs.envio.dev/docs/configuration-file";
+    pub(crate) const DOC_MIGRATE_TO_V3: &str =
+        "https://docs.envio.dev/docs/HyperIndex/migrate-to-v3";
     pub(crate) const DOC_CONFIGURATION_SCHEMA_HYPERSYNC_CONFIG: &str =
         "https://docs.envio.dev/docs/HyperIndex/config-schema-reference#def-hypersyncconfig";
 }
