@@ -1188,14 +1188,29 @@ export type EvmTransaction<Fields extends EvmFieldsSelection> = SelectedFields<
   "transaction"
 > & { readonly block: EvmBlock<Fields> };
 
+/** Whether `Fields` is the whole `EvmFieldsSelection` rather than a selection
+ * from it: what TypeScript infers for a `fields` option left out of a project
+ * without `strictNullChecks`, where `undefined` drops out of the type
+ * parameter's constraint. A default type argument would say it directly, but
+ * stops editors completing the option's keys. */
+type IsWholeEvmFieldsSelection<Fields> = [
+  keyof EvmFieldsSelection,
+  keyof Fields,
+  EvmFieldsSelection,
+] extends [keyof Fields, keyof EvmFieldsSelection, Fields]
+  ? true
+  : false;
+
 /** Rebinds an event's `block`/`transaction` to an inline `fields` selection.
  * With no `fields` option the event type passes through, so the `config.yaml`
  * `field_selection` path is unaffected. */
 export type EvmEventWithFields<Event extends EventLike, Fields> = [Fields] extends [EvmFieldsSelection]
-  ? Omit<Event, "block" | "transaction"> & Pick<Event, keyof EventLike> & {
-      readonly block: EvmBlock<Fields>;
-      readonly transaction: EvmTransaction<Fields>;
-    }
+  ? IsWholeEvmFieldsSelection<Fields> extends true
+    ? Event
+    : Omit<Event, "block" | "transaction"> & Pick<Event, keyof EventLike> & {
+        readonly block: EvmBlock<Fields>;
+        readonly transaction: EvmTransaction<Fields>;
+      }
   : Event;
 
 /** Options for registering an EVM onEvent handler. Contract and event literal names are derived from the Event type.

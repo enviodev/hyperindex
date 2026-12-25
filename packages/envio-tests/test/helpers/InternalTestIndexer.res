@@ -2,7 +2,7 @@
 // Lives in TypeScript (`TypeChecker.ts`) since it drives the TS compiler API.
 type sources = {handlers?: string, test?: string}
 @module("./TypeChecker.ts")
-external checkSources: (string, sources) => array<string> = "checkSources"
+external checkSources: (string, sources, ~strict: bool) => array<string> = "checkSources"
 
 @module("./TypeChecker.ts")
 external checkDeclarations: string => array<string> = "checkDeclarations"
@@ -115,6 +115,8 @@ let fromUserApi = (
   // expose what it registered as `parsed.registrations`. Without it a
   // `handlers` source is only type-checked.
   ~registerHandlers=false,
+  // Type-check as a project without the templates' `"strict": true`.
+  ~strict=true,
   ~configYaml,
 ): parsed => {
   let withIndexerTypes = handlers->Option.isSome || test->Option.isSome
@@ -122,7 +124,7 @@ let fromUserApi = (
 
   let typeErrors = if withIndexerTypes {
     let typesDts = native->Core.Testing.indexerTypes
-    switch checkSources(typesDts, {?handlers, ?test}) {
+    switch checkSources(typesDts, {?handlers, ?test}, ~strict) {
     | [] => None
     | errors => Some("Type errors:\n" ++ errors->Array.join("\n"))
     }

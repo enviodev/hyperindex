@@ -138,11 +138,13 @@ export function checkDeclarations(typesDts: string): string[] {
  * Type-check user sources against the generated `.envio/types.d.ts` of a mock
  * config. `handlers` is handler source; `test` is a user-facing test module
  * (importing `createTestIndexer` and vitest). Returns human-readable error
- * strings; an empty array means everything type-checks cleanly.
+ * strings; an empty array means everything type-checks cleanly. `strict: false`
+ * is a project that turned the templates' `"strict": true` off.
  */
 export function checkSources(
   typesDts: string,
   sources: { handlers?: string; test?: string },
+  strict = true,
 ): string[] {
   const entries: Array<[string, string]> = [[typesPath, typesDts]];
   if (sources.handlers !== undefined) entries.push([handlersPath, sources.handlers]);
@@ -151,7 +153,7 @@ export function checkSources(
 
   const program = ts.createProgram(
     entries.map(([fileName]) => fileName),
-    compilerOptions,
+    strict ? compilerOptions : { ...compilerOptions, strict: false },
     host,
     previousProgram,
   );
