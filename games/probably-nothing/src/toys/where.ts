@@ -15,7 +15,7 @@ export const WARE_IDS = ["sushi", "judge", "passenger", "pieces", "plane", "owl"
 export const WHERE = {
   sock: { ride: "locks", hall: 11, on: "floor" },
   fox: { ride: "dao", hall: 5, on: "nail" },
-  kitten: { ride: "kitties", hall: 19, on: "floor" },
+  kitten: { ride: "kitties", hall: 13, on: "floor" },
   pizza: { ride: "genesis", hall: 4, on: "floor" },
   horse: { ride: "defi", hall: 7, on: "crate" },
   shoes: { ride: "jpegs", hall: 18, on: "floor" },

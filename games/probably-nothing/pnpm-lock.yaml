@@ -8,6 +8,9 @@ importers:
 
   .:
     dependencies:
+      '@dimforge/rapier3d-simd':
+        specifier: ^0.21.0
+        version: 0.21.0
       '@fontsource/barlow-condensed':
         specifier: ^5.3.1
         version: 5.3.1
@@ -80,6 +83,9 @@ packages:
 
   '@dimforge/rapier3d-compat@0.21.0':
     resolution: {integrity: sha512-tCl1HPGwOhn5aCQbgqWbOH+Nx/5fnr3IPAnzQuR7zIhC/raqi2yxC6LhvZqjdI2El5hQgY5RDAwDrAjAi2FdPA==}
+
+  '@dimforge/rapier3d-simd@0.21.0':
+    resolution: {integrity: sha512-3Z42VCMavxfsJYxSX95E9ytubSbC8QmBVVd5wKHLPVIkUy94A7xIpdfe14VuUEnjE5e8YYYKPDgAtDU59agYmA==}
 
   '@emnapi/runtime@1.11.3':
     resolution: {integrity: sha512-Xz4Tpyki7XyrpbUK1jR1AhdAdaXyhhY4lZ3neLodmhpuWfy2PAQN5B46sAiU4liOXGLkHypn/qU+jvfWSCYYLA==}
@@ -912,6 +918,8 @@ packages:
 snapshots:
 
   '@dimforge/rapier3d-compat@0.21.0': {}
+
+  '@dimforge/rapier3d-simd@0.21.0': {}
 
   '@emnapi/runtime@1.11.3':
     dependencies:

@@ -25,6 +25,10 @@ export interface Flight {
   leaves: number;
   /** Something has it, and nothing else can. */
   isTaken?: true;
+  /** It is thrown: how it goes at first, and how it turns, a second. What it would knock into is in `tumble.ts`. */
+  thrown?: { speed: THREE.Vector3; spin: THREE.Vector3 };
+  /** It stands on the floor and falls over, and is heavy enough to push others away. */
+  topples?: true;
   /** `t` is the seconds since it left. */
   place(t: number, into: THREE.Matrix4): void;
 }
@@ -106,9 +110,9 @@ export function flightOf(matrix: THREE.Matrix4, piece: Piece, key: number, blow:
   if (how === "up") return { leaves, isTaken: true, place: goUp(start, piece, hook, random) };
   if (DROPS.has(piece)) return { leaves, place: drop(start, at) };
   const hangs = Math.abs(at.x) < 1 && at.y > HANGS;
-  if (TOPPLES.has(piece) || (how === "together" && !hangs)) return { leaves, place: topple(start, at, piece, how, from, eye, random) };
+  if (TOPPLES.has(piece) || (how === "together" && !hangs)) return { leaves, topples: true, place: topple(start, at, piece, how, from, eye, random) };
   if (SAILS.has(piece)) return { leaves, place: sail(start, at, piece, from, eye) };
-  return { leaves, place: throwIt(start, at, piece, velocityFor(at, from, how, distance, random), eye, random) };
+  return { leaves, ...throwIt(start, at, piece, velocityFor(at, from, how, distance, random), eye, random) };
 }
 
 /** What lies under everything else, as a cloth does on a table. */
@@ -262,7 +266,7 @@ function velocityFor(at: THREE.Vector3, from: THREE.Vector3, how: Way, distance:
 }
 
 /** Up in an arc, down, and a few hops, each lower and shorter than the one before. */
-function throwIt(start: THREE.Matrix4, at: THREE.Vector3, piece: Piece, velocity: THREE.Vector3, eye: THREE.Vector3, random: Random): Flight["place"] {
+function throwIt(start: THREE.Matrix4, at: THREE.Vector3, piece: Piece, velocity: THREE.Vector3, eye: THREE.Vector3, random: Random): Required<Pick<Flight, "thrown" | "place">> {
   const [turn, size] = [new THREE.Quaternion(), new THREE.Vector3()];
   start.decompose(new THREE.Vector3(), turn, size);
   const { turns, rest: high, long = 0 } = RESTS[piece] ?? STANDS;
@@ -307,10 +311,13 @@ function throwIt(start: THREE.Matrix4, at: THREE.Vector3, piece: Piece, velocity
   const { axis, angle } = spinOf(turn, velocity, turns, random);
   const all = gone(Infinity);
   const [place, turned] = [new THREE.Vector3(), new THREE.Quaternion()];
-  return (t, into) => {
-    const along = gone(t);
-    place.set(at.x + velocity.x * along, heightAt(t), at.z + velocity.z * along);
-    into.compose(place, turned.setFromAxisAngle(axis, (angle * along) / all).multiply(turn), size);
+  return {
+    thrown: { speed: velocity, spin: axis.clone().multiplyScalar(angle / all) },
+    place(t, into) {
+      const along = gone(t);
+      place.set(at.x + velocity.x * along, heightAt(t), at.z + velocity.z * along);
+      into.compose(place, turned.setFromAxisAngle(axis, (angle * along) / all).multiply(turn), size);
+    },
   };
 }
 const QUARTER = Math.PI / 2;

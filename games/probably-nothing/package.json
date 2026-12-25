@@ -4,7 +4,9 @@
   "private": true,
   "type": "module",
   "packageManager": "pnpm@10.28.0",
-  "engines": { "node": ">=22.18" },
+  "engines": {
+    "node": ">=22.18"
+  },
   "scripts": {
     "dev": "node server/index.ts --dev",
     "build": "tsc && vite build",
@@ -27,6 +29,7 @@
     "fetch:forest": "node scripts/fetch-forest.ts"
   },
   "dependencies": {
+    "@dimforge/rapier3d-simd": "^0.21.0",
     "@fontsource/barlow-condensed": "^5.3.1",
     "@fontsource/courier-prime": "^5.3.1",
     "@fontsource/ibm-plex-mono": "^5.3.2",

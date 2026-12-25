@@ -93,6 +93,8 @@ export interface SmashEntry {
   pictures: readonly [sign: number, arrival: number, after: number, last: number];
   /** Metres from the rails down to the floor of the room, for whatever has further to fall. */
   above?: number;
+  /** What is thrown may knock into other things, once that is switched on: see `tumble.ts`. */
+  tumbles?: true;
   over: number;
 }
 
@@ -450,6 +452,7 @@ const YAMS: SmashEntry = {
     { at: 9.1, to: [0.3, 1.4, 3.6] },
   ],
   pictures: [5, 7.45, 8.9, 10.2],
+  tumbles: true,
   over: 10.7,
 };
 
