@@ -3,12 +3,12 @@ import type { Person } from "../rooms/people.ts";
 import { put, turned, Workbench } from "../../world/workshop.ts";
 import { coin } from "./coins.ts";
 import { counter, HATCH } from "./counter.ts";
-import { BROWN_WOOD, COATS, HONEY_WOOD, lay, scene } from "./scene.ts";
+import { COATS, lay, scene } from "./scene.ts";
 import { ball } from "./shapes.ts";
 
 const CAR = 5;
 const SHELF = HATCH.hole.bottom + 0.01;
-/** She has paid with a digital dollar, and what the baker and she find interesting is something outside. */
+/** It was paid for with a digital dollar, and what both of them find interesting is something outside. */
 export const breadForABlueCoin = scene({
   still: 1,
   looksAt: 1.25,
@@ -35,8 +35,8 @@ export const breadForABlueCoin = scene({
     const part = time % CAR;
     const goes = smoothstep(0.4, 2.6, part) - smoothstep(3.4, 4.8, part);
     const looks = -side * (0.75 - goes * 0.6);
-    const baker: Person = { x: -side * 0.04, y: 0.66, z: -0.5, size: 1.0, turn: -side * 0.1, looks, nods: -0.08, color: COATS.cream, wood: BROWN_WOOD, arms: [{ fore: 0.95, out: 0.1 }, { fore: 0.95, out: 0.1 }] };
-    const buyer: Person = { x: side * 0.7, z: 0.34, size: 1.35, turn: -side * 0.75, looks: looks + side * 0.65, nods: -0.08, color: COATS.green, wood: HONEY_WOOD, arms: side > 0 ? [{ out: 0.1 }, { fore: 0.7, out: 0.35 }] : [{ fore: 0.7, out: 0.35 }, { out: 0.1 }] };
+    const baker: Person = { x: -side * 0.04, y: 0.66, z: -0.5, size: 1.0, turn: -side * 0.1, looks, nods: -0.08, color: COATS.cream, arms: [{ fore: 0.95, out: 0.1 }, { fore: 0.95, out: 0.1 }] };
+    const buyer: Person = { x: side * 0.7, z: 0.34, size: 1.35, turn: -side * 0.75, looks: looks + side * 0.65, nods: -0.08, color: COATS.green, arms: side > 0 ? [{ out: 0.1 }, { fore: 0.7, out: 0.35 }] : [{ fore: 0.7, out: 0.35 }, { out: 0.1 }] };
     for (const person of [baker, buyer]) stage.person(person);
     stage.pin(white, baker, [0, 0.52, 0], { turn: looks });
     stage.pin(stick, buyer, [side * 0.27, 0.34, 0.12], { tilt: -0.35 });

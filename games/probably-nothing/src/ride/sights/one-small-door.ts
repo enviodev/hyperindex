@@ -1,12 +1,12 @@
 import { board, PAINT, put, turned, Workbench } from "../../world/workshop.ts";
 import type { Person } from "../rooms/people.ts";
-import { COATS, HONEY_WOOD, lay, scene } from "./scene.ts";
+import { COATS, lay, scene } from "./scene.ts";
 import { ball } from "./shapes.ts";
 import { sway } from "./sight.ts";
 
 const HUNG = [["#4a82bd", -0.72], ["#e2604e", -0.5], ["#8fd0bd", 0.62], ["#a58ad0", 0.84]] as const;
 const LEFT = ["#e2604e", "#46538f", "#ffc62e", "#5fa364", "#f0909c", "#6fb4ee"] as const;
-/** A narrow door. Those who were in a hurry left their coats and their shoes. He waits, with his bag packed. */
+/** A narrow door. Those who were in a hurry left their coats and their shoes. One waits, with a bag packed. */
 export const oneSmallDoor = scene({
   still: 1,
   pace: 0.4,
@@ -34,7 +34,7 @@ export const oneSmallDoor = scene({
   pose(stage, { front, left, packed }, time) {
     lay(front, [0, 0, -0.6]);
     lay(left, [0.06, 0, -0.4], {}, 1.15);
-    const waits: Person = { x: -0.72, z: 0.55, size: 1.25, turn: 2.2, y: sway(time, 3.8) * 0.01, looks: 0.45 * Math.sin(time * 0.8), nods: 0.12, arms: [{ out: 0.02 }, { out: 0.02 }], color: COATS.teal, wood: HONEY_WOOD };
+    const waits: Person = { x: -0.72, z: 0.55, size: 1.25, turn: 2.2, y: sway(time, 3.8) * 0.01, looks: 0.45 * Math.sin(time * 0.8), nods: 0.12, arms: [{ out: 0.02 }, { out: 0.02 }], color: COATS.teal };
     stage.person(waits);
     lay(packed, [-0.62, 0, 1.05], { turn: 0.3 }, 1.2);
   },

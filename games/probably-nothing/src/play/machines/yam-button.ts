@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { paced } from "../../collapse/smash/pace.ts";
 import { ONE_MORE, SMASHES } from "../../collapse/smash/smashes.ts";
 import { clamp, Random, smoothstep } from "../../engine/math.ts";
-import { HEAD_TALL, NECK, posed, Troupe, WOODS } from "../../life/bodies.ts";
+import { HEAD_TALL, NECK, posed, Troupe } from "../../life/bodies.ts";
 import type { Crowd } from "../../world/assets.ts";
 import { markMoving } from "../../engine/raytrace-surface.ts";
 import { board, cord, PAINT, plain, put, turned as lathed, Workbench } from "../../world/workshop.ts";
@@ -254,7 +254,7 @@ export class YamButton extends Machine {
       const root = posed(new THREE.Matrix4(), x, OWNER.y + hops, OWNER.z, { lean: sways, size: OWNER.size });
       troupe.add("body", root, this.color.set(color));
       const head = root.multiply(posed(this.matrix, 0, NECK, 0, { turn: Math.sin(this.time * 0.8 + i) * 0.25 }));
-      troupe.add("head", head, this.color.set(WOODS[i + 1]!));
+      troupe.addHead(head);
       const on = this.stall.matrix.clone().multiply(head).multiply(posed(this.matrix, 0, HEAD_TALL + 0.045, 0, { size: YAM / OWNER.size }));
       yams.add(on.clone(), SKINS[i]);
       if (came > 0) yams.add(on.multiply(posed(this.matrix, 0, 0.12 + (1 - came * came) * 1.1, 0, { lean: 0.12, turn: 0.35, size: Math.min(1, came * 3) })), SKINS[i + 1]);

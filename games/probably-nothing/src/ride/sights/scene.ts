@@ -1,7 +1,8 @@
 import * as THREE from "three";
-import { type BodyId, posed } from "../../life/bodies.ts";
+import { posed } from "../../life/bodies.ts";
 import { scrapGlows } from "./glow.ts";
-import { colors, type Person } from "../rooms/people.ts";
+import type { Person } from "../rooms/people.ts";
+import { type Outfit, OUTFITS } from "./outfits.ts";
 import { Sight, type SightHost, type Spot } from "./sight.ts";
 
 /** Turned on a lathe, for a metre: where an arm hangs from, and how long it is. */
@@ -11,9 +12,15 @@ type Pose = NonNullable<Parameters<typeof posed>[4]>;
 export type At = readonly [x: number, y: number, z: number];
 
 /** Those who come back in more than one scene keep their coat. */
-export const [CREAM_WOOD, PALE_WOOD, HONEY_WOOD, BROWN_WOOD] = colors(["#fff6e6", "#fff0d6", "#ffe2bd", "#e6b88e"]) as [THREE.Color, THREE.Color, THREE.Color, THREE.Color];
-export const COATS = Object.fromEntries(Object.entries({ red: "#e2604e", blue: "#4a82bd", navy: "#46538f", green: "#5fa364", yellow: "#f2b93c", pink: "#f0909c", teal: "#3f9f9a", lilac: "#a58ad0", cream: "#fff0d8" }).map(([name, color]) => [name, new THREE.Color(color)])) as Record<"red" | "blue" | "navy" | "green" | "yellow" | "pink" | "teal" | "lilac" | "cream", THREE.Color>;
+export const COATS = Object.fromEntries(Object.entries({ red: "#e2604e", blue: "#4a82bd", navy: "#46538f", green: "#5fa364", yellow: "#f2b93c", pink: "#f0909c", teal: "#3f9f9a", lilac: "#a58ad0", mint: "#5fb08a", cream: "#fff0d8" }).map(([name, color]) => [name, new THREE.Color(color)])) as Record<"red" | "blue" | "navy" | "green" | "yellow" | "pink" | "teal" | "lilac" | "mint" | "cream", THREE.Color>;
 
+/** Where an arm ends, and how it lies there, for a doll a metre tall. */
+function armOf({ arms }: Person, hand: 0 | 1): THREE.Matrix4 {
+  const { out = 0, fore = 0 } = arms?.[hand] ?? {};
+  const side = hand ? 1 : -1;
+  return posed(new THREE.Matrix4(), side * SHOULDER.x, SHOULDER.y, SHOULDER.z, { lean: side * out, tilt: -fore }).multiply(posed(new THREE.Matrix4(), 0, -ARM, 0));
+}
+const handOf = (person: Person, hand: 0 | 1): At => new THREE.Vector3().setFromMatrixPosition(armOf(person, hand)).toArray();
 /** Moves what is in a scene. Everything is in the scene's own space: +z is to whoever comes, and the floor is at 0. */
 export class Stage {
   /** 1 when it stands on the right of the line. */
@@ -26,13 +33,22 @@ export class Stage {
   constructor(host: SightHost, side: -1 | 1, group: THREE.Group) {
     [this.host, this.side, this.group] = [host, side, group];
   }
-  /** `wears` needs its id in the list of the ride, or there is nothing to put on. */
-  person(person: Person, wears?: readonly [BodyId, THREE.Color?]): void {
+  /** `outfit` needs to be in the list of the ride, or there is nothing to put on. `seen` is the side of the doll that whoever comes by sees. */
+  person(person: Person, outfit?: Outfit, seen: -1 | 1 = 1): void {
     const { group, at, host } = this;
     const { x: large } = group.scale;
     at.set(person.x, 0, person.z).multiplyScalar(large).applyEuler(group.rotation).add(group.position);
     const head = host.people.draw({ ...person, x: at.x, y: (person.y ?? 0) * large, z: at.z, size: person.size * large, turn: (person.turn ?? 0) + group.rotation.y });
-    if (wears) host.people.wear(wears[0], head, wears[1]);
+    if (!outfit) return;
+    group.updateMatrix();
+    const body = new THREE.Matrix4().multiplyMatrices(group.matrix, this.rootOf(person));
+    for (const { id, on, at: [x, y, z] = [0, 0, 0], pose = {}, isLikeCoat } of OUTFITS[outfit]) {
+      const wear = (on: THREE.Matrix4, [dx, dy, dz]: At = [0, 0, 0]) => host.people.wear(id, posed(new THREE.Matrix4(), x * seen + dx, y + dy, z + dz, pose).premultiply(on), isLikeCoat && person.color);
+      if (on === "head") wear(head);
+      else if (on === "body") wear(body);
+      else if (on === "hand") wear(body, handOf(person, seen < 0 ? 0 : 1));
+      else for (const hand of [0, 1] as const) wear(armOf(person, hand).premultiply(body));
+    }
   }
   /** Something that goes where a person goes. `at` is for one who is a metre tall. */
   pin(object: THREE.Object3D, person: Person, at: At, pose: Pose = {}): void {
@@ -41,10 +57,8 @@ export class Stage {
   }
   /** Something in a hand. It stays as upright as the person is. */
   hold(object: THREE.Object3D, person: Person, hand: 0 | 1, pose: Pose = {}, off: At = [0, 0, 0]): void {
-    const { out = 0, fore = 0 } = person.arms?.[hand] ?? {};
-    const side = hand ? 1 : -1;
-    const [x, y, z] = new THREE.Vector3(0, -ARM, 0).applyEuler(new THREE.Euler(-fore, 0, side * out, "YXZ")).toArray();
-    this.pin(object, person, [side * SHOULDER.x + x + off[0], SHOULDER.y + y + off[1], SHOULDER.z + z + off[2]], pose);
+    const [x, y, z] = handOf(person, hand);
+    this.pin(object, person, [x + off[0], y + off[1], z + off[2]], pose);
   }
   private rootOf({ x, y = 0, z, size, turn = 0, tilt = 0, lean = 0, stretch = 0 }: Person): THREE.Matrix4 {
     const width = size / Math.sqrt(1 + stretch);

@@ -65,6 +65,38 @@ void main() {
   gl_Position = projectionMatrix * vec4((viewMatrix * vec4(vWorld, 1.0)).xyz * (before + 6.0) / (before + past), 1.0);
 }
 `;
+/** The layers of photographs of the wood. */
+export const LAYER_OF_THE_WOOD = /* glsl */ `
+uniform sampler2D uFar, uTrunks, uUnder;
+/** The same layers in all their detail. */
+uniform sampler2D uFarSharp, uTrunksSharp, uUnderSharp;
+/** 0 is a wood behind whatever is looked at, and 1 one that is looked at. */
+uniform float uSharpness;
+const float ALL_ROUND = 2.4435;
+/** Where a layer begins and ends, from below to above. */
+const vec2 FAR = vec2(-0.28, 0.94), UNDER = vec2(-0.8, 0.12);
+/** As soft as it is now. The small picture takes over before the smaller copies of the detailed one get coarse. */
+vec4 layer(sampler2D soft, sampler2D detailed, vec2 at, vec2 ends, float sharpness) {
+  vec2 uv = vec2(at.x / ALL_ROUND, (at.y - ends.x) / (ends.y - ends.x));
+  vec4 blurred = texture2D(soft, uv);
+  if (uSharpness <= 0.0) return blurred;
+  return mix(blurred, texture2D(detailed, uv, (1.0 - sharpness) * 3.0), smoothstep(0.0, 0.3, sharpness));
+}
+`;
+/** What the hour makes of them. */
+export const ATMOSPHERE_OF_AN_HOUR = /* glsl */ `
+uniform vec3 uTint;
+/** What an hour does to photographs of an afternoon. Colour is how much of it is left. */
+uniform float uContrast, uColor, uGlow;
+uniform vec3 uGain, uGlowColor;
+/** Puts a photograph of a sunny afternoon into this hour. */
+vec3 atThisHour(vec3 kept) {
+  vec3 seen = pow(kept, vec3(2.2));
+  float light = dot(seen, vec3(0.2126, 0.7152, 0.0722));
+  return pow(max(mix(vec3(light), seen, uColor), 0.0) / 0.18, vec3(uContrast)) * 0.18 * uGain * uTint;
+}
+vec3 shown(vec3 seen) { return seen * 1.1 / (1.0 + 0.26 * max(seen.r, max(seen.g, seen.b))); }
+`;
 /**
  * The wood, in layers cut out of photographs. Each lies on a cylinder of its own around the hole, and is looked up where
  * the ray from the eye gets that far: that is what makes them slide past each other. \`u\` is the angle to the side, and
@@ -76,38 +108,12 @@ varying vec3 vOnLine, vWorld;
 flat varying vec4 vHole;
 flat varying vec2 vSize;
 flat varying vec3 vEye;
-uniform sampler2D uFar, uTrunks, uUnder;
-/** The same layers in all their detail. */
-uniform sampler2D uFarSharp, uTrunksSharp, uUnderSharp;
-/** 0 is a wood behind whatever is looked at, and 1 one that is looked at. */
-uniform float uSharpness;
-uniform float uTime, uHouseLamp;
-uniform vec3 uTint, uSunWay;
-/** What an hour does to photographs of an afternoon. Colour is how much of it is left. */
-uniform float uContrast, uColor, uGlow;
-uniform vec3 uGain, uGlowColor;
-
+${LAYER_OF_THE_WOOD}${ATMOSPHERE_OF_AN_HOUR}uniform float uTime, uHouseLamp;
+uniform vec3 uSunWay;
 /** How much more of the wood a hole shows than one of its size would. */
-const float ZOOM = 2.2, ALL_ROUND = 2.4435, EYES = 1.6;
+const float ZOOM = 2.2, EYES = 1.6;
 /** Metres past the wall to each layer. */
 const float TO_UNDER = 5.5, TO_TRUNKS = 11.0, TO_FAR = 60.0;
-/** Where a layer begins and ends, from below to above. */
-const vec2 FAR = vec2(-0.28, 0.94), UNDER = vec2(-0.8, 0.12);
-
-/** Puts a photograph of a sunny afternoon into this hour. */
-vec3 atThisHour(vec3 kept) {
-  vec3 seen = pow(kept, vec3(2.2));
-  float light = dot(seen, vec3(0.2126, 0.7152, 0.0722));
-  return pow(max(mix(vec3(light), seen, uColor), 0.0) / 0.18, vec3(uContrast)) * 0.18 * uGain * uTint;
-}
-/** As soft as it is now. The small picture takes over before the smaller copies of the detailed one get coarse. */
-vec4 layer(sampler2D soft, sampler2D detailed, vec2 at, vec2 ends, float sharpness) {
-  vec2 uv = vec2(at.x / ALL_ROUND, (at.y - ends.x) / (ends.y - ends.x));
-  vec4 blurred = texture2D(soft, uv);
-  if (uSharpness <= 0.0) return blurred;
-  return mix(blurred, texture2D(detailed, uv, (1.0 - sharpness) * 3.0), smoothstep(0.0, 0.3, sharpness));
-}
-vec3 shown(vec3 seen) { return seen * 1.1 / (1.0 + 0.26 * max(seen.r, max(seen.g, seen.b))); }
 
 void main() {
   float side = vHole.w;

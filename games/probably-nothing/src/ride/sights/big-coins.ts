@@ -4,7 +4,7 @@ import { smoothstep } from "../../engine/math.ts";
 import type { Person } from "../rooms/people.ts";
 import { board, Label, put, Workbench } from "../../world/workshop.ts";
 import { coin } from "./coins.ts";
-import { type At, BROWN_WOOD, COATS, HONEY_WOOD, lay, scene } from "./scene.ts";
+import { type At, COATS, lay, scene } from "./scene.ts";
 import { cutTorus } from "./shapes.ts";
 import { comesRound } from "./sight.ts";
 
@@ -36,16 +36,17 @@ export const bigCoins = scene({
     const part = time % EVERY;
     const again = smoothstep(EVERY - 0.4, EVERY - 0.05, part);
     const [at, high] = [RACK.wide / 4, RACK.shelf + 0.05 + RADIUS];
-    // The one further from the line has done it already, and looks on.
+    // The one further from the line has done it already, and keeps watch.
     lay(right, [side * at, high, -0.44]);
     lay(ben, [side * at, RACK.high - 0.05, -0.2], { lean: Math.sin(time * 1.6) * 0.04 });
     const puts = smoothstep(0.7, 1.6, part);
     const hangs = smoothstep(2, 2.6, part);
     const held: At = [-side * 0.5, 0.86, 0.78];
     lay(left, [held[0] + (-side * at - held[0]) * puts, held[1] + (high - held[1]) * puts + Math.sin(puts * Math.PI) * 0.1, held[2] + (-0.44 - held[2]) * puts], { turn: (1 - puts) * -side * 0.2 }, 1 - again);
-    const giver: Person = { x: -side * 0.52, z: 0.42 - puts * 0.08, size: 1.3, turn: side * (0.15 + puts * 2.6 - hangs * 0.1) * (1 - again), tilt: puts * (1 - hangs) * 0.05, stretch: Math.sin(hangs * Math.PI) * 0.07, color: COATS.teal, wood: HONEY_WOOD, arms: [{ fore: 1.25 + Math.sin(hangs * Math.PI) * 1.1, out: -0.1 }, { fore: 1.25 + Math.sin(hangs * Math.PI) * 1.1, out: -0.1 }] };
-    const other: Person = { x: side * 0.68, z: 0.4, size: 1.25, turn: -side * 0.55, looks: -side * 0.35, nods: 0.04 + Math.sin(smoothstep(2.6, 3.4, part) * Math.PI * 2) ** 2 * 0.2, color: COATS.red, wood: BROWN_WOOD, arms: [{ out: 0.12 }, { out: 0.12 }] };
-    for (const person of [giver, other]) stage.person(person);
+    const giver: Person = { x: -side * 0.52, z: 0.42 - puts * 0.08, size: 1.3, turn: side * (0.15 + puts * 2.6 - hangs * 0.1) * (1 - again), tilt: puts * (1 - hangs) * 0.05, stretch: Math.sin(hangs * Math.PI) * 0.07, color: COATS.teal, arms: [{ fore: 1.25 + Math.sin(hangs * Math.PI) * 1.1, out: -0.1 }, { fore: 1.25 + Math.sin(hangs * Math.PI) * 1.1, out: -0.1 }] };
+    const guard: Person = { x: side * 0.68, z: 0.4, size: 1.25, turn: -side * 0.55, looks: -side * 0.35, nods: 0.04 + Math.sin(smoothstep(2.6, 3.4, part) * Math.PI * 2) ** 2 * 0.2, color: COATS.red, arms: [{ out: 0.12 }, { out: 0.12 }] };
+    stage.person(giver);
+    stage.person(guard, "guard");
     lay(mia, [-side * at, RACK.high - 0.05, -0.2], { lean: Math.sin(time * 1.6) * 0.04 + (1 - hangs) * 0.5 }, hangs * (1 - again));
   },
   sounds: (audio, before, time) => {

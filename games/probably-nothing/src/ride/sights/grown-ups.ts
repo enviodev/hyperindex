@@ -1,68 +1,34 @@
 import * as THREE from "three";
 import { clamp, smoothstep } from "../../engine/math.ts";
 import { board, PAINT, plain, put, turned, Workbench } from "../../world/workshop.ts";
-import { colors, People } from "../rooms/people.ts";
 import { coin } from "./coins.ts";
+import { COATS, lay, scene } from "./scene.ts";
 import { ball, smallRobot } from "./shapes.ts";
 import { comesRound, Sight, type SightHost, type Spot, sway } from "./sight.ts";
 
-// The second half of the ride of today: whoever wears a bowler has come to stay, and is serious about it.
+// The second half of the ride of today: they have come to stay, and are serious about it.
 
-const SUITS = colors(["#9db4ff", "#c9a6f5", "#8fd6dc", "#f7a8c4"]);
-const FACES = colors(["#ffe2bd", "#ffd0a0", "#fff6e6", "#fbd3a8"]);
-const BOWLER = new THREE.Color("#a67fc8");
-
-/** The people of a sight, who all wear the same hat. */
-abstract class GrownUps extends Sight {
-  protected readonly people: People;
-  protected constructor(host: SightHost, spot: Spot, people: People) {
-    super(host, spot);
-    this.people = people;
-    this.group.add(people.group);
-  }
-  protected static gather(host: SightHost): Promise<People> {
-    return People.load(["bowler"], { isPlain: host.services.gfx.quality === "low" });
-  }
-  protected person(i: number, where: Omit<Parameters<People["draw"]>[0], "color" | "wood">): void {
-    this.people.wear("bowler", this.people.draw({ ...where, color: SUITS[i % SUITS.length]!, wood: FACES[i % FACES.length]! }), BOWLER);
-  }
-  override dispose(): void {
-    // What people are made of is everybody's.
-    this.people.group.removeFromParent();
-    this.people.dispose();
-    super.dispose();
-  }
-}
-
-/** The coin that had a nightcap has a bowler now, and a box with a cushion. One gentleman bows to it, again and again. */
-export class NicerBox extends GrownUps {
-  protected readonly still = 2.2;
-  private readonly lid: THREE.Group;
-  private readonly coin: THREE.Group;
-  private readonly side: number;
-  static async load(host: SightHost, spot: Spot): Promise<Sight> {
-    const [people, box, lid, prized, hat] = await Promise.all([GrownUps.gather(host), jewelBox(), jewelLid(), coin("bitcoin", 0.3), bowlerForACoin()]);
-    return new NicerBox(host, spot, people, { box, lid, prized, hat });
-  }
-  private constructor(host: SightHost, spot: Spot, people: People, { box, lid, prized, hat }: Record<"box" | "lid" | "prized" | "hat", THREE.Group>) {
-    super(host, { ...spot, x: 1.75, turn: 0.3 }, people);
+/** The coin that had a nightcap has a bowler now, and a box with a cushion. Somebody from an office bows to it, again and again. */
+export const nicerBox = scene({
+  still: 2.2,
+  size: 1,
+  looksAt: 1.2,
+  make: async () => {
+    const [box, lid, prized, hat] = await Promise.all([jewelBox(), jewelLid(), coin("bitcoin", 0.3), bowlerForACoin()]);
     hat.position.y = 0.255;
     prized.add(hat);
-    lid.position.set(0, 0.98, -0.3);
-    [this.lid, this.coin, this.side] = [lid, prized, spot.side];
-    this.show(box, lid, prized);
-  }
-  protected pose(time: number): void {
-    this.lid.rotation.x = -1.15 - sway(time, 5) * 0.08;
-    this.coin.position.set(0, 1.27, 0.02);
+    return { box, lid, prized };
+  },
+  pose(stage, { box, lid, prized }, time) {
+    const { side } = stage;
+    lay(box, [0, 0, 0]);
+    lay(lid, [0, 0.98, -0.3], { tilt: -1.15 - sway(time, 5) * 0.08 });
     // It lets itself be looked at from both sides.
-    this.coin.rotation.set(-0.1, Math.sin(time * 1.1) * 0.45, 0);
-    this.people.begin();
+    lay(prized, [0, 1.27, 0.02], { tilt: -0.1, turn: Math.sin(time * 1.1) * 0.45 });
     const bows = sway(time, 3.4) ** 2;
-    this.person(0, { x: -this.side * 0.72, z: 0.42, size: 1.1, turn: this.side * 1.6, tilt: bows * 0.5, looks: -this.side * 0.5 * (1 - bows), nods: bows * 0.25 });
-    this.people.end();
-  }
-}
+    stage.person({ x: -side * 0.72, z: 0.42, size: 1.1, turn: side * 1.6, tilt: bows * 0.5, looks: -side * 0.5 * (1 - bows), nods: bows * 0.25, arms: [{ out: 0.35 }, { out: 0.35 }], color: COATS.navy }, "officeWorker", side > 0 ? -1 : 1);
+  },
+});
 function jewelBox(): Promise<THREE.Group> {
   const bench = new Workbench("nicer box");
   bench.add("paint", put(turned(0.2, 0.34, 0.5, 24, 0.05), 0, 0.27, 0), PAINT.cream, 0).add("paint", put(turned(0.4, 0.4, 0.08, 28, 0.03), 0, 0.05, 0), "#7a5a92", 0);

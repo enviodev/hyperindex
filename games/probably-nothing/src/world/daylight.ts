@@ -6,6 +6,7 @@ import { belongsOutside } from "../engine/raytrace-surface.ts";
 import { approach, clamp, lerp, Random, smoothstep } from "../engine/math.ts";
 import { between, type DaylightChapter, frozen, type Hour, type HourId, HOURS, lightWay, type Moment, momentAt, momentOf, PASSAGES, VIEWS } from "./daylight-hours.ts";
 import { NEAR_HOLES, OUTSIDE_FRAGMENT, OUTSIDE_VERTEX, SHAFT_FRAGMENT, SHAFT_VERTEX, SUNLIGHT_FRAGMENT, SUNLIGHT_VERTEX } from "./daylight-shaders.ts";
+import { ForestAllRound } from "./forest-all-round.ts";
 import { ForestForeground } from "./forest-models.ts";
 import { HALL_LENGTH } from "./hall-light.ts";
 import type { Opening } from "./hall-plan.ts";
@@ -21,6 +22,8 @@ export type Gap = Omit<Opening, "side"> & {
   bars?: readonly [standing: number, lying: number];
   /** The roof round it is not flat, so what is behind the hole has to stay close to it, or it hangs out from under the roof. */
   isInTent?: true;
+  /** There is no wall round it any more: it is only where light comes from. */
+  hasNoWall?: true;
 };
 /** Where light lands. It is thrown back from there, in the colour of whatever is there. */
 export interface Splash {
@@ -80,6 +83,9 @@ export const daylightUniforms = {
   /** What the leaves outside leave of the sun, and how long they have been moving. */
   uLeafShadow: picture(),
   uLeafTime: { value: 0 },
+  /** The way to the sun in the world, for whatever stands before it, and what is far off in the wood fades into. */
+  uSunFrom: { value: new THREE.Vector3(0, 1, 0) },
+  uForestAir: { value: new THREE.Color() },
   uSunShadow: picture(),
   uSunMatrix: { value: new THREE.Matrix4() },
   uHasSunShadow: { value: 0 },
@@ -182,6 +188,8 @@ const ROOMY = 5;
 const FROM_THE_WOOD = { color: new THREE.Color("#dbe58c"), spill: 0.55, thrown: 9 };
 /** How far the sun shows in what is outside while a cloud goes by. */
 const DIMMED = 0.45;
+/** What a giant takes of it that stands before the sun. The sky is still there on all sides of it. */
+const SHADED = { sun: 0.88, sky: 0.45 };
 /**
  * The light of the world outside: a wood that stands close behind every hole in the
  * walls, and the sun or the moon that shines in through them, onto the floor, the shelves and the dust.
@@ -193,6 +201,8 @@ export class Daylight {
   readonly sun = new THREE.DirectionalLight("#fff", 0);
   /** Where the sun stands, in degrees to the right of straight ahead, for a window that its hour has it miss. */
   sunSide: number | null = null;
+  /** 0 to 1: how much of the light something enormous stands in. */
+  shade = 0;
   private readonly fill = new THREE.HemisphereLight("#fff", "#fff", 0);
   private readonly noise = noiseTexture();
   private readonly shaftUniforms = { ...daylightUniforms, uNoise: { value: this.noise }, uTime: { value: 0 }, uHaze: { value: 1 }, uNear: { value: 1 }, uEye: { value: new THREE.Vector3() } };
@@ -201,7 +211,7 @@ export class Daylight {
     ...lineUniforms,
     ...{ uFar: picture(), uTrunks: picture(), uUnder: picture(), uFarSharp: picture(), uTrunksSharp: picture(), uUnderSharp: picture(), uSharpness: { value: 0 }, uHouseLamp: { value: 0 }, uTint: { value: new THREE.Color() } },
     ...{ uContrast: { value: 1 }, uColor: { value: 1 }, uGlow: { value: 0 }, uGain: { value: new THREE.Color() }, uGlowColor: { value: new THREE.Color() } },
-    ...{ uSunWay: { value: sunWay }, uTime: daylightUniforms.uLeafTime },
+    ...{ uSunWay: { value: sunWay }, uTime: daylightUniforms.uLeafTime, uSunFrom: daylightUniforms.uSunFrom, uForestAir: daylightUniforms.uForestAir, uLeafShadow: daylightUniforms.uLeafShadow },
   };
   private readonly outside = panels(this.viewUniforms);
   private readonly shafts: Shafts;
@@ -357,7 +367,9 @@ export class Daylight {
     // The clouds take their time, and the sun is out for most of it.
     const time = shaftUniforms.uTime.value;
     const cloud = this.gfx.reducedMotion ? 0 : now.clouds * smoothstep(0.1, 0.9, Math.sin(time * 0.23) * 0.7 + Math.sin(time * 0.141 + 2) * 0.5);
-    now.power *= 1 - cloud;
+    now.power *= (1 - cloud) * (1 - SHADED.sun * this.shade);
+    now.skyPower *= 1 - SHADED.sky * this.shade;
+    now.fill *= 1 - SHADED.sky * this.shade;
     // What is outside gets darker with it.
     now.tint.multiplyScalar(1 - DIMMED * cloud);
     // Whoever looks out looks past the dust.
@@ -395,6 +407,7 @@ export class Daylight {
     uniforms.uContrast.value = lerp(from.contrast, to.contrast, now.mix);
     uniforms.uColor.value = lerp(from.color, to.color, now.mix);
     uniforms.uHouseLamp.value = now.houseLamp * now.lampLevel;
+    airOf(daylightUniforms.uForestAir.value, uniforms.uGain.value, now.tint, uniforms.uContrast.value);
   }
 
   /**
@@ -409,6 +422,7 @@ export class Daylight {
     this.lastHeading = heading;
     this.lag = approach(SLACK * Math.tanh((this.lag - turned) / SLACK), 0, 0.12, dt);
     lightWay({ side: (this.sunSide ?? this.now.side) + THREE.MathUtils.radToDeg(this.lag), height: this.now.height }, sunWay).applyQuaternion(turn);
+    daylightUniforms.uSunFrom.value.copy(sunWay).negate();
   }
 
   /** The wood stands behind every hole. */
@@ -417,8 +431,8 @@ export class Daylight {
     const { geometry } = this.outside;
     const [holes, sizes] = [geometry.getAttribute("aHole"), geometry.getAttribute("aSize")];
     let count = 0;
-    for (const { side, x, y, z: at, width, height, isInTent } of this.openings) {
-      if (at > z + BEHIND || at < z - AHEAD || count === MOST_PANELS) continue;
+    for (const { side, x, y, z: at, width, height, isInTent, hasNoWall } of this.openings) {
+      if (hasNoWall || at > z + BEHIND || at < z - AHEAD || count === MOST_PANELS) continue;
       holes.setXYZW(count, x, y, at, sideInShader(side));
       sizes.setXYZ(count++, width / 2, height / 2, isInTent ? IN_TENT : 1);
     }
@@ -559,6 +573,13 @@ export class Daylight {
     }
   }
 
+  /** The same wood with no wall before it, for when there are no halls any more. It is out of sight until somebody shows it. */
+  forestAllRound(): ForestAllRound {
+    const isDetailed = this.gfx.quality !== "low" && this.showsWood;
+    if (isDetailed && !this.asksForDetail) void this.loadDetail();
+    return new ForestAllRound(this.viewUniforms, isDetailed);
+  }
+
   dispose(): void {
     for (const shafts of [this.shafts, this.shaftsAroundEye, this.sunlight]) shafts.dispose();
     this.isDisposed = true;
@@ -573,7 +594,12 @@ export class Daylight {
 }
 
 /** Nothing grows where it would hang out from under the roof of a tent. */
-const plantable = (openings: readonly Gap[]) => openings.filter(({ isInTent }) => !isInTent);
+const plantable = (openings: readonly Gap[]) => openings.filter(({ isInTent, hasNoWall }) => !isInTent && !hasNoWall);
+/** Haze of a sunny afternoon, in whatever hour it is. */
+const HAZE = new THREE.Color("#cbd4b2");
+function airOf(into: THREE.Color, gain: THREE.Color, tint: THREE.Color, contrast: number): void {
+  for (const part of ["r", "g", "b"] as const) into[part] = (HAZE[part] / 0.18) ** contrast * 0.18 * gain[part] * tint[part];
+}
 const isChapter = (time: DaylightChapter | HourId): time is DaylightChapter => time in PASSAGES;
 function picture(): { value: THREE.Texture | null } {
   return { value: null };

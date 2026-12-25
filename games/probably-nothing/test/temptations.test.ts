@@ -8,6 +8,8 @@ import { loadTemptation } from "../src/play/temptations/index.ts";
 import type { Ride } from "../src/ride/ride.ts";
 import type { Line, RideLines } from "../src/story/script.ts";
 import { TEMPTED } from "../src/story/collapse-lines.ts";
+import { daylightUniforms } from "../src/world/daylight.ts";
+import { ForestAllRound } from "../src/world/forest-all-round.ts";
 import { HALL_LENGTH } from "../src/world/hall-light.ts";
 import { paperOnly } from "./paper-only.ts";
 
@@ -40,7 +42,7 @@ async function rideOf(look: "merge" | "letters" | "kitties" | "defi" | "head" | 
     scene: new THREE.Scene(), z: -(hall - 3) * HALL_LENGTH, fast: false, brakes: new Map<string, number>(), glanceAt: null, borrowedLights: [light(), light()], quests: { stopAt: null },
     hands: { held: null, claimed: null, stir: () => told.push({ stirs: ahead() }), add: (grip: Hands["held"]) => grips.push(grip) },
     services: { audio: silent, talk, gfx: { reducedMotion: false, camera: { aspect: 16 / 9 }, addShake() {}, dip() {}, fadeTo: async () => {} }, save: { data: { cards: owned } } },
-    daylight: { setOpenings() {} }, told: { add: (offer: RideLines) => offers.push(offer) },
+    daylight: { setOpenings() {}, shade: 0, sunSide: null, forestAllRound: () => new ForestAllRound({ ...daylightUniforms }, false) }, told: { add: (offer: RideLines) => offers.push(offer) },
     tunnel: { falls: null, openings: [], makeEverySignSay() {} }, camera: new THREE.PerspectiveCamera(), cart: { body: new THREE.Group(), tip: { forward: 0, left: 0 }, wagon: { lamp, wheels: [new THREE.Group(), new THREE.Group()] } },
     onFalling: (card: CardId) => seen.falling.push(card), onCollapse: (card: CardId) => seen.down.push(card),
   };

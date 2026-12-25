@@ -4,7 +4,7 @@ import { board, Label, plain, put, turned, Workbench } from "../../world/worksho
 import type { Person } from "../rooms/people.ts";
 import { coin } from "./coins.ts";
 import { counter, HATCH } from "./counter.ts";
-import { COATS, CREAM_WOOD, lay, scene } from "./scene.ts";
+import { COATS, lay, scene } from "./scene.ts";
 import { ball } from "./shapes.ts";
 import { comesRound } from "./sight.ts";
 
@@ -37,10 +37,10 @@ const slippers = (): Promise<THREE.Group> => {
   return bench.glue();
 };
 /** The same coat in both halls, and the same slippers. */
-const AT_HOME = { size: 1.42, color: COATS.lilac, wood: CREAM_WOOD };
+const AT_HOME = { size: 1.42, color: COATS.lilac };
 
 const FALLS = { every: 1.5, lands: 0.55 };
-/** He opens his front door, and there they are. One more comes down the hill of them. */
+/** Somebody opens the front door, and there they are. One more comes down the hill of them. */
 export const halfTheDogs = scene({
   still: 1,
   make: async () => {
@@ -60,9 +60,9 @@ export const halfTheDogs = scene({
     const rolls = clamp((part - FALLS.lands) / (FALLS.every - FALLS.lands), 0, 1);
     lay(one, [0.1 + rolls * 0.5, 0.92 + (1 - falls ** 2) * 1.5 - rolls ** 1.3 * 0.8, 0.42 + rolls * 0.75], { lean: -rolls * 6 - falls }, 1.35);
     const starts = Math.sin(clamp((part - FALLS.lands) / 0.4, 0, 1) * Math.PI);
-    const man: Person = { ...AT_HOME, x: 0, y: 0.42 + starts * 0.04, z: -0.72, nods: 0.32, looks: Math.sin(time * 1.4) * 0.35, arms: [{ out: 0.6 + starts * 0.7, fore: 0.5 }, { out: 0.6 + starts * 0.7, fore: 0.5 }] };
-    stage.person(man);
-    stage.pin(feet, man, [0, 0, 0]);
+    const owner: Person = { ...AT_HOME, x: 0, y: 0.42 + starts * 0.04, z: -0.72, nods: 0.32, looks: Math.sin(time * 1.4) * 0.35, arms: [{ out: 0.6 + starts * 0.7, fore: 0.5 }, { out: 0.6 + starts * 0.7, fore: 0.5 }] };
+    stage.person(owner);
+    stage.pin(feet, owner, [0, 0, 0]);
   },
   sounds(audio, before, time) {
     if (comesRound(before, time, FALLS.lands, FALLS.every)) audio.pop(1.4, 0.45);
@@ -70,7 +70,7 @@ export const halfTheDogs = scene({
 });
 
 const TIPS = { every: 5.4, up: 0.5, over: 1.4, gives: 2, given: 2.7, back: 4.4 };
-/** He tips them in, and bottles of air for people who can't breathe come out of the other end. */
+/** They are tipped in, and bottles of air for people who can't breathe come out of the other end. */
 export const forHospitals = scene({
   still: 3.2,
   make: async () => {
@@ -95,9 +95,9 @@ export const forHospitals = scene({
     if (part > TIPS.back + 0.7) lay(load, [0.02, 0.38, 0.13], {}, smoothstep(TIPS.back + 0.7, TIPS.every, part));
     const gives = smoothstep(TIPS.gives, TIPS.given, part);
     lay(air, [0.44, HATCH.hole.bottom + 0.02, -0.66 + gives * 0.3], { lean: Math.sin(clamp((part - TIPS.given) / 0.6, 0, 1) * Math.PI * 3) * 0.08 * (1 - clamp((part - TIPS.given) / 0.6, 0, 1)) }, gives * (1 - smoothstep(TIPS.every - 0.4, TIPS.every, part)));
-    const man: Person = { ...AT_HOME, x: -0.52, z: 0.5, turn: 2.05, tilt: tips * 0.12, looks: -0.7 * gives, nods: 0.1, arms: [{ out: 0.05, fore: 0.7 + tips * 0.9 }, { out: 0.05, fore: 0.7 + tips * 0.9 }] };
-    stage.person(man);
-    stage.pin(feet, man, [0, 0, 0]);
+    const owner: Person = { ...AT_HOME, x: -0.52, z: 0.5, turn: 2.05, tilt: tips * 0.12, looks: -0.7 * gives, nods: 0.1, arms: [{ out: 0.05, fore: 0.7 + tips * 0.9 }, { out: 0.05, fore: 0.7 + tips * 0.9 }] };
+    stage.person(owner);
+    stage.pin(feet, owner, [0, 0, 0]);
   },
   sounds(audio, before, time) {
     if (comesRound(before, time, TIPS.over, TIPS.every)) audio.plate();

@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { FONTS } from "../../engine/text.ts";
-import { board, cord, Label, PAINT, put, turned, Workbench } from "../../world/workshop.ts";
+import { pencil } from "../../life/worn.ts";
+import { board, cord, Label, PAINT, put, Workbench } from "../../world/workshop.ts";
 
 /** One page, in metres, and how far a line is from the one above it. */
 const PAGE = { wide: 0.72, high: 0.98, above: 0.62 };
@@ -53,9 +54,4 @@ export class Written {
   }
 }
 /** Nearly a metre long, with its point at the origin and its rubber up. */
-export function bigPencil(color: string = PAINT.yellow): Promise<THREE.Group> {
-  const bench = new Workbench(`big pencil ${color}`);
-  bench.add("gloss", put(turned(0.018, 0.002, 0.05, 6, 0.0005), 0, 0.025, 0), "#3d3a52").add("wood", put(turned(0.05, 0.018, 0.1, 6, 0.002), 0, 0.1, 0));
-  bench.add("gloss", put(turned(0.05, 0.05, 0.55, 6, 0.004), 0, 0.425, 0), color).add("gloss", put(turned(0.054, 0.054, 0.06, 16, 0.006), 0, 0.73, 0), "#c9d3df");
-  return bench.add("gloss", put(turned(0.048, 0.05, 0.08, 16, 0.02), 0, 0.8, 0), "#f0909c").glue();
-}
+export const bigPencil = (color: string = PAINT.yellow): Promise<THREE.Group> => pencil(new Workbench(`big pencil ${color}`), color).glue();

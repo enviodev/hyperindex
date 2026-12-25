@@ -1,7 +1,8 @@
 import type { Gap } from "../../world/daylight.ts";
 import type { Piece } from "../../world/tunnel.ts";
 import type { CardId } from "../cards.ts";
-import { holdingLid, holdingPigeon, throughHole } from "./held.ts";
+import { holding, holdingPigeon, pinching, reaching } from "./held.ts";
+import type { GiantPoses } from "./the-giant.ts";
 
 // Who breaks the railway, and how: one entry an ending, and only data. `Smash` plays it.
 // All seconds are those of the machine, counted from the second wrong go. All metres are from the
@@ -9,22 +10,24 @@ import { holdingLid, holdingPigeon, throughHole } from "./held.ts";
 // way round than in the scene.
 
 /** What can come, and how each may be held. The first pose is how it is made. */
-export interface Poses {
+/** `foot`, `head` and the four hands are of the giant in `the-giant.ts`. `leg`, `hand`, `otherHand`, `roomHand` and `mendedHand` are of the one before it, and go with the last ending that brings them. */
+export interface Poses extends GiantPoses {
   leg: "stands" | "hangs" | "squashed" | "toeOut" | "toeCurled";
   hand: HandPose;
   /** The left one, for whatever takes two. */
   otherHand: HandPose;
-  finger: "straight" | "bent";
+  /** The right one again, as small as it is in the room. */
+  roomHand: HandPose;
+  /** The left one there. It has rubbed out its own thumb, and been drawn a blue one. */
+  mendedHand: "whole" | "noThumb" | "drawn" | "thumbUp";
   /** Nothing in it moves, because nothing can. Things only happen to it. */
   pigeon: "stands" | "stamped" | "wearsCap";
   ball: "round";
   magnet: "hangs";
   scoop: "level" | "tippedABit" | "tippedHalf" | "tipped";
-  lid: "loose" | "taped" | "holed";
-  /** It has been through something, and is as sharp as before. */
-  pencil: "whole";
-  /** Rubbed once and then again, until it is so thin that a finger comes through. The last two are what becomes of the lamp. */
-  paper: "whole" | "rubbed" | "thin" | "bulges" | "torn" | "plinks" | "empty";
+  eraser: "whole";
+  crayon: "whole";
+  removalBox: "open" | "shut" | "taped";
   /** Ten skittles. From one to the other, each goes its whole way. */
   pins: "stand" | "struck";
 }
@@ -70,12 +73,12 @@ export interface Hit {
   /** 0 to 1: how far the view goes down and back, once. */
   dip?: number;
   puffs?: number;
-  /** A hole for the sun, and the seconds that it takes to open. Its z is from the wagon too. */
+  /** A hole for the sun, and the seconds that it takes to open. Its z is from the wagon too. Once the halls have gone it is only light. */
   hole?: { gap: Omit<Gap, "hall">; seconds: number };
 }
 
-/** Each is a sound of `GameAudio` by the same name. The first six are made for this. */
-export type SoundId = "stomp" | "roll" | "tear" | "tape" | "humThroughWall" | "beep" | "bell" | "boing" | "clunk" | "creak" | "meow" | "pop" | "ratchet" | "rattle" | "ring" | "scrape" | "squeak" | "thump" | "tock" | "toot";
+/** Each is a sound of `GameAudio` by the same name. The first nine are made for this. For a step, `volume` is how near it is; for a creak of the giant, 1.6 seconds are one over `pitch`. */
+export type SoundId = "giantStep" | "giantBreath" | "giantCreak" | "stomp" | "roll" | "tear" | "tape" | "humThroughWall" | "beep" | "bell" | "boing" | "clunk" | "creak" | "meow" | "pop" | "ratchet" | "rattle" | "ring" | "scrape" | "squeak" | "thump" | "tock" | "toot";
 
 export interface SmashEntry {
   /** Made before the ride starts, out of sight. */
@@ -89,6 +92,10 @@ export interface SmashEntry {
   sounds: readonly { at: number; plays: SoundId; volume?: number; pitch?: number }[];
   /** What the driver turns to, from then on. */
   looks: readonly { at: number; to: readonly [x: number, y: number, z: number] }[];
+  /** When the giant stands before the sun. Its shade is there before it is, takes `SHADE.comes` seconds, and goes away with it. */
+  shade?: { from: number; until?: number };
+  /** Degrees to the right of straight ahead at which the sun stands once the halls have gone, for whoever comes to stand before it. It is where it was all along, if left out. */
+  sunSide?: number;
   /** For whoever wants no motion: four moments of the same smash. */
   pictures: readonly [sign: number, arrival: number, after: number, last: number];
   /** Metres from the rails down to the floor of the room, for whatever has further to fall. */
@@ -286,58 +293,108 @@ const DOORMAN: SmashEntry = {
   over: 11,
 };
 
-/** The middle of the paper, at the height of the eyes of whoever sits in the room. */
-const WORN: Place = { x: 0.24, y: 1.42, z: 1.95 };
-/** Somebody has rubbed so much that they come through. All that they find is half a lamp. */
-const RUBBER: SmashEntry = {
-  brings: ["paper", "finger"],
-  // Behind the wall, before the wall goes.
-  begins: 3.6,
-  beginsAgain: 3.4,
-  moves: {
-    paper: [
-      { at: 3.6, to: WORN, ease: "drift", pose: "whole" },
-      { at: 4.95, to: WORN, ease: "drift" },
-      { at: 5.35, to: WORN, ease: "drift", pose: "rubbed" },
-      { at: 5.6, to: WORN, ease: "drift" },
-      { at: 6, to: WORN, ease: "drift", pose: "thin" },
-      { at: 6.2, to: WORN, ease: "drift" },
-      { at: 6.62, to: WORN, ease: "drift", pose: "bulges" },
-      { at: 6.76, to: WORN, ease: "quick", pose: "torn" },
-      { at: 8.42, to: WORN, ease: "drift" },
-      { at: 8.54, to: WORN, ease: "quick", pose: "plinks" },
-      { at: 9.3, to: WORN, ease: "heavy", pose: "empty" },
-    ],
-    finger: [
-      { at: 6.2, to: throughHole(WORN, -0.4), ease: "drift", pose: "straight" },
-      { at: 6.62, to: throughHole(WORN, 0.1), ease: "drift" },
-      { at: 6.84, to: throughHole(WORN, 1.05, { tilt: -0.3, turn: 0.35 }), ease: "quick" },
-      // It feels about, as one does under a bed.
-      { at: 7.12, to: throughHole(WORN, 1.05, { tilt: -0.1, turn: 0.5 }), ease: "drift", pose: "bent" },
-      { at: 7.42, to: throughHole(WORN, 1.05, { tilt: -0.3, turn: 0.2 }), ease: "drift", pose: "straight" },
-      { at: 7.72, to: throughHole(WORN, 1, { turn: -0.2 }), ease: "drift", pose: "bent" },
-      { at: 8.12, to: throughHole(WORN, 1.15, { tilt: -0.1, turn: -0.75 }), ease: "drift", pose: "straight" },
-      { at: 8.44, to: throughHole(WORN, 1.3, { tilt: -0.24, turn: -0.92 }), ease: "heavy" },
-      { at: 8.95, to: throughHole(WORN, 1.3, { tilt: -0.24, turn: -0.92 }), ease: "drift" },
-      { at: 9.2, to: throughHole(WORN, -3.4), ease: "quick" },
-    ],
-  },
-  hits: [],
-  sounds: [
-    { at: 4.98, plays: "scrape", volume: 0.8 },
-    { at: 5.62, plays: "scrape" },
-    { at: 6.3, plays: "creak", volume: 0.5, pitch: 1.6 },
-    { at: 6.62, plays: "tear" },
-    { at: 7.12, plays: "squeak", volume: 0.35, pitch: 0.9 },
-    { at: 7.72, plays: "squeak", volume: 0.35, pitch: 0.75 },
-    { at: 8.44, plays: "bell", volume: 0.7 },
-    { at: 9.02, plays: "pop", volume: 0.7, pitch: 0.8 },
-    { at: 9.5, plays: "tock", volume: 0.6 },
-  ],
-  looks: [{ at: 3.6, to: [0, 1.45, 3] }],
-  pictures: [6.05, 7, 8.7, 9.9],
-  over: 10.2,
+/** How large `roomHand` and `mendedHand` are: see `IN_ROOM` in `giant.ts`. */
+const HAND = 0.28;
+/** Metres from the wagon there would be to the paper, which is right before whatever stands on the desk. */
+export const PAPER_AT = 0.7;
+export interface Stroke {
+  y: number;
+  from: number;
+  to: number;
+  starts: number;
+  ends: number;
+}
+/** One after the other, there and back. An upright picture is narrow and has more of them. */
+export const STROKES: { readonly wide: readonly Stroke[]; readonly tall: readonly Stroke[] } = {
+  wide: [{ y: 1.86, from: 1.3, to: -1.45, starts: 0.7, ends: 1.55 }, { y: 1.33, from: -1.45, to: 1.4, starts: 1.72, ends: 2.6 }, { y: 0.8, from: 1.4, to: -1.45, starts: 2.77, ends: 3.7 }],
+  tall: [2.6, 2.09, 1.58, 1.07, 0.56, 0.05].map((y, i) => ({ y, from: i % 2 ? -0.85 : 0.85, to: i % 2 ? 0.85 : -0.85, starts: 0.7 + i * 0.52, ends: 1.1 + i * 0.52 })),
 };
+/** The hand is laid on the paper to hold it still. Then it is in the way. */
+export const SLIP = { laid: 4.05, rubs: 5.05, seen: 5.55, lifts: 6.35, lets: 6.6, draws: 7.35, drawn: 8.35, up: 9.2 } as const;
+const [FROM_THE_RIGHT, FROM_BELOW, FROM_THE_LEFT] = [reaching([0.66, 0.75, -0.12], [0, 0.1, 1]), reaching([-0.35, -0.93, 0.05], [0, 0.1, 1]), reaching([-1, -0.25, 0.1], [0, 0, -1])];
+const LAID: Place = { x: -0.62, y: 1.02, z: 0.64, ...FROM_BELOW };
+const THUMB_IS = { x: -0.2, y: 1.22 };
+const PROUD = { x: 0.62, y: 1.5, z: 0.6, lean: 1.1 };
+const rubbing = (strokes: readonly Stroke[]): readonly Move<"eraser">[] => [
+  { at: 0.3, to: { x: 1.7, y: 3, z: 0.5, lean: 0.8 }, ease: "drift" },
+  ...strokes.flatMap(({ y, from, to, starts, ends }): Move<"eraser">[] => [
+    { at: starts, to: { x: from, y, z: PAPER_AT, lean: 1.32 }, ease: "drift" },
+    { at: ends, to: { x: to, y, z: PAPER_AT, lean: 1.45 }, ease: "drift" },
+  ]),
+  { at: 4.2, to: PROUD, ease: "drift" },
+  // There is one more spot.
+  { at: 4.6, to: PROUD, ease: "drift" },
+  { at: SLIP.rubs, to: { ...THUMB_IS, x: THUMB_IS.x - 0.02, z: 0.55, lean: 0.75 }, ease: "drift" },
+  { at: 5.2, to: { x: THUMB_IS.x + 0.12, y: THUMB_IS.y + 0.1, z: 0.55, lean: 0.75 }, ease: "drift" },
+  { at: 5.32, to: { ...THUMB_IS, z: 0.55, lean: 0.75 }, ease: "drift" },
+  { at: SLIP.seen + 0.2, to: PROUD, ease: "quick" },
+  // Nobody moves at all.
+  { at: SLIP.lets, to: PROUD, ease: "drift" },
+];
+/** Above the middle of the rubber: whoever holds it doesn't cover it. */
+const [HELD_BY, CRAYON_BY] = [[0.2, 0.1, 0.1], [0, 0.5, 0]] as const;
+const scribbles: readonly Move<"crayon">[] = [
+  { at: 6.95, to: { x: 1.7, y: 2.7, z: 0.4, tilt: 0.5, lean: -0.7 }, ease: "drift" },
+  ...[[-0.3, 1.1], [-0.12, 1.32], [-0.28, 1.2], [-0.04, 1.36], [-0.2, 1.14], [-0.02, 1.3]].map(([x, y], i): Move<"crayon"> => ({ at: SLIP.draws + i * 0.2, to: { x: x!, y: y!, z: 0.53, tilt: 0.5, lean: -0.7 }, ease: "drift" })),
+  { at: 8.85, to: { x: 1.7, y: 2.7, z: 0.4, tilt: 0.5, lean: -0.7 }, ease: "heavy" },
+];
+function rubber(strokes: readonly Stroke[]): SmashEntry {
+  const eraser = rubbing(strokes);
+  const last = eraser.at(-1)!;
+  const holds = holding(eraser, HELD_BY, FROM_THE_RIGHT, HAND);
+  const draws = holding(scribbles, CRAYON_BY, FROM_THE_RIGHT, HAND);
+  return {
+    brings: ["eraser", "roomHand", "mendedHand", "crayon"],
+    begins: 0.3,
+    beginsAgain: 3.4,
+    moves: {
+      eraser: [...eraser, { at: SLIP.lets + 0.55, to: { ...last.to, y: -2.2, lean: 2.6 }, ease: "heavy" }],
+      roomHand: [
+        ...holds.map((move) => ({ ...move, pose: "pinches" as const })),
+        { at: SLIP.lets + 0.12, to: holds.at(-1)!.to, ease: "quick", pose: "open" },
+        { at: 6.94, to: { ...draws[0]!.to }, ease: "heavy" },
+        ...draws.map((move) => ({ ...move, pose: "pinches" as const })),
+      ],
+      crayon: scribbles,
+      mendedHand: [
+        { at: 3.45, to: { ...LAID, x: -1.1, y: -0.5 }, ease: "drift", pose: "whole" },
+        { at: SLIP.laid, to: LAID, ease: "drift" },
+        { at: SLIP.rubs, to: LAID, ease: "drift" },
+        { at: SLIP.rubs + 0.1, to: LAID, ease: "drift", pose: "noThumb" },
+        { at: SLIP.lifts, to: LAID, ease: "drift" },
+        // It has a look at itself.
+        { at: SLIP.lifts + 0.3, to: { ...LAID, lean: LAID.lean! + 0.16, y: LAID.y + 0.05, z: 0.58 }, ease: "drift" },
+        { at: 7, to: { ...LAID, lean: LAID.lean! - 0.1, y: LAID.y + 0.03, z: 0.58 }, ease: "drift" },
+        { at: SLIP.draws - 0.05, to: LAID, ease: "drift" },
+        { at: SLIP.draws, to: LAID, ease: "drift", pose: "noThumb" },
+        { at: SLIP.drawn, to: LAID, ease: "drift", pose: "drawn" },
+        { at: 8.75, to: { ...LAID, x: -1.1, y: -0.5 }, ease: "heavy" },
+        { at: 8.76, to: { x: -1.75, y: 0.6, z: 0.42, ...FROM_THE_LEFT }, ease: "even", pose: "thumbUp" },
+        { at: SLIP.up, to: { x: -0.42, y: 1.27, z: 0.42, ...FROM_THE_LEFT }, ease: "quick" },
+        { at: 9.4, to: { x: -0.42, y: 1.21, z: 0.42, ...FROM_THE_LEFT }, ease: "drift" },
+      ],
+    },
+    hits: [],
+    sounds: [
+      ...strokes.map(({ starts }, i) => ({ at: starts, plays: "scrape" as const, volume: 0.6 + (0.4 * (i + 1)) / strokes.length })),
+      { at: SLIP.laid, plays: "thump", volume: 0.3 },
+      { at: 4.75, plays: "scrape", volume: 0.8 },
+      { at: SLIP.rubs + 0.05, plays: "squeak", volume: 0.8, pitch: 0.7 },
+      { at: SLIP.lets, plays: "pop", volume: 0.5, pitch: 0.7 },
+      { at: 7.1, plays: "tock", volume: 0.8, pitch: 0.6 },
+      { at: SLIP.draws, plays: "scrape", volume: 0.4 },
+      { at: SLIP.draws + 0.5, plays: "scrape", volume: 0.4 },
+      { at: SLIP.up - 0.05, plays: "boing", volume: 0.7, pitch: 1.2 },
+      { at: 9.75, plays: "squeak", volume: 0.7, pitch: 1.5 },
+    ],
+    looks: [{ at: 0.3, to: [0, 1.4, 3] }],
+    pictures: [strokes[Math.floor(strokes.length / 2)]!.starts + 0.4, 5.9, 7.9, 9.8],
+    over: 10.2,
+  };
+}
+/** They rub out the whole room, and then their own thumb. */
+const RUBBER = rubber(STROKES.wide);
+export const RUBBER_UPRIGHT = rubber(STROKES.tall);
 
 /** What is small enough to follow a magnet, whatever it is made of. */
 const SMALL: ReadonlySet<Piece> = new Set<Piece>(["looseCube", "digit", "smallBook", "standingBook", "domino", "key", "doorKey", "hook", "lampBulb", "bulb", "tagBulb", "coin", "button", "marble", "crayon", "shortPencil", "lollyStick", "tag", "date", "mug", "parcel", "box", "thing"]);
@@ -508,74 +565,96 @@ const TWINS: SmashEntry = {
   over: 10.8,
 };
 
-/** The lid, once it is where it belongs: round the walls, and on top of them. */
-const ON_THE_BOX = { x: 0, y: 2.21, z: 0 };
-/** With its far edge on the duck. */
-const ON_THE_DUCK = { x: 0, y: 2.13, z: -0.67, tilt: -0.62 };
-/** In the lid, over the duck. */
-export const HOLE_IN_LID = { x: 0.27, y: 2.62, z: 1 } as const;
-/** What happens to the duck, and when. */
-export const SHOEBOX = { lands: 2.05, pushes: 2.45, lifts: 2.8, turns: { from: 3.35, until: 3.8 }, faces: 0, closes: 4, shut: 4.4, pokes: 6.25, sun: 6.85, squeaks: 7.6 } as const;
-const LID: readonly Move<"lid">[] = [
-  { at: 0.7, to: { x: 0, y: 8, z: 0.4, tilt: 0.1 }, ease: "drift" },
-  { at: 1.55, to: { x: 0, y: 4.1, z: -0.1, tilt: -0.25, lean: 0.03 }, ease: "drift" },
-  { at: SHOEBOX.lands, to: ON_THE_DUCK, ease: "heavy" },
-  { at: SHOEBOX.pushes, to: ON_THE_DUCK, ease: "drift" },
-  // Once more, a little harder. That usually helps.
-  { at: SHOEBOX.pushes + 0.12, to: { ...ON_THE_DUCK, y: ON_THE_DUCK.y - 0.03 }, ease: "quick" },
-  { at: SHOEBOX.lifts, to: { ...ON_THE_DUCK, y: ON_THE_DUCK.y - 0.03 }, ease: "drift" },
-  { at: 3.2, to: { x: 0, y: 4.2, z: -0.2, tilt: -0.2 }, ease: "quick" },
-  { at: SHOEBOX.closes, to: { x: 0, y: 4.1, z: 0, tilt: -0.06 }, ease: "drift" },
-  { at: SHOEBOX.shut, to: ON_THE_BOX, ease: "heavy" },
-  { at: 4.7, to: ON_THE_BOX, ease: "drift" },
-  { at: 5.1, to: ON_THE_BOX, ease: "drift", pose: "taped" },
-  { at: SHOEBOX.sun - 0.05, to: ON_THE_BOX, ease: "drift" },
-  { at: SHOEBOX.sun, to: ON_THE_BOX, ease: "drift", pose: "holed" },
+/** In the room: `z` as in the scene, where the eyes are at 0.95. */
+const inRoom = (x: number, y: number, z: number): Place => ({ x, y, z: 0.4 - z });
+/** Where the removal box stands, before the desk and beside the duck. */
+export const BOX = { x: 0.98, z: -0.12, turn: -0.3 } as const;
+/** What happens to the room, and when. Each of the three is taken, and let go over the box. */
+export const PACKING = { trips: [{ takes: 1.5, drops: 2.1 }, { takes: 2.55, drops: 3.1 }, { takes: 3.55, drops: 4.15 }], follows: { from: 1.35, until: 3.9 }, falls: 3.62, peels: 4.55, peeled: 5.05, shuts: 5.35, leaves: 6.5, alone: 6.9, returns: 7.55, goes: 8.1 } as const;
+/** Between its thumb and its forefinger. The three things are taken by their tops. */
+export const TAKES: readonly Move<"roomHand">[] = [
+  { at: 1.05, to: inRoom(-0.5, 3.4, -0.9), ease: "drift", pose: "open" },
+  { at: PACKING.trips[0].takes - 0.08, to: inRoom(-0.7, 1.24, -1.04), ease: "quick" },
+  { at: PACKING.trips[0].takes, to: inRoom(-0.7, 1.22, -1.04), ease: "drift", pose: "pinches" },
+  { at: 1.92, to: inRoom(BOX.x - 0.24, 1.5, BOX.z), ease: "drift" },
+  { at: PACKING.trips[0].drops, to: inRoom(BOX.x - 0.24, 0.92, BOX.z), ease: "drift" },
+  { at: PACKING.trips[0].drops + 0.1, to: inRoom(BOX.x - 0.24, 1.05, BOX.z), ease: "quick", pose: "open" },
+  { at: PACKING.trips[1].takes - 0.08, to: inRoom(0.03, 1.3, -0.98), ease: "drift" },
+  { at: PACKING.trips[1].takes, to: inRoom(0.03, 1.27, -0.98), ease: "drift", pose: "pinches" },
+  { at: 2.92, to: inRoom(BOX.x, 1.6, BOX.z), ease: "drift" },
+  { at: PACKING.trips[1].drops, to: inRoom(BOX.x, 1, BOX.z), ease: "drift" },
+  { at: PACKING.trips[1].drops + 0.1, to: inRoom(BOX.x, 1.15, BOX.z), ease: "quick", pose: "open" },
+  // The desk goes too, from under the duck.
+  { at: PACKING.trips[2].takes - 0.08, to: inRoom(-0.35, 0.84, -0.6), ease: "drift" },
+  { at: PACKING.trips[2].takes, to: inRoom(-0.35, 0.81, -0.6), ease: "drift", pose: "pinches" },
+  { at: 3.95, to: inRoom(BOX.x - 0.15, 1.65, -0.3), ease: "drift" },
+  { at: PACKING.trips[2].drops, to: inRoom(BOX.x - 0.15, 1.05, BOX.z), ease: "drift" },
+  { at: PACKING.trips[2].drops + 0.1, to: inRoom(BOX.x - 0.15, 1.2, BOX.z), ease: "quick", pose: "open" },
+  // And the wallpaper.
+  { at: PACKING.peels - 0.05, to: inRoom(-2.3, 2.25, -1.36), ease: "drift" },
+  { at: PACKING.peels, to: inRoom(-2.3, 2.25, -1.36), ease: "drift", pose: "pinches" },
+  { at: PACKING.peeled, to: inRoom(2.4, 2.25, -1.36), ease: "drift" },
+  { at: PACKING.shuts - 0.05, to: inRoom(BOX.x + 0.1, 1.1, BOX.z), ease: "drift" },
+  { at: 5.56, to: inRoom(BOX.x, 3.6, -0.5), ease: "heavy", pose: "open" },
 ];
-/** Whoever is told such words puts us somewhere very safe. */
+const FROM_ABOVE_THERE = reaching([0.1, 0.95, -0.32], [0, 0.3, 0.95]);
+const [WAVES_LEFT, WAVES_RIGHT] = [-0.42, 0.42].map((lean) => ({ x: -0.28 + lean * 0.25, y: 0.72, z: 1, ...reaching([lean * 0.9, -1, -0.1], [0, 0.1, -1]) }));
+const overDuck = (y: number, x = 0.27) => pinching(inRoom(x, y, -0.6), FROM_ABOVE_THERE, HAND);
+/** Whoever is told such words comes and takes everything. It says thank you. */
 const WORDS: SmashEntry = {
-  brings: ["lid", "hand", "otherHand", "pencil"],
+  brings: ["removalBox", "roomHand"],
   begins: 0,
   beginsAgain: 0,
   moves: {
-    lid: LID,
-    // Their thumbs would come through.
-    hand: [...holdingLid(LID.filter(({ at }) => at <= SHOEBOX.shut), 1), { at: SHOEBOX.shut + 0.4, to: { x: 4, y: 9, z: 1 }, ease: "quick", pose: "open" }],
-    otherHand: [...holdingLid(LID.filter(({ at }) => at <= SHOEBOX.shut), -1), { at: SHOEBOX.shut + 0.4, to: { x: -4, y: 9, z: 1 }, ease: "quick", pose: "open" }],
-    pencil: [
-      { at: 5.9, to: { ...HOLE_IN_LID, y: 5 }, ease: "drift" },
-      { at: SHOEBOX.pokes, to: { ...HOLE_IN_LID, y: 1.95 }, ease: "heavy" },
-      { at: 6.4, to: { ...HOLE_IN_LID, y: 2.02 }, ease: "quick" },
-      { at: 6.65, to: { ...HOLE_IN_LID, y: 2.02, turn: 1.2 }, ease: "drift" },
-      { at: 7, to: { ...HOLE_IN_LID, y: 4, turn: 1.2 }, ease: "heavy" },
+    removalBox: [
+      { at: 0.55, to: { ...inRoom(BOX.x, 5, BOX.z), turn: BOX.turn }, ease: "drift", pose: "open" },
+      { at: 1, to: { ...inRoom(BOX.x, 0, BOX.z), turn: BOX.turn }, ease: "heavy" },
+      { at: PACKING.shuts, to: { ...inRoom(BOX.x, 0, BOX.z), turn: BOX.turn }, ease: "drift" },
+      { at: PACKING.shuts + 0.2, to: { ...inRoom(BOX.x, 0, BOX.z), turn: BOX.turn }, ease: "drift", pose: "shut" },
+      { at: PACKING.shuts + 0.3, to: { ...inRoom(BOX.x, 0, BOX.z), turn: BOX.turn }, ease: "drift", pose: "taped" },
+      { at: PACKING.leaves, to: { ...inRoom(BOX.x, 0, BOX.z), turn: BOX.turn }, ease: "drift" },
+      { at: PACKING.alone, to: { ...inRoom(BOX.x + 0.4, 4.5, BOX.z - 0.6), turn: BOX.turn, lean: -0.12 }, ease: "heavy" },
+    ],
+    roomHand: [
+      ...TAKES.map((move) => ({ ...move, to: pinching(move.to, FROM_ABOVE_THERE, HAND) })),
+      // Goodbye. It is very polite.
+      { at: 5.57, to: { ...WAVES_LEFT!, y: -1.4 }, ease: "even" },
+      { at: 5.82, to: WAVES_LEFT!, ease: "quick" },
+      { at: 6.12, to: WAVES_RIGHT!, ease: "drift" },
+      { at: 6.42, to: WAVES_LEFT!, ease: "drift" },
+      { at: 6.72, to: { ...WAVES_RIGHT!, y: -1.4 }, ease: "heavy" },
+      // It has forgotten somebody.
+      { at: 7.1, to: overDuck(2.6), ease: "even", pose: "open" },
+      { at: PACKING.returns, to: overDuck(0.42), ease: "drift", pose: "pinches" },
+      { at: 7.72, to: overDuck(0.42), ease: "drift" },
+      { at: 7.86, to: overDuck(0.55), ease: "drift" },
+      { at: PACKING.goes, to: overDuck(0.55), ease: "drift", pose: "open" },
+      { at: 8.5, to: overDuck(2.8, 0.4), ease: "heavy" },
     ],
   },
   hits: [
-    { at: SHOEBOX.shut, from: [0, 2.5, 1.6], how: "out", pieces: NOTHING, puffs: 3, dip: 0.25 },
-    { at: SHOEBOX.pokes, from: [HOLE_IN_LID.x, 2.5, HOLE_IN_LID.z], how: "out", pieces: NOTHING, puffs: 2 },
+    { at: 1, from: [BOX.x, 0.05, 0.4 - BOX.z], how: "out", pieces: NOTHING, dip: 0.2 },
   ],
   sounds: [
     { at: 0.25, plays: "creak", volume: 0.7, pitch: 0.8 },
-    { at: 0.9, plays: "humThroughWall" },
-    { at: SHOEBOX.lands, plays: "squeak", pitch: 0.9 },
-    { at: SHOEBOX.pushes, plays: "squeak", pitch: 1.25 },
-    { at: SHOEBOX.lifts, plays: "pop", volume: 0.7 },
-    { at: SHOEBOX.turns.from, plays: "squeak", volume: 0.5, pitch: 1.5 },
-    { at: SHOEBOX.shut, plays: "thump", volume: 0.7 },
-    { at: 4.65, plays: "tape" },
-    { at: 5.4, plays: "humThroughWall", volume: 0.8 },
-    { at: SHOEBOX.pokes, plays: "pop", pitch: 0.8 },
-    { at: 6.8, plays: "pop", volume: 0.6, pitch: 1.4 },
-    { at: SHOEBOX.squeaks, plays: "squeak", volume: 0.8, pitch: 1.7 },
+    { at: 1, plays: "thump", volume: 0.8 },
+    ...PACKING.trips.flatMap(({ takes, drops }, i) => [{ at: takes, plays: "pop" as const, volume: 0.6, pitch: 1.3 - i * 0.2 }, { at: drops + 0.12, plays: "clunk" as const, volume: 0.6 + i * 0.2 }]),
+    { at: PACKING.falls + 0.4, plays: "squeak", pitch: 1.1 },
+    { at: PACKING.peels, plays: "tear", volume: 0.8, pitch: 1.2 },
+    { at: PACKING.shuts + 0.05, plays: "tape" },
+    { at: 5.85, plays: "humThroughWall", volume: 0.8 },
+    { at: PACKING.leaves + 0.05, plays: "creak", volume: 0.5, pitch: 1.3 },
+    { at: PACKING.returns + 0.1, plays: "squeak", volume: 0.6, pitch: 1.6 },
+    { at: 8.35, plays: "tock", volume: 0.5 },
   ],
   looks: [
-    { at: 0, to: [0.1, 2.9, 2.2] },
-    { at: 1.5, to: [0.2, 1.7, 1.8] },
-    { at: 1.8, to: [0.2, 1.05, 1.05] },
-    { at: SHOEBOX.closes, to: [0.2, 1.6, 1.9] },
-    { at: 5.6, to: [0.22, 1.47, 1.2] },
+    { at: 0, to: [0.1, 1.9, 2] },
+    { at: 0.6, to: [0.36, 0.9, 1.3] },
+    { at: PACKING.peels - 0.3, to: [0.25, 1.02, 1.5] },
+    { at: PACKING.peeled + 0.1, to: [0.42, 0.52, 1.2] },
+    { at: PACKING.alone, to: [0.27, 0.32, 1.05] },
   ],
-  pictures: [1.4, 2.7, 6.4, 8],
+  pictures: [1.8, 3.9, 6.05, 7.65],
   over: 8.6,
 };
 

@@ -129,7 +129,7 @@ const chalkWidth = (text: string, size: number) => new Sheet({ width: 4, height:
 
 const NEIGHBOURS: readonly Neighbour[] = ["duck", "sandwich", "house", "cat", "yam", "hamster", "key"];
 /** Never the same as what is on the sticker already. */
-const IS_THERE: Partial<Record<LinkId, readonly Neighbour[]>> = { tin: ["cat", "house"], cats: ["cat"], yams: ["yam", "sandwich"], twins: ["hamster"], kitten: ["cat"], machine: ["cat"], pieces: ["house"], words: ["house"], safe: ["key"], robot: ["key"], horse: ["yam"], drive: ["key"] };
+const IS_THERE: Partial<Record<LinkId, readonly Neighbour[]>> = { tin: ["cat", "house"], cats: ["cat"], yams: ["yam", "sandwich"], twins: ["hamster"], kitten: ["cat"], machine: ["cat"], pieces: ["house"], words: ["house"], safe: ["key"], robot: ["key"], horse: ["yam"], drive: ["key"], snooze: ["key"] };
 /** Something of its own for each, and the same every time. */
 function chosenFor(id: LinkId): { neighbour: Neighbour; tilt: number } {
   const random = new Random(`${id} sticker`);

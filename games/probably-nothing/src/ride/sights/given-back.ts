@@ -2,7 +2,7 @@ import { clamp, smoothstep } from "../../engine/math.ts";
 import { board, Label, put, turned, Workbench } from "../../world/workshop.ts";
 import type { Person } from "../rooms/people.ts";
 import { littleCoin } from "./jar.ts";
-import { BROWN_WOOD, COATS, CREAM_WOOD, lay, scene } from "./scene.ts";
+import { COATS, lay, scene } from "./scene.ts";
 import { cutTorus } from "./shapes.ts";
 import { comesRound } from "./sight.ts";
 
@@ -28,7 +28,7 @@ async function cupboard(rows: number) {
 const oneCoin = () => new Workbench("coin to give back").add("gloss", put(littleCoin(), 0, 0, 0, { tilt: Math.PI / 2 }), "#ffc83d").glue();
 
 const WALKS = { every: 5, there: 1.9, tips: 2.4, tipped: 3.2 };
-/** Strangers got the rest out before the robber did. She carries it to where it can be fetched. */
+/** Strangers got the rest out before the robber did. Whoever wears the white hat carries it to where it can be fetched. */
 export const forSafekeeping = scene({
   still: 1.2,
   make: async () => {
@@ -44,9 +44,9 @@ export const forSafekeeping = scene({
     const goes = part < WALKS.there ? Math.abs(Math.sin(part * 8)) : 0;
     const tips = smoothstep(WALKS.there, WALKS.tips, part) * (1 - smoothstep(WALKS.tipped, WALKS.tipped + 0.5, part));
     const away = smoothstep(4.4, 5, part);
-    const she: Person = { x: -0.62 + walks * 0.5 - away * 0.5, y: goes * 0.05, z: 1.05 - walks * 0.35 + away * 0.35, size: 1.3, turn: 2.2 - away * 0.4, lean: part < WALKS.there ? Math.sin(part * 8) * 0.06 : 0, arms: [{ out: 0.1, fore: 1 + tips * 0.5 }, { out: 0.1, fore: 1 + tips * 0.5 }], color: COATS.pink, wood: CREAM_WOOD };
-    stage.person(she);
-    stage.pin(bucket, she, [0, 0.4 + tips * 0.12, 0.34], { tilt: tips * 0.9 });
+    const rescuer: Person = { x: -0.62 + walks * 0.5 - away * 0.5, y: goes * 0.05, z: 1.05 - walks * 0.35 + away * 0.35, size: 1.3, turn: 2.2 - away * 0.4, lean: part < WALKS.there ? Math.sin(part * 8) * 0.06 : 0, arms: [{ out: 0.1, fore: 1 + tips * 0.5 }, { out: 0.1, fore: 1 + tips * 0.5 }], color: COATS.yellow };
+    stage.person(rescuer, "rescuer");
+    stage.pin(bucket, rescuer, [0, 0.4 + tips * 0.12, 0.34], { tilt: tips * 0.9 });
   },
   sounds(audio, before, time) {
     if (comesRound(before, time, WALKS.tips, WALKS.every)) audio.plate();
@@ -54,7 +54,7 @@ export const forSafekeeping = scene({
 });
 
 const GIVES = { every: 3.6, out: 0.9, there: 1.5 };
-/** The same cupboard, nearly empty. Whoever holds up a plate gets something on it. */
+/** The same cupboard, nearly empty, and the same white hat. Whoever holds up a plate gets something on it. */
 export const givenBack = scene({
   still: 1.8,
   make: async () => {
@@ -65,9 +65,9 @@ export const givenBack = scene({
     lay(box, [0.36, 0, -0.45], { turn: -0.1 });
     const part = time % GIVES.every;
     const gives = smoothstep(0.2, GIVES.out, part) * (1 - smoothstep(1.9, 2.5, part));
-    stage.person({ x: 0.52, z: 0.12, size: 1.25, turn: -0.65, tilt: gives * 0.08, nods: 0.15, arms: [{ out: 0.1, fore: 0.4 + gives * 1 }, { out: 0.1, fore: 0.4 }], color: COATS.pink, wood: CREAM_WOOD });
+    stage.person({ x: 0.52, z: 0.12, size: 1.25, turn: -0.65, tilt: gives * 0.08, nods: 0.15, arms: [{ out: 0.1, fore: 0.4 + gives * 1 }, { out: 0.1, fore: 0.4 }], color: COATS.yellow }, "rescuer");
     const glad = Math.abs(Math.sin(clamp(part - GIVES.there, 0, 1.2) * Math.PI * 2.5)) * 0.06;
-    const they: Person = { x: -0.48, y: glad, z: 0.62, size: 1.08, turn: 1.75, nods: -0.15, arms: [{ out: -0.1, fore: 1.25 }, { out: -0.1, fore: 1.25 }], color: COATS.teal, wood: BROWN_WOOD };
+    const they: Person = { x: -0.48, y: glad, z: 0.62, size: 1.08, turn: 1.75, nods: -0.15, arms: [{ out: -0.1, fore: 1.25 }, { out: -0.1, fore: 1.25 }], color: COATS.teal };
     stage.person(they);
     stage.pin(plate, they, [0, 0.46, 0.33]);
     const flies = smoothstep(GIVES.out, GIVES.there, part);

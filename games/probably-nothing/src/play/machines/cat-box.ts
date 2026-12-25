@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { paced } from "../../collapse/smash/pace.ts";
 import { SMASHES } from "../../collapse/smash/smashes.ts";
 import { clamp, Random, smoothstep } from "../../engine/math.ts";
-import { HEAD_TALL, NECK, posed, Troupe, WOODS } from "../../life/bodies.ts";
+import { HEAD_TALL, NECK, posed, Troupe } from "../../life/bodies.ts";
 import type { Crowd } from "../../world/assets.ts";
 import { markMoving } from "../../engine/raytrace-surface.ts";
 import { board, cord, cutOut, PAINT, plain, put, turned as lathed, Workbench } from "../../world/workshop.ts";
@@ -231,7 +231,7 @@ export class CatBox extends Machine {
     const root = posed(new THREE.Matrix4(), x, 0, z, { lean: sways, turn: -0.1, size: [CARRIER * (1 + sinks * 0.4), CARRIER * (1 - sinks), CARRIER * (1 + sinks * 0.4)] });
     troupe.add("body", root, this.color.set(color));
     const head = root.multiply(posed(this.matrix, 0, NECK, 0));
-    troupe.add("head", head, this.color.set(WOODS[(i + 1) % WOODS.length]!));
+    troupe.addHead(head);
     const top = new THREE.Vector3(0, HEAD_TALL - 0.025, 0).applyMatrix4(head);
     this.drawBox(posed(new THREE.Matrix4(), top.x, top.y, top.z, { lean: sways * 1.5, size: COPY }), grown, flat, false);
   }

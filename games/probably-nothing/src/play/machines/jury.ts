@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { approach, clamp, lerp } from "../../engine/math.ts";
-import { type BodyId, HEAD, HEAD_TALL, NECK, posed, Troupe, WOODS } from "../../life/bodies.ts";
+import { type BodyId, HEAD, HEAD_TALL, NECK, posed, Troupe } from "../../life/bodies.ts";
 import { PAINT } from "../../world/workshop.ts";
 
 /** Of a toy that is a metre tall. */
@@ -77,7 +77,7 @@ export class Jury {
       troupe.add("body", this.root, COATS[i % COATS.length]);
       this.root.multiply(posed(this.spare, 0, NECK + pops, 0, { tilt: seat.nod, turn: seat.turn, lean: seat.lean }));
       this.heads[i]!.copy(this.root);
-      troupe.add("head", this.root, WOOD[(i * 2 + 1) % WOOD.length]);
+      troupe.addHead(this.root);
       if (i !== 1) continue;
       this.part.multiplyMatrices(this.root, posed(this.spare, 0, pops * 0.5, 0));
       if (hat) for (const [k, to] of hat.to.toArray().entries()) this.part.elements[12 + k] = lerp(this.part.elements[12 + k]!, to, hat.out) + (k === 1 ? Math.sin(hat.out * Math.PI) * size * 0.5 : 0);
@@ -89,4 +89,3 @@ export class Jury {
     this.troupe.dispose();
   }
 }
-const WOOD = WOODS.map((color) => new THREE.Color(color));

@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { approach, clamp, smoothstep } from "../engine/math.ts";
-import { type BodyId, type Looks, posed, Troupe, WOODS } from "../life/bodies.ts";
+import { type BodyId, type Looks, posed, Troupe } from "../life/bodies.ts";
 import { type HatId, KINDS } from "../life/kinds.ts";
 import { type Point, Toy } from "../life/moves.ts";
 import { line } from "../world/line.ts";
@@ -118,7 +118,7 @@ export class DenPeople {
       const { at: [x, y, z], color, hat = null } = person;
       const toy = new Toy({ data: { ...KINDS.queuer, colors: [color] }, side: x < 0 ? -1 : 1, z: mouth + z, lane: Math.abs(x), behindDoor: 0, head: i * 1.7, perch: y, prop: null });
       toy.orders = { goal: null, pace: "stroll", as: "stand", look: null };
-      return { person, toy, looks: { color: new THREE.Color(color), wood: new THREE.Color(WOODS[(i * 2) % WOODS.length]!), hat, hatColor: new THREE.Color(otherColor(i)), propColor: new THREE.Color(person.keeps.color ?? "#fff"), size: 0.96 + ((i * 3) % 5) * 0.03 }, lit: 0, showing: Infinity, before: 0, turned: Infinity, lamp: 0, isLit: false };
+      return { person, toy, looks: { color: new THREE.Color(color), hat, hatColor: new THREE.Color(otherColor(i)), propColor: new THREE.Color(person.keeps.color ?? "#fff"), size: 0.96 + ((i * 3) % 5) * 0.03 }, lit: 0, showing: Infinity, before: 0, turned: Infinity, lamp: 0, isLit: false };
     });
   }
 

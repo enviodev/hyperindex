@@ -5,17 +5,17 @@ import { board, Label, put, turned, Workbench } from "../../world/workshop.ts";
 import { type Person, springs } from "../rooms/people.ts";
 import { coin } from "./coins.ts";
 import { longArm } from "./long-arm.ts";
-import { COATS, lay, PALE_WOOD, scene } from "./scene.ts";
+import { COATS, lay, scene } from "./scene.ts";
 import { ball, cutTorus } from "./shapes.ts";
 import { comesRound } from "./sight.ts";
 
-/** Seconds: the pizzas come in, the coins go out, and he is glad. */
+/** Seconds: the pizzas come in, the coins go out, and somebody is glad. */
 const EVERY = 7;
 const COMES = { from: 0.3, to: 1.5 };
 const PAYS = { from: 1.9, to: 3.3 };
 const TOP = 0.56;
 
-/** He has laid the table. An arm brings two pizzas, and takes ten thousand coins with it. */
+/** Somebody has laid the table. An arm brings two pizzas, and takes ten thousand coins with it. */
 export const twoPizzas = scene({
   still: 4.4,
   make: async () => {
@@ -37,7 +37,7 @@ export const twoPizzas = scene({
     const reach = pays > 0 ? 0.62 + pays * 1.6 : 0.62 + (1 - comes) * 1.5;
     lay(arm, [reach - pays * 0.3, TOP + 0.13 - pays * 0.02, pays > 0 ? 0.3 : 0.05], { turn: -Math.PI / 2 });
     const glad = pays * (1 - again) * Math.abs(Math.sin((part - PAYS.to) * 5));
-    const eater: Person = { x: -0.3, z: -0.5, y: 0.02 + glad * 0.09, size: 1.42, turn: 0.1, looks: 0.55 * (1 - pays), nods: 0.16, arms: [{ out: 0.5 + pays * (1.3 + glad * 0.5), fore: 0.6 }, { out: 0.5 + pays * (1.3 + glad * 0.5), fore: 0.6 }], color: COATS.blue, wood: PALE_WOOD };
+    const eater: Person = { x: -0.3, z: -0.5, y: 0.02 + glad * 0.09, size: 1.42, turn: 0.1, looks: 0.55 * (1 - pays), nods: 0.16, arms: [{ out: 0.5 + pays * (1.3 + glad * 0.5), fore: 0.6 }, { out: 0.5 + pays * (1.3 + glad * 0.5), fore: 0.6 }], color: COATS.blue };
     stage.person(eater);
   },
   sounds(audio, before, time) {

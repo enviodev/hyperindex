@@ -4,7 +4,7 @@ import type { Person } from "../rooms/people.ts";
 import { plain, put, turned, Workbench } from "../../world/workshop.ts";
 import { coin } from "./coins.ts";
 import { counter, HATCH, shutter } from "./counter.ts";
-import { COATS, HONEY_WOOD, lay, scene } from "./scene.ts";
+import { COATS, lay, scene } from "./scene.ts";
 import { ball } from "./shapes.ts";
 import { comesRound } from "./sight.ts";
 
@@ -45,8 +45,8 @@ export const afterTheFair = scene({
     const sweeps = smoothstep(0.1, 0.45, part) - smoothstep(0.6, 1, part);
     lay(leaves, [-side * (0.3 + sweeps * 0.05), 0, 0.32]);
     leaves.scale.x = 1 - sweeps * 0.05;
-    const sweeper: Person = { x: side * 0.68, z: 0.32, size: 1.35, turn: -side * (0.75 + sweeps * 0.18), tilt: 0.05 + sweeps * 0.05, nods: 0.22, color: COATS.green, wood: HONEY_WOOD, arms: [{ fore: 1.0, out: -0.15 }, { fore: 0.75, out: -0.15 }] };
-    stage.person(sweeper);
+    const sweeper: Person = { x: side * 0.68, z: 0.32, size: 1.35, turn: -side * (0.75 + sweeps * 0.18), tilt: 0.05 + sweeps * 0.05, nods: 0.22, color: COATS.green, arms: [{ fore: 1.0, out: -0.15 }, { fore: 0.75, out: -0.15 }] };
+    stage.person(sweeper, "sweeper");
     lay(broom, [side * (0.42 - sweeps * 0.2), 0.02, 0.62], { lean: -side * (0.3 - sweeps * 0.42), tilt: -0.12 });
   },
   sounds: (audio, before, time) => {

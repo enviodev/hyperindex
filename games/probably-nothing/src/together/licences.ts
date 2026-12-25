@@ -6,6 +6,7 @@ import type { Plugin } from "vite";
 const NOTICES = {
   "three.js": "three/LICENSE",
   "cannon-es": "cannon-es/LICENSE",
+  Rapier: "@dimforge/rapier3d-simd/LICENSE",
   meshoptimizer: "meshoptimizer/LICENSE.md",
   "Patrick Hand": "@fontsource/patrick-hand/LICENSE",
   "Barlow Condensed": "@fontsource/barlow-condensed/LICENSE",

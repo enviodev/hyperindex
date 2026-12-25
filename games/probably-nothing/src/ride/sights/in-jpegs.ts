@@ -6,6 +6,7 @@ import { moneyBack } from "./money-back.ts";
 import { monkeysOnTheWall } from "./pictures-of-monkeys.ts";
 
 export const jpegs: SightList = {
+  wears: ["holder"],
   sights: [
     { hall: 2, side: 1, x: 2.05, turn: 0.25, load: halfTheDogs },
     { hall: 4, side: 1, x: 2.05, turn: 0.25, load: forHospitals },

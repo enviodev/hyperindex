@@ -281,6 +281,21 @@ export function stomp(rate: number): Float32Array<ArrayBuffer> {
     .finish(0.92, 0.3);
 }
 
+/** Wind in something hollow as large as a barn: in, nothing for a while, and out. No voice is in it. */
+export const BREATHES = { in: 3.5, holds: 1.5, out: 4 } as const;
+export function sigh(rate: number): Float32Array<ArrayBuffer> {
+  const { in: takes, holds, out } = BREATHES;
+  const sound = new Sound(rate, takes + holds + out, "sigh");
+  const [low, high] = [breath(sound, 300, 0.7), breath(sound, 560, 0.8)];
+  const swell = (share: number, peak: number) => smoothstep(0, peak, share) * (1 - smoothstep(peak, 1, share));
+  sound.add((t) => {
+    const [taken, given] = [swell(t / takes, 0.7), swell((t - takes - holds) / out, 0.25)];
+    // What goes out is lower than what came in, and there is more of it.
+    return low() * (0.4 * taken + given) + high() * (0.5 * taken + 0.3 * given);
+  });
+  return sound.finish(0.8, 0.3);
+}
+
 /** A bowling ball as high as a house, over floorboards. It takes its time, and it is nearer at the end. */
 export function roll(rate: number): Float32Array<ArrayBuffer> {
   const seconds = 2.6;

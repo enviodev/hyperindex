@@ -51,7 +51,7 @@ test("nobody loses what they hold, and it never goes through the floor", async (
   const everybody = everybodyHolding();
   // Without the body and the head, which are not held.
   const troupe = await Troupe.load(everybody.map(({ prop }) => prop), true);
-  const looks = { color: new THREE.Color(), wood: new THREE.Color(), hat: null, hatColor: new THREE.Color(), propColor: new THREE.Color(), size: 1 };
+  const looks = { color: new THREE.Color(), hat: null, hatColor: new THREE.Color(), propColor: new THREE.Color(), size: 1 };
   const sunk = everybody.flatMap(({ kind, prop, as }) => {
     const toy = new Toy({ data: KINDS[kind], side: 1, z: 0, behindDoor: 3, prop });
     toy.orders = { goal: null, pace: "trot", as, look: null };

@@ -73,8 +73,8 @@ export interface Member {
   place: number;
   of: number;
   color: string;
-  /** 0 to 1, for its head. */
-  wood: number;
+  /** 0 to 1. The lowest nod to whoever comes by. */
+  friendly: number;
   size: number;
   /** Seconds it has been at it already. */
   head: number;
@@ -114,7 +114,7 @@ export function crew({ look, hall, hash, fullness, isClaimed, isTaken = () => fa
     return sides.flatMap((side) =>
       Array.from({ length: of }, (_, place): Member => {
         const { colors, loop } = KINDS[kind];
-        const member = { posting, side, place, of, into: standsAt(posting, place, of, random), color: random.pick(colors), wood: random.next(), size: random.range(0.92, 1.06), head: random.range(0, 3), loop: posting.loop ?? loop };
+        const member = { posting, side, place, of, into: standsAt(posting, place, of, random), color: random.pick(colors), friendly: random.next(), size: random.range(0.92, 1.06), head: random.range(0, 3), loop: posting.loop ?? loop };
         // One leans in while the other leans back.
         return formation === "pairs" ? { ...member, head: place % 2 ? 1.4 : 0, loop: staying("argue", place % 2 ? "back" : "ahead") } : member;
       }).filter(({ into }) => posting.isLead || !isTaken(side, into)),

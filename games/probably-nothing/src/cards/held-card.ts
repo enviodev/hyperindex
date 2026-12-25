@@ -14,8 +14,8 @@ const SHOWS_OFF = 8;
 /** Layers of cardboard between the front and the back, in pixels. */
 const THICK = [-1.8, -0.6, 0.6, 1.8];
 
-/** The fingertip of whoever has broken it all, with the plaster that its hand wears. */
-const FINGERTIP = `<svg viewBox="0 0 170 1000" aria-hidden="true"><g stroke="#4a2415" stroke-width="7" stroke-linejoin="round"><path d="M4 1010 C6 520 16 210 26 96 C32 34 58 8 88 8 C120 8 144 36 148 98 C156 214 160 520 168 1010 Z" fill="#ffcfae"/><path d="M54 84 C50 44 66 26 88 26 C110 26 124 44 120 84 C114 98 60 98 54 84 Z" fill="#fff8f2" stroke-width="5"/><path d="M10 128 L160 118 L162 184 L12 194 Z" fill="#f3e3c3"/><path d="M32 126 l20 -1 l2 66 l-20 1 Z M120 121 l20 -1 l2 66 l-20 1 Z" fill="#d9483b" stroke="none"/><path d="M76 123 l20 -1 l2 66 l-20 1 Z" fill="#2f9c95" stroke="none"/><path d="M10 128 L160 118 L162 184 L12 194 Z" fill="none"/><path d="M48 250 q36 12 72 0 M50 266 q34 10 68 0" fill="none" stroke-width="5"/></g></svg>`;
+/** GM-9's tin hand, on its long arm. */
+const TIN_HAND = `<svg viewBox="0 0 170 1000" aria-hidden="true"><g stroke="#4a2415" stroke-width="7" stroke-linejoin="round" stroke-linecap="round"><path d="M50 220 L50 1010 L120 1010 L120 220 Z" fill="#b9c3cc"/><path d="M50 300 q35 14 70 0" fill="none" stroke-width="5"/><path d="M50 360 q35 14 70 0" fill="none" stroke-width="5"/><path d="M50 420 q35 14 70 0" fill="none" stroke-width="5"/><path d="M50 480 q35 14 70 0" fill="none" stroke-width="5"/><path d="M50 540 q35 14 70 0" fill="none" stroke-width="5"/><path d="M50 600 q35 14 70 0" fill="none" stroke-width="5"/><path d="M50 660 q35 14 70 0" fill="none" stroke-width="5"/><path d="M50 720 q35 14 70 0" fill="none" stroke-width="5"/><path d="M50 780 q35 14 70 0" fill="none" stroke-width="5"/><path d="M50 840 q35 14 70 0" fill="none" stroke-width="5"/><path d="M50 900 q35 14 70 0" fill="none" stroke-width="5"/><path d="M50 960 q35 14 70 0" fill="none" stroke-width="5"/><path d="M34 200 L136 200 L128 262 L42 262 Z" fill="#ee6a2c"/><path d="M12 24 C8 10 40 6 44 22 L48 86 C56 104 114 104 122 86 L126 22 C130 6 162 10 158 24 L156 130 C152 176 124 204 85 204 C46 204 18 176 14 130 Z" fill="#cfd7de"/><circle cx="85" cy="150" r="15" fill="#f4b63a"/></g></svg>`;
 
 export function make<Tag extends keyof HTMLElementTagNameMap>(tag: Tag, className = "", ...children: (Node | string)[]): HTMLElementTagNameMap[Tag] {
   const made = document.createElement(tag);
@@ -32,7 +32,7 @@ export interface CardLook {
   score: number | null;
   /** A picture of their own in place of the front, and what it shows. */
   photo: { url: string; alt: string } | null;
-  /** A finger pushes it in from below. */
+  /** GM-9's hand pushes it in from below. */
   isPushedIn: boolean;
 }
 
@@ -56,7 +56,7 @@ export class HeldCard {
   private readonly back: HTMLElement;
   private readonly wrapper = make("div", "card-wrapper");
   private readonly rays = make("i", "card-rays");
-  private readonly finger = make("div", "card-finger");
+  private readonly hand = make("div", "card-hand");
   private leftFrom: DOMRect | null = null;
   private drag: { x: number; y: number; at: number; farthest: number; isWrapped: boolean } | null = null;
 
@@ -86,8 +86,8 @@ export class HeldCard {
     this.back.inert = true;
     this.card.append(...THICK.map((z) => Object.assign(make("i", "card-board"), { style: `transform: translateZ(${z}px)` })), this.back, this.front);
     this.wrap();
-    this.finger.innerHTML = FINGERTIP;
-    this.element.append(this.rays, this.card, ...(look.isPushedIn && !isStill ? [this.finger] : []));
+    this.hand.innerHTML = TIN_HAND;
+    this.element.append(this.rays, this.card, ...(look.isPushedIn && !isStill ? [this.hand] : []));
     this.listen();
   }
   /** Asks for it again once there is a line, if it couldn't be had. */
@@ -181,7 +181,7 @@ export class HeldCard {
 
   /** `gone` is 0 to 1, on its way to `home`, or just out of the picture. Whether there is more to come. */
   show(clock: CardClock, dt: number, { gone, home }: { gone: number; home: { x: number; y: number; width: number } | null }): boolean {
-    const { leaning, card, wrapper, element, rays, finger } = this;
+    const { leaning, card, wrapper, element, rays, hand } = this;
     const isMoving = leaning.step(dt);
     const comes = 1 - (1 - clock.arrived) ** 3;
     const showsOff = Math.sin(clock.showsOff * Math.PI * 2) * (1 - clock.showsOff) * 1.5;
@@ -204,8 +204,8 @@ export class HeldCard {
       wrapper.style.opacity = String(1 - Math.max(0, opened * 2 - 1));
     }
     const pushes = clock.arrived < 1 ? 0 : Math.min(1, clock.lainFor / 0.35);
-    finger.style.transform = `translate(-50%, ${below + pushes ** 2 * innerHeight * 0.7}px)`;
-    finger.style.visibility = pushes >= 1 ? "hidden" : "";
+    hand.style.transform = `translate(-50%, ${below + pushes ** 2 * innerHeight * 0.7}px)`;
+    hand.style.visibility = pushes >= 1 ? "hidden" : "";
     if (gone > 0) {
       const from = (this.leftFrom ??= this.place);
       const eased = gone * gone * (3 - 2 * gone);

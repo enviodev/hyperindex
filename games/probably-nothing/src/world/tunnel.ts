@@ -15,6 +15,7 @@ import { STYLES, type Style, type StyleId, type Thing, THINGS } from "./looks.ts
 import { tagLabel } from "./tag-label.ts";
 import { fromAtlas, type LoadedPart, loadPart, loadToyModel, type PartId, type StickyNote, stickyNote } from "./toys.ts";
 import { isStill } from "../settings.ts";
+import { startsAnotherYear } from "./year.ts";
 
 export { bayZ } from "./hall-plan.ts";
 export type { Opening } from "./hall-plan.ts";
@@ -287,7 +288,7 @@ export class Tunnel {
     if (before?.key === key) return before.plan;
     const { style } = this;
     const taken = [...pinned.map(({ bay }) => bay), ...hall.records.filter(({ thing }) => !thing).map(({ bay }) => bay), ...this.clearedIn(hall.index)];
-    const plan = new HallPlan({ data: hall.data, index: hall.index, along: clamp(hall.index / Math.max(1, this.length - 1), 0, 1), open: hall.open, quiet: hall.index >= style.quietFrom, claimed: hall.claimed, walked: hall.walked, scenes: this.scenes.get(hall.index) ?? [], sunny: this.sunny, shelved: hall.records.filter(({ thing }) => thing).map(({ bay }) => bay), kept: style.keptBays(hall.index), taken }, style);
+    const plan = new HallPlan({ data: hall.data, index: hall.index, startsAnotherYear: startsAnotherYear(this.halls.map(({ data }) => data), hall.index), along: clamp(hall.index / Math.max(1, this.length - 1), 0, 1), open: hall.open, quiet: hall.index >= style.quietFrom, claimed: hall.claimed, walked: hall.walked, scenes: this.scenes.get(hall.index) ?? [], sunny: this.sunny, shelved: hall.records.filter(({ thing }) => thing).map(({ bay }) => bay), kept: style.keptBays(hall.index), taken }, style);
     style.build(plan);
     for (const { bay } of pinned) plan.put("lollyStick", bay.side * NOTE.x, 0, bayZ(bay.bay), { turn: -bay.side * NOTE.turn });
     this.built.set(hall, { plan, key });

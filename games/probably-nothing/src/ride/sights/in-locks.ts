@@ -3,6 +3,7 @@ import { leftOverCoins, makersTiptoeOut, newLockAndALamp } from "./neighbours-lo
 import { twelveWords } from "./twelve-words.ts";
 
 export const locks: SightList = {
+  wears: ["builder", "rescuer"],
   sights: [
     { hall: 6, side: 1, load: makersTiptoeOut },
     { hall: 10, side: -1, load: twelveWords },

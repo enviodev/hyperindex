@@ -84,7 +84,7 @@ const turnOf = (ticket: number, since: number): number => clamp((since - TURNS.f
 /** How many tickets have begun to turn. */
 export const turnedBy = (since: number): number => Array.from({ length: TICKET_COUNT }, (_, i) => turnOf(i, since)).filter((share) => share > 0).length;
 
-const [TOY_COAT, TOY_HEAD, GARDENER_COAT, GARDENER_HEAD, WATER] = colors(["#ffc62e", "#fff1da", "#4a82bd", "#ffe2bd", "#8fd0ee"]) as [THREE.Color, THREE.Color, THREE.Color, THREE.Color, THREE.Color];
+const [TOY_COAT, GARDENER_COAT, WATER] = colors(["#ffc62e", "#4a82bd", "#8fd0ee"]) as [THREE.Color, THREE.Color, THREE.Color];
 /** Seconds from one time he tips the can to the next, and until the first drop is on the leaves. */
 const WATERS = { every: 2.6, drips: 0.94 };
 export const hasDripped = (before: number, time: number): boolean => Math.floor((before - WATERS.drips) / WATERS.every) < Math.floor((time - WATERS.drips) / WATERS.every);
@@ -166,7 +166,7 @@ export class Market {
 
   /** The one who takes it to heart. Returns where his head is, for what goes on it. */
   toy(how: Omit<Person, "size" | "color" | "wood">): THREE.Matrix4 {
-    return this.people.draw({ ...how, size: TOY_SIZE, color: TOY_COAT, wood: TOY_HEAD });
+    return this.people.draw({ ...how, size: TOY_SIZE, color: TOY_COAT });
   }
   /** It is always upside down: its rim is at the origin, and he fits under it. */
   bucket(matrix: THREE.Matrix4): void {
@@ -184,7 +184,7 @@ export class Market {
     const k = (GARDENER.size / 1.3) * size;
     // He faces the plant, and nothing else.
     const holds = { fore: 1.05 + tips * 0.15, out: -0.2 };
-    const head = this.people.draw({ x: GARDENER.x, z, size: GARDENER.size * size, turn: 0.7, tilt: tips * 0.06, nods: 0.1 + tips * 0.08, arms: [holds, holds], color: GARDENER_COAT, wood: GARDENER_HEAD });
+    const head = this.people.draw({ x: GARDENER.x, z, size: GARDENER.size * size, turn: 0.7, tilt: tips * 0.06, nods: 0.1 + tips * 0.08, arms: [holds, holds], color: GARDENER_COAT });
     things.strawHat.add(head);
     things.can.add(posed(this.at, GARDENER.x + 0.3 * k, 0.6 * k + tips * 0.1, z + 0.28 * k, { turn: -0.74, lean: -0.1 - tips * 0.5, size: 1.15 * k }));
     things.plant.add(posed(this.at, PLANT.x, 0, z + PLANT.nearer, { size }));

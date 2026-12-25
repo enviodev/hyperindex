@@ -5,8 +5,6 @@ import { HURRIES, Smash } from "../collapse/smash/smash.ts";
 import { type GiantPart, SMASHES, type SmashEntry, type SmashId } from "../collapse/smash/smashes.ts";
 import type { Ride } from "./ride.ts";
 
-/** Seen from the wagon, until the dust is there: the sunny room outside. */
-const OUTSIDE = "#ffd99a";
 /** Seconds in which the music stops. What comes is heard before it is seen. */
 const HUSHED_IN = 0.8;
 const isSmash = (card: CardId): card is SmashId => card in SMASHES;
@@ -31,6 +29,10 @@ export class BroughtDown {
     [this.ride, this.entry, this.smash] = [ride, entry, smash];
   }
 
+  /** After the first go. */
+  getReady(): void {
+    this.smash.getReady(this.ride.services.gfx.quality);
+  }
   /** Before `onFalling`, which gives them the card. */
   remember(card: CardId): void {
     this.hasSeenIt = this.ride.services.save.data.cards.includes(card);
@@ -46,7 +48,6 @@ export class BroughtDown {
     const { ride, entry, smash } = this;
     if (since >= entry.begins && !this.hasBegun) {
       this.hasBegun = true;
-      ride.scene.background = new THREE.Color(OUTSIDE);
       ride.services.audio.gateMusic(0, HUSHED_IN);
     }
     smash.update(since, ride.z);

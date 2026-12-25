@@ -5,7 +5,7 @@ import { board, Label, put, turned, Workbench } from "../../world/workshop.ts";
 import { coin } from "./coins.ts";
 import { type Glow, glowing, shine } from "./glow.ts";
 import { coinJar } from "./jar.ts";
-import { type At, BROWN_WOOD, COATS, CREAM_WOOD, HONEY_WOOD, lay, PALE_WOOD, scene } from "./scene.ts";
+import { type At, COATS, lay, scene } from "./scene.ts";
 import { ball, cutTorus } from "./shapes.ts";
 import { comesRound } from "./sight.ts";
 import { HOUSE, yellowDoor } from "./yellow-door.ts";
@@ -49,12 +49,12 @@ export const makersTiptoeOut = scene({
     lay(small, [x + 0.08, 1.02, -0.36], { lean: -time * 2.1 + 0.2 });
     // One behind another, out past whoever comes by, each on the points of their feet.
     const gone = (time % LEAVING) / LEAVING;
-    for (const [i, [color, wood]] of ([[COATS.teal, HONEY_WOOD], [COATS.red, CREAM_WOOD], [COATS.blue, BROWN_WOOD]] as const).entries()) {
+    for (const [i, color] of [COATS.navy, COATS.red, COATS.mint].entries()) {
       const step = Math.abs(Math.sin((time / TIPTOE + i * 0.35) * Math.PI));
       const along = 0.6 - i * 0.3 + gone * 0.4;
       const looksRound = i === 2 ? Math.sin(smoothstep(0.3, 0.6, gone) * Math.PI) : 0;
       const isIn = smoothstep(0, 0.06, gone) * (1 - smoothstep(0.94, 1, gone));
-      stage.person({ x: -side * (0.42 - i * 0.54), y: step * 0.07, z: along, size: Math.max(0.01, 1.05 * isIn), turn: -side * 0.75, tilt: 0.1, stretch: 0.05 + step * 0.05, looks: side * looksRound * 1.2, color, wood, arms: [{ out: 0.75 + step * 0.2, fore: 0.25 }, { out: 0.75 + step * 0.2, fore: 0.25 }] });
+      stage.person({ x: -side * (0.42 - i * 0.54), y: step * 0.07, z: along, size: Math.max(0.01, 1.05 * isIn), turn: -side * 0.75, tilt: 0.1, stretch: 0.05 + step * 0.05, looks: side * looksRound * 1.2, color, arms: [{ out: 0.75 + step * 0.2, fore: 0.25 }, { out: 0.75 + step * 0.2, fore: 0.25 }] }, i === 2 ? "builder" : undefined);
     }
   },
   sounds: (audio, before, time) => {
@@ -63,7 +63,7 @@ export const makersTiptoeOut = scene({
 });
 
 const PAYS = 4.6;
-/** The jar that belonged to everybody, ten years on. What is left in it pays for locks. */
+/** The jar that belonged to everybody, ten years on. What is left in it pays for locks, and whoever carried it to safety hands it out. */
 export const leftOverCoins = scene({
   still: 1.7,
   looksAt: 1,
@@ -85,9 +85,10 @@ export const leftOverCoins = scene({
     lay(box, [-side * 0.08, 0, 0.72], { turn: side * 0.3 }, 0.9);
     const part = time % PAYS;
     const gives = smoothstep(0.7, 1.4, part), takes = smoothstep(1.6, 2.3, part), again = smoothstep(PAYS - 0.4, PAYS, part);
-    const keeper: Person = { x: -side * 0.32, z: -0.42, size: 1.2, turn: side * (1.4 - gives * 1.2), nods: 0.12 * gives, color: COATS.lilac, wood: PALE_WOOD, arms: [{ fore: 1.2, out: -0.15 }, { fore: 1.2, out: -0.15 }] };
-    const smith: Person = { x: -side * 0.6, z: 0.55, size: 1.3, turn: side * (2.5 - takes * 1.7), looks: side * 0.2, nods: 0.16, color: COATS.green, wood: BROWN_WOOD, arms: [{ fore: 1.2, out: -0.1 }, { fore: 1.2, out: -0.1 }] };
-    for (const person of [keeper, smith]) stage.person(person);
+    const keeper: Person = { x: -side * 0.32, z: -0.42, size: 1.2, turn: side * (1.4 - gives * 1.2), nods: 0.12 * gives, color: COATS.yellow, arms: [{ fore: 1.2, out: -0.15 }, { fore: 1.2, out: -0.15 }] };
+    const smith: Person = { x: -side * 0.6, z: 0.55, size: 1.3, turn: side * (2.5 - takes * 1.7), looks: side * 0.2, nods: 0.16, color: COATS.green, arms: [{ fore: 1.2, out: -0.1 }, { fore: 1.2, out: -0.1 }] };
+    stage.person(keeper, "rescuer");
+    stage.person(smith);
     const [from, to] = [new THREE.Object3D(), new THREE.Object3D()];
     stage.pin(from, keeper, [0, 0.52, 0.32]);
     stage.pin(to, smith, [side * 0.1, 0.56, 0.32]);
@@ -109,24 +110,24 @@ async function lantern(): Promise<{ body: THREE.Group; flame: Glow }> {
   return { body: group.add(flame), flame };
 }
 const CHANGES = 6;
-/** The old lock comes off, the new one goes on, and she gets a lamp of her own for the next door. */
+/** The old lock comes off, the new one goes on, and the owner gets a lamp too for the next door. */
 export const newLockAndALamp = scene({
   still: 4.4,
   looksAt: 1.1,
   make: async () => {
     const [{ front, door, window }, old, fresh, first, second] = await Promise.all([yellowDoor(), padlock("#a08f9a"), padlock("#5fd08a"), lantern(), lantern()]);
     front.add(door, window);
-    return { front, window, old, fresh, mine: first.body, light: first.flame, hers: second.body, other: second.flame };
+    return { front, window, old, fresh, mine: first.body, light: first.flame, given: second.body, other: second.flame };
   },
-  pose: (stage, { front, window, old, fresh, mine, light, hers, other }, time) => {
+  pose: (stage, { front, window, old, fresh, mine, light, given, other }, time) => {
     const { side } = stage;
     lay(front, [side * 0.1, 0, -0.95]);
     for (const [glow, level] of [[window, 1], [light, 1.6], [other, 1.6]] as const) shine(glow, level);
     const part = time % CHANGES;
     const off = smoothstep(0.5, 1, part), on = smoothstep(1.2, 1.9, part), gives = smoothstep(2.8, 3.7, part), again = smoothstep(CHANGES - 0.4, CHANGES, part);
     const hasp: At = [side * 0.1 + HOUSE.door.x + HOUSE.door.wide / 2 - 0.08, 0.86, -0.5];
-    const helper: Person = { x: hasp[0] - 0.46, z: 0, size: 1.3, turn: 2.3 - gives * 1.2, tilt: (1 - gives) * 0.05, nods: 0.1, color: COATS.teal, wood: HONEY_WOOD, arms: [{ fore: 1.35, out: 0.05 }, { fore: 1.35 - gives * 0.1, out: 0.05 }] };
-    const owner: Person = { x: hasp[0] + 0.56, z: 0.12, size: 1.25, turn: -0.95 - gives * 0.2, looks: 0.1 - (1 - gives) * 0.6, nods: 0.05 + gives * 0.1, stretch: Math.sin(smoothstep(3.7, 4.3, part) * Math.PI) * 0.09, color: COATS.pink, wood: CREAM_WOOD, arms: [{ fore: 0.4 + gives * 0.7, out: 0.05 }, { fore: 0.4 + gives * 0.7, out: 0.05 }] };
+    const helper: Person = { x: hasp[0] - 0.46, z: 0, size: 1.3, turn: 2.3 - gives * 1.2, tilt: (1 - gives) * 0.05, nods: 0.1, color: COATS.teal, arms: [{ fore: 1.35, out: 0.05 }, { fore: 1.35 - gives * 0.1, out: 0.05 }] };
+    const owner: Person = { x: hasp[0] + 0.56, z: 0.12, size: 1.25, turn: -0.95 - gives * 0.2, looks: 0.1 - (1 - gives) * 0.6, nods: 0.05 + gives * 0.1, stretch: Math.sin(smoothstep(3.7, 4.3, part) * Math.PI) * 0.09, color: COATS.pink, arms: [{ fore: 0.4 + gives * 0.7, out: 0.05 }, { fore: 0.4 + gives * 0.7, out: 0.05 }] };
     for (const person of [helper, owner]) stage.person(person);
     lay(old, between(hasp, [hasp[0] - 0.1, 0.12, -0.1], off), { lean: off * 1.4 }, 1 - again);
     const hand: At = [hasp[0] - 0.18, 0.86, -0.3];
@@ -135,7 +136,7 @@ export const newLockAndALamp = scene({
     const [from, to] = [new THREE.Object3D(), new THREE.Object3D()];
     stage.pin(from, helper, [0, 0.4, 0.36]);
     stage.pin(to, owner, [0.02, 0.32, 0.36]);
-    lay(hers, between(from.position.toArray(), to.position.toArray(), gives, 0.1), {}, smoothstep(2.1, 2.5, part) * (1 - again));
+    lay(given, between(from.position.toArray(), to.position.toArray(), gives, 0.1), {}, smoothstep(2.1, 2.5, part) * (1 - again));
   },
   sounds: (audio, before, time) => {
     if (comesRound(before, time, 1.9, CHANGES)) audio.tock(2, 0.5);

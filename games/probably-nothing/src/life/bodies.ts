@@ -7,14 +7,17 @@ import { loadPart, loadToyModel, metreUv } from "../world/toys.ts";
 import { board, cord, crumb, plain, put, tapered, turned, Workbench } from "../world/workshop.ts";
 import type { HatId, PropId } from "./kinds.ts";
 import { atRest, pose, type Point, type Pose, type Toy } from "./moves.ts";
+import { WORN, type WornId } from "./worn.ts";
 
 // What toys are made of: painted wood, turned on a lathe, like the wagon. Many of each shape are drawn
 // at once. A toy a metre tall stands on the origin and faces +z.
 
 /** What isn't somebody, or held by somebody. */
 export type SceneryId = "duck" | "string" | "stall" | "domino" | "marble" | "sheet" | "bigParcel" | "puff" | "flame";
-export type BodyId = "body" | "bodyNoArms" | "arm" | "head" | "rat" | "elephant" | HatId | PropId | SceneryId | "contact";
+export type BodyId = "body" | "bodyNoArms" | "arm" | "head" | "rat" | "elephant" | HatId | PropId | WornId | SceneryId | "contact";
 
+/** Every head is cut from the same tree. Several woods looked like several peoples. */
+export const HEAD_WOOD = "#ffe2bd";
 const WOOD = "#e2b684";
 const INK = "#1b1512";
 const CREAM = "#f3e2bf";
@@ -58,6 +61,7 @@ const onHead = (hat: THREE.BufferGeometry) => hat.translate(0, -0.15, 0).scale(H
 /** The seam between the two coats of paint. */
 const DIP = 0.2;
 const SHAPES = {
+  ...WORN,
   // Two coats: the lower one is a darker shade of whatever colour the toy is.
   body: (bench: Workbench, hasArms = true) => {
     bench.add("paint", lathe([[0, 0], [0.2, 0], [0.245, 0.03], [0.255, 0.08], [0.246, DIP]], 18), "#d2c8ca", 0.7);
@@ -96,13 +100,6 @@ const SHAPES = {
     bench.add("felt", plain(new THREE.TorusGeometry(0.222, 0.036, 7, 22).rotateX(Math.PI / 2).translate(0, 0.335, 0), 0.4), CREAM);
     bench.add("felt", ball(0.055, 0.33, 0.16, 0.025, 10, 7), CREAM);
   },
-  /** Serious, as far as that goes on a round head. */
-  bowler: (bench) => {
-    bench.add("felt", egg([0.215, 0.215, 0.215], 0, 0.36, -0.01, 18, 10), PLUM);
-    bench.add("felt", put(turned(0.222, 0.222, 0.05, 18), 0, 0.385, -0.01), CORAL);
-    bench.add("felt", plain(new THREE.TorusGeometry(0.265, 0.028, 6, 24).rotateX(Math.PI / 2).translate(0, 0.35, -0.01), 0.4), PLUM);
-    bench.add("felt", put(turned(0.27, 0.27, 0.022, 20), 0, 0.35, -0.01), PLUM);
-  },
   // As big as whoever carries it: it is what says that this is a porter.
   parcel: (bench) => {
     bench.add("card", put(board(0.5, 0.4, 0.46, 0.012, 1.4), 0, 0.2, 0));
@@ -113,7 +110,7 @@ const SHAPES = {
     bench.add("paint", put(board(0.16, 0.36, 0.52, 0.03), 0, -0.24, 0), CORAL, 0.6);
     for (const z of [-0.15, 0.15]) bench.add("paint", put(board(0.172, 0.372, 0.05, 0.012), 0, -0.24, z), CREAM, 0.5);
     bench.add("paint", plain(new THREE.TorusGeometry(0.07, 0.016, 5, 10, Math.PI).rotateY(Math.PI / 2).translate(0, -0.06, 0)), PLUM, 0);
-    bench.add("paint", fist(0, 0.01, 0), WOOD, 0.8);
+    bench.add("paint", fist(0, 0.01, 0), HEAD_WOOD, 0.8);
   },
   // On its own, leaning on whatever it has to reach.
   bulb: (bench) => {
@@ -138,7 +135,7 @@ const SHAPES = {
     bench.add("paint", put(board(0.2, 0.08, 0.08, 0.035), 0, 0.54, 0), RED, 0.4);
     bench.add("paint", put(board(0.34, 0.36, 0.05, 0.024), 0, -0.48, 0.02), RED, 0.7);
     bench.add("paint", crumb(0.15, 3).scale(1.05, 0.95, 0.75).translate(0, -0.48, 0.1), "#f6f8ff", 0);
-    for (const y of [0, 0.3]) bench.add("paint", fist(0, y, -0.02), WOOD, 0.8);
+    for (const y of [0, 0.3]) bench.add("paint", fist(0, y, -0.02), HEAD_WOOD, 0.8);
   },
   // Lies over two laps, and reaches the carpet.
   mug: (bench) => {
@@ -152,7 +149,7 @@ const SHAPES = {
     bench.add("paint", put(turned(0.06, 0.13, 0.09, 12, 0.01), 0, -0.1, 0), RED, 0.4);
     for (const [x, z] of [[1, 1], [1, -1], [-1, 1], [-1, -1]] as const) bench.add("paint", put(turned(0.025, 0.025, 0.2, 6), x * 0.082, -0.24, z * 0.082), PLUM, 0);
     bench.add("paint", plain(new THREE.TorusGeometry(0.055, 0.022, 6, 10, Math.PI).translate(0, -0.06, 0)), PLUM, 0);
-    bench.add("paint", fist(0, 0.01, 0), WOOD, 0.8);
+    bench.add("paint", fist(0, 0.01, 0), HEAD_WOOD, 0.8);
   },
   // A great heap of it, taller than he can see over. The top ones stick out.
   sheet: (bench) => {
@@ -176,7 +173,7 @@ const SHAPES = {
     bench.add("paint", put(board(0.2, 0.26, 0.38, 0.05), 0, -0.2, 0), "#4a82bd", 0.5);
     bench.add("paint", put(board(0.21, 0.045, 0.39, 0.01), 0, -0.14, 0), CREAM, 0.4);
     bench.add("paint", plain(new THREE.TorusGeometry(0.085, 0.016, 5, 10, Math.PI).rotateY(Math.PI / 2).translate(0, -0.07, 0)), PLUM, 0);
-    bench.add("paint", fist(0, 0.03, 0), WOOD, 0.8);
+    bench.add("paint", fist(0, 0.03, 0), HEAD_WOOD, 0.8);
   },
   key: (bench) => {
     bench.add("gold", plain(new THREE.TorusGeometry(0.13, 0.036, 8, 18).translate(0, 0.42, 0)), BRASS);
@@ -325,12 +322,8 @@ const GRIPS: Record<PropId, Grip> = {
   key: { at: [0.3, 0.33, 0.24], lean: -0.2 },
 };
 
-/** The heads of toys were cut from different trees. */
-export const WOODS = ["#fff6e6", "#ffe2bd", "#f2c08c", "#e6b88e", "#cb9672"] as const;
-
 export interface Looks {
   color: THREE.Color;
-  wood: THREE.Color;
   hat: HatId | null;
   hatColor: THREE.Color;
   propColor: THREE.Color;
@@ -338,6 +331,7 @@ export interface Looks {
 }
 
 const WHITE = new THREE.Color("#fff");
+const OF_HEADS = new THREE.Color(HEAD_WOOD);
 /** Under an entrance it has to be lowered. */
 const FLAME = new THREE.Color(5.2, 3.1, 1.1);
 const euler = new THREE.Euler(0, 0, 0, "YXZ");
@@ -386,6 +380,9 @@ export class Troupe {
   add(id: BodyId, matrix: THREE.Matrix4, color: THREE.Color = WHITE): void {
     this.crowds.get(id)?.add(matrix, color);
   }
+  addHead(matrix: THREE.Matrix4): void {
+    this.add("head", matrix, OF_HEADS);
+  }
   /** Something dark on the floor under a thing this wide. */
   addContact(x: number, z: number, width: number, long = width): void {
     if (Math.abs(x) > 0.95) this.add("contact", posed(spare, x, 0.078, z, { size: [width, 1, long] }));
@@ -417,7 +414,7 @@ export class Troupe {
     gaze.turn = approach(gaze.turn, cares * clamp(Math.atan2(Math.sin(away), Math.cos(away)), -2.2, 2.2), 9, dt);
     gaze.nod = approach(gaze.nod, cares * clamp(-Math.atan2(gazeAt.y - toy.y - tall * 0.7, Math.hypot(dx, dz)), -0.6, 0.7), 9, dt);
     this.head.multiplyMatrices(this.root, posed(spare, 0, NECK, 0, { tilt: now.nod + gaze.nod, turn: gaze.turn, lean: now.tip }));
-    this.add("head", this.head, looks.wood);
+    this.addHead(this.head);
     if (looks.hat) this.add(looks.hat, this.part.multiplyMatrices(this.head, posed(spare, 0, now.hatUp, now.hatUp * 0.7, { tilt: now.hatTilt })), looks.hatColor);
     if (toy.prop) this.drawProp(toy.prop, looks, toy.side);
     if (toy.extra) this.drawProp(toy.extra, looks, toy.side);

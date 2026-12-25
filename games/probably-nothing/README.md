@@ -1,6 +1,6 @@
 # Probably Nothing
 
-A toy train that goes back in time, to things that people really did. A child built it out of blocks, blankets and cardboard, in a room of a real house, and says it is the year 2140. The screen on the wagon runs back to the year you are in. Beside the line, small wooden people act out what happened in that year, drawn from reports and marked with their own day. In between, every hall is a real Ethereum block. You read what people left there by holding a torch on it, and in each ride you do one small job with your own hands that shows how something works: a fee, a vote, a price, a promise. Between rides you sit in a den under a bed and answer questions about it all by building real [Envio](https://envio.dev) indexers on a toy television. They run while you ride.
+A toy train that goes back in time, to things that people really did. It runs through halls built out of blocks, blankets and cardboard, and there it is the year 2140. The screen on the wagon runs back to the year you are in. Beside the line, small wooden people act out what happened in that year, drawn from reports and marked with their own day. In between, every hall is a real Ethereum block. You read what people left there by holding a torch on it, and in each ride you do one small job with your own hands that shows how something works: a fee, a vote, a price, a promise. Between rides you sit in a den under a bed and answer questions about it all by building real [Envio](https://envio.dev) indexers on a toy television. They run while you ride.
 
 Twelve rides, from August 2015 to the newest block there was, and one more in the morning. It starts as a joke, gets serious, then a little frightening, and ends well.
 
@@ -229,7 +229,7 @@ Whatever can be done between two rides is a thing to touch:
 ## How it is drawn
 
 - Everything the child made is a drawing: `engine/cartoon.ts` lights it in steps and `engine/raytrace-shaders.ts` puts ink round it. Only the wood outside is from life, behind its holes: photographs in three layers that slide past each other (`world/daylight-shaders.ts`), and before them real trunks, ferns and ivy (`world/forest-models.ts`). It is soft until somebody looks out, and then the room is (`engine/gaze.ts`).
-- The sun does the lighting. `world/daylight.ts` lets it in through the holes a hall has (`world/looks.ts` cuts them), as shafts with dust in them and patches on what they hit, and `world/splash-lights.ts` passes some of that on to the room. Lamps are small and close.
+- The sun does the lighting. `world/daylight.ts` lets it in through the holes a hall has (`world/looks.ts` cuts them, and `world/sunbeams.ts` says which halls have to have one that throws a beam across the line), as shafts with dust in them and patches on what they hit, and `world/splash-lights.ts` passes some of that on to the room. Lamps are small and close.
 - The player is always indoors. A hall may have holes, never an open roof or a missing wall.
 - `pnpm play:jobs [ride]` plays the job of a ride in a browser: done well, not at all, badly, and left halfway.
 
@@ -271,5 +271,5 @@ Only after changing something. The results are committed.
 - The wood outside, close by (`scripts/fetch-forest.ts`): [fern_02](https://polyhaven.com/a/fern_02) and [weed_plant_02](https://polyhaven.com/a/weed_plant_02) by Rob Tuytel and Rico Cilliers, [dead_tree_trunk](https://polyhaven.com/a/dead_tree_trunk) and [bark_brown_02](https://polyhaven.com/a/bark_brown_02) by Rob Tuytel, [rock_moss_set_01](https://polyhaven.com/a/rock_moss_set_01) by Kless Gyzen, [forest_leaves_03](https://polyhaven.com/a/forest_leaves_03) by Rob Tuytel and Dimitrios Savva, all [CC0](https://polyhaven.com/license). [LeafSet024](https://ambientcg.com/view?id=LeafSet024), [LeafSet017](https://ambientcg.com/view?id=LeafSet017), [LeafSet030](https://ambientcg.com/view?id=LeafSet030) and [Foliage001](https://ambientcg.com/view?id=Foliage001) by Lennart Demes, [CC0](https://docs.ambientcg.com/license/).
 - Voices: synthetic, spoken by [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M) (Apache 2.0). No real person said any of this.
 - Fonts: Barlow Condensed, Courier Prime and IBM Plex Mono (SIL Open Font License), packaged by [Fontsource](https://fontsource.org).
-- 3D: [three.js](https://threejs.org) (MIT), and [cannon-es](https://github.com/pmndrs/cannon-es) (MIT) for what falls over.
+- 3D: [three.js](https://threejs.org) (MIT), and [cannon-es](https://github.com/pmndrs/cannon-es) (MIT) for what falls over. [Rapier](https://rapier.rs) (Apache 2.0) for what knocks into each other when a hall comes down: a trial, switched off in `src/collapse/smash/tumble.ts`, and `?collide` turns it on.
 - Contract sources: [Sourcify](https://sourcify.dev).

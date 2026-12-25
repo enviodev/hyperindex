@@ -16,6 +16,11 @@ test("tells a flat wall and a burnt one from a drawn one", async () => {
   expect({ isFlat: (await largestPatch(flat!)) > 0.6, burntOut: Math.round((await measure(white!)).burntOut * 100) }).toEqual({ isFlat: true, burntOut: 50 });
 });
 
+test("tells a hall with a sunbeam from one that is lit evenly", async () => {
+  const [even, sunny] = await Promise.all([drawn(`<rect width="400" height="300" fill="#a07060"/>`), drawn(`<rect width="400" height="300" fill="#a07060"/><path d="M300 0 L400 0 L200 300 L60 300 Z" fill="#ffe0a0"/>`)]);
+  expect([(await measure(even!)).sunniness, (await measure(sunny!)).sunniness]).toEqual([0, 101]);
+});
+
 test("counts flashes, and one that swells once in two seconds as no more than one", () => {
   const seconds = Array.from({ length: 40 }, (_, i) => i / 10);
   const wave = (times: number, strong: number) => seconds.map((at) => 0.4 + strong * Math.sin(at * times * Math.PI * 2));

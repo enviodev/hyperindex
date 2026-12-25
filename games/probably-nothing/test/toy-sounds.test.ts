@@ -2,7 +2,7 @@ import { expect, test } from "vitest";
 import * as toys from "../src/engine/toy-sounds.ts";
 
 const RATE = 44100;
-const { hum, MADE_OF, hit, ...rest } = toys;
+const { hum, MADE_OF, BREATHES: _, hit, ...rest } = toys;
 const struck = Object.keys(MADE_OF).map((madeOf) => [madeOf, hit(RATE, madeOf as toys.MadeOf)] as const);
 const once = [...struck, ...Object.entries(rest).map(([name, make]) => [name, make(RATE)] as const)];
 

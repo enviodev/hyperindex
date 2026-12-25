@@ -3,7 +3,7 @@ import { paced } from "../../collapse/smash/pace.ts";
 import { PIGEON, SMASHES } from "../../collapse/smash/smashes.ts";
 import { clamp, smoothstep } from "../../engine/math.ts";
 import { markMoving } from "../../engine/raytrace-surface.ts";
-import { NECK, posed, Troupe, WOODS } from "../../life/bodies.ts";
+import { HEAD_WOOD, NECK, posed, Troupe } from "../../life/bodies.ts";
 import { board, cord, PAINT, plain, put, turned as lathed, Workbench } from "../../world/workshop.ts";
 import { besideTheWagon } from "./flood.ts";
 import { Machine, type MachineSounds } from "./machine.ts";
@@ -257,7 +257,7 @@ export class DoormanDesk extends Machine {
     const root = posed(new THREE.Matrix4(), at.x, at.y, at.z, { turn, size: [size * (1 - stretch * 0.4), size * (1 + stretch), size * (1 - stretch * 0.4)] });
     troupe.add("body", root, this.color.set(PAINT.navy));
     const head = root.multiply(posed(new THREE.Matrix4(), 0, NECK, 0, { tilt: nod }));
-    troupe.add("head", head, this.color.set(WOODS[1]));
+    troupe.addHead(head);
     const isRefused = moment !== null && moment >= HAT.at;
     if (isRefused) this.notices.show(NOT_TODAY, head.clone().multiply(posed(this.matrix, 0, 0.33, 0.262, { tilt: -0.3, size: 0.95 })));
     // By then somebody else is wearing it.
@@ -290,7 +290,7 @@ export class DoormanDesk extends Machine {
       const root = posed(new THREE.Matrix4(), x, y, z, { turn: facing, size: QUEUER * (0.9 + (i % 3) * 0.1) });
       troupe.add("body", root, this.color.set(color));
       const looks = isStill ? 0 : Math.sin(time * 0.9 + i * 2) * 0.35 * (1 - looksUp);
-      troupe.add("head", root.multiply(posed(this.matrix, 0, NECK, 0, { tilt: falls ? 0.6 : -0.35 * looksUp, turn: falls ? 0 : looks })), this.color.set(WOODS[i % WOODS.length]!));
+      troupe.addHead(root.multiply(posed(this.matrix, 0, NECK, 0, { tilt: falls ? 0.6 : -0.35 * looksUp, turn: falls ? 0 : looks })));
     };
     const shuffles = (i: number) => (isStill || since !== null ? 0 : Math.max(0, Math.sin(time * 2.1 - i * 0.9)) ** 8 * 0.05);
     const sinks = (i: number) => (moment !== null && moment >= HITS[i]!.at ? 0.05 * Math.exp(-(moment - HITS[i]!.at) * 6) : 0);
@@ -348,8 +348,8 @@ async function deskShape(): Promise<THREE.Group> {
 /** Its foot is what it stamps with. The ball on top says how it wants to be held. */
 function stampShape(): Promise<THREE.Group> {
   const bench = new Workbench("not today");
-  bench.add("paint", put(board(0.25, 0.05, 0.17, 0.01), 0, 0, 0), WOODS[1], 0.4).add("paint", put(board(0.24, 0.022, 0.16, 0.005), 0, -0.034, 0), PAINT.red, 0.1);
-  return bench.add("paint", put(lathed(0.024, 0.034, 0.12, 16), 0, 0.08, 0), WOODS[1], 0.4).add("paint", put(plain(new THREE.SphereGeometry(0.066, 22, 16)), 0, 0.17, 0), PAINT.red, 0.3).glue();
+  bench.add("paint", put(board(0.25, 0.05, 0.17, 0.01), 0, 0, 0), HEAD_WOOD, 0.4).add("paint", put(board(0.24, 0.022, 0.16, 0.005), 0, -0.034, 0), PAINT.red, 0.1);
+  return bench.add("paint", put(lathed(0.024, 0.034, 0.12, 16), 0, 0.08, 0), HEAD_WOOD, 0.4).add("paint", put(plain(new THREE.SphereGeometry(0.066, 22, 16)), 0, 0.17, 0), PAINT.red, 0.3).glue();
 }
 /** Sitting up, and looking at nobody. */
 function catShape(): Promise<THREE.Group> {

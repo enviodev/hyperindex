@@ -13,12 +13,12 @@ const hand = (text: string, size: number) => ({ text, size, font: FONTS.hand, we
 
 // ---- The room itself ----
 
-/** Floor, walls and skirting. */
-export async function shell(): Promise<THREE.Group> {
-  const bench = new Workbench("room");
+/** Floor, walls and skirting. The wall behind the desk is a piece of its own, for it doesn't always stand. */
+export async function shell(): Promise<{ group: THREE.Group; backWall: THREE.Group }> {
+  const [room, wallBehindDesk] = [new Workbench("room"), new Workbench("back wall")];
   const depth = FRONT - BACK;
   const middle = (FRONT + BACK) / 2;
-  for (let i = 0; i < 22; i++) bench.add("oak", put(board((HALF * 2) / 22 - 0.004, 0.03, depth, 0.005, 1.3), -HALF + ((i + 0.5) * HALF * 2) / 22, -0.015 + Math.sin(i * 7) * 0.0015, middle));
+  for (let i = 0; i < 22; i++) room.add("oak", put(board((HALF * 2) / 22 - 0.004, 0.03, depth, 0.005, 1.3), -HALF + ((i + 0.5) * HALF * 2) / 22, -0.015 + Math.sin(i * 7) * 0.0015, middle));
 
   // Whoever painted it ran out of teal at about the height of a small arm.
   const walls = [
@@ -30,6 +30,7 @@ export async function shell(): Promise<THREE.Group> {
   const upper = ["#f6dfa9", "#f8e6b9", "#f4d99c", "#f7e2b0"];
   const lower = ["#4d9c98", "#438f8c", "#56a5a0"];
   for (const [w, { length, at, turn }] of walls.entries()) {
+    const bench = w === 0 ? wallBehindDesk : room;
     const count = Math.round(length / 0.21);
     const width = length / count;
     for (let i = 0; i < count; i++) {
@@ -57,7 +58,9 @@ export async function shell(): Promise<THREE.Group> {
     bench.add("paint", put(board(length, 0.055, 0.03, 0.01), x + inward[0]!, 0.94, z + inward[1]!, { turn }), PAINT.cream, 0.6);
     bench.add("paint", put(board(length, 0.12, 0.03, 0.01), x + inward[0]!, 0.06, z + inward[1]!, { turn }), PAINT.navy, 0.6);
   }
-  return bench.glue();
+  const [group, backWall] = await Promise.all([room.glue(), wallBehindDesk.glue()]);
+  group.add(backWall);
+  return { group, backWall };
 }
 /** The bed that is the roof: its slats, with the mattress sagging between them. */
 export async function ceiling(): Promise<THREE.Group> {

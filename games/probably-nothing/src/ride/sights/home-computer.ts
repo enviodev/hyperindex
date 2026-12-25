@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { clamp, smoothstep } from "../../engine/math.ts";
 import { board, cord, PAINT, plain, put, turned, Workbench } from "../../world/workshop.ts";
-import { colors, type Person, springs } from "../rooms/people.ts";
+import { type Person, springs } from "../rooms/people.ts";
 import { coin } from "./coins.ts";
 import { shine } from "./glow.ts";
 import { lay, scene } from "./scene.ts";
@@ -14,7 +14,7 @@ import { HOUSE, yellowDoor } from "./yellow-door.ts";
 const EVERY = 3.4;
 const OUT = 1.2;
 const RADIUS = 0.14;
-const [COAT, FACE] = colors(["#ee8a7a", "#ffe2bd"]) as [THREE.Color, THREE.Color];
+const COAT = new THREE.Color("#ee8a7a");
 const CREAM = "#fbecd0";
 const PEACH = "#f7b48c";
 
@@ -63,8 +63,8 @@ export const friesEggs = scene({
     const shakes = Math.sin(time * 14) * 0.012 * (1 - hop);
     lay(frying, [x + shakes, top, 0], { turn: 0.35, tilt: 0.12, lean: -hop * 0.06 }, 1.2);
     lay(breakfast, [x + shakes, top + 0.125 + hop * EGG.high, 0.01], { turn: -0.35, tilt: 0.12 + hop * 0.5 }, 1.25);
-    const cook: Person = { x: -0.6, z: 0.2, size: 1.35, turn: 0.75, nods: -0.2 - hop * 0.08, arms: [{ out: 0.1, fore: 0.3 }, { out: 0.3, fore: 2.1 + hop * 0.12 }], color: COAT, wood: FACE };
-    stage.person(cook);
+    const cook: Person = { x: -0.6, z: 0.2, size: 1.35, turn: 0.75, nods: -0.2 - hop * 0.08, arms: [{ out: 0.1, fore: 0.3 }, { out: 0.3, fore: 2.1 + hop * 0.12 }], color: COAT };
+    stage.person(cook, "miner");
     const age = (time % EVERY) - OUT;
     const flies = clamp(age / 0.4, 0, 1);
     const stands = springs(clamp((age - 0.4) / 0.5, 0, 1));

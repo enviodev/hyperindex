@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import type { Move, Place } from "./smashes.ts";
+import type { GiantPart, Move, Place } from "./smashes.ts";
 
 // Where somebody's fingers have to be, worked out from what they are doing. A place's z is the other way round than in the scene.
 
@@ -17,19 +17,21 @@ export const holdingPigeon = (moves: readonly Move<"pigeon">[]): Move<"hand">[] 
   return { at, ease, pose: "pinches", to: { x: to.x + back.x - fingers.x, y: to.y + back.y - fingers.y, z: to.z - back.z + fingers.z, ...FROM_ABOVE } };
 });
 
-/** Half as wide as the lid of the shoebox, and how high it is held. */
-const RIM = { x: 2.75, y: 0.3, z: -1.5 };
-/** A hand on one side of the lid, thumb inside. 1 is the right one. */
-export const holdingLid = (moves: readonly Move<"lid">[], side: 1 | -1): (Omit<Move<"lid">, "pose"> & { pose: "pinches" })[] => moves.map(({ at, to, ease }) => {
-  const held = { tilt: 0.95, turn: side * 0.5, lean: 0 };
-  const [rim, fingers] = [turned(to, [side * RIM.x, RIM.y, RIM.z]), turned(held, [side * PINCH[0], PINCH[1], PINCH[2]])];
-  return { at, ease, pose: "pinches", to: { x: to.x + rim.x - fingers.x, y: to.y + rim.y - fingers.y, z: to.z - rim.z + fingers.z, ...held } };
-});
-
-/** From where a finger comes out of its hand to its tip. */
-const FINGER = 1.8;
-/** A finger that comes this far out of a hole, whichever way it points. */
-export function throughHole(hole: Place, out: number, { tilt = 0, turn = 0 }: Pick<Place, "tilt" | "turn"> = {}): Place {
-  const behind = turned({ tilt, turn }, [0, 0, FINGER - out]);
-  return { x: hole.x - behind.x, y: hole.y - behind.y, z: hole.z + behind.z, tilt, turn };
+/** How a hand is turned whose forearm goes off this way, and whose back looks that way, both as x, y and z in the scene. */
+export function reaching(arm: readonly [number, number, number], back: readonly [number, number, number]): Required<Pick<Place, "tilt" | "turn" | "lean">> {
+  const z = new THREE.Vector3(...arm).normalize().negate();
+  const x = new THREE.Vector3(...back).cross(z).normalize();
+  const { x: tilt, y: turn, z: lean } = new THREE.Euler().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, new THREE.Vector3().crossVectors(z, x), z), "YZX");
+  return { tilt, turn, lean };
 }
+type Reach = ReturnType<typeof reaching>;
+/** Where the wrist of a hand of this size is, for its thumb and forefinger to meet there. */
+export function pinching({ x, y, z }: Place, held: Reach, size: number): Place {
+  const fingers = turned(held, [PINCH[0] * size, PINCH[1] * size, PINCH[2] * size]);
+  return { x: x - fingers.x, y: y - fingers.y, z: z + fingers.z, ...held };
+}
+/** The hand that holds a thing by `grip`, as seen from the middle of the thing, wherever that goes. */
+export const holding = <Part extends GiantPart>(moves: readonly Move<Part>[], grip: readonly [number, number, number], held: Reach, size: number): Pick<Move<"roomHand">, "at" | "to" | "ease">[] => moves.map(({ at, to, ease }) => {
+  const from = turned(to, grip);
+  return { at, ease, to: pinching({ x: to.x + from.x, y: to.y + from.y, z: to.z - from.z }, held, size) };
+});

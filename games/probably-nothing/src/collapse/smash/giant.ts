@@ -277,9 +277,9 @@ const nail = ({ upper, radius }: Digit) => put(plain(new THREE.SphereGeometry(ra
 function addLower(bench: Workbench, digit: Digit, x = 0): void {
   for (const skin of lowerDigit(digit).skins(1, { each: 6, sides: 12 })) bench.add("matt", skin.translate(x, 0, 0), SKIN);
 }
-function addUpper(bench: Workbench, digit: Digit, x = 0, z = 0, { each, sides } = { each: 6, sides: 12 }): void {
-  for (const skin of upperDigit(digit).skins(1, { each, sides })) bench.add("matt", skin.translate(x, 0, z), SKIN);
-  bench.add("matt", nail(digit).translate(x, 0, z), NAIL);
+function addUpper(bench: Workbench, digit: Digit, x = 0): void {
+  for (const skin of upperDigit(digit).skins(1, { each: 6, sides: 12 })) bench.add("matt", skin.translate(x, 0, 0), SKIN);
+  bench.add("matt", nail(digit).translate(x, 0, 0), NAIL);
 }
 /** Stripes, and once round: it has been on for a week. */
 function addPlaster(bench: Workbench, { lower, radius }: Digit): void {
@@ -288,11 +288,11 @@ function addPlaster(bench: Workbench, { lower, radius }: Digit): void {
   const stripes = [PAINT.cream, PAINT.red, PAINT.cream, PAINT.teal, PAINT.cream, PAINT.red, PAINT.cream];
   for (const [i, skin] of plaster.skins(stripes.length, { each: 1, sides: 14 }).entries()) bench.add("matt", skin, stripes[i]!);
 }
-async function digit(seed: string, shape: Digit, hasPlaster = false, round?: { each: number; sides: number }): Promise<{ lower: THREE.Group; upper: THREE.Group }> {
+async function digit(seed: string, shape: Digit, hasPlaster = false): Promise<{ lower: THREE.Group; upper: THREE.Group }> {
   const [below, above] = [new Workbench(`${seed} lower`), new Workbench(`${seed} upper`)];
   addLower(below, shape);
   if (hasPlaster) addPlaster(below, shape);
-  addUpper(above, shape, 0, 0, round);
+  addUpper(above, shape);
   const [lower, upper] = await Promise.all([below.glue(), above.glue()]);
   return { lower, upper: hinged(lower, upper, 0, 0, shape.lower) };
 }
@@ -357,13 +357,46 @@ async function hand(thumbAt: -1 | 1, isGrownUp = false): Promise<PosedModel<Hand
   });
 }
 
-/** One finger that comes through something, tip to the front. Nobody sees any part of anybody from nearer, so it is rounder than the others. Its origin is where it comes out of the hand. */
-async function finger(): Promise<PosedModel<Poses["finger"]>> {
-  const { lower, upper } = await digit("finger", { lower: 0.95, upper: 0.85, radius: 0.27 }, true, { each: 14, sides: 20 });
-  const object = new THREE.Group().add(lower);
-  return new PosedModel({ object, carries: hinged(upper, new THREE.Group(), 0, -0.21, 0.7), joints: { lower, upper }, poses: { straight: { upper: { tilt: 0.08 } }, bent: { lower: { tilt: -0.12 }, upper: { tilt: 0.95 } } } });
+/** How large a hand is in the room, where everything is smaller than on the railway. */
+export const IN_ROOM = 0.28;
+/** Blue was the first crayon that they found. */
+const NEW_THUMB = "#2f6fd0";
+const thumbIn = async (color: string): Promise<{ lower: THREE.Group; upper: THREE.Group }> => {
+  const [below, above] = [new Workbench("new thumb lower"), new Workbench("new thumb upper")];
+  for (const skin of lowerDigit(FINGERS.thumb).skins(1, { each: 6, sides: 12 })) below.add("matt", skin, color);
+  for (const skin of upperDigit(FINGERS.thumb).skins(1, { each: 6, sides: 12 })) above.add("matt", skin, color);
+  const [lower, upper] = await Promise.all([below.glue(), above.glue()]);
+  return { lower, upper: hinged(lower, upper, 0, 0, FINGERS.thumb.lower) };
+};
+async function roomHand(): Promise<PosedModel<HandPose>> {
+  const model = await hand(1);
+  model.object.scale.setScalar(IN_ROOM);
+  return model;
+}
+/** The left one, that loses its thumb and is drawn a new one. */
+async function mendedHand(): Promise<PosedModel<Poses["mendedHand"]>> {
+  const [palm, thumb, drawn, fore, others] = await Promise.all([palmShape(-1), digit("thumb", FINGERS.thumb), thumbIn(NEW_THUMB), digit("forefinger", FINGERS.fore), otherFingers(-1)]);
+  const object = new THREE.Group().add(await sleeveShape(), palm);
+  object.scale.setScalar(IN_ROOM);
+  for (const { lower } of [thumb, drawn]) hinged(object, lower, -0.84, -0.12, 0.66).rotation.set(THUMB.tilt, -THUMB.turn, 0, "YZX");
+  hinged(object, fore.lower, -APART * 1.5, 0, KNUCKLES);
+  hinged(object, others.lower, 0, 0, KNUCKLES + 0.06);
+  // Not quite nothing: a size of 0 has no normals.
+  const gone: Bend = { size: [0.001, 0.001, 0.001] };
+  const spread = { fore: { tilt: -0.12, turn: -0.2 }, others: { tilt: -0.04, turn: 0.05 } };
+  return new PosedModel({
+    object,
+    carries: hinged(object, new THREE.Group(), 0, 0, 0),
+    joints: { thumb: thumb.lower, drawn: drawn.lower, fore: fore.lower, foreEnd: fore.upper, others: others.lower, othersEnd: others.upper },
+    poses: {
+      whole: { drawn: gone, ...spread },
+      noThumb: { thumb: gone, drawn: gone, ...spread },
+      drawn: { thumb: gone, ...spread },
+      thumbUp: { thumb: gone, drawn: { turn: -0.95, tilt: -THUMB.tilt, size: [1.12, 1.12, 1.12] }, fore: { tilt: FOLDED.lower }, foreEnd: { tilt: FOLDED.upper }, others: { tilt: FOLDED.lower }, othersEnd: { tilt: FOLDED.upper } },
+    },
+  });
 }
 
-export const GIANT = { leg, hand: () => hand(1), otherHand: () => hand(-1), finger };
+export const GIANT = { leg, hand: () => hand(1), otherHand: () => hand(-1), roomHand, mendedHand };
 /** Of somebody else, who is not playing. */
 export const grownUpHand = () => hand(1, true);

@@ -4,7 +4,11 @@ import { expect, test } from "vitest";
 import type { LevelData } from "../shared/types.ts";
 import { OTHER_DAYS, drawOtherDays } from "../src/ride/when.ts";
 import { type RideId, RIDES } from "../src/together/lamp-list.ts";
-import { yearOf } from "../src/world/year.ts";
+import { HallPlan } from "../src/world/hall-plan.ts";
+import { glyphIndex } from "../src/world/prints.ts";
+import { LOOKS } from "../src/ride/ride.ts";
+import { STYLES } from "../src/world/looks.ts";
+import { startsAnotherYear, yearOf } from "../src/world/year.ts";
 import { PRETEND_YEAR, YearCounter } from "../src/ride/year-counter.ts";
 
 const levelOf = (ride: RideId): LevelData => {
@@ -32,6 +36,20 @@ test("every ride shows its years, and says where one ends", () => {
     locks: "0: 2026",
     morning: "0: 2019, 10: 2026",
   });
+});
+
+test("the entrance that one rolls towards says the same year as the screen, or none where another year begins", () => {
+  // The screen has the year of the hall that the wagon is in.
+  const signs = LEVELS.flatMap(([ride, { blocks }]) => blocks.slice(1).flatMap((data, i) => {
+    const index = i + 1;
+    const style = STYLES[LOOKS[ride].style];
+    const plan = new HallPlan({ data, index, startsAnotherYear: startsAnotherYear(blocks, index), along: index / blocks.length, open: false, quiet: false, claimed: false, walked: false, sunny: 1, shelved: [], kept: style.keptBays(index), taken: [] }, style);
+    style.build(plan);
+    const sign = plan.placed.filter(({ part }) => part === "digit").map(({ extra }) => extra[0]);
+    const screen = [...String(yearOf(blocks[i]!))].map(glyphIndex);
+    return sign.join() === screen.join() ? [] : [`${ride} ${i}: ${sign.length === 0 ? "none" : "another"}`];
+  }));
+  expect(signs).toEqual(["genesis 4: none", "genesis 6: none", "kitties 37: none", "jpegs 6: none", "halt 1: none", "halt 39: none", "morning 9: none"]);
 });
 
 test("time never goes backwards within a ride", () => {

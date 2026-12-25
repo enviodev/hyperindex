@@ -49,6 +49,7 @@ export class Player {
   private isShining = false;
   /** So that nobody presses the same thing again before it has done what it does. */
   private didSomethingAt = -Infinity;
+  private ballsPlayed = 0;
   /** The longest that a rolling wagon had nothing lit and nobody speaking. Told in the log and not a fault: the way itself is what there is to see. */
   longestRollInSilence = 0;
   private rollsInSilenceSince: number | null = null;
@@ -156,6 +157,12 @@ export class Player {
   /** For `until`: one thing at a time, and time to see what comes of it. */
   readonly doWhatIsLitNow = async (seen: Seen): Promise<void> => {
     if (seen.place !== "room" || seen.second - this.didSomethingAt < 1.5) return;
+    // Nobody has said it, and it has been noted as a fault. Whoever is tired of waiting taps somewhere.
+    if (this.wasToldOfQuiet) {
+      this.wasToldOfQuiet = false;
+      this.quietSince = null;
+      await this.pressBeside();
+    }
     if (await this.doWhatIsLit(seen)) this.didSomethingAt = (await this.game.state()).second;
   };
   private async doWhatIsLit(seen: Seen): Promise<boolean> {
@@ -247,6 +254,9 @@ export class Player {
       if (seen.saved.worn !== "fox") return this.pressDrawn("mask fox");
       return this.pressDrawn("Go on");
     }
+    // Somebody small calls "Again!" for as long as anybody plays with him. Whoever leaves the ball alone has had enough.
+    const isBallLit = seen.things.some(({ id, isLit }) => id === "ball" && isLit) && seen.ride === "head";
+    if (isBallLit && ++this.ballsPlayed > 2) return;
     if (await this.doWhatIsLit(seen)) return;
     const [plate] = wagon.toLight;
     if (plate && isAtPlate(wagon)) return this.shine(plate);

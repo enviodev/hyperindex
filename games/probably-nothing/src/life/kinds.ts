@@ -2,7 +2,7 @@
 
 export type Kind = "queuer" | "stallholder" | "postie" | "rig" | "elephant";
 export type PropId = "parcel" | "case" | "bulb" | "lemon" | "yam" | "envelope" | "satchel" | "shovel" | "mug" | "lamp" | "frame" | "tin" | "key";
-export type HatId = "cap" | "hardHat" | "nightcap" | "bowler";
+export type HatId = "cap" | "hardHat" | "nightcap";
 
 /** Metres from the middle of the line: `near` fits under every entrance, `wall` is for standing. */
 export const LANES = { near: 1.42, wall: 1.92 } as const;

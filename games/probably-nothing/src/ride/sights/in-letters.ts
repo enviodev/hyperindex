@@ -2,6 +2,7 @@ import { aSweetPerName, glassLetterboxes, theyLookAtUs } from "./letters-glass.t
 import type { SightList } from "./list.ts";
 
 export const letters: SightList = {
+  wears: ["nosyNeighbour"],
   sights: [
     { hall: 3, side: -1, load: glassLetterboxes },
     { hall: 19, side: 1, load: aSweetPerName },

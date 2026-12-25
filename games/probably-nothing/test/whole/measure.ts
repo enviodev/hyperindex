@@ -8,6 +8,8 @@ export interface Measured {
   brightness: number;
   /** How far apart its darkest and its brightest twentieth are, 0 to 255. */
   contrast: number;
+  /** How much brighter its brightest tenth is than its middle, 0 to 255. A sunbeam makes that, and a hall lit evenly has none of it. */
+  sunniness: number;
   /** White or a full colour without any drawing in it. */
   burntOut: number;
   /** Too dark to make anything out. */
@@ -38,8 +40,15 @@ export async function measure(picture: Buffer | string): Promise<Measured> {
     let seen = 0;
     return counts.findIndex((count) => (seen += count) >= pixels * share);
   };
+  const middle = at(0.5);
+  let [left, brightest] = [pixels * 0.1, 0];
+  for (let bright = 255; left > 0; bright--) {
+    const taken = Math.min(left, counts[bright]!);
+    brightest += taken * bright;
+    left -= taken;
+  }
   const share = (count: number) => Math.round((count / pixels) * 1000) / 1000;
-  return { width, height, brightness: Math.round(sum / pixels), contrast: at(0.95) - at(0.05), burntOut: share(burntOut), black: share(black), isBlank: at(0.999) - at(0.001) <= ONE_COLOR };
+  return { width, height, brightness: Math.round(sum / pixels), contrast: at(0.95) - at(0.05), sunniness: Math.round(brightest / (pixels * 0.1) - middle), burntOut: share(burntOut), black: share(black), isBlank: at(0.999) - at(0.001) <= ONE_COLOR };
 }
 
 /** How much two pictures of the same size differ, 0 to 1. 0 is a picture that stands still. */

@@ -2,14 +2,14 @@ import * as THREE from "three";
 import { smoothstep } from "../../engine/math.ts";
 import type { Person } from "../rooms/people.ts";
 import { board, put, turned, Workbench } from "../../world/workshop.ts";
-import { type At, BROWN_WOOD, COATS, lay, scene } from "./scene.ts";
+import { type At, COATS, lay, scene } from "./scene.ts";
 import { ball } from "./shapes.ts";
 import { comesRound } from "./sight.ts";
 
 const EVERY = 6;
 const MOVES = { takes: 0.5, puts: 1.7, turns: 2.3, waters: 2.9, done: 5.2 };
 const between = (from: At, to: At, share: number, hop: number): At => [from[0] + (to[0] - from[0]) * share, from[1] + (to[1] - from[1]) * share + Math.sin(share * Math.PI) * hop, from[2] + (to[2] - from[2]) * share];
-/** Papers out of the good old cupboard go into a box of cardboard like everybody's. She has moved in, with her plant. */
+/** Papers out of the good old cupboard go into a box of cardboard like everybody's. Whoever sorts them has moved in, with a plant. */
 export const seriousPapers = scene({
   still: 1.1,
   looksAt: 1,
@@ -44,8 +44,8 @@ export const seriousPapers = scene({
     const busy = over * (1 - toPlant);
     // From the cupboard over the box to the plant, and back again.
     const turn = side * (1.9 - over * 2.35 - toPlant * 1.55 + back * 2.0);
-    const clerk: Person = { x: side * 0.08, z: 0.12, size: 1.35, turn: turn * (1 - back) + side * 1.9 * back, tilt: 0.06 * busy, nods: 0.18, color: COATS.navy, wood: BROWN_WOOD, arms: [{ fore: 1.25, out: -0.2 }, { fore: 1.25, out: -0.2 }] };
-    stage.person(clerk);
+    const clerk: Person = { x: side * 0.08, z: 0.12, size: 1.35, turn: turn * (1 - back) + side * 1.9 * back, tilt: 0.06 * busy, nods: 0.18, color: COATS.navy, arms: [{ fore: 1.25, out: -0.2 }, { fore: 1.25, out: -0.2 }] };
+    stage.person(clerk, "officeWorker", side);
     const hold = new THREE.Object3D();
     stage.pin(hold, clerk, [0, 0.47, 0.33]);
     const drops = smoothstep(puts - 0.25, puts + 0.1, part);

@@ -24,7 +24,6 @@ export interface Person {
   /** The one at -x first. Only of those who were loaded with arms that move. */
   arms?: readonly [Arm, Arm];
   color: THREE.Color;
-  wood: THREE.Color;
 }
 
 const SHOULDER = { x: 0.185, y: 0.45, z: 0.03 };
@@ -52,7 +51,7 @@ export class People {
     this.troupe.end();
   }
   /** Returns where the head is, for a hat. */
-  draw({ x, y = 0, z, size, turn = 0, tilt = 0, lean = 0, stretch = 0, looks = 0, nods = 0, arms, color, wood }: Person): THREE.Matrix4 {
+  draw({ x, y = 0, z, size, turn = 0, tilt = 0, lean = 0, stretch = 0, looks = 0, nods = 0, arms, color }: Person): THREE.Matrix4 {
     const width = size / Math.sqrt(1 + stretch);
     posed(this.root, x, y, z, { tilt, turn, lean, size: [width, size * (1 + stretch), width] });
     this.troupe.add(arms ? "bodyNoArms" : "body", this.root, color);
@@ -61,7 +60,7 @@ export class People {
       this.troupe.add("arm", posed(spare, side * SHOULDER.x, SHOULDER.y, SHOULDER.z, { lean: side * out, tilt: -fore }).premultiply(this.root), color);
     }
     this.head.multiplyMatrices(this.root, posed(spare, 0, NECK, 0, { tilt: nods, turn: looks }));
-    this.troupe.add("head", this.head, wood);
+    this.troupe.addHead(this.head);
     if (y < 0.1) this.troupe.addContact(x, z, 0.78 * size);
     return this.head;
   }

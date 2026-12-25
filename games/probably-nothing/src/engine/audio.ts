@@ -608,6 +608,29 @@ export class GameAudio {
     this.playToy(this.toys.stomp, { volume: volume * 0.85, pitch });
     this.playToy(this.toys.stomp, { volume: volume * 0.35, pitch, at: this.now + 0.03, to: this.hall });
   }
+  /** A step of the giant. `near` is how loud it is, up to 1: until 0.9 it is somewhere out there and only felt, and then it is here. */
+  giantStep(near: number): void {
+    const isHere = near >= 0.9;
+    const below = isHere ? 900 : 90 + 160 * near;
+    // What is so low is hardly heard on a small speaker, so its echo says the rest.
+    this.playToy(this.toys.stomp, { volume: near * (isHere ? 1 : 1.5), pitch: 0.45, below });
+    this.playToy(this.toys.stomp, { volume: near * 0.7, pitch: 0.45, below: below * 2, at: this.now + 0.05, to: this.hall });
+    if (!isHere) return;
+    // The heel, and then the rest of it, and then what was standing on the floor.
+    this.playToy(this.toys.stomp, { volume: near * 0.5, pitch: 0.6, below: 500, at: this.now + 0.09 });
+    for (const [at, step] of [[0.4, 1], [0.62, 0], [0.95, 2]] as const) this.playToy(this.toys.tock, { volume: 0.22 * near, pitch: 0.7 + step * 0.12, at: this.now + at, pan: step * 0.4 - 0.4 });
+  }
+  /** It breathes in, waits, and breathes out: nine seconds, and only once in an ending. */
+  giantBreath(volume = 1): void {
+    this.playToy(this.toys.sigh, { volume: 0.5 * volume });
+    this.playToy(this.toys.sigh, { volume: 0.3 * volume, at: this.now + 0.08, to: this.hall });
+  }
+  /** Old wood that moves, for as long as the giant does. */
+  giantCreak(seconds = 1.6, volume = 1): void {
+    const pitch = clamp(1.12 / seconds, 0.35, 0.8);
+    this.playToy(this.toys.creak, { volume: 0.34 * volume, pitch, below: 1400 });
+    this.playToy(this.toys.creak, { volume: 0.2 * volume, pitch: pitch * 0.8, below: 700, at: this.now + 0.12, to: this.hall });
+  }
   /** Something round and enormous comes nearer over boards. */
   roll(volume = 1, pitch = 1): void {
     this.playToy(this.toys.roll, { volume: 0.8 * volume, pitch });
@@ -637,6 +660,8 @@ export class GameAudio {
   }
 }
 
+/** Samples a second: enough for what is no higher than a breath, and the least that every browser takes. */
+const AIR_RATE = 8000;
 function makeToys(context: BaseAudioContext) {
   const { sampleRate } = context;
   const buffer = (samples: Float32Array<ArrayBuffer>) => {
@@ -644,7 +669,13 @@ function makeToys(context: BaseAudioContext) {
     made.copyToChannel(samples, 0);
     return made;
   };
-  const { tock, boing, creak, pop, tooth, squeak, hum, tine, toot, hit, stomp, roll, tear, tape, beep, humThroughWall } = toys;
+  // There is nothing high in it, and it is long.
+  const airy = (samples: Float32Array<ArrayBuffer>) => {
+    const made = context.createBuffer(1, samples.length, AIR_RATE);
+    made.copyToChannel(samples, 0);
+    return made;
+  };
+  const { tock, boing, creak, pop, tooth, squeak, hum, tine, toot, hit, stomp, sigh, roll, tear, tape, beep, humThroughWall } = toys;
   const struck = Object.fromEntries(Object.keys(toys.MADE_OF).map((madeOf) => [madeOf, buffer(hit(sampleRate, madeOf as toys.MadeOf))])) as Record<toys.MadeOf, AudioBuffer>;
   return {
     ...struck,
@@ -658,6 +689,7 @@ function makeToys(context: BaseAudioContext) {
     tine: buffer(tine(sampleRate)),
     toot: buffer(toot(sampleRate)),
     stomp: buffer(stomp(sampleRate)),
+    sigh: airy(sigh(AIR_RATE)),
     roll: buffer(roll(sampleRate)),
     tear: buffer(tear(sampleRate)),
     tape: buffer(tape(sampleRate)),

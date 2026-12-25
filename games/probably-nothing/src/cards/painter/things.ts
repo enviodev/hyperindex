@@ -1,4 +1,4 @@
-import { bobbleHat, burglar, cat, dashes, duck, face, hamster, house, person, yam } from "../../collapse/drawn-things.ts";
+import { bobbleHat, cat, dashes, duck, hamster, house, yam } from "../../collapse/drawn-things.ts";
 import { type Color, type Point, Sheet } from "../../collapse/wax.ts";
 import { car, roll, sign } from "../../ride/street-drawings.ts";
 import { duckWearing, mask } from "../../toys/drawn-masks.ts";
@@ -20,10 +20,10 @@ const write = (sheet: Sheet, text: string, x: number, y: number, size: number, c
   for (const aside of [-1, 1]) sheet.write(text, x + aside, y, size, color, { align: "center", loose: 0.3, press: 1, tilt });
 };
 
-export function key(sheet: Sheet, x: number, y: number, size: number, color: Color, way: 1 | -1): void {
+export function key(sheet: Sheet, x: number, y: number, size: number, color: Color, way: 1 | -1, thick = 13): void {
   const tooth = (along: number, down: number): Point[] => [[x + way * size * along, y], [x + way * size * along, y + size * down]];
-  sheet.line([[x, y], [x + way * size, y]], color, 13, 1, 1).line(tooth(1, 0.34), color, 12, 1, 0.6).line(tooth(0.72, 0.26), color, 12, 1, 0.6);
-  sheet.line(closed(Sheet.ring(x - way * size * 0.3, y, size * 0.3)), color, 12, 1, 1);
+  sheet.line([[x, y], [x + way * size, y]], color, thick, 1, 1).line(tooth(1, 0.34), color, thick - 1, 1, 0.6).line(tooth(0.72, 0.26), color, thick - 1, 1, 0.6);
+  sheet.line(closed(Sheet.ring(x - way * size * 0.3, y, size * 0.3)), color, thick - 1, 1, 1);
 }
 /** To the left, for that is back in time. It stands on 0 and is 400 long. */
 function engine(sheet: Sheet): void {
@@ -42,6 +42,90 @@ function smallRobot(sheet: Sheet, x: number, foot: number): void {
   for (const down of [-12, 0, 12]) sheet.line([[x - 36, foot - 54 + down], [x + 4, foot - 54 + down]], "charcoal", 5, 1, 0.5);
   sheet.dot(x + 34, foot - 74, 15, "yellow").dot(x + 34, foot - 44, 15, "yellow");
 }
+/** GM-9 from top to toe, 250 high to the top of its head. The hands are where `hands` says, seen from between its feet. */
+function wholeRobot(sheet: Sheet, x: number, foot: number, size: number, hands: readonly [left: Point, right: Point]): void {
+  sheet.within(x, foot, size, () => {
+    sheet.line([[34, -248], [56, -286]], "pencil", 9, 1).ball(58, -292, 14, 14, "red", solid("ember", 6));
+    for (const side of [-1, 1]) sheet.line([[side * 34, -44], [side * 34, -18]], "pencil", 22, 1).box(side * 36 - 30, -22, 60, 24, "charcoal", { press: 1 });
+    for (const [i, [hx, hy]] of hands.entries()) {
+      const side = i ? 1 : -1;
+      sheet.line([[side * 60, -122], [side * 60 + (hx - side * 60) * 0.5, -122 + (hy + 122) * 0.5 + 12], [hx, hy]], "pencil", 18, 1).ball(hx, hy, 19, 19, "silver", solid("charcoal", 8));
+    }
+    sheet.sides([[-72, -148], [72, -148], [66, -36], [-66, -36]], "flame", { edge: "ember", press: 1, width: 11 }).ball(-22, -92, 34, 34, "cream", solid("charcoal", 8));
+    for (const down of [-13, 0, 13]) sheet.line([[-44, -92 + down], [0, -92 + down]], "charcoal", 6, 1, 0.4);
+    for (const down of [-112, -74]) sheet.dot(42, down, 19, "yellow");
+    sheet.sides([[-60, -250], [60, -250], [64, -156], [-64, -156]], "silver", { edge: "charcoal", press: 1, width: 11 });
+    for (const side of [-1, 1]) sheet.ball(side * 28, -212, 19, 20, "white", solid("charcoal", 7)).dot(side * 28 + 4, -209, 15);
+    sheet.line([[-26, -176], [26, -176]], "charcoal", 8, 1, 0.6);
+  });
+}
+/** The same one with a box on its head, which has come down to its shoulders. It stands between 452 and `foot`. */
+function flatRobot(sheet: Sheet, x: number, foot: number): void {
+  sheet.within(x, foot, 1, () => {
+    for (const side of [-1, 1]) {
+      sheet.line([[side * 92, -60], [side * 148, -84], [side * 164, -176]], "pencil", 24, 1).ball(side * 164, -182, 26, 22, "silver", solid("charcoal", 9));
+      sheet.box(side * 66 - 42, -18, 84, 28, "charcoal", { press: 1 });
+    }
+    sheet.sides([[-104, -84], [104, -84], [116, -14], [-116, -14]], "flame", { edge: "ember", press: 1, width: 12 }).ball(-44, -48, 40, 25, "cream", solid("charcoal", 8));
+    for (const down of [-9, 4]) sheet.line([[-68, -48 + down], [-20, -48 + down]], "charcoal", 6, 1, 0.4);
+    for (const aside of [34, 78]) sheet.dot(aside, -48, 22, "yellow");
+    sheet.sides([[-96, -180], [96, -180], [104, -92], [-104, -92]], "silver", { edge: "charcoal", press: 1, width: 12 });
+    for (const side of [-1, 1]) sheet.ball(side * 44, -144, 25, 23, "white", solid("charcoal", 8)).dot(side * 44, -152, 19);
+    sheet.line([[-34, -108], [-16, -116], [0, -108], [16, -116], [34, -108]], "charcoal", 8, 1, 0.5);
+  });
+}
+/** Boards round the edge and one across. `x` and `y` are its middle, and it is a third wider than it is high. */
+function woodenBox(sheet: Sheet, x: number, y: number, size: number, turn: number, color: Color): void {
+  const at = (dx: number, dy: number): Point => [x + (dx * Math.cos(turn) - dy * Math.sin(turn)) * size, y + (dx * Math.sin(turn) + dy * Math.cos(turn)) * size];
+  sheet.sides([at(-0.66, -0.48), at(0.66, -0.48), at(0.66, 0.48), at(-0.66, 0.48)], color, { edge: "brown", press: 1, width: 13 });
+  sheet.line([at(-0.42, 0.26), at(0.42, -0.26)], "brown", size * 0.24, 1, 0.5).line([at(-0.42, 0.26), at(0.42, -0.26)], color, size * 0.13, 1, 0.5);
+  sheet.line([at(-0.45, -0.28), at(0.45, -0.28), at(0.45, 0.28), at(-0.45, 0.28), at(-0.45, -0.28)], "brown", 9, 1, 0.5);
+  for (const [dx, dy] of [[-0.55, -0.37], [0.55, -0.37], [0.55, 0.37], [-0.55, 0.37]] as const) sheet.dot(...at(dx, dy), size * 0.09, "cocoa");
+}
+/** In a striped jumper, with something over its eyes and a woolly hat. Everybody can see who it is. */
+function duckThief(sheet: Sheet, x: number, y: number, size: number): void {
+  const at = (dx: number, dy: number): Point => [x + dx * size, y + dy * size];
+  duck(sheet, x, y, size, { mood: "worried" });
+  sheet.shape([at(-0.62, -0.16), at(-0.2, -0.2), at(0.5, -0.22), at(0.56, 0.12), at(0.5, 0.57), at(-0.1, 0.66), at(-0.62, 0.49), at(-0.8, 0.14)], "white", solid("black", 9));
+  for (const [dx, top, bottom] of [[-0.5, -0.12, 0.5], [-0.2, -0.16, 0.6], [0.1, -0.17, 0.6], [0.38, -0.18, 0.56]] as const) sheet.line([at(dx, top), at(dx + 0.03, bottom)], "black", size * 0.12, 1, 0.5);
+  sheet.line([at(-1.1, -0.74), at(-0.76, -0.76), at(-0.14, -0.7)], "black", size * 0.3, 1, 0.5);
+  sheet.ball(...at(-0.76, -0.75), size * 0.13, size * 0.12, "white", solid("white", 4)).dot(...at(-0.79, -0.73), size * 0.12);
+  sheet.shape([at(-1.08, -0.98), at(-1, -1.26), at(-0.62, -1.42), at(-0.24, -1.26), at(-0.14, -0.94)], "blue", solid("navy", 10)).line([at(-1.12, -0.98), at(-0.62, -1.02), at(-0.1, -0.94)], "navy", size * 0.17, 1, 0.5);
+}
+const BEECH = "#efcf98";
+/** Turned on a lathe: a ball on a skittle, bare wood where there is no paint. Nobody in particular. It is 500 high. */
+function pegDoll(sheet: Sheet, x: number, foot: number): void {
+  sheet.within(x, foot, 1, () => {
+    sheet.shape([[-56, -306], [-84, -262], [-112, -160], [-120, -60], [-112, -14], [0, 0], [112, -14], [120, -60], [112, -160], [84, -262], [56, -306]], BEECH, solid("brown", 13));
+    sheet.shape([[-60, -296], [-84, -258], [-110, -160], [-117, -78], [0, -62], [117, -78], [110, -160], [84, -258], [60, -296], [0, -286]], "red", solid("ember", 10));
+    // Where the chisel has been.
+    for (const [up, wide] of [[44, 112], [24, 108]] as const) sheet.line([[-wide, -up - 4], [0, -up + 10], [wide, -up - 4]], "brown", 6, 1, 0.5);
+    sheet.ball(0, -390, 112, 108, BEECH, solid("brown", 13));
+    // The grain runs down both sides, and stays away from the eyes: there it would be a beard.
+    for (const side of [-1, 1]) for (const [aside, high] of [[94, 34], [80, 58]] as const) sheet.line([[side * aside, -384 - high * 0.4], [side * (aside + 5), -376], [side * (aside - 3), -384 + high]], "tan", 7, 1, 0.5);
+    sheet.line([[-54, -290], [0, -280], [54, -290]], "brown", 10, 1, 0.4);
+    for (const side of [-1, 1]) sheet.dot(side * 40, -372, 21).dot(side * 40 - 6, -379, 7, "white");
+  });
+}
+/** A stuffed one, sewn together. Its head is 170 wide, and it walks to the right on the tips of its feet. */
+function plushRaccoon(sheet: Sheet, x: number, foot: number): void {
+  sheet.within(x, foot, 1, () => {
+    const tail: readonly Point[] = [[-46, -92], [-108, -84], [-138, -140], [-122, -204]];
+    sheet.line(tail, "charcoal", 58, 1, 1).line(tail, "grey", 44, 1, 1);
+    for (const [from, to] of [[[-88, -66], [-80, -110]], [[-150, -122], [-108, -134]], [[-150, -176], [-106, -176]]] as const) sheet.line([from, to], "charcoal", 20, 1, 0.5);
+    for (const [from, to] of [[[-26, -54], [-44, -6]], [[24, -54], [52, -10]]] as const) sheet.line([from, to], "charcoal", 34, 1, 0.5).line([to, [to[0] + 24, to[1] + 2]], "charcoal", 26, 1, 0.5);
+    sheet.ball(0, -106, 66, 78, "grey", solid("charcoal", 11)).ball(8, -98, 38, 50, "cream", solid("pencil", 6));
+    for (const side of [-1, 1]) sheet.ball(side * 62, -312, 30, 32, "grey", solid("charcoal", 10)).ball(side * 62, -308, 13, 15, "pink", solid("charcoal", 5));
+    sheet.shape([[-96, -232], [-74, -302], [0, -322], [74, -302], [96, -232], [58, -178], [0, -166], [-58, -178]], "grey", solid("charcoal", 11));
+    sheet.shape([[-92, -222], [-68, -264], [-20, -256], [0, -240], [20, -256], [68, -264], [92, -222], [56, -200], [0, -218], [-56, -200]], "charcoal", solid("black", 7));
+    sheet.ball(0, -196, 34, 24, "cream", solid("pencil", 6)).ball(0, -210, 13, 9, "black", solid("black", 5));
+    // One eye is a button, for the other got lost.
+    sheet.ball(-40, -236, 16, 16, "white", solid("white", 4)).dot(-36, -235, 17);
+    sheet.ball(40, -236, 19, 19, "yellow", solid("orange", 6)).dot(35, -241, 6).dot(45, -231, 6);
+    sheet.line([[0, -316], [0, -272]], "charcoal", 5, 1, 0.5);
+    for (const y of [-306, -292, -278]) sheet.line([[-10, y], [10, y]], "charcoal", 5, 1, 0.4);
+  });
+}
 function sandwich(sheet: Sheet, x: number, y: number, size: number): void {
   sheet.within(x, y, size, () => {
     sheet.shape([[-134, 62], [134, 62], [126, 96], [-126, 96]], "tan", solid("brown"));
@@ -59,6 +143,13 @@ const SOCK = { x: -100, y: -112, size: 1.18 };
 const GHOST: readonly Point[] = [[-80, 20], [-68, -54], [-32, -92], [0, -100], [32, -92], [68, -54], [80, 20], [94, 84], [66, 100], [34, 81], [0, 101], [-34, 81], [-66, 100], [-94, 84]];
 /** Round the middle of a frame, and `wide` of the frame itself. */
 const frameOf = (left: number, top: number, right: number, bottom: number, wide: number): Point[] => [[left - wide, top - wide], [right + wide, top - wide], [right + wide, bottom + wide], [left - wide, bottom + wide], [left - wide, top - wide], [left, top], [left, bottom], [right, bottom], [right, top], [left, top]];
+
+const LEANING_TOWER = [
+  { x: 176, y: 608, size: 154, turn: 0, color: "tan" },
+  { x: 210, y: 482, size: 146, turn: 0.06, color: "amber" },
+  { x: 276, y: 366, size: 134, turn: -0.05, color: "tan" },
+  { x: 332, y: 260, size: 122, turn: 0.07, color: "amber" },
+] as const;
 
 type Thing = Drawn & {
   /** Which corner has come up, as an angle, and how far. Never one with a face or a word in it. */
@@ -122,7 +213,7 @@ const STICKERS: Record<LinkId, Thing> = {
       sheet.line(closed(ring(146, 338, 72, 68)), "brown", 12, 1);
       cat(sheet, 472, 344, 100, "sky", { body: false });
       sheet.line(closed(ring(472, 338, 72, 68)), "brown", 12, 1);
-      person(sheet, 310, 636, 190, { top: "red", mood: "worried", arms: [[-0.4, -0.38], [0.4, -0.38]] });
+      flatRobot(sheet, 310, 640);
     },
     foil: [{ points: [[270, 190], [350, 190], [348, 328], [272, 328]], tint: 30, strength: 0.6 }],
   },
@@ -165,15 +256,17 @@ const STICKERS: Record<LinkId, Thing> = {
   doorman: {
     width: 620, height: 640, peel: [0.7, 52],
     draw: (sheet) => {
-      person(sheet, 220, 632, 540, { top: "red", hair: null, mood: "smug", arms: [[-0.3, 0.13], [0.32, 0.1]] });
-      sheet.shape([[106, 72], [112, 16], [220, -20], [328, 16], [334, 72]], "red", solid("black", 12)).sides([[100, 62], [340, 62], [342, 90], [98, 90]], "yellow", { edge: "orange", press: 1, width: 8 });
-      sheet.stamp("NOT TODAY", 220, 126, 52, -0.04);
-      sheet.line([[220, 330], [220, 458]], "ember", 9, 1);
-      for (const y of [340, 388, 436]) for (const side of [-1, 1]) sheet.ball(220 + side * 32, y, 15, 15, "yellow", solid("orange", 6));
+      pegDoll(sheet, 220, 632);
+      sheet.shape([[106, 138], [112, 82], [220, 46], [328, 82], [334, 138]], "red", solid("black", 12)).sides([[100, 128], [340, 128], [344, 158], [96, 158]], "yellow", { edge: "orange", press: 1, width: 8 });
+      sheet.stamp("NOT TODAY", 220, 196, 52, -0.04);
+      sheet.line([[220, 362], [220, 542]], "ember", 9, 1);
+      for (const y of [390, 446, 502]) for (const side of [-1, 1]) sheet.ball(220 + side * 38, y, 19, 19, "yellow", solid("orange", 6));
+      // The crayon forgets a shape now and then, and must not forget this one.
+      sheet.shape([[514, 470], [500, 532], [508, 566], [588, 566], [596, 532], [582, 470]], "purple", solid("purple"));
       cat(sheet, 548, 440, 116, "purple", { mood: "worried", tail: 1 });
       duck(sheet, 452, 582, 74, { mood: "worried" });
     },
-    foil: [{ points: [[166, 318], [274, 318], [274, 458], [166, 458]], on: ["yellow"], tint: 30, strength: 0.75 }],
+    foil: [{ points: [[150, 362], [290, 362], [290, 530], [150, 530]], on: ["yellow"], tint: 30, strength: 0.75 }],
   },
   robot: {
     width: 660, height: 580, close: 32, peel: [2.4, 52],
@@ -219,7 +312,7 @@ const STICKERS: Record<LinkId, Thing> = {
     foil: [{ points: [[94, 26], [546, 22], [546, 88], [94, 92]], on: ["blue"], tint: 200, strength: 0.5 }],
   },
   snooze: {
-    width: 720, height: 540, peel: [2.4, 48],
+    width: 760, height: 540, peel: [2.4, 48],
     draw: (sheet) => {
       sheet.sides([[16, 156], [74, 156], [74, 520], [16, 520]], "brown", { edge: "cocoa", press: 1, width: 11 }).sides([[404, 344], [450, 344], [450, 520], [404, 520]], "brown", { edge: "cocoa", press: 1, width: 11 });
       sheet.shape([[80, 236], [208, 224], [214, 322], [84, 330]], "white", solid("sky", 9));
@@ -232,37 +325,37 @@ const STICKERS: Record<LinkId, Thing> = {
       sheet.line([[116, 160], [214, 126], [318, 162]], "white", 27, 1);
       sheet.shape([[60, 366], [140, 344], [260, 350], [414, 360], [416, 488], [60, 490]], "green", solid("green", 12));
       for (const [x, y] of [[112, 412], [196, 446], [282, 404], [360, 444]] as const) sheet.dot(x, y, 27, "yellow");
-      // On the tips of his toes.
-      burglar(sheet, 570, 524, 322, { arms: [[-0.17, -0.14], [0.26, -0.06]], legs: 0.08 });
-      duck(sheet, 640, 326, 62, { mood: "oh", way: -1 });
+      plushRaccoon(sheet, 604, 520);
+      // It didn't even need to break one.
+      for (const [color, thick] of [["orange", 32], ["yellow", 17]] as const) key(sheet, 578, 404, 136, color, 1, thick);
+      for (const [from, to] of [[[550, 366], [548, 384]], [[658, 366], [664, 390]]] as const) sheet.line([from, to], "charcoal", 30, 1, 0.5);
     },
     foil: [{ points: [...ring(138, 140, 60, 50), [138, 140], [294, 140], ...ring(294, 140, 60, 50)], on: ["yellow"], tint: 30, strength: 0.62 }],
   },
   "stayed-up": {
-    width: 640, height: 520, peel: [0.95, 56],
+    width: 560, height: 680, peel: [0.75, 46],
     draw: (sheet) => {
-      for (const x of [318, 442]) sheet.line([[x, 340], [x + 2, 262]], "orange", 20, 1).sides([[x, 268], [x - 46, 236], [x - 18, 238], [x + 2, 222], [x + 22, 238], [x + 50, 234]], "orange", { edge: "red", press: 1, width: 7 });
-      sheet.sides([[222, 206], [540, 198], [540, 216], [222, 224]], "tan", { edge: "brown", press: 1, width: 8 });
-      sheet.within(262, 201, 0.58, () => engine(sheet));
-      sheet.shape([[190, 372], [270, 330], [400, 322], [520, 344], [612, 296], [606, 402], [548, 476], [420, 506], [280, 500], [196, 452]], "yellow", solid("orange", 13)).line([[372, 400], [430, 452], [508, 404]], "orange", 12, 1);
-      sheet.sides([[84, 366], [26, 304], [134, 330]], "orange", { edge: "red", press: 1, width: 9 }).ball(136, 408, 94, 90, "yellow", solid("orange", 13)).line([[86, 400], [106, 422], [132, 402]], "black", 13, 1, 0.8);
+      // Each stands a bit further out than the one below, and it holds.
+      for (const { x, y, size, turn, color } of LEANING_TOWER) woodenBox(sheet, x, y, size, turn, color);
+      duck(sheet, 394, 162, 116, { mood: "asleep" });
+      for (const [x, y, size] of [[170, 130, 78], [108, 80, 104]] as const) write(sheet, "z", x, y, size, "blue", -0.1);
     },
-    foil: [{ points: [[372, 392], [440, 360], [540, 350], [606, 306], [598, 400], [544, 440], [430, 450]], on: ["yellow"], tint: 20, strength: 0.5 }],
+    foil: [{ points: turnedBox(210, 482, 150 * 0.86, 150 * 0.52, 0.06), on: ["amber"], tint: 20, strength: 0.6 }],
   },
 
   // ---- The toys ----
 
   sock: {
-    width: 700, height: 430, peel: [2.3, 60],
+    width: 620, height: 430, peel: [2.3, 60],
     draw: (sheet) => {
       sheet.within(SOCK.x, SOCK.y, SOCK.size, () => {
         sheet.shape([[118, 118], [258, 110], [264, 262], [312, 284], [438, 278], [512, 314], [518, 388], [470, 432], [180, 436], [116, 402], [104, 300]], "charcoal", solid("black", 13));
         for (let x = 138; x < 250; x += 20) sheet.line([[x, 128], [x + 1, 178]], "slate", 8, 1);
         sheet.line([[114, 194], [260, 188]], "black", 9, 1).sides([[122, 392], [176, 430], [210, 432], [118, 352]], "slate", { edge: "black", press: 0.95, width: 7 });
-        sheet.ball(452, 348, 66, 62, "cream", solid("pencil"));
-        // Three toes, for one alone is anybody's guess.
-        for (const [x, y, size] of [[474, 296, 25], [506, 318, 28], [508, 370, 44]] as const) sheet.ball(x, y, size * 1.12, size, "peach", solid("brown", 8)).ball(x + size * 0.62, y - size * 0.1, size * 0.36, size * 0.42, "cream", solid("brown", 5));
-        duck(sheet, 634, 384, 46, { mood: "oh" });
+        // Somebody lives in it.
+        sheet.ball(446, 350, 80, 74, "black", solid("pencil", 11)).ball(452, 352, 62, 60, "yellow", solid("orange", 9));
+        sheet.ball(462, 332, 14, 15, "white", solid("black", 6)).dot(466, 334, 12);
+        sheet.sides([[494, 326], [596, 356], [494, 388]], "orange", { edge: "red", press: 1, width: 9 }).line([[500, 358], [566, 357]], "red", 7, 1, 0.5);
       });
     },
     foil: [{ points: placed([[122, 126], [254, 118], [256, 184], [116, 190]], SOCK.x, SOCK.y, SOCK.size), tint: 190, strength: 0.38 }],
@@ -335,7 +428,7 @@ const STICKERS: Record<LinkId, Thing> = {
       sheet.ball(304, 150, 32, 32, "silver", solid("pencil", 6)).line([[304, 148], [324, 106]], "white", 9, 1, 0.5);
       for (const [color, wide] of [["pencil", 23], ["silver", 14]] as const) for (const turn of [-1.57, 0.52, 2.62]) sheet.line([[432, 156], [432 + Math.cos(turn) * 40, 156 + Math.sin(turn) * 40]], color, wide, 1, 0.5);
       for (const [x, color] of [[270, "red"], [406, "blue"]] as const) sheet.ball(x, 312, 36, 36, color, solid(color)).dot(x, 304, 23).line([[x, 306], [x, 330]], "black", 12, 1, 0.5);
-      person(sheet, 52, 444, 256, { top: "red", arms: [[-0.2, 0.12], [0.32, -0.02]] });
+      wholeRobot(sheet, 34, 444, 0.92, [[-104, -62], [100, -158]]);
       key(sheet, 152, 296, 50, "red", 1);
       duck(sheet, 606, 386, 74);
       key(sheet, 512, 354, 48, "blue", -1);
@@ -384,7 +477,7 @@ const STICKERS: Record<LinkId, Thing> = {
       sheet.shape(lean(0.2, long(58)), "charcoal", solid("black", 14)).sides(lean(0.2, [[-44, -258], [44, -258], [44, -116], [-44, -116]]), "black", { edge: "pencil", press: 1, width: 9 });
       sheet.shape(lean(-0.5, long(52)), "silver", solid("pencil", 14)).ball(250, 456, 44, 44, "charcoal", solid("pencil", 13)).ball(250, 456, 18, 18, "tan", solid("black", 6));
       write(sheet, "NO", 308, 210, 112, "white", 0.2);
-      burglar(sheet, 566, 552, 400, { mood: "worried", arms: [[-0.3, 0.1], [0.25, 0.14]], legs: 0.03 });
+      duckThief(sheet, 580, 452, 134);
     },
     foil: [{ points: ([[-46, -30], [-46, -250], [46, -250], [46, -30]] as const).map(([x, y]) => [250 + (x * Math.cos(0.5) + y * Math.sin(0.5)) * 1.5, 456 + (y * Math.cos(0.5) - x * Math.sin(0.5)) * 1.5] as const), on: ["silver"], tint: 200, strength: 0.5 }],
   },
@@ -421,12 +514,8 @@ const STICKERS: Record<LinkId, Thing> = {
     draw: (sheet) => {
       sheet.line([[270, 60], [250, 24], [284, 12], [294, 40], [270, 62]], "brown", 13, 1);
       sheet.shape(ring(270, 312, 252), "brown", solid("cocoa", 14)).shape(ring(270, 312, 214), "ice", solid("sky"));
-      for (let i = 0; i < 9; i++) {
-        const angle = Math.PI * (1.02 + i * 0.12);
-        sheet.line([[270 + Math.cos(angle) * 110, 334 + Math.sin(angle) * 110], [270 + Math.cos(angle) * 176, 334 + Math.sin(angle) * 170]], "brown", 27, 1, 1);
-      }
-      sheet.ball(270, 340, 138, 138, "peach", solid("brown", 11));
-      face(sheet, 270, 326, 118, "pleased", { cheeks: true });
+      // Nobody in it, only light.
+      for (const [from, to, wide] of [[[128, 330], [270, 158], 40], [[178, 392], [366, 166], 22]] as const) sheet.line([from, to], "white", wide, 1, 0.5);
       duck(sheet, 552, 474, 86);
     },
     foil: [{ points: ring(270, 312, 206), on: ["ice"], tint: 190, strength: 0.6 }],
@@ -523,22 +612,23 @@ const STICKERS: Record<LinkId, Thing> = {
     foil: [{ points: [[482, 156], [638, 156], [638, 266], [482, 266]], on: ["white"], tint: 190, strength: 0.7, isPale: true }],
   },
   pieces: {
-    width: 720, height: 540, peel: [2.4, 44],
+    width: 800, height: 480, peel: [2.4, 44],
     draw: (sheet) => {
       const brick = (x: number, y: number, size: number, hasDoor = false) => {
         sheet.box(x, y, size, size, "cream", { edge: "brown", press: 1, width: 11 });
         if (hasDoor) sheet.box(x + size * 0.28, y + size * 0.24, size * 0.44, size * 0.74, "red", { edge: "brown", press: 1, width: 8 }).dot(x + size * 0.6, y + size * 0.62, 12, "yellow");
         else sheet.box(x + size * 0.24, y + size * 0.22, size * 0.52, size * 0.52, "sky", { edge: "charcoal", press: 1, width: 8 });
       };
-      sheet.box(74, 22, 44, 110, "red", { edge: "brown", press: 1, width: 10 });
-      sheet.sides([[2, 228], [200, 30], [398, 228]], "jade", { edge: "green", press: 1, width: 14 });
-      for (let row = 0; row < 2; row++) for (let column = 0; column < 3 - row; column++) brick(18 + column * 126, 240 + row * 126, 116, row === 1 && column === 1);
-      person(sheet, 356, 524, 262, { top: "red", mood: "pleased", arms: [[-0.1, -0.42], [0.22, -0.42]] });
-      person(sheet, 584, 524, 262, { top: "blue", hair: "black", arms: [[-0.2, -0.42], [0.2, -0.42]] });
-      brick(334, 144, 108);
-      brick(530, 144, 108);
+      sheet.box(48, 32, 44, 110, "red", { edge: "brown", press: 1, width: 10 });
+      sheet.sides([[2, 218], [143, 40], [284, 218]], "jade", { edge: "green", press: 1, width: 14 });
+      for (const [x, y] of [[18, 230], [146, 230], [18, 358], [146, 358]] as const) brick(x, y, 120, x > 100 && y > 300);
+      // Each goes off with one.
+      for (const [x, y] of [[414, 414], [648, 414]] as const) {
+        duck(sheet, x, y, 94, { way: -1 });
+        brick(x - 96, y - 134, 112);
+      }
     },
-    foil: [{ points: [[14, 224], [200, 40], [386, 224]], on: ["jade"], tint: 120, strength: 0.5 }],
+    foil: [{ points: [[14, 214], [143, 52], [272, 214]], on: ["jade"], tint: 120, strength: 0.5 }],
   },
   plane: {
     width: 700, height: 520, peel: [0.95, 44],
@@ -575,7 +665,8 @@ const STICKERS: Record<LinkId, Thing> = {
     draw: (sheet) => {
       sheet.sides([[12, 10], [346, 24], [346, 488], [12, 472]], "charcoal", { edge: "black", press: 1, width: 14 }).sides([[352, 24], [688, 10], [688, 472], [352, 488]], "charcoal", { edge: "black", press: 1, width: 14 });
       sheet.sides([[36, 36], [332, 48], [332, 462], [36, 448]], "cream", { edge: "lime", press: 1, width: 11 }).sides([[366, 48], [664, 36], [664, 448], [366, 462]], "cream", { edge: "lime", press: 1, width: 11 });
-      sheet.box(96, 74, 180, 220, "sky", { edge: "charcoal", press: 1, width: 10 }).ball(186, 162, 46, 50, "grey", solid("grey", 6)).shape([[112, 288], [124, 238], [186, 216], [248, 238], [260, 288]], "grey", solid("grey", 6));
+      sheet.box(96, 74, 180, 220, "sky", { edge: "charcoal", press: 1, width: 10 });
+      duck(sheet, 198, 212, 64);
       const tape = (points: readonly Point[]) => sheet.sides(points, "amber", { edge: "orange", press: 1, width: 8 });
       tape(turnedBox(186, 176, 264, 60, 0.7));
       tape(turnedBox(186, 176, 264, 60, -0.7));

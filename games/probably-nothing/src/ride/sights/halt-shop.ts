@@ -3,10 +3,10 @@ import { clamp, smoothstep } from "../../engine/math.ts";
 import { FONTS } from "../../engine/text.ts";
 import { type Person, springs } from "../rooms/people.ts";
 import { loadToyModel } from "../../world/toys.ts";
-import { board, Label, plain, put, turned, Workbench } from "../../world/workshop.ts";
+import { board, Label, put, turned, Workbench } from "../../world/workshop.ts";
 import { counter, HATCH, shutter } from "./counter.ts";
 import { longArm } from "./long-arm.ts";
-import { type At, BROWN_WOOD, COATS, CREAM_WOOD, lay, PALE_WOOD, scene } from "./scene.ts";
+import { type At, COATS, lay, scene } from "./scene.ts";
 import { ball, cutTorus } from "./shapes.ts";
 import { comesRound, sway } from "./sight.ts";
 
@@ -43,10 +43,10 @@ export const signInTheSnow = scene({
     lay(shop, [side * 0.12, 0, -0.75]);
     const lifts = sway(time, 3.2);
     const cold = Math.sin(time * 27) * 0.012;
-    const man: Person = { x: -side * 0.18, z: 0.38, size: 1.3, turn: -side * 0.12, lean: cold, color: COATS.navy, wood: BROWN_WOOD, looks: -side * 0.2, nods: 0.1, arms: [{ fore: 0.95, out: -0.3 }, { fore: 0.95, out: -0.3 }] };
-    stage.person(man);
-    stage.pin(sign, man, [side * 0.06, 0.3 + lifts * 0.09, 0.27], { size: 0.86, lean: side * 0.04 + cold });
-    stage.pin(onHead, man, [0, 0.52, 0], { size: 1.05 });
+    const asker: Person = { x: -side * 0.18, z: 0.38, size: 1.3, turn: -side * 0.12, lean: cold, color: COATS.navy, looks: -side * 0.2, nods: 0.1, arms: [{ fore: 0.95, out: -0.3 }, { fore: 0.95, out: -0.3 }] };
+    stage.person(asker);
+    stage.pin(sign, asker, [side * 0.06, 0.3 + lifts * 0.09, 0.27], { size: 0.86, lean: side * 0.04 + cold });
+    stage.pin(onHead, asker, [0, 0.52, 0], { size: 1.05 });
     const at = new THREE.Matrix4();
     for (let i = 0; i < FLAKES.count; i++) {
       const part = (time / FLAKES.falls + i * 0.618) % 1;
@@ -87,9 +87,9 @@ export const duckForATicket = scene({
     lay(shop, [0, 0, -0.62]);
     const part = time % MINDS;
     const over = smoothstep(1.1, 1.9, part), away = smoothstep(2.1, 2.5, part), comes = smoothstep(2.5, 3.2, part), again = smoothstep(MINDS - 0.35, MINDS, part);
-    const keeper: Person = { x: -side * 0.12, y: 0.72, z: -0.44, size: 0.95, turn: side * 0.1, tilt: 0.1 * over * (1 - away), looks: side * 0.45 * (1 - away * 0.4), nods: 0.12, color: COATS.red, wood: CREAM_WOOD, arms: [{ fore: 0.9 + over * 0.4 }, { fore: 0.9 + comes * 0.4 }] };
+    const keeper: Person = { x: -side * 0.12, y: 0.72, z: -0.44, size: 0.95, turn: side * 0.1, tilt: 0.1 * over * (1 - away), looks: side * 0.45 * (1 - away * 0.4), nods: 0.12, color: COATS.red, arms: [{ fore: 0.9 + over * 0.4 }, { fore: 0.9 + comes * 0.4 }] };
     const hands = 1.25 - over * 0.25;
-    const guest: Person = { x: side * 0.7, z: 0.24, size: 1.25, turn: -side * 1.9, tilt: 0.07 * over * (1 - comes), looks: side * 0.45 * comes, nods: 0.16 * comes, color: COATS.blue, wood: PALE_WOOD, arms: [{ fore: hands, out: -0.1 }, { fore: hands, out: -0.1 }] };
+    const guest: Person = { x: side * 0.7, z: 0.24, size: 1.25, turn: -side * 1.9, tilt: 0.07 * over * (1 - comes), looks: side * 0.45 * comes, nods: 0.16 * comes, color: COATS.blue, arms: [{ fore: hands, out: -0.1 }, { fore: hands, out: -0.1 }] };
     for (const person of [keeper, guest]) stage.person(person);
     const [held, shelf]: [At, At] = [[side * 0.4, 0.78, 0.1], [side * 0.02, SHELF, -0.27]];
     lay(bird, between(between(held, shelf, over, 0.16), [-side * 0.38, SHELF, -0.46], away), { turn: -side * (0.9 - over * 0.8) }, 1 - again);
@@ -144,36 +144,32 @@ export const theHatchShuts = scene({
 });
 
 const RETURNS = 5;
-/** The same man, years older, and the same ticket, worn soft. A hand gives him his duck. Behind him somebody still waits. */
+/** The same one, years later, and the same ticket, worn soft. A hand gives the duck back. Behind them somebody still waits. */
 export const theDuckComesBack = scene({
   still: 3.6,
   looksAt: 1.2,
   make: async () => {
-    const beard = new Workbench("white beard").add("felt", ball(0.15, 0, 0.09, 0.17, [1.1, 0.95, 0.6], 14), "#fbfbff");
-    for (const x of [-1, 1]) beard.add("felt", ball(0.06, x * 0.21, 0.24, 0.02, [0.7, 1.3, 1.2], 10), "#fbfbff");
-    beard.add("felt", plain(new THREE.SphereGeometry(0.275, 18, 8, 0, Math.PI * 2, 0, Math.PI * 0.42)).rotateX(-0.75).translate(0, 0.2, -0.01), "#fbfbff");
     const seat = new Workbench("box to sit on").add("wood", put(board(0.5, 0.3, 0.42, 0.03), 0, 0.15, 0));
-    const [shop, arm, bird, chin, box] = await Promise.all([counter({ wall: "#f0dfb8", trim: "#c79a90" }), longArm("#8fb0c8", "#fff0d8"), duck(DUCK_SIZE), beard.glue(), seat.glue()]);
-    return { shop, arm, bird, chin, box, worn: ticket(true), waiting: ticket(true) };
+    const [shop, arm, bird, box] = await Promise.all([counter({ wall: "#f0dfb8", trim: "#c79a90" }), longArm("#8fb0c8", "#fff0d8"), duck(DUCK_SIZE), seat.glue()]);
+    return { shop, arm, bird, box, worn: ticket(true), waiting: ticket(true) };
   },
-  pose: (stage, { shop, arm, bird, chin, box, worn, waiting }, time) => {
+  pose: (stage, { shop, arm, bird, box, worn, waiting }, time) => {
     const { side } = stage;
     lay(shop, [0, 0, -0.62]);
     const part = time % RETURNS;
     const gives = smoothstep(0.3, 0.9, part), reaches = smoothstep(1.3, 2.3, part), taken = smoothstep(2.3, 2.8, part), again = smoothstep(RETURNS - 0.4, RETURNS, part);
     const glad = taken * (1 - again);
-    const old: Person = { x: -side * 0.2, z: 0.62, size: 1.25, turn: -side * (0.15 + glad * 0.2) + side * 2.3 * (1 - taken) * (1 - again), lean: glad * Math.sin(time * 5) * 0.05, nods: 0.2 * glad, color: COATS.blue, wood: PALE_WOOD, arms: [{ fore: 1.15, out: -glad * 0.45 }, { fore: 1.15, out: -glad * 0.45 }] };
-    stage.person(old);
-    stage.pin(chin, old, [0, 0.52, 0], { turn: 0 });
+    const guest: Person = { x: -side * 0.2, z: 0.62, size: 1.25, turn: -side * (0.15 + glad * 0.2) + side * 2.3 * (1 - taken) * (1 - again), lean: glad * Math.sin(time * 5) * 0.05, nods: 0.2 * glad, color: COATS.blue, arms: [{ fore: 1.15, out: -glad * 0.45 }, { fore: 1.15, out: -glad * 0.45 }] };
+    stage.person(guest);
     const from: At = [side * 0.25, 1.05, -0.95];
     const palm = between(from, [side * 0.05, 1.02, 0.06], reaches * (1 - glad));
     lay(arm, palm);
     arm.visible = reaches * (1 - glad) > 0.02;
     const hug = new THREE.Object3D();
-    stage.pin(hug, old, [0, 0.3, 0.34]);
-    lay(bird, between([palm[0], palm[1] + 0.02, palm[2]], hug.position.toArray(), taken), { turn: old.turn! * taken }, reaches * (1 - again));
+    stage.pin(hug, guest, [0, 0.3, 0.34]);
+    lay(bird, between([palm[0], palm[1] + 0.02, palm[2]], hug.position.toArray(), taken), { turn: guest.turn! * taken }, reaches * (1 - again));
     lay(worn, between([-side * 0.1, 0.95, 0.2], [side * 0.1, SHELF + 0.1, -0.4], gives), { tilt: -0.5, lean: 0.12 }, 1 - smoothstep(0.85, 1, gives) + again);
-    const sitter: Person = { x: side * 0.72, y: 0.28, z: 0.42, size: 1.0, turn: -side * 0.5, looks: -side * 0.5 * glad, nods: 0.22 * (1 - glad), color: COATS.green, wood: BROWN_WOOD, arms: [{ fore: 0.9, out: -0.25 }, { fore: 0.9, out: -0.25 }] };
+    const sitter: Person = { x: side * 0.72, y: 0.28, z: 0.42, size: 1.0, turn: -side * 0.5, looks: -side * 0.5 * glad, nods: 0.22 * (1 - glad), color: COATS.green, arms: [{ fore: 0.9, out: -0.25 }, { fore: 0.9, out: -0.25 }] };
     lay(box, [side * 0.72, 0, 0.36], { turn: -side * 0.5 });
     stage.person(sitter);
     stage.pin(waiting, sitter, [0, 0.33, 0.33], { tilt: -0.35, size: 0.8 });

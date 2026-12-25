@@ -2,7 +2,7 @@ import { clamp, smoothstep } from "../../engine/math.ts";
 import { board, Label, put, turned, Workbench } from "../../world/workshop.ts";
 import type { Person } from "../rooms/people.ts";
 import { glowing, shine } from "./glow.ts";
-import { COATS, CREAM_WOOD, lay, scene } from "./scene.ts";
+import { COATS, lay, scene } from "./scene.ts";
 import { ball, cutTorus } from "./shapes.ts";
 import { comesRound } from "./sight.ts";
 import * as THREE from "three";
@@ -39,7 +39,7 @@ export const doorToLand = scene({
     // Nobody gets further than the others.
     for (const [bag, x, color, phase] of [[first, -0.42, COATS.red, 0], [second, 0.02, COATS.yellow, 2.1], [third, 0.46, COATS.blue, 4.2]] as const) {
       const push = Math.sin(beat + phase);
-      const pusher: Person = { x: x + Math.sin(beat * 0.5 + phase) * 0.05, y: Math.max(0, push) * 0.07, z: 0.12 + (x === 0.02 ? 0.24 : 0) - push * 0.13, size: 1.12, turn: Math.PI + Math.sin(beat + phase) * 0.18, tilt: 0.24 + push * 0.08, lean: Math.sin(beat * 0.5 + phase) * 0.14, looks: phase === 0 ? 0.9 * clamp(push, 0, 1) : phase > 4 ? -0.9 * clamp(push, 0, 1) : 0, arms: [{ out: 0.7, fore: 1.6 }, { out: 0.25, fore: 2.75 }], color, wood: CREAM_WOOD };
+      const pusher: Person = { x: x + Math.sin(beat * 0.5 + phase) * 0.05, y: Math.max(0, push) * 0.07, z: 0.12 + (x === 0.02 ? 0.24 : 0) - push * 0.13, size: 1.12, turn: Math.PI + Math.sin(beat + phase) * 0.18, tilt: 0.24 + push * 0.08, lean: Math.sin(beat * 0.5 + phase) * 0.14, looks: phase === 0 ? 0.9 * clamp(push, 0, 1) : phase > 4 ? -0.9 * clamp(push, 0, 1) : 0, arms: [{ out: 0.7, fore: 1.6 }, { out: 0.25, fore: 2.75 }], color };
       stage.person(pusher);
       stage.hold(bag, pusher, 1, { lean: push * 0.2 }, [0, 0.14, 0]);
     }

@@ -27,13 +27,13 @@ export const TOYS: readonly Toy[] = [
     secret: { faces: [0, 0, -1], says: "Behind it hangs the other one of the pair. It has no hole." },
     card: {
       title: "A lost sock",
-      story: "Somebody gave a very clever talk in this sock. Everybody looked at the toe. I think I know whose it is.",
+      story: "Somebody gave a very clever talk in this sock. Everybody looked at the hole. I think I know whose it is.",
       really: "Money sent to a wrong address on a blockchain is lost like a sock. Only whoever got it could send it back, and mostly that's nobody. So look at the address twice, and send a little first.",
     },
     share: [
       "I found a lost sock. It has a hole at the toes.",
       "I found a lost sock with a hole. I think I know whose it is.",
-      "Somebody gave a very clever talk in this sock. I looked at the toe.",
+      "Somebody gave a very clever talk in this sock. I looked at the hole.",
       "Lost: one black sock, one big hole. You know who you are.",
     ],
     nod: {

@@ -201,13 +201,14 @@ const woolTrack = (rails: string, sleepers: string): Build => (hall) => {
 
 /** Large enough to be read a hall away. */
 const YEAR = { size: 1.6, apart: 0.74 } as const;
-/** The year that the hall shows, in letter blocks along the top of whatever the entrance is. */
+/** The year that the hall shows, in letter blocks along the top of whatever the entrance is. None where another year begins: it would say one year, and the wagon's screen the other. */
 function putYear(hall: HallPlan, y: number, colors: readonly string[], into = 0): void {
   const { random } = hall;
   const digits = [...String(yearOf(hall.site.data))];
   for (const [i, digit] of digits.entries()) {
     const slipped = random.chance(0.1 + hall.damage * 0.16);
-    hall.put("digit", (i - (digits.length - 1) / 2) * YEAR.apart, y + (slipped ? 0.24 : 0.22) * YEAR.size, into, { size: YEAR.size, turn: random.range(-0.14, 0.14), lean: slipped ? random.range(-0.16, 0.16) : 0, color: random.pick(colors), glyph: digit, wear: 0.15 });
+    const [turn, lean, color] = [random.range(-0.14, 0.14), slipped ? random.range(-0.16, 0.16) : 0, random.pick(colors)];
+    if (!hall.site.startsAnotherYear) hall.put("digit", (i - (digits.length - 1) / 2) * YEAR.apart, y + (slipped ? 0.24 : 0.22) * YEAR.size, into, { size: YEAR.size, turn, lean, color, glyph: digit, wear: 0.15 });
   }
 }
 const PLAIN = [CREAM, WOOD, YELLOW] as const;
@@ -522,6 +523,8 @@ const CUT_PAPER: readonly CutPanel[] = [
 const SHIPPING = ["up", "fragile", "leverage", "trust", "shake", "vibes", "batteries"] as const satisfies readonly Decal[];
 interface Panels {
   whole: PartId;
+  /** Which of `cut` lets the beam in, where the others are too small for one. */
+  forBeam?: PartId;
   cut: readonly CutPanel[];
   color: (hall: HallPlan) => THREE.ColorRepresentation;
   /** How far out they stand from the face of the wall. */
@@ -529,7 +532,7 @@ interface Panels {
   roof: number;
 }
 /** Sides of boxes, with whatever holes somebody has cut in them. */
-const panelWalls = ({ whole, cut, color, out, roof }: Panels): Build => (hall) => {
+const panelWalls = ({ whole, cut, forBeam, color, out, roof }: Panels): Build => (hall) => {
   const { random, site } = hall;
   const places = random.shuffle([0, 1, 2].flatMap((i) => [-1, 1].map((side) => ({ i, side: side as -1 | 1 })))).filter(({ i, side }) => !hall.doorNear(side, (i + 0.5) * PANEL_LENGTH) && !hall.isShown(side, (i + 0.5) * PANEL_LENGTH));
   // The first of them has the sun behind it.
@@ -540,7 +543,10 @@ const panelWalls = ({ whole, cut, color, out, roof }: Panels): Build => (hall) =
   const wanted = hall.needsBeam ? places.findIndex((place) => isSunny(place) && place.i === best) : -1;
   const first = wanted >= 0 ? wanted : places.findIndex(isSunny);
   if (first > 0) places.unshift(...places.splice(first, 1));
-  const holes = new Map(places.slice(0, Math.max(countHoles(hall, roof), Number(hall.needsBeam))).map(({ i, side }) => [i * side + (side > 0 ? 10 : 0), random.pick(cut)]));
+  const holes = new Map(places.slice(0, Math.max(countHoles(hall, roof), Number(hall.needsBeam))).map(({ i, side }, nth) => {
+    const any = random.pick(cut);
+    return [i * side + (side > 0 ? 10 : 0), nth === 0 && hall.needsBeam ? (cut.find(({ part }) => part === forBeam) ?? any) : any];
+  }));
   for (const side of [-1, 1] as const) {
     const x = side * (hall.wall + out);
     for (let i = 0; i < 3; i++) {
@@ -621,7 +627,7 @@ const curtains = (colors: readonly string[]): Build => (hall) => {
   }
 };
 const mix = (from: string, to: string, t: number) => new THREE.Color(from).lerp(new THREE.Color(to), t);
-const paperSides = panelWalls({ whole: "paperPanel", cut: CUT_PAPER, color: (hall) => mix("#9fcdd8", "#f3b9a4", (Math.sin(hall.site.along * Math.PI * 5) + 1) / 2), out: 0.75, roof: 0 });
+const paperSides = panelWalls({ whole: "paperPanel", cut: CUT_PAPER, forBeam: "paperPanelWindow", color: (hall) => mix("#9fcdd8", "#f3b9a4", (Math.sin(hall.site.along * Math.PI * 5) + 1) / 2), out: 0.75, roof: 0 });
 const cutouts = (near: string, far: string): Build => (hall) => {
   const { random, site } = hall;
   paperSides(hall);

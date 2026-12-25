@@ -14,6 +14,7 @@ import { morning } from "./in-morning.ts";
 import { peg } from "./in-peg.ts";
 import { weekend } from "./in-weekend.ts";
 import type { SightList } from "./list.ts";
+import { shapesOf } from "./outfits.ts";
 import type { Sight, SightHost } from "./sight.ts";
 
 const SIGHTS: Partial<Record<string, SightList>> = { genesis, dao, kitties, defi, jpegs, peg, merge, halt, weekend, letters, head, locks, morning };
@@ -26,5 +27,5 @@ export function sightSides(look: string): Map<number, (-1 | 1)[]> {
   return sides;
 }
 /** Everybody in the scenes of a ride, drawn together. Whoever loads them begins and ends each picture of them. */
-export const loadPeople = (look: string, quality: Ride["services"]["gfx"]["quality"]): Promise<People> => People.load(SIGHTS[look]?.wears ?? [], { isPlain: quality === "low", moveTheirArms: true });
+export const loadPeople = (look: string, quality: Ride["services"]["gfx"]["quality"]): Promise<People> => People.load(shapesOf(SIGHTS[look]?.wears ?? []), { isPlain: quality === "low", moveTheirArms: true });
 export const loadSights = (look: string, host: SightHost): Promise<Sight[]> => Promise.all((SIGHTS[look]?.sights ?? []).map(({ load, ...spot }) => load(host, spot)));

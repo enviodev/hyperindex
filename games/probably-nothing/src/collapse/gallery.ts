@@ -31,7 +31,7 @@ async function openCard(card: LinkId): Promise<never> {
 }
 
 // The railway is only fetched for whoever wants to break it.
-const isOnShow = (query.has("part") || query.has("smash")) && (await (await import("./smash/on-show.ts")).putOnShow(query));
+const isOnShow = (query.has("part") || query.has("smash") || query.has("giant")) && (await (await import("./smash/on-show.ts")).putOnShow(query));
 const asked = LINK_IDS.find((id) => id === (query.get("card") ?? query.get("link")));
 if (asked && query.has("link")) {
   const arrival: Arrival = new Arrival(asked, () => arrival.isLoading());

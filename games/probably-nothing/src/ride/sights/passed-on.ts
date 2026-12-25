@@ -4,7 +4,7 @@ import type { Person } from "../rooms/people.ts";
 import { board, glassMaterial, Label, put, turned, Workbench } from "../../world/workshop.ts";
 import { type Glow, glowing, scrapGlows, shine } from "./glow.ts";
 import { longArm } from "./long-arm.ts";
-import { type At, BROWN_WOOD, COATS, CREAM_WOOD, HONEY_WOOD, lay, scene } from "./scene.ts";
+import { type At, COATS, lay, scene } from "./scene.ts";
 import { ball, cutTorus } from "./shapes.ts";
 import { comesRound, Sight, type SightHost, type Spot } from "./sight.ts";
 import { HOUSE, yellowDoor } from "./yellow-door.ts";
@@ -39,7 +39,7 @@ function flicker({ outer }: Flame, time: number): void {
 }
 
 const GIVES = 5.2;
-/** Snow, and somebody who gives a flame to a hand that he has never seen. */
+/** Snow, and somebody who gives a flame to a hand that belongs to nobody they know. */
 export const firstFlame = scene({
   still: 2.6,
   looksAt: 1,
@@ -56,7 +56,7 @@ export const firstFlame = scene({
     lay(snow, [0, 0, 0]);
     const part = time % GIVES;
     const comes = smoothstep(0.2, 1, part), over = smoothstep(1.2, 2, part), leaves = smoothstep(3, 4, part), again = smoothstep(GIVES - 0.4, GIVES, part);
-    const giver: Person = { x: -side * 0.5, z: 0.2, size: 1.42, turn: side * 0.85, tilt: 0.07 * over * (1 - leaves), looks: side * 0.15, nods: 0.1 + 0.12 * over * (1 - leaves), color: COATS.teal, wood: HONEY_WOOD, arms: [{ fore: 1.2 + over * 0.25 - leaves * 0.6, out: -0.15 }, { fore: 1.2 + over * 0.25 - leaves * 0.6, out: -0.15 }] };
+    const giver: Person = { x: -side * 0.5, z: 0.2, size: 1.42, turn: side * 0.85, tilt: 0.07 * over * (1 - leaves), looks: side * 0.15, nods: 0.1 + 0.12 * over * (1 - leaves), color: COATS.teal, arms: [{ fore: 1.2 + over * 0.25 - leaves * 0.6, out: -0.15 }, { fore: 1.2 + over * 0.25 - leaves * 0.6, out: -0.15 }] };
     stage.person(giver);
     stage.pin(onHead, giver, [0, 0.52, 0], { size: 1.05 });
     stage.pin(wool, giver, [0, 0.53, 0]);
@@ -187,11 +187,11 @@ export const soupAtLast = scene({
     flicker({ jar, outer }, time);
     const part = time % LADLES;
     const lifts = smoothstep(0.5, 1.1, part) * (1 - smoothstep(2.6, 3.2, part)), over = smoothstep(1.1, 1.8, part) * (1 - smoothstep(2.4, 3, part));
-    const mother: Person = { x: side * 0.76, z: 0.08, size: 1.4, turn: -side * 0.8, tilt: 0.06, looks: -side * 0.1, nods: 0.18, color: COATS.pink, wood: BROWN_WOOD, arms: [{ fore: 1.15 + lifts * 0.35, out: 0.05 }, { fore: 1.15 + lifts * 0.35, out: 0.05 }] };
+    const cook: Person = { x: side * 0.76, z: 0.08, size: 1.4, turn: -side * 0.8, tilt: 0.06, looks: -side * 0.1, nods: 0.18, color: COATS.pink, arms: [{ fore: 1.15 + lifts * 0.35, out: 0.05 }, { fore: 1.15 + lifts * 0.35, out: 0.05 }] };
     const eats = Math.sin(clamp((part - 2.6) / 1, 0, 1) * Math.PI);
-    const child: Person = { x: -side * 0.52, z: 0.42, size: 1.0, turn: side * 0.85, looks: -side * 0.2, nods: -0.12 + eats * 0.15, stretch: over * 0.04, color: COATS.yellow, wood: CREAM_WOOD, arms: [{ fore: 1.35 + eats * 0.3, out: -0.25 }, { fore: 1.35 + eats * 0.3, out: -0.25 }] };
-    for (const person of [mother, child]) stage.person(person);
-    stage.pin(plate, child, [0, 0.42 + eats * 0.1, 0.3], { tilt: -eats * 0.35 });
+    const guest: Person = { x: -side * 0.52, z: 0.42, size: 1.0, turn: side * 0.85, looks: -side * 0.2, nods: -0.12 + eats * 0.15, stretch: over * 0.04, color: COATS.yellow, arms: [{ fore: 1.35 + eats * 0.3, out: -0.25 }, { fore: 1.35 + eats * 0.3, out: -0.25 }] };
+    for (const person of [cook, guest]) stage.person(person);
+    stage.pin(plate, guest, [0, 0.42 + eats * 0.1, 0.3], { tilt: -eats * 0.35 });
     lay(ladle, between([potX + side * Math.sin(time * 3) * 0.08 * (1 - lifts), 0.74 + lifts * 0.22, 0.26], [-side * 0.24, 0.74, 0.5], over, 0.08), { lean: -side * 0.45 });
   },
 });

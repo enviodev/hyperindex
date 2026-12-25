@@ -387,8 +387,8 @@ function curtain(gathered: boolean): THREE.BufferGeometry {
   }
   geometry.computeVertexNormals();
   if (!gathered) return geometry;
-  // What it is tied back with. The cloth is stretched to four times its height, and this with it.
-  return merged([geometry, painted(metreUv(new THREE.SphereGeometry(1, 16, 8).scale(0.27, 0.03, 0.15).translate(-0.44, 0.34, 0), 1), "#8fd0bd")]);
+  // The band that it is tied back with, deeper than any fold, or the cloth would come through it in places. The cloth is stretched to four times its height, and this with it.
+  return merged([geometry, painted(roundedBox(0.5, 0.034, 0.27, 0.016, 1, 2).translate(-0.44, 0.34, 0), "#8fd0bd")]);
 }
 
 /** One side of a cardboard box, 4.3 by 4.6 m, seen from inside: it faces -z. `cut` makes holes in it. */

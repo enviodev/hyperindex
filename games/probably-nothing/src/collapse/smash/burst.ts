@@ -8,7 +8,7 @@ import { type Way, WHIP } from "./smashes.ts";
 
 // Where every piece of the halls is while they come down. Each is given its whole way once, before it
 // goes. After that its place depends on nothing but the time, so it can be shown forwards, backwards or
-// standing still. Nobody works out what bumps into what.
+// standing still. Nothing here works out what bumps into what: `tumble.ts` does, where that is switched on.
 
 /** Something that sends pieces off, in line space. */
 export interface Blow {
@@ -37,7 +37,7 @@ export type Hook = Readonly<THREE.Vector3>;
 
 const GRAVITY = 9.82;
 /** The top of a rug. */
-const FLOOR = 0.09;
+export const FLOOR = 0.09;
 const HOPS = 3;
 /** What is left of its speed upwards, and of its speed along, each time that something lands. */
 const BOUNCE = 0.36;

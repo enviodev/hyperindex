@@ -3,7 +3,7 @@ import { clamp, smoothstep } from "../../engine/math.ts";
 import { board, cutOut, Label, plain, put, turned, Workbench } from "../../world/workshop.ts";
 import type { Person } from "../rooms/people.ts";
 import { coin } from "./coins.ts";
-import { COATS, CREAM_WOOD, HONEY_WOOD, lay, PALE_WOOD, scene } from "./scene.ts";
+import { COATS, lay, scene } from "./scene.ts";
 import { ball, cutTorus } from "./shapes.ts";
 import { comesRound, sway } from "./sight.ts";
 
@@ -43,8 +43,8 @@ function umbrella(color: string): Promise<THREE.Group> {
 }
 /** The same two on Friday and on Monday. */
 const THEY = [
-  { x: -0.7, z: 0.75, size: 1.06, turn: 2.5, color: COATS.red, wood: CREAM_WOOD, cloth: "#ffc83d" },
-  { x: 0.76, z: 0.8, size: 1.1, turn: -2.5, color: COATS.lilac, wood: PALE_WOOD, cloth: "#5fb0ae" },
+  { x: -0.7, z: 0.75, size: 1.06, turn: 2.5, color: COATS.red, cloth: "#ffc83d" },
+  { x: 0.76, z: 0.8, size: 1.1, turn: -2.5, color: COATS.lilac, cloth: "#5fb0ae" },
 ] as const;
 const umbrellas = async () => Object.fromEntries((await Promise.all(THEY.map(({ cloth }) => umbrella(cloth)))).map((one, i) => [`umbrella${i}`, one])) as Record<`umbrella${0 | 1}`, THREE.Group>;
 
@@ -126,7 +126,7 @@ export const sundayRadio = scene({
     for (const y of [0.13, 0.27]) radio.add("gloss", put(turned(0.04, 0.04, 0.05, 14, 0.01), 0.16, y, 0.12, { tilt: Math.PI / 2 }), "#fff6e8");
     radio.add("gloss", put(turned(0.01, 0.01, 0.55, 8, 0.003), 0.3, 0.6, -0.05, { lean: -0.4 }), "#c9d3df").add("gloss", ball(0.025, 0.41, 0.86, -0.05), "#e2604e");
     const spoon = () => new Workbench("spoon").add("gloss", ball(0.075, 0, 0.16, 0, [0.8, 1.2, 0.35], 12), "#dfe6ee").add("gloss", put(turned(0.016, 0.02, 0.26, 8, 0.004), 0, -0.02, 0), "#dfe6ee").glue();
-    // As a child draws what is heard: three arcs, one after the other.
+    // As one draws what is heard: three arcs, one after the other.
     const waves = new Workbench("what the radio says");
     for (const [i, radius] of [0.2, 0.32, 0.44].entries()) waves.add("felt", cutTorus(radius, 0.02 + i * 0.003, 1.3).rotateZ(Math.PI - 0.65), "#ffc83d");
     const buttons = () => {
@@ -135,10 +135,10 @@ export const sundayRadio = scene({
       for (const side of [-1, 1]) bench.add("felt", ball(0.06, side * 0.055, 0.05, 0, [1, 0.5, 0.45], 10).rotateZ(-side * 0.25), "#fff6e8");
       return bench.glue();
     };
-    const [board_, set, sound, one, two, his, hers] = await Promise.all([table.glue(), radio.glue(), waves.glue(), spoon(), spoon(), buttons(), buttons()]);
-    return { table: board_, set, sound, one, two, his, hers };
+    const [board_, set, sound, one, two, front, otherFront] = await Promise.all([table.glue(), radio.glue(), waves.glue(), spoon(), spoon(), buttons(), buttons()]);
+    return { table: board_, set, sound, one, two, front, otherFront };
   },
-  pose(stage, { table, set, sound, one, two, his, hers }, time) {
+  pose(stage, { table, set, sound, one, two, front, otherFront }, time) {
     lay(table, [0, 0, 0]);
     lay(set, [0, 0.6, -0.12]);
     const part = time % NEWS.every;
@@ -147,12 +147,12 @@ export const sundayRadio = scene({
     lay(sound, [0, 1.16, -0.1], { lean: -Math.PI / 2 }, 1 + talks * 0.16);
     // They hold their spoons, and their breath.
     const hears = smoothstep(NEWS.heard, NEWS.heard + 0.25, part) * (1 - smoothstep(4, 4.5, part));
-    for (const [spoon, front, side, color, wood] of [[one, his, -1, COATS.blue, CREAM_WOOD], [two, hers, 1, COATS.pink, HONEY_WOOD]] as const) {
+    for (const [spoon, pyjamas, side, color] of [[one, front, -1, COATS.blue], [two, otherFront, 1, COATS.yellow]] as const) {
       const hand = side < 0 ? 1 : 0;
       const lifts = { out: 0.1, fore: 0.7 + smoothstep(0.2, 0.9, part) * 0.95 * (1 - smoothstep(4, 4.5, part)) };
-      const person: Person = { x: side * 0.76, z: 0.05 + sway(time, 3) * 0.004, size: 1.36, turn: -side * 0.85, looks: -side * 0.2, nods: 0.16 - hears * 0.12, tilt: hears * 0.05, arms: hand ? [{ out: 0.1, fore: 0.6 }, lifts] : [lifts, { out: 0.1, fore: 0.6 }], color, wood };
+      const person: Person = { x: side * 0.76, z: 0.05 + sway(time, 3) * 0.004, size: 1.36, turn: -side * 0.85, looks: -side * 0.2, nods: 0.16 - hears * 0.12, tilt: hears * 0.05, arms: hand ? [{ out: 0.1, fore: 0.6 }, lifts] : [lifts, { out: 0.1, fore: 0.6 }], color };
       stage.person(person);
-      stage.pin(front, person, [0, 0.4, 0.178]);
+      stage.pin(pyjamas, person, [0, 0.4, 0.178]);
       stage.hold(spoon, person, hand, { lean: side * 0.35 }, [0, 0.03, 0.06]);
     }
   },

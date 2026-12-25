@@ -3,12 +3,12 @@ import { clamp, smoothstep } from "../../engine/math.ts";
 import { board, Label, put, turned, Workbench } from "../../world/workshop.ts";
 import { type Person } from "../rooms/people.ts";
 import { glowing, shine } from "./glow.ts";
-import { COATS, CREAM_WOOD, lay, PALE_WOOD, scene } from "./scene.ts";
+import { COATS, lay, scene } from "./scene.ts";
 import { ball, cutTorus } from "./shapes.ts";
 import { comesRound, sway } from "./sight.ts";
 
 const TABLE = 0.56;
-/** Behind the yellow door: a corner with a table, a window and one lamp. Her savings stand on the table. */
+/** Behind the yellow door: a corner with a table, a window and one lamp. The savings stand on the table. */
 async function kitchen() {
   const room = new Workbench("kitchen behind the yellow door");
   room.add("felt", put(board(2, 2.1, 0.08, 0.03), 0, 1.05, -0.62), "#8fb8cf").add("gloss", put(board(2.04, 0.1, 0.12, 0.03), 0, 0.05, -0.6), "#fff6e8");
@@ -49,7 +49,7 @@ function layKitchen({ walls, pot, shade, front, back, paper, bulb }: Kitchen, fo
   lay(back, [0.5, TABLE + 0.01, 0.17 - 0.3 * Math.sin(spread)], { tilt: spread });
   lay(paper, [0.5 - folds * 0.04, TABLE + top + 0.02, 0.17 + folds * 0.3], { tilt: folds * 1.42, lean: folds * 0.1 });
 }
-const HER = { size: 1.4, color: COATS.teal, wood: CREAM_WOOD };
+const SAVER = { size: 1.4, color: COATS.teal };
 const SAVES = { every: 3, lets: 1.3, lands: 1.65 };
 /** A coin for the roof, and a dollar that is said to stay one. */
 export const forTheRoof = scene({
@@ -64,9 +64,9 @@ export const forTheRoof = scene({
     const part = time % SAVES.every;
     const over = smoothstep(0.3, 1, part) * (1 - smoothstep(1.8, 2.4, part));
     const falls = clamp((part - SAVES.lets) / (SAVES.lands - SAVES.lets), 0, 1);
-    const she: Person = { ...HER, x: 0, z: -0.25, turn: -0.1, nods: 0.2, looks: -0.35 * over, arms: [{ out: 0.35 + over * 0.55, fore: 0.7 + over * 0.7 }, { out: 0.1, fore: 0.8 }] };
-    stage.person(she);
-    if (falls <= 0) stage.hold(parts.coin, she, 0, {}, [-0.02, -0.03, 0.05]);
+    const saver: Person = { ...SAVER, x: 0, z: -0.25, turn: -0.1, nods: 0.2, looks: -0.35 * over, arms: [{ out: 0.35 + over * 0.55, fore: 0.7 + over * 0.7 }, { out: 0.1, fore: 0.8 }] };
+    stage.person(saver);
+    if (falls <= 0) stage.hold(parts.coin, saver, 0, {}, [-0.02, -0.03, 0.05]);
     else lay(parts.coin, [-0.46, TABLE + 0.55 - falls ** 2 * 0.24, 0.36], { tilt: falls * 2 }, 1.2);
     parts.coin.visible = part < SAVES.lands;
   },
@@ -76,7 +76,7 @@ export const forTheRoof = scene({
 });
 
 const FOLDS = { from: 1.6, to: 7 };
-/** The same kitchen at night. The paper folds, slowly, and she sits there. */
+/** The same kitchen at night. The paper folds, slowly, and somebody sits there. */
 export const theFold = scene({
   still: 5,
   pace: 0.38,
@@ -87,8 +87,8 @@ export const theFold = scene({
     parts.sky.material.emissive.set("#39406e");
     shine(parts.sky, 0.5);
     shine(parts.bulb, 1.5);
-    // She breathes. That is all.
-    stage.person({ ...HER, x: 0, z: -0.25, turn: 0.1, nods: 0.26, y: sway(time, 4) * 0.012, tilt: 0.05, arms: [{ out: -0.15, fore: 0.55 }, { out: -0.15, fore: 0.55 }] });
+    // Breathing is all that happens.
+    stage.person({ ...SAVER, x: 0, z: -0.25, turn: 0.1, nods: 0.26, y: sway(time, 4) * 0.012, tilt: 0.05, arms: [{ out: -0.15, fore: 0.55 }, { out: -0.15, fore: 0.55 }] }, "gown");
   },
 });
 
@@ -118,12 +118,12 @@ export const twoWindows = scene({
     lay(rooms, [0, 0, 0]);
     shine(rooms, 0.85);
     const part = time % ASKS.every;
-    for (const [cup, side, from, color, wood] of [[left, -1, 0.4, COATS.teal, CREAM_WOOD], [right, 1, 1.6, COATS.lilac, PALE_WOOD]] as const) {
+    for (const [cup, side, from, color, outfit] of [[left, -1, 0.4, COATS.teal, "gown"], [right, 1, 1.6, COATS.lilac, undefined]] as const) {
       const up = smoothstep(from, from + 0.7, part) * (1 - smoothstep(3.9, 4.6, part));
       const hand = side < 0 ? 1 : 0;
       const raised = { out: 0.1, fore: 0.3 + up * 1.75 };
-      const one: Person = { x: side * (WINDOW.x + 0.11), y: 0.42, z: -0.44, size: 1.1, turn: -side * 0.3 * up, looks: -side * 0.45 * up, nods: 0.3 * (1 - up), arms: hand ? [{ out: 0.1 }, raised] : [raised, { out: 0.1 }], color, wood };
-      stage.person(one);
+      const one: Person = { x: side * (WINDOW.x + 0.11), y: 0.42, z: -0.44, size: 1.1, turn: -side * 0.3 * up, looks: -side * 0.45 * up, nods: 0.3 * (1 - up), arms: hand ? [{ out: 0.1 }, raised] : [raised, { out: 0.1 }], color };
+      stage.person(one, outfit);
       stage.hold(cup, one, hand, { size: 1.3 }, [0, 0.09, 0.05]);
     }
   },

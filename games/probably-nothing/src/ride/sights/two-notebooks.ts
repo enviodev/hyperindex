@@ -1,9 +1,8 @@
 import type * as THREE from "three";
 import { clamp, smoothstep } from "../../engine/math.ts";
 import { board, PAINT, put, turned, Workbench } from "../../world/workshop.ts";
-import type { Person } from "../rooms/people.ts";
 import { bigPencil, onPage, openNotebook, Written } from "./notebook.ts";
-import { COATS, lay, PALE_WOOD, scene } from "./scene.ts";
+import { COATS, lay, scene } from "./scene.ts";
 import { ball } from "./shapes.ts";
 import { sway } from "./sight.ts";
 
@@ -80,24 +79,15 @@ export const rubbedOut = scene({
   },
 });
 
-/** In this one nobody touches anything. Its gentleman sees to that, and his pencil goes on as well. */
+/** In this one nobody touches anything, and the pencil goes on as well. Between the two stands somebody who looks as long at the one as at the other. */
 export const leftAsItWas = scene({
   still: GOES_ON.to + 1,
-  make: async () => {
-    const bow = new Workbench("bow tie of a gentleman").add("felt", ball(0.03, 0, 0, 0.01, [1, 1, 0.8], 10), "#e2604e");
-    for (const side of [-1, 1]) bow.add("felt", ball(0.055, side * 0.06, 0, 0, [1, 0.75, 0.5], 12), "#e2604e");
-    const moustache = new Workbench("moustache of a gentleman");
-    for (const side of [-1, 1]) moustache.add("felt", ball(0.055, side * 0.045, 0, 0, [1.15, 0.5, 0.5], 12).rotateZ(side * 0.25), "#f4f0ea");
-    const [tie, hair] = await Promise.all([bow.glue(), moustache.glue()]);
-    return { ...(await notebook(PAINT.green)), ...(await withLine("4. We go on.")), tie, hair };
-  },
-  pose(stage, { drawing, pencil, line, tie, hair }, time) {
+  make: async () => ({ ...(await notebook(PAINT.blue)), ...(await withLine("4. We go on.")) }),
+  pose(stage, { drawing, pencil, line }, time) {
     layRobbery(drawing);
     write(pencil, written.get(line)!, time, GOES_ON.from, GOES_ON.to);
-    const shakes = Math.sin(time * 5) * 0.28 * smoothstep(1, 1.3, time % 4) * (1 - smoothstep(2.6, 2.9, time % 4));
-    const gentleman: Person = { x: -0.8, z: 0.62, size: 0.96, turn: 0.1, looks: shakes, arms: [{ out: -0.75, fore: 1.25 }, { out: -0.75, fore: 1.4 }], color: COATS.green, wood: PALE_WOOD };
-    stage.person(gentleman);
-    stage.pin(tie, gentleman, [0, 0.46, 0.17]);
-    stage.pin(hair, { ...gentleman, turn: gentleman.turn! + shakes }, [0, 0.62, 0.225]);
+    stage.person({ x: -0.8, z: 0.62, size: 0.96, turn: 0.1, looks: looksFromSideToSide(time), nods: -0.1, arms: [{ out: 0.15 }, { out: 0.15 }], color: COATS.cream });
   },
 });
+/** Three seconds at each. */
+const looksFromSideToSide = (time: number) => 0.85 * (smoothstep(0, 0.6, time % 6) - smoothstep(3, 3.6, time % 6)) * 2 - 0.85;

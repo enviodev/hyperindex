@@ -94,10 +94,16 @@ check("the ending rubber, with its card, its link and the way back", async (game
   const page = await game.reachFor("rubber");
   const rub = async () => {
     await game.down(await game.reachFor("rubber"));
-    for (let i = 0; i < 60 && (await game.state()).place === "room"; i++) {
+    const { said } = await game.state();
+    for (let i = 0; i < 60; i++) {
+      const now = await game.state();
+      if (now.place !== "room" || now.said.length > said.length) break;
       await game.move({ x: page.x + Math.sin(i * 1.1) * game.size.width * 0.05, y: page.y - game.size.height * 0.015 * (1 + Math.cos(i * 0.7)) }, true);
       await game.step(0.1);
     }
+    // Whatever is let go in the middle of a stroke flies across the room.
+    await game.move(page, true);
+    await game.step(1);
     await game.up();
     await player.look(1);
   };

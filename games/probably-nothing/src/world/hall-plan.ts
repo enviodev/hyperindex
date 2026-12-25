@@ -96,6 +96,8 @@ export function poseMatrix(x: number, y: number, z: number, { turn = 0, tilt = 0
 export interface HallSite {
   data: LevelBlock;
   index: number;
+  /** The one before it shows another year, and so does the wagon's screen until it is in here. */
+  startsAnotherYear?: boolean;
   /** 0 at the start of the ride, 1 at its end. */
   along: number;
   /** The walls and the roof are somewhere else. */

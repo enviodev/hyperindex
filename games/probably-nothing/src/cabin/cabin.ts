@@ -297,6 +297,8 @@ export class Cabin implements Place {
   /** A card off the string, held up. It has hands of its own, so nothing behind it can be touched. */
   /** Off the string, open before the room. */
   private cardOpen: CardPage | null = null;
+  /** What is behind the planks. */
+  private readonly outside: THREE.Object3D;
   private readonly falls: Record<RoomCard, RoomFall>;
   private falling: RoomFall | null = null;
   private fallen: RoomCard | null = null;
@@ -354,7 +356,7 @@ export class Cabin implements Place {
     daylight.sunSide = SUN_FROM[state.mood === "dark" ? "slit" : "window"];
     const { audio, gfx } = services;
     const outside = lining();
-    furniture.shell.add(furniture.ceiling);
+    furniture.shell.group.add(furniture.ceiling);
     scene.add(outside);
     // It only runs once the room is there.
     let cabin: Cabin | null = null;
@@ -373,8 +375,11 @@ export class Cabin implements Place {
       whyWrong: (picks) => wrongLine(state.asks!.id, picks),
     }, gfx.reducedMotion));
     const [tin, rubber, today, blanket, phoneBook] = await Promise.all([
-      TinFall.load({ scene, gm9: furniture.gm9.group, shelf: furniture.shelfBrackets, onShelf: furniture.telephone.group, lamp: furniture.hanging, audio, isStill: gfx.reducedMotion }),
-      RubberFall.load({ scene, half: furniture.hanging, audio, gfx, eyesAt: EYE.z, hasSeenIt: state.cards.includes("rubber") }),
+      TinFall.load({
+        scene, gm9: furniture.gm9.group, tin: furniture.tin, duck: furniture.duck, shell: furniture.shell.group, backWall: furniture.shell.backWall, lining: outside, lamp: furniture.hanging, audio, gfx,
+        shutHoles: () => daylight.setOpenings([]),
+      }),
+      RubberFall.load({ scene, audio, gfx, eyesAt: EYE.z, isUpright: isTall(gfx.camera), hasSeenIt: state.cards.includes("rubber") }),
       state.hasTodaysBox ? TodaysCorner.load(services) : null,
       state.hasBlanket ? DayBlanket.load(services, async (day) => {
         const isThere = (await events.rideDay?.(day)) ?? false;
@@ -386,14 +391,14 @@ export class Cabin implements Place {
       }) : null,
       state.hasPhoneBook ? PhoneBook.load(services, (found, run) => events.rideResearch(found, run)) : null,
     ]);
-    cabin = new Cabin({ services, state, events, furniture, string, toy, today, blanket, phoneBook, scene, daylight, falls: { tin, rubber } });
+    cabin = new Cabin({ services, state, events, furniture, string, toy, today, blanket, phoneBook, scene, outside, daylight, falls: { tin, rubber } });
     if (state.isAfterTin) cabin.putStraight = await PutStraight.load({ scene, gm9: furniture.gm9.group, audio, gfx });
     if (state.mood === "dark") await cabin.goDark();
     else if (!state.sentFor) await cabin.layToysAbout();
     return cabin;
   }
 
-  private constructor({ services, state, events, furniture, string, toy, today, blanket, phoneBook, scene, daylight, falls }: { services: Services; state: CabinState; events: CabinEvents; phoneBook: PhoneBook | null; furniture: Furniture; string: CardString; toy: IndexerToy<IndexerRun> | null; today: TodaysCorner | null; blanket: DayBlanket | null; scene: THREE.Scene; daylight: Daylight; falls: Record<RoomCard, RoomFall> }) {
+  private constructor({ services, state, events, furniture, string, toy, today, blanket, phoneBook, scene, outside, daylight, falls }: { services: Services; state: CabinState; events: CabinEvents; phoneBook: PhoneBook | null; furniture: Furniture; string: CardString; toy: IndexerToy<IndexerRun> | null; today: TodaysCorner | null; blanket: DayBlanket | null; scene: THREE.Scene; outside: THREE.Object3D; daylight: Daylight; falls: Record<RoomCard, RoomFall> }) {
     this.services = services;
     this.state = state;
     this.furniture = furniture;
@@ -404,6 +409,7 @@ export class Cabin implements Place {
     this.blanket = blanket;
     this.phoneBook = phoneBook;
     this.scene = scene;
+    this.outside = outside;
     this.daylight = daylight;
     hallLamps.on = false;
     scene.background = new THREE.Color("#0b0806");
@@ -448,7 +454,7 @@ export class Cabin implements Place {
     const isAsked = (id: string) => this.asked === id;
 
     // ---- The room ----
-    scene.add(furniture.shell);
+    scene.add(furniture.shell.group);
     set(furniture.rug, 0.15, 0, 0.75);
 
     // ---- The desk ----
@@ -944,7 +950,7 @@ export class Cabin implements Place {
   /** This is what to do next: its edge breathes, and the player's head turns to it, once. */
   suggest(id: ThingId | "biscuits" | "rubber" | "book" | "wire-plug" | null): void {
     this.asked = id;
-    const grip = id && !this.fallen && this.hands.find(id);
+    const grip = id && !this.fallen && !this.isPackedAway && this.hands.find(id);
     this.hands.breathing = grip ? [grip] : [];
     this.isLookingUp = false;
     if (!grip) return;
@@ -1180,7 +1186,7 @@ export class Cabin implements Place {
   private async goDark(): Promise<void> {
     const { scene, services, hands, daylight, furniture } = this;
     this.dark = await DarkRoom.load({ scene, hands, daylight, audio: services.audio, input: services.input, lamp: furniture.hanging, receiver: furniture.telephone.receiver, isStill: services.gfx.reducedMotion, touch: (id) => this.onTouch?.(id), isAsked: (id) => this.asked === id });
-    this.packedAway = await PackedAway.load({ scene, audio: services.audio, gfx: services.gfx, ceiling: furniture.ceiling, lamp: furniture.hanging, duck: furniture.duck, eyesAt: EYE.z });
+    this.packedAway = await PackedAway.load({ scene, audio: services.audio, gfx: services.gfx, ceiling: furniture.ceiling, lamp: furniture.hanging, duck: furniture.duck, shutHoles: () => daylight.setOpenings([]), walls: [furniture.shell.group, this.outside], carried: [furniture.gm9.group, furniture.television.parent!, furniture.desk], eyesAt: EYE.z });
   }
   /** Until the radio stands on its tin as it should. At once, if nobody has pulled that out just now. */
   async whenStraight(): Promise<void> {
@@ -1294,7 +1300,7 @@ export class Cabin implements Place {
     const { machine } = this;
     for (const one of [this.toy, this.today?.machine]) {
       if (!one) continue;
-      one.group.visible = one === machine && !this.packedAway?.isLidOnDesk;
+      one.group.visible = one === machine;
       one.hold(gfx.camera, dt, this.keptForWords);
       one.update(dt);
     }
@@ -1377,6 +1383,7 @@ export class Cabin implements Place {
     hubBounce.follow({ overhead: this.overhead, desk: machine || this.blanket ? this.lampAtRest : this.deskLight, stove: this.fire, window: this.pane, tube: this.tube });
     gfx.looksAt = this.seen;
     if (this.fallen) this.falls[this.fallen].keepGone?.();
+    this.packedAway?.keepPacked();
   }
   private moveStoryteller(dt: number): void {
     const { hands, furniture: { gm9 }, services: { talk, gfx, input } } = this;
@@ -1398,6 +1405,7 @@ export class Cabin implements Place {
   private get seen(): Look {
     const { furniture, machine, dark, tinThings, services: { gfx } } = this;
     const held = (on: string, distance: number): Look => ({ as: "held", on, distance });
+    if (this.falling) return this.falling.look;
     if (furniture.book.isOpen) return held("book", BOOK_DISTANCE);
     if (this.phoneBook?.isOpen) return held("phone book", PHONE_BOOK_DISTANCE);
     if (tinThings?.isHeld) return held("tin", tinThings.distance);

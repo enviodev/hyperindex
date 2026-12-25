@@ -5,7 +5,7 @@ import type { Person } from "../rooms/people.ts";
 import { board, glassMaterial, Label, put, turned, Workbench } from "../../world/workshop.ts";
 import { counter, HATCH } from "./counter.ts";
 import { longArm } from "./long-arm.ts";
-import { type At, BROWN_WOOD, COATS, HONEY_WOOD, lay, scene } from "./scene.ts";
+import { type At, COATS, lay, scene } from "./scene.ts";
 import { ball, cutTorus } from "./shapes.ts";
 import { comesRound, sway } from "./sight.ts";
 
@@ -46,7 +46,7 @@ export const glassLetterboxes = scene({
     const part = time % NODS;
     const bends = smoothstep(0.2, 0.9, part) * (1 - smoothstep(3.1, 3.5, part));
     const nods = part > 1.5 && part < 2.7 ? Math.sin((part - 1.5) * Math.PI * 3.33) ** 2 : 0;
-    stage.person({ x: side * 0.52, z: 0.34, size: 1.42, turn: -side * 1.25, tilt: 0.05 + bends * 0.16, looks: 0.1 * side, nods: 0.05 + nods * 0.3, arms: [{ fore: 0.5 + bends * 0.4, out: 0.1 }, { fore: 0.5 + bends * 0.4, out: 0.1 }], color: COATS.pink, wood: HONEY_WOOD });
+    stage.person({ x: side * 0.52, z: 0.34, size: 1.42, turn: -side * 1.25, tilt: 0.05 + bends * 0.16, looks: 0.1 * side, nods: 0.05 + nods * 0.3, arms: [{ fore: 0.5 + bends * 0.4, out: 0.1 }, { fore: 0.5 + bends * 0.4, out: 0.1 }], color: COATS.pink }, "nosyNeighbour", side);
   },
 });
 
@@ -83,7 +83,7 @@ export const aSweetPerName = scene({
     const reaches = smoothstep(1.8, 2.4, part) * (1 - smoothstep(2.9, 3.4, part));
     const has = smoothstep(2.5, 2.8, part);
     const hands = { fore: 0.8 + spies * 1.25, out: -0.28 };
-    const spy: Person = { x: side * 0.5, z: 0.36, size: 1.3, turn: -side * (0.35 + (1 - spies) * 1.35) + Math.sin(time * 1.6) * 0.16 * spies, nods: 0.18 * (1 - spies), color: COATS.teal, wood: BROWN_WOOD, arms: [hands, hands] };
+    const spy: Person = { x: side * 0.5, z: 0.36, size: 1.3, turn: -side * (0.35 + (1 - spies) * 1.35) + Math.sin(time * 1.6) * 0.16 * spies, nods: 0.18 * (1 - spies), color: COATS.teal, arms: [hands, hands] };
     stage.person(spy);
     stage.pin(glasses, spy, [0, 0.42 + spies * 0.31, 0.36 + spies * 0.02], { tilt: (1 - spies) * 0.7, size: 0.95 });
     const palm = between([side * 0.05, 1.1, -1.0], [side * 0.1, 1.12, 0.02], reaches);

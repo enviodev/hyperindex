@@ -2,11 +2,10 @@ import * as THREE from "three";
 import { canvasTexture, FONTS } from "../../engine/text.ts";
 import { capShape } from "../../life/bodies.ts";
 import { litByHalls } from "../../world/hall-light.ts";
-import { cord, cutOut, Label, PAINT, plain, put, Workbench } from "../../world/workshop.ts";
+import { board, cord, cutOut, Label, PAINT, plain, put, Workbench } from "../../world/workshop.ts";
 import { type Bend, hinged, PosedModel } from "./giant.ts";
-import { paper } from "./paper.ts";
 import { pins } from "./pins.ts";
-import { HOLE_IN_LID, type Poses } from "./smashes.ts";
+import type { Poses } from "./smashes.ts";
 
 // What the somebody plays with. A toy that is held in the hand there is as big as a hall here.
 
@@ -267,47 +266,61 @@ async function scoop(): Promise<PosedModel<Poses["scoop"]>> {
   return new PosedModel({ object, carries: hinged(tray, new THREE.Group(), 0, thick, -length / 2), joints: { tray }, poses: { level: {}, tippedABit: { tray: { tilt: 0.3 } }, tippedHalf: { tray: { tilt: 0.62 } }, tipped: { tray: { tilt: 0.95 } } } });
 }
 
-/** A little more than the room is wide and deep: see `floor-plan.ts`. */
-const LID = { width: 5.7, height: 0.5, length: 4.1, thick: 0.08 };
-const CARDBOARD = "#ffe4b4";
-async function shopLabel(): Promise<THREE.Mesh> {
-  await document.fonts.load(`600 40px ${FONTS.sign}`);
-  return new Label([{ text: "SMALL SHOES", size: 112 }, { text: "1 PAIR   SIZE 27", size: 78 }], 1.3, 0.3, { background: "#fff4d8", ink: "#c4302a", border: "#c4302a" }).mesh;
-}
-/** The lid of a shoebox, open side down. Its origin is in the middle, level with its lower edge. */
-async function lid(): Promise<PosedModel<Poses["lid"]>> {
-  const { width, height, length, thick } = LID;
-  const bench = new Workbench("lid").add("card", put(plank(width, thick, length), 0, height - thick / 2, 0), CARDBOARD);
-  for (const side of [-1, 1]) {
-    bench.add("card", put(plank(thick, height, length), (side * (width - thick)) / 2, height / 2, 0), CARDBOARD);
-    bench.add("card", put(plank(width, height, thick), 0, height / 2, (side * (length - thick)) / 2), CARDBOARD);
-    // The shop was proud of its boxes.
-    bench.add("matt", put(plank(width + 0.03, 0.12, 0.03), 0, 0.09, side * (length / 2 + 0.005)), PAINT.red).add("matt", put(plank(0.03, 0.12, length + 0.03), side * (width / 2 + 0.005), 0.09, 0), PAINT.red);
-  }
-  const sticky = "#fff0bf";
-  const strip = new Workbench("tape").add("matt", put(plank(0.62, 0.02, length + 0.05), 0, 0.01, 0), sticky);
-  for (const side of [-1, 1]) strip.add("matt", put(plank(0.62, height * 0.86, 0.02), 0, -height * 0.43, side * (length / 2 + 0.02)), sticky);
-  const [object, tape, label] = await Promise.all([bench.glue(), strip.glue(), shopLabel()]);
-  hinged(object, tape, 0, height, 0);
-  // It has been there all the time, and only gets in the light once there is a pencil through it.
-  const hole = new THREE.Mesh(new THREE.CircleGeometry(PENCIL.radius * 1.15, 28).rotateX(Math.PI / 2), new THREE.MeshBasicMaterial({ color: new THREE.Color(4, 3.1, 1.7) }));
-  hinged(object, hole, HOLE_IN_LID.x, height - thick - 0.012, -HOLE_IN_LID.z);
-  const shut: Bend = { size: [0.001, 0.001, 0.001] };
-  hinged(object, label, -1.35, height / 2 + 0.05, length / 2 + 0.012);
-  // Not quite nothing: a size of 0 has no normals.
-  return new PosedModel({ object, carries: hinged(object, new THREE.Group(), 0, height, 0), joints: { tape, hole }, poses: { loose: { tape: { size: [1, 1, 0.001] }, hole: shut }, taped: { hole: shut }, holed: {} } });
+/** Pink, large and hardly used. Its origin is the middle of the side that rubs. */
+const RUBBER = { width: 0.54, height: 0.3, deep: 0.17 } as const;
+async function eraser(): Promise<PosedModel<Poses["eraser"]>> {
+  const { width, height, deep } = RUBBER;
+  const object = await new Workbench("pink rubber")
+    .add("gloss", put(board(width, height, deep, 0.05), 0, 0, deep / 2), "#ff6f9f")
+    .add("matt", put(plank(width * 0.42, height + 0.016, deep + 0.016), width * 0.18, 0, deep / 2), PAINT.cream)
+    .add("matt", put(plank(width * 0.06, height + 0.024, deep + 0.024), width * 0.02, 0, deep / 2), PAINT.teal)
+    .glue();
+  return new PosedModel({ object, carries: hinged(object, new THREE.Group(), 0, 0, deep), joints: {}, poses: { whole: {} } });
 }
 
-const PENCIL = { radius: 0.13, tip: 0.42, long: 7 };
+const CRAYON = { radius: 0.045, tip: 0.1, long: 0.62 };
 /** It points down. Its origin is the tip. */
-async function pencil(): Promise<PosedModel<Poses["pencil"]>> {
-  const { radius, tip, long } = PENCIL;
-  const bench = new Workbench("pencil")
-    .add("gloss", plain(new THREE.CylinderGeometry(radius, radius, long, 6).translate(0, tip + long / 2, 0)), PAINT.yellow)
-    .add("matt", plain(new THREE.CylinderGeometry(radius * 0.98, radius * 0.3, tip * 0.7, 9).translate(0, tip * 0.65, 0)), "#f1cf9c")
-    .add("matt", plain(new THREE.CylinderGeometry(radius * 0.3, 0.008, tip * 0.3, 9).translate(0, tip * 0.15, 0)), PAINT.red);
-  const object = await bench.glue();
+async function crayon(): Promise<PosedModel<Poses["crayon"]>> {
+  const { radius, tip, long } = CRAYON;
+  const blue = "#2f6fd0";
+  const object = await new Workbench("crayon")
+    .add("matt", plain(new THREE.CylinderGeometry(radius, radius, long, 16).translate(0, tip + long / 2, 0)), blue)
+    .add("matt", plain(new THREE.CylinderGeometry(radius * 1.08, radius * 1.08, long * 0.62, 16).translate(0, tip + long * 0.55, 0)), PAINT.cream)
+    .add("matt", plain(new THREE.CylinderGeometry(radius * 0.92, radius * 0.25, tip, 16).translate(0, tip / 2, 0)), blue)
+    .glue();
   return new PosedModel({ object, carries: hinged(object, new THREE.Group(), 0, long, 0), joints: {}, poses: { whole: {} } });
 }
 
-export const TOYS = { pencil, pigeon, ball, magnet, scoop, lid, pins, paper };
+/** What is inside it from one side to the other, and how high it is. */
+export const REMOVAL_BOX = { width: 0.98, height: 0.56, deep: 0.58 } as const;
+const CARDBOARD = "#e9b873";
+/** A removal box with its flaps out. Its origin is the middle of its bottom. */
+async function removalBox(): Promise<PosedModel<Poses["removalBox"]>> {
+  const { width, height, deep } = REMOVAL_BOX;
+  const thick = 0.022;
+  await document.fonts.load(`600 40px ${FONTS.sign}`);
+  const bench = new Workbench("removal box").add("card", put(plank(width, thick, deep), 0, thick / 2, 0), CARDBOARD);
+  for (const side of [-1, 1]) bench.add("card", put(plank(thick, height, deep), (side * (width - thick)) / 2, height / 2, 0), CARDBOARD).add("card", put(plank(width, height, thick), 0, height / 2, (side * (deep - thick)) / 2), CARDBOARD);
+  const flap = (long: number, wide: number, seed: string) => new Workbench(seed).add("card", plain(new THREE.BoxGeometry(long, 0.014, wide).translate(0, 0, wide / 2)), "#f2c987").glue();
+  const [object, front, back, left, right, tape] = await Promise.all([
+    bench.glue(), flap(width, deep / 2, "front flap"), flap(width, deep / 2, "back flap"), flap(deep, width * 0.3, "left flap"), flap(deep, width * 0.3, "right flap"),
+    new Workbench("tape").add("matt", plank(width + 0.03, 0.012, 0.12), "#fff0bf").glue(),
+  ]);
+  const label = new Label([{ text: "THANK YOU", size: 190 }], width * 0.86, height * 0.5, { background: "#fff4d8", ink: "#c4302a", border: "#c4302a" }, 0.2).mesh;
+  hinged(object, label, 0, height * 0.5, deep / 2 + 0.006);
+  hinged(object, front, 0, height, deep / 2);
+  hinged(object, back, 0, height, -deep / 2).rotation.y = Math.PI;
+  hinged(object, left, -width / 2, height - 0.012, 0).rotation.y = -Math.PI / 2;
+  hinged(object, right, width / 2, height - 0.012, 0).rotation.y = Math.PI / 2;
+  hinged(object, tape, 0, height + 0.012, 0);
+  // They hang out over its sides until it is shut.
+  const out: Bend = { tilt: 0.62 };
+  const shut: Bend = { tilt: Math.PI };
+  const nothing: Bend = { size: [0.001, 0.001, 0.001] };
+  return new PosedModel({
+    object, carries: hinged(object, new THREE.Group(), 0, height, 0), joints: { front, back, left, right, tape },
+    poses: { open: { front: { tilt: 1.15 }, back: out, left: out, right: out, tape: nothing }, shut: { front: shut, back: shut, left: shut, right: shut, tape: nothing }, taped: { front: shut, back: shut, left: shut, right: shut } },
+  });
+}
+
+export const TOYS = { eraser, crayon, pigeon, ball, magnet, scoop, removalBox, pins };
