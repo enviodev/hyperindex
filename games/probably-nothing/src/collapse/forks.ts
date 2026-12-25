@@ -14,7 +14,8 @@ export const FORKS = {
   robot: { ride: "head", hall: 15 },
   words: null,
   snooze: { ride: "locks", hall: 2 },
-  "stayed-up": null,
+  /** Straight to the end of the line. */
+  "stayed-up": { ride: "morning", hall: 20 },
 } satisfies Record<CardId, Fork | null>;
 
 /** Where the biggest tag on a card leads. Saved, so nothing in it may change its name. */

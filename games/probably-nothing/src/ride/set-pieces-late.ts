@@ -66,7 +66,7 @@ export class Dials implements SetPiece {
       const price = hall.data.price ?? 1;
       this.needles.push({ needle, price, shown: 1 });
       // A stretch of tunnel worth seventy cents gets seventy-cent light.
-      if (this.dims) hall.bright = clamp((price - 0.67) / 0.1, 0.22, 1);
+      if (this.dims) hall.bright = clamp((price - 0.67) / 0.1, 0.6, 1);
     }
   }
   update(ride: Ride, dt: number): void {
@@ -101,12 +101,12 @@ export class Bank extends Dials {
     const windows = new THREE.InstancedMesh(geometry, this.shutter, ride.tunnel.halls.length * 2);
     windows.castShadow = windows.receiveShadow = true;
     windows.frustumCulled = false;
-    const oak = new THREE.MeshStandardMaterial({ color: "#3b2414", roughness: 0.4 });
+    const oak = new THREE.MeshStandardMaterial({ color: "#a86f45", roughness: 0.6 });
     litByHalls(oak);
     const counters = new THREE.InstancedMesh(beam(2.4, 0.07, 0.5, 0, 0.95, 0.2), oak, ride.tunnel.halls.length * 2);
     counters.castShadow = counters.receiveShadow = true;
     counters.frustumCulled = false;
-    const map = plateTexture([{ text: "CLOSED", size: 120 }, { text: "OPEN MONDAY 8.30", size: 54 }], 560, 260, { background: "#ddd6c2", ink: "#1f1c18", border: "#1f1c18", wear: 0.5 });
+    const map = plateTexture([{ text: "CLOSED", size: 120 }, { text: "OPEN MONDAY 8.30", size: 54 }], 560, 260, { background: "#fff2d6", ink: "#4a2a5a", border: "#4a2a5a", wear: 0.2 });
     const paper = new THREE.MeshStandardMaterial({ map, roughness: 0.8 });
     litByHalls(paper);
     const notices = new THREE.InstancedMesh(new THREE.PlaneGeometry(0.72, 0.335), paper, ride.tunnel.halls.length * 2);
@@ -125,25 +125,23 @@ export class Bank extends Dials {
   }
 }
 
-/** September 2022. Forty rigs, and then none, except for one. */
+/** What the computers are painted with, over their own colours. */
+const COATS = ["#ffffff", "#ffd3d8", "#d3f0e2", "#ffe7a8"].map((color) => new THREE.Color(color));
+/** September 2022. Rows of the computer from the first ride, and then they may all sleep, except for one. */
 export class Rigs implements SetPiece {
   /** The first block without them, 15,537,394. */
   private static readonly QUIET = 24;
   private static readonly LEFT_ON = 42;
-  private readonly generators: Crowd;
-  private readonly fans: Crowd;
-  private readonly lights: THREE.InstancedMesh;
+  private readonly digging: Crowd;
+  private readonly asleep: Crowd;
   private off = false;
   private darkFor = 0;
-  constructor(generator: Model, fan: Model) {
-    this.generators = new Crowd(generator, 24);
-    this.fans = new Crowd(fan, 24);
-    this.lights = new THREE.InstancedMesh(new THREE.SphereGeometry(0.018, 8, 6), new THREE.MeshBasicMaterial(), 60);
-    this.lights.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(180), 3);
-    this.lights.frustumCulled = false;
+  constructor(digging: Pick<Model, "parts">, asleep: Pick<Model, "parts">) {
+    this.digging = new Crowd(digging, 28);
+    this.asleep = new Crowd(asleep, 28);
   }
   start(ride: Ride): void {
-    ride.scene.add(this.generators.group, this.fans.group, this.lights);
+    ride.scene.add(this.digging.group, this.asleep.group);
     for (const hall of ride.tunnel.halls) if (hall.index < Rigs.QUIET) hall.bright = 0.7;
     this.arrange(ride);
   }
@@ -163,26 +161,20 @@ export class Rigs implements SetPiece {
     }
   }
   private arrange(ride: Ride): void {
-    this.generators.begin();
-    this.fans.begin();
-    let lights = 0;
+    this.digging.begin();
+    this.asleep.begin();
     const first = Math.max(0, ride.hallIndex - 1);
     for (let hall = first; hall < Math.min(ride.tunnel.halls.length, first + 7); hall++) {
       for (const bay of [1, 3]) {
         for (const side of [-1, 1]) {
           const z = -hall * HALL_LENGTH - bayZ(bay);
-          const fan = (bay === 1) === (side === 1);
-          (fan ? this.fans : this.generators).add(at(side * 2.55, 0.02, z, (-side * Math.PI) / 2, fan ? 1.35 : 1.5));
           const on = !this.off || (hall === Rigs.LEFT_ON && bay === 3 && side === 1);
-          this.lights.setMatrixAt(lights, at(side * 2.02, 0.72, z + 0.3));
-          this.lights.instanceColor!.setXYZ(lights++, on ? 0.5 : 0.02, on ? 4 : 0.02, on ? 0.9 : 0.02);
+          (on ? this.digging : this.asleep).add(at(side * 2.55, 0.02, z, (-side * Math.PI) / 2, 1.35), COATS[(hall * 2 + bay + side + 1) % COATS.length]);
         }
       }
     }
-    this.lights.count = lights;
-    this.lights.instanceMatrix.needsUpdate = this.lights.instanceColor!.needsUpdate = true;
-    this.generators.end();
-    this.fans.end();
+    this.digging.end();
+    this.asleep.end();
   }
   update(ride: Ride, dt: number): void {
     const { audio, gfx } = ride.services;
@@ -210,11 +202,12 @@ export class Rigs implements SetPiece {
     audio.setRigs(clamp(1 - Math.abs(near) / 45, 0, 1) * 0.13);
   }
   dispose(): void {
-    this.generators.dispose();
-    this.fans.dispose();
+    this.digging.dispose();
+    this.asleep.dispose();
   }
 }
 
+const SUITCASES = ["#ee8a7a", "#7fb8dc", "#8fd0bd"].map((color) => new THREE.Color(color));
 /** November 2022. One stroke of the bell for each withdrawal. */
 export class Withdrawals implements SetPiece {
   private readonly suitcases: Crowd;
@@ -223,7 +216,7 @@ export class Withdrawals implements SetPiece {
   private strokes = 0;
   private nextIn = 0;
   private spacing = 0.3;
-  constructor(suitcase: Model, metal: THREE.Material) {
+  constructor(suitcase: Pick<Model, "parts">, metal: THREE.Material) {
     this.suitcases = new Crowd(suitcase, 24);
     this.metal = metal;
   }
@@ -265,10 +258,10 @@ export class Withdrawals implements SetPiece {
       ride.life.served();
     }
     this.suitcases.begin();
-    for (const suitcase of this.rolling) {
+    for (const [i, suitcase] of this.rolling.entries()) {
       suitcase.z += dt * 2.6;
       if (suitcase.z > ride.z + 4) continue;
-      this.suitcases.add(at(suitcase.x, 0.13, suitcase.z, Math.PI / 2, 0.8));
+      this.suitcases.add(at(suitcase.x, 0.13, suitcase.z, Math.PI / 2, 1.1), SUITCASES[i % SUITCASES.length]);
     }
     this.suitcases.end();
   }
@@ -295,7 +288,6 @@ export class OtherReader implements SetPiece {
     }
     if (hall.index === 21) audio.gateMusic(0, 6);
     if (hall.index >= 26) audio.cryo(clamp((hall.index - 25) / 18, 0, 1) * 0.16);
-    ride.services.gfx.grey = clamp((hall.index - 14) / 28, 0, 1) * 0.4;
   }
   dispose(): void {}
 }
@@ -310,7 +302,6 @@ export class ManyLamps implements SetPiece {
   private warned = 0;
   private taken = 0;
   private arrivals = 0;
-  private grey = 0.3;
   start(ride: Ride): void {
     ride.scene.add(this.visitors.mesh);
     ride.services.audio.cryo(0.13);
@@ -363,8 +354,6 @@ export class ManyLamps implements SetPiece {
       }
     }
     services.audio.cryo(0.13 - helped * 0.06);
-    this.grey = approach(this.grey, helpersIn(ride.quests, index) > 6 ? 0 : 0.3, 1.2, dt);
-    services.gfx.grey = this.grey;
     this.visitors.update(dt, ride.camera);
   }
   screen(ride: Ride, context: CanvasRenderingContext2D): void {
@@ -388,7 +377,6 @@ export class EverybodyElse implements SetPiece {
       }
       if (hall.index % 2) this.visitors.add((hall.index % 4 === 1 ? 1 : -1) * 1.7, 1.5, -hall.index * HALL_LENGTH - 4, -hall.index * HALL_LENGTH + 40, 1.2, otherColor(hall.index));
     }
-    ride.services.gfx.grey = 0;
   }
   update(ride: Ride, dt: number): void {
     ride.charge = 1;

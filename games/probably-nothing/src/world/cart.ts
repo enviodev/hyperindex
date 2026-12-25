@@ -33,6 +33,9 @@ export class Cart {
   private shownPower = 0;
   /** Radians the wagon leans over when a wheel is missing: down at the front, and to the left. */
   readonly tip = { forward: 0, left: 0 };
+  /** What the torch shines at when somebody else has it, in line space. */
+  aimsAt: THREE.Vector3 | null = null;
+  private readonly keptAt: THREE.Vector3;
 
   static async load(shadowSize: number, usesTouch: boolean): Promise<Cart> {
     return new Cart(shadowSize, await Wagon.load(usesTouch));
@@ -43,6 +46,7 @@ export class Cart {
     this.group = wagon.group;
     this.body = wagon.body;
     this.screen = wagon.screen;
+    this.keptAt = wagon.lamp.position.clone();
     this.tubeLight.position.set(0, 1.12, -0.36);
     this.body.add(this.tubeLight);
 
@@ -80,6 +84,13 @@ export class Cart {
     scene.add(this.group, this.light.target, this.shaft);
   }
 
+  /** The torch goes over to somebody else's hand, light and all. `share` is how far it is, from 0 to 1. */
+  handTo(palm: THREE.Object3D, share: number): void {
+    const { lamp } = this.wagon;
+    this.body.worldToLocal(palm.getWorldPosition(lamp.position));
+    lamp.position.lerpVectors(this.keptAt, lamp.position.clone(), share);
+    lamp.position.y += Math.sin(share * Math.PI) * 0.22;
+  }
   /** `z` and `aimAt` are in line space. */
   update(dt: number, z: number, speed: number, aimAt: THREE.Vector3): void {
     this.time += dt;
@@ -89,7 +100,7 @@ export class Cart {
     this.body.rotation.z += this.tip.left;
     this.group.updateMatrixWorld(true);
 
-    this.target.lerp(aimAt, 1 - Math.exp(-14 * dt));
+    this.target.lerp(this.aimsAt ?? aimAt, 1 - Math.exp(-14 * dt));
     this.light.target.position.copy(this.target);
     this.pointLamp();
 

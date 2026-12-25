@@ -314,6 +314,13 @@ async function otherFingers(thumbAt: -1 | 1): Promise<{ lower: THREE.Group; uppe
   const [lower, upper] = await Promise.all([below.glue(), above.glue()]);
   return { lower, upper: hinged(lower, upper, 0, 0, bend) };
 }
+/** Somebody tall, who had it on when the telephone rang. */
+const CARDIGAN = { wool: "#8c9a4e", cuff: "#75823f", button: "#7b4527" };
+function cardiganSleeve(): Promise<THREE.Group> {
+  const bench = cover(new Workbench("cardigan"), "knit", new Limb([across(-9.5, 1.5), across(-4, 1.16), across(-2, 0.99), across(-0.95, 0.9), across(-0.8, 0.8)]), [CARDIGAN.wool], { each: 7, sides: 18, metres: 1.3 });
+  cover(bench, "knit", new Limb([across(-1.16, 0.8), across(-1.1, 0.96), across(-0.8, 0.94), across(-0.52, 0.92), across(-0.46, 0.8), across(-0.62, 0.5)]), [CARDIGAN.cuff], { each: 8, sides: 18, metres: 0.7 });
+  return bench.add("gloss", put(plain(new THREE.CylinderGeometry(0.13, 0.13, 0.06, 16)), 0.93, 0, -0.8, { lean: Math.PI / 2 }), CARDIGAN.button).glue();
+}
 function sleeveShape(): Promise<THREE.Group> {
   const bench = new Workbench("sleeve");
   pyjamas(bench, new Limb([across(-6.1, 1.2), across(-4, 1.08), across(-2, 0.92), across(-0.95, 0.82), across(-0.8, 0.76)]), { rows: 4, inRow: 4, size: 0.25 });
@@ -328,8 +335,8 @@ function palmShape(thumbAt: -1 | 1): Promise<THREE.Group> {
   return bench.add("matt", put(plain(new THREE.SphereGeometry(0.46, 14, 10).scale(1, 0.95, 1.3)), thumbAt * 0.66, -0.14, 0.46, { turn: thumbAt * 0.45 }), SKIN).glue();
 }
 /** Palm down, fingers to the front. Its origin is the wrist, and the forearm goes back from there. The right one has its thumb at +x, and the plaster. */
-async function hand(thumbAt: -1 | 1): Promise<PosedModel<HandPose>> {
-  const [sleeve, palm, thumb, fore, others] = await Promise.all([sleeveShape(), palmShape(thumbAt), digit("thumb", FINGERS.thumb), digit("forefinger", FINGERS.fore, thumbAt === 1), otherFingers(thumbAt)]);
+async function hand(thumbAt: -1 | 1, isGrownUp = false): Promise<PosedModel<HandPose>> {
+  const [sleeve, palm, thumb, fore, others] = await Promise.all([isGrownUp ? cardiganSleeve() : sleeveShape(), palmShape(thumbAt), digit("thumb", FINGERS.thumb), digit("forefinger", FINGERS.fore, thumbAt === 1 && !isGrownUp), otherFingers(thumbAt)]);
   const object = new THREE.Group().add(sleeve);
   const wrist = hinged(object, new THREE.Group(), 0, 0, 0).add(palm);
   hinged(wrist, thumb.lower, thumbAt * 0.84, -0.12, 0.66).rotation.set(THUMB.tilt, thumbAt * THUMB.turn, 0, "YZX");
@@ -358,3 +365,5 @@ async function finger(): Promise<PosedModel<Poses["finger"]>> {
 }
 
 export const GIANT = { leg, hand: () => hand(1), otherHand: () => hand(-1), finger };
+/** Of somebody else, who is not playing. */
+export const grownUpHand = () => hand(1, true);

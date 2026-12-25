@@ -1270,7 +1270,7 @@ export class Cabin implements Place {
     const { machine } = this;
     for (const one of [this.toy, this.today?.machine]) {
       if (!one) continue;
-      one.group.visible = one === machine;
+      one.group.visible = one === machine && !this.packedAway?.isLidOnDesk;
       one.hold(gfx.camera, dt, this.keptForWords);
       one.update(dt);
     }

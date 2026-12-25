@@ -395,7 +395,7 @@ const GRIPS: Record<PropId, Grip> = {
 };
 
 /** The heads of toys were cut from different trees. */
-export const WOODS = ["#fff6e6", "#ffe2bd", "#f2c08c", "#d9a478", "#b98260"] as const;
+export const WOODS = ["#fff6e6", "#ffe2bd", "#f2c08c", "#e6b88e", "#cb9672"] as const;
 
 export interface Looks {
   color: THREE.Color;

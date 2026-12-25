@@ -480,7 +480,7 @@ export const READ_YOU = {
   },
 } satisfies Record<string, Record<string, Line>>;
 
-export const MORNING: { room: Line[]; call: Line[]; vote: Line[]; lift: Line[]; gingerbread: Line[]; card: Line[]; letter: Line[]; sent: Line[]; nudges: Record<"tin" | InTheTin | "send", Nudges>; ride: { hall: number; lines: Line[] }[]; outside: Record<"built" | "why" | "lampshade", Line[]>; first: Line[]; bigger: Line[]; plaque: Line[]; last: Line[]; reply: Line[]; gift: Line[] } = {
+export const MORNING: { room: Line[]; call: Line[]; vote: Line[]; lift: Line[]; gingerbread: Line[]; card: Line[]; letter: Line[]; sent: Line[]; nudges: Record<"tin" | InTheTin | "send", Nudges>; ride: { hall: number; lines: Line[] }[]; outside: Record<"built" | "why" | "lampshade", Line[]>; first: Line[]; bigger: Line[]; plaque: Line[]; last: Line[]; reply: Line[]; whistle: Line[]; smash: Record<"wait" | "sock" | "little" | "ball" | "again", Line[]>; torch: Record<"came" | "duck" | "keep" | "last", Line[]> } = {
   room: [["gm9", "Two weeks later. Everybody has a new lock."]],
   /** Quorum, on the telephone. */
   call: [
@@ -544,7 +544,6 @@ export const MORNING: { room: Line[]; call: Line[]; vote: Line[]; lift: Line[]; 
   plaque: [
     ["rig", "It is the year 2140."],
     ["child", "Pretend 2140."],
-    ["quorum", "Nobody owns this railway. Anybody can read it."],
   ],
   last: [["gm9", "Good morning."]],
   reply: [
@@ -555,7 +554,21 @@ export const MORNING: { room: Line[]; call: Line[]; vote: Line[]; lift: Line[]; 
     ["child", "Good morning."],
     ["serpent", "good morning. sorry. late"],
   ],
-  gift: [["child", "I drew this for you. Pull the lever with the hare."]],
+  whistle: [["gm9", "It's asking you. Pull the whistle."]],
+  smash: {
+    wait: [["child", "Wait! One more thing."]],
+    sock: [["gm9", "I know that sock."]],
+    little: [["child", "I'm not big. You're little."]],
+    ball: [["child", "You do the ball."]],
+    again: [["child", "Again!"]],
+  },
+  /** Somebody tall holds out a hand. */
+  torch: {
+    came: [["child", "They came to look."]],
+    duck: [["child", "That one's a duck."]],
+    keep: [["child", "You can keep it. They've got one on their phone."]],
+    last: [["gm9", "Good morning. You've been in cold storage for a hundred years."], ["gm9", "I'm required to say that."]],
+  },
 };
 
 /** The brown envelope with a yellow stamp, where she sent one that day. */

@@ -22,7 +22,7 @@ async function rideOf(look: string, from: number, { fast = false, talks = false,
   const halls = Array.from({ length: 44 }, () => ({ paint: new HallPaint() }));
   const heard: string[] = [];
   const audio = new Proxy({}, { get: (_, name) => (...values: number[]) => heard.push(name === "gateMusic" ? `music ${values[0]}` : String(name)) });
-  const ride = { scene: new THREE.Scene(), tunnel: { halls, falls: null }, brakes: new Map<string, number>(), fast, z: -from * HALL_LENGTH, services: { audio, talk: { busy: talks }, gfx: { quality: "low", reducedMotion } } };
+  const ride = { scene: new THREE.Scene(), tunnel: { halls, falls: null }, brakes: new Map<string, number>(), fast, isNarrow: false, z: -from * HALL_LENGTH, services: { audio, talk: { busy: talks }, gfx: { quality: "low", reducedMotion } } };
   const rooms = await loadRooms(look, ride as unknown as RoomHost);
   /** Goes on until that hall, and says what the paint of every painted hall did fastest on the way. */
   const rollTo = (hall: number) => {
@@ -73,11 +73,11 @@ test.each([["at its own pace", {}], ["in the fast gear", { fast: true }], ["whil
 test("the office is grey until everybody admits to a train, sooner if somebody blows the whistle", async () => {
   const quiet = await rideOf("head", 26);
   const whistled = await rideOf("head", 26);
-  const grey = quiet.rollTo(27.4).full;
-  whistled.rollTo(27.4);
+  const grey = quiet.rollTo(27.1).full;
+  whistled.rollTo(27.1);
   for (const room of whistled.rooms) room.whistle();
   const until = ({ rollTo, halls }: typeof quiet) => {
-    let hall = 27.4;
+    let hall = 27.1;
     while (halls[27]!.paint.wanted && hall < 29) rollTo((hall += 0.02));
     return hall;
   };

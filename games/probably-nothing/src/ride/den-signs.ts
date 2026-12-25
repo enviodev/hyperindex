@@ -17,7 +17,6 @@ export const SIGNS = {
   poster: { x: 0, y: 0, width: 3, height: 2.2 },
   chair: { x: 0, y: 1420, width: 0.86, height: 0.3 },
   duck: { x: 560, y: 1420, width: 0.86, height: 0.3 },
-  letter: { x: 1120, y: 1420, width: 1.2, height: 0.82 },
   asleep: { x: 0, y: 1634, width: 0.4, height: 0.26 },
 } as const satisfies Record<string, Place>;
 export type SignId = keyof typeof SIGNS;
@@ -77,19 +76,5 @@ export function drawSigns(built: number): THREE.MeshStandardMaterial {
   const asleep = paper("asleep", "#cfe3ee");
   write("Zzz", asleep.x + 128, asleep.y + 122, 130, { room: 220, align: "center", color: "#33518c" });
 
-  // Shut, so that what is in it is still to come.
-  const letter = paper("letter");
-  context.strokeStyle = "#a98a62";
-  context.lineWidth = 9;
-  context.lineJoin = "round";
-  context.strokeRect(letter.x + 8, letter.y + 8, 752, 508);
-  context.beginPath();
-  for (const [x, y] of [[8, 8], [384, 206], [760, 8]] as const) context.lineTo(letter.x + x, letter.y + y);
-  context.stroke();
-  context.fillStyle = RED;
-  context.beginPath();
-  context.arc(letter.x + 384, letter.y + 196, 54, 0, Math.PI * 2);
-  context.fill();
-  for (const [i, text] of ["PULL THE LEVER", "WITH THE HARE"].entries()) write(text, letter.x + 384, letter.y + 366 + i * 112, 124, { room: 630, align: "center", color: RED });
   return paperMaterial(canvas, 0.1);
 }

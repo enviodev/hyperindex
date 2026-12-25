@@ -74,7 +74,7 @@ test("a card on the string leads back to a ride without counting as having ridde
   expect([ways({ completed: been.nobody, tempts: tempts.nobody }), ways({ completed: been.halfway, tempts: tempts.halfway }), ways({ completed: been.everywhere, tempts: new Set() })]).toEqual([
     { tin: ["tin", false], cats: ["kitties 25", true], yams: ["defi 14", true], twins: ["merge 20", true], doorman: ["letters 9", true] },
     { tin: ["tin", false], rubber: ["rubber", false], cats: ["kitties 25", false], yams: ["defi 14", true], twins: ["merge 20", true], doorman: ["letters 9", true] },
-    { cats: ["kitties 25", false], yams: ["defi 14", false], twins: ["merge 20", false], doorman: ["letters 9", false], robot: ["head 13", false], snooze: ["locks 0", false] },
+    { cats: ["kitties 25", false], yams: ["defi 14", false], twins: ["merge 20", false], doorman: ["letters 9", false], robot: ["head 13", false], snooze: ["locks 0", false], "stayed-up": ["morning 18", false] },
   ]);
 });
 

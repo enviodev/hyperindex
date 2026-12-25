@@ -52,7 +52,7 @@ test("a link to a card starts shortly before the thing on it, unless that is in 
   expect(pages.map((page) => [page, cardFrom(page), visitFrom("", [], cardFrom(page))])).toEqual([
     ...CARDS.map(({ id }) => {
       const fork = FORKS[id];
-      const starts = fork && "ride" in fork && !["head", "locks"].includes(fork.ride) ? { ride: fork.ride, hall: Math.max(0, fork.hall - 8) } : null;
+      const starts = fork && "ride" in fork && !["head", "locks", "morning"].includes(fork.ride) ? { ride: fork.ride, hall: Math.max(0, fork.hall - 8) } : null;
       return [`/probably-nothing/${id}`, id, starts];
     }),
     ["/games/tin.html", "tin", null], ["/probably-nothing/", null, null], ["/probably-nothing/tins", null, null], ["/tin/", null, null],

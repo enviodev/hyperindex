@@ -10,6 +10,8 @@ export interface SetPiece {
   update?(ride: Ride, dt: number): void;
   onRead?(ride: Ride, record: ThingRecord): void;
   screen?(ride: Ride, context: CanvasRenderingContext2D): void;
+  /** Somebody has blown the whistle, so many times in a row. Never in a job, and never while somebody speaks. */
+  answerWhistle?(inARow: number): void;
   /** Halls that nothing else is to happen in, first and last. Asked for once it has started. */
   readonly claims?: readonly [from: number, to: number] | null;
   /** What it had put in the player's hand goes back. False if there was nothing. */

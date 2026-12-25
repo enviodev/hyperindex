@@ -7,7 +7,7 @@ import { SumCheckers } from "../machines/sum-checkers.ts";
 import { Temptation } from "./temptation.ts";
 
 const WORD = "FISH";
-/** The sun comes down right in front of them, and somebody mends a generator right behind. */
+/** The sun comes down right in front of them, and somebody mends a computer right behind. */
 const STANDS = { hall: FORKS.twins.hall, into: 7.3, side: 1, x: 1.8 } as const;
 
 /** Six check each other's sums, and two of those are different. A crate has more of the same kind, cheaper. */

@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import type { Chapter } from "../../shared/chapters.ts";
+import type { CardId } from "../collapse/cards.ts";
 import { approach, clamp } from "../engine/math.ts";
 import { drawnTunnel } from "../cabin/crayon.ts";
 import { canvasTexture, FONTS, plateTexture } from "../engine/text.ts";
@@ -34,11 +35,11 @@ export const solid = (geometry: THREE.BufferGeometry, material: THREE.Material) 
   return mesh;
 };
 
-export async function loadEnding(look: string, chapter: Chapter): Promise<Ending> {
+export async function loadEnding(look: string, chapter: Chapter, { found, isStill }: { found: readonly CardId[]; isStill: boolean }): Promise<Ending> {
   const materials = { rock: toySurface("card"), metal: toySurface("paint", { color: PAINT.blue }), green: toySurface("paint", { color: PAINT.green }), planks: toySurface("wood") };
   if (look === "head") return new SteelDoor(materials);
   if (look === "locks") return new DeepGallery(materials);
-  if (look === "morning") return Outside.load();
+  if (look === "morning") return Outside.load(found, isStill);
   return new BufferStop(materials, chapter.seedWords, look === "letters");
 }
 type Materials = Record<"rock" | "metal" | "green" | "planks", THREE.MeshStandardMaterial>;

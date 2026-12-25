@@ -40,20 +40,20 @@ float betweenLeaves(sampler3D noise, vec2 from, vec4 hole) {
 /** What is behind the holes. One panel for each, wide enough for whoever looks in sideways. */
 export const OUTSIDE_VERTEX = /* glsl */ `
 ${LINE_GLSL}
-/** The middle of the hole and its side, and half of its width and its height. */
+/** The middle of the hole and its side, half of its width and its height, and how much of the usual room there is round it. */
 attribute vec4 aHole;
-attribute vec2 aSize;
+attribute vec3 aSize;
 varying vec3 vOnLine, vWorld;
 flat varying vec4 vHole;
 flat varying vec2 vSize;
 /** The eye, from the middle of the hole and as if the line were straight from there. */
 flat varying vec3 vEye;
 void main() {
-  vHole = aHole; vSize = aSize;
+  vHole = aHole; vSize = aSize.xy;
   vEye = straightenDirection(cameraPosition - bendPoint(aHole.xyz), aHole.z);
-  vec2 across = position.xy * 2.0 * (aSize + vec2(abs(aHole.w) == 1.0 ? 9.0 : 4.0, 1.6));
+  vec2 across = position.xy * 2.0 * (aSize.xy + vec2(abs(aHole.w) == 1.0 ? 9.0 : 4.0, 1.6) * aSize.z);
   vec3 out_ = aHole.w == 0.0 ? vec3(0.0, 1.0, 0.0) : aHole.w == 2.0 ? vec3(0.0, 0.0, -1.0) : vec3(aHole.w, 0.0, 0.0);
-  vOnLine = aHole.xyz + out_ * (aHole.w == 0.0 ? 0.9 : 1.15) + (aHole.w == 0.0 ? vec3(across.y, 0.0, across.x) : aHole.w == 2.0 ? vec3(across, 0.0) : vec3(0.0, across.y, across.x));
+  vOnLine = aHole.xyz + out_ * (aHole.w == 0.0 ? 0.9 : 1.15) * aSize.z + (aHole.w == 0.0 ? vec3(across.y, 0.0, across.x) : aHole.w == 2.0 ? vec3(across, 0.0) : vec3(0.0, across.y, across.x));
   vWorld = bendPoint(vOnLine);
   gl_Position = projectionMatrix * viewMatrix * vec4(vWorld, 1.0);
 }

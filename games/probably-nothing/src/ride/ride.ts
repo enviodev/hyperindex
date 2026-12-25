@@ -38,6 +38,7 @@ import { cornerLight, hallLamps, HALL_LENGTH } from "../world/hall-light.ts";
 import { line, type Stretch } from "../world/line.ts";
 import { drive } from "./driving.ts";
 import { LINES } from "./lines.ts";
+import { answerOf, Answers } from "./answers.ts";
 import { clearScreen, PHOSPHOR_DIM, write } from "../world/screen.ts";
 import { mayTakeAll } from "../world/tag-label.ts";
 import { bayZ, COLD, Tunnel, type Hall, type StyleId, type ThingRecord } from "../world/tunnel.ts";
@@ -141,6 +142,7 @@ export class Ride implements Place {
   readonly result: RideResult = { read: 0, halls: 0, records: 0 };
   private readonly dust = new Dust();
   private readonly setPiece: SetPiece;
+  private readonly answers: Answers;
   private readonly ending: Ending;
   private readonly aimPoint = new THREE.Vector3(0, 1.5, -12);
   private readonly ray = new THREE.Raycaster();
@@ -246,7 +248,7 @@ export class Ride implements Place {
       Tunnel.load(level.blocks, style, sunnySide(sun)),
       Cart.load(services.gfx.shadowSize, services.input.usesTouch),
       loadSetPiece(look),
-      trip?.ending ?? loadEnding(look, chapter),
+      trip?.ending ?? loadEnding(look, chapter, { found: services.save.data.cards, isStill: services.gfx.reducedMotion }),
       Daylight.load(services.gfx, sun),
       services.voices.prepare("cabin", "collapse", look, ...(trip?.teaches ? ["genesis"] : [])),
     ]);
@@ -292,6 +294,7 @@ export class Ride implements Place {
     this.tunnel = tunnel;
     this.cart = cart;
     this.setPiece = setPiece;
+    this.answers = new Answers(trip ? null : answerOf(look, setPiece), () => audio.toot(0.6, 1));
     this.ending = ending;
     this.jobs = jobs;
     this.chapterLook = look;
@@ -402,6 +405,8 @@ export class Ride implements Place {
     const { stopAt } = this;
     return stopAt !== null && this.z - stopAt < 0.05;
   }
+  /** It has all been told before, so at the last stop there is only what there is to play with. */
+  hasBeenOutside = false;
   /** Goes straight to the start of a hall. For tests, and for jumping. */
   skipTo(hall: number): void {
     this.hands.letGo();
@@ -658,6 +663,7 @@ export class Ride implements Place {
 
   private blowWhistle(): void {
     this.services.audio.toot();
+    this.answers.toot();
     this.life.whistle();
     for (const room of this.rooms) room.whistle();
     if (this.onWhistle) this.onWhistle();
@@ -774,6 +780,7 @@ export class Ride implements Place {
     }
     for (const spot of this.spots) spot.update(this, dt);
     this.setPiece.update?.(this, dt);
+    this.answers.update(dt, { isBusy: talk.busy || this.quests.current !== null || this.arrived, isAboutToPull: this.hands.hovered?.id === "whistle" });
     this.ending.update(this, dt);
     this.dust.update(dt, this.camera.position, this.cart, this.services.gfx.drawnHeight);
     this.screenIn -= dt;

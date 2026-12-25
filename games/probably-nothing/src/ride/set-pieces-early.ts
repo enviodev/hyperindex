@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
-import { approach, clamp, Random } from "../engine/math.ts";
+import { approach, clamp, Random, smoothstep } from "../engine/math.ts";
 import { plateTexture } from "../engine/text.ts";
 import { FORK } from "../story/script.ts";
 import { Crowd, type Model } from "../world/assets.ts";
@@ -106,6 +106,8 @@ interface Cat {
 const TROT = { speed: 2.4, high: 0.09 };
 /** Where the wagon stops for a cat, in metres. Nose to nose, it gives way by itself, this many times slower than in the light. */
 const STANDS_AT = 2.3;
+/** What they all do when they hear a whistle, but one, who is late: seconds in which they sit up, and in which they have had enough of it. */
+const HEARS = { up: 1.5, down: 1.2, late: 0.8, taller: 1.3, flatter: 0.62 };
 const STARING = 0.1;
 /** December 2017. They multiply while nobody is looking, and they sit on the line. */
 export class Cats implements SetPiece {
@@ -114,6 +116,11 @@ export class Cats implements SetPiece {
   private readonly crowd: Crowd;
   private readonly cats: Cat[] = [];
   private readonly random = new Random("kitties");
+  /** Seconds since they heard the whistle. */
+  private heard = Infinity;
+  /** It has heard enough whistles to know how it is done. */
+  private isTooting = false;
+  private isStill = false;
   private breedIn = 1;
   private changed = true;
   private born = 0;
@@ -155,6 +162,12 @@ export class Cats implements SetPiece {
     }
     ride.brakes.set("cats", blocked < STANDS_AT ? 0 : blocked < 5 ? 0.4 : 1);
 
+    const before = this.heard;
+    this.heard += dt;
+    if (this.isTooting && before < HEARS.up && this.heard >= HEARS.up) {
+      this.isTooting = false;
+      audio.kettle(0.8);
+    }
     this.breedIn -= dt;
     if (this.breedIn <= 0) {
       this.breedIn = 0.55;
@@ -167,13 +180,25 @@ export class Cats implements SetPiece {
     }
     if (!this.changed && near.length === 0) return;
     this.crowd.begin();
-    for (const cat of near) {
+    this.isStill = ride.services.gfx.reducedMotion;
+    for (const [i, cat] of near.entries()) {
       // Everyone but one looks at the driver.
       if (cat.hall !== 40) cat.turn = Math.atan2(-cat.position.x, ride.z + 0.5 - cat.position.z);
-      this.crowd.add(at(cat.position.x, cat.position.y, cat.position.z, cat.turn, 1.75));
+      this.crowd.add(at(cat.position.x, cat.position.y, cat.position.z, cat.turn, 1.75).scale(new THREE.Vector3(1, this.heightOf(i === near.length >> 1), 1)));
     }
     this.crowd.end();
     this.changed = false;
+  }
+  answerWhistle(inARow: number): void {
+    this.heard = 0;
+    this.isTooting = inARow % 3 === 0;
+  }
+  private heightOf(isLate: boolean): number {
+    const since = this.heard - (isLate ? HEARS.late : 0);
+    if (this.isStill || since < 0 || since > HEARS.up + HEARS.down + 0.3) return 1;
+    const up = smoothstep(0, 0.18, since) * (1 - smoothstep(HEARS.up, HEARS.up + 0.2, since));
+    const down = smoothstep(HEARS.up, HEARS.up + 0.25, since) * (1 - smoothstep(HEARS.up + HEARS.down, HEARS.up + HEARS.down + 0.3, since));
+    return 1 + up * (HEARS.taller - 1) - down * (1 - HEARS.flatter);
   }
   private trot(cat: Cat, to: number, dt: number): void {
     const { position } = cat;
@@ -202,6 +227,8 @@ export class Yam implements SetPiece {
   private size = 6;
   private goal = 6;
   private unseen = 0;
+  /** Seconds that it doesn't mind being seen: somebody has whistled for it. */
+  private calledFor = 0;
   constructor(spud: THREE.Group, wood: THREE.Material) {
     this.spud = spud;
     const velvet = new THREE.MeshPhysicalMaterial({ color: "#5a1020", roughness: 0.9, sheen: 1, sheenRoughness: 0.35, sheenColor: new THREE.Color("#c4405a") });
@@ -219,17 +246,26 @@ export class Yam implements SetPiece {
   start(ride: Ride): void {
     ride.scene.add(this.group);
   }
+  /** One size up, until there is no bigger one. Then it is small again, all at once. */
+  private rebase(): void {
+    this.goal = this.goal > 9 ? 3 : this.goal * 1.45;
+  }
+  answerWhistle(): void {
+    this.rebase();
+    this.calledFor = 1.5;
+  }
   update(ride: Ride, dt: number): void {
     const { position } = this.group;
     const seen = ride.cart.lights(position.clone().setY(1.3)) > 0.03;
     const ahead = ride.z - position.z;
     this.unseen = seen ? 0 : this.unseen + dt;
+    this.calledFor -= dt;
     if (this.unseen > 0.5 && ahead < 45 && ahead > 0) {
       this.unseen = -0.4;
-      this.goal = this.goal > 9 ? 3 : this.goal * 1.45;
+      this.rebase();
       ride.services.audio.scrape();
     }
-    if (!seen) this.size = approach(this.size, this.goal, 9, dt);
+    if (!seen || this.calledFor > 0) this.size = approach(this.size, this.goal, 9, dt);
     this.spud.scale.setScalar(this.size);
   }
 }

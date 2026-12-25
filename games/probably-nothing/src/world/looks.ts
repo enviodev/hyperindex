@@ -581,11 +581,11 @@ const paperSides = panelWalls({ whole: "paperPanel", cut: CUT_PAPER, color: (hal
 const cutouts = (near: string, far: string): Build => (hall) => {
   const { random, site } = hall;
   paperSides(hall);
-  for (let i = 0; i < 3; i++) hall.put("paperLid", 0, ROOF + 0.05, (i + 0.5) * PANEL_LENGTH, { color: hall.shade("#a29fe2") });
+  for (let i = 0; i < 3; i++) hall.put("paperLid", 0, ROOF + 0.05, (i + 0.5) * PANEL_LENGTH, { color: hall.shade("#c3bdf5") });
   for (let i = 0; i < 9; i++) {
     const t = (Math.sin(site.along * Math.PI * 5 + i * 0.45) + 1) / 2;
     const size = i % 2 ? 1 : 1.05;
-    hall.put((["paper0", "paper1", "paper2", "paper3"] as const)[(i + site.index) % 4]!, random.range(-0.06, 0.06), random.range(-0.05, 0.05), 0.7 + i * 1.42, { lean: random.range(-0.02, 0.02), tilt: random.range(-0.012, 0.012) * (1 + hall.damage * 3), size: [size, size, 1], color: hall.shade(mix(near, far, t), 0.05) });
+    hall.put((["paper0", "paper1", "paper2", "paper3"] as const)[(i + site.index) % 4]!, random.range(-0.06, 0.06), random.range(-0.05, 0.05), 0.7 + i * 1.42, { lean: random.range(-0.02, 0.02), tilt: random.range(-0.012, 0.012) * (1 + hall.damage * 3), size: [size, size, 1], color: hall.shade(i % 3 === 1 ? "#fbe3bd" : mix(near, far, t), 0.05) });
   }
   for (let i = 0; i < 4; i++) hall.put("cloud", random.range(-1.8, 1.8), random.range(2.9, 3.3), random.range(1, 12), { size: random.range(0.35, 0.6), turn: random.range(-0.4, 0.4), color: "#fdf3e0" });
 };
@@ -840,15 +840,15 @@ export const STYLES: Record<StyleId, Style> = {
     brightness: 25,
     damage: 0.15,
     wall: 3.02,
-    bounce: { walls: "#f5a4b0", floor: "#df9984" },
+    bounce: { walls: "#f5b4b4", floor: "#a9cfb8" },
     strings: { colors: ["#ffd592", "#ffc56e"], waiting: 0.12, lit: 0.55 },
-    floor: [layFloor("floor"), layFloor("rug", "#e88a98", 0.02)],
+    floor: [layFloor("floor"), layFloor("rug", "#a9d6c4", 0.02)],
     track: woodenTrack("#e2b86a"),
     planted: { 8: show("notTheSame"), 10: show("land"), 18: show("wagmi"), 25: show("bearNo"), 32: show("sorryLights") },
     events: happens(doorway, flags, dominoes),
     shelves: { colors: [BUTTER], spare: 0, full: 0.4, junk: TOY_JUNK },
-    walls: curtains(["#f398a8", "#f7b0b8"]),
-    roof: blanket(["plainSheet"], [YELLOW], ["#c08ac4"]),
+    walls: curtains(["#f398a8", "#f7b0b8", "#fbdcc0"]),
+    roof: blanket(["plainSheet"], [YELLOW], ["#fbe3bd"]),
     entrance: woodenArch([BUTTER], [CREAM, "#f398a8"]),
     dressing: [litter(6, ["coin", "coin", "crumb", "button", "paperBall"])],
     lampshade: BUTTER,
@@ -949,7 +949,7 @@ export const STYLES: Record<StyleId, Style> = {
     wall: 2.9,
     bounce: { walls: "#d1abd7", floor: "#baa0db" },
     strings: { colors: ["#ffd592", "#ffc56e", "#cfe0ff"], waiting: 0.12, lit: 0.55 },
-    floor: [layFloor("paperFloor", (hall) => mix("#9c9ae0", "#d8a6d6", hall.site.along))],
+    floor: [layFloor("paperFloor", (hall) => mix("#b9b6f2", "#eab8dc", hall.site.along))],
     track: woodenTrack("#e9dcc0"),
     quietFrom: 28,
     planted: { 5: show("outLoud"), 19: show("outLoudTicked"), 25: both(show("needDoor", -1), show("robbedThroughIt", 1)) },

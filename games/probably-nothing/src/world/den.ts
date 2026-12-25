@@ -20,6 +20,8 @@ const HOLE = { x: 0.65, y: 2.275, width: 2.6, height: 1.95 } as const;
 
 /** A tear in the last blanket, and blocks that are missing on the left. The morning sun comes in through them, and lands on the rug. */
 const TEAR = { x: -4.9, z: -21.4, along: 2, deep: 1.25 } as const;
+/** The last blanket is the one with a stitch for every day: it hangs before whoever sits in the wagon. */
+const DAYS_FROM = -16.4;
 const LEFT_HOLE = { y: 4 * 0.65, z: -12.2, along: 2.6, high: 1.3 } as const;
 
 /** Without the triangles that have all of their corners in a hole. */
@@ -39,7 +41,7 @@ function roofAt(x: number, z: number): number {
 
 /** One blanket of the roof. Where two meet, the later one lies over the other. */
 function blanket(left: number, right: number, near: number, far: number, layer: number, metres: number): THREE.BufferGeometry {
-  const geometry = new THREE.PlaneGeometry(right - left, near - far, 130, 90).rotateX(-Math.PI / 2).translate((left + right) / 2, 0, (near + far) / 2);
+  const geometry = new THREE.PlaneGeometry(right - left, near - far, 90, 60).rotateX(-Math.PI / 2).translate((left + right) / 2, 0, (near + far) / 2);
   const [position, uv] = [geometry.getAttribute("position"), geometry.getAttribute("uv")];
   for (let i = 0; i < position.count; i++) {
     const [x, z] = [position.getX(i), position.getZ(i)];
@@ -174,10 +176,10 @@ export async function den(): Promise<Den> {
   const bench = new Workbench("den");
   furnish(bench, random);
   const bulbs = lights(bench);
-  const [built, stuff, quilt, mint, tartan, days] = await Promise.all([walls(random), bench.glue(), toyMaterial("quilt"), toyMaterial("mint"), toyMaterial("tartan"), roofWool({ width: HALF * 2 + 1.6, near: -8.2 })]);
+  const [built, stuff, quilt, mint, tartan, days] = await Promise.all([walls(random), bench.glue(), toyMaterial("quilt"), toyMaterial("mint"), toyMaterial("tartan"), roofWool({ width: HALF * 2 + 1.6, near: DAYS_FROM })]);
   const group = new THREE.Group().add(built, stuff, bulbs);
   for (const [geometry, material] of [
-    [blanket(-HALF - 0.8, HALF + 0.8, 0.3, -9, 1, 6.5), quilt], [blanket(-HALF - 0.8, HALF + 0.8, -8.2, -17.2, 0, days ? 1 : 3.6), days ?? tartan], [tear(blanket(-HALF - 0.8, HALF + 0.8, -16.4, -DEN_LENGTH - 0.6, 1, 3.4), (x, _, z) => Math.abs(x - TEAR.x) < TEAR.along / 2 && Math.abs(z - TEAR.z + 0.12 * Math.sin(x * 4)) < TEAR.deep / 2), mint],
+    [blanket(-HALF - 0.8, HALF + 0.8, 0.3, -9, 1, 6.5), quilt], [blanket(-HALF - 0.8, HALF + 0.8, -8.2, -17.2, 0, 3.6), tartan], [tear(blanket(-HALF - 0.8, HALF + 0.8, DAYS_FROM, -DEN_LENGTH - 0.6, days ? 0 : 1, days ? 1 : 3.4), (x, _, z) => Math.abs(x - TEAR.x) < TEAR.along / 2 && Math.abs(z - TEAR.z + 0.12 * Math.sin(x * 4)) < TEAR.deep / 2), days ?? mint],
   ] as const) group.add(cloth(geometry, material));
   // Blocks never meet quite, and it is day outside.
   const back = new THREE.Shape([[-HALF - 0.8, 0], [HALF + 0.8, 0], [HALF + 0.8, WALL], [-HALF - 0.8, WALL]].map(([x, y]) => new THREE.Vector2(x, y)));
@@ -198,7 +200,7 @@ export async function den(): Promise<Den> {
     hook: new THREE.Vector3(0.9, roofAt(0.9, -17) - 0.25, -17),
     gaps: (z, hall) => [
       { hall, side: "ahead", x: HOLE.x, y: HOLE.y, z: z - DEN_LENGTH, width: HOLE.width, height: HOLE.height },
-      { hall, side: 0, x: TEAR.x, y: roofAt(TEAR.x, TEAR.z), z: z + TEAR.z, width: TEAR.deep, height: TEAR.along },
+      { hall, side: 0, x: TEAR.x, y: roofAt(TEAR.x, TEAR.z) + 0.3, z: z + TEAR.z, width: TEAR.deep, height: TEAR.along, isInTent: true },
       { hall, side: -1, x: -HALF, y: LEFT_HOLE.y, z: z + LEFT_HOLE.z, width: LEFT_HOLE.along, height: LEFT_HOLE.high },
     ],
     inside: (z) => new THREE.Box3(new THREE.Vector3(-HALF, 0, z - DEN_LENGTH), new THREE.Vector3(HALF, 8, z)),

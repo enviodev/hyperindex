@@ -15,6 +15,8 @@ export type Gap = Omit<Opening, "side"> & {
   side: Opening["side"] | "ahead";
   /** Bars in it that throw a shadow: how many stand and how many lie. A big hole has one of each if this isn't said. */
   bars?: readonly [standing: number, lying: number];
+  /** The roof round it is not flat, so what is behind the hole has to stay close to it, or it hangs out from under the roof. */
+  isInTent?: true;
 };
 /** Where light lands. It is thrown back from there, in the colour of whatever is there. */
 export interface Splash {
@@ -47,6 +49,8 @@ const TIERS: Record<Quality, Tier> = {
 
 const MOST_SHAFTS = 96;
 const MOST_PANELS = 96;
+/** How much of the usual room there is round a hole in a tent. */
+const IN_TENT = 0.28;
 /** Metres of line that can be seen, behind the cart and ahead of it. */
 const BEHIND = 2 * HALL_LENGTH;
 const AHEAD = 7.5 * HALL_LENGTH;
@@ -393,10 +397,10 @@ export class Daylight {
     const { geometry } = this.outside;
     const [holes, sizes] = [geometry.getAttribute("aHole"), geometry.getAttribute("aSize")];
     let count = 0;
-    for (const { side, x, y, z: at, width, height } of this.openings) {
+    for (const { side, x, y, z: at, width, height, isInTent } of this.openings) {
       if (at > z + BEHIND || at < z - AHEAD || count === MOST_PANELS) continue;
       holes.setXYZW(count, x, y, at, sideInShader(side));
-      sizes.setXY(count++, width / 2, height / 2);
+      sizes.setXYZ(count++, width / 2, height / 2, isInTent ? IN_TENT : 1);
     }
     holes.needsUpdate = sizes.needsUpdate = true;
     geometry.instanceCount = count;
@@ -570,7 +574,7 @@ function panels(uniforms: Record<string, THREE.IUniform>): THREE.Mesh<THREE.Inst
   const shape = new THREE.PlaneGeometry(1, 1, 16, 1);
   const geometry = new THREE.InstancedBufferGeometry();
   geometry.index = shape.index;
-  geometry.setAttribute("position", shape.getAttribute("position")).setAttribute("aHole", perInstance(4, MOST_PANELS)).setAttribute("aSize", perInstance(2, MOST_PANELS));
+  geometry.setAttribute("position", shape.getAttribute("position")).setAttribute("aHole", perInstance(4, MOST_PANELS)).setAttribute("aSize", perInstance(3, MOST_PANELS));
   const mesh = new THREE.Mesh(geometry, new THREE.ShaderMaterial({ vertexShader: OUTSIDE_VERTEX, fragmentShader: OUTSIDE_FRAGMENT, uniforms, defines: { WINDOWS }, side: THREE.DoubleSide }));
   mesh.frustumCulled = false;
   // After the walls, which hide nearly all of it.

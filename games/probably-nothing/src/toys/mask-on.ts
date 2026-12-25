@@ -131,5 +131,5 @@ export class MaskOn {
     this.canvas.remove();
   }
 }
-/** In pixels. A phone has less room at its sides. */
-export const edgeFor = (width: number, height: number): number => Math.min(width * 0.085, height * 0.085, 72);
+/** In pixels. On a phone, what is said begins right beside it. */
+export const edgeFor = (width: number, height: number): number => Math.min(width * 0.055, height * 0.085, 72);

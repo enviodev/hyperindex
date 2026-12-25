@@ -154,6 +154,7 @@ test("no toy lies where there is a job, a temptation, something else to look at 
       "a line": spoken.some((line) => line.hall === hall),
       "a note": ride !== "morning" && RIDE_NOTES[ride].some((note) => note.hall === hall),
       "too near the mirror": ride === MASK_STOP.ride && [...spoken, ...RIDE_NOTES[MASK_STOP.ride]].some((said) => Math.abs(said.hall - MASK_STOP.hall) < 2),
+      "in view with the mirror": ride === MASK_STOP.ride && Math.abs(hall - MASK_STOP.hall) < 4,
       "the odd one": oddHalls.some((at) => Math.abs(at - hall) < 2),
     };
     return Object.entries(reasons).flatMap(([reason, isSo]) => (isSo ? [`${id}: ${reason}`] : []));

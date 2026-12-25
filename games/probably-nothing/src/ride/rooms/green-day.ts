@@ -7,6 +7,8 @@ import { ALL_GENIUSES, CROWD_AT, FIRST, GREEN_PAINT, Market, paperCrown, somebod
 import { several, springs } from "./people.ts";
 import { Room, type RoomHost } from "./room.ts";
 
+/** Where it hangs. A narrow window has no room at its sides, but above. */
+const SIGN = { wide: [1.62, 2.62], narrow: [0.75, 2.66] } as const;
 /** Seconds: the paint of the day before has to go first. */
 const RISES_AT = 0.7;
 const JUMPS = { from: 1.6, each: 0.22, takes: 0.6 };
@@ -59,7 +61,8 @@ export class GreenDay extends Room {
     crowns.begin();
     for (const [i, height] of STEPS.entries()) this.drawOne(i, height, since);
     crowns.end();
-    if (since > JUMPS.from) market.sign(ALL_GENIUSES, 1.62, 2.42, this.zAt(CROWD_AT) - 0.35, 1.3 * grown(since), 0.72 * grown(since), { lean: 0.04 });
+    const [signX, signY] = this.ride.isNarrow ? SIGN.narrow : SIGN.wide;
+    if (since > JUMPS.from) market.sign(ALL_GENIUSES, signX, signY, this.zAt(CROWD_AT) - 0.35, 1.3 * grown(since), 0.72 * grown(since), { lean: 0.04 });
     // The leaf is still there from yesterday.
     if (market.water(this.zAt(0), 1, this.isStill) && this.since !== null) audio.pop(2.1, 0.35);
     market.end();

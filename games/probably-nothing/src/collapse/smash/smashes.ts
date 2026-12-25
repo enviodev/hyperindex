@@ -547,7 +547,8 @@ const WORDS: SmashEntry = {
       { at: 4.05, to: besideDuck(0.9, 3.2), ease: "heavy" },
       { at: 4.4, to: besideDuck(2, 9), ease: "heavy" },
     ],
-    otherHand: holdingLid(LID.filter(({ at }) => at <= SHOEBOX.shut), -1),
+    // Its thumb would come through.
+    otherHand: [...holdingLid(LID.filter(({ at }) => at <= SHOEBOX.shut), -1), { at: SHOEBOX.shut + 0.4, to: { x: -4, y: 9, z: 1 }, ease: "quick", pose: "open" }],
     pencil: [
       { at: 5.9, to: { ...HOLE_IN_LID, y: 5 }, ease: "drift" },
       { at: SHOEBOX.pokes, to: { ...HOLE_IN_LID, y: 1.95 }, ease: "heavy" },

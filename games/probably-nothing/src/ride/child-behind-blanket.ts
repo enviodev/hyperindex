@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { approach, clamp, smoothstep } from "../engine/math.ts";
 
-/** Metres of blanket. Its lower edge is off the floor, and things are pushed out under it. */
+/** Metres of blanket. Its lower edge is off the floor. */
 export const BLANKET = { width: 3.3, height: 3.35, above: 0.34 } as const;
 /** A shadow is bigger than whoever throws it, since the sun is low. */
 const BIGGER = 1.35;
@@ -12,6 +12,7 @@ const KNEELING_AT = 1.8;
 const TOWER_AT = 2.5;
 const BLOCK = 0.3;
 const HIGHEST = 4;
+const LEAVES_IN = 0.7;
 /** Seconds to lift one block and put it down. */
 const ONE_BLOCK = 3.4;
 const HUM = { quiet: 0.05, note: 0.42, between: 5 } as const;
@@ -20,7 +21,7 @@ const TUNE = [4, 4, 5, 7, null, 7, 5, 4, 2, null, 0, 0, 2, 4, null, 2, 0] as con
 
 const fragmentShader = /* glsl */ `
 varying vec2 vUv;
-uniform float uBlocks;
+uniform float uBlocks, uGone;
 uniform vec2 uHead, uNear, uFar;
 uniform vec3 uHeld;
 float capsule(vec2 p, vec2 a, vec2 b, float r) {
@@ -44,15 +45,17 @@ void main() {
   // The folds bend the shadow with them.
   float fold = sin(p.x * 7.0 + sin(p.y * 1.3) * 0.7) * 0.5 + 0.5;
   p.x += (fold - 0.5) * 0.045;
-  vec2 q = p - uHead;
+  // They get up and run, and the tower that they were building stays.
+  vec2 child = p + vec2(uGone * 3.2, uGone * -0.5);
+  vec2 q = child - uHead;
   // Round, with a button of a nose towards the blocks, and hair that nobody has combed.
   float head = both(length(q * vec2(0.95, 1.0)) - 0.29, length(q - vec2(0.3, -0.04)) - 0.035, 0.05);
   for (int i = 0; i < 5; i++) { float a = 0.95 + float(i) * 0.42; head = both(head, length(q - vec2(cos(a), sin(a)) * 0.27) - 0.085, 0.03); }
   head = both(head, capsule(q, vec2(-0.08, 0.32), vec2(-0.2, 0.37), 0.035), 0.08);
   vec2 neck = uHead + vec2(-0.04, -0.34);
-  float body = both(head, capsule(p, neck + vec2(0.0, -0.1), vec2(${KNEELING_AT.toFixed(2)} - 0.12, 0.05), 0.22), 0.1);
-  body = both(body, capsule(p, vec2(${KNEELING_AT.toFixed(2)} - 0.4, -0.05), vec2(${KNEELING_AT.toFixed(2)} + 0.15, -0.02), 0.16), 0.1);
-  float hands = min(arm(p, neck + vec2(0.14, -0.1), uNear, 0.28), arm(p, neck + vec2(-0.14, -0.1), uFar, -0.28));
+  float body = both(head, capsule(child, neck + vec2(0.0, -0.1), vec2(${KNEELING_AT.toFixed(2)} - 0.12, 0.05), 0.22), 0.1);
+  body = both(body, capsule(child, vec2(${KNEELING_AT.toFixed(2)} - 0.4, -0.05), vec2(${KNEELING_AT.toFixed(2)} + 0.15, -0.02), 0.16), 0.1);
+  float hands = min(arm(child, neck + vec2(0.14, -0.1), uNear, 0.28), arm(child, neck + vec2(-0.14, -0.1), uFar, -0.28));
   float blocks = uHeld.z > 0.5 ? box(p - uHeld.xy, vec2(${(BLOCK / 2 - 0.03).toFixed(3)})) : 1.0;
   for (int i = 0; i < ${HIGHEST + 1}; i++) if (float(i) < uBlocks) blocks = min(blocks, box(p - vec2(${TOWER_AT.toFixed(2)} + sin(float(i) * 2.4) * 0.03, (float(i) + 0.5) * ${BLOCK.toFixed(2)} - 0.2), vec2(${(BLOCK / 2 - 0.03).toFixed(3)})));
   // Whatever touches the cloth has an edge, and whatever is further back hasn't.
@@ -66,13 +69,14 @@ void main() {
   gl_FragColor = vec4(mix(color, cloth * vec3(0.05, 0.03, 0.06), dark * 0.95), 1.0);
 }`;
 
-/** Whoever built all of this. Nobody ever sees more of them than the sun does. */
+/** Whoever built all of this, as the sun sees them, until they come out. */
 export class ChildBehindBlanket {
   readonly mesh: THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial>;
   private readonly isStill: boolean;
   private time = 0;
   private waving = 0;
-  private pushing = 0;
+  private isLeaving = false;
+  private gone = 0;
   private readonly hum: { gain: GainNode; tone: OscillatorNode; stop: () => void };
   private note = 0;
   private noteIn: number = HUM.between;
@@ -87,7 +91,7 @@ export class ChildBehindBlanket {
     this.mesh = new THREE.Mesh(
       geometry,
       new THREE.ShaderMaterial({
-        uniforms: { uBlocks: { value: 1 }, uHead: vector(), uNear: vector(), uFar: vector(), uHeld: { value: new THREE.Vector3() } },
+        uniforms: { uBlocks: { value: 1 }, uGone: { value: 0 }, uHead: vector(), uNear: vector(), uFar: vector(), uHeld: { value: new THREE.Vector3() } },
         vertexShader: /* glsl */ `varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
         fragmentShader,
         side: THREE.DoubleSide,
@@ -113,17 +117,18 @@ export class ChildBehindBlanket {
     };
   }
 
-  /** Something goes out under the edge. */
-  push(): void {
-    this.pushing = 2.2;
+  /** They get up and run out from behind it. */
+  leave(): void {
+    this.isLeaving = true;
   }
   /** `isSeen` is while the lamp is on them, and `isListening` while anybody speaks. */
   update(dt: number, { isSeen, isSpeaking, isListening, isNear }: { isSeen: boolean; isSpeaking: boolean; isListening: boolean; isNear: boolean }): void {
     this.time += dt;
     this.waving = approach(this.waving, isSeen || isSpeaking ? 1 : 0, 6, dt);
-    this.pushing = Math.max(0, this.pushing - dt);
+    this.gone = clamp(this.gone + (this.isLeaving ? dt / LEAVES_IN : 0), 0, 1);
+    this.mesh.material.uniforms["uGone"]!.value = this.gone ** 1.6;
     this.move();
-    this.sing(dt, isNear && !isListening);
+    this.sing(dt, isNear && !isListening && !this.isLeaving);
   }
   private move(): void {
     const { time, waving } = this;
@@ -137,17 +142,13 @@ export class ChildBehindBlanket {
     const standing = isBuilding ? step : HIGHEST * 2 - step;
     const top = (isBuilding ? standing : standing - 1) * BLOCK - 0.05;
     const carried = isBuilding ? smoothstep(0.2, 0.62, part) : 1 - smoothstep(0.38, 0.8, part);
-    const isHeld = isBuilding ? part > 0.12 && part < 0.68 : part > 0.32 && part < 0.88;
+    const isHeld = !this.isLeaving && (isBuilding ? part > 0.12 && part < 0.68 : part > 0.32 && part < 0.88);
     const [x, y] = [1.4 + (TOWER_AT - 1.4) * carried, 0.12 + (top - 0.12) * carried + Math.sin(carried * Math.PI) * 0.3];
     uniforms.uBlocks.value = isBuilding ? standing + (part >= 0.68 ? 1 : 0) : standing - (part > 0.32 ? 1 : 0);
     uniforms.uHeld.value.set(x, y, isHeld ? 1 : 0);
-    uniforms.uHead.value.set(KNEELING_AT - 0.06 + (carried - 0.5) * 0.12 * sway, 1.5 + Math.sin(time * 1.7) * 0.018 * sway + (top - 0.3) * 0.12 - this.low * 0.4);
-    uniforms.uNear.value.set(x - 0.14, y + 0.12).lerp(new THREE.Vector2(1.5, 0.02), this.low);
-    uniforms.uFar.value.set(1.45 + Math.sin(time * 0.8) * 0.05, 0.62).lerp(new THREE.Vector2(1.45 + Math.sin(time * 5) * 0.09 * sway, 1.98), waving).lerp(new THREE.Vector2(0.95, 0.02), this.low);
-  }
-  /** 0 to 1: how far down they are, pushing. */
-  private get low(): number {
-    return smoothstep(0, 0.5, this.pushing) * (1 - smoothstep(1.7, 2.2, this.pushing));
+    uniforms.uHead.value.set(KNEELING_AT - 0.06 + (carried - 0.5) * 0.12 * sway, 1.5 + Math.sin(time * 1.7) * 0.018 * sway + (top - 0.3) * 0.12);
+    uniforms.uNear.value.set(x - 0.14, y + 0.12);
+    uniforms.uFar.value.set(1.45 + Math.sin(time * 0.8) * 0.05, 0.62).lerp(new THREE.Vector2(1.45 + Math.sin(time * 5) * 0.09 * sway, 1.98), waving);
   }
   private sing(dt: number, isSinging: boolean): void {
     const { gain, tone } = this.hum;

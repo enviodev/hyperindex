@@ -3,7 +3,7 @@ import { HALL_LENGTH } from "../../world/hall-light.ts";
 import type { Ride } from "../ride.ts";
 
 /** What a room needs of a ride. */
-export type RoomHost = Pick<Ride, "scene" | "tunnel" | "brakes" | "fast" | "z"> & {
+export type RoomHost = Pick<Ride, "scene" | "tunnel" | "brakes" | "fast" | "z" | "isNarrow"> & {
   readonly services: { readonly audio: Pick<Ride["services"]["audio"], "gateMusic" | "tock" | "pop" | "toot" | "creak" | "squeak" | "thump">; readonly talk: { readonly busy: boolean }; readonly gfx: { readonly quality: Ride["services"]["gfx"]["quality"]; readonly reducedMotion: boolean } };
 };
 

@@ -14,7 +14,7 @@ export const WHERE = {
   fox: { ride: "dao", hall: 8, on: "nail" },
   kitten: { ride: "kitties", hall: 19, on: "floor" },
   horse: { ride: "defi", hall: 7, on: "crate" },
-  shoes: { ...MASK_STOP, on: "floor" },
+  shoes: { ride: "jpegs", hall: 18, on: "floor" },
   glasses: { ride: "merge", hall: 9, on: "shelf" },
   safe: { ride: "letters", hall: 6, on: "floor" },
   mug: { ride: "morning", hall: 7, on: "shelf" },

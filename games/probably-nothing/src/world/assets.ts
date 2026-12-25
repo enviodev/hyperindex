@@ -4,9 +4,9 @@ import { litByHalls } from "./hall-light.ts";
 
 export type ModelId =
   | "bananas" | "baseball_01" | "bronze_whale_statue" | "carved_wooden_elephant"
-  | "concrete_cat_statue" | "croissant" | "desk_lamp_arm_01" | "exterior_aircon_unit" | "garden_gnome" | "hamburger_buns"
-  | "horse_statue_01" | "lemon" | "painted_wooden_stool" | "pastic_torch_6v" | "portable_generator" | "rubber_boots" | "rubber_duck_toy"
-  | "standing_chalkboard_01" | "street_rat" | "sweet_potato" | "throw_pillows_01" | "vintage_suitcase";
+  | "concrete_cat_statue" | "croissant" | "desk_lamp_arm_01" | "garden_gnome" | "hamburger_buns"
+  | "horse_statue_01" | "lemon" | "painted_wooden_stool" | "pastic_torch_6v" | "rubber_boots" | "rubber_duck_toy"
+  | "standing_chalkboard_01" | "street_rat" | "sweet_potato" | "throw_pillows_01";
 
 /** One drawable piece of a model. */
 export interface Part {

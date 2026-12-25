@@ -113,8 +113,8 @@ const KINDS = {
     return tile;
   },
   card: () => {
-    const tile = new Tile("card", "#dfb47c");
-    for (let y = 0; y < SIZE; y += 32) tile.bar(0, y, SIZE, 13, "#d8aa70");
+    const tile = new Tile("card", "#efcb9b");
+    for (let y = 0; y < SIZE; y += 32) tile.bar(0, y, SIZE, 13, "#e7bf8b");
     for (let i = 0; i < 9; i++) {
       const [x, y] = [tile.random.next() * SIZE, tile.random.next() * SIZE];
       tile.stroke([[x, y], [x + 14, y + tile.off(6)], [x + 26, y + tile.off(8)]], 3.4, "#c08f56");

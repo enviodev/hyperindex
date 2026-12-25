@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { clamp, smoothstep } from "../../engine/math.ts";
 import { posed } from "../../life/bodies.ts";
 import { board, cord, PAINT, plain, put, turned, Workbench } from "../../world/workshop.ts";
@@ -37,6 +38,12 @@ async function computer(isOff: boolean): Promise<{ body: THREE.Group; fan: THREE
   const parts = await Promise.all([body.glue(), fan.glue()]);
   parts[1].position.set(-0.08, 0.37, 0.325);
   return { body: parts[0], fan: parts[1] };
+}
+/** The same computer in one piece, for a whole row of them that dig, or that sleep. */
+export async function oneOfMany(isOff: boolean): Promise<{ parts: { geometry: THREE.BufferGeometry; material: THREE.MeshStandardMaterial }[] }> {
+  const { body, fan } = await computer(isOff);
+  const [front, blades] = [body.children[0], fan.children[0]] as [THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>, THREE.Mesh];
+  return { parts: [{ geometry: mergeGeometries([front.geometry, blades.geometry.clone().translate(...fan.position.toArray())]), material: front.material }] };
 }
 function sock(color: string): Promise<THREE.Group> {
   const bench = new Workbench(`sock ${color}`);

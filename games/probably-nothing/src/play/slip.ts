@@ -19,13 +19,13 @@ export interface SlipWords {
 }
 /** What somebody is a genius for. */
 export interface CertificateWords {
-  /** The first is as big as a slip, and each one is bigger than the one before. */
+  /** Each one is bigger than the one before. */
   number: number;
   /** After "can", in as many words as anybody would need. */
   can: string;
 }
-/** In the middle, where nobody can miss it, and how much of the picture one more of them takes. */
-const AWARDED = { wide: new THREE.Vector3(-0.02, 1.52, -0.86), narrow: new THREE.Vector3(0, 1.5, -0.86), tilt: -0.1, grows: 0.09 };
+/** In the middle, where nobody can miss it, and how much of the picture one more of them takes. The larger, the lower: whoever claps stands above it. */
+const AWARDED = { wide: new THREE.Vector3(-0.02, 1.52, -0.86), narrow: new THREE.Vector3(0, 1.5, -0.86), tilt: -0.1, first: 1.35, grows: 0.06, sinks: 0.02 };
 /** On the aerial of the radio, facing the driver, and further in where the picture is narrow. */
 const PEGGED = {
   wide: { usual: new THREE.Vector3(-0.45, 1.225, -0.8), clearOfWhistle: new THREE.Vector3(-0.325, 1.235, -0.8) },
@@ -138,9 +138,9 @@ export class Slip {
     const { certificate } = this;
     const peg = certificate ? AWARDED[width] : PEGGED[width][this.words.isClearOfWhistle ? "clearOfWhistle" : "usual"];
     const start = this.isWanted ? this.from : new THREE.Vector3(peg.x - 0.2, peg.y - 0.5, peg.z);
-    paper.position.lerpVectors(start, peg, t).y += Math.sin(t * Math.PI) * 0.16;
+    paper.position.lerpVectors(start, peg, t).y += Math.sin(t * Math.PI) * 0.16 - (certificate ? certificate.number * AWARDED.sinks * t : 0);
     paper.rotation.set((certificate ? AWARDED.tilt : PEGGED.tilt) + (1 - t) * 0.6, 0, PEGGED.lean + (1 - t) * 0.5 + Math.sin(this.time * 1.7) * 0.006);
-    paper.scale.setScalar((0.3 + 0.7 * t) * (certificate ? 1 + (certificate.number - 1) * AWARDED.grows : 1));
+    paper.scale.setScalar((0.3 + 0.7 * t) * (certificate ? AWARDED.first + (certificate.number - 1) * AWARDED.grows : 1));
     let changed = false;
     for (const box of this.ticks) {
       if (box.age < 0 || box.age > TICK_SECONDS) continue;

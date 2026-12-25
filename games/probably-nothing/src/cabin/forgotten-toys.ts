@@ -21,11 +21,11 @@ interface Stand {
 }
 /** Where each of them lies about. All of these can be seen from where the player sits. */
 const STANDS: Record<InTheRoom, Stand> = {
-  door: { at: [2.0, 0, -0.62], turn: -0.9, size: 1.6 },
-  cushion: { at: [-1.25, 0, -0.5], turn: 0.6, size: 1.5 },
-  chest: { at: [-1.75, 0, 0.12], turn: 0.9, size: 1.5 },
-  rug: { at: [1.35, 0, -0.45], turn: -0.6, size: 1.6 },
-  television: { at: [0.03, 1.2, -1.02], turn: 0.1, size: 1 },
+  door: { at: [2.0, 0, -0.62], turn: -0.9, size: 2 },
+  cushion: { at: [-1.25, 0, -0.5], turn: 0.6, size: 1.9 },
+  chest: { at: [-1.75, 0, 0.12], turn: 0.9, size: 1.9 },
+  rug: { at: [1.35, 0, -0.45], turn: -0.6, size: 2 },
+  television: { at: [0.03, 1.44, -1.02], turn: 0.1, size: 1.2 },
 };
 /** Those from the rides look out of the chest, the newest first. In its own space. */
 const IN_THE_CHEST: readonly Stand[] = [{ at: [0.12, 0.42, 0.02], turn: 0.2, size: 1.2 }, { at: [-0.26, 0.4, 0.04], turn: -0.3, size: 1.1 }, { at: [0.38, 0.38, 0], turn: 0.5, size: 1 }];

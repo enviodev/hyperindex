@@ -404,8 +404,5 @@ async function envelopeOf(): Promise<THREE.Group> {
   bench.add("paper", put(cutOut(flap, 0.006, 0.0015), 0, 0, 0.01), "#cf9a5e");
   bench.add("paint", put(board(0.052, 0.06, 0.006, 0.002), width / 2 - 0.036, height - 0.04, 0.017), PAINT.yellow);
   bench.add("felt", put(lathed(0.013, 0.013, 0.004, 16, 0.001), width / 2 - 0.036, height - 0.04, 0.021, { tilt: Math.PI / 2 }), PAINT.red);
-  // Two eyes and a mouth, like everything else that has to queue.
-  for (const side of [-1, 1]) bench.add("gloss", put(plain(new THREE.SphereGeometry(0.011, 14, 10).scale(1, 1.35, 0.6)), side * 0.032, 0.062, 0.013), "#17120f");
-  bench.add("matt", put(plain(new THREE.TorusGeometry(0.013, 0.0035, 6, 14, Math.PI)), 0, 0.034, 0.013, { lean: Math.PI }), "#4a2a1a");
   return bench.glue();
 }

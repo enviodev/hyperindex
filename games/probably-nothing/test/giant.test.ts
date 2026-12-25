@@ -72,8 +72,8 @@ test("every part reaches as far as it should in each of its poses", async () => 
       "pigeon stamped": "x -1.1 to 1.1, y 0.0 to 3.1, z -1.7 to 1.5",
       "pigeon stands": "x -1.1 to 1.1, y 0.0 to 3.1, z -1.7 to 1.5",
       "pigeon wearsCap": "x -1.1 to 1.1, y 0.0 to 3.4, z -1.7 to 1.5",
-      "pins stand": "x -2.0 to 2.0, y 0.0 to 2.6, z -3.0 to 0.5",
-      "pins struck": "x -9.3 to 9.0, y 0.0 to 1.3, z -13.1 to 4.4",
+      "pins stand": "x -2.0 to 2.0, y 0.0 to 2.1, z -3.0 to 0.5",
+      "pins struck": "x -9.3 to 9.0, y 0.0 to 1.0, z -13.1 to 4.4",
       "scoop level": "x -2.9 to 2.9, y -1.2 to 1.5, z -3.3 to 0.0",
       "scoop tipped": "x -2.9 to 2.9, y -1.2 to 3.5, z -3.2 to 0.7",
       "scoop tippedABit": "x -2.9 to 2.9, y -1.2 to 2.4, z -3.2 to 0.1",
@@ -112,7 +112,7 @@ test("nothing costs more corners than it is worth", async () => {
       "paper": 2576,
       "pencil": 96,
       "pigeon": 592,
-      "pins": 7142,
+      "pins": 5440,
       "scoop": 834,
     }
   `);

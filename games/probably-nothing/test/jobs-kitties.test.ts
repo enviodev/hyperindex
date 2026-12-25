@@ -90,7 +90,7 @@ test("a cat on the line gives way to a wagon whose lamp is not on it", () => {
   const cats = new Cats({ parts: [] } as unknown as ConstructorParameters<typeof Cats>[0]);
   const brakes = new Map<string, number>();
   const audio = { read: () => {}, meow: () => {}, scrape: () => {} };
-  const ride = { z: 0, fast: false, scene: new THREE.Scene(), brakes, services: { audio }, cart: { lights: () => 0 }, isClaimed: () => false };
+  const ride = { z: 0, fast: false, scene: new THREE.Scene(), brakes, services: { audio, gfx: { reducedMotion: false } }, cart: { lights: () => 0 }, isClaimed: () => false };
   cats.start(ride as unknown as Ride);
   let standing = 0;
   let longest = 0;

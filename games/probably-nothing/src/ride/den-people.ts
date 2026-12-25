@@ -5,6 +5,7 @@ import { type HatId, KINDS } from "../life/kinds.ts";
 import { type Point, Toy } from "../life/moves.ts";
 import { line } from "../world/line.ts";
 import { type Cell, Quads } from "./den-pages.ts";
+import { ANSWERS } from "./good-ending/asked-and-answered.ts";
 import { SamePage } from "./same-page.ts";
 import type { Ride } from "./ride.ts";
 import { otherColor } from "./visitors.ts";
@@ -45,7 +46,7 @@ const ON_CUSHION = 0.5;
 /** One from each ride, in the order of the rides, and in a ring: whoever is next to somebody here sits next to them. */
 export const PEOPLE: readonly Person[] = [
   // So heavy that it goes down again.
-  { at: [-0.85, 0, -19.5], color: "#efb52f", keeps: { body: "case", size: 1.2, up: 0.5 }, does: (t) => ({ up: -0.55 * between(t, 0.7, 1.2) - 0.35 * between(t, 1.8, 2.3), lean: Math.sin(t * 9) * 0.12 }) },
+  { at: [-1.2, 0, -19.6], color: "#efb52f", keeps: { body: "case", size: 1.2, up: 0.5 }, does: (t) => ({ up: -0.55 * between(t, 0.7, 1.2) - 0.35 * between(t, 1.8, 2.3), lean: Math.sin(t * 9) * 0.12 }) },
   { at: [-4.9, ON_CUSHION, -18.9], color: "#d2452f", hat: "cap", keeps: { body: "marble", size: 1.1 }, does: (t) => ({ out: Math.sin(t * 4.8) * 0.62, front: Math.cos(t * 4.8) * 0.62, up: 0.05, turn: t * 4 }) },
   // Drinks up.
   { at: [-2.15, 0, -16.15], color: "#e79aa2", keeps: { body: "mug", size: 1.3, color: "#e27a34", up: 0.17 }, does: (t) => ({ front: 0.34, up: -0.42 + 0.1 * between(t, 0.7, 1.9), tilt: -1.15 * between(t, 0.7, 1.9) }) },
@@ -56,8 +57,8 @@ export const PEOPLE: readonly Person[] = [
   { at: [4.25, ON_CUSHION, -14.95], color: "#4a82bd", keeps: { body: "sheet", size: 1, up: 0.2 }, does: (t) => ({ out: Math.sin(t * 3.6) * 0.3, lean: Math.cos(t * 3.6) * 0.45, size: 1.4 }) },
   { at: [3.45, ON_CUSHION, -15.95], color: "#e79aa2", hat: "cap", keeps: { body: "tin", size: 1.2, up: 0.42 }, does: (t) => ({ turn: 1.2, lean: Math.sin(t * 11) * 0.35 * (between(t, 0.4, 1) + between(t, 1.5, 2)) }) },
   { at: [2.2, 0, -16.1], color: "#d2452f", hat: "cap", keeps: { body: "envelope", size: 1.1, up: 0.2 }, does: (t) => ({ passed: between(t, 0.6, 1.6) }) },
-  { at: [1.8, 0, -20.2], color: "#e27a34", hat: "hardHat", keeps: { body: "shovel", size: 0.8, up: 0.55 }, does: (t) => ({ tilt: Math.sin(t * 5) * 0.6, front: 0.25 + Math.cos(t * 5) * 0.2, up: -0.2 }) },
-  { at: [0.55, 0, -21.9], color: "#57995a", keeps: { body: "key", size: 1, up: 0.25 }, does: (t) => ({ lean: (Math.PI / 2) * (smoothstep(0.6, 0.9, t) + smoothstep(1.5, 1.8, t)), size: 1.25 }) },
+  { at: [3.05, 0, -17.35], color: "#e27a34", hat: "hardHat", keeps: { body: "shovel", size: 0.8, up: 0.55 }, does: (t) => ({ tilt: Math.sin(t * 5) * 0.6, front: 0.25 + Math.cos(t * 5) * 0.2, up: -0.2 }) },
+  { at: [-0.35, 0, -21.6], color: "#57995a", keeps: { body: "key", size: 1, up: 0.25 }, does: (t) => ({ lean: (Math.PI / 2) * (smoothstep(0.6, 0.9, t) + smoothstep(1.5, 1.8, t)), size: 1.25 }) },
 ];
 
 /** Seconds that somebody shows what they have, and that the pointer has to be on them first. */
@@ -82,6 +83,7 @@ interface Sitter {
   before: number;
   turned: number;
   lamp: number;
+  isLit: boolean;
 }
 
 /** Everybody who was helped on the way, with nobody in charge of them. */
@@ -101,6 +103,8 @@ export class DenPeople {
   /** How many copies there have been since the player last pointed at somebody. */
   private copies = Infinity;
   private here = 0;
+  /** Seconds since somebody blew the whistle, once they have been asked whether anybody came. */
+  private answered = -1;
 
   static load(): Promise<Troupe> {
     return Troupe.load(["body", "head", "cap", "hardHat", "contact", "lamp", "flame", ...PEOPLE.map(({ keeps }) => keeps.body)], false);
@@ -114,13 +118,24 @@ export class DenPeople {
       const { at: [x, y, z], color, hat = null } = person;
       const toy = new Toy({ data: { ...KINDS.sitter, colors: [color] }, side: x < 0 ? -1 : 1, z: mouth + z, lane: Math.abs(x), behindDoor: 0, head: i * 1.7, perch: y, prop: null });
       toy.orders = { goal: null, pace: "stroll", as: "stand", look: null };
-      return { person, toy, looks: { color: new THREE.Color(color), wood: new THREE.Color(WOODS[(i * 2) % WOODS.length]!), hat, hatColor: new THREE.Color(otherColor(i)), propColor: new THREE.Color(person.keeps.color ?? "#fff"), size: 0.96 + ((i * 3) % 5) * 0.03 }, lit: 0, showing: Infinity, before: 0, turned: Infinity, lamp: 0 };
+      return { person, toy, looks: { color: new THREE.Color(color), wood: new THREE.Color(WOODS[(i * 2) % WOODS.length]!), hat, hatColor: new THREE.Color(otherColor(i)), propColor: new THREE.Color(person.keeps.color ?? "#fff"), size: 0.96 + ((i * 3) % 5) * 0.03 }, lit: 0, showing: Infinity, before: 0, turned: Infinity, lamp: 0, isLit: false };
     });
   }
 
-  /** `after` is how many metres the wagon has come into the den. */
-  update(ride: Ride, dt: number, after: number, isHere: boolean): void {
+  /** Somebody came. One after the other says so, each with a lamp of their own. */
+  greet(): void {
+    this.answered = 0;
+  }
+  /** They have said so before. */
+  lightAll(): void {
+    for (const sitter of this.sitters) sitter.isLit = true;
+  }
+  private sinceAnswer(i: number): number {
+    return this.answered < 0 ? -1 : this.answered - ANSWERS.first - i * ANSWERS.apart;
+  }
+  update(ride: Ride, dt: number, isHere: boolean): void {
     if (isHere) this.here += dt;
+    if (this.answered >= 0) this.answered += dt;
     const { audio, talk } = ride.services;
     const eye = ride.camera.position;
     const wereShown = this.same.readers.map((_, i) => this.onPage(i));
@@ -136,15 +151,16 @@ export class DenPeople {
     for (const [i, sitter] of this.sitters.entries()) {
       const { toy } = sitter;
       const reader = this.same.readers[i]!;
-      const looksUp = isHere && (this.here < 4.4 + (i % 4) * 0.5 || sitter.showing < SHOWS_FOR + 0.4);
+      const since = this.sinceAnswer(i);
+      const looksUp = isHere && (since > 0 && since < 3.4 + (i % 4) * 0.5 || sitter.showing < SHOWS_FOR + 0.4);
       const friend = this.sitters[reader.sees[reader.next % reader.sees.length]!]!.toy;
       const page: Point = { x: friend.x, y: friend.y + 0.5, z: friend.z };
-      const greets = isHere && !this.isStill && this.here > i * 0.12 && this.here < 3.4 + i * 0.12;
+      const greets = !this.isStill && since > 0 && since < 2.4;
       toy.orders!.as = greets ? "wave" : "stand";
       toy.step(dt, { wagonZ: ride.z, speed: 0, light: 0, whistled: false, hit: false, calm: 0 }, eye);
       this.troupe.draw(toy, sitter.looks, { gazeAt: looksUp ? eye : page, attention: 1, dt });
       this.drawPage(i, sitter, dt);
-      this.drawThings(i, sitter, dt, after);
+      this.drawThings(i, sitter, dt);
     }
     this.troupe.end();
     this.pages.done();
@@ -191,10 +207,10 @@ export class DenPeople {
     this.pages.set(i, { cell: this.drawings[shows] ?? this.backs[shows - PEOPLE.length]!, matrix: this.matrix.scale(PAGE) });
   }
   /** A lamp on one side, and on the other what they brought. */
-  private drawThings(i: number, sitter: Sitter, dt: number, after: number): void {
+  private drawThings(i: number, sitter: Sitter, dt: number): void {
     const { person: { keeps, does }, toy } = sitter;
-    const isOut = after > 2 + i * 0.7;
-    sitter.lamp = approach(sitter.lamp, isOut ? 1 : 0, 6, dt);
+    if (this.sinceAnswer(i) > 0) sitter.isLit = true;
+    sitter.lamp = approach(sitter.lamp, sitter.isLit ? 1 : 0, 6, dt);
     const [c, s] = [Math.cos(toy.yaw), Math.sin(toy.yaw)];
     const beside = (out: number, front: number) => ({ x: toy.x + c * out + s * front, z: toy.z - s * out + c * front });
     const lamp = beside(0.42, 0.12);

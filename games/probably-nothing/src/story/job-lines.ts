@@ -28,7 +28,7 @@ export const JOB_LINES = {
     certificate: { number: 4, can: "hit a yam." },
   },
   "jpegs-stamp": {
-    slip: { what: "Stamp the duck on three things.", joke: "Anything will do." },
+    slip: { what: "Press the stamp on three things.", joke: "Anything will do." },
     certificate: { number: 5, can: "use a stamp." },
   },
   "peg-coin": {

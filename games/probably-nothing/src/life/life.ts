@@ -250,6 +250,7 @@ export class Life {
     });
     if (posting.extra) toy.extra = posting.extra;
     toy.isFriendly = !isQuiet && wood < 0.45;
+    toy.isSelling = !isQuiet && kind === "stallholder";
     const looks = dressed(kind, { color, wood: WOODS[Math.floor(wood * WOODS.length)]!, size, ...(posting.hat && { hat: posting.hat }) });
     if (toy.prop === "mug") looks.propColor = MUGS[place % MUGS.length]!;
     const resident: Resident = { toy, looks, hall, isQuiet };

@@ -16,7 +16,7 @@ class DucksString extends TrayJob<PullAlongDuck> {
   ];
 
   constructor() {
-    super({ id: "halt-duck", page: "halt", hall: 26, trayWords: "one duck, please" });
+    super({ id: "halt-duck", page: "halt", hall: 26, intoHall: 5.35, trayWords: "one duck, please" });
   }
   protected build({ services: { audio, gfx } }: Ride): Promise<PullAlongDuck> {
     return PullAlongDuck.load(audio, gfx.reducedMotion);

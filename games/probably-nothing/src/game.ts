@@ -787,6 +787,7 @@ class Game {
     if (look === "morning") source = { ...source, blocks: source.blocks.slice(-20) };
     const ride = await this.goTo(() => Ride.load(this.services, chapter, source, look, trip));
     if (fromHall) ride.skipTo(fromHall);
+    ride.hasBeenOutside = isVisit && save.data.cards.includes("stayed-up");
     const waiting = [...this.takeWelcome(), ...this.lateAnswer.splice(0)];
     if (waiting.length) void talk.say(waiting);
     const backHere = (): WayBack => ({ to: "ride", ride: look, hall: beforeHall(ride.hallIndex), ...(isVisit && { isVisit }) });

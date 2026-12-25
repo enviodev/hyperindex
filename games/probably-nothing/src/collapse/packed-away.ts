@@ -70,6 +70,11 @@ export class PackedAway {
   private get middle(): number {
     return this.parts.eyesAt - EYE.z;
   }
+  /** Whatever is taller than the duck would stick out through it. */
+  get isLidOnDesk(): boolean {
+    const now = this.smash.momentAt(this.age);
+    return now > SHOEBOX.lands - 0.12 && now < SHOEBOX.lifts + 0.12;
+  }
   /** Until there is nothing left to see but the cloth. */
   start(): Promise<void> {
     this.age = 0;

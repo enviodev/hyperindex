@@ -256,6 +256,7 @@ export function pose(doing: Doing, beat: Beat, time: number, isMoving: boolean, 
 }
 
 const STANDING: Beat = { do: "work", as: "stand", seconds: 1 };
+const SHOWING: Beat = { do: "work", as: "show", seconds: 1, facing: "track" };
 /** From one angle towards another, the short way round. */
 export const turnTowards = (from: number, to: number, rate: number, dt: number) => from + Math.atan2(Math.sin(to - from), Math.cos(to - from)) * (1 - Math.exp(-rate * dt));
 
@@ -324,6 +325,8 @@ export class Toy {
   readonly gaze = { turn: 0, nod: 0 };
   /** What it does instead of looking, when it hears the whistle. */
   isFriendly = false;
+  /** It holds up what it sells instead. */
+  isSelling = false;
   private since = 0;
   private index = 0;
   private time = 0;
@@ -359,6 +362,7 @@ export class Toy {
   get shown(): { beat: Beat; time: number } {
     if (this.isMoving) return { beat: this.beat, time: this.walked };
     if (this.orders) return { beat: { do: "work", as: this.orders.as, seconds: Infinity }, time: this.time };
+    if (this.doing === "look" && this.wasCalled && this.isSelling) return { beat: SHOWING, time: this.since };
     if (this.doing !== "duty") return { beat: STANDING, time: this.since };
     if (this.passing > 0) return { beat: { do: "work", as: this.data.onPass!, seconds: Infinity }, time: this.passing };
     return { beat: this.beat, time: this.time };
@@ -399,7 +403,7 @@ export class Toy {
       // Once is enough: the lamp has to leave it first.
       if (doing === "look") {
         this.lit = -1;
-        this.wasCalled = seen.whistled && this.isFriendly;
+        this.wasCalled = seen.whistled && (this.isFriendly || this.isSelling);
       }
       this.doing = doing;
       this.since = 0;
@@ -411,7 +415,7 @@ export class Toy {
   }
   /** Waves back at whoever blew the whistle. */
   get isWaving(): boolean {
-    return this.doing === "look" && this.wasCalled;
+    return this.doing === "look" && this.wasCalled && !this.isSelling;
   }
 
   private stepAside(dt: number): void {

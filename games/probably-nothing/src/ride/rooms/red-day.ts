@@ -17,8 +17,8 @@ const CRATE_X = 1.5;
 /** Where they stand on an ordinary day, and what they squeeze into when it isn't: two in front, and two over their shoulders. */
 const STANDS = [[1.08, 0.3], [1.5, -0.12], [1.92, 0.26], [2.2, -0.3]] as const;
 const SQUEEZES = [[1.18, -0.4], [1.8, -0.42], [1.42, -0.95], [2.08, -1.0]] as const;
-/** Seconds: not before there is something to say it about. */
-const SIGN = { from: 2.6, takes: 0.7 };
+/** Seconds: not before there is something to say it about. And where: a narrow window has no room at its sides, but above. */
+const SIGN = { from: 2.6, takes: 0.7, wide: [-1.62, 2.12], narrow: [-0.75, 2.72] } as const;
 /** Dark, so that it can be told from the head when both are red. */
 const HAT = new THREE.Color("#4a66b0");
 
@@ -80,11 +80,12 @@ export class RedDay extends Room {
     for (const [i, [x, back]] of STANDS.entries()) this.drawOne(i, x, back, since);
     // It hangs over the one who would say so.
     const said = springs(clamp((since - SIGN.from) / SIGN.takes, 0, 1));
-    if (said > 0) market.sign(A_BIT_RED, -1.62, 2.12, this.zAt(CROWD_AT), 1.05 * said, 0.7 * said, { lean: -0.05 });
+    const [signX, signY] = this.ride.isNarrow ? SIGN.narrow : SIGN.wide;
+    if (said > 0) market.sign(A_BIT_RED, signX, signY, this.zAt(CROWD_AT), 1.05 * said, 0.7 * said, { lean: -0.05 });
     if (market.water(this.zAt(0), smoothstep(LEAF.from, LEAF.from + LEAF.takes, since), this.isStill) && this.since !== null) audio.pop(2.1, 0.35);
     market.end();
   }
-  /** Looks round, jumps, and is behind the crate, with the hat down over both eyes. */
+  /** Looks round, jumps, and is behind the crate, with only the eyes over it. */
   private drawOne(i: number, x: number, back: number, since: number): void {
     const { people } = this.market;
     const t = clamp((since - HIDES.from - i * HIDES.each) / HIDES.takes, 0, 1);
@@ -104,7 +105,7 @@ export class RedDay extends Room {
       nods: (i < 2 ? -0.05 : 0.1) * hides,
       ...somebody(i),
     });
-    people.wear("cap", hat.multiply(posed(this.at, 0, -0.075 * hides, 0.03 * hides, { tilt: 0.16 * hides, size: 1.06 })), HAT);
+    people.wear("cap", hat.multiply(posed(this.at, 0, 0.035 * hides, -0.03 * hides, { tilt: -0.14 * hides })), HAT);
   }
   protected forget(): void {
     this.waited = this.ticks = 0;
