@@ -81,6 +81,20 @@ export function roundedShape(width: number, height: number, radius: number): THR
 }
 /** String, wire or wool through some points. */
 export const cord = (points: readonly (readonly [number, number, number])[], radius: number, segments = 24) => plain(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points.map((point) => new THREE.Vector3(...point))), segments, radius, 7), 0.3);
+/** A cord that gets thinner, from the first number to the second: a trunk, a tail, the end of a nightcap. */
+export function tapered(points: readonly (readonly [number, number, number])[], from: number, to: number, { along = 12, sides = 8 } = {}): THREE.BufferGeometry {
+  const curve = new THREE.CatmullRomCurve3(points.map((point) => new THREE.Vector3(...point)));
+  const tube = new THREE.TubeGeometry(curve, along, 1, sides);
+  const position = tube.getAttribute("position");
+  const [middle, at] = [new THREE.Vector3(), new THREE.Vector3()];
+  for (let i = 0; i < position.count; i++) {
+    const part = Math.floor(i / (sides + 1)) / along;
+    curve.getPointAt(part, middle);
+    at.fromBufferAttribute(position, i).sub(middle).multiplyScalar(from + (to - from) * part).add(middle);
+    position.setXYZ(i, at.x, at.y, at.z);
+  }
+  return plain(tube, 0.4);
+}
 /** Not quite round: a crumb, or a puff of cotton wool. */
 export function crumb(radius: number, seed: number): THREE.BufferGeometry {
   const geometry = new THREE.IcosahedronGeometry(radius, 1);

@@ -164,6 +164,8 @@ function drawBeyond(hand: Hand, { width, height, isTall, pitch, rail }: Layout, 
     for (const share of [0.42, 0.55, 0.68]) hand.words("me", x - width * 0.05, from + tall * share, width * 0.07, INK.cream);
     return;
   }
+  // On the television's glass there is nothing beyond the screen.
+  if (bottom <= height) return;
   // The oldest blocks are at the bottom, one behind the other.
   const size = Math.min((bottom - height) * 0.62, pitch * 1.1);
   const y = height + (bottom - height - size) * 0.45;
