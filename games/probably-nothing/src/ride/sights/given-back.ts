@@ -67,9 +67,9 @@ export const givenBack = scene({
     const part = time % GIVES.every;
     const gives = smoothstep(0.2, GIVES.out, part) * (1 - smoothstep(1.9, 2.5, part));
     stage.person({ x: 0.52, z: 0.12, size: 1.25, turn: -0.65, tilt: gives * 0.08, nods: 0.15, arms: [{ out: 0.1, fore: 0.4 + gives * 1 }, { out: 0.1, fore: 0.4 }], color: COATS.pink, wood: CREAM_WOOD });
-    for (const [plate, x, z, color, wood, i] of [[first, -0.48, 0.62, COATS.red, HONEY_WOOD, 0], [second, 0.42, 1.12, COATS.teal, BROWN_WOOD, 1]] as const) {
+    for (const [plate, x, z, color, wood, i] of [[first, -0.48, 0.62, COATS.red, HONEY_WOOD, 0], [second, -0.5, 1.3, COATS.teal, BROWN_WOOD, 1]] as const) {
       const glad = i ? 0 : Math.abs(Math.sin(clamp(part - GIVES.there, 0, 1.2) * Math.PI * 2.5)) * 0.06;
-      const one_: Person = { x, y: glad, z, size: 1.08, turn: i ? 2.7 : 1.75, nods: -0.15, arms: [{ out: -0.1, fore: 1.25 }, { out: -0.1, fore: 1.25 }], color, wood };
+      const one_: Person = { x, y: glad, z, size: 1.08, turn: i ? 2.1 : 1.75, nods: -0.15, arms: [{ out: -0.1, fore: 1.25 }, { out: -0.1, fore: 1.25 }], color, wood };
       stage.person(one_);
       stage.pin(plate, one_, [0, 0.46, 0.33]);
     }

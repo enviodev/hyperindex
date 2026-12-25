@@ -185,25 +185,3 @@ export class FoodCoins extends CoinMaker {
     }
   }
 }
-
-/** Nobody has asked for any of these. It has run out of things to make a coin of, and makes one of itself. */
-export class CoinOfItself extends CoinMaker {
-  static async load(host: SightHost, spot: Spot): Promise<Sight> {
-    const heap = new Workbench("far too many coins");
-    const colors = ["#ffc83d", "#ffd76b", "#f7a94a", "#ffe08a", "#8fd6b0", "#f79ab5"];
-    for (let i = 0; i < 84; i++) {
-      const [angle, out] = [i * 2.4, Math.sqrt((i + 0.5) / 84)];
-      const high = 0.46 * (1 - out ** 1.5) + 0.03;
-      heap.add("gloss", put(turned(0.12, 0.12, 0.045, 14, 0.016), Math.cos(angle) * out * 0.95, high, Math.sin(angle) * out * 1.05, { tilt: Math.sin(i * 1.7) * 0.5 + Math.sin(angle) * 0.4 * out, lean: -Math.cos(angle) * 0.5 * out + Math.sin(i * 2.9) * 0.3 }), colors[(i * 5) % 11 % colors.length]!);
-    }
-    heap.add("gloss", ball(0.86, 0, -0.02, 0, [1, 0.48, 1.05], 20), "#f2b63a");
-    const [made, coins] = await Promise.all([madeFor(["press"]), heap.glue()]);
-    return new CoinOfItself(host, spot, made, coins);
-  }
-  private constructor(host: SightHost, spot: Spot, made: Made, heap: THREE.Group) {
-    super(host, { ...spot, x: 1.95 }, made);
-    heap.position.z = -0.1;
-    this.show(heap);
-  }
-  protected others(): void {}
-}

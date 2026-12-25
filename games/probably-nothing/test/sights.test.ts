@@ -11,10 +11,12 @@ import { mirrorHall } from "../src/ride/dressing-up.ts";
 import { ODD_ONES, showTheOddOne } from "../src/ride/odd-one.ts";
 import { STREET } from "../src/ride/street.ts";
 import { roomHalls } from "../src/ride/rooms/index.ts";
+import { People } from "../src/ride/rooms/people.ts";
 import { FoodCoins } from "../src/ride/sights/coin-maker.ts";
 import { loadPeople, loadSights, sightHalls } from "../src/ride/sights/index.ts";
 import { drawOtherDays } from "../src/ride/when.ts";
 import type { SightHost } from "../src/ride/sights/sight.ts";
+import { MORNING, STORY } from "../src/story/script.ts";
 import { type RideId, RIDES } from "../src/together/lamp-list.ts";
 import { TOYS } from "../src/toys/toys.ts";
 import { paperOnly } from "./paper-only.ts";
@@ -82,6 +84,30 @@ test("the coin maker makes a coin of whoever presses it, once at a time", async 
     enabled.push(grips[0]!.enabled);
   }
   expect(enabled).toEqual([true, false, true]);
+});
+
+/** Three make a story. More are a crowd, and nobody knows what a crowd is for. */
+const MOST_PEOPLE = 3;
+test("every scene that is spoken of is there, none of them is a crowd, and there is room between two", async () => {
+  const draw = vi.spyOn(People.prototype, "draw");
+  const wrong: string[] = [];
+  for (const look of WITH_SIGHTS) {
+    const { ride, sights } = await along(look);
+    const halls = [...new Set(sightHalls(look))].sort((a, b) => a - b);
+    const lines = look === "morning" ? MORNING.ride : STORY[look].ride;
+    for (const { hall, about } of lines) if (about === "scene" && !halls.includes(hall)) wrong.push(`${look} ${hall}: spoken of, and not there`);
+    if (!["morning", "locks"].includes(look)) for (const [i, hall] of halls.entries()) if (hall - (halls[i - 1] ?? -9) < 2) wrong.push(`${look} ${hall}: right behind another`);
+    for (const [i, sight] of sights.entries()) {
+      ride.z = ride.scene.children[i]!.position.z + 5;
+      draw.mockClear();
+      sight.update(DT);
+      if (draw.mock.calls.length > MOST_PEOPLE) wrong.push(`${look}, number ${i}: ${draw.mock.calls.length} people`);
+      sight.dispose();
+      ride.scene.add(new THREE.Group());
+      ride.scene.children.splice(i, 0, ride.scene.children.pop()!);
+    }
+  }
+  expect(wrong).toEqual([]);
 });
 
 test("each has a hall that nobody else wants", () => {

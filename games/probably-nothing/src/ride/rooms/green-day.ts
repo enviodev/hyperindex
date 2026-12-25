@@ -16,7 +16,7 @@ const RISES_AT = 0.7;
 const TAKES_OFF = { from: 0.4, takes: 0.5 };
 const CLIMBS = { from: 0.9, takes: 0.5 };
 const CROWNED = { from: 1.4, takes: 0.45 };
-const SIGN = { from: 1.6, wide: [1.5, 2.72], narrow: [0.78, 2.72] } as const;
+const SIGN = { from: 1.6, wide: [1.5, 2.76], narrow: [0.78, 2.76] } as const;
 const GROWS = { from: 1.2, takes: 1.4 };
 /** Metres that he stands behind his bucket before he is on it. */
 const BEHIND = 0.75;
@@ -66,7 +66,7 @@ export class GreenDay extends Room {
     this.layToy(since);
     const [signX, signY] = this.ride.isNarrow ? SIGN.narrow : SIGN.wide;
     const said = springs(clamp((since - SIGN.from) / 0.7, 0, 1));
-    if (said > 0) market.sign(GENIUS, signX, signY, this.zAt(PEOPLE_AT) - 0.3, 1.25 * said, 0.46 * said, 0.04);
+    if (said > 0) market.sign(GENIUS, signX, signY, this.zAt(PEOPLE_AT) - 0.3, 1.4 * said, 0.52 * said, 0.04);
   }
   private layToy(since: number): void {
     const { market, isStill } = this;

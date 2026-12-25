@@ -40,14 +40,14 @@ type Kitchen = Awaited<ReturnType<typeof kitchen>>;
 /** `folds` is how much has become of what the dollar stands on, 0 to 1. */
 function layKitchen({ walls, pot, shade, front, back, paper, bulb }: Kitchen, folds: number): void {
   lay(walls, [0, 0, 0]);
-  lay(pot, [-0.36, TABLE, 0.36], {}, 1.05);
+  lay(pot, [-0.46, TABLE, 0.36], {}, 1.05);
   for (const part of [shade, bulb]) lay(part, [0.1, 1.78, 0.15]);
   const spread = 0.42 + folds * 1.05;
   const top = 0.3 * Math.cos(spread);
   // Its top edge sinks, and the feet of both sheets slide apart.
-  lay(front, [0.42, TABLE + 0.01, 0.17 + 0.3 * Math.sin(spread)], { tilt: -spread });
-  lay(back, [0.42, TABLE + 0.01, 0.17 - 0.3 * Math.sin(spread)], { tilt: spread });
-  lay(paper, [0.42 - folds * 0.04, TABLE + top + 0.02, 0.17 + folds * 0.3], { tilt: folds * 1.42, lean: folds * 0.1 });
+  lay(front, [0.5, TABLE + 0.01, 0.17 + 0.3 * Math.sin(spread)], { tilt: -spread });
+  lay(back, [0.5, TABLE + 0.01, 0.17 - 0.3 * Math.sin(spread)], { tilt: spread });
+  lay(paper, [0.5 - folds * 0.04, TABLE + top + 0.02, 0.17 + folds * 0.3], { tilt: folds * 1.42, lean: folds * 0.1 });
 }
 const HER = { size: 1.4, color: COATS.teal, wood: CREAM_WOOD };
 const SAVES = { every: 3, lets: 1.3, lands: 1.65 };
@@ -64,10 +64,10 @@ export const forTheRoof = scene({
     const part = time % SAVES.every;
     const over = smoothstep(0.3, 1, part) * (1 - smoothstep(1.8, 2.4, part));
     const falls = clamp((part - SAVES.lets) / (SAVES.lands - SAVES.lets), 0, 1);
-    const she: Person = { ...HER, x: -0.05, z: -0.25, turn: -0.1, nods: 0.2, looks: -0.35 * over, arms: [{ out: 0.35 + over * 0.55, fore: 0.7 + over * 0.7 }, { out: 0.1, fore: 0.8 }] };
+    const she: Person = { ...HER, x: 0, z: -0.25, turn: -0.1, nods: 0.2, looks: -0.35 * over, arms: [{ out: 0.35 + over * 0.55, fore: 0.7 + over * 0.7 }, { out: 0.1, fore: 0.8 }] };
     stage.person(she);
     if (falls <= 0) stage.hold(parts.coin, she, 0, {}, [-0.02, -0.03, 0.05]);
-    else lay(parts.coin, [-0.36, TABLE + 0.55 - falls ** 2 * 0.24, 0.36], { tilt: falls * 2 }, 1.2);
+    else lay(parts.coin, [-0.46, TABLE + 0.55 - falls ** 2 * 0.24, 0.36], { tilt: falls * 2 }, 1.2);
     parts.coin.visible = part < SAVES.lands;
   },
   sounds(audio, before, time) {
@@ -80,20 +80,15 @@ const FOLDS = { from: 1.6, to: 7 };
 export const theFold = scene({
   still: 5,
   pace: 0.38,
-  make: async () => {
-    const screen = new Workbench("a screen at night").add("gloss", put(board(0.5, 0.36, 0.05, 0.03), 0, 0.3, 0), "#5a5480").add("gloss", put(turned(0.1, 0.13, 0.1, 16, 0.03), 0, 0.06, -0.02), "#5a5480");
-    return { ...(await kitchen()), screen: await screen.glue(), light: glowing(new THREE.PlaneGeometry(0.43, 0.29).rotateY(Math.PI).translate(0, 0.3, -0.03), "#bcdcff") };
-  },
+  make: kitchen,
   pose(stage, parts, time) {
     layKitchen(parts, smoothstep(FOLDS.from, FOLDS.to, time));
     parts.sky.material.color.set("#39406e");
     parts.sky.material.emissive.set("#39406e");
     shine(parts.sky, 0.5);
     shine(parts.bulb, 1.5);
-    for (const part of [parts.screen, parts.light]) lay(part, [-0.02, TABLE, 0.36], { turn: 0.55 }, 0.9);
-    shine(parts.light, 1.4);
     // She breathes. That is all.
-    stage.person({ ...HER, x: -0.08, z: -0.25, turn: 0.1, nods: 0.26, y: sway(time, 4) * 0.012, tilt: 0.05, arms: [{ out: -0.15, fore: 0.55 }, { out: -0.15, fore: 0.55 }] });
+    stage.person({ ...HER, x: 0, z: -0.25, turn: 0.1, nods: 0.26, y: sway(time, 4) * 0.012, tilt: 0.05, arms: [{ out: -0.15, fore: 0.55 }, { out: -0.15, fore: 0.55 }] });
   },
 });
 
@@ -111,7 +106,7 @@ export const twoWindows = scene({
       const [w, h] = [WINDOW.wide / 2, WINDOW.high / 2];
       front.holes.push(new THREE.Path().moveTo(x - w, y - h).lineTo(x - w, y + h).lineTo(x + w, y + h).lineTo(x + w, y - h).closePath() as THREE.Path);
       wall.add("gloss", put(board(WINDOW.wide + 0.16, 0.07, 0.2, 0.02), x, y - h - 0.02, 0.06), "#fff6e8").add("gloss", put(board(WINDOW.wide + 0.1, 0.06, 0.09, 0.02), x, y + h, 0.03), "#fff6e8");
-      for (const edge of [-1, 1]) wall.add("gloss", put(board(0.06, WINDOW.high, 0.09, 0.02), x + edge * w, y, 0.03), "#fff6e8").add("felt", put(board(0.16, WINDOW.high - 0.04, 0.05, 0.02), x + edge * (w - 0.08), y, -0.03), side < 0 ? "#f2a9a0" : "#ffd98a");
+      for (const edge of [-1, 1]) wall.add("gloss", put(board(0.06, WINDOW.high, 0.09, 0.02), x + edge * w, y, 0.03), "#fff6e8").add("felt", put(board(0.11, WINDOW.high - 0.04, 0.05, 0.02), x + edge * (w - 0.055), y, -0.03), side < 0 ? "#f2a9a0" : "#ffd98a");
     }
     wall.add("felt", new THREE.ExtrudeGeometry(front, { depth: 0.1, bevelEnabled: false }).translate(0, 0, -0.1), "#6675ad").add("felt", put(board(2.16, 0.12, 0.3, 0.04), 0, 2.14, 0), "#e2705c");
     const cup = (color: string) => new Workbench(`cup ${color}`).add("gloss", put(turned(0.085, 0.07, 0.15, 18, 0.02), 0, 0, 0), color).add("gloss", cutTorus(0.05, 0.016, Math.PI * 2).translate(0.1, 0, 0), color).glue();
@@ -126,10 +121,10 @@ export const twoWindows = scene({
     for (const [cup, side, from, color, wood] of [[left, -1, 0.4, COATS.teal, CREAM_WOOD], [right, 1, 1.6, COATS.lilac, PALE_WOOD]] as const) {
       const up = smoothstep(from, from + 0.7, part) * (1 - smoothstep(3.9, 4.6, part));
       const hand = side < 0 ? 1 : 0;
-      const raised = { out: 0.15 + up * 0.25, fore: 0.9 + up * 1.35 };
-      const one: Person = { x: side * WINDOW.x, y: 0.42, z: -0.3, size: 1.1, turn: -side * 0.3 * up, looks: -side * 0.45 * up, nods: 0.3 * (1 - up), arms: hand ? [{ out: 0.1, fore: 0.7 }, raised] : [raised, { out: 0.1, fore: 0.7 }], color, wood };
+      const raised = { out: 0.1, fore: 0.3 + up * 1.75 };
+      const one: Person = { x: side * (WINDOW.x + 0.11), y: 0.42, z: -0.44, size: 1.1, turn: -side * 0.3 * up, looks: -side * 0.45 * up, nods: 0.3 * (1 - up), arms: hand ? [{ out: 0.1 }, raised] : [raised, { out: 0.1 }], color, wood };
       stage.person(one);
-      stage.hold(cup, one, hand, {}, [0, 0.06, 0.05]);
+      stage.hold(cup, one, hand, { size: 1.3 }, [0, 0.09, 0.05]);
     }
   },
 });

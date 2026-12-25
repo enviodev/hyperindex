@@ -846,7 +846,6 @@ export const STYLES: Record<StyleId, Style> = {
     strings: { colors: ["#ffd592", "#ffc56e"], waiting: 0.12, lit: 0.55 },
     floor: [layFloor("floor"), layFloor("rug", "#a9d6c4", 0.02)],
     track: woodenTrack("#e2b86a"),
-    planted: { 30: show("land") },
     events: happens(doorway, flags, dominoes),
     shelves: { colors: [BUTTER], spare: 0, full: 0.4, junk: TOY_JUNK },
     walls: curtains(["#f398a8", "#f7b0b8", "#fbdcc0"]),

@@ -13,6 +13,7 @@ const WHO: Record<string, readonly string[]> = {
   "src/play/little-things.ts": ["a chick, awake", "a chick, asleep", "a frog"],
   "src/play/machines/jack-in-the-box.ts": ["a reader", "somebody who asks"],
   "src/ride/sights/pigeon.ts": ["a pigeon"],
+  "src/ride/sights/pictures-of-monkeys.ts": ["the man who owns a monkey"],
   "src/ride/sights/shapes.ts": ["a cat"],
   "src/toys/drawings.ts": ["you, in the mirror"],
   "src/toys/secret-props.ts": ["a pigeon", "somebody's grandmother"],

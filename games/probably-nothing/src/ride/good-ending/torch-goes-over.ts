@@ -75,37 +75,37 @@ export class TorchGoesOver {
       talk.hush();
       done();
     }));
-    const unless = (what: Promise<unknown>) => (isOver ? Promise.resolve() : Promise.race([what, enough]));
+    const unless = (begin: () => Promise<unknown>) => (isOver ? Promise.resolve() : Promise.race([begin(), enough]));
     for (let buzz = 0; buzz < 2; buzz++) {
       audio.beep(0.5, 0.55);
-      await unless(wait(0.42));
+      await unless(() => wait(0.42));
     }
     this.group.visible = this.isWanted = true;
     audio.creak(0.8);
     ride.glanceAt = this.group.localToWorld(new THREE.Vector3(0.65, 1.35, -16.6));
-    await unless(wait(HAND.comesFor));
-    await unless(talk.say(MORNING.torch.came));
+    await unless(() => wait(HAND.comesFor));
+    await unless(() => talk.say(MORNING.torch.came));
     if (!isOver) {
       this.grip!.enabled = true;
       hands.breathing = [this.grip!];
-      await unless(Promise.race([new Promise<void>((done) => (this.left = done)), wait(PATIENCE)]));
+      await unless(() => Promise.race([new Promise<void>((done) => (this.left = done)), wait(PATIENCE)]));
       this.grip!.enabled = false;
       hands.breathing = [];
     }
     if (!isOver && this.given < 0) {
-      await unless(talk.say(MORNING.torch.keep));
+      await unless(() => talk.say(MORNING.torch.keep));
       this.hasPhone = !isOver;
       audio.beep(0.3, 1.2);
-      await unless(wait(1));
+      await unless(() => wait(1));
     } else if (!isOver) {
       audio.pop(1.2);
-      await unless(wait(GIVES_FOR + 1.4));
+      await unless(() => wait(GIVES_FOR + 1.4));
       ride.glanceAt = this.group.localToWorld(new THREE.Vector3(1.3, 1.5, -20.5));
-      await unless(wait(0.7));
-      await unless(talk.say(MORNING.torch.duck));
+      await unless(() => wait(0.7));
+      await unless(() => talk.say(MORNING.torch.duck));
     }
-    await unless(talk.say(MORNING.torch.last));
-    await unless(wait(1.4));
+    await unless(() => talk.say(MORNING.torch.last));
+    await unless(() => wait(1.4));
     [ride.onLever, ride.glanceAt] = [null, null];
   }
 

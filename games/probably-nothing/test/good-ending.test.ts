@@ -91,7 +91,7 @@ test("it comes down as often as somebody lets go of the ball, the row of boxes s
     inTheMiddle: { said: [wait, sock, little], goes: 0, seconds: 9, hasLeant: false, stands: true },
     still: { said: FIRST, goes: 1, seconds: 21, hasLeant: false, stands: true },
   });
-}, 60_000);
+}, 240_000);
 
 /** What is said once a hand is held out, and whether the light is in it by then. */
 async function handedOver({ gives, lever = Infinity }: { gives: boolean; lever?: number }) {

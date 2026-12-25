@@ -78,6 +78,8 @@ export class Outside implements Ending {
   private bright = 0;
   private brightGoal = 0;
   private isHere = false;
+  /** Somebody has heard it before, and has pulled the lever. */
+  private isToldEnough = false;
   /** It glows in the driver's lap again, and then in somebody else's hand. */
   private isTorchWanted = false;
   /** What stood where when the lamp last looked. */
@@ -282,10 +284,25 @@ export class Outside implements Ending {
       this.brightGoal = 1;
       await wait(0.8);
     } else {
-      await this.tell(ride);
+      // Whoever has seen it can go straight on to what there is to play with.
+      const { save, talk } = ride.services;
+      const enough = new Promise<void>((done) => {
+        if (save.data.finished) ride.onLever = () => {
+          this.isToldEnough = true;
+          talk.hush();
+          // Whatever was still waiting for the whistle has heard it now.
+          ride.onWhistle?.();
+          done();
+        };
+      });
+      await Promise.race([this.tell(ride), enough]);
+      ride.hands.breathing = [];
+      ride.slip.takeOff(false);
+      this.brightGoal = 1;
+      this.people!.lightAll();
       // Whoever closes the page now has seen how it ends.
-      ride.services.save.data.finished = true;
-      ride.services.save.write();
+      save.data.finished = true;
+      save.write();
     }
     const { child } = this;
     await smash.play(ride, true);
@@ -305,16 +322,22 @@ export class Outside implements Ending {
       this.people!.greet();
       this.brightGoal = 1;
     });
+    if (this.isToldEnough) return;
     ride.glanceAt = at(0.6, 6.4, -20);
     await wait(1.2);
     await talk.say(lines.built);
+    if (this.isToldEnough) return;
     ride.glanceAt = at(BLANKET_AT.x + 0.3, 2.1, BLANKET_AT.z);
     await talk.say([...lines.why, ...MORNING.plaque]);
+    if (this.isToldEnough) return;
     ride.glanceAt = at(room.hook.x, room.hook.y - 0.5, room.hook.z);
     await talk.say(lines.lampshade);
+    if (this.isToldEnough) return;
     await this.goFirst(ride);
+    if (this.isToldEnough) return;
     await talk.say(MORNING.last);
     await wait(0.8);
+    if (this.isToldEnough) return;
     await talk.say(MORNING.reply);
     audio.confirm();
     await wait(1);
@@ -332,19 +355,24 @@ export class Outside implements Ending {
     void talk.say([["gm9", words.what]]);
     for (let waited = 0; !nextBox!.isFilled; waited += 0.1) {
       await wait(0.1);
+      if (this.isToldEnough) return;
       if (waited < PATIENCE || hands.held) continue;
       waited = 0;
       await talk.say(MORNING.first);
+      if (this.isToldEnough) return;
       if (!nextBox!.isFilled && !hands.held) hands.help({ do: "carry", grip: nextBox!.grips[0]!, to: nextBox!.sockets[0]! });
     }
     hands.breathing = [];
     slip.tick(0);
     while (!nextBox!.hasNext) await wait(0.1);
+    if (this.isToldEnough) return;
     slip.takeOff(true);
     // The next in the queue has seen how it is done.
     while (!nextBox!.isHoleBigger) await wait(0.1);
     await wait(0.6);
+    if (this.isToldEnough) return;
     await talk.say(MORNING.bigger);
+    if (this.isToldEnough) return;
     await talk.say([["gm9", PAGES.morning!.so]]);
     await wait(1.2);
   }

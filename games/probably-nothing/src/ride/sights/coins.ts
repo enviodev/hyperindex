@@ -3,12 +3,13 @@ import { board, cutOut, plain, put, turned, Workbench } from "../../world/worksh
 import { ball, cutTorus, dogHead } from "./shapes.ts";
 
 /** What is stamped on a coin. It is what the coin is about, and stands out of it like the numbers on a die. */
-export type Stamp = "bitcoin" | "dollar" | "yam" | "lemon" | "noodle" | "dog" | "press" | "plain";
+export type Stamp = "bitcoin" | "dollar" | "cat" | "yam" | "lemon" | "noodle" | "dog" | "plain";
 
 const ORANGE = "#f7931a";
 const BLUE = "#3f86dd";
 const GOLD = "#ffc83d";
 const WHITE = "#fff8ec";
+const INK = "#4a3a6a";
 
 /** The letter with its two strokes, leaning a little to the right, 1.4 high. */
 function bitcoinSign(): THREE.BufferGeometry[] {
@@ -30,6 +31,15 @@ const STAMPS: Record<Stamp, (add: (geometry: THREE.BufferGeometry, color: string
     for (const piece of dollarSign()) add(piece.scale(0.62, 0.62, 0.62), WHITE);
     for (const side of [0, Math.PI]) add(cutTorus(0.66, 0.062, Math.PI * 0.72).rotateZ(side - Math.PI * 0.36), WHITE);
   },
+  cat: (add) => {
+    add(ball(0.42, 0, -0.08, 0, [1.12, 0.92, 0.3]), WHITE);
+    for (const side of [-1, 1]) {
+      add(put(plain(new THREE.ConeGeometry(0.17, 0.34, 8)).scale(1, 1, 0.5), side * 0.27, 0.36, 0.02, { lean: -side * 0.3 }), WHITE);
+      add(ball(0.055, side * 0.17, -0.05, 0.125, [1, 1.3, 0.5]), INK);
+      for (const y of [-0.16, -0.26]) add(put(board(0.26, 0.028, 0.03, 0.012), side * 0.46, y, 0.1, { lean: side * (y + 0.21) * 2 }), INK);
+    }
+    add(ball(0.05, 0, -0.17, 0.135, [1.2, 0.8, 0.5]), "#ee8a7a");
+  },
   yam: (add) => {
     add(ball(0.3, 0, 0, 0.02, [1.75, 1, 0.4]).rotateZ(0.5), "#ee7f4c");
     for (const x of [-0.24, 0.02, 0.26]) add(put(board(0.03, 0.16, 0.03, 0.012), x, x * 0.54 + 0.04, 0.13, { lean: 0.3 }), "#c25a35");
@@ -45,14 +55,6 @@ const STAMPS: Record<Stamp, (add: (geometry: THREE.BufferGeometry, color: string
     for (const lean of [-0.45, -0.7]) add(put(board(0.05, 0.62, 0.05, 0.02), 0, 0, 0, { lean }).translate(0.16, 0.26, 0.07), "#a86f45");
   },
   dog: (add) => dogHead(add, { size: 0.86, deep: 0.35 }),
-  press: (add) => {
-    add(put(board(0.78, 0.8, 0.14, 0.05), 0, -0.02, 0.03), "#fff0a8");
-    add(put(board(0.9, 0.16, 0.18, 0.06), 0, -0.42, 0.04), "#d9483b");
-    add(put(board(0.9, 0.16, 0.18, 0.06), 0, 0.42, 0.04), "#d9483b");
-    add(cutTorus(0.21, 0.055, Math.PI * 2).translate(0, 0.04, 0.12), "#d9483b");
-    add(put(board(0.4, 0.05, 0.04, 0.02), 0, 0.04, 0.12), "#d9483b");
-    add(put(board(0.05, 0.4, 0.04, 0.02), 0, 0.04, 0.12), "#d9483b");
-  },
 };
 
 /** A fat coin standing up, its middle at the origin. The same on both sides. */

@@ -229,7 +229,6 @@ const CARDS = {
   refunds: { lines: ["ALWAYS OPEN"], small: "refunds: Monday" },
   steady: { lines: ["STANDS STILL"], small: "(nearly)", paper: KRAFT },
   allFine: { lines: ["ALL LOCKS ARE FINE.", "PLEASE CHANGE", "ALL LOCKS."], paper: BLUSH },
-  land: { lines: ["LAND."], small: "(not here yet)", paper: "#d9efc4" },
   nothingToDo: { lines: ["NOTHING", "TO DO."], small: "sit down", paper: BLUSH },
   oneInOneOut: { lines: ["ONE IN,", "ONE OUT"], paper: SKY },
   nicerBox: { lines: ["SAME COIN.", "NICER BOX."], paper: "#ffe7a8" },

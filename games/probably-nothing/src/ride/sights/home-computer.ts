@@ -44,35 +44,32 @@ export async function oneOfMany(isOff: boolean): Promise<{ parts: { geometry: TH
   const [front, blades] = [body.children[0], fan.children[0]] as [THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>, THREE.Mesh];
   return { parts: [{ geometry: mergeGeometries([front.geometry, blades.geometry.clone().translate(...fan.position.toArray())]), material: front.material }] };
 }
-const EGG = { every: 2.3, high: 0.16 };
+const EGG = { every: 2.3, high: 0.3 };
 /** It works for coins at home. It gets so warm that somebody has breakfast off it. */
 export const friesEggs = scene({
   still: OUT + 1.5,
   make: async () => {
     const pan = new Workbench("pan on a computer").add("gloss", put(turned(0.27, 0.23, 0.09, 32, 0.025), 0, 0.045, 0), "#584a72").add("gloss", put(turned(0.23, 0.23, 0.012, 30, 0.004), 0, 0.088, 0), "#6f628c").add("wood", put(board(0.42, 0.05, 0.07, 0.022), -0.45, 0.07, 0));
     const egg = new Workbench("egg on a computer").add("felt", ball(0.17, 0, 0, 0, [1.1, 0.12, 0.95], 20), "#ffffff").add("felt", ball(0.09, -0.1, 0.004, 0.07, [1.1, 0.16, 1], 14), "#ffffff").add("gloss", ball(0.078, 0.02, 0.022, 0, [1, 0.6, 1], 16), "#ffb52e");
-    const table = new Workbench("table for a computer").add("wood", put(board(1.05, 0.06, 0.8, 0.025), 0.1, 0.33, 0.05));
-    for (const x of [-0.34, 0.54]) for (const z of [-0.24, 0.34]) table.add("wood", put(turned(0.04, 0.035, 0.3, 12, 0.01), x, 0.15, z));
-    const [{ body, fan }, under, frying, breakfast, earned] = await Promise.all([computer(false), table.glue(), pan.glue(), egg.glue(), coin("bitcoin", RADIUS)]);
-    return { body, fan, under, frying, breakfast, earned };
+    const [{ body, fan }, frying, breakfast, earned] = await Promise.all([computer(false), pan.glue(), egg.glue(), coin("bitcoin", RADIUS)]);
+    return { body, fan, frying, breakfast, earned };
   },
-  pose(stage, { body, fan, under, frying, breakfast, earned }, time) {
+  pose(stage, { body, fan, frying, breakfast, earned }, time) {
     const x = 0.15;
-    lay(under, [0, 0, 0]);
-    lay(body, [x, 0.36, 0]);
-    lay(fan, [x - 0.08, 0.73, 0.325], { lean: -time * 2.4 });
+    lay(body, [x, 0, 0]);
+    lay(fan, [x - 0.08, 0.37, 0.325], { lean: -time * 2.4 });
     const hop = Math.sin(clamp((time % EGG.every) / 0.55, 0, 1) * Math.PI);
-    const top = 0.36 + 1.27;
+    const top = 1.27;
     const shakes = Math.sin(time * 14) * 0.012 * (1 - hop);
-    lay(frying, [x + shakes, top, 0], { turn: -0.35, lean: -hop * 0.06 });
-    lay(breakfast, [x + shakes, top + 0.1 + hop * EGG.high, 0], { turn: -0.35 }, 1.05);
-    const cook: Person = { x: -0.58, y: 0, z: 0.2, size: 1.5, turn: 0.75, nods: -0.2 - hop * 0.08, arms: [{ out: 0.1, fore: 0.3 }, { out: 0.3, fore: 2.25 + hop * 0.12 }], color: COAT, wood: FACE };
+    lay(frying, [x + shakes, top, 0], { turn: 0.35, tilt: 0.12, lean: -hop * 0.06 }, 1.2);
+    lay(breakfast, [x + shakes, top + 0.125 + hop * EGG.high, 0.01], { turn: -0.35, tilt: 0.12 + hop * 0.5 }, 1.25);
+    const cook: Person = { x: -0.6, z: 0.2, size: 1.35, turn: 0.75, nods: -0.2 - hop * 0.08, arms: [{ out: 0.1, fore: 0.3 }, { out: 0.3, fore: 2.1 + hop * 0.12 }], color: COAT, wood: FACE };
     stage.person(cook);
     const age = (time % EVERY) - OUT;
     const flies = clamp(age / 0.4, 0, 1);
     const stands = springs(clamp((age - 0.4) / 0.5, 0, 1));
     earned.visible = age > 0;
-    lay(earned, [x + 0.26, 0.36 + 0.42 * (1 - flies ** 2) + (RADIUS + 0.02) * flies ** 2 + Math.sin(flies * Math.PI) * 0.12, 0.3 + flies * 0.12], { turn: (1 - flies) * 1.4, lean: (1 - stands) * 0.5 * flies }, smoothstep(-0.02, 0.1, age) * (1 - smoothstep(EVERY - OUT - 0.4, EVERY - OUT - 0.1, age)));
+    lay(earned, [x + 0.26, 0.42 * (1 - flies ** 2) + (RADIUS + 0.02) * flies ** 2 + Math.sin(flies * Math.PI) * 0.12, 0.3 + flies * 0.32], { turn: (1 - flies) * 1.4, lean: (1 - stands) * 0.5 * flies }, smoothstep(-0.02, 0.1, age) * (1 - smoothstep(EVERY - OUT - 0.4, EVERY - OUT - 0.1, age)));
   },
   sounds(audio, before, time) {
     if (comesRound(before, time, OUT + 0.4, EVERY)) audio.pop(1.5, 0.35);
@@ -82,32 +79,33 @@ export const friesEggs = scene({
 /** Three of them have moved into a shed. Whenever they try harder, the lamp in the house beside it goes dim. */
 export const noisyShed = scene({
   still: 1.4,
-  looksAt: 1.05,
+  looksAt: 1,
+  size: 1,
   make: async () => {
     const shed = new Workbench("shed full of computers").add("wood", put(board(1.32, 0.07, 0.8, 0.02), 0, 0.03, 0)).add("wood", put(board(1.32, 1.55, 0.06, 0.02), 0, 0.8, -0.38));
     for (const side of [-1, 1]) shed.add("wood", put(board(0.07, 1.5, 0.78, 0.02), side * 0.64, 0.78, 0)).add("felt", put(board(0.92, 0.08, 1, 0.03), side * 0.38, 1.76, 0.02, { lean: -side * 0.5 }), "#5fa3b8");
     shed.add("wood", put(board(1.24, 0.06, 0.62, 0.02), 0, 0.84, -0.05));
     // Its cable goes to the house.
-    const cable = new Workbench("cable from a shed").add("felt", cord([[-0.42, 1.52, 0.05], [0.05, 1.28, 0.22], [0.5, 1.62, 0.1]], 0.022, 20), "#4a3a6a");
+    const cable = new Workbench("cable from a shed").add("felt", cord([[0.3, 1.34, 0.05], [0.05, 1.1, 0.1], [-0.22, 1.36, -0.1]], 0.022, 20), "#4a3a6a");
     const [house, walls, line, one, two, three] = await Promise.all([yellowDoor(), shed.glue(), cable.glue(), computer(false), computer(false), computer(false)]);
     return { front: house.front, pane: house.window, leaf: house.door, walls, line, body0: one.body, body1: two.body, body2: three.body, fan0: one.fan, fan1: two.fan, fan2: three.fan };
   },
   pose(_stage, { front, pane, leaf, walls, line, ...rest }, time) {
     const tries = triesHard(time);
-    const [left, right] = [-0.42, 0.85];
-    const small = 0.74;
-    for (const part of [front, pane]) lay(part, [right, 0, -0.62], {}, small);
-    lay(leaf, [right + (HOUSE.door.x - HOUSE.door.wide / 2) * small, 0.06 * small, -0.62 + 0.35 * small], {}, small);
+    const [home, away] = [-0.55, 0.6];
+    const small = 0.76;
+    for (const part of [front, pane]) lay(part, [home, 0, -0.45], {}, small);
+    lay(leaf, [home + (HOUSE.door.x - HOUSE.door.wide / 2) * small, 0.06 * small, -0.45 + 0.35 * small], {}, small);
     shine(pane, 1.25 - tries * 1.15 - tries * Math.abs(Math.sin(time * 17)) * 0.1);
     pane.material.color.set("#ffd98a").multiplyScalar(1 - tries * 0.6);
-    lay(walls, [left, 0, 0.1]);
-    lay(line, [0.1, 0, 0], {});
+    lay(walls, [away, 0, 0.1], {}, 0.8);
+    lay(line, [0, 0, 0]);
     // The more they work, the more they shake.
-    for (const [i, [x, y]] of ([[-0.3, 0.07], [0.3, 0.07], [0, 0.88]] as const).entries()) {
+    for (const [i, [x, y]] of ([[-0.24, 0.05], [0.24, 0.05], [0, 0.69]] as const).entries()) {
       const shakes = Math.sin(time * 31 + i * 2) * 0.014 * tries;
-      const at = [left + x + shakes, y + Math.abs(shakes), 0.12] as const;
-      lay(rest[`body${i as 0 | 1 | 2}`], at, {}, 0.56);
-      lay(rest[`fan${i as 0 | 1 | 2}`], [at[0] - 0.08 * 0.56, at[1] + 0.37 * 0.56, at[2] + 0.325 * 0.56], { lean: -time * 2 - triedSoFar(time) * 14 }, 0.56);
+      const at = [away + x + shakes, y + Math.abs(shakes), 0.12] as const;
+      lay(rest[`body${i as 0 | 1 | 2}`], at, {}, 0.44);
+      lay(rest[`fan${i as 0 | 1 | 2}`], [at[0] - 0.08 * 0.44, at[1] + 0.37 * 0.44, at[2] + 0.325 * 0.44], { lean: -time * 2 - triedSoFar(time) * 14 }, 0.44);
     }
   },
   sounds(audio, before, time) {

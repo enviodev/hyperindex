@@ -23,7 +23,7 @@ export const oneSmallDoor = scene({
     }
     const shoes = new Workbench("shoes that were left");
     for (const [i, color] of LEFT.entries()) for (const foot of [-1, 1]) {
-      const [x, z, turn] = [-0.66 + (i % 3) * 0.56 + (i > 2 ? 0.14 : 0), 0.42 + Math.floor(i / 3) * 0.42, Math.PI + Math.sin(i * 5 + foot * 0.4) * 0.6];
+      const [x, z, turn] = [-0.3 + (i % 3) * 0.46 + (i > 2 ? 0.1 : 0), 0.42 + Math.floor(i / 3) * 0.42, Math.PI + Math.sin(i * 5 + foot * 0.4) * 0.6];
       const shoe = (geometry: ReturnType<typeof ball>) => geometry.translate(foot * 0.085, 0, 0).rotateY(turn).translate(x, 0, z);
       shoes.add("gloss", shoe(ball(0.09, 0, 0.045, 0.05, [0.75, 0.6, 1.35], 14)), color).add("felt", shoe(ball(0.06, 0, 0.095, -0.03, [0.85, 0.5, 0.9], 10)), "#4a3a6a").add("felt", shoe(put(board(0.12, 0.03, 0.25, 0.012), 0, 0.015, 0.04)), PAINT.cream);
     }
@@ -33,9 +33,9 @@ export const oneSmallDoor = scene({
   },
   pose(stage, { front, left, packed }, time) {
     lay(front, [0, 0, -0.6]);
-    lay(left, [0.04, 0, -0.45]);
-    const waits: Person = { x: 0.42, z: 0.75, size: 1.3, turn: -2.7, y: sway(time, 3.8) * 0.01, looks: 0.45 * Math.sin(time * 0.8), nods: 0.12, arms: [{ out: 0.02 }, { out: 0.02 }], color: COATS.teal, wood: HONEY_WOOD };
+    lay(left, [0.06, 0, -0.4], {}, 1.15);
+    const waits: Person = { x: -0.72, z: 0.55, size: 1.25, turn: 2.2, y: sway(time, 3.8) * 0.01, looks: 0.45 * Math.sin(time * 0.8), nods: 0.12, arms: [{ out: 0.02 }, { out: 0.02 }], color: COATS.teal, wood: HONEY_WOOD };
     stage.person(waits);
-    lay(packed, [-0.12, 0, 0.85], { turn: 0.3 }, 1.2);
+    lay(packed, [-0.62, 0, 1.05], { turn: 0.3 }, 1.2);
   },
 });
