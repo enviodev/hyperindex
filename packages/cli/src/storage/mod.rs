@@ -85,4 +85,5 @@ pub(crate) struct Resumed {
     /// The effects every run registered, and what their deliveries start
     /// from on these chains.
     pub effects: types::ResumedEffects,
+    pub left_running: Vec<crate::running_batch::RunningBatch>,
 }

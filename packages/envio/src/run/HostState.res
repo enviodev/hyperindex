@@ -120,8 +120,6 @@ type t = {
   // Invoked once when the indexer has finished: everything processed and
   // written. Whoever started the run decides what finishing means.
   onExit: unit => unit,
-  // Loads the handlers on another thread, on the main one.
-  startHandlerThread: (~threadIndex: int) => unit,
   // Set once on any fatal error, so a single failure quiesces the indexer.
   mutable isStopped: bool,
   // Whether a read effect's failed attempt in a handler's run is retried. Off
@@ -173,7 +171,6 @@ let make = (
   ~onError: ErrorHandling.t => unit,
   ~onExit,
   ~clock=Clock.real,
-  ~startHandlerThread=(~threadIndex as _) => indexer->Indexer.refuseHandlerThread,
   ~isMainThread=true,
   ~effectRetries=true,
   ~effectCallRecorder=?,
@@ -222,7 +219,6 @@ let make = (
     loadManager: LoadManager.make(),
     onError,
     onExit,
-    startHandlerThread,
     isStopped: false,
     effectRetries,
     effectCallRecorder,
@@ -250,7 +246,6 @@ let makeFromDbState = (
   ~sourceTiming=?,
   ~onError,
   ~onExit,
-  ~startHandlerThread=?,
   // Whether this thread starts the run, rather than hands itself to the run
   // the main thread starts.
   ~isMainThread=?,
@@ -316,7 +311,6 @@ let makeFromDbState = (
     ~resumedEffects=indexer->Indexer.resumedEffects,
     ~onError,
     ~onExit,
-    ~startHandlerThread?,
     ~isMainThread?,
     ~clock,
   )
@@ -420,7 +414,6 @@ let eachEntityTable = (
 }
 let effectState = (state: t) => state.effectState
 let committedFrontier = (state: t) => state.committedFrontier
-let startHandlerThread = (state: t, ~threadIndex) => state.startHandlerThread(~threadIndex)
 let writtenBlocks = (state: t) => state.writtenBlocks
 
 // RuntimeHost's answer to what the runtime asks.

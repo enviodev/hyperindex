@@ -63,6 +63,7 @@ mod process_end;
 mod process_resources;
 mod project_paths;
 mod registration_start_block;
+mod running_batch;
 mod scripts;
 mod service_health;
 mod sources;

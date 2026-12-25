@@ -41,11 +41,10 @@ use crate::engine::Engine;
 use crate::fetching::fetch_state::SeedRows;
 use crate::fetching::source_manager_js::{SourceTiming, timing};
 use crate::logger::{BoundLogger, Level, Logger};
+use crate::running_batch::RunningBatch;
 use crate::sources::testing::scripted_source::{ScriptedSource, scripted_sources_by_chain};
 use crate::storage::effect_cache::{CacheEvent, EffectCache};
-use crate::storage::types::{
-    Addresses, Frontier, ReorgCheckpoint, ResumedChain, ResumedEffects, Sequence,
-};
+use crate::storage::types::{Addresses, Frontier, ReorgCheckpoint, ResumedEffects, Sequence};
 use crate::storage::{AddChain, Holding, Initialize, Resumed};
 use handler_threads::HandlerThreads;
 use latest_start_block::HeadRetry;
@@ -98,7 +97,8 @@ pub(crate) struct ServeOptions {
 #[napi]
 pub struct Indexer {
     shared: Arc<SharedIndexer>,
-    /// The handler thread this handle is on: 0 for the main thread.
+    /// The handler thread this handle is on: 0 on the main thread, which is
+    /// the first one when it runs handlers.
     thread_index: usize,
 }
 
@@ -389,6 +389,8 @@ enum IndexerChains {
 struct ConfigChains {
     config: Arc<config::RunConfig>,
     progress: Vec<ChainProgress>,
+    /// What an earlier process was killed around.
+    left_running: Vec<RunningBatch>,
     /// The test indexer's chains, whose entities stay in JavaScript's memory.
     is_test_indexer: bool,
 }
@@ -516,6 +518,7 @@ impl Indexer {
                 ConfigChains {
                     config,
                     progress: chains,
+                    left_running: Vec::new(),
                     is_test_indexer: true,
                 },
                 vec![],
@@ -594,7 +597,7 @@ impl Indexer {
         match &self.chains {
             IndexerChains::Indexing(indexing) => {
                 let mut resumed = resumed_effects_output(&indexing.effects);
-                // The main thread sends what a run before left to send.
+                // The first thread sends what a run before left to send.
                 if self.thread_index > 0 {
                     resumed.pending.clear();
                     resumed.rollback_boundaries.clear();
@@ -780,11 +783,6 @@ impl Indexer {
         server: Option<Server>,
         display: Option<BoundLogger>,
     ) -> napi::Result<Indexer> {
-        let config_chains = |chains: Vec<ResumedChain>| ConfigChains {
-            config,
-            progress: chains.into_iter().map(ChainProgress::from).collect(),
-            is_test_indexer: false,
-        };
         let chains = match started {
             Started::Migrated => IndexerChains::None,
             Started::Indexing(resumed) => {
@@ -794,9 +792,15 @@ impl Indexer {
                     reorg_checkpoints,
                     caches,
                     effects,
+                    left_running,
                 } = *resumed;
                 IndexerChains::indexing(
-                    config_chains(chains),
+                    ConfigChains {
+                        config,
+                        progress: chains.into_iter().map(ChainProgress::from).collect(),
+                        left_running,
+                        is_test_indexer: false,
+                    },
                     caches.into_iter().map(stored_effect_cache).collect(),
                     effects,
                     StartingRows::new(addresses, reorg_checkpoints)?,
@@ -957,6 +961,7 @@ chains:
                 ConfigChains {
                     config,
                     progress: vec![],
+                    left_running: Vec::new(),
                     is_test_indexer: false,
                 },
                 vec![],

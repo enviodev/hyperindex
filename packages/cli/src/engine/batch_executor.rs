@@ -57,6 +57,18 @@ impl Engine {
     /// Hands the batch to JavaScript, waits for its handlers to run and
     /// takes what they staged.
     async fn ask_to_run(&self, run: &mut BatchRun) -> TaskResult<HandlersRan> {
+        if let Some(saved) = run.saved_as_running.take() {
+            // Without it, a kill takes more starts to find out about. What
+            // keeps storage from saving shows with the batch's write.
+            let stores = self.commit.stores.clone();
+            let _ = self
+                .on_runtime(async move {
+                    stores
+                        .replace_running_batches(&saved.ended_chain_ids, &saved.running)
+                        .await
+                })
+                .await;
+        }
         let held = run.take_items();
         let checkpoints = &run.batch.checkpoints;
         let to_run = BatchToRun {

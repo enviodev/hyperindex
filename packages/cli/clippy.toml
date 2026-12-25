@@ -2,6 +2,7 @@ allow-unwrap-in-tests = true
 allow-panic-in-tests = true
 allow-expect-in-tests = true
 disallowed-methods = [
+  { path = "napi::bindgen_prelude::Function::create_ref", reason = "keep it as a `js_thread::KeptFunction`: napi deletes its reference wherever it is dropped, also after Node freed the thread it is of, which corrupts memory" },
   { path = "tokio::time::sleep", reason = "sleep on the `clock::Clock` the source was given, so a test on virtual time sees and moves the timer" },
   { path = "tokio::time::sleep_until", reason = "sleep on the `clock::Clock` the source was given, so a test on virtual time sees and moves the timer" },
   { path = "tokio::time::timeout", reason = "race the work against a `clock::Clock` sleep, so a test on virtual time sees and moves the deadline" },

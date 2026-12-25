@@ -1,28 +1,31 @@
 import { isMainThread, threadId } from "node:worker_threads";
 import { createEffect, indexer, S } from "envio";
 
-// What goes wrong on the threads beside the main one.
+// What goes wrong on a worker thread.
 const failure = isMainThread ? undefined : process.env.TEST_WORKER_FAILURE;
+const isFirstWorker = threadId === 1;
 
-if (failure === "loading") {
+if (failure === "loading on a worker") {
+  process.chdir("..");
+}
+if (failure === "loading twice" && !isFirstWorker) {
   // Holds the thread open.
   setInterval(() => console.log("the thread that failed to load goes on"), 100);
-  throw new Error("this file loads on the main thread only");
+  throw new Error("this file loads once only");
 }
-if (failure === "waiting") {
-  // Asks again and again for a lock that the main thread never lets go.
+if (failure === "waiting" && !isFirstWorker) {
+  // Asks again and again for a lock that the first thread never lets go.
   setInterval(() => {}, 100);
   await new Promise(() => {});
 }
-if (failure === "after loading") {
-  // As a server does whose port the main thread already listens on.
+if (failure === "after loading" && !isFirstWorker) {
+  // As a server does whose port the first thread already listens on.
   setTimeout(() => {
     throw new Error("the port is taken");
   }, 100);
 }
 
-// Takes memory until there is none left, whichever thread it is on: at once, or
-// with reads in between.
+// Takes memory until there is none left: at once, or with reads in between.
 const [greedyChain, greedyBlock] = (process.env.TEST_GREEDY_BLOCK ?? "").split(":").map(Number);
 
 const takeAllMemory = async (betweenSteps?: (step: number) => Promise<unknown>) => {
@@ -33,11 +36,9 @@ const takeAllMemory = async (betweenSteps?: (step: number) => Promise<unknown>) 
   }
 };
 
-const [waitingChain, waitingBlock] = (process.env.TEST_WAITS_FOR_HOLD_AT ?? "").split(":").map(Number);
-
-const isAnyChainOnHold = async () => {
-  const response = await fetch(`http://127.0.0.1:${process.env.ENVIO_INDEXER_PORT}/metrics`);
-  return /^envio_progress_on_hold\{.*\} 1$/m.test(await response.text());
+const takeAllMemoryInBuffers = () => {
+  const taken: Buffer[] = [];
+  for (;;) taken.push(Buffer.alloc(1_000_000, 1));
 };
 
 const megabytesPerBlock = Number(process.env.TEST_MEGABYTES_PER_BLOCK ?? 0);
@@ -70,13 +71,16 @@ indexer.onBlock({ name: "every block" }, async ({ block, context }) => {
         await context.BlockCount.get(`beside ${step}`);
       }
     })();
-    await takeAllMemory(
-      process.env.TEST_GREEDY_AT_ONCE ? undefined : (step) => context.BlockCount.get(`none ${step}`),
-    );
-  }
-  if (context.chain.id === waitingChain && block.number === waitingBlock) {
-    while (!(await isAnyChainOnHold())) {
-      await new Promise((resolve) => setTimeout(resolve, 50));
+    switch (process.env.TEST_GREEDY_HOW) {
+      case "at once":
+        await takeAllMemory();
+      case "in buffers":
+        takeAllMemoryInBuffers();
+      // As the kernel does to a process that takes more than its container has.
+      case "until the process is killed":
+        process.kill(process.pid, "SIGKILL");
+      default:
+        await takeAllMemory((step) => context.BlockCount.get(`none ${step}`));
     }
   }
   // Held at once by every block of a batch.

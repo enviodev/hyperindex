@@ -1591,8 +1591,6 @@ pub(super) struct CompiledChain {
     transactions: Vec<TransactionRegistrationEntry>,
 }
 
-/// Every chain's registrations, numbered: what the chain buffer matches and
-/// JavaScript dispatches by.
 /// What a chain's buffer matches, and what its fetch state queries.
 pub(crate) struct ChainInputs {
     pub(crate) handlers: ChainHandlers,
@@ -1601,7 +1599,10 @@ pub(crate) struct ChainInputs {
     pub(crate) transactions: Vec<TransactionRegistration>,
 }
 
+/// Every chain's registrations, numbered: what the chain buffer matches and
+/// JavaScript dispatches by.
 #[napi]
+#[derive(Clone)]
 pub struct CompiledRegistrations {
     config: Arc<RunConfig>,
     pub(super) by_chain: Arc<BTreeMap<i64, CompiledChain>>,

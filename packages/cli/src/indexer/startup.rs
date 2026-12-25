@@ -470,6 +470,7 @@ mod tests {
                 reorg_checkpoints: vec![],
                 caches: vec![],
                 effects: Default::default(),
+                left_running: Vec::new(),
             })
         }
         async fn take_over_clickhouse(&self, _: Frontier) -> Result<()> {

@@ -8,6 +8,7 @@ pub(crate) const CHANGE_COLUMN: &str = "envio_change";
 pub(crate) const SET: &str = "SET";
 pub(crate) const DELETE: &str = "DELETE";
 pub(crate) const CHAINS_TABLE: &str = "envio_chains";
+
 pub(crate) const INFO_TABLE: &str = "envio_info";
 pub(crate) const CHECKPOINTS_TABLE: &str = "envio_checkpoints";
 

@@ -194,8 +194,8 @@ impl Indexing {
         ))
     }
 
-    /// The sample of each handler thread that still runs, the main thread's
-    /// first. None once the run has stopped.
+    /// The sample of each handler thread that still runs. None once the run
+    /// has stopped.
     async fn runtime_samples(&self) -> Option<Vec<(usize, RuntimeSample)>> {
         let answers = self.ask_hosts(true).await?;
         Some(
@@ -211,28 +211,24 @@ impl Indexing {
     /// runtime scrape asks for it. A thread that ended has no sample.
     async fn ask_hosts(&self, runtime: bool) -> Option<Vec<(HostCounters, Option<RuntimeSample>)>> {
         let hosts = self.engine.hosts();
-        let asked = hosts
-            .into_iter()
-            .enumerate()
-            .map(|(index, host)| async move {
-                let answer = host
-                    .ask(|request| HostRequest::ReportMetrics { request, runtime })
-                    .await;
-                match answer {
-                    Ok(HostAnswer::Metrics { counters, runtime }) => {
-                        host.keep_counters(&counters);
-                        Some((counters, runtime))
-                    }
-                    Ok(
-                        HostAnswer::Done
-                        | HostAnswer::BatchDone { .. }
-                        | HostAnswer::Registrations { .. },
-                    ) => None,
-                    // The main thread stops with the run.
-                    Err(Stopped) if index == 0 => None,
-                    Err(Stopped) => Some((host.last_counters(), None)),
+        let asked = hosts.into_iter().map(|host| async move {
+            let answer = host
+                .ask(|request| HostRequest::ReportMetrics { request, runtime })
+                .await;
+            match answer {
+                Ok(HostAnswer::Metrics { counters, runtime }) => {
+                    host.keep_counters(&counters);
+                    Some((counters, runtime))
                 }
-            });
+                Ok(
+                    HostAnswer::Done
+                    | HostAnswer::BatchDone { .. }
+                    | HostAnswer::Registrations { .. },
+                ) => None,
+                Err(Stopped) if self.engine.main_host().has_stopped() => None,
+                Err(Stopped) => Some((host.last_counters(), None)),
+            }
+        });
         futures_util::future::join_all(asked)
             .await
             .into_iter()

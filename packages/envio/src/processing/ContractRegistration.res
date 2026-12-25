@@ -33,7 +33,6 @@ let runOrThrow = async (items: array<Internal.item>, ~runtime, ~chainLogger) => 
     }
     let scope = RunScope.ContractRegister(run)
     switch await RunScope.enter(scope, invokeContractRegister, runtime, item) {
-    | exception exn if RunScope.areHandlersAbandoned() => throw(exn)
     | exception exn =>
       scope->RunScope.resolve
       exn->ErrorHandling.mkLogAndRaise(

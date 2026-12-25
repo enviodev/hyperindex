@@ -19,6 +19,7 @@ use super::write::CommittedBatch;
 use crate::chain_buffer::HeldItems;
 use crate::js_number::u64_to_js;
 use crate::logger::Level;
+use crate::running_batch::RunningBatch;
 use crate::sources::simulate::undelivered_message;
 
 const NO_EVENTS_MESSAGE: &str =
@@ -58,6 +59,11 @@ pub(crate) struct HandlerThread {
     /// The first block of what was cut off as it ran out of memory, by chain
     /// index.
     pub(crate) lost_work: BTreeMap<usize, i64>,
+    /// Its last batch is saved as running before it is handed over, which one
+    /// that isn't would overtake.
+    pub(crate) saves_batch_first: bool,
+    /// The chains whose `RunningBatch` is of this thread.
+    pub(crate) saved_running_chain_ids: Vec<i64>,
     /// Whether it goes on.
     pub(crate) lifetime: Lifetime,
 }
@@ -103,6 +109,8 @@ impl HandlerThread {
             started_ms: now_ms,
             is_repeating_rollback: false,
             lost_work: BTreeMap::new(),
+            saves_batch_first: false,
+            saved_running_chain_ids: Vec::new(),
             lifetime: Lifetime::Running,
         }
     }
@@ -151,6 +159,14 @@ pub(crate) struct BatchRun {
     pub(crate) checkpoint_ids: Vec<i64>,
     /// Every chain is ready: what `context.chain` says.
     pub(crate) is_realtime: bool,
+    /// Saved before its handlers start. None once what runs has proven to fit.
+    pub(crate) saved_as_running: Option<SavedAsRunning>,
+}
+
+/// What a thread runs from now on, in place of what it ran before.
+pub(crate) struct SavedAsRunning {
+    pub(crate) ended_chain_ids: Vec<i64>,
+    pub(crate) running: Vec<RunningBatch>,
 }
 
 impl BatchRun {
@@ -185,6 +201,7 @@ impl BatchRun {
             diff_checkpoints,
             checkpoint_ids,
             is_realtime: _,
+            saved_as_running: _,
         } = self;
         let checkpoints = &mut batch.checkpoints;
         let commit = BatchCommit {
@@ -330,7 +347,8 @@ impl IndexerState {
             0 => thread.processing_requested,
             // While what fits is being found out: which one didn't shows with
             // one at a time.
-            _ if self.runs_one_thing_at_a_time(thread_index)
+            _ if thread.saves_batch_first
+                || self.runs_one_thing_at_a_time(thread_index)
                 || self.batch_size(lent, thread_index) < lent.settings.batch_size =>
             {
                 false
@@ -595,7 +613,10 @@ impl IndexerState {
             }
         }
         let is_realtime = self.chains.iter().all(ChainState::is_ready);
-        self.handler_threads[thread_index].batches_in_javascript += 1;
+        let saved_as_running = self.save_as_running(lent, thread_index, &batch);
+        let thread = &mut self.handler_threads[thread_index];
+        thread.saves_batch_first = saved_as_running.is_some();
+        thread.batches_in_javascript += 1;
         self.tasks.push(Task::RunBatch(Box::new(BatchRun {
             thread_index,
             batch,
@@ -603,6 +624,7 @@ impl IndexerState {
             diff_checkpoints,
             checkpoint_ids,
             is_realtime,
+            saved_as_running,
         })));
         self.continue_handler_thread(lent, thread_index);
     }

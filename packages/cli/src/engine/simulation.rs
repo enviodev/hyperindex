@@ -47,6 +47,7 @@ use crate::fetching::source_manager::{BlockRangeFetchResponse, SourceManager, Ti
 use crate::fetching::tick::Action;
 use crate::logger::Logger;
 use crate::process_resources::ResourceUse;
+use crate::running_batch::RunningBatch;
 use crate::sources::data_source::{DataSource, SourceBug};
 use crate::sources::heights::feed::{HeightDone, HeightSource, HeightStream};
 use crate::sources::source::{BlockHashesAnswer, ItemsAnswer, ItemsQuery, SourceFor};
@@ -71,6 +72,8 @@ struct Setup {
     is_short_on_memory: bool,
     /// Every third block registers contracts.
     registers_contracts: bool,
+    /// As with the memory limit known.
+    saves_running_batches: bool,
     /// The handler runs on each block this many after the last, from the first
     /// on.
     blocks_per_item: u8,
@@ -107,6 +110,7 @@ fn setup_with_chains_moving_over_empty_blocks() -> impl Strategy<Value = Setup> 
                 runs_out_of_memory: false,
                 is_short_on_memory: false,
                 registers_contracts: false,
+                saves_running_batches: false,
                 blocks_per_item,
                 blocks_per_page,
                 handlers_are_slow: true,
@@ -162,6 +166,7 @@ fn any_setup() -> impl Strategy<Value = Setup> {
                 runs_out_of_memory,
                 is_short_on_memory,
                 registers_contracts,
+                saves_running_batches: is_short_on_memory,
                 blocks_per_item,
                 blocks_per_page,
                 handlers_are_slow: false,
@@ -781,6 +786,7 @@ impl Simulation {
                 target_buffer_size: 100.,
                 max_handler_threads,
                 can_move_chains: true,
+                saves_running_batches: setup.saves_running_batches,
             },
             blockchains: setup.heights.iter().copied().map(Blockchain::new).collect(),
             state: IndexerState::new(
@@ -897,7 +903,6 @@ impl Simulation {
             | Task::TellChainMoved { .. }
             | Task::StartHandlerThread { .. }
             | Task::EndHandlerThread { .. }
-            | Task::AbandonHandlers
             | Task::WakeAt { .. }
             | Task::RunContractRegister(_) => {}
         }
@@ -988,9 +993,7 @@ impl Simulation {
                 assert_eq!(thread_index, self.state.handler_threads.len());
                 Outstanding::StartHandlerThread
             }
-            Task::AbandonHandlers => return,
             Task::EndHandlerThread { thread_index } => {
-                assert_ne!(thread_index, 0, "the main thread ended before the run");
                 assert!(
                     !self
                         .outstanding
@@ -1068,6 +1071,12 @@ impl Simulation {
                 }
             }
             Task::RunBatch(run) => {
+                // It would overtake one that waits for its save.
+                self.assert_none_out("a batch", |task| {
+                    matches!(task, Outstanding::RunBatch(other)
+                        if other.thread_index == run.thread_index
+                            && other.saved_as_running.is_some())
+                });
                 self.start_run(&run);
                 Outstanding::RunBatch(run)
             }
@@ -1365,24 +1374,17 @@ impl Simulation {
         }
     }
 
-    /// The engine is asked first, whatever comes of the task: JavaScript cuts
-    /// off nothing on the main thread before the engine gives that one up,
-    /// which it doesn't with no thread to go on on.
+    /// The engine hears of it before any of the thread's requests ends.
     fn tell_out_of_memory_first(&mut self, task: usize) {
         let Some(thread_index) = thread_running(&self.outstanding[task]) else {
             return;
         };
-        let is_untold = |simulation: &Simulation| {
-            matches!(
-                simulation.state.handler_threads[thread_index].lifetime,
-                Lifetime::Running | Lifetime::GivingUpChains
-            )
-        };
-        if self.out_of_memory.contains(&thread_index) && is_untold(self) {
+        let is_untold = matches!(
+            self.state.handler_threads[thread_index].lifetime,
+            Lifetime::Running | Lifetime::GivingUpChains
+        );
+        if self.out_of_memory.contains(&thread_index) && is_untold {
             self.tell(Outcome::HandlerThreadOutOfMemory { thread_index });
-            if is_untold(self) {
-                self.out_of_memory.remove(&thread_index);
-            }
         }
     }
 
@@ -1761,6 +1763,7 @@ fn a_run_whose_write_fails_beside_its_last_batch_never_says_it_is_done() {
         runs_out_of_memory: true,
         is_short_on_memory: true,
         registers_contracts: false,
+        saves_running_batches: false,
         blocks_per_item: 1,
         blocks_per_page: 255,
         handlers_are_slow: false,
@@ -1801,6 +1804,7 @@ fn three_chains() -> Simulation {
         runs_out_of_memory: true,
         is_short_on_memory: true,
         registers_contracts: false,
+        saves_running_batches: false,
         blocks_per_item: 1,
         blocks_per_page: 255,
         handlers_are_slow: false,
@@ -1846,7 +1850,7 @@ fn a_backfill_takes_threads_while_chains_wait_and_goes_on_with_one_in_realtime()
 }
 
 #[test]
-fn a_chain_left_alone_goes_on_on_the_main_thread() {
+fn a_chain_left_alone_goes_on_with_one_thread() {
     let mut simulation = Simulation::new(Setup {
         heights: vec![40, 1000, 40],
         ..three_chains().setup
@@ -1854,8 +1858,8 @@ fn a_chain_left_alone_goes_on_on_the_main_thread() {
     simulation.step_until("two threads", |simulation| {
         simulation.lifetimes().len() == 2
     });
-    simulation.step_until("the end of the second one", |simulation| {
-        simulation.lifetimes()[1] == Lifetime::Ended
+    simulation.step_until("the end of one", |simulation| {
+        simulation.lifetimes().contains(&Lifetime::Ended)
     });
     let is_realtime = simulation.state.is_realtime();
     simulation.settle();
@@ -1977,7 +1981,7 @@ fn a_lone_thread_full_right_after_its_start_goes_on() {
     let mut simulation = three_chains();
     simulation.resources.memory = 0.75;
     simulation.state.handler_threads[0].heap_use = 0.8;
-    simulation.step_until("the main thread without chains", |simulation| {
+    simulation.step_until("the first thread without chains", |simulation| {
         simulation.lifetimes()[0] == Lifetime::Ended
     });
     simulation.state.handler_threads[1].heap_use = 0.9;
@@ -2009,10 +2013,11 @@ fn a_heap_that_may_still_grow_leaves_what_is_kept_as_it_is() {
 }
 
 #[test]
-fn a_main_thread_that_filled_its_heap_leaves_the_handlers_to_another() {
+fn a_first_thread_that_filled_its_heap_leaves_the_handlers_to_another() {
     let mut simulation = three_chains();
+    simulation.resources.memory = 0.75;
     simulation.state.handler_threads[0].heap_use = 0.8;
-    simulation.step_until("the main thread without chains", |simulation| {
+    simulation.step_until("the first thread without chains", |simulation| {
         simulation.lifetimes()[0] == Lifetime::Ended
     });
     simulation.settle();
@@ -2030,8 +2035,9 @@ fn a_main_thread_that_filled_its_heap_leaves_the_handlers_to_another() {
 }
 
 #[test]
-fn a_full_main_thread_goes_on_when_handlers_load_on_no_other() {
+fn a_full_thread_goes_on_when_handlers_load_on_no_other() {
     let mut simulation = three_chains();
+    simulation.resources.memory = 0.75;
     simulation.state.handler_threads[0].heap_use = 0.8;
     simulation.settle_but(|task| matches!(task, Outstanding::StartHandlerThread));
     simulation
@@ -2126,7 +2132,7 @@ fn a_chain_doesnt_move_past_the_blocks_cut_off_as_its_thread_ran_out_of_memory()
         .filter(|&position| is_batch_of(&simulation.outstanding[position], 0))
         .collect();
     let [position, _] = batches[..] else {
-        panic!("the main thread has {} batches", batches.len());
+        panic!("the first thread has {} batches", batches.len());
     };
     let Outstanding::RunBatch(run) = &simulation.outstanding[position] else {
         unreachable!()
@@ -2272,6 +2278,7 @@ fn a_full_thread_still_registers_what_the_batch_that_writes_a_rollback_waits_for
     });
     simulation.settle();
     simulation.heap_use = 0.99;
+    simulation.resources.memory = 0.75;
     simulation.run(Event::Grow {
         chain: 0,
         blocks: 1,
@@ -2595,6 +2602,67 @@ fn a_rollback_that_never_fits_fails_the_run() {
 }
 
 // The thread may have been full of something else, or full before it got to it.
+// What had the process killed is among chain 2's blocks 1 to 20.
+#[test]
+fn after_a_kill_nothing_runs_beside_the_blocks_that_ran_then() {
+    let mut simulation = Simulation::new(Setup {
+        batch_size: 32,
+        saves_running_batches: true,
+        ..three_chains().setup
+    });
+    let left = |chain_id: i64, from_block: i64, to_block: i64| RunningBatch {
+        chain_id,
+        from_block,
+        to_block,
+        item_limit: 16,
+        starts_on_its_own: 1,
+    };
+    // What chain 3 ran then is written.
+    simulation.state.resume_with_small_batches(
+        &simulation.chains,
+        &simulation.settings,
+        vec![left(2, 1, 20), left(3, -5, -1)],
+    );
+    let item_limits: Vec<Option<u32>> = simulation
+        .state
+        .chains
+        .iter()
+        .map(|chain| chain.item_limit)
+        .collect();
+    let mut ran = Vec::new();
+    while simulation.state.chains[1].killed_around.is_some() {
+        for task in &simulation.outstanding {
+            if let Outstanding::RunBatch(run) = task
+                && let Some(saved) = &run.saved_as_running
+                && ran.last() != Some(&saved.running)
+            {
+                ran.push(saved.running.clone());
+            }
+        }
+        assert!(simulation.step(|_| false), "settled before the blocks");
+    }
+    let one_block_each = ran
+        .iter()
+        .filter(|running| running.iter().any(|batch| batch.chain_id == 2))
+        .all(|running| {
+            let [batch] = running.as_slice() else {
+                return false;
+            };
+            batch.from_block == batch.to_block
+        });
+    let threads = simulation.state.handler_threads.len();
+    simulation.settle();
+    assert_eq!(
+        (
+            item_limits,
+            one_block_each,
+            threads,
+            (0..3).map(|index| simulation.held(index).0).collect(),
+        ),
+        (vec![None, Some(1), None], true, 1, vec![40, 40, 40])
+    );
+}
+
 #[test]
 fn a_block_lost_on_its_own_once_gets_another_try() {
     let mut simulation = three_chains();
@@ -2617,9 +2685,11 @@ fn only_a_resumed_chain_starts_with_small_batches() {
     let mut simulation = Simulation::new(three_chains().setup);
     simulation.state.chains[1].num_events_processed = 1.;
     let batch_size = simulation.settings.batch_size;
-    simulation
-        .state
-        .resume_with_small_batches(&simulation.settings);
+    simulation.state.resume_with_small_batches(
+        &simulation.chains,
+        &simulation.settings,
+        Vec::new(),
+    );
     let item_limits: Vec<Option<u32>> = simulation
         .state
         .chains
@@ -2718,6 +2788,7 @@ fn around_a_depth_search(shared_sequence: bool, handler_threads: u8) -> (Vec<i64
         runs_out_of_memory: true,
         is_short_on_memory: true,
         registers_contracts: false,
+        saves_running_batches: false,
         blocks_per_item: 1,
         blocks_per_page: 255,
         handlers_are_slow: false,
@@ -2766,6 +2837,7 @@ fn a_rollback_waits_for_the_write_that_carries_the_chain_s_earlier_one() {
         runs_out_of_memory: true,
         is_short_on_memory: true,
         registers_contracts: false,
+        saves_running_batches: false,
         blocks_per_item: 1,
         blocks_per_page: 255,
         handlers_are_slow: false,
@@ -2823,6 +2895,7 @@ fn the_run_ends_once_its_last_write_lands_unless_a_reorg_was_found_meanwhile() {
             runs_out_of_memory: true,
             is_short_on_memory: true,
             registers_contracts: false,
+            saves_running_batches: false,
             blocks_per_item: 1,
             blocks_per_page: 255,
             handlers_are_slow: false,

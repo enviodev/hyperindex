@@ -9,7 +9,7 @@ use napi::bindgen_prelude::{BigInt, Function};
 use napi_derive::napi;
 
 use super::config::{Chain as ConfigChain, HostContract, StartupConfig};
-use super::handler_threads::chains_with_handlers;
+use super::handler_threads::{StartingThreads, chains_with_handlers};
 use super::readings::{Indexing, wall_clock_ms};
 use super::{ChainStartingRows, ConfigChains, Indexer, IndexerChains, StartingRows};
 use crate::address_store::{AddressStore, AddressStoreContract};
@@ -156,13 +156,14 @@ impl Indexer {
     /// Builds every chain from where it starts and starts fetching and
     /// processing. A chain fetches from the sources config.yaml names, or
     /// from a test's `scriptedSources` for it, in their place. Everything the
-    /// loops ask of this thread goes to `dispatch`.
+    /// loops ask of this thread goes to `dispatch`. With `registrations` it
+    /// runs handlers itself, and without them the threads attached before do.
     #[napi]
     pub fn start(
         &self,
         env: Env,
         source_timing: Option<SourceTiming>,
-        registrations: &CompiledRegistrations,
+        registrations: Option<&CompiledRegistrations>,
         chains: Vec<StartChain>,
         scripted_sources: Vec<&ScriptedSource>,
         logger: &Logger,
@@ -181,25 +182,25 @@ impl Indexer {
         let config = StartConfig::of(&indexing.chains, &chains);
         let source_timing = timing(source_timing);
         let clock = clock.clock();
-        let mut hosts = vec![
-            Host::new(
-                JsThread::of(env)?,
-                clock.clone(),
-                JsCallback::new(dispatch.create_ref()?),
-            )
-            .with_abandoned_flag(self.handler_threads.lock().abandoned_flag.take()),
-        ];
-        let mut chains = chains_with_handlers(chains, registrations)?;
-        let (max_handler_threads, can_move_chains, memory_limit_bytes) = {
-            let mut threads = self.handler_threads.lock();
-            hosts.extend(threads.take_before_start());
-            threads.registered = Some(registrations.by_chain.clone());
-            (
-                threads.most.max(hosts.len()),
-                threads.can_move_chains,
-                threads.memory_limit_bytes,
-            )
-        };
+        let main_host = Arc::new(Host::new(
+            JsThread::of(env)?,
+            clock.clone(),
+            JsCallback::new(env, &dispatch)?,
+        ));
+        let runs_handlers = registrations.is_some();
+        let StartingThreads {
+            hosts: other_hosts,
+            registrations,
+            max_handler_threads,
+            can_move_chains,
+            memory_limit_bytes,
+        } = self.handler_threads.lock().take_starting(registrations)?;
+        let hosts: Vec<Arc<Host>> = runs_handlers
+            .then(|| main_host.clone())
+            .into_iter()
+            .chain(other_hosts)
+            .collect();
+        let mut chains = chains_with_handlers(chains, &registrations)?;
         // Config order: what a scrape and the display list them in.
         chains.sort_by_key(|(chain, _)| {
             progress
@@ -290,12 +291,15 @@ impl Indexer {
                 keep_process_alive,
                 exit_after_first_event_block: config.exit_after_first_event_block,
                 target_buffer_size: config.target_buffer_size,
-                max_handler_threads,
+                max_handler_threads: max_handler_threads.max(hosts.len()),
                 can_move_chains,
+                saves_running_batches: memory_limit_bytes > 0.,
             },
             logger: logger.bind(Vec::new()),
             clock: clock.clone(),
             resources: ProcessResources::new(memory_limit_bytes),
+            left_running: indexing.chains.left_running.clone(),
+            main_host,
             hosts,
             commit: CommitSettings {
                 stores,
@@ -323,6 +327,15 @@ impl Indexer {
                 engine.abandon_tasks();
             }
         })?;
+        // A kill, or running out of memory with the main thread, ends the
+        // process without it.
+        let ending = Arc::downgrade(&engine);
+        crate::process_end::finish_with(env, move |_| {
+            if let Some(engine) = ending.upgrade() {
+                engine.end_running_batches();
+            }
+            Ok(())
+        })?;
         if indexing.engine.set(engine.clone()).is_err() {
             return Err(napi::Error::from_reason("The indexer has already started."));
         }
@@ -335,7 +348,9 @@ impl Indexer {
             max_batch_size: config.batch_size,
             target_buffer_size: config.target_buffer_size,
         });
-        self.guard_main_heap(logger);
+        if runs_handlers {
+            self.guard_main_heap(logger);
+        }
         engine.start();
         // Once the run's readings have started: the display draws its first
         // frame from them at once.

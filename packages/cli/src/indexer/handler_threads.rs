@@ -1,8 +1,10 @@
-//! The JavaScript threads that run one indexer's handlers: the main thread,
-//! which starts the run, and the Node worker threads the run asks for (the
-//! engine's `handler_threads.rs`). All of them are handles on the same indexer,
-//! so they share its engine, its storage and its connections; each keeps the
-//! in-memory entities of its own chains.
+//! The JavaScript threads that run one indexer's handlers: Node workers, which
+//! the main thread starts when the run asks for them (the engine's
+//! `handler_threads.rs`). Node can end a worker that runs out of memory, and
+//! not the main thread, so that one runs handlers only when they load on no
+//! worker, and in a test. All threads are handles on the same indexer, so they
+//! share its engine, its storage and its connections; each keeps the in-memory
+//! entities of its own chains.
 //!
 //! Only an indexer without a cross-chain entity runs on several: no handler
 //! can then read what another chain's handler wrote, so no order between
@@ -12,19 +14,19 @@ use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use napi::Env;
-use napi::bindgen_prelude::{Function, Int32Array};
+use napi::bindgen_prelude::Function;
 use napi_derive::napi;
 use parking_lot::Mutex;
 use serde_json::json;
 
 use super::config::RunConfigHandle;
-use super::registration::{ChainInputs, CompiledChain, CompiledRegistrations};
+use super::registration::{ChainInputs, CompiledRegistrations};
 use super::runtime::StartChain;
 use super::{Indexer, SharedIndexer};
 use crate::clock::ClockHandle;
 use crate::engine::commits::Sequence;
-use crate::engine::host::{AbandonedFlag, Host, HostRequest};
-use crate::heap_guard::{WhenFull, guard_heap};
+use crate::engine::host::{Host, HostRequest};
+use crate::heap_guard::{guard_main_thread, guard_worker};
 use crate::js_thread::{JsCallback, JsThread};
 use crate::logger::{Level, Logger};
 use crate::storage::types::Sequence as StoredSequence;
@@ -39,16 +41,6 @@ const HEAPS_PART: f64 = 0.75;
 
 const MAIN_THREAD_OUT_OF_MEMORY_MESSAGE: &str = "The handlers ran out of memory. Start the indexer again: it goes on after the last blocks it saved, with fewer of them at a time. If this repeats, keep less in entities, effect results and variables of the handler files, or give the indexer more memory.";
 
-/// What the main thread starts others by.
-#[napi(object, object_from_js = false)]
-pub struct HandlerThreadPlan {
-    /// How many to have from the start, the main one included. The run asks
-    /// for more itself.
-    pub count_at_start: u32,
-    /// What the heap of each further one may take.
-    pub heap_bytes: f64,
-}
-
 /// How many threads may run the handlers of `chain_count` chains: at most one
 /// per chain, and as many as the memory is for.
 fn most_threads(chain_count: usize, memory_bytes: f64) -> usize {
@@ -62,34 +54,40 @@ fn most_threads(chain_count: usize, memory_bytes: f64) -> usize {
 }
 
 /// What each of `thread_count` heaps may take to begin with: it grows past it
-/// while there is memory. A thread is there beside the main one's heap even
-/// when only one at a time runs handlers.
+/// while there is memory. One that replaces another is there beside it for a
+/// while, even when only one at a time runs handlers.
 fn heap_bytes(thread_count: usize, memory_bytes: f64) -> f64 {
     #[expect(clippy::cast_precision_loss, reason = "a handful of threads")]
     let heap_count = thread_count.max(2) as f64;
     HEAPS_PART * memory_bytes / heap_count
 }
 
-/// What the handler files registered on a thread, for every chain.
-type Registered = Arc<BTreeMap<i64, CompiledChain>>;
-
 /// The threads of one indexer.
 pub(super) struct HandlerThreads {
     /// Those ready before the run starts, which take them.
-    before_start: Vec<(usize, Host)>,
-    /// How many may run at once, the main one included.
+    before_start: Vec<(usize, Arc<Host>)>,
+    /// How many may run at once.
     pub most: usize,
     /// What the process may use. 0 when nothing limits it.
     pub memory_limit_bytes: f64,
     /// An effect saves deliveries, which the thread that ran the handler keeps
-    /// sending: the chains stay on the main thread.
+    /// sending: the chains stay on the first thread.
     pub sends_deliveries: bool,
+    /// Whether another thread can be started.
+    can_start: bool,
+    /// What the handler files registered on the first thread.
+    registered: Option<CompiledRegistrations>,
+}
+
+/// What the run starts with.
+pub(super) struct StartingThreads {
+    /// Of the threads other than the main one.
+    pub hosts: Vec<Arc<Host>>,
+    pub registrations: CompiledRegistrations,
+    pub max_handler_threads: usize,
     /// Whether chains can go on on another thread than the one they are on.
     pub can_move_chains: bool,
-    /// Taken by the start.
-    pub abandoned_flag: Option<AbandonedFlag>,
-    /// On the main thread, once the run has started.
-    pub registered: Option<Registered>,
+    pub memory_limit_bytes: f64,
 }
 
 impl HandlerThreads {
@@ -99,31 +97,45 @@ impl HandlerThreads {
             most: 1,
             memory_limit_bytes: 0.,
             sends_deliveries: false,
-            can_move_chains: false,
-            abandoned_flag: None,
+            can_start: false,
             registered: None,
         }
     }
 
-    pub(super) fn take_before_start(&mut self) -> Vec<Host> {
+    /// The threads ready before the run, which runs the handlers as the main
+    /// thread's `own` registrations number them, or else as the first one's.
+    pub(super) fn take_starting(
+        &mut self,
+        own: Option<&CompiledRegistrations>,
+    ) -> napi::Result<StartingThreads> {
+        let registrations = own
+            .cloned()
+            .or_else(|| self.registered.take())
+            .ok_or_else(|| napi::Error::from_reason("No thread has loaded the handlers."))?;
+        self.registered = Some(registrations.clone());
         let mut threads = std::mem::take(&mut self.before_start);
         threads.sort_by_key(|(thread_index, _)| *thread_index);
-        threads.into_iter().map(|(_, host)| host).collect()
+        Ok(StartingThreads {
+            hosts: threads.into_iter().map(|(_, host)| host).collect(),
+            registrations,
+            max_handler_threads: self.max_threads(),
+            can_move_chains: self.can_start && !self.sends_deliveries,
+            memory_limit_bytes: self.memory_limit_bytes,
+        })
+    }
+
+    fn max_threads(&self) -> usize {
+        if self.sends_deliveries { 1 } else { self.most }
     }
 }
 
 #[napi]
 impl Indexer {
-    /// Lets the run use more threads than the main one, within the memory the
-    /// process may use. `abandoned_flag` holds one number, 0 until the main
-    /// thread's handlers ran out of memory and are to stop. Called before the
-    /// start.
+    /// Lets the run use several threads, within the memory the process may
+    /// use, and returns how many bytes of heap each may take. Called before the
+    /// first one starts.
     #[napi]
-    pub fn allow_handler_threads(
-        &self,
-        memory_bytes: f64,
-        abandoned_flag: Int32Array,
-    ) -> napi::Result<HandlerThreadPlan> {
+    pub fn allow_handler_threads(&self, memory_bytes: f64) -> napi::Result<f64> {
         let config = &self.indexing()?.chains.config;
         let memory_bytes = config
             .settings
@@ -131,8 +143,7 @@ impl Indexer {
             .map_or(memory_bytes, |by_test| f64::from(by_test) * 1024. * 1024.);
         let chain_count = config.startup.chains.len();
         let mut threads = self.handler_threads.lock();
-        let can_split =
-            config.schema.sequence == StoredSequence::PerChain && !threads.sends_deliveries;
+        let can_split = config.schema.sequence == StoredSequence::PerChain;
         let by_test = config
             .settings
             .handler_threads
@@ -144,23 +155,34 @@ impl Indexer {
             None if config.startup.isolated => 1,
             None => most_threads(chain_count, memory_bytes),
         };
-        threads.can_move_chains = !threads.sends_deliveries;
-        threads.abandoned_flag = Some(AbandonedFlag::new(abandoned_flag));
+        threads.can_start = true;
         threads.memory_limit_bytes = memory_bytes;
-        // Several would drop to one as soon as they started.
-        let count_at_start = match by_test {
-            Some(_) if !self.is_realtime() => threads.most,
-            _ => 1,
-        };
         let heap_bytes = heap_bytes(threads.most, memory_bytes);
-        Ok(HandlerThreadPlan {
-            count_at_start: u32::try_from(count_at_start).unwrap_or(1),
+        Ok(match by_test {
             // A test forces more threads than the memory is for.
-            heap_bytes: match by_test {
-                Some(_) => heap_bytes.max(HEAPS_PART * MEMORY_PER_THREAD_BYTES),
-                None => heap_bytes,
-            },
+            Some(_) => heap_bytes.max(HEAPS_PART * MEMORY_PER_THREAD_BYTES),
+            None => heap_bytes,
         })
+    }
+
+    /// How many threads to have before the run starts, which asks for more
+    /// itself. Read once the first one has loaded the handlers.
+    #[napi]
+    pub fn handler_threads_at_start(&self) -> napi::Result<u32> {
+        let is_set_by_test = self
+            .indexing()?
+            .chains
+            .config
+            .settings
+            .handler_threads
+            .is_some();
+        // Several would drop to one as soon as a caught-up run started.
+        let count = if is_set_by_test && !self.is_realtime() {
+            self.handler_threads.lock().max_threads()
+        } else {
+            1
+        };
+        Ok(u32::try_from(count).unwrap_or(1))
     }
 
     /// Hands this thread, ready to run handlers, over to the run: `dispatch`
@@ -173,27 +195,31 @@ impl Indexer {
         dispatch: Function<HostRequest, ()>,
         clock: &ClockHandle,
     ) -> napi::Result<()> {
-        let host = Host::new(
+        let host = Arc::new(Host::new(
             JsThread::of(env)?,
             clock.clock(),
-            JsCallback::new(dispatch.create_ref()?),
-        );
-        let mut threads = self.handler_threads.lock();
-        let Some(registered) = &threads.registered else {
-            threads.before_start.push((self.thread_index, host));
-            drop(threads);
-            self.guard_worker_heap();
-            return Ok(());
-        };
-        // An item names its handler by where the main thread registered it.
-        if *registered != registrations.by_chain {
-            return Err(napi::Error::from_reason(
-                "the handler files registered other handlers than on the first thread. Register the same ones each time they load.",
-            ));
+            JsCallback::new(env, &dispatch)?,
+        ));
+        {
+            let mut threads = self.handler_threads.lock();
+            // An item names its handler by where the first thread registered it.
+            let registered = threads
+                .registered
+                .get_or_insert_with(|| registrations.clone());
+            if registered.by_chain != registrations.by_chain {
+                return Err(napi::Error::from_reason(
+                    "the handler files registered other handlers than on the first thread. Register the same ones each time they load.",
+                ));
+            }
         }
-        drop(threads);
-        self.guard_worker_heap();
-        self.engine()?.add_handler_thread(host);
+        self.guard_worker_heap(env)?;
+        match self.engine_if_started() {
+            Some(engine) => engine.add_handler_thread(host),
+            None => {
+                let mut threads = self.handler_threads.lock();
+                threads.before_start.push((self.thread_index, host));
+            }
+        }
         Ok(())
     }
 
@@ -205,7 +231,7 @@ impl Indexer {
             .is_some_and(|engine| engine.host(thread_index as usize).is_out_of_memory())
     }
 
-    /// Another thread the run asked for can't run handlers.
+    /// Another thread can't run handlers.
     #[napi]
     pub fn refuse_handler_thread(&self) {
         match self.engine_if_started() {
@@ -213,7 +239,7 @@ impl Indexer {
             None => {
                 let mut threads = self.handler_threads.lock();
                 threads.most = 1;
-                threads.before_start.clear();
+                threads.can_start = false;
             }
         }
     }
@@ -249,26 +275,22 @@ impl Indexer {
             // whose JavaScript has no memory to run in.
             unsafe { libc::_exit(1) }
         });
-        self.guard_heap(|give_up_handlers| WhenFull::MainThread {
-            abandon_handlers: give_up_handlers,
-            end_process,
-        });
-    }
-
-    fn guard_worker_heap(&self) {
-        self.guard_heap(WhenFull::EndThread);
-    }
-
-    fn guard_heap(&self, when_full: impl FnOnce(Box<dyn Fn()>) -> WhenFull) {
         let memory_bytes = self.handler_threads.lock().memory_limit_bytes;
         // A test's run has no limit to keep to.
+        if memory_bytes > 0. {
+            guard_main_thread(memory_bytes, end_process);
+        }
+    }
+
+    fn guard_worker_heap(&self, env: Env) -> napi::Result<()> {
+        let memory_bytes = self.handler_threads.lock().memory_limit_bytes;
         if memory_bytes == 0. {
-            return;
+            return Ok(());
         }
         // The indexer outlives its threads, and isn't to be kept by them.
         let shared = Arc::downgrade(&self.shared);
         let thread_index = self.thread_index;
-        let give_up_handlers = move || {
+        let before_end = Box::new(move || {
             let Some(shared) = shared.upgrade() else {
                 return;
             };
@@ -279,8 +301,8 @@ impl Indexer {
             if let Some(engine) = indexer.engine_if_started() {
                 engine.run_out_of_memory(thread_index);
             }
-        };
-        guard_heap(memory_bytes, when_full(Box::new(give_up_handlers)));
+        });
+        guard_worker(env, memory_bytes, before_end)
     }
 }
 

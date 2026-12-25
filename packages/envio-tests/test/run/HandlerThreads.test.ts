@@ -75,6 +75,14 @@ const freePort = (): Promise<number> =>
     });
   });
 
+// Has glibc, where Node runs on it, check its heap at every step, and end the
+// process once Rust code that outlives its thread wrote into freed memory.
+// Without it that goes unseen in most runs.
+const checksNativeMemory = {
+  LD_PRELOAD: "libc_malloc_debug.so.0",
+  GLIBC_TUNABLES: "glibc.malloc.check=3",
+};
+
 type Run = { exitCode: number | null; output: string };
 
 const start = (env: Record<string, string>, args: string[]) =>
@@ -86,7 +94,7 @@ const start = (env: Record<string, string>, args: string[]) =>
 
 const run = (env: Record<string, string>, args: string[]): Promise<Run> =>
   new Promise((resolve, reject) => {
-    const child = start(env, ["-r", ...args]);
+    const child = start(env, args);
     let output = "";
     child.stdout.on("data", (chunk) => (output += chunk));
     child.stderr.on("data", (chunk) => (output += chunk));
@@ -101,20 +109,35 @@ type Row = { chain: string; blocks: string; process: number; thread: number };
 // Runs the project on a schema of its own, and reads which thread ran how many
 // blocks of each chain, and how many blocks each chain counted itself.
 const runAndRead = async (env: Record<string, string>, args: string[] = []) => {
+  const { runs, ...read } = await runUntilNotKilledAndRead(env, args);
+  return { ...read, ...runs[0]! };
+};
+
+const wasKilled = ({ output }: Run) => output.endsWith("Ended by SIGKILL");
+const MOST_STARTS = 10;
+
+// Starts the project again each time the process is killed, as whoever runs the
+// container does.
+const runUntilNotKilledAndRead = async (env: Record<string, string>, args: string[] = []) => {
   const { server, url } = await startRpc();
   const port = await freePort();
   const pgSchema = TestPgSchema.make();
   const sql = TestPgSchema.client(undefined, undefined, undefined, undefined, undefined);
   try {
-    const { exitCode, output } = await run(
-      {
-        ENVIO_PG_SCHEMA: pgSchema,
-        ENVIO_TEST_RPC_URL: url,
-        ENVIO_INDEXER_PORT: `${port}`,
-        ...env,
-      },
-      args,
-    );
+    const runs: Run[] = [];
+    do {
+      runs.push(
+        await run(
+          {
+            ENVIO_PG_SCHEMA: pgSchema,
+            ENVIO_TEST_RPC_URL: url,
+            ENVIO_INDEXER_PORT: `${port}`,
+            ...env,
+          },
+          [...(runs.length === 0 ? ["-r"] : []), ...args],
+        ),
+      );
+    } while (wasKilled(runs.at(-1)!) && runs.length < MOST_STARTS);
     const counts: { chain: string | null; blocks: number }[] = await Sql.queryForTests(
       sql,
       // Null for a config with cross-chain entities, whose tables have no such
@@ -127,7 +150,7 @@ const runAndRead = async (env: Record<string, string>, args: string[] = []) => {
       `SELECT to_jsonb(block)->>'chainId' AS chain, COUNT(*)::text AS blocks, "process", "thread"
        FROM "${pgSchema}"."HandledBlock" AS block GROUP BY 1, 3, 4 ORDER BY 1;`,
     );
-    return { exitCode, output, rows, counts };
+    return { runs, rows, counts };
   } finally {
     await TestPgSchema.drop(sql, pgSchema);
     server.close();
@@ -193,38 +216,13 @@ describe("Handlers of chains that share no entity", () => {
     );
   });
 
-  it("go on on the main thread once memory runs out", async () => {
-    const { exitCode, rows, counts, output } = await runAndRead(
-      { ENVIO_DEV_HANDLER_THREADS: "2", ENVIO_DEV_MEMORY_LIMIT_MB: "50" },
-      ["--config", "config.busy.yaml"],
-    );
-    assert.equal(exitCode, 0, output);
-    const blocksOnMainThread = rows
-      .filter((row) => row.thread === 0)
-      .reduce((sum, row) => sum + Number(row.blocks), 0);
-    assert.deepEqual(
-      {
-        counts,
-        // One already handed over may still run on its thread.
-        mostRanOnMainThread: blocksOnMainThread > 9900,
-        saysWhy: /Memory is running out, so handlers go on with one thread less/.test(output),
-      },
-      {
-        counts: busyCounts,
-        mostRanOnMainThread: true,
-        saysWhy: true,
-      },
-      output,
-    );
-  });
-
-  // What the handlers keep takes more than the main thread's heap.
-  it("go on on another thread once the main one has no heap left for them", async () => {
+  // What the handlers keep takes more than a thread's heap.
+  it("go on on another thread once one has no memory left for them", async () => {
     const { exitCode, counts, output } = await runAndRead(
       {
         ENVIO_DEV_HANDLER_THREADS: "2",
+        ENVIO_DEV_MEMORY_LIMIT_MB: "600",
         TEST_KEEPS_EVERYTHING: "true",
-        NODE_OPTIONS: "--max-old-space-size=200",
       },
       ["--config", "config.busy.yaml"],
     );
@@ -233,9 +231,9 @@ describe("Handlers of chains that share no entity", () => {
       {
         counts,
         // Which one depends on whether the heap fills up between two batches
-        // or within one.
+        // or within one, or the process does before it.
         saysWhy:
-          /A thread running handlers has filled its memory|The handlers ran out of memory, so/.test(
+          /A thread running handlers has filled its memory|The handlers ran out of memory, so|Memory is running out, so handlers go on/.test(
             output,
           ),
       },
@@ -244,18 +242,18 @@ describe("Handlers of chains that share no entity", () => {
     );
   });
 
-  it("all run on the main thread, with a warning, when they only load there", async () => {
+  it("all run on one thread, with a warning, when they load only once", async () => {
     const { exitCode, rows, output } = await runAndRead({
       ENVIO_DEV_HANDLER_THREADS: "2",
-      TEST_WORKER_FAILURE: "loading",
+      TEST_WORKER_FAILURE: "loading twice",
     });
     assert.equal(exitCode, 0, output);
     assert.deepEqual(placement(rows), { chains: everyBlock, processes: 1, threads: 1 }, output);
-    assert.match(output, /handlers run on no more threads than now.*this file loads on the main thread only/s);
+    assert.match(output, /handlers run on no more threads than now.*this file loads once only/s);
     assert.doesNotMatch(output, /the thread that failed to load goes on/);
   });
 
-  it("all run on the main thread, with a warning, when they never finish loading on another", async () => {
+  it("all run on one thread, with a warning, when they never finish loading on another", async () => {
     const { exitCode, rows, output } = await runAndRead({
       ENVIO_DEV_HANDLER_THREADS: "2",
       TEST_WORKER_FAILURE: "waiting",
@@ -265,7 +263,7 @@ describe("Handlers of chains that share no entity", () => {
     assert.match(output, /handlers run on no more threads than now.*still loading after \d+ seconds/s);
   });
 
-  it("all run on the main thread, with a warning, when what the files start fails on another", async () => {
+  it("all run on one thread, with a warning, when what the files start fails on another", async () => {
     const { exitCode, rows, output } = await runAndRead({
       ENVIO_DEV_HANDLER_THREADS: "2",
       TEST_WORKER_FAILURE: "after loading",
@@ -276,7 +274,45 @@ describe("Handlers of chains that share no entity", () => {
   });
 });
 
-describe("A handler on a thread beside the main one", () => {
+describe("The main thread", () => {
+  const mainThreadRan = (rows: Row[]) => rows.some((row) => row.thread === 0);
+
+  it("runs no handler, even of a single chain", async () => {
+    const { exitCode, rows, output } = await runAndRead({}, ["--config", "config.greedy.yaml"]);
+    assert.deepEqual(
+      { exitCode, mainThreadRan: mainThreadRan(rows) },
+      { exitCode: 0, mainThreadRan: false },
+      output,
+    );
+  });
+
+  it("runs the handlers of files that load on no worker, with a warning", async () => {
+    const { exitCode, rows, output } = await runAndRead({
+      TEST_WORKER_FAILURE: "loading on a worker",
+    });
+    assert.deepEqual(
+      {
+        exitCode,
+        ...placement(rows),
+        mainThreadRan: mainThreadRan(rows),
+        saysWhy: /load on the main thread only.*process\.chdir\(\) is not supported in workers/s.test(
+          output,
+        ),
+      },
+      {
+        exitCode: 0,
+        chains: everyBlock,
+        processes: 1,
+        threads: 1,
+        mainThreadRan: true,
+        saysWhy: true,
+      },
+      output,
+    );
+  });
+});
+
+describe("A handler on a worker thread", () => {
   it("stops the indexer when it throws, saying where", async () => {
     const { exitCode, output } = await runAndRead({
       ENVIO_DEV_HANDLER_THREADS: "2",
@@ -324,10 +360,9 @@ describe("Handlers that need more memory than their thread may use", () => {
     const { exitCode, counts, output } = await runAndRead(
       {
         ...limits,
+        ...checksNativeMemory,
         ENVIO_DEV_HANDLER_THREADS: "2",
         TEST_GREEDY_BLOCK: "137:15",
-        // Keeps the run from having nothing else left.
-        TEST_WAITS_FOR_HOLD_AT: "10:4000",
       },
       ["--config", "config.busy.yaml"],
     );
@@ -335,7 +370,7 @@ describe("Handlers that need more memory than their thread may use", () => {
       {
         exitCode,
         counts,
-        namesBlock: /Block 15 needs more memory than there is.*other chains go on/.test(output),
+        namesBlock: /Block 15 needs more memory than there is/.test(output),
       },
       {
         exitCode: 1,
@@ -363,32 +398,71 @@ describe("Handlers that need more memory than their thread may use", () => {
   });
 });
 
-describe("Handlers that take all memory at once", () => {
-  it("end the process when on the main thread, and name the first block it may be", async () => {
-    const { exitCode, counts, output } = await runAndRead(
-      {
-        ENVIO_DEV_MEMORY_LIMIT_MB: "1024",
-        NODE_OPTIONS: "--max-old-space-size=200",
-        TEST_GREEDY_BLOCK: "1:15",
-        TEST_GREEDY_AT_ONCE: "yes",
-      },
-      ["--config", "config.greedy.yaml"],
+describe("Handlers that take all memory in one go", () => {
+  it.each(["at once", "in buffers"])(
+    "%s, stop only their chain, and name the block",
+    async (how) => {
+      const { exitCode, counts, output } = await runAndRead(
+        {
+          ...checksNativeMemory,
+          ENVIO_DEV_MEMORY_LIMIT_MB: "1024",
+          TEST_GREEDY_BLOCK: "137:15",
+          TEST_GREEDY_HOW: how,
+        },
+        ["--config", "config.busy.yaml"],
+      );
+      assert.deepEqual(
+        {
+          exitCode,
+          counts,
+          namesBlock: /Block 15 needs more memory than there is/.test(output),
+        },
+        {
+          exitCode: 1,
+          counts: [
+            { chain: "1", blocks: 20 },
+            { chain: "10", blocks: 5000 },
+            { chain: "137", blocks: 14 },
+          ],
+          namesBlock: true,
+        },
+        output,
+      );
+    },
+  );
+});
+
+describe("A block that has the process killed on every start", () => {
+  it("puts only its chain on hold after a few, and is named", async () => {
+    const { runs, counts } = await runUntilNotKilledAndRead(
+      { TEST_GREEDY_BLOCK: "137:15", TEST_GREEDY_HOW: "until the process is killed" },
+      ["--config", "config.busy.yaml"],
     );
+    const last = runs.at(-1)!;
     assert.deepEqual(
       {
-        exitCode,
+        starts: runs.length,
+        exitCode: last.exitCode,
         counts,
-        namesBlock: /"fromBlockByChain":\{"1":1\}/.test(output),
-        saysWhatNext: /ran out of memory\. Start the indexer again/.test(output),
+        namesBlock: /Chain 137: Block 15 ended the process each time it ran/.test(last.output),
       },
-      { exitCode: 1, counts: [], namesBlock: true, saysWhatNext: true },
-      output,
+      {
+        starts: 5,
+        exitCode: 1,
+        counts: [
+          { chain: "1", blocks: 20 },
+          { chain: "10", blocks: 5000 },
+          { chain: "137", blocks: 14 },
+        ],
+        namesBlock: true,
+      },
+      last.output,
     );
   });
 });
 
 describe("Handlers of chains that have all caught up", () => {
-  it("move to the main thread, and start on it after a restart", async () => {
+  it("run on one thread, and start on one after a restart", async () => {
     const { server, url, setHead } = await startRpc();
     const port = await freePort();
     const pgSchema = TestPgSchema.make();
@@ -409,11 +483,11 @@ describe("Handlers of chains that have all caught up", () => {
     // Which threads ran the blocks from one to another, and how many blocks
     // each chain ran.
     const handled = async (from: number, to: number) => {
-      const rows: { chain: string; blocks: string; mainThread: string; threads: string }[] =
+      const rows: { chain: string; blocks: string; firstThread: string; threads: string }[] =
         await Sql.queryForTests(
           sql,
           `SELECT "chainId"::text AS chain, COUNT(*)::text AS blocks,
-                  COUNT(*) FILTER (WHERE "thread" = 0)::text AS "mainThread",
+                  COUNT(*) FILTER (WHERE "thread" = 1)::text AS "firstThread",
                   COUNT(DISTINCT "thread")::text AS threads
            FROM "${pgSchema}"."HandledBlock" WHERE id::int BETWEEN ${from} AND ${to}
            GROUP BY 1 ORDER BY 1;`,
@@ -438,9 +512,9 @@ describe("Handlers of chains that have all caught up", () => {
         child.on("exit", () => resolve());
         child.kill("SIGINT");
       });
-    const allOnMainThread = [
-      { chain: "1", blocks: "10", mainThread: "10", threads: "1" },
-      { chain: "137", blocks: "10", mainThread: "10", threads: "1" },
+    const allOnFirstThread = [
+      { chain: "1", blocks: "10", firstThread: "10", threads: "1" },
+      { chain: "137", blocks: "10", firstThread: "10", threads: "1" },
     ];
     let child = startAtHead(["-r"]);
     try {
@@ -455,7 +529,7 @@ describe("Handlers of chains that have all caught up", () => {
       ).text();
       const metrics = await (await fetch(`http://127.0.0.1:${port}/metrics`)).text();
       const live = {
-        backfill: (await handled(9801, 10_000)).map((row) => row.mainThread),
+        backfill: (await handled(9801, 10_000)).map((row) => row.firstThread),
         head: await handled(10_001, 10_010),
         hasWorkerLabel: /worker="/.test(runtimeMetrics),
         // Of both threads, the one that ended included.
@@ -477,10 +551,10 @@ describe("Handlers of chains that have all caught up", () => {
         },
         {
           backfill: ["200", "0"],
-          head: allOnMainThread,
+          head: allOnFirstThread,
           hasWorkerLabel: false,
           effectCalls: 420,
-          afterRestart: allOnMainThread,
+          afterRestart: allOnFirstThread,
           startsThreads: false,
         },
         output,

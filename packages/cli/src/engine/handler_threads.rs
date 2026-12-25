@@ -1,10 +1,9 @@
 //! How many threads run handlers, and which chains each one runs.
 //!
-//! A run starts on the main thread. It gets another when chains wait for a
-//! thread while the machine has processor and memory to spare, and gives one up
-//! when memory runs out, when that thread's own heap does (a new one starts
-//! empty), and once every chain has caught up. The main thread is given up only
-//! for its own heap: it stays to start and end the run, without handlers.
+//! A run starts on one thread. It gets another when chains wait for a thread
+//! while the machine has processor and memory to spare, and gives one up when
+//! memory runs out, when that thread's own heap does (a new one starts empty),
+//! and once every chain has caught up.
 
 use serde_json::json;
 
@@ -42,8 +41,7 @@ const GIVE_UP_FROM_HEAP: f64 = 0.75;
 /// started for a while.
 const FILLED_UP_SOON_MS: f64 = 60_000.;
 /// Below this part of the memory, a heap at its limit gets a higher one
-/// (`heap_guard`), but for the main thread's: it keeps what the handlers left
-/// there, which a new thread needs room beside.
+/// (`heap_guard`).
 const FULL_HEAPS_GROW_BELOW_MEMORY: f64 = 0.7;
 /// The memory of a thread is free some time after it is told to end.
 const GIVE_UP_INTERVAL_MS: f64 = 1_000.;
@@ -89,13 +87,13 @@ fn percent(part: f64) -> i64 {
     percent
 }
 
-fn can_heap_grow(lent: &Lent, thread_index: usize) -> bool {
+fn can_heaps_grow(lent: &Lent) -> bool {
     let ResourceUse {
         memory,
         heap_growth,
         ..
     } = lent.resources;
-    thread_index > 0 && memory < FULL_HEAPS_GROW_BELOW_MEMORY && memory + heap_growth < FULL_MEMORY
+    memory < FULL_HEAPS_GROW_BELOW_MEMORY && memory + heap_growth < FULL_MEMORY
 }
 
 impl HandlerThread {
@@ -117,11 +115,8 @@ impl IndexerState {
         let fullest_heap = self
             .handler_threads
             .iter()
-            .enumerate()
-            .filter(|(index, thread)| {
-                thread.lifetime != Lifetime::Ended && !can_heap_grow(lent, *index)
-            })
-            .map(|(_, thread)| thread.heap_use)
+            .filter(|thread| thread.lifetime != Lifetime::Ended && !can_heaps_grow(lent))
+            .map(|thread| thread.heap_use)
             .fold(0., f64::max);
         self.thread_plan.memory_use = lent.resources.memory.max(fullest_heap);
         if self.stopped || self.run_step.is_some() {
@@ -207,6 +202,8 @@ impl IndexerState {
     fn is_another_thread_worth_starting(&self, lent: &Lent) -> bool {
         let plan = &self.thread_plan;
         lent.now_ms >= plan.no_start_before_ms
+            // What had the process killed shows with one thing at a time.
+            && self.chains.iter().all(|chain| chain.killed_around.is_none())
             && self
                 .handler_threads
                 .iter()
@@ -349,7 +346,7 @@ impl IndexerState {
                         && index > 0
                         && lent.now_ms < thread.started_ms + FILLED_UP_SOON_MS;
                     thread.heap_use >= GIVE_UP_FROM_HEAP
-                        && !can_heap_grow(lent, index)
+                        && !can_heaps_grow(lent)
                         && !is_replacement_as_full
                 })
                 .map(|(_, thread)| thread)
@@ -369,19 +366,17 @@ impl IndexerState {
         if self.running_handler_threads() < 2 {
             return;
         }
-        // The main thread goes on after it gave up its chains, so that frees
-        // the least.
-        let further_threads = self.handler_threads[1..]
-            .iter_mut()
-            .filter(|thread| thread.is_running());
         let memory = lent.resources.memory;
         let gave_up_lately = self
             .thread_plan
             .last_given_up_ms
             .is_some_and(|at_ms| lent.now_ms < at_ms + GIVE_UP_INTERVAL_MS);
         if memory >= GIVE_UP_FROM_MEMORY && !gave_up_lately {
-            let Some(fullest) =
-                further_threads.max_by(|one, other| one.heap_use.total_cmp(&other.heap_use))
+            let Some(fullest) = self
+                .handler_threads
+                .iter_mut()
+                .filter(|thread| thread.is_running())
+                .max_by(|one, other| one.heap_use.total_cmp(&other.heap_use))
             else {
                 return;
             };
@@ -400,15 +395,12 @@ impl IndexerState {
                 && !thread.is_busy
                 && lent.now_ms >= thread.busy_or_idle_since_ms + GIVE_UP_AFTER_IDLE_MS
         };
-        if let Some(idle_index) = self.handler_threads.iter().position(is_idle_for_long)
-            // An idle main thread takes over what another one still has.
-            && let Some(unneeded) = self
-                .handler_threads
-                .iter_mut()
-                .skip(idle_index.max(1))
-                .find(|thread| thread.is_running())
+        if let Some(idle) = self
+            .handler_threads
+            .iter_mut()
+            .find(|thread| is_idle_for_long(thread))
         {
-            unneeded.lifetime = Lifetime::GivingUpChains;
+            idle.lifetime = Lifetime::GivingUpChains;
         }
     }
 
@@ -506,9 +498,8 @@ impl IndexerState {
         if let Some(rollback) = rollback {
             self.repeat_rollback(to_thread_index, rollback);
         }
-        // The process ends with the main one, and one out of memory is stopped
-        // already.
-        if from_thread_index > 0 && !is_out_of_memory {
+        // One out of memory is stopped already.
+        if !is_out_of_memory {
             self.tasks.push(Task::EndHandlerThread {
                 thread_index: from_thread_index,
             });

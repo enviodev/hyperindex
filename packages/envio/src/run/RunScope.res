@@ -63,24 +63,6 @@ type storage
 // Before that, using it at all makes every `await` in the process slower.
 let storage = makeStorage()
 
-// 1 once the main thread's handlers ran out of memory and the run gave their
-// blocks to another thread, which Rust writes. No handler starts from then on,
-// and one that runs ends at its next use of `context`, which frees what it holds.
-let abandonedFlag = Int32Array.fromLength(1)
-let areHandlersAbandoned = () => abandonedFlag->TypedArray.get(0) === Some(1)
-let abandonedMessage = "Not a real error. The indexer ran out of memory, so Envio ended this handler's run, and runs the handler again on another thread. Do not rely on catching this: `context` no longer works in the ended run."
-let throwIfAbandoned = () =>
-  if areHandlersAbandoned() {
-    JsError.throwWithMessage(abandonedMessage)
-  }
-// A handler that starts several calls and awaits them one by one leaves the
-// others rejected with nobody to catch them.
-let isAbandonedError = (thrown: 'thrown) =>
-  switch thrown->JsExn.anyToExnInternal {
-  | JsExn(error) => error->JsExn.message === Some(abandonedMessage)
-  | _ => false
-  }
-
 let handlerChainId = (run: handlerRun) =>
   switch run.subject {
   | Item(item) => item->Internal.getItemChainId
@@ -119,10 +101,8 @@ let resolve = scope =>
 // run; code that throws before its first await throws here, so the await must
 // enclose the call. `f` takes its arguments rather than closing over them, so a
 // caller passes a function made once instead of one per run.
-let enter = (scope, f: ('a, 'b) => promise<'r>, a: 'a, b: 'b) => {
-  throwIfAbandoned()
+let enter = (scope, f: ('a, 'b) => promise<'r>, a: 'a, b: 'b) =>
   storage->runInStorage2(scope, f, a, b)
-}
 
 let throwResolved = (~prop, ~runName, ~logger) =>
   Utils.Error.make(
@@ -137,8 +117,7 @@ let throwOutside = (~prop) =>
 // The handler run a `context.${prop}` call belongs to. Work a run started
 // without awaiting it is caught here once the run has resolved; a preload
 // run's context stays usable, since its writes are no-ops anyway.
-let currentHandlerRunOrThrow = (~prop) => {
-  throwIfAbandoned()
+let currentHandlerRunOrThrow = (~prop) =>
   switch storage->getStore->Nullable.toOption {
   | Some(Handler(run)) =>
     if run.isAborted {
@@ -150,10 +129,8 @@ let currentHandlerRunOrThrow = (~prop) => {
     run
   | Some(ContractRegister(_) | Effect(_) | Delivery(_)) | None => throwOutside(~prop)
   }
-}
 
-let currentContractRegisterRunOrThrow = (~prop) => {
-  throwIfAbandoned()
+let currentContractRegisterRunOrThrow = (~prop) =>
   switch storage->getStore->Nullable.toOption {
   | Some(ContractRegister(run)) =>
     if run.isResolved {
@@ -162,7 +139,6 @@ let currentContractRegisterRunOrThrow = (~prop) => {
     run
   | Some(Handler(_) | Effect(_) | Delivery(_)) | None => throwOutside(~prop)
   }
-}
 
 // The logger a `console` line goes through: the scope's, or `root` outside any.
 // `None` drops the line. A preload run is silent only until it resolves: work

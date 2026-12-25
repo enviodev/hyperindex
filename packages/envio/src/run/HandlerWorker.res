@@ -1,14 +1,19 @@
-// Where a handler thread other than the main one starts: a Node worker that
-// runs the handlers of the chains it is given (`HandlerThreads.res`).
+// Where a handler thread starts: a Node worker that runs the handlers of the
+// chains it is given (`HandlerThreads.res`).
 
 // What the main thread starts it with.
-type workerData = {runId: int, autoLoadFiles: array<string>, loadTimeoutMs: int}
+type workerData = {
+  runId: int,
+  autoLoadFiles: array<string>,
+  // Undefined for the first thread: no other holds what the files may wait for.
+  loadTimeoutMs?: int,
+}
 
 // Told to the main thread.
 @tag("kind")
 type message =
   // Its handlers are loaded and it is handed over to the run.
-  | Ready({})
+  | Ready({loadedInMs: float})
   // It can't run handlers. It stops after.
   | FailedToLoad({reason: string})
   // It has logged why it can't go on. It stops after.
@@ -25,10 +30,11 @@ type port
 @send external holdOpen: port => unit = "ref"
 
 // What a handler file starts without awaiting it, such as a server on a port the
-// main thread already listens on, fails a moment after the file has loaded.
+// first thread already listens on, fails a moment after the file has loaded.
 let failsSoonAfterLoadingMs = 500
 
-let run = async ({runId, autoLoadFiles, loadTimeoutMs}) => {
+let run = async ({runId, autoLoadFiles, ?loadTimeoutMs}) => {
+  let isFirst = loadTimeoutMs === None
   let shared = Core.getAddon()->Indexer.openSharedRun(runId)
   let logger = shared->Indexer.sharedLogger->Logger.flushedOnExit
   let isReady = ref(false)
@@ -51,27 +57,33 @@ let run = async ({runId, autoLoadFiles, loadTimeoutMs}) => {
       failToLoad(reason->HandlerLoader.failureMessage)
     }
   )
-  // A file can wait forever for what the main thread's copy of it holds, such
+  // A file can wait forever for what the first thread's copy of it holds, such
   // as a lock, and the run may wait for this thread.
-  let loadTimeout = setTimeout(
-    () =>
-      failToLoad(
-        `they were still loading after ${(loadTimeoutMs / 1000)
-            ->Int.toString} seconds. Look for an \`await\` outside of the handlers that waits for something only one thread can have, such as a lock or a port.`,
-      ),
-    loadTimeoutMs,
+  let loadTimeout = loadTimeoutMs->Option.map(loadTimeoutMs =>
+    setTimeout(
+      () =>
+        failToLoad(
+          `they were still loading after ${(loadTimeoutMs / 1000)
+              ->Int.toString} seconds. Look for an \`await\` outside of the handlers that waits for something only one thread can have, such as a lock or a port.`,
+        ),
+      loadTimeoutMs,
+    )
   )
   switch {
     HandlerLoading.prepare(~logger, shared->Indexer.sharedConfig)
     let indexer = shared->Indexer.sharedIndexer
+    let startedAt = Clock.real->Clock.readTimeRef
     let loaded = await HandlerLoading.load(
-      // The main thread has already reported what there is to say about them.
-      ~logger=logger->Logger.errorsOnly,
+      // The first thread has already reported what there is to say about them.
+      ~logger=isFirst ? logger : logger->Logger.errorsOnly,
       ~indexer,
       ~autoLoadFiles,
     )
-    clearTimeout(loadTimeout)
-    await Utils.delay(failsSoonAfterLoadingMs)
+    let loadedInMs = Clock.real->Clock.secondsSince(startedAt) *. 1000.
+    loadTimeout->Option.forEach(clearTimeout)
+    if !isFirst {
+      await Utils.delay(failsSoonAfterLoadingMs)
+    }
     loaded->HandlerLoading.start(
       ~logger,
       ~indexer,
@@ -86,11 +98,12 @@ let run = async ({runId, autoLoadFiles, loadTimeoutMs}) => {
         NodeJs.process->NodeJs.exitWithCode(Success)
       },
     )
+    loadedInMs
   } {
-  | () =>
+  | loadedInMs =>
     isReady := true
     parentPort->holdOpen
-    parentPort->postMessage(Ready({}))
+    parentPort->postMessage(Ready({loadedInMs: loadedInMs}))
   | exception exn => failToLoad(exn->HandlerLoader.failureMessage)
   }
 }

@@ -111,9 +111,6 @@ pub(crate) enum Task {
     StartHandlerThread { thread_index: usize },
     /// End a handler thread that has no chain left.
     EndHandlerThread { thread_index: usize },
-    /// Have the main thread stop what its handlers are doing, as they ran out
-    /// of memory. Any other thread ends by itself.
-    AbandonHandlers,
     /// Build a batch's items from the chains' buffers. Answered with
     /// `BatchBuilt`.
     BuildBatch {
@@ -252,6 +249,7 @@ impl IndexerState {
     pub(crate) fn handle(&mut self, lent: &Lent, outcome: Outcome) {
         match outcome {
             Outcome::Started => {
+                self.put_blocks_that_end_the_process_on_hold(lent);
                 self.plan_fetch(lent);
                 self.kick_processing(lent);
             }
@@ -363,6 +361,7 @@ pub(super) mod tests {
         ProcessingSettings {
             max_handler_threads: 1,
             can_move_chains: false,
+            saves_running_batches: false,
             batch_size: 5_000,
             should_rollback_on_reorg: true,
             keep_process_alive: false,
@@ -435,7 +434,6 @@ pub(super) mod tests {
                 Task::EndHandlerThread { thread_index } => {
                     format!("EndHandlerThread {thread_index}")
                 }
-                Task::AbandonHandlers => "AbandonHandlers".to_string(),
                 Task::BuildBatch { .. } => "BuildBatch".to_string(),
                 Task::RunBatch(_) => "RunBatch".to_string(),
                 Task::TellExit => "TellExit".to_string(),

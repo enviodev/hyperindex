@@ -9,7 +9,7 @@ use napi::bindgen_prelude::{FnArgs, Function, JsObjectValue, Object, Unknown};
 use napi_derive::napi;
 use std::cell::RefCell;
 
-use crate::js_thread::unless_ending;
+use crate::js_thread::{KeptFunction, unless_ending};
 
 /// The signals whose default action ends the process without an `exit`
 /// event.
@@ -60,8 +60,8 @@ thread_local! {
 /// that follows finishes.
 #[napi]
 pub(crate) fn finish_on_process_end(env: Env, finish: Function<(), ()>) -> napi::Result<()> {
-    let finish = finish.create_ref()?;
-    finish_with(env, move |env| finish.borrow_back(&env)?.call(()))
+    let finish = KeptFunction::new(env, &finish)?;
+    finish_with(env, move |env| finish.call(env, ()))
 }
 
 /// `finish_on_process_end` for what Rust finishes.

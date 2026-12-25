@@ -19,6 +19,7 @@ use super::tasks::{Lent, Tasks};
 use super::write::Writer;
 use crate::fetching::chain::{Chain, FetchCounters, ProcessingFacts};
 use crate::fetching::fetch_state::FetchState;
+use crate::running_batch::RunningBatch;
 use crate::storage::columnar::Arena;
 
 /// A commit as processing queues it.
@@ -293,6 +294,10 @@ pub(crate) struct ChainState {
     /// None for the usual size.
     pub(crate) item_limit: Option<u32>,
     pub(crate) has_run_out_of_memory: bool,
+    /// What an earlier process was killed around, until the chain is past it.
+    pub(crate) killed_around: Option<RunningBatch>,
+    /// This process saved a first batch of the chain (`RunningBatch`).
+    pub(crate) has_saved_running_batch: bool,
     /// The block that ran out of memory with no other beside it. The thread may
     /// have been full of something else, so it gets one more try on another.
     pub(crate) block_lost_on_its_own: Option<i64>,
@@ -331,6 +336,8 @@ impl ChainState {
             ready_at: start.ready_at,
             item_limit: None,
             has_run_out_of_memory: false,
+            killed_around: None,
+            has_saved_running_batch: false,
             block_lost_on_its_own: None,
             on_hold_at_block: None,
             reported_finished: false,

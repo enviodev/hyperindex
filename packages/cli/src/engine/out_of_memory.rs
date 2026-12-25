@@ -4,6 +4,11 @@
 //! items at a time. A chain whose block doesn't fit even on its own, twice, is
 //! put on hold while others have something left to index, and fails the run
 //! otherwise.
+//!
+//! What can't be cut off in time gets the process killed. The next one finds
+//! what ran then (`RunningBatch`), and goes through the same steps from start to
+//! start: fewer items at a time, one thread and one block at a time, and the
+//! chain on hold.
 
 use std::collections::BTreeMap;
 
@@ -12,10 +17,13 @@ use serde_json::json;
 use super::ProcessingSettings;
 use super::batch::Batch;
 use super::commits::Sequence;
-use super::process::{BatchRun, Lifetime};
-use super::state::{IndexerState, Phase, Reorg};
-use super::tasks::{Failure, Lent, Task};
+use super::process::{BatchRun, Lifetime, SavedAsRunning};
+use super::state::{ChainState, IndexerState, Phase, Reorg};
+use super::tasks::{Failure, Lent};
+use crate::fetching::chain::Chain;
+use crate::js_number::u64_to_js;
 use crate::logger::Level;
+use crate::running_batch::RunningBatch;
 
 /// A batch that didn't fit is cut to one of this many parts: each try costs as
 /// long as filling the memory takes.
@@ -31,21 +39,139 @@ const ROLLBACK_MESSAGE: &str = "The rows a reorg brings back need more memory th
 /// smaller parts, but the first thread may have been full of something else.
 const ROLLBACK_REPEATS: u32 = 2;
 
-fn block_message(block_number: i64) -> String {
-    format!(
-        "Block {block_number} needs more memory than there is, even with no other block beside it. Keep less in memory in the handlers that run on it, or give the indexer more memory, and start it again."
-    )
+/// How many processes have to end on a block, with nothing beside it: something
+/// else may have ended one.
+const STARTS_ON_ITS_OWN: i32 = 2;
+
+fn block_message(chain_state: &ChainState, block_number: i64) -> String {
+    if chain_state.has_ended_the_process() {
+        format!(
+            "Block {block_number} ended the process each time it ran, even with no other block beside it. Most likely its handlers need more memory than there is: keep less in memory in them, or give the indexer more memory, and start it again."
+        )
+    } else {
+        format!(
+            "Block {block_number} needs more memory than there is, even with no other block beside it. Keep less in memory in the handlers that run on it, or give the indexer more memory, and start it again."
+        )
+    }
+}
+
+impl ChainState {
+    fn has_ended_the_process(&self) -> bool {
+        self.killed_around.as_ref().is_some_and(|killed| {
+            killed.item_limit == 1 && killed.starts_on_its_own >= STARTS_ON_ITS_OWN
+        })
+    }
 }
 
 impl IndexerState {
     /// The process may have ended on the very blocks a resumed chain goes on
     /// with, so it doesn't meet them all at once again. The usual size is a few
     /// batches away.
-    pub(super) fn resume_with_small_batches(&mut self, settings: &ProcessingSettings) {
+    pub(super) fn resume_with_small_batches(
+        &mut self,
+        chains: &[Chain],
+        settings: &ProcessingSettings,
+        left_running: Vec<RunningBatch>,
+    ) {
         let resumed = self.chains.iter_mut();
         for chain_state in resumed.filter(|chain| chain.num_events_processed > 0.) {
             chain_state.item_limit = Some((settings.batch_size / SMALLER_BY).max(1));
         }
+        for killed in left_running {
+            let killed_chain = self
+                .chains
+                .iter_mut()
+                .zip(chains)
+                .find(|(_, chain)| u64_to_js(chain.config.chain_id) == killed.chain_id);
+            if let Some((chain_state, _)) = killed_chain
+                // It was written before the process ended.
+                && chain_state.committed_progress_block_number < killed.to_block
+            {
+                let size = u32::try_from(killed.item_limit).unwrap_or(settings.batch_size);
+                chain_state.item_limit = Some((size.min(settings.batch_size) / SMALLER_BY).max(1));
+                chain_state.killed_around = Some(killed);
+            }
+        }
+    }
+
+    pub(super) fn put_blocks_that_end_the_process_on_hold(&mut self, lent: &Lent) {
+        for chain_index in 0..self.chains.len() {
+            let chain_state = &self.chains[chain_index];
+            if let Some(killed) = &chain_state.killed_around
+                && chain_state.has_ended_the_process()
+            {
+                self.give_up_block(lent, chain_index, killed.from_block);
+            }
+        }
+    }
+
+    /// What the thread is to save before it runs the batch: each chain's first,
+    /// and those that may be what has the process killed. The rest go without,
+    /// as a save takes a trip to storage.
+    pub(super) fn save_as_running(
+        &mut self,
+        lent: &Lent,
+        thread_index: usize,
+        batch: &Batch,
+    ) -> Option<SavedAsRunning> {
+        if !lent.settings.saves_running_batches {
+            return None;
+        }
+        let is_looking_for_a_block = self
+            .chains
+            .iter()
+            .any(|chain| chain.killed_around.is_some());
+        let is_worth_saving = batch.chains.iter().any(|chain_items| {
+            lent.chain_index(chain_items.chain_id)
+                .is_some_and(|chain_index| {
+                    let chain_state = &self.chains[chain_index];
+                    chain_state.item_limit.is_some() || !chain_state.has_saved_running_batch
+                })
+        });
+        if !is_looking_for_a_block && !is_worth_saving {
+            return None;
+        }
+        let mut running = Vec::with_capacity(batch.chains.len());
+        for chain_items in &batch.chains {
+            let (Some(chain_index), Some(first), Some(last)) = (
+                lent.chain_index(chain_items.chain_id),
+                chain_items.items.meta.first(),
+                chain_items.items.meta.last(),
+            ) else {
+                continue;
+            };
+            let chain_state = &mut self.chains[chain_index];
+            chain_state.has_saved_running_batch = true;
+            let from_block = u64_to_js(first.block_number);
+            let to_block = u64_to_js(last.block_number);
+            let starts_before = chain_state
+                .killed_around
+                .as_ref()
+                .filter(|killed| {
+                    killed.item_limit == 1
+                        && (killed.from_block, killed.to_block) == (from_block, to_block)
+                })
+                .map_or(0, |killed| killed.starts_on_its_own);
+            running.push(RunningBatch {
+                chain_id: u64_to_js(chain_items.chain_id),
+                from_block,
+                to_block,
+                item_limit: chain_state
+                    .item_limit
+                    .unwrap_or(lent.settings.batch_size)
+                    .into(),
+                starts_on_its_own: starts_before + 1,
+            });
+        }
+        let thread = &mut self.handler_threads[thread_index];
+        let chain_ids: Vec<i64> = running.iter().map(|batch| batch.chain_id).collect();
+        let mut ended_chain_ids =
+            std::mem::replace(&mut thread.saved_running_chain_ids, chain_ids.clone());
+        ended_chain_ids.retain(|chain_id| !chain_ids.contains(chain_id));
+        Some(SavedAsRunning {
+            ended_chain_ids,
+            running,
+        })
     }
 
     /// Asked by whichever of its unanswered requests, or the thread itself,
@@ -59,10 +185,7 @@ impl IndexerState {
             Lifetime::Running | Lifetime::GivingUpChains
         ) {
             if !self.can_go_on_without(lent, thread_index) {
-                // The main thread's heap grows on while there is memory.
-                if thread_index > 0 {
-                    self.fail(lent, Failure::new(CANNOT_MOVE_MESSAGE, None));
-                }
+                self.fail(lent, Failure::new(CANNOT_MOVE_MESSAGE, None));
                 return;
             }
             let thread = &mut self.handler_threads[thread_index];
@@ -74,9 +197,6 @@ impl IndexerState {
                     self.fail(lent, Failure::new(ROLLBACK_MESSAGE, None));
                     return;
                 }
-            }
-            if thread_index == 0 {
-                self.tasks.push(Task::AbandonHandlers);
             }
             self.end_storage_wait(thread_index, lent.now_ms);
             let thread = &mut self.handler_threads[thread_index];
@@ -205,6 +325,12 @@ impl IndexerState {
             let chain_state = &mut self.chains[chain_index];
             let is_cautious = chain_state.has_run_out_of_memory;
             chain_state.block_lost_on_its_own = None;
+            if let Some(killed) = &chain_state.killed_around {
+                if after.progress_block_number < killed.to_block {
+                    continue;
+                }
+                chain_state.killed_around = None;
+            }
             chain_state.item_limit = chain_state
                 .item_limit
                 .map(|size| {
@@ -236,7 +362,7 @@ impl IndexerState {
             Level::ERROR,
             &format!(
                 "{} This chain is on hold, and the other chains go on without it.",
-                block_message(block_number)
+                block_message(&self.chains[chain_index], block_number)
             ),
             &json!({}),
         );
@@ -251,7 +377,7 @@ impl IndexerState {
                 format!(
                     "Chain {}: {}",
                     lent.chains[chain_index].config.chain_id,
-                    block_message(block_number)
+                    block_message(&self.chains[chain_index], block_number)
                 ),
                 None,
             ),

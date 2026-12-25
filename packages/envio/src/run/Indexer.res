@@ -17,16 +17,14 @@ external inMemoryNative: (
 
 // --- The JavaScript threads its handlers run on (`cli/src/indexer/handler_threads.rs`). ---
 
-// How many threads to have from the start, the main one included, and what the
-// heap of each further one may take.
-type handlerThreadPlan = {countAtStart: int, heapBytes: float}
-
-// Lets the run ask for more threads than the main one, within the memory in
-// bytes the process may use. Called once the effects are registered.
-@send
-external allowHandlerThreads: (t, float, ~abandonedFlag: TypedArray.t<int>) => handlerThreadPlan =
-  "allowHandlerThreads"
-// Answers `StartHandlerThread` when the thread can't run handlers.
+// Lets the run use several threads, within the memory in bytes the process may
+// use, and returns how many bytes of heap each may take. Called before the
+// first one starts.
+@send external allowHandlerThreads: (t, float) => float = "allowHandlerThreads"
+// How many threads to have before the run starts, which asks for more itself.
+// Read once the first one has loaded the handlers.
+@send external handlerThreadsAtStart: t => int = "handlerThreadsAtStart"
+// Says that another thread can't run handlers.
 @send external refuseHandlerThread: t => unit = "refuseHandlerThread"
 // Whether the thread ended because its memory ran out, and the run goes on
 // without it.

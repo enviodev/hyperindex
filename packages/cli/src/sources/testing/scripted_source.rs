@@ -563,7 +563,7 @@ impl ScriptedSource {
         Ok(ScriptedSource {
             inner: Arc::new(Inner {
                 info,
-                dispatch: JsCallback::new(dispatch.create_ref()?),
+                dispatch: JsCallback::new(env, &dispatch)?,
                 js_thread: JsThread::of(env)?,
                 clock: clock.clock(),
                 chain: OnceLock::new(),

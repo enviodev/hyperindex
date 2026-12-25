@@ -11,6 +11,7 @@ use super::schema::{Entity, Schema};
 use super::service::Storage;
 use super::types::{Bounds, ChainMeta, Frontier, ProgressDiff};
 use super::{Store, WriteError};
+use crate::running_batch::RunningBatch;
 
 #[derive(Clone)]
 pub(crate) enum Stores {
@@ -36,6 +37,37 @@ impl Stores {
                 memory.write_batch(batch);
                 Ok(Vec::new())
             }
+        }
+    }
+
+    /// Nothing outlives the test indexer's process.
+    pub(crate) async fn replace_running_batches(
+        &self,
+        ended_chain_ids: &[i64],
+        running: &[RunningBatch],
+    ) -> Result<()> {
+        match self {
+            Stores::Database(storage) => {
+                storage
+                    .replace_running_batches(ended_chain_ids, running)
+                    .await
+            }
+            Stores::Memory(_) => Ok(()),
+        }
+    }
+
+    pub(crate) async fn end_running_batches(
+        &self,
+        chain_ids: &[i64],
+        chain_ids_on_hold: &[i64],
+    ) -> Result<()> {
+        match self {
+            Stores::Database(storage) => {
+                storage
+                    .end_running_batches(chain_ids, chain_ids_on_hold)
+                    .await
+            }
+            Stores::Memory(_) => Ok(()),
         }
     }
 

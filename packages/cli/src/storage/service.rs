@@ -21,6 +21,7 @@ use super::types::{
 };
 use super::{AddChain, Holding, Initialize, Resume, Resumed, Store};
 use crate::entity_filter::Condition;
+use crate::running_batch::RunningBatch;
 use crate::storage::clickhouse;
 use crate::storage::postgres;
 use crate::storage::postgres::indexes::{Coverage, Purpose};
@@ -185,6 +186,26 @@ impl Storage {
     /// finds leaves every store as it was.
     pub(crate) async fn resume(&self, chain_ids: &[i64]) -> Result<Resumed> {
         self.postgres.resume(chain_ids).await
+    }
+
+    pub(crate) async fn replace_running_batches(
+        &self,
+        ended_chain_ids: &[i64],
+        running: &[RunningBatch],
+    ) -> Result<()> {
+        self.postgres
+            .replace_running_batches(ended_chain_ids, running)
+            .await
+    }
+
+    pub(crate) async fn end_running_batches(
+        &self,
+        chain_ids: &[i64],
+        chain_ids_on_hold: &[i64],
+    ) -> Result<()> {
+        self.postgres
+            .end_running_batches(chain_ids, chain_ids_on_hold)
+            .await
     }
 
     /// Takes ClickHouse back to `committed`, the frontier the resume read for

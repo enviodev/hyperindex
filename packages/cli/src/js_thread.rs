@@ -9,7 +9,7 @@
 
 use futures_util::FutureExt;
 use parking_lot::{Mutex, MutexGuard};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::future::Future;
 use std::mem::ManuallyDrop;
@@ -19,7 +19,7 @@ use std::sync::{Arc, OnceLock, Weak};
 use std::thread::{self, ThreadId};
 
 use napi::bindgen_prelude::{
-    FunctionRef, JsObjectValue, JsValuesTupleIntoVec, PromiseRaw, ToNapiValue,
+    Function, FunctionRef, JsObjectValue, JsValuesTupleIntoVec, PromiseRaw, ToNapiValue,
 };
 use napi::threadsafe_function::{ThreadsafeFunction, ThreadsafeFunctionCallMode};
 use napi::{Env, JsError, Status, sys};
@@ -271,20 +271,49 @@ pub(crate) fn unless_ending(env: Env, called: napi::Result<()>) -> napi::Result<
 /// stopped: by a delivery of its own, which deletes it on the JavaScript
 /// thread after what was handed to JavaScript before. A call after that does
 /// nothing.
-pub(crate) struct JsCallback<Args: JsValuesTupleIntoVec>(Arc<Mutex<Option<OwnReference<Args>>>>);
+pub(crate) struct JsCallback<Args: JsValuesTupleIntoVec>(Arc<Mutex<Option<KeptFunction<Args>>>>);
 
-/// Deleting a reference is for its own thread, while there is one. A thread that
-/// ended without its last deliveries left nothing to delete.
-struct OwnReference<Args: JsValuesTupleIntoVec> {
-    thread: ThreadId,
-    function: ManuallyDrop<FunctionRef<Args, ()>>,
+thread_local! {
+    /// Whether Node still has what it keeps of this thread. It frees that
+    /// before the thread drops its thread locals, so a reference among them
+    /// would be deleted in memory that is another's by then.
+    static NODE_KEEPS_THREAD: Cell<bool> = const { Cell::new(false) };
 }
 
-impl<Args: JsValuesTupleIntoVec> Drop for OwnReference<Args> {
+/// A JavaScript function kept past the call that brought it, the only way to
+/// keep one: it may be dropped anywhere, at any time. Deleting the reference is
+/// for its own thread, while Node has it. Node deletes what is left itself.
+pub(crate) struct KeptFunction<Args: JsValuesTupleIntoVec> {
+    thread: ThreadId,
+    reference: ManuallyDrop<FunctionRef<Args, ()>>,
+}
+
+impl<Args: JsValuesTupleIntoVec> KeptFunction<Args> {
+    /// On the function's thread.
+    pub(crate) fn new(env: Env, function: &Function<Args, ()>) -> napi::Result<Self> {
+        if !NODE_KEEPS_THREAD.get() {
+            env.add_env_cleanup_hook((), |()| NODE_KEEPS_THREAD.set(false))?;
+            NODE_KEEPS_THREAD.set(true);
+        }
+        #[expect(clippy::disallowed_methods, reason = "what this type is for")]
+        let reference = function.create_ref()?;
+        Ok(KeptFunction {
+            thread: thread::current().id(),
+            reference: ManuallyDrop::new(reference),
+        })
+    }
+
+    /// An error is the function throwing.
+    pub(crate) fn call(&self, env: Env, args: Args) -> napi::Result<()> {
+        self.reference.borrow_back(&env)?.call(args)
+    }
+}
+
+impl<Args: JsValuesTupleIntoVec> Drop for KeptFunction<Args> {
     fn drop(&mut self) {
-        if thread::current().id() == self.thread {
+        if thread::current().id() == self.thread && NODE_KEEPS_THREAD.get() {
             // SAFETY: dropped here only, once.
-            unsafe { ManuallyDrop::drop(&mut self.function) };
+            unsafe { ManuallyDrop::drop(&mut self.reference) };
         }
     }
 }
@@ -296,17 +325,15 @@ impl<Args: JsValuesTupleIntoVec> Clone for JsCallback<Args> {
 }
 
 impl<Args: JsValuesTupleIntoVec + Send + 'static> JsCallback<Args> {
-    pub(crate) fn new(function: FunctionRef<Args, ()>) -> Self {
-        JsCallback(Arc::new(Mutex::new(Some(OwnReference {
-            thread: thread::current().id(),
-            function: ManuallyDrop::new(function),
-        }))))
+    pub(crate) fn new(env: Env, function: &Function<Args, ()>) -> napi::Result<Self> {
+        let kept = KeptFunction::new(env, function)?;
+        Ok(JsCallback(Arc::new(Mutex::new(Some(kept)))))
     }
 
     /// An error is the function throwing.
     pub(crate) fn call(&self, env: Env, args: Args) -> napi::Result<()> {
         match self.0.lock().as_ref() {
-            Some(reference) => reference.function.borrow_back(&env)?.call(args),
+            Some(function) => function.call(env, args),
             None => Ok(()),
         }
     }

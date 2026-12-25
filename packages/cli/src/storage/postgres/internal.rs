@@ -14,6 +14,7 @@ use crate::storage::types::{
 
 pub(crate) const CONTRACTS: &str = "envio_contracts";
 pub(crate) const ADDRESSES: &str = "envio_addresses";
+const RUNNING_BATCHES: &str = "envio_running_batches";
 pub(crate) const META_VIEW: &str = "_meta";
 pub(crate) const CHAIN_METADATA_VIEW: &str = "chain_metadata";
 
@@ -153,7 +154,57 @@ pub(crate) fn tables(sequence: Sequence) -> Vec<TableSpec> {
                 column("mode", effect_mode_type()),
             ],
         ),
+        running_batches(),
     ]
+}
+
+/// A chain's `RunningBatch`.
+pub(crate) fn running_batches() -> TableSpec {
+    table(
+        RUNNING_BATCHES,
+        vec![
+            key("chain_id", FieldType::ChainId),
+            column("from_block", FieldType::Int32),
+            column("to_block", FieldType::Int32),
+            column("item_limit", FieldType::Int32),
+            column("starts_on_its_own", FieldType::Int32),
+        ],
+    )
+}
+
+pub(crate) fn read_running_batches(pg_schema: &str) -> String {
+    format!(
+        "SELECT \"chain_id\"::int8, \"from_block\"::int8, \"to_block\"::int8, \
+         \"item_limit\"::int8, \"starts_on_its_own\" FROM \"{pg_schema}\".\"{RUNNING_BATCHES}\" \
+         WHERE \"chain_id\" = ANY($1::int8[]);"
+    )
+}
+
+/// Replaces what a handler thread ran before with what it runs now. The two
+/// name different chains, as one statement can't change a row twice.
+pub(crate) fn replace_running_batches(pg_schema: &str) -> String {
+    format!(
+        "WITH envio_ended AS (DELETE FROM \"{pg_schema}\".\"{RUNNING_BATCHES}\" WHERE \
+         \"chain_id\" = ANY($1::int8[]))\nINSERT INTO \"{pg_schema}\".\"{RUNNING_BATCHES}\" \
+         (\"chain_id\", \"from_block\", \"to_block\", \"item_limit\", \"starts_on_its_own\")\n\
+         SELECT * FROM unnest($2::int8[], $3::int4[], $4::int4[], $5::int4[], $6::int4[])\n\
+         ON CONFLICT(\"chain_id\") DO UPDATE SET \"from_block\" = EXCLUDED.\"from_block\", \
+         \"to_block\" = EXCLUDED.\"to_block\", \"item_limit\" = EXCLUDED.\"item_limit\", \
+         \"starts_on_its_own\" = EXCLUDED.\"starts_on_its_own\";"
+    )
+}
+
+pub(crate) fn delete_running_batches(pg_schema: &str) -> String {
+    format!(
+        "DELETE FROM \"{pg_schema}\".\"{RUNNING_BATCHES}\" WHERE \"chain_id\" = ANY($1::int8[]);"
+    )
+}
+
+pub(crate) fn give_running_batches_another_start(pg_schema: &str) -> String {
+    format!(
+        "UPDATE \"{pg_schema}\".\"{RUNNING_BATCHES}\" SET \"starts_on_its_own\" = 1 WHERE \
+         \"chain_id\" = ANY($1::int8[]) AND \"starts_on_its_own\" > 1;"
+    )
 }
 
 /// The CREATE TYPE statements the internal tables need before they are

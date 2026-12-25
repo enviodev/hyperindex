@@ -32,6 +32,7 @@ use super::select;
 use super::write::{self, Render, Source, UnnestArray};
 use crate::entity_filter::Condition;
 use crate::js_number::count_to_js;
+use crate::running_batch::RunningBatch;
 use crate::storage::changes::ChangeSet;
 use crate::storage::columnar::{Arena, Column, ColumnKind};
 use crate::storage::effect_cache::{CacheFile, EffectCache, StoredCache};
@@ -721,6 +722,7 @@ impl Storage {
                 .map(EffectCache::table_name),
         );
 
+        self.create_running_batches_table().await?;
         let transaction = self.client.begin().await?;
         let outcome = async {
             for delete in &deletes {
@@ -850,6 +852,7 @@ impl Storage {
     /// tens of millions of addresses costs every process that reads it whole.
     pub(crate) async fn resume(&self, chain_ids: &[i64]) -> Result<Resumed> {
         let schema = self.schema();
+        let read_running = internal::read_running_batches(schema);
         let (read_addresses, read_checkpoints, read_effects, read_counts, read_boundaries) = (
             internal::read_addresses_of_chains(schema),
             internal::read_reorg_checkpoints(schema),
@@ -865,6 +868,7 @@ impl Storage {
             (effect_rows, _),
             (count_rows, _),
             (boundary_rows, _),
+            running,
             caches,
             (),
         ) = futures_util::try_join!(
@@ -874,9 +878,13 @@ impl Storage {
             self.client.query(&read_effects, &[]),
             self.client.query(&read_counts, &params),
             self.client.query(&read_boundaries, &params),
+            missing_as_none(self.client.query(&read_running, &params)),
             self.effect_caches(|cache| cache.serves(chain_ids)),
             self.indexes.reload(),
         )?;
+        if running.is_none() {
+            self.create_running_batches_table().await?;
+        }
         let mut addresses = Addresses::default();
         for row in &address_rows {
             addresses.chain_ids.push(cell(row, 0)?);
@@ -924,7 +932,81 @@ impl Storage {
                     .collect::<Result<_>>()?,
                 rollback_boundaries: deliveries(&boundary_rows)?,
             },
+            left_running: running
+                .map(|(rows, _)| rows)
+                .unwrap_or_default()
+                .iter()
+                .map(|row| {
+                    Ok(RunningBatch {
+                        chain_id: cell(row, 0)?,
+                        from_block: cell(row, 1)?,
+                        to_block: cell(row, 2)?,
+                        item_limit: cell(row, 3)?,
+                        starts_on_its_own: cell(row, 4)?,
+                    })
+                })
+                .collect::<Result<_>>()?,
         })
+    }
+
+    /// For a schema an envio without the table created.
+    async fn create_running_batches_table(&self) -> Result<()> {
+        self.client
+            .batch(&self.create_table(&internal::running_batches()))
+            .await
+    }
+
+    /// Saves what a handler thread runs now, in place of what it ran before on
+    /// `ended_chain_ids`, none of which it runs now.
+    pub(crate) async fn replace_running_batches(
+        &self,
+        ended_chain_ids: &[i64],
+        running: &[RunningBatch],
+    ) -> Result<()> {
+        let column = |value: fn(&RunningBatch) -> i64| {
+            array_literal(running.iter().map(|batch| Some(value(batch).to_string())))
+        };
+        self.client
+            .execute(
+                &internal::replace_running_batches(self.schema()),
+                &[
+                    chain_ids_param(ended_chain_ids),
+                    column(|batch| batch.chain_id),
+                    column(|batch| batch.from_block),
+                    column(|batch| batch.to_block),
+                    column(|batch| batch.item_limit),
+                    column(|batch| batch.starts_on_its_own.into()),
+                ],
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// The process ends, and not because of what it ran. A chain on hold gets
+    /// one more start on its block, as whoever starts it again may have changed
+    /// what stopped it.
+    pub(crate) async fn end_running_batches(
+        &self,
+        chain_ids: &[i64],
+        chain_ids_on_hold: &[i64],
+    ) -> Result<()> {
+        let schema = self.schema();
+        let (on_hold, others): (Vec<i64>, Vec<i64>) = chain_ids
+            .iter()
+            .partition(|&id| chain_ids_on_hold.contains(id));
+        self.client
+            .execute(
+                &internal::delete_running_batches(schema),
+                &[chain_ids_param(&others)],
+            )
+            .await?;
+        self.client
+            .execute(
+                &internal::give_running_batches_another_start(schema),
+                &[chain_ids_param(&on_hold)],
+            )
+            .await?;
+        Ok(())
     }
 
     /// Registers effects, as (name, mode), and returns each with the id

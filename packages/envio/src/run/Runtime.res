@@ -160,8 +160,9 @@ type request =
   // Load the handlers on another thread, which hands itself over with
   // `attachHandlerThread`, or say it can't be with `refuseHandlerThread`.
   | StartHandlerThread({threadIndex: int})
-  // Write the lines logged so far, as the process ends. Answered `Done`.
-  | FlushLogs({request: int})
+  // Everything is processed and written: send the deliveries still waiting, and
+  // write the lines logged so far. Answered `Done`.
+  | FinishBeforeExit({request: int})
   | Exit({})
   // Report what only JavaScript counts, for a scrape. Answered `Metrics`,
   // with a runtime sample when `runtime`: taking one resets the event loop
@@ -200,7 +201,7 @@ type answer =
 external startNative: (
   t,
   nativeTiming,
-  Core.compiledRegistrations,
+  Nullable.t<Core.compiledRegistrations>,
   array<startChain>,
   array<Core.scriptedSource>,
   Logger.native,
@@ -209,21 +210,22 @@ external startNative: (
 ) => unit = "start"
 
 // Builds every chain and starts fetching and processing, with what the
-// indexer's config says. A chain a test's `scriptedSources` serve fetches
-// from them instead of config.yaml's.
+// indexer's config says. With `registrations` this thread runs handlers, and
+// without them the ones that attached before do. A chain a test's
+// `scriptedSources` serve fetches from them instead of config.yaml's.
 let start = (
   indexer: t,
-  ~sourceTiming,
-  ~registrations: Core.compiledRegistrations,
+  ~sourceTiming: nativeTiming={},
+  ~registrations: option<Core.compiledRegistrations>=?,
   ~chains,
-  ~scriptedSources: array<Core.scriptedSource>,
+  ~scriptedSources: array<Core.scriptedSource>=[],
   ~logger: Logger.t,
   ~clock: Clock.t,
   ~dispatch,
 ) =>
   indexer->startNative(
     sourceTiming,
-    registrations,
+    registrations->Nullable.fromOption,
     chains,
     scriptedSources,
     logger.output.native,
@@ -232,7 +234,7 @@ let start = (
   )
 
 @send external answer: (t, int, answer) => unit = "answer"
-// Hands a thread other than the main one, ready to run handlers, to the run.
+// Hands this thread, ready to run handlers, to the run the main one starts.
 @send
 external attachHandlerThread: (
   t,

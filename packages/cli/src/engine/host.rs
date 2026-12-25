@@ -8,9 +8,8 @@ use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::future::Future;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicI32, Ordering};
 
-use napi::bindgen_prelude::{BigInt, Int32Array};
+use napi::bindgen_prelude::BigInt;
 use napi_derive::napi;
 use tokio::sync::{oneshot, watch};
 
@@ -158,11 +157,13 @@ pub enum HostRequest {
     /// (`attachHandlerThread`), or say it can't be (`refuseHandlerThread`).
     /// Only the main thread is asked.
     StartHandlerThread { thread_index: u32 },
-    /// Exit: every chain is processed to its end block and written, or this
-    /// isn't the main thread and others run its chains from now on.
+    /// The main thread's: the run is over, so end the process. A handler
+    /// thread's: other threads run its chains from now on, so end it.
     Exit,
-    /// Write the lines logged so far, as the process ends. Answered `Done`.
-    FlushLogs { request: u32 },
+    /// Every chain is processed to its end block and written: send the
+    /// deliveries still waiting, and write the lines logged so far, as the
+    /// process ends after. Answered `Done`.
+    FinishBeforeExit { request: u32 },
     /// Report what only JavaScript counts, for a scrape. Answered
     /// `Metrics`, with a runtime sample when `runtime`: taking one resets the
     /// event loop histogram, so only a runtime scrape asks for it.
@@ -204,26 +205,6 @@ pub enum HostAnswer {
 #[derive(Debug)]
 pub(crate) struct Stopped;
 
-/// How the main thread's handlers are told to stop: a number JavaScript reads
-/// before it starts one and on each use of `context`, so it takes effect even
-/// while no request gets through.
-pub(crate) struct AbandonedFlag(Int32Array);
-
-impl AbandonedFlag {
-    pub(crate) fn new(flag: Int32Array) -> AbandonedFlag {
-        AbandonedFlag(flag)
-    }
-
-    fn set(&self) {
-        if let Some(number) = self.0.first() {
-            // SAFETY: aligned and alive for as long as the array this holds, and
-            // nothing else writes it.
-            unsafe { AtomicI32::from_ptr(std::ptr::from_ref(number).cast_mut()) }
-                .store(1, Ordering::Relaxed);
-        }
-    }
-}
-
 #[derive(Default)]
 struct Pending {
     next_request: u32,
@@ -244,8 +225,6 @@ pub(crate) struct Host {
     /// How many requests wait for an answer.
     waiting_count: watch::Sender<usize>,
     is_out_of_memory: watch::Sender<bool>,
-    /// Only the main thread has one: any other ends.
-    abandoned_flag: Option<AbandonedFlag>,
 }
 
 impl Host {
@@ -262,13 +241,7 @@ impl Host {
             stopped: watch::channel(false).0,
             waiting_count: watch::channel(0).0,
             is_out_of_memory: watch::channel(false).0,
-            abandoned_flag: None,
         }
-    }
-
-    pub(crate) fn with_abandoned_flag(mut self, flag: Option<AbandonedFlag>) -> Host {
-        self.abandoned_flag = flag;
-        self
     }
 
     /// Resolves once `stop` has run.
@@ -372,9 +345,6 @@ impl Host {
     /// Its handlers answer nothing from here on.
     pub(crate) fn run_out_of_memory(&self) {
         self.is_out_of_memory.send_replace(true);
-        if let Some(flag) = &self.abandoned_flag {
-            flag.set();
-        }
     }
 
     pub(crate) fn is_out_of_memory(&self) -> bool {

@@ -40,13 +40,12 @@ let load = async (~logger, ~indexer, ~autoLoadFiles) => {
   {config, storage, registrations, registeredEffects}
 }
 
-// Runs handlers on this thread. The main thread starts the run; another one
-// hands itself to it.
+// Runs handlers on this thread. The main thread starts the run with it; a worker
+// hands itself to the run the main thread starts.
 let start = (
   loaded,
   ~logger,
   ~indexer,
-  ~startHandlerThread=?,
   ~isMainThread,
   ~onError,
   ~onExit,
@@ -59,7 +58,6 @@ let start = (
     ~indexer,
     ~registrations=loaded.registrations,
     ~registeredEffects=loaded.registeredEffects,
-    ~startHandlerThread?,
     ~isMainThread,
     ~onError,
     ~onExit,

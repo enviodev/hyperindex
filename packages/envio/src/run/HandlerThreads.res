@@ -1,12 +1,17 @@
-// The Node workers that run handlers beside the main thread. The run decides
-// when to start and end one, and which chains it runs
-// (`cli/src/engine/handler_threads.rs`).
+// The Node workers that run handlers. The run decides when to start and end
+// one, and which chains it runs (`cli/src/engine/handler_threads.rs`). The main
+// thread runs none: Node can end a worker that takes all memory, and go on.
 
 type worker
 type resourceLimits = {maxYoungGenerationSizeMb: float}
+// One environment for the whole process: a change a handler file makes to
+// `process.env.TZ` takes effect only in the real one.
+type sharedEnvironment
+@module("node:worker_threads") external sharedEnvironment: sharedEnvironment = "SHARE_ENV"
 type workerOptions = {
   workerData: HandlerWorker.workerData,
   name: string,
+  env: sharedEnvironment,
   resourceLimits: resourceLimits,
 }
 @new @module("node:worker_threads")
@@ -41,17 +46,17 @@ type t = {
   logger: Logger.t,
   config: Config.t,
   autoLoadFiles: array<string>,
-  plan: Indexer.handlerThreadPlan,
-  loadTimeoutMs: int,
+  heapBytes: float,
   // Called when a thread ends that the run still needs, after its reason is
   // logged, with its exit code.
   onThreadEnd: int => unit,
 }
 
-// Settles with None once the thread is ready, or with why it can't be.
-let startWorker = (self: t, ~threadIndex) => {
+// Settles once the thread is ready, with how long it took to load the handlers,
+// or with why it can't be.
+let startWorker = (self: t, ~threadIndex, ~loadTimeoutMs=?): promise<result<float, string>> => {
   setV8Flags(
-    `--max-old-space-size=${(self.plan.heapBytes /. 1024. /. 1024.)->Math.floor->Float.toString}`,
+    `--max-old-space-size=${(self.heapBytes /. 1024. /. 1024.)->Math.floor->Float.toString}`,
   )
   let worker = makeWorker(
     makeUrl("./HandlerWorker.res.mjs", importMetaUrl),
@@ -63,9 +68,10 @@ let startWorker = (self: t, ~threadIndex) => {
           ~threadIndex,
         ),
         autoLoadFiles: self.autoLoadFiles,
-        loadTimeoutMs: self.loadTimeoutMs,
+        ?loadTimeoutMs,
       },
       name: `envio handlers ${(threadIndex + 1)->Int.toString}`,
+      env: sharedEnvironment,
       resourceLimits: {maxYoungGenerationSizeMb: NodeRuntime.maxYoungGenerationMb},
     },
   )
@@ -74,10 +80,10 @@ let startWorker = (self: t, ~threadIndex) => {
   Promise.make((resolve, _) => {
     worker->onMessage(message =>
       switch message {
-      | Ready(_) =>
+      | Ready({loadedInMs}) =>
         isRunning := true
-        resolve(None)
-      | FailedToLoad({reason}) => resolve(Some(reason))
+        resolve(Ok(loadedInMs))
+      | FailedToLoad({reason}) => resolve(Error(reason))
       | Failed(_) => hasLoggedWhy := true
       | Ended(_) => isRunning := false
       }
@@ -93,7 +99,7 @@ let startWorker = (self: t, ~threadIndex) => {
         )
         hasLoggedWhy := true
       }
-      resolve(Some(exn->HandlerLoader.failureMessage))
+      resolve(Error(exn->HandlerLoader.failureMessage))
     })
     worker->onExit(code => {
       if isRunning.contents && !(self.indexer->Indexer.hasRunOutOfMemory(~threadIndex)) {
@@ -104,33 +110,69 @@ let startWorker = (self: t, ~threadIndex) => {
         }
         self.onThreadEnd(code)
       }
-      resolve(Some(`it exited with code ${code->Int.toString}`))
+      resolve(Error(`it exited with code ${code->Int.toString}`))
     })
   })
 }
 
-// Handlers that load on the main thread only go on on the threads there are.
-let start = async (self: t, ~threadIndex) =>
-  switch await self->startWorker(~threadIndex) {
-  | None => ()
-  | Some(reason) =>
+// Handlers that load on one thread only go on on the threads there are.
+let startAnother = async (self: t, ~threadIndex, ~loadTimeoutMs) =>
+  switch await self->startWorker(~threadIndex, ~loadTimeoutMs) {
+  | Ok(_) => ()
+  | Error(reason) =>
     self.logger->Logger.warn(
       `The handler files failed to load on another thread, so handlers run on no more threads than now: ${reason}\nMake the handler files loadable on several threads for faster indexing, and for the indexer to go on when handlers run out of memory.`,
     )
     self.indexer->Indexer.refuseHandlerThread
   }
 
-// Called once the main thread has loaded the handlers: what they do as they
-// load, such as listening on a port, is the main thread's first. `loadedInMs` is
-// how long that took it: another one, beside running handlers, gets ten times
-// as long.
-let make = async (~indexer, ~logger, ~config, ~autoLoadFiles, ~loadedInMs, ~onThreadEnd): t => {
-  let plan =
-    indexer->Indexer.allowHandlerThreads(memoryLimit(), ~abandonedFlag=RunScope.abandonedFlag)
-  let loadTimeoutMs = Math.max(minLoadTimeoutMs, 10. *. loadedInMs)->Float.toInt
-  let self = {indexer, logger, config, autoLoadFiles, plan, loadTimeoutMs, onThreadEnd}
-  let _ = await Array.fromInitializer(~length=plan.countAtStart - 1, index =>
-    self->start(~threadIndex=index + 1)
-  )->Promise.all
-  self
+let make = (~indexer, ~logger, ~config, ~autoLoadFiles, ~onThreadEnd): t => {
+  indexer,
+  logger,
+  config,
+  autoLoadFiles,
+  heapBytes: indexer->Indexer.allowHandlerThreads(memoryLimit()),
+  onThreadEnd,
 }
+
+// Starts the run on a first worker, and settles once it runs, or with why the
+// handler files don't load on a worker.
+let start = async (self: t, ~onError, ~onExit) =>
+  switch await self->startWorker(~threadIndex=0) {
+  | Error(_) as failure => failure
+  | Ok(loadedInMs) =>
+    // Another one, beside running handlers, gets ten times as long.
+    let loadTimeoutMs = Math.max(minLoadTimeoutMs, 10. *. loadedInMs)->Float.toInt
+    let _ = await Array.fromInitializer(
+      ~length=self.indexer->Indexer.handlerThreadsAtStart - 1,
+      index => self->startAnother(~threadIndex=index + 1, ~loadTimeoutMs),
+    )->Promise.all
+    self.indexer->Runtime.start(
+      ~chains=self.indexer
+      ->Indexer.chains
+      ->Array.map(({id: chainId}): Runtime.startChain => {
+        chainId,
+        boundFieldsJson: (self.logger->Logger.withChainId(chainId)).boundFieldsJson,
+      }),
+      ~logger=self.logger,
+      ~clock=Clock.real,
+      ~dispatch=request =>
+        switch request {
+        | StartHandlerThread({threadIndex}) =>
+          self->startAnother(~threadIndex, ~loadTimeoutMs)->Promise.ignore
+        | Exit(_) => onExit()
+        | Failed({message, ?cause, ?refusedWhile}) =>
+          onError(RuntimeHost.failureOf(~message, ~cause, ~refusedWhile, ~logger=self.logger))
+        // What only a thread that runs handlers is asked.
+        | RunBatch(_)
+        | RunContractRegister(_)
+        | RollbackStarted(_)
+        | LoadRollback(_)
+        | Committed(_)
+        | ForgetChain(_)
+        | FinishBeforeExit(_)
+        | ReportMetrics(_) => ()
+        },
+    )
+    Ok()
+  }

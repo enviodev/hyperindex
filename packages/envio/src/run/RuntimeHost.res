@@ -26,13 +26,6 @@ let toBatch = (state: HostState.t, batch: Runtime.batch): Batch.t => {
   )
 }
 
-// What this thread was running as its handlers were abandoned fails too, and the
-// run has given it to another thread.
-let failHandlers = (state: HostState.t, errHandler) =>
-  if !RunScope.areHandlersAbandoned() {
-    state->HostState.errorExit(errHandler)
-  }
-
 let runBatch = async (state: HostState.t, ~handlerRuntime, ~batch: Runtime.batch) => {
   handlerRuntime->HandlerRuntime.refreshChains(~isRealtime=batch.isRealtime)
   let batch = state->toBatch(batch)
@@ -41,7 +34,7 @@ let runBatch = async (state: HostState.t, ~handlerRuntime, ~batch: Runtime.batch
   state->HostState.setRunningHandlers(false)
   switch result {
   | Error(errHandler) =>
-    state->failHandlers(errHandler)
+    state->HostState.errorExit(errHandler)
     None
   | Ok(staged) => Some(Runtime.BatchDone({staged, heapUse: NodeRuntime.heapUse()}))
   }
@@ -62,7 +55,7 @@ let runContractRegister = async (
   ) {
   | registrations => Some(Runtime.Registrations({registrations: registrations}))
   | exception exn =>
-    state->failHandlers(exn->ErrorHandling.make(~logger=chain.logger))
+    state->HostState.errorExit(exn->ErrorHandling.make(~logger=chain.logger))
     None
   }
 }
@@ -128,7 +121,7 @@ let onCommitted = (
 // Deliveries are still being sent when the run is over, and every one is sent
 // or given up before the exit: a pending one would otherwise wait for a run
 // that may never come.
-let exitOnceDelivered = async (state: HostState.t) => {
+let finishDeliveries = async (state: HostState.t) => {
   if !(state->HostState.isStopped || state->HostState.deliveries->DeliveryLoop.isDrained) {
     state
     ->HostState.logger
@@ -137,9 +130,16 @@ let exitOnceDelivered = async (state: HostState.t) => {
     )
   }
   await state->DeliveryLoop.whenDrained
-  if !(state->HostState.isStopped) {
-    (state->HostState.onExit)()
-  }
+}
+
+// The failure the run stopped on.
+let failureOf = (~message, ~cause, ~refusedWhile, ~logger) => {
+  let error = JsError.make(cause->Option.getOr(message))->(Utils.magic: JsError.t => exn)
+  switch refusedWhile {
+  | Some(context) =>
+    Persistence.StorageError({message: context, reason: error->JsExn.anyToExnInternal})
+  | None => error
+  }->ErrorHandling.make(~logger, ~msg=message)
 }
 
 // Rust hands a batch over while the one before it still runs, so the next one
@@ -164,7 +164,7 @@ let start = (state: HostState.t) => {
   let handlerRuntime = HandlerRuntime.make(state, ~isRealtime)
 
   let failUnexpectedly = exn =>
-    state->failHandlers(
+    state->HostState.errorExit(
       exn->ErrorHandling.make(~logger=state->HostState.logger, ~msg=HostState.unexpectedErrorMsg),
     )
 
@@ -228,29 +228,21 @@ let start = (state: HostState.t) => {
           runtime: ?(runtime ? Some(NodeRuntime.sample()) : None),
         }),
       )
-    // Everything is processed and written.
-    | Exit(_) =>
-      state
-      ->exitOnceDelivered
-      ->Promise.catch(exn => {
-        failUnexpectedly(exn)
-        Promise.resolve()
-      })
-      ->Promise.ignore
-    | StartHandlerThread({threadIndex}) => state->HostState.startHandlerThread(~threadIndex)
-    | FlushLogs({request}) =>
+    | FinishBeforeExit({request}) =>
       answerWith(request, async () => {
+        await state->finishDeliveries
         state->HostState.logger->Logger.flush
         Some(Runtime.Done())
       })
+    | Exit(_) =>
+      if !(state->HostState.isStopped) {
+        (state->HostState.onExit)()
+      }
+    // Only a main thread that runs no handlers itself starts others.
+    | StartHandlerThread(_) => runtime->Indexer.refuseHandlerThread
     | Failed({message, ?cause, ?refusedWhile}) =>
-      let error = JsError.make(cause->Option.getOr(message))->(Utils.magic: JsError.t => exn)
       state->HostState.errorExit(
-        switch refusedWhile {
-        | Some(context) =>
-          Persistence.StorageError({message: context, reason: error->JsExn.anyToExnInternal})
-        | None => error
-        }->ErrorHandling.make(~logger=state->HostState.logger, ~msg=message),
+        failureOf(~message, ~cause, ~refusedWhile, ~logger=state->HostState.logger),
       )
     } catch {
     | exn => failUnexpectedly(exn)

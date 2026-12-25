@@ -46,43 +46,43 @@ let typeCheck = async (~logger) =>
     false
   }
 
-// Loads the user's handler files and runs them on `indexer`, on as many threads
+// Runs `indexer` on worker threads, which load the user's handler files, as many
 // as its chains and the machine are good for. Settles once the run ends: true
 // once it has finished, false once it failed, which is logged with the chain it
 // failed on.
 let run = async (~logger, ~indexer) => {
   let config = Config.load()
   let autoLoadFiles = await getAutoLoadFiles(~config)
-  let loadStartedAt = Clock.real->Clock.readTimeRef
-  let loaded = await HandlerLoading.load(~logger, ~indexer, ~autoLoadFiles)
-  let loadedInMs = Clock.real->Clock.secondsSince(loadStartedAt) *. 1000.
   let end = Promise.withResolvers()
-  let threads = await HandlerThreads.make(
+  // The run's one fatal-error handler, invoked once.
+  let onError = errHandler => {
+    errHandler->ErrorHandling.log
+    end.resolve(false)
+  }
+  let onExit = () => {
+    logger->Logger.info("Exiting with success")
+    end.resolve(true)
+  }
+  let threads = HandlerThreads.make(
     ~indexer,
     ~logger,
     ~config,
     ~autoLoadFiles,
-    ~loadedInMs,
     ~onThreadEnd=code =>
       code === 1 ? end.resolve(false) : NodeJs.process->NodeJs.exitWithRawCode(code),
   )
-  // Draws the run's progress display too, when this process is the one to.
-  loaded->HandlerLoading.start(
-    ~logger,
-    ~indexer,
-    ~startHandlerThread=(~threadIndex) =>
-      threads->HandlerThreads.start(~threadIndex)->Promise.ignore,
-    ~isMainThread=true,
-    // The run's one fatal-error handler, invoked once.
-    ~onError=errHandler => {
-      errHandler->ErrorHandling.log
-      end.resolve(false)
-    },
-    ~onExit=() => {
-      logger->Logger.info("Exiting with success")
-      end.resolve(true)
-    },
-  )
+  switch await threads->HandlerThreads.start(~onError, ~onExit) {
+  | Ok() => ()
+  // What loads on no worker may still load here. Files that load nowhere fail
+  // here as they would anywhere.
+  | Error(reason) =>
+    indexer->Indexer.refuseHandlerThread
+    let loaded = await HandlerLoading.load(~logger, ~indexer, ~autoLoadFiles)
+    logger->Logger.warn(
+      `The handler files load on the main thread only, so the indexer handles one batch at a time and stops when the handlers run out of memory. On a worker thread they failed: ${reason}\nMake them loadable on a worker thread for faster indexing, and for the indexer to go on when handlers run out of memory.`,
+    )
+    loaded->HandlerLoading.start(~logger, ~indexer, ~isMainThread=true, ~onError, ~onExit)
+  }
   await end.promise
 }
 

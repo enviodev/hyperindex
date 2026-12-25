@@ -91,8 +91,13 @@ fn heap_growth(memory_bytes: f64) -> f64 {
 /// Whether the process still uses less than is full once a heap got more. False
 /// when what it uses can't be read.
 pub(crate) fn has_memory_for_heap_growth(memory_bytes: f64) -> bool {
-    used_memory_bytes()
-        .is_some_and(|used| used / memory_bytes + heap_growth(memory_bytes) < FULL_MEMORY)
+    used_memory_part(memory_bytes)
+        .is_some_and(|used| used + heap_growth(memory_bytes) < FULL_MEMORY)
+}
+
+/// The part of the memory in use. None when it can't be read.
+pub(crate) fn used_memory_part(memory_bytes: f64) -> Option<f64> {
+    used_memory_bytes().map(|used| used / memory_bytes)
 }
 
 /// The memory only this process holds: what counts against a container's
