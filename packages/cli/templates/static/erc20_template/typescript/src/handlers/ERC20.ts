@@ -34,6 +34,10 @@ indexer.onEvent(
 indexer.onEvent(
   { contract: "ERC20", event: "Transfer" },
   async ({ event, context }) => {
+    // A transfer to oneself moves nothing. Below, the two writes would be to
+    // one account, and the second would undo the first.
+    if (event.params.from === event.params.to) return;
+
     let [senderAccount, receiverAccount] = await Promise.all([
       context.Account.get(event.params.from),
       context.Account.get(event.params.to),

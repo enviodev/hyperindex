@@ -122,4 +122,27 @@ describe("Transfers", () => {
       "Transfer of 3 should move balance from userAddress1 (5 → 2) to userAddress2 (0 → 3)"
     ).toEqual({ from: 2n, to: 3n });
   });
+
+  it("A transfer from an account to itself leaves its balance", async (t) => {
+    const indexer = createTestIndexer();
+    const userAddress = Addresses.mockAddresses[0]!;
+    indexer.Account.set({ id: userAddress, balance: 5n, chainId: 1 });
+
+    await indexer.process({
+      chains: {
+        1: {
+          simulate: [
+            {
+              contract: "ERC20",
+              event: "Transfer",
+              params: { from: userAddress, to: userAddress, value: 3n },
+            },
+          ],
+        },
+      },
+    });
+
+    const account = await indexer.Account.getOrThrow(userAddress);
+    t.expect(account.balance).toBe(5n);
+  });
 });
